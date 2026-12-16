@@ -1,0 +1,652 @@
+{
+  "machine": {
+    "model": "Mac16,8",
+    "chip": "Apple M4 Pro",
+    "os": "darwin 26.5"
+  },
+  "chromium": "145.0.7632.6",
+  "viewport2x": {
+    "q3Spec": {
+      "hard-surface-closeup": {
+        "window": "1280x760@2x",
+        "canvas": {
+          "width": 1864,
+          "height": 808,
+          "clientWidth": 932,
+          "clientHeight": 404,
+          "dpr": 2
+        },
+        "compileMs": 431,
+        "cold": {
+          "mean": 37.236170212765956,
+          "p50": 8.399999999999636,
+          "p95": 49.90000000000009,
+          "max": 900,
+          "frames": 47
+        },
+        "warm": {
+          "mean": 29.950495049504955,
+          "p50": 16.699999999999818,
+          "p95": 33.40000000000009,
+          "max": 991.0999999999995,
+          "frames": 101
+        },
+        "maxTex": 16
+      },
+      "grounded-objects": {
+        "window": "1280x760@2x",
+        "canvas": {
+          "width": 1864,
+          "height": 808,
+          "clientWidth": 932,
+          "clientHeight": 404,
+          "dpr": 2
+        },
+        "compileMs": 120,
+        "cold": {
+          "mean": 103.88666666666664,
+          "p50": 8.400000000000091,
+          "p95": 917.2999999999997,
+          "max": 917.2999999999997,
+          "frames": 15
+        },
+        "warm": {
+          "mean": 33.94157303370787,
+          "p50": 16.599999999999454,
+          "p95": 108.30000000000018,
+          "max": 1008.1999999999998,
+          "frames": 89
+        },
+        "maxTex": 16
+      },
+      "cornell": {
+        "window": "1280x760@2x",
+        "canvas": {
+          "width": 1864,
+          "height": 808,
+          "clientWidth": 932,
+          "clientHeight": 404,
+          "dpr": 2
+        },
+        "compileMs": 430,
+        "cold": {
+          "mean": 37.67083333333333,
+          "p50": 8.300000000000182,
+          "p95": 50,
+          "max": 958.5,
+          "frames": 48
+        },
+        "warm": {
+          "mean": 15.648437499999998,
+          "p50": 8.300000000000182,
+          "p95": 16.699999999999818,
+          "max": 999.8999999999996,
+          "frames": 192
+        },
+        "maxTex": 16
+      }
+    },
+    "fullWindow1600": {
+      "grounded-objects": {
+        "window": "1600x1000@2x",
+        "canvas": {
+          "width": 2496,
+          "height": 1288,
+          "clientWidth": 1248,
+          "clientHeight": 644,
+          "dpr": 2
+        },
+        "compileMs": 102,
+        "cold": {
+          "mean": 125.69166666666668,
+          "p50": 25,
+          "p95": 933.3000000000002,
+          "max": 933.3000000000002,
+          "frames": 12
+        },
+        "warm": {
+          "mean": 59.57254901960784,
+          "p50": 25.400000000000546,
+          "p95": 116.70000000000073,
+          "max": 1032.9000000000005,
+          "frames": 51
+        },
+        "maxTex": 16
+      },
+      "cornell": {
+        "window": "1600x1000@2x",
+        "canvas": {
+          "width": 2496,
+          "height": 1288,
+          "clientWidth": 1248,
+          "clientHeight": 644,
+          "dpr": 2
+        },
+        "compileMs": 256,
+        "cold": {
+          "mean": 36.73265306122449,
+          "p50": 8.399999999999864,
+          "p95": 42.20000000000027,
+          "max": 966.5999999999999,
+          "frames": 49
+        },
+        "warm": {
+          "mean": 26.425438596491222,
+          "p50": 16.59999999999991,
+          "p95": 33.29999999999973,
+          "max": 1000,
+          "frames": 114
+        },
+        "maxTex": 16
+      },
+      "hard-surface-closeup": {
+        "window": "1600x1000@2x",
+        "canvas": {
+          "width": 2496,
+          "height": 1288,
+          "clientWidth": 1248,
+          "clientHeight": 644,
+          "dpr": 2
+        },
+        "compileMs": 129,
+        "cold": {
+          "mean": 39.04571428571428,
+          "p50": 8.399999999999864,
+          "p95": 266.70000000000005,
+          "max": 308.2999999999997,
+          "frames": 35
+        },
+        "warm": {
+          "mean": 68.95686274509804,
+          "p50": 32.20000000000027,
+          "p95": 91.39999999999964,
+          "max": 1020.8000000000002,
+          "frames": 51
+        },
+        "maxTex": 16
+      }
+    }
+  },
+  "referenceShots": {
+    "hard-surface-closeup": {
+      "export2k64f": {
+        "ms": 8723,
+        "warmMs": 904,
+        "warmShotMs": 8212,
+        "marks": [
+          [
+            120,
+            130,
+            7784
+          ],
+          [
+            124,
+            130,
+            8136
+          ],
+          [
+            128,
+            130,
+            8487
+          ],
+          [
+            129,
+            130,
+            8575
+          ],
+          [
+            130,
+            130,
+            8722
+          ]
+        ],
+        "width": 2048,
+        "height": 1365,
+        "bytes": 3397549,
+        "type": "image/png",
+        "shadowFallback": false
+      },
+      "export2k64fBase": {
+        "ms": 8547,
+        "warmMs": 835,
+        "warmShotMs": 8262,
+        "marks": [
+          [
+            120,
+            130,
+            7530
+          ],
+          [
+            124,
+            130,
+            7914
+          ],
+          [
+            128,
+            130,
+            8298
+          ],
+          [
+            129,
+            130,
+            8396
+          ],
+          [
+            130,
+            130,
+            8547
+          ]
+        ],
+        "width": 2048,
+        "height": 1365,
+        "bytes": 2992168,
+        "type": "image/png",
+        "shadowFallback": false
+      },
+      "view1k16f": {
+        "ms": 3230,
+        "warmMs": 866,
+        "warmShotMs": 2708,
+        "marks": [
+          [
+            72,
+            82,
+            2942
+          ],
+          [
+            76,
+            82,
+            3049
+          ],
+          [
+            80,
+            82,
+            3158
+          ],
+          [
+            81,
+            82,
+            3184
+          ],
+          [
+            82,
+            82,
+            3229
+          ]
+        ],
+        "width": 1024,
+        "height": 683,
+        "bytes": 1185272,
+        "type": "image/png",
+        "shadowFallback": false
+      },
+      "view1k16fBase": {
+        "ms": 2898,
+        "warmMs": 840,
+        "warmShotMs": 2405,
+        "marks": [
+          [
+            72,
+            82,
+            2585
+          ],
+          [
+            76,
+            82,
+            2705
+          ],
+          [
+            80,
+            82,
+            2819
+          ],
+          [
+            81,
+            82,
+            2848
+          ],
+          [
+            82,
+            82,
+            2898
+          ]
+        ],
+        "width": 1024,
+        "height": 683,
+        "bytes": 1094018,
+        "type": "image/png",
+        "shadowFallback": false
+      }
+    },
+    "grounded-objects": {
+      "export2k64f": {
+        "ms": 8398,
+        "warmMs": 858,
+        "warmShotMs": 7922,
+        "marks": [
+          [
+            120,
+            130,
+            7515
+          ],
+          [
+            124,
+            130,
+            7853
+          ],
+          [
+            128,
+            130,
+            8192
+          ],
+          [
+            129,
+            130,
+            8278
+          ],
+          [
+            130,
+            130,
+            8398
+          ]
+        ],
+        "width": 2048,
+        "height": 1365,
+        "bytes": 1921948,
+        "type": "image/png",
+        "shadowFallback": false
+      },
+      "export2k64fBase": {
+        "ms": 8805,
+        "warmMs": 876,
+        "warmShotMs": 7922,
+        "marks": [
+          [
+            120,
+            130,
+            7887
+          ],
+          [
+            124,
+            130,
+            8242
+          ],
+          [
+            128,
+            130,
+            8594
+          ],
+          [
+            129,
+            130,
+            8682
+          ],
+          [
+            130,
+            130,
+            8804
+          ]
+        ],
+        "width": 2048,
+        "height": 1365,
+        "bytes": 1700640,
+        "type": "image/png",
+        "shadowFallback": false
+      },
+      "view1k16f": {
+        "ms": 3311,
+        "warmMs": 881,
+        "warmShotMs": 2858,
+        "marks": [
+          [
+            72,
+            82,
+            3036
+          ],
+          [
+            76,
+            82,
+            3140
+          ],
+          [
+            80,
+            82,
+            3245
+          ],
+          [
+            81,
+            82,
+            3272
+          ],
+          [
+            82,
+            82,
+            3311
+          ]
+        ],
+        "width": 1024,
+        "height": 683,
+        "bytes": 762245,
+        "type": "image/png",
+        "shadowFallback": false
+      },
+      "view1k16fBase": {
+        "ms": 3087,
+        "warmMs": 886,
+        "warmShotMs": 2494,
+        "marks": [
+          [
+            72,
+            82,
+            2805
+          ],
+          [
+            76,
+            82,
+            2914
+          ],
+          [
+            80,
+            82,
+            3022
+          ],
+          [
+            81,
+            82,
+            3049
+          ],
+          [
+            82,
+            82,
+            3087
+          ]
+        ],
+        "width": 1024,
+        "height": 683,
+        "bytes": 718576,
+        "type": "image/png",
+        "shadowFallback": false
+      }
+    },
+    "area-studio": {
+      "export2k64f": {
+        "ms": 5066,
+        "warmMs": 881,
+        "warmShotMs": 4837,
+        "marks": [
+          [
+            120,
+            130,
+            4664
+          ],
+          [
+            124,
+            130,
+            4816
+          ],
+          [
+            128,
+            130,
+            4964
+          ],
+          [
+            129,
+            130,
+            5001
+          ],
+          [
+            130,
+            130,
+            5065
+          ]
+        ],
+        "width": 2048,
+        "height": 1365,
+        "bytes": 1092015,
+        "type": "image/png",
+        "shadowFallback": false
+      },
+      "export2k64fBase": {
+        "ms": 4875,
+        "warmMs": 920,
+        "warmShotMs": 4713,
+        "marks": [
+          [
+            120,
+            130,
+            4431
+          ],
+          [
+            124,
+            130,
+            4599
+          ],
+          [
+            128,
+            130,
+            4768
+          ],
+          [
+            129,
+            130,
+            4810
+          ],
+          [
+            130,
+            130,
+            4875
+          ]
+        ],
+        "width": 2048,
+        "height": 1365,
+        "bytes": 1034259,
+        "type": "image/png",
+        "shadowFallback": false
+      },
+      "view1k16f": {
+        "ms": 2699,
+        "warmMs": 882,
+        "warmShotMs": 2615,
+        "marks": [
+          [
+            72,
+            82,
+            2545
+          ],
+          [
+            76,
+            82,
+            2602
+          ],
+          [
+            80,
+            82,
+            2660
+          ],
+          [
+            81,
+            82,
+            2675
+          ],
+          [
+            82,
+            82,
+            2699
+          ]
+        ],
+        "width": 1024,
+        "height": 683,
+        "bytes": 515783,
+        "type": "image/png",
+        "shadowFallback": false
+      },
+      "view1k16fBase": {
+        "ms": 2361,
+        "warmMs": 875,
+        "warmShotMs": 2226,
+        "marks": [
+          [
+            72,
+            82,
+            2196
+          ],
+          [
+            76,
+            82,
+            2259
+          ],
+          [
+            80,
+            82,
+            2320
+          ],
+          [
+            81,
+            82,
+            2335
+          ],
+          [
+            82,
+            82,
+            2360
+          ]
+        ],
+        "width": 1024,
+        "height": 683,
+        "bytes": 506297,
+        "type": "image/png",
+        "shadowFallback": false
+      }
+    }
+  },
+  "stress20M": {
+    "triangles": 20115680,
+    "instances": 2000,
+    "tier": "full",
+    "traceReadyMs": 6986,
+    "q4": {
+      "warmMs": 487,
+      "prepareMs": 1,
+      "firstDrawCpuMs": 2107,
+      "loopMs": 35095,
+      "perFrameMs": 531.7,
+      "shootMs": 35582,
+      "frames": 66,
+      "bytes": 205744,
+      "shadowFallback": false
+    },
+    "base": {
+      "warmMs": 1208,
+      "prepareMs": 0,
+      "firstDrawCpuMs": 1386,
+      "loopMs": 33749,
+      "perFrameMs": 511.3,
+      "shootMs": 34957,
+      "frames": 66,
+      "bytes": 201322,
+      "shadowFallback": false
+    },
+    "shadowMaskOverheadPerFrameMs": 20.4,
+    "target35sMet": false
+  }
+}

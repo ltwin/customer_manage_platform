@@ -515,7 +515,7 @@ func TestRateLimitedResponseAndEventExposeOnlyAllowlistedMetadata(t *testing.T) 
 		{name: "ceil seconds", retryAfter: 1250 * time.Millisecond, wantHeader: "2"},
 		{name: "minimum one", retryAfter: 0, wantHeader: "1"},
 	} {
-		test := test
+
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			fixture := newAuthHTTPFixture(t, true)
@@ -572,7 +572,7 @@ func TestCookieMutatingAuthEndpointsRejectUntrustedOriginBeforeApplication(t *te
 		{name: "logout", method: http.MethodPost, path: "/api/v1/auth/logout", cookie: syntheticBearerWire()},
 	}
 	for _, test := range tests {
-		test := test
+
 		for _, origin := range []string{"", "https://wrong.example.invalid"} {
 			t.Run(test.name+"/origin="+origin, func(t *testing.T) {
 				fixture := newAuthHTTPFixture(t, true)
@@ -805,7 +805,7 @@ func TestPasswordRoutesOriginCookieAndErrorMatrix(t *testing.T) {
 		{name: "reset", path: "/api/v1/auth/password/reset", body: `{"token":"` + syntheticBearerWire() + `","new_password":"new-password-1"}`},
 		{name: "change", path: "/api/v1/auth/password/change", body: `{"current_password":"` + testPassword + `","new_password":"new-password-1"}`},
 	} {
-		operation := operation
+
 		for _, origin := range []string{"", "https://wrong.example.invalid"} {
 			t.Run(operation.name+"/origin="+origin, func(t *testing.T) {
 				fixture := newAuthHTTPFixture(t, true)
@@ -919,7 +919,7 @@ func TestMalformedActionTokensDoNotReachLimiterOrRepository(t *testing.T) {
 		strings.Repeat("a", 32) + "." + secret[:len(secret)-1],
 		strings.Repeat("a", 32) + "." + secret + "A",
 	} {
-		token := token
+
 		t.Run(fmt.Sprintf("wire_length_%d", len(token)), func(t *testing.T) {
 			t.Parallel()
 			fixture := newAuthHTTPFixture(t, true)

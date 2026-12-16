@@ -1,0 +1,144 @@
+{
+  "machine": {
+    "model": "Mac16,8",
+    "chip": "Apple M4 Pro",
+    "os": "darwin 27.2.1"
+  },
+  "chromium": "145.0.7632.6",
+  "sunPlus4": {
+    "orderFrames1": 18,
+    "orderFrames2": 18,
+    "orderFrames3": 18,
+    "shot2PrepareRan": true,
+    "mem1": {
+      "attributes": 55,
+      "attributesSize": 112872,
+      "geometries": 29,
+      "indexAttributes": 18,
+      "indexAttributesSize": 81384,
+      "indirectStorageAttributes": 0,
+      "indirectStorageAttributesSize": 0,
+      "programs": 42,
+      "programsSize": 1782778,
+      "readbackBuffers": 0,
+      "readbackBuffersSize": 0,
+      "renderTargets": 11,
+      "storageAttributes": 11,
+      "storageAttributesSize": 588608,
+      "textures": 32,
+      "texturesSize": 211834575,
+      "uniformBuffers": 279,
+      "uniformBuffersSize": 89504,
+      "total": 214489721
+    },
+    "mem2": {
+      "attributes": 55,
+      "attributesSize": 112872,
+      "geometries": 29,
+      "indexAttributes": 18,
+      "indexAttributesSize": 81384,
+      "indirectStorageAttributes": 0,
+      "indirectStorageAttributesSize": 0,
+      "programs": 42,
+      "programsSize": 1782778,
+      "readbackBuffers": 0,
+      "readbackBuffersSize": 0,
+      "renderTargets": 11,
+      "storageAttributes": 11,
+      "storageAttributesSize": 588608,
+      "textures": 32,
+      "texturesSize": 211834575,
+      "uniformBuffers": 279,
+      "uniformBuffersSize": 89504,
+      "total": 214489721
+    },
+    "mem3": {
+      "attributes": 55,
+      "attributesSize": 112872,
+      "geometries": 29,
+      "indexAttributes": 18,
+      "indexAttributesSize": 81384,
+      "indirectStorageAttributes": 0,
+      "indirectStorageAttributesSize": 0,
+      "programs": 42,
+      "programsSize": 1782778,
+      "readbackBuffers": 0,
+      "readbackBuffersSize": 0,
+      "renderTargets": 11,
+      "storageAttributes": 11,
+      "storageAttributesSize": 588608,
+      "textures": 32,
+      "texturesSize": 211834575,
+      "uniformBuffers": 279,
+      "uniformBuffersSize": 89504,
+      "total": 214489721
+    },
+    "shot2MaterialRecompiles": 0,
+    "audit": {
+      "maxAllFragmentTextures": 16,
+      "materialMaxTex": 11,
+      "traceMaxTex": 16,
+      "compositeMaxTex": 15,
+      "opaqueShadowDepthBindings": 0,
+      "glassShadowDepthBindings": 6,
+      "shadowMaskTex": [
+        4,
+        4,
+        4
+      ],
+      "gatherModules": 0,
+      "filterModules": 0
+    }
+  },
+  "lightTransitions": {
+    "four_single": {
+      "frames": 20,
+      "maxAllFragmentTextures": 16,
+      "gather": [],
+      "filter": [],
+      "materialMaxTex": 8,
+      "traceMaxTex": 16,
+      "compositeMaxTex": 15,
+      "opaqueShadowDepthBindings": 0,
+      "glassShadowDepthBindings": 2
+    },
+    "five_single": {
+      "frames": 20,
+      "maxAllFragmentTextures": 16,
+      "gather": [],
+      "filter": [],
+      "materialMaxTex": 8,
+      "traceMaxTex": 16,
+      "compositeMaxTex": 15,
+      "opaqueShadowDepthBindings": 0,
+      "glassShadowDepthBindings": 2
+    },
+    "eight_single": {
+      "frames": 20,
+      "maxAllFragmentTextures": 16,
+      "gather": [],
+      "filter": [],
+      "materialMaxTex": 8,
+      "traceMaxTex": 16,
+      "compositeMaxTex": 15,
+      "opaqueShadowDepthBindings": 0,
+      "glassShadowDepthBindings": 3
+    },
+    "eight_reversed": {
+      "frames": 20,
+      "maxAllFragmentTextures": 16,
+      "gather": [],
+      "filter": [],
+      "materialMaxTex": 8,
+      "traceMaxTex": 16,
+      "compositeMaxTex": 15,
+      "opaqueShadowDepthBindings": 0,
+      "glassShadowDepthBindings": 3
+    }
+  },
+  "probesOff": {
+    "frames": 18,
+    "meanLuma": 170.33,
+    "shadowFallback": false
+  }
+}

@@ -77,6 +77,12 @@ func (env *opEnv) verifyExisting(ops []sceneOp) error {
 					add(o.Objects[i].Model)
 				}
 			}
+		case *replaceObjectsOp:
+			for i := range o.AddObjects {
+				if o.AddObjects[i].Kind == KindModelInstance {
+					add(o.AddObjects[i].Model)
+				}
+			}
 		case *setInstanceModelOp:
 			add(&o.Model)
 		case *deriveModelOp:
@@ -193,14 +199,35 @@ type commitModelOp struct {
 	Ref               string               `json:"ref"`
 	GLBUploadID       string               `json:"glb_upload_id"`
 	ThumbnailUploadID string               `json:"thumbnail_upload_id"`
-	Generator         Generator            `json:"generator"`
+	RawGenerator      json.RawMessage      `json:"generator"`
+	Generator         Generator            `json:"-"`
 	Manifest          creativeglb.Manifest `json:"manifest"`
 	NameHint          string               `json:"name_hint,omitempty"`
 	BaseContentID     string               `json:"base_content_id,omitempty"`
 	Faces             *Faces               `json:"faces,omitempty"`
+	Merge             *ModelMerge          `json:"merge,omitempty"`
 }
 
 func (op *commitModelOp) touched(Scene, map[string]int) ([]string, error) { return nil, nil }
+
+func (op *commitModelOp) checkGeneratorAndMerge() (Generator, error) {
+	if op.Generator.Merged() {
+		if !slices.Contains(mounts, op.Generator.Mount) {
+			return Generator{}, invalid("mount 须为 floor、wall、ceiling 或 free")
+		}
+		if op.BaseContentID != "" {
+			return Generator{}, invalid("合并的模型不能指定 base_content_id")
+		}
+		if op.Merge != nil && (op.Merge.SourceCount < 2 || op.Merge.SourceCount > maxObjects) {
+			return Generator{}, invalid("merge.source_count 须在 2…%d 之间", maxObjects)
+		}
+		return Generator{Language: languageMerged, Mount: op.Generator.Mount}, nil
+	}
+	if op.Merge != nil {
+		return Generator{}, invalid("只有合并的模型（language = merged）能携带 merge")
+	}
+	return checkGenerator(op.Generator)
+}
 
 func (op *commitModelOp) apply(env *opEnv, _ *Scene, _ *changeSet) error {
 	if err := env.checkRef(op.Ref); err != nil {
@@ -209,7 +236,7 @@ func (op *commitModelOp) apply(env *opEnv, _ *Scene, _ *changeSet) error {
 	if utf8.RuneCountInString(op.NameHint) > maxNameHintRunes {
 		return invalid("name_hint 不能超过 %d 个字", maxNameHintRunes)
 	}
-	generator, err := checkGenerator(op.Generator)
+	generator, err := op.checkGeneratorAndMerge()
 	if err != nil {
 		return err
 	}
@@ -231,8 +258,11 @@ func (op *commitModelOp) apply(env *opEnv, _ *Scene, _ *changeSet) error {
 	if !glbOK || !thumbOK || thumbBlob.Mime != "image/png" {
 		return invalid("缩略图须为 PNG 图片")
 	}
-	// Code models carry no bones (scene-pose-system child 3).
+	// Code and merged models carry no bones.
 	if staged.Manifest.Skeleton != nil {
+		if generator.Merged() {
+			return invalid("合并的模型不能带骨骼：上传 %s 的 GLB 有 skins", op.GLBUploadID)
+		}
 		return invalid("代码模型不能带骨骼：上传 %s 的 GLB 有 skins", op.GLBUploadID)
 	}
 	if !op.Manifest.Matches(staged.Manifest) {
@@ -241,7 +271,7 @@ func (op *commitModelOp) apply(env *opEnv, _ *Scene, _ *changeSet) error {
 	if err := checkFaces(op.Faces, slotIDs(staged.Manifest), false); err != nil {
 		return err
 	}
-	payload := ModelPayload{Format: "glb", Generator: &generator, Manifest: staged.Manifest, NameHint: op.NameHint, Faces: op.Faces}
+	payload := ModelPayload{Format: "glb", Generator: &generator, Manifest: staged.Manifest, NameHint: op.NameHint, Faces: op.Faces, Merge: op.Merge}
 	objects := []creativecontent.ObjectBinding{{Role: "original", BlobID: glbBlob.BlobID}, {Role: "thumbnail", BlobID: thumbBlob.BlobID}}
 	if err := env.writeModel(op.Ref, payload, glbStaged.DeclarationID, op.BaseContentID, objects); err != nil {
 		return err
@@ -288,7 +318,7 @@ func (op *deriveModelOp) apply(env *opEnv, _ *Scene, _ *changeSet) error {
 	if !glbOK || !thumbOK {
 		return modelUnavailable(src.ID)
 	}
-	payload := ModelPayload{Format: "glb", Generator: p.Generator, Manifest: p.Manifest, NameHint: p.NameHint, Faces: op.Faces, Import: p.Import, Rig: p.Rig}
+	payload := ModelPayload{Format: "glb", Generator: p.Generator, Manifest: p.Manifest, NameHint: p.NameHint, Faces: op.Faces, Import: p.Import, Merge: p.Merge, Rig: p.Rig}
 	objects := []creativecontent.ObjectBinding{{Role: "original", BlobID: glbBlob.BlobID}, {Role: "thumbnail", BlobID: thumbBlob.BlobID}}
 	return env.writeModel(op.Ref, payload, src.DeclarationID, op.BaseContentID, objects)
 }

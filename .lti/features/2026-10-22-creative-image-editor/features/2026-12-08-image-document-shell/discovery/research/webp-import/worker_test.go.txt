@@ -1,0 +1,108 @@
+// Linux-only benchmark injected with go test -overlay. No DB, network, or writes.
+package creativeimagedoc
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func workerFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// Reconstruct the browser digest in raster order, including repeated slots.
+func workerDigest(t *testing.T, name string) string {
+	var ref struct {
+		Width, Height int
+		Tiles         map[string]string
+	}
+	if err := json.Unmarshal(workerFile(t, "/inputs/"+name+".json"), &ref); err != nil {
+		t.Fatal(err)
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "%dx%d\n", ref.Width, ref.Height)
+	for y := 0; y*sourceEdge < ref.Height; y++ {
+		for x := 0; x*sourceEdge < ref.Width; x++ {
+			key := fmt.Sprintf("%d,%d", x, y)
+			if hash, ok := ref.Tiles[key]; ok {
+				fmt.Fprintf(h, "%s:%s\n", key, hash)
+				delete(ref.Tiles, key)
+			}
+		}
+	}
+	if len(ref.Tiles) != 0 || !validDimensions(ref.Width, ref.Height) {
+		t.Fatal("invalid fixture")
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+func workerCPU(t *testing.T) int64 {
+	var usage syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &usage); err != nil {
+		t.Fatal(err)
+	}
+	return (usage.Utime.Nano() + usage.Stime.Nano()) / 1e6
+}
+
+func TestIsolatedWebP(t *testing.T) {
+	// The parent supplies the same start barrier for each concurrent process.
+	start, err := strconv.ParseInt(os.Getenv("START_MS"), 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Until(time.UnixMilli(start)))
+	batch := time.Now()
+	for _, job := range strings.Split(os.Getenv("JOBS"), ",") {
+		name, mode, _ := strings.Cut(job, ":")
+		want := workerDigest(t, name)
+		data := workerFile(t, "/inputs/"+name+".webp")
+		if len(data) > MaxSourceBytes {
+			t.Fatal("oversized source")
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		switch mode {
+		case "mismatch":
+			want = strings.Repeat("0", 64)
+		case "truncated":
+			data = data[:len(data)/2]
+		case "canceled":
+			cancel()
+		case "":
+		default:
+			t.Fatal("unknown mode")
+		}
+		cpu := workerCPU(t)
+		begin := time.Now()
+		tiles, err := decodeSource(ctx, data, want)
+		elapsed := time.Since(begin)
+		cpu = workerCPU(t) - cpu
+		cancel()
+		if mode == "" {
+			if err != nil || len(tiles) == 0 {
+				t.Fatalf("%s: %v, tiles=%d", job, err, len(tiles))
+			}
+		} else if len(tiles) != 0 || !errors.Is(err, errSourceFallback) && !errors.Is(err, context.Canceled) {
+			t.Fatalf("%s: unexpected result: %v", job, err)
+		}
+		wire := 0
+		for _, tile := range tiles {
+			wire += len(tile.wire)
+		}
+		fmt.Printf("JOB %s wall_ms=%d cpu_ms=%d tiles=%d wire=%d\n", job, elapsed.Milliseconds(), cpu, len(tiles), wire)
+	}
+	fmt.Printf("BATCH start_ms=%d elapsed_ms=%d peak_bytes=%s", batch.UnixMilli(), time.Since(batch).Milliseconds(), workerFile(t, "/sys/fs/cgroup/memory.peak"))
+}

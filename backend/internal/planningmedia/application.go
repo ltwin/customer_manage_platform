@@ -918,7 +918,8 @@ func (a *Application) OpenDisplay(ctx context.Context, scope store.AccountScope,
 		var bindingID any
 		var uploadContextPlanID any = planID
 		binding, bindingErr := a.repo.FindActiveBindingForPlan(ctx, tx, assetID, asset.CurrentGeneration, planID)
-		if bindingErr == nil {
+		switch {
+		case bindingErr == nil:
 			if binding.PlanID != planID {
 				return ErrNotFound
 			}
@@ -931,9 +932,9 @@ func (a *Application) OpenDisplay(ctx context.Context, scope store.AccountScope,
 			anchor = "binding"
 			bindingID = binding.ID
 			uploadContextPlanID = nil
-		} else if !errors.Is(bindingErr, ErrNotFound) {
+		case !errors.Is(bindingErr, ErrNotFound):
 			return bindingErr
-		} else {
+		default:
 			if asset.State == AssetActive {
 				return ErrAssetState
 			}
@@ -1025,7 +1026,8 @@ func (a *Application) ReadDisplay(ctx context.Context, scope store.AccountScope,
 		var bindingID any
 		var uploadContextPlanID any = planID
 		binding, bindingErr := a.repo.FindActiveBindingForPlan(ctx, tx, assetID, asset.CurrentGeneration, planID)
-		if bindingErr == nil {
+		switch {
+		case bindingErr == nil:
 			if err := ValidatePurpose(rights, binding.Purpose); err != nil {
 				return err
 			}
@@ -1035,9 +1037,9 @@ func (a *Application) ReadDisplay(ctx context.Context, scope store.AccountScope,
 			anchor = "binding"
 			bindingID = binding.ID
 			uploadContextPlanID = nil
-		} else if !errors.Is(bindingErr, ErrNotFound) {
+		case !errors.Is(bindingErr, ErrNotFound):
 			return bindingErr
-		} else {
+		default:
 			if asset.State == AssetActive {
 				return ErrAssetState
 			}

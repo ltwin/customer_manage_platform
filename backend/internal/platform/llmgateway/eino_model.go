@@ -224,8 +224,7 @@ func closeObjects(node any) {
 		}
 	}
 	for _, key := range []string{"properties", "items"} {
-		switch child := object[key].(type) {
-		case map[string]any:
+		if child, ok := object[key].(map[string]any); ok {
 			if key == "properties" {
 				for _, value := range child {
 					closeObjects(value)

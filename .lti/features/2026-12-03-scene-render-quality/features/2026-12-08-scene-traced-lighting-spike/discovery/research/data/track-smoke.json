@@ -1,0 +1,25 @@
+{
+  "track": "smoke",
+  "outName": "track-smoke",
+  "cold": false,
+  "forceWebGL": false,
+  "reversedZ": false,
+  "elapsedSec": 0.6,
+  "chromium": "145.0.7632.6",
+  "consoleErrors": [],
+  "output": {
+    "ok": true,
+    "backend": "webgpu",
+    "traceState": {
+      "state": "ready",
+      "tier": "full",
+      "pending": 0
+    },
+    "probeLevels": 3,
+    "wgsl": {
+      "total": 5,
+      "maxFragTex": 1,
+      "maxCompTex": 8
+    }
+  }
+}

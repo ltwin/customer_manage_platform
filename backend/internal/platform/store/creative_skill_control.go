@@ -25,12 +25,8 @@ import (
 // about who may see what is enforced.
 func (sc TxAccountScope) SkillControlView() txcap.SkillControlView {
 	return txcap.BindSkillControlView(txcap.SkillControlOps{
-		Lock: func(ctx context.Context, versionID string) error {
-			return sc.lockSkillVersion(ctx, versionID)
-		},
-		Read: func(ctx context.Context, versionID string) (txcap.SkillControl, bool, error) {
-			return sc.readSkillControl(ctx, versionID)
-		},
+		Lock: sc.lockSkillVersion,
+		Read: sc.readSkillControl,
 	})
 }
 

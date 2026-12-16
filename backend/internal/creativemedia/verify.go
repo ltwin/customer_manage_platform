@@ -23,7 +23,7 @@ import (
 	"github.com/gabriel-vasile/mimetype"
 	"github.com/samson/customer-manage-platform/backend/internal/creativeglb"
 	"github.com/samson/customer-manage-platform/backend/internal/creativepalette"
-	_ "golang.org/x/image/webp"
+	_ "golang.org/x/image/webp" // register WebP decoder for image.DecodeConfig
 )
 
 // Format is one enabled MIME/container combination. Video and audio entries

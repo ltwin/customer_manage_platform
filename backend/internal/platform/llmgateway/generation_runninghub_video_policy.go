@@ -57,183 +57,20 @@ func runningHubVideoOutputPolicy() GenerationOutputPolicy {
 }
 
 func runningHubMiniMaxH3Policy(currency string) (GenerationPolicy, error) {
-	textParamsSchema := map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"properties": map[string]any{
-			"generation_mode": map[string]any{"type": "string", "enum": []string{"reference"}},
-			"aspect_ratio":    map[string]any{"type": "string", "enum": runningHubVideoFixedRatios()},
-			"resolution":      map[string]any{"type": "string", "enum": runningHubVideoResolutions()},
-			"duration":        map[string]any{"type": "string", "enum": runningHubVideoDurations()},
-		},
-	}
-	textSchema, err := generationInputSchema([]string{"text"}, textParamsSchema)
+	textMode, err := miniMaxVideoMode("text_to_video", []string{"text"}, runningHubVideoFixedRatios())
 	if err != nil {
 		return GenerationPolicy{}, err
 	}
-	multiParamsSchema := map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"properties": map[string]any{
-			"generation_mode": map[string]any{"type": "string", "enum": []string{"reference"}},
-			"aspect_ratio":    map[string]any{"type": "string", "enum": runningHubVideoMultimodalRatios()},
-			"resolution":      map[string]any{"type": "string", "enum": runningHubVideoResolutions()},
-			"duration":        map[string]any{"type": "string", "enum": runningHubVideoDurations()},
-		},
-	}
-	multiSchema, err := generationInputSchema([]string{"image", "video", "audio", "text"}, multiParamsSchema)
+	multiMode, err := miniMaxVideoMode("multimodal_to_video", []string{"image", "video", "audio", "text"}, runningHubVideoMultimodalRatios())
 	if err != nil {
 		return GenerationPolicy{}, err
 	}
-	// 首尾帧模式显式要求 generation_mode=frames 且无默认值，避免省略 generation_mode 时与全能参考模式歧义。
-	framesParamsSchema := map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"required":             []string{"generation_mode"},
-		"properties": map[string]any{
-			"generation_mode": map[string]any{"type": "string", "enum": []string{"frames"}},
-			"resolution":      map[string]any{"type": "string", "enum": runningHubVideoResolutions()},
-			"duration":        map[string]any{"type": "string", "enum": runningHubVideoDurations()},
-		},
-	}
-	framesSchema, err := generationInputSchema([]string{"image", "text"}, framesParamsSchema)
+	multiMode.Rules = miniMaxMultimodalRules()
+	framesMode, err := miniMaxVideoMode("image_to_video", []string{"image", "text"}, nil)
 	if err != nil {
 		return GenerationPolicy{}, err
 	}
-	refParams := map[string]GenerationFactType{
-		"generation_mode": {Type: "string"},
-		"aspect_ratio":    {Type: "string"},
-		"resolution":      {Type: "string"},
-		"duration":        {Type: "string"},
-	}
-	refDefaults := map[string]json.RawMessage{
-		"generation_mode": json.RawMessage(`"reference"`),
-		"aspect_ratio":    json.RawMessage(`"16:9"`),
-		"resolution":      json.RawMessage(`"2K"`),
-		"duration":        json.RawMessage(`"5"`),
-	}
-	framesParams := map[string]GenerationFactType{
-		"generation_mode": {Type: "string"},
-		"resolution":      {Type: "string"},
-		"duration":        {Type: "string"},
-	}
-	framesDefaults := map[string]json.RawMessage{
-		"resolution": json.RawMessage(`"2K"`),
-		"duration":   json.RawMessage(`"5"`),
-	}
-	imageMIMEs := []json.RawMessage{
-		json.RawMessage(`"image/jpeg"`),
-		json.RawMessage(`"image/png"`),
-		json.RawMessage(`"image/webp"`),
-	}
-	videoMIMEs := []json.RawMessage{json.RawMessage(`"video/mp4"`)}
-	audioMIMEs := []json.RawMessage{
-		json.RawMessage(`"audio/mpeg"`),
-		json.RawMessage(`"audio/wav"`),
-	}
-	textMode := GenerationPolicyMode{
-		Definition: GenerationModeDefinition{
-			Key:         "text_to_video",
-			Version:     "1",
-			Kind:        GenerationVideo,
-			InputSchema: textSchema,
-		},
-		Parameters: refParams,
-		Defaults:   refDefaults,
-		Pricing:    []GenerationPriceComponent{},
-		Output:     runningHubVideoOutputPolicy(),
-	}
-	multiMode := GenerationPolicyMode{
-		Definition: GenerationModeDefinition{
-			Key:         "multimodal_to_video",
-			Version:     "1",
-			Kind:        GenerationVideo,
-			InputSchema: multiSchema,
-		},
-		Parameters: refParams,
-		Defaults:   refDefaults,
-		Pricing:    []GenerationPriceComponent{},
-		Output:     runningHubVideoOutputPolicy(),
-		Rules: []GenerationConstraint{
-			{
-				ID: "has_media_reference",
-				Assert: GenerationCondition{
-					Op: "any",
-					Children: []GenerationCondition{
-						{Op: "gte", Ref: GenerationValueRef{Source: "references", Aggregate: "count", Kind: GenerationImage, Role: "reference", Unit: "count"}, Values: []json.RawMessage{json.RawMessage(`1`)}},
-						{Op: "gte", Ref: GenerationValueRef{Source: "references", Aggregate: "count", Kind: GenerationVideo, Role: "reference", Unit: "count"}, Values: []json.RawMessage{json.RawMessage(`1`)}},
-						{Op: "gte", Ref: GenerationValueRef{Source: "references", Aggregate: "count", Kind: GenerationAudio, Role: "reference", Unit: "count"}, Values: []json.RawMessage{json.RawMessage(`1`)}},
-					},
-				},
-			},
-			{
-				ID:     "reference_count",
-				Assert: GenerationCondition{Op: "lte", Ref: GenerationValueRef{Source: "references", Aggregate: "count", Kind: GenerationImage, Role: "reference", Unit: "count"}, Values: []json.RawMessage{json.RawMessage(`9`)}},
-			},
-			{
-				ID:     "reference_format",
-				Assert: GenerationCondition{Op: "in", Ref: GenerationValueRef{Source: "references", Aggregate: "each", Field: "mime", Kind: GenerationImage, Role: "reference"}, Values: imageMIMEs},
-			},
-			{
-				ID:     "reference_bytes",
-				Assert: GenerationCondition{Op: "lte", Ref: GenerationValueRef{Source: "references", Aggregate: "each", Field: "bytes", Kind: GenerationImage, Role: "reference", Unit: "byte"}, Values: []json.RawMessage{json.RawMessage(fmt.Sprint(runningHubVideoImageMaxBytes))}},
-			},
-			{
-				ID:     "video_reference_count",
-				Assert: GenerationCondition{Op: "lte", Ref: GenerationValueRef{Source: "references", Aggregate: "count", Kind: GenerationVideo, Role: "reference", Unit: "count"}, Values: []json.RawMessage{json.RawMessage(`3`)}},
-			},
-			{
-				ID:     "video_reference_format",
-				Assert: GenerationCondition{Op: "in", Ref: GenerationValueRef{Source: "references", Aggregate: "each", Field: "mime", Kind: GenerationVideo, Role: "reference"}, Values: videoMIMEs},
-			},
-			{
-				ID:     "video_reference_bytes",
-				Assert: GenerationCondition{Op: "lte", Ref: GenerationValueRef{Source: "references", Aggregate: "each", Field: "bytes", Kind: GenerationVideo, Role: "reference", Unit: "byte"}, Values: []json.RawMessage{json.RawMessage(fmt.Sprint(runningHubVideoMaxBytes))}},
-			},
-			{
-				ID:     "audio_reference_count",
-				Assert: GenerationCondition{Op: "lte", Ref: GenerationValueRef{Source: "references", Aggregate: "count", Kind: GenerationAudio, Role: "reference", Unit: "count"}, Values: []json.RawMessage{json.RawMessage(`3`)}},
-			},
-			{
-				ID:     "audio_reference_format",
-				Assert: GenerationCondition{Op: "in", Ref: GenerationValueRef{Source: "references", Aggregate: "each", Field: "mime", Kind: GenerationAudio, Role: "reference"}, Values: audioMIMEs},
-			},
-			{
-				ID:     "audio_reference_bytes",
-				Assert: GenerationCondition{Op: "lte", Ref: GenerationValueRef{Source: "references", Aggregate: "each", Field: "bytes", Kind: GenerationAudio, Role: "reference", Unit: "byte"}, Values: []json.RawMessage{json.RawMessage(fmt.Sprint(runningHubAudioMaxBytes))}},
-			},
-		},
-	}
-	framesMode := GenerationPolicyMode{
-		Definition: GenerationModeDefinition{
-			Key:         "image_to_video",
-			Version:     "1",
-			Kind:        GenerationVideo,
-			InputSchema: framesSchema,
-		},
-		Parameters: framesParams,
-		Defaults:   framesDefaults,
-		Pricing:    []GenerationPriceComponent{},
-		Output:     runningHubVideoOutputPolicy(),
-		Rules: []GenerationConstraint{
-			{
-				ID:     "reference_image_min",
-				Assert: GenerationCondition{Op: "gte", Ref: GenerationValueRef{Source: "references", Aggregate: "count", Kind: GenerationImage, Role: "reference", Unit: "count"}, Values: []json.RawMessage{json.RawMessage(`1`)}},
-			},
-			{
-				ID:     "reference_count",
-				Assert: GenerationCondition{Op: "lte", Ref: GenerationValueRef{Source: "references", Aggregate: "count", Kind: GenerationImage, Role: "reference", Unit: "count"}, Values: []json.RawMessage{json.RawMessage(`2`)}},
-			},
-			{
-				ID:     "reference_format",
-				Assert: GenerationCondition{Op: "in", Ref: GenerationValueRef{Source: "references", Aggregate: "each", Field: "mime", Kind: GenerationImage, Role: "reference"}, Values: imageMIMEs},
-			},
-			{
-				ID:     "reference_bytes",
-				Assert: GenerationCondition{Op: "lte", Ref: GenerationValueRef{Source: "references", Aggregate: "each", Field: "bytes", Kind: GenerationImage, Role: "reference", Unit: "byte"}, Values: []json.RawMessage{json.RawMessage(fmt.Sprint(runningHubVideoImageMaxBytes))}},
-			},
-		},
-	}
+	framesMode.Rules = miniMaxFrameRules()
 	def := GenerationPolicyDefinition{
 		EngineVersion:  GenerationPolicyEngineVersion,
 		Version:        RunningHubMiniMaxH3PolicyVersion,
@@ -265,4 +102,114 @@ func compileRunningHubVideoPolicy(def GenerationPolicyDefinition, target Generat
 		return GenerationPolicy{}, err
 	}
 	return GenerationPolicy{Definition: compiled.Definition(), Target: target, Policy: compiled}, nil
+}
+
+// 全能参考的两条路径共享默认参数。首尾帧必须显式指定模式，且不接受画幅参数。
+func miniMaxVideoMode(key string, kinds, ratios []string) (GenerationPolicyMode, error) {
+	fields := map[string]any{
+		"resolution": map[string]any{"type": "string", "enum": runningHubVideoResolutions()},
+		"duration":   map[string]any{"type": "string", "enum": runningHubVideoDurations()},
+	}
+	params := map[string]any{"type": "object", "additionalProperties": false, "properties": fields}
+	defaults := map[string]json.RawMessage{"resolution": json.RawMessage(`"2K"`), "duration": json.RawMessage(`"5"`)}
+	if key == "image_to_video" {
+		params["required"] = []string{"generation_mode"}
+		fields["generation_mode"] = map[string]any{"type": "string", "enum": []string{"frames"}}
+	} else {
+		fields["generation_mode"] = map[string]any{"type": "string", "enum": []string{"reference"}}
+		fields["aspect_ratio"] = map[string]any{"type": "string", "enum": ratios}
+		defaults["generation_mode"] = json.RawMessage(`"reference"`)
+		defaults["aspect_ratio"] = json.RawMessage(`"16:9"`)
+	}
+	schema, err := generationInputSchema(kinds, params)
+	if err != nil {
+		return GenerationPolicyMode{}, err
+	}
+	types := make(map[string]GenerationFactType, len(fields))
+	for name := range fields {
+		types[name] = GenerationFactType{Type: "string"}
+	}
+	return GenerationPolicyMode{
+		Definition: GenerationModeDefinition{Key: key, Version: "1", Kind: GenerationVideo, InputSchema: schema},
+		Parameters: types, Defaults: defaults, Pricing: []GenerationPriceComponent{}, Output: runningHubVideoOutputPolicy(),
+	}, nil
+}
+
+func miniMaxImageMIMEs() []json.RawMessage {
+	return []json.RawMessage{json.RawMessage(`"image/jpeg"`), json.RawMessage(`"image/png"`), json.RawMessage(`"image/webp"`)}
+}
+
+func miniMaxMultimodalRules() []GenerationConstraint {
+	videoMIMEs := []json.RawMessage{json.RawMessage(`"video/mp4"`)}
+	audioMIMEs := []json.RawMessage{json.RawMessage(`"audio/mpeg"`), json.RawMessage(`"audio/wav"`)}
+	return []GenerationConstraint{
+		{
+			ID: "has_media_reference",
+			Assert: GenerationCondition{
+				Op: "any",
+				Children: []GenerationCondition{
+					{Op: "gte", Ref: GenerationValueRef{Source: "references", Aggregate: "count", Kind: GenerationImage, Role: "reference", Unit: "count"}, Values: []json.RawMessage{json.RawMessage(`1`)}},
+					{Op: "gte", Ref: GenerationValueRef{Source: "references", Aggregate: "count", Kind: GenerationVideo, Role: "reference", Unit: "count"}, Values: []json.RawMessage{json.RawMessage(`1`)}},
+					{Op: "gte", Ref: GenerationValueRef{Source: "references", Aggregate: "count", Kind: GenerationAudio, Role: "reference", Unit: "count"}, Values: []json.RawMessage{json.RawMessage(`1`)}},
+				},
+			},
+		},
+		{
+			ID:     "reference_count",
+			Assert: GenerationCondition{Op: "lte", Ref: GenerationValueRef{Source: "references", Aggregate: "count", Kind: GenerationImage, Role: "reference", Unit: "count"}, Values: []json.RawMessage{json.RawMessage(`9`)}},
+		},
+		{
+			ID:     "reference_format",
+			Assert: GenerationCondition{Op: "in", Ref: GenerationValueRef{Source: "references", Aggregate: "each", Field: "mime", Kind: GenerationImage, Role: "reference"}, Values: miniMaxImageMIMEs()},
+		},
+		{
+			ID:     "reference_bytes",
+			Assert: GenerationCondition{Op: "lte", Ref: GenerationValueRef{Source: "references", Aggregate: "each", Field: "bytes", Kind: GenerationImage, Role: "reference", Unit: "byte"}, Values: []json.RawMessage{json.RawMessage(fmt.Sprint(runningHubVideoImageMaxBytes))}},
+		},
+		{
+			ID:     "video_reference_count",
+			Assert: GenerationCondition{Op: "lte", Ref: GenerationValueRef{Source: "references", Aggregate: "count", Kind: GenerationVideo, Role: "reference", Unit: "count"}, Values: []json.RawMessage{json.RawMessage(`3`)}},
+		},
+		{
+			ID:     "video_reference_format",
+			Assert: GenerationCondition{Op: "in", Ref: GenerationValueRef{Source: "references", Aggregate: "each", Field: "mime", Kind: GenerationVideo, Role: "reference"}, Values: videoMIMEs},
+		},
+		{
+			ID:     "video_reference_bytes",
+			Assert: GenerationCondition{Op: "lte", Ref: GenerationValueRef{Source: "references", Aggregate: "each", Field: "bytes", Kind: GenerationVideo, Role: "reference", Unit: "byte"}, Values: []json.RawMessage{json.RawMessage(fmt.Sprint(runningHubVideoMaxBytes))}},
+		},
+		{
+			ID:     "audio_reference_count",
+			Assert: GenerationCondition{Op: "lte", Ref: GenerationValueRef{Source: "references", Aggregate: "count", Kind: GenerationAudio, Role: "reference", Unit: "count"}, Values: []json.RawMessage{json.RawMessage(`3`)}},
+		},
+		{
+			ID:     "audio_reference_format",
+			Assert: GenerationCondition{Op: "in", Ref: GenerationValueRef{Source: "references", Aggregate: "each", Field: "mime", Kind: GenerationAudio, Role: "reference"}, Values: audioMIMEs},
+		},
+		{
+			ID:     "audio_reference_bytes",
+			Assert: GenerationCondition{Op: "lte", Ref: GenerationValueRef{Source: "references", Aggregate: "each", Field: "bytes", Kind: GenerationAudio, Role: "reference", Unit: "byte"}, Values: []json.RawMessage{json.RawMessage(fmt.Sprint(runningHubAudioMaxBytes))}},
+		},
+	}
+}
+
+func miniMaxFrameRules() []GenerationConstraint {
+	return []GenerationConstraint{
+		{
+			ID:     "reference_image_min",
+			Assert: GenerationCondition{Op: "gte", Ref: GenerationValueRef{Source: "references", Aggregate: "count", Kind: GenerationImage, Role: "reference", Unit: "count"}, Values: []json.RawMessage{json.RawMessage(`1`)}},
+		},
+		{
+			ID:     "reference_count",
+			Assert: GenerationCondition{Op: "lte", Ref: GenerationValueRef{Source: "references", Aggregate: "count", Kind: GenerationImage, Role: "reference", Unit: "count"}, Values: []json.RawMessage{json.RawMessage(`2`)}},
+		},
+		{
+			ID:     "reference_format",
+			Assert: GenerationCondition{Op: "in", Ref: GenerationValueRef{Source: "references", Aggregate: "each", Field: "mime", Kind: GenerationImage, Role: "reference"}, Values: miniMaxImageMIMEs()},
+		},
+		{
+			ID:     "reference_bytes",
+			Assert: GenerationCondition{Op: "lte", Ref: GenerationValueRef{Source: "references", Aggregate: "each", Field: "bytes", Kind: GenerationImage, Role: "reference", Unit: "byte"}, Values: []json.RawMessage{json.RawMessage(fmt.Sprint(runningHubVideoImageMaxBytes))}},
+		},
+	}
 }

@@ -4,6 +4,23 @@ linters:
   default: standard
   enable:
     - depguard
+    # 真 Bug 与资源泄漏防护
+    - bodyclose
+    - rowserrcheck
+    - sqlclosecheck
+    - noctx
+    - nilnesserr
+    - durationcheck
+    - copyloopvar
+    # 代码坏味道精选（函数长度 funlen、认知复杂度 gocognit、深嵌套 nestif 见 .golangci-complexity.yml 增量门禁）
+    - gocritic
+    - revive
+    # Checklist 自动化与治理
+    - nolintlint
+    - forcetypeassert
+    - recvcheck
+    - goprintffuncname
+    - misspell
   settings:
     depguard:
       rules:
@@ -40,6 +57,39 @@ linters:
           deny:
             - pkg: github.com/samson/customer-manage-platform/backend/internal/reminder
               desc: CRM package 不得 import reminder
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    recvcheck:
+      exclusions:
+        # 标准 Go 惯用法：值 receiver 实现 MarshalJSON + 指针 receiver 实现 UnmarshalJSON
+        - "*.UnmarshalJSON"
+    revive:
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: empty-block
+        - name: error-return
+        - name: error-strings
+        - name: error-naming
+        - name: indent-error-flow
+        - name: superfluous-else
+        - name: unreachable-code
+        - name: unexported-return
+  exclusions:
+    generated: strict
+    rules:
+      - path: _test\.go
+        linters:
+          - bodyclose
+          - rowserrcheck
+          - sqlclosecheck
+          - noctx
+          - forcetypeassert
+          - gocritic
+          - revive
 
 formatters:
   enable:

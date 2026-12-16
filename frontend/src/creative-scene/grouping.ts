@@ -12,6 +12,7 @@ import { localUnder, worldOf } from './state/world.ts'
 // snapshot and kept in the undo step.
 
 export type ReparentOp = Extract<WireOp, { op: 'reparent_objects' }>
+export type ReplaceObjectsOp = Extract<WireOp, { op: 'replace_objects' }>
 export type Regroup = { op: WireOp; inverse: ReparentOp | null; label: string }
 /** An edit, a reason it cannot be done, or null when there is nothing to do. */
 export type GroupingResult = Regroup | { error: string } | null
@@ -199,7 +200,6 @@ export function parentToActive(objects: readonly SceneObject[], sel: Selection):
   if (!target) return null
   const roots = topmost(sel.selected.filter((id) => id !== target.id), objects).filter((id) => byID.get(id)?.parent_id !== target.id)
   if (!roots.length) return null
-  if (target.kind !== 'group') return { error: '只能挂到分组或空物体下' }
   if (subtree(objects, roots).has(target.id)) return { error: '不能挂到自己的子物件下' }
   const last = childrenOf(objects, target.id).at(-1)?.order ?? -1
   const placements = inListOrder(objects, roots).map((id, i) => ({ id, parent: target.id, order: last + 1 + i }))
@@ -228,11 +228,11 @@ export function draggedObjects(objects: readonly SceneObject[], sel: Selection, 
   return sel.selected.includes(dragged) ? inListOrder(objects, topmost(sel.selected, objects)) : [dragged]
 }
 
-/** Whether rows can be dropped there: never onto themselves or their descendants, inside only a group. */
-export function canDrop(objects: readonly SceneObject[], moving: readonly string[], target: string, place: DropPlace): boolean {
+/** Whether rows can be dropped there: never onto themselves or their descendants. */
+export function canDrop(objects: readonly SceneObject[], moving: readonly string[], target: string, _place: DropPlace): boolean {
   const t = objects.find((o) => o.id === target)
   if (!t || subtree(objects, moving).has(target)) return false
-  return place !== 'inside' || t.kind === 'group'
+  return true
 }
 
 /** Dropping rows before, after or inside a row of the object list. */
@@ -253,14 +253,29 @@ export function dropRows(objects: readonly SceneObject[], moving: readonly strin
   return { ...built, label: objectsLabel('移动', moving.length, byID.get(moving[0])?.name) }
 }
 
+function hasCycle(parentOf: ReadonlyMap<string, string | null>): boolean {
+  const state = new Map<string, 1 | 2>()
+  for (const start of parentOf.keys()) {
+    const path: string[] = []
+    for (let id: string | null = start; id !== null; ) {
+      const s = state.get(id)
+      if (s === 2) break
+      if (s === 1) return true
+      state.set(id, 1)
+      path.push(id)
+      id = parentOf.get(id) ?? null
+    }
+    for (const id of path) state.set(id, 2)
+  }
+  return false
+}
+
 /**
  * A reparent made against an older snapshot, fitted to objects: for an
  * objects conflict (someone added, removed or reparented something else) and
  * for undo and redo. Null when an object, a parent or a group to remove is
- * gone, a parent is no longer a group, or a group to create exists again.
- * Orders that now clash go last under their parent, keeping their order
- * among themselves; transforms stay, since moving a parent meanwhile is the
- * same as moving it after the reparent.
+ * gone, a group to create exists again, a removed group still has children,
+ * or concurrent reparenting would form a cycle.
  */
 export function rebaseReparent(op: ReparentOp, objects: readonly SceneObject[]): ReparentOp | null {
   const byID = new Map(objects.map((o) => [o.id, o]))
@@ -268,9 +283,16 @@ export function rebaseReparent(op: ReparentOp, objects: readonly SceneObject[]):
   const removed = new Set(op.remove_groups ?? [])
   if ([...created.keys()].some((id) => byID.has(id))) return null
   if ([...removed].some((id) => byID.get(id)?.kind !== 'group')) return null
-  const isGroup = (id: string | null) => id === null || created.has(id) || (byID.get(id)?.kind === 'group' && !removed.has(id))
-  if (op.moves.some((m) => !byID.has(m.object_id) || !isGroup(m.parent_id))) return null
-  if ([...created.values()].some((g) => !isGroup(g.parent_id ?? null))) return null
+  const validParent = (id: string | null) => id === null || created.has(id) || (byID.has(id) && !removed.has(id))
+  if (op.moves.some((m) => !byID.has(m.object_id) || !validParent(m.parent_id))) return null
+  if ([...created.values()].some((g) => !validParent(g.parent_id ?? null))) return null
+
+  const parentAfter = new Map<string, string | null>()
+  for (const o of objects) if (!removed.has(o.id)) parentAfter.set(o.id, o.parent_id ?? null)
+  for (const g of created.values()) parentAfter.set(g.id, g.parent_id ?? null)
+  for (const m of op.moves) parentAfter.set(m.object_id, m.parent_id)
+  for (const pid of parentAfter.values()) if (pid !== null && removed.has(pid)) return null
+  if (hasCycle(parentAfter)) return null
 
   // What each parent holds that this operation leaves where it is.
   const moving = new Set(op.moves.map((m) => m.object_id))
@@ -301,6 +323,60 @@ export function rebaseReparent(op: ReparentOp, objects: readonly SceneObject[]):
     for (const it of [...list].sort((a, b) => a.order - b.order)) it.set(next++)
   }
   return { ...op, moves, ...(groups.length ? { create_groups: groups } : {}) }
+}
+
+/**
+ * Fits a replace_objects operation (forward merge, undo, or redo) against a newer
+ * objects snapshot when only the `objects` unit conflicted. Refuses if any added
+ * ID now exists, any removed or moved object is gone, any target parent vanished,
+ * any unlisted surviving child still references a removed object, or a cycle arises.
+ */
+export function rebaseReplace(op: ReplaceObjectsOp, objects: readonly SceneObject[]): ReplaceObjectsOp | null {
+  const byID = new Map(objects.map((o) => [o.id, o]))
+  const added = new Map(op.add_objects.map((o) => [o.id, o]))
+  const removed = new Set(op.remove_object_ids)
+  const rawMoves = op.moves ?? []
+  if ([...added.keys()].some((id) => byID.has(id))) return null
+  if ([...removed].some((id) => !byID.has(id))) return null
+  const validParent = (id: string | null) => id === null || added.has(id) || (byID.has(id) && !removed.has(id))
+  if (op.add_objects.some((o) => !validParent(o.parent_id ?? null))) return null
+  if (rawMoves.some((m) => !byID.has(m.object_id) || removed.has(m.object_id) || !validParent(m.parent_id))) return null
+
+  const parentAfter = new Map<string, string | null>()
+  for (const o of objects) if (!removed.has(o.id)) parentAfter.set(o.id, o.parent_id ?? null)
+  for (const o of op.add_objects) parentAfter.set(o.id, o.parent_id ?? null)
+  for (const m of rawMoves) parentAfter.set(m.object_id, m.parent_id)
+  for (const pid of parentAfter.values()) if (pid !== null && removed.has(pid)) return null
+  if (hasCycle(parentAfter)) return null
+
+  const moving = new Set(rawMoves.map((m) => m.object_id))
+  const staying = new Map<string, Set<number>>()
+  const last = new Map<string, number>()
+  for (const o of objects) {
+    if (moving.has(o.id) || removed.has(o.id)) continue
+    const key = o.parent_id ?? ''
+    staying.set(key, (staying.get(key) ?? new Set()).add(o.order))
+    last.set(key, Math.max(last.get(key) ?? -1, o.order))
+  }
+  type Item = { parent: string | null; order: number; set: (order: number) => void }
+  const items: Item[] = []
+  const add_objects = op.add_objects.map((o) => ({ ...o }))
+  const moves = rawMoves.map((m) => ({ ...m }))
+  for (const o of add_objects) items.push({ parent: o.parent_id ?? null, order: o.order, set: (n) => (o.order = n) })
+  for (const m of moves) items.push({ parent: m.parent_id, order: m.order, set: (n) => (m.order = n) })
+  const byParent = new Map<string, Item[]>()
+  for (const it of items) {
+    const key = it.parent ?? ''
+    byParent.set(key, [...(byParent.get(key) ?? []), it])
+  }
+  for (const [key, list] of byParent) {
+    const taken = staying.get(key) ?? new Set()
+    const orders = list.map((it) => it.order)
+    if (orders.every((n) => !taken.has(n)) && new Set(orders).size === orders.length) continue
+    let next = (last.get(key) ?? -1) + 1
+    for (const it of [...list].sort((a, b) => a.order - b.order)) it.set(next++)
+  }
+  return { ...op, add_objects, ...(op.moves !== undefined ? { moves } : {}) }
 }
 
 /**

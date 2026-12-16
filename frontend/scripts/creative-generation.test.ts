@@ -7,7 +7,7 @@ import {
   consecutiveIntegerOptions,
   eligibleCanvasReferenceNodes,
   emptyNodeRatio,
-  fitEmptyNodeSize,
+  emptyNodePreviewSize,
   framesReferenceAnalysis,
   framesReferenceBadges,
   generationSummary,
@@ -331,9 +331,14 @@ test('空视频节点比例解析由目录 modes 驱动，覆盖默认 16:9、ad
 })
 
 test('窄空节点选 21:9 严格兜底最小高度 100 且角色卡放行视频节点', () => {
-  assert.deepEqual(fitEmptyNodeSize(160, 160, '21:9'), { width: 233, height: 100 })
-  assert.deepEqual(fitEmptyNodeSize(300, 300, '16:9'), { width: 300, height: 169 })
-  assert.equal(fitEmptyNodeSize(300, 300, 'adaptive'), null)
+  const base = fixture().nodes[0]!
+  const video = (width: number) => ({
+    ...base,
+    metadata: { ...base.metadata, type_key: 'core.video', width, height: width },
+  })
+  assert.deepEqual(emptyNodePreviewSize(video(160), '21:9'), { width: 233, height: 100 })
+  assert.deepEqual(emptyNodePreviewSize(video(300), '16:9'), { width: 300, height: 169 })
+  assert.equal(emptyNodePreviewSize(video(300), 'adaptive'), null)
   assert.equal(acceptsCharacterReference('core.video'), true)
   assert.equal(acceptsCharacterReference('core.image'), true)
   assert.equal(acceptsCharacterReference('core.text'), false)

@@ -12,7 +12,7 @@
 |---|---|---|
 | `/openapi/v2/media/upload/binary`（PNG / WebP / MP4 / MP3 / WAV / 11.71MB PNG） | 全部 HTTP 200、`code: 0`，返回 `https://rh-hk-images-switch.xiaoyaoyou.com`（`has_query=false`）；`data.type` 严格按媒体种类返回 `"image"` / `"video"` / `"audio"`；11.71MB 单文件上传耗时 4.65s（~2.5 MB/s） | 上传响应校验 `out.Data.Type == string(ref.Kind)`；上传域名只用于校验上传响应，不加入结果取件白名单；实测上传吞吐支撑将视频提交调用时限提升至 3 分钟 |
 | `/openapi/v2/minimax/hailuo-h3/text-to-video`（`768P`, `5s`, `ratio="16:9"`, `aigc_watermark=false`） | 108.86s `SUCCESS`，`outputType="mp4"`，1,491,388 B（下载 1.27s），主机 `rh-hk-images-1252422369.cos.ap-hongkong.myqcloud.com`（`has_query=false`），容器 `ftyp=isom`，`h264` 1344×768 24fps + `aac` | 无需修改 `creativemedia.Verifier`（无 QuickTime `ftyp qt  ` 问题，编码全在既有白名单内）；结果 URL 不含短签名，沿用既有 `now + 15m` 保守 TTL 即可 |
-| `/openapi/v2/minimax/hailuo-h3/image-to-video`（① 双 512×512 PNG 首尾帧；② 单首帧 546B WebP；③ 单首帧 11.71MB PNG；均无 `ratio`） | ① 102.78s `SUCCESS`（165,455 B，768×768，`isom` `h264/aac`）；② 109.54s `SUCCESS`；③ 127.69s `SUCCESS`；全部返回 `outputType="mp4"`、同 COS 主机（`has_query=false`） | **实证单首帧、WebP 与 >10MB PNG 在首尾帧 URL API 均原生受理**（网页端 10MB 控件标注并非 API 硬上限），`minimax-h3-frames` 可统一使用 JPEG/PNG/WebP 与 30MB 上限，无需 WebP 转码 |
+| `/openapi/v2/minimax/hailuo-h3/image-to-video`（① 双 512×512 PNG 首尾帧；② 单首帧 546B WebP；③ 单首帧 11.71MB PNG；均无 `ratio`） | ① 102.78s `SUCCESS`（165,455 B，768×768，`isom` `h264/aac`）；② 109.54s `SUCCESS`；③ 127.69s `SUCCESS`；全部返回 `outputType="mp4"`、同 COS 主机（`has_query=false`） | **实证单首帧、WebP 与 >10MB PNG 在首尾帧 URL API 均原生受理**（网页端 10MB 控件标注并非 API 硬上限），`generation_mode=frames` 可统一使用 JPEG/PNG/WebP 与 30MB 上限，无需 WebP 转码 |
 | `/openapi/v2/minimax/hailuo-h3/multimodal-to-video`（`ratio="adaptive"` + WebP 图 + 3s MP4 + 3s MP3） | 236.21s `SUCCESS`，`outputType="mp4"`，1,009,968 B（下载 1.65s），同 COS 主机，`ftyp=isom`，`h264` 1344×768 24fps + `aac` | **H3 原生接受 WebP 图、MP4 视频与 MP3 音频**；同时印证 `768P/5s` 多模态已需 ~4 分钟，支撑约 25 分钟总截止（完整 `2K/15s` 容量基线留待专项观察） |
 
 ### 关键架构决策与取舍
@@ -60,7 +60,7 @@
 2. **模式唯一匹配不变量**：`minimax-h3` 的三个策略模式严格互斥——`text_to_video` 与 `multimodal_to_video` 要求 `generation_mode = "reference"`（默认 `"reference"`）并按媒体参考有无互斥；`image_to_video` 在 `InputSchema` 中要求 `generation_mode` 为必填且枚举 `["frames"]`、无默认值。任意合法输入（含省略 `generation_mode` 的 `{}`）至多且恰好命中 1 个模式，绝不触发 `ErrConflict: ambiguous generation policy mode`。
 3. **路由候选输入一致性与不毒化不变量**：仅在首个通过 `CheckDeploymentInTx` 的可用候选上冻结 `frozenParameters`（保证 `selected.Prepared` 与画布 `AdmitGenerationInTx` 复核用的 `spec.ParameterDefaults` 来自同一获胜主候选，不触发 `sameParameters` 假版本冲突）；后续低优先级候选加入 `selected.Route` 前必须逐项校验 `len < 8`、部署不重复、`d.Currency == base.Currency`、`bytes.Equal(baseInput, input)`，不满足者直接跳过，绝不令 `PrepareRouteInTx` 拒掉整条路由。
 4. **字节上限采用十进制 MB 守严原则**：RunningHub 声明 `30MB / 50MB / 15MB`（且实测 11.71MB PNG 在首尾帧端点成功），策略与上传器均采用十进制字节上限 `30_000_000`（图）、`50_000_000`（视频）、`15_000_000`（音频），严格小于等于 RunningHub 上限与 `creativemedia.DefaultConfig()`（`50 MiB` / `250 MiB`）。
-5. **角色卡展开与诊断不变量**：`core.character` 仅允许连接到 `core.image` 与 `core.video` 的 `reference` 端口（禁止连到 `core.text`、`core.link`、`core.character` 或作为 `data` 输入）。`text_to_video` 在 `InputSchema` 层淘汰媒体不产生 `constraint_failed`，`multimodal_to_video` 与 `minimax-h3-frames` 的图片数量上限均使用无前提（`When == nil`）的独立 `lte` 规则，沿用既有 `characterPolicyIssue` 即可精准报告上限与视角图索引，无需易误判的跨规则启发式。
+5. **角色卡展开与诊断不变量**：`core.character` 仅允许连接到 `core.image` 与 `core.video` 的 `reference` 端口（禁止连到 `core.text`、`core.link`、`core.character` 或作为 `data` 输入）。`text_to_video` 在 `InputSchema` 层淘汰媒体不产生 `constraint_failed`，`multimodal_to_video` 与 `image_to_video` 的图片数量上限均使用无前提（`When == nil`）的独立 `lte` 规则，沿用既有 `characterPolicyIssue` 即可精准报告上限与视角图索引，无需易误判的跨规则启发式。
 6. **分层时限与单次发布不变量**：视频业务总截止约 25 分钟，全部候选与重试共享该绝对截止；视频 `submit` 单次调用上限 3 分钟（租约 4 分钟）且受业务截止钳位；产物取件与入库在 `Observe → SUCCESS` 后的独立 `step` 中执行（上限 4 分钟、租约 5 分钟）；取件成功并移交后仅发布一次节点版本，是否切换主版本与 `fitMediaSize` 严格遵循既有 `publishExecution` 规则（节点未改动、未固定主版本且未过截止）。
 
 ## 模块职责与协作
@@ -92,7 +92,7 @@ flowchart LR
 | 画布图规则（领域规则） | 维护 `core.video` 端口、`core.character → core.video` 连接准入、角色卡展开与统一提示词编译、版本溯源与发布规则；**禁止**导入 `creativemedia` / `llmgateway` | `acceptsCharacterReference`、`GenerationDraftInTx`、`AdmitGenerationInTx`、`PublishGenerationExecution` | `creative_nodes`、`creative_edges`、`creative_node_executions`、`creative_execution_refs` | `creativecanvas` → `creativecontent`、`platform/store`、`creativeops` | `backend/internal/creativecanvas/` |
 | 媒体校验与入库（复用，无改动） | 复核生成用途授权与冻结身份、受控主机白名单取件、`mimetype` 嗅探 + `ffprobe` 编解码与 10 分钟上限校验、配额预留与对象入库 | `Capabilities`、`GenerationReferencesInTx`、`GenerationReferenceOpenerFor`、`NewGenerationHTTPFetcher`、`PrepareGeneratedMedia`、`Verifier.Verify` | `creative_blobs`、`creative_generation_imports`、`creative_media_quotas` | `creativemedia` → `creativecontent`、`creativelibrary`、`llmgateway` | `backend/internal/creativemedia/`（仅回归） |
 | 助手与外部 MCP（适配层） | `edit_canvas` 工具说明同步视频角色卡规则；`set_node_prompt` 补出 `Model.Description`；外部 `get_capabilities` 自动发现模型与参数键摘要 | `canvasTool.Info` | 无新增状态 | `creativemcp` → `creativeagent` → `creativegeneration`、`creativecanvas` | `backend/internal/creativeagent/canvas_tools.go` |
-| 前端画布编辑器（UI 状态） | 放宽角色卡拖连/选参考至 `core.video`；参数组件去 Image 化命名并渲染 `duration` 网格与 `adaptive`（不禁用 `resolution`）；修正空节点比例解析与 `21:9` 最小高度兜底；首尾帧展示轻角标 | `acceptsCharacterReference`、`generationParameterKeys`、`optionLabel`、`generationSummary`、`emptyNodeRatio`、`GenerationParameters`、`RatioGlyph`、`fitEmptyNode` | 草稿与本地选区状态 | 消费 OpenAPI `schema.d.ts`（无变更） | `frontend/src/creative-canvas/editor/` |
+| 前端画布编辑器（UI 状态） | 放宽角色卡拖连/选参考至 `core.video`；参数组件去 Image 化命名并渲染 `duration` 滑块与 `adaptive`（不禁用 `resolution`）；修正空节点比例解析与 `21:9` 最小高度兜底；首尾帧展示图片槽位与角标 | `acceptsCharacterReference`、`generationParameterKeys`、`optionLabel`、`generationSummary`、`emptyNodeRatio`、`GenerationParameters`、`RatioGlyph`、`fitEmptyNode` | 草稿与本地选区状态 | 消费 OpenAPI `schema.d.ts` 的可选字段 `modes` | `frontend/src/creative-canvas/editor/` |
 
 ## 关键机制
 
@@ -112,7 +112,7 @@ flowchart LR
     3. 循环结束若 `len(selected.Route) == 0`：`compatible == true` 返回 `gw.ErrUnavailable`；存在 `characterLimit` 返回之；否则返回 `creativeops.ErrValidation`。
 - **精确部署登记与 `ffprobe` 能力门禁（`product.go`、`compose.go`）**：
   - `Product.request` 在进入 `Executor.Run` 之前先解码 `RequestExecutionInput` 并只读查询 `(canvas_id, node_id, revision)` 对应的 `model_key`；命中则仅调用 `p.registrations[key].Ensure(ctx, scope)`，未命中（含幂等重放或草稿已过期）则跳过 `Ensure` 直接交给 `Executor.Run` 处理，避免无关视频部署影响既有生图与幂等重放。
-  - `Compose` 定义 `canonicalVideoModels = []string{"minimax-h3", "minimax-h3-frames"}`，将 `mergeImagePoliciesByPriority` 泛化为 `mergePoliciesByPriority(canonical []string, suppliers ...[]gw.GenerationPolicy)`；仅当 `media == nil || slices.Contains(media.Capabilities().Formats, "video/mp4")` 时装配视频模型并传入 `gw.NewHTTPClient(videoHTTPTimeout)`（3 分钟）和 `creativemedia.NewGenerationHTTPFetcher(gw.RunningHubResultHosts())`。
+  - `Compose` 定义 `canonicalVideoModels = []string{"minimax-h3"}`，将 `mergeImagePoliciesByPriority` 泛化为 `mergePoliciesByPriority(canonical []string, suppliers ...[]gw.GenerationPolicy)`；有凭证时装配在途任务恢复适配器与取件器，目录和新提交另受 MP4 校验能力约束。使用 `gw.NewHTTPClient(videoHTTPTimeout)`（3 分钟）和 `creativemedia.NewGenerationHTTPFetcher(gw.RunningHubResultHosts())`。
   - 后续接入第二家视频供应商需配齐：策略（`[]gw.GenerationPolicy`）、适配器（`DeploymentID/AdapterVersion`）、按部署注册的取件 fetcher、凭证可用性回调及（若计费）可冻结报价规则，然后按优先级排入 `mergePoliciesByPriority`。
 - **精确失败归类与故障切换决策（与 `generation_runninghub.go` / `generation_route.go` 严格对齐）**：
   每候选**最多 2 次提交（含首次）**，失败退避 5 秒，最多 8 候选，共享同一绝对业务截止：
@@ -179,7 +179,7 @@ flowchart LR
 ### 5. 角色卡连到 `core.video` 与助手工具适配
 
 - 后端 `creativecanvas/character_node.go:acceptsCharacterReference` 与前端 `frontend/src/creative-canvas/editor/assetPlacement.ts:acceptsCharacterReference` 同步放行 `core.image || core.video`。
-- `creativeagent/canvas_tools.go`：`edit_canvas` 工具说明同步为「将它连到图片或视频生成节点」；`set_node_prompt` 在每个模型条目中附出 `m.Description`，使内置助手直接了解 `minimax-h3` 多模态条件与 `minimax-h3-frames` 首尾帧顺序。
+- `creativeagent/canvas_tools.go`：`edit_canvas` 工具说明同步为「将它连到图片或视频生成节点」；`set_node_prompt` 在每个模型条目中附出 `m.Description`，使内置助手直接了解 `minimax-h3` 多模态条件与 `generation_mode=frames` 首尾帧顺序。
 - `creativegeneration/agent.go`：
   - `AgentRefusal` 最优先检查 `*creativecanvas.CharacterGenerationError` 并格式化为清晰 `*Refusal`（超限时列出上限、总数及各角色卡名与贡献张数；坏图时列出角色卡名与具体第 N 张参考图）。
   - `submitNode` 拦截视频模型（`m.Kind == "video"`）的普通 `ErrValidation`（非 `CharacterGenerationError`/非 `*Refusal`），按 `m.Key` 返回准确的视频拒绝文案（同时保留裸 `AgentRefusal(creativeops.ErrValidation)` 既有语义以兼容现有单测）。
@@ -187,10 +187,10 @@ flowchart LR
 ### 6. 前端参数面板重构与空节点画幅兜底
 
 - **命名去「Image」化与控件扩展**：
-  - `frontend/src/creative-canvas/editor/generation.ts`：重命名 `generationParameterKeys = ['quality', 'resolution', 'duration', 'background', 'aspect_ratio', 'count']` 与 `generationSummary`；`optionLabels.aspect_ratio` 补充 `adaptive: '自适应'`；`optionLabel` 对 `duration` 返回 `` `${value}秒` ``；`generationSummary` 在 `resolution` 后拼接 `duration`，仅 `ratio === 'auto'` 时省略 `resolution`（`adaptive` 保留 `resolution`）。新增纯函数 `emptyNodeRatio(node, draft, catalog)` 统一计算空节点比例显示值（无 `aspect_ratio` 字段的模型返回 `'first_frame'`，其余优先草稿显式值 → 目录默认值 → `''`）。
-  - `frontend/src/creative-canvas/editor/GenerationParameters.tsx`（由 `ImageParameters.tsx` 重命名）与 `generation.css`：`RatioGlyph` 对 `auto` 与 `adaptive` 渲染虚线方框图标；`autoRatio` 保持 `=== 'auto'`（选 `adaptive` 不禁用 `resolution`）；`duration` 使用 `.cc-duration-grid`（`repeat(6, 1fr)`）。
+  - `frontend/src/creative-canvas/editor/generation.ts`：重命名 `generationParameterKeys = ['generation_mode', 'quality', 'resolution', 'duration', 'background', 'aspect_ratio', 'count']` 与 `generationSummary`；`optionLabels.aspect_ratio` 补充 `adaptive: '自适应'`；`optionLabel` 对 `duration` 返回 `` `${value}秒` ``；`generationSummary` 在 `resolution` 后拼接 `duration`，仅 `ratio === 'auto'` 时省略 `resolution`（`adaptive` 保留 `resolution`）。新增纯函数 `emptyNodeRatio(node, draft, catalog)` 统一计算空节点比例显示值（无 `aspect_ratio` 字段的模型返回 `'first_frame'`，其余优先草稿显式值 → 目录默认值 → `''`）。
+  - `frontend/src/creative-canvas/editor/GenerationParameters.tsx`（由 `ImageParameters.tsx` 重命名）与 `generation.css`：`RatioGlyph` 对 `auto` 与 `adaptive` 渲染虚线方框图标；`autoRatio` 保持 `=== 'auto'`（选 `adaptive` 不禁用 `resolution`）；连续时长使用 `.cc-range-input` 滑块。
 - **空节点尺寸与参考角标修复**：
-  - `NodeGenerationPanel.tsx`：`fitEmptyNode` 保持等比缩放同时兜底 `minNodeHeight = 100`（若按当前宽度算出的高度 `< 100`，则以高度 `100` 反算宽度并钳位在 `[160, 1200]`），消除宽 160 选 `21:9` 触发服务端 400 的问题；选中 `minimax-h3-frames` 时在参考项上展示轻量「首帧」/「尾帧」角标（按既有 `promptReferences` 顺序，不做拖拽重排）。
+  - `NodeGenerationPanel.tsx`：`fitEmptyNode` 通过 `emptyNodePreviewSize` 和画布 outbox 调整尺寸，空视频节点等比缩放并兜底 `minNodeHeight = 100`（若按当前宽度算出的高度 `< 100`，则以高度 `100` 反算宽度并钳位在 `[160, 1200]`），消除宽 160 选 `21:9` 触发服务端 400 的问题；选中 `generation_mode=frames` 时在参考槽位上展示「首帧」/「尾帧」角标（按既有 `promptReferences` 顺序，不做拖拽重排）。
   - `WorkspacePage.tsx` 与 `CanvasView.tsx`：`draftRatios` 调用 `emptyNodeRatio` 为空媒体节点提供精确显示值（本地草稿覆盖旧服务端值不闪跳）；`emptyRatio` 增加 `adaptive → '自适应'`、`first_frame → '随首帧'`。
 
 ## 接口与数据契约
@@ -253,7 +253,7 @@ flowchart LR
 |---|---|---|
 | 1. 目录、装配、精确 `Ensure` 与多供应商优先级故障切换 | `make check-go PKG=./internal/creativegeneration/...`（`compose_test.go`、`video_test.go`） | 有/无 `RUNNINGHUB_API_KEY` 与有无 `video/mp4` 能力目录正确；精确 `Ensure` 不跨模型阻塞；主候选被禁用但默认与备选不同时不报版本冲突；不兼容备选（额外默认/异币种/超 8 候选）跳过不毒化主候选；明确拒收或已知任务耗尽 2 次提交后切换备选且仅发布一次 |
 | 2. `minimax-h3` 文生与多模态 | `make check-go PKG=./internal/platform/llmgateway/...` + `creativegeneration/video_test.go` | 文生走 `text-to-video`、`aspect_ratio→ratio`、`aigc_watermark=false`；多模态走 `multimodal-to-video` 且最终 `prompt` 编号说明与 `imageUrls/videoUrls/audioUrls` 一致；无参考选 `adaptive`、超限/非法格式/编译后空提示词预检拒绝 |
-| 3. `minimax-h3-frames` 首尾帧 | 同上 | 单首帧与双帧按序映射 `firstFrameUrl`/`lastFrameUrl`、不发 `ratio` 且提示词对齐首尾帧；0 图、>2 图、含音视频参考、传 `aspect_ratio` 预检拒绝 |
+| 3. `generation_mode=frames` 首尾帧 | 同上 | 单首帧与双帧按序映射 `firstFrameUrl`/`lastFrameUrl`、不发 `ratio` 且提示词对齐首尾帧；0 图、>2 图、含音视频参考、传 `aspect_ratio` 预检拒绝 |
 | 4. 角色卡连到视频节点 | `make check-go PKG=./internal/creativecanvas/...` + `creativegeneration/video_test.go` | `core.character → core.video` 展开、提示词（不含 `aliases`）、溯源与删卡 GC 后可读均通过；超限（9 / 2）与坏图返回 422 结构化详情及助手富文本拒绝；连非生成节点仍被拒 |
 | 5. 前端参数面板、空节点几何与助手工具 | `cd frontend && node --test --experimental-transform-types scripts/creative-generation.test.ts scripts/creative-generation-catalog.test.ts` + `npm --prefix frontend run build` + `make check-go PKG=./internal/creativeagent/...` + 浏览器实测空视频节点面板与样式 | `duration` 6 列网格与摘要清晰；`adaptive` 不禁用 `resolution`；空节点默认 `16:9` / 首尾帧「随首帧」 / 宽 160 选 `21:9` 高度 ≥100；外部 `get_capabilities` 与内置 `set_node_prompt`/`generate_node` 均符合各自契约 |
 | 6. 安全边界、时限钳位与低成本协议抽验 | `llmgateway` 离线测试 + `RUNNINGHUB_VIDEO_LIVE=1 go test -v ./internal/platform/llmgateway -run '^TestLiveRunningHubVideos$' -timeout 30m -count=1` | 业务截止钳位生效；无 ID 不确定错误停在 `submission_outcome_unknown` 不重试；永久本地错误走 `routeStop` 且坏文件零外发、全部流与临时文件释放；低成本 `768P/5s` 协议抽验覆盖三端点并通过 `creativemedia.Verifier`（注：该抽验验证协议互通，不作为 `2K/15s` 最大容量压测证据） |

@@ -61,6 +61,42 @@ export const displayModes: readonly { mode: DisplayMode; label: string }[] = [
   { mode: 'rendered', label: '最终渲染' },
 ]
 
+/** Non-technical notice shown in the render tab when an export fell back from traced shadows alone (Q4 J6). */
+export const SHADOW_FALLBACK_NOTICE = '本次出图已改用常规阴影，屏幕外反射与间接光照仍可用'
+
+/**
+ * Transitions the document-scoped `shadowFallbackNote` UI flag after a manual export succeeds:
+ * - sets `true` if any shooter fell back from traced shadows;
+ * - clears back to `false` on a subsequent clean `lit` export;
+ * - preserves `prev` when only `clay`/`line` passes were exported.
+ */
+export function nextShadowFallbackNote(
+  prev: boolean,
+  passes: readonly string[],
+  shooters: readonly { readonly shadowFallback?: boolean }[],
+): boolean {
+  if (shooters.some((s) => s.shadowFallback === true)) return true
+  if (passes.includes('lit')) return false
+  return prev
+}
+
+export const FINAL_GATHER_FALLBACK_NOTICE = '本次出图已改用探针近似间接光照，屏幕外反射与光追阴影仍可用'
+export const TRACED_BOTH_FALLBACK_NOTICE = '本次出图已改用常规阴影与探针近似间接光照，屏幕外反射仍可用'
+
+export function nextFinalGatherFallbackNote(
+  prev: boolean,
+  passes: readonly string[],
+  shooters: readonly { readonly finalGatherFallback?: boolean }[],
+): boolean {
+  return passes.includes('lit') ? shooters.some((s) => s.finalGatherFallback === true) : prev
+}
+
+export function tracedFallbackNotice(shadow: boolean, gather: boolean, shared = false): string | null {
+  if (shared) return '本次出图已改用屏幕空间光照与反射，画面效果可能有所变化'
+  if (shadow) return gather ? TRACED_BOTH_FALLBACK_NOTICE : SHADOW_FALLBACK_NOTICE
+  return gather ? FINAL_GATHER_FALLBACK_NOTICE : null
+}
+
 export type Popup =
   | { kind: 'menu'; menu: MenuKind; x: number; y: number; targetID?: string }
   | { kind: 'face-assign'; slot: string; edit: FaceEdit; source: 'menu' | 'npanel' | 'material'; shared: readonly string[] }
@@ -87,13 +123,13 @@ export const isObjectTab = (tab: PropertiesTab): tab is ObjectTab => !isSceneTab
 export type BottomTab = 'timeline' | 'assets' | 'poses'
 export type TabAvailability = Record<ObjectTab, { enabled: boolean; reason?: string }>
 
-export function tabAvailability(active: SceneObject | undefined, model: SceneModel | undefined, faceEdit?: FaceEdit | null): TabAvailability {
+export function tabAvailability(active: SceneObject | undefined, model: SceneModel | undefined, faceEdit?: FaceEdit | null, locked = active?.locked ?? false): TabAvailability {
   const selectionHint = '选中物件后在这里调整'
   const availability = (enabled: boolean, reason: string) => enabled ? { enabled } : { enabled, reason }
   return {
     object: availability(!!active, selectionHint),
     data: availability(!!active && active.kind !== 'group', active ? '空组不包含物件数据' : selectionHint),
-    pose: availability(!!active && modesFor(active, model).includes('pose'), '选中带骨骼的角色可查看或编辑姿态'),
+    pose: availability(!!active && modesFor(active, model, locked).includes('pose'), '选中带骨骼的角色可查看或编辑姿态'),
     material: availability(
       !!faceEdit || (!!active && (active.kind === 'primitive' || active.kind === 'model_instance')),
       active ? '此物件类型不包含材质槽' : selectionHint,
@@ -177,6 +213,10 @@ export type EditorUI = {
   trace: TraceStatus | null
   /** The layer ready, the viewport's probes still warming in the background (S2 design「就绪的那一刻」): the panel says it prepares. */
   probesWarming: boolean
+  /** Latest manual lit export fell back from traced shadows to conventional shadow maps while keeping reflections/probes (Q4 J6). */
+  shadowFallbackNote: boolean
+  finalGatherFallbackNote: boolean
+  sharedTraceFallbackNote: boolean
   popup: Popup | null
   sheet: boolean
   history: boolean
@@ -994,6 +1034,9 @@ export function createEditorStore(device: DevicePreference, saved: SavedView | n
     backend: null,
     trace: null,
     probesWarming: false,
+    shadowFallbackNote: false,
+    finalGatherFallbackNote: false,
+    sharedTraceFallbackNote: false,
     popup: null,
     sheet: false,
     history: saved?.history ?? false,
@@ -1076,11 +1119,12 @@ export function tabAfterSelection(
   active?: SceneObject,
   model?: SceneModel,
   faceEdit?: FaceEdit | null,
+  locked = active?.locked ?? false,
 ): PropertiesTab {
   if (!had && has) return 'object'
   if (had && isObjectTab(ui.propertiesTab)) {
     if (!has) return ui.sceneTab
-    if (active && !tabAvailability(active, model, faceEdit)[ui.propertiesTab].enabled) return 'object'
+    if (active && !tabAvailability(active, model, faceEdit, locked)[ui.propertiesTab].enabled) return 'object'
   }
   return ui.propertiesTab
 }

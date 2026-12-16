@@ -1,0 +1,8 @@
+=== RUN   TestI0ManifestHistory
+    i0_manifest_test.go:128: rejected substituted pixels root: 2048 slot differences
+    i0_manifest_test.go:128: rejected substituted mask root: 2048 slot differences
+    i0_manifest_test.go:160: restored rev=1→3 mask+pixels; shared=442 booked=1326 final=0
+--- PASS: TestI0ManifestHistory (1.79s)
+ok  	github.com/samson/customer-manage-platform/backend/internal/creativemedia	6.365s
+Mutation: insert mask as every revision 3 root; replay exit 1
+i0_manifest_test.go:121: restored plane/root/slot/content mismatch: 40960 differences

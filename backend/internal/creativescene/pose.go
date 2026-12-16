@@ -470,6 +470,12 @@ func conflictField(ops []sceneOp, c PoseConflict) string {
 					write = fmt.Sprintf("operations[%d].objects[%d]", i, j)
 				}
 			}
+		case *replaceObjectsOp:
+			for j, o := range op.AddObjects {
+				if o.ID == c.ObjectID {
+					write = fmt.Sprintf("operations[%d].add_objects[%d]", i, j)
+				}
+			}
 		}
 	}
 	if swap != "" {

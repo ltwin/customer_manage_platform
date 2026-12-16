@@ -15,6 +15,8 @@ export type Slot = {
   material: SlotMaterial
   /** A one-sided material's back faces are culled by the raster: a ray passes them (D8). */
   doubleSided: boolean
+  /** Whether the mesh casts shadows (false on receiver-only planes like ground@1/plane@1). */
+  castShadow: boolean
 }
 
 /** A mesh the layer traces. */
@@ -70,7 +72,7 @@ function drawnWhole(g: BufferGeometry): boolean {
 function slotsOf(mesh: Mesh, slotOf: SlotOf): Slot[] | null {
   const pick = (m: Material | undefined): Slot | null => {
     const s = m && slotOf(m)
-    return s && !renderPolicy(s).seeThrough ? { material: s, doubleSided: m.side === DoubleSide } : null
+    return s && !renderPolicy(s).seeThrough ? { material: s, doubleSided: m.side === DoubleSide, castShadow: mesh.castShadow } : null
   }
   if (!Array.isArray(mesh.material)) {
     const one = pick(mesh.material)

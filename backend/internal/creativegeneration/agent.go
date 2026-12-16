@@ -143,20 +143,21 @@ func (p *Product) DraftParameters(modelKey, nodeType string, given map[string]an
 			out[key] = text
 		}
 	}
-	if modeIdx := slices.IndexFunc(m.Parameters, func(p Parameter) bool { return p.Key == "generation_mode" }); modeIdx >= 0 {
-		activeMode := m.Parameters[modeIdx].Default
-		if raw, ok := out["generation_mode"].(string); ok && raw != "" {
-			activeMode = raw
-		}
-		if activeMode != "" {
-			for key := range out {
-				if i := slices.IndexFunc(m.Parameters, func(p Parameter) bool { return p.Key == key }); i >= 0 {
-					param := m.Parameters[i]
-					if len(param.Modes) > 0 && !slices.Contains(param.Modes, activeMode) {
-						return nil, refuse("参数 %s 仅在 generation_mode=%s 时可用，当前 %s 模式不支持", key, strings.Join(param.Modes, "/"), activeMode)
-					}
-				}
+	activeMode, _ := out["generation_mode"].(string)
+	if activeMode == "" {
+		for _, param := range m.Parameters {
+			if param.Key == "generation_mode" {
+				activeMode = param.Default
+				break
 			}
+		}
+	}
+	for _, param := range m.Parameters {
+		if _, ok := out[param.Key]; !ok || activeMode == "" || len(param.Modes) == 0 {
+			continue
+		}
+		if !slices.Contains(param.Modes, activeMode) {
+			return nil, refuse("参数 %s 仅在 generation_mode=%s 时可用，当前 %s 模式不支持", param.Key, strings.Join(param.Modes, "/"), activeMode)
 		}
 	}
 	return json.Marshal(out)

@@ -61,6 +61,20 @@ type Source interface {
 	ReadAfter(ctx context.Context, scope store.AccountScope, id, cursor string, limit int) (events []Event, done bool, err error)
 }
 
+// InvalidationSource is an optional capability implemented by cursorless
+// invalidation streams that have no replayable event log. When InvalidationOnly
+// returns true, periodic keepalive heartbeats still re-validate credentials and
+// object access and write ": heartbeat\n\n", but skip ReadAfter so idle
+// heartbeats never emit spurious invalidation frames.
+type InvalidationSource interface {
+	InvalidationOnly() bool
+}
+
+func isInvalidationOnly(source Source) bool {
+	invalidation, ok := source.(InvalidationSource)
+	return ok && invalidation.InvalidationOnly()
+}
+
 // Options bound one process's streams. Zero values take the defaults below.
 type Options struct {
 	Heartbeat     time.Duration
@@ -217,8 +231,10 @@ func (st *Stream) Serve(ctx context.Context, w http.ResponseWriter, reauth func(
 			if !session.recheck(ctx) || !session.write(": heartbeat\n\n") {
 				return
 			}
-			// A lost wake-up is covered here: the heartbeat also reads.
-			if !session.drain(ctx) {
+			// Cursor-backed logs also read on heartbeat to cover a lost wake-up.
+			// Cursorless invalidation streams skip this drain so idle keepalives
+			// never emit spurious invalidation frames.
+			if !isInvalidationOnly(st.source) && !session.drain(ctx) {
 				return
 			}
 		case _, open := <-st.wake:

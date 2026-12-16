@@ -289,14 +289,15 @@ func (s *Service) PrepareWebImage(ctx context.Context, scope store.AccountScope,
 		}
 		nextLease := now.Add(generationImportLease)
 		p, err = readGeneratedImport(ctx, tx, id)
-		if errors.Is(err, store.ErrNoRows) {
+		switch {
+		case errors.Is(err, store.ErrNoRows):
 			if err = tx.Insert(ctx, "creative_generation_imports", []string{"id", "identity_hash", "state", "lease_until"}, id, hash, "writing", nextLease); err != nil {
 				return err
 			}
 			p = PreparedMediaImport{account: scope.AccountID(), id: id, identity: hash, state: "writing", epoch: 1}
-		} else if err != nil {
+		case err != nil:
 			return err
-		} else {
+		default:
 			if p.identity != hash {
 				return ErrState
 			}

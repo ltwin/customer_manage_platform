@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -333,7 +334,7 @@ func (s *Local) safePath(key string) (string, error) {
 	if key == "" {
 		return s.root, nil
 	}
-	if strings.Contains(key, "\\") || filepath.IsAbs(key) {
+	if strings.Contains(key, "\\") || path.IsAbs(key) || filepath.IsAbs(key) {
 		return "", ErrInvalidKey
 	}
 	clean := path.Clean(key)
@@ -383,6 +384,9 @@ func writeFile(name string, body []byte) error {
 	return nil
 }
 func syncDir(name string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
 	f, err := os.Open(name)
 	if err != nil {
 		return fmt.Errorf("%w: open dir: %v", ErrTemporary, err)

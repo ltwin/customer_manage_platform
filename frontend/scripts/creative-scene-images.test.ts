@@ -352,6 +352,24 @@ test('an original that does not come fails in time, not holding up those asked f
   assert.match(imageStatus.getState().failed['color:ccr_slow'], /ccr_slow 加载失败（原图下载超时）/)
 })
 
+test('resetImages cancels hanging fetch timers and clears queued decode slots', async (t) => {
+  fresh(t)
+  for (let i = 1; i <= 5; i++) {
+    hanging.add(`ccr_hang_${i}`)
+    acquireTexture(`color:ccr_hang_${i}`)
+  }
+  await flush()
+  // Four slots are occupied and one is waiting; resetImages clears both the slots and their 120 s timers.
+  resetImages()
+  hanging.clear()
+  const afterReset = acquireTexture('color:ccr_after')
+  await flush()
+  assert.equal(shown(afterReset), 'ccr_after')
+  t.mock.timers.tick(fetchTimeoutMs * 2)
+  await flush()
+  assert.deepEqual(imageStatus.getState().failed, {})
+})
+
 test('a traced image that failed is asked for again once the page has loaded it', async (t) => {
   fresh(t)
   failing.add('ccr_bad')

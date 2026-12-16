@@ -799,16 +799,17 @@ func (s *Service) prepareCompactionStepBuiltInTx(ctx context.Context, tx store.T
 	err = tx.QueryRow(ctx, "creative_agent_steps", "id,ordinal,input_hash,state,llm_request_id",
 		"run_id=$2 AND kind='compaction' AND state<>'failed'", held.RunID).Scan(&stepID, &ordinal, &existing, &stepState, &llmReqID)
 	if err == nil {
-		if allowRebind && stepState == "prepared" && llmReqID == nil {
+		switch {
+		case allowRebind && stepState == "prepared" && llmReqID == nil:
 			// Supersede the undispatched prepared step and allocate a fresh
 			// ordinal below so the rebuilt request receives a distinct gateway
 			// BindingKey (llmgateway reserves the prior binding before Admit).
 			if err := s.markCompactionStepInTx(ctx, tx, stepID, "failed", "creative_egress_library_closed"); err != nil {
 				return "", 0, err
 			}
-		} else if matchesStepHash(existing, hash, nil, built.Chat, held.FrozenSnapshot) {
+		case matchesStepHash(existing, hash, nil, built.Chat, held.FrozenSnapshot):
 			return stepID, ordinal, nil
-		} else {
+		default:
 			return "", 0, errCheckpointJournal
 		}
 	} else if !errors.Is(err, store.ErrNoRows) {

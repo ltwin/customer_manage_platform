@@ -637,13 +637,14 @@ func (h *runtimeHandler) unexpected(ctx context.Context, name, stepID string, er
 		}
 	}
 	message := fmt.Sprintf("「%s」因系统内部错误失败，原因已记录（编号 %s）。", title, stepID)
-	if effect == "none" {
+	switch {
+	case effect == "none":
 		message += "这次调用没有改动任何内容。"
-	} else if libraryWriteTool(name) {
+	case libraryWriteTool(name):
 		message += "请用 read_library_result 或资产库查询核对后再继续。"
-	} else if sceneWriteTool(name) {
+	case sceneWriteTool(name):
 		message += "改动可能已生效也可能没有，继续之前请先用 read_scene 核对。"
-	} else {
+	default:
 		message += "改动可能已生效也可能没有，继续之前请先读取画布核对。"
 	}
 	var timeout net.Error

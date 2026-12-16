@@ -85,7 +85,7 @@ func completeAgentAdds(items []map[string]json.RawMessage, scene Scene) ([]strin
 	for i, item := range items {
 		if raw, ok := item["parent_id"]; ok {
 			if json.Unmarshal(raw, &parents[i]) != nil {
-				return nil, invalid("objects[%d].parent_id 须为场景中的分组 ID 或 null", i)
+				return nil, invalid("objects[%d].parent_id 须为场景中的物件 ID 或 null", i)
 			}
 		} else {
 			item["parent_id"] = json.RawMessage("null")

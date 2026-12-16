@@ -1,0 +1,545 @@
+{
+  "track": "1",
+  "outName": "track-1",
+  "cold": false,
+  "forceWebGL": false,
+  "reversedZ": false,
+  "elapsedSec": 79.6,
+  "chromium": "145.0.7632.6",
+  "consoleErrors": [],
+  "output": {
+    "track": 1,
+    "results": {
+      "fullBudgetAndHook": {
+        "sun_plus_4": {
+          "shadowBudgetCasters": 5,
+          "mappedCastingLights": 5,
+          "maskTexturesUsed": 2,
+          "gpuErrors": [],
+          "nonFinitePixels": 0,
+          "nonZeroPixels": 699392,
+          "meanLitLuma": 0.4313,
+          "materialStage": {
+            "maxTextures": 9,
+            "opaqueCount": 5,
+            "opaqueMaxTextures": 9,
+            "opaqueShadowDepthBindings": 0,
+            "opaqueAllHaveMask": false,
+            "glassCount": 0,
+            "glassMaxTextures": 0,
+            "glassShadowDepthBindings": 0,
+            "passLE16": true
+          },
+          "traceStage": {
+            "maxTextures": 4,
+            "modules": [
+              {
+                "label": "vertex_Spike_ShadowMask_Fragment",
+                "stage": "vertex",
+                "totalTex": 0,
+                "storageBuf": 0
+              },
+              {
+                "label": "fragment_Spike_ShadowMask_Fragment",
+                "stage": "fragment",
+                "totalTex": 4,
+                "storageBuf": 6
+              },
+              {
+                "label": "compute_probe_update",
+                "stage": "compute",
+                "totalTex": 3,
+                "storageBuf": 7
+              },
+              {
+                "label": "compute_probe_rescale",
+                "stage": "compute",
+                "totalTex": 1,
+                "storageBuf": 1
+              }
+            ],
+            "passLE16": true
+          },
+          "compositeStage": {
+            "maxTextures": 15,
+            "maxFragmentTexturesOverall": 15,
+            "passLE16": true
+          }
+        },
+        "eight_single": {
+          "shadowBudgetCasters": 8,
+          "mappedCastingLights": 8,
+          "maskTexturesUsed": 2,
+          "gpuErrors": [],
+          "nonFinitePixels": 0,
+          "nonZeroPixels": 699392,
+          "meanLitLuma": 0.211,
+          "materialStage": {
+            "maxTextures": 9,
+            "opaqueCount": 5,
+            "opaqueMaxTextures": 9,
+            "opaqueShadowDepthBindings": 0,
+            "opaqueAllHaveMask": false,
+            "glassCount": 0,
+            "glassMaxTextures": 0,
+            "glassShadowDepthBindings": 0,
+            "passLE16": true
+          },
+          "traceStage": {
+            "maxTextures": 4,
+            "modules": [
+              {
+                "label": "vertex_Spike_ShadowMask_Fragment",
+                "stage": "vertex",
+                "totalTex": 0,
+                "storageBuf": 0
+              },
+              {
+                "label": "fragment_Spike_ShadowMask_Fragment",
+                "stage": "fragment",
+                "totalTex": 4,
+                "storageBuf": 6
+              },
+              {
+                "label": "compute_probe_update",
+                "stage": "compute",
+                "totalTex": 3,
+                "storageBuf": 7
+              },
+              {
+                "label": "compute_probe_rescale",
+                "stage": "compute",
+                "totalTex": 1,
+                "storageBuf": 1
+              }
+            ],
+            "passLE16": true
+          },
+          "compositeStage": {
+            "maxTextures": 15,
+            "maxFragmentTexturesOverall": 15,
+            "passLE16": true
+          }
+        }
+      },
+      "opaqueOnlyAndSize0": {
+        "lightsMapped": [
+          {
+            "name": "DirectionalLight",
+            "type": "DirectionalLight",
+            "tableIndex": 0,
+            "maskSlot": 0
+          },
+          {
+            "name": "SpotLight",
+            "type": "SpotLight",
+            "tableIndex": 1,
+            "maskSlot": 1
+          }
+        ],
+        "opaqueShadowDepthBindings": 0,
+        "shadowMapsAllocatedInOpaqueOnlyScene": 1,
+        "size0ChannelStats": {
+          "zeroCount": 212783,
+          "oneCount": 486609,
+          "midCount": 0,
+          "binaryExact": true
+        }
+      },
+      "fragmentVsCompute": {
+        "hard-surface-closeup_1k": {
+          "lights": 3,
+          "resolution": "1024x683",
+          "fragmentMs": {
+            "mean": 3.69,
+            "p50": 3.4,
+            "p95": 5.1
+          },
+          "computeMs": {
+            "mean": 3.75,
+            "p50": 3.5,
+            "p95": 5.7
+          },
+          "fragmentTextures": 4,
+          "computeTextures": 5,
+          "fragmentStorageBufs": 6,
+          "computeStorageBufs": 6,
+          "seed42MaxAbsDiff": 0
+        },
+        "hard-surface-closeup_2k": {
+          "lights": 3,
+          "resolution": "2048x1365",
+          "fragmentMs": {
+            "mean": 11.93,
+            "p50": 12.2,
+            "p95": 12.7
+          },
+          "computeMs": {
+            "mean": 12.57,
+            "p50": 12.5,
+            "p95": 13.5
+          },
+          "fragmentTextures": 4,
+          "computeTextures": 5,
+          "fragmentStorageBufs": 6,
+          "computeStorageBufs": 6,
+          "seed42MaxAbsDiff": null
+        },
+        "grounded-objects_1k": {
+          "lights": 2,
+          "resolution": "1024x683",
+          "fragmentMs": {
+            "mean": 1.98,
+            "p50": 2,
+            "p95": 2.3
+          },
+          "computeMs": {
+            "mean": 1.88,
+            "p50": 1.9,
+            "p95": 2.3
+          },
+          "fragmentTextures": 4,
+          "computeTextures": 5,
+          "fragmentStorageBufs": 6,
+          "computeStorageBufs": 6,
+          "seed42MaxAbsDiff": 0
+        },
+        "grounded-objects_2k": {
+          "lights": 2,
+          "resolution": "2048x1365",
+          "fragmentMs": {
+            "mean": 5.6,
+            "p50": 5.6,
+            "p95": 6.5
+          },
+          "computeMs": {
+            "mean": 5.78,
+            "p50": 5.8,
+            "p95": 6.1
+          },
+          "fragmentTextures": 4,
+          "computeTextures": 5,
+          "fragmentStorageBufs": 6,
+          "computeStorageBufs": 6,
+          "seed42MaxAbsDiff": null
+        }
+      },
+      "referenceAccuracy": {
+        "hard-surface-closeup": {
+          "lights": 3,
+          "f64": {
+            "fullImageMAE": 0.01118,
+            "over005Pct": 8.52,
+            "over010Pct": 1.82,
+            "penumbraSharePct": 26.49,
+            "penumbraMAE": 0.04148,
+            "rois": {
+              "grazing_stripes": {
+                "meanVisRef": 0.3703,
+                "meanVisCand": 0.3704,
+                "meanBias": 0.00009,
+                "mae": 0.02444,
+                "over005Pct": 20.02
+              },
+              "drum_grazing": {
+                "meanVisRef": 0.3277,
+                "meanVisCand": 0.3277,
+                "meanBias": 0.00001,
+                "mae": 0.0101,
+                "over005Pct": 7.55
+              },
+              "small_gap_contact": {
+                "meanVisRef": 0.171,
+                "meanVisCand": 0.1709,
+                "meanBias": -0.00012,
+                "mae": 0.01558,
+                "over005Pct": 12.2
+              },
+              "thin_slab_grazing": {
+                "meanVisRef": 0.033,
+                "meanVisCand": 0.0329,
+                "meanBias": -0.00008,
+                "mae": 0.00388,
+                "over005Pct": 2.88
+              },
+              "far_receiver": {
+                "meanVisRef": 0.4892,
+                "meanVisCand": 0.4892,
+                "meanBias": -0.00006,
+                "mae": 0.0139,
+                "over005Pct": 11.12
+              }
+            }
+          },
+          "f16": {
+            "fullImageMAE": 0.02192,
+            "over005Pct": 15.93,
+            "over010Pct": 8.35,
+            "penumbraSharePct": 26.49,
+            "penumbraMAE": 0.08156,
+            "rois": {
+              "grazing_stripes": {
+                "meanVisRef": 0.3703,
+                "meanVisCand": 0.3704,
+                "meanBias": 0.00016,
+                "mae": 0.04814,
+                "over005Pct": 34.66
+              },
+              "drum_grazing": {
+                "meanVisRef": 0.3277,
+                "meanVisCand": 0.3277,
+                "meanBias": -0.00004,
+                "mae": 0.02,
+                "over005Pct": 14.24
+              },
+              "small_gap_contact": {
+                "meanVisRef": 0.171,
+                "meanVisCand": 0.1704,
+                "meanBias": -0.00056,
+                "mae": 0.02984,
+                "over005Pct": 20.96
+              },
+              "thin_slab_grazing": {
+                "meanVisRef": 0.033,
+                "meanVisCand": 0.0329,
+                "meanBias": -0.0001,
+                "mae": 0.00752,
+                "over005Pct": 5.34
+              },
+              "far_receiver": {
+                "meanVisRef": 0.4892,
+                "meanVisCand": 0.4894,
+                "meanBias": 0.00023,
+                "mae": 0.02707,
+                "over005Pct": 19.61
+              }
+            }
+          }
+        },
+        "area-studio": {
+          "lights": 1,
+          "f64": {
+            "fullImageMAE": 0.00085,
+            "over005Pct": 0.54,
+            "over010Pct": 0.08,
+            "penumbraSharePct": 2.41,
+            "penumbraMAE": 0.03335,
+            "rois": {
+              "sphere_grazing": {
+                "meanVisRef": 0.9325,
+                "meanVisCand": 0.9321,
+                "meanBias": -0.0004,
+                "mae": 0.00124,
+                "over005Pct": 0.99
+              },
+              "board_005_contact": {
+                "meanVisRef": 0.9868,
+                "meanVisCand": 0.9868,
+                "meanBias": -0.00002,
+                "mae": 0.00013,
+                "over005Pct": 0
+              },
+              "gloss_board": {
+                "meanVisRef": 0.9971,
+                "meanVisCand": 0.9971,
+                "meanBias": 0.00001,
+                "mae": 0.00049,
+                "over005Pct": 0.35
+              },
+              "wall_lit": {
+                "meanVisRef": 1,
+                "meanVisCand": 1,
+                "meanBias": 0,
+                "mae": 0,
+                "over005Pct": 0
+              }
+            }
+          },
+          "f16": {
+            "fullImageMAE": 0.00167,
+            "over005Pct": 1.22,
+            "over010Pct": 0.52,
+            "penumbraSharePct": 2.41,
+            "penumbraMAE": 0.06609,
+            "rois": {
+              "sphere_grazing": {
+                "meanVisRef": 0.9325,
+                "meanVisCand": 0.9317,
+                "meanBias": -0.00075,
+                "mae": 0.00232,
+                "over005Pct": 1.33
+              },
+              "board_005_contact": {
+                "meanVisRef": 0.9868,
+                "meanVisCand": 0.9868,
+                "meanBias": 0.00004,
+                "mae": 0.00018,
+                "over005Pct": 0.09
+              },
+              "gloss_board": {
+                "meanVisRef": 0.9971,
+                "meanVisCand": 0.997,
+                "meanBias": -0.00012,
+                "mae": 0.00092,
+                "over005Pct": 0.61
+              },
+              "wall_lit": {
+                "meanVisRef": 1,
+                "meanVisCand": 1,
+                "meanBias": 0,
+                "mae": 0,
+                "over005Pct": 0
+              }
+            }
+          }
+        },
+        "grounded-objects": {
+          "lights": 2,
+          "f64": {
+            "fullImageMAE": 0.0035,
+            "over005Pct": 2.59,
+            "over010Pct": 0.53,
+            "penumbraSharePct": 8.49,
+            "penumbraMAE": 0.04016,
+            "rois": {
+              "under_table": {
+                "meanVisRef": 0.4984,
+                "meanVisCand": 0.4985,
+                "meanBias": 0.00009,
+                "mae": 0.01008,
+                "over005Pct": 6.83
+              },
+              "cylinder_contact": {
+                "meanVisRef": 0.2912,
+                "meanVisCand": 0.2915,
+                "meanBias": 0.00033,
+                "mae": 0.01505,
+                "over005Pct": 11.25
+              },
+              "sphere_contact": {
+                "meanVisRef": 0.2666,
+                "meanVisCand": 0.267,
+                "meanBias": 0.00041,
+                "mae": 0.00656,
+                "over005Pct": 4.67
+              },
+              "wall_corner": {
+                "meanVisRef": 0.5,
+                "meanVisCand": 0.5,
+                "meanBias": 0,
+                "mae": 0,
+                "over005Pct": 0
+              }
+            }
+          },
+          "f16": {
+            "fullImageMAE": 0.00688,
+            "over005Pct": 4.99,
+            "over010Pct": 2.55,
+            "penumbraSharePct": 8.49,
+            "penumbraMAE": 0.07924,
+            "rois": {
+              "under_table": {
+                "meanVisRef": 0.4984,
+                "meanVisCand": 0.4983,
+                "meanBias": -0.00015,
+                "mae": 0.0196,
+                "over005Pct": 14.53
+              },
+              "cylinder_contact": {
+                "meanVisRef": 0.2912,
+                "meanVisCand": 0.292,
+                "meanBias": 0.00082,
+                "mae": 0.02948,
+                "over005Pct": 22.23
+              },
+              "sphere_contact": {
+                "meanVisRef": 0.2666,
+                "meanVisCand": 0.2675,
+                "meanBias": 0.00097,
+                "mae": 0.01305,
+                "over005Pct": 9.27
+              },
+              "wall_corner": {
+                "meanVisRef": 0.5,
+                "meanVisCand": 0.5,
+                "meanBias": 0,
+                "mae": 0,
+                "over005Pct": 0
+              }
+            }
+          }
+        }
+      },
+      "tier2ProxySelfShadow": {
+        "hardSurfaceCloseup": {
+          "lift_default_1mm": {
+            "maeVsOrig": 0.00012,
+            "falseSelfShadowPct": 0,
+            "falseLightLeakPct": 0,
+            "smallGapOrigVis": 0.1718,
+            "smallGapProxyVis": 0.1718
+          },
+          "lift_3mm": {
+            "maeVsOrig": 0.00239,
+            "falseSelfShadowPct": 0,
+            "falseLightLeakPct": 0,
+            "smallGapOrigVis": 0.1718,
+            "smallGapProxyVis": 0.1701
+          },
+          "lift_6mm": {
+            "maeVsOrig": 0.00587,
+            "falseSelfShadowPct": 0.003,
+            "falseLightLeakPct": 0.018,
+            "smallGapOrigVis": 0.1718,
+            "smallGapProxyVis": 0.1687
+          },
+          "lift_10mm": {
+            "maeVsOrig": 0.00991,
+            "falseSelfShadowPct": 0.008,
+            "falseLightLeakPct": 0.081,
+            "smallGapOrigVis": 0.1718,
+            "smallGapProxyVis": 0.1687
+          }
+        },
+        "curvedStressMeshes": {
+          "lift_default_1mm": {
+            "maeVsOrig": 0,
+            "falseSelfShadowPct": 0,
+            "falseLightLeakPct": 0
+          },
+          "lift_3mm": {
+            "maeVsOrig": 0,
+            "falseSelfShadowPct": 0,
+            "falseLightLeakPct": 0
+          },
+          "lift_6mm": {
+            "maeVsOrig": 0,
+            "falseSelfShadowPct": 0,
+            "falseLightLeakPct": 0
+          },
+          "lift_10mm": {
+            "maeVsOrig": 0,
+            "falseSelfShadowPct": 0,
+            "falseLightLeakPct": 0
+          },
+          "lift_15mm": {
+            "maeVsOrig": 0,
+            "falseSelfShadowPct": 0,
+            "falseLightLeakPct": 0
+          }
+        }
+      }
+    },
+    "images": {
+      "t1_fullbudget_lit": "data/images/t1_fullbudget_lit.png",
+      "t1_size0_mask": "data/images/t1_size0_mask.png",
+      "t1_hsc_mask_64f": "data/images/t1_hsc_mask_64f.png",
+      "t1_hsc_mask_1024ref": "data/images/t1_hsc_mask_1024ref.png",
+      "t1_hsc_mask_diff8x": "data/images/t1_hsc_mask_diff8x.png",
+      "t1_stress_proxy_1mm": "data/images/t1_stress_proxy_1mm.png",
+      "t1_stress_proxy_6mm": "data/images/t1_stress_proxy_6mm.png",
+      "t1_stress_orig": "data/images/t1_stress_orig.png"
+    }
+  }
+}

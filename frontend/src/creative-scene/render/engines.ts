@@ -1,4 +1,5 @@
 import type { EvaluatedScene, SceneRender } from '../api.ts'
+import { shownIn } from '../objects/shadowBudget.ts'
 import { lightHasSize } from '../state/apply.ts'
 
 // The renderers' constants and pure functions (R2 design「模块职责与协作」):
@@ -72,9 +73,10 @@ export const WORKBENCH_FRAMES = 16
 export function softShadowsIn(scene: EvaluatedScene): boolean {
   const sky = scene.environment.sky.kind
   if (sky === 'procedural' || sky === 'physical') return true
+  const shown = shownIn(scene.objects)
   return scene.objects.some((o) => {
     const l = o.light
-    return !!l && o.visible && l.cast_shadow && lightHasSize(l)
+    return !!l && shown(o.id) && l.cast_shadow && lightHasSize(l)
   })
 }
 
@@ -128,20 +130,16 @@ const frameNs: Record<Engine, number> = { workbench: 15, realtime_gi: 30 }
 const encodeNs: Record<ImageType, number> = { 'image/png': 40, 'image/jpeg': 15 }
 
 /**
- * What the world-space layer adds a pixel and frame when a picture draws it (S1 tasks 6.2): 3.4–4.7 ns in the
- * reference scenes' 2K lit exports on the reference device, about doubled.
+ * What the world-space layer adds a pixel and frame when a picture draws it:
+ * S1 (10 ns), Q4 shadows (4 ns) and Q5 diffuse gathering (8 ns).
  */
-const worldNs = 10
+const worldNs = 22
 
 /** The frames a picture warms its probes for before it draws (S2 design「导出预热与时限」). */
 export const PROBE_WARMUP = 64
 
-/**
- * A picture's probes once warm (S2 design「导出预热与时限」, S2-U9): updated
- * every frame it draws as well, or frozen as the warm-up left them. Updated
- * till the owner has the comparison: the side whose picture does not lose.
- */
-export const PICTURE_AFTER_WARMUP: 'update' | 'freeze' = 'update'
+// Only the volume warmed for this exposure is eligible to stay fixed during accumulation.
+export const PICTURE_AFTER_WARMUP: 'update' | 'freeze' = 'freeze'
 
 /**
  * A probe level's update a frame on the reference device, whatever the picture's size (S2 tasks 5.4): 4.3–6.3 ms

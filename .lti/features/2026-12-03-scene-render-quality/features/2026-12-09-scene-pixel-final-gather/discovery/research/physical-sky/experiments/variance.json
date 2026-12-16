@@ -1,0 +1,492 @@
+{
+  "machine": {
+    "model": "Mac16,8",
+    "chip": "Apple M4 Pro",
+    "os": "darwin 27.2.1"
+  },
+  "hashes": {
+    "quality": "27b70b50d608a10d60e6e09d5bc5de6d67fcb77e8fafa1019b223f9d82891052",
+    "pairs": "87bb7debeedf2b1ef49700b0b3fdd976a5e2f8906e1ddd73d7a2dedc30626602"
+  },
+  "scenes": {
+    "dark-room": {
+      "mounted": true,
+      "trials": {
+        "16": {
+          "perFrame": {
+            "pixels": 98304,
+            "mean": 0.047787901579757396,
+            "peak": 1.2192314863204956,
+            "peakAt": [
+              315,
+              7
+            ],
+            "meanDiff": null,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "mean": 0.04433324005069937,
+                "reference": 0,
+                "error": null
+              },
+              "corner": {
+                "pixels": 4480,
+                "mean": 0.04426085142352219,
+                "reference": 0,
+                "error": null
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "mean": 0.0558820580022398,
+                "reference": 0,
+                "error": null
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "mean": 0.07008199347292676,
+                "reference": 0,
+                "error": null
+              }
+            }
+          },
+          "after": {
+            "pixels": 98304,
+            "mean": 0.047831988422728955,
+            "peak": 1.1604182720184326,
+            "peakAt": [
+              315,
+              7
+            ],
+            "meanDiff": null,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "mean": 0.04435055949400138,
+                "reference": 0,
+                "error": null
+              },
+              "corner": {
+                "pixels": 4480,
+                "mean": 0.044299923099710474,
+                "reference": 0,
+                "error": null
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "mean": 0.05593546667593236,
+                "reference": 0,
+                "error": null
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "mean": 0.07029702120551876,
+                "reference": 0,
+                "error": null
+              }
+            }
+          },
+          "rgbDifference": 0.007163681880144775,
+          "peakSample": 6.87109375
+        },
+        "64": {
+          "perFrame": {
+            "pixels": 98304,
+            "mean": 0.04775865432446835,
+            "peak": 1.0520836114883423,
+            "peakAt": [
+              314,
+              7
+            ],
+            "meanDiff": null,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "mean": 0.04429024619708613,
+                "reference": 0,
+                "error": null
+              },
+              "corner": {
+                "pixels": 4480,
+                "mean": 0.04358896771653755,
+                "reference": 0,
+                "error": null
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "mean": 0.055989345251033024,
+                "reference": 0,
+                "error": null
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "mean": 0.07003729612219567,
+                "reference": 0,
+                "error": null
+              }
+            }
+          },
+          "after": {
+            "pixels": 98304,
+            "mean": 0.04779454422687953,
+            "peak": 1.0612554550170898,
+            "peakAt": [
+              313,
+              8
+            ],
+            "meanDiff": null,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "mean": 0.044307483325662554,
+                "reference": 0,
+                "error": null
+              },
+              "corner": {
+                "pixels": 4480,
+                "mean": 0.043621736779459755,
+                "reference": 0,
+                "error": null
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "mean": 0.055904719577118844,
+                "reference": 0,
+                "error": null
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "mean": 0.07056779043347228,
+                "reference": 0,
+                "error": null
+              }
+            }
+          },
+          "rgbDifference": 0.006980153709999807,
+          "peakSample": 6.8984375
+        }
+      },
+      "baseline": {
+        "pixels": 98304,
+        "mean": 0.05171310883603534,
+        "peak": 0.7249528169631958,
+        "peakAt": [
+          95,
+          221
+        ],
+        "meanDiff": null,
+        "roi": {
+          "window_wall_below": {
+            "pixels": 6747,
+            "mean": 0.05047773201765618,
+            "reference": 0,
+            "error": null
+          },
+          "corner": {
+            "pixels": 4480,
+            "mean": 0.05150566470193943,
+            "reference": 0,
+            "error": null
+          },
+          "floor_in_shade": {
+            "pixels": 3220,
+            "mean": 0.0498414809809801,
+            "reference": 0,
+            "error": null
+          },
+          "ceiling": {
+            "pixels": 1275,
+            "mean": 0.05263078253643186,
+            "reference": 0,
+            "error": null
+          }
+        }
+      },
+      "negative": {
+        "pixels": 98304,
+        "mean": 0,
+        "peak": 0,
+        "peakAt": [
+          0,
+          0
+        ],
+        "meanDiff": null,
+        "roi": {
+          "window_wall_below": {
+            "pixels": 6747,
+            "mean": 0,
+            "reference": 0,
+            "error": null
+          },
+          "corner": {
+            "pixels": 4480,
+            "mean": 0,
+            "reference": 0,
+            "error": null
+          },
+          "floor_in_shade": {
+            "pixels": 3220,
+            "mean": 0,
+            "reference": 0,
+            "error": null
+          },
+          "ceiling": {
+            "pixels": 1275,
+            "mean": 0,
+            "reference": 0,
+            "error": null
+          }
+        }
+      },
+      "paths": 256,
+      "width": 384,
+      "height": 256,
+      "fixture": "279c48042b729d9103726f501d0ffd8d8374c82542bc1f607b72a882676713ed",
+      "refHash": "171702e94b49572aaebdb16c69543d1981e7aac1430def461485ae935f6d00c9"
+    },
+    "thin-wall": {
+      "mounted": true,
+      "trials": {
+        "16": {
+          "perFrame": {
+            "pixels": 93380,
+            "mean": 1.3936244336823167,
+            "peak": 4.298995494842529,
+            "peakAt": [
+              196,
+              140
+            ],
+            "meanDiff": 0.2159085714904252,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "mean": 1.2838398367630317,
+                "reference": 1.0744691923295757,
+                "error": 0.19485960689065052
+              },
+              "corner": {
+                "pixels": 4480,
+                "mean": 1.2709055765531958,
+                "reference": 1.0263015107330107,
+                "error": 0.2383354825673818
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "mean": 1.1724719147874703,
+                "reference": 0.918290804932051,
+                "error": 0.27679805622602016
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "mean": 1.6126562908583997,
+                "reference": 1.3461010011651033,
+                "error": 0.1980202744538353
+              }
+            }
+          },
+          "after": {
+            "pixels": 93380,
+            "mean": 1.3937008457332944,
+            "peak": 3.8196282386779785,
+            "peakAt": [
+              196,
+              140
+            ],
+            "meanDiff": 0.21652770565411944,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "mean": 1.2843162378276103,
+                "reference": 1.0744691923295757,
+                "error": 0.19530298960276493
+              },
+              "corner": {
+                "pixels": 4480,
+                "mean": 1.2714053715845304,
+                "reference": 1.0263015107330107,
+                "error": 0.23882246911676108
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "mean": 1.172970220557651,
+                "reference": 0.918290804932051,
+                "error": 0.27734070106957587
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "mean": 1.6136506473316865,
+                "reference": 1.3461010011651033,
+                "error": 0.19875896826093165
+              }
+            }
+          },
+          "rgbDifference": 0.0016366915124444725,
+          "peakSample": 22.46875
+        },
+        "64": {
+          "perFrame": {
+            "pixels": 93380,
+            "mean": 1.3929534875700627,
+            "peak": 4.463440418243408,
+            "peakAt": [
+              196,
+              140
+            ],
+            "meanDiff": 0.2100111107739349,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "mean": 1.283557300128035,
+                "reference": 1.0744691923295757,
+                "error": 0.19459665227360445
+              },
+              "corner": {
+                "pixels": 4480,
+                "mean": 1.2655116751923092,
+                "reference": 1.0263015107330107,
+                "error": 0.23307981324946958
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "mean": 1.1736901473184551,
+                "reference": 0.918290804932051,
+                "error": 0.2781246866620888
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "mean": 1.604068202598422,
+                "reference": 1.3461010011651033,
+                "error": 0.19164030129242748
+              }
+            }
+          },
+          "after": {
+            "pixels": 93380,
+            "mean": 1.3931615809354876,
+            "peak": 3.823843240737915,
+            "peakAt": [
+              196,
+              140
+            ],
+            "meanDiff": 0.21041696844496646,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "mean": 1.2840332278008106,
+                "reference": 1.0744691923295757,
+                "error": 0.1950395944037029
+              },
+              "corner": {
+                "pixels": 4480,
+                "mean": 1.2659333849458823,
+                "reference": 1.0263015107330107,
+                "error": 0.23349071564916657
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "mean": 1.1738947517383174,
+                "reference": 0.918290804932051,
+                "error": 0.27834749671176295
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "mean": 1.6050325575061872,
+                "reference": 1.3461010011651033,
+                "error": 0.1923567073473451
+              }
+            }
+          },
+          "rgbDifference": 0.0014956270072569433,
+          "peakSample": 22.46875
+        }
+      },
+      "baseline": {
+        "pixels": 93380,
+        "mean": 1.4767701675975367,
+        "peak": 8.150827407836914,
+        "peakAt": [
+          186,
+          64
+        ],
+        "meanDiff": 0.27784974942962104,
+        "roi": {
+          "window_wall_below": {
+            "pixels": 6747,
+            "mean": 1.3554889342511727,
+            "reference": 1.0744691923295757,
+            "error": 0.26154285662887444
+          },
+          "corner": {
+            "pixels": 4480,
+            "mean": 1.4190006934505488,
+            "reference": 1.0263015107330107,
+            "error": 0.3826352963634072
+          },
+          "floor_in_shade": {
+            "pixels": 3220,
+            "mean": 1.266216078159972,
+            "reference": 0.918290804932051,
+            "error": 0.3788835425109869
+          },
+          "ceiling": {
+            "pixels": 1275,
+            "mean": 1.6947421964944578,
+            "reference": 1.3461010011651033,
+            "error": 0.25900076965071106
+          }
+        }
+      },
+      "negative": {
+        "pixels": 93380,
+        "mean": 0,
+        "peak": 0,
+        "peakAt": [
+          0,
+          0
+        ],
+        "meanDiff": 1,
+        "roi": {
+          "window_wall_below": {
+            "pixels": 6747,
+            "mean": 0,
+            "reference": 1.0744691923295757,
+            "error": -1
+          },
+          "corner": {
+            "pixels": 4480,
+            "mean": 0,
+            "reference": 1.0263015107330107,
+            "error": -1
+          },
+          "floor_in_shade": {
+            "pixels": 3220,
+            "mean": 0,
+            "reference": 0.918290804932051,
+            "error": -1
+          },
+          "ceiling": {
+            "pixels": 1275,
+            "mean": 0,
+            "reference": 1.3461010011651033,
+            "error": -1
+          }
+        }
+      },
+      "paths": 256,
+      "width": 384,
+      "height": 256,
+      "fixture": "6c95b409688288eddd988751f98db4ffd72c92e0a54b336d6a14761b2a3db49e",
+      "refHash": "e69f4deb0ca9aa12f1a29c98e50575036402bdad3b9e322e49d0769cd24ff14d"
+    }
+  },
+  "failures": [
+    "dark-room dark-room 16f M1 peak 1.2192314863204956 > 0.22399576008319855",
+    "dark-room dark-room 64f M1 peak 1.0520836114883423 > 0.22399576008319855",
+    "dark-room dark-room 64f mean 0.04775865432446835 > 0.012",
+    "thin-wall meanDiff 0.2100111107739349",
+    "thin-wall window_wall_below 0.19459665227360445",
+    "thin-wall corner 0.23307981324946958",
+    "thin-wall floor_in_shade 0.2781246866620888",
+    "thin-wall ceiling 0.19164030129242748"
+  ],
+  "mode": "production"
+}

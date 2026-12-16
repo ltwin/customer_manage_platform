@@ -589,6 +589,323 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/image-tiles/lookup:
+    post:
+      tags:
+      - creative-foundation
+      operationId: lookupCreativeImageTiles
+      summary: 查找可复用分块
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageLookupRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageTileResults'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/documents/{id}/image-import:
+    post:
+      tags:
+      - creative-foundation
+      operationId: importCreativeImageSource
+      summary: 校验原图像素并暂存可复用的独立分块，不创建文档修订
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: pixel_digest
+        required: true
+        description: 512 网格，宽x高换行，逐行追加非全透明块的 tx,ty:RGBA8小写SHA256 和换行，再对 UTF-8 全文做 SHA-256
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+      - in: query
+        name: revision_id
+        description: 同账号已授权的原图内容修订，指定时不带文件
+        schema:
+          type: string
+          minLength: 1
+      requestBody:
+        description: 未指定 revision_id 时必传，最大 50 MiB
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: ready 后按原哈希重新查缺，fallback 时使用客户端像素补传
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageImportResult'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/image-tiles/uploads:
+    post:
+      tags:
+      - creative-foundation
+      operationId: createCreativeImageTileUploads
+      summary: 预留分块空间并授权直传
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageUploadRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageTileResults'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/image-tiles/uploads/complete:
+    post:
+      tags:
+      - creative-foundation
+      operationId: completeCreativeImageTileUploads
+      summary: 验证并结算不可变分块
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageCompleteRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageTileResults'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/image-tiles/read-tickets:
+    post:
+      tags:
+      - creative-foundation
+      operationId: issueCreativeImageTileTickets
+      summary: 签发短效分块读票据
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageTicketsRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageTickets'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/image-tiles/{tile_id}:
+    get:
+      tags:
+      - creative-foundation
+      operationId: getCreativeImageTile
+      summary: 读取分块字节
+      security: []
+      parameters:
+      - in: path
+        name: tile_id
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: ticket
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/image-manifests:
+    post:
+      tags:
+      - creative-foundation
+      operationId: createCreativeImageManifest
+      summary: 创建或复用不可变清单
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageManifestRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageManifestRoot'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/image-manifests/batch-get:
+    post:
+      tags:
+      - creative-foundation
+      operationId: readCreativeImageManifests
+      summary: 读取清单与行优先槽位
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageManifestBatchRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageManifests'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/documents/{id}/image-preview:
+    post:
+      tags:
+      - creative-foundation
+      operationId: setCreativeImagePreview
+      summary: 发布单调递增的预览
+      parameters:
+      - $ref: '#/components/parameters/ImageRenderCapability'
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImagePreviewRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImagePreviewResult'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/documents/{id}/image-exports:
+    post:
+      tags:
+      - creative-foundation
+      operationId: exportCreativeImageDocument
+      summary: 落位或写回导出图
+      parameters:
+      - $ref: '#/components/parameters/ImageRenderCapability'
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageExportRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageExportResult'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /creative/scene-jobs/claim:
     post:
       tags: [creative-foundation]
@@ -795,6 +1112,7 @@ paths:
       - creative-foundation
       operationId: getCreativeDocument
       parameters:
+      - $ref: '#/components/parameters/ImageRenderCapability'
       - in: path
         name: id
         required: true
@@ -820,6 +1138,7 @@ paths:
       operationId: commandCreativeDocument
       description: 对文档提交一批原子编辑；普通批次按单元乐观并发，整份恢复按文档修订号检查。场景的模型操作另有两个错误码：409 creative_upload_unavailable（暂存上传不存在、已过期或已被消费，重新上传）与 400 creative_model_unavailable（引用的模型修订不可用，重读后重新选择）；它们不用 404 与 creative_state_conflict，后两者表示文档不存在或在回收站。场景的材质贴图：本批新出现的图片不可用时返回 400 creative_image_unavailable，details.field 指出第一个不可用的字段、details.content_revision_id 给出图片；贴图字段违反契约返回 400 validation_failed，details.field 指出字段；引用的不同图片超过 64 张返回 413 creative_size_limit，details.limit 为 64。
       parameters:
+      - $ref: '#/components/parameters/ImageRenderCapability'
       - in: path
         name: id
         required: true
@@ -1012,6 +1331,7 @@ paths:
       operationId: getCreativeDocumentRevision
       description: 读取一个旧修订；units 逗号分隔、最多 200 个，只返回这些单元，由类型裁剪。
       parameters:
+      - $ref: '#/components/parameters/ImageRenderCapability'
       - in: path
         name: id
         required: true
@@ -6965,6 +7285,12 @@ components:
       bearerFormat: JWT
 
   parameters:
+    ImageRenderCapability:
+      in: query
+      name: image_render
+      description: 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+      schema:
+        type: string
     AvatarIfMatch:
       name: If-Match
       in: header
@@ -7960,6 +8286,7 @@ components:
       description: >-
         model 内容的载荷。暂存形态只有 format 与 manifest；完整形态（场景引用的）还有 generator（代码模型含代码）与 name_hint。
         导入的模型（generator.language = imported）另有 import 与 materials，只由「导入模型到资产库」写入。
+        合并的模型（generator.language = merged）没有代码与参数，可选带 merge 来源件数，只由 commit_model 写入。
         资产库的库副本另有 materials（材质分配，只含 manifest 里存在的槽位，放入场景时写进实例的 material_slots）与 source_revision_id，
         只由「模型存入资产库」写入。
       required: [model]
@@ -7974,12 +8301,14 @@ components:
               oneOf:
               - $ref: '#/components/schemas/CreativeModelGeneratorInput'
               - $ref: '#/components/schemas/CreativeModelImportedGenerator'
+              - $ref: '#/components/schemas/CreativeModelMergedGenerator'
             manifest: {$ref: '#/components/schemas/CreativeModelManifest'}
             name_hint: {type: string, maxLength: 80}
             faces: {$ref: '#/components/schemas/CreativeModelFaces'}
             materials: {$ref: '#/components/schemas/CreativeSceneMaterialSlots'}
             source_revision_id: {type: string, description: 库副本复制自哪个模型修订；有它就是库副本}
             import: {$ref: '#/components/schemas/CreativeModelImport'}
+            merge: {$ref: '#/components/schemas/CreativeModelMerge'}
             rig: {$ref: '#/components/schemas/CreativeModelRig'}
     CreativeContentRevisionPayload:
       description: 响应里的内容载荷。资产列表与资产读取中的模型不含代码（CreativeModelPreviewPayload）；代码经 GET /creative/content-revisions/{id} 读取。
@@ -8255,6 +8584,7 @@ components:
             materials: {$ref: '#/components/schemas/CreativeSceneMaterialSlots'}
             source_revision_id: {type: string, description: 库副本复制自哪个模型修订；有它就是库副本}
             import: {$ref: '#/components/schemas/CreativeModelImport'}
+            merge: {$ref: '#/components/schemas/CreativeModelMerge'}
             rig: {$ref: '#/components/schemas/CreativeModelRig'}
     CreativeModelFaces:
       type: object
@@ -8416,10 +8746,12 @@ components:
     CreativeModelGenerator:
       description: >-
         模型的生成信息，按 language 区分：three-module 是代码模型（读取场景时不含代码，代码经 GET /creative/content-revisions/{id} 读取）；
-        imported 是外部导入的 GLB，没有代码和参数（data: 模型内容「导入的模型」）。
+        imported 是外部导入的 GLB，没有代码和参数（data: 模型内容「导入的模型」）；
+        merged 是场景内由多物件合烘的静态模型，没有代码和参数（data: 场景任意父子层级与合并模型）。
       oneOf:
       - $ref: '#/components/schemas/CreativeModelCodeGenerator'
       - $ref: '#/components/schemas/CreativeModelImportedGenerator'
+      - $ref: '#/components/schemas/CreativeModelMergedGenerator'
     CreativeModelImportedGenerator:
       type: object
       additionalProperties: false
@@ -8428,6 +8760,25 @@ components:
       properties:
         language: {type: string, enum: [imported]}
         mount: {type: string, enum: [floor, wall, ceiling, free]}
+    CreativeModelMergedGenerator:
+      type: object
+      additionalProperties: false
+      description: 场景内由多物件合烘的静态模型：没有代码和参数，只由 commit_model 写入。
+      required: [language, mount]
+      properties:
+        language: {type: string, enum: [merged]}
+        mount: {type: string, enum: [floor, wall, ceiling, free]}
+    CreativeModelMerge:
+      type: object
+      additionalProperties: false
+      description: 合并模型的来源展示信息，仅 language = merged 允许携带；不构成外键引用。
+      required: [source_count]
+      properties:
+        source_count:
+          type: integer
+          minimum: 2
+          maximum: 2000
+          description: 本次合并参与的源几何物件数量。
     CreativeModelImport:
       type: object
       additionalProperties: false
@@ -9188,6 +9539,7 @@ components:
         document_trashed:
           type: boolean
           description: 只出现在文档节点上；文档在回收站时为 true，摘要照常返回。
+        based_on_source_type: {type: string, enum: [scene, layered_image]}
         based_on_state:
           type: string
           enum: [current, stale, unavailable]
@@ -15116,6 +15468,7 @@ components:
           - core.character
           - core.group
           - core.scene
+          - core.layered_image
           - internal.document
           description: 文档节点类型（core.scene、internal.document）新建时须可新建，放回时须等于文档类型注册的节点类型。
         title:
@@ -15970,13 +16323,1109 @@ components:
     CreativeDocument:
       description: 按 type_key 判别；各文档类型在自己的契约里加分支。
       oneOf:
+      - $ref: '#/components/schemas/CreativeImageDocument'
       - $ref: '#/components/schemas/CreativeInternalDocument'
       - $ref: '#/components/schemas/CreativeSceneDocument'
       discriminator:
         propertyName: type_key
         mapping:
+          layered_image: '#/components/schemas/CreativeImageDocument'
           internal.document: '#/components/schemas/CreativeInternalDocument'
           scene: '#/components/schemas/CreativeSceneDocument'
+    CreativeImageBounds:
+      type: object
+      additionalProperties: false
+      required:
+      - x
+      - y
+      - width
+      - height
+      properties:
+        x:
+          type: integer
+        y:
+          type: integer
+        width:
+          type: integer
+        height:
+          type: integer
+    CreativeImageCanvas:
+      type: object
+      additionalProperties: false
+      required:
+      - width
+      - height
+      - ppi
+      - color_space
+      properties:
+        width:
+          type: integer
+          minimum: 1
+          maximum: 20000
+        height:
+          type: integer
+          minimum: 1
+          maximum: 20000
+        ppi:
+          type: integer
+          minimum: 1
+          maximum: 2400
+        color_space:
+          type: string
+          enum:
+          - srgb8
+    CreativeImageOrigin:
+      type: object
+      additionalProperties: false
+      required:
+      - canvas_id
+      - node_id
+      - initial_content_revision_id
+      properties:
+        canvas_id:
+          type: string
+        node_id:
+          type: string
+        initial_content_revision_id:
+          type: string
+    CreativeImageMask:
+      type: object
+      additionalProperties: false
+      required:
+      - enabled
+      - density
+      - feather
+      - default_fill
+      properties:
+        manifest_root_id:
+          type: string
+          pattern: '^m2_[0-9a-f]{64}$'
+          description: 账号内的 r8 根，省略时整面采用默认色
+        enabled:
+          type: boolean
+        density:
+          type: number
+          minimum: 0
+          maximum: 1
+        feather:
+          type: number
+          minimum: 0
+          maximum: 250
+        default_fill:
+          type: string
+          enum:
+          - white
+          - black
+    CreativeImageMaskProperties:
+      type: object
+      description: update_layers 中 mask_properties 仅更新已有蒙版参数，不改变默认色或根引用。
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        enabled:
+          type: boolean
+        density:
+          type: number
+          minimum: 0
+          maximum: 1
+        feather:
+          type: number
+          minimum: 0
+          maximum: 250
+    CreativeImageTransformSource:
+      type: object
+      additionalProperties: false
+      required: [manifest_root_id, pixel_bounds, scale_x, scale_y, rotation_rad]
+      properties:
+        manifest_root_id:
+          type: string
+        pixel_bounds:
+          $ref: '#/components/schemas/CreativeImageBounds'
+        scale_x:
+          type: number
+          format: double
+          minimum: 0.00005
+          maximum: 20
+        scale_y:
+          type: number
+          format: double
+          minimum: 0.00005
+          maximum: 20
+        rotation_rad:
+          type: number
+          format: double
+          minimum: -6.283185307179586
+          maximum: 6.283185307179586
+        sampling:
+          type: object
+          additionalProperties: false
+          description: 存在时主清单与源清单相同，确认时源图偏移与旋转前目标左上角冻结在整数采样网格中。显示边界和图层偏移决定最终位置。
+          required: [origin_x, origin_y, left, top]
+          properties:
+            origin_x:
+              type: integer
+              minimum: -300000
+              maximum: 300000
+            origin_y:
+              type: integer
+              minimum: -300000
+              maximum: 300000
+            left:
+              type: integer
+              minimum: -300000
+              maximum: 300000
+            top:
+              type: integer
+              minimum: -300000
+              maximum: 300000
+    CreativeImageCurve:
+      type: array
+      description: 节点为输入、输出对。输入从 0 严格递增到 255，输出可反向。
+      minItems: 2
+      maxItems: 16
+      items:
+        type: array
+        minItems: 2
+        maxItems: 2
+        items: { type: integer, minimum: 0, maximum: 255 }
+    CreativeImageLevel:
+      type: array
+      description: 依次为输入黑点、伽马百分值、输入白点、输出黑白点。伽马百分值 10–999，其他为 0–255。输入黑点小于输入白点。
+      minItems: 5
+      maxItems: 5
+      items: { type: integer, minimum: 0, maximum: 999 }
+    CreativeImageHueRange:
+      type: array
+      description: 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
+      minItems: 3
+      maxItems: 3
+      items: { type: integer, minimum: -180, maximum: 180 }
+    CreativeImageBalanceRange:
+      type: array
+      description: 依次为青红、洋红绿、黄蓝三个色轴。
+      minItems: 3
+      maxItems: 3
+      items: { type: integer, minimum: -100, maximum: 100 }
+    CreativeImageAdjustmentVersion:
+      type: integer
+      enum: [1]
+      x-enum-varnames: [CreativeImageAdjustmentVersionV1]
+    CreativeImageAdjustment:
+      description: 仅 adjustment 层必填。版本 1 的完整参数集，键区分大小写，各项均不接受 null。
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [curves], x-enum-varnames: [CreativeImageAdjustmentCurves] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            type: object
+            additionalProperties: false
+            required: [rgb, red, green, blue]
+            properties:
+              rgb: { $ref: '#/components/schemas/CreativeImageCurve' }
+              red: { $ref: '#/components/schemas/CreativeImageCurve' }
+              green: { $ref: '#/components/schemas/CreativeImageCurve' }
+              blue: { $ref: '#/components/schemas/CreativeImageCurve' }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [levels], x-enum-varnames: [CreativeImageAdjustmentLevels] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            type: object
+            additionalProperties: false
+            required: [rgb, red, green, blue]
+            properties:
+              rgb: { $ref: '#/components/schemas/CreativeImageLevel' }
+              red: { $ref: '#/components/schemas/CreativeImageLevel' }
+              green: { $ref: '#/components/schemas/CreativeImageLevel' }
+              blue: { $ref: '#/components/schemas/CreativeImageLevel' }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [hue_saturation], x-enum-varnames: [CreativeImageAdjustmentHueSaturation] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            type: object
+            additionalProperties: false
+            required: [master, reds, yellows, greens, cyans, blues, magentas]
+            properties:
+              master: { $ref: '#/components/schemas/CreativeImageHueRange' }
+              reds: { $ref: '#/components/schemas/CreativeImageHueRange' }
+              yellows: { $ref: '#/components/schemas/CreativeImageHueRange' }
+              greens: { $ref: '#/components/schemas/CreativeImageHueRange' }
+              cyans: { $ref: '#/components/schemas/CreativeImageHueRange' }
+              blues: { $ref: '#/components/schemas/CreativeImageHueRange' }
+              magentas: { $ref: '#/components/schemas/CreativeImageHueRange' }
+              colorize:
+                description: 启用着色时额外存储色相 0 到 359、饱和度 0 到 100、明度 -100 到 100，保留全图和分色调整。
+                type: array
+                minItems: 3
+                maxItems: 3
+                items: { type: integer, minimum: -100, maximum: 359 }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [brightness_contrast], x-enum-varnames: [CreativeImageAdjustmentBrightnessContrast] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            type: object
+            additionalProperties: false
+            required: [brightness, contrast]
+            properties:
+              brightness: { type: integer, minimum: -150, maximum: 150 }
+              contrast: { type: integer, minimum: -50, maximum: 100 }
+              temperature: { type: integer, minimum: -100, maximum: 100 }
+              tint: { type: integer, minimum: -100, maximum: 100 }
+              saturation: { type: integer, minimum: -100, maximum: 100 }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [color_balance], x-enum-varnames: [CreativeImageAdjustmentColorBalance] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            type: object
+            additionalProperties: false
+            required: [shadows, midtones, highlights, preserve_luminosity]
+            properties:
+              shadows: { $ref: '#/components/schemas/CreativeImageBalanceRange' }
+              midtones: { $ref: '#/components/schemas/CreativeImageBalanceRange' }
+              highlights: { $ref: '#/components/schemas/CreativeImageBalanceRange' }
+              preserve_luminosity: { type: boolean }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [exposure], x-enum-varnames: [CreativeImageAdjustmentExposure] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 曝光度、位移和灰度系数分别按 100、10000、100 倍整数存储。
+            type: object
+            additionalProperties: false
+            required: [exposure, offset, gamma]
+            properties:
+              exposure: { type: integer, minimum: -2000, maximum: 2000 }
+              offset: { type: integer, minimum: -5000, maximum: 5000 }
+              gamma: { type: integer, minimum: 1, maximum: 999 }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [vibrance], x-enum-varnames: [CreativeImageAdjustmentVibrance] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 色温、色调、自然饱和度与饱和度。
+            type: object
+            additionalProperties: false
+            required: [temperature, tint, vibrance, saturation]
+            properties:
+              temperature: { type: integer, minimum: -100, maximum: 100 }
+              tint: { type: integer, minimum: -100, maximum: 100 }
+              vibrance: { type: integer, minimum: -100, maximum: 100 }
+              saturation: { type: integer, minimum: -100, maximum: 100 }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [clarity_dehaze], x-enum-varnames: [CreativeImageAdjustmentClarityDehaze] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 中间调局部对比度、去雾与 USM 锐化。锐度与锐化蒙版缺省均为 0。
+            type: object
+            additionalProperties: false
+            required: [clarity, dehaze]
+            properties:
+              clarity: { type: integer, minimum: -100, maximum: 100 }
+              dehaze: { type: integer, minimum: -100, maximum: 100 }
+              sharpness: { type: integer, minimum: 0, maximum: 100 }
+              masking: { type: integer, minimum: 0, maximum: 100, description: 仅限制锐化范围。0 为全图，100 只保留强边缘。 }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [grain], x-enum-varnames: [CreativeImageAdjustmentGrain] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 颗粒数量、大小和粗糙度。
+            type: object
+            additionalProperties: false
+            required: [amount, size, roughness]
+            properties:
+              amount: { type: integer, minimum: 0, maximum: 100 }
+              size: { type: integer, minimum: 0, maximum: 100 }
+              roughness: { type: integer, minimum: 0, maximum: 100 }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [black_white], x-enum-varnames: [CreativeImageAdjustmentBlackWhite] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 红黄绿青蓝洋红六色明度和可选的 RGB 着色。
+            type: object
+            additionalProperties: false
+            required: [weights, tint, color]
+            properties:
+              weights: { type: array, minItems: 6, maxItems: 6, items: { type: integer, minimum: -200, maximum: 300 } }
+              tint: { type: boolean }
+              color: { type: integer, minimum: 0, maximum: 16777215 }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [photo_filter], x-enum-varnames: [CreativeImageAdjustmentPhotoFilter] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 24 位 RGB 滤镜颜色、浓度及保持明度。
+            type: object
+            additionalProperties: false
+            required: [color, density, preserve_luminosity]
+            properties:
+              color: { type: integer, minimum: 0, maximum: 16777215 }
+              density: { type: integer, minimum: 0, maximum: 100 }
+              preserve_luminosity: { type: boolean }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [channel_mixer], x-enum-varnames: [CreativeImageAdjustmentChannelMixer] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 彩色和单色输出分别存储 RGB 百分比和常数，旧文档未指定 gray 时沿用红色输出。
+            type: object
+            additionalProperties: false
+            required: [red, green, blue, monochrome]
+            properties:
+              red: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -200, maximum: 200 } }
+              green: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -200, maximum: 200 } }
+              blue: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -200, maximum: 200 } }
+              gray: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -200, maximum: 200 } }
+              monochrome: { type: boolean }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [color_lookup], x-enum-varnames: [CreativeImageAdjustmentColorLookup] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 红轴最快的 17³ 个 24 位 RGB 值，空数组表示原色。
+            type: object
+            additionalProperties: false
+            required: [cube, strength]
+            properties:
+              cube: { type: array, minItems: 0, maxItems: 4913, items: { type: integer, minimum: 0, maximum: 16777215 } }
+              strength: { type: integer, minimum: 0, maximum: 100 }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [selective_color], x-enum-varnames: [CreativeImageAdjustmentSelectiveColor] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 按九个色域分别存储青、洋红、黄、黑调整量。
+            type: object
+            additionalProperties: false
+            required: [reds, yellows, greens, cyans, blues, magentas, whites, neutrals, blacks, absolute]
+            properties:
+              reds: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -100, maximum: 100 } }
+              yellows: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -100, maximum: 100 } }
+              greens: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -100, maximum: 100 } }
+              cyans: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -100, maximum: 100 } }
+              blues: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -100, maximum: 100 } }
+              magentas: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -100, maximum: 100 } }
+              whites: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -100, maximum: 100 } }
+              neutrals: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -100, maximum: 100 } }
+              blacks: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -100, maximum: 100 } }
+              absolute: { type: boolean }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [invert], x-enum-varnames: [CreativeImageAdjustmentInvert] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 反相，无参数。
+            type: object
+            additionalProperties: false
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [posterize], x-enum-varnames: [CreativeImageAdjustmentPosterize] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 每通道色阶数。
+            type: object
+            additionalProperties: false
+            required: [levels]
+            properties:
+              levels: { type: integer, minimum: 2, maximum: 255 }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [threshold], x-enum-varnames: [CreativeImageAdjustmentThreshold] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 明度阈值。
+            type: object
+            additionalProperties: false
+            required: [level]
+            properties:
+              level: { type: integer, minimum: 1, maximum: 255 }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [gradient_map], x-enum-varnames: [CreativeImageAdjustmentGradientMap] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 每个色标为位置和 24 位 RGB。位置在 0 到 100 内严格递增，首尾之外延用最近色标的颜色。
+            type: object
+            additionalProperties: false
+            required: [stops, reverse, dither]
+            properties:
+              stops: { type: array, minItems: 2, maxItems: 16, items: { type: array, minItems: 2, maxItems: 2, items: { type: integer, minimum: 0, maximum: 16777215 } } }
+              reverse: { type: boolean }
+              dither: { type: boolean }
+    CreativeImageLayer:
+      description: 调整层只含参数和可选蒙版。pixel_bounds 各项为 0，无图像根、变换源、像素锁或透明锁，不能用作剪贴基底。
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - kind
+      - name
+      - parent_id
+      - order
+      - visible
+      - color_tag
+      - blend_mode
+      - opacity
+      - fill_opacity
+      - locked_position
+      - locked_all
+      - offset_x
+      - offset_y
+      - pixel_bounds
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum:
+          - pixel
+          - group
+          - adjustment
+        adjustment:
+          $ref: '#/components/schemas/CreativeImageAdjustment'
+        name:
+          type: string
+        parent_id:
+          type: string
+          nullable: true
+        order:
+          type: integer
+        visible:
+          type: boolean
+        color_tag:
+          type: string
+          enum:
+          - none
+          - red
+          - orange
+          - yellow
+          - green
+          - blue
+          - gray
+        blend_mode:
+          type: string
+        opacity:
+          type: number
+        fill_opacity:
+          type: number
+        locked_position:
+          type: boolean
+        locked_all:
+          type: boolean
+        locked_transparency:
+          type: boolean
+          description: 仅像素层，填色保持 alpha。缺省为 false。
+        locked_pixels:
+          type: boolean
+          description: 仅像素层，禁止更换图像面。缺省为 false。
+        clipped:
+          type: boolean
+          description: 剪贴至同父级下方最近的非剪贴层。缺省为 false。
+        offset_x:
+          type: integer
+        offset_y:
+          type: integer
+        pixel_bounds:
+          $ref: '#/components/schemas/CreativeImageBounds'
+        manifest_root_id:
+          type: string
+        transform_source:
+          $ref: '#/components/schemas/CreativeImageTransformSource'
+        mask:
+          $ref: '#/components/schemas/CreativeImageMask'
+    CreativeImageState:
+      type: object
+      additionalProperties: false
+      required:
+      - schema_version
+      - canvas
+      - layers
+      properties:
+        schema_version:
+          type: integer
+          enum:
+          - 1
+        canvas:
+          $ref: '#/components/schemas/CreativeImageCanvas'
+        source_origin:
+          $ref: '#/components/schemas/CreativeImageOrigin'
+        layers:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreativeImageLayer'
+          maxItems: 512
+    CreativeImageDocument:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - title
+      - type_key
+      - content_revision_id
+      - revision
+      - unit_revs
+      - trashed_at
+      - created_at
+      - updated_at
+      - image
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        type_key:
+          type: string
+          enum:
+          - layered_image
+        content_revision_id:
+          type: string
+        revision:
+          $ref: '#/components/schemas/CreativeRevision'
+        unit_revs:
+          $ref: '#/components/schemas/CreativeDocumentUnitRevisions'
+        trashed_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        image:
+          $ref: '#/components/schemas/CreativeImageState'
+    CreativeImagePreviewTarget:
+      type: object
+      additionalProperties: false
+      required:
+      - document_id
+      - rendered_revision
+      properties:
+        document_id:
+          type: string
+        rendered_revision:
+          $ref: '#/components/schemas/CreativeRevision'
+    CreativeImageExportTarget:
+      type: object
+      additionalProperties: false
+      required:
+      - document_id
+      - rendered_revision
+      - canvas_id
+      - document_node_id
+      - output_width
+      - output_height
+      - expected_mime
+      properties:
+        document_id:
+          type: string
+        rendered_revision:
+          $ref: '#/components/schemas/CreativeRevision'
+        canvas_id:
+          type: string
+        document_node_id:
+          type: string
+        output_width:
+          type: integer
+          minimum: 1
+          maximum: 20000
+        output_height:
+          type: integer
+          minimum: 1
+          maximum: 20000
+        expected_mime:
+          type: string
+          enum:
+          - image/png
+          - image/jpeg
+          - image/webp
+    CreativeImageTileDescriptor:
+      type: object
+      additionalProperties: false
+      required:
+      - tile_hash
+      - pixel_format
+      - width
+      - height
+      properties:
+        tile_hash:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        pixel_format:
+          type: string
+          enum:
+          - rgba8
+          - r8
+        width:
+          type: integer
+          minimum: 1
+          maximum: 512
+        height:
+          type: integer
+          minimum: 1
+          maximum: 512
+    CreativeImageTileUploadItem:
+      type: object
+      additionalProperties: false
+      required:
+      - tile_hash
+      - pixel_format
+      - width
+      - height
+      - declared_size
+      properties:
+        tile_hash:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        pixel_format:
+          type: string
+          enum:
+          - rgba8
+          - r8
+        width:
+          type: integer
+          minimum: 1
+          maximum: 512
+        height:
+          type: integer
+          minimum: 1
+          maximum: 512
+        declared_size:
+          type: integer
+          minimum: 25
+          maximum: 2097152
+    CreativeImageLookupRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - document_id
+      - items
+      properties:
+        document_id:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreativeImageTileDescriptor'
+          maxItems: 256
+    CreativeImageTileResult:
+      type: object
+      additionalProperties: false
+      required:
+      - status
+      properties:
+        status:
+          type: string
+          enum:
+          - ready
+          - missing
+          - verifying
+          - uploading
+        tile_id:
+          type: string
+        upload_id:
+          type: string
+        part:
+          $ref: '#/components/schemas/CreativeUploadPartAuthorization'
+    CreativeImageImportResult:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ready, fallback]
+    CreativeImageTileResults:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      properties:
+        source_formats:
+          description: 仅查缺响应可选，省略时不启用原图导入
+          type: array
+          items:
+            type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreativeImageTileResult'
+          maxItems: 256
+    CreativeImageUploadPayload:
+      type: object
+      additionalProperties: false
+      required:
+      - document_id
+      - items
+      properties:
+        document_id:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreativeImageTileUploadItem'
+          maxItems: 64
+    CreativeImageUploadRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - operation_id
+      - client_created_at
+      - payload
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        client_created_at:
+          type: string
+          format: date-time
+        payload:
+          $ref: '#/components/schemas/CreativeImageUploadPayload'
+    CreativeImageCompletePayload:
+      type: object
+      additionalProperties: false
+      required:
+      - upload_ids
+      properties:
+        upload_ids:
+          type: array
+          items:
+            type: string
+          maxItems: 64
+    CreativeImageCompleteRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - operation_id
+      - client_created_at
+      - payload
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        client_created_at:
+          type: string
+          format: date-time
+        payload:
+          $ref: '#/components/schemas/CreativeImageCompletePayload'
+    CreativeImageTicketsRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - tile_ids
+      properties:
+        tile_ids:
+          type: array
+          items:
+            type: string
+          maxItems: 256
+    CreativeImageTicket:
+      type: object
+      additionalProperties: false
+      required:
+      - tile_id
+      - url
+      - expires_at
+      properties:
+        tile_id:
+          type: string
+        url:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+    CreativeImageTickets:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreativeImageTicket'
+          maxItems: 256
+    CreativeImageCoordinate:
+      type: object
+      additionalProperties: false
+      required:
+      - tx
+      - ty
+      properties:
+        tx:
+          type: integer
+        ty:
+          type: integer
+    CreativeImageSlot:
+      type: object
+      additionalProperties: false
+      required:
+      - tx
+      - ty
+      - tile_id
+      properties:
+        tx:
+          type: integer
+        ty:
+          type: integer
+        tile_id:
+          type: string
+    CreativeImageManifestRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - document_id
+      - pixel_format
+      - bounds
+      properties:
+        tile_edge:
+          type: integer
+          enum:
+          - 256
+          - 512
+        pixel_format:
+          type: string
+          enum:
+          - rgba8
+          - r8
+        bounds:
+          $ref: '#/components/schemas/CreativeImageBounds'
+        document_id:
+          type: string
+        base_manifest_id:
+          type: string
+        put:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreativeImageSlot'
+          maxItems: 4096
+        remove:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreativeImageCoordinate'
+          maxItems: 4096
+    CreativeImageManifestRoot:
+      type: object
+      additionalProperties: false
+      required:
+      - manifest_id
+      properties:
+        manifest_id:
+          type: string
+    CreativeImageManifest:
+      type: object
+      additionalProperties: false
+      required:
+      - tile_edge
+      - pixel_format
+      - bounds
+      - tiles
+      properties:
+        tile_edge:
+          type: integer
+          enum:
+          - 256
+          - 512
+        pixel_format:
+          type: string
+          enum:
+          - rgba8
+          - r8
+        bounds:
+          $ref: '#/components/schemas/CreativeImageBounds'
+        tiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreativeImageSlot'
+          maxItems: 4096
+    CreativeImageManifestBatchRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - manifest_ids
+      properties:
+        manifest_ids:
+          type: array
+          items:
+            type: string
+          maxItems: 256
+    CreativeImageManifests:
+      type: object
+      additionalProperties: false
+      required:
+      - manifests
+      properties:
+        manifests:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/CreativeImageManifest'
+    CreativeImagePreviewPayload:
+      type: object
+      additionalProperties: false
+      required:
+      - upload_id
+      - rendered_revision
+      properties:
+        upload_id:
+          type: string
+        rendered_revision:
+          $ref: '#/components/schemas/CreativeRevision'
+    CreativeImagePreviewRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - operation_id
+      - client_created_at
+      - payload
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        client_created_at:
+          type: string
+          format: date-time
+        payload:
+          $ref: '#/components/schemas/CreativeImagePreviewPayload'
+    CreativeImagePreviewResult:
+      type: object
+      additionalProperties: false
+      required:
+      - applied
+      - current_rendered_revision
+      properties:
+        applied:
+          type: boolean
+        current_rendered_revision:
+          $ref: '#/components/schemas/CreativeRevision'
+    CreativeImageExportPayload:
+      type: object
+      additionalProperties: false
+      required:
+      - canvas_id
+      - document_node_id
+      - document_revision
+      - upload_id
+      - mode
+      - output_width
+      - output_height
+      - format
+      properties:
+        canvas_id:
+          type: string
+        document_node_id:
+          type: string
+        document_revision:
+          $ref: '#/components/schemas/CreativeRevision'
+        upload_id:
+          type: string
+        mode:
+          type: string
+          enum:
+          - new_node
+          - writeback_source
+        output_width:
+          type: integer
+          minimum: 1
+          maximum: 20000
+        output_height:
+          type: integer
+          minimum: 1
+          maximum: 20000
+        format:
+          type: string
+          enum:
+          - png
+          - jpeg
+          - webp
+        quality:
+          type: integer
+          minimum: 1
+          maximum: 100
+        matte_color:
+          type: string
+        title:
+          type: string
+        source_node_id:
+          type: string
+        expected_source_content_revision_id:
+          type: string
+        expected_data_revision:
+          $ref: '#/components/schemas/CreativeRevision'
+    CreativeImageExportRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - operation_id
+      - client_created_at
+      - payload
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        client_created_at:
+          type: string
+          format: date-time
+        payload:
+          $ref: '#/components/schemas/CreativeImageExportPayload'
+    CreativeImageExportResult:
+      type: object
+      additionalProperties: false
+      required:
+      - node_id
+      - change_id
+      - content_revision_id
+      - data_revision
+      properties:
+        node_id:
+          type: string
+        change_id:
+          type: string
+        content_revision_id:
+          type: string
+        data_revision:
+          $ref: '#/components/schemas/CreativeRevision'
     CreativeInternalDocument:
       type: object
       additionalProperties: false
@@ -16109,6 +17558,10 @@ components:
           description: 导入的模型的来源与授权说明；代码模型没有这个字段。
           allOf:
           - $ref: '#/components/schemas/CreativeModelImport'
+        merge:
+          description: 合并模型的来源展示信息；仅 language = merged 的模型可选携带。
+          allOf:
+          - $ref: '#/components/schemas/CreativeModelMerge'
         content_id:
           type: string
           description: 不可用且无法读取时为空字符串。
@@ -16611,7 +18064,7 @@ components:
         parent_id:
           type: string
           nullable: true
-          description: null 为根；父对象必须是 group，不能成环。
+          description: null 为根；可指向同一场景中任意类型的另一对象，不能成环。
         order:
           type: integer
           minimum: 0
@@ -17108,6 +18561,7 @@ components:
       - $ref: '#/components/schemas/CreativeSceneUpdateObjects'
       - $ref: '#/components/schemas/CreativeSceneRemoveObjects'
       - $ref: '#/components/schemas/CreativeSceneReparentObjects'
+      - $ref: '#/components/schemas/CreativeSceneReplaceObjects'
       - $ref: '#/components/schemas/CreativeSceneSetEnvironment'
       - $ref: '#/components/schemas/CreativeSceneSetRender'
       - $ref: '#/components/schemas/CreativeSceneCommitModel'
@@ -17121,6 +18575,7 @@ components:
           update_objects: '#/components/schemas/CreativeSceneUpdateObjects'
           remove_objects: '#/components/schemas/CreativeSceneRemoveObjects'
           reparent_objects: '#/components/schemas/CreativeSceneReparentObjects'
+          replace_objects: '#/components/schemas/CreativeSceneReplaceObjects'
           set_environment: '#/components/schemas/CreativeSceneSetEnvironment'
           set_render: '#/components/schemas/CreativeSceneSetRender'
           commit_model: '#/components/schemas/CreativeSceneCommitModel'
@@ -17234,7 +18689,7 @@ components:
     CreativeSceneRemoveObjects:
       type: object
       additionalProperties: false
-      description: 分组连同后代一起删除；涉及 objects 以及每个被删对象的两个单元。
+      description: 任意父物件连同后代一起删除；涉及 objects 以及每个被删对象的两个单元。
       required:
       - op
       - object_ids
@@ -17252,7 +18707,7 @@ components:
     CreativeSceneReparentObjects:
       type: object
       additionalProperties: false
-      description: 按顺序执行：先建 create_groups，再按 moves 改挂（parent_id 可以是本次新建的分组），最后删除 remove_groups（删除时须没有子物件；同时删除的子分组不算）。同一物件在三处合计只能出现一次。涉及 objects；带 transform 的移动另涉及 object:<id>；删除的分组涉及它的两个单元；新建分组的两个单元出现在 changed_units 中。
+      description: 按顺序执行：先建 create_groups，再按 moves 改挂（parent_id 可以是场景内任意存量物件或本次新建的分组），最后删除 remove_groups（删除时须没有子物件；同时删除的子分组不算）。同一物件在三处合计只能出现一次。涉及 objects；带 transform 的移动另涉及 object:<id>；删除的分组涉及它的两个单元；新建分组的两个单元出现在 changed_units 中。
       required:
       - op
       - moves
@@ -17280,6 +18735,40 @@ components:
           maxItems: 2000
           items:
             type: string
+    CreativeSceneReplaceObjects:
+      type: object
+      additionalProperties: false
+      description: >-
+        单次触达 objects 单元的原子替换操作（用于多模型原地合并与对称撤销重做）。
+        按顺序执行：先新增 add_objects，再执行可选 moves 改挂幸存子物件，最后删除 remove_object_ids 并核验无剩余物件指向被删物件（绝不隐式级联删除）。
+        三组 ID 两两不相交，且 add_objects 中任一 ID 不得与批前任意存量物件重复。不向助手开放。
+      required:
+      - op
+      - add_objects
+      - remove_object_ids
+      properties:
+        op:
+          type: string
+          enum:
+          - replace_objects
+        add_objects:
+          type: array
+          minItems: 1
+          maxItems: 2000
+          items:
+            $ref: '#/components/schemas/CreativeSceneObject'
+        remove_object_ids:
+          type: array
+          minItems: 1
+          maxItems: 2000
+          items:
+            type: string
+        moves:
+          type: array
+          minItems: 0
+          maxItems: 2000
+          items:
+            $ref: '#/components/schemas/CreativeSceneMove'
     CreativeSceneMove:
       type: object
       additionalProperties: false
@@ -17356,7 +18845,9 @@ components:
         thumbnail_upload_id:
           type: string
         generator:
-          $ref: '#/components/schemas/CreativeModelGeneratorInput'
+          oneOf:
+          - $ref: '#/components/schemas/CreativeModelGeneratorInput'
+          - $ref: '#/components/schemas/CreativeModelMergedGenerator'
         manifest:
           $ref: '#/components/schemas/CreativeModelManifest'
         name_hint:
@@ -17364,9 +18855,13 @@ components:
           maxLength: 80
         base_content_id:
           type: string
-          description: 有则作为该模型内容的新修订，否则新建模型内容（分叉）。
+          description: 有则作为该模型内容的新修订，否则新建模型内容（分叉）。language = merged 时禁止携带。
         faces:
           $ref: '#/components/schemas/CreativeModelFaces'
+        merge:
+          description: 仅 language = merged 允许携带；非 merged 携带返回 400。
+          allOf:
+          - $ref: '#/components/schemas/CreativeModelMerge'
     CreativeSceneDeriveModel:
       type: object
       additionalProperties: false
@@ -17453,7 +18948,7 @@ components:
         nullable: true
     CreativeDocumentOperation:
       type: object
-      description: 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。
+      description: 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 及以上在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。
       required:
       - op
       properties:
@@ -18273,10 +19768,13 @@ components:
     CreativeMediaCapabilities:
       type: object
       additionalProperties: false
-      required: [schema_version, formats, image_max_bytes, av_max_bytes, part_size, batch_limit]
+      required: [schema_version, formats, image_max_bytes, image_export_max_bytes, max_image_edge, max_image_pixels, av_max_bytes, part_size, batch_limit]
       properties:
         schema_version: {type: integer, enum: [1]}
         formats: {type: array, items: {$ref: "#/components/schemas/CreativeMediaFormat"}}
+        image_export_max_bytes: {type: integer, format: int64}
+        max_image_edge: {type: integer}
+        max_image_pixels: {type: integer, format: int64}
         image_max_bytes: {type: integer, format: int64}
         av_max_bytes: {type: integer, format: int64}
         part_size: {type: integer, format: int64}
@@ -18310,6 +19808,8 @@ components:
         kind: {type: string, enum: [asset, node, staged]}
         asset: {$ref: "#/components/schemas/CreativeUploadAssetTarget"}
         node: {$ref: "#/components/schemas/CreativeUploadNodeTarget"}
+        image_preview: {$ref: "#/components/schemas/CreativeImagePreviewTarget"}
+        image_export: {$ref: "#/components/schemas/CreativeImageExportTarget"}
         scene_export:
           type: object
           additionalProperties: false

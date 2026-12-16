@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Q3 Spike: scene-traced-lighting-spike</title>
+    <style>
+      html, body { margin: 0; padding: 0; background: #111; color: #eee; font-family: monospace; }
+      #stage { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; }
+      #status { padding: 8px; white-space: pre-wrap; font-size: 12px; }
+    </style>
+    <script>
+      // Parse URL params for cold-cache salt (lesson: webgpu-perf-warm-shader-cache) & backend overrides.
+      const qs = new URLSearchParams(location.search);
+      window.__sceneTest = true;
+      window.__sceneGPUHooks = {};
+      window.__spikeCold = qs.get('cold') === '1';
+      window.__spikeColdSalt = window.__spikeCold ? (Math.floor(Math.random() * 900) + 100) : 0;
+      if (qs.get('forceWebGL') === '1') window.__sceneGPUHooks.forceWebGL = true;
+      if (qs.get('reversedZ') === '1') window.__spikeReversedZ = true;
+
+      // Intercept WGSL shader modules BEFORE WebGPU initializes so we can audit
+      // exact @binding texture/storage counts per shader stage (lesson: webgpu-16-textures-metal-only)
+      // and inject a live cold-cache salt when ?cold=1 without breaking Q2 probeLightFragment getNodeType.
+      window.__wgslModules = [];
+      if (typeof GPUDevice !== 'undefined' && GPUDevice.prototype && GPUDevice.prototype.createShaderModule) {
+        const origCreate = GPUDevice.prototype.createShaderModule;
+        GPUDevice.prototype.createShaderModule = function (descriptor) {
+          let code = String(descriptor && descriptor.code ? descriptor.code : '');
+          const label = String(descriptor && descriptor.label ? descriptor.label : '');
+          const stage = code.includes('@compute') ? 'compute' : code.includes('@fragment') ? 'fragment' : code.includes('@vertex') ? 'vertex' : 'other';
+          if (window.__spikeCold && code.length > 0) {
+            const k = window.__spikeColdSalt;
+            const factor = (1 + k * Math.pow(2, -23)).toFixed(9);
+            // Inject a live numeric salt into fragment output (matching the exact vec4<f32> field) so Metal binary archive misses!
+            const outMatch = stage === 'fragment' ? code.match(/struct\s+OutputStruct\s*\{[\s\S]*?@location\(0\)\s+(\w+)\s*:\s*vec4<f32>/) : null;
+            if (outMatch && code.includes('return output;')) {
+              const fName = outMatch[1];
+              code = `const _q3_salt: f32 = ${factor};\n` + code.replace('return output;', `output.${fName} = vec4<f32>(output.${fName}.rgb * _q3_salt, output.${fName}.a); return output;`);
+            } else {
+              code = `// q3_cold_salt_${k}_${factor}\n` + code;
+            }
+            descriptor = Object.assign({}, descriptor, { code });
+          }
+          const sampledTex = (code.match(/var\s+\w+\s*:\s*texture_(?:1d|2d|2d_array|3d|cube|cube_array|multisampled_2d|depth_|external)/g) || []).length;
+          const storageTex = (code.match(/var\s+\w+\s*:\s*texture_storage_/g) || []).length;
+          const storageBuf = (code.match(/var<storage\b/g) || []).length;
+          const depthTex = (code.match(/var\s+\w+\s*:\s*texture_depth_/g) || []).length;
+          window.__wgslModules.push({
+            index: window.__wgslModules.length,
+            label,
+            stage,
+            sampledTex,
+            storageTex,
+            totalTex: sampledTex + storageTex,
+            depthTex,
+            storageBuf,
+            bytes: code.length,
+            code,
+          });
+          return origCreate.call(this, descriptor);
+        };
+      }
+    </script>
+  </head>
+  <body>
+    <div id="status">Loading Q3 spike harness...</div>
+    <div id="stage"></div>
+    <script type="module" src="/spike/traced-lighting/main.ts"></script>
+  </body>
+</html>

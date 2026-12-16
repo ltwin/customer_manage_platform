@@ -997,7 +997,7 @@ func TestConcurrentShotResultsWithSameExecutionRevisionAllowOneWinner(t *testing
 	shotID := session.Input.Shots[0].ID
 	errorsCh := make(chan error, 2)
 	for _, key := range []string{"concurrent-capture-a", "concurrent-capture-b"} {
-		key := key
+
 		go func() {
 			_, err := app.AppendShotResult(ctx, scope, key, plan.ID, shotID, shootplanning.AppendShotResultInput{
 				ExpectedExecutionRevision: 0, Result: shootplanning.ShotResultCaptured,

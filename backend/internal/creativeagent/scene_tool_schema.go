@@ -44,7 +44,7 @@ func sceneEditOperation() *schema.ParameterInfo {
 	add["pose"], update["pose"] = pose, pose
 	add["id"] = &schema.ParameterInfo{Type: schema.String, Desc: "省略则由服务端分配"}
 	add["kind"] = &schema.ParameterInfo{Type: schema.String, Required: true, Enum: []string{"primitive", "light", "camera", "group", "model_instance", "volume"}}
-	add["parent_id"] = &schema.ParameterInfo{Type: schema.String, Desc: "分组 ID，根级省略"}
+	add["parent_id"] = &schema.ParameterInfo{Type: schema.String, Desc: "场景内任意父物件 ID，根级省略"}
 	add["order"] = &schema.ParameterInfo{Type: schema.Integer, Desc: "省略时追加到同级末尾"}
 	add["model"] = model
 	update["object_id"] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: "read_scene 返回的物件 ID"}

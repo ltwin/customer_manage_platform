@@ -14,7 +14,7 @@ func TestDeriveKeyMatchesVersionedHKDFProtocol(t *testing.T) {
 	t.Parallel()
 	const root = "synthetic-root-secret"
 	for _, label := range []string{accessSigningLabel, replayAEADLabel} {
-		label := label
+
 		t.Run(label, func(t *testing.T) {
 			t.Parallel()
 			want, err := hkdf.Key(sha256.New, []byte(root), nil, label, sha256.Size)
@@ -102,7 +102,6 @@ func TestReplayCipherEnvelopeAndAADContract(t *testing.T) {
 		"short envelope":  func(value []byte) []byte { return value[:28] },
 	}
 	for name, mutate := range mutations {
-		name, mutate := name, mutate
 		t.Run(name, func(t *testing.T) {
 			value := mutate(append([]byte(nil), first...))
 			if _, err := cipher.Open("parent", "family", deadline, value); err == nil {

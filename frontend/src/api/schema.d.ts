@@ -182,6 +182,176 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/creative/image-tiles/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 查找可复用分块 */
+        post: operations["lookupCreativeImageTiles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/documents/{id}/image-import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 校验原图像素并暂存可复用的独立分块，不创建文档修订 */
+        post: operations["importCreativeImageSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/image-tiles/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 预留分块空间并授权直传 */
+        post: operations["createCreativeImageTileUploads"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/image-tiles/uploads/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 验证并结算不可变分块 */
+        post: operations["completeCreativeImageTileUploads"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/image-tiles/read-tickets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 签发短效分块读票据 */
+        post: operations["issueCreativeImageTileTickets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/image-tiles/{tile_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取分块字节 */
+        get: operations["getCreativeImageTile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/image-manifests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 创建或复用不可变清单 */
+        post: operations["createCreativeImageManifest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/image-manifests/batch-get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 读取清单与行优先槽位 */
+        post: operations["readCreativeImageManifests"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/documents/{id}/image-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 发布单调递增的预览 */
+        post: operations["setCreativeImagePreview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/documents/{id}/image-exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 落位或写回导出图 */
+        post: operations["exportCreativeImageDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/creative/scene-jobs/claim": {
         parameters: {
             query?: never;
@@ -3482,12 +3652,12 @@ export interface components {
             caption?: string;
         };
         CreativeContentPayload: components["schemas"]["CreativeTextPayload"] | components["schemas"]["CreativeLinkPayload"] | components["schemas"]["CreativeMediaPayload"] | components["schemas"]["CreativeModelPayload"] | components["schemas"]["CreativeMaterialPayload"];
-        /** @description model 内容的载荷。暂存形态只有 format 与 manifest；完整形态（场景引用的）还有 generator（代码模型含代码）与 name_hint。 导入的模型（generator.language = imported）另有 import 与 materials，只由「导入模型到资产库」写入。 资产库的库副本另有 materials（材质分配，只含 manifest 里存在的槽位，放入场景时写进实例的 material_slots）与 source_revision_id， 只由「模型存入资产库」写入。 */
+        /** @description model 内容的载荷。暂存形态只有 format 与 manifest；完整形态（场景引用的）还有 generator（代码模型含代码）与 name_hint。 导入的模型（generator.language = imported）另有 import 与 materials，只由「导入模型到资产库」写入。 合并的模型（generator.language = merged）没有代码与参数，可选带 merge 来源件数，只由 commit_model 写入。 资产库的库副本另有 materials（材质分配，只含 manifest 里存在的槽位，放入场景时写进实例的 material_slots）与 source_revision_id， 只由「模型存入资产库」写入。 */
         CreativeModelPayload: {
             model: {
                 /** @enum {string} */
                 format: "glb";
-                generator?: components["schemas"]["CreativeModelGeneratorInput"] | components["schemas"]["CreativeModelImportedGenerator"];
+                generator?: components["schemas"]["CreativeModelGeneratorInput"] | components["schemas"]["CreativeModelImportedGenerator"] | components["schemas"]["CreativeModelMergedGenerator"];
                 manifest: components["schemas"]["CreativeModelManifest"];
                 name_hint?: string;
                 faces?: components["schemas"]["CreativeModelFaces"];
@@ -3495,6 +3665,7 @@ export interface components {
                 /** @description 库副本复制自哪个模型修订；有它就是库副本 */
                 source_revision_id?: string;
                 import?: components["schemas"]["CreativeModelImport"];
+                merge?: components["schemas"]["CreativeModelMerge"];
                 rig?: components["schemas"]["CreativeModelRig"];
             };
         };
@@ -3672,6 +3843,7 @@ export interface components {
                 /** @description 库副本复制自哪个模型修订；有它就是库副本 */
                 source_revision_id?: string;
                 import?: components["schemas"]["CreativeModelImport"];
+                merge?: components["schemas"]["CreativeModelMerge"];
                 rig?: components["schemas"]["CreativeModelRig"];
             };
         };
@@ -3765,14 +3937,26 @@ export interface components {
             options?: string[];
             label?: string;
         };
-        /** @description 模型的生成信息，按 language 区分：three-module 是代码模型（读取场景时不含代码，代码经 GET /creative/content-revisions/{id} 读取）； imported 是外部导入的 GLB，没有代码和参数（data: 模型内容「导入的模型」）。 */
-        CreativeModelGenerator: components["schemas"]["CreativeModelCodeGenerator"] | components["schemas"]["CreativeModelImportedGenerator"];
+        /** @description 模型的生成信息，按 language 区分：three-module 是代码模型（读取场景时不含代码，代码经 GET /creative/content-revisions/{id} 读取）； imported 是外部导入的 GLB，没有代码和参数（data: 模型内容「导入的模型」）； merged 是场景内由多物件合烘的静态模型，没有代码和参数（data: 场景任意父子层级与合并模型）。 */
+        CreativeModelGenerator: components["schemas"]["CreativeModelCodeGenerator"] | components["schemas"]["CreativeModelImportedGenerator"] | components["schemas"]["CreativeModelMergedGenerator"];
         /** @description 外部导入的模型：没有代码和参数，只由导入接口写入。 */
         CreativeModelImportedGenerator: {
             /** @enum {string} */
             language: "imported";
             /** @enum {string} */
             mount: "floor" | "wall" | "ceiling" | "free";
+        };
+        /** @description 场景内由多物件合烘的静态模型：没有代码和参数，只由 commit_model 写入。 */
+        CreativeModelMergedGenerator: {
+            /** @enum {string} */
+            language: "merged";
+            /** @enum {string} */
+            mount: "floor" | "wall" | "ceiling" | "free";
+        };
+        /** @description 合并模型的来源展示信息，仅 language = merged 允许携带；不构成外键引用。 */
+        CreativeModelMerge: {
+            /** @description 本次合并参与的源几何物件数量。 */
+            source_count: number;
         };
         /** @description 导入的模型的来源与授权说明；服务端不核实，只保存和显示。导入时间取内容修订的 created_at。 */
         CreativeModelImport: {
@@ -4108,6 +4292,8 @@ export interface components {
             document_summary?: components["schemas"]["CreativeDocumentSummary"] | null;
             /** @description 只出现在文档节点上；文档在回收站时为 true，摘要照常返回。 */
             document_trashed?: boolean;
+            /** @enum {string} */
+            based_on_source_type?: "scene" | "layered_image";
             /**
              * @description 只读，只出现在场景导出图节点上，且节点当前内容仍是导出时那张图。stale 表示来源场景之后有与这张图相关的修改， 前端显示「场景已更新」；unavailable 表示来源场景不存在、在回收站或不可展示。
              * @enum {string}
@@ -7508,7 +7694,7 @@ export interface components {
              * @description 文档节点类型（core.scene、internal.document）新建时须可新建，放回时须等于文档类型注册的节点类型。
              * @enum {string}
              */
-            type_key: "core.text" | "core.link" | "core.image" | "core.video" | "core.audio" | "core.character" | "core.group" | "core.scene" | "internal.document";
+            type_key: "core.text" | "core.link" | "core.image" | "core.video" | "core.audio" | "core.character" | "core.group" | "core.scene" | "core.layered_image" | "internal.document";
             title?: string;
             x: number;
             y: number;
@@ -7820,7 +8006,481 @@ export interface components {
             execution_id: string;
         };
         /** @description 按 type_key 判别；各文档类型在自己的契约里加分支。 */
-        CreativeDocument: components["schemas"]["CreativeInternalDocument"] | components["schemas"]["CreativeSceneDocument"];
+        CreativeDocument: components["schemas"]["CreativeImageDocument"] | components["schemas"]["CreativeInternalDocument"] | components["schemas"]["CreativeSceneDocument"];
+        CreativeImageBounds: {
+            x: number;
+            y: number;
+            width: number;
+            height: number;
+        };
+        CreativeImageCanvas: {
+            width: number;
+            height: number;
+            ppi: number;
+            /** @enum {string} */
+            color_space: "srgb8";
+        };
+        CreativeImageOrigin: {
+            canvas_id: string;
+            node_id: string;
+            initial_content_revision_id: string;
+        };
+        CreativeImageMask: {
+            /** @description 账号内的 r8 根，省略时整面采用默认色 */
+            manifest_root_id?: string;
+            enabled: boolean;
+            density: number;
+            feather: number;
+            /** @enum {string} */
+            default_fill: "white" | "black";
+        };
+        /** @description update_layers 中 mask_properties 仅更新已有蒙版参数，不改变默认色或根引用。 */
+        CreativeImageMaskProperties: {
+            enabled?: boolean;
+            density?: number;
+            feather?: number;
+        };
+        CreativeImageTransformSource: {
+            manifest_root_id: string;
+            pixel_bounds: components["schemas"]["CreativeImageBounds"];
+            /** Format: double */
+            scale_x: number;
+            /** Format: double */
+            scale_y: number;
+            /** Format: double */
+            rotation_rad: number;
+            /** @description 存在时主清单与源清单相同，确认时源图偏移与旋转前目标左上角冻结在整数采样网格中。显示边界和图层偏移决定最终位置。 */
+            sampling?: {
+                origin_x: number;
+                origin_y: number;
+                left: number;
+                top: number;
+            };
+        };
+        /** @description 节点为输入、输出对。输入从 0 严格递增到 255，输出可反向。 */
+        CreativeImageCurve: number[][];
+        /** @description 依次为输入黑点、伽马百分值、输入白点、输出黑白点。伽马百分值 10–999，其他为 0–255。输入黑点小于输入白点。 */
+        CreativeImageLevel: number[];
+        /** @description 色相角度 −180 至 180、饱和度与明度各 −100 至 100。 */
+        CreativeImageHueRange: number[];
+        /** @description 依次为青红、洋红绿、黄蓝三个色轴。 */
+        CreativeImageBalanceRange: number[];
+        /** @enum {integer} */
+        CreativeImageAdjustmentVersion: 1;
+        /** @description 仅 adjustment 层必填。版本 1 的完整参数集，键区分大小写，各项均不接受 null。 */
+        CreativeImageAdjustment: {
+            /** @enum {string} */
+            type: "curves";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            settings: {
+                rgb: components["schemas"]["CreativeImageCurve"];
+                red: components["schemas"]["CreativeImageCurve"];
+                green: components["schemas"]["CreativeImageCurve"];
+                blue: components["schemas"]["CreativeImageCurve"];
+            };
+        } | {
+            /** @enum {string} */
+            type: "levels";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            settings: {
+                rgb: components["schemas"]["CreativeImageLevel"];
+                red: components["schemas"]["CreativeImageLevel"];
+                green: components["schemas"]["CreativeImageLevel"];
+                blue: components["schemas"]["CreativeImageLevel"];
+            };
+        } | {
+            /** @enum {string} */
+            type: "hue_saturation";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            settings: {
+                master: components["schemas"]["CreativeImageHueRange"];
+                reds: components["schemas"]["CreativeImageHueRange"];
+                yellows: components["schemas"]["CreativeImageHueRange"];
+                greens: components["schemas"]["CreativeImageHueRange"];
+                cyans: components["schemas"]["CreativeImageHueRange"];
+                blues: components["schemas"]["CreativeImageHueRange"];
+                magentas: components["schemas"]["CreativeImageHueRange"];
+                /** @description 启用着色时额外存储色相 0 到 359、饱和度 0 到 100、明度 -100 到 100，保留全图和分色调整。 */
+                colorize?: number[];
+            };
+        } | {
+            /** @enum {string} */
+            type: "brightness_contrast";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            settings: {
+                brightness: number;
+                contrast: number;
+                temperature?: number;
+                tint?: number;
+                saturation?: number;
+            };
+        } | {
+            /** @enum {string} */
+            type: "color_balance";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            settings: {
+                shadows: components["schemas"]["CreativeImageBalanceRange"];
+                midtones: components["schemas"]["CreativeImageBalanceRange"];
+                highlights: components["schemas"]["CreativeImageBalanceRange"];
+                preserve_luminosity: boolean;
+            };
+        } | {
+            /** @enum {string} */
+            type: "exposure";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 曝光度、位移和灰度系数分别按 100、10000、100 倍整数存储。 */
+            settings: {
+                exposure: number;
+                offset: number;
+                gamma: number;
+            };
+        } | {
+            /** @enum {string} */
+            type: "vibrance";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 色温、色调、自然饱和度与饱和度。 */
+            settings: {
+                temperature: number;
+                tint: number;
+                vibrance: number;
+                saturation: number;
+            };
+        } | {
+            /** @enum {string} */
+            type: "clarity_dehaze";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 中间调局部对比度、去雾与 USM 锐化。锐度与锐化蒙版缺省均为 0。 */
+            settings: {
+                clarity: number;
+                dehaze: number;
+                sharpness?: number;
+                /** @description 仅限制锐化范围。0 为全图，100 只保留强边缘。 */
+                masking?: number;
+            };
+        } | {
+            /** @enum {string} */
+            type: "grain";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 颗粒数量、大小和粗糙度。 */
+            settings: {
+                amount: number;
+                size: number;
+                roughness: number;
+            };
+        } | {
+            /** @enum {string} */
+            type: "black_white";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 红黄绿青蓝洋红六色明度和可选的 RGB 着色。 */
+            settings: {
+                weights: number[];
+                tint: boolean;
+                color: number;
+            };
+        } | {
+            /** @enum {string} */
+            type: "photo_filter";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 24 位 RGB 滤镜颜色、浓度及保持明度。 */
+            settings: {
+                color: number;
+                density: number;
+                preserve_luminosity: boolean;
+            };
+        } | {
+            /** @enum {string} */
+            type: "channel_mixer";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 彩色和单色输出分别存储 RGB 百分比和常数，旧文档未指定 gray 时沿用红色输出。 */
+            settings: {
+                red: number[];
+                green: number[];
+                blue: number[];
+                gray?: number[];
+                monochrome: boolean;
+            };
+        } | {
+            /** @enum {string} */
+            type: "color_lookup";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 红轴最快的 17³ 个 24 位 RGB 值，空数组表示原色。 */
+            settings: {
+                cube: number[];
+                strength: number;
+            };
+        } | {
+            /** @enum {string} */
+            type: "selective_color";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 按九个色域分别存储青、洋红、黄、黑调整量。 */
+            settings: {
+                reds: number[];
+                yellows: number[];
+                greens: number[];
+                cyans: number[];
+                blues: number[];
+                magentas: number[];
+                whites: number[];
+                neutrals: number[];
+                blacks: number[];
+                absolute: boolean;
+            };
+        } | {
+            /** @enum {string} */
+            type: "invert";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 反相，无参数。 */
+            settings: Record<string, never>;
+        } | {
+            /** @enum {string} */
+            type: "posterize";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 每通道色阶数。 */
+            settings: {
+                levels: number;
+            };
+        } | {
+            /** @enum {string} */
+            type: "threshold";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 明度阈值。 */
+            settings: {
+                level: number;
+            };
+        } | {
+            /** @enum {string} */
+            type: "gradient_map";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 每个色标为位置和 24 位 RGB。位置在 0 到 100 内严格递增，首尾之外延用最近色标的颜色。 */
+            settings: {
+                stops: number[][];
+                reverse: boolean;
+                dither: boolean;
+            };
+        };
+        /** @description 调整层只含参数和可选蒙版。pixel_bounds 各项为 0，无图像根、变换源、像素锁或透明锁，不能用作剪贴基底。 */
+        CreativeImageLayer: {
+            id: string;
+            /** @enum {string} */
+            kind: "pixel" | "group" | "adjustment";
+            adjustment?: components["schemas"]["CreativeImageAdjustment"];
+            name: string;
+            parent_id: string | null;
+            order: number;
+            visible: boolean;
+            /** @enum {string} */
+            color_tag: "none" | "red" | "orange" | "yellow" | "green" | "blue" | "gray";
+            blend_mode: string;
+            opacity: number;
+            fill_opacity: number;
+            locked_position: boolean;
+            locked_all: boolean;
+            /** @description 仅像素层，填色保持 alpha。缺省为 false。 */
+            locked_transparency?: boolean;
+            /** @description 仅像素层，禁止更换图像面。缺省为 false。 */
+            locked_pixels?: boolean;
+            /** @description 剪贴至同父级下方最近的非剪贴层。缺省为 false。 */
+            clipped?: boolean;
+            offset_x: number;
+            offset_y: number;
+            pixel_bounds: components["schemas"]["CreativeImageBounds"];
+            manifest_root_id?: string;
+            transform_source?: components["schemas"]["CreativeImageTransformSource"];
+            mask?: components["schemas"]["CreativeImageMask"];
+        };
+        CreativeImageState: {
+            /** @enum {integer} */
+            schema_version: 1;
+            canvas: components["schemas"]["CreativeImageCanvas"];
+            source_origin?: components["schemas"]["CreativeImageOrigin"];
+            layers: components["schemas"]["CreativeImageLayer"][];
+        };
+        CreativeImageDocument: {
+            id: string;
+            title: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type_key: "layered_image";
+            content_revision_id: string;
+            revision: components["schemas"]["CreativeRevision"];
+            unit_revs: components["schemas"]["CreativeDocumentUnitRevisions"];
+            /** Format: date-time */
+            trashed_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            image: components["schemas"]["CreativeImageState"];
+        };
+        CreativeImagePreviewTarget: {
+            document_id: string;
+            rendered_revision: components["schemas"]["CreativeRevision"];
+        };
+        CreativeImageExportTarget: {
+            document_id: string;
+            rendered_revision: components["schemas"]["CreativeRevision"];
+            canvas_id: string;
+            document_node_id: string;
+            output_width: number;
+            output_height: number;
+            /** @enum {string} */
+            expected_mime: "image/png" | "image/jpeg" | "image/webp";
+        };
+        CreativeImageTileDescriptor: {
+            tile_hash: string;
+            /** @enum {string} */
+            pixel_format: "rgba8" | "r8";
+            width: number;
+            height: number;
+        };
+        CreativeImageTileUploadItem: {
+            tile_hash: string;
+            /** @enum {string} */
+            pixel_format: "rgba8" | "r8";
+            width: number;
+            height: number;
+            declared_size: number;
+        };
+        CreativeImageLookupRequest: {
+            document_id: string;
+            items: components["schemas"]["CreativeImageTileDescriptor"][];
+        };
+        CreativeImageTileResult: {
+            /** @enum {string} */
+            status: "ready" | "missing" | "verifying" | "uploading";
+            tile_id?: string;
+            upload_id?: string;
+            part?: components["schemas"]["CreativeUploadPartAuthorization"];
+        };
+        CreativeImageImportResult: {
+            /** @enum {string} */
+            status: "ready" | "fallback";
+        };
+        CreativeImageTileResults: {
+            /** @description 仅查缺响应可选，省略时不启用原图导入 */
+            source_formats?: string[];
+            items: components["schemas"]["CreativeImageTileResult"][];
+        };
+        CreativeImageUploadPayload: {
+            document_id: string;
+            items: components["schemas"]["CreativeImageTileUploadItem"][];
+        };
+        CreativeImageUploadRequest: {
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: date-time */
+            client_created_at: string;
+            payload: components["schemas"]["CreativeImageUploadPayload"];
+        };
+        CreativeImageCompletePayload: {
+            upload_ids: string[];
+        };
+        CreativeImageCompleteRequest: {
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: date-time */
+            client_created_at: string;
+            payload: components["schemas"]["CreativeImageCompletePayload"];
+        };
+        CreativeImageTicketsRequest: {
+            tile_ids: string[];
+        };
+        CreativeImageTicket: {
+            tile_id: string;
+            url: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        CreativeImageTickets: {
+            items: components["schemas"]["CreativeImageTicket"][];
+        };
+        CreativeImageCoordinate: {
+            tx: number;
+            ty: number;
+        };
+        CreativeImageSlot: {
+            tx: number;
+            ty: number;
+            tile_id: string;
+        };
+        CreativeImageManifestRequest: {
+            /** @enum {integer} */
+            tile_edge?: 256 | 512;
+            /** @enum {string} */
+            pixel_format: "rgba8" | "r8";
+            bounds: components["schemas"]["CreativeImageBounds"];
+            document_id: string;
+            base_manifest_id?: string;
+            put?: components["schemas"]["CreativeImageSlot"][];
+            remove?: components["schemas"]["CreativeImageCoordinate"][];
+        };
+        CreativeImageManifestRoot: {
+            manifest_id: string;
+        };
+        CreativeImageManifest: {
+            /** @enum {integer} */
+            tile_edge: 256 | 512;
+            /** @enum {string} */
+            pixel_format: "rgba8" | "r8";
+            bounds: components["schemas"]["CreativeImageBounds"];
+            tiles: components["schemas"]["CreativeImageSlot"][];
+        };
+        CreativeImageManifestBatchRequest: {
+            manifest_ids: string[];
+        };
+        CreativeImageManifests: {
+            manifests: {
+                [key: string]: components["schemas"]["CreativeImageManifest"];
+            };
+        };
+        CreativeImagePreviewPayload: {
+            upload_id: string;
+            rendered_revision: components["schemas"]["CreativeRevision"];
+        };
+        CreativeImagePreviewRequest: {
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: date-time */
+            client_created_at: string;
+            payload: components["schemas"]["CreativeImagePreviewPayload"];
+        };
+        CreativeImagePreviewResult: {
+            applied: boolean;
+            current_rendered_revision: components["schemas"]["CreativeRevision"];
+        };
+        CreativeImageExportPayload: {
+            canvas_id: string;
+            document_node_id: string;
+            document_revision: components["schemas"]["CreativeRevision"];
+            upload_id: string;
+            /** @enum {string} */
+            mode: "new_node" | "writeback_source";
+            output_width: number;
+            output_height: number;
+            /** @enum {string} */
+            format: "png" | "jpeg" | "webp";
+            quality?: number;
+            matte_color?: string;
+            title?: string;
+            source_node_id?: string;
+            expected_source_content_revision_id?: string;
+            expected_data_revision?: components["schemas"]["CreativeRevision"];
+        };
+        CreativeImageExportRequest: {
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: date-time */
+            client_created_at: string;
+            payload: components["schemas"]["CreativeImageExportPayload"];
+        };
+        CreativeImageExportResult: {
+            node_id: string;
+            change_id: string;
+            content_revision_id: string;
+            data_revision: components["schemas"]["CreativeRevision"];
+        };
         CreativeInternalDocument: {
             id: string;
             title: string;
@@ -7881,6 +8541,8 @@ export interface components {
         CreativeSceneModel: {
             /** @description 导入的模型的来源与授权说明；代码模型没有这个字段。 */
             import?: components["schemas"]["CreativeModelImport"];
+            /** @description 合并模型的来源展示信息；仅 language = merged 的模型可选携带。 */
+            merge?: components["schemas"]["CreativeModelMerge"];
             /** @description 不可用且无法读取时为空字符串。 */
             content_id: string;
             /** @description false 时 manifest、generator、name_hint 为 null，编辑器显示「模型不可用」占位。 */
@@ -8098,7 +8760,7 @@ export interface components {
             /** @enum {string} */
             kind: "primitive" | "model_instance" | "light" | "camera" | "group" | "volume";
             name: string;
-            /** @description null 为根；父对象必须是 group，不能成环。 */
+            /** @description null 为根；可指向同一场景中任意类型的另一对象，不能成环。 */
             parent_id: string | null;
             /** @description 同一父对象下的兄弟顺序，兄弟之间不重复。 */
             order: number;
@@ -8306,7 +8968,7 @@ export interface components {
             exposure_compensation?: number;
         };
         /** @description 场景类型的操作，放在 CreativeDocumentCommandPayload.operations 里提交；通用的 rename、restore、restore_units 见 CreativeDocumentOperation。批量操作的条目上限与物件上限一致（2000）。 */
-        CreativeSceneOperation: components["schemas"]["CreativeSceneAddObjects"] | components["schemas"]["CreativeSceneUpdateObjects"] | components["schemas"]["CreativeSceneRemoveObjects"] | components["schemas"]["CreativeSceneReparentObjects"] | components["schemas"]["CreativeSceneSetEnvironment"] | components["schemas"]["CreativeSceneSetRender"] | components["schemas"]["CreativeSceneCommitModel"] | components["schemas"]["CreativeSceneDeriveModel"] | components["schemas"]["CreativeSceneSetInstanceModel"] | components["schemas"]["CreativeSceneSetTimeline"];
+        CreativeSceneOperation: components["schemas"]["CreativeSceneAddObjects"] | components["schemas"]["CreativeSceneUpdateObjects"] | components["schemas"]["CreativeSceneRemoveObjects"] | components["schemas"]["CreativeSceneReparentObjects"] | components["schemas"]["CreativeSceneReplaceObjects"] | components["schemas"]["CreativeSceneSetEnvironment"] | components["schemas"]["CreativeSceneSetRender"] | components["schemas"]["CreativeSceneCommitModel"] | components["schemas"]["CreativeSceneDeriveModel"] | components["schemas"]["CreativeSceneSetInstanceModel"] | components["schemas"]["CreativeSceneSetTimeline"];
         /** @description 涉及 timeline，按键合并且至少写一项。提供 markers 时整体替换分镜列表，绑定的摄像机须存在且 kind = camera。 省略 range 时保留已有播放区间，传 null 时清除。已有文档首次写 timeline 时 expected.timeline 为 null。 */
         CreativeSceneSetTimeline: {
             /**
@@ -8357,7 +9019,7 @@ export interface components {
             volume?: components["schemas"]["CreativeSceneVolume"];
             animation?: components["schemas"]["CreativeSceneAnimationPatch"];
         };
-        /** @description 分组连同后代一起删除；涉及 objects 以及每个被删对象的两个单元。 */
+        /** @description 任意父物件连同后代一起删除；涉及 objects 以及每个被删对象的两个单元。 */
         CreativeSceneRemoveObjects: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -8366,7 +9028,7 @@ export interface components {
             op: "remove_objects";
             object_ids: string[];
         };
-        /** @description 按顺序执行：先建 create_groups，再按 moves 改挂（parent_id 可以是本次新建的分组），最后删除 remove_groups（删除时须没有子物件；同时删除的子分组不算）。同一物件在三处合计只能出现一次。涉及 objects；带 transform 的移动另涉及 object:<id>；删除的分组涉及它的两个单元；新建分组的两个单元出现在 changed_units 中。 */
+        /** @description 按顺序执行：先建 create_groups，再按 moves 改挂（parent_id 可以是场景内任意存量物件或本次新建的分组），最后删除 remove_groups（删除时须没有子物件；同时删除的子分组不算）。同一物件在三处合计只能出现一次。涉及 objects；带 transform 的移动另涉及 object:<id>；删除的分组涉及它的两个单元；新建分组的两个单元出现在 changed_units 中。 */
         CreativeSceneReparentObjects: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -8377,6 +9039,17 @@ export interface components {
             /** @description 新分组，外形同 add_objects 里 kind=group 的对象。 */
             create_groups?: components["schemas"]["CreativeSceneObject"][];
             remove_groups?: string[];
+        };
+        /** @description 单次触达 objects 单元的原子替换操作（用于多模型原地合并与对称撤销重做）。 按顺序执行：先新增 add_objects，再执行可选 moves 改挂幸存子物件，最后删除 remove_object_ids 并核验无剩余物件指向被删物件（绝不隐式级联删除）。 三组 ID 两两不相交，且 add_objects 中任一 ID 不得与批前任意存量物件重复。不向助手开放。 */
+        CreativeSceneReplaceObjects: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "replace_objects";
+            add_objects: components["schemas"]["CreativeSceneObject"][];
+            remove_object_ids: string[];
+            moves?: components["schemas"]["CreativeSceneMove"][];
         };
         CreativeSceneMove: {
             object_id: string;
@@ -8415,12 +9088,14 @@ export interface components {
             ref: string;
             glb_upload_id: string;
             thumbnail_upload_id: string;
-            generator: components["schemas"]["CreativeModelGeneratorInput"];
+            generator: components["schemas"]["CreativeModelGeneratorInput"] | components["schemas"]["CreativeModelMergedGenerator"];
             manifest: components["schemas"]["CreativeModelManifest"];
             name_hint?: string;
-            /** @description 有则作为该模型内容的新修订，否则新建模型内容（分叉）。 */
+            /** @description 有则作为该模型内容的新修订，否则新建模型内容（分叉）。language = merged 时禁止携带。 */
             base_content_id?: string;
             faces?: components["schemas"]["CreativeModelFaces"];
+            /** @description 仅 language = merged 允许携带；非 merged 携带返回 400。 */
+            merge?: components["schemas"]["CreativeModelMerge"];
         };
         /** @description 只改面级材质分配：以 from_revision_id 为来源写一个新的完整形态修订，generator、manifest、name_hint 取自来源， GLB 与缩略图复用来源的 blob，不上传、不编译；库副本的 materials 与 source_revision_id 不带过来。 不改场景单元，本批之后的操作用 ref 引用它（每个 ref 都必须被引用）。 */
         CreativeSceneDeriveModel: {
@@ -8465,7 +9140,7 @@ export interface components {
         CreativeDocumentExpectedUnits: {
             [key: string]: components["schemas"]["CreativeRevision"] | null;
         };
-        /** @description 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。 */
+        /** @description 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 及以上在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。 */
         CreativeDocumentOperation: {
             op: string;
         } & {
@@ -8867,6 +9542,11 @@ export interface components {
             schema_version: 1;
             formats: components["schemas"]["CreativeMediaFormat"][];
             /** Format: int64 */
+            image_export_max_bytes: number;
+            max_image_edge: number;
+            /** Format: int64 */
+            max_image_pixels: number;
+            /** Format: int64 */
             image_max_bytes: number;
             /** Format: int64 */
             av_max_bytes: number;
@@ -8894,6 +9574,8 @@ export interface components {
             kind: "asset" | "node" | "staged";
             asset?: components["schemas"]["CreativeUploadAssetTarget"];
             node?: components["schemas"]["CreativeUploadNodeTarget"];
+            image_preview?: components["schemas"]["CreativeImagePreviewTarget"];
+            image_export?: components["schemas"]["CreativeImageExportTarget"];
             /** @description 限 image 的 staged 目标。原图单张最多 320 MiB，仅可通过指定场景的导出操作放上画布 */
             scene_export?: {
                 canvas_id: string;
@@ -9290,6 +9972,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+        ImageRenderCapability: string;
         /** @description 当前 avatar_revision 的 quoted token，例如 "ar-3" */
         AvatarIfMatch: string;
         /** @description 当前 AccountProfile.profile_revision 的 quoted token，例如 "pr-3" */
@@ -9775,6 +10459,362 @@ export interface operations {
             };
         };
     };
+    lookupCreativeImageTiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImageLookupRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageTileResults"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    importCreativeImageSource: {
+        parameters: {
+            query: {
+                /** @description 512 网格，宽x高换行，逐行追加非全透明块的 tx,ty:RGBA8小写SHA256 和换行，再对 UTF-8 全文做 SHA-256 */
+                pixel_digest: string;
+                /** @description 同账号已授权的原图内容修订，指定时不带文件 */
+                revision_id?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description 未指定 revision_id 时必传，最大 50 MiB */
+        requestBody?: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description ready 后按原哈希重新查缺，fallback 时使用客户端像素补传 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageImportResult"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createCreativeImageTileUploads: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImageUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageTileResults"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    completeCreativeImageTileUploads: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImageCompleteRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageTileResults"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    issueCreativeImageTileTickets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImageTicketsRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageTickets"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getCreativeImageTile: {
+        parameters: {
+            query: {
+                ticket: string;
+            };
+            header?: never;
+            path: {
+                tile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createCreativeImageManifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImageManifestRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageManifestRoot"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    readCreativeImageManifests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImageManifestBatchRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageManifests"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    setCreativeImagePreview: {
+        parameters: {
+            query?: {
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                image_render?: components["parameters"]["ImageRenderCapability"];
+            };
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImagePreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImagePreviewResult"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    exportCreativeImageDocument: {
+        parameters: {
+            query?: {
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                image_render?: components["parameters"]["ImageRenderCapability"];
+            };
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImageExportRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageExportResult"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     claimCreativeSceneJob: {
         parameters: {
             query?: never;
@@ -10025,7 +11065,10 @@ export interface operations {
     };
     getCreativeDocument: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                image_render?: components["parameters"]["ImageRenderCapability"];
+            };
             header?: never;
             path: {
                 id: string;
@@ -10056,7 +11099,10 @@ export interface operations {
     };
     commandCreativeDocument: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                image_render?: components["parameters"]["ImageRenderCapability"];
+            };
             header: {
                 "Idempotency-Key": string;
             };
@@ -10241,6 +11287,8 @@ export interface operations {
     getCreativeDocumentRevision: {
         parameters: {
             query?: {
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                image_render?: components["parameters"]["ImageRenderCapability"];
                 units?: string;
             };
             header?: never;

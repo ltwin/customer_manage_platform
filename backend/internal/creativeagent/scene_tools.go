@@ -73,7 +73,7 @@ func (t *sceneTool) Info(context.Context) (*schema.ToolInfo, error) {
 	case readSceneTool:
 		return &schema.ToolInfo{
 			Name: readSceneTool,
-			Desc: "读取场景的标题、环境、渲染设置和物件。" + sceneConventions + "模型实例带 bounds_m、参数及其定义；导入模型 imported 为 true，无代码和参数。物件多时返回精简摘要，用 object_ids 查细节。" +
+			Desc: "读取场景的标题、环境、渲染设置和物件。" + sceneConventions + "模型实例带 bounds_m、参数及其定义；导入模型 imported 为 true，无代码和参数；合并模型 merged 为 true（可附 source_count），无代码和参数。物件多时返回精简摘要，用 object_ids 查细节。" +
 				"写入基线取 revision；changes_since_last_write 列本会话上次写入后别人的改动。" +
 				"timeline.shots 列分镜 id/name/frame/机位，timeline.range 为可选播放区间。animated 列有关键帧的属性，animation 返回关键帧数组（超预算按序裁剪并提示）。带 frame 按该帧求值读取（返回 at_frame），省略读基础值。物理天空地点模式带 sun（太阳参考）和 moon（月亮参考）。" +
 				"体积物件详情带 volume；材质槽带 maps/mapping/alpha_mode；模型 uv 为 false 时 uv_fallback_slots 列三平面回退槽位；灯光 shadow 为 on/off/over_budget。",
@@ -81,7 +81,7 @@ func (t *sceneTool) Info(context.Context) (*schema.ToolInfo, error) {
 				"document_id":  doc,
 				"frame":        {Type: schema.Integer, Desc: "按该帧求值读取场景（0…100000）；省略则读取基础值"},
 				"object_ids":   strs("只读这些物件的完整信息（含关键帧），最多 200 个"),
-				"include_code": strs("附 model.content_revision_id 对应的代码，最多 3 个。导入的模型无代码"),
+				"include_code": strs("附 model.content_revision_id 对应的代码，最多 3 个。导入的模型和合并的模型无代码"),
 			}),
 		}, nil
 	case editSceneTool:
@@ -96,13 +96,13 @@ func (t *sceneTool) Info(context.Context) (*schema.ToolInfo, error) {
 				"体积物件 kind:volume，volume{shape:box|sphere（单位体，大小用 transform.scale）, scatter_color, scatter_density:0…100, anisotropy:-0.95…0.95, absorption_color, absorption_density:0…100, edge_falloff:0…1, cast_shadow}，均可省略（默认 box/#cccccc/0.1/0/#cccccc/0/0.1/false）；每个场景最多 8 个，仅 lit 可见。" +
 				"look_at:[x,y,z]（世界坐标，新增须给 position，摄像机/灯光以 −Z、其余以 +Z 对准）、yaw_deg（绕父级 Y 轴绝对度）、transform.rotation 三选一；父级同时移动时分两次提交。" +
 				"update_objects{updates:[{object_id, 变更字段}]}：transform 按分量、primitive.params/light、camera、volume 按键合并（light 换 type 去掉不适用字段），material_slots 按槽位合并，写 null 清除；remove_objects{object_ids}（含子物件）；" +
-				"reparent_objects{moves:[{object_id,parent_id(分组或 null),order?}],create_groups?:[{id,name,parent_id,order?,transform?}],remove_groups?:[分组 ID]}：按新建→改挂→删除执行并保持世界位置，删分组前须移走子物件；每批至多一个 add/remove/reparent_objects。" +
+				"reparent_objects{moves:[{object_id,parent_id(任意场景物件 ID 或 null),order?}],create_groups?:[{id,name,parent_id,order?,transform?}],remove_groups?:[分组 ID]}：按新建→改挂→删除执行并保持世界位置，删分组前须移走子物件；每批至多一个 add/remove/reparent_objects。" +
 				"set_environment{environment:{sky:{kind:procedural, sun_elevation_deg（0 地平线、90 天顶）, sun_azimuth_deg（0 朝 +Z、90 朝 +X）, turbidity}|{kind:physical, …见下}|{kind:color, color}（暂无内置 HDRI）, ambient:{color, intensity:0…10}, fog:{color, near, far} 或 null}}（改基础环境三项齐写；环境只作用于 lit）。" +
 				"set_render{render:{mode?:clay|lit, exposure_ev?:-10…10（物理天空以外的曝光补偿）, exposure_mode?:ambient|manual（默认环境测光）, exposure_compensation?:-5…5, exposure_ev100?:-10…20, transparent_background?:bool, engine?:workbench|realtime_gi, resolution?:1k|2k|4k|8k}}（按键合并）。" +
 				"set_instance_model{object_id, model{content_revision_id}|model{builtin}, material_slots?, scope:this|all_instances, object_ids}。" +
 				"物理天空 sky:{kind:physical, sun_mode:location|manual, latitude_deg:-90…90, longitude_deg:-180…180, timezone（IANA 时区名，大小写与时区库一致）, place（≤80 字）, date:\"YYYY-MM-DD\"（必填）, local_time:\"HH:MM\", north_azimuth_deg:0…360（默认 180）, sun_elevation_deg:-10…90, sun_azimuth_deg, altitude_m:0…20000, air_density:0…10, dust_density:0…50, ozone_density:0…10, sun_disc:bool, sun_size_deg:0.1…10, sun_strength:0…10, sun_temperature_k:2000…12000, night:{moon:bool, stars:bool, milky_way:bool, moon_strength:0…10, moon_temperature_k:2000…12000, stars_strength:0…10, stars_temperature_k:2000…12000, night_look:0…1}, aerial_perspective:{enabled:bool, distance_scale:0.1…1000}}：" +
 				"地点三项（latitude_deg、longitude_deg、timezone）一起写或都不写，不能带 turbidity、color；夜空只在 sun_mode:location 下画，night_look 照常生效；空气透视天空背景不受影响；物理天空下天空光由大气算出，环境光不生效；地点模式在 read_scene 和 set_environment 返回 sun（太阳参考，含 scene_azimuth_deg 等）和 moon（月亮参考）。" +
-				"资产模型按 kind:model 查，写 model{content_revision_id} 并把 materials 原样写进 material_slots，可放多个实例；导入模型 imported 为 true，无代码和参数。内置素体用 source:builtin 查并写 model{builtin}，省略 material_slots 用自带材质，不能用 write_model 替换。" +
+				"资产模型按 kind:model 查，写 model{content_revision_id} 并把 materials 原样写进 material_slots，可放多个实例；导入模型 imported 为 true，无代码和参数；合并模型 merged 为 true，无代码和参数。内置素体用 source:builtin 查并写 model{builtin}，省略 material_slots 用自带材质，不能用 write_model 替换。" +
 				"渲染：clay 是素模，用固定的工作室光，不受天空、太阳、环境光、雾和灯光物件影响；lit 为最终渲染，用 mode:lit 回看。render.engine 只作用于材质光照（白模与线稿按工作台）：workbench 为默认工作台（最快），realtime_gi 是实时 GI（含世界空间与屏幕空间间接光与反射，多帧累积更慢），path_tracing 还不能选。render.resolution 只决定 export_shots 导出图的长边（1k 1024、2k 2048、4k 4096、8k 8192）；由创作者决定是否调整分辨率。" +
 				"material_slots{槽位:{preset,params}}：基础体仅 main，模型槽位见 read_scene；principled@1 支持 maps（base_color/normal/roughness/metalness/ao/emissive（自发光），每项 {content_revision_id}，仅 roughness/metalness/ao 可加 channel?:r|g|b|a 默认 r，单场景最多 64 张图）、mapping（triplanar+size_m:0.01–100 或 uv+repeat:[0.01–1000]；rotation_deg:0–360；normal_strength:0–4）、vertex_color 为 true 乘顶点色、alpha_mode:opaque|clip(alpha_cutoff:0–1)|blend；内置贴图材质按 source:builtin 查、不能写 maps。" +
 				"材质（未注范围 0–1，颜色 #rrggbb）：" + creativescene.MaterialCatalog() + "。" +
@@ -132,7 +132,7 @@ func (t *sceneTool) Info(context.Context) (*schema.ToolInfo, error) {
 				"add": {Type: schema.Object, SubParams: map[string]*schema.ParameterInfo{
 					"name":      str(""),
 					"transform": {Type: schema.Object, Required: true, SubParams: map[string]*schema.ParameterInfo{"position": numbers, "rotation": numbers, "scale": numbers}},
-					"parent_id": str("编组 ID，可省略"),
+					"parent_id": str("场景内任意父物件 ID，可省略"),
 				}},
 				"replace": {Type: schema.Object, SubParams: map[string]*schema.ParameterInfo{
 					"object_id": {Type: schema.String, Required: true},
@@ -153,7 +153,7 @@ func (t *sceneTool) Info(context.Context) (*schema.ToolInfo, error) {
 				sceneConventions+"只能是三角网格；材质只用 lib.material(slot, hint)（hint 如 stone、wood），不用纹理和着色器。lib：subtract/union/intersect(a,b)、extrude(shape,depth,{bevel})、lathe(points,segments)、array(obj,count,[x,y,z])、radial(obj,count,radius,axis)；rng() 是确定性随机数。"+
 				"对象名 part:<id> 是部件，空对象 anchor:<id> 是挂点。代码 ≤64 KiB，编译 ≤5 秒，三角面 ≤200 万。"+
 				"视口流畅度取决于场景里的物件数和每个模型的材质槽数，与三角面关系不大：同一槽位的零件渲染时会自动合并，不必为了性能减少分段数或零件。"+
-				"只改参数时给 base_content_revision_id 代替 code；导入的模型（imported）没有代码，不能作 base_content_revision_id，只能换材质或摆放，整个替换照常可以。被多个实例共用的模型：scope=this 只改这一个（分出新模型），all_instances 一起改。"+
+				"只改参数时给 base_content_revision_id 代替 code；导入的模型（imported）没有代码，不能作 base_content_revision_id，只能换材质或摆放，整个替换照常可以；合并的模型（merged）没有代码，不能作 base_content_revision_id 或 target.replace，只能换材质、做面分配或重新生成。被多个实例共用的模型：scope=this 只改这一个（分出新模型），all_instances 一起改。"+
 				"烘焙期间目标被改过时返回 conflict 和 retry_job_id：单独传它、新基线和 target 即可写入，不重新编译。", params, sceneBackgroundNote),
 			ParamsOneOf: schema.NewParamsOneOfByParams(params),
 		}, nil

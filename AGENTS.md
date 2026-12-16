@@ -79,7 +79,7 @@ Skills directory: /Users/samson/.claude/skills
 
 合回 `develop` 不再每次跑 `make check`。功能分支开发时已按影响面跑过定向测试，合并点要补的是两类定向测试抓不到的问题：**影响面算漏**（例：改系统说明的文字，坏的是 creativeagent 里与功能无关的上下文压缩测试），和**与 develop 上其他改动的组合**。
 
-`check-merge` 全仓 build、lint、生成物、前端单测照跑；后端 `go test ./...` **不带 `-count=1`**，用 Go 的测试缓存：缓存按包自身和它全部依赖的代码计算，依赖链上任一代码变化都会重跑，所以「只重跑受影响的包」由编译器判定，不靠人列清单。`scripts/`、`deploy/`、`Dockerfile` 与 develop 相同时跳过 `test-ops`（其中的 Go 测试已在 `./...` 里）。
+`check-merge` 全仓 build、lint、生成物、前端单测照跑；后端 `go test ./...` **不带 `-count=1`**，用 Go 的测试缓存：缓存按包自身和它全部依赖的代码计算，依赖链上任一代码变化都会重跑，所以「只重跑受影响的包」由编译器判定，不靠人列清单。`scripts/`、`deploy/`（不含内置 Skill 目录 `deploy/creative-skills/`）、`Dockerfile` 与 develop 相同时跳过 `test-ops`（其中的 Go 测试已在 `./...` 里；内置 Skill 由 `creativeagent` / `creativeskill` 测试覆盖）。
 
 - **在主检出里跑**：测试缓存跟检出目录绑定，同一份代码换到 worktree 会整包重跑（实测）。合并顺序：主检出 `git merge --no-ff --no-commit feat/x` → `make check-merge` → 通过后 `git commit`；不通过就 `git merge --abort` 回功能分支修。
 - **缓存的盲区**：只感知 Go 代码和测试读到的文件与环境变量；测试容器镜像、未被测试引用的迁移脚本、外部服务变化看不到。所以发布前仍跑 `make check`（`-count=1` 全部重跑）。
@@ -97,7 +97,7 @@ Skills directory: /Users/samson/.claude/skills
 | `scripts/test-auth-security-catalog.sh` | 86s | 46% |
 | `scripts/test-auth-legacy-cutover.sh` | 22s | 12% |
 | `build` + `lint` + `generate-check` | 9s | 5% |
-| 前端全部单测（312 个） | 0.9s | <1% |
+| 前端全部单测（1,489 个，2026-12 实测） | ~16–22s | ~9% |
 
 后端已不再是大头。现在最贵的单项是 `test-auth-security-catalog.sh`（86s），它内部也是 `go test`——下一个要优化的就是它。
 

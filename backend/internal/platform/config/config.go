@@ -473,6 +473,9 @@ func verifyAvatarLocalRootWritable(root string) error {
 		return fmt.Errorf("verify AVATAR_LOCAL_ROOT directory sync: %w", err)
 	}
 	defer func() { _ = dir.Close() }()
+	if runtime.GOOS == "windows" {
+		return nil
+	}
 	if err := dir.Sync(); err != nil {
 		return fmt.Errorf("verify AVATAR_LOCAL_ROOT directory sync: %w", err)
 	}

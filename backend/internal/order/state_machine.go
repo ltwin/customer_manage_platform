@@ -131,18 +131,16 @@ func ApplyUpdateInput(current Order, input UpdateInput, now time.Time) (Order, e
 	if input.ShotAt.IsSpecified() {
 		if input.ShotAt.IsNull() {
 			return Order{}, ValidationError{Message: "shot_at 不可置空"}
-		} else {
-			shotAt := input.ShotAt.MustGet()
-			next.ShotAt = &shotAt
 		}
+		shotAt := input.ShotAt.MustGet()
+		next.ShotAt = &shotAt
 	}
 	if input.DeliveredAt.IsSpecified() {
 		if input.DeliveredAt.IsNull() {
 			return Order{}, ValidationError{Message: "delivered_at 不可置空"}
-		} else {
-			deliveredAt := input.DeliveredAt.MustGet()
-			next.DeliveredAt = &deliveredAt
 		}
+		deliveredAt := input.DeliveredAt.MustGet()
+		next.DeliveredAt = &deliveredAt
 	}
 	// 金额字段先于推定应用，使 DEC-10 推定使用本请求的最终值；金额无 null 语义。
 	if input.AmountPaid.IsSpecified() {

@@ -240,11 +240,12 @@ func lcsPairs(old, fresh []ParsedSegment) []lcsPair {
 	}
 	for i := n - 1; i >= 0; i-- {
 		for j := m - 1; j >= 0; j-- {
-			if old[i].Fingerprint == fresh[j].Fingerprint {
+			switch {
+			case old[i].Fingerprint == fresh[j].Fingerprint:
 				dp[i][j] = dp[i+1][j+1] + 1
-			} else if dp[i+1][j] >= dp[i][j+1] {
+			case dp[i+1][j] >= dp[i][j+1]:
 				dp[i][j] = dp[i+1][j]
-			} else {
+			default:
 				dp[i][j] = dp[i][j+1]
 			}
 		}

@@ -1,0 +1,839 @@
+{
+  "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15",
+  "rows": [
+    {
+      "width": 9504,
+      "height": 6336,
+      "count": 10,
+      "zoom": [
+        {
+          "fraction": 0.25,
+          "mip": 2,
+          "p95Ms": 167,
+          "times": [
+            259,
+            167,
+            18,
+            16,
+            17,
+            17,
+            16,
+            17,
+            17,
+            19,
+            18,
+            21,
+            17,
+            16,
+            17,
+            24,
+            16,
+            15,
+            16,
+            16
+          ]
+        },
+        {
+          "fraction": 0.5,
+          "mip": 1,
+          "p95Ms": 81,
+          "times": [
+            180,
+            81,
+            15,
+            17,
+            16,
+            16,
+            17,
+            19,
+            17,
+            22,
+            24,
+            23,
+            15,
+            15,
+            16,
+            16,
+            16,
+            16,
+            17,
+            18
+          ]
+        },
+        {
+          "fraction": 1,
+          "mip": 0,
+          "p95Ms": 70,
+          "times": [
+            138,
+            70,
+            17,
+            17,
+            20,
+            24,
+            16,
+            15,
+            16,
+            12,
+            16,
+            17,
+            17,
+            16,
+            17,
+            16,
+            14,
+            17,
+            19,
+            17
+          ]
+        },
+        {
+          "fraction": 2,
+          "mip": 0,
+          "p95Ms": 18,
+          "times": [
+            16,
+            18,
+            16,
+            17,
+            16,
+            18,
+            16,
+            16,
+            18,
+            16,
+            17,
+            14,
+            16,
+            16,
+            16,
+            17,
+            17,
+            17,
+            16,
+            16
+          ]
+        }
+      ],
+      "adjustments": [
+        {
+          "name": "curves",
+          "fps": 57.24508050089445,
+          "p95Ms": 20,
+          "times": [
+            18,
+            20,
+            17,
+            16,
+            17,
+            19,
+            18,
+            17,
+            17,
+            20,
+            17,
+            18,
+            16,
+            21,
+            20,
+            20,
+            16,
+            16,
+            16,
+            16,
+            17,
+            16,
+            17,
+            16,
+            18,
+            19,
+            18,
+            17,
+            17,
+            17,
+            16,
+            16
+          ]
+        },
+        {
+          "name": "hue-saturation",
+          "fps": 57.65765765765766,
+          "p95Ms": 21,
+          "times": [
+            18,
+            16,
+            17,
+            20,
+            17,
+            17,
+            16,
+            20,
+            18,
+            17,
+            16,
+            17,
+            17,
+            16,
+            17,
+            20,
+            17,
+            17,
+            17,
+            13,
+            16,
+            17,
+            20,
+            17,
+            21,
+            24,
+            15,
+            15,
+            16,
+            17,
+            16,
+            18
+          ]
+        }
+      ],
+      "strokes": [
+        {
+          "tiles": 5,
+          "bytes": 511514,
+          "encodeHashMs": 46,
+          "ackMs": 29,
+          "totalMs": 75
+        },
+        {
+          "tiles": 5,
+          "bytes": 511314,
+          "encodeHashMs": 44,
+          "ackMs": 5,
+          "totalMs": 49
+        },
+        {
+          "tiles": 5,
+          "bytes": 511522,
+          "encodeHashMs": 43,
+          "ackMs": 8,
+          "totalMs": 51
+        },
+        {
+          "tiles": 5,
+          "bytes": 511780,
+          "encodeHashMs": 42,
+          "ackMs": 8,
+          "totalMs": 50
+        },
+        {
+          "tiles": 5,
+          "bytes": 511897,
+          "encodeHashMs": 43,
+          "ackMs": 9,
+          "totalMs": 52
+        },
+        {
+          "tiles": 5,
+          "bytes": 511930,
+          "encodeHashMs": 44,
+          "ackMs": 9,
+          "totalMs": 53
+        },
+        {
+          "tiles": 5,
+          "bytes": 511880,
+          "encodeHashMs": 43,
+          "ackMs": 5,
+          "totalMs": 48
+        },
+        {
+          "tiles": 5,
+          "bytes": 511927,
+          "encodeHashMs": 46,
+          "ackMs": 4,
+          "totalMs": 50
+        },
+        {
+          "tiles": 5,
+          "bytes": 511961,
+          "encodeHashMs": 43,
+          "ackMs": 17,
+          "totalMs": 60
+        },
+        {
+          "tiles": 5,
+          "bytes": 511920,
+          "encodeHashMs": 44,
+          "ackMs": 4,
+          "totalMs": 48
+        },
+        {
+          "tiles": 5,
+          "bytes": 511909,
+          "encodeHashMs": 43,
+          "ackMs": 5,
+          "totalMs": 48
+        },
+        {
+          "tiles": 5,
+          "bytes": 511964,
+          "encodeHashMs": 43,
+          "ackMs": 9,
+          "totalMs": 52
+        },
+        {
+          "tiles": 5,
+          "bytes": 511926,
+          "encodeHashMs": 43,
+          "ackMs": 4,
+          "totalMs": 47
+        },
+        {
+          "tiles": 5,
+          "bytes": 511919,
+          "encodeHashMs": 43,
+          "ackMs": 4,
+          "totalMs": 47
+        },
+        {
+          "tiles": 5,
+          "bytes": 511909,
+          "encodeHashMs": 43,
+          "ackMs": 16,
+          "totalMs": 59
+        },
+        {
+          "tiles": 5,
+          "bytes": 511942,
+          "encodeHashMs": 42,
+          "ackMs": 13,
+          "totalMs": 55
+        },
+        {
+          "tiles": 5,
+          "bytes": 511928,
+          "encodeHashMs": 43,
+          "ackMs": 5,
+          "totalMs": 48
+        },
+        {
+          "tiles": 5,
+          "bytes": 511906,
+          "encodeHashMs": 43,
+          "ackMs": 4,
+          "totalMs": 47
+        },
+        {
+          "tiles": 5,
+          "bytes": 511958,
+          "encodeHashMs": 44,
+          "ackMs": 14,
+          "totalMs": 58
+        },
+        {
+          "tiles": 5,
+          "bytes": 511962,
+          "encodeHashMs": 42,
+          "ackMs": 5,
+          "totalMs": 47
+        },
+        {
+          "tiles": 5,
+          "bytes": 511924,
+          "encodeHashMs": 43,
+          "ackMs": 6,
+          "totalMs": 49
+        },
+        {
+          "tiles": 5,
+          "bytes": 511923,
+          "encodeHashMs": 43,
+          "ackMs": 7,
+          "totalMs": 50
+        },
+        {
+          "tiles": 5,
+          "bytes": 511955,
+          "encodeHashMs": 47,
+          "ackMs": 16,
+          "totalMs": 63
+        },
+        {
+          "tiles": 5,
+          "bytes": 511937,
+          "encodeHashMs": 44,
+          "ackMs": 4,
+          "totalMs": 48
+        }
+      ],
+      "strokeP95Ms": 63,
+      "adapterWhenDisabled": null,
+      "backend": "WebGPU",
+      "coldMs": 568,
+      "warmMs": 1,
+      "panZoomP95Ms": 129,
+      "adjustP95Ms": 23,
+      "adjustFps": 56.074766355140184,
+      "brush": [
+        {
+          "diameter": 32,
+          "soft": false,
+          "submitP95Ms": 1,
+          "nextRafP95Ms": 21
+        },
+        {
+          "diameter": 32,
+          "soft": true,
+          "submitP95Ms": 1,
+          "nextRafP95Ms": 17
+        },
+        {
+          "diameter": 128,
+          "soft": false,
+          "submitP95Ms": 3,
+          "nextRafP95Ms": 18
+        },
+        {
+          "diameter": 128,
+          "soft": true,
+          "submitP95Ms": 1,
+          "nextRafP95Ms": 17
+        },
+        {
+          "diameter": 512,
+          "soft": false,
+          "submitP95Ms": 8,
+          "nextRafP95Ms": 20
+        },
+        {
+          "diameter": 512,
+          "soft": true,
+          "submitP95Ms": 8,
+          "nextRafP95Ms": 21
+        }
+      ],
+      "dirtyTiles": 12,
+      "localEncodeHashP95Ms": 24,
+      "loopbackAckP95Ms": 8,
+      "hits": 1857,
+      "misses": 120,
+      "trackedTexturePeakBytes": 81920000
+    },
+    {
+      "width": 8192,
+      "height": 8192,
+      "count": 20,
+      "zoom": [
+        {
+          "fraction": 0.25,
+          "mip": 2,
+          "p95Ms": 196,
+          "times": [
+            196,
+            258,
+            17,
+            12,
+            16,
+            17,
+            13,
+            15,
+            18,
+            16,
+            16,
+            20,
+            17,
+            18,
+            17,
+            20,
+            18,
+            17,
+            16,
+            17
+          ]
+        },
+        {
+          "fraction": 0.5,
+          "mip": 1,
+          "p95Ms": 95,
+          "times": [
+            154,
+            95,
+            17,
+            13,
+            16,
+            17,
+            16,
+            19,
+            18,
+            17,
+            17,
+            14,
+            16,
+            16,
+            17,
+            16,
+            17,
+            16,
+            17,
+            17
+          ]
+        },
+        {
+          "fraction": 1,
+          "mip": 0,
+          "p95Ms": 87,
+          "times": [
+            170,
+            87,
+            14,
+            13,
+            16,
+            16,
+            17,
+            17,
+            16,
+            17,
+            16,
+            17,
+            14,
+            15,
+            17,
+            17,
+            17,
+            14,
+            15,
+            17
+          ]
+        },
+        {
+          "fraction": 2,
+          "mip": 0,
+          "p95Ms": 19,
+          "times": [
+            16,
+            16,
+            17,
+            17,
+            14,
+            18,
+            17,
+            18,
+            16,
+            17,
+            14,
+            18,
+            21,
+            18,
+            17,
+            16,
+            17,
+            16,
+            19,
+            18
+          ]
+        }
+      ],
+      "adjustments": [
+        {
+          "name": "curves",
+          "fps": 57.971014492753625,
+          "p95Ms": 21,
+          "times": [
+            17,
+            18,
+            16,
+            17,
+            19,
+            18,
+            16,
+            18,
+            16,
+            17,
+            17,
+            16,
+            21,
+            32,
+            14,
+            14,
+            16,
+            16,
+            17,
+            16,
+            20,
+            18,
+            17,
+            17,
+            16,
+            17,
+            16,
+            17,
+            16,
+            17,
+            14,
+            16
+          ]
+        },
+        {
+          "name": "hue-saturation",
+          "fps": 59.5903165735568,
+          "p95Ms": 20,
+          "times": [
+            16,
+            17,
+            17,
+            16,
+            17,
+            16,
+            17,
+            17,
+            16,
+            17,
+            14,
+            16,
+            18,
+            18,
+            17,
+            19,
+            19,
+            16,
+            14,
+            16,
+            16,
+            15,
+            17,
+            20,
+            22,
+            16,
+            18,
+            18,
+            16,
+            13,
+            17,
+            16
+          ]
+        }
+      ],
+      "strokes": [
+        {
+          "tiles": 5,
+          "bytes": 512240,
+          "encodeHashMs": 42,
+          "ackMs": 7,
+          "totalMs": 49
+        },
+        {
+          "tiles": 5,
+          "bytes": 511950,
+          "encodeHashMs": 43,
+          "ackMs": 5,
+          "totalMs": 48
+        },
+        {
+          "tiles": 5,
+          "bytes": 512157,
+          "encodeHashMs": 41,
+          "ackMs": 5,
+          "totalMs": 46
+        },
+        {
+          "tiles": 5,
+          "bytes": 512506,
+          "encodeHashMs": 42,
+          "ackMs": 6,
+          "totalMs": 48
+        },
+        {
+          "tiles": 5,
+          "bytes": 512633,
+          "encodeHashMs": 42,
+          "ackMs": 7,
+          "totalMs": 49
+        },
+        {
+          "tiles": 5,
+          "bytes": 512619,
+          "encodeHashMs": 48,
+          "ackMs": 33,
+          "totalMs": 81
+        },
+        {
+          "tiles": 5,
+          "bytes": 512588,
+          "encodeHashMs": 45,
+          "ackMs": 4,
+          "totalMs": 49
+        },
+        {
+          "tiles": 5,
+          "bytes": 512652,
+          "encodeHashMs": 44,
+          "ackMs": 5,
+          "totalMs": 49
+        },
+        {
+          "tiles": 5,
+          "bytes": 512655,
+          "encodeHashMs": 43,
+          "ackMs": 5,
+          "totalMs": 48
+        },
+        {
+          "tiles": 5,
+          "bytes": 512636,
+          "encodeHashMs": 49,
+          "ackMs": 4,
+          "totalMs": 53
+        },
+        {
+          "tiles": 5,
+          "bytes": 512635,
+          "encodeHashMs": 43,
+          "ackMs": 23,
+          "totalMs": 66
+        },
+        {
+          "tiles": 5,
+          "bytes": 512670,
+          "encodeHashMs": 43,
+          "ackMs": 6,
+          "totalMs": 49
+        },
+        {
+          "tiles": 5,
+          "bytes": 512669,
+          "encodeHashMs": 45,
+          "ackMs": 5,
+          "totalMs": 50
+        },
+        {
+          "tiles": 5,
+          "bytes": 512637,
+          "encodeHashMs": 42,
+          "ackMs": 14,
+          "totalMs": 56
+        },
+        {
+          "tiles": 5,
+          "bytes": 512649,
+          "encodeHashMs": 44,
+          "ackMs": 3,
+          "totalMs": 47
+        },
+        {
+          "tiles": 5,
+          "bytes": 512660,
+          "encodeHashMs": 43,
+          "ackMs": 3,
+          "totalMs": 46
+        },
+        {
+          "tiles": 5,
+          "bytes": 512641,
+          "encodeHashMs": 106,
+          "ackMs": 9,
+          "totalMs": 115
+        },
+        {
+          "tiles": 5,
+          "bytes": 512635,
+          "encodeHashMs": 46,
+          "ackMs": 5,
+          "totalMs": 51
+        },
+        {
+          "tiles": 5,
+          "bytes": 512665,
+          "encodeHashMs": 44,
+          "ackMs": 20,
+          "totalMs": 64
+        },
+        {
+          "tiles": 5,
+          "bytes": 512686,
+          "encodeHashMs": 43,
+          "ackMs": 5,
+          "totalMs": 48
+        },
+        {
+          "tiles": 5,
+          "bytes": 512643,
+          "encodeHashMs": 44,
+          "ackMs": 6,
+          "totalMs": 50
+        },
+        {
+          "tiles": 5,
+          "bytes": 512652,
+          "encodeHashMs": 45,
+          "ackMs": 6,
+          "totalMs": 51
+        },
+        {
+          "tiles": 5,
+          "bytes": 512680,
+          "encodeHashMs": 44,
+          "ackMs": 6,
+          "totalMs": 50
+        },
+        {
+          "tiles": 5,
+          "bytes": 512677,
+          "encodeHashMs": 46,
+          "ackMs": 4,
+          "totalMs": 50
+        }
+      ],
+      "strokeP95Ms": 81,
+      "adapterWhenDisabled": null,
+      "backend": "WebGPU",
+      "coldMs": 147,
+      "warmMs": 1,
+      "panZoomP95Ms": 158,
+      "adjustP95Ms": 18,
+      "adjustFps": 62.66318537859008,
+      "brush": [
+        {
+          "diameter": 32,
+          "soft": false,
+          "submitP95Ms": 1,
+          "nextRafP95Ms": 17
+        },
+        {
+          "diameter": 32,
+          "soft": true,
+          "submitP95Ms": 1,
+          "nextRafP95Ms": 18
+        },
+        {
+          "diameter": 128,
+          "soft": false,
+          "submitP95Ms": 5,
+          "nextRafP95Ms": 20
+        },
+        {
+          "diameter": 128,
+          "soft": true,
+          "submitP95Ms": 2,
+          "nextRafP95Ms": 21
+        },
+        {
+          "diameter": 512,
+          "soft": false,
+          "submitP95Ms": 9,
+          "nextRafP95Ms": 18
+        },
+        {
+          "diameter": 512,
+          "soft": true,
+          "submitP95Ms": 3,
+          "nextRafP95Ms": 18
+        }
+      ],
+      "dirtyTiles": 12,
+      "localEncodeHashP95Ms": 10,
+      "loopbackAckP95Ms": 6,
+      "hits": 1857,
+      "misses": 120,
+      "trackedTexturePeakBytes": 163840000
+    }
+  ]
+}

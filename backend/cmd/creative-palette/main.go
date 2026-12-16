@@ -55,10 +55,15 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	return err
 }
 func main() {
+	os.Exit(runMain())
+}
+
+func runMain() int {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }

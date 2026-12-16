@@ -83,7 +83,12 @@ type Provider interface {
 // NewHTTPClient builds a client with every implicit retry disabled, so each
 // real attempt is created and counted by the gateway alone.
 func NewHTTPClient(timeout time.Duration) *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	var transport *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	} else {
+		transport = &http.Transport{}
+	}
 	// Go retries idempotent requests on a reused, half-broken connection.
 	// A model call may already have been billed, so that is forbidden here.
 	transport.DisableKeepAlives = true

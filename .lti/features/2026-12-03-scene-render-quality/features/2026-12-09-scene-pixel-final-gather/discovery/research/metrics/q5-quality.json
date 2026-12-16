@@ -1,0 +1,1430 @@
+{
+  "machine": {
+    "model": "Mac16,8",
+    "chip": "Apple M4 Pro",
+    "os": "darwin 27.2.1"
+  },
+  "scenes": {
+    "thin-wall": {
+      "trials": {
+        "16": {
+          "perFrame": {
+            "pixels": 93380,
+            "mean": 1.3589139919716073,
+            "peak": 4.304737567901611,
+            "meanDiff": 0.19259779762139786,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "mean": 1.2436110693135933,
+                "reference": 1.0744691923295757,
+                "error": 0.1574190104206692
+              },
+              "corner": {
+                "pixels": 4480,
+                "mean": 1.2361585230699608,
+                "reference": 1.0263015107330107,
+                "error": 0.2044789081398357
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "mean": 1.1312345351491655,
+                "reference": 0.918290804932051,
+                "error": 0.23189138895153305
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "mean": 1.5733975800345925,
+                "reference": 1.3461010011651033,
+                "error": 0.16885551579915248
+              }
+            }
+          },
+          "after": {
+            "pixels": 93380,
+            "mean": 1.359005671185532,
+            "peak": 4.214184284210205,
+            "meanDiff": 0.19320466543005646,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "mean": 1.2440610646901173,
+                "reference": 1.0744691923295757,
+                "error": 0.1578378175672459
+              },
+              "corner": {
+                "pixels": 4480,
+                "mean": 1.2368134670358684,
+                "reference": 1.0263015107330107,
+                "error": 0.2051170675491889
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "mean": 1.1317576924466197,
+                "reference": 0.918290804932051,
+                "error": 0.2324610966025782
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "mean": 1.5742519657284606,
+                "reference": 1.3461010011651033,
+                "error": 0.16949022723100549
+              }
+            }
+          },
+          "rgbDifference": 0.001590558450676274,
+          "peakSample": 22.578125
+        },
+        "64": {
+          "perFrame": {
+            "pixels": 93380,
+            "mean": 1.358169574718655,
+            "peak": 4.464203357696533,
+            "meanDiff": 0.18507973388200252,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "mean": 1.2432622134252638,
+                "reference": 1.0744691923295757,
+                "error": 0.1570943329977892
+              },
+              "corner": {
+                "pixels": 4480,
+                "mean": 1.2308627653201776,
+                "reference": 1.0263015107330107,
+                "error": 0.1993188672606201
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "mean": 1.1328664593629956,
+                "reference": 0.918290804932051,
+                "error": 0.23366852121188564
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "mean": 1.566095717093524,
+                "reference": 1.3461010011651033,
+                "error": 0.16343106181334566
+              }
+            }
+          },
+          "after": {
+            "pixels": 93380,
+            "mean": 1.358394484130339,
+            "peak": 3.878541946411133,
+            "meanDiff": 0.185478986084299,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "mean": 1.2437127328049753,
+                "reference": 1.0744691923295757,
+                "error": 0.15751362782999823
+              },
+              "corner": {
+                "pixels": 4480,
+                "mean": 1.2314547515341214,
+                "reference": 1.0263015107330107,
+                "error": 0.19989568236588195
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "mean": 1.1333308440928134,
+                "reference": 0.918290804932051,
+                "error": 0.23417422673275512
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "mean": 1.5668136666802799,
+                "reference": 1.3461010011651033,
+                "error": 0.16396441672960727
+              }
+            }
+          },
+          "rgbDifference": 0.0014328208714188217,
+          "peakSample": 22.765625
+        }
+      },
+      "baseline": {
+        "pixels": 93380,
+        "mean": 1.4130840195044891,
+        "peak": 5.332738876342773,
+        "meanDiff": 0.22544396479934356,
+        "roi": {
+          "window_wall_below": {
+            "pixels": 6747,
+            "mean": 1.3108823440932549,
+            "reference": 1.0744691923295757,
+            "error": 0.22002785510406997
+          },
+          "corner": {
+            "pixels": 4480,
+            "mean": 1.2825250781806452,
+            "reference": 1.0263015107330107,
+            "error": 0.24965720577048844
+          },
+          "floor_in_shade": {
+            "pixels": 3220,
+            "mean": 1.1770882579665747,
+            "reference": 0.918290804932051,
+            "error": 0.28182516000873314
+          },
+          "ceiling": {
+            "pixels": 1275,
+            "mean": 1.6079707591673906,
+            "reference": 1.3461010011651033,
+            "error": 0.1945394571251553
+          }
+        }
+      },
+      "negative": {
+        "pixels": 93380,
+        "mean": 0,
+        "peak": 0,
+        "meanDiff": 1,
+        "roi": {
+          "window_wall_below": {
+            "pixels": 6747,
+            "mean": 0,
+            "reference": 1.0744691923295757,
+            "error": -1
+          },
+          "corner": {
+            "pixels": 4480,
+            "mean": 0,
+            "reference": 1.0263015107330107,
+            "error": -1
+          },
+          "floor_in_shade": {
+            "pixels": 3220,
+            "mean": 0,
+            "reference": 0.918290804932051,
+            "error": -1
+          },
+          "ceiling": {
+            "pixels": 1275,
+            "mean": 0,
+            "reference": 1.3461010011651033,
+            "error": -1
+          }
+        }
+      },
+      "paths": 256,
+      "width": 384,
+      "height": 256
+    },
+    "dark-room": {
+      "trials": {
+        "16": {
+          "perFrame": {
+            "pixels": 98304,
+            "mean": 0.04559205098405528,
+            "peak": 2.196714162826538,
+            "meanDiff": null,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "mean": 0.04036474803787559,
+                "reference": 0,
+                "error": null
+              },
+              "corner": {
+                "pixels": 4480,
+                "mean": 0.04555453068959261,
+                "reference": 0,
+                "error": null
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "mean": 0.04761707108259571,
+                "reference": 0,
+                "error": null
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "mean": 0.056191990743665134,
+                "reference": 0,
+                "error": null
+              }
+            }
+          },
+          "after": {
+            "pixels": 98304,
+            "mean": 0.04563911556238054,
+            "peak": 2.619508743286133,
+            "meanDiff": null,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "mean": 0.040380341160009395,
+                "reference": 0,
+                "error": null
+              },
+              "corner": {
+                "pixels": 4480,
+                "mean": 0.04564014383192573,
+                "reference": 0,
+                "error": null
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "mean": 0.04767773380815427,
+                "reference": 0,
+                "error": null
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "mean": 0.05628502657308298,
+                "reference": 0,
+                "error": null
+              }
+            }
+          },
+          "rgbDifference": 0.004773516734309044,
+          "peakSample": 9.140625
+        },
+        "64": {
+          "perFrame": {
+            "pixels": 98304,
+            "mean": 0.04554810577978211,
+            "peak": 2.1643192768096924,
+            "meanDiff": null,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "mean": 0.04038548218871781,
+                "reference": 0,
+                "error": null
+              },
+              "corner": {
+                "pixels": 4480,
+                "mean": 0.04522348058027481,
+                "reference": 0,
+                "error": null
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "mean": 0.047739721349909066,
+                "reference": 0,
+                "error": null
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "mean": 0.057027092231254954,
+                "reference": 0,
+                "error": null
+              }
+            }
+          },
+          "after": {
+            "pixels": 98304,
+            "mean": 0.04559194182123368,
+            "peak": 2.1219146251678467,
+            "meanDiff": null,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "mean": 0.04040106926988509,
+                "reference": 0,
+                "error": null
+              },
+              "corner": {
+                "pixels": 4480,
+                "mean": 0.04531194909525636,
+                "reference": 0,
+                "error": null
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "mean": 0.04783652984647092,
+                "reference": 0,
+                "error": null
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "mean": 0.057220787788723027,
+                "reference": 0,
+                "error": null
+              }
+            }
+          },
+          "rgbDifference": 0.0042785113694217185,
+          "peakSample": 9.1484375
+        }
+      },
+      "baseline": {
+        "pixels": 98304,
+        "mean": 0.05231523892488591,
+        "peak": 0.22399576008319855,
+        "meanDiff": null,
+        "roi": {
+          "window_wall_below": {
+            "pixels": 6747,
+            "mean": 0.05076542300726637,
+            "reference": 0,
+            "error": null
+          },
+          "corner": {
+            "pixels": 4480,
+            "mean": 0.05119713238756438,
+            "reference": 0,
+            "error": null
+          },
+          "floor_in_shade": {
+            "pixels": 3220,
+            "mean": 0.0498214281308725,
+            "reference": 0,
+            "error": null
+          },
+          "ceiling": {
+            "pixels": 1275,
+            "mean": 0.05437572984718809,
+            "reference": 0,
+            "error": null
+          }
+        }
+      },
+      "negative": {
+        "pixels": 98304,
+        "mean": 0,
+        "peak": 0,
+        "meanDiff": null,
+        "roi": {
+          "window_wall_below": {
+            "pixels": 6747,
+            "mean": 0,
+            "reference": 0,
+            "error": null
+          },
+          "corner": {
+            "pixels": 4480,
+            "mean": 0,
+            "reference": 0,
+            "error": null
+          },
+          "floor_in_shade": {
+            "pixels": 3220,
+            "mean": 0,
+            "reference": 0,
+            "error": null
+          },
+          "ceiling": {
+            "pixels": 1275,
+            "mean": 0,
+            "reference": 0,
+            "error": null
+          }
+        }
+      },
+      "paths": 256,
+      "width": 384,
+      "height": 256
+    },
+    "grounded-objects": {
+      "trials": {
+        "16": {
+          "perFrame": {
+            "pixels": 98304,
+            "mean": 0.9386983945460088,
+            "peak": 2.410094738006592,
+            "meanDiff": 0.09720532819149487,
+            "roi": {
+              "under_table": {
+                "pixels": 1274,
+                "mean": 0.8209799757370582,
+                "reference": 0.8126508844711794,
+                "error": 0.010249285917284023
+              },
+              "cylinder_contact": {
+                "pixels": 675,
+                "mean": 0.9276152397085119,
+                "reference": 0.9097123273908536,
+                "error": 0.01967975125609822
+              },
+              "sphere_contact": {
+                "pixels": 1134,
+                "mean": 1.272894059355507,
+                "reference": 1.2699260127105838,
+                "error": 0.002337180761096569
+              },
+              "wall_corner": {
+                "pixels": 1218,
+                "mean": 0.7042193640824805,
+                "reference": 0.6799283019144653,
+                "error": 0.035725917129231455
+              }
+            }
+          },
+          "after": {
+            "pixels": 98304,
+            "mean": 0.9390061921079299,
+            "peak": 2.410848617553711,
+            "meanDiff": 0.09762163020616228,
+            "roi": {
+              "under_table": {
+                "pixels": 1274,
+                "mean": 0.8212710136614939,
+                "reference": 0.8126508844711794,
+                "error": 0.010607419932759932
+              },
+              "cylinder_contact": {
+                "pixels": 675,
+                "mean": 0.9267616028255886,
+                "reference": 0.9097123273908536,
+                "error": 0.018741392109782762
+              },
+              "sphere_contact": {
+                "pixels": 1134,
+                "mean": 1.2735881634069708,
+                "reference": 1.2699260127105838,
+                "error": 0.002883751226238962
+              },
+              "wall_corner": {
+                "pixels": 1218,
+                "mean": 0.7044519692512569,
+                "reference": 0.6799283019144653,
+                "error": 0.03606801962462902
+              }
+            }
+          },
+          "rgbDifference": 0.0031579296547081365,
+          "peakSample": 15.0625
+        },
+        "64": {
+          "perFrame": {
+            "pixels": 98304,
+            "mean": 0.9381000981278097,
+            "peak": 2.1954753398895264,
+            "meanDiff": 0.07495990161937571,
+            "roi": {
+              "under_table": {
+                "pixels": 1274,
+                "mean": 0.8226224022626503,
+                "reference": 0.8126508844711794,
+                "error": 0.01227035862756698
+              },
+              "cylinder_contact": {
+                "pixels": 675,
+                "mean": 0.9343034221507884,
+                "reference": 0.9097123273908536,
+                "error": 0.027031726425500446
+              },
+              "sphere_contact": {
+                "pixels": 1134,
+                "mean": 1.2730170749850584,
+                "reference": 1.2699260127105838,
+                "error": 0.002434049104858449
+              },
+              "wall_corner": {
+                "pixels": 1218,
+                "mean": 0.7043706782541447,
+                "reference": 0.6799283019144653,
+                "error": 0.035948461434620826
+              }
+            }
+          },
+          "after": {
+            "pixels": 98304,
+            "mean": 0.9384324210368504,
+            "peak": 2.1878342628479004,
+            "meanDiff": 0.07549815171098624,
+            "roi": {
+              "under_table": {
+                "pixels": 1274,
+                "mean": 0.8229125246896849,
+                "reference": 0.8126508844711794,
+                "error": 0.01262736608621684
+              },
+              "cylinder_contact": {
+                "pixels": 675,
+                "mean": 0.9331189519387705,
+                "reference": 0.9097123273908536,
+                "error": 0.025729699206175738
+              },
+              "sphere_contact": {
+                "pixels": 1134,
+                "mean": 1.274498568903622,
+                "reference": 1.2699260127105838,
+                "error": 0.0036006477127579206
+              },
+              "wall_corner": {
+                "pixels": 1218,
+                "mean": 0.7046624840480353,
+                "reference": 0.6799283019144653,
+                "error": 0.03637763285323814
+              }
+            }
+          },
+          "rgbDifference": 0.0028093673519272496,
+          "peakSample": 15.0625
+        }
+      },
+      "baseline": {
+        "pixels": 98304,
+        "mean": 0.9912186027022472,
+        "peak": 2.2302887439727783,
+        "meanDiff": 0.10784311977557653,
+        "roi": {
+          "under_table": {
+            "pixels": 1274,
+            "mean": 0.6943604748234082,
+            "reference": 0.8126508844711794,
+            "error": -0.14556116520410467
+          },
+          "cylinder_contact": {
+            "pixels": 675,
+            "mean": 0.9996835408387361,
+            "reference": 0.9097123273908536,
+            "error": 0.09890073019668644
+          },
+          "sphere_contact": {
+            "pixels": 1134,
+            "mean": 1.3945679345564026,
+            "reference": 1.2699260127105838,
+            "error": 0.09814896348156354
+          },
+          "wall_corner": {
+            "pixels": 1218,
+            "mean": 0.7725075227384302,
+            "reference": 0.6799283019144653,
+            "error": 0.13616026949207827
+          }
+        }
+      },
+      "negative": {
+        "pixels": 98304,
+        "mean": 0,
+        "peak": 0,
+        "meanDiff": 1,
+        "roi": {
+          "under_table": {
+            "pixels": 1274,
+            "mean": 0,
+            "reference": 0.8126508844711794,
+            "error": -1
+          },
+          "cylinder_contact": {
+            "pixels": 675,
+            "mean": 0,
+            "reference": 0.9097123273908536,
+            "error": -1
+          },
+          "sphere_contact": {
+            "pixels": 1134,
+            "mean": 0,
+            "reference": 1.2699260127105838,
+            "error": -1
+          },
+          "wall_corner": {
+            "pixels": 1218,
+            "mean": 0,
+            "reference": 0.6799283019144653,
+            "error": -1
+          }
+        }
+      },
+      "paths": 256,
+      "width": 384,
+      "height": 256
+    },
+    "cornell": {
+      "trials": {
+        "16": {
+          "perFrame": {
+            "pixels": 98302,
+            "mean": 2.922593664548433,
+            "peak": 6.80797004699707,
+            "meanDiff": 0.09186629962165936,
+            "roi": {
+              "floor_by_red_wall": {
+                "pixels": 546,
+                "mean": 1.3712496825190255,
+                "reference": 1.3169960109787937,
+                "error": 0.04119501584512042
+              },
+              "cube_face_to_red_wall": {
+                "pixels": 230,
+                "mean": 1.6136110046635503,
+                "reference": 1.5272583882641222,
+                "error": 0.05654093443714925
+              },
+              "ball": {
+                "pixels": 3111,
+                "mean": 2.391508504992626,
+                "reference": 2.37403860562645,
+                "error": 0.007358725896357443
+              }
+            }
+          },
+          "after": {
+            "pixels": 98302,
+            "mean": 2.9235147854556605,
+            "peak": 6.827577114105225,
+            "meanDiff": 0.0920913880216191,
+            "roi": {
+              "floor_by_red_wall": {
+                "pixels": 546,
+                "mean": 1.3717261166362973,
+                "reference": 1.3169960109787937,
+                "error": 0.04155677405342195
+              },
+              "cube_face_to_red_wall": {
+                "pixels": 230,
+                "mean": 1.6142150065173273,
+                "reference": 1.5272583882641222,
+                "error": 0.056936415554436515
+              },
+              "ball": {
+                "pixels": 3111,
+                "mean": 2.392027486102522,
+                "reference": 2.37403860562645,
+                "error": 0.007577332749955534
+              }
+            }
+          },
+          "rgbDifference": 0.002106484821440827,
+          "peakSample": 24.25
+        },
+        "64": {
+          "perFrame": {
+            "pixels": 98302,
+            "mean": 2.921380106954163,
+            "peak": 6.4401679039001465,
+            "meanDiff": 0.079971174422482,
+            "roi": {
+              "floor_by_red_wall": {
+                "pixels": 546,
+                "mean": 1.3797623975809676,
+                "reference": 1.3169960109787937,
+                "error": 0.047658752250529623
+              },
+              "cube_face_to_red_wall": {
+                "pixels": 230,
+                "mean": 1.6122544138327888,
+                "reference": 1.5272583882641222,
+                "error": 0.055652682101339
+              },
+              "ball": {
+                "pixels": 3111,
+                "mean": 2.3893670170531704,
+                "reference": 2.37403860562645,
+                "error": 0.006456681618568716
+              }
+            }
+          },
+          "after": {
+            "pixels": 98302,
+            "mean": 2.922371620823404,
+            "peak": 6.368711948394775,
+            "meanDiff": 0.08033745143167591,
+            "roi": {
+              "floor_by_red_wall": {
+                "pixels": 546,
+                "mean": 1.3802389022194859,
+                "reference": 1.3169960109787937,
+                "error": 0.048020564005877286
+              },
+              "cube_face_to_red_wall": {
+                "pixels": 230,
+                "mean": 1.6128373363743658,
+                "reference": 1.5272583882641222,
+                "error": 0.05603436115843641
+              },
+              "ball": {
+                "pixels": 3111,
+                "mean": 2.38978417484525,
+                "reference": 2.37403860562645,
+                "error": 0.006632398134336581
+              }
+            }
+          },
+          "rgbDifference": 0.0019078167465528709,
+          "peakSample": 24.25
+        }
+      },
+      "baseline": {
+        "pixels": 98302,
+        "mean": 2.992032204115054,
+        "peak": 7.069879531860352,
+        "meanDiff": 0.12774917602784272,
+        "roi": {
+          "floor_by_red_wall": {
+            "pixels": 546,
+            "mean": 1.4863295273466424,
+            "reference": 1.3169960109787937,
+            "error": 0.12857557270959385
+          },
+          "cube_face_to_red_wall": {
+            "pixels": 230,
+            "mean": 1.7718402924744978,
+            "reference": 1.5272583882641222,
+            "error": 0.160144417008812
+          },
+          "ball": {
+            "pixels": 3111,
+            "mean": 2.177079109776177,
+            "reference": 2.37403860562645,
+            "error": -0.0829638976314373
+          }
+        }
+      },
+      "negative": {
+        "pixels": 98302,
+        "mean": 0,
+        "peak": 0,
+        "meanDiff": 1,
+        "roi": {
+          "floor_by_red_wall": {
+            "pixels": 546,
+            "mean": 0,
+            "reference": 1.3169960109787937,
+            "error": -1
+          },
+          "cube_face_to_red_wall": {
+            "pixels": 230,
+            "mean": 0,
+            "reference": 1.5272583882641222,
+            "error": -1
+          },
+          "ball": {
+            "pixels": 3111,
+            "mean": 0,
+            "reference": 2.37403860562645,
+            "error": -1
+          }
+        }
+      },
+      "paths": 256,
+      "width": 384,
+      "height": 256
+    },
+    "color-bleed-detail": {
+      "trials": {
+        "16": {
+          "perFrame": {
+            "pixels": 98304,
+            "mean": 1.25988313389837,
+            "peak": 2.792311429977417,
+            "meanDiff": 0.09002012775383937,
+            "roi": {
+              "floor_red_bleed": {
+                "pixels": 1365,
+                "mean": 1.3436154417502575,
+                "reference": 1.3702727207057732,
+                "error": -0.019453995217671438
+              },
+              "white_cube_red_face": {
+                "pixels": 924,
+                "mean": 1.6695286478057052,
+                "reference": 1.649842101691963,
+                "error": 0.011932381949492532
+              },
+              "checkerboard_edges": {
+                "pixels": 3300,
+                "mean": 1.2900900363019019,
+                "reference": 1.237984535358702,
+                "error": 0.042088975633368886
+              },
+              "medium_rough_metal": {
+                "pixels": 5270,
+                "mean": 1.2472851276284602,
+                "reference": 1.2383584020628269,
+                "error": 0.007208515362566725
+              },
+              "mirror_bounce": {
+                "pixels": 4350,
+                "mean": 1.2450622977059462,
+                "reference": 1.223787936374874,
+                "error": 0.01738402602177258
+              }
+            }
+          },
+          "after": {
+            "pixels": 98304,
+            "mean": 1.2602461550837916,
+            "peak": 2.841660261154175,
+            "meanDiff": 0.09064740498562673,
+            "roi": {
+              "floor_red_bleed": {
+                "pixels": 1365,
+                "mean": 1.343668141076853,
+                "reference": 1.3702727207057732,
+                "error": -0.019415536211811357
+              },
+              "white_cube_red_face": {
+                "pixels": 924,
+                "mean": 1.669343517198191,
+                "reference": 1.649842101691963,
+                "error": 0.011820170843154454
+              },
+              "checkerboard_edges": {
+                "pixels": 3300,
+                "mean": 1.290519851771268,
+                "reference": 1.237984535358702,
+                "error": 0.042436165325234976
+              },
+              "medium_rough_metal": {
+                "pixels": 5270,
+                "mean": 1.2478561575996356,
+                "reference": 1.2383584020628269,
+                "error": 0.007669633864467285
+              },
+              "mirror_bounce": {
+                "pixels": 4350,
+                "mean": 1.245420250892639,
+                "reference": 1.223787936374874,
+                "error": 0.01767652211202919
+              }
+            }
+          },
+          "rgbDifference": 0.0045775725268963055,
+          "peakSample": 12.0078125
+        },
+        "64": {
+          "perFrame": {
+            "pixels": 98304,
+            "mean": 1.2605507677643193,
+            "peak": 2.7050955295562744,
+            "meanDiff": 0.07344598836047357,
+            "roi": {
+              "floor_red_bleed": {
+                "pixels": 1365,
+                "mean": 1.3455534656405885,
+                "reference": 1.3702727207057732,
+                "error": -0.01803966078552066
+              },
+              "white_cube_red_face": {
+                "pixels": 924,
+                "mean": 1.6694719872046342,
+                "reference": 1.649842101691963,
+                "error": 0.011898038904777808
+              },
+              "checkerboard_edges": {
+                "pixels": 3300,
+                "mean": 1.284967827796936,
+                "reference": 1.237984535358702,
+                "error": 0.037951437272696564
+              },
+              "medium_rough_metal": {
+                "pixels": 5270,
+                "mean": 1.2471670970292426,
+                "reference": 1.2383584020628269,
+                "error": 0.007113203214628827
+              },
+              "mirror_bounce": {
+                "pixels": 4350,
+                "mean": 1.2491857127348582,
+                "reference": 1.223787936374874,
+                "error": 0.02075341291173194
+              }
+            }
+          },
+          "after": {
+            "pixels": 98304,
+            "mean": 1.2609839323744154,
+            "peak": 2.6733345985412598,
+            "meanDiff": 0.07424804410330076,
+            "roi": {
+              "floor_red_bleed": {
+                "pixels": 1365,
+                "mean": 1.3459891761615599,
+                "reference": 1.3702727207057732,
+                "error": -0.01772168720669398
+              },
+              "white_cube_red_face": {
+                "pixels": 924,
+                "mean": 1.669652638626305,
+                "reference": 1.649842101691963,
+                "error": 0.012007535093222277
+              },
+              "checkerboard_edges": {
+                "pixels": 3300,
+                "mean": 1.2854353972637291,
+                "reference": 1.237984535358702,
+                "error": 0.038329123304661206
+              },
+              "medium_rough_metal": {
+                "pixels": 5270,
+                "mean": 1.247601415954912,
+                "reference": 1.2383584020628269,
+                "error": 0.007463924722187265
+              },
+              "mirror_bounce": {
+                "pixels": 4350,
+                "mean": 1.2497288316145712,
+                "reference": 1.223787936374874,
+                "error": 0.021197214377304263
+              }
+            }
+          },
+          "rgbDifference": 0.003921512510217838,
+          "peakSample": 12.015625
+        }
+      },
+      "baseline": {
+        "pixels": 98304,
+        "mean": 1.2527178009331692,
+        "peak": 2.3479440212249756,
+        "meanDiff": 0.10035019589310769,
+        "roi": {
+          "floor_red_bleed": {
+            "pixels": 1365,
+            "mean": 1.382996455741016,
+            "reference": 1.3702727207057732,
+            "error": 0.009285549396830461
+          },
+          "white_cube_red_face": {
+            "pixels": 924,
+            "mean": 1.6082668313474366,
+            "reference": 1.649842101691963,
+            "error": -0.025199545036394544
+          },
+          "checkerboard_edges": {
+            "pixels": 3300,
+            "mean": 1.1961447082685701,
+            "reference": 1.237984535358702,
+            "error": -0.03379672838805603
+          },
+          "medium_rough_metal": {
+            "pixels": 5270,
+            "mean": 1.1888276093372583,
+            "reference": 1.2383584020628269,
+            "error": -0.03999713866604471
+          },
+          "mirror_bounce": {
+            "pixels": 4350,
+            "mean": 1.2458574011956138,
+            "reference": 1.223787936374874,
+            "error": 0.018033732940785807
+          }
+        }
+      },
+      "negative": {
+        "pixels": 98304,
+        "mean": 0,
+        "peak": 0,
+        "meanDiff": 1,
+        "roi": {
+          "floor_red_bleed": {
+            "pixels": 1365,
+            "mean": 0,
+            "reference": 1.3702727207057732,
+            "error": -1
+          },
+          "white_cube_red_face": {
+            "pixels": 924,
+            "mean": 0,
+            "reference": 1.649842101691963,
+            "error": -1
+          },
+          "checkerboard_edges": {
+            "pixels": 3300,
+            "mean": 0,
+            "reference": 1.237984535358702,
+            "error": -1
+          },
+          "medium_rough_metal": {
+            "pixels": 5270,
+            "mean": 0,
+            "reference": 1.2383584020628269,
+            "error": -1
+          },
+          "mirror_bounce": {
+            "pixels": 4350,
+            "mean": 0,
+            "reference": 1.223787936374874,
+            "error": -1
+          }
+        }
+      },
+      "paths": 256,
+      "width": 384,
+      "height": 256
+    },
+    "backlit-room": {
+      "trials": {
+        "16": {
+          "perFrame": {
+            "pixels": 98304,
+            "mean": 1.475971473365765,
+            "peak": 3.2991724014282227,
+            "meanDiff": 0.10551240690524735,
+            "roi": {
+              "floor_in_shade": {
+                "pixels": 10120,
+                "mean": 1.4834896067150025,
+                "reference": 1.5032017610731394,
+                "error": -0.013113445492549336
+              },
+              "far_wall": {
+                "pixels": 20790,
+                "mean": 1.6851649713177932,
+                "reference": 1.7043790068554245,
+                "error": -0.011273335015479558
+              },
+              "sofa_face_to_lit_wall": {
+                "pixels": 2550,
+                "mean": 1.796994806130727,
+                "reference": 1.829581690673673,
+                "error": -0.017811112074994084
+              },
+              "table_face_to_lit_wall": {
+                "pixels": 4004,
+                "mean": 2.1849509233778175,
+                "reference": 2.231575468040578,
+                "error": -0.02089310683438339
+              }
+            }
+          },
+          "after": {
+            "pixels": 98304,
+            "mean": 1.4765626151150475,
+            "peak": 3.2906265258789062,
+            "meanDiff": 0.10580536305842385,
+            "roi": {
+              "floor_in_shade": {
+                "pixels": 10120,
+                "mean": 1.4839981987660111,
+                "reference": 1.5032017610731394,
+                "error": -0.012775106312687412
+              },
+              "far_wall": {
+                "pixels": 20790,
+                "mean": 1.6857694132417484,
+                "reference": 1.7043790068554245,
+                "error": -0.01091869445635274
+              },
+              "sofa_face_to_lit_wall": {
+                "pixels": 2550,
+                "mean": 1.797616207412645,
+                "reference": 1.829581690673673,
+                "error": -0.017471470896310848
+              },
+              "table_face_to_lit_wall": {
+                "pixels": 4004,
+                "mean": 2.185607465562763,
+                "reference": 2.231575468040578,
+                "error": -0.020598901151291482
+              }
+            }
+          },
+          "rgbDifference": 0.0022237115008276118,
+          "peakSample": 11.7578125
+        },
+        "64": {
+          "perFrame": {
+            "pixels": 98304,
+            "mean": 1.475850144173516,
+            "peak": 2.877228260040283,
+            "meanDiff": 0.0835750207269626,
+            "roi": {
+              "floor_in_shade": {
+                "pixels": 10120,
+                "mean": 1.4827339170125162,
+                "reference": 1.5032017610731394,
+                "error": -0.013616165567828409
+              },
+              "far_wall": {
+                "pixels": 20790,
+                "mean": 1.6843621183181394,
+                "reference": 1.7043790068554245,
+                "error": -0.011744388106619819
+              },
+              "sofa_face_to_lit_wall": {
+                "pixels": 2550,
+                "mean": 1.794802805442436,
+                "reference": 1.829581690673673,
+                "error": -0.019009200523006475
+              },
+              "table_face_to_lit_wall": {
+                "pixels": 4004,
+                "mean": 2.185800828017317,
+                "reference": 2.231575468040578,
+                "error": -0.020512252746465953
+              }
+            }
+          },
+          "after": {
+            "pixels": 98304,
+            "mean": 1.4764723294765645,
+            "peak": 2.827450752258301,
+            "meanDiff": 0.08373678737740936,
+            "roi": {
+              "floor_in_shade": {
+                "pixels": 10120,
+                "mean": 1.4832421561003675,
+                "reference": 1.5032017610731394,
+                "error": -0.013278061195539537
+              },
+              "far_wall": {
+                "pixels": 20790,
+                "mean": 1.6849357247094572,
+                "reference": 1.7043790068554245,
+                "error": -0.011407839493306371
+              },
+              "sofa_face_to_lit_wall": {
+                "pixels": 2550,
+                "mean": 1.7954233929690193,
+                "reference": 1.829581690673673,
+                "error": -0.018670004121038364
+              },
+              "table_face_to_lit_wall": {
+                "pixels": 4004,
+                "mean": 2.186096983370962,
+                "reference": 2.231575468040578,
+                "error": -0.020379541414097146
+              }
+            }
+          },
+          "rgbDifference": 0.0019180606518940807,
+          "peakSample": 11.7578125
+        }
+      },
+      "baseline": {
+        "pixels": 98304,
+        "mean": 1.516734451355963,
+        "peak": 2.944016456604004,
+        "meanDiff": 0.08580705974207009,
+        "roi": {
+          "floor_in_shade": {
+            "pixels": 10120,
+            "mean": 1.4882928446936514,
+            "reference": 1.5032017610731394,
+            "error": -0.009918107313049207
+          },
+          "far_wall": {
+            "pixels": 20790,
+            "mean": 1.7381761549985886,
+            "reference": 1.7043790068554245,
+            "error": 0.019829596590443588
+          },
+          "sofa_face_to_lit_wall": {
+            "pixels": 2550,
+            "mean": 1.9109770916022506,
+            "reference": 1.829581690673673,
+            "error": 0.04448853054416313
+          },
+          "table_face_to_lit_wall": {
+            "pixels": 4004,
+            "mean": 2.332807984177049,
+            "reference": 2.231575468040578,
+            "error": 0.045363698242012696
+          }
+        }
+      },
+      "negative": {
+        "pixels": 98304,
+        "mean": 0,
+        "peak": 0,
+        "meanDiff": 1,
+        "roi": {
+          "floor_in_shade": {
+            "pixels": 10120,
+            "mean": 0,
+            "reference": 1.5032017610731394,
+            "error": -1
+          },
+          "far_wall": {
+            "pixels": 20790,
+            "mean": 0,
+            "reference": 1.7043790068554245,
+            "error": -1
+          },
+          "sofa_face_to_lit_wall": {
+            "pixels": 2550,
+            "mean": 0,
+            "reference": 1.829581690673673,
+            "error": -1
+          },
+          "table_face_to_lit_wall": {
+            "pixels": 4004,
+            "mean": 0,
+            "reference": 2.231575468040578,
+            "error": -1
+          }
+        }
+      },
+      "paths": 256,
+      "width": 384,
+      "height": 256
+    },
+    "mirror-board": {
+      "trials": {
+        "16": {
+          "perFrame": {
+            "pixels": 63098,
+            "mean": 0.4205527342476895,
+            "peak": 1.141719937324524,
+            "meanDiff": 0.056689387489353406,
+            "roi": {
+              "mirror": {
+                "pixels": 11088,
+                "mean": 0.6190907363154929,
+                "reference": 0.6156242030750975,
+                "error": 0.005630924227929546
+              },
+              "ball": {
+                "pixels": 5994,
+                "mean": 0.5551186310208794,
+                "reference": 0.5512048622206497,
+                "error": 0.0071003887455967085
+              },
+              "floor_near": {
+                "pixels": 3114,
+                "mean": 0.3281670543308356,
+                "reference": 0.3247374324270981,
+                "error": 0.010561215188850781
+              }
+            }
+          },
+          "after": {
+            "pixels": 63098,
+            "mean": 0.420540257568807,
+            "peak": 1.13791024684906,
+            "meanDiff": 0.05731558233935444,
+            "roi": {
+              "mirror": {
+                "pixels": 11088,
+                "mean": 0.619306648383925,
+                "reference": 0.6156242030750975,
+                "error": 0.005981644793095153
+              },
+              "ball": {
+                "pixels": 5994,
+                "mean": 0.555381534415402,
+                "reference": 0.5512048622206497,
+                "error": 0.007577350058062926
+              },
+              "floor_near": {
+                "pixels": 3114,
+                "mean": 0.3282858436220184,
+                "reference": 0.3247374324270981,
+                "error": 0.010927016230926512
+              }
+            }
+          },
+          "rgbDifference": 0.0027415075025101774,
+          "peakSample": 2.4921875
+        },
+        "64": {
+          "perFrame": {
+            "pixels": 63098,
+            "mean": 0.42023566179337635,
+            "peak": 1.1139183044433594,
+            "meanDiff": 0.04591638230991518,
+            "roi": {
+              "mirror": {
+                "pixels": 11088,
+                "mean": 0.6189387826783875,
+                "reference": 0.6156242030750975,
+                "error": 0.005384095665396993
+              },
+              "ball": {
+                "pixels": 5994,
+                "mean": 0.5545423050095011,
+                "reference": 0.5512048622206497,
+                "error": 0.006054813768161971
+              },
+              "floor_near": {
+                "pixels": 3114,
+                "mean": 0.327520734236343,
+                "reference": 0.3247374324270981,
+                "error": 0.008570930023195533
+              }
+            }
+          },
+          "after": {
+            "pixels": 63098,
+            "mean": 0.41943729906101007,
+            "peak": 1.1056292057037354,
+            "meanDiff": 0.048718333190087997,
+            "roi": {
+              "mirror": {
+                "pixels": 11088,
+                "mean": 0.6191548303328723,
+                "reference": 0.6156242030750975,
+                "error": 0.005735036472151345
+              },
+              "ball": {
+                "pixels": 5994,
+                "mean": 0.5547763043427253,
+                "reference": 0.5512048622206497,
+                "error": 0.006479337115582018
+              },
+              "floor_near": {
+                "pixels": 3114,
+                "mean": 0.3276395566699286,
+                "reference": 0.3247374324270981,
+                "error": 0.008936833124348897
+              }
+            }
+          },
+          "rgbDifference": 0.0018752704461294817,
+          "peakSample": 2.4921875
+        }
+      },
+      "baseline": {
+        "pixels": 63098,
+        "mean": 0.4433936602136232,
+        "peak": 1.0095105171203613,
+        "meanDiff": 0.08460493931793653,
+        "roi": {
+          "mirror": {
+            "pixels": 11088,
+            "mean": 0.6596596621347841,
+            "reference": 0.6156242030750975,
+            "error": 0.07152977228595891
+          },
+          "ball": {
+            "pixels": 5994,
+            "mean": 0.5909257895715005,
+            "reference": 0.5512048622206497,
+            "error": 0.07206200466161783
+          },
+          "floor_near": {
+            "pixels": 3114,
+            "mean": 0.33610696936541823,
+            "reference": 0.3247374324270981,
+            "error": 0.03501147635905055
+          }
+        }
+      },
+      "negative": {
+        "pixels": 63098,
+        "mean": 0,
+        "peak": 0,
+        "meanDiff": 1,
+        "roi": {
+          "mirror": {
+            "pixels": 11088,
+            "mean": 0,
+            "reference": 0.6156242030750975,
+            "error": -1
+          },
+          "ball": {
+            "pixels": 5994,
+            "mean": 0,
+            "reference": 0.5512048622206497,
+            "error": -1
+          },
+          "floor_near": {
+            "pixels": 3114,
+            "mean": 0,
+            "reference": 0.3247374324270981,
+            "error": -1
+          }
+        }
+      },
+      "paths": 256,
+      "width": 384,
+      "height": 256
+    }
+  },
+  "failures": [
+    "thin-wall meanDiff 0.18507973388200252",
+    "thin-wall window_wall_below 0.1570943329977892",
+    "thin-wall corner 0.1993188672606201",
+    "thin-wall floor_in_shade 0.23366852121188564",
+    "thin-wall ceiling 0.16343106181334566",
+    "dark-room mean 0.04554810577978211 vs probes 0.05231523892488591"
+  ]
+}

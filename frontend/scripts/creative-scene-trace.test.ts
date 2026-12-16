@@ -89,7 +89,7 @@ test('a normal goes into a float exactly and comes back within 0.12° (D4)', () 
 
 import { AmbientLight, BoxGeometry, BufferGeometry, DirectionalLight, DoubleSide, Float32BufferAttribute, FrontSide, Group, Mesh, MeshBasicMaterial, PointLight, Scene, type Material } from 'three'
 import { collectLights, collectMeshes, type SlotOf } from '../src/creative-scene/render/trace/collect.ts'
-import type { SlotMaterial } from '../src/creative-scene/materials/resolve.ts'
+import { catalogMaterial, type SlotMaterial } from '../src/creative-scene/materials/resolve.ts'
 
 /** A scene of objects as SceneObjects mounts them, and the slot materials its meshes draw with. */
 function sceneOf() {
@@ -656,9 +656,11 @@ test('one table: a header, a material row a traced mesh, a light row a light (de
   assert.deepEqual(row(4, 0), [PRINCIPLED, 0, 0, 0.625])
   assert.deepEqual(row(4, MAPS_AT), [3, -1, 7, 1])
   near(row(4, MAPS_AT + 1), [2, 3, 0.5, 0.8], 'scale, rotation, strength')
-  assert.deepEqual(row(4, MAPS_AT + 2), [5, 0, 0, 0], 'the emission map’s layer in the 11th')
+  assert.deepEqual(row(4, MAPS_AT + 2), [5, 1, 0, 0], 'the emission map’s layer and castShadow=1 in the 11th')
   assert.deepEqual(row(0, MAPS_AT), [-1, -1, -1, 0], 'none without textures')
-  assert.deepEqual(row(0, MAPS_AT + 2), [-1, 0, 0, 0])
+  assert.deepEqual(row(0, MAPS_AT + 2), [-1, 1, 0, 0])
+  tables.setMaterial(6, { kind: 'unknown' }, false, undefined, false)
+  assert.deepEqual(row(6, MAPS_AT + 2), [-1, 0, 0, 0], 'castShadow=false writes 0 into row(MAPS_AT+2).y with zero extra vec4s')
   // principled's vertex_color sets the vertex colours as a model's own colours do (scene-glb-import).
   tables.setMaterial(5, { kind: 'principled', params: { color: '#ffffff', roughness: 1, metalness: 0, emissive: '#000000', emissive_intensity: 0, vertex_color: true } }, false)
   assert.deepEqual(row(5, 0), [PRINCIPLED, 0, 1, 0])
@@ -706,6 +708,14 @@ test('one table: a header, a material row a traced mesh, a light row a light (de
   near(vec4(r + 2), [0, 100, 0, 0], 'colour × luminance')
   near(vec4(r + 3), [0.5, 0, 0, 0], 'half its width, scaled')
   near(vec4(r + 4), [0, 0.125, 0, 0], 'half its height')
+  assert.equal(tables.lightIndexOf(sun), 0)
+  assert.equal(tables.lightIndexOf(point), 1)
+  assert.equal(tables.lightIndexOf(spot), 2)
+  assert.equal(tables.lightIndexOf(area), 3)
+  assert.equal(tables.lightIndexOf(new PointLight()), -1, 'absent light returns -1')
+  tables.setLights({ lights: [area], ambient: new Color(0, 0, 0) }, scene)
+  assert.equal(tables.lightIndexOf(sun), -1, 'cleared when light turns off (intensity 0)')
+  assert.equal(tables.lightIndexOf(area), 0, 'dynamic index updated when light list shrinks')
 })
 
 import { TraceBase, type TraceStatus } from '../src/creative-scene/render/trace/base.ts'
@@ -774,6 +784,35 @@ function sceneWith() {
   const keyed = (key: string, g: BufferGeometry = new BoxGeometry()) => ((g.userData.traceKey = key), g)
   return { scene, red, blue, materials, add, remove, keyed }
 }
+
+test('plain shots skip map shaders, clip-only materials restore them and live edits keep them', async () => {
+  await MeshoptSimplifier.ready
+  for (const incremental of [false, true]) {
+    const { gpu } = deviceOf()
+    const { scene, materials, add, keyed } = sceneWith()
+    const mesh = add('sobj_plain', new Mesh(keyed('plain'), materials.red))
+    const base = new TraceBase(gpu, scene, { incremental, builds: buildsOf() })
+    const clip = makeMaterial(catalogMaterial('principled@1', { opacity: 0.2 }, { alpha_mode: 'clip' })!, false)
+    try {
+      // Material rows are synced even while the viewport debounces its BVH build.
+      if (incremental) base.sync()
+      else await until(base, ready('full'), 'plain layer')
+      const original = base.handle()?.key
+      assert.equal(base.tables.maps, incremental ? base.maps : null)
+      mesh.material = clip
+      base.sync()
+      assert.equal(base.tables.maps, base.maps, 'constant alpha below cutoff still cuts')
+      if (!incremental) assert.notEqual(base.handle()!.key, original)
+      mesh.material = materials.red
+      base.sync()
+      assert.equal(base.tables.maps, incremental ? base.maps : null)
+      if (!incremental) assert.equal(base.handle()!.key, original)
+    } finally {
+      base.dispose()
+      clip.dispose()
+    }
+  }
+})
 
 test('an export’s layer is laid out once for all it holds, the top level’s room with it; one material draws a geometry as one root (design A9, A13)', async () => {
   const { gpu } = deviceOf()
@@ -848,6 +887,12 @@ test('a geometry whose build fails is left out and the rest traced; the layer fa
     fails.delete('lost')
     remove(again)
     await until(base, ready('full'), 'retried again')
+    // Q4 J6: traced_shadow_mask single-pass errors (even mentioning trace_ buffers) must NOT fail TraceBase.
+    error('[RenderPipeline "traced_shadow_mask"] fragment_traced_shadow_mask binding trace_original_nodes invalid')
+    assert.equal(base.state.state, 'ready', 'traced_shadow_mask error isolated from TraceBase')
+    error('fragment_traced_final_gather shader binding trace_original_nodes invalid')
+    error('traced_final_gather_filter pipeline validation failed')
+    assert.equal(base.state.state, 'ready')
     // The device refusing the layer's buffers (they are named for it).
     error('[Buffer "trace_original_nodes"] Out of memory while creating buffer')
     assert.equal(base.state.state, 'failed')
@@ -984,6 +1029,17 @@ test('the probes are told what changed: geometry by geometryVersion and where (t
     const recoloured = sync()
     assert.equal(recoloured.lighting, lit.lighting + 3)
     assert.equal(recoloured.geometry, lit.geometry, 'a material is no geometry change')
+    // Toggling mesh.castShadow updates TraceTables row(MAPS_AT+2).y and bumps lightingVersion.
+    const castWord = (HEADER + MAPS_AT + 2) * 4 + 1
+    assert.equal(base.tables.data[castWord], 0, 'Three Mesh defaults castShadow=false')
+    a.castShadow = true
+    const casting = sync()
+    assert.equal(casting.lighting, lit.lighting + 4, 'castShadow=true rewrites material row')
+    assert.equal(casting.geometry, lit.geometry)
+    assert.equal(base.tables.data[castWord], 1)
+    a.castShadow = false
+    assert.equal(sync().lighting, lit.lighting + 5, 'castShadow=false rewrites material row')
+    assert.equal(base.tables.data[castWord], 0)
   } finally {
     preExposure.value = 1
   }
@@ -993,4 +1049,77 @@ test('the probes are told what changed: geometry by geometryVersion and where (t
   assert.equal(sync().geometry, lit.geometry + 1)
   assert.deepEqual(base.takeEdits().max.toArray(), [4.5, 0.5, 0.5])
   assert.ok(base.bounds.isEmpty(), 'nothing but the ground')
+})
+
+test('gather builds both paths, keeps the bounce bias along the face and requires a cutoff fallback', async () => {
+  await MeshoptSimplifier.ready
+  const { hitShading } = await import('../src/creative-scene/render/trace/hit.ts')
+  const { Fn, float, vec3, uint } = await import('three/tsl')
+  const { gpu } = deviceOf()
+  const { scene, materials, add, keyed } = sceneWith()
+  add('sobj_a', new Mesh(keyed('a'), materials.red))
+  const base = new TraceBase(gpu, scene, { incremental: false, builds: buildsOf() })
+  await until(base, ready('full'), 'gather')
+  const h = base.handle()!
+  const shading = hitShading(h.reflect, h.tables, scene)
+  let biasChecks = 0
+  let cutoffChecks = 0
+  const options = {
+    fill: float(0),
+    indirect(_p: unknown, geom: unknown, _normal: unknown, view: unknown) {
+      assert.equal(view, geom)
+      biasChecks++
+      return vec3(0)
+    },
+  }
+  const args = [vec3(0), vec3(0, 1, 0), uint(0)] as const
+  // @ts-expect-error A finite ray cannot use sky radiance on a miss.
+  assert.throws(() => shading.gatherOne(...args, { ...options, maxDistance: 1 }), /cutoffFallback/)
+  const graph = Fn(() => {
+    const sky = shading.gatherOne(...args, options)
+    const cut = shading.gatherOne(...args, { ...options, maxDistance: 2, cutoffFallback() { cutoffChecks++; return vec3(1) } })
+    return sky.L.add(cut.L).add(cut.hitKind).add(sky.t)
+  })()
+  const { WebGPURenderer, NodeMaterial, PerspectiveCamera } = await import('three/webgpu')
+  const renderer = new WebGPURenderer({ canvas: { style: {} } as never })
+  Object.assign(renderer, { hasFeature: () => false })
+  Object.assign(renderer.backend, { renderer })
+  const mat = new NodeMaterial()
+  mat.fragmentNode = graph
+  const builder = renderer.backend.createNodeBuilder(new Mesh(keyed('b'), mat), renderer)
+  Object.assign(builder, { scene, camera: new PerspectiveCamera(), material: mat, lightsNode: renderer.lighting.getNode(scene) })
+  try {
+    builder.build()
+    assert.ok(cutoffChecks > 0)
+    assert.ok(biasChecks > 0)
+  } finally {
+    mat.dispose()
+    shading.dispose()
+    base.dispose()
+  }
+})
+
+test('only isolated shader errors are exempt from shared trace recovery', async () => {
+  const { isIsolatedPassError } = await import('../src/creative-scene/render/trace/base.ts')
+  for (const name of ['traced_shadow_mask', 'traced_final_gather', 'traced_final_gather_filter']) {
+    assert.ok(isIsolatedPassError('fragment_' + name + ' invalid pipeline binding trace_original_nodes'))
+    const label = '[RenderPipeline "renderPipeline_' + name + '_496"]'
+    assert.ok(isIsolatedPassError(label + ' binding trace_original_nodes incompatible'))
+    for (const shared of [
+      'Destroyed [Buffer "trace_original_nodes"] used in a submit.',
+      'Invalid [Texture "trace_maps_color"]',
+      '[TextureView of Texture "trace_maps_orm"] is invalid',
+      '[Buffer "trace_original_nodes"]\nis invalid',
+      'writeTexture on trace_maps_normal',
+    ]) {
+      assert.equal(isIsolatedPassError(label + '\n' + shared), false, shared)
+    }
+    assert.equal(isIsolatedPassError(label + ' invalid shader binding trace_maps_color'), true)
+    assert.equal(isIsolatedPassError(label + ' Buffer "trace_original_nodes" was destroyed'), false)
+    assert.equal(isIsolatedPassError('fragment_' + name + '_unrelated binding trace_original_nodes'), false)
+    for (const error of ['destroyed buffer', 'invalid buffer', 'Buffer "trace_original_nodes" was destroyed', 'writeBuffer out of bounds', 'copyBufferToBuffer failure', 'Out of memory']) {
+      assert.equal(isIsolatedPassError(name + ' trace_original_nodes ' + error), false)
+    }
+  }
+  assert.equal(isIsolatedPassError('trace_original_nodes invalid buffer'), false)
 })

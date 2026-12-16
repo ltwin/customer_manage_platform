@@ -614,12 +614,12 @@ GET /api/v1/creative/documents/cwdoc_not_mine
 | `rename` | `title`（1–200） | `meta` |
 | `add_objects` | `objects`（1–2000 个完整对象，见数据契约；`kind` 本条目允许 `primitive`/`light`/`camera`/`group`/`volume`；`primitive.params` 缺省的键补成默认值；`light`、`camera`、`volume` 缺省的字段补成数据契约里的默认值） | `objects`（一次；新对象的两个单元以 N+1 出现在 `changed_units` 中） |
 | `update_objects` | `updates`（1–2000 项）；每项 `object_id`，以及 `name`/`transform`/`visible`/`locked`/`primitive.params`/`primitive.faces`/`material_slots`/`light`/`camera`/`volume` 中任选，至少一项（省略即不改；`primitive.params`、`light`、`camera`、`volume` 按键合并，`light.type` 改变时去掉新类型没有的字段、缺少的补默认值；`material_slots` 与 `primitive.faces` 整体替换，`primitive.faces` 写 `null` 清空（修订 v13）；字段必须与对象的 `kind` 相符）；同一物件只能出现一次。改了 `primitive.params` 中属于该基础体 `topology` 的参数（`data: 场景内置基础体`）而本项没有写 `primitive.faces` 时，服务端清空这个物件的面分配（修订 v13）：编辑器按同一份声明判断，改了声明里的参数就随同一项写 `primitive.faces: null` 并提示；助手的 `edit_scene` 在工具结果里说明哪些物件的面分配被清空 | 每项：只改摆放字段时为 `object:<id>`；只改内容字段时为 `object:<id>:content`；两类都改时两个单元都涉及 |
-| `remove_objects` | `object_ids`（1–2000；分组连同后代一起删除） | `objects`，以及每个被删对象的 `object:<id>` 和 `object:<id>:content` |
-| `reparent_objects` | `moves`（1–2000 项 `{object_id, parent_id（null 为根）, order, transform?}`）；可选 `create_groups`（1–2000 个新分组，外形同 `add_objects` 里 `kind=group` 的对象）和 `remove_groups`（1–2000 个分组 ID）。按顺序执行：先建 `create_groups`；再按 `moves` 改挂，`parent_id` 可以是本次新建的分组，带 `transform` 时同时替换该物件的局部变换（调用方据此保持世界位置，服务端照写）；最后删除 `remove_groups`，删除时它们必须没有子物件。同一物件在三处合计只能出现一次（修订 v10） | `objects`（一次）；带 `transform` 的移动另涉及 `object:<id>`；新建的分组的两个单元以 N+1 出现在 `changed_units` 中；删除的分组涉及 `object:<id>` 和 `object:<id>:content` |
+| `remove_objects` | `object_ids`（1–2000；任意父对象连同后代一起删除，见 `api: 场景原子替换与合并模型命令`） | `objects`，以及每个被删对象的 `object:<id>` 和 `object:<id>:content` |
+| `reparent_objects` | `moves`（1–2000 项 `{object_id, parent_id（null 为根）, order, transform?}`）；可选 `create_groups`（1–2000 个新分组，外形同 `add_objects` 里 `kind=group` 的对象）和 `remove_groups`（1–2000 个分组 ID）。按顺序执行：先建 `create_groups`；再按 `moves` 改挂，`parent_id` 可以是场景内任意无环对象（含本次新建的分组）或 `null`（见 `api: 场景原子替换与合并模型命令`），带 `transform` 时同时替换该物件的局部变换（调用方据此保持世界位置，服务端照写）；最后删除 `remove_groups`，删除时它们必须没有子物件。同一物件在三处合计只能出现一次（修订 v10） | `objects`（一次）；带 `transform` 的移动另涉及 `object:<id>`；新建的分组的两个单元以 N+1 出现在 `changed_units` 中；删除的分组涉及 `object:<id>` 和 `object:<id>:content` |
 | `set_environment` | `environment`（整体替换） | `environment` |
 | `set_render` | `render`（按键合并，只改写到的字段；修订 v10） | `render` |
 | `restore` | `revision`（旧修订号）；**必须单独成批**，带 `expected_revision` | 全部单元；按文档修订号检查（底座规则） |
-| `restore_units` | `units`（1–4096 个单元名，随底座放宽；不能含 `objects`）、`from_revision` | 列出的单元；**必须单独成批**，删除大分组后的撤销也是一个请求，整体成功或整体失败。对象两边都存在时只换列出单元的字段，`parent_id`、`order` 保持现状。存在性会变化时，该对象的两个单元都必须列出，并额外涉及 `objects`，当前不存在的单元在 `expected` 中写 null。服务端先算出恢复后的完整对象集合，再统一解析层级：每个对象沿来源快照（加回的取旧修订，保留的取当前）的祖先链，挂到第一个仍在最终集合中且是分组的祖先下，没有就放到根；父对象同在本次加回的集合里时层级保持不变；旧修订中不存在的对象被删除时，它的后代按同一规则上移，不连带删除。顺序：父对象没变的保留原 `order`，其余按来源快照的层级和顺序依次放入，原 `order` 被占用时排到末尾。结果与 `units` 的排列顺序无关 |
+| `restore_units` | `units`（1–4096 个单元名，随底座放宽；不能含 `objects`）、`from_revision` | 列出的单元；**必须单独成批**，删除大分组后的撤销也是一个请求，整体成功或整体失败。对象两边都存在时只换列出单元的字段，`parent_id`、`order` 保持现状。存在性会变化时，该对象的两个单元都必须列出，并额外涉及 `objects`，当前不存在的单元在 `expected` 中写 null。服务端先算出恢复后的完整对象集合，再统一解析层级：每个对象沿来源快照（加回的取旧修订，保留的取当前）的祖先链，挂到第一个仍在最终集合中的存活祖先下（见 `api: 场景原子替换与合并模型命令`），没有就放到根；父对象同在本次加回的集合里时层级保持不变；旧修订中不存在的对象被删除时，它的后代按同一规则上移，不连带删除。顺序：父对象没变的保留原 `order`，其余按来源快照的层级和顺序依次放入，原 `order` 被占用时排到末尾。结果与 `units` 的排列顺序无关 |
 
 ### 成功响应
 200（同一 operation 回放原回执）：
@@ -3608,3 +3608,323 @@ Idempotency-Key: 4d3c2b1a-5e6f-4789-8a9b-0c1d2e3f4a5b
 - `read_scene@1` 的 `model.rig` 与 `model.anchors` 仅在对应模型存在骨架或挂点时附加，不改变现有字段含义与旧调用方行为。
 - OpenAPI 同步扩展 `CreativeSceneJobKind`（追加 `solve_pose`）、`CreativeSceneJobCompletePayload.solve_pose`、任务失败码 `solve_error` 与工具任务卡 `tool_key` 枚举（追加 `pose_character`），运行 `make generate` 且保证 `make generate-check` 零漂移。
 - 前后端同一版本上线；页面端通过 `claim.kinds` 显式上报 `"solve_pose"`（省略/空列表保留旧三种默认集，旧页面不会认领）。数据库迁移 `0088` 同步放宽 `creative_scene_jobs.kind` CHECK、`creative_agent_tool_tasks.tool_key` CHECK 与 `creative_scene_jobs_tool_task` 触发器参数，存在新记录时拒绝 down 回滚（前向修复）。
+
+## 画布实时失效通知流
+
+### 用途与调用
+- **用途**：向打开画布页的浏览器推送画布及其关联账号级资源的失效通知，驱动客户端按需重读最新快照；空闲期间严格保持注释心跳静默，消除每 15 秒无变化重拉风暴，同时完整保留既有跨画布场景任务认领、后台工具卡片与文档摘要消费链。
+- **消费者**：2D 创作画布页（`WorkspacePage` / `useCanvasSnapshot`）、嵌套 3D 场景编辑视图（`SceneSession` 经 `canvasEvents` 订阅）、场景任务认领器（`launcher.ts`）与助手面板（`AgentPanel.tsx`）。
+- **调用**：`GET /api/v1/creative/canvases/{id}/events`，响应媒体类型 `text/event-stream`。
+- **权限**：Bearer 鉴权 + `creative_read` 能力；画布属于当前账号。每账号最多维持 5 条并发 SSE 连接，单连接最长存续 5 分钟后由服务端断开并由客户端重连。
+
+### 请求
+| 字段路径 | 位置 | 类型/格式 | 必传 | 可为 null | 缺省行为 | 约束与业务含义 |
+|---|---|---|---|---|---|---|
+| `id` | path | string | 是 | 否 | 缺失报错 | 目标画布 ID（形如 `cwcan_...`） |
+
+无查询参数与请求体；不使用 `Last-Event-ID`（无历史事件回放）。
+
+### 成功响应
+HTTP `200 OK`，`Content-Type: text/event-stream`。事件帧类型：
+- 注释保活帧：`: heartbeat\n\n`（每 15 秒一次）。
+- 失效事件帧：`event: invalidate` + `data: {}`。
+- 权限/资源失效终结帧：`event: unavailable` + `data: {}`（发送后关闭连接）。
+
+### 失败响应
+建连前错误沿用公共错误信封 `ErrorEnvelope`（`{"error":{"code","message","details?"}}`；`api/openapi.yaml` 以 `200` + `default ErrorEnvelope` 声明，具体状态码映射与 `httpapi/creative_canvas_events.go` 及鉴权中间件完全一致）：
+
+| HTTP 状态码/失败信号 | 业务错误码 | 触发条件 | 调用方处理/是否可重试 |
+|---|---|---|---|
+| 401 | `unauthorized` | 未登录或令牌失效 | 重新鉴权/刷新凭据后重连 |
+| 403 | `forbidden` | 账号无 `creative_read` 能力 | 停止重连并提示无权限 |
+| 404 | `not_found` | 画布不存在或不属于当前账号 | 关闭视图，不重试 |
+| 429 | `realtime_stream_limit` | 账号并发实时连接超过上限（5 条） | 退避重试或提示关闭多余标签页 |
+| 503 | `creative_dependency_unavailable` | 实时服务未装配或通知通道暂不可用 | 退避重试 |
+| SSE 连接直接关闭（EOF） | 无（不发 `unavailable`） | 订阅期间访问令牌过期或失效（`reauth` 失败） | 客户端自动重连，在建连遇到 401 时刷新凭据续期 |
+| SSE `unavailable` 事件 | 无（事件名标识） | 订阅期间画布被删或账号丧失 `creative_read` 能力（`Authorize` 返回 `ErrUnavailable`） | 停止自动重连，刷新权限或离开画布 |
+
+### 交互规则
+- **建连与重连首帧**：订阅就绪、数据库 `LISTEN` 断线恢复以及 5 分钟单连接重建后，服务端立即发送一条 `event: invalidate`（`data: {}`），客户端据此对齐最新快照。
+- **真实唤醒保守推送**：后续仅在真实数据库事务提交触发 `pg_notify` 唤醒时推送 `event: invalidate`；完整保留既有画布级与账号级触发器（涵盖 `creative_documents`、`creative_content_revisions`、`creative_scene_jobs`、`creative_agent_tool_tasks`、`creative_agent_runs` 等），不丢弃跨画布认领或 2D 文档摘要刷新所需的通知。
+- **15 秒保活静默规则**：每 15 秒心跳仅执行令牌复核（`reauth` 失败时直接关闭连接以触发客户端重连续期）与资源权限复核（`Authorize` 报 `ErrUnavailable` 时发送 `event: unavailable` 后关闭），通过后输出 `: heartbeat\n\n`，**不再**对无事件日志的 `creativecanvas.EventSource` 调用 `drain()`，空闲画布输出零 `invalidate` 事件。
+- **丢通知最大陈旧与补偿**：极罕见的单次 `pg_notify` 丢失由两条低成本机制兜底——单连接最长 5 分钟自动重建时的首帧 `invalidate`，以及前端标签页从隐藏切回可见/网络恢复时主动刷新一次。
+- 不适用：分页、幂等键（只读流式接口）。
+
+### 调用示例
+```http
+GET /api/v1/creative/canvases/cwcan_4a1b2c3d-5e6f-4a7b-8c9d-0e1f2a3b4c5d/events
+Authorization: Bearer <token>
+Accept: text/event-stream
+```
+成功流式输出（首帧同步 → 连续空闲心跳静默 → 真实写事务提交推送）：
+```text
+event: invalidate
+data: {}
+
+: heartbeat
+
+: heartbeat
+
+event: invalidate
+data: {}
+```
+建连失败示例（429）：
+```json
+{"error": {"code": "realtime_stream_limit", "message": "同时打开的实时连接过多，请关闭其他窗口后重试"}}
+```
+
+### 兼容与变更
+- **零破坏回归契约**：与既有 `api/openapi.yaml` 关于空闲注释心跳的原始定义完全对齐，不改动现有帧格式，旧版与新版客户端均可无缝消费。
+
+---
+
+## 场景原子替换与合并模型命令
+
+### 用途与调用
+- **用途**：在既有 `api: 提交场景命令` 与 `api: 场景模型命令` 端点之上，① 放开 `reparent_objects` / `add_objects` / `restore_units` 及助手工具的任意 `parent_id`；② 放开 `commit_model` 写入 `merged` 静态合并模型；③ 新增 `replace_objects` 原子操作，解决单批内 `objects` 单元只能触达一次的限制，支持场景内多模型原地合并与 `Cmd+Z` 一步对称撤回。
+- **消费者**：前端场景编辑器（outbox 与撤销栈）；助手 `edit_scene` / `write_model`（仅消费任意 `parent_id` 放开，`replace_objects` 由编辑器合并与撤销调用，不对助手暴露）。
+- **调用**：复用 `POST /api/v1/creative/documents/{id}/commands`，`Idempotency-Key` 必填，外层为公共约定。
+- **权限**：场景属于当前账号且不在回收站。
+
+### 请求
+
+1. **既有操作放宽**
+
+| op | 变更规则 | 涉及单元 |
+|---|---|---|
+| `add_objects` / `reparent_objects` | `objects[].parent_id` 与 `moves[].parent_id` 放开为场景内任意对象 ID（含同批 `create_groups` 或 `add_objects` 新增的对象）或 `null`，无环即可。`create_groups` 与 `remove_groups` 仍限定为 `kind = "group"` | 同 `api: 提交场景命令` |
+| `remove_objects` | 任意 `kind` 的父对象被删时均连同其全部后代一并删除 | `objects`，以及每个被删对象（含后代）的 `object:<id>` 与 `object:<id>:content` |
+| `restore_units` | 祖先解析放开为最终集合中任意存活对象（去掉 `KindGroup` 限制；因 `added` 与 `kept` 集合不交，无环性质天然成立） | 同 `api: 提交场景命令` |
+| `commit_model` | `generator` 新增接受 `{language: "merged", mount}`（此时禁止传 `base_content_id`、禁止传 `code`/`params`/`params_schema`，允许传可选 `merge: {source_count}`，仍拒绝带 `skeleton` 的 GLB） | 无场景单元 |
+
+2. **新增操作：`replace_objects`**
+
+| 字段 | 类型 | 必传 | 缺省 / 约束 |
+|---|---|---|---|
+| `op` | `"replace_objects"` | 是 | — |
+| `add_objects` | `SceneObject[]`（1…2000 项） | 是 | 外形同 `api: 提交场景命令` 与 `api: 场景模型命令` 的 `add_objects`；支持 `model: {ref}` 引用本批前面的 `commit_model` / `derive_model`；`parent_id` 可指向未删除的存量对象或同批新增对象；ID 不能与批前**任意**存量对象（含 `remove_object_ids`）或同批其他新增对象重复 |
+| `remove_object_ids` | `string[]`（1…2000 项，无重复） | 是 | 必须均存在于批前快照；**不隐式级联删除未列出的后代**——执行完 `moves` 后若仍有存活对象的 `parent_id` 指向 `remove_object_ids`，整批返回 400 拒绝，防止静默删掉未参与合并的幸存子物件 |
+| `moves` | `ReparentMove[]`（0…2000 项） | 否 | 缺省 `[]`；外形同 `reparent_objects.moves`（`{object_id, parent_id, order, transform?}`）；用于将挂在被删对象下的幸存子物件改挂至新增对象或祖先并保持世界位置。`object_id` 须为批前存在且不在 `remove_object_ids` 中的对象，且不能重复出现 |
+
+- **执行顺序与安全校验（原子事务内）**：① `add_objects` 复用既有 `add_objects` 的完整字段补全、材质槽/贴图鉴权（`opImageUses`，含 64 图上限）、已有模型排序加锁校验（`verifyExisting`）、姿态与焦点校验并解析 `{ref}` → ② 执行 `moves`（可挂到本批新增对象）→ ③ 删除 `remove_object_ids` 并验证无存活对象指向已删对象、整棵树无环且兄弟 `order` 唯一、总数 ≤ 2000、模型修订 ≤ 300。`replace_objects` 列入 `opsNotForTheAssistant`，助手不可调用。
+- **涉及单元**：`objects`（仅一次）；每个 `remove_object_ids` 的 `object:<id>` 与 `object:<id>:content`；每个 `moves` 带 `transform` 项的 `object:<id>`；每个 `add_objects` 的两个单元以 N+1 出现在 `changed_units` 中。`expected` 须覆盖 `objects` 及全部被删/被改挂对象的对应单元。
+
+### 成功响应
+200（同 `api: 场景模型命令`，含 `revision`、`changed_units`、`annotated_units`、`removed_units`、`reset_required` 及可选 `models`）。
+
+### 失败响应
+在 `api: 提交场景命令` 与 `api: 场景模型命令` 既有错误之上，新增以下触发条件：
+
+| 状态码 | 错误码 | 触发条件 | 调用方处理 |
+|---|---|---|---|
+| 400 | `validation_failed` | `replace_objects` 的 `add_objects` / `remove_object_ids` 为空或超限；`remove_object_ids` 含不存在或重复 ID；执行 `moves` 后仍有存活子物件的 `parent_id` 指向被删对象；`moves` 含被删对象或重复对象；新对象与存活对象 ID 冲突或成环；`commit_model` 为 `merged` 时传了 `base_content_id` 或代码字段，或 `merge.source_count` 越界；`expected` 缺少涉及单元 | 修正请求，不可原样重试 |
+| 409 | `creative_document_conflict` | `objects` 或任一被删/被改挂对象的单元 `rev` 与 `expected` 不符 | 重读快照，冲突提示后由用户确认重做 |
+| 409 | `creative_upload_unavailable` | 同批 `commit_model` 的 GLB 或缩略图暂存上传不可用 | 重新烘焙/上传后重试 |
+| 413 | `creative_size_limit` | 替换后快照 > 512 KiB、对象 > 2000 或去重图片 > 64 | 缩小合并规模 |
+
+### 交互规则
+- **原子性与幂等**：单批内 `commit_model(merged)` 与 `replace_objects` 同事务提交、全成全败，沿用 `creativeops` 幂等回执。
+- **单次触达 `objects`**：同一批中 `replace_objects` 不能与 `add_objects`、`remove_objects` 或 `reparent_objects` 共存（避免重复触达 `objects`）。
+- **对称撤销与重做**：合并批确认后，撤销栈记录对称的 `replace_objects` 作为 `undo`（移除新合并对象、将 `moves` 改挂回原父级与原局部变换、以原对象 ID 加回被合并对象），并提取去掉 `commit_model`、已把 `{ref}` 解析为真实 `content_revision_id` 的单条 `replace_objects` 作为 `redo`（重做无需重新上传暂存文件）；撤销/重做遇到 `objects` 并发修订前移时经 `rebaseReplace` 校核存在性与顺序，不满足则跳过并提示。
+- 不适用：分页、异步。
+
+### 调用示例
+
+正向合并（将桌面基础体与椅腿代码模型原地合成为 1 个 `merged` 模型，同时把挂在桌面下的台灯灯光重挂到合并后的模型下）：
+```json
+{
+  "operation_id": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+  "client_created_at": "2026-12-09T12:00:00Z",
+  "payload": {
+    "expected": {
+      "objects": "10",
+      "object:sobj_PartA0000000000000001": "8",
+      "object:sobj_PartA0000000000000001:content": "8",
+      "object:sobj_PartB0000000000000002": "9",
+      "object:sobj_PartB0000000000000002:content": "9",
+      "object:sobj_LampLight000000000003": "10"
+    },
+    "operations": [
+      {
+        "op": "commit_model",
+        "ref": "merged_desk",
+        "glb_upload_id": "ccup_1111",
+        "thumbnail_upload_id": "ccup_2222",
+        "name_hint": "书桌",
+        "generator": {"language": "merged", "mount": "floor"},
+        "merge": {"source_count": 2},
+        "manifest": {
+          "bounds": {"min": [-0.6, 0, -0.35], "max": [0.6, 0.75, 0.35]},
+          "triangles": 420,
+          "slots": [{"id": "oak", "hint": "wood"}, {"id": "steel", "hint": "metal"}],
+          "parts": [],
+          "anchors": [],
+          "uv": true
+        }
+      },
+      {
+        "op": "replace_objects",
+        "add_objects": [{
+          "id": "sobj_MergedDesk00000000004",
+          "kind": "model_instance",
+          "name": "书桌",
+          "parent_id": null,
+          "order": 1,
+          "transform": {"position": [1.2, 0, -0.8], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
+          "visible": true,
+          "locked": false,
+          "model": {"ref": "merged_desk"},
+          "material_slots": {"oak": {"preset": "wood_oak@1", "params": {}}}
+        }],
+        "moves": [{
+          "object_id": "sobj_LampLight000000000003",
+          "parent_id": "sobj_MergedDesk00000000004",
+          "order": 0,
+          "transform": {"position": [0.4, 1.1, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]}
+        }],
+        "remove_object_ids": ["sobj_PartA0000000000000001", "sobj_PartB0000000000000002"]
+      }
+    ]
+  }
+}
+```
+200 成功响应：
+```json
+{
+  "revision": "11",
+  "changed_units": [
+    "objects",
+    "object:sobj_MergedDesk00000000004",
+    "object:sobj_MergedDesk00000000004:content",
+    "object:sobj_LampLight000000000003"
+  ],
+  "annotated_units": [],
+  "removed_units": [
+    "object:sobj_PartA0000000000000001",
+    "object:sobj_PartA0000000000000001:content",
+    "object:sobj_PartB0000000000000002",
+    "object:sobj_PartB0000000000000002:content"
+  ],
+  "reset_required": false,
+  "models": {"merged_desk": {"content_id": "ccnt_m1", "content_revision_id": "ccrv_m1"}}
+}
+```
+400 失败响应（存在未通过 `moves` 改挂的幸存子物件）：
+```json
+{
+  "error": {
+    "code": "validation_failed",
+    "message": "物件 sobj_LampLight000000000003 的父物件 sobj_PartA0000000000000001 将被移除，须在 moves 中改挂",
+    "details": {"field": "operations[1].remove_object_ids"}
+  }
+}
+```
+
+### 兼容与变更
+在现有场景命令端点上做兼容扩展：旧客户端不会发出 `replace_objects` 或 `language = "merged"`；助手工具 `edit_scene` 与 `write_model` 的 `parent_id` 校验同步放开为任意场景对象 ID。OpenAPI 同步更新并运行 `make generate`。
+
+## 图像文档命令
+
+沿用文档 commands 的幂等操作信封、操作者归属与预期单元版本。提交前校验账号、像素边界、已验证 A2 清单根与图层数，先取账号写屏障再锁文档及候选。单脏块保存提交新清单根。成功时创建修订并交接暂存，409 或限额失败整体回滚，返回可重试的冲突单元或上限；1 MiB 请求限制继续生效。跨标签根据 since_revision、变动面与根哈希差集重读，旧版恢复与正常写入使用同一持有流程。
+
+`add_layers`、`set_layer_pixels` 与像素单元回执支持上述可选源图。源、参数和显示结果属于同一 `layer:<id>:pixels` 单元，提交时校验两份清单。替换像素时省略来源会清除旧关联，撤销和历史恢复切回整组引用。
+
+### I2 编辑图像和蒙版
+
+沿用「提交文档命令」的 `POST /api/v1/creative/documents/{id}/commands`、账号范围、`manual_write`、幂等键、修订号字符串、成功回执和错误信封。无新端点。下表是 `payload.operations[]` 的增量。`id` 均指已有图层，除明确允许删除外不接受 null。未出现的补丁字段保持原值，拒绝未知字段。
+
+| 操作 | 请求与约束 | 预期单元与结果 |
+|---|---|---|
+| `add_layers`、`update_layers` | `layers[]` 中可带「图像文档」的三项布尔值。新层可带完整蒙版。已有层可带非空 `mask_properties` 补丁，限已有蒙版的 `enabled`、`density`、`feather`，不得夹带根或默认色 | 添加检查集合。补丁检查并推进该层属性。新增剪贴层，以及改变剪贴标记或顺序时，检查并推进 `layers`，避免其他标签沿旧关系剪错基底。 |
+| `add_layers`、`duplicate_layers`、`remove_layers` | 可附 `placements[]`，用一次命令调整存续成员的位置。添加或复制先调整再插入，移除先删除再调整。每项只允许 `id`、`parent_id`、`order`，三者必传。根级显式用 `parent_id: null`，其余指向组。顺序为非负整数，允许 0，拒绝 null。与 `reparent_layers.layers[]` 的定位要求一致。复制目标的定位字段相同，另须提供 `source_id`。 | 原有预期单元不变，集合 `layers` 只推进一次。拒绝重复、已删除、全锁或位置锁定的移动目标。以完成操作后的整棵树检查父级、循环、同级顺序和剪贴基底，失败不写入部分修订。撤销恢复存续成员的父级与顺序。 |
+| `set_layer_mask` | 必传 `id`、`mask`。完整对象创建或整体替换，显式 null 移除。I2 编辑器只在创建、移除、恢复完整蒙版时使用 | 检查该层属性及已有蒙版面。存在性变化时一并检查并推进集合 `layers`，属性、蒙版单元按实际变化新增、修改或移除。 |
+| `set_mask_pixels` | 必传 `id`、`manifest_root_id`。仅限已有蒙版。非空字符串写入 `r8` 根，空串清回默认色，不能替换属性 | 检查蒙版面和定位依赖，仅推进蒙版面。 |
+| `set_layer_pixels` | I2 填充、油漆桶或渐变沿用 `id`、`pixel_bounds` 和 `manifest_root_id`，不传 `transform_source` | 检查图像面和定位依赖，仅推进图像面。编辑器在透明锁时保留每一像素的 alpha。服务端按锁、操作和根类型校验，不执行像素渲染或逐点比对。 |
+
+位置补丁与新增、删除或复制属于同一历史步骤。无补丁时沿用原有命令。先升级服务端再发布发送补丁的编辑器，旧服务端拒绝未知字段时客户端保留操作供恢复，不能去掉补丁后单独重试成员变更。
+
+I2 由画布定位产生的像素写入及从选区建蒙版，以 `canvas`、对应 `layer:<id>` 的版本为定位依赖。声明 `masks-v1` 或更高能力的两种写面和创建蒙版请求都附带这些预期，服务端显式纳入 `Touched`。按批前快照分别收集读依赖和实际写入。两者的并集每个键只交给通用层一次。依赖与同批写入重合时只按一次写入检查，纯读取不推进修订号，重复实际写同一单元仍拒绝。整批校验，不允许利用组合命令绕过锁或制造无基底剪贴层。全锁下须先解锁，像素锁拒绝换图像面。删除、重排、合并或局部恢复会形成非法树时整批拒绝，编辑器提前提示先解除相关剪贴。参数调整不重传像素。两种面各自沿用查缺、暂存、创建清单、交接与超时回收。
+
+按单元恢复沿用「提交文档命令」。若新旧蒙版存在性或默认色不同，必须在同一 `restore_units` 中指明图层属性与蒙版面并检查两者的预期版本，缺失单元预期为 null。存在性变化还须检查并推进 `layers`。仅恢复同默认色的参数可保留当前根。局部恢复不能绕过锁，恢复剪贴关系也要检查并推进 `layers`。整份恢复仍按文档修订号校验。
+
+### 兼容与失败
+
+读取文档、读取旧版与单元、提交命令、预览和导出沿用可选查询参数 `image_render`。`masks-v1` 包含 `affine-v1`。无声明的页面仍受旧采样能力检查。涉及蒙版、新锁或剪贴的修订至少要求 `masks-v1`，包含命令当前版本、恢复或写入结果及实际渲染版本。能力不足返回 426 `image_reader_upgrade`，保留草稿并提示刷新。旧版无新增语义的文档仍可按原能力访问。先升级服务端，撤回新客户端时保留兼容读取和写入保护。新数据存在后不可回退到会丢弃未知字段的服务端。
+
+缺项、无目标、非法参数、锁冲突或非法层级返回 400 `validation_failed`。账号隔离、根校验和大小限制沿用图像文档与分块原规则。已通过结构校验的版本冲突返回 409 `creative_document_conflict`。失败均不产生部分修订。重试同一操作复用幂等键。
+
+### 调用示例
+
+在已有蒙版上调低浓度，保持原根。
+
+```http
+POST /api/v1/creative/documents/cwdoc_0f8e2a6c-1d3b-4e5f-9a7b-2c4d6e8f0a1b/commands?image_render=masks-v1
+Authorization: Bearer <token>
+Idempotency-Key: 4027c0d2-ac70-4825-8bea-328c73907b35
+Content-Type: application/json
+
+{"operation_id":"4027c0d2-ac70-4825-8bea-328c73907b35","client_created_at":"2026-12-14T09:00:00Z","payload":{"expected":{"layer:lyr_0123456789ABCDEFGHIJK":"8"},"operations":[{"op":"update_layers","layers":[{"id":"lyr_0123456789ABCDEFGHIJK","mask_properties":{"density":0.65}}]}]}}
+```
+
+成功返回 200。
+
+```json
+{"revision":"9","changed_units":["layer:lyr_0123456789ABCDEFGHIJK"],"annotated_units":[],"removed_units":[],"reset_required":false}
+```
+
+若另一标签已将属性推进到修订 10，首次提交上述请求返回 409。
+
+```json
+{"error":{"code":"creative_document_conflict","message":"文档已被修改","details":{"conflicts":[{"unit":"layer:lyr_0123456789ABCDEFGHIJK","expected_rev":"8","current_rev":"10"}]}}}
+```
+
+### I4 调整层读写
+
+沿用上文的文档命令入口、身份校验、权限、操作信封、账号隔离和幂等键。新增 `image_render=adjustments-v1`，继承 `masks-v1` 的全部读取与写面依赖。`image_render=adjustments-v2` 继承 v1，13 种扩展调整以及携带扩展参数的原有类型要求 v2。原有五种的基础对象仍允许 v1。按「图像文档」的调整参数表和扩展约束严格校验每层及其最终关系。旧页面仍能读写原先支持的文档。即使调整层隐藏，读取含它的当前修订、历史或局部单元，或以它为命令当前版本、恢复来源、操作结果、预览和导出的实际渲染版本，均要求新能力。能力不足按原规则返回 426 `image_reader_upgrade`，刷新前保留草稿。旧命令不得靠删层绕过检查。
+
+| 操作 | 请求 | 校验和结果 |
+|---|---|---|
+| `add_layers` | `layers[]` 中传完整调整层，含 `adjustment`，可一并传 `mask`。新 ID 遵守既有规则 | 检查批前 `layers` 及实际受影响的已有单元。新增带蒙版的调整层还检查批前 `canvas` 以防裁切后错位。新增属性及可选蒙版单元，集合只推进一次。无选区时白色蒙版无需上传。非均匀蒙版沿用 A2 校验和持有 |
+| `update_layers` | `layers[]` 中按 `id` 传完整 `adjustment` 替换，类型和版本不变。省略保持原值，显式 null 非法 | 仅改参数时预期与写入均为该层属性。允许同一补丁修改普通属性，切换剪贴仍依赖集合。不同蒙版根的独立笔迹可以并存。没有蒙版时不能写其根 |
+| 复制、排序、删除、恢复 | 复用已有命令和 `restore_units`、`restore` | 复制分配新 ID 并独立保留设置。复制调整层时检查批前集合、源属性和已有的源蒙版面，有蒙版时也检查画布。纯读不推进版本。禁止同批修改该源再复制。仅恢复属性时保留当前蒙版根，存在性和默认色遵守 I2 配对。禁止用属性恢复跨层种类或调整类型。结构修改逐步校验完整剪贴链 |
+
+新增调整时的依赖同样约束重做、恢复本地草稿及冲突副本。对保留且仍被剪贴的调整层，删除、移动、重排、插入、修改剪贴关系与局部恢复须比较操作前后的基底 ID。基底不同即拒绝，要求先显式释放相关剪贴，不能因新基底合法就自动转移。整份恢复按所选修订的完整树校验。
+
+不新增参数端点。调整层不接受图像面写入。非调整层携带调整对象、类型或版本不符、形状不完整、数值越界、违反锁或剪贴关系均返回 400 `validation_failed`，批次零写入。版本冲突沿用 409，不能自动覆盖。参数写入不创建像素清单。先部署能理解并保护此表示的服务端，再启用新编辑器。已有新文档后回滚保留读取保护，不能回退到会吞掉调整对象的实现。
+
+仅修改已有亮度与对比度层的完整请求如下。
+
+```http
+POST /api/v1/creative/documents/cwdoc_0f8e2a6c-1d3b-4e5f-9a7b-2c4d6e8f0a1b/commands?image_render=adjustments-v1
+Authorization: Bearer <token>
+Idempotency-Key: f7c36fc0-2dd9-4ea0-b1d7-8a1c416c4571
+Content-Type: application/json
+
+{"operation_id":"f7c36fc0-2dd9-4ea0-b1d7-8a1c416c4571","client_created_at":"2026-12-16T02:45:00Z","payload":{"expected":{"layer:lyr_0123456789ABCDEFGHIJK":"8"},"operations":[{"op":"update_layers","layers":[{"id":"lyr_0123456789ABCDEFGHIJK","adjustment":{"type":"brightness_contrast","version":1,"settings":{"brightness":12,"contrast":21}}}]}]}}
+```
+
+成功返回 200。
+
+```json
+{"revision":"9","changed_units":["layer:lyr_0123456789ABCDEFGHIJK"],"annotated_units":[],"removed_units":[],"reset_required":false}
+```
+
+若提交时该层属性已推进到修订 10，则返回 409。
+
+```json
+{"error":{"code":"creative_document_conflict","message":"文档已被修改","details":{"conflicts":[{"unit":"layer:lyr_0123456789ABCDEFGHIJK","expected_rev":"8","current_rev":"10"}]}}}
+```
+
+## 上传像素分块
+
+批量查缺从 256 个哈希一批起步，按认证账号返回可用、需补传或仍在验证状态。服务端分配作用域和有效期，客户端多 Worker 池可并行直传暂存。验证固定头、声明实长、解码后像素哈希、透明 RGB、边长、单块上限；压缩流逐步解到固定容量。并发同哈希只允许一个已计费实体，失败或重复会话释放其预留；过期或已进入删除态必须重新取得可用块。普通图片 MIME 上传入口继续使用现有白名单。
+
+### 可选原图导入
+
+查缺响应可附带 `source_formats`（可解码的 MIME 数组，省略表示不支持）。`POST /api/v1/creative/documents/{id}/image-import?pixel_digest={sha256}` 使用既有认证及 media_write 权限，要求同账号可用图像文档。请求体为 application/octet-stream 原始压缩图片，最大 50 MiB。也可附加 `revision_id` 指定同账号可展示原始图像修订，此时请求体必须为空，按授权和读 pin 读取固定版本。禁止传入 URL 或对象键。
+
+必传摘要为小写 SHA-256，输入为 UTF-8 的 `宽x高\n`，再按行优先依次追加每个非全透明 512 格的 `tx,ty:RGBA8小写SHA256\n`。包含边缘实长及透明像素隐藏 RGB。服务端从实际解码结果计算，验证通过前不写入。返回 200 `{"status":"ready"}` 后客户端再按哈希查缺，缺失部分才走原协议。200 `{"status":"fallback"}` 表示格式、资源或像素不匹配，继续本地分块上传。旧部署不发起该请求。非法参数、无权、文档不存在、过大、配额与存储异常沿用现有错误信封。只缓存独立分块，账号内内容寻址幂等，没有新的文档命令或原图持有。失败与取消释放未结算预留，进程中断由已有上传过期清扫收敛。
+
+## 导出图像文档
+
+冻结渲染修订、文档 ID、来源节点预期版本、来源当前内容及导出参数，按条合成并读回。普通图片 50 MiB；带已校验图像文档作用域的导出允许至 320 MiB（335,544,320 B）。客户端据已编码字节判断，后端独立校验 320 MiB + 1 B 触发 `ErrSizeLimit` 并清理失败预留。超限或整图编码器内存不足时销毁临时 Worker、纹理与暂存并保留当前修订与脏分块，可重试降低尺寸、显式铺底 JPEG 或受支持 WebP。JPEG 的透明背景须显式确认铺底颜色；编码器返回的 MIME 和魔数必须匹配（请求 WebP 若实际落回 PNG 须告知实际格式）。采用只接受同账号、同文档/画布/节点、未过期候选。写回前同事务重验来源与版本，冲突可保留候选改落新节点。成功写回刷新本页基线，支持连续二次写回。旧场景无作用域上传仅对场景兼容。

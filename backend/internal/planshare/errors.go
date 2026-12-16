@@ -312,11 +312,12 @@ func DeriveEffectiveState(gen ShareGeneration, archived bool, now time.Time) (Ef
 	if archived {
 		reason := "plan_archived"
 		endedAt := gen.IssuedAt
-		if gen.RevokedAt != nil {
+		switch {
+		case gen.RevokedAt != nil:
 			endedAt = *gen.RevokedAt
-		} else if gen.RotatedAt != nil {
+		case gen.RotatedAt != nil:
 			endedAt = *gen.RotatedAt
-		} else if gen.InvalidatedAt != nil {
+		case gen.InvalidatedAt != nil:
 			endedAt = *gen.InvalidatedAt
 		}
 		return EffectiveArchived, &reason, &endedAt

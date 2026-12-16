@@ -10,22 +10,39 @@ import (
 	"github.com/oapi-codegen/nullable"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
+	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 	"github.com/samson/customer-manage-platform/backend/internal/creativescene"
+	"github.com/samson/customer-manage-platform/backend/internal/creativestaging"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 )
+
+func imageReaderCapability(c *gin.Context) {
+	c.Request = c.Request.WithContext(creativeimagedoc.WithReader(c.Request.Context(), c.Query("image_render")))
+	c.Next()
+}
 
 func registerCreativeDocuments(r *gin.RouterGroup, h *handlers) {
 	w := ServerInterfaceWrapper{Handler: h, ErrorHandler: func(c *gin.Context, _ error, status int) {
 		abortError(c, status, CodeValidationFailed, "请求参数不合法")
 	}}
+
+	r.POST("/creative/image-tiles/lookup", w.LookupCreativeImageTiles)
+	r.POST("/creative/documents/:id/image-import", w.ImportCreativeImageSource)
+	r.POST("/creative/image-tiles/read-tickets", w.IssueCreativeImageTileTickets)
+	r.POST("/creative/image-tiles/uploads", w.CreateCreativeImageTileUploads)
+	r.POST("/creative/image-tiles/uploads/complete", w.CompleteCreativeImageTileUploads)
+	r.POST("/creative/image-manifests", w.CreateCreativeImageManifest)
+	r.POST("/creative/image-manifests/batch-get", w.ReadCreativeImageManifests)
+	r.POST("/creative/documents/:id/image-preview", imageReaderCapability, w.SetCreativeImagePreview)
+	r.POST("/creative/documents/:id/image-exports", imageReaderCapability, w.ExportCreativeImageDocument)
 	r.GET("/creative/documents", w.ListCreativeDocuments)
-	r.GET("/creative/documents/:id", w.GetCreativeDocument)
-	r.POST("/creative/documents/:id/commands", w.CommandCreativeDocument)
+	r.GET("/creative/documents/:id", imageReaderCapability, w.GetCreativeDocument)
+	r.POST("/creative/documents/:id/commands", imageReaderCapability, w.CommandCreativeDocument)
 	r.POST("/creative/documents/:id/trash", w.TrashCreativeDocument)
 	r.POST("/creative/documents/:id/untrash", w.UntrashCreativeDocument)
 	r.POST("/creative/documents/:id/purge", w.PurgeCreativeDocument)
 	r.GET("/creative/documents/:id/revisions", w.ListCreativeDocumentRevisions)
-	r.GET("/creative/documents/:id/revisions/:revision", w.GetCreativeDocumentRevision)
+	r.GET("/creative/documents/:id/revisions/:revision", imageReaderCapability, w.GetCreativeDocumentRevision)
 	r.GET("/creative/documents/:id/conversation", w.GetCreativeDocumentConversation)
 	r.GET("/creative/documents/:id/scene-jobs", w.ListCreativeSceneJobs)
 	r.GET("/creative/documents/:id/run-changes", w.GetCreativeSceneRunChanges)
@@ -38,7 +55,7 @@ func registerCreativeDocuments(r *gin.RouterGroup, h *handlers) {
 // Document writes go through creativeWrite, which puts the path id into the
 // payload so it is part of the idempotency hash.
 
-func (h *handlers) GetCreativeDocument(c *gin.Context, id string) {
+func (h *handlers) GetCreativeDocument(c *gin.Context, id string, _ GetCreativeDocumentParams) {
 	scope, ok := h.creativeScope(c)
 	if !ok {
 		return
@@ -197,6 +214,8 @@ func creativeDocumentError(c *gin.Context, err error) bool {
 	var poses *creativescene.PoseIncompatibleError
 	var upload *creativescene.UploadUnavailableError
 	switch {
+	case errors.Is(err, creativeimagedoc.ErrReaderUpgrade):
+		abortError(c, 426, "image_reader_upgrade", "此修订包含新版图层功能，请保留本地草稿并刷新编辑器")
 	case errors.As(err, &poses):
 		var details ErrorDetails
 		if e := details.FromCreativePoseIncompatibleDetails(poseDetails(poses)); e != nil {
@@ -215,6 +234,8 @@ func creativeDocumentError(c *gin.Context, err error) bool {
 			return true
 		}
 		abortErrorWithTypedDetails(c, 409, "creative_document_conflict", "文档已被修改", union)
+	case errors.Is(err, creativestaging.ErrUnavailable):
+		abortError(c, 409, "creative_upload_unavailable", "暂存图片不可用，请重新上传")
 	case errors.Is(err, creativedocument.ErrTrashed):
 		abortError(c, 409, "creative_state_conflict", "文档在回收站，请先恢复")
 	case errors.Is(err, creativedocument.ErrNotTrashed):

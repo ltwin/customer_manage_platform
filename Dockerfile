@@ -43,7 +43,7 @@ ENTRYPOINT ["/usr/local/bin/creative-worker"]
 
 # 默认目标（最后一个阶段）仍是 API server 镜像。
 FROM alpine:3.22
-RUN apk add --no-cache ca-certificates tzdata ffmpeg=6.1.2-r2 \
+RUN apk add --no-cache ca-certificates tzdata libjpeg-turbo-utils ffmpeg=6.1.2-r2 \
     && adduser -D app \
     && mkdir -p /var/lib/crm/avatars /var/lib/crm/planning-media /var/lib/crm/scene-textures /var/lib/crm/scene-models \
     && chown -R app:app /var/lib/crm

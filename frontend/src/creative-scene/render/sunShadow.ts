@@ -55,6 +55,10 @@ class SunCascades extends CSMShadowNode {
   // Replaces three's placement, which takes the camera of the first build and the light's local position.
   override updateBefore(frame: NodeFrame): undefined {
     if (!frame.camera) return
+    // Static multi-frame exports freeze cascade shadow maps after unjittered frame 1 (host/render.ts freezeShadows);
+    // short-circuit here so jittered cameras neither desync live PCSS camera/capTexel uniforms from frozen shadow matrices
+    // nor repeat full-scene caster bounding traversals on every frozen accumulation frame.
+    if (this.lights.length > 0 && this.lights.every((l) => l.shadow !== undefined && !l.shadow.autoUpdate && !l.shadow.needsUpdate)) return
     this.camera = frame.camera
     fitCascades(frame.camera, this.light as DirectionalLight, this.lights, this._cascades)
   }

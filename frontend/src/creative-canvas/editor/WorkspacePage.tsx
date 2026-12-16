@@ -34,8 +34,6 @@ import type { Draft } from './journal.ts'
 
 import * as api from './api.ts'
 import { acceptsCharacterReference, assetActions, hasPoseAsset, isCanvasAsset, posePlacementNotice } from './assetPlacement.ts'
-import { emptyNodeRatio } from './generation.ts'
-import { useGenerationCatalog } from './generationCatalog.ts'
 import CharacterDialog from '../assets/CharacterDialog.tsx'
 import { useCanvasSnapshot } from './useCanvasSnapshot.ts'
 import {
@@ -57,13 +55,31 @@ import {
   defaultNodeSize,
   defaultNodeWidth,
   historyOf,
+  isLayoutOnlyIntent,
   projectCanvas,
+  unabsorbedRevision,
   type Intent,
 } from './outbox.ts'
-import { saveStatus, saveStatusText } from './saveStatus.ts'
+import {
+  jobCanvasID,
+  jobOrigin,
+  saveStatus,
+  saveStatusText,
+} from './saveStatus.ts'
+import {
+  revisionFromResult,
+  type CanvasRefreshOptions,
+  type CanvasRefreshResult,
+} from './snapshotRefresh.ts'
+import { graphReadSet } from './graph.ts'
+import type {
+  EditOutcome,
+  ImageEditApplyResult,
+} from './imageEditModel.ts'
 import DocumentView from './DocumentView.tsx'
 import SaveModelDialog from './SaveModelDialog.tsx'
 import type { SaveRequest } from '../../creative-scene/saveModel.ts'
+import type { ImageEditorProps } from '../../creative-image/ImageEditor.tsx'
 
 type SceneEditorProps = {
   documentID: string
@@ -99,6 +115,23 @@ const SceneEditor = lazy(() =>
     },
   })),
 )
+// 2D 分层图像引擎、Worker 与 WASM 仅在打开图像文档时按需加载，空闲画布 0 字节开销。
+const LayeredImageEditor = lazy(() =>
+  import('../../creative-image/ImageEditor.tsx').catch(() => ({
+    default: function LayeredImageEditorUnavailable({ onClose }: ImageEditorProps) {
+      return (
+        <section className="cc-maximized-document cc-surface" aria-label="分层图像编辑器">
+          <div className="cc-document-body" role="alert">
+            <p>图像编辑器加载失败，请检查网络后刷新页面</p>
+            <button className="btn" onClick={onClose}>
+              回到画布
+            </button>
+          </div>
+        </section>
+      )
+    },
+  })),
+)
 import CanvasView from './CanvasView.tsx'
 import NodeGenerationPanel from './NodeGenerationPanel.tsx'
 import ContentForm from './ContentForm.tsx'
@@ -115,15 +148,26 @@ import { narrowLayout } from './viewport.ts'
 import AgentPanel from './AgentPanel.tsx'
 import { emptyCatalog, groupOptions } from './libraryState.ts'
 import Picker from './Picker.tsx'
-import { useUploads } from './uploads.ts'
+import { useUploads, type UploadItem } from './uploads.ts'
 import UploadTray from './UploadTray.tsx'
 import MediaPreview from './MediaPreview.tsx'
 import CharacterNodeViewer from './CharacterNodeViewer.tsx'
 import { characterOf } from '../assets/character.ts'
 import { ViewerImageCache } from '../viewer/imageCache.ts'
 import { getAuthSnapshot, subscribeAuth } from '../../auth/session.ts'
-import { promptFromNode, supportsPromptPanel } from './generation.ts'
-import { mentionToken } from './promptReferences.ts'
+import {
+  effectiveNodePrompt,
+  emptyNodeRatio,
+  evaluatePromptDraft,
+  promptFromNode,
+  supportsPromptPanel,
+  type Prompt,
+} from './generation.ts'
+import {
+  connectedReferences,
+  mentionToken,
+  promptReferences,
+} from './promptReferences.ts'
 import { downloadMedia } from './MediaView.tsx'
 import {
   isMediaKind,
@@ -135,6 +179,7 @@ import { fileTitle, importPlan, importSlot } from './fileImport.ts'
 import { localMedia, readMediaSize } from './localMedia.ts'
 import {
   catalogRejections,
+  useGenerationCatalog,
   keepGenerationCatalogFresh,
   refreshGenerationCatalog,
 } from './generationCatalog.ts'
@@ -152,7 +197,7 @@ export default function WorkspacePage() {
   )
 }
 function Workspace({ account }: { account: string }) {
-  const { queue, error: storageError } = useJournal(account)
+  const { queue, error: storageError, lockConflict } = useJournal(account)
   const online = useOnline()
   // 模型目录与画布无关：进工作区就预取，切换画布不重读。
   useEffect(() => keepGenerationCatalogFresh(), [])
@@ -233,9 +278,12 @@ function Workspace({ account }: { account: string }) {
   const [agentParked, setAgentParked] = useState(false)
   const [agentState, setAgentState] = useState<'run' | 'wait' | undefined>(undefined)
   const editingScene = maximized?.typeKey === 'core.scene'
+  const editingImage = maximized?.typeKey === 'core.layered_image'
+  const editingFullscreen = editingScene || editingImage
+  const pendingOpenLayeredImage = useRef<string | null>(null)
   useEffect(() => {
-    if (!editingScene) setAgentParked(false)
-  }, [editingScene])
+    if (!editingFullscreen) setAgentParked(false)
+  }, [editingFullscreen])
   // 资产库当前已载入的素材（结果网格与分组预览），供画布拖放与参考标题查找。
   const [assets, setAssets] = useState<api.Asset[]>([])
   const [referenceRequest, setReferenceRequest] = useState<{
@@ -322,8 +370,12 @@ function Workspace({ account }: { account: string }) {
   const canvasFileInput = useRef<HTMLInputElement>(null)
   const refFileInput = useRef<HTMLInputElement>(null)
   const canvasFileTarget = useRef({ x: 0, y: 0 })
-  const nodeUploadTarget = useRef<{ id: string; kind: MediaKind } | null>(null)
-  const refUploadTarget = useRef<{ id: string; framesOnly: boolean } | null>(
+  const nodeUploadTarget = useRef<{
+    id: string
+    kind: MediaKind
+    canvasID: string
+  } | null>(null)
+  const refUploadTarget = useRef<{ id: string; framesOnly: boolean; canvasID: string } | null>(
     null,
   )
   const [compare, setCompare] = useState<{
@@ -352,6 +404,49 @@ function Workspace({ account }: { account: string }) {
       canvas && canvas.id === canvasID ? projectCanvas(canvas, outbox) : canvas,
     [canvas, canvasID, outbox],
   )
+  const latestCanvasIDRef = useRef(canvasID)
+  latestCanvasIDRef.current = canvasID
+  const latestCanvasRef = useRef(canvas)
+  latestCanvasRef.current = canvas
+  const latestViewRef = useRef(view)
+  latestViewRef.current = view
+  const latestQueueRef = useRef(queue)
+  latestQueueRef.current = queue
+  const latestOnlineRef = useRef(online)
+  latestOnlineRef.current = online
+  // 切画布期间完成但归属源画布的暂存上传，切回原画布时再安全落位，不污染目标画布也不静默丢弃。
+  const deferredUploadsRef = useRef<UploadItem[]>([])
+
+  type PendingImageApply = {
+    token: number
+    canvasID: string
+    inFlight: boolean
+    minRevision?: string | null
+    settledAfter?: number
+  }
+  const [pendingImageApply, setPendingImageApply] =
+    useState<PendingImageApply | null>(null)
+  const pendingImageApplyRef = useRef<PendingImageApply | null>(null)
+  const imageApplyTokenRef = useRef(0)
+  const [imageSyncNotice, setImageSyncNotice] = useState('')
+  const updatePendingImageApply = useCallback(
+    (next: PendingImageApply | null) => {
+      pendingImageApplyRef.current = next
+      setPendingImageApply(next)
+    },
+    [],
+  )
+  const unabsorbedOutboxRev = useMemo(
+    () =>
+      canvas && canvas.id === canvasID
+        ? unabsorbedRevision(canvas, outbox)
+        : null,
+    [canvas, canvasID, outbox],
+  )
+  const hasPendingImageApply =
+    !!pendingImageApply && pendingImageApply.canvasID === canvasID
+  const hasUnabsorbedState =
+    unabsorbedOutboxRev !== null || hasPendingImageApply
   // 只在本地投影里、服务端快照还没有的节点：节点树把它们排在最前。
   const pendingNodes = useMemo(() => {
     if (!view || !canvas || view === canvas) return new Set<string>()
@@ -361,23 +456,29 @@ function Workspace({ account }: { account: string }) {
     )
   }, [view, canvas])
   const { catalog: generationCatalog } = useGenerationCatalog()
-  // 空媒体节点的比例标签跟随面板里尚未保存的模型与参数选择（V6-021 AC-03）。
+  // 空媒体节点的比例标签跟随面板里尚未保存的选择（V6-021 AC-03）；
+  // 值未变时复用旧引用，避免普通提示词打字每键唤醒 CanvasView 遍历全图节点。
+  const prevDraftRatiosRef = useRef<Record<string, string>>({})
   const draftRatios = useMemo(() => {
     const prefix = `prompt:${view?.id ?? ''}:`
-    const out: Record<string, string> = {}
-    for (const node of view?.nodes ?? []) {
-      if (node.content) continue
-      if (
-        node.metadata.type_key !== 'core.image' &&
-        node.metadata.type_key !== 'core.video'
-      )
-        continue
-      const draft = queue?.value.drafts[`${prefix}${node.id}`]?.prompt
-      const ratio = emptyNodeRatio(node, draft, generationCatalog)
-      if (ratio) out[node.id] = ratio
+    const next: Record<string, string> = {}
+    for (const [key, draft] of Object.entries(queue?.value.drafts ?? {})) {
+      if (!key.startsWith(prefix) || !draft.prompt) continue
+      const ratio = emptyNodeRatio({ prompt: null }, draft.prompt, generationCatalog)
+      next[key.slice(prefix.length)] = ratio
     }
-    return out
-  }, [queue?.value.drafts, view?.id, view?.nodes, generationCatalog])
+    const prev = prevDraftRatiosRef.current
+    const prevKeys = Object.keys(prev)
+    const nextKeys = Object.keys(next)
+    if (
+      prevKeys.length === nextKeys.length &&
+      nextKeys.every((k) => prev[k] === next[k])
+    ) {
+      return prev
+    }
+    prevDraftRatiosRef.current = next
+    return next
+  }, [queue?.value.drafts, view?.id, generationCatalog])
   useEffect(() => {
     if (!view) return
     const live = new Set(view.nodes.map((n) => n.id))
@@ -402,21 +503,27 @@ function Workspace({ account }: { account: string }) {
   // Nodes created by an effect the projection cannot paint
   // are selected once the snapshot that contains them has arrived.
   const deferredSelection = useRef<{
+    canvasID: string
     ids: string[]
     revision: string
   } | null>(null)
   useEffect(() => {
     const deferred = deferredSelection.current
+    if (!deferred) return
+    if (deferred.canvasID !== canvasID) {
+      deferredSelection.current = null
+      return
+    }
     if (
       !canvas ||
-      !deferred ||
+      canvas.id !== deferred.canvasID ||
       BigInt(canvas.revision) < BigInt(deferred.revision)
     )
       return
     deferredSelection.current = null
     const live = new Set(canvas.nodes.map((n) => n.id))
     onSelection(deferred.ids.filter((id) => live.has(id)))
-  }, [canvas, onSelection])
+  }, [canvas, canvasID, onSelection])
   useEffect(() => {
     const target = pendingExportFocus.current
     if (maximized || !target?.ids.length) return
@@ -434,6 +541,20 @@ function Workspace({ account }: { account: string }) {
       focusNodes.current?.(found)
     })
   }, [canvasID, view, maximized, onSelection])
+  useEffect(() => {
+    const targetNodeID = pendingOpenLayeredImage.current
+    if (!targetNodeID || !view || view.id !== canvasID) return
+    const target = view.nodes.find((n) => n.id === targetNodeID)
+    if (!target || target.metadata.type_key !== 'core.layered_image' || !target.data.document_id) return
+    pendingOpenLayeredImage.current = null
+    setMaximized({
+      id: target.data.document_id,
+      typeKey: 'core.layered_image',
+      libraryOpen,
+      nodeID: target.id,
+    })
+    setLibraryOpen(false)
+  }, [canvasID, view, libraryOpen])
   const node = view?.nodes.find((n) => n.id === selected)
   const { full, error: nodeError, retry: retryNode } = useNodeContent(node)
   const nodeKey = `node:${canvasID}:${selected ?? ''}`
@@ -458,45 +579,329 @@ function Workspace({ account }: { account: string }) {
   const refresh = useCallback(() => {
     setTick((v) => v + 1)
   }, [])
-  const canMove = editable
-  const uploads = useUploads(
-    (item) => {
-      const nodeID = item.nodeID
-      if (!nodeID) {
-        if (item.upload?.binding?.status === 'needs_review')
-          setCopyNotice('文件已上传，但目标已变化；请在待处理项中选择放入位置。')
-        refresh()
-        return
+  const refreshForCanvas = useCallback(
+    (originCanvasID: string, options?: CanvasRefreshOptions) => {
+      if (latestCanvasIDRef.current !== originCanvasID) {
+        return Promise.resolve<CanvasRefreshResult>({ status: 'aborted' })
       }
-      if (item.stage === 'failed') {
-        localMedia.patch(nodeID, { failed: true })
-        return
+      return refreshCanvas.current(options)
+    },
+    [refreshCanvas],
+  )
+  const refreshActivePanelCanvas = useCallback(
+    (options?: CanvasRefreshOptions) => refreshForCanvas(canvasID, options),
+    [canvasID, refreshForCanvas],
+  )
+  const handlePromptSaved = useCallback((originCanvasID: string) => {
+    if (latestCanvasIDRef.current === originCanvasID) {
+      setConfirmedCanvas(originCanvasID)
+    }
+  }, [])
+  const handleRefreshCanvas = useCallback(async () => {
+    const res = await refreshCanvas.current({ mode: 'explicit' })
+    return res.status === 'synced' || res.status === 'stale' ? res.canvas : null
+  }, [refreshCanvas])
+  const handleBeforeImageApply = useCallback(
+    async (
+      targetCanvasID: string,
+      signal: AbortSignal,
+    ): Promise<boolean | api.Canvas> => {
+      const sleepStep = (ms: number) =>
+        new Promise<void>((resolve) => {
+          if (signal.aborted) {
+            resolve()
+            return
+          }
+          const done = () => {
+            window.clearTimeout(timer)
+            signal.removeEventListener('abort', done)
+            resolve()
+          }
+          const timer = window.setTimeout(done, ms)
+          signal.addEventListener('abort', done, { once: true })
+        })
+      const q = latestQueueRef.current
+      if (!q || signal.aborted || latestCanvasIDRef.current !== targetCanvasID)
+        return false
+      if (!latestOnlineRef.current) return false
+      if (q.value.job && !q.busy) return false
+
+      let curCanvas = latestCanvasRef.current
+      if (!curCanvas || curCanvas.id !== targetCanvasID) return false
+
+      const hasInFlightImageApply = () =>
+        pendingImageApplyRef.current?.canvasID === targetCanvasID &&
+        pendingImageApplyRef.current.inFlight
+      const unabsorbedImageApplyRev = () => {
+        const pending = pendingImageApplyRef.current
+        if (
+          !pending ||
+          pending.inFlight ||
+          pending.canvasID !== targetCanvasID ||
+          !pending.minRevision
+        )
+          return null
+        return BigInt(curCanvas!.revision) < BigInt(pending.minRevision)
+          ? pending.minRevision
+          : null
       }
-      if (item.batch) pendingFills.current.delete(item.batch)
-      // 上传期间节点被删掉或已经有了别的内容：不再放进去，放弃暂存。
-      const target = view?.nodes.find((n) => n.id === nodeID)
-      if (!target || target.content) {
-        localMedia.clear(nodeID)
-        if (item.upload) uploads.discardStaged(item.upload)
-        return
+      const hasPendingWork = () =>
+        q.busy ||
+        hasInFlightImageApply() ||
+        unabsorbedImageApplyRev() !== null ||
+        q.outbox.some(
+          (i) => i.canvasID === targetCanvasID && i.state !== 'confirmed',
+        ) ||
+        unabsorbedRevision(curCanvas!, q.outbox) !== null
+
+      if (!hasPendingWork()) return true
+
+      let drained = false
+      let waitTicks = 0
+      for (let step = 0; step < 24; step++) {
+        if (signal.aborted || latestCanvasIDRef.current !== targetCanvasID)
+          return false
+        if (!latestOnlineRef.current) return false
+        let waitedImageApply = false
+        while (q.busy || hasInFlightImageApply()) {
+          if (signal.aborted || latestCanvasIDRef.current !== targetCanvasID)
+            return false
+          if (!latestOnlineRef.current) return false
+          if (hasInFlightImageApply()) waitedImageApply = true
+          if (++waitTicks > 200) return false
+          await sleepStep(30)
+        }
+        if (waitedImageApply) drained = true
+        if (q.value.job) return false
+        const latestCanvas = latestCanvasRef.current
+        if (!latestCanvas || latestCanvas.id !== targetCanvasID) return false
+        if (BigInt(latestCanvas.revision) > BigInt(curCanvas.revision)) {
+          curCanvas = latestCanvas
+        }
+
+        const pendingImageRev = unabsorbedImageApplyRev()
+        if (pendingImageRev !== null) {
+          drained = true
+          const res = await refreshCanvas.current({
+            mode: 'explicit',
+            minRevision: pendingImageRev,
+          })
+          if (res.status !== 'synced') return false
+          curCanvas = res.canvas
+          if (pendingImageApplyRef.current?.canvasID === targetCanvasID) {
+            updatePendingImageApply(null)
+            setImageSyncNotice('')
+          }
+          continue
+        }
+
+        const unabsorbed = unabsorbedRevision(curCanvas, q.outbox)
+        if (unabsorbed !== null) {
+          drained = true
+          const res = await refreshCanvas.current({
+            mode: 'explicit',
+            minRevision: unabsorbed,
+          })
+          if (res.status !== 'synced') return false
+          curCanvas = res.canvas
+          await q.pruneOutbox(res.canvas)
+          continue
+        }
+
+        if (
+          q.outbox.some(
+            (i) => i.canvasID === targetCanvasID && i.state !== 'confirmed',
+          )
+        ) {
+          drained = true
+          await q.sendNextIntent(targetCanvasID, curCanvas)
+          continue
+        }
+        break
       }
-      // 暂存就绪：放进节点也是一次用户编辑，和建节点同组、按顺序发出。
-      uploads.markPlaced(item.id)
-      const g = item.batch ? importGroups.current.get(item.batch) : undefined
-      if (g) g.fills++
-      void stage({
-        kind: 'actions',
-        changeGroupID: item.batch,
-        actions: [
-          { type: 'fill_from_upload', node_id: nodeID, upload_id: item.upload!.id },
-        ],
+
+      const finalLatest = latestCanvasRef.current
+      if (
+        finalLatest &&
+        finalLatest.id === targetCanvasID &&
+        BigInt(finalLatest.revision) > BigInt(curCanvas.revision)
+      ) {
+        curCanvas = finalLatest
+      }
+      if (
+        signal.aborted ||
+        latestCanvasIDRef.current !== targetCanvasID ||
+        !latestOnlineRef.current ||
+        q.value.job ||
+        hasPendingWork()
+      )
+        return false
+
+      // 将画布上已确认但尚未体现在快照中的修订一并吸收，保证图片采用拿到最新 data_revision。
+      let highestRev: bigint | null = null
+      for (const intent of q.outbox) {
+        if (intent.canvasID !== targetCanvasID || !intent.receipt) continue
+        const rev = BigInt(intent.receipt.result_revision)
+        if (highestRev === null || rev > highestRev) highestRev = rev
+      }
+      if (drained || highestRev !== null) {
+        const res = await refreshCanvas.current({
+          mode: 'explicit',
+          minRevision: highestRev !== null ? highestRev.toString() : null,
+        })
+        if (res.status !== 'synced') return false
+        curCanvas = res.canvas
+        await q.pruneOutbox(res.canvas)
+        if (
+          signal.aborted ||
+          latestCanvasIDRef.current !== targetCanvasID ||
+          q.value.job ||
+          hasPendingWork()
+        )
+          return false
+        return res.canvas
+      }
+      return true
+    },
+    [refreshCanvas, updatePendingImageApply],
+  )
+  const handleImageApplyStarted = useCallback(
+    (targetCanvasID: string) => {
+      if (targetCanvasID !== latestCanvasIDRef.current) return
+      const token = ++imageApplyTokenRef.current
+      setImageSyncNotice('')
+      updatePendingImageApply({
+        token,
+        canvasID: targetCanvasID,
+        inFlight: true,
       })
     },
+    [updatePendingImageApply],
+  )
+  const handleImageEditApplied = useCallback(
+    async (targetCanvasID: string, result?: ImageEditApplyResult) => {
+      const minRevision = revisionFromResult(result)
+      if (targetCanvasID !== latestCanvasIDRef.current) {
+        if (pendingImageApplyRef.current?.canvasID === targetCanvasID) {
+          updatePendingImageApply(null)
+        }
+        setImageSyncNotice('已采用，视图待同步')
+        return
+      }
+      setConfirmedCanvas(targetCanvasID)
+      const token = ++imageApplyTokenRef.current
+      updatePendingImageApply({
+        token,
+        canvasID: targetCanvasID,
+        inFlight: false,
+        minRevision,
+        settledAfter: minRevision ? undefined : Date.now(),
+      })
+      const res = await refreshCanvas.current({
+        mode: 'explicit',
+        minRevision,
+      })
+      if (pendingImageApplyRef.current?.token !== token) return
+      if (res.status === 'synced') {
+        updatePendingImageApply(null)
+        setImageSyncNotice('')
+      } else {
+        // 若已知目标水位却仅返回 stale/error，保留待吸收门禁直至快照追上，防止同节点后续写带旧 data_revision 撞 409。
+        if (!minRevision) {
+          updatePendingImageApply(null)
+        }
+        setImageSyncNotice('已采用，视图待同步')
+      }
+    },
+    [refreshCanvas, updatePendingImageApply],
+  )
+  const handleImageApplyFinished = useCallback(
+    (targetCanvasID: string, outcome: EditOutcome) => {
+      if (outcome.kind === 'applied') return
+      const current = pendingImageApplyRef.current
+      if (current && current.canvasID === targetCanvasID && current.inFlight) {
+        updatePendingImageApply(null)
+      }
+      if (
+        outcome.kind === 'unconfirmed' &&
+        targetCanvasID === latestCanvasIDRef.current
+      ) {
+        void refreshCanvas.current({ mode: 'background' })
+      }
+    },
+    [refreshCanvas, updatePendingImageApply],
+  )
+  const canMove = editable
+  const processStagedUploadDone = (item: UploadItem) => {
+    const nodeID = item.nodeID
+    if (item.canvasID && item.canvasID !== latestCanvasIDRef.current) {
+      if (item.stage === 'failed') {
+        if (nodeID) localMedia.patch(nodeID, { failed: true })
+        return
+      }
+      if (item.stage === 'done') {
+        deferredUploadsRef.current = [...deferredUploadsRef.current, item]
+      }
+      return
+    }
+    if (!nodeID) {
+      if (item.upload?.binding?.status === 'needs_review')
+        setCopyNotice('文件已上传，但目标已变化；请在待处理项中选择放入位置。')
+      refresh()
+      return
+    }
+    if (item.stage === 'failed') {
+      localMedia.patch(nodeID, { failed: true })
+      return
+    }
+    if (item.batch) pendingFills.current.delete(item.batch)
+    const currentView = latestViewRef.current
+    if (!currentView || (item.canvasID && currentView.id !== item.canvasID)) {
+      deferredUploadsRef.current = [...deferredUploadsRef.current, item]
+      return
+    }
+    // 上传期间节点被删掉或已经有了别的内容：不再放进去，放弃暂存。
+    const target = currentView.nodes.find((n) => n.id === nodeID)
+    if (!target || target.content) {
+      localMedia.clear(nodeID)
+      if (item.upload) uploads.discardStaged(item.upload)
+      return
+    }
+    // 暂存就绪：放进节点也是一次创作者编辑，和建节点同组、按顺序发出。
+    uploads.markPlaced(item.id)
+    const g = item.batch ? importGroups.current.get(item.batch) : undefined
+    if (g) g.fills++
+    void stage({
+      kind: 'actions',
+      changeGroupID: item.batch,
+      actions: [
+        { type: 'fill_from_upload', node_id: nodeID, upload_id: item.upload!.id },
+      ],
+    })
+  }
+  const uploads = useUploads(
+    (item) => processStagedUploadDone(item),
     (item, sent) => {
       if (item.nodeID)
         localMedia.patch(item.nodeID, { progress: item.size ? sent / item.size : 1 })
     },
   )
+  // 切回原画布且视图就绪后，将离开期间完成的源画布暂存上传安全放回目标节点。
+  const processStagedUploadDoneRef = useRef(processStagedUploadDone)
+  processStagedUploadDoneRef.current = processStagedUploadDone
+  useEffect(() => {
+    if (!view || view.id !== canvasID || !editable) return
+    if (!deferredUploadsRef.current.length) return
+    const ready: UploadItem[] = []
+    const kept: UploadItem[] = []
+    for (const item of deferredUploadsRef.current) {
+      if (item.canvasID === canvasID) ready.push(item)
+      else kept.push(item)
+    }
+    if (!ready.length) return
+    deferredUploadsRef.current = kept
+    for (const item of ready) processStagedUploadDoneRef.current(item)
+  }, [view, canvasID, editable])
   // 单节点填充还在上传时，⌘Z 先撤掉这次上传，不越过它去撤更早的编辑。
   // edits 记下开始上传时的编辑序号：之后有新编辑，就轮不到它。
   const pendingFills = useRef(
@@ -528,42 +933,152 @@ function Workspace({ account }: { account: string }) {
       .pruneOutbox(canvas)
       .catch((e: unknown) => setLocalError(errorMessage(e)))
   }, [queue, canvas, canvasID, outbox])
+  // 若图片采用后的权威快照已由外部或 SSE 到达并覆盖目标水位，立刻结束待收敛等待。
+  useEffect(() => {
+    const pending = pendingImageApplyRef.current
+    if (
+      !pending ||
+      pending.inFlight ||
+      pending.canvasID !== canvasID ||
+      !pending.minRevision ||
+      !canvas ||
+      canvas.id !== canvasID
+    )
+      return
+    if (BigInt(canvas.revision) >= BigInt(pending.minRevision)) {
+      updatePendingImageApply(null)
+      setImageSyncNotice('')
+    }
+  }, [canvas, canvasID, pendingImageApply, updatePendingImageApply])
+  // 工作区集中观察活跃画布的未吸收已确认非投影意图，主动补读并在收敛后推进裁剪与下一轮发送；
+  // 遇到 stale / error 时按有界退避重试，避免偶发读滞后或抖动永久冻住队列。
+  useEffect(() => {
+    if (!canvasID || !online || unabsorbedOutboxRev === null) return
+    let active = true
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    const retryDelays = [1000, 2000, 4000]
+    let attempt = 0
+    const pull = () => {
+      void refreshCanvas
+        .current({ mode: 'explicit', minRevision: unabsorbedOutboxRev })
+        .then((res) => {
+          if (!active) return
+          if (res.status === 'synced' && queue) {
+            void queue
+              .pruneOutbox(res.canvas)
+              .catch((e: unknown) => setLocalError(errorMessage(e)))
+            return
+          }
+          if (
+            (res.status === 'stale' || res.status === 'error') &&
+            attempt < retryDelays.length
+          ) {
+            const delay = retryDelays[attempt++]!
+            retryTimer = setTimeout(() => {
+              if (active) pull()
+            }, delay)
+          }
+        })
+    }
+    pull()
+    return () => {
+      active = false
+      if (retryTimer !== undefined) clearTimeout(retryTimer)
+    }
+  }, [canvasID, online, unabsorbedOutboxRev, queue, refreshCanvas, tick])
+  // 启动或恢复在线时，仅对画布作用域的 unknown 任务执行单槽互斥只读自查（绝不误吞首页 /projects 回执）。
+  const reconciledUnknownOp = useRef<string | null>(null)
+  useEffect(() => {
+    if (!online) reconciledUnknownOp.current = null
+  }, [online])
+  const unknownJobOp =
+    queue && !queue.busy && queue.value.job?.state === 'unknown'
+      ? queue.value.job.operation
+      : null
+  useEffect(() => {
+    if (!queue || !online || !unknownJobOp) return
+    if (reconciledUnknownOp.current === unknownJobOp) return
+    reconciledUnknownOp.current = unknownJobOp
+    void queue
+      .reconcileUnknown((candidate) => jobCanvasID(candidate) !== null)
+      .then((outcome) => {
+        if (outcome.outcome === 'completed') {
+          const targetCanvasID = jobCanvasID(outcome.job)
+          if (targetCanvasID && targetCanvasID === latestCanvasIDRef.current) {
+            setConfirmedCanvas(targetCanvasID)
+            const minRevision = revisionFromResult(outcome.result)
+            void refreshCanvas.current({ mode: 'explicit', minRevision })
+          }
+        }
+      })
+      .catch((e: unknown) => setLocalError(errorMessage(e)))
+  }, [queue, online, unknownJobOp, refreshCanvas])
   // Queued canvas edits leave in order, after a short pause so a burst of
   // moves or a delete-then-undo settles locally before anything is sent.
+  // 按队头意图 ID 与首次可发时间稳定调度：普通打字与无关快照绝不推迟已有队头，
+  // 布局连点保留 250ms 合并窗并封顶 600ms，杜绝饥饿。
+  const headPendingIntent = useMemo(
+    () =>
+      outbox.find((i) => i.canvasID === canvasID && i.state !== 'confirmed') ??
+      null,
+    [outbox, canvasID],
+  )
+  const headPendingID = headPendingIntent?.id ?? ''
+  const headPendingLayoutSig =
+    headPendingIntent && isLayoutOnlyIntent(headPendingIntent)
+      ? JSON.stringify(headPendingIntent.actions ?? [])
+      : ''
+  const queueBusy = !!queue?.busy
+  const hasQueueJob = !!queue?.value.job
+  const headScheduleRef = useRef<{
+    key: string
+    firstEligibleAt: number
+  } | null>(null)
   useEffect(() => {
     if (
       !queue ||
-      !canvas ||
-      canvas.id !== canvasID ||
+      !canvasID ||
+      !headPendingID ||
       !canEditLocal ||
       !online ||
       storageError ||
       localError ||
-      queue.busy ||
-      queue.value.job ||
+      queueBusy ||
+      hasQueueJob ||
       loading ||
-      // A 'sent' intent whose request never reached the journal is resent.
-      !outbox.some((i) => i.canvasID === canvasID && i.state !== 'confirmed')
-    )
+      hasUnabsorbedState
+    ) {
+      if (!headPendingID) headScheduleRef.current = null
       return
+    }
+    const scheduleKey = `${canvasID}:${headPendingID}`
+    const now = Date.now()
+    if (headScheduleRef.current?.key !== scheduleKey) {
+      headScheduleRef.current = { key: scheduleKey, firstEligibleAt: now }
+    }
+    const elapsed = now - headScheduleRef.current.firstEligibleAt
+    const delay = Math.max(0, Math.min(250, 600 - elapsed))
     const timer = window.setTimeout(() => {
+      const liveCanvas = latestCanvasRef.current
+      if (!liveCanvas || liveCanvas.id !== canvasID) return
       void queue
-        .sendNextIntent(canvasID, canvas)
+        .sendNextIntent(canvasID, liveCanvas)
         .catch((e: unknown) => setLocalError(errorMessage(e)))
-    }, 250)
+    }, delay)
     return () => window.clearTimeout(timer)
   }, [
     queue,
-    queue?.value,
-    queue?.busy,
-    canvas,
-    outbox,
     canvasID,
+    headPendingID,
+    headPendingLayoutSig,
     canEditLocal,
     online,
     storageError,
     localError,
+    queueBusy,
+    hasQueueJob,
     loading,
+    hasUnabsorbedState,
   ])
   useEffect(() => {
     setSelected(null)
@@ -579,9 +1094,21 @@ function Workspace({ account }: { account: string }) {
     setRedoStack([])
     setLibraryTask(null)
     setQuickIntent(null)
+    setReferenceRequest(null)
+    deferredSelection.current = null
+    if (
+      pendingImageApplyRef.current &&
+      pendingImageApplyRef.current.canvasID !== canvasID
+    ) {
+      const wasApplied = !pendingImageApplyRef.current.inFlight
+      updatePendingImageApply(null)
+      setImageSyncNotice(wasApplied ? '已采用，视图待同步' : '')
+    } else {
+      setImageSyncNotice('')
+    }
     // The card dialog writes to the library, not this canvas: switching
     // canvases keeps it, so a save in flight is never cut off.
-  }, [canvasID])
+  }, [canvasID, updatePendingImageApply])
   useEffect(() => {
     const leave = (e: BeforeUnloadEvent) => {
       if (localError || queue?.busy || queue?.localPending) {
@@ -597,10 +1124,7 @@ function Workspace({ account }: { account: string }) {
     if (!queue) return
     setLocalError('')
     void queue
-      .update({
-        ...queue.value,
-        drafts: { ...queue.value.drafts, [key]: value },
-      })
+      .updateDraft(key, value)
       .catch((e: unknown) => setLocalError(errorMessage(e)))
   }
   // stage queues one canvas edit: painted at once, sent in the background.
@@ -611,9 +1135,10 @@ function Workspace({ account }: { account: string }) {
   ): Promise<boolean> {
     if (!queue || !view || view.id !== canvasID || !editable)
       return Promise.resolve(false)
+    const originCanvasID = canvasID
     setActionError('')
     editCount.current++
-    const staged = queue.stageIntent(canvasID, {
+    const staged = queue.stageIntent(originCanvasID, {
       ...intent,
       draftKey: options.draftKey,
       draftValue: options.draftKey
@@ -628,6 +1153,7 @@ function Workspace({ account }: { account: string }) {
     else if (createdLocally.length) onSelection(createdLocally)
     return staged.done.then(
       (receipt) => {
+        if (latestCanvasIDRef.current !== originCanvasID) return true
         if (receipt.omitted_reference_ids.length)
           setCopyNotice(
             `已复制选中节点；${receipt.omitted_reference_ids.length} 条指向选区外的引用未复制。`,
@@ -637,11 +1163,15 @@ function Workspace({ account }: { account: string }) {
         )
         if (created.length && !options.select?.length && !createdLocally.length)
           deferredSelection.current = {
+            canvasID: originCanvasID,
             ids: created,
             revision: receipt.result_revision,
           }
         // Refresh the canvas without reloading the library or blocking edits.
-        void refreshCanvas.current()
+        void refreshCanvas.current({
+          mode: 'background',
+          minRevision: receipt.result_revision,
+        })
         return true
       },
       (e: unknown) => {
@@ -710,13 +1240,23 @@ function Workspace({ account }: { account: string }) {
   }
   async function retry() {
     if (!queue) return
+    const targetJob = queue.value.job
+    if (!targetJob) return
+    const targetCanvasID = jobCanvasID(targetJob)
     setLocalError('')
     setLoading(true)
     try {
-      await queue.flush(true)
+      const result = await queue.flush(true)
       if (!queue.value.job) {
         setLoading(false)
-        refresh()
+        if (targetCanvasID) {
+          if (targetCanvasID === latestCanvasIDRef.current) {
+            const minRevision = revisionFromResult(result)
+            void refreshCanvas.current({ mode: 'explicit', minRevision })
+          }
+        } else {
+          refresh()
+        }
       } else {
         setLoading(false)
       }
@@ -876,6 +1416,7 @@ function Workspace({ account }: { account: string }) {
       () => ({ kind: 'staged' }),
       group,
       ids,
+      canvasID,
     )
   }
   function placeScreenshot(file: File) {
@@ -914,7 +1455,7 @@ function Workspace({ account }: { account: string }) {
       fills: 0,
     })
     pendingFills.current.set(group, { nodes: [n.id], edits: editCount.current })
-    uploads.start([file], () => ({ kind: 'staged' }), group, [n.id])
+    uploads.start([file], () => ({ kind: 'staged' }), group, [n.id], canvasID)
   }
   function showLocal(nodeID: string, file: File, kind: MediaKind) {
     const entry = localMedia.set(nodeID, file, kind)
@@ -934,15 +1475,17 @@ function Workspace({ account }: { account: string }) {
       setMediaError('当前未启用此类媒体上传')
       return
     }
-    nodeUploadTarget.current = { id, kind }
+    nodeUploadTarget.current = { id, kind, canvasID }
     input.accept = accept
     input.click()
   }
   function nodeFileChosen(files: File[]) {
     const target = nodeUploadTarget.current
     nodeUploadTarget.current = null
-    const n = view?.nodes.find((n) => n.id === target?.id)
-    if (!target || !n || !view || !files.length || !uploads.capabilities) return
+    if (!target || target.canvasID !== latestCanvasIDRef.current) return
+    const currentView = latestViewRef.current
+    const n = currentView?.nodes.find((node) => node.id === target.id)
+    if (!n || !currentView || !files.length || !uploads.capabilities) return
     const file = files[0]!
     const classified = classifyFile(file, uploads.capabilities, target.kind)
     if ('error' in classified) {
@@ -1079,7 +1622,7 @@ function Workspace({ account }: { account: string }) {
     framesOnly: boolean,
   ) {
     const target = view?.nodes.find((n) => n.id === targetID)
-    if (!view || !target || !editable || !files.length) return
+    if (!view || view.id !== canvasID || !target || panelBaseDisabled || !files.length) return
     if (!uploads.capabilities || uploads.capabilitiesError) {
       setMediaError(uploads.capabilitiesError || '媒体上传暂不可用')
       return
@@ -1148,6 +1691,7 @@ function Workspace({ account }: { account: string }) {
       () => ({ kind: 'staged' }),
       group,
       ids,
+      canvasID,
     )
     setCopyNotice(
       framesOnly
@@ -1175,7 +1719,7 @@ function Workspace({ account }: { account: string }) {
       setMediaError('当前未启用此类媒体上传')
       return
     }
-    refUploadTarget.current = { id: targetID, framesOnly: options.framesOnly }
+    refUploadTarget.current = { id: targetID, framesOnly: options.framesOnly, canvasID }
     input.accept = accept
     input.multiple = options.multiple
     input.click()
@@ -1231,35 +1775,43 @@ function Workspace({ account }: { account: string }) {
     closeLibrary()
     setRedoStack([])
     const shouldMention = options.insertMention !== false
+    const originCanvasID = view.id
+    const originQueue = queue
     void stage({ kind: 'actions', preview, actions }, { select: [targetID] })
       .then(async (ok) => {
-        if (!ok || !shouldMention) return
-        // 即使选材期间关闭输入框或切到另一个节点，引用也要留在目标的本机草稿中。
-        const key = `prompt:${view.id}:${targetID}`
+        if (!ok || !shouldMention || latestCanvasIDRef.current !== originCanvasID) return
+        const currentView = latestViewRef.current
+        if (!currentView || currentView.id !== originCanvasID) return
+        const latestTarget = currentView.nodes.find((n) => n.id === targetID)
+        if (!latestTarget) return
+        // 即使选材期间关闭输入框或同画布切选他节点，引用仍按原目标最新草稿基线写入。
+        const key = `prompt:${originCanvasID}:${targetID}`
+        const latestSaved = effectiveNodePrompt(
+          latestTarget,
+          originQueue.getConfirmedPrompt(key),
+        )
         const base =
-          queue.value.drafts[key]?.prompt ?? promptFromNode(view, target)
+          originQueue.value.drafts[key]?.prompt ??
+          promptFromNode(currentView, { ...latestTarget, prompt: latestSaved })
         const missing = ids.filter(
           (id) => !base.text.includes(mentionToken(id)),
         )
         const next = {
           ...base,
+          read_set: [],
           text: [base.text.trimEnd(), ...missing.map(mentionToken)]
             .filter(Boolean)
             .join(' '),
         }
-        await queue.update({
-          ...queue.value,
-          drafts: {
-            ...queue.value.drafts,
-            [key]: {
-              kind: 'text',
-              title: next.model_key,
-              value: next.text,
-              prompt: next,
-            },
-          },
+        await originQueue.updateDraft(key, {
+          kind: 'text',
+          title: next.model_key,
+          value: next.text,
+          prompt: next,
         })
-        setReferenceRequest({ seq: ++referenceSeq.current, targetID, ids })
+        if (latestCanvasIDRef.current === originCanvasID) {
+          setReferenceRequest({ seq: ++referenceSeq.current, targetID, ids })
+        }
       })
       .catch((e) => setLocalError(errorMessage(e)))
     setCopyNotice(`已连接 ${picked.length} 个参考`)
@@ -1381,14 +1933,17 @@ function Workspace({ account }: { account: string }) {
     pendingPrefill.current = null
     const key = `prompt:${canvasID}:${n.id}`
     if (queue.value.drafts[key]) return
-    const prompt = { ...promptFromNode(view, n), text: p.text }
+    const latestSaved = effectiveNodePrompt(n, queue.getConfirmedPrompt(key))
+    const prompt = {
+      ...promptFromNode(view, { ...n, prompt: latestSaved }),
+      text: p.text,
+    }
     void queue
-      .update({
-        ...queue.value,
-        drafts: {
-          ...queue.value.drafts,
-          [key]: { kind: 'text', title: prompt.model_key, value: prompt.text, prompt },
-        },
+      .updateDraft(key, {
+        kind: 'text',
+        title: prompt.model_key,
+        value: prompt.text,
+        prompt,
       })
       .catch((e: unknown) => setLocalError(errorMessage(e)))
   })
@@ -1472,12 +2027,14 @@ function Workspace({ account }: { account: string }) {
   // 画布编辑走本机 outbox，不被资产库/项目请求占用的单通道阻塞。
   const workspaceRef = useRef<HTMLElement>(null)
   const focusSceneEditor = useCallback(() => {
-    workspaceRef.current?.querySelector<HTMLElement>('.cc-scene-editor')?.focus({ preventScroll: true })
+    workspaceRef.current
+      ?.querySelector<HTMLElement>('.cc-scene-editor, .cc-image-editor')
+      ?.focus({ preventScroll: true })
   }, [])
-  const shortcutsLive = !!view && editable && !editingScene
+  const shortcutsLive = !!view && editable && !editingFullscreen
   useEffect(() => {
     const keydown = (e: KeyboardEvent) => {
-      if (editingScene) return
+      if (editingFullscreen) return
       const t = e.target
       if (
         e.defaultPrevented ||
@@ -1507,10 +2064,209 @@ function Workspace({ account }: { account: string }) {
     }
     window.addEventListener('keydown', keydown)
     return () => window.removeEventListener('keydown', keydown)
-  }, [editingScene, shortcutsLive])
+  }, [editingFullscreen, shortcutsLive])
   const job = queue?.value.job
+  const blockedOrigin = job ? jobOrigin(job, canvasID) : null
   const hasDraft = !!queue?.value.drafts[nodeKey]
   const needsRecovery = !!job && !queue?.busy && !loading
+  const activeCanvasOutbox = outbox.filter((i) => i.canvasID === canvasID)
+  const pendingCanvasIntents = activeCanvasOutbox.filter(
+    (i) => i.state !== 'confirmed',
+  )
+  const idleBlockedJob = !!job && !queue?.busy
+  // 输入许可与发送槽解耦：在线可编辑时允许在后台保存、落盘与快照追赶期间继续输入，
+  // 仅在只读、离线、错误、加载或存在待人工处理阻塞任务时锁定输入。
+  const panelBaseDisabled =
+    !editable ||
+    !online ||
+    !queue ||
+    !!storageError ||
+    !!localError ||
+    loading ||
+    idleBlockedJob
+  const panelAuthorityDisabled =
+    panelBaseDisabled ||
+    pendingCanvasIntents.length > 0 ||
+    hasUnabsorbedState ||
+    !!queue?.busy ||
+    !!job
+  const activePanelNodeID =
+    node &&
+    queue &&
+    !inlineEditing &&
+    selection.length <= 1 &&
+    supportsPromptPanel(node)
+      ? node.id
+      : null
+  // 汇总当前画布所有提示词草稿状态：
+  // 1) 让顶部状态栏准确感知未发草稿与冲突（不再误亮「已保存」）；
+  // 2) 为已切走卸载面板的节点在队列空闲后自动续存，杜绝孤立草稿。
+  const queueDrafts = queue?.value.drafts
+  const promptDraftSummary = useMemo(() => {
+    const empty = {
+      hasPendingDrafts: false,
+      hasDraftConflict: false,
+      detachedToClean: [] as string[],
+      detachedToFlush: [] as Array<{
+        key: string
+        prompt: Prompt
+        signature: string
+      }>,
+    }
+    if (!queue || !queueDrafts || !view || view.id !== canvasID) return empty
+    const prefix = `prompt:${canvasID}:`
+    const nodesByID = new Map(view.nodes.map((n) => [n.id, n]))
+    let hasPendingDrafts = false
+    let hasDraftConflict = false
+    const detachedToClean: string[] = []
+    const detachedToFlush: Array<{
+      key: string
+      prompt: Prompt
+      signature: string
+    }> = []
+    for (const [draftKey, draft] of Object.entries(queueDrafts)) {
+      if (!draftKey.startsWith(prefix) || !draft.prompt) continue
+      const nodeID = draftKey.slice(prefix.length)
+      const targetNode = nodesByID.get(nodeID)
+      if (!targetNode) continue
+      void queueBusy
+      const inFlight = queue.hasPendingPromptSave(draftKey)
+      const confirmed = queue.getConfirmedPrompt(draftKey)
+      const refs = connectedReferences(
+        promptReferences(view, targetNode, draft.prompt, assets),
+      )
+      const allowed = new Set(
+        refs.flatMap((r) => (r.sourceID ? [r.sourceID] : [])),
+      )
+      const evaluation = evaluatePromptDraft(targetNode, draft.prompt, allowed, {
+        confirmed,
+        inFlightSave: inFlight,
+      })
+      if (evaluation.conflict) {
+        hasDraftConflict = true
+        continue
+      }
+      if (evaluation.dirty || inFlight) {
+        hasPendingDrafts = true
+      }
+      if (nodeID !== activePanelNodeID && !inFlight) {
+        if (evaluation.equivalentToSaved) {
+          detachedToClean.push(draftKey)
+        } else if (evaluation.dirty) {
+          const toSend: Prompt = {
+            ...draft.prompt,
+            text: evaluation.displayText,
+            read_set: [],
+          }
+          const signature = JSON.stringify([
+            toSend.expected_draft_revision,
+            toSend.text,
+            toSend.model_key,
+            toSend.parameters,
+            toSend.references,
+          ])
+          detachedToFlush.push({ key: draftKey, prompt: toSend, signature })
+        }
+      }
+    }
+    return {
+      hasPendingDrafts,
+      hasDraftConflict,
+      detachedToClean,
+      detachedToFlush,
+    }
+  }, [queue, queueDrafts, queueBusy, view, canvasID, assets, activePanelNodeID])
+  const failedDetachedPromptSigs = useRef(new Map<string, string>())
+  const detachedFlushInFlight = useRef(false)
+  const [detachedFlushTick, setDetachedFlushTick] = useState(0)
+  useEffect(() => {
+    failedDetachedPromptSigs.current.clear()
+  }, [canvasID])
+  useEffect(() => {
+    if (!queue || !canvasID) return
+    for (const key of promptDraftSummary.detachedToClean) {
+      if (!queue.hasPendingPromptSave(key)) {
+        void queue.updateDraft(key, undefined).catch(() => {})
+      }
+    }
+  }, [queue, canvasID, promptDraftSummary.detachedToClean])
+  useEffect(() => {
+    if (
+      !queue ||
+      !canvas ||
+      canvas.id !== canvasID ||
+      !editable ||
+      !online ||
+      storageError ||
+      localError ||
+      loading ||
+      queue.busy ||
+      queue.value.job ||
+      hasUnabsorbedState ||
+      pendingCanvasIntents.length > 0 ||
+      detachedFlushInFlight.current
+    )
+      return
+    const next = promptDraftSummary.detachedToFlush.find(
+      (item) => failedDetachedPromptSigs.current.get(item.key) !== item.signature,
+    )
+    if (!next) return
+    detachedFlushInFlight.current = true
+    const originCanvasID = canvasID
+    const originCanvas = latestCanvasRef.current ?? canvas
+    const wirePayload: Prompt = {
+      ...next.prompt,
+      expected_topology_revision: originCanvas.topology_revision,
+      read_set: graphReadSet(originCanvas),
+    }
+    const draftSnapshot: Draft = {
+      kind: 'text',
+      title: next.prompt.model_key,
+      value: next.prompt.text,
+      prompt: next.prompt,
+    }
+    void queue
+      .enqueue(
+        `/canvases/${encodeURIComponent(originCanvasID)}/commands`,
+        wirePayload,
+        next.key,
+        undefined,
+        draftSnapshot,
+      )
+      .then((result) => {
+        failedDetachedPromptSigs.current.delete(next.key)
+        handlePromptSaved(originCanvasID)
+        const minRevision = revisionFromResult(result)
+        void refreshForCanvas(originCanvasID, {
+          mode: 'background',
+          minRevision,
+        })
+      })
+      .catch(() => {
+        failedDetachedPromptSigs.current.set(next.key, next.signature)
+      })
+      .finally(() => {
+        detachedFlushInFlight.current = false
+        setDetachedFlushTick((n) => n + 1)
+      })
+  }, [
+    queue,
+    canvas,
+    canvasID,
+    editable,
+    online,
+    storageError,
+    localError,
+    loading,
+    queueBusy,
+    hasQueueJob,
+    hasUnabsorbedState,
+    pendingCanvasIntents.length,
+    promptDraftSummary.detachedToFlush,
+    detachedFlushTick,
+    handlePromptSaved,
+    refreshForCanvas,
+  ])
   const status = canvasID
     ? saveStatus({
         canvasID,
@@ -1520,6 +2276,8 @@ function Workspace({ account }: { account: string }) {
         online,
         comparing: !!compare,
         confirmedOnce: confirmedCanvas === canvasID,
+        hasPendingDrafts: promptDraftSummary.hasPendingDrafts,
+        hasDraftConflict: promptDraftSummary.hasDraftConflict,
       })
     : 'idle'
   const showNotice = !!(
@@ -1528,6 +2286,8 @@ function Workspace({ account }: { account: string }) {
     actionError ||
     storageError ||
     localError ||
+    imageSyncNotice ||
+    lockConflict ||
     !online ||
     needsRecovery ||
     copyNotice
@@ -1546,7 +2306,7 @@ function Workspace({ account }: { account: string }) {
           canvas={view}
           open={agentOpen}
           onOpenChange={setAgentOpen}
-          parked={editingScene && agentParked}
+          parked={editingFullscreen && agentParked}
           onParkedBlur={focusSceneEditor}
           onStateChange={setAgentState}
           selection={maximized ? [] : selection}
@@ -1730,6 +2490,62 @@ function Workspace({ account }: { account: string }) {
               </button>
             </p>
           )}
+          {imageSyncNotice && (
+            <p role="status">
+              {imageSyncNotice}{' '}
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  const pending = pendingImageApplyRef.current
+                  if (pending?.canvasID === canvasID && pending.minRevision) {
+                    void refreshForCanvas(canvasID, {
+                      mode: 'explicit',
+                      minRevision: pending.minRevision,
+                    }).then((res) => {
+                      if (res.status === 'synced') {
+                        updatePendingImageApply(null)
+                        setImageSyncNotice('')
+                      }
+                    })
+                  } else {
+                    setImageSyncNotice('')
+                    refresh()
+                  }
+                }}
+              >
+                重新同步
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setImageSyncNotice('')}
+              >
+                知道了
+              </button>
+            </p>
+          )}
+          {lockConflict && (
+            <div role="alert">
+              <p>{lockConflict.message}</p>
+              {!lockConflict.waiting && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={lockConflict.continueWaiting}
+                >
+                  继续等待接管原草稿
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn"
+                onClick={lockConflict.openFreshSession}
+              >
+                以独立新标签页打开（保留原草稿）
+              </button>
+            </div>
+          )}
           {!online && <span>当前离线 · 输入仍保留在本机</span>}
           {(syncError ||
             nodeError ||
@@ -1762,18 +2578,61 @@ function Workspace({ account }: { account: string }) {
           {needsRecovery && job && (
             <div>
               <p>
+                {blockedOrigin?.kind === 'other-canvas'
+                  ? '【另一张画布】'
+                  : blockedOrigin?.kind === 'projects' ||
+                      blockedOrigin?.kind === 'workspace'
+                    ? '【项目工作区】'
+                    : '【当前画布】'}
                 {job.state === 'rejected'
-                  ? job.message || '保存被拒绝，请处理后继续。'
-                  : '上次保存未能确认，请查询并恢复后继续。'}
+                  ? job.message || '保存被拒绝，请查看原因并关闭处理。'
+                  : job.path === '/projects'
+                    ? '首页新建项目请求尚未确认，请前往首页恢复以保留项目跳转。'
+                    : '上次请求未能确认，请查询并恢复原请求后继续。'}
               </p>
+              {blockedOrigin?.kind === 'other-canvas' && (
+                <Link
+                  className="btn"
+                  to={`/creative/canvases/${encodeURIComponent(blockedOrigin.canvasID)}`}
+                >
+                  前往原画布
+                </Link>
+              )}
+              {blockedOrigin?.kind === 'projects' && (
+                <Link
+                  className="btn"
+                  to={job.path === '/projects' ? '/creative' : '/creative/projects'}
+                >
+                  {job.path === '/projects' ? '前往首页恢复' : '前往项目工作区'}
+                </Link>
+              )}
+              {blockedOrigin?.kind === 'workspace' && (
+                <Link
+                  className="btn"
+                  to={
+                    job.path.startsWith('/asset')
+                      ? '/creative/library'
+                      : '/creative/projects'
+                  }
+                >
+                  {job.path.startsWith('/asset') ? '前往资产库' : '前往项目工作区'}
+                </Link>
+              )}
               {job.state === 'rejected' ? (
                 <button
                   className="btn"
                   disabled={queue?.busy}
                   onClick={() => {
+                    const targetCanvasID = jobCanvasID(job)
                     void queue
                       ?.dismissRejected()
-                      .then(refresh)
+                      .then(() => {
+                        if (
+                          !targetCanvasID ||
+                          targetCanvasID === latestCanvasIDRef.current
+                        )
+                          refresh()
+                      })
                       .catch((e: unknown) => setLocalError(errorMessage(e)))
                   }}
                 >
@@ -1782,13 +2641,15 @@ function Workspace({ account }: { account: string }) {
                     : '放弃被拒绝的请求'}
                 </button>
               ) : (
-                <button
-                  className="btn"
-                  disabled={queue?.busy}
-                  onClick={() => void retry()}
-                >
-                  查询并恢复原保存
-                </button>
+                job.path !== '/projects' && (
+                  <button
+                    className="btn"
+                    disabled={queue?.busy}
+                    onClick={() => void retry()}
+                  >
+                    查询并恢复原请求
+                  </button>
+                )
               )}
             </div>
           )}
@@ -1858,7 +2719,7 @@ function Workspace({ account }: { account: string }) {
           data-sync={
             outbox.some(
               (i) => i.canvasID === canvasID && i.state !== 'confirmed',
-            )
+            ) || hasUnabsorbedState
               ? 'pending'
               : 'idle'
           }
@@ -1896,7 +2757,7 @@ function Workspace({ account }: { account: string }) {
                     const n = view.nodes.find((n) => n.id === id)
                     if (
                       n &&
-                      ['internal.document', 'core.scene'].includes(
+                      ['internal.document', 'core.scene', 'core.layered_image'].includes(
                         n.metadata.type_key,
                       ) &&
                       n.data.document_id
@@ -1993,8 +2854,8 @@ function Workspace({ account }: { account: string }) {
                   }}
                   addRequest={addRequest}
                   panMode={panMode}
-                  disabled={!editable}
-                  moveDisabled={!canMove}
+                  disabled={!editable || editingImage}
+                  moveDisabled={!canMove || editingImage}
                   assets={assets}
                   onDropAsset={addAsset}
                   onDropAssets={addAssets}
@@ -2056,6 +2917,47 @@ function Workspace({ account }: { account: string }) {
                     setPreview({ nodeID, revision })
                   }
                   onMove={(n, x, y) => moveSelection([{ node: n, x, y }])}
+                  onBeforeImageApply={handleBeforeImageApply}
+                  onImageApplyStarted={handleImageApplyStarted}
+                  onImageEditApplied={handleImageEditApplied}
+                  onImageApplyFinished={handleImageApplyFinished}
+                  onRefreshCanvas={handleRefreshCanvas}
+                  onRefineImage={(sourceNode) => {
+                    if (!editable || !sourceNode.content?.id) return
+                    const original = sourceNode.content.media?.find((m) => m.role === 'original')
+                    const width =
+                      original?.width && original.width >= 1 && original.width <= 20000
+                        ? original.width
+                        : 1920
+                    const height =
+                      original?.height && original.height >= 1 && original.height <= 20000
+                        ? original.height
+                        : 1080
+                    const id = `cwnode_${crypto.randomUUID()}`
+                    pendingOpenLayeredImage.current = id
+                    graphActions([
+                      {
+                        type: 'add_node',
+                        node_id: id,
+                        type_key: 'core.layered_image',
+                        title: sourceNode.metadata.title
+                          ? `${sourceNode.metadata.title}（精修）`
+                          : '图像文档',
+                        x: sourceNode.metadata.x + sourceNode.metadata.width + 48,
+                        y: sourceNode.metadata.y,
+                        document_options: {
+                          canvas: { width, height, ppi: 72, color_space: 'srgb8' },
+                          source_origin: {
+                            canvas_id: canvasID,
+                            node_id: sourceNode.id,
+                            initial_content_revision_id: sourceNode.content.id,
+                          },
+                        },
+                      },
+                    ])
+                    onSelection([id])
+                    setSelected(id)
+                  }}
                 />
                 {/* 只在单选支持提示词的节点时出现：多选、文字编辑中、分组、角色卡、场景等不显示。 */}
                 {node &&
@@ -2071,17 +2973,10 @@ function Workspace({ account }: { account: string }) {
                       assets={assets}
                       dragging={nodeDragging}
                       leftInset={libraryOpen ? libraryWidth + 80 : 64}
-                      disabled={
-                        !editable ||
-                        blocked ||
-                        !online ||
-                        outbox.some(
-                          (i) =>
-                            i.canvasID === canvasID && i.state !== 'confirmed',
-                        )
-                      }
-                      refresh={() => refreshCanvas.current()}
-                      onPromptSaved={() => setConfirmedCanvas(canvasID)}
+                      disabled={panelBaseDisabled}
+                      actionDisabled={panelAuthorityDisabled}
+                      refresh={refreshActivePanelCanvas}
+                      onPromptSaved={handlePromptSaved}
                       onPickReferences={(opts) =>
                         openLibraryTask({
                           kind: 'pick',
@@ -2121,6 +3016,11 @@ function Workspace({ account }: { account: string }) {
                       onDisconnect={(edgeID) =>
                         graphActions([
                           { type: 'disconnect_reference', edge_id: edgeID },
+                        ])
+                      }
+                      onResizeNode={(nodeID, width, height) =>
+                        graphActions([
+                          { type: 'resize_node', node_id: nodeID, width, height },
                         ])
                       }
                     />
@@ -2213,6 +3113,61 @@ function Workspace({ account }: { account: string }) {
             }}
           />
         </Suspense>
+      ) : maximized?.typeKey === 'core.layered_image' ? (
+        <Suspense
+          fallback={
+            <section className="cc-maximized-document cc-surface" aria-label="分层图像编辑器">
+              <div className="cc-document-body" role="status">
+                <p>正在加载分层图像编辑器…</p>
+              </div>
+            </section>
+          }
+        >
+          <LayeredImageEditor
+            key={`${account}:${maximized.id}`}
+            documentID={maximized.id}
+            canvasID={canvasID}
+            nodeID={maximized.nodeID}
+            canvasNodes={view?.nodes ?? []}
+            documentNode={view?.nodes.find((n) => n.id === maximized.nodeID)}
+            agentOpen={agentOpen}
+            onToggleAgent={(next) =>
+              setAgentOpen((prev) => (typeof next === 'boolean' ? next : !prev))
+            }
+            onAgentParkedChange={setAgentParked}
+            agentState={agentState}
+            onRenameNode={(title) => {
+              const target = view?.nodes.find((n) => n.id === maximized.nodeID)
+              if (target) {
+                graphActions([
+                  {
+                    type: 'update_metadata',
+                    node_id: target.id,
+                    title,
+                    intent: target.metadata.intent,
+                  },
+                ])
+              }
+            }}
+            onPreviewPublished={() => {
+              void refreshCanvas.current()
+            }}
+            onExported={(exportedNodeID) => {
+              pendingExportFocus.current = { canvasID, ids: [exportedNodeID], select: false }
+              void refreshCanvas.current()
+            }}
+            onFocusExportedNode={(exportedNodeID) => {
+              pendingExportFocus.current = { canvasID, ids: [exportedNodeID], select: true }
+              setLibraryOpen(maximized.libraryOpen)
+              setMaximized(null)
+              void refreshCanvas.current()
+            }}
+            onClose={() => {
+              setLibraryOpen(maximized.libraryOpen)
+              setMaximized(null)
+            }}
+          />
+        </Suspense>
       ) : (
         maximized && (
           <DocumentView
@@ -2258,7 +3213,7 @@ function Workspace({ account }: { account: string }) {
           e.target.value = ''
           const target = refUploadTarget.current
           refUploadTarget.current = null
-          if (target && files.length)
+          if (target && target.canvasID === latestCanvasIDRef.current && files.length)
             uploadReferenceFiles(target.id, files, target.framesOnly)
         }}
       />
@@ -2281,7 +3236,7 @@ function Workspace({ account }: { account: string }) {
               <CharacterNodeViewer
                 key={n.id}
                 node={n}
-                disabled={!editable || blocked || !online}
+                disabled={!editable || blocked || !online || hasUnabsorbedState}
                 onUpdateVersion={(nodeID, revisionID) =>
                   graphActions([
                     {
@@ -2310,7 +3265,7 @@ function Workspace({ account }: { account: string }) {
               nodeID={n.id}
               dataRevision={`${n.data_revision}:${view?.revision}`}
               selectedVersion={n.data.selected_version_id}
-              disabled={!editable || blocked || !online}
+              disabled={!editable || blocked || !online || hasUnabsorbedState}
               onSelectVersion={(id) =>
                 graphActions([
                   { type: 'select_version', node_id: n.id, version_id: id },

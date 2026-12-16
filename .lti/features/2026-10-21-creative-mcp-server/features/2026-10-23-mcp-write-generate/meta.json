@@ -1,12 +1,12 @@
 {
   "uid": "d8e0da5e-be16-4705-b5fa-bc17a9b2d561",
-  "revision": 1,
+  "revision": 3,
   "id": "mcp-write-generate",
   "kind": "feature",
   "assurance": "governed",
   "epic": "creative-mcp-server",
   "designBinding": {
-    "version": 2,
+    "version": 3,
     "uses": [
       "design:设计上下文",
       "design:领域模型与业务规则",
@@ -23,22 +23,52 @@
       "data:外部助手连接与 OAuth",
       "data:通用文档",
       "data:场景客户端任务",
+      "data:外部助手工具调用与导图任务",
       "api:OAuth 授权服务器",
       "api:MCP 端点",
       "api:外部助手连接列表与断开",
       "api:列出文档修订",
       "api:MCP 只读工具",
       "api:MCP 写入与生成工具",
-      "api:MCP 场景与 Skill 工具",
+      "api:MCP 场景工具",
+      "api:MCP 角色卡与联网参考图工具",
+      "api:MCP Skill 工具",
       "api:MCP 生成与任务卡",
       "api:MCP 镜头卡"
     ],
-    "delivers": []
+    "delivers": [
+      "data:通用文档",
+      "data:场景客户端任务",
+      "data:外部助手工具调用与导图任务",
+      "api:列出文档修订",
+      "api:MCP 写入与生成工具",
+      "api:MCP 角色卡与联网参考图工具",
+      "api:MCP 场景工具",
+      "api:MCP Skill 工具"
+    ]
   },
-  "state": "draft",
+  "state": "approved",
   "createdAt": "2026-10-23T09:02:36.950Z",
-  "updatedAt": "2026-10-23T09:02:37.049Z",
-  "approvals": {},
+  "updatedAt": "2026-12-16T07:01:26.226Z",
+  "risk": {
+    "factors": [
+      "trust-boundary",
+      "data-migration",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-12-16T07:01:25.150Z",
+      "contentHash": "089c390acc80502b"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-12-16T07:01:25.150Z",
+      "contentHash": "660ba3726ead35df"
+    }
+  },
   "approvalHistory": [],
   "revisions": [],
   "verify": [],

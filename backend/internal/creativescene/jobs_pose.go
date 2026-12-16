@@ -477,13 +477,14 @@ func normalizeSolvePoseBase(in *SolvePoseBase, provided *ResolvedPoseAsset, allo
 	}
 
 	var resolved *ResolvedPoseAsset
-	if in.BuiltinID != "" {
+	switch {
+	case in.BuiltinID != "":
 		facts, ok := BuiltinPoseByID(in.BuiltinID)
 		if !ok {
 			return SolvePoseBase{}, nil, invalid("未知的内置姿态 %q；可用内置姿态：%s", in.BuiltinID, strings.Join(BuiltinPoseIDs(), "、"))
 		}
 		resolved = &ResolvedPoseAsset{Bones: facts.Bones, LegLengthM: facts.LegLengthM}
-	} else if provided != nil {
+	case provided != nil:
 		norm, err := ValidateNormalizePoseAsset(creativecontent.PosePayload{
 			RigKind:    rigHumanoid,
 			LegLengthM: provided.LegLengthM,
@@ -493,7 +494,7 @@ func normalizeSolvePoseBase(in *SolvePoseBase, provided *ResolvedPoseAsset, allo
 			return SolvePoseBase{}, nil, err
 		}
 		resolved = &ResolvedPoseAsset{Bones: norm.Bones, LegLengthM: norm.LegLengthM}
-	} else if !allowUnresolvedPersonal {
+	case !allowUnresolvedPersonal:
 		return SolvePoseBase{}, nil, invalid("引用个人姿态资产 %s 时缺少已鉴权的姿态内容", in.ContentRevisionID)
 	}
 

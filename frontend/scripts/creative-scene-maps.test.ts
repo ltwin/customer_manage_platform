@@ -1,4 +1,4 @@
-import test from 'node:test'
+import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { bendNormal, mappingOf, tangentNormal, triplanar, uvMapped, uvNormal, type Kit, type MappingIn } from '../src/creative-scene/materials/maps.ts'
 
@@ -171,6 +171,7 @@ import { catalogMaterial, onGeometry, type Texturing } from '../src/creative-sce
 // Building materials here never loads an image: fetches wait forever.
 imagePlatform.fetch = () => new Promise(() => {})
 imagePlatform.placeholder = (rgba) => ({ width: 1, height: 1, rgba })
+after(() => resetImages())
 
 /** A node graph as the shader is built from it: every node's kind, settings and inputs, not which texture or what uniform value. */
 function shape(node: unknown, seen = new Map<object, number>()): string {

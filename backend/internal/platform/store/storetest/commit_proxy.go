@@ -23,7 +23,8 @@ func NewCommitDropProxy(t *testing.T, databaseURL string) (proxyURL string, arm 
 		t.Fatal(err)
 	}
 	target := u.Host
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	ctx := t.Context()
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,12 +34,13 @@ func NewCommitDropProxy(t *testing.T, databaseURL string) (proxyURL string, arm 
 	var mu sync.Mutex
 	connections := make(map[net.Conn]bool)
 	wg.Go(func() {
+		dialer := &net.Dialer{}
 		for {
 			client, err := listener.Accept()
 			if err != nil {
 				return
 			}
-			upstream, err := net.Dial("tcp", target)
+			upstream, err := dialer.DialContext(ctx, "tcp", target)
 			if err != nil {
 				_ = client.Close()
 				continue
@@ -119,7 +121,7 @@ func WaitForLockWaiter(t *testing.T, db *sql.DB, lockType, relation string) {
 		var waiting int
 		var err error
 		if relation == "" {
-			err = db.QueryRow(`
+			err = db.QueryRowContext(t.Context(), `
 				SELECT count(*)
 				FROM pg_locks l
 				JOIN pg_stat_activity a ON a.pid = l.pid
@@ -127,7 +129,7 @@ func WaitForLockWaiter(t *testing.T, db *sql.DB, lockType, relation string) {
 				  AND NOT l.granted
 				  AND l.locktype = $1`, lockType).Scan(&waiting)
 		} else {
-			err = db.QueryRow(`
+			err = db.QueryRowContext(t.Context(), `
 				SELECT count(*)
 				FROM pg_locks l
 				JOIN pg_stat_activity a ON a.pid = l.pid

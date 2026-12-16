@@ -77,6 +77,9 @@ func PrepareImageEditInTx(ctx context.Context, tx store.TxAccountScope, target N
 // target locks or validation reads are repeated. Graph loading supplies the
 // before/after state needed for undo and graph heads.
 func (t *ImageEditTarget) ApplyInTx(ctx context.Context, revision creativecontent.Revision, provenance json.RawMessage, operation string) (string, ChangeResult, error) {
+	return t.apply(ctx, revision, provenance, operation, nil)
+}
+func (t *ImageEditTarget) apply(ctx context.Context, revision creativecontent.Revision, provenance json.RawMessage, operation string, basedOn *ImageExportBasedOn) (string, ChangeResult, error) {
 	if revision.Kind != "image" {
 		return "", ChangeResult{}, creativeops.ErrValidation
 	}
@@ -95,8 +98,31 @@ func (t *ImageEditTarget) ApplyInTx(ctx context.Context, revision creativeconten
 	n.ContentID = &revision.ContentID
 	n.ContentRevisionID = &revision.ID
 	n.SelectedVersionID = &version.ID
+	if basedOn != nil {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(n.Config, &fields); err != nil {
+			return "", ChangeResult{}, err
+		}
+		if fields == nil {
+			fields = map[string]json.RawMessage{}
+		}
+		fields[exportBasedOnKey], err = json.Marshal(basedOn)
+		if err != nil {
+			return "", ChangeResult{}, err
+		}
+		n.Config, err = json.Marshal(fields)
+		if err != nil {
+			return "", ChangeResult{}, err
+		}
+	}
 	fitMediaSize(&n, revision)
 	after.Nodes[n.ID] = n
+	if basedOn != nil {
+		e := editGraph{g: after, required: map[string]map[string]bool{}}
+		if err := e.expandGroups(); err != nil {
+			return "", ChangeResult{}, err
+		}
+	}
 	changes, err := planChanges(before, after, ids)
 	if err != nil {
 		return "", ChangeResult{}, err

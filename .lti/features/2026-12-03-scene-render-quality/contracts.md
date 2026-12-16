@@ -1,14 +1,5 @@
-<!-- 拟议的目标契约（当前 Epic 为 proposed 状态），不代表项目当前已实现。正文以 2026-12-03 的项目契约为底。
-- architecture: MODIFY 场景模块（由 Q6 完整交付）：新增「实时 GI 清晰度、探针抗漏光、逐像素追踪层、视口静止精化与隔离降级」职责边界。
-  注意：当前活动 Epic scene-traced-lighting（0 个子项）亦持有本条目；待本 Epic 修订稿获 owner 接受后，由 owner 先执行
-  `lti epic supersede scene-traced-lighting --by <owner> --reason "完整整合并扩展至统一实时 GI 渲染质量专项 Epic scene-render-quality" --successor scene-render-quality`
-  释放归属，再激活本 Epic。
-- patterns: MODIFY 场景着色写法（由 Q6 完整交付）：登记本地 AA/超分 fork、导出独立抖动与绕过时域混合规则、
-  探针统一编码/归一化深度矩与几何法线解耦约定、深度语义辅助守卫、逐像素追踪层接口与三阶段 <= 16 纹理绑定红线
-  （完整保留既有原始几何精度与透明 TRAA 资源管理守卫）。
-- data: MODIFY 场景文档（由 Q6 完整交付）：仅更新 scene.render.engine 一行及演进记录，写入实时 GI 逐像素追踪层与视口静止精化，
-  并在 Q6 全部导出画质改动落地后将实时 GI lit 渲染指纹的世界空间追踪版本号升至 2（Q1 公共 cubePCSS 修复另遵从现行 data: 光源尺寸 递增 lightModelVersion）。
-其他活动 Epic 若先合回并改动同一章节，交付前以当时项目契约为底刷新本文件并修订基线。 -->
+<!-- 当前为 Epic 修订草稿。批准和重新绑定后由 Q6 完整交付以下四项。
+前三项按整节替换，实施和结案时复核主线新增内容。API 条目只描述已有接口上的字段扩展。 -->
 
 ## architecture: MODIFY 场景模块
 
@@ -37,8 +28,9 @@
   - **清晰度与抗锯齿**：实时 GI 视口在运动中通过经本地修复验证的时域超分或分辨率解耦输出设备原生分辨率画面，在 AgX 色调映射后接带除零与覆盖率守卫的温和 RCAS 锐化；导出与 `render_view`（多帧累积路径）绕过 TRAA 递归历史涂抹，由独立相机 Halton 抖动所有者配合多帧等权累积实现真 SSAA，并按实测策略收紧/绕过反射强空间模糊与明确 SSR 多反弹历史。
   - **探针抗薄墙漏光与粗糙反射回退**：世界空间 DDGI 探针保持线性 FP32 历史并在全部图集写入点（含天空尺度重标定与边界）执行统一编码/解码、平方前归一化深度矩与非负方差、拆分几何法线与辐照度查询方向并约束防穿墙重定位；运动视口中高于补追粗糙度阈值的屏幕外反射经材质高光响应接入探针光泽回退替代无遮挡环境贴图。
   - **逐像素追踪层**：光追底座构建时，经 `render/trace` 暴露的最小有限距离可见性与可配置一阶采集接口，从不透明预通道深度与几何法线出发逐像素发光线。**光追阴影**朝 `shadowBudget.ts` 选出的全部投射阴影灯（含 `size = 0` 与有尺寸灯）的物理发光面取点发阴影射线生成每灯标量平均可见性遮罩，光照通道在不透明 GI 材质的每灯最终可见性层读遮罩（不绑阴影贴图、不受旧阴影贴图视锥裁切），半透明与体积沿用阴影贴图；公共阴影贴图路径（`cubePCSS`，工作台与实时 GI 共享）同步具备坡度自适应深度余量。**逐像素 Final Gather** 朝半球发一阶漫反射光线，命中点读加固探针承接二阶及以上反弹，同一份采集结果同时供给镜面可见画面 `seen` 与最终合成，作用于预通道不透明且经 `giSplit` 拆分的像素（排除 blend/transmission）且不重复叠加屏幕 AO。
-  - **视口静止精化与光学后处理**：视口运动中保持流畅交互路径，停止操作后在不重建着色器管线的前提下切至设备原生像素比渐进累积，收敛后停止重绘不空转（降级设备在交互收敛后停止重绘），任一视图或场景编辑操作立即清空累积并按新状态收敛无旧位置残影；AgX 前接入克制物理 Bloom（透明背景导出关闭 Bloom）。
-  - **状态归属与隔离降级**：以上缓冲与遮罩均为渲染端 GPU 派生状态，不读场景文档、不持久化、不新增场景字段。光追底座不可用（兼容模式、设备不支持、场景超容量）时退回屏幕空间；单个新增追踪 pass 编译或运行失败仅关闭该失败 pass 并保留可用探针与反射（导出中途降级须样本清零重出，绝不混帧），均在渲染选项卡说明，不改写场景。
+  - **视口静止精化**。运动时沿用交互路径，稳定且资源就绪后零重编译切换至原生像素比累积。相机、光照或其他场景成像输入变化立即作废历史。收敛或无法精化时完成可用绘制后停绘。
+  - **独立后处理**。渲染设置按场景保存辉光开关与数值，视口精化、材质光照导出和助手回看共用规则。后处理只读已确认的 HDR 画面，更新设置不重置光照、探针、景深或样本。离屏按任务独立拍摄。编辑辅助层在成片之后合成，后处理不进入场景照明或反射。
+  - **状态归属与故障隔离**。缓冲与遮罩均为 GPU 派生状态。锁定目标后隔离失败 pass，保留可用探针和反射供恢复，清空受污染样本。单批放不下先走等质路径。缺能力时保留设置并报告，屏幕空间或缺效果的诊断帧标为未完成。未获相应用途授权不得交付替代结果。
 
 ### 关键数据流
 - 手动编辑：编辑器 outbox → `POST /creative/documents/{id}/commands` → 新文档修订 → 账号失效通知 → 其他标签页重读。
@@ -50,6 +42,9 @@
   - 读画布时经上述端口，对当前快照按该分镜当前帧或 `based_on.frame` 求值，计算导出图节点的过时状态。
 
 ## patterns: MODIFY 场景着色写法
+
+- **线性累积与独立后处理**。最终质量的光照图在景深和等权采样之后发布经校验的只读 HDR 纹理。后处理入口只绑定这份纹理，不能沿节点依赖重入场景绘制。原图代次和效果版本独立校验，只有最新结果可展示。后处理只回收自有目标、材质与占位纹理。
+- **标准辉光**。用尚未应用的曝光倍数换算高亮，按取景区域提取、多级模糊，恢复尺度后只回加 RGB，保留 alpha，再做夜景外观、AgX 和输出转换。关闭、强度零、透明背景、交互与非目标通道均跳过提取、模糊及回加。辉光不能修改探针、反射、测光和与效果无关的样本。材质、追踪、全屏各阶段分别满足 16 张纹理限制。
 
 - **约定**：
   - 适用范围：`frontend/src/creative-scene/`，以及所有渲染场景或模型的前端代码（模型缩略图、资产 3D 预览）。
@@ -90,8 +85,8 @@
     出处：`scene-world-space-gi` 修订 v6。来源是 S2 任务 7.0：探针逐级回退只调换了累加顺序，`thin-wall@level2` 就从 +13% 变成 +34%。原因是传进来的视线方向只在第一级的分支里赋了值。
   - 需要随帧变化的量（TRAA/TAAU 抖动、时域噪声、逐像素追踪采样序列）只取渲染器创建入口提供的帧序号（及像素坐标）；不读墙钟时间，也不依赖渲染器自己的 rAF 计数。每张导出图从帧序号 0 开始；跨帧累积的状态（探针、反射历史、累积缓冲）在这时一并清空。导出与静止精化的多帧累积路径（`accumulate: true`）绕过 TRAA 的递归历史混合，由唯一相机抖动所有者按独立于预热/稳定帧的有效样本序号施加并成对恢复 Halton 偏移（同步向 `velocity` 提供未抖动投影），配合可重置的等权平均累积，确保真 SSAA 覆盖与结果确定（`scene-render-quality`）。
   - 预计算表（LUT，例如物理大气的透射率、多次散射、天空视图和空气透视）用全屏片元 pass 写入 `RenderTarget`，3D 表写入 `RenderTarget3D` 的各层或拼成 2D 图集；不用 compute 写存储纹理。理由是 WebGL2 后端的 compute 由 transform feedback 模拟，只能写存储缓冲。
-  - 默认两个后端都支持。只支持 WebGPU 的功能须经所属 Epic 修订确认，并按统一规则降级和认领（`scene-world-environment` design「只支持 WebGPU 的统一规则」）。已确认只支持 WebGPU 的：实时 GI 的世界空间追踪层（`scene-world-space-gi`）及其之上的逐像素追踪层（`scene-render-quality`，降级与认领方式沿用「能力与容量」）。
-  - 光追（实时 GI 的世界空间追踪层、逐像素追踪层，以及将来的路径追踪）：场景的 BVH、材质表、求交、最小有限距离可见性与命中点/一阶采集着色只经光追底座（`render/trace/`）获得，每个渲染设备一份、跨导出图复用。命中点着色使用与光栅相同的材质参数和预设函数、灯光 uniform（含预曝光）和场景环境贴图，阴影朝灯光发阴影光线（屏幕外的命中点不在视锥拟合的阴影贴图覆盖范围内）；命中点的光照模型是与光栅等价的另一份实现（three 的光照模型只在材质构建时运行），由同一表面的光栅对照测试把关。只支持 WebGPU 的光追可以用 compute 写存储缓冲和存储纹理（上一条对 LUT 的限制只针对两个后端都要运行的预计算表）。DDGI 探针保持线性 FP32 历史并在全部图集写入点（常规更新、天空尺度重标定与边界拷贝）执行统一编码/解码协议，深度矩按级最大距离在平方前归一化存储并以非负方差判定 Chebyshev 可见性，几何法线与辐照度查询方向分开传递（`scene-render-quality`，具体编码参数按批准设计实测定档）。为它重新标定的常数（SSGI 增益、环境光填充、收敛帧数、时限）只在对应层构建时生效，其余情况保持原值。为性能做的几何简化只用在画面上看不出差别的地方：漫反射探针的光线追误差受控的代理（按 ε 简化，由画质对照把关），锐利反射和将来的路径追踪追原始几何，逐像素追踪按批准设计与实测结果选档；规模超出设备容量时逐档降级并明确提示，不悄悄降低画质（`scene-world-space-gi` design I8）。导出和 `render_view` 等光追底座就绪后才开始计帧，结果不随构建快慢变化。
+  - 默认两个后端都支持。只支持 WebGPU 的功能须经所属 Epic 修订确认，并按目标能力认领与报告缺口（`scene-world-environment` design「只支持 WebGPU 的统一规则」）。已确认只支持 WebGPU 的：实时 GI 的世界空间追踪层（`scene-world-space-gi`）及其之上的逐像素追踪层（`scene-render-quality`，容量与故障规则见 J6 和 ADR-009）。
+  - 光追（实时 GI 的世界空间追踪层、逐像素追踪层，以及将来的路径追踪）：场景的 BVH、材质表、求交、最小有限距离可见性与命中点/一阶采集着色只经光追底座（`render/trace/`）获得，每个渲染设备一份、跨导出图复用。命中点着色使用与光栅相同的材质参数和预设函数、灯光 uniform（含预曝光）和场景环境贴图，阴影朝灯光发阴影光线（屏幕外的命中点不在视锥拟合的阴影贴图覆盖范围内）；命中点的光照模型是与光栅等价的另一份实现（three 的光照模型只在材质构建时运行），由同一表面的光栅对照测试把关。只支持 WebGPU 的光追可以用 compute 写存储缓冲和存储纹理（上一条对 LUT 的限制只针对两个后端都要运行的预计算表）。DDGI 探针保持线性 FP32 历史并在全部图集写入点（常规更新、天空尺度重标定与边界拷贝）执行统一编码/解码协议，深度矩按级最大距离在平方前归一化存储并以非负方差判定 Chebyshev 可见性，几何法线与辐照度查询方向分开传递（`scene-render-quality`，具体编码参数按批准设计实测定档）。为它重新标定的常数（SSGI 增益、环境光填充、收敛帧数、时限）只在对应层构建时生效，其余情况保持原值。固定算法的探针代理须按批准的误差验证，锐利反射和将来的路径追踪使用原始几何。禁止因设备性能降低既定几何档或切换代理。导出和 `render_view` 等待目标路径就绪才计帧。若必须改变目标，按授权另起完整序列。
   - 深度语义约定（`scene-render-quality`）：所有读取深度判断背景/前景、比较遮挡或重建世界坐标的自定义与 fork 着色节点一律区分原始设备深度、近远比较深度与 view-Z 三种用途，并经统一深度辅助函数处理，不得硬编码 `depth < 1.0` 或正向深度方向，确保双后端及（若启用）反向深度行为一致。
   - 物理天空下光照按物理单位（亮度 cd/m²，平行光照度 lux，点光和聚光 cd），光源强度在送进 GPU 前乘以曝光系数（预曝光）；天空 LUT、空气透视和环境贴图等环境派生数据按「环境相对单位」存储（乘以只取决于环境的 s_env），每个观看者再乘以相对系数；天空、灯光和材质写入 HDR 缓冲前钳到 60 000。这样 RGBA16F 缓冲在正午不溢出，夜里也不下溢（`scene-world-environment` design「物理单位与曝光」）。着色代码里不写绝对亮度的常数；绝对量只出现在 `world/exposure` 和 `world/atmosphere` 的 CPU 端。
   - 环境类效果（天空、太阳光、天空光照、空气透视、体积，以及将来的云和地表效果）取同一份天体方向、大气 LUT 和曝光，不各自近似。天体位置只由文档字段算出，不读当前时间。
@@ -140,14 +135,18 @@
 | `scene.environment.fog` | `{color:#rrggbb, near>0, far>near}`（three.js `Fog`，米）或 null | 是 | null |
 | `scene.render.mode` | `"clay"` \| `"lit"` | 是 | `clay`；只影响编辑器默认显示，导出时另行指定 |
 | `scene.render.exposure_ev` | number −10…10（曝光补偿，档） | 否 | 0；只作用于 `lit`（编辑器的最终渲染、`lit` 导出、`render_view` 的 `lit`）：渲染时 three.js `toneMappingExposure = 2^exposure_ev`。白模、线稿和材质预览不受影响（修订 v10） |
-| `scene.render.engine` | `"workbench"` \| `"realtime_gi"`（渲染器） | 否 | `workbench`；只决定最终渲染怎么出图（编辑器的最终渲染、`lit` 导出、`render_view` 的 `lit`）。`workbench` 是光栅化渲染；`realtime_gi` 在其上加入屏幕空间的间接光、反射与接触阴影，并在满足上限的 WebGPU 设备上叠加世界空间追踪层（`scene-world-space-gi`）与逐像素追踪层（`scene-render-quality`：出图与静止视口逐像素光追软阴影和一阶漫反射 Final Gather，配合抗漏光探针承接多次反弹与清晰度超分/真 SSAA 累积；兼容模式、设备不支持、单 pass 失败或场景过大时按质量层降级，不改写场景），视口停止操作后自动精化收敛，导出和 `render_view` 多帧累积（`scene-webgpu-renderer` design「渲染器与显示模式」）。白模、线稿、线框和材质预览不受影响；正交视图按 `workbench` 显示。只计入 `lit` 的渲染指纹，值为 `workbench` 时不计入；`realtime_gi` 计入时连同世界空间追踪的版本号一起计入（`scene-world-space-gi` S2 为 1，`scene-render-quality` Q6 全部导出画质改动落地时升至 2），上线后已有实时 GI `lit` 导出状态变为 `stale`、重导后恢复 `current`，`workbench` 的 `lit` 和 `clay`、`line` 不受影响，指纹版本前缀不升级。`path_tracing` 由后续 Epic 加入，现在写入返回 400 |
+| `scene.render.engine` | `"workbench"` \| `"realtime_gi"`（渲染器） | 否 | `workbench`；只决定最终渲染怎么出图（编辑器的最终渲染、`lit` 导出、`render_view` 的 `lit`）。`workbench` 是光栅化渲染；`realtime_gi` 在其上加入屏幕空间的间接光、反射与接触阴影，并在具备目标能力的 WebGPU 设备上叠加世界空间追踪层（`scene-world-space-gi`）与逐像素追踪层（`scene-render-quality`：出图与静止视口逐像素光追软阴影和一阶漫反射 Final Gather，配合抗漏光探针承接多次反弹与清晰度超分/真 SSAA 累积；兼容能力明确展示，故障按 ADR-009 等质重试或报告未完成，不改写场景），视口停止操作后自动精化收敛，导出和 `render_view` 多帧累积（`scene-webgpu-renderer` design「渲染器与显示模式」）。白模、线稿、线框和材质预览不受影响；正交视图按 `workbench` 显示。只计入 `lit` 的渲染指纹，值为 `workbench` 时不计入；`realtime_gi` 计入时连同世界空间追踪的版本号一起计入（`scene-world-space-gi` S2 为 1，`scene-render-quality` Q6 全部导出画质改动落地时升至 2），上线后已有实时 GI `lit` 导出状态变为 `stale`、重导后恢复 `current`，`workbench` 的 `lit` 和 `clay`、`line` 不受影响，指纹版本前缀不升级。`path_tracing` 由后续 Epic 加入，现在写入返回 400 |
+| `scene.render.bloom_enabled` | boolean | 否 | `false`。只控制辉光，不更改下列三个值 |
+| `scene.render.bloom_strength` | number 0…1 | 否 | `0.1`。线性回加强度，0 时保留开关但无辉光 |
+| `scene.render.bloom_threshold` | number 1…16 | 否 | `2`。曝光后的线性亮度下限，以 1 为参考白，使用平滑过渡 |
+| `scene.render.bloom_radius` | number 0…1 | 否 | `0.35`。归一化扩散控制，0 为最窄，1 为最宽，按有效取景尺寸标定 |
 | `scene.render.resolution` | `"1k"` \| `"2k"` \| `"4k"` \| `"8k"`（输出分辨率） | 否 | `2k`；导出图（`clay`、`line`、`lit`）的长边分别为 1024、2048、4096、8192 px，短边按摄像机的画幅比例。不影响视口、`render_view`（JPEG，长边 1024）和缩略图。不计入渲染指纹 |
 | `scene.render.transparent_background` | boolean（透明背景） | 否 | `false`（持久化快照在值为 `false` 时省略该键、仅在 `true` 时写入 `"transparent_background": true`；场景读取接口、修订读取接口与 `read_scene` 始终补齐返回布尔值）；开启后，跟随场景设置的白模（`clay`）和材质光照（`lit`）导出图里相机直接看到天空的像素（天空、纯色背景、太阳圆盘、夜空的月亮与星星和银河）透明（`alpha = 0`），物体照旧由天空、太阳、月光、环境反射和灯光照亮，金属与镜面映出的天空保留；抗锯齿与景深边缘按覆盖率输出半透明，玻璃等透射材质与体积物件保留场景内的物理透射、折射与反射，并对空背景输出单通道 W3C `source-over` 合成用的近似标量透明度；`1k` 至 `8k` 均按选定分辨率编码为无损 `image/png`。编辑器的最终渲染模式在视口背景显示棋盘格，白模、材质预览保持原有中性灰背景，线框不变。线稿（`line`）不受影响，仍是白底 `image/png`；助手回看（`render_view`）和缩略图不受影响。助手 `export_shots` 另可按次显式指定 `transparent_background` 覆盖本设置而不改写快照（见 `data: 场景客户端任务`、`data: 导出图来源`）。计入 `clay` 和 `lit` 的渲染指纹（`line` 不计入），有效值为 `false` 时省略该键，存量导出图不因本次上线变为过时 |
 | `scene.objects[]` | 对象数组，≤ 2000 | 是 | 新建为一个内置地面 |
 | `objects[].id` | string | 是 | 见身份规则 |
 | `objects[].kind` | `"primitive"` \| `"model_instance"` \| `"light"` \| `"camera"` \| `"group"` | 是 | `model_instance` 自 C2 起可写入 |
 | `objects[].name` | string ≤ 80 字符 | 是 | 可为空串 |
-| `objects[].parent_id` | string 或 null | 是 | null 表示根；父对象必须是 `group`；不能成环 |
+| `objects[].parent_id` | string 或 null | 是 | null 表示根；可指向同一快照内任意 `kind` 对象（见 `data: 场景任意父子层级与合并模型`）；不能成环 |
 | `objects[].order` | integer ≥ 0 | 是 | 同一父对象下的兄弟顺序，兄弟之间不重复 |
 | `objects[].transform` | `{position:[3], rotation:[4]（单位四元数 x,y,z,w）, scale:[3]（每项 0.001…1000）}` | 是 | 数值有限；位置每轴 ±100000 m |
 | `objects[].visible` / `locked` | boolean | 是 | `true` / `false` |
@@ -207,6 +206,11 @@
 - **命名原则**（修订 v7）：助手要写的字段与 three.js 同名同义；three.js 没有对应字段的，保留带单位的名字（`sun_elevation_deg`、`focal_mm`、`sensor_mm`）。不接受别名，写错名字返回 400 并指出字段。变换的 `rotation` 保持四元数：three.js 里它对应 `quaternion`（three.js 的 `rotation` 是欧拉角），但两者长度不同，写错会被拒绝而不会悄悄出错，C3 试用中助手也全部写对。
 
 ### 访问模式与保证
+
+**场景后处理**。四项辉光设置属于现有 `render` 单元，所有镜头共享。表中「否」指快照可缺省。新建和旧快照读出相同默认值，API 投影见 `api: 场景辉光读写`。读取不产生修订，编辑时逐键校验、合并。持久化逐键省略等于默认的值，保留显式零、关闭时的非默认数值。不得用数值零代替字段缺失。历史恢复、撤销和重做按同一规则，不保存本地试调、GPU 数据或临时降级。
+
+**输出指纹**。先按摄像机和帧求值，再用本次显式透明覆盖或场景背景。仅当 `pass=lit`、`engine=realtime_gi`、实际背景不透明、开关开启且强度大于零时，指纹包含 `bloom` 对象，固定顺序写入 `strength`、`threshold`、`radius` 三个补齐后的值。对象存在即表示开启，数值零规范成正零。其余情况整个对象省略。放置及 `Freshness.Check` 读回均按相同规则，无本次设置变化的其他通道指纹不变。开关关闭后改参数可产生修订，但不会因参数使对应无辉光图过时。
+
 - **读当前**：按文档 ID 读文档行和当前快照；同时批量读引用的模型修订摘要（manifest、生成参数、名称提示，不含代码和地址）和图片修订摘要（宽高、MIME、是否可用，修订 v17）。图片像素由编辑器按修订另取媒体读取票据（`role = original`），不经场景接口。GLB 和缩略图由编辑器按模型修订另取媒体读取票据（C2 修改）。内置模型不在模型修订摘要里：编辑器用随代码发布的清单副本，GLB 经 `api: 读取内置模型文件` 读取（scene-pose-system 子项 3）。
 - **写**：在文档行锁内（`SELECT … FOR UPDATE`）检查单元版本 → 应用 → 校验全部不变量 → 写新快照、修订行（`actor_kind`、`run_id`、`changed_units`、`restored_from`）和引用行 → 更新文档行的 `revision` 和 `content_revision_id`。整个过程在一个事务里，失败则不产生任何修订。
 - **不变量的保证方**：
@@ -230,4 +234,68 @@
 - scene-pose-system 子项 3（蒙皮人形角色）：`objects[].model` 可以写 `{builtin}`（`data: 内置模型库`），与 `content_revision_id` 二选一。不迁移：已有物件都是 `content_revision_id`。渲染指纹按 `builtin` 的条目 ID 计入模型身份（条目发布后不变，与内容修订 ID 同样稳定），没有内置模型的场景指纹不变。OpenAPI 的场景模型引用改为二选一的两种结构。旧编辑器和旧后端都不认识 `builtin`，前后端同一版本上线，回滚只做前向修复。
 - `scene-transparent-background`：`render` 新增 `transparent_background`（缺省 `false`），经 `set_render` 按键合并读写（非布尔值或 `null` 返回 400 `validation_failed`）。不迁移：存储层（`encodeScene`）在值为 `false` 时省略该键、仅在值为 `true` 时写入 `"transparent_background": true`，而内存模型与全部读取出口（读取场景、读取历史修订、`read_scene`、冲突报告）始终返回完整布尔值；OpenAPI 的 `CreativeSceneRender` 增加必返的 `transparent_background`，`CreativeSceneRenderPatch` 增加可选的 `transparent_background`。未开启透明背景的新建或编辑场景（以及开启后又关回的最新修订）在库内不含该键，回滚到旧后端完全可读；已写入 `transparent_background: true` 的历史修订仍可能用于历史读取或恢复，关闭开关只影响新写入的修订。前后端与 worker 同版本上线，含 `true` 的修订适用既定的前向修复策略。
 - scene-pose-system 子项 4（姿态模式）：模型实例新增 `pose`，内容单元随之包含它。不迁移：没有这个字段就是静止姿势，画面与渲染指纹都不变。旧编辑器不认识 `pose`，会按静止姿势显示，前后端同一版本上线，回滚只做前向修复。
-- `scene-render-quality` Q6（实时 GI 渲染质量专项收口）：不改快照字段与 schema，全部导出画质改动与视口静止精化落地后将实时 GI `lit` 渲染指纹中的 `world_trace` 版本号从 `1` 升至 `2`。已有实时 GI `lit` 导出状态变为 `stale`、重导后恢复 `current`，工作台 `lit`、`clay`、`line` 不受影响；回滚仅导致新导出图再次提示过时，不破坏数据读写。（另：本 Epic Q1 的公共 `cubePCSS` 坡度余量缺陷修复按现行 `data: 光源尺寸`「渲染指纹」规则将 `light_model` 版本号从 `lights-v2` 升至 `lights-v3`。）
+- `scene-render-quality` Q6 在所有出图变化完成后，将实时 GI `lit` 的 `world_trace` 从 1 升至 2 一次，含透明图。旧实时 GI `lit` 变为 `stale`，重导后恢复 `current`。工作台 `lit`、`clay`、`line` 及 Q1 的 `lights-v3` 规则保持不变。之后辉光设置按有效指纹判定。旧快照无需回填，沿用场景内容修订。已持久化非默认值的当前或历史修订不能交给拒绝未知键的旧服务读取，前后端和 worker 协同发布，发生问题保留兼容读写并前向修复，禁止删键回滚。
+
+## api: ADD 场景辉光读写
+
+### 用途与权限
+
+沿用 `api: 读取场景`、`api: 提交场景命令` 和 `api: 助手场景工具的输入与写入结果` 的外壳、授权与错误。登录且具备创意空间能力的账号可读取自己的场景，回收站只读。助手沿用已有会话授权与审计。无新路由、任务参数或权限。设置与 `data: 场景文档` 中的四个同名键一一对应。
+
+### 字段与合并
+
+`GET /api/v1/creative/documents/{id}` 沿用读取场景完整响应。`scene.render`、修订、冲突快照及 `read_scene` 里的完整渲染设置均补齐下表。`POST /api/v1/creative/documents/{id}/commands` 与 `edit_scene` 使用 `set_render.render`，仅更新提供的键，不要求携带其他渲染设置。
+
+| 键 | 类型与闭区间 | CreativeSceneRender 读取 | CreativeSceneRenderPatch 写入 |
+|---|---|---|---|
+| `bloom_enabled` | boolean | 必返，缺省 false | 可选 |
+| `bloom_strength` | 有限数 0…1 | 必返，缺省 0.1 | 可选 |
+| `bloom_threshold` | 有限数 1…16 | 必返，缺省 2 | 可选 |
+| `bloom_radius` | 有限数 0…1 | 必返，缺省 0.35 | 可选 |
+
+- 写入至少一个合法渲染键，省略保留原值，显式 `false` 和合法零值生效。恢复默认同时写三个数值，不修改开关。与旧有只写动画的命令兼容。辉光只支持全局设置，不注册关键帧，带 `frame` 改变辉光值时拒绝整批，原值随同其他可动画字段提交时沿用已有全局字段规则。
+- 写入沿用 `render` 单元乐观并发、整批原子和幂等。`expected.render` 必传，`Idempotency-Key` 与 `operation_id` 一致。冲突返回 409 `creative_document_conflict`，按原流程重读解决，不覆盖其他人修改。越权 404，回收站写入 409，其他错误沿用原命令。
+- 任一新键为 null、错型、越界或出现未知键时拒绝整批，HTTP 返回 400 `validation_failed`。不得夹取越界值或把 null 当缺省。助手给出可修正的字段提示。只读、未修改值或取消操作不提交。
+- `render_view` 的 `lit` 仍取不透明图。`export_shots` 及手动导出使用有效背景，按任务的场景修订拍摄，不能采用本机未提交的预览。无需扩展客户端任务协议。
+
+### 响应与错误处理
+
+读取的四个返回字段见上表。命令成功回执沿用 `api: 提交文档命令`。
+
+| 200 回执字段 | 必返 | 说明 |
+|---|---|---|
+| `revision` | 是 | 本次提交的文档修订号，字符串 |
+| `changed_units` | 是 | 修改的单元列表，本例为 `render` |
+| `annotated_units`、`removed_units` | 是 | 标注和移除的单元列表，单独设置辉光时为空 |
+| `reset_required` | 是 | 单独设置辉光时为 false |
+
+调用方在 400 时修正字段，404 时退出无权访问的文档，回收站冲突时提示先恢复场景。版本冲突和幂等冲突按既有命令规则处理。
+
+### 提交示例
+
+将现有场景的辉光打开并调整强度，沿用原有阈值和半径。
+
+```http
+POST /api/v1/creative/documents/cwdoc_7b1d6c1e-2f0a-4c55-9a0e-3c1f5e2a9b10/commands
+Authorization: Bearer <token>
+Idempotency-Key: 5329ebcd-94fe-4c11-9095-af57c3cdee56
+Content-Type: application/json
+
+{"operation_id":"5329ebcd-94fe-4c11-9095-af57c3cdee56","client_created_at":"2026-12-15T04:00:00Z","payload":{"expected":{"render":"4"},"operations":[{"op":"set_render","render":{"bloom_enabled":true,"bloom_strength":0.15}}]}}
+```
+
+成功返回 200，重放同一请求返回原回执。
+
+```json
+{"revision":"5","changed_units":["render"],"annotated_units":[],"removed_units":[],"reset_required":false}
+```
+
+若请求把 `bloom_strength` 写为 1.2，返回 400，其他字段也不写入。
+
+```json
+{"error":{"code":"validation_failed","message":"辉光强度须在 0 到 1 之间","details":{"field":"operations[0].render.bloom_strength"}}}
+```
+
+### 兼容与发布
+
+旧请求继续按键合并。OpenAPI 同步读写模型和生成物，助手说明与界面使用同一范围。读旧快照无数据库迁移，历史修订保留非默认键。上线前排空或刷新旧渲染客户端，前后端与 worker 同版本发布。写入新字段后沿用 `data: 场景文档` 的前向修复规则。

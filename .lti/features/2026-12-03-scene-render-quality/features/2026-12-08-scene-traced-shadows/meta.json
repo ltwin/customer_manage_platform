@@ -1,0 +1,600 @@
+{
+  "uid": "6c7e026d-167b-4eda-8ad9-b4c6f55ce158",
+  "revision": 11,
+  "id": "scene-traced-shadows",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "scene-render-quality",
+  "designBinding": {
+    "version": 2,
+    "uses": [
+      "design:设计上下文",
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:关键机制",
+      "design:验证与交付",
+      "design:未决事项"
+    ],
+    "delivers": []
+  },
+  "state": "closed",
+  "createdAt": "2026-12-08T12:14:30.693Z",
+  "updatedAt": "2026-12-09T10:40:20.747Z",
+  "integration": {
+    "by": "samson",
+    "at": "2026-12-09T10:40:20.624Z",
+    "summary": "Q4 feature/scene-traced-shadows 已按 --no-ff 合入 develop，主检出完整 make check-merge（含全量后端容器测试、1515 前端单测、lint、build、generate-check）全绿，gemini-4-carbon-high 独立审查 PASS 且全部 1 P1 + 2 P2 已修复复验，Living Spec 已更新。",
+    "method": "checks",
+    "sourceCommit": "e18b72c7c266e4d815f22df47499f608e8e5bf57",
+    "targetCommit": "571f53df6c9d94e400589e1742d86754daf270b6",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "a7c823c3169834012bf777f3c95ca74037b6707a2ff880222045160a7b22df46"
+    },
+    "runs": [
+      {
+        "id": "backend-check",
+        "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+        "exitCode": 0,
+        "at": "2026-12-09T10:39:52.458Z",
+        "commit": "571f53df6c9d94e400589e1742d86754daf270b6",
+        "codeDigest": "c2f527ef73ef94190345d453c39a2e7e458605281f381d3a4bf5f488fec6354b",
+        "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+      },
+      {
+        "id": "frontend-check",
+        "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+        "exitCode": 0,
+        "at": "2026-12-09T10:40:02.716Z",
+        "commit": "571f53df6c9d94e400589e1742d86754daf270b6",
+        "codeDigest": "c2f527ef73ef94190345d453c39a2e7e458605281f381d3a4bf5f488fec6354b",
+        "tail": "…(truncated)\n118:7]\n 117 | })\n 118 | const title = (id) => node(id).locator('.cc-node-header h3').textContent()\n     :       ^^|^^\n     :         `-- 'title' is declared here\n 119 | const newIDs = async (before) => (await ids()).filter((id) => !before.includes(id))\n     `----\n  help: Consider removing this declaration.\n\n  ! eslint(no-unused-vars): Variable 'waitNew' is declared but never used. Unused variables should start with a '_'.\n     ,-[scripts/creative-node-resize.e2e.mjs:120:7]\n 119 | const newIDs = async (before) => (await ids()).filter((id) => !before.includes(id))\n 120 | const waitNew = async (before, n = 1) => {\n     :       ^^^|^^^\n     :          `-- 'waitNew' is declared here\n 121 |   for (let i = 0; i < 60; i++) {\n     `----\n  help: Consider removing this declaration.\n\n  ! eslint(no-unused-vars): Identifier 'contentUnit' is imported but never used.\n   ,-[scripts/creative-scene-dope-sheet-playback.e2e.mjs:8:45]\n 7 | import { chromium } from 'playwright'\n 8 | import { applyOps, applyPatch, contentKeys, contentUnit, placementKeys, sceneUnitChannels, unitChannels } from '../src/creative-scene/state/apply.ts'\n   :                                             ^^^^^|^^^^^\n   :                                                  `-- 'contentUnit' is imported here\n 9 | import { changedUnits } from '../src/creative-scene/state/intents.ts'\n   `----\n  help: Consider removing this import.\n\n  ! eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'.\n       ,-[scripts/creative-scene.e2e.mjs:14700:7]\n 14699 | const wall = gid('wall')\n 14700 | const card = gid('card')\n       :       ^^|^\n       :         `-- 'card' is declared here\n 14701 | const markerOf = (n, frame, camera = camA, name = '') => ({ id: `smk_${String(n).padStart(21, '0')}`, name, frame, camera_object_id: camera })\n       `----\n  help: Consider removing this declaration.\n\nFound 26 warnings and 0 errors.\nFinished in 80ms on 782 files with 103 rules using 12 threads."
+      },
+      {
+        "id": "frontend-test",
+        "command": "make test-frontend",
+        "exitCode": 0,
+        "at": "2026-12-09T10:40:16.092Z",
+        "commit": "571f53df6c9d94e400589e1742d86754daf270b6",
+        "codeDigest": "c2f527ef73ef94190345d453c39a2e7e458605281f381d3a4bf5f488fec6354b",
+        "tail": "…(truncated)\n stays bounded (0.759125ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.423292ms)\n(node:52466) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (14.937917ms)\n✔ reconnects resume from the caller cursor (1176.388125ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2282.4435ms)\n(node:52467) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (12.738125ms)\n✔ working windows count as active; idle hours around them collapse (6.443416ms)\n✔ overnight slots keep their hours active before the working window (5.481ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (3.351583ms)\n✔ filtered-out slot types do not count as active (5.367375ms)\n✔ cancelled shoots are ignored unless explicitly shown (3.090334ms)\n✔ idle runs shorter than two hours do not collapse (3.856333ms)\n✔ segments cover the timeline and honour expanded keys (0.160708ms)\n✔ weekCollapseBandKey is stable across weeks (0.066208ms)\n✔ scale maps minutes through collapsed bands (0.178333ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.052166ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (0.575875ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.717375ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.036458ms)\n✔ cross-month week headings disclose the month of each date (0.045625ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.370833ms)\nℹ tests 1515\nℹ suites 0\nℹ pass 1515\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 12855.020459"
+      },
+      {
+        "id": "generate-check",
+        "command": "make generate-check",
+        "exitCode": 0,
+        "at": "2026-12-09T10:40:18.054Z",
+        "commit": "571f53df6c9d94e400589e1742d86754daf270b6",
+        "codeDigest": "c2f527ef73ef94190345d453c39a2e7e458605281f381d3a4bf5f488fec6354b",
+        "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [172ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin"
+      }
+    ]
+  },
+  "risk": {
+    "factors": [
+      "perf-sensitive",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-12-08T12:51:30.230Z",
+      "contentHash": "1a631d0809531d59"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-12-08T12:51:30.230Z",
+      "contentHash": "3553b877aa4f015e"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "baseline": {
+    "commit": "5238396f8c97787d0dfb83c5a464505e4ebf7ff1",
+    "at": "2026-12-08T12:54:28.760Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "2b2579ec035febf6418ebe04570b45819017cb91f96c6472ea4ef523d5497a92"
+    },
+    "preExisting": [
+      ".lti/snapshots/2b2579ec035febf6418ebe04570b45819017cb91f96c6472ea4ef523d5497a92.json"
+    ]
+  },
+  "verify": [
+    {
+      "by": "antigravity",
+      "at": "2026-12-08T15:39:30.341Z",
+      "assessment": {
+        "method": "deferred",
+        "limitations": "1) AC-Q4-3 owner 并排目视审图（6 张并排对比图）待本轮人工确认；2) 2011万面压力场景完整 shoot() 实测 Q4 35.58s vs 基线 34.96s（+0.63s/+1.8%，因 Q3 估算遗漏第二趟 lit 20M面光栅）；3) Epic U8 低性能设备补测延后，engines.ts 保守维持 slack=8 不降采样；4) 主检出 make check-merge 待 owner 验收同意合并时执行。",
+        "followUp": "owner 在本轮验收审阅 6 张并排对比图并决定是否接受；合回 develop 前在主检出执行 make check-merge；后续获得低性能设备后按 Q3 thresholds.md §3 补测校准 slack。",
+        "coverage": [
+          {
+            "criterionId": "AC-53a6e1ad6a8c",
+            "status": "verified",
+            "evidence": "make check-frontend (1514/1514 pass, 0 errors): frontend/scripts/creative-scene-traced-shadows.test.ts, creative-scene-trace.test.ts, creative-scene-gi.test.ts"
+          },
+          {
+            "criterionId": "AC-9a2c5a6aa7a9",
+            "status": "verified",
+            "evidence": "creative-scene-traced-shadows.test.ts covers reversed traversal vs creation order, standIn clones, intensity 0<->positive toggle without shader change, 4<->5 slot maskCount transition, and layer filtering; tables.ts lightIndexOf verified"
+          },
+          {
+            "criterionId": "AC-86a2cf39eb9b",
+            "status": "verified",
+            "evidence": "creative-scene-traced-shadows.test.ts verifies TracedShadowBinding creates 2 distinct-uuid 1x1 white DataTextures and 5+ light WGSL compiles separate mask0/mask1 bindings without aliasing"
+          },
+          {
+            "criterionId": "AC-b6dbfa22ce6a",
+            "status": "verified",
+            "evidence": "creative-scene-traced-shadows.test.ts verifies clampSampleIndex negative warmup clamping, CP-R2 determinism for k=0..63, size=0 seed invariance, and visibility.ts d<=1mm finite empty-segment guard"
+          },
+          {
+            "criterionId": "AC-5b1a18f5bdda",
+            "status": "verified",
+            "evidence": "M4 Pro Metal WebGPU E2E SCENE_E2E_Q4_ORDER=1 (q4-order-budget.json, 0 console/GPU errors)"
+          },
+          {
+            "criterionId": "AC-b5fe8ee6a694",
+            "status": "verified",
+            "evidence": "q4-order-budget.json: strict prepass->shadowMask->lit 1x/frame across cold shot 1, shot 2, shot 3, 4->5->8 & reversed transitions, and probesOff (world=null, trace ready, meanLuma=170.33)"
+          },
+          {
+            "criterionId": "AC-fcb48ba47047",
+            "status": "verified",
+            "evidence": "q4-order-budget.json: opaqueShadowDepthBindings=0, glassShadowDepthBindings=4, shadowMaskTex=[4,4,4], material=9/16, trace=16/16, composite=15/16, maxAllFragmentTextures=16/16, 0 GPU validation errors"
+          },
+          {
+            "criterionId": "AC-217f21f6835a",
+            "status": "verified",
+            "evidence": "q4-order-budget.json: shot2MaterialRecompiles=0; mem1===mem2===mem3 byte-identical (42 programs, 9 RTs, 28 textures, 251 UBOs, 197523875 bytes)"
+          },
+          {
+            "criterionId": "AC-88a9954c6920",
+            "status": "verified",
+            "evidence": "M4 Pro Metal WebGPU E2E SCENE_E2E_Q4_QUALITY=1 (q4-quality-accuracy.json, 0 console/GPU errors)"
+          },
+          {
+            "criterionId": "AC-1b55ba787799",
+            "status": "verified",
+            "evidence": "q4-quality-accuracy.json 64f vs 1024-sample ref: hard-surface-closeup MAE=0.00482 (>0.10=0.001%, max |bias|=0.00024, max ROI MAE=0.01043); grounded-objects MAE=0.00158 (>0.10=0%, max |bias|=0.00015, max ROI MAE=0.00650); area-studio MAE=0.00039 (>0.10=0%, max |bias|=0.00003, max ROI MAE=0.00011)"
+          },
+          {
+            "criterionId": "AC-10a3dc562720",
+            "status": "verified",
+            "evidence": "q4-quality-accuracy.json: size0Binary exact (zero=15996, one=158596, mid=0); csmFar85m shadowed=5549 px beyond CSM far plane"
+          },
+          {
+            "criterionId": "AC-e74f28ab1516",
+            "status": "verified",
+            "evidence": "q4-quality-accuracy.json: 64-seg cylinder stripeOsc=0 & concaveDark=5320 px; elevated plane@1 underPlaneOnlyVis=1.0 / underSolidBehindVis=0.0; closePointLight(0.5mm) centerVis=1.0; clipCutout openHalfLit=3623 / backedHalfLit=0"
+          },
+          {
+            "criterionId": "AC-194df250f992",
+            "status": "verified",
+            "evidence": "q4-quality-accuracy.json: 600k-tri curved stress Tier-2 proxy (lift=3mm) falseSelfShadow=0.0256%<=0.10% & MAE=0.00372<=0.005; hard-surface-closeup proxy-vs-orig at 1mm MAE=0.00050 & falseSelfShadow=0.0002% (3mm vs 1mm grazing lift delta 0.00879 documented in q4-verification.md)"
+          },
+          {
+            "criterionId": "AC-5ff9b1ebb430",
+            "status": "deferred",
+            "evidence": "6 side-by-side comparison PNGs generated in discovery/research/screenshots/compare-*.png; pending owner visual inspection at this acceptance gate"
+          },
+          {
+            "criterionId": "AC-7761cdcbfbeb",
+            "status": "verified",
+            "evidence": "M4 Pro Metal WebGPU E2E SCENE_E2E_Q4_COMPAT=1 (q4-volumes-compat-j6.json) + creative-scene-builds.test.ts 5-timing export recovery tests"
+          },
+          {
+            "criterionId": "AC-8cafa349b406",
+            "status": "verified",
+            "evidence": "q4-volumes-compat-j6.json (+ post-freezeShadows W5 re-run): W5 cold-start opaque+volume god-ray beam=57.95 vs bar=52.82 & colored floor transmittance 83.38->73.29 with B/R shift >1.15x"
+          },
+          {
+            "criterionId": "AC-3837a95cbbad",
+            "status": "verified",
+            "evidence": "q4-volumes-compat-j6.json: transparent PNG skyMaxA=0/skyMaxRGB=0/nonFinite=0/badPremul=0; hidden-tab double-export cornell (1 cam) & grounded-objects (2 cams) maxChDiff=0 & SHA-256 hashEqual=true; forced WebGL2 0 errors"
+          },
+          {
+            "criterionId": "AC-35e5b1170763",
+            "status": "verified",
+            "evidence": "creative-scene-builds.test.ts 5-timing/abort/deadline/budget-exhaustion unit tests + q4-volumes-compat-j6.json real Metal GPU breakShadowMaskPipeline (shadowFallback=true, worldStillReady=true, meanLuma=182.42, RenderPanel shows SHADOW_FALLBACK_NOTICE with 0 technical terms; trace_original triggers TraceBase.fail())"
+          },
+          {
+            "criterionId": "AC-655e373e9457",
+            "status": "verified",
+            "evidence": "q4-volumes-compat-j6.json flat-matte residual noise: cornell 64f=0.309%/16f=0.579%, grounded-objects 64f=0.115%/16f=0.213% (well below 5%/8%)"
+          },
+          {
+            "criterionId": "AC-da85742f5dc3",
+            "status": "verified",
+            "evidence": "M4 Pro Metal WebGPU E2E SCENE_E2E_Q4_PERF=1 (q4-perf-benchmark.json, 0 console/GPU errors) + lti verify --run"
+          },
+          {
+            "criterionId": "AC-f04362787beb",
+            "status": "verified",
+            "evidence": "q4-perf-benchmark.json: 2K 64f 5.07-8.72s<=12s; 1K 16f warm2 2.62-2.86s<=3s (cold 2.70-3.31s); 2x Q3-spec viewport warm p50 8.3-16.7ms<=25ms; 20.11M-tri stress Q4 35.58s vs Baseline 34.96s (+0.63s/+1.8%, disclosed in q4-verification.md); engines.ts worldNs=14/slack=8/PICTURE_AFTER_WARMUP='update' (U8 low-end device deferred)"
+          },
+          {
+            "criterionId": "AC-b95b7e0ce5e2",
+            "status": "deferred",
+            "evidence": "make check-frontend & lti verify --run (backend-check/frontend-check/frontend-test/generate-check) all green on worktree commit f0944153; main-checkout make check-merge deferred to merge step after owner approval"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests"
+      ],
+      "summary": "Q4 scene-traced-shadows 全部 6 项任务、4 项仓库配置门禁（lti verify --run: backend-check/frontend-check/frontend-test 1514 pass/generate-check）及 4 组 M4 Pro 本机 Metal WebGPU 串行实测全部通过；待 owner 审阅并排对比图与两项透明披露项并决定是否验收通过。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "56a935a04ffbdc3875a4c3eb030b1c39b89a1ef191ee6b2a82b0e25a99855ea4"
+      }
+    },
+    {
+      "by": "antigravity",
+      "at": "2026-12-09T09:22:09.171Z",
+      "assessment": {
+        "method": "deferred",
+        "limitations": "1) AC-Q4-3 owner 并排目视审图（6 张并排对比图）待本轮人工确认；2) 2011万面压力场景完整 shoot() 实测 Q4 35.58s vs 基线 34.96s（+0.63s/+1.8%，因 Q3 估算遗漏第二趟 lit 20M面光栅）；3) Epic U8 低性能设备补测延后，engines.ts 保守维持 slack=8 不降采样；4) 主检出 make check-merge 待 owner 验收同意合并时执行。",
+        "followUp": "owner 在本轮验收审阅 6 张并排对比图并决定是否接受；合回 develop 前在主检出执行 make check-merge；后续获得低性能设备后按 Q3 thresholds.md §3 补测校准 slack。",
+        "coverage": [
+          {
+            "criterionId": "AC-53a6e1ad6a8c",
+            "status": "verified",
+            "evidence": "make check-frontend (1515/1515 pass, 0 errors, incl. Gemini 4 Carbon High P1/P2 review fixes): frontend/scripts/creative-scene-traced-shadows.test.ts, creative-scene-trace.test.ts, creative-scene-gi.test.ts"
+          },
+          {
+            "criterionId": "AC-9a2c5a6aa7a9",
+            "status": "verified",
+            "evidence": "creative-scene-traced-shadows.test.ts covers reversed traversal vs creation order, standIn clones, intensity 0<->positive toggle without shader change, 4<->5 slot maskCount transition, and layer filtering; tables.ts lightIndexOf verified"
+          },
+          {
+            "criterionId": "AC-86a2cf39eb9b",
+            "status": "verified",
+            "evidence": "creative-scene-traced-shadows.test.ts verifies TracedShadowBinding creates 2 distinct-uuid 1x1 white DataTextures and 5+ light WGSL compiles separate mask0/mask1 bindings without aliasing"
+          },
+          {
+            "criterionId": "AC-b6dbfa22ce6a",
+            "status": "verified",
+            "evidence": "creative-scene-traced-shadows.test.ts verifies clampSampleIndex negative warmup clamping, CP-R2 determinism for k=0..63, size=0 seed invariance, and visibility.ts d<=1mm finite empty-segment guard"
+          },
+          {
+            "criterionId": "AC-5b1a18f5bdda",
+            "status": "verified",
+            "evidence": "M4 Pro Metal WebGPU E2E SCENE_E2E_Q4_ORDER=1 (q4-order-budget.json, 0 console/GPU errors)"
+          },
+          {
+            "criterionId": "AC-b5fe8ee6a694",
+            "status": "verified",
+            "evidence": "q4-order-budget.json: strict prepass->shadowMask->lit 1x/frame across cold shot 1, shot 2, shot 3, 4->5->8 & reversed transitions, and probesOff (world=null, trace ready, meanLuma=170.33)"
+          },
+          {
+            "criterionId": "AC-fcb48ba47047",
+            "status": "verified",
+            "evidence": "q4-order-budget.json: opaqueShadowDepthBindings=0, glassShadowDepthBindings=4, shadowMaskTex=[4,4,4], material=9/16, trace=16/16, composite=15/16, maxAllFragmentTextures=16/16, 0 GPU validation errors"
+          },
+          {
+            "criterionId": "AC-217f21f6835a",
+            "status": "verified",
+            "evidence": "q4-order-budget.json: shot2MaterialRecompiles=0; mem1===mem2===mem3 byte-identical (42 programs, 9 RTs, 28 textures, 251 UBOs, 197523875 bytes)"
+          },
+          {
+            "criterionId": "AC-88a9954c6920",
+            "status": "verified",
+            "evidence": "M4 Pro Metal WebGPU E2E SCENE_E2E_Q4_QUALITY=1 (q4-quality-accuracy.json, 0 console/GPU errors)"
+          },
+          {
+            "criterionId": "AC-1b55ba787799",
+            "status": "verified",
+            "evidence": "q4-quality-accuracy.json 64f vs 1024-sample ref: hard-surface-closeup MAE=0.00482 (>0.10=0.001%, max |bias|=0.00024, max ROI MAE=0.01043); grounded-objects MAE=0.00158 (>0.10=0%, max |bias|=0.00015, max ROI MAE=0.00650); area-studio MAE=0.00039 (>0.10=0%, max |bias|=0.00003, max ROI MAE=0.00011)"
+          },
+          {
+            "criterionId": "AC-10a3dc562720",
+            "status": "verified",
+            "evidence": "q4-quality-accuracy.json: size0Binary exact (zero=15996, one=158596, mid=0); csmFar85m shadowed=5549 px beyond CSM far plane"
+          },
+          {
+            "criterionId": "AC-e74f28ab1516",
+            "status": "verified",
+            "evidence": "q4-quality-accuracy.json: 64-seg cylinder stripeOsc=0 & concaveDark=5320 px; elevated plane@1 underPlaneOnlyVis=1.0 / underSolidBehindVis=0.0; closePointLight(0.5mm) centerVis=1.0; clipCutout openHalfLit=3623 / backedHalfLit=0"
+          },
+          {
+            "criterionId": "AC-194df250f992",
+            "status": "verified",
+            "evidence": "q4-quality-accuracy.json: 600k-tri curved stress Tier-2 proxy (lift=3mm) falseSelfShadow=0.0256%<=0.10% & MAE=0.00372<=0.005; hard-surface-closeup proxy-vs-orig at 1mm MAE=0.00050 & falseSelfShadow=0.0002% (3mm vs 1mm grazing lift delta 0.00879 documented in q4-verification.md)"
+          },
+          {
+            "criterionId": "AC-5ff9b1ebb430",
+            "status": "deferred",
+            "evidence": "6 side-by-side comparison PNGs generated in discovery/research/screenshots/compare-*.png; pending owner visual inspection at this acceptance gate"
+          },
+          {
+            "criterionId": "AC-7761cdcbfbeb",
+            "status": "verified",
+            "evidence": "M4 Pro Metal WebGPU E2E SCENE_E2E_Q4_COMPAT=1 (q4-volumes-compat-j6.json) + creative-scene-builds.test.ts 5-timing export recovery tests"
+          },
+          {
+            "criterionId": "AC-8cafa349b406",
+            "status": "verified",
+            "evidence": "q4-volumes-compat-j6.json (+ post-freezeShadows W5 re-run): W5 cold-start opaque+volume god-ray beam=57.95 vs bar=52.82 & colored floor transmittance 83.38->73.29 with B/R shift >1.15x"
+          },
+          {
+            "criterionId": "AC-3837a95cbbad",
+            "status": "verified",
+            "evidence": "q4-volumes-compat-j6.json: transparent PNG skyMaxA=0/skyMaxRGB=0/nonFinite=0/badPremul=0; hidden-tab double-export cornell (1 cam) & grounded-objects (2 cams) maxChDiff=0 & SHA-256 hashEqual=true; forced WebGL2 0 errors"
+          },
+          {
+            "criterionId": "AC-35e5b1170763",
+            "status": "verified",
+            "evidence": "creative-scene-builds.test.ts 5-timing/abort/deadline/budget-exhaustion unit tests + q4-volumes-compat-j6.json real Metal GPU breakShadowMaskPipeline (shadowFallback=true, worldStillReady=true, meanLuma=182.42, RenderPanel shows SHADOW_FALLBACK_NOTICE with 0 technical terms; trace_original triggers TraceBase.fail())"
+          },
+          {
+            "criterionId": "AC-655e373e9457",
+            "status": "verified",
+            "evidence": "q4-volumes-compat-j6.json flat-matte residual noise: cornell 64f=0.309%/16f=0.579%, grounded-objects 64f=0.115%/16f=0.213% (well below 5%/8%)"
+          },
+          {
+            "criterionId": "AC-da85742f5dc3",
+            "status": "verified",
+            "evidence": "M4 Pro Metal WebGPU E2E SCENE_E2E_Q4_PERF=1 (q4-perf-benchmark.json, 0 console/GPU errors) + lti verify --run"
+          },
+          {
+            "criterionId": "AC-f04362787beb",
+            "status": "verified",
+            "evidence": "q4-perf-benchmark.json: 2K 64f 5.07-8.72s<=12s; 1K 16f warm2 2.62-2.86s<=3s (cold 2.70-3.31s); 2x Q3-spec viewport warm p50 8.3-16.7ms<=25ms; 20.11M-tri stress Q4 35.58s vs Baseline 34.96s (+0.63s/+1.8%, disclosed in q4-verification.md); engines.ts worldNs=14/slack=8/PICTURE_AFTER_WARMUP='update' (U8 low-end device deferred)"
+          },
+          {
+            "criterionId": "AC-b95b7e0ce5e2",
+            "status": "deferred",
+            "evidence": "make check-frontend & lti verify --run (backend-check/frontend-check/frontend-test 1515 pass/generate-check) all green on worktree commit 40c844af after Gemini 4 Carbon High code review fixes; main-checkout make check-merge deferred to merge step after owner approval"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "review",
+        "spec",
+        "tests"
+      ],
+      "summary": "已完成 gemini-4-carbon-high 独立代码与契约审查（review: PASS, 0 P0 / 0 契约违反），核实并修复 1 P1（SunCascades 冻结短路）+ 2 P2（W5 体积 renderGroup uniform 复用、shadowFallbackNote 状态迁移单测与 E2E 清理），提交 40c844af 后全部 4 项仓库门禁（1515/1515 前端单测 + Go + generate-check）与受影响 Metal WebGPU 验证全绿；待 owner 最终验收签字。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "db8e729677b2f276778141706268e78f26e97a9a3787648624af3d5768545715"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-09T10:27:20.146Z",
+      "assessment": {
+        "method": "deferred",
+        "limitations": "1) 2011万面压力场景完整 shoot() 实测 Q4 35.58s vs 基线 34.96s（+0.63s/+1.8%，Q3 估算遗漏第二趟 lit 20M面光栅），owner 已接受；2) Epic U8 低性能设备补测延后，engines.ts 保守维持 slack=8 不降采样；3) 主检出 make check-merge 将在合入 develop 时立即执行。",
+        "followUp": "合回 develop 时在主检出执行 make check-merge 与 lti workspace integrate；后续获得低性能设备后按 Q3 thresholds.md §3 补测校准 engines.ts slack。",
+        "coverage": [
+          {
+            "criterionId": "AC-53a6e1ad6a8c",
+            "status": "verified",
+            "evidence": "make check-frontend (1515/1515 pass, 0 errors, incl. Gemini 4 Carbon High P1/P2 review fixes): frontend/scripts/creative-scene-traced-shadows.test.ts, creative-scene-trace.test.ts, creative-scene-gi.test.ts"
+          },
+          {
+            "criterionId": "AC-9a2c5a6aa7a9",
+            "status": "verified",
+            "evidence": "creative-scene-traced-shadows.test.ts covers reversed traversal vs creation order, standIn clones, intensity 0<->positive toggle without shader change, 4<->5 slot maskCount transition, and layer filtering; tables.ts lightIndexOf verified"
+          },
+          {
+            "criterionId": "AC-86a2cf39eb9b",
+            "status": "verified",
+            "evidence": "creative-scene-traced-shadows.test.ts verifies TracedShadowBinding creates 2 distinct-uuid 1x1 white DataTextures and 5+ light WGSL compiles separate mask0/mask1 bindings without aliasing"
+          },
+          {
+            "criterionId": "AC-b6dbfa22ce6a",
+            "status": "verified",
+            "evidence": "creative-scene-traced-shadows.test.ts verifies clampSampleIndex negative warmup clamping, CP-R2 determinism for k=0..63, size=0 seed invariance, and visibility.ts d<=1mm finite empty-segment guard"
+          },
+          {
+            "criterionId": "AC-5b1a18f5bdda",
+            "status": "verified",
+            "evidence": "M4 Pro Metal WebGPU E2E SCENE_E2E_Q4_ORDER=1 (q4-order-budget.json, 0 console/GPU errors)"
+          },
+          {
+            "criterionId": "AC-b5fe8ee6a694",
+            "status": "verified",
+            "evidence": "q4-order-budget.json: strict prepass->shadowMask->lit 1x/frame across cold shot 1, shot 2, shot 3, 4->5->8 & reversed transitions, and probesOff (world=null, trace ready, meanLuma=170.33)"
+          },
+          {
+            "criterionId": "AC-fcb48ba47047",
+            "status": "verified",
+            "evidence": "q4-order-budget.json: opaqueShadowDepthBindings=0, glassShadowDepthBindings=4, shadowMaskTex=[4,4,4], material=9/16, trace=16/16, composite=15/16, maxAllFragmentTextures=16/16, 0 GPU validation errors"
+          },
+          {
+            "criterionId": "AC-217f21f6835a",
+            "status": "verified",
+            "evidence": "q4-order-budget.json: shot2MaterialRecompiles=0; mem1===mem2===mem3 byte-identical (42 programs, 9 RTs, 28 textures, 251 UBOs, 197523875 bytes)"
+          },
+          {
+            "criterionId": "AC-88a9954c6920",
+            "status": "verified",
+            "evidence": "M4 Pro Metal WebGPU E2E SCENE_E2E_Q4_QUALITY=1 (q4-quality-accuracy.json, 0 console/GPU errors)"
+          },
+          {
+            "criterionId": "AC-1b55ba787799",
+            "status": "verified",
+            "evidence": "q4-quality-accuracy.json 64f vs 1024-sample ref: hard-surface-closeup MAE=0.00482 (>0.10=0.001%, max |bias|=0.00024, max ROI MAE=0.01043); grounded-objects MAE=0.00158 (>0.10=0%, max |bias|=0.00015, max ROI MAE=0.00650); area-studio MAE=0.00039 (>0.10=0%, max |bias|=0.00003, max ROI MAE=0.00011)"
+          },
+          {
+            "criterionId": "AC-10a3dc562720",
+            "status": "verified",
+            "evidence": "q4-quality-accuracy.json: size0Binary exact (zero=15996, one=158596, mid=0); csmFar85m shadowed=5549 px beyond CSM far plane"
+          },
+          {
+            "criterionId": "AC-e74f28ab1516",
+            "status": "verified",
+            "evidence": "q4-quality-accuracy.json: 64-seg cylinder stripeOsc=0 & concaveDark=5320 px; elevated plane@1 underPlaneOnlyVis=1.0 / underSolidBehindVis=0.0; closePointLight(0.5mm) centerVis=1.0; clipCutout openHalfLit=3623 / backedHalfLit=0"
+          },
+          {
+            "criterionId": "AC-194df250f992",
+            "status": "verified",
+            "evidence": "q4-quality-accuracy.json: 600k-tri curved stress Tier-2 proxy (lift=3mm) falseSelfShadow=0.0256%<=0.10% & MAE=0.00372<=0.005; hard-surface-closeup proxy-vs-orig at 1mm MAE=0.00050 & falseSelfShadow=0.0002% (3mm vs 1mm grazing lift delta 0.00879 documented in q4-verification.md)"
+          },
+          {
+            "criterionId": "AC-5ff9b1ebb430",
+            "status": "verified",
+            "evidence": "Owner samson reviewed 6 side-by-side comparison PNGs (discovery/research/screenshots/compare-*.png) and Gemini 4 Carbon High independent code review + fixes (40c844af), and approved acceptance"
+          },
+          {
+            "criterionId": "AC-7761cdcbfbeb",
+            "status": "verified",
+            "evidence": "M4 Pro Metal WebGPU E2E SCENE_E2E_Q4_COMPAT=1 (q4-volumes-compat-j6.json) + creative-scene-builds.test.ts 5-timing export recovery tests"
+          },
+          {
+            "criterionId": "AC-8cafa349b406",
+            "status": "verified",
+            "evidence": "q4-volumes-compat-j6.json (+ post-freezeShadows W5 re-run): W5 cold-start opaque+volume god-ray beam=57.95 vs bar=52.82 & colored floor transmittance 83.38->73.29 with B/R shift >1.15x"
+          },
+          {
+            "criterionId": "AC-3837a95cbbad",
+            "status": "verified",
+            "evidence": "q4-volumes-compat-j6.json: transparent PNG skyMaxA=0/skyMaxRGB=0/nonFinite=0/badPremul=0; hidden-tab double-export cornell (1 cam) & grounded-objects (2 cams) maxChDiff=0 & SHA-256 hashEqual=true; forced WebGL2 0 errors"
+          },
+          {
+            "criterionId": "AC-35e5b1170763",
+            "status": "verified",
+            "evidence": "creative-scene-builds.test.ts 5-timing/abort/deadline/budget-exhaustion unit tests + q4-volumes-compat-j6.json real Metal GPU breakShadowMaskPipeline (shadowFallback=true, worldStillReady=true, meanLuma=182.42, RenderPanel shows SHADOW_FALLBACK_NOTICE with 0 technical terms; trace_original triggers TraceBase.fail())"
+          },
+          {
+            "criterionId": "AC-655e373e9457",
+            "status": "verified",
+            "evidence": "q4-volumes-compat-j6.json flat-matte residual noise: cornell 64f=0.309%/16f=0.579%, grounded-objects 64f=0.115%/16f=0.213% (well below 5%/8%)"
+          },
+          {
+            "criterionId": "AC-da85742f5dc3",
+            "status": "verified",
+            "evidence": "M4 Pro Metal WebGPU E2E SCENE_E2E_Q4_PERF=1 (q4-perf-benchmark.json, 0 console/GPU errors) + lti verify --run"
+          },
+          {
+            "criterionId": "AC-f04362787beb",
+            "status": "verified",
+            "evidence": "q4-perf-benchmark.json: 2K 64f 5.07-8.72s<=12s; 1K 16f warm2 2.62-2.86s<=3s (cold 2.70-3.31s); 2x Q3-spec viewport warm p50 8.3-16.7ms<=25ms; 20.11M-tri stress Q4 35.58s vs Baseline 34.96s (+0.63s/+1.8%, disclosed in q4-verification.md); engines.ts worldNs=14/slack=8/PICTURE_AFTER_WARMUP='update' (U8 low-end device deferred)"
+          },
+          {
+            "criterionId": "AC-b95b7e0ce5e2",
+            "status": "deferred",
+            "evidence": "make check-frontend & lti verify --run (backend-check/frontend-check/frontend-test 1515 pass/generate-check) all green on worktree commit 40c844af after Gemini 4 Carbon High code review fixes; main-checkout make check-merge deferred to merge step after owner approval"
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "review",
+        "spec",
+        "tests"
+      ],
+      "summary": "Owner samson 确认验收通过：4 项仓库门禁（1515/1515 前端单测 + Go + generate-check）、4 组 M4 Pro Metal WebGPU 实测、6 张并排对比图、两项透明披露及 gemini-4-carbon-high 独立代码审查与修复（40c844af）均达标，允许收尾合入 develop。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "db8e729677b2f276778141706268e78f26e97a9a3787648624af3d5768545715"
+      }
+    }
+  ],
+  "checkRuns": [
+    {
+      "id": "backend-check",
+      "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+      "exitCode": 0,
+      "at": "2026-12-08T15:37:31.293Z",
+      "commit": "f0944153f7900a6e7fbc735bf09dac23d54952dd",
+      "codeDigest": "6c3c779e78e270f4346b651dad72e9e4c644a1de7fa02a825e6862ebc316cf9f",
+      "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+    },
+    {
+      "id": "frontend-check",
+      "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+      "exitCode": 0,
+      "at": "2026-12-08T15:37:44.696Z",
+      "commit": "f0944153f7900a6e7fbc735bf09dac23d54952dd",
+      "codeDigest": "6c3c779e78e270f4346b651dad72e9e4c644a1de7fa02a825e6862ebc316cf9f",
+      "tail": "…(truncated)\neative-scene-dope-sheet-playback.e2e.mjs:8:45]\n 7 | import { chromium } from 'playwright'\n 8 | import { applyOps, applyPatch, contentKeys, contentUnit, placementKeys, sceneUnitChannels, unitChannels } from '../src/creative-scene/state/apply.ts'\n   :                                             ^^^^^|^^^^^\n   :                                                  `-- 'contentUnit' is imported here\n 9 | import { changedUnits } from '../src/creative-scene/state/intents.ts'\n   `----\n  help: Consider removing this import.\n\n  ! eslint(no-unused-vars): Variable 'cards' is declared but never used. Unused variables should start with a '_'.\n     ,-[scripts/creative-projects.e2e.mjs:129:7]\n 128 | }\n 129 | const cards = () => page.locator('.pp-card')\n     :       ^^|^^\n     :         `-- 'cards' is declared here\n 130 | const names = () => page.locator('.pp-card .pp-title strong').allInnerTexts()\n     `----\n  help: Consider removing this declaration.\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n   ,-[src/creative-canvas/assets/AssetDescriptionInput.tsx:4:17]\n 3 | export const ASSET_DESCRIPTION_LIMIT = 1000\n 4 | export function assetDescriptionError(value: string): string | null {\n   :                 ^^^^^^^^^^^^^^^^^^^^^\n 5 |   const count = Array.from(value).length\n   `----\n\n  ! eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'.\n       ,-[scripts/creative-scene.e2e.mjs:14700:7]\n 14699 | const wall = gid('wall')\n 14700 | const card = gid('card')\n       :       ^^|^\n       :         `-- 'card' is declared here\n 14701 | const markerOf = (n, frame, camera = camA, name = '') => ({ id: `smk_${String(n).padStart(21, '0')}`, name, frame, camera_object_id: camera })\n       `----\n  help: Consider removing this declaration.\n\nFound 26 warnings and 0 errors.\nFinished in 73ms on 782 files with 103 rules using 12 threads."
+    },
+    {
+      "id": "frontend-test",
+      "command": "make test-frontend",
+      "exitCode": 0,
+      "at": "2026-12-08T15:38:02.159Z",
+      "commit": "f0944153f7900a6e7fbc735bf09dac23d54952dd",
+      "codeDigest": "6c3c779e78e270f4346b651dad72e9e4c644a1de7fa02a825e6862ebc316cf9f",
+      "tail": "…(truncated)\ntays bounded (0.529959ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.437167ms)\n(node:19314) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (48.385917ms)\n✔ reconnects resume from the caller cursor (1179.362125ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2108.979417ms)\n(node:19315) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (23.564166ms)\n✔ working windows count as active; idle hours around them collapse (9.815459ms)\n✔ overnight slots keep their hours active before the working window (9.764291ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (3.951541ms)\n✔ filtered-out slot types do not count as active (5.716834ms)\n✔ cancelled shoots are ignored unless explicitly shown (8.711167ms)\n✔ idle runs shorter than two hours do not collapse (4.275167ms)\n✔ segments cover the timeline and honour expanded keys (0.178083ms)\n✔ weekCollapseBandKey is stable across weeks (0.06975ms)\n✔ scale maps minutes through collapsed bands (0.200208ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.05775ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (1.736167ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.824458ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.067334ms)\n✔ cross-month week headings disclose the month of each date (0.064208ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.450541ms)\nℹ tests 1514\nℹ suites 0\nℹ pass 1514\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 16105.23125"
+    },
+    {
+      "id": "generate-check",
+      "command": "make generate-check",
+      "exitCode": 0,
+      "at": "2026-12-08T15:38:07.338Z",
+      "commit": "f0944153f7900a6e7fbc735bf09dac23d54952dd",
+      "codeDigest": "6c3c779e78e270f4346b651dad72e9e4c644a1de7fa02a825e6862ebc316cf9f",
+      "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [179.3ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin"
+    },
+    {
+      "id": "backend-check",
+      "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+      "exitCode": 0,
+      "at": "2026-12-09T09:20:41.766Z",
+      "commit": "40c844af54d8699f8f6e9c5950b7f729d9d43f67",
+      "codeDigest": "c2f527ef73ef94190345d453c39a2e7e458605281f381d3a4bf5f488fec6354b",
+      "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+    },
+    {
+      "id": "frontend-check",
+      "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+      "exitCode": 0,
+      "at": "2026-12-09T09:20:55.266Z",
+      "commit": "40c844af54d8699f8f6e9c5950b7f729d9d43f67",
+      "codeDigest": "c2f527ef73ef94190345d453c39a2e7e458605281f381d3a4bf5f488fec6354b",
+      "tail": "…(truncated)\nuntCenterContext.tsx:116:17]\n 115 | \n 116 | export function useAccountCenter(): AccountCenterValue {\n     :                 ^^^^^^^^^^^^^^^^\n 117 |     const value = useContext(AccountCenterContext)\n     `----\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n     ,-[src/account/AccountCenterContext.tsx:124:17]\n 123 | \n 124 | export function useOptionalAccountCenter(): AccountCenterValue | null {\n     :                 ^^^^^^^^^^^^^^^^^^^^^^^^\n 125 |     return useContext(AccountCenterContext)\n     `----\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n    ,-[src/creative-scene/panels/Toolbar.tsx:41:17]\n 40 | \n 41 | export function modeToolItems(props: ToolbarProps): (ToolItem | 'separator')[] {\n    :                 ^^^^^^^^^^^^^\n 42 |   if (props.mode === 'object') return objectTools.map(({ tool, ...item }) => ({\n    `----\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Move your React context(s) to a separate file.\n     ,-[src/creative-scene/panels/Properties.tsx:441:14]\n 440 | \n 441 | export const KeysContext = createContext<FieldKeys | null>(null)\n     :              ^^^^^^^^^^^\n 442 | \n     `----\n\n  ! eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'.\n       ,-[scripts/creative-scene.e2e.mjs:14700:7]\n 14699 | const wall = gid('wall')\n 14700 | const card = gid('card')\n       :       ^^|^\n       :         `-- 'card' is declared here\n 14701 | const markerOf = (n, frame, camera = camA, name = '') => ({ id: `smk_${String(n).padStart(21, '0')}`, name, frame, camera_object_id: camera })\n       `----\n  help: Consider removing this declaration.\n\nFound 26 warnings and 0 errors.\nFinished in 81ms on 782 files with 103 rules using 12 threads."
+    },
+    {
+      "id": "frontend-test",
+      "command": "make test-frontend",
+      "exitCode": 0,
+      "at": "2026-12-09T09:21:15.639Z",
+      "commit": "40c844af54d8699f8f6e9c5950b7f729d9d43f67",
+      "codeDigest": "c2f527ef73ef94190345d453c39a2e7e458605281f381d3a4bf5f488fec6354b",
+      "tail": "…(truncated)\ntent stays bounded (1.293708ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.892083ms)\n(node:22951) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (53.238125ms)\n✔ reconnects resume from the caller cursor (1011.3355ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2093.16325ms)\n(node:22952) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (39.599209ms)\n✔ working windows count as active; idle hours around them collapse (20.179208ms)\n✔ overnight slots keep their hours active before the working window (16.898417ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (8.338625ms)\n✔ filtered-out slot types do not count as active (7.88325ms)\n✔ cancelled shoots are ignored unless explicitly shown (9.482042ms)\n✔ idle runs shorter than two hours do not collapse (12.8415ms)\n✔ segments cover the timeline and honour expanded keys (0.873375ms)\n✔ weekCollapseBandKey is stable across weeks (0.1615ms)\n✔ scale maps minutes through collapsed bands (0.281291ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.122416ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (2.734625ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (7.007084ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.240875ms)\n✔ cross-month week headings disclose the month of each date (0.15325ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.823792ms)\nℹ tests 1515\nℹ suites 0\nℹ pass 1515\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 19356.834"
+    },
+    {
+      "id": "generate-check",
+      "command": "make generate-check",
+      "exitCode": 0,
+      "at": "2026-12-09T09:21:19.794Z",
+      "commit": "40c844af54d8699f8f6e9c5950b7f729d9d43f67",
+      "codeDigest": "c2f527ef73ef94190345d453c39a2e7e458605281f381d3a4bf5f488fec6354b",
+      "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [227.6ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin"
+    }
+  ],
+  "closed": {
+    "at": "2026-12-09T10:27:26.200Z",
+    "incomplete": false
+  },
+  "type": "feature",
+  "stage": "closed"
+}

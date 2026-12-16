@@ -491,6 +491,8 @@ type ModelView struct {
 	Builtin           string                 `json:"builtin,omitempty"`
 	Usable            bool                   `json:"usable"`
 	Imported          bool                   `json:"imported,omitempty"`
+	Merged            bool                   `json:"merged,omitempty"`
+	SourceCount       int                    `json:"source_count,omitempty"`
 	NameHint          string                 `json:"name_hint,omitempty"`
 	Params            map[string]any         `json:"params,omitempty"`
 	ParamsSchema      map[string]paramSpec   `json:"params_schema,omitempty"`
@@ -672,7 +674,10 @@ func objectView(o Object, models map[string]placedModel, shadows map[string]stri
 		mv := &ModelView{ContentRevisionID: o.Model.ContentRevisionID}
 		if m, ok := models[o.Model.ContentRevisionID]; ok && m.usable {
 			bounds := m.payload.Manifest.Bounds
-			mv.Usable, mv.NameHint, mv.BoundsM, mv.Imported = true, m.payload.NameHint, &bounds, m.payload.Generator.Imported()
+			mv.Usable, mv.NameHint, mv.BoundsM, mv.Imported, mv.Merged = true, m.payload.NameHint, &bounds, m.payload.Generator.Imported(), m.payload.Generator.Merged()
+			if m.payload.Merge != nil {
+				mv.SourceCount = m.payload.Merge.SourceCount
+			}
 			mv.Params, mv.ParamsSchema = m.payload.Generator.Params, m.payload.Generator.ParamsSchema
 			mv.Triangles, mv.Slots = m.payload.Manifest.Triangles, m.payload.Faces.effectiveSlots(m.payload.Manifest.Slots)
 			if mv.UV = m.payload.Manifest.UV; mv.UV != nil && !*mv.UV {
@@ -804,7 +809,7 @@ func AgentReadInTx(ctx context.Context, tx store.TxAccountScope, in ReadInput) (
 		if !m.usable {
 			return SceneRead{}, modelUnavailable(id)
 		}
-		if !m.payload.Generator.Imported() { // no code to give; its view says imported
+		if !m.payload.Generator.Static() { // no code to give; its view says imported or merged
 			code[id] = m.payload.Generator.Code
 		}
 	}
@@ -1142,11 +1147,12 @@ type RevertedEntry struct {
 // opsNotForTheAssistant are scene command operations edit_scene leaves out:
 // models come from write_model, and taking changes back is revert_run.
 var opsNotForTheAssistant = map[string]string{
-	"commit_model":  "模型用 write_model 写入",
-	"restore":       "撤回改动用 revert_run",
-	"restore_units": "撤回改动用 revert_run",
-	"rename":        "不能改场景标题",
-	"set_timeline":  "分镜用 add_shot、update_shot、remove_shot",
+	"commit_model":    "模型用 write_model 写入",
+	"replace_objects": "合并模型请由用户在编辑器中执行",
+	"restore":         "撤回改动用 revert_run",
+	"restore_units":   "撤回改动用 revert_run",
+	"rename":          "不能改场景标题",
+	"set_timeline":    "分镜用 add_shot、update_shot、remove_shot",
 }
 
 // opsOnTheObjectList all change the objects unit, which a revision changes

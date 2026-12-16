@@ -2,12 +2,19 @@
 
 ## 设计上下文
 
-- **来源与共识**：本方案承接 [proposal.md](proposal.md)、[discovery/brainstorm.md](discovery/brainstorm.md) 及经独立源码复核修订后的全链路体检报告 [discovery/research/audit-and-concurrency-diagnosis.md](discovery/research/audit-and-concurrency-diagnosis.md)。
-- **核心思路**：坚持把「编辑者当时看见什么」「事务实际改变什么」「恢复会撤掉谁的哪几笔变化」表达为可执行、可反证的契约。不推翻 2D 创作画布既有的关系型多表存储，而是在 `creativecanvas` 之上原地演进「五域对象并发、单一权威变更日志署名、编辑时基线冻结、单发送槽传递依赖局部暂存、助手基线礼让与统一逆变换运行恢复」，同时收口 3D 场景编辑器 `sync.ts` 的 3 处残留同步缺口。
+- **来源与共识**：本方案承接 [proposal.md](proposal.md)、[discovery/brainstorm.md](discovery/brainstorm.md)、前期体检报告 [discovery/research/audit-and-concurrency-diagnosis.md](discovery/research/audit-and-concurrency-diagnosis.md)，以及 2026-12-07/08 对 C1 止血热修（`839cfe86`）与基线 v3 草案的 `codex xhigh` 全仓源码评审修订。
+- **对既有现状的准确诊断**：`839cfe86` 止血热修已补上了提示词 600ms 防抖、单连接复用与合并写、临时确认桥及部分非阻塞保存；现存根源成本与结构瓶颈在于：**每次实际自动保存仍在前端构造全画布读集、在后端加载并克隆整张画布做全图校验，且写后依赖临时确认桥 + 全量 `GET /canvases/{id}` 收敛**；同时 2D 前端仍把共享的 IndexedDB `Journal` 兼作 React 状态源、同步逻辑散落在 2500+ 行 `WorkspacePage.tsx` 及多条割裂写入通道中。
+- **核心架构判断（对标市面主流画布协作模型）**：
+  - 本系统是**强事务 AI 创作画布**（资产引用、内容版本、生成扣费、Agent 工具、ADR-001 单账号隔离），且同仓库的 3D 场景编辑器（`frontend/src/creative-scene/state/sync.ts`）已验证了 `zustand/vanilla` 内存会话引擎（`base + queue + view + conflicts + baselines`、前序 `{after: intentID}` 依赖解析、有界回执原位合入与 `reset_required` 兜底）的工程范式。
+  - 因此，本 Epic 基线 v3 采用**「中心化事务定序 + 前端 Local-First 归一化 Store + 统一 Mutation/Rebase Engine + 预写冻结信封 WAL + 服务端背书的有界回执原位合入与每订阅 2-bit 回声感知 SSE」**——不盲目引入全量 P2P CRDT，也不另起易漂移的 `GET /delta` 服务端拼装视图。
 - **方案分层**：
-  - **采用方案（本期 C1–C4）**：覆盖单窗口止血与 SSE 静默心跳（C1）、2D 并发域与单一权威归属底座（C2）、前端基线冻结/传递依赖局部裁决/助手礼让与 3D 收口（C3）、2D 个人撤销独立窗口与助手本轮改动清单（C4）。
-  - **待验证假设**：见「未决事项」（迁移编号顺延、大批量运行卡片折叠阈值与定位样式、旧草稿关闭时机、与 `creative-mcp-server` 开放外部写入的先后衔接）。
-  - **后续增强（非本期）**：若未来实测出跨画布或 3D 文档频繁编辑引发 2D 画布重拉成为性能瓶颈，再作为独立特性从 SQL 触发器 → hub 可合并作用域集合 → 前端 2D 摘要增量刷新成体系演进；2D 画布全量历史版本时间线预览。
+  - **已交付（C1 + 止血热修 `839cfe86`）**：SSE 15 秒静默心跳、单窗口防幽灵保存与单飞刷新协调器、临时提示词确认桥与单连接复用。
+  - **采用方案（基线 v3 剩余 4 批串行：C2 → C3 → C4 → C5）**：
+    - **C2**：2D 后端五域并发、安全旧客户端兼容、单一权威归属（含 `creative_node_executions` 跨重启来源）+ 三路径 `save_prompt`（空引用 O(1) / 非空等价 O(k) 必查授权与存活 / 引用变更全图校验）+ 受 32 KiB 预算约束的有界原位合入回执 + 每订阅 2-bit 掩码回声感知 SSE 与角色资产触发器补齐；
+    - **C3**：2D 前端重构为 `CanvasStore`（`zustand/vanilla` 归一化 Store，与 React Flow 活跃手势划清所有权）+ `CanvasSession`（收口图操作、提示词、图片编辑 `/apply`、生成受理与版本操作；`{after: intentID}` 依赖链、非阻塞 `unknown`、等价原位合入与同修订 `full` 新鲜读）+ `CanvasWAL`（全部发出请求发前落盘完整信封、锁内认领式老 `Journal` 迁移、与首页解耦）；
+    - **C4**：内外助手逐目标观察基线 `based_on_revision` 礼让与权限一致变更摘要 + 3D 场景 `sync.ts` 目标修订闸门、多次 rebase 与单元归因收口；
+    - **C5**：2D 个人撤销独立窗口（先过滤再截断 + 组内逐条归属校验）与助手本轮改动清单（逐域链连续性 + 区间无他方同域写入拦截 + 单调 `prompt_revision` + 直接引用 30 天持有与恢复授权复核）。
+  - **待验证假设**：见「未决事项」（迁移编号顺延 `0090_`、并行 `creative-mcp-server` 线双向对齐、老 `Journal` 认领标记协议、运行清单折叠阈值）。
 
 ---
 
@@ -15,87 +22,123 @@
 
 ### 1. 2D 画布并发域（Concurrency Domains）
 
-在 `creativegraph` 既有四域模型（`existence`、`placement`、`data`、`relations`）基础上，引入独立的 **`meta`** 域，并将提示词草稿纳入统一版本与变更追踪，形成 2D 画布节点与关系对象的清晰并发域边界：
+在 `creativegraph` 既有四域模型（`existence`、`placement`、`data`、`relations`）基础上，引入独立的 **`meta`** 域，并将提示词草稿纳入单调版本与多草稿变更追踪：
 
-| 并发域 | 覆盖字段 / 状态 | 对应持久化版本 | 典型写操作 | 冲突边界 |
+| 并发域 | 覆盖字段 / 状态 | 对应持久化版本 / 护栏 | 典型写操作 | 冲突边界 |
 |---|---|---|---|---|
-| `existence` | 节点/边/输入/版本存活状态 | `creative_graph_identities.is_live` + `effect_heads["existence"]` | `add_node`、`remove_nodes`、`connect_reference`、`disconnect_reference`、`delete_version` | 仅当操作显式依赖同一对象存在或不存在时互斥；区分同一幂等操作重放、不同操作目标已删、以及旧引用失效 |
-| `placement` | `parent_id`、`x`、`y`、`width`、`height`、`z_order` | `creative_nodes.placement_revision` + `effect_heads["placement"]` | `move_node`、`move_nodes`、`resize_node`、`group_nodes`、`ungroup_nodes`、`reparent_nodes`、`fitMediaSize` | 同节点几何/父子变更互斥；编解组/重挂保留祖先坐标系校验；仅当落后区间内全部 `placement` 变更严格仅改 `height` 时，纯位移与 `auto_fit_size` 合并；`expandGroups` 零位移不再对兄弟施加读集要求 |
-| `meta`（新增） | `title`、`intent` | `creative_nodes.meta_revision` + `effect_heads["meta"]` | `update_metadata`（省略 `intent` 保留原值，传 `""` 清空） | 与 `data`（内容/版本）及生成发布完全解耦；生图期间改名不阻断发布，也不触发执行守卫拒收 |
-| `data` | `type_key`、`type_version`、`config`、`content_id`、`content_revision_id`、`selected_version_id`、`document_id`、`reference_state` | `creative_nodes.data_revision` + `effect_heads["data"]` | `replace_content`、`clear_content`、`fill_from_*`、`select_version`、`update_character`、`publish`、`image_edit` | 保护真实内容替换与生成结果应用；注：素材填充若顺带命名节点会同时触及 `meta` 与 `data` 两域 |
-| `relations` | 节点直接子成员、出入边、输入槽与版本集合摘要；破坏性子树操作额外保护完整后代闭包 | `effect_heads["relations"]` + 破坏性命令显式成员闭包声明 | `add_node(parent_id)`、`remove_nodes`、`ungroup_nodes`、`duplicate_selection`、`connect_reference`、`disconnect_reference`、`reparent_nodes` | 非破坏性增边/加节点不锁整张画布；**破坏性子树操作（删除/解组/复制子树）在线协议显式携带创作者见过的预期后代成员与保护域版本**，防止嵌套子组新增节点或待删节点刚被改内容时被误删 |
-| `prompt` | 节点提示词草稿（`action_key`、`text`、`model_key`、`parameters`）及其 `creative_node_prompt_refs` | `creative_node_prompt_drafts.revision` + `creative_changes.before_after.prompt_change` | `save_prompt`、`reuse_version_prompt`、`set_node_prompt` | 独立于节点位置/标题和无关画布结构变化；校验自身 `expected_draft_revision`、引用源节点存活性、内容修订可用性与图无环约束 |
+| `existence` | 节点/边/输入/版本存活状态 | `creative_graph_identities.is_live` + `effect_heads["existence"]` | `add_node`、`remove_nodes`、`connect_reference`、`disconnect_reference`、`delete_version` | 仅当操作显式依赖同一对象存在或不存在时互斥；区分同一幂等重放、目标已删与旧引用失效 |
+| `placement` | `parent_id`、`x`、`y`、`width`、`height`、`z_order` | `creative_nodes.placement_revision` + `creative_graph_identities.non_auto_fit_placement_revision` + `effect_heads["placement"]` | `move_node`、`move_nodes`、`resize_node`、`group_nodes`、`ungroup_nodes`、`reparent_nodes`、`fitMediaSize` | 同节点几何/父子变更互斥；编解组/重挂保留祖先坐标系校验；**纯位移遇 `placement_revision` 落后时，O(1) 核对 `expected_placement_revision >= non_auto_fit_placement_revision`**（即落后区间内全部为系统纯高度 `auto_fit_size`，自然排除手动仅改高度 `resize`、超长图缩宽、`reparent` 与历史缺口）才保留最新高度合并；`expandGroups` 零位移不再对兄弟施加读集要求 |
+| `meta`（新增） | `title`、`intent` | `creative_nodes.meta_revision` + `creative_graph_identities.{meta_revision, meta_updated_canvas_rev}` + `effect_heads["meta"]` | `update_metadata`（省略 `intent` 保留原值，传 `""` 清空，直至 Go 解码三态保持） | 与 `data`（内容/版本）及生成发布完全解耦；生图期间改名不阻断发布，也不触发执行守卫拒收 |
+| `data` | `type_key`、`type_version`、`config`、`content_id`、`content_revision_id`、`selected_version_id`、`document_id`、`reference_state` | `creative_nodes.data_revision` + `effect_heads["data"]` | `replace_content`、`clear_content`、`fill_from_*`、`select_version`、`update_character`、`publish`、`image_edit` | 保护真实内容替换与生成结果应用；素材填充顺带命名时同时触及 `meta` 与 `data` 两域 |
+| `relations` | 节点直接子成员、出入边、输入槽与版本集合摘要；破坏性子树操作额外保护完整后代闭包 | `effect_heads["relations"]` + 破坏性命令显式成员闭包声明 | `add_node(parent_id)`、`remove_nodes`、`ungroup_nodes`、`duplicate_selection`、`connect_reference`、`disconnect_reference`、`reparent_nodes` | 非破坏性增边/加节点不锁整张画布；**破坏性子树操作在线协议显式携带创作者见过的预期完整后代成员与保护域版本（含三态 `prompt_revision`）**，防止嵌套子组新增节点或待删节点刚被改内容/新建草稿时误删 |
+| `prompt` | 节点提示词草稿（`action_key`、`text`、`model_key`、`parameters`）及其 `creative_node_prompt_refs` | `creative_node_prompt_drafts.revision` + `creative_graph_identities.prompt_revision`（跨删建单调递增）+ `creative_changes.before_after.prompt_changes[]` | `save_prompt`、`reuse_version_prompt`、`set_node_prompt` | 独立于节点位置/标题和无关画布结构变化；三路径分流（空引用 O(1) / 非空等价引用 O(k) 必查授权与存活 / 引用变更全图无环校验）；单调 `prompt_revision` 消除草稿删后重建撞 revision 1 的漏洞 |
 
 ### 2. 执行者与来源解耦的身份模型（Unified Actor & Source Identity）
 
-与 `.lti/contracts/glossary.md`（「外部助手」「外部助手连接」）及 `.lti/contracts/data.md`（「通用文档」）对齐，并在 2D 画布上**将「实际执行者」与「来源运行/连接」清晰解耦**，由 `creative_changes` 作为唯一归属权威源：
+与 `.lti/contracts/glossary.md`（「外部助手」「外部助手连接」）及 `.lti/contracts/data.md`（「通用文档」）对齐，由 `creative_changes` 作为唯一归属权威源，并在异步执行表 `creative_node_executions` 持久化来源，确保跨进程重启不丢归属：
 
 - **`actor_kind`（实际执行者）**：
   - `photographer`：创作者本人经网页端发起的手动操作（含图片编辑、恢复与个人撤销）。
   - `agent`：内置创意助手在运行中执行的同步画布写入（必带 `source_run_id`）。
   - `external_agent`：外部助手经 MCP 执行的同步画布写入（必带 `source_external_connection_id`；展示名按连接批量查询，断开后仍保留历史署名）。
   - `system`：后台异步任务落盘（如生成发布 `generation_publish`、媒体自适应尺寸 `auto_fit_size` 等）。
-- **`source_run_id` / `source_external_connection_id`（来源追踪，互斥）**：
-  - 当内置助手或外部助手触发后台异步生成/压缩/导入/场景导出时，实际落盘执行者可为 `system`（或沿用 `scene_exports` 既有的显式 Actor），同时**保留该任务对应的 `source_run_id` 或 `source_external_connection_id`**。由此解决「后台发布署名为 `system` 却导致助手本轮改动清单漏掉刚生成的产物、甚至把自身异步采用误判为他方修改」的矛盾。
-- **全写入口覆盖**：`batch`、`single_commands`、`prompt`、`versions`、`publish`、`image_edit`、`scene_exports`（保留已有显式 Actor，不降级成系统）、`web_imports`（`PlaceWebImages`）与 `creativeagent` 工具均须显式传入执行者与来源。
+- **`source_run_id` / `source_external_connection_id`（来源追踪，互斥，持久落库）**：
+  - 写入 `creative_changes` 与 `creative_node_executions`（受理即落库）：当内置或外部助手触发后台异步生成/压缩/导入/场景导出时，即使中途服务重启，worker 发布时仍从 `creative_node_executions` 取回真实来源写入 `creative_changes`（`scene_exports` 保留既有显式 Actor，不降级成系统）。
+- **切换点边界**：迁移前存量 `creative_changes` 统一回填 `actor_kind = 'photographer'`（兼容例外）；切换点后的新写入代码路径强制要求显式传入执行者与合法来源组合，缺作者写入直接失败，不再静默回落为 `photographer`。
 
 ### 3. 核心共享不变量（Invariants）
 
-- **I1（零幽灵写入与编辑时基线冻结）**：前端未发生创作者显式编辑意图时（节点浏览、切选、渲染期清理失效 `@` 引用、15 秒 SSE 心跳、组件卸载），严禁自动发起任何写命令；一旦产生编辑或撤销意图，**必须在编辑开始或意图入队时冻结语义目标、期望域版本、删除预期闭包及撤销目标 `change_id`**，SSE 刷新权威快照绝不得改写已入队意图的基线（防止发送前被刷新成他方版本而 200 静默覆盖）。
-- **I2（单窗口统一确认规则）**：同一标签页内，只有回执可完整投影的纯操作（位移、改名等）走乐观投影推进本地版本；涉及新版本、新边、内容修订切换或派生布局的写操作（含生成面板与网页图片编辑器）统一经「等权威快照达到回执修订（或回执精确更新）」收敛，消除自身陈旧读集自冲突。
-- **I3（局部结构并发与破坏性子树安全）**：沿用既有 `lockProject` → `lockCanvas` 事务锁序与最终图 DFS 无环检查（含边 + 提示词引用）。去除画布级 `topology_revision` 强互斥后，无交集对象/域并发双成功；破坏性子树操作必须校验客户端确认的完整后代闭包与受保护域版本，未传新保护字段的旧客户端请求保留原 `topology_revision` 保守门禁。
-- **I4（创作者优先礼让与并行安全）**：内置与外部助手写画布须基于十进制字符串 `based_on_revision` 校验自基线后是否被他方修改；顺序写推进到上一次**回执确认的 `result_revision`**，并行同域写仍受 CAS 保护、不同域放行；异步采用使用受理时冻结的目标基线在事务内复核；幂等重放先于基线检查；冲突回报内容严格复用既有可读性与外发同意权限。
-- **I5（单发送槽传递依赖局部隔离）**：前端保留单持久发送槽，当某意图发生真实语义冲突时，将该批次及其**传递依赖闭包**整体暂存进局部冲突组，无依赖的独立意图可越过暂存组继续串行发送；画布保持可编辑，点击覆盖时以当前展示给创作者的服务端版本为期望值。
-- **I6（个人撤销独立窗口与运行恢复链连续性）**：`Cmd+Z` / `undo` 仅作用于 `actor_kind = 'photographer'`（后端先过滤再截取个人历史窗口，绝不被助手高频写入挤掉）；2D 助手本轮改动清单的「恢复这一处 / 撤销本轮」与个人撤销共享同一服务端连续性校验（逐条检验 `prev.After == next.Before` 再验当前头），凡在运行中途或运行后被他方插写过的域、或本轮新建后被他方追加了提示词/连线/版本的节点，均自动标记受保护不可恢复；恢复复用既有内容可用性授权校验与单事务 100 对象安全护栏。
-- **I7（账号隔离、幂等一致与单一事实源）**：所有新增表列、索引、查询与恢复严格受 `account_id` 约束（ADR-001）；`creative_changes` 为多写入者归属唯一事实源；所有写命令经 `creativeops.Executor` 执行，旧幂等回执原样重放。
+- **I1（三层分离、清晰手势所有权与零阻塞输入）**：前端严格分离 `CanvasStore`（已提交 + 待提交几何/状态，按节点/字段细粒度订阅）、`CanvasSession`（统一调度/确认/依赖链/恢复）与 `CanvasWAL`（纯恢复存储）。React Flow `CanvasView` 独占活跃指针拖拽、缩放预览、选区与测量，手势开始冻结坐标系与基线、结束单次提交；后台落盘与保存永不翻转 `PromptEditor` `contentEditable`。
+- **I2（编辑时基线冻结 + `{after: intentID}` 前序依赖链 + 零幽灵写入）**：未发生显式编辑意图时（浏览、切选、渲染期清理失效 `@` 引用、15 秒 SSE 心跳、卸载）绝不发起写命令；产生编辑或撤销意图瞬间冻结目标、期望域版本（连贯续写本机前序操作则记 `{after: intentID}` 并在收到前序回执后解析）、破坏性子树预期闭包与撤销目标 `change_id`，SSE 刷新绝不篡改已入队基线。
+- **I3（受 32 KiB 约束的有界回执 + 服务端背书原位合入 + 生产端完备的 2-bit SSE）**：幂等回执必须严守 `creative_operation_receipts.response <= 32 KiB` 数据库硬约束（软预算 24 KiB，绝不把 32,000 字长提示词塞进 90 天回执表）；仅服务端显式背书 `projection_mode == "in_place"` 且 `result_revision == base.revision + 1` 时才原位推进规范化 `base`（确保结果与同水位 `GET` 完全等价），其余一律走单飞权威刷新；SSE 生产端先补齐角色资产触发器与后台清空 `last_operation_id`，每订阅在 `realtimeHub.mu` 内独立维护 2-bit 掩码，客户端仅在 `scope == "canvas"` 且 `canvas_revision <= base.revision`（或在途单步 `base + 1` 暂缓待确认）时免 `GET`，`scope == "full"`（含同修订）必触发晚于该帧的新鲜读并广播 `notifyCanvasInvalidate()`。
+- **I4（三路径 `save_prompt`、严格旧客户端兼容与 O(1) 系统高度合并）**：空引用与非空等价引用 `save_prompt` 不扫描整图，但非空等价引用仍按 `k ≤ 50` 必验源节点存活与 `RequireUsable` 授权；旧客户端缺 `meta_revision` 改名仅在 `meta_updated_canvas_rev == 0 && read_set.data_revision == node.data_revision`（即自创建/迁移以来从未发生独立 `meta` 写入，后续内容写绝不重开回落）时放行，彻底消除 `meta == data` 三步反例与 `move_node` 回执泄漏 `data_revision` 反例；破坏性命令同时缺 `expected_member_ids` 与 `expected_topology_revision` 必拒；系统高度自适应合并通过按节点追踪的 `non_auto_fit_placement_revision` O(1) 判定，不扫描 30 天日志。
+- **I5（非阻塞 `unknown`、传递依赖局部隔离与全发包预写 WAL）**：全部即将发送的 mutation（含相对位移）在 POST 前先向 `CanvasWAL` 持久化冻结信封（`operation_id`、`client_created_at`、`payload`、依赖闭包）；仅未发包的编辑输入走 trailing 合并；请求超时/503 进入 `unknown` 或 409 命中真实语义冲突时，将该操作及其传递依赖闭包局部暂存并**释放发送槽**，无关节点继续正常保存；`GET /operations/{id}` 单次 404 不视为未提交，保持原信封重查或重发。
+- **I6（创作者优先逐目标礼让与并行安全）**：助手改 A 拿到的新全局 `revision` 仅推进 A 已写域的观察基线，不覆盖此前读到但未写的 B；分页 `read_canvas` 每页自带各自观察修订；幂等重放先于基线检查；并行同域写受 CAS 保护；冲突摘要严格复用 `access.readable` 与外发同意权限。
+- **I7（个人撤销独立窗口与运行恢复双层连续性保护）**：`Cmd+Z` 个人历史先按 `actor_kind = 'photographer'` 过滤再 `LIMIT 100`，服务端对单条 `change_id` 及 `change_group_id` 组内逐条校验归属；2D 运行改动清单与恢复除检验相邻 `Before/After` 哈希连续外，额外核对 `(first_run_rev, current_rev]` 区间无非本轮同域写入（防「他方改完再撤销」逃逸），结合单调 `prompt_revision`、直接提示词引用 30 天持有与恢复时 `RequireUsable` 授权检查，以及单事务 100 对象护栏。
+- **I8（账号隔离、幂等一致、v1/v2 滚动安全与分批诚实契约）**：所有新增表列、索引、查询与恢复严格受 `account_id` 约束（ADR-001）；旧幂等回执原样重放；`schema_version = 1 & 2` 严格按「双读代码先行（含 `graph_model.go` 与 `undo.go`）→ 迁移回填 → 切写 v2」滚动发布；每个子项只向项目 `.lti/contracts/` 合入本批已实现验收的事实。
 
 ---
 
 ## 架构设计
 
-既有项目架构见 `.lti/contracts/architecture.md`（通用文档底座、场景模块、外部助手接入、角色卡）。本 Epic 在既有分层之上做以下跨模块增量演进，保持既定依赖方向与 ADR-003（领域包不导入 Gin）：
+既有项目架构见 `.lti/contracts/architecture.md`（通用文档底座、场景模块、外部助手接入、角色卡）。本 Epic 严格按批次增量演进，保持既定依赖方向与 ADR-003（领域包不导入 Gin）：
 
-### 1. 增量模块职责与边界
+### 1. 模块职责与演进边界
 
-- **`backend/internal/platform/realtime` + `backend/internal/creativecanvas/events.go`（C1）**：
-  - 职责：在 `realtime.Stream.Serve()` 区分「需要心跳补读的有游标事件流」与「无事件日志的失效通知流（`EventSource`）」：对无游标失效流，15 秒心跳仅执行 `recheck` 鉴权复核与写出 `: heartbeat\n\n`，**不再调用 `drain()`**；首次建连、数据库 `LISTEN` 重连、5 分钟生命周期重连以及真实 `pg_notify` 唤醒（完整保留 `creative_scene_jobs`、`creative_agent_tool_tasks`、`creative_documents`、`creative_content_revisions` 等全部现有触发器）继续保守推送 `event: invalidate`。
-  - 非职责：不构建画布事件回放日志表；不在 C1 做心跳 SQL 水位轮询或 `scope: "document"` 路由裁剪，零风险保护全部既有消费者。
+- **`backend/internal/platform/store/realtime_events.go` + `backend/internal/platform/realtime` + `backend/internal/creativecanvas/events.go`（C1 已交付静默心跳；C2 升级每订阅 2-bit 回声感知与补齐触发器）**：
+  - 触发器矩阵：保留全部现有触发器，并新增 `creative_assets` 窄条件触发器（仅 `kind = 'character'` 且 `deleted_at`/`content_revision_id` 变化 → `Scope: "full"`）；`notify_creative_canvas_changed()` 仅对 8 张纯画布表且带 `canvas_id` 的版本化写入标 `Scope: "canvas"`，其余全部表（执行表 `creative_node_executions`、后台任务 `creative_agent_tool_tasks`、文档、项目、授权、内容、角色资产、场景任务、外部连接、账号等）与未知/缺省路径一律标 `Scope: "full"`。
+  - 每订阅独立状态：`realtimeHub` 在现有 `h.mu` 锁内为**每个订阅实例**维护 `pendingScope uint8`（`bit 0 = canvas`、`bit 1 = full`）与 `wake chan struct{}`（容量 1）。`invalidate()` 在 `h.mu` 内按位 OR 后非阻塞唤醒；消费者按订阅独立 `popScope()` 原子取走本批掩码（空掩码直接跳过），随即执行既有 `CheckReadAccess` 同事务读取 `creative_canvases.(revision, last_operation_id)` 组装 `event: invalidate` JSON 载荷；读取失败流关闭则重连首帧必置 `full`（若在原连接重试则还原已取位并重新唤醒）。两个并发浏览器订阅同一画布互不干扰；`RunEventSource` 有游标流与心跳追赶零改动。
 - **`backend/internal/platform/creativegraph`（C2）**：
-  - 职责：扩展纯函数 `NodeFields` 将 `meta`（`title`、`intent`）从 `data` 剥离，支持 `schema_version = 1`（历史读与保守撤销）与 `schema_version = 2`（新写入）双格式。
-  - 非职责：不接触数据库或 HTTP；不构造脆弱的 v1→v2 历史哈希链重写迁移。
-- **`backend/internal/creativecanvas`（C2/C3/C4）**：
-  - 职责：
-    - C2：在 `lockProject` → `lockCanvas` 行锁内执行对象/域 CAS、破坏性子树预期闭包校验、旧客户端安全兼容（保守拓扑门禁 + `meta_revision == data_revision` 改名回落条件）、`update_metadata` 省略 `intent` 保留语义、`expandGroups` 零位移裁剪（并补齐 `publish.go`/`image_edit.go`）、落后区间严格纯高度 `auto_fit_size` 合并、全写入口执行者与来源落盘、结构化 409 构建；
-    - C3：提供领域只读能力 `ChangesSinceInTx` 与助手基线校验入口 `CheckBaselineInTx`（对标 `creativescene/agent.go`）；
-    - C4：个人撤销历史改为先按 `actor_kind = 'photographer'` 过滤再截取，服务端 `reverse()` 强制拒绝非本人撤销；**复用同一套逐域链连续性校验、图重建、授权复核（`validateContent`）与内容持有逻辑**提供 `ReadRunChangesInTx` 与 `RestoreRunChanges`（经 `creativeops.Executor` 幂等执行，遵守单事务 100 受影响对象护栏）。
-  - 依赖方向：`creativecanvas` 仍不导入 `creativescene`、`creativemedia`、`creativeagent`、`platform/oauth` 或 `gin`；外部助手连接展示名通过只读端口（在 `httpapi` 进程启动装配，由 `platform/oauth` 实现）注入。
-- **`backend/internal/creativeagent`（C2/C3）**：
-  - 职责：内置运行与外部 MCP 共享核心统一向 `creativecanvas` 传入执行者与来源；C3 移除 `canvas_tools.go` 盲目覆盖重试的 `applyOnce`，改为必填十进制字符串 `based_on_revision`（输入兼容数字/字符串，输出统一字符串）、每页 `read_canvas` 带观察修订、回执重放先于基线检查、并在 `changes_since_last_write` 与冲突 `current` 摘要中严格复用 `access.readable` 与外发同意/截断逻辑。
-- **`backend/internal/platform/httpapi`（C1/C2/C4）**：
-  - 职责：保持薄 Handler（ADR-003），映射结构化 `CreativeCanvasConflictDetails`（批量解析外部助手展示名）、映射 `409 creative_undo_forbidden`（过期继续沿用既有 `409 creative_operation_expired`）、暴露 `GET /api/v1/creative/canvases/{id}/run-changes` 并扩展 `POST /api/v1/creative/canvases/{id}/commands` 的 `restore_run_changes` 分支。
-- **`frontend/src/creative-canvas/`（C1/C2/C3/C4）**：
-  - C1：`useCanvasSnapshot` 单飞合并刷新（防乱序、防隐藏/离线提前兑现、防切画布晚到污染）、零幽灵保存的提示词草稿生命周期、收紧 `projected()` 边界并将面板与网页图片编辑（`imageEdit.ts`）纳入统一确认规则、跨画布可到达的恢复入口与 `unknown` 态启动查回执、复制标签页 `tabID` 冲突自派生。
-  - C2：消费结构化 409 替换失实「其他窗口」文案。
-  - C3：在编辑开始/入队时冻结基线与撤销目标；保留单持久发送槽，基于意图真实读写/产出对象集实现传递依赖闭包暂存与独立意图越过发送、分类自动 rebase（上限 3 次）、消除快照刷新防抖饥饿、按冲突场景区分局部裁决浮条与对比抽屉。
-  - C4：个人撤销栈固定目标并区分同域冲突跳过与过期提示；助手面板新增 `CanvasRunChanges` 卡片（对齐 `AgentScene.tsx`，按实际已提交效果展示并随变更/后台完成刷新）。
-- **`frontend/src/creative-scene/`（C3）**：
-  - 职责：修补 `SceneSession`（`sync.ts`）以「已接受权威快照修订 ≥ 回执修订」为恢复发送闸门（安全覆盖在途读、失败重试、404、离线与会话释放）、安全集合冲突 rebase 上限提至 3 次（严守既有删除确认规格）、按冲突单元对应修订解析真实写入者署名。
+  - 扩展 `NodeFields` 拆分 `meta`（`title`、`intent`）与 `data`，支持 `schema_version = 1`（历史读与保守整域撤销）与 `schema_version = 2`（五域写入）双格式。
+- **`backend/internal/creativecanvas`（C2 / C4 / C5）**：
+  - C2：五域并发、破坏性子树预期成员闭包与三态 `prompt_revision` 校验、`meta_updated_canvas_rev == 0` 严格旧客户端回落、按节点追踪的 O(1) `non_auto_fit_placement_revision` 系统高度合并、`update_metadata` Go 三态解码与对称编码保留 `intent`、`expandGroups` 零位移裁剪与 `publish.go`/`image_edit.go`/`media_ports.go` 补齐；三路径 `save_prompt`（空引用 O(1) / 非空等价引用 O(k) 必查授权与存活 / 引用变更全图校验，路径 2 回执与路径 3 持久化均取真实 `ident.D`）；受 32 KiB PG `jsonb::text` 硬上限与 24 KiB 软预算约束的有界回执（含超限 `omitted_reference_count` 与 `snapshot_required` 精简降级）与显式 `projection_mode`；同步命令写 `creative_canvases.last_operation_id`，后台 `publish`/`execution`/`generation`/`checkpoint`/`worker` 显式置 `NULL`；`creative_node_executions` 持久化来源运行/连接；`creative_changes.before_after.prompt_changes[]`（0..N）与直接引用 30 天持有；结构化 409（含 `truncated`、整批 `auto_rebase_safe`、墓碑 `existence` 冲突、超期日志 `actor_kind: "unknown"`）；`reuse_version_prompt` 改为按目标版本单条读取并保持 `snapshot_required`。
+  - C4：提供 `ChangesSinceInTx` 与逐目标 `CheckBaselineInTx`。
+  - C5：个人历史先按 `actor_kind = 'photographer'` 过滤再 `LIMIT 100`，`reverse()` 对单条与组内逐条校验归属；`ReadRunChangesInTx` 与 `RestoreRunChanges` 复用逐域链连续性校验 + 区间无非本轮同域写入检验 + 单调 `prompt_revision` + 直接提示词引用 `RequireUsable` 复核 + 单事务 100 对象护栏。
+  - 依赖方向：`creativecanvas` 仍不导入 `creativescene`、`creativemedia`、`creativeagent`、`platform/oauth` 或 `gin`。
+- **`backend/internal/creativeagent`（C2 / C4）**：
+  - C2：内置运行与外部 MCP 共享核心统一向 `creativecanvas` 与 `creative_node_executions` 传入显式执行者与来源。
+  - C4：移除 `canvas_tools.go` 盲目覆盖重试 `applyOnce`，落地逐目标观察基线 `based_on_revision`（改 A 拿到新 `revision` 仅推进 A 的写域，不覆盖未写 B）、分页每页观察修订、`changes_since_last_write` 与严格复用 `access.readable`/外发同意的冲突摘要（幂等重放先于基线检查）。
+- **`backend/internal/platform/httpapi`（C1 / C2 / C5）**：
+  - 保持薄 Handler（ADR-003），映射结构化 409、旧回执原样透传、409 `creative_undo_forbidden`，暴露 `GET /canvases/{id}/run-changes` 与 `restore_run_changes` 分支；同步更新 `api/openapi.yaml`（含 `/events` 200 描述与 `cccv_` 样例）。
+- **`frontend/src/creative-canvas/state/`（C3 新增）**：
+  - 按 `(accountID, canvasID)` 隔离会话注册表（避免 3D 仅按文档 ID 注册的隐患），包含 3 个正交模块：
+    1. `store.ts`（`CanvasStore`，`zustand/vanilla`）：按 ID 归一化存储 `base`（`nodesById`/`edgesById`/`inputsById`/`objectStatesById`/`changeMembers` 撤销成员与 live `objectStatesById` 分离）、`queue`、`localDrafts`、`conflicts`、`syncStatus`、`waitForRevision`，快照刷新时逐对象结构共享保留未变节点引用；
+    2. `session.ts`（`CanvasSession`，统一 Mutation/Rebase/Sync Engine）：收口 4 类写入口（图命令、提示词、图片编辑 `/apply`、生成受理 `POST /executions`；图片 `render`/轮询/`discard` 与生成后台执行保持独立）；复用 3D `{after: intentID}` + `resolveAfter` 依赖链与 `attach/detach` 延迟释放；严格按服务端 `projection_mode === "in_place"` 且 `r === base.revision + 1` 原位推进 `base`（迟到 `r <= base` 仅结算一次不反向应用）；遵循每帧 SSE 严苛消费规则（同修订 `full` 必发晚于该帧的新鲜读）；`unknown` 持久化原信封并按传递依赖闭包释放发送槽，让无关节点继续保存；真实语义冲突按传递依赖闭包局部暂存、非语义冲突自动 rebase（≤ 3 次）；
+    3. `wal.ts`（`CanvasWAL`，纯恢复 IndexedDB 存储）：单持久连接；**全部即将发出的 mutation 发前持久化完整冻结信封**，仅未发包编辑走 trailing 合并；在原 tab 锁内执行认领式迁移接管老 `Journal` 当前画布与跨画布画布级记录（`prompt:`/`node:`/旧 `positions`/`outbox`/`unknown` job），经迁移认领标记与老消费者协同避免双消费，`tabLock` 双库探测并保留 StrictMode 屏障与切账号/切画布隔离；首页 `HomeComposer`/`ProjectsPage` 保留独立 `/projects` 消费者零影响。
+- **`frontend/src/creative-canvas/editor/`（C2 / C3 / C5）**：
+  - C2：消费结构化 409（含 `truncated` 与 `unknown` 作者）替换失实文案。
+  - C3：`WorkspacePage.tsx` 剥离全部同步/定时/队列/补丁桥逻辑，退回纯 UI 装配壳；`CanvasView.tsx` 与 `CanvasStore` 明确划清 React Flow 活跃手势所有权（视图持活跃指针拖拽/缩放预览/选区/测量，手势开始冻结坐标与基线、结束单次提交；拖拽中远端改标题不弹回、远端删/重挂结束或裁决手势）；`NodeGenerationPanel`、`ImageEditor`、`NodeVersionStrip` 改为细粒度 Selector 订阅，`versionsKey` 补齐版本摘要计数防远端删非主版本漏刷；彻底移除止血过渡补丁桥。
+  - C5：对接个人撤销固定目标（按键时基于实时 `objectStatesById` 冻结读集）与助手面板 `CanvasRunChanges` 卡片。
+- **`frontend/src/creative-scene/`（C4）**：
+  - 修补 `SceneSession`（`sync.ts`）目标修订闸门 `waitForRevision`、安全集合冲突 rebase 上限提至 3 次（严守 `remove_objects` 确认规格）、按冲突单元修订解析真实写入者署名。
 
-### 2. 端到端协作数据流
+### 2. 端到端协作与通知覆盖矩阵
 
 ```mermaid
 flowchart LR
-  P["创作者页面 (2D Canvas / 3D Scene)"] -->|"编辑时冻结基线 + 单发送槽串行提交"| API["httpapi (薄层)"]
-  A["内置助手 / 外部 MCP 助手"] -->|"based_on_revision + Actor/Source"| AG["creativeagent"]
-  W["后台 Worker (生成/导出/图片编辑/导入)"] -->|"Actor + SourceRun/Conn"| CC["creativecanvas 领域层"]
+  subgraph UI["2D 画布浏览器 (Local-First)"]
+    RF["CanvasView (React Flow 活跃手势/选区)"]
+    COMP["NodeGenerationPanel / ImageEditor / Header (细粒度 Selector)"]
+    STORE["CanvasStore (zustand/vanilla 归一化 Store · 结构共享)"]
+    SESS["CanvasSession (统一 Mutation / {after} 链 / 回声收敛 / 非阻塞 unknown)"]
+    WAL["CanvasWAL (全发包前冻结信封 WAL + 未发草稿 trailing 合并)"]
+    RF <-->|"已提交/待发几何"| STORE
+    COMP <-->|"按节点/字段订阅"| STORE
+    RF -->|"手势结束单次提交"| SESS
+    COMP -->|"editPrompt / applyImage / requestGeneration / undo"| SESS
+    SESS -->|"仅 in_place 且 r==base+1 原位合入 / 其余权威 rebase"| STORE
+    SESS -->|"发前写完整信封 / 未发草稿异步合并"| WAL
+  end
+
+  subgraph BE["后端事务域 (PostgreSQL 单一真相源)"]
+    API["httpapi (薄层)"]
+    AG["creativeagent (内置 & MCP 逐目标基线)"]
+    CC["creativecanvas (五域 CAS + 三路径 save_prompt + 有界回执)"]
+    PG[("PostgreSQL (creative_changes + executions 来源 + 32KiB 幂等表)")]
+    RT["realtimeHub (每订阅 h.mu 内独立 2-bit 掩码) + SSE"]
+  end
+
+  SESS -->|"冻结基线 POST /commands | /image-edits/apply | /executions"| API
   API --> CC
-  AG --> CC
-  CC -->|"lockProject->lockCanvas + 对象/域/闭包 CAS"| PG[("PostgreSQL (creative_changes 单权威源)")]
-  PG -->|"真实 pg_notify (保留全量既有触发器)"| RT["realtime SSE (空闲仅注释心跳)"]
-  RT -->|"仅建连/重连/真实变更推送 invalidate"| P
-  CC -.->|"409 结构化冲突 (对象/域/真实写入者)"| P
-  CC -.->|"经外发权限过滤的冲突回报 + 变更摘要"| AG
+  AG -->|"逐目标 based_on_revision + Actor/Source"| CC
+  CC -->|"lockProject->lockCanvas"| PG
+  CC -->|"200 有界回执 (projection_mode: in_place | snapshot_required)"| SESS
+  CC -.->|"409 结构化冲突 (含 truncated / unknown 作者)"| SESS
+  PG -->|"pg_notify (白名单 canvas | 跨资源/角色资产/执行 full)"| RT
+  RT -->|"invalidate {scope, canvas_revision, operation_id?}"| SESS
+  SESS -.->|"snapshot_required / 远端跳号 / 任意 full (含同修订) 时单飞拉取"| API
 ```
+
+**写事务 → 触发器 → Topic/Scope → 消费者覆盖矩阵（C2 验收基线）**：
+
+| 写事务类别 | 触发器来源表 | 产出 Scope & `last_operation_id` | 必须送达的消费者 |
+|---|---|---|---|
+| 同步画布图命令 / 提示词 / 图片编辑 / 撤销恢复 | 8 张白名单纯画布表（含 `canvas_id`） | `scope: "canvas"`，`last_operation_id = operation_id` | 同画布其他窗口 `CanvasSession`（发包者本人满足条件时免 `GET`）；不误唤醒 3D/助手无关消费者 |
+| 生成受理 / 执行态推进 / 后台发布 `publish.go` | `creative_node_executions` + 画布表 | 混入执行表 → `scope: "full"`，且 `last_operation_id = NULL` | 2D `CanvasSession`、助手面板 `AgentPanel`、C5 `CanvasRunChanges` |
+| 角色资产移入回收站 / 改版本 | **`creative_assets` 新增窄条件触发器**（仅 `kind='character'` 且 `deleted_at`/`content_revision_id` 变） | 账号级 `scope: "full"` | 2D `CanvasSession`（角色节点 `AssetID`/`LatestRevisionID`）、`AgentCharacterCard` |
+| 项目改名/归档（非单改 `edited_at`）、文档变更、内容修订、授权变更 | `creative_projects`、`creative_documents`、`creative_content_revisions`、`creative_usage_grants`、`creative_content_required_grants`、`accounts` | 账号级 `scope: "full"`（即便 `canvas_revision` 不变！） | 2D `CanvasSession`（同修订必须接纳新快照）、`AgentScene`、3D `SceneSession`、`agentActivity` |
+| 场景任务入队/终态（含 `0089` → `0085` 间接链）、后台工具卡、外部连接 | `creative_scene_jobs`、`creative_agent_tool_tasks`、`creative_agent_runs`、`external_agent_connections` | `scope: "full"`（含带 `canvas_id` 的任务表） | `launcher`（跨画布认领）、`AgentPanel`、`agentActivity` |
+| 建连首帧 / `LISTEN` 断线恢复 / 旧无 `Scope` 载荷 | `realtimeHub` | 强制 `scope: "full"` | 全部订阅者 |
 
 ---
 
@@ -103,161 +146,150 @@ flowchart LR
 
 | 选型点 | 采用方案 | 备选方案及放弃理由 | 适用边界与约束 |
 |---|---|---|---|
-| 2D 画布存储与并发升级路径 | **在既有 `creativecanvas` 关系表 + `creativegraph` 头部模型上原地演进**（拆分 `meta` 域、对象/子树闭包 CAS、单权威归属日志） | 整体迁入 `creativedocument` 的 512 KiB 全量 JSON 快照表：不适配大图/多版本/执行/GC 持有根且迁移风险极高 | 适用于 2D 画布关系型图结构；3D 场景与文档节点继续沿用 `creativedocument` |
-| SSE 15 秒心跳风暴治理 | **`realtime` 对无游标失效流仅在心跳执行 `recheck` + `: heartbeat\n\n`（不调 `drain()`），保留首次建连/LISTEN 重连/5 分钟重连/真实 `pg_notify` + 切回前台补刷** | A. 心跳加多表 SQL 水位指纹 + `scope: "document"` 过滤：既有 `chan struct{}` hub 不传 ID，`max(doc_revision)` 会碰撞，跳过 2D 刷新会破坏文档摘要/导出新鲜度/场景任务跨画布认领/后台工具卡片；B. 新建画布事件日志表：写放大且维护重 | 极罕见丢 `pg_notify` 的最大陈旧窗口受 5 分钟连接重建与前台切换刷新兜底，零回归风险 |
-| 写入者归属与热路径查询 | **以 `creative_changes` 为唯一归属权威源**（`actor_kind` 与 `source_run_id` / `source_external_connection_id` 解耦）；`creative_graph_identities` / `creative_node_prompt_drafts` 仅按需存轻量 `last_change_id` 指针 | 在 `identities` 加 `last_actors` JSONB + `prompt_drafts` 加三列冗余作者副本：多份副本极易漂移，且仅靠最后写入者无法证明多版本区间内全是 `auto_fit_size` | 409 归因按 `last_change_id` 主键 O(1) 查日志；日志 30 天过期清理后平滑回落为「较早修改」 |
-| v1 → v2 历史兼容策略 | **先部署双读服务端、再切写 `schema_version = 2`；切换点前 v1 历史保持原整域保守撤销** | 为存量 v1 变更日志和墓碑编写链式哈希重算拆分算法：实现复杂且易破坏 `head.Hash` 连续性校验，30 天历史自然过期后即不再需要 | 零历史数据损坏风险；新写入的 5 域细粒度记录立享解耦撤销 |
-| 前端 2D 队列与局部冲突模型 | **保留单持久发送槽串行队列 + 编辑/入队时基线冻结 + 传递依赖闭包「可发送谓词」+ 收紧 `projected()` 边界** | A. 多并发分片发送队列：引入并发发包、跨分片锁序、共享临时 ID 泥潭；B. 把 `outbox` 写成第二套完整前端图执行器：高维护成本且仍覆盖不了服务端派生布局 | 兼顾局部非阻塞（冲突组暂存、独立意图越过发送）与低实现复杂度 |
-| 个人撤销与 2D 运行恢复引擎 | **共用服务端逐域链连续性校验、逆变换、图不变量校验、授权检查（`validateContent`）与 100 对象事务护栏** | 各自维护独立恢复逻辑，或用首末状态直接折叠替代逐域链校验：首末折叠会静默抹掉运行中途的创作者插写，双套逻辑易在授权与图约束上漂移 | 对耦合层级/边或超限大批量恢复明确标示依赖或超限原因，诚实可靠 |
+| 2D 前端状态与同步范式 | **Local-First `CanvasStore`（`zustand/vanilla`）+ `CanvasSession` + `CanvasWAL`，复刻 3D 经验证的三项模式（`{after}` 依赖链、`base`/投影分离、`attach/detach` 延迟释放）并补齐 2D 特有能力** | A. 继续在 `Journal` + `WorkspacePage` 叠补丁；B. 引入 Yjs/Automerge P2P CRDT（与强事务计费/版本/资产引用冲突） | 零新增第三方依赖（`zustand` 已存在）；按 `(accountID, canvasID)` 隔离会话；首页 `HomeComposer`/`ProjectsPage` 保持独立 |
+| 写后视图收敛与幂等回执边界 | **服务端背书的有界回执（`projection_mode: "in_place" \| "snapshot_required"`，软预算 ≤ 24 KiB，严守 DB 32 KiB 上限）+ 每订阅 2-bit 回声感知 SSE；其余走权威 `GET` + Store 结构共享** | A. 回执无条件附完整 32,000 字 `prompt`（直接触发 32 KiB CHECK 回滚）；B. 另建 `GET /delta` 复制 `fillNodeViews` 8 表拼装；C. 客户端猜 `object_results` 数量（move 含未变目标且无法证明派生字段） | 逐类经「应用回执后规范化 `base` == 同水位 `GET`」自动化测试证明后才开放 `in_place`；旧回执原样重放安全回落 `snapshot_required` |
+| `save_prompt` 性能优化 | **三路径分流：空引用 O(1)、非空等价引用 O(k≤50) 跳过全图加载/DFS 但必验授权与存活、引用变更走标准全图无环校验** | A. 维持每存必 `loadGraph`+`cloneGraph`+全图 DFS；B. 非空等价引用跳过授权校验（会导致已撤权内容保存通过） | 与画布节点总数完全解耦；明确记录跳过无关对象完整性审计的行为边界 |
+| 系统高度自适应合并 | **`creative_graph_identities.non_auto_fit_placement_revision` O(1) 比对** | 每次拖动扫描 30 天 `creative_changes` JSON 猜测来源（慢、遇 30 天清理有缺口、且分不清手动仅改高度 `resize` 与 `auto_fit_size`） | 仅系统纯高度 `auto_fit_size` 不推进该水位；手动 `resize`/`reparent`/缩宽均推进，历史缺口一律保守报 409 |
+| 旧客户端改名兼容 | **`creative_graph_identities.meta_updated_canvas_rev == 0` 严格单向关闭回落**（自创建/迁移以来从未发生独立 `meta` 写入且 `data_revision` 匹配才允许省略 `meta_revision`） | A. `meta_revision == data_revision` 启发式（三步反例）；B. `meta_updated_canvas_rev <= data_updated_canvas_rev`（旧 `outbox` 从 `move_node` 回执拿到新 `data_revision` 却未读新标题时仍会静默覆盖） | 零额外扫描、减少冗余列，后续内容写永不重开回落，数学证明零静默覆盖反例 |
+| SSE 作用域掩码 | **在现有 `realtimeHub.mu` 内维护每订阅 `pendingScope uint8`**（不叠加独立原子状态机） | 全局/topic 级共享掩码（同画布双浏览器会互相偷清 `full`） | 并发事件单调 OR 升格为 `full`，老客户端忽略 `data` 100% 兼容 |
 
 ---
 
 ## 关键机制
 
-### 1. SSE 静默心跳与单窗口统一确认规则（C1）
+### 1. SSE 静默心跳与止血基线（C1 + `839cfe86` 已交付）
 
-1. **SSE 静默心跳**：
-   - 在 `backend/internal/platform/realtime/realtime.go` 中区分有游标事件流（需要心跳兜底补读）与无游标失效流（`creativecanvas.EventSource`）：无游标流在 `<-heartbeat.C` 分支仅执行 `session.recheck(ctx)` 与写入 `: heartbeat\n\n`，**不调用 `session.drain(ctx)`**。
-   - 首次订阅就绪、数据库 `LISTEN` 重连、5 分钟生命周期重连以及真实 `pg_notify`（含跨画布 `creative_scene_jobs`、后台 `creative_agent_tool_tasks`、`creative_documents`、`creative_content_revisions` 等）照常推送 `event: invalidate`（`data: {}`）。
-   - 前端标签页从隐藏切回可见（`visibilitychange`）或网络重连时触发一次按需刷新，为极罕见的丢失 `pg_notify` 提供低延迟兜底。
-2. **`useCanvasSnapshot.reload()` 单飞合并与乱序/切换防护**：
-   - 维护递增请求序号与当前目标 `canvasID`：并发调用 `reload()` 时不再立即返回已兑现 Promise，而是复用在途 Promise 并在必要时排队补拉一次；页面隐藏或离线时明确返回未刷新状态（不假装已同步），读取失败按调用语义传播或记录错误；晚到的旧请求或切画布前的旧响应直接丢弃，绝不覆写新快照。
-3. **提示词面板零幽灵保存与单窗口统一确认规则**：
-   - `cleanMentions` 仅作用于展示或显式编辑后的提交前归一化，**绝不把服务端原始草稿经清理后的差异判为 `dirty`**；合法的在途输入与页面重开后的真实未提交草稿完整保留；修复 `pickReferences` 过期闭包。
-   - 收紧 `outbox.ts` 的 `projected()` 真值边界：仅纯位移、纯改名等回执完整的操作走乐观投影；凡产生新版本、新边、内容修订切换或派生布局的操作（媒体/角色卡 `add_node(asset)`、`connect_reference`、`replace_content`、`fitEmptyNode`、`select_version`/`delete_version`、`reuse_version_prompt`、以及网页图片编辑器 `imageEdit.ts` 的采用路径）统一按「等权威快照达到回执修订」或精确回执推进收敛，彻底消除单窗口自身陈旧读集引发的 400/404/409。
-   - `SaveQueue` 恢复横幅明确标示阻塞任务所属画布（跨画布遗留阻塞任务提供一键跳转/处理的恢复入口，绝不隐藏占槽导致当前画布静默停发）；重启时对 `unknown` 任务保留原操作与载荷查询幂等回执收尾；复制标签页通过运行期通道检测 `sessionStorage` 共享 `tabID` 冲突并自动派生新 `tabID`，消除 `navigator.locks` 无界等待。
+- `realtime.Stream.Serve()` 对 `InvalidationSource` 在 15 秒心跳仅执行 `recheck` 与 `: heartbeat\n\n`，跳过 `drain()`；真实 `pg_notify` 与建连/重连照常推送。
 
-### 2. 2D 画布细粒度并发、破坏性子树保护与兼容策略（C2）
+### 2. 2D 后端五域并发、三路径提示词、有界回执与每订阅 2-bit SSE（C2）
 
-按命令类别定义统一校验与并发规则（具体 20 余种动作的逐项表驱动映射与集成夹具于 C2 详细设计中落盘）：
+1. **五域并发、破坏性子树与严格旧客户端兼容**：
+   - 新增类（`add_node`/`connect_reference`）去全局 `topology_revision` 强锁，行锁内校验存活、上限、唯一边与最终图 DFS 无环（含边 + 提示词引用）；
+   - 破坏性/子树类（`remove_nodes`/`ungroup_nodes`/`duplicate_selection`）：服务端计算完整受影响后代闭包与受保护域，要求新客户端在协议中携带 `expected_member_ids` 及待删节点 `meta`/`data`/三态 `prompt_revision`（`null` 断言无草稿，`"N"` 断言单调草稿版本）；**同时省略 `expected_member_ids` 与 `expected_topology_revision` 时必拒绝**；仅带 `expected_topology_revision` 的旧客户端删除请求若无法证明待删子树内节点元数据或草稿新鲜（如存在独立改名或草稿变更）亦返回可解释 409；
+   - `update_metadata`：Go 编解码严格对称区分省略 `intent`（保留原值）与显式 `""`（清空）；仅校验/推进 `meta_revision` 并记录 `meta_updated_canvas_rev = result_revision`；旧客户端省略 `meta_revision` 仅在 `read_set.data_revision == node.data_revision && meta_updated_canvas_rev == 0` 时放行（后续内容写绝不重开回落）；
+   - 纯位移合并：仅当 `expected_placement_revision >= non_auto_fit_placement_revision`（且节点仍存在、同父组）时，保留最新 `height` 应用新位置；修复 `expandGroups()` 零位移不加兄弟读集并在 `publish.go`/`image_edit.go` 补齐 `expandGroups()`；
+   - `creative_changes` 写入 `actor_kind`、互斥来源与 `prompt_changes[]`（0..N），`creative_node_executions` 受理即持久来源运行/连接，结构化 409 支持 `truncated`、整批 `auto_rebase_safe` 与日志超期 `actor_kind: "unknown"`。
+2. **三路径 `save_prompt` 与 30 天内容持有**：
+   - **路径 1（空→空，含首次建空草稿）**：O(1) 校验项目可写、目标节点存活/类型版本/`prompt_mode` 与草稿 CAS（核对 `expected_draft_revision` 与单调 `prompt_revision`），更新草稿表与身份表 `prompt_revision`，写 `creative_changes`（`reversible=false`、`prompt_changes`）并调用 `advanceCanvas`（推进 `revision`、`last_operation_id`、`updated_at` 与项目 `edited_at`）；
+   - **路径 2（非空且规范化后与现存引用等价，`k ≤ 50`）**：跳过整图加载/克隆/全图 DFS/`planChanges`，按实际引用数校验每个 `source_node_id` 存活/同画布/端口/角色兼容，并对每个 `content_revision_id` 执行 `RequireUsable(..., "display")` 与种类/角色校验，复用既有引用行 ID 与真实持久化修订号，完成草稿/日志/画布推进；
+   - **路径 3（引用有任意增删改）**：走完整图加载、源校验、边+提示词联合 DFS 无环校验与 `persistGraph`（去全局 `topology_revision` 强锁），引用回执从真实持久化行读取最终 `ident.D` 修订号；
+   - 所有含直接 `content_revision_id` 的 `before_draft`/`after_draft` 同事务写入 30 天 `creative_change_content_refs` 持有根。
+   - `reuse_version_prompt` 按目标版本单条读取复用查询，完成后返回 `projection_mode = "snapshot_required"`。
+3. **有界回执与每订阅 2-bit 回声感知 SSE**：
+   - 对最终落库完整响应按 PG `jsonb::text` 上界执行 24 KiB 软预算自检（严守 DB 32 KiB 硬上限）：超预算自动置 `projection_mode = "snapshot_required"` 并依次移除 `change_member`/`references`、截断 `omitted_reference_ids`（并写入准确总数 `omitted_reference_count`）、必要时清空 `object_results`/`id_mapping`；`save_prompt` 绝不回显 32,000 字正文。
+   - 仅以下 4 类经服务端证明无派生副作用且未超预算的命令可返回 `projection_mode = "in_place"`：① 路径 1/2 的 `save_prompt`；② 纯 `update_metadata`；③ 未触发 `expandGroups` 改动他节点且未发生高度合并的纯顶层 `move_node`/`move_nodes`；④ 无内容、无分组副作用的空节点 `resize_node`。其余一律 `"snapshot_required"`。
+   - `realtimeHub` 在 `h.mu` 内按订阅维护 `pendingScope`；`EventSource.ReadAfter` 复用 `CheckReadAccess` 读 `(revision, last_operation_id)` 发 `{"scope":"canvas"|"full","canvas_revision","operation_id?"}`；`publish.go`/`execution.go`/`generation.go` 置 `last_operation_id = NULL`；补齐 `creative_assets` 角色资产窄条件 `full` 触发器。
 
-| 命令类别 | 并发校验规则（C2 新版客户端） | 并发结果与安全边界 |
-|---|---|---|
-| **新增类**（`add_node`、`connect_reference`） | 不校验全局 `topology_revision`；校验对象 ID 未占用、目标父分组/两端节点存活、画布上限、唯一边与最终图 DFS 无环（含边 + 提示词引用） | 画布无交集新增并发全成功；双连线合起来成环必在行锁内被 DFS 拒绝 |
-| **破坏性 / 子树类**（`remove_nodes`、`ungroup_nodes`、`duplicate_selection`） | 客户端在线协议显式携带确认时的**预期子树后代成员集合与受保护域版本**（含所有嵌套子组后代、关联边/输入/版本及待删节点 `meta`/`data`/`prompt` 期望修订）；行锁内比对当前实际闭包与预期闭包完全一致 | 画布他处新增不阻断；**若他方刚向分组 G 或其嵌套子组 H 新增子节点，或刚修改待删节点的标题/正文/提示词，必被拒绝返回结构化 409**；编解组/重挂保留祖先坐标系校验 |
-| **元数据类**（`update_metadata`） | 仅校验并推进 **`meta_revision`**；`intent` 改为可选三态（省略保留原值，显式传 `""` 清空） | 生图/改内容期间改标题完全无冲突；不再误清空已有 `intent` |
-| **纯位移与媒体尺寸自适应**（`move_node` / `move_nodes` vs `fitMediaSize`） | 区分绝对 `move_node` 与增量 `move_nodes`；若 `placement_revision` 落后，扫描落后区间内该节点在 `creative_changes` 的全部 `placement` 变更——**仅当区间内每一笔均严格仅改变 `height`（`parent_id`/`x`/`y`/`width`/`z_order` 全未变，自动排除超长图缩宽及中间 `resize`/`reparent`）**，行锁内保留最新 `height` 应用新位移 | 正常生图/图片编辑高度自适应绝不撞拖拽；发生过缩宽、手动调尺寸或换父组必报 409 不误落点。同时修复 `expandGroups()` 零位移不加兄弟 `e.need`，并在 `publish.go` / `image_edit.go` 补齐 `expandGroups()` |
-| **内容与版本类**（`replace_content`、`select_version`、`delete_version`、`publish`、`image_edit`） | 校验 `data_revision` 及版本归属、当前选中不可删、跟随最新约束；填充素材顺带命名时同步校验/推进 `meta` 与 `data` | 保护真实内容替换与版本一致性；不受无关改标题或他处结构操作影响 |
-| **提示词类**（`save_prompt`、`reuse_version_prompt`、`set_node_prompt`） | 校验 `expected_draft_revision`、目标节点与引用源节点存活、内容修订可用性与图无环；取消参考变更对全局 `topology_revision` 的依赖 | 画布他处增删节点不再打断提示词保存；删源节点仍推进受影响草稿修订并阻止陈旧自动重创引用 |
-
-**旧客户端与 v1 历史兼容规则**：
-- **破坏性旧请求保守保护**：若旧客户端提交破坏性/子树命令未携带新的预期子树闭包声明、但携带 `expected_topology_revision`，服务端保留原 `expected_topology_revision` 保守校验，不无条件剥夺旧客户端唯一的安全闸门；`single_commands.go` `AddNode` 同步放宽 `expected_topology_revision` 可选。
-- **改名旧请求防静默丢失**：若旧客户端提交 `update_metadata` 省略 `meta_revision` 仅带 `data_revision`，仅当 `read_set.data_revision == node.data_revision && node.meta_revision == node.data_revision`（即该节点尚未发生独立改名）才允许回落放行，否则返回 409 提示刷新升级，杜绝两个旧客户端并发改名静默丢改名。
-- **双读切写与 v1 历史**：服务端先部署可读 `schema_version = 1 & 2` 的代码再切换新写入为 v2；迁移时为存活节点和墓碑节点初始化 `meta_revision` 与 `effect_heads["meta"]`；切换点之前的 `schema_version = 1` 历史记录继续沿用原整域保守撤销规则，不重写存量变更日志哈希链。
-
-### 3. 编辑时基线冻结与单发送槽传递依赖隔离（C3）
+### 3. 2D 前端 Local-First `CanvasSession`、统一调度与 `CanvasWAL`（C3）
 
 ```mermaid
 stateDiagram-v2
-  [*] --> FrozenQueued: "编辑开始/入队即冻结目标、期望域版本与撤销changeID"
-  FrozenQueued --> Sending: "单发送槽空闲 且 无未决传递依赖冲突"
-  Sending --> Committed: "200 回执 (解析后继本机依赖版本/ID)"
-  Sending --> Classifying: "409 结构化冲突"
+  [*] --> FrozenPending: "图操作/提示词/图片apply/生成受理/撤销 入队冻结基线或 {after: intentID}"
+  FrozenPending --> PersistingWAL: "单发送槽空闲 且 无未决传递依赖 (全部发出请求发前落完整信封)"
+  PersistingWAL --> Sending: "WAL 持久化完成"
+  Sending --> InPlaceCommitted: "200 且 projection_mode=in_place 且 r==base+1 (推进规范化 base, 0 GET)"
+  Sending --> SyncRequired: "200 但 snapshot_required 或 r>base+1 (设 waitForRevision 单飞刷新)"
+  Sending --> LateSettled: "200 但 r<=base (只结算不反向应用)"
+  Sending --> UnknownParked: "网络超时 / 503 commit_unknown (保留原信封及依赖闭包并释放发送槽)"
+  Sending --> Classifying: "409 CreativeCanvasConflictDetails"
 
-  Classifying --> AutoRebase: "非语义冲突 (如读集滞后但无同域语义交叠)"
-  AutoRebase --> Sending: "重读最新快照重算基线 (重试 <= 3)"
+  Classifying --> AutoRebase: "非 truncated 且整批 auto_rebase_safe=true 且重试 <= 3"
+  AutoRebase --> FrozenPending: "拉取最新权威快照重算基线(分配新 operation_id)重入队"
   AutoRebase --> ParkedGroup: "超重试上限或目标已删"
 
-  Classifying --> ParkedGroup: "真实语义冲突 (连同传递依赖闭包整体暂存; 独立意图越过继续发送)"
-  ParkedGroup --> Sending: "创作者确认覆盖 (以当前展示的服务端版本为期望值)"
-  ParkedGroup --> Discarded: "创作者采纳对方修改或保留草稿放弃提交"
+  Classifying --> ParkedGroup: "真实语义冲突 (按传递依赖闭包整组暂存并释放发送槽; 无关节点继续发送)"
+  ParkedGroup --> FrozenPending: "创作者确认覆盖 (基于当前展示服务端版本重冻结)"
+  ParkedGroup --> Discarded: "创作者采纳对方修改或保留本地草稿放弃"
 
-  Committed --> [*]
+  InPlaceCommitted --> [*]
+  SyncRequired --> [*]
+  LateSettled --> [*]
   Discarded --> [*]
 ```
 
-- **基线在编辑/入队时冻结（杜绝静默 200 覆写）**：`CanvasView` / `WorkspacePage` 在开始拖动、修改属性、删除子树或按 `Cmd+Z` 入队时即锁定当前看见的语义目标、相关域版本、预期后代闭包或撤销目标 `change_id`；若引用了本机尚未确认的前序意图（如新建节点的临时 ID），记录前序 `intent_id` 并在收到自己回执后解析。SSE 到达更新权威快照时**绝不改写已入队意图的基线**。
-- **传递依赖闭包 + 单持久发送槽**：每个原子意图记录自身真实读/写/产出的对象集（含临时 ID、父链、引用两端与恢复组），绝不使用全图 `graphReadSet` 做依赖判定。某批次冲突时计算与其相交的**传递依赖闭包**整体暂存进局部冲突组，其余独立意图在单发送槽上直接越过暂存组继续发送；同时取消「收到快照刷新就重置发送防抖计时器」的逻辑，消除防抖饥饿。
-- **场景化冲突裁决交互**：根据冲突域与当前态精准提供操作——同字段改写提供「保留我的修改（基于当前展示版本覆盖）/ 采用对方修改 / 查看对比」；删除撞修改提供「仍然删除 / 放弃删除」；目标已被删提供「保留本地草稿/复制内容 / 放弃」，绝不强行展示「覆盖已删节点」。点击覆盖后若期间服务端再次变化，重新展示最新差异而非盲覆盖。
+- **归一化 `CanvasStore` 与 React Flow 手势边界**：
+  - `base` 按 `nodesById`/`edgesById`/`inputsById`/`objectStatesById`/`changeMembers` 归一化；撤销成员与实时版本分离，按 `Cmd+Z` 时动态解析并冻结最新读集，按服务端同规则维护 100 条窗口与墓碑；
+  - `CanvasView`（React Flow）持有活跃指针拖拽（`dragging`/`dragBases`）、resize 预览、选区与测量，手势开始冻结坐标与基线、结束单次提交；拖拽期间远端改标题绝不让节点弹回，远端删除或重挂则显式结束或转入裁决；普通打字不重建所有 FlowNode，未变节点严格复用引用。
+- **统一调度与非阻塞 `unknown`**：
+  - 4 类提交入口统一经 `CanvasSession`：图操作（含 `select_version`/`delete_version`）、提示词保存、图片编辑 `/image-edits/apply`（`render`/轮询/`discard` 独立在槽外）、生成受理 `POST /executions`（依赖目标草稿与来源读集，202 即释放槽位）；
+  - 复用 3D `{after: intentID}` + `resolveAfter` 解析本机连续编辑前序版本与临时 ID；
+  - 慢 HTTP 在单飞期短暂排队，超时或 503 转 `unknown` 后连同传递依赖闭包暂存并**立即释放发送槽**，无关独立节点 C 照常编辑保存；因 `GET /operations/{id}` 是无锁 `Lookup`，单次 404 不视为未提交，坚持用完全相同的 `operation_id`、`client_created_at` 与 `payload` 重查或重发。
+- **严格回声 SSE 消费与 `waitForRevision` 闸门**：
+  - `scope === "canvas"`：仅在 `canvas_revision <= base.revision`（且无未满足 `waitForRevision`）时跳过 GET；若 `inFlight.operationID === opID && canvas_revision === base.revision + 1` 则暂缓 GET 直至该 HTTP/幂等结算并完成投影，否则补刷；若 `canvas_revision > base.revision + 1`（例如远端 42 + 本机 43 读到 `(43, 本机ID)`）必立即拉权威快照；
+  - `scope === "full"`（或 `{}` / 未知载荷）：无条件广播 `notifyCanvasInvalidate()` 并要求发起一次**开始时间晚于该 `full` 帧到达**的新鲜 `GET`（即使 `canvas_revision <= base.revision`），已在途的旧 `GET` 不消耗本次需求。
+- **`CanvasWAL` 预写与锁内认领迁移**：
+  - 所有即将发出的 mutation 均在 POST 前写入冻结信封；仅尚未发包的编辑草稿走 trailing 合并；
+  - 从老 `Journal` 迁移在原 tab 锁内执行：先写入新 `CanvasWAL`（覆盖 `prompt:`、`node:`、旧 `positions`、待发/已确认 `outbox`、画布级跨画布 `unknown` job），再写下旧消费者共同认可的认领标记完成交接，严防双消费；首页 `/projects` 保留原消费者；`tabLock` 探测双库，保留 StrictMode 屏障、切账号/切画布隔离与卸载/隐藏刷盘；明确冷启动离线仅恢复草稿/WAL，不提供离线完整画布浏览。
+  - `versionsKey` 补充节点 `versions?.count` / `main_ordinal`，确保远端删非主版本能及时刷新已打开的 `/versions` 列表，同时纯文本保存保持零次 `/versions` 误拉。
 
-### 4. 助手画布基线礼让、顺序/并行语义与权限一致（C3）
+### 4. 内外助手逐目标基线礼让与 3D `sync.ts` 收口（C4）
 
-```mermaid
-sequenceDiagram
-  participant AG as "内置/外部助手"
-  participant SV as "creativecanvas 领域层"
-  participant PG as "创作者浏览器"
+- **逐目标观察基线（修复全局水位盲写漏洞）**：
+  - 助手在修订 40 读了 A、B，创作者在 41 改 B，助手改 A 成功返回 42——该回执 `revision: "42"` **仅推进 A 已写域的观察基线**，后续修改未写过的 B 必须仍携带读取 B 时观察到的基线 `"40"`（或重新 `read_canvas`），由服务端 `CheckBaselineInTx` 仅检查 B 目标域在 `(40, current]` 的变化，既不因自己改 A 自撞，也绝不放行被创作者在 41 改过的 B；
+  - 分页 `read_canvas` 每页自带本页观察 `revision`，不得用后页修订覆盖前页对象基线；`400`/`409` 返回的新水位不代表模型已读过受外发权限保护的正文；幂等重放先于基线检查；并行同域写受 CAS 保护。
+- **3D 场景 `sync.ts` 收口**：维护 `waitForRevision: bigint | null` 闸门（修订跳跃时阻塞 `pump()` 直至 `rebase()` 接受 `doc.revision >= waitForRevision`，异常/404/离线/释放正确清理）；安全集合冲突 `rebased` 升级为 `rebaseCounts` 上限 3 次（严守 `remove_objects` 确认规格）；`ConflictPrompt` 按冲突单元对应修订解析真实写入者署名。
 
-  AG->>SV: "read_canvas(offset, limit)"
-  SV-->>AG: "page + revision='42' + changes_since_last_write"
-  PG->>SV: "修改节点 A 文本 ('42' -> '43', actor=photographer)"
-  AG->>SV: "edit_canvas(based_on_revision='42', 改节点 A 文本)"
-  SV->>SV: "幂等重放优先 -> CheckBaselineInTx(扫描 '42'..'43')"
-  SV-->>AG: "status=conflict (未写入! 经外发权限过滤的节点 A current + changed_by + revision='43')"
-  Note over AG: "模型读取创作者最新改动后调整方案，以 based_on_revision='43' 重试"
-```
+### 5. 个人撤销独立窗口与双层连续性运行恢复（C5）
 
-- **顺序写 vs 并行写 vs 异步采用**：
-  - 每次 `edit_canvas` / `set_node_prompt` 成功后返回最新十进制字符串 `revision`，模型顺序调用下一步时传入该回执 `revision` 作为新的 `based_on_revision`，天然无自撞；
-  - 绝不因为 `source_run_id` 或长期 `source_external_connection_id` 相同就无条件跳过 CAS——**同一运行或同一外部连接基于同一旧基线并发发出两条同域绝对写入时，后到者必因基线变化被拦截，防止自我互相覆盖**；不同对象/不同域并发放行；
-  - 后台异步生成采用沿用受理时冻结的目标基线并在采用事务内复核（结合 `source_run_id` 准确归属到发起运行）。
-- **权限与分页一致**：分页 `read_canvas` 每页自带该次读取的 `revision`；冲突响应中的 `current` 文本摘要与 `changes_since` 严格复用 `creativeagent/context.go` 既有的 `access.readable`、外发同意与截断逻辑，绝不绕过同意策略泄露不可外发文本。
-
-### 5. 个人撤销独立窗口与统一逆变换运行恢复（C4）
-
-1. **个人撤销（`Cmd+Z` / `undo` / `redo`）**：
-   - 快照构建（`graph_model.go`）先按 `actor_kind = 'photographer'` 过滤再 `LIMIT 100` 截取个人可逆历史，杜绝助手高频写入把本人历史挤出窗口。
-   - 前端按键入队即固定 `change_id` / `change_group_id`（单次按键最多执行一个清晰标识的动作）；服务端 `reverse()` 校验目标变更必须为 `actor_kind = 'photographer'`，否则返回 `409 creative_undo_forbidden`。
-   - 区分同域头被他方推进（`409 creative_revision_conflict` → 跳过该步并按真实写入者提示，对外部助手不误导向内置助手本轮清单）与记录过期（沿用既有 `409 creative_operation_expired` → 明确提示过期）；切换点前统一回填的存量记录不宣称识别出真实历史作者。
-   - 提示词保存（`save_prompt` / `reuse_version_prompt` / `set_node_prompt`）继续保持 `reversible = false` 不混入画布 `Cmd+Z` 栈，统一由草稿表单与本轮改动清单承载。
-2. **统一服务端逆变换与 2D 运行改动清单（`run-changes` & `restore_run_changes`）**：
-   - **归属采集**：按 `source_run_id = run_id` 顺序读取目标画布上该运行触发的全部变更（含同步工具写 `actor_kind = 'agent'` 与该轮触发的后台发布/导入 `actor_kind = 'system'`，上限 500 条）；运行中途失败前已提交的写入与运行结束后后台任务完成的落盘均按实际已提交效果呈现与刷新。
-   - **逐域链连续性保护（严防首末折叠抹掉中途修改）**：复用 `undo.go` 的链连续性规则，对每个 `(对象, 域)` 逐条校验 `prev.After == next.Before` 并最终校验 `last.After == currentHead`。若运行中途插入了创作者或其他运行的修改，即便运行末态恰好等于当前头，也直接判为 `blocked`（`reason: "changed_by_others"`），绝不覆盖中途改动。
-   - **新建/删除/耦合依赖保护**：
-     - 本轮新建节点仅在当前无他方新增的提示词、入/出边、子成员或版本时才允许删除恢复；新建后又被本轮自己删除且依赖闭包净空时自动折叠不列出。
-     - 若两条目共享父组或边依赖（如恢复被删边需先恢复其端点或父组），服务端在 `GET /run-changes` 返回 `coupled_entry_ids`（或要求整组一并恢复）并在提交时整组校验无环、重复边、输入槽与父组存在性；保留文档节点自身生命周期，撤销文档节点仅移除画布挂载。
-   - **提示词与内容版本恢复规则**：
-     - 提示词变更依赖 `creative_changes.before_after.prompt_change`：首次创建草稿的逆操作为删除草稿行及关联 `creative_node_prompt_refs` 并同事务更新图头；修改恢复则写回运行前草稿并**单调递增 `draft_revision`**（绝不复用旧号）；若删源节点曾连带推进其他节点草稿，则一并校验连带草稿连续性。
-     - 内容版本区分「已登记版本 / 切为主版本 / 固定主版本未动 / 发布冲突但产物已保存」：恢复将主版本切回运行前状态（含恢复为空）并同步恢复 `content_revision_id`、固定/跟随配置与尺寸（保留已落盘产物、不退扣减额度）。
-     - **授权与 100 对象事务护栏**：复用既有 `undo.go` 的 `validateContent` 授权校验——若被恢复媒体内容已被撤权不可展示，按既有授权边界拒绝恢复并标为 `blocked.reason = "content_unavailable"`（不越权绕过撤权）；保留底层单事务最多牵动 100 个受影响对象的护栏，`GET /run-changes` 透出每条影响对象估计数及整轮一键恢复是否超限（`batch_restore_limit_exceeded`），超限时引导创作者逐项或分批恢复。
-   - **卡片体验**：存活节点点击定位高亮；已删节点不可定位，条目直接展示原名、父组与恢复说明；部分条目受保护时顶部操作明确显示「恢复可恢复的 N 项（保留 M 项）」。
-
-### 6. 3D 场景 `sync.ts` 同步缺口收口（C3）
-
-- **以目标修订闸门替代单纯 `await read()`**：鉴于 `sync.ts` 中 `read()` 在途读取时仅置 `readAgain` 即返回、且 `rebase()` 内部会直接调用 `pump()`，改为维护 `waitForRevision: bigint | null`：收到版本跳跃 `r > base + 1` 时设为 `r` 并阻止 `pump()` 发出下一条，直到 `rebase()` 接受的权威快照满足 `doc.revision >= waitForRevision` 才清零放行；同时对读取失败重试、404、离线与会话释放做好状态清理，避免永久停发。
-- **放宽安全集合冲突 rebase 上限**：将 `rebased: Set<string>` 改为 `rebaseCounts: Map<string, number>`（上限 3 次），保留新增/重挂安全重算、完整分镜列表拒绝与同值引用保稳，**严格遵守 `.lti/specs/creative/scene/spec.md` 中 `remove_objects` 遇层级变化须创作者确认的既有规格**。
-- **按冲突单元修订解析署名**：解析 `creative_document_conflict` 冲突单元各自对应修订的写入者，而非文档最后一次修改者，在 `ConflictPrompt` 中清晰展示真实来源。
+- **个人撤销**：快照历史先按 `actor_kind = 'photographer'` 过滤再 `LIMIT 100`；服务端 `reverse()` 对单条 `change_id` 及 `change_group_id` 组内**逐条**校验 `actor_kind == 'photographer'`（否则 `409 creative_undo_forbidden`，过期 `409 creative_operation_expired`）；滚动切换点后缺作者写入直接失败；前端按固定目标执行并基于实时对象版本冻结读集。
+- **运行改动清单与安全恢复**：
+  - 按 `source_run_id = run_id` 采集同步写与跨重启保留来源的后台发布（上限 500 条）；
+  - **双层连续性校验**：逐条验 `prev.After == next.Before` 与 `last.After == currentHead`，**并且**核对 `(first_run_rev, current_rev]` 区间内不存在任何非本轮写入者触及同一 `(对象, 域)`（彻底拦截「他方修改后再撤销回原哈希」逃逸）；
+  - 提示词恢复依托单调 `creative_graph_identities.prompt_revision` 消除删后重建撞 revision 1 的风险，同事务校验连带多草稿连续性；恢复前对 `g.Nodes` **以及**被恢复草稿中的直接 `content_revision_id` 全部复核 `RequireUsable`（撤权标 `content_unavailable`）；沿用单事务 100 对象护栏。
 
 ---
 
 ## 接口设计
 
-全部接口与事件契约集中定义于 [contracts.md](contracts.md)，由 4 个子项分别完整交付，遵循 `api/openapi.yaml` 契约先行与 `make generate` 同步规则（修订号全仓统一十进制字符串 `CreativeRevision`，变更 ID 前缀统一 `cwch_`）：
+全部接口与事件契约集中定义于 [contracts.md](contracts.md)，严格按批次仅落入本批已实现事实（修订号全仓统一十进制字符串 `CreativeRevision`，画布 ID 样例统一 `cccv_`，变更 ID 前缀统一 `cwch_`）：
 
-- **C1**：`api: ADD 画布实时失效通知流`（对齐实码 `429 realtime_stream_limit`、`503 creative_dependency_unavailable` 与空闲注释心跳语义）
-- **C2**：`api: ADD 画布命令细粒度并发与结构化冲突`（兼容放宽 `expected_topology_revision`、新增 `meta_revision`、破坏性子树预期成员保护、`update_metadata` 省略 `intent` 语义、409 `CreativeCanvasConflictDetails`、快照 `changes[]` 写入者）
-- **C3**：`api: ADD 助手画布基线写入与变更摘要`（十进制字符串 `based_on_revision`、`read_canvas` 每页修订、`changes_since_last_write` 与经外发权限过滤的结构化 `conflict`）
-- **C4**：`api: ADD 画布个人撤销边界`、`api: ADD 读取运行的画布改动`、`api: ADD 恢复运行的画布改动`
+- **C1（已交付）**：`api: ADD 画布实时失效通知流`
+- **C2**：`data: ADD 画布并发版本域与变更归属`、`api: ADD 画布命令细粒度并发与结构化冲突`、`api: MODIFY 画布实时失效通知流`、`patterns: ADD 2D 画布对象级并发与服务端保护规则`
+- **C3**：`architecture: ADD 2D 画布客户端会话与恢复`
+- **C4**：`api: ADD 助手画布基线写入与变更摘要`、`architecture: ADD 画布人机协同礼让与 3D 同步收口`
+- **C5**：`api: ADD 画布个人撤销边界`、`api: ADD 读取运行的画布改动`、`api: ADD 恢复运行的画布改动`、`architecture: ADD 2D 画布个人撤销与运行恢复`
 
-**兼容安排**：
-- 旧版客户端提交破坏性命令未带新子树保护字段但带 `expected_topology_revision` 时，服务端保留保守拓扑门禁；旧版提交 `update_metadata` 省略 `meta_revision` 仅在 `meta_revision == data_revision` 时安全回落；
-- 幂等重放先于一切新基线/并发校验，原样返回首次提交存储的回执。
+**兼容与滚动切换顺序**：
+1. 先部署同时可读 `schema_version = 1 & 2`（含 `graph_model.go` 与 `undo.go` 双读解码）的兼容版本；
+2. 执行前向 SQL 迁移回填（`meta_revision`、存活及墓碑 `effect_heads["meta"]`、`prompt_revision`、`non_auto_fit_placement_revision`、水位列、存量 `actor_kind = 'photographer'`、`creative_node_executions` 来源列、角色资产及白名单触发器）；
+3. 确认全部实例就绪后切写 `schema_version = 2` 并开启新写入口强制署名校验；
+4. 旧幂等回执原样重放、老 SSE 客户端忽略 `data` 负载、旧客户端破坏性与改名请求受严格安全回落保护。
 
 ---
 
 ## 数据与存储设计
 
-完整数据模型与演进约定定义于 [contracts.md](contracts.md) 的 `data: ADD 画布并发版本域与变更归属`（C2 完整交付）。核心要点：
+完整数据模型定义于 [contracts.md](contracts.md) 的 `data: ADD 画布并发版本域与变更归属`（C2 完整交付）。核心新增列与索引：
 
-- **迁移编号**：在 C2 实施前按当时 `backend/internal/platform/store/migrations/` 最新编号顺延分配（当前最新为 `0088`，具体编号以 C2 开工时为准，避免与并行分支如 `creative-mcp-server` 撞号）。
-- **单一事实源的新增列与回填**：
-  - `creative_nodes` 新增 `meta_revision BIGINT NOT NULL DEFAULT 1 CHECK(meta_revision > 0)`，存量回填 `meta_revision = data_revision`；
-  - `creative_graph_identities` 新增 `meta_revision BIGINT NOT NULL DEFAULT 0`（存活节点回填等于 `creative_nodes.meta_revision`，已删墓碑节点回填等于 `data_revision`）与 `last_change_ids JSONB NOT NULL DEFAULT '{}'`（仅存各并发域最近推进的 `change_id` 指针，不复制多副本作者信息）；
-  - `creative_changes` 新增 `actor_kind`（默认 `'photographer'`）、`source_run_id`、`source_external_connection_id`（与 `source_run_id` 互斥，允许 `system` 后台发布/导入关联来源运行或外部连接）、`change_reason` 及两个查询索引；存量记录全部按 `photographer` 回填；
-  - `creative_node_prompt_drafts` 仅新增 `last_change_id TEXT` 指针指向 `creative_changes.id`（不额外冗余三列作者副本），并在 `save_prompt` 写入 `creative_changes.before_after` 时同步记录 `prompt_change` 快照。
-- **双读切写与回滚策略**：先部署兼容读写 `schema_version = 1 & 2` 的代码再切写 v2；若库中已产生 `actor_kind <> 'photographer'` 或 `schema_version = 2` 变更记录，不支持破坏性降级迁移，采用前向修复（与 `.lti/contracts/data.md`「通用文档」一致）。
+- **迁移编号**：按 C2 开工时 `develop` 上 `backend/internal/platform/store/migrations/` 最新编号顺延（截至 2026-12-08 最新为 `0089`，预计从 `0090_` 起）。
+- **核心表扩展**：
+  - `creative_canvases`：`last_operation_id TEXT NULL`（同步命令写入，后台执行/发布显式置 `NULL`）；
+  - `creative_nodes`：`meta_revision BIGINT NOT NULL DEFAULT 1 CHECK (meta_revision > 0)`（存量回填等于 `data_revision`）；
+  - `creative_graph_identities`：`meta_revision BIGINT NOT NULL DEFAULT 0`、`prompt_revision BIGINT NOT NULL DEFAULT 0`（跨删建单调递增，对外用非负十进制字符串 `CreativeNonNegativeRevision`）、`non_auto_fit_placement_revision BIGINT NOT NULL DEFAULT 0`（按节点 O(1) 系统高度合并水位）、`meta_updated_canvas_rev BIGINT NOT NULL DEFAULT 0`（非 0 即永久关闭该节点旧客户端无 `meta_revision` 改名回落）、`last_change_ids JSONB NOT NULL DEFAULT '{}'`；迁移不批量改写存量 `effect_heads` JSONB，由服务端在读时按需对缺 `meta` 键的 v1 头做内存归一化，仅对实际写入对象落盘 v2 五键头；
+  - `creative_changes`：`actor_kind`、`source_run_id`、`source_external_connection_id`（互斥）、`change_reason`、两张查询索引，以及 `before_after.prompt_changes[]`（0..N 数组）；
+  - `creative_node_prompt_drafts`：`last_change_id TEXT NULL`；
+  - `creative_node_executions`：`source_run_id TEXT NULL`、`source_external_connection_id TEXT NULL`（互斥 CHECK，确保后台发布跨进程重启不丢来源）；
+  - 触发器：更新 `notify_creative_canvas_changed()` 白名单作用域 + 新增 `creative_assets` 角色资产窄条件 `full` 触发器。
 
 ---
 
 ## 验证与交付
 
-1. **分批验证矩阵**：
-   - **C1**：前端单测覆盖 `NodeGenerationPanel` 无编辑不脏/合法草稿保留、`useCanvasSnapshot` 单飞合并/返回乱序/隐藏离线失败/切画布丢旧响、收紧后的 `projected()` 与 `imageEdit.ts` 同步、跨画布阻塞恢复入口与复制标签页 `tabID` 自派生；后端单测覆盖 `realtime` + `creativecanvas.EventSource` 空闲心跳零 `invalidate` 且真实 `pg_notify`（场景任务/工具卡片/文档）照常送达；浏览器实测验证单窗口空闲 45 秒、切画幅与图片编辑 0 冲突。
-   - **C2**：容器集成测试（复用 `storetest.NewURL(t)`）覆盖并发无交集加节点/连线双成功、双连线与提示词共同成环拒绝、同边双删与删后写提示词、嵌套子组破坏性删除/解组保护、编解组/重挂祖先坐标系校验、`select_version`/`delete_version` 边界、`update_metadata` 省略 `intent` 保留与旧客户端改名防丢失、生图期间改标题发布成功、纯高度 `auto_fit_size` 合并与极长图缩宽/`resize`/`reparent` 拒绝合并、`expandGroups` 零位移与发布/图片编辑包围盒、v1/v2 历史双读撤销与迁移回填幂等；`make generate-check` 零漂移。
-   - **C3**：前端单测验证编辑/入队时基线冻结（他方先于首次 dispatch 落盘必检出 409、断言终态不被覆盖）、单发送槽传递依赖闭包暂存与独立意图越过发送、分类自动 rebase 与场景化覆盖裁决、3D `sync.ts` 目标修订闸门与多次 rebase；后端 `creativeagent` 测试覆盖顺序写推进回执修订、并行同域写 CAS、分页 `read_canvas`、回执重放优先与无内容外发权时的冲突过滤。
-   - **C4**：后端集成测试覆盖个人撤销先过滤再截取（助手 100+ 写入不挤掉本人历史）、固定撤销目标、跨写入者 409 拒绝、`run-changes` 逐域链连续性拦截运行中途插写、新建节点防误删、提示词首次创建/单调递增恢复、内容版本与撤权拒绝（`validateContent`）、100 受影响对象护栏、幂等恢复与跨账号 404 隔离；前端单测与界面走查覆盖个人 `Cmd+Z` 跳过提示与助手面板 2D 改动清单卡片。
-2. **可观测性**：对画布 409 冲突按 `{conflict_domain, actor_kind, auto_rebased}` 记录结构化日志，上线后可量化确认伪冲突归零与自愈率。
-3. **本机验证纪律**：遵循 `.lti/memory/attention.md`，日常开发仅跑受影响包/测试文件且串行控制容器压力；各子项合回 `develop` 按 `AGENTS.md` 执行 `make check-merge`。
+1. **分批验证矩阵（以可测预算替代口号，以真实反例作为门禁）**：
+   - **C1（已交付 + `839cfe86`）**：已完成前后端单测与 3 套 Chromium 浏览器 E2E 全绿。
+   - **C2**：容器集成测试（复用 `storetest.NewURL(t)`）覆盖：
+     - **有界回执**：32,000 个多字节汉字 + 8 KiB 参数 + 50 引用保存、100 对象批次保存、402 节点/800 外部入边 `duplicate_selection`（验证 `omitted_reference_count` 与 PG `octet_length(response::text) <= 32768` 不回滚）、旧回执按库中旧 JSON 形状重放不补新字段；
+     - **三路径 `save_prompt`**：50 vs 500 节点画布下对比空引用与非空等价引用的 SQL 扫描行数与锁持有时间（与节点总数无关），验证非空等价引用在内容撤权/源节点失效时必被拒绝，验证多草稿 `prompt_changes[]` 与 30 天内容持有；
+     - **并发与兼容反例**：`meta=1,data=1 → data=2 → meta=2,data=2` 与「他方改名(10)→改内容(11)→旧窗口仅 `move_node` 拿到 `data_revision` 无 GET→改名」两类旧客户端反例必 409；破坏性命令双重缺参必拒；删除遇首次无引用草稿创建必凭 `prompt_revision: null` 拦截；`non_auto_fit_placement_revision` 放行系统纯高度自适应但拒绝手动仅改高度 `resize` / 超长图缩宽 / `reparent` / 父组派生扩容；409 `truncated`、墓碑 `existence` 冲突与日志超期 `unknown` 作者；`creative_node_executions` 跨重启保来源；v1/v2 双读与组撤销；
+     - **SSE 通知矩阵**：双订阅并发、两实例、同事务双 scope 最终送达 `full`、角色资产移入回收站送达 `full`、后台执行/发布清空 `last_operation_id`、监听重连与旧载荷兼容；`make generate-check` 零漂移。
+   - **C3**：纯 TS 单测 + **强制真 Chromium 浏览器 E2E**：
+     - 逐类验证「应用 `in_place` 回执后的规范化 `base` == 同水位 `GET`」（覆盖撤销读集动态解析、100 条边界、版本归属、派生布局、连带草稿与迟到回执）；
+     - 调度验证：生成受理、图片 `render` vs `/apply`、连续输入 `{after: intentID}` 链、B 陷入 `unknown` 或局部冲突时独立节点 C 照常保存、`full` 抢跑与同修订 `full` 新鲜读；
+     - WAL 与交互验证：全部发出请求发前落冻结信封、锁内认领老 `Journal`（含 `positions`/跨画布 `unknown`）、首页 `/projects` 零回归、双标签页双库探测与 StrictMode、IME 组合、拖拽中远端改标题与删节点、手势结束单次提交；
+     - 可测性能预算（50 节点画布实测）：初始加载后无并发 `full` 的 `in_place` 常规写 **0 次多余 `GET /canvases/{id}`**、**0 次多余 `/versions`**、**0 次 `contentEditable` 翻转**、**未变节点卡片 0 次额外 React commit**、采集主线程单键 P50/P95 延迟。
+   - **C4**：后端 `creativeagent` 集成测试覆盖「改 A 到 42 不放行旧观测 40 写 B」、分页观察基线、并行同域 CAS、幂等优先与无内容外发权过滤；3D `sync.ts` 单测覆盖 `waitForRevision` 闸门、安全集合多次 rebase 与冲突单元署名。
+   - **C5**：后端集成测试覆盖个人撤销先过滤再截断、组内逐条归属拒绝、`run-changes` 拦截「他方修改再撤销回原哈希」、删后重建单调 `prompt_revision` 防碰撞、直接提示词引用恢复撤权拒收（`content_unavailable`）、100 对象护栏与跨账号 404 隔离；前端单测与真浏览器走查覆盖 `Cmd+Z` 与助手面板 `CanvasRunChanges` 卡片。
+2. **本机验证纪律**：遵循 `.lti/memory/attention.md` 与 `AGENTS.md`，日常按影响面跑定向包与真浏览器场景，合回 `develop` 在主检出执行 `make check-merge`。
 
 ---
 
@@ -265,6 +297,7 @@ sequenceDiagram
 
 | 问题 / 假设 | 影响的架构或子项 | 解决方式 | 最晚解决时点 |
 |---|---|---|---|
-| **U1**：迁移版本号与并行的 `creative-mcp-server` C2 分支可能存在编号重叠，且外部写入开放须不早于归属列落地 | C2（迁移）与 C3（工具接入） | C2 开工前按当时 `develop` 上最新迁移号顺延确定，并与 `creative-mcp-server` 对齐「先落归属列、再开外部画布写入」的上线顺序 | C2 `lti new` 设计评审前 |
-| **U2**：2D 画布单轮助手改动清单在极端批量操作时的卡片折叠阈值、分批引导文案与定位高亮视觉样式 | C4（前端 `CanvasRunChanges` 卡片） | 在 C4 子项设计阶段结合既有 `AgentScene.tsx` 卡片样式与画布视口定位逻辑细化确认 | C4 `design.md` 批准前 |
-| **U3**：旧草稿 `2026-10-16-canvas-undo-own-changes` 的正式结案/作废操作时机 | Epic 治理与 C4 | Epic 激活时由 Owner 确认即刻作废旧草稿，或待 C4 交付结案时统一标记替代 | Epic 激活时 / C4 开工前 |
+| **U1（含并行线双向纠偏）**：迁移编号顺延（当前最新 `0089`，预计 `0090_`），且并行线 `2026-10-21-creative-mcp-server` 子项 `2026-10-23-mcp-write-generate/design.md` 目前仍写「内置生成记 `photographer`、画布命令暂不署名」 | C2（迁移与执行表来源）与 C4（外部工具接入） | C2 开工前确定精确迁移号，并与 `creative-mcp-server` 双向更新路线约定：**须在归属可贯穿受理、重启与发布后再开放 2D 外部写，并明确外部工具基线保护生效批次** | C2 `lti new` 设计评审前 |
+| **U2**：C3 `CanvasWAL` 锁内认领老 `Journal` 的标记字段与旧消费者协同细节 | C3（`CanvasWAL`） | C3 设计阶段给出双库认领状态机与双库 `tabLock` 探测单测 | C3 `design.md` 批准前 |
+| **U3**：2D 画布单轮助手改动清单在极端批量操作时的卡片折叠阈值、分批引导文案与定位高亮样式 | C5（前端 `CanvasRunChanges` 卡片） | 在 C5 子项设计阶段结合既有 `AgentScene.tsx` 样式细化确认 | C5 `design.md` 批准前 |
+| **U4**：旧草稿 `2026-10-16-canvas-undo-own-changes` 的正式结案/作废操作时机 | Epic 治理与 C5 | 由 Owner 确认即刻作废旧草稿，或待 C5 交付结案时统一标记替代 | C5 开工前 / 结案时 |

@@ -1,4 +1,4 @@
-import type { Journal, JournalStorage, Job } from './journal.ts'
+import type { Draft, Journal, JournalStorage, Job } from './journal.ts'
 import { canvasHistory, selectionRoots } from './graph.ts'
 import { emptyJournal } from './journal.ts'
 import { previewAliases, remapActions } from './structuralPreview.ts'
@@ -6,15 +6,44 @@ import type { Canvas, CanvasNode, Command } from './api.ts'
 import {
   coalesce,
   intentReadSet,
+  isLayoutOnlyIntent,
   localNodeIDs,
   projectCanvas,
-  projected,
+  unabsorbedRevision,
   type Intent,
   type Receipt,
 } from './outbox.ts'
+import { jobCanvasID } from './saveStatus.ts'
+import { revisionFromResult } from './snapshotRefresh.ts'
 
 // 消费方先持久接收回执，再由队列清除原操作；失败时保留原身份供恢复。
 export type ReceiptHandoff = (result: unknown, job: Readonly<Job>) => void
+
+export type ConfirmedPrompt = {
+  key: string
+  canvasID: string
+  nodeID: string
+  operation: string
+  draftRevision: string
+  canvasRevision: string | null
+  prompt: NonNullable<Draft['prompt']>
+}
+
+export type ActiveOperation = {
+  path: string
+  canvasID: string | null
+  draftKey?: string
+  layoutOnly: boolean
+  isSavePrompt: boolean
+  expectedDraftRevision: string | null
+}
+
+export type ReconcileUnknownOutcome =
+  | { outcome: 'noop' }
+  | { outcome: 'completed'; job: Readonly<Job>; result: unknown }
+  | { outcome: 'pending'; job: Readonly<Job> }
+  | { outcome: 'expired'; job: Readonly<Job> }
+  | { outcome: 'error'; job: Readonly<Job>; error: unknown }
 
 export type QueueTransport = {
   send(job: Job): Promise<unknown>
@@ -33,6 +62,109 @@ const record = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v)
 const revision = (v: unknown): v is string =>
   typeof v === 'string' && /^[1-9][0-9]*$/.test(v)
+const expiredOperationMessage =
+  '原操作记录已超过恢复期限，无法继续查询结果；请关闭本提示（本地草稿会保留）并核对画布后重试'
+
+function stableValue(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableValue).join(',')}]`
+  if (record(value)) {
+    const entries = Object.keys(value)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableValue(value[k])}`)
+    return `{${entries.join(',')}}`
+  }
+  return JSON.stringify(value)
+}
+
+function sameDraft(a: Draft | undefined, b: Draft | undefined): boolean {
+  if (JSON.stringify(a) === JSON.stringify(b)) return true
+  if (!a?.prompt || !b?.prompt) return false
+  return (
+    a.kind === b.kind &&
+    a.title === b.title &&
+    a.value === b.value &&
+    a.prompt.node_id === b.prompt.node_id &&
+    a.prompt.action_key === b.prompt.action_key &&
+    a.prompt.expected_draft_revision === b.prompt.expected_draft_revision &&
+    a.prompt.text === b.prompt.text &&
+    a.prompt.model_key === b.prompt.model_key &&
+    stableValue(a.prompt.parameters) === stableValue(b.prompt.parameters) &&
+    JSON.stringify(a.prompt.references) === JSON.stringify(b.prompt.references)
+  )
+}
+
+type SavePromptSubmission =
+  | {
+      isSavePrompt: true
+      expected: string | null
+      prompt: NonNullable<Draft['prompt']> | null
+    }
+  | { isSavePrompt: false }
+
+function isSavePromptPayload(
+  value: unknown,
+): value is NonNullable<Draft['prompt']> {
+  return (
+    record(value) &&
+    value.type === 'save_prompt' &&
+    typeof value.node_id === 'string' &&
+    typeof value.text === 'string' &&
+    typeof value.model_key === 'string' &&
+    typeof value.action_key === 'string' &&
+    (value.expected_draft_revision === null ||
+      typeof value.expected_draft_revision === 'string') &&
+    record(value.parameters) &&
+    Array.isArray(value.references)
+  )
+}
+
+function savePromptSubmission(job: Readonly<Job>): SavePromptSubmission {
+  try {
+    const parsed: unknown = JSON.parse(job.body)
+    if (
+      record(parsed) &&
+      record(parsed.payload) &&
+      parsed.payload.type === 'save_prompt'
+    ) {
+      const expected = parsed.payload.expected_draft_revision
+      if (expected === null || typeof expected === 'string') {
+        const prompt = isSavePromptPayload(parsed.payload)
+          ? parsed.payload
+          : job.draftValue?.prompt?.type === 'save_prompt'
+            ? job.draftValue.prompt
+            : null
+        return { isSavePrompt: true, expected, prompt }
+      }
+    }
+  } catch {
+    // 忽略无法解析的 body，回退到草稿副本字段。
+  }
+  if (job.draftValue?.prompt?.type === 'save_prompt') {
+    return {
+      isSavePrompt: true,
+      expected: job.draftValue.prompt.expected_draft_revision ?? null,
+      prompt: job.draftValue.prompt,
+    }
+  }
+  return { isSavePrompt: false }
+}
+
+function activeOperationFromJob(
+  job: Readonly<Job>,
+  outbox: readonly Intent[],
+): ActiveOperation {
+  const submission = savePromptSubmission(job)
+  const canvasID = jobCanvasID(job)
+  const intent = job.intent ? outbox.find((i) => i.id === job.intent) : undefined
+  return {
+    path: job.path,
+    canvasID,
+    draftKey: job.draftKey,
+    layoutOnly: !!intent && isLayoutOnlyIntent(intent),
+    isSavePrompt: submission.isSavePrompt,
+    expectedDraftRevision: submission.isSavePrompt ? submission.expected : null,
+  }
+}
 // Outcomes decided on this machine: the edit never became a server error.
 export const withdrawn = {
   cancelled: '已在本机撤销',
@@ -48,28 +180,146 @@ export class SaveQueue {
   value: Journal = emptyJournal()
   busy = false
   localPending = 0
+  activeOperation: Readonly<ActiveOperation> | null = null
   private closed = false
-  private writes: Promise<void> = Promise.resolve()
   private storage: JournalStorage
   private transport: QueueTransport
   private changed: () => void
+  private draftPersistDelayMs: number
+  private persistSeq = 0
+  private persistedSeq = 0
+  private persistTimer: ReturnType<typeof setTimeout> | null = null
+  private persistLoop: Promise<void> | null = null
+  private persistWaiters: Array<{
+    seq: number
+    resolve: () => void
+    reject: (e: unknown) => void
+  }> = []
   private waiters: (() => void)[] = []
   private confirmations = new Map<
     string,
     { resolve: (r: Receipt) => void; reject: (e: Error) => void }
   >()
+  private confirmedPrompts = new Map<string, ConfirmedPrompt>()
+  private queuedPromptKeys = new Map<string, number>()
   constructor(
     storage: JournalStorage,
     transport: QueueTransport,
     changed: () => void,
+    options?: { draftPersistDelayMs?: number },
   ) {
     this.storage = storage
     this.transport = transport
     this.changed = changed
+    this.draftPersistDelayMs = options?.draftPersistDelayMs ?? 120
+  }
+  private clearPersistTimer() {
+    if (this.persistTimer !== null) {
+      clearTimeout(this.persistTimer)
+      this.persistTimer = null
+    }
+  }
+  private ensurePersistLoop(): Promise<void> {
+    if (this.persistLoop) return this.persistLoop
+    const run = async () => {
+      try {
+        while (this.persistedSeq < this.persistSeq) {
+          const targetSeq = this.persistSeq
+          const snapshot = structuredClone(this.value)
+          try {
+            await this.storage.save(snapshot)
+            this.persistedSeq = Math.max(this.persistedSeq, targetSeq)
+            const remaining: typeof this.persistWaiters = []
+            for (const w of this.persistWaiters) {
+              if (w.seq <= this.persistedSeq) w.resolve()
+              else remaining.push(w)
+            }
+            this.persistWaiters = remaining
+          } catch (error) {
+            this.persistedSeq = Math.max(this.persistedSeq, targetSeq)
+            const remaining: typeof this.persistWaiters = []
+            for (const w of this.persistWaiters) {
+              if (w.seq <= targetSeq) w.reject(error)
+              else remaining.push(w)
+            }
+            this.persistWaiters = remaining
+          }
+        }
+      } finally {
+        this.persistLoop = null
+        if (this.persistedSeq < this.persistSeq && this.persistTimer === null) {
+          void this.ensurePersistLoop()
+        } else if (
+          this.persistTimer === null &&
+          this.persistedSeq >= this.persistSeq &&
+          this.localPending !== 0
+        ) {
+          this.localPending = 0
+          this.changed()
+        }
+      }
+    }
+    this.persistLoop = run()
+    return this.persistLoop
+  }
+  private waitForPersist(seq: number): Promise<void> {
+    if (this.persistedSeq >= seq) return Promise.resolve()
+    return new Promise<void>((resolve, reject) => {
+      this.persistWaiters.push({ seq, resolve, reject })
+    })
+  }
+  async flushPendingWrites(): Promise<void> {
+    this.clearPersistTimer()
+    if (this.persistedSeq >= this.persistSeq) {
+      if (this.persistLoop) await this.persistLoop
+      return
+    }
+    const target = this.persistSeq
+    const done = this.waitForPersist(target)
+    void this.ensurePersistLoop()
+    await done
   }
   async close(): Promise<void> {
     this.closed = true
-    await this.writes.catch(() => {})
+    this.clearPersistTimer()
+    if (this.persistedSeq < this.persistSeq) {
+      await this.ensurePersistLoop().catch(() => {})
+    } else if (this.persistLoop) {
+      await this.persistLoop.catch(() => {})
+    }
+    this.storage.close?.()
+  }
+  getConfirmedPrompt(key: string): ConfirmedPrompt | undefined {
+    return this.confirmedPrompts.get(key)
+  }
+  hasPendingPromptSave(draftKey: string): boolean {
+    if ((this.queuedPromptKeys.get(draftKey) ?? 0) > 0) return true
+    return (
+      this.busy &&
+      this.activeOperation?.isSavePrompt === true &&
+      this.activeOperation.draftKey === draftKey
+    )
+  }
+  pruneConfirmedPrompts(canvas: Canvas) {
+    for (const [key, confirmed] of this.confirmedPrompts.entries()) {
+      if (confirmed.canvasID !== canvas.id) continue
+      const node = canvas.nodes.find((n) => n.id === confirmed.nodeID)
+      if (!node) {
+        if (
+          confirmed.canvasRevision !== null &&
+          BigInt(canvas.revision) >= BigInt(confirmed.canvasRevision)
+        ) {
+          this.confirmedPrompts.delete(key)
+        }
+        continue
+      }
+      if (
+        node.prompt &&
+        BigInt(node.prompt.draft_revision) >= BigInt(confirmed.draftRevision)
+      ) {
+        this.confirmedPrompts.delete(key)
+      }
+    }
   }
   async load() {
     const loaded = await this.storage.load()
@@ -106,19 +356,65 @@ export class SaveQueue {
   }
   update(next: Journal): Promise<void> {
     if (this.closed) return Promise.reject(new Error('编辑会话已关闭'))
-    this.value = structuredClone(next)
-    const copy = structuredClone(next)
+    const drafts =
+      next.drafts === this.value.drafts
+        ? this.value.drafts
+        : structuredClone(next.drafts)
+    const outbox =
+      next.outbox === this.value.outbox
+        ? this.value.outbox
+        : next.outbox !== undefined
+          ? structuredClone(next.outbox)
+          : undefined
+    const job =
+      next.job === this.value.job ? this.value.job : structuredClone(next.job)
+    this.value = {
+      version: 1,
+      job,
+      drafts,
+      ...(outbox !== undefined ? { outbox } : {}),
+    }
+    const seq = ++this.persistSeq
+    this.localPending = 1
     this.changed()
-    this.localPending++
-    const write = this.writes
-      .catch(() => {})
-      .then(() => this.storage.save(copy))
-      .finally(() => {
-        this.localPending--
-        this.changed()
-      })
-    this.writes = write
-    return write
+    this.clearPersistTimer()
+    const done = this.waitForPersist(seq)
+    void this.ensurePersistLoop()
+    return done
+  }
+  /** 高频草稿编辑专用：仅克隆单个草稿并保持 outbox/job 引用不变，按短节流窗口合并落盘。 */
+  updateDraft(key: string, draft: Draft | undefined): Promise<void> {
+    if (this.closed) return Promise.reject(new Error('编辑会话已关闭'))
+    if (draft === undefined && !(key in this.value.drafts)) {
+      return Promise.resolve()
+    }
+    const drafts = { ...this.value.drafts }
+    if (draft === undefined) delete drafts[key]
+    else drafts[key] = structuredClone(draft)
+    this.value = { ...this.value, drafts }
+    const seq = ++this.persistSeq
+    this.localPending = 1
+    this.changed()
+    const done = this.waitForPersist(seq)
+    if (this.draftPersistDelayMs <= 0) {
+      this.clearPersistTimer()
+      void this.ensurePersistLoop()
+    } else if (this.persistTimer === null && this.persistLoop === null) {
+      this.persistTimer = setTimeout(() => {
+        this.persistTimer = null
+        if (!this.closed) void this.ensurePersistLoop()
+      }, this.draftPersistDelayMs)
+      if (
+        typeof this.persistTimer === 'object' &&
+        this.persistTimer !== null &&
+        'unref' in this.persistTimer &&
+        typeof (this.persistTimer as { unref?: () => void }).unref ===
+          'function'
+      ) {
+        ;(this.persistTimer as { unref: () => void }).unref()
+      }
+    }
+    return done
   }
   // claim takes the single request slot once nothing is in flight. The check
   // and the claim run in one continuation, so two callers cannot both win.
@@ -164,21 +460,29 @@ export class SaveQueue {
       stagedAt: new Date().toISOString(),
     }
     const merged = coalesce(this.outbox, next)
+    let resolveNext!: (r: Receipt) => void
+    let rejectNext!: (e: Error) => void
     const done = new Promise<Receipt>((resolve, reject) => {
-      this.confirmations.set(next.id, { resolve, reject })
+      resolveNext = resolve
+      rejectNext = reject
     })
     done.catch(() => {})
-    if (merged.id !== next.id) {
-      // Merged into the tail: settle alongside it.
+    if (merged.id === next.id) {
+      this.confirmations.set(next.id, {
+        resolve: resolveNext,
+        reject: rejectNext,
+      })
+    } else {
+      // Merged into the tail: settle alongside it without leaking next.id in confirmations.
       const tail = this.confirmations.get(merged.id)
       this.confirmations.set(merged.id, {
         resolve: (r) => {
           tail?.resolve(r)
-          this.confirmations.get(next.id)?.resolve(r)
+          resolveNext(r)
         },
         reject: (e) => {
           tail?.reject(e)
-          this.confirmations.get(next.id)?.reject(e)
+          rejectNext(e)
         },
       })
     }
@@ -230,6 +534,7 @@ export class SaveQueue {
   }
   // pruneOutbox forgets confirmed intents once the snapshot includes them.
   pruneOutbox(canvas: Canvas) {
+    this.pruneConfirmedPrompts(canvas)
     const kept = this.outbox.filter(
       (i) =>
         i.canvasID !== canvas.id ||
@@ -256,25 +561,21 @@ export class SaveQueue {
     if (!head) return
     // Previews cannot supply copied versions/inputs or every layout adjustment.
     // Dependent requests therefore wait for the authoritative snapshot.
-    if (
-      this.outbox
-        .slice(0, this.outbox.indexOf(head))
-        .some(
-          (i) =>
-            i.canvasID === canvasID &&
-            i.receipt &&
-            !projected(i) &&
-            BigInt(i.receipt.result_revision) > BigInt(canvas.revision),
-        )
-    )
+    const headIndex = this.outbox.indexOf(head)
+    if (unabsorbedRevision(canvas, this.outbox.slice(0, headIndex)) !== null)
       return
     // Everything before the head, including receipts newer than the
     // snapshot, is the state this intent was made against.
-    const view = projectCanvas(
-      canvas,
-      this.outbox.slice(0, this.outbox.indexOf(head)),
-    )
+    const view = projectCanvas(canvas, this.outbox.slice(0, headIndex))
     await this.claim()
+    this.activeOperation = {
+      path: `/canvases/${canvasID}/commands`,
+      canvasID,
+      draftKey: head.draftKey,
+      layoutOnly: isLayoutOnlyIntent(head),
+      isSavePrompt: false,
+      expectedDraftRevision: null,
+    }
     let payload: Command
     let changeID: string | undefined
     if (head.kind === 'actions') {
@@ -297,6 +598,7 @@ export class SaveQueue {
           })
         } finally {
           this.busy = false
+          this.activeOperation = null
           this.changed()
           this.release()
         }
@@ -363,11 +665,54 @@ export class SaveQueue {
     payload: unknown,
     draftKey?: string,
     handoff?: ReceiptHandoff,
+    draftValue?: Draft,
   ): Promise<unknown> {
-    await this.claim()
-    return this.dispatch(this.value, path, payload, draftKey, undefined, handoff)
+    // 在 await claim() 之前同步深拷贝固定提交草稿副本，避免等待发送槽期间继续输入被回执误删。
+    const fixedDraft =
+      draftValue !== undefined
+        ? structuredClone(draftValue)
+        : draftKey && this.value.drafts[draftKey] !== undefined
+          ? structuredClone(this.value.drafts[draftKey])
+          : undefined
+    const promptSave = isSavePromptPayload(payload)
+    const trackedPromptKey = promptSave && draftKey ? draftKey : undefined
+    if (trackedPromptKey) {
+      this.queuedPromptKeys.set(
+        trackedPromptKey,
+        (this.queuedPromptKeys.get(trackedPromptKey) ?? 0) + 1,
+      )
+    }
+    try {
+      await this.claim()
+      this.activeOperation = {
+        path,
+        canvasID: jobCanvasID({ path }),
+        draftKey,
+        layoutOnly: false,
+        isSavePrompt: promptSave,
+        expectedDraftRevision: promptSave
+          ? (payload.expected_draft_revision ?? null)
+          : null,
+      }
+      return await this.dispatch(
+        this.value,
+        path,
+        payload,
+        draftKey,
+        undefined,
+        handoff,
+        fixedDraft,
+      )
+    } finally {
+      if (trackedPromptKey) {
+        const nextCount = (this.queuedPromptKeys.get(trackedPromptKey) ?? 1) - 1
+        if (nextCount <= 0) this.queuedPromptKeys.delete(trackedPromptKey)
+        else this.queuedPromptKeys.set(trackedPromptKey, nextCount)
+      }
+    }
   }
-  // dispatch persists the immutable request in the claimed slot, then sends.
+  // dispatch persists the immutable request in the claimed slot, then sends
+  // directly through runFlush without releasing busy in between.
   private async dispatch(
     base: Journal,
     path: string,
@@ -375,24 +720,24 @@ export class SaveQueue {
     draftKey?: string,
     intent?: Intent,
     handoff?: ReceiptHandoff,
+    fixedDraft?: Draft,
   ): Promise<unknown> {
     if (this.closed) {
       this.busy = false
+      this.activeOperation = null
+      this.changed()
+      this.release()
       return
     }
     const operation = crypto.randomUUID()
-    // The submitted draft is the one captured when the edit was staged, so
+    // The submitted draft is the one captured when the edit was staged/enqueued, so
     // typing that happened while it waited is never mistaken for saved.
     const job: Job = {
       path,
       operation,
       draftKey,
       intent: intent?.id,
-      draftValue: intent
-        ? intent.draftValue
-        : draftKey
-          ? this.value.drafts[draftKey]
-          : undefined,
+      draftValue: intent ? intent.draftValue : fixedDraft,
       state: 'ready',
       message: '',
       body: JSON.stringify({
@@ -401,6 +746,7 @@ export class SaveQueue {
         payload,
       }),
     }
+    this.activeOperation = activeOperationFromJob(job, base.outbox ?? [])
     // Preparation is part of the active save, never an idle recovery prompt.
     try {
       await this.update({ ...base, job })
@@ -412,20 +758,41 @@ export class SaveQueue {
           outbox: this.outbox.filter((i) => i.id !== intent.id),
         }).catch(() => {})
       }
-      throw error
-    } finally {
       this.busy = false
+      this.activeOperation = null
       this.changed()
       this.release()
+      throw error
     }
-    return this.flush(false, handoff)
+    return this.runFlush(false, handoff)
   }
   async flush(recover = true, handoff?: ReceiptHandoff): Promise<unknown> {
     if (this.closed || this.busy || !this.value.job) return
-    const job = structuredClone(this.value.job)
-    if (job.state === 'rejected') return
+    if (this.value.job.state === 'rejected') return
     this.busy = true
+    this.activeOperation = activeOperationFromJob(this.value.job, this.outbox)
     this.changed()
+    return this.runFlush(recover, handoff)
+  }
+  private async runFlush(
+    recover = true,
+    handoff?: ReceiptHandoff,
+  ): Promise<unknown> {
+    if (this.closed || !this.value.job) {
+      this.busy = false
+      this.activeOperation = null
+      this.changed()
+      this.release()
+      return
+    }
+    const job = structuredClone(this.value.job)
+    if (job.state === 'rejected') {
+      this.busy = false
+      this.activeOperation = null
+      this.changed()
+      this.release()
+      return
+    }
     let uncertain = recover || job.state === 'unknown'
     try {
       // Durable 'unknown' is written BEFORE dispatch, covering a crash during fetch.
@@ -468,7 +835,10 @@ export class SaveQueue {
           'creative_generation_unavailable',
           'creative_action_unavailable',
         ].includes(code)
+      const expiredRefused =
+        statusOf(e) === 409 && code === 'creative_operation_expired'
       const definitive =
+        expiredRefused ||
         generationRejected ||
         groupRestoreRefused ||
         (!uncertain &&
@@ -506,9 +876,10 @@ export class SaveQueue {
         job: {
           ...job,
           state: rejected ? 'rejected' : 'unknown',
-          message:
-            /^\/asset-groups\/deletions\/[^/]+\/restore$/.test(job.path) &&
-            code === 'creative_revision_conflict'
+          message: expiredRefused
+            ? expiredOperationMessage
+            : /^\/asset-groups\/deletions\/[^/]+\/restore$/.test(job.path) &&
+                code === 'creative_revision_conflict'
               ? '分组已经有新的调整，无法撤销'
               : errorMessage(e),
           ...(rejected && code === 'creative_revision_conflict'
@@ -519,6 +890,67 @@ export class SaveQueue {
       })
     } finally {
       this.busy = false
+      this.activeOperation = null
+      this.changed()
+      this.release()
+    }
+  }
+  /**
+   * 受控只读自查：复用单槽 busy 互斥，仅对调用方明确拥有消费权的 unknown 任务发起只读 lookup。
+   * 返回后复核队列未关且 job.operation 未变，并基于最新 this.value 合并以保留查询期间新 stage 意图。
+   */
+  async reconcileUnknown(
+    canConsume: (job: Readonly<Job>) => boolean,
+    handoff?: ReceiptHandoff,
+  ): Promise<ReconcileUnknownOutcome> {
+    if (this.closed || this.busy) return { outcome: 'noop' }
+    const current = this.value.job
+    if (!current || current.state !== 'unknown') return { outcome: 'noop' }
+    const snapshot = structuredClone(current)
+    if (!canConsume(snapshot)) return { outcome: 'noop' }
+
+    const op = snapshot.operation
+    this.busy = true
+    this.activeOperation = activeOperationFromJob(snapshot, this.outbox)
+    this.changed()
+    try {
+      const result = await this.transport.lookup(op)
+      if (this.closed || this.value.job?.operation !== op)
+        return { outcome: 'noop' }
+      const latestJob = structuredClone(this.value.job)
+      await this.complete(latestJob, result, handoff)
+      return { outcome: 'completed', job: latestJob, result }
+    } catch (e) {
+      if (this.closed || this.value.job?.operation !== op)
+        return { outcome: 'noop' }
+      if (statusOf(e) === 404) {
+        return { outcome: 'pending', job: structuredClone(this.value.job) }
+      }
+      if (statusOf(e) === 409 && codeOf(e) === 'creative_operation_expired') {
+        const expiredJob: Job = {
+          ...structuredClone(this.value.job),
+          state: 'rejected',
+          code: 'creative_operation_expired',
+          message: expiredOperationMessage,
+        }
+        const outbox = expiredJob.intent
+          ? this.dropFrom(expiredJob.intent)
+          : this.outbox
+        await this.update({
+          ...this.value,
+          outbox,
+          job: expiredJob,
+        })
+        return { outcome: 'expired', job: expiredJob }
+      }
+      return {
+        outcome: 'error',
+        job: structuredClone(this.value.job),
+        error: e,
+      }
+    } finally {
+      this.busy = false
+      this.activeOperation = null
       this.changed()
       this.release()
     }
@@ -541,11 +973,65 @@ export class SaveQueue {
   private async complete(job: Job, result: unknown, handoff?: ReceiptHandoff) {
     handoff?.(result, job)
     const drafts = { ...this.value.drafts }
-    if (
-      job.draftKey &&
-      JSON.stringify(drafts[job.draftKey]) === JSON.stringify(job.draftValue)
-    )
-      delete drafts[job.draftKey]
+    const savePrompt = savePromptSubmission(job)
+    const savedPromptRev =
+      savePrompt.isSavePrompt &&
+      record(result) &&
+      revision(result.draft_revision)
+        ? result.draft_revision
+        : null
+    if (savePrompt.isSavePrompt && savedPromptRev && savePrompt.prompt) {
+      const targetCanvasID = jobCanvasID(job)
+      const confirmedKey =
+        job.draftKey ??
+        (targetCanvasID
+          ? `prompt:${targetCanvasID}:${savePrompt.prompt.node_id}`
+          : undefined)
+      if (targetCanvasID && confirmedKey) {
+        const nextConfirmed: ConfirmedPrompt = {
+          key: confirmedKey,
+          canvasID: targetCanvasID,
+          nodeID: savePrompt.prompt.node_id,
+          operation: job.operation,
+          draftRevision: savedPromptRev,
+          canvasRevision: revisionFromResult(result),
+          prompt: {
+            ...structuredClone(savePrompt.prompt),
+            expected_draft_revision: savedPromptRev,
+            read_set: [],
+          },
+        }
+        const prev = this.confirmedPrompts.get(confirmedKey)
+        if (
+          !prev ||
+          BigInt(nextConfirmed.draftRevision) >= BigInt(prev.draftRevision)
+        ) {
+          this.confirmedPrompts.set(confirmedKey, nextConfirmed)
+        }
+      }
+    }
+    if (job.draftKey && job.draftKey in drafts) {
+      const currentDraft = drafts[job.draftKey]
+      if (sameDraft(currentDraft, job.draftValue)) {
+        delete drafts[job.draftKey]
+      } else if (
+        savePrompt.isSavePrompt &&
+        savedPromptRev &&
+        currentDraft?.prompt &&
+        (currentDraft.prompt.expected_draft_revision ?? null) ===
+          savePrompt.expected
+      ) {
+        // save_prompt 回执到达时若草稿在等待/发送期间已被继续编辑，且期望基线仍对应原提交，
+        // 保留最新内容并把 expected_draft_revision 推进到回执的 draft_revision。
+        drafts[job.draftKey] = {
+          ...currentDraft,
+          prompt: {
+            ...currentDraft.prompt,
+            expected_draft_revision: savedPromptRev,
+          },
+        }
+      }
+    }
     let outbox = this.outbox
     if (job.intent) {
       const intent = outbox.find((i) => i.id === job.intent)

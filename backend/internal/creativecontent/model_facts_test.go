@@ -71,8 +71,29 @@ func TestModelFactsOfCompleteAndStagedForms(t *testing.T) {
 	if brief, err := json.Marshal(lantern.Brief()); err != nil || !strings.Contains(string(brief), `"imported":true`) || !strings.Contains(string(brief), `"params":[]`) {
 		t.Fatalf("imported brief %s %v", brief, err)
 	}
-	if raw, _ := json.Marshal(plain); strings.Contains(string(raw), "imported") {
-		t.Fatalf("a baked model says imported: %s", raw)
+	if raw, _ := json.Marshal(plain); strings.Contains(string(raw), "imported") || strings.Contains(string(raw), "merged") {
+		t.Fatalf("a baked model says imported or merged: %s", raw)
+	}
+
+	// A merged model has no code or parameters, and optionally reports source_count.
+	merged := creativecontent.Payload{Model: json.RawMessage(`{"format":"glb","name_hint":"合并餐桌","manifest":{"triangles":240},"generator":{"language":"merged","mount":"floor"},"merge":{"source_count":4},"materials":{}}`)}
+	desk, ok := creativecontent.ModelFactsOf(merged)
+	if !ok || !desk.Merged || desk.Imported || desk.SourceCount != 4 || desk.Mount != "floor" {
+		t.Fatalf("merged model %+v", desk)
+	}
+	if raw, err := json.Marshal(desk); err != nil || !strings.Contains(string(raw), `"merged":true`) || !strings.Contains(string(raw), `"source_count":4`) || !strings.Contains(string(raw), `"params_schema":{},"params":{}`) {
+		t.Fatalf("merged facts %s %v", raw, err)
+	}
+	if brief, err := json.Marshal(desk.Brief()); err != nil || !strings.Contains(string(brief), `"merged":true`) || !strings.Contains(string(brief), `"source_count":4`) || !strings.Contains(string(brief), `"params":[]`) {
+		t.Fatalf("merged brief %s %v", brief, err)
+	}
+	mergedNoCount := creativecontent.Payload{Model: json.RawMessage(`{"format":"glb","manifest":{"triangles":12},"generator":{"language":"merged","mount":"free"},"materials":{}}`)}
+	plainMerged, ok := creativecontent.ModelFactsOf(mergedNoCount)
+	if !ok || !plainMerged.Merged || plainMerged.SourceCount != 0 {
+		t.Fatalf("merged model without merge metadata %+v", plainMerged)
+	}
+	if raw, err := json.Marshal(plainMerged.Brief()); err != nil || strings.Contains(string(raw), "source_count") {
+		t.Fatalf("merged brief without count %s %v", raw, err)
 	}
 
 	staged := creativecontent.Payload{Model: json.RawMessage(`{"format":"glb","manifest":{"triangles":12}}`)}

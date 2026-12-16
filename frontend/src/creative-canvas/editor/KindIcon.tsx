@@ -6,6 +6,7 @@ import {
   Film,
   Folder,
   Image as ImageIcon,
+  Layers,
   Link2,
   Type,
 } from 'lucide-react'
@@ -25,6 +26,8 @@ export function KindIcon({
       return <FileText size={size} />
     case 'core.scene':
       return <BoxIcon size={size} />
+    case 'core.layered_image':
+      return <Layers size={size} />
     case 'core.text':
     case 'core.link':
       return <Type size={size} />

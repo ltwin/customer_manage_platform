@@ -1,5 +1,7 @@
 # 场景助手开发说明（C3）
 
+> [ADR-009](../../.codestable/requirements/adrs/009-scene-quality-and-device-capacity.md) 适用于内置和外部助手。下文的设备容量与占位行为描述当前实现。压力告警只供判断，不能据此修改模型、删灯或降质。缺失贡献时须报告未完成。
+
 助手用五个场景工具读场景、改场景、写几何代码生成模型、截图回看、导出分镜。编译模型、截图和导出要用浏览器（沙箱、WebGL），所以服务端把这几类工作派成**场景客户端任务**，由打开着的创意空间页面领取执行，运行在此期间挂起。本文记实现事实、调试方法与已知边界；设计权威是 epic `scene-editor-3d` 与 C3 的 design（`.lti/features/2026-10-15-scene-editor-3d/features/2026-10-17-scene-agent-tools/`），工具登记见 [Agent Skills 与 Tools 运行契约](agent-skills-tools.md#场景工具c32026-10-18)。
 
 ## 模块分工

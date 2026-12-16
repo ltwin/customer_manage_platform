@@ -445,3 +445,27 @@ func TestWithoutModelCodeDropsOnlyTheCode(t *testing.T) {
 		t.Fatalf("text changed: %+v", got)
 	}
 }
+
+func TestLayeredImageRequiresDocumentWriter(t *testing.T) {
+	_, a, _ := setup(t)
+	d := textDraft("")
+	d.Kind = "layered_image"
+	d.Payload = creativecontent.Payload{LayeredImage: json.RawMessage(`{"layers":[]}`)}
+	if !errors.Is(creativecontent.Validate(d), creativeops.ErrValidation) {
+		t.Fatal("direct validation accepted image document")
+	}
+	if _, err := write(t, a, d, "", nil, func(store.TxAccountScope, creativecontent.Revision) error { return nil }); !errors.Is(err, creativeops.ErrValidation) {
+		t.Fatalf("direct write: %v", err)
+	}
+	reached := errors.New("document retained")
+	err := a.WithTxScope(t.Context(), func(tx store.TxAccountScope) error {
+		if err := tx.RequireCreativeCapability(t.Context(), "manual_write"); err != nil {
+			return err
+		}
+		_, err := creativecontent.WriteDocumentAndRetain(t.Context(), tx, d, func(creativecontent.Revision) error { return reached })
+		return err
+	})
+	if !errors.Is(err, reached) {
+		t.Fatalf("document write: %v", err)
+	}
+}

@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  createEditRunner,
   fitRatio,
   imageEditGate,
   isWholeImage,
@@ -11,9 +12,12 @@ import {
   roundBox,
   runImageEdit,
   wholeImage,
+  type EditOutcome,
   type EditTransport,
+  type ImageEditApplyResult,
   type ImageEditCapabilities,
   type ImageEditRender,
+  type RefreshedCanvasSnapshot,
 } from '../src/creative-canvas/editor/imageEditModel.ts'
 
 const source = { width: 4000, height: 3000 }
@@ -199,4 +203,197 @@ test('节点上已有未完成的编辑：带出候选标识，交给界面选�
   const s = fakeServer({ createErrors: [{ status: 409, code: 'creative_image_edit_node_busy', message: '', details: { render_id: 'cier_old' } }] })
   const out = await runImageEdit(s.t, request, new AbortController().signal)
   assert.deepEqual(out, { kind: 'failed', message: '这张图片还有一项未完成的编辑', busyRenderID: 'cier_old' })
+})
+
+test('409 修订冲突时直接消费权威刷新快照的新 data_revision，不依赖滞后的界面 ref', async () => {
+  const conflict = fakeServer({
+    applyErrors: [{ status: 409, code: 'creative_revision_conflict', message: '' }],
+  })
+  let refreshCalls = 0
+  // 模拟 React render ref 仍停留在旧修订 3，但权威刷新快照已推进到 9 且源图未变。
+  const out = await runImageEdit(
+    conflict.t,
+    {
+      ...request,
+      dataRevision: () => '3',
+      refresh: async (): Promise<RefreshedCanvasSnapshot> => {
+        refreshCalls++
+        return {
+          nodes: [
+            {
+              id: 'n',
+              data_revision: '9',
+              data: { content_revision_id: 'src' },
+            },
+          ],
+        }
+      },
+    },
+    new AbortController().signal,
+  )
+  assert.equal(out.kind, 'applied')
+  assert.equal(refreshCalls, 1)
+  const sentRevisions = conflict.applyBodies.map(
+    (b) => (b as { payload: { expected_data_revision: string } }).payload.expected_data_revision,
+  )
+  assert.deepEqual(sentRevisions, ['3', '9'])
+})
+
+test('409 刷新发现源图已变化或节点已消失时立即放弃候选，不再盲目重发', async () => {
+  for (const snapshot of [
+    { nodes: [] },
+    { nodes: [{ id: 'n', data_revision: '9', data: { content_revision_id: 'src-changed' } }] },
+  ] as RefreshedCanvasSnapshot[]) {
+    const conflict = fakeServer({
+      applyErrors: [{ status: 409, code: 'creative_revision_conflict', message: '' }],
+    })
+    const out = await runImageEdit(
+      conflict.t,
+      {
+        ...request,
+        refresh: async () => snapshot,
+      },
+      new AbortController().signal,
+    )
+    assert.equal(out.kind, 'failed')
+    assert.equal(conflict.applyBodies.length, 1)
+    assert.equal(conflict.state(), 'discarded')
+  }
+})
+
+test('unknown 态进入 confirming 时严格原样重放最后发出的 sent body', async () => {
+  let liveRevision = '3'
+  const lost = fakeServer({
+    applyErrors: [new TypeError('Failed to fetch')],
+  })
+  const origApply = lost.t.apply
+  lost.t.apply = async (c, n, body) => {
+    // 模拟在断网确认期间节点本地修订变化，confirming 仍必须原样重放第一次发出的 body。
+    liveRevision = '7'
+    return origApply(c, n, body)
+  }
+  const out = await runImageEdit(
+    lost.t,
+    {
+      ...request,
+      dataRevision: () => liveRevision,
+      refresh: async () => ({
+        nodes: [{ id: 'n', data_revision: '7', data: { content_revision_id: 'src' } }],
+      }),
+    },
+    new AbortController().signal,
+  )
+  assert.equal(out.kind, 'applied')
+  assert.equal(lost.applyBodies.length, 2)
+  assert.deepEqual(lost.applyBodies[0], lost.applyBodies[1])
+  assert.equal(
+    (lost.applyBodies[1] as { payload: { expected_data_revision: string } }).payload.expected_data_revision,
+    '3',
+  )
+})
+
+test('采用前门禁 beforeApply 拦截未同步改动或直接提供权威节点修订', async () => {
+  const blocked = fakeServer()
+  const denied = await runImageEdit(
+    blocked.t,
+    { ...request, beforeApply: async () => false },
+    new AbortController().signal,
+  )
+  assert.equal(denied.kind, 'failed')
+  assert.equal(blocked.applyBodies.length, 0)
+  assert.equal(blocked.state(), 'discarded')
+
+  const synced = fakeServer()
+  const applied = await runImageEdit(
+    synced.t,
+    {
+      ...request,
+      dataRevision: () => '3',
+      beforeApply: async () => ({
+        nodes: [{ id: 'n', data_revision: '11', data: { content_revision_id: 'src' } }],
+      }),
+    },
+    new AbortController().signal,
+  )
+  assert.equal(applied.kind, 'applied')
+  assert.equal(
+    (synced.applyBodies[0] as { payload: { expected_data_revision: string } }).payload.expected_data_revision,
+    '11',
+  )
+})
+
+test('createEditRunner：采用发出后关闭面板仍等待工作区收敛并成对触发起止钩子（含 confirming 命中 applied）', async () => {
+  const events: string[] = []
+  let releaseApply!: () => void
+  let releaseWorkspaceConverge!: () => void
+
+  const applyResult = {
+    version_id: 'ver_2',
+    content_revision_id: 'rev_2',
+    result_revision: '15',
+  } as unknown as ImageEditApplyResult
+
+  const server = fakeServer()
+  const baseApply = server.t.apply
+  server.t.apply = async (c, n, body) => {
+    await new Promise<void>((resolve) => {
+      releaseApply = resolve
+    })
+    await baseApply(c, n, body)
+    return applyResult
+  }
+
+  const phases: Array<string | null> = []
+  const settled: EditOutcome[] = []
+  const runner = createEditRunner(() => server.t, {
+    onPhase: (p) => phases.push(p),
+    onSettled: (o) => settled.push(o),
+    hooks: () => ({
+      onApplyStarted: (cid) => events.push(`started:${cid}`),
+      onApplied: async (cid, res) => {
+        events.push(`applied:${cid}:${(res as { result_revision?: string } | undefined)?.result_revision ?? 'none'}`)
+        await new Promise<void>((resolve) => {
+          releaseWorkspaceConverge = resolve
+        })
+        events.push(`converged:${cid}`)
+      },
+      onApplyFinished: (cid, outcome) => events.push(`finished:${cid}:${outcome.kind}`),
+    }),
+  })
+
+  const runPromise = runner.run(request)!
+  // 等到进入 applying 阶段后立即模拟关闭图片编辑面板（unmount）。
+  while (!releaseApply) await new Promise((r) => setImmediate(r))
+  runner.unmount()
+  releaseApply()
+  while (!releaseWorkspaceConverge) await new Promise((r) => setImmediate(r))
+  // 在工作区收敛完成前尚未触发 onApplyFinished。
+  assert.deepEqual(events, ['started:c', 'applied:c:15'])
+  releaseWorkspaceConverge()
+  const outcome = await runPromise
+  assert.equal(outcome.kind, 'applied')
+  assert.deepEqual(events, ['started:c', 'applied:c:15', 'converged:c', 'finished:c:applied'])
+  assert.equal(settled.length, 1)
+
+  // confirming 命中已提交（无 ApplyResult）且面板已卸载时，同样必须通知工作区登记无水位收敛。
+  const confirmEvents: string[] = []
+  const lostServer = fakeServer({ applyErrors: ['commit-then-lose'] })
+  let unmountAtConfirm = false
+  const runner2 = createEditRunner(() => lostServer.t, {
+    onPhase: (p) => {
+      if (p === 'confirming' && !unmountAtConfirm) {
+        unmountAtConfirm = true
+        runner2.unmount()
+      }
+    },
+    onSettled: () => {},
+    hooks: () => ({
+      onApplyStarted: (cid) => confirmEvents.push(`started:${cid}`),
+      onApplied: (cid, res) => confirmEvents.push(`applied:${cid}:${res === undefined ? 'fresh-read' : 'has-result'}`),
+      onApplyFinished: (cid, o) => confirmEvents.push(`finished:${cid}:${o.kind}`),
+    }),
+  })
+  const out2 = await runner2.run(request)!
+  assert.equal(out2.kind, 'applied')
+  assert.deepEqual(confirmEvents, ['started:c', 'applied:c:fresh-read', 'finished:c:applied'])
 })

@@ -1,6 +1,6 @@
 {
   "uid": "d52114d0-6424-4927-a39d-23b95ca0dd67",
-  "revision": 2,
+  "revision": 3,
   "id": "scene-hdri",
   "kind": "feature",
   "assurance": "governed",
@@ -42,14 +42,19 @@
     ],
     "delivers": []
   },
-  "state": "draft",
+  "state": "abandoned",
   "createdAt": "2026-11-03T04:18:28.635Z",
-  "updatedAt": "2026-11-03T11:03:44.771Z",
+  "updatedAt": "2026-12-15T13:21:29.788Z",
   "approvals": {},
   "approvalHistory": [],
   "revisions": [],
   "verify": [],
   "checkRuns": [],
+  "abandoned": {
+    "by": "samson",
+    "at": "2026-12-15T13:21:29.453Z",
+    "reason": "已由 Owner 2026-12-14 决定吸收进 scene-material-lookdev 的 L1（scene-hdri-and-industrial-pbr），2026-12-15 随该 Epic 激活放弃原草稿"
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }

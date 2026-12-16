@@ -299,29 +299,47 @@ export function forgetLocalImage(revision: string) {
   local.delete(revision)
 }
 
+let resetGeneration = 0
 let decoding = 0
 const waiting: (() => void)[] = []
 async function limited<T>(job: () => Promise<T>): Promise<T> {
+  const gen = resetGeneration
   // A finished job hands its turn to the next in line rather than freeing it.
   if (decoding < decodeAtOnce) decoding++
   else await new Promise<void>((go) => waiting.push(go))
+  if (gen !== resetGeneration) return new Promise<never>(() => {})
   try {
     return await job()
   } finally {
-    const next = waiting.shift()
-    if (next) next()
-    else decoding--
+    if (gen === resetGeneration) {
+      const next = waiting.shift()
+      if (next) next()
+      else decoding--
+    }
   }
 }
 
 /** Why an image could not be used, naming it. */
 class ImageError extends Error {}
 
+const fetchTimers = new Set<ReturnType<typeof setTimeout>>()
+
 /** p, or a failure saying why once ms have gone by first. */
 function within<T>(ms: number, p: Promise<T>, why: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(why)), ms)))
-  return Promise.race([p, late]).finally(() => clearTimeout(timer))
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      if (timer !== undefined) fetchTimers.delete(timer)
+      reject(new Error(why))
+    }, ms)
+    fetchTimers.add(timer)
+  })
+  return Promise.race([p, late]).finally(() => {
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      fetchTimers.delete(timer)
+    }
+  })
 }
 
 /** The revision's pixels, decoded if no texture has them now; give them back with giveBack. */
@@ -665,7 +683,15 @@ export async function holdImages(keys: readonly TextureKey[]): Promise<ImageHold
 
 /** Forgets every texture and source: tests only. */
 export function resetImages() {
-  for (const e of entries.values()) if (e.timer !== null) clearTimeout(e.timer)
+  resetGeneration++
+  for (const e of entries.values()) {
+    e.generation++
+    if (e.timer !== null) clearTimeout(e.timer)
+  }
+  for (const timer of fetchTimers) clearTimeout(timer)
+  fetchTimers.clear()
+  decoding = 0
+  waiting.length = 0
   entries.clear()
   sources.clear()
   local.clear()

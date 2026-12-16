@@ -44,7 +44,7 @@ test('each reason it cannot be saved, in the design table order', () => {
   const rows: [string, Partial<SaveInput>, string][] = [
     ['nothing selected', { selected: [] }, '选一个模型'],
     ['two selected', { selected: [objectID(1), objectID(2)] }, '选一个模型'],
-    ['a primitive', { selected: [objectID(2)] }, '只有代码模型能存入资产库'],
+    ['a primitive', { selected: [objectID(2)] }, '只有模型能存入资产库'],
     ['still baking', { objects: [object(1, { model: { content_revision_id: 'local:intent1:m' } })] }, '模型还在生成'],
     ['retune running', { previews: { [objectID(1)]: 'local:intent2:m' } }, '参数修改还在生成，稍后再存'],
     ['unusable model', { models: { ccrv_1: summary({ usable: false }) } }, '模型不可用'],

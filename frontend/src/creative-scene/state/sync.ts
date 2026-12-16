@@ -1,7 +1,7 @@
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import type { CommandReceipt, SceneDocument, SceneObject } from '../api.ts'
 import { newIntentID } from '../ids.ts'
-import { rebaseReparent, refitReparent } from '../grouping.ts'
+import { rebaseReparent, rebaseReplace, refitReparent } from '../grouping.ts'
 import {
   applyOp,
   instanceTargets,
@@ -143,7 +143,9 @@ export function namesUnknownModel(intent: Pick<Intent, 'ops'>, known: Readonly<R
   return intent.ops.some((op) =>
     op.op === 'add_objects'
       ? op.objects.some((o) => unknown(o.model?.content_revision_id))
-      : op.op === 'set_instance_model' && unknown(op.model.content_revision_id),
+      : op.op === 'replace_objects'
+        ? op.add_objects.some((o) => unknown(o.model?.content_revision_id))
+        : op.op === 'set_instance_model' && unknown(op.model.content_revision_id),
   )
 }
 
@@ -153,9 +155,11 @@ export function namesUnknownImage(intent: Pick<Intent, 'ops'>, known: Readonly<R
   return intent.ops.some((op) =>
     op.op === 'add_objects'
       ? op.objects.some((o) => names(o.material_slots))
-      : op.op === 'update_objects'
-        ? op.updates.some((u) => names(u.material_slots))
-        : op.op === 'set_instance_model' && names(op.material_slots),
+      : op.op === 'replace_objects'
+        ? op.add_objects.some((o) => names(o.material_slots))
+        : op.op === 'update_objects'
+          ? op.updates.some((u) => names(u.material_slots))
+          : op.op === 'set_instance_model' && names(op.material_slots),
   )
 }
 
@@ -580,6 +584,10 @@ export class SceneSession {
       await this.rebaseReparents(intent, units)
       return
     }
+    if (!intent.projection && intent.ops.some((op) => op.op === 'replace_objects')) {
+      await this.rebaseReplaces(intent, units)
+      return
+    }
     // A new model's commit travels with its add and goes out again with it:
     // the failed command consumed no upload.
     const addsOnly =
@@ -599,8 +607,8 @@ export class SceneSession {
     }
     this.rebase(doc)
     const objects = doc.scene.objects
-    const groups = new Set(objects.filter((o) => o.kind === 'group').map((o) => o.id))
-    const rebased = rebaseAdds(intent, objects, groups)
+    const parents = new Set(objects.map((o) => o.id))
+    const rebased = rebaseAdds(intent, objects, parents)
     if (!rebased) {
       this.reject(intent, 'conflict', this.conflictMessage(intent, units))
       return
@@ -644,6 +652,49 @@ export class SceneSession {
     this.pump()
   }
 
+  /**
+   * A merge or merge-undo/redo replace_objects whose objects unit changed
+   * under it: rebase orders automatically ONLY on an objects-only 409; any
+   * conflict involving a source object or surviving child turns into invalid
+   * so stale baked geometry is never replayed over newer edits.
+   */
+  private async rebaseReplaces(intent: Intent, units: string[]) {
+    const staleMsg = intent.step ? '这一步之后物件已被修改，无法执行' : '参与合并的物件刚被修改，请重新合并'
+    if (!(units.length && units.every((u) => u === 'objects')) || this.rebased.has(intent.id)) {
+      this.reject(intent, 'invalid', staleMsg)
+      return
+    }
+    this.rebased.add(intent.id)
+    let doc: SceneDocument
+    try {
+      doc = await this.transport.read(this.documentID)
+    } catch {
+      this.reject(intent, 'invalid', staleMsg)
+      return
+    }
+    this.rebase(doc)
+    const ops: WireOp[] = []
+    for (const op of intent.ops) {
+      if (op.op === 'commit_model') {
+        ops.push(op)
+        continue
+      }
+      if (op.op !== 'replace_objects') {
+        this.reject(intent, 'invalid', staleMsg)
+        return
+      }
+      const fitted = rebaseReplace(op, doc.scene.objects)
+      if (!fitted) {
+        this.reject(intent, 'invalid', staleMsg)
+        return
+      }
+      ops.push(fitted)
+    }
+    const rebased: Intent = { ...intent, ops, state: 'pending', expected: { ...intent.expected, objects: doc.unit_revs.objects ?? null } }
+    this.set({ queue: this.state.queue.map((i) => (i.id === intent.id ? rebased : i)) })
+    this.pump()
+  }
+
   private conflictMessage(intent: Intent, units: string[]): string {
     const view = this.state.view
     const ids = units.map(objectOfUnit).filter((u) => !!u).map((u) => u.id)
@@ -658,7 +709,7 @@ export class SceneSession {
     this.breakBaselines(new Set([intent.id, ...deps]))
     const blocked = this.state.queue.filter((i) => deps.has(i.id)).map((i) => ({ ...i, state: 'blocked' as const, blockedBy: intent.id }))
     const queue = this.state.queue.filter((i) => i.id !== intent.id && !deps.has(i.id))
-    const deletes = intent.ops.some((op) => op.op === 'remove_objects') || (intent.projection?.removed.length ?? 0) > 0
+    const deletes = intent.ops.some((op) => op.op === 'remove_objects' || op.op === 'replace_objects') || (intent.projection?.removed.length ?? 0) > 0
     this.set({ queue, conflicts: [...this.state.conflicts, { id: intent.id, kind, intents: [intent, ...blocked], message, deletes }] })
     for (const rejected of [...blocked].reverse()) {
       if (rejected.coupledID) for (const o of this.observers) o.rejected?.(rejected)
@@ -704,8 +755,13 @@ export class SceneSession {
     const safeTimeline = new Set<string>()
     const replayable: Intent[] = []
     const staleTimeline: Intent[] = []
+    const staleReplace: Intent[] = []
     for (const intent of found.intents) {
       if (intent.coupledID) continue
+      if (intent.ops.some((op) => op.op === 'replace_objects')) {
+        staleReplace.push(intent)
+        continue
+      }
       if (intent.ops.some(overwritesTimeline)) {
         const exp = intent.expected.timeline
         const ok = exp !== undefined && (typeof exp === 'object' && exp !== null ? safeTimeline.has(exp.after) : exp === currentTimeline)
@@ -726,6 +782,15 @@ export class SceneSession {
         kind: 'invalid',
         intents: staleTimeline,
         message: '分镜列表刚被其他人修改，已加载最新分镜，请重新操作',
+        deletes: false,
+      })
+    }
+    if (staleReplace.length) {
+      remaining.push({
+        id: staleReplace[0].id,
+        kind: 'invalid',
+        intents: staleReplace,
+        message: staleReplace.some((i) => i.step) ? '这一步之后物件已被修改，无法执行' : '参与合并的物件刚被修改，请重新合并',
         deletes: false,
       })
     }
@@ -919,6 +984,8 @@ function keepPresent(op: WireOp, present: Set<string>): WireOp | null {
       const whole = op.moves.every((m) => present.has(m.object_id) && there(m.parent_id)) && (op.remove_groups ?? []).every((id) => present.has(id))
       return whole ? op : null
     }
+    case 'replace_objects':
+      return null
     case 'set_instance_model': {
       const targets = instanceTargets(op).filter((id) => present.has(id))
       if (!targets.length) return null
@@ -934,6 +1001,7 @@ function withUsedRefs(ops: WireOp[]): WireOp[] {
   const used = new Set<string>()
   for (const op of ops) {
     if (op.op === 'add_objects') for (const o of op.objects) if (o.model?.ref !== undefined) used.add(o.model.ref)
+    if (op.op === 'replace_objects') for (const o of op.add_objects) if (o.model?.ref !== undefined) used.add(o.model.ref)
     if (op.op === 'set_instance_model' && op.model.ref !== undefined) used.add(op.model.ref)
   }
   const kept = ops.filter((op) => op.op !== 'commit_model' || used.has(op.ref))

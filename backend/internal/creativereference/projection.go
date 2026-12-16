@@ -56,6 +56,7 @@ OR EXISTS (SELECT 1 FROM creative_node_version_input_refs WHERE account_id=$1 AN
 OR EXISTS (SELECT 1 FROM creative_execution_refs WHERE account_id=$1 AND content_revision_id=creative_content_revisions.id AND execution_id IN (SELECT id FROM creative_node_executions WHERE account_id=$1 AND (retained_until>clock_timestamp() OR state IN ('queued','running','reconciling'))))
 OR EXISTS (SELECT 1 FROM creative_documents WHERE account_id=$1 AND content_revision_id=creative_content_revisions.id)
 OR EXISTS (SELECT 1 FROM creative_document_revisions WHERE account_id=$1 AND content_revision_id=creative_content_revisions.id)
+OR EXISTS (SELECT 1 FROM creative_image_document_previews WHERE account_id=$1 AND preview_content_revision_id=creative_content_revisions.id)
 OR EXISTS (SELECT 1 FROM creative_document_content_refs WHERE account_id=$1 AND content_revision_id=creative_content_revisions.id)
 OR EXISTS (SELECT 1 FROM creative_content_revision_refs r JOIN creative_content_revisions h ON h.account_id=r.account_id AND h.id=r.holder_revision_id WHERE r.account_id=$1 AND r.content_revision_id=creative_content_revisions.id AND h.state<>'deleted')
 OR EXISTS (SELECT 1 FROM creative_upload_candidates WHERE account_id=$1 AND content_revision_id=creative_content_revisions.id AND state='pending' AND expires_at>clock_timestamp())

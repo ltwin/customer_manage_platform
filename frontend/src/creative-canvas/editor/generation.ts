@@ -2,8 +2,9 @@ import { acceptsCharacterReference } from './assetPlacement.ts'
 import type { components } from '../../api/schema'
 import type { Asset, Canvas, CanvasNode } from './api.ts'
 import { characterOf } from '../assets/character.ts'
-import { graphReadSet } from './graph.ts'
-import type { PromptReference } from './promptReferences.ts'
+import type { ConfirmedPrompt } from './queue.ts'
+import { nodeSizeLimits } from './outbox.ts'
+import { cleanMentions, type PromptReference } from './promptReferences.ts'
 
 export type Prompt = components['schemas']['CreativeSavePromptPayload']
 export type GenerationCatalog =
@@ -70,13 +71,167 @@ export function isPromptDraftDirty(
   )
 }
 
+export type PromptDraftEvaluation = {
+  dirty: boolean
+  conflict: boolean
+  equivalentToSaved: boolean
+  needsCleanupOnGenerate: boolean
+  displayText: string
+}
+
+export type PromptEvaluationOptions = {
+  /** 与队列回执原子同步、尚未被快照吸收的本机确认结果。 */
+  confirmed?: ConfirmedPrompt | null
+  /** 当前节点是否有本机 save_prompt 正在排队或发送中。 */
+  inFlightSave?: boolean
+}
+
+/**
+ * 计算节点的有效已保存提示词基线：
+ * 若本机已收到更新的 save_prompt 确认回执且权威快照尚未追上，则以该确认结果作为有效基线，
+ * 避免快照到达前输入框回退旧文或将已推进的本地基线误判为冲突。
+ */
+export function effectiveNodePrompt(
+  node: Pick<CanvasNode, 'id' | 'prompt'>,
+  confirmed?: ConfirmedPrompt | null,
+): CanvasNode['prompt'] {
+  const snapshotPrompt = node.prompt ?? null
+  if (!confirmed) return snapshotPrompt
+  const snapshotRev = snapshotPrompt
+    ? BigInt(snapshotPrompt.draft_revision)
+    : null
+  const confirmedRev = BigInt(confirmed.draftRevision)
+  if (snapshotRev !== null && snapshotRev >= confirmedRev) {
+    return snapshotPrompt
+  }
+  return {
+    draft_id: snapshotPrompt?.draft_id ?? '',
+    draft_revision: confirmed.draftRevision,
+    action_key: confirmed.prompt.action_key,
+    model_key: confirmed.prompt.model_key,
+    text: confirmed.prompt.text,
+    parameters: confirmed.prompt.parameters,
+    references: confirmed.prompt.references.map((r, idx) => ({
+      id: `confirmed:${idx}`,
+      node_id: node.id,
+      slot: r.slot,
+      ordinal: r.ordinal,
+      role: r.role,
+      source_node_id: r.source_node_id ?? null,
+      content_revision_id: r.content_revision_id ?? null,
+      revision: confirmed.draftRevision,
+    })),
+  }
+}
+
+/**
+ * 统一评估提示词草稿状态：
+ * - 无显式 local 草稿时绝不因 cleanMentions 展示态判脏（杜绝浏览幽灵保存）；
+ * - 若服务端原文含失效 @ 引用但无 local 草稿，仅标记 needsCleanupOnGenerate 供显式生成前清理；
+ * - 有本机 save_prompt 在途/排队中时：
+ *   1) 绝不把撤回至旧正文误判为 equivalentToSaved（删除回旧文是更新的编辑意图，必须保留）；
+ *   2) 绝不因自身 SSE 抢先推进快照而提前误报 conflict（等待本机操作回执判定）；
+ * - expected_draft_revision 与有效基线不一致（且非本机在途）时标记 conflict，绝不自动清理或静默发送。
+ */
+export function evaluatePromptDraft(
+  node: Pick<CanvasNode, 'prompt'> & { id?: string },
+  local: Prompt | undefined,
+  allowed: ReadonlySet<string>,
+  options?: PromptEvaluationOptions,
+): PromptDraftEvaluation {
+  const savedPrompt = effectiveNodePrompt(
+    { id: node.id ?? '', prompt: node.prompt },
+    options?.confirmed,
+  )
+  const rawSavedText = savedPrompt?.text ?? ''
+  const savedClean = cleanMentions(rawSavedText, allowed)
+  if (!local) {
+    return {
+      dirty: false,
+      conflict: false,
+      equivalentToSaved: false,
+      needsCleanupOnGenerate: savedClean !== rawSavedText,
+      displayText: savedClean,
+    }
+  }
+  const inFlightSave = !!options?.inFlightSave
+  const conflict =
+    !inFlightSave &&
+    (local.expected_draft_revision ?? null) !==
+      (savedPrompt?.draft_revision ?? null)
+  const localClean = cleanMentions(local.text, allowed)
+  const same =
+    !conflict &&
+    !inFlightSave &&
+    !isPromptDraftDirty(
+      { prompt: savedPrompt ? { ...savedPrompt, text: savedClean } : null },
+      { ...local, text: localClean },
+    )
+  return {
+    dirty: !conflict && !same,
+    conflict,
+    equivalentToSaved: same,
+    needsCleanupOnGenerate: false,
+    displayText: localClean,
+  }
+}
+
+/**
+ * 计算空图片/视频节点按画幅比例调整后的合法预览尺寸。
+ * 复用 outbox.nodeSizeLimits 钳位宽度与最小高度（>= 100），
+ * 避免如 300 宽选 4:1 算出高度 75 触发服务端 400，同时模型参数仍保留原比例值。
+ * 若节点已有内容、非图片/视频、比例无效或尺寸未变化，返回 null。
+ */
+export function emptyNodePreviewSize(
+  node: Pick<CanvasNode, 'content' | 'metadata' | 'data'>,
+  aspectRatio: string,
+): { width: number; height: number } | null {
+  if (
+    node.content ||
+    node.data.content_revision_id ||
+    !['core.image', 'core.video'].includes(node.metadata.type_key)
+  )
+    return null
+  const parts = aspectRatio.split(':')
+  if (parts.length !== 2) return null
+  const w = Number(parts[0])
+  const h = Number(parts[1])
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0)
+    return null
+  let width = Math.min(
+    nodeSizeLimits.maxWidth,
+    Math.max(nodeSizeLimits.minWidth, node.metadata.width),
+  )
+  const height = Math.max(
+    nodeSizeLimits.minHeight,
+    Math.round((width * h) / w),
+  )
+  // 窄视频节点触及最小高度时补足宽度，保留所选宽高比。图片沿用固定宽度预览。
+  if (
+    node.metadata.type_key === 'core.video' &&
+    height === nodeSizeLimits.minHeight
+  ) {
+    width = Math.min(
+      nodeSizeLimits.maxWidth,
+      Math.max(width, Math.round((height * w) / h)),
+    )
+  }
+  if (
+    Math.abs(width - node.metadata.width) < 1 &&
+    Math.abs(height - node.metadata.height) < 1
+  )
+    return null
+  return { width, height }
+}
+
 export function promptFromNode(canvas: Canvas, node: CanvasNode): Prompt {
   return {
     type: 'save_prompt',
     node_id: node.id,
     expected_draft_revision: node.prompt?.draft_revision ?? null,
     expected_topology_revision: canvas.topology_revision,
-    read_set: graphReadSet(canvas),
+    // 读集仅在发包时基于最新画布现算，避免每次按键把整张画布的节点/边/输入序列化进草稿。
+    read_set: [],
     action_key: 'gateway.generation',
     text: node.prompt?.text ?? '',
     model_key: node.prompt?.model_key ?? '',
@@ -323,35 +478,6 @@ export function emptyNodeRatio(
   }
   const raw = params.aspect_ratio
   return typeof raw === 'string' ? raw : ''
-}
-
-const MIN_EMPTY_NODE_WIDTH = 160
-const MAX_EMPTY_NODE_WIDTH = 1200
-const MIN_EMPTY_NODE_HEIGHT = 100
-
-/** 空图片/视频节点按目标宽高比计算合法尺寸，严格满足服务端 width ∈ [160,1200] 且 height ≥ 100。 */
-export function fitEmptyNodeSize(
-  currentWidth: number,
-  currentHeight: number,
-  ratio: string,
-): { width: number; height: number } | null {
-  const [w, h] = ratio.split(':').map(Number)
-  if (!w || !h) return null
-  let width = currentWidth
-  let height = Math.round((width * h) / w)
-  if (height < MIN_EMPTY_NODE_HEIGHT) {
-    height = MIN_EMPTY_NODE_HEIGHT
-    width = Math.min(
-      MAX_EMPTY_NODE_WIDTH,
-      Math.max(MIN_EMPTY_NODE_WIDTH, Math.round((height * w) / h)),
-    )
-  }
-  if (
-    Math.abs(width - currentWidth) < 1 &&
-    Math.abs(height - currentHeight) < 1
-  )
-    return null
-  return { width, height }
 }
 
 export type FramesReferenceAnalysis = {

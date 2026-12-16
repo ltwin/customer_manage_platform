@@ -73,11 +73,16 @@ type ModelRef struct {
 
 // languageImported marks a model imported from an external GLB (data: 模型内容
 // 「导入的模型」): its generator has only the language and the mount.
-const languageImported = "imported"
+// languageMerged marks a static GLB baked in-scene from multiple objects (data:
+// 场景任意父子层级与合并模型): also language and mount only, no code or params.
+const (
+	languageImported = "imported"
+	languageMerged   = "merged"
+)
 
 // Generator is how a model was made: the geometry module and the values it was
-// baked with, or, for an imported GLB, only how it mounts. Code is left out of
-// read views.
+// baked with, or, for an imported or merged GLB, only how it mounts. Code is
+// left out of read views.
 type Generator struct {
 	Language        string               `json:"language"`
 	ContractVersion int                  `json:"contract_version"`
@@ -92,10 +97,17 @@ type Generator struct {
 // Imported reports whether g is an imported GLB's: no code, no parameters.
 func (g Generator) Imported() bool { return g.Language == languageImported }
 
-// MarshalJSON writes an imported generator as its language and mount only; a
-// code model's always carries params_schema and params, empty ones included.
+// Merged reports whether g is a scene-merged static GLB's: no code, no parameters.
+func (g Generator) Merged() bool { return g.Language == languageMerged }
+
+// Static reports whether g has no code or parameters (imported or merged).
+func (g Generator) Static() bool { return g.Imported() || g.Merged() }
+
+// MarshalJSON writes a static (imported or merged) generator as its language
+// and mount only; a code model's always carries params_schema and params,
+// empty ones included.
 func (g Generator) MarshalJSON() ([]byte, error) {
-	if g.Imported() {
+	if g.Static() {
 		return json.Marshal(struct {
 			Language string `json:"language"`
 			Mount    string `json:"mount"`
@@ -111,6 +123,12 @@ type ModelImport struct {
 	FileName    string `json:"file_name"`
 	Attribution string `json:"attribution,omitempty"`
 	SourceURL   string `json:"source_url,omitempty"`
+}
+
+// ModelMerge records display-only provenance for a scene-merged model; it is
+// not a foreign-key reference to source objects.
+type ModelMerge struct {
+	SourceCount int `json:"source_count"`
 }
 
 // ModelPayload is payload.model of model content. The staged form (written by
@@ -129,6 +147,7 @@ type ModelPayload struct {
 	Materials        map[string]MaterialSlot `json:"materials,omitzero"`
 	SourceRevisionID string                  `json:"source_revision_id,omitempty"`
 	Import           *ModelImport            `json:"import,omitempty"`
+	Merge            *ModelMerge             `json:"merge,omitempty"`
 	Rig              *Rig                    `json:"rig,omitempty"`
 }
 
@@ -325,6 +344,7 @@ type modelView struct {
 	NameHint  *string               `json:"name_hint"`
 	Faces     *Faces                `json:"faces"`
 	Import    *ModelImport          `json:"import,omitempty"`
+	Merge     *ModelMerge           `json:"merge,omitempty"`
 	Rig       *Rig                  `json:"rig,omitempty"`
 }
 
@@ -363,7 +383,7 @@ func modelViews(ids []string, batch map[string]creativecontent.DisplayResult) ma
 			g := *p.Generator
 			g.Code = ""
 			manifest := p.Manifest
-			v.Usable, v.Manifest, v.Generator, v.Faces, v.Import, v.Rig = true, &manifest, &g, p.Faces, p.Import, p.Rig
+			v.Usable, v.Manifest, v.Generator, v.Faces, v.Import, v.Merge, v.Rig = true, &manifest, &g, p.Faces, p.Import, p.Merge, p.Rig
 			if p.NameHint != "" {
 				hint := p.NameHint
 				v.NameHint = &hint

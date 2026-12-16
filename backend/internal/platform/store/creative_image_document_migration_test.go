@@ -1,0 +1,42 @@
+package store_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
+)
+
+func TestImageDocumentMigrationRollback(t *testing.T) {
+	url, db := openMaterialTextures(t)
+	if err := store.MigrateDownOneForTest(url); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MigrateUp(url); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, seed string }{
+		{"content", "INSERT INTO creative_contents(id,account_id,kind,created_by_kind) VALUES('c','a','layered_image','system')"},
+		{"tile", `INSERT INTO creative_blobs(id,account_id,storage_driver,object_key,sha256,byte_size,mime)
+		    VALUES('b','a','local','test','sha256-'||repeat('0',64),30,'application/octet-stream');
+		    INSERT INTO creative_image_tiles(account_id,id,blob_id,tile_hash,pixel_format,width,height,state,staged_expires_at)
+		    VALUES('a','t','b',repeat('0',64),'r8',1,1,'verifying',now())`},
+		{"unfinished upload", `INSERT INTO creative_image_tile_uploads
+		    (account_id,id,document_id,operation_id,item_index,tile_hash,pixel_format,width,height,declared_size,reserved_bytes,state,staging_key,expires_at)
+		    VALUES('a','u','d',gen_random_uuid(),0,repeat('0',64),'r8',1,1,30,30,'created','staging',now())`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u, seeded := openMaterialTextures(t)
+			if _, err := seeded.Exec(tc.seed); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.MigrateDownOneForTest(u); err == nil || !strings.Contains(err.Error(), "while image data exists") {
+				t.Fatalf("lossy rollback: %v", err)
+			}
+		})
+	}
+	var present bool
+	if err := db.QueryRow("SELECT to_regclass('creative_image_document_manifests') IS NOT NULL").Scan(&present); err != nil || !present {
+		t.Fatalf("missing revision holders after re-up: %v", err)
+	}
+}

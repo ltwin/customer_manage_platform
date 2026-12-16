@@ -248,6 +248,7 @@ const (
 	CreativeActionAddNodeTypeKeyCoreCharacter    CreativeActionAddNodeTypeKey = "core.character"
 	CreativeActionAddNodeTypeKeyCoreGroup        CreativeActionAddNodeTypeKey = "core.group"
 	CreativeActionAddNodeTypeKeyCoreImage        CreativeActionAddNodeTypeKey = "core.image"
+	CreativeActionAddNodeTypeKeyCoreLayeredImage CreativeActionAddNodeTypeKey = "core.layered_image"
 	CreativeActionAddNodeTypeKeyCoreLink         CreativeActionAddNodeTypeKey = "core.link"
 	CreativeActionAddNodeTypeKeyCoreScene        CreativeActionAddNodeTypeKey = "core.scene"
 	CreativeActionAddNodeTypeKeyCoreText         CreativeActionAddNodeTypeKey = "core.text"
@@ -265,6 +266,8 @@ func (e CreativeActionAddNodeTypeKey) Valid() bool {
 	case CreativeActionAddNodeTypeKeyCoreGroup:
 		return true
 	case CreativeActionAddNodeTypeKeyCoreImage:
+		return true
+	case CreativeActionAddNodeTypeKeyCoreLayeredImage:
 		return true
 	case CreativeActionAddNodeTypeKeyCoreLink:
 		return true
@@ -1295,6 +1298,24 @@ func (e CreativeCancelExecutionPayloadType) Valid() bool {
 	}
 }
 
+// Defines values for CreativeCanvasNodeBasedOnSourceType.
+const (
+	CreativeCanvasNodeBasedOnSourceTypeLayeredImage CreativeCanvasNodeBasedOnSourceType = "layered_image"
+	CreativeCanvasNodeBasedOnSourceTypeScene        CreativeCanvasNodeBasedOnSourceType = "scene"
+)
+
+// Valid indicates whether the value is a known member of the CreativeCanvasNodeBasedOnSourceType enum.
+func (e CreativeCanvasNodeBasedOnSourceType) Valid() bool {
+	switch e {
+	case CreativeCanvasNodeBasedOnSourceTypeLayeredImage:
+		return true
+	case CreativeCanvasNodeBasedOnSourceTypeScene:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeCanvasNodeBasedOnState.
 const (
 	CreativeCanvasNodeBasedOnStateCurrent     CreativeCanvasNodeBasedOnState = "current"
@@ -1586,6 +1607,321 @@ func (e CreativeGraphReadKind) Valid() bool {
 	}
 }
 
+// Defines values for CreativeImageAdjustment0Type.
+const (
+	CreativeImageAdjustmentCurves CreativeImageAdjustment0Type = "curves"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment0Type enum.
+func (e CreativeImageAdjustment0Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentCurves:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment1Type.
+const (
+	CreativeImageAdjustmentLevels CreativeImageAdjustment1Type = "levels"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment1Type enum.
+func (e CreativeImageAdjustment1Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentLevels:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment2Type.
+const (
+	CreativeImageAdjustmentHueSaturation CreativeImageAdjustment2Type = "hue_saturation"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment2Type enum.
+func (e CreativeImageAdjustment2Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentHueSaturation:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment3Type.
+const (
+	CreativeImageAdjustmentBrightnessContrast CreativeImageAdjustment3Type = "brightness_contrast"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment3Type enum.
+func (e CreativeImageAdjustment3Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentBrightnessContrast:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment4Type.
+const (
+	CreativeImageAdjustmentColorBalance CreativeImageAdjustment4Type = "color_balance"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment4Type enum.
+func (e CreativeImageAdjustment4Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentColorBalance:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment5Type.
+const (
+	CreativeImageAdjustmentExposure CreativeImageAdjustment5Type = "exposure"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment5Type enum.
+func (e CreativeImageAdjustment5Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentExposure:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment6Type.
+const (
+	CreativeImageAdjustmentVibrance CreativeImageAdjustment6Type = "vibrance"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment6Type enum.
+func (e CreativeImageAdjustment6Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentVibrance:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment7Type.
+const (
+	CreativeImageAdjustmentClarityDehaze CreativeImageAdjustment7Type = "clarity_dehaze"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment7Type enum.
+func (e CreativeImageAdjustment7Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentClarityDehaze:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment8Type.
+const (
+	CreativeImageAdjustmentGrain CreativeImageAdjustment8Type = "grain"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment8Type enum.
+func (e CreativeImageAdjustment8Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentGrain:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment9Type.
+const (
+	CreativeImageAdjustmentBlackWhite CreativeImageAdjustment9Type = "black_white"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment9Type enum.
+func (e CreativeImageAdjustment9Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentBlackWhite:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment10Type.
+const (
+	CreativeImageAdjustmentPhotoFilter CreativeImageAdjustment10Type = "photo_filter"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment10Type enum.
+func (e CreativeImageAdjustment10Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentPhotoFilter:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment11Type.
+const (
+	CreativeImageAdjustmentChannelMixer CreativeImageAdjustment11Type = "channel_mixer"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment11Type enum.
+func (e CreativeImageAdjustment11Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentChannelMixer:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment12Type.
+const (
+	CreativeImageAdjustmentColorLookup CreativeImageAdjustment12Type = "color_lookup"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment12Type enum.
+func (e CreativeImageAdjustment12Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentColorLookup:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment13Type.
+const (
+	CreativeImageAdjustmentSelectiveColor CreativeImageAdjustment13Type = "selective_color"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment13Type enum.
+func (e CreativeImageAdjustment13Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentSelectiveColor:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment14Type.
+const (
+	CreativeImageAdjustmentInvert CreativeImageAdjustment14Type = "invert"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment14Type enum.
+func (e CreativeImageAdjustment14Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentInvert:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment15Type.
+const (
+	CreativeImageAdjustmentPosterize CreativeImageAdjustment15Type = "posterize"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment15Type enum.
+func (e CreativeImageAdjustment15Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentPosterize:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment16Type.
+const (
+	CreativeImageAdjustmentThreshold CreativeImageAdjustment16Type = "threshold"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment16Type enum.
+func (e CreativeImageAdjustment16Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentThreshold:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment17Type.
+const (
+	CreativeImageAdjustmentGradientMap CreativeImageAdjustment17Type = "gradient_map"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment17Type enum.
+func (e CreativeImageAdjustment17Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentGradientMap:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustmentVersion.
+const (
+	CreativeImageAdjustmentVersionV1 CreativeImageAdjustmentVersion = 1
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustmentVersion enum.
+func (e CreativeImageAdjustmentVersion) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentVersionV1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageCanvasColorSpace.
+const (
+	Srgb8 CreativeImageCanvasColorSpace = "srgb8"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageCanvasColorSpace enum.
+func (e CreativeImageCanvasColorSpace) Valid() bool {
+	switch e {
+	case Srgb8:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageDocumentTypeKey.
+const (
+	CreativeImageDocumentTypeKeyLayeredImage CreativeImageDocumentTypeKey = "layered_image"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageDocumentTypeKey enum.
+func (e CreativeImageDocumentTypeKey) Valid() bool {
+	switch e {
+	case CreativeImageDocumentTypeKeyLayeredImage:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeImageEditCapabilitiesActions.
 const (
 	CreativeImageEditCapabilitiesActionsCompress CreativeImageEditCapabilitiesActions = "compress"
@@ -1652,6 +1988,303 @@ func (e CreativeImageEditRenderState) Valid() bool {
 	case CreativeImageEditRenderStateReady:
 		return true
 	case CreativeImageEditRenderStateRunning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageExportPayloadFormat.
+const (
+	Jpeg CreativeImageExportPayloadFormat = "jpeg"
+	Png  CreativeImageExportPayloadFormat = "png"
+	Webp CreativeImageExportPayloadFormat = "webp"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageExportPayloadFormat enum.
+func (e CreativeImageExportPayloadFormat) Valid() bool {
+	switch e {
+	case Jpeg:
+		return true
+	case Png:
+		return true
+	case Webp:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageExportPayloadMode.
+const (
+	NewNode         CreativeImageExportPayloadMode = "new_node"
+	WritebackSource CreativeImageExportPayloadMode = "writeback_source"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageExportPayloadMode enum.
+func (e CreativeImageExportPayloadMode) Valid() bool {
+	switch e {
+	case NewNode:
+		return true
+	case WritebackSource:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageExportTargetExpectedMime.
+const (
+	CreativeImageExportTargetExpectedMimeImagejpeg CreativeImageExportTargetExpectedMime = "image/jpeg"
+	CreativeImageExportTargetExpectedMimeImagepng  CreativeImageExportTargetExpectedMime = "image/png"
+	CreativeImageExportTargetExpectedMimeImagewebp CreativeImageExportTargetExpectedMime = "image/webp"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageExportTargetExpectedMime enum.
+func (e CreativeImageExportTargetExpectedMime) Valid() bool {
+	switch e {
+	case CreativeImageExportTargetExpectedMimeImagejpeg:
+		return true
+	case CreativeImageExportTargetExpectedMimeImagepng:
+		return true
+	case CreativeImageExportTargetExpectedMimeImagewebp:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageImportResultStatus.
+const (
+	CreativeImageImportResultStatusFallback CreativeImageImportResultStatus = "fallback"
+	CreativeImageImportResultStatusReady    CreativeImageImportResultStatus = "ready"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageImportResultStatus enum.
+func (e CreativeImageImportResultStatus) Valid() bool {
+	switch e {
+	case CreativeImageImportResultStatusFallback:
+		return true
+	case CreativeImageImportResultStatusReady:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageLayerColorTag.
+const (
+	CreativeImageLayerColorTagBlue   CreativeImageLayerColorTag = "blue"
+	CreativeImageLayerColorTagGray   CreativeImageLayerColorTag = "gray"
+	CreativeImageLayerColorTagGreen  CreativeImageLayerColorTag = "green"
+	CreativeImageLayerColorTagNone   CreativeImageLayerColorTag = "none"
+	CreativeImageLayerColorTagOrange CreativeImageLayerColorTag = "orange"
+	CreativeImageLayerColorTagRed    CreativeImageLayerColorTag = "red"
+	CreativeImageLayerColorTagYellow CreativeImageLayerColorTag = "yellow"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageLayerColorTag enum.
+func (e CreativeImageLayerColorTag) Valid() bool {
+	switch e {
+	case CreativeImageLayerColorTagBlue:
+		return true
+	case CreativeImageLayerColorTagGray:
+		return true
+	case CreativeImageLayerColorTagGreen:
+		return true
+	case CreativeImageLayerColorTagNone:
+		return true
+	case CreativeImageLayerColorTagOrange:
+		return true
+	case CreativeImageLayerColorTagRed:
+		return true
+	case CreativeImageLayerColorTagYellow:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageLayerKind.
+const (
+	CreativeImageLayerKindAdjustment CreativeImageLayerKind = "adjustment"
+	CreativeImageLayerKindGroup      CreativeImageLayerKind = "group"
+	CreativeImageLayerKindPixel      CreativeImageLayerKind = "pixel"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageLayerKind enum.
+func (e CreativeImageLayerKind) Valid() bool {
+	switch e {
+	case CreativeImageLayerKindAdjustment:
+		return true
+	case CreativeImageLayerKindGroup:
+		return true
+	case CreativeImageLayerKindPixel:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageManifestPixelFormat.
+const (
+	CreativeImageManifestPixelFormatR8    CreativeImageManifestPixelFormat = "r8"
+	CreativeImageManifestPixelFormatRgba8 CreativeImageManifestPixelFormat = "rgba8"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageManifestPixelFormat enum.
+func (e CreativeImageManifestPixelFormat) Valid() bool {
+	switch e {
+	case CreativeImageManifestPixelFormatR8:
+		return true
+	case CreativeImageManifestPixelFormatRgba8:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageManifestTileEdge.
+const (
+	CreativeImageManifestTileEdgeN256 CreativeImageManifestTileEdge = 256
+	CreativeImageManifestTileEdgeN512 CreativeImageManifestTileEdge = 512
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageManifestTileEdge enum.
+func (e CreativeImageManifestTileEdge) Valid() bool {
+	switch e {
+	case CreativeImageManifestTileEdgeN256:
+		return true
+	case CreativeImageManifestTileEdgeN512:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageManifestRequestPixelFormat.
+const (
+	CreativeImageManifestRequestPixelFormatR8    CreativeImageManifestRequestPixelFormat = "r8"
+	CreativeImageManifestRequestPixelFormatRgba8 CreativeImageManifestRequestPixelFormat = "rgba8"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageManifestRequestPixelFormat enum.
+func (e CreativeImageManifestRequestPixelFormat) Valid() bool {
+	switch e {
+	case CreativeImageManifestRequestPixelFormatR8:
+		return true
+	case CreativeImageManifestRequestPixelFormatRgba8:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageManifestRequestTileEdge.
+const (
+	CreativeImageManifestRequestTileEdgeN256 CreativeImageManifestRequestTileEdge = 256
+	CreativeImageManifestRequestTileEdgeN512 CreativeImageManifestRequestTileEdge = 512
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageManifestRequestTileEdge enum.
+func (e CreativeImageManifestRequestTileEdge) Valid() bool {
+	switch e {
+	case CreativeImageManifestRequestTileEdgeN256:
+		return true
+	case CreativeImageManifestRequestTileEdgeN512:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageMaskDefaultFill.
+const (
+	Black CreativeImageMaskDefaultFill = "black"
+	White CreativeImageMaskDefaultFill = "white"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageMaskDefaultFill enum.
+func (e CreativeImageMaskDefaultFill) Valid() bool {
+	switch e {
+	case Black:
+		return true
+	case White:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageStateSchemaVersion.
+const (
+	CreativeImageStateSchemaVersionN1 CreativeImageStateSchemaVersion = 1
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageStateSchemaVersion enum.
+func (e CreativeImageStateSchemaVersion) Valid() bool {
+	switch e {
+	case CreativeImageStateSchemaVersionN1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageTileDescriptorPixelFormat.
+const (
+	CreativeImageTileDescriptorPixelFormatR8    CreativeImageTileDescriptorPixelFormat = "r8"
+	CreativeImageTileDescriptorPixelFormatRgba8 CreativeImageTileDescriptorPixelFormat = "rgba8"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageTileDescriptorPixelFormat enum.
+func (e CreativeImageTileDescriptorPixelFormat) Valid() bool {
+	switch e {
+	case CreativeImageTileDescriptorPixelFormatR8:
+		return true
+	case CreativeImageTileDescriptorPixelFormatRgba8:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageTileResultStatus.
+const (
+	CreativeImageTileResultStatusMissing   CreativeImageTileResultStatus = "missing"
+	CreativeImageTileResultStatusReady     CreativeImageTileResultStatus = "ready"
+	CreativeImageTileResultStatusUploading CreativeImageTileResultStatus = "uploading"
+	CreativeImageTileResultStatusVerifying CreativeImageTileResultStatus = "verifying"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageTileResultStatus enum.
+func (e CreativeImageTileResultStatus) Valid() bool {
+	switch e {
+	case CreativeImageTileResultStatusMissing:
+		return true
+	case CreativeImageTileResultStatusReady:
+		return true
+	case CreativeImageTileResultStatusUploading:
+		return true
+	case CreativeImageTileResultStatusVerifying:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageTileUploadItemPixelFormat.
+const (
+	CreativeImageTileUploadItemPixelFormatR8    CreativeImageTileUploadItemPixelFormat = "r8"
+	CreativeImageTileUploadItemPixelFormatRgba8 CreativeImageTileUploadItemPixelFormat = "rgba8"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageTileUploadItemPixelFormat enum.
+func (e CreativeImageTileUploadItemPixelFormat) Valid() bool {
+	switch e {
+	case CreativeImageTileUploadItemPixelFormatR8:
+		return true
+	case CreativeImageTileUploadItemPixelFormatRgba8:
 		return true
 	default:
 		return false
@@ -2126,6 +2759,45 @@ func (e CreativeModelImportedGeneratorMount) Valid() bool {
 	case CreativeModelImportedGeneratorMountFree:
 		return true
 	case CreativeModelImportedGeneratorMountWall:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeModelMergedGeneratorLanguage.
+const (
+	Merged CreativeModelMergedGeneratorLanguage = "merged"
+)
+
+// Valid indicates whether the value is a known member of the CreativeModelMergedGeneratorLanguage enum.
+func (e CreativeModelMergedGeneratorLanguage) Valid() bool {
+	switch e {
+	case Merged:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeModelMergedGeneratorMount.
+const (
+	Ceiling CreativeModelMergedGeneratorMount = "ceiling"
+	Floor   CreativeModelMergedGeneratorMount = "floor"
+	Free    CreativeModelMergedGeneratorMount = "free"
+	Wall    CreativeModelMergedGeneratorMount = "wall"
+)
+
+// Valid indicates whether the value is a known member of the CreativeModelMergedGeneratorMount enum.
+func (e CreativeModelMergedGeneratorMount) Valid() bool {
+	switch e {
+	case Ceiling:
+		return true
+	case Floor:
+		return true
+	case Free:
+		return true
+	case Wall:
 		return true
 	default:
 		return false
@@ -2770,28 +3442,28 @@ func (e CreativeSceneMaterialSlotAlphaMode) Valid() bool {
 
 // Defines values for CreativeSceneObjectKind.
 const (
-	Camera        CreativeSceneObjectKind = "camera"
-	Group         CreativeSceneObjectKind = "group"
-	Light         CreativeSceneObjectKind = "light"
-	ModelInstance CreativeSceneObjectKind = "model_instance"
-	Primitive     CreativeSceneObjectKind = "primitive"
-	Volume        CreativeSceneObjectKind = "volume"
+	CreativeSceneObjectKindCamera        CreativeSceneObjectKind = "camera"
+	CreativeSceneObjectKindGroup         CreativeSceneObjectKind = "group"
+	CreativeSceneObjectKindLight         CreativeSceneObjectKind = "light"
+	CreativeSceneObjectKindModelInstance CreativeSceneObjectKind = "model_instance"
+	CreativeSceneObjectKindPrimitive     CreativeSceneObjectKind = "primitive"
+	CreativeSceneObjectKindVolume        CreativeSceneObjectKind = "volume"
 )
 
 // Valid indicates whether the value is a known member of the CreativeSceneObjectKind enum.
 func (e CreativeSceneObjectKind) Valid() bool {
 	switch e {
-	case Camera:
+	case CreativeSceneObjectKindCamera:
 		return true
-	case Group:
+	case CreativeSceneObjectKindGroup:
 		return true
-	case Light:
+	case CreativeSceneObjectKindLight:
 		return true
-	case ModelInstance:
+	case CreativeSceneObjectKindModelInstance:
 		return true
-	case Primitive:
+	case CreativeSceneObjectKindPrimitive:
 		return true
-	case Volume:
+	case CreativeSceneObjectKindVolume:
 		return true
 	default:
 		return false
@@ -2941,34 +3613,34 @@ func (e CreativeSceneRenderCapabilityBackend) Valid() bool {
 
 // Defines values for CreativeSceneRenderCapabilityWorldTraceState.
 const (
-	CreativeSceneRenderCapabilityWorldTraceStateFailed           CreativeSceneRenderCapabilityWorldTraceState = "failed"
-	CreativeSceneRenderCapabilityWorldTraceStateOffCompatibility CreativeSceneRenderCapabilityWorldTraceState = "off_compatibility"
-	CreativeSceneRenderCapabilityWorldTraceStateOffDevice        CreativeSceneRenderCapabilityWorldTraceState = "off_device"
-	CreativeSceneRenderCapabilityWorldTraceStateOffDisabled      CreativeSceneRenderCapabilityWorldTraceState = "off_disabled"
-	CreativeSceneRenderCapabilityWorldTraceStatePreparing        CreativeSceneRenderCapabilityWorldTraceState = "preparing"
-	CreativeSceneRenderCapabilityWorldTraceStateReadyFull        CreativeSceneRenderCapabilityWorldTraceState = "ready_full"
-	CreativeSceneRenderCapabilityWorldTraceStateReadyProxy       CreativeSceneRenderCapabilityWorldTraceState = "ready_proxy"
-	CreativeSceneRenderCapabilityWorldTraceStateTooLarge         CreativeSceneRenderCapabilityWorldTraceState = "too_large"
+	Failed           CreativeSceneRenderCapabilityWorldTraceState = "failed"
+	OffCompatibility CreativeSceneRenderCapabilityWorldTraceState = "off_compatibility"
+	OffDevice        CreativeSceneRenderCapabilityWorldTraceState = "off_device"
+	OffDisabled      CreativeSceneRenderCapabilityWorldTraceState = "off_disabled"
+	Preparing        CreativeSceneRenderCapabilityWorldTraceState = "preparing"
+	ReadyFull        CreativeSceneRenderCapabilityWorldTraceState = "ready_full"
+	ReadyProxy       CreativeSceneRenderCapabilityWorldTraceState = "ready_proxy"
+	TooLarge         CreativeSceneRenderCapabilityWorldTraceState = "too_large"
 )
 
 // Valid indicates whether the value is a known member of the CreativeSceneRenderCapabilityWorldTraceState enum.
 func (e CreativeSceneRenderCapabilityWorldTraceState) Valid() bool {
 	switch e {
-	case CreativeSceneRenderCapabilityWorldTraceStateFailed:
+	case Failed:
 		return true
-	case CreativeSceneRenderCapabilityWorldTraceStateOffCompatibility:
+	case OffCompatibility:
 		return true
-	case CreativeSceneRenderCapabilityWorldTraceStateOffDevice:
+	case OffDevice:
 		return true
-	case CreativeSceneRenderCapabilityWorldTraceStateOffDisabled:
+	case OffDisabled:
 		return true
-	case CreativeSceneRenderCapabilityWorldTraceStatePreparing:
+	case Preparing:
 		return true
-	case CreativeSceneRenderCapabilityWorldTraceStateReadyFull:
+	case ReadyFull:
 		return true
-	case CreativeSceneRenderCapabilityWorldTraceStateReadyProxy:
+	case ReadyProxy:
 		return true
-	case CreativeSceneRenderCapabilityWorldTraceStateTooLarge:
+	case TooLarge:
 		return true
 	default:
 		return false
@@ -3322,19 +3994,19 @@ func (e CustomerChannel) Valid() bool {
 
 // Defines values for CustomerHealthItemBaseline.
 const (
-	Fallback CustomerHealthItemBaseline = "fallback"
-	None     CustomerHealthItemBaseline = "none"
-	Personal CustomerHealthItemBaseline = "personal"
+	CustomerHealthItemBaselineFallback CustomerHealthItemBaseline = "fallback"
+	CustomerHealthItemBaselineNone     CustomerHealthItemBaseline = "none"
+	CustomerHealthItemBaselinePersonal CustomerHealthItemBaseline = "personal"
 )
 
 // Valid indicates whether the value is a known member of the CustomerHealthItemBaseline enum.
 func (e CustomerHealthItemBaseline) Valid() bool {
 	switch e {
-	case Fallback:
+	case CustomerHealthItemBaselineFallback:
 		return true
-	case None:
+	case CustomerHealthItemBaselineNone:
 		return true
-	case Personal:
+	case CustomerHealthItemBaselinePersonal:
 		return true
 	default:
 		return false
@@ -3664,13 +4336,13 @@ func (e PlanAssetRenditionKind) Valid() bool {
 
 // Defines values for PlanAssetRightsDeclarationMatrixVersion.
 const (
-	N1 PlanAssetRightsDeclarationMatrixVersion = 1
+	PlanAssetRightsDeclarationMatrixVersionN1 PlanAssetRightsDeclarationMatrixVersion = 1
 )
 
 // Valid indicates whether the value is a known member of the PlanAssetRightsDeclarationMatrixVersion enum.
 func (e PlanAssetRightsDeclarationMatrixVersion) Valid() bool {
 	switch e {
-	case N1:
+	case PlanAssetRightsDeclarationMatrixVersionN1:
 		return true
 	default:
 		return false
@@ -3793,19 +4465,19 @@ func (e PlanningMediaSourceClass) Valid() bool {
 
 // Defines values for PlanningMediaUploadFormDeclaredMediaType.
 const (
-	PlanningMediaUploadFormDeclaredMediaTypeImagejpeg PlanningMediaUploadFormDeclaredMediaType = "image/jpeg"
-	PlanningMediaUploadFormDeclaredMediaTypeImagepng  PlanningMediaUploadFormDeclaredMediaType = "image/png"
-	PlanningMediaUploadFormDeclaredMediaTypeImagewebp PlanningMediaUploadFormDeclaredMediaType = "image/webp"
+	Imagejpeg PlanningMediaUploadFormDeclaredMediaType = "image/jpeg"
+	Imagepng  PlanningMediaUploadFormDeclaredMediaType = "image/png"
+	Imagewebp PlanningMediaUploadFormDeclaredMediaType = "image/webp"
 )
 
 // Valid indicates whether the value is a known member of the PlanningMediaUploadFormDeclaredMediaType enum.
 func (e PlanningMediaUploadFormDeclaredMediaType) Valid() bool {
 	switch e {
-	case PlanningMediaUploadFormDeclaredMediaTypeImagejpeg:
+	case Imagejpeg:
 		return true
-	case PlanningMediaUploadFormDeclaredMediaTypeImagepng:
+	case Imagepng:
 		return true
-	case PlanningMediaUploadFormDeclaredMediaTypeImagewebp:
+	case Imagewebp:
 		return true
 	default:
 		return false
@@ -3958,19 +4630,19 @@ func (e PricingMode) Valid() bool {
 
 // Defines values for ReminderStatus.
 const (
-	ReminderStatusDismissed ReminderStatus = "dismissed"
-	ReminderStatusDone      ReminderStatus = "done"
-	ReminderStatusPending   ReminderStatus = "pending"
+	Dismissed ReminderStatus = "dismissed"
+	Done      ReminderStatus = "done"
+	Pending   ReminderStatus = "pending"
 )
 
 // Valid indicates whether the value is a known member of the ReminderStatus enum.
 func (e ReminderStatus) Valid() bool {
 	switch e {
-	case ReminderStatusDismissed:
+	case Dismissed:
 		return true
-	case ReminderStatusDone:
+	case Done:
 		return true
-	case ReminderStatusPending:
+	case Pending:
 		return true
 	default:
 		return false
@@ -6245,6 +6917,8 @@ type CreativeCanvasInput struct {
 
 // CreativeCanvasNode defines model for CreativeCanvasNode.
 type CreativeCanvasNode struct {
+	BasedOnSourceType *CreativeCanvasNodeBasedOnSourceType `json:"based_on_source_type,omitempty"`
+
 	// BasedOnState 只读，只出现在场景导出图节点上，且节点当前内容仍是导出时那张图。stale 表示来源场景之后有与这张图相关的修改， 前端显示「场景已更新」；unavailable 表示来源场景不存在、在回收站或不可展示。
 	BasedOnState *CreativeCanvasNodeBasedOnState `json:"based_on_state,omitempty"`
 	Capabilities CreativeNodeCapabilities        `json:"capabilities"`
@@ -6275,6 +6949,9 @@ type CreativeCanvasNode struct {
 	// VersionSummary 只读展示信息，节点至少有一个未删除版本时才出现。主版本为 selected_version_id 指向的版本，为空时为最新一版。
 	VersionSummary *CreativeNodeVersionSummary `json:"version_summary,omitempty"`
 }
+
+// CreativeCanvasNodeBasedOnSourceType defines model for CreativeCanvasNode.BasedOnSourceType.
+type CreativeCanvasNodeBasedOnSourceType string
 
 // CreativeCanvasNodeBasedOnState 只读，只出现在场景导出图节点上，且节点当前内容仍是导出时那张图。stale 表示来源场景之后有与这张图相关的修改， 前端显示「场景已更新」；unavailable 表示来源场景不存在、在回收站或不可展示。
 type CreativeCanvasNodeBasedOnState string
@@ -6603,7 +7280,7 @@ type CreativeDocumentListItem struct {
 	UpdatedAt time.Time                                  `json:"updated_at"`
 }
 
-// CreativeDocumentOperation 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。
+// CreativeDocumentOperation 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 及以上在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。
 type CreativeDocumentOperation struct {
 	Op                   string                 `json:"op"`
 	AdditionalProperties map[string]interface{} `json:"-"`
@@ -6920,6 +7597,391 @@ type CreativeGroupRenamePayload struct {
 	Name              string           `json:"name"`
 }
 
+// CreativeImageAdjustment 仅 adjustment 层必填。版本 1 的完整参数集，键区分大小写，各项均不接受 null。
+type CreativeImageAdjustment struct {
+	union json.RawMessage
+}
+
+// CreativeImageAdjustment0 defines model for .
+type CreativeImageAdjustment0 struct {
+	Settings struct {
+		// Blue 节点为输入、输出对。输入从 0 严格递增到 255，输出可反向。
+		Blue CreativeImageCurve `json:"blue"`
+
+		// Green 节点为输入、输出对。输入从 0 严格递增到 255，输出可反向。
+		Green CreativeImageCurve `json:"green"`
+
+		// Red 节点为输入、输出对。输入从 0 严格递增到 255，输出可反向。
+		Red CreativeImageCurve `json:"red"`
+
+		// Rgb 节点为输入、输出对。输入从 0 严格递增到 255，输出可反向。
+		Rgb CreativeImageCurve `json:"rgb"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment0Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment0Type defines model for CreativeImageAdjustment.0.Type.
+type CreativeImageAdjustment0Type string
+
+// CreativeImageAdjustment1 defines model for .
+type CreativeImageAdjustment1 struct {
+	Settings struct {
+		// Blue 依次为输入黑点、伽马百分值、输入白点、输出黑白点。伽马百分值 10–999，其他为 0–255。输入黑点小于输入白点。
+		Blue CreativeImageLevel `json:"blue"`
+
+		// Green 依次为输入黑点、伽马百分值、输入白点、输出黑白点。伽马百分值 10–999，其他为 0–255。输入黑点小于输入白点。
+		Green CreativeImageLevel `json:"green"`
+
+		// Red 依次为输入黑点、伽马百分值、输入白点、输出黑白点。伽马百分值 10–999，其他为 0–255。输入黑点小于输入白点。
+		Red CreativeImageLevel `json:"red"`
+
+		// Rgb 依次为输入黑点、伽马百分值、输入白点、输出黑白点。伽马百分值 10–999，其他为 0–255。输入黑点小于输入白点。
+		Rgb CreativeImageLevel `json:"rgb"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment1Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment1Type defines model for CreativeImageAdjustment.1.Type.
+type CreativeImageAdjustment1Type string
+
+// CreativeImageAdjustment2 defines model for .
+type CreativeImageAdjustment2 struct {
+	Settings struct {
+		// Blues 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
+		Blues CreativeImageHueRange `json:"blues"`
+
+		// Colorize 启用着色时额外存储色相 0 到 359、饱和度 0 到 100、明度 -100 到 100，保留全图和分色调整。
+		Colorize *[]int `json:"colorize,omitempty"`
+
+		// Cyans 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
+		Cyans CreativeImageHueRange `json:"cyans"`
+
+		// Greens 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
+		Greens CreativeImageHueRange `json:"greens"`
+
+		// Magentas 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
+		Magentas CreativeImageHueRange `json:"magentas"`
+
+		// Master 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
+		Master CreativeImageHueRange `json:"master"`
+
+		// Reds 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
+		Reds CreativeImageHueRange `json:"reds"`
+
+		// Yellows 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
+		Yellows CreativeImageHueRange `json:"yellows"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment2Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment2Type defines model for CreativeImageAdjustment.2.Type.
+type CreativeImageAdjustment2Type string
+
+// CreativeImageAdjustment3 defines model for .
+type CreativeImageAdjustment3 struct {
+	Settings struct {
+		Brightness  int  `json:"brightness"`
+		Contrast    int  `json:"contrast"`
+		Saturation  *int `json:"saturation,omitempty"`
+		Temperature *int `json:"temperature,omitempty"`
+		Tint        *int `json:"tint,omitempty"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment3Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment3Type defines model for CreativeImageAdjustment.3.Type.
+type CreativeImageAdjustment3Type string
+
+// CreativeImageAdjustment4 defines model for .
+type CreativeImageAdjustment4 struct {
+	Settings struct {
+		// Highlights 依次为青红、洋红绿、黄蓝三个色轴。
+		Highlights CreativeImageBalanceRange `json:"highlights"`
+
+		// Midtones 依次为青红、洋红绿、黄蓝三个色轴。
+		Midtones           CreativeImageBalanceRange `json:"midtones"`
+		PreserveLuminosity bool                      `json:"preserve_luminosity"`
+
+		// Shadows 依次为青红、洋红绿、黄蓝三个色轴。
+		Shadows CreativeImageBalanceRange `json:"shadows"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment4Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment4Type defines model for CreativeImageAdjustment.4.Type.
+type CreativeImageAdjustment4Type string
+
+// CreativeImageAdjustment5 defines model for .
+type CreativeImageAdjustment5 struct {
+	// Settings 曝光度、位移和灰度系数分别按 100、10000、100 倍整数存储。
+	Settings struct {
+		Exposure int `json:"exposure"`
+		Gamma    int `json:"gamma"`
+		Offset   int `json:"offset"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment5Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment5Type defines model for CreativeImageAdjustment.5.Type.
+type CreativeImageAdjustment5Type string
+
+// CreativeImageAdjustment6 defines model for .
+type CreativeImageAdjustment6 struct {
+	// Settings 色温、色调、自然饱和度与饱和度。
+	Settings struct {
+		Saturation  int `json:"saturation"`
+		Temperature int `json:"temperature"`
+		Tint        int `json:"tint"`
+		Vibrance    int `json:"vibrance"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment6Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment6Type defines model for CreativeImageAdjustment.6.Type.
+type CreativeImageAdjustment6Type string
+
+// CreativeImageAdjustment7 defines model for .
+type CreativeImageAdjustment7 struct {
+	// Settings 中间调局部对比度、去雾与 USM 锐化。锐度与锐化蒙版缺省均为 0。
+	Settings struct {
+		Clarity int `json:"clarity"`
+		Dehaze  int `json:"dehaze"`
+
+		// Masking 仅限制锐化范围。0 为全图，100 只保留强边缘。
+		Masking   *int `json:"masking,omitempty"`
+		Sharpness *int `json:"sharpness,omitempty"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment7Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment7Type defines model for CreativeImageAdjustment.7.Type.
+type CreativeImageAdjustment7Type string
+
+// CreativeImageAdjustment8 defines model for .
+type CreativeImageAdjustment8 struct {
+	// Settings 颗粒数量、大小和粗糙度。
+	Settings struct {
+		Amount    int `json:"amount"`
+		Roughness int `json:"roughness"`
+		Size      int `json:"size"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment8Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment8Type defines model for CreativeImageAdjustment.8.Type.
+type CreativeImageAdjustment8Type string
+
+// CreativeImageAdjustment9 defines model for .
+type CreativeImageAdjustment9 struct {
+	// Settings 红黄绿青蓝洋红六色明度和可选的 RGB 着色。
+	Settings struct {
+		Color   int   `json:"color"`
+		Tint    bool  `json:"tint"`
+		Weights []int `json:"weights"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment9Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment9Type defines model for CreativeImageAdjustment.9.Type.
+type CreativeImageAdjustment9Type string
+
+// CreativeImageAdjustment10 defines model for .
+type CreativeImageAdjustment10 struct {
+	// Settings 24 位 RGB 滤镜颜色、浓度及保持明度。
+	Settings struct {
+		Color              int  `json:"color"`
+		Density            int  `json:"density"`
+		PreserveLuminosity bool `json:"preserve_luminosity"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment10Type  `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment10Type defines model for CreativeImageAdjustment.10.Type.
+type CreativeImageAdjustment10Type string
+
+// CreativeImageAdjustment11 defines model for .
+type CreativeImageAdjustment11 struct {
+	// Settings 彩色和单色输出分别存储 RGB 百分比和常数，旧文档未指定 gray 时沿用红色输出。
+	Settings struct {
+		Blue       []int  `json:"blue"`
+		Gray       *[]int `json:"gray,omitempty"`
+		Green      []int  `json:"green"`
+		Monochrome bool   `json:"monochrome"`
+		Red        []int  `json:"red"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment11Type  `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment11Type defines model for CreativeImageAdjustment.11.Type.
+type CreativeImageAdjustment11Type string
+
+// CreativeImageAdjustment12 defines model for .
+type CreativeImageAdjustment12 struct {
+	// Settings 红轴最快的 17³ 个 24 位 RGB 值，空数组表示原色。
+	Settings struct {
+		Cube     []int `json:"cube"`
+		Strength int   `json:"strength"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment12Type  `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment12Type defines model for CreativeImageAdjustment.12.Type.
+type CreativeImageAdjustment12Type string
+
+// CreativeImageAdjustment13 defines model for .
+type CreativeImageAdjustment13 struct {
+	// Settings 按九个色域分别存储青、洋红、黄、黑调整量。
+	Settings struct {
+		Absolute bool  `json:"absolute"`
+		Blacks   []int `json:"blacks"`
+		Blues    []int `json:"blues"`
+		Cyans    []int `json:"cyans"`
+		Greens   []int `json:"greens"`
+		Magentas []int `json:"magentas"`
+		Neutrals []int `json:"neutrals"`
+		Reds     []int `json:"reds"`
+		Whites   []int `json:"whites"`
+		Yellows  []int `json:"yellows"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment13Type  `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment13Type defines model for CreativeImageAdjustment.13.Type.
+type CreativeImageAdjustment13Type string
+
+// CreativeImageAdjustment14 defines model for .
+type CreativeImageAdjustment14 struct {
+	// Settings 反相，无参数。
+	Settings map[string]interface{}         `json:"settings"`
+	Type     CreativeImageAdjustment14Type  `json:"type"`
+	Version  CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment14Type defines model for CreativeImageAdjustment.14.Type.
+type CreativeImageAdjustment14Type string
+
+// CreativeImageAdjustment15 defines model for .
+type CreativeImageAdjustment15 struct {
+	// Settings 每通道色阶数。
+	Settings struct {
+		Levels int `json:"levels"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment15Type  `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment15Type defines model for CreativeImageAdjustment.15.Type.
+type CreativeImageAdjustment15Type string
+
+// CreativeImageAdjustment16 defines model for .
+type CreativeImageAdjustment16 struct {
+	// Settings 明度阈值。
+	Settings struct {
+		Level int `json:"level"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment16Type  `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment16Type defines model for CreativeImageAdjustment.16.Type.
+type CreativeImageAdjustment16Type string
+
+// CreativeImageAdjustment17 defines model for .
+type CreativeImageAdjustment17 struct {
+	// Settings 每个色标为位置和 24 位 RGB。位置在 0 到 100 内严格递增，首尾之外延用最近色标的颜色。
+	Settings struct {
+		Dither  bool    `json:"dither"`
+		Reverse bool    `json:"reverse"`
+		Stops   [][]int `json:"stops"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment17Type  `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment17Type defines model for CreativeImageAdjustment.17.Type.
+type CreativeImageAdjustment17Type string
+
+// CreativeImageAdjustmentVersion defines model for CreativeImageAdjustmentVersion.
+type CreativeImageAdjustmentVersion int
+
+// CreativeImageBalanceRange 依次为青红、洋红绿、黄蓝三个色轴。
+type CreativeImageBalanceRange = []int
+
+// CreativeImageBounds defines model for CreativeImageBounds.
+type CreativeImageBounds struct {
+	Height int `json:"height"`
+	Width  int `json:"width"`
+	X      int `json:"x"`
+	Y      int `json:"y"`
+}
+
+// CreativeImageCanvas defines model for CreativeImageCanvas.
+type CreativeImageCanvas struct {
+	ColorSpace CreativeImageCanvasColorSpace `json:"color_space"`
+	Height     int                           `json:"height"`
+	Ppi        int                           `json:"ppi"`
+	Width      int                           `json:"width"`
+}
+
+// CreativeImageCanvasColorSpace defines model for CreativeImageCanvas.ColorSpace.
+type CreativeImageCanvasColorSpace string
+
+// CreativeImageCompletePayload defines model for CreativeImageCompletePayload.
+type CreativeImageCompletePayload struct {
+	UploadIds []string `json:"upload_ids"`
+}
+
+// CreativeImageCompleteRequest defines model for CreativeImageCompleteRequest.
+type CreativeImageCompleteRequest struct {
+	ClientCreatedAt time.Time                    `json:"client_created_at"`
+	OperationId     openapi_types.UUID           `json:"operation_id"`
+	Payload         CreativeImageCompletePayload `json:"payload"`
+}
+
+// CreativeImageCoordinate defines model for CreativeImageCoordinate.
+type CreativeImageCoordinate struct {
+	Tx int `json:"tx"`
+	Ty int `json:"ty"`
+}
+
+// CreativeImageCurve 节点为输入、输出对。输入从 0 严格递增到 255，输出可反向。
+type CreativeImageCurve = [][]int
+
+// CreativeImageDocument defines model for CreativeImageDocument.
+type CreativeImageDocument struct {
+	ContentRevisionId string             `json:"content_revision_id"`
+	CreatedAt         time.Time          `json:"created_at"`
+	Id                string             `json:"id"`
+	Image             CreativeImageState `json:"image"`
+
+	// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	Revision  CreativeRevision             `json:"revision"`
+	Title     string                       `json:"title"`
+	TrashedAt nullable.Nullable[time.Time] `json:"trashed_at"`
+	TypeKey   CreativeImageDocumentTypeKey `json:"type_key"`
+
+	// UnitRevs 单元 → 该单元最后一次改动时的文档修订号；meta 是标题。
+	UnitRevs  CreativeDocumentUnitRevisions `json:"unit_revs"`
+	UpdatedAt time.Time                     `json:"updated_at"`
+}
+
+// CreativeImageDocumentTypeKey defines model for CreativeImageDocument.TypeKey.
+type CreativeImageDocumentTypeKey string
+
 // CreativeImageEditApplyResult defines model for CreativeImageEditApplyResult.
 type CreativeImageEditApplyResult struct {
 	// BeforeTopologyRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
@@ -7016,6 +8078,330 @@ type CreativeImageEditRenderAction string
 
 // CreativeImageEditRenderState defines model for CreativeImageEditRender.State.
 type CreativeImageEditRenderState string
+
+// CreativeImageExportPayload defines model for CreativeImageExportPayload.
+type CreativeImageExportPayload struct {
+	CanvasId       string `json:"canvas_id"`
+	DocumentNodeId string `json:"document_node_id"`
+
+	// DocumentRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	DocumentRevision CreativeRevision `json:"document_revision"`
+
+	// ExpectedDataRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	ExpectedDataRevision            *CreativeRevision                `json:"expected_data_revision,omitempty"`
+	ExpectedSourceContentRevisionId *string                          `json:"expected_source_content_revision_id,omitempty"`
+	Format                          CreativeImageExportPayloadFormat `json:"format"`
+	MatteColor                      *string                          `json:"matte_color,omitempty"`
+	Mode                            CreativeImageExportPayloadMode   `json:"mode"`
+	OutputHeight                    int                              `json:"output_height"`
+	OutputWidth                     int                              `json:"output_width"`
+	Quality                         *int                             `json:"quality,omitempty"`
+	SourceNodeId                    *string                          `json:"source_node_id,omitempty"`
+	Title                           *string                          `json:"title,omitempty"`
+	UploadId                        string                           `json:"upload_id"`
+}
+
+// CreativeImageExportPayloadFormat defines model for CreativeImageExportPayload.Format.
+type CreativeImageExportPayloadFormat string
+
+// CreativeImageExportPayloadMode defines model for CreativeImageExportPayload.Mode.
+type CreativeImageExportPayloadMode string
+
+// CreativeImageExportRequest defines model for CreativeImageExportRequest.
+type CreativeImageExportRequest struct {
+	ClientCreatedAt time.Time                  `json:"client_created_at"`
+	OperationId     openapi_types.UUID         `json:"operation_id"`
+	Payload         CreativeImageExportPayload `json:"payload"`
+}
+
+// CreativeImageExportResult defines model for CreativeImageExportResult.
+type CreativeImageExportResult struct {
+	ChangeId          string `json:"change_id"`
+	ContentRevisionId string `json:"content_revision_id"`
+
+	// DataRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	DataRevision CreativeRevision `json:"data_revision"`
+	NodeId       string           `json:"node_id"`
+}
+
+// CreativeImageExportTarget defines model for CreativeImageExportTarget.
+type CreativeImageExportTarget struct {
+	CanvasId       string                                `json:"canvas_id"`
+	DocumentId     string                                `json:"document_id"`
+	DocumentNodeId string                                `json:"document_node_id"`
+	ExpectedMime   CreativeImageExportTargetExpectedMime `json:"expected_mime"`
+	OutputHeight   int                                   `json:"output_height"`
+	OutputWidth    int                                   `json:"output_width"`
+
+	// RenderedRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	RenderedRevision CreativeRevision `json:"rendered_revision"`
+}
+
+// CreativeImageExportTargetExpectedMime defines model for CreativeImageExportTarget.ExpectedMime.
+type CreativeImageExportTargetExpectedMime string
+
+// CreativeImageHueRange 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
+type CreativeImageHueRange = []int
+
+// CreativeImageImportResult defines model for CreativeImageImportResult.
+type CreativeImageImportResult struct {
+	Status CreativeImageImportResultStatus `json:"status"`
+}
+
+// CreativeImageImportResultStatus defines model for CreativeImageImportResult.Status.
+type CreativeImageImportResultStatus string
+
+// CreativeImageLayer 调整层只含参数和可选蒙版。pixel_bounds 各项为 0，无图像根、变换源、像素锁或透明锁，不能用作剪贴基底。
+type CreativeImageLayer struct {
+	// Adjustment 仅 adjustment 层必填。版本 1 的完整参数集，键区分大小写，各项均不接受 null。
+	Adjustment *CreativeImageAdjustment `json:"adjustment,omitempty"`
+	BlendMode  string                   `json:"blend_mode"`
+
+	// Clipped 剪贴至同父级下方最近的非剪贴层。缺省为 false。
+	Clipped     *bool                      `json:"clipped,omitempty"`
+	ColorTag    CreativeImageLayerColorTag `json:"color_tag"`
+	FillOpacity float32                    `json:"fill_opacity"`
+	Id          string                     `json:"id"`
+	Kind        CreativeImageLayerKind     `json:"kind"`
+	LockedAll   bool                       `json:"locked_all"`
+
+	// LockedPixels 仅像素层，禁止更换图像面。缺省为 false。
+	LockedPixels   *bool `json:"locked_pixels,omitempty"`
+	LockedPosition bool  `json:"locked_position"`
+
+	// LockedTransparency 仅像素层，填色保持 alpha。缺省为 false。
+	LockedTransparency *bool                         `json:"locked_transparency,omitempty"`
+	ManifestRootId     *string                       `json:"manifest_root_id,omitempty"`
+	Mask               *CreativeImageMask            `json:"mask,omitempty"`
+	Name               string                        `json:"name"`
+	OffsetX            int                           `json:"offset_x"`
+	OffsetY            int                           `json:"offset_y"`
+	Opacity            float32                       `json:"opacity"`
+	Order              int                           `json:"order"`
+	ParentId           nullable.Nullable[string]     `json:"parent_id"`
+	PixelBounds        CreativeImageBounds           `json:"pixel_bounds"`
+	TransformSource    *CreativeImageTransformSource `json:"transform_source,omitempty"`
+	Visible            bool                          `json:"visible"`
+}
+
+// CreativeImageLayerColorTag defines model for CreativeImageLayer.ColorTag.
+type CreativeImageLayerColorTag string
+
+// CreativeImageLayerKind defines model for CreativeImageLayer.Kind.
+type CreativeImageLayerKind string
+
+// CreativeImageLevel 依次为输入黑点、伽马百分值、输入白点、输出黑白点。伽马百分值 10–999，其他为 0–255。输入黑点小于输入白点。
+type CreativeImageLevel = []int
+
+// CreativeImageLookupRequest defines model for CreativeImageLookupRequest.
+type CreativeImageLookupRequest struct {
+	DocumentId string                        `json:"document_id"`
+	Items      []CreativeImageTileDescriptor `json:"items"`
+}
+
+// CreativeImageManifest defines model for CreativeImageManifest.
+type CreativeImageManifest struct {
+	Bounds      CreativeImageBounds              `json:"bounds"`
+	PixelFormat CreativeImageManifestPixelFormat `json:"pixel_format"`
+	TileEdge    CreativeImageManifestTileEdge    `json:"tile_edge"`
+	Tiles       []CreativeImageSlot              `json:"tiles"`
+}
+
+// CreativeImageManifestPixelFormat defines model for CreativeImageManifest.PixelFormat.
+type CreativeImageManifestPixelFormat string
+
+// CreativeImageManifestTileEdge defines model for CreativeImageManifest.TileEdge.
+type CreativeImageManifestTileEdge int
+
+// CreativeImageManifestBatchRequest defines model for CreativeImageManifestBatchRequest.
+type CreativeImageManifestBatchRequest struct {
+	ManifestIds []string `json:"manifest_ids"`
+}
+
+// CreativeImageManifestRequest defines model for CreativeImageManifestRequest.
+type CreativeImageManifestRequest struct {
+	BaseManifestId *string                                 `json:"base_manifest_id,omitempty"`
+	Bounds         CreativeImageBounds                     `json:"bounds"`
+	DocumentId     string                                  `json:"document_id"`
+	PixelFormat    CreativeImageManifestRequestPixelFormat `json:"pixel_format"`
+	Put            *[]CreativeImageSlot                    `json:"put,omitempty"`
+	Remove         *[]CreativeImageCoordinate              `json:"remove,omitempty"`
+	TileEdge       *CreativeImageManifestRequestTileEdge   `json:"tile_edge,omitempty"`
+}
+
+// CreativeImageManifestRequestPixelFormat defines model for CreativeImageManifestRequest.PixelFormat.
+type CreativeImageManifestRequestPixelFormat string
+
+// CreativeImageManifestRequestTileEdge defines model for CreativeImageManifestRequest.TileEdge.
+type CreativeImageManifestRequestTileEdge int
+
+// CreativeImageManifestRoot defines model for CreativeImageManifestRoot.
+type CreativeImageManifestRoot struct {
+	ManifestId string `json:"manifest_id"`
+}
+
+// CreativeImageManifests defines model for CreativeImageManifests.
+type CreativeImageManifests struct {
+	Manifests map[string]CreativeImageManifest `json:"manifests"`
+}
+
+// CreativeImageMask defines model for CreativeImageMask.
+type CreativeImageMask struct {
+	DefaultFill CreativeImageMaskDefaultFill `json:"default_fill"`
+	Density     float32                      `json:"density"`
+	Enabled     bool                         `json:"enabled"`
+	Feather     float32                      `json:"feather"`
+
+	// ManifestRootId 账号内的 r8 根，省略时整面采用默认色
+	ManifestRootId *string `json:"manifest_root_id,omitempty"`
+}
+
+// CreativeImageMaskDefaultFill defines model for CreativeImageMask.DefaultFill.
+type CreativeImageMaskDefaultFill string
+
+// CreativeImageOrigin defines model for CreativeImageOrigin.
+type CreativeImageOrigin struct {
+	CanvasId                 string `json:"canvas_id"`
+	InitialContentRevisionId string `json:"initial_content_revision_id"`
+	NodeId                   string `json:"node_id"`
+}
+
+// CreativeImagePreviewPayload defines model for CreativeImagePreviewPayload.
+type CreativeImagePreviewPayload struct {
+	// RenderedRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	RenderedRevision CreativeRevision `json:"rendered_revision"`
+	UploadId         string           `json:"upload_id"`
+}
+
+// CreativeImagePreviewRequest defines model for CreativeImagePreviewRequest.
+type CreativeImagePreviewRequest struct {
+	ClientCreatedAt time.Time                   `json:"client_created_at"`
+	OperationId     openapi_types.UUID          `json:"operation_id"`
+	Payload         CreativeImagePreviewPayload `json:"payload"`
+}
+
+// CreativeImagePreviewResult defines model for CreativeImagePreviewResult.
+type CreativeImagePreviewResult struct {
+	Applied bool `json:"applied"`
+
+	// CurrentRenderedRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	CurrentRenderedRevision CreativeRevision `json:"current_rendered_revision"`
+}
+
+// CreativeImagePreviewTarget defines model for CreativeImagePreviewTarget.
+type CreativeImagePreviewTarget struct {
+	DocumentId string `json:"document_id"`
+
+	// RenderedRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	RenderedRevision CreativeRevision `json:"rendered_revision"`
+}
+
+// CreativeImageSlot defines model for CreativeImageSlot.
+type CreativeImageSlot struct {
+	TileId string `json:"tile_id"`
+	Tx     int    `json:"tx"`
+	Ty     int    `json:"ty"`
+}
+
+// CreativeImageState defines model for CreativeImageState.
+type CreativeImageState struct {
+	Canvas        CreativeImageCanvas             `json:"canvas"`
+	Layers        []CreativeImageLayer            `json:"layers"`
+	SchemaVersion CreativeImageStateSchemaVersion `json:"schema_version"`
+	SourceOrigin  *CreativeImageOrigin            `json:"source_origin,omitempty"`
+}
+
+// CreativeImageStateSchemaVersion defines model for CreativeImageState.SchemaVersion.
+type CreativeImageStateSchemaVersion int
+
+// CreativeImageTicket defines model for CreativeImageTicket.
+type CreativeImageTicket struct {
+	ExpiresAt time.Time `json:"expires_at"`
+	TileId    string    `json:"tile_id"`
+	Url       string    `json:"url"`
+}
+
+// CreativeImageTickets defines model for CreativeImageTickets.
+type CreativeImageTickets struct {
+	Items []CreativeImageTicket `json:"items"`
+}
+
+// CreativeImageTicketsRequest defines model for CreativeImageTicketsRequest.
+type CreativeImageTicketsRequest struct {
+	TileIds []string `json:"tile_ids"`
+}
+
+// CreativeImageTileDescriptor defines model for CreativeImageTileDescriptor.
+type CreativeImageTileDescriptor struct {
+	Height      int                                    `json:"height"`
+	PixelFormat CreativeImageTileDescriptorPixelFormat `json:"pixel_format"`
+	TileHash    string                                 `json:"tile_hash"`
+	Width       int                                    `json:"width"`
+}
+
+// CreativeImageTileDescriptorPixelFormat defines model for CreativeImageTileDescriptor.PixelFormat.
+type CreativeImageTileDescriptorPixelFormat string
+
+// CreativeImageTileResult defines model for CreativeImageTileResult.
+type CreativeImageTileResult struct {
+	Part     *CreativeUploadPartAuthorization `json:"part,omitempty"`
+	Status   CreativeImageTileResultStatus    `json:"status"`
+	TileId   *string                          `json:"tile_id,omitempty"`
+	UploadId *string                          `json:"upload_id,omitempty"`
+}
+
+// CreativeImageTileResultStatus defines model for CreativeImageTileResult.Status.
+type CreativeImageTileResultStatus string
+
+// CreativeImageTileResults defines model for CreativeImageTileResults.
+type CreativeImageTileResults struct {
+	Items []CreativeImageTileResult `json:"items"`
+
+	// SourceFormats 仅查缺响应可选，省略时不启用原图导入
+	SourceFormats *[]string `json:"source_formats,omitempty"`
+}
+
+// CreativeImageTileUploadItem defines model for CreativeImageTileUploadItem.
+type CreativeImageTileUploadItem struct {
+	DeclaredSize int                                    `json:"declared_size"`
+	Height       int                                    `json:"height"`
+	PixelFormat  CreativeImageTileUploadItemPixelFormat `json:"pixel_format"`
+	TileHash     string                                 `json:"tile_hash"`
+	Width        int                                    `json:"width"`
+}
+
+// CreativeImageTileUploadItemPixelFormat defines model for CreativeImageTileUploadItem.PixelFormat.
+type CreativeImageTileUploadItemPixelFormat string
+
+// CreativeImageTransformSource defines model for CreativeImageTransformSource.
+type CreativeImageTransformSource struct {
+	ManifestRootId string              `json:"manifest_root_id"`
+	PixelBounds    CreativeImageBounds `json:"pixel_bounds"`
+	RotationRad    float64             `json:"rotation_rad"`
+
+	// Sampling 存在时主清单与源清单相同，确认时源图偏移与旋转前目标左上角冻结在整数采样网格中。显示边界和图层偏移决定最终位置。
+	Sampling *struct {
+		Left    int `json:"left"`
+		OriginX int `json:"origin_x"`
+		OriginY int `json:"origin_y"`
+		Top     int `json:"top"`
+	} `json:"sampling,omitempty"`
+	ScaleX float64 `json:"scale_x"`
+	ScaleY float64 `json:"scale_y"`
+}
+
+// CreativeImageUploadPayload defines model for CreativeImageUploadPayload.
+type CreativeImageUploadPayload struct {
+	DocumentId string                        `json:"document_id"`
+	Items      []CreativeImageTileUploadItem `json:"items"`
+}
+
+// CreativeImageUploadRequest defines model for CreativeImageUploadRequest.
+type CreativeImageUploadRequest struct {
+	ClientCreatedAt time.Time                  `json:"client_created_at"`
+	OperationId     openapi_types.UUID         `json:"operation_id"`
+	Payload         CreativeImageUploadPayload `json:"payload"`
+}
 
 // CreativeInputSource defines model for CreativeInputSource.
 type CreativeInputSource struct {
@@ -7205,12 +8591,15 @@ type CreativeMaterialSlotDetails struct {
 
 // CreativeMediaCapabilities defines model for CreativeMediaCapabilities.
 type CreativeMediaCapabilities struct {
-	AvMaxBytes    int64                                  `json:"av_max_bytes"`
-	BatchLimit    int                                    `json:"batch_limit"`
-	Formats       []CreativeMediaFormat                  `json:"formats"`
-	ImageMaxBytes int64                                  `json:"image_max_bytes"`
-	PartSize      int64                                  `json:"part_size"`
-	SchemaVersion CreativeMediaCapabilitiesSchemaVersion `json:"schema_version"`
+	AvMaxBytes          int64                                  `json:"av_max_bytes"`
+	BatchLimit          int                                    `json:"batch_limit"`
+	Formats             []CreativeMediaFormat                  `json:"formats"`
+	ImageExportMaxBytes int64                                  `json:"image_export_max_bytes"`
+	ImageMaxBytes       int64                                  `json:"image_max_bytes"`
+	MaxImageEdge        int                                    `json:"max_image_edge"`
+	MaxImagePixels      int64                                  `json:"max_image_pixels"`
+	PartSize            int64                                  `json:"part_size"`
+	SchemaVersion       CreativeMediaCapabilitiesSchemaVersion `json:"schema_version"`
 }
 
 // CreativeMediaCapabilitiesSchemaVersion defines model for CreativeMediaCapabilities.SchemaVersion.
@@ -7346,7 +8735,7 @@ type CreativeModelFaces struct {
 	Meshes []CreativeModelFaceMesh `json:"meshes"`
 }
 
-// CreativeModelGenerator 模型的生成信息，按 language 区分：three-module 是代码模型（读取场景时不含代码，代码经 GET /creative/content-revisions/{id} 读取）； imported 是外部导入的 GLB，没有代码和参数（data: 模型内容「导入的模型」）。
+// CreativeModelGenerator 模型的生成信息，按 language 区分：three-module 是代码模型（读取场景时不含代码，代码经 GET /creative/content-revisions/{id} 读取）； imported 是外部导入的 GLB，没有代码和参数（data: 模型内容「导入的模型」）； merged 是场景内由多物件合烘的静态模型，没有代码和参数（data: 场景任意父子层级与合并模型）。
 type CreativeModelGenerator struct {
 	union json.RawMessage
 }
@@ -7424,6 +8813,24 @@ type CreativeModelManifest struct {
 	Uv *bool `json:"uv,omitempty"`
 }
 
+// CreativeModelMerge 合并模型的来源展示信息，仅 language = merged 允许携带；不构成外键引用。
+type CreativeModelMerge struct {
+	// SourceCount 本次合并参与的源几何物件数量。
+	SourceCount int `json:"source_count"`
+}
+
+// CreativeModelMergedGenerator 场景内由多物件合烘的静态模型：没有代码和参数，只由 commit_model 写入。
+type CreativeModelMergedGenerator struct {
+	Language CreativeModelMergedGeneratorLanguage `json:"language"`
+	Mount    CreativeModelMergedGeneratorMount    `json:"mount"`
+}
+
+// CreativeModelMergedGeneratorLanguage defines model for CreativeModelMergedGenerator.Language.
+type CreativeModelMergedGeneratorLanguage string
+
+// CreativeModelMergedGeneratorMount defines model for CreativeModelMergedGenerator.Mount.
+type CreativeModelMergedGeneratorMount string
+
 // CreativeModelParamSpec 几何模块的一个参数定义。number / integer 必须有 min 与 max；enum 必须有 options。
 type CreativeModelParamSpec struct {
 	// Default 按 type 的取值
@@ -7440,7 +8847,7 @@ type CreativeModelParamSpec struct {
 // CreativeModelParamSpecType defines model for CreativeModelParamSpec.Type.
 type CreativeModelParamSpecType string
 
-// CreativeModelPayload model 内容的载荷。暂存形态只有 format 与 manifest；完整形态（场景引用的）还有 generator（代码模型含代码）与 name_hint。 导入的模型（generator.language = imported）另有 import 与 materials，只由「导入模型到资产库」写入。 资产库的库副本另有 materials（材质分配，只含 manifest 里存在的槽位，放入场景时写进实例的 material_slots）与 source_revision_id， 只由「模型存入资产库」写入。
+// CreativeModelPayload model 内容的载荷。暂存形态只有 format 与 manifest；完整形态（场景引用的）还有 generator（代码模型含代码）与 name_hint。 导入的模型（generator.language = imported）另有 import 与 materials，只由「导入模型到资产库」写入。 合并的模型（generator.language = merged）没有代码与参数，可选带 merge 来源件数，只由 commit_model 写入。 资产库的库副本另有 materials（材质分配，只含 manifest 里存在的槽位，放入场景时写进实例的 material_slots）与 source_revision_id， 只由「模型存入资产库」写入。
 type CreativeModelPayload struct {
 	Model struct {
 		// Faces 面级材质分配（data: 模型内容「面级材质分配」）：把网格的部分三角形分到别的槽位。GLB 不改写，渲染端加载时按身份和拓扑指纹套用； 服务端只校验外形与上限（区间合计 ≤ 8192，序列化后 ≤ 128 KiB，有效槽位合计 ≤ 32）。
@@ -7456,7 +8863,10 @@ type CreativeModelPayload struct {
 
 		// Materials 缺省等同于空对象。
 		Materials *CreativeSceneMaterialSlots `json:"materials,omitempty"`
-		NameHint  *string                     `json:"name_hint,omitempty"`
+
+		// Merge 合并模型的来源展示信息，仅 language = merged 允许携带；不构成外键引用。
+		Merge    *CreativeModelMerge `json:"merge,omitempty"`
+		NameHint *string             `json:"name_hint,omitempty"`
 
 		// Rig 骨骼的标准人形映射与节点约束（data: 模型内容「骨架与人形映射」、patterns: 标准人形骨骼），只在 manifest 有 skeleton 时允许。 humanoid 缺省表示非人形骨架。
 		Rig *CreativeModelRig `json:"rig,omitempty"`
@@ -7481,7 +8891,7 @@ type CreativeModelPreviewPayload struct {
 		Faces  *CreativeModelFaces                    `json:"faces,omitempty"`
 		Format CreativeModelPreviewPayloadModelFormat `json:"format"`
 
-		// Generator 模型的生成信息，按 language 区分：three-module 是代码模型（读取场景时不含代码，代码经 GET /creative/content-revisions/{id} 读取）； imported 是外部导入的 GLB，没有代码和参数（data: 模型内容「导入的模型」）。
+		// Generator 模型的生成信息，按 language 区分：three-module 是代码模型（读取场景时不含代码，代码经 GET /creative/content-revisions/{id} 读取）； imported 是外部导入的 GLB，没有代码和参数（data: 模型内容「导入的模型」）； merged 是场景内由多物件合烘的静态模型，没有代码和参数（data: 场景任意父子层级与合并模型）。
 		Generator CreativeModelGenerator `json:"generator"`
 
 		// Import 导入的模型的来源与授权说明；服务端不核实，只保存和显示。导入时间取内容修订的 created_at。
@@ -7492,7 +8902,10 @@ type CreativeModelPreviewPayload struct {
 
 		// Materials 缺省等同于空对象。
 		Materials *CreativeSceneMaterialSlots `json:"materials,omitempty"`
-		NameHint  *string                     `json:"name_hint,omitempty"`
+
+		// Merge 合并模型的来源展示信息，仅 language = merged 允许携带；不构成外键引用。
+		Merge    *CreativeModelMerge `json:"merge,omitempty"`
+		NameHint *string             `json:"name_hint,omitempty"`
 
 		// Rig 骨骼的标准人形映射与节点约束（data: 模型内容「骨架与人形映射」、patterns: 标准人形骨骼），只在 manifest 有 skeleton 时允许。 humanoid 缺省表示非人形骨架。
 		Rig *CreativeModelRig `json:"rig,omitempty"`
@@ -8501,7 +9914,10 @@ type CreativeSceneModel struct {
 	// Import 导入的模型的来源与授权说明；代码模型没有这个字段。
 	Import   *CreativeModelImport                     `json:"import,omitempty"`
 	Manifest nullable.Nullable[CreativeModelManifest] `json:"manifest"`
-	NameHint nullable.Nullable[string]                `json:"name_hint"`
+
+	// Merge 合并模型的来源展示信息；仅 language = merged 的模型可选携带。
+	Merge    *CreativeModelMerge       `json:"merge,omitempty"`
+	NameHint nullable.Nullable[string] `json:"name_hint"`
 
 	// Rig 带骨骼的模型的人形映射与节点约束；没有骨架或没有 rig 时省略。
 	Rig *CreativeModelRig `json:"rig,omitempty"`
@@ -8569,7 +9985,7 @@ type CreativeSceneObject struct {
 	// Order 同一父对象下的兄弟顺序，兄弟之间不重复。
 	Order int `json:"order"`
 
-	// ParentId null 为根；父对象必须是 group，不能成环。
+	// ParentId null 为根；可指向同一场景中任意类型的另一对象，不能成环。
 	ParentId nullable.Nullable[string] `json:"parent_id"`
 
 	// Pose 基础姿态（scene-pose-system 子项 4），只在 kind=model_instance 且模型带骨架时允许。键为标准人形骨骼名（模型须有人形映射）或 node:<节点下标>（须是模型骨架摘要里的关节）；值为这根骨骼相对静止姿势的变化。有骨骼通道的骨骼按通道求值，其余取这里的值，所有分镜共用。 存储时四元数归一化、取 w ≥ 0 并保留 6 位小数，位移保留 5 位小数，等于静止姿势的项去掉，空对象去掉。
@@ -9165,9 +10581,11 @@ type CreativeUploadReportedPart struct {
 
 // CreativeUploadTarget defines model for CreativeUploadTarget.
 type CreativeUploadTarget struct {
-	Asset *CreativeUploadAssetTarget `json:"asset,omitempty"`
-	Kind  CreativeUploadTargetKind   `json:"kind"`
-	Node  *CreativeUploadNodeTarget  `json:"node,omitempty"`
+	Asset        *CreativeUploadAssetTarget  `json:"asset,omitempty"`
+	ImageExport  *CreativeImageExportTarget  `json:"image_export,omitempty"`
+	ImagePreview *CreativeImagePreviewTarget `json:"image_preview,omitempty"`
+	Kind         CreativeUploadTargetKind    `json:"kind"`
+	Node         *CreativeUploadNodeTarget   `json:"node,omitempty"`
 
 	// SceneExport 限 image 的 staged 目标。原图单张最多 320 MiB，仅可通过指定场景的导出操作放上画布
 	SceneExport *struct {
@@ -10548,6 +11966,9 @@ type Id = string
 // IdempotencyKey defines model for IdempotencyKey.
 type IdempotencyKey = string
 
+// ImageRenderCapability defines model for ImageRenderCapability.
+type ImageRenderCapability = string
+
 // Page defines model for Page.
 type Page = int
 
@@ -10990,14 +12411,45 @@ type ListCreativeDocumentsParams struct {
 	Cursor  *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// GetCreativeDocumentParams defines parameters for GetCreativeDocument.
+type GetCreativeDocumentParams struct {
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	ImageRender *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
+}
+
 // CommandCreativeDocumentParams defines parameters for CommandCreativeDocument.
 type CommandCreativeDocumentParams struct {
-	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
+	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
 
 // GetCreativeDocumentConversationParams defines parameters for GetCreativeDocumentConversation.
 type GetCreativeDocumentConversationParams struct {
 	CanvasId string `form:"canvas_id" json:"canvas_id"`
+}
+
+// ExportCreativeImageDocumentParams defines parameters for ExportCreativeImageDocument.
+type ExportCreativeImageDocumentParams struct {
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
+	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
+}
+
+// ImportCreativeImageSourceParams defines parameters for ImportCreativeImageSource.
+type ImportCreativeImageSourceParams struct {
+	// PixelDigest 512 网格，宽x高换行，逐行追加非全透明块的 tx,ty:RGBA8小写SHA256 和换行，再对 UTF-8 全文做 SHA-256
+	PixelDigest string `form:"pixel_digest" json:"pixel_digest"`
+
+	// RevisionId 同账号已授权的原图内容修订，指定时不带文件
+	RevisionId *string `form:"revision_id,omitempty" json:"revision_id,omitempty"`
+}
+
+// SetCreativeImagePreviewParams defines parameters for SetCreativeImagePreview.
+type SetCreativeImagePreviewParams struct {
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
+	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
 
 // PurgeCreativeDocumentParams defines parameters for PurgeCreativeDocument.
@@ -11015,7 +12467,9 @@ type ListCreativeDocumentRevisionsParams struct {
 
 // GetCreativeDocumentRevisionParams defines parameters for GetCreativeDocumentRevision.
 type GetCreativeDocumentRevisionParams struct {
-	Units *string `form:"units,omitempty" json:"units,omitempty"`
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	ImageRender *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
+	Units       *string                `form:"units,omitempty" json:"units,omitempty"`
 }
 
 // GetCreativeSceneRunChangesParams defines parameters for GetCreativeSceneRunChanges.
@@ -11051,6 +12505,21 @@ type RevokeCreativeEgressConsentParams struct {
 // CreateCreativeImageEditRenderParams defines parameters for CreateCreativeImageEditRender.
 type CreateCreativeImageEditRenderParams struct {
 	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
+}
+
+// CreateCreativeImageTileUploadsParams defines parameters for CreateCreativeImageTileUploads.
+type CreateCreativeImageTileUploadsParams struct {
+	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
+}
+
+// CompleteCreativeImageTileUploadsParams defines parameters for CompleteCreativeImageTileUploads.
+type CompleteCreativeImageTileUploadsParams struct {
+	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
+}
+
+// GetCreativeImageTileParams defines parameters for GetCreativeImageTile.
+type GetCreativeImageTileParams struct {
+	Ticket string `form:"ticket" json:"ticket"`
 }
 
 // SaveCreativeLibrarySettingsParams defines parameters for SaveCreativeLibrarySettings.
@@ -11664,6 +13133,12 @@ type CreateCreativeAgentRunJSONRequestBody = CreateCreativeAgentRunRequest
 // CommandCreativeDocumentJSONRequestBody defines body for CommandCreativeDocument for application/json ContentType.
 type CommandCreativeDocumentJSONRequestBody = CreativeDocumentCommandRequest
 
+// ExportCreativeImageDocumentJSONRequestBody defines body for ExportCreativeImageDocument for application/json ContentType.
+type ExportCreativeImageDocumentJSONRequestBody = CreativeImageExportRequest
+
+// SetCreativeImagePreviewJSONRequestBody defines body for SetCreativeImagePreview for application/json ContentType.
+type SetCreativeImagePreviewJSONRequestBody = CreativeImagePreviewRequest
+
 // PurgeCreativeDocumentJSONRequestBody defines body for PurgeCreativeDocument for application/json ContentType.
 type PurgeCreativeDocumentJSONRequestBody = CreativeDocumentTargetRequest
 
@@ -11684,6 +13159,24 @@ type RevokeCreativeEgressConsentJSONRequestBody = RevokeCreativeEgressConsentReq
 
 // CreateCreativeImageEditRenderJSONRequestBody defines body for CreateCreativeImageEditRender for application/json ContentType.
 type CreateCreativeImageEditRenderJSONRequestBody = CreateCreativeImageEditRenderRequest
+
+// CreateCreativeImageManifestJSONRequestBody defines body for CreateCreativeImageManifest for application/json ContentType.
+type CreateCreativeImageManifestJSONRequestBody = CreativeImageManifestRequest
+
+// ReadCreativeImageManifestsJSONRequestBody defines body for ReadCreativeImageManifests for application/json ContentType.
+type ReadCreativeImageManifestsJSONRequestBody = CreativeImageManifestBatchRequest
+
+// LookupCreativeImageTilesJSONRequestBody defines body for LookupCreativeImageTiles for application/json ContentType.
+type LookupCreativeImageTilesJSONRequestBody = CreativeImageLookupRequest
+
+// IssueCreativeImageTileTicketsJSONRequestBody defines body for IssueCreativeImageTileTickets for application/json ContentType.
+type IssueCreativeImageTileTicketsJSONRequestBody = CreativeImageTicketsRequest
+
+// CreateCreativeImageTileUploadsJSONRequestBody defines body for CreateCreativeImageTileUploads for application/json ContentType.
+type CreateCreativeImageTileUploadsJSONRequestBody = CreativeImageUploadRequest
+
+// CompleteCreativeImageTileUploadsJSONRequestBody defines body for CompleteCreativeImageTileUploads for application/json ContentType.
+type CompleteCreativeImageTileUploadsJSONRequestBody = CreativeImageCompleteRequest
 
 // SaveCreativeLibrarySettingsJSONRequestBody defines body for SaveCreativeLibrarySettings for application/json ContentType.
 type SaveCreativeLibrarySettingsJSONRequestBody = SaveCreativeLibrarySettingsRequest
@@ -12708,6 +14201,34 @@ func (t *CreativeContentRevisionPayload) UnmarshalJSON(b []byte) error {
 	return err
 }
 
+// AsCreativeImageDocument returns the union data inside the CreativeDocument as a CreativeImageDocument
+func (t CreativeDocument) AsCreativeImageDocument() (CreativeImageDocument, error) {
+	var body CreativeImageDocument
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageDocument overwrites any union data inside the CreativeDocument as the provided CreativeImageDocument
+func (t *CreativeDocument) FromCreativeImageDocument(v CreativeImageDocument) error {
+	v.TypeKey = "layered_image"
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageDocument performs a merge with any union data inside the CreativeDocument, using the provided CreativeImageDocument
+func (t *CreativeDocument) MergeCreativeImageDocument(v CreativeImageDocument) error {
+	v.TypeKey = "layered_image"
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsCreativeInternalDocument returns the union data inside the CreativeDocument as a CreativeInternalDocument
 func (t CreativeDocument) AsCreativeInternalDocument() (CreativeInternalDocument, error) {
 	var body CreativeInternalDocument
@@ -12780,6 +14301,8 @@ func (t CreativeDocument) ValueByDiscriminator() (interface{}, error) {
 	switch discriminator {
 	case "internal.document":
 		return t.AsCreativeInternalDocument()
+	case "layered_image":
+		return t.AsCreativeImageDocument()
 	case "scene":
 		return t.AsCreativeSceneDocument()
 	default:
@@ -13327,6 +14850,484 @@ func (t *CreativeGraphAction) UnmarshalJSON(b []byte) error {
 	return err
 }
 
+// AsCreativeImageAdjustment0 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment0
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment0() (CreativeImageAdjustment0, error) {
+	var body CreativeImageAdjustment0
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment0 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment0
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment0(v CreativeImageAdjustment0) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment0 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment0
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment0(v CreativeImageAdjustment0) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment1 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment1
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment1() (CreativeImageAdjustment1, error) {
+	var body CreativeImageAdjustment1
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment1 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment1
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment1(v CreativeImageAdjustment1) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment1 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment1
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment1(v CreativeImageAdjustment1) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment2 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment2
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment2() (CreativeImageAdjustment2, error) {
+	var body CreativeImageAdjustment2
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment2 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment2
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment2(v CreativeImageAdjustment2) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment2 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment2
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment2(v CreativeImageAdjustment2) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment3 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment3
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment3() (CreativeImageAdjustment3, error) {
+	var body CreativeImageAdjustment3
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment3 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment3
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment3(v CreativeImageAdjustment3) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment3 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment3
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment3(v CreativeImageAdjustment3) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment4 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment4
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment4() (CreativeImageAdjustment4, error) {
+	var body CreativeImageAdjustment4
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment4 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment4
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment4(v CreativeImageAdjustment4) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment4 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment4
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment4(v CreativeImageAdjustment4) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment5 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment5
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment5() (CreativeImageAdjustment5, error) {
+	var body CreativeImageAdjustment5
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment5 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment5
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment5(v CreativeImageAdjustment5) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment5 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment5
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment5(v CreativeImageAdjustment5) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment6 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment6
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment6() (CreativeImageAdjustment6, error) {
+	var body CreativeImageAdjustment6
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment6 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment6
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment6(v CreativeImageAdjustment6) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment6 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment6
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment6(v CreativeImageAdjustment6) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment7 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment7
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment7() (CreativeImageAdjustment7, error) {
+	var body CreativeImageAdjustment7
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment7 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment7
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment7(v CreativeImageAdjustment7) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment7 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment7
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment7(v CreativeImageAdjustment7) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment8 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment8
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment8() (CreativeImageAdjustment8, error) {
+	var body CreativeImageAdjustment8
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment8 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment8
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment8(v CreativeImageAdjustment8) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment8 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment8
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment8(v CreativeImageAdjustment8) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment9 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment9
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment9() (CreativeImageAdjustment9, error) {
+	var body CreativeImageAdjustment9
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment9 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment9
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment9(v CreativeImageAdjustment9) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment9 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment9
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment9(v CreativeImageAdjustment9) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment10 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment10
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment10() (CreativeImageAdjustment10, error) {
+	var body CreativeImageAdjustment10
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment10 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment10
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment10(v CreativeImageAdjustment10) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment10 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment10
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment10(v CreativeImageAdjustment10) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment11 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment11
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment11() (CreativeImageAdjustment11, error) {
+	var body CreativeImageAdjustment11
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment11 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment11
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment11(v CreativeImageAdjustment11) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment11 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment11
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment11(v CreativeImageAdjustment11) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment12 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment12
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment12() (CreativeImageAdjustment12, error) {
+	var body CreativeImageAdjustment12
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment12 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment12
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment12(v CreativeImageAdjustment12) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment12 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment12
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment12(v CreativeImageAdjustment12) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment13 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment13
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment13() (CreativeImageAdjustment13, error) {
+	var body CreativeImageAdjustment13
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment13 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment13
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment13(v CreativeImageAdjustment13) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment13 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment13
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment13(v CreativeImageAdjustment13) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment14 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment14
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment14() (CreativeImageAdjustment14, error) {
+	var body CreativeImageAdjustment14
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment14 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment14
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment14(v CreativeImageAdjustment14) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment14 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment14
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment14(v CreativeImageAdjustment14) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment15 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment15
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment15() (CreativeImageAdjustment15, error) {
+	var body CreativeImageAdjustment15
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment15 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment15
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment15(v CreativeImageAdjustment15) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment15 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment15
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment15(v CreativeImageAdjustment15) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment16 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment16
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment16() (CreativeImageAdjustment16, error) {
+	var body CreativeImageAdjustment16
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment16 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment16
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment16(v CreativeImageAdjustment16) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment16 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment16
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment16(v CreativeImageAdjustment16) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment17 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment17
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment17() (CreativeImageAdjustment17, error) {
+	var body CreativeImageAdjustment17
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment17 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment17
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment17(v CreativeImageAdjustment17) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment17 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment17
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment17(v CreativeImageAdjustment17) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t CreativeImageAdjustment) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *CreativeImageAdjustment) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
 // AsCreativeImageEditParameters0 returns the union data inside the CreativeImageEditParameters as a CreativeImageEditParameters0
 func (t CreativeImageEditParameters) AsCreativeImageEditParameters0() (CreativeImageEditParameters0, error) {
 	var body CreativeImageEditParameters0
@@ -13503,6 +15504,32 @@ func (t *CreativeModelGenerator) MergeCreativeModelImportedGenerator(v CreativeM
 	return err
 }
 
+// AsCreativeModelMergedGenerator returns the union data inside the CreativeModelGenerator as a CreativeModelMergedGenerator
+func (t CreativeModelGenerator) AsCreativeModelMergedGenerator() (CreativeModelMergedGenerator, error) {
+	var body CreativeModelMergedGenerator
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeModelMergedGenerator overwrites any union data inside the CreativeModelGenerator as the provided CreativeModelMergedGenerator
+func (t *CreativeModelGenerator) FromCreativeModelMergedGenerator(v CreativeModelMergedGenerator) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeModelMergedGenerator performs a merge with any union data inside the CreativeModelGenerator, using the provided CreativeModelMergedGenerator
+func (t *CreativeModelGenerator) MergeCreativeModelMergedGenerator(v CreativeModelMergedGenerator) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t CreativeModelGenerator) MarshalJSON() ([]byte, error) {
 	b, err := t.union.MarshalJSON()
 	return b, err
@@ -13555,6 +15582,32 @@ func (t *CreativeModelPayload_Model_Generator) FromCreativeModelImportedGenerato
 
 // MergeCreativeModelImportedGenerator performs a merge with any union data inside the CreativeModelPayload_Model_Generator, using the provided CreativeModelImportedGenerator
 func (t *CreativeModelPayload_Model_Generator) MergeCreativeModelImportedGenerator(v CreativeModelImportedGenerator) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeModelMergedGenerator returns the union data inside the CreativeModelPayload_Model_Generator as a CreativeModelMergedGenerator
+func (t CreativeModelPayload_Model_Generator) AsCreativeModelMergedGenerator() (CreativeModelMergedGenerator, error) {
+	var body CreativeModelMergedGenerator
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeModelMergedGenerator overwrites any union data inside the CreativeModelPayload_Model_Generator as the provided CreativeModelMergedGenerator
+func (t *CreativeModelPayload_Model_Generator) FromCreativeModelMergedGenerator(v CreativeModelMergedGenerator) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeModelMergedGenerator performs a merge with any union data inside the CreativeModelPayload_Model_Generator, using the provided CreativeModelMergedGenerator
+func (t *CreativeModelPayload_Model_Generator) MergeCreativeModelMergedGenerator(v CreativeModelMergedGenerator) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -14593,13 +16646,22 @@ type ServerInterface interface {
 	ListCreativeDocuments(c *gin.Context, params ListCreativeDocumentsParams)
 
 	// (GET /creative/documents/{id})
-	GetCreativeDocument(c *gin.Context, id string)
+	GetCreativeDocument(c *gin.Context, id string, params GetCreativeDocumentParams)
 
 	// (POST /creative/documents/{id}/commands)
 	CommandCreativeDocument(c *gin.Context, id string, params CommandCreativeDocumentParams)
 
 	// (GET /creative/documents/{id}/conversation)
 	GetCreativeDocumentConversation(c *gin.Context, id string, params GetCreativeDocumentConversationParams)
+	// 落位或写回导出图
+	// (POST /creative/documents/{id}/image-exports)
+	ExportCreativeImageDocument(c *gin.Context, id string, params ExportCreativeImageDocumentParams)
+	// 校验原图像素并暂存可复用的独立分块，不创建文档修订
+	// (POST /creative/documents/{id}/image-import)
+	ImportCreativeImageSource(c *gin.Context, id string, params ImportCreativeImageSourceParams)
+	// 发布单调递增的预览
+	// (POST /creative/documents/{id}/image-preview)
+	SetCreativeImagePreview(c *gin.Context, id string, params SetCreativeImagePreviewParams)
 
 	// (POST /creative/documents/{id}/purge)
 	PurgeCreativeDocument(c *gin.Context, id string, params PurgeCreativeDocumentParams)
@@ -14648,6 +16710,27 @@ type ServerInterface interface {
 	// 幂等丢弃尚未采用的候选；已终结候选保持原状态
 	// (POST /creative/image-edit-renders/{id}/discard)
 	DiscardCreativeImageEditRender(c *gin.Context, id string)
+	// 创建或复用不可变清单
+	// (POST /creative/image-manifests)
+	CreateCreativeImageManifest(c *gin.Context)
+	// 读取清单与行优先槽位
+	// (POST /creative/image-manifests/batch-get)
+	ReadCreativeImageManifests(c *gin.Context)
+	// 查找可复用分块
+	// (POST /creative/image-tiles/lookup)
+	LookupCreativeImageTiles(c *gin.Context)
+	// 签发短效分块读票据
+	// (POST /creative/image-tiles/read-tickets)
+	IssueCreativeImageTileTickets(c *gin.Context)
+	// 预留分块空间并授权直传
+	// (POST /creative/image-tiles/uploads)
+	CreateCreativeImageTileUploads(c *gin.Context, params CreateCreativeImageTileUploadsParams)
+	// 验证并结算不可变分块
+	// (POST /creative/image-tiles/uploads/complete)
+	CompleteCreativeImageTileUploads(c *gin.Context, params CompleteCreativeImageTileUploadsParams)
+	// 读取分块字节
+	// (GET /creative/image-tiles/{tile_id})
+	GetCreativeImageTile(c *gin.Context, tileId string, params GetCreativeImageTileParams)
 
 	// (GET /creative/library-settings)
 	GetCreativeLibrarySettings(c *gin.Context)
@@ -18200,6 +20283,17 @@ func (siw *ServerInterfaceWrapper) GetCreativeDocument(c *gin.Context) {
 
 	c.Set(string(BearerAuthScopes), []string{})
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCreativeDocumentParams
+
+	// ------------- Optional query parameter "image_render" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "image_render", c.Request.URL.Query(), &params.ImageRender, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter image_render: %w", err), http.StatusBadRequest)
+		return
+	}
+
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
 		if c.IsAborted() {
@@ -18207,7 +20301,7 @@ func (siw *ServerInterfaceWrapper) GetCreativeDocument(c *gin.Context) {
 		}
 	}
 
-	siw.Handler.GetCreativeDocument(c, id)
+	siw.Handler.GetCreativeDocument(c, id, params)
 }
 
 // CommandCreativeDocument operation middleware
@@ -18229,6 +20323,14 @@ func (siw *ServerInterfaceWrapper) CommandCreativeDocument(c *gin.Context) {
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params CommandCreativeDocumentParams
+
+	// ------------- Optional query parameter "image_render" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "image_render", c.Request.URL.Query(), &params.ImageRender, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter image_render: %w", err), http.StatusBadRequest)
+		return
+	}
 
 	headers := c.Request.Header
 
@@ -18300,6 +20402,176 @@ func (siw *ServerInterfaceWrapper) GetCreativeDocumentConversation(c *gin.Contex
 	}
 
 	siw.Handler.GetCreativeDocumentConversation(c, id, params)
+}
+
+// ExportCreativeImageDocument operation middleware
+func (siw *ServerInterfaceWrapper) ExportCreativeImageDocument(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ExportCreativeImageDocumentParams
+
+	// ------------- Optional query parameter "image_render" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "image_render", c.Request.URL.Query(), &params.ImageRender, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter image_render: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey openapi_types.UUID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter Idempotency-Key is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ExportCreativeImageDocument(c, id, params)
+}
+
+// ImportCreativeImageSource operation middleware
+func (siw *ServerInterfaceWrapper) ImportCreativeImageSource(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ImportCreativeImageSourceParams
+
+	// ------------- Required query parameter "pixel_digest" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "pixel_digest", c.Request.URL.Query(), &params.PixelDigest, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter pixel_digest: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "revision_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "revision_id", c.Request.URL.Query(), &params.RevisionId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter revision_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ImportCreativeImageSource(c, id, params)
+}
+
+// SetCreativeImagePreview operation middleware
+func (siw *ServerInterfaceWrapper) SetCreativeImagePreview(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetCreativeImagePreviewParams
+
+	// ------------- Optional query parameter "image_render" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "image_render", c.Request.URL.Query(), &params.ImageRender, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter image_render: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey openapi_types.UUID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter Idempotency-Key is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.SetCreativeImagePreview(c, id, params)
 }
 
 // PurgeCreativeDocument operation middleware
@@ -18446,6 +20718,14 @@ func (siw *ServerInterfaceWrapper) GetCreativeDocumentRevision(c *gin.Context) {
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params GetCreativeDocumentRevisionParams
+
+	// ------------- Optional query parameter "image_render" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "image_render", c.Request.URL.Query(), &params.ImageRender, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter image_render: %w", err), http.StatusBadRequest)
+		return
+	}
 
 	// ------------- Optional query parameter "units" -------------
 
@@ -18924,6 +21204,192 @@ func (siw *ServerInterfaceWrapper) DiscardCreativeImageEditRender(c *gin.Context
 	}
 
 	siw.Handler.DiscardCreativeImageEditRender(c, id)
+}
+
+// CreateCreativeImageManifest operation middleware
+func (siw *ServerInterfaceWrapper) CreateCreativeImageManifest(c *gin.Context) {
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateCreativeImageManifest(c)
+}
+
+// ReadCreativeImageManifests operation middleware
+func (siw *ServerInterfaceWrapper) ReadCreativeImageManifests(c *gin.Context) {
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ReadCreativeImageManifests(c)
+}
+
+// LookupCreativeImageTiles operation middleware
+func (siw *ServerInterfaceWrapper) LookupCreativeImageTiles(c *gin.Context) {
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.LookupCreativeImageTiles(c)
+}
+
+// IssueCreativeImageTileTickets operation middleware
+func (siw *ServerInterfaceWrapper) IssueCreativeImageTileTickets(c *gin.Context) {
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.IssueCreativeImageTileTickets(c)
+}
+
+// CreateCreativeImageTileUploads operation middleware
+func (siw *ServerInterfaceWrapper) CreateCreativeImageTileUploads(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateCreativeImageTileUploadsParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey openapi_types.UUID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter Idempotency-Key is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateCreativeImageTileUploads(c, params)
+}
+
+// CompleteCreativeImageTileUploads operation middleware
+func (siw *ServerInterfaceWrapper) CompleteCreativeImageTileUploads(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CompleteCreativeImageTileUploadsParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey openapi_types.UUID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter Idempotency-Key is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CompleteCreativeImageTileUploads(c, params)
+}
+
+// GetCreativeImageTile operation middleware
+func (siw *ServerInterfaceWrapper) GetCreativeImageTile(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tile_id" -------------
+	var tileId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tile_id", c.Param("tile_id"), &tileId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter tile_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCreativeImageTileParams
+
+	// ------------- Required query parameter "ticket" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "ticket", c.Request.URL.Query(), &params.Ticket, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter ticket: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetCreativeImageTile(c, tileId, params)
 }
 
 // GetCreativeLibrarySettings operation middleware
@@ -22136,6 +24602,9 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/creative/documents/:id", wrapper.GetCreativeDocument)
 	router.POST(options.BaseURL+"/creative/documents/:id/commands", wrapper.CommandCreativeDocument)
 	router.GET(options.BaseURL+"/creative/documents/:id/conversation", wrapper.GetCreativeDocumentConversation)
+	router.POST(options.BaseURL+"/creative/documents/:id/image-exports", wrapper.ExportCreativeImageDocument)
+	router.POST(options.BaseURL+"/creative/documents/:id/image-import", wrapper.ImportCreativeImageSource)
+	router.POST(options.BaseURL+"/creative/documents/:id/image-preview", wrapper.SetCreativeImagePreview)
 	router.POST(options.BaseURL+"/creative/documents/:id/purge", wrapper.PurgeCreativeDocument)
 	router.GET(options.BaseURL+"/creative/documents/:id/revisions", wrapper.ListCreativeDocumentRevisions)
 	router.GET(options.BaseURL+"/creative/documents/:id/revisions/:revision", wrapper.GetCreativeDocumentRevision)
@@ -22152,6 +24621,13 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/creative/image-edit-renders", wrapper.CreateCreativeImageEditRender)
 	router.GET(options.BaseURL+"/creative/image-edit-renders/:id", wrapper.GetCreativeImageEditRender)
 	router.POST(options.BaseURL+"/creative/image-edit-renders/:id/discard", wrapper.DiscardCreativeImageEditRender)
+	router.POST(options.BaseURL+"/creative/image-manifests", wrapper.CreateCreativeImageManifest)
+	router.POST(options.BaseURL+"/creative/image-manifests/batch-get", wrapper.ReadCreativeImageManifests)
+	router.POST(options.BaseURL+"/creative/image-tiles/lookup", wrapper.LookupCreativeImageTiles)
+	router.POST(options.BaseURL+"/creative/image-tiles/read-tickets", wrapper.IssueCreativeImageTileTickets)
+	router.POST(options.BaseURL+"/creative/image-tiles/uploads", wrapper.CreateCreativeImageTileUploads)
+	router.POST(options.BaseURL+"/creative/image-tiles/uploads/complete", wrapper.CompleteCreativeImageTileUploads)
+	router.GET(options.BaseURL+"/creative/image-tiles/:tile_id", wrapper.GetCreativeImageTile)
 	router.GET(options.BaseURL+"/creative/library-settings", wrapper.GetCreativeLibrarySettings)
 	router.POST(options.BaseURL+"/creative/library-settings", wrapper.SaveCreativeLibrarySettings)
 	router.GET(options.BaseURL+"/creative/library-usage", wrapper.GetCreativeLibraryUsage)

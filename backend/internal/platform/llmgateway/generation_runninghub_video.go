@@ -158,30 +158,9 @@ func (a *RunningHubVideos) requestBody(ctx context.Context, call GenerationCall)
 		return nil, "", &runningHubVideoRejectError{code: "invalid_parameter", diagnostic: "local_reject=invalid_parameters", cause: ErrCapability}
 	}
 
-	var path string
-	switch req.ModelKey {
-	case "minimax-h3":
-		switch req.Mode {
-		case "text_to_video":
-			if (p.GenerationMode != "" && p.GenerationMode != "reference") || p.AspectRatio == "" || p.AspectRatio == "adaptive" {
-				return nil, "", &runningHubVideoRejectError{code: "invalid_parameter", diagnostic: "local_reject=invalid_ratio", cause: ErrCapability}
-			}
-			path = "/openapi/v2/minimax/hailuo-h3/text-to-video"
-		case "multimodal_to_video":
-			if (p.GenerationMode != "" && p.GenerationMode != "reference") || p.AspectRatio == "" {
-				return nil, "", &runningHubVideoRejectError{code: "invalid_parameter", diagnostic: "local_reject=invalid_ratio", cause: ErrCapability}
-			}
-			path = "/openapi/v2/minimax/hailuo-h3/multimodal-to-video"
-		case "image_to_video":
-			if p.GenerationMode != "frames" || p.AspectRatio != "" {
-				return nil, "", &runningHubVideoRejectError{code: "invalid_parameter", diagnostic: "local_reject=invalid_frames_parameters", cause: ErrCapability}
-			}
-			path = "/openapi/v2/minimax/hailuo-h3/image-to-video"
-		default:
-			return nil, "", &runningHubVideoRejectError{code: "invalid_parameter", diagnostic: "local_reject=invalid_mode", cause: ErrCapability}
-		}
-	default:
-		return nil, "", &runningHubVideoRejectError{code: "invalid_parameter", diagnostic: "local_reject=unknown_model", cause: fmt.Errorf("%w: runninghub video model %s", ErrCapability, req.ModelKey)}
+	path, err := runningHubVideoPath(req, p.GenerationMode, p.AspectRatio)
+	if err != nil {
+		return nil, "", err
 	}
 
 	mediaRefs, err := precheckRunningHubVideoReferences(req.Mode, req.Input.References)
@@ -234,6 +213,36 @@ func (a *RunningHubVideos) requestBody(ctx context.Context, call GenerationCall)
 	}
 	raw, err := json.Marshal(body)
 	return raw, path, err
+}
+
+func runningHubVideoPath(req GenerationRequest, generationMode, ratio string) (string, error) {
+	var path string
+	switch req.ModelKey {
+	case "minimax-h3":
+		switch req.Mode {
+		case "text_to_video":
+			if (generationMode != "" && generationMode != "reference") || ratio == "" || ratio == "adaptive" {
+				return "", &runningHubVideoRejectError{code: "invalid_parameter", diagnostic: "local_reject=invalid_ratio", cause: ErrCapability}
+			}
+			path = "/openapi/v2/minimax/hailuo-h3/text-to-video"
+		case "multimodal_to_video":
+			if (generationMode != "" && generationMode != "reference") || ratio == "" {
+				return "", &runningHubVideoRejectError{code: "invalid_parameter", diagnostic: "local_reject=invalid_ratio", cause: ErrCapability}
+			}
+			path = "/openapi/v2/minimax/hailuo-h3/multimodal-to-video"
+		case "image_to_video":
+			if generationMode != "frames" || ratio != "" {
+				return "", &runningHubVideoRejectError{code: "invalid_parameter", diagnostic: "local_reject=invalid_frames_parameters", cause: ErrCapability}
+			}
+			path = "/openapi/v2/minimax/hailuo-h3/image-to-video"
+		default:
+			return "", &runningHubVideoRejectError{code: "invalid_parameter", diagnostic: "local_reject=invalid_mode", cause: ErrCapability}
+		}
+	default:
+		return "", &runningHubVideoRejectError{code: "invalid_parameter", diagnostic: "local_reject=unknown_model", cause: fmt.Errorf("%w: runninghub video model %s", ErrCapability, req.ModelKey)}
+	}
+
+	return path, nil
 }
 
 func precheckRunningHubVideoReferences(mode string, refs []GenerationReference) ([]runningHubVideoRef, error) {

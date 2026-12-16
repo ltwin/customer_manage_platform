@@ -7,7 +7,8 @@ import { cameraDefaults } from '../state/apply.ts'
 import { DarkroomSelect } from '../components/DarkroomSelect.tsx'
 import { KeyDiamond } from '../components/KeyDiamond.tsx'
 import type { SceneModel } from '../models/cache.ts'
-import { isImported } from '../models/generator.ts'
+import { isImported, isMerged } from '../models/generator.ts'
+import { lockedAncestorOf, lockedIn } from '../objects/shadowBudget.ts'
 import { isCurrentScrub, runScrubCommit, type ScrubPreview } from '../state/sceneStore.ts'
 import type { KeyState } from '../timeline/keys.ts'
 import { transformToDoc, transformToView } from '../space.ts'
@@ -511,7 +512,9 @@ export function Properties({ object, count, readOnly, model, modelFailed = false
   const t = transformToView(object.transform)
   const euler = new Euler().setFromQuaternion(new Quaternion(...t.rotation), 'XYZ')
   const degrees = [euler.x, euler.y, euler.z].map((r) => MathUtils.radToDeg(r))
-  const locked = readOnly || object.locked
+  const effectiveLocked = lockedIn(objects)(object.id)
+  const lockedBy = !object.locked && effectiveLocked ? lockedAncestorOf(objects, object.id) : null
+  const locked = readOnly || effectiveLocked
   const setTransform = (part: 'position' | 'rotation' | 'scale', axis: number, v: number) => {
     const next: { position: number[]; rotation: number[]; scale: number[] } = { position: [...t.position], rotation: [...t.rotation], scale: [...t.scale] }
     if (part === 'rotation') {
@@ -563,6 +566,7 @@ export function Properties({ object, count, readOnly, model, modelFailed = false
                 <span>锁定</span>
               </label>
             </div>
+            {lockedBy && <small className="cc-scene-note">受父级「{lockedBy.name || '未命名'}」锁定，解锁父级后可编辑变换</small>}
             {section !== 'transform' && <div className="cc-scene-field">
               <span>父级</span>
               <output className="cc-scene-output-val" aria-label="父级">{parent ? parent.name || parent.id : '无（场景根层级）'}</output>
@@ -589,7 +593,15 @@ export function Properties({ object, count, readOnly, model, modelFailed = false
             {object.kind === 'model_instance' && (
               <div className="cc-scene-model-info">
                 <span>
-                  {object.model?.builtin ? '内置模型' : isImported(model?.generator) ? '导入的模型' : '代码模型'}
+                  {object.model?.builtin
+                    ? '内置模型'
+                    : isImported(model?.generator)
+                      ? '导入的模型'
+                      : isMerged(model?.generator)
+                        ? model?.merge?.source_count
+                          ? `合并的模型（${model.merge.source_count} 件）`
+                          : '合并的模型'
+                        : '代码模型'}
                   {model?.name_hint ? `：${model.name_hint}` : ''}
                 </span>
                 {(model?.usable === false || modelFailed) && <strong role="status">模型不可用</strong>}
@@ -609,6 +621,7 @@ export function Properties({ object, count, readOnly, model, modelFailed = false
                 object={object}
                 objects={objects}
                 readOnly={readOnly}
+                locked={locked}
                 physical={physical}
                 focusDistance={focusDistance}
                 picking={picking}
@@ -633,10 +646,11 @@ const metres = (m: number) => (m === Infinity ? '∞' : `${m < 10 ? m.toFixed(2)
  * Every change is one update; sliders merge their commits like the number
  * fields do.
  */
-function CameraFields({ object, objects, readOnly, physical, focusDistance, picking, onPickFocus, onCamera, onHeight }: {
+function CameraFields({ object, objects, readOnly, locked, physical, focusDistance, picking, onPickFocus, onCamera, onHeight }: {
   object: SceneObject
   objects: readonly SceneObject[]
   readOnly: boolean
+  locked: boolean
   physical: boolean
   focusDistance?: number
   picking: boolean
@@ -680,8 +694,8 @@ function CameraFields({ object, objects, readOnly, physical, focusDistance, pick
           />
         </div>
       </Keyed>
-      <Keyed path="transform.position">
-        <NumberField label="高度（m）" value={object.transform.position[1]} step={0.1} min={-100000} max={100000} disabled={readOnly || object.locked} onCommit={onHeight} />
+      <Keyed path="transform.position" disabled={locked}>
+        <NumberField label="高度（m）" value={object.transform.position[1]} step={0.1} min={-100000} max={100000} disabled={locked} onCommit={onHeight} />
       </Keyed>
 
       <Keyed path="camera.depth_of_field">

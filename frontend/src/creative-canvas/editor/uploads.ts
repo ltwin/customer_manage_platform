@@ -27,6 +27,8 @@ export type UploadItem = {
   batch?: string
   /** 暂存上传完成后要放进的节点。 */
   nodeID?: string
+  /** 发起本次上传时所属画布；用于异步回调校验归属，避免切画布后污染目标画布。 */
+  canvasID?: string
   /** 只是说明为什么没导入，没有可重试的目标。 */
   final?: boolean
 }
@@ -149,6 +151,7 @@ export function useUploads(
       target: (file: File, index: number) => UploadTarget,
       batch?: string,
       nodeIDs?: string[],
+      canvasID?: string,
     ) => {
       if (!capabilities) return []
       const items: UploadItem[] = files
@@ -166,6 +169,7 @@ export function useUploads(
             message: 'error' in classified ? classified.error : '',
             batch,
             nodeID: nodeIDs?.[i],
+            ...(canvasID !== undefined ? { canvasID } : {}),
           }
         })
       setItems((old) => [...old, ...items])

@@ -144,7 +144,8 @@ func (h *shootPlanningHandlers) ApplyShootPlanCommand(c *gin.Context, id shootpl
 		return
 	}
 	var result shootplanning.PlanMutationResult
-	if businessCommand != nil {
+	switch {
+	case businessCommand != nil:
 		if h.business == nil {
 			_ = c.Error(errors.New("shoot planning business dependencies missing"))
 			return
@@ -159,9 +160,9 @@ func (h *shootPlanningHandlers) ApplyShootPlanCommand(c *gin.Context, id shootpl
 		}
 		c.JSON(http.StatusOK, businessResult)
 		return
-	} else if crmCommand != nil {
+	case crmCommand != nil:
 		result, err = h.app.ApplyCRMLink(c.Request.Context(), scope, params.IdempotencyKey, id, expectedRevision, *crmCommand)
-	} else {
+	default:
 		result, err = h.app.ApplyPlanCommand(c.Request.Context(), scope, params.IdempotencyKey, id, expectedRevision, command)
 	}
 	if h.abortError(c, err) {

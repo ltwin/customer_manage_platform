@@ -23,6 +23,7 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/creativeagent"
 	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
 	"github.com/samson/customer-manage-platform/backend/internal/creativegeneration"
+	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 	"github.com/samson/customer-manage-platform/backend/internal/creativeimageedit"
 	"github.com/samson/customer-manage-platform/backend/internal/creativemedia"
 	"github.com/samson/customer-manage-platform/backend/internal/creativescene" // 注册场景文档类型，画布命令和助手工具都要用；客户端任务恢复运行
@@ -60,13 +61,18 @@ import (
 const telegramAPIBaseURL = "https://api.telegram.org"
 
 func main() {
+	os.Exit(runMain())
+}
+
+func runMain() int {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, logger); err != nil {
 		logStartupFailure(logger, err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 type startupFailure struct {
@@ -328,6 +334,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	// A completed scene job resumes the run that parked on it.
 	creativescene.SetJobWaiter(creativeAgent.SceneJobWaiter())
 	creativecanvas.SetExportFreshness(creativescene.Freshness{})
+	creativecanvas.RegisterExportFreshness("layered_image", creativeimagedoc.Freshness{})
 	// 缺凭证或保护密钥时生成关闭，目录为空；草稿与历史入口照常可用。
 	generation, err := creativegeneration.Compose(creativeGateway, gatewayOptions.Catalog.Currency(), creativeMedia, gatewayOptions.Credential)
 	if err != nil {
@@ -459,16 +466,17 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		assignmentFreshness,
 		logger,
 	)
-	if telegramErr != nil {
+	switch {
+	case telegramErr != nil:
 		logger.Warn(
 			"telegram integration unavailable",
 			slog.String("status", "invalid_config"),
 			slog.String("config_key", "TELEGRAM_BOT_TOKEN/TELEGRAM_BOT_USERNAME"),
 			slog.String("error_class", "invalid_config"),
 		)
-	} else if telegramRunner == nil {
+	case telegramRunner == nil:
 		logger.Info("telegram integration disabled", slog.String("status", "disabled"))
-	} else {
+	default:
 		logger.Info("telegram integration enabled", slog.String("status", "active"))
 	}
 
@@ -559,7 +567,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		var running sync.WaitGroup
 		running.Add(len(runners))
 		for _, runner := range runners {
-			runner := runner
+
 			go func() {
 				defer running.Done()
 				runner.Run(runCtx)

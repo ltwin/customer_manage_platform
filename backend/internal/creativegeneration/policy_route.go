@@ -82,149 +82,124 @@ func policyRegistrations(svc *Service, spec policySpec, policies []gw.Generation
 	return out
 }
 
-// policyParameters 跨该逻辑模型所有候选部署与全部模式聚合合法选项，保留规范顺序与
-// 首模式默认值，避免单模式或首候选能力子集遮蔽多模态与备用部署能力。
-func policyParameters(baseParams []Parameter, candidates []gw.GenerationPolicy) []Parameter {
-	if len(candidates) == 0 {
-		return nil
-	}
-	type parsedMode struct {
-		mode   gw.GenerationPolicyMode
-		fields map[string][]string
-	}
-	var parsed []parsedMode
-	for _, p := range candidates {
-		for _, mode := range p.Definition.Modes {
-			var schema struct {
-				Properties struct {
-					Parameters struct {
-						Properties map[string]struct {
-							Type string            `json:"type"`
-							Enum []json.RawMessage `json:"enum"`
-						} `json:"properties"`
-					} `json:"parameters"`
-				} `json:"properties"`
-			}
-			// 已编译 schema 由可信构造器产生；解析失败只跳过该模式投影，准入仍会校验。
-			if json.Unmarshal(mode.Definition.InputSchema, &schema) != nil {
-				continue
-			}
-			fields := make(map[string][]string, len(schema.Properties.Parameters.Properties))
-			for k, field := range schema.Properties.Parameters.Properties {
-				opts := make([]string, 0, len(field.Enum))
-				for _, v := range field.Enum {
-					var text string
-					if json.Unmarshal(v, &text) != nil {
-						text = string(v)
-					}
-					opts = append(opts, text)
-				}
-				fields[k] = opts
-			}
-			parsed = append(parsed, parsedMode{mode: mode, fields: fields})
-		}
-	}
-	if len(parsed) == 0 {
-		return nil
-	}
-	// 汇总该逻辑模型全部 generation_mode（保留规范顺序），用于自动推导各参数适用的模式子集。
-	var canonicalModes []string
-	for _, base := range baseParams {
-		if base.Key == "generation_mode" {
-			canonicalModes = base.Options
-			break
-		}
-	}
-	allGenModeSet := map[string]bool{}
-	var rawGenModes []string
-	for _, pm := range parsed {
-		for _, gm := range pm.fields["generation_mode"] {
-			if !allGenModeSet[gm] {
-				allGenModeSet[gm] = true
-				rawGenModes = append(rawGenModes, gm)
-			}
-		}
-	}
-	allGenModes := make([]string, 0, len(rawGenModes))
-	usedGenMode := map[string]bool{}
-	for _, gm := range canonicalModes {
-		if allGenModeSet[gm] && !usedGenMode[gm] {
-			usedGenMode[gm] = true
-			allGenModes = append(allGenModes, gm)
-		}
-	}
-	for _, gm := range rawGenModes {
-		if !usedGenMode[gm] {
-			usedGenMode[gm] = true
-			allGenModes = append(allGenModes, gm)
-		}
-	}
+type catalogMode struct {
+	fields   map[string][]string
+	defaults map[string]json.RawMessage
+}
 
-	var out []Parameter
-	for _, base := range baseParams {
-		var present bool
-		seen := map[string]bool{}
-		seenGenModes := map[string]bool{}
-		var rawOrder []string
-		for _, pm := range parsed {
-			opts, ok := pm.fields[base.Key]
-			if !ok {
-				continue
-			}
+func parameterText(v json.RawMessage) string {
+	var text string
+	if json.Unmarshal(v, &text) != nil {
+		return string(v)
+	}
+	return text
+}
+
+func parseCatalogMode(mode gw.GenerationPolicyMode) (catalogMode, bool) {
+	var schema struct {
+		Properties struct {
+			Parameters struct {
+				Properties map[string]struct {
+					Enum []json.RawMessage `json:"enum"`
+				} `json:"properties"`
+			} `json:"parameters"`
+		} `json:"properties"`
+	}
+	// 已编译 schema 由可信构造器产生；解析失败只跳过该模式投影，准入仍会校验。
+	if json.Unmarshal(mode.Definition.InputSchema, &schema) != nil {
+		return catalogMode{}, false
+	}
+	fields := make(map[string][]string, len(schema.Properties.Parameters.Properties))
+	for k, field := range schema.Properties.Parameters.Properties {
+		opts := make([]string, 0, len(field.Enum))
+		for _, v := range field.Enum {
+			opts = append(opts, parameterText(v))
+		}
+		fields[k] = opts
+	}
+	return catalogMode{fields: fields, defaults: mode.Defaults}, true
+}
+
+// 单模式使用原始顺序；多模式优先规范顺序，追加未列入规范表的合法选项。
+func catalogOptions(modes []catalogMode, base Parameter) ([]string, bool) {
+	var raw []string
+	present := false
+	for _, mode := range modes {
+		if opts, ok := mode.fields[base.Key]; ok {
 			present = true
-			for _, gm := range pm.fields["generation_mode"] {
-				seenGenModes[gm] = true
-			}
-			for _, opt := range opts {
-				if !seen[opt] {
-					seen[opt] = true
-					rawOrder = append(rawOrder, opt)
-				}
+			raw = append(raw, opts...)
+		}
+	}
+	if !present {
+		return nil, false
+	}
+	var ordered []string
+	if len(modes) > 1 {
+		for _, v := range base.Options {
+			if slices.Contains(raw, v) && !slices.Contains(ordered, v) {
+				ordered = append(ordered, v)
 			}
 		}
-		if !present {
-			continue
+	}
+	for _, v := range raw {
+		if !slices.Contains(ordered, v) {
+			ordered = append(ordered, v)
 		}
-		if len(parsed) == 1 {
-			base.Options = rawOrder
-		} else {
-			ordered := make([]string, 0, len(rawOrder))
-			used := map[string]bool{}
-			for _, canonical := range base.Options {
-				if seen[canonical] && !used[canonical] {
-					used[canonical] = true
-					ordered = append(ordered, canonical)
-				}
-			}
-			for _, opt := range rawOrder {
-				if !used[opt] {
-					used[opt] = true
-					ordered = append(ordered, opt)
-				}
-			}
-			base.Options = ordered
-		}
-		base.Default = ""
-		for _, pm := range parsed {
-			if v, ok := pm.mode.Defaults[base.Key]; ok {
-				if json.Unmarshal(v, &base.Default) != nil {
-					base.Default = string(v)
-				}
+	}
+	return ordered, true
+}
+
+func applicableModes(modes []catalogMode, all []string, key string) []string {
+	if key == "generation_mode" || len(all) < 2 {
+		return nil
+	}
+	var applicable []string
+	for _, gm := range all {
+		for _, mode := range modes {
+			if _, ok := mode.fields[key]; ok && slices.Contains(mode.fields["generation_mode"], gm) {
+				applicable = append(applicable, gm)
 				break
 			}
 		}
-		base.Modes = nil
-		if base.Key != "generation_mode" && len(allGenModes) > 1 {
-			applicable := make([]string, 0, len(allGenModes))
-			for _, gm := range allGenModes {
-				if seenGenModes[gm] {
-					applicable = append(applicable, gm)
-				}
-			}
-			if len(applicable) > 0 && len(applicable) < len(allGenModes) {
-				base.Modes = applicable
+	}
+	if len(applicable) == len(all) {
+		return nil
+	}
+	return applicable
+}
+
+// policyParameters 汇总同一逻辑模型的全部候选与模式，默认值取首个声明该默认值的模式。
+func policyParameters(baseParams []Parameter, candidates []gw.GenerationPolicy) []Parameter {
+	var modes []catalogMode
+	for _, candidate := range candidates {
+		for _, mode := range candidate.Definition.Modes {
+			if parsed, ok := parseCatalogMode(mode); ok {
+				modes = append(modes, parsed)
 			}
 		}
+	}
+	var all []string
+	for _, base := range baseParams {
+		if base.Key == "generation_mode" {
+			all, _ = catalogOptions(modes, base)
+			break
+		}
+	}
+	var out []Parameter
+	for _, base := range baseParams {
+		opts, ok := catalogOptions(modes, base)
+		if !ok {
+			continue
+		}
+		base.Options = opts
+		base.Default = ""
+		for _, mode := range modes {
+			if v, ok := mode.defaults[base.Key]; ok {
+				base.Default = parameterText(v)
+				break
+			}
+		}
+		base.Modes = applicableModes(modes, all, base.Key)
 		out = append(out, base)
 	}
 	return out
@@ -271,98 +246,103 @@ func (s *Service) prepareGenerationRoute(ctx context.Context, tx store.TxAccount
 	}
 	deadline := now.Add(spec.deadline)
 
-	var selected gw.GenerationAdmission
-	var revision int64
-	var compatible bool
-	var characterLimit *creativecanvas.CharacterGenerationError
-	var frozenParameters json.RawMessage
-	var baseDef gw.GenerationPolicyDefinition
-	var baseInput []byte
-	var routeMaxCost int64
-	seenDeployments := map[string]bool{}
-
+	route := generationRoute{request: baseReq, facts: facts, characters: draft.Characters, deadline: deadline}
 	for _, p := range policies {
-		req := baseReq
-		if frozenParameters != nil {
-			req.Input.Parameters = frozenParameters
+		if len(route.selected.Route) >= 8 {
+			break
 		}
-		result, err := p.Policy.Prepare(req, facts)
-		if err != nil {
-			if errors.Is(err, gw.ErrCapability) || errors.Is(err, creativeops.ErrValidation) {
-				continue
-			}
+		if err := s.considerDeployment(ctx, tx, &route, p); err != nil {
 			return gw.GenerationAdmission{}, 0, err
 		}
-		switch result.Verdict {
-		case gw.GenerationAllow:
-		case gw.GenerationDeny:
-			var characterIssue *creativecanvas.CharacterGenerationError
-			if cerr := characterPolicyIssue(draft.Characters, refs, result.Issues); errors.As(cerr, &characterIssue) {
-				if characterLimit == nil || characterIssue.Limit > characterLimit.Limit {
-					characterLimit = characterIssue
-				}
-			}
-			continue
-		default:
-			return gw.GenerationAdmission{}, 0, gw.ErrUnavailable
-		}
-		upper, validUpper := candidateReservedUpperBound(result.Prepared)
-		if !validUpper || upper > (math.MaxInt64-routeMaxCost)/2 {
-			continue
-		}
-		rev, err := s.generation.DeploymentRevisionInTx(ctx, tx, p.Definition.DeploymentID)
-		if err != nil {
-			return gw.GenerationAdmission{}, 0, err
-		}
-		compatible = true
-		// 仅在首个真正可用的候选上冻结参数；若首候选停用或冲突，绝不拿它的默认值去约束备选。
-		if err = s.generation.CheckDeploymentInTx(ctx, tx, p.Definition, rev); err != nil {
-			if errors.Is(err, gw.ErrUnavailable) || errors.Is(err, gw.ErrConflict) {
-				continue
-			}
-			return gw.GenerationAdmission{}, 0, err
-		}
-		snapReq := result.Prepared.Generation().Snapshot().Request
-		candInput, err := json.Marshal(snapReq.Input)
-		if err != nil {
-			return gw.GenerationAdmission{}, 0, err
-		}
-		if len(selected.Route) == 0 {
-			baseDef = p.Definition
-			baseInput = candInput
-			frozenParameters = snapReq.Input.Parameters
-			routeMaxCost = 2 * upper
-			seenDeployments[p.Definition.DeploymentID] = true
-			// 组与账号额度取 0 即沿用服务端月度上限；预留按规则给出的上界。
-			selected = gw.GenerationAdmission{Prepared: result.Prepared, Deadline: deadline, GroupDeadline: deadline}
-			revision = rev
-			selected.Route = append(selected.Route, gw.GenerationRouteCandidate{Prepared: result.Prepared, ControlRevision: rev})
-			continue
-		}
-		// 加入备选前核对 PrepareRouteInTx 的一致性不变量，跳过不兼容备选而不是毒化主候选。
-		if len(selected.Route) >= 8 ||
-			rev < 1 ||
-			seenDeployments[p.Definition.DeploymentID] ||
-			snapReq.ModelKey != baseReq.ModelKey ||
-			snapReq.Kind != baseReq.Kind ||
-			p.Definition.Currency != baseDef.Currency ||
-			!bytes.Equal(baseInput, candInput) {
-			continue
-		}
-		routeMaxCost += 2 * upper
-		seenDeployments[p.Definition.DeploymentID] = true
-		selected.Route = append(selected.Route, gw.GenerationRouteCandidate{Prepared: result.Prepared, ControlRevision: rev})
 	}
-	if len(selected.Route) == 0 {
-		if compatible {
-			return gw.GenerationAdmission{}, 0, gw.ErrUnavailable
-		}
-		if characterLimit != nil {
-			return gw.GenerationAdmission{}, 0, characterLimit
-		}
-		return gw.GenerationAdmission{}, 0, fmt.Errorf("%w: no %s deployment supports this input", creativeops.ErrValidation, spec.kind)
+	if len(route.selected.Route) > 0 {
+		return route.selected, route.selected.Route[0].ControlRevision, nil
 	}
-	return selected, revision, nil
+	if route.compatible {
+		return gw.GenerationAdmission{}, 0, gw.ErrUnavailable
+	}
+	if route.characterLimit != nil {
+		return gw.GenerationAdmission{}, 0, route.characterLimit
+	}
+	return gw.GenerationAdmission{}, 0, fmt.Errorf("%w: no %s deployment supports this input", creativeops.ErrValidation, spec.kind)
+}
+
+type generationRoute struct {
+	request    gw.GenerationRequest
+	facts      gw.GenerationFacts
+	characters []*creativecanvas.GenerationCharacter
+	deadline   time.Time
+
+	selected       gw.GenerationAdmission
+	compatible     bool
+	characterLimit *creativecanvas.CharacterGenerationError
+	input          []byte
+	currency       string
+	maxCost        int64
+	seen           map[string]bool
+}
+
+func (s *Service) considerDeployment(ctx context.Context, tx store.TxAccountScope, r *generationRoute, p gw.GenerationPolicy) error {
+	if r.seen[p.Definition.DeploymentID] {
+		return nil
+	}
+	result, err := p.Policy.Prepare(r.request, r.facts)
+	if err != nil {
+		if errors.Is(err, gw.ErrCapability) || errors.Is(err, creativeops.ErrValidation) {
+			return nil
+		}
+		return err
+	}
+	switch result.Verdict {
+	case gw.GenerationAllow:
+	case gw.GenerationDeny:
+		issue := characterPolicyIssue(r.characters, r.request.Input.References, result.Issues)
+		if issue != nil && (r.characterLimit == nil || issue.Limit > r.characterLimit.Limit) {
+			r.characterLimit = issue
+		}
+		return nil
+	default:
+		return gw.ErrUnavailable
+	}
+	upper, ok := candidateReservedUpperBound(result.Prepared)
+	if !ok || upper > (math.MaxInt64-r.maxCost)/2 {
+		return nil
+	}
+	rev, err := s.generation.DeploymentRevisionInTx(ctx, tx, p.Definition.DeploymentID)
+	if err != nil {
+		return err
+	}
+	r.compatible = true
+	if err = s.generation.CheckDeploymentInTx(ctx, tx, p.Definition, rev); err != nil {
+		if errors.Is(err, gw.ErrUnavailable) || errors.Is(err, gw.ErrConflict) {
+			return nil
+		}
+		return err
+	}
+	return r.add(result.Prepared, rev, upper)
+}
+
+// 仅在首个可用候选上冻结参数。后续候选须满足 PrepareRouteInTx 的输入和币种约束。
+func (r *generationRoute) add(prepared gw.PreparedPolicyGeneration, rev, upper int64) error {
+	def := prepared.PolicyDefinition()
+	snap := prepared.Generation().Snapshot().Request
+	input, err := json.Marshal(snap.Input)
+	if err != nil {
+		return err
+	}
+	if len(r.selected.Route) == 0 {
+		r.currency = def.Currency
+		r.input = input
+		r.request.Input.Parameters = snap.Input.Parameters
+		r.seen = make(map[string]bool)
+		r.selected = gw.GenerationAdmission{Prepared: prepared, Deadline: r.deadline, GroupDeadline: r.deadline}
+	} else if rev < 1 || snap.ModelKey != r.request.ModelKey || snap.Kind != r.request.Kind || def.Currency != r.currency || !bytes.Equal(r.input, input) {
+		return nil
+	}
+	r.maxCost += 2 * upper
+	r.seen[def.DeploymentID] = true
+	r.selected.Route = append(r.selected.Route, gw.GenerationRouteCandidate{Prepared: prepared, ControlRevision: rev})
+	return nil
 }
 
 // candidateReservedUpperBound 与网关 PrepareRouteInTx 保持一致：未计费部署预留为 0，
@@ -380,7 +360,7 @@ func candidateReservedUpperBound(p gw.PreparedPolicyGeneration) (int64, bool) {
 
 // The deployed policy reports the selected limit and, for per-image rules, the
 // failing attachment index. Character ranges use image numbers, not attachment positions.
-func characterPolicyIssue(characters []*creativecanvas.GenerationCharacter, refs []gw.GenerationReference, issues []gw.GenerationRuleIssue) error {
+func characterPolicyIssue(characters []*creativecanvas.GenerationCharacter, refs []gw.GenerationReference, issues []gw.GenerationRuleIssue) *creativecanvas.CharacterGenerationError {
 	if len(characters) == 0 {
 		return nil
 	}
@@ -412,11 +392,18 @@ func characterPolicyIssue(characters []*creativecanvas.GenerationCharacter, refs
 			}
 			index := *obs.Index
 			number := imageNumbers[index]
-			for _, card := range characters {
-				if number >= card.Images[0] && number <= card.Images[1] {
-					return &creativecanvas.CharacterGenerationError{Characters: []*creativecanvas.GenerationCharacter{card}, ImageIndex: number - card.Images[0] + 1, RevisionID: refs[index].RevisionID}
-				}
+			if issue := characterImageIssue(characters, number, refs[index].RevisionID); issue != nil {
+				return issue
 			}
+		}
+	}
+	return nil
+}
+
+func characterImageIssue(characters []*creativecanvas.GenerationCharacter, number int, revisionID string) *creativecanvas.CharacterGenerationError {
+	for _, card := range characters {
+		if number >= card.Images[0] && number <= card.Images[1] {
+			return &creativecanvas.CharacterGenerationError{Characters: []*creativecanvas.GenerationCharacter{card}, ImageIndex: number - card.Images[0] + 1, RevisionID: revisionID}
 		}
 	}
 	return nil

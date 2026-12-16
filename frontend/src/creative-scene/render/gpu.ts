@@ -77,6 +77,25 @@ ownViewportTextures(ViewportTextureNode.prototype)
 /** The most a material may write: under RGBA16F's 65 504, with room for blending. */
 export const MAX_OUTPUT = 60000
 
+/** A failed shared resource may name its consumer in the validation stack.
+ * A shader binding mismatch alone still belongs to the individual pass. */
+function sharedTraceResourceError(message: string): boolean {
+  if (!/\btrace_/i.test(message)) return false
+  return /\b(?:destroyed|invalid)\s+\[?(?:buffer|texture(?:view)?)\b/i.test(message) ||
+    /\b(?:buffer|texture(?:view)?)\b[^\n]{0,160}\s+(?:destroyed|(?:is|was)\s+invalid)\b/i.test(message) ||
+    /(?:write|copy)(?:buffer|texture)|out of (?:bounds|memory)|\boom\b/i.test(message)
+}
+
+// Shader modules use the pass label. Render pipelines also append their numeric id.
+// Both the device latches and TraceBase must agree on which failure owns the error.
+export function isolatedTracePassErrors(message: string) {
+  const shared = sharedTraceResourceError(message)
+  return {
+    shadow: !shared && /traced_shadow_mask(?:_\d+)?\b/.test(message),
+    gather: !shared && /traced_final_gather(?:_filter)?(?:_\d+)?\b/.test(message),
+  }
+}
+
 /**
  * Clamps every node material's colour to MAX_OUTPUT before it reaches a
  * buffer (W2, Epic design「曝光的确定」), the materials three maps from the
@@ -233,6 +252,17 @@ export type SceneGPU = {
    * material (S2 design「能力与显存」: the layer then fails for good).
    */
   computeFailed(): boolean
+  /**
+   * Whether an uncaptured GPU error attributable to `traced_shadow_mask` occurred on this device
+   * (Q4 J6 single-pass failure isolation: never trips TraceBase.fail()).
+   */
+  shadowMaskFailed(): boolean
+  finalGatherFailed(): boolean
+  /**
+   * Waits for all pending validation scopes queued after `watchPipeline === true` pipeline builds
+   * so `pipelineFailed()` is deterministic before accepting an export frame (WebGL2 resolves immediately).
+   */
+  waitWatchedPipelines(): Promise<void>
   /** Called with each uncaptured device error's message; returns the unsubscribe. */
   onError(listener: (message: string) => void): () => void
   dispose(): void
@@ -383,7 +413,9 @@ export const gpuTestHooks = {
    * (fractions of the picture: x0, y0, x1, y1) irradiance from the probes and from a per-pixel reference
    * (render/trace/checks.ts probeCheck; host/render.ts shoot) into result.
    */
-  probeRegions: null as { regions: Record<string, readonly number[]>; width?: number; passes?: number; bounces?: number; result?: unknown } | null,
+  probeRegions: null as { regions: Record<string, readonly number[]>; width?: number; passes?: number; bounces?: number; terminal?: 'probes' | 'zero'; result?: unknown } | null,
+  /** Q2 A/B comparison: bypasses rough glossy probe fallback in mergeReflectWithEnv when true. */
+  probeDisableRoughFallback: false,
   /** S2-U7's comparison: the probes' light times the SSGI's AO at this radius in metres (render/realtimeGI.ts), set before a picture's pipeline is built; null, as shipped. */
   probeAO: null as number | null,
   /** What the probes trace (render/trace/base.ts handle): the proxies, as always; 'original' at tier 1 traces the original instead, for S2's AC-S2-8. */
@@ -424,6 +456,18 @@ export const gpuTestHooks = {
   exportReflectMode: null as ExportReflectMode | null,
   /** Q1-U2 comparison: optional export SafeSharpenNode sharpness stops (e.g. 2.2); null disables export RCAS. */
   exportSharpen: null as number | null,
+  /** Q4 e2e only: disables traced shadow mask when true (A/B comparison against Q1 PCSS baseline). */
+  tracedShadowsOff: false,
+  finalGatherOff: false,
+  /** Physical-sky pictures use the same guard as the viewport. Set false only for offscreen baseline comparisons. */
+  probeLeakGuard: true,
+  breakFinalGatherPipeline: false as boolean | 'gather' | 'filter',
+  fgPassOrderLog: null as { label: string; frameId: number; triangles: number; draws: number }[] | null,
+  finalGatherCapture: null as ((renderer: WebGPURenderer, gi: import('./realtimeGI.ts').RealtimeGI, k: number) => void) | null,
+  /** Q4 e2e only: injects a real WebGPU validation failure on `traced_shadow_mask` pipeline creation. */
+  breakShadowMaskPipeline: false,
+  /** Q4 e2e only: records the exact pass execution sequence per frame (e.g. ['prepass','shadowMask','lit']). */
+  passOrderLog: null as string[] | null,
 }
 
 let pendingPoseSkinMs = 0
@@ -587,14 +631,78 @@ async function make({ canvas, alpha = false, output, role }: GPUOptions): Promis
 
   // The pipeline last built for each watched material, to tell whether it failed (pipelineFailed).
   const watched = new WeakMap<object, object>()
+  // Pending validation fences queued after watchPipeline === true builds (waitWatchedPipelines).
+  const pendingValidations = new Set<Promise<unknown>>()
+  // Device-scoped latch for uncaptured errors belonging to traced_shadow_mask (Q4 J6 isolation).
+  let shadowMaskError = false
+  let finalGatherError = false
   // The probes' compute pipelines, by kernel name: the last built of each.
   const computes = new Map<string, object>()
   const pipelines = renderer.backend as unknown as PipelineBackend
   if (backend === 'webgpu') {
+    const webgpuDevice = backendInfo.device as
+      | {
+          pushErrorScope?(filter: string): void
+          popErrorScope?(): Promise<unknown>
+        }
+      | undefined
+    const trackFence = (p: Promise<unknown>) => {
+      const safe = p.then(
+        () => undefined,
+        () => undefined,
+      )
+      pendingValidations.add(safe)
+      void safe.finally(() => pendingValidations.delete(safe))
+    }
+    const createProgram = (renderer.backend as unknown as { createProgram?(p: { stage?: string; name?: string; code?: string }): void }).createProgram
+    if (typeof createProgram === 'function') {
+      const origCreateProgram = createProgram.bind(renderer.backend)
+      ;(renderer.backend as unknown as { createProgram(p: { stage?: string; name?: string; code?: string }): void }).createProgram = (program) => {
+        // Q4 e2e hook: inject a real WebGPU WGSL/pipeline validation failure on traced_shadow_mask without touching TraceBase.
+        if (gpuTestHooks.breakShadowMaskPipeline && program.stage === 'fragment' && program.name === 'traced_shadow_mask' && typeof program.code === 'string') {
+          program.code = program.code.replace('@fragment', '@fragment /* broken_q4_test */ INVALID_WGSL_TOKEN')
+        }
+        const fail = gpuTestHooks.breakFinalGatherPipeline
+        const target = fail === 'filter' ? 'traced_final_gather_filter' : 'traced_final_gather'
+        if (fail && program.stage === 'fragment' && program.name === target && typeof program.code === 'string') {
+          program.code = program.code.replace('@fragment', '@fragment INVALID_Q5_TEST')
+        }
+        return origCreateProgram(program)
+      }
+    }
     const create = pipelines.createRenderPipeline.bind(pipelines)
     pipelines.createRenderPipeline = (renderObject, promises) => {
+      const prevLen = Array.isArray(promises) ? promises.length : -1
       create(renderObject, promises)
-      if (renderObject.material.userData.watchPipeline === true) watched.set(renderObject.material, renderObject.pipeline)
+      if (renderObject.material.userData.watchPipeline === true) {
+        watched.set(renderObject.material, renderObject.pipeline)
+        if (Array.isArray(promises) && promises.length > prevLen) {
+          // Async pipeline path: Three's pushed promise resolves strictly after its await popErrorScope() sets pipelineData.error.
+          for (let i = prevLen; i < promises.length; i++) trackFence(promises[i] as Promise<unknown>)
+        } else if (webgpuDevice?.pushErrorScope && webgpuDevice?.popErrorScope) {
+          // Sync pipeline path: Three already called popErrorScope().then(...); queue an empty FIFO validation fence behind it.
+          webgpuDevice.pushErrorScope('validation')
+          trackFence(webgpuDevice.popErrorScope())
+        }
+      }
+    }
+    // Also watch renderer._pipelines.getForRender cache hits so subsequent shots reusing a failed cached pipeline detect it (Q4 design §5.1).
+    const renderPipelines = (
+      renderer as unknown as {
+        _pipelines?: {
+          getForRender?(renderObject: { material?: { userData?: Record<string, unknown> } }, promises?: unknown): object
+        }
+      }
+    )._pipelines
+    if (renderPipelines && typeof renderPipelines.getForRender === 'function') {
+      const getForRender = renderPipelines.getForRender.bind(renderPipelines)
+      renderPipelines.getForRender = (renderObject, promises) => {
+        const pipeline = getForRender(renderObject, promises)
+        if (renderObject?.material?.userData?.watchPipeline === true && pipeline) {
+          watched.set(renderObject.material, pipeline)
+        }
+        return pipeline
+      }
     }
     const createCompute = pipelines.createComputePipeline.bind(pipelines)
     pipelines.createComputePipeline = (pipeline, bindings, promises) => {
@@ -616,8 +724,12 @@ async function make({ canvas, alpha = false, output, role }: GPUOptions): Promis
   const errorListeners = new Set<(message: string) => void>()
   const onError = internals.onError.bind(renderer)
   internals.onError = (info) => {
+    const msg = info.message ?? ''
+    const pass = isolatedTracePassErrors(msg)
+    if (pass.shadow) shadowMaskError = true
+    if (pass.gather) finalGatherError = true
     onError(info)
-    for (const l of errorListeners) l(info.message ?? '')
+    for (const l of errorListeners) l(msg)
   }
 
   const compatibility = backendInfo.compatibilityMode === true || gpuTestHooks.forceCompatibility
@@ -698,6 +810,21 @@ async function make({ canvas, alpha = false, output, role }: GPUOptions): Promis
     computeFailed() {
       for (const p of computes.values()) if (pipelines.get(p).error === true) return true
       return false
+    },
+    shadowMaskFailed() {
+      return shadowMaskError
+    },
+    finalGatherFailed() {
+      return finalGatherError
+    },
+    async waitWatchedPipelines() {
+      if (lifetime.closed || device.isLost() || device.disposed) return
+      while (pendingValidations.size > 0 && !lifetime.closed && !device.isLost() && !device.disposed) {
+        const batch = [...pendingValidations]
+        await Promise.all(batch)
+      }
+      // Yield one microtask so Three's own popErrorScope().then() callback has latched pipelineData.error.
+      await Promise.resolve()
     },
     onError(listener) {
       errorListeners.add(listener)

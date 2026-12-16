@@ -1,0 +1,3862 @@
+{
+  "machine": {
+    "model": "Mac16,8",
+    "chip": "Apple M4 Pro",
+    "os": "darwin 27.2.1"
+  },
+  "probeGuard": true,
+  "hashes": {
+    "quality": "27b70b50d608a10d60e6e09d5bc5de6d67fcb77e8fafa1019b223f9d82891052",
+    "pairs": "87bb7debeedf2b1ef49700b0b3fdd976a5e2f8906e1ddd73d7a2dedc30626602"
+  },
+  "scenes": {
+    "thin-wall": {
+      "mounted": true,
+      "trials": {
+        "16": {
+          "perFrame": {
+            "pixels": 93380,
+            "mean": 1.2203473596654324,
+            "peak": 4.0859456062316895,
+            "peakAt": [
+              196,
+              140
+            ],
+            "meanDiff": 0.08376819622329817,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "overshoot": 0.4190262990238207,
+                "worst": [
+                  166,
+                  175
+                ],
+                "mean": 1.1214892625349335,
+                "reference": 1.0762723195092356,
+                "error": 0.04201254850288838
+              },
+              "corner": {
+                "pixels": 4480,
+                "overshoot": 0.4945314905614997,
+                "worst": [
+                  274,
+                  89
+                ],
+                "mean": 1.0882721107453108,
+                "reference": 1.0248603003095265,
+                "error": 0.06187361381510503
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "overshoot": 0.2984660150976399,
+                "worst": [
+                  92,
+                  222
+                ],
+                "mean": 0.9763428151792621,
+                "reference": 0.9149190735764603,
+                "error": 0.0671357100062342
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "overshoot": 0.6774520019307639,
+                "worst": [
+                  318,
+                  5
+                ],
+                "mean": 1.4124649523753745,
+                "reference": 1.3459358549872336,
+                "error": 0.04942961965209847
+              }
+            }
+          },
+          "original256": {
+            "pixels": 93380,
+            "mean": 1.2203473596654324,
+            "peak": 4.0859456062316895,
+            "peakAt": [
+              196,
+              140
+            ],
+            "meanDiff": 0.12424131651899416,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "overshoot": 0.6260219559399862,
+                "worst": [
+                  166,
+                  175
+                ],
+                "mean": 1.1214892625349335,
+                "reference": 1.0744691923295757,
+                "error": 0.04376120836318509
+              },
+              "corner": {
+                "pixels": 4480,
+                "overshoot": 0.6122926709062209,
+                "worst": [
+                  250,
+                  129
+                ],
+                "mean": 1.0882721107453108,
+                "reference": 1.0263015107330107,
+                "error": 0.060382450346428085
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "overshoot": 0.43061081318805705,
+                "worst": [
+                  89,
+                  232
+                ],
+                "mean": 0.9763428151792621,
+                "reference": 0.918290804932051,
+                "error": 0.06321745784169819
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "overshoot": 0.8163956939534619,
+                "worst": [
+                  358,
+                  11
+                ],
+                "mean": 1.4124649523753745,
+                "reference": 1.3461010011651033,
+                "error": 0.04930087055342103
+              }
+            }
+          },
+          "after": {
+            "pixels": 93380,
+            "mean": 1.220358645734069,
+            "peak": 3.677769899368286,
+            "peakAt": [
+              196,
+              140
+            ],
+            "meanDiff": 0.08420495002007747,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "overshoot": 0.41943602135200675,
+                "worst": [
+                  166,
+                  175
+                ],
+                "mean": 1.1218617630655083,
+                "reference": 1.0762723195092356,
+                "error": 0.042358650993701064
+              },
+              "corner": {
+                "pixels": 4480,
+                "overshoot": 0.49509594654752265,
+                "worst": [
+                  274,
+                  89
+                ],
+                "mean": 1.0886762337759137,
+                "reference": 1.0248603003095265,
+                "error": 0.06226793392925223
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "overshoot": 0.26362907043137285,
+                "worst": [
+                  92,
+                  221
+                ],
+                "mean": 0.9767062946876384,
+                "reference": 0.9149190735764603,
+                "error": 0.06753299050772754
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "overshoot": 0.6509801336078787,
+                "worst": [
+                  305,
+                  2
+                ],
+                "mean": 1.413120184318692,
+                "reference": 1.3459358549872336,
+                "error": 0.04991644221566238
+              }
+            }
+          },
+          "rgbDifference": 0.0015943996318227205,
+          "peakSample": 22.46875
+        },
+        "64": {
+          "perFrame": {
+            "pixels": 93380,
+            "mean": 1.2197248541720294,
+            "peak": 4.262065410614014,
+            "peakAt": [
+              196,
+              140
+            ],
+            "meanDiff": 0.06307237941134146,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "overshoot": 0.23078178110467162,
+                "worst": [
+                  45,
+                  159
+                ],
+                "mean": 1.1214055620830679,
+                "reference": 1.0762723195092356,
+                "error": 0.04193477966098058
+              },
+              "corner": {
+                "pixels": 4480,
+                "overshoot": 0.2776677726575887,
+                "worst": [
+                  261,
+                  56
+                ],
+                "mean": 1.083698423858732,
+                "reference": 1.0248603003095265,
+                "error": 0.05741087202951989
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "overshoot": 0.23414557003690994,
+                "worst": [
+                  92,
+                  222
+                ],
+                "mean": 0.9774471057497937,
+                "reference": 0.9149190735764603,
+                "error": 0.0683426916972103
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "overshoot": 0.3496490229872098,
+                "worst": [
+                  298,
+                  11
+                ],
+                "mean": 1.4041977001638974,
+                "reference": 1.3459358549872336,
+                "error": 0.0432872376204112
+              }
+            }
+          },
+          "original256": {
+            "pixels": 93380,
+            "mean": 1.2197248541720294,
+            "peak": 4.262065410614014,
+            "peakAt": [
+              196,
+              140
+            ],
+            "meanDiff": 0.11118566954837067,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "overshoot": 0.5108552923540189,
+                "worst": [
+                  179,
+                  153
+                ],
+                "mean": 1.1214055620830679,
+                "reference": 1.0744691923295757,
+                "error": 0.04368330901300976
+              },
+              "corner": {
+                "pixels": 4480,
+                "overshoot": 0.5624797050298312,
+                "worst": [
+                  243,
+                  72
+                ],
+                "mean": 1.083698423858732,
+                "reference": 1.0263015107330107,
+                "error": 0.05592597548134459
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "overshoot": 0.4258821382994462,
+                "worst": [
+                  89,
+                  232
+                ],
+                "mean": 0.9774471057497937,
+                "reference": 0.918290804932051,
+                "error": 0.06442000780147206
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "overshoot": 0.5874308620420409,
+                "worst": [
+                  365,
+                  13
+                ],
+                "mean": 1.4041977001638974,
+                "reference": 1.3461010011651033,
+                "error": 0.04315924209885358
+              }
+            }
+          },
+          "after": {
+            "pixels": 93380,
+            "mean": 1.2198497607400827,
+            "peak": 3.7000744342803955,
+            "peakAt": [
+              196,
+              140
+            ],
+            "meanDiff": 0.06339845129444405,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "overshoot": 0.23115526380883422,
+                "worst": [
+                  45,
+                  159
+                ],
+                "mean": 1.1217786320690157,
+                "reference": 1.0762723195092356,
+                "error": 0.042281411251503975
+              },
+              "corner": {
+                "pixels": 4480,
+                "overshoot": 0.27041436422558185,
+                "worst": [
+                  261,
+                  56
+                ],
+                "mean": 1.08401728240507,
+                "reference": 1.0248603003095265,
+                "error": 0.057721995941961035
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "overshoot": 0.21967982402481767,
+                "worst": [
+                  92,
+                  221
+                ],
+                "mean": 0.977677351958263,
+                "reference": 0.9149190735764603,
+                "error": 0.06859434915536045
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "overshoot": 0.3501880873945584,
+                "worst": [
+                  298,
+                  11
+                ],
+                "mean": 1.4046165458828794,
+                "reference": 1.3459358549872336,
+                "error": 0.04359843054794199
+              }
+            }
+          },
+          "rgbDifference": 0.001422099784373706,
+          "peakSample": 22.65625
+        }
+      },
+      "baseline": null,
+      "negative": {
+        "pixels": 93380,
+        "mean": 0,
+        "peak": 0,
+        "peakAt": [
+          0,
+          0
+        ],
+        "meanDiff": 1,
+        "roi": {
+          "window_wall_below": {
+            "pixels": 6747,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 1.0762723195092356,
+            "error": -1
+          },
+          "corner": {
+            "pixels": 4480,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 1.0248603003095265,
+            "error": -1
+          },
+          "floor_in_shade": {
+            "pixels": 3220,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 0.9149190735764603,
+            "error": -1
+          },
+          "ceiling": {
+            "pixels": 1275,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 1.3459358549872336,
+            "error": -1
+          }
+        }
+      },
+      "paths": 2048,
+      "width": 384,
+      "height": 256,
+      "referenceSource": "frozen",
+      "highHash": "96bf06c6065faa8eb7f6a6a553d08fe6a66a95365c0272576b4c79a58633eda2",
+      "fixture": "6c95b409688288eddd988751f98db4ffd72c92e0a54b336d6a14761b2a3db49e",
+      "camera": {
+        "parent_id": null,
+        "visible": true,
+        "locked": false,
+        "transform": {
+          "position": [
+            1.5,
+            1.5,
+            1.5
+          ],
+          "rotation": [
+            -0.030193,
+            0.501205,
+            0.017502,
+            0.864624
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "id": "sobj_shot00000000000000000",
+        "kind": "camera",
+        "name": "shot",
+        "order": 15,
+        "camera": {
+          "focal_mm": 24,
+          "exposure_mode": "manual",
+          "f_stop": 4,
+          "shutter_s": 0.004,
+          "iso": 100,
+          "exposure_compensation": 0
+        }
+      },
+      "render": {
+        "mode": "lit",
+        "exposure_ev": 0,
+        "engine": "realtime_gi",
+        "resolution": "2k",
+        "exposure_ev100": 15
+      },
+      "sky": {
+        "sun_mode": "manual",
+        "latitude_deg": 31.2304,
+        "longitude_deg": 121.4737,
+        "timezone": "Asia/Shanghai",
+        "place": "上海",
+        "local_time": "12:00",
+        "north_azimuth_deg": 180,
+        "sun_elevation_deg": 40,
+        "sun_azimuth_deg": 270,
+        "altitude_m": 0,
+        "air_density": 1,
+        "dust_density": 1,
+        "ozone_density": 1,
+        "sun_disc": true,
+        "sun_size_deg": 0.545,
+        "sun_strength": 1,
+        "sun_temperature_k": 6500,
+        "night": {
+          "moon": true,
+          "stars": true,
+          "milky_way": true,
+          "moon_strength": 1,
+          "moon_temperature_k": 6500,
+          "stars_strength": 1,
+          "stars_temperature_k": 6500,
+          "night_look": 1
+        },
+        "aerial_perspective": {
+          "enabled": true,
+          "distance_scale": 1
+        },
+        "kind": "physical",
+        "date": "2026-09-23"
+      },
+      "regions": {
+        "window_wall_below": [
+          0.05,
+          0.6,
+          0.5,
+          0.75
+        ],
+        "corner": [
+          0.63,
+          0.2,
+          0.72,
+          0.7
+        ],
+        "floor_in_shade": [
+          0.05,
+          0.86,
+          0.35,
+          0.97
+        ],
+        "ceiling": [
+          0.76,
+          0,
+          0.98,
+          0.06
+        ]
+      },
+      "refHash": "e69f4deb0ca9aa12f1a29c98e50575036402bdad3b9e322e49d0769cd24ff14d"
+    },
+    "dark-room": {
+      "mounted": true,
+      "trials": {
+        "16": {
+          "perFrame": {
+            "pixels": 98304,
+            "mean": 0.00017858506234561902,
+            "peak": 0.06388278305530548,
+            "peakAt": [
+              173,
+              7
+            ],
+            "meanDiff": null,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "overshoot": 0.03738514706492424,
+                "worst": [
+                  136,
+                  154
+                ],
+                "mean": 0.00024148518303345118,
+                "reference": 0,
+                "error": null
+              },
+              "corner": {
+                "pixels": 4480,
+                "overshoot": 0.04649467393755913,
+                "worst": [
+                  249,
+                  84
+                ],
+                "mean": 0.00020364207297396725,
+                "reference": 0,
+                "error": null
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "overshoot": 0.00008048834570217878,
+                "worst": [
+                  127,
+                  244
+                ],
+                "mean": 0.000035239422051621075,
+                "reference": 0,
+                "error": null
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "overshoot": 0.000340083526680246,
+                "worst": [
+                  372,
+                  0
+                ],
+                "mean": 0.00007928124718840562,
+                "reference": 0,
+                "error": null
+              }
+            }
+          },
+          "after": {
+            "pixels": 98304,
+            "mean": 0.00017894848210781023,
+            "peak": 0.06392466276884079,
+            "peakAt": [
+              173,
+              7
+            ],
+            "meanDiff": null,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "overshoot": 0.0374077707529068,
+                "worst": [
+                  136,
+                  154
+                ],
+                "mean": 0.0002415866343886695,
+                "reference": 0,
+                "error": null
+              },
+              "corner": {
+                "pixels": 4480,
+                "overshoot": 0.046511951833963394,
+                "worst": [
+                  249,
+                  84
+                ],
+                "mean": 0.00020992822311671132,
+                "reference": 0,
+                "error": null
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "overshoot": 0.00008054348290897906,
+                "worst": [
+                  127,
+                  244
+                ],
+                "mean": 0.00003525722497204313,
+                "reference": 0,
+                "error": null
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "overshoot": 0.0003401993599254638,
+                "worst": [
+                  372,
+                  0
+                ],
+                "mean": 0.000079336068010889,
+                "reference": 0,
+                "error": null
+              }
+            }
+          },
+          "rgbDifference": 0.006217388118072124,
+          "peakSample": 3.08984375
+        },
+        "64": {
+          "perFrame": {
+            "pixels": 98304,
+            "mean": 0.00017454418343173148,
+            "peak": 0.01683429442346096,
+            "peakAt": [
+              157,
+              208
+            ],
+            "meanDiff": null,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "overshoot": 0.009404529817402363,
+                "worst": [
+                  109,
+                  157
+                ],
+                "mean": 0.00024137634794812513,
+                "reference": 0,
+                "error": null
+              },
+              "corner": {
+                "pixels": 4480,
+                "overshoot": 0.011682453565299511,
+                "worst": [
+                  249,
+                  84
+                ],
+                "mean": 0.000275764023852584,
+                "reference": 0,
+                "error": null
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "overshoot": 0.006410038098692894,
+                "worst": [
+                  62,
+                  220
+                ],
+                "mean": 0.00004958347111010507,
+                "reference": 0,
+                "error": null
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "overshoot": 0.01342372689396143,
+                "worst": [
+                  306,
+                  2
+                ],
+                "mean": 0.00021289589886174665,
+                "reference": 0,
+                "error": null
+              }
+            }
+          },
+          "after": {
+            "pixels": 98304,
+            "mean": 0.00017479625839618892,
+            "peak": 0.016261596232652664,
+            "peakAt": [
+              157,
+              208
+            ],
+            "meanDiff": null,
+            "roi": {
+              "window_wall_below": {
+                "pixels": 6747,
+                "overshoot": 0.009408323094248772,
+                "worst": [
+                  109,
+                  157
+                ],
+                "mean": 0.0002414756642961416,
+                "reference": 0,
+                "error": null
+              },
+              "corner": {
+                "pixels": 4480,
+                "overshoot": 0.011686793528497219,
+                "worst": [
+                  249,
+                  84
+                ],
+                "mean": 0.0002778423887044872,
+                "reference": 0,
+                "error": null
+              },
+              "floor_in_shade": {
+                "pixels": 3220,
+                "overshoot": 0.006413338705897331,
+                "worst": [
+                  62,
+                  220
+                ],
+                "mean": 0.00004961832193025064,
+                "reference": 0,
+                "error": null
+              },
+              "ceiling": {
+                "pixels": 1275,
+                "overshoot": 0.013429079204797745,
+                "worst": [
+                  306,
+                  2
+                ],
+                "mean": 0.00021299956988157505,
+                "reference": 0,
+                "error": null
+              }
+            }
+          },
+          "rgbDifference": 0.005444801465690444,
+          "peakSample": 3.10546875
+        }
+      },
+      "baseline": null,
+      "negative": {
+        "pixels": 98304,
+        "mean": 0,
+        "peak": 0,
+        "peakAt": [
+          0,
+          0
+        ],
+        "meanDiff": null,
+        "roi": {
+          "window_wall_below": {
+            "pixels": 6747,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 0,
+            "error": null
+          },
+          "corner": {
+            "pixels": 4480,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 0,
+            "error": null
+          },
+          "floor_in_shade": {
+            "pixels": 3220,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 0,
+            "error": null
+          },
+          "ceiling": {
+            "pixels": 1275,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 0,
+            "error": null
+          }
+        }
+      },
+      "paths": 256,
+      "width": 384,
+      "height": 256,
+      "referenceSource": "frozen",
+      "fixture": "279c48042b729d9103726f501d0ffd8d8374c82542bc1f607b72a882676713ed",
+      "camera": {
+        "parent_id": null,
+        "visible": true,
+        "locked": false,
+        "transform": {
+          "position": [
+            1.5,
+            1.5,
+            1.5
+          ],
+          "rotation": [
+            -0.030193,
+            0.501205,
+            0.017502,
+            0.864624
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "id": "sobj_shot00000000000000000",
+        "kind": "camera",
+        "name": "shot",
+        "order": 15,
+        "camera": {
+          "focal_mm": 24,
+          "exposure_mode": "manual",
+          "f_stop": 4,
+          "shutter_s": 0.004,
+          "iso": 100,
+          "exposure_compensation": 0
+        }
+      },
+      "render": {
+        "mode": "lit",
+        "exposure_ev": 0,
+        "engine": "realtime_gi",
+        "resolution": "2k",
+        "exposure_ev100": 15
+      },
+      "sky": {
+        "sun_mode": "manual",
+        "latitude_deg": 31.2304,
+        "longitude_deg": 121.4737,
+        "timezone": "Asia/Shanghai",
+        "place": "上海",
+        "local_time": "12:00",
+        "north_azimuth_deg": 180,
+        "sun_elevation_deg": 40,
+        "sun_azimuth_deg": 270,
+        "altitude_m": 0,
+        "air_density": 1,
+        "dust_density": 1,
+        "ozone_density": 1,
+        "sun_disc": true,
+        "sun_size_deg": 0.545,
+        "sun_strength": 1,
+        "sun_temperature_k": 6500,
+        "night": {
+          "moon": true,
+          "stars": true,
+          "milky_way": true,
+          "moon_strength": 1,
+          "moon_temperature_k": 6500,
+          "stars_strength": 1,
+          "stars_temperature_k": 6500,
+          "night_look": 1
+        },
+        "aerial_perspective": {
+          "enabled": true,
+          "distance_scale": 1
+        },
+        "kind": "physical",
+        "date": "2026-09-23"
+      },
+      "regions": {
+        "window_wall_below": [
+          0.05,
+          0.6,
+          0.5,
+          0.75
+        ],
+        "corner": [
+          0.63,
+          0.2,
+          0.72,
+          0.7
+        ],
+        "floor_in_shade": [
+          0.05,
+          0.86,
+          0.35,
+          0.97
+        ],
+        "ceiling": [
+          0.76,
+          0,
+          0.98,
+          0.06
+        ]
+      },
+      "refHash": "171702e94b49572aaebdb16c69543d1981e7aac1430def461485ae935f6d00c9"
+    },
+    "grounded-objects": {
+      "mounted": false,
+      "trials": {
+        "16": {
+          "perFrame": {
+            "pixels": 98304,
+            "mean": 0.9387008943746574,
+            "peak": 2.410094738006592,
+            "peakAt": [
+              350,
+              135
+            ],
+            "meanDiff": 0.09720467592263154,
+            "roi": {
+              "under_table": {
+                "pixels": 1274,
+                "overshoot": 0.49113143782504354,
+                "worst": [
+                  313,
+                  178
+                ],
+                "mean": 0.820979674672781,
+                "reference": 0.8126508844711794,
+                "error": 0.010248915445433271
+              },
+              "cylinder_contact": {
+                "pixels": 675,
+                "overshoot": 0.35057339842452073,
+                "worst": [
+                  140,
+                  166
+                ],
+                "mean": 0.9276156844033135,
+                "reference": 0.9097123273908536,
+                "error": 0.019680240086235257
+              },
+              "sphere_contact": {
+                "pixels": 1134,
+                "overshoot": 0.8319822958328574,
+                "worst": [
+                  181,
+                  201
+                ],
+                "mean": 1.2728940888161802,
+                "reference": 1.2699260127105838,
+                "error": 0.0023372039598283934
+              },
+              "wall_corner": {
+                "pixels": 1218,
+                "overshoot": 0.1583835070718418,
+                "worst": [
+                  48,
+                  77
+                ],
+                "mean": 0.7042192777095757,
+                "reference": 0.6799283019144653,
+                "error": 0.03572579009685972
+              }
+            }
+          },
+          "after": {
+            "pixels": 98304,
+            "mean": 0.9390086665052877,
+            "peak": 2.410848617553711,
+            "peakAt": [
+              350,
+              135
+            ],
+            "meanDiff": 0.09762098701891096,
+            "roi": {
+              "under_table": {
+                "pixels": 1274,
+                "overshoot": 0.49157728056796346,
+                "worst": [
+                  313,
+                  178
+                ],
+                "mean": 0.8212709226170365,
+                "reference": 0.8126508844711794,
+                "error": 0.010607307898848228
+              },
+              "cylinder_contact": {
+                "pixels": 675,
+                "overshoot": 0.38382277662886644,
+                "worst": [
+                  140,
+                  166
+                ],
+                "mean": 0.9267617185910543,
+                "reference": 0.9097123273908536,
+                "error": 0.01874151936480839
+              },
+              "sphere_contact": {
+                "pixels": 1134,
+                "overshoot": 1.2284908703186361,
+                "worst": [
+                  181,
+                  201
+                ],
+                "mean": 1.273588327503709,
+                "reference": 1.2699260127105838,
+                "error": 0.002883880443796949
+              },
+              "wall_corner": {
+                "pixels": 1218,
+                "overshoot": 0.15077319451799298,
+                "worst": [
+                  48,
+                  78
+                ],
+                "mean": 0.7044518842975103,
+                "reference": 0.6799283019144653,
+                "error": 0.03606789467947458
+              }
+            }
+          },
+          "rgbDifference": 0.0031578886665047075,
+          "peakSample": 15.0625
+        },
+        "64": {
+          "perFrame": {
+            "pixels": 98304,
+            "mean": 0.9381021357315452,
+            "peak": 2.1954753398895264,
+            "peakAt": [
+              343,
+              180
+            ],
+            "meanDiff": 0.07495909942974516,
+            "roi": {
+              "under_table": {
+                "pixels": 1274,
+                "overshoot": 0.2925486946046656,
+                "worst": [
+                  305,
+                  173
+                ],
+                "mean": 0.8226223145867442,
+                "reference": 0.8126508844711794,
+                "error": 0.012270250738794841
+              },
+              "cylinder_contact": {
+                "pixels": 675,
+                "overshoot": 0.2689891759608418,
+                "worst": [
+                  139,
+                  174
+                ],
+                "mean": 0.934271017268852,
+                "reference": 0.9097123273908536,
+                "error": 0.026996105404480053
+              },
+              "sphere_contact": {
+                "pixels": 1134,
+                "overshoot": 0.7662074575954552,
+                "worst": [
+                  175,
+                  203
+                ],
+                "mean": 1.2730173546643484,
+                "reference": 1.2699260127105838,
+                "error": 0.0024342693376020463
+              },
+              "wall_corner": {
+                "pixels": 1218,
+                "overshoot": 0.1451264292859068,
+                "worst": [
+                  48,
+                  78
+                ],
+                "mean": 0.7043685367933439,
+                "reference": 0.6799283019144653,
+                "error": 0.03594531189547867
+              }
+            }
+          },
+          "after": {
+            "pixels": 98304,
+            "mean": 0.9384344128933056,
+            "peak": 2.1878342628479004,
+            "peakAt": [
+              343,
+              180
+            ],
+            "meanDiff": 0.07549710506516744,
+            "roi": {
+              "under_table": {
+                "pixels": 1274,
+                "overshoot": 0.29288301705721076,
+                "worst": [
+                  305,
+                  173
+                ],
+                "mean": 0.8229124931563013,
+                "reference": 0.8126508844711794,
+                "error": 0.012627327283104561
+              },
+              "cylinder_contact": {
+                "pixels": 675,
+                "overshoot": 0.2571146267188933,
+                "worst": [
+                  140,
+                  166
+                ],
+                "mean": 0.93308359614125,
+                "reference": 0.9097123273908536,
+                "error": 0.02569083439533859
+              },
+              "sphere_contact": {
+                "pixels": 1134,
+                "overshoot": 1.0265467575409262,
+                "worst": [
+                  181,
+                  201
+                ],
+                "mean": 1.2744988992521162,
+                "reference": 1.2699260127105838,
+                "error": 0.0036009078448371312
+              },
+              "wall_corner": {
+                "pixels": 1218,
+                "overshoot": 0.1439798147343626,
+                "worst": [
+                  48,
+                  78
+                ],
+                "mean": 0.7046601595647621,
+                "reference": 0.6799283019144653,
+                "error": 0.03637421413501918
+              }
+            }
+          },
+          "rgbDifference": 0.0028094408190332933,
+          "peakSample": 15.0625
+        }
+      },
+      "baseline": {
+        "pixels": 98304,
+        "mean": 0.9912186027022472,
+        "peak": 2.2302887439727783,
+        "peakAt": [
+          343,
+          174
+        ],
+        "meanDiff": 0.10784311977557653,
+        "roi": {
+          "under_table": {
+            "pixels": 1274,
+            "overshoot": 0.1196934962213343,
+            "worst": [
+              305,
+              173
+            ],
+            "mean": 0.6943604748234082,
+            "reference": 0.8126508844711794,
+            "error": -0.14556116520410467
+          },
+          "cylinder_contact": {
+            "pixels": 675,
+            "overshoot": 0.357979523639968,
+            "worst": [
+              127,
+              175
+            ],
+            "mean": 0.9996835408387361,
+            "reference": 0.9097123273908536,
+            "error": 0.09890073019668644
+          },
+          "sphere_contact": {
+            "pixels": 1134,
+            "overshoot": 0.653403130990309,
+            "worst": [
+              168,
+              204
+            ],
+            "mean": 1.3945679345564026,
+            "reference": 1.2699260127105838,
+            "error": 0.09814896348156354
+          },
+          "wall_corner": {
+            "pixels": 1218,
+            "overshoot": 0.18834126129500206,
+            "worst": [
+              65,
+              33
+            ],
+            "mean": 0.7725075227384302,
+            "reference": 0.6799283019144653,
+            "error": 0.13616026949207827
+          }
+        }
+      },
+      "negative": {
+        "pixels": 98304,
+        "mean": 0,
+        "peak": 0,
+        "peakAt": [
+          0,
+          0
+        ],
+        "meanDiff": 1,
+        "roi": {
+          "under_table": {
+            "pixels": 1274,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 0.8126508844711794,
+            "error": -1
+          },
+          "cylinder_contact": {
+            "pixels": 675,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 0.9097123273908536,
+            "error": -1
+          },
+          "sphere_contact": {
+            "pixels": 1134,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 1.2699260127105838,
+            "error": -1
+          },
+          "wall_corner": {
+            "pixels": 1218,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 0.6799283019144653,
+            "error": -1
+          }
+        }
+      },
+      "paths": 256,
+      "width": 384,
+      "height": 256,
+      "referenceSource": "live",
+      "fixture": "546f96d69a2552c22c5c8933dbb78d0ccb1caab7b20537567cde8625e3033665",
+      "camera": {
+        "id": "sobj_shot00000000000000000",
+        "kind": "camera",
+        "name": "shot",
+        "parent_id": null,
+        "order": 40,
+        "transform": {
+          "position": [
+            0.35,
+            1.38,
+            3.05
+          ],
+          "rotation": [
+            -0.096564,
+            0.058933,
+            0.005728,
+            0.993564
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "visible": true,
+        "locked": false,
+        "camera": {
+          "focal_mm": 35,
+          "exposure_mode": "manual",
+          "exposure_compensation": 0
+        }
+      },
+      "render": {
+        "mode": "lit",
+        "exposure_ev": 0,
+        "engine": "realtime_gi",
+        "resolution": "2k"
+      },
+      "sky": {
+        "kind": "procedural",
+        "sun_elevation_deg": 16,
+        "sun_azimuth_deg": 315,
+        "turbidity": 5
+      },
+      "regions": {
+        "under_table": [
+          0.5816,
+          0.6539,
+          0.8181,
+          0.7081
+        ],
+        "cylinder_contact": [
+          0.2624,
+          0.6315,
+          0.38,
+          0.6883
+        ],
+        "sphere_contact": [
+          0.3613,
+          0.7376,
+          0.5251,
+          0.8081
+        ],
+        "wall_corner": [
+          0.1264,
+          0.1103,
+          0.1806,
+          0.3394
+        ]
+      },
+      "refHash": "e6f8b44381fbb601660b730ce6b287091053f6eb94fbf5a4a2d745dc29122534"
+    },
+    "cornell": {
+      "mounted": false,
+      "trials": {
+        "16": {
+          "perFrame": {
+            "pixels": 98302,
+            "mean": 2.9226121277571604,
+            "peak": 6.80797004699707,
+            "peakAt": [
+              232,
+              225
+            ],
+            "meanDiff": 0.09186946142594994,
+            "roi": {
+              "floor_by_red_wall": {
+                "pixels": 546,
+                "overshoot": 0.47681179428783405,
+                "worst": [
+                  68,
+                  242
+                ],
+                "mean": 1.3712493755441881,
+                "reference": 1.3169960109787937,
+                "error": 0.04119478275797772
+              },
+              "cube_face_to_red_wall": {
+                "pixels": 230,
+                "overshoot": 0.5269528428381318,
+                "worst": [
+                  96,
+                  199
+                ],
+                "mean": 1.6136110046635503,
+                "reference": 1.5272583882641222,
+                "error": 0.05654093443714925
+              },
+              "ball": {
+                "pixels": 3111,
+                "overshoot": 1.1077197395805043,
+                "worst": [
+                  290,
+                  187
+                ],
+                "mean": 2.392086742239265,
+                "reference": 2.37403860562645,
+                "error": 0.0076022928060399675
+              }
+            }
+          },
+          "after": {
+            "pixels": 98302,
+            "mean": 2.9235332273867813,
+            "peak": 6.827577114105225,
+            "peakAt": [
+              172,
+              216
+            ],
+            "meanDiff": 0.0920945643601341,
+            "roi": {
+              "floor_by_red_wall": {
+                "pixels": 546,
+                "overshoot": 0.4773507394858931,
+                "worst": [
+                  68,
+                  242
+                ],
+                "mean": 1.3717259563805857,
+                "reference": 1.3169960109787937,
+                "error": 0.04155665237066031
+              },
+              "cube_face_to_red_wall": {
+                "pixels": 230,
+                "overshoot": 0.527236203319394,
+                "worst": [
+                  96,
+                  199
+                ],
+                "mean": 1.6142150065173273,
+                "reference": 1.5272583882641222,
+                "error": 0.056936415554436515
+              },
+              "ball": {
+                "pixels": 3111,
+                "overshoot": 0.9047786151320096,
+                "worst": [
+                  249,
+                  206
+                ],
+                "mean": 2.392605371200858,
+                "reference": 2.37403860562645,
+                "error": 0.007820751326623299
+              }
+            }
+          },
+          "rgbDifference": 0.0021064614971406655,
+          "peakSample": 24.25
+        },
+        "64": {
+          "perFrame": {
+            "pixels": 98302,
+            "mean": 2.9213892579194183,
+            "peak": 6.44012451171875,
+            "peakAt": [
+              234,
+              228
+            ],
+            "meanDiff": 0.07997149628812289,
+            "roi": {
+              "floor_by_red_wall": {
+                "pixels": 546,
+                "overshoot": 0.42019543988379393,
+                "worst": [
+                  43,
+                  249
+                ],
+                "mean": 1.3797624181041788,
+                "reference": 1.3169960109787937,
+                "error": 0.047658767833880455
+              },
+              "cube_face_to_red_wall": {
+                "pixels": 230,
+                "overshoot": 0.4017962072337704,
+                "worst": [
+                  95,
+                  221
+                ],
+                "mean": 1.6122544138327888,
+                "reference": 1.5272583882641222,
+                "error": 0.055652682101339
+              },
+              "ball": {
+                "pixels": 3111,
+                "overshoot": 0.9858487450126332,
+                "worst": [
+                  290,
+                  187
+                ],
+                "mean": 2.3896437918630222,
+                "reference": 2.37403860562645,
+                "error": 0.006573265573520226
+              }
+            }
+          },
+          "after": {
+            "pixels": 98302,
+            "mean": 2.9223807464344627,
+            "peak": 6.368706226348877,
+            "peakAt": [
+              235,
+              228
+            ],
+            "meanDiff": 0.08033779176405996,
+            "roi": {
+              "floor_by_red_wall": {
+                "pixels": 546,
+                "overshoot": 0.42071495396765624,
+                "worst": [
+                  43,
+                  249
+                ],
+                "mean": 1.380238876674638,
+                "reference": 1.3169960109787937,
+                "error": 0.04802054460957872
+              },
+              "cube_face_to_red_wall": {
+                "pixels": 230,
+                "overshoot": 0.4025823924983578,
+                "worst": [
+                  95,
+                  221
+                ],
+                "mean": 1.6128373363743658,
+                "reference": 1.5272583882641222,
+                "error": 0.05603436115843641
+              },
+              "ball": {
+                "pixels": 3111,
+                "overshoot": 0.7115913235191029,
+                "worst": [
+                  290,
+                  187
+                ],
+                "mean": 2.390060479178838,
+                "reference": 2.37403860562645,
+                "error": 0.006748783913798295
+              }
+            }
+          },
+          "rgbDifference": 0.001907803676077059,
+          "peakSample": 24.25
+        }
+      },
+      "baseline": {
+        "pixels": 98302,
+        "mean": 2.992032204115054,
+        "peak": 7.069879531860352,
+        "peakAt": [
+          234,
+          229
+        ],
+        "meanDiff": 0.12774917602784272,
+        "roi": {
+          "floor_by_red_wall": {
+            "pixels": 546,
+            "overshoot": 0.5729480114751249,
+            "worst": [
+              81,
+              245
+            ],
+            "mean": 1.4863295273466424,
+            "reference": 1.3169960109787937,
+            "error": 0.12857557270959385
+          },
+          "cube_face_to_red_wall": {
+            "pixels": 230,
+            "overshoot": 0.9260947253527014,
+            "worst": [
+              94,
+              222
+            ],
+            "mean": 1.7718402924744978,
+            "reference": 1.5272583882641222,
+            "error": 0.160144417008812
+          },
+          "ball": {
+            "pixels": 3111,
+            "overshoot": 1.672456105852477,
+            "worst": [
+              290,
+              187
+            ],
+            "mean": 2.177079109776177,
+            "reference": 2.37403860562645,
+            "error": -0.0829638976314373
+          }
+        }
+      },
+      "negative": {
+        "pixels": 98302,
+        "mean": 0,
+        "peak": 0,
+        "peakAt": [
+          0,
+          0
+        ],
+        "meanDiff": 1,
+        "roi": {
+          "floor_by_red_wall": {
+            "pixels": 546,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 1.3169960109787937,
+            "error": -1
+          },
+          "cube_face_to_red_wall": {
+            "pixels": 230,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 1.5272583882641222,
+            "error": -1
+          },
+          "ball": {
+            "pixels": 3111,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 2.37403860562645,
+            "error": -1
+          }
+        }
+      },
+      "paths": 256,
+      "width": 384,
+      "height": 256,
+      "referenceSource": "live",
+      "fixture": "8edd617008e30c638e78f03f90c264f33d1c54aac3a99068909226e0f066e929",
+      "camera": {
+        "parent_id": null,
+        "visible": true,
+        "locked": false,
+        "transform": {
+          "position": [
+            0,
+            1.5,
+            3.2
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "id": "sobj_shot00000000000000000",
+        "kind": "camera",
+        "name": "shot",
+        "order": 20,
+        "camera": {
+          "focal_mm": 35,
+          "exposure_mode": "manual",
+          "exposure_compensation": 0
+        }
+      },
+      "render": {
+        "mode": "lit",
+        "exposure_ev": 0,
+        "engine": "realtime_gi",
+        "resolution": "2k"
+      },
+      "sky": {
+        "kind": "color",
+        "color": "#0b0c0e"
+      },
+      "regions": {
+        "floor_by_red_wall": [
+          0.11,
+          0.94,
+          0.22,
+          0.99
+        ],
+        "cube_face_to_red_wall": [
+          0.243,
+          0.7,
+          0.257,
+          0.88
+        ],
+        "ball": [
+          0.61,
+          0.7,
+          0.77,
+          0.9
+        ]
+      },
+      "refHash": "f40b0eec98c1e81df77af6e0c02e525409ca65d4a455c6f329811de8c76e7b3a"
+    },
+    "color-bleed-detail": {
+      "mounted": false,
+      "trials": {
+        "16": {
+          "perFrame": {
+            "pixels": 98304,
+            "mean": 1.2598847508814213,
+            "peak": 2.792311429977417,
+            "peakAt": [
+              101,
+              210
+            ],
+            "meanDiff": 0.09002073897570058,
+            "roi": {
+              "floor_red_bleed": {
+                "pixels": 1365,
+                "overshoot": 0.4684395331705016,
+                "worst": [
+                  47,
+                  201
+                ],
+                "mean": 1.3436152282651963,
+                "reference": 1.3702727207057732,
+                "error": -0.01945415101516912
+              },
+              "white_cube_red_face": {
+                "pixels": 924,
+                "overshoot": 0.5367906235963116,
+                "worst": [
+                  64,
+                  174
+                ],
+                "mean": 1.669528419450248,
+                "reference": 1.649842101691963,
+                "error": 0.011932243539000575
+              },
+              "checkerboard_edges": {
+                "pixels": 3300,
+                "overshoot": 0.79896946193005,
+                "worst": [
+                  198,
+                  114
+                ],
+                "mean": 1.2900897581830169,
+                "reference": 1.237984535358702,
+                "error": 0.04208875097879772
+              },
+              "medium_rough_metal": {
+                "pixels": 5270,
+                "overshoot": 0.5498719229076241,
+                "worst": [
+                  304,
+                  191
+                ],
+                "mean": 1.2472927277974883,
+                "reference": 1.2383584020628269,
+                "error": 0.007214652656112319
+              },
+              "mirror_bounce": {
+                "pixels": 4350,
+                "overshoot": 0.4893492074785397,
+                "worst": [
+                  303,
+                  118
+                ],
+                "mean": 1.2450530829922906,
+                "reference": 1.223787936374874,
+                "error": 0.017376496356393822
+              }
+            }
+          },
+          "after": {
+            "pixels": 98304,
+            "mean": 1.2602477713901787,
+            "peak": 2.841660261154175,
+            "peakAt": [
+              93,
+              207
+            ],
+            "meanDiff": 0.09064622802688393,
+            "roi": {
+              "floor_red_bleed": {
+                "pixels": 1365,
+                "overshoot": 0.6491552406133398,
+                "worst": [
+                  11,
+                  190
+                ],
+                "mean": 1.3436679874584352,
+                "reference": 1.3702727207057732,
+                "error": -0.01941564831972642
+              },
+              "white_cube_red_face": {
+                "pixels": 924,
+                "overshoot": 0.5374431752473126,
+                "worst": [
+                  64,
+                  174
+                ],
+                "mean": 1.6693432229163843,
+                "reference": 1.649842101691963,
+                "error": 0.011819992473474983
+              },
+              "checkerboard_edges": {
+                "pixels": 3300,
+                "overshoot": 1.2566956459128296,
+                "worst": [
+                  192,
+                  106
+                ],
+                "mean": 1.290519589528893,
+                "reference": 1.237984535358702,
+                "error": 0.042435953495145506
+              },
+              "medium_rough_metal": {
+                "pixels": 5270,
+                "overshoot": 0.528556231205151,
+                "worst": [
+                  270,
+                  187
+                ],
+                "mean": 1.2478636778735572,
+                "reference": 1.2383584020628269,
+                "error": 0.007675706641063318
+              },
+              "mirror_bounce": {
+                "pixels": 4350,
+                "overshoot": 0.48992987592794157,
+                "worst": [
+                  303,
+                  118
+                ],
+                "mean": 1.2454108234383594,
+                "reference": 1.223787936374874,
+                "error": 0.017668818608832737
+              }
+            }
+          },
+          "rgbDifference": 0.004578080965304999,
+          "peakSample": 12.0078125
+        },
+        "64": {
+          "perFrame": {
+            "pixels": 98304,
+            "mean": 1.2605562772037804,
+            "peak": 2.7050955295562744,
+            "peakAt": [
+              90,
+              190
+            ],
+            "meanDiff": 0.07344712970458174,
+            "roi": {
+              "floor_red_bleed": {
+                "pixels": 1365,
+                "overshoot": 0.45710484057314127,
+                "worst": [
+                  69,
+                  198
+                ],
+                "mean": 1.345553003912007,
+                "reference": 1.3702727207057732,
+                "error": -0.018039997746604808
+              },
+              "white_cube_red_face": {
+                "pixels": 924,
+                "overshoot": 0.5113175057679424,
+                "worst": [
+                  64,
+                  174
+                ],
+                "mean": 1.6694719654012036,
+                "reference": 1.649842101691963,
+                "error": 0.011898025689312641
+              },
+              "checkerboard_edges": {
+                "pixels": 3300,
+                "overshoot": 0.6216218812125254,
+                "worst": [
+                  179,
+                  100
+                ],
+                "mean": 1.284967575091304,
+                "reference": 1.237984535358702,
+                "error": 0.03795123314604987
+              },
+              "medium_rough_metal": {
+                "pixels": 5270,
+                "overshoot": 0.409381278865391,
+                "worst": [
+                  332,
+                  159
+                ],
+                "mean": 1.2472577051939955,
+                "reference": 1.2383584020628269,
+                "error": 0.007186371180059492
+              },
+              "mirror_bounce": {
+                "pixels": 4350,
+                "overshoot": 0.39820890441039203,
+                "worst": [
+                  310,
+                  132
+                ],
+                "mean": 1.2491715616604377,
+                "reference": 1.223787936374874,
+                "error": 0.02074184957301961
+              }
+            }
+          },
+          "after": {
+            "pixels": 98304,
+            "mean": 1.2609894849768655,
+            "peak": 2.673335313796997,
+            "peakAt": [
+              90,
+              190
+            ],
+            "meanDiff": 0.07424956726440318,
+            "roi": {
+              "floor_red_bleed": {
+                "pixels": 1365,
+                "overshoot": 0.722578808514978,
+                "worst": [
+                  9,
+                  191
+                ],
+                "mean": 1.345988615222903,
+                "reference": 1.3702727207057732,
+                "error": -0.017722096569478873
+              },
+              "white_cube_red_face": {
+                "pixels": 924,
+                "overshoot": 0.5120742463380108,
+                "worst": [
+                  64,
+                  174
+                ],
+                "mean": 1.6696526213383778,
+                "reference": 1.649842101691963,
+                "error": 0.012007524614688014
+              },
+              "checkerboard_edges": {
+                "pixels": 3300,
+                "overshoot": 0.661096606935792,
+                "worst": [
+                  179,
+                  100
+                ],
+                "mean": 1.2854351697726683,
+                "reference": 1.237984535358702,
+                "error": 0.03832893954545047
+              },
+              "medium_rough_metal": {
+                "pixels": 5270,
+                "overshoot": 0.45575155187163685,
+                "worst": [
+                  330,
+                  146
+                ],
+                "mean": 1.24769288497134,
+                "reference": 1.2383584020628269,
+                "error": 0.007537787843134858
+              },
+              "mirror_bounce": {
+                "pixels": 4350,
+                "overshoot": 0.45789846357607467,
+                "worst": [
+                  290,
+                  134
+                ],
+                "mean": 1.249714621771341,
+                "reference": 1.223787936374874,
+                "error": 0.02118560301653849
+              }
+            }
+          },
+          "rgbDifference": 0.003921459360341186,
+          "peakSample": 12.015625
+        }
+      },
+      "baseline": {
+        "pixels": 98304,
+        "mean": 1.2527178009331692,
+        "peak": 2.3479440212249756,
+        "peakAt": [
+          134,
+          160
+        ],
+        "meanDiff": 0.10035019589310769,
+        "roi": {
+          "floor_red_bleed": {
+            "pixels": 1365,
+            "overshoot": 0.8480894198910527,
+            "worst": [
+              51,
+              192
+            ],
+            "mean": 1.382996455741016,
+            "reference": 1.3702727207057732,
+            "error": 0.009285549396830461
+          },
+          "white_cube_red_face": {
+            "pixels": 924,
+            "overshoot": 0.4209018534789055,
+            "worst": [
+              52,
+              167
+            ],
+            "mean": 1.6082668313474366,
+            "reference": 1.649842101691963,
+            "error": -0.025199545036394544
+          },
+          "checkerboard_edges": {
+            "pixels": 3300,
+            "overshoot": 1.1739482531798433,
+            "worst": [
+              198,
+              70
+            ],
+            "mean": 1.1961447082685701,
+            "reference": 1.237984535358702,
+            "error": -0.03379672838805603
+          },
+          "medium_rough_metal": {
+            "pixels": 5270,
+            "overshoot": 0.497100480907017,
+            "worst": [
+              332,
+              159
+            ],
+            "mean": 1.1888276093372583,
+            "reference": 1.2383584020628269,
+            "error": -0.03999713866604471
+          },
+          "mirror_bounce": {
+            "pixels": 4350,
+            "overshoot": 0.3884958149776324,
+            "worst": [
+              329,
+              111
+            ],
+            "mean": 1.2458574011956138,
+            "reference": 1.223787936374874,
+            "error": 0.018033732940785807
+          }
+        }
+      },
+      "negative": {
+        "pixels": 98304,
+        "mean": 0,
+        "peak": 0,
+        "peakAt": [
+          0,
+          0
+        ],
+        "meanDiff": 1,
+        "roi": {
+          "floor_red_bleed": {
+            "pixels": 1365,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 1.3702727207057732,
+            "error": -1
+          },
+          "white_cube_red_face": {
+            "pixels": 924,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 1.649842101691963,
+            "error": -1
+          },
+          "checkerboard_edges": {
+            "pixels": 3300,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 1.237984535358702,
+            "error": -1
+          },
+          "medium_rough_metal": {
+            "pixels": 5270,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 1.2383584020628269,
+            "error": -1
+          },
+          "mirror_bounce": {
+            "pixels": 4350,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 1.223787936374874,
+            "error": -1
+          }
+        }
+      },
+      "paths": 256,
+      "width": 384,
+      "height": 256,
+      "referenceSource": "live",
+      "fixture": "ac511af62f3b01ab1d589abeca89a3238bd5bd7cd85a99fa54094416b90e5ee0",
+      "camera": {
+        "id": "sobj_shot00000000000000000",
+        "kind": "camera",
+        "name": "shot",
+        "parent_id": null,
+        "order": 90,
+        "transform": {
+          "position": [
+            0.1,
+            1.2,
+            2.95
+          ],
+          "rotation": [
+            -0.061521,
+            0.014254,
+            0.000879,
+            0.998004
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "visible": true,
+        "locked": false,
+        "camera": {
+          "focal_mm": 35,
+          "exposure_mode": "manual",
+          "exposure_compensation": 0
+        }
+      },
+      "render": {
+        "mode": "lit",
+        "exposure_ev": 0,
+        "engine": "realtime_gi",
+        "resolution": "2k"
+      },
+      "sky": {
+        "kind": "color",
+        "color": "#14161a"
+      },
+      "regions": {
+        "floor_red_bleed": [
+          0.0133,
+          0.7091,
+          0.1823,
+          0.7894
+        ],
+        "white_cube_red_face": [
+          0.1339,
+          0.5251,
+          0.1891,
+          0.6971
+        ],
+        "checkerboard_edges": [
+          0.4418,
+          0.2523,
+          0.5972,
+          0.4678
+        ],
+        "medium_rough_metal": [
+          0.6733,
+          0.544,
+          0.8933,
+          0.7863
+        ],
+        "mirror_bounce": [
+          0.7373,
+          0.2716,
+          0.8691,
+          0.6132
+        ]
+      },
+      "refHash": "5f5d97734c6cd306d7f487dfe8fb1d301e0ff89f7d0d87b49df4933c51575d30"
+    },
+    "backlit-room": {
+      "mounted": true,
+      "trials": {
+        "16": {
+          "perFrame": {
+            "pixels": 98304,
+            "mean": 1.4524799448139067,
+            "peak": 3.2319130897521973,
+            "peakAt": [
+              283,
+              141
+            ],
+            "meanDiff": 0.10707598793215675,
+            "roi": {
+              "floor_in_shade": {
+                "pixels": 10120,
+                "overshoot": 0.5341099571694845,
+                "worst": [
+                  180,
+                  234
+                ],
+                "mean": 1.4676355879768552,
+                "reference": 1.5032017610731394,
+                "error": -0.023660279023950403
+              },
+              "far_wall": {
+                "pixels": 20790,
+                "overshoot": 0.9268949733851273,
+                "worst": [
+                  145,
+                  79
+                ],
+                "mean": 1.6618173124871614,
+                "reference": 1.7043790068554245,
+                "error": -0.02497196585798689
+              },
+              "sofa_face_to_lit_wall": {
+                "pixels": 2550,
+                "overshoot": 0.767357809265478,
+                "worst": [
+                  140,
+                  151
+                ],
+                "mean": 1.7682097702400357,
+                "reference": 1.829581690673673,
+                "error": -0.033544236229779756
+              },
+              "table_face_to_lit_wall": {
+                "pixels": 4004,
+                "overshoot": 0.782958259540306,
+                "worst": [
+                  314,
+                  164
+                ],
+                "mean": 2.150765630644518,
+                "reference": 2.231575468040578,
+                "error": -0.03621201189624779
+              }
+            }
+          },
+          "after": {
+            "pixels": 98304,
+            "mean": 1.4530624597825106,
+            "peak": 3.2234272956848145,
+            "peakAt": [
+              283,
+              141
+            ],
+            "meanDiff": 0.10732967403196127,
+            "roi": {
+              "floor_in_shade": {
+                "pixels": 10120,
+                "overshoot": 0.5347255539407247,
+                "worst": [
+                  180,
+                  234
+                ],
+                "mean": 1.4681370323649037,
+                "reference": 1.5032017610731394,
+                "error": -0.023326694803233128
+              },
+              "far_wall": {
+                "pixels": 20790,
+                "overshoot": 0.9276350246546585,
+                "worst": [
+                  145,
+                  79
+                ],
+                "mean": 1.6624138721770654,
+                "reference": 1.7043790068554245,
+                "error": -0.02462194999443512
+              },
+              "sofa_face_to_lit_wall": {
+                "pixels": 2550,
+                "overshoot": 0.7680222818454341,
+                "worst": [
+                  140,
+                  151
+                ],
+                "mean": 1.768820563765133,
+                "reference": 1.829581690673673,
+                "error": -0.03321039296483508
+              },
+              "table_face_to_lit_wall": {
+                "pixels": 4004,
+                "overshoot": 0.7837669753606185,
+                "worst": [
+                  314,
+                  164
+                ],
+                "mean": 2.1514142331454185,
+                "reference": 2.231575468040578,
+                "error": -0.03592136409598767
+              }
+            }
+          },
+          "rgbDifference": 0.0022352629937200472,
+          "peakSample": 11.6875
+        },
+        "64": {
+          "perFrame": {
+            "pixels": 98304,
+            "mean": 1.4523822102613242,
+            "peak": 2.8387529850006104,
+            "peakAt": [
+              283,
+              141
+            ],
+            "meanDiff": 0.08554899337001205,
+            "roi": {
+              "floor_in_shade": {
+                "pixels": 10120,
+                "overshoot": 0.44505594150002614,
+                "worst": [
+                  151,
+                  205
+                ],
+                "mean": 1.4669347747512487,
+                "reference": 1.5032017610731394,
+                "error": -0.024126492704478752
+              },
+              "far_wall": {
+                "pixels": 20790,
+                "overshoot": 0.58647782126969,
+                "worst": [
+                  214,
+                  92
+                ],
+                "mean": 1.6610239402097597,
+                "reference": 1.7043790068554245,
+                "error": -0.025437456382224943
+              },
+              "sofa_face_to_lit_wall": {
+                "pixels": 2550,
+                "overshoot": 0.5402944289029483,
+                "worst": [
+                  207,
+                  157
+                ],
+                "mean": 1.7663923779188417,
+                "reference": 1.829581690673673,
+                "error": -0.034537573849224734
+              },
+              "table_face_to_lit_wall": {
+                "pixels": 4004,
+                "overshoot": 0.5851441049438422,
+                "worst": [
+                  280,
+                  177
+                ],
+                "mean": 2.1515266170928053,
+                "reference": 2.231575468040578,
+                "error": -0.035871003286328196
+              }
+            }
+          },
+          "after": {
+            "pixels": 98304,
+            "mean": 1.452994189040813,
+            "peak": 2.793714761734009,
+            "peakAt": [
+              285,
+              141
+            ],
+            "meanDiff": 0.08567185440422814,
+            "roi": {
+              "floor_in_shade": {
+                "pixels": 10120,
+                "overshoot": 0.44554660693581716,
+                "worst": [
+                  151,
+                  205
+                ],
+                "mean": 1.4674361020326614,
+                "reference": 1.5032017610731394,
+                "error": -0.02379298638856353
+              },
+              "far_wall": {
+                "pixels": 20790,
+                "overshoot": 0.5870398930699219,
+                "worst": [
+                  214,
+                  92
+                ],
+                "mean": 1.6615896014108744,
+                "reference": 1.7043790068554245,
+                "error": -0.0251055694023693
+              },
+              "sofa_face_to_lit_wall": {
+                "pixels": 2550,
+                "overshoot": 0.5408565007031803,
+                "worst": [
+                  207,
+                  157
+                ],
+                "mean": 1.7670020117479213,
+                "reference": 1.829581690673673,
+                "error": -0.03420436444284125
+              },
+              "table_face_to_lit_wall": {
+                "pixels": 4004,
+                "overshoot": 0.582102549769888,
+                "worst": [
+                  323,
+                  145
+                ],
+                "mean": 2.15181247101023,
+                "reference": 2.231575468040578,
+                "error": -0.03574290817078374
+              }
+            }
+          },
+          "rgbDifference": 0.00192225863452577,
+          "peakSample": 11.6875
+        }
+      },
+      "baseline": {
+        "pixels": 98304,
+        "mean": 1.4730949053543252,
+        "peak": 2.893848180770874,
+        "peakAt": [
+          283,
+          141
+        ],
+        "meanDiff": 0.08652649902278763,
+        "roi": {
+          "floor_in_shade": {
+            "pixels": 10120,
+            "overshoot": 0.460201206471303,
+            "worst": [
+              184,
+              241
+            ],
+            "mean": 1.4650863016782543,
+            "reference": 1.5032017610731394,
+            "error": -0.025356183302815194
+          },
+          "far_wall": {
+            "pixels": 20790,
+            "overshoot": 0.6115732155437632,
+            "worst": [
+              164,
+              51
+            ],
+            "mean": 1.696850140608521,
+            "reference": 1.7043790068554245,
+            "error": -0.0044173662176199
+          },
+          "sofa_face_to_lit_wall": {
+            "pixels": 2550,
+            "overshoot": 0.6617947748225363,
+            "worst": [
+              141,
+              141
+            ],
+            "mean": 1.8602529893669428,
+            "reference": 1.829581690673673,
+            "error": 0.016764104521605816
+          },
+          "table_face_to_lit_wall": {
+            "pixels": 4004,
+            "overshoot": 0.7655909187579251,
+            "worst": [
+              323,
+              145
+            ],
+            "mean": 2.2643849719892613,
+            "reference": 2.231575468040578,
+            "error": 0.014702394975461441
+          }
+        }
+      },
+      "negative": {
+        "pixels": 98304,
+        "mean": 0,
+        "peak": 0,
+        "peakAt": [
+          0,
+          0
+        ],
+        "meanDiff": 1,
+        "roi": {
+          "floor_in_shade": {
+            "pixels": 10120,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 1.5032017610731394,
+            "error": -1
+          },
+          "far_wall": {
+            "pixels": 20790,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 1.7043790068554245,
+            "error": -1
+          },
+          "sofa_face_to_lit_wall": {
+            "pixels": 2550,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 1.829581690673673,
+            "error": -1
+          },
+          "table_face_to_lit_wall": {
+            "pixels": 4004,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 2.231575468040578,
+            "error": -1
+          }
+        }
+      },
+      "paths": 256,
+      "width": 384,
+      "height": 256,
+      "referenceSource": "live",
+      "fixture": "689153d96e7573b577bdb850f0106ce9bbb265633393857177e15527037d7a8d",
+      "camera": {
+        "parent_id": null,
+        "visible": true,
+        "locked": false,
+        "transform": {
+          "position": [
+            0,
+            1.4,
+            2.1
+          ],
+          "rotation": [
+            -0.087156,
+            0,
+            0,
+            0.996195
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "id": "sobj_shot00000000000000000",
+        "kind": "camera",
+        "name": "shot",
+        "order": 15,
+        "camera": {
+          "focal_mm": 24,
+          "exposure_mode": "manual",
+          "f_stop": 8,
+          "shutter_s": 0.008,
+          "iso": 100,
+          "exposure_compensation": 0
+        }
+      },
+      "render": {
+        "mode": "lit",
+        "exposure_ev": 0,
+        "engine": "realtime_gi",
+        "resolution": "2k",
+        "exposure_ev100": 15
+      },
+      "sky": {
+        "sun_mode": "manual",
+        "latitude_deg": 31.2304,
+        "longitude_deg": 121.4737,
+        "timezone": "Asia/Shanghai",
+        "place": "上海",
+        "local_time": "12:00",
+        "north_azimuth_deg": 180,
+        "sun_elevation_deg": 35,
+        "sun_azimuth_deg": 180,
+        "altitude_m": 0,
+        "air_density": 1,
+        "dust_density": 1,
+        "ozone_density": 1,
+        "sun_disc": true,
+        "sun_size_deg": 0.545,
+        "sun_strength": 1,
+        "sun_temperature_k": 6500,
+        "night": {
+          "moon": true,
+          "stars": true,
+          "milky_way": true,
+          "moon_strength": 1,
+          "moon_temperature_k": 6500,
+          "stars_strength": 1,
+          "stars_temperature_k": 6500,
+          "night_look": 1
+        },
+        "aerial_perspective": {
+          "enabled": true,
+          "distance_scale": 1
+        },
+        "kind": "physical",
+        "date": "2026-09-23"
+      },
+      "regions": {
+        "floor_in_shade": [
+          0.05,
+          0.8,
+          0.65,
+          0.97
+        ],
+        "far_wall": [
+          0.2,
+          0.05,
+          0.8,
+          0.4
+        ],
+        "sofa_face_to_lit_wall": [
+          0.34,
+          0.5,
+          0.56,
+          0.62
+        ],
+        "table_face_to_lit_wall": [
+          0.7,
+          0.55,
+          0.9,
+          0.75
+        ]
+      },
+      "refHash": "9d641a41b209304c4d4502981fbd9854b72cd0022f8bed7a0ddf8443d9990ce7"
+    },
+    "mirror-board": {
+      "mounted": true,
+      "trials": {
+        "16": {
+          "perFrame": {
+            "pixels": 63098,
+            "mean": 0.41840630523415767,
+            "peak": 1.1019912958145142,
+            "peakAt": [
+              246,
+              191
+            ],
+            "meanDiff": 0.05544978412226858,
+            "roi": {
+              "mirror": {
+                "pixels": 11088,
+                "overshoot": 0.1464279580288027,
+                "worst": [
+                  173,
+                  91
+                ],
+                "mean": 0.6169516154515193,
+                "reference": 0.6156242030750975,
+                "error": 0.002156205636151487
+              },
+              "ball": {
+                "pixels": 5994,
+                "overshoot": 0.31730174711617687,
+                "worst": [
+                  349,
+                  200
+                ],
+                "mean": 0.5540226128972846,
+                "reference": 0.5512048622206497,
+                "error": 0.005111984435846484
+              },
+              "floor_near": {
+                "pixels": 3114,
+                "overshoot": 0.06140929014361357,
+                "worst": [
+                  175,
+                  238
+                ],
+                "mean": 0.3265876156459195,
+                "reference": 0.3247374324270981,
+                "error": 0.005697474433399963
+              }
+            }
+          },
+          "after": {
+            "pixels": 63098,
+            "mean": 0.4183931682098138,
+            "peak": 1.0968137979507446,
+            "peakAt": [
+              246,
+              192
+            ],
+            "meanDiff": 0.056075796829801954,
+            "roi": {
+              "mirror": {
+                "pixels": 11088,
+                "overshoot": 0.14671876909066184,
+                "worst": [
+                  173,
+                  91
+                ],
+                "mean": 0.6171665669487411,
+                "reference": 0.6156242030750975,
+                "error": 0.002505365880579813
+              },
+              "ball": {
+                "pixels": 5994,
+                "overshoot": 0.5011713474121974,
+                "worst": [
+                  349,
+                  200
+                ],
+                "mean": 0.5542859743247638,
+                "reference": 0.5512048622206497,
+                "error": 0.0055897767151422695
+              },
+              "floor_near": {
+                "pixels": 3114,
+                "overshoot": 0.06156268269694304,
+                "worst": [
+                  175,
+                  238
+                ],
+                "mean": 0.32670603854271874,
+                "reference": 0.3247374324270981,
+                "error": 0.006062147196604917
+              }
+            }
+          },
+          "rgbDifference": 0.002736705918878498,
+          "peakSample": 2.470703125
+        },
+        "64": {
+          "perFrame": {
+            "pixels": 63098,
+            "mean": 0.4180799435499791,
+            "peak": 1.0742158889770508,
+            "peakAt": [
+              246,
+              192
+            ],
+            "meanDiff": 0.044504423627700566,
+            "roi": {
+              "mirror": {
+                "pixels": 11088,
+                "overshoot": 0.10732785880300666,
+                "worst": [
+                  164,
+                  103
+                ],
+                "mean": 0.6167921499842388,
+                "reference": 0.6156242030750975,
+                "error": 0.0018971751001786163
+              },
+              "ball": {
+                "pixels": 5994,
+                "overshoot": 0.24231791659726548,
+                "worst": [
+                  351,
+                  197
+                ],
+                "mean": 0.5534591357141961,
+                "reference": 0.5512048622206497,
+                "error": 0.004089719899176281
+              },
+              "floor_near": {
+                "pixels": 3114,
+                "overshoot": 0.047382475565039994,
+                "worst": [
+                  81,
+                  237
+                ],
+                "mean": 0.3259627787957378,
+                "reference": 0.3247374324270981,
+                "error": 0.003773345005167572
+              }
+            }
+          },
+          "after": {
+            "pixels": 63098,
+            "mean": 0.4172822219411478,
+            "peak": 1.0668033361434937,
+            "peakAt": [
+              246,
+              192
+            ],
+            "meanDiff": 0.04729459095945807,
+            "roi": {
+              "mirror": {
+                "pixels": 11088,
+                "overshoot": 0.10755602538320685,
+                "worst": [
+                  164,
+                  103
+                ],
+                "mean": 0.6170072714525341,
+                "reference": 0.6156242030750975,
+                "error": 0.002246611440109181
+              },
+              "ball": {
+                "pixels": 5994,
+                "overshoot": 0.397687670501797,
+                "worst": [
+                  349,
+                  200
+                ],
+                "mean": 0.5536936626489615,
+                "reference": 0.5512048622206497,
+                "error": 0.00451520042527398
+              },
+              "floor_near": {
+                "pixels": 3114,
+                "overshoot": 0.04749593300636995,
+                "worst": [
+                  81,
+                  237
+                ],
+                "mean": 0.3260812491140231,
+                "reference": 0.3247374324270981,
+                "error": 0.004138163798614869
+              }
+            }
+          },
+          "rgbDifference": 0.0018636689975651457,
+          "peakSample": 2.470703125
+        }
+      },
+      "baseline": {
+        "pixels": 63098,
+        "mean": 0.43253576779989755,
+        "peak": 1.0056860446929932,
+        "peakAt": [
+          342,
+          207
+        ],
+        "meanDiff": 0.07090741990170846,
+        "roi": {
+          "mirror": {
+            "pixels": 11088,
+            "overshoot": 0.1397373068905703,
+            "worst": [
+              183,
+              88
+            ],
+            "mean": 0.6379767270600167,
+            "reference": 0.6156242030750975,
+            "error": 0.03630871540343361
+          },
+          "ball": {
+            "pixels": 5994,
+            "overshoot": 0.2933348363133713,
+            "worst": [
+              286,
+              208
+            ],
+            "mean": 0.5717358412317407,
+            "reference": 0.5512048622206497,
+            "error": 0.03724745628762682
+          },
+          "floor_near": {
+            "pixels": 3114,
+            "overshoot": 0.05261594219025362,
+            "worst": [
+              81,
+              237
+            ],
+            "mean": 0.33477825702538305,
+            "reference": 0.3247374324270981,
+            "error": 0.030919825051394456
+          }
+        }
+      },
+      "negative": {
+        "pixels": 63098,
+        "mean": 0,
+        "peak": 0,
+        "peakAt": [
+          0,
+          0
+        ],
+        "meanDiff": 1,
+        "roi": {
+          "mirror": {
+            "pixels": 11088,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 0.6156242030750975,
+            "error": -1
+          },
+          "ball": {
+            "pixels": 5994,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 0.5512048622206497,
+            "error": -1
+          },
+          "floor_near": {
+            "pixels": 3114,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 0.3247374324270981,
+            "error": -1
+          }
+        }
+      },
+      "paths": 256,
+      "width": 384,
+      "height": 256,
+      "referenceSource": "live",
+      "fixture": "6ef73b851bb49c7eea1b8357020448427e89456dbc080a51dc9b0e4665468a58",
+      "camera": {
+        "parent_id": null,
+        "visible": true,
+        "locked": false,
+        "transform": {
+          "position": [
+            0,
+            1.2,
+            2.2
+          ],
+          "rotation": [
+            -0.052336,
+            0,
+            0,
+            0.99863
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "id": "sobj_shot00000000000000000",
+        "kind": "camera",
+        "name": "shot",
+        "order": 12,
+        "camera": {
+          "focal_mm": 35,
+          "exposure_mode": "manual",
+          "f_stop": 16,
+          "shutter_s": 0.008,
+          "iso": 100,
+          "exposure_compensation": 0
+        }
+      },
+      "render": {
+        "mode": "lit",
+        "exposure_ev": 0,
+        "engine": "realtime_gi",
+        "resolution": "2k",
+        "exposure_ev100": 15
+      },
+      "sky": {
+        "sun_mode": "manual",
+        "latitude_deg": 31.2304,
+        "longitude_deg": 121.4737,
+        "timezone": "Asia/Shanghai",
+        "place": "上海",
+        "local_time": "12:00",
+        "north_azimuth_deg": 180,
+        "sun_elevation_deg": 45,
+        "sun_azimuth_deg": 135,
+        "altitude_m": 0,
+        "air_density": 1,
+        "dust_density": 1,
+        "ozone_density": 1,
+        "sun_disc": true,
+        "sun_size_deg": 0.545,
+        "sun_strength": 1,
+        "sun_temperature_k": 6500,
+        "night": {
+          "moon": true,
+          "stars": true,
+          "milky_way": true,
+          "moon_strength": 1,
+          "moon_temperature_k": 6500,
+          "stars_strength": 1,
+          "stars_temperature_k": 6500,
+          "night_look": 1
+        },
+        "aerial_perspective": {
+          "enabled": true,
+          "distance_scale": 1
+        },
+        "kind": "physical",
+        "date": "2026-09-23"
+      },
+      "regions": {
+        "mirror": [
+          0.37,
+          0.22,
+          0.63,
+          0.66
+        ],
+        "ball": [
+          0.71,
+          0.53,
+          0.92,
+          0.82
+        ],
+        "floor_near": [
+          0.05,
+          0.92,
+          0.5,
+          0.99
+        ]
+      },
+      "refHash": "312750972016d0ff495c698eb394fb57bd5ce6fc04eb5f237a216b2ac739b633"
+    },
+    "heldout-corridor": {
+      "mounted": true,
+      "trials": {
+        "16": {
+          "perFrame": {
+            "pixels": 97325,
+            "mean": 0.6345566491166026,
+            "peak": 6.82111120223999,
+            "peakAt": [
+              147,
+              60
+            ],
+            "meanDiff": 0.1679913193512013,
+            "roi": {
+              "shaded_near_wall": {
+                "pixels": 6893,
+                "overshoot": 0.24511946646596106,
+                "worst": [
+                  44,
+                  173
+                ],
+                "mean": 0.25147705470791026,
+                "reference": 0.25725754702730086,
+                "error": -0.02246967051573856
+              },
+              "shaded_floor": {
+                "pixels": 6929,
+                "overshoot": 0.6798888961028691,
+                "worst": [
+                  187,
+                  222
+                ],
+                "mean": 1.2262100238900866,
+                "reference": 1.1590499137797037,
+                "error": 0.057944105177810235
+              },
+              "lit_bounce_wall": {
+                "pixels": 7452,
+                "overshoot": 0.3405346524680841,
+                "worst": [
+                  285,
+                  117
+                ],
+                "mean": 0.355669038069309,
+                "reference": 0.36349712092872855,
+                "error": -0.021535474172172164
+              },
+              "ceiling_seam": {
+                "pixels": 5070,
+                "overshoot": 1.0266611048737073,
+                "worst": [
+                  208,
+                  12
+                ],
+                "mean": 1.1086716660792542,
+                "reference": 1.0138864348776646,
+                "error": 0.09348702965241484
+              }
+            }
+          },
+          "after": {
+            "pixels": 97325,
+            "mean": 0.6344451361521026,
+            "peak": 5.69788122177124,
+            "peakAt": [
+              144,
+              57
+            ],
+            "meanDiff": 0.16979545260864434,
+            "roi": {
+              "shaded_near_wall": {
+                "pixels": 6893,
+                "overshoot": 0.2452145656767002,
+                "worst": [
+                  44,
+                  173
+                ],
+                "mean": 0.25156557808571933,
+                "reference": 0.25725754702730086,
+                "error": -0.02212556641138086
+              },
+              "shaded_floor": {
+                "pixels": 6929,
+                "overshoot": 0.6804820815276738,
+                "worst": [
+                  187,
+                  222
+                ],
+                "mean": 1.2269268156878617,
+                "reference": 1.1590499137797037,
+                "error": 0.05856253566061609
+              },
+              "lit_bounce_wall": {
+                "pixels": 7452,
+                "overshoot": 0.3408948433364618,
+                "worst": [
+                  285,
+                  117
+                ],
+                "mean": 0.35579391972622243,
+                "reference": 0.36349712092872855,
+                "error": -0.02119191806203191
+              },
+              "ceiling_seam": {
+                "pixels": 5070,
+                "overshoot": 1.0276083418884778,
+                "worst": [
+                  208,
+                  12
+                ],
+                "mean": 1.1089422897062828,
+                "reference": 1.0138864348776646,
+                "error": 0.09375394675251525
+              }
+            }
+          },
+          "rgbDifference": 0.003922240987642601,
+          "peakSample": 18.15625
+        },
+        "64": {
+          "perFrame": {
+            "pixels": 97325,
+            "mean": 0.6345015509103155,
+            "peak": 6.66847562789917,
+            "peakAt": [
+              147,
+              60
+            ],
+            "meanDiff": 0.14393699569091462,
+            "roi": {
+              "shaded_near_wall": {
+                "pixels": 6893,
+                "overshoot": 0.16298971491907763,
+                "worst": [
+                  57,
+                  127
+                ],
+                "mean": 0.25187264947064225,
+                "reference": 0.25725754702730086,
+                "error": -0.020931932294632083
+              },
+              "shaded_floor": {
+                "pixels": 6929,
+                "overshoot": 0.6132027953678161,
+                "worst": [
+                  224,
+                  206
+                ],
+                "mean": 1.226248379582226,
+                "reference": 1.1590499137797037,
+                "error": 0.0579771975336123
+              },
+              "lit_bounce_wall": {
+                "pixels": 7452,
+                "overshoot": 0.2498476058710632,
+                "worst": [
+                  313,
+                  89
+                ],
+                "mean": 0.35628472661706495,
+                "reference": 0.36349712092872855,
+                "error": -0.019841682083302503
+              },
+              "ceiling_seam": {
+                "pixels": 5070,
+                "overshoot": 0.8915841771230025,
+                "worst": [
+                  238,
+                  35
+                ],
+                "mean": 1.1085079918011171,
+                "reference": 1.0138864348776646,
+                "error": 0.09332559709694643
+              }
+            }
+          },
+          "after": {
+            "pixels": 97325,
+            "mean": 0.6343507598316397,
+            "peak": 5.57584810256958,
+            "peakAt": [
+              151,
+              64
+            ],
+            "meanDiff": 0.14592325802776585,
+            "roi": {
+              "shaded_near_wall": {
+                "pixels": 6893,
+                "overshoot": 0.16310439425562548,
+                "worst": [
+                  57,
+                  127
+                ],
+                "mean": 0.25196141259004085,
+                "reference": 0.25725754702730086,
+                "error": -0.020586896277518973
+              },
+              "shaded_floor": {
+                "pixels": 6929,
+                "overshoot": 0.6383046531606937,
+                "worst": [
+                  236,
+                  207
+                ],
+                "mean": 1.226951539262684,
+                "reference": 1.1590499137797037,
+                "error": 0.05858386655804204
+              },
+              "lit_bounce_wall": {
+                "pixels": 7452,
+                "overshoot": 0.25001551215539547,
+                "worst": [
+                  313,
+                  89
+                ],
+                "mean": 0.3564098068621456,
+                "reference": 0.36349712092872855,
+                "error": -0.01949757964650456
+              },
+              "ceiling_seam": {
+                "pixels": 5070,
+                "overshoot": 0.8924827767476363,
+                "worst": [
+                  238,
+                  35
+                ],
+                "mean": 1.1088410498592745,
+                "reference": 1.0138864348776646,
+                "error": 0.09365409351104192
+              }
+            }
+          },
+          "rgbDifference": 0.0035918587731270982,
+          "peakSample": 18.6875
+        }
+      },
+      "baseline": {
+        "pixels": 97325,
+        "mean": 0.6076645803975165,
+        "peak": 4.004464149475098,
+        "peakAt": [
+          152,
+          66
+        ],
+        "meanDiff": 0.26308823838431095,
+        "roi": {
+          "shaded_near_wall": {
+            "pixels": 6893,
+            "overshoot": 0.1035384018856626,
+            "worst": [
+              58,
+              131
+            ],
+            "mean": 0.203272874110516,
+            "reference": 0.25725754702730086,
+            "error": -0.20984679960061903
+          },
+          "shaded_floor": {
+            "pixels": 6929,
+            "overshoot": 1.1516991893042392,
+            "worst": [
+              234,
+              205
+            ],
+            "mean": 1.0285397790730437,
+            "reference": 1.1590499137797037,
+            "error": -0.1126009614901412
+          },
+          "lit_bounce_wall": {
+            "pixels": 7452,
+            "overshoot": 0.2055743740110501,
+            "worst": [
+              289,
+              99
+            ],
+            "mean": 0.28690932223586324,
+            "reference": 0.36349712092872855,
+            "error": -0.2106971260107504
+          },
+          "ceiling_seam": {
+            "pixels": 5070,
+            "overshoot": 1.2506237922753458,
+            "worst": [
+              154,
+              15
+            ],
+            "mean": 1.1511874680747176,
+            "reference": 1.0138864348776646,
+            "error": 0.13542052489697198
+          }
+        }
+      },
+      "negative": {
+        "pixels": 97325,
+        "mean": 0,
+        "peak": 0,
+        "peakAt": [
+          0,
+          0
+        ],
+        "meanDiff": 1,
+        "roi": {
+          "shaded_near_wall": {
+            "pixels": 6893,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 0.25725754702730086,
+            "error": -1
+          },
+          "shaded_floor": {
+            "pixels": 6929,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 1.1590499137797037,
+            "error": -1
+          },
+          "lit_bounce_wall": {
+            "pixels": 7452,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 0.36349712092872855,
+            "error": -1
+          },
+          "ceiling_seam": {
+            "pixels": 5070,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 1.0138864348776646,
+            "error": -1
+          }
+        }
+      },
+      "paths": 256,
+      "width": 384,
+      "height": 256,
+      "referenceSource": "live",
+      "fixture": "a5b8bb6658ecd912eab1f2452d32bb4bd78689550dfec6162cdf0d2116934a0d",
+      "camera": {
+        "id": "sobj_q2c_cam00000000000000",
+        "kind": "camera",
+        "name": "shot",
+        "parent_id": null,
+        "order": 10,
+        "visible": true,
+        "locked": false,
+        "transform": {
+          "position": [
+            0.05,
+            1.4,
+            2.05
+          ],
+          "rotation": [
+            -0.020518698771330873,
+            0.01779600617760177,
+            0.00036528567766116993,
+            0.9996310077879897
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "camera": {
+          "focal_mm": 24,
+          "exposure_mode": "manual",
+          "f_stop": 4,
+          "shutter_s": 0.004,
+          "iso": 100,
+          "exposure_compensation": 0
+        }
+      },
+      "render": {
+        "mode": "lit",
+        "exposure_ev": 0,
+        "engine": "realtime_gi",
+        "resolution": "2k",
+        "exposure_ev100": 15
+      },
+      "sky": {
+        "sun_mode": "manual",
+        "latitude_deg": 31.2304,
+        "longitude_deg": 121.4737,
+        "timezone": "Asia/Shanghai",
+        "place": "上海",
+        "local_time": "12:00",
+        "north_azimuth_deg": 180,
+        "sun_elevation_deg": 40,
+        "sun_azimuth_deg": 270,
+        "altitude_m": 0,
+        "air_density": 1,
+        "dust_density": 1,
+        "ozone_density": 1,
+        "sun_disc": true,
+        "sun_size_deg": 0.545,
+        "sun_strength": 1,
+        "sun_temperature_k": 6500,
+        "night": {
+          "moon": true,
+          "stars": true,
+          "milky_way": true,
+          "moon_strength": 1,
+          "moon_temperature_k": 6500,
+          "stars_strength": 1,
+          "stars_temperature_k": 6500,
+          "night_look": 1
+        },
+        "aerial_perspective": {
+          "enabled": true,
+          "distance_scale": 1
+        },
+        "kind": "physical",
+        "date": "2026-09-23"
+      },
+      "regions": {
+        "shaded_near_wall": [
+          0.06,
+          0.28,
+          0.22,
+          0.72
+        ],
+        "shaded_floor": [
+          0.28,
+          0.78,
+          0.72,
+          0.94
+        ],
+        "lit_bounce_wall": [
+          0.74,
+          0.28,
+          0.92,
+          0.7
+        ],
+        "ceiling_seam": [
+          0.28,
+          0.04,
+          0.72,
+          0.16
+        ]
+      },
+      "refHash": "d41d0fc772e1000e0bc63a36fa1d348e27ca331559ef00990436d1111ed40fed"
+    },
+    "physical-noon": {
+      "mounted": true,
+      "trials": {
+        "16": {
+          "perFrame": {
+            "pixels": 86870,
+            "mean": 0.710677790413816,
+            "peak": 1.6149487495422363,
+            "peakAt": [
+              199,
+              182
+            ],
+            "meanDiff": 0.04418036700934011,
+            "roi": {
+              "wall": {
+                "pixels": 4576,
+                "overshoot": 0.20353790058496335,
+                "worst": [
+                  207,
+                  57
+                ],
+                "mean": 0.9570763166603091,
+                "reference": 0.9572596836330328,
+                "error": -0.00019155405357484945
+              },
+              "white_box_front": {
+                "pixels": 2550,
+                "overshoot": 0.1540073101601529,
+                "worst": [
+                  92,
+                  103
+                ],
+                "mean": 1.0920609488440496,
+                "reference": 1.1333838640513214,
+                "error": -0.03645977017844737
+              },
+              "crate_front": {
+                "pixels": 2279,
+                "overshoot": 0.15238170790632044,
+                "worst": [
+                  295,
+                  119
+                ],
+                "mean": 1.0591892056843857,
+                "reference": 1.0583052500199686,
+                "error": 0.0008352558625221995
+              },
+              "ground_in_front": {
+                "pixels": 5202,
+                "overshoot": 0.056707290616056116,
+                "worst": [
+                  147,
+                  220
+                ],
+                "mean": 0.3649128533782339,
+                "reference": 0.3670182933613209,
+                "error": -0.005736607741822386
+              }
+            }
+          },
+          "after": {
+            "pixels": 86870,
+            "mean": 0.7105586506332848,
+            "peak": 1.615348219871521,
+            "peakAt": [
+              199,
+              182
+            ],
+            "meanDiff": 0.04527007208574955,
+            "roi": {
+              "wall": {
+                "pixels": 4576,
+                "overshoot": 0.20393069519403317,
+                "worst": [
+                  207,
+                  57
+                ],
+                "mean": 0.9574189624403948,
+                "reference": 0.9572596836330328,
+                "error": 0.00016639038505994463
+              },
+              "white_box_front": {
+                "pixels": 2550,
+                "overshoot": 0.1543725674233365,
+                "worst": [
+                  92,
+                  103
+                ],
+                "mean": 1.0924635287125906,
+                "reference": 1.1333838640513214,
+                "error": -0.03610456848437882
+              },
+              "crate_front": {
+                "pixels": 2279,
+                "overshoot": 0.1528112189765719,
+                "worst": [
+                  295,
+                  119
+                ],
+                "mean": 1.0592531080882033,
+                "reference": 1.0583052500199686,
+                "error": 0.000895637688858697
+              },
+              "ground_in_front": {
+                "pixels": 5202,
+                "overshoot": 0.05684298058988729,
+                "worst": [
+                  147,
+                  220
+                ],
+                "mean": 0.3650408034735302,
+                "reference": 0.3670182933613209,
+                "error": -0.005387987257201909
+              }
+            }
+          },
+          "rgbDifference": 0.002772048109329046,
+          "peakSample": 2.10546875
+        },
+        "64": {
+          "perFrame": {
+            "pixels": 86870,
+            "mean": 0.710380795957737,
+            "peak": 1.5742801427841187,
+            "peakAt": [
+              185,
+              180
+            ],
+            "meanDiff": 0.03763410208206849,
+            "roi": {
+              "wall": {
+                "pixels": 4576,
+                "overshoot": 0.14525463117959836,
+                "worst": [
+                  207,
+                  57
+                ],
+                "mean": 0.9585276110475505,
+                "reference": 0.9572596836330328,
+                "error": 0.0013245386139166815
+              },
+              "white_box_front": {
+                "pixels": 2550,
+                "overshoot": 0.13900640114723584,
+                "worst": [
+                  55,
+                  117
+                ],
+                "mean": 1.094417000798618,
+                "reference": 1.1333838640513214,
+                "error": -0.034380993490956135
+              },
+              "crate_front": {
+                "pixels": 2279,
+                "overshoot": 0.13642563486725023,
+                "worst": [
+                  294,
+                  157
+                ],
+                "mean": 1.0586745990844817,
+                "reference": 1.0583052500199686,
+                "error": 0.00034900050293251716
+              },
+              "ground_in_front": {
+                "pixels": 5202,
+                "overshoot": 0.04264186682327509,
+                "worst": [
+                  120,
+                  209
+                ],
+                "mean": 0.3653136642906859,
+                "reference": 0.3670182933613209,
+                "error": -0.00464453435010892
+              }
+            }
+          },
+          "after": {
+            "pixels": 86870,
+            "mean": 0.7102564842531208,
+            "peak": 1.574784755706787,
+            "peakAt": [
+              185,
+              180
+            ],
+            "meanDiff": 0.0388693847733423,
+            "roi": {
+              "wall": {
+                "pixels": 4576,
+                "overshoot": 0.14556594623926022,
+                "worst": [
+                  207,
+                  57
+                ],
+                "mean": 0.9588721467090862,
+                "reference": 0.9572596836330328,
+                "error": 0.0016844573145853303
+              },
+              "white_box_front": {
+                "pixels": 2550,
+                "overshoot": 0.13937106236397168,
+                "worst": [
+                  55,
+                  117
+                ],
+                "mean": 1.0948205776775584,
+                "reference": 1.1333838640513214,
+                "error": -0.03402491212105052
+              },
+              "crate_front": {
+                "pixels": 2279,
+                "overshoot": 0.1368408408227556,
+                "worst": [
+                  294,
+                  157
+                ],
+                "mean": 1.058639002453083,
+                "reference": 1.0583052500199686,
+                "error": 0.00031536499805540075
+              },
+              "ground_in_front": {
+                "pixels": 5202,
+                "overshoot": 0.04276483120544672,
+                "worst": [
+                  120,
+                  209
+                ],
+                "mean": 0.36544168445180353,
+                "reference": 0.3670182933613209,
+                "error": -0.004295722959959614
+              }
+            }
+          },
+          "rgbDifference": 0.0028635668099306643,
+          "peakSample": 2.10546875
+        }
+      },
+      "baseline": {
+        "pixels": 86870,
+        "mean": 0.6946350622845421,
+        "peak": 1.5416423082351685,
+        "peakAt": [
+          189,
+          111
+        ],
+        "meanDiff": 0.066849294178058,
+        "roi": {
+          "wall": {
+            "pixels": 4576,
+            "overshoot": 0.1303197933614526,
+            "worst": [
+              207,
+              57
+            ],
+            "mean": 0.9458884923373694,
+            "reference": 0.9572596836330328,
+            "error": -0.011878899205811089
+          },
+          "white_box_front": {
+            "pixels": 2550,
+            "overshoot": 0.17350398946618317,
+            "worst": [
+              92,
+              103
+            ],
+            "mean": 1.10504378973269,
+            "reference": 1.1333838640513214,
+            "error": -0.02500483306452661
+          },
+          "crate_front": {
+            "pixels": 2279,
+            "overshoot": 0.18114535684520106,
+            "worst": [
+              265,
+              117
+            ],
+            "mean": 1.094728962482722,
+            "reference": 1.0583052500199686,
+            "error": 0.03441701953388798
+          },
+          "ground_in_front": {
+            "pixels": 5202,
+            "overshoot": 0.04589788975342035,
+            "worst": [
+              120,
+              209
+            ],
+            "mean": 0.3802502931527842,
+            "reference": 0.3670182933613209,
+            "error": 0.036052698273643546
+          }
+        }
+      },
+      "negative": {
+        "pixels": 86870,
+        "mean": 0,
+        "peak": 0,
+        "peakAt": [
+          0,
+          0
+        ],
+        "meanDiff": 1,
+        "roi": {
+          "wall": {
+            "pixels": 4576,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 0.9572596836330328,
+            "error": -1
+          },
+          "white_box_front": {
+            "pixels": 2550,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 1.1333838640513214,
+            "error": -1
+          },
+          "crate_front": {
+            "pixels": 2279,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 1.0583052500199686,
+            "error": -1
+          },
+          "ground_in_front": {
+            "pixels": 5202,
+            "overshoot": 0,
+            "worst": null,
+            "mean": 0,
+            "reference": 0.3670182933613209,
+            "error": -1
+          }
+        }
+      },
+      "paths": 256,
+      "width": 384,
+      "height": 256,
+      "referenceSource": "live",
+      "fixture": "f66a252b017d4ff0d721fcc26fd0fb0118b57017d9a66e4d570593960af24cc7",
+      "camera": {
+        "parent_id": null,
+        "visible": true,
+        "locked": false,
+        "transform": {
+          "position": [
+            0,
+            1.4,
+            7
+          ],
+          "rotation": [
+            -0.069756,
+            0,
+            0,
+            0.997564
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "id": "sobj_shot00000000000000000",
+        "kind": "camera",
+        "name": "shot",
+        "order": 20,
+        "camera": {
+          "focal_mm": 50,
+          "f_stop": 16,
+          "shutter_s": 0.008,
+          "iso": 100,
+          "exposure_mode": "manual",
+          "exposure_compensation": 0
+        }
+      },
+      "render": {
+        "mode": "lit",
+        "exposure_ev": 0,
+        "engine": "realtime_gi",
+        "resolution": "2k",
+        "exposure_ev100": 15
+      },
+      "sky": {
+        "sun_mode": "location",
+        "latitude_deg": 31.2304,
+        "longitude_deg": 121.4737,
+        "timezone": "Asia/Shanghai",
+        "place": "上海",
+        "local_time": "12:00",
+        "north_azimuth_deg": 180,
+        "sun_elevation_deg": 35,
+        "sun_azimuth_deg": 135,
+        "altitude_m": 0,
+        "air_density": 1,
+        "dust_density": 1,
+        "ozone_density": 1,
+        "sun_disc": true,
+        "sun_size_deg": 0.545,
+        "sun_strength": 1,
+        "sun_temperature_k": 6500,
+        "night": {
+          "moon": true,
+          "stars": true,
+          "milky_way": true,
+          "moon_strength": 1,
+          "moon_temperature_k": 6500,
+          "stars_strength": 1,
+          "stars_temperature_k": 6500,
+          "night_look": 1
+        },
+        "aerial_perspective": {
+          "enabled": true,
+          "distance_scale": 1
+        },
+        "kind": "physical",
+        "date": "2026-09-23"
+      },
+      "regions": {
+        "wall": [
+          0.33,
+          0.08,
+          0.6,
+          0.25
+        ],
+        "white_box_front": [
+          0.12,
+          0.4,
+          0.25,
+          0.6
+        ],
+        "crate_front": [
+          0.68,
+          0.45,
+          0.82,
+          0.62
+        ],
+        "ground_in_front": [
+          0.3,
+          0.82,
+          0.7,
+          0.95
+        ]
+      },
+      "refHash": "9be9c98fc3e886b4bee464af52a7204511fad1920ea67d11a34665e2ec99dd41"
+    }
+  },
+  "failures": [],
+  "mode": "production",
+  "diagnosticOnly": false
+}

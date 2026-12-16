@@ -28,6 +28,9 @@ var/
 .agents/
 .cursor/
 
+# Google Stitch
+.stitch/cache/
+
 # >>> lti managed ignore rules
 # Versioned workflow artifacts; machine state stays local.
 !/.lti/

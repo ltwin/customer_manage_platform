@@ -6,7 +6,7 @@ import type { SceneModel } from '../models/cache.ts'
 import { DEFAULT_EXPORT_REFLECT_MODE, drawnFrames, effectiveEngine, engineOf, PROBE_WARMUP, softShadowsIn, traceWaitMs, type ImageType, type Use } from '../render/engines.ts'
 import { frameExposure } from '../render/litLook.ts'
 import { applyExposure, preExposure, sceneLowSun, sceneLux } from '../world/exposure.ts'
-import { runExportPreCaptureFrames, SceneRenderer } from '../render/sceneRenderer.ts'
+import { runExportCaptureLoop, SceneRenderer } from '../render/sceneRenderer.ts'
 import { createRenderer, DeviceLostError, gpuOf, gpuTestHooks, type SceneGPU } from '../render/gpu.ts'
 import { LineRenderer } from '../render/lineArt.ts'
 import { TraceNotReady, traceBase } from '../render/trace/base.ts'
@@ -72,6 +72,11 @@ export type Shooter = {
   readonly maxTextureSize: number
   /** Whether the lit look's pictures draw the world-space layer (its time limit counts it: engines.ts shotBudgetMs). */
   readonly world: boolean
+  /** Whether any shot on this shooter fell back from traced shadows to conventional shadow maps (Q4 J6). */
+  readonly shadowFallback?: boolean
+  readonly finalGatherFallback?: boolean
+  /** At least one completed lit picture lost the shared trace layer. */
+  readonly sharedTraceFallback?: boolean
   /** Diagnostic snapshot of this shooter's real GPU and (for lit + realtime_gi) completed world-space trace state. */
   capability?(look: Look): RenderCapability
   /**
@@ -168,7 +173,13 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
   const root = createRoot(canvas)
   let line: LineRenderer | null = null
   let gpu: SceneGPU | null = null
+  let retained: SceneRenderer | null = null
+  const releasePicture = () => {
+    retained?.dispose()
+    retained = null
+  }
   const close = () => {
+    releasePicture()
     line?.dispose()
     root.unmount()
     // Give the device back now rather than when the canvas is collected.
@@ -212,10 +223,18 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
     await g.compile(three, camera)
     await traceReady(look)
     let mounted = look
+    let shadowFallback = false
+    let finalGatherFallback = false
+    let sharedTraceFallback = false
     return {
       maxTextureSize: g.maxTextureSize,
       get world() {
         return traced(mounted) && traceBase(g, three, { incremental: false }).state.state === 'ready'
+      },
+      get finalGatherFallback() { return finalGatherFallback },
+      get sharedTraceFallback() { return sharedTraceFallback },
+      get shadowFallback() {
+        return shadowFallback
       },
       capability(forLook) {
         const trace = traced(forLook) ? traceBase(g, three, { incremental: false }).state : null
@@ -223,6 +242,7 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
       },
       async setLook(next) {
         if (next === mounted) return
+        releasePicture()
         if (next === 'lit') images ??= await holdImages(scene)
         await mount(next)
         mounted = next
@@ -231,6 +251,7 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
       },
       async setScene(next) {
         if (next === scene) return
+        releasePicture()
         await loadNightAssets(next).catch((err: unknown) => {
           console.warn('night sky: an asset did not load', err)
           throw new Error(NIGHT_ASSETS_FAILED)
@@ -258,15 +279,21 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
         camera.updateProjectionMatrix()
         camera.updateMatrixWorld()
         g.resetFrames()
-        // Every picture gets a pipeline of its own: nodes that keep state between frames start afresh.
-        const picture = options.kind === 'line' ? null : new SceneRenderer(g, three, camera)
+        // Reuse compilation only within this shooter. No temporal state or probe volume survives the shot.
+        if (options.kind !== 'lit') releasePicture()
+        const picture = options.kind === 'line' ? null : retained ?? new SceneRenderer(g, three, camera)
+        retained = null
+        let completed = false
         const engine = options.kind === 'line' ? 'workbench' : effectiveEngine(engineOf(scene.render), options.kind, true)
         const soft = options.kind === 'lit' && softShadowsIn(scene)
         const reflectMode = gpuTestHooks.exportReflectMode ?? DEFAULT_EXPORT_REFLECT_MODE
         const frames = drawnFrames(engine, options.use ?? 'export', soft, reflectMode)
         // The workbench's frames see one camera: after the first, the shadow maps are what they were, only the
         // kernels turn (scene-light-radius design「workbench 的出图累积」). Drawn again once the picture is done.
-        const freezes = engine === 'workbench' && frames > 1
+        // Static multi-frame shots (workbench & realtime_gi) render shadow depth maps once on frame 1
+        // (unjittered warmup frame k=-2 in GI) and freeze them across remaining accumulation frames so
+        // prepass/glass/VolumeNode reuse the maps without redundant per-frame shadow-map passes.
+        const freezes = frames > 1
         const transparent = options.use !== 'view' && options.kind !== 'line' && (options.transparent ?? (scene.render.transparent_background === true))
         const frame = {
           width,
@@ -308,38 +335,50 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
           await picture?.prepare(camera, frame)
           if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
           const trackExportGI = picture !== null && engine === 'realtime_gi' && frame.accumulate
-          await runExportPreCaptureFrames({
+          const { result: shot } = await runExportCaptureLoop({
             frames,
             trackExportGI,
             drawnExportCount: () => picture?.drawnExportCount ?? 0,
+            allowOverlap: () => picture?.canOverlapSamples ?? false,
+            exportGeneration: () => picture?.exportGeneration ?? 0,
             drawOne: () => {
               g.advanceFrame()
               picture!.render(camera, frame)
               if (freezes && !thaw.undo) thaw.undo = freezeShadows(three)
             },
+            captureFinal: () =>
+              g.capture(
+                () => {
+                  g.advanceFrame()
+                  if (picture) {
+                    picture.render(camera, frame)
+                  } else {
+                    g.renderer.setPixelRatio(1)
+                    g.renderer.setSize(width, height, false)
+                    line ??= new LineRenderer()
+                    line.render(g, three, camera, width, height)
+                  }
+                },
+                options.type,
+                options.type === 'image/png' ? undefined : (options.quality ?? jpegQuality),
+              ),
             settle: () => g.settle(),
+            waitWatchedPipelines: () => g.waitWatchedPipelines(),
+            checkFallback: () => picture?.checkFallback() ?? false,
+            fallbackDomains: () => picture?.fallbackDomains ?? 0,
+            onRetry: () => {
+              // A rebuilt graph starts at k = -2, but SSGI and SSR also sample Three's
+              // frame counter. Rewind that clock to the end of warm-up, keeping the frozen probes.
+              thaw.undo?.()
+              thaw.undo = null
+              g.resetFrames()
+              for (let i = 0; i < warmTotal; i++) g.advanceFrame()
+            },
             isLost: () => g.isLost(),
             signal: options.signal,
             deadline: options.deadline,
             onProgress: (completed) => options.onFrame?.(warmTotal + completed, warmTotal + frames),
           })
-          if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-          // The last frame is drawn and encoded in one go (SceneGPU.capture).
-          const shot = await g.capture(
-            () => {
-              g.advanceFrame()
-              if (picture) {
-                picture.render(camera, frame)
-              } else {
-                g.renderer.setPixelRatio(1)
-                g.renderer.setSize(width, height, false)
-                line ??= new LineRenderer()
-                line.render(g, three, camera, width, height)
-              }
-            },
-            options.type,
-            options.type === 'image/png' ? undefined : (options.quality ?? jpegQuality),
-          )
           options.onFrame?.(warmTotal + frames, warmTotal + frames)
           if (sceneTest && picture?.probeStats?.drawn) {
             gpuTestHooks.picturesWithProbes++
@@ -358,10 +397,22 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
               preExposure.value = 1
             }
           }
+          // Report completed lit pictures only. A later shared failure supersedes
+          // per-pass latches, including those from earlier cameras in this batch.
+          if (options.kind === 'lit' && traced(mounted)) {
+            const status = traceBase(g, three, { incremental: false }).state.state
+            if (status === 'failed') sharedTraceFallback = true
+            if (status === 'ready') {
+              if (picture?.shadowFallbackActive) shadowFallback = true
+              if (picture?.finalGatherFallbackActive) finalGatherFallback = true
+            }
+          }
+          completed = true
           return shot
         } finally {
           thaw.undo?.()
-          picture?.dispose()
+          if (completed && picture?.resetPicture()) retained = picture
+          else picture?.dispose()
         }
       },
       async confirm() {

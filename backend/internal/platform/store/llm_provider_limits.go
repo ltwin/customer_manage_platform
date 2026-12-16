@@ -15,12 +15,8 @@ import (
 // account-scoped business query.
 func (sc TxAccountScope) LLMLimitView() txcap.LLMLimitView {
 	return txcap.BindLLMLimitView(txcap.LLMLimitOps{
-		Lock: func(ctx context.Context, key string) error {
-			return sc.lockLLMPermit(ctx, key)
-		},
-		Release: func(ctx context.Context, key string) error {
-			return sc.releaseLLMPermit(ctx, key)
-		},
+		Lock:    sc.lockLLMPermit,
+		Release: sc.releaseLLMPermit,
 	})
 }
 

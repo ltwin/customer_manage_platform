@@ -1,0 +1,149 @@
+{
+  "machine": {
+    "model": "Mac16,8",
+    "chip": "Apple M4 Pro",
+    "os": "darwin 27.2.1"
+  },
+  "chromium": "145.0.7632.6",
+  "w5Volumes": {
+    "castOff": {
+      "beamLuma": 57,
+      "barLuma": 51.95,
+      "floorRGB": [
+        69.6,
+        83.4,
+        118
+      ],
+      "floorLuma": 83
+    },
+    "castOn": {
+      "beamLuma": 57,
+      "barLuma": 51.95,
+      "floorRGB": [
+        56.7,
+        73.3,
+        115.7
+      ],
+      "floorLuma": 72.84
+    }
+  },
+  "forcedWebGL2": {
+    "hard-surface-closeup": {
+      "mean": 133.0838879136048,
+      "bright": 0.9685465494791666,
+      "dark": 0.09309132893880208,
+      "r": 135.91368103027344,
+      "g": 132.44869486490884,
+      "b": 131.04338836669922
+    },
+    "grounded-objects": {
+      "mean": 169.96281710815674,
+      "bright": 0.9965286254882812,
+      "dark": 0.024881998697916668,
+      "r": 173.67794291178384,
+      "g": 169.75812530517578,
+      "b": 161.0509287516276
+    }
+  },
+  "residualNoise": {
+    "cornell": {
+      "export64f": {
+        "width": 2048,
+        "height": 1365,
+        "mad": 0.69,
+        "mean": 221.16,
+        "pct": 0.312
+      },
+      "view16f": {
+        "width": 1024,
+        "height": 683,
+        "mad": 1.368,
+        "mean": 221.17,
+        "pct": 0.619
+      }
+    },
+    "grounded-objects": {
+      "export64f": {
+        "width": 2048,
+        "height": 1365,
+        "mad": 0.389,
+        "mean": 158.82,
+        "pct": 0.245
+      },
+      "view16f": {
+        "width": 1024,
+        "height": 683,
+        "mad": 0.888,
+        "mean": 159.18,
+        "pct": 0.558
+      }
+    }
+  },
+  "hiddenTabDeterminism": {
+    "cornell": {
+      "cameras": 1,
+      "first": [
+        {
+          "camera": "sobj_shot00000000000000000",
+          "pass": "lit",
+          "hash": "9be9f559d95c8bd485a3113ad51457dd002d5a8a98feccf5246d1b7b68210123"
+        }
+      ],
+      "second": [
+        {
+          "camera": "sobj_shot00000000000000000",
+          "pass": "lit",
+          "hash": "9be9f559d95c8bd485a3113ad51457dd002d5a8a98feccf5246d1b7b68210123"
+        }
+      ],
+      "diffs12": [
+        {
+          "max": 0,
+          "over": 0
+        }
+      ],
+      "allHashEqual": true,
+      "maxChDiff": 0,
+      "visibility": "hidden"
+    },
+    "grounded-objects": {
+      "cameras": 2,
+      "first": [
+        {
+          "camera": "sobj_shot00000000000000000",
+          "pass": "lit",
+          "hash": "9a0adeb0c93a85188adcd9b3486034df9ce0085271c347a83db336751a804d78"
+        },
+        {
+          "camera": "sobj_shot20000000000000000",
+          "pass": "lit",
+          "hash": "281f53bbc61fa4dadfbf9abf99aae7cbcb883e75eaa550e63cfb9b0270fa1926"
+        }
+      ],
+      "second": [
+        {
+          "camera": "sobj_shot00000000000000000",
+          "pass": "lit",
+          "hash": "9a0adeb0c93a85188adcd9b3486034df9ce0085271c347a83db336751a804d78"
+        },
+        {
+          "camera": "sobj_shot20000000000000000",
+          "pass": "lit",
+          "hash": "71b3393ce3099b2acce820936e9d1f27be663c2a9c43af633a9136eb63f84175"
+        }
+      ],
+      "diffs12": [
+        {
+          "max": 0,
+          "over": 0
+        },
+        {
+          "max": 1,
+          "over": 0
+        }
+      ],
+      "allHashEqual": false,
+      "maxChDiff": 1
+    }
+  }
+}

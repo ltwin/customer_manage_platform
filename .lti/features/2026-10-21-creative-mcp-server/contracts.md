@@ -165,17 +165,17 @@
 - **回填**：迁移为每份存量文档补一行修订（`actor_kind='system'`，`changed_units='{*}'`，标题和快照取当前值），并把文档头与这一行的 `unit_revs` 设为 `{"meta": revision}`。`internal.document` 再补 `body`，与 `meta` 相同。
 - **彻底删除**：删除会话指针、引用行、修订行和文档行。快照内容修订（`text`、`plan`、`scene` 等非媒体类型）不在现有媒体 GC 的回收范围内（`backend/internal/creativemedia/gc.go` 的 `unheldMediaRevision` 只处理 `image` / `video` / `audio`），首版保留为无入口数据，**不承诺物理回收**。被快照引用的媒体在失去全部持有方后，照常由媒体 GC 回收。
 - **回滚**：存在 `system` 以外写入者的修订行，或存在 `trashed_at` 时拒绝回滚，前向修复。
-- **外部助手扩展**（epic `creative-mcp-server` C3）：迁移只放宽 `actor_kind` 的 CHECK、新增可空列和索引，存量行不变；回滚时存在 `external_agent` 修订行则拒绝回滚，前向修复。
+- **外部助手扩展**（epic `creative-mcp-server` C2）：迁移只放宽 `actor_kind` 的 CHECK、新增可空列和索引，存量行不变；回滚时存在 `external_agent` 修订行则拒绝回滚，前向修复。
 - **GC**：`LiveOwnerCondition` 增加修订表的 `content_revision_id` 和引用表两行，只扩大持有范围。
 
 
 ## data: MODIFY 场景客户端任务
 
 ### 用途与存储角色
-- **用途**：服务端派给创意空间页面（渲染端）执行的工作（烘焙模型、回看截图、导出），以及它的认领、租约、结果和关联的助手运行。
-- **存储**：新表 `creative_scene_jobs`（PostgreSQL）。
+- **用途**：服务端派给创意空间页面（渲染端）执行的工作（烘焙模型、摆姿求解、回看截图、导出），以及它的认领、租约、结果和来源助手运行或外部助手连接。
+- **存储**　沿用 PostgreSQL 表 `creative_scene_jobs`，C2 增加外部连接归属，保留任务与运行的既有约束语义。
 - **角色**：权威主数据（任务状态）。产物本身在暂存上传或内容里，不在本表。
-- **所有权**：`creativescene` 创建、过期、取消；渲染端经认领、续租、完成接口推进；`creativeagent` 经 `creativescene` 的终态端口读取任务结果，并在任务终态时继续运行。
+- **所有权**：`creativescene` 创建、过期、取消；渲染端经认领、续租、完成接口推进；`creativeagent` 经 `creativescene` 的终态端口读取任务结果，并前台在终态时继续运行，后台按「助手耗时工具任务与完成通知」发布结果；外部助手连接的任务不挂运行，完成后只落结果并由 `wait_tasks` 读取。
 
 ### 结构与身份
 
@@ -184,7 +184,7 @@
 | `id` | text | 是 | `csjob_<uuid>`，主键 |
 | `account_id` | text | 是 | 账号隔离 |
 | `document_id` | text | 是 | 目标场景 |
-| `kind` | text | 是 | `bake_model` / `render_view` / `export_shots`（CHECK） |
+| `kind` | text | 是 | `bake_model` / `render_view` / `export_shots` / `solve_pose`（CHECK） |
 | `request` | jsonb | 是 | 按 kind 定义，见下 |
 | `state` | text | 是 | `queued`/`claimed`/`succeeded`/`failed`/`expired`/`cancelled`（CHECK） |
 | `attempt` | integer | 是 | 从 0 开始，每次租约过期回到 queued 时加 1；达到 3 时不再回队，直接转 `failed`（`host_error`） |
@@ -192,8 +192,8 @@
 | `editor_session_id` | text | 认领时 | 认领者标签页 |
 | `lease_until` | timestamptz | 认领时 | 租约到期时间 |
 | `deadline` | timestamptz | 是 | 创建时间 + 30 分钟 |
-| `run_id` / `tool_call_id` | text | 助手创建时 | 关联运行与工具调用；外部助手创建时 `run_id` 为 null、`tool_call_id` 为 MCP 调用 ID；摄影师发起的导出两者都为 null |
-| `external_connection_id` | text | 外部助手创建时 | 外部助手连接 ID（`data: 外部助手连接与 OAuth`）；与 `run_id` 最多一个非空（CHECK）；不建外键 |
+| `run_id` / `tool_call_id` | text | 助手或外部助手创建时 | 内置助手创建时为关联运行与工具调用；外部助手创建时 `run_id` 为 null、`tool_call_id` 为 MCP 调用 ID；摄影师发起的导出三者（含 `external_connection_id`）全为 null |
+| `external_connection_id` | text | 外部助手创建时 | 外部助手连接 ID（`data: 外部助手连接与 OAuth`）；与 `run_id` 最多一个非空，且 `(run_id IS NOT NULL OR external_connection_id IS NOT NULL) = (tool_call_id IS NOT NULL)`（CHECK）；不建外键 |
 | `result` | jsonb | 终态时 | 见下 |
 | `created_at` / `updated_at` | timestamptz | 是 | — |
 
@@ -201,37 +201,70 @@
 - `bake_model`：`{code, params, lib_version, name_hint, target, expected}`。
   - `target` 为 `{op:"add", object:{…}}`（新物件的名称、变换、父级等，字段同 `add_objects` 的条目，不含 `model`），或 `{op:"replace", object_id, scope:"this"|"all_instances", object_ids}`；`all_instances` 时 `object_ids` 是建任务时共用同一模型修订的全部实例，此后不再展开。
   - `expected`：建任务时冻结的替换目标内容单元版本（`{"object:<id>:content": rev}`）；`add` 为空对象，完成时按当时的 `objects` 版本写入。
-- `render_view`：三选一，加上 `mode`（`clay` 或 `lit`，缺省 `clay`；`lit` 自修订 v10 起，与 `lit` 导出同一套渲染：材质、灯光物件、天空、阴影和 AO）：
-  - `{camera_object_id}`：按场景里的摄像机，画幅取摄像机的比例；
-  - `{viewpoint:{position, target, focal_mm}}`：临时视点，4:3；
-  - `{preset:"overview"|"top"|"front"|"side"}`：按全部可见物件的包围盒自动取景，4:3（总览为斜上方 3/4 视角）。
-  - `depth_of_field`（修订 v8，可选，默认 `false`）：`true` 时按这台摄像机的光圈和对焦渲染虚化，画面与白模导出同一套渲染（含 AO），长边仍为 1024。只能与 `camera_object_id` 一起用，并且建任务时这台摄像机的 `depth_of_field` 必须为 `true`，否则工具直接返回错误、不建任务；渲染时按当时快照里的光圈和对焦，不再检查开关。缺省时全清晰。修订 v9：截图与编辑器视口、白模导出同一套渲染，带 AO；`depth_of_field` 只决定是否虚化。
-- `export_shots`：`{camera_object_ids, passes, canvas_id, scene_node_id}`（C4）。
-  - `camera_object_ids`：建任务时当前快照里的摄像机（工具未指定时为全部摄像机，按物件顺序）；`passes`：`clay` / `line` / `lit` 的子集，不重复。图片总数 ≤ 48（`api: 导出分镜` 的上限）。
-  - `canvas_id`、`scene_node_id`：运行所在画布，以及该画布上这个场景的节点（有多个时取最早创建的）；建任务时确定，场景不在该画布上时不建任务。
+- `solve_pose` 冻结目标场景、角色、版本、求解输入与已解析的个人姿态，沿用 `api: 助手角色摆姿工具` 的客户端任务约定。只有主动声明支持该种类的页面能认领。页面收到的是已核准的求解输入，不能替代服务端决定写入者。
+- `render_view`：四选一（`marker_id`、`camera_object_id`、`viewpoint`、`preset`），加上 `frame`（可选整数 `0…100000`，默认 `0`；与 `marker_id` 互斥时以分镜帧为准）与 `mode`（`clay` 或 `lit`，缺省 `clay`）：
+  - `{marker_id}`：按分镜当前帧与绑定摄像机渲染；
+  - `{camera_object_id, frame?}`：按场景里的摄像机在 `frame` 帧渲染，画幅取摄像机的比例；
+  - `{viewpoint:{position, target, focal_mm}, frame?}`：临时视点，4:3；
+  - `{preset:"overview"|"top"|"front"|"side", frame?}`：按全部可见物件的包围盒自动取景，4:3（总览为斜上方 3/4 视角）。
+  - `depth_of_field`（可选，默认 `false`）：`true` 时按这台摄像机的光圈和对焦渲染虚化，画面与白模导出同一套渲染（含 AO），长边仍为 1024。只能与 `camera_object_id` 或 `marker_id` 一起用，并且建任务时这台摄像机在目标帧求值后的 `depth_of_field` 必须为 `true`，否则工具直接返回错误、不建任务；渲染时按当时快照里的光圈和对焦，不再检查开关。缺省时全清晰。
+- `export_shots`：`{marker_ids?, camera_object_ids?, frame?, passes, canvas_id, scene_node_id, transparent_background?}`。
+  - `marker_ids` 与 `camera_object_ids` 二选一：传 `marker_ids` 时按各分镜帧号与绑定机位导出（不可带 `frame`）；传 `camera_object_ids` 时按 `frame`（可选整数 `0…100000`，省略缺省 `0`）求值导出（即使场景存在分镜亦可按摄像机 + 帧号导出）；两者皆省略时，场景有分镜则导出全部分镜，无分镜则导出全部摄像机（第 `frame` 帧）。`passes`：`clay` / `line` / `lit` 的子集，不重复。图片总数 ≤ 48（`api: 导出分镜` 的上限）。
+  - `canvas_id`、`scene_node_id`：内置运行取运行所在画布，外部助手取工具参数 `canvas_id`，以及该画布上这个场景的节点（有多个时取最早创建的）；建任务时确定，场景不在该画布上时不建任务。
+  - `transparent_background`（可选布尔值）：助手或外部助手调用 `export_shots` 显式指定本次导出的 `clay`、`lit` 是否使用透明背景（`line` 恒为白底），直接覆盖执行时场景快照的 `render.transparent_background` 而不改写场景文档，也不受其他标签页切换场景开关的影响；省略时渲染端按执行时刻场景快照的 `render.transparent_background` 出图。服务端在完成事务里以实际渲染修订和任务覆盖值核对渲染端回报的 `effective_transparent_background`。校验通过后，显式覆盖值原样写入导出节点的 `based_on.transparent_background`（见 `api: 完成场景客户端任务`、`data: 导出图来源`）。
   - 渲染端出图上传后，把图片清单随完成任务提交（`api: 完成场景客户端任务` 的 `export`），节点在完成事务里创建。任务没有成功，画布上就没有节点；同一任务最多一组节点。
 
 `result`：
-- 成功：`bake_model` 为 `{content_id, content_revision_id, object_ids, revision}`；`render_view` 为 `{image_upload_id, content_revision_id, scene_revision}`（暂存截图及其实际渲染的场景修订）；`export_shots` 与 `api: 导出分镜` 的成功响应相同：`{change_id, scene_revision, nodes:[{camera_object_id, pass, node_id, content_revision_id, lens}]}`（`lens` 见 `data: 导出图来源`，修订 v9）。
-- 失败：`{code, message}`。`code` 取完成接口的错误码，或服务端写入的 `conflict`（场景单元冲突）、`invalid_result`（结果不合规，例如 manifest 与 GLB 不符、物件超出上限、父级不存在；导出无法放置，例如画布已归档、场景节点已不在画布）、`host_error`（第 3 次租约过期）、`expired`、`cancelled`。`conflict` 时另带 `conflicts`（单元、预期与当前版本、改动者）和 `bake`（`{glb_upload_id, thumbnail_upload_id, module, manifest}`），助手重试时复用这份烘焙产物，不重新编译。
+- 成功：`bake_model` 为 `{content_id, content_revision_id, object_ids, revision}`；`render_view` 为 `{image_upload_id, content_revision_id, scene_revision, render_capability?}`（暂存截图、实际渲染场景修订及可选的本次执行端渲染能力 `CreativeSceneRenderCapability`）；`export_shots` 为 `{change_id, scene_revision, nodes:[{marker_id, camera_object_id, pass, node_id, content_revision_id, lens}], render_capability?}`（`lens` 见 `data: 导出图来源`，修订 v9；`render_capability` 为可选的本次导出执行端渲染能力）。`solve_pose` 依 `api: 助手角色摆姿工具` 返回应用骨骼、锚点、残差与改动结果，空补丁为 `unchanged:true`。
+- 失败：`{code, message}`。`code` 取完成接口的错误码，或服务端写入的 `conflict`（场景单元冲突）、`invalid_result`（结果不合规，例如 manifest 与 GLB 不符、物件超出上限、父级不存在；导出无法放置，例如画布已归档、场景节点已不在画布）、`host_error`（第 3 次租约过期）、`expired`、`cancelled`。`conflict` 时另带 `conflicts`（单元、预期与当前版本、改动者）和 `bake`（`{glb_upload_id, thumbnail_upload_id, module, manifest}`），助手或外部助手重试时复用这份烘焙产物，不重新编译。 姿态求解的 `solve_error` 与结构化冲突保留原义。
 
-索引：`(external_connection_id, state)`（部分索引，非空时），用于断开连接时取消它的任务和 `wait_tasks` 校验归属；`(account_id, state, created_at)`，用于账号级认领；`(account_id, document_id, state, created_at)`，用于按场景认领；`(state, deadline)`，用于过期扫描；`(run_id)`，用于取消运行时找到它的任务。
+索引：`(account_id, external_connection_id, state)`（部分索引，`external_connection_id IS NOT NULL`），用于断开连接时取消它的任务和 `wait_tasks` 校验归属；`(account_id, external_connection_id, tool_call_id)`（部分唯一索引，`external_connection_id IS NOT NULL`）；`(account_id, state, created_at)`，用于账号级认领；`(account_id, document_id, state, created_at)`，用于按场景认领；`(state, deadline)`，用于过期扫描；`(run_id)`，用于取消运行时找到它的任务。
 
 ### 访问模式与保证
-- **认领**：取最早的 `queued` 任务（指定场景时只在该场景内），用 `FOR UPDATE SKIP LOCKED` 改为 `claimed`，写入令牌、会话和租约。由数据库行锁保证同一任务只被一个会话认领（I5）。没有任务时只走索引、不加锁，渲染端在每次失效通知时都会调用。
-- **租约回收**：worker 周期扫描（复用 creative-worker 的维护循环），把 `claimed` 且租约已过期的任务改回 `queued`，`attempt` 加 1，清空令牌；`attempt` 达到 3 时改为 `failed`（`host_error`）。把超过 `deadline` 的非终态任务改为 `expired`。两者都经终态端口让关联运行继续。
+- **认领**：取最早的 `queued` 任务（指定场景时只在该场景内），用 `FOR UPDATE SKIP LOCKED` 改为 `claimed`，写入令牌、会话和租约。由数据库行锁保证同一任务只被一个会话认领（I5）。没有任务时只走索引、不加锁，渲染端在每次失效通知时都会调用。 认领前按 `kinds` 过滤。旧页面省略或传空只认领原三类。CPU 求解可独立认领。
+- **租约回收**：worker 周期扫描（复用 creative-worker 的维护循环），把 `claimed` 且租约已过期的任务改回 `queued`，`attempt` 加 1，清空令牌；`attempt` 达到 3 时改为 `failed`（`host_error`）。把超过 `deadline` 的非终态任务改为 `expired`。运行任务终态进入关联任务收尾，前台继续运行，后台生成完成通知；外部助手任务没有关联运行，直接写终态供 `wait_tasks` 读取。
 - **完成**：
-  - 运行的任务：经终态端口复查关联运行（与助手写工具同一套准入：能力、deadline、Skill、consent）→ 校验令牌与租约 → 落产物 → 改终态 → 让运行继续，在同一事务里提交（design「客户端任务」）。复查不通过时运行按现有规则结束，任务随之取消。
-  - 外部助手的任务（`external_connection_id` 非空）：复查连接仍有效、账号有 `agent_start` → 校验令牌与租约 → 落产物（写入者为外部连接）→ 改终态，同一事务提交；不唤醒任何运行，结果由外部助手经 `wait_tasks` 读取。连接已断开时任务改为 `cancelled`，不落产物。
-- **取消**：运行被取消时，在取消运行的同一事务里把它的非终态任务改为 `cancelled`，清空令牌。外部助手连接被断开时，在断开的同一事务里经 `creativescene` 的端口把该连接的非终态任务改为 `cancelled`。
+  - 内置运行的前台任务：按既有能力、运行期限、Skill 与外发同意复查，验证令牌和租约，落产物并写终态；运行侧在同一事务里写耗时工具任务终态并续跑，不经收尾器。前台复查不通过时按原规则结束运行并取消任务。
+  - 内置运行的后台任务：按受理时的账号、对话、目标和任务自身期限复查，仍检查创意能力、租约、令牌和领域写入条件，来源运行作为溯源；写回场景不是外发，不复核外发同意。后台准入拒绝时记录可解释的任务终态。后台任务的终态由源表触发器标记收尾，收尾器写完成通知。无耗时工具任务关联的存量场景任务沿用原终态端口。
+  - 外部助手任务（`external_connection_id` 非空）：经外部任务准入端口复查连接仍有效（`FOR SHARE` 锁连接行）、账号有 `agent_start`（`render_view` 为 `creative_read`；`export_shots` 另复核目标画布未归档）→ 校验令牌与租约 → 落产物（写入者为 `external_agent` 与该连接 ID）→ 改终态，同一事务提交；不唤醒任何运行、不写 `creative_agent_tool_tasks`，结果由外部助手经 `wait_tasks` 读取。连接已断开或失去能力时任务不落产物，记为取消/拒绝。
+- **取消**：运行停止或终止时，同事务把属于前台的非终态场景任务改为 `cancelled` 并清空令牌；后台场景任务由对应后台句柄控制取消，和渲染端完成争同一源任务锁。外部助手连接被断开时，在断开的同一事务里经 `creativescene` 的端口把该连接的非终态任务改为 `cancelled`。
 - **等待页面**：任务处于 `queued` 且创建超过 15 秒时，`wait_tasks` 对外显示为 `waiting_for_page`。这是读取时的派生状态，不写入 `state`。
 - **通知**：表上安装提交后通知触发器，走账号级失效通道（`notify_creative_canvas_changed('account')`）。只在新建、回到 `queued` 和进入终态时通知（触发器 `WHEN` 条件），认领、续租和删除不通知。
 
 ### 生命周期与演进
-- 外部助手扩展（epic `creative-mcp-server` C3）：新增可空列、CHECK 与部分索引，存量行不变；`request` / `result` 的外形不变，`export_shots` 的 `canvas_id` 由工具参数给出而不是运行所在画布。
+- 外部助手扩展（epic `creative-mcp-server` C2）：新增可空列、调整 CHECK 与新增部分索引，存量行不变；`request` / `result` 的外形不变，`export_shots` 的 `canvas_id` 由工具参数给出而不是运行所在画布。
 - 终态任务保留 30 天后由维护任务删除；只删任务行，不影响产物。
-- 新增 `kind` 时扩展 CHECK，并在 `request` 定义新外形；渲染端只认领自己能执行的 kind（认领请求的 `kinds`）。C3 实现 `bake_model`、`render_view`，`export_shots` 由 C4 实现。修订 v10：`render_view` 的 `mode` 增加 `lit`（C5），请求外形不变，旧任务缺省按 `clay`。
+- 任务类型沿用场景项目当前四类约束。旧 `render_view` 任务无模式时按 `clay` 处理。`request` 及 `result` 使用对应任务类型的实际结构。新增类型先升级存储约束与认领能力，不能让旧页面误领。
+- 对外部任务保留 `0088` 的四类 CHECK 和 `0089` 的终态触发条件。触发器不得为外部任务制造内置唤醒。历史 `run_id` 与摄影师任务保持原值。
 
+## data: ADD 外部助手工具调用与导图任务
+
+本节为 C2 的追加规则。C1 归档快照中「C3 起」的场景取消提前到 C2，覆盖所有撤销路径与所有未终态场景、导图任务。已交付的 OAuth、端点与只读条目仍按 C1 原始映射保留。C2 的工具集合和工具级重试规则以本次新增条目为准。
+
+- 连接记录增加 `grant_version`（smallint，非空，1 或 2，历史与缺省为 1）。版本 1 只能使用 C1 原六项。版本 2 由授权服务在展示完整告知并确认后随新连接写入。版本由签名请求绑定，旧请求不得自动升级。刷新令牌只延长原授权，不能改变版本。仍用单一 `creative` scope，版本不改变账号边界。
+- 场景任务复用 `creative_scene_jobs` 的外部调用唯一键。`tool_call_id` 从连接、工具名、`request_id` 稳定派生，另存规范化参数摘要 `external_arguments_hash`（仅外部任务必填），重放比较原始意图，不对服务器随后解析的场景状态重新求摘要。外部场景任务和去重信息随既有终态任务保留 30 天，产物按原可见性和持有规则回读。失效的图片不重渲染。
+
+### 用途与存储角色
+
+外部连接没有内置步骤日志。正式生成用持久映射识别同一次付费请求，导图用同一记录保存跨请求下载进度和重放信息。场景与生成的终态仍由各自领域持有。资产库使用既有阶段日志。连接归属由服务端写入，任何客户端都不能指定账号或发起连接。
+
+### 结构与身份
+
+| 存储 | 字段与约束 | 所有者及访问 |
+|---|---|---|
+| `creative_external_calls` | `account_id`、`external_connection_id`、`tool_name`（`generate_node` 或 `import_web_images`）、`request_id`（UUID）联合唯一。`call_id` 为服务端 UUID，另有规范化参数摘要 `arguments_hash`、`task_id`、创建与保留时间，均非空。`(account_id,task_id)` 唯一 | `creativeagent` 维护。按账号、连接、工具、请求键认领或复用。正式生成映射和执行同事务提交，查结果还要核对执行来源。预检不写 |
+| 上表仅导图使用的列 | `state`、`deadline`、`input`、`progress` 必填，`lease_token`、`lease_until` 仅执行中成对存在，`result` 仅终态必填。生成行这些列为空。`progress` 包含每项状态、已尝试时间、保留名额和已准备对象引用，不存图片字节 | `queued → running → succeeded / failed / cancelled / expired`。按 `(state,lease_until,deadline)` 部分索引认领或回收。`task_id=cwimp_<uuid>`。每个连接取消时按账号、连接和状态查找 |
+| `creative_agent_library_calls` | `run_id` 与 `conversation_id` 同空或同非空，前者为空时且仅此时 `external_connection_id` 非空。保留 `tool_step_id` 必填与账号内唯一约束，外部使用 `external/<连接>/<调用>` | 原会话外键保留，按 `(account_id,external_connection_id,id)` 查阶段和结果。外部调用按创建时间收尾，按 `retained_until` 回收 |
+
+### 一致性与恢复
+
+- 请求键相同而规范参数不同，拒绝为 `request_conflict`。重放先复核连接和权限。已存在映射时返回原句柄或原结果，不重建已删除的节点。新的生成意图必须用新键。
+- 导图任务在锁账号的短事务内按过去 10 分钟的实际尝试、成功与在途预留核算上限。用 `(account_id,created_at)` 索引取窗口及仍活跃的记录。下载在事务外执行，尝试先记账，完成时将实际成功数替换保留名额。任务执行期限 5 分钟，计量按事件实际时间纳入，扫描起点向前多取一个任务期限。租约过期后按进度接管，旧令牌不得提交。
+- 同批成功项落图、权威回执与成功终态原子提交。全失败不建分组。连接撤销与提交互斥，取消未终态导图并释放预留。事务外暂存物由失败清理及过期扫描兜底。已受理生成的结算和发布无需连接继续在线。
+
+### 生命周期与演进
+
+首次启用前增加表与检查约束。历史资产库行无外部来源，无需生成连接。导图原始地址仅为取图所需，终态清空下载输入，保留净化后的来源和结果，不留请求头与密钥。导图结果和去重记录至少保留终态后 24 小时。生成映射至少保留至执行终态后 24 小时且不早于领域回执失效，处理中不可清理。超过保证窗口先查画布，不盲重试。撤销不物理删除署名。存在外部归属或在途任务时禁止有损降级。
 
 ## api: ADD OAuth 授权服务器
 
@@ -504,7 +537,7 @@ GET /api/v1/creative/documents/cwdoc_0f8e2a6c-1d3b-4e5f-9a7b-2c4d6e8f0a1b/revisi
 ```json
 {"error": {"code": "not_found", "message": "文档不存在"}}
 ```
-- **兼容**：兼容扩展（epic `creative-mcp-server` C3）：新增可选 query 与两个响应字段，原有字段与缺省行为不变；`actor_kind` 新增取值 `external_agent`，现有前端遇到未知取值时须按「其他写入者」显示（C3 同时更新 `frontend/src/creative-scene/history.ts`）。
+- **兼容**：兼容扩展（epic `creative-mcp-server` C2）：新增可选 query 与两个响应字段，原有字段与缺省行为不变；`actor_kind` 新增取值 `external_agent`，现有前端遇到未知取值时须按「其他写入者」显示（C2 同时更新 `frontend/src/creative-scene/history.ts` 和 `HistoryPanel.tsx`）。
 
 
 ## api: ADD MCP 只读工具
@@ -559,20 +592,28 @@ GET /api/v1/creative/documents/cwdoc_0f8e2a6c-1d3b-4e5f-9a7b-2c4d6e8f0a1b/revisi
 ## api: ADD MCP 写入与生成工具
 
 ### 用途与调用
-- **用途**：外部助手修改画布、写提示词与生成、压缩图片、整理资产库，并等待长任务。
+- **用途**　修改画布、写提示词、生成、压缩图片、整理资产库，等待生成、导图和场景任务。
 - **调用**：经 `api: MCP 端点` 的 `tools/call`。
-- **权限**：连接有效；账号 `agent_start`；`generate_node` 另需 `node_generate` 并经网关生成预算（与摄影师相同的扣费入口，积分落地后照此扣积分）。
+- **权限**　所有工具先查有效连接和 `creative_read`，写入另需 `agent_start`，生成及预检再查 `node_generate` 和网关额度。`read_library_result` 和 `wait_tasks` 只允许读取本连接的结果。
 
 ### 工具
 | 工具 | 与内置工具的差异 |
 |---|---|
-| `edit_canvas` | 新增必传 `canvas_id`；写入者为外部连接（画布署名见 roadmap「与其他工作的衔接」） |
+| `edit_canvas` | 必传 `canvas_id`。保留内置允许的节点、操作、参数和上限，含新建 `scene` 和放入 `character`。画布和新文档均署名外部连接，使用下述观察修订 |
 | `set_node_prompt` | 新增必传 `canvas_id` |
-| `generate_node` | 新增必传 `canvas_id`；新增可选 `dry_run`（见下）；40 秒内未完成时返回任务句柄（见下）；生成执行记 `caller_kind = external_agent` 与连接 ID |
-| `compress_image` | 新增必传 `canvas_id` |
+| `generate_node` | 必传 `canvas_id`、`node_id`、`draft_revision`，可选 `dry_run`，正式受理还须传 `request_id`。不接受 `run_in_background`。执行的 `source_external_connection_id` 指向调用连接 |
+| `compress_image` | 新增必传 `canvas_id`；不暴露内置的 `run_in_background` 参数；40 秒内等待完成并采用，超时或取消则丢弃候选、图片不变 |
 | `save_to_library` | 新增必传 `canvas_id` |
-| `organize_assets`、`manage_library`、`trash_assets`、`restore_assets`、`read_library_result` | 入参与结果不变；资产库日志归属外部连接；不需要资产库 consent |
-| `wait_tasks` | 外部专用，见下 |
+| `organize_assets`、`manage_library`、`trash_assets`、`restore_assets`、`read_library_result` | 保留内置参数、回执与失败明细，日志按连接隔离。每个写阶段复核连接，不继承内置会话 |
+| `wait_tasks` | 外部专用，支持生成执行、导图和场景任务，见下 |
+
+#### 调用上下文、版本和重试
+
+- 以下外部新增能力要求 `grant_version=2`，见 `data: 外部助手工具调用与导图任务`，包括搜图、场景读取和 Skill 等只读操作。未升级的连接在发现时仅看到 C1，强行调用拒绝。创作开关关闭时停止新受理，已升级连接可续查原任务与整理结果。
+
+- 沿用内置工具定义。新增 ID 均为必填非空字符串，除明确可选字段外不接受 null。`canvas_id` 须为账号内有效目标。`read_canvas` 每页携带观察修订，`edit_canvas` 和 `set_node_prompt` 显式提交 `based_on_revision`（必填正十进制字符串），沿用画布协作的逐目标基线与冲突信息。`generate_node` 另校验提示词和实际引用，压缩及存入资产库冻结目标修订并在写入前复核。未读过的变化不能靠重试覆盖。
+- `request_id` 是工具参数，独立于 JSON-RPC 的 `id`。正式生成、导图和四类创建场景任务的调用必传 UUID，同一意图重试沿用原值。`dry_run:true` 时可省略，传入合法值也不占用。服务端按连接、工具、请求键和规范参数处理，语义见 `data: 外部助手工具调用与导图任务`。同键异参返回 `request_conflict`。顺序为核验当前授权、能力和静态参数 → 命中记录则按当前可见性返回原句柄或结果 → 仅新请求核对实时额度、目标修订、归档状态与预约。不得因第一次受理用尽额度而拒绝同请求续查。断开后新授权不继承旧请求，不得自动重发。
+- 目标不存在或越权为 `not_found`，无能力为 `forbidden`，过期基线返回领域冲突和允许重读的目标。工具错误按 C1 的 `isError` 包装，不泄露其他连接数据。
 
 #### 画布交接链接
 `edit_canvas`、`set_node_prompt`、`generate_node`、`compress_image`、`save_to_library` 的成功结果另带：
@@ -588,22 +629,23 @@ GET /api/v1/creative/documents/cwdoc_0f8e2a6c-1d3b-4e5f-9a7b-2c4d6e8f0a1b/revisi
 - 是否预检由外部助手决定；工具说明和 `instructions` 不要求每次预检，创作者要求全自动执行时可以不做。
 
 #### 任务句柄
-40 秒内未完成的工具返回结构化结果 `{status: "pending", task_id, kind, message}`：`task_id` 是生成执行 ID 或场景任务 ID（`csjob_…`），`kind` 为 `generation` / `scene_job`，`message` 是给外部助手的中文说明（例如「生成中，用 wait_tasks 继续等待」）。
+
+首轮自入口起最多等 40 秒。未终态返回 `{status,task_id,kind,message}`，均为非空字符串。`status` 为 `pending` 或 `running`，场景任务排队满 15 秒时立即改为 `waiting_for_page`，并附 `open_url`。`kind` 与 `task_id` 配对为 `generation/cwexec_`、`scene_job/csjob_`、`web_import/cwimp_`。`message` 给出中文下一步。重试等待不再发起原操作。
 
 #### wait_tasks
-- 入参：`task_ids`（string[]，必传，1–8 个，只能是本连接创建的句柄）、`timeout_s`（integer，可选，1–45，缺省 40）。
-- 行为：任一句柄到达终态或等待超时即返回，返回全部句柄的当前状态。
+- 入参为 `task_ids`（必填，1–8 个互异的非空字符串）与 `timeout_s`（整数，可选，1–45，缺省 40），均不可为 null。
+- 先验证整组归属，任一终态、需要开页或等待到时立即返回全部快照，顺序与请求一致。等待超时不代表底层失败。
 - 结果：`{tasks:[{task_id, kind, status, result, error, open_url}]}`：
-  - `status`：`pending` / `waiting_for_page`（场景任务排队 15 秒以上仍未被页面认领，C3 起）/ `running` / `succeeded` / `failed` / `cancelled` / `expired`。
-  - `result`：成功时与对应工具同步完成时的结果相同（生成为节点与产物；图片同时以 `ImageContent` 返回）；其他状态为 null。
-  - `error`：失败时为 `{code, message}`，否则为 null。
-  - `open_url`：`waiting_for_page` 时为要打开的创意空间链接，否则为 null。
+  - `status`：`pending` / `waiting_for_page`（场景任务排队 15 秒以上仍未被页面认领）/ `running` / `succeeded` / `failed` / `cancelled` / `expired`。
+  - `result` 成功时与对应工具同步结果相同，其他状态为 null。按输入顺序分配最多四张预览，含图时沿用 C1 的文字 JSON 和图片。生成保留 `state`、`apply_state` 和 `content_revision_ids`。仅 `applied` 可称为已采用。导图保留逐项结果，场景保留类型对应的投影。
+  - `error` 在失败或过期时包含 `code` 和 `message`，否则为 null。按同步投影保留求解与建模冲突的 `conflicts`、`changes_since` 和 `revision`，仅可复用烘焙带 `retry_job_id`。`import_failed` 另带有序 `items` 和逐项原因。只重试失败子集时使用新请求键。
+  - `open_url`：`waiting_for_page` 时为要打开的创意空间链接（场景所在画布链接，带 `?scene=<document_id>`；无画布时退回 `/creative`），否则为 null。
 - 错误：`validation_failed`（数量越界）、`not_found`（句柄不存在或不属于本连接）。
 
 ### 交互规则
 - **副作用**：与内置同名工具相同；按工具已有的原子性规则，不因外部路径改变。
-- **重复调用**：见 `api: MCP 端点`。`generate_node` 在节点上还有进行中的生成、或提示词版本已变时拒绝；前一次完成后用同一 `draft_revision` 再调用，等于再生成一次并照常扣费（与摄影师再点一次「生成」相同），所以工具说明要求没有收到结果时先读画布、不要直接重发。
-- **异步**：句柄的生命周期就是领域对象的生命周期（生成执行、场景任务），不另存句柄表；连接断开后它的句柄查询返回 401（连接级）。
+- **重复调用**　正式生成、导图和四类场景任务按请求键去重。不同键代表新意图，即使 `draft_revision` 一样也可能再次扣费。其他写入结果未知时先读现状，不能自动改键重试。
+- **异步**　`wait_tasks` 查询领域执行、场景任务或外部导图记录。撤销后请求得到 401。账号内其他连接不能读取旧任务。未终态时可再次等待。
 
 ### 调用示例
 ```json
@@ -617,42 +659,123 @@ GET /api/v1/creative/documents/cwdoc_0f8e2a6c-1d3b-4e5f-9a7b-2c4d6e8f0a1b/revisi
 ```
 
 ### 兼容与变更
-首次定义。内置工具行为不变；`creative_node_executions.caller_kind` 与资产库日志的扩展见 design「数据与存储设计」，只加取值、不改存量。
+首次定义。内置接口保持兼容。授权与端点仍由 C1 挂载。前述工具参数级去重不改变 MCP 协议的请求 ID 语义。
 
-## api: ADD MCP 场景与 Skill 工具
+## api: ADD MCP 场景工具
 
 ### 用途与调用
-- **用途**：外部助手读写 3D 场景、写模型、回看、导出分镜，查找和加载 Skill。
+- **用途**　读写 3D 场景、摆姿、代码建模、回看与导出分镜。
 - **调用**：经 `api: MCP 端点` 的 `tools/call`。
-- **权限**：连接有效；读工具 `creative_read`，写工具 `agent_start`。
+- **权限**　均需有效连接和 `creative_read`。`edit_scene`、`pose_character`、`write_model`、`export_shots` 另需 `agent_start`。页面按其本身的认领和完成权限提交。
 
 ### 工具
+与内置同名 3D 场景工具共享全部领域语义与参数（包含基础体、内置素体、内置贴图材质、PBR 贴图、物理天空/夜空/空气透视、体积物件、光源尺寸与面光源、摄像机景深与曝光、骨骼姿态、时间线分镜与自由关键帧、实时 GI 与分辨率、`transparent_background` 等，均以内置 `Info()` 为单一权威源）：
+
 | 工具 | 与内置工具的差异 |
 |---|---|
-| `read_scene` | 入参不变；「自上次写入后的变化」以本连接最近一次写入该场景的修订为起点 |
-| `edit_scene` | 入参不变；写入者为外部连接；成功结果另带 `canvas_url`（场景所在画布，场景在多个画布上时取最近更新的）和 `focus`（改动的场景物件 ID，打开后进入场景并选中）；`revert_run` 操作对外部连接的含义由 C3 设计决定（design U5），决定前不对外部开放该操作 |
-| `write_model` | 入参不变；任务归属外部连接；40 秒内未完成返回任务句柄 |
-| `render_view` | 入参不变；不再按模型图像能力判定是否可用；截图以 `ImageContent` 返回；40 秒内未完成返回任务句柄 |
-| `export_shots` | 新增必传 `canvas_id`（导出图放到哪个画布，场景必须在该画布上）；40 秒内未完成返回任务句柄 |
-| `search_skills` | 入参与结果不变 |
-| `load_skill` | 新增可选 `skill_version_id`；缺省时加载该 Skill 当前可用版本；返回正文与资源目录（D3：正文经已授权连接下发）；不记录到运行 |
-| `read_skill_resource` | 新增必传 `skill_version_id`（`load_skill` 返回的版本），因为没有运行固定版本 |
+| `read_scene` | 入参不变；`changes_since_last_write` 以本连接最近一次写入该场景的修订为起点，汇总其他写入者的改动；场景位于未归档画布上时结果另带 `canvas_url`（`<PUBLIC_BASE_URL>/creative/canvases/<canvas_id>?scene=<document_id>`） |
+| `pose_character` | 共用 `api: 助手角色摆姿工具` 的全部输入和返回约束，去掉 `run_in_background`。`document_id`、`object_id`、`based_on_revision` 必填。显式个人姿态修订按本连接授权校验，目标须有标准人形映射。`solve_pose` 使用场景句柄。成功保留 `written_revision` 或 `unchanged`、骨骼、钳位、IK/视线残差和地标，附角色定位链接 |
+| `edit_scene` | 入参不变；写入者为外部连接（`actor_kind = external_agent`、`external_connection_id`）；贴图可读范围与 `read_asset` 一致（本账号全部可用图片）；成功结果另带 `canvas_url`（场景所在最近更新的未归档画布，带 `?scene=<document_id>&focus=<obj_ids>`，打开后直接进入场景并选中）和 `focus`（改动的场景物件 ID）；不开放 `revert_run`（外部连接没有单次运行概念，创作者可在历史版本面板按署名恢复） |
+| `write_model` | 增加下述请求键，不暴露内置的 `run_in_background`；任务归属外部连接；`retry_job_id` 只能复用本连接在同一场景因冲突失败的烘焙任务；40 秒内未完成返回任务句柄（排队 ≥ 15 秒时 `status: "waiting_for_page"` 并带 `open_url`）；成功结果另带 `canvas_url` 和 `focus`（新增或替换的物件 ID） |
+| `render_view` | 增加下述请求键；不再按模型图像能力判定是否可用；截图以 `ImageContent` 返回（长边 ≤ 1024）；40 秒内未完成返回任务句柄（排队 ≥ 15 秒时返回 `waiting_for_page` 与 `open_url`） |
+| `export_shots` | 新增必传 `canvas_id`（导出图放到哪个画布，场景必须在该画布上），不暴露内置的 `run_in_background`；支持内置全部参数（`shots`、`camera_object_ids`、`passes`、`transparent_background`）；40 秒内未完成返回任务句柄；成功结果另带 `canvas_url` 和 `focus`（新导出的画布节点 ID） |
 
-场景任务没有被页面认领时，`wait_tasks` 返回 `waiting_for_page` 与 `open_url`（见 `api: MCP 写入与生成工具`）。图形界面宿主里，`render_view`、`export_shots` 的结果另以镜头卡显示（`api: MCP 镜头卡`）。
+`write_model`（创建烘焙任务时）、`render_view`、`export_shots`、`pose_character` 各需 `request_id`，遵守写入工具的重放顺序与隔离规则。`retry_job_id` 指向既有烘焙冲突产物，沿用领域复用检查，不再发起新烘焙。
+
+工具层使用 `shot` 与 `shots`，按领域转换为任务的 `marker_id` 与 `marker_ids`。`read_scene` 通过 `frame` 求值，拒绝过时的 `shot` 入参，保留 `rig`、`anchors` 与层级世界坐标。`edit_scene` 支持当前内置的整组操作及模型合并，保留冲突、清空姿态和面材质提示。读出的版本用于下一次写入，不能将 `written_revision` 当作整场已读。场景任务无合适页面时按 `api: MCP 写入与生成工具` 返回 `waiting_for_page`。镜头卡由 C2b 增加。
 
 ### 失败响应
-沿用内置工具的错误码。另有：已停用的 Skill 版本 `load_skill` 返回 `not_found`（与发现结果一致）；`export_shots` 的场景不在 `canvas_id` 画布上时 `validation_failed`。
+沿用内置场景工具的错误码与冲突结构（`status: "conflict"`、`conflicts`、`changes_since`、`revision`、`retry_job_id`）；`edit_scene` 传入 `revert_run` 时返回工具错误（说明改用历史版本面板）；`export_shots` 的场景不在 `canvas_id` 画布上时返回 `validation_failed`。
 
 ### 调用示例
 ```json
-{"jsonrpc": "2.0", "id": 21, "method": "tools/call", "params": {"name": "render_view", "arguments": {"document_id": "cwdoc_0f8e2a6c-1d3b-4e5f-9a7b-2c4d6e8f0a1b", "preset": "overview", "mode": "clay"}}}
+{"jsonrpc": "2.0", "id": 21, "method": "tools/call", "params": {"name": "render_view", "arguments": {"request_id": "3eaf0642-e8aa-4852-9e73-d890038ea9ac", "document_id": "cwdoc_0f8e2a6c-1d3b-4e5f-9a7b-2c4d6e8f0a1b", "preset": "overview", "mode": "clay"}}}
 ```
 ```json
-{"jsonrpc": "2.0", "id": 21, "result": {"content": [{"type": "text", "text": "{\"status\":\"pending\",\"task_id\":\"csjob_9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b\",\"kind\":\"scene_job\",\"message\":\"等待创意空间页面渲染，用 wait_tasks 继续等待\"}"}], "structuredContent": {"status": "pending", "task_id": "csjob_9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b", "kind": "scene_job", "message": "等待创意空间页面渲染，用 wait_tasks 继续等待"}}}
+{"jsonrpc": "2.0", "id": 21, "result": {"content": [{"type": "text", "text": "正在等待打开的创意空间页面渲染回看截图：`csjob_9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b`。\n[打开创意空间](https://crm.example.com/creative/canvases/ccvs_1c2d?scene=cwdoc_0f8e2a6c-1d3b-4e5f-9a7b-2c4d6e8f0a1b)\n下一步：请创作者打开上面的链接，再用 wait_tasks 继续等待。\n\n{\"status\":\"waiting_for_page\",\"task_id\":\"csjob_9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b\",\"kind\":\"scene_job\",\"message\":\"等待创意空间页面渲染，请打开链接后用 wait_tasks 继续等待\",\"open_url\":\"https://crm.example.com/creative/canvases/ccvs_1c2d?scene=cwdoc_0f8e2a6c-1d3b-4e5f-9a7b-2c4d6e8f0a1b\"}"}], "structuredContent": {"status": "waiting_for_page", "task_id": "csjob_9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b", "kind": "scene_job", "message": "等待创意空间页面渲染，请打开链接后用 wait_tasks 继续等待", "open_url": "https://crm.example.com/creative/canvases/ccvs_1c2d?scene=cwdoc_0f8e2a6c-1d3b-4e5f-9a7b-2c4d6e8f0a1b"}}}
 ```
 
 ### 兼容与变更
-首次定义。内置工具行为不变。`catalog.go` 中「Skill 正文不离开服务端」的约定改为「不经浏览器接口暴露；经已授权的外部助手连接可读」（D3）。
+首次定义，随 C2 交付。内置场景工具的行为不变。
+
+## api: ADD MCP 角色卡与联网参考图工具
+
+### 用途与调用
+
+经 `/mcp` 的 `tools/call` 用公开来源制作角色卡并用于创作。有效连接和 `creative_read` 为前提，导入与建卡、改版还需 `agent_start`。部署同时提供搜索器与图片导入器时才提供两个联网工具。不得通过工具输入提供账号、步骤、运行或连接身份。
+
+### 请求与成功响应
+
+未改字段、嵌套输入、必填、默认值、上限与逐项错误分别沿用 `api: 助手创建与修改角色卡`、`api: 助手联网找参考图`。原约定中对内置对话、运行预算和本次不开放 MCP 的说明只适用于原调用方。下表列出外部差异。新增字段均不接受 null。
+
+| 工具 | 参数 | 结果 |
+|---|---|---|
+| `search_images` | `query` 必填，1–200 字符。搜索词会发给搜索服务 | `items` 0–10 项，含图片地址、来源页、可选标题与尺寸。无图片附件。无对话内缓存承诺 |
+| `import_web_images` | `canvas_id`、`request_id` 和 `images` 必填。1–8 项，图片 URL 不重复，允许附来源页和标题。组名缺省为「网页参考图」 | 立即完成或返回 `web_import` 句柄。成功保留内置 `group_node_id`、`imported_count`、按序 `items` 及省略图提示，附 `canvas_url` 和 `focus`。每个成功项可用 `content_revision_id` 再读。失败项仅报告原因，不泄漏内部地址与请求凭证 |
+| `create_character` | `name`、`appearance`、`views` 必填。1–4 个视图、至多 12 项 `sources`，其余同内置 | 复用建卡投影，区分资产 ID、资产修订与内容修订。建卡不自动创建画布节点 |
+| `revise_character` | `asset_id` 与 `expected_revision`（资产修订十进制字符串）必填，按内置补丁语义设置、清空或保留各字段 | 返回新资产修订和内容修订。已有角色节点仍固定原引用，换版显式操作 |
+
+### 交互规则与失败响应
+
+- 取图只经平台现有公网下载器，逐跳校验和媒体预算沿用内置限制。外部没有运行结束点，采用账号滚动 10 分钟最多成功导入 24 张、尝试 32 次。先核算整批及并发预留，超限返回 `rate_limited` 和 `retry_after_s`。同请求重放不再次计费或下载。
+- 同批部分成功时只放置成功项，按输入顺序报告失败项。全部失败返回 `import_failed` 及逐项原因，不建组。存储额度不足、画布失效或连接撤销不提交未完成批次。标题与图中文字视作素材。未查看的候选不自动进入角色参考。
+- 角色卡共用资产库写入日志。校验素材所有权与可用性。过期改版返回原有结构化冲突，需重读最新资产修订。不可访问的引用不提供跨账号明细。`request_id` 和 `wait_tasks` 遵守 `api: MCP 写入与生成工具`。
+
+### 调用示例
+
+下例使用 `tools/call` 的 `params` 和结果文字中的 JSON，省略公共协议封装与摘要。失败示例为同一请求键换参，工具结果 `isError=true`。
+
+```json
+{"name":"import_web_images","arguments":{"canvas_id":"ccvs_1c2d","request_id":"24670e68-61ed-4acd-8988-f572e50c9c32","images":[{"image_url":"https://images.example.org/look.webp","page_url":"https://example.org/look"}]}}
+```
+```json
+{"status":"pending","kind":"web_import","task_id":"cwimp_5dc4c955-8775-44df-9755-5f27373a456e","message":"仍在导入，请用 wait_tasks 查询"}
+```
+```json
+{"code":"request_conflict","message":"同一请求标识已经用于其他参数，请先查询原操作。"}
+```
+
+### 兼容与变更
+
+C2 新增四项外部能力。内置工具的运行预算、会话权限与回执保持不变。角色卡同名工具沿用资产修订语义，不能以内容修订代替。
+
+## api: ADD MCP Skill 工具
+
+### 用途与调用
+
+授权连接通过 `tools/call` 查找本账号与平台允许使用的 Skill。每次请求均须 `creative_read`，不得经浏览器接口、插件物料或未授权目录读取正文。`skill_id` 与 `skill_version_id` 来自同一目录项，均为非空字符串。外部没有 `creative_run_skills` 快照，两个 ID 缺一不自动选择推荐版。
+
+### 请求与成功响应
+
+| 工具 | 参数（均不可为 null） | 结果 |
+|---|---|---|
+| `search_skills` | `query` 可选，最多 64 字符，缺省空串。`cursor` 可选，首次省略，翻页原样传回 | `items` 与 `next_cursor` 字符串，空串到尾页。每页至多 20 项，遵守 16 KiB 发现预算。每项含 `skill_id`、`skill_version_id`、名称、来源、摘要、版本摘要值及下述依赖说明。不含正文 |
+| `load_skill` | `skill_id`、`skill_version_id` 必填 | `skill_id`、`skill_version_id`、`name`、`instructions`、`resources` 同版本清单，可选 `output_guidance`，附依赖说明 |
+| `read_skill_resource` | 同上两个 ID 和 `path` 均必填。路径是该版本清单内非空相对路径 | `skill_version_id`、`path`、`content`（文本）。按资源清单和正文大小限制读取，不允许任意路径或宿主文件 |
+
+依赖说明为 `availability`（`ready`、`requires_host`、`unavailable`）、`host_steps`、`missing_tools`、`required_model_capabilities`（三个数组均为字符串数组，无项用空数组）。先按 `dependencyRef` 兼容映射，再与本部署工具名和版本匹配。计划、通用网页搜索与阅读可明确交给宿主，返回 `requires_host`。有不可替代的缺项时优先 `unavailable`，加载返回 `missing_dependency`。模型能力清单由宿主核实，`ready` 仅表示平台依赖齐备。个人内容不可跨账号读取。
+
+### 交互规则与失败响应
+
+每次加载或取资源均用两个 ID 重新解析、验证可用性、清单摘要与依赖。停用、跨账号或版本与 Skill 不匹配返回 `not_found`。参数、游标或资源路径非法返回 `validation_failed`。内容校验异常或超出读取预算时拒绝，不返回截断的可执行指令。切换推荐版不改变仍可用的旧版引用。不得将 Skill 正文当作授权凭据。
+
+### 调用示例
+
+以下省略公共封装，取已加载版本清单内的说明文件。若此版本随后被停用，返回末例的工具错误。
+
+```json
+{"name":"read_skill_resource","arguments":{"skill_id":"skill_demo","skill_version_id":"version_demo_1","path":"references/lighting.md"}}
+```
+```json
+{"skill_version_id":"version_demo_1","path":"references/lighting.md","content":"先检查主光方向和面部阴影。"}
+```
+```json
+{"code":"not_found","message":"该 Skill 版本不可用。"}
+```
+
+### 兼容与变更
+
+C2 交付，C3 使用同一组接口验收作品。保留内置 `load_skill@2`、`read_skill_resource@2` 的运行激活及依赖检查。外部工具额外提供 `skill_id`，不依赖运行激活表。
 
 ## api: ADD MCP 生成与任务卡
 
@@ -707,7 +830,7 @@ GET /api/v1/creative/documents/cwdoc_0f8e2a6c-1d3b-4e5f-9a7b-2c4d6e8f0a1b/revisi
 ### 卡片状态与动作
 | 结构化结果 | 卡片显示 | 动作 |
 |---|---|---|
-| `dry_run: true` | 预检：模型、数量与比例、参考缩略图、预计扣费与剩余额度（≤ 5 个数据点） | 「生成 · N 点」：用工具输入的同一组参数调用 `generate_node`，去掉 `dry_run`；「不生成」 |
+| `dry_run: true` | 预检：模型、数量与比例、参考缩略图、预计扣费与剩余额度（≤ 5 个数据点） | 「生成 · N 点」：用工具输入的同一组参数调用 `generate_node`，去掉 `dry_run`，首次确认生成一个 `request_id`，同一次确认重试复用；「不生成」 |
 | `pending` / `running` | 进行中：按比例的骨架屏、进度 | 「在画布中查看进度」 |
 | `succeeded` | 结果图，按原比例；可全屏查看 | 「在画布中查看」；「存入资产库」：调用 `save_to_library` 保存这些产物 |
 | `failed` / `cancelled` / `expired` | 错误码对应的中文说明 | 「在画布中查看」 |
@@ -789,4 +912,4 @@ GET /api/v1/creative/documents/cwdoc_0f8e2a6c-1d3b-4e5f-9a7b-2c4d6e8f0a1b/revisi
 ```
 
 ### 兼容与变更
-首次定义，资源版本 v1，随 C3 交付。
+首次定义，资源版本 v1，随 C2b 交付。

@@ -19,6 +19,9 @@ export const RAYS = 64
 export const IRRADIANCE_TEXELS = 8
 export const DEPTH_TEXELS = 16
 
+/** Maximum distance stored in a probe's depth moments, as a multiple of its cell spacing (1.5 cell diagonals). */
+export const PROBE_MAX_DISTANCE_FACTOR = 1.5 * Math.sqrt(3)
+
 export const LEVELS_MIN = 3
 export const LEVELS_MAX = 5
 

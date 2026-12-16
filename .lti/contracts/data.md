@@ -174,7 +174,7 @@ MODIFY 给出完整新章节。REMOVE 使用退役说明：原对象、原因、
 | `objects[].id` | string | 是 | 见身份规则 |
 | `objects[].kind` | `"primitive"` \| `"model_instance"` \| `"light"` \| `"camera"` \| `"group"` | 是 | `model_instance` 自 C2 起可写入 |
 | `objects[].name` | string ≤ 80 字符 | 是 | 可为空串 |
-| `objects[].parent_id` | string 或 null | 是 | null 表示根；父对象必须是 `group`；不能成环 |
+| `objects[].parent_id` | string 或 null | 是 | null 表示根；可指向同一快照内任意 `kind` 对象（见 `data: 场景任意父子层级与合并模型`）；不能成环 |
 | `objects[].order` | integer ≥ 0 | 是 | 同一父对象下的兄弟顺序，兄弟之间不重复 |
 | `objects[].transform` | `{position:[3], rotation:[4]（单位四元数 x,y,z,w）, scale:[3]（每项 0.001…1000）}` | 是 | 数值有限；位置每轴 ±100000 m |
 | `objects[].visible` / `locked` | boolean | 是 | `true` / `false` |
@@ -532,6 +532,10 @@ MODIFY 给出完整新章节。REMOVE 使用退役说明：原对象、原因、
   - 指纹计入哪些内容见 `scene-editor-3d` design「渲染模式与导出」，按导出方式区分。改动后又改回原样不算过时。指纹版本与当前不同时算 `stale`，不读旧快照重算（修订 v9，读画布不增加查询；指纹版本只在渲染规则变化时升级，届时旧图本来就该重新导出）。
   - 透明背景（`scene-transparent-background`）：`clay` 和 `lit` 的渲染指纹计入有效透明背景布尔值，`line` 不计入（线稿恒为白底）。落位指纹以 `scene_revision` 对应的实际渲染快照计算，过时检查以画布读取时的当前快照计算。节点 `based_on.transparent_background` 存在（助手按次显式指定导出）时，两次计算均用该布尔值替代各自快照的场景开关，因此单独切换场景开关不影响过时状态。几何、摄像机、材质、灯光等相关改动仍照常触发 `stale`，包括渲染完成后、落位前发生的改动。覆盖值省略时按各自快照的场景开关计算，其他渲染输入相同的情况下，切换开关使 `clay`、`lit` 变为 `stale`、切回恢复 `current`。有效值为 `false` 时从指纹输入里省略该键，指纹版本前缀 `v1:` 与上线前导出的图哈希保持不变。
 
+### 图像文档分支
+
+服务端创建图像导出时增加显式来源类型 `layered_image`、图像文档 ID、渲染修订、内容修订、导出参数与带版本的合成指纹。仅在目标节点当前内容仍为该导出内容时返回状态。同账号文档和来源可读时由图像模块比较指纹，回收站或不可展示时返回 `unavailable`。组、蒙版、可见像素或调整参数变化需进入指纹。依赖指纹相同的恢复操作仍为 `current`。旧场景布局缺少来源类型时按场景语义读取。画布通过按文档类型注册的 `ExportFreshness` 端口获取结果。
+
 ## 模型资产
 
 - **用途**：资产库可以存放 `model` 资产：一份模型（几何、代码、参数，或导入的几何）加它的材质分配，相当于 Blender 的物件资产。位置、旋转、缩放是场景物件的变换，不随资产保存（修订 v12，owner 2026-10-20）。
@@ -847,7 +851,7 @@ MODIFY 给出完整新章节。REMOVE 使用退役说明：原对象、原因、
   - 读取方：渲染端、物件列表、助手、渲染指纹。
 
 ### 结构与身份
-ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其他对象相同。体积物件的父对象只能是 `group`（现有规则）；它不能做父对象，因为父对象只能是 `group`。
+ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其他对象相同；遵循任意无环父子层级规则（见 `data: 场景任意父子层级与合并模型`）。
 
 | 路径 | 类型 / 约束 | 缺省 | 说明 |
 |---|---|---|---|
@@ -1750,3 +1754,120 @@ PostgreSQL `creative_agent_tool_tasks` 由 `creativeagent` 维护。每行代表
   "source": {"author": "Platform", "license": "CC0", "note": "基于内置女素体基准制作"}
 }
 ```
+
+## 场景任意父子层级与合并模型
+
+### 用途与存储角色
+- **用途**：在既有 `data: 场景文档` 与 `data: 模型内容` 之上，定义两项兼容扩展：① 场景对象树放开任意对象作为父级，统一级联有效可见性与子树删除语义；② 新增场景内多几何合并产出的静态模型形态 `generator.language = "merged"`。
+- **存储**：PostgreSQL，不新增表、不执行数据库迁移，复用 `creative_documents`（`type_key = 'scene'`）与 `creative_contents`（`kind = 'model'`）既有快照与修订存储。
+- **角色与所有权**：沿用 `data: 场景文档` 与 `data: 模型内容`，仅由 `creativescene` 写入；渲染指纹与阴影状态由 `creativescene` 按快照实时派生。
+
+### 结构与身份
+
+1. **场景对象层级与有效可见性（扩展 `data: 场景文档`）**
+
+| 路径 / 规则 | 类型与表示 | 必须存在 | 缺省 / 约束 |
+|---|---|---|---|
+| `objects[].parent_id` | string（`sobj_…`）\| `null` | 是 | `null` 表示根；非空时可指向同一快照中**任意 `kind`**（`primitive`、`model_instance`、`light`、`camera`、`volume`、`group`）的另一对象；严禁成环 |
+| 有效可见性 `shown(o)` | 派生布尔值 | — | `o.visible && (o.parent_id == null \|\| shown(parent(o)))`。渲染、视口拾取、框选/全选/反选、表面吸附、自动取景、阴影预算、软阴影判定（`softShadowsIn`）、摆姿/面编辑、离屏导出与渲染指纹统一以此为准；通过摄像机视角观看或导出不受摄像机自身或祖先 `visible` 阻断 |
+| 删除传播（`remove_objects`） | 操作语义 | — | 无论被删对象为哪种 `kind`，删除父节点一律连同其全部后代一并删除 |
+| 渲染指纹祖先保留 | 派生规则 | — | 当某非几何对象（如 `camera != cameraID`，或非 `lit` 通道下的 `light`/`volume`）是**当前通道保留在 `p.Objects` 中的任一对象**（`cameraID`、全部 `primitive`/`model_instance`/`group`——含景深对焦引用的空组或隐藏物件，以及 `lit` 下的 `light`/`volume`）的祖先时，须保留其 `{id, kind, parent_id, transform, visible}` 参与哈希，剥离其本通道不绘制的内容字段；无此类后代时照旧跳过。参与哈希的**非当前摄像机**对象（`!(kind == "camera" && id == cameraID)`）若自身 `visible == true` 但 `shown(o) == false`，哈希副本写入 `visible = false` |
+
+2. **合并模型形态（扩展 `data: 模型内容`）**
+
+| 路径 | 类型与表示 | 必须存在 | 缺失 / null / 默认行为 | 约束与含义 |
+|---|---|---|---|---|
+| `model.generator.language` | `"three-module"` \| `"imported"` \| `"merged"` | 是 | 缺失或非枚举报 400 | 新增 `"merged"` 表示场景内由多物件合烘的静态 GLB，仅由 `commit_model` 写入；此时 `generator` 仅含 `language` 与 `mount`，禁止携带 `code`、`code_sha256`、`params_schema`、`params`、`contract_version`、`lib_version` |
+| `model.generator.mount` | `"floor"` \| `"wall"` \| `"ceiling"` \| `"free"` | 是 | 缺失或非枚举报 400 | 合并模型默认 `"floor"`，与导入/代码模型一致 |
+| `model.merge` | `object` | 否（仅 `language = "merged"` 允许） | 省略时不展示合并来源件数；非 `merged` 携带报 400 | 合并来源展示信息，不构成外键引用，不随原物件删除失效 |
+| `model.merge.source_count` | integer `2…2000` | `model.merge` 存在时必填 | 缺失或越界报 400 | 本次合并参与的源几何物件数，仅用于属性栏与助手展示 |
+
+- **合并模型的通用行为**：
+  - 静态无代码、无参数、无骨骼（`commit_model` 拒绝带 `skeleton` 的 GLB）；
+  - 支持材质槽分配、面级材质分配（`derive_model` 照抄 `generator` 与 `merge`，替换 `faces`）以及经既有 `api: 模型存入资产库` 存为普通 `model` 资产（库副本照抄 `generator` 与 `merge`，追加 `materials` 与 `source_revision_id`）；
+  - 助手 `write_model` 以合并模型为基础替换或作为 `base_content_revision_id` 发起烘焙任务时一律拒绝（提示「合并的模型没有代码，只能换材质、做面分配或重新生成」）；`read_scene(include_code)` 不返回代码；`Generator` 序列化与 `ModelFacts` 按 `Static()`（`imported` 或 `merged`）统一省略代码/参数字段，`search_assets` / `read_asset` 对其附 `merged: true`（存在 `merge` 时附 `source_count`）。
+
+### 访问模式与保证
+- **校验分工**：
+  - 数据库保证：`account_id` 账号隔离、文档修订主键与 `creative_contents.kind` 约束不变。
+  - 应用层保证：`validateTree` 保证任意 `parent_id` 存在且整棵对象树无环；`restore_units` 放开任意存活祖先（`added` 与 `kept` 集合不交，保持无环）；前端 `rebaseReparent`/`refitReparent` 补充并发成环校验；`commit_model` 校验 `language = "merged"` 字段互斥与 GLB 静态子集一致。
+- **渲染指纹兼容性**：不含非 `group` 父节点且不含「隐藏父节点下藏可见子物件」的存量场景，指纹输出与变更前字节级一致，零误报过时。
+
+### 生命周期与演进
+- 无数据库迁移；场景 `schema_version` 仍为 1。
+- OpenAPI 更新：保持 `CreativeModelGeneratorInput` 作为代码模型专属输入对象不变；在 `CreativeModelGenerator`、`CreativeModelPayload.generator` 与 `CreativeSceneCommitModel.generator` 的 `oneOf` 新增 `CreativeModelMergedGenerator`（`{language: "merged", mount}`）分支；`CreativeModelPayload`、`CreativeModelPreviewPayload`、`CreativeSceneCommitModel` 与 `CreativeSceneModel` 新增可选 `merge: {source_count}`。前后端同版本上线，已含非 `group` 父级或 `merged` 模型的文档仅适用前向修复。
+
+### 表达与样例自查
+合并模型完整形态载荷样例（`creative_content_revisions.payload.model`）：
+```json
+{
+  "format": "glb",
+  "generator": {"language": "merged", "mount": "floor"},
+  "merge": {"source_count": 4},
+  "name_hint": "木质餐椅",
+  "manifest": {
+    "bounds": {"min": [-0.24, 0, -0.26], "max": [0.24, 0.88, 0.26]},
+    "triangles": 1840,
+    "slots": [{"id": "wood", "hint": "wood"}, {"id": "cushion", "hint": "fabric"}],
+    "parts": [],
+    "anchors": [],
+    "uv": true
+  }
+}
+```
+关键访问语义：场景读取响应与 `GET /creative/assets/{id}` 均原样返回 `generator: {language: "merged", mount}` 与 `merge`；场景内按 `shownIn(objects)` 统一计算有效可见性。
+
+## 图像文档
+
+`layered_image` 为受控内容类型，经通用文档端口写入。8 位 sRGB 快照记录画布尺寸、图层树、各面的 A2 不可变清单根、单位版本与图层像素逻辑包围盒。裁切保留像素时允许负偏移。以图层/蒙版面为冲突单元，含 meta 单元总数至多 4096；序列化快照至多 512 KiB（20 层+20 蒙版实测根载荷约 3.6 KB）。每版独立持有引用，历史恢复读取指定版本的原根，不调用通用内容修订的 display 查询。手绘笔迹保存为像素。I5 的助手生成图层另随绘画源码冻结所用画笔定义副本和版本，大段源码单独存不可变根。
+
+像素层的 `transform_source` 保存不可变 RGBA8 源清单、源边界、横纵缩放和弧度。带 `sampling` 的新修订以源根和参数确定显示像素，图层主根复用源根。采样坐标冻结确认时的源偏移和旋转前的目标左上角，图层偏移及显示包围盒决定在文档中的位置。每版仅持有一次该源清单，显示结果按需渲染。可见层的采样参数计入导出指纹。无 sampling 的历史层继续读取已有的显示清单。访问含新表示的版本需要声明读取能力，旧页面遇到时提示刷新，保留已有草稿。
+
+### I2 图层、蒙版和剪贴
+
+图像模块在通用文档修订的 `layered_image` JSON 里维护以下主数据。依据 `CreativeImageLayer`、`CreativeImageMask` 和 `CreativeImageManifest` 解读。身份沿用账号内的文档、修订与 `lyr_` 图层 ID。层级顺序由 `layers` 持有。无新增表或后台回填。
+
+| 层属性 | 表示与缺省 | 保存及应用规则 |
+|---|---|---|
+| `locked_transparency`、`locked_pixels` | 可选布尔，各自缺省为 false，不接受 null | 限像素层。前者限制填色改变 alpha，后者禁止写图像面。两者都允许独立编辑蒙版。位置锁及全锁仍有效。 |
+| `clipped` | 可选布尔，缺省为 false，不接受 null | 在同一父级按 `order` 从小到大自底向上合成。连续剪贴层共享下方最近的非剪贴兄弟为基底，不跨组、不因隐藏而另寻基底。最底层不可剪贴。 |
+| `mask` | 可省略，存在时为对象 | 像素层、组或调整层各至多一个。`enabled` 为布尔，`density` 为 0–1，`feather` 为 0–250 文档像素，`default_fill` 为 `white` 或 `black`。四项必填且非空，创建默认启用、满浓度、零羽化。仅在创建时确定默认色。 |
+| `mask.manifest_root_id` | 可省略的非空 A2 根 ID | 只引用当前账号已校验的 `r8` 清单，独立于 `rgba8` 图像。缺根表示全默认色，缺块和边界外采样也取默认色。根的边界按图层局部像素解释，叠加该层偏移得到文档坐标。 |
+
+`layer:<id>` 保存各锁、剪贴及蒙版存在性和参数，`layer:<id>:mask` 仅在有蒙版时存在，保存根引用，均匀蒙版也有该单元。像素单元不变。读取增量时以属性恢复蒙版外形后再合入根，空根回执清除旧根，删除单元清除旧蒙版。服务端按最终树校验引用、归属、类型与资源限制。历史、读保护、回收站和清理沿用「像素分块」。临时选区、蚂蚁线、编辑目标、渐变手柄均不入快照。填色写入目标面，首次实际改变参数化图层的图像像素时用显示栅格替换源参数，保留裁外像素和旧版源根。只改蒙版不改图像源。
+
+合成指纹覆盖可见剪贴关系及有效蒙版的根、默认色、浓度、羽化和空间位置。隐藏基底不能让剪贴层独立显现。锁开关、工具状态、选区和禁用蒙版内部编辑不改变合成指纹。旧层缺省值保持既有编码和指纹，避免全部旧导出被标过时。
+
+### I3 手绘笔迹与内置画笔版本
+
+内置计算笔尖由前端随版本分发。首批为 `round-soft` 与 `round-hard`，各自从正整数版本 1 开始。预设以稳定标识和版本共同标识，显示名与列表顺序不参与识别。影响同一输入像素结果的笔尖、动态默认值或计算规则变更须升版，不能用同名新版解释已冻结的旧定义。按下时固定本笔的预设版本和实际参数。采样笔尖留作后续扩展，未知类型或版本不能静默替换。
+
+手绘只通过已有图像面或蒙版面保存最终分块。预设、轨迹、预测点、压力和工具设置均不进文档修订，不引入表、字段、命令或历史回填。重开、撤销、导出直接读取对应版本的像素，升级预设不改变旧图或导出指纹。I5 的重画协议另行交付。
+
+### I4 调整图层
+
+这是修订中的主数据。沿用 `schema_version: 1`，以读取能力区分新增语义。一个调整层仍是同一棵树上的一个 `CreativeImageLayer`，`kind` 为 `adjustment`，必传且仅此种类允许 `adjustment`。保留有序同级关系及图层通用必填字段。只允许组拥有子层。新层的 `pixel_bounds` 四项为 0，整个生命周期保持为 0。禁止图像根、变换源、透明度锁和像素锁。偏移初始为 0，只定位可选蒙版，沿用裁切时的原点迁移。全锁保护参数和蒙版，位置锁不妨碍调色。允许 27 种图层混合模式，不允许穿透模式。
+
+`adjustment` 是闭合对象，必填 `type`、`version`（整数 1）及 `settings`（下表对应完整对象）。键区分大小写，除明确可选的扩展项外，所有嵌套字段必传，禁止 null、额外字段、未知类型和未知版本。下列数值均为整数，缺省值指编辑器新建和重置时显式写出的值。版本固定参数解释、运算顺序和曲线插值规则，改变已存图像解释须保留旧实现并升级版本和读取能力。
+
+| type | settings 与范围 | 初始值 |
+|---|---|---|
+| `curves` | `rgb`、`red`、`green`、`blue` 各为 2–16 个 `[输入,输出]`。每项 0–255，输入严格递增，首尾输入分别为 0 与 255。输出允许反向 | 每通道 `[[0,0],[255,255]]` |
+| `levels` | 同名四通道，各为 `[输入黑点,伽马百分值,输入白点,输出黑点,输出白点]`。黑白点 0–255，输入黑点小于输入白点。输出可相等或反向。伽马百分值 10–999，100 表示 1.00 | 每通道 `[0,100,255,0,255]` |
+| `hue_saturation` | `master`、`reds`、`yellows`、`greens`、`cyans`、`blues`、`magentas` 各为 `[色相角度,饱和度,明度]`，分别为 −180 至 180、−100 至 100、−100 至 100。六个色域固定 | 每组 `[0,0,0]` |
+| `brightness_contrast` | `brightness` 为 −150 至 150，`contrast` 为 −50 至 100，采用非旧版算法 | 两项均为 0 |
+| `color_balance` | `shadows`、`midtones`、`highlights` 各为 `[青至红,洋红至绿,黄至蓝]`，每项 −100 至 100。另含布尔 `preserve_luminosity` | 每组 `[0,0,0]`，保持明度为 true |
+
+扩展参数沿用版本 1，读取和写入需具备 `adjustments-v2`。具体字段约束见 `api/openapi.yaml` 的 `CreativeImageAdjustment`。颜色值为 24 位 sRGB 整数。
+
+- `brightness_contrast` 可增加 `temperature`、`tint`、`saturation`，各 −100 至 100，缺省为 0。`hue_saturation` 可增加 `colorize` 三元组，色相 0 至 359、饱和度 0 至 100、明度 −100 至 100。省略时保留原分色行为。
+- 新增曝光度 `exposure`、颜色与自然饱和度 `vibrance`、清晰度与去雾 `clarity_dehaze`、颗粒 `grain`、黑白 `black_white`、照片滤镜 `photo_filter`、可选颜色 `selective_color`、通道混合器 `channel_mixer`、颜色查找 `color_lookup`、渐变映射 `gradient_map`、反相 `invert`、色调分离 `posterize` 和阈值 `threshold`。
+- `clarity_dehaze` 的锐度 `sharpness`、锐化蒙版 `masking` 均可省略，取值 0 至 100，缺省为 0。蒙版仅约束锐化，预览不进文档。通道混合器可选 `gray` 单独保存单色输出，缺省时沿用红色通道。渐变映射含 2 至 16 个位置严格递增的色标，位置 0 至 100，两端外延用最近色。颜色查找只存空表或按红色优先排列的 17³ 个颜色值及强度，不存本机文件路径。
+
+仅使用 `layer:<id>` 保存上述参数。没有 `:pixels` 单元。至多一个 I2 蒙版，根仍只归 `:mask` 单元。新增、删除、复制、改变剪贴或蒙版存在性按 I2 推进集合。普通调整读取本层所在合成上下文的下方结果。剪贴调整读取同级基底及在它与本层之间已合成的剪贴内容，保留基底覆盖度。调整层可以被剪贴，但自身不提供基底，禁止把剪贴链挂在未剪贴的调整层上，不可静默跳过它寻找更低的基底。空背景合法且保持透明。
+
+沿用可见层导出指纹，计入调整类型、版本及完整规范化参数，保留蒙版、层序与剪贴关系。隐藏层或隐藏祖先下的调参不改变指纹。无调整层的旧序列化及指纹保持不变。直方图、曲线查找表、手势预览和缓存均可重建，不进修订、导出指纹或分块持有表。删除及历史回收只涉及已有蒙版引用，无新表、回填或像素复制。
+
+## 像素分块
+
+采用 A2 专表不可变分块清单。以账号、直通像素哈希、像素格式及实际宽高识别分块；RGBA8 或单通道蒙版，边长默认 512，边缘瓦片按实长，采用无损直通 `deflate` 编码（严禁经 Canvas2D 预乘 alpha）。清单为行优先不可变映射并保留逻辑边界。每版的账号/文档/修订/面到清单的边，与文档提交同事务建立。暂存过期前可重试；回收站保留全历史，purge 删除该文档的边。GC 从存活边、暂存与读 pin 复查实际持有，删除对象确认后仅释放一次配额。共享哈希的历史与文档不得重复入账，且严格遵守 ADR-001 账号隔离。
