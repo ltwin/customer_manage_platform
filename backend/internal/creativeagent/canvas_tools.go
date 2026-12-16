@@ -206,7 +206,7 @@ func (t *canvasTool) Info(context.Context) (*schema.ToolInfo, error) {
 		}
 		return &schema.ToolInfo{
 			Name:        generateNodeTool,
-			Desc:        t.handler.offerBackground("按节点上已写好的提示词、模型和参数生成，结果保存为该节点的新版本，固定主版本时不切换显示，原有内容保留在版本列表里。生成不参考节点自己当前的内容：要修改或优化一张已有的图，用 edit_canvas 新建节点并把原节点连为参考，在新节点上生成，不要在原节点上直接生成。会消耗创作者的生成额度，只在对方明确要生成时调用。调用会等待结果：state 说生成本身，apply_state 为 applied 表示已登记新版本。只有 currently_displayed 为 true 才能说节点正在显示本次结果，否则告知创作者新版本已保存但未显示。返回的内容修订 ID，可用 read_asset 查看；conflicted、discarded、expired 表示生成完成但没有采用（期间节点被改动、清空或删除），如实告诉创作者；state 为 running 或 apply_state 为 pending 表示仍在进行，结果稍后出现在画布上，不要重复调用。多个节点要生成时，在同一次回复里一起调用：互不相连的节点会同时生成，连在一起的按先后顺序生成。", params),
+			Desc:        t.handler.offerBackground("按节点上已写好的提示词、模型和参数生成，结果保存为该节点的新版本，固定主版本时不切换显示，原有内容保留在版本列表里。生成不参考节点自己当前的内容：要修改或优化一张已有的图，用 edit_canvas 新建节点并把原节点连为参考，在新节点上生成，不要在原节点上直接生成。会消耗创作者的生成额度，只在对方明确要生成时调用。调用会等待结果：state 说生成本身，apply_state 为 applied 表示已登记新版本。仅在 applied 时，根据 currently_displayed 告知创作者节点正在显示本次结果（true）或新版本已保存但未显示（false）。可用 read_asset 查看返回的内容修订 ID；conflicted、discarded、expired 表示生成完成但没有采用（期间节点被改动、清空或删除），如实告诉创作者；state 为 running 或 apply_state 为 pending 表示仍在进行，结果稍后出现在画布上，不要重复调用。多个节点要生成时，在同一次回复里一起调用：互不相连的节点会同时生成，连在一起的按先后顺序生成。", params),
 			ParamsOneOf: schema.NewParamsOneOfByParams(params),
 		}, nil
 	}

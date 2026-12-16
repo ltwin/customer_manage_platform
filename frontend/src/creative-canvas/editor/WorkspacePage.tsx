@@ -459,11 +459,12 @@ function Workspace({ account }: { account: string }) {
   // 空媒体节点的比例标签跟随面板里尚未保存的选择（V6-021 AC-03）；
   // 值未变时复用旧引用，避免普通提示词打字每键唤醒 CanvasView 遍历全图节点。
   const prevDraftRatiosRef = useRef<Record<string, string>>({})
+  const promptDrafts = queue?.value.drafts
   const draftRatios = useMemo(() => {
-    const next = queue && view
+    const next = queue && view && promptDrafts
       ? pendingNodeRatios(
           view,
-          queue.value.drafts,
+          promptDrafts,
           queue.confirmedPromptValues(),
           generationCatalog,
         )
@@ -479,7 +480,7 @@ function Workspace({ account }: { account: string }) {
     }
     prevDraftRatiosRef.current = next
     return next
-  }, [queue, queue?.value.drafts, view, generationCatalog])
+  }, [queue, promptDrafts, view, generationCatalog])
   useEffect(() => {
     if (!view) return
     const live = new Set(view.nodes.map((n) => n.id))
