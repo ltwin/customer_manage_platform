@@ -1,6 +1,6 @@
 {
   "uid": "e4505f2f-7c0d-42a5-91d3-94a060a926f6",
-  "revision": 14,
+  "revision": 15,
   "id": "image-adjustments",
   "kind": "feature",
   "assurance": "governed",
@@ -34,7 +34,57 @@
   },
   "state": "closed",
   "createdAt": "2026-12-16T02:40:10.530Z",
-  "updatedAt": "2026-12-16T09:39:00.733Z",
+  "updatedAt": "2026-12-16T09:57:17.223Z",
+  "integration": {
+    "by": "samson",
+    "at": "2026-12-16T09:57:17.082Z",
+    "summary": "负责人要求 I4 收尾并合入 develop。已合并 d8ded55f 至 1b19c6a5，合并树与实施分支一致。主检出 make check-merge 首轮两个测试容器启动超时，单包各重跑三轮，媒体三轮通过，场景前两轮通过、第三轮 reaper 容器消失。第二轮全仓门禁通过，1792 项前端测试、全部 Go 包通过。使用同一 develop 提交的干净检出执行 LTI 集成检查，保留 A5、A6 待补项。",
+    "method": "checks",
+    "sourceCommit": "d8ded55f9e4004d24e0ad20be562438d59354a21",
+    "targetCommit": "1b19c6a58289179ce784c97e3be2c862ac0ea105",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "560681ad586b76f149f9f07ba0228ddd6a583f06b63e695363526946bd67d4a4"
+    },
+    "runs": [
+      {
+        "id": "backend-check",
+        "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+        "exitCode": 0,
+        "at": "2026-12-16T09:56:35.345Z",
+        "commit": "1b19c6a58289179ce784c97e3be2c862ac0ea105",
+        "codeDigest": "365289c2b73422f8c4138a0c64cc59e86511a7fa049e7fd8ab2d8b6a796392ef",
+        "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+      },
+      {
+        "id": "frontend-check",
+        "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+        "exitCode": 0,
+        "at": "2026-12-16T09:56:53.651Z",
+        "commit": "1b19c6a58289179ce784c97e3be2c862ac0ea105",
+        "codeDigest": "365289c2b73422f8c4138a0c64cc59e86511a7fa049e7fd8ab2d8b6a796392ef",
+        "tail": "…(truncated)\n.mjs:150:7: warning eslint(no-unused-vars): Variable 'activeLabel' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-toolbar.e2e.mjs:151:7: warning eslint(no-unused-vars): Variable 'selectedIDs' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-scene-dope-sheet-playback.e2e.mjs:8:45: warning eslint(no-unused-vars): Identifier 'contentUnit' is imported but never used. help: Consider removing this import.\nscripts/creative-node-resize.e2e.mjs:109:7: warning eslint(no-unused-vars): Variable 'meta' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-resize.e2e.mjs:118:7: warning eslint(no-unused-vars): Variable 'title' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-resize.e2e.mjs:120:7: warning eslint(no-unused-vars): Variable 'waitNew' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-projects.e2e.mjs:129:7: warning eslint(no-unused-vars): Variable 'cards' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/agent-stop.e2e.mjs:320:22: warning eslint(no-unused-vars): Parameter 'path' is declared but never used. Unused parameters should start with a '_'. help: Consider removing this parameter.\nsrc/creative-canvas/editor/EgressNotice.tsx:56:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nscripts/creative-scene.e2e.mjs:14707:7: warning eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration."
+      },
+      {
+        "id": "frontend-test",
+        "command": "make test-frontend",
+        "exitCode": 0,
+        "at": "2026-12-16T09:57:11.049Z",
+        "commit": "1b19c6a58289179ce784c97e3be2c862ac0ea105",
+        "codeDigest": "365289c2b73422f8c4138a0c64cc59e86511a7fa049e7fd8ab2d8b6a796392ef",
+        "tail": "…(truncated)\nontent stays bounded (1.45125ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.915167ms)\n(node:20602) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (12.755542ms)\n✔ reconnects resume from the caller cursor (1084.449834ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2306.23275ms)\n(node:20603) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (13.76525ms)\n✔ working windows count as active; idle hours around them collapse (5.963791ms)\n✔ overnight slots keep their hours active before the working window (5.27ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (4.078916ms)\n✔ filtered-out slot types do not count as active (3.773209ms)\n✔ cancelled shoots are ignored unless explicitly shown (3.432625ms)\n✔ idle runs shorter than two hours do not collapse (3.98475ms)\n✔ segments cover the timeline and honour expanded keys (0.187833ms)\n✔ weekCollapseBandKey is stable across weeks (0.06925ms)\n✔ scale maps minutes through collapsed bands (0.198625ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.059291ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (0.607708ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.789334ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.040083ms)\n✔ cross-month week headings disclose the month of each date (0.0505ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.441125ms)\nℹ tests 1792\nℹ suites 0\nℹ pass 1792\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 16835.427541"
+      },
+      {
+        "id": "generate-check",
+        "command": "make generate-check",
+        "exitCode": 0,
+        "at": "2026-12-16T09:57:14.039Z",
+        "commit": "1b19c6a58289179ce784c97e3be2c862ac0ea105",
+        "codeDigest": "365289c2b73422f8c4138a0c64cc59e86511a7fa049e7fd8ab2d8b6a796392ef",
+        "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [194.7ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin"
+      }
+    ]
+  },
   "risk": {
     "factors": [
       "trust-boundary",
