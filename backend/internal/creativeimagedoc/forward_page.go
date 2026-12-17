@@ -167,7 +167,7 @@ func (u TileUploads) preparePageForward(ctx context.Context, scope store.Account
 		if e != nil {
 			return e
 		}
-		units, e := j.conflicts(ctx, tx, cur)
+		units, _, e := (agentBatch{Touched: j.Touched}).conflicts(ctx, tx, j.Base, cur, j.Sequence)
 		if e != nil || !j.canMerge(units) {
 			return e
 		}

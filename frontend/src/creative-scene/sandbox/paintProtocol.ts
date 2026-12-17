@@ -1,3 +1,6 @@
+import { MAX_BRUSH_DIAMETER } from '../../creative-image/state/brush.ts'
+import { isPaintDiagnostic, PaintFailure, type PaintDiagnostic, type PaintError } from './paintFailure.ts'
+export { PaintFailure, type PaintError } from './paintFailure.ts'
 import { blendModeMeta, type PixelBlendMode } from '../../creative-image/engine/blendModes.ts'
 import { isRecord, MAX_CODE_BYTES, utf8Length } from './protocol.ts'
 
@@ -28,21 +31,7 @@ export type PaintLayer = {
 }
 export type PaintOutput = PaintOp[] | { layers: PaintLayer[] }
 export type PaintRequest = { kind: 'paint'; version: 1; instance: string; id: string; input: PaintInput }
-export type PaintError = 'syntax' | 'runtime' | 'invalid' | 'limit'
-export type PaintReply = Omit<PaintRequest, 'input'> & ({ output: PaintOutput } | { error: PaintError })
-
-export class PaintFailure extends Error {
-  readonly reason: PaintError
-  constructor(reason: PaintError) {
-    super({
-      syntax: '绘画代码有语法错误或使用了不支持的接口',
-      runtime: '绘画代码没有正常完成',
-      invalid: '绘画参数或指令无效，请检查画幅、坐标、蒙版和笔尖',
-      limit: '绘画指令超过上限，请减少笔触或缩小绘制范围',
-    }[reason])
-    this.reason = reason
-  }
-}
+export type PaintReply = Omit<PaintRequest, 'input'> & ({ output: PaintOutput } | PaintDiagnostic)
 
 function requireValid(value: unknown, reason: PaintError = 'invalid'): asserts value {
   if (!value) throw new PaintFailure(reason)
@@ -120,72 +109,83 @@ export function validatePaintRequest(value: unknown): asserts value is PaintRequ
   validatePaintInput(value.input)
 }
 
-function color(value: unknown, mask: boolean) {
-  number(value, 0, 0xffffff)
-  requireValid(Number.isInteger(value) && (!mask || (value & 255) * 0x010101 === value))
+function color(value: unknown, mask: boolean, field: string) {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 0xffffff ||
+      (mask && (value & 255) * 0x010101 !== value)) throw new PaintFailure('color', field)
 }
 
 type Budget = { ops: number; points: number; fills: number; stamps: number; area: number }
 type Size = Pick<PaintInput, 'width' | 'height'>
 
-function coords(v: unknown, size: Size, pressure: boolean): asserts v is XY | [...XY, number] {
+function coords(v: unknown, size: Size, pressure: boolean, field: string): asserts v is XY | [...XY, number] {
   const length = pressure ? 3 : 2
   list(v, length, length)
-  number(v[0], 0, size.width)
-  number(v[1], 0, size.height)
-  if (pressure) number(v[2])
+  try {
+    number(v[0], 0, size.width)
+    number(v[1], 0, size.height)
+  } catch { throw new PaintFailure('coordinates', field) }
+  if (pressure) {
+    try { number(v[2]) } catch { throw new PaintFailure('pressure', field) }
+  }
 }
 
-function stroke(v: Record<string, unknown>, size: Size, mask: boolean, budget: Budget) {
+function stroke(v: Record<string, unknown>, size: Size, mask: boolean, budget: Budget, path: string) {
   fields(v, ['op', 'opacity', 'brush', 'radius', 'color', 'points'])
   const { brush, radius, points } = v
-  requireValid(brush === 'soft' || brush === 'hard')
-  color(v.color, mask)
-  number(radius, 0.5, 512)
+  if (brush !== 'soft' && brush !== 'hard') throw new PaintFailure('brush', path + '.brush')
+  color(v.color, mask, path + '.color')
+  if (typeof radius !== 'number' || !Number.isFinite(radius) || radius < 0.5 || radius > MAX_BRUSH_DIAMETER / 2)
+    throw new PaintFailure('radius', path + '.radius')
   list(points, 65536 - budget.points, 1)
   budget.points += points.length
   let distance = 0, previous: readonly number[] | undefined
-  for (const p of points) {
-    coords(p, size, true)
+  for (const [i, p] of points.entries()) {
+    coords(p, size, true, path + '.points[' + i + ']')
     if (previous) distance += Math.hypot(previous[0] - p[0], previous[1] - p[1])
     previous = p
   }
   // I3 round v1 uses 25% diameter spacing, with pressure affecting opacity only.
   const stamps = 1 + Math.ceil(distance / Math.max(1, 2 * radius * 0.25))
   budget.stamps += stamps
-  budget.area += stamps * Math.PI * radius ** 2
+  // A large tip can cover at most the canvas per stamp, even on a small image.
+  budget.area += stamps * Math.min(size.width * size.height, Math.PI * radius ** 2)
   requireValid(budget.stamps <= 131072, 'limit')
 }
 
-function ops(values: unknown, size: Size, mask: boolean, budget: Budget) {
+function ops(values: unknown, size: Size, mask: boolean, budget: Budget, prefix = '') {
   list(values, 4096 - budget.ops, mask ? 0 : 1)
   budget.ops += values.length
-  for (const v of values) {
+  for (const [i, v] of values.entries()) {
+    const path = prefix + 'ops[' + i + ']'
     record(v)
-    number(v.opacity)
+    opacity(v.opacity, path)
     if (v.op === 'stroke') {
-      stroke(v, size, mask, budget)
+      stroke(v, size, mask, budget, path)
       continue
     }
     requireValid(++budget.fills <= 8, 'limit')
     budget.area += size.width * size.height
     if (v.op === 'fill') {
       fields(v, ['op', 'opacity', 'color'])
-      color(v.color, mask)
+      color(v.color, mask, path + '.color')
     } else {
       requireValid(v.op === 'linear' || v.op === 'radial')
       fields(v, ['op', 'opacity', 'from', 'to', 'colors'])
-      coords(v.from, size, false)
-      coords(v.to, size, false)
-      requireValid(v.from[0] !== v.to[0] || v.from[1] !== v.to[1])
+      coords(v.from, size, false, path + '.from')
+      coords(v.to, size, false, path + '.to')
+      if (v.from[0] === v.to[0] && v.from[1] === v.to[1]) throw new PaintFailure('gradient', path)
       list(v.colors, 2, 2)
-      color(v.colors[0], mask)
-      color(v.colors[1], mask)
+      color(v.colors[0], mask, path + '.colors[0]')
+      color(v.colors[1], mask, path + '.colors[1]')
     }
   }
 }
 
-function layer(v: unknown, keys: Set<string>, size: Size, budget: Budget) {
+function opacity(value: unknown, path: string) {
+  try { number(value) } catch { throw new PaintFailure('opacity', path + '.opacity') }
+}
+
+function layer(v: unknown, keys: Set<string>, size: Size, budget: Budget, path: string) {
   record(v)
   const masked = Object.hasOwn(v, 'mask')
   fields(v, ['key', 'name', 'blend', 'opacity', 'ops', ...(masked ? ['mask'] : [])])
@@ -193,13 +193,13 @@ function layer(v: unknown, keys: Set<string>, size: Size, budget: Budget) {
   requireValid(!keys.has(v.key))
   keys.add(v.key)
   requireValid(typeof v.name === 'string' && v.name.length <= 400 && v.name.trim() && [...v.name].length <= 200 && !v.name.includes('\0'))
-  requireValid(typeof v.blend === 'string' && blendModeMeta(v.blend))
-  number(v.opacity)
-  ops(v.ops, size, false, budget)
+  if (typeof v.blend !== 'string' || !blendModeMeta(v.blend)) throw new PaintFailure('blend', path + '.blend')
+  opacity(v.opacity, path)
+  ops(v.ops, size, false, budget, path + '.')
   if (masked) {
     fields(v.mask, ['default', 'ops'])
     requireValid(v.mask.default === 0 || v.mask.default === 255)
-    ops(v.mask.ops, size, true, budget)
+    ops(v.mask.ops, size, true, budget, path + '.mask.')
   }
 }
 
@@ -212,7 +212,7 @@ export function validatePaintOutput(value: unknown, size: Size): asserts value i
     fields(value, ['layers'])
     list(value.layers, 16, 1)
     const keys = new Set<string>()
-    for (const item of value.layers) layer(item, keys, size, budget)
+    for (const [i, item] of value.layers.entries()) layer(item, keys, size, budget, 'layers[' + i + ']')
   }
   requireValid(budget.area <= 16 * size.width * size.height, 'limit')
   requireValid(utf8Length(JSON.stringify(value)) <= 1024 * 1024, 'limit')
@@ -220,14 +220,13 @@ export function validatePaintOutput(value: unknown, size: Size): asserts value i
 
 export function readPaintReply(value: unknown, request: PaintRequest): PaintOutput {
   record(value)
-  const failed = Object.hasOwn(value, 'error')
-  fields(value, ['kind', 'version', 'instance', 'id', failed ? 'error' : 'output'])
   requireValid(value.kind === 'paint' && value.version === 1 && value.id === request.id && value.instance === request.instance)
-  if (failed) {
-    const reason = value.error
-    requireValid(reason === 'syntax' || reason === 'runtime' || reason === 'limit' || reason === 'invalid')
-    throw new PaintFailure(reason)
+  if (Object.hasOwn(value, 'error')) {
+    const { kind: _k, version: _v, id: _id, instance: _i, ...failure } = value
+    requireValid(isPaintDiagnostic(failure))
+    throw new PaintFailure(failure.error, failure.field)
   }
+  fields(value, ['kind', 'version', 'instance', 'id', 'output'])
   validatePaintOutput(value.output, request.input)
   return value.output
 }

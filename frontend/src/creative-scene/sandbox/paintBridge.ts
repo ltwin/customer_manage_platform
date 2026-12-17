@@ -1,3 +1,4 @@
+import { isPaintDiagnostic } from './paintFailure.ts'
 import { PaintFailure, validatePaintRequest, validatePaintOutput, type PaintReply } from './paintProtocol.ts'
 
 declare const __PAINT_SANDBOX_WORKER__: string
@@ -27,10 +28,11 @@ export function servePaint(request: unknown, port: MessagePort) {
       if (data === 'syntax' || data === 'runtime' || data === 'limit' || data === 'invalid') {
         return finish({ ...identity, error: data })
       }
+      if (isPaintDiagnostic(data)) return finish({ ...identity, ...data })
       validatePaintOutput(data, input)
       finish({ ...identity, output: data })
     } catch (err) {
-      finish({ ...identity, error: err instanceof PaintFailure ? err.reason : 'invalid' })
+      finish({ ...identity, ...(err instanceof PaintFailure ? err.diagnostic() : { error: 'invalid' as const }) })
     }
   }
   worker.onerror = e => {

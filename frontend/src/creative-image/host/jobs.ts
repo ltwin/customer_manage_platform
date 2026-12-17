@@ -1,3 +1,4 @@
+import { PaintFailure } from '../../creative-scene/sandbox/paintFailure.ts'
 import type { components } from '../../api/schema'
 type Schema = components['schemas']
 export type ImageJob = Schema['ImageJob']
@@ -49,9 +50,10 @@ export async function executeLease(job: ImageJob, session: string, io: JobIO, pa
       body = { ...lease, result: await io.execute(job, signal) }
     } catch (err) {
       signal.throwIfAborted()
-      const message = err instanceof Error && /^[\u3400-\u9fff]/.test(err.message) ?
-        Array.from(err.message).slice(0, 500).join('') : '图像处理未完成，请重新尝试'
-      body = { ...lease, error: { code: 'render_failed', message } }
+      const error = err instanceof PaintFailure
+        ? { code: 'paint_' + err.reason, message: err.message, field: err.field }
+        : { code: 'render_failed', message: '图像处理未完成，请重新尝试' }
+      body = { ...lease, error }
     }
     publishing = true
     for (let attempt = 0; ; attempt++) {

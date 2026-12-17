@@ -56,6 +56,7 @@ type runtimeHandler struct {
 	// tool definitions that checkpoint was saved with (agent-tool-background).
 	legacyToolSchemas     bool
 	preImageTools         bool
+	priorBrushSchemas     bool // I5 before brush limits and painting diagnostics
 	fullAdjustmentSchemas bool // typed I5 definitions before partial adjustment settings
 	legacyImageSchemas    bool // exact I5 definitions before coordinate_space and typed parameters
 	*adk.BaseChatModelAgentMiddleware
@@ -384,7 +385,7 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 	parent, _ := h.current.get()
 	var stepID, state string
 	var saved []byte
-	var recordedRetry bool
+	var recordedRetry, waitWrite bool
 	err := h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		if err := h.service.admitDispatchInTx(ctx, tx, h.held, h.revisions); err != nil {
 			return err
@@ -417,6 +418,10 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 		if stepID == "" {
 			return ErrRunState
 		}
+		if state == "prepared" && imageDocumentKey(name) && name != readImageDocTool && name != inspectImageTool {
+			waitWrite, err = waitForImageWrite(ctx, tx, h.held.RunID, stepID, name, args, saved)
+			return err
+		}
 		return nil
 	})
 	if err != nil {
@@ -431,6 +436,9 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 	}
 	if state != "prepared" {
 		return "", ErrRunState
+	}
+	if waitWrite {
+		return "", tool.StatefulInterrupt(ctx, clientJobInfo+imageWriteWait+stepID, imageWriteWait+stepID)
 	}
 	// I/O happens without row locks. Mutable permission is checked again before
 	// publishing its result to the model, in the same transaction as the journal.

@@ -1271,7 +1271,7 @@ test('export_shots transparent_background override validation, effective payload
 })
 
 const imageJob = (id: string) => ({
-  id, document_id: 'doc', revision: '12', kind: 'inspect_image' as const, input: {},
+  id, canvas_id: 'origin', document_id: 'doc', revision: '12', kind: 'inspect_image' as const, input: {},
   generation: 1, lease_token: 'opaque', lease_until: '2030-01-01T00:00:00Z', deadline_at: '2030-01-01T00:09:00Z',
 })
 

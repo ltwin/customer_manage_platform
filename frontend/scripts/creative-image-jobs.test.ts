@@ -8,7 +8,7 @@ import { applyImageOps, type ImageOperation } from '../src/creative-image/state/
 import { layerTransform } from '../src/creative-image/state/placement.ts'
 import type { ImageLayer, ImageState } from '../src/creative-image/api.ts'
 
-const job: ImageJob = { id: 'j', document_id: 'doc', revision: '12', kind: 'inspect_image', input: {},
+const job: ImageJob = { id: 'j', canvas_id: 'origin', document_id: 'doc', revision: '12', kind: 'inspect_image', input: {},
   generation: 7, lease_token: 'opaque', lease_until: '2030-01-01T00:00:00Z', deadline_at: '2030-01-01T00:09:00Z' }
 function ports(patch: Partial<JobIO>): JobIO {
   return { claim: async () => ({ job: null }), execute: async () => ({}),

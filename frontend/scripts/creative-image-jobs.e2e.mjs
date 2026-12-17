@@ -48,7 +48,7 @@ try {
     manifests[id] = { pixel_format:format, tile_edge:512, bounds, tiles }
   }
   const jobs = [], replies = {}, uploads = [], errors = [], candidates = [], hashes = []
-  const add = (id, kind, input) => jobs.push({ id, kind, input, document_id:'doc', revision:'4', generation:2,
+  const add = (id, kind, input) => jobs.push({ id, kind, input, canvas_id:'canvas', document_id:'doc', revision:'4', generation:2,
     lease_token:'page-only', lease_until:'2030-01-01T00:00:00Z', deadline_at:'2030-01-01T00:01:00Z' })
   const edit = (id,...operations) => add(id,'edit_image_doc',{ operations, history:[] })
   const select = { op:'select', shape:'rect', mode:'replace', rect:{ x:506, y:1, width:23, height:55 } }
@@ -84,6 +84,12 @@ try {
     code: `export default ({params})=>[{op:'fill',color:0xffff00,opacity:1},{op:'fill',color:0xf00822,opacity:params.gain}]`,
     layer_id:'photo', selection:{usage:'limited',layer_id:'photo',face:'image',manifest_root_id:'mask'} }
   add('paint','paint_image',paint)
+  const wide = radius => ({...paint,
+    code: `export default ()=>[{op:'stroke',brush:'soft',opacity:1,color:0xff8800,radius:${radius},points:[[510,32,1]]}]`})
+  add('large','paint_image',wide(700))
+  add('maximum','paint_image',wide(2500))
+  add('bad-tip','paint_image',wide(2501))
+  edit('direct-max',{op:'brush',id:'photo',settings:{size:5000},points:[{x:511,y:32}]})
   add('repaint','edit_image_doc',{repaint:{id:'photo',face:'image',mode:'single',params:{gain:1},
     targets:[{id:'photo',face:'image'}]}})
   const glow = { ...paint, layer_id:undefined, selection:undefined,
@@ -145,6 +151,7 @@ try {
     if (path.endsWith('/image-jobs')) return send({jobs:[]})
     if (path.endsWith('/scene-jobs/claim')) return route.fulfill({status:503,json:{error:{code:'unavailable',message:'测试场景不可用'}}})
     if (path.endsWith('/image-jobs/claim')) {
+      if (req.postDataJSON().scope !== 'account' || 'canvas_id' in req.postDataJSON()) errors.push('claim scoped to the current canvas')
       if (idle) return send({job:null})
       if (!['refresh_preview','paint_image'].every(k=>req.postDataJSON().kinds.includes(k))) errors.push('missing paint')
       claims++
@@ -155,7 +162,7 @@ try {
     if (path.endsWith('/lease')) return send({lease_until:'2030-01-01T00:01:00Z'})
     if (path.includes('/image-jobs/') && path.endsWith('/complete')) {
       const body = req.postDataJSON()
-      if (body.error && current!=='no-output') errors.push([current,body.error])
+      if (body.error && !['no-output','bad-tip'].includes(current)) errors.push([current,body.error])
       replies[current] = body
       return send({id:current,state:body.error?'failed':'succeeded',result:{}})
     }
@@ -197,7 +204,7 @@ try {
     setAuthenticated({access_token:'qa',expires_in:600,token_type:'Bearer'},{id:'local-image-jobs'})
     const {pageLauncher}=await import('/src/creative-scene/host/launcher.ts')
     const {currentAccount}=await import('/src/creative-canvas/editor/api.ts')
-    window.jobHost=pageLauncher(currentAccount(),'canvas')
+    window.jobHost=pageLauncher(currentAccount(),true)
     window.stopHost=window.jobHost.start()
   })
   await empty
@@ -213,7 +220,7 @@ try {
     const {default:Editor}=await import('/src/creative-image/ImageEditor.tsx')
     window.editorRoot=createRoot(document.querySelector('main'))
     window.editorRoot.render(React.createElement(Editor,{
-      jobHost:window.jobHost,documentID:'doc',canvasID:'canvas',nodeID:'node',canvasNodes:[],onClose(){},
+      jobHost:window.jobHost,documentID:'doc',canvasID:'other-canvas',nodeID:'node',canvasNodes:[],onClose(){},
       documentNode:{metadata:{title:'Main'},document_summary:{image:{preview_revision:'5',preview_content_revision_id:'preview'}}}}))
   })
   await page.locator('[data-gpu-mode="webgpu"]').first().waitFor()
@@ -237,6 +244,10 @@ try {
   assert.equal(replies.cropSafe.result.operations.length,1)
   for(const id of ['ellipse','lasso']) assert.equal(replies[id].result.selection.empty,false)
   assert.match(replies['no-output'].error.message,/没有改变/)
+  for (const id of ['large', 'maximum', 'direct-max']) assert.equal(hashes.filter(([k])=>k===id).length,2,id)
+  assert.equal(replies['bad-tip'].error.code,'paint_radius')
+  assert.equal(replies['bad-tip'].error.field,'ops[0].radius')
+  assert.ok(!candidates.some(c=>c.id==='bad-tip'))
   assert.ok(!candidates.some(c=>c.id==='no-output'))
   assert.equal(replies.paint.result.layers[0].name,'原图')
   assert.deepEqual(replies.glow.result.layers.map(l=>[l.key,l.blend,l.opacity,l.mask?.default]),
@@ -357,8 +368,8 @@ try {
     const {currentAccount}=await import('/src/creative-canvas/editor/api.ts')
     const {backgroundTicker}=await import('/src/creative-scene/host/ticker.ts')
     const gpu=acquireSharedImageGpuDevice()
-    const host=pageImages(currentAccount(),'canvas',backgroundTicker())
-    const job={id:'lost',kind:'refresh_preview',document_id:'doc',revision:'4',generation:1,input:{}}
+    const host=pageImages(currentAccount(),backgroundTicker())
+    const job={id:'lost',kind:'refresh_preview',canvas_id:'canvas',document_id:'doc',revision:'4',generation:1,input:{}}
     let calls=0
     const result=host.run(job,()=>++calls>3).then(()=>false,err=>err.name==='AbortError')
     for(let i=0; i<100 && calls<5; i++) await new Promise(resolve=>setTimeout(resolve,20))

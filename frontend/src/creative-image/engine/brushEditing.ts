@@ -196,6 +196,7 @@ export class BrushEditing {
   private engine?: BrushEngine
   private current: Drawing | null = null
   private readonly jobs = new Set<Drawing>()
+  private widePreviewBytes = 0
   private readonly unsubscribe: () => void
   private release?: () => void
 
@@ -216,6 +217,19 @@ export class BrushEditing {
     })
   }
 
+  // Include sealed pens still awaiting presentation. On low-memory devices
+  // leave enough room for the exact stroke, readback and viewport compositor.
+  pinWidePreview(bytes: number): (() => void) | undefined {
+    const budget = this.device.effectiveBudget?.maxPoolBytes ?? 192 * 1024 ** 2
+    if (this.widePreviewBytes + bytes > budget * 2 / 3) return
+    const unpin = this.gpu.reserveBrushMemory(bytes)
+    this.widePreviewBytes += bytes
+    return () => {
+      unpin()
+      this.widePreviewBytes -= bytes
+    }
+  }
+
   start(input: Input) {
     const device = this.device.device
     if (!device) throw new Error('正在恢复图形设备，请稍后再试')
@@ -230,7 +244,9 @@ export class BrushEditing {
     // tiles. Waiting pens retain their input and predecessor references only.
     const budget = this.device.effectiveBudget?.maxPoolBytes ?? 192 * 1024 ** 2
     const parallel = Math.min(12, Math.max(3, Math.floor(budget / (48 * 1024 ** 2))))
-    const gate = [...this.jobs].at(-parallel)?.ticket.settled
+    const prior = [...this.jobs]
+    const wide = input.settings.size > 1024 || prior.some(pen => pen.input.settings.size > 1024)
+    const gate = prior.at(wide ? -1 : -parallel)?.ticket.settled
     const maskEraser = input.mask && input.tool === 'eraser'
     const ticket = this.session.beginStroke(input.layer.id, input.mask,
       input.tool === 'brush' || maskEraser ? input.color : undefined, maskEraser ? 'background' : 'foreground')
@@ -319,6 +335,10 @@ class Drawing {
   private preparing?: Promise<void>
   private buffered?: BrushPoint[]
   private residentLimit = 0
+  private wide = false
+  private readonly lanes: Promise<void>[] = []
+  private readonly scheduled = new Set<Cell>()
+  private lane = 0
   private origin!: Pick<Source, 'x' | 'y' | 'edge'>
   private predicted: BrushPoint[] = []
   private prediction: IntRect | null = null
@@ -386,6 +406,9 @@ class Drawing {
     const side = this.origin.edge
     const budget = editor.device.effectiveBudget?.maxPoolBytes ?? 192 * 1024 * 1024
     this.residentLimit = Math.max(8, Math.floor(budget / 4 / brushTileBytes(side, side, true, true)))
+    // A single 5000px dab spans up to 121 512px tiles. Its full set of
+    // accumulators alone can exceed the entire GPU pool.
+    this.wide = input.settings.size > 1024 && (Math.ceil((input.settings.size + 2) / side) + 1) ** 2 > this.residentLimit
     this.init()
   }
 
@@ -422,7 +445,7 @@ class Drawing {
     const id = src.slots.get(cellKey(cell.tx, cell.ty))
     if (this.stroke !== stroke) return
     const gpu = this.editor.gpu
-    if (id && gpu.brushSource(id) && !cell.compact) {
+    if (!this.wide && id && gpu.brushSource(id) && !cell.compact) {
       // Full-resolution GPU sources can be copied directly. At fit zoom use
       // the resident mip for immediate feedback, in parallel with exact IO.
       this.compactOldCells(stroke)
@@ -518,7 +541,54 @@ class Drawing {
     void cell.output.catch(() => {}) // The ordered pen-up promise owns the rejection.
   }
 
+  // Large tips replay the same immutable path as a late tile. Only a few
+  // full working sets live at once. Coalesce motion while a cell is queued,
+  // and always include the end stamp before reading pixels and evidence.
+  private queueWide(cell: Cell) {
+    if (this.scheduled.has(cell)) return
+    this.scheduled.add(cell)
+    const stroke = this.stroke!
+    const index = this.lane++ % 4
+    const start = this.lanes[index] ?? this.gate ?? Promise.resolve()
+    this.lanes[index] = cell.loaded = start.then(async () => {
+      if (stroke !== this.stroke || this.failure) return
+      if (!cell.before) cell.before = (await this.initial(cell, stroke))?.pixels
+      const pixels = await cell.before
+      if (!pixels || stroke !== this.stroke) return
+      this.scheduled.delete(cell)
+      const final = this.sealed
+      const { gpu, device } = this.editor
+      const bytes = cell.width * cell.height * 4
+      // A preview is optional under pressure. The exact full-resolution
+      // readback is mandatory for every touched cell, including offscreen cells.
+      const pin = cell.compact ? undefined : this.editor.pinWidePreview(bytes)
+      if (!pin && !cell.compact && !final) return
+      let release: (() => void) | undefined
+      try {
+        release = gpu.reserveBrushMemory(brushTileBytes(cell.width, cell.height, false, final))
+        stroke.addTile(cell.key, { ...cell, pixels })
+        if (final) this.read(cell, stroke)
+        const texture = stroke.retireTile(cell.key)
+        if (cell.compact) {
+          cell.compact.texture.destroy()
+          cell.compact.texture = texture
+        } else if (pin) {
+          cell.compact = { texture, release() { this.texture.destroy(); pin() } }
+        } else texture.destroy()
+        if (cell.compact) this.show(cell)
+      } finally {
+        release?.()
+        if (!cell.compact) pin?.()
+      }
+      if (final) await cell.output
+      else await device.device?.queue.onSubmittedWorkDone()
+    }).catch((error: unknown) => {
+      if (stroke === this.stroke) this.failure = error
+    })
+  }
+
   private queueCell(cell: Cell) {
+    if (this.wide) return
     const stroke = this.stroke!
     const attach = () => { if (stroke === this.stroke) return this.attach(cell, stroke) }
     cell.loaded = (this.gate ? this.gate.then(attach) : this.attach(cell, stroke)).catch((error: unknown) => {
@@ -623,10 +693,15 @@ class Drawing {
     }
     if (final) dirty = unionRect(dirty, span(from, from, size))
     dirty = unionRect(dirty, this.prediction)
-    this.stroke.draw(fresh, final, next)
+    this.stroke.draw(fresh, final, this.wide ? [] : next)
+    if (this.wide) {
+      for (const cell of this.cells.values()) {
+        if (final || cell.lastHit > this.drawn) this.queueWide(cell)
+      }
+    }
     this.predicted = []
     this.drawn = this.points.length
-    if (dirty) this.show(dirty)
+    if (!this.wide && dirty) this.show(dirty)
     const prediction = this.prediction
     if (prediction) requestAnimationFrame(() => {
       // There may be no next pointermove when a pen stops in place.
@@ -694,6 +769,8 @@ class Drawing {
   lost() {
     this.editor.gpu.clearBrushPreview(this.key)
     this.stroke?.dispose()
+    this.scheduled.clear()
+    this.lanes.length = 0
     this.stroke = undefined
     this.release?.()
     this.release = undefined

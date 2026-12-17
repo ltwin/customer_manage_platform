@@ -119,3 +119,16 @@ func imagePaintParameters(ranges bool) *schema.ParameterInfo {
 	params.Desc = "最多 32 项，无参数传 []。value 在 min 到 max 内，按正数 step 从 min 递增"
 	return params
 }
+
+func describeBrushLimits(name, desc string, p imageFields) string {
+	switch name {
+	case paintImageTool:
+		p["code"].Desc += "。同步返回，使用 random()。stroke.radius 为半径 0.5–2500 px。x 在 0..width，y 在 0..height，pressure 和 opacity 在 0..1。蒙版仅等值 RGB 灰度，default 为 0 或 255。渐变用不同的起止点和两个颜色。层 key 为唯一 ASCII 标识符（最多 32 位），blend 如 normal、screen、soft_light。共用上限：4096 条指令、65536 点、8 次填充或渐变、131072 枚笔印、16 倍画幅面积、1 MiB 输出、5 秒。失败时按 field 零基路径修正，不原样重试。"
+	case editImageDocTool:
+		desc = strings.Replace(desc, "保持画布页面打开", "保持创意空间打开", 1)
+		for _, key := range []string{"brush", "settings"} {
+			p["operations"].ElemInfo.SubParams[key].SubParams["size"].Desc = "画笔、橡皮擦、加深、减淡的直径（整数 1–5000 像素）"
+		}
+	}
+	return desc
+}

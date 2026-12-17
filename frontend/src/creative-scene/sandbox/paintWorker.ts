@@ -56,7 +56,7 @@ async function compile(input: PaintInput) {
     validatePaintOutput(output, input)
     post(output)
   } catch (error) {
-    post(error instanceof PaintFailure ? error.reason : 'runtime')
+    post(error instanceof PaintFailure ? error.diagnostic() : 'runtime')
   } finally {
     URL.revokeObjectURL(url)
   }

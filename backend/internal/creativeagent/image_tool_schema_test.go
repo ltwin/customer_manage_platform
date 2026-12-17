@@ -47,8 +47,8 @@ func TestImageToolWireSchemas(t *testing.T) {
 	checks := map[string][]string{
 		readImageDocTool:   {"layer_ids", "非空", "changes_run_id"},
 		inspectImageTool:   {"coordinate_space", "normalized", "width", "height", "2048"},
-		editImageDocTool:   {"operations", "adjustment", "settings_json", "position", "samples", "repaint", "read_token", "仅改指定字段", "yellows", "饱和度±100", "gamma×100", "4913"},
-		paintImageTool:     {"parameters", "value", "step", "seed", "run_in_background"},
+		editImageDocTool:   {"operations", "adjustment", "settings_json", "position", "samples", "repaint", "read_token", "仅改指定字段", "yellows", "5000", "饱和度±100", "gamma×100", "4913"},
+		paintImageTool:     {"parameters", "value", "step", "seed", "run_in_background", "2500", "65536", "131072"},
 		transformImageTool: {"pivot", "像素", "rotation_deg", "scale_x"},
 		exportImageTool:    {"matte_color", "#RRGGBB", "quality", "source_node_id"},
 	}
@@ -150,5 +150,27 @@ func TestImageAdjustmentCheckpoint(t *testing.T) {
 	cp := runCheckpoint{runtime: h, registryDigest: current}
 	if err := cp.matchOlderRegistry(old); err != nil || !h.fullAdjustmentSchemas || h.legacyImageSchemas || h.preImageTools {
 		t.Fatal(err)
+	}
+}
+
+func TestImagePriorBrushCheckpoint(t *testing.T) {
+	f := setup(t)
+	f.service.EnableImagePages()
+	model, err := f.service.models.Model(testModelKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &runtimeHandler{service: f.service, held: claim{Model: model}, priorBrushSchemas: true}
+	old, err := registryDigest(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.priorBrushSchemas = false
+	cp, err := newRunCheckpoint(h)
+	if err != nil || cp.registryDigest == old {
+		t.Fatal("expected changed brush schema", err)
+	}
+	if err := cp.matchOlderRegistry(old); err != nil || !h.priorBrushSchemas || h.fullAdjustmentSchemas || h.legacyImageSchemas {
+		t.Fatal("lost previous tool schema", err)
 	}
 }

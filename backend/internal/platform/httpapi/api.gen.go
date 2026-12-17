@@ -4874,6 +4874,21 @@ func (e ImageJobClaimImageRender) Valid() bool {
 	}
 }
 
+// Defines values for ImageJobClaimScope.
+const (
+	ImageJobClaimScopeAccount ImageJobClaimScope = "account"
+)
+
+// Valid indicates whether the value is a known member of the ImageJobClaimScope enum.
+func (e ImageJobClaimScope) Valid() bool {
+	switch e {
+	case ImageJobClaimScopeAccount:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ImageJobKind.
 const (
 	EditImageDoc        ImageJobKind = "edit_image_doc"
@@ -12339,6 +12354,8 @@ type HealthTiers struct {
 
 // ImageJob defines model for ImageJob.
 type ImageJob struct {
+	// CanvasId 服务端冻结的任务原画布
+	CanvasId   string                 `json:"canvas_id"`
 	DeadlineAt time.Time              `json:"deadline_at"`
 	DocumentId string                 `json:"document_id"`
 	Generation int64                  `json:"generation"`
@@ -12352,20 +12369,24 @@ type ImageJob struct {
 	Revision CreativeRevision `json:"revision"`
 }
 
-// ImageJobClaim defines model for ImageJobClaim.
+// ImageJobClaim scope=account 与旧版 canvas_id 二选一。账号范围优先打开的文档，其他任务按入队顺序领取，执行使用响应中的原画布。
 type ImageJobClaim struct {
-	CanvasId    string                   `json:"canvas_id"`
+	CanvasId    *string                  `json:"canvas_id,omitempty"`
 	DocumentId  *string                  `json:"document_id,omitempty"`
 	ImageRender ImageJobClaimImageRender `json:"image_render"`
 	Kinds       []ImageJobKind           `json:"kinds"`
 
 	// RetryPreviewRevision 仅用于用户主动重试已停止自动更新的预览。须指定文档，并且 kinds 仅含 refresh_preview。只认领这一版一次。
-	RetryPreviewRevision *CreativeRevision `json:"retry_preview_revision,omitempty"`
-	SessionId            string            `json:"session_id"`
+	RetryPreviewRevision *CreativeRevision   `json:"retry_preview_revision,omitempty"`
+	Scope                *ImageJobClaimScope `json:"scope,omitempty"`
+	SessionId            string              `json:"session_id"`
 }
 
 // ImageJobClaimImageRender defines model for ImageJobClaim.ImageRender.
 type ImageJobClaimImageRender string
+
+// ImageJobClaimScope defines model for ImageJobClaim.Scope.
+type ImageJobClaimScope string
 
 // ImageJobClaimResult defines model for ImageJobClaimResult.
 type ImageJobClaimResult struct {
@@ -12375,8 +12396,11 @@ type ImageJobClaimResult struct {
 // ImageJobComplete 仅提供 result 或 error 其一，重试须使用同一代次和相同内容
 type ImageJobComplete struct {
 	Error *struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
+		Code string `json:"code"`
+
+		// Field 仅限绘画校验错误的指令路径，下标从零开始
+		Field   *string `json:"field,omitempty"`
+		Message string  `json:"message"`
 	} `json:"error,omitempty"`
 	Generation int64                   `json:"generation"`
 	LeaseToken string                  `json:"lease_token"`

@@ -132,17 +132,21 @@ function ToolDetail({ block }: { block: AgentBlock }) {
   }, [block.run_id, block.id, block.state])
   if (failed) return <p className="cc-agent-row-error">详情暂时无法读取</p>
   if (!detail) return <p className="cc-agent-peek">正在读取…</p>
+  const task = blockTask(block)
+  const result = task?.state === 'failed' && isImageTask(task)
+    ? text(task.result?.message) || '图像处理未完成，请稍后重试'
+    : detail.result
   return (
     <dl className="cc-agent-detail">
       <dt>参数</dt>
       <dd>
         <pre>{JSON.stringify(detail.arguments, null, 2)}</pre>
       </dd>
-      {detail.result !== undefined && (
+      {result !== undefined && (
         <>
           <dt>结果</dt>
           <dd>
-            <pre>{detail.result}</pre>
+            <pre>{result}</pre>
           </dd>
         </>
       )}
@@ -208,6 +212,10 @@ const taskLabels: Record<ToolTask['state'], string> = {
   expired: '已过期',
 }
 
+function isImageTask(task: ToolTask) {
+  return ['edit_image_doc', 'paint_image', 'transform_image_layer', 'inspect_image', 'export_image'].includes(task.tool_key)
+}
+
 function ToolTaskStatus({ task, stopped }: { task: ToolTask; stopped: boolean }) {
   const { account, taskReadOnly } = useContext(AgentTurnContext)
   const control = useAgentRuns((state) => state.taskControls[task.handle])
@@ -220,7 +228,7 @@ function ToolTaskStatus({ task, stopped }: { task: ToolTask; stopped: boolean })
     (control.action !== 'detach' || !background)
   const detaching = (sending || unknown) && control?.action === 'detach'
   const scene = settled.tool_key === 'write_model' || settled.tool_key === 'export_shots'
-  const image = ['edit_image_doc', 'paint_image', 'transform_image_layer', 'inspect_image', 'export_image'].includes(settled.tool_key)
+  const image = isImageTask(settled)
   const action = unknown ? control?.action : background ? 'cancel' : 'detach'
   const showAction = !ended && !taskReadOnly && !!account &&
     (background || (!stopped && !['render_view', 'inspect_image', 'edit_image_doc'].includes(settled.tool_key)))
@@ -243,7 +251,7 @@ function ToolTaskStatus({ task, stopped }: { task: ToolTask; stopped: boolean })
           </button>
         )}
       </div>
-      {!ended && image && <p>请保持画布页面打开，您可以继续编辑或关闭图像文档。</p>}
+      {!ended && image && <p>请保持创意空间打开。关闭图像文档或切换画布不影响处理。</p>}
       {ended && image && settled.state !== 'succeeded' && text(settled.result?.message) &&
         <p role="status" className="cc-agent-task-error">{text(settled.result?.message)}</p>}
       {!ended && (background || detaching) && scene &&

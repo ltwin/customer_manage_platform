@@ -66,6 +66,13 @@ func (o *pageOp) parse(raw json.RawMessage) error {
 			return creativeops.ErrValidation
 		}
 		if !pageField(k, v, o.Op) {
+			if k == "brush" || k == "settings" && slices.Contains([]string{"brush", "erase", "dodge", "burn"}, o.Op) {
+				var params map[string]json.RawMessage
+				if json.Unmarshal(v, &params) == nil && params["size"] != nil && !brushSetting("size", params["size"]) {
+					return &creativeops.FieldError{Err: creativeops.ErrValidation, Op: -1, Path: k + ".size",
+						Reason: "invalid_brush_size", Message: "笔尖直径必须为 1 到 5000 之间的整数像素"}
+				}
+			}
 			return creativeops.ErrValidation
 		}
 	}
@@ -227,13 +234,16 @@ func validPageSettings(raw json.RawMessage, brush bool) bool {
 	return true
 }
 
+// Manual and agent tools use diameter. The painting module takes half this value.
+const MaxBrushDiameter = 5000
+
 func brushSetting(k string, v json.RawMessage) bool {
 	var n int
 	var b bool
 	var s string
 	switch k {
 	case "size":
-		return json.Unmarshal(v, &n) == nil && n >= 1 && n <= 1024
+		return json.Unmarshal(v, &n) == nil && n >= 1 && n <= MaxBrushDiameter
 	case "spacing", "hardness", "opacity", "flow", "exposure", "smoothing":
 		return json.Unmarshal(v, &n) == nil && n >= 0 && n <= 100 && (k != "spacing" || n > 0)
 	case "pressureSize", "pressureOpacity", "protectTones":

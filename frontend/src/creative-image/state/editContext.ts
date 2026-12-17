@@ -1,6 +1,6 @@
 import type { ImageState } from '../api.ts'
 import type { Adjustment } from './adjustment.ts'
-import { BrushInput, defaultBrush, isBrushTool, resolveTip, type BrushSettings, type BrushTool } from './brush.ts'
+import { MAX_BRUSH_DIAMETER, BrushInput, defaultBrush, isBrushTool, resolveTip, type BrushSettings, type BrushTool } from './brush.ts'
 import { editCatalog, preflightEdit, type EditRequest, type Face } from './editCatalog.ts'
 import { editOperationForTool, executeSelection } from './editOperations.ts'
 import { requireLayer } from './editPlan.ts'
@@ -28,7 +28,7 @@ function validateBrush(tip: BrushSettings) {
   for (const key of ['size', 'spacing', 'hardness', 'opacity', 'flow', 'exposure', 'smoothing'] as const) {
     const value = tip[key]
     const min = key === 'size' || key === 'spacing' ? 1 : 0
-    if (!Number.isInteger(value) || value < min || value > (key === 'size' ? 1024 : 100))
+    if (!Number.isInteger(value) || value < min || value > (key === 'size' ? MAX_BRUSH_DIAMETER : 100))
       throw new Error('笔尖参数超出范围')
   }
   if (typeof tip.pressureOpacity !== 'boolean' || typeof tip.pressureSize !== 'boolean' ||

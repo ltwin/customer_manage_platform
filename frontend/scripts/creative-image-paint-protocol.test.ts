@@ -63,3 +63,19 @@ test('所有面共同计费，最后一层超限、未知字段或蒙版混入�
     [stroke, { ...fill, color: 2 ** 24 }], [{ ...stroke, points: [[0, 0, NaN]] }], Array(4097).fill(stroke),
     [{ op: 'radial', opacity: 1, from: [0, 0], to: [0, 0], colors: [0, 1] }]]) assert.throws(() => check(bad), PaintFailure)
 })
+
+test('8K 逆光多层大笔触、画幅内工作量、越界定位', () => {
+  const tip = (radius: number) => ({ ...stroke, radius })
+  const size = { width: 8306, height: 4672 }
+  validatePaintOutput([700, 650, 620, 600, 2500].map(tip), size)
+  validatePaintOutput([tip(2500)], { width: 200, height: 200 })
+  assert.throws(() => validatePaintOutput(Array(17).fill(tip(2500)), { width: 200, height: 200 }), /上限/)
+  const bad = { ...layer, key: 'bad', mask: { default: 0, ops: [stroke, tip(2501)] } }
+  assert.throws(() => validatePaintOutput({ layers: [layer, bad] }, size),
+    { reason: 'radius', field: 'layers[1].mask.ops[1].radius' })
+  assert.throws(() => validatePaintOutput([{...stroke, points: [[0, 0, 1], [0, 4673, 1]]}], size),
+    { reason: 'coordinates', field: 'ops[0].points[1]' })
+  const { kind, version, instance, id } = request
+  assert.throws(() => readPaintReply({ kind, version, instance, id, error: 'radius', field: 'injected' }, request),
+    { reason: 'invalid' })
+})

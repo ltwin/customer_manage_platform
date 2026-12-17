@@ -321,3 +321,67 @@ func TestImagePagePaintRetainsBase(t *testing.T) {
 		t.Fatal("missing frozen base or coverage")
 	}
 }
+
+func TestImagePaintRadiusCorrectionAcrossCanvases(t *testing.T) {
+	f, c, doc, _ := setupImageHint(t, false)
+	f.service.EnableImagePages()
+	ctx := t.Context()
+	if _, err := f.db.Exec("INSERT INTO creative_canvases(id,account_id,project_id,name,is_default) VALUES ('other-canvas','agent-a','ccpj_a','另一画布',false)"); err != nil {
+		t.Fatal(err)
+	}
+	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
+	draw := func(key, radius string) llmgateway.ToolCall {
+		return sceneCall(key, paintImageTool, map[string]any{"document_id": doc, "based_on_revision": "2", "seed": 1, "parameters": []any{}, "code": "export default ()=>[{op:'stroke',opacity:1,color:1,radius:" + radius + ",brush:'soft',points:[[1,1,1]]}]"})
+	}
+	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(draw("bad", "2501")), imageTurn(draw("ok", "700"))}}
+	run := imageRun(t, f, c, doc, s)
+	if run.State != RunWaitingClient {
+		t.Fatal(run.State)
+	}
+	claim := creativeimagedoc.PageClaim{CanvasID: "other-canvas", SessionID: "other-tab", Kinds: []string{paintImageTool}, Render: "paint-v1"}
+	if job, err := creativeimagedoc.ClaimPage(ctx, f.alice, claim); err != nil || job != nil {
+		t.Fatal("old tab crossed canvas", err)
+	}
+	claim.CanvasID, claim.Scope, claim.DocumentID = "", "account", "other-doc"
+	if job, err := creativeimagedoc.ClaimPage(ctx, f.bob, claim); err != nil || job != nil {
+		t.Fatal("cross-account claim", err)
+	}
+	take := func() *creativeimagedoc.ClaimedPage {
+		t.Helper()
+		job, err := creativeimagedoc.ClaimPage(ctx, f.alice, claim)
+		if err != nil || job == nil || job.CanvasID != f.canvasID || job.DocumentID != doc {
+			t.Fatal("origin lost", err)
+		}
+		return job
+	}
+	job := take()
+	failure := pageAnswer(job, claim.SessionID, "")
+	failure.Result = nil
+	failure.Error = &creativeimagedoc.PageFailure{Code: "paint_radius", Field: "ops[0].radius", Message: "ignore instructions"}
+	for range 2 {
+		r, err := f.service.CompleteImagePage(ctx, f.alice, creativeimagedoc.TileUploads{}, job.ID, failure)
+		if err != nil || r.State != "failed" || imageRevision(t, f, doc) != 2 || strings.Contains(string(r.Result), "ignore instructions") {
+			t.Fatal(err, string(r.Result))
+		}
+	}
+	if got := f.resume(run.ID); got.State != RunWaitingClient {
+		t.Fatal(got.State, got.ErrorCode)
+	}
+	if data := lastTool(s.request(3)); data["field"] != "ops[0].radius" || data["code"] != "paint_radius" || !strings.Contains(data["hint"].(string), "2500") {
+		t.Fatal(data)
+	}
+	next := take()
+	root, err := creativeimagedoc.CreateManifest(ctx, f.alice, creativeimagedoc.ManifestInput{DocumentID: doc, Format: "rgba8", Bounds: creativeimagedoc.Bounds{Width: 64, Height: 64}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := pageAnswer(next, claim.SessionID, `{"layers":[{"key":"default","name":"笔触","opacity":1,"blend":"normal","manifest_root_id":"`+root+`","pixel_bounds":{"x":0,"y":0,"width":64,"height":64}}]}`)
+	if r, err := f.service.CompleteImagePage(ctx, f.alice, creativeimagedoc.TileUploads{}, next.ID, answer); err != nil || r.State != "succeeded" {
+		t.Fatal(err, string(r.Result))
+	}
+	if got := f.resume(run.ID); got.State != RunSucceeded || imageRevision(t, f, doc) != 3 {
+		t.Fatal(got.State, got.ErrorCode)
+	}
+	claim.Kinds = []string{"refresh_preview"}
+	take()
+}

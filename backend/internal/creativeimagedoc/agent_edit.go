@@ -103,6 +103,11 @@ type AgentEditResult struct {
 	Layers        []string           `json:"layer_ids,omitempty"`
 	Actions       []string           `json:"action_ids,omitempty"`
 	Status        string             `json:"status,omitempty"`
+	BasedOn       string             `json:"based_on_revision,omitempty"`
+	Changes       []conflictChange   `json:"changes,omitempty"`
+	MoreChanges   bool               `json:"more_changes,omitempty"`
+	Message       string             `json:"message,omitempty"`
+	Hint          string             `json:"hint,omitempty"`
 	Revision      string             `json:"revision,omitempty"`
 	Units         []string           `json:"units,omitempty"`
 	Plan          *EditPlanSummary   `json:"image_plan,omitempty"`
@@ -171,13 +176,12 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, in A
 
 func (batch agentBatch) applyInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, in AgentEdit, base, cur creativedocument.Current, seq int64) (AgentEditResult, error) {
 	out := AgentEditResult{DocumentID: s.DocumentID}
-	conflicts, err := batch.conflicts(ctx, tx, base, cur, seq)
+	conflicts, events, err := batch.conflicts(ctx, tx, base, cur, seq)
 	if err != nil {
 		return out, err
 	}
 	if len(conflicts) > 0 || (batch.Destructive && base.Revision != cur.Revision) {
-		out.Status, out.Revision, out.Units = "conflict", decimal(cur.Revision), conflicts
-		return out, nil
+		return conflictResult(s.DocumentID, base.Revision, cur.Revision, conflicts, events), nil
 	}
 	if batch.Destructive {
 		if in.ResolutionID == "" {
@@ -194,7 +198,7 @@ func (batch agentBatch) applyInTx(ctx context.Context, tx store.TxAccountScope, 
 
 var ErrAgentPageRequired = errors.New("image editor required")
 
-func (b agentBatch) conflicts(ctx context.Context, tx store.TxAccountScope, base, cur creativedocument.Current, seq int64) ([]string, error) {
+func (b agentBatch) conflicts(ctx context.Context, tx store.TxAccountScope, base, cur creativedocument.Current, seq int64) ([]string, []store.ImageEventRow, error) {
 	var conflicts []string
 	for _, unit := range b.Touched {
 		if cur.UnitRevs[unit] != base.UnitRevs[unit] {
@@ -203,43 +207,43 @@ func (b agentBatch) conflicts(ctx context.Context, tx store.TxAccountScope, base
 	}
 	head, err := tx.ImageEventHead(ctx, cur.Document.ID)
 	if err != nil || head == seq {
-		return conflicts, err
+		return conflicts, nil, err
 	}
 	if head < seq || head-seq > historyLimit {
-		return nil, ErrResolutionStale
+		return nil, nil, ErrResolutionStale
 	}
 	events, err := tx.ImageEvents(ctx, cur.Document.ID, base.Revision, int(head-seq))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if int64(len(events)) != head-seq {
-		return nil, ErrResolutionStale
+		return nil, nil, ErrResolutionStale
 	}
 	for i, e := range events {
 		if e.Seq != head-int64(i) {
-			return nil, ErrResolutionStale
+			return nil, nil, ErrResolutionStale
 		}
 		if e.Kind == "restore" || e.Kind == "unknown" || slices.Contains(e.Changed, "*") {
-			return []string{"*"}, nil
+			return []string{"*"}, events, nil
 		}
 		// A later human decision changes intent without necessarily changing
 		// the target revision. Ignore unrelated ordinary edits only after the
 		// complete intervening sequence and touched units have been checked.
 		if e.DecisionRun != "" || e.ResolutionID != "" {
-			return []string{"*"}, nil
+			return []string{"*"}, events, nil
 		}
 		if e.Kind != "protection" {
 			continue
 		}
 		if e.Layer == "" {
-			return []string{"*"}, nil
+			return []string{"*"}, events, nil
 		}
 		conflicts = b.protectionConflicts(e, conflicts)
 	}
 	if len(conflicts) > 0 && b.independentPatch(ctx, base, cur, events, conflicts) {
-		return nil, nil
+		return nil, events, nil
 	}
-	return conflicts, nil
+	return conflicts, events, nil
 }
 
 func (b agentBatch) protectionConflicts(e store.ImageEventRow, conflicts []string) []string {

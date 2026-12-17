@@ -195,7 +195,12 @@ func decideEditPlan(ctx context.Context, tx store.TxAccountScope, in reviewInput
 	if _, err = tx.Update(ctx, "creative_agent_tool_tasks", "next_check_at=clock_timestamp()", "tool_step_id=$2 AND state='running'", step); err != nil {
 		return zero, err
 	}
-	if err = tx.NotifyImageChange(ctx, in.Doc); err != nil {
+	if next == "delegated" {
+		err = tx.NotifyImageWork(ctx)
+	} else {
+		err = tx.NotifyImageChange(ctx, in.Doc)
+	}
+	if err != nil {
 		return zero, err
 	}
 	return cmdOutcome(map[string]string{"resolution_id": in.ID, "state": next, "at_revision": decimal(int64(in.At))})

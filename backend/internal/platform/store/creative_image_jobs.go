@@ -11,13 +11,14 @@ func (sc TxAccountScope) ClaimImageJob(ctx context.Context, canvas, doc string, 
 	return sc.scope.execRunner().QueryRow(ctx, `
  WITH candidate AS (
  SELECT j.id FROM creative_image_jobs j
+ JOIN creative_agent_steps step ON (step.account_id,step.run_id,step.id)=(j.account_id,j.run_id,j.tool_step_id)
  JOIN creative_agent_runs r ON (r.account_id,r.id,r.canvas_id)=(j.account_id,j.run_id,j.canvas_id)
  JOIN creative_projects p ON (p.account_id,p.id)=(j.account_id,j.project_id)
  JOIN creative_documents d ON (d.account_id,d.id)=(j.account_id,j.document_id)
  JOIN creative_nodes n ON (n.account_id,n.canvas_id,n.id,n.document_id)=(j.account_id,j.canvas_id,j.node_id,j.document_id)
  JOIN creative_agent_tool_tasks t ON (t.account_id,t.tool_step_id,t.source_id)=(j.account_id,j.tool_step_id,j.id)
  LEFT JOIN creative_image_edit_plans a ON (a.account_id,a.step_id)=(j.account_id,j.tool_step_id)
- WHERE j.account_id=$1 AND j.canvas_id=$2 AND j.kind=ANY($4::text[])
+ WHERE j.account_id=$1 AND ($2::text='' OR j.canvas_id=$2) AND j.kind=ANY($4::text[])
  AND (j.state='queued' OR (j.state='running' AND j.lease_until<=clock_timestamp()))
  AND j.deadline_at>clock_timestamp() AND p.archived_at IS NULL AND d.trashed_at IS NULL
  AND t.state='running' AND t.source_run_id=j.run_id AND t.tool_key=j.kind AND t.canvas_id=j.canvas_id
@@ -28,9 +29,29 @@ func (sc TxAccountScope) ClaimImageJob(ctx context.Context, canvas, doc string, 
   (a.id=j.expected->>'ApprovalID' AND a.state='delegated' AND a.expires_at>clock_timestamp() AND a.revision=d.revision))
  AND (j.kind='inspect_image' OR EXISTS(SELECT 1 FROM creative_image_run_steps s
   WHERE (s.account_id,s.document_id,s.run_id,s.step_id)=(j.account_id,j.document_id,j.run_id,j.tool_step_id) AND s.state='pending'))
- ORDER BY (j.document_id=$3) DESC,j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
+ -- SKIP LOCKED alone lets a second tab skip a claimed predecessor.
+ -- Check the whole document queue, regardless of the requested kinds.
+ AND (j.kind='inspect_image' OR NOT EXISTS (
+   SELECT 1 FROM creative_image_jobs older
+   JOIN creative_agent_steps prior ON (prior.account_id,prior.run_id,prior.id)=(older.account_id,older.run_id,older.tool_step_id)
+   JOIN creative_image_run_steps rights ON (rights.account_id,rights.document_id,rights.run_id,rights.step_id)=
+     (older.account_id,older.document_id,older.run_id,older.tool_step_id)
+   WHERE older.account_id=$1 AND older.document_id=j.document_id AND rights.state='pending'
+   AND older.state IN ('queued','running') AND older.deadline_at>clock_timestamp()
+   AND (older.created_at,older.run_id,prior.ordinal,older.id)<(j.created_at,j.run_id,step.ordinal,j.id)))
+ ORDER BY (j.document_id=$3) DESC,j.created_at,j.run_id,step.ordinal,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
  UPDATE creative_image_jobs j SET state='running',session_id=$5,lease_hash=$6,lease_generation=lease_generation+1,
  lease_until=LEAST(deadline_at,clock_timestamp()+interval '30 seconds'),updated_at=clock_timestamp()
  FROM candidate c WHERE j.account_id=$1 AND j.id=c.id
- RETURNING j.id,j.document_id,j.kind,j.revision,j.input,j.lease_generation,j.lease_until,j.deadline_at`, sc.AccountID(), canvas, doc, kinds, session, hash)
+ RETURNING j.id,j.canvas_id,j.document_id,j.kind,j.revision,j.input,j.lease_generation,j.lease_until,j.deadline_at`, sc.AccountID(), canvas, doc, kinds, session, hash)
+}
+
+// Like a queued scene job, wake every canvas host for this account. No
+// document identity, job inputs or credentials are put in the notification.
+func (sc TxAccountScope) NotifyImageWork(ctx context.Context) error {
+	if sc.AccountID() == "" {
+		return ErrEmptyAccountScope
+	}
+	_, err := sc.scope.execRunner().Exec(ctx, `SELECT pg_notify($2,json_build_object('Kind','canvas','Account',$1::text,'ID','')::text)`, sc.AccountID(), realtimeChannel)
+	return err
 }

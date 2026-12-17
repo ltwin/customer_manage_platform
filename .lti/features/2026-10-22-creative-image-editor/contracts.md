@@ -312,7 +312,7 @@ image_render=paint-v1 继承 adjustments-v2。含来源的当前、历史、局�
 
 | op | 其他必填字段 |
 |---|---|
-| stroke | brush 为 soft 或 hard，radius 为 0.5–512 px，color，points 为非空 [x,y,pressure] 数组，压力 0–1 |
+| stroke | brush 为 soft 或 hard，radius 为 0.5–2500 px（对应手动画笔、橡皮擦、加深和减淡的 1–5000 px 直径），color，points 为非空 [x,y,pressure] 数组，压力 0–1 |
 | fill | color，覆盖画布 |
 | linear / radial | from、to 为不同的 [x,y]，colors 为两个颜色，径向以两点距离作半径 |
 
@@ -613,11 +613,13 @@ read_image_doc 可带 after_event（非负十进制字符串）。返回 events�
 
 | 方法与相对路径 | 必填输入 | 成功 200 |
 |---|---|---|
-| POST /image-jobs/claim | canvas_id、session_id 非空字符串，kinds 非空渲染工具名数组，image_render 为 paint-v1。可选 document_id 优先当前文档 | {job:null} 表示无可领项，否则 job 含 id、kind、document_id、revision、input、generation（正整数）、lease_token、lease_until、deadline_at。input 只含该类执行所需的冻结参数和目标，源码仅给认领者 |
+| POST /image-jobs/claim | session_id 非空字符串，kinds 非空渲染工具名数组，image_render 为 paint-v1。scope=account 或旧版非空 canvas_id 二选一。前者按登录账号领取，后者只领指定画布。可选 document_id 优先当前文档 | {job:null} 表示无可领项，否则 job 含 id、kind、canvas_id（任务原画布）、document_id、revision、input、generation（正整数）、lease_token、lease_until、deadline_at。input 只含该类执行所需的冻结参数和目标，源码仅给认领者 |
 | POST /image-jobs/{id}/lease | session_id、generation、lease_token | lease_until |
-| POST /image-jobs/{id}/complete | 同续租，另传唯一分支 result 或 error。edit_image_doc 的 result 为操作序号对应的图像、蒙版或临时上下文候选，按冻结目标与允许的结果类型复核。作画 result 含 manifest_root_id 和 pixel_bounds，多层回包按局部键返回图像与可选蒙版清单，变换含按 I1 计算的 transform_source、pixel_bounds 与联动蒙版候选（需要时），回看及导出含 upload_id。error 含 code 与最多 2000 字符的 message | id、state、终态摘要 result。服务端校验目标、候选、类型、尺寸、资源上限与依赖后才采用 |
+| POST /image-jobs/{id}/complete | 同续租，另传唯一分支 result 或 error。edit_image_doc 的 result 为操作序号对应的图像、蒙版或临时上下文候选，按冻结目标与允许的结果类型复核。作画 result 含 manifest_root_id 和 pixel_bounds，多层回包按局部键返回图像与可选蒙版清单，变换含按 I1 计算的 transform_source、pixel_bounds 与联动蒙版候选（需要时），回看及导出含 upload_id。error 含 code 与最多 2000 字符的 message，绘画可附受限的 field 指令路径。只向助手反馈白名单原因和校验后的路径，不转发页面错误原文 | id、state、终态摘要 result。服务端校验目标、候选、类型、尺寸、资源上限与依赖后才采用 |
 | GET /documents/{id}/image-jobs | 文档 ID | jobs 数组，仅未结束任务的 id、run_id、kind、state、revision、可选 layer_id，不含凭据、输入和代码 |
 
 claim 的 kinds 另可带 refresh_preview。它返回同一领取结构，id 使用 cipreview_ 前缀，revision 为认领时冻结的目标版本，input 为空对象。续租和完成沿用相同端点，以预览请求表中的会话、代次和令牌核验，仅接受对应版本的预览 upload_id 或错误。通过校验的响应为 {"id":"cipreview_example","state":"succeeded","result":{"rendered_revision":"9"}}。成功请求用短期操作回执重放。旧租约不能删除较新请求。此分支不进入助手活动层列表。
 
-例如 POST /image-jobs/claim 发送 {"canvas_id":"cccv_example","session_id":"page_a","kinds":["inspect_image"],"image_render":"paint-v1"}，收到 {"job":null}。POST /image-jobs/cijob_example/lease 发送 {"session_id":"page_a","generation":1,"lease_token":"opaque"}，成功返回 {"lease_until":"2026-12-16T12:00:30Z"}。已失租返回 409，错误码 image_job_lease_lost，页面释放资源并放弃候选。未知任务或越权 404 not_found，畸形输入 400 validation_failed。已接受任务的业务冲突写入 failed 结果，包含冲突单元，原请求重试读回相同结果。网络错误只重放同一完成请求。无任务的页面等下一次通知、重新聚焦或重连，不轮询。
+工作区与 3D 场景共用同账号的串行调度，切换画布时继续执行，原画布、原文档及版本以服务端冻结记录为准。通知只唤醒同账号页面，不广播输入。
+
+例如 POST /image-jobs/claim 发送 {"scope":"account","session_id":"page_a","kinds":["inspect_image"],"image_render":"paint-v1"}，收到 {"job":null}。POST /image-jobs/cijob_example/lease 发送 {"session_id":"page_a","generation":1,"lease_token":"opaque"}，成功返回 {"lease_until":"2026-12-16T12:00:30Z"}。已失租返回 409，错误码 image_job_lease_lost，页面释放资源并放弃候选。未知任务或越权 404 not_found，畸形输入 400 validation_failed。已接受任务的业务冲突写入 failed 结果，包含冲突单元，原请求重试读回相同结果。网络错误只重放同一完成请求。无任务的页面等下一次通知、重新聚焦或重连，不轮询。

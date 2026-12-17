@@ -171,11 +171,7 @@ func (c *agentCompiler) preparePageOps(ctx context.Context, tx store.TxAccountSc
 	if json.Unmarshal(ops[0], &first) == nil && first.Op == "add_layers" {
 		added, err := c.prepareAddition(p, ops[0])
 		if err != nil {
-			var field *creativeops.FieldError
-			if errors.As(err, &field) {
-				return out, atAgentOperation(0, err)
-			}
-			return out, invalidPageOp(0)
+			return out, pageOpError(0, err)
 		}
 		input.Operations = append(input.Operations, added)
 		writes["add_layers"] = true
@@ -185,7 +181,7 @@ func (c *agentCompiler) preparePageOps(ctx context.Context, tx store.TxAccountSc
 		i := len(input.Operations)
 		var op pageOp
 		if err := op.parse(raw); err != nil {
-			return out, invalidPageOp(i)
+			return out, pageOpError(i, err)
 		}
 		if !c.resolvePageKeys(&op) {
 			return out, invalidPageOp(i)
@@ -212,6 +208,14 @@ func (c *agentCompiler) preparePageOps(ctx context.Context, tx store.TxAccountSc
 	}
 	out.Input = data
 	return out, err
+}
+
+func pageOpError(i int, err error) error {
+	var field *creativeops.FieldError
+	if errors.As(err, &field) {
+		return atAgentOperation(i, err)
+	}
+	return invalidPageOp(i)
 }
 
 func invalidPageOp(i int) error {

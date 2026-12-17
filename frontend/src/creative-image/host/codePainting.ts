@@ -1,5 +1,5 @@
 import { compilePainting } from '../../creative-scene/sandbox/paintHost.ts'
-import { validatePaintInput } from '../../creative-scene/sandbox/paintProtocol.ts'
+import { PaintFailure, validatePaintInput } from '../../creative-scene/sandbox/paintProtocol.ts'
 import type { ImageLayer } from '../api.ts'
 import { MAX_IMAGE_LAYERS } from '../state/apply.ts'
 import { requireLayer } from '../state/editPlan.ts'
@@ -25,7 +25,7 @@ async function renderOutput(r: PaintSurface, output: ReturnType<typeof outputs>[
   }
   const image = await paintRaster(r, layer, false, output.ops)
   if (image?.op !== 'set_layer_pixels' || !image.manifest_root_id) {
-    throw new Error('绘画没有改变可编辑范围内的像素')
+    throw new PaintFailure('empty')
   }
   layer.manifest_root_id = image.manifest_root_id
   layer.pixel_bounds = image.pixel_bounds
@@ -50,9 +50,9 @@ export async function paintImage(r: Render) {
   }
   const request = drawingInput(input, canvas)
   const result = await compilePainting(request, r.signal)
-  if (target && !Array.isArray(result)) throw new Error('在已有图层上绘制时只能返回单面指令')
+  if (target && !Array.isArray(result)) throw new PaintFailure('target')
   const list = outputs(result)
-  if (!target && list.length + r.state.layers.length > MAX_IMAGE_LAYERS) throw new Error('绘画结果超出图层数量上限')
+  if (!target && list.length + r.state.layers.length > MAX_IMAGE_LAYERS) throw new PaintFailure('limit')
   const selected = input.selection !== undefined ? object(input.selection) : undefined
   if (selected && selected.usage !== 'reference') {
     check(selected.usage === 'limited' && selected.face === 'image' && (!target || selected.layer_id === target.id))

@@ -16,6 +16,7 @@ import (
 
 type PageFailure struct {
 	Code    string `json:"code"`
+	Field   string `json:"field,omitempty"`
 	Message string `json:"message"`
 }
 type PageCompletion struct {
@@ -34,7 +35,7 @@ func (c PageCompletion) fingerprint(id string) ([]byte, error) {
 	}
 	var candidate map[string]json.RawMessage
 	if c.Error != nil {
-		if c.Error.Code == "" || len(c.Error.Code) > 100 || c.Error.Message == "" || utf8.RuneCountInString(c.Error.Message) > 2000 {
+		if len(c.Error.Field) > 96 || c.Error.Code == "" || len(c.Error.Code) > 100 || c.Error.Message == "" || utf8.RuneCountInString(c.Error.Message) > 2000 {
 			return nil, creativeops.ErrValidation
 		}
 	} else {
@@ -207,7 +208,6 @@ func (a *PageAttempt) CompleteInTx(ctx context.Context, tx store.TxAccountScope)
 		return PageReceipt{}, err
 	}
 	var result any
-	var units []string
 	err := tx.Savepoint(ctx, "image_candidate", func() error {
 		if a.input.Error != nil {
 			return errPageRender
@@ -216,7 +216,7 @@ func (a *PageAttempt) CompleteInTx(ctx context.Context, tx store.TxAccountScope)
 			return a.verification
 		}
 		var err error
-		result, units, err = j.adopt(ctx, tx, a.input.Result, a.forward)
+		result, err = j.adopt(ctx, tx, a.input.Result, a.forward)
 		return err
 	})
 	state := "succeeded"
@@ -227,8 +227,12 @@ func (a *PageAttempt) CompleteInTx(ctx context.Context, tx store.TxAccountScope)
 		}
 		state = "failed"
 		result = map[string]any{"message": message}
-		if len(units) > 0 {
-			result = map[string]any{"status": "conflict", "units": units, "message": message}
+		if errors.Is(err, errPageRender) {
+			result = renderFailure(j.Kind, a.input.Error)
+		}
+		var conflict *ImageConflict
+		if errors.As(err, &conflict) {
+			result = conflict.AgentEditResult
 		}
 	}
 	data, err := json.Marshal(result)
@@ -261,7 +265,7 @@ func pageFailure(kind string, err error) string {
 	case errors.Is(err, creativecanvas.ErrArchived):
 		return "项目已归档，无法完成此次请求"
 	case errors.Is(err, errPageRender):
-		return "页面未完成渲染，请保持画布页面打开后重试"
+		return "图像处理未完成，请稍后重试"
 	case errors.Is(err, creativeops.ErrValidation):
 		if kind == "inspect_image" {
 			return "回看结果与请求不符，请重新读取文档并核对回看范围"
@@ -277,17 +281,20 @@ func pageFailure(kind string, err error) string {
 }
 
 // Read-only inspection never consumes a write approval or finishes an edit step.
-func (j *pageJob) prepareWrite(ctx context.Context, tx store.TxAccountScope, cur creativedocument.Current, result json.RawMessage, forward *pageForward) (json.RawMessage, []string, error) {
-	units, err := j.conflicts(ctx, tx, cur)
+func (j *pageJob) prepareWrite(ctx context.Context, tx store.TxAccountScope, cur creativedocument.Current, result json.RawMessage, forward *pageForward) (json.RawMessage, error) {
+	conflict, err := j.conflicts(ctx, tx, cur)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	if len(units) > 0 {
-		if forward == nil || !j.canMerge(units) || forward.At != cur.Revision {
-			return nil, units, ErrResolutionStale
+	if conflict != nil {
+		if forward == nil || !j.canMerge(conflict.Units) || forward.At != cur.Revision {
+			return nil, conflict
 		}
 		if err = forward.current(ctx, tx); err != nil {
-			return nil, units, err
+			if errors.Is(err, ErrResolutionStale) {
+				return nil, conflict
+			}
+			return nil, err
 		}
 		result = forward.result
 		if j.Kind == "edit_image_doc" {
@@ -295,30 +302,29 @@ func (j *pageJob) prepareWrite(ctx context.Context, tx store.TxAccountScope, cur
 		}
 	}
 	if err = j.consume(ctx, tx); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if _, err = FinishRunStepInTx(ctx, tx, j.RunStep, nil); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return result, nil, nil
+	return result, nil
 }
 
-func (j *pageJob) adopt(ctx context.Context, tx store.TxAccountScope, result json.RawMessage, forward *pageForward) (any, []string, error) {
+func (j *pageJob) adopt(ctx context.Context, tx store.TxAccountScope, result json.RawMessage, forward *pageForward) (any, error) {
 	if err := j.readArgs(ctx, tx); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if _, err := creativecanvas.LockImageDocumentNodeInTx(ctx, tx, j.CanvasID, j.NodeID, j.DocumentID, j.Revision); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	cur, err := j.load(ctx, tx)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if j.Kind != "inspect_image" {
-		var units []string
-		result, units, err = j.prepareWrite(ctx, tx, cur, result, forward)
+		result, err = j.prepareWrite(ctx, tx, cur, result, forward)
 		if err != nil {
-			return nil, units, err
+			return nil, err
 		}
 	}
 	var out any
@@ -337,11 +343,11 @@ func (j *pageJob) adopt(ctx context.Context, tx store.TxAccountScope, result jso
 		// A crop must not advance the baseline maintained by read_image_doc.
 		result, ok := out.(map[string]any)
 		if !ok || result["content_revision_id"] == nil {
-			return nil, nil, creativeops.ErrValidation
+			return nil, creativeops.ErrValidation
 		}
 		err = tx.Insert(ctx, "creative_image_agent_reads", []string{"run_id", "step_id", "document_id", "revision", "event_seq", "layer_ids", "preview_content_revision_id"}, j.RunID, j.StepID, j.DocumentID, j.Revision, j.Sequence, []string{}, result["content_revision_id"])
 	}
-	return out, nil, err
+	return out, err
 }
 
 func (j *pageJob) finish(ctx context.Context, tx store.TxAccountScope, state string, result, hash []byte, l PageLease) (PageReceipt, error) {
@@ -378,5 +384,18 @@ func (j *pageJob) finish(ctx context.Context, tx store.TxAccountScope, state str
 	if n != 1 {
 		return PageReceipt{}, ErrPageLease
 	}
-	return PageReceipt{ID: j.ID, State: state, Result: result}, tx.NotifyImageChange(ctx, j.DocumentID)
+	return PageReceipt{ID: j.ID, State: state, Result: result}, j.notifyCompletion(ctx, tx)
+}
+
+// Preserve the document notification. Wake hosts on other canvases only
+// when a queued writer could have been blocked by this job.
+func (j *pageJob) notifyCompletion(ctx context.Context, tx store.TxAccountScope) error {
+	if err := tx.NotifyImageChange(ctx, j.DocumentID); err != nil || j.Kind == "inspect_image" {
+		return err
+	}
+	waiting, err := tx.Exists(ctx, imageJobs, "document_id=$2 AND state='queued' AND kind<>'inspect_image' AND deadline_at>clock_timestamp()", j.DocumentID)
+	if err != nil || !waiting {
+		return err
+	}
+	return tx.NotifyImageWork(ctx)
 }

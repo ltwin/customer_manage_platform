@@ -127,6 +127,9 @@ func (t *imageDocumentTool) Info(context.Context) (*schema.ToolInfo, error) {
 	}
 	if t.h == nil || !t.h.legacyImageSchemas {
 		desc = imageToolSchema(t.name, desc, p)
+		if t.h == nil || (!t.h.priorBrushSchemas && !t.h.fullAdjustmentSchemas) {
+			desc = describeBrushLimits(t.name, desc, p)
+		}
 		if t.name == editImageDocTool && (t.h == nil || !t.h.fullAdjustmentSchemas) {
 			describeAdjustmentPatch(p["operations"].ElemInfo.SubParams["layers"].ElemInfo.SubParams["adjustment"])
 		}
@@ -179,12 +182,16 @@ func exactDocumentID(raw json.RawMessage, want string) bool {
 	return json.Unmarshal(raw, &id) == nil && id == want
 }
 func imageRefusal(name string, err error) error {
+	var conflict *creativeimagedoc.ImageConflict
 	var rect *creativeimagedoc.InspectRectError
 	var field *creativeops.FieldError
 	var public creativeops.Public
 	switch {
-	case errors.As(err, &field) && field.Reason == "invalid_adjustment":
+	case errors.As(err, &field) && (field.Reason == "invalid_adjustment" || field.Reason == "invalid_brush_size"):
 		result, _ := json.Marshal(map[string]any{"success": false, "code": field.Reason, "field": field.Field(), "message": field.Message + "。整批未写入"})
+		return &structuredRefusal{result: string(result)}
+	case errors.As(err, &conflict):
+		result, _ := json.Marshal(conflict.AgentEditResult)
 		return &structuredRefusal{result: string(result)}
 	case errors.As(err, &rect):
 		result, _ := json.Marshal(map[string]any{

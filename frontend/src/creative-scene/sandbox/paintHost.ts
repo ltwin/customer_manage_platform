@@ -1,7 +1,7 @@
 import { sandboxFrame } from './frame.ts'
 import { COMPILE_TIMEOUT_MS, isRecord, SANDBOX_PAGE } from './protocol.ts'
 import {
-  readPaintReply, validatePaintInput, type PaintInput, type PaintOutput, type PaintRequest,
+  PaintFailure, readPaintReply, validatePaintInput, type PaintInput, type PaintOutput, type PaintRequest,
 } from './paintProtocol.ts'
 
 function nonce() {
@@ -22,7 +22,7 @@ export async function compilePainting(input: PaintInput, signal?: AbortSignal): 
   let stop: (() => void) | undefined
   try {
     const result = await new Promise<unknown>((resolve, reject) => {
-      stop = () => reject(signal?.aborted ? signal.reason : new Error('绘画超过 5 秒，已中止'))
+      stop = () => reject(signal?.aborted ? signal.reason : new PaintFailure('timeout'))
       lifetime.addEventListener('abort', stop, { once: true })
       let sent = false
       port1.onmessage = e => resolve(e.data)

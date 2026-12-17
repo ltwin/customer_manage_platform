@@ -443,13 +443,17 @@ async function checkPaint(page) {
       })
       return { output }
     } catch (error) {
-      return { failed: error.reason ?? error.message }
+      return { failed: error.reason ?? error.message, ...(error.field && { field: error.field }) }
     }
   }, { body, overrides })
 
   const fill = "{op:'fill',color:0xff8120,opacity:1}"
   const stroke = "{op:'stroke',brush:'soft',radius:4,color:0xcccccc,opacity:1,points:[[0,0,1]]}"
   const single = `() => [${fill}]`
+  const wide = await draw(`() => [700,650,620,600,2500].map(radius=>({...${stroke},radius}))`, { width: 8306, height: 4672 })
+  assert.deepEqual(wide.output.map(op => op.radius), [700,650,620,600,2500])
+  assert.deepEqual(await draw(`() => ({layers:[{key:'test',name:'试笔',blend:'normal',opacity:1,ops:[${fill}],mask:{default:0,ops:[{...${stroke},radius:2501}]}}]})`),
+    { failed: 'radius', field: 'layers[0].mask.ops[0].radius' })
   const layer = `{key:'glow',name:'逆光',opacity:0.65,blend:'screen',ops:[${fill}]}`
   for (const body of [
     '() => []', 'async () => []', '() => ({type:"result",glb:new ArrayBuffer(16)})',
@@ -459,7 +463,7 @@ async function checkPaint(page) {
     `() => Array(9).fill(${fill})`,
     `() => [{...${stroke},points:Array(65537).fill([0,0,1])}]`,
     `() => [{...${stroke},points:Array.from({length:500},(_,i)=>[800*(i%2),0,1])}]`,
-    `() => Array(14).fill({...${stroke},radius:512})`,
+    `() => Array(17).fill({...${stroke},radius:512})`,
     `() => [{...${stroke},points:Array(61000).fill([0.123456789123,0,1])}]`,
     `() => {const a=[]; a.push(a); return a}`,
     '() => { new Array(2**40); return [] }',
@@ -478,7 +482,7 @@ async function checkPaint(page) {
   assert.ok((await draw(single, { params: { gain: 0.65 } })).failed)
   assert.ok((await draw(single, { pixels: 'no' })).failed)
   const before = await page.evaluate(() => window.ticks)
-  assert.match((await draw('() => { for (;;) {} }')).failed, /超过 5 秒/)
+  assert.equal((await draw('() => { for (;;) {} }')).failed, 'timeout')
   assert.ok((await page.evaluate(() => window.ticks)) - before >= 60)
   assert.equal(await page.evaluate(() => document.querySelectorAll('iframe').length), 0)
   const layered = `({random, width, height, params}) => ({

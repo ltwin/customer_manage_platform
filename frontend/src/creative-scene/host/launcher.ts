@@ -314,12 +314,12 @@ export async function probeDevice(): Promise<DeviceCapability> {
   }
 }
 
-export function pageLauncher(account: string, canvas?: string): SceneJobLauncher {
+export function pageLauncher(account: string, withImages = false): SceneJobLauncher {
   const api = jobApi(account, newEditorSessionID())
   const launcher: SceneJobLauncher = new SceneJobLauncher({
     api,
     ticker: backgroundTicker(),
-    images: canvas ? pageImages(account, canvas, backgroundTicker()) : undefined,
+    images: withImages ? pageImages(account, backgroundTicker()) : undefined,
     probe: probeDevice,
     load: () => import('./pageExecutor.ts').then((m) => m.createPageExecutor(api, () => launcher.deviceLost())),
     recover: recoverDevice,
@@ -332,8 +332,10 @@ export function pageLauncher(account: string, canvas?: string): SceneJobLauncher
  * canvas notifications, focus and reconnects, and the close guard while it
  * holds a job.
  */
-export function useSceneHost(account: string, canvas?: string): { launcher: SceneJobLauncher; state: HostState } {
-  const launcher = useMemo(() => pageLauncher(account, canvas), [account, canvas])
+export function useSceneHost(account: string, withImages = false): { launcher: SceneJobLauncher; state: HostState } {
+  // The workspace survives canvas navigation. Replacing its launcher mid-job
+  // would create two concurrent GPU owners and lose the active leave guard.
+  const launcher = useMemo(() => pageLauncher(account, withImages), [account, withImages])
   const guard = useMemo(() => new LeaveGuard(), [])
   useEffect(() => {
     const stop = launcher.start()

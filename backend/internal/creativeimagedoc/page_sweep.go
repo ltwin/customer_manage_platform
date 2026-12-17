@@ -39,7 +39,7 @@ func SweepPageInTx(ctx context.Context, tx store.TxAccountScope, id string, stop
 		msg := "图像操作已取消或授权已失效"
 		if !now.Before(deadline) {
 			state = "expired"
-			msg = "图像任务已超时，请保持画布页面打开后重试"
+			msg = "图像处理未能及时完成，请在电脑端打开创意空间后重试"
 		}
 		data, err := json.Marshal(map[string]string{"state": state, "message": msg})
 		if err != nil {
@@ -58,7 +58,7 @@ func SweepPageInTx(ctx context.Context, tx store.TxAccountScope, id string, stop
 	if err != nil {
 		return PageReceipt{}, time.Time{}, err
 	}
-	return PageReceipt{}, deadline, tx.NotifyImageChange(ctx, j.DocumentID)
+	return PageReceipt{}, deadline, tx.NotifyImageWork(ctx)
 }
 
 func (j *pageJob) active(ctx context.Context, tx store.TxAccountScope) (bool, error) {

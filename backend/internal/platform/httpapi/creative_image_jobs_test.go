@@ -50,6 +50,10 @@ func TestImageJobsHTTP(t *testing.T) {
 	}
 	claim := fmt.Sprintf(`{"canvas_id":%q,"session_id":"p","kinds":["inspect_image"],"image_render":"paint-v1"}`, f.canvasID)
 	test("image-jobs/claim", f.web, claim, 200, `"job":null`)
+	test("image-jobs/claim", f.web, `{"scope":"account","session_id":"p","kinds":["paint_image"],"image_render":"paint-v1"}`, 200, `"job":null`)
+	for _, extra := range []string{`"scope":"account",`, `"scope":"all",`, `"scope":null,`} {
+		test("image-jobs/claim", f.web, "{"+extra+claim[1:], 400, "validation_failed")
+	}
 	test("image-jobs/claim", f.otherWeb, claim, 404, "文档不存在")
 	test("image-jobs/claim", f.web, strings.Replace(claim, "inspect_image", "refresh_preview", 1), 200, `"job":null`)
 	test("image-jobs/cipreview_unknown/lease", f.web, `{"session_id":"p","lease_token":"dummy","generation":1}`, 404, "文档不存在")

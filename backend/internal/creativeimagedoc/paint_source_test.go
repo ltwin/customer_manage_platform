@@ -149,3 +149,24 @@ func TestPagePaintMaskRetention(t *testing.T) {
 		t.Fatal(err, roots)
 	}
 }
+
+func TestPageBrushBoundsAndDiagnostics(t *testing.T) {
+	for _, v := range []string{"0", "1", "1400", "5000", "5001", "1.5"} {
+		if brushSetting("size", json.RawMessage(v)) != (v == "1" || v == "1400" || v == "5000") {
+			t.Fatal(v)
+		}
+	}
+	var op pageOp
+	var field *creativeops.FieldError
+	err := op.parse(json.RawMessage(`{"op":"brush","settings":{"size":5001},"points":[{"x":1,"y":2}]}`))
+	if !errors.As(err, &field) || field.Path != "settings.size" || field.Reason != "invalid_brush_size" {
+		t.Fatal(err)
+	}
+	for _, reason := range []string{"paint_radius", "bogus"} {
+		r := renderFailure("paint_image", &PageFailure{Code: reason, Message: "unsafe", Field: "layers[1].ops[1].unsafe"})
+		b, _ := json.Marshal(r)
+		if strings.Contains(string(b), "unsafe") || strings.Contains(string(b), "页面") {
+			t.Fatal(string(b))
+		}
+	}
+}

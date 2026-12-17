@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { Brush, ChevronDown, Eraser, Moon, PenTool, Pipette, Sun, X } from 'lucide-react'
 import { DarkroomSelect } from '../../creative-canvas/components/DarkroomSelect.tsx'
 import { SAMPLE_SIZES, type SampleSize } from '../state/brushSample.ts'
-import { BRUSH_PRESETS, type BrushSettings } from '../state/brush.ts'
+import { MAX_BRUSH_DIAMETER, BRUSH_PRESETS, type BrushSettings } from '../state/brush.ts'
 import type { BrushController } from './useBrush.ts'
 
 const names = {
@@ -18,7 +18,7 @@ type Field = keyof typeof names
 function NumberField({ brush, field, slider }: Props & { field: Field; slider?: boolean }) {
   return <ValueControl label={names[field]} value={brush.tip[field]}
     layout={slider ? 'stack' : 'popup'} className={slider ? 'cc-brush-slider' : 'cc-image-opt-field'}
-    min={field === 'size' || field === 'spacing' ? 1 : 0} max={field === 'size' ? 1024 : 100}
+    min={field === 'size' || field === 'spacing' ? 1 : 0} max={field === 'size' ? MAX_BRUSH_DIAMETER : 100}
     unit={field === 'size' ? 'px' : '%'} onChange={n => brush.change({ [field]: Math.round(n) })} />
 }
 

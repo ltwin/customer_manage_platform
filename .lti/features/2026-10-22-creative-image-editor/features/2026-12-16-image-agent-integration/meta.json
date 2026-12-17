@@ -1,12 +1,12 @@
 {
   "uid": "f5f64a5a-3921-4600-a43d-78537fc97153",
-  "revision": 4,
+  "revision": 6,
   "id": "image-agent-integration",
   "kind": "feature",
   "assurance": "governed",
   "epic": "creative-image-editor",
   "designBinding": {
-    "version": 12,
+    "version": 13,
     "uses": [
       "design:设计上下文",
       "design:领域模型与业务规则",
@@ -50,7 +50,7 @@
   },
   "state": "in-progress",
   "createdAt": "2026-12-16T10:00:45.193Z",
-  "updatedAt": "2026-12-16T11:03:35.087Z",
+  "updatedAt": "2026-12-17T04:10:52.533Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -63,16 +63,29 @@
   "approvals": {
     "proposal": {
       "by": "samson",
-      "at": "2026-12-16T10:59:51.092Z",
+      "at": "2026-12-17T04:10:51.875Z",
       "contentHash": "92484a9d6b23487b"
     },
     "design": {
       "by": "samson",
-      "at": "2026-12-16T10:59:51.092Z",
-      "contentHash": "6a7593d4c90e7748"
+      "at": "2026-12-17T04:10:51.875Z",
+      "contentHash": "70f7f194107caa61"
     }
   },
-  "approvalHistory": [],
+  "approvalHistory": [
+    {
+      "by": "samson",
+      "at": "2026-12-16T10:59:51.092Z",
+      "contentHash": "92484a9d6b23487b",
+      "role": "proposal"
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-16T10:59:51.092Z",
+      "contentHash": "6a7593d4c90e7748",
+      "role": "design"
+    }
+  ],
   "revisions": [],
   "baseline": {
     "commit": "1ed172ed5c577f1646cc2f8ef1ebfd18a36f3988",

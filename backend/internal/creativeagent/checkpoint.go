@@ -84,13 +84,15 @@ func newRunCheckpoint(h *runtimeHandler) (*runCheckpoint, error) {
 func (c *runCheckpoint) matchOlderRegistry(want string) error {
 	h := c.runtime
 	before, legacy, images, full := h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas, h.fullAdjustmentSchemas
-	for _, version := range []struct{ full, legacy, absent bool }{{full: true}, {legacy: true}, {absent: true}} {
+	prior := h.priorBrushSchemas
+	h.priorBrushSchemas = true
+	for _, version := range []struct{ full, legacy, absent bool }{{}, {full: true}, {legacy: true}, {absent: true}} {
 		h.fullAdjustmentSchemas, h.legacyImageSchemas, h.preImageTools = version.full, version.legacy, version.absent
 		for _, old := range []bool{false, true} {
 			h.legacyToolSchemas = old
 			got, err := registryDigest(h)
 			if err != nil {
-				h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas, h.fullAdjustmentSchemas = before, legacy, images, full
+				h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas, h.fullAdjustmentSchemas, h.priorBrushSchemas = before, legacy, images, full, prior
 				return err
 			}
 			if got == want {
@@ -99,7 +101,7 @@ func (c *runCheckpoint) matchOlderRegistry(want string) error {
 			}
 		}
 	}
-	h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas, h.fullAdjustmentSchemas = before, legacy, images, full
+	h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas, h.fullAdjustmentSchemas, h.priorBrushSchemas = before, legacy, images, full, prior
 	return errCheckpointVersion
 }
 

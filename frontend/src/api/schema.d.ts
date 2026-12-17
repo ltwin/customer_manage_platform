@@ -8649,8 +8649,11 @@ export interface components {
         };
         /** @enum {string} */
         ImageJobKind: "edit_image_doc" | "transform_image_layer" | "inspect_image" | "export_image" | "paint_image" | "refresh_preview";
+        /** @description scope=account 与旧版 canvas_id 二选一。账号范围优先打开的文档，其他任务按入队顺序领取，执行使用响应中的原画布。 */
         ImageJobClaim: {
-            canvas_id: string;
+            /** @enum {string} */
+            scope?: "account";
+            canvas_id?: string;
             document_id?: string;
             session_id: string;
             /** @description 仅用于用户主动重试已停止自动更新的预览。须指定文档，并且 kinds 仅含 refresh_preview。只认领这一版一次。 */
@@ -8661,6 +8664,8 @@ export interface components {
         };
         ImageJob: {
             id: string;
+            /** @description 服务端冻结的任务原画布 */
+            canvas_id: string;
             kind: components["schemas"]["ImageJobKind"];
             document_id: string;
             revision: components["schemas"]["CreativeRevision"];
@@ -8700,6 +8705,8 @@ export interface components {
             error?: {
                 code: string;
                 message: string;
+                /** @description 仅限绘画校验错误的指令路径，下标从零开始 */
+                field?: string;
             };
         };
         ImageJobResult: {

@@ -167,7 +167,7 @@ export function fixture(tag, { doc, uniqueTileCount }, manifests, canvasDoc) {
         }))
         // Each pointer down releases one frozen read or candidate. A tool that
         // has yielded may continue in the gap before the next stroke.
-        for (const job of jobs) await stroke(page, jobs.indexOf(job), y, () => pending.push(job))
+        for (const job of jobs) await stroke(page, jobs.indexOf(job), y, () => pending.push({...job, canvas_id:canvasDoc.id}))
         await page.waitForFunction(rev => {
           const state = window.__imageEditorDebug.getSessionSummary()
           return state.revision!==rev && !state.pendingStrokes && state.statusKind==='idle'

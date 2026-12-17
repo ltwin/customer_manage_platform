@@ -138,7 +138,7 @@ func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, ki
 	if err != nil {
 		return PageReceipt{}, err
 	}
-	return PageReceipt{ID: j.JobID, State: "queued"}, tx.NotifyImageChange(ctx, s.DocumentID)
+	return PageReceipt{ID: j.JobID, State: "queued"}, tx.NotifyImageWork(ctx)
 }
 
 func (j *pageJob) prepare(ctx context.Context, tx store.TxAccountScope) (string, error) {
@@ -188,9 +188,9 @@ func (j *pageJob) prepare(ctx context.Context, tx store.TxAccountScope) (string,
 	if _, err = authorizedIntent(ctx, tx, j.RunStep, intentRange(j.Selection), nil); err != nil {
 		return "", err
 	}
-	units, err := j.conflicts(ctx, tx, cur)
-	if err == nil && len(units) > 0 && !j.canMerge(units) {
-		err = ErrResolutionStale
+	conflict, err := j.conflicts(ctx, tx, cur)
+	if err == nil && conflict != nil && !j.canMerge(conflict.Units) {
+		err = conflict
 	}
 	return project, err
 }
@@ -221,9 +221,6 @@ func (j *pageJob) readSelection(ctx context.Context, tx store.TxAccountScope) er
 	}
 	j.Selection = selection
 	return nil
-}
-func (j *pageJob) conflicts(ctx context.Context, tx store.TxAccountScope, cur creativedocument.Current) ([]string, error) {
-	return (agentBatch{Touched: j.Touched}).conflicts(ctx, tx, j.Base, cur, j.Sequence)
 }
 
 func (j *pageJob) requestApproval(ctx context.Context, tx store.TxAccountScope, until time.Time) error {

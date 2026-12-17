@@ -17480,8 +17480,10 @@ components:
     ImageJobClaim:
       type: object
       additionalProperties: false
-      required: [canvas_id, session_id, kinds, image_render]
+      required: [session_id, kinds, image_render]
+      description: scope=account 与旧版 canvas_id 二选一。账号范围优先打开的文档，其他任务按入队顺序领取，执行使用响应中的原画布。
       properties:
+        scope: {type: string, enum: [account]}
         canvas_id: {type: string, minLength: 1}
         document_id: {type: string, minLength: 1}
         session_id: {type: string, minLength: 1, maxLength: 128}
@@ -17494,9 +17496,10 @@ components:
     ImageJob:
       type: object
       additionalProperties: false
-      required: [id, kind, document_id, revision, input, generation, lease_token, lease_until, deadline_at]
+      required: [id, kind, canvas_id, document_id, revision, input, generation, lease_token, lease_until, deadline_at]
       properties:
         id: {type: string}
+        canvas_id: {type: string, minLength: 1, description: 服务端冻结的任务原画布}
         kind: {$ref: '#/components/schemas/ImageJobKind'}
         document_id: {type: string}
         revision: {$ref: '#/components/schemas/CreativeRevision'}
@@ -17545,6 +17548,7 @@ components:
           properties:
             code: {type: string, minLength: 1}
             message: {type: string, minLength: 1, maxLength: 2000}
+            field: {type: string, minLength: 1, maxLength: 96, description: 仅限绘画校验错误的指令路径，下标从零开始}
     ImageJobResult:
       type: object
       additionalProperties: false

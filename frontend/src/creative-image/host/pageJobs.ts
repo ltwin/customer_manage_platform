@@ -14,7 +14,7 @@ export type ImageJobs = {
 
 // This port stays in the workspace chunk. It has no runtime dependency on
 // the editor, pixel workers or GPU engine until a page has won a lease.
-export function pageImages(account: string, canvas: string, ticker: Ticker): ImageJobs {
+export function pageImages(account: string, ticker: Ticker): ImageJobs {
   const epoch = getAuthSnapshot().sessionEpoch
   const session = crypto.randomUUID()
   const valid = () => currentAccount() === account && epoch === getAuthSnapshot().sessionEpoch
@@ -50,7 +50,7 @@ export function pageImages(account: string, canvas: string, ticker: Ticker): Ima
         return null
       }
       const { job } = await io.claim({
-        canvas_id: canvas, document_id: documentID, session_id: session, image_render: 'paint-v1',
+        scope: 'account', document_id: documentID, session_id: session, image_render: 'paint-v1',
         ...(retryRevision && { retry_preview_revision: retryRevision }),
         kinds: retryRevision ? ['refresh_preview'] : ['paint_image', 'transform_image_layer', 'edit_image_doc', 'inspect_image', 'export_image', 'refresh_preview'],
       }, AbortSignal.timeout(15_000))
@@ -74,7 +74,7 @@ export function pageImages(account: string, canvas: string, ticker: Ticker): Ima
           })
           if (!valid()) device.abort()
           signal.throwIfAborted()
-          return executeJob(account, canvas, j, signal, drawing, lost)
+          return executeJob(account, j.canvas_id, j, signal, drawing, lost)
         },
       }, device.signal, 10_000, (ms, signal) => ticker.wait(ms, signal))
     },

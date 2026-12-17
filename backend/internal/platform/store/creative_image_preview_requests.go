@@ -8,7 +8,7 @@ func (sc TxAccountScope) RequestImagePreview(ctx context.Context, doc string, re
 	if sc.AccountID() == "" {
 		return ErrEmptyAccountScope
 	}
-	_, err := sc.scope.execRunner().Exec(ctx, `
+	tag, err := sc.scope.execRunner().Exec(ctx, `
  INSERT INTO creative_image_preview_requests AS q(account_id,document_id,canvas_id,id,target_revision)
  SELECT a.account_id,a.document_id,r.canvas_id,$4,a.revision FROM creative_image_actions a
  JOIN creative_agent_runs r ON (r.account_id,r.id)=(a.account_id,a.run_id)
@@ -16,6 +16,9 @@ func (sc TxAccountScope) RequestImagePreview(ctx context.Context, doc string, re
  ON CONFLICT(account_id,document_id) DO UPDATE SET target_revision=excluded.target_revision,
  canvas_id=excluded.canvas_id,failures=0,wake_pending=false,retry_at=clock_timestamp()
  WHERE q.target_revision<excluded.target_revision`, sc.AccountID(), doc, rev, id)
+	if err == nil && tag.RowsAffected() != 0 {
+		return sc.NotifyImageWork(ctx)
+	}
 	return err
 }
 
@@ -28,7 +31,7 @@ func (sc TxAccountScope) ClaimImagePreview(ctx context.Context, canvas, doc, ses
  SELECT q.id FROM creative_image_preview_requests q
  JOIN creative_canvases c ON (c.account_id,c.id)=(q.account_id,q.canvas_id)
  JOIN creative_projects p ON (p.account_id,p.id)=(c.account_id,c.project_id)
- WHERE q.account_id=$1 AND q.canvas_id=$2 AND p.archived_at IS NULL
+ WHERE q.account_id=$1 AND ($2::text='' OR q.canvas_id=$2) AND p.archived_at IS NULL
  AND (($6::bigint=0 AND q.failures<3 AND q.retry_at<=clock_timestamp())
       OR ($6>0 AND q.failures>=3 AND q.document_id=$3 AND q.target_revision=$6))
  AND (q.lease_until IS NULL OR q.lease_until<=clock_timestamp())
@@ -37,7 +40,7 @@ func (sc TxAccountScope) ClaimImagePreview(ctx context.Context, canvas, doc, ses
  UPDATE creative_image_preview_requests q SET claimed_revision=target_revision,session_id=$4,lease_hash=$5,
  lease_generation=lease_generation+1,lease_until=clock_timestamp()+interval '30 seconds',
  deadline_at=clock_timestamp()+interval '10 minutes',wake_pending=false FROM candidate
- WHERE q.account_id=$1 AND q.id=candidate.id RETURNING q.id,q.document_id,q.claimed_revision,q.lease_generation,q.lease_until,q.deadline_at`,
+ WHERE q.account_id=$1 AND q.id=candidate.id RETURNING q.id,q.canvas_id,q.document_id,q.claimed_revision,q.lease_generation,q.lease_until,q.deadline_at`,
 		sc.AccountID(), canvas, doc, session, hash, retryRevision)
 }
 
@@ -61,7 +64,7 @@ func (sc TxAccountScope) SweepImagePreviews(ctx context.Context) error {
  ), released AS (
  UPDATE creative_image_preview_requests q SET wake_pending=false,session_id=NULL,lease_hash=NULL,claimed_revision=NULL,
  lease_until=NULL,deadline_at=NULL FROM due WHERE q.account_id=$1 AND q.id=due.id RETURNING q.canvas_id)
- SELECT pg_notify($2,json_build_object('Kind','canvas','Account',$1::text,'ID',canvas_id)::text)
- FROM (SELECT DISTINCT canvas_id FROM released) AS targets`, sc.AccountID(), realtimeChannel)
+ SELECT pg_notify($2,json_build_object('Kind','canvas','Account',$1::text,'ID','')::text)
+ WHERE EXISTS(SELECT FROM released)`, sc.AccountID(), realtimeChannel)
 	return err
 }

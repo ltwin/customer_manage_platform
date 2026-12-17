@@ -300,6 +300,39 @@ try {
         mask: { enabled: true, density: 1, feather: 0, default_fill: 'white' } }
       const doc = { id: 'doc', revision: '1', image: { ...state, layers: [layer] },
         unit_revs: { canvas: '1', layers: '1', 'layer:photo': '1', 'layer:photo:mask': '1' } }
+      // Actual GPU under the low 192 MiB profile, with a local ticket so we
+      // can inspect the full patch without uploading a 38 MP document.
+      const wide = async () => {
+        let resolve, result
+        const settled = new Promise(done => { resolve = done })
+        const ticket = { sequence: 99, settled, cancel: resolve, seal: async patch => {
+          try { result = await patch } finally { resolve() }
+        }}
+        const editor = new BrushEditing({beginStroke:()=>ticket,recordStroke(){}},view,gpu,msg=>messages.push(msg))
+        const start={x:4096,y:2310,pressure:1}
+        const canvas={width:8306,height:4672}
+        try {
+          editor.begin({layer,canvas,mask:false,selection:null,tool:'brush',color:'#ff7700',
+            settings:{...defaultBrush('brush'),size:5000,hardness:100,opacity:50}},start)
+          view.beforePresent()
+          await new Promise(done=>setTimeout(done,20))
+          editor.append([{...start,x:4300}],[])
+          view.beforePresent()
+          await editor.end('up')
+          if (!result || result.tiles.length<70) throw Error('大画笔写入不完整 '+JSON.stringify(messages))
+          const alpha=(x,y)=>{
+            const tile=result.tiles.find(t=>t.tx===Math.floor(x/512)&&t.ty===Math.floor(y/512))
+            return tile?.pixels[4*((y%512)*512+x%512)+3]??0
+          }
+          for(const x of [1600,4095,4096,6790]) {
+            const a=alpha(x,start.y)
+            if(a<126||a>129) throw Error('大画笔丢失、叠色或边缘不连续 '+x+' '+a)
+          }
+          if (alpha(1500,start.y)||alpha(6900,start.y)) throw Error('大画笔越界')
+          return result.tiles.length
+        } finally { editor.detach(()=>{}) }
+      }
+      const wideTiles=await wide()
       const store = () => pixelDraftStore('image-parity', 'doc')
       const session = new ImageSession({
         accountID: 'image-parity', documentID: 'doc', tabSessionID: 'test', draftStore: store(),
@@ -346,7 +379,7 @@ try {
         controller.detach(() => {})
         session.dispose()
       }
-      return { journal: 'OPFS', messages, adjustments: 18, blends: 27, footprintCases: 8, curveBytes: reference.length, brushBytes: result.length }
+      return { journal: 'OPFS', wideTiles, messages, adjustments: 18, blends: 27, footprintCases: 8, curveBytes: reference.length, brushBytes: result.length }
     } finally {
       ctx.close()
       view.dispose()
