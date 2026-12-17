@@ -19,7 +19,7 @@ func TestImagePagePaint(t *testing.T) {
 	ctx := t.Context()
 	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
 	const code = "export default ({params}) => ({layers:[{key:'glow',name:'光',blend:'screen',opacity:0.5,ops:[{op:'fill',color:1,opacity:params.gain}],mask:{default:255,ops:[]}}]})"
-	paint := sceneCall("paint", paintImageTool, map[string]any{"document_id": doc, "based_on_revision": "2", "code": code, "params": map[string]any{"gain": 0.5}, "params_schema": map[string]any{"gain": map[string]any{"min": 0, "max": 1, "step": 0.1}}, "seed": 42})
+	paint := sceneCall("paint", paintImageTool, map[string]any{"document_id": doc, "based_on_revision": "2", "code": code, "parameters": []any{map[string]any{"name": "gain", "value": 0.5, "min": 0, "max": 1, "step": 0.1}}, "seed": 42})
 	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(paint)}}
 	run := imageRun(t, f, c, doc, s)
 	if run.State != RunWaitingClient {
@@ -134,6 +134,49 @@ func TestImagePagePaint(t *testing.T) {
 		t.Fatal(err, old)
 	}
 	checkAgentRepaint(t, f, c, doc, copyID, root)
+	checkReviewCopyHistory(t, f, doc, copyID)
+}
+
+// A copied face has server-owned origins. Reopen after a real delete and
+// restore, then adjust just its code mask without touching the original.
+func checkReviewCopyHistory(t *testing.T, f *fixture, doc, id string) {
+	t.Helper()
+	ctx := t.Context()
+	type body = map[string]any
+	f.writeScene(creativedocument.Photographer, doc, []string{"layer:" + id}, body{"op": "update_layers", "layers": []body{{"id": id, "name": "改名供对照"}}})
+	rec, err := creativeimagedoc.StartResolution(ctx, f.alice, command(t, body{"document_id": doc, "source_revision": "11", "at_revision": "11", "direction": "undo"}))
+	var response body
+	if err != nil || json.Unmarshal(rec.Outcome.Response, &response) != nil {
+		t.Fatal(err)
+	}
+	service := creativeimagedoc.TileUploads{}
+	rec, err = service.DecideResolution(ctx, f.alice, command(t, body{"document_id": doc, "resolution_id": response["resolution_id"], "at_revision": "11", "action": "save_copy"}))
+	if err != nil || json.Unmarshal(rec.Outcome.Response, &response) != nil {
+		t.Fatal(err)
+	}
+	copied := response["layer_id"].(string)
+	key := "layer:" + copied
+	submit := func(source string, expected body, op body) {
+		t.Helper()
+		if _, err := service.Command(ctx, f.alice, command(t, body{"document_id": doc, "history_source_revision": source, "expected": expected, "operations": []body{op}})); err != nil {
+			t.Fatal(source, err)
+		}
+	}
+	submit("12", body{"layers": "12", key: "12", key + ":pixels": "12", key + ":mask": "12"}, body{"op": "remove_layers", "ids": []string{copied}})
+	submit("13", body{"layers": "13"}, body{"op": "restore_units", "from_revision": "12", "units": []string{"layers"}})
+	for _, face := range []string{"image", "mask"} {
+		detail, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 14, copied, face)
+		if err != nil || !detail.Clean {
+			t.Fatal(face, err, detail.Clean)
+		}
+	}
+	f.writeScene(creativedocument.Photographer, doc, []string{"canvas", "layers", key, key + ":mask"}, body{"op": "repaint_layer", "id": copied, "face": "mask", "params": map[string]float64{"gain": .9}, "manifest_root_id": ""})
+	for layer, want := range map[string]float64{copied: .9, id: .4} {
+		detail, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 15, layer, "mask")
+		if err != nil || detail.Params["gain"] != want {
+			t.Fatal(layer, err, detail.Params)
+		}
+	}
 }
 
 func checkAgentRepaint(t *testing.T, f *fixture, c Conversation, doc, id, root string) {
@@ -143,8 +186,11 @@ func checkAgentRepaint(t *testing.T, f *fixture, c Conversation, doc, id, root s
 		t.Helper()
 		read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
 		op := map[string]any{"op": "repaint", "id": id, "face": face, "params": map[string]any{"gain": gain}, "mode": mode}
+		if mode == "group" {
+			delete(op, "params")
+			op["parameters"] = []any{map[string]any{"name": "gain", "value": gain}}
+		}
 		s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(imageCall("redraw", doc, strconv.Itoa(imageRevision(t, f, doc)), op))}}
-		s.turns = append(make([]func(llmgateway.ProviderRequest) llmgateway.Result, f.vendor.calls()), s.turns...)
 		held := imageRun(t, f, c, doc, s)
 		if held.State != RunWaitingClient {
 			t.Fatalf("park %s: %v, read: %v", held.State, lastTool(s.request(len(s.seen))), lastTool(s.request(2)))

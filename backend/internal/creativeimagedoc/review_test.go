@@ -284,3 +284,89 @@ func TestReviewMoveAfterRimLight(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestManualKeepPreservesPaintSources(t *testing.T) {
+	for _, face := range []string{"image", "mask"} {
+		src := &PaintSource{ID: "pnt_example", Clean: true}
+		layer := pageLayer(reviewLayerID, 0)
+		layer.Paint = src
+		layer.Mask = &LayerMask{Default: "white", Enabled: true, Density: 1, Root: layer.Root, Paint: src}
+		doc := DocumentState{Layers: []Layer{layer}}
+		r := reviewRecord{reviewPlan: reviewPlan{Face: face, Base: layer}}
+		w := reviewedWrite{Root: layer.Root}
+		w.Action = "manual"
+		before := doc.units()
+		if err := w.replace(t.Context(), store.TxAccountScope{}, &doc, r); err != nil {
+			t.Fatal(err)
+		}
+		if touched, _ := unitDiff(before, doc.units()); len(touched) != 0 || !doc.Layers[0].Paint.Clean || !doc.Layers[0].Mask.Paint.Clean {
+			t.Fatal(face, touched)
+		}
+	}
+}
+
+func TestReviewedRunReappliesOnlyAcceptedPixels(t *testing.T) {
+	ctx := t.Context()
+	r := newReview(t)
+	// Start at (50,30). Agent changes both pixels to (100,90).
+	// Photographer restores the first, then accepts undo of the second.
+	for i, actor := range []creativedocument.Actor{{Kind: "agent", RunID: &r.run}, creativedocument.Photographer} {
+		op := reviewJSON{"op": "set_layer_pixels", "id": reviewLayerID, "manifest_root_id": []string{r.proposal, r.base}[i], "pixel_bounds": Bounds{Width: 256, Height: 256}}
+		_, err := creativedocument.CommandAs(ctx, r.scope, actor, makeCommand(t, reviewJSON{"document_id": r.doc, "expected": reviewJSON{reviewUnit + ":pixels": decimal(int64(4 + i)), reviewUnit: "2", "canvas": "1"}, "operations": []any{op}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan := func() RunChangesPage {
+		t.Helper()
+		p, err := RunChanges(ctx, r.scope, r.doc, r.run, "", "", "")
+		if err != nil || len(p.Entries) != 1 {
+			t.Fatal(err, p)
+		}
+		return p
+	}
+	p := plan()
+	key := p.Entries[0].Key
+	open := func(direction string) ResolutionView {
+		t.Helper()
+		p := plan()
+		rec, err := StartResolution(ctx, r.scope, makeCommand(t, reviewJSON{"document_id": r.doc, "at_revision": p.Current, "direction": direction, "run_id": r.run, "plan_id": p.PlanID, "key": key}))
+		var response map[string]string
+		if err != nil || json.Unmarshal(rec.Outcome.Response, &response) != nil {
+			t.Fatal(err)
+		}
+		v, err := ReadResolution(ctx, r.scope, r.doc, response["resolution_id"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	v := open("undo")
+	_, err := r.service.DecideResolution(ctx, r.scope, makeCommand(t, reviewJSON{"document_id": r.doc, "at_revision": v.At, "resolution_id": v.ID, "action": "manual", "candidate_root_id": r.head}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if redo := open("redo"); redo.Proposal.Layers[0].Root != r.base || redo.Base.Layers[0].Root != r.head {
+		t.Fatal("redo would restore a pixel the artist retained")
+	}
+	for i, act := range []string{"reapply", "revert", "reapply"} {
+		p = plan()
+		_, err = DecideRun(ctx, r.scope, makeCommand(t, reviewJSON{"document_id": r.doc, "run_id": r.run, "action": act, "scope": "entries", "keys": []string{key}, "at_revision": p.Current, "plan_id": p.PlanID, "event_seq": p.Seq}))
+		if err != nil {
+			t.Fatal(act, err, p.Entries[0].Blocked)
+		}
+		if err = r.scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+			cur, err := creativedocument.ReadAtInSnapshot(ctx, tx, r.doc, TypeKey, 0)
+			if err != nil {
+				return err
+			}
+			d, err := reviewImage(ctx, cur)
+			if err == nil && d.Layers[0].Root != []string{r.base, r.head, r.base}[i] {
+				t.Fatal("wrong pixel delta", act)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

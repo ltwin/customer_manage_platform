@@ -25,7 +25,7 @@ func imageRenameLayer(name string) map[string]any {
 }
 func imageRun(t *testing.T, f *fixture, c Conversation, doc string, s *script) Run {
 	t.Helper()
-	f.vendor.script = s.answer
+	f.vendor.script = (*localScript)(s).answer
 	payload := imageHintPayload(c, doc)
 	payload["image_context"].(map[string]any)["revision"] = strconv.Itoa(imageRevision(t, f, doc))
 	rec, err := f.service.CreateRun(t.Context(), f.alice, command(t, payload))

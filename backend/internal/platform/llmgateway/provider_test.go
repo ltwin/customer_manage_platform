@@ -318,6 +318,7 @@ func TestStatusEvidenceIsClassifiedAndNeverRetriedInternally(t *testing.T) {
 	}{
 		{status: http.StatusBadRequest, outcome: llmgateway.OutcomeRejected},
 		{status: http.StatusUnauthorized, outcome: llmgateway.OutcomeRejected},
+		{status: http.StatusRequestEntityTooLarge, outcome: llmgateway.OutcomeUnknown},
 		{status: http.StatusPaymentRequired, outcome: llmgateway.OutcomeRejected},
 		{status: http.StatusInternalServerError, outcome: llmgateway.OutcomeUnknown},
 		{status: http.StatusServiceUnavailable, outcome: llmgateway.OutcomeUnknown},
@@ -341,6 +342,9 @@ func TestStatusEvidenceIsClassifiedAndNeverRetriedInternally(t *testing.T) {
 		var providerErr *llmgateway.ProviderError
 		if !errors.As(err, &providerErr) {
 			t.Fatalf("status %d: want provider error, got %v", tc.status, err)
+		}
+		if tc.status == 413 && providerErr.Class != "request_too_large" {
+			t.Fatalf("unexpected class %s", providerErr.Class)
 		}
 		if providerErr.Outcome != tc.outcome || providerErr.Retryable() != tc.retry {
 			t.Fatalf("status %d (declared %v): outcome %s retryable %v",

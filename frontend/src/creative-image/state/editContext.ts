@@ -96,13 +96,19 @@ export class RunEditContext {
     return structuredClone(this.coverage)
   }
 
-  update(token: Token, state: ImageState, patch: Update) {
+  update(token: Token, state: ImageState, patch: Update, mode: 'current' | 'replay' = 'current') {
     this.check(token)
     const old = this.tools
-    const ids = patch.ids ? [...patch.ids] : old.ids
+    let ids = patch.ids ? [...patch.ids] : old.ids
+    let face = patch.face ?? (patch.ids ? 'image' : old.face)
     if (new Set(ids).size !== ids.length) throw new Error('目标图层重复')
+    // 只丢弃失效的历史工具目标。保留笔尖和颜色，不替选其他层或将蒙版操作改写到图像面。
+    if (mode === 'replay' && (ids.some(id => !state.layers.some(layer => layer.id === id)) ||
+        (face === 'mask' && (ids.length !== 1 || !state.layers.find(layer => layer.id === ids[0])?.mask)))) {
+      ids = []
+      face = 'image'
+    }
     const layers = ids.map(id => requireLayer(state.layers, id))
-    const face = patch.face ?? (patch.ids ? 'image' : old.face)
     if (face !== 'image' && (face !== 'mask' || layers.length !== 1 || !layers[0]?.mask))
       throw new Error('请选择唯一的蒙版')
     const tool = patch.tool ?? old.tool

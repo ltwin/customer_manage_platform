@@ -37,6 +37,13 @@ export function reviewHistoryEntry(result: ImageResolutionResult, before: Snapsh
   return {
     id: result.resolution_id, label: old ? '处理冲突' : '另存候选图层',
     confirmedRevision: Number(after.revision),
+    // add_layers is the optimistic projection only. The server owns
+    // paint bindings and can restore them from this exact snapshot.
+    ...(!old && (next.paint_source || next.mask?.paint_source) && { copyRevision: after.revision }),
+    ...(old && old.paint_source?.clean && old.manifest_root_id !== next.manifest_root_id &&
+      { restoreUnits: ['layer:' + next.id + ':pixels'], mergeFrom: before.revision }),
+    ...(old?.mask?.paint_source?.clean && old.mask.manifest_root_id !== next.mask?.manifest_root_id &&
+      { restoreUnits: ['layer:' + next.id + ':mask'], mergeFrom: before.revision }),
     unitRevsBefore: expectedMapForUnits(before.unit_revs, writtenUnitsForOps(before.image, forwardOps)),
     unitRevsAfter: expectedMapForUnits(after.unit_revs, units),
     readRevs: expectedMapForUnits(before.unit_revs, adjustmentReads(before.image, forwardOps)),

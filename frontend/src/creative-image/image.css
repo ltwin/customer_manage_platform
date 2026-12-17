@@ -3144,6 +3144,7 @@
   padding: 0;
   border: 1px solid var(--line);
   border-radius: var(--img-r-sm);
+  margin: auto;
   width: min(96vw, 1440px);
   height: 90vh;
   font-size: 12px;

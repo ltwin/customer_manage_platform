@@ -107,9 +107,12 @@ try {
     }
     window.readCamera = canvas => cameras.get(canvas)
     const {default:Editor}=await import('/src/creative-image/ImageEditor.tsx')
+    const {imageComposer}=await import('/src/creative-canvas/editor/imageComposer.ts')
+    const composer=imageComposer()
     const root = createRoot(document.querySelector('main'))
     window.showRun = open => root.render(React.createElement(Editor,{
       documentID:'doc',canvasID:'c',nodeID:'node',canvasNodes:[],onClose(){},
+      composer,onToggleAgent:open=>{ if (open) window.asked=composer.getState().prefill },
       imageRun:{documentID:'doc',runID:'run',open},
     }))
     window.showRun(false)
@@ -213,6 +216,13 @@ try {
   plan.undo_all=null
   await drawer.getByRole('button',{name:'刷新改动'}).click()
   const review = page.getByRole('dialog',{name:'处理冲突'})
+  await second.getByText('处理冲突').click()
+  await review.getByText('询问助手').click()
+  await review.waitFor({state:'detached'})
+  assert.deepEqual(await page.evaluate(()=>window.asked.context), {
+    document_id:'doc',revision:'5',layer_ids:['tone'],target:'image',resolution_id:'res_5',
+  })
+  assert.deepEqual(decisions,[])
   for (const cancel of [true,false]) {
     await second.getByText('处理冲突').click()
     await review.getByText('共同基线 · 60%').waitFor()

@@ -63,6 +63,7 @@ type PageAttempt struct {
 	input        PageCompletion
 	hash         []byte
 	verification error
+	forward      *pageForward
 }
 
 func (a *PageAttempt) Step() RunStep    { return a.job.RunStep }
@@ -146,6 +147,14 @@ func (u TileUploads) InspectPageAttempt(ctx context.Context, scope store.Account
 	if j.Kind == "paint_image" && c.Error == nil {
 		a.verification = u.verifyPaint(ctx, scope, j.PageRequest, c.Result)
 	}
+	if a.verification == nil && c.Error == nil && (j.Kind == "paint_image" || j.Kind == "edit_image_doc") {
+		a.forward, a.verification = u.preparePageForward(ctx, scope, a, c.Result)
+		if errors.Is(a.verification, ErrResolutionStale) {
+			// No proof of an independent delta. Let locked adoption report
+			// the original conflict units instead of a generic render error.
+			a.forward, a.verification = nil, nil
+		}
+	}
 	return a, nil, nil
 }
 
@@ -207,12 +216,12 @@ func (a *PageAttempt) CompleteInTx(ctx context.Context, tx store.TxAccountScope)
 			return a.verification
 		}
 		var err error
-		result, units, err = j.adopt(ctx, tx, a.input.Result)
+		result, units, err = j.adopt(ctx, tx, a.input.Result, a.forward)
 		return err
 	})
 	state := "succeeded"
 	if err != nil {
-		message := pageFailure(err)
+		message := pageFailure(j.Kind, err)
 		if message == "" {
 			return PageReceipt{}, err
 		}
@@ -243,20 +252,23 @@ func (a *PageAttempt) CompleteInTx(ctx context.Context, tx store.TxAccountScope)
 
 var errPageRender = errors.New("page failed to render")
 
-func pageFailure(err error) string {
+func pageFailure(kind string, err error) string {
 	var public creativeops.Public
 	var conflict *creativedocument.ConflictError
 	switch {
 	case errors.As(err, &public):
 		return public.PublicMessage()
 	case errors.Is(err, creativecanvas.ErrArchived):
-		return "项目已归档，结果没有写入"
+		return "项目已归档，无法完成此次请求"
 	case errors.Is(err, errPageRender):
 		return "页面未完成渲染，请保持画布页面打开后重试"
 	case errors.Is(err, creativeops.ErrValidation):
+		if kind == "inspect_image" {
+			return "回看结果与请求不符，请重新读取文档并核对回看范围"
+		}
 		return "候选与请求不符，未写入"
 	case errors.Is(err, store.ErrCreativeAccessDenied):
-		return "操作超出授权范围，未写入"
+		return "本次请求超出授权范围"
 	case errors.Is(err, ErrResolutionStale), errors.Is(err, creativeops.ErrConflict), errors.As(err, &conflict),
 		errors.Is(err, creativedocument.ErrNotFound), errors.Is(err, creativedocument.ErrTrashed), errors.Is(err, creativecanvas.ErrTargetChanged):
 		return "图像、来源或授权已变更，请重新读取"
@@ -264,7 +276,34 @@ func pageFailure(err error) string {
 	return ""
 }
 
-func (j *pageJob) adopt(ctx context.Context, tx store.TxAccountScope, result json.RawMessage) (any, []string, error) {
+// Read-only inspection never consumes a write approval or finishes an edit step.
+func (j *pageJob) prepareWrite(ctx context.Context, tx store.TxAccountScope, cur creativedocument.Current, result json.RawMessage, forward *pageForward) (json.RawMessage, []string, error) {
+	units, err := j.conflicts(ctx, tx, cur)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(units) > 0 {
+		if forward == nil || !j.canMerge(units) || forward.At != cur.Revision {
+			return nil, units, ErrResolutionStale
+		}
+		if err = forward.current(ctx, tx); err != nil {
+			return nil, units, err
+		}
+		result = forward.result
+		if j.Kind == "edit_image_doc" {
+			j.Base = cur
+		}
+	}
+	if err = j.consume(ctx, tx); err != nil {
+		return nil, nil, err
+	}
+	if _, err = FinishRunStepInTx(ctx, tx, j.RunStep, nil); err != nil {
+		return nil, nil, err
+	}
+	return result, nil, nil
+}
+
+func (j *pageJob) adopt(ctx context.Context, tx store.TxAccountScope, result json.RawMessage, forward *pageForward) (any, []string, error) {
 	if err := j.readArgs(ctx, tx); err != nil {
 		return nil, nil, err
 	}
@@ -276,18 +315,10 @@ func (j *pageJob) adopt(ctx context.Context, tx store.TxAccountScope, result jso
 		return nil, nil, err
 	}
 	if j.Kind != "inspect_image" {
-		units, err := j.conflicts(ctx, tx, cur)
+		var units []string
+		result, units, err = j.prepareWrite(ctx, tx, cur, result, forward)
 		if err != nil {
-			return nil, nil, err
-		}
-		if len(units) > 0 {
-			return nil, units, ErrResolutionStale
-		}
-		if err = j.consume(ctx, tx); err != nil {
-			return nil, nil, err
-		}
-		if _, err = FinishRunStepInTx(ctx, tx, j.RunStep, nil); err != nil {
-			return nil, nil, err
+			return nil, units, err
 		}
 	}
 	var out any

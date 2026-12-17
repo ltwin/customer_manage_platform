@@ -32,6 +32,13 @@ func imageInputInTx(ctx context.Context, tx store.TxAccountScope, canvas string,
 		Text:     fmt.Sprintf("创作者正在编辑图像文档 %s，发送时已同步到第 %d 版。目标为 %s，选中的图层 ID 为 [%s]。编辑前请用 read_image_doc 核对最新内容。", in.DocumentID, in.Revision, in.Target, strings.Join(in.LayerIDs, ", ")),
 		Snapshot: map[string]any{"kind": "image_context", "document_id": in.DocumentID, "revision": in.Revision, "layer_ids": in.LayerIDs, "target": in.Target},
 	}
+	if len(in.LayerIDs) == 0 {
+		line.Text = fmt.Sprintf("当前打开图像文档 %s，已同步到第 %d 版。具体操作对象以消息正文的引用为准，编辑前请用 read_image_doc 核对。", in.DocumentID, in.Revision)
+	}
+	if in.ResolutionID != "" {
+		line.Snapshot["resolution_id"] = in.ResolutionID
+		line.Text += "本轮仅协助处理冲突 " + in.ResolutionID + "。请用 read_image_doc 携带 resolution_id 解释冲突。若受托合并，只能单独提交 resolve_conflict 申请，等待创作者在本地预览、排除保护区域并确认。不推测创作者的偏好。"
+	}
 	if sel != nil {
 		line.Snapshot["selection_input_id"] = sel.ID
 		line.Snapshot["selection_usage"] = sel.Usage
@@ -57,7 +64,7 @@ func (s *Service) admitImageDispatchInTx(ctx context.Context, tx store.TxAccount
   SELECT 1 FROM (
     SELECT source_revision_snapshot->>'document_id' AS doc, source_revision_snapshot->>'selection_input_id' AS selection,
       NULL::text AS step FROM creative_run_inputs
-    WHERE account_id=$1 AND run_id=$2 AND input_role='selection' AND source_revision_snapshot->>'kind'='image_context'
+    WHERE account_id=$1 AND run_id=$2 AND source_revision_snapshot->>'kind' IN ('image_context','image_ref')
     UNION ALL
     SELECT input->'Arguments'->>'document_id',NULL,id FROM creative_agent_steps
     WHERE account_id=$1 AND run_id=$2 AND tool_key IN ('read_image_doc','inspect_image') AND state='succeeded'
@@ -87,8 +94,7 @@ func (s *Service) admitImageDispatchInTx(ctx context.Context, tx store.TxAccount
  (document_id,revision) IN (
  SELECT document_id,revision FROM creative_image_agent_reads WHERE account_id=$1 AND run_id=$2
  UNION SELECT source_revision_snapshot->>'document_id',(source_revision_snapshot->>'revision')::bigint
- FROM creative_run_inputs WHERE account_id=$1 AND run_id=$2 AND input_role='selection'
- AND source_revision_snapshot->>'kind'='image_context')`, held.RunID)
+ FROM creative_run_inputs WHERE account_id=$1 AND run_id=$2 AND source_revision_snapshot->>'kind' IN ('image_context','image_ref'))`, held.RunID)
 	if err != nil {
 		return err
 	}

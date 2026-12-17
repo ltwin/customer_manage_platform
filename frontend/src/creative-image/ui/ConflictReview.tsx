@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { ApiError } from '../../api/transport.ts'
 import {
-  batchGetImageManifests, decideResolution, decodeRunImage, isTransientImageError, issueImageTileTickets, startResolution,
+  batchGetImageManifests, decideResolution, getResolution, decodeRunImage, isTransientImageError, issueImageTileTickets, startResolution,
   type ImageManifest, type ImageResolution, type ImageResolutionRequest, type ImageResolutionResult,
   type ImageResolutionStart, type ImageResolutionStartRequest, type ImageState,
 } from '../api.ts'
@@ -13,6 +13,9 @@ import { collectManifestRootIDs } from '../state/apply.ts'
 import { zoomComparison } from '../state/runChanges.ts'
 import type { ImageSession } from '../state/session.ts'
 import type { HistoryBlock } from '../state/undo.ts'
+import type { ConflictDraft, ConflictPlan } from '../../creative-canvas/editor/imageComposer.ts'
+import type { LocalReviewPreview } from '../state/pixelReviewSession.ts'
+import type { Selection } from '../state/selection.ts'
 import { PixelReview } from './PixelReview.tsx'
 
 type Version = 'base' | 'current' | 'proposal'
@@ -23,7 +26,9 @@ type Props = Device & {
   canvasID: string
   nodeID: string
   session: ImageSession
-  start: ImageResolutionStart
+  start: ImageResolutionStart | ConflictPlan
+  selection?: Selection | null
+  onAsk?: (draft: ConflictDraft) => void
   blocked?: HistoryBlock
   original: ViewportCamera
   epoch: number
@@ -36,8 +41,13 @@ const captions = { base: '共同基线', current: '当前', proposal: '候选', 
 const modes: Mode[] = ['base', 'current', 'proposal', 'diff', 'manual']
 
 async function loadReview(account: string, doc: string, session: ImageSession,
-  request: ImageResolutionStartRequest, signal: AbortSignal) {
-  const review = await startResolution(account, doc, request, signal)
+  request: ImageResolutionStartRequest | ConflictPlan, signal: AbortSignal) {
+  const review = 'resolution_id' in request
+    ? await getResolution(account, doc, request.resolution_id, request.at_revision, signal)
+    : await startResolution(account, doc, request, signal)
+  if ('resolution_id' in request &&
+      (!['open', 'proposed'].includes(review.state) || !review.pixel || !review.strategies.includes('manual')))
+    throw new Error('此方案已处理或无法局部合并，请重新核对')
   const images = {
     base: decodeRunImage(review.base), current: decodeRunImage(review.current), proposal: decodeRunImage(review.proposal),
   }
@@ -53,12 +63,16 @@ type Loaded = Awaited<ReturnType<typeof loadReview>>
 
 // The live editor keeps its own camera, selection, history and GPU scene.
 // Only the difference view needs a second comparison compositor.
-function ReviewCanvas({ account, gpu, pool, scene, camera }: Device & { scene: CompositorScene; camera: ViewportCamera }) {
+function ReviewCanvas({ account, gpu, pool, scene, camera, blocks, onReady }: Device & {
+  scene: CompositorScene; camera: ViewportCamera; blocks?: LocalReviewPreview['blocks']; onReady?: (ready: boolean) => void
+}) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const renderer = useRef<ImageCompositor | null>(null)
   useLayoutEffect(() => {
     const instance = new ImageCompositor({ gpu, pool, accountID: account, canvas: canvas.current!,
+      onTelemetry: onReady && (t => onReady(t.previewMode === 'hd')),
       resolveTickets: async (ids, signal) => new Map((await issueImageTileTickets(ids, signal)).map(t => [t.tile_id, t.url])) })
+    if (blocks) for (const [id, tile] of blocks) instance.adoptImportedTile(id, tile)
     renderer.current = instance
     const observer = new ResizeObserver(() => instance.scheduleRender())
     observer.observe(canvas.current!)
@@ -67,9 +81,9 @@ function ReviewCanvas({ account, gpu, pool, scene, camera }: Device & { scene: C
       instance.dispose()
       renderer.current = null
     }
-  }, [account, gpu, pool])
-  useLayoutEffect(() => { renderer.current!.setScene(scene) }, [scene, account, gpu, pool])
-  useLayoutEffect(() => { renderer.current!.setCamera(camera) }, [camera, account, gpu, pool])
+  }, [account, gpu, pool, blocks, onReady])
+  useLayoutEffect(() => { renderer.current!.setScene(scene) }, [scene, account, gpu, pool, blocks, onReady])
+  useLayoutEffect(() => { renderer.current!.setCamera(camera) }, [camera, account, gpu, pool, blocks, onReady])
   return <canvas ref={canvas} className="cc-review-image" />
 }
 
@@ -93,10 +107,11 @@ function versionLabel(images: Loaded['images'], review: ImageResolution, mode: M
 type PixelChoice = { candidate_root_id: string | null; region_input_id?: string }
 type Decision = 'apply_proposal' | 'keep_current' | 'manual' | 'save_copy'
 
-function ReviewBody({ doc, account, canvasID, nodeID, session, gpu, pool, original, blocked, build, epoch, ready,
+function ReviewBody({ doc, start, onAsk, selection, account, canvasID, nodeID, session, gpu, pool, original, blocked, build, epoch, ready,
   loaded, onClose, busy, setBusy }: Props & { loaded: Loaded; busy: boolean; setBusy: (value: boolean) => void }) {
   const { review, images, manifests } = loaded
-  const [mode, setMode] = useState<Mode>('current')
+  const plan = 'resolution_id' in start ? start : undefined
+  const [mode, setMode] = useState<Mode>(plan ? 'manual' : 'current')
   const [camera, setCamera] = useState(original)
   const [stale, setStale] = useState(false)
   const [failure, setFailure] = useState('')
@@ -136,7 +151,12 @@ function ReviewBody({ doc, account, canvasID, nodeID, session, gpu, pool, origin
     try {
       const receipt = confirmed.current ?? await decideResolution(account, doc, review.resolution_id, request)
       confirmed.current = receipt
-      await session.finishResolution(receipt, blocked)
+      if (plan) {
+        if (receipt.state !== 'delegated') throw new Error('未能取得代办确认')
+        plan.onDelegated()
+      } else {
+        await session.finishResolution(receipt, blocked)
+      }
       onClose()
       return true
     } catch (e) {
@@ -160,10 +180,23 @@ function ReviewBody({ doc, account, canvasID, nodeID, session, gpu, pool, origin
   const decide = (action: Decision, pixels?: PixelChoice) => {
     if (disabled || !can(action)) return Promise.resolve(false)
     return send({ operation_id: crypto.randomUUID(), client_created_at: new Date().toISOString(),
-      payload: { action, at_revision: review.at_revision, ...pixels } })
+      payload: plan
+        ? { action: 'delegate', at_revision: review.at_revision, run_id: plan.run_id, strategy: 'apply_proposal', ...pixels }
+        : { action, at_revision: review.at_revision, ...pixels } })
+  }
+  const manual = review.pixel && can('manual')
+  const ask = () => {
+    const layer = images.current.layers.find(l => l.id === review.layer_id)
+    if (disabled || !onAsk || !layer || plan) return
+    onAsk({
+      context: { document_id: doc, revision: review.at_revision, resolution_id: review.resolution_id,
+        layer_ids: [review.layer_id], target: binding.face },
+      label: layer.name + (binding.face === 'mask' ? ' · 蒙版' : '') + ' · v' + review.at_revision,
+      canDelegate: !!manual,
+    })
+    onClose()
   }
   const version = mode === 'diff' || mode === 'manual' ? 'current' : mode
-  const manual = review.pixel && can('manual')
   return <>
     <div className="cc-review-tools">
       <div role="group" aria-label="对比方式">
@@ -186,7 +219,9 @@ function ReviewBody({ doc, account, canvasID, nodeID, session, gpu, pool, origin
         if (p?.id === e.pointerId) setCamera({ ...p.camera, panX: p.camera.panX + e.clientX - p.x, panY: p.camera.panY + e.clientY - p.y })
       }} onLostPointerCapture={() => { pan.current = null }} />}
       {manual && review.pixel && mode === 'manual' &&
-        <PixelReview tabID={session.tabSessionID} manifests={manifests} pixel={review.pixel} state={images.current} binding={binding} pool={pool} camera={camera}
+        <PixelReview delegate={!!plan} selection={selection} tabID={session.tabSessionID} manifests={manifests} pixel={review.pixel} state={images.current} binding={binding} pool={pool} camera={camera}
+          renderPreview={(result, onReady) => <ReviewCanvas {...{ account, gpu, pool, camera, onReady }} blocks={result.blocks}
+            scene={build(result.image, result.manifests, epoch, null)} />}
           disabled={disabled} onApply={pixels => decide('manual', pixels)} />}
     </div>
     {(failure || !ready) && <p role="alert">{failure || '画面已变化，请关闭后重新核对。'}
@@ -194,13 +229,15 @@ function ReviewBody({ doc, account, canvasID, nodeID, session, gpu, pool, origin
     </p>}
     <footer>
       <span>{busy ? '正在核对…' : mode === 'diff' ? '当前与候选的差异，黑色表示画面相同' :
-        mode === 'manual' ? '涂抹仅影响本次合并' : '拖动平移 · 滚轮缩放'}</span>
+        mode === 'manual' ? (plan ? '授权仅对本轮、此版本和确认的范围有效' : '涂抹仅影响本次合并') : '拖动平移 · 滚轮缩放'}</span>
       <button type="button" className="btn is-compact" disabled={busy} onClick={onClose}>取消</button>
-      {can('save_copy') && <button className="btn is-compact" title="将候选另存为隐藏图层"
+      {onAsk && !plan && <button type="button" className="btn is-compact" disabled={disabled}
+        title="只附上冲突引用，发送前可修改问题" onClick={ask}>询问助手</button>}
+      {!plan && can('save_copy') && <button className="btn is-compact" title="将候选另存为隐藏图层"
         disabled={disabled} onClick={() => void decide('save_copy')}>另存为图层</button>}
-      {can('keep_current') && <button className="btn is-compact" disabled={disabled}
+      {!plan && can('keep_current') && <button className="btn is-compact" disabled={disabled}
         onClick={() => void decide('keep_current')}>保留当前</button>}
-      {can('apply_proposal') && mode !== 'manual' && <button className="btn btn-primary is-compact"
+      {!plan && can('apply_proposal') && mode !== 'manual' && <button className="btn btn-primary is-compact"
         disabled={disabled || mode === 'base' || mode === 'current'} title="请先查看候选或差异"
         onClick={() => void decide('apply_proposal')}>应用候选</button>}
     </footer>
@@ -210,7 +247,7 @@ function ReviewBody({ doc, account, canvasID, nodeID, session, gpu, pool, origin
 export function ConflictReview(props: Props) {
   const { doc, account, session, start, onClose } = props
   // Effects may restart, but opening the same dialog records just one conflict.
-  const [request] = useState(() => ({
+  const [request] = useState(() => 'resolution_id' in start ? start : ({
     operation_id: crypto.randomUUID(), client_created_at: new Date().toISOString(), payload: start,
   }))
   const [loaded, setLoaded] = useState<Loaded>()
@@ -236,7 +273,7 @@ export function ConflictReview(props: Props) {
   return <dialog ref={modal} className="cc-review" aria-label="处理冲突" aria-modal="true"
     onCancel={e => { e.preventDefault(); if (!busy) onClose() }}>
     <header className="cc-image-drawer-head">
-      <strong>处理冲突{name && ' · ' + name}</strong>
+      <strong>{'resolution_id' in start ? '授权局部合并' : '处理冲突'}{name && ' · ' + name}</strong>
       <span>第 {start.at_revision} 版</span>
       <button type="button" aria-label="关闭对比" disabled={busy} className="btn is-icon" onClick={onClose}><X size={15} /></button>
     </header>

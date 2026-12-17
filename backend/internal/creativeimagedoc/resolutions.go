@@ -152,9 +152,12 @@ func mergedAdjustment(kind string, merged fieldSet) (*Adjustment, error) {
 	return &a, nil
 }
 
-func actionDependencies(cmd *creativedocument.AppliedCommand, before, after DocumentState) (map[string][]string, []string) {
+func actionDependencies(cmd *creativedocument.AppliedCommand, before, after DocumentState, reads ...string) (map[string][]string, []string) {
 	fields := map[string][]string{}
 	required := map[string]bool{}
+	for _, u := range reads {
+		required[u] = true
+	}
 	for _, unit := range cmd.Changed {
 		id, ok := strings.CutPrefix(unit, "layer:")
 		if !ok || strings.Contains(id, ":") {

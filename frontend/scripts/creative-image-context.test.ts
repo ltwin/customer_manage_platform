@@ -186,3 +186,25 @@ test('关闭会话取消在途计算，已撤销写权限不再生成候选', as
   ctx.close()
   await assert.rejects(pending)
 })
+
+test('回放时旧图层或蒙版已删除，保留工具和限定选区，允许重新指定目标', () => {
+  const coverage = applySelection(null, canvas, { type: 'all' })
+  for (const layers of [[base], [base, { ...base, id: 'bg', order: 1 }]]) {
+    const current = { ...doc, layers }
+    const shared = new SharedSelection({ ...scope, revision: '1', layerID: 'skin', face: 'image',
+      canvasID: 'canvas', nodeID: 'node', sessionID: 'sender' }, doc, coverage)
+    const ctx = new RunEditContext(scope, { writable: true, shared })
+    const old = { ids: ['bg'], face: 'mask', foreground: '#223344', tool: 'brush' } as const
+    assert.throws(() => ctx.update(ctx.token, current, old))
+    for (let retry = 0; retry < 2; retry++) {
+      const stale = ctx.update(ctx.token, current, old, 'replay')
+      assert.deepEqual(ctx.snapshot(stale).ids, [])
+      assert.equal(ctx.snapshot(stale).foreground, '#223344')
+      assert.throws(() => ctx.stroke(stale, current, [{ x: 1, y: 1, time: 1, pressure: 1 }]), /唯一/)
+      const next = ctx.update(stale, current, { ids: ['skin'] })
+      assert.deepEqual(ctx.stroke(next, current, [{ x: 1, y: 1, time: 1, pressure: 1 }]).selection, coverage)
+      assert.throws(() => ctx.plan(next, current, { op: 'fill', id: 'bg', face: 'image' }))
+    }
+    ctx.close()
+  }
+})

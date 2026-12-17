@@ -266,11 +266,18 @@ func (e *RunEntry) label(image DocumentState) {
 
 func (p *runPlan) projectEntries(image DocumentState, revs []int64) {
 	decisions := map[string]store.ImageEventRow{}
+	reviewed := map[string]store.ImageEventRow{}
 	originals := map[int64]store.ImageEventRow{}
 	for _, e := range p.events {
 		if e.DecisionRun == p.RunID {
 			for _, id := range e.Targets {
 				decisions[id] = e
+				// A reviewed merge is a new, possibly partial delta. Keep
+				// its endpoints through subsequent ordinary toggles and
+				// status-only decisions, while retaining the public key.
+				if e.ResolutionID != "" && e.ID != "" && len(e.Targets) == 1 && (e.Kind == "revert" || e.Kind == "reapply") {
+					reviewed[id] = e
+				}
 			}
 		} else if e.Run == p.RunID && e.Actor == "agent" {
 			originals[e.Revision] = e
@@ -288,6 +295,16 @@ func (p *runPlan) projectEntries(image DocumentState, revs []int64) {
 			entry.Change = "added"
 		} else if slices.Contains(e.Operations, "remove_layers") {
 			entry.Change = "removed"
+		}
+		if delta, ok := reviewed[e.ID]; ok {
+			if len(delta.Changed) != 1 || len(delta.Removed) != 0 || !slices.Equal(delta.Changed, entry.Units) {
+				p.Truncated = true
+			} else {
+				delta.HardReads = slices.Concat(hardReads(e), hardReads(delta))
+				delta.Checked = slices.Concat(e.Checked, delta.Checked)
+				delta.Operations = e.Operations
+				entry.event = delta
+			}
 		}
 		entry.label(image)
 		if decision, ok := decisions[e.ID]; ok {

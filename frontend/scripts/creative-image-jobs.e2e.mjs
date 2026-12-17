@@ -332,11 +332,11 @@ try {
     const {React,createRoot}=await import('/run-entry.js')
     const {LayeredImageCard}=await import('/src/creative-canvas/editor/LayeredImageCard.tsx')
     const {onCanvasInvalidate}=await import('/src/creative-canvas/editor/canvasEvents.ts')
-    window.notices=0
-    onCanvasInvalidate(()=>{window.notices++})
+    window.retries=[]
+    onCanvasInvalidate(event=>{if(event?.retryPreview) window.retries.push(event.retryPreview)})
     const card=createRoot(document.querySelector('main'))
     window.drawCard=(revision,failed)=>card.render(React.createElement(LayeredImageCard,{node:{
-      metadata:{title:'旧预览'},status:{content_state:'available'},document_summary:{image:{
+      data:{document_id:'doc'},metadata:{title:'旧预览'},status:{content_state:'available'},document_summary:{image:{
         width:640,height:64,layer_count:2,preview_content_revision_id:'preview',
         preview_revision:revision,preview_target_revision:'9007199254740993',preview_failed:failed}}}}))
     window.drawCard('9007199254740992',false)
@@ -346,7 +346,7 @@ try {
   await card.locator('img').waitFor()
   await page.evaluate(()=>window.drawCard('9007199254740992',true))
   await card.getByRole('button',{name:'重试更新预览'}).click()
-  assert.ok(await page.evaluate(()=>window.notices>0))
+  assert.deepEqual(await page.evaluate(()=>window.retries),[{documentID:'doc',revision:'9007199254740993'}])
   await page.evaluate(()=>window.drawCard('9007199254740993',false))
   await card.locator('.cc-preview-wait').waitFor({state:'detached'})
   assert.equal(await card.locator('img').count(),1)

@@ -78,31 +78,27 @@ func (in *deliveryInput) inspect(d DocumentState, p PageRequest, fields map[stri
 		Revision   creativeops.Revision `json:"based_on_revision"`
 		View       string               `json:"view"`
 		LayerID    string               `json:"layer_id"`
-		Rect       *Bounds              `json:"rect"`
+		Rect       json.RawMessage      `json:"rect"`
+		Space      json.RawMessage      `json:"coordinate_space"`
 		Zoom       float64              `json:"zoom"`
 	}
 	args.Zoom, args.View = 1, "composite"
-	if decodeFields(p.Raw, &args) != nil || args.Zoom <= 0 {
-		return creativeops.ErrValidation
+	if decodeFields(p.Raw, &args) != nil {
+		return creativeops.Explain(creativeops.ErrValidation, "请按 inspect_image 参数定义传入 view、layer_id、rect、coordinate_space 和数值 zoom，省略不用的字段")
+	}
+	if args.Zoom <= 0 {
+		return creativeops.Explain(creativeops.ErrValidation, "zoom 必须大于 0，默认 1，回看图长边最多 2048 像素")
 	}
 	if args.View == "composite" {
 		if _, ok := fields["layer_id"]; ok {
-			return creativeops.ErrValidation
+			return creativeops.Explain(creativeops.ErrValidation, "回看合成图请省略 layer_id。单独查看图层或蒙版请用 layer 或 mask")
 		}
 	} else if !canInspectLayer(d, p.Scope, args.View, args.LayerID) {
-		return creativeops.Explain(creativeops.ErrValidation, "请先读取要回看的图层或蒙版。调整效果请用 composite 查看")
+		return creativeops.Explain(creativeops.ErrValidation, "view 取 composite、layer 或 mask。请先读取要回看的图层或蒙版并提供 layer_id，调整效果用 composite 查看")
 	}
-	c := d.Canvas
-	rect := Bounds{Width: c.Width, Height: c.Height}
-	if args.Rect != nil {
-		keys, ok := fields["rect"].(map[string]any)
-		if !ok || len(keys) != 4 {
-			return creativeops.ErrValidation
-		}
-		rect = *args.Rect
-		if rect.X < 0 || rect.Y < 0 || rect.Width <= 0 || rect.Height <= 0 || rect.X > c.Width-rect.Width || rect.Y > c.Height-rect.Height {
-			return creativeops.ErrValidation
-		}
+	rect, err := inspectRect(d.Canvas, fields)
+	if err != nil {
+		return err
 	}
 	scale := min(args.Zoom, 2048/float64(max(rect.Width, rect.Height)))
 	in.Width = max(1, int(math.Round(float64(rect.Width)*scale)))
@@ -141,6 +137,9 @@ func (in *deliveryInput) export(ctx context.Context, tx store.TxAccountScope, d 
 	in.Format, in.Quality, in.Matte, in.Mode = args.Format, args.Quality, args.Matte, args.Mode
 	if in.Format == "jpeg" && !mattePattern.MatchString(in.Matte) {
 		return creativeops.Explain(creativeops.ErrValidation, "请指定 JPEG 铺底色 matte_color（如 #FFFFFF），并等待摄影师确认")
+	}
+	if in.Quality != nil && (in.Format == "png" || *in.Quality < 1 || *in.Quality > 100) {
+		return creativeops.Explain(creativeops.ErrValidation, "PNG 请省略 quality，JPEG 和 WebP 的 quality 须为 1 到 100 的整数")
 	}
 	if in.Format != "png" && in.Quality == nil {
 		q := 90
@@ -215,7 +214,7 @@ func adoptPageDelivery(ctx context.Context, tx store.TxAccountScope, p PageReque
 		if err = creativestaging.Consume(ctx, tx, staged, p.DocumentID, p.Base.Revision); err != nil {
 			return nil, err
 		}
-		return map[string]any{"rendered_revision": exp.Revision, "rect": in.Rect, "width": in.Width, "height": in.Height, "content_revision_id": media.ID, "image_revision_id": media.ID}, nil
+		return map[string]any{"rendered_revision": exp.Revision, "coordinate_space": "pixel", "rect": in.Rect, "width": in.Width, "height": in.Height, "content_revision_id": media.ID, "image_revision_id": media.ID}, nil
 	}
 	if p.Kind != "export_image" {
 		return nil, creativeops.ErrValidation

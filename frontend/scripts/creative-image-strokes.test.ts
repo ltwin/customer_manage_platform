@@ -736,9 +736,10 @@ test('late tenth ACK never flashes the withdrawn pixels, one compensation, assis
     publish: async raster => ({ id: 'paint-' + raster.tiles[0]!.block.pixels![0], manifest: raster.manifest }),
     transport: {
       stageEvidence: async () => 'proof',
-      command: async (_, key) => {
+      command: async (_, key, _at, body) => {
         writes.push(key)
         if (writes.length === 1) return ack.promise
+        assert.equal(body.history_source_revision, '2')
         return receipt('3', unit)
       },
       readRevisions: async () => ({ items: [agent], next_cursor: null }),
@@ -948,4 +949,43 @@ test('expiration retries at most once for a continuous replay, preserving a reje
   assert.equal(attempts, 2)
   assert.equal(journal.at(-1)?.commands[0]?.evidence?.inputID, 'proof-2')
   session.dispose()
+})
+
+test('same-revision protection keeps the published undo or redo step available for review', async () => {
+  const { ApiError } = await import('../src/api/transport.ts')
+  for (const direction of ['undo', 'redo'] as const) {
+    const sources: (string | undefined)[] = []
+    let saved = structuredClone(base)
+    const { session } = await fixture({ online: true, transport: {
+      readDocument: async () => structuredClone(saved),
+      command: async (_doc, _key, _at, body) => {
+        sources.push(body.history_source_revision)
+        if (sources.length === (direction === 'undo' ? 2 : 3))
+          throw new ApiError(409, 'image_resolution_stale', '后续保护')
+        return receipt(String(sources.length + 1), 'layer:photo:pixels')
+      },
+    } })
+    await session.beginStroke('photo', false).seal(Promise.resolve(mark(1)))
+    session.flushPending()
+    await waitFor(() => !session.hasUnsaved)
+    const id = session.historyCursor()!
+    if (direction === 'redo') {
+      assert.ok((await session.undo()).applied)
+      session.flushPending()
+      await waitFor(() => !session.hasUnsaved)
+    }
+    saved = structuredClone(session.snapshot().base!)
+    assert.ok((await session[direction]()).applied)
+    session.flushPending()
+    await waitFor(() => !!session.snapshot().blockedHistory)
+    const conflict = session.snapshot().blockedHistory!
+    assert.equal(conflict.direction, direction)
+    assert.equal(conflict.id, id)
+    assert.equal(conflict.sourceRevision, '2')
+    assert.match(conflict.reason, /保护/)
+    assert.deepEqual(sources, direction === 'undo' ? [undefined, '2'] : [undefined, '2', '3'])
+    assert.deepEqual(session.snapshot().projected, saved.image)
+    assert.equal(session.keepHistoryStep(direction, id), true)
+    session.dispose()
+  }
 })

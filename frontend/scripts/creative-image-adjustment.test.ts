@@ -452,6 +452,7 @@ test('undoing a merge recreates a masked adjustment with its frozen canvas expec
   assert.equal((await session.undo()).applied, true)
   await waitFor(() => !session.hasUnsaved)
   assert.deepEqual(requests[1], {
+    history_source_revision: '2',
     expected: { layers: '2', canvas: '1', 'layer:m': '2', 'layer:m:pixels': '2' },
     operations: [{ op: 'restore_units', from_revision: '1', units: ['layers'] }],
   })

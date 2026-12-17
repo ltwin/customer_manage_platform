@@ -4022,9 +4022,10 @@ export class ImageCompositor {
   }
 
   private pinPatchTiles(ids: readonly string[], strict: boolean, scale: number) {
-    // Only the sampled histogram can borrow compact OPFS / worker mips.
-    // Exact export, picking and deferred-source resampling still require m0.
-    const mip = this.bandSignal && this.histogram?.controller.signal === this.bandSignal ? Math.log2(scale) : 0
+    // Use exactly the level that assembleManifestPatch would select. Worker
+    // mips round identically to downsample.wgsl. Never supply a coarser mip.
+    const histogram = this.bandSignal && this.histogram?.controller.signal === this.bandSignal
+    const mip = histogram || (this.previewBand && scale >= 4) ? Math.log2(scale) : 0
     return this.ensureTilesResidentPinned(ids, strict, undefined, this.bandSignal, mip)
   }
 
@@ -4032,6 +4033,7 @@ export class ImageCompositor {
   // Bound only for the duration of a serialized strict read.
   private displayTiles?: ReadonlyMap<string, DisplayTile>
   private bandSignal?: AbortSignal
+  private previewBand = false
 
   private async renderDisplayTile(device: GPUDevice, id: string, { source, recipe, rect }: DisplayTile) {
     const texture = this.allocateTileTexture(device, id, rect.width, rect.height, 0, true)
@@ -4695,6 +4697,11 @@ export class ImageCompositor {
 
   readbackCompositedBand(scene: CompositorScene, docY: number, bandHeight: number, outWidth: number,
     outHeight: number, signal?: AbortSignal, area?: IntRect, source?: IntRect) {
+    return this.queueBand(scene, docY, bandHeight, outWidth, outHeight, signal, false, area, source)
+  }
+
+  private queueBand(scene: CompositorScene, docY: number, bandHeight: number, outWidth: number,
+    outHeight: number, signal: AbortSignal | undefined, preview: boolean, area?: IntRect, source?: IntRect) {
     return this.queueReadback(async () => {
       signal?.throwIfAborted()
       let exact = this.exactScenes.get(scene)
@@ -4705,11 +4712,13 @@ export class ImageCompositor {
       // Also interrupt nested tiles of a deferred transform. Only this
       // serialized band sees the signal, never another export or edit.
       this.bandSignal = signal
+      this.previewBand = preview
       this.displayTiles = exact?.tiles
       try {
         return await this.readBand(exact?.scene ?? scene, docY, bandHeight, outWidth, outHeight, area, source)
       } finally {
         this.displayTiles = undefined
+        this.previewBand = false
         this.bandSignal = undefined
       }
     })
@@ -5062,7 +5071,7 @@ export class ImageCompositor {
       const rows = Math.min(64, height - y)
       signal?.throwIfAborted()
       if (beforeBand) await beforeBand()
-      const band = await this.readbackCompositedBand(scene, y, rows, width, height, signal)
+      const band = await this.queueBand(scene, y, rows, width, height, signal, true)
       rgba.set(band, y * width * 4)
     }
     return { width, height, rgba }

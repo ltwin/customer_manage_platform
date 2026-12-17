@@ -79,25 +79,28 @@ func newRunCheckpoint(h *runtimeHandler) (*runCheckpoint, error) {
 	return &runCheckpoint{runtime: h, registryDigest: registry, legacyDigest: old, skillDigest: digestBytes(skill)}, nil
 }
 
-// Preserve both exact pre-image registries. Never accept an arbitrary
-// digest, nor grant an older checkpoint a newly deployed capability.
-func (c *runCheckpoint) matchPreImageRegistry(want string) error {
+// A parked run must resume with exactly the schemas it saw, including
+// whether background execution or image tools were available at all.
+func (c *runCheckpoint) matchOlderRegistry(want string) error {
 	h := c.runtime
-	before, legacy := h.preImageTools, h.legacyToolSchemas
-	h.preImageTools = true
-	for _, old := range []bool{false, true} {
-		h.legacyToolSchemas = old
-		got, err := registryDigest(h)
-		if err != nil {
-			h.preImageTools, h.legacyToolSchemas = before, legacy
-			return err
-		}
-		if got == want {
-			c.registryDigest = got
-			return nil
+	before, legacy, images := h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas
+	for _, noImages := range []bool{false, true} {
+		h.preImageTools = noImages
+		h.legacyImageSchemas = !noImages
+		for _, old := range []bool{false, true} {
+			h.legacyToolSchemas = old
+			got, err := registryDigest(h)
+			if err != nil {
+				h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas = before, legacy, images
+				return err
+			}
+			if got == want {
+				c.registryDigest = got
+				return nil
+			}
 		}
 	}
-	h.preImageTools, h.legacyToolSchemas = before, legacy
+	h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas = before, legacy, images
 	return errCheckpointVersion
 }
 
@@ -249,7 +252,7 @@ func (c *runCheckpoint) Get(ctx context.Context, key string) ([]byte, bool, erro
 			return err
 		}
 		if registry != c.registryDigest && registry != c.legacyDigest {
-			if err := c.matchPreImageRegistry(registry); err != nil {
+			if err := c.matchOlderRegistry(registry); err != nil {
 				return err
 			}
 		}

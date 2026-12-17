@@ -1347,3 +1347,18 @@ test('场景加载失败后图像仍能领取，空响应期间的多次唤醒�
   await settle()
   assert.equal(count, 3)
 })
+
+test('only an explicit preview retry sends the clicked document and target once', async () => {
+  const calls: unknown[] = []
+  const launcher = new SceneJobLauncher({ ...new FakeHost().deps(), images: {
+    async claim(doc, revision) { if (revision) calls.push([doc, revision]); return null },
+    async run() { assert.fail('no job') },
+  } })
+  const stop = launcher.start()
+  launcher.retryPreview('doc', '17')
+  await settle()
+  launcher.poke()
+  await settle()
+  assert.deepEqual(calls, [['doc', '17']])
+  stop()
+})

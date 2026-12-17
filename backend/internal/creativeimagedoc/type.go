@@ -221,7 +221,7 @@ func (imageType) Summary(ctx context.Context, tx store.ReadTxAccountScope, cur c
 	}
 	if target != nil && *target <= cur.Revision {
 		out["preview_target_revision"] = creativeops.Revision(*target)
-		out["preview_failed"] = failures != nil && *failures >= 2
+		out["preview_failed"] = failures != nil && *failures >= 3
 	}
 	return json.Marshal(map[string]any{"image": out})
 }

@@ -201,6 +201,7 @@ import { ConflictReview } from './ui/ConflictReview.tsx'
 import type { HistoryBlock } from './state/undo.ts'
 import type { ImageRunPage, ImageResolutionStart } from './api.ts'
 import { useImageComposer } from './ui/useImageComposer.ts'
+import type { ConflictPlan } from '../creative-canvas/editor/imageComposer.ts'
 import type { ImageRunNotice } from '../creative-canvas/editor/AgentImage.tsx'
 import './image.css'
 
@@ -669,7 +670,7 @@ export default function ImageEditor({
 
   const [viewRun, setViewRun] = useState<string | null>(null)
   const [tracking, setTracking] = useState<string | null>(null)
-  const [review, setReview] = useState<{ start: ImageResolutionStart; blocked?: HistoryBlock }>()
+  const [review, setReview] = useState<{ start: ImageResolutionStart | ConflictPlan; blocked?: HistoryBlock }>()
   const [comparison, setComparison] = useState<{
     scene: CompositorScene; label: string; original: ViewportCamera; plan: string
   } | null>(null)
@@ -5044,6 +5045,11 @@ export default function ImageEditor({
   const reviewReady = !isReadOnly && !interactionLocked && !editing && !pendingSave && !localSave && !previewRevision &&
     !loadingRevision && !unsavedAdjustment && !movePreview && !layerPreview && !maskPreview &&
     !gesture && !sel.pending && saveStatus.kind === 'idle' && gpuMode === 'webgpu'
+  useLayoutEffect(() => {
+    if (!composer || !reviewReady || review || comparison) return
+    composer.setState({ review: plan => setReview({ start: plan }) })
+    return () => composer.setState({ review: undefined })
+  }, [composer, reviewReady, review, comparison])
   const runReady = reviewReady && !!run.plan && run.plan.current_revision === sessionSnap?.base?.revision
   useEffect(() => {
     if (comparison && (!runReady || comparison.plan !== run.plan?.plan_id || run.error)) {
@@ -5885,7 +5891,12 @@ export default function ImageEditor({
           </div>
 
           {review && sessionSnap && sessionRef.current && gpuRef.current && poolRef.current && (
-            <ConflictReview {...review} account={account} doc={documentID} canvasID={canvasID} nodeID={nodeID}
+            <ConflictReview {...review} selection={selection}
+              onAsk={composer && onToggleAgent ? prefill => {
+                composer.setState({ prefill })
+                onToggleAgent(true)
+              } : undefined}
+              account={account} doc={documentID} canvasID={canvasID} nodeID={nodeID}
               pool={poolRef.current} gpu={gpuRef.current} session={sessionRef.current}
               build={toCompositorScene} original={cameraRef.current} epoch={sessionSnap.revisionEpoch}
               ready={reviewReady && sessionSnap.base?.revision === review.start.at_revision}

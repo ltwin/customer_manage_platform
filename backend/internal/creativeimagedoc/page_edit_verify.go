@@ -85,11 +85,18 @@ func (reader *candidateReader) verifyPageOps(ctx context.Context, d DocumentStat
 }
 
 type pageRaster struct {
+	clip  *Bounds
 	m     Manifest
 	slots pixelSlots
 }
 
 func (r *candidateReader) checkEditRegion(ctx context.Context, l Layer, region, candidate string, mask bool) error {
+	return r.checkClippedRegion(ctx, l, region, candidate, mask, nil)
+}
+
+// A resized copy starts from the intersection of the frozen base with
+// the new canvas. Clip is in layer coordinates, as are both manifests.
+func (r *candidateReader) checkClippedRegion(ctx context.Context, l Layer, region, candidate string, mask bool, clip *Bounds) error {
 	src := l.Root
 	r.format = "rgba8"
 	channels, fill := 4, byte(0)
@@ -109,6 +116,13 @@ func (r *candidateReader) checkEditRegion(ctx context.Context, l Layer, region, 
 	next.slots, err = io.slots(ctx, candidate, r.format, &next.m)
 	if err != nil {
 		return err
+	}
+	old.clip = clip
+	if clip != nil && candidate != "" {
+		box := next.m.Bounds
+		if box.X < clip.X || box.Y < clip.Y || box.X+box.Width > clip.X+clip.Width || box.Y+box.Height > clip.Y+clip.Height {
+			return creativeops.ErrValidation
+		}
 	}
 	if region != "" {
 		selection := PixelAccess{Manifest: r.manifest, ReadTile: func(ctx context.Context, id string, b Bounds, dst []byte) (int, error) {
@@ -135,9 +149,7 @@ func verifyEditTiles(ctx context.Context, io PixelAccess, old, next pageRaster, 
 			if !ok {
 				return ErrResolutionStale
 			}
-			same := from.m.Edge == to.m.Edge && from.m.Bounds == to.m.Bounds
-			// Changed pairs on a common grid are visited exactly once.
-			if same && (to.slots[c] == id || index == 1 && to.slots[c] != "") {
+			if from.skipEditTile(to, c, box, id, index == 1) {
 				continue
 			}
 			size := box.Width * box.Height
@@ -146,6 +158,11 @@ func verifyEditTiles(ctx context.Context, io PixelAccess, old, next pageRaster, 
 			}
 			if err := to.readBox(ctx, io, box, b[:size*channels], scratch, channels, fill); err != nil {
 				return err
+			}
+			if from.clip != nil {
+				// The candidate is proven to have no pixels outside
+				// clip. Discard only the cropped part of the old tile.
+				from.clipBase(box, a, b, channels)
 			}
 			var limit []byte
 			if io.review != nil {
@@ -160,6 +177,30 @@ func verifyEditTiles(ctx context.Context, io PixelAccess, old, next pageRaster, 
 		}
 	}
 	return ctx.Err()
+}
+
+// Skip tiles outside the crop and compare changed pairs on a common
+// grid once. The reverse pass must still visit missing tiles.
+func (from pageRaster) skipEditTile(to pageRaster, c Coordinate, box Bounds, id string, reverse bool) bool {
+	if clip := from.clip; clip != nil && (box.X >= clip.X+clip.Width || box.Y >= clip.Y+clip.Height || box.X+box.Width <= clip.X || box.Y+box.Height <= clip.Y) {
+		return true
+	}
+	same := from.m.Edge == to.m.Edge && from.m.Bounds == to.m.Bounds
+	return same && (to.slots[c] == id || reverse && to.slots[c] != "")
+}
+
+func (r pageRaster) clipBase(box Bounds, base, candidate []byte, channels int) {
+	c := r.clip
+	left, right := max(0, c.X-box.X), min(box.Width, c.X+c.Width-box.X)
+	for y := range box.Height {
+		start, end := y*box.Width*channels, (y+1)*box.Width*channels
+		if y+box.Y < c.Y || y+box.Y >= c.Y+c.Height {
+			copy(base[start:end], candidate[start:end])
+			continue
+		}
+		copy(base[start:start+left*channels], candidate[start:start+left*channels])
+		copy(base[start+right*channels:end], candidate[start+right*channels:end])
+	}
 }
 
 // A paint may grow a sparse raster or change its tile grid. Compare in

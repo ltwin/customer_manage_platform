@@ -1,5 +1,5 @@
 import { useLayoutEffect, type RefObject } from 'react'
-import { confirmedImageContext, type ImageComposer } from '../../creative-canvas/editor/imageComposer.ts'
+import { confirmedImageContext, refreshQueuedImage, type ImageComposer } from '../../creative-canvas/editor/imageComposer.ts'
 import { SharedSelection } from '../state/editRegion.ts'
 import { stageSharedSelection } from '../session.ts'
 import type { ImageSession, ImageSessionSnapshot } from '../state/session.ts'
@@ -25,18 +25,43 @@ export function useImageComposer(
     const { accountID: account, documentID: document, tabSessionID: sessionID } = snapshot
     const face = mask ? 'mask' : 'image'
     const layerID = ids.length === 1 ? ids[0] : undefined
-    const layer = state.layers.find(l => l.id === layerID)
-    const label = layer ? layer.name + (mask ? ' · 蒙版' : '') : ids.length ? ids.length + ' 个图层' : '当前画布'
+    const layer = layerID ? state.layers.find(l => l.id === layerID) : undefined
+    const names = ids.length > 1 ? new Map(state.layers.map(l => [l.id, l.name])) : undefined
+    const title = base.title || '未命名图像文档'
     composer.setState({ editor: {
-      label: label + ' · 已同步至 v' + base.revision,
+      label: title + ' · 已同步至 v' + base.revision,
+      selectionKey: JSON.stringify([face, ...[...ids].sort()]),
+      selected: {
+        image: true, documentID: document, title, objectIDs: [...ids],
+        names: ids.map(id => layer?.name ?? names?.get(id) ?? ''),
+        ...(mask && layer && { mask: true }),
+      },
+      current: () => ({
+        title,
+        objects: state.layers.map(({ id, name, kind, parent_id, order, mask }) =>
+          ({ id, name, kind, parent_id, order: -order, hasMask: !!mask })),
+      }),
+      refresh: (queued, signal) => refreshQueuedImage(session, queued, signal),
       share: layer && selection?.max ? () => new SharedSelection({
         account, document, canvasID, nodeID, revision: base.revision, canvasRevision: base.unit_revs.canvas,
-        sessionID, layerID: layer.id, layerName: layer.name, face,
+        sessionID, layerID: layer.id, layerName: layer.name, documentTitle: title, face,
       }, state, selection) : undefined,
-      async prepare(draft, signal) {
+      async prepare(draft, signal, conflict, refs = []) {
+        if (conflict) {
+          const requested = conflict.context
+          if (draft || requested.document_id !== document) throw new Error('冲突不属于当前文档，请重新查看')
+          const current = await confirmedImageContext(session, requested.layer_ids, requested.target, signal)
+          if (current.revision !== requested.revision) throw new Error('图像已变化，请重新查看冲突')
+          return { ...current, resolution_id: requested.resolution_id }
+        }
         // Sharing explicitly pins the original layer, irrespective of later clicks.
         const binding = draft?.binding
-        const context = await confirmedImageContext(session, binding ? [binding.layerID] : ids, binding?.face ?? face, signal)
+        // Only visible, submitted references can supply a target. Deleting a
+        // chip must never reinstate the editor's live selection at send time.
+        const local = refs.filter(ref => ref.image && ref.documentID === document)
+        const targets = local.some(ref => !ref.objectIDs.length) ? [] : local.flatMap(ref => ref.objectIDs)
+        const target = local.length === 1 && local[0]?.mask ? 'mask' : 'image'
+        const context = await confirmedImageContext(session, binding ? [binding.layerID] : targets, binding?.face ?? target, signal)
         signal.throwIfAborted()
         if (!draft || !binding) return context
         if (binding.account !== account || binding.document !== document ||

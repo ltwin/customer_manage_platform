@@ -1,6 +1,6 @@
 import type { components } from '../../api/schema'
 import type { ResolutionCell } from '../workers/pixelResolution.ts'
-import type { MaskSelectionTile, SelectPoint, SelectSize } from './selection.ts'
+import { coverageAt, type MaskSelectionTile, type SelectPoint, type SelectSize, type Selection } from './selection.ts'
 import { coverageBytes, WHOLE_FACE } from './strokeCoverage.ts'
 
 export type PixelReviewPlan = NonNullable<components['schemas']['CreativeImageResolution']['pixel']>
@@ -76,7 +76,7 @@ function draw(tile: ReviewTile, a: Point, b: Point, stroke: Stroke) {
     const distance = Math.hypot(u - t * dx, v - t * dy)
     const weight = Math.round(255 * Math.max(0, Math.min(1, (radius + .5 - distance) / Math.max(1, radius * .2))))
     const before = tile.pixels[i]!
-    const next = stroke.keep ? Math.min(before, 255 - weight) : Math.max(before, weight)
+    const next = stroke.keep ? Math.min(before, 255 - weight) : Math.min(tile.conflicts[i]!, Math.max(before, weight))
     if (next !== before) {
       tile.pixels[i] = next
       changed = true
@@ -93,7 +93,22 @@ export class ReviewMask {
   private active?: Stroke
   private changed = false
 
+  private readonly ceiling?: Selection
+  constructor(ceiling?: Selection) {
+    this.ceiling = ceiling
+  }
+
   add(cell: ResolutionCell, tile: ReviewTile) {
+    // The creator's existing feathered selection seeds the grant. Repainting
+    // after an exclusion can never raise its coverage or double the feather.
+    if (this.ceiling) {
+      for (let i = 0; i < tile.conflicts.length; i++) {
+        if (tile.conflicts[i]) tile.conflicts[i] = coverageAt(this.ceiling,
+          tile.x + i % tile.width, tile.y + Math.floor(i / tile.width))
+      }
+      if (!tile.conflicts.some(Boolean)) return
+      tile.pixels.set(tile.conflicts)
+    }
     this.tiles.set(keyOf(cell), tile)
   }
 
@@ -155,8 +170,9 @@ export class ReviewMask {
       const stroke = this.past.pop()
       if (!stroke) return
       this.future.push(stroke)
-      for (const tile of this.tiles.values()) if (tile.pixels.some(Boolean)) {
-        tile.pixels.fill(0)
+      for (const tile of this.tiles.values()) {
+        if (this.ceiling) tile.pixels.set(tile.conflicts)
+        else tile.pixels.fill(0)
         this.dirty.add(tile)
       }
       for (const s of this.past) this.replay(s)

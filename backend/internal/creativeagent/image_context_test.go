@@ -268,9 +268,19 @@ func TestImageContextPreviewDelivery(t *testing.T) {
 }
 
 func TestImageContextDocumentRevocationBeforeDispatch(t *testing.T) {
+	t.Run("editor", func(t *testing.T) { testImageRevocation(t, false) })
+	t.Run("inline", func(t *testing.T) { testImageRevocation(t, true) })
+}
+
+func testImageRevocation(t *testing.T, inline bool) {
 	f, c, doc, _ := setupImageHint(t, false)
 	ctx := t.Context()
-	rec, err := f.service.CreateRun(ctx, f.alice, command(t, imageHintPayload(c, doc)))
+	payload := imageHintPayload(c, doc)
+	if inline {
+		delete(payload, "image_context")
+		payload["instruction"] = Instruction{SchemaVersion: instructionSchemaVersion, Segments: []InstructionSegment{{Type: "image_ref", ImageDocumentID: doc, LayerIDs: []string{imageHintLayer}}}}
+	}
+	rec, err := f.service.CreateRun(ctx, f.alice, command(t, payload))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,5 +309,57 @@ func TestImageContextDocumentRevocationBeforeDispatch(t *testing.T) {
 	err = f.alice.WithTxScope(ctx, func(tx store.TxAccountScope) error { return f.service.admitDispatchInTx(ctx, tx, held, nil) })
 	if !errors.Is(err, ErrEgressRequired) {
 		t.Fatal("dispatch admitted a withdrawn document", err)
+	}
+}
+
+func TestImageReferencesByDocument(t *testing.T) {
+	f, c, doc, _ := setupImageHint(t, false)
+	node := "cwnode_" + uuid.NewString()
+	_, err := creativecanvas.AddNode(t.Context(), f.alice, command(t, creativecanvas.AddNodeInput{CanvasID: f.canvasID, NodeID: node, TypeKey: creativeimagedoc.NodeTypeKey, Title: "另一张", ExpectedTopologyRevision: 2}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var other string
+	if err = f.alice.QueryRow(t.Context(), "creative_nodes", "document_id", "id=$2", node).Scan(&other); err != nil {
+		t.Fatal(err)
+	}
+	layer := creativeimagedoc.Layer{ID: imageHintLayer, Kind: "pixel", Name: "原图", Visible: true, Color: "none", Blend: "normal", Fill: 1, Opacity: 1}
+	f.writeScene(creativedocument.Photographer, other, []string{"layers"}, map[string]any{"op": "add_layers", "layers": []creativeimagedoc.Layer{layer}})
+	for _, bad := range []InstructionSegment{
+		{Type: "image_ref", ImageDocumentID: other, LayerIDs: []string{imageHintLayer}, Mask: true},
+		{Type: "image_ref", ImageDocumentID: doc, LayerIDs: []string{"lyr_0123456789ABCDEFGHIJL"}},
+		{Type: "image_ref", ImageDocumentID: "gone"},
+	} {
+		if _, err = f.startRefRun(c.ID, "", nil, bad); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("invalid target %+v: %v", bad, err)
+		}
+	}
+	run, err := f.startRefRun(c.ID, "", nil, InstructionSegment{Type: "text", Text: "参照"},
+		InstructionSegment{Type: "image_ref", ImageDocumentID: doc, LayerIDs: []string{imageHintLayer}},
+		InstructionSegment{Type: "text", Text: "调整"},
+		InstructionSegment{Type: "image_ref", ImageDocumentID: other, LayerIDs: []string{imageHintLayer}},
+		InstructionSegment{Type: "image_ref", ImageDocumentID: other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := f.triggerBody(c.ID, run.ID)
+	if len(b.Blocks) != 5 || b.Blocks[1].ImageRef.DocumentID != doc || b.Blocks[3].ImageRef.DocumentID != other || b.Blocks[3].ImageRef.Layers[0].Name != "原图" || b.Blocks[4].ImageRef.Revision != 2 || len(b.Blocks[4].ImageRef.Layers) != 0 {
+		t.Fatal(b)
+	}
+	if strings.Contains(transcriptLine("user", b, false, false), doc) || !strings.Contains(transcriptLine("user", b, false, true), other) {
+		t.Fatal("metadata consent")
+	}
+	if err = f.work(f.alice, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	inOrder(t, f.vendor.sentText(f.vendor.calls()-1), "参照", doc, imageHintLayer, "调整", other, imageHintLayer, other)
+}
+
+func TestImageReferenceSegmentValidation(t *testing.T) {
+	for _, fields := range []string{`"document_id":"d"`, `"layer_ids":null`, `"layer_ids":[]`, `"mask":true`, `"object_ids":["a"]`, `"text":""`, `"layer_ids":["a","a"]`} {
+		var seg InstructionSegment
+		if json.Unmarshal([]byte(`{"type":"image_ref","image_document_id":"d",`+fields+"}"), &seg) == nil && validSegments([]InstructionSegment{seg}) == nil {
+			t.Fatal(fields)
+		}
 	}
 }

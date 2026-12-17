@@ -7,10 +7,12 @@ import { outlineRows } from '../../creative-scene/outlineRows.ts'
 
 export type PickerObject = Pick<
   components['schemas']['CreativeSceneObject'],
-  'id' | 'name' | 'kind' | 'parent_id' | 'order'
->
+  'id' | 'name' | 'parent_id' | 'order'
+> & { kind: string; hasMask?: boolean }
 
 const objectKinds: Record<string, string> = {
+  pixel: '像素图层',
+  adjustment: '调整图层',
   primitive: '基础体',
   model_instance: '模型',
   light: '灯光',

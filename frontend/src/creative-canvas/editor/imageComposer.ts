@@ -4,17 +4,28 @@ import type { SharedSelection } from '../../creative-image/state/editRegion.ts'
 import type { ImageSession } from '../../creative-image/state/session.ts'
 
 export type ImageContext = NonNullable<components['schemas']['CreativeAgentRunPayload']['image_context']>
+export type ConflictDraft = {
+  context: ImageContext & { resolution_id: string }
+  label: string
+  canDelegate: boolean
+}
+export type ConflictPlan = { resolution_id: string; at_revision: string; run_id: string; onDelegated: () => void }
 export type ImageSource = {
   label: string
+  selectionKey: string
+  selected: import('./promptReferences.ts').SceneRefDraft
+  current: () => import('./ScenePicker.tsx').SceneObjects
+  refresh: (queued: ImageContext, signal: AbortSignal) => Promise<ImageContext>
   share?: () => SharedSelection
-  prepare: (draft: SharedSelection | null, signal: AbortSignal) => Promise<ImageContext>
+  prepare: (draft: SharedSelection | null, signal: AbortSignal, conflict?: ConflictDraft, refs?: import('./promptReferences.ts').SceneRefDraft[]) => Promise<ImageContext>
 }
 
 // Scoped to one opened editor. No image engine, pixels or pending operations
 // ever enter the canvas bundle or the persisted conversation queue.
 export const imageComposer = () => createStore<{
   editor: ImageSource | null
-  prefill: boolean
+  prefill: boolean | ConflictDraft
+  review?: (plan: ConflictPlan) => void
 }>(() => ({ editor: null, prefill: false }))
 export type ImageComposer = ReturnType<typeof imageComposer>
 export const noImage = imageComposer()
@@ -73,4 +84,23 @@ export function confirmedImageContext(
     if (signal.aborted) cancel()
     else check()
   })
+}
+
+// Only an unsent instruction may advance to a newer revision. Grants are
+// bound to one revision. Never infer a replacement from the current UI.
+export async function refreshQueuedImage(
+  session: InputSession & Pick<ImageSession, 'refreshForQueue'>,
+  queued: ImageContext, signal: AbortSignal,
+): Promise<ImageContext> {
+  if (session.snapshot().documentID !== queued.document_id)
+    throw new Error('请打开这条消息原来的图像文档')
+  await confirmedImageContext(session, [], 'image', signal)
+  await session.refreshForQueue(signal)
+  const current = await confirmedImageContext(session, queued.layer_ids, queued.target, signal)
+  if (queued.selection_input_id || queued.resolution_id) {
+    if (current.revision !== queued.revision)
+      throw new Error('图像已更新，请重新确认选区或冲突范围')
+    return queued
+  }
+  return current
 }

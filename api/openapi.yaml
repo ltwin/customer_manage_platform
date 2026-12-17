@@ -836,7 +836,7 @@ paths:
       tags:
       - creative-foundation
       operationId: createCreativeImageInput
-      summary: 冻结明确共享的选区或暂存笔迹覆盖证据
+      summary: 冻结共享选区、暂存笔迹覆盖证据或试算并发编辑的合并结果
       parameters:
       - $ref: '#/components/parameters/ImageRenderCapability'
       - in: path
@@ -10580,7 +10580,7 @@ components:
       properties:
         type:
           type: string
-          enum: [text, skill_ref, content_ref, tool_result, notice, reference, command, scene_selection, scene_ref]
+          enum: [text, skill_ref, content_ref, tool_result, notice, reference, command, scene_selection, scene_ref, image_ref]
           description: >-
             reference 只出现在 schema_version=1 的历史消息里，新消息不再写它。
             command 是创作者输入的命令（如 /compact），text 是命令参数；它不进入之后运行的历史。
@@ -10592,6 +10592,27 @@ components:
         code: {type: string, description: notice 的稳定机器原因}
         skill: {$ref: '#/components/schemas/CreativeAgentMessageSkill'}
         scene: {$ref: '#/components/schemas/CreativeAgentMessageScene'}
+        image_ref: {$ref: '#/components/schemas/CreativeAgentMessageImageRef'}
+    CreativeAgentMessageImageRef:
+      type: object
+      additionalProperties: false
+      required: [document_id, title, revision, layers]
+      description: 正文图像文档引用的发送时快照。layers 为空表示整份文档，仅定位，不授予权限。
+      properties:
+        document_id: {type: string}
+        title: {type: string}
+        revision: {type: string}
+        mask: {type: boolean}
+        layers:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name]
+            properties:
+              id: {type: string}
+              name: {type: string}
     CreativeAgentMessageScene:
       type: object
       additionalProperties: false
@@ -10652,7 +10673,7 @@ components:
       properties:
         type:
           type: string
-          enum: [text, skill_ref, content_ref, command, scene_ref]
+          enum: [text, skill_ref, content_ref, command, scene_ref, image_ref]
           description: >-
             command 必须是整个提交的唯一片段：command 为 compact 时创建一次只压缩上下文、不回答的运行；
             text 是可选的保留关注点，最多 500 个字符。
@@ -10667,6 +10688,20 @@ components:
         document_id:
           type: string
           description: scene_ref 引用的场景文档 ID。
+        image_document_id:
+          type: string
+          minLength: 1
+          description: image_ref 引用的当前画布内图像文档 ID。
+        layer_ids:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items: {type: string, minLength: 1}
+          description: image_ref 的图层，省略表示整份图像文档。每条消息最多引用 5 份图像文档。
+        mask:
+          type: boolean
+          description: 仅 image_ref 指向单个图层的蒙版时传 true。
         object_ids:
           type: array
           minItems: 1
@@ -10728,6 +10763,7 @@ components:
             layer_ids: {type: array, uniqueItems: true, items: {type: string}}
             target: {type: string, enum: [image, mask]}
             selection_input_id: {type: string, minLength: 1}
+            resolution_id: {type: string, minLength: 1, description: 由冲突面板传入。仅允许解释或申请代办该冲突，不能用普通图像编辑代替。}
         scene_context:
           type: object
           additionalProperties: false
@@ -11025,6 +11061,7 @@ components:
             at_revision: {$ref: '#/components/schemas/CreativeRevision'}
             run_id: {type: string}
             state: {type: string, enum: [open, delegated, revoked]}
+            strategy: {type: string, enum: [apply_proposal, keep_current]}
             targets: {type: array, items: {type: string}}
             operations: {type: array, items: {type: string}}
     CreativeAgentNodeRef:
@@ -17448,6 +17485,10 @@ components:
         canvas_id: {type: string, minLength: 1}
         document_id: {type: string, minLength: 1}
         session_id: {type: string, minLength: 1, maxLength: 128}
+        retry_preview_revision:
+          description: 仅用于用户主动重试已停止自动更新的预览。须指定文档，并且 kinds 仅含 refresh_preview。只认领这一版一次。
+          allOf:
+          - {$ref: '#/components/schemas/CreativeRevision'}
         kinds: {type: array, minItems: 1, uniqueItems: true, items: {$ref: '#/components/schemas/ImageJobKind'}}
         image_render: {type: string, enum: [paint-v1]}
     ImageJob:
@@ -17890,6 +17931,17 @@ components:
       oneOf:
       - $ref: '#/components/schemas/CreativeImageSelectionPayload'
       - $ref: '#/components/schemas/CreativeImageEvidencePayload'
+      - $ref: '#/components/schemas/CreativeImageForwardPayload'
+    CreativeImageForwardPayload:
+      type: object
+      additionalProperties: false
+      required: [kind, revision, layer_id, face, upload_id]
+      properties:
+        kind: {type: string, enum: [forward]}
+        revision: {$ref: '#/components/schemas/CreativeRevision'}
+        layer_id: {type: string}
+        face: {type: string, enum: [image, mask]}
+        upload_id: {type: string, pattern: '^(m2_[a-f0-9]{64})?$', description: 已上传的候选清单，空串表示擦除为默认值}
     CreativeImageEvidencePayload:
       type: object
       additionalProperties: false
@@ -17991,6 +18043,14 @@ components:
         expires_at:
           type: string
           format: date-time
+        forward:
+          type: object
+          additionalProperties: false
+          required: [revision, event_seq, manifest_root_id]
+          properties:
+            revision: {$ref: '#/components/schemas/CreativeRevision'}
+            event_seq: {type: string}
+            manifest_root_id: {type: string}
     CreativeImageResolutionStartRequest:
       type: object
       additionalProperties: false
@@ -18044,7 +18104,7 @@ components:
         run_id: {type: string}
         region_input_id: {type: string}
         strategy: {type: string, enum: [apply_proposal, keep_current, apply_destructive]}
-        candidate_root_id: {type: string, nullable: true}
+        candidate_root_id: {type: string, nullable: true, description: 手工合并或授权代办匹配的局部候选，空面显式传 null。}
     CreativeImageResolutionResult:
       type: object
       required: [resolution_id, state, at_revision]
@@ -19902,12 +19962,20 @@ components:
       required:
       - operations
       properties:
+        rebase_event_seq:
+          type: string
+          pattern: '^(0|[1-9][0-9]*)$'
+          description: 图像前向合并试算时的事件序号，提交时在锁内复核。
         expected:
           $ref: '#/components/schemas/CreativeDocumentExpectedUnits'
         expected_revision:
           allOf:
           - $ref: '#/components/schemas/CreativeRevision'
           description: 只用于整份 restore，预期的文档当前修订号；其他批次不得出现。
+        history_source_revision:
+          allOf:
+          - $ref: '#/components/schemas/CreativeRevision'
+          description: 图像个人撤销或重做的源动作版本，服务端在文档锁内从该动作事件起复查保护和读取依赖。
         operations:
           type: array
           minItems: 1

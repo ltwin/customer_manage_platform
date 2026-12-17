@@ -81,11 +81,11 @@ export function sceneRefKey(): string {
 }
 // 场景引用标签上的字：标题 · 名称1、名称2 +N；没有名称的物件显示「未命名」。
 export function sceneRefTitle(ref: SceneRefDraft): string {
-  const title = ref.title || '未命名场景'
+  const title = ref.title || (ref.image ? '未命名图像文档' : '未命名场景')
   if (!ref.objectIDs.length) return title
   const names = ref.objectIDs.map((_, i) => ref.names[i] || '未命名')
   const shown = names.slice(0, 2).join('、')
-  return `${title} · ${shown}${names.length > 2 ? ` +${names.length - 2}` : ''}`
+  return `${title}${ref.image ? '：' : ' · '}${shown}${ref.mask ? ' · 蒙版' : ''}${names.length > 2 ? ` +${names.length - 2}` : ''}`
 }
 export function sceneReferences(
   refs: Readonly<Record<string, SceneRefDraft>>,
@@ -95,13 +95,13 @@ export function sceneReferences(
     sourceID: key,
     revisionID: null,
     title: sceneRefTitle(scene),
-    kind: 'scene',
-    label: '场景',
+    kind: scene.image ? 'layered_image' : 'scene',
+    label: scene.image ? '图像文档' : '场景',
     scene,
     connected: false,
   }))
 }
-// 正文里实际用到的场景引用：存草稿和发送只带这些，删掉的引用留在表里给撤销用。
+// 正文里实际用到的场景和图像文档引用：存草稿和发送只带这些，删掉的引用留在表里给撤销用。
 export function usedSceneRefs(
   text: string,
   refs: Readonly<Record<string, SceneRefDraft>>,
@@ -113,7 +113,7 @@ export function usedSceneRefs(
   }
   return used
 }
-// 正文里的场景引用，按出现顺序（同一个键出现两次就算两次），与 scene_ref 片段一一对应。
+// 两种文档引用共用正文顺序，与 scene_ref、image_ref 片段一一对应。
 export function sceneRefsInOrder(
   text: string,
   refs: Readonly<Record<string, SceneRefDraft>>,
@@ -129,7 +129,7 @@ export function sceneCount(
   refs: Readonly<Record<string, SceneRefDraft>>,
 ): number {
   return new Set(
-    Object.values(usedSceneRefs(text, refs)).map((ref) => ref.documentID),
+    Object.values(usedSceneRefs(text, refs)).filter(ref => !ref.image).map((ref) => ref.documentID),
   ).size
 }
 // 发出去和存起来的文字只认内容修订：把还按本机 key 写的引用换成修订 id。
@@ -154,7 +154,12 @@ export function agentSegments(
     if (item?.scene) {
       if (match.index! > offset)
         segments.push({ type: 'text', text: text.slice(offset, match.index) })
-      segments.push({
+      segments.push(item.scene.image ? {
+        type: 'image_ref',
+        image_document_id: item.scene.documentID,
+        ...(item.scene.objectIDs.length ? { layer_ids: item.scene.objectIDs } : {}),
+        ...(item.scene.mask && { mask: true }),
+      } : {
         type: 'scene_ref',
         document_id: item.scene.documentID,
         ...(item.scene.objectIDs.length

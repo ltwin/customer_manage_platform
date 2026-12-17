@@ -58,14 +58,16 @@ type InstructionSegment struct {
 	// Command asks the assistant to act on the conversation itself. Text is
 	// then the command's optional argument, never words for the model.
 	Command string `json:"command,omitempty"`
-	// DocumentID and ObjectIDs belong to scene_ref: a scene, and optionally
-	// the objects in it, referenced at this position. Omitted ObjectIDs mean
-	// the whole scene; an empty list is a client that lost its selection.
-	DocumentID string   `json:"document_id,omitempty"`
-	ObjectIDs  []string `json:"object_ids,omitempty"`
+	// Omit the type-specific IDs for a whole document. An explicit empty
+	// list signals a lost selection and must never broaden the target.
+	DocumentID      string   `json:"document_id,omitempty"`
+	ObjectIDs       []string `json:"object_ids,omitempty"`
+	ImageDocumentID string   `json:"image_document_id,omitempty"`
+	LayerIDs        []string `json:"layer_ids,omitempty"`
+	Mask            bool     `json:"mask,omitempty"`
 }
 
-// UnmarshalJSON checks when a scene field was sent, including zero values.
+// UnmarshalJSON checks when a document field was sent, including zero values.
 func (s *InstructionSegment) UnmarshalJSON(raw []byte) error {
 	type segment InstructionSegment
 	var next segment
@@ -82,12 +84,24 @@ func (s *InstructionSegment) UnmarshalJSON(raw []byte) error {
 			if next.Type != "scene_ref" || next.ObjectIDs == nil {
 				return creativeops.ErrValidation
 			}
+		case strings.EqualFold(field, "layer_ids"):
+			if next.Type != "image_ref" || next.LayerIDs == nil {
+				return creativeops.ErrValidation
+			}
+		case strings.EqualFold(field, "mask"):
+			if next.Type != "image_ref" || !next.Mask {
+				return creativeops.ErrValidation
+			}
 		case strings.EqualFold(field, "document_id"):
 			if next.Type != "scene_ref" {
 				return creativeops.ErrValidation
 			}
+		case strings.EqualFold(field, "image_document_id"):
+			if next.Type != "image_ref" {
+				return creativeops.ErrValidation
+			}
 		default:
-			if next.Type == "scene_ref" && (strings.EqualFold(field, "text") ||
+			if (next.Type == "scene_ref" || next.Type == "image_ref") && (strings.EqualFold(field, "text") ||
 				strings.EqualFold(field, "skill_id") || strings.EqualFold(field, "skill_version_id") ||
 				strings.EqualFold(field, "content_revision_id") || strings.EqualFold(field, "command")) {
 				return creativeops.ErrValidation
@@ -159,6 +173,12 @@ func (s *Service) ResolveInstruction(ctx context.Context, scope store.AccountSco
 		case "command":
 			out.Command, out.CommandArgs = segment.Command, strings.TrimSpace(segment.Text)
 			out.Body.Blocks = append(out.Body.Blocks, Block{Type: "command", Command: segment.Command, Text: out.CommandArgs})
+		case "image_ref":
+			ref := &BlockImageRef{DocumentID: segment.ImageDocumentID, Mask: segment.Mask, Layers: make([]ImageRefLayer, len(segment.LayerIDs))}
+			for i, id := range segment.LayerIDs {
+				ref.Layers[i].ID = id
+			}
+			out.Body.Blocks = append(out.Body.Blocks, Block{Type: "image_ref", ImageRef: ref})
 		case "scene_ref":
 			// A placeholder: the title, revision and names are read inside the
 			// run transaction, where the snapshot and the run inputs share one
@@ -190,10 +210,11 @@ func validSegments(segments []InstructionSegment) error {
 		return ErrLimit
 	}
 	skills := 0
-	var scenes []string
+	var scenes, images []string
 	for _, segment := range segments {
 		if segment.Command != "" && segment.Type != "command" ||
-			(segment.DocumentID != "" || segment.ObjectIDs != nil) && segment.Type != "scene_ref" {
+			(segment.DocumentID != "" || segment.ObjectIDs != nil) && segment.Type != "scene_ref" ||
+			(segment.ImageDocumentID != "" || segment.LayerIDs != nil || segment.Mask) && segment.Type != "image_ref" {
 			return creativeops.ErrValidation
 		}
 		switch segment.Type {
@@ -221,8 +242,15 @@ func validSegments(segments []InstructionSegment) error {
 				segment.SkillID != "" || segment.SkillVersionID != "" || segment.ContentRevisionID != "" {
 				return creativeops.ErrValidation
 			}
+		case "image_ref":
+			if !validDocumentSegment(segment, segment.ImageDocumentID, segment.LayerIDs) || segment.Mask && len(segment.LayerIDs) != 1 {
+				return creativeops.ErrValidation
+			}
+			if !slices.Contains(images, segment.ImageDocumentID) {
+				images = append(images, segment.ImageDocumentID)
+			}
 		case "scene_ref":
-			if !validSceneRefSegment(segment) {
+			if !validDocumentSegment(segment, segment.DocumentID, segment.ObjectIDs) {
 				return creativeops.ErrValidation
 			}
 			if !slices.Contains(scenes, segment.DocumentID) {
@@ -242,25 +270,23 @@ func validSegments(segments []InstructionSegment) error {
 	}
 	// Too many scenes is a size, unlike two skills: the same words still
 	// make sense split over two messages.
-	if len(scenes) > maxSceneRefs {
+	if len(scenes) > maxSceneRefs || len(images) > maxSceneRefs {
 		return ErrLimit
 	}
 	return nil
 }
 
-// validSceneRefSegment checks a scene reference's own fields. The object
-// bound is per reference, so one scene can be referenced twice with different
-// objects each time.
-func validSceneRefSegment(segment InstructionSegment) bool {
-	if segment.DocumentID == "" || !utf8.ValidString(segment.DocumentID) || segment.Text != "" ||
+// A document can be referenced several times with different selections.
+func validDocumentSegment(segment InstructionSegment, document string, ids []string) bool {
+	if document == "" || !utf8.ValidString(document) || segment.Text != "" ||
 		segment.SkillID != "" || segment.SkillVersionID != "" || segment.ContentRevisionID != "" {
 		return false
 	}
-	if segment.ObjectIDs != nil && len(segment.ObjectIDs) == 0 || len(segment.ObjectIDs) > maxSceneSelection {
+	if ids != nil && len(ids) == 0 || len(ids) > maxSceneSelection {
 		return false
 	}
-	for i, id := range segment.ObjectIDs {
-		if id == "" || !utf8.ValidString(id) || slices.Contains(segment.ObjectIDs[:i], id) {
+	for i, id := range ids {
+		if id == "" || !utf8.ValidString(id) || slices.Contains(ids[:i], id) {
 			return false
 		}
 	}

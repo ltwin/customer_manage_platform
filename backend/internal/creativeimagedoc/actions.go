@@ -26,12 +26,22 @@ func recordRevisionAction(ctx context.Context, tx store.TxAccountScope, id strin
 		if err != nil {
 			return err
 		}
-		a.FieldWrites, a.HardReads = actionDependencies(cmd, before, after)
+		reads, _ := ctx.Value(pageReadsKey{}).([]string)
+		a.FieldWrites, a.HardReads = actionDependencies(cmd, before, after, reads...)
 		if len(cmd.Kinds) == 1 {
 			switch cmd.Kinds[0] {
 			case "rename", "restore", "restore_units":
 				a.Kind = cmd.Kinds[0]
 			}
+		}
+	}
+	if cmd != nil && cmd.RebaseEventSeq != "" {
+		seq, err := tx.ImageEventHead(ctx, id)
+		if err != nil {
+			return err
+		}
+		if decimal(seq) != cmd.RebaseEventSeq {
+			return ErrResolutionStale
 		}
 	}
 	if err := tx.AppendImageAction(ctx, a); err != nil {
@@ -52,6 +62,9 @@ func recordRevisionAction(ctx context.Context, tx store.TxAccountScope, id strin
 		if err := tx.RequestImagePreview(ctx, id, rev, "cipreview_"+uuid.NewString()); err != nil {
 			return err
 		}
+	}
+	if err := guardPersonalHistory(ctx, tx, id, rev, cmd, after); err != nil {
+		return err
 	}
 	return attachWriteEvidence(ctx, tx, id, rev, cmd)
 }

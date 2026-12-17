@@ -180,3 +180,49 @@ func TestImagePreviewManualAndTrash(t *testing.T) {
 		t.Fatal("trashed preview")
 	}
 }
+
+func TestImagePreviewStopsUntilExplicitRetryOrNewVersion(t *testing.T) {
+	ctx := t.Context()
+	f, doc, run, _ := pageFixture(t, cropOp(false))
+	write := func(name string) {
+		f.writeScene(creativedocument.Actor{Kind: "agent", RunID: &run.ID}, doc, []string{"layer:" + imageHintLayer}, imageRenameLayer(name))
+	}
+	write("initial")
+	claim := func(target string, rev creativeops.Revision) *creativeimagedoc.ClaimedPage {
+		t.Helper()
+		job, err := creativeimagedoc.ClaimPage(ctx, f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: target, RetryPreview: rev, SessionID: "a", Kinds: []string{"refresh_preview"}, Render: "paint-v1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return job
+	}
+	fail := func(job *creativeimagedoc.ClaimedPage) {
+		t.Helper()
+		if job == nil {
+			t.Fatal("expected preview claim")
+		}
+		answer := pageAnswer(job, "a", "")
+		answer.Result = nil
+		answer.Error = &creativeimagedoc.PageFailure{Code: "render_failed", Message: "测试失败"}
+		if _, err := creativeimagedoc.CompletePreviewPage(ctx, f.alice, job.ID, answer); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.db.Exec("UPDATE creative_image_preview_requests SET retry_at=now()-interval '1 second' WHERE document_id=$1", doc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 3 {
+		fail(claim(doc, 0))
+	}
+	if claim("", 0) != nil || claim(doc, 0) != nil || claim(doc, 2) != nil || claim("another", 3) != nil {
+		t.Fatal("ordinary wake or wrong target bypassed limit")
+	}
+	fail(claim(doc, 3))
+	if claim(doc, 0) != nil {
+		t.Fatal("manual retry rearmed automatic loop")
+	}
+	write("updated")
+	if next := claim("", 0); next == nil || next.Revision != 4 {
+		t.Fatal(next)
+	}
+}

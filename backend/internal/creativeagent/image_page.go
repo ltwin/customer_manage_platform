@@ -137,20 +137,24 @@ func (s *Service) CompleteImagePage(ctx context.Context, scope store.AccountScop
 		if err != nil {
 			return err
 		}
-		task, err := scanToolTask(tx.QueryRowForUpdate(ctx, "creative_agent_tool_tasks", toolTaskColumns, "id=$2", handle))
-		if err != nil {
-			return err
-		}
-		if task.Mode != modeForeground || task.State != taskRunning {
-			return creativeimagedoc.ErrPageLease
-		}
-		outcome := imageOutcome(r, time.Time{})
-		if err = s.finishTaskInTx(ctx, tx, task, outcome); err != nil {
-			return err
-		}
-		return s.publishForegroundInTx(ctx, tx, g, task, outcome)
+		return s.finishForegroundImage(ctx, tx, g, handle, r)
 	})
 	return r, err
+}
+
+func (s *Service) finishForegroundImage(ctx context.Context, tx store.TxAccountScope, g *sceneGate, handle string, r creativeimagedoc.PageReceipt) error {
+	task, err := scanToolTask(tx.QueryRowForUpdate(ctx, "creative_agent_tool_tasks", toolTaskColumns, "id=$2", handle))
+	if err != nil {
+		return err
+	}
+	if task.Mode != modeForeground || task.State != taskRunning {
+		return creativeimagedoc.ErrPageLease
+	}
+	outcome := imageOutcome(r, time.Time{})
+	if err = s.finishTaskInTx(ctx, tx, task, outcome); err != nil {
+		return err
+	}
+	return s.publishForegroundInTx(ctx, tx, g, task, outcome)
 }
 
 // A background adoption has no model dispatch or slot. Its execution

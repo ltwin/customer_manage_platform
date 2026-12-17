@@ -228,6 +228,10 @@ func (u TileUploads) verifyPageRepaint(ctx context.Context, scope store.AccountS
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	d, err := decodeState(p.Base.Content.Payload)
+	if err != nil {
+		return err
+	}
 	reader := candidateReader{service: u, scope: scope}
 	for _, f := range faces {
 		if f.source.Coverage == "" {
@@ -242,7 +246,11 @@ func (u TileUploads) verifyPageRepaint(ctx context.Context, scope store.AccountS
 			base.Mask = blankPaintMask(*b.Default)
 			base.Mask.Root = b.Root
 		}
-		if err = reader.checkEditRegion(ctx, base, f.source.Coverage, *f.Root, f.Face == "mask"); err != nil {
+		var clip *Bounds
+		if f.NewID != "" && (d.Canvas.Width != f.source.Canvas.Width || d.Canvas.Height != f.source.Canvas.Height) {
+			clip = &Bounds{X: -b.X, Y: -b.Y, Width: d.Canvas.Width, Height: d.Canvas.Height}
+		}
+		if err = reader.checkClippedRegion(ctx, base, f.source.Coverage, *f.Root, f.Face == "mask", clip); err != nil {
 			return err
 		}
 	}

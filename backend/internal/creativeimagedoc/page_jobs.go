@@ -64,18 +64,21 @@ func argumentsDigest(raw json.RawMessage) (string, error) {
 // Keep the wait mode in the step fingerprint but never pass transport
 // options to the renderer or operation decoders.
 func renderingArgs(kind string, raw json.RawMessage) (json.RawMessage, error) {
-	var args map[string]json.RawMessage
+	var args map[string]any
 	if creativeops.Decode(raw, &args) != nil {
 		return nil, creativeops.ErrValidation
 	}
-	mode, ok := args["run_in_background"]
-	if !ok {
+	if mode, ok := args["run_in_background"]; ok {
+		if _, valid := mode.(bool); !valid || (kind != "paint_image" && kind != "transform_image_layer" && kind != "export_image") {
+			return nil, creativeops.ErrValidation
+		}
+		delete(args, "run_in_background")
+	} else if kind != "paint_image" && kind != "edit_image_doc" {
 		return raw, nil
 	}
-	if (kind != "paint_image" && kind != "transform_image_layer" && kind != "export_image") || (string(mode) != "true" && string(mode) != "false") {
-		return nil, creativeops.ErrValidation
+	if err := expandImageFields(kind, args); err != nil {
+		return nil, err
 	}
-	delete(args, "run_in_background")
 	return json.Marshal(args)
 }
 
@@ -179,8 +182,14 @@ func (j *pageJob) prepare(ctx context.Context, tx store.TxAccountScope) (string,
 	if j.Kind == "inspect_image" {
 		return project, nil
 	}
+	if err = RejectConflictBypassInTx(ctx, tx, j.RunStep); err != nil {
+		return "", err
+	}
+	if _, err = authorizedIntent(ctx, tx, j.RunStep, intentRange(j.Selection), nil); err != nil {
+		return "", err
+	}
 	units, err := j.conflicts(ctx, tx, cur)
-	if err == nil && len(units) > 0 {
+	if err == nil && len(units) > 0 && !j.canMerge(units) {
 		err = ErrResolutionStale
 	}
 	return project, err

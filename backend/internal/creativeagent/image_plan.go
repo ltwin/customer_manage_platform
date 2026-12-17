@@ -46,7 +46,7 @@ func imageBlock(ctx context.Context, tx store.TxAccountScope, run string, p *too
 
 func (s *Service) parkImagePlan(ctx context.Context, tx store.TxAccountScope, step creativeimagedoc.RunStep, p *creativeimagedoc.EditPlanSummary) error {
 	// Keep the handle on the prepared step: even a purged plan must release
-	// its waiter. There is no model-controlled resolution ID.
+	// its waiter. Only the plan validated against the step can resume it.
 	data, err := json.Marshal(map[string]string{"pending_image_plan": p.ID})
 	if err != nil {
 		return err
@@ -147,7 +147,7 @@ func (p waitingImagePlan) finish(ctx context.Context, tx store.TxAccountScope, r
 			result, err = creativeimagedoc.AgentEditInTx(ctx, tx, step, in)
 			return err
 		})
-		if err == nil && result.Written != "" {
+		if err == nil && (result.Written != "" || result.Status == "kept") {
 			raw, err := json.Marshal(result)
 			return string(raw), false, err
 		}

@@ -113,6 +113,31 @@ try {
       const render = layers => view.readbackCompositedBand({
         revisionEpoch: ++revisionEpoch, canvasWidth: width, canvasHeight: height, layers, manifests,
       }, 0, height, width, height)
+      // The restricted paint path must create a separate top layer when
+      // a neighborhood adjustment is active. Check the final composite,
+      // including immediately adjacent pixels on both sides of a tile seam.
+      const clarity = defaultAdjustment('clarity_dehaze')
+      Object.assign(clarity.settings, { clarity: 95, sharpness: 75, masking: 0 })
+      const adjusted = [base, { ...effect, adjustment: clarity }]
+      const unpainted = await render(adjusted)
+      const limitedTiles = tiles.map(({ tx }) => {
+        const tile_id = 'limited-' + tx
+        const tile = new Uint8Array(edge * height * 4)
+        for (let y = 0; y < height; y++)
+          tile.set([255, 80, 40, tx ? 128 : 255], (y * edge + (tx ? 0 : edge - 1)) * 4)
+        view.putLocalTilePixels(tile_id, tile, edge, height, 'rgba8')
+        return { tile_id, tx, ty: 0 }
+      })
+      manifests.set('limited', { bounds, tile_edge: edge, pixel_format: 'rgba8', tiles: limitedTiles })
+      const restricted = await render([...adjusted, { ...base, id: 'isolated', order: 2, manifest_root_id: 'limited' }])
+      let inside = 0
+      for (let i = 0; i < restricted.length; i++) {
+        if (restricted[i] === unpainted[i]) continue
+        const x = Math.floor(i / 4) % width
+        if (x !== edge - 1 && x !== edge) throw new Error('限定绘画越过边界 ' + x)
+        inside++
+      }
+      if (!inside) throw new Error('限定绘画未生效')
       const curve = defaultAdjustment('curves')
       curve.settings.rgb = [[0, 0], [64, 42], [144, 187], [255, 255]]
       const manual = applyImageOps(state, [{ op: 'update_layers', layers: [{ id: 'tone', adjustment: curve }] }])

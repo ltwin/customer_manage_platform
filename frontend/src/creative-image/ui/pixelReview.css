@@ -1,5 +1,6 @@
 .cc-pixel-review { position: absolute; inset: 0; overflow: hidden; }
 .cc-pixel-review canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+.cc-pixel-composite { position: absolute; inset: 0; background: var(--s1); }
 .cc-pixel-review canvas[data-ready=true] { cursor: crosshair; }
 .cc-pixel-ring {
   position: absolute; display: none; pointer-events: none; transform: translate(-50%, -50%); border-radius: 50%;

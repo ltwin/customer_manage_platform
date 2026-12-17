@@ -4,7 +4,7 @@ import { readPaintSource, type ImageDocument, type PaintSource } from '../api.ts
 import type { ImageCompositor } from '../engine/compositor.ts'
 import { toCompositorScene } from '../engine/renderEdits.ts'
 import { applyImageOps, type ImageOperation } from '../state/apply.ts'
-import { repaintBlock, snapParameter } from '../state/repaint.ts'
+import { copyAnchor, repaintBlock, snapParameter } from '../state/repaint.ts'
 import type { ImageSession } from '../state/session.ts'
 import { runTileTasks } from '../workers/tileTasks.ts'
 import type { TileWorkerPool } from '../workers/pool.ts'
@@ -189,7 +189,8 @@ function Parameters({ session, doc, gpu, device, pool, close, active, group }: P
             aria-pressed={mode === 'copy'} onClick={() => setMode('copy')}>{group.length > 1 && groupParents.size === 1 ? '另建效果组' : '另建图层'}</button>
         </div>
         {groupBlock && <span className="cc-image-hint">{groupBlock}，已保护原有修改。</span>}
-        {mode === 'copy' && canCopy && <span className="cc-image-hint">原图层会保留，新效果将叠加在上方。</span>}
+        {mode === 'copy' && canCopy && <span className="cc-image-hint">原图层会保留。{preview && copyAnchor(state, preview)?.crossedLock
+          ? '为保持锁定图层的位置，新效果将放在其剪贴链上方。' : '新效果将叠加在上方。'}</span>}
         {keys.map(key => {
           const spec = active.params_schema[key]!
           return <ValueControl key={key} layout="inline" label={key} className="cc-repaint-param"

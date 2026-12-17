@@ -33,8 +33,17 @@ func preparePageTransform(p PageRequest, compiler *agentCompiler, raw json.RawMe
 		return PagePlan{}, creativeops.ErrValidation
 	}
 	in.ScaleX, in.ScaleY = 1, 1
-	if decodeFields(raw, &in) != nil || in.Document != p.DocumentID || int64(in.Revision) != p.Base.Revision || p.Selection != nil && p.Selection.Usage == "limited" {
+	if decodeFields(raw, &in) != nil || in.Document != p.DocumentID || int64(in.Revision) != p.Base.Revision {
 		return PagePlan{}, creativeops.ErrValidation
+	}
+	if p.Selection != nil && p.Selection.Usage == "limited" {
+		return PagePlan{}, creativeops.Explain(creativeops.ErrValidation, "当前授权仅限选区，不能变换整个图层")
+	}
+	if in.Pivot != nil && len(in.Pivot) != 2 {
+		return PagePlan{}, creativeops.Explain(creativeops.ErrValidation, "pivot 请用两个画布像素坐标 [x,y]，以图层中心变换时省略")
+	}
+	if in.ScaleX <= 0 || in.ScaleY <= 0 {
+		return PagePlan{}, creativeops.Explain(creativeops.ErrValidation, "scale_x 和 scale_y 应为正倍率，例如放大一倍用 2，保持不变用 1")
 	}
 	l, err := compiler.target(in.LayerID, true, false)
 	if err != nil || l.Kind != "pixel" || l.PixelsLocked || l.Root == "" {

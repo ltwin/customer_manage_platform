@@ -106,6 +106,10 @@ func classifyStatus(model ModelConfig, status int, detail string) *ProviderError
 	switch status {
 	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusUnprocessableEntity:
 		return &ProviderError{Outcome: OutcomeRejected, Class: "invalid_request", StatusCode: status, Detail: detail}
+	case http.StatusRequestEntityTooLarge:
+		// Relays do not attest to billing. Identify the size failure without
+		// granting a retry permit or releasing an unverified hold.
+		return &ProviderError{Outcome: OutcomeUnknown, Class: "request_too_large", StatusCode: status, Detail: detail}
 	case http.StatusPaymentRequired:
 		return &ProviderError{Outcome: OutcomeRejected, Class: "insufficient_balance", StatusCode: status, Detail: detail}
 	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:

@@ -104,7 +104,7 @@ func (h *handlers) GetCreativeDocument(c *gin.Context, id string, _ GetCreativeD
 }
 
 func (h *handlers) CommandCreativeDocument(c *gin.Context, id string, _ CommandCreativeDocumentParams) {
-	h.creativeWrite(c, "document_id", id, creativedocument.Command)
+	h.creativeWrite(c, "document_id", id, (creativeimagedoc.TileUploads{Media: h.creativeMedia}).Command)
 }
 
 func (h *handlers) TrashCreativeDocument(c *gin.Context, id string, _ TrashCreativeDocumentParams) {

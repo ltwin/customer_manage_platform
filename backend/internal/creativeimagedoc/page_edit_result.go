@@ -62,7 +62,11 @@ func adoptPageEdit(ctx context.Context, tx store.TxAccountScope, p PageRequest, 
 		return nil, err
 	}
 	if len(b.Ops) > 0 {
-		return b.commit(ctx, tx, p.RunStep, p.Base)
+		reads, err := input.reads(plan.Touched)
+		if err != nil {
+			return nil, err
+		}
+		return b.commit(context.WithValue(ctx, pageReadsKey{}, reads), tx, p.RunStep, p.Base)
 	}
 	return struct {
 		Context string `json:"context_id"`
@@ -78,7 +82,7 @@ func (r pageEditResult) compile(ctx context.Context, tx store.TxAccountScope, p 
 	if !r.valid(d.Canvas) {
 		return agentBatch{}, creativeops.ErrValidation
 	}
-	batch := agentBatch{Ops: r.Ops, Touched: plan.Touched}
+	batch := agentBatch{RangeKey: intentRange(p.Selection), Ops: r.Ops, Touched: plan.Touched}
 	sampled := false
 	ops := r.Ops
 	for _, raw := range input.Operations {

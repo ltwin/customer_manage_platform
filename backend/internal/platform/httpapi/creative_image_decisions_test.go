@@ -145,6 +145,32 @@ func TestImageSelectionInputHTTP(t *testing.T) {
 		}
 	}
 
+	// The mask is translated one pixel to the right. A mark at canvas
+	// x=0 misses the inverse, x=1 protects the actual first byte. Both
+	// checks cross a real tile decode outside the database transaction.
+	protect := func(at, face string, x byte) {
+		t.Helper()
+		spans := []byte{x, 0, 0, 0, 1, 0}
+		hash := sha256.Sum256(spans)
+		key := uuid.NewString()
+		proof := post(path, selectionJSON{"kind": "evidence", "revision": at, "read_revision": at,
+			"layer_id": id, "face": face, "session_id": "other", "target_operation_id": key, "coverage": spans,
+			"upload_id": "cov_" + hex.EncodeToString(hash[:])}, true, 200)["input_id"]
+		selectionPosterKey(t, router, token, key)(prefix+"/image-protections"+reader, selectionJSON{
+			"layer_id": id, "face": face, "revision": at, "evidence_id": proof}, true, 200)
+	}
+	history := func(at string, target any, status int) {
+		t.Helper()
+		body := selectionJSON{"history_source_revision": at,
+			"expected":   selectionJSON{"layer:" + id: "5", "canvas": "2", "layer:" + id + ":mask": at},
+			"operations": []selectionJSON{{"op": "set_mask_pixels", "id": id, "manifest_root_id": target}}}
+		post(prefix+"/commands"+reader, body, true, status)
+	}
+	protect("6", "image", 1)
+	protect("6", "mask", 0)
+	history("6", "", 200)
+	protect("7", "mask", 1)
+	history("7", root, 409)
 }
 
 type selectionPost func(string, selectionJSON, bool, int) selectionJSON

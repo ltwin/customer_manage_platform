@@ -54,8 +54,9 @@ type runtimeHandler struct {
 	// legacyToolSchemas is set when the run resumes a checkpoint saved
 	// before the long-running tools offered run_in_background: it keeps the
 	// tool definitions that checkpoint was saved with (agent-tool-background).
-	legacyToolSchemas bool
-	preImageTools     bool
+	legacyToolSchemas  bool
+	preImageTools      bool
+	legacyImageSchemas bool // exact I5 definitions before coordinate_space and typed parameters
 	*adk.BaseChatModelAgentMiddleware
 	service   *Service
 	scope     store.AccountScope
@@ -95,6 +96,8 @@ type runtimeHandler struct {
 	// admitDispatchConsentInTx rechecks their readability without pinning
 	// candidates in creative_message_content_refs.
 	boundRevs []string
+	// Last document overview for this execution only, never checkpointed.
+	overview *llmgateway.ImageInput
 	// boundCompactionIDs are active compaction checkpoints carried by the
 	// request about to be dispatched; admitDispatch rechecks invalidated_at.
 	boundCompactionIDs []string

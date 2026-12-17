@@ -17,6 +17,11 @@ export type UndoEntry = {
   confirmedRevision: number
   // Original single-gesture revision, preserved across undo/redo.
   sourceRevision?: string | null
+  // Unlike the original review source this follows successful reversals,
+  // but never adjacent gestures relinking the same face.
+  historyRevision?: string
+  historyMarker?: string
+  historyConflict?: boolean
   /** Exact per-unit head, either a server revision or a session-private batch marker. */
   unitRevsAfter: Record<string, string>
   // Exact predecessor, including the shared revision of steps in one save.
@@ -27,6 +32,7 @@ export type UndoEntry = {
   // A local gesture can cancel another one without writing this unit at all.
   localOnly?: boolean
   /** Revision before a confirmed merge. Later undo/redo relinking can change unit heads. */
+  copyRevision?: string
   mergeFrom?: string
   restoreUnits?: string[]
   /** Inverse operations to undo (for pixel changes, swaps directly back to previous immutable manifest_root_id with zero reupload!). */
@@ -163,6 +169,8 @@ export class OwnUndoStack {
     if (!entry.localOnly) this.recordOwnRevision(entry.confirmedRevision)
     if (entry.confirmedRevision > 0 && entry.sourceRevision === undefined)
       entry.sourceRevision = String(entry.confirmedRevision)
+    if (entry.confirmedRevision > 0) entry.historyRevision = String(entry.confirmedRevision)
+    else entry.historyMarker = Object.values(entry.unitRevsAfter).find(rev => rev.startsWith('pending:'))
     this.branch()
     this.undoStack.push(entry)
     if (this.undoStack.length > this.maxDepth) {
@@ -190,6 +198,10 @@ export class OwnUndoStack {
         // it. Its receipt belongs to that edit, never to the reversal.
         if (entry.sourceRevision === undefined && marker === 'pending:' + entry.id)
           entry.sourceRevision = confirmed ?? null
+        if (entry.historyMarker === marker) {
+          if (confirmed) entry.historyRevision = confirmed
+          delete entry.historyMarker
+        }
         for (const refs of [entry.unitRevsBefore, entry.unitRevsAfter, entry.readRevs ?? {}]) {
           for (const [unit, rev] of Object.entries(refs)) {
             if (rev !== marker || !revisions[unit]) continue
@@ -225,6 +237,19 @@ export class OwnUndoStack {
     const entry = this.undoStack.findLast((step) => step.id === gesture)
       ?? this.redoStack.findLast((step) => step.id === gesture)
     if (entry) entry.mergeFrom = previous
+  }
+
+  // Do not use a whole pre-merge root for a personal inverse. A burst
+  // needs all of its intermediate roots, so refuse a single-root rewrite.
+  rebaseFace(marker: string, before: ImageState, ops: ImageOperation[], head: Record<string, string>): boolean {
+    const entries = [...this.undoStack, ...this.redoStack].filter(e => Object.values(e.unitRevsAfter).includes(marker))
+    const entry = entries[0]
+    const inverse = buildInverseOps(before, ops)
+    if (entries.length !== 1 || !entry || !inverse || !this.undoStack.includes(entry)) return false
+    entry.inverseOps = inverse.inverseOps
+    entry.forwardOps = ops
+    this.rebaseBatch(marker, head)
+    return true
   }
 
   // A disjoint remote patch can be retained when retrying. It still breaks
@@ -317,6 +342,11 @@ export class OwnUndoStack {
     return true
   }
 
+  blockProtected(direction: HistoryDirection) {
+    const entry = this.steps(direction).at(-1)
+    if (entry) entry.historyConflict = true
+  }
+
   plan(direction: HistoryDirection, head: Readonly<Record<string, string>>,
     actor?: (unit: string, rev: string) => string): UndoDecision {
     const entry = this.steps(direction).at(-1)
@@ -342,6 +372,7 @@ export class OwnUndoStack {
       if (head[unit] !== revision && (direction === 'redo' || unit === 'canvas'))
         return blocked(unit === 'canvas' ? '画布定位已变化' : '读取的来源已变化')
     }
+    if (entry.historyConflict) return blocked('后续操作已保护或使用这部分内容，请核对后处理')
     return { kind: 'apply', entry, expected }
   }
 
@@ -372,6 +403,8 @@ export class OwnUndoStack {
     this.relink(remaining, entry.unitRevsBefore, after)
     target.push({
       ...entry, confirmedRevision: revision, localOnly: revision === 0,
+      historyRevision: revision > 0 ? String(revision) : entry.historyRevision,
+      historyMarker: Object.values(after).find(rev => rev.startsWith('pending:')),
       unitRevsBefore: entry.unitRevsAfter, unitRevsAfter: after,
     })
   }

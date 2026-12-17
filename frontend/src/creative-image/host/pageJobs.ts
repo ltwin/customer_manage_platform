@@ -8,7 +8,7 @@ import { executeLease, type ImageJob, type JobIO } from './jobs.ts'
 import { isTransientImageError } from './transient.ts'
 
 export type ImageJobs = {
-  claim(documentID?: string): Promise<ImageJob | null>
+  claim(documentID?: string, retryRevision?: string): Promise<ImageJob | null>
   run(job: ImageJob, drawing: () => boolean): Promise<unknown>
 }
 
@@ -41,7 +41,7 @@ export function pageImages(account: string, canvas: string, ticker: Ticker): Ima
     transient: isTransientImageError,
   }
   return {
-    async claim(documentID) {
+    async claim(documentID, retryRevision) {
       if (!valid() || !navigator.onLine || failed || performance.now() < retryAt) return null
       capability ??= probe().catch(() => false)
       if (!await capability) {
@@ -51,7 +51,8 @@ export function pageImages(account: string, canvas: string, ticker: Ticker): Ima
       }
       const { job } = await io.claim({
         canvas_id: canvas, document_id: documentID, session_id: session, image_render: 'paint-v1',
-        kinds: ['paint_image', 'transform_image_layer', 'edit_image_doc', 'inspect_image', 'export_image', 'refresh_preview'],
+        ...(retryRevision && { retry_preview_revision: retryRevision }),
+        kinds: retryRevision ? ['refresh_preview'] : ['paint_image', 'transform_image_layer', 'edit_image_doc', 'inspect_image', 'export_image', 'refresh_preview'],
       }, AbortSignal.timeout(15_000))
       return job
     },

@@ -81,16 +81,23 @@ func (t *imageDocumentTool) Info(context.Context) (*schema.ToolInfo, error) {
 	desc := ""
 	switch t.name {
 	case readImageDocTool:
-		desc = "读取分层图像。只可编辑返回的 detail_ids 内图层，只有目录时用 layer_ids 分批取详情。预览可能落后，写入后重新读取。"
+		desc = "读取分层图像。只可编辑返回的 detail_ids 内图层，只有目录时用 layer_ids 分批取详情。写入后重新读取结构。preview_behind 为真时不要反复轮询旧图，需要核实实际画面时可用 inspect_image（若提供），否则说明预览版本。"
+		desc += " 先核对 events、recent_decisions 的作者和目标。has_more 时继续读取，history_gap 时停止写入。不要自动重做创作者已撤回或拒绝的处理，不从一次决定推断长期偏好。"
+		p["after_event"] = &schema.ParameterInfo{Type: schema.String, Desc: "接续 next_event，默认从确认已读处开始，不能跳页"}
+		p["changes_run_id"] = &schema.ParameterInfo{Type: schema.String, Desc: "读取同一对话的运行产物与决定"}
+		p["cursor"] = &schema.ParameterInfo{Type: schema.String, Desc: "同一产物清单的 next_cursor"}
+		p["resolution_id"] = &schema.ParameterInfo{Type: schema.String, Desc: "仅解释创作者指定的冲突、目标、版本和可用策略"}
 		p["layer_ids"] = &schema.ParameterInfo{Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}}
 		p["include_preview"] = &schema.ParameterInfo{Type: schema.Boolean, Desc: "视觉模型可请求预览，默认仅结构"}
 	case editImageDocTool:
 		desc = "在已读取图像中按顺序原子编辑 1 至 64 项。每项含 op。支持 rename(title)、update_layers(layers，每项含 id 和修改属性)、add_layers(layers，每项含 kind、name，可给 key 并用 $key 引用)、translate(ids,dx,dy)、duplicate_layers(id)、reparent_layers(ids,destination)、group(ids,name)、ungroup(id)、remove_layers(ids)、mask(id,mask)、resize_canvas(canvas,shift_x,shift_y)。opacity 和 fill_opacity 取 0 到 1。调整层示例 add_layers 的 layers 填 [{\"kind\":\"adjustment\",\"name\":\"提亮\",\"adjustment\":{\"type\":\"brightness_contrast\",\"version\":1,\"settings\":{\"brightness\":12,\"contrast\":0}}}]。仅限选区时单独新增一个顶层调整层，系统自动附加选区蒙版。删除操作分开提交，等待创作者确认。冲突后重新读取。"
 		desc += " 保持画布页面打开即可在 add_layers 新建的像素层设置 fill_neutral:true 填充混合模式中性色，或在同批操作中对 $key 画画。还可执行 select(shape:rect/ellipse/lasso/all/none/invert/undo/redo/shared,rect/points/mode/feather/input_id), set_context(ids,face,tool,brush,foreground,background,viewport), sample(id?,face?,x,y,size), fill/bucket/gradient/invert/brush/erase/burn/dodge(id,face?,color?,seed?,line?,samples?,settings?), mask(id,from_selection:true,invert?), load_mask/apply_mask/copy_selection(id), merge(ids?省略合并可见), crop(rect,discard_pixels?), place(content_revision_id来自本画布节点,title?), transform(id,dx,dy,rotation_deg,scale_x,scale_y)。"
 		desc += " 代码绘画可单独执行 repaint(id,face,params,mode)，mode 取 single 单面、group 完整组或 copy 另建组。先读取全组详情，需无临时选区，不能突破限定。"
+		desc += " 仅在创作者明确要求时，可单独执行 revert_run 或 reapply_run，需 run_id、plan_id、read_token、scope（entries 或 run）、keys，整轮先读完清单，使用末页凭据并等待确认。代办只允许单独 resolve_conflict(resolution_id,strategy:apply_proposal)，先读取并解释冲突，提示在红膜中排除保护区，等待创作者核对并授权。口头描述不授予像素权限。代办会暂停等待，成功回执 authorization 表示创作者已确认且服务端已校验指定范围。不得据此推测保护区的具体内容。"
 		p["operations"] = &schema.ParameterInfo{Type: schema.Array, Required: true, ElemInfo: &schema.ParameterInfo{Type: schema.Object}}
 	case paintImageTool:
 		desc = "使用最多 64KiB 的 JS 模块，export default ({width,height,params,random})=>ops。params_schema 为数值参数名到 {min,max,step} 的映射，params 同键，seed 为 uint32。ops 可为 [{op:fill,color:16777215,opacity:1}]（op 字符串），或 {layers:[{key,name,blend,opacity,ops,mask?:{default:255,ops}}]} 最多16个新图层。支持 fill、linear/radial(from,to,colors)、stroke(brush 取 hard/soft，radius,color,points 为 [x,y,pressure] 数组)，每项须带 opacity，蒙版只用灰色。禁止访问网络、时间和其他随机源。指定 layer_id 仅接受单面数组。"
+		desc += " 图层 key 用唯一英文标识，blend 例如 screen。渐变只含 op、from、to、colors、opacity，起终点为画幅内不同的 [x,y]，colors 恰好两个 24 位 RGB 整数，蒙版用 0x000000 至 0xffffff 的等通道灰色，default 仅 0 或 255。所有层与蒙版的填充和渐变合计最多 8 个。透明度取 0 到 1。"
 		p["code"] = &schema.ParameterInfo{Type: schema.String, Required: true}
 		p["params"] = &schema.ParameterInfo{Type: schema.Object, Required: true}
 		p["params_schema"] = &schema.ParameterInfo{Type: schema.Object, Required: true}
@@ -118,6 +125,12 @@ func (t *imageDocumentTool) Info(context.Context) (*schema.ToolInfo, error) {
 		p["title"] = &schema.ParameterInfo{Type: schema.String}
 		p["matte_color"] = &schema.ParameterInfo{Type: schema.String}
 	}
+	if t.h == nil || !t.h.legacyImageSchemas {
+		desc = imageToolSchema(t.name, desc, p)
+		if t.name == editImageDocTool && t.h != nil && t.h.service != nil && t.h.service.imagePages == nil {
+			desc = structureOnlySchema(p)
+		}
+	}
 	if imageBackgroundKey(t.name) {
 		desc = t.h.offerBackground(desc, p)
 	}
@@ -131,23 +144,29 @@ func (t *imageDocumentTool) InvokableRun(ctx context.Context, raw string, _ ...t
 	}
 	var fields map[string]json.RawMessage
 	if creativeops.Decode([]byte(raw), &fields) != nil {
-		return "", errToolArguments
+		return "", refuseTool("请使用 JSON 对象传参，省略不用的字段")
 	}
 	if _, present := fields["run_in_background"]; present && !imageBackgroundKey(t.name) {
-		return "", errToolArguments
+		return "", creativeops.Explain(errToolArguments, "此工具仅支持前台执行，请省略 run_in_background")
 	}
 	for k, v := range fields {
 		if strings.ToLower(k) != k || string(v) == "null" {
-			return "", errToolArguments
+			return "", refuseTool("请使用小写参数名，省略不用的字段，不要传 null")
 		}
 	}
 	s := creativeimagedoc.RunStep{DocumentID: stringArgument(raw, "document_id"), RunID: t.h.held.RunID, StepID: step}
 	if s.DocumentID == "" || !exactDocumentID(fields["document_id"], s.DocumentID) {
-		return "", errToolArguments
+		return "", refuseTool("请填写当前画布上图像文档的 document_id 字符串")
+	}
+	if t.name != readImageDocTool {
+		var rev creativeops.Revision
+		if json.Unmarshal(fields["based_on_revision"], &rev) != nil || rev < 1 {
+			return "", refuseTool("请先调用 read_image_doc，再将返回的 revision 字符串原样传入 based_on_revision")
+		}
 	}
 	result, err := t.invoke(ctx, s, raw)
 	if err != nil {
-		return "", imageRefusal(err)
+		return "", imageRefusal(t.name, err)
 	}
 	return result, nil
 }
@@ -156,9 +175,17 @@ func exactDocumentID(raw json.RawMessage, want string) bool {
 	var id string
 	return json.Unmarshal(raw, &id) == nil && id == want
 }
-func imageRefusal(err error) error {
+func imageRefusal(name string, err error) error {
+	var rect *creativeimagedoc.InspectRectError
 	var public creativeops.Public
 	switch {
+	case errors.As(err, &rect):
+		result, _ := json.Marshal(map[string]any{
+			"success": false, "code": "invalid_rect", "message": rect.Reason,
+			"canvas":                      map[string]int{"width": rect.Width, "height": rect.Height},
+			"supported_coordinate_spaces": []string{"pixel", "normalized"},
+		})
+		return &structuredRefusal{result: string(result)}
 	case errors.As(err, &public):
 		return err
 	case errors.Is(err, creativedocument.ErrNotFound), errors.Is(err, creativedocument.ErrTrashed), errors.Is(err, store.ErrCreativeAccessDenied), errors.Is(err, creativecanvas.ErrTargetChanged):
@@ -168,7 +195,7 @@ func imageRefusal(err error) error {
 	case errors.Is(err, creativeimagedoc.ErrAgentPageRequired):
 		return refuseTool("当前编辑器尚未提供该页面操作，未写入任何改动")
 	case errors.Is(err, creativeops.ErrValidation):
-		return refuseTool("请核对图层、锁定状态和操作参数，整批均未写入")
+		return refuseTool("%s", imageArgumentHint(name))
 	}
 	return err
 }
@@ -188,11 +215,7 @@ func (t *imageDocumentTool) invoke(ctx context.Context, s creativeimagedoc.RunSt
 }
 
 func (h *runtimeHandler) readImageDocument(ctx context.Context, s creativeimagedoc.RunStep, raw string) (string, error) {
-	var in struct {
-		Doc     string   `json:"document_id"`
-		Preview bool     `json:"include_preview"`
-		IDs     []string `json:"layer_ids"`
-	}
+	var in creativeimagedoc.AgentReadRequest
 	if err := creativeops.Decode([]byte(raw), &in); err != nil {
 		return "", err
 	}
@@ -209,7 +232,7 @@ func (h *runtimeHandler) readImageDocument(ctx context.Context, s creativeimaged
 			return err
 		}
 		preview := in.Preview && h.held.Model.Capability.ImageInput && h.service.images != nil && consentHas(consent, "image_preview")
-		out, err = creativeimagedoc.AgentReadInTx(ctx, tx, s, in.IDs, preview, h.service.limits.ToolResultBytes-1024)
+		out, err = creativeimagedoc.ReadForAgentInTx(ctx, tx, s, in, preview, h.service.limits.ToolResultBytes-1024)
 		return err
 	})
 	if err != nil {

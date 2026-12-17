@@ -30,6 +30,10 @@ type reviewedWrite struct {
 	Root, RegionRoot, Operation, Agent string
 }
 
+func (w *reviewedWrite) withCandidate() bool {
+	return w.Action == "manual" || (w.Action == "delegate" && w.Strategy == "apply_proposal" && w.Candidate != nil)
+}
+
 func (w *reviewedWrite) validate() error {
 	if w.At < 1 || w.ID == "" || w.Doc == "" || !slices.Contains([]string{"propose", "delegate", "revoke", "manual", "apply_proposal", "keep_current", "save_copy"}, w.Action) {
 		return creativeops.ErrValidation
@@ -44,7 +48,7 @@ func (w *reviewedWrite) validate() error {
 	if w.Agent != "" && w.Action == "keep_current" && w.Region != "" && w.Candidate == nil {
 		return nil
 	}
-	if w.Action == "manual" {
+	if w.withCandidate() {
 		if string(w.Candidate) != "null" && (json.Unmarshal(w.Candidate, &w.Root) != nil || !rootID.MatchString(w.Root)) {
 			return creativeops.ErrValidation
 		}
@@ -72,9 +76,8 @@ func (w *reviewedWrite) allowed(r reviewRecord) error {
 			return ErrResolutionStale
 		}
 	case "revoke":
-		if r.State != "delegated" {
-			return ErrResolutionStale
-		}
+		// The locked phase also accepts a refusal of a pending request.
+		return nil
 	case "delegate":
 		if r.Pixel == nil || r.CopyOnly {
 			return store.ErrCreativeAccessDenied
@@ -129,7 +132,7 @@ func (s TileUploads) decideReview(ctx context.Context, scope store.AccountScope,
 	if agent != "" {
 		key += "." + digest(agent)
 	}
-	if w.Action == "manual" {
+	if w.withCandidate() {
 		exec := creativeops.Executor{}
 		if receipt, err := exec.LookupCommandLocked(ctx, scope, key, c); !errors.Is(err, creativeops.ErrNotFound) {
 			return receipt, err
@@ -186,7 +189,7 @@ func (w *reviewedWrite) verify(ctx context.Context, scope store.AccountScope, s 
 		return ErrResolutionStale
 	}
 	// Delegation never grants even uncontested pixels outside the mask.
-	if w.Agent != "" {
+	if w.Agent != "" || w.Action == "delegate" {
 		coverage = [][]byte{{255}}
 	}
 	return s.VerifyReviewedPixels(ctx, scope, *r.Pixel, w.Root, w.RegionRoot, r.protect(canvas, coverage))
@@ -228,6 +231,9 @@ func (w *reviewedWrite) apply(ctx context.Context, tx store.TxAccountScope, op s
 	if err != nil {
 		return creativeops.Outcome{}, err
 	}
+	if err = w.bindResolutionGrant(ctx, tx, &r, seq, cur.Revision); err != nil {
+		return creativeops.Outcome{}, err
+	}
 	result, err := w.publish(ctx, tx, cur, r)
 	if err != nil {
 		return creativeops.Outcome{}, err
@@ -259,7 +265,7 @@ func (w *reviewedWrite) recheck(ctx context.Context, tx store.TxAccountScope, cu
 	if err != nil {
 		return err
 	}
-	if w.Action == "manual" && (root != w.RegionRoot || r.Operation != w.Operation) {
+	if w.withCandidate() && (root != w.RegionRoot || r.Operation != w.Operation) {
 		return ErrResolutionStale
 	}
 	return nil
@@ -327,6 +333,11 @@ func (w *reviewedWrite) replace(ctx context.Context, tx store.TxAccountScope, d 
 		*target = r.Proposal
 		return nil
 	}
+	// A fully retained face is a decision only. Even clearing the
+	// clean flag here would publish a spurious pixel revision.
+	if r.Face == "image" && target.Root == w.Root || r.Face == "mask" && target.Mask != nil && target.Mask.Root == w.Root {
+		return nil
+	}
 	bounds := Bounds{}
 	if w.Root != "" {
 		m, err := readManifest(ctx, tx, w.Root)
@@ -386,7 +397,10 @@ func (w *reviewedWrite) command(ctx context.Context, tx store.TxAccountScope, cu
 }
 
 func (result reviewResult) finish(ctx context.Context, tx store.TxAccountScope, r reviewRecord, w reviewedWrite, op string, seq, previous int64) (creativeops.Outcome, error) {
-	n, err := tx.Update(ctx, "creative_image_resolutions", "state=$2,operation_id=$3,grantee=NULLIF($4,''),region_id=NULLIF($5,''),strategy=NULLIF($6,'')", "id=$7 AND operation_id=$8 AND expires_at>clock_timestamp()", result.State, op, w.Run, w.Region, w.Strategy, r.ID, r.Operation)
+	if result.State != "delegated" {
+		r.Grant = nil
+	}
+	n, err := tx.Update(ctx, "creative_image_resolutions", "plan=$9,state=$2,operation_id=$3,grantee=NULLIF($4,''),region_id=NULLIF($5,''),strategy=NULLIF($6,'')", "id=$7 AND operation_id=$8 AND expires_at>clock_timestamp()", result.State, op, w.Run, w.Region, w.Strategy, r.ID, r.Operation, r.reviewPlan)
 	if err != nil {
 		return creativeops.Outcome{}, err
 	}

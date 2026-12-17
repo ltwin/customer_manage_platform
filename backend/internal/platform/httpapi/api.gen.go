@@ -777,6 +777,7 @@ func (e CreativeAgentInstructionSegmentCommand) Valid() bool {
 const (
 	CreativeAgentInstructionSegmentTypeCommand    CreativeAgentInstructionSegmentType = "command"
 	CreativeAgentInstructionSegmentTypeContentRef CreativeAgentInstructionSegmentType = "content_ref"
+	CreativeAgentInstructionSegmentTypeImageRef   CreativeAgentInstructionSegmentType = "image_ref"
 	CreativeAgentInstructionSegmentTypeSceneRef   CreativeAgentInstructionSegmentType = "scene_ref"
 	CreativeAgentInstructionSegmentTypeSkillRef   CreativeAgentInstructionSegmentType = "skill_ref"
 	CreativeAgentInstructionSegmentTypeText       CreativeAgentInstructionSegmentType = "text"
@@ -788,6 +789,8 @@ func (e CreativeAgentInstructionSegmentType) Valid() bool {
 	case CreativeAgentInstructionSegmentTypeCommand:
 		return true
 	case CreativeAgentInstructionSegmentTypeContentRef:
+		return true
+	case CreativeAgentInstructionSegmentTypeImageRef:
 		return true
 	case CreativeAgentInstructionSegmentTypeSceneRef:
 		return true
@@ -864,6 +867,7 @@ func (e CreativeAgentMessageBlockCommand) Valid() bool {
 const (
 	CreativeAgentMessageBlockTypeCommand        CreativeAgentMessageBlockType = "command"
 	CreativeAgentMessageBlockTypeContentRef     CreativeAgentMessageBlockType = "content_ref"
+	CreativeAgentMessageBlockTypeImageRef       CreativeAgentMessageBlockType = "image_ref"
 	CreativeAgentMessageBlockTypeNotice         CreativeAgentMessageBlockType = "notice"
 	CreativeAgentMessageBlockTypeReference      CreativeAgentMessageBlockType = "reference"
 	CreativeAgentMessageBlockTypeSceneRef       CreativeAgentMessageBlockType = "scene_ref"
@@ -879,6 +883,8 @@ func (e CreativeAgentMessageBlockType) Valid() bool {
 	case CreativeAgentMessageBlockTypeCommand:
 		return true
 	case CreativeAgentMessageBlockTypeContentRef:
+		return true
+	case CreativeAgentMessageBlockTypeImageRef:
 		return true
 	case CreativeAgentMessageBlockTypeNotice:
 		return true
@@ -2207,6 +2213,39 @@ func (e CreativeImageExportTargetJobKind) Valid() bool {
 	case CreativeImageExportTargetJobKindExportImage:
 		return true
 	case CreativeImageExportTargetJobKindInspectImage:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageForwardPayloadFace.
+const (
+	CreativeImageForwardPayloadFaceImage CreativeImageForwardPayloadFace = "image"
+	CreativeImageForwardPayloadFaceMask  CreativeImageForwardPayloadFace = "mask"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageForwardPayloadFace enum.
+func (e CreativeImageForwardPayloadFace) Valid() bool {
+	switch e {
+	case CreativeImageForwardPayloadFaceImage:
+		return true
+	case CreativeImageForwardPayloadFaceMask:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageForwardPayloadKind.
+const (
+	Forward CreativeImageForwardPayloadKind = "forward"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageForwardPayloadKind enum.
+func (e CreativeImageForwardPayloadKind) Valid() bool {
+	switch e {
+	case Forward:
 		return true
 	default:
 		return false
@@ -5986,16 +6025,16 @@ func (e GetCreativeImagePaintSourceParamsImageRender) Valid() bool {
 
 // Defines values for GetCreativeImagePaintSourceParamsFace.
 const (
-	Image GetCreativeImagePaintSourceParamsFace = "image"
-	Mask  GetCreativeImagePaintSourceParamsFace = "mask"
+	GetCreativeImagePaintSourceParamsFaceImage GetCreativeImagePaintSourceParamsFace = "image"
+	GetCreativeImagePaintSourceParamsFaceMask  GetCreativeImagePaintSourceParamsFace = "mask"
 )
 
 // Valid indicates whether the value is a known member of the GetCreativeImagePaintSourceParamsFace enum.
 func (e GetCreativeImagePaintSourceParamsFace) Valid() bool {
 	switch e {
-	case Image:
+	case GetCreativeImagePaintSourceParamsFaceImage:
 		return true
-	case Mask:
+	case GetCreativeImagePaintSourceParamsFaceMask:
 		return true
 	default:
 		return false
@@ -6881,6 +6920,15 @@ type CreativeAgentInstructionSegment struct {
 	// DocumentId scene_ref 引用的场景文档 ID。
 	DocumentId *string `json:"document_id,omitempty"`
 
+	// ImageDocumentId image_ref 引用的当前画布内图像文档 ID。
+	ImageDocumentId *string `json:"image_document_id,omitempty"`
+
+	// LayerIds image_ref 的图层，省略表示整份图像文档。每条消息最多引用 5 份图像文档。
+	LayerIds *[]string `json:"layer_ids,omitempty"`
+
+	// Mask 仅 image_ref 指向单个图层的蒙版时传 true。
+	Mask *bool `json:"mask,omitempty"`
+
 	// ObjectIds scene_ref 引用的物件，不可重复；省略表示引用整个场景。上限按单个片段计算， 同一场景的多个片段各自计。
 	ObjectIds *[]string `json:"object_ids,omitempty"`
 
@@ -6986,6 +7034,9 @@ type CreativeAgentMessageBlock struct {
 	// Command command 块的命令名
 	Command *CreativeAgentMessageBlockCommand `json:"command,omitempty"`
 
+	// ImageRef 正文图像文档引用的发送时快照。layers 为空表示整份文档，仅定位，不授予权限。
+	ImageRef *CreativeAgentMessageImageRef `json:"image_ref,omitempty"`
+
 	// RefId 定位一个内容修订或工具结果；本身不授予任何权限
 	RefId *string `json:"ref_id,omitempty"`
 
@@ -7018,6 +7069,18 @@ type CreativeAgentMessageBody struct {
 		Name      string `json:"name"`
 	} `json:"tool_calls,omitempty"`
 	ToolName *string `json:"tool_name,omitempty"`
+}
+
+// CreativeAgentMessageImageRef 正文图像文档引用的发送时快照。layers 为空表示整份文档，仅定位，不授予权限。
+type CreativeAgentMessageImageRef struct {
+	DocumentId string `json:"document_id"`
+	Layers     []struct {
+		Id   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"layers"`
+	Mask     *bool  `json:"mask,omitempty"`
+	Revision string `json:"revision"`
+	Title    string `json:"title"`
 }
 
 // CreativeAgentMessagePage defines model for CreativeAgentMessagePage.
@@ -7191,6 +7254,9 @@ type CreativeAgentRunPayload struct {
 	ImageContext *struct {
 		DocumentId string   `json:"document_id"`
 		LayerIds   []string `json:"layer_ids"`
+
+		// ResolutionId 由冲突面板传入。仅允许解释或申请代办该冲突，不能用普通图像编辑代替。
+		ResolutionId *string `json:"resolution_id,omitempty"`
 
 		// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 		Revision         CreativeRevision                          `json:"revision"`
@@ -8021,8 +8087,14 @@ type CreativeDocumentCommandPayload struct {
 	Expected *CreativeDocumentExpectedUnits `json:"expected,omitempty"`
 
 	// ExpectedRevision 只用于整份 restore，预期的文档当前修订号；其他批次不得出现。
-	ExpectedRevision *CreativeRevision           `json:"expected_revision,omitempty"`
-	Operations       []CreativeDocumentOperation `json:"operations"`
+	ExpectedRevision *CreativeRevision `json:"expected_revision,omitempty"`
+
+	// HistorySourceRevision 图像个人撤销或重做的源动作版本，服务端在文档锁内从该动作事件起复查保护和读取依赖。
+	HistorySourceRevision *CreativeRevision           `json:"history_source_revision,omitempty"`
+	Operations            []CreativeDocumentOperation `json:"operations"`
+
+	// RebaseEventSeq 图像前向合并试算时的事件序号，提交时在锁内复核。
+	RebaseEventSeq *string `json:"rebase_event_seq,omitempty"`
 }
 
 // CreativeDocumentCommandRequest defines model for CreativeDocumentCommandRequest.
@@ -9013,6 +9085,25 @@ type CreativeImageExportTargetExpectedMime string
 // CreativeImageExportTargetJobKind defines model for CreativeImageExportTarget.JobKind.
 type CreativeImageExportTargetJobKind string
 
+// CreativeImageForwardPayload defines model for CreativeImageForwardPayload.
+type CreativeImageForwardPayload struct {
+	Face    CreativeImageForwardPayloadFace `json:"face"`
+	Kind    CreativeImageForwardPayloadKind `json:"kind"`
+	LayerId string                          `json:"layer_id"`
+
+	// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	Revision CreativeRevision `json:"revision"`
+
+	// UploadId 已上传的候选清单，空串表示擦除为默认值
+	UploadId string `json:"upload_id"`
+}
+
+// CreativeImageForwardPayloadFace defines model for CreativeImageForwardPayload.Face.
+type CreativeImageForwardPayloadFace string
+
+// CreativeImageForwardPayloadKind defines model for CreativeImageForwardPayload.Kind.
+type CreativeImageForwardPayloadKind string
+
 // CreativeImageHueRange 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
 type CreativeImageHueRange = []int
 
@@ -9039,7 +9130,14 @@ type CreativeImageInputRequest struct {
 // CreativeImageInputResult defines model for CreativeImageInputResult.
 type CreativeImageInputResult struct {
 	ExpiresAt time.Time `json:"expires_at"`
-	InputId   string    `json:"input_id"`
+	Forward   *struct {
+		EventSeq       string `json:"event_seq"`
+		ManifestRootId string `json:"manifest_root_id"`
+
+		// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+		Revision CreativeRevision `json:"revision"`
+	} `json:"forward,omitempty"`
+	InputId string `json:"input_id"`
 }
 
 // CreativeImageLayer 调整层只含参数和可选蒙版。pixel_bounds 各项为 0，无图像根、变换源、像素锁或透明锁，不能用作剪贴基底。
@@ -9317,7 +9415,9 @@ type CreativeImageResolutionDecisionPayload struct {
 	Action CreativeImageResolutionDecisionPayloadAction `json:"action"`
 
 	// AtRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
-	AtRevision      CreativeRevision                                `json:"at_revision"`
+	AtRevision CreativeRevision `json:"at_revision"`
+
+	// CandidateRootId 手工合并或授权代办匹配的局部候选，空面显式传 null。
 	CandidateRootId nullable.Nullable[string]                       `json:"candidate_root_id,omitempty"`
 	RegionInputId   *string                                         `json:"region_input_id,omitempty"`
 	RunId           *string                                         `json:"run_id,omitempty"`
@@ -12258,7 +12358,10 @@ type ImageJobClaim struct {
 	DocumentId  *string                  `json:"document_id,omitempty"`
 	ImageRender ImageJobClaimImageRender `json:"image_render"`
 	Kinds       []ImageJobKind           `json:"kinds"`
-	SessionId   string                   `json:"session_id"`
+
+	// RetryPreviewRevision 仅用于用户主动重试已停止自动更新的预览。须指定文档，并且 kinds 仅含 refresh_preview。只认领这一版一次。
+	RetryPreviewRevision *CreativeRevision `json:"retry_preview_revision,omitempty"`
+	SessionId            string            `json:"session_id"`
 }
 
 // ImageJobClaimImageRender defines model for ImageJobClaim.ImageRender.
@@ -16900,6 +17003,32 @@ func (t *CreativeImageInputPayload) MergeCreativeImageEvidencePayload(v Creative
 	return err
 }
 
+// AsCreativeImageForwardPayload returns the union data inside the CreativeImageInputPayload as a CreativeImageForwardPayload
+func (t CreativeImageInputPayload) AsCreativeImageForwardPayload() (CreativeImageForwardPayload, error) {
+	var body CreativeImageForwardPayload
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageForwardPayload overwrites any union data inside the CreativeImageInputPayload as the provided CreativeImageForwardPayload
+func (t *CreativeImageInputPayload) FromCreativeImageForwardPayload(v CreativeImageForwardPayload) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageForwardPayload performs a merge with any union data inside the CreativeImageInputPayload, using the provided CreativeImageForwardPayload
+func (t *CreativeImageInputPayload) MergeCreativeImageForwardPayload(v CreativeImageForwardPayload) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t CreativeImageInputPayload) MarshalJSON() ([]byte, error) {
 	b, err := t.union.MarshalJSON()
 	return b, err
@@ -18267,7 +18396,7 @@ type ServerInterface interface {
 	// 校验原图像素并暂存可复用的独立分块，不创建文档修订
 	// (POST /creative/documents/{id}/image-import)
 	ImportCreativeImageSource(c *gin.Context, id string, params ImportCreativeImageSourceParams)
-	// 冻结明确共享的选区或暂存笔迹覆盖证据
+	// 冻结共享选区、暂存笔迹覆盖证据或试算并发编辑的合并结果
 	// (POST /creative/documents/{id}/image-inputs)
 	CreateCreativeImageInput(c *gin.Context, id string, params CreateCreativeImageInputParams)
 	// 列出文档进行中的图像任务

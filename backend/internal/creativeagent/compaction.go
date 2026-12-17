@@ -535,7 +535,7 @@ func transcriptLine(role string, body Body, library, withSceneRefs bool) string 
 			b.WriteString(text)
 		case "content_ref":
 			b.WriteString(referenceLabel(block.RefID))
-		case "scene_selection", "scene_ref":
+		case "scene_selection", "scene_ref", "image_ref":
 			b.WriteString(historySceneLine(block, withSceneRefs))
 		}
 	}

@@ -31,7 +31,7 @@ export function AgentQueue({
       {paused && (
         <div className="cc-agent-queue-paused" role="status">
           <span>已暂停，不会自动发出</span>
-          {!items[0]?.sceneUnavailable && (
+          {!items[0]?.sceneUnavailable && !items[0]?.imageUnavailable && (
             <button type="button" disabled={locked} onClick={onResume}>
               继续发送
             </button>
@@ -50,15 +50,15 @@ export function AgentQueue({
                 <span className="cc-agent-queue-state">发送中</span>
               ) : (
                 <>
-                  {item.sceneUnavailable ? (
+                  {item.sceneUnavailable || item.imageUnavailable ? (
                     <button
                       type="button"
                       disabled={locked}
                       aria-disabled={draftOccupied || undefined}
-                      title={draftOccupied ? '先处理输入框里正在写的消息' : '移回输入框更换场景引用'}
+                      title={draftOccupied ? '先处理输入框里正在写的消息' : item.imageUnavailable ? '移回输入框确认图像和操作范围' : '移回输入框更换引用'}
                       onClick={() => onRestore(item)}
                     >
-                      重新选择引用
+                      {item.imageUnavailable ? '重新确认图像' : '重新选择引用'}
                     </button>
                   ) : reason !== null && (
                     // 不能插队时仍可聚焦、可悬停，原因写在提示里。

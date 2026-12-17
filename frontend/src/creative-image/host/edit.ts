@@ -75,7 +75,7 @@ function isTool(v: unknown): v is ImageToolID {
   return typeof v === 'string' && Object.hasOwn(toolOperations, v)
 }
 
-function update(ctx: RunEditContext, r: Render, op: Input) {
+function update(ctx: RunEditContext, r: Render, op: Input, source: 'current' | 'replay' = 'current') {
   const old = ctx.snapshot(ctx.token)
   const tool = op.tool ?? old.tool
   check(isTool(tool))
@@ -88,7 +88,7 @@ function update(ctx: RunEditContext, r: Render, op: Input) {
     viewport: view ? { panX: num(view.panX), panY: num(view.panY), zoom: num(view.zoom) } : undefined,
     foreground: str(op.foreground ?? old.foreground), background: str(op.background ?? old.background),
     brush: op.brush && isBrushTool(tool) ? { ...old.brushes[tool], ...object(op.brush) } : undefined,
-  })
+  }, source)
 }
 
 async function select(ctx: RunEditContext, r: Render, op: Input) {
@@ -231,7 +231,8 @@ export async function edit(r: Render) {
     for (const raw of history) {
       const op = object(raw)
       check(op.op === 'select' || op.op === 'set_context' || op.op === 'load_mask')
-      await candidates(ctx, r, op)
+      if (op.op === 'set_context') update(ctx, r, op, 'replay')
+      else await select(ctx, r, op)
     }
     let sampled: string | undefined
     for (const raw of input.operations) {

@@ -57,6 +57,7 @@ func (s AgentSelection) restrictAdjustment(ctx context.Context, tx store.TxAccou
 	if err != nil {
 		return agentBatch{}, err
 	}
+	b.RangeKey = intentRange(&s)
 	b.Ops = []json.RawMessage{raw}
 	_, touched, _, err := runOps(ctx, cur, b.Ops)
 	if err != nil {

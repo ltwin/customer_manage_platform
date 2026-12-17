@@ -15,6 +15,7 @@ import (
 )
 
 type EditPlanSummary struct {
+	Strategy   string   `json:"strategy,omitempty"`
 	ID         string   `json:"resolution_id"`
 	At         string   `json:"at_revision"`
 	Run        string   `json:"run_id"`
@@ -89,6 +90,11 @@ func proposeEditPlan(ctx context.Context, tx store.TxAccountScope, s RunStep, in
 	if err != nil {
 		return out, err
 	}
+	return parkEditSummary(ctx, tx, s, in, b, cur, plan)
+}
+
+func parkEditSummary(ctx context.Context, tx store.TxAccountScope, s RunStep, in AgentEdit, b agentBatch, cur creativedocument.Current, plan *EditPlanSummary) (AgentEditResult, error) {
+	out := AgentEditResult{DocumentID: s.DocumentID, Status: "awaiting_approval"}
 	plan.Run = s.RunID
 	fp, err := in.fingerprint()
 	if err != nil {

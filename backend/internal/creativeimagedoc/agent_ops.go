@@ -24,6 +24,8 @@ var agentLayerKey = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`)
 // Touched includes dependencies beyond the document command's writes (e.g.
 // source pixels for a copy). The caller checks them against the read receipt.
 type agentBatch struct {
+	Effects     []string
+	RangeKey    string
 	Ops         []json.RawMessage
 	LayerIDs    []string
 	Touched     []string
@@ -67,6 +69,10 @@ func compileAgentOps(ctx context.Context, cur creativedocument.Current, operatio
 			return agentBatch{}, err
 		}
 		if err := p.step(raw); err != nil {
+			var public creativeops.Public
+			if errors.As(err, &public) {
+				return agentBatch{}, creativeops.Explain(err, "第 %d 项：%s", i+1, public.PublicMessage())
+			}
 			if errors.Is(err, creativeops.ErrValidation) {
 				return agentBatch{}, creativeops.Explain(creativeops.ErrValidation, "第 %d 项无效，请核对参数、已读图层和锁定状态", i+1)
 			}
@@ -123,6 +129,14 @@ func (p *agentCompiler) step(raw json.RawMessage) error {
 	name, _ := fields["op"].(string)
 	// The page protocol owns nested tool settings, including the same
 	// camel-cased pressure and viewport properties as the manual editor.
+	if changed, err := expandAdjustmentSettings(fields); err != nil {
+		return err
+	} else if changed {
+		raw, err = json.Marshal(fields)
+		if err != nil {
+			return err
+		}
+	}
 	if name == "add_layers" && neutralRequested(fields) {
 		return errImagePageRequired
 	}
@@ -285,7 +299,10 @@ func (p *agentCompiler) finish(ctx context.Context, cur creativedocument.Current
 			ids = append(ids, id)
 		}
 	}
-	return agentBatch{Ops: ops, LayerIDs: ids, Touched: slices.Sorted(maps.Keys(p.touched)), Destructive: p.destructive}, nil
+	return agentBatch{
+		Effects: p.fieldEffects(cur.Title, result.Layers),
+		Ops:     ops, LayerIDs: ids, Touched: slices.Sorted(maps.Keys(p.touched)), Destructive: p.destructive,
+	}, nil
 }
 
 func (p *agentCompiler) touchFaces(l Layer) {

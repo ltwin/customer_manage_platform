@@ -357,7 +357,7 @@ test('undo of a submitted merge restores layers once, including when queued befo
   assert.equal((await session.undo()).applied, true)
   release()
   await waitFor(() => !session.hasUnsaved)
-  assert.deepEqual(calls[1], { expected: { layers: '2', 'layer:joined': '2', 'layer:joined:pixels': '2' },
+  assert.deepEqual(calls[1], { history_source_revision: '2', expected: { layers: '2', 'layer:joined': '2', 'layer:joined:pixels': '2' },
     operations: [{ op: 'restore_units', from_revision: '1', units: ['layers'] }] })
   assert.equal(session.snapshot().projected!.layers[1]!.mask!.manifest_root_id, 'before-mask')
   assert.equal(session.snapshot().projected!.layers[1]!.clipped, true)
@@ -365,6 +365,7 @@ test('undo of a submitted merge restores layers once, including when queued befo
   await waitFor(() => !session.hasUnsaved)
   assert.equal((await session.undo()).applied, true)
   await waitFor(() => !session.hasUnsaved)
+  assert.deepEqual(calls.map(call => call.history_source_revision), [undefined, '2', '3', '4'])
   assert.deepEqual(calls[3]!.operations, [{ op: 'restore_units', from_revision: '3', units: ['layers'] }])
 })
 

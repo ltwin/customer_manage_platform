@@ -135,3 +135,16 @@ test('手修后撤销由服务端恢复原始来源，不允许普通命令注�
   assert.equal(session.snapshot().projected?.layers[0]?.paint_source?.clean, true)
   session.dispose()
 })
+
+test('副本利用空位或越过完整的锁定剪贴链，撤销不改变水印', () => {
+  for (const parent_id of [null, 'group']) for (const order of [1, 5]) {
+    const base = { ...state, layers: [{ ...layer, parent_id },
+      { ...layer, id: 'watermark', parent_id, order, locked_position: true },
+      { ...layer, id: 'clip', parent_id, order: order + 1, clipped: true }] }
+    const ops = [{ ...op, new_layer_id: 'copy' }]
+    const next = applyImageOps(base, ops)
+    assert.equal(next.layers.find(l => l.id === 'copy')?.order, order === 1 ? 3 : 1)
+    assert.deepEqual(next.layers.slice(0, 3), base.layers)
+    assert.deepEqual(applyImageOps(next, buildInverseOps(base, ops)!.inverseOps), base)
+  }
+})

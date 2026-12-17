@@ -4,7 +4,11 @@ import { characterOf } from '../assets/character.ts'
 
 // 助手正文里的一处场景引用：不带物件就是整个场景。标题和物件名是插入时的显示用，
 // 发送时服务端会重新读一次并冻结。
+// The existing draft store uses "scenes" for inline document references.
+// Absent image means a legacy 3D scene. objectIDs are local to this document.
 export type SceneRefDraft = {
+  image?: true
+  mask?: true
   documentID: string
   title: string
   objectIDs: string[]

@@ -418,6 +418,24 @@ func TestImageRunChangesHTTP(t *testing.T) {
 		t.Fatal(result)
 	}
 	stageStroke(uuid.NewString(), "4", 409)
+	inverse := func(source, at string, status int) {
+		t.Helper()
+		post(path+"/commands?image_render=adjustments-v2", selectionJSON{
+			"history_source_revision": source,
+			"expected":                selectionJSON{"canvas": "1", key: "2", key + ":pixels": at},
+			"operations":              []any{selectionJSON{"op": "set_layer_pixels", "id": id, "manifest_root_id": "", "pixel_bounds": creativeimagedoc.Bounds{}}},
+		}, true, status)
+	}
+	// The other page's stamp changes only seq. The inverse must fail
+	// under the same document lock, without publishing an action or receipt.
+	protectID = uuid.NewString()
+	proofID = stageStroke(protectID, "6", 200)
+	same := selectionPosterKey(t, router, token, protectID)(path+"/image-protections?image_render=adjustments-v2", selectionJSON{
+		"layer_id": id, "face": "image", "revision": "6", "evidence_id": proofID}, true, 200)
+	inverse("6", "6", 409)
+	if got := read(); got["current_revision"] != "6" || got["event_seq"] != same["seq"] {
+		t.Fatal(got)
+	}
 	// A protected A cannot be adopted after another writer has read A
 	// to create B, even though A's pixel root itself did not change.
 	readID := uuid.NewString()
@@ -432,6 +450,69 @@ func TestImageRunChangesHTTP(t *testing.T) {
 		t.Fatal(latest)
 	}
 
+	// On a fresh document the first reversal publishes a linked action.
+	// A protection granted on that revision fences the redo too.
+	doc, run = create()
+	path = "documents/" + doc
+	post(path+"/commands?image_render=adjustments-v2", selectionJSON{"expected": selectionJSON{"layers": "1"}, "operations": []any{selectionJSON{"op": "add_layers", "layers": []creativeimagedoc.Layer{a}}}}, true, 200)
+	writePixels := func(at, source string, status int) {
+		t.Helper()
+		body := selectionJSON{"expected": selectionJSON{"canvas": "1", key: "2", key + ":pixels": at},
+			"operations": []any{selectionJSON{"op": "set_layer_pixels", "id": id, "manifest_root_id": root, "pixel_bounds": bounds}}}
+		if source != "" {
+			body["history_source_revision"] = source
+		}
+		post(path+"/commands?image_render=adjustments-v2", body, true, status)
+	}
+	writePixels("2", "", 200)
+	inverse("3", "3", 200)
+	protectID = uuid.NewString()
+	proofID = stageStroke(protectID, "4", 200)
+	selectionPosterKey(t, router, token, protectID)(path+"/image-protections?image_render=adjustments-v2", selectionJSON{
+		"layer_id": id, "face": "image", "revision": "4", "evidence_id": proofID}, true, 200)
+	writePixels("4", "4", 409)
+	if got := read(); got["current_revision"] != "4" {
+		t.Fatal(got)
+	}
+	// A staged protection has no priority over an already adopted
+	// reversal. Whichever acquires the lock first, only one may publish.
+	writePixels("4", "", 200)
+	protectID = uuid.NewString()
+	proofID = stageStroke(protectID, "5", 200)
+	protectCmd := creativeCommand(t, selectionJSON{"document_id": doc, "layer_id": id, "face": "image", "revision": "5", "evidence_id": proofID})
+	protectCmd.OperationID = protectID
+	reverseCmd := creativeCommand(t, selectionJSON{
+		"document_id": doc, "history_source_revision": "5", "expected": selectionJSON{"canvas": "1", key: "2", key + ":pixels": "5"},
+		"operations": []any{selectionJSON{"op": "set_layer_pixels", "id": id, "manifest_root_id": "", "pixel_bounds": creativeimagedoc.Bounds{}}},
+	})
+	protected := make(chan error, 1)
+	go func() {
+		_, err := creativeimagedoc.ProtectStroke(ctx, scope, protectCmd)
+		protected <- err
+	}()
+	_, reverseErr := creativedocument.Command(ctx, scope, reverseCmd)
+	protectErr := <-protected
+	if (protectErr == nil) == (reverseErr == nil) || !errors.Is(errors.Join(protectErr, reverseErr), creativeimagedoc.ErrResolutionStale) {
+		t.Fatal("expected one winner", protectErr, reverseErr)
+	}
+	// A published batch B can contain several local gestures. A link
+	// to B is insufficient to cross it until *all* its effects are undone.
+	doc, run = create()
+	path = "documents/" + doc
+	post(path+"/commands?image_render=adjustments-v2", selectionJSON{"expected": selectionJSON{"layers": "1"}, "operations": []any{selectionJSON{"op": "add_layers", "layers": []creativeimagedoc.Layer{a}}}}, true, 200)
+	manual("2", "opacity", .8)
+	manual("3", "opacity", .6)
+	undoOpacity := func(source, at string, opacity float64, status int) {
+		t.Helper()
+		post(path+"/commands?image_render=adjustments-v2", selectionJSON{
+			"history_source_revision": source, "expected": selectionJSON{key: at},
+			"operations": []any{selectionJSON{"op": "update_layers", "layers": []selectionJSON{{"id": id, "opacity": opacity}}}},
+		}, true, status)
+	}
+	undoOpacity("4", "4", .7, 200)
+	undoOpacity("3", "5", 1, 409)
+	undoOpacity("4", "5", .8, 200)
+	undoOpacity("3", "6", 1, 200)
 	// A whole restore by the same run fences earlier actions too.
 	doc, run = create()
 	path = "documents/" + doc

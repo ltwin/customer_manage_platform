@@ -55,6 +55,10 @@ type sourceEncoder struct {
 }
 
 func (e *sourceEncoder) wire(raw []byte, w, h int) ([]byte, error) {
+	return e.encode(raw, w, h, 1)
+}
+
+func (e *sourceEncoder) encode(raw []byte, w, h int, code byte) ([]byte, error) {
 	e.out.Reset()
 	var header [tileHeaderSize]byte
 	e.out.Write(header[:])
@@ -71,7 +75,7 @@ func (e *sourceEncoder) wire(raw []byte, w, h int) ([]byte, error) {
 	}
 	wire := bytes.Clone(e.out.Bytes())
 	copy(wire, "LTI1")
-	wire[4], wire[5], wire[6] = 1, 1, 1
+	wire[4], wire[5], wire[6] = 1, code, 1
 	le := binary.LittleEndian
 	le.PutUint16(wire[8:], uint16(w))
 	le.PutUint16(wire[10:], uint16(h))

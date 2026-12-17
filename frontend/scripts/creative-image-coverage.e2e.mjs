@@ -82,6 +82,44 @@ try {
         ...attrs,
       })
       let revisionEpoch = 0
+      // Compare actual 4x/8x cards across a tile seam, odd edges, alpha
+      // and mask feather. Only the reference scene has its full-size bytes.
+      const { downsampleR8ToMip, downsampleRgbaToMip } = await import('/src/creative-image/workers/mip.ts')
+      const previewBounds = { x:0, y:0, width:1019, height:257 }
+      const previewScene = async cached => {
+        const roots = new Map()
+        for (const format of ['rgba8','r8']) {
+          const tiles = []
+          for (let tx=0;tx<2;tx++) {
+            const tileID = 'preview-' + cached + format + tx
+            const width = tx ? 507 : 512
+            const bytes = Uint8Array.from({ length:width*257*(format==='r8'?1:4) },
+              (_,i)=>(i*233+(i>>2)+tx*37)&255)
+            if (cached) {
+              const ds = format==='r8'?downsampleR8ToMip:downsampleRgbaToMip
+              const card = ds(bytes,width,257,2)
+              pool.cacheViewportMip({accountID:'coverage-test',tileID,mip:2},card.pixels,card.width,card.height,format)
+              // Same single worker. Wait for the previous write to finish.
+              await pool.fetchAndDecodeTile(null,{ cleanCache:{accountID:'coverage-test',tileID},downsampleMip:2 })
+            } else engine.putLocalTilePixels(tileID,bytes,width,257,format)
+            tiles.push({tx,ty:0,tile_id:tileID})
+          }
+          roots.set(format,{bounds:previewBounds,tile_edge:512,pixel_format:format,tiles})
+        }
+        const layer0 = layer('rgba8',0,{pixel_bounds:previewBounds,
+          mask:{ ...mask, manifest_root_id:'r8', feather:6, density:.82 }})
+        return { revisionEpoch:++revisionEpoch,canvasWidth:1019,canvasHeight:257,layers:[layer0],manifests:roots }
+      }
+      const exact = await previewScene(false), compact = await previewScene(true)
+      for (const edge of [250,120]) {
+        const ref = await engine.renderPreviewRGBA(exact,edge)
+        const got = await engine.renderPreviewRGBA(compact,edge)
+        if (!ref.rgba.some(v=>v) || ref.rgba.length!==got.rgba.length || ref.rgba.some((v,i)=>v!==got.rgba[i]))
+          throw new Error('Compact preview did not match original pixels at edge '+edge)
+      }
+      const exported = await engine.readbackCompositedBand(compact,0,63,250,63)
+        .then(()=>true, e=>!String(e).includes('fixture requested an external tile'))
+      if (exported) throw new Error('Exact export incorrectly read the compact preview')
       const render = async (layers) => {
         const scene = { revisionEpoch: ++revisionEpoch, canvasWidth: 1024, canvasHeight: 8, layers, manifests }
         engine.setScene(scene)

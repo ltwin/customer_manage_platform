@@ -99,19 +99,32 @@ func (sc ReadTxAccountScope) ImageEvents(ctx context.Context, doc string, first 
 }
 
 func (sc AccountScope) imageEvents(ctx context.Context, doc string, first int64, limit int) ([]ImageEventRow, error) {
+	return sc.eventRows(ctx, doc, first, limit, "e.revision >= $3 ORDER BY e.seq DESC")
+}
+
+// ImageEventsAfter uses the document sequence index, including decisions
+// and protection events that did not advance the revision.
+func (sc TxAccountScope) ImageEventsAfter(ctx context.Context, doc string, seq int64, limit int) ([]ImageEventRow, error) {
+	return sc.scope.eventRows(ctx, doc, seq, limit, "e.seq > $3 ORDER BY e.seq")
+}
+
+func (sc TxAccountScope) ImageDecisionsThrough(ctx context.Context, doc string, seq int64, limit int) ([]ImageEventRow, error) {
+	return sc.scope.eventRows(ctx, doc, seq, limit, "e.seq <= $3 AND (e.decision_run_id IS NOT NULL OR e.resolution_id IS NOT NULL) ORDER BY e.seq DESC")
+}
+
+func (sc AccountScope) eventRows(ctx context.Context, doc string, first int64, limit int, clause string) ([]ImageEventRow, error) {
 	if sc.accountID == "" {
 		return nil, ErrEmptyAccountScope
 	}
 	rows, err := sc.execRunner().Query(ctx, `
- SELECT e.seq,e.revision,e.kind,COALESCE(e.action_id,''),COALESCE(a.actor_kind,'photographer'),
-        COALESCE(a.run_id,''),COALESCE(e.decision_run_id,''),COALESCE(e.decision_scope,''),
+ SELECT e.seq,e.revision,e.kind,COALESCE(e.action_id,''),COALESCE(a.actor_kind,CASE WHEN e.decision_actor_run_id IS NULL THEN 'photographer' ELSE 'agent' END),
+        COALESCE(a.run_id,e.decision_actor_run_id,''),COALESCE(e.decision_run_id,''),COALESCE(e.decision_scope,''),
         a.checked_units,a.changed_units,a.removed_units,e.target_action_ids,a.operations,
         COALESCE(p.layer_id,''),COALESCE(p.face,''),p.sample_revision IS NOT NULL,a.field_writes,a.hard_reads,COALESCE(e.resolution_id,'')
  FROM creative_image_collaboration_events e
  LEFT JOIN creative_image_actions a USING(account_id,document_id,action_id)
  LEFT JOIN creative_image_evidence p ON (e.account_id,e.document_id,e.seq)=(p.account_id,p.document_id,p.event_seq)
- WHERE e.account_id=$1 AND e.document_id=$2 AND e.revision >= $3
- ORDER BY e.seq DESC LIMIT $4`, sc.accountID, doc, first, limit)
+ WHERE e.account_id=$1 AND e.document_id=$2 AND `+clause+` LIMIT $4`, sc.accountID, doc, first, limit)
 	if err != nil {
 		return nil, err
 	}

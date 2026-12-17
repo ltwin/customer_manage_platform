@@ -563,7 +563,8 @@ export function RunTurn({ runID, imageRunControl }: { runID: string; imageRunCon
         const target = imageDecisionPlan(block, runID, finished)
         if (!target) return null
         const title = canvas?.nodes.find(node => node.data.document_id === target.documentID)?.metadata.title
-        return <ImagePlanCard key={target.plan.resolution_id} account={account} title={title} {...target} />
+        return <ImagePlanCard key={target.plan.resolution_id} account={account} title={title} {...target}
+          composer={target.documentID === imageRunControl?.documentID ? imageRunControl.composer : undefined} />
       })}
       {imageRunControl && imageWrites.length > 0 &&
         <ImageRunLink runID={runID} active={imageWrites.some(b => b.state === 'running' || blockTask(b)?.state === 'running')}

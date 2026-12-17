@@ -138,6 +138,13 @@ function browserTransport(account: string): ImageSessionTransport {
     batchGetManifests: (ids, signal) => batchGetImageManifests(ids, signal),
     command: (id, opID, createdAt, payload, keepalive, reader) =>
       commandImageDocument(account, id, opID, createdAt, payload, keepalive, reader),
+    mergeFace: async (id, revision, layer, face, root, signal) => {
+      const { forward } = await createImageInput(account, id, {
+        operation_id: crypto.randomUUID(), client_created_at: new Date().toISOString(),
+        payload: { kind: 'forward', revision, layer_id: layer, face, upload_id: root },
+      }, signal)
+      return forward
+    },
     stageEvidence: async (id, key, created, target, e, signal) => {
       const hash = await sha256Hex(coverageBytes(e.encoded))
       signal.throwIfAborted()

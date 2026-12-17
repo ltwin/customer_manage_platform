@@ -11,6 +11,7 @@ import (
 )
 
 type AgentRead struct {
+	AgentCollaboration
 	paint           map[paintAddress]PaintDetail
 	SourceNodeID    string                `json:"source_node_id,omitempty"`
 	DocumentID      string                `json:"document_id"`
@@ -87,11 +88,11 @@ func (out *AgentRead) layer(l Layer, detail bool) map[string]any {
 func (out *AgentRead) project(d DocumentState, ids []string, limit int) error {
 	requested := map[string]bool{}
 	if ids != nil && len(ids) == 0 {
-		return creativeops.ErrValidation
+		return creativeops.Explain(creativeops.ErrValidation, "layer_ids 不能为空数组，读取目录请省略该字段")
 	}
 	for _, id := range ids {
 		if requested[id] || !layerID.MatchString(id) {
-			return creativeops.ErrValidation
+			return creativeops.Explain(creativeops.ErrValidation, "layer_ids 需使用目录返回的图层 ID，不能重复")
 		}
 		requested[id] = true
 	}
@@ -104,7 +105,7 @@ func (out *AgentRead) project(d DocumentState, ids []string, limit int) error {
 		out.Layers = append(out.Layers, out.layer(l, detail))
 	}
 	if len(requested) != 0 {
-		return creativeops.ErrValidation
+		return creativeops.Explain(creativeops.ErrValidation, "部分图层已不在当前文档，请省略 layer_ids 重新读取目录")
 	}
 	raw, err := json.Marshal(out)
 	if err != nil || len(raw) <= limit {
@@ -178,6 +179,11 @@ func (out *AgentRead) changes(ctx context.Context, tx store.TxAccountScope, run 
 }
 
 func AgentReadInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, ids []string, preview bool, limit int) (AgentRead, error) {
+	return ReadForAgentInTx(ctx, tx, s, AgentReadRequest{IDs: ids}, preview, limit)
+}
+
+func ReadForAgentInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, in AgentReadRequest, preview bool, limit int) (AgentRead, error) {
+	ids := in.IDs
 	out := AgentRead{DocumentID: s.DocumentID, Layers: []map[string]any{}, DetailIDs: []string{}, Changes: []agentChange{}}
 	cur, err := lockRun(ctx, tx, s.DocumentID, s.RunID)
 	if err != nil {
@@ -201,6 +207,9 @@ func AgentReadInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, ids 
 		if ok {
 			out.SourceNodeID = d.Origin.NodeID
 		}
+	}
+	if err = out.collaboration(ctx, tx, s, cur, in, seq, limit); err != nil {
+		return out, err
 	}
 	if err = out.changes(ctx, tx, s.RunID); err != nil {
 		return out, err

@@ -621,9 +621,13 @@ export type ImageResolutionRequest = components['schemas']['CreativeImageResolut
 
 export async function startResolution(account: string, doc: string, body: ImageResolutionStartRequest, signal: AbortSignal) {
   const receipt = await imageDecision<ImageResolutionResult>(account, doc, 'image-resolutions', body, signal)
-  const path = documentPath(doc) + '/image-resolutions/' + encodeURIComponent(receipt.resolution_id)
+  return getResolution(account, doc, receipt.resolution_id, body.payload.at_revision, signal)
+}
+
+export async function getResolution(account: string, doc: string, id: string, at: string, signal: AbortSignal) {
+  const path = documentPath(doc) + '/image-resolutions/' + encodeURIComponent(id)
   const review = await read<ImageResolution>(imageRenderPath(path), signal)
-  if (review.resolution_id !== receipt.resolution_id || review.at_revision !== body.payload.at_revision ||
+  if (review.resolution_id !== id || review.at_revision !== at ||
       currentAccount() !== account) throw new Error('对比版本已变化，请重新查看')
   return review
 }

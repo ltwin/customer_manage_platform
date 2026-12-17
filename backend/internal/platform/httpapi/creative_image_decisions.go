@@ -7,7 +7,7 @@ import (
 )
 
 func (h *handlers) CreateCreativeImageInput(c *gin.Context, id string, _ CreateCreativeImageInputParams) {
-	h.creativeWrite(c, "document_id", id, creativeimagedoc.CreateEditInput)
+	h.creativeWrite(c, "document_id", id, (creativeimagedoc.TileUploads{Media: h.creativeMedia}).CreateEditInput)
 }
 
 func (h *handlers) CreateCreativeImageProtection(c *gin.Context, id string, _ CreateCreativeImageProtectionParams) {

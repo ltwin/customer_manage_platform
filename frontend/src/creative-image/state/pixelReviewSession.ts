@@ -6,9 +6,25 @@ import { sha256Hex } from '../workers/lti1.ts'
 import { resolvePixelFace, type ResolutionCell } from '../workers/pixelResolution.ts'
 import type { TileWorkerPool } from '../workers/pool.ts'
 import { SharedSelection, type ShareBinding } from './editRegion.ts'
+import { localTileID, type LocalTile } from './localPixels.ts'
+import type { Selection } from './selection.ts'
 import { indexProtection, ReviewMask, visibleConflict, type PixelReviewPlan } from './pixelReview.ts'
 
-export type ReviewInput = { tabID?: string; pixel: PixelReviewPlan; binding: ShareBinding; state: ImageState; pool: TileWorkerPool; manifests?: ReadonlyMap<string, ImageManifest> }
+// Never restore brush gestures against a different selection or another grant.
+const selectionKeys = new WeakMap<Selection, string>()
+function selectionKey(selection: Selection) {
+  const id = selectionKeys.get(selection) ?? crypto.randomUUID()
+  selectionKeys.set(selection, id)
+  return id
+}
+
+export type LocalReviewPreview = {
+  image: ImageState
+  manifests: ReadonlyMap<string, ImageManifest>
+  blocks: ReadonlyMap<string, LocalTile>
+}
+
+export type ReviewInput = { delegate?: boolean; selection?: Selection | null; tabID?: string; pixel: PixelReviewPlan; binding: ShareBinding; state: ImageState; pool: TileWorkerPool; manifests?: ReadonlyMap<string, ImageManifest> }
 
 export async function preparePixelReview(input: ReviewInput, signal: AbortSignal) {
   const { binding, pixel, state, pool } = input
@@ -39,7 +55,9 @@ export async function preparePixelReview(input: ReviewInput, signal: AbortSignal
     }
   }
   const io = { load, pool, signal, protection }
-  const mask = new ReviewMask()
+  const ceiling = input.delegate ? input.selection ?? undefined : undefined
+  if (ceiling && (ceiling.width !== width || ceiling.height !== height)) throw new Error('选区与图像尺寸不符')
+  const mask = new ReviewMask(ceiling)
   const { conflictPixels } = await resolvePixelFace(plan, {
     ...io,
     // Preview is read-only. Discard this manifest, retain only the conflict planes.
@@ -51,16 +69,58 @@ export async function preparePixelReview(input: ReviewInput, signal: AbortSignal
       return 'preview'
     },
   })
-  const fingerprint = JSON.stringify([account, input.tabID, documentID, canvasID, nodeID, revision, layerID, face, width, height, pixel])
+  const identity = [account, input.tabID, documentID, canvasID, nodeID, revision, layerID, face, width, height, pixel]
+  if (input.delegate) identity.push(binding.sessionID, ceiling && selectionKey(ceiling))
+  const fingerprint = JSON.stringify(identity)
   const key = 'image-review-' + await sha256Hex(new TextEncoder().encode(fingerprint))
   check()
+
+  // A delegated operation keeps even uncontested changes outside the painted
+  // mask. Manual merge still combines independent edits automatically.
+  const merge = { ...io, region: mask.region, protection: input.delegate ? () => 'all' as const : protection }
+  async function preview(): Promise<LocalReviewPreview> {
+    check()
+    const blocks = new Map<string, LocalTile>()
+    const { manifest } = await resolvePixelFace(plan, {
+      ...merge,
+      async stage(cell, { pixels }) {
+        if (!pixels.some(v => v !== pixel.default)) return null
+        const { width, height, format, tx, ty } = cell
+        const { wire, sha256 } = await pool.encodeTile(pixels, width, height, format)
+        check()
+        const id = localTileID(sha256, width, height, format)
+        // Retain only encoded bytes. The comparison compositor rehydrates
+        // visible blocks via its local path, with no tickets or dirty writes.
+        if (!blocks.has(id)) blocks.set(id, { tx, ty, width, height, format, block: {
+          hash: sha256,
+          loadPreview: async () => {
+            check()
+            return (await pool.decodeTile(wire, { expectedWidth: width, expectedHeight: height, expectedFormat: format })).pixels
+          },
+        } })
+        return id
+      },
+    })
+    check()
+    const next = new Map(manifests)
+    const root = manifest ? 'local-review-' + crypto.randomUUID() : undefined
+    if (root && manifest) next.set(root, manifest)
+    const layers = state.layers.map(layer => {
+      if (layer.id !== layerID) return layer
+      if (face === 'mask' && layer.mask) return { ...layer, mask: { ...layer.mask, manifest_root_id: root } }
+      if (face !== 'image') throw new Error('目标蒙版已变化')
+      return { ...layer, manifest_root_id: root, pixel_bounds: manifest?.bounds ?? { x: 0, y: 0, width: 0, height: 0 } }
+    })
+    return { image: { ...state, layers }, blocks, manifests: next }
+  }
 
   // Re-evaluate the same immutable inputs, never a refreshed head. No staged
   // tile becomes visible until the subsequent decision is validated and adopted.
   async function stage() {
     check()
+    if (input.delegate && !mask.selected().length) throw new Error('请先涂入要授权的范围')
     const result = await resolvePixelFace(plan, {
-      ...io, region: mask.region,
+      ...merge,
       async stage(cell, { pixels }) {
         if (!pixels.some(v => v !== pixel.default)) return null
         const { width, height, format, tx, ty } = cell
@@ -74,7 +134,7 @@ export async function preparePixelReview(input: ReviewInput, signal: AbortSignal
       },
     })
     check()
-    if (result.conflictPixels !== conflictPixels) throw new Error('冲突范围已变化，请重新对比')
+    if (!input.delegate && result.conflictPixels !== conflictPixels) throw new Error('冲突范围已变化，请重新对比')
     const m = result.manifest
     const candidate_root_id = m && await createImageManifest({
       document_id: documentID, bounds: m.bounds, tile_edge: m.tile_edge, pixel_format: m.pixel_format, put: m.tiles,
@@ -94,5 +154,5 @@ export async function preparePixelReview(input: ReviewInput, signal: AbortSignal
       draft.remove()
     }
   }
-  return { mask, key, stage, conflictPixels }
+  return { mask, key, stage, preview, conflictPixels }
 }

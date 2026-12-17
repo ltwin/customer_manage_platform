@@ -19,11 +19,15 @@ func (p *runPlan) checkDependencies(head DocumentState) {
 	reads := map[string]*RunBlock{}
 	entries := map[string]*RunEntry{}
 	for i := range p.Entries {
-		entries[p.Entries[i].Key] = &p.Entries[i]
+		entries[p.Entries[i].event.ID] = &p.Entries[i]
 	}
 	for i := len(p.events) - 1; i >= 0; i-- {
 		ev := p.events[i]
-		if ev.DecisionRun == p.RunID {
+		// A reviewed change is the new source for its own entry and
+		// an outside write for siblings. Ordinary inverse batches are
+		// already accounted for by the active/reverted entry ordering.
+		reviewed := ev.DecisionRun == p.RunID && ev.ResolutionID != "" && ev.ID != ""
+		if ev.DecisionRun == p.RunID && !reviewed {
 			continue
 		}
 		b := &RunBlock{"changed_by_others", decimal(ev.Revision), ev.Actor}
@@ -34,14 +38,14 @@ func (p *runPlan) checkDependencies(head DocumentState) {
 		if ev.Kind == "unknown" || ev.Sampled || (ev.Kind == "protection" && ev.Layer == "") {
 			foreign.mark("*", nil, b)
 		}
-		if ev.Run == p.RunID && ev.Actor == "agent" {
+		if reviewed || ev.Run == p.RunID && ev.Actor == "agent" {
 			if e := entries[ev.ID]; e != nil {
 				e.checkDependencies(head, foreign, later, reads)
-				if e.Blocked == nil && paint != nil && len(e.Units) == 1 && len(e.event.FieldWrites) == 0 && slices.Contains(e.event.Operations, "update_layers") {
-					e.Blocked = paint
-				}
+				e.applyPaintBarrier(paint)
 			}
-			continue
+			if !reviewed {
+				continue
+			}
 		}
 		if paints(ev.Changed) || ev.Layer != "" {
 			paint = b
@@ -49,6 +53,13 @@ func (p *runPlan) checkDependencies(head DocumentState) {
 		foreign.includeEvent(ev, reads, b)
 	}
 	p.finishDependencies()
+}
+
+// Older property writes may lack field-level evidence.
+func (e *RunEntry) applyPaintBarrier(paint *RunBlock) {
+	if paint != nil && e.Blocked == nil && len(e.Units) == 1 && len(e.event.FieldWrites) == 0 && slices.Contains(e.event.Operations, "update_layers") {
+		e.Blocked = paint
+	}
 }
 
 func (p *runPlan) finishDependencies() {
@@ -186,7 +197,7 @@ type decisionKey struct{}
 
 func (e *RunEntry) source(ctx context.Context, head DocumentState, forward bool, read func(int64) (creativedocument.Current, error)) (creativedocument.Current, error) {
 	baseRev, rev := e.event.Revision, e.event.Revision-1
-	if forward {
+	if forward != (e.event.Kind == "revert" && e.event.ID != e.Key) {
 		baseRev, rev = rev, baseRev
 	}
 	src, err := read(rev)
@@ -275,6 +286,7 @@ type decisionInput struct {
 	Scope      string               `json:"scope"`
 	Action     string               `json:"action"`
 	Keys       []string             `json:"keys"`
+	agent      string
 }
 
 func DecideRun(ctx context.Context, scope store.AccountScope, c creativeops.Command) (creativeops.Receipt, error) {
@@ -335,7 +347,7 @@ func (p *runPlan) decide(ctx context.Context, tx store.TxAccountScope, op string
 	}
 	seq++
 	if len(selected) > 0 && in.Action != "keep" {
-		rev, err = p.writeInverse(ctx, tx, selected, in.Action == "reapply")
+		rev, err = p.writeInverse(ctx, tx, selected, in.Action == "reapply", in.agent)
 		if err != nil {
 			return creativeops.Outcome{}, err
 		}
@@ -360,6 +372,9 @@ func (p *runPlan) recordDecision(ctx context.Context, tx store.TxAccountScope, o
 	// decision-only event for a keep, a seal, or a zero net effect.
 	if rev == p.head.Revision {
 		err = tx.Insert(ctx, "creative_image_collaboration_events", []string{"document_id", "revision", "seq", "kind", "operation_id", "decision_run_id", "decision_scope", "target_action_ids"}, p.DocumentID, rev, seq, in.Action, op, p.RunID, in.Scope, in.Keys)
+		if err == nil && in.agent != "" {
+			_, err = tx.Update(ctx, "creative_image_collaboration_events", "decision_actor_run_id=$4", "document_id=$2 AND seq=$3", p.DocumentID, seq, in.agent)
+		}
 		if err == nil {
 			err = tx.NotifyImageChange(ctx, p.DocumentID)
 		}
@@ -373,7 +388,7 @@ func (p *runPlan) recordDecision(ctx context.Context, tx store.TxAccountScope, o
 	return err
 }
 
-func (p *runPlan) writeInverse(ctx context.Context, tx store.TxAccountScope, selected []*RunEntry, forward bool) (int64, error) {
+func (p *runPlan) writeInverse(ctx context.Context, tx store.TxAccountScope, selected []*RunEntry, forward bool, agent string) (int64, error) {
 	r, err := p.simulate(ctx, selected, forward, func(rev int64) (creativedocument.Current, error) {
 		return creativedocument.ReadAtInTx(ctx, tx, p.DocumentID, TypeKey, rev)
 	})
@@ -401,6 +416,10 @@ func (p *runPlan) writeInverse(ctx context.Context, tx store.TxAccountScope, sel
 	if err != nil {
 		return 0, err
 	}
-	result, err := creativedocument.CommandInTx(context.WithValue(ctx, decisionKey{}, r), tx, creativedocument.Photographer, raw)
+	actor := creativedocument.Photographer
+	if agent != "" {
+		actor = creativedocument.Actor{Kind: "agent", RunID: &agent}
+	}
+	result, err := creativedocument.CommandInTx(context.WithValue(ctx, decisionKey{}, r), tx, actor, raw)
 	return int64(result.Revision), err
 }

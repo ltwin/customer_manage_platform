@@ -1,6 +1,7 @@
 package creativeimagedoc
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"maps"
@@ -162,6 +163,44 @@ func replaceRepaints(d *DocumentState, faces []repaintFace) error {
 	return nil
 }
 
+// Reserve consecutive slots above a complete clipping chain. Consume
+// gaps before shifting any peer. If the shift would reach a locked
+// layer, retry above that chain instead. Mirrored by copyAnchor in TS.
+func insertPaintSlots(d *DocumentState, anchor Layer, count int) int {
+	var peers []*Layer
+	for i := range d.Layers {
+		l := &d.Layers[i]
+		if mergeParent(l.Parent) == mergeParent(anchor.Parent) && l.Order > anchor.Order {
+			peers = append(peers, l)
+		}
+	}
+	slices.SortFunc(peers, func(a, b *Layer) int { return cmp.Compare(a.Order, b.Order) })
+	order := anchor.Order
+	start := 0
+	for {
+		for start < len(peers) && peers[start].Clipped {
+			order = peers[start].Order
+			start++
+		}
+		end := start
+		for end < len(peers) && peers[end].Order <= order+count+end-start {
+			if peers[end].Locked || peers[end].PositionLocked {
+				break
+			}
+			end++
+		}
+		if end < len(peers) && peers[end].Order <= order+count+end-start {
+			order = peers[end].Order
+			start = end + 1
+			continue
+		}
+		for i, l := range peers[start:end] {
+			l.Order = order + count + i + 1
+		}
+		return order
+	}
+}
+
 func insertPaintGroup(d *DocumentState, faces []repaintFace) ([]paintOutput, error) {
 	anchor := faces[0].layer
 	var outputs []paintOutput
@@ -178,27 +217,7 @@ func insertPaintGroup(d *DocumentState, faces []repaintFace) ([]paintOutput, err
 			outputs[len(outputs)-1].Mask = true
 		}
 	}
-	// Insert above the complete clipping chain, even for a sparse order.
-	order := anchor.Order
-	for {
-		var next *Layer
-		for i := range d.Layers {
-			l := &d.Layers[i]
-			if mergeParent(l.Parent) == mergeParent(anchor.Parent) && l.Order > order && (next == nil || next.Order > l.Order) {
-				next = l
-			}
-		}
-		if next == nil || !next.Clipped {
-			break
-		}
-		order = next.Order
-	}
-	for i := range d.Layers {
-		l := &d.Layers[i]
-		if mergeParent(l.Parent) == mergeParent(anchor.Parent) && l.Order > order {
-			l.Order += len(outputs)
-		}
-	}
+	order := insertPaintSlots(d, anchor, len(outputs))
 	for _, f := range faces {
 		if f.Face != "image" {
 			continue

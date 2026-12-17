@@ -30,6 +30,7 @@ type reviewStart struct {
 // referenced revisions. Never persist (or accept from the browser) a full
 // replacement image, a dependency list, or a caller-selected inverse.
 type reviewPlan struct {
+	Grant                                    *resolutionGrant `json:",omitempty"`
 	Doc, ID, Key, Run, Direction, Unit, Face string
 	At, Seq                                  int64
 	Base, Proposal                           Layer
@@ -67,9 +68,11 @@ func (in reviewStart) timeline(ctx context.Context, tx store.TxAccountScope, cur
 		}
 		for _, e := range p.Entries {
 			if e.Key == in.Key && e.Status != "pending" && e.reverted == (in.Direction == "redo") {
-				i := slices.IndexFunc(p.events, func(ev store.ImageEventRow) bool { return ev.ID == e.Key })
+				i := slices.IndexFunc(p.events, func(ev store.ImageEventRow) bool { return ev.ID == e.event.ID })
 				if i >= 0 {
-					return p.events[i:], nil
+					timeline := slices.Clone(p.events[i:])
+					timeline[0] = e.event
+					return timeline, nil
 				}
 			}
 		}
@@ -155,6 +158,9 @@ func reviewLayer(ctx context.Context, tx store.TxAccountScope, doc, id string, r
 func (in reviewStart) build(ctx context.Context, tx store.TxAccountScope, cur creativedocument.Current, events []store.ImageEventRow) (reviewPlan, error) {
 	e := events[0]
 	p := reviewPlan{Doc: in.Doc, ID: "res_" + uuid.NewString(), At: cur.Revision, Run: in.Run, Direction: in.Direction, Key: e.ID}
+	if in.Run != "" {
+		p.Key = in.Key
+	}
 	if e.Revision <= 1 || len(e.Changed) != 1 || len(e.Removed) != 0 || e.Kind == "restore" || e.Kind == "unknown" {
 		return p, ErrResolutionStale
 	}
@@ -174,7 +180,7 @@ func (in reviewStart) build(ctx context.Context, tx store.TxAccountScope, cur cr
 		return p, ErrResolutionStale
 	}
 	b, v := e.Revision, e.Revision-1
-	if in.Direction == "redo" {
+	if (in.Direction == "redo") != (in.Run != "" && e.Kind == "revert" && e.DecisionRun == in.Run) {
 		b, v = v, b
 	}
 	before, err := reviewLayer(ctx, tx, in.Doc, id, b)

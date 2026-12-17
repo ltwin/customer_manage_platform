@@ -108,7 +108,7 @@ self.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
         const controller = new AbortController()
         activeRead = { id: req.id, controller }
         const mip = req.downsampleMip ?? 0
-        const reduced = mip >= 2 && req.cleanCache ? { ...req.cleanCache, mip } : undefined
+        const reduced = mip >= 2 && req.cleanCache ? { ...req.cleanCache, mip: 2 } : undefined
         let fromCleanCache = false
         let wire: Uint8Array | null = null
         let decoded: Omit<DecodedLti1Tile, 'sha256'> | null = null
@@ -131,14 +131,20 @@ self.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
         // Fit-to-window scans can exceed the full-resolution cache budget.
         // Never lend a reduced tile to picking, editing or exact export.
         if (!decoded && reduced) {
-          const cached = await opfs.getClean(reduced).catch(() => null)
-          if (cached) {
-            const dimension = (n?: number) => n === undefined ? undefined : Math.ceil(n / (1 << mip))
+          // A quarter-size tile can also supply the Layers panel (m3).
+          // Keep the old exact-level lookup for imports and existing caches.
+          for (const level of mip === 2 ? [2] : [2, mip]) {
+            const cached = await opfs.getClean({ ...reduced, mip: level }).catch(() => null)
+            if (!cached) continue
+            const dimension = (n?: number) => n === undefined ? undefined : Math.ceil(n / (1 << level))
             try {
               const tile = decodeLti1Sync(cached, {
                 width: dimension(req.expectedWidth), height: dimension(req.expectedHeight), format: req.expectedFormat,
               })
-              respond({ id: req.id, ok: true, op: req.op, ...tile, sha256: '', fromCleanCache: true }, [tile.pixels.buffer])
+              const downsample = tile.format === 'r8' ? downsampleR8ToMip : downsampleRgbaToMip
+              const out = downsample(tile.pixels, tile.width, tile.height, mip - level)
+              respond({ id: req.id, ok: true, op: req.op, ...out, format: tile.format, sha256: '', fromCleanCache: true },
+                [out.pixels.buffer])
               return
             } catch {
               // A partial or outdated entry is a cache miss.
@@ -159,39 +165,32 @@ self.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
             format: req.expectedFormat,
           })
         }
-        let outPixels = decoded.pixels
-        let outWidth = decoded.width
-        let outHeight = decoded.height
-        if (mip > 0) {
-          const downsample = decoded.format === 'r8' ? downsampleR8ToMip : downsampleRgbaToMip
-          const ds = downsample(outPixels, outWidth, outHeight, mip)
-          outPixels = ds.pixels
-          outWidth = ds.width
-          outHeight = ds.height
-        }
+        // When a thumbnail downloads an original past the full-size
+        // budget, keep m2 instead of m3. A 1600px card from an 8K document
+        // needs this exact intermediate level. One entry, same disk reserve.
+        const downsample = decoded.format === 'r8' ? downsampleR8ToMip : downsampleRgbaToMip
+        const level = reduced ? 2 : mip
+        const tile = downsample(decoded.pixels, decoded.width, decoded.height, level)
         if (!fromCleanCache && req.cleanCache && wire) {
           if (!mip || allowCoarseWrite(wire.byteLength, performance.now())) {
             void opfs.putClean(req.cleanCache, wire).catch(() => {})
           } else if (reduced) {
-            // Encode before transferring outPixels. This is at most 1/16th
-            // of the source and remains subject to the same disk reserve.
-            const compact = encodeLti1Sync(outPixels, outWidth, outHeight, decoded.format)
+            const compact = encodeLti1Sync(tile.pixels, tile.width, tile.height, decoded.format)
             void opfs.putClean(reduced, compact).catch(() => {})
           }
         }
+        const out = downsample(tile.pixels, tile.width, tile.height, mip - level)
         respond(
           {
             id: req.id,
             ok: true,
             op: 'fetchAndDecodeTile',
-            pixels: outPixels,
-            width: outWidth,
-            height: outHeight,
+            ...out,
             format: decoded.format,
             sha256: '',
             fromCleanCache,
           },
-          [outPixels.buffer],
+          [out.pixels.buffer],
         )
         return
       }

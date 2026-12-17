@@ -2,6 +2,7 @@ package creativeimagedoc
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
@@ -72,5 +73,51 @@ func TestRunOriginShift(t *testing.T) {
 				t.Error("plain restore bypassed position lock")
 			}
 		}
+	}
+}
+
+func TestReviewedDeltaGuardsSiblingAndReappliesActualResult(t *testing.T) {
+	read := func(rev int64) (creativedocument.Current, error) {
+		l := pageLayer(decisionLayer, 0)
+		l.Root = "m2_" + strings.Repeat(decimal(rev), 64)
+		c := agentTestDoc(t, l)
+		c.Revision = rev
+		c.UnitRevs = map[string]int64{"canvas": 1, "layers": 2, decisionUnit: 2, decisionUnit + ":pixels": rev}
+		return c, nil
+	}
+	p := runPlan{}
+	p.RunID = "run"
+	p.head, _ = read(6)
+	p.Current = "6"
+	h, _ := decodeState(p.head.Content.Payload)
+	ev := func(id string, rev int64, actor, run string) store.ImageEventRow {
+		return store.ImageEventRow{ID: id, Revision: rev, Seq: rev, Actor: actor, Run: run, Kind: "edit", Operations: []string{"set_layer_pixels"}, Changed: []string{decisionUnit + ":pixels"}, HardReads: []string{"canvas"}}
+	}
+	merged := ev("m", 6, "photographer", "")
+	merged.DecisionRun = "run"
+	merged.Kind = "revert"
+	merged.ResolutionID = "res"
+	merged.Targets = []string{"a"}
+	p.events = []store.ImageEventRow{ev("a", 3, "agent", "run"), ev("human", 4, "photographer", ""), ev("b", 5, "agent", "run"), merged}
+	p.projectEntries(h, []int64{3, 5})
+
+	if p.UndoAll != nil || p.Entries[1].Blocked == nil {
+		t.Fatal("manual merge was not protected")
+	}
+	for _, keys := range [][]string{{"b"}, {"a", "b"}} {
+		if _, err := p.selectEntries(keys, "revert"); err == nil {
+			t.Fatal("sibling replaced reviewed pixels")
+		}
+	}
+	selected, err := p.selectEntries([]string{"a"}, "reapply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := p.simulate(t.Context(), selected, true, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.image.Layers[0].Root != "m2_"+strings.Repeat("5", 64) {
+		t.Fatal("expected the state before manual merge")
 	}
 }

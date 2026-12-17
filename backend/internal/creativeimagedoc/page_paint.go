@@ -30,8 +30,14 @@ type paintInput struct {
 func parsePaint(p PageRequest) (paintInput, error) {
 	var a paintArguments
 	var raw map[string]json.RawMessage
-	if json.Unmarshal(p.Raw, &raw) != nil || decodeFields(p.Raw, &a) != nil || raw["layer_id"] != nil && a.Layer == "" || a.Document != p.DocumentID || int64(a.Revision) != p.Base.Revision || a.Seed == nil || len(a.Code) > 65536 || strings.TrimSpace(a.Code) == "" || !utf8.Valid(p.Raw) || !a.Schema.valid(a.Params) {
+	if json.Unmarshal(p.Raw, &raw) != nil || decodeFields(p.Raw, &a) != nil || raw["layer_id"] != nil && a.Layer == "" || a.Document != p.DocumentID || int64(a.Revision) != p.Base.Revision || !utf8.Valid(p.Raw) {
 		return paintInput{}, creativeops.ErrValidation
+	}
+	if a.Seed == nil || len(a.Code) > 65536 || strings.TrimSpace(a.Code) == "" {
+		return paintInput{}, creativeops.Explain(creativeops.ErrValidation, "code 须为非空 JS 模块，最多 64 KiB，seed 须为 0 到 4294967295 的整数")
+	}
+	if !a.Schema.valid(a.Params) {
+		return paintInput{}, creativeops.Explain(creativeops.ErrValidation, "请核对绘画参数。每项 value 必须位于 min 和 max 之间，并等于 min 加上正数 step 的整数倍")
 	}
 	program := paintProgram{a.paintModule, 1, 1, []paintBrush{{"hard", 1, 100, 25}, {"soft", 1, 0, 25}}}
 	in := paintInput{paintProgram: program, Params: a.Params, Layer: a.Layer}
@@ -63,6 +69,11 @@ func preparePaint(p PageRequest) (PagePlan, error) {
 		l, err := c.target(in.Layer, false, false)
 		if err != nil || l.Kind != "pixel" || l.Source != nil || l.TransparencyLocked || l.PixelsLocked || l.PositionLocked {
 			return out, creativeops.ErrValidation
+		}
+		if p.Selection != nil && p.Selection.Usage == "limited" {
+			if err := c.freezeLimitedAdjustments(); err != nil {
+				return out, err
+			}
 		}
 		c.touchFaces(l)
 		out.Targets = []string{l.ID}
@@ -184,6 +195,19 @@ func adoptPaint(ctx context.Context, tx store.TxAccountScope, p PageRequest, pla
 	if err != nil {
 		return nil, err
 	}
+	// Check again under the head lock, including jobs dispatched before
+	// adjustment dependencies became part of the frozen plan.
+	if in.Layer != "" && in.Selection != nil && in.Selection.Usage == "limited" {
+		c := agentCompiler{doc: d, touched: map[string]bool{}}
+		if err := c.freezeLimitedAdjustments(); err != nil {
+			return nil, err
+		}
+		for unit := range c.touched {
+			if !slices.Contains(plan.Touched, unit) {
+				return nil, ErrResolutionStale
+			}
+		}
+	}
 	before := d.units()
 	previous, err := adjustmentBases(d.Layers)
 	if err != nil {
@@ -203,8 +227,8 @@ func adoptPaint(ctx context.Context, tx store.TxAccountScope, p PageRequest, pla
 		}
 	}
 	stage := paintCommit{decisionImage{doc: p.DocumentID, at: cur.Revision, image: d, touched: plan.Touched, changes: changes}}
-	b := agentBatch{Ops: []json.RawMessage{json.RawMessage(paintOp)}, LayerIDs: ids, Touched: plan.Touched}
-	out, err := b.commit(context.WithValue(ctx, paintCommitKey{}, stage), tx, p.RunStep, p.Base)
+	b := agentBatch{RangeKey: intentRange(p.Selection), Ops: []json.RawMessage{json.RawMessage(paintOp)}, LayerIDs: ids, Touched: plan.Touched}
+	out, err := b.commit(context.WithValue(ctx, paintCommitKey{}, stage), tx, p.RunStep, cur)
 	if err != nil {
 		return nil, err
 	}

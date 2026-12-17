@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Box } from 'lucide-react'
+import { Box, Layers } from 'lucide-react'
 import type { components } from '../../api/schema'
 import * as api from './api.ts'
 import type { MessagePart } from './agentOutgoing.ts'
@@ -52,6 +52,7 @@ export function AgentReference({ part, legacySelection = false }: { part: Chip; 
         }
       }}
     >
+      {part.imageDoc && <Layers size={12} aria-hidden="true" />}
       {part.scene && <Box size={12} aria-hidden="true" />}
       {legacySelection && <span className="sr-only">选中的物件：</span>}
       {legacySelection ? <span>{part.title}</span> : part.title}
@@ -60,9 +61,9 @@ export function AgentReference({ part, legacySelection = false }: { part: Chip; 
           id={id}
           anchor={anchor}
           title={part.sceneTitle ?? part.title}
-          description={part.skill ? `Skill · 第 ${part.skill.version_number} 版` : part.scene && !legacySelection ? '场景引用' : undefined}
+          description={part.skill ? `Skill · 第 ${part.skill.version_number} 版` : part.imageDoc ? '图像文档引用' : part.scene && !legacySelection ? '场景引用' : undefined}
         >
-          {part.scene ? (
+          {part.scene || part.imageDoc ? (
             <p>{part.detail}</p>
           ) : part.skill ? (
             <SkillPreview key={part.skill.skill_version_id} skill={part.skill} />

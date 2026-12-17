@@ -25,8 +25,24 @@ export function copyAnchor(state: ImageState, ops: readonly ImageOperation[]) {
     throw new Error('绘画组已变化，请重新选择图层')
   const peers = siblings(state.layers, parent)
   let anchor = peers.findLastIndex(l => ids.has(l.id))
-  while (peers[anchor + 1]?.clipped) anchor++
-  return { order: peers[anchor]!.order + 1, shifted: peers.slice(anchor + 1) }
+  const count = new Set(ops.flatMap(o => o.op === 'repaint_layer' && o.new_layer_id ? [o.new_layer_id] : [])).size
+  // Keep this placement in sync with insertPaintSlots. Only displace
+  // contiguous peers, and never split a clipping chain at a locked peer.
+  let crossedLock = false
+  for (;;) {
+    while (peers[anchor + 1]?.clipped) anchor++
+    const order = peers[anchor]!.order + 1
+    let end = anchor + 1, next = order + count
+    while (end < peers.length && peers[end]!.order < next) {
+      if (peers[end]!.locked_all || peers[end]!.locked_position) break
+      next++
+      end++
+    }
+    if (end === peers.length || peers[end]!.order >= next)
+      return { order, shifted: peers.slice(anchor + 1, end), crossedLock }
+    anchor = end
+    crossedLock = true
+  }
 }
 
 export function applyRepaint(next: ImageState, op: RepaintOp, order?: number) {
@@ -42,8 +58,12 @@ export function applyRepaint(next: ImageState, op: RepaintOp, order?: number) {
       layer.mask = { default_fill: origin?.default === 0 ? 'black' : 'white', density: 1, enabled: true, feather: 0 }
     } else {
       const slot = order ?? copyAnchor(next, [op])!.order
-      for (const other of next.layers) {
-        if (other.parent_id === source.parent_id && other.order >= slot) other.order++
+      let occupied = slot
+      for (const other of siblings(next.layers, source.parent_id)) {
+        if (other.order < occupied) continue
+        if (other.order !== occupied) break
+        other.order++
+        occupied++
       }
       layer = {
         id: op.new_layer_id, name: source.name, kind: 'pixel', parent_id: source.parent_id, order: slot,

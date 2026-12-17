@@ -19,7 +19,7 @@ func (sc TxAccountScope) RequestImagePreview(ctx context.Context, doc string, re
 	return err
 }
 
-func (sc TxAccountScope) ClaimImagePreview(ctx context.Context, canvas, doc, session string, hash []byte) Row {
+func (sc TxAccountScope) ClaimImagePreview(ctx context.Context, canvas, doc, session string, hash []byte, retryRevision int64) Row {
 	if sc.AccountID() == "" {
 		return errRow{err: ErrEmptyAccountScope}
 	}
@@ -29,18 +29,20 @@ func (sc TxAccountScope) ClaimImagePreview(ctx context.Context, canvas, doc, ses
  JOIN creative_canvases c ON (c.account_id,c.id)=(q.account_id,q.canvas_id)
  JOIN creative_projects p ON (p.account_id,p.id)=(c.account_id,c.project_id)
  WHERE q.account_id=$1 AND q.canvas_id=$2 AND p.archived_at IS NULL
- AND q.retry_at<=clock_timestamp() AND (q.lease_until IS NULL OR q.lease_until<=clock_timestamp())
+ AND (($6::bigint=0 AND q.failures<3 AND q.retry_at<=clock_timestamp())
+      OR ($6>0 AND q.failures>=3 AND q.document_id=$3 AND q.target_revision=$6))
+ AND (q.lease_until IS NULL OR q.lease_until<=clock_timestamp())
  AND EXISTS (SELECT FROM creative_nodes n WHERE (n.account_id,n.canvas_id,n.document_id)=(q.account_id,q.canvas_id,q.document_id))
  ORDER BY (q.document_id=$3) DESC,q.retry_at,q.id LIMIT 1 FOR UPDATE OF q SKIP LOCKED)
  UPDATE creative_image_preview_requests q SET claimed_revision=target_revision,session_id=$4,lease_hash=$5,
  lease_generation=lease_generation+1,lease_until=clock_timestamp()+interval '30 seconds',
  deadline_at=clock_timestamp()+interval '10 minutes',wake_pending=false FROM candidate
  WHERE q.account_id=$1 AND q.id=candidate.id RETURNING q.id,q.document_id,q.claimed_revision,q.lease_generation,q.lease_until,q.deadline_at`,
-		sc.AccountID(), canvas, doc, session, hash)
+		sc.AccountID(), canvas, doc, session, hash, retryRevision)
 }
 
 // One notification per due retry or expired lease. An idle page never polls.
-// The row remains claimable if there were no online pages at notification time.
+// A capped revision requires a separate targeted claim, even after reconnect.
 func (sc TxAccountScope) SweepImagePreviews(ctx context.Context) error {
 	if sc.AccountID() == "" {
 		return ErrEmptyAccountScope

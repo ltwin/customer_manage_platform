@@ -429,6 +429,9 @@ func (s *Service) CreateRun(ctx context.Context, scope store.AccountScope, comma
 			if err != nil {
 				return creativeops.Outcome{}, err
 			}
+			if err = fillImageRefsInTx(ctx, tx, canvasID, consent, resolved.Body); err != nil {
+				return creativeops.Outcome{}, err
+			}
 			// The references are charged again now that their names are known.
 			resolved.Bytes = bodyBytes(resolved.Body)
 			// Scenes are canvas metadata: told only under a consent that lets

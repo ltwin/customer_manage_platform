@@ -1212,6 +1212,8 @@ function parseSavedComposerDraft(value: unknown): AgentDraft | undefined {
         !s ||
         typeof s.documentID !== 'string' ||
         typeof s.title !== 'string' ||
+        (s.image !== undefined && s.image !== true) ||
+        (s.mask !== undefined && (!s.image || s.mask !== true)) ||
         !Array.isArray(s.objectIDs) ||
         !s.objectIDs.every((id) => typeof id === 'string') ||
         !Array.isArray(s.names) ||
@@ -1220,6 +1222,8 @@ function parseSavedComposerDraft(value: unknown): AgentDraft | undefined {
         return undefined
       parsed[key] = {
         documentID: s.documentID,
+        ...(s.image === true && { image: true as const }),
+        ...(s.mask === true && { mask: true as const }),
         title: s.title,
         objectIDs: s.objectIDs,
         names: s.names,

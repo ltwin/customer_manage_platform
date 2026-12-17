@@ -54,6 +54,7 @@ export class SceneJobLauncher {
   private readonly deps: LauncherDeps
   private readonly preferred: string[] = []
   private readonly editors: { id: string; drawing: () => boolean }[] = []
+  private readonly previewRetries = new Map<string, string>()
   private imageFirst = false
   private probing: Promise<void> | null = null
   private capability: DeviceCapability | null = null
@@ -98,6 +99,12 @@ export class SceneJobLauncher {
   }
 
   /** A canvas notification: something may have been queued. At most one claim per 500 ms. */
+  retryPreview(documentID: string, revision: string): void {
+    this.previewRetries.set(documentID, revision)
+    this.imageFirst = true
+    this.poke()
+  }
+
   invalidated(): void {
     if (this.throttled || this.stopped) return
     this.throttled = this.deps.ticker.after(throttleMs, () => {
@@ -161,7 +168,12 @@ export class SceneJobLauncher {
       if (image) {
         const images = this.deps.images
         if (!images) return false
-        const job = await images.claim(this.editors.at(-1)?.id)
+        const retry = this.previewRetries.entries().next().value
+        if (retry) {
+          this.previewRetries.delete(retry[0])
+          this.again = true
+        }
+        const job = retry ? await images.claim(...retry) : await images.claim(this.editors.at(-1)?.id)
         if (!job) return false
         this.imageFirst = false
         await this.executeImage(images, job)
@@ -329,7 +341,11 @@ export function useSceneHost(account: string, canvas?: string): { launcher: Scen
       if (!document.hidden) launcher.poke()
     }
     const poke = () => launcher.poke()
-    const unsubscribe = onCanvasInvalidate(() => launcher.invalidated())
+    const unsubscribe = onCanvasInvalidate(event => {
+      const retry = event?.retryPreview
+      if (retry) launcher.retryPreview(retry.documentID, retry.revision)
+      else launcher.invalidated()
+    })
     document.addEventListener('visibilitychange', visible)
     window.addEventListener('online', poke)
     window.addEventListener('focus', poke)

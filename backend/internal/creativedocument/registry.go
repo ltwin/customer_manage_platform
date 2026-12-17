@@ -59,6 +59,8 @@ type RestoreHook interface {
 // Internal transactions can have an outer receipt, with no command ID here.
 // Raw operations are only for reading type-specific details after validation.
 type AppliedCommand struct {
+	HistorySourceRevision int64
+	RebaseEventSeq        string
 	// Before is transaction-local. Types can record exact changed fields
 	// without persisting command payloads or reading the previous row again.
 	Before       creativecontent.Payload

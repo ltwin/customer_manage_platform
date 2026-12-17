@@ -88,7 +88,10 @@ func resetsSelection(raw json.RawMessage) bool {
 		return false
 	}
 	op := in.Operations[0]
-	return op.Op == "select" && (op.Mode == "" || op.Mode == "replace") && slices.Contains([]string{"rect", "ellipse", "lasso", "all", "none", "shared"}, op.Shape)
+	if op.Mode != "" && op.Mode != "replace" {
+		return false
+	}
+	return op.Op == "load_mask" || op.Op == "select" && slices.Contains([]string{"rect", "ellipse", "lasso", "all", "none", "shared"}, op.Shape)
 }
 
 func newPageCompiler(p PageRequest) (*agentCompiler, error) {
@@ -303,17 +306,21 @@ func (c *agentCompiler) canPaint(l Layer, o *pageOp) bool {
 
 func (c *agentCompiler) allowLimited(s AgentSelection, o *pageOp) error {
 	l := c.index[s.LayerID]
-	if s.LayerID != o.ID || s.Face != o.Face || l.Source != nil || o.Face == "mask" && l.Mask.Feather != 0 {
+	if s.LayerID != o.ID || s.Face != o.Face || l.Source != nil || o.Face == "mask" && (l.Mask == nil || l.Mask.Feather != 0) {
 		return creativeops.ErrValidation
 	}
 	if !slices.Contains(strings.Fields("brush erase burn dodge fill gradient invert bucket"), o.Op) {
 		return creativeops.ErrValidation
 	}
+	return c.freezeLimitedAdjustments()
+}
+
+func (c *agentCompiler) freezeLimitedAdjustments() error {
 	// Local contrast and sharpening above this layer can spread even a single
 	// authorized pixel beyond the boundary. Require a new isolated adjustment.
 	for _, other := range c.doc.Layers {
 		if other.Adjustment != nil && other.Visible && other.Adjustment.kind == "clarity_dehaze" {
-			return creativeops.ErrValidation
+			return creativeops.Explain(creativeops.ErrValidation, "清晰度或锐化可能影响选区外的像素，请改为在顶层新建独立效果")
 		}
 		if other.Kind == "adjustment" {
 			c.touchFaces(other)

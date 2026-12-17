@@ -56,6 +56,23 @@ func assertImageNotice(t *testing.T, f *fixture, run Run, handle, state string) 
 			t.Fatal(err)
 		}
 	}
+	snapshot, err := f.service.ReadRunSnapshot(t.Context(), f.alice, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, block := range snapshot.Blocks {
+		var card toolPayload
+		if block.Type == BlockTool && json.Unmarshal(block.Payload, &card) == nil && card.Task != nil && card.Task.Handle == handle {
+			found = true
+			if card.Task.State != state {
+				t.Fatalf("reconnected task state %s, want %s", card.Task.State, state)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("reconnected run lost its task")
+	}
 	notices := f.systemNotices(run.ConversationID)
 	if len(notices) != 1 || notices[0].BackgroundTask == nil || notices[0].BackgroundTask.State != state || notices[0].BackgroundTask.Handle != handle || f.notice(handle) != "pending" {
 		t.Fatalf("notices=%+v task=%+v", notices, f.taskRow(handle))

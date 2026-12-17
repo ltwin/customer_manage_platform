@@ -503,10 +503,12 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 	var total int64
 	var delayed []llmgateway.Message
 	var boundImages []string
-	for _, i := range imageMessageOrder(source) {
+	order := imageMessageOrder(source)
+	imageLimit := promptImageLimit(h.service.limits, source, order, characters, webImports)
+	for _, i := range order {
 		message := source[i]
 		if items, ok := webImports[i]; ok {
-			blocks, caption, boundIDs, err := h.bindWebImportImages(ctx, items, readable, imageAuthorized, webImportImagesOmitted(message), seen, &total, &messages[i])
+			blocks, caption, boundIDs, err := h.bindWebImportImages(ctx, items, readable, imageAuthorized, webImportImagesOmitted(message), imageLimit, seen, &total, &messages[i])
 			if err != nil {
 				return nil, err
 			}
@@ -518,7 +520,7 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			continue
 		}
 		if character, ok := characters[i]; ok {
-			blocks, caption, err := h.bindCharacterImages(ctx, character, seen, &total, &messages[i])
+			blocks, caption, err := h.bindCharacterImages(ctx, character, imageLimit, seen, &total, &messages[i])
 			if err != nil {
 				return nil, err
 			}
@@ -561,10 +563,10 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 		if group, _ := message.Extra["creative_history_group"].(string); group != "" {
 			optional = true
 		}
-		handle, err := h.service.agentImage(ctx, h.scope, id, h.service.limits.ImagePreviewBytes)
+		handle, err := h.promptImage(ctx, id, imageLimit, message.Role == schema.Tool && toolName == readImageDocTool)
 		var sizeLimit *creativemedia.ImagePreviewLimitError
 		if errors.As(err, &sizeLimit) {
-			reason := fmt.Sprintf("图片大小为 %s，超过单图上限 %s，压缩后的预览仍无法满足限制。", imageBytesLabel(sizeLimit.SizeBytes), imageBytesLabel(sizeLimit.LimitBytes))
+			reason := fmt.Sprintf("图片大小为 %s，单图上限 %s，本次压缩后的预览仍超过 %s。", imageBytesLabel(sizeLimit.SizeBytes), imageBytesLabel(h.service.limits.ImagePreviewBytes), imageBytesLabel(sizeLimit.LimitBytes))
 			if err := h.omitLimitedImage(ctx, message, &messages[i], id, "creative_image_size_limit", reason); err != nil {
 				return nil, err
 			}
@@ -614,7 +616,7 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			case renderViewTool:
 				label = "（render_view 截图）"
 			case readImageDocTool:
-				label = "（read_image_doc 图像预览，请按 preview_revision 判断版本）"
+				label = "（文档概览可能经过压缩，请按 preview_revision 判断版本。需要核对局部细节时使用可用的 inspect_image。）"
 			case inspectImageTool:
 				label = "（inspect_image 指定范围回看）"
 			}
@@ -1055,7 +1057,7 @@ func (h *runtimeHandler) readHistory(ctx context.Context, raw string) (string, e
 				if block.Text != "" {
 					parts = append(parts, block.Text)
 				}
-			case "scene_ref":
+			case "scene_ref", "image_ref":
 				if line := historySceneLine(block, consentHas(consent, "canvas_metadata")); line != "" {
 					parts = append(parts, line)
 				}
@@ -1335,6 +1337,7 @@ func imageMessageOrder(messages []*schema.Message) []int {
 
 func limitHistoryImages(messages []*schema.Message, limit int) {
 	names := toolNameMap(messages)
+	retainDocumentPreviews(messages, names)
 	seen := map[string]bool{}
 	for _, i := range imageMessageOrder(messages) {
 		m := messages[i]

@@ -117,6 +117,8 @@ export type AgentDraft = {
   queueItem?: string
   // 恢复草稿时不会静默丢掉原有的选区限制。像素本身不写 sessionStorage。
   selectionRequired?: true
+  // 仅恢复发送限制，不能把冲突说明草稿静默改成普通编辑请求。
+  resolutionRequired?: true
   // 正文里用到的场景引用，按本机键存；恢复草稿时放回引用表。
   scenes?: Record<string, SceneRefDraft>
 }
@@ -380,6 +382,8 @@ function readDraft(d: unknown): AgentDraft {
           record(s) &&
           typeof s.documentID === 'string' &&
           typeof s.title === 'string' &&
+          (s.image === undefined || s.image === true) &&
+          (s.mask === undefined || (s.image === true && s.mask === true)) &&
           Array.isArray(s.objectIDs) &&
           s.objectIDs.every((id: unknown) => typeof id === 'string') &&
           Array.isArray(s.names) &&
@@ -395,6 +399,8 @@ function readDraft(d: unknown): AgentDraft {
       : {}),
     skill: d.skill,
     text: d.text,
+    ...(d.selectionRequired === true && { selectionRequired: true as const }),
+    ...(d.resolutionRequired === true && { resolutionRequired: true as const }),
     ...(d.materials ? { materials: d.materials as AgentMaterial[] } : {}),
     ...(typeof d.queueItem === 'string' && d.queueItem
       ? { queueItem: d.queueItem }
@@ -488,6 +494,7 @@ const failures: Record<string, string> = {
   creative_checkpoint_incompatible: '运行版本已变化，无法自动恢复',
   creative_checkpoint_inconsistent: '恢复记录不一致，已停止自动继续',
   creative_llm_unknown: '供应商是否完成调用尚未确认',
+  creative_model_request_too_large: '这次发送的内容过大，请减少附图或分几次发送。已完成的编辑仍然保留。',
   creative_model_result_unknown: '供应商是否完成调用尚未确认',
   creative_model_providers_exhausted: '当前负载较高，请稍后尝试',
   creative_model_unavailable: '当前模型暂无可用的服务渠道，请换一个模型',

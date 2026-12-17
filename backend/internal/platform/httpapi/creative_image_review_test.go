@@ -132,7 +132,7 @@ func TestImageResolutionHTTP(t *testing.T) {
 	keyToRedo := current["entries"].([]any)[0].(selectionJSON)["key"]
 	info := post(path+"/image-resolutions"+render, selectionJSON{"at_revision": "6", "direction": "redo", "run_id": run, "key": keyToRedo, "plan_id": current["plan_id"]}, true, 200)
 	redo := path + "/image-resolutions/" + info["resolution_id"].(string)
-	if view(redo, token, 200)["proposal"].(selectionJSON)["layers"].([]any)[0].(selectionJSON)["opacity"] != .6 {
+	if view(redo, token, 200)["proposal"].(selectionJSON)["layers"].([]any)[0].(selectionJSON)["opacity"] != .8 {
 		t.Fatal("wrong reapply source")
 	}
 	action(redo, "6", "keep_current", 200)

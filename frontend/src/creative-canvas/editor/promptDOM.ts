@@ -65,6 +65,14 @@ export function promptChip(
   label.className = 'cc-mention-title'
   label.textContent = ref.title
   chip.append(label)
+  if (ref.scene?.image) {
+    const remove = document.createElement('span')
+    remove.className = 'cc-mention-remove'
+    remove.setAttribute('role', 'button')
+    remove.setAttribute('aria-label', '移除引用 ' + ref.title)
+    remove.title = '移除引用'
+    chip.append(remove)
+  }
   return chip
 }
 
@@ -81,6 +89,10 @@ export function mentionIcon(kind: string): string {
 function sceneChipTitle(ref: PromptReference): string {
   const scene = ref.scene!
   const names = scene.objectIDs.map((_, i) => scene.names[i] || '未命名')
+  if (scene.image) {
+    const title = scene.title || '未命名图像文档'
+    return title + (names.length ? '：' + names.join('、') : '') + (scene.mask ? ' · 蒙版' : '') + ' · 点击修改图层'
+  }
   return names.length
     ? `${scene.title || '未命名场景'}：${names.join('、')} · 点击修改物件`
     : `整个场景：${scene.title || '未命名场景'} · 点击选择物件`

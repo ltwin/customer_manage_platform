@@ -823,6 +823,9 @@ func (s *Service) prepareModelStep(ctx context.Context, scope store.AccountScope
 	if err != nil {
 		return "", "", err
 	}
+	if err := checkPromptEnvelope(chat, len(payload)); err != nil {
+		return "", "", err
+	}
 	var committedStepID, committedBindingKey string
 	err = store.RetryConfirmedRollback(ctx, 4, func() error {
 		var localStepID, localBindingKey string
@@ -909,6 +912,9 @@ func (s *Service) prepareModelStep(ctx context.Context, scope store.AccountScope
 					"input_text_bytes", "input_image_count", "context_composition", "background_notification_ids"},
 				localStepID, held.RunID, ordinal, "model", "prepared", held.Epoch, hash, payload, now,
 				composition.textBytes(), composition.Images, measured, carried); err != nil {
+				return err
+			}
+			if err = bindImageReadsInTx(ctx, tx, held.RunID, localStepID, chat); err != nil {
 				return err
 			}
 			// A model step has no block of its own: its text block appears with the
@@ -1390,6 +1396,8 @@ func failureCode(err error) string {
 		return "creative_run_superseded"
 	case errors.Is(err, llmgateway.ErrProvidersExhausted):
 		return "creative_model_providers_exhausted"
+	case errors.Is(err, errModelRequestTooLarge), errors.As(err, &refused) && (refused.StatusCode == 413 || refused.Class == "request_too_large"):
+		return "creative_model_request_too_large"
 	case errors.Is(err, llmgateway.ErrUnknown):
 		return "creative_model_result_unknown"
 	case errors.As(err, &refused) && refused.Class == "insufficient_balance":

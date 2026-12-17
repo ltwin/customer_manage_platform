@@ -452,6 +452,7 @@ test('Pixel 409 conflict preserves server layer and saves local pixels as "未�
   assert.equal(layers.length, 2)
   assert.equal(layers[0]?.manifest_root_id, rootServer)
   assert.equal(layers[1]?.name, '未合并的改动')
+  assert.equal(layers[1]?.visible, false)
   assert.equal(layers[1]?.manifest_root_id, rootLocal)
   assert.match(session.snapshot().conflictNotice ?? '', /未合并的改动/)
   // OPFS dirty tiles for this operation cleaned after ACK.
@@ -1706,6 +1707,44 @@ test('quota errors do not report durable storage, conflict retains dependent edi
   session.dispose()
 })
 
+test('a concurrent independent edit merges one face and personal undo restores the remote root', async () => {
+  const original = makeLayer('photo', 1)
+  const initial = makeDoc('8', [original], { 'layer:photo:pixels': '5' })
+  const other = makeDoc('9', [{ ...original, manifest_root_id: 'remote' }], { layers: '1', 'layer:photo': '1' })
+  const sent: { root: string; seq?: string; expected?: string }[] = []
+  let reads = 0
+  const session = new ImageSession({
+    documentID: initial.id, accountID: 'a', clock: makeClock().clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    publishRaster: async () => ({ id: 'ours', manifest: sampleManifest('ours') }),
+    transport: {
+      ...localTransport(initial, async (_, __, ___, payload) => {
+        const op = payload.operations[0] as Extract<ImageOperation, { op: 'set_layer_pixels' }>
+        sent.push({ root: op.manifest_root_id, seq: payload.rebase_event_seq, expected: payload.expected?.['layer:photo:pixels'] ?? undefined })
+        if (sent.length === 1) throw new ApiError(409, 'creative_document_conflict', '冲突')
+        return ack(sent.length + 8, 'layer:photo:pixels')
+      }),
+      mergeFace: async (_, revision, layer, face, root) => {
+        assert.deepEqual([revision, layer, face, root], ['8', 'photo', 'image', 'ours'])
+        return { revision: '9', event_seq: '15', manifest_root_id: 'merged' }
+      },
+      readDocument: async () => ++reads === 1 ? initial : other,
+    },
+  })
+  await session.start()
+  const root = await session.stagePixels(original.pixel_bounds, [])
+  await session.commitOps({ label: '绘制', ops: [
+    { op: 'set_layer_pixels', id: 'photo', manifest_root_id: root, pixel_bounds: original.pixel_bounds },
+  ] })
+  await flushSave(session)
+  assert.deepEqual(session.snapshot().base!.image.layers.map(l => l.manifest_root_id), ['merged'])
+  assert.deepEqual(sent[1], { root: 'merged', seq: '15', expected: '9' })
+  assert.ok((await session.undo()).applied)
+  await flushSave(session)
+  assert.deepEqual(sent[2], { root: 'remote', seq: undefined, expected: '10' })
+  session.dispose()
+})
+
 test('a lone local transform conflicting with another tab is published separately, never over the remote pixels', async () => {
   const original = makeLayer('photo', 1)
   const initial = makeDoc('1', [original])
@@ -1736,6 +1775,7 @@ test('a lone local transform conflicting with another tab is published separatel
   assert.equal(publishes, 1)
   assert.deepEqual(session.snapshot().base!.image.layers.map((l) => l.manifest_root_id), ['remote', 'ours'])
   assert.equal(session.snapshot().base!.image.layers[1]?.name, '未合并的改动')
+  assert.equal(session.snapshot().base!.image.layers[1]?.visible, false)
   session.dispose()
 })
 
@@ -2885,6 +2925,39 @@ test('undo through a frozen insertion, then redo the layer and its position with
   session.dispose()
 })
 
+test('a changed then restored local field is not automatically replayed', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1)])
+  const restored = makeDoc('3', [makeLayer('photo', 1)])
+  let calls = 0, reads = 0
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock: makeClock().clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    transport: {
+      ...localTransport(doc, async () => {
+        calls++
+        throw new ApiError(409, 'creative_document_conflict', '已更新')
+      }),
+      readDocument: async () => calls ? restored : doc,
+      readRevisions: async () => ({ items: ['3', '2'].map(revision => ({
+        revision, title: doc.title, changed_units: ['layer:photo'], removed_units: [], annotated_units: [],
+        actor_kind: 'agent' as const, run_id: 'other', restored_from: null, created_at: doc.created_at,
+      })), next_cursor: null }),
+      readRevision: async (_, revision) => {
+        reads++
+        return { revision, view: { image_units: { 'layer:photo': { opacity: 0.25 } } } } as RevisionView
+      },
+    },
+  })
+  await session.start()
+  await session.commitOps({ label: '透明度', ops: [{ op: 'update_layers', layers: [{ id: 'photo', opacity: 0.3 }] }] })
+  session.flushPending()
+  await untilSession(session, () => !!session.snapshot().localSave?.conflict)
+  assert.equal(calls, 1)
+  assert.equal(reads, 1)
+  assert.equal(session.snapshot().projected?.layers[0]?.opacity, 0.3)
+  session.dispose()
+})
+
 test('a successful disjoint rebase still breaks the undo chain across another tab’s change', async () => {
   const doc = makeDoc('1', [makeLayer('photo', 1)])
   let server = doc, sends = 0
@@ -3177,7 +3250,7 @@ test('局部合并与另存分别恢复原像素、移除副本，不回退其�
 })
 
 test('助手等待目标保存回执，独立图层可先发，等待能取消且不影响保存', async () => {
-  const { confirmedImageContext } = await import('../src/creative-canvas/editor/imageComposer.ts')
+  const { confirmedImageContext, refreshQueuedImage } = await import('../src/creative-canvas/editor/imageComposer.ts')
   const { messageSteps } = await import('../src/creative-canvas/editor/agentState.ts')
   const a = generateLayerID(), b = generateLayerID()
   const doc = makeDoc('2', [makeLayer(a, 0), makeLayer(b, 1)])
@@ -3217,10 +3290,51 @@ test('助手等待目标保存回执，独立图层可先发，等待能取消�
   assert.deepEqual(image, { document_id: doc.id, revision: '3', layer_ids: [a], target: 'image' })
   await assert.rejects(confirmedImageContext(session, [a], 'mask', signal))
   await assert.rejects(confirmedImageContext(session, ['gone'], 'image', signal))
+  const queued = { ...image, revision: '2' }
+  assert.deepEqual(await refreshQueuedImage(session, queued, signal), image)
+  for (const binding of [{ selection_input_id: 'sel' }, { resolution_id: 'res' }]) {
+    await assert.rejects(refreshQueuedImage(session, { ...queued, ...binding }, signal))
+    assert.deepEqual(await refreshQueuedImage(session, { ...image, ...binding }, signal), { ...image, ...binding })
+  }
+  await assert.rejects(refreshQueuedImage(session, { ...queued, document_id: 'other' }, signal))
+  await assert.rejects(refreshQueuedImage(session, { ...queued, layer_ids: ['gone'] }, signal))
   const send = { model: 'text', segments: [], scene: null, image: { ...image, selection_input_id: 'input_id' } }
   const request = messageSteps('c', send)[0]!
   assert.deepEqual(request.payload, {
     model_key: 'text', instruction: { schema_version: 1, instruction_segments: [] }, image_context: send.image,
   })
+  session.dispose()
+})
+
+test('冲突副本重做只恢复已发布的结构，不重新提交绘画来源', async () => {
+  const a = makeLayer(generateLayerID(), 0)
+  const b = makeLayer(generateLayerID(), 1, { visible: false,
+    paint_source: { source_id: 'original', params: {}, clean: true } })
+  let doc = makeDoc('1', [a])
+  const sent: unknown[] = []
+  const session = new ImageSession({ documentID: doc.id, accountID: 'acc_1', clock: makeClock().clock, transport: {
+    async readDocument() { return doc },
+    async readRevisions() { return { items: [], next_cursor: null } },
+    async readRevision() { throw new Error('unexpected read') },
+    async batchGetManifests(ids) { return Object.fromEntries(ids.map(key => [key, sampleManifest(key)])) },
+    async command(_id, _key, _date, payload) {
+      sent.push(payload.operations)
+      const removed = sent.length % 2 === 1
+      const units = ['layer:' + b.id, 'layer:' + b.id + ':pixels']
+      doc = makeDoc(String(2 + sent.length), removed ? [a] : [a, b])
+      return { revision: doc.revision, changed_units: removed ? ['layers'] : ['layers', ...units],
+        removed_units: removed ? units : [], annotated_units: [], reset_required: false }
+    },
+  } })
+  await session.start()
+  doc = makeDoc('2', [a, b])
+  await session.finishResolution({ resolution_id: 'res', state: 'copied', at_revision: '1',
+    previous_revision: '1', written_revision: '2', layer_id: b.id })
+  for (let i = 0; i < 2; i++) {
+    assert.ok((await session.undo()).applied)
+    assert.ok((await session.redo()).applied)
+    assert.deepEqual(sent.at(-1), [{ op: 'restore_units', from_revision: '2', units: ['layers'] }])
+    assert.deepEqual(session.snapshot().projected?.layers.at(-1)?.paint_source, b.paint_source)
+  }
   session.dispose()
 })

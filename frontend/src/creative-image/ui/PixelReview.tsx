@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { Redo2, Undo2 } from 'lucide-react'
 import type { ViewportCamera } from '../engine/compositor.ts'
 import type { ReviewTile } from '../state/pixelReview.ts'
-import { preparePixelReview, type ReviewInput } from '../state/pixelReviewSession.ts'
+import { preparePixelReview, type LocalReviewPreview, type ReviewInput } from '../state/pixelReviewSession.ts'
 import { ValueControl } from './ValueControl.tsx'
 import './pixelReview.css'
 
@@ -10,6 +10,7 @@ export type { PixelReviewPlan } from '../state/pixelReview.ts'
 type Review = Awaited<ReturnType<typeof preparePixelReview>>
 type Props = ReviewInput & {
   camera: ViewportCamera
+  renderPreview: (result: LocalReviewPreview, onReady: (ready: boolean) => void) => ReactNode
   disabled: boolean
   onApply: (result: Awaited<ReturnType<Review['stage']>>) => Promise<boolean>
 }
@@ -34,13 +35,15 @@ function paintPlane(ctx: CanvasRenderingContext2D, scratch: CanvasRenderingConte
   ctx.drawImage(scratch.canvas, 0, 0, width, height, left, top, w, h)
 }
 
-export function PixelReview({ tabID, pixel, binding, state, pool, manifests, camera, disabled, onApply }: Props) {
+export function PixelReview({ tabID, pixel, binding, state, pool, manifests, camera, disabled, onApply, delegate, selection, renderPreview }: Props) {
   const [review, setReview] = useState<Review>()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
-  const [keep, setKeep] = useState(false)
+  const [previewReady, setPreviewReady] = useState(false)
+  const [preview, setPreview] = useState<LocalReviewPreview>()
+  const [keep, setKeep] = useState(!!delegate && !!selection)
   const [diameter, setDiameter] = useState(48)
   const [history, setHistory] = useState({ undo: false, redo: false })
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -65,10 +68,11 @@ export function PixelReview({ tabID, pixel, binding, state, pool, manifests, cam
     setError('')
     setNotice('')
     setReview(undefined)
+    setPreview(undefined)
     setHistory({ undo: false, redo: false })
     setBusy(false)
     pointer.current = null
-    void preparePixelReview({ tabID, pixel, binding: frame, state, pool, manifests }, signal).then(result => {
+    void preparePixelReview({ delegate, selection, tabID, pixel, binding: frame, state, pool, manifests }, signal).then(result => {
       if (signal.aborted) return
       try {
         const json = sessionStorage.getItem(result.key)
@@ -81,7 +85,7 @@ export function PixelReview({ tabID, pixel, binding, state, pool, manifests, cam
       setReview(result)
     }).catch(e => { if (!signal.aborted) setError(message(e)) })
     return () => controller.abort()
-  }, [account, tabID, documentID, canvasID, nodeID, revision, layerID, face, sessionID, pixel, state, pool, manifests, attempt])
+  }, [account, tabID, delegate, selection, documentID, canvasID, nodeID, revision, layerID, face, sessionID, pixel, state, pool, manifests, attempt])
 
   useLayoutEffect(() => {
     const surface = canvas.current!
@@ -113,7 +117,7 @@ export function PixelReview({ tabID, pixel, binding, state, pool, manifests, cam
     return () => { cancelAnimationFrame(animation); observer.disconnect() }
   }, [review, zoom, panX, panY, width, height])
 
-  const blocked = busy || disabled || !review
+  const blocked = busy || disabled || !review || !!preview
   const hasMask = !!review?.mask.tiles.size
   const save = () => {
     if (!review) return
@@ -156,8 +160,20 @@ export function PixelReview({ tabID, pixel, binding, state, pool, manifests, cam
       y: height / 2 + (y - rect.height / 2 - panY) / zoom,
     }
   }
-  const apply = async () => {
+  const showResult = async () => {
+    if (preview) { setPreview(undefined); return }
     if (!review || blocked || pointer.current !== null) return
+    setBusy(true)
+    setError('')
+    try {
+      setPreviewReady(false)
+      const result = await review.preview()
+      if (activeReview.current === review) setPreview(result)
+    } catch (e) { setError(message(e)) }
+    finally { setBusy(false) }
+  }
+  const apply = async () => {
+    if (!review || busy || disabled || pointer.current !== null || (delegate && (!preview || !previewReady))) return
     setBusy(true)
     setError('')
     try {
@@ -200,16 +216,20 @@ export function PixelReview({ tabID, pixel, binding, state, pool, manifests, cam
         pointer.current = null
         if (review?.mask.end()) save()
       }} />
-    <span className="cc-pixel-ring" ref={ring} style={{ width: size, height: size }} />
+    {preview && <div className="cc-pixel-composite">{renderPreview(preview, setPreviewReady)}</div>}
+    <span hidden={!!preview} className="cc-pixel-ring" ref={ring} style={{ width: size, height: size }} />
     <div className="cc-pixel-controls">
       {error && <span role="alert">{error}</span>}
       {!review && (error ? <button className="btn is-compact" onClick={() => setAttempt(t => t + 1)}>重试</button> :
         <span role="status">正在核对重叠像素…</span>)}
       {review && <>
-        <span role="status">{notice || (!review.conflictPixels ? '没有重叠像素，可直接合并' : hasMask ?
-          '红色保留当前，青色采用候选。其余改动自动合并。' : '画幅外的冲突保留当前像素')}</span>
+        <span role="status">{preview ? previewReady ? '合并预览 · 尚未修改原图' : '正在载入合并预览…' : notice || (delegate ?
+          !hasMask ? '没有可授权的重叠区域，请关闭对比后拒绝请求。' :
+          (selection ? '已限定在当前选区，保留羽化。' : '') + '涂入青色采用候选，用「涂回当前」排除眼睛等区域。' :
+          !review.conflictPixels ? '没有重叠像素，可直接合并' : hasMask ?
+            '红色保留当前，青色采用候选。其余改动自动合并。' : '画幅外的冲突保留当前像素')}</span>
         <div>
-          {hasMask && <>
+          {hasMask && !preview && <>
             <button type="button" disabled={blocked} className="btn is-compact" aria-pressed={!keep}
               onClick={() => setKeep(false)}>涂入候选</button>
             <button type="button" disabled={blocked} className="btn is-compact" aria-pressed={keep}
@@ -221,8 +241,11 @@ export function PixelReview({ tabID, pixel, binding, state, pool, manifests, cam
             <button type="button" className="btn is-icon" aria-label="重做涂抹" disabled={blocked || !history.redo}
               onClick={() => moveHistory(true)}><Redo2 size={15} /></button>
           </>}
-          <button type="button" className="btn btn-primary is-compact" disabled={blocked} onClick={() => void apply()}>
-            {busy ? '正在提交…' : '应用合并'}</button>
+          <button type="button" className="btn is-compact" disabled={busy || disabled || (!!delegate && !hasMask)}
+            onClick={() => void showResult()}>{preview ? '返回范围' : '预览合并'}</button>
+          {(!delegate || preview) &&
+            <button type="button" className="btn btn-primary is-compact" disabled={busy || disabled || (!!preview && !previewReady)} onClick={() => void apply()}>
+              {busy ? '正在提交…' : delegate ? '授权本次合并' : '应用合并'}</button>}
         </div>
       </>}
     </div>

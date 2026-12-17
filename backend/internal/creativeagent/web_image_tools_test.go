@@ -1457,7 +1457,7 @@ func TestWebImportImageItemsAndAnchorBindingPure(t *testing.T) {
 	readable := map[string]bool{"ccrv_1": true, "ccrv_2": true}
 	seen := map[string]bool{}
 	var total int64
-	blocks, caption, bound, err := h.bindWebImportImages(t.Context(), items, readable, true, false, seen, &total, &gwTool)
+	blocks, caption, bound, err := h.bindWebImportImages(t.Context(), items, readable, true, false, 1<<20, seen, &total, &gwTool)
 	if err != nil {
 		t.Fatalf("bindWebImportImages: %v", err)
 	}
@@ -1497,7 +1497,7 @@ func TestWebImportImageItemsAndAnchorBindingPure(t *testing.T) {
 		Role:   llmgateway.RoleTool,
 		Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: toolJSON}},
 	}
-	blocks2, caption2, bound2, err := h.bindWebImportImages(t.Context(), items, readable, true, false, seen2, &total2, &gwTool2)
+	blocks2, caption2, bound2, err := h.bindWebImportImages(t.Context(), items, readable, true, false, 1<<20, seen2, &total2, &gwTool2)
 	if err != nil {
 		t.Fatalf("bindWebImportImages shared: %v", err)
 	}

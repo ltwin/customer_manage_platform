@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useStore } from 'zustand'
+import { noImage, type ImageComposer } from './imageComposer.ts'
 import { ApiError } from '../../api/transport.ts'
 import type { ImageRunTarget } from './agentBlocks.ts'
 import type { RegionPreview, SharedSelection } from '../../creative-image/state/editRegion.ts'
@@ -39,7 +41,7 @@ export function ImageSelectionAttachment({ draft, thumbnail, disabled, onRemove,
   }, () => draft.usage) === 'limited'
   return (
     <fieldset style={{ margin: 0, minWidth: 0, padding: 8, border: 0 }}>
-      <legend>共享选区{draft.binding.layerName && ' · ' + draft.binding.layerName}{draft.binding.face === 'mask' && ' · 蒙版'}</legend>
+      <legend>共享选区{draft.binding.documentTitle && ' · ' + draft.binding.documentTitle}{draft.binding.layerName && (draft.binding.documentTitle ? '：' : ' · ') + draft.binding.layerName}{draft.binding.face === 'mask' && ' · 蒙版'}</legend>
       <canvas ref={canvas} aria-label={mode === 'red' ? '红色表示选区外' : '白色表示选区内'}
         style={{ display: 'block', width: '100%', maxHeight: 136, objectFit: 'contain' }} />
       <div role="group" aria-label="选区预览" style={{ display: 'flex', gap: 4, marginBlock: 6 }}>
@@ -81,14 +83,18 @@ export function ImageRunLink({ runID, active, onRun }: {
 type Plan = NonNullable<import('../../api/schema').components['schemas']['CreativeAgentToolPayload']['image_plan']>
 type Request = import('../../creative-image/api.ts').ImageResolutionRequest
 
-export function ImagePlanCard({ account, documentID, title, plan }: {
-  account: string; documentID: string; title?: string; plan: Plan
+export function ImagePlanCard({ account, documentID, title, plan, composer }: {
+  account: string; documentID: string; title?: string; plan: Plan; composer?: ImageComposer
 }) {
   const [response, setResponse] = useState<'delegated' | 'revoked' | 'stale'>()
   const [busy, setBusy] = useState(false)
   const [retry, setRetry] = useState<Request>()
   const [error, setError] = useState('')
+  const review = useStore(composer ?? noImage, s => s.review)
+  const conflict = plan.operations.includes('resolve_conflict') || !!plan.strategy
   const state = plan.state === 'revoked' ? 'revoked' : response ?? plan.state ?? 'open'
+  const reviewable = review && plan.strategy === 'apply_proposal' && plan.operations.length === 1 &&
+    plan.operations[0] === 'resolve_conflict'
   function decision(action: 'delegate' | 'revoke'): Request {
     return {
       operation_id: crypto.randomUUID(), client_created_at: new Date().toISOString(),
@@ -123,17 +129,22 @@ export function ImagePlanCard({ account, documentID, title, plan }: {
   return (
     <section className="cc-agent-task cc-agent-image-plan" aria-label="确认图像操作">
       <strong>{title || '图像文档'} · v{plan.at_revision}</strong>
-      <p>{plan.operations.join('、')}</p>
+      <p>{conflict ? '局部合并' : plan.operations.join('、')}</p>
       <div className="cc-agent-image-targets" aria-label="影响范围">
         {plan.targets.map((target, index) => <p key={index}>{target}</p>)}
       </div>
-      <p>确认仅对这次操作有效。请保持编辑器打开，完成前可撤销授权。</p>
+      <p>{conflict ? state === 'delegated' ? '已授权助手按确认范围合并，完成前可撤销授权。' :
+        reviewable ? '请核对候选和作用范围，确认后助手才能应用。' : '请打开对应图像文档并完成当前编辑，再核对范围。' :
+        '确认仅对这次操作有效。请保持编辑器打开，完成前可撤销授权。'}</p>
       <div className="cc-agent-task-line" role="status">
         {state === 'stale' ? '计划已失效，请让助手重新读取图像' :
           state === 'revoked' ? '已拒绝本次操作' :
           retry ? <button type="button" disabled={busy} className="cc-agent-link" onClick={() => void decide(retry)}>重试确认</button> : (
             <>
-              {state === 'open' && <button type="button" disabled={busy} className="btn is-compact"
+              {state === 'open' && conflict && <button type="button" disabled={busy || !reviewable} className="btn is-compact"
+                onClick={() => review?.({ resolution_id: plan.resolution_id, run_id: plan.run_id, at_revision: plan.at_revision,
+                  onDelegated: () => setResponse('delegated') })}>核对合并范围</button>}
+              {state === 'open' && !conflict && <button type="button" disabled={busy} className="btn is-compact"
                 onClick={() => void decide(decision('delegate'))}>允许本次操作</button>}
               <button type="button" disabled={busy} className="cc-agent-link"
                 onClick={() => void decide(decision('revoke'))}>{state === 'delegated' ? '撤销授权' : '拒绝'}</button>

@@ -29,12 +29,7 @@ export function LayeredImageCard({ node }: { node: CanvasNode }) {
   useEffect(() => {
     if (!retrying) return
     if (!pending || !summary?.preview_failed) { setRetrying(false); return }
-    // The service backs off for five seconds after a failure. A manual
-    // retry also wakes the queue once after that window, never polls it.
-    const timer = window.setTimeout(() => {
-      setRetrying(false)
-      notifyCanvasInvalidate()
-    }, 5200)
+    const timer = window.setTimeout(() => setRetrying(false), 5200)
     return () => window.clearTimeout(timer)
   }, [pending, retrying, summary?.preview_failed])
   const [previewURL, setPreviewURL] = useState<string | null>(null)
@@ -66,8 +61,15 @@ export function LayeredImageCard({ node }: { node: CanvasNode }) {
     <div className="cc-layered-image-card" role="group" aria-label="图像文档">
       {pending && (summary.preview_failed ?
         <button type="button" className="cc-preview-wait nodrag nopan" title="预览未能更新，点击重试"
-          disabled={retrying} onDoubleClick={e => e.stopPropagation()}
-          onClick={e => { e.stopPropagation(); setRetrying(true); notifyCanvasInvalidate() }}>
+          disabled={retrying || !node.data.document_id} onDoubleClick={e => e.stopPropagation()}
+          onClick={e => {
+            e.stopPropagation()
+            if (!node.data.document_id || !summary.preview_target_revision) return
+            setRetrying(true)
+            notifyCanvasInvalidate({ retryPreview: {
+              documentID: node.data.document_id, revision: summary.preview_target_revision,
+            } })
+          }}>
           <RefreshCw size={12}/>{retrying ? '正在重试…' : '重试更新预览'}
         </button> :
         <small className="cc-preview-wait" role="status">预览更新中</small>)}

@@ -28,7 +28,7 @@ func RecordAgentReadInTx(ctx context.Context, tx store.TxAccountScope, run, step
 	if out.PreviewID != "" {
 		preview = &out.PreviewID
 	}
-	return tx.Insert(ctx, "creative_image_agent_reads", []string{"run_id", "step_id", "document_id", "revision", "event_seq", "layer_ids", "preview_content_revision_id"}, run, step, out.DocumentID, int64(out.Revision), seq, out.DetailIDs, preview)
+	return out.recordDeliveryOffer(ctx, tx, run, step, result, seq, preview)
 }
 
 type agentScope struct {
@@ -42,7 +42,7 @@ type agentScope struct {
 func priorImageRead(ctx context.Context, tx store.TxAccountScope, s RunStep, rev int64) (agentScope, error) {
 	out := agentScope{layers: map[string]bool{}, readAt: map[string]int64{}, seq: -1}
 	rows, err := tx.Query(ctx, "creative_image_agent_reads", "revision,layer_ids,event_seq", `
- run_id=$2 AND document_id=$3 AND revision>=$4 AND EXISTS (
+ run_id=$2 AND document_id=$3 AND revision>=$4 AND next_event=event_seq AND `+successfulDelivery+` AND EXISTS (
  SELECT 1 FROM creative_agent_steps a JOIN creative_agent_steps b ON (a.account_id,a.run_id)=(b.account_id,b.run_id)
  WHERE a.account_id=$1 AND a.id=creative_image_agent_reads.step_id AND a.run_id=$2
  AND a.tool_key='read_image_doc' AND a.state='succeeded' AND b.id=$5 AND b.state='prepared'
@@ -97,21 +97,26 @@ type AgentEdit struct {
 	ResolutionID string               `json:"-"`
 }
 type AgentEditResult struct {
-	DocumentID   string           `json:"document_id"`
-	Written      string           `json:"written_revision,omitempty"`
-	Layers       []string         `json:"layer_ids,omitempty"`
-	Actions      []string         `json:"action_ids,omitempty"`
-	Status       string           `json:"status,omitempty"`
-	Revision     string           `json:"revision,omitempty"`
-	Units        []string         `json:"units,omitempty"`
-	Plan         *EditPlanSummary `json:"image_plan,omitempty"`
-	ResolutionID string           `json:"resolution_id,omitempty"`
+	Authorization *MergeConfirmation `json:"authorization,omitempty"`
+	DocumentID    string             `json:"document_id"`
+	Written       string             `json:"written_revision,omitempty"`
+	Layers        []string           `json:"layer_ids,omitempty"`
+	Actions       []string           `json:"action_ids,omitempty"`
+	Status        string             `json:"status,omitempty"`
+	Revision      string             `json:"revision,omitempty"`
+	Units         []string           `json:"units,omitempty"`
+	Plan          *EditPlanSummary   `json:"image_plan,omitempty"`
+	ResolutionID  string             `json:"resolution_id,omitempty"`
 }
 
 func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, in AgentEdit) (AgentEditResult, error) {
 	out := AgentEditResult{DocumentID: s.DocumentID}
 	if s.DocumentID != in.DocumentID || in.Revision < 1 {
 		return out, creativeops.ErrValidation
+	}
+	op := singleOperation(in)
+	if op == "resolve_conflict" {
+		return AgentResolutionInTx(ctx, tx, s, in)
 	}
 	scope, err := priorImageRead(ctx, tx, s, int64(in.Revision))
 	if err != nil {
@@ -131,6 +136,15 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, in A
 	}
 	if sealed {
 		return out, ErrResolutionStale
+	}
+	if err = RejectConflictBypassInTx(ctx, tx, s); err != nil {
+		return out, err
+	}
+	if op == "revert_run" || op == "reapply_run" {
+		if selection != nil && selection.Usage == "limited" {
+			return out, store.ErrCreativeAccessDenied
+		}
+		return agentRunDecision(ctx, tx, s, in, cur)
 	}
 	base := cur
 	if int64(in.Revision) != cur.Revision {
@@ -152,7 +166,12 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, in A
 			return out, err
 		}
 	}
-	conflicts, err := batch.conflicts(ctx, tx, base, cur, scope.start(batch.Touched))
+	return batch.applyInTx(ctx, tx, s, in, base, cur, scope.start(batch.Touched))
+}
+
+func (batch agentBatch) applyInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, in AgentEdit, base, cur creativedocument.Current, seq int64) (AgentEditResult, error) {
+	out := AgentEditResult{DocumentID: s.DocumentID}
+	conflicts, err := batch.conflicts(ctx, tx, base, cur, seq)
 	if err != nil {
 		return out, err
 	}
@@ -170,7 +189,7 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, in A
 	} else if in.ResolutionID != "" {
 		return out, creativeops.ErrValidation
 	}
-	return batch.commit(ctx, tx, s, base)
+	return batch.commit(ctx, tx, s, cur)
 }
 
 var ErrAgentPageRequired = errors.New("image editor required")
@@ -203,17 +222,37 @@ func (b agentBatch) conflicts(ctx context.Context, tx store.TxAccountScope, base
 		if e.Kind == "restore" || e.Kind == "unknown" || slices.Contains(e.Changed, "*") {
 			return []string{"*"}, nil
 		}
+		// A later human decision changes intent without necessarily changing
+		// the target revision. Ignore unrelated ordinary edits only after the
+		// complete intervening sequence and touched units have been checked.
+		if e.DecisionRun != "" || e.ResolutionID != "" {
+			return []string{"*"}, nil
+		}
 		if e.Kind != "protection" {
 			continue
 		}
-		prefix := "layer:" + e.Layer
-		for _, unit := range b.Touched {
-			if e.Layer == "" || unit == prefix || strings.HasPrefix(unit, prefix+":") {
-				return []string{unit}, nil
-			}
+		if e.Layer == "" {
+			return []string{"*"}, nil
 		}
+		conflicts = b.protectionConflicts(e, conflicts)
+	}
+	if len(conflicts) > 0 && b.independentPatch(ctx, base, cur, events, conflicts) {
+		return nil, nil
 	}
 	return conflicts, nil
+}
+
+func (b agentBatch) protectionConflicts(e store.ImageEventRow, conflicts []string) []string {
+	key := faceUnit(e.Layer, e.Face)
+	for _, unit := range b.Touched {
+		if unit == key || unit == "layer:"+e.Layer && !slices.Contains(b.Touched, key) {
+			if !slices.Contains(conflicts, unit) {
+				conflicts = append(conflicts, unit)
+			}
+			break
+		}
+	}
+	return conflicts
 }
 
 func (b agentBatch) commit(ctx context.Context, tx store.TxAccountScope, s RunStep, base creativedocument.Current) (AgentEditResult, error) {
@@ -229,6 +268,10 @@ func (b agentBatch) commit(ctx context.Context, tx store.TxAccountScope, s RunSt
 	if err != nil {
 		return out, err
 	}
+	intent, err := authorizedIntent(ctx, tx, s, b.RangeKey, b.Effects)
+	if err != nil {
+		return out, err
+	}
 	result, err := creativedocument.CommandInTx(ctx, tx, creativedocument.Actor{Kind: "agent", RunID: &s.RunID}, raw)
 	if err != nil {
 		return out, err
@@ -237,6 +280,11 @@ func (b agentBatch) commit(ctx context.Context, tx store.TxAccountScope, s RunSt
 	err = tx.QueryRow(ctx, "creative_image_actions", "action_id", "document_id=$2 AND revision=$3 AND run_id=$4 AND ordinal=0", s.DocumentID, int64(result.Revision), s.RunID).Scan(&action)
 	if err != nil {
 		return out, err
+	}
+	if intent != "" {
+		if _, err = tx.Update(ctx, "creative_image_actions", "agent_intent=$4,agent_effects=$5", "document_id=$2 AND action_id=$3", s.DocumentID, action, intent, b.Effects); err != nil {
+			return out, err
+		}
 	}
 	out.Written, out.Actions = decimal(int64(result.Revision)), []string{action}
 	return out, nil

@@ -14,6 +14,7 @@ import (
 
 // AgentContext is a hint from a synchronized editor, never proof of a tool read.
 type AgentContext struct {
+	ResolutionID     string               `json:"resolution_id,omitempty"`
 	DocumentID       string               `json:"document_id"`
 	Revision         creativeops.Revision `json:"revision"`
 	LayerIDs         []string             `json:"layer_ids"`
@@ -33,6 +34,10 @@ func (in *AgentContext) UnmarshalJSON(raw []byte) error {
 	for key := range members {
 		switch key {
 		case "document_id", "revision", "layer_ids", "target":
+		case "resolution_id":
+			if in.ResolutionID == "" || in.SelectionInputID != "" || len(in.LayerIDs) != 1 {
+				return creativeops.ErrValidation
+			}
 		case "selection_input_id":
 			if in.SelectionInputID == "" {
 				return creativeops.ErrValidation
@@ -61,22 +66,55 @@ type AgentSelection struct {
 	Revision                                         int64
 }
 
+// AgentReference is the current document's metadata only. It never records a tool read.
+type AgentReference struct {
+	Title    string
+	Revision creativeops.Revision
+	Layers   map[string]AgentReferenceLayer
+}
+
+type AgentReferenceLayer struct {
+	Name    string
+	HasMask bool
+}
+
+func agentDocumentInTx(ctx context.Context, tx store.TxAccountScope, canvas, id string) (creativedocument.Current, error) {
+	present, err := tx.Exists(ctx, "creative_nodes", "canvas_id=$2 AND document_id=$3 AND type_key=$4", canvas, id, NodeTypeKey)
+	if err != nil {
+		return creativedocument.Current{}, err
+	}
+	if !present {
+		return creativedocument.Current{}, creativedocument.ErrNotFound
+	}
+	cur, err := creativedocument.ReadCurrentInTx(ctx, tx, id, TypeKey)
+	if err == nil && cur.Document.TrashedAt != nil {
+		return creativedocument.Current{}, creativedocument.ErrNotFound
+	}
+	return cur, err
+}
+
+func AgentReferenceInTx(ctx context.Context, tx store.TxAccountScope, canvas, id string) (AgentReference, error) {
+	cur, err := agentDocumentInTx(ctx, tx, canvas, id)
+	if err != nil {
+		return AgentReference{}, err
+	}
+	state, err := decodeState(cur.Content.Payload)
+	if err != nil {
+		return AgentReference{}, err
+	}
+	ref := AgentReference{Title: cur.Title, Revision: creativeops.Revision(cur.Revision), Layers: make(map[string]AgentReferenceLayer, len(state.Layers))}
+	for _, l := range state.Layers {
+		ref.Layers[l.ID] = AgentReferenceLayer{Name: l.Name, HasMask: l.Mask != nil}
+	}
+	return ref, nil
+}
+
 // PrepareAgentContextInTx checks the document in the conversation's canvas and
 // locks any draft until the run exists. Failure to bind rolls the run back.
 func PrepareAgentContextInTx(ctx context.Context, tx store.TxAccountScope, canvas string, in AgentContext) (*AgentSelection, error) {
-	present, err := tx.Exists(ctx, "creative_nodes", "canvas_id=$2 AND document_id=$3 AND type_key=$4", canvas, in.DocumentID, NodeTypeKey)
+	cur, err := agentDocumentInTx(ctx, tx, canvas, in.DocumentID)
 	if err != nil {
 		return nil, err
-	}
-	if !present {
-		return nil, creativedocument.ErrNotFound
-	}
-	cur, err := creativedocument.ReadCurrentInTx(ctx, tx, in.DocumentID, TypeKey)
-	if err != nil {
-		return nil, err
-	}
-	if cur.Document.TrashedAt != nil {
-		return nil, creativedocument.ErrNotFound
 	}
 	if cur.Revision != int64(in.Revision) {
 		return nil, creativecanvas.ErrVersionConflict
@@ -90,6 +128,9 @@ func PrepareAgentContextInTx(ctx context.Context, tx store.TxAccountScope, canva
 		if err != nil || (in.Target == "mask" && layer.Mask == nil) {
 			return nil, creativeops.ErrValidation
 		}
+	}
+	if in.ResolutionID != "" {
+		return nil, in.validateReview(ctx, tx, cur)
 	}
 	if in.SelectionInputID == "" {
 		return nil, nil
@@ -170,4 +211,15 @@ func AgentSelectionInTx(ctx context.Context, tx store.TxAccountScope, runID stri
 		return nil, err
 	}
 	return &s, nil
+}
+
+func (in AgentContext) validateReview(ctx context.Context, tx store.TxAccountScope, cur creativedocument.Current) error {
+	r, err := loadReview(ctx, tx, in.DocumentID, in.ResolutionID)
+	if err != nil {
+		return err
+	}
+	if len(in.LayerIDs) != 1 || in.LayerIDs[0] != r.Base.ID || in.SelectionInputID != "" || (r.Face == "mask") != (in.Target == "mask") || r.At != cur.Revision || r.State == "delegated" {
+		return creativeops.ErrValidation
+	}
+	return r.check(ctx, tx, cur)
 }

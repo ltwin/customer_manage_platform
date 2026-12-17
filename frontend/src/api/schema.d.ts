@@ -327,7 +327,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 冻结明确共享的选区或暂存笔迹覆盖证据 */
+        /** 冻结共享选区、暂存笔迹覆盖证据或试算并发编辑的合并结果 */
         post: operations["createCreativeImageInput"];
         delete?: never;
         options?: never;
@@ -4857,7 +4857,7 @@ export interface components {
              * @description reference 只出现在 schema_version=1 的历史消息里，新消息不再写它。 command 是创作者输入的命令（如 /compact），text 是命令参数；它不进入之后运行的历史。 scene_selection 是从 3D 场景编辑器发送时选中的物体（服务端写入的快照）；之后的运行读到这条历史时会附带一句「当时选中了什么」。 scene_ref 是正文里按位置引用的场景或场景中的物件（服务端写入的快照），objects 为空表示引用整个场景。
              * @enum {string}
              */
-            type: "text" | "skill_ref" | "content_ref" | "tool_result" | "notice" | "reference" | "command" | "scene_selection" | "scene_ref";
+            type: "text" | "skill_ref" | "content_ref" | "tool_result" | "notice" | "reference" | "command" | "scene_selection" | "scene_ref" | "image_ref";
             /**
              * @description command 块的命令名
              * @enum {string}
@@ -4870,6 +4870,18 @@ export interface components {
             code?: string;
             skill?: components["schemas"]["CreativeAgentMessageSkill"];
             scene?: components["schemas"]["CreativeAgentMessageScene"];
+            image_ref?: components["schemas"]["CreativeAgentMessageImageRef"];
+        };
+        /** @description 正文图像文档引用的发送时快照。layers 为空表示整份文档，仅定位，不授予权限。 */
+        CreativeAgentMessageImageRef: {
+            document_id: string;
+            title: string;
+            revision: string;
+            mask?: boolean;
+            layers: {
+                id: string;
+                name: string;
+            }[];
         };
         /** @description scene_selection 与 scene_ref 块冻结的场景与物体。标题和物体名是发送时的**快照**—— 之后改名或删除物体不改写历史里已经显示过的内容。scene_selection 至少 1 个物体； scene_ref 引用整个场景时 objects 为空。 */
         CreativeAgentMessageScene: {
@@ -4902,7 +4914,7 @@ export interface components {
              * @description command 必须是整个提交的唯一片段：command 为 compact 时创建一次只压缩上下文、不回答的运行； text 是可选的保留关注点，最多 500 个字符。 scene_ref 按位置引用一个场景，带 object_ids 时引用其中的物件；一次提交里不同的场景最多 5 个。
              * @enum {string}
              */
-            type: "text" | "skill_ref" | "content_ref" | "command" | "scene_ref";
+            type: "text" | "skill_ref" | "content_ref" | "command" | "scene_ref" | "image_ref";
             text?: string;
             /** @enum {string} */
             command?: "compact";
@@ -4912,6 +4924,12 @@ export interface components {
             content_revision_id?: string;
             /** @description scene_ref 引用的场景文档 ID。 */
             document_id?: string;
+            /** @description image_ref 引用的当前画布内图像文档 ID。 */
+            image_document_id?: string;
+            /** @description image_ref 的图层，省略表示整份图像文档。每条消息最多引用 5 份图像文档。 */
+            layer_ids?: string[];
+            /** @description 仅 image_ref 指向单个图层的蒙版时传 true。 */
+            mask?: boolean;
             /** @description scene_ref 引用的物件，不可重复；省略表示引用整个场景。上限按单个片段计算， 同一场景的多个片段各自计。 */
             object_ids?: string[];
         };
@@ -4959,6 +4977,8 @@ export interface components {
                 /** @enum {string} */
                 target: "image" | "mask";
                 selection_input_id?: string;
+                /** @description 由冲突面板传入。仅允许解释或申请代办该冲突，不能用普通图像编辑代替。 */
+                resolution_id?: string;
             };
             /** @description 在场景编辑视图里发起时带上：document_id 是正在编辑的场景（不计入 scene_ref 的 5 个场景上限）。 画布视图里发起时不带。 */
             scene_context?: {
@@ -5174,6 +5194,8 @@ export interface components {
                 run_id: string;
                 /** @enum {string} */
                 state?: "open" | "delegated" | "revoked";
+                /** @enum {string} */
+                strategy?: "apply_proposal" | "keep_current";
                 targets: string[];
                 operations: string[];
             };
@@ -8631,6 +8653,8 @@ export interface components {
             canvas_id: string;
             document_id?: string;
             session_id: string;
+            /** @description 仅用于用户主动重试已停止自动更新的预览。须指定文档，并且 kinds 仅含 refresh_preview。只认领这一版一次。 */
+            retry_preview_revision?: components["schemas"]["CreativeRevision"];
             kinds: components["schemas"]["ImageJobKind"][];
             /** @enum {string} */
             image_render: "paint-v1";
@@ -8819,7 +8843,17 @@ export interface components {
                 [key: string]: components["schemas"]["CreativeImageManifest"];
             };
         };
-        CreativeImageInputPayload: components["schemas"]["CreativeImageSelectionPayload"] | components["schemas"]["CreativeImageEvidencePayload"];
+        CreativeImageInputPayload: components["schemas"]["CreativeImageSelectionPayload"] | components["schemas"]["CreativeImageEvidencePayload"] | components["schemas"]["CreativeImageForwardPayload"];
+        CreativeImageForwardPayload: {
+            /** @enum {string} */
+            kind: "forward";
+            revision: components["schemas"]["CreativeRevision"];
+            layer_id: string;
+            /** @enum {string} */
+            face: "image" | "mask";
+            /** @description 已上传的候选清单，空串表示擦除为默认值 */
+            upload_id: string;
+        };
         CreativeImageEvidencePayload: {
             /** @enum {string} */
             kind: "evidence";
@@ -8872,6 +8906,11 @@ export interface components {
             input_id: string;
             /** Format: date-time */
             expires_at: string;
+            forward?: {
+                revision: components["schemas"]["CreativeRevision"];
+                event_seq: string;
+                manifest_root_id: string;
+            };
         };
         CreativeImageResolutionStartRequest: {
             /** Format: uuid */
@@ -8904,6 +8943,7 @@ export interface components {
             region_input_id?: string;
             /** @enum {string} */
             strategy?: "apply_proposal" | "keep_current" | "apply_destructive";
+            /** @description 手工合并或授权代办匹配的局部候选，空面显式传 null。 */
             candidate_root_id?: string | null;
         };
         CreativeImageResolutionResult: {
@@ -9779,9 +9819,13 @@ export interface components {
             [key: string]: unknown;
         };
         CreativeDocumentCommandPayload: {
+            /** @description 图像前向合并试算时的事件序号，提交时在锁内复核。 */
+            rebase_event_seq?: string;
             expected?: components["schemas"]["CreativeDocumentExpectedUnits"];
             /** @description 只用于整份 restore，预期的文档当前修订号；其他批次不得出现。 */
             expected_revision?: components["schemas"]["CreativeRevision"];
+            /** @description 图像个人撤销或重做的源动作版本，服务端在文档锁内从该动作事件起复查保护和读取依赖。 */
+            history_source_revision?: components["schemas"]["CreativeRevision"];
             operations: components["schemas"]["CreativeDocumentOperation"][];
         };
         /** @enum {string} */
