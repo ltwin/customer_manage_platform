@@ -151,6 +151,8 @@ Local 与 OSS 各提供适配器。Local 的分片由鉴权 API 写本地受控�
 | `llm_generation_outputs` | 不持有 | `content_revision_id` 只在导入成功的同一事务里写入，此时修订已由执行保留持有；之后无读取 |
 | `creative_generation_imports` | 修订列不持有；写入中 / 已存储时持有其 blob 与 `reserved_bytes` | ready 时修订已由执行保留持有。未提交的导入可能被生成恢复（每次续 24 小时）再次拾起，不能按 blob 年龄回收；陈旧者由 GC 按 Prepare 已有的过期重置路径处理，之后的重试会重新拉取 |
 | `creative_image_document_previews.preview_content_revision_id` | 持有每份图像文档当前的预览修订 | 预览换版与暂存消费同事务交接；清除文档时释放 |
+| `creative_image_preview_status.preview_content_revision_id` | 不独立持有 | 状态视图直接读取当前文档预览，换版时随源记录更新 |
+| `creative_image_agent_reads.preview_content_revision_id` | 不独立持有 | 记录本轮读过的预览或局部回看修订，用于校验读取范围。工具结果由消息引用及保留期内的上下文引用持有，读取记录不会延长媒体保留期 |
 | `creative_image_tiles.blob_id` | 未过期的可用暂存块、或任何存活文档修订通过清单槽位引用的块 | 回收站保留历史边；最后一份引用文档清除后仍须复查租期和读 pin |
 | `creative_image_tile_uploads.blob_id` | 创建、上传或验证中的会话持有预分配对象 | 结算或过期后释放；并发重复上传仅胜出的对象计费 |
 | `creative_image_edit_renders`（V6-076，2026-10-13） | queued / running / ready 且未过期时持有源修订与结果 blob；`result_revision_id` 不持有 | 结果 blob 从未计额度，候选终结后由 GC 按 15 分钟宽限回收；写到一半的 verifying blob 由候选终结（丢弃、过期、写入失败）转为 deleting。采用时结果修订与持有它的节点版本同事务写入 |
