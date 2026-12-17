@@ -101,11 +101,19 @@ try {
         {op:'stroke',brush:'soft',color:0xfeab18,opacity:1,radius:6.5,points:[[401,32,0.1],[539,random()*64,1]]}]}
     ]})` }
   add('glow','paint_image',glow)
+  const at = (x,y) => `export default ({anchors})=>[{op:'stroke',brush:'hard',color:0xabcdef,radius:11,opacity:1,points:[[${x},${y},1]]}]`
+  const anchored = {...glow, version:2, layout:{coordinate_space:'normalized',
+    reference_rect:{x:500,y:5,width:40,height:30},anchors:[{name:'eye',x:.3,y:.5}]},
+    code:at('anchors.eye.x','anchors.eye.y')}
+  add('anchored','paint_image',anchored)
+  add('pixelref','paint_image',{...glow,code:at(512,20)})
   add('no-output','paint_image',{ ...glow,code:glow.code.replace("color:0xfeab18,opacity:1","color:0xfeab18,opacity:0") })
   const target = { canvas_id:'canvas', document_node_id:'node', format:'png', width:40, height:30 }
   for (const view of ['mask','layer','composite']) add('inspect-'+view,'inspect_image',{ ...target, view,
     ...(view !== 'composite' && {layer_id:'photo'}), rect:{x:500,y:5,width:40,height:30} })
   add('zoom','inspect_image',{...target, view:'composite', width:80,height:60,rect:{x:500,y:5,width:40,height:30}})
+  add('marked','inspect_image',{...target, view:'layer', layer_id:'photo', grid:true,measure:true, width:400,height:300,rect:{x:500,y:5,width:40,height:30}})
+  add('ruler','inspect_image',{...target, view:'mask', layer_id:'photo', grid:true,measure:true, width:400,height:300,rect:{x:500,y:5,width:40,height:30}})
   add('webp','export_image',{...target,format:'webp',width:640,height:64,quality:92,mode:'new_node'})
   add('export','export_image',{...target,format:'jpeg',width:640,height:64,quality:92,matte_color:'#ffffff',mode:'new_node'})
   add('fallback','export_image',{...target,format:'webp',width:640,height:64,quality:91,mode:'new_node'})
@@ -153,6 +161,7 @@ try {
     if (path.endsWith('/image-jobs/claim')) {
       if (req.postDataJSON().scope !== 'account' || 'canvas_id' in req.postDataJSON()) errors.push('claim scoped to the current canvas')
       if (idle) return send({job:null})
+      if (!req.postDataJSON().positioning) errors.push('missing positioning support')
       if (!['refresh_preview','paint_image'].every(k=>req.postDataJSON().kinds.includes(k))) errors.push('missing paint')
       claims++
       const job = jobs.shift() ?? null
@@ -229,7 +238,7 @@ try {
   assert.deepEqual(errors,[])
   assert.deepEqual(Object.keys(replies),expected)
   assert.equal(replies.sample.result.sample,'#204080')
-  assert.deepEqual(replies.selection.result.selection,{empty:false,bounds:select.rect})
+  assert.deepEqual(replies.selection.result.selection,{empty:false,bounds:select.rect,centroid:{x:517.5,y:28.5}})
   assert.equal(replies.rotate.result.transform_source.manifest_root_id,'m')
   assert.ok(replies.rotate.result.mask.manifest_root_id)
   assert.deepEqual(replies.crop.result.operations.map(o=>o.op),['resize_canvas','set_mask_pixels','set_layer_pixels','set_layer_pixels'])
@@ -250,6 +259,10 @@ try {
   assert.ok(!candidates.some(c=>c.id==='bad-tip'))
   assert.ok(!candidates.some(c=>c.id==='no-output'))
   assert.equal(replies.paint.result.layers[0].name,'原图')
+  const hashFor = id => hashes.filter(([k])=>k===id).map(([,hash])=>hash)
+  assert.ok(hashFor('anchored').length)
+  assert.deepEqual(hashFor('anchored'),hashFor('pixelref'))
+  assert.deepEqual(replies.anchored.result.layers[0].pixel_bounds,replies.pixelref.result.layers[0].pixel_bounds)
   assert.deepEqual(replies.glow.result.layers.map(l=>[l.key,l.blend,l.opacity,l.mask?.default]),
     [['glow','screen',0.65,0],['ray','overlay',1,undefined]])
   assert.deepEqual(candidates.filter(c=>c.id==='glow').map(c=>c.pixel_format),['rgba8','r8','rgba8'])
@@ -267,8 +280,8 @@ try {
     assert.deepEqual(actual,expected,id+' bytes')
   }
   const beforePreview = candidates.length
-  const redraw = await page.evaluate(async ({paint,glow,image})=>{
-    const {repaint}=await import('/src/creative-image/host/repaint.ts')
+  const redraw = await page.evaluate(async ({paint,glow,image,anchored,manifests})=>{
+    const {repaint,renderRepaintPreview}=await import('/src/creative-image/host/repaint.ts')
     const {openImageDocument}=await import('/src/creative-image/session.ts')
     const {ImageCompositor}=await import('/src/creative-image/engine/compositor.ts')
     const {acquireSharedImageGpuDevice,releaseSharedImageGpuDevice}=await import('/src/creative-image/engine/device.ts')
@@ -289,27 +302,77 @@ try {
     const run=async(sources,gain,mode)=>{
       const ops=await repaint({session,pool,gpu,signal,device:shared.device,sources,params:{gain},state:image,mode})
       try {
+        const before=new Set(gpu.imported.keys())
+        // Interrupt after imports are registered. Only the candidate may be released.
+        const interrupted = new AbortController()
+        const broken = Object.create(gpu)
+        let acquired = false
+        broken.renderPreviewRGBA = async () => {
+          acquired = [...gpu.imported.keys()].some(id=>!before.has(id))
+          interrupted.abort()
+          interrupted.signal.throwIfAborted()
+        }
+        try { await renderRepaintPreview(session,broken,image,ops,interrupted.signal) }
+        catch (error) { if (error.name!=='AbortError') throw error }
+        if (!acquired || gpu.imported.size !== before.size) throw Error('interrupted preview leaked imports')
+        const frame=await renderRepaintPreview(session,gpu,image,ops,signal)
+        if(!frame.width || [...gpu.imported.keys()].some(id=>!before.has(id))) throw Error('repaint import retained')
         const manifests=await session.pixelsForRead([],()=>{})
         return {copies:ops.map(o=>o.new_layer_id),hashes:ops.map(o=>manifests.get(o.manifest_root_id).tiles
           .map(t=>t.tile_id.split('/')[0].split('-').at(-1)))}
       } finally {session.discardStaged(ops)}
     }
     try {
+      for(const id of ['m','mask']) session.registerManifest(id,manifests[id])
+      const {sample}=await import('/src/creative-image/host/paint.ts')
+      const source={...image.layers[0],order:2,manifest_root_id:undefined,mask:undefined,
+        pixel_bounds:{x:0,y:0,width:0,height:0}}
+      const groupLayer={...source,id:'group',kind:'group'}
+      const adjustment={...source,id:'adjustment',kind:'adjustment',order:3,
+        adjustment:{type:'invert',version:1,settings:{}}}
+      const state={...image,layers:[...image.layers,groupLayer,adjustment]}
+      const sampleAt=(id)=>sample({session,gpu,signal,state,job:{revision:'5'}},{x:10,y:20,id,face:'image'})
+      const composite=await sampleAt()
+      if(await sampleAt('group')!==composite || await sampleAt('adjustment')!==composite ||
+        await sampleAt('photo')===composite) throw Error('sample scope mismatch')
+      // Exercise actual delegated discovery and the second pass, with only
+      // the uncontested pixel selected. The other pixel has a manual change.
+      const {preparePixelReview}=await import('/src/creative-image/state/pixelReviewSession.ts')
+      const {applySelection}=await import('/src/creative-image/state/selection.ts')
+      const size={width:2,height:1}
+      const data={b:[0,0],h:[90,0],p:[60,220]}
+      const tiles=new Map(Object.keys(data).map(id=>[id,{bounds:{x:0,y:0,...size},tile_edge:512,
+        pixel_format:'r8',tiles:[{tx:0,ty:0,tile_id:id}]}]))
+      const pixel={base:'b',head:'h',proposal:'p',default:0,format:'r8',historyComplete:true,
+        intermediate:[],protections:[],offset_x:0,offset_y:0}
+      const review=await preparePixelReview({pixel,delegate:true,manifests:tiles,
+        selection:applySelection(null,size,{type:'mask',op:'replace',background:0,
+          tiles:[{...size,x:0,y:0,pixels:Uint8Array.of(0,128)}]}),
+        state:{canvas:size,layers:[{id:'a',mask:{}}]},binding:{account:session.accountID,layerID:'a',face:'mask'},
+        pool:{fetchAndDecodeTile:async(_,o)=>({pixels:new Uint8Array(data[o.cleanCache.tileID])}),
+          resolvePixels:pool.resolvePixels.bind(pool),encodeTile:pool.encodeTile.bind(pool),decodeTile:pool.decodeTile.bind(pool)}},signal)
+      const result=await review.preview()
+      const previewPixels=await [...result.blocks.values()][0].block.loadPreview()
+      if(review.mask.selected().length!==1 || previewPixels[0]!==90 || previewPixels[1]!==110)
+        throw Error('unexpected delegated coverage')
+      const anchoredAgain=await run([{...anchored,face:'image',layer_id:'photo',output_key:'default',
+        output_group_id:'anchored',clean:true,canvas:image.canvas,base}],1,'single')
       const changed=await run([single],0.4,'single')
       const restored=await run([single],1,'single')
       const layers=await run(pair,1,'group')
       pair[1].clean=false
       let protectedMask=false
       try { await run(pair,1,'group') } catch { protectedMask=true }
-      return {changed,restored,layers,protectedMask,copy:await run(pair,1,'copy')}
+      return {anchoredAgain,changed,restored,layers,protectedMask,copy:await run(pair,1,'copy')}
     } finally {gpu.dispose();releaseSharedImageGpuDevice(shared)}
-  },{paint,glow,image})
+  },{paint,glow,image,anchored,manifests})
   const published = id=>candidates.filter(c=>c.id===id).map(c=>c.put.map(t=>t.tile_id))
   assert.deepEqual(published('repaint'),published('paint'))
   assert.deepEqual(Object.keys(replies.repaint.result.faces[0]).sort(),['face','id','manifest_root_id','pixel_bounds'])
   assert.notDeepEqual(redraw.changed.hashes,redraw.restored.hashes)
   assert.deepEqual(redraw.restored.hashes,published('paint'))
   assert.deepEqual(redraw.layers.hashes,published('glow'))
+  assert.deepEqual(redraw.anchoredAgain.hashes,published('anchored'))
   assert.deepEqual(redraw.copy.hashes,redraw.layers.hashes)
   assert.ok(redraw.protectedMask)
   assert.equal(redraw.copy.copies[0],redraw.copy.copies[1])
@@ -321,7 +384,16 @@ try {
   assert.equal(decodeAndVerifyPng(new Uint8Array(preview[0].bytes)).width,640)
   assert.deepEqual(Object.keys(replies.cipreview_local.result),['upload_id'])
   const inspected = uploads.filter(u=>u.target.image_export?.job_kind==='inspect_image')
-  assert.equal(inspected.length,4)
+  assert.equal(inspected.length,6)
+  for (const id of ['marked','ruler']) {
+    assert.deepEqual(replies[id].result.measurement,{empty:false,bounds:{x:500,y:5,width:40,height:30},centroid:{x:520,y:20}})
+  }
+  const grid=decodeAndVerifyPng(new Uint8Array(inspected[5].bytes))
+  assert.equal(grid.width,400)
+  assert.equal(grid.height,300)
+  const v=(x,y)=>grid.rgba[(y*400+x)*4]
+  assert.equal(v(56,48),127)
+  assert.ok(v(200,80)!==127 || v(199,80)!==127)
   const mask = decodeAndVerifyPng(new Uint8Array(inspected[0].bytes))
   assert.ok(mask.rgba.every((v,i)=>v===(i%4===3?255:127)))
   const zoom = decodeAndVerifyPng(new Uint8Array(inspected[3].bytes))
@@ -380,7 +452,7 @@ try {
   })
   assert.ok(lost.calls>=5 && lost.aborted,JSON.stringify(lost))
   assert.equal(Object.keys(replies).length,expected.length)
-  assert.equal(uploads.length,8)
+  assert.equal(uploads.length,10)
   assert.deepEqual(errors,[])
   console.log('空闲无引擎请求、场景故障隔离、关窗预览、手绘让行与设备丢失释放通过',lost)
   console.log('WebGPU online jobs:',expected.length,'completed,',candidates.length,'candidate manifests,',uploads.length,'media uploads')

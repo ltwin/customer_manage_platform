@@ -1206,6 +1206,9 @@ func (s *Service) closeRunInTx(ctx context.Context, tx store.TxAccountScope, exp
 	}
 	// An attempt can fail after a call parked; the run row is locked by the
 	// update above, so its client jobs come after it in the lock order.
+	if err := cancelImagePlans(ctx, tx, runID); err != nil {
+		return false, err
+	}
 	if err := cancelRunSceneJobsInTx(ctx, tx, runID); err != nil {
 		return false, err
 	}

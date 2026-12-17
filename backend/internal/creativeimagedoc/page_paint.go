@@ -14,6 +14,7 @@ import (
 )
 
 type paintArguments struct {
+	paintPosition
 	Document string               `json:"document_id"`
 	Revision creativeops.Revision `json:"based_on_revision"`
 	Layer    string               `json:"layer_id,omitempty"`
@@ -39,7 +40,14 @@ func parsePaint(p PageRequest) (paintInput, error) {
 	if !a.Schema.valid(a.Params) {
 		return paintInput{}, creativeops.Explain(creativeops.ErrValidation, "请核对绘画参数。每项 value 必须位于 min 和 max 之间，并等于 min 加上正数 step 的整数倍")
 	}
-	program := paintProgram{a.paintModule, 1, 1, []paintBrush{{"hard", 1, 100, 25}, {"soft", 1, 0, 25}}}
+	layout, err := a.position(p, raw)
+	if err != nil {
+		return paintInput{}, err
+	}
+	program := paintProgram{paintModule: a.paintModule, Version: 1, RNG: 1, Brushes: []paintBrush{{"hard", 1, 100, 25}, {"soft", 1, 0, 25}}}
+	if layout != nil {
+		program.Version, program.Layout = 2, layout
+	}
 	in := paintInput{paintProgram: program, Params: a.Params, Layer: a.Layer}
 	if s := p.Selection; s != nil {
 		if s.Usage == "limited" && (s.ManifestID == "" || s.Face != "image" || a.Layer != "" && a.Layer != s.LayerID) {
@@ -60,6 +68,15 @@ func preparePaint(p PageRequest) (PagePlan, error) {
 	if err != nil {
 		return out, err
 	}
+	if p.sharedLayout != nil {
+		var from struct {
+			ID string `json:"reuse_layout_from"`
+		}
+		if json.Unmarshal(p.Raw, &from) != nil || !p.Scope.layers[from.ID] || c.index[from.ID] == nil {
+			return out, ErrResolutionStale
+		}
+		c.touchFaces(*c.index[from.ID])
+	}
 	if p.Selection != nil {
 		if err := c.checkShared(p, *p.Selection); err != nil {
 			return out, err
@@ -79,6 +96,7 @@ func preparePaint(p PageRequest) (PagePlan, error) {
 		out.Targets = []string{l.ID}
 	}
 	out.Touched = slices.Sorted(maps.Keys(c.touched))
+	out.RequiresPositioning = in.Layout != nil
 	out.Input, err = json.Marshal(in)
 	return out, err
 }

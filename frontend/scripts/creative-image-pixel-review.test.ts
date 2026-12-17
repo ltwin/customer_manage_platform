@@ -95,3 +95,32 @@ test('局部解决删除最后一个分块时，与服务端保留相同的隐�
   assert.equal(result.conflictPixels, 1)
   assert.equal(result.manifest, null)
 })
+
+test('委托模式可选中未冲突发丝，手修眼睛和羽化上限保持不变', async () => {
+  const size = { width: 2, height: 1 }
+  const pixel = { ...plan, format: 'r8' as const, offset_x: 0, offset_y: 0 }
+  const manifests = new Map(['b','p','h'].map(tile_id => [tile_id, {
+    tile_edge: 512 as const, pixel_format: pixel.format, bounds: { x: 0, y: 0, ...size },
+    tiles: [{ tx: 0, ty: 0, tile_id }],
+  }]))
+  const mask = new ReviewMask(applySelection(null, size, { type: 'mask', op: 'replace', background: 0,
+    tiles: [{ ...size, x: 0, y: 0, pixels: bytes(0, 128) }] }))
+  const input = { ...pixel, defaultFill: 0, manifests }
+  const io = {
+    pool: { resolvePixels: async (v: Parameters<typeof resolvePixels>[0]) => resolvePixels(v),
+      accumulateChanges: async () => assert.fail() },
+    load: async (id: string) => id === 'p' ? bytes(60, 220) : id === 'h' ? bytes(90, 0) : bytes(0, 0),
+    protection: indexProtection(pixel, size, true),
+  }
+  const found = await resolvePixelFace(input, { ...io, async stage(c, v) {
+    mask.add(c, visibleConflict(c, v.conflicts, pixel, size)!)
+    return 'preview'
+  } })
+  assert.equal(found.conflictPixels, 2)
+  assert.deepEqual(mask.selected()[0]!.pixels, bytes(0, 128))
+  const merged = await resolvePixelFace(input, { ...io, region: mask.region, async stage(_, v) {
+    assert.deepEqual(v.pixels, bytes(90, 110))
+    return 'candidate'
+  } })
+  assert.equal(merged.conflictPixels, found.conflictPixels)
+})

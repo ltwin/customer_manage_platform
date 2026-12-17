@@ -46,6 +46,12 @@ func agentLayer(l Layer, detail bool) map[string]any {
 	v["locked_position"], v["locked_all"] = l.PositionLocked, l.Locked
 	v["locked_transparency"], v["locked_pixels"] = l.TransparencyLocked, l.PixelsLocked
 	v["offset_x"], v["offset_y"], v["pixel_bounds"] = l.X, l.Y, l.Bounds
+	if l.Kind == "pixel" && l.Bounds.Width > 0 {
+		b := l.Bounds
+		b.X += l.X
+		b.Y += l.Y
+		v["canvas_bounds"] = b
+	}
 	if m := l.Mask; m != nil {
 		v["mask"] = map[string]any{"enabled": m.Enabled, "density": m.Density, "feather": m.Feather, "default_fill": m.Default}
 	}
@@ -78,7 +84,11 @@ func (out *AgentRead) layer(l Layer, detail bool) map[string]any {
 	if detail {
 		for _, face := range []string{"image", "mask"} {
 			if p, ok := out.paint[paintAddress{l.ID, face}]; ok {
-				v[face+"_repaint"] = map[string]any{"clean": p.Clean, "params": p.Params, "params_schema": p.Schema, "outputs": p.Outputs}
+				meta := map[string]any{"clean": p.Clean, "params": p.Params, "params_schema": p.Schema, "outputs": p.Outputs}
+				if p.Clean && p.Layout != nil && face == "image" {
+					meta["layout"] = p.Layout
+				}
+				v[face+"_repaint"] = meta
 			}
 		}
 	}

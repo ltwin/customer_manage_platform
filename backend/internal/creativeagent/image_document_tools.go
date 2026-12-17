@@ -125,13 +125,31 @@ func (t *imageDocumentTool) Info(context.Context) (*schema.ToolInfo, error) {
 		p["title"] = &schema.ParameterInfo{Type: schema.String}
 		p["matte_color"] = &schema.ParameterInfo{Type: schema.String}
 	}
+	desc = t.schemaForCheckpoint(desc, p)
+	return &schema.ToolInfo{Name: t.name, Desc: desc, ParamsOneOf: schema.NewParamsOneOfByParams(p)}, nil
+}
+
+func (t *imageDocumentTool) describeEditParameters(fields imageFields) {
+	adjustment := fields["layers"].ElemInfo.SubParams["adjustment"]
+	describeAdjustmentPatch(adjustment)
+	if t.h == nil || (!t.h.preResetSchemas && !t.h.prePositionSchemas && !t.h.priorBrushSchemas) {
+		adjustment.SubParams["settings_json"].Desc += "。update_layers 可在 JSON 对象中将 hue_saturation 的 colorize 或 channel_mixer 的 gray 显式设为 null 来清除，省略则保留"
+		fields["size"].Desc += "。sample 省略 id 或指定组、调整层时取可见合成色，指定像素层取该层原色，face=mask 只取指定蒙版。"
+	}
+}
+
+// Use the exact tool shape the checkpoint was created with.
+func (t *imageDocumentTool) schemaForCheckpoint(desc string, p imageFields) string {
 	if t.h == nil || !t.h.legacyImageSchemas {
 		desc = imageToolSchema(t.name, desc, p)
 		if t.h == nil || (!t.h.priorBrushSchemas && !t.h.fullAdjustmentSchemas) {
 			desc = describeBrushLimits(t.name, desc, p)
+			if t.h == nil || !t.h.prePositionSchemas {
+				desc = describePosition(t.name, desc, p)
+			}
 		}
 		if t.name == editImageDocTool && (t.h == nil || !t.h.fullAdjustmentSchemas) {
-			describeAdjustmentPatch(p["operations"].ElemInfo.SubParams["layers"].ElemInfo.SubParams["adjustment"])
+			t.describeEditParameters(p["operations"].ElemInfo.SubParams)
 		}
 		if t.name == editImageDocTool && t.h != nil && t.h.service != nil && t.h.service.imagePages == nil {
 			desc = structureOnlySchema(p)
@@ -140,7 +158,7 @@ func (t *imageDocumentTool) Info(context.Context) (*schema.ToolInfo, error) {
 	if imageBackgroundKey(t.name) {
 		desc = t.h.offerBackground(desc, p)
 	}
-	return &schema.ToolInfo{Name: t.name, Desc: desc, ParamsOneOf: schema.NewParamsOneOfByParams(p)}, nil
+	return desc
 }
 
 func (t *imageDocumentTool) InvokableRun(ctx context.Context, raw string, _ ...tool.Option) (string, error) {
@@ -181,6 +199,14 @@ func exactDocumentID(raw json.RawMessage, want string) bool {
 	var id string
 	return json.Unmarshal(raw, &id) == nil && id == want
 }
+func imageRefusalPayload(payload any) error {
+	result, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	return &structuredRefusal{result: string(result)}
+}
+
 func imageRefusal(name string, err error) error {
 	var conflict *creativeimagedoc.ImageConflict
 	var rect *creativeimagedoc.InspectRectError
@@ -188,18 +214,15 @@ func imageRefusal(name string, err error) error {
 	var public creativeops.Public
 	switch {
 	case errors.As(err, &field) && (field.Reason == "invalid_adjustment" || field.Reason == "invalid_brush_size"):
-		result, _ := json.Marshal(map[string]any{"success": false, "code": field.Reason, "field": field.Field(), "message": field.Message + "。整批未写入"})
-		return &structuredRefusal{result: string(result)}
+		return imageRefusalPayload(map[string]any{"success": false, "code": field.Reason, "field": field.Field(), "message": field.Message + "。整批未写入"})
 	case errors.As(err, &conflict):
-		result, _ := json.Marshal(conflict.AgentEditResult)
-		return &structuredRefusal{result: string(result)}
+		return imageRefusalPayload(conflict.AgentEditResult)
 	case errors.As(err, &rect):
-		result, _ := json.Marshal(map[string]any{
+		return imageRefusalPayload(map[string]any{
 			"success": false, "code": "invalid_rect", "message": rect.Reason,
 			"canvas":                      map[string]int{"width": rect.Width, "height": rect.Height},
 			"supported_coordinate_spaces": []string{"pixel", "normalized"},
 		})
-		return &structuredRefusal{result: string(result)}
 	case errors.As(err, &public):
 		return err
 	case errors.Is(err, creativedocument.ErrNotFound), errors.Is(err, creativedocument.ErrTrashed), errors.Is(err, store.ErrCreativeAccessDenied), errors.Is(err, creativecanvas.ErrTargetChanged):

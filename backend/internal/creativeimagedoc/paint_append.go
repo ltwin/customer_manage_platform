@@ -16,7 +16,7 @@ import (
 // against server-issued receipts. Never advance the model's read baseline.
 func (j *pageJob) canAppendPaint(ctx context.Context, tx store.TxAccountScope, cur creativedocument.Current, events []store.ImageEventRow) (bool, error) {
 	if j.Kind != "paint_image" || len(j.Targets) != 0 || j.Approval != "" || j.ApprovalID != "" || j.Selection != nil ||
-		!slices.Equal(j.Touched, []string{"canvas", "layers"}) || cur.Title != j.Base.Title {
+		!j.appendInputs() || cur.Title != j.Base.Title {
 		return false, nil
 	}
 	if len(events) == 0 || int64(len(events)) != cur.Revision-j.Revision {
@@ -42,6 +42,24 @@ func (j *pageJob) canAppendPaint(ctx context.Context, tx store.TxAccountScope, c
 		return false, err
 	}
 	return matchesPaintSuffix(before, after, added), nil
+}
+
+// A reused layout adds read dependencies on its anchor layer. Only those
+// dependencies qualify. The receipt chain and the complete unchanged base
+// prefix below still have to prove that the source has not been touched.
+func (j *pageJob) appendInputs() bool {
+	if slices.Equal(j.Touched, []string{"canvas", "layers"}) {
+		return true
+	}
+	var ref struct {
+		ID string `json:"reuse_layout_from"`
+	}
+	if j.sharedLayout == nil || json.Unmarshal(j.Raw, &ref) != nil || ref.ID == "" {
+		return false
+	}
+	k := "layer:" + ref.ID
+	return slices.Equal(j.Touched, []string{"canvas", k, k + ":pixels", "layers"}) ||
+		slices.Equal(j.Touched, []string{"canvas", k, k + ":mask", k + ":pixels", "layers"})
 }
 
 func (j *pageJob) earlierPaint(e store.ImageEventRow) bool {

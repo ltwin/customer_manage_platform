@@ -34,25 +34,30 @@ test('失租中止当前候选和上传，禁止回包', async () => {
 test('应答丢失只重发原有回包，未重新渲染', async () => {
   let renders = 0
   const bodies: unknown[] = []
+  const waits: number[] = []
   await executeLease(job, 'session', ports({
     execute: async () => ({ upload_id: String(++renders) }),
     transient: () => true,
     complete: async (id, body) => {
       bodies.push(body)
-      if (bodies.length === 1) throw new TypeError('fetch failed')
+      if (bodies.length < 3) throw new TypeError('fetch failed')
       return { id, state: 'succeeded', result: {} }
     },
-  }), new AbortController().signal)
+  }), new AbortController().signal, 10_000, async (ms, signal) => {
+    waits.push(ms)
+    if (ms === 10_000) await pause(ms, signal)
+  })
+  assert.deepEqual(waits, [10_000, 500, 1000])
   assert.equal(renders, 1)
-  assert.equal(bodies.length, 2)
-  assert.deepEqual(bodies[0], bodies[1])
+  assert.equal(bodies.length, 3)
+  assert.ok(bodies.every(body => body === bodies[0]))
 })
 
 test('选区摘要保留零覆盖，并按实际像素跨块统计', () => {
   const size = { width: 1030, height: 21 }
   const selected = applySelection(null, size, { type: 'draw', shape: { kind: 'rect',
     points: [{ x: 501, y: 3 }, { x: 1026, y: 20 }] }, feather: 0, op: 'replace' })
-  assert.deepEqual(selectionSummary(selected), { empty: false, bounds: { x: 501, y: 3, width: 525, height: 17 } })
+  assert.deepEqual(selectionSummary(selected), { empty: false, bounds: { x: 501, y: 3, width: 525, height: 17 }, centroid: { x: 763.5, y: 11.5 } })
   const none = applySelection(applySelection(null, size, { type: 'all' }), size, { type: 'invert' })
   assert.deepEqual(selectionSummary(none), { empty: true })
 })
@@ -81,4 +86,19 @@ test('助手与手工共用变换源网格，平移冻结采样，重复缩放�
   const pivot = draftFromInput(layerTransform(layer), { pivot: [0, 0], rotation_deg: 90 })
   assert.equal(Math.round(pivot.tx), -376)
   assert.equal(Math.round(pivot.ty), 184)
+})
+
+test('原图测量保留局部偏移、跨条带、羽化权重和空蒙版', async () => {
+  const { measureInspection } = await import('../src/creative-image/host/inspection.ts')
+  const area = {x:500,y:10,width:5,height:270}
+  const read = async (top: number, rows: number) => {
+    const data = new Uint8Array(rows * 5 * 4)
+    if (top === 0) data[3] = 20
+    if (top === 256) data[data.length-1] = 60
+    return data
+  }
+  assert.deepEqual(await measureInspection(area,read,false), {
+    empty:false,bounds:area,centroid:{x:503.5,y:212.25},
+  })
+  assert.deepEqual(await measureInspection(area,read,true),{empty:true})
 })

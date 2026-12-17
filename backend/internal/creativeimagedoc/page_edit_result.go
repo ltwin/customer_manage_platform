@@ -12,27 +12,16 @@ import (
 )
 
 type pageEditResult struct {
-	Ops       []json.RawMessage `json:"operations"`
-	Sample    string            `json:"sample,omitempty"`
-	Selection *struct {
-		Empty  *bool   `json:"empty"`
-		Bounds *Bounds `json:"bounds,omitempty"`
-	} `json:"selection,omitempty"`
+	Ops       []json.RawMessage    `json:"operations"`
+	Sample    string               `json:"sample,omitempty"`
+	Selection *coverageMeasurement `json:"selection,omitempty"`
 }
 
 func (r pageEditResult) valid(canvas Canvas) bool {
 	if r.Ops == nil || len(r.Ops) > 1024 || r.Sample != "" && !mattePattern.MatchString(r.Sample) {
 		return false
 	}
-	s := r.Selection
-	if s == nil {
-		return true
-	}
-	if s.Empty == nil || *s.Empty != (s.Bounds == nil) {
-		return false
-	}
-	b := s.Bounds
-	return b == nil || validateBounds(*b) && b.X >= 0 && b.Y >= 0 && b.X+b.Width <= canvas.Width && b.Y+b.Height <= canvas.Height
+	return r.Selection == nil || r.Selection.valid(Bounds{Width: canvas.Width, Height: canvas.Height}, false)
 }
 
 func adoptPageEdit(ctx context.Context, tx store.TxAccountScope, p PageRequest, plan PagePlan, result json.RawMessage) (any, error) {

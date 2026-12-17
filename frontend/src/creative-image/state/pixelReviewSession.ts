@@ -40,7 +40,7 @@ export async function preparePixelReview(input: ReviewInput, signal: AbortSignal
   const missing = ids.filter(id => !manifests.has(id))
   for (const [id, m] of Object.entries(await batchGetImageManifests(missing, signal))) manifests.set(id, m)
   const plan = { ...pixel, manifests, defaultFill: pixel.default }
-  const protection = indexProtection(pixel, state.canvas)
+  const protection = indexProtection(pixel, state.canvas, input.delegate)
   const load = async (id: string, cell: ResolutionCell) => {
     check()
     const options = { expectedWidth: cell.width, expectedHeight: cell.height, expectedFormat: cell.format,
@@ -77,7 +77,7 @@ export async function preparePixelReview(input: ReviewInput, signal: AbortSignal
 
   // A delegated operation keeps even uncontested changes outside the painted
   // mask. Manual merge still combines independent edits automatically.
-  const merge = { ...io, region: mask.region, protection: input.delegate ? () => 'all' as const : protection }
+  const merge = { ...io, region: mask.region }
   async function preview(): Promise<LocalReviewPreview> {
     check()
     const blocks = new Map<string, LocalTile>()
@@ -134,7 +134,7 @@ export async function preparePixelReview(input: ReviewInput, signal: AbortSignal
       },
     })
     check()
-    if (!input.delegate && result.conflictPixels !== conflictPixels) throw new Error('冲突范围已变化，请重新对比')
+    if (result.conflictPixels !== conflictPixels) throw new Error('冲突范围已变化，请重新对比')
     const m = result.manifest
     const candidate_root_id = m && await createImageManifest({
       document_id: documentID, bounds: m.bounds, tile_edge: m.tile_edge, pixel_format: m.pixel_format, put: m.tiles,

@@ -23,12 +23,14 @@ type PageRequest struct {
 	Base                          creativedocument.Current
 	Scope                         agentScope
 	Selection                     *AgentSelection
+	sharedLayout                  *paintLayout
 }
 
 type PagePlan struct {
-	Input            json.RawMessage `json:"-"`
-	Touched, Targets []string
-	Approval         string
+	RequiresPositioning bool            `json:",omitempty"`
+	Input               json.RawMessage `json:"-"`
+	Touched, Targets    []string
+	Approval            string
 }
 
 type frozenPage struct {
@@ -161,7 +163,9 @@ func (j *pageJob) prepare(ctx context.Context, tx store.TxAccountScope) (string,
 	}
 	switch j.Kind {
 	case "paint_image":
-		j.PagePlan, err = preparePaint(j.PageRequest)
+		if err = j.loadLayout(ctx, tx); err == nil {
+			j.PagePlan, err = preparePaint(j.PageRequest)
+		}
 	case "edit_image_doc", "transform_image_layer":
 		j.PagePlan, err = preparePageEdit(ctx, tx, j.PageRequest)
 	case "inspect_image", "export_image":

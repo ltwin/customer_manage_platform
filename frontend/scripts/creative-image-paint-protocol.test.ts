@@ -79,3 +79,24 @@ test('8K 逆光多层大笔触、画幅内工作量、越界定位', () => {
   assert.throws(() => readPaintReply({ kind, version, instance, id, error: 'radius', field: 'injected' }, request),
     { reason: 'invalid' })
 })
+
+test('局部比例坐标仅换算一次，蒙版与图层复用同一笔印，半径仍为像素', () => {
+  const {kind, version, instance, id} = request
+  const input = {...request.input, layout: {coordinate_space:'normalized' as const,
+    reference_rect:{x:501,y:65,width:400,height:300},anchors:[{name:'eye',x:.25,y:.5}]}}
+  validatePaintInput(input)
+  const dot = {...stroke,points:[[.25,.5,.8]]}
+  const gradient = {op:'radial',from:[.25,.5],to:[1,1],opacity:1,colors:[0,0xffffff]}
+  const reply = {kind,version,instance,id,output:{layers:[{...layer,ops:[dot,gradient],mask:{default:0,ops:[dot]}}]}}
+  const result = readPaintReply(reply,{...request,input})
+  assert.ok(!Array.isArray(result))
+  const l=result.layers[0]
+  assert.deepEqual(l.ops[0],{...stroke,points:[[601,215,.8]]})
+  assert.deepEqual(l.mask?.ops,[l.ops[0]])
+  assert.deepEqual(l.ops[1],{...gradient,from:[601,215],to:[901,365]})
+  assert.deepEqual(dot.points,[[.25,.5,.8]])
+  for (const anchors of [[{name:'constructor',x:0,y:0}],Array(2).fill(input.layout.anchors[0]),[{name:'x',x:1.01,y:0}]])
+    assert.throws(()=>validatePaintInput({...input,layout:{...input.layout,anchors}}))
+  assert.throws(()=>validatePaintOutput([{...stroke,points:[[1.1,.3,1]]}],input))
+  assert.throws(()=>validatePaintOutput([{...stroke,points:Array.from({length:400},(_,i)=>[i%2,0,1])}],input))
+})

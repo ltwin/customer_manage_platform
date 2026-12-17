@@ -20,7 +20,9 @@ export type UndoEntry = {
   // Unlike the original review source this follows successful reversals,
   // but never adjacent gestures relinking the same face.
   historyRevision?: string
-  historyMarker?: string
+  // Ordered by publication, independent of adjacent gestures on this face.
+  // A net-zero reversal drops its own marker only. Older receipts still bind.
+  historyMarkers?: readonly string[]
   historyConflict?: boolean
   /** Exact per-unit head, either a server revision or a session-private batch marker. */
   unitRevsAfter: Record<string, string>
@@ -40,6 +42,11 @@ export type UndoEntry = {
   /** Forward operations to redo. */
   forwardOps: ImageOperation[]
   isPixelUndo: boolean
+}
+
+function pendingHistory(after: Record<string, string>, prior: readonly string[] = []) {
+  const marker = Object.values(after).find(rev => rev.startsWith('pending:'))
+  return marker && !prior.includes(marker) ? [...prior, marker] : prior
 }
 
 export type HistoryDirection = 'undo' | 'redo'
@@ -170,7 +177,7 @@ export class OwnUndoStack {
     if (entry.confirmedRevision > 0 && entry.sourceRevision === undefined)
       entry.sourceRevision = String(entry.confirmedRevision)
     if (entry.confirmedRevision > 0) entry.historyRevision = String(entry.confirmedRevision)
-    else entry.historyMarker = Object.values(entry.unitRevsAfter).find(rev => rev.startsWith('pending:'))
+    entry.historyMarkers = pendingHistory(entry.unitRevsAfter)
     this.branch()
     this.undoStack.push(entry)
     if (this.undoStack.length > this.maxDepth) {
@@ -198,9 +205,9 @@ export class OwnUndoStack {
         // it. Its receipt belongs to that edit, never to the reversal.
         if (entry.sourceRevision === undefined && marker === 'pending:' + entry.id)
           entry.sourceRevision = confirmed ?? null
-        if (entry.historyMarker === marker) {
+        if (entry.historyMarkers?.includes(marker)) {
           if (confirmed) entry.historyRevision = confirmed
-          delete entry.historyMarker
+          entry.historyMarkers = entry.historyMarkers.filter(value => value !== marker)
         }
         for (const refs of [entry.unitRevsBefore, entry.unitRevsAfter, entry.readRevs ?? {}]) {
           for (const [unit, rev] of Object.entries(refs)) {
@@ -404,7 +411,7 @@ export class OwnUndoStack {
     target.push({
       ...entry, confirmedRevision: revision, localOnly: revision === 0,
       historyRevision: revision > 0 ? String(revision) : entry.historyRevision,
-      historyMarker: Object.values(after).find(rev => rev.startsWith('pending:')),
+      historyMarkers: pendingHistory(after, entry.historyMarkers),
       unitRevsBefore: entry.unitRevsAfter, unitRevsAfter: after,
     })
   }

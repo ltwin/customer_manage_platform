@@ -62,7 +62,7 @@ export async function executeLease(job: ImageJob, session: string, io: JobIO, pa
         return await io.complete(job.id, body, AbortSignal.any([signal, AbortSignal.timeout(45_000)]))
       } catch (err) {
         if (attempt >= 2 || !io.transient(err)) throw err
-        await pause(500 * (attempt + 1), signal)
+        await wait(500 * (attempt + 1), signal)
       }
     }
   } finally {

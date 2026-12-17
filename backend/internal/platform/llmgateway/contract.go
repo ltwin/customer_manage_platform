@@ -64,11 +64,15 @@ const (
 // asset ID or an arbitrary HTTP URL, and the transient read never enters the
 // persisted request hash.
 type ImageInput struct {
-	RevisionID string
-	Digest     string
-	MIME       string
-	ByteSize   int64
-	Open       func(context.Context) (io.ReadCloser, error) `json:"-"`
+	// Dimensions of the actual encoded bytes, for spatial grounding only.
+	// They never enter the provider request descriptor or persisted hash.
+	PixelWidth  int `json:"-"`
+	PixelHeight int `json:"-"`
+	RevisionID  string
+	Digest      string
+	MIME        string
+	ByteSize    int64
+	Open        func(context.Context) (io.ReadCloser, error) `json:"-"`
 }
 
 // Block is one content part of a message.

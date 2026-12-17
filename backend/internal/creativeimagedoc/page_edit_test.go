@@ -323,3 +323,85 @@ func TestPageEditPlacementAndCrop(t *testing.T) {
 		t.Fatal("forged placement accepted")
 	}
 }
+
+func TestPageSharedSelectionMeasurement(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0))
+	const op = `{"op":"select","shape":"shared","input_id":"$shared"}`
+	if _, err := pagePlanFor(t, p, op); err == nil {
+		t.Fatal("implicit access without grant")
+	}
+	p.Selection = &AgentSelection{DocumentID: p.DocumentID, LayerID: testAgentA, Usage: "limited", ID: "selected", ManifestID: "r8", Face: "image", Revision: 3}
+	plan, err := pagePlanFor(t, p, op)
+	if err != nil || strings.Contains(string(plan.Input), "$shared") || !strings.Contains(string(plan.Input), `"input_id":"selected"`) {
+		t.Fatal(err, string(plan.Input))
+	}
+	p.Selection.DocumentID = "other"
+	if _, err = pagePlanFor(t, p, op); err == nil {
+		t.Fatal("cross-document alias")
+	}
+}
+
+func TestPageInspectionMeasurementBounds(t *testing.T) {
+	in := deliveryInput{Rect: &Bounds{X: 4, Y: 8, Width: 16, Height: 24}, inspectionOptions: inspectionOptions{Measure: true}}
+	for _, tc := range []struct {
+		json string
+		ok   bool
+	}{
+		{`{"empty":true}`, true},
+		{`{"empty":false,"bounds":{"x":4,"y":8,"width":1,"height":1},"centroid":{"x":4.5,"y":8.5}}`, true},
+		{`{"empty":true,"centroid":{"x":4,"y":8}}`, false},
+		{`{"empty":false,"bounds":{"x":4,"y":8,"width":1,"height":1}}`, false},
+		{`{"empty":false,"bounds":{"x":4,"y":8,"width":1,"height":1},"centroid":{"x":4,"y":8}}`, false},
+		{`{"empty":false,"bounds":{"x":0,"y":8,"width":10,"height":2},"centroid":{"x":4.5,"y":8.5}}`, false},
+	} {
+		var m coverageMeasurement
+		if err := json.Unmarshal([]byte(tc.json), &m); err != nil || in.acceptMeasurement(&m) != tc.ok {
+			t.Fatal(tc, err)
+		}
+		if (&deliveryInput{}).acceptMeasurement(&m) {
+			t.Fatal("unrequested metrics accepted")
+		}
+	}
+	if in.acceptMeasurement(nil) {
+		t.Fatal("missing measurement")
+	}
+}
+
+func TestPageEditCompositeSampleReads(t *testing.T) {
+	for _, kind := range []string{"group", "adjustment"} {
+		layer := agentTestLayer(testAgentA, 1)
+		layer.Kind = kind
+		layer.Mask = &LayerMask{Default: "white", Enabled: true, Density: 1}
+		if kind == "adjustment" {
+			if err := json.Unmarshal([]byte(`{"type":"invert","version":1,"settings":{}}`), &layer.Adjustment); err != nil {
+				t.Fatal(err)
+			}
+		}
+		p := pageFixture(t, pageLayer(testAgentB, 0), layer)
+		for _, face := range []string{"image", "mask"} {
+			raw := `{"op":"sample","id":"@a","face":"` + face + `","x":2,"y":3},{"op":"invert","id":"@b"}`
+			plan, err := pagePlanFor(t, p, raw)
+			if err != nil {
+				t.Fatal(kind, err)
+			}
+			var input pageEditInput
+			if err := json.Unmarshal(plan.Input, &input); err != nil {
+				t.Fatal(err)
+			}
+			got, err := input.reads(plan.Touched)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := plan.Touched
+			if face == "mask" {
+				want = []string{"layer:" + layer.ID, "layer:" + layer.ID + ":mask"}
+			}
+			if !slices.Equal(got, want) || slices.Contains(got, "layer:"+layer.ID+":pixels") {
+				t.Fatal(kind, face, got, want)
+			}
+			if face == "image" && !slices.Contains(got, "layer:"+testAgentB+":pixels") {
+				t.Fatal("lost composite read")
+			}
+		}
+	}
+}

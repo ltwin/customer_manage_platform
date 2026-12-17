@@ -16,8 +16,14 @@ export async function sample(r: Render, op: Input) {
   const id = op.id ? str(op.id) : undefined
   const size = SAMPLE_SIZES.find(n => n === (op.size ?? 1))
   check(size)
+  const mask = face(op.face) === 'mask'
+  const target = id && requireLayer(r.state.layers, id)
+  check(!mask || (target && target.mask))
+  // Group and adjustment faces read the visible composite. A mask always
+  // reads its own grayscale plane, including on a non-pixel layer.
+  const scope = target && (mask || target.kind === 'pixel') ? 'current' : 'all'
   const hit = await sampleFrozenColor(r.session, r.gpu, toCompositorScene, r.state, 1, r.job.revision,
-    id, face(op.face) === 'mask', { ...point(op), pressure: 1 }, id ? 'current' : 'all', size, r.signal)
+    id, mask, { ...point(op), pressure: 1 }, scope, size, r.signal)
   if (!hit) throw new Error('取色范围没有可见像素')
   return hit.color
 }

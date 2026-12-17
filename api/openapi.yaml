@@ -11060,7 +11060,7 @@ components:
             resolution_id: {type: string}
             at_revision: {$ref: '#/components/schemas/CreativeRevision'}
             run_id: {type: string}
-            state: {type: string, enum: [open, delegated, revoked]}
+            state: {type: string, enum: [open, delegated, revoked, applied]}
             strategy: {type: string, enum: [apply_proposal, keep_current]}
             targets: {type: array, items: {type: string}}
             operations: {type: array, items: {type: string}}
@@ -16865,6 +16865,24 @@ components:
       properties:
         version: {type: integer}
         rng_version: {type: integer}
+        layout:
+          type: object
+          additionalProperties: false
+          required: [coordinate_space, reference_rect, anchors]
+          properties:
+            coordinate_space: {type: string, enum: [pixel, normalized]}
+            reference_rect: {$ref: '#/components/schemas/CreativeImageBounds'}
+            anchors:
+              type: array
+              maxItems: 32
+              items:
+                type: object
+                additionalProperties: false
+                required: [name, x, y]
+                properties:
+                  name: {type: string, maxLength: 32}
+                  x: {type: number, format: double}
+                  y: {type: number, format: double}
         code: {type: string}
         seed: {type: integer, format: int64}
         params: {type: object, additionalProperties: {type: number, format: double}}
@@ -17488,11 +17506,12 @@ components:
         document_id: {type: string, minLength: 1}
         session_id: {type: string, minLength: 1, maxLength: 128}
         retry_preview_revision:
-          description: 仅用于用户主动重试已停止自动更新的预览。须指定文档，并且 kinds 仅含 refresh_preview。只认领这一版一次。
+          description: 仅用于主动重试已停止自动更新的预览。须指定文档，并且 kinds 仅含 refresh_preview。只认领这一版一次。
           allOf:
           - {$ref: '#/components/schemas/CreativeRevision'}
         kinds: {type: array, minItems: 1, uniqueItems: true, items: {$ref: '#/components/schemas/ImageJobKind'}}
         image_render: {type: string, enum: [paint-v1]}
+        positioning: {type: boolean, description: 支持绘画锚点与比例定位、刻度回看及原始测量}
     ImageJob:
       type: object
       additionalProperties: false

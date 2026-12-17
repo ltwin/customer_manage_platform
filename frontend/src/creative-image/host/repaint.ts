@@ -1,6 +1,7 @@
 import { compilePainting } from '../../creative-scene/sandbox/paintHost.ts'
 import { batchGetImageManifests, generateLayerID, readPaintSource, type ImageState, type PaintSource } from '../api.ts'
-import type { ImageOperation } from '../state/apply.ts'
+import { applyImageOps, type ImageOperation } from '../state/apply.ts'
+import { toCompositorScene } from '../engine/renderEdits.ts'
 import { requireLayer } from '../state/editPlan.ts'
 import { paintBlockReason } from '../state/fill.ts'
 import type { DecodedTileSlice } from '../state/imageDecode.ts'
@@ -37,7 +38,8 @@ function validateTargets({ state, sources, mode }: RepaintRequest, layers: Retur
   }
   for (const s of sources) {
     check(s.output_group_id === first.output_group_id && s.code === first.code && s.seed === first.seed &&
-      s.version === first.version && s.rng_version === first.rng_version && sameSize(first.canvas, s.canvas) &&
+      s.version === first.version && JSON.stringify(s.layout) === JSON.stringify(first.layout) &&
+      s.rng_version === first.rng_version && sameSize(first.canvas, s.canvas) &&
       s.coverage_root_id === first.coverage_root_id)
     const layer = requireLayer(state.layers, s.layer_id)
     if (mode === 'copy') continue
@@ -117,6 +119,29 @@ export async function repaint(args: Repaint): Promise<ImageOperation[]> {
   } catch (error) {
     session.discardStagedRoots(roots)
     throw error
+  }
+}
+
+// A rendered frame owns its bytes. Keep the session roots for confirmation,
+// but do not keep temporary full-size imports in the viewport compositor.
+export async function renderRepaintPreview(session: ImageSession, gpu: PaintSurface['gpu'],
+  state: ImageState, ops: ImageOperation[], signal: AbortSignal) {
+  const owned = new Set<string>()
+  try {
+    signal.throwIfAborted()
+    const next = applyImageOps(state, ops)
+    const manifests = await session.pixelsForRead(next.layers, (key, tile) => {
+      signal.throwIfAborted()
+      owned.add(key)
+      gpu.adoptImportedTile(key, tile)
+    })
+    signal.throwIfAborted()
+    const scene = toCompositorScene(next, manifests, session.snapshot().revisionEpoch, null)
+    return await gpu.renderPreviewRGBA(scene, 900, signal)
+  } finally {
+    const live = new Set<string>()
+    session.seedLocalPixels(id => live.add(id))
+    gpu.releaseInactiveImports(live, owned)
   }
 }
 

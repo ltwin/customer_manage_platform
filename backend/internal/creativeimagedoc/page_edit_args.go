@@ -124,6 +124,9 @@ func (o *pageOp) encode(raw json.RawMessage) (json.RawMessage, error) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, err
 	}
+	if o.Op == "select" && o.Shape == "shared" {
+		m["input_id"], _ = json.Marshal(o.Input)
+	}
 	if o.ID != "" {
 		m["id"], _ = json.Marshal(o.ID)
 	}
@@ -299,6 +302,10 @@ func fillSetting(k string, v json.RawMessage) bool {
 func (c *agentCompiler) contextOp(p PageRequest, o *pageOp) error {
 	switch o.Op {
 	case "select":
+		if o.Shape == "shared" && o.Input == "$shared" && p.Selection != nil {
+			// Resolved only after checkShared verifies the frozen grant.
+			o.Input = p.Selection.ID
+		}
 		if o.Input != "" && (o.Shape != "shared" || p.Selection == nil || p.Selection.ID != o.Input) {
 			return creativeops.ErrValidation
 		}

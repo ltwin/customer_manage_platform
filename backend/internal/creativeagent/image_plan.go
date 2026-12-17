@@ -213,7 +213,7 @@ func cancelImagePlans(ctx context.Context, tx store.TxAccountScope, run string) 
 	return nil
 }
 
-// Refresh open card states in one batch after a reload. Never use these
+// Refresh all plan states, including completed background exports. Never use these
 // presentation fields as authority to adopt an edit.
 func projectImagePlans(ctx context.Context, tx store.ReadTxAccountScope, blocks []RunBlock) error {
 	positions := map[string]int{}
@@ -223,7 +223,7 @@ func projectImagePlans(ctx context.Context, tx store.ReadTxAccountScope, blocks 
 			continue
 		}
 		var p toolPayload
-		if json.Unmarshal(b.Payload, &p) == nil && p.ImagePlan != nil && (b.State == "running" || p.Task != nil && p.Task.State == taskRunning) {
+		if json.Unmarshal(b.Payload, &p) == nil && p.ImagePlan != nil {
 			positions[p.ImagePlan.ID] = i
 			ids = append(ids, p.ImagePlan.ID)
 		}
@@ -231,7 +231,7 @@ func projectImagePlans(ctx context.Context, tx store.ReadTxAccountScope, blocks 
 	if len(ids) == 0 {
 		return nil
 	}
-	rows, err := tx.Query(ctx, "creative_image_edit_plans", "id,state", "id=ANY($2::text[]) AND expires_at>clock_timestamp()", ids)
+	rows, err := tx.Query(ctx, "creative_image_edit_plans", "id,state", "id=ANY($2::text[]) AND (state='applied' OR expires_at>clock_timestamp())", ids)
 	if err != nil {
 		return err
 	}

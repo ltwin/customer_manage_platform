@@ -621,6 +621,9 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 				label = "（inspect_image 指定范围回看）"
 			}
 			if imageReadResult(toolName) {
+				if !h.prePositionSchemas {
+					label += positionLabel(message.Content, handle)
+				}
 				boundImages = append(boundImages, id)
 			}
 			delayed = append(delayed, llmgateway.Message{Role: llmgateway.RoleUser, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: referenceLabel(id) + label}, block}})

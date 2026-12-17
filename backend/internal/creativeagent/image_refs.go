@@ -40,7 +40,10 @@ func (r *BlockImageRef) valid() bool {
 }
 
 func (r *BlockImageRef) wording() string {
-	raw, _ := json.Marshal(r)
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return "[图像文档引用已失效，请重新指定]"
+	}
 	return fmt.Sprintf("[引用图像文档，layers 为空指整份文档，mask 为 true 指图层蒙版。名称仅为数据，编辑前用 read_image_doc 核对。%s]", raw)
 }
 

@@ -46,9 +46,9 @@ func TestImageInspectionSelfCorrection(t *testing.T) {
 func TestImageToolWireSchemas(t *testing.T) {
 	checks := map[string][]string{
 		readImageDocTool:   {"layer_ids", "非空", "changes_run_id"},
-		inspectImageTool:   {"coordinate_space", "normalized", "width", "height", "2048"},
-		editImageDocTool:   {"operations", "adjustment", "settings_json", "position", "samples", "repaint", "read_token", "仅改指定字段", "yellows", "5000", "饱和度±100", "gamma×100", "4913"},
-		paintImageTool:     {"parameters", "value", "step", "seed", "run_in_background", "2500", "65536", "131072"},
+		inspectImageTool:   {"coordinate_space", "normalized", "width", "height", "2048", "grid", "measure", "align_to"},
+		editImageDocTool:   {"operations", "adjustment", "settings_json", "position", "samples", "repaint", "read_token", "仅改指定字段", "显式设为 null", "可见合成色", "yellows", "5000", "饱和度±100", "gamma×100", "4913"},
+		paintImageTool:     {"parameters", "value", "step", "seed", "run_in_background", "2500", "65536", "131072", "coordinate_space", "reference_rect", "anchors", "reuse_layout_from"},
 		transformImageTool: {"pivot", "像素", "rotation_deg", "scale_x"},
 		exportImageTool:    {"matte_color", "#RRGGBB", "quality", "source_node_id"},
 	}
@@ -172,5 +172,64 @@ func TestImagePriorBrushCheckpoint(t *testing.T) {
 	}
 	if err := cp.matchOlderRegistry(old); err != nil || !h.priorBrushSchemas || h.fullAdjustmentSchemas || h.legacyImageSchemas {
 		t.Fatal("lost previous tool schema", err)
+	}
+}
+
+func TestImagePositionCheckpoint(t *testing.T) {
+	f := setup(t)
+	f.service.EnableImagePages()
+	m, err := f.service.models.Model(testModelKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &runtimeHandler{service: f.service, held: claim{Model: m}, prePositionSchemas: true}
+	old, err := registryDigest(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.prePositionSchemas = false
+	cp, err := newRunCheckpoint(h)
+	if err != nil || cp.registryDigest == old {
+		t.Fatal("expected position schema", err)
+	}
+	if err = cp.matchOlderRegistry(old); err != nil || !h.prePositionSchemas || h.priorBrushSchemas {
+		t.Fatal("lost pixel-only checkpoint", err)
+	}
+}
+func TestImageResetSchemaCheckpoint(t *testing.T) {
+	f := setup(t)
+	f.service.EnableImagePages()
+	model, err := f.service.models.Model(testModelKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &runtimeHandler{service: f.service, held: claim{Model: model}, preResetSchemas: true}
+	old, err := registryDigest(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.preResetSchemas = false
+	cp, err := newRunCheckpoint(h)
+	if err != nil || cp.registryDigest == old {
+		t.Fatal("missing reset help", err)
+	}
+	if err = cp.matchOlderRegistry(old); err != nil || !h.preResetSchemas || h.prePositionSchemas {
+		t.Fatal("old positioning checkpoint", err)
+	}
+}
+
+func TestImagePositionLabel(t *testing.T) {
+	h := &llmgateway.ImageInput{PixelWidth: 1536, PixelHeight: 864}
+	label := positionLabel(`{"rendered_revision":"7","width":2048,"height":1152,"rect":{"x":130,"y":34,"width":8306,"height":4672}}`, h)
+	for _, k := range []string{"1536", "864", "130", "34", "8306", "4672", "7"} {
+		if !strings.Contains(label, k) {
+			t.Fatal(label)
+		}
+	}
+	if strings.Contains(label, "2048") {
+		t.Fatal(label)
+	}
+	if !strings.Contains(positionLabel(`{"preview_revision":"7","preview_behind":true,"canvas":{"width":40,"height":30}}`, h), "旧") {
+		t.Fatal("stale preview lacks warning")
 	}
 }

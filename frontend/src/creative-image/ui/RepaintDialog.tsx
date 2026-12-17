@@ -2,8 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { readPaintSource, type ImageDocument, type PaintSource } from '../api.ts'
 import type { ImageCompositor } from '../engine/compositor.ts'
-import { toCompositorScene } from '../engine/renderEdits.ts'
-import { applyImageOps, type ImageOperation } from '../state/apply.ts'
+import type { ImageOperation } from '../state/apply.ts'
 import { copyAnchor, repaintBlock, snapParameter } from '../state/repaint.ts'
 import type { ImageSession } from '../state/session.ts'
 import { runTileTasks } from '../workers/tileTasks.ts'
@@ -26,7 +25,7 @@ type Mode = 'group' | 'single' | 'copy'
 async function load({ doc, id, face }: RepaintTarget, signal: AbortSignal): Promise<Sources> {
   const read = (layer: string, part: PaintSource['face']) => readPaintSource(doc.id, doc.revision, layer, part, signal)
   const active = await read(id, face)
-  if (active.version !== 1 || active.rng_version !== 1 || active.brushes.some(b => b.version !== 1))
+  if ((active.version !== 1 && active.version !== 2) || (active.version === 2) !== !!active.layout || active.rng_version !== 1 || active.brushes.some(b => b.version !== 1))
     throw new Error('当前版本无法重画此作品，已保留原始像素')
   const targets: { key: string; layer_id: string; face: PaintSource['face'] }[] = []
   for (const { key, layer_id, mask } of active.outputs) {
@@ -116,17 +115,12 @@ function Parameters({ session, doc, gpu, device, pool, close, active, group }: P
     const controller = new AbortController()
     const signal = controller.signal
     const render = async () => {
-      const { repaint } = await import('../host/repaint.ts')
+      const { repaint, renderRepaintPreview } = await import('../host/repaint.ts')
       signal.throwIfAborted()
       const sources = mode === 'single' || copySingle ? [active] : group
       const ops = await repaint({ session, state, sources, params, mode, signal, gpu, pool, device })
       try {
-        signal.throwIfAborted()
-        const next = applyImageOps(state, ops)
-        const manifests = await session.pixelsForRead(next.layers, (key, tile) => gpu.adoptImportedTile(key, tile))
-        signal.throwIfAborted()
-        const scene = toCompositorScene(next, manifests, session.snapshot().revisionEpoch, null)
-        const frame = await gpu.renderPreviewRGBA(scene, 900, signal)
+        const frame = await renderRepaintPreview(session, gpu, state, ops, signal)
         signal.throwIfAborted()
         const node = canvas.current!
         node.width = frame.width

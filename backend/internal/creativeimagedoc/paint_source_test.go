@@ -170,3 +170,19 @@ func TestPageBrushBoundsAndDiagnostics(t *testing.T) {
 		}
 	}
 }
+
+func TestPagePaintLayout(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0))
+	base := `{"document_id":"cwdoc_a","based_on_revision":"3","params_schema":{},"params":{},"code":"export default ()=>[]","seed":1,"coordinate_space":"normalized","reference_rect":{"x":7,"y":9,"width":30,"height":20},"anchors":[{"name":"leftEye","x":0.5,"y":0.2}]}`
+	p.Raw = []byte(base)
+	plan, err := preparePaint(p)
+	if err != nil || !strings.Contains(string(plan.Input), `"version":2`) || !strings.Contains(string(plan.Input), "leftEye") {
+		t.Fatal(err, string(plan.Input))
+	}
+	for _, pair := range [][2]string{{"normalized", "pixel"}, {"normalized", "world"}, {"leftEye", "constructor"}, {"0.5", "1.1"}, {"0.2", "null"}, {"0.5", "-0.1"}, {`"width":30`, `"width":99999`}, {`"x":7`, `"x":-1`}, {`"x":0.5,`, ""}, {`"name"`, `"unknown"`}, {`"seed":1`, `"seed":1,"reuse_layout_from":"other"`}, {`"anchors":[`, `"anchors":[{"name":"leftEye","x":0,"y":1},`}} {
+		p.Raw = []byte(strings.Replace(base, pair[0], pair[1], 1))
+		if _, err = preparePaint(p); err == nil {
+			t.Error("accepted", pair)
+		}
+	}
+}

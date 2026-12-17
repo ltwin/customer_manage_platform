@@ -5,7 +5,13 @@ import { blendModeMeta, type PixelBlendMode } from '../../creative-image/engine/
 import { isRecord, MAX_CODE_BYTES, utf8Length } from './protocol.ts'
 
 export type PaintBrush = { id: 'soft' | 'hard'; version: 1; hardness: 0 | 100; spacing: 25 }
+type Layout = {
+  coordinate_space: 'pixel' | 'normalized'
+  reference_rect: { x: number; y: number; width: number; height: number }
+  anchors: { name: string; x: number; y: number }[]
+}
 export type PaintInput = {
+  layout?: Layout
   code: string
   width: number
   height: number
@@ -80,8 +86,31 @@ function parameters(schema: unknown, values: unknown) {
   }
 }
 
+function validateLayout(v: unknown, width: number, height: number) {
+  fields(v, ['coordinate_space', 'reference_rect', 'anchors'])
+  const { coordinate_space, reference_rect: rect, anchors } = v
+  requireValid(coordinate_space === 'pixel' || coordinate_space === 'normalized')
+  fields(rect, ['x', 'y', 'width', 'height'])
+  number(rect.x, 0, width)
+  number(rect.y, 0, height)
+  number(rect.width, 1, width - rect.x)
+  number(rect.height, 1, height - rect.y)
+  requireValid(Object.values(rect).every(Number.isInteger))
+  if (coordinate_space === 'pixel') requireValid(rect.width === width && rect.height === height)
+  list(anchors, 32)
+  const names = new Set<string>()
+  for (const a of anchors) {
+    fields(a, ['name', 'x', 'y'])
+    identifier(a.name)
+    requireValid(!names.has(a.name))
+    names.add(a.name)
+    number(a.x, 0, coordinate_space === 'pixel' ? width : 1)
+    number(a.y, 0, coordinate_space === 'pixel' ? height : 1)
+  }
+}
+
 export function validatePaintInput(value: unknown): asserts value is PaintInput {
-  fields(value, ['code', 'width', 'height', 'seed', 'rng_version', 'params_schema', 'params', 'brushes'])
+  fields(value, ['code', 'width', 'height', 'seed', 'rng_version', 'params_schema', 'params', 'brushes', ...(isRecord(value) && Object.hasOwn(value, 'layout') ? ['layout'] : [])])
   const { code, width, height, seed, brushes } = value
   requireValid(typeof code === 'string' && code.length > 0 && !!code.trim())
   requireValid(utf8Length(code) <= MAX_CODE_BYTES, 'limit')
@@ -90,6 +119,7 @@ export function validatePaintInput(value: unknown): asserts value is PaintInput 
   number(seed, 0, 0xffffffff)
   requireValid(Number.isInteger(width) && Number.isInteger(height) && width * height <= 10240 ** 2)
   requireValid(Number.isInteger(seed) && value.rng_version === 1)
+  if (Object.hasOwn(value, 'layout')) validateLayout(value.layout, width, height)
   parameters(value.params_schema, value.params)
   list(brushes, 2, 2)
   const tips = new Set<string>()
@@ -115,14 +145,19 @@ function color(value: unknown, mask: boolean, field: string) {
 }
 
 type Budget = { ops: number; points: number; fills: number; stamps: number; area: number }
-type Size = Pick<PaintInput, 'width' | 'height'>
+type Size = Pick<PaintInput, 'width' | 'height' | 'layout'>
+
+function relativeTo(size: Size) {
+  return size.layout?.coordinate_space === 'normalized' ? size.layout.reference_rect : undefined
+}
 
 function coords(v: unknown, size: Size, pressure: boolean, field: string): asserts v is XY | [...XY, number] {
   const length = pressure ? 3 : 2
   list(v, length, length)
   try {
-    number(v[0], 0, size.width)
-    number(v[1], 0, size.height)
+    const relative = relativeTo(size)
+    number(v[0], 0, relative ? 1 : size.width)
+    number(v[1], 0, relative ? 1 : size.height)
   } catch { throw new PaintFailure('coordinates', field) }
   if (pressure) {
     try { number(v[2]) } catch { throw new PaintFailure('pressure', field) }
@@ -138,10 +173,11 @@ function stroke(v: Record<string, unknown>, size: Size, mask: boolean, budget: B
     throw new PaintFailure('radius', path + '.radius')
   list(points, 65536 - budget.points, 1)
   budget.points += points.length
+  const rect = relativeTo(size)
   let distance = 0, previous: readonly number[] | undefined
   for (const [i, p] of points.entries()) {
     coords(p, size, true, path + '.points[' + i + ']')
-    if (previous) distance += Math.hypot(previous[0] - p[0], previous[1] - p[1])
+    if (previous) distance += Math.hypot((previous[0] - p[0]) * (rect?.width ?? 1), (previous[1] - p[1]) * (rect?.height ?? 1))
     previous = p
   }
   // I3 round v1 uses 25% diameter spacing, with pressure affecting opacity only.
@@ -228,5 +264,18 @@ export function readPaintReply(value: unknown, request: PaintRequest): PaintOutp
   }
   fields(value, ['kind', 'version', 'instance', 'id', 'output'])
   validatePaintOutput(value.output, request.input)
-  return value.output
+  const rect = relativeTo(request.input)
+  if (!rect) return value.output
+  // Convert only once at the trusted host. Construct new arrays because
+  // structured cloning preserves references shared by different faces.
+  const xy = (x: number, y: number): XY => [rect.x + x * rect.width, rect.y + y * rect.height]
+  const pixel = (op: PaintOp): PaintOp => {
+    if (op.op === 'fill') return op
+    if (op.op === 'stroke') return { ...op, points: op.points.map(([x,y,p]) => [...xy(x,y),p]) }
+    return { ...op, from: xy(...op.from), to: xy(...op.to) }
+  }
+  if (Array.isArray(value.output)) return value.output.map(pixel)
+  return { layers: value.output.layers.map(l => ({ ...l, ops: l.ops.map(pixel),
+    ...(l.mask && { mask: { ...l.mask, ops: l.mask.ops.map(pixel) } }),
+  })) }
 }

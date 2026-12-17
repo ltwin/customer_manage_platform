@@ -301,7 +301,7 @@ export function imageDecisionPlan(block: AgentBlock, runID: string, finished = f
   if ((finished || block.state !== 'running') && task?.mode !== 'background') return
   const payload = block.payload as ToolPayload
   const plan = payload.image_plan
-  if (!plan || plan.run_id !== runID || !text(payload.document_id) ||
+  if (!plan || plan.state === 'applied' || plan.run_id !== runID || !text(payload.document_id) ||
       !['edit_image_doc', 'export_image', 'transform_image_layer', 'paint_image'].includes(payload.tool_key) ||
       !text(plan.resolution_id) || !/^[1-9]\d*$/.test(text(plan.at_revision))) return
   for (const items of [plan.targets, plan.operations]) {

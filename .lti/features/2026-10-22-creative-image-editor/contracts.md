@@ -572,6 +572,12 @@ PostgreSQL creative_image_jobs 是 creativeimagedoc 持有的浏览器执行任�
 | inspect_image | 可选 view 取 composite（默认）、layer、mask，后两者必传已读 layer_id。可选区域 rect（x、y、width、height 为整数，画幅内正尺寸，默认全图），可选正数 zoom 默认 1，输出等比限制长边 2048 | rendered_revision、rect、width、height、content_revision_id，仅供获准回看 |
 | export_image | 必传 mode（new_node、writeback_source）及 format，编码、透明铺底与来源预期遵循「导出图像文档」，写回须有明确目标 | rendered_revision、node_id、content_revision_id、actual_format 和适用的 matte_color |
 
+### 回看定位与跨层参考
+
+读取结构提供图层在画幅上的存储边界 canvas_bounds。向模型交付回看或概览时，按实际发送的图片尺寸标注范围与版本，压缩前的渲染尺寸仅描述渲染。inspect_image 可请求 grid 百分比刻度和 measure 原分辨率测量。仅对回看副本叠加刻度，按区域内非零透明度或蒙版值报告紧边界和加权质心。可传 align_to 画幅像素点计算建议位移，不自动修改。选择摘要可附覆盖度质心。微调仍需重读、核权和现有编辑命令。
+
+paint_image 允许 coordinate_space 为 normalized，点和渐变端点按参考区域 0 到 1 换算，半径始终用像素。默认 pixel 维持画幅坐标。reference_rect 为画幅内的像素矩形，默认全图。anchors 提供不重名的参考点，所有输出层共用。新绘画来源冻结定位信息，后续可用 reuse_layout_from 引用已读且未失效的同文档绘画层。已变换、已移动或人工修改的来源不能静默复用。定位信息不授予写权限，不得扩大选区范围。
+
 ### 破坏性操作和成片交付
 
 删除裁外像素、删除或合并原层、应用或删除已有蒙版、固定变换、整份恢复及写回来源需要授权。默认保留原层与裁外内容。助手面板在计划中列出具体目标和副作用，摄影师按该计划授权，提交时复核版本、范围和锁。复用下文 decisions 的 delegate 和 revoke 及单次消费约束，strategy=apply_destructive，计划给出受影响的完整目标集合和参数摘要，服务端按同账号、运行、步骤及计划核验。未确认只返回待审计划，不得由模型自报同意或将 destructive 标志设为 false 绕过。已有明确授权不重复打断。
@@ -613,9 +619,9 @@ read_image_doc 可带 after_event（非负十进制字符串）。返回 events�
 
 | 方法与相对路径 | 必填输入 | 成功 200 |
 |---|---|---|
-| POST /image-jobs/claim | session_id 非空字符串，kinds 非空渲染工具名数组，image_render 为 paint-v1。scope=account 或旧版非空 canvas_id 二选一。前者按登录账号领取，后者只领指定画布。可选 document_id 优先当前文档 | {job:null} 表示无可领项，否则 job 含 id、kind、canvas_id（任务原画布）、document_id、revision、input、generation（正整数）、lease_token、lease_until、deadline_at。input 只含该类执行所需的冻结参数和目标，源码仅给认领者 |
+| POST /image-jobs/claim | session_id 非空字符串，kinds 非空渲染工具名数组，image_render 为 paint-v1。仅声明 positioning=true 的页面可以领取需区域坐标、锚点、刻度或测量能力的任务。scope=account 或旧版非空 canvas_id 二选一。前者按登录账号领取，后者只领指定画布。可选 document_id 优先当前文档 | {job:null} 表示无可领项，否则 job 含 id、kind、canvas_id（任务原画布）、document_id、revision、input、generation（正整数）、lease_token、lease_until、deadline_at。input 只含该类执行所需的冻结参数和目标，源码仅给认领者 |
 | POST /image-jobs/{id}/lease | session_id、generation、lease_token | lease_until |
-| POST /image-jobs/{id}/complete | 同续租，另传唯一分支 result 或 error。edit_image_doc 的 result 为操作序号对应的图像、蒙版或临时上下文候选，按冻结目标与允许的结果类型复核。作画 result 含 manifest_root_id 和 pixel_bounds，多层回包按局部键返回图像与可选蒙版清单，变换含按 I1 计算的 transform_source、pixel_bounds 与联动蒙版候选（需要时），回看及导出含 upload_id。error 含 code 与最多 2000 字符的 message，绘画可附受限的 field 指令路径。只向助手反馈白名单原因和校验后的路径，不转发页面错误原文 | id、state、终态摘要 result。服务端校验目标、候选、类型、尺寸、资源上限与依赖后才采用 |
+| POST /image-jobs/{id}/complete | 同续租，另传唯一分支 result 或 error。edit_image_doc 的 result 为操作序号对应的图像、蒙版或临时上下文候选，按冻结目标与允许的结果类型复核。作画 result 含 manifest_root_id 和 pixel_bounds，多层回包按局部键返回图像与可选蒙版清单，变换含按 I1 计算的 transform_source、pixel_bounds 与联动蒙版候选（需要时），回看及导出含 upload_id。请求开启原分辨率测量的回看另含 measurement，空区域显式标空，否则须给出区域内边界及质心。仅接受有界数值，不得用作写入依据。error 含 code 与最多 2000 字符的 message，绘画可附受限的 field 指令路径。只向助手反馈白名单原因和校验后的路径，不转发页面错误原文 | id、state、终态摘要 result。服务端校验目标、候选、类型、尺寸、资源上限与依赖后才采用 |
 | GET /documents/{id}/image-jobs | 文档 ID | jobs 数组，仅未结束任务的 id、run_id、kind、state、revision、可选 layer_id，不含凭据、输入和代码 |
 
 claim 的 kinds 另可带 refresh_preview。它返回同一领取结构，id 使用 cipreview_ 前缀，revision 为认领时冻结的目标版本，input 为空对象。续租和完成沿用相同端点，以预览请求表中的会话、代次和令牌核验，仅接受对应版本的预览 upload_id 或错误。通过校验的响应为 {"id":"cipreview_example","state":"succeeded","result":{"rendered_revision":"9"}}。成功请求用短期操作回执重放。旧租约不能删除较新请求。此分支不进入助手活动层列表。

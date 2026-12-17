@@ -108,7 +108,9 @@ func preparePageRepaint(ctx context.Context, tx store.TxAccountScope, p PageRequ
 	if err != nil {
 		return plan, err
 	}
-	targets, err := intent.targets(details[paintAddress{intent.ID, intent.Face}])
+	source := details[paintAddress{intent.ID, intent.Face}]
+	plan.RequiresPositioning = source.Layout != nil
+	targets, err := intent.targets(source)
 	if err != nil {
 		return plan, err
 	}

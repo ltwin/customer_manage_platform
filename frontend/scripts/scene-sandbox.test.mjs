@@ -450,6 +450,23 @@ async function checkPaint(page) {
   const fill = "{op:'fill',color:0xff8120,opacity:1}"
   const stroke = "{op:'stroke',brush:'soft',radius:4,color:0xcccccc,opacity:1,points:[[0,0,1]]}"
   const single = `() => [${fill}]`
+  for (const local of [
+    "const name='暖色'; const origin=[0,0]; const close=()=>({name,origin});close()",
+    "function layer({name, origin: [location]}) { return {name, location} }; layer({origin:[0]})",
+    "const point=()=>origin; const origin=1; point(); for (const name of ['a']) ({name})",
+    "function close() { if(true) { var name='a' }; return name }; close()",
+  ]) assert.ok((await draw(`()=>{ ${local}; return [${fill}] }`)).output,local)
+  for (const free of [
+    '{ const name=0 }; void name', 'const f=(origin)=>origin; void origin',
+    'const f=(x=location)=>{var location=1}', 'for(let close=0;close<1;close++){}; void close',
+    'const data={name}', 'const data={[origin]:1}', 'const {q=location}={}',
+    'switch(origin){case 1: const origin=1}', 'try{}catch(name){}; void name',
+  ]) assert.equal((await draw(`()=>{ ${free}; return [${fill}] }`)).failed,'syntax',free)
+  const layout = { coordinate_space: 'normalized', reference_rect: {x: 300,y: 101,width: 400,height: 232},
+    anchors: [{name: 'eye',x: .3,y: .25}] }
+  const anchored = await draw(`({anchors})=>[{...${stroke},points:[[anchors.eye.x,anchors.eye.y,1]]}]`, {layout})
+  assert.deepEqual(anchored.output[0].points, [[420,159,1]])
+  assert.equal((await draw(`({anchors})=>{anchors.eye.x=0;return [${stroke}]}`,{layout})).failed,'runtime')
   const wide = await draw(`() => [700,650,620,600,2500].map(radius=>({...${stroke},radius}))`, { width: 8306, height: 4672 })
   assert.deepEqual(wide.output.map(op => op.radius), [700,650,620,600,2500])
   assert.deepEqual(await draw(`() => ({layers:[{key:'test',name:'试笔',blend:'normal',opacity:1,ops:[${fill}],mask:{default:0,ops:[{...${stroke},radius:2501}]}}]})`),

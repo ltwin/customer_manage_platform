@@ -4,6 +4,14 @@ import type { CanvasNode } from './api.ts'
 import { notifyCanvasInvalidate } from './canvasEvents.ts'
 import { mediaTicket } from './media.ts'
 
+// Document summaries can predate the current wire schema. Ignore malformed
+// versions without losing the thumbnail or enabling a retry for a bad target.
+function previewRevision(value: unknown) {
+  if (typeof value !== 'string' || !/^[1-9]\d{0,18}$/.test(value)) return null
+  const n = BigInt(value)
+  return n <= 9223372036854775807n ? n : null
+}
+
 // 分层图像文档卡片：冷画布阶段不加载编辑器引擎，直接展示预览缩略图与尺寸/层数摘要。
 export function LayeredImageCard({ node }: { node: CanvasNode }) {
   const summary = (
@@ -23,8 +31,9 @@ export function LayeredImageCard({ node }: { node: CanvasNode }) {
       | undefined
   )?.image
   const previewRevID = summary?.preview_content_revision_id ?? null
-  const pending = !node.document_trashed && summary?.preview_target_revision &&
-    BigInt(summary.preview_target_revision) > BigInt(summary.preview_revision ?? 0)
+  const target = previewRevision(summary?.preview_target_revision)
+  const current = summary?.preview_revision == null ? 0n : previewRevision(summary.preview_revision)
+  const pending = !!summary && !node.document_trashed && target !== null && current !== null && target > current
   const [retrying, setRetrying] = useState(false)
   useEffect(() => {
     if (!retrying) return

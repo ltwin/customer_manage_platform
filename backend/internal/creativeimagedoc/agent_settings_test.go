@@ -81,7 +81,8 @@ func TestAgentAdjustmentCatalog(t *testing.T) {
 	for kind, patch := range cases {
 		t.Run(kind, func(t *testing.T) {
 			preset := agentPresets[kind]
-			if preset.help == "" || !validSettings(kind, preset.initial()) {
+			initial, err := preset.initial()
+			if err != nil || preset.help == "" || !validSettings(kind, initial) {
 				t.Fatal(kind)
 			}
 			const prefix = `{"op":"add_layers","layers":[{"kind":"adjustment","name":"颜色","adjustment":{"type":"`
@@ -171,5 +172,60 @@ func TestAgentAdjustmentPageAndAlias(t *testing.T) {
 	delete(p.Scope.layers, testAgentA)
 	if _, err = pagePlanFor(t, p, add+`,{"op":"sample","x":0,"y":0}`); !errors.Is(err, creativeops.ErrValidation) {
 		t.Fatal("sampled unread base", err)
+	}
+}
+
+func TestAdjustmentZeroIntent(t *testing.T) {
+	const prefix = `{"operations":[{"op":"add_layers","layers":[{"kind":"adjustment","name":"色彩","adjustment":{"type":"hue_saturation",`
+	var want string
+	for _, fields := range []string{
+		`"settings":{"master":[0,0,15]}`,
+		`"settings_json":"{\"master\":[-0,-0,15]}"`,
+		`"settings_json":"{\"master\":[0,0,15]}"`,
+	} {
+		var args map[string]any
+		if err := json.Unmarshal([]byte(prefix+fields+`}}]}]}`), &args); err != nil {
+			t.Fatal(err)
+		}
+		if err := expandImageFields("edit_image_doc", args); err != nil {
+			t.Fatal(err)
+		}
+		fp := digest("edit_image_doc", args)
+		if want != "" && fp != want {
+			t.Fatal("equivalent adjustments changed the veto fingerprint")
+		}
+		want = fp
+	}
+}
+
+func TestAgentAdjustmentExplicitReset(t *testing.T) {
+	for kind, key := range map[string]string{"hue_saturation": "colorize", "channel_mixer": "gray"} {
+		settings, err := agentPresets[kind].initial()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kind == "hue_saturation" {
+			settings[key] = []int{30, 10, 0}
+		} else {
+			settings[key] = []int{40, 30, 30, 0}
+			settings["monochrome"] = true
+		}
+		raw, err := json.Marshal(map[string]any{"type": kind, "version": 1, "settings": settings})
+		if err != nil {
+			t.Fatal(err)
+		}
+		layer := agentTestLayer(testAgentA, 1)
+		layer.Kind = "adjustment"
+		if err := json.Unmarshal(raw, &layer.Adjustment); err != nil {
+			t.Fatal(err)
+		}
+		cur := agentTestDoc(t, agentTestLayer(testAgentB, 0), layer)
+		for _, patch := range []string{`"settings":{"` + key + `":null}`, `"settings_json":"{\"` + key + `\":null}"`} {
+			_, doc := agentTestCompile(t, cur, `{"op":"update_layers","layers":[{"id":"@a","adjustment":{`+patch+`}}]}`)
+			got := doc.Layers[1].Adjustment.canonical
+			if strings.Contains(got, key) || (kind == "channel_mixer" && !strings.Contains(got, `"monochrome":true`)) {
+				t.Fatal(got)
+			}
+		}
 	}
 }

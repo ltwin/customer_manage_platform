@@ -215,6 +215,9 @@ func (r pageRaster) readBox(ctx context.Context, io PixelAccess, b Bounds, dst, 
 	}
 	origin := r.m.Bounds
 	endX, endY := min(origin.X+origin.Width, b.X+b.Width), min(origin.Y+origin.Height, b.Y+b.Height)
+	if max(origin.X, b.X) >= endX || max(origin.Y, b.Y) >= endY {
+		return ctx.Err()
+	}
 	for y := max(0, b.Y-origin.Y) / edge; origin.Y+y*edge < endY; y++ {
 		for x := max(0, b.X-origin.X) / edge; origin.X+x*edge < endX; x++ {
 			c := Coordinate{x, y}
@@ -231,6 +234,9 @@ func (r pageRaster) readBox(ctx context.Context, io PixelAccess, b Bounds, dst, 
 			}
 			left := max(b.X, box.X)
 			count := (min(endX, box.X+box.Width) - left) * n
+			if count <= 0 {
+				continue
+			}
 			for line := max(box.Y, b.Y); line < min(endY, box.Y+box.Height); line++ {
 				i := ((line-b.Y)*b.Width + left - b.X) * n
 				j := ((line-box.Y)*box.Width + left - box.X) * n

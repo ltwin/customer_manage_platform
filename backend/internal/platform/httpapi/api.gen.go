@@ -2450,6 +2450,24 @@ func (e CreativeImagePaintDetailFace) Valid() bool {
 	}
 }
 
+// Defines values for CreativeImagePaintDetailLayoutCoordinateSpace.
+const (
+	CreativeImagePaintDetailLayoutCoordinateSpaceNormalized CreativeImagePaintDetailLayoutCoordinateSpace = "normalized"
+	CreativeImagePaintDetailLayoutCoordinateSpacePixel      CreativeImagePaintDetailLayoutCoordinateSpace = "pixel"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImagePaintDetailLayoutCoordinateSpace enum.
+func (e CreativeImagePaintDetailLayoutCoordinateSpace) Valid() bool {
+	switch e {
+	case CreativeImagePaintDetailLayoutCoordinateSpaceNormalized:
+		return true
+	case CreativeImagePaintDetailLayoutCoordinateSpacePixel:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeImageProtectionPayloadFace.
 const (
 	CreativeImageProtectionPayloadFaceImage CreativeImageProtectionPayloadFace = "image"
@@ -4132,28 +4150,28 @@ func (e CreativeSceneMaterialSlotAlphaMode) Valid() bool {
 
 // Defines values for CreativeSceneObjectKind.
 const (
-	CreativeSceneObjectKindCamera        CreativeSceneObjectKind = "camera"
-	CreativeSceneObjectKindGroup         CreativeSceneObjectKind = "group"
-	CreativeSceneObjectKindLight         CreativeSceneObjectKind = "light"
-	CreativeSceneObjectKindModelInstance CreativeSceneObjectKind = "model_instance"
-	CreativeSceneObjectKindPrimitive     CreativeSceneObjectKind = "primitive"
-	CreativeSceneObjectKindVolume        CreativeSceneObjectKind = "volume"
+	Camera        CreativeSceneObjectKind = "camera"
+	Group         CreativeSceneObjectKind = "group"
+	Light         CreativeSceneObjectKind = "light"
+	ModelInstance CreativeSceneObjectKind = "model_instance"
+	Primitive     CreativeSceneObjectKind = "primitive"
+	Volume        CreativeSceneObjectKind = "volume"
 )
 
 // Valid indicates whether the value is a known member of the CreativeSceneObjectKind enum.
 func (e CreativeSceneObjectKind) Valid() bool {
 	switch e {
-	case CreativeSceneObjectKindCamera:
+	case Camera:
 		return true
-	case CreativeSceneObjectKindGroup:
+	case Group:
 		return true
-	case CreativeSceneObjectKindLight:
+	case Light:
 		return true
-	case CreativeSceneObjectKindModelInstance:
+	case ModelInstance:
 		return true
-	case CreativeSceneObjectKindPrimitive:
+	case Primitive:
 		return true
-	case CreativeSceneObjectKindVolume:
+	case Volume:
 		return true
 	default:
 		return false
@@ -9295,9 +9313,18 @@ type CreativeImagePaintDetail struct {
 	CoverageRootId *string                      `json:"coverage_root_id,omitempty"`
 	Face           CreativeImagePaintDetailFace `json:"face"`
 	InitialParams  map[string]float64           `json:"initial_params"`
-	OutputGroupId  string                       `json:"output_group_id"`
-	OutputKey      string                       `json:"output_key"`
-	Outputs        []struct {
+	Layout         *struct {
+		Anchors []struct {
+			Name string  `json:"name"`
+			X    float64 `json:"x"`
+			Y    float64 `json:"y"`
+		} `json:"anchors"`
+		CoordinateSpace CreativeImagePaintDetailLayoutCoordinateSpace `json:"coordinate_space"`
+		ReferenceRect   CreativeImageBounds                           `json:"reference_rect"`
+	} `json:"layout,omitempty"`
+	OutputGroupId string `json:"output_group_id"`
+	OutputKey     string `json:"output_key"`
+	Outputs       []struct {
 		Key     string `json:"key"`
 		LayerId string `json:"layer_id"`
 		Mask    bool   `json:"mask"`
@@ -9318,6 +9345,9 @@ type CreativeImagePaintDetailBrushesId string
 
 // CreativeImagePaintDetailFace defines model for CreativeImagePaintDetail.Face.
 type CreativeImagePaintDetailFace string
+
+// CreativeImagePaintDetailLayoutCoordinateSpace defines model for CreativeImagePaintDetail.Layout.CoordinateSpace.
+type CreativeImagePaintDetailLayoutCoordinateSpace string
 
 // CreativeImagePaintSource defines model for CreativeImagePaintSource.
 type CreativeImagePaintSource struct {
@@ -12376,7 +12406,10 @@ type ImageJobClaim struct {
 	ImageRender ImageJobClaimImageRender `json:"image_render"`
 	Kinds       []ImageJobKind           `json:"kinds"`
 
-	// RetryPreviewRevision 仅用于用户主动重试已停止自动更新的预览。须指定文档，并且 kinds 仅含 refresh_preview。只认领这一版一次。
+	// Positioning 支持绘画锚点与比例定位、刻度回看及原始测量
+	Positioning *bool `json:"positioning,omitempty"`
+
+	// RetryPreviewRevision 仅用于主动重试已停止自动更新的预览。须指定文档，并且 kinds 仅含 refresh_preview。只认领这一版一次。
 	RetryPreviewRevision *CreativeRevision   `json:"retry_preview_revision,omitempty"`
 	Scope                *ImageJobClaimScope `json:"scope,omitempty"`
 	SessionId            string              `json:"session_id"`

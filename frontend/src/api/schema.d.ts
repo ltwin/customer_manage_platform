@@ -5193,7 +5193,7 @@ export interface components {
                 at_revision: components["schemas"]["CreativeRevision"];
                 run_id: string;
                 /** @enum {string} */
-                state?: "open" | "delegated" | "revoked";
+                state?: "open" | "delegated" | "revoked" | "applied";
                 /** @enum {string} */
                 strategy?: "apply_proposal" | "keep_current";
                 targets: string[];
@@ -8305,6 +8305,18 @@ export interface components {
         CreativeImagePaintDetail: {
             version: number;
             rng_version: number;
+            layout?: {
+                /** @enum {string} */
+                coordinate_space: "pixel" | "normalized";
+                reference_rect: components["schemas"]["CreativeImageBounds"];
+                anchors: {
+                    name: string;
+                    /** Format: double */
+                    x: number;
+                    /** Format: double */
+                    y: number;
+                }[];
+            };
             code: string;
             /** Format: int64 */
             seed: number;
@@ -8656,11 +8668,13 @@ export interface components {
             canvas_id?: string;
             document_id?: string;
             session_id: string;
-            /** @description 仅用于用户主动重试已停止自动更新的预览。须指定文档，并且 kinds 仅含 refresh_preview。只认领这一版一次。 */
+            /** @description 仅用于主动重试已停止自动更新的预览。须指定文档，并且 kinds 仅含 refresh_preview。只认领这一版一次。 */
             retry_preview_revision?: components["schemas"]["CreativeRevision"];
             kinds: components["schemas"]["ImageJobKind"][];
             /** @enum {string} */
             image_render: "paint-v1";
+            /** @description 支持绘画锚点与比例定位、刻度回看及原始测量 */
+            positioning?: boolean;
         };
         ImageJob: {
             id: string;

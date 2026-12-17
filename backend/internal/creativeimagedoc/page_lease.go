@@ -19,6 +19,7 @@ import (
 var ErrPageLease = errors.New("image job lease lost")
 
 type PageClaim struct {
+	Positioning  bool                 `json:"positioning,omitempty"`
 	RetryPreview creativeops.Revision `json:"retry_preview_revision,omitempty"`
 	Scope        string               `json:"scope,omitempty"`
 	CanvasID     string               `json:"canvas_id,omitempty"`
@@ -108,7 +109,7 @@ func ClaimPage(ctx context.Context, scope store.AccountScope, c PageClaim) (*Cla
 				return creativedocument.ErrNotFound
 			}
 		}
-		err := tx.ClaimImageJob(ctx, c.CanvasID, c.DocumentID, c.Kinds, c.SessionID, sum[:]).Scan(&p.ID, &p.CanvasID, &p.DocumentID, &p.Kind, &p.Revision, &p.Input, &p.Generation, &p.Until, &p.Deadline)
+		err := tx.ClaimImageJob(ctx, c.CanvasID, c.DocumentID, c.Kinds, c.SessionID, sum[:], c.Positioning).Scan(&p.ID, &p.CanvasID, &p.DocumentID, &p.Kind, &p.Revision, &p.Input, &p.Generation, &p.Until, &p.Deadline)
 		if errors.Is(err, store.ErrNoRows) && slices.Contains(c.Kinds, previewKind) {
 			p.Kind, p.Input = previewKind, json.RawMessage("{}")
 			return tx.ClaimImagePreview(ctx, c.CanvasID, c.DocumentID, c.SessionID, sum[:], int64(c.RetryPreview)).Scan(&p.ID, &p.CanvasID, &p.DocumentID, &p.Revision, &p.Generation, &p.Until, &p.Deadline)

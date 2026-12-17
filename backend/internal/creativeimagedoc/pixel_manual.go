@@ -21,6 +21,9 @@ func (io PixelAccess) reviewRegion(ctx context.Context, root string, dx, dy int)
 		box.Y += dy
 		right := min(grid.Bounds.Width, box.X+box.Width)
 		bottom := min(grid.Bounds.Height, box.Y+box.Height)
+		if max(0, box.X) >= right || max(0, box.Y) >= bottom {
+			return ctx.Err()
+		}
 		for y := max(0, box.Y) / grid.Edge; y*grid.Edge < bottom; y++ {
 			for x := max(0, box.X) / grid.Edge; x*grid.Edge < right; x++ {
 				c := Coordinate{x, y}
@@ -42,6 +45,9 @@ func (io PixelAccess) reviewRegion(ctx context.Context, root string, dx, dy int)
 func copyCoverage(box Bounds, dst []byte, src Bounds, raw []byte) {
 	left := max(box.X, src.X)
 	width := min(box.X+box.Width, src.X+src.Width) - left
+	if width <= 0 {
+		return
+	}
 	bottom := min(box.Y+box.Height, src.Y+src.Height)
 	for y := max(box.Y, src.Y); y < bottom; y++ {
 		i := (y-box.Y)*box.Width + left - box.X

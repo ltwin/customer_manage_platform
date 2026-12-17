@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom'
 import { ChevronRight, Library } from 'lucide-react'
 import { ReferenceContent, ReferencePreview } from './ReferencePreview.tsx'
 import { contentText } from './content.ts'
+import { maxSceneRefs } from './agentReferences.ts'
 import {
   cleanMentions,
   limitPrompt,
@@ -735,7 +736,7 @@ export default forwardRef<PromptEditorHandle, Props>(function PromptEditor(
                             className={i === active ? 'is-on' : ''}
                             title={
                               item.disabled
-                                ? '一条消息最多引用 5 个场景'
+                                ? `一条消息最多引用 ${maxSceneRefs} ${item.scene?.image ? '份图像文档' : '个场景'}`
                                 : undefined
                             }
                             onMouseMove={() => setIndex(i)}

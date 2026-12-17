@@ -2678,7 +2678,8 @@ export class ImageSession {
           dependent.evidence.revision = receipt.revision
       }
       if (dependent.historySource?.predecessor === cmd.operationID) {
-        dependent.historySource = receipt ? { revision: receipt.revision } : undefined
+        // A dropped zero-diff undo/redo inherits the last real source.
+        dependent.historySource = receipt ? { revision: receipt.revision } : cmd.historySource
       }
       if (receipt && dependent.undoMerge?.predecessor === cmd.operationID) {
         dependent.undoMerge = { units: dependent.undoMerge.units, from: String(BigInt(receipt.revision) - 1n) }
@@ -2983,9 +2984,11 @@ export class ImageSession {
       cmd.undoMerge = { from: args.historyEntry.copyRevision, units: ['layers'] }
     const history = args.historyEntry
     if (args.undoOrRedo && history) {
-      const source = history.historyMarker && this.queue.find(item =>
-        this.batches.get(item)?.marker === history.historyMarker)
+      const marker = history.historyMarkers?.at(-1)
+      const source = marker && this.queue.find(item => this.batches.get(item)?.marker === marker)
       if (source) cmd.historySource = { predecessor: source.operationID }
+      else if (marker || (!history.historyRevision && history.sourceRevision))
+        return Promise.reject(new Error('未能确认历史操作版本，请保留本机草稿'))
       else if (history.historyRevision) cmd.historySource = { revision: history.historyRevision }
     }
     const restoreUnits = args.historyEntry?.restoreUnits

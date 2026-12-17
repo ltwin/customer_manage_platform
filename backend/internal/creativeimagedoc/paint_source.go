@@ -99,6 +99,7 @@ type paintModule struct {
 	Schema paintSchema `json:"params_schema"`
 }
 type paintProgram struct {
+	Layout *paintLayout `json:"layout,omitempty"`
 	paintModule
 	Version int          `json:"version"`
 	RNG     int          `json:"rng_version"`

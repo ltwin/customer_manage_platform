@@ -8,6 +8,7 @@ import { checkImageSize } from '../state/placement.ts'
 import { layerPath } from '../state/layerPick.ts'
 import type { ExportFormat } from '../workers/protocol.ts'
 import type { Render } from './execute.ts'
+import { gridReader, measureInspection, type ReadBand } from './inspection.ts'
 import { check, num, rect, str } from './input.ts'
 
 // Read the raw mask (including its default outside sparse tiles) rather than
@@ -62,11 +63,16 @@ export async function deliver(r: Render, kind: 'inspect_image' | 'export_image')
     layers: layers.map(l => ({ ...l,
       ...(l.id === layer?.id && { parent_id: null, visible: true, clipped: false, blend_mode: 'normal' }) })),
   }, r.session.manifests, 1, null)
-  const readBand = p.view === 'mask' && layer ? maskReader(r, layer, area, width, height) :
-    async (top: number, rows: number) => {
+  const reader = (w: number, h: number): ReadBand => p.view === 'mask' && layer ? maskReader(r, layer, area, w, h) :
+    async (top, rows) => {
       await r.ready()
-      return gpu.readbackCompositedBand(scene, top, rows, width, height, signal, undefined, area)
+      return gpu.readbackCompositedBand(scene, top, rows, w, h, signal, undefined, area)
     }
+  const inspecting = kind === 'inspect_image'
+  const measurement = inspecting && p.measure === true
+    ? await measureInspection(area, reader(area.width, area.height), p.view === 'mask') : undefined
+  const raw = reader(width, height)
+  const readBand = inspecting && p.grid === true ? gridReader(raw, width, height) : raw
   const encode = (format: ExportFormat) => runStripedExport(gpu, {
     scene, outputWidth: width, outputHeight: height, format, readBand, signal,
     quality: num(p.quality ?? 90), matteColor: format === 'jpeg' ? str(p.matte_color) : undefined,
@@ -84,5 +90,5 @@ export async function deliver(r: Render, kind: 'inspect_image' | 'export_image')
     job_id: job.id, job_kind: kind, generation: job.generation }
   const uploaded = await uploadGenerated(file, { kind: 'image', mime: encoded.mime },
     { kind: 'staged', image_export: target }, signal)
-  return { upload_id: uploaded.id }
+  return { upload_id: uploaded.id, ...(measurement && { measurement }) }
 }

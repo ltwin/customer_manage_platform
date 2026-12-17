@@ -2,7 +2,7 @@
 
 ## 继承的设计
 
-继承 creative-image-editor v12 的领域模型、架构设计、技术选型、关键机制和验证安排。六阶段均在同一子项推进，交付范围按 roadmap 的 I5 行绑定十一项父级契约。参考父级 discovery/brainstorm.md、research/editor-and-ai-options.md、research/phase1-redteam-review.md 的变换、隔离和任务竞态结论，以及 research/ui-ux-prototype.md 的 01、03、04、05。继续使用现有场景几何协议，保留图像独立任务表。外发沿用账号同意，真实模型验收与负责人最终样张分开。
+继承 creative-image-editor v15 的领域模型、架构设计、技术选型、关键机制和验证安排。六阶段均在同一子项推进，交付范围按 roadmap 的 I5 行绑定十一项父级契约。参考父级 discovery/brainstorm.md、research/editor-and-ai-options.md、research/phase1-redteam-review.md 的变换、隔离和任务竞态结论，以及 research/ui-ux-prototype.md 的 01、03、04、05。继续使用现有场景几何协议，保留图像独立任务表。外发沿用账号同意，真实模型验收与负责人最终样张分开。
 
 [交叉评审与处理记录](discovery/research/i5-cross-review.md) 说明创作体验和架构两方面的取舍。
 
@@ -65,6 +65,10 @@ I5.4 先接通编辑器在线时的任务领取、权限、续租、候选暂存
 
 默认保留裁外像素、独立输出和已有分层。删外裁切、删除已有层、合并原层、应用或删除蒙版、固定变换、写回来源和整份恢复，必须由摄影师明确授权到本次影响范围。先展示将改变的层、蒙版、来源和可恢复方式，含糊指令不够。已明确授权同一计划时不重复询问。手绘期间不弹模式对话框，在助手卡片内等待决定。当前页执行工具的前台等待只占用助手步骤，画笔、导航和本机保存继续工作。
 
+### 绘画定位
+
+已批准的定位扩展沿用现有工具、图层来源和回看任务。creativemedia 在交付时带出实际尺寸，llmgateway 的临时图像句柄仅供组装文字标签。creativeimagedoc 冻结参考区域和锚点，客户端沙箱将新版本绘画位置换为画幅像素后再算预算，旧版不转换。回看按条带计算原始覆盖度，不读用户未授权的面。刻度单独叠到回看输出，测量不含刻度。建议位移需走原编辑路径。显式共享时可用 $shared 引用本轮选区，服务端在授权范围内解析，避免向模型传递内部输入编号。覆盖跨版本回放、大小图、局部区域、共享选区及已有人工保护验证。
+
 ### I5.6 智能协同
 
 以服务端确认的最后连续读取位置为准，检查事件游标覆盖从最后确认读取到执行前的撤回、修改、解决及重新应用。对话压缩、重试和后台续跑保留游标及否决项，缺页必须补读。只陈述事实，不能从一次撤回推断长期风格偏好。受限区域优先给本地预览，模型可用时按同意投影必要局部。助手可以解释、产生候选或在明确授权下执行。「保留眼睛」先引导摄影师从冲突红膜中抹除眼睛，或校对助手建议的排除范围。口头描述不自动转成像素授权。显示作用区、保护区和半透明过渡，确认后的 R8 才能生成 region_input_id。只接受摄影师从界面签发的范围、目标、策略和版本。服务端差异校验与授权消费必须覆盖所有入口，禁止把冲突提交伪装成普通图层覆盖操作。
@@ -77,6 +81,9 @@ I5.4 先接通编辑器在线时的任务领取、权限、续租、候选暂存
 
 | 位置 | 动作 | 说明 |
 |---|---|---|
+| `backend/internal/creativemedia/agent.go`、`backend/internal/platform/llmgateway/contract.go`、`backend/internal/creativeagent/image_position.go` | 扩展 | 实发尺寸、工具定位和比例说明，图片句柄新增尺寸不参与既有序列化 |
+| `backend/internal/creativeimagedoc/paint_layout.go`、`backend/internal/creativeimagedoc/position_measure.go`、`backend/internal/platform/store/creative_image_jobs.go` | 扩展及新增 | 来源冻结、回看核验和定位任务领取 |
+| `frontend/src/creative-image/host/inspection.ts`、`frontend/src/creative-image/host/measurement.ts`、`frontend/src/creative-image/host/codePainting.ts`、`frontend/src/creative-scene/sandbox/paintProtocol.ts` | 扩展及新增 | 刻度、原始测量、锚点与可信坐标换算 |
 | `backend/internal/creativeagent/tool_registry.go`、`backend/internal/creativeagent/service.go`、`backend/internal/creativeagent/image_document_tools.go` | 扩展及新增 | 六个内置工具、资源键、等待端口和任务源 |
 | `backend/internal/creativeagent/runs.go`、`backend/internal/creativeagent/inputs.go`、`backend/internal/creativeagent/context.go`、`backend/internal/creativeagent/execute.go`、`backend/internal/creativeagent/tool_tasks.go` | 修改 | 冻结输入、外发和作品引用、停止、转后台和取消 |
 | `backend/internal/creativeimagedoc/model.go`、`backend/internal/creativeimagedoc/ops.go`、`backend/internal/creativeimagedoc/type.go`、`backend/internal/creativeimagedoc/exports.go` | 修改 | 作画来源、持有与能力检查、命令和导出事务 |

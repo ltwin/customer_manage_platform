@@ -27,7 +27,7 @@ func (input pageEditInput) reads(touched []string) ([]string, error) {
 		case "copy_selection":
 			sources[unit], sources[unit+":pixels"] = true, true
 		case "sample":
-			if op.ID == "" {
+			if op.ID == "" || (op.Face != "mask" && !slices.Contains(touched, unit+":pixels")) {
 				// A composite sample reads all faces and their stacking order.
 				return touched, nil
 			}

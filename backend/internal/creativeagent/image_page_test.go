@@ -117,6 +117,9 @@ func TestImagePageContext(t *testing.T) {
 		}
 		run = f.resume(run.ID)
 	}
+	if f.count("creative_image_jobs", "run_id=$1 AND input<>'{}'::jsonb", run.ID) != 0 {
+		t.Fatal("successful run retained its editor input")
+	}
 	if run.State != RunSucceeded || imageRevision(t, f, doc) != 2 || lastTool(s.request(3))["context_id"] == lastTool(s.request(4))["context_id"] {
 		t.Fatal(run.State)
 	}
@@ -296,8 +299,13 @@ func TestImagePageBatchReads(t *testing.T) {
 
 func stageInspection(t *testing.T, f *fixture, doc, node string, p *creativeimagedoc.ClaimedPage) (string, string) {
 	t.Helper()
-	image := f.mediaRevision(f.alice, "image", "image/png")
-	target := creativestaging.ImageExportTarget{CanvasID: f.canvasID, DocumentID: doc, DocumentNodeID: node, JobID: p.ID, JobKind: p.Kind, Generation: p.Generation, RenderedRevision: 2, OutputWidth: 800, OutputHeight: 600, ExpectedMime: "image/png"}
+	return stagePageMedia(t, f, doc, node, p, 800, 600, "image/png")
+}
+
+func stagePageMedia(t *testing.T, f *fixture, doc, node string, p *creativeimagedoc.ClaimedPage, width, height int, mime string) (string, string) {
+	t.Helper()
+	image := f.sizedMediaRevision(f.alice, "image", mime, width, height)
+	target := creativestaging.ImageExportTarget{CanvasID: f.canvasID, DocumentID: doc, DocumentNodeID: node, JobID: p.ID, JobKind: p.Kind, Generation: p.Generation, RenderedRevision: 2, OutputWidth: width, OutputHeight: height, ExpectedMime: mime}
 	raw, err := json.Marshal(map[string]any{"kind": "staged", "image_export": target})
 	if err != nil {
 		t.Fatal(err)

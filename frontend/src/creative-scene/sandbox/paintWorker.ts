@@ -1,4 +1,4 @@
-import { parse } from 'acorn'
+import { parse, type AnyNode, type Pattern } from 'acorn'
 import { seeded } from './compile.ts'
 import { isRecord } from './protocol.ts'
 import { PaintFailure, validatePaintInput, validatePaintOutput, type PaintInput } from './paintProtocol.ts'
@@ -12,6 +12,26 @@ const standard = new Set((
   'Uint8Array Uint8ClampedArray Uint16Array Uint32Array Int8Array Int16Array Int32Array Float32Array Float64Array'
 ).split(' '))
 
+type Scope = { parent?: Scope; names: Set<string> }
+const childScope = (parent?: Scope): Scope => ({ parent, names: new Set() })
+
+function bind(scope: Scope, pattern: Pattern | null | undefined) {
+  if (!pattern) return
+  switch (pattern.type) {
+    case 'Identifier': scope.names.add(pattern.name); break
+    case 'AssignmentPattern': bind(scope, pattern.left); break
+    case 'RestElement': bind(scope, pattern.argument); break
+    case 'ArrayPattern': for (const item of pattern.elements) bind(scope, item); break
+    case 'ObjectPattern':
+      for (const item of pattern.properties) bind(scope, item.type === 'RestElement' ? item.argument : item.value)
+  }
+}
+
+function bound(scope: Scope | undefined, name: string) {
+  for (let at = scope; at; at = at.parent) if (at.names.has(name)) return true
+  return false
+}
+
 function checkProgram(code: string) {
   const ambient = new Set<string>()
   for (let obj: object | null = globalThis; obj; obj = Object.getPrototypeOf(obj)) {
@@ -19,18 +39,65 @@ function checkProgram(code: string) {
   }
   const banned = new Set(['ImportDeclaration', 'ImportExpression', 'MetaProperty', 'ExportAllDeclaration',
     'AwaitExpression', 'ThisExpression', 'WithStatement'])
-  function visit(node: unknown) {
-    if (Array.isArray(node)) return node.forEach(visit)
-    if (!isRecord(node) || typeof node.type !== 'string') return
-    if (banned.has(node.type) || (node.type === 'ExportNamedDeclaration' && node.source) ||
-        (node.type === 'Identifier' && ambient.has(String(node.name)))) throw new PaintFailure('syntax')
-    for (const [key, child] of Object.entries(node)) {
-      if (!node.computed && ((key === 'property' && node.type === 'MemberExpression') ||
-          (key === 'key' && node.type === 'Property'))) continue
-      visit(child)
+  // Resolve after collecting declarations, including references in closures
+  // before a declaration. Never leak body bindings into parameter defaults.
+  const references: { scope: Scope; name: string }[] = []
+  function visit(value: unknown, scope: Scope, vars: Scope): void {
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item, scope, vars)
+      return
+    }
+    if (!isRecord(value) || typeof value.type !== 'string') return
+    const node = value as unknown as AnyNode
+    if (banned.has(node.type) || (node.type === 'ExportNamedDeclaration' && node.source))
+      throw new PaintFailure('syntax')
+    switch (node.type) {
+      case 'Identifier':
+        if (ambient.has(node.name)) references.push({ scope, name: node.name })
+        return
+      case 'FunctionDeclaration': case 'FunctionExpression': case 'ArrowFunctionExpression': {
+        if (node.type === 'FunctionDeclaration') bind(scope, node.id)
+        const params = childScope(scope)
+        if (node.type === 'FunctionExpression') bind(params, node.id)
+        for (const param of node.params) bind(params, param)
+        visit(node.params, params, params)
+        const body = childScope(params)
+        visit(node.body, body, body)
+        return
+      }
+      case 'VariableDeclaration':
+        for (const item of node.declarations) bind(node.kind === 'var' ? vars : scope, item.id)
+        break
+      case 'CatchClause':
+        scope = childScope(scope)
+        bind(scope, node.param)
+        break
+      case 'ClassDeclaration': bind(scope, node.id); break
+      case 'ClassExpression':
+        scope = childScope(scope)
+        bind(scope, node.id)
+        break
+      case 'StaticBlock':
+        scope = vars = childScope(scope)
+        break
+      case 'SwitchStatement':
+        visit(node.discriminant, scope, vars)
+        visit(node.cases, childScope(scope), vars)
+        return
+      case 'BlockStatement': case 'ForStatement': case 'ForInStatement': case 'ForOfStatement':
+        scope = childScope(scope)
+    }
+    for (const [key, child] of Object.entries(value)) {
+      // Noncomputed keys are data. Shorthand values and computed keys
+      // are expressions, so their free ambient references still fail.
+      if (!value.computed && ((key === 'property' && node.type === 'MemberExpression') ||
+          (key === 'key' && ['Property', 'MethodDefinition', 'PropertyDefinition'].includes(node.type)))) continue
+      visit(child, scope, vars)
     }
   }
-  visit(parse(code, { ecmaVersion: 'latest', sourceType: 'module' }))
+  const module = childScope()
+  visit(parse(code, { ecmaVersion: 'latest', sourceType: 'module' }), module, module)
+  if (references.some(ref => !bound(ref.scope, ref.name))) throw new PaintFailure('syntax')
 }
 
 const scope = globalThis as unknown as {
@@ -47,7 +114,11 @@ async function compile(input: PaintInput) {
   try {
     Object.defineProperty(Math, 'random', { value: undefined, writable: false, configurable: false })
     Object.freeze(Math)
-    const args = Object.freeze({ width, height, params: Object.freeze(params), random: seeded(seed) })
+    const anchors = Object.create(null)
+    for (const { name, x, y } of input.layout?.anchors ?? []) anchors[name] = Object.freeze({ x, y })
+    const args = Object.freeze({ width, height, params: Object.freeze(params), random: seeded(seed),
+      ...(input.layout && { anchors: Object.freeze(anchors), referenceRect: Object.freeze(input.layout.reference_rect) }),
+    })
     const { default: draw } = await import(/* @vite-ignore */ url)
     if (typeof draw !== 'function') return post('invalid')
     // Never await a thenable or JSON-encode an arbitrary return value. The

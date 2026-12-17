@@ -46,7 +46,7 @@ type repaintFace struct {
 
 func (f repaintFace) check(d DocumentState) bool {
 	s := f.source
-	if s.Version != 1 || s.RNG != 1 || !s.Schema.valid(f.Params) || f.Key != "" && s.Key != f.Key || f.Group != "" && s.Group != f.Group {
+	if !s.supported() || s.RNG != 1 || !s.Schema.valid(f.Params) || f.Key != "" && s.Key != f.Key || f.Group != "" && s.Group != f.Group {
 		return false
 	}
 	if f.NewID != "" {

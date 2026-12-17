@@ -177,6 +177,15 @@ func (j *pageJob) readArgs(ctx context.Context, tx store.TxAccountScope) error {
 	if err != nil || d != j.Arguments {
 		return ErrResolutionStale
 	}
+	if j.Kind == "paint_image" {
+		// The recipe was resolved under the document lock. Never re-resolve a
+		// reference against a different revision during verification or adoption.
+		var frozen paintInput
+		if err = json.Unmarshal(j.Input, &frozen); err != nil {
+			return err
+		}
+		j.sharedLayout = frozen.Layout
+	}
 	j.Raw, err = renderingArgs(j.Kind, call.Arguments)
 	return err
 }

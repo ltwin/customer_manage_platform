@@ -88,6 +88,7 @@ func (s *Service) CompleteImagePage(ctx context.Context, scope store.AccountScop
 		return *prior, nil
 	}
 	var r creativeimagedoc.PageReceipt
+	var refusal error
 	err = scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		if err := tx.RequireCreativeCapability(ctx, "agent_start"); err != nil {
 			return err
@@ -117,19 +118,17 @@ func (s *Service) CompleteImagePage(ctx context.Context, scope store.AccountScop
 			return creativeimagedoc.ErrPageLease
 		}
 		if peek.Mode == modeBackground {
-			if err = lockToolTaskRunInTx(ctx, tx, step.RunID); err != nil {
-				return err
-			}
-			if projectErr != nil {
-				a.RefuseArchive()
-			}
-			r, err = a.CompleteInTx(ctx, tx)
+			r, err = completeBackgroundImageInTx(ctx, tx, a, projectErr != nil)
 			return err
 		}
 		if projectErr != nil {
 			return projectErr
 		}
 		g, err := s.admitForegroundPageInTx(ctx, tx, step.RunID, a.Kind())
+		if errors.Is(err, creativescene.ErrRunGate) {
+			refusal = err
+			return s.rejectImagePageInTx(ctx, tx, g, id, err)
+		}
 		if err != nil {
 			return err
 		}
@@ -139,7 +138,39 @@ func (s *Service) CompleteImagePage(ctx context.Context, scope store.AccountScop
 		}
 		return s.finishForegroundImage(ctx, tx, g, handle, r)
 	})
+	if err == nil && refusal != nil {
+		return r, refusal
+	}
 	return r, err
+}
+
+func completeBackgroundImageInTx(ctx context.Context, tx store.TxAccountScope, a *creativeimagedoc.PageAttempt, archived bool) (creativeimagedoc.PageReceipt, error) {
+	if err := lockToolTaskRunInTx(ctx, tx, a.Step().RunID); err != nil {
+		return creativeimagedoc.PageReceipt{}, err
+	}
+	if archived {
+		a.RefuseArchive()
+	}
+	return a.CompleteInTx(ctx, tx)
+}
+
+// Only a verified lease can reach this point. A stale run gate conveys
+// no ownership. A verified run that lost document rights must release the
+// waiting work before we report the refusal to the page.
+func (s *Service) rejectImagePageInTx(ctx context.Context, tx store.TxAccountScope, g *sceneGate, id string, cause error) error {
+	if g == nil {
+		return creativeimagedoc.ErrPageLease
+	}
+	if g.c.State != RunWaitingClient {
+		// A worker still owns the run. Stop only this refused page.
+		_, _, err := creativeimagedoc.SweepPageInTx(ctx, tx, id, true)
+		return err
+	}
+	now, err := tx.CreativeNow(ctx)
+	if err != nil {
+		return err
+	}
+	return s.endControlledRun(ctx, tx, g.c, RunFailed, failureCode(cause), now)
 }
 
 func (s *Service) finishForegroundImage(ctx context.Context, tx store.TxAccountScope, g *sceneGate, handle string, r creativeimagedoc.PageReceipt) error {
@@ -167,17 +198,14 @@ func matchesImagePage(t toolTask, a *creativeimagedoc.PageAttempt, id string) bo
 
 func (s *Service) admitForegroundPageInTx(ctx context.Context, tx store.TxAccountScope, run, kind string) (*sceneGate, error) {
 	g, err := (sceneWaiter{s: s}).admitRun(ctx, tx, run)
-	if errors.Is(err, creativescene.ErrRunGate) {
-		return nil, creativeimagedoc.ErrPageLease
-	}
 	if err != nil {
 		return nil, err
 	}
-	consent, err := effectiveConsentInTx(ctx, tx, g.held.ConsentID)
-	if err != nil {
-		return nil, err
+	err = s.admitPageInTx(ctx, tx, g.held, g.consent, kind)
+	if runGateRefusal(err) {
+		return g, errors.Join(creativescene.ErrRunGate, err)
 	}
-	return g, s.admitPageInTx(ctx, tx, g.held, consent, kind)
+	return g, err
 }
 
 func (s *Service) admitPageInTx(ctx context.Context, tx store.TxAccountScope, held claim, consent Consent, kind string) error {

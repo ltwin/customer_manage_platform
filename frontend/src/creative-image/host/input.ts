@@ -1,5 +1,6 @@
-import type { AffineTransform, IntRect } from '../engine/geometry.ts'
+import type { AffineTransform } from '../engine/geometry.ts'
 import type { Selection, SelectOp } from '../state/selection.ts'
+import { CoverageMeter } from './measurement.ts'
 import { EDGE } from '../state/selection.ts'
 
 export type Input = Record<string, unknown>
@@ -63,29 +64,11 @@ export function draftFromInput(start: AffineTransform, input: Input) {
 // Empty coverage is still a selection. Uniform tiles do not require per-pixel scans.
 export function selectionSummary(s: Selection) {
   if (!s.max) return { empty: true }
-  let x = s.width, y = s.height, right = 0, bottom = 0
-  for (let top = 0; top < s.height; top += EDGE) for (let left = 0; left < s.width; left += EDGE) {
-    const cell = s.tiles.get((top / EDGE) * 64 + left / EDGE) ?? s.background
+  const meter = new CoverageMeter()
+  for (let y = 0; y < s.height; y += EDGE) for (let x = 0; x < s.width; x += EDGE) {
+    const cell = s.tiles.get((y / EDGE) * 64 + x / EDGE) ?? s.background
     if (!cell) continue
-    const w = Math.min(s.width - left, EDGE), h = Math.min(s.height - top, EDGE)
-    if (typeof cell === 'number') {
-      x = Math.min(x, left)
-      y = Math.min(y, top)
-      right = Math.max(right, left + w)
-      bottom = Math.max(bottom, top + h)
-      continue
-    }
-    for (let j = 0; j < h; j++) {
-      let first = 0, last = w
-      while (first < w && !cell[j * EDGE + first]) first++
-      if (first === w) continue
-      while (last > first && !cell[j * EDGE + last - 1]) last--
-      x = Math.min(x, left + first)
-      y = Math.min(y, top + j)
-      right = Math.max(right, left + last)
-      bottom = Math.max(bottom, top + j + 1)
-    }
+    meter.add({ x, y, width: Math.min(s.width - x, EDGE), height: Math.min(s.height - y, EDGE) }, cell, EDGE)
   }
-  const bounds: IntRect = { x, y, width: right - x, height: bottom - y }
-  return { empty: false, bounds }
+  return meter.summary()
 }

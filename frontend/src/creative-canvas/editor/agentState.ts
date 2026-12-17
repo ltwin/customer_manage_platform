@@ -351,12 +351,14 @@ export function reloadDraft(raw: string | null): AgentDraft | null {
     return null
   }
 }
-function readDraft(d: unknown): AgentDraft {
+export function readDraft(d: unknown): AgentDraft {
   if (
     !record(d) ||
     typeof d.conversation !== 'string' ||
     typeof d.model !== 'string' ||
     (d.reasoningEffort !== undefined && typeof d.reasoningEffort !== 'string') ||
+    (d.selectionRequired !== undefined && d.selectionRequired !== true) ||
+    (d.resolutionRequired !== undefined && d.resolutionRequired !== true) ||
     typeof d.skill !== 'string' ||
     typeof d.text !== 'string'
   )

@@ -3338,3 +3338,51 @@ test('冲突副本重做只恢复已发布的结构，不重新提交绘画来�
   }
   session.dispose()
 })
+
+test('取消尚未发出的撤销时，保留在途来源并忽略相邻操作的版本', () => {
+  const id = generateLayerID(), key = 'layer:' + id
+  const entry = reviewHistoryEntry({ resolution_id: 'r', state: 'applied', at_revision: '1',
+    layer_id: id, previous_revision: '1', written_revision: '2' },
+  makeDoc('1', [makeLayer(id, 0, { opacity: .6 })]), makeDoc('2', [makeLayer(id, 0)]))
+  const steps = new OwnUndoStack()
+  steps.push(entry)
+  steps.recordUndone(entry, 0, { [key]: 'pending:undo' })
+  const redo = steps.plan('redo', { [key]: 'pending:undo' })
+  assert.ok(redo.kind === 'apply')
+  steps.recordRedone(redo.entry, 0, { [key]: 'pending:redo' })
+  steps.settleBatch('pending:redo', { [key]: 'pending:undo' })
+  steps.recordOwnRevision(5)
+  steps.settleBatch('pending:undo', { [key]: '5' }, '5')
+  const restored = steps.plan('undo', { [key]: '5' })
+  assert.ok(restored.kind === 'apply')
+  assert.equal(restored.entry.historyRevision, '5')
+})
+
+test('保存回执前撤销再重做，净变化为零仍保留上一笔的历史来源', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1)])
+  const { clock, advance } = makeClock()
+  const sent = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const sources: (string | undefined)[] = []
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    publishRaster: async () => ({ id: 'ready-1', manifest: sampleManifest('ready-1') }),
+    transport: localTransport(doc, async (_, __, ___, body) => {
+      sources.push(body.history_source_revision)
+      if (sources.length === 1) { sent.resolve(); await release.promise }
+      return ack(sources.length + 1, 'layer:photo:pixels')
+    }),
+  })
+  await session.start()
+  await replacePixels(session, 1)
+  advance(800)
+  await sent.promise
+  assert.ok((await session.undo()).applied)
+  assert.ok((await session.redo()).applied)
+  release.resolve()
+  await flushSave(session)
+  assert.ok((await session.undo()).applied)
+  await flushSave(session)
+  assert.deepEqual(sources, [undefined, '2'])
+  session.dispose()
+})

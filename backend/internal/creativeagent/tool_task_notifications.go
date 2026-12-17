@@ -220,6 +220,20 @@ func projectTaskOnPayload(payload json.RawMessage, task ToolTask) json.RawMessag
 		return payload
 	}
 	fields["task"] = raw
+	// The accepted export outlives its tool block. A successful adoption
+	// consumes the plan, every other terminal outcome revokes it.
+	if task.ToolKey == exportImageTool && task.State != taskRunning && fields["image_plan"] != nil {
+		var plan map[string]json.RawMessage
+		if json.Unmarshal(fields["image_plan"], &plan) == nil && plan != nil {
+			plan["state"] = json.RawMessage(`"revoked"`)
+			if task.State == taskSucceeded {
+				plan["state"] = json.RawMessage(`"applied"`)
+			}
+			if encoded, err := json.Marshal(plan); err == nil {
+				fields["image_plan"] = encoded
+			}
+		}
+	}
 	out, err := json.Marshal(fields)
 	if err != nil {
 		return payload

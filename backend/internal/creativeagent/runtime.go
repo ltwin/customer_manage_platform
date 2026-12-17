@@ -56,6 +56,8 @@ type runtimeHandler struct {
 	// tool definitions that checkpoint was saved with (agent-tool-background).
 	legacyToolSchemas     bool
 	preImageTools         bool
+	preResetSchemas       bool // I5 before explicit adjustment reset and composite sampling help
+	prePositionSchemas    bool // I5 before normalized painting and measured inspection
 	priorBrushSchemas     bool // I5 before brush limits and painting diagnostics
 	fullAdjustmentSchemas bool // typed I5 definitions before partial adjustment settings
 	legacyImageSchemas    bool // exact I5 definitions before coordinate_space and typed parameters

@@ -4,7 +4,7 @@ import "context"
 
 // Lock only one job, never its joined run or permission rows. Final adoption
 // takes the project and run locks before returning to this row.
-func (sc TxAccountScope) ClaimImageJob(ctx context.Context, canvas, doc string, kinds []string, session string, hash []byte) Row {
+func (sc TxAccountScope) ClaimImageJob(ctx context.Context, canvas, doc string, kinds []string, session string, hash []byte, positioning bool) Row {
 	if sc.AccountID() == "" {
 		return errRow{err: ErrEmptyAccountScope}
 	}
@@ -19,6 +19,7 @@ func (sc TxAccountScope) ClaimImageJob(ctx context.Context, canvas, doc string, 
  JOIN creative_agent_tool_tasks t ON (t.account_id,t.tool_step_id,t.source_id)=(j.account_id,j.tool_step_id,j.id)
  LEFT JOIN creative_image_edit_plans a ON (a.account_id,a.step_id)=(j.account_id,j.tool_step_id)
  WHERE j.account_id=$1 AND ($2::text='' OR j.canvas_id=$2) AND j.kind=ANY($4::text[])
+ AND ($7::boolean OR NOT (j.expected @> '{"RequiresPositioning":true}'::jsonb))
  AND (j.state='queued' OR (j.state='running' AND j.lease_until<=clock_timestamp()))
  AND j.deadline_at>clock_timestamp() AND p.archived_at IS NULL AND d.trashed_at IS NULL
  AND t.state='running' AND t.source_run_id=j.run_id AND t.tool_key=j.kind AND t.canvas_id=j.canvas_id
@@ -43,7 +44,7 @@ func (sc TxAccountScope) ClaimImageJob(ctx context.Context, canvas, doc string, 
  UPDATE creative_image_jobs j SET state='running',session_id=$5,lease_hash=$6,lease_generation=lease_generation+1,
  lease_until=LEAST(deadline_at,clock_timestamp()+interval '30 seconds'),updated_at=clock_timestamp()
  FROM candidate c WHERE j.account_id=$1 AND j.id=c.id
- RETURNING j.id,j.canvas_id,j.document_id,j.kind,j.revision,j.input,j.lease_generation,j.lease_until,j.deadline_at`, sc.AccountID(), canvas, doc, kinds, session, hash)
+ RETURNING j.id,j.canvas_id,j.document_id,j.kind,j.revision,j.input,j.lease_generation,j.lease_until,j.deadline_at`, sc.AccountID(), canvas, doc, kinds, session, hash, positioning)
 }
 
 // Like a queued scene job, wake every canvas host for this account. No

@@ -10,7 +10,7 @@ var paintHints = map[string]string{
 	"paint_radius":      "radius 为 0.5–2500 像素的半径，请检查所有笔触，不要把直径当半径。",
 	"paint_pressure":    "每个点的第三项为 0 到 1 的笔压。",
 	"paint_opacity":     "图层和指令必须提供 0 到 1 的 opacity。",
-	"paint_coordinates": "坐标单位为像素，横坐标在 0 到 width 内，纵坐标在 0 到 height 内。",
+	"paint_coordinates": "pixel 模式横坐标在 0 到 width 内，纵坐标在 0 到 height 内。normalized 模式的点和渐变端点使用参考区域内 0 到 1 的比例，不乘宽高。",
 	"paint_color":       "使用 24 位 RGB 整数，蒙版颜色的三个通道必须相等。",
 	"paint_gradient":    "渐变的 from 和 to 必须是不同的画幅内坐标，colors 包含两个颜色。",
 	"paint_blend":       "使用受支持的像素混合模式，例如 normal、screen 或 soft_light。",

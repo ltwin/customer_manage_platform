@@ -11,7 +11,10 @@ const keyOf = (c: ResolutionCell) => c.tx + ',' + c.ty
 
 // Stored evidence uses document coordinates, not local layer or mask coordinates.
 // Index runs by scanline without expanding a full document-sized R8 plane.
-export function indexProtection(plan: PixelReviewPlan, size: SelectSize) {
+export function indexProtection(plan: PixelReviewPlan, size: SelectSize, delegate = false) {
+  // Delegation requires an explicit grant even where the head still equals
+  // the base. Discover those same pixels before seeding the editable mask.
+  if (delegate) return () => 'all' as const
   const lines = new Map<number, number[]>()
   if (plan.protections.includes(WHOLE_FACE)) return () => 'all' as const
   for (const encoded of plan.protections) {

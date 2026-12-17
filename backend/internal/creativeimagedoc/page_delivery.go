@@ -21,6 +21,7 @@ import (
 // deliveryInput is a server-generated recipe. Only an upload ID comes back;
 // the page cannot change the revision, target, format or source preconditions.
 type deliveryInput struct {
+	inspectionOptions
 	CanvasID  string               `json:"canvas_id"`
 	NodeID    string               `json:"document_node_id"`
 	Width     int                  `json:"width"`
@@ -55,6 +56,7 @@ func preparePageDelivery(ctx context.Context, tx store.TxAccountScope, p PageReq
 		if err = in.inspect(d, p, fields); err != nil {
 			return PagePlan{}, err
 		}
+		plan.RequiresPositioning = in.Grid || in.Measure
 		if in.LayerID != "" {
 			plan.Targets = []string{in.LayerID}
 		}
@@ -74,6 +76,7 @@ func preparePageDelivery(ctx context.Context, tx store.TxAccountScope, p PageReq
 
 func (in *deliveryInput) inspect(d DocumentState, p PageRequest, fields map[string]any) error {
 	var args struct {
+		inspectionOptions
 		DocumentID string               `json:"document_id"`
 		Revision   creativeops.Revision `json:"based_on_revision"`
 		View       string               `json:"view"`
@@ -85,6 +88,13 @@ func (in *deliveryInput) inspect(d DocumentState, p PageRequest, fields map[stri
 	args.Zoom, args.View = 1, "composite"
 	if decodeFields(p.Raw, &args) != nil {
 		return creativeops.Explain(creativeops.ErrValidation, "请按 inspect_image 参数定义传入 view、layer_id、rect、coordinate_space 和数值 zoom，省略不用的字段")
+	}
+	in.inspectionOptions = args.inspectionOptions
+	if in.Align != nil {
+		if !in.Align.inside(Bounds{Width: d.Canvas.Width, Height: d.Canvas.Height}, 0) {
+			return creativeops.Explain(creativeops.ErrValidation, "align_to 需要画幅内的像素坐标 x、y")
+		}
+		in.Measure = true
 	}
 	if args.Zoom <= 0 {
 		return creativeops.Explain(creativeops.ErrValidation, "zoom 必须大于 0，默认 1，回看图长边最多 2048 像素")
@@ -195,10 +205,14 @@ func (in *deliveryInput) asExport(p PageRequest, upload string) ExportInput {
 
 func adoptPageDelivery(ctx context.Context, tx store.TxAccountScope, p PageRequest, plan PagePlan, result json.RawMessage) (any, error) {
 	var candidate struct {
-		UploadID string `json:"upload_id"`
+		UploadID    string               `json:"upload_id"`
+		Measurement *coverageMeasurement `json:"measurement,omitempty"`
 	}
 	var in deliveryInput
 	if decodeFields(result, &candidate) != nil || candidate.UploadID == "" || json.Unmarshal(plan.Input, &in) != nil || in.CanvasID != p.CanvasID || in.NodeID != p.NodeID || p.Generation < 1 || p.JobID == "" {
+		return nil, creativeops.ErrValidation
+	}
+	if !in.acceptMeasurement(candidate.Measurement) {
 		return nil, creativeops.ErrValidation
 	}
 	exp := in.asExport(p, candidate.UploadID)
@@ -214,7 +228,9 @@ func adoptPageDelivery(ctx context.Context, tx store.TxAccountScope, p PageReque
 		if err = creativestaging.Consume(ctx, tx, staged, p.DocumentID, p.Base.Revision); err != nil {
 			return nil, err
 		}
-		return map[string]any{"rendered_revision": exp.Revision, "coordinate_space": "pixel", "rect": in.Rect, "width": in.Width, "height": in.Height, "content_revision_id": media.ID, "image_revision_id": media.ID}, nil
+		reply := map[string]any{"document_id": p.DocumentID, "rendered_revision": exp.Revision, "coordinate_space": "pixel", "rect": in.Rect, "width": in.Width, "height": in.Height, "content_revision_id": media.ID, "image_revision_id": media.ID}
+		in.describeInspection(reply, candidate.Measurement)
+		return reply, nil
 	}
 	if p.Kind != "export_image" {
 		return nil, creativeops.ErrValidation

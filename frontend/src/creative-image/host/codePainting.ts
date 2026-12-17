@@ -11,8 +11,9 @@ import { blankLayer, loadCoverage, outputs, paintRaster, type PaintSurface } fro
 
 export function drawingInput(input: Input, { width, height }: SelectSize) {
   const { version, code, seed, rng_version, params_schema, params, brushes } = input
-  if (version !== 1 || rng_version !== 1) throw new Error('此版本的绘画来源暂不支持重画')
-  const isolated = { width, height, code, seed, rng_version, params_schema, params, brushes }
+  if ((version !== 1 && version !== 2) || (version === 2) !== (input.layout !== undefined) || rng_version !== 1) throw new Error('此版本的绘画来源暂不支持重画')
+  const isolated = { width, height, code, seed, rng_version, params_schema, params, brushes,
+    ...(version === 2 && { layout: input.layout }) }
   validatePaintInput(isolated)
   return isolated
 }

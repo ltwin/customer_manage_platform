@@ -135,7 +135,7 @@ export function ImagePlanCard({ account, documentID, title, plan, composer }: {
       </div>
       <p>{conflict ? state === 'delegated' ? '已授权助手按确认范围合并，完成前可撤销授权。' :
         reviewable ? '请核对候选和作用范围，确认后助手才能应用。' : '请打开对应图像文档并完成当前编辑，再核对范围。' :
-        '确认仅对这次操作有效。请保持编辑器打开，完成前可撤销授权。'}</p>
+        '确认仅对本次操作有效，完成前可撤销授权。请保持创意空间打开，关闭图像文档或切换画布不影响处理。'}</p>
       <div className="cc-agent-task-line" role="status">
         {state === 'stale' ? '计划已失效，请让助手重新读取图像' :
           state === 'revoked' ? '已拒绝本次操作' :

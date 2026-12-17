@@ -61,12 +61,12 @@ func settingPath(key string) string {
 	return ".settings." + key
 }
 
-func (preset adjustmentPreset) initial() map[string]any {
+func (preset adjustmentPreset) initial() (map[string]any, error) {
 	var settings map[string]any
 	if err := creativeops.Decode([]byte(preset.defaults), &settings); err != nil {
-		panic(err)
+		return nil, fmt.Errorf("decode adjustment preset: %w", err)
 	}
-	return settings
+	return settings, nil
 }
 
 // All fields in a settings object are independent. Use the document validator
@@ -75,7 +75,10 @@ func (preset adjustmentPreset) initial() map[string]any {
 func invalidSetting(index int, kind string, patch map[string]any) error {
 	preset := agentPresets[kind]
 	for _, key := range slices.Sorted(maps.Keys(patch)) {
-		probe := preset.initial()
+		probe, err := preset.initial()
+		if err != nil {
+			return err
+		}
 		probe[key] = patch[key]
 		if !validSettings(kind, probe) {
 			return adjustmentProblem(index, settingPath(key), "不符合 "+kind+" 的参数要求。请按以下格式修正或省略该字段。"+preset.help)
@@ -131,7 +134,7 @@ func adjustmentPatch(i int, a map[string]any) (map[string]any, error) {
 		_, both := a["settings"]
 		s, _ := raw.(string)
 		var patch map[string]any
-		if both || creativeops.Decode([]byte(s), &patch) != nil {
+		if both || creativeops.Decode([]byte(s), &patch) != nil || patch == nil {
 			return nil, adjustmentProblem(i, ".settings_json", "请使用 JSON 对象字符串，不可与 settings 同时提供")
 		}
 		delete(a, "settings_json")
@@ -143,6 +146,11 @@ func adjustmentPatch(i int, a map[string]any) (map[string]any, error) {
 	patch, ok := a["settings"].(map[string]any)
 	if !ok || len(patch) > 10 {
 		return nil, adjustmentProblem(i, ".settings", "请使用对象，仅填写要修改的字段")
+	}
+	// Match Adjustment.UnmarshalJSON before computing an intent, including
+	// tuples inside the JSON-string form that PostgreSQL cannot normalize.
+	for key, value := range patch {
+		patch[key] = normalizeZero(value)
 	}
 	return patch, nil
 }
@@ -176,15 +184,28 @@ func completeAdjustment(p *agentCompiler, i int, add bool, layer, a map[string]a
 		if !ok {
 			return adjustmentProblem(i, ".type", "请使用支持的调整类型，如 hue_saturation")
 		}
-		settings = preset.initial()
+		settings, err = preset.initial()
+		if err != nil {
+			return err
+		}
 	} else {
 		settings, err = p.priorSettings(i, layer, a)
 		if err != nil {
 			return err
 		}
 	}
-	maps.Copy(settings, patch)
 	kind, _ := a["type"].(string)
+	maps.Copy(settings, patch)
+	// Omission preserves an existing override. Only these two documented
+	// optional fields can be explicitly reset on an existing layer.
+	if !add {
+		if v, ok := patch["colorize"]; kind == "hue_saturation" && ok && v == nil {
+			delete(settings, "colorize")
+		}
+		if v, ok := patch["gray"]; kind == "channel_mixer" && ok && v == nil {
+			delete(settings, "gray")
+		}
+	}
 	if p != nil && !validSettings(kind, settings) {
 		return invalidSetting(i, kind, patch)
 	}
