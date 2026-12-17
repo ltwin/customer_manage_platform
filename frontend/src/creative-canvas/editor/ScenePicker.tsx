@@ -25,10 +25,21 @@ export type SceneObjects = { title: string; objects: PickerObject[] }
 // 同一次打开菜单里展开过的场景不再重读。
 export type SceneObjectCache = Map<string, Promise<SceneObjects>>
 
-function loadObjects(cache: SceneObjectCache, documentID: string) {
+async function imageObjects(documentID: string): Promise<SceneObjects> {
+  const { readImageDocument } = await import('../../creative-image/api.ts')
+  const doc = await readImageDocument(documentID)
+  if (doc.trashed_at) throw new Error('图像文档已不可用')
+  return {
+    title: doc.title,
+    objects: doc.image.layers.map(({ id, name, kind, parent_id, order, mask }) =>
+      ({ id, name, kind, parent_id, order: -order, hasMask: !!mask })),
+  }
+}
+
+function loadObjects(cache: SceneObjectCache, documentID: string, image?: boolean, current?: () => SceneObjects) {
   let load = cache.get(documentID)
   if (!load) {
-    load = readScene(documentID).then((doc) => ({
+    load = image ? (current ? Promise.resolve(current()) : imageObjects(documentID)) : readScene(documentID).then((doc) => ({
       title: doc.title,
       objects: doc.scene.objects.map((o) => ({
         id: o.id,
@@ -50,6 +61,7 @@ function loadObjects(cache: SceneObjectCache, documentID: string) {
 export function ScenePicker({
   documentID,
   title,
+  image, initialMask, current,
   initial = [],
   cache,
   onBack,
@@ -58,15 +70,22 @@ export function ScenePicker({
 }: {
   documentID: string
   title: string
+  image?: boolean
+  initialMask?: boolean
+  current?: () => SceneObjects
   initial?: string[]
   cache: SceneObjectCache
   onBack?: () => void
   onCancel: () => void
   onConfirm: (ref: SceneRefDraft) => void
 }) {
+  const noun = image ? '图层' : '物件'
+  const whole = image ? '整份图像文档' : '整个场景'
+  const [maskID, setMaskID] = useState(initialMask ? initial[0] : undefined)
   const [scene, setScene] = useState<SceneObjects | null>(null)
   const [failed, setFailed] = useState('')
   const [attempt, setAttempt] = useState(0)
+  const pendingSearch = useRef(false)
   const [query, setQuery] = useState('')
   const [keyboardRow, setKeyboardRow] = useState<string | null | undefined>(undefined)
   const listID = useId()
@@ -88,18 +107,20 @@ export function ScenePicker({
   useEffect(() => {
     let live = true
     setFailed('')
-    loadObjects(cache, documentID).then(
+    loadObjects(cache, documentID, image, current).then(
       (value) => {
         if (live) setScene(value)
       },
       (e: unknown) => {
-        if (live) setFailed(e instanceof Error ? e.message : '物件列表没有读出来')
+        if (!live) return
+        pendingSearch.current = false
+        setFailed(e instanceof Error ? e.message : `${noun}列表没有读出来`)
       },
     )
     return () => {
       live = false
     }
-  }, [cache, documentID, attempt])
+  }, [cache, documentID, attempt, image, current, noun])
   useEffect(() => () => cancelAnimationFrame(drag.current?.frame ?? 0), [])
 
   const rows = scene ? pickerRows(scene.objects, query) : []
@@ -119,17 +140,33 @@ export function ScenePicker({
   const rowID = (id: string | null) => id === null ? `${listID}-whole` : `${listID}-object-${id}`
   const count = selection.selected.length
 
+  const single = image && count === 1 ? scene?.objects.find(o => o.id === selection.selected[0]) : undefined
+  const unavailable = image && (missing.some(id => selection.selected.includes(id)) ||
+    (single && single.id === maskID && !single.hasMask))
+
   function confirm(selected = selection) {
     if (!scene || selected.selected.length > maxObjects) return
     const picked = pickedObjects(selected, scene.objects)
     const gone = missing.filter((id) => selected.selected.includes(id))
+    const mask = image && !!maskID && picked.length === 1 && picked[0]?.id === maskID
+    if (image && (gone.length || (mask && !picked[0]?.hasMask))) return
     onConfirm({
+      ...(image && { image: true as const }),
+      ...(mask && { mask: true as const }),
       documentID,
       title: scene.title || title,
       objectIDs: [...picked.map((o) => o.id), ...gone],
       names: [...picked.map(pickerObjectLabel), ...gone.map(() => '')],
     })
   }
+  // The document can still be loading when a keyboard user confirms a
+  // search. Only consume that Enter for the same, still active query.
+  useEffect(() => {
+    if (!scene || !pendingSearch.current) return
+    pendingSearch.current = false
+    const id = order[0]
+    if (id && query.trim() && !count) confirm({ selected: [id], active: id })
+  })
   function onSearchKey(e: KeyboardEvent<HTMLInputElement>) {
     e.stopPropagation()
     if (e.nativeEvent.isComposing) return
@@ -158,6 +195,10 @@ export function ScenePicker({
         : listClick(old, id, order, { mod: true, shift: false }))
     } else if (e.key === 'Enter') {
       e.preventDefault()
+      if (!scene) {
+        pendingSearch.current = !!image && !failed && !!query.trim() && !count
+        return
+      }
       const target = activeRow === undefined && query.trim() && count === 0 ? order[0] : activeRow
       if (target === undefined && query.trim() && count === 0) return
       if (target === null) confirm({ selected: [], active: null })
@@ -238,18 +279,20 @@ export function ScenePicker({
             <ChevronLeft size={14} />
           </button>
         )}
-        <b>{scene?.title || title || '未命名场景'}</b>
+        <b>{scene?.title || title || (image ? '未命名图像文档' : '未命名场景')}</b>
       </header>
       <input
         type="search"
         className="cc-prompt-search"
-        aria-label="搜索物件"
-        placeholder="搜索物件"
+        aria-label={`搜索${noun}`}
+        placeholder={`搜索${noun}`}
         value={query}
         autoFocus
         aria-controls={scene ? listID : undefined}
         aria-activedescendant={scene && activeRow !== undefined ? rowID(activeRow) : undefined}
+        onBlur={() => { pendingSearch.current = false }}
         onChange={(e) => {
+          pendingSearch.current = false
           setQuery(e.target.value)
           setKeyboardRow(undefined)
         }}
@@ -263,14 +306,14 @@ export function ScenePicker({
           </button>
         </p>
       ) : !scene ? (
-        <p role="status">正在读取物件…</p>
+        <p role="status">正在读取{noun}…</p>
       ) : (
         <div
           ref={list}
           id={listID}
           className="cc-scene-picker-list"
           role="listbox"
-          aria-label="场景里的物件"
+          aria-label={image ? '文档里的图层' : '场景里的物件'}
           aria-multiselectable="true"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -292,7 +335,7 @@ export function ScenePicker({
               setSelection({ selected: [], active: null })
             }}
           >
-            整个场景
+            {whole}
           </button>
           {missing.map((id) => (
             <div
@@ -308,7 +351,7 @@ export function ScenePicker({
               style={{ paddingLeft: 8 }}
             >
               <span className="cc-mention-icon">⊘</span>
-              <span>已不在场景里的物件</span>
+              <span>{image ? '已删除的图层' : '已不在场景里的物件'}</span>
             </div>
           ))}
           {rows.map(({ object, depth, matched }) => (
@@ -327,20 +370,27 @@ export function ScenePicker({
               <span>{pickerObjectLabel(object)}</span>
             </div>
           ))}
-          {!rows.length && <p>没有匹配的物件</p>}
+          {!rows.length && <p>没有匹配的{noun}</p>}
         </div>
+      )}
+      {single && (single.hasMask || single.id === maskID) && (
+        <label className="cc-picker-mask">
+          <input type="checkbox" checked={maskID === single.id}
+            onChange={event => setMaskID(event.target.checked ? single.id : undefined)} />
+          {single.hasMask ? '引用图层蒙版' : '蒙版已删除，请取消勾选'}
+        </label>
       )}
       <footer>
         <span role="status">
           {count === 0
-            ? '整个场景'
-            : count > maxObjects
-              ? `一次最多引用 ${maxObjects} 个物件`
-              : `已选 ${count} 个物件`}
+            ? whole
+            : unavailable ? '请重新选择图层' : count > maxObjects
+              ? `一次最多引用 ${maxObjects} 个${noun}`
+              : `已选 ${count} 个${noun}`}
         </span>
         <button
           type="button"
-          disabled={!scene || count > maxObjects}
+          disabled={!scene || count > maxObjects || !!unavailable}
           onClick={() => confirm()}
         >
           插入

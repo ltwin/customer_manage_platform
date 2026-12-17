@@ -1,0 +1,2 @@
+DROP TABLE creative_image_collaboration_events;
+DROP TABLE creative_image_actions;

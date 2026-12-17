@@ -169,7 +169,11 @@ func (h *handlers) ListCreativeUploadCandidates(c *gin.Context) {
 	c.JSON(200, page)
 }
 func readSmallJSON(c *gin.Context, target any) bool {
-	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
+	return readCreativeJSON(c, target, 64<<10)
+}
+
+func readCreativeJSON(c *gin.Context, target any, limit int64) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, limit))
 	if err != nil {
 		abortError(c, 413, "creative_size_limit", "请求超过大小上限")
 		return false

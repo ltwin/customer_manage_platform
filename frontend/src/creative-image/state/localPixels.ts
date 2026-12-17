@@ -11,7 +11,10 @@ import type { PendingImageCommand } from './session.ts'
 
 // Coordinates belong to a version. The immutable bytes and their backing file
 // belong to the content, shared even when a tile moves across layers or roots.
-export type PixelBlock = { hash: string; pixels?: Uint8Array; file?: FileSystemFileHandle }
+export type PixelBlock = { hash: string; pixels?: Uint8Array; file?: FileSystemFileHandle
+  // Ephemeral comparison compositors can page in compressed previews.
+  loadPreview?: () => Promise<Uint8Array>
+}
 export type LocalTile = Omit<DecodedTileSlice, 'pixels'> & { block: PixelBlock; format?: PixelFormat }
 
 export function tileBytes({ width, height, format }: Pick<LocalTile, 'width' | 'height' | 'format'>) {
@@ -49,6 +52,7 @@ export type LocalPublisher = (raster: LocalRaster, signal: AbortSignal,
 
 export async function readBlock(block: PixelBlock): Promise<Uint8Array> {
   if (block.pixels) return block.pixels
+  if (block.loadPreview) return block.loadPreview()
   if (!block.file) throw new Error('缺少本地像素文件')
   const pixels = new Uint8Array(await (await block.file.getFile()).arrayBuffer())
   if (await sha256Hex(pixels) !== block.hash) throw new Error('本地像素校验失败')
@@ -323,7 +327,7 @@ export function mapPixelRoots(ops: readonly ImageOperation[], resolve: (id: stri
       if (op.transform_source) op.transform_source.manifest_root_id = resolve(op.transform_source.manifest_root_id)
       op.manifest_root_id = resolve(op.manifest_root_id)
     }
-    if (op.op === 'set_mask_pixels' && op.manifest_root_id) op.manifest_root_id = resolve(op.manifest_root_id)
+    if ((op.op === 'set_mask_pixels' || op.op === 'repaint_layer') && op.manifest_root_id) op.manifest_root_id = resolve(op.manifest_root_id)
     if (op.op === 'set_layer_mask' && op.mask?.manifest_root_id) {
       op.mask.manifest_root_id = resolve(op.mask.manifest_root_id)
     }

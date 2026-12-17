@@ -248,7 +248,7 @@ func (s *Service) finishToolTask(ctx context.Context, scope store.AccountScope, 
 		}
 		var gate *sceneGate
 		if peek.Mode == modeForeground {
-			g, err := sceneWaiter{s: s}.admitRun(ctx, tx, peek.SourceRunID)
+			g, err := s.admitForegroundTaskInTx(ctx, tx, peek)
 			switch {
 			case errors.Is(err, creativescene.ErrRunGate):
 				// The run may no longer write: the task still records its

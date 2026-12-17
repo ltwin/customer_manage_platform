@@ -18,6 +18,7 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
 	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
 	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
+	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 	"github.com/samson/customer-manage-platform/backend/internal/creativescene"
 	"github.com/samson/customer-manage-platform/backend/internal/creativeskill"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
@@ -259,11 +260,12 @@ type Instruction struct {
 }
 
 type createRun struct {
-	ConversationID  string         `json:"conversation_id"`
-	Instruction     Instruction    `json:"instruction"`
-	ModelKey        string         `json:"model_key"`
-	ReasoningEffort optionalString `json:"reasoning_effort"`
-	SceneContext    *SceneContext  `json:"scene_context"`
+	ConversationID  string                         `json:"conversation_id"`
+	Instruction     Instruction                    `json:"instruction"`
+	ModelKey        string                         `json:"model_key"`
+	ReasoningEffort optionalString                 `json:"reasoning_effort"`
+	SceneContext    *SceneContext                  `json:"scene_context"`
+	ImageContext    *creativeimagedoc.AgentContext `json:"image_context"`
 }
 
 // CreateRun turns one submission into work. Everything that makes the run real
@@ -296,20 +298,8 @@ func (s *Service) CreateRun(ctx context.Context, scope store.AccountScope, comma
 			if err := creativeops.Decode(raw, &input); err != nil {
 				return err
 			}
-			var top map[string]json.RawMessage
-			if json.Unmarshal(raw, &top) == nil {
-				for k, v := range top {
-					if !strings.EqualFold(k, "scene_context") {
-						continue
-					}
-					rc, err := creativescene.DecodeRenderCapabilityField(v, true)
-					if err != nil {
-						return err
-					}
-					if input.SceneContext != nil {
-						input.SceneContext.RenderCapability = rc
-					}
-				}
+			if err := input.validateEditor(raw); err != nil {
+				return err
 			}
 			if input.ConversationID == "" ||
 				input.Instruction.SchemaVersion != instructionSchemaVersion || !input.SceneContext.valid() {
@@ -439,6 +429,9 @@ func (s *Service) CreateRun(ctx context.Context, scope store.AccountScope, comma
 			if err != nil {
 				return creativeops.Outcome{}, err
 			}
+			if err = fillImageRefsInTx(ctx, tx, canvasID, consent, resolved.Body); err != nil {
+				return creativeops.Outcome{}, err
+			}
 			// The references are charged again now that their names are known.
 			resolved.Bytes = bodyBytes(resolved.Body)
 			// Scenes are canvas metadata: told only under a consent that lets
@@ -450,6 +443,15 @@ func (s *Service) CreateRun(ctx context.Context, scope store.AccountScope, comma
 				}
 			}
 
+			var selection *creativeimagedoc.AgentSelection
+			if input.ImageContext != nil {
+				var line sceneInput
+				line, selection, err = imageInputInTx(ctx, tx, canvasID, consent, *input.ImageContext)
+				if err != nil {
+					return creativeops.Outcome{}, err
+				}
+				scenes = append(scenes, line)
+			}
 			trigger, err := s.appendMessageInTx(ctx, tx, input.ConversationID, newMessage{
 				Role: "user", Status: "complete", Body: withSceneSelection(resolved.Body, scenes), RunID: runID,
 				ContentRefs: resolved.ContentRefs, SkillRefs: resolved.SkillRefs(),
@@ -463,7 +465,7 @@ func (s *Service) CreateRun(ctx context.Context, scope store.AccountScope, comma
 			}
 			run, err := s.openRunInTx(ctx, tx, openRun{
 				ID: runID, ConversationID: input.ConversationID, CanvasID: canvasID, Trigger: trigger,
-				ConsentID: consent.ID, Model: model, Resolved: resolved, Scenes: scenes, EditingScene: editing,
+				ConsentID: consent.ID, Model: model, Resolved: resolved, Scenes: scenes, EditingScene: editing, ImageSelection: selection,
 				ClaimToken: claim, ReservationID: reservation.ID, Deadline: deadline, Now: now,
 				// Deterministic per run, so a retried creation cannot enqueue a
 				// second task for work that already has one.
@@ -495,6 +497,7 @@ type openRun struct {
 	Resolved                     ResolvedInstruction
 	Scenes                       []sceneInput
 	EditingScene                 string
+	ImageSelection               *creativeimagedoc.AgentSelection
 	ClaimToken, ReservationID    string
 	Deadline, Now                time.Time
 	// TriggerKind is empty for the existing entries, background_tool for a
@@ -524,6 +527,11 @@ func (s *Service) openRunInTx(ctx context.Context, tx store.TxAccountScope, in o
 	})
 	if err != nil {
 		return Run{}, err
+	}
+	if in.ImageSelection != nil && history.Kind != runKindCompact {
+		if err := creativeimagedoc.BindAgentSelectionInTx(ctx, tx, in.ID, in.Deadline, in.ImageSelection); err != nil {
+			return Run{}, err
+		}
 	}
 	if err := s.freezePlannedInputsInTx(ctx, tx, in.ID, history, in.Resolved.Body.Blocks, in.Scenes, in.EditingScene); err != nil {
 		return Run{}, err
@@ -991,4 +999,30 @@ func (s *Service) ReadRun(ctx context.Context, scope store.AccountScope, runID s
 		return Run{}, err
 	}
 	return run, nil
+}
+
+func (input *createRun) validateEditor(raw json.RawMessage) error {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return creativeops.ErrValidation
+	}
+	for k, v := range top {
+		if strings.EqualFold(k, "image_context") && (k != "image_context" || input.ImageContext == nil) {
+			return creativeops.ErrValidation
+		}
+		if !strings.EqualFold(k, "scene_context") {
+			continue
+		}
+		if input.ImageContext != nil {
+			return creativeops.ErrValidation
+		}
+		rc, err := creativescene.DecodeRenderCapabilityField(v, true)
+		if err != nil {
+			return err
+		}
+		if input.SceneContext != nil {
+			input.SceneContext.RenderCapability = rc
+		}
+	}
+	return nil
 }

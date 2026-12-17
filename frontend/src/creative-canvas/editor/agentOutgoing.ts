@@ -20,6 +20,7 @@ export type MessagePart =
       kind: 'chip'
       title: string
       scene?: true
+      imageDoc?: true
       sceneTitle?: string
       detail?: string
       revisionID?: string
@@ -46,13 +47,13 @@ function sceneChip(ref: SceneRefDraft): MessagePart {
   return {
     kind: 'chip',
     title: sceneRefTitle(ref),
-    scene: true,
-    sceneTitle: ref.title || '未命名场景',
-    detail: names.length ? names.join('、') : '整个场景',
+    ...(ref.image ? { imageDoc: true as const } : { scene: true as const }),
+    sceneTitle: ref.title || (ref.image ? '未命名图像文档' : '未命名场景'),
+    detail: names.length ? names.join('、') + (ref.mask ? ' · 蒙版' : '') : ref.image ? '整份图像文档' : '整个场景',
   }
 }
 
-// scenes 是正文里的场景引用，按出现顺序，与 scene_ref 片段一一对应。
+// scenes 沿用草稿存储字段名，按正文顺序包括场景与图像文档。
 export function outgoingParts(
   segments: Segment[],
   titleOf: (revisionID: string) => string | undefined,
@@ -62,13 +63,16 @@ export function outgoingParts(
   let scene = 0
   return segments.map((segment): MessagePart => {
     switch (segment.type) {
+      case 'image_ref':
       case 'scene_ref': {
         const ref = scenes[scene++]
         return sceneChip(
           ref ?? {
-            documentID: segment.document_id ?? '',
+            documentID: segment.image_document_id ?? segment.document_id ?? '',
             title: '',
-            objectIDs: segment.object_ids ?? [],
+            ...(segment.type === 'image_ref' && { image: true }),
+            ...(segment.mask && { mask: true }),
+            objectIDs: segment.layer_ids ?? segment.object_ids ?? [],
             names: [],
           },
         )
@@ -103,6 +107,16 @@ export function messageParts(
         names: block.scene?.objects.map((object) => object.name) ?? [],
       }
     // 场景引用显示发送时冻结的名称；发送时已经不在场景里的物件显示为「已删除的物件」。
+    if (block.type === 'image_ref' && block.image_ref) {
+      const ref = block.image_ref
+      return sceneChip({
+        image: true,
+        ...(ref.mask && { mask: true }),
+        documentID: ref.document_id, title: ref.title,
+        objectIDs: ref.layers.map(layer => layer.id),
+        names: ref.layers.map(layer => layer.name),
+      })
+    }
     if (block.type === 'scene_ref' && block.scene)
       return sceneChip({
         documentID: block.scene.document_id,

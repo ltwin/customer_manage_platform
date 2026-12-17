@@ -143,6 +143,16 @@ func (in ManifestInput) assemble(base Manifest) (Manifest, error) {
 	return m, nil
 }
 
+// slotBounds returns the actual, possibly clipped, tile rectangle in the
+// coordinate space of this manifest. Validate indices before multiplication.
+func (m Manifest) slotBounds(c Coordinate) (Bounds, bool) {
+	if m.Edge <= 0 || c.X < 0 || c.Y < 0 || c.X > (m.Bounds.Width-1)/m.Edge || c.Y > (m.Bounds.Height-1)/m.Edge {
+		return Bounds{}, false
+	}
+	x, y := c.X*m.Edge, c.Y*m.Edge
+	return Bounds{X: m.Bounds.X + x, Y: m.Bounds.Y + y, Width: min(m.Edge, m.Bounds.Width-x), Height: min(m.Edge, m.Bounds.Height-y)}, true
+}
+
 type storedTile struct {
 	format        string
 	width, height int
@@ -178,11 +188,8 @@ func checkSlots(ctx context.Context, tx store.TxAccountScope, m Manifest) error 
 		if !ok {
 			return creativedocument.ErrNotFound
 		}
-		if s.X < 0 || s.Y < 0 || s.X > (m.Bounds.Width-1)/m.Edge || s.Y > (m.Bounds.Height-1)/m.Edge {
-			return creativeops.ErrValidation
-		}
-		w, h := min(m.Edge, m.Bounds.Width-s.X*m.Edge), min(m.Edge, m.Bounds.Height-s.Y*m.Edge)
-		if t.format != m.Format || t.width != w || t.height != h {
+		box, valid := m.slotBounds(s.Coordinate)
+		if !valid || t.format != m.Format || t.width != box.Width || t.height != box.Height {
 			return creativeops.ErrValidation
 		}
 	}

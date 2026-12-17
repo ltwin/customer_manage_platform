@@ -214,3 +214,30 @@ fn paint(@builtin(global_invocation_id) id: vec3u) {
   let u = a * mask * p.opacity;
   if (u != 0.0) { textureStore(output, pixel, shade(textureLoad(source, pixel, 0), u)); }
 }
+
+// One invocation owns a word. The persistent accumulator excludes predictions
+// and samples outside the selection, even when the final color is unchanged.
+@group(0) @binding(8) var<storage, read_write> footprint: array<u32>;
+
+@compute @workgroup_size(64)
+fn packFootprint(@builtin(global_invocation_id) id: vec3u) {
+  let word = id.x;
+  if (word >= arrayLength(&footprint)) { return; }
+  let width = textureDimensions(source).x;
+  let retouching = p.tool >= DODGE;
+  let blocked = p.opacity == 0.0 || (retouching && p.exposure == 0.0)
+    || (enabled(LOCK_ALPHA) && p.tool == ERASER);
+  var bits = 0u;
+  if (!blocked) {
+    for (var offset = 0u; offset < 32u; offset++) {
+      let i = word * 32u + offset;
+      if (i >= arrayLength(&amount)) { break; }
+      if (amount[i] <= 0.0) { continue; }
+      if ((enabled(LOCK_ALPHA) || retouching) && textureLoad(source, vec2u(i % width, i / width), 0).a == 0.0) {
+        continue;
+      }
+      bits |= 1u << offset;
+    }
+  }
+  footprint[word] = bits;
+}

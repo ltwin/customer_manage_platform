@@ -89,14 +89,23 @@ func (s *Service) AgentImage(ctx context.Context, scope store.AccountScope, revi
 		return stream.Body, nil
 	}
 	if media.ByteSize <= maxBytes {
-		return &llmgateway.ImageInput{RevisionID: revisionID, Digest: digest, MIME: media.Mime, ByteSize: media.ByteSize, Open: open}, nil
+		in := &llmgateway.ImageInput{RevisionID: revisionID, Digest: digest, MIME: media.Mime, ByteSize: media.ByteSize, Open: open}
+		if media.Width != nil && media.Height != nil {
+			in.PixelWidth, in.PixelHeight = *media.Width, *media.Height
+		}
+		return in, nil
 	}
 	preview, err := agentPreview(ctx, open, media.ByteSize, maxBytes)
 	if err != nil {
 		return nil, err
 	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(preview))
+	if err != nil {
+		return nil, err
+	}
 	sum := sha256.Sum256(preview)
 	return &llmgateway.ImageInput{
+		PixelWidth: cfg.Width, PixelHeight: cfg.Height,
 		RevisionID: revisionID, Digest: "sha256-" + hex.EncodeToString(sum[:]), MIME: "image/jpeg", ByteSize: int64(len(preview)),
 		Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(preview)), nil },
 	}, nil

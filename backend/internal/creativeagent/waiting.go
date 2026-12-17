@@ -82,6 +82,9 @@ func (p *parkedRun) Unwrap() error { return errRunInterrupted }
 func (s *Service) parkOnClient(ctx context.Context, tx store.TxAccountScope, c controlledRun, jobIDs []string, now time.Time) error {
 	var sceneJobs, tasks []string
 	for _, id := range jobIDs {
+		if strings.HasPrefix(id, "res_edit_") || strings.HasPrefix(id, imageWriteWait) {
+			continue
+		}
 		if strings.HasPrefix(id, "cctask_") {
 			tasks = append(tasks, id)
 		} else {
@@ -111,7 +114,7 @@ func (s *Service) parkOnClient(ctx context.Context, tx store.TxAccountScope, c c
 			return s.waitForClient(ctx, tx, c, waitToolTask, now)
 		}
 	}
-	pending, err := tx.Count(ctx, "creative_agent_steps", "run_id=$2 AND state='prepared'", c.ID)
+	pending, err := tx.Count(ctx, "creative_agent_steps", waitingSteps, c.ID)
 	if err != nil {
 		return err
 	}
@@ -143,7 +146,7 @@ func (s *Service) waitForClient(ctx context.Context, tx store.TxAccountScope, c 
 // project lock and the run (project -> slot -> gateway -> run). A slot another
 // run holds leaves it waiting, with reason slot_busy; the run sweep retries.
 func (s *Service) resumeClientWait(ctx context.Context, tx store.TxAccountScope, c controlledRun, now time.Time) (bool, error) {
-	pending, err := tx.Count(ctx, "creative_agent_steps", "run_id=$2 AND state='prepared'", c.ID)
+	pending, err := tx.Count(ctx, "creative_agent_steps", waitingSteps, c.ID)
 	if err != nil || pending > 0 {
 		return false, err
 	}

@@ -1,3 +1,5 @@
+export const MAX_BRUSH_DIAMETER = 5000
+
 export type BrushTool = 'brush' | 'eraser' | 'dodge' | 'burn'
 export type BrushPoint = { x: number; y: number; pressure: number }
 type TimedInput = BrushPoint & { time: number }
@@ -56,13 +58,13 @@ export function defaultBrush(tool: BrushTool): BrushSettings & { preset: PresetR
 }
 
 const clamp = (n: number, lower: number, upper: number) => Math.max(lower, Math.min(upper, Math.round(n)))
-const bands = [[1, 10, 1], [10, 50, 5], [50, 100, 10], [100, 250, 25], [250, 500, 50], [500, 1024, 100]]
+const bands = [[1, 10, 1], [10, 50, 5], [50, 100, 10], [100, 250, 25], [250, 500, 50], [500, MAX_BRUSH_DIAMETER, 100]]
 
 export function stepBrushSize(size: number, direction: -1 | 1) {
   for (const [from, to, step] of bands) {
     if (direction > 0 ? size < to : size <= to) return clamp(size + direction * step, from, to)
   }
-  return 1024
+  return MAX_BRUSH_DIAMETER
 }
 
 export function stepHardness(hardness: number, direction: -1 | 1) {
@@ -72,7 +74,7 @@ export function stepHardness(hardness: number, direction: -1 | 1) {
 export function adjustTip(from: Pick<BrushSettings, 'size' | 'hardness'>, dx: number, dy: number, zoom: number) {
   const travel = (v: number) => Math.sign(v) * Math.max(0, Math.abs(v) - 3)
   return {
-    size: clamp(from.size + 2 * travel(dx) / zoom, 1, 1024),
+    size: clamp(from.size + 2 * travel(dx) / zoom, 1, MAX_BRUSH_DIAMETER),
     hardness: clamp(from.hardness + travel(dy) / 2, 0, 100),
   }
 }

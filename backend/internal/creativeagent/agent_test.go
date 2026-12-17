@@ -441,11 +441,16 @@ func (f *fixture) publishSkill(slug, displayName string) creativeskill.Version {
 // media kind tells them apart.
 func (f *fixture) mediaRevision(scope store.AccountScope, kind, mime string) string {
 	f.t.Helper()
+	return f.sizedMediaRevision(scope, kind, mime, 800, 600)
+}
+
+func (f *fixture) sizedMediaRevision(scope store.AccountScope, kind, mime string, width, height int) string {
+	f.t.Helper()
 	blobID := "ccbl_" + uuid.NewString()
 	if _, err := f.db.Exec(`INSERT INTO creative_blobs(id,account_id,storage_driver,object_key,object_version,
 		sha256,byte_size,mime,width,height,state,verified_at)
-		VALUES ($1,$2,'local',$3,'v1',$4,1024,$5,800,600,'ready',now())`,
-		blobID, scope.AccountID(), "blobs/"+blobID, "sha256-"+strings.Repeat("a", 64), mime); err != nil {
+		VALUES ($1,$2,'local',$3,'v1',$4,1024,$5,$6,$7,'ready',now())`,
+		blobID, scope.AccountID(), "blobs/"+blobID, "sha256-"+strings.Repeat("a", 64), mime, width, height); err != nil {
 		f.t.Fatal(err)
 	}
 	var id string

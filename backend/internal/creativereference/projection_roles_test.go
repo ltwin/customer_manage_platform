@@ -54,6 +54,11 @@ var referenceColumns = map[string]columnRole{
 	"creative_image_edit_renders.original_blob_id": blobHolder,
 	"creative_image_edit_renders.display_blob_id":  blobHolder,
 
+	// The status view projects the document preview. Read receipts only
+	// record provenance; the tool message and retained context own the result.
+	"creative_image_preview_status.preview_content_revision_id": notHolder,
+	"creative_image_agent_reads.preview_content_revision_id":    notHolder,
+
 	// The holding side: the row goes with the holder revision.
 	"creative_content_revision_refs.holder_revision_id": notHolder,
 	// The revision's own binding and rights: they go with the revision.

@@ -23,10 +23,13 @@ const (
 )
 
 type commandInput struct {
-	DocumentID       string                `json:"document_id"`
-	Expected         json.RawMessage       `json:"expected,omitempty"`
-	ExpectedRevision *creativeops.Revision `json:"expected_revision,omitempty"`
-	Operations       []json.RawMessage     `json:"operations"`
+	HistorySourceRevision *creativeops.Revision `json:"history_source_revision,omitempty"`
+	RebaseEventSeq        string                `json:"rebase_event_seq,omitempty"`
+	operationID           string
+	DocumentID            string                `json:"document_id"`
+	Expected              json.RawMessage       `json:"expected,omitempty"`
+	ExpectedRevision      *creativeops.Revision `json:"expected_revision,omitempty"`
+	Operations            []json.RawMessage     `json:"operations"`
 }
 
 type opHead struct {
@@ -126,6 +129,7 @@ func CommandAs(ctx context.Context, scope store.AccountScope, actor Actor, c cre
 		parsed, err = decodeCommand(raw)
 		return err
 	}, Apply: func(ctx context.Context, tx store.TxAccountScope, _ json.RawMessage) (creativeops.Outcome, error) {
+		parsed.operationID = c.OperationID
 		result, err := commandInTx(ctx, tx, actor, parsed)
 		if err != nil {
 			return creativeops.Outcome{}, err
@@ -174,6 +178,7 @@ func decodeExpected(raw json.RawMessage) (map[string]*creativeops.Revision, erro
 
 // write is everything a command decided before it is persisted.
 type write struct {
+	checkedUnits []string
 	snapshot     Snapshot
 	title        string
 	changes      Changes
@@ -193,6 +198,18 @@ func commandInTx(ctx context.Context, tx store.TxAccountScope, actor Actor, in c
 	t, ok := Lookup(head.TypeKey)
 	if !ok {
 		return CommandResult{}, ErrNotFound
+	}
+	var historySource int64
+	if in.HistorySourceRevision != nil || in.RebaseEventSeq != "" {
+		if actor.Kind != "photographer" || head.TypeKey != "layered_image" {
+			return CommandResult{}, creativeops.ErrValidation
+		}
+		if in.HistorySourceRevision != nil {
+			historySource = int64(*in.HistorySourceRevision)
+			if historySource < 2 || historySource > head.Revision || in.RebaseEventSeq != "" {
+				return CommandResult{}, creativeops.ErrValidation
+			}
+		}
 	}
 	kinds := make([]string, len(in.Operations))
 	for i, raw := range in.Operations {
@@ -242,6 +259,17 @@ func commandInTx(ctx context.Context, tx store.TxAccountScope, actor Actor, in c
 	}
 	if err != nil {
 		return CommandResult{}, err
+	}
+	if _, ok := t.(PersistHook); ok {
+		checked := w.checkedUnits
+		if w.wholeRestore {
+			checked = []string{"*"}
+		}
+		w.snapshot.Applied = &AppliedCommand{
+			HistorySourceRevision: historySource, RebaseEventSeq: in.RebaseEventSeq,
+			Before: cur.Content.Payload, Changed: w.changes.Changed, Photographer: actor.Kind == "photographer",
+			Operations: in.Operations, OperationID: in.operationID, Kinds: kinds, CheckedUnits: orEmpty(checked),
+		}
 	}
 	return persist(ctx, tx, t, cur, actor, w, next, pre)
 }
@@ -327,6 +355,7 @@ func planBatch(ctx context.Context, tx store.TxAccountScope, t Type, cur Current
 	if renamed {
 		w.changes.Changed = append(w.changes.Changed, MetaUnit)
 	}
+	w.checkedUnits = touched
 	return w, checkChanges(cur.Document, touched, w.changes)
 }
 
@@ -423,6 +452,7 @@ func planRestoreUnits(ctx context.Context, tx store.TxAccountScope, t Type, cur 
 		w.title = old.Title
 		w.changes.Changed = append(w.changes.Changed, MetaUnit)
 	}
+	w.checkedUnits = touched
 	return w, checkChanges(cur.Document, touched, w.changes)
 }
 
@@ -549,7 +579,7 @@ func persist(ctx context.Context, tx store.TxAccountScope, t Type, cur Current, 
 	if err := insertRefs(ctx, tx, cur.Document.ID, next, refs, pre); err != nil {
 		return CommandResult{}, err
 	}
-	if err := afterPersist(ctx, tx, t, cur.Document.ID, next, Snapshot{Payload: w.snapshot.Payload, Refs: refs}); err != nil {
+	if err := afterPersist(ctx, tx, t, cur.Document.ID, next, Snapshot{Payload: w.snapshot.Payload, Refs: refs, Applied: w.snapshot.Applied}); err != nil {
 		return CommandResult{}, err
 	}
 	if _, err := tx.Update(ctx, "creative_documents", "revision=$2,content_revision_id=$3,title=$4,unit_revs=$5,updated_at=clock_timestamp()", "id=$6",

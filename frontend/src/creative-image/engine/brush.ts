@@ -1,6 +1,8 @@
 import type { BrushPoint, BrushSettings, BrushTool } from '../state/brush'
 import shader from './shaders/brush.wgsl?raw'
 
+type StrokeReadback = { pixels: Uint8Array; footprint: Uint32Array }
+
 type BrushOptions = {
   tool: BrushTool
   settings: BrushSettings
@@ -50,6 +52,8 @@ export class BrushEngine {
   readonly interpolate: GPUComputePipeline
   readonly paint: GPUComputePipeline
   readonly expand: GPUComputePipeline
+  private readonly pipeline: (entryPoint: string) => GPUComputePipeline
+  private coverage?: GPUComputePipeline
 
   constructor(device: GPUDevice) {
     this.device = device
@@ -59,9 +63,14 @@ export class BrushEngine {
       layout: 'auto',
       compute: { module, entryPoint },
     })
+    this.pipeline = pipeline
     this.interpolate = pipeline('interpolate')
     this.paint = pipeline('paint')
     this.expand = pipeline('expandPreview')
+  }
+
+  coveragePipeline() {
+    return this.coverage ??= this.pipeline('packFootprint')
   }
 
   start(options: BrushOptions) {
@@ -324,17 +333,50 @@ export class BrushStroke {
     } while (start < points.length)
   }
 
-  async read(key: string, original = false): Promise<Uint8Array> {
+  read(key: string, original = false): Promise<Uint8Array> {
+    return this.readTile(key, original, false)
+  }
+
+  // Each bit reports a real nonzero brush contribution. This is evidence for
+  // later conflict checks, never a substitute for the actual R8 selection.
+  readWithCoverage(key: string) {
+    return this.readTile(key, false, true)
+  }
+
+  private readTile(key: string, original: boolean, includeCoverage: false): Promise<Uint8Array>
+  private readTile(key: string, original: false, includeCoverage: true): Promise<StrokeReadback>
+  private async readTile(key: string, original: boolean, includeCoverage: boolean): Promise<Uint8Array | StrokeReadback> {
     const t = this.getTile(key)
     const { width, height } = t
     const stride = rowStride(width)
-    const size = stride * height
+    const pixelBytes = stride * height
+    const extra = includeCoverage ? Math.ceil(width * height / 32) * 4 : 0
+    const size = pixelBytes + extra
+    let packed: GPUBuffer | undefined
     const buffer = this.device.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ })
-    this.readbackBytes += size
+    this.readbackBytes += size + extra
     try {
       this.checked(() => {
         const encoder = this.device.createCommandEncoder()
         encoder.copyTextureToBuffer({ texture: original ? t.source : t.backup ?? t.output }, { buffer, bytesPerRow: stride }, [width, height])
+        if (extra) {
+          const pipeline = this.engine.coveragePipeline()
+          packed = this.device.createBuffer({ size: extra, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC })
+          const pass = encoder.beginComputePass()
+          pass.setPipeline(pipeline)
+          pass.setBindGroup(0, this.device.createBindGroup({
+            layout: pipeline.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: this.input } },
+              { binding: 4, resource: t.source.createView() },
+              { binding: 6, resource: { buffer: t.amount } },
+              { binding: 8, resource: { buffer: packed } },
+            ],
+          }))
+          pass.dispatchWorkgroups(Math.ceil(extra / (4 * 64)))
+          pass.end()
+          encoder.copyBufferToBuffer(packed, 0, buffer, pixelBytes, extra)
+        }
         this.device.queue.submit([encoder.finish()])
       })
       const [error] = await Promise.all([this.validation, buffer.mapAsync(GPUMapMode.READ)])
@@ -348,10 +390,12 @@ export class BrushStroke {
           result.set(mapped.subarray(y * stride, y * stride + width * 4), y * width * 4)
         }
       }
-      return result
+      if (!includeCoverage) return result
+      return { pixels: result, footprint: new Uint32Array(mapped.buffer, pixelBytes, extra / 4).slice() }
     } finally {
       buffer.destroy()
-      this.readbackBytes -= size
+      packed?.destroy()
+      this.readbackBytes -= size + extra
     }
   }
 

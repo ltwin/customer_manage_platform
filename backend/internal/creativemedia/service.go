@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -130,6 +131,9 @@ func (t Target) validateImageScope() error {
 		if t.SceneExport != nil || t.ImagePreview != nil || e.CanvasID == "" || e.DocumentID == "" || e.DocumentNodeID == "" || e.RenderedRevision < 1 || e.OutputWidth < 1 || e.OutputHeight < 1 {
 			return creativeops.ErrValidation
 		}
+		if !validRenderScope(*e) {
+			return creativeops.ErrValidation
+		}
 		switch e.ExpectedMime {
 		case "image/png", "image/jpeg", "image/webp":
 		default:
@@ -148,6 +152,36 @@ func (n NodeTarget) canvas() creativecanvas.NodeTarget {
 	return creativecanvas.NodeTarget{CanvasID: n.CanvasID, NodeID: n.NodeID, ExpectedDataRevision: n.ExpectedDataRevision, ChangeGroupID: n.ChangeGroupID}
 }
 
+func validRenderScope(e creativestaging.ImageExportTarget) bool {
+	if e.JobID == "" && e.JobKind == "" && e.Generation == 0 {
+		return true
+	}
+	if !strings.HasPrefix(e.JobID, "cijob_") || e.Generation < 1 {
+		return false
+	}
+	return e.JobKind == "export_image" || e.JobKind == "inspect_image" && e.ExpectedMime == "image/png" && max(e.OutputWidth, e.OutputHeight) <= 2048
+}
+
+func validateRenderJobInTx(ctx context.Context, tx store.TxAccountScope, e creativestaging.ImageExportTarget) error {
+	if e.JobID == "" {
+		return nil
+	}
+	// No job lock here. Completion locks the job before the
+	// canvas and checks the lease again before consumption.
+	ok, err := tx.Exists(ctx, "creative_image_jobs", `id=$2 AND canvas_id=$3 AND document_id=$4 AND revision=$5
+ AND kind=$6 AND state='running' AND lease_generation=$7 AND lease_until>clock_timestamp() AND deadline_at>clock_timestamp()
+ AND input->>'document_node_id'=$8 AND input->>'width'=$9 AND input->>'height'=$10
+ AND (input->>'format'=$11 OR (input->>'format'='webp' AND $11='png'))`, e.JobID, e.CanvasID, e.DocumentID, int64(e.RenderedRevision), e.JobKind, e.Generation, e.DocumentNodeID, strconv.Itoa(e.OutputWidth), strconv.Itoa(e.OutputHeight), strings.TrimPrefix(e.ExpectedMime, "image/"))
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return creativecanvas.ErrTargetChanged
+	}
+
+	return nil
+}
+
 // validateTargetInTx takes the target's own locks in the shared order and
 // reports a classifiable conflict for changed targets.
 func validateTargetInTx(ctx context.Context, tx store.TxAccountScope, t Target, kind string) error {
@@ -156,6 +190,9 @@ func validateTargetInTx(ctx context.Context, tx store.TxAccountScope, t Target, 
 			return creativecanvas.ValidateSceneExportTargetInTx(ctx, tx, *t.SceneExport)
 		}
 		if e := t.ImageExport; e != nil {
+			if err := validateRenderJobInTx(ctx, tx, *e); err != nil {
+				return err
+			}
 			return creativecanvas.ValidateImageExportTargetInTx(ctx, tx, *e)
 		}
 		if p := t.ImagePreview; p != nil {

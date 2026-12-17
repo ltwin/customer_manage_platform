@@ -26,8 +26,9 @@ type sceneWaiter struct{ s *Service }
 // sceneGate is a run admitted in the completing transaction: locked, with the
 // claim a parked call's result is published under.
 type sceneGate struct {
-	c    controlledRun
-	held claim
+	consent Consent
+	c       controlledRun
+	held    claim
 }
 
 // detachedGate admits the completion of a job its run handed to the
@@ -146,10 +147,11 @@ func (w sceneWaiter) admitRun(ctx context.Context, tx store.TxAccountScope, runI
 	if err != nil {
 		return nil, err
 	}
-	if _, err = w.s.admitParkedRunInTx(ctx, tx, held, now); err != nil {
+	consent, err := w.s.admitParkedRunInTx(ctx, tx, held, now)
+	if err != nil {
 		return refuse(err)
 	}
-	return &sceneGate{c: c, held: held}, nil
+	return &sceneGate{c: c, held: held, consent: consent}, nil
 }
 
 // runGateRefusal tells a run that may no longer write from a failure to check.

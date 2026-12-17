@@ -844,6 +844,7 @@ func (h *runtimeHandler) bindWebImportImages(
 	readable map[string]bool,
 	imageAuthorized bool,
 	forceOmit bool,
+	imageLimit int64,
 	seen map[string]bool,
 	total *int64,
 	message *llmgateway.Message,
@@ -880,7 +881,7 @@ func (h *runtimeHandler) bindWebImportImages(
 			omitted = append(omitted, characterImageOmission{RevisionID: id, Reason: "context_image_count_limit"})
 			continue
 		}
-		handle, imgErr := h.service.agentImage(ctx, h.scope, id, h.service.limits.ImagePreviewBytes)
+		handle, imgErr := h.service.agentImage(ctx, h.scope, id, imageLimit)
 		var sizeLimit *creativemedia.ImagePreviewLimitError
 		switch {
 		case errors.As(imgErr, &sizeLimit):

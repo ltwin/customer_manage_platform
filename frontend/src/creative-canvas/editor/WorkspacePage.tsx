@@ -146,6 +146,7 @@ import LibraryDrawer, {
 import NodeOutline from './NodeOutline.tsx'
 import { narrowLayout } from './viewport.ts'
 import AgentPanel from './AgentPanel.tsx'
+import { imageComposer } from './imageComposer.ts'
 import { emptyCatalog, groupOptions } from './libraryState.ts'
 import Picker from './Picker.tsx'
 import { useUploads, type UploadItem } from './uploads.ts'
@@ -279,6 +280,16 @@ function Workspace({ account }: { account: string }) {
   const [agentState, setAgentState] = useState<'run' | 'wait' | undefined>(undefined)
   const editingScene = maximized?.typeKey === 'core.scene'
   const editingImage = maximized?.typeKey === 'core.layered_image'
+  const [imageRun, setImageRun] = useState<import('./AgentImage.tsx').ImageRunNotice | null>(null)
+  const imageDoc = editingImage ? maximized.id : null
+  const imageNode = editingImage ? maximized.nodeID : null
+  const imageRunControl = useMemo(() => imageDoc && imageNode ? {
+    documentID: imageDoc, nodeID: imageNode, composer: imageComposer(),
+    onRun: (runID: string, open: boolean) => setImageRun({ documentID: imageDoc, runID, open }),
+  } : undefined, [imageDoc, imageNode])
+  useEffect(() => {
+    setImageRun(previous => previous?.documentID === imageDoc ? previous : null)
+  }, [imageDoc])
   const editingFullscreen = editingScene || editingImage
   const pendingOpenLayeredImage = useRef<string | null>(null)
   useEffect(() => {
@@ -340,10 +351,10 @@ function Workspace({ account }: { account: string }) {
   const [mediaError, setMediaError] = useState('')
   const [mutationLoading, setLoading] = useState(false)
   // The assistant's scene jobs run on this page, scene editor open or not.
-  const sceneHost = useSceneHost(account)
+  const sceneHost = useSceneHost(account, true)
   const { holding, resumed } = sceneHost.state
   const hostHolding = holding
-    ? `${resumed === holding.id ? '已继续助手的任务' : holding.kind === 'render_view' ? '助手正在用这个页面截图' : '助手正在用这个页面生成模型'}，关闭页面会中断`
+    ? `${resumed === holding.id ? '已继续助手的任务' : holding.image ? '助手正在用这个页面处理图像' : holding.kind === 'render_view' ? '助手正在用这个页面截图' : '助手正在用这个页面生成模型'}，关闭页面会中断`
     : null
   const agentLive = useAgentRuns((store) =>
     Object.values(store.runs).some((view) => !!view && isActiveRun(view.run)),
@@ -2313,6 +2324,7 @@ function Workspace({ account }: { account: string }) {
           onStateChange={setAgentState}
           selection={maximized ? [] : selection}
           canvasFocus={maximized ? null : selection.length === 1 ? selection[0] : null}
+          imageRunControl={imageRunControl}
           editingSceneID={maximized?.typeKey === 'core.scene' ? maximized.id : null}
           catalog={agentCatalog}
           onReloadCatalog={reloadAgentCatalog}
@@ -3126,6 +3138,9 @@ function Workspace({ account }: { account: string }) {
           }
         >
           <LayeredImageEditor
+            jobHost={sceneHost.launcher}
+            imageRun={imageRun}
+            composer={imageRunControl?.composer}
             key={`${account}:${maximized.id}`}
             documentID={maximized.id}
             canvasID={canvasID}

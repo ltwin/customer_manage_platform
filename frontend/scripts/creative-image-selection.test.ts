@@ -294,7 +294,7 @@ test('选区和文档任一方的新编辑都截断双方重做分支，保留�
       isPixelUndo: false,
     })
   const undoDocument = () => {
-    const decision = stack.popUndoable({ layers: '1' })
+    const decision = stack.plan('undo', { layers: '1' })
     assert.equal(decision.kind, 'apply')
     stack.recordUndone(decision.entry, 2, { layers: '2' })
   }
@@ -317,7 +317,7 @@ test('选区和文档任一方的新编辑都截断双方重做分支，保留�
   stack.pairSelection(b, null)
   undoDocument()
   assert.equal(stack.pairedSelection('mask', false), b)
-  const redo = stack.popRedoable({ layers: '2' })
+  const redo = stack.plan('redo', { layers: '2' })
   assert.equal(redo.kind, 'apply')
   stack.recordRedone(redo.entry, 1, { layers: '1' })
   assert.equal(stack.pairedSelection('mask', true), null, 'redoing the mask clears the selection')
@@ -334,7 +334,11 @@ test('选区和文档任一方的新编辑都截断双方重做分支，保留�
   doc('remote-conflict')
   stack.pairSelection(a, b)
   stack.recordSelection(b, null)
-  assert.equal(stack.popUndoable({ layers: '3' }).kind, 'blocked_all')
+  assert.equal(stack.plan('undo', { layers: '3' }).kind, 'blocked')
+  assert.equal(stack.cursor, 'remote-conflict')
+  assert.equal(stack.pairedSelection('remote-conflict', false), a)
+  assert.equal(stack.stepSelection(false), b)
+  assert.equal(stack.keep('undo', 'remote-conflict'), true)
   assert.equal(stack.pairedSelection('remote-conflict', false), undefined)
   assert.equal(stack.stepSelection(false), null, 'an unreachable entry must not hide an earlier selection')
 })

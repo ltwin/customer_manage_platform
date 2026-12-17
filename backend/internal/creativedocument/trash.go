@@ -83,6 +83,12 @@ func setTrashed(ctx context.Context, tx store.TxAccountScope, id string, trashed
 	return trashResult{ID: head.ID, TrashedAt: head.TrashedAt, UpdatedAt: head.UpdatedAt}, nil
 }
 
+// PurgeHook runs while the document is locked and before its revisions
+// disappear. Derived work must relinquish ownership before cascading deletes.
+type PurgeHook interface {
+	BeforePurge(context.Context, store.TxAccountScope, string) error
+}
+
 // Purge deletes a trashed document and its whole history. Nodes keep their
 // document_id and read as unavailable; snapshot content stays behind without
 // any entry point, and referenced media go to media GC once nothing holds them.
@@ -94,6 +100,13 @@ func Purge(ctx context.Context, scope store.AccountScope, c creativeops.Command)
 		}
 		if head.TrashedAt == nil {
 			return nil, ErrNotTrashed
+		}
+		if kind, ok := Lookup(head.TypeKey); ok {
+			if hook, hasHook := kind.(PurgeHook); hasHook {
+				if err := hook.BeforePurge(ctx, tx, id); err != nil {
+					return nil, err
+				}
+			}
 		}
 		for _, table := range []string{"creative_document_conversations", "creative_document_content_refs", "creative_document_revisions"} {
 			if _, err := tx.Delete(ctx, table, "document_id=$2", id); err != nil {

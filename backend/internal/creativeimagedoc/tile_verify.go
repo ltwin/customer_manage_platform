@@ -50,6 +50,12 @@ func (d TileDescriptor) checkHeader(h []byte, size int) error {
 }
 
 func verifyTile(src io.Reader, size int, d TileDescriptor) error {
+	return decodeVerifiedTile(src, size, d, nil)
+}
+
+// Decode into the caller's bounded scratch only after checking the LTI1
+// dimensions. The destination is valid only after the hash check succeeds.
+func decodeVerifiedTile(src io.Reader, size int, d TileDescriptor, dst []byte) error {
 	if size <= tileHeaderSize || size > maxTileBytes {
 		return creativeops.ErrValidation
 	}
@@ -60,11 +66,12 @@ func verifyTile(src io.Reader, size int, d TileDescriptor) error {
 	if err := d.checkHeader(header[:], size); err != nil {
 		return err
 	}
-	payload, err := io.ReadAll(io.LimitReader(src, int64(size-tileHeaderSize+1)))
-	if err != nil {
+	payload := make([]byte, size-tileHeaderSize)
+	if _, err := io.ReadFull(src, payload); err != nil {
 		return err
 	}
-	if len(payload) != size-tileHeaderSize {
+	var trailing [1]byte
+	if _, err := io.ReadFull(src, trailing[:]); err != io.EOF {
 		return creativeops.ErrValidation
 	}
 	// bytes.Reader also supplies ReadByte, so zlib leaves a trailing stream visible.
@@ -75,7 +82,23 @@ func verifyTile(src io.Reader, size int, d TileDescriptor) error {
 	}
 	rawLen := int64(binary.LittleEndian.Uint32(header[12:]))
 	digest := sha256.New()
-	n, readErr := io.Copy(digest, io.LimitReader(zr, rawLen+1))
+	var n int64
+	var readErr error
+	if dst == nil {
+		n, readErr = io.Copy(digest, io.LimitReader(zr, rawLen+1))
+	} else {
+		if len(dst) != int(rawLen) {
+			_ = zr.Close()
+			return creativeops.ErrValidation
+		}
+		if _, readErr = io.ReadFull(zr, dst); readErr == nil {
+			if _, err = io.ReadFull(zr, trailing[:]); err != io.EOF {
+				readErr = creativeops.ErrValidation
+			}
+		}
+		_, _ = digest.Write(dst)
+		n = int64(len(dst))
+	}
 	closeErr := zr.Close()
 	if readErr != nil || closeErr != nil || n != rawLen || input.Len() != 0 || hex.EncodeToString(digest.Sum(nil)) != d.Hash {
 		return creativeops.ErrValidation

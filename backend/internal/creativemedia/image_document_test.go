@@ -73,10 +73,11 @@ func TestImageUploadScopeMatrix(t *testing.T) {
 			t.Fatal("rejected candidate consumed", state, err)
 		}
 	}
-	for _, raw := range []string{`{"kind":"staged","image_export":null}`, `{"kind":"staged","image_preview":null}`, `{"kind":"staged","scene_export":null}`} {
+	for _, raw := range []string{`{"kind":"staged","image_export":null}`, `{"kind":"staged","image_preview":null}`, `{"kind":"staged","scene_export":null}`,
+		`{"kind":"staged","image_export":{"job_id":null}}`, `{"kind":"staged","image_export":{"generation":0}}`, `{"kind":"staged","image_export":{"job_kind":"inspect_image"}}`} {
 		var target creativemedia.Target
 		if json.Unmarshal([]byte(raw), &target) == nil {
-			t.Fatal("accepted null scope", raw)
+			t.Fatal("accepted incomplete scope", raw)
 		}
 	}
 }
@@ -351,5 +352,57 @@ func TestImportFrozenImageRevision(t *testing.T) {
 	var count int
 	if err := f.db.QueryRow("SELECT count(*) FROM creative_image_tiles WHERE account_id='media-a' AND state='ready' AND tile_hash=$1", fmt.Sprintf("%x", sha256.Sum256(img.Pix))).Scan(&count); err != nil || count != 1 {
 		t.Fatal(count, err)
+	}
+}
+
+// Exercise the upload worker's actual target serialization, not just the
+// target object passed to LockImageExport by a job completion.
+func TestImageJobUploadScope(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	project := project(t, f.a)
+	node := "cwnode_" + uuid.NewString()
+	if _, err := creativecanvas.AddNode(ctx, f.a, command(t, creativecanvas.AddNodeInput{CanvasID: project.CanvasID, NodeID: node, TypeKey: creativeimagedoc.NodeTypeKey, ExpectedTopologyRevision: 1})); err != nil {
+		t.Fatal(err)
+	}
+	var doc string
+	if err := f.a.QueryRow(ctx, "creative_nodes", "document_id", "id=$2", node).Scan(&doc); err != nil {
+		t.Fatal(err)
+	}
+	run, step, job := "ccrn_"+uuid.NewString(), "ccst_"+uuid.NewString(), "cijob_"+uuid.NewString()
+	if _, err := f.db.Exec(`INSERT INTO creative_agent_runs(account_id,id,conversation_id,canvas_id,trigger_message_id,egress_consent_id,model_key,model_snapshot,state,claim_token,limits_version,limits_snapshot,deadline_at) VALUES('media-a',$1,'conv',$2,'test','consent','model','{}','running','token','v1','{}',now()+interval '1 hour')`, run, project.CanvasID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`INSERT INTO creative_agent_steps(account_id,id,run_id,ordinal,kind,state,execution_epoch,tool_key,input_hash,input) VALUES('media-a',$1,$2,1,'tool','prepared',1,'inspect_image','hash','{}')`, step, run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`INSERT INTO creative_image_jobs(account_id,id,project_id,canvas_id,document_id,node_id,run_id,tool_step_id,kind,state,revision,expected,input,lease_generation,session_id,lease_hash,lease_until,deadline_at)
+ VALUES('media-a',$1,$2,$3,$4,$5,$6,$7,'inspect_image','running',1,'{}',jsonb_build_object('document_node_id',$5::text,'width',24,'height',10,'format','png'),2,'page','hash',now()+interval '30 seconds',now()+interval '9 minutes')`, job, project.ProjectID, project.CanvasID, doc, node, run, step); err != nil {
+		t.Fatal(err)
+	}
+	target := creativestaging.ImageExportTarget{CanvasID: project.CanvasID, DocumentID: doc, DocumentNodeID: node, RenderedRevision: 1, ExpectedMime: "image/png", OutputWidth: 24, OutputHeight: 10, JobID: job, JobKind: "inspect_image", Generation: 2}
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewNRGBA(image.Rect(0, 0, 24, 10))); err != nil {
+		t.Fatal(err)
+	}
+	bad := target
+	bad.Generation--
+	if _, err := f.svc.CreateUpload(ctx, f.a, command(t, creativemedia.CreateUploadInput{FileName: "sample.png", Kind: "image", Mime: "image/png", Size: int64(data.Len()), Target: creativemedia.Target{Kind: "staged", ImageExport: &bad}})); !errors.Is(err, creativecanvas.ErrVersionConflict) {
+		t.Fatal("stale upload accepted", err)
+	}
+	v := f.uploadFile(t, f.a, "sample.png", "image/png", "image", data.Bytes(), creativemedia.Target{Kind: "staged", ImageExport: &target})
+	if v.State != "ready" {
+		t.Fatal(v)
+	}
+	if err := f.a.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		manual := target
+		manual.JobID, manual.JobKind, manual.Generation = "", "", 0
+		if _, err := creativestaging.LockImageExport(ctx, tx, v.ID, manual); !errors.Is(err, creativestaging.ErrUnavailable) {
+			t.Fatal("manual export consumed inspection", err)
+		}
+		_, err := creativestaging.LockImageExport(ctx, tx, v.ID, target)
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

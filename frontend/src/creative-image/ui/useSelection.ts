@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { editOperationForTool, executeSelection } from '../state/editOperations.ts'
 import type { ImageToolID } from '../state/keymap.ts'
 import type { ImageSession } from '../state/session.ts'
 import type { TileWorkerPool } from '../workers/pool.ts'
@@ -31,7 +32,6 @@ type Drag = {
   alt: boolean
   zoom: number
 }
-const nextMarquee = (t: 'rect' | 'ellipse'): 'rect' | 'ellipse' => (t === 'rect' ? 'ellipse' : 'rect')
 const modeCursor = (op: SelectOp) => {
   if (op === 'replace') return 'crosshair'
   const mark = op === 'intersect' ? 'M16 16l6 6m-6 0 6-6' : op === 'add' ? 'M15 19h8m-4-4v8' : 'M15 19h8'
@@ -39,7 +39,7 @@ const modeCursor = (op: SelectOp) => {
   return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="25" height="25"><path d="${d}" stroke="white" stroke-width="3"/><path d="${d}" stroke="black"/></svg>`)}") 11 11, crosshair`
 }
 export function isMarquee(t: ImageToolID): t is SelectShape['kind'] {
-  return t === 'rect' || t === 'ellipse' || t === 'lasso'
+  return editOperationForTool(t) === 'select'
 }
 
 export function useSelection(
@@ -82,8 +82,12 @@ export function useSelection(
   }, [assign, cancel, session])
   useEffect(() => {
     reset()
-    return cancel
-  }, [id, reset, cancel])
+    const stop = session.current?.onSelectionRollback(assign)
+    return () => {
+      stop?.()
+      cancel()
+    }
+  }, [id, reset, cancel, session, assign])
   useEffect(() => {
     const prev = liveSize.current
     liveSize.current = size
@@ -151,16 +155,7 @@ export function useSelection(
     }, SELECTION_PROGRESS_DELAY_MS)
     try {
       const command = typeof input === 'function' ? await input(controller.signal) : input
-      const old =
-        command.type === 'all' || ((command.type === 'draw' || command.type === 'mask') && command.op === 'replace')
-          ? null
-          : current.current
-      const s = await worker.select(
-        old,
-        { width: size.width, height: size.height },
-        command,
-        controller.signal,
-      )
+      const s = await executeSelection(worker, current.current, size, command, controller.signal)
       if (!controller.signal.aborted) {
         validate?.()
         record(s)
@@ -266,6 +261,5 @@ export function useSelection(
         : active.current?.move || (!active.current && p && effective === 'replace' && inside(p))
           ? 'move'
           : modeCursor(effective),
-    next: nextMarquee(marquee),
   }
 }

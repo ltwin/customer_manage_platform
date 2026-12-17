@@ -81,6 +81,32 @@ test('published viewport tiles survive a reopen without aliasing source, other m
   assert.equal((await send(req)).ok, false)
 })
 
+test('a cached card mip reproduces the thumbnail for alpha and coverage, never a full-size read', async t => {
+  const { messages, worker } = await tileWorker(t)
+  const send = async (data: TileWorkerRequest) => {
+    await worker.onmessage!({ data })
+    return messages.pop()!
+  }
+  for (const format of ['r8', 'rgba8'] as const) {
+    const width = 511, height = 127
+    const source = Uint8Array.from({ length: width * height * (format === 'r8' ? 1 : 4) },
+      (_, i) => (i * 79 + (i >> 2)) & 255)
+    const downsample = format === 'r8' ? mip.downsampleR8ToMip : mip.downsampleRgbaToMip
+    const cleanCache = { accountID: 'owner', tileID: format }
+    const card = downsample(source, width, height, 2)
+    await send({ op: 'cacheViewportMip', id: 1, key: { ...cleanCache, mip: 2 }, format, ...card })
+    const req = { op: 'fetchAndDecodeTile' as const, id: 2, url: null, cleanCache, expectedWidth: width,
+      expectedHeight: height, expectedFormat: format }
+    for (const level of [2, 3]) {
+      const hit = await send({ ...req, downsampleMip: level })
+      assert.ok(hit.ok && hit.op === 'fetchAndDecodeTile' && hit.fromCleanCache)
+      assert.deepEqual(hit.pixels, downsample(source, width, height, level).pixels)
+    }
+    for (const level of [0, 1]) assert.equal((await send({ ...req, downsampleMip: level })).ok, false)
+    assert.equal((await send({ ...req, expectedHeight: 120, downsampleMip: 3 })).ok, false)
+  }
+})
+
 test('tile arrivals include every placement and each feather halo in document pixels', () => {
   const left = { x: -12, y: 50, width: 128, height: 512 }
   const right = { x: 260, y: 130, width: 128, height: 512 }

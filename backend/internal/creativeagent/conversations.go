@@ -89,7 +89,8 @@ type Block struct {
 	// selection in its inputs; later runs hear it as a line of history. On a
 	// scene_ref block it is the scene, and the objects, referenced at that
 	// position in the message.
-	Scene *BlockScene `json:"scene,omitempty"`
+	Scene    *BlockScene    `json:"scene,omitempty"`
+	ImageRef *BlockImageRef `json:"image_ref,omitempty"`
 }
 
 // BlockScene snapshots the scene and the names its selected objects had, so a
@@ -157,6 +158,9 @@ func sceneRefWording(s *BlockScene, editing string, live bool) string {
 
 // historySceneLine renders the stored snapshot without consulting the live scene.
 func historySceneLine(block Block, withSceneRefs bool) string {
+	if block.Type == "image_ref" && block.ImageRef != nil && withSceneRefs {
+		return block.ImageRef.wording()
+	}
 	if block.Scene == nil {
 		return ""
 	}
@@ -317,7 +321,7 @@ func validBody(b Body, limits Limits) error {
 		return creativeops.ErrValidation
 	}
 	for _, block := range b.Blocks {
-		if block.Command != "" && block.Type != "command" ||
+		if block.ImageRef != nil && block.Type != "image_ref" || block.Command != "" && block.Type != "command" ||
 			block.Scene != nil && block.Type != "scene_selection" && block.Type != "scene_ref" {
 			return creativeops.ErrValidation
 		}
@@ -346,6 +350,10 @@ func validBody(b Body, limits Limits) error {
 			}
 		case "notice":
 			if block.Code == "" || block.RefID != "" || block.Skill != nil {
+				return creativeops.ErrValidation
+			}
+		case "image_ref":
+			if !block.ImageRef.valid() || block.Text != "" || block.RefID != "" || block.Code != "" || block.Skill != nil {
 				return creativeops.ErrValidation
 			}
 		case "scene_selection", "scene_ref":
@@ -415,6 +423,9 @@ func bodyBytes(b Body) int {
 		if block.Skill != nil {
 			total += len(block.Skill.SkillID) + len(block.Skill.VersionID) +
 				len(block.Skill.Digest) + len(block.Skill.DisplayName)
+		}
+		if block.Type == "image_ref" && block.ImageRef != nil {
+			total += len(block.ImageRef.wording()) + perMessageOverhead
 		}
 		if block.Type == "scene_ref" && block.Scene != nil {
 			total += len(sceneRefWording(block.Scene, "", true)) + perMessageOverhead

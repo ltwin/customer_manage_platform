@@ -1,11 +1,12 @@
 import type { ImageLayer, ImageManifest, ImageState } from '../api'
 import type { BrushPoint, BrushSettings, BrushTool } from '../state/brush'
 import { averageColor, averageMask, sampleBounds, type SampleSize } from '../state/brushSample'
-import { paintBlockReason, visibleCoverage } from '../state/fill'
+import { brushBlockReason, visibleCoverage } from '../state/fill'
 import type { DecodedTileSlice } from '../state/imageDecode'
 import { samplingPlan } from '../state/placement'
 import type { Selection } from '../state/selection'
 import type { ImageSession } from '../state/session'
+import { CoverageRecorder } from '../state/strokeCoverage'
 import type { StrokeEnd, StrokePatch, StrokeTicket } from '../state/strokes'
 import { BrushEngine, BRUSH_STROKE_BYTES, brushTileBytes, type BrushStroke } from './brush'
 import type { ImageCompositor, CompositorScene, BrushPreviewTile } from './compositor'
@@ -42,7 +43,7 @@ type Cell = IntRect & {
   release?: () => void
   provisional?: boolean
   before?: Promise<Uint8Array>
-  output?: Promise<Uint8Array>
+  output?: ReturnType<BrushStroke['readWithCoverage']>
 }
 
 const message = (e: unknown) => e instanceof Error ? e.message : '笔迹处理失败，请重试'
@@ -106,21 +107,6 @@ function crosses(a: BrushPoint, b: BrushPoint, tile: IntRect, radius: number) {
   return from <= to
 }
 
-export function brushBlockReason(state: ImageState, layer: ImageLayer | null,
-  mask: boolean, selection: Selection | null, tool: BrushTool) {
-  const reason = paintBlockReason(layer, mask, selection)
-  if (reason || !layer) return reason
-  if (!mask && tool === 'eraser' && layer.locked_transparency) return '擦除图像前请解除透明像素锁定'
-  if (mask && !layer.mask?.enabled) return '请先启用图层蒙版'
-  let current: ImageLayer | undefined = layer
-  while (current) {
-    if (!current.visible) return '请先显示图层和所在的组'
-    const parent: string | null = current.parent_id
-    current = parent ? state.layers.find(l => l.id === parent) : undefined
-  }
-  return null
-}
-
 // On the first stroke over a parametrically transformed image only its
 // footprint is needed for feedback. Materialize the rest after a real edit,
 // in small requests so another stroke can interleave its own exact reads.
@@ -162,7 +148,14 @@ export async function sampleBrushColor(session: ImageSession, gpu: ImageComposit
   await session.flushStrokes()
   signal.throwIfAborted()
   const snap = session.snapshot(), state = snap.projected
-  if (!state) return null
+  if (!state || !snap.base) return null
+  return sampleFrozenColor(session, gpu, toScene, state, snap.revisionEpoch, snap.base.revision,
+    id, mask, point, scope, size, signal)
+}
+
+export async function sampleFrozenColor(session: Pick<ImageSession, 'pixelsForRead'>, gpu: ImageCompositor,
+  toScene: Parameters<typeof sampleBrushColor>[2], state: ImageState, epoch: number, revision: string,
+  id: string | undefined, mask: boolean, point: BrushPoint, scope: 'current' | 'all', size: SampleSize, signal: AbortSignal) {
   const area = sampleBounds(point.x, point.y, size, state.canvas)
   if (!area) return null
   const selected = state.layers.find(l => l.id === id)
@@ -173,24 +166,26 @@ export async function sampleBrushColor(session: ImageSession, gpu: ImageComposit
   if (scope === 'current' && mask && selected?.mask) {
     const m = manifests.get(selected.mask.manifest_root_id ?? '')
     const fill = selected.mask.default_fill === 'white' ? 255 : 0
-    if (!m) return fill ? '#ffffff' : '#000000'
-    return averageMask({
+    if (!m) return { color: fill ? '#ffffff' : '#000000', revision }
+    const color = await averageMask({
       ...area, x: area.x - selected.offset_x - m.bounds.x, y: area.y - selected.offset_y - m.bounds.y,
     }, fill, m.tile_edge, async (tx, ty) => {
       signal.throwIfAborted()
       const slot = m.tiles.find(t => t.tx === tx && t.ty === ty)
       return slot ? gpu.readRawTile(slot.tile_id, signal) : undefined
     })
+    return { color, revision }
   }
   if (scope === 'current' && selected?.kind !== 'pixel') return null
-  const scene = toScene({ ...state, layers }, manifests, snap.revisionEpoch, null)
+  const scene = toScene({ ...state, layers }, manifests, epoch, null)
   if (scope === 'current') scene.layers = scene.layers.map(l => ({
     ...l, visible: true, opacity: 1, fill_opacity: 1, blend_mode: 'normal', parent_id: null,
     mask: undefined, clipped: false,
   }))
   const pixels = await gpu.sampleArea(scene, area, signal)
   signal.throwIfAborted()
-  return averageColor(pixels)
+  const color = averageColor(pixels)
+  return color ? { color, revision } : null
 }
 
 export class BrushEditing {
@@ -201,6 +196,7 @@ export class BrushEditing {
   private engine?: BrushEngine
   private current: Drawing | null = null
   private readonly jobs = new Set<Drawing>()
+  private widePreviewBytes = 0
   private readonly unsubscribe: () => void
   private release?: () => void
 
@@ -221,6 +217,19 @@ export class BrushEditing {
     })
   }
 
+  // Include sealed pens still awaiting presentation. On low-memory devices
+  // leave enough room for the exact stroke, readback and viewport compositor.
+  pinWidePreview(bytes: number): (() => void) | undefined {
+    const budget = this.device.effectiveBudget?.maxPoolBytes ?? 192 * 1024 ** 2
+    if (this.widePreviewBytes + bytes > budget * 2 / 3) return
+    const unpin = this.gpu.reserveBrushMemory(bytes)
+    this.widePreviewBytes += bytes
+    return () => {
+      unpin()
+      this.widePreviewBytes -= bytes
+    }
+  }
+
   start(input: Input) {
     const device = this.device.device
     if (!device) throw new Error('正在恢复图形设备，请稍后再试')
@@ -235,8 +244,12 @@ export class BrushEditing {
     // tiles. Waiting pens retain their input and predecessor references only.
     const budget = this.device.effectiveBudget?.maxPoolBytes ?? 192 * 1024 ** 2
     const parallel = Math.min(12, Math.max(3, Math.floor(budget / (48 * 1024 ** 2))))
-    const gate = [...this.jobs].at(-parallel)?.ticket.settled
-    const ticket = this.session.beginStroke(input.layer.id, input.mask)
+    const prior = [...this.jobs]
+    const wide = input.settings.size > 1024 || prior.some(pen => pen.input.settings.size > 1024)
+    const gate = prior.at(wide ? -1 : -parallel)?.ticket.settled
+    const maskEraser = input.mask && input.tool === 'eraser'
+    const ticket = this.session.beginStroke(input.layer.id, input.mask,
+      input.tool === 'brush' || maskEraser ? input.color : undefined, maskEraser ? 'background' : 'foreground')
     try {
       const job = new Drawing(this, input, ticket, gate)
       this.jobs.add(job)
@@ -322,6 +335,10 @@ class Drawing {
   private preparing?: Promise<void>
   private buffered?: BrushPoint[]
   private residentLimit = 0
+  private wide = false
+  private readonly lanes: Promise<void>[] = []
+  private readonly scheduled = new Set<Cell>()
+  private lane = 0
   private origin!: Pick<Source, 'x' | 'y' | 'edge'>
   private predicted: BrushPoint[] = []
   private prediction: IntRect | null = null
@@ -389,6 +406,9 @@ class Drawing {
     const side = this.origin.edge
     const budget = editor.device.effectiveBudget?.maxPoolBytes ?? 192 * 1024 * 1024
     this.residentLimit = Math.max(8, Math.floor(budget / 4 / brushTileBytes(side, side, true, true)))
+    // A single 5000px dab spans up to 121 512px tiles. Its full set of
+    // accumulators alone can exceed the entire GPU pool.
+    this.wide = input.settings.size > 1024 && (Math.ceil((input.settings.size + 2) / side) + 1) ** 2 > this.residentLimit
     this.init()
   }
 
@@ -425,7 +445,7 @@ class Drawing {
     const id = src.slots.get(cellKey(cell.tx, cell.ty))
     if (this.stroke !== stroke) return
     const gpu = this.editor.gpu
-    if (id && gpu.brushSource(id) && !cell.compact) {
+    if (!this.wide && id && gpu.brushSource(id) && !cell.compact) {
       // Full-resolution GPU sources can be copied directly. At fit zoom use
       // the resident mip for immediate feedback, in parallel with exact IO.
       this.compactOldCells(stroke)
@@ -462,7 +482,7 @@ class Drawing {
     if (this.failure) throw this.failure
     if (!cell.output) throw new Error('上一笔尚未完成，请重试')
     return {
-      pixels: cell.output,
+      pixels: cell.output.then(result => result.pixels),
       texture: () => this.stroke && cell.release ? this.stroke.texture(key) : cell.compact?.texture,
     }
   }
@@ -517,11 +537,58 @@ class Drawing {
   }
 
   private read(cell: Cell, stroke: BrushStroke) {
-    cell.output ??= stroke.read(cell.key)
+    cell.output ??= stroke.readWithCoverage(cell.key)
     void cell.output.catch(() => {}) // The ordered pen-up promise owns the rejection.
   }
 
+  // Large tips replay the same immutable path as a late tile. Only a few
+  // full working sets live at once. Coalesce motion while a cell is queued,
+  // and always include the end stamp before reading pixels and evidence.
+  private queueWide(cell: Cell) {
+    if (this.scheduled.has(cell)) return
+    this.scheduled.add(cell)
+    const stroke = this.stroke!
+    const index = this.lane++ % 4
+    const start = this.lanes[index] ?? this.gate ?? Promise.resolve()
+    this.lanes[index] = cell.loaded = start.then(async () => {
+      if (stroke !== this.stroke || this.failure) return
+      if (!cell.before) cell.before = (await this.initial(cell, stroke))?.pixels
+      const pixels = await cell.before
+      if (!pixels || stroke !== this.stroke) return
+      this.scheduled.delete(cell)
+      const final = this.sealed
+      const { gpu, device } = this.editor
+      const bytes = cell.width * cell.height * 4
+      // A preview is optional under pressure. The exact full-resolution
+      // readback is mandatory for every touched cell, including offscreen cells.
+      const pin = cell.compact ? undefined : this.editor.pinWidePreview(bytes)
+      if (!pin && !cell.compact && !final) return
+      let release: (() => void) | undefined
+      try {
+        release = gpu.reserveBrushMemory(brushTileBytes(cell.width, cell.height, false, final))
+        stroke.addTile(cell.key, { ...cell, pixels })
+        if (final) this.read(cell, stroke)
+        const texture = stroke.retireTile(cell.key)
+        if (cell.compact) {
+          cell.compact.texture.destroy()
+          cell.compact.texture = texture
+        } else if (pin) {
+          cell.compact = { texture, release() { this.texture.destroy(); pin() } }
+        } else texture.destroy()
+        if (cell.compact) this.show(cell)
+      } finally {
+        release?.()
+        if (!cell.compact) pin?.()
+      }
+      if (final) await cell.output
+      else await device.device?.queue.onSubmittedWorkDone()
+    }).catch((error: unknown) => {
+      if (stroke === this.stroke) this.failure = error
+    })
+  }
+
   private queueCell(cell: Cell) {
+    if (this.wide) return
     const stroke = this.stroke!
     const attach = () => { if (stroke === this.stroke) return this.attach(cell, stroke) }
     cell.loaded = (this.gate ? this.gate.then(attach) : this.attach(cell, stroke)).catch((error: unknown) => {
@@ -626,10 +693,15 @@ class Drawing {
     }
     if (final) dirty = unionRect(dirty, span(from, from, size))
     dirty = unionRect(dirty, this.prediction)
-    this.stroke.draw(fresh, final, next)
+    this.stroke.draw(fresh, final, this.wide ? [] : next)
+    if (this.wide) {
+      for (const cell of this.cells.values()) {
+        if (final || cell.lastHit > this.drawn) this.queueWide(cell)
+      }
+    }
     this.predicted = []
     this.drawn = this.points.length
-    if (dirty) this.show(dirty)
+    if (!this.wide && dirty) this.show(dirty)
     const prediction = this.prediction
     if (prediction) requestAnimationFrame(() => {
       // There may be no next pointermove when a pen stops in place.
@@ -653,10 +725,13 @@ class Drawing {
     await Promise.all([...this.cells.values()].map(c => c.loaded))
     if (this.failure) throw this.failure
     const tiles: DecodedTileSlice[] = []
+    const recorder = new CoverageRecorder(this.input.canvas)
     let started = performance.now()
     for (const c of this.cells.values()) {
-      const [pixels, before] = await Promise.all([c.output!, c.before!])
-      if (!pixels || !before || this.editor.device.deviceEpoch !== this.epoch) throw new Error('图形设备已重置，请重试笔迹')
+      const [result, before] = await Promise.all([c.output!, c.before!])
+      if (!result || !before || this.editor.device.deviceEpoch !== this.epoch) throw new Error('图形设备已重置，请重试笔迹')
+      const { pixels, footprint } = result
+      recorder.add(c, footprint, pixels, before, channels(this.input.mask))
       if (cellChanged(c, pixels, before, channels(this.input.mask))) {
         this.editor.gpu.rememberBrushPixels(this.key, c.x, c.y, pixels)
         tiles.push({ tx: c.tx, ty: c.ty, width: c.width, height: c.height, pixels })
@@ -667,10 +742,11 @@ class Drawing {
       }
     }
     this.editor.session.recordStroke(this.ticket.sequence, 'read', tiles.length)
-    if (!tiles.length) return null
+    const coverage = recorder.finish()
+    if (!tiles.length) return coverage ? { ...this.origin, tiles, coverage } : null
     const source = await (this.source ??= this.loadSource())
     const baked = await source.sampled?.bake()
-    return { ...this.origin, tiles, baked, read: async id => (await this.editor.gpu.readRawTile(id)).pixels }
+    return { ...this.origin, tiles, coverage, baked, read: async id => (await this.editor.gpu.readRawTile(id)).pixels }
   }
 
   private async retry() {
@@ -693,6 +769,8 @@ class Drawing {
   lost() {
     this.editor.gpu.clearBrushPreview(this.key)
     this.stroke?.dispose()
+    this.scheduled.clear()
+    this.lanes.length = 0
     this.stroke = undefined
     this.release?.()
     this.release = undefined

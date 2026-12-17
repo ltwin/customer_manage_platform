@@ -120,12 +120,14 @@ const [
   { default: CharacterNodeViewer },
   { TileFace },
   { PhoneViews },
+  { LayeredImageCard },
 ] = await Promise.all([
   import('../src/creative-canvas/editor/AgentCharacterCard.tsx'),
   import('../src/creative-canvas/viewer/AssetViewer.tsx'),
   import('../src/creative-canvas/editor/CharacterNodeViewer.tsx'),
   import('../src/creative-canvas/editor/LibraryTiles.tsx'),
   import('../src/creative-canvas/assets/AssetBrowser.tsx'),
+  import('../src/creative-canvas/editor/LayeredImageCard.tsx'),
 ]).finally(() => jsxHook.deregister())
 
 const ASSET_ID_1 = 'ccas_00000000-0000-4000-8000-000000000001'
@@ -2060,6 +2062,7 @@ test('quick-intent pending persistence and mounted reload recovery preserve orig
 
   const originalDraft: AgentDraft = {
     conversation: 'conv_1',
+    selectionRequired: true, resolutionRequired: true, reasoningEffort: 'high',
     model: 'vision-1',
     skill: '',
     text: '请保留这段还没发出去的草稿',
@@ -2100,6 +2103,9 @@ test('quick-intent pending persistence and mounted reload recovery preserve orig
     quickIntentKey,
   })
   assert.equal(recoveredFresh.isQuickIntent, true)
+  assert.equal(recoveredFresh.draftToRestore?.selectionRequired, true)
+  assert.equal(recoveredFresh.draftToRestore?.resolutionRequired, true)
+  assert.equal(recoveredFresh.draftToRestore?.reasoningEffort, 'high')
   assert.equal(recoveredFresh.pending?.steps[0]?.path, '/conversations/conv_fresh_99/runs')
   assert.equal(recoveredFresh.draftToRestore?.text, '请保留这段还没发出去的草稿')
   assert.equal(recoveredFresh.draftToRestore?.materials?.[0]?.kind, 'character')
@@ -3566,4 +3572,22 @@ test('mounted PhoneViews renders dark studio Picker (no native select) with view
       await view.unmount()
     },
   )
+})
+
+test('图像预览摘要异常时仍可显示卡片，合法版本按整数精度比较', async () => {
+  const card = (target: string, current?: string) => createElement(LayeredImageCard, {
+    node: {
+      status: { content_state: 'available' }, data: { document_id: 'doc' },
+      document_summary: { image: { width: 800, height: 600, preview_failed: true,
+        preview_target_revision: target, preview_revision: current } },
+    } as unknown as CanvasNode,
+  })
+  const view = await mountComponent(card('not-a-version'))
+  assert.match(view.text(), /800 × 600/)
+  assert.equal(view.findButton('重试更新预览'), undefined)
+  await view.rerender(card('8', 'bad'))
+  assert.equal(view.findButton('重试更新预览'), undefined)
+  await view.rerender(card('9007199254740993', '9007199254740992'))
+  assert.ok(view.findButton('重试更新预览'))
+  await view.unmount()
 })

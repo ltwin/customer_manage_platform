@@ -555,6 +555,16 @@ func (s *Service) freezeRequestInputsInTx(ctx context.Context, tx store.TxAccoun
 			if err := w.insert(ctx, "instruction", "text", &text, nil, nil); err != nil {
 				return err
 			}
+		case "image_ref":
+			ref := block.ImageRef
+			text := ref.wording()
+			snapshot, err := jsonValue(map[string]any{"kind": "image_ref", "document_id": ref.DocumentID, "revision": ref.Revision, "layers": ref.Layers, "mask": ref.Mask})
+			if err != nil {
+				return err
+			}
+			if err = w.insert(ctx, "instruction", "metadata_only", &text, nil, snapshot); err != nil {
+				return err
+			}
 		case "scene_ref":
 			// Frozen where it stood in the message, so the model reads each
 			// reference next to the words that act on it.

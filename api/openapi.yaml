@@ -831,6 +831,230 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/documents/{id}/image-inputs:
+    post:
+      tags:
+      - creative-foundation
+      operationId: createCreativeImageInput
+      summary: 冻结共享选区、暂存笔迹覆盖证据或试算并发编辑的合并结果
+      parameters:
+      - $ref: '#/components/parameters/ImageRenderCapability'
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageInputRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageInputResult'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/documents/{id}/image-resolutions:
+    post:
+      tags:
+      - creative-foundation
+      operationId: createCreativeImageResolutionStart
+      summary: 为已记录动作生成冲突对比方案
+      parameters:
+      - $ref: '#/components/parameters/ImageRenderCapability'
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageResolutionStartRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageResolutionResult'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/documents/{id}/image-resolutions/{resolution_id}:
+    get:
+      tags:
+      - creative-foundation
+      operationId: getCreativeImageResolution
+      summary: 读取三方对比和允许的操作
+      parameters:
+      - $ref: '#/components/parameters/ImageRenderCapability'
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: resolution_id
+        required: true
+        schema: {type: string}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageResolution'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/documents/{id}/image-resolutions/{resolution_id}/decisions:
+    post:
+      tags:
+      - creative-foundation
+      operationId: createCreativeImageResolutionDecision
+      summary: 确认、授权或撤销冲突处理
+      parameters:
+      - $ref: '#/components/parameters/ImageRenderCapability'
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: resolution_id
+        required: true
+        schema: {type: string}
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageResolutionDecisionRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageResolutionResult'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/documents/{id}/image-run-decisions:
+    post:
+      tags:
+      - creative-foundation
+      operationId: createCreativeImageRunDecision
+      summary: 处理本轮图像改动并核对清单版本
+      parameters:
+      - $ref: '#/components/parameters/ImageRenderCapability'
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageRunDecisionRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageRunDecisionResult'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/documents/{id}/image-protections:
+    post:
+      tags:
+      - creative-foundation
+      operationId: createCreativeImageProtection
+      summary: 记录同色笔迹的有效覆盖，不生成空修订
+      parameters:
+      - $ref: '#/components/parameters/ImageRenderCapability'
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageProtectionRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageProtectionResult'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /creative/documents/{id}/image-preview:
     post:
       tags:
@@ -907,6 +1131,113 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/image-jobs/claim:
+    post:
+      tags: [creative-foundation]
+      operationId: claimCreativeImageJob
+      summary: 认领图像编辑任务
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ImageJobClaim'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ImageJobClaimResult'}
+        default:
+          description: 请求失败，租约失效时返回 409 image_job_lease_lost
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+  /creative/image-jobs/{job_id}/lease:
+    post:
+      tags: [creative-foundation]
+      operationId: leaseCreativeImageJob
+      summary: 续租图像编辑任务
+      parameters:
+      - {in: path, name: job_id, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ImageJobLease'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ImageJobLeaseResult'}
+        default:
+          description: 请求失败，租约失效时返回 409 image_job_lease_lost
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+  /creative/image-jobs/{job_id}/complete:
+    post:
+      tags: [creative-foundation]
+      operationId: completeCreativeImageJob
+      summary: 提交图像候选并采用
+      parameters:
+      - {in: path, name: job_id, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ImageJobComplete'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ImageJobResult'}
+        default:
+          description: 请求失败，租约失效时返回 409 image_job_lease_lost
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+  /creative/documents/{id}/image-jobs:
+    get:
+      tags: [creative-foundation]
+      operationId: listCreativeImageJobs
+      summary: 列出文档进行中的图像任务
+      parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ActiveImageJobs'}
+        default:
+          description: 请求失败，租约失效时返回 409 image_job_lease_lost
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+  /creative/documents/{id}/paint-source:
+    get:
+      tags: [creative-foundation]
+      operationId: getCreativeImagePaintSource
+      summary: 读取指定修订持有的只读绘画来源
+      parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+      - {in: query, name: revision, required: true, schema: {type: string, pattern: '^[1-9][0-9]*$'}}
+      - {in: query, name: layer_id, required: true, schema: {type: string}}
+      - {in: query, name: image_render, required: true, schema: {type: string, enum: [paint-v1]}}
+      - {in: query, name: face, schema: {type: string, enum: [image, mask]}}
+      responses:
+        '200':
+          description: 只读来源与首次绘画的基底
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreativeImagePaintDetail'}
+        default:
+          description: 无权读取或持有关系不匹配返回 404
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
   /creative/scene-jobs/claim:
     post:
       tags: [creative-foundation]
@@ -1046,19 +1377,26 @@ paths:
     get:
       tags: [creative-foundation]
       operationId: getCreativeSceneRunChanges
-      summary: 读取一次助手运行对场景的改动，以及恢复每一处所需的命令内容
-      description: 只读。某一处的旧值取它在本次运行第一次被写之前那一版；运行之后被别人改过或整份恢复过的条目不可恢复。expected 是读取时的当前版本，提交后若有人刚好又改了照常冲突。
+      summary: 读取一次助手运行对场景或图像的改动
+      description: 场景沿用按物件恢复的清单。图像按动作分页，每页最多 100 项。指定 preview_key 为单项键或 all，连同 plan_id 试算撤回的净影响。过期计划返回 409。
       parameters:
       - {in: path, name: id, required: true, schema: {type: string}}
       - {in: query, name: run_id, required: true, schema: {type: string, minLength: 1, maxLength: 64}}
+      - {in: query, name: cursor, schema: {type: string, maxLength: 128}}
+      - {in: query, name: preview_key, schema: {type: string, maxLength: 128}}
+      - {in: query, name: plan_id, schema: {type: string, maxLength: 128}}
+      - $ref: '#/components/parameters/ImageRenderCapability'
       responses:
         '200':
           description: 成功
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/CreativeSceneRunChanges'}
+              schema:
+                oneOf:
+                - {$ref: '#/components/schemas/CreativeSceneRunChanges'}
+                - {$ref: '#/components/schemas/CreativeImageRunChanges'}
         default:
-          description: 请求失败；400 validation_failed 表示缺少 run_id 或运行写出的修订超过 500 个（改用历史版本列表），404 表示文档或运行不存在、不属于本账号，或文档不是场景
+          description: 请求失败；400 validation_failed 表示缺少 run_id 或运行写出的修订超过 500 个（改用历史版本列表），404 表示文档或运行不存在、不属于本账号，或文档类型不支持本轮改动
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorEnvelope'}
@@ -7324,7 +7662,7 @@ components:
     ImageRenderCapability:
       in: query
       name: image_render
-      description: 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+      description: 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
       schema:
         type: string
     AvatarIfMatch:
@@ -10242,7 +10580,7 @@ components:
       properties:
         type:
           type: string
-          enum: [text, skill_ref, content_ref, tool_result, notice, reference, command, scene_selection, scene_ref]
+          enum: [text, skill_ref, content_ref, tool_result, notice, reference, command, scene_selection, scene_ref, image_ref]
           description: >-
             reference 只出现在 schema_version=1 的历史消息里，新消息不再写它。
             command 是创作者输入的命令（如 /compact），text 是命令参数；它不进入之后运行的历史。
@@ -10254,6 +10592,27 @@ components:
         code: {type: string, description: notice 的稳定机器原因}
         skill: {$ref: '#/components/schemas/CreativeAgentMessageSkill'}
         scene: {$ref: '#/components/schemas/CreativeAgentMessageScene'}
+        image_ref: {$ref: '#/components/schemas/CreativeAgentMessageImageRef'}
+    CreativeAgentMessageImageRef:
+      type: object
+      additionalProperties: false
+      required: [document_id, title, revision, layers]
+      description: 正文图像文档引用的发送时快照。layers 为空表示整份文档，仅定位，不授予权限。
+      properties:
+        document_id: {type: string}
+        title: {type: string}
+        revision: {type: string}
+        mask: {type: boolean}
+        layers:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name]
+            properties:
+              id: {type: string}
+              name: {type: string}
     CreativeAgentMessageScene:
       type: object
       additionalProperties: false
@@ -10314,7 +10673,7 @@ components:
       properties:
         type:
           type: string
-          enum: [text, skill_ref, content_ref, command, scene_ref]
+          enum: [text, skill_ref, content_ref, command, scene_ref, image_ref]
           description: >-
             command 必须是整个提交的唯一片段：command 为 compact 时创建一次只压缩上下文、不回答的运行；
             text 是可选的保留关注点，最多 500 个字符。
@@ -10329,6 +10688,20 @@ components:
         document_id:
           type: string
           description: scene_ref 引用的场景文档 ID。
+        image_document_id:
+          type: string
+          minLength: 1
+          description: image_ref 引用的当前画布内图像文档 ID。
+        layer_ids:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items: {type: string, minLength: 1}
+          description: image_ref 的图层，省略表示整份图像文档。每条消息最多引用 5 份图像文档。
+        mask:
+          type: boolean
+          description: 仅 image_ref 指向单个图层的蒙版时传 true。
         object_ids:
           type: array
           minItems: 1
@@ -10379,6 +10752,18 @@ components:
             必须来自目录。能力与可用性由部署决定，客户端不能据此推定模型支持图片。
         reasoning_effort:
           $ref: '#/components/schemas/CreativeAgentReasoningEffort'
+        image_context:
+          type: object
+          additionalProperties: false
+          required: [document_id, revision, layer_ids, target]
+          description: 与 scene_context 互斥。仅提示已同步的编辑位置，写入前仍须读取。选区仅由摄影师主动分享。
+          properties:
+            document_id: {type: string}
+            revision: {$ref: '#/components/schemas/CreativeRevision'}
+            layer_ids: {type: array, uniqueItems: true, items: {type: string}}
+            target: {type: string, enum: [image, mask]}
+            selection_input_id: {type: string, minLength: 1}
+            resolution_id: {type: string, minLength: 1, description: 由冲突面板传入。仅允许解释或申请代办该冲突，不能用普通图像编辑代替。}
         scene_context:
           type: object
           additionalProperties: false
@@ -10648,7 +11033,7 @@ components:
           additionalProperties: true
           description: 终态时的领域工具结果；运行中省略。
         finished_at: {type: string, format: date-time}
-        tool_key: {type: string, enum: [generate_node, compress_image, write_model, render_view, export_shots, pose_character]}
+        tool_key: {type: string, enum: [generate_node, compress_image, write_model, render_view, export_shots, pose_character, edit_image_doc, transform_image_layer, inspect_image, export_image, paint_image]}
         run_id: {type: string}
         tool_step_id: {type: string}
     CreativeAgentToolPayload:
@@ -10667,6 +11052,18 @@ components:
           items: {$ref: '#/components/schemas/CreativeAgentNodeRef'}
         error_code: {type: string}
         task: {$ref: '#/components/schemas/CreativeAgentToolTask'}
+        document_id: {type: string}
+        image_plan:
+          type: object
+          required: [resolution_id, at_revision, run_id, targets, operations]
+          properties:
+            resolution_id: {type: string}
+            at_revision: {$ref: '#/components/schemas/CreativeRevision'}
+            run_id: {type: string}
+            state: {type: string, enum: [open, delegated, revoked, applied]}
+            strategy: {type: string, enum: [apply_proposal, keep_current]}
+            targets: {type: array, items: {type: string}}
+            operations: {type: array, items: {type: string}}
     CreativeAgentNodeRef:
       type: object
       additionalProperties: false
@@ -11407,6 +11804,15 @@ components:
         - $ref: "#/components/schemas/CreativeSceneTextureDetails"
         - $ref: "#/components/schemas/CreativePoseIncompatibleDetails"
         - $ref: "#/components/schemas/CreativeUploadDetails"
+        - $ref: "#/components/schemas/CreativeImageEvidenceExpiredDetails"
+
+    CreativeImageEvidenceExpiredDetails:
+      type: object
+      additionalProperties: false
+      required: [evidence_expired]
+      description: image_resolution_stale 的可恢复子情形。原请求未提交，暂存已过期且基准未变，可按原操作键重新暂存后补送。
+      properties:
+        evidence_expired: {type: boolean}
 
     CreativePoseIncompatibleDetails:
       type: object
@@ -16448,6 +16854,86 @@ components:
           type: string
         initial_content_revision_id:
           type: string
+    CreativeImagePaintSource:
+      type: object
+      additionalProperties: false
+      required: [source_id, params, clean]
+      properties:
+        source_id: {type: string}
+        params: {type: object, additionalProperties: {type: number, format: double}}
+        clean: {type: boolean}
+    CreativeImagePaintDetail:
+      type: object
+      additionalProperties: false
+      required: [version, rng_version, code, seed, params, params_schema, initial_params, brushes, canvas, base, clean, face, output_group_id, output_key, outputs]
+      properties:
+        version: {type: integer}
+        rng_version: {type: integer}
+        layout:
+          type: object
+          additionalProperties: false
+          required: [coordinate_space, reference_rect, anchors]
+          properties:
+            coordinate_space: {type: string, enum: [pixel, normalized]}
+            reference_rect: {$ref: '#/components/schemas/CreativeImageBounds'}
+            anchors:
+              type: array
+              maxItems: 32
+              items:
+                type: object
+                additionalProperties: false
+                required: [name, x, y]
+                properties:
+                  name: {type: string, maxLength: 32}
+                  x: {type: number, format: double}
+                  y: {type: number, format: double}
+        code: {type: string}
+        seed: {type: integer, format: int64}
+        params: {type: object, additionalProperties: {type: number, format: double}}
+        initial_params: {type: object, additionalProperties: {type: number, format: double}}
+        params_schema:
+          type: object
+          additionalProperties:
+            type: object
+            required: [min, max, step]
+            properties:
+              min: {type: number, format: double}
+              max: {type: number, format: double}
+              step: {type: number, format: double}
+        brushes:
+          type: array
+          items:
+            type: object
+            required: [id, version, hardness, spacing]
+            properties:
+              id: {type: string, enum: [hard, soft]}
+              version: {type: integer}
+              hardness: {type: integer}
+              spacing: {type: integer}
+        canvas: {$ref: '#/components/schemas/CreativeImageCanvas'}
+        base:
+          type: object
+          required: [x, y]
+          properties:
+            x: {type: integer}
+            y: {type: integer}
+            default: {type: integer}
+            manifest_root_id: {type: string}
+            pixel_bounds: {$ref: '#/components/schemas/CreativeImageBounds'}
+        coverage_root_id: {type: string, description: 原始画幅坐标中的 R8 覆盖度，原点为左上角}
+        clean: {type: boolean}
+        face: {type: string, enum: [image, mask]}
+        output_group_id: {type: string}
+        output_key: {type: string}
+        outputs:
+          type: array
+          items:
+            type: object
+            required: [key, layer_id, mask]
+            properties:
+              key: {type: string}
+              layer_id: {type: string}
+              mask: {type: boolean}
     CreativeImageMask:
       type: object
       additionalProperties: false
@@ -16457,6 +16943,7 @@ components:
       - feather
       - default_fill
       properties:
+        paint_source: {$ref: '#/components/schemas/CreativeImagePaintSource'}
         manifest_root_id:
           type: string
           pattern: '^m2_[0-9a-f]{64}$'
@@ -16875,6 +17362,7 @@ components:
       - offset_y
       - pixel_bounds
       properties:
+        paint_source: {$ref: '#/components/schemas/CreativeImagePaintSource'}
         id:
           type: string
         kind:
@@ -17008,6 +17496,108 @@ components:
           type: string
         rendered_revision:
           $ref: '#/components/schemas/CreativeRevision'
+    ImageJobKind:
+      type: string
+      enum: [edit_image_doc, transform_image_layer, inspect_image, export_image, paint_image, refresh_preview]
+    ImageJobClaim:
+      type: object
+      additionalProperties: false
+      required: [session_id, kinds, image_render]
+      description: scope=account 与旧版 canvas_id 二选一。账号范围优先打开的文档，其他任务按入队顺序领取，执行使用响应中的原画布。
+      properties:
+        scope: {type: string, enum: [account]}
+        canvas_id: {type: string, minLength: 1}
+        document_id: {type: string, minLength: 1}
+        session_id: {type: string, minLength: 1, maxLength: 128}
+        retry_preview_revision:
+          description: 仅用于主动重试已停止自动更新的预览。须指定文档，并且 kinds 仅含 refresh_preview。只认领这一版一次。
+          allOf:
+          - {$ref: '#/components/schemas/CreativeRevision'}
+        kinds: {type: array, minItems: 1, uniqueItems: true, items: {$ref: '#/components/schemas/ImageJobKind'}}
+        image_render: {type: string, enum: [paint-v1]}
+        positioning: {type: boolean, description: 支持绘画锚点与比例定位、刻度回看及原始测量}
+    ImageJob:
+      type: object
+      additionalProperties: false
+      required: [id, kind, canvas_id, document_id, revision, input, generation, lease_token, lease_until, deadline_at]
+      properties:
+        id: {type: string}
+        canvas_id: {type: string, minLength: 1, description: 服务端冻结的任务原画布}
+        kind: {$ref: '#/components/schemas/ImageJobKind'}
+        document_id: {type: string}
+        revision: {$ref: '#/components/schemas/CreativeRevision'}
+        input: {type: object, additionalProperties: true}
+        generation: {type: integer, format: int64, minimum: 1}
+        lease_token: {type: string}
+        lease_until: {type: string, format: date-time}
+        deadline_at: {type: string, format: date-time}
+    ImageJobClaimResult:
+      type: object
+      additionalProperties: false
+      required: [job]
+      properties:
+        job:
+          nullable: true
+          allOf:
+          - {$ref: '#/components/schemas/ImageJob'}
+    ImageJobLease:
+      type: object
+      additionalProperties: false
+      required: [session_id, generation, lease_token]
+      properties:
+        session_id: {type: string}
+        generation: {type: integer, format: int64, minimum: 1}
+        lease_token: {type: string}
+    ImageJobLeaseResult:
+      type: object
+      additionalProperties: false
+      required: [lease_until]
+      properties:
+        lease_until: {type: string, format: date-time}
+    ImageJobComplete:
+      type: object
+      additionalProperties: false
+      required: [session_id, generation, lease_token]
+      description: 仅提供 result 或 error 其一，重试须使用同一代次和相同内容
+      properties:
+        session_id: {type: string}
+        generation: {type: integer, format: int64, minimum: 1}
+        lease_token: {type: string}
+        result: {type: object, additionalProperties: true}
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code: {type: string, minLength: 1}
+            message: {type: string, minLength: 1, maxLength: 2000}
+            field: {type: string, minLength: 1, maxLength: 96, description: 仅限绘画校验错误的指令路径，下标从零开始}
+    ImageJobResult:
+      type: object
+      additionalProperties: false
+      required: [id, state, result]
+      properties:
+        id: {type: string}
+        state: {type: string, enum: [succeeded, failed, expired, cancelled]}
+        result: {type: object, additionalProperties: true}
+    ActiveImageJobs:
+      type: object
+      additionalProperties: false
+      required: [jobs]
+      properties:
+        jobs:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, run_id, kind, state, revision]
+            properties:
+              id: {type: string}
+              run_id: {type: string}
+              kind: {$ref: '#/components/schemas/ImageJobKind'}
+              state: {type: string, enum: [queued, running]}
+              revision: {$ref: '#/components/schemas/CreativeRevision'}
+              layer_id: {type: string}
     CreativeImageExportTarget:
       type: object
       additionalProperties: false
@@ -17020,6 +17610,9 @@ components:
       - output_height
       - expected_mime
       properties:
+        job_id: {type: string}
+        job_kind: {type: string, enum: [inspect_image, export_image]}
+        generation: {type: integer, format: int64, minimum: 1}
         document_id:
           type: string
         rendered_revision:
@@ -17361,6 +17954,356 @@ components:
           type: object
           additionalProperties:
             $ref: '#/components/schemas/CreativeImageManifest'
+    CreativeImageInputPayload:
+      oneOf:
+      - $ref: '#/components/schemas/CreativeImageSelectionPayload'
+      - $ref: '#/components/schemas/CreativeImageEvidencePayload'
+      - $ref: '#/components/schemas/CreativeImageForwardPayload'
+    CreativeImageForwardPayload:
+      type: object
+      additionalProperties: false
+      required: [kind, revision, layer_id, face, upload_id]
+      properties:
+        kind: {type: string, enum: [forward]}
+        revision: {$ref: '#/components/schemas/CreativeRevision'}
+        layer_id: {type: string}
+        face: {type: string, enum: [image, mask]}
+        upload_id: {type: string, pattern: '^(m2_[a-f0-9]{64})?$', description: 已上传的候选清单，空串表示擦除为默认值}
+    CreativeImageEvidencePayload:
+      type: object
+      additionalProperties: false
+      required: [kind, revision, read_revision, upload_id, coverage, target_operation_id, layer_id, face, session_id]
+      properties:
+        kind:
+          type: string
+          enum: [evidence]
+        revision:
+          $ref: '#/components/schemas/CreativeRevision'
+        sample_revision:
+          description: 显式取色时的文档版本，合并取色按该版完整画面保守记录
+          $ref: '#/components/schemas/CreativeRevision'
+        read_revision:
+          $ref: '#/components/schemas/CreativeRevision'
+        upload_id:
+          type: string
+          description: cov_ 后接同请求上传的覆盖字节的 SHA-256。服务端校验后才能生成输入凭据。
+          pattern: '^cov_[a-f0-9]{64}$'
+        coverage:
+          type: string
+          format: byte
+          maxLength: 262144
+          description: 画幅内行优先递增的不重叠游程，每段小端 uint32 起点及 uint16 长度，不跨行。最多 32768 段，超限保守保护整面（单字节 ff）。
+        target_operation_id:
+          type: string
+          format: uuid
+        layer_id:
+          type: string
+        face:
+          type: string
+          enum: [image, mask]
+        session_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+    CreativeImageSelectionPayload:
+      type: object
+      additionalProperties: false
+      required: [kind, revision, canvas_id, document_node_id, upload_id, width, height, layer_id, face, session_id, usage]
+      properties:
+        kind:
+          type: string
+          enum: [selection]
+        revision:
+          $ref: '#/components/schemas/CreativeRevision'
+        canvas_id:
+          type: string
+        document_node_id:
+          type: string
+        upload_id:
+          type: string
+          description: 已上传并校验的 R8 暂存清单 ID，原点为画幅左上角，未覆盖处分块缺省值为零
+          pattern: '^m2_[a-f0-9]{64}$'
+        width:
+          type: integer
+          minimum: 1
+          maximum: 20000
+        height:
+          type: integer
+          minimum: 1
+          maximum: 20000
+        layer_id:
+          type: string
+        face:
+          type: string
+          enum: [image, mask]
+        session_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        usage:
+          type: string
+          description: 默认仅限选区。只有摄影师主动选择时才可指定为参考用途
+          enum: [limited, reference]
+    CreativeImageInputRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - operation_id
+      - client_created_at
+      - payload
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        client_created_at:
+          type: string
+          format: date-time
+        payload:
+          $ref: '#/components/schemas/CreativeImageInputPayload'
+    CreativeImageInputResult:
+      type: object
+      additionalProperties: false
+      required: [input_id, expires_at]
+      properties:
+        input_id:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        forward:
+          type: object
+          additionalProperties: false
+          required: [revision, event_seq, manifest_root_id]
+          properties:
+            revision: {$ref: '#/components/schemas/CreativeRevision'}
+            event_seq: {type: string}
+            manifest_root_id: {type: string}
+    CreativeImageResolutionStartRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - operation_id
+      - client_created_at
+      - payload
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        client_created_at:
+          type: string
+          format: date-time
+        payload:
+          $ref: '#/components/schemas/CreativeImageResolutionStartPayload'
+    CreativeImageResolutionDecisionRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - operation_id
+      - client_created_at
+      - payload
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        client_created_at:
+          type: string
+          format: date-time
+        payload:
+          $ref: '#/components/schemas/CreativeImageResolutionDecisionPayload'
+    CreativeImageResolutionStartPayload:
+      type: object
+      additionalProperties: false
+      required: [at_revision, direction]
+      properties:
+        at_revision: {$ref: '#/components/schemas/CreativeRevision'}
+        direction: {type: string, enum: [undo, redo]}
+        run_id: {type: string}
+        key: {type: string}
+        plan_id: {type: string}
+        source_revision: {$ref: '#/components/schemas/CreativeRevision'}
+    CreativeImageResolutionDecisionPayload:
+      type: object
+      additionalProperties: false
+      required: [at_revision, action]
+      properties:
+        at_revision: {$ref: '#/components/schemas/CreativeRevision'}
+        action: {type: string, enum: [propose, delegate, revoke, keep_current, apply_proposal, manual, save_copy]}
+        run_id: {type: string}
+        region_input_id: {type: string}
+        strategy: {type: string, enum: [apply_proposal, keep_current, apply_destructive]}
+        candidate_root_id: {type: string, nullable: true, description: 手工合并或授权代办匹配的局部候选，空面显式传 null。}
+    CreativeImageResolutionResult:
+      type: object
+      required: [resolution_id, state, at_revision]
+      properties:
+        resolution_id: {type: string}
+        state: {type: string}
+        at_revision: {$ref: '#/components/schemas/CreativeRevision'}
+        written_revision: {$ref: '#/components/schemas/CreativeRevision'}
+        previous_revision: {$ref: '#/components/schemas/CreativeRevision'}
+        action_ids: {type: array, items: {type: string}}
+        layer_id: {type: string}
+    CreativeImageResolution:
+      type: object
+      required: [resolution_id, state, at_revision, event_seq, layer_id, face, reason, alignment_risk, strategies, base, current, proposal, dependencies]
+      properties:
+        resolution_id: {type: string}
+        state: {type: string}
+        at_revision: {$ref: '#/components/schemas/CreativeRevision'}
+        event_seq: {type: string}
+        layer_id: {type: string}
+        face: {type: string, enum: [attributes, image, mask]}
+        reason: {type: string}
+        alignment_risk: {type: boolean}
+        strategies: {type: array, items: {type: string}}
+        dependencies: {type: array, items: {type: string}}
+        base: {$ref: '#/components/schemas/CreativeImageState'}
+        current: {$ref: '#/components/schemas/CreativeImageState'}
+        proposal: {$ref: '#/components/schemas/CreativeImageState'}
+        pixel:
+          type: object
+          required: [base, proposal, head, intermediate, historyComplete, format, default, offset_x, offset_y, protections]
+          properties:
+            base: {type: string, nullable: true}
+            proposal: {type: string, nullable: true}
+            head: {type: string, nullable: true}
+            intermediate: {type: array, items: {type: string, nullable: true}}
+            historyComplete: {type: boolean}
+            format: {type: string, enum: [rgba8, r8]}
+            default: {type: integer, enum: [0, 255]}
+            offset_x: {type: integer}
+            offset_y: {type: integer}
+            protections: {type: array, items: {type: string}}
+    CreativeImageRunDecisionRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - operation_id
+      - client_created_at
+      - payload
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        client_created_at:
+          type: string
+          format: date-time
+        payload:
+          $ref: '#/components/schemas/CreativeImageRunDecisionPayload'
+    CreativeImageRunDecisionPayload:
+      type: object
+      additionalProperties: false
+      required: [run_id, plan_id, at_revision, event_seq, scope, action, keys]
+      properties:
+        run_id: {type: string}
+        plan_id: {type: string}
+        at_revision: {$ref: '#/components/schemas/CreativeRevision'}
+        event_seq: {type: string, pattern: '^(0|[1-9][0-9]*)$'}
+        action: {type: string, enum: [revert, reapply, keep, seal]}
+        scope: {type: string, enum: [run, entries]}
+        keys: {type: array, uniqueItems: true, maxItems: 5000, items: {type: string}}
+    CreativeImageRunDecisionResult:
+      type: object
+      required: [state, revision, event_seq, pending_count]
+      properties:
+        state: {type: string, enum: [sealed, kept, reverted, reapplied]}
+        revision: {$ref: '#/components/schemas/CreativeRevision'}
+        event_seq: {type: string}
+        pending_count: {type: integer}
+    CreativeImageRunPlan:
+      type: object
+      nullable: true
+      required: [keys, at_revision, expected]
+      properties:
+        keys: {type: array, items: {type: string}}
+        at_revision: {$ref: '#/components/schemas/CreativeRevision'}
+        expected: {type: object, additionalProperties: {type: string, nullable: true}}
+    CreativeImageRunEntry:
+      type: object
+      required: [key, target, name, change, status, blocked, restore, units]
+      properties:
+        key: {type: string}
+        target:
+          type: object
+          required: [kind]
+          properties:
+            kind: {type: string, enum: [layer, unit]}
+            layer_id: {type: string}
+            unit: {type: string, enum: [layers, canvas, meta]}
+        name: {type: string}
+        change: {type: string, enum: [added, removed, modified]}
+        status: {type: string, enum: [applied, kept, conflict, reverted, reapplied, pending]}
+        revision: {$ref: '#/components/schemas/CreativeRevision'}
+        decision_seq: {type: string}
+        action_ids: {type: array, items: {type: string}}
+        units: {type: array, items: {type: string}}
+        restore: {$ref: '#/components/schemas/CreativeImageRunPlan'}
+        blocked:
+          nullable: true
+          type: object
+          required: [reason, revision, actor_kind]
+          properties:
+            reason: {type: string, enum: [changed_by_others, restored_whole, hierarchy_not_restorable, later_action, history_gap]}
+            revision: {$ref: '#/components/schemas/CreativeRevision'}
+            actor_kind: {type: string}
+    CreativeImageRunChanges:
+      type: object
+      required: [type_key, document_id, run_id, current_revision, before_revision, revisions, entries, undo_all, event_seq, plan_id, pending_count, sealed, truncated]
+      properties:
+        type_key: {type: string, enum: [layered_image]}
+        document_id: {type: string}
+        run_id: {type: string}
+        current_revision: {$ref: '#/components/schemas/CreativeRevision'}
+        before_revision: {type: string, nullable: true}
+        revisions: {type: array, items: {type: string}}
+        entries: {type: array, items: {$ref: '#/components/schemas/CreativeImageRunEntry'}}
+        undo_all: {$ref: '#/components/schemas/CreativeImageRunPlan'}
+        event_seq: {type: string}
+        plan_id: {type: string}
+        pending_count: {type: integer}
+        sealed: {type: boolean}
+        truncated: {type: boolean}
+        next_cursor: {type: string}
+        preview: {$ref: '#/components/schemas/CreativeImageState'}
+    CreativeImageProtectionRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - operation_id
+      - client_created_at
+      - payload
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        client_created_at:
+          type: string
+          format: date-time
+        payload:
+          $ref: '#/components/schemas/CreativeImageProtectionPayload'
+    CreativeImageProtectionPayload:
+      type: object
+      additionalProperties: false
+      required: [revision, layer_id, face, evidence_id]
+      properties:
+        revision:
+          $ref: '#/components/schemas/CreativeRevision'
+        layer_id:
+          type: string
+        face:
+          type: string
+          enum: [image, mask]
+        evidence_id:
+          type: string
+    CreativeImageProtectionResult:
+      type: object
+      additionalProperties: false
+      required: [seq, revision]
+      properties:
+        seq:
+          $ref: '#/components/schemas/CreativeRevision'
+        revision:
+          $ref: '#/components/schemas/CreativeRevision'
     CreativeImagePreviewPayload:
       type: object
       additionalProperties: false
@@ -19033,7 +19976,7 @@ components:
         nullable: true
     CreativeDocumentOperation:
       type: object
-      description: 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 及以上在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。
+      description: 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。单操作 set_layer_pixels 或 set_mask_pixels 可附同操作、同面、同修订暂存的 evidence_id，过期返回 409 image_resolution_stale。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 及以上在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。
       required:
       - op
       properties:
@@ -19046,12 +19989,20 @@ components:
       required:
       - operations
       properties:
+        rebase_event_seq:
+          type: string
+          pattern: '^(0|[1-9][0-9]*)$'
+          description: 图像前向合并试算时的事件序号，提交时在锁内复核。
         expected:
           $ref: '#/components/schemas/CreativeDocumentExpectedUnits'
         expected_revision:
           allOf:
           - $ref: '#/components/schemas/CreativeRevision'
           description: 只用于整份 restore，预期的文档当前修订号；其他批次不得出现。
+        history_source_revision:
+          allOf:
+          - $ref: '#/components/schemas/CreativeRevision'
+          description: 图像个人撤销或重做的源动作版本，服务端在文档锁内从该动作事件起复查保护和读取依赖。
         operations:
           type: array
           minItems: 1

@@ -38,7 +38,7 @@ class ManualTicker implements Ticker {
   beats: { ms: number; fn: () => void; stopped: boolean }[] = []
   waits: number[] = []
   private long: (() => void)[] = []
-  after = () => () => {}
+  after: Ticker['after'] = () => () => {}
   /** Short pauses pass at once; the render timeout waits for expire(). */
   wait = (ms: number, signal?: AbortSignal) => {
     if (ms < renderTimeoutMs) { this.waits.push(ms); return Promise.resolve() }
@@ -656,9 +656,9 @@ test('peek hands over a loaded model at once, null for a failed one, nothing bef
   const glb = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
   const cache = new ModelCache((rev) => (rev === 'ccrv_ok' ? Promise.resolve(glb) : Promise.reject(new Error('404'))))
   assert.equal(cache.peek('ccrv_ok'), undefined)
-  const parts = await cache.load('ccrv_ok')
+  const parts = await cache.load('ccrv_ok', null)
   assert.equal(cache.peek('ccrv_ok'), parts)
-  await assert.rejects(cache.load('ccrv_gone'))
+  await assert.rejects(cache.load('ccrv_gone', null))
   assert.equal(cache.peek('ccrv_gone'), null)
   cache.clear()
   assert.equal(cache.peek('ccrv_ok'), undefined, 'cleared with the editor')
@@ -1268,4 +1268,97 @@ test('export_shots transparent_background override validation, effective payload
   assert.equal(bigPage.completes[0].payload.error?.code, 'host_error')
   assert.equal(bigPage.completes[0].payload.error?.message, '导出原图超过分镜上传大小上限')
   assert.deepEqual(bigPage.discarded, ['ccup_1'])
+})
+
+const imageJob = (id: string) => ({
+  id, canvas_id: 'origin', document_id: 'doc', revision: '12', kind: 'inspect_image' as const, input: {},
+  generation: 1, lease_token: 'opaque', lease_until: '2030-01-01T00:00:00Z', deadline_at: '2030-01-01T00:09:00Z',
+})
+
+test('场景与图像逐个轮换，关编辑器可继续，绘制状态在每次让行时读取', async () => {
+  const host = new FakeHost()
+  const deps = host.deps(), queue = ['i1', 'i2']
+  const order: string[] = []
+  const gate = deferred<void>()
+  let held = false
+  host.queue = [queued('s1'), queued('s2')]
+  deps.load = async () => ({
+    run: async job => { assert.equal(held, false); order.push(job.id) },
+    dispose: () => {},
+  })
+  const prefs: (string | undefined)[] = []
+  deps.images = {
+    claim: async doc => {
+      prefs.push(doc)
+      const id = queue.shift()
+      return id ? imageJob(id) : null
+    },
+    run: async (job, drawing) => {
+      held = true
+      order.push(job.id + String(drawing()))
+      await gate.promise
+      order.push(String(drawing()))
+      held = false
+    },
+  }
+  const launcher = new SceneJobLauncher(deps)
+  const close = launcher.preferImage('doc', () => true)
+  const stop = launcher.start()
+  await settle()
+  assert.deepEqual(order, ['s1', 'i1true'])
+  assert.equal(launcher.store.getState().holding?.id, 'i1')
+  close()
+  launcher.poke()
+  await settle()
+  assert.equal(host.claims.length, 1)
+  gate.resolve()
+  await settle()
+  assert.deepEqual(order, ['s1', 'i1true', 'false', 's2', 'i2false', 'false'])
+  assert.deepEqual(prefs, ['doc', undefined, undefined])
+  stop()
+})
+
+test('场景加载失败后图像仍能领取，空响应期间的多次唤醒合为一次，离开后停止', async () => {
+  const host = new FakeHost()
+  host.queue = [queued('s1')]
+  host.loadFails = true
+  const deps = host.deps()
+  let count = 0, runs = 0
+  const gate = deferred<void>()
+  deps.images = {
+    claim: async () => {
+      if (++count === 1) await gate.promise
+      return count === 2 ? imageJob('i') : null
+    },
+    run: async () => { runs++ },
+  }
+  const launcher = new SceneJobLauncher(deps)
+  const stop = launcher.start()
+  await settle()
+  launcher.poke()
+  launcher.poke()
+  gate.resolve()
+  await settle()
+  assert.equal(count, 3)
+  assert.equal(runs, 1)
+  assert.equal(host.loads, 1)
+  stop()
+  launcher.poke()
+  await settle()
+  assert.equal(count, 3)
+})
+
+test('only an explicit preview retry sends the clicked document and target once', async () => {
+  const calls: unknown[] = []
+  const launcher = new SceneJobLauncher({ ...new FakeHost().deps(), images: {
+    async claim(doc, revision) { if (revision) calls.push([doc, revision]); return null },
+    async run() { assert.fail('no job') },
+  } })
+  const stop = launcher.start()
+  launcher.retryPreview('doc', '17')
+  await settle()
+  launcher.poke()
+  await settle()
+  assert.deepEqual(calls, [['doc', '17']])
+  stop()
 })

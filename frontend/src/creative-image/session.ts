@@ -5,6 +5,8 @@ import {
   batchGetImageManifests,
   commandImageDocument,
   createImageManifest,
+  createImageInput,
+  protectImageStroke,
   lookupImageTiles,
   importImageSource,
   uploadMissingImageTiles,
@@ -23,7 +25,10 @@ import { resolveImportTiles } from './state/importTiles.ts'
 import { ImageCompositor } from './engine/compositor.ts'
 import { acquireSharedImageGpuDevice, releaseSharedImageGpuDevice } from './engine/device.ts'
 import { readPerformanceMode } from './engine/profile.ts'
-import type { LocalPublisher, TransformRenderer } from './state/localPixels.ts'
+import type { SharedSelection } from './state/editRegion.ts'
+import { localRaster, type LocalPublisher, type TransformRenderer } from './state/localPixels.ts'
+import { sha256Hex } from './workers/lti1.ts'
+import { coverageBytes } from './state/strokeCoverage.ts'
 import { pixelDraftStore } from './state/pixelDraft.ts'
 import { TileWorkerPool } from './workers/pool.ts'
 
@@ -36,7 +41,7 @@ const browserClock: SessionClock = {
   online: () => navigator.onLine,
 }
 
-function rasterPublisher(account: string, documentID: string, pool: TileWorkerPool): LocalPublisher {
+export function rasterPublisher(account: string, documentID: string, pool: TileWorkerPool): LocalPublisher {
   return async (raster, signal, status) => {
     const check = () => {
       signal.throwIfAborted()
@@ -64,6 +69,30 @@ function rasterPublisher(account: string, documentID: string, pool: TileWorkerPo
     }, signal)
     return { id, manifest: { bounds, tile_edge, pixel_format, tiles: slots } }
   }
+}
+
+// 发送前按独立快照上传。不会排入摄影师的命令队列或改变本地历史。
+export async function stageSharedSelection(
+  draft: SharedSelection, pool: TileWorkerPool, operationID: string, createdAt: string, signal: AbortSignal,
+  revision = draft.binding.revision,
+) {
+  const b = draft.binding
+  const active = AbortSignal.any([signal, draft.signal])
+  active.throwIfAborted()
+  const { width, height, tiles } = draft.raster()
+  const raster = await localRaster({ x: 0, y: 0, width, height }, tiles, 512, [], 'r8')
+  const publish = rasterPublisher(b.account, b.document, pool)
+  const { id } = await publish(raster, active, () => {})
+  active.throwIfAborted()
+  const result = await createImageInput(b.account, b.document, {
+    operation_id: operationID, client_created_at: createdAt,
+    payload: { kind: 'selection', revision, upload_id: id, width, height,
+      canvas_id: b.canvasID, document_node_id: b.nodeID, session_id: b.sessionID,
+      layer_id: b.layerID, face: b.face, usage: draft.usage },
+  }, active)
+  active.throwIfAborted()
+  if (currentAccount() !== b.account) throw new Error('账号已变化，请重新选择')
+  return result
 }
 
 const viewports = new WeakMap<TileWorkerPool, ImageCompositor>()
@@ -109,6 +138,32 @@ function browserTransport(account: string): ImageSessionTransport {
     batchGetManifests: (ids, signal) => batchGetImageManifests(ids, signal),
     command: (id, opID, createdAt, payload, keepalive, reader) =>
       commandImageDocument(account, id, opID, createdAt, payload, keepalive, reader),
+    mergeFace: async (id, revision, layer, face, root, signal) => {
+      const { forward } = await createImageInput(account, id, {
+        operation_id: crypto.randomUUID(), client_created_at: new Date().toISOString(),
+        payload: { kind: 'forward', revision, layer_id: layer, face, upload_id: root },
+      }, signal)
+      return forward
+    },
+    stageEvidence: async (id, key, created, target, e, signal) => {
+      const hash = await sha256Hex(coverageBytes(e.encoded))
+      signal.throwIfAborted()
+      const { input_id } = await createImageInput(account, id, {
+        operation_id: key, client_created_at: created, payload: {
+          kind: 'evidence', upload_id: 'cov_' + hash, coverage: e.encoded,
+          target_operation_id: target, revision: e.revision, read_revision: e.readRevision, sample_revision: e.sampleRevision,
+          face: e.face, layer_id: e.layerID, session_id: e.sessionID,
+        },
+      }, signal)
+      return input_id
+    },
+    protectStroke: async (id, key, created, e) => {
+      const result = await protectImageStroke(account, id, {
+        operation_id: key, client_created_at: created,
+        payload: { layer_id: e.layerID, face: e.face, revision: e.revision, evidence_id: e.inputID! },
+      })
+      if (BigInt(result.revision) < BigInt(e.revision) || !result.seq) throw new Error('笔迹回执无效')
+    },
     publishPreview: (id, opID, createdAt, uploadID, renderedRevision) =>
       publishImagePreview(account, id, opID, createdAt, {
         upload_id: uploadID,

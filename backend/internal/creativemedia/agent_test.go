@@ -54,7 +54,7 @@ func TestAgentImageReadsAuthorizedImmutableBytes(t *testing.T) {
 func TestAgentImageSendsAPreviewOfALargeImage(t *testing.T) {
 	f := setup(t)
 	// Noise compresses like a photograph, so the PNG is larger than its JPEG.
-	src := image.NewRGBA(image.Rect(0, 0, 900, 450))
+	src := image.NewRGBA(image.Rect(0, 0, 2400, 144))
 	seed := uint32(7)
 	for i := range src.Pix {
 		seed = seed*1664525 + 1013904223
@@ -89,6 +89,10 @@ func TestAgentImageSendsAPreviewOfALargeImage(t *testing.T) {
 	}
 	if _, format, err := image.Decode(bytes.NewReader(data)); err != nil || format != "jpeg" || handle.MIME != "image/jpeg" {
 		t.Fatalf("preview %s %v", format, err)
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width >= src.Bounds().Dx() || handle.PixelWidth != cfg.Width || handle.PixelHeight != cfg.Height {
+		t.Fatalf("sent %dx%d, labeled %dx%d: %v", cfg.Width, cfg.Height, handle.PixelWidth, handle.PixelHeight, err)
 	}
 	if int64(len(data)) != handle.ByteSize || handle.ByteSize > limit || fmt.Sprintf("sha256-%x", sha256.Sum256(data)) != handle.Digest {
 		t.Fatal("preview handle does not describe its own bytes")

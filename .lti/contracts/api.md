@@ -1049,7 +1049,7 @@ Idempotency-Key: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
 - **用途**：列出某次助手运行对一个场景改了哪些物件和设置，并给出每一处恢复到运行之前所需的 `restore_units`；已被别人改过的标为不可恢复。「恢复这一处」「撤销本轮」和助手撤回自己的改动共用这一份计算。
 - **消费者**：助手面板的本轮改动清单；`edit_scene` 的撤回操作在领域层调用同一函数，不经 HTTP。
 - **调用**：`GET /api/v1/creative/documents/{id}/run-changes?run_id=<run_id>`，只读。
-- **权限**：场景和运行都属于当前账号。
+- **权限**：场景和运行都属于当前账号。图像文档按下方独立分支处理。
 
 ### 请求
 | 字段 | 位置 | 类型 | 必传 | 说明 |
@@ -1100,6 +1100,24 @@ Idempotency-Key: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
 
 ### 兼容与变更
 首次定义（修订 v6）。修订 v7 补记 C3 实现时确定的第三种不可恢复原因、5000 条历史上限和多来源规则，与已交付的实现一致，接口外形不变。修订 v10（C5）：助手可以编组和改挂，`hierarchy_not_restorable` 扩展到改了父级或顺序的物件条目，接口外形不变。
+
+### 图像文档分支
+
+保持路由、参数和场景响应。核对账号、运行、项目、画布和文档关系，按真实 type_key 分发。图像分支增加 type_key=layered_image、current_revision、可空 before_revision（首个写入前一版）及 truncated。无写入时 revisions 为空数组、undo_all 和 before_revision 为 null。entries 可含在途及纯决定。另返 event_seq、plan_id 与 pending_count。target 为 {kind:"layer",layer_id} 或 {kind:"unit",unit:"layers"|"canvas"|"meta"}。层级依赖合并显示，图像面、蒙版面及属性按真实写入单元计算。每项增加唯一字符串 key。blocked 沿用上表，图像分支的 restore 与 undo_all 为 {keys,at_revision,expected} 或无安全方案时为 null。keys 是组成该恢复操作的条目键数组，at_revision 是清单对应的当前修订字符串，expected 是各依赖单元的预期版本。来源版本按单元由服务端重算。原接口无类型字段仍按场景解码。
+
+POST /api/v1/creative/documents/{id}/image-run-decisions 沿用 manual_write、creativeops 幂等信封。payload 例 {"action":"revert","scope":"entries","run_id":"ccrn_example","keys":["act_9_1_opacity"],"plan_id":"plan_9","at_revision":"9","event_seq":"23"}。字段均必填。action 为 revert、reapply 或 keep。scope=entries 须指定已读取的唯一非空键集合。scope=run 撤回要求完整清单，允许仅有在途任务时 keys=[]。不含冲突的批量子集必须明示范围，不能冒充整轮成功。存在冲突时先解决或选择明确子集，可单独用 action=seal、scope=run、keys=[] 阻止在途采用而不撤已写入内容。服务端按账号、文档、运行、修订、事件序号和计划验证，不接受客户端任意指定来源。助手调用同一内部用例，不能通过普通图像操作伪造决定。
+
+锁定文档，复核计划，先封闭对应写入权。若需变更图像，以服务端计算的 expected 经 CommandInTx 组合多来源为一个新修订，任何失败整体回滚。纯保留、封闭和无画面变化的决定只写事件和回执，不能调用会生成修订的命令。200 例 {"state":"sealed","revision":"9","event_seq":"24","pending_count":0}。若完成在先，原计划过期，409 image_resolution_stale 并重读，不谎报已撤回。失效、整份恢复或拓扑无法拆分标明原因。超过 5000 条历史标 truncated，禁止不完整反向操作，仍可封闭在途任务。画布上已导出的节点不随图像撤回删除。
+
+图像条目的 key 由服务端稳定标识原始动作组与独立影响范围，不以图层 ID 单独去重。可选 status 为 applied（省略时的默认值）、kept、conflict、reverted、reapplied 或 pending。可附 action_ids、原因、受影响区域和关联决定的 seq。被撤回的条目保留，不能仅因净差为空而丢失。重新应用与保留均走决定入口。默认只展示当前可安全操作的键及其影响，明确列出不包含的条目，拒绝静默部分成功。整轮撤回使用 scope=run，要求完整计划并在同一事务封闭这次运行针对该文档的后续写入，撤销未采用任务的采用权。部分撤回仅封闭依赖所选目标的旧步骤。锁内校验后才可落版，未写已取消也记录决定。
+
+GET /api/v1/creative/documents/cwdoc_example/run-changes?run_id=ccrn_example → 200
+
+~~~json
+{"type_key":"layered_image","run_id":"ccrn_example","document_id":"cwdoc_example","revisions":["9"],"before_revision":"8","current_revision":"9","event_seq":"23","plan_id":"plan_9","pending_count":0,"truncated":false,"entries":[{"key":"act_9_1_opacity","target":{"kind":"layer","layer_id":"lyr_0123456789ABCDEFGHIJK"},"name":"背景","change":"modified","restore":{"keys":["act_9_1_opacity"],"at_revision":"9","expected":{"layer:lyr_0123456789ABCDEFGHIJK":"9"}},"blocked":null}],"undo_all":{"keys":["act_9_1_opacity"],"at_revision":"9","expected":{"layer:lyr_0123456789ABCDEFGHIJK":"9"}}}
+~~~
+
+无权或对象不匹配按既有 404 not_found，缺参数 400 validation_failed。写时目标发生变化按文档 409 冲突返回，重读清单后再选择。
 
 ## 导出分镜
 
@@ -2627,7 +2645,7 @@ Content-Type: application/json
 
 ### 用途与输入
 
-`generate_node`、`compress_image`、`write_model`、`export_shots` 四个工具新增可选 `run_in_background`，布尔类型且不可为 null，省略等同于 `false`。`render_view` 不支持后台：截图是给助手当场看的，它的前台等待同样停靠、释放会话槽位。其余字段沿用各工具既有定义。未声明该字段的工具（含 `render_view`）携带该字段返回现有工具参数错误，源业务操作未提交。
+`generate_node`、`compress_image`、`write_model`、`export_shots`、`pose_character` 及图像的 `paint_image`、`transform_image_layer`、`export_image` 支持可选 `run_in_background`，布尔类型且不可为 null，省略等同于 `false`。`render_view`、`inspect_image` 和 `edit_image_doc` 不支持后台：截图是给助手当场看的，它的前台等待同样停靠、释放会话槽位。其余字段沿用各工具既有定义。未声明该字段的工具（含 `render_view`）携带该字段返回现有工具参数错误，源业务操作未提交。
 
 | 工具 | 已受理任务 | 前台结果的内容 |
 |---|---|---|
@@ -2636,6 +2654,8 @@ Content-Type: application/json
 | `write_model` | 场景烘焙 | `sceneToolResult` 的烘焙分支，成功含对象和内容修订，失败含原因或冲突 |
 | `render_view`（仅前台） | 场景截图 | `sceneToolResult` 的截图分支，成功含截图修订、所见场景修订和尺寸等事实 |
 | `export_shots` | 场景导出 | `sceneToolResult` 的导出分支，成功含创建节点和所见场景修订 |
+| `pose_character` | 场景摆姿 | 同「助手角色摆姿工具」的结果 |
+| `edit_image_doc`（需要页面时仅前台）、`paint_image`、`transform_image_layer`、`export_image`、`inspect_image`（仅前台） | 图像客户端任务 | 见「图像助手工具」的分支结果 |
 
 - 前台在任务和采用有结论后返回。同步参数拒绝及无需启动任务的直接结果走既有工具结果。后台受理后立即返回 `{"task_handle":"cctask_5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f","state":"running"}`。原工具调用已转后台时，用相同结构返回并附 `"detached":true`。
 - 工具重放沿用同一受理身份。前台等待及后台通知使用同一领域结果。取消时前后台都报 `state: "cancelled"`。**语义变化**：生成被取消时前台原来报 `failed`，本次改为 `cancelled`；消费者只有助手模型和本仓库前端卡片，同版本上线。生成 `succeeded` 不等于采用成功，只有 `apply_state:"applied"` 表明画布采用了结果。
@@ -2674,7 +2694,7 @@ Content-Type: application/json
 | `revision` | CreativeRevision | 是 / 否 | 任务版本，合并时按版本排序 |
 | `result` | JSON object | 终态必返 / 否 | 与 tool_key 匹配的终态工具结果，执行中省略 |
 | `finished_at` | RFC 3339 datetime | 终态必返 / 否 | 服务端确定结果时间 |
-| `tool_key` | enum | 是 / 否 | 对应五个工具；`render_view` 只会以前台出现 |
+| `tool_key` | enum | 是 / 否 | 沿用「助手耗时工具任务与完成通知」的全部工具键。`render_view`、`inspect_image` 和 `edit_image_doc` 仅前台，禁止转后台 |
 | `run_id` | string | 是 / 否 | 来源运行 |
 | `tool_step_id` | string | 是 / 否 | 对应原工具卡片 |
 
@@ -2687,7 +2707,7 @@ Content-Type: application/json
 | 400 | `validation_failed` | 键、句柄或信封不合法。修正请求 |
 | 401 / 403 | 认证或创意权限错误 | 会话失效或账号能力不足，重新登录或恢复权限 |
 | 404 | `not_found` | 句柄缺失或属于其他账号，放弃本次操作 |
-| 409 | `creative_run_state_conflict` | 来源运行已停止且任务仍为前台，或取消对象尚未转后台。重读卡片 |
+| 409 | `creative_run_state_conflict` | 来源运行已停止且任务仍为前台、工具禁止转后台，或取消对象尚未转后台。重读卡片 |
 | 409 | `idempotency_conflict` / `creative_operation_expired` | 键用于另一请求或回执超期，按创意操作公共约定处理 |
 | 5xx | 通用服务错误 | 重读卡片或以同一信封重放 |
 
@@ -3915,6 +3935,17 @@ Content-Type: application/json
 {"error":{"code":"creative_document_conflict","message":"文档已被修改","details":{"conflicts":[{"unit":"layer:lyr_0123456789ABCDEFGHIJK","expected_rev":"8","current_rev":"10"}]}}}
 ```
 
+### I5 写入证据
+
+新页面在操作信封的图像专属操作内可附 evidence_id。它来自下文 image-inputs 的 evidence 用途，服务端将压缩覆盖、读依赖和原版本与真实写入核对。普通文档命令的 expected 保持原样。无像素差但存在明确人工覆盖时，POST /api/v1/creative/documents/{id}/image-protections，沿用 manual_write、操作信封和原操作的幂等身份。payload 如 {"revision":"9","layer_id":"lyr_0123456789ABCDEFGHIJK","face":"image","evidence_id":"input_cover"}。四项必填，face 为 image 或 mask。账号、文档、版本和目标核对通过后，锁内只追加保护事件，返回 200 {"seq":"23","revision":"9"}，无空修订。过期或重叠返回 409 image_resolution_stale，需重读或恢复。保护与图像写入互斥结算，重复请求只给原回执。
+
+### I5 代码作画兼容与摄影师重画
+
+image_render=paint-v1 继承 adjustments-v2。含来源的当前、历史、局部读取和写入、恢复、预览、导出均检查能力，旧页面返回 426 image_reader_upgrade 并保留草稿。不含来源时照旧。旧命令不能注入来源。普通像素命令由服务端同步维护 clean。改变画布规格、基底定位或手绘后，原地重画须拒绝，面板提供另建层并保留原层。
+
+- GET /api/v1/creative/documents/{id}/paint-source?revision=8&layer_id=lyr_0123456789ABCDEFGHIJK&image_render=paint-v1。三个查询项必填，可选 face 默认 image，mask 读取蒙版来源。修订号为正十进制字符串。沿用文档读取和展示权限，返回 200，字段如 {"face":"image","output_key":"default","code":"export default () => [{op:'fill',color:16777215,opacity:1}]","seed":42,"rng_version":1,"canvas":{"width":800,"height":600},"base":{"x":0,"y":0},"params_schema":{},"params":{},"initial_params":{},"brushes":[],"version":1,"clean":true}，源码只读。canvas 为初始画幅，base.x、base.y 为原始图层偏移（整数像素），非空基底另含 manifest_root_id、pixel_bounds，按本版持有和既有分块票据读取。蒙版基底声明 default，若有范围限制另返 coverage_root_id 与原始坐标。仅可信渲染端持有该引用，绘画 Worker 只得到初始画幅等非像素输入。无权读取或持有不匹配返回 404 not_found。
+- 摄影师调参由本地同一隔离宿主执行，候选按普通图像上传流程提交。沿用 commands 写入信封、manual_write 和 expected 校验。新增操作示例 {"op":"repaint_layer","id":"lyr_0123456789ABCDEFGHIJK","params":{"gain":0.4},"manifest_root_id":"image_manifest_example","pixel_bounds":{"x":0,"y":0,"width":512,"height":512}}。必填字段如例，根和边界沿用 set_layer_pixels。可选 face 默认 image，mask 分支改用 R8 候选、原默认色和蒙版依赖。按来源键与面只替换指定输出。图像与蒙版或多层联合重画时每个 repaint_layer 附相同 output_group_id 与各自 output_key，按一次批命令共同校验并提交，禁止部分重画或覆盖后来手绘。可另传 new_layer_id 创建独立像素层，按同级剪贴链顶插入，检查 layers。参数必须完整匹配原定义。恢复初值以 initial_params 重画。校验原层、画布、图像面和锁，目标不适配拒绝整批。成功回执与 set_layer_pixels 一致，409 冲突须重读。已标脏的来源只能另建层，画布尺寸变化时保留原坐标并按新画布裁边。参数错误按既有文档命令返回 400。
+
 ## 上传像素分块
 
 批量查缺从 256 个哈希一批起步，按认证账号返回可用、需补传或仍在验证状态。服务端分配作用域和有效期，客户端多 Worker 池可并行直传暂存。验证固定头、声明实长、解码后像素哈希、透明 RGB、边长、单块上限；压缩流逐步解到固定容量。并发同哈希只允许一个已计费实体，失败或重复会话释放其预留；过期或已进入删除态必须重新取得可用块。普通图片 MIME 上传入口继续使用现有白名单。
@@ -4137,3 +4168,78 @@ Content-Type: application/json
 
 ### 兼容与变更
 纯扩展，向后兼容：`api/openapi.yaml` 仅在 `CreativeGenerationParameter` 新增可选属性 `modes?: string[]`（旧图像模型不输出该字段，响应字节不变），旧客户端与既有生图调用不受影响；新增 `generation_mode` / `duration` 参数键与 `aspect_ratio = "adaptive"` 取值已同步适配前端参数面板与内置助手工具描述。
+
+---
+
+## 图像助手工具
+
+内置工具 v1，由 creativeagent 在已授权运行中调用。CreativeAgentRunPayload 新增可选 image_context，例如 {"document_id":"cwdoc_example","revision":"8","layer_ids":[],"target":"image"}。四项必填，依次为当前文档、已确认修订、不同的所选层 ID 数组、image 或 mask。mask 须唯一选中带蒙版的层。与 scene_context 互斥。不传仍兼容画布入口。服务器验证当前画布文档节点与选层关系。仅冻结提示，写入依据必须来自实际读取。空白起草仍经正常发送与同意流程。
+
+所有调用必传非空 document_id，除 read_image_doc 外必传 based_on_revision（最近一次有效读取的正十进制修订字符串）。不接受未知字段和 null，已有操作明确允许的 null 除外。账号、作者、运行、步骤由服务端注入，要求匹配项目、画布及可读文档，写入另验运行权限、项目可写及锁。助手只使用当前作用域可见资源。每次模型派发均按「账号外发同意」锁序复核当前同意、数据类别、可读范围、展示权和视觉能力，含压缩、重试、回看和通知。拒绝时不得发送受限上下文。无视觉能力只投影结构，禁用回看。永不下发像素根地址、凭据或隐含授权。
+
+| 工具 | 其余输入 | 成功输出 |
+|---|---|---|
+| read_image_doc | 可选 include_preview 布尔默认 false，layer_ids 非空唯一数组限定参数详情 | document_id、revision、canvas、layers（树关系、属性、蒙版和调整参数）、changes_since_last_write。可用时附 preview_revision、preview_content_revision_id 和是否落后。未写过返回空变化数组。长参数按层取详情，LUT 只投影规格和摘要 |
+| edit_image_doc | 必传 operations，1–64 项，支持下方完整操作目录。单项 revert_run、reapply_run、resolve_conflict 不得混批 | 持久操作返回 written_revision、layer_ids、action_ids。临时操作返回 context_id 和选择摘要或采样值，不改文档版本。冲突返回原因和 resolution_id |
+| paint_image | 必传 code、params_schema、params、seed（无符号 32 位整数），见绘画分支。可选 layer_id，省略则新建。指定层须为无变换、非锁定的普通像素层 | written_revision、layer_id，分层时另含 layer_ids。画笔定义由平台解析冻结 |
+| transform_image_layer | 必传 layer_id，scale_x、scale_y 为正有限倍数默认 1，rotation_deg 顺时针度数默认 0。以当前层中心为默认轴，可传画布像素偏移 dx、dy 和 pivot（[x,y]，换算成同一采样网格上的平移），按手工规则联动蒙版。拒绝空变换及超限 | written_revision、layer_id |
+| inspect_image | 可选 view 取 composite（默认）、layer、mask，后两者必传已读 layer_id。可选区域 rect（x、y、width、height 为整数，画幅内正尺寸，默认全图），可选正数 zoom 默认 1，输出等比限制长边 2048 | rendered_revision、rect、width、height、content_revision_id，仅供获准回看 |
+| export_image | 必传 mode（new_node、writeback_source）及 format，编码、透明铺底与来源预期遵循「导出图像文档」，写回须有明确目标 | rendered_revision、node_id、content_revision_id、actual_format 和适用的 matte_color |
+
+### 回看定位与跨层参考
+
+读取结构提供图层在画幅上的存储边界 canvas_bounds。向模型交付回看或概览时，按实际发送的图片尺寸标注范围与版本，压缩前的渲染尺寸仅描述渲染。inspect_image 可请求 grid 百分比刻度和 measure 原分辨率测量。仅对回看副本叠加刻度，按区域内非零透明度或蒙版值报告紧边界和加权质心。可传 align_to 画幅像素点计算建议位移，不自动修改。选择摘要可附覆盖度质心。微调仍需重读、核权和现有编辑命令。
+
+paint_image 允许 coordinate_space 为 normalized，点和渐变端点按参考区域 0 到 1 换算，半径始终用像素。默认 pixel 维持画幅坐标。reference_rect 为画幅内的像素矩形，默认全图。anchors 提供不重名的参考点，所有输出层共用。新绘画来源冻结定位信息，后续可用 reuse_layout_from 引用已读且未失效的同文档绘画层。已变换、已移动或人工修改的来源不能静默复用。定位信息不授予写权限，不得扩大选区范围。
+
+### 破坏性操作和成片交付
+
+删除裁外像素、删除或合并原层、应用或删除已有蒙版、固定变换、整份恢复及写回来源需要授权。默认保留原层与裁外内容。助手面板在计划中列出具体目标和副作用，摄影师按该计划授权，提交时复核版本、范围和锁。复用下文 decisions 的 delegate 和 revoke 及单次消费约束，strategy=apply_destructive，计划给出受影响的完整目标集合和参数摘要，服务端按同账号、运行、步骤及计划核验。未确认只返回待审计划，不得由模型自报同意或将 destructive 标志设为 false 绕过。已有明确授权不重复打断。
+
+透明图导出 JPEG 必须明确给定 matte_color 且经摄影师确认。由服务端按实际编码与魔数核验，返回 actual_format 和适用的 matte_color，WebP 回落 PNG 时采用前显示实际格式，禁止以错误扩展名交付。格式或落点发生变化不能沿用旧的写回授权。
+
+### 统一编辑目录和上下文
+
+轻量命令直接进入图像领域。需要页面的 edit_image_doc 作为同名工具任务前台等待，拒绝后台参数和转后台。按读到的目标、会话上下文与能力决定分支。每项必传 op，按所选操作携带目标和参数。值域、坐标、舍入、默认值及非法组合沿用相应的人工编辑操作。写入结果按实际改动生成，禁止模型提交根 ID 或伪造修订。复合批次按顺序在隔离副本求值，引用本批新增层用局部键，最终压成一次合法文档操作，不能表示时预检拒绝并明确拆分点，不得部分提交。
+
+| 操作范围 | 输入与行为 |
+|---|---|
+| 上下文 | set_context 选层、目标面、工具设置、颜色或视口。select 以 rect、ellipse、lasso 或显式共享的 input_id 建选区，含替换、增、减、交、羽化、反选、全选、取消及会话撤销重做。sample 按坐标、来源及平均范围取色。只改当前运行在该文档的独立状态 |
+| 文档与图层 | 读取目录、版本对比，按权限新建或打开、置入获准素材。文档内操作包括 rename、place、crop、resize_canvas、translate、add_layers、update_layers、duplicate_layers、remove_layers、reparent_layers、group、ungroup、merge。包括剪贴、颜色标记、锁定、混合模式、中性色、填充、调整、链与组移动、保留或删除裁外像素、向下/所选/可见合并。新建与整份恢复分别走已有画布和文档专用入口，整份恢复须摄影师明确确认 |
+| 图像与蒙版 | mask 支持从选择创建、显示、启用、参数、应用、删除及反相。brush、erase、dodge、burn、fill、bucket、gradient、invert、transform、repaint 结合目标层与面、选区、采样源、笔尖、轨迹及对应工具参数。纯平移不重采样，像素层缩放旋转沿用 transform_image_layer。多选与组移动按手工计划整体提交，不能将共轴变换拆成各层独立绕中心旋转。复用手工支持矩阵，不强行为不支持的目标扩权 |
+| 调整与资源 | 18 类调整逐项遵循「图像文档」版本 1 的完整设置，含色温、锐度、锐化蒙版、分通道与可移动色标。LUT 用已授权的 input_id 或合法表，禁止本机路径。已有资产引用先按复制语义校验 |
+| 协同 | revert_run / reapply_run 使用同对话 run_id 和已读清单键。resolve_conflict 使用 resolution_id 与选定策略，写操作走下方权限检查。查看历史不改变摄影师视口 |
+
+image_context 可再带显式分享的 selection_input_id。发送前可见的「仅限选区」默认开启。服务端从摄影师的选择生成不可放宽的范围上限，固定账号、文档、画幅、目标、R8 范围和授权批次。只分享形状作参考须摄影师清楚选择。范围继承到重试、运行续接、后台及所有修改入口，签发记录不能由模型重写。取消、反选、改选层或跨工具都不能扩大上限。以最终画布坐标求授权上限和工具覆盖的交集，已加载同一羽化形状时取最小值，不重复乘同一软边。任何零覆盖处保持原始 RGBA。禁止无法证明最终影响范围的组结构和整层属性变更、整份恢复及改变坐标的操作。可使用效果层配受限蒙版，前提是宿主和服务端可验证该层合成范围、不改既有剪贴关系，且无向外扩散的后续效果。否则只提供受限预览或重新请求授权，不提交。运行中的 context_id 绑定文档、运行及递增上下文版本。读、改、回看串行核对期望上下文，接受时冻结快照，重放复用已接受的输入。新运行默认空选择。没有选区和空覆盖度分开，后者不得退化为全选。示例 edit_image_doc({"document_id":"cwdoc_example","based_on_revision":"8","operations":[{"op":"select","shape":"rect","rect":{"x":20,"y":30,"width":80,"height":64},"mode":"replace"}]}) → {"context_id":"ctx_1","selection":{"empty":false,"bounds":{"x":20,"y":30,"width":80,"height":64}}}。
+
+绘画、变换和导出可选 run_in_background，默认 false。所有客户端任务终态含 state。inspect_image 即使传 false 也拒绝该字段。工具卡片、转后台与取消沿用「耗时工具的等待参数与结果」「转后台与取消后台任务」及既有事件。场景行为不变。
+
+示例 read_image_doc({"document_id":"cwdoc_example"}) → {"document_id":"cwdoc_example","revision":"8","canvas":{"width":800,"height":600},"layers":[],"changes_since_last_write":[]}。paint_image({"document_id":"cwdoc_example","based_on_revision":"8","code":"export default () => [{op:'fill',color:16777215,opacity:1}]","params_schema":{},"params":{},"seed":42}) → {"state":"succeeded","written_revision":"9","layer_id":"lyr_0123456789ABCDEFGHIJK"}。同层并发修改返回 {"status":"conflict","units":["layer:lyr_0123456789ABCDEFGHIJK:pixels"],"revision":"10"}。重新读取后才能重新规划。参数拒绝不入队，无权限、外发被撤回分别沿用运行门禁，锁定、失租、超限、编译失败按原因返回可读诊断，不带图片或代码。
+
+### 协同事件与冲突解决
+
+read_image_doc 可带 after_event（非负十进制字符串）。返回 events、next_event、has_more 及 history_gap。按文档 seq 升序每页最多 100 项。服务端依据实际确认的连续读取位置推进游标，客户端跳页、过期响应、工具失败或压缩不代表已读。read_image_doc 可选 changes_run_id 和不透明 cursor，返回与 run-changes 同源的 plan_id、event_seq、current_revision、pending_count、稳定条目键、状态、依赖、阻塞原因、next_cursor 及读取凭据 read_token。例 {"document_id":"cwdoc_example","changes_run_id":"ccrn_example"}。每页最多 100 项，按固定计划分页，同对话范围内按实际交付的键登记读取证据。revert_run 与 reapply_run 必须提交计划、凭据、scope 和 keys，服务端核对已读范围，整轮需完成连续分页。过期时重取。不能用仅有层 ID 的摘要推断第二次调色。包括 actor、kind、revision、可选 run_id、action_ids、target_action_ids、区域和原因。未传游标时从上一次已确认读取处开始。保留 changes_since_last_write 兼容摘要。截断需分页或重新读取，过期游标不可视为没有变化。
+
+以下新增路由位于 /api/v1/creative/documents/{id}，要求同账号同项目的文档权限，写入按已有 creativeops 操作信封和幂等规则。字段非空，未注明可选的字段必填。摄影师决策需要 manual_write，助手通过内部工具适配器调用，不能给自己授权。
+
+- POST /image-inputs 以 kind（selection、evidence、asset 或 lut）、revision 和已验证暂存 upload_id 或受权资产引用换取 input_id 和 expires_at。evidence 需绑定操作 ID 和目标，按「I5 写入证据」移交历史持有。选择还需画幅与 R8 覆盖度，禁止越界和类型替换。无权 404 not_found，过期或版本不符 409。
+- GET /image-resolutions/{resolution_id} 返回目标、版本、依赖摘要、原因、允许的策略及按展示权发放的三个版本和冲突掩码的短期读取引用。只展示获准区域，失权不再签发。没有安全候选时只给重新规划或另存的入口。
+- POST /image-resolutions/{resolution_id}/decisions。payload 示例 {"action":"delegate","at_revision":"15","run_id":"ccrn_example","region_input_id":"input_eyes_excluded","strategy":"apply_proposal"}。action 为 propose、delegate、revoke、keep_current、apply_proposal、manual 或 save_copy。at_revision 必填。delegate 还要求受托运行、冻结范围和策略。manual 需本地涂抹的候选引用。成功 200 返回 {"resolution_id":"res_example","state":"delegated","at_revision":"15"}，实际写入另给 written_revision 和 action_ids。每个方案另绑定服务端生成的事件高水位、候选摘要、目标定位、范围与策略。采用前在文档锁内检查新增事件及当前依赖，拒绝只靠 at_revision 判断新鲜度。授权仅限该冲突、指定区域与操作，服务端核对候选差异，拒绝出界或更换目标。撤销、超时、权限变化或计划过期即失效。错误 409 image_resolution_stale 时刷新比较，授权不足 403，失败无部分采用。
+- 既有图像命令和助手任务冲突或需要预先授权时返回 resolution_id。策略 apply_destructive 的计划由工具预检产生，action=delegate 绑定目标集合，整层操作无需 region_input_id，受限区域模式禁止升级为整层操作。采用候选通过与人工相同的操作校验。无覆盖的建议可先预览。排除区由可信交互从冲突遮罩减去，授权以固定 R8 上限保存。局部解决只允许从已审阅的候选与当前结果之间选择。软边反向操作按有效覆盖在预乘色和 alpha 上插值，蒙版按单通道插值，沿用现有编辑器的量化规则。0 保留原始字节，255 取完整候选，半透区按相同算法核验，防止重复羽化。透明像素保留原始四通道，视觉差异可隐藏完全透明的颜色噪声。模型文字、工具参数或沙箱输出均不能代替摄影师授权。授予前的图像回看仍须通过外发门禁。
+
+## 图像客户端任务
+
+登录页面在 /api/v1/creative 下调用。校验账号、项目、画布、文档及执行权限，所有对象拒绝额外字段及 null。操作按会话、代次和任务身份去重，复用平台错误信封。时间为 RFC3339。任务输入与输出引用「图像助手工具」「图像文档客户端任务」，不接受客户端指定作者或目标修订。
+
+| 方法与相对路径 | 必填输入 | 成功 200 |
+|---|---|---|
+| POST /image-jobs/claim | session_id 非空字符串，kinds 非空渲染工具名数组，image_render 为 paint-v1。仅声明 positioning=true 的页面可以领取需区域坐标、锚点、刻度或测量能力的任务。scope=account 或旧版非空 canvas_id 二选一。前者按登录账号领取，后者只领指定画布。可选 document_id 优先当前文档 | {job:null} 表示无可领项，否则 job 含 id、kind、canvas_id（任务原画布）、document_id、revision、input、generation（正整数）、lease_token、lease_until、deadline_at。input 只含该类执行所需的冻结参数和目标，源码仅给认领者 |
+| POST /image-jobs/{id}/lease | session_id、generation、lease_token | lease_until |
+| POST /image-jobs/{id}/complete | 同续租，另传唯一分支 result 或 error。edit_image_doc 的 result 为操作序号对应的图像、蒙版或临时上下文候选，按冻结目标与允许的结果类型复核。作画 result 含 manifest_root_id 和 pixel_bounds，多层回包按局部键返回图像与可选蒙版清单，变换含按 I1 计算的 transform_source、pixel_bounds 与联动蒙版候选（需要时），回看及导出含 upload_id。请求开启原分辨率测量的回看另含 measurement，空区域显式标空，否则须给出区域内边界及质心。仅接受有界数值，不得用作写入依据。error 含 code 与最多 2000 字符的 message，绘画可附受限的 field 指令路径。只向助手反馈白名单原因和校验后的路径，不转发页面错误原文 | id、state、终态摘要 result。服务端校验目标、候选、类型、尺寸、资源上限与依赖后才采用 |
+| GET /documents/{id}/image-jobs | 文档 ID | jobs 数组，仅未结束任务的 id、run_id、kind、state、revision、可选 layer_id，不含凭据、输入和代码 |
+
+claim 的 kinds 另可带 refresh_preview。它返回同一领取结构，id 使用 cipreview_ 前缀，revision 为认领时冻结的目标版本，input 为空对象。续租和完成沿用相同端点，以预览请求表中的会话、代次和令牌核验，仅接受对应版本的预览 upload_id 或错误。通过校验的响应为 {"id":"cipreview_example","state":"succeeded","result":{"rendered_revision":"9"}}。成功请求用短期操作回执重放。旧租约不能删除较新请求。此分支不进入助手活动层列表。
+
+工作区与 3D 场景共用同账号的串行调度，切换画布时继续执行，原画布、原文档及版本以服务端冻结记录为准。通知只唤醒同账号页面，不广播输入。
+
+例如 POST /image-jobs/claim 发送 {"scope":"account","session_id":"page_a","kinds":["inspect_image"],"image_render":"paint-v1"}，收到 {"job":null}。POST /image-jobs/cijob_example/lease 发送 {"session_id":"page_a","generation":1,"lease_token":"opaque"}，成功返回 {"lease_until":"2026-12-16T12:00:30Z"}。已失租返回 409，错误码 image_job_lease_lost，页面释放资源并放弃候选。未知任务或越权 404 not_found，畸形输入 400 validation_failed。已接受任务的业务冲突写入 failed 结果，包含冲突单元，原请求重试读回相同结果。网络错误只重放同一完成请求。无任务的页面等下一次通知、重新聚焦或重连，不轮询。

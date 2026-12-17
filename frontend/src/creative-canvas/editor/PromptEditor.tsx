@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom'
 import { ChevronRight, Library } from 'lucide-react'
 import { ReferenceContent, ReferencePreview } from './ReferencePreview.tsx'
 import { contentText } from './content.ts'
+import { maxSceneRefs } from './agentReferences.ts'
 import {
   cleanMentions,
   limitPrompt,
@@ -47,6 +48,8 @@ export type PromptEditorHandle = {
 }
 // 第一级菜单里的场景：画布上的场景节点。选中后展开物件列表。
 export type SceneMenuItem = {
+  image?: true
+  current?: () => import('./ScenePicker.tsx').SceneObjects
   documentID: string
   title: string
   disabled?: boolean
@@ -63,14 +66,16 @@ type MenuItem = {
 // 菜单按类型分组，组内画布上选中的排前面。
 const groups: { name: string; kinds: (kind: string) => boolean }[] = [
   { name: '场景', kinds: (kind) => kind === 'scene' },
+  { name: '图像文档', kinds: kind => kind === 'layered_image' },
   { name: '图片', kinds: (kind) => kind === 'image' },
   { name: '文本', kinds: (kind) => kind === 'text' },
   {
     name: '其他',
-    kinds: (kind) => !['scene', 'image', 'text'].includes(kind),
+    kinds: (kind) => !['scene', 'layered_image', 'image', 'text'].includes(kind),
   },
 ]
-type Expanded = {
+type Expanded = SceneMenuItem & {
+  mask?: true
   key: string
   documentID: string
   title: string
@@ -146,10 +151,10 @@ export default forwardRef<PromptEditorHandle, Props>(function PromptEditor(
   const needle = (query ?? '').trim().toLowerCase()
   const menu = [
     ...(scenes ?? []).map((scene): MenuItem => ({
-      key: `scene:${scene.documentID}`,
-      title: scene.title || '未命名场景',
-      kind: 'scene',
-      label: '场景',
+      key: `${scene.image ? 'image' : 'scene'}:${scene.documentID}`,
+      title: scene.title || (scene.image ? '未命名图像文档' : '未命名场景'),
+      kind: scene.image ? 'layered_image' : 'scene',
+      label: scene.image ? '图像文档' : '场景',
       scene,
       disabled: scene.disabled,
     })),
@@ -272,13 +277,13 @@ export default forwardRef<PromptEditorHandle, Props>(function PromptEditor(
     if (expand)
       setExpanded({
         key: item.key,
-        documentID: item.scene.documentID,
-        title: item.scene.title,
+        ...item.scene,
         initial: [],
         fromMenu: true,
       })
     else
       insertScene({
+        ...(item.scene.image && { image: true }),
         documentID: item.scene.documentID,
         title: item.scene.title,
         objectIDs: [],
@@ -315,6 +320,9 @@ export default forwardRef<PromptEditorHandle, Props>(function PromptEditor(
       documentID: scene.documentID,
       title: scene.title,
       initial: scene.objectIDs,
+      image: scene.image,
+      mask: scene.mask,
+      current: scenes?.find(item => item.documentID === scene.documentID)?.current,
       fromMenu: false,
     })
   }
@@ -563,8 +571,31 @@ export default forwardRef<PromptEditorHandle, Props>(function PromptEditor(
           selection?.addRange(at)
           rememberCaret()
         }}
+        onMouseDown={event => {
+          // Keep focus outside the editor when dismissing a pending target.
+          if (event.target instanceof Element && event.target.closest('.cc-mention-remove')) event.preventDefault()
+        }}
         onClick={(e) => {
           if (disabled || !(e.target instanceof Element)) return
+          if (e.target.closest('.cc-mention-remove')) {
+            const chip = e.target.closest<HTMLElement>('[data-ref],[data-pending]')
+            if (!chip) return
+            setPeek(null)
+            close()
+            if (chip.dataset.pending) {
+              chip.remove()
+              onPendingCommit?.()
+            } else {
+              editor.current?.focus()
+              const range = document.createRange()
+              range.selectNode(chip)
+              window.getSelection()?.removeAllRanges()
+              window.getSelection()?.addRange(range)
+              document.execCommand('delete')
+              persist()
+            }
+            return
+          }
           const chip = e.target.closest<HTMLElement>('[data-ref]')
           const key = chip?.dataset.ref
           const scene = references.find((r) => r.sourceID === key)?.scene
@@ -636,6 +667,9 @@ export default forwardRef<PromptEditorHandle, Props>(function PromptEditor(
                 documentID={expanded.documentID}
                 title={expanded.title}
                 initial={expanded.initial}
+                image={expanded.image}
+                current={expanded.current}
+                initialMask={expanded.mask}
                 cache={sceneCache.current}
                 onBack={
                   expanded.fromMenu
@@ -702,7 +736,7 @@ export default forwardRef<PromptEditorHandle, Props>(function PromptEditor(
                             className={i === active ? 'is-on' : ''}
                             title={
                               item.disabled
-                                ? '一条消息最多引用 5 个场景'
+                                ? `一条消息最多引用 ${maxSceneRefs} ${item.scene?.image ? '份图像文档' : '个场景'}`
                                 : undefined
                             }
                             onMouseMove={() => setIndex(i)}
@@ -727,8 +761,8 @@ export default forwardRef<PromptEditorHandle, Props>(function PromptEditor(
                             <button
                               type="button"
                               className="cc-prompt-expand"
-                              aria-label={`选择「${item.title}」里的物件`}
-                              title="选择物件"
+                              aria-label={`选择「${item.title}」里的${item.scene.image ? '图层' : '物件'}`}
+                              title={item.scene.image ? '选择图层' : '选择物件'}
                               disabled={item.disabled}
                               onMouseMove={() => setIndex(i)}
                               onClick={() => choose(item, true)}
@@ -783,6 +817,7 @@ export default forwardRef<PromptEditorHandle, Props>(function PromptEditor(
           description={
             preview.state === 'uploading' ? '上传中，完成后才能发送'
               : preview.state === 'failed' ? '上传失败'
+                : preview.scene?.image ? '图像文档引用 · 点击修改图层'
                 : preview.scene ? '场景引用 · 点击修改物件'
                   : preview.kind === 'text' ? '文本参考 · 引用处展开为原文'
                     : `发送时记为 [${preview.label}]`
@@ -792,7 +827,7 @@ export default forwardRef<PromptEditorHandle, Props>(function PromptEditor(
             <p>
               {preview.scene.objectIDs.length
                 ? preview.scene.objectIDs.map((_, i) => preview.scene?.names[i] || '未命名').join('、')
-                : '整个场景'}
+                : preview.scene.image ? '整份图像文档' : '整个场景'}
             </p>
           ) : preview.content ? (
             <ReferenceContent content={preview.content} title={preview.title} />

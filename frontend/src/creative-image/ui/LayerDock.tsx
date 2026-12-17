@@ -285,6 +285,7 @@ function MaskProperties({
 }
 
 export function LayerDock({
+  runningLayers,
   maskControls,
   adjustmentControls,
   onCreateAdjustment,
@@ -315,6 +316,7 @@ export function LayerDock({
   onPreviewLayer,
   onQuickAddLayer,
   onOpenNewLayerDialog,
+  onRepaint,
   onAddGroup,
   onUngroup,
   onInvert,
@@ -331,6 +333,7 @@ export function LayerDock({
   onCommitTransform,
   onCancelTransform,
 }: {
+  runningLayers?: ReadonlySet<string>
   maskControls: MaskControls
   adjustmentControls: AdjustmentControls
   onCreateAdjustment: (type: AdjustmentType) => void
@@ -361,6 +364,7 @@ export function LayerDock({
   onPreviewLayer: (preview: LayerPreview | null) => void
   onQuickAddLayer: () => void
   onOpenNewLayerDialog: () => void
+  onRepaint?: (id: string, face: 'image' | 'mask') => void
   onAddGroup: (wrap?: boolean) => void
   onUngroup: () => void
   onInvert: () => void
@@ -529,6 +533,11 @@ export function LayerDock({
     setMenu({ kind: mask ? 'mask' : 'layer', id: layer.id, x, y, trigger })
   }
 
+  const source = editingMask ? active?.mask?.paint_source : active?.paint_source
+  const repaint = active && source && !multi ? {
+    label: '绘画参数…', run: () => onRepaint?.(active.id, editingMask ? 'mask' : 'image'),
+    disabled: readOnly || !onRepaint, reason: !onRepaint ? '完成当前操作并等候保存后即可调参' : undefined,
+  } : null
   function menuItems(): LayerCommand[][] {
     const invert = {
       label: editingMask ? '反相蒙版' : '图像反相', shortcut: 'Ctrl+I', run: onInvert,
@@ -551,11 +560,11 @@ export function LayerDock({
           { label: '从选区减去蒙版', run: () => maskControls.load(active.id, 'subtract'), disabled: !maskControls.hasSelection },
           { label: '蒙版与选区相交', run: () => maskControls.load(active.id, 'intersect'), disabled: !maskControls.hasSelection },
         ],
-        [invert, { label: '蒙版属性', run: () => dockRef.current?.querySelector<HTMLInputElement>(
+        [...(repaint ? [repaint] : []), invert, { label: '蒙版属性', run: () => dockRef.current?.querySelector<HTMLInputElement>(
           '.cc-image-mask-param input')?.focus() }],
       ]
     }
-    const edit: LayerCommand[] = []
+    const edit: LayerCommand[] = repaint ? [repaint] : []
     const structure: LayerCommand[] = []
     if (active && !multi) {
       edit.push({ label: '重命名图层', disabled: activeLocked, run: () => {
@@ -625,7 +634,11 @@ export function LayerDock({
                 ? '自由变换'
                 : editingMask ? '图层蒙版' : adjustment ? adjustmentLabel(adjustment.type) : '属性'}
           </h3>
-          {adjustment && active.mask ? (
+          {repaint && !cropDraft && !transformDraft ? (
+            <button className="btn" type="button" onClick={repaint.run} disabled={repaint.disabled} title={repaint.reason}>
+              {source?.clean ? '绘画参数…' : '已手修 · 绘画参数…'}
+            </button>
+          ) : adjustment && active.mask ? (
             <div className="cc-adjust-tabs">
               <button className="btn is-icon" type="button" title="调整属性" aria-label="调整属性"
                 aria-pressed={!editingMask} onClick={() => onSelectLayer(active.id, false)}>
@@ -839,6 +852,8 @@ export function LayerDock({
                   role="option"
                   aria-selected={isSelected}
                   data-layer-id={layer.id}
+                  data-run-active={runningLayers?.has(layer.id) || undefined}
+                  aria-description={runningLayers?.has(layer.id) ? '助手正在处理' : undefined}
                   tabIndex={layer.id === selectedID ? 0 : -1}
                   aria-haspopup="menu"
                   onContextMenu={e => {

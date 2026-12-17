@@ -85,6 +85,7 @@ async function hostScript() {
   const from = (f) => JSON.stringify(path.join(sandboxSrc, f))
   writeFileSync(entry, [
     `export { SandboxHost, iframeFactory } from ${from('host.ts')}`,
+    `export { compilePainting } from ${from('paintHost.ts')}`,
     `export { inspect, GLBError } from ${from('inspect.ts')}`,
     `export { parseGLB } from ${from('gltf.ts')}`,
     `export { defaultModuleCode } from ${from('template.ts')}`,
@@ -363,6 +364,8 @@ for (const name of browsers) {
       const compile = (code) => page.evaluate((c) => window.compile(c), code)
       const ticks = () => page.evaluate(() => window.ticks)
 
+      await checkPaint(page)
+
       // The template still exports to the shared fixture, byte for byte.
       const template = await page.evaluate(() => window.compile(SceneHost.defaultModuleCode))
       assert.ok(template.ok, JSON.stringify(template))
@@ -426,4 +429,90 @@ for (const name of browsers) {
       await browser.close()
     }
   })
+}
+
+// Use the same CSP, opaque frame, built page and observable servers as geometry.
+async function checkPaint(page) {
+  const draw = (body, overrides = {}) => page.evaluate(async ({ body, overrides }) => {
+    try {
+      const output = await SceneHost.compilePainting({
+        code: 'export default ' + body, width: 800, height: 600, seed: 42, rng_version: 1,
+        params_schema: { gain: { min: 0, max: 1, step: 0.1 } }, params: { gain: 0.6 },
+        brushes: ['soft', 'hard'].map(id => ({ id, version: 1, hardness: id === 'soft' ? 0 : 100, spacing: 25 })),
+        ...overrides,
+      })
+      return { output }
+    } catch (error) {
+      return { failed: error.reason ?? error.message, ...(error.field && { field: error.field }) }
+    }
+  }, { body, overrides })
+
+  const fill = "{op:'fill',color:0xff8120,opacity:1}"
+  const stroke = "{op:'stroke',brush:'soft',radius:4,color:0xcccccc,opacity:1,points:[[0,0,1]]}"
+  const single = `() => [${fill}]`
+  for (const local of [
+    "const name='暖色'; const origin=[0,0]; const close=()=>({name,origin});close()",
+    "function layer({name, origin: [location]}) { return {name, location} }; layer({origin:[0]})",
+    "const point=()=>origin; const origin=1; point(); for (const name of ['a']) ({name})",
+    "function close() { if(true) { var name='a' }; return name }; close()",
+  ]) assert.ok((await draw(`()=>{ ${local}; return [${fill}] }`)).output,local)
+  for (const free of [
+    '{ const name=0 }; void name', 'const f=(origin)=>origin; void origin',
+    'const f=(x=location)=>{var location=1}', 'for(let close=0;close<1;close++){}; void close',
+    'const data={name}', 'const data={[origin]:1}', 'const {q=location}={}',
+    'switch(origin){case 1: const origin=1}', 'try{}catch(name){}; void name',
+  ]) assert.equal((await draw(`()=>{ ${free}; return [${fill}] }`)).failed,'syntax',free)
+  const layout = { coordinate_space: 'normalized', reference_rect: {x: 300,y: 101,width: 400,height: 232},
+    anchors: [{name: 'eye',x: .3,y: .25}] }
+  const anchored = await draw(`({anchors})=>[{...${stroke},points:[[anchors.eye.x,anchors.eye.y,1]]}]`, {layout})
+  assert.deepEqual(anchored.output[0].points, [[420,159,1]])
+  assert.equal((await draw(`({anchors})=>{anchors.eye.x=0;return [${stroke}]}`,{layout})).failed,'runtime')
+  const wide = await draw(`() => [700,650,620,600,2500].map(radius=>({...${stroke},radius}))`, { width: 8306, height: 4672 })
+  assert.deepEqual(wide.output.map(op => op.radius), [700,650,620,600,2500])
+  assert.deepEqual(await draw(`() => ({layers:[{key:'test',name:'试笔',blend:'normal',opacity:1,ops:[${fill}],mask:{default:0,ops:[{...${stroke},radius:2501}]}}]})`),
+    { failed: 'radius', field: 'layers[0].mask.ops[0].radius' })
+  const layer = `{key:'glow',name:'逆光',opacity:0.65,blend:'screen',ops:[${fill}]}`
+  for (const body of [
+    '() => []', 'async () => []', '() => ({type:"result",glb:new ArrayBuffer(16)})',
+    `() => ({layers:[${layer},${layer}]})`, `() => [{...${fill}, target:'private'}]`,
+    `() => [{...${stroke}, points:[[801,4,1]]}]`, `() => [{...${fill},opacity:NaN}]`,
+    `() => ({layers:[{...${layer},mask:{default:0,ops:[${fill}]}}]})`,
+    `() => Array(9).fill(${fill})`,
+    `() => [{...${stroke},points:Array(65537).fill([0,0,1])}]`,
+    `() => [{...${stroke},points:Array.from({length:500},(_,i)=>[800*(i%2),0,1])}]`,
+    `() => Array(17).fill({...${stroke},radius:512})`,
+    `() => [{...${stroke},points:Array(61000).fill([0.123456789123,0,1])}]`,
+    `() => {const a=[]; a.push(a); return a}`,
+    '() => { new Array(2**40); return [] }',
+  ]) assert.ok((await draw(body)).failed, body)
+
+  for (const expr of [
+    `fetch('${attacker}/paint')`, `new WebSocket('${attacker.replace('http:', 'ws:')}/paint')`,
+    `new XMLHttpRequest()`, `new EventSource('${attacker}/paint')`,
+    `import('${attacker}/paint.js')`, `importScripts('${attacker}/paint.js')`,
+    'document.cookie', 'localStorage', 'indexedDB', 'parent.document', 'top.location',
+    'Date.now()', 'Math.random()', 'performance.now()', 'crypto.randomUUID()', 'new Intl.DateTimeFormat()',
+    'globalThis', 'self', "eval('1')", 'Function("return 1")()', 'import.meta.url',
+    `postMessage({type:'result',id:1,ok:true})`,
+  ]) assert.ok((await draw(`() => { ${expr}; return [${fill}] }`)).failed, expr)
+
+  assert.ok((await draw(single, { params: { gain: 0.65 } })).failed)
+  assert.ok((await draw(single, { pixels: 'no' })).failed)
+  const before = await page.evaluate(() => window.ticks)
+  assert.equal((await draw('() => { for (;;) {} }')).failed, 'timeout')
+  assert.ok((await page.evaluate(() => window.ticks)) - before >= 60)
+  assert.equal(await page.evaluate(() => document.querySelectorAll('iframe').length), 0)
+  const layered = `({random, width, height, params}) => ({
+    layers:[{...${layer}, mask:{default:255, ops:[${stroke}]}},
+      {key:'rays',name:'光束',blend:'linear_dodge',opacity:random(),ops:[
+        {op:'linear',from:[0,0],to:[width,height],colors:[0,0xffcc00],opacity:params.gain},
+        {op:'radial',from:[20,10],to:[300,220],colors:[0xffffff,0],opacity:0.15}]}]
+  })`
+  const result = await draw(layered)
+  assert.ok(result.output, JSON.stringify(result))
+  assert.equal(result.output.layers[1].opacity, 0.6011037519201636)
+  assert.equal(result.output.layers[1].ops[0].opacity, 0.6)
+  assert.deepEqual(await draw(layered), result)
+  assert.deepEqual((await draw(single)).output, [{ op: 'fill', color: 0xff8120, opacity: 1 }])
+  assert.equal(await page.evaluate(() => document.querySelectorAll('iframe').length), 0)
 }

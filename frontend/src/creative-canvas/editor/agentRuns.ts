@@ -28,7 +28,6 @@ import { outgoingParts, type MessagePart } from './agentOutgoing.ts'
 import { steerSegments, type QueuedMessage, type SteerSegment } from './agentQueue.ts'
 import {
   agentSegments,
-  isAgentMaterialKind,
   revisionText,
   sceneRefsInOrder,
   type AgentMaterial,
@@ -39,6 +38,7 @@ import {
   agentStep,
   definitelyRejected,
   pendingAgentChain,
+  readDraft,
   reloadDraft,
   stepBody,
   type AgentDraft,
@@ -1172,71 +1172,6 @@ export interface QuickIntentPendingRecord {
   composerDraft?: AgentDraft
 }
 
-function parseSavedComposerDraft(value: unknown): AgentDraft | undefined {
-  const obj = asObject(value)
-  if (
-    !obj ||
-    typeof obj.conversation !== 'string' ||
-    typeof obj.model !== 'string' ||
-    typeof obj.skill !== 'string' ||
-    typeof obj.text !== 'string'
-  )
-    return undefined
-  if (typeof obj.queueItem === 'string' && obj.queueItem) return undefined
-  let materials: AgentMaterial[] | undefined
-  if (obj.materials !== undefined) {
-    if (!Array.isArray(obj.materials)) return undefined
-    const parsed: AgentMaterial[] = []
-    for (const item of obj.materials) {
-      const m = asObject(item)
-      if (
-        !m ||
-        typeof m.id !== 'string' ||
-        typeof m.title !== 'string' ||
-        !isAgentMaterialKind(m.kind)
-      )
-        return undefined
-      parsed.push({ id: m.id, title: m.title, kind: m.kind })
-    }
-    materials = parsed
-  }
-  let scenes: Record<string, SceneRefDraft> | undefined
-  if (obj.scenes !== undefined) {
-    const rawScenes = asObject(obj.scenes)
-    if (!rawScenes) return undefined
-    const parsed: Record<string, SceneRefDraft> = {}
-    for (const [key, entry] of Object.entries(rawScenes)) {
-      const s = asObject(entry)
-      if (
-        !/^sref_[\w-]+$/.test(key) ||
-        !s ||
-        typeof s.documentID !== 'string' ||
-        typeof s.title !== 'string' ||
-        !Array.isArray(s.objectIDs) ||
-        !s.objectIDs.every((id) => typeof id === 'string') ||
-        !Array.isArray(s.names) ||
-        !s.names.every((name) => typeof name === 'string')
-      )
-        return undefined
-      parsed[key] = {
-        documentID: s.documentID,
-        title: s.title,
-        objectIDs: s.objectIDs,
-        names: s.names,
-      }
-    }
-    scenes = parsed
-  }
-  return {
-    conversation: obj.conversation,
-    model: obj.model,
-    skill: obj.skill,
-    text: obj.text,
-    ...(materials ? { materials } : {}),
-    ...(scenes ? { scenes } : {}),
-  }
-}
-
 export function readQuickIntentPending(
   raw: string | null,
 ): QuickIntentPendingRecord | null {
@@ -1253,11 +1188,11 @@ export function readQuickIntentPending(
       return null
     const composerDraft =
       obj.composerDraft !== undefined
-        ? parseSavedComposerDraft(obj.composerDraft)
+        ? readDraft(obj.composerDraft)
         : undefined
     return {
       operations: obj.operations,
-      ...(composerDraft ? { composerDraft } : {}),
+      ...(composerDraft && !composerDraft.queueItem ? { composerDraft } : {}),
     }
   } catch {
     return null

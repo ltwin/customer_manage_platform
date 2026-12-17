@@ -83,6 +83,14 @@ func TestRealtimeCanvasCommitIsolationAndReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	event(a)
+	// Queued image work must wake even a different canvas in this account.
+	if err := scope.WithTxScope(ctx, func(tx TxAccountScope) error { return tx.NotifyImageWork(ctx) }); err != nil {
+		t.Fatal(err)
+	}
+	event(a)
+	event(c)
+	quiet(b)
+
 	// Project changes invalidate all subscribed canvases of this account only.
 	if err := scope.Insert(ctx, "creative_projects", []string{"id", "name"}, "project", "Renamed"); err != nil {
 		t.Fatal(err)

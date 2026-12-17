@@ -209,8 +209,19 @@ type WebImageImporter interface {
 	AbortPreparedWebImage(ctx context.Context, scope store.AccountScope, p creativemedia.PreparedWebImage) error
 }
 
+// The runtime must have a bound executor before offering a page-only tool.
+func (s *Service) imageToolEnabled(key string) bool {
+	switch key {
+	case readImageDocTool, editImageDocTool:
+		return true
+	default:
+		return s != nil && s.imagePages != nil && s.toolSources[key] != nil
+	}
+}
+
 type Service struct {
-	images ImageReader
+	imagePages imagePageDispatch
+	images     ImageReader
 	// generator is nil until composition binds node generation.
 	generator Generator
 	// compressor is nil while image editing is switched off.

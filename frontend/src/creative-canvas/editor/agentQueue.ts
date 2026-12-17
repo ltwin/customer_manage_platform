@@ -17,6 +17,7 @@ export type QueuedMessage = {
     model: string
     reasoningEffort?: string
     segments: Segment[]
+    image?: components['schemas']['CreativeAgentRunPayload']['image_context']
     scene: SceneContext | null
   }
   // 插队用的片段；选了 Skill 的消息只能排队（一轮的 Skill 在开始时已定）。
@@ -26,6 +27,7 @@ export type QueuedMessage = {
   sending?: true
   // 服务端已确认引用不可用。移回输入框编辑后才能再次发送。
   sceneUnavailable?: true
+  imageUnavailable?: true
 }
 export type ConversationQueue = {
   items: QueuedMessage[]
@@ -124,11 +126,22 @@ export function nextQueueAction(
     return { queue: { ...queue, paused: true, settledRun: latest.id } }
   if (!settled.has(latest.state) && !interrupted) return { queue }
   const head = queue.items.find((item) => !item.sending)
-  if (queue.paused || !head || head.sceneUnavailable || !ready) return { queue }
+  if (queue.paused || !head || head.sceneUnavailable || head.imageUnavailable || !ready) return { queue }
   return {
     queue: { ...markSending(queue, head.id), settledRun: latest.id },
     send: head,
   }
+}
+
+// Keep restricted drafts restricted across a reload, including queues
+// created before the composer persisted the two requirement flags.
+export function returnImageDraft(queue: ConversationQueue, item: QueuedMessage): ConversationQueue {
+  const image = item.send.image
+  return putBack(queue, { ...item, imageUnavailable: true, draft: {
+    ...item.draft,
+    ...(image?.selection_input_id && { selectionRequired: true as const }),
+    ...(image?.resolution_id && { resolutionRequired: true as const }),
+  } }, true)
 }
 
 // 「继续发送」：解除暂停并发出队首。
@@ -137,7 +150,7 @@ export function resumeQueue(
   latestID?: string,
 ): { queue: ConversationQueue; send?: QueuedMessage } {
   const head = queue.items.find((item) => !item.sending)
-  if (head?.sceneUnavailable) return { queue }
+  if (head?.sceneUnavailable || head?.imageUnavailable) return { queue }
   const resumed = { ...queue, paused: false, ...(latestID ? { settledRun: latestID } : {}) }
   return head
     ? { queue: markSending(resumed, head.id), send: head }
@@ -169,6 +182,9 @@ export function steerBlocked(
   item: QueuedMessage,
   imageInput: boolean,
 ): string {
+  if (item.send.image) return '图像文档指令需在新一轮使用已同步版本'
+  if (item.send.segments.some((segment) => segment.type === 'image_ref'))
+    return '含图像文档引用的消息只能排队'
   if (item.send.segments.some((segment) => segment.type === 'scene_ref'))
     return '含场景引用的消息只能排队'
   if (!item.steer) return '选了 Skill 的消息只能排队'

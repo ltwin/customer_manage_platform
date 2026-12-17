@@ -21,6 +21,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
+	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
@@ -53,7 +54,13 @@ type runtimeHandler struct {
 	// legacyToolSchemas is set when the run resumes a checkpoint saved
 	// before the long-running tools offered run_in_background: it keeps the
 	// tool definitions that checkpoint was saved with (agent-tool-background).
-	legacyToolSchemas bool
+	legacyToolSchemas     bool
+	preImageTools         bool
+	preResetSchemas       bool // I5 before explicit adjustment reset and composite sampling help
+	prePositionSchemas    bool // I5 before normalized painting and measured inspection
+	priorBrushSchemas     bool // I5 before brush limits and painting diagnostics
+	fullAdjustmentSchemas bool // typed I5 definitions before partial adjustment settings
+	legacyImageSchemas    bool // exact I5 definitions before coordinate_space and typed parameters
 	*adk.BaseChatModelAgentMiddleware
 	service   *Service
 	scope     store.AccountScope
@@ -93,6 +100,8 @@ type runtimeHandler struct {
 	// admitDispatchConsentInTx rechecks their readability without pinning
 	// candidates in creative_message_content_refs.
 	boundRevs []string
+	// Last document overview for this execution only, never checkpointed.
+	overview *llmgateway.ImageInput
 	// boundCompactionIDs are active compaction checkpoints carried by the
 	// request about to be dispatched; admitDispatch rechecks invalidated_at.
 	boundCompactionIDs []string
@@ -378,7 +387,7 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 	parent, _ := h.current.get()
 	var stepID, state string
 	var saved []byte
-	var recordedRetry bool
+	var recordedRetry, waitWrite bool
 	err := h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		if err := h.service.admitDispatchInTx(ctx, tx, h.held, h.revisions); err != nil {
 			return err
@@ -411,6 +420,10 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 		if stepID == "" {
 			return ErrRunState
 		}
+		if state == "prepared" && imageDocumentKey(name) && name != readImageDocTool && name != inspectImageTool {
+			waitWrite, err = waitForImageWrite(ctx, tx, h.held.RunID, stepID, name, args, saved)
+			return err
+		}
 		return nil
 	})
 	if err != nil {
@@ -425,6 +438,9 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 	}
 	if state != "prepared" {
 		return "", ErrRunState
+	}
+	if waitWrite {
+		return "", tool.StatefulInterrupt(ctx, clientJobInfo+imageWriteWait+stepID, imageWriteWait+stepID)
 	}
 	// I/O happens without row locks. Mutable permission is checked again before
 	// publishing its result to the model, in the same transaction as the journal.
@@ -545,7 +561,12 @@ func (h *runtimeHandler) publishResultInTx(ctx context.Context, tx store.TxAccou
 		return "", err
 	}
 	projection := r.Result
-	if len(r.Result) > inlineResultBytes && r.Name != loadSkillTool && r.Name != readResultTool && !libraryWriteTool(r.Name) && r.Name != searchAssetsTool && r.Name != readLibraryTool && r.Name != readLibraryResultTool && r.Name != importWebImagesTool && h.allowed(readResultTool) {
+	if r.Name == readImageDocTool && !r.Failed {
+		if err := creativeimagedoc.RecordAgentReadInTx(ctx, tx, h.held.RunID, r.StepID, r.Result); err != nil {
+			return "", err
+		}
+	}
+	if len(r.Result) > inlineResultBytes && r.Name != readImageDocTool && r.Name != loadSkillTool && r.Name != readResultTool && !libraryWriteTool(r.Name) && r.Name != searchAssetsTool && r.Name != readLibraryTool && r.Name != readLibraryResultTool && r.Name != importWebImagesTool && h.allowed(readResultTool) {
 		raw, err := json.Marshal(map[string]any{"success": true, "item_id": item, "byte_size": len(r.Result), "read_tool": readResultTool, "preview": utf8Prefix(r.Result, 512), "contains_library": containsLib})
 		if err != nil {
 			return "", err
@@ -642,6 +663,8 @@ func (h *runtimeHandler) unexpected(ctx context.Context, name, stepID string, er
 		message += "这次调用没有改动任何内容。"
 	case libraryWriteTool(name):
 		message += "请用 read_library_result 或资产库查询核对后再继续。"
+	case imageDocumentKey(name):
+		message += "请先用 read_image_doc 核对图层与最新修订，再决定是否继续。"
 	case sceneWriteTool(name):
 		message += "改动可能已生效也可能没有，继续之前请先用 read_scene 核对。"
 	default:

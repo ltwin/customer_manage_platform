@@ -4022,9 +4022,10 @@ export class ImageCompositor {
   }
 
   private pinPatchTiles(ids: readonly string[], strict: boolean, scale: number) {
-    // Only the sampled histogram can borrow compact OPFS / worker mips.
-    // Exact export, picking and deferred-source resampling still require m0.
-    const mip = this.bandSignal && this.histogram?.controller.signal === this.bandSignal ? Math.log2(scale) : 0
+    // Use exactly the level that assembleManifestPatch would select. Worker
+    // mips round identically to downsample.wgsl. Never supply a coarser mip.
+    const histogram = this.bandSignal && this.histogram?.controller.signal === this.bandSignal
+    const mip = histogram || (this.previewBand && scale >= 4) ? Math.log2(scale) : 0
     return this.ensureTilesResidentPinned(ids, strict, undefined, this.bandSignal, mip)
   }
 
@@ -4032,6 +4033,7 @@ export class ImageCompositor {
   // Bound only for the duration of a serialized strict read.
   private displayTiles?: ReadonlyMap<string, DisplayTile>
   private bandSignal?: AbortSignal
+  private previewBand = false
 
   private async renderDisplayTile(device: GPUDevice, id: string, { source, recipe, rect }: DisplayTile) {
     const texture = this.allocateTileTexture(device, id, rect.width, rect.height, 0, true)
@@ -4149,10 +4151,11 @@ export class ImageCompositor {
     transform: AffineTransform,
     defaultFill: 'white' | 'black',
     output?: IntRect,
+    checkpoint?: () => void | Promise<void>,
   ) {
     if (manifest.pixel_format !== 'r8') throw new Error('蒙版必须使用单通道分块')
     const value = defaultFill === 'white' ? 255 : 0
-    return this.queueReadback(() => this.transformTiles(layer, manifest, transform, output, undefined, value))
+    return this.queueReadback(() => this.transformTiles(layer, manifest, transform, output, undefined, value, checkpoint))
   }
 
   private async transformTiles(
@@ -4162,6 +4165,7 @@ export class ImageCompositor {
     output?: IntRect,
     sourceTiles?: ReadonlyMap<string, LocalTile>,
     maskDefault?: number,
+    checkpoint?: () => void | Promise<void>,
   ): Promise<{
     bounds: IntRect
     tileEdge: 256 | 512
@@ -4189,6 +4193,7 @@ export class ImageCompositor {
 
     for (let ty = 0; ty < tilesY; ty++) {
       for (let tx = 0; tx < tilesX; tx++) {
+        if (checkpoint) await checkpoint()
         const w = Math.min(edge, dstWorld.width - tx * edge)
         const h = Math.min(edge, dstWorld.height - ty * edge)
         const destTile: IntRect = {
@@ -4691,7 +4696,12 @@ export class ImageCompositor {
   }
 
   readbackCompositedBand(scene: CompositorScene, docY: number, bandHeight: number, outWidth: number,
-    outHeight: number, signal?: AbortSignal, area?: IntRect) {
+    outHeight: number, signal?: AbortSignal, area?: IntRect, source?: IntRect) {
+    return this.queueBand(scene, docY, bandHeight, outWidth, outHeight, signal, false, area, source)
+  }
+
+  private queueBand(scene: CompositorScene, docY: number, bandHeight: number, outWidth: number,
+    outHeight: number, signal: AbortSignal | undefined, preview: boolean, area?: IntRect, source?: IntRect) {
     return this.queueReadback(async () => {
       signal?.throwIfAborted()
       let exact = this.exactScenes.get(scene)
@@ -4702,11 +4712,13 @@ export class ImageCompositor {
       // Also interrupt nested tiles of a deferred transform. Only this
       // serialized band sees the signal, never another export or edit.
       this.bandSignal = signal
+      this.previewBand = preview
       this.displayTiles = exact?.tiles
       try {
-        return await this.readBand(exact?.scene ?? scene, docY, bandHeight, outWidth, outHeight, area)
+        return await this.readBand(exact?.scene ?? scene, docY, bandHeight, outWidth, outHeight, area, source)
       } finally {
         this.displayTiles = undefined
+        this.previewBand = false
         this.bandSignal = undefined
       }
     })
@@ -4719,13 +4731,17 @@ export class ImageCompositor {
     outWidth: number,
     outHeight: number,
     area?: IntRect,
+    source?: IntRect,
   ): Promise<Uint8Array> {
     const device = this.gpu.device
     if (!device) throw new Error('WebGPU 设备未就绪')
 
-    const isOneToOne = outWidth === scene.canvasWidth && outHeight === scene.canvasHeight
-    const scaleX = scene.canvasWidth / outWidth
-    const scaleY = scene.canvasHeight / outHeight
+    // A zoomed inspection uses a subrectangle as the source, but maintains
+    // absolute coordinates for dissolve, grain, filter halos and affine grids.
+    const sx = source?.x ?? 0, sy = source?.y ?? 0
+    const scaleX = (source?.width ?? scene.canvasWidth) / outWidth
+    const scaleY = (source?.height ?? scene.canvasHeight) / outHeight
+    const isOneToOne = scaleX === 1 && scaleY === 1
     const pow2 =
       isOneToOne || !this.resamplePipeline
         ? 1
@@ -4770,14 +4786,14 @@ export class ImageCompositor {
         const subW = Math.min(maxStripW, readWidth - x)
         const core: IntRect =
           isOneToOne || !this.resamplePipeline
-            ? { x: (area?.x ?? 0) + x, y: curOutY, width: subW, height: subH }
+            ? { x: (area?.x ?? sx) + x, y: sy + curOutY, width: subW, height: subH }
             : (() => {
-                const rawX0 = Math.max(0, Math.floor(x * scaleX) - pow2)
-                const rawY0 = Math.max(0, Math.floor(curOutY * scaleY) - pow2)
+                const rawX0 = Math.max(0, Math.floor(sx + x * scaleX) - pow2)
+                const rawY0 = Math.max(0, Math.floor(sy + curOutY * scaleY) - pow2)
                 const srcX0 = Math.floor(rawX0 / pow2) * pow2
                 const srcY0 = Math.floor(rawY0 / pow2) * pow2
-                const rawX1 = Math.min(scene.canvasWidth, Math.ceil((x + subW) * scaleX) + pow2)
-                const rawY1 = Math.min(scene.canvasHeight, Math.ceil((curOutY + subH) * scaleY) + pow2)
+                const rawX1 = Math.min(scene.canvasWidth, Math.ceil(sx + (x + subW) * scaleX) + pow2)
+                const rawY1 = Math.min(scene.canvasHeight, Math.ceil(sy + (curOutY + subH) * scaleY) + pow2)
                 const srcX1 = Math.min(scene.canvasWidth, Math.ceil(rawX1 / pow2) * pow2)
                 const srcY1 = Math.min(scene.canvasHeight, Math.ceil(rawY1 / pow2) * pow2)
                 return {
@@ -4832,7 +4848,7 @@ export class ImageCompositor {
                 destX: x, destY: curOutY, destStep: 1,
                 srcX: srcDocRect.x / pow2, srcY: srcDocRect.y / pow2, srcStep: pow2,
                 layerX: 0, layerY: 0,
-                inv: { a: scaleX, b: 0, tx: 0, c: 0, d: scaleY, ty: 0 },
+                inv: { a: scaleX, b: 0, tx: sx, c: 0, d: scaleY, ty: sy },
               })
               readTex = outTex
             }
@@ -5045,6 +5061,7 @@ export class ImageCompositor {
     scene: CompositorScene,
     maxEdge = 1600,
     signal?: AbortSignal,
+    beforeBand?: () => Promise<void>,
   ): Promise<{ width: number; height: number; rgba: Uint8Array }> {
     const scale = Math.min(1, maxEdge / Math.max(scene.canvasWidth, scene.canvasHeight))
     const width = Math.max(1, Math.round(scene.canvasWidth * scale))
@@ -5053,7 +5070,8 @@ export class ImageCompositor {
     for (let y = 0; y < height; y += 64) {
       const rows = Math.min(64, height - y)
       signal?.throwIfAborted()
-      const band = await this.readbackCompositedBand(scene, y, rows, width, height, signal)
+      if (beforeBand) await beforeBand()
+      const band = await this.queueBand(scene, y, rows, width, height, signal, true)
       rgba.set(band, y * width * 4)
     }
     return { width, height, rgba }

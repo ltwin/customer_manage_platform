@@ -5,7 +5,7 @@ import "encoding/json"
 // These tools can return source bytes. Their results must retain provenance
 // through paging, history and checkpoint recovery, not merely an opaque ID.
 func contentReadTool(name string) bool {
-	return name == readAssetTool || name == readCanvasTool || name == readResultTool || name == readHistoryTool
+	return name == readAssetTool || name == readCanvasTool || name == readResultTool || name == readHistoryTool || imageReadResult(name)
 }
 
 func toolContentRevisions(name, raw string) []string {
@@ -14,6 +14,7 @@ func toolContentRevisions(name, raw string) []string {
 	}
 	var result struct {
 		ID         string   `json:"content_revision_id"`
+		Preview    string   `json:"preview_content_revision_id"`
 		IDs        []string `json:"content_revision_ids"`
 		ApplyState string   `json:"apply_state"`
 		State      string   `json:"state"`
@@ -23,6 +24,12 @@ func toolContentRevisions(name, raw string) []string {
 	}
 	if name == generateNodeTool && result.ApplyState != "applied" || name == compressImageTool && result.State != "applied" {
 		return nil
+	}
+	if name == readImageDocTool {
+		if result.Preview == "" {
+			return nil
+		}
+		return []string{result.Preview}
 	}
 	if result.ID != "" {
 		result.IDs = append(result.IDs, result.ID)

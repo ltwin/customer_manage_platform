@@ -32,6 +32,10 @@ const nodes = [
   node('n-text', 'core.text', '方案', {content_revision_id:'ccrv_text'}, {id:'ccrv_text', kind:'text', payload:{body:'暖色逆光'}, media:[], truncated:false}),
   node('n-video', 'core.video', '片段', {content_revision_id:'ccrv_video'}, {id:'ccrv_video', kind:'video', payload:{}, media:[], truncated:false}),
 ];
+if (location.search.includes('layers=1')) {
+  nodes.push(node('n-a', 'core.layered_image', '白天', {document_id:'a'}))
+  nodes.push(node('n-b', 'core.layered_image', '夜晚', {document_id:'b'}))
+}
 if (location.search.includes('many=1'))
   for (let i = 0; i < 200; i++)
     nodes.push(node('n-t' + i, 'core.text', '文本节点' + i, {content_revision_id:'ccrv_t' + i}, {id:'ccrv_t' + i, kind:'text', payload:{body:'内容' + i}, media:[], truncated:false}));
@@ -53,6 +57,10 @@ const browser = await chromium.launch({ headless: true })
 // Scene documents: 客厅 has a group with two lights, a sofa and a table.
 const object = (id, name, kind, parent, order) => ({ id, name, kind, parent_id: parent, order, visible: true, locked: false })
 const scenes = {
+  ...Object.fromEntries(['a', 'b'].map((id, i) => [id, {
+    id, title: i ? '夜晚' : '白天', type_key: 'layered_image', revision: '2',
+    image: { layers: [object('sky', '天空', 'pixel', null, 1), object('light', '高光', 'pixel', null, 2)] },
+  }])),
   cwdoc_living: {
     id: 'cwdoc_living', title: '客厅', type_key: 'scene',
     scene: { objects: [
@@ -186,6 +194,49 @@ async function enterScene(t, selected = [], documentID = 'cwdoc_living') {
 }
 
 const checks = {
+  async 'image documents on canvas support pending removal, multi-select and mixed references'() {
+    const t = await open('?layers=1', false)
+    const { page } = t
+    await select(page, 'n-a')
+    await pending(page).waitFor()
+    await page.getByRole('button', { name: '移除引用 白天' }).click()
+    await pending(page).waitFor({ state: 'detached' })
+    await t.editor.click()
+    assert.equal(await chips(page).count(), 0)
+    await blur(page)
+    await select(page, 'n-b')
+    await pending(page).waitFor()
+    await t.editor.click()
+    await chips(page).first().click()
+    const list = page.getByRole('listbox', { name: '文档里的图层' })
+    await list.getByRole('option', { name: /高光/ }).click()
+    await list.getByRole('option', { name: /天空/ }).click({ modifiers: ['Shift'] })
+    await page.getByRole('button', { name: '插入', exact: true }).click()
+    await chips(page).filter({ hasText: '夜晚：高光、天空' }).waitFor()
+    // Hold the response until after Enter, as with a cold document.
+    let release
+    const loaded = new Promise(resolve => { release = resolve })
+    await page.route('**/documents/a?*', async route => {
+      await loaded
+      await route.fallback()
+    })
+    await pickFromMenu(t, '白天')
+    await t.editor.press('ArrowRight')
+    await page.getByRole('searchbox', { name: '搜索图层' }).fill('天空')
+    await page.getByRole('searchbox', { name: '搜索图层' }).press('Enter')
+    release()
+    await chips(page).filter({ hasText: '白天：天空' }).waitFor({ timeout: 5000 })
+    await pickFromMenu(t, '客厅')
+    await page.getByRole('option', { name: /客厅/ }).click()
+    const refs = (await sent(t)).filter(s => s.type !== 'text')
+    assert.deepEqual(refs.filter(s => s.type === 'scene_ref'), [{ type: 'scene_ref', document_id: 'cwdoc_living' }])
+    assert.deepEqual(refs.filter(s => s.type === 'image_ref').sort((a, b) => a.image_document_id.localeCompare(b.image_document_id)), [
+      { type: 'image_ref', image_document_id: 'a', layer_ids: ['sky'] },
+      { type: 'image_ref', image_document_id: 'b', layer_ids: ['light', 'sky'] },
+    ])
+    assert.ok(!t.runs.at(-1).image_context)
+    return t
+  },
   async 'historical reference chips preview the exact saved revision and snapshot'() {
     const t = await open('', true, null, true)
     const refs = t.page.locator('.cc-agent-user .cc-agent-chip')

@@ -6,7 +6,10 @@ import {
 
 // Other views on the canvas page (the scene editor) re-read on the same
 // notifications instead of opening a second stream.
-type CanvasInvalidation = { sceneAlreadyInvalidated: string }
+type CanvasInvalidation = {
+  sceneAlreadyInvalidated?: string
+  retryPreview?: { documentID: string; revision: string }
+}
 const invalidationListeners = new Set<(event?: CanvasInvalidation) => void>()
 
 export function onCanvasInvalidate(listener: (event?: CanvasInvalidation) => void): () => void {

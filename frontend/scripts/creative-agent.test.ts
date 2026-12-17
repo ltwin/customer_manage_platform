@@ -32,6 +32,7 @@ import {
   readQueue,
   recoverQueue,
   removeQueued,
+  returnImageDraft,
   resumeQueue,
   steerBlocked,
   steerSegments,
@@ -465,8 +466,11 @@ test('pasted images sit in the text by their local key until uploaded', async ()
 })
 
 test('a refused request says what to do next', () => {
-  assert.equal(runFailure('creative_model_providers_exhausted'), '当前负载较高，请稍后尝试')
-  assert.equal(runFailure('creative_model_unavailable'), '当前模型暂无可用的服务渠道，请换一个模型')
+  for (const code of ['creative_llm_unknown', 'creative_model_result_unknown'])
+    assert.equal(runFailure(code), '暂时无法确认这次是否完成，请先查看已有结果。')
+  assert.equal(runFailure('creative_model_providers_exhausted'), '这次没能完成回复，请稍后再试。')
+  assert.equal(runFailure('creative_model_unavailable'), '当前模型暂时不可用，请换一个模型')
+  assert.match(runFailure('creative_model_request_too_large'), /减少附图.*已完成的编辑仍然保留/)
   assert.equal(runFailure('creative_model_rejected'), '模型服务拒绝了这次请求，请重试或换一个模型')
   assert.equal(runFailure('creative_canvas_integrity'), '画布数据校验未通过，已停止修改，请联系我们处理')
   assert.equal(runFailure('creative_from_a_newer_server'), '本次执行未能完成，请重试')
@@ -911,4 +915,25 @@ test('replacePendingChain refuses unreadable drafts before writing and performAg
     saveErrOutcome.error instanceof Error ? saveErrOutcome.error.message : '',
     /storage write failed/,
   )
+})
+
+test('queued image permissions survive rejection and cannot be auto-resumed', () => {
+  for (const grant of [{ selection_input_id: 'input' }, { resolution_id: 'res' }]) {
+    const item = queued('image')
+    item.send.image = { document_id: 'doc', revision: '2', layer_ids: ['a'], target: 'image', ...grant }
+    const queue = returnImageDraft(emptyQueue, item)
+    assert.equal(resumeQueue(queue, 'run').send, undefined)
+    assert.equal(nextQueueAction({ ...queue, paused: false }, runIn('run', 'succeeded'), true).send, undefined)
+    assert.equal(queue.items[0].draft.text, 'image')
+    assert.equal(queue.items[0].draft.selectionRequired, grant.selection_input_id ? true : undefined)
+    assert.equal(queue.items[0].draft.resolutionRequired, grant.resolution_id ? true : undefined)
+  }
+})
+
+test('restoring a draft after an interrupted send preserves mandatory image references', async () => {
+  const { reloadDraft } = await import('../src/creative-canvas/editor/agentState.ts')
+  for (const required of ['selectionRequired', 'resolutionRequired']) {
+    const draft = { ...queued('restore').draft, [required]: true }
+    assert.deepEqual(reloadDraft(JSON.stringify(draft)), draft)
+  }
 })

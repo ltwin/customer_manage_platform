@@ -174,7 +174,7 @@ func (h *runtimeHandler) characterAttachmentsInTx(ctx context.Context, tx store.
 // images_omitted to this turn's outcome, so a result frozen under another
 // model or grant never contradicts what is attached now. A view already
 // attached for another reference is shared, not omitted.
-func (h *runtimeHandler) bindCharacterImages(ctx context.Context, attachments characterAttachments, seen map[string]bool, total *int64, message *llmgateway.Message) ([]llmgateway.Block, string, error) {
+func (h *runtimeHandler) bindCharacterImages(ctx context.Context, attachments characterAttachments, imageLimit int64, seen map[string]bool, total *int64, message *llmgateway.Message) ([]llmgateway.Block, string, error) {
 	var blocks []llmgateway.Block
 	var attached, shared []string
 	for _, view := range attachments.views {
@@ -186,7 +186,7 @@ func (h *runtimeHandler) bindCharacterImages(ctx context.Context, attachments ch
 		case len(seen) >= h.service.limits.ImagePreviewCount:
 			reason = "context_image_count_limit"
 		default:
-			handle, err := h.service.agentImage(ctx, h.scope, view.id, h.service.limits.ImagePreviewBytes)
+			handle, err := h.service.agentImage(ctx, h.scope, view.id, imageLimit)
 			var limit *creativemedia.ImagePreviewLimitError
 			switch {
 			case errors.As(err, &limit):
@@ -208,6 +208,23 @@ func (h *runtimeHandler) bindCharacterImages(ctx context.Context, attachments ch
 			attachments.omitted = append(attachments.omitted, characterImageOmission{view.id, reason})
 		}
 	}
+	if err := writeCharacterOmissions(message, attachments); err != nil {
+		return nil, "", err
+	}
+	caption := ""
+	if len(attached) > 0 {
+		caption = "依次为 views 第 " + strings.Join(attached, "、") + " 张"
+	}
+	if len(shared) > 0 {
+		if caption != "" {
+			caption += "；"
+		}
+		caption += "第 " + strings.Join(shared, "、") + " 张与其他引用是同一张图，已在别处附上"
+	}
+	return blocks, caption, nil
+}
+
+func writeCharacterOmissions(message *llmgateway.Message, attachments characterAttachments) error {
 	for i := range message.Blocks {
 		block := &message.Blocks[i]
 		if block.Kind != llmgateway.BlockText {
@@ -237,22 +254,12 @@ func (h *runtimeHandler) bindCharacterImages(ctx context.Context, attachments ch
 		}
 		raw, err := json.Marshal(fields)
 		if err != nil {
-			return nil, "", err
+			return err
 		}
 		block.Text = label + string(raw)
 		break
 	}
-	caption := ""
-	if len(attached) > 0 {
-		caption = "依次为 views 第 " + strings.Join(attached, "、") + " 张"
-	}
-	if len(shared) > 0 {
-		if caption != "" {
-			caption += "；"
-		}
-		caption += "第 " + strings.Join(shared, "、") + " 张与其他引用是同一张图，已在别处附上"
-	}
-	return blocks, caption, nil
+	return nil
 }
 
 func characterViewIDs(card any) []string {

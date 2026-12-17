@@ -85,8 +85,12 @@ func makeCommand(t *testing.T, payload any) creativeops.Command {
 func tileWire(t *testing.T, format string, edge int, fill byte) (TileUploadInput, []byte) {
 	t.Helper()
 	d := TileDescriptor{Format: format, Width: edge, Height: edge}
-	code, ch := d.channels()
-	raw := bytes.Repeat([]byte{fill}, ch*edge*edge)
+	_, ch := d.channels()
+	return pixelWire(t, d, bytes.Repeat([]byte{fill}, ch*edge*edge))
+}
+func pixelWire(t *testing.T, d TileDescriptor, raw []byte) (TileUploadInput, []byte) {
+	t.Helper()
+	code, _ := d.channels()
 	d.Hash = fmt.Sprintf("%x", sha256.Sum256(raw))
 	var b bytes.Buffer
 	w := zlib.NewWriter(&b)
@@ -100,8 +104,8 @@ func tileWire(t *testing.T, format string, edge int, fill byte) (TileUploadInput
 	copy(header, "LTI1")
 	header[4], header[5], header[6] = 1, code, 1
 	le := binary.LittleEndian
-	le.PutUint16(header[8:], uint16(edge))
-	le.PutUint16(header[10:], uint16(edge))
+	le.PutUint16(header[8:], uint16(d.Width))
+	le.PutUint16(header[10:], uint16(d.Height))
 	le.PutUint32(header[12:], uint32(len(raw)))
 	le.PutUint32(header[16:], uint32(b.Len()))
 	le.PutUint32(header[20:], crc32.ChecksumIEEE(header[:20]))

@@ -1,3 +1,4 @@
+import { sandboxFrame } from './frame.ts'
 import { GLBError, inspect, type Manifest } from './inspect.ts'
 import {
   COMPILE_TIMEOUT_MS,
@@ -41,30 +42,8 @@ function pageAfter(ms: number, fn: () => void): () => void {
 
 const bootTimeoutMs = 10000
 
-/** Hidden `<iframe sandbox="allow-scripts">` frames under `parent`. */
 export function iframeFactory(parent: HTMLElement, src = SANDBOX_PAGE): FrameFactory {
-  return (onMessage) => {
-    const iframe = document.createElement('iframe')
-    iframe.setAttribute('sandbox', 'allow-scripts')
-    iframe.setAttribute('aria-hidden', 'true')
-    iframe.tabIndex = -1
-    iframe.style.display = 'none'
-    iframe.src = src
-    const listener = (e: MessageEvent) => {
-      if (e.source !== null && e.source === iframe.contentWindow) onMessage(e.data)
-    }
-    window.addEventListener('message', listener)
-    parent.appendChild(iframe)
-    return {
-      // The sandbox has an opaque origin, so no narrower target exists; the
-      // request carries only the module text and parameter values.
-      post: (request) => iframe.contentWindow?.postMessage(request, '*'),
-      destroy: () => {
-        window.removeEventListener('message', listener)
-        iframe.remove()
-      },
-    }
-  }
+  return onMessage => sandboxFrame(parent, src, onMessage)
 }
 
 export async function codeSHA256(code: string): Promise<string> {

@@ -1,5 +1,6 @@
 import { isAdjustment, type Adjustment } from './state/adjustment.ts'
 import type { components } from '../api/schema'
+import { isTransientImageError } from './host/transient.ts'
 import { ApiError, request } from '../api/transport.ts'
 import { authorizedFetch, getAuthSnapshot } from '../auth/session.ts'
 import { currentAccount, read } from '../creative-canvas/editor/api.ts'
@@ -22,6 +23,8 @@ export type ImageTileDescriptor = components['schemas']['CreativeImageTileDescri
 export type ImageTileUploadItem = components['schemas']['CreativeImageTileUploadItem']
 export type ImageTileResult = components['schemas']['CreativeImageTileResult']
 export type ImageTileTicket = components['schemas']['CreativeImageTicket']
+export type ImageInputPayload = components['schemas']['CreativeImageSelectionPayload']
+export type ImageInputResult = components['schemas']['CreativeImageInputResult']
 export type ImagePreviewPayload = components['schemas']['CreativeImagePreviewPayload']
 export type ImagePreviewResult = components['schemas']['CreativeImagePreviewResult']
 export type ImageExportPayload = components['schemas']['CreativeImageExportPayload']
@@ -35,10 +38,21 @@ export type PartAuthorization = components['schemas']['CreativeUploadPartAuthori
 
 const documentPath = (id: string) => `/documents/${encodeURIComponent(id)}`
 
-export type ImageReader = 'affine-v1' | 'masks-v1' | 'adjustments-v1' | 'adjustments-v2'
+export type ImageReader = 'affine-v1' | 'masks-v1' | 'adjustments-v1' | 'adjustments-v2' | 'paint-v1'
 
-function imageRenderPath(path: string, capability: ImageReader = 'adjustments-v2') {
+function imageRenderPath(path: string, capability: ImageReader = 'paint-v1') {
   return path + (path.includes('?') ? '&' : '?') + 'image_render=' + capability
+}
+
+export type PaintSource = components['schemas']['CreativeImagePaintDetail'] & { layer_id: string }
+
+export async function readPaintSource(doc: string, revision: string, layerID: string, face: 'image' | 'mask',
+  signal: AbortSignal): Promise<PaintSource> {
+  const query = new URLSearchParams({ revision, layer_id: layerID, face })
+  const source = await read<components['schemas']['CreativeImagePaintDetail']>(
+    imageRenderPath(documentPath(doc) + '/paint-source?' + query), signal)
+  if (source.face !== face) throw new Error('绘画来源不匹配，请重新打开')
+  return { ...source, layer_id: layerID }
 }
 
 const BASE64URL_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
@@ -62,16 +76,20 @@ export async function readImageDocument(
   if (doc.type_key !== 'layered_image') {
     throw new Error('这不是分层图像文档')
   }
-  const layers = doc.image.layers.map((layer): ImageLayer => {
+  return { ...doc, image: decodeRunImage(doc.image) }
+}
+
+export function decodeRunImage(image: components['schemas']['CreativeImageState']): ImageState {
+  const layers = image.layers.map((layer): ImageLayer => {
     const { adjustment, ...rest } = layer
     if (layer.kind === 'adjustment' && isAdjustment(adjustment)) return { ...rest, adjustment }
     if (layer.kind === 'adjustment' || adjustment !== undefined) throw new Error('调整图层参数不完整，请刷新文档')
     return rest
   })
-  return { ...doc, image: { ...doc.image, layers } }
+  return { ...image, layers }
 }
 
-export function imageCommandReader(payload: DocumentCommandPayload, reader: ImageReader = 'adjustments-v2'): ImageReader {
+export function imageCommandReader(payload: DocumentCommandPayload, reader: ImageReader = 'paint-v1'): ImageReader {
   // Old outbox requests have frozen idempotency keys and no positioning
   // dependencies. Replaying them must not invent versions from a newer head.
   const legacyPixels = payload.operations.some((op) =>
@@ -291,6 +309,35 @@ export async function batchGetImageManifests(
   return out
 }
 
+async function imageDecision<T>(
+  account: string, documentID: string,
+  route: 'image-resolutions' | `image-resolutions/${string}/decisions` | 'image-inputs' | 'image-protections' | 'image-run-decisions',
+  body: ImageResolutionRequest | ImageResolutionStartRequest | components['schemas']['CreativeImageRunDecisionRequest'] |
+    components['schemas']['CreativeImageInputRequest'] | components['schemas']['CreativeImageProtectionRequest'],
+  signal?: AbortSignal,
+): Promise<T> {
+  if (currentAccount() !== account) throw new Error('账号已变化，请重新登录原账号')
+  const epoch = getAuthSnapshot().sessionEpoch
+  const result = await request<T>(imageRenderPath(`/creative${documentPath(documentID)}/${route}`), {
+    method: 'POST', signal, headers: { 'Idempotency-Key': body.operation_id }, body: JSON.stringify(body),
+  })
+  if (currentAccount() !== account || getAuthSnapshot().sessionEpoch !== epoch)
+    throw new Error('登录会话已变化，请切回原账号核对修改')
+  return result
+}
+
+export function createImageInput(
+  account: string, documentID: string, body: components['schemas']['CreativeImageInputRequest'], signal: AbortSignal,
+) {
+  return imageDecision<ImageInputResult>(account, documentID, 'image-inputs', body, signal)
+}
+
+export function protectImageStroke(
+  account: string, documentID: string, body: components['schemas']['CreativeImageProtectionRequest'],
+) {
+  return imageDecision<components['schemas']['CreativeImageProtectionResult']>(account, documentID, 'image-protections', body)
+}
+
 export function publishImagePreview(
   account: string,
   documentID: string,
@@ -345,11 +392,7 @@ export function exportImageDocument(
 
 // Network failures reject fetch with TypeError. Keep permission, quota,
 // invalid input and version conflicts out of both retry loops.
-export function isTransientImageError(error: unknown): boolean {
-  if (error instanceof ApiError) return [408, 429, 500, 502, 503, 504].includes(error.status)
-  return (error instanceof TypeError && /fetch|network|load failed/i.test(error.message)) ||
-    (error instanceof DOMException && (error.name === 'NetworkError' || error.name === 'TimeoutError'))
-}
+export { isTransientImageError }
 
 /** Direct PUT to presigned part URL without depending on response body or ETag. */
 export async function uploadTilePart(
@@ -548,4 +591,52 @@ export async function uploadTilesAndCreateManifest(args: {
     },
     tileIDByCoord,
   }
+}
+
+export type ImageRunPage = components['schemas']['CreativeImageRunChanges']
+export type ImageRunEntry = components['schemas']['CreativeImageRunEntry']
+export type ImageRunDecision = components['schemas']['CreativeImageRunDecisionPayload']
+
+export async function readRunPage(doc: string, run: string, signal: AbortSignal,
+  params: { cursor: string } | { preview_key: string; plan_id: string } | null = null) {
+  const query = new URLSearchParams({ run_id: run, ...params })
+  const plan = await read<ImageRunPage>(imageRenderPath(documentPath(doc) + '/run-changes?' + query), signal)
+  if (plan.type_key !== 'layered_image' || plan.document_id !== doc || plan.run_id !== run)
+    throw new Error('文档或运行已变化，请刷新')
+  return plan
+}
+
+export async function decideImageRun(account: string, id: string, payload: ImageRunDecision) {
+  const result = await imageDecision<components['schemas']['CreativeImageRunDecisionResult']>(
+    account, id, 'image-run-decisions', { payload, operation_id: crypto.randomUUID(), client_created_at: new Date().toISOString() })
+  invalidateReads()
+  return result
+}
+
+export type ImageResolutionStartRequest = components['schemas']['CreativeImageResolutionStartRequest']
+export type ImageResolutionStart = components['schemas']['CreativeImageResolutionStartPayload']
+export type ImageResolutionResult = components['schemas']['CreativeImageResolutionResult']
+export type ImageResolution = components['schemas']['CreativeImageResolution']
+export type ImageResolutionRequest = components['schemas']['CreativeImageResolutionDecisionRequest']
+
+export async function startResolution(account: string, doc: string, body: ImageResolutionStartRequest, signal: AbortSignal) {
+  const receipt = await imageDecision<ImageResolutionResult>(account, doc, 'image-resolutions', body, signal)
+  return getResolution(account, doc, receipt.resolution_id, body.payload.at_revision, signal)
+}
+
+export async function getResolution(account: string, doc: string, id: string, at: string, signal: AbortSignal) {
+  const path = documentPath(doc) + '/image-resolutions/' + encodeURIComponent(id)
+  const review = await read<ImageResolution>(imageRenderPath(path), signal)
+  if (review.resolution_id !== id || review.at_revision !== at ||
+      currentAccount() !== account) throw new Error('对比版本已变化，请重新查看')
+  return review
+}
+
+export async function decideResolution(account: string, doc: string, id: string, body: ImageResolutionRequest) {
+  const result = await imageDecision<ImageResolutionResult>(account, doc,
+    `image-resolutions/${encodeURIComponent(id)}/decisions`, body)
+  invalidateReads()
+  if (result.resolution_id !== id || result.at_revision !== body.payload.at_revision)
+    throw new Error('回执不匹配，请刷新核对')
+  return result
 }

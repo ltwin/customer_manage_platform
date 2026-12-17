@@ -42,6 +42,7 @@ function encodeLti1NativeFast(pixels, width, height, format = 'rgba8', level = 0
   return wire
 }
 
+const collaboration = process.env.I5_BENCH
 const baseURL = process.env.CREATIVE_EDITOR_URL ?? 'http://127.0.0.1:18080'
 const screenshotDir = process.env.SCREENSHOT_DIR ?? ''
 if (screenshotDir) mkdirSync(screenshotDir, { recursive: true })
@@ -249,6 +250,7 @@ async function ensureI0FrozenPhotoCache() {
       return dir
     }
   }
+  if (collaboration) throw new Error('I5 仅允许本机缓存的 I0 样片，请设置 I0_PHOTO_CACHE_DIR')
   const cacheDir = process.env.I0_PHOTO_CACHE_DIR || join(tmpdir(), 'creative-image-i0-photos')
   mkdirSync(cacheDir, { recursive: true })
   for (const sample of [fronalpstockMeta, orionMeta]) {
@@ -621,7 +623,7 @@ function buildI0FixtureDoc(id, title, tag, canvasWidth, canvasHeight, layerCount
       pixel_bounds: { x: 0, y: 0, width: canvasWidth, height: canvasHeight },
       manifest_root_id: rootID,
     })
-    if (process.env.I2_MASK_BENCH === '1' || process.env.I4_BENCH) {
+    if (collaboration || process.env.I2_MASK_BENCH === '1' || process.env.I4_BENCH) {
       const maskID=`i2_${rootID}`
       manifests[maskID]={
         ...manifests[rootID],pixel_format:'r8',
@@ -1030,6 +1032,8 @@ async function runSuite() {
   const tileStore = new Map()
   const tileDimsByID = new Map()
   const manifestStore = new Map(Object.entries({ ...fixture60.manifests, ...fixture67.manifests }))
+  const bench = collaboration && (await import('./creative-image-collaboration.mjs')).fixture(
+    collaboration, collaboration === '60mp' ? fixture60 : fixture67, manifestStore, canvasDoc)
   const canvasCommandPosts = []
   let strictCommandValidations = 0
   let tileSeq = 1
@@ -1069,6 +1073,10 @@ async function runSuite() {
     const path = url.pathname
     const json = (value, status = 200) => route.fulfill({ status, json: value })
 
+    if (bench) {
+      const value = bench.handle(path, req)
+      if (value !== undefined) return json(value)
+    }
     if (progressive && url.origin === tileBaseURL) return route.continue()
     if (progressive && (path.includes('/creative/assets') || path.endsWith('/library/empty-trash') ||
         path.includes('/creative/media/') || (path.endsWith('/media-access-tickets') &&
@@ -1400,7 +1408,7 @@ async function runSuite() {
         }),
       })
     }
-    if (importOnly && path.endsWith('/image-tiles/uploads/complete')) {
+    if ((importOnly || bench) && path.endsWith('/image-tiles/uploads/complete')) {
       if (failNextCompletion) {
         failNextCompletion = false
         pendingKeys.clear()
@@ -1431,10 +1439,10 @@ async function runSuite() {
         items: items.map((it) => {
           const key = `${it.tile_hash}:${it.pixel_format}:${it.width}x${it.height}`
           const id = `tile_${tileSeq++}`
-          if (importOnly) pendingKeys.set(id, key)
+          if (importOnly || bench) pendingKeys.set(id, key)
           else tileStore.set(key, id)
           tileDimsByID.set(id, { width: it.width, height: it.height, format: it.pixel_format })
-          if (importOnly) return {
+          if (importOnly || bench) return {
             status: 'uploading', upload_id: id,
             part: { url: `${tileBaseURL}/upload-part/${id}`, method: 'PUT', headers: {} },
           }
@@ -1552,6 +1560,7 @@ async function runSuite() {
     // Exercise Windows labels on a Mac CI host. OS-reserved chords still need native QA.
     await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }))
   }
+  if (bench) await bench.instrument(page)
   page.setDefaultTimeout(importBench ? 120_000 : 30_000)
   page.on('pageerror', (err) => pageErrors.push(err.message))
   page.on('console', (msg) => {
@@ -1595,6 +1604,12 @@ async function runSuite() {
 
   // ── 2. Open Layered Image Editor lazily ──
   editorOpened = true
+  if (bench) {
+    await bench.run(page, brushBench, { ...report.checks.coldCanvasZeroImageAssets, frozenPhotoHashes, version: browser.version() })
+    assert.deepEqual(pageErrors, [])
+    assert.deepEqual(consoleErrors, [])
+    return
+  }
   if (moveReopen) return runMoveReopen(page, canvasDoc)
   if (process.env.I2_THUMBNAIL_BENCH === '1') return runThumbnailBenchmark(page)
   if ((process.env.I3_BENCH || process.env.I4_BENCH) && process.env.I3_TIER) {

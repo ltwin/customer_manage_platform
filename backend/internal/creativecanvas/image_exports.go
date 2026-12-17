@@ -88,6 +88,29 @@ func PlaceImageExportInTx(ctx context.Context, tx store.TxAccountScope, target c
 	return placementResult(id, staged.ContentRevisionID, r)
 }
 
+// FreezeImageWritebackInTx snapshots the exact data and content the
+// photographer is asked to replace. A prior export from this same document
+// can be refreshed, but an unrelated replacement is never a valid source.
+func FreezeImageWritebackInTx(ctx context.Context, tx store.TxAccountScope, canvasID, nodeID, documentID, initial string) (string, creativeops.Revision, error) {
+	if _, err := lockCanvas(ctx, tx, canvasID, true); err != nil {
+		return "", 0, err
+	}
+	n, err := scanNode(tx.QueryRowForUpdate(ctx, "creative_nodes", nodeColumns, "id=$2 AND canvas_id=$3", nodeID, canvasID))
+	if err != nil {
+		return "", 0, err
+	}
+	if n.TypeKey != MediaTypeKey("image") || n.TypeVersion != 1 || n.ContentRevisionID == nil || n.ActiveExecutionID != nil {
+		return "", 0, ErrVersionConflict
+	}
+	if *n.ContentRevisionID != initial {
+		prior, ok := imageExportOf(n)
+		if !ok || prior.DocumentID != documentID {
+			return "", 0, ErrVersionConflict
+		}
+	}
+	return *n.ContentRevisionID, n.DataRevision, nil
+}
+
 func WritebackImageExportInTx(ctx context.Context, target *ImageEditTarget, initial string, staged creativestaging.Staged, revision creativecontent.Revision, b ImageExportBasedOn, operation string) (ImageExportPlaced, error) {
 	if target.source != initial {
 		n, err := scanNode(target.tx.QueryRow(ctx, "creative_nodes", nodeColumns, "id=$2", target.nodeID))

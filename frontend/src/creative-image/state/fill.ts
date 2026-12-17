@@ -1,4 +1,5 @@
-import type { ImageLayer } from '../api.ts'
+import type { ImageLayer, ImageState } from '../api.ts'
+import type { BrushTool } from './brush.ts'
 import type { ImageCompositor, TileColoring } from '../engine/compositor.ts'
 import { intersectRect, unionRect, type IntRect } from '../engine/geometry.ts'
 import type { ImageOperation } from './apply.ts'
@@ -46,6 +47,7 @@ export type PaintRequest =
   | { color: string; opacity: number; seed?: SelectPoint }
   | { line: GradientLine }
 export function paintBlockReason(
+  layers: readonly ImageLayer[],
   layer: ImageLayer | null,
   mask: boolean,
   selection: Selection | null,
@@ -54,10 +56,34 @@ export function paintBlockReason(
   if (!layer) return '请先选择图层'
   if (layer.locked_all) return '请先解除图层的全部锁定'
   if (selection?.max === 0) return '选区为空，取消选区后可编辑整个画布'
+  if (copying && (mask || !selection)) return '请先在图像图层上建立选区'
+  let parent = layer.parent_id
+  for (let depth = 0; parent; depth++) {
+    const group = layers.find(l => l.id === parent)
+    if (!group || group.kind !== 'group' || depth >= layers.length) return '图层组已变化，请重新选择'
+    if (group.locked_all) return '请先解除图层或所在组的全部锁定'
+    parent = group.parent_id
+  }
   if (mask) return layer.mask ? null : '图层蒙版已移除'
   if (layer.kind !== 'pixel') return '请先选中像素图层或组蒙版'
   return !copying && layer.locked_pixels ? '图像像素已锁定' : null
 }
+
+export function brushBlockReason(state: ImageState, layer: ImageLayer | null,
+  mask: boolean, selection: Selection | null, tool: BrushTool) {
+  const reason = paintBlockReason(state.layers, layer, mask, selection)
+  if (reason || !layer) return reason
+  if (!mask && tool === 'eraser' && layer.locked_transparency) return '擦除图像前请解除透明像素锁定'
+  if (mask && !layer.mask?.enabled) return '请先启用图层蒙版'
+  let current: ImageLayer | undefined = layer
+  while (current) {
+    if (!current.visible) return '请先显示图层和所在的组'
+    const parent: string | null = current.parent_id
+    current = parent ? state.layers.find(l => l.id === parent) : undefined
+  }
+  return null
+}
+
 export function gradientEnd(a: SelectPoint, b: SelectPoint, constrain: boolean) {
   if (!constrain) return b
   const dx = b.x - a.x,
@@ -151,20 +177,26 @@ export async function paintFace(args: {
   session: Pick<ImageSession, 'pixelsForRead' | 'stagePatch' | 'stagePixels' | 'stageMask'>
   gpu: Pick<ImageCompositor, 'adoptImportedTile' | 'readRawTile' | 'renderDeferred' | 'colorTile'>
   pool: Pick<TileWorkerPool, 'bucket'>
+  layers: readonly ImageLayer[]
   layer: ImageLayer
   mask: boolean
   canvas: SelectSize
   selection: Selection | null
   settings: FillSettings
   request: PaintRequest
+  // Online strokes supply the same per-tile brush shader and a conservative
+  // work rectangle. The selection is still applied once inside the shader.
+  footprint?: IntRect
+  // Only a new copy after a canvas change crops its frozen base to the view.
+  clipBase?: SelectSize
+  yieldForDrawing?: () => Promise<void>
   signal: AbortSignal
 }): Promise<ImageOperation | null> {
   const { session, gpu, pool, layer, mask, canvas, selection, settings, request, signal } = args
   signal.throwIfAborted()
   const copy = 'copy' in request
-  const blocked = paintBlockReason(layer, mask, selection, copy)
+  const blocked = paintBlockReason(args.layers, layer, mask, selection, copy)
   if (blocked) throw new Error(blocked)
-  if (copy && (mask || !selection)) throw new Error('请先在图像图层上建立选区')
   const seed = 'seed' in request ? request.seed : undefined
   if (seed) {
     const x = Math.floor(seed.x),
@@ -288,15 +320,22 @@ export async function paintFace(args: {
       extendsGrid && !copy && !lockAlpha && typeof tile !== 'number'
         ? coverageRect(block, tile, bucket ? block.width : EDGE)
         : { x: block.x, y: block.y, width: block.width, height: block.height }
-    paintBounds = unionRect(paintBounds, region)
+    paintBounds = unionRect(paintBounds, args.footprint && region ? intersectRect(region, args.footprint) : region)
   }
-  if (!paintBounds || (!src && lockAlpha)) return null
+  const cropped = args.clipBase && src ? intersectRect({ ...args.clipBase, x: 0, y: 0 }, src) : src
+  const clipping = src && (cropped?.width !== src.width || cropped.height !== src.height)
+  if ((!paintBounds && !clipping) || (!src && lockAlpha)) return null
   const bounds = copy
-    ? src && intersectRect(src, paintBounds)
+    ? src && paintBounds && intersectRect(src, paintBounds)
     : lockAlpha
       ? src!
-      : unionRect(src, paintBounds)!
-  if (!bounds) return null
+      : unionRect(cropped, paintBounds)
+  if (!bounds) {
+    if (!clipping) return null
+    return mask
+      ? { op: 'set_mask_pixels', id: layer.id, manifest_root_id: '' }
+      : { op: 'set_layer_pixels', id: layer.id, manifest_root_id: '', pixel_bounds: { x: 0, y: 0, width: 0, height: 0 } }
+  }
   checkImageSize(bounds)
   // Keep the original grid for sparse edits. A moved grid or an affine bake
   // still needs reconstruction so clipped pixels outside the canvas survive.
@@ -312,13 +351,15 @@ export async function paintFace(args: {
     src.width === bounds.width &&
     src.height === bounds.height
   const removed: { tx: number; ty: number }[] = []
-  let changed = false
+  let changed = !!clipping
   const tiles: DecodedTileSlice[] = []
   for (const block of blocks(bounds)) {
     signal.throwIfAborted()
     const { tx, ty, width, height, x, y } = block
-    const coverage = visibleCoverage(selection, block, canvas, bucket)
+    const coverage = args.footprint && !intersectRect(args.footprint, block)
+      ? undefined : visibleCoverage(selection, block, canvas, bucket)
     if (!coverage && (patch || copy)) continue
+    if (args.yieldForDrawing) await args.yieldForDrawing()
     const before = await read(block)
     signal.throwIfAborted()
     let pixels: Uint8Array = before

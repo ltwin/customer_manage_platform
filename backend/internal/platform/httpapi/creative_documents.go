@@ -26,6 +26,11 @@ func registerCreativeDocuments(r *gin.RouterGroup, h *handlers) {
 		abortError(c, status, CodeValidationFailed, "请求参数不合法")
 	}}
 
+	r.POST("/creative/image-jobs/claim", w.ClaimCreativeImageJob)
+	r.POST("/creative/image-jobs/:job_id/lease", w.LeaseCreativeImageJob)
+	r.POST("/creative/image-jobs/:job_id/complete", w.CompleteCreativeImageJob)
+	r.GET("/creative/documents/:id/paint-source", imageReaderCapability, w.GetCreativeImagePaintSource)
+	r.GET("/creative/documents/:id/image-jobs", w.ListCreativeImageJobs)
 	r.POST("/creative/image-tiles/lookup", w.LookupCreativeImageTiles)
 	r.POST("/creative/documents/:id/image-import", w.ImportCreativeImageSource)
 	r.POST("/creative/image-tiles/read-tickets", w.IssueCreativeImageTileTickets)
@@ -33,6 +38,12 @@ func registerCreativeDocuments(r *gin.RouterGroup, h *handlers) {
 	r.POST("/creative/image-tiles/uploads/complete", w.CompleteCreativeImageTileUploads)
 	r.POST("/creative/image-manifests", w.CreateCreativeImageManifest)
 	r.POST("/creative/image-manifests/batch-get", w.ReadCreativeImageManifests)
+	r.POST("/creative/documents/:id/image-inputs", imageReaderCapability, w.CreateCreativeImageInput)
+	r.POST("/creative/documents/:id/image-resolutions", imageReaderCapability, w.CreateCreativeImageResolutionStart)
+	r.GET("/creative/documents/:id/image-resolutions/:resolution_id", imageReaderCapability, w.GetCreativeImageResolution)
+	r.POST("/creative/documents/:id/image-resolutions/:resolution_id/decisions", imageReaderCapability, w.CreateCreativeImageResolutionDecision)
+	r.POST("/creative/documents/:id/image-run-decisions", imageReaderCapability, w.CreateCreativeImageRunDecision)
+	r.POST("/creative/documents/:id/image-protections", imageReaderCapability, w.CreateCreativeImageProtection)
 	r.POST("/creative/documents/:id/image-preview", imageReaderCapability, w.SetCreativeImagePreview)
 	r.POST("/creative/documents/:id/image-exports", imageReaderCapability, w.ExportCreativeImageDocument)
 	r.GET("/creative/documents", w.ListCreativeDocuments)
@@ -45,7 +56,7 @@ func registerCreativeDocuments(r *gin.RouterGroup, h *handlers) {
 	r.GET("/creative/documents/:id/revisions/:revision", imageReaderCapability, w.GetCreativeDocumentRevision)
 	r.GET("/creative/documents/:id/conversation", w.GetCreativeDocumentConversation)
 	r.GET("/creative/documents/:id/scene-jobs", w.ListCreativeSceneJobs)
-	r.GET("/creative/documents/:id/run-changes", w.GetCreativeSceneRunChanges)
+	r.GET("/creative/documents/:id/run-changes", imageReaderCapability, w.GetCreativeSceneRunChanges)
 	r.POST("/creative/documents/:id/scene-exports", w.ExportCreativeSceneShots)
 	r.POST("/creative/scene-jobs/claim", w.ClaimCreativeSceneJob)
 	r.POST("/creative/scene-jobs/:job_id/lease", w.LeaseCreativeSceneJob)
@@ -54,6 +65,33 @@ func registerCreativeDocuments(r *gin.RouterGroup, h *handlers) {
 
 // Document writes go through creativeWrite, which puts the path id into the
 // payload so it is part of the idempotency hash.
+
+func (h *handlers) GetCreativeImagePaintSource(c *gin.Context, id string, p GetCreativeImagePaintSourceParams) {
+	scope, ok := h.creativeScope(c)
+	if !ok {
+		return
+	}
+	rev, err := parseRevision(p.Revision)
+	if err != nil {
+		creativeError(c, err)
+		return
+	}
+	face := "image"
+	if p.Face != nil {
+		face = string(*p.Face)
+	}
+	if face != "image" && face != "mask" || p.LayerId == "" {
+		creativeError(c, creativeops.ErrValidation)
+		return
+	}
+	setNoStore(c)
+	out, err := creativeimagedoc.ReadPaintSource(c.Request.Context(), scope, id, rev, p.LayerId, face)
+	if err != nil {
+		creativeError(c, err)
+		return
+	}
+	c.JSON(200, out)
+}
 
 func (h *handlers) GetCreativeDocument(c *gin.Context, id string, _ GetCreativeDocumentParams) {
 	scope, ok := h.creativeScope(c)
@@ -66,7 +104,7 @@ func (h *handlers) GetCreativeDocument(c *gin.Context, id string, _ GetCreativeD
 }
 
 func (h *handlers) CommandCreativeDocument(c *gin.Context, id string, _ CommandCreativeDocumentParams) {
-	h.creativeWrite(c, "document_id", id, creativedocument.Command)
+	h.creativeWrite(c, "document_id", id, (creativeimagedoc.TileUploads{Media: h.creativeMedia}).Command)
 }
 
 func (h *handlers) TrashCreativeDocument(c *gin.Context, id string, _ TrashCreativeDocumentParams) {
@@ -214,6 +252,15 @@ func creativeDocumentError(c *gin.Context, err error) bool {
 	var poses *creativescene.PoseIncompatibleError
 	var upload *creativescene.UploadUnavailableError
 	switch {
+	case errors.Is(err, creativeimagedoc.ErrEvidenceExpired):
+		var details ErrorDetails
+		if e := details.FromCreativeImageEvidenceExpiredDetails(CreativeImageEvidenceExpiredDetails{EvidenceExpired: true}); e != nil {
+			abortError(c, 500, CodeInternal, "内部错误")
+			return true
+		}
+		abortErrorWithTypedDetails(c, 409, "image_resolution_stale", "笔迹暂存已过期，请重新暂存", details)
+	case errors.Is(err, creativeimagedoc.ErrResolutionStale):
+		abortError(c, 409, "image_resolution_stale", "图层、笔迹或授权已变化，请保留草稿并重新核对")
 	case errors.Is(err, creativeimagedoc.ErrReaderUpgrade):
 		abortError(c, 426, "image_reader_upgrade", "此修订包含新版图层功能，请保留本地草稿并刷新编辑器")
 	case errors.As(err, &poses):

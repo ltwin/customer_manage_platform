@@ -62,7 +62,10 @@ func (s *Service) ReadRunSnapshot(ctx context.Context, scope store.AccountScope,
 			return err
 		}
 		rows.Close()
-		return projectBlockTasks(ctx, tx, snapshot.Blocks)
+		if err := projectImagePlans(ctx, tx, snapshot.Blocks); err != nil {
+			return err
+		}
+		return s.projectBlockTasks(ctx, tx, snapshot.Blocks)
 	})
 	return snapshot, err
 }
@@ -71,7 +74,7 @@ func (s *Service) ReadRunSnapshot(ctx context.Context, scope store.AccountScope,
 // (contracts: 快照和事件). The card's block keeps its own revision; the task
 // carries one of its own, so a later read of a finished run still shows the
 // background result.
-func projectBlockTasks(ctx context.Context, tx store.ReadTxAccountScope, blocks []RunBlock) error {
+func (s *Service) projectBlockTasks(ctx context.Context, tx store.ReadTxAccountScope, blocks []RunBlock) error {
 	steps := []string{}
 	at := map[string]int{}
 	for i, b := range blocks {
@@ -79,14 +82,16 @@ func projectBlockTasks(ctx context.Context, tx store.ReadTxAccountScope, blocks 
 			continue
 		}
 		var payload struct {
-			StepID  string `json:"step_id"`
-			ToolKey string `json:"tool_key"`
+			StepID  string          `json:"step_id"`
+			ToolKey string          `json:"tool_key"`
+			Task    json.RawMessage `json:"task"`
 		}
 		if json.Unmarshal(b.Payload, &payload) != nil || payload.StepID == "" {
 			continue
 		}
-		switch payload.ToolKey {
-		case generateNodeTool, compressImageTool, writeModelTool, renderViewTool, exportShotsTool, poseCharacterTool:
+		// Use the dispatch registry. An older card may also carry a
+		// task whose executor is disabled on the current server.
+		if s.toolSources[payload.ToolKey] != nil || len(payload.Task) > 0 {
 			steps = append(steps, payload.StepID)
 			at[payload.StepID] = i
 		}

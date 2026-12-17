@@ -276,6 +276,9 @@ func (s *Service) endControlledRun(ctx context.Context, tx store.TxAccountScope,
 		return err
 	}
 	// The run is locked, so its client jobs come after it in the lock order.
+	if err = cancelImagePlans(ctx, tx, c.ID); err != nil {
+		return err
+	}
 	if err = cancelRunSceneJobsInTx(ctx, tx, c.ID); err != nil {
 		return err
 	}
@@ -417,6 +420,9 @@ func (s *Service) sweepRun(ctx context.Context, scope store.AccountScope, id str
 		// is only a guard: the run stays parked and still meets its deadline.
 		archived := false
 		if state == RunWaitingClient {
+			if err := tx.LockCreativeWrite(ctx); err != nil {
+				return err
+			}
 			err := creativecanvas.LockProjectForWorkInTx(ctx, tx, canvasID)
 			archived = errors.Is(err, creativecanvas.ErrArchived)
 			if err != nil && !archived {
@@ -461,8 +467,7 @@ func (s *Service) sweepRun(ctx context.Context, scope store.AccountScope, id str
 			if state != RunWaitingClient || archived {
 				return nil // it got there after the read; the next sweep takes the project lock
 			}
-			_, err = s.resumeClientWait(ctx, tx, c, now)
-			return err
+			return s.resumeImageWaiters(ctx, tx, c, now)
 		}
 		if c.unsettled() {
 			return s.moveControlledRun(ctx, tx, c, RunReconciling, "creative_llm_unknown", now)
@@ -524,7 +529,11 @@ func (s *Service) SweepAllAccounts(ctx context.Context, db *store.Store, after s
 			return attempted, errors.Join(append(errs, ctx.Err())...)
 		}
 		attempted = id
-		if _, err = s.SweepRuns(ctx, db.ScopeFor(auth.AccountContext{AccountID: id}), batch); err != nil {
+		scope := db.ScopeFor(auth.AccountContext{AccountID: id})
+		if err = scope.WithTxScope(ctx, func(tx store.TxAccountScope) error { return tx.SweepImagePreviews(ctx) }); err != nil {
+			errs = append(errs, fmt.Errorf("account %s preview requests: %w", id, err))
+		}
+		if _, err = s.SweepRuns(ctx, scope, batch); err != nil {
 			errs = append(errs, fmt.Errorf("account %s: %w", id, err))
 		}
 	}

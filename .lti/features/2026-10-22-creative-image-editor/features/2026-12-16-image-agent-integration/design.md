@@ -2,7 +2,7 @@
 
 ## 继承的设计
 
-继承 creative-image-editor v12 的领域模型、架构设计、技术选型、关键机制和验证安排。六阶段均在同一子项推进，交付范围按 roadmap 的 I5 行绑定十一项父级契约。参考父级 discovery/brainstorm.md、research/editor-and-ai-options.md、research/phase1-redteam-review.md 的变换、隔离和任务竞态结论，以及 research/ui-ux-prototype.md 的 01、03、04、05。继续使用现有场景几何协议，保留图像独立任务表。外发沿用账号同意，真实模型验收与负责人最终样张分开。
+继承 creative-image-editor v15 的领域模型、架构设计、技术选型、关键机制和验证安排。六阶段均在同一子项推进，交付范围按 roadmap 的 I5 行绑定十一项父级契约。参考父级 discovery/brainstorm.md、research/editor-and-ai-options.md、research/phase1-redteam-review.md 的变换、隔离和任务竞态结论，以及 research/ui-ux-prototype.md 的 01、03、04、05。继续使用现有场景几何协议，保留图像独立任务表。外发沿用账号同意，真实模型验收与负责人最终样张分开。
 
 [交叉评审与处理记录](discovery/research/i5-cross-review.md) 说明创作体验和架构两方面的取舍。
 
@@ -17,7 +17,7 @@
 
 1. WorkspacePage 将打开的图像文档和选层交给 AgentPanel。发送时标明最近已同步版本，后台排队，不弹窗也不中断笔迹。需要未同步目标、选区或同面依赖时先等待相应回执，失败保留草稿和指令并可取消。已确认的独立输入可先执行，不把本地笔迹当成已发给模型的内容。空白起草只展开并预填。助手工具按当前能力注册，read_canvas 暴露可读图像节点，重开对话、旧检查点和纯文字模型均可用。
 2. creativeagent 控制工具白名单、同一文档写串行、调用证据、前后台等待和派发。creativeimagedoc 负责快照投影、命令转换、任务采用和改动规划，经现有文档与画布域写入。外发用运行已持有引用，模型请求真正登记派发意图时复核，禁止拿预览修订冒充当前图像。回看候选用独立用途和任务绑定，不能替换文档预览。
-3. 参数命令也会合并预览刷新请求，仍由同一循环在空档认领。以认领的修订渲染，保留更新的待处理目标，不回触发助手。任务沿用单向等待端口，由 server 和 creative-worker 注入。页面宿主只保留一个 busy/again 循环，轮换场景和图像，每次最多一个任务。两方分别判定能力，场景加载失败不屏蔽图像。打开的文档优先，未命中再找同画布其他任务。仅认领后动态加载图像执行器。手绘时让出分条执行时间，后台任务独立读取冻结快照，不读编辑器未保存的合成缓存。
+3. 参数命令也会合并预览刷新请求，仍由同一循环在空档认领。以认领的修订渲染，保留更新的待处理目标，不回触发助手。任务沿用单向等待端口，由 server 和 creative-worker 注入。页面宿主只保留一个 busy/again 循环，轮换场景和图像，每次最多一个任务。两方分别判定能力，场景加载失败不屏蔽图像。打开的文档优先，未命中再找同账号其他画布任务。调度器跟随账号会话，切换画布不重建。执行和导出用任务原画布，手动预览重试仍限定文档与版本。仅认领后动态加载图像执行器。手绘时让出分条执行时间，后台任务独立读取冻结快照，不读编辑器未保存的合成缓存。
 4. 浏览器只能提交候选。完成先核对步骤、模式和执行权，再按领域锁序采用，文档操作和工具回执共用事务。后台通知只走已有收尾器。停止运行取消前台，已转后台的仍可完成，显式取消才结束后台。自动开轮遵循原同意、积分、槽位及连续五轮限制。
 
 ## 关键机制
@@ -61,9 +61,13 @@
 
 ### I5.4–I5.5 执行边界
 
-I5.4 先接通编辑器在线时的任务领取、权限、续租、候选暂存和完成事务，验证全部手工工具。I5.5 复用同一执行器扩展到画布、后台和分层绘画。稳定输入使用相同采样、混合和锁定规则。代码宿主只接受局部图层键和封闭指令，按总工作量预检，整组输出只发布一次。每个可重画面保留来源及初始参数，代码改变层集合或缺指定键时不隐式删除已有层。历史显示使用已保存像素。逆光和光束等关联效果默认按原组一起预览重画，可显式选单面。人工修过的面须标明并保护，禁止静默跳过造成部分更新。完整复现困难时提供「另建效果组」并保留原组。重画保留手调名称、蒙版、锁、层序和混合属性。
+I5.4 先接通编辑器在线时的任务领取、权限、续租、候选暂存和完成事务，验证全部手工工具。I5.5 复用同一执行器扩展到画布、后台和分层绘画。稳定输入使用相同采样、混合和锁定规则。代码宿主只接受局部图层键和封闭指令，按总工作量预检，整组输出只发布一次。手动和助手笔尖直径为 1–5000 px，代码绘画使用半径。按画幅内面积估算大笔触，保留印章、总面积等限制。沙箱错误只传受限原因和索引，服务端生成纠错提示，不透传代码或错误原文。每个可重画面保留来源及初始参数，代码改变层集合或缺指定键时不隐式删除已有层。历史显示使用已保存像素。逆光和光束等关联效果默认按原组一起预览重画，可显式选单面。人工修过的面须标明并保护，禁止静默跳过造成部分更新。完整复现困难时提供「另建效果组」并保留原组。重画保留手调名称、蒙版、锁、层序和混合属性。
 
 默认保留裁外像素、独立输出和已有分层。删外裁切、删除已有层、合并原层、应用或删除蒙版、固定变换、写回来源和整份恢复，必须由摄影师明确授权到本次影响范围。先展示将改变的层、蒙版、来源和可恢复方式，含糊指令不够。已明确授权同一计划时不重复询问。手绘期间不弹模式对话框，在助手卡片内等待决定。当前页执行工具的前台等待只占用助手步骤，画笔、导航和本机保存继续工作。
+
+### 绘画定位
+
+已批准的定位扩展沿用现有工具、图层来源和回看任务。creativemedia 在交付时带出实际尺寸，llmgateway 的临时图像句柄仅供组装文字标签。creativeimagedoc 冻结参考区域和锚点，客户端沙箱将新版本绘画位置换为画幅像素后再算预算，旧版不转换。回看按条带计算原始覆盖度，不读用户未授权的面。刻度单独叠到回看输出，测量不含刻度。建议位移需走原编辑路径。显式共享时可用 $shared 引用本轮选区，服务端在授权范围内解析，避免向模型传递内部输入编号。覆盖跨版本回放、大小图、局部区域、共享选区及已有人工保护验证。
 
 ### I5.6 智能协同
 
@@ -77,6 +81,9 @@ I5.4 先接通编辑器在线时的任务领取、权限、续租、候选暂存
 
 | 位置 | 动作 | 说明 |
 |---|---|---|
+| `backend/internal/creativemedia/agent.go`、`backend/internal/platform/llmgateway/contract.go`、`backend/internal/creativeagent/image_position.go` | 扩展 | 实发尺寸、工具定位和比例说明，图片句柄新增尺寸不参与既有序列化 |
+| `backend/internal/creativeimagedoc/paint_layout.go`、`backend/internal/creativeimagedoc/position_measure.go`、`backend/internal/platform/store/creative_image_jobs.go` | 扩展及新增 | 来源冻结、回看核验和定位任务领取 |
+| `frontend/src/creative-image/host/inspection.ts`、`frontend/src/creative-image/host/measurement.ts`、`frontend/src/creative-image/host/codePainting.ts`、`frontend/src/creative-scene/sandbox/paintProtocol.ts` | 扩展及新增 | 刻度、原始测量、锚点与可信坐标换算 |
 | `backend/internal/creativeagent/tool_registry.go`、`backend/internal/creativeagent/service.go`、`backend/internal/creativeagent/image_document_tools.go` | 扩展及新增 | 六个内置工具、资源键、等待端口和任务源 |
 | `backend/internal/creativeagent/runs.go`、`backend/internal/creativeagent/inputs.go`、`backend/internal/creativeagent/context.go`、`backend/internal/creativeagent/execute.go`、`backend/internal/creativeagent/tool_tasks.go` | 修改 | 冻结输入、外发和作品引用、停止、转后台和取消 |
 | `backend/internal/creativeimagedoc/model.go`、`backend/internal/creativeimagedoc/ops.go`、`backend/internal/creativeimagedoc/type.go`、`backend/internal/creativeimagedoc/exports.go` | 修改 | 作画来源、持有与能力检查、命令和导出事务 |

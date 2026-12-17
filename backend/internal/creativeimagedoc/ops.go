@@ -41,6 +41,9 @@ func (l *layerInput) UnmarshalJSON(raw []byte) error {
 	if err := decodeFields(raw, (*Layer)(l), "parent_id"); err != nil {
 		return err
 	}
+	if l.Paint != nil || l.Mask != nil && l.Mask.Paint != nil {
+		return creativeops.ErrValidation
+	}
 	if l.Kind == "adjustment" {
 		return checkAdjustmentInput(raw)
 	}
@@ -509,7 +512,8 @@ func (d *DocumentState) mergeLayers(raw json.RawMessage, b *unitBatch) error {
 
 func (d *DocumentState) setLayerPixels(raw json.RawMessage) error {
 	var v struct {
-		Op string
+		Evidence string `json:"evidence_id,omitempty"`
+		Op       string
 		pixels
 	}
 	if err := creativeops.Decode(raw, &v); err != nil {
@@ -519,6 +523,7 @@ func (d *DocumentState) setLayerPixels(raw json.RawMessage) error {
 	if err != nil || l.Kind != "pixel" || l.Locked || l.PixelsLocked {
 		return creativeops.ErrValidation
 	}
+	l.Paint = l.Paint.dirty()
 	l.Root, l.Bounds, l.Source = v.Root, v.Bounds, v.Source
 	return nil
 }
@@ -547,8 +552,11 @@ func (d *DocumentState) setLayerMask(raw json.RawMessage) error {
 	if err := creativeops.Decode(v.Mask, &m); err != nil {
 		return err
 	}
-	if l.Mask != nil && l.Mask.Default != m.Default {
+	if m.Paint != nil || l.Mask != nil && l.Mask.Default != m.Default {
 		return creativeops.ErrValidation
+	}
+	if l.Mask != nil {
+		m.Paint = l.Mask.Paint.dirty()
 	}
 	l.Mask = &m
 	return nil
@@ -556,9 +564,10 @@ func (d *DocumentState) setLayerMask(raw json.RawMessage) error {
 
 func (d *DocumentState) setMaskPixels(raw json.RawMessage) error {
 	var v struct {
-		Op   string
-		ID   string
-		Root *string `json:"manifest_root_id"`
+		Evidence string `json:"evidence_id,omitempty"`
+		Op       string
+		ID       string
+		Root     *string `json:"manifest_root_id"`
 	}
 	if err := creativeops.Decode(raw, &v); err != nil {
 		return err
@@ -569,6 +578,7 @@ func (d *DocumentState) setMaskPixels(raw json.RawMessage) error {
 	}
 	m := *l.Mask
 	m.Root = *v.Root
+	m.Paint = m.Paint.dirty()
 	l.Mask = &m
 	return nil
 }
@@ -600,10 +610,12 @@ func layerAttributes(l Layer) Layer {
 	l.Order = 0
 	l.Root = ""
 	l.Source = nil
+	l.Paint = nil
 	l.Bounds = Bounds{}
 	if l.Mask != nil {
 		m := *l.Mask
 		m.Root = ""
+		m.Paint = nil
 		l.Mask = &m
 	}
 	return l
@@ -625,10 +637,16 @@ func (d *DocumentState) units() unitMap {
 		k := "layer:" + l.ID
 		values[k] = layerAttributes(l)
 		if l.Kind == "pixel" {
-			values[k+":pixels"] = pixels{ID: l.ID, Root: l.Root, Bounds: l.Bounds, Source: l.Source}
+			values[k+":pixels"] = struct {
+				pixels
+				Paint *PaintSource
+			}{pixels{ID: l.ID, Root: l.Root, Bounds: l.Bounds, Source: l.Source}, l.Paint}
 		}
 		if l.Mask != nil {
-			values[k+":mask"] = l.Mask.Root
+			values[k+":mask"] = struct {
+				Root  string
+				Paint *PaintSource
+			}{l.Mask.Root, l.Mask.Paint}
 		}
 	}
 	return values
@@ -770,6 +788,14 @@ func checkLocked(before []Layer, after DocumentState, resize bool) error {
 }
 
 func runOps(ctx context.Context, cur creativedocument.Current, ops []json.RawMessage) (DocumentState, []string, creativedocument.Changes, error) {
+	if r, ok := ctx.Value(paintCommitKey{}).(paintCommit); ok && r.doc == cur.Document.ID && r.at == cur.Revision && len(ops) == 1 && string(ops[0]) == paintOp {
+		return r.image, r.touched, r.changes, nil
+	}
+	// A client cannot supply this context. The precomputed, locked image is
+	// used by both Touched and Apply only for this one internal command.
+	if r, ok := ctx.Value(decisionKey{}).(decisionImage); ok && r.doc == cur.Document.ID && r.at == cur.Revision && len(ops) == 1 && string(ops[0]) == `{"op":"apply_run_decision"}` {
+		return r.image, r.touched, r.changes, nil
+	}
 	d, err := decodeState(cur.Content.Payload)
 	b := unitBatch{checks: map[string]bool{}, written: map[string]bool{}}
 	if err != nil {
@@ -812,12 +838,23 @@ func runOps(ctx context.Context, cur creativedocument.Current, ops []json.RawMes
 	}
 	return d, slices.Sorted(maps.Keys(b.checks)), b.changes, nil
 }
-func (imageType) Touched(ctx context.Context, _ store.TxAccountScope, cur creativedocument.Current, _ creativedocument.Actor, ops []json.RawMessage) ([]string, error) {
+func (imageType) Touched(ctx context.Context, tx store.TxAccountScope, cur creativedocument.Current, actor creativedocument.Actor, ops []json.RawMessage) ([]string, error) {
+	if isRepaint(ops) {
+		_, u, _, err := runRepaint(ctx, tx, cur, actor, ops, false)
+		return u, err
+	}
 	_, u, _, err := runOps(ctx, cur, ops)
 	return u, err
 }
-func (imageType) Apply(ctx context.Context, _ store.TxAccountScope, cur creativedocument.Current, _ creativedocument.Actor, _ creativedocument.Retain, ops []json.RawMessage) (creativedocument.Snapshot, creativedocument.Changes, error) {
-	d, _, c, err := runOps(ctx, cur, ops)
+func (imageType) Apply(ctx context.Context, tx store.TxAccountScope, cur creativedocument.Current, actor creativedocument.Actor, _ creativedocument.Retain, ops []json.RawMessage) (creativedocument.Snapshot, creativedocument.Changes, error) {
+	var d DocumentState
+	var c creativedocument.Changes
+	var err error
+	if isRepaint(ops) {
+		d, _, c, err = runRepaint(ctx, tx, cur, actor, ops, true)
+	} else {
+		d, _, c, err = runOps(ctx, cur, ops)
+	}
 	if err != nil {
 		return creativedocument.Snapshot{}, c, err
 	}
@@ -862,18 +899,21 @@ func restoreOne(old DocumentState, cur *DocumentState, u string) error {
 		}
 		l := *from
 		l.Source = dest.Source
+		l.Paint = dest.Paint
 		l.Parent, l.Order, l.Root, l.Bounds = dest.Parent, dest.Order, dest.Root, dest.Bounds
 		if l.Mask != nil && dest.Mask != nil {
 			m := *l.Mask
 			m.Root = dest.Mask.Root
+			m.Paint = dest.Mask.Paint
 			l.Mask = &m
 		}
 		*dest = l
 	case len(parts) == 3 && parts[2] == "pixels" && dest.Kind == "pixel" && from.Kind == "pixel":
-		dest.Root, dest.Bounds, dest.Source = from.Root, from.Bounds, from.Source
+		dest.Root, dest.Bounds, dest.Source, dest.Paint = from.Root, from.Bounds, from.Source, from.Paint
 	case len(parts) == 3 && parts[2] == "mask" && dest.Mask != nil && from.Mask != nil:
 		m := *dest.Mask
 		m.Root = from.Mask.Root
+		m.Paint = from.Mask.Paint
 		dest.Mask = &m
 	default:
 		return creativeops.ErrValidation
@@ -905,6 +945,38 @@ func checkMaskPairs(src, cur DocumentState, units []string) error {
 }
 
 func restoreUnits(old, cur creativedocument.Current, units []string) (DocumentState, []string, creativedocument.Changes, error) {
+	return restoreImageUnits(old, cur, units, false)
+}
+
+// Only a recorded resize can translate position-locked members. Do not grant
+// that exception to arbitrary restore_units requests containing "canvas".
+func originTranslation(start []Layer, end DocumentState) (int, int, bool) {
+	var dx, dy int
+	found := false
+	if len(start) != len(end.Layers) {
+		return 0, 0, false
+	}
+	for _, old := range start {
+		next, err := end.find(old.ID)
+		if err != nil || next.Kind != old.Kind {
+			return 0, 0, false
+		}
+		x, y := next.X-old.X, next.Y-old.Y
+		if old.Kind != "pixel" && old.Mask == nil {
+			if x != 0 || y != 0 {
+				return 0, 0, false
+			}
+			continue
+		}
+		if found && (x != dx || y != dy) {
+			return 0, 0, false
+		}
+		dx, dy, found = x, y, true
+	}
+	return dx, dy, true
+}
+
+func restoreImageUnits(old, cur creativedocument.Current, units []string, resize bool) (DocumentState, []string, creativedocument.Changes, error) {
 	before, err := decodeState(cur.Content.Payload)
 	var c creativedocument.Changes
 	if err != nil {
@@ -938,7 +1010,7 @@ func restoreUnits(old, cur creativedocument.Current, units []string) (DocumentSt
 			}
 		}
 	}
-	if err := checkLocked(start, before, false); err != nil {
+	if err := checkLocked(start, before, resize); err != nil {
 		return before, nil, c, err
 	}
 	previous, err := adjustmentBases(start)

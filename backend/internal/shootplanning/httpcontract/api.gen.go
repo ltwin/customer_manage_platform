@@ -2715,6 +2715,11 @@ type CreativeImageEditBusyDetails struct {
 	RenderId string `json:"render_id"`
 }
 
+// CreativeImageEvidenceExpiredDetails image_resolution_stale 的可恢复子情形。原请求未提交，暂存已过期且基准未变，可按原操作键重新暂存后补送。
+type CreativeImageEvidenceExpiredDetails struct {
+	EvidenceExpired bool `json:"evidence_expired"`
+}
+
 // CreativeLimitDetails defines model for CreativeLimitDetails.
 type CreativeLimitDetails struct {
 	Limit int `json:"limit"`
@@ -4699,6 +4704,32 @@ func (t *ErrorDetails) FromCreativeUploadDetails(v CreativeUploadDetails) error 
 
 // MergeCreativeUploadDetails performs a merge with any union data inside the ErrorDetails, using the provided CreativeUploadDetails
 func (t *ErrorDetails) MergeCreativeUploadDetails(v CreativeUploadDetails) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageEvidenceExpiredDetails returns the union data inside the ErrorDetails as a CreativeImageEvidenceExpiredDetails
+func (t ErrorDetails) AsCreativeImageEvidenceExpiredDetails() (CreativeImageEvidenceExpiredDetails, error) {
+	var body CreativeImageEvidenceExpiredDetails
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageEvidenceExpiredDetails overwrites any union data inside the ErrorDetails as the provided CreativeImageEvidenceExpiredDetails
+func (t *ErrorDetails) FromCreativeImageEvidenceExpiredDetails(v CreativeImageEvidenceExpiredDetails) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageEvidenceExpiredDetails performs a merge with any union data inside the ErrorDetails, using the provided CreativeImageEvidenceExpiredDetails
+func (t *ErrorDetails) MergeCreativeImageEvidenceExpiredDetails(v CreativeImageEvidenceExpiredDetails) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err

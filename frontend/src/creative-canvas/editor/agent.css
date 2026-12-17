@@ -1510,6 +1510,23 @@
   margin: 2px 0;
   overflow-wrap: anywhere;
 }
+.cc-agent-image-plan {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0;
+  padding: 10px;
+  overflow-wrap: anywhere;
+  background: var(--s1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+}
+.cc-agent-image-targets {
+  max-height: 9em;
+  overflow: auto;
+}
+.cc-agent-image-plan strong {
+  color: var(--fg);
+}
 .cc-agent-task-error {
   color: var(--warning);
 }
@@ -1696,6 +1713,13 @@
 }
 
 /* 输入框上方：多选画布图片附图栏与非视觉模型暂缓意图提示 */
+.cc-agent-image-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .cc-agent-sel-bar {
   display: flex;
   align-items: center;

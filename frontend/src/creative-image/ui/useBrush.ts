@@ -30,7 +30,7 @@ type Args = {
   spacePressed: boolean
   screenToDoc: (x: number, y: number) => XY
   colors: Record<ColorTarget, string>
-  setColor: (target: ColorTarget, color: string) => void
+  setColor: (target: ColorTarget, color: string, revision: string) => void
   selectTool: (tool: ImageToolID) => void
   begin: (tool: BrushTool, settings: BrushSettings, point: BrushPoint) => boolean
   append: (points: BrushPoint[], predicted: BrushPoint[]) => void
@@ -38,7 +38,7 @@ type Args = {
   validAnchor: (point: BrushPoint) => boolean
   lostCapture: () => void
   cancel: () => void
-  sample: (point: BrushPoint, scope: Scope, size: SampleSize, signal: AbortSignal) => Promise<string | null>
+  sample: (point: BrushPoint, scope: Scope, size: SampleSize, signal: AbortSignal) => Promise<{ color: string; revision: string } | null>
   error: (message: string | null) => void
 }
 
@@ -51,6 +51,7 @@ type PickColor = {
   size: SampleSize
   original: string
   candidate: string | null
+  revision?: string
   point?: XY
   request?: AbortController
   released: boolean
@@ -212,8 +213,8 @@ export function useBrush(args: Args) {
   const finishPick = (drag: PickColor) => {
     if (sampling.current !== drag || !drag.released || drag.request) return
     cancelSample()
-    if (drag.candidate && latest.current.colors[drag.target] === drag.original) {
-      latest.current.setColor(drag.target, drag.candidate)
+    if (drag.candidate && drag.revision && latest.current.colors[drag.target] === drag.original) {
+      latest.current.setColor(drag.target, drag.candidate, drag.revision)
     }
   }
   // One readback at a time. Coalesce movement while the GPU is busy; a
@@ -228,9 +229,11 @@ export function useBrush(args: Args) {
     try {
       while (!request.signal.aborted) {
         const at: XY = drag.point
-        const color = await latest.current.sample({ x: at.x, y: at.y, pressure: 1 }, drag.scope, drag.size, request.signal)
+        const picked = await latest.current.sample({ x: at.x, y: at.y, pressure: 1 }, drag.scope, drag.size, request.signal)
         if (request.signal.aborted) return
-        if (color) {
+        if (picked) {
+          const { color, revision } = picked
+          drag.revision = revision
           drag.candidate = color
           if (!drag.released) setSample({ original: drag.original, candidate: color, target: drag.target })
         }
@@ -416,11 +419,6 @@ export function useBrush(args: Args) {
   const shortcut = (action: ImageShortcutAction, e: KeyboardEvent) => {
     if (action !== 'brush:percent') digits.current = null
     switch (action) {
-      case 'tool:brush': args.selectTool('brush'); break
-      case 'tool:eraser': args.selectTool('eraser'); break
-      case 'tool:eyedropper': args.selectTool('eyedropper'); break
-      case 'tool:tone': args.selectTool(lastTone); break
-      case 'tool:next-tone': if (!e.repeat) args.selectTool(lastTone === 'burn' ? 'dodge' : 'burn'); break
       case 'brush:smaller':
       case 'brush:larger':
         change({ size: stepBrushSize(tip.size, action === 'brush:smaller' ? -1 : 1) })

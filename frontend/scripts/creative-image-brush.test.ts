@@ -92,7 +92,7 @@ test('系统中断只补齐平滑后的最后一个真实点，不写入预测�
 test('括号分档跨界先停在边界，下降取小步，Shift 每次调 25%', () => {
   for (const [n, smaller, larger] of [
     [1, 1, 2], [10, 9, 15], [11, 10, 16], [49, 44, 50], [50, 45, 60], [100, 90, 125],
-    [240, 215, 250], [250, 225, 300], [500, 450, 600], [510, 500, 610], [1024, 924, 1024],
+    [240, 215, 250], [250, 225, 300], [500, 450, 600], [510, 500, 610], [1024, 924, 1124], [4901, 4801, 5000], [5000, 4900, 5000],
   ]) {
     assert.equal(stepBrushSize(n, -1), smaller)
     assert.equal(stepBrushSize(n, 1), larger)
@@ -109,7 +109,7 @@ test('调笔以未裁剪的起点位移计算，双轴独立防抖，按文档�
     assert.deepEqual(adjustTip(initial, 13, 13, zoom), { size: 160 + 20 / zoom, hardness: 30 })
     assert.deepEqual(adjustTip(initial, -13, -13, zoom), { size: 160 - 20 / zoom, hardness: 20 })
     assert.deepEqual(adjustTip(initial, -4000, 1000, zoom), { size: 1, hardness: 100 })
-    assert.deepEqual(adjustTip(initial, 4000, -1000, zoom), { size: 1024, hardness: 0 })
+    assert.deepEqual(adjustTip(initial, 4000, -1000, zoom), { size: Math.min(5000, 160 + 7994 / zoom), hardness: 0 })
     assert.deepEqual(adjustTip(initial, 0, 0, zoom), initial)
   }
 })

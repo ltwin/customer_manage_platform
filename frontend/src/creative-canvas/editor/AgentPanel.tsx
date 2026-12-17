@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useStore } from 'zustand'
+import { noImage, type ConflictDraft } from './imageComposer.ts'
+import { ImageSelectionAttachment } from './AgentImage.tsx'
+import type { SharedSelection } from '../../creative-image/state/editRegion.ts'
 import { useShallow } from 'zustand/react/shallow'
 import {
   ArrowRight,
@@ -57,6 +60,7 @@ import {
   readQueue,
   recoverQueue,
   removeQueued,
+  returnImageDraft,
   resumeQueue,
   steerBlocked,
   steerSegments,
@@ -106,7 +110,7 @@ import {
   type PageReader,
   type ThreadWindow,
 } from './agentThread.ts'
-import { currentStep, inputMessageIDs, isFinished } from './agentBlocks.ts'
+import { blockTask, currentStep, imageWriteBlock, inputMessageIDs, isFinished } from './agentBlocks.ts'
 import {
   AgentTurnContext,
   agentQuickIntentPendingKey,
@@ -155,6 +159,7 @@ import {
   type Outgoing,
 } from './agentOutgoing.ts'
 import { sceneContext } from '../../creative-scene/context.ts'
+import './generation.css'
 import './agent.css'
 
 type Catalog = components['schemas']['CreativeAgentCatalog']
@@ -248,6 +253,7 @@ export default function AgentPanel({
   canvasFocus = null,
   selection,
   editingSceneID = null,
+  imageRunControl,
   catalog,
   onReloadCatalog,
   quickIntent = null,
@@ -272,6 +278,7 @@ export default function AgentPanel({
   selection?: string[]
   // 3D 编辑器开着：选中目标改看编辑器里的物件。
   editingSceneID?: string | null
+  imageRunControl?: import('./AgentImage.tsx').ImageRunControl
   // 由 WorkspacePage 提升加载的助手目录；未传时由面板自行读取。
   catalog?: Catalog | null
   onReloadCatalog?: () => void
@@ -296,6 +303,19 @@ export default function AgentPanel({
     effectiveSelection.length === 1 ? effectiveSelection[0]! : null
   // Runs are followed for as long as this canvas is open, panel or no panel.
   useEffect(() => forgetRuns, [account, canvasID])
+  // A parked or closed conversation still has an authoritative run store.
+  // Publish only the active run identity, never a stream of token updates.
+  const activeImageRun = useAgentRuns(store => {
+    if (!imageRunControl) return
+    return Object.keys(store.runs).find(id => {
+      const view = shownRun(store, id)
+      return view?.blocks.some(b => imageWriteBlock(b, imageRunControl) &&
+        (b.state === 'running' || blockTask(b)?.state === 'running'))
+    })
+  })
+  useEffect(() => {
+    if (activeImageRun) imageRunControl?.onRun(activeImageRun, false)
+  }, [activeImageRun, imageRunControl])
   const state = useAgentRuns((store) => {
     const runs = Object.keys(store.runs).map((id) => shownRun(store, id))
     if (runs.some((view) => view && isActiveRun(view.run))) return 'run'
@@ -325,6 +345,7 @@ export default function AgentPanel({
           canvas={canvas}
           canvasFocus={effectiveFocus}
           selection={effectiveSelection}
+          imageRunControl={imageRunControl}
           editingSceneID={editingSceneID}
           catalogProp={catalog}
           onReloadCatalog={onReloadCatalog}
@@ -347,6 +368,7 @@ function AgentConversation({
   canvasFocus,
   selection,
   editingSceneID,
+  imageRunControl,
   catalogProp,
   onReloadCatalog,
   quickIntent,
@@ -363,6 +385,7 @@ function AgentConversation({
   canvasFocus: string | null
   selection: string[]
   editingSceneID: string | null
+  imageRunControl?: import('./AgentImage.tsx').ImageRunControl
   catalogProp?: Catalog | null
   onReloadCatalog?: () => void
   quickIntent: AgentQuickIntent | null
@@ -429,7 +452,7 @@ function AgentConversation({
   const uploadInput = useRef<HTMLInputElement>(null)
   const [pickingMaterial, setPickingMaterial] = useState(false)
   const materialRefs = agentReferences(canvas, materials)
-  // 正文里的场景引用，按本机键记着。一次编辑里只增不改：剪切再粘贴、撤销、重做
+  // 正文里的文档引用，按本机键记着。一次编辑里只增不改：剪切再粘贴、撤销、重做
   // 恢复出来的键都还认得；改引用换一个新键。发送后清空。
   const [sceneRefs, setSceneRefs] = useState<Record<string, SceneRefDraft>>({})
   // 粘贴、上传的图片和资产库、画布引用一样，以 chip 落在输入框的光标处。
@@ -542,7 +565,62 @@ function AgentConversation({
   const ring = ringView(usage, chosenModel, compactPercent)
   const command = waiting ? null : parseCommand(draft)
   const scene = useStore(sceneContext, (value) => value?.documentID === editingSceneID ? value : null)
-  const locked = busy || !!pending || storageBroken
+  const composer = imageRunControl?.composer ?? noImage
+  const imageLabel = useStore(composer, s => s.editor?.label)
+  // Edits can publish snapshots every frame. Subscribe only to selection
+  // changes and read the current names when a reference is inserted.
+  const imageSelection = useStore(composer, s => s.editor?.selectionKey)
+  const canShare = useStore(composer, s => !!s.editor?.share)
+  const prefill = useStore(composer, s => s.prefill)
+  const [shared, setShared] = useState<SharedSelection | null>(null)
+  const [conflict, setConflict] = useState<ConflictDraft>()
+  const [needsResolution, setNeedsResolution] = useState(false)
+  const [needsSelection, setNeedsSelection] = useState(false)
+  const [preparing, setPreparing] = useState<AbortController | null>(null)
+  const imageWait = useRef<AbortController | null>(null)
+  const locked = busy || !!pending || storageBroken || !!preparing
+  useEffect(() => () => imageWait.current?.abort(), [composer])
+  useEffect(() => {
+    if (!prefill || locked || listRead === 'loading') return
+    composer.setState({ prefill: false })
+    if (waiting || archivedView) {
+      setError('请先切换到可以发新消息的对话')
+      return
+    }
+    if (typeof prefill === 'object') {
+      if (draft.trim() || shared || needsSelection || conflict || needsResolution) {
+        setError('请先处理未发送的草稿，再从对比窗口询问助手')
+        return
+      }
+      setConflict(prefill)
+      setDraft(prefill.canDelegate
+        ? '请解释这次冲突，提出局部合并方案，等我确认范围后再处理。'
+        : '请解释这次冲突，并说明保留当前或采用候选分别会有什么影响。')
+    } else {
+      setDraft(old => old.trim() ? old : '请在当前图像文档中起草一张分层、可编辑的底图。画面内容是')
+    }
+    requestAnimationFrame(() => editor.current?.focus())
+  }, [prefill, locked, composer, listRead, waiting, archivedView, draft, shared, needsSelection, conflict, needsResolution])
+  function shareSelection() {
+    try {
+      const draft = composer.getState().editor?.share?.()
+      if (!draft) return
+      clearPending()
+      setShared(draft)
+      setNeedsSelection(false)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '请重新选择区域')
+    }
+  }
+  function removeConflict() {
+    setConflict(undefined)
+    setNeedsResolution(false)
+  }
+  function removeSelection() {
+    shared?.remove()
+    setShared(null)
+    setNeedsSelection(false)
+  }
   const [dismissedSelectionSig, setDismissedSelectionSig] = useState<
     string | null
   >(null)
@@ -560,7 +638,7 @@ function AgentConversation({
     dismissed:
       dismissedSelectionSig !== null && dismissedSelectionSig === selSig,
     suppressed:
-      !!editingSceneID ||
+      !!editingSceneID || !!imageRunControl ||
       archivedView ||
       !!canvas?.archived ||
       !!waiting ||
@@ -578,24 +656,24 @@ function AgentConversation({
     selectionPlan.attached.length
   const hasImage = effectiveImageCount > 0
   const scenesUsed = usedSceneRefs(draft, sceneRefs)
+  const usedImages = new Set(Object.values(scenesUsed).filter(ref => ref.image).map(ref => ref.documentID))
+  const imageRefLimit = usedImages.size > maxSceneRefs
   const sceneLimit = sceneCount(draft, sceneRefs) > maxSceneRefs
-  // 第一级菜单里的场景：画布上能打开的场景节点；引用满 5 个场景后，没引用过的置灰。
-  const usedDocs = new Set(Object.values(scenesUsed).map((ref) => ref.documentID))
-  const sceneMenu = (canvas?.nodes ?? []).flatMap((node) =>
-    node.metadata.type_key === 'core.scene' &&
-    node.data.document_id &&
-    !node.document_trashed
-      ? [
-          {
-            documentID: node.data.document_id,
-            title: node.metadata.title,
-            disabled:
-              usedDocs.size >= maxSceneRefs &&
-              !usedDocs.has(node.data.document_id),
-          },
-        ]
-      : [],
-  )
+  // 第一层按画布文档列出。场景、图像文档各自计算数量上限。
+  const usedDocs = new Set(Object.values(scenesUsed).filter(ref => !ref.image).map((ref) => ref.documentID))
+  const sceneMenu = (canvas?.nodes ?? []).flatMap(node => {
+    const image = node.metadata.type_key === 'core.layered_image'
+    const documentID = node.data.document_id
+    if ((!image && node.metadata.type_key !== 'core.scene') || !documentID || node.document_trashed) return []
+    const used = image ? usedImages : usedDocs
+    return [{
+      documentID,
+      title: node.metadata.title,
+      ...(image && { image: true as const }),
+      current: documentID === imageRunControl?.documentID ? composer.getState().editor?.current : undefined,
+      disabled: used.size >= maxSceneRefs && !used.has(documentID),
+    }]
+  })
   const sceneTitle = (documentID: string) =>
     canvas?.nodes.find((node) => node.data.document_id === documentID)
       ?.metadata.title ?? ''
@@ -611,16 +689,29 @@ function AgentConversation({
       : [],
   )
 
+  if (focusNode?.metadata.type_key === 'core.layered_image') highlighted.add('image:' + focusNode.data.document_id)
+  if (imageRunControl) highlighted.add('image:' + imageRunControl.documentID)
+
+  function selectedLayerRef() {
+    const selectedImage = composer.getState().editor?.selected
+    if (!selectedImage?.objectIDs.length || selectedImage.objectIDs.length > maxSceneRefObjects ||
+        (!usedImages.has(selectedImage.documentID) && usedImages.size >= maxSceneRefs)) return null
+    return selectedImage
+  }
+
   // 选中进入待选引用：只在选中目标变化时产生（未选 → 选中、A → B）。点进输入框再切出、
   // 选中没变，不会再产生；在画布和 3D 编辑器之间切换只换基线，不产生。
   // undefined means the open scene has not reported its initial selection.
-  const selectionTarget = editingSceneID
+  const editingDoc = imageRunControl?.documentID ?? editingSceneID
+  const selectionTarget = imageRunControl
+    ? imageSelection
+    : editingSceneID
     ? scene && scene.selected.length
       ? JSON.stringify([...new Set(scene.selected)].sort())
       : scene ? null : undefined
     : canvasFocus
   const baseline = useRef(selectionTarget)
-  const baselineView = useRef(editingSceneID)
+  const baselineView = useRef(editingDoc)
   const [pendingKey, setPendingKey] = useState<string | null>(null)
   const [pendingRequest, setPendingRequest] = useState<string | null>(null)
   function clearPending() {
@@ -630,6 +721,10 @@ function AgentConversation({
   }
   // 选中目标能引用时，返回它在输入框里的键；场景先登记成新的场景引用。
   function pendingTarget(): string | null {
+    if (imageRunControl) {
+      const selected = selectedLayerRef()
+      return selected && !shared && !conflict && !needsResolution && !needsSelection ? addSceneRef(selected) : null
+    }
     if (editingSceneID) {
       if (!scene?.selected.length || scene.selected.length > maxSceneRefObjects)
         return null
@@ -643,6 +738,11 @@ function AgentConversation({
       })
     }
     if (!focusNode) return null
+    if (focusNode.metadata.type_key === 'core.layered_image') {
+      const item = sceneMenu.find(item => item.documentID === focusNode.data.document_id && item.image)
+      if (!item || item.disabled) return null
+      return addSceneRef({ image: true, documentID: item.documentID, title: item.title, objectIDs: [], names: [] })
+    }
     if (focusNode.metadata.type_key === 'core.scene') {
       const documentID = focusNode.data.document_id
       if (!documentID || focusNode.document_trashed) return null
@@ -660,9 +760,9 @@ function AgentConversation({
       : null
   }
   useEffect(() => {
-    if (baselineView.current !== editingSceneID || selectionTarget === undefined ||
+    if (baselineView.current !== editingDoc || selectionTarget === undefined ||
         baseline.current === undefined || waiting) {
-      baselineView.current = editingSceneID
+      baselineView.current = editingDoc
       baseline.current = selectionTarget
       clearPending()
       return
@@ -675,7 +775,7 @@ function AgentConversation({
     else clearPending()
     // Only a change of what is selected places a reference.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectionTarget, editingSceneID, waiting])
+  }, [selectionTarget, editingDoc, waiting])
   // 登记好的引用渲染进 references 之后，再放进输入框。
   const pendingReady =
     !!pendingRequest && references.some((ref) => ref.sourceID === pendingRequest)
@@ -708,12 +808,14 @@ function AgentConversation({
     hasImage &&
     !(waiting ? runImageInput : chosenModel?.capability.image_input)
   const referenceLimit =
-    sceneLimit ||
+    sceneLimit || imageRefLimit ||
     effectiveReferencedCount > (catalog?.limits.attachments ?? 10) ||
     effectiveImageCount > (catalog?.limits.image_preview_count ?? 8)
 
   function restoreDraft(value?: AgentDraft) {
     if (!value) return
+    if (value.resolutionRequired) setNeedsResolution(true)
+    if (value.selectionRequired) setNeedsSelection(true)
     if (value.conversation) recalled.current = value.conversation
     setConversation(value.conversation)
     setModel(value.model)
@@ -1117,6 +1219,8 @@ function AgentConversation({
           if (!input) setOutgoing((old) => old && acceptOutgoing(old, reply))
           setConversation(reply.conversation_id)
           if (!keepDraft && !queued) {
+            if (command.draft?.resolutionRequired) removeConflict()
+            if (command.draft?.selectionRequired) removeSelection()
             setDraft('')
             setMaterials([])
             attachments.clear()
@@ -1138,7 +1242,8 @@ function AgentConversation({
         // 已经停了的那条被拒：没有运行要停，草稿照常放回，不再报错。
         setError(
           sceneReferenceGone(outcome)
-            ? unavailableSceneMessage
+            ? Object.values(outcome.chain.draft?.scenes ?? {}).some(ref => ref.image)
+              ? '引用的文档、图层或蒙版已不可用，请重新选择' : unavailableSceneMessage
             : outcome.error instanceof Error
               ? outcome.error.message
               : '提交结果暂不确定，请确认原操作',
@@ -1283,6 +1388,15 @@ function AgentConversation({
     message: string
   } | null>(null)
   function sendDraft() {
+    if (imageWait.current) return
+    if ((conflict || needsResolution) && (!conflict || waiting || command || !imageRunControl || shared || needsSelection)) {
+      setError('请从对比窗口重新询问助手，或移除冲突引用后再发送')
+      return
+    }
+    if ((shared || needsSelection) && (waiting || command || !shared || !imageRunControl)) {
+      setError('请先重新共享选区，或移除选区限制后再发送')
+      return
+    }
     // 只敲了命令的开头时，回车补全命令，不当文字发出去。
     const completed = waiting ? null : completeCommand(draft)
     if (completed) {
@@ -1340,7 +1454,7 @@ function AgentConversation({
     if (waiting) {
       const supplement = steerSegments(frozen.send.segments)
       if (!supplement) {
-        setError('场景引用只能在新消息中发送')
+        setError('文档引用只能在新消息中发送')
         return
       }
       void perform(
@@ -1359,8 +1473,27 @@ function AgentConversation({
     if (!chosenModel?.available) return
     // 新消息才会带出新内容，先过首次外发说明；取消时草稿原样留在输入框，
     // 要刷新看新版说明时先存下。
-    void notice.confirm(() => keepForReload(frozen.saved)).then((ok) => {
-      if (!ok || !mounted.current) return
+    const source = composer.getState().editor
+    if (imageRunControl && !source) {
+      setError('请等待图像文档就绪，并完成当前编辑后再发送')
+      return
+    }
+    if (conflict) frozen.saved.resolutionRequired = true
+    if (shared) frozen.saved.selectionRequired = true
+    const controller = new AbortController()
+    if (source) {
+      imageWait.current = controller
+      setPreparing(controller)
+    }
+    void notice.confirm(() => keepForReload(frozen.saved)).then(async (ok) => {
+      if (!ok || !mounted.current || controller.signal.aborted) return
+      if (source) {
+        frozen.send.image = await source.prepare(shared, controller.signal, conflict, Object.values(scenesUsed))
+        if (!mounted.current || controller.signal.aborted) return
+        frozen.steer = null
+        imageWait.current = null
+        setPreparing(null)
+      }
       if (activeRef.current && queueKeyRef.current) {
         // 运行中写下的一条先排队：输入框同帧清空，本轮成功结束后自动发出。
         updateQueue(queueKeyRef.current, (q) =>
@@ -1373,11 +1506,20 @@ function AgentConversation({
             hasImage: frozen.hasImage,
           }),
         )
+        removeSelection()
+        removeConflict()
         clearComposer()
         return
       }
       showOutgoing(frozen.parts)
-      void sendMessage(frozen.send, frozen.saved)
+      await sendMessage(frozen.send, frozen.saved)
+    }).catch((error: unknown) => {
+      if (mounted.current && !controller.signal.aborted)
+        setError(error instanceof Error ? error.message : '图像尚未同步，指令未发送')
+    }).finally(() => {
+      if (imageWait.current !== controller) return
+      imageWait.current = null
+      if (mounted.current) setPreparing(null)
     })
   }
   // 输入框和队列共用这一段：队列发出的请求与当时直接发送的完全一致。第一条
@@ -1416,6 +1558,8 @@ function AgentConversation({
         kind: item.kind,
       })),
       ...(Object.keys(scenesUsed).length ? { scenes: scenesUsed } : {}),
+      ...((conflict || needsResolution) ? { resolutionRequired: true as const } : {}),
+      ...((shared || needsSelection) ? { selectionRequired: true as const } : {}),
     }
   }
   const composerDraftRef = useRef<AgentDraft | undefined>(undefined)
@@ -1602,22 +1746,56 @@ function AgentConversation({
     outcome: SendOutcome,
     pause = true,
   ) {
+    if (item.send.image && outcome.kind === 'rejected' && outcome.error instanceof ApiError &&
+        outcome.error.code !== 'creative_agent_busy' && [400, 403, 404, 409, 410, 422].includes(outcome.error.status))
+      return returnImageDraft(queue, item)
     const gone = sceneReferenceGone(outcome)
     return putBack(queue, gone ? { ...item, sceneUnavailable: true } : item, gone || pause)
   }
 
-  const draftOccupied = !!draft.trim() || !!skill || attachments.items.length > 0
-  function restoreQueuedScene(item: QueuedMessage) {
-    if (locked || draftOccupied || !item.sceneUnavailable || item.sending) return
+  const draftOccupied = !!shared || !!conflict || needsSelection || needsResolution || !!draft.trim() || !!skill || attachments.items.length > 0
+  function restoreQueuedDraft(item: QueuedMessage) {
+    if (locked || draftOccupied || !(item.sceneUnavailable || item.imageUnavailable) || item.sending) return
+    if (item.imageUnavailable && item.send.image?.document_id !== imageRunControl?.documentID) {
+      setError('请打开这条消息原来的图像文档，再移回输入框')
+      return
+    }
     clearPending()
     restoreDraft(item.draft)
     updateQueue(queueKey, (q) => removeQueued(q, item.id))
-    setError(unavailableSceneMessage)
+    setError(item.imageUnavailable || item.send.segments.some(segment => segment.type === 'image_ref')
+      ? '消息已移回输入框，请确认图层和操作范围后再发送' : unavailableSceneMessage)
   }
 
   async function sendQueued(item: QueuedMessage) {
+    let send = item.send
+    if (send.image) {
+      const controller = new AbortController()
+      const key = agentQueueKey(account, item.draft.conversation)
+      const editor = composer.getState().editor
+      imageWait.current = controller
+      setPreparing(controller)
+      try {
+        if (!editor) throw new Error('请打开原图像文档并等候同步，再继续发送')
+        const image = await editor.refresh(send.image, controller.signal)
+        controller.signal.throwIfAborted()
+        if (!mounted.current || queueKeyRef.current !== key) throw new Error('已暂停发送')
+        send = { ...send, image }
+      } catch (error) {
+        if (mounted.current && !controller.signal.aborted)
+          setError(error instanceof Error ? error.message : '请重新确认图像')
+        updateQueue(key, q => controller.signal.aborted || !editor
+          ? putBack(q, item, true) : returnImageDraft(q, item))
+        return
+      } finally {
+        if (imageWait.current === controller) {
+          imageWait.current = null
+          if (mounted.current) setPreparing(null)
+        }
+      }
+    }
     showOutgoing(item.parts, false)
-    const outcome = await sendMessage(item.send, {
+    const outcome = await sendMessage(send, {
       ...item.draft,
       queueItem: item.id,
     })
@@ -1715,7 +1893,7 @@ function AgentConversation({
   }
   // 「继续发送」：运行还在进行就只解除暂停，等它结束；否则立刻发出队首。
   function resumeSending() {
-    if (locked || queue.items[0]?.sceneUnavailable) return
+    if (locked || queue.items[0]?.imageUnavailable || queue.items[0]?.sceneUnavailable) return
     if (latest) {
       updateQueue(queueKey, (q) => ({ ...q, paused: false }))
       return
@@ -1731,7 +1909,7 @@ function AgentConversation({
   // 最新一轮成功结束就发出队首；停止、失败、中途出错则暂停（见 nextQueueAction）。
   // 只看正在看的这个对话。
   const newest = live.at(0)
-  const queueReady = !busy && !pending && !storageBroken && !archivedView
+  const queueReady = !locked && !archivedView
   useEffect(() => {
     if (!queueKey || queueRef.current.key !== queueKey) return
     const { queue: next, send } = nextQueueAction(
@@ -2336,7 +2514,7 @@ function AgentConversation({
                 return (
                   <div className="cc-agent-exchange" key={message.id}>
                     <UserMessage parts={messageParts(message.body.blocks, titleOf)} />
-                    {runID && <RunTurn runID={runID} />}
+                    {runID && <RunTurn imageRunControl={imageRunControl} runID={runID} />}
                     {runID && steering?.run === runID && (
                       <UserMessage parts={steering.parts} sending />
                     )}
@@ -2349,7 +2527,7 @@ function AgentConversation({
                       <span aria-hidden="true" />
                       {message.body.blocks.map((block) => block.text ?? '').join('')}
                     </p>
-                    {runID && <RunTurn runID={runID} />}
+                    {runID && <RunTurn imageRunControl={imageRunControl} runID={runID} />}
                   </div>
                 )
               // Runs from before blocks existed have only their messages.
@@ -2365,7 +2543,7 @@ function AgentConversation({
               <div className="cc-agent-exchange is-sending">
                 <UserMessage parts={sending.parts} sending />
                 {sending.run ? (
-                  <RunTurn runID={sending.run} />
+                  <RunTurn imageRunControl={imageRunControl} runID={sending.run} />
                 ) : startStopped ? (
                   <p className="cc-agent-note">已停止</p>
                 ) : (
@@ -2419,7 +2597,7 @@ function AgentConversation({
               onSteer={(item) => void steerQueued(item)}
               onRemove={(id) => updateQueue(queueKey, (q) => removeQueued(q, id))}
               onResume={resumeSending}
-              onRestore={restoreQueuedScene}
+              onRestore={restoreQueuedDraft}
             />
           )}
           {(latest || starting) && <RunStatus run={latest} />}
@@ -2448,6 +2626,45 @@ function AgentConversation({
             </div>
           )}
           <div className="cc-agent-box">
+            {preparing && !busy && (
+              <div className="cc-agent-sel-bar" role="status">
+                <span>正在等待图像同步，您可以继续编辑</span>
+                <button type="button" className="cc-agent-link" onClick={() => preparing.abort()}>取消发送</button>
+              </div>
+            )}
+            {(conflict || needsResolution) && (
+              <div className="cc-agent-sel-bar" role="status">
+                <span className="cc-agent-image-label" title={conflict?.label}>
+                  {conflict ? '冲突 · ' + conflict.label + ' · 尚未授权修改' : '请重新引用冲突'}
+                </span>
+                <button type="button" className="cc-agent-link" disabled={locked} onClick={removeConflict}>移除引用</button>
+              </div>
+            )}
+            {!waiting && imageRunControl && !preparing && !shared && !conflict && !needsResolution && (
+              <div className="cc-agent-sel-bar">
+                <span className="cc-agent-image-label" title={imageLabel}>{imageLabel ?? '等待图像编辑就绪'}</span>
+                {selectedLayerRef() && !pendingKey && (
+                  <button type="button" className="cc-agent-link" disabled={locked}
+                    onClick={() => {
+                      const ref = selectedLayerRef()
+                      if (ref) setInserting([addSceneRef(ref)])
+                    }}>
+                    引用所选图层
+                  </button>
+                )}
+                {canShare && (
+                  <button type="button" className="cc-agent-link" disabled={locked} onClick={shareSelection}>共享选区</button>
+                )}
+              </div>
+            )}
+            {shared ? (
+              <ImageSelectionAttachment draft={shared} disabled={locked} onRemove={removeSelection} />
+            ) : needsSelection && (
+              <div className="cc-agent-sel-bar" role="status">
+                <span>请重新共享选区</span>
+                <button type="button" className="cc-agent-link" disabled={locked} onClick={removeSelection}>移除限制</button>
+              </div>
+            )}
             <SlashMenu
               items={slash.items}
               active={slash.active}
@@ -2575,10 +2792,14 @@ function AgentConversation({
                   一次最多引用 {maxSceneRefObjects} 个物件
                 </p>
               )}
+            {!waiting && imageRunControl && (composer.getState().editor?.selected.objectIDs.length ?? 0) > maxSceneRefObjects && (
+              <p className="cc-agent-hint" role="status">一次最多引用 {maxSceneRefObjects} 个图层</p>
+            )}
             {referenceLimit && (
               <p className="cc-agent-hint" role="status">
                 {sceneLimit
                   ? `一条消息最多引用 ${maxSceneRefs} 个场景。`
+                  : imageRefLimit ? `一条消息最多引用 ${maxSceneRefs} 份图像文档。`
                   : '引用数量超过本轮上限，请减少素材。'}
               </p>
             )}

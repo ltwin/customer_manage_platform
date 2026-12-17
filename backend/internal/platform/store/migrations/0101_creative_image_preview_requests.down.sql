@@ -1,0 +1,7 @@
+DROP VIEW creative_image_preview_status;
+DROP TRIGGER cancel_trashed_image_preview ON creative_documents;
+DROP FUNCTION cancel_trashed_image_preview();
+DROP TRIGGER cancel_covered_image_preview ON creative_image_document_previews;
+DROP FUNCTION cancel_covered_image_preview();
+DROP TABLE creative_image_preview_receipts;
+DROP TABLE creative_image_preview_requests;

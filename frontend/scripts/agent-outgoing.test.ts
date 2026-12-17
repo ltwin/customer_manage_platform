@@ -22,6 +22,21 @@ const titles = new Map([
 ])
 const titleOf = (id: string) => titles.get(id)
 
+test('image document and mask references retain their frozen labels in history', () => {
+  const parts = outgoingParts([
+    { type: 'image_ref', image_document_id: 'first', layer_ids: ['sky'], mask: true },
+    { type: 'image_ref', image_document_id: 'second' },
+  ], titleOf, undefined, [
+    { image: true, documentID: 'first', title: '白天', mask: true, objectIDs: ['sky'], names: ['天空'] },
+    { image: true, documentID: 'second', title: '夜晚', objectIDs: [], names: [] },
+  ])
+  assert.deepEqual(parts, messageParts([
+    { type: 'image_ref', image_ref: { document_id: 'first', title: '白天', revision: '2', mask: true, layers: [{ id: 'sky', name: '天空' }] } },
+    { type: 'image_ref', image_ref: { document_id: 'second', title: '夜晚', revision: '1', layers: [] } },
+  ], titleOf))
+  assert.ok(parts[0].kind === 'chip' && parts[0].title === '白天：天空 · 蒙版')
+})
+
 test('what was sent is drawn the way the server will draw it', () => {
   const skill = { skill_id: 's', skill_version_id: 'v', display_name: '人像修图', version_number: 2 }
   const parts = outgoingParts(
