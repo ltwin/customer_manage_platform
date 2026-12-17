@@ -466,8 +466,10 @@ test('pasted images sit in the text by their local key until uploaded', async ()
 })
 
 test('a refused request says what to do next', () => {
-  assert.equal(runFailure('creative_model_providers_exhausted'), '当前负载较高，请稍后尝试')
-  assert.equal(runFailure('creative_model_unavailable'), '当前模型暂无可用的服务渠道，请换一个模型')
+  for (const code of ['creative_llm_unknown', 'creative_model_result_unknown'])
+    assert.equal(runFailure(code), '暂时无法确认这次是否完成，请先查看已有结果。')
+  assert.equal(runFailure('creative_model_providers_exhausted'), '这次没能完成回复，请稍后再试。')
+  assert.equal(runFailure('creative_model_unavailable'), '当前模型暂时不可用，请换一个模型')
   assert.match(runFailure('creative_model_request_too_large'), /减少附图.*已完成的编辑仍然保留/)
   assert.equal(runFailure('creative_model_rejected'), '模型服务拒绝了这次请求，请重试或换一个模型')
   assert.equal(runFailure('creative_canvas_integrity'), '画布数据校验未通过，已停止修改，请联系我们处理')

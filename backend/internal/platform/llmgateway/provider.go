@@ -95,6 +95,13 @@ func NewHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, Transport: transport}
 }
 
+// The relay timed out connecting to the origin or waiting for its response.
+// Neither status proves the origin did no work.
+const (
+	statusProxyConnectTimeout  = 522
+	statusProxyResponseTimeout = 524
+)
+
 // classifyStatus maps a complete non-2xx response, received before any content
 // was streamed, onto acceptance evidence. Only statuses the deployment was
 // verified to answer before processing may be treated as unaccepted; every
@@ -106,6 +113,8 @@ func classifyStatus(model ModelConfig, status int, detail string) *ProviderError
 	switch status {
 	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusUnprocessableEntity:
 		return &ProviderError{Outcome: OutcomeRejected, Class: "invalid_request", StatusCode: status, Detail: detail}
+	case statusProxyConnectTimeout, statusProxyResponseTimeout:
+		return &ProviderError{Outcome: OutcomeUnknown, Class: "proxy_timeout", StatusCode: status, Detail: detail}
 	case http.StatusRequestEntityTooLarge:
 		// Relays do not attest to billing. Identify the size failure without
 		// granting a retry permit or releasing an unverified hold.

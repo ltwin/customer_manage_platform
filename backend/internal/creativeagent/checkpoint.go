@@ -83,15 +83,14 @@ func newRunCheckpoint(h *runtimeHandler) (*runCheckpoint, error) {
 // whether background execution or image tools were available at all.
 func (c *runCheckpoint) matchOlderRegistry(want string) error {
 	h := c.runtime
-	before, legacy, images := h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas
-	for _, noImages := range []bool{false, true} {
-		h.preImageTools = noImages
-		h.legacyImageSchemas = !noImages
+	before, legacy, images, full := h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas, h.fullAdjustmentSchemas
+	for _, version := range []struct{ full, legacy, absent bool }{{full: true}, {legacy: true}, {absent: true}} {
+		h.fullAdjustmentSchemas, h.legacyImageSchemas, h.preImageTools = version.full, version.legacy, version.absent
 		for _, old := range []bool{false, true} {
 			h.legacyToolSchemas = old
 			got, err := registryDigest(h)
 			if err != nil {
-				h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas = before, legacy, images
+				h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas, h.fullAdjustmentSchemas = before, legacy, images, full
 				return err
 			}
 			if got == want {
@@ -100,7 +99,7 @@ func (c *runCheckpoint) matchOlderRegistry(want string) error {
 			}
 		}
 	}
-	h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas = before, legacy, images
+	h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas, h.fullAdjustmentSchemas = before, legacy, images, full
 	return errCheckpointVersion
 }
 

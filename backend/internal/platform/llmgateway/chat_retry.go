@@ -293,6 +293,11 @@ func (f chatAttemptFailure) next() routeStep {
 	switch f.Status {
 	case 429, 500, 502, 503, 504:
 		return routeRetry
+	// Match the stored status as older attempts recorded unexpected_status.
+	// A proxy timeout has already consumed the upstream wait window. Skip
+	// this deployment's remaining attempts without releasing its hold.
+	case statusProxyConnectTimeout, statusProxyResponseTimeout:
+		return routeFailover
 	case 401, 402, 403:
 		return routeFailover
 	}

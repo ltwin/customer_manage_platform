@@ -171,6 +171,10 @@ func (c *agentCompiler) preparePageOps(ctx context.Context, tx store.TxAccountSc
 	if json.Unmarshal(ops[0], &first) == nil && first.Op == "add_layers" {
 		added, err := c.prepareAddition(p, ops[0])
 		if err != nil {
+			var field *creativeops.FieldError
+			if errors.As(err, &field) {
+				return out, atAgentOperation(0, err)
+			}
 			return out, invalidPageOp(0)
 		}
 		input.Operations = append(input.Operations, added)
@@ -235,7 +239,9 @@ func (c *agentCompiler) checkShared(p PageRequest, s AgentSelection) error {
 
 func (c *agentCompiler) touchAll() error {
 	for _, l := range c.doc.Layers {
-		if !c.read[l.ID] {
+		// A composite sample can follow add_layers. Only layers from the
+		// base revision have a read receipt; new IDs are compiler-issued.
+		if _, existing := c.original[l.ID]; existing && !c.read[l.ID] {
 			return creativeops.ErrValidation
 		}
 		c.touchFaces(l)

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 )
 
 // The gateway closes every object and does not accept oneOf. Publish the
@@ -113,4 +114,23 @@ func structureOnlySchema(p imageFields) string {
 	fields["op"].Enum = strings.Fields("rename update_layers add_layers translate duplicate_layers reparent_layers group ungroup remove_layers mask resize_canvas revert_run reapply_run resolve_conflict")
 	delete(fields["layers"].ElemInfo.SubParams, "fill_neutral")
 	return "按顺序原子执行 1 到 64 项，仅操作已读图层。add_layers 给 kind、name，update_layers 给 id 和变更属性。仅在创作者明确要求后单独申请撤回、重做或合并，等候确认。"
+}
+
+// Keep the previous closed schema intact for already parked runs. Channel
+// names shared by matrices and curves cannot have two JSON types here.
+func describeAdjustmentPatch(a *schema.ParameterInfo) {
+	fields := a.SubParams
+	fields["type"].Required = false
+	fields["version"].Required = false
+	fields["version"].Desc = "默认且仅支持 1"
+	a.Desc = "add_layers 必填 type，未指定项按默认值新建。update_layers 沿用原类型，仅改指定字段，数组整组替换。例：只降黄色饱和度用 hue_saturation 的 settings={\"yellows\":[0,-22,0]}。数值均为整数，color 和 RGB 整数为 0..16777215。\n" + creativeimagedoc.AgentAdjustmentHelp()
+	fields["settings_json"].Desc = "曲线 curves、渐变映射 stops、黑白布尔 tint 用 JSON 对象字符串，仅填所改字段，与 settings 二选一"
+	settings := imageFields(fields["settings"].SubParams)
+	settings.add(schema.Boolean, "monochrome absolute reverse dither")
+	settings.add(schema.Integer, "color density strength")
+	for _, k := range strings.Fields("whites neutrals blacks rgb red green blue gray weights cube") {
+		settings[k] = imageList(&schema.ParameterInfo{Type: schema.Integer})
+	}
+	settings["tint"].Desc = "色调整数。black_white 的布尔 tint 改用 settings_json"
+	settings["rgb"].Desc = "色阶数组。曲线各通道的二维数组改用 settings_json"
 }

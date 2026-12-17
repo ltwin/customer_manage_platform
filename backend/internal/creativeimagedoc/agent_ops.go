@@ -69,14 +69,7 @@ func compileAgentOps(ctx context.Context, cur creativedocument.Current, operatio
 			return agentBatch{}, err
 		}
 		if err := p.step(raw); err != nil {
-			var public creativeops.Public
-			if errors.As(err, &public) {
-				return agentBatch{}, creativeops.Explain(err, "第 %d 项：%s", i+1, public.PublicMessage())
-			}
-			if errors.Is(err, creativeops.ErrValidation) {
-				return agentBatch{}, creativeops.Explain(creativeops.ErrValidation, "第 %d 项无效，请核对参数、已读图层和锁定状态", i+1)
-			}
-			return agentBatch{}, err
+			return agentBatch{}, atAgentOperation(i, err)
 		}
 		if len(p.ops) > len(p.positions) {
 			p.positions = append(p.positions, i+1)
@@ -129,7 +122,7 @@ func (p *agentCompiler) step(raw json.RawMessage) error {
 	name, _ := fields["op"].(string)
 	// The page protocol owns nested tool settings, including the same
 	// camel-cased pressure and viewport properties as the manual editor.
-	if changed, err := expandAdjustmentSettings(fields); err != nil {
+	if changed, err := expandAdjustments(fields, p); err != nil {
 		return err
 	} else if changed {
 		raw, err = json.Marshal(fields)
@@ -330,4 +323,21 @@ func (p *agentCompiler) splitReason(ctx context.Context, cur creativedocument.Cu
 		return creativeops.Explain(creativeops.ErrValidation, "从第 %d 项开始的图像修改未产生有效变化，请核对锁定状态和参数", p.positions[i])
 	}
 	return creativeops.Explain(creativeops.ErrValidation, "第 %d 项无法与前面的操作合并，请在此项前拆分，重新读取后再提交", p.positions[i])
+}
+
+func atAgentOperation(i int, err error) error {
+	var field *creativeops.FieldError
+	if errors.As(err, &field) && field.Op < 0 {
+		located := *field
+		located.Op = i
+		return &located
+	}
+	var public creativeops.Public
+	if errors.As(err, &public) {
+		return creativeops.Explain(err, "第 %d 项：%s", i+1, public.PublicMessage())
+	}
+	if errors.Is(err, creativeops.ErrValidation) {
+		return creativeops.Explain(creativeops.ErrValidation, "第 %d 项无效，请核对参数、已读图层和锁定状态", i+1)
+	}
+	return err
 }

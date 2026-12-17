@@ -63,6 +63,11 @@ func TestChatRetryPriorityAndIndependentAccounting(t *testing.T) {
 		{name: "timeout retries", failures: 1, calls: 2, outcome: llmgateway.OutcomeUnknown, class: "timeout"},
 		{name: "rate limit retries", failures: 1, calls: 2, status: 429, outcome: llmgateway.OutcomeUnaccepted, class: "admission_refused"},
 		{name: "unexpected terminal status retries", failures: 1, calls: 2, outcome: llmgateway.OutcomeProtocol, class: "response_status"},
+		{name: "proxy timeout skips vendor", failures: 1, calls: 2, status: 524, outcome: llmgateway.OutcomeUnknown, class: "proxy_timeout"},
+		{name: "connection timeout skips vendor", failures: 1, calls: 2, status: 522, outcome: llmgateway.OutcomeUnknown, class: "proxy_timeout"},
+		{name: "legacy proxy status skips vendor", failures: 1, calls: 2, status: 524, outcome: llmgateway.OutcomeUnknown, class: "unexpected_status"},
+		{name: "proxy timeout on both vendors", failures: 2, calls: 2, status: 524, outcome: llmgateway.OutcomeUnknown, class: "proxy_timeout", wantErr: llmgateway.ErrProvidersExhausted},
+		{name: "oversized request stops", failures: 1, calls: 1, status: 413, outcome: llmgateway.OutcomeUnknown, class: "request_too_large", wantErr: llmgateway.ErrUnknown},
 		{name: "credential skips vendor", failures: 1, calls: 2, status: 401, outcome: llmgateway.OutcomeRejected, class: "invalid_request"},
 		{name: "bad request stops", failures: 1, calls: 1, status: 400, outcome: llmgateway.OutcomeRejected, class: "invalid_request", wantErr: llmgateway.ErrRejected},
 		{name: "in-stream bad request stops", failures: 1, calls: 1, status: 400, outcome: llmgateway.OutcomeUnknown, class: "invalid_request", wantErr: llmgateway.ErrUnknown},
@@ -89,7 +94,7 @@ func TestChatRetryPriorityAndIndependentAccounting(t *testing.T) {
 			}
 			for i, route := range routes {
 				want := "primary"
-				if i >= 6 || tc.status == 401 && i > 0 {
+				if i >= 6 || i > 0 && (tc.status == 401 || tc.status == 522 || tc.status == 524) {
 					want = "backup"
 				}
 				if route != want {

@@ -44,50 +44,21 @@ func expandParameters(fields map[string]any, ranges bool) error {
 	return nil
 }
 
-// Curves, levels and channel mixing have incompatible shapes for the same
-// channel names. JSON is an alternative only for the settings leaf; it still
-// goes through the usual adjustment, permission and revision checks.
-func expandAdjustmentSettings(op map[string]any) (bool, error) {
-	if op["op"] != "add_layers" && op["op"] != "update_layers" {
-		return false, nil
-	}
-	layers, _ := op["layers"].([]any)
-	changed := false
-	for _, item := range layers {
-		layer, _ := item.(map[string]any)
-		a, _ := layer["adjustment"].(map[string]any)
-		raw, present := a["settings_json"]
-		if !present {
-			continue
-		}
-		_, both := a["settings"]
-		s, _ := raw.(string)
-		var settings map[string]any
-		if both || creativeops.Decode([]byte(s), &settings) != nil {
-			return false, creativeops.Explain(creativeops.ErrValidation, "adjustment 只能提供 settings 或 settings_json 之一，后者须为 JSON 对象字符串")
-		}
-		delete(a, "settings_json")
-		a["settings"] = settings
-		changed = true
-	}
-	return changed, nil
-}
-
 func expandImageFields(kind string, fields map[string]any) error {
 	switch kind {
 	case "paint_image":
 		return expandParameters(fields, true)
 	case "edit_image_doc":
 		ops, _ := fields["operations"].([]any)
-		for _, value := range ops {
+		for i, value := range ops {
 			op, _ := value.(map[string]any)
 			if op["op"] == "repaint" {
 				if err := expandParameters(op, false); err != nil {
 					return err
 				}
 			}
-			if _, err := expandAdjustmentSettings(op); err != nil {
-				return err
+			if _, err := expandAdjustments(op, nil); err != nil {
+				return atAgentOperation(i, err)
 			}
 		}
 	}

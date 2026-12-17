@@ -2,6 +2,8 @@ package creativeagent
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -128,5 +130,83 @@ func TestRetriedSuccessKeepsSupersededAttemptUnsettled(t *testing.T) {
 	}
 	if n := f.count("llm_usage_reservations", "remaining_hold_micros>0 OR remaining_hold_tokens>0"); n != 0 {
 		t.Fatalf("holds left: %d", n)
+	}
+}
+
+// Exercise a real tool commit followed by a stalled reply, with both Responses
+// deployments stubbed. A fallback must receive the receipt within the same turn.
+type stubResponses struct{ *stubVendor }
+
+func (stubResponses) Key() llmgateway.ProviderKey { return llmgateway.ProviderOpenAIResponses }
+
+func TestImageReplyAfterProxyTimeout(t *testing.T) {
+	f, c, doc, _ := setupImageHint(t, false)
+	credential := func(env string) (string, bool) {
+		return "stub", env == "KRILL_AI_API_KEY" || env == "AICODEWITH_API_KEY"
+	}
+	defaults, err := llmgateway.DefaultCatalog(credential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const modelKey = "gpt-6.2-sol"
+	primary, err := defaults.Model(modelKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup, err := defaults.Deployment(modelKey, "aicodewith/api/"+modelKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := llmgateway.Model{ModelKey: modelKey, DisplayName: primary.DisplayName, Capability: primary.Capability,
+		ContextWindowTokens: primary.ContextWindowTokens, Deployments: []string{primary.DeploymentKey, backup.DeploymentKey}}
+	catalog, err := llmgateway.NewRoutedCatalog(defaults.Version(), primary.Price.Currency, []llmgateway.Model{model}, []llmgateway.Deployment{primary.Deployment, backup.Deployment})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway, err := llmgateway.New(llmgateway.Config{
+		Catalog: catalog, Credential: credential, ChatRetry: true,
+		Providers:     map[llmgateway.ProviderKey]llmgateway.Provider{llmgateway.ProviderOpenAIResponses: stubResponses{f.vendor}},
+		DefaultBudget: llmgateway.BudgetPolicy{MonthlyLimitMicros: 100_000_000, MonthlyTokenLimit: 100_000_000},
+		RetryWait:     func(ctx context.Context, _ time.Duration) error { return ctx.Err() },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.service.gateway, f.service.models = gateway, catalog
+	var deployments []string
+	f.vendor.script = func(_ context.Context, r llmgateway.ProviderRequest, n int) (llmgateway.Result, error) {
+		deployments = append(deployments, r.Model.VendorKey)
+		switch n {
+		case 1:
+			return scriptedResult(r, sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})), nil
+		case 2:
+			return scriptedResult(r, imageCall("edit", doc, "2", imageRenameLayer("人物"))), nil
+		case 3:
+			return llmgateway.Result{}, &llmgateway.ProviderError{Outcome: llmgateway.OutcomeUnknown, Class: "proxy_timeout", StatusCode: 524}
+		}
+		if lastTool(r)["written_revision"] != "3" {
+			t.Error("fallback lost completed edit")
+		}
+		return scriptedResult(r), nil
+	}
+	payload := imageHintPayload(c, doc)
+	payload["model_key"] = modelKey
+	rec, err := f.service.CreateRun(t.Context(), f.alice, command(t, payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var run Run
+	if err = json.Unmarshal(rec.Outcome.Response, &run); err != nil {
+		t.Fatal(err)
+	}
+	run = f.resume(run.ID)
+	if run.State != RunSucceeded || run.SettlementState != "unknown" || !slices.Equal(deployments, []string{"krill-ai", "krill-ai", "krill-ai", "aicodewith"}) {
+		t.Fatalf("state=%s code=%s settlement=%s deployments=%v", run.State, run.ErrorCode, run.SettlementState, deployments)
+	}
+	if err = f.work(f.alice, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if f.vendor.calls() != 4 || imageRevision(t, f, doc) != 3 || f.count("creative_agent_steps", "run_id=$1 AND tool_key='edit_image_doc'", run.ID) != 1 {
+		t.Fatal("replayed a completed step")
 	}
 }

@@ -127,6 +127,9 @@ func (t *imageDocumentTool) Info(context.Context) (*schema.ToolInfo, error) {
 	}
 	if t.h == nil || !t.h.legacyImageSchemas {
 		desc = imageToolSchema(t.name, desc, p)
+		if t.name == editImageDocTool && (t.h == nil || !t.h.fullAdjustmentSchemas) {
+			describeAdjustmentPatch(p["operations"].ElemInfo.SubParams["layers"].ElemInfo.SubParams["adjustment"])
+		}
 		if t.name == editImageDocTool && t.h != nil && t.h.service != nil && t.h.service.imagePages == nil {
 			desc = structureOnlySchema(p)
 		}
@@ -177,8 +180,12 @@ func exactDocumentID(raw json.RawMessage, want string) bool {
 }
 func imageRefusal(name string, err error) error {
 	var rect *creativeimagedoc.InspectRectError
+	var field *creativeops.FieldError
 	var public creativeops.Public
 	switch {
+	case errors.As(err, &field) && field.Reason == "invalid_adjustment":
+		result, _ := json.Marshal(map[string]any{"success": false, "code": field.Reason, "field": field.Field(), "message": field.Message + "。整批未写入"})
+		return &structuredRefusal{result: string(result)}
 	case errors.As(err, &rect):
 		result, _ := json.Marshal(map[string]any{
 			"success": false, "code": "invalid_rect", "message": rect.Reason,

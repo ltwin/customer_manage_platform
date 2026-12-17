@@ -54,9 +54,10 @@ type runtimeHandler struct {
 	// legacyToolSchemas is set when the run resumes a checkpoint saved
 	// before the long-running tools offered run_in_background: it keeps the
 	// tool definitions that checkpoint was saved with (agent-tool-background).
-	legacyToolSchemas  bool
-	preImageTools      bool
-	legacyImageSchemas bool // exact I5 definitions before coordinate_space and typed parameters
+	legacyToolSchemas     bool
+	preImageTools         bool
+	fullAdjustmentSchemas bool // typed I5 definitions before partial adjustment settings
+	legacyImageSchemas    bool // exact I5 definitions before coordinate_space and typed parameters
 	*adk.BaseChatModelAgentMiddleware
 	service   *Service
 	scope     store.AccountScope
