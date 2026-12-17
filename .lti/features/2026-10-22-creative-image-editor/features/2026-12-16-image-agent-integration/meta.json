@@ -1,6 +1,6 @@
 {
   "uid": "f5f64a5a-3921-4600-a43d-78537fc97153",
-  "revision": 9,
+  "revision": 13,
   "id": "image-agent-integration",
   "kind": "feature",
   "assurance": "governed",
@@ -48,9 +48,9 @@
       "api:读取运行的场景改动"
     ]
   },
-  "state": "in-progress",
+  "state": "closed",
   "createdAt": "2026-12-16T10:00:45.193Z",
-  "updatedAt": "2026-12-17T08:42:25.799Z",
+  "updatedAt": "2026-12-17T09:55:12.817Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -110,8 +110,230 @@
       ".lti/snapshots/e7d19affe2dac5c15fffd5023c13026f7b4a2434f24df68ffe8b276c7e786f79.json"
     ]
   },
-  "verify": [],
-  "checkRuns": [],
+  "verify": [
+    {
+      "by": "codex",
+      "at": "2026-12-17T09:54:55.241Z",
+      "assessment": {
+        "method": "deferred",
+        "limitations": "A12 已留存六次完整运行及三次未完成记录，确认回执调整未复用计费模型。严格 AC-7 四组中一组同时达标，四组均在 I1 容差内。创作效果、五项 Photoshop 2026 输出及独立哨兵和真实 8K 人像 AC-8 未作通过判定。迁移与权限在隔离 PostgreSQL 和本机存储验证，未测线上库和真实 OSS。",
+        "followUp": "由图像编辑器维护者在 Phase 1 终验前复跑 60MP、67MP 冷热交错，超限则定位和修正。负责人用留存样本判定创作与局部合并质量。获准样张到位后按 I0 做五项 PS 对照及 8K 人像精修导出，有偏差先复录再修正。补测 A11 真实模型措辞或 OSS 前另核授权。",
+        "coverage": [
+          {
+            "criterionId": "AC-76fb769240d9",
+            "status": "verified",
+            "evidence": "editContext.ts、useImageComposer.ts 与 creative_image_decisions.go 冻结明确共享选区。creative-image-context、编辑器交互及 HTTP 用例验证手绘状态隔离、切层、撤销和失效拒绝。"
+          },
+          {
+            "criterionId": "AC-e873902f6467",
+            "status": "verified",
+            "evidence": "editCatalog.ts、editOperations.ts 和 apply.ts 共用计划与图层规则。creative-image-operations.test.ts、creative-image-parity.e2e.mjs 对照选区、曲线和跨块软笔。"
+          },
+          {
+            "criterionId": "AC-0bd484a71772",
+            "status": "verified",
+            "evidence": "undo.ts、session.ts、personal_history.go 按本人动作和回执顺序撤销。会话用例覆盖十笔、在途补偿与迟到重试，另有 67MP 交错回放，未将两套夹具视为同一场实测。"
+          },
+          {
+            "criterionId": "AC-4420834f98d9",
+            "status": "verified",
+            "evidence": "run_changes.go、RunDrawer 和 RunComparison 支持逐项或整轮处理。TestImageRunChangesHTTP、creative-image-run.e2e.mjs 及 TestImageAppendLateAfterRevert 覆盖分页、净影响、未落图撤回和迟到。"
+          },
+          {
+            "criterionId": "AC-131433038284",
+            "status": "verified",
+            "evidence": "resolutions.go、pixel_manual.go、pixelResolution.ts 按属性、依赖、覆盖及交点处理。分块对照和 TestImageAppendManualBarrier、TestImageAppendSameValueProtection 覆盖错位、同色及人工保护。"
+          },
+          {
+            "criterionId": "AC-c056abb4dee2",
+            "status": "verified",
+            "evidence": "ConflictReview、PixelReview、pixelReviewSession.ts 与 review_decisions.go 核验草稿和解决许可。creative-image-pixel-review 与 resolution 用例验证保留、局部合并、反悔与过期拒绝。"
+          },
+          {
+            "criterionId": "AC-f247f3646d60",
+            "status": "verified",
+            "evidence": "image_document_tools.go、host/edit.ts 使用同一能力清单。图像作业 WebGPU、手工对照及工具实测涵盖 27 种混合、18 项调整和图层编辑，外部色彩校准单列。"
+          },
+          {
+            "criterionId": "AC-51967e925217",
+            "status": "verified",
+            "evidence": "page_edit_verify.go、page_transform.go、page_delivery.go 限定作用面、来源和授权。两次 A8 合成回读均确认零覆盖处不变，另测变换、裁切、取样、回看、JPEG 和 WebP。"
+          },
+          {
+            "criterionId": "AC-a4c65f8f8c15",
+            "status": "verified",
+            "evidence": "paintWorker.ts、paintProtocol.ts、paint_source.go、host/repaint.ts 支持独立图层、蒙版和固定种子重绘。Chromium 与 WebKit 沙箱、WebGPU 作业、两次真实 A9 和冻结坐标的像素哈希对照。"
+          },
+          {
+            "criterionId": "AC-7a696aafe87f",
+            "status": "verified",
+            "evidence": "SceneJobLauncher、image_page.go 和 tool_tasks.go 共用前台准入和单循环调度。TestImageBackground、TestImagePageReferenceLost、TestImageBackgroundTransformConcurrent 及作业浏览器验证关闭编辑器、失租、转后台和一次采用。"
+          },
+          {
+            "criterionId": "AC-7aefa4e63459",
+            "status": "verified",
+            "evidence": "事件游标、授权预览及受限合并见 tasks.md 6.1 和 6.2。脚本与 WebGPU 核验发丝羽化和眼部排除，两次 A11 识别撤回。确认回执改进仅做脚本验证，真实模型表述待复核。"
+          },
+          {
+            "criterionId": "AC-4f51435a5149",
+            "status": "deferred",
+            "evidence": "三类 Krill 场景各完成两次，另留三次未完成记录。按 I1 容差四组通过，严格 AC-7 仅一组同时满足。创作质量、五项 PS 对照和真实 8K 人像终验继续跟进，见 tasks.md 收尾核对。"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "migration",
+        "performance",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "I5 实现 7ca73d2e，Epic v15 的 11 项契约与 5 组行为均已核对。正式四项检查通过，含 1888 项前端单测。此前的前后端定向、双浏览器沙箱、WebGPU、三轮 PostgreSQL、转后台失权先红后绿均见 tasks.md。A1–A11 技术行为有验证，A12 仅部分满足，外部及体验终验单列。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "c534b403dd006eb909f7d5d8b527cd519e78f3dea82c3f0a847a89082771c9b7"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-17T09:55:05.011Z",
+      "assessment": {
+        "method": "deferred",
+        "limitations": "A12 已留存六次完整运行及三次未完成记录，确认回执调整未复用计费模型。严格 AC-7 四组中一组同时达标，四组均在 I1 容差内。创作效果、五项 Photoshop 2026 输出及独立哨兵和真实 8K 人像 AC-8 未作通过判定。迁移与权限在隔离 PostgreSQL 和本机存储验证，未测线上库和真实 OSS。",
+        "followUp": "由图像编辑器维护者在 Phase 1 终验前复跑 60MP、67MP 冷热交错，超限则定位和修正。负责人用留存样本判定创作与局部合并质量。获准样张到位后按 I0 做五项 PS 对照及 8K 人像精修导出，有偏差先复录再修正。补测 A11 真实模型措辞或 OSS 前另核授权。",
+        "coverage": [
+          {
+            "criterionId": "AC-76fb769240d9",
+            "status": "verified",
+            "evidence": "editContext.ts、useImageComposer.ts 与 creative_image_decisions.go 冻结明确共享选区。creative-image-context、编辑器交互及 HTTP 用例验证手绘状态隔离、切层、撤销和失效拒绝。"
+          },
+          {
+            "criterionId": "AC-e873902f6467",
+            "status": "verified",
+            "evidence": "editCatalog.ts、editOperations.ts 和 apply.ts 共用计划与图层规则。creative-image-operations.test.ts、creative-image-parity.e2e.mjs 对照选区、曲线和跨块软笔。"
+          },
+          {
+            "criterionId": "AC-0bd484a71772",
+            "status": "verified",
+            "evidence": "undo.ts、session.ts、personal_history.go 按本人动作和回执顺序撤销。会话用例覆盖十笔、在途补偿与迟到重试，另有 67MP 交错回放，未将两套夹具视为同一场实测。"
+          },
+          {
+            "criterionId": "AC-4420834f98d9",
+            "status": "verified",
+            "evidence": "run_changes.go、RunDrawer 和 RunComparison 支持逐项或整轮处理。TestImageRunChangesHTTP、creative-image-run.e2e.mjs 及 TestImageAppendLateAfterRevert 覆盖分页、净影响、未落图撤回和迟到。"
+          },
+          {
+            "criterionId": "AC-131433038284",
+            "status": "verified",
+            "evidence": "resolutions.go、pixel_manual.go、pixelResolution.ts 按属性、依赖、覆盖及交点处理。分块对照和 TestImageAppendManualBarrier、TestImageAppendSameValueProtection 覆盖错位、同色及人工保护。"
+          },
+          {
+            "criterionId": "AC-c056abb4dee2",
+            "status": "verified",
+            "evidence": "ConflictReview、PixelReview、pixelReviewSession.ts 与 review_decisions.go 核验草稿和解决许可。creative-image-pixel-review 与 resolution 用例验证保留、局部合并、反悔与过期拒绝。"
+          },
+          {
+            "criterionId": "AC-f247f3646d60",
+            "status": "verified",
+            "evidence": "image_document_tools.go、host/edit.ts 使用同一能力清单。图像作业 WebGPU、手工对照及工具实测涵盖 27 种混合、18 项调整和图层编辑，外部色彩校准单列。"
+          },
+          {
+            "criterionId": "AC-51967e925217",
+            "status": "verified",
+            "evidence": "page_edit_verify.go、page_transform.go、page_delivery.go 限定作用面、来源和授权。两次 A8 合成回读均确认零覆盖处不变，另测变换、裁切、取样、回看、JPEG 和 WebP。"
+          },
+          {
+            "criterionId": "AC-a4c65f8f8c15",
+            "status": "verified",
+            "evidence": "paintWorker.ts、paintProtocol.ts、paint_source.go、host/repaint.ts 支持独立图层、蒙版和固定种子重绘。Chromium 与 WebKit 沙箱、WebGPU 作业、两次真实 A9 和冻结坐标的像素哈希对照。"
+          },
+          {
+            "criterionId": "AC-7a696aafe87f",
+            "status": "verified",
+            "evidence": "SceneJobLauncher、image_page.go 和 tool_tasks.go 共用前台准入和单循环调度。TestImageBackground、TestImagePageReferenceLost、TestImageBackgroundTransformConcurrent 及作业浏览器验证关闭编辑器、失租、转后台和一次采用。"
+          },
+          {
+            "criterionId": "AC-7aefa4e63459",
+            "status": "verified",
+            "evidence": "事件游标、授权预览及受限合并见 tasks.md 6.1 和 6.2。脚本与 WebGPU 核验发丝羽化和眼部排除，两次 A11 识别撤回。确认回执改进仅做脚本验证，真实模型表述待复核。"
+          },
+          {
+            "criterionId": "AC-4f51435a5149",
+            "status": "deferred",
+            "evidence": "三类 Krill 场景各完成两次，另留三次未完成记录。按 I1 容差四组通过，严格 AC-7 仅一组同时满足。创作质量、五项 PS 对照和真实 8K 人像终验继续跟进，见 tasks.md 收尾核对。"
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "migration",
+        "performance",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "负责人在多轮试用和复核修复后明确同意本子项收尾并合入 develop。仅记录 I5 交付接受，保留待补验项目，不代替整体 Phase 1 或发布验收。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "c534b403dd006eb909f7d5d8b527cd519e78f3dea82c3f0a847a89082771c9b7"
+      }
+    }
+  ],
+  "checkRuns": [
+    {
+      "id": "backend-check",
+      "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+      "exitCode": 0,
+      "at": "2026-12-17T09:53:01.691Z",
+      "commit": "7ca73d2eb53b8b60d73ec9a31bb54d3d17928d98",
+      "codeDigest": "854250eb302a6bb196e22f4f9cae2eb7add32a87c4aeb81ef61a4f1bffa20b6d",
+      "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+    },
+    {
+      "id": "frontend-check",
+      "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+      "exitCode": 0,
+      "at": "2026-12-17T09:53:19.252Z",
+      "commit": "7ca73d2eb53b8b60d73ec9a31bb54d3d17928d98",
+      "codeDigest": "854250eb302a6bb196e22f4f9cae2eb7add32a87c4aeb81ef61a4f1bffa20b6d",
+      "tail": "…(truncated)\ned-vars): Variable 'waitNew' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nsrc/creative-scene/panels/ExportDialog.tsx:17:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/creative-scene/panels/ExportDialog.tsx:21:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/creative-canvas/assets/AssetDescriptionInput.tsx:4:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nscripts/creative-projects.e2e.mjs:129:7: warning eslint(no-unused-vars): Variable 'cards' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-scene.e2e.mjs:14707:7: warning eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nsrc/account/AccountCenterContext.tsx:116:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/account/AccountCenterContext.tsx:124:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nscripts/creative-scene-dope-sheet-playback.e2e.mjs:8:45: warning eslint(no-unused-vars): Identifier 'contentUnit' is imported but never used. help: Consider removing this import.\nscripts/agent-stop.e2e.mjs:320:22: warning eslint(no-unused-vars): Parameter 'path' is declared but never used. Unused parameters should start with a '_'. help: Consider removing this parameter."
+    },
+    {
+      "id": "frontend-test",
+      "command": "make test-frontend",
+      "exitCode": 0,
+      "at": "2026-12-17T09:53:47.266Z",
+      "commit": "7ca73d2eb53b8b60d73ec9a31bb54d3d17928d98",
+      "codeDigest": "854250eb302a6bb196e22f4f9cae2eb7add32a87c4aeb81ef61a4f1bffa20b6d",
+      "tail": "…(truncated)\ntays bounded (1.370542ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.766416ms)\n(node:24104) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (69.089958ms)\n✔ reconnects resume from the caller cursor (1101.49175ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2321.8125ms)\n(node:24105) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (19.756333ms)\n✔ working windows count as active; idle hours around them collapse (8.087875ms)\n✔ overnight slots keep their hours active before the working window (6.071208ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (7.141542ms)\n✔ filtered-out slot types do not count as active (8.247709ms)\n✔ cancelled shoots are ignored unless explicitly shown (9.794166ms)\n✔ idle runs shorter than two hours do not collapse (3.994291ms)\n✔ segments cover the timeline and honour expanded keys (0.170917ms)\n✔ weekCollapseBandKey is stable across weeks (0.073083ms)\n✔ scale maps minutes through collapsed bands (0.197875ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.062792ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (1.503917ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (1.641167ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.428708ms)\n✔ cross-month week headings disclose the month of each date (0.090084ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.390583ms)\nℹ tests 1888\nℹ suites 0\nℹ pass 1888\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 26852.359458"
+    },
+    {
+      "id": "generate-check",
+      "command": "make generate-check",
+      "exitCode": 0,
+      "at": "2026-12-17T09:53:51.398Z",
+      "commit": "7ca73d2eb53b8b60d73ec9a31bb54d3d17928d98",
+      "codeDigest": "854250eb302a6bb196e22f4f9cae2eb7add32a87c4aeb81ef61a4f1bffa20b6d",
+      "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [430.6ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/hdris.json frontend/src/creative-scene/hdris.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin\ncp -R backend/internal/creativescene/builtin_hdri_thumbnails frontend/src/creative-canvas/assets/builtin/hdri"
+    }
+  ],
+  "closed": {
+    "at": "2026-12-17T09:55:12.372Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "develop"
+  "stage": "closed"
 }

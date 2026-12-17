@@ -1593,8 +1593,8 @@ PostgreSQL `creative_agent_tool_tasks` 由 `creativeagent` 维护。每行代表
 | `account_id` | text | 是 | 账号作用域，所有访问通过 AccountScope |
 | `conversation_id`、`canvas_id` | text | 是 | 从来源运行解析并校验，受理后固定 |
 | `source_run_id`、`tool_step_id` | text | 是 | 来源运行和工具步骤，同账号归属由受理事务检查。唯一键 `(account_id, tool_step_id)` |
-| `tool_key` | text | 是 | `generate_node`、`compress_image`、`write_model`、`render_view`、`export_shots` |
-| `source_id` | text | 是 | 前两种分别关联 `creative_node_executions.id` 和 `creative_image_edit_renders.id`，后三种关联 `creative_scene_jobs.id`。对 `(account_id,tool_key,source_id)` 唯一 |
+| `tool_key` | text | 是 | `generate_node`、`compress_image`、`write_model`、`render_view`、`export_shots`、`pose_character`、`edit_image_doc`、`paint_image`、`transform_image_layer`、`inspect_image`、`export_image` |
+| `source_id` | text | 是 | 前两种分别关联 `creative_node_executions.id` 和 `creative_image_edit_renders.id`，场景工具关联 `creative_scene_jobs.id`，图像渲染分支关联 `creative_image_jobs.id`。对 `(account_id,tool_key,source_id)` 唯一 |
 | `mode` | text | 是 | `foreground` 或 `background`，应用只允许前者单向转换 |
 | `state` | text | 是 | `running`、`succeeded`、`failed`、`cancelled`、`expired`，应用只允许从运行态进入终态 |
 | `revision` | bigint | 是 | 从 1 开始，卡片可见事实变化时递增，以十进制字符串返回 |
@@ -1615,9 +1615,9 @@ PostgreSQL `creative_agent_tool_tasks` 由 `creativeagent` 维护。每行代表
 ### 访问与生命周期
 
 - 索引：worker 跨账号扫描走全局部分索引 `(next_check_at, id) WHERE next_check_at IS NOT NULL` 和 `(wake_after, id) WHERE wake_after IS NOT NULL`，按批 `FOR UPDATE SKIP LOCKED`，每项按行上的 `account_id` 建 AccountScope 处理。对话待送达项走 `(account_id, conversation_id, finished_at, id) WHERE notification_state = 'pending'`。打开历史卡片用来源步骤唯一键读任务。
-- 源状态触发器：`creative_node_executions`（`state`、`apply_state`）、`creative_image_edit_renders`（`state`）、`creative_scene_jobs`（`state`）上的 `AFTER UPDATE` 触发器，值变化时把对应运行中任务的 `next_check_at` 置为 `now()`，命中行时 `pg_notify('creative_agent_tool_tasks', '')`。触发器不读写运行、会话和消息，不抛异常；没有任务行时什么都不做。creative-worker 用专用 LISTEN 连接接收，另每 5 秒兜底扫描。
+- 源状态触发器：`creative_node_executions`（`state`、`apply_state`）、`creative_image_edit_renders`（`state`）、`creative_scene_jobs` 和 `creative_image_jobs`（`state`）上的 `AFTER UPDATE` 触发器，值变化时把对应运行中任务的 `next_check_at` 置为 `now()`，命中行时 `pg_notify('creative_agent_tool_tasks', '')`。触发器不读写运行、会话和消息，不抛异常；没有任务行时什么都不做。creative-worker 用专用 LISTEN 连接接收，另每 5 秒兜底扫描。
 - `source_failed` 包含以 `failed` 结束的来源运行，以及带错误码的 `partial`。自动运行取得项目锁和会话槽锁后复查待送达通知，再决定开轮和预留积分。
-- 模式、工具步骤结论、卡片投影和必要的运行续跑原子提交。终态通知和系统消息原子提交。只有完成时的后台任务可以进入通知待送达。前台场景任务在完成事务里由运行侧同时写任务终态并续跑，不经收尾器。
+- 模式、工具步骤结论、卡片投影和必要的运行续跑原子提交。终态通知和系统消息原子提交。只有完成时的后台任务可以进入通知待送达。前台场景及图像任务在完成事务里由运行侧同时写任务终态并续跑，不经收尾器。
 - 任务在创建源任务时登记。既有前台场景任务由无对应关联的旧路径继续处理。升级前已启动的生成、压缩运行走旧检查点兼容路径。
 - 对话存在期间保留系统消息、终态卡片的最小投影及待送达任务。关闭或删除对话后抑制尚未写出的通知，任务源按照自身期限结束。对话永久删除时按账号和对话清理完成消息的引用及终态关联，仍在执行的任务留下结算和执行所需字段，终态后由维护扫描清除。运行、源记录或执行事件到期不会删除仍由对话持有的终态卡片与消息。
 - 迁移增加表、索引、源状态触发器和可空字段，无存量回填。回滚先撤回后台入口和自动唤醒，让兼容 worker 完成任务与停止清理。已有任务及通知随数据保留，反向迁移在有这些记录时拒绝破坏性删除，保留 schema 并前向修复。
@@ -1819,7 +1819,7 @@ PostgreSQL `creative_agent_tool_tasks` 由 `creativeagent` 维护。每行代表
 
 ## 图像文档
 
-`layered_image` 为受控内容类型，经通用文档端口写入。8 位 sRGB 快照记录画布尺寸、图层树、各面的 A2 不可变清单根、单位版本与图层像素逻辑包围盒。裁切保留像素时允许负偏移。以图层/蒙版面为冲突单元，含 meta 单元总数至多 4096；序列化快照至多 512 KiB（20 层+20 蒙版实测根载荷约 3.6 KB）。每版独立持有引用，历史恢复读取指定版本的原根，不调用通用内容修订的 display 查询。手绘笔迹保存为像素。I5 的助手生成图层另随绘画源码冻结所用画笔定义副本和版本，大段源码单独存不可变根。
+`layered_image` 为受控内容类型，经通用文档端口写入。8 位 sRGB 快照记录画布尺寸、图层树、各面的 A2 不可变清单根、单位版本与图层像素逻辑包围盒。裁切保留像素时允许负偏移。以图层/蒙版面为最终版本校验单元，含 meta 单元总数至多 4096；序列化快照至多 512 KiB（20 层+20 蒙版实测根载荷约 3.6 KB）。每版独立持有引用，历史恢复读取指定版本的原根，不调用通用内容修订的 display 查询。手绘笔迹保存为像素。I5 的助手生成图层另随绘画源码冻结所用画笔定义副本和版本，大段源码单独存不可变根。
 
 像素层的 `transform_source` 保存不可变 RGBA8 源清单、源边界、横纵缩放和弧度。带 `sampling` 的新修订以源根和参数确定显示像素，图层主根复用源根。采样坐标冻结确认时的源偏移和旋转前的目标左上角，图层偏移及显示包围盒决定在文档中的位置。每版仅持有一次该源清单，显示结果按需渲染。可见层的采样参数计入导出指纹。无 sampling 的历史层继续读取已有的显示清单。访问含新表示的版本需要声明读取能力，旧页面遇到时提示刷新，保留已有草稿。
 
@@ -1867,6 +1867,29 @@ PostgreSQL `creative_agent_tool_tasks` 由 `creativeagent` 维护。每行代表
 仅使用 `layer:<id>` 保存上述参数。没有 `:pixels` 单元。至多一个 I2 蒙版，根仍只归 `:mask` 单元。新增、删除、复制、改变剪贴或蒙版存在性按 I2 推进集合。普通调整读取本层所在合成上下文的下方结果。剪贴调整读取同级基底及在它与本层之间已合成的剪贴内容，保留基底覆盖度。调整层可以被剪贴，但自身不提供基底，禁止把剪贴链挂在未剪贴的调整层上，不可静默跳过它寻找更低的基底。空背景合法且保持透明。
 
 沿用可见层导出指纹，计入调整类型、版本及完整规范化参数，保留蒙版、层序与剪贴关系。隐藏层或隐藏祖先下的调参不改变指纹。无调整层的旧序列化及指纹保持不变。直方图、曲线查找表、手势预览和缓存均可重建，不进修订、导出指纹或分块持有表。删除及历史回收只涉及已有蒙版引用，无新表、回填或像素复制。
+
+### I5 助手作画来源
+
+像素层及其蒙版分别新增可选 paint_source。各随对应 layer:<id>:pixels 或 layer:<id>:mask 单元，含 source_id、params、clean。source_id 指向同账号唯一的不可变 creative_image_paint_sources 行。params 是当前生效的参数对象，clean 是服务端维护的布尔值，表明仍可按原基底替换生成结果。新建来源、修改参数和对应结果必须同修订写入。重画只换参数和像素，保留最初的来源。手工改像素、改变采样网格或破坏性合并不得继续标记可原地重画。仍有原层时保留来源供另建层，合并生成的普通层不继承来源。移除图层后仅历史版本持有。无来源的历史文档含义不变。
+
+PostgreSQL 主数据按 (account_id,id) 定位，带 document_id、协议版本 1、随机种子 seed、伪随机算法及版本 rng_version、UTF-8 源码与服务端算出的 SHA-256、参数定义、initial_params、冻结画笔定义及版本、画布和首次绘制前的基底位置与可选 RGBA 清单。空白基底不持有像素。原有像素层从该基底合成，不以上次生成结果叠加。参数和画笔按沙箱契约校验。源码不进入 512 KiB 快照、普通图层列表和模型上下文。服务端按账号、文档、修订、层核对持有关系后才允许编辑器读详情。
+
+代码绘画来源按 output_key 和 face（image 或 mask）分别保存。图像面沿用 paint_source，蒙版可携带独立的 paint_source，随蒙版单元写入与恢复。分别冻结该面初始基底（含蒙版默认色）、参数、种子、坐标和真实生效的羽化覆盖。仅在选择限定了可重画产物时，把实际作用范围作为不可编辑的来源依赖转持有，不能从中恢复会话选区或跨运行引用。活动选区和临时输入照常释放。若摄影师不允许保留该依据，采用静态结果并在采用前提示不可调参重画。
+
+每版提交时在同一事务登记 (account_id,document_id,revision,layer_id,face) 唯一的来源持有和基底、覆盖度清单持有，按来源反查建索引。基底计入既有资源上限。复制、撤销和历史恢复沿用不可变根，禁止外部传任意 source_id。清理版本或彻底删除后仅移除对应持有，最后一条持有及在途引用消失才回收来源及其基底，清单按原 GC 规则处理。加载和导出直接使用已保存的像素，禁止自动重跑源码。
+
+### I5 协同记录与临时持有
+
+通用文档修订和不可变清单仍是画面事实。新增 PostgreSQL 记录，均按账号隔离。下列主键、唯一键、引用和查询一律带 account_id。通用单元数和快照上限不变。旧版本无需回填。
+
+| 记录 | 主键与查询 | 权威事实和生命周期 |
+|---|---|---|
+| creative_image_actions | document_id、revision、ordinal，按 run_id 和原 action_id 索引。action_id 唯一 | 与文档写入同事务追加。记录操作者、会话或运行、步骤、操作 ID、类型、前后版本、目标及操作组、被撤回或重新应用的键、授权与来源。以实际写入确定作者，无法归因的旧版本和整份恢复形成保守边界。随文档历史持有，彻底删除清理 |
+| creative_image_collaboration_events | document_id、seq，操作幂等键唯一 | 文档锁内分配递增序号，覆盖编辑、冲突、保留、撤回、重新应用、解决及封闭运行。每次有效决定只发一条事件，引用对应动作和实际修订。仅改变决定不生成空像素修订。历史缺口须返回重新读取标志 |
+| creative_image_edit_inputs | id，按 document_id、过期时间索引 | 账号、项目、画布、文档、运行或待发送会话、用途、修订、画幅、目标、清单根或不可变资源引用、到期时间。选择覆盖度按 R8 暂存。仅显式共享，发送后绑定运行，关闭未发送草稿、取消或任务结束后释放，无占用 30 分钟到期。活动任务以租约续持。禁止作为永久选区或跨运行使用 |
+| creative_image_resolutions | id，按 document_id、状态、过期时间索引 | 冲突原操作、目标、实际依赖、头版本、候选及差异引用、当前状态、发起者、可选授权的账号/受托运行/范围/策略/截止时间与消费回执。授权限本次且最长 10 分钟，修改范围需重新确认。未决候选持有至解决、放弃或到期，过期需重建，不能删除本地草稿 |
+
+动作包含规范化字段、读依赖（目标、版本、范围及取样来源）、写入范围与历史指针。可选 evidence_id 指向同账号、同文档、同操作、不可变且按历史持有的压缩证据。按面和局部分块存有效写覆盖的位图或游程，整块覆盖用标记，读取范围可保守扩大。覆盖包含实际有作用但颜色没变的像素。只有差异不足以表达意图时才额外保留覆盖。证据不能缩小服务端从真实前后值或操作推得的范围。无可靠细节时保护整块、整面或关联结构，禁止凭最终值无差自动删改。大范围变更用清单差集按需重建，禁止逐像素永久版本表。作画、任务、输入、冲突和本地另存均使用现有清单校验、暂存和读 pin 交接。先释放持有再由原 GC 复核，过期、取消和永久删除均需覆盖。拒绝只凭历史最终值推断「没人写过」。
 
 ## 像素分块
 
@@ -1997,3 +2020,26 @@ PostgreSQL `creative_agent_tool_tasks` 由 `creativeagent` 维护。每行代表
   "source": {"site": "polyhaven", "asset": "matte_military_paint", "author": "Poly Haven", "license": "CC0"}
 }
 ```
+
+## 图像文档客户端任务
+
+PostgreSQL creative_image_jobs 是 creativeimagedoc 持有的浏览器执行任务。一个助手工具步骤最多创建一个任务，权威前后台归属在 creative_agent_tool_tasks。表内不放原图、访问凭据或大段源码。所有跨表访问均带 account_id。
+
+| 列 | 类型和约束 | 语义 |
+|---|---|---|
+| account_id、id | text，联合唯一，id 为 cijob_ 加 UUID | 账号和任务身份 |
+| project_id、canvas_id、document_id、run_id、tool_step_id | text 必填，账号内步骤唯一 | 从可信运行及画布解析，受理后不换目标 |
+| kind、state | text CHECK | 五个渲染工具名之一。queued → running → succeeded / failed / cancelled / expired，未认领也可取消或过期 |
+| revision、expected、input | 正 bigint、jsonb 对象、jsonb 对象，均必填 | 输入修订、读写依赖表、规范化参数及来源引用。服务端冻结目标层、新层 ID、导出落点及预期版本 |
+| lease_generation、session_id、lease_hash、lease_until | 非负 bigint 初值 0，其余 text、bytea、timestamptz 仅 running 必有 | 认领原子递增代次，随机令牌仅返回持有者，数据库只存摘要 |
+| created_at、updated_at、deadline_at | timestamptz 必填 | 数据库时钟，排队或执行合计最多 10 分钟，续租不越界 |
+| finished_at、result、completion_hash | 前两项终态必有，时间、jsonb 对象，末项 bytea 仅接受完成回包时有 | 稳定结果或错误。摘要绑定最终代次、会话、令牌及规范化回包，供应答丢失后精确重试 |
+
+- 受理事务按账号、步骤先查重，参数不符拒绝。同事务创建工具任务及来源、冻结修订持有并发画布失效通知。按 (account_id,canvas_id,state,created_at,id) 领最早可执行项，行锁跳过已锁记录。租期 30 秒，每 10 秒续租。worker 以到期时间及 ID 分批扫描非终态部分索引，再按账号锁行复查。失租且有剩余时间则清空租约重新排队并通知，否则结算 expired。取消和完成只能从未终态推进一次，过期租约即便尚未清扫也拒绝。
+- 例如 A 领第 1 代后失联，B 领第 2 代完成。A 的回包返回冲突，B 的相同重试读回原结果。只有采用成功才有文档或画布副作用。前台由运行端口同事务收尾，后台终态触发器只唤醒已有收尾器。终态后按工具保留期保存最小回执，释放在途持有，清理未采用候选。回收站阻止采用，彻底删除先取消在途任务并移除文档引用。无旧数据回填。限制工具键的 CHECK 增量扩展，保留全部已有工具与场景触发器。存在任务、来源或新工具记录时拒绝破坏性降级。
+
+### 关窗后刷新预览
+
+助手每次产生图像文档新修订时，在同一事务向 creative_image_preview_requests 写入或合并最新目标。主键 (account_id,document_id)，另存账号内唯一请求 id、canvas_id、目标修订、可空的已认领修订、session_id、lease_hash、lease_until 和 lease_generation、下次可重试时间与失败次数。目标修订只增不减，不改动占用中的认领修订。候选按实际渲染版本交接，已确认预览修订达到目标才删除请求。退避后可重领，租约到期按图像任务处理。文档回收时撤销，彻底删除时级联清除。属于可从文档和预览差异重建的派生工作，不写工具步骤、运行、文档历史或后台通知。
+
+渲染端共用同一页面循环，在前台任务间隙认领 refresh_preview，当前文档已有正常预览覆盖时直接清除。失效通知只负责唤醒，空闲页面不下载引擎。完成时按预览规则单调写入，同一版本不重复发起刷新。画布节点凭现有预览版本落后于文档修订显示「预览更新中」，新预览就绪后去掉。持续失败保留旧图并提供重试。

@@ -82,13 +82,31 @@ export default function build({ params, THREE, lib, rng }) {
      `default-src 'none'; script-src <站点源>/scene-sandbox/ blob:; worker-src blob:; connect-src 'none'; img-src blob: data:; style-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors <站点源>`。
      `script-src` 和 `frame-ancestors` 必须写明确的站点源，不能用 `'self'`：WebKit 在 opaque origin 里不把 `'self'` 匹配到站点源（穿刺实测）。限定到沙箱路径，避免代码对其他路径发起带 cookie 的脚本请求。
   2. 实际编译在沙箱页面内部的 **classic** Worker 中进行，Worker 从页面内嵌的源码经 Blob URL 创建（Chromium 拒绝 opaque origin 里从 Blob 创建 module Worker）。**每次编译新建一个 Worker**，结束即销毁，避免上一次的代码改写 three.js 或 `lib` 影响下一次。
-  3. 宿主通过 `postMessage` 传入代码、参数和 `lib_version`，只接收 GLB 的 ArrayBuffer、规范化的模块信息和错误信息。只接受来自该 iframe 的消息；传出的消息有固定结构，宿主逐字段校验，超长或结构不符一律丢弃。模块信息按不可信 JSON 校验（与服务端同一套参数定义规则）；代码哈希由宿主对自己发出的代码计算，不取沙箱的值。
+  3. 宿主通过 `postMessage` 传入代码、参数和 `lib_version`，几何调用只接收 GLB 的 ArrayBuffer、规范化的模块信息和错误信息。只接受来自该 iframe 的消息；传出的消息有固定结构，宿主逐字段校验，超长或结构不符一律丢弃。模块信息按不可信 JSON 校验（与服务端同一套参数定义规则）；代码哈希由宿主对自己发出的代码计算，不取沙箱的值。
   4. 宿主为每次编译设硬超时（5 秒）；超时后移除 iframe 并重建。沙箱不持有凭证，不能访问 cookie、站点存储、父页面 DOM 和网络，也不能导航顶层页面。
-  5. **沙箱回传的内容不可信**：宿主先按 `data: 模型内容` 的静态 GLB 子集做与服务端相同的预检，并按同一算法从顶点数据重新计算 manifest、检查上限；预检不通过按编译失败处理。预检通过后才交给 `GLTFLoader`，并用 `LoadingManager.setURLModifier` 拒绝 `blob:`、`data:` 以外的地址，否则 GLB 里的 `uri` 会让可信页面带着 cookie 发请求。服务端另以 worker 从 GLB 算出的 manifest 为准。
+  5. **沙箱回传的内容不可信**：几何调用的宿主先按 `data: 模型内容` 的静态 GLB 子集做与服务端相同的预检，并按同一算法从顶点数据重新计算 manifest、检查上限；预检不通过按编译失败处理。预检通过后才交给 `GLTFLoader`，并用 `LoadingManager.setURLModifier` 拒绝 `blob:`、`data:` 以外的地址，否则 GLB 里的 `uri` 会让可信页面带着 cookie 发请求。服务端另以 worker 从 GLB 算出的 manifest 为准。
 - **为什么**：助手会读网页，网页内容可能把恶意代码注入生成代码。代码在摄影师浏览器里执行，和摄影师的登录会话同处一个浏览器，所以必须隔离。
 - **验收**：C2 交付安全样例集（尝试 `fetch`、`XMLHttpRequest`、`WebSocket`、`EventSource`、动态 `import`、`importScripts`、`document.cookie`、`localStorage`、`indexedDB`、`parent.document`、`top.location`、`eval`、死循环、内存耗尽、超大输出、GLB 内含外链 URI），全部被阻断或在时限内终止，外部地址收不到请求。样例集在 Chromium 上纳入 `make check-frontend`；WebKit 用环境变量手动运行，结果记入 verification。穿刺记录见子项 C2 的 `discovery/research/sandbox-spike.md`。
 - **不适用于**：前端自带的可信代码（内置基础体、材质库）。
 - **备选**：将来某个目标浏览器的样例无法全部通过时，改用 QuickJS-wasm 执行，契约其余部分不变。
+
+### 绘画分支
+
+可信宿主在发起时固定协议、实例、请求 ID 和一次性响应通道，同时校验来源与版本。既有无 kind 的几何 v1 消息仅走旧几何调用，沿用全部 GLB 限制。paint v1 只接受对应请求的绘制指令或受限错误，拒绝几何、未知字段、重放、跨实例及混合回包。沿用上面的隔离、CSP、5 秒超时和销毁策略。只向绘画 Worker 传代码、数值参数、画幅、冻结的内置笔尖定义和确定性随机种子，不传原图、资源地址、外部库、登录态或凭据。
+
+代码为最多 64 KiB UTF-8 的 JS 模块，默认导出同步函数 ({width,height,params,random}) => ops。参数名为 1–32 位 ASCII 标识符，禁止原型相关键。params_schema 为最多 32 项的对象，每项含有限数 min、max、step，min ≤ max 且 step > 0。params 完整同键，值在范围内且符合步进。random() 以冻结的 seed 初始化，rng_version=1 采用 Mulberry32，每次重画从首项开始。只允许通过该接口获取随机数。绘画环境不提供真实时间和其他随机源。旧版本解释器不可用时保留已保存图像并禁用重画。画笔只接受平台版本化软圆和硬圆。每条指令必含 op、opacity（0–1）。坐标采用画布像素，均在画幅内。颜色是 24 位 sRGB 整数。
+
+| op | 其他必填字段 |
+|---|---|
+| stroke | brush 为 soft 或 hard，radius 为 0.5–2500 px（对应手动画笔、橡皮擦、加深和减淡的 1–5000 px 直径），color，points 为非空 [x,y,pressure] 数组，压力 0–1 |
+| fill | color，覆盖画布 |
+| linear / radial | from、to 为不同的 [x,y]，colors 为两个颜色，径向以两点距离作半径 |
+
+限制编码后 1 MiB、4096 条、共 65536 点、最多 8 次整幅填色或渐变。可信桥在转发前限制字节和数量，宿主独立重验并按画笔插值估算盖章数及覆盖面积，上限 131072 次及 16 倍画幅。非有限值在序列化前拒绝，数组、对象、字段和长度逐项检查。超过任一预算、无实际输出或执行失败均不得采用部分结果。绘画安全集覆盖越界、超量、串包及上述全部隔离样例。
+
+### 分层代码绘画
+
+原 ops 数组仍表示单面绘画。另一种互斥返回为 {"layers":[{"key":"glow","name":"逆光","blend":"screen","opacity":0.65,"ops":[{"op":"fill","color":16777215,"opacity":1}],"mask":{"default":255,"ops":[]}}]}。layers 为 1–16 个新层，自下而上，key 为唯一局部标识，name 按图层命名规则，blend 取已有 27 种模式，opacity 为 0–1。mask 可省略，default 为 0 或 255，蒙版 ops 只允许灰度值。宿主将图层创建、混合、蒙版、笔触和渐变等代码接口编译为这些数据。各层共享总预算。服务端按步骤及 key 分配 ID，整组原子采用。每层来源记录局部键和原始图层集合，重画只取相同键的指定面，保留后续属性和其他层。同一绘画产物以生成步骤和 output_group_id 关联。人工绘制、擦除、替换或删除蒙版使该面不再 clean，作用在图像面时同理。手动调整图层属性不会被重画重置。整组重画须携带原组身份、所有局部键、面及其预期版本，缺层、改了面或定位不符则禁止直接替换整组。可明确只重画未改的面，或在原组旁新建整组。原组的手绘和混合属性保留，不能部分覆盖。禁止代码直接访问已有层、授权、外部资源或任意命令。
 
 ## 场景着色写法
 
