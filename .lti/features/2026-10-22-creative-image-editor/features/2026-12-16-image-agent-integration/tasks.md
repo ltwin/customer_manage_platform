@@ -45,7 +45,7 @@
 - [x] 6.1 按连续事件游标向助手呈现人工改动、撤回、保留与重新应用。验证分页断档、对话压缩、重试和后台续跑不会误认已读或自动重做已否决项，外发前再次核权。
 - [x] 6.2 接通只读解释、候选预览和明确授权代办。用发丝 30px 羽化与眼部排除验证局部采纳、软边与净影响。撤权、重放、过期、越界、伪装普通命令均不能改图。
 - [x] 6.3 在 1440、1280、1024 宽度验证视口至少 520px。按设计跑 60MP/10 层与 67MP/20 层各 20 步冷热交错，记录请求、首帧、手绘、保存、解码字节、冲突预览、内存和包体，按 Epic AC-7 判定。
-- [ ] 6.4 以获准材料对 A8、A9、A11 各做两次独立真实模型测试，归档提示、版本、结果与失败修正。创作质量、五项外部校准和 AC-8 人像终验分别记录负责人结论，缺证据保留待验。
+- [x] 6.4 以获准材料对 A8、A9、A11 各做两次独立真实模型测试，归档提示、版本、结果与失败修正。创作质量、五项外部校准和 AC-8 人像终验分别记录负责人结论，缺证据保留待验。
 - [x] 6.5 核对十一项父级契约与六阶段证据。每次接口改动同步 api/openapi.yaml 并重新生成 Go 和 TS，交付前复查漂移、并行挂载点、迁移兼容与定向回归，列出未通过项和遗留风险。
 
 ## 实施记录
@@ -383,3 +383,20 @@ Epic v12 的 11 个绑定条目没有上游变动。以下为本轮核对入口�
 - 受影响的图像文档、创作助手和 HTTP 接口共 183 个顶层 Go 测试通过。覆盖多文档失权时的回执和失租两条路径、旧检查点恢复、后台导出成功与拒绝两种结果、常规和异常结束清理、历史保护与 3D 任务回归。检查点用例主动注入数据库错误，验证运行失败后不留待办。
 - 前端 197 个定向测试通过。Chromium 与 WebKit 的沙箱隔离测试均通过。Chromium WebGPU 完成 44 个本机作业，另测委托首轮发现和预览、组及调整层的取色、预览分块导入后中断和再次渲染。应用与 Worker 类型检查、前端 lint、Go lint、增量复杂度、构建、OpenAPI 生成比对和 git diff --check 通过。
 - 本机日志位于 var/qa/i5/phase6 下的 brush-review-finalgo.log、brush-r4fe.log、brush-r3sandbox.log、brush-r4webgpu.log、brush-reviewgen.log 和 brush-review-lint-final.log。仅使用隔离测试库、脚本模型与合成样张。未测长时间后台节流、连续 8K 调参的堆内存曲线，未执行外部付费模型和正式合并门禁。6.4 仍待验。
+
+## 收尾核对（2026-12-17）
+
+负责人试用后要求 I5 收尾并合入 develop。本次接受子项交付，6.4 的运行与证据整理已完成。原先标明待验的创作判断与外部对照继续单列跟进，未将其登记为实测通过。整体 Phase 1 在 I5 集成后另行验收。
+
+### 合并范围与兼容性
+
+- I5 批准时的基线为 1ed172ed，实际工作树从 99d808dc 创建。相对前者检查单多报的 187 个计划外文件属于创建前已合入的 L1。相对后者的实现差异可用 `git diff --name-only 99d808dc..2a78ec92` 和后续收尾提交复核。49 个挂载点中沿用 layerStack.ts 的原逻辑，apply.ts 继续调用 assertClipBases。新增文件及配套改动的分组归属如下，具体用例见各阶段记录。
+- 图像文档内的 actions、personal_history、review、pixel、page、paint 相关文件分担凭据、候选、逐点比较和事务采用。通用文档的注册、命令及回收传递可信作者和操作、释放持有。画布的两种导出共用来源校验，媒体与暂存处理回看、临时授权及分块回收。store 的动作、预览、迁移和回滚用例同步升级至 0103。0092–0103 在隔离 PostgreSQL 验证，旧历史缺证据时禁止猜测合并。回退前先停派发并备份，存在在用决定、依赖、授权、作业或重画来源时对应 down 脚本会拒绝，保留数据走前向修正。没有操作线上数据库。
+- 助手的模型请求、检查点、引用、计划、运行控制和任务通知共用原有执行链。网关的状态分类、重试和说明对应 522/524 静默恢复。HTTP 媒体入口核验用途，三个生成物来自同一份 OpenAPI，shootplanning 的变动来自共用 ErrorDetails。增量为 Epic v15 绑定的 11 项契约和 5 组行为，场景工具继续使用原几何协议。
+- 画布的编辑器、引用、队列、草稿、选择器、卡片和样式对应跨文档指令和结果。图像状态、笔迹引擎、着色器、Worker、面板及样式承载同一批动作的前台操作、后台候选、保护证据、对比及重绘。场景宿主与沙箱共用调度和隔离通道。配套脚本按人工等价、协作、浏览器和沙箱分组，真实模型只使用前述获准记录。
+
+### 交付复查与待验
+
+- 隔离 PostgreSQL 三轮复跑通过。命令为 `cd backend && go test -p=1 -count=3 ./internal/creativeagent ./internal/platform/store -run '^TestImage(AppendOrder|AppendLateAfterRevert|AppendManualBarrier|PageReferenceLost|CheckpointFailureCleansPendingRights|BackgroundTransformConcurrent|PageLease|ExportSnapshot|DocumentMigrationRollback)$'`。日志见 var/qa/i5/phase6/brush-final-stress.log。
+- 独立复核发现转后台时需补同一前台检查。A 绘画已领取，B 引用被回收，转后台曾返回成功。DetachToolTask 和 finishToolTask 现在共用 admitForegroundTaskInTx，转后台前复核本轮引用。TestImagePageReferenceLost/detach 先复现再通过，拒绝后仍是前台，清扫取消且未写图。14 项定向测试覆盖正常转后台、授权失效、停止、重复回执、并发完成和既有后台任务。日志见 brush-detach-red.log 和 brush-detach-green.log。
+- A1–A11 按前述场景核对技术行为。A12 的 6 份完整运行和 3 份失败记录保留。A11 确认后措辞未再次外发。严格 AC-7 仅 67MP 冷开达到两项原始画笔阈值，另外三组满足既有计时容差。后续由图像编辑器维护者在 Phase 1 终验前按原配置复测，超标则分析并修正。负责人按留存样张判定创作质量，获准材料及环境齐备后按 I0 补齐五项 Photoshop 对照和 AC-8 真实 8K 人像全流程。发现差异时记录样张和版本，修正后复核。没有追加真实模型调用或真实 OSS 测试。

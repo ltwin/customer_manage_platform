@@ -14,7 +14,7 @@ import (
 )
 
 func TestImagePageReferenceLost(t *testing.T) {
-	for _, mode := range []string{"completion", "sweep"} {
+	for _, mode := range []string{"completion", "sweep", "detach"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			f, c, doc, _ := setupImageHint(t, false)
@@ -32,12 +32,17 @@ func TestImagePageReferenceLost(t *testing.T) {
 			read := func(d string) llmgateway.ToolCall {
 				return sceneCall(d, readImageDocTool, map[string]any{"document_id": d})
 			}
-			s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read(doc), read(other)), imageTurn(imageCall("a", doc, "2", cropOp(false)))}}
+			operation := imageCall("a", doc, "2", cropOp(false))
+			claim := imageClaim
+			if mode == "detach" {
+				operation, claim = appendCall(doc, "paint", 1), claimPainting
+			}
+			s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read(doc), read(other)), imageTurn(operation)}}
 			run := imageRun(t, f, c, doc, s)
 			if run.State != RunWaitingClient {
 				t.Fatal(run.State)
 			}
-			p := imageClaim(t, f, doc, "s1")
+			p := claim(t, f, doc, "s1")
 			if p == nil {
 				t.Fatal("no claim")
 			}
@@ -45,6 +50,13 @@ func TestImagePageReferenceLost(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			if mode == "detach" {
+				handle := f.sceneTasks(run.ID)[0].ID
+				_, _, err = f.detach(handle)
+				if current := f.sceneTasks(run.ID)[0]; !errors.Is(err, ErrRunState) || current.Mode != modeForeground {
+					t.Fatalf("detach after reference loss: err=%v mode=%s", err, current.Mode)
+				}
+			}
 			if mode == "completion" {
 				_, err = f.service.CompleteImagePage(ctx, f.alice, img.TileUploads{}, p.ID, pageAnswer(p, "s1", cropAnswer))
 				if !errors.Is(err, ErrEgressRequired) {

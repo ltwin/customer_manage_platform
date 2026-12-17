@@ -348,6 +348,15 @@ func bindToolTaskCommand(handle string, command creativeops.Command) (creativeop
 	return command, err
 }
 
+// Detaching and settling must agree on whether the foreground run can
+// still use its inputs. Already accepted background tasks are independent.
+func (s *Service) admitForegroundTaskInTx(ctx context.Context, tx store.TxAccountScope, task toolTask) (*sceneGate, error) {
+	if imageDocumentKey(task.ToolKey) {
+		return s.admitForegroundPageInTx(ctx, tx, task.SourceRunID, task.ToolKey)
+	}
+	return (sceneWaiter{s: s}).admitRun(ctx, tx, task.SourceRunID)
+}
+
 // DetachToolTask ends the assistant's foreground wait on a long-running
 // tool: the call answers "moved to the background" and the run goes on; the
 // task's result later arrives as a notice. A source that already finished
@@ -370,7 +379,7 @@ func (s *Service) DetachToolTask(ctx context.Context, scope store.AccountScope, 
 			if task.ToolKey == renderViewTool || (imageDocumentKey(task.ToolKey) && !imageBackgroundKey(task.ToolKey)) || s.backgroundTasksDisabled {
 				return creativeops.Outcome{}, ErrRunState
 			}
-			g, err := sceneWaiter{s: s}.admitRun(ctx, tx, task.SourceRunID)
+			g, err := s.admitForegroundTaskInTx(ctx, tx, task)
 			if errors.Is(err, creativescene.ErrRunGate) {
 				if errors.Is(err, store.ErrCreativeAccessDenied) {
 					return creativeops.Outcome{}, store.ErrCreativeAccessDenied
