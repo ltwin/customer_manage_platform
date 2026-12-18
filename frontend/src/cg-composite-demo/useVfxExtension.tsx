@@ -11,7 +11,6 @@ import {
   type Nb3EngineStatus,
   type Nb3ModelOption,
   type VfxGeneratingPhase,
-  type VfxWorkflowStep,
 } from './VfxComposerDock.tsx'
 import {
   buildDualLayerMasks,
@@ -126,7 +125,7 @@ export function useVfxExtension(args: HookArgs) {
   const [stage, setStage] = useState<VfxStage>('idle')
   const [collapsed, setCollapsed] = useState(false)
   const [references, setReferences] = useState<VfxReferenceItem[]>(() => DEMO_REFERENCES.map((r) => ({ ...r })))
-  const [prompt, setPrompt] = useState('在右侧空地按 3D 空间结构植入蓝白街灯路牌和机械邦布，保持现场冷蓝反光与长枪前景遮挡')
+  const [prompt, setPrompt] = useState('在右侧空地加一座蓝白街灯路牌和一只机械邦布，自然融入现场冷蓝反光')
 
   // 双层语义蒙版 + 3D 通道 A 结构联动态
   const [ringWidthPx, setRingWidthPx] = useState(48)
@@ -168,6 +167,7 @@ export function useVfxExtension(args: HookArgs) {
   const [vfxMetaByLayer, setVfxMetaByLayer] = useState<Record<string, VfxLayerCarrier>>({})
   const [sidecarPass, setSidecarPass] = useState<VfxSidecarPass | null>(null)
   const [shiftBannerLayer, setShiftBannerLayer] = useState<{ id: string; name: string } | null>(null)
+  const [upstream3DBanner, setUpstream3DBanner] = useState<string | null>(null)
 
   const timersRef = useRef<number[]>([])
   const pollTimerRef = useRef<number | null>(null)
@@ -380,7 +380,7 @@ export function useVfxExtension(args: HookArgs) {
         blendMode?: ImageLayer['blend_mode']
         opacity?: number
         colorTag?: ImageLayer['color_tag']
-        meta: (layerId: string) => VfxLayerCarrier
+        meta: (layerId: string, allIds: readonly string[]) => VfxLayerCarrier
       }[],
     ): Promise<string[]> => {
       const session = sessionRef.current
@@ -388,12 +388,14 @@ export function useVfxExtension(args: HookArgs) {
       setBusyCommit(true)
       try {
         let nextOrder = activeLayers.reduce((m, l) => Math.max(m, l.order), 1000)
+        const preIds = entries.map(() => generateLayerID())
         const layersToAdd: ImageLayer[] = []
         const metasToSet: Record<string, VfxLayerCarrier> = {}
-        for (const entry of entries) {
+        for (let i = 0; i < entries.length; i++) {
+          const entry = entries[i]!
           const { decoded, manifestID } = await stageBlobToManifest(entry.blob)
           nextOrder += 100
-          const layerId = generateLayerID()
+          const layerId = preIds[i]!
           layersToAdd.push({
             id: layerId,
             kind: 'pixel',
@@ -412,7 +414,7 @@ export function useVfxExtension(args: HookArgs) {
             pixel_bounds: { x: 0, y: 0, width: decoded.width, height: decoded.height },
             manifest_root_id: manifestID,
           })
-          metasToSet[layerId] = entry.meta(layerId)
+          metasToSet[layerId] = entry.meta(layerId, preIds)
         }
         const ops: ImageOperation[] = [{ op: 'add_layers', layers: layersToAdd }]
         await session.commitOps({ label, ops })
@@ -518,7 +520,7 @@ export function useVfxExtension(args: HookArgs) {
       setCompBrushActive(false)
       setGenPhase('running-1')
       setGenElapsedSec(0)
-      setGenStatusText('本地回放模式 · 正在生成第 1 版像素对齐候选（零 API 消耗）…')
+      setGenStatusText('本地回放模式 · 正在快速生成第 1 版预览（不花额度）…')
       setQueueProgress(22)
 
       timersRef.current.push(
@@ -570,7 +572,7 @@ export function useVfxExtension(args: HookArgs) {
       setGenPhase('uploading')
       setGenElapsedSec(0)
       setQueueProgress(12)
-      setGenStatusText('正在准备原片、双层蒙版引导图、3D 通道参考并上传至 RunningHub…')
+      setGenStatusText('正在准备画面、保护范围与参考图，马上发送生成…')
 
       const startedAt = Date.now()
       elapsedTimerRef.current = window.setInterval(() => {
@@ -665,7 +667,7 @@ export function useVfxExtension(args: HookArgs) {
               setQueueProgress(78)
             }
             const secText = cand1?.durationMs ? ` · 首张 ${(cand1.durationMs / 1000).toFixed(1)}s` : ''
-            setGenStatusText(`${snap.modelLabel} · ${snap.message}${secText}（${snap.probeNote}）`)
+            setGenStatusText(`${snap.modelLabel} · ${snap.message}${secText}`)
           }
 
           if (snap.status === 'done') {
@@ -815,28 +817,24 @@ export function useVfxExtension(args: HookArgs) {
     const subjectLabel =
       activeScheme === 'c1'
         ? engineMode === 'nb3-live'
-          ? '右侧植入主体（实机 NB）'
+          ? '右侧 AI 道具'
           : '右侧街灯与邦布'
         : activeScheme === 'c2'
           ? '右侧能量信标'
-          : '右侧局部拼合主体'
+          : '右侧拼合道具'
 
-    let shadowLayerId = ''
-    await commitLayersBatch(`白盒落层 · ${subjectLabel}`, [
+    await commitLayersBatch(`分层存入画布 · ${subjectLabel}`, [
       {
-        name: '右侧地面反光与接触影',
+        name: '右侧地面影子与反光',
         blob: shadowBlob,
         blendMode: 'multiply',
         opacity: 0.86,
         colorTag: 'gray',
-        meta: (id) => {
-          shadowLayerId = id
-          return {
-            kind: 'ai-shadow',
-            label: '右侧地面反光与接触影',
-            linkedSubjectLayerId: '',
-          }
-        },
+        meta: (_id, allIds) => ({
+          kind: 'ai-shadow',
+          label: '右侧地面影子与反光',
+          linkedSubjectLayerId: allIds[1] ?? '',
+        }),
       },
       {
         name: subjectLabel,
@@ -844,7 +842,7 @@ export function useVfxExtension(args: HookArgs) {
         blendMode: 'normal',
         opacity: 1,
         colorTag: 'blue',
-        meta: () => ({
+        meta: (_id, allIds) => ({
           kind: 'ai-insert',
           label: subjectLabel,
           bakedOffsetX: 0,
@@ -852,11 +850,25 @@ export function useVfxExtension(args: HookArgs) {
           linkedHoldout: protectSpear,
           ringWidthPx,
           has3DAnchor: Boolean(structure3D),
-          linkedShadowLayerId: shadowLayerId || null,
+          linkedShadowLayerId: allIds[0] ?? null,
           scheme: activeScheme,
         }),
       },
     ])
+
+    // 清除旧 AI 图层上的「3D 已改」提醒
+    setVfxMetaByLayer((prev) => {
+      let changed = false
+      const next = { ...prev }
+      for (const [k, v] of Object.entries(next)) {
+        if (v.kind === 'ai-insert' && v.upstream3DChanged) {
+          next[k] = { ...v, upstream3DChanged: false }
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
+    setUpstream3DBanner(null)
 
     await executeSelection(null)
     setCompBrushActive(false)
@@ -895,7 +907,7 @@ export function useVfxExtension(args: HookArgs) {
     [enter3DSpace],
   )
 
-  // 接收来自真实 3D SceneEditor 的通道 A（3D 白模 + 深度图 + 2D 轮廓投影选区）
+  // 接收来自真实 3D 空间的构图与深度图（范式 1：带回 2D 让 AI 画真）
   useEffect(() => {
     const incoming = bridge?.incomingChannelA
     if (!incoming || incoming.seq === lastHandledChASeqRef.current) return
@@ -906,6 +918,23 @@ export function useVfxExtension(args: HookArgs) {
     setShow3DContour(true)
     setStage('compose')
     setCollapsed(false)
+
+    // 非破坏 DAG 联动：若画布上已有旧 AI 道具层，不偷删不覆写，而是标黄提示「3D 已改 · 可重画」
+    setVfxMetaByLayer((prev) => {
+      let marked = false
+      const next = { ...prev }
+      for (const [id, m] of Object.entries(next)) {
+        if (m.kind === 'ai-insert') {
+          next[id] = { ...m, upstream3DChanged: true }
+          marked = true
+        }
+      }
+      if (marked) {
+        setUpstream3DBanner('3D 构图已更新，旧 AI 图层完好保留 · 点下方「开始生成」即可按新构图重画')
+      }
+      return marked ? next : prev
+    })
+
     const poly = silhouetteToLassoPolygon(payload.silhouetteCanvas)
     if (poly.length >= 3) {
       void executeSelection({
@@ -1003,9 +1032,9 @@ export function useVfxExtension(args: HookArgs) {
     if (cmd.type === 'open-3d' || cmd.type === 'autopilot-step-3d-a' || cmd.type === 'autopilot-step-3d-b') {
       void enter3DSpace(null)
       if (cmd.type === 'autopilot-step-3d-a') {
-        bridge.onAgentNotice('已进入真实「3D 空间」！右侧街灯/路牌与机械邦布粗模已按 50mm 低机位对齐你的 2D 场照。你可以自由拖动、旋转或调焦，满意后点底部「通道 A · 送结构+深度给 NB3」带回 2D 引导重绘。')
+        bridge.onAgentNotice('已进入「3D 空间」！右侧街灯、路牌和邦布粗模已经按照片的 50mm 低机位摆好了。你可以像摆积木一样挪动或旋转它们，调完点底部「带回 2D，让 AI 画真」就能照这个位置生成写实道具。')
       } else if (cmd.type === 'autopilot-step-3d-b') {
-        bridge.onAgentNotice('已切到真实「3D 空间」！左下角蓝白反光锥正处于 50mm f/1.4 真物理浅景深虚焦区，你可在右侧属性栏调整光圈/对焦或拖改位置，点底部白色主钮「通道 B · 渲染透明前景落入 2D」即可直落顶层并附带 Depth/Normal 通道。')
+        bridge.onAgentNotice('已进入「3D 空间」！左下角的蓝白反光锥正处在 50mm f/1.4 真实虚焦区，你可以直接拖改位置或去右边属性调光圈，满意后点底部白色按钮「直接 3D 渲染放入 2D」即可。')
       }
       return
     }
@@ -1035,7 +1064,7 @@ export function useVfxExtension(args: HookArgs) {
     }
     if (cmd.type === 'autopilot-full') {
       bridge.onAgentBusyChange(true)
-      bridge.onAgentNotice('收到！我先用本地快速闭环为你演示完整 0→1 流程（圈选双层蒙版 → 保护前景长枪 → 流式双版生成 → 诚实白盒双层落图），接着带你进入真实「3D 空间」加物理虚焦前景：')
+      bridge.onAgentNotice('收到！我先用本地快速模式演示一遍「框选右侧 → 保护人物和长枪 → AI 生成 → 自动拆出道具层和影子层」，跑完再带你去 3D 空间补个虚化前景：')
       void (async () => {
         await handleQuickSelectRight()
         startLocalReplayGenerate(2)
@@ -1063,18 +1092,18 @@ export function useVfxExtension(args: HookArgs) {
               canvasToPngBlob(shadowCanvas),
               canvasToPngBlob(subjectCanvas),
             ])
-            let shId = ''
-            await commitLayersBatch('AI 带跑 · 白盒双层落图', [
+            await commitLayersBatch('AI 演示 · 分层存入画布', [
               {
-                name: '右侧地面反光与接触影',
+                name: '右侧地面影子与反光',
                 blob: shBlob,
                 blendMode: 'multiply',
                 opacity: 0.86,
                 colorTag: 'gray',
-                meta: (id) => {
-                  shId = id
-                  return { kind: 'ai-shadow', label: '右侧地面反光与接触影', linkedSubjectLayerId: '' }
-                },
+                meta: (_id, allIds) => ({
+                  kind: 'ai-shadow',
+                  label: '右侧地面影子与反光',
+                  linkedSubjectLayerId: allIds[1] ?? '',
+                }),
               },
               {
                 name: '右侧街灯与邦布',
@@ -1082,7 +1111,7 @@ export function useVfxExtension(args: HookArgs) {
                 blendMode: 'normal',
                 opacity: 1,
                 colorTag: 'blue',
-                meta: () => ({
+                meta: (_id, allIds) => ({
                   kind: 'ai-insert',
                   label: '右侧街灯与邦布',
                   bakedOffsetX: 0,
@@ -1090,7 +1119,7 @@ export function useVfxExtension(args: HookArgs) {
                   linkedHoldout: true,
                   ringWidthPx,
                   has3DAnchor: Boolean(structure3D),
-                  linkedShadowLayerId: shId || null,
+                  linkedShadowLayerId: allIds[0] ?? null,
                   scheme: 'c1',
                 }),
               },
@@ -1099,9 +1128,9 @@ export function useVfxExtension(args: HookArgs) {
             setStage('idle')
             bridge.onAgentBusyChange(false)
             bridge.onAgentNotice(
-              '已将「右侧街灯与邦布（AI 主体）」与「右侧地面反光与接触影（估计融合 · 正片叠底）」分别落入真实图层栈！现在你可以：1）关掉阴影层眼睛看独立光影效果；2）拖移主体层触发「需重融」；3）点下面进入真实「3D 空间」落入物理虚焦前景反光锥！',
+              '已经把「右侧街灯与邦布（AI 道具）」和「右侧地面影子与反光（地面光影）」拆成两层放进右侧图层栏了！你可以试着关掉影子眼睛、或者用移动工具拖一拖道具看自动提醒，也可以点下面去 3D 空间加一个真实虚焦的前景反光锥：',
               [
-                { label: '进入「3D 空间」落入物理虚焦前景（通道 B）', cmd: { type: 'autopilot-step-3d-b' } },
+                { label: '去 3D 空间加虚化前景反光锥', cmd: { type: 'autopilot-step-3d-b' } },
                 { label: '拉帘对比原片', cmd: { type: 'toggle-compare' } },
               ],
             )
@@ -1178,28 +1207,17 @@ export function useVfxExtension(args: HookArgs) {
     [activeLayers],
   )
 
-  const handleJumpStep = useCallback(
-    (step: VfxWorkflowStep) => {
-      if (step === '3d-structure') {
-        void enter3DSpace(null)
-      } else if (step === 'dual-mask') {
-        setShowMaskOverlay(true)
-        setCollapsed(false)
-        if (!selection || selection.max === 0) void handleQuickSelectRight()
-        else setStage('compose')
-      } else if (step === 'nb3-repaint') {
-        setCollapsed(false)
-        if (!selection || selection.max === 0) void handleQuickSelectRight()
-        else setStage('compose')
-      } else if (step === 'whitebox-commit') {
-        if (c1Ready) setStage('review')
-        else if (!selection || selection.max === 0) void handleQuickSelectRight()
-        else setStage('compose')
-      } else if (step === '3d-fg-export') {
-        void enter3DSpace(null)
+  const handleRegenerateAiLayer = useCallback(
+    (_layerId: string) => {
+      setCollapsed(false)
+      setShowMaskOverlay(true)
+      if (!selection || selection.max === 0) {
+        void handleQuickSelectRight()
+      } else {
+        setStage('compose')
       }
     },
-    [enter3DSpace, selection, handleQuickSelectRight, c1Ready],
+    [selection, handleQuickSelectRight],
   )
 
   const hasAiLayer = Object.values(vfxMetaByLayer).some((m) => m.kind === 'ai-insert')
@@ -1229,25 +1247,31 @@ export function useVfxExtension(args: HookArgs) {
   ) : null
 
   const stageBannerSlot =
-    enabled && (sidecarPass || shiftBannerLayer) ? (
+    enabled && (sidecarPass || shiftBannerLayer || upstream3DBanner) ? (
       <div className="cc-image-banner" role="status">
         <span className="cc-image-banner-text">
           {sidecarPass
-            ? `正在透视「${sidecarPass.layerName}」真实 3D 随行通道：${sidecarPass.pass === 'depth' ? '深度图 (Depth)' : '法线图 (Normal)'}`
-            : `「${shiftBannerLayer!.name}」位置已拖动偏离原接触点，关联的估计光影层已标记需重融`}
+            ? `正在查看「${sidecarPass.layerName}」的 3D 随行图：${sidecarPass.pass === 'depth' ? '远近深度图 (Depth)' : '表面朝向图 (Normal)'}`
+            : shiftBannerLayer
+              ? `「${shiftBannerLayer.name}」已经挪动了位置，关联的地面影子已标黄提醒，可一键重新对齐光影`
+              : upstream3DBanner}
         </span>
         <div className="cc-image-banner-actions">
           {sidecarPass ? (
             <button type="button" className="btn btn-primary is-compact" onClick={() => setSidecarPass(null)}>
               返回正常画面
             </button>
-          ) : (
+          ) : shiftBannerLayer ? (
             <button
               type="button"
               className="btn btn-primary is-compact"
-              onClick={() => handleRefuseAiLayer(shiftBannerLayer!.id)}
+              onClick={() => handleRefuseAiLayer(shiftBannerLayer.id)}
             >
-              <RotateCcw size={12} /> 一键原位重融光影
+              <RotateCcw size={12} /> 一键重新融合光影
+            </button>
+          ) : (
+            <button type="button" className="btn is-compact" onClick={() => setUpstream3DBanner(null)}>
+              先保留旧图
             </button>
           )}
         </div>
@@ -1482,10 +1506,9 @@ export function useVfxExtension(args: HookArgs) {
         }}
         onCommitAiLayer={() => void handleCommitAiLayer()}
         onToggleCollapse={() => setCollapsed((v) => !v)}
-        onJumpStep={handleJumpStep}
         onQuickSelectRight={() => void handleQuickSelectRight()}
         onAutopilot={() => {
-          bridge?.onAgentNotice('正在启动 0→1 漫展半合成自动演示…')
+          bridge?.onAgentNotice('正在快速演示从局部生成到自动拆层的完整效果…')
           void (async () => {
             await handleQuickSelectRight()
             startLocalReplayGenerate(2)
@@ -1510,6 +1533,7 @@ export function useVfxExtension(args: HookArgs) {
     sidecarPass,
     setSidecarPass,
     handleRefuseAiLayer,
+    handleRegenerateAiLayer,
     handleReedit3DLayer,
   }
 }

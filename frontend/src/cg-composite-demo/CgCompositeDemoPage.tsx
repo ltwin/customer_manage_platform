@@ -60,13 +60,13 @@ export default function CgCompositeDemoPage() {
       if (userText) {
         pushMessage('creator', userText)
       } else if (cmd.type === 'autopilot-full') {
-        pushMessage('creator', '带我跑一遍 0→1 漫展半合成完整闭环')
+        pushMessage('creator', '帮我演示一遍完整的漫展半合成流程')
       } else if (cmd.type === 'autopilot-step-3d-a') {
-        pushMessage('creator', '进「3D 空间」定右侧结构并拍出通道 A 深度参考')
+        pushMessage('creator', '去 3D 空间摆好右侧街灯和邦布的位置')
       } else if (cmd.type === 'autopilot-step-nb3') {
-        pushMessage('creator', '用当前双层蒙版调用 NB3 局部重绘并白盒落层')
+        pushMessage('creator', '直接按当前区域 AI 生成并自动拆层')
       } else if (cmd.type === 'autopilot-step-3d-b') {
-        pushMessage('creator', '进「3D 空间」用通道 B 落入物理虚焦前景反光锥')
+        pushMessage('creator', '去 3D 空间直接渲染虚化前景反光锥')
       }
 
       if (cmd.type === 'autopilot-full' || cmd.type === 'autopilot-step-nb3') {
@@ -164,7 +164,7 @@ export default function CgCompositeDemoPage() {
                 setWorkspaceMode('2d')
                 pushMessage(
                   'ai',
-                  `通道 A 已就绪！已从「3D 空间」（${payload.cameraSummary}，共 ${payload.objectCount} 个三维结构件）拍出真实白模与 Z-Depth 深度图，自动挂入 NB3 参考托盘并贴合双层语义蒙版。你现在可以微调融合外环或直接点「生成」实跑！`,
+                  `已把 3D 空间的构图和远近深度带回 2D（${payload.cameraSummary}，共 ${payload.objectCount} 个物件），并自动框好生成范围。直接点底部「开始生成」就能按这个位置和透视画真！`,
                 )
               },
               onCommitChannelB: async (payload) => {
@@ -173,10 +173,10 @@ export default function CgCompositeDemoPage() {
                 setWorkspaceMode('2d')
                 pushMessage(
                   'ai',
-                  `通道 B 已落层！已用真实 WebGPU 渲染「${payload.layerName}」（${payload.focalMm}mm · ${payload.dofEnabled ? `f/${payload.fStop} 物理浅景深` : '全清晰'}），并在右侧图层坞附带真实 Depth / Normal 随行通道与「回 3D 空间重调」链接。`,
+                  `已将 3D 渲染结果「${payload.layerName}」（${payload.focalMm}mm · ${payload.dofEnabled ? `f/${payload.fStop} 物理虚化` : '全清晰'}）直接放入右侧图层栈，并附带深度/朝向图，点图层的「3D ▾」随时可以回 3D 原位重调。`,
                   [
                     { label: '拉帘对比原片', cmd: { type: 'toggle-compare' } },
-                    { label: '打开真实导出对话框', cmd: { type: 'open-export' } },
+                    { label: '导出成片', cmd: { type: 'open-export' } },
                   ],
                 )
               },

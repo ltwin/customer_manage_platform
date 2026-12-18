@@ -98,7 +98,7 @@ export function makeInitialSceneDoc(): { doc: AnyObj; revisions: AnyObj[] } {
     {
       id: DEMO_SCENE_OBJ.groupRight,
       kind: 'group',
-      name: '右侧街灯与邦布粗模（通道A结构）',
+      name: '右侧街灯与邦布粗模（AI 构图参考）',
       parent_id: null,
       order: 200,
       transform: transform([1.28, 0, -0.55]),
@@ -230,7 +230,7 @@ export function makeInitialSceneDoc(): { doc: AnyObj; revisions: AnyObj[] } {
     {
       id: DEMO_SCENE_OBJ.groupCone,
       kind: 'group',
-      name: '前景蓝白反光锥（通道B物理虚焦）',
+      name: '前景蓝白反光锥（虚化前景）',
       parent_id: null,
       order: 300,
       transform: transform([-0.76, 0, 2.34], eulerQuat(0, 18, 0)),

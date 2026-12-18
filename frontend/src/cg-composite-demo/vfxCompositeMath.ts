@@ -303,7 +303,7 @@ function buildDilatedEnvelopeCanvas(
   const sh = Math.max(2, Math.round(height / scale))
 
   const small = createCanvas(sw, sh)
-  const sctx = small.getContext('2d')!
+  const sctx = small.getContext('2d', { willReadFrequently: true })!
   sctx.imageSmoothingEnabled = true
   sctx.drawImage(rawCore, 0, 0, sw, sh)
   const src = sctx.getImageData(0, 0, sw, sh).data
@@ -376,7 +376,7 @@ export function buildDualLayerMasks(args: BuildDualLayerMasksArgs): DualLayerMas
 
   // 1. 原始核心植入区（支持 3D 通道 A 投影轮廓与真实 2D 选区单独使用或合并）
   const rawCore = createCanvas(width, height)
-  const rctx = rawCore.getContext('2d')!
+  const rctx = rawCore.getContext('2d', { willReadFrequently: true })!
   if (hasSelection && selection) {
     const selCanvas = rasterizeSelection(selection, width, height)
     rctx.drawImage(selCanvas, 0, 0, width, height)
@@ -405,7 +405,7 @@ export function buildDualLayerMasks(args: BuildDualLayerMasksArgs): DualLayerMas
 
   const ringCanvas = createCanvas(width, height)
   if (clampedRing > 0.5) {
-    const ringCtx = ringCanvas.getContext('2d')!
+    const ringCtx = ringCanvas.getContext('2d', { willReadFrequently: true })!
     ringCtx.drawImage(envelopeCanvas, 0, 0)
     ringCtx.globalCompositeOperation = 'destination-out'
     ringCtx.drawImage(rawCore, 0, 0)
@@ -417,7 +417,7 @@ export function buildDualLayerMasks(args: BuildDualLayerMasksArgs): DualLayerMas
 
   // 4. 裁去硬锁区后的核心区
   const coreCanvas = createCanvas(width, height)
-  const coreCtx = coreCanvas.getContext('2d')!
+  const coreCtx = coreCanvas.getContext('2d', { willReadFrequently: true })!
   coreCtx.drawImage(rawCore, 0, 0)
   if (protectSpear || protectFace) {
     coreCtx.globalCompositeOperation = 'destination-out'
@@ -427,7 +427,7 @@ export function buildDualLayerMasks(args: BuildDualLayerMasksArgs): DualLayerMas
 
   // 5. 最终可改蒙版：core + feathered ring - holdout（非可改区与硬锁区严格 100% 透明）
   const finalEditableMaskCanvas = createCanvas(width, height)
-  const fctx = finalEditableMaskCanvas.getContext('2d')!
+  const fctx = finalEditableMaskCanvas.getContext('2d', { willReadFrequently: true })!
   if (clampedRing > 0.5) {
     fctx.drawImage(envelopeCanvas, 0, 0)
   }
@@ -496,9 +496,9 @@ function buildMaskEdgeCanvas(
   const w = maskCanvas.width
   const h = maskCanvas.height
   const out = createCanvas(w, h)
-  const srcCtx = maskCanvas.getContext('2d')!
+  const srcCtx = maskCanvas.getContext('2d', { willReadFrequently: true })!
   const src = srcCtx.getImageData(0, 0, w, h).data
-  const octx = out.getContext('2d')!
+  const octx = out.getContext('2d', { willReadFrequently: true })!
   const dstImg = octx.createImageData(w, h)
   const dst = dstImg.data
 
@@ -718,11 +718,11 @@ export function renderAnnotatedGuideDataUrl(
 export function renderMaskBinaryDataUrl(finalEditableMaskCanvas: HTMLCanvasElement): string {
   const w = finalEditableMaskCanvas.width
   const h = finalEditableMaskCanvas.height
-  const srcCtx = finalEditableMaskCanvas.getContext('2d')!
+  const srcCtx = finalEditableMaskCanvas.getContext('2d', { willReadFrequently: true })!
   const src = srcCtx.getImageData(0, 0, w, h).data
 
   const out = createCanvas(w, h)
-  const octx = out.getContext('2d')!
+  const octx = out.getContext('2d', { willReadFrequently: true })!
   const dstImg = octx.createImageData(w, h)
   const dst = dstImg.data
 
@@ -764,13 +764,13 @@ function blurSingleChannelAlpha(
   const sw = Math.max(4, Math.round(width / downscale))
   const sh = Math.max(4, Math.round(height / downscale))
   const small = createCanvas(sw, sh)
-  const sctx = small.getContext('2d')!
+  const sctx = small.getContext('2d', { willReadFrequently: true })!
   sctx.imageSmoothingEnabled = true
   sctx.imageSmoothingQuality = 'high'
   sctx.drawImage(raw, 0, 0, sw, sh)
 
   const out = createCanvas(width, height)
-  const octx = out.getContext('2d')!
+  const octx = out.getContext('2d', { willReadFrequently: true })!
   octx.imageSmoothingEnabled = true
   octx.imageSmoothingQuality = 'high'
   octx.drawImage(small, 0, 0, width, height)
@@ -791,13 +791,13 @@ function getLowFreqImageData(
   const sw = Math.max(8, Math.round(width / downscale))
   const sh = Math.max(8, Math.round(height / downscale))
   const small = createCanvas(sw, sh)
-  const sctx = small.getContext('2d')!
+  const sctx = small.getContext('2d', { willReadFrequently: true })!
   sctx.imageSmoothingEnabled = true
   sctx.imageSmoothingQuality = 'high'
   sctx.drawImage(source, 0, 0, sw, sh)
 
   const full = createCanvas(width, height)
-  const fctx = full.getContext('2d')!
+  const fctx = full.getContext('2d', { willReadFrequently: true })!
   fctx.imageSmoothingEnabled = true
   fctx.imageSmoothingQuality = 'high'
   fctx.drawImage(small, 0, 0, width, height)
@@ -814,21 +814,21 @@ export function splitWhiteboxSubjectAndShadow(args: SplitWhiteboxArgs): SplitWhi
   const { baseCanvas, generatedImg, masks, width, height } = args
 
   const baseBuf = createCanvas(width, height)
-  const bctx = baseBuf.getContext('2d')!
+  const bctx = baseBuf.getContext('2d', { willReadFrequently: true })!
   bctx.drawImage(baseCanvas, 0, 0, width, height)
   const baseData = bctx.getImageData(0, 0, width, height).data
 
   const genBuf = createCanvas(width, height)
-  const gctx = genBuf.getContext('2d')!
+  const gctx = genBuf.getContext('2d', { willReadFrequently: true })!
   gctx.drawImage(generatedImg, 0, 0, width, height)
   const genData = gctx.getImageData(0, 0, width, height).data
 
   const baseLow = getLowFreqImageData(baseBuf, width, height, 10)
   const genLow = getLowFreqImageData(genBuf, width, height, 10)
 
-  const coreData = masks.coreCanvas.getContext('2d')!.getImageData(0, 0, width, height).data
-  const ringData = masks.ringCanvas.getContext('2d')!.getImageData(0, 0, width, height).data
-  const finalData = masks.finalEditableMaskCanvas.getContext('2d')!.getImageData(0, 0, width, height).data
+  const coreData = masks.coreCanvas.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, width, height).data
+  const ringData = masks.ringCanvas.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, width, height).data
+  const finalData = masks.finalEditableMaskCanvas.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, width, height).data
 
   const pixelCount = width * height
   const rawSubjectAlpha = new Uint8ClampedArray(pixelCount)

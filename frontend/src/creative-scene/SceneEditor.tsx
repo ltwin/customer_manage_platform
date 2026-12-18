@@ -3864,7 +3864,7 @@ export default function SceneEditor({
                       <button
                         type="button"
                         className={`btn is-compact ${u.cameraView ? 'is-active' : ''}`}
-                        title="在主合成机位（对齐 2D 照片）与 360° 自由绕转空间之间切换"
+                        title="在对齐 2D 照片的机位视角与 360° 自由旋转视角之间切换"
                         onClick={() => {
                           if (u.cameraView) {
                             ui.setState({ cameraView: null, viewBack: null })
@@ -3876,10 +3876,10 @@ export default function SceneEditor({
                           }
                         }}
                       >
-                        <Video size={13} /> {u.cameraView ? '相机对齐（切自由视角）' : '回到相机对齐 2D'}
+                        <Video size={13} /> {u.cameraView ? '已对齐照片（切自由视角）' : '回到照片机位'}
                       </button>
-                      <label className="vfx-scene-plate-slider" title="仅本机临时叠底对位，不污染 3D 场景">
-                        <span>2D 底图</span>
+                      <label className="vfx-scene-plate-slider" title="仅用于本机对齐透视，不影响 3D 场景文件">
+                        <span>照片底图</span>
                         <input
                           type="range"
                           min={0}
@@ -3895,35 +3895,38 @@ export default function SceneEditor({
                           className={platePlacement === 'behind' ? 'is-active' : ''}
                           onClick={() => setPlatePlacement('behind')}
                         >
-                          叠后
+                          叠在后面
                         </button>
                         <button
                           type="button"
                           className={platePlacement === 'front' ? 'is-active' : ''}
                           onClick={() => setPlatePlacement('front')}
                         >
-                          叠前校验
+                          叠前校对
                         </button>
                       </div>
                     </div>
 
                     <div className="vfx-scene-bridge-group">
-                      <label className="vfx-check-inline" title="商业商品/严保轮廓时开启严格结构锁">
+                      <label
+                        className="vfx-check-inline"
+                        title="关闭：把 3D 当粗模草图，让 AI 按参考图自由画真；开启：严格保住 3D 模型轮廓，只让 AI 融光影质感"
+                      >
                         <input
                           type="checkbox"
                           checked={channelAStrict}
                           onChange={(e) => setChannelAStrict(e.target.checked)}
                         />
-                        <span>严保轮廓</span>
+                        <span>精模严保</span>
                       </label>
                       <button
                         type="button"
                         className="btn is-compact"
                         disabled={!!bridgeBusy || !!compositeBridge.busyAction}
-                        title="从当前真实 3D 机位拍出白模 + 深度图 + 2D 投影选区，直接送入 NB3 蒙版重绘"
+                        title="把当前 3D 构图和远近深度带回 2D，让 AI 按这个位置和透视画真"
                         onClick={() => {
                           const camId = u.cameraView ?? compositeBridge.initialCameraId
-                          setBridgeBusy('正在拍摄 3D 结构与深度图…')
+                          setBridgeBusy('正在抓取 3D 构图与深度…')
                           void captureChannelAStructure({
                             scene: shown,
                             models,
@@ -3934,23 +3937,23 @@ export default function SceneEditor({
                               compositeBridge.onSendChannelA(payload)
                             })
                             .catch((err) => {
-                              notify(err instanceof Error ? err.message : '通道 A 结构拍摄失败', 'error')
+                              notify(err instanceof Error ? err.message : '抓取 3D 构图失败', 'error')
                             })
                             .finally(() => setBridgeBusy(null))
                         }}
                       >
-                        <Sparkles size={13} /> {bridgeBusy?.includes('结构') ? bridgeBusy : '通道 A · 送结构+深度给 NB3'}
+                        <Sparkles size={13} /> {bridgeBusy?.includes('构图') ? bridgeBusy : '带回 2D，让 AI 画真'}
                       </button>
 
                       <span className="cc-scene-sep" aria-hidden="true" />
 
-                      <div className="vfx-seg" title="选择通道 B 透明直出范围">
+                      <div className="vfx-seg" title="选择直接 3D 渲染放入 2D 图层的物件范围">
                         <button
                           type="button"
                           className={channelBScope === 'foreground' ? 'is-active' : ''}
                           onClick={() => setChannelBScope('foreground')}
                         >
-                          仅前景道具
+                          仅前景
                         </button>
                         <button
                           type="button"
@@ -3960,30 +3963,30 @@ export default function SceneEditor({
                           全部可见
                         </button>
                       </div>
-                      <label className="vfx-check-inline" title="复用 3D 相机真实 128 采样物理浅景深">
+                      <label className="vfx-check-inline" title="使用 3D 相机真实物理浅景深虚化">
                         <input
                           type="checkbox"
                           checked={channelBDof}
                           onChange={(e) => setChannelBDof(e.target.checked)}
                         />
-                        <span>物理景深</span>
+                        <span>景深虚化</span>
                       </label>
-                      <label className="vfx-check-inline" title="影体分离：额外落入可独立开关的 3D 接触影层">
+                      <label className="vfx-check-inline" title="同时生成一层独立的 3D 地面接触影，方便在 2D 单独调透明度">
                         <input
                           type="checkbox"
                           checked={channelBShadow}
                           onChange={(e) => setChannelBShadow(e.target.checked)}
                         />
-                        <span>影体分离</span>
+                        <span>独立影子</span>
                       </label>
                       <button
                         type="button"
                         className="btn btn-primary is-compact"
                         disabled={!!bridgeBusy || !!compositeBridge.busyAction}
-                        title="用真实 WebGPU 渲染透明 RGBA + 物理景深 + Depth/Normal 随行通道并落入 2D 图层"
+                        title="不经过 AI，直接用 3D 渲染透明图层 + 真实物理景深并放入 2D 图层栈（附带深度/法线图，随时可回 3D 重调）"
                         onClick={() => {
                           const camId = u.cameraView ?? compositeBridge.initialCameraId
-                          setBridgeBusy('正在渲染透明 3D + 物理景深…')
+                          setBridgeBusy('正在渲染 3D 透明图层…')
                           void captureChannelBForeground({
                             scene: shown,
                             models,
@@ -3995,17 +3998,17 @@ export default function SceneEditor({
                           })
                             .then((payload) => compositeBridge.onCommitChannelB(payload))
                             .catch((err) => {
-                              notify(err instanceof Error ? err.message : '通道 B 渲染落层失败', 'error')
+                              notify(err instanceof Error ? err.message : '3D 渲染放入图层失败', 'error')
                             })
                             .finally(() => setBridgeBusy(null))
                         }}
                       >
                         <Check size={13} />{' '}
-                        {bridgeBusy?.includes('景深') || compositeBridge.busyAction
+                        {bridgeBusy?.includes('渲染') || compositeBridge.busyAction
                           ? bridgeBusy ?? compositeBridge.busyAction
                           : compositeBridge.reeditTargetLayer
-                            ? `同步更新「${compositeBridge.reeditTargetLayer.name}」`
-                            : '通道 B · 渲染透明前景落入 2D'}
+                            ? `原位刷新「${compositeBridge.reeditTargetLayer.name}」`
+                            : '直接 3D 渲染放入 2D'}
                       </button>
                     </div>
                   </div>

@@ -15,23 +15,23 @@ export const VFX_QUICK_ACTIONS: readonly {
   cmd: VfxAgentCommand
 }[] = [
   {
-    label: '一键带跑 0→1 完整漫展半合成（3D 通道A → NB3 蒙版重绘 → 3D 通道B 物理景深）',
-    tag: '完整闭环',
+    label: '一键演示：从 3D 摆位、AI 生成拆层到加虚化前景',
+    tag: '完整演示',
     cmd: { type: 'autopilot-full' },
   },
   {
-    label: '去「3D 空间」看机位与空间结构，并拍出通道 A 深度参考',
-    tag: '通道 A',
+    label: '去 3D 空间摆好右侧街灯和邦布位置，再带回 2D 让 AI 画真',
+    tag: '3D 辅助 AI',
     cmd: { type: 'autopilot-step-3d-a' },
   },
   {
-    label: '用当前选区调用 NB3 蒙版重绘并白盒拆层',
-    tag: 'NB3 白盒',
+    label: '直接按当前选区 AI 生成，并自动拆成道具层和影子层',
+    tag: '纯 2D 生成',
     cmd: { type: 'autopilot-step-nb3' },
   },
   {
-    label: '用 3D 通道 B 落入物理虚焦前景反光锥',
-    tag: '通道 B',
+    label: '去 3D 空间直接渲染左下角虚化反光锥放入顶层',
+    tag: '3D 直出',
     cmd: { type: 'autopilot-step-3d-b' },
   },
 ]
@@ -40,7 +40,7 @@ export const INITIAL_VFX_AGENT_MESSAGES: AgentMessage[] = [
   {
     id: 'vfx-welcome-p0',
     role: 'ai',
-    text: '你好！当前工作台打通了「真实 2D 分层编辑器 ↔ 真实 3D 空间 ↔ RunningHub NB3 实机重绘」三模块同源联动。所有生成与渲染结果都会落为可独立开关、调色与回 3D 重调的真实图层。你可以点下方任一步立即体验：',
+    text: '你好！这里可以自由混合两种玩法：① 先去「3D 空间」摆粗模定透视或直接渲染虚化前景；② 直接在 2D 画布圈选区域让 AI 生成。所有结果都会自动拆成独立图层，随时可以挪位置、改明暗或回 3D 重调。点下面任一条就能直接体验：',
     actions: VFX_QUICK_ACTIONS.map((a) => ({ label: a.label, cmd: a.cmd })),
   },
 ]
@@ -120,18 +120,18 @@ export function VfxAgentPanel({
       <header className="vfx-agent-head">
         <span className="vfx-agent-title">
           <Sparkles size={14.5} className="vfx-icon-amber" />
-          <span>AI 创作助手 · 三模块同源</span>
-          {busy && <span className="vfx-dot-run" title="正在协同执行" />}
+          <span>AI 创作助手</span>
+          {busy && <span className="vfx-dot-run" title="正在执行" />}
         </span>
         <button type="button" className="btn is-icon" aria-label="收起助手" onClick={onClose}>
           <X size={15} />
         </button>
       </header>
 
-      {/* 三模块同源协同状态条 */}
-      <div className="vfx-agent-synergy" aria-label="同源协同模块">
+      {/* 2D / 3D / AI 实时联动状态 */}
+      <div className="vfx-agent-synergy" aria-label="联动模块">
         <span className={`vfx-agent-synergy-chip ${activeMode === '2d' ? 'is-current' : ''}`}>
-          <Layers size={11.5} /> 2D 真实图层
+          <Layers size={11.5} /> 2D 图层
         </span>
         <span className="vfx-agent-synergy-link" aria-hidden="true">↔</span>
         <span className={`vfx-agent-synergy-chip ${activeMode === '3d' ? 'is-current' : ''}`}>
@@ -139,20 +139,20 @@ export function VfxAgentPanel({
         </span>
         <span className="vfx-agent-synergy-link" aria-hidden="true">↔</span>
         <span className={`vfx-agent-synergy-chip ${nb3LiveReady ? 'is-live' : ''}`}>
-          <Sparkles size={11.5} /> NB3 实机
+          <Sparkles size={11.5} /> AI 生图
         </span>
       </div>
 
       <div className="vfx-agent-feed" ref={feedRef}>
-        {/* 常驻可收折的 P0 0→1 协同指令卡 */}
-        <section className="vfx-agent-quick-card" aria-label="P0 协同快捷指令">
+        {/* 常驻可收折的快捷体验卡 */}
+        <section className="vfx-agent-quick-card" aria-label="快捷指令">
           <button
             type="button"
             className="vfx-agent-quick-head"
             aria-expanded={quickOpen}
             onClick={() => setQuickOpen((v) => !v)}
           >
-            <span>P0 漫展半合成 · 0→1 快捷指令</span>
+            <span>快捷体验</span>
             {quickOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
           </button>
 
@@ -206,7 +206,7 @@ export function VfxAgentPanel({
           className="vfx-input"
           value={draft}
           disabled={busy}
-          placeholder="输入指令，如：拍出通道A、用NB3重绘、落入前景反光锥…"
+          placeholder="说人话就行，例如：去 3D 摆位置、帮我生成街灯、加个前景反光锥…"
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') handleSend()

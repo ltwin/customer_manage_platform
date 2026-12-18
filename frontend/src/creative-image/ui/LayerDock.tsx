@@ -337,6 +337,7 @@ export function LayerDock({
   activeSidecarPass,
   onToggleSidecarPass,
   onRefuseAiLayer,
+  onRegenerateAiLayer,
   onReedit3DLayer,
 }: {
   runningLayers?: ReadonlySet<string>
@@ -390,6 +391,7 @@ export function LayerDock({
   activeSidecarPass?: VfxSidecarPass | null
   onToggleSidecarPass?: (pass: VfxSidecarPass | null) => void
   onRefuseAiLayer?: (layerId: string) => void
+  onRegenerateAiLayer?: (layerId: string) => void
   onReedit3DLayer?: (layerId: string, layerName: string) => void
 }) {
   const thumbnails = useMemo(
@@ -1050,8 +1052,8 @@ export function LayerDock({
                         {vfxMeta?.kind === '3d-prop' && (
                           <button
                             type="button"
-                            className="vfx-layer-chip"
-                            title="展开 3D 随行深度/法线通道"
+                            className="vfx-layer-chip is-3d"
+                            title="展开 3D 随行深度/法线图，或回到 3D 空间原位重调"
                             onClick={(e) => {
                               e.stopPropagation()
                               setExpanded3D((prev) => {
@@ -1069,27 +1071,54 @@ export function LayerDock({
                           <button
                             type="button"
                             className="vfx-layer-chip is-warn"
-                            title="图层位置已移动，点击原位重融地面光影"
+                            title="道具位置已挪动，点击让地面影子重新对齐融合"
                             onClick={(e) => {
                               e.stopPropagation()
                               onRefuseAiLayer?.(layer.id)
                             }}
                           >
-                            需重融
+                            位置变了 · 重融
                           </button>
                         )}
-                        {vfxMeta?.kind === 'ai-insert' && !vfxMeta.needsRefuse && (
-                          <span className="vfx-layer-chip" title="NB3 白盒主体层 · 支持独立调色/蒙版/变换">
-                            AI 主体
+                        {vfxMeta?.kind === 'ai-insert' && !vfxMeta.needsRefuse && vfxMeta.upstream3DChanged && (
+                          <button
+                            type="button"
+                            className="vfx-layer-chip is-warn"
+                            title="上游 3D 构图已更新，旧 AI 图层完好保留；点击按新构图重画"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onRegenerateAiLayer?.(layer.id)
+                            }}
+                          >
+                            3D 已改 · 重画
+                          </button>
+                        )}
+                        {vfxMeta?.kind === 'ai-insert' && !vfxMeta.needsRefuse && !vfxMeta.upstream3DChanged && (
+                          <span className="vfx-layer-chip is-ai-subject" title="AI 生成的独立道具层，可自由移动、调色或加遮罩">
+                            AI 道具
                           </span>
                         )}
                         {vfxMeta?.kind === 'ai-shadow' && (
-                          <span
-                            className={`vfx-layer-chip ${vfxMeta.needsRefuse ? 'is-warn' : 'is-dashed'}`}
-                            title="低频光照比值估计融合影层（可独立开关调透明度；父主体移位后需重融）"
-                          >
-                            {vfxMeta.needsRefuse ? '影需重融' : '估计融合'}
-                          </span>
+                          vfxMeta.needsRefuse ? (
+                            <button
+                              type="button"
+                              className="vfx-layer-chip is-warn"
+                              title="对应道具已挪动位置，点击重新融合地面光影"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                if (vfxMeta.linkedSubjectLayerId) onRefuseAiLayer?.(vfxMeta.linkedSubjectLayerId)
+                              }}
+                            >
+                              影子错位
+                            </button>
+                          ) : (
+                            <span
+                              className="vfx-layer-chip is-dashed"
+                              title="自动拆出的独立地面影子与反光层，可单独开关或调透明度"
+                            >
+                              地面光影
+                            </span>
+                          )
                         )}
                       </div>
                     )}
@@ -1121,7 +1150,7 @@ export function LayerDock({
                       className={`vfx-sidecar-btn ${!activeSidecarPass ? 'is-active' : ''}`}
                       onClick={() => onToggleSidecarPass?.(null)}
                     >
-                      <span>美感渲染图</span>
+                      <span>彩色渲染图</span>
                       <span>默认</span>
                     </button>
                     <button
@@ -1136,8 +1165,8 @@ export function LayerDock({
                         })
                       }
                     >
-                      <span>深度通道 (Depth)</span>
-                      <span>点击透视</span>
+                      <span>远近深度图 (Depth)</span>
+                      <span>点击查看</span>
                     </button>
                     <button
                       type="button"
@@ -1151,8 +1180,8 @@ export function LayerDock({
                         })
                       }
                     >
-                      <span>法线通道 (Normal)</span>
-                      <span>点击透视</span>
+                      <span>表面朝向图 (Normal)</span>
+                      <span>点击查看</span>
                     </button>
                     {onReedit3DLayer && (
                       <button
@@ -1160,7 +1189,7 @@ export function LayerDock({
                         className="vfx-sidecar-btn is-action"
                         onClick={() => onReedit3DLayer(layer.id, layer.name)}
                       >
-                        <span>回 3D 空间重调机位/景深</span>
+                        <span>回 3D 空间重调位置/虚化</span>
                         <span>→ 原位刷新</span>
                       </button>
                     )}

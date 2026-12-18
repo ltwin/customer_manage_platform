@@ -21,6 +21,7 @@ export type VfxLayerCarrier =
       bakedOffsetX: number
       bakedOffsetY: number
       needsRefuse?: boolean
+      upstream3DChanged?: boolean
       linkedHoldout: boolean
       ringWidthPx: number
       has3DAnchor: boolean
@@ -130,7 +131,7 @@ export const DEMO_REFERENCES: VfxReferenceItem[] = [
   },
   {
     id: 'ref-mascot',
-    name: '机械邦布（含杂物截图）',
+    name: '机械邦布',
     thumb: '/cg-demo-assets/ref-mascot.jpg',
     kind: 'photo-ref',
     intent: '提取道具主体',

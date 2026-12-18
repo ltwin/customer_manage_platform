@@ -6154,6 +6154,7 @@ export default function ImageEditor({
             activeSidecarPass={vfxDemo ? vfx.sidecarPass : undefined}
             onToggleSidecarPass={vfxDemo ? vfx.setSidecarPass : undefined}
             onRefuseAiLayer={vfxDemo ? vfx.handleRefuseAiLayer : undefined}
+            onRegenerateAiLayer={vfxDemo ? vfx.handleRegenerateAiLayer : undefined}
             onReedit3DLayer={vfxDemo ? vfx.handleReedit3DLayer : undefined}
           />
         )}
