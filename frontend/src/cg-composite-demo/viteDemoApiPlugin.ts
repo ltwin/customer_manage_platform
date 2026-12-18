@@ -1,14 +1,18 @@
 import crypto from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import path from 'node:path'
 import type { Connect, Plugin } from 'vite'
+import { applyDemoSceneOps, makeInitialSceneDoc } from './demoSceneData.ts'
+import { createRunningHubDemoBridge } from './runninghubLiveBridge.ts'
+import { DEMO_DOC_ID, DEMO_SCENE_ID } from './demoIds.ts'
 
 /**
- * 纯内存本地 Demo 中间件（仅 dev 模式生效，严格只处理演示文档 `doc_cg_composite_demo` 与 `/__cg-demo/*`）。
- * 让真实 `ImageEditor`（WebGPU 分块、12 项完整工具、LayerDock、HistoryDrawer、ExportDialog）
- * 在无需登录/不触碰后端数据库的情况下 100% 完整运行。
+ * 纯内存本地 Demo 中间件（仅 dev 模式生效，严格只处理演示图像文档 `doc_cg_composite_demo`
+ * 与演示 3D 空间文档 `doc_cg_composite_scene` 及 `/__cg-demo/*`）。
+ * 让真实 `ImageEditor` 与真实 `SceneEditor` 在免登录/不触碰后端数据库的情况下 100% 完整运行。
  */
 
-export const DEMO_DOC_ID = 'doc_cg_composite_demo'
+export { DEMO_DOC_ID, DEMO_SCENE_ID }
 export const DEMO_BASE_REV_ID = 'crev_cg_demo_base'
 
 type AnyObj = Record<string, any>
@@ -243,6 +247,10 @@ function applyOperations(state: AnyObj, ops: AnyObj[], nextRev: string, unitRevs
 
 export function cgCompositeDemoApi(): Plugin {
   let state = makeInitialDoc()
+  let sceneState = makeInitialSceneDoc()
+  // worktree 目录位于 <repoRoot>/.worktrees/<name>/frontend，向上找含 .env 的主仓库根
+  const repoRoot = path.resolve(process.cwd(), '../../..')
+  const nb3Bridge = createRunningHubDemoBridge({ repoRoot })
   const tilesByKey = new Map<string, string>() // hash:format:wxh -> tile_id
   const tileBytes = new Map<string, Buffer>()  // tile_id -> raw wire bytes
   const pendingTileUploads = new Map<string, { key: string; tileId: string; bytes?: Buffer }>()
@@ -254,6 +262,7 @@ export function cgCompositeDemoApi(): Plugin {
 
   const resetAll = () => {
     state = makeInitialDoc()
+    sceneState = makeInitialSceneDoc()
   }
 
   const handler: Connect.NextHandleFunction = async (req, res, next) => {
@@ -263,6 +272,11 @@ export function cgCompositeDemoApi(): Plugin {
     const method = (req.method ?? 'GET').toUpperCase()
 
     try {
+      // 0. 真实 RunningHub NB3 / Nano Banana / GPT-2.6 本地调用桥
+      if (await nb3Bridge.handleRequest(req, res, pathname, method)) {
+        return
+      }
+
       // 1. 重置演示文档
       if (pathname === '/__cg-demo/reset' && method === 'POST') {
         resetAll()
@@ -316,16 +330,18 @@ export function cgCompositeDemoApi(): Plugin {
         return
       }
 
-      // 4. 仅拦截演示文档及配套 tile/manifest/upload API，绝不干扰正常业务请求
+      // 4. 仅拦截演示图像/3D场景文档及配套 tile/manifest/upload API，绝不干扰正常业务请求
       const isDemoDocRoute = pathname.startsWith(`/api/v1/creative/documents/${DEMO_DOC_ID}`)
+      const isDemoSceneRoute = pathname.startsWith(`/api/v1/creative/documents/${DEMO_SCENE_ID}`)
       const isTileOrManifestRoute =
         pathname.startsWith('/api/v1/creative/image-tiles/') ||
         pathname.startsWith('/api/v1/creative/image-manifests')
       const isMediaTicketRoute = pathname === '/api/v1/creative/media-access-tickets'
       const isUploadsRoute = pathname.startsWith('/api/v1/creative/uploads')
       const isMeRoute = pathname === '/api/v1/me'
+      const isDemoAuthHeader = req.headers.authorization === 'Bearer cg_demo_token'
 
-      if (isMeRoute && method === 'GET' && req.headers.authorization === 'Bearer cg_demo_token') {
+      if (isMeRoute && method === 'GET' && isDemoAuthHeader) {
         return sendJson(res, 200, {
           id: 'acct_cg_demo',
           email: 'studio@eurika.local',
@@ -333,6 +349,100 @@ export function cgCompositeDemoApi(): Plugin {
           role: 'owner',
           created_at: state.doc.created_at,
         })
+      }
+
+      // 演示账号下资产库/场景作业空响应，防止 SceneEditor 侧栏或底部面板触发后端 401
+      if (isDemoAuthHeader && pathname === '/api/v1/creative/assets' && method === 'GET') {
+        return sendJson(res, 200, { items: [], next_cursor: null })
+      }
+      if (isDemoAuthHeader && pathname === '/api/v1/creative/scene-jobs/claim' && method === 'POST') {
+        return sendJson(res, 200, { job: null })
+      }
+
+      if (isDemoSceneRoute) {
+        const sub = pathname.slice(`/api/v1/creative/documents/${DEMO_SCENE_ID}`.length)
+        if ((sub === '' || sub === '/') && method === 'GET') {
+          return sendJson(res, 200, clone(sceneState.doc))
+        }
+        if (sub === '/scene-jobs' && method === 'GET') {
+          return sendJson(res, 200, { items: [] })
+        }
+        if (sub === '/commands' && method === 'POST') {
+          const body = await readJson(req)
+          const payload = body.payload ?? {}
+          const ops: AnyObj[] = payload.operations ?? []
+          const nextRev = String(Number(sceneState.doc.revision) + 1)
+          const applied = applyDemoSceneOps(sceneState.doc, ops, nextRev)
+          sceneState.doc = applied.nextDoc
+          sceneState.revisions.unshift({
+            revision: nextRev,
+            title: payload.title || ops.map((o) => o.op).join(', ') || `3D 编辑 #${nextRev}`,
+            created_at: sceneState.doc.updated_at,
+            changed_units: applied.changed_units,
+            annotated_units: [],
+            removed_units: applied.removed_units,
+            unit_revs: clone(sceneState.doc.unit_revs),
+            scene: clone(sceneState.doc.scene),
+          })
+          return sendJson(res, 200, {
+            revision: nextRev,
+            changed_units: applied.changed_units,
+            annotated_units: [],
+            removed_units: applied.removed_units,
+            reset_required: false,
+          })
+        }
+        if (sub === '/revisions' && method === 'GET') {
+          return sendJson(res, 200, {
+            items: sceneState.revisions.map((r) => ({
+              revision: r.revision,
+              actor_kind: 'account',
+              run_id: null,
+              restored_from: null,
+              changed_units: r.changed_units,
+              annotated_units: r.annotated_units,
+              removed_units: r.removed_units,
+              title: r.title,
+              created_at: r.created_at,
+            })),
+            next_cursor: null,
+          })
+        }
+        if (sub.startsWith('/revisions/') && method === 'GET') {
+          const rev = decodeURIComponent(sub.slice('/revisions/'.length))
+          const rec = sceneState.revisions.find((r) => r.revision === rev) ?? sceneState.revisions[0]!
+          return sendJson(res, 200, {
+            revision: rec.revision,
+            title: rec.title,
+            actor_kind: 'account',
+            run_id: null,
+            restored_from: null,
+            changed_units: rec.changed_units,
+            annotated_units: rec.annotated_units,
+            removed_units: rec.removed_units,
+            unit_revs: clone(rec.unit_revs),
+            created_at: rec.created_at,
+            view: { scene: clone(rec.scene), models: {}, images: {}, hdris: {} },
+          })
+        }
+        if (sub === '/restore' && method === 'POST') {
+          const body = await readJson(req)
+          const targetRev = String(body.payload?.revision ?? '1')
+          const rec = sceneState.revisions.find((r) => r.revision === targetRev) ?? sceneState.revisions[0]!
+          const nextRev = String(Number(sceneState.doc.revision) + 1)
+          const now = new Date().toISOString()
+          sceneState.doc.revision = nextRev
+          sceneState.doc.scene = clone(rec.scene)
+          sceneState.doc.unit_revs = clone(rec.unit_revs)
+          sceneState.doc.updated_at = now
+          return sendJson(res, 200, {
+            revision: nextRev,
+            changed_units: ['*'],
+            annotated_units: [],
+            removed_units: [],
+            reset_required: true,
+          })
+        }
       }
 
       if (isMediaTicketRoute && method === 'POST') {

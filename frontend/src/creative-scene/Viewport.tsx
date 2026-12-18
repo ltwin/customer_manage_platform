@@ -88,6 +88,7 @@ import { clampHipsPosition } from './pose/euler.ts'
 import { canIKFor } from './pose/state.ts'
 import { boxTriangles, meshWorld, pickTriangle, type EditMesh } from './faceEdit/meshes.ts'
 import { FrameCapture, type CaptureViewport } from './screenshot.ts'
+import type { CompositePlateOverlay } from '../cg-composite-demo/vfxTypes.ts'
 
 export type ModalAction =
   | 'axis-x' | 'axis-y' | 'axis-z'
@@ -192,6 +193,8 @@ export type ViewportProps = {
   onBonePick?(key: string | null, shift: boolean): void
   /** Pose mode's bones as the timeline has them at the frame, for their outlines. */
   boneKeyState?(key: string): BoneKeyState
+  /** 本机临时 2D 底图叠视口（P0 M0-A 轻度 3D 辅助，严禁写入共享场景快照）。 */
+  compositePlate?: CompositePlateOverlay | null
 }
 
 const noneSelected: ReadonlySet<string> = new Set()
@@ -271,10 +274,20 @@ export function Viewport(props: ViewportProps) {
   }
   const material = !props.readOnly && !!props.materialDrag
   const accepts = (e: ReactDragEvent) => (!!drag || material) && e.dataTransfer.types.includes('application/creative-asset+json')
+  const viewedCameraObj = cameraView ? props.scene.objects.find((o) => o.id === cameraView) : undefined
+  const viewedCameraAspect = viewedCameraObj?.camera?.aspect ? aspectOf(viewedCameraObj.camera.aspect) : 3 / 2
+  const plateFrame = props.compositePlate && cameraView && size.width > 0 ? frameBox(size, viewedCameraAspect) : null
+  const viewportClasses = [
+    'cc-scene-viewport',
+    display === 'rendered' && props.scene.render.transparent_background === true ? 'is-transparent' : '',
+    plateFrame ? 'has-composite-plate' : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
   return (
     <div
       ref={wrap}
-      className={display === 'rendered' && props.scene.render.transparent_background === true ? 'cc-scene-viewport is-transparent' : 'cc-scene-viewport'}
+      className={viewportClasses}
       onDragOver={(e) => {
         if (!accepts(e)) return
         e.preventDefault()
@@ -310,6 +323,21 @@ export function Viewport(props: ViewportProps) {
         if (placed) props.onDropModel?.(placed)
       }}
     >
+      {plateFrame && props.compositePlate && (
+        <img
+          src={props.compositePlate.url}
+          alt="2D 合成底图参考"
+          draggable={false}
+          className={`cc-scene-plate-layer is-${props.compositePlate.placement}`}
+          style={{
+            left: plateFrame.left,
+            top: plateFrame.top,
+            width: plateFrame.width,
+            height: plateFrame.height,
+            opacity: props.compositePlate.opacity / 100,
+          }}
+        />
+      )}
       {deviceGone ? (
         <p role="alert" className="cc-scene-message">
           渲染设备不可用，请刷新页面

@@ -337,6 +337,7 @@ export function LayerDock({
   activeSidecarPass,
   onToggleSidecarPass,
   onRefuseAiLayer,
+  onReedit3DLayer,
 }: {
   runningLayers?: ReadonlySet<string>
   maskControls: MaskControls
@@ -389,6 +390,7 @@ export function LayerDock({
   activeSidecarPass?: VfxSidecarPass | null
   onToggleSidecarPass?: (pass: VfxSidecarPass | null) => void
   onRefuseAiLayer?: (layerId: string) => void
+  onReedit3DLayer?: (layerId: string, layerName: string) => void
 }) {
   const thumbnails = useMemo(
     () => ({ manifests, read: readThumbnail, cache: getThumbnailCache }),
@@ -1077,8 +1079,16 @@ export function LayerDock({
                           </button>
                         )}
                         {vfxMeta?.kind === 'ai-insert' && !vfxMeta.needsRefuse && (
-                          <span className="vfx-layer-chip" title="AI 局部植入图层 · 前景遮挡联动">
-                            AI
+                          <span className="vfx-layer-chip" title="NB3 白盒主体层 · 支持独立调色/蒙版/变换">
+                            AI 主体
+                          </span>
+                        )}
+                        {vfxMeta?.kind === 'ai-shadow' && (
+                          <span
+                            className={`vfx-layer-chip ${vfxMeta.needsRefuse ? 'is-warn' : 'is-dashed'}`}
+                            title="低频光照比值估计融合影层（可独立开关调透明度；父主体移位后需重融）"
+                          >
+                            {vfxMeta.needsRefuse ? '影需重融' : '估计融合'}
                           </span>
                         )}
                       </div>
@@ -1144,6 +1154,16 @@ export function LayerDock({
                       <span>法线通道 (Normal)</span>
                       <span>点击透视</span>
                     </button>
+                    {onReedit3DLayer && (
+                      <button
+                        type="button"
+                        className="vfx-sidecar-btn is-action"
+                        onClick={() => onReedit3DLayer(layer.id, layer.name)}
+                      >
+                        <span>回 3D 空间重调机位/景深</span>
+                        <span>→ 原位刷新</span>
+                      </button>
+                    )}
                   </div>
                 )}
                 </Fragment>

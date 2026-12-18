@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { Bone, Box, Camera, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleHelp, Cloud, Film, Folder, Globe, History, ImageDown, Layers, Lightbulb, Minimize2, Palette, PanelBottom, PanelLeft, Redo2, Shapes, SlidersHorizontal, Sun, Triangle, Undo2, Video } from 'lucide-react'
+import { Bone, Box, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleHelp, Cloud, Film, Folder, Globe, History, ImageDown, Layers, Lightbulb, Minimize2, Palette, PanelBottom, PanelLeft, Redo2, Shapes, SlidersHorizontal, Sparkles, Sun, Triangle, Undo2, Video } from 'lucide-react'
 import { useStore } from 'zustand'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { currentAccount, read } from '../creative-canvas/editor/api.ts'
@@ -132,6 +132,8 @@ import { PosePanel, type PoseEditContext, type PoseFieldsProps } from './pose/Po
 import { shownPosableForRevision, shownPosables } from './rig/pose.ts'
 import { poseChannel } from './timeline/channels.ts'
 import type { BoneKeyState } from './pose/BoneOverlay.tsx'
+import { captureChannelAStructure, captureChannelBForeground } from '../cg-composite-demo/scene3dPasses.ts'
+import type { SceneCompositeBridge } from '../cg-composite-demo/vfxTypes.ts'
 import './scene.css'
 
 /** The properties area's tabs, in Blender's order. */
@@ -260,6 +262,7 @@ export default function SceneEditor({
   onAgentParkedChange,
   agentState,
   hostHolding,
+  compositeBridge,
 }: {
   documentID: string
   onClose: () => void
@@ -281,6 +284,7 @@ export default function SceneEditor({
   onAgentParkedChange?: (parked: boolean) => void
   agentState?: 'run' | 'wait'
   hostHolding?: string | null
+  compositeBridge?: SceneCompositeBridge
 }) {
   const session = useMemo(() => openScene(documentID), [documentID])
   // Attach and connect in effects, paired with their cleanup: StrictMode
@@ -320,6 +324,31 @@ export default function SceneEditor({
   }, [])
   const s = useStore(session.store)
   const u = useStore(ui)
+  const [plateOpacity, setPlateOpacity] = useState(84)
+  const [platePlacement, setPlatePlacement] = useState<'behind' | 'front'>('behind')
+  const [channelAStrict, setChannelAStrict] = useState(false)
+  const [channelBScope, setChannelBScope] = useState<'foreground' | 'all'>('foreground')
+  const [channelBDof, setChannelBDof] = useState(true)
+  const [channelBShadow, setChannelBShadow] = useState(true)
+  const [bridgeBusy, setBridgeBusy] = useState<string | null>(null)
+  const compositeInitRef = useRef(false)
+
+  useEffect(() => {
+    if (!compositeBridge || compositeInitRef.current) return
+    const scene = s.view?.scene
+    if (!scene) return
+    const camExists = scene.objects.some((o) => o.id === compositeBridge.initialCameraId && o.kind === 'camera')
+    if (!camExists) return
+    compositeInitRef.current = true
+    ui.setState({
+      cameraView: compositeBridge.initialCameraId,
+      lastCamera: compositeBridge.initialCameraId,
+      display: 'rendered',
+      dofPreview: true,
+      bottomOpen: false,
+      tool: 'move',
+    })
+  }, [compositeBridge, s.view?.scene, ui])
   const [inspection, setInspection] = useInspection(documentID)
   const storedScene = useCallback(() => session.state.view?.scene, [session])
   const prevSceneRef = useRef<Scene | undefined>(undefined)
@@ -3321,14 +3350,32 @@ export default function SceneEditor({
     >
       <header className="cc-scene-topbar">
         <div className="cc-scene-topbar-title">
-          <button type="button" className="btn is-ghost" aria-label="还原节点" title="还原节点" onClick={close}>
-            <Minimize2 size={15} /> <span>还原节点</span>
-          </button>
-          <span className="cc-scene-sep" aria-hidden="true" />
-          <Box size={16} className="cc-scene-title-icon" />
-          <h2 title={s.view?.title ?? s.base?.title}>{s.view?.title ?? s.base?.title ?? '3D 场景'}</h2>
-          <SceneSavePill status={s.status} />
-          {hostHolding && <span className="cc-scene-host-pill" role="status" title={hostHolding}>{hostHolding}</span>}
+          {compositeBridge ? (
+            <>
+              <div className="vfx-mode-seg" role="group" aria-label="2D 合成与 3D 空间切换">
+                <button type="button" aria-pressed={false} onClick={compositeBridge.onSwitchTo2D}>
+                  <Layers size={13} /> 2D 合成
+                </button>
+                <button type="button" aria-pressed={true}>
+                  <Box size={13} /> 3D 空间
+                </button>
+              </div>
+              <span className="cc-scene-sep" aria-hidden="true" />
+              <h2 title={s.view?.title ?? s.base?.title}>{s.view?.title ?? s.base?.title ?? '3D 空间'}</h2>
+              <SceneSavePill status={s.status} />
+            </>
+          ) : (
+            <>
+              <button type="button" className="btn is-ghost" aria-label="还原节点" title="还原节点" onClick={close}>
+                <Minimize2 size={15} /> <span>还原节点</span>
+              </button>
+              <span className="cc-scene-sep" aria-hidden="true" />
+              <Box size={16} className="cc-scene-title-icon" />
+              <h2 title={s.view?.title ?? s.base?.title}>{s.view?.title ?? s.base?.title ?? '3D 场景'}</h2>
+              <SceneSavePill status={s.status} />
+              {hostHolding && <span className="cc-scene-host-pill" role="status" title={hostHolding}>{hostHolding}</span>}
+            </>
+          )}
         </div>
         <div className="cc-scene-topbar-actions">
           <button type="button" className="btn is-ghost is-icon" aria-label="精调浮条" aria-pressed={u.npanelOpen} disabled={!!u.modal}
@@ -3805,7 +3852,164 @@ export default function SceneEditor({
                   }}
                   boneKeyState={boneKeyState}
                   onFaceBox={(caught, mode) => selectFaces((sel, meshes) => boxFaces(sel, caught, meshes, mode))}
+                  compositePlate={
+                    compositeBridge?.plateUrl
+                      ? { url: compositeBridge.plateUrl, opacity: plateOpacity, placement: platePlacement }
+                      : null
+                  }
                 />
+                {compositeBridge && shown && (
+                  <div className="vfx-scene-bridge-bar" role="region" aria-label="3D 空间与 2D 合成联动栏">
+                    <div className="vfx-scene-bridge-group">
+                      <button
+                        type="button"
+                        className={`btn is-compact ${u.cameraView ? 'is-active' : ''}`}
+                        title="在主合成机位（对齐 2D 照片）与 360° 自由绕转空间之间切换"
+                        onClick={() => {
+                          if (u.cameraView) {
+                            ui.setState({ cameraView: null, viewBack: null })
+                          } else {
+                            ui.setState({
+                              cameraView: compositeBridge.initialCameraId,
+                              lastCamera: compositeBridge.initialCameraId,
+                            })
+                          }
+                        }}
+                      >
+                        <Video size={13} /> {u.cameraView ? '相机对齐（切自由视角）' : '回到相机对齐 2D'}
+                      </button>
+                      <label className="vfx-scene-plate-slider" title="仅本机临时叠底对位，不污染 3D 场景">
+                        <span>2D 底图</span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={plateOpacity}
+                          onChange={(e) => setPlateOpacity(Number(e.target.value))}
+                        />
+                        <span className="vfx-mono">{plateOpacity}%</span>
+                      </label>
+                      <div className="vfx-seg">
+                        <button
+                          type="button"
+                          className={platePlacement === 'behind' ? 'is-active' : ''}
+                          onClick={() => setPlatePlacement('behind')}
+                        >
+                          叠后
+                        </button>
+                        <button
+                          type="button"
+                          className={platePlacement === 'front' ? 'is-active' : ''}
+                          onClick={() => setPlatePlacement('front')}
+                        >
+                          叠前校验
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="vfx-scene-bridge-group">
+                      <label className="vfx-check-inline" title="商业商品/严保轮廓时开启严格结构锁">
+                        <input
+                          type="checkbox"
+                          checked={channelAStrict}
+                          onChange={(e) => setChannelAStrict(e.target.checked)}
+                        />
+                        <span>严保轮廓</span>
+                      </label>
+                      <button
+                        type="button"
+                        className="btn is-compact"
+                        disabled={!!bridgeBusy || !!compositeBridge.busyAction}
+                        title="从当前真实 3D 机位拍出白模 + 深度图 + 2D 投影选区，直接送入 NB3 蒙版重绘"
+                        onClick={() => {
+                          const camId = u.cameraView ?? compositeBridge.initialCameraId
+                          setBridgeBusy('正在拍摄 3D 结构与深度图…')
+                          void captureChannelAStructure({
+                            scene: shown,
+                            models,
+                            cameraId: camId,
+                            strictLock: channelAStrict,
+                          })
+                            .then((payload) => {
+                              compositeBridge.onSendChannelA(payload)
+                            })
+                            .catch((err) => {
+                              notify(err instanceof Error ? err.message : '通道 A 结构拍摄失败', 'error')
+                            })
+                            .finally(() => setBridgeBusy(null))
+                        }}
+                      >
+                        <Sparkles size={13} /> {bridgeBusy?.includes('结构') ? bridgeBusy : '通道 A · 送结构+深度给 NB3'}
+                      </button>
+
+                      <span className="cc-scene-sep" aria-hidden="true" />
+
+                      <div className="vfx-seg" title="选择通道 B 透明直出范围">
+                        <button
+                          type="button"
+                          className={channelBScope === 'foreground' ? 'is-active' : ''}
+                          onClick={() => setChannelBScope('foreground')}
+                        >
+                          仅前景道具
+                        </button>
+                        <button
+                          type="button"
+                          className={channelBScope === 'all' ? 'is-active' : ''}
+                          onClick={() => setChannelBScope('all')}
+                        >
+                          全部可见
+                        </button>
+                      </div>
+                      <label className="vfx-check-inline" title="复用 3D 相机真实 128 采样物理浅景深">
+                        <input
+                          type="checkbox"
+                          checked={channelBDof}
+                          onChange={(e) => setChannelBDof(e.target.checked)}
+                        />
+                        <span>物理景深</span>
+                      </label>
+                      <label className="vfx-check-inline" title="影体分离：额外落入可独立开关的 3D 接触影层">
+                        <input
+                          type="checkbox"
+                          checked={channelBShadow}
+                          onChange={(e) => setChannelBShadow(e.target.checked)}
+                        />
+                        <span>影体分离</span>
+                      </label>
+                      <button
+                        type="button"
+                        className="btn btn-primary is-compact"
+                        disabled={!!bridgeBusy || !!compositeBridge.busyAction}
+                        title="用真实 WebGPU 渲染透明 RGBA + 物理景深 + Depth/Normal 随行通道并落入 2D 图层"
+                        onClick={() => {
+                          const camId = u.cameraView ?? compositeBridge.initialCameraId
+                          setBridgeBusy('正在渲染透明 3D + 物理景深…')
+                          void captureChannelBForeground({
+                            scene: shown,
+                            models,
+                            cameraId: camId,
+                            scope: channelBScope,
+                            dofEnabled: channelBDof,
+                            separateShadow: channelBShadow,
+                            targetLayerId: compositeBridge.reeditTargetLayer?.id ?? null,
+                          })
+                            .then((payload) => compositeBridge.onCommitChannelB(payload))
+                            .catch((err) => {
+                              notify(err instanceof Error ? err.message : '通道 B 渲染落层失败', 'error')
+                            })
+                            .finally(() => setBridgeBusy(null))
+                        }}
+                      >
+                        <Check size={13} />{' '}
+                        {bridgeBusy?.includes('景深') || compositeBridge.busyAction
+                          ? bridgeBusy ?? compositeBridge.busyAction
+                          : compositeBridge.reeditTargetLayer
+                            ? `同步更新「${compositeBridge.reeditTargetLayer.name}」`
+                            : '通道 B · 渲染透明前景落入 2D'}
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {u.npanelOpen && <NPanel
                   showOverlays={u.showOverlays}
                   readOnly={readOnly}

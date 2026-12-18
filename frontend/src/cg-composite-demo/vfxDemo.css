@@ -1,18 +1,40 @@
 /* ==========================================================================
-   cg-composite M0-A 真实 ImageEditor 扩展样式
-   100% 继承 .cc-image-editor v6 近黑中性暗房令牌 · 零 backdrop-filter · 清晰易读
+   cg-composite P0 (M0-A) · Eurika v6 近黑中性暗房全套样式
+   规范铁律：
+   - 近黑实色层级 #0b0b0c – #2f2f32，零 backdrop-filter，零原生 <select>
+   - 白色主操作 #f4f4f5，琥珀 #e2a453 仅留给运行态与 AI 助手，无霓虹紫
+   - 主文字 13px，辅助文字 >= 11.5px，不遮挡核心画布区域
    ========================================================================== */
 
 .vfx-demo-shell {
+  --s0: #101012;
+  --vfx-cyan: #68c8e8;
+  --vfx-cyan-bg: rgba(104, 200, 232, 0.13);
+  --vfx-cyan-line: rgba(104, 200, 232, 0.36);
+  --vfx-sand: #d7bf98;
+  --vfx-sand-bg: rgba(215, 191, 152, 0.14);
+  --vfx-sand-line: rgba(215, 191, 152, 0.38);
+  --vfx-danger-bg: rgba(239, 122, 112, 0.12);
+  --vfx-danger-line: rgba(239, 122, 112, 0.38);
+  --vfx-ok-bg: rgba(123, 207, 155, 0.13);
+  --vfx-ok-line: rgba(123, 207, 155, 0.36);
+  --vfx-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+
   position: fixed;
   inset: 0;
   background: #0b0b0c;
   color: #ededee;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font-size: 13px;
   overflow: hidden;
 }
 
-/* 顶栏 2D / 3D 模式分段切换 */
+.vfx-icon-amber {
+  color: var(--run, #e2a453);
+  flex: none;
+}
+
+/* 顶栏 2D 合成 / 3D 空间 模式分段切换 */
 .vfx-mode-seg {
   display: inline-flex;
   align-items: center;
@@ -35,6 +57,7 @@
   align-items: center;
   gap: 5px;
   cursor: pointer;
+  transition: background 120ms, color 120ms;
 }
 .vfx-mode-seg button:hover {
   color: var(--fg);
@@ -45,7 +68,9 @@
   box-shadow: inset 0 0 0 1px var(--line-3);
 }
 
-/* 视口内实时候选预览与局部拼合画布（与真实 WebGPU 画布像素级重合） */
+/* ==========================================================================
+   2D 视口内像素级对齐叠加层（候选实时渲染 / 双层蒙版叠色 / 3D 轮廓 / 卷帘对比）
+   ========================================================================== */
 .vfx-live-overlay-canvas {
   position: absolute;
   pointer-events: none;
@@ -54,6 +79,9 @@
 .vfx-live-overlay-canvas.is-interactive {
   pointer-events: auto;
   cursor: crosshair;
+}
+.vfx-live-overlay-canvas.is-mask-layer {
+  z-index: 7;
 }
 
 /* 原片对比卷帘 */
@@ -86,36 +114,39 @@
 .vfx-wipe-badge {
   position: absolute;
   top: 10px;
-  padding: 3px 9px;
+  padding: 3px 10px;
   border-radius: 999px;
   background: var(--s2);
   border: 1px solid var(--line-2);
   color: var(--fg);
   font-size: 12px;
+  font-weight: 500;
   pointer-events: none;
   z-index: 12;
 }
 .vfx-wipe-badge.is-left { left: 10px; }
 .vfx-wipe-badge.is-right { right: 10px; }
 
-/* 底部清爽非模态 AI 合成浮条（不抢工具轨、可一键收成胶囊） */
+/* ==========================================================================
+   底部 2D 合成工作条（文档流贴底位于视口与状态条之间，0px 遮挡核心画面）
+   ========================================================================== */
 .vfx-dock-anchor {
-  position: absolute;
-  left: 50%;
-  bottom: 14px;
-  transform: translateX(-50%);
-  z-index: 24;
-  width: min(740px, calc(100% - 28px));
-  pointer-events: none;
+  position: relative;
+  flex: none;
+  z-index: 16;
+  width: 100%;
+  padding: 6px 14px 8px;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
   display: flex;
   justify-content: center;
 }
 .vfx-dock-card {
-  width: 100%;
+  width: min(880px, 100%);
   pointer-events: auto;
   background: var(--s1);
   border: 1px solid var(--line-2);
-  border-radius: 12px;
+  border-radius: 10px;
   box-shadow: var(--shadow);
   overflow: hidden;
   position: relative;
@@ -147,9 +178,134 @@
   height: 2.5px;
   background: var(--run);
   transition: width 220ms linear;
+  z-index: 2;
 }
+
+/* 顶部 P0 闭环 0→1 五步动线栏 */
+.vfx-step-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px 6px 12px;
+  background: var(--s0);
+  border-bottom: 1px solid var(--line);
+}
+.vfx-step-list {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.vfx-step-list::-webkit-scrollbar {
+  display: none;
+}
+.vfx-step-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+.vfx-step-sep {
+  color: var(--fg-3);
+  font-size: 12px;
+  user-select: none;
+  padding: 0 1px;
+}
+.vfx-step-pill {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms, color 120ms, border-color 120ms;
+}
+.vfx-step-pill:hover {
+  background: var(--s2);
+  color: var(--fg);
+}
+.vfx-step-pill.is-done {
+  color: var(--fg);
+}
+.vfx-step-pill.is-active {
+  background: var(--s2);
+  border-color: var(--line-3);
+  color: var(--fg);
+}
+.vfx-step-pill.is-running {
+  background: rgba(226, 164, 83, 0.12);
+  border-color: rgba(226, 164, 83, 0.36);
+  color: var(--fg);
+}
+.vfx-step-num {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--s3);
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-family: var(--img-font-mono, var(--vfx-mono));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.vfx-step-pill.is-active .vfx-step-num {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.vfx-step-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+/* 五官 5 级保护硬拦截护栏条 */
+.vfx-face-guard {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  background: #1d1516;
+  border-bottom: 1px solid var(--vfx-danger-line);
+  color: #f4b7b1;
+  font-size: 12.5px;
+}
+.vfx-face-guard-icon {
+  color: var(--danger);
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.vfx-face-guard-text {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+}
+.vfx-face-guard-badge {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--vfx-danger-bg);
+  border: 1px solid var(--vfx-danger-line);
+  color: var(--danger);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
 .vfx-dock-body {
-  padding: 11px 14px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 9px;
@@ -166,19 +322,120 @@
   align-items: center;
   gap: 8px;
 }
+.vfx-subrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
 .vfx-dock-hint {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   font-size: 13px;
   color: var(--fg-2);
+  line-height: 1.4;
 }
 .vfx-dock-hint strong {
   color: var(--fg);
   font-weight: 600;
 }
 
-/* 参考托盘 */
+/* 双层语义蒙版实时控制行 */
+.vfx-mask-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--s0);
+  border: 1px solid var(--line);
+}
+.vfx-mask-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.vfx-mask-slider {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--fg-2);
+  padding-right: 4px;
+}
+.vfx-mask-val {
+  min-width: 38px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--fg);
+}
+.vfx-range-input {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 96px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--s3);
+  outline: none;
+  cursor: pointer;
+}
+.vfx-range-input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 1.5px solid var(--bg);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+}
+.vfx-range-input::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 1.5px solid var(--bg);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+}
+.vfx-mask-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--fg-2);
+}
+.vfx-mask-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.vfx-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+.vfx-swatch-core {
+  background: var(--vfx-cyan);
+}
+.vfx-swatch-ring {
+  background: var(--vfx-sand);
+}
+.vfx-swatch-holdout {
+  background: var(--danger);
+}
+
+/* 零摩擦参考托盘与 3D 通道 A 锚定卡片 */
 .vfx-ref-strip {
   display: flex;
   align-items: center;
@@ -186,62 +443,229 @@
   flex-wrap: wrap;
 }
 .vfx-ref-chip {
-  height: 34px;
-  padding: 3px 8px 3px 4px;
-  border-radius: 7px;
+  height: 38px;
+  padding: 3px 7px 3px 4px;
+  border-radius: 8px;
   background: var(--s2);
   border: 1px solid var(--line-2);
   display: inline-flex;
   align-items: center;
   gap: 7px;
   cursor: pointer;
+  transition: background 120ms, border-color 120ms;
 }
 .vfx-ref-chip:hover {
   background: var(--s3);
   border-color: var(--line-3);
 }
-.vfx-ref-chip img {
-  width: 26px;
-  height: 26px;
-  border-radius: 4px;
+.vfx-ref-chip.is-local-only {
+  border-style: dashed;
+}
+.vfx-ref-chip.is-3d-anchor {
+  background: #171c20;
+  border-color: var(--vfx-cyan-line);
+  cursor: default;
+}
+.vfx-ref-chip.is-3d-anchor:hover {
+  background: #1b2228;
+  border-color: rgba(104, 200, 232, 0.52);
+}
+.vfx-ref-chip > img {
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
   object-fit: cover;
   display: block;
+  flex: none;
+}
+.vfx-ref-thumb-wrap {
+  position: relative;
+  width: 38px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--line-2);
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--bg);
+  flex: none;
+  cursor: pointer;
+}
+.vfx-ref-thumb-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.vfx-ref-thumb-tag {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(11, 11, 12, 0.88);
+  color: var(--fg);
+  font-size: 11.5px;
+  line-height: 14px;
+  text-align: center;
 }
 .vfx-ref-meta {
   display: flex;
   flex-direction: column;
-  line-height: 1.15;
+  line-height: 1.2;
   text-align: left;
+  min-width: 0;
 }
 .vfx-ref-name {
   font-size: 12px;
   color: var(--fg);
   font-weight: 500;
+  white-space: nowrap;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .vfx-ref-intent {
-  font-size: 11px;
-  color: var(--fg-3);
+  font-size: 11.5px;
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+.vfx-ref-lock-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--line-2);
+  background: var(--s2);
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.vfx-ref-lock-btn:hover {
+  background: var(--s3);
+  color: var(--fg);
+}
+.vfx-ref-lock-btn.is-strict {
+  background: var(--vfx-cyan-bg);
+  border-color: var(--vfx-cyan-line);
+  color: var(--vfx-cyan);
+}
+.vfx-ref-entry-btn {
+  height: 38px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px dashed var(--line-3);
+  background: var(--s0);
+  color: var(--fg-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background 120ms, color 120ms, border-color 120ms;
+}
+.vfx-ref-entry-btn:hover {
+  background: var(--s2);
+  color: var(--fg);
+  border-color: var(--vfx-cyan-line);
 }
 .vfx-ref-del {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: var(--fg-3);
+  color: var(--fg-2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  flex: none;
 }
 .vfx-ref-del:hover {
   background: var(--s4);
   color: var(--fg);
 }
 
+/* 引擎选择栏 + 提示词 + 白主钮 */
+.vfx-engine-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.vfx-engine-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.vfx-prompt-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.vfx-select-trigger {
+  height: 32px;
+  max-width: 196px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line-2);
+  background: var(--s2);
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background 120ms, border-color 120ms;
+}
+.vfx-select-trigger:hover {
+  background: var(--s3);
+  border-color: var(--line-3);
+}
+.vfx-select-trigger[aria-expanded="true"] {
+  background: var(--s3);
+  border-color: var(--line-3);
+}
+.vfx-select-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vfx-select-caret {
+  color: var(--fg-2);
+  flex: none;
+  transition: transform 140ms var(--ease, cubic-bezier(0.2, 0.8, 0.2, 1));
+}
+.vfx-select-trigger[aria-expanded="true"] .vfx-select-caret {
+  transform: rotate(180deg);
+}
+.vfx-engine-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.vfx-engine-dot.is-live {
+  background: var(--ok);
+}
+.vfx-engine-dot.is-warn {
+  background: var(--warning);
+}
+.vfx-engine-dot.is-replay {
+  background: var(--fg-2);
+}
+
 .vfx-input {
   flex: 1;
-  min-width: 160px;
+  min-width: 150px;
   height: 32px;
   padding: 0 11px;
   border-radius: 7px;
@@ -257,12 +681,53 @@
 .vfx-input::placeholder {
   color: var(--fg-3);
 }
+.vfx-dock-card .vfx-run-btn {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 13px;
+  font-size: 13px;
+  font-weight: 600;
+}
 
+/* 串行流式生成中状态行 */
+.vfx-gen-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.vfx-gen-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.vfx-gen-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: 14px;
+  font-size: 11.5px;
+  color: var(--fg-2);
+}
+.vfx-gen-elapsed {
+  color: var(--run);
+  font-weight: 600;
+}
+.vfx-gen-endpoint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--fg-2);
+}
+
+/* 审阅候选按钮 & 诚实白盒提示 */
 .vfx-cand-btn {
   height: 28px;
   padding: 0 11px;
   border-radius: 7px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-2);
   background: var(--s2);
   color: var(--fg-2);
   font-size: 12.5px;
@@ -281,17 +746,46 @@
   border-color: var(--line-3);
   color: var(--fg);
 }
+.vfx-whitebox-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--s0);
+  border: 1px solid var(--line);
+  color: var(--fg-2);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.vfx-whitebox-note > svg {
+  color: var(--ok);
+  flex: none;
+}
+
 .vfx-dot-ok {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--ok);
+  flex: none;
 }
 .vfx-dot-run {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--run);
+  flex: none;
+  animation: vfx-run-pulse 1.3s ease-in-out infinite;
+}
+@keyframes vfx-run-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vfx-dot-run {
+    animation: none;
+  }
 }
 
 /* 安全误杀零扣费卡 */
@@ -300,6 +794,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
 }
 .vfx-safety-title {
   display: inline-flex;
@@ -312,14 +807,573 @@
 .vfx-zero-pill {
   padding: 2px 9px;
   border-radius: 999px;
-  background: rgba(123, 207, 155, 0.14);
-  border: 1px solid rgba(123, 207, 155, 0.36);
+  background: var(--vfx-ok-bg);
+  border: 1px solid var(--vfx-ok-line);
   color: var(--ok);
   font-size: 12px;
   font-weight: 500;
 }
 
-/* 3D 道具全视口叠加层 */
+/* 分段按钮 */
+.vfx-seg {
+  display: inline-flex;
+  padding: 2px;
+  background: var(--s0);
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  gap: 2px;
+}
+.vfx-seg button {
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.vfx-seg button:hover {
+  color: var(--fg);
+}
+.vfx-seg button.is-active {
+  background: var(--s3);
+  color: var(--fg);
+}
+
+/* ==========================================================================
+   自定义暗房弹层（参考意图 / NB3 模型菜单 / 演练菜单）
+   ========================================================================== */
+.vfx-popover {
+  position: fixed;
+  z-index: 80;
+  min-width: 260px;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--s2);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.vfx-popover-head {
+  padding: 5px 10px 4px;
+  font-size: 11.5px;
+  color: var(--fg-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.vfx-popover-status {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.vfx-popover-status.is-ready {
+  background: var(--vfx-ok-bg);
+  color: var(--ok);
+}
+.vfx-popover-status.is-warn {
+  background: var(--vfx-sand-bg);
+  color: var(--warning);
+}
+.vfx-popover-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 7px;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+}
+.vfx-popover-item:hover:not(:disabled),
+.vfx-popover-item.is-active {
+  background: var(--s3);
+  color: var(--fg);
+}
+.vfx-popover-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.vfx-popover-item-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.vfx-popover-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.vfx-popover-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--s1);
+  border: 1px solid var(--line);
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-family: var(--img-font-mono, var(--vfx-mono));
+}
+.vfx-popover-tag.is-native {
+  background: var(--vfx-cyan-bg);
+  border-color: var(--vfx-cyan-line);
+  color: var(--vfx-cyan);
+  font-family: inherit;
+}
+.vfx-popover-item-sub {
+  font-size: 11.5px;
+  color: var(--fg-2);
+  line-height: 1.35;
+}
+.vfx-popover-empty {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--fg-2);
+  line-height: 1.45;
+}
+.vfx-popover-warn {
+  margin: 2px 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--vfx-sand-bg);
+  color: var(--warning);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.vfx-popover-sep {
+  height: 1px;
+  background: var(--line);
+  margin: 4px 6px;
+}
+
+/* ==========================================================================
+   右侧真实 LayerDock 内的 VFX 微标（AI 主体 / 估计融合 / 3D ▾ / 回 3D 空间重调）
+   ========================================================================== */
+.vfx-layer-chip {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--line-2);
+  background: var(--s3);
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  flex: none;
+  margin-left: 4px;
+  white-space: nowrap;
+}
+.vfx-layer-chip:hover {
+  color: var(--fg);
+  border-color: var(--line-3);
+}
+.vfx-layer-chip.is-ai-subject {
+  background: var(--vfx-cyan-bg);
+  border-color: var(--vfx-cyan-line);
+  color: var(--vfx-cyan);
+}
+.vfx-layer-chip.is-ai-shadow,
+.vfx-layer-chip.is-dashed {
+  background: var(--vfx-sand-bg);
+  border: 1px dashed var(--vfx-sand-line);
+  color: var(--vfx-sand);
+}
+.vfx-layer-chip.is-3d {
+  background: var(--vfx-ok-bg);
+  border-color: var(--vfx-ok-line);
+  color: var(--ok);
+}
+.vfx-layer-chip.is-warn {
+  background: var(--vfx-sand-bg);
+  border-color: rgba(215, 191, 152, 0.48);
+  color: var(--warning);
+}
+.vfx-layer-reedit-btn {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid var(--line-2);
+  background: var(--s2);
+  color: var(--fg);
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  flex: none;
+  margin-left: 4px;
+  white-space: nowrap;
+}
+.vfx-layer-reedit-btn:hover {
+  background: var(--s3);
+  border-color: var(--line-3);
+}
+
+.vfx-sidecar-panel {
+  margin: 3px 6px 6px 26px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--s0);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.vfx-sidecar-btn {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--fg-2);
+  font-size: 12px;
+  padding: 5px 7px;
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+}
+.vfx-sidecar-btn:hover,
+.vfx-sidecar-btn.is-active {
+  background: var(--s2);
+  color: var(--fg);
+}
+.vfx-sidecar-btn.is-action {
+  margin-top: 3px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-2);
+  background: var(--s2);
+  color: var(--fg);
+  font-weight: 500;
+}
+.vfx-sidecar-btn.is-action:hover {
+  background: var(--s3);
+  border-color: var(--line-3);
+}
+.vfx-sidecar-reedit {
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.vfx-sidecar-reedit > button {
+  width: 100%;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2);
+  background: var(--s2);
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.vfx-sidecar-reedit > button:hover {
+  background: var(--s3);
+  border-color: var(--line-3);
+}
+
+/* ==========================================================================
+   真实 SceneEditor（3D 空间）内的 2D↔3D 合成联动条与通道卡片
+   ========================================================================== */
+.vfx-scene-bridge-bar {
+  flex: none;
+  padding: 8px 12px;
+  background: var(--s1);
+  border-top: 1px solid var(--line-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  z-index: 22;
+}
+.vfx-scene-bridge-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.vfx-scene-plate-slider {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--s0);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--fg-2);
+}
+.vfx-scene-plate-slider input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 74px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--s3);
+  outline: none;
+  cursor: pointer;
+}
+.vfx-scene-plate-slider input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 1.5px solid var(--bg);
+  cursor: pointer;
+}
+.vfx-scene-plate-slider input[type="range"]::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 1.5px solid var(--bg);
+  cursor: pointer;
+}
+.vfx-scene-bridge-bar .btn {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  border-radius: 7px;
+  gap: 5px;
+  background: var(--s2);
+  color: var(--fg);
+  border: 1px solid var(--line-2);
+}
+.vfx-scene-bridge-bar .btn:hover:not(:disabled) {
+  background: var(--s3);
+  border-color: var(--line-3);
+}
+.vfx-scene-bridge-bar .btn.is-active {
+  background: var(--s3);
+  border-color: var(--line-3);
+  color: var(--fg);
+}
+.vfx-scene-bridge-bar .btn.btn-primary {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: transparent;
+}
+.vfx-scene-bridge-bar .btn.btn-primary:hover:not(:disabled) {
+  background: #ffffff;
+}
+
+.vfx-3d-bridge-bar {
+  flex: none;
+  padding: 9px 12px;
+  background: var(--s1);
+  border-bottom: 1px solid var(--line-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 26;
+}
+.vfx-3d-bridge-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.vfx-3d-bridge-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.vfx-3d-bridge-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--s2);
+  border: 1px solid var(--line-2);
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.vfx-3d-bridge-status.is-reedit {
+  background: var(--vfx-sand-bg);
+  border-color: var(--vfx-sand-line);
+  color: var(--warning);
+}
+.vfx-3d-bridge-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 3D 空间内 2D 原片叠底控制条 */
+.vfx-scene-plate-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--s0);
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--fg-2);
+}
+.vfx-scene-plate-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+.vfx-scene-plate-overlay.is-behind {
+  z-index: 0;
+}
+.vfx-scene-plate-overlay.is-front {
+  z-index: 4;
+}
+
+/* 3D 空间双通道（通道 A 结构送 NB3 / 通道 B 物理虚焦直落 2D）卡片组 */
+.vfx-channel-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 920px) {
+  .vfx-channel-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.vfx-channel-card {
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--s2);
+  border: 1px solid var(--line-2);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.vfx-channel-card.is-channel-a {
+  border-color: var(--vfx-cyan-line);
+}
+.vfx-channel-card.is-channel-b {
+  border-color: var(--vfx-ok-line);
+}
+.vfx-channel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.vfx-channel-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.vfx-channel-badge {
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.vfx-channel-card.is-channel-a .vfx-channel-badge {
+  background: var(--vfx-cyan-bg);
+  color: var(--vfx-cyan);
+}
+.vfx-channel-card.is-channel-b .vfx-channel-badge {
+  background: var(--vfx-ok-bg);
+  color: var(--ok);
+}
+.vfx-channel-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fg-2);
+  line-height: 1.45;
+}
+.vfx-channel-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.vfx-channel-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/* 3D 联动条内统一紧凑暗房按钮规范 */
+.vfx-3d-bridge-bar .btn {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  border-radius: 7px;
+  gap: 5px;
+  background: var(--s3);
+  color: var(--fg);
+  border: 1px solid var(--line-2);
+}
+.vfx-3d-bridge-bar .btn:hover:not(:disabled) {
+  background: var(--s4);
+  border-color: var(--line-3);
+}
+.vfx-3d-bridge-bar .btn.btn-primary {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: transparent;
+}
+.vfx-3d-bridge-bar .btn.btn-primary:hover:not(:disabled) {
+  background: #ffffff;
+}
+.vfx-3d-bridge-bar .btn.is-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--fg-2);
+}
+.vfx-3d-bridge-bar .btn.is-ghost:hover:not(:disabled) {
+  background: var(--s3);
+  color: var(--fg);
+}
+
+/* ==========================================================================
+   兼容保留：原有轻量 3D 覆盖层与共享工具条类
+   ========================================================================== */
 .vfx-3d-overlay {
   position: absolute;
   inset: 0;
@@ -342,7 +1396,7 @@
 .vfx-3d-group {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 .vfx-chip-btn {
@@ -376,12 +1430,13 @@
   color: var(--fg-2);
 }
 .vfx-slider-inline input[type="range"] {
-  width: 78px;
+  width: 82px;
 }
 .vfx-mono {
-  font-family: var(--img-font-mono);
+  font-family: var(--img-font-mono, var(--vfx-mono));
   font-size: 12px;
   color: var(--fg);
+  font-variant-numeric: tabular-nums;
 }
 .vfx-3d-stage-wrap {
   flex: 1;
@@ -423,7 +1478,7 @@
   transform: translateX(-50%);
   padding: 4px 12px;
   border-radius: 999px;
-  background: rgba(16, 16, 18, 0.88);
+  background: #141416;
   border: 1px solid var(--line-2);
   color: var(--fg-2);
   font-size: 12px;
@@ -444,29 +1499,6 @@
   font-size: 12.5px;
   color: var(--fg-2);
 }
-.vfx-seg {
-  display: inline-flex;
-  padding: 2px;
-  background: var(--s0);
-  border: 1px solid var(--line-2);
-  border-radius: 6px;
-  gap: 2px;
-}
-.vfx-seg button {
-  height: 24px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--fg-2);
-  font-size: 12px;
-  cursor: pointer;
-}
-.vfx-seg button.is-active {
-  background: var(--s3);
-  color: var(--fg);
-  font-weight: 500;
-}
 .vfx-check-inline {
   display: inline-flex;
   align-items: center;
@@ -476,114 +1508,17 @@
   cursor: pointer;
 }
 
-/* 右侧真实 LayerDock 内的克制 VFX 徽章与随行通道展开行 */
-.vfx-layer-chip {
-  height: 18px;
-  padding: 0 6px;
-  border-radius: 4px;
-  border: 1px solid var(--line-2);
-  background: var(--s3);
-  color: var(--fg-2);
-  font-size: 11px;
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  cursor: pointer;
-  flex: none;
-  margin-left: 4px;
-}
-.vfx-layer-chip:hover {
-  color: var(--fg);
-  border-color: var(--line-3);
-}
-.vfx-layer-chip.is-warn {
-  background: rgba(215, 191, 152, 0.16);
-  border-color: rgba(215, 191, 152, 0.42);
-  color: var(--warning);
-}
-.vfx-sidecar-panel {
-  margin: 2px 6px 6px 26px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  background: var(--s0);
-  border: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.vfx-sidecar-btn {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  color: var(--fg-2);
-  font-size: 12px;
-  padding: 4px 6px;
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  cursor: pointer;
-}
-.vfx-sidecar-btn:hover,
-.vfx-sidecar-btn.is-active {
-  background: var(--s2);
-  color: var(--fg);
-}
-
-/* 弹层（参考意图 / 演示剧本） */
-.vfx-popover {
-  position: fixed;
-  z-index: 80;
-  min-width: 260px;
-  padding: 6px;
-  border-radius: 10px;
-  background: var(--s2);
-  box-shadow: var(--shadow);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.vfx-popover-head {
-  padding: 5px 10px 4px;
-  font-size: 11.5px;
-  color: var(--fg-3);
-}
-.vfx-popover-item {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  padding: 7px 10px;
-  border-radius: 6px;
-  color: var(--fg-2);
-  font-size: 12.5px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  cursor: pointer;
-}
-.vfx-popover-item:hover,
-.vfx-popover-item.is-active {
-  background: var(--s3);
-  color: var(--fg);
-}
-.vfx-popover-sep {
-  height: 1px;
-  background: var(--line);
-  margin: 4px 6px;
-}
-
-/* 右侧 AI 助手抽屉（与 ImageEditor --image-agent-width 完美严丝合缝） */
+/* ==========================================================================
+   右侧共享 AI 创作助手抽屉（三模块同源联动）
+   ========================================================================== */
 .vfx-agent-drawer {
   position: fixed;
   top: 0;
   right: 0;
   bottom: 0;
   z-index: 36;
-  background: #151517;
-  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--s1, #151516);
+  border-left: 1px solid var(--line-2);
   display: flex;
   flex-direction: column;
 }
@@ -591,10 +1526,22 @@
   height: 40px;
   flex: none;
   padding: 0 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+.vfx-agent-head .btn.is-icon {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  background: transparent;
+  color: var(--fg-2);
+}
+.vfx-agent-head .btn.is-icon:hover {
+  background: var(--s3);
+  color: var(--fg);
 }
 .vfx-agent-title {
   display: inline-flex;
@@ -602,34 +1549,103 @@
   gap: 7px;
   font-size: 13px;
   font-weight: 600;
-  color: #ededee;
+  color: var(--fg);
 }
+
+/* 三模块同源状态条 */
+.vfx-agent-synergy {
+  flex: none;
+  padding: 7px 12px;
+  background: var(--s0);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.vfx-agent-synergy-chip {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--s2);
+  border: 1px solid var(--line);
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.vfx-agent-synergy-chip.is-current {
+  background: var(--s3);
+  border-color: var(--line-3);
+  color: var(--fg);
+}
+.vfx-agent-synergy-chip.is-live {
+  border-color: var(--vfx-ok-line);
+  color: var(--ok);
+}
+.vfx-agent-synergy-link {
+  color: var(--fg-3);
+  font-size: 11.5px;
+}
+
 .vfx-agent-feed {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
+
+/* 0→1 快捷指令卡片 */
+.vfx-agent-quick-card {
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--s2);
+  border: 1px solid var(--line-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.vfx-agent-quick-head {
+  width: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+.vfx-agent-quick-head svg {
+  color: var(--fg-2);
+}
+
 .vfx-chat-bubble {
   padding: 10px 12px;
   border-radius: 9px;
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.55;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 .vfx-chat-bubble.is-ai {
-  background: #1b1b1d;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  color: #ededee;
+  background: var(--s2);
+  border: 1px solid var(--line);
+  color: var(--fg);
 }
 .vfx-chat-bubble.is-creator {
-  background: #252527;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #ededee;
+  background: var(--s3);
+  border: 1px solid var(--line-2);
+  color: var(--fg);
   align-self: flex-end;
   max-width: 90%;
 }
@@ -643,23 +1659,57 @@
   text-align: left;
   padding: 8px 10px;
   border-radius: 7px;
-  background: #151517;
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  color: #ededee;
+  background: var(--s1);
+  border: 1px solid var(--line-2);
+  color: var(--fg);
   font-size: 12.5px;
+  line-height: 1.4;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   cursor: pointer;
+  transition: background 120ms, border-color 120ms;
 }
 .vfx-chat-action-btn:hover:not(:disabled) {
-  background: #252527;
-  border-color: rgba(255, 255, 255, 0.22);
+  background: var(--s3);
+  border-color: var(--line-3);
 }
-.vfx-agent-composer {
-  padding: 10px 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
+.vfx-chat-action-text {
   display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.vfx-chat-action-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--s2);
+  border: 1px solid var(--line);
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.vfx-chat-action-play {
+  flex: none;
+  color: var(--fg-2);
+}
+.vfx-chat-action-btn:hover:not(:disabled) .vfx-chat-action-play {
+  color: var(--run);
+}
+
+.vfx-agent-composer {
+  flex: none;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--s1);
+  display: flex;
+  align-items: center;
   gap: 8px;
+}
+.vfx-agent-composer .btn-primary {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 11px;
 }

@@ -5924,8 +5924,8 @@ export default function ImageEditor({
                 </div>
               </div>
             )}
-            {vfx.viewportDockAnd3DSlot}
           </div>
+          {vfx.viewportDockSlot}
 
           {review && sessionSnap && sessionRef.current && gpuRef.current && poolRef.current && (
             <ConflictReview {...review} selection={selection}
@@ -6154,6 +6154,7 @@ export default function ImageEditor({
             activeSidecarPass={vfxDemo ? vfx.sidecarPass : undefined}
             onToggleSidecarPass={vfxDemo ? vfx.setSidecarPass : undefined}
             onRefuseAiLayer={vfxDemo ? vfx.handleRefuseAiLayer : undefined}
+            onReedit3DLayer={vfxDemo ? vfx.handleReedit3DLayer : undefined}
           />
         )}
       </div>
