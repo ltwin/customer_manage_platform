@@ -1,0 +1,257 @@
+/* ==========================================================================
+   Eurika Design System Tokens
+   Philosophy:
+   - Lovart calm, soft, rounded proportions + Eurika neutral darkroom purity
+   - Kettu "Desk + Sheet" elevation ladder, 0.5px hairline rings + top-rim light,
+     concentric border radii, CJK weight pinning, and zero-overshoot motion curves.
+   - Dark default (#161618 sheet on #101012 desk); Light toggle (#fefefe on #f5f5f7).
+   - Amber (#e2a453) strictly reserved for active running status only.
+   ========================================================================== */
+
+/* CJK Weight-Pinning (inspired by Kettu Platform Chinese):
+   prevents thin/faint CJK strokes on dark surfaces while keeping crisp Medium/Semibold contrast. */
+@font-face {
+  font-family: 'Platform Chinese';
+  src: local('PingFang SC Regular'), local('PingFang SC'), local('Hiragino Sans GB'), local('Microsoft YaHei');
+  font-weight: 300 449;
+}
+@font-face {
+  font-family: 'Platform Chinese';
+  src: local('PingFang SC Medium'), local('Hiragino Sans GB W3'), local('Microsoft YaHei');
+  font-weight: 450 549;
+}
+@font-face {
+  font-family: 'Platform Chinese';
+  src: local('PingFang SC Semibold'), local('Hiragino Sans GB W6'), local('Microsoft YaHei Bold');
+  font-weight: 550 700;
+}
+
+/* Non-inherited layout properties (Kettu perf hygiene: avoids full-DOM restyle during transitions) */
+@property --side-w {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 224px;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* ---- 5-Step Darkroom Surface Ladder (Desk -> Sheet -> Surface -> Elevated -> Raised) ---- */
+  --desk: #101012;
+  --page: #161618;
+  --sheet: #161618;
+  --rail: #101012;
+  --panel: #1d1d21;
+  --elevated: #242429;
+  --raised: #2f2f35;
+  --chip: #202024;
+  --mini: #1b1b1f;
+  --canvas-bg: #121214;
+
+  /* ---- Interactive Neutral Washes ---- */
+  --faint: rgb(255 255 255 / 4.5%);
+  --hover: rgb(255 255 255 / 6.5%);
+  --active: rgb(255 255 255 / 10%);
+  --glide: rgb(255 255 255 / 6.5%);
+  --pop-glide: rgb(255 255 255 / 11%);
+  --pop-glide-rim: rgb(255 255 255 / 9.5%);
+  --pop-glide-top: rgb(255 255 255 / 7%);
+  --press: #2c2c31;
+  --seg-track: rgb(0 0 0 / 32%);
+  --seg-thumb: #313137;
+  --seg-thumb-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 16%), inset 0 1px 0 rgb(255 255 255 / 11%), 0 1px 2px rgb(0 0 0 / 48%);
+
+  /* ---- Borders & Hairline Rings ---- */
+  --sheet-line: rgb(255 255 255 / 7%);
+  --rim: rgb(255 255 255 / 8.5%);
+  --rim-strong: rgb(255 255 255 / 14%);
+  --rim-hover: rgb(255 255 255 / 18%);
+  --top-rim: rgb(255 255 255 / 7.5%);
+  --dot: rgb(255 255 255 / 9.5%);
+  --wire: rgb(255 255 255 / 22%);
+  --wire-active: rgb(255 255 255 / 64%);
+
+  /* ---- Stepped Ink Hierarchy (softer body ink, crisp headings) ---- */
+  --ink-strong: #f2f2f4;
+  --text: #e4e4e7;
+  --sub: #a8a8b0;
+  --mute: #7e7e88;
+  --faint-ink: #62626c;
+
+  /* ---- Accent & Semantic Status ---- */
+  --strong: #f3f3f5;
+  --on: #141416;
+  --focus: #9fa8d6;
+  --focus-halo: rgb(159 168 214 / 32%);
+  /* Amber strictly reserved for running state */
+  --amber: #e2a453;
+  --amber-soft: rgb(226 164 83 / 14%);
+  --ok: #7bcf9b;
+  --ok-soft: rgb(123 207 155 / 14%);
+  --danger: #ef7a70;
+  --danger-bg: #c9463e;
+  --danger-soft: rgb(239 122 112 / 12%);
+  --danger-rim: rgb(239 122 112 / 32%);
+
+  /* ---- Elevation & Hairline Shadows (Kettu dual-drop + 0.5px ring) ---- */
+  --shadow-card: 0 0 0 0.5px var(--rim), 0 1px 2px rgb(0 0 0 / 38%);
+  --shadow-card-hover: 0 0 0 0.5px var(--rim-hover), 0 6px 18px -6px rgb(0 0 0 / 48%), 0 2px 4px rgb(0 0 0 / 24%);
+  --shadow-composer: 0 0 0 0.5px var(--rim-strong), inset 0 1px 0 var(--top-rim), 0 10px 30px -10px rgb(0 0 0 / 48%), 0 2px 6px rgb(0 0 0 / 26%);
+  --shadow-composer-focus: 0 0 0 0.5px rgb(255 255 255 / 22%), inset 0 1px 0 rgb(255 255 255 / 10%), 0 12px 34px -10px rgb(0 0 0 / 54%), 0 2px 6px rgb(0 0 0 / 28%);
+  --shadow-popover: 0 0 0 0.5px var(--rim-strong), inset 0 1px 0 var(--top-rim), 0 16px 36px -10px rgb(0 0 0 / 60%), 0 2px 6px rgb(0 0 0 / 35%);
+  --shadow-dialog: inset 0 0 0 0.5px var(--rim-strong), inset 0 1px 0 rgb(255 255 255 / 8%), 0 28px 72px -16px rgb(0 0 0 / 68%), 0 4px 14px rgb(0 0 0 / 34%);
+  /* Artwork-safe canvas pill: clean hairline + top rim, restrained drop so light photos aren't smudged */
+  --shadow-pill: 0 0 0 0.5px rgb(255 255 255 / 15%), inset 0 1px 0 rgb(255 255 255 / 8%), 0 8px 20px -8px rgb(0 0 0 / 52%), 0 1px 3px rgb(0 0 0 / 26%);
+  --scrim: rgb(8 8 11 / 56%);
+  --lightbox-scrim: rgb(10 10 12 / 92%);
+  --hud-bg: rgb(28 28 32 / 84%);
+  --tooltip-bg: #2a2a30;
+  --tooltip-fg: #f3f3f5;
+  --tooltip-rim: rgb(255 255 255 / 14%);
+
+  /* ---- Typography ---- */
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Inter', 'Platform Chinese', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, Consolas, monospace;
+
+  /* ---- Concentric Border Radii ---- */
+  --r-sheet: 14px;
+  --r-composer: 24px;
+  --r-dialog: 22px;
+  --r-card: 16px;
+  --r-popover: 14px;
+  --r-popover-item: 9px; /* 14 - 5px padding */
+  --r-seg: 11px;
+  --r-seg-thumb: 8px;    /* 11 - 3px padding */
+  --r-nav: 10px;
+  --r-btn: 10px;
+  --r-input: 12px;
+  --r-pill: 9999px;
+
+  /* ---- Layout ---- */
+  --side-w: 224px;
+  --sheet-gap: 8px;
+
+  /* ---- Kettu Calibrated Motion Ladder (compositor-friendly, zero overshoot) ---- */
+  --motion-scale: 1;
+  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-out-quart: cubic-bezier(0.165, 0.84, 0.44, 1);
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-seg: cubic-bezier(0.25, 0.9, 0.3, 1);
+  --ease-morph: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-leave: cubic-bezier(0.4, 0, 1, 1);
+
+  --dur-instant: calc(60ms * var(--motion-scale));
+  --dur-xs: calc(120ms * var(--motion-scale));
+  --dur-fast: calc(150ms * var(--motion-scale));
+  --dur-base: calc(180ms * var(--motion-scale));
+  --dur-rise: calc(200ms * var(--motion-scale));
+  --dur-slow: calc(220ms * var(--motion-scale));
+  --dur-card: calc(240ms * var(--motion-scale));
+  --dur-morph: calc(280ms * var(--motion-scale));
+  --dur-open: calc(300ms * var(--motion-scale));
+  --dur-side: calc(320ms * var(--motion-scale));
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --desk: #f4f4f6;
+  --page: #fefefe;
+  --sheet: #fefefe;
+  --rail: #f4f4f6;
+  --panel: #ffffff;
+  --elevated: #ffffff;
+  --raised: #f2f2f5;
+  --chip: #f4f4f6;
+  --mini: #f3f3f6;
+  --canvas-bg: #f6f6f8;
+
+  --faint: rgb(18 18 26 / 4.2%);
+  --hover: rgb(18 18 26 / 6%);
+  --active: rgb(18 18 26 / 8.5%);
+  --glide: rgb(18 18 26 / 5.2%);
+  --pop-glide: rgb(18 18 26 / 7.5%);
+  --pop-glide-rim: rgb(18 18 26 / 7%);
+  --pop-glide-top: rgb(255 255 255 / 65%);
+  --press: #ffffff;
+  --seg-track: rgb(18 18 26 / 5.5%);
+  --seg-thumb: #ffffff;
+  --seg-thumb-shadow: 0 0 0 0.5px rgb(18 18 26 / 8%), 0 1px 2px rgb(18 18 26 / 9%);
+
+  --sheet-line: rgb(18 18 26 / 6.5%);
+  --rim: rgb(18 18 26 / 8%);
+  --rim-strong: rgb(18 18 26 / 12%);
+  --rim-hover: rgb(18 18 26 / 17%);
+  --top-rim: rgb(255 255 255 / 90%);
+  --dot: rgb(20 20 30 / 12%);
+  --wire: rgb(20 20 30 / 20%);
+  --wire-active: rgb(20 20 30 / 62%);
+
+  --ink-strong: #1a1a1d;
+  --text: #2e2e33;
+  --sub: #595962;
+  --mute: #767681;
+  --faint-ink: #9797a2;
+
+  --strong: #232327;
+  --on: #ffffff;
+  --focus: #576091;
+  --focus-halo: rgb(87 96 145 / 24%);
+  --amber: #c78328;
+  --amber-soft: rgb(199 131 40 / 12%);
+  --ok: #2d8a55;
+  --ok-soft: rgb(45 138 85 / 11%);
+  --danger: #c6433b;
+  --danger-bg: #c6433b;
+  --danger-soft: rgb(198 67 59 / 9%);
+  --danger-rim: rgb(198 67 59 / 28%);
+
+  --shadow-card: 0 0 0 0.5px var(--rim), 0 1px 2px rgb(18 18 26 / 5%);
+  --shadow-card-hover: 0 0 0 0.5px var(--rim-hover), 0 6px 18px -6px rgb(18 18 26 / 12%), 0 2px 4px rgb(18 18 26 / 5%);
+  --shadow-composer: 0 0 0 0.5px rgb(18 18 26 / 9%), 0 8px 24px -8px rgb(18 18 26 / 9%), 0 2px 4px rgb(18 18 26 / 4%);
+  --shadow-composer-focus: 0 0 0 0.5px rgb(18 18 26 / 18%), 0 10px 28px -8px rgb(18 18 26 / 12%), 0 2px 5px rgb(18 18 26 / 5%);
+  --shadow-popover: 0 0 0 0.5px rgb(18 18 26 / 8%), 0 14px 32px -10px rgb(18 18 26 / 16%), 0 2px 6px rgb(18 18 26 / 5%);
+  --shadow-dialog: inset 0 0 0 0.5px rgb(18 18 26 / 9%), 0 26px 68px -16px rgb(18 18 26 / 26%), 0 4px 12px rgb(18 18 26 / 7%);
+  --shadow-pill: 0 0 0 0.5px rgb(18 18 26 / 10%), 0 8px 20px -8px rgb(18 18 26 / 14%), 0 2px 4px rgb(18 18 26 / 5%);
+  --scrim: rgb(16 18 26 / 28%);
+  --lightbox-scrim: rgb(14 14 17 / 92%);
+  --hud-bg: rgb(255 255 255 / 86%);
+  --tooltip-bg: #1e1e22;
+  --tooltip-fg: #ffffff;
+  --tooltip-rim: transparent;
+}
+
+/* Reduced motion & transparency hygiene */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-scale: 0 !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  :root[data-theme='light'] {
+    --hud-bg: var(--elevated);
+  }
+}
+
+/* Atomic View-Transition theme switch (Kettu zero-lag technique) */
+:root.switching *,
+:root.switching *::before,
+:root.switching *::after {
+  transition: none !important;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--dur-slow);
+  animation-timing-function: var(--ease-standard);
+}
+
+/* Window blur / background tab power hygiene */
+:root[data-window-blurred] *,
+:root[data-window-blurred] *::before,
+:root[data-window-blurred] *::after {
+  animation-play-state: paused !important;
+}

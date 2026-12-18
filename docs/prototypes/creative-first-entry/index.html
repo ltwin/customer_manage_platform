@@ -1,0 +1,1076 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="prototype-rev" content="v7">
+  <title>Eurika 有光 · 创意空间</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-app="creative" data-view="home">
+  <div class="shade" id="navShade" aria-hidden="true"></div>
+
+  <!-- ==================== Main Sidebar (Desk Plane) ==================== -->
+  <aside id="sidebar" aria-label="主导航">
+    <div class="side-head">
+      <button type="button" class="brand-btn" id="brandHomeBtn" aria-label="返回首页" title="返回首页">
+        <img class="brand-mark" alt="" src="media/still0.svg">
+        <svg class="brand-word" viewBox="6 42 608 166" role="img" aria-label="Eurika" fill="none" stroke="currentColor" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 150 H106 A46 46 0 1 0 95.2 179.6 M142 100 V150 A46 46 0 0 0 234 150 V100 M234 100 V200 M270 100 V200 M270 150 A46 46 0 0 1 339 110.2 M375 100 V200 M411 50 V200 M477 100 L411 164 M439 137 L481 200 M605 150 A46 46 0 1 1 605 149.9 M605 100 V200" />
+          <path d="M375 49 Q376.5 66.5 394 68 Q376.5 69.5 375 87 Q373.5 69.5 356 68 Q373.5 66.5 375 49Z" fill="currentColor" stroke="none" />
+        </svg>
+        <span class="brand-badge" id="crmBadge" hidden>经营台</span>
+      </button>
+      <button type="button" class="icon-btn fold-btn" id="foldBtn" aria-label="收起侧栏" aria-expanded="true" data-tip="收起侧栏">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect width="18" height="18" x="3" y="3" rx="2"></rect>
+          <path d="M9 3v18"></path>
+          <path d="m16 15-3-3 3-3"></path>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Creative Space Navigation -->
+    <div class="side-body" id="creativeNav">
+      <button type="button" class="new-proj-btn" id="sideNewProjBtn" data-go="新建项目" data-tip="新建项目" aria-label="新建项目">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 12h14"></path>
+          <path d="M12 5v14"></path>
+        </svg>
+        <span class="side-label">新建项目</span>
+      </button>
+
+      <nav class="side-nav glide-scope" id="creativeNavList" aria-label="创意空间">
+        <span class="glide-fill" aria-hidden="true"></span>
+        <button type="button" class="nav-item current" data-nav="home" data-tip="首页" aria-current="page">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"></path>
+            <path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+          </svg>
+          <span class="side-label">首页</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="projects" data-go="项目" data-tip="项目">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path>
+            <path d="M2 10h20"></path>
+          </svg>
+          <span class="side-label">项目</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="assets" data-go="资产库" data-tip="资产库">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m16 6 4 14"></path>
+            <path d="M12 6v14"></path>
+            <path d="M8 8v12"></path>
+            <path d="M4 4v16"></path>
+          </svg>
+          <span class="side-label">资产库</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="agents" data-go="外部助手" data-tip="外部助手">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 22v-5"></path>
+            <path d="M15 8V2"></path>
+            <path d="M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z"></path>
+            <path d="M9 8V2"></path>
+          </svg>
+          <span class="side-label">外部助手</span>
+        </button>
+      </nav>
+
+      <div class="recent-wrap" id="recentWrap" hidden>
+        <div class="recent-head"><span class="side-label">最近打开</span><i class="fold-rule" aria-hidden="true"></i></div>
+        <div class="recent-list glide-scope" id="recentList">
+          <span class="glide-fill" aria-hidden="true"></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Independent CRM Navigation (shown only when switched to CRM) -->
+    <div class="side-body" id="crmNav" hidden>
+      <nav class="side-nav glide-scope" id="crmNavList" aria-label="CRM 经营台">
+        <span class="glide-fill" aria-hidden="true"></span>
+        <button type="button" class="nav-item current" data-crm="dashboard" data-tip="仪表盘" aria-current="page">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect width="7" height="9" x="3" y="3" rx="1"></rect>
+            <rect width="7" height="5" x="14" y="3" rx="1"></rect>
+            <rect width="7" height="9" x="14" y="12" rx="1"></rect>
+            <rect width="7" height="5" x="3" y="16" rx="1"></rect>
+          </svg>
+          <span class="side-label">经营仪表盘</span>
+        </button>
+        <button type="button" class="nav-item" data-crm="customers" data-tip="客户">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+          </svg>
+          <span class="side-label">客户</span>
+        </button>
+        <button type="button" class="nav-item" data-crm="calendar" data-tip="档期日历">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 2v4"></path><path d="M16 2v4"></path>
+            <rect width="18" height="18" x="3" y="4" rx="2"></rect>
+            <path d="M3 10h18"></path>
+          </svg>
+          <span class="side-label">档期日历</span>
+        </button>
+        <button type="button" class="nav-item" data-crm="orders" data-tip="订单">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"></path>
+            <path d="M14 8H8"></path><path d="M16 12H8"></path><path d="M13 16H8"></path>
+          </svg>
+          <span class="side-label">订单</span>
+        </button>
+        <button type="button" class="nav-item" data-crm="reminders" data-tip="提醒">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path>
+            <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path>
+          </svg>
+          <span class="side-label">跟进提醒</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- Shared Sidebar Footer: Cross-System Bridge + Unified Account + Theme -->
+    <div class="side-foot">
+      <button type="button" class="nav-item bridge-btn" id="systemBridgeBtn" data-tip="CRM 经营台" aria-label="切换到 CRM 经营台">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M7 7h10v10"></path>
+          <path d="M7 17 17 7"></path>
+        </svg>
+        <span class="side-label" id="systemBridgeLabel">CRM 经营台</span>
+      </button>
+
+      <div class="foot-row">
+        <button type="button" class="account-trigger" id="sideAccountBtn" aria-haspopup="menu" aria-expanded="false" data-tip="登录">
+          <span class="acct-avatar" id="sideAvatar" hidden>林</span>
+          <span class="acct-name side-label" id="sideAcctLabel">登录</span>
+          <svg class="acct-chev side-label" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6"></path>
+          </svg>
+        </button>
+        <button type="button" class="icon-btn theme-btn" aria-label="切换到浅色" data-tip="切换主题">
+          <svg class="ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2"></path><path d="M12 20v2"></path>
+            <path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path>
+            <path d="M2 12h2"></path><path d="M20 12h2"></path>
+            <path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path>
+          </svg>
+          <svg class="ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"></path>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Floating Tooltip for Collapsed Sidebar (Kettu / Production AppSidebar pattern) -->
+  <div class="side-tooltip" id="sideTooltip" role="tooltip" hidden></div>
+
+  <!-- ==================== Main Elevated Sheet ==================== -->
+  <main class="sheet" id="mainSheet">
+    <!-- Mobile Topbar -->
+    <header class="mobile-bar">
+      <div class="row-g">
+        <button type="button" class="icon-btn" id="mobileMenuBtn" aria-label="展开侧栏" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 6h16"></path><path d="M4 12h16"></path><path d="M4 18h16"></path>
+          </svg>
+        </button>
+        <button type="button" class="brand-btn" id="mobileBrandBtn" aria-label="返回首页">
+          <img class="brand-mark" alt="" src="media/still0.svg">
+          <svg class="brand-word" viewBox="6 42 608 166" role="img" aria-label="Eurika" fill="none" stroke="currentColor" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 150 H106 A46 46 0 1 0 95.2 179.6 M142 100 V150 A46 46 0 0 0 234 150 V100 M234 100 V200 M270 100 V200 M270 150 A46 46 0 0 1 339 110.2 M375 100 V200 M411 50 V200 M477 100 L411 164 M439 137 L481 200 M605 150 A46 46 0 1 1 605 149.9 M605 100 V200" />
+            <path d="M375 49 Q376.5 66.5 394 68 Q376.5 69.5 375 87 Q373.5 69.5 356 68 Q373.5 66.5 375 49Z" fill="currentColor" stroke="none" />
+          </svg>
+          <span class="brand-badge" id="mobileCrmBadge" hidden>经营台</span>
+        </button>
+      </div>
+      <div class="row-g">
+        <button type="button" class="icon-btn theme-btn" aria-label="切换到浅色">
+          <svg class="ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2"></path><path d="M12 20v2"></path>
+            <path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path>
+            <path d="M2 12h2"></path><path d="M20 12h2"></path>
+            <path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path>
+          </svg>
+          <svg class="ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"></path>
+          </svg>
+        </button>
+        <button type="button" class="mobile-acct-btn" id="mobileAccountBtn" aria-haspopup="menu" aria-expanded="false">登录</button>
+      </div>
+    </header>
+
+    <!-- ============ VIEW 1: CREATIVE HOME ============ -->
+    <div class="view-pane" id="homeView">
+      <div class="compose-wrap">
+        <p class="greet" id="homeGreet" hidden></p>
+        <h1 class="compose-title">这次想拍点什么？</h1>
+
+        <div class="composer-box" id="homeComposer">
+          <div class="composer-drop-mask" id="composerDropMask" hidden>松手放入参考图</div>
+
+          <!-- Selected Skill Tag + Reference Chips -->
+          <div class="composer-tags" id="composerTags" hidden></div>
+
+          <textarea id="homeInput" rows="2" placeholder="说说这次拍摄的想法，输入 / 选用技能，或添加参考图…" aria-label="创作想法"></textarea>
+
+          <div class="composer-tools">
+            <button type="button" class="circle-tool" id="addRefBtn" aria-label="添加参考图" aria-haspopup="menu" title="添加参考图">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 12h14"></path><path d="M12 5v14"></path>
+              </svg>
+            </button>
+            <button type="button" class="pill-tool" id="skillBtn" aria-haspopup="menu" aria-label="选择技能" title="选择技能（也可输入 /）">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M15 4V2"></path><path d="M15 16v-2"></path><path d="M8 9h2"></path><path d="M20 9h2"></path>
+                <path d="M17.8 11.8 19 13"></path><path d="M15 9h.01"></path><path d="M17.8 6.2 19 5"></path>
+                <path d="m3 21 9-9"></path><path d="M12.2 6.2 11 5"></path>
+              </svg>
+              <span>技能</span>
+            </button>
+            <button type="button" class="pill-tool" id="modelBtn" aria-haspopup="menu" aria-label="选择模型" title="选择模型">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path>
+                <path d="m3.3 7 8.7 5 8.7-5"></path><path d="M12 22V12"></path>
+              </svg>
+              <span>识图模型</span>
+              <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            </button>
+            <button type="button" class="pill-tool" id="effortBtn" aria-haspopup="menu" aria-label="思考强度" title="思考强度">
+              <span>思考：中</span>
+              <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            </button>
+
+            <span class="kbd-hint" aria-hidden="true">Enter 发送 · Shift+Enter 换行</span>
+
+            <button type="button" class="send-btn" id="homeSendBtn" aria-label="发送" title="发送（Enter）" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m5 12 7-7 7 7"></path><path d="M12 19V5"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="quick-chips">
+          <button type="button" class="soft-chip" id="quickDirectionBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="7" height="18" x="3" y="3" rx="1"></rect>
+              <rect width="7" height="7" x="14" y="3" rx="1"></rect>
+              <rect width="7" height="7" x="14" y="14" rx="1"></rect>
+            </svg>
+            <span>参考整理与创作方向</span>
+          </button>
+          <button type="button" class="soft-chip" data-go="空白画布">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 7V5a2 2 0 0 1 2-2h2"></path><path d="M17 3h2a2 2 0 0 1 2 2v2"></path>
+              <path d="M21 17v2a2 2 0 0 1-2 2h-2"></path><path d="M7 21H5a2 2 0 0 1-2-2v-2"></path>
+            </svg>
+            <span>空白画布</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Returning Account: Continue Creating -->
+      <section class="home-section" id="personalSection" hidden>
+        <div class="sec-head">
+          <h2>继续创作</h2>
+          <button type="button" class="more-link" data-go="全部项目">
+            <span>全部项目</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
+          </button>
+        </div>
+        <div class="card-grid" id="homeProjectsGrid"></div>
+      </section>
+
+      <!-- Returning Account: Recent Assets Strip (+ 参考 quick attach preserved!) -->
+      <section class="home-section" id="recentAssetsSection" hidden>
+        <div class="sec-head">
+          <h2>资产库 · 最近添加</h2>
+          <button type="button" class="more-link" data-go="资产库">
+            <span>打开资产库</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
+          </button>
+        </div>
+        <div class="asset-strip" id="homeAssetsStrip"></div>
+      </section>
+
+      <!-- Guest & New Account: Curated Examples -->
+      <section class="home-section" id="gallerySection">
+        <div class="sec-head">
+          <div class="row-g">
+            <h2>从示例开始</h2>
+            <span class="sec-note">公开示例 · 仅预填可编辑草稿</span>
+          </div>
+          <button type="button" class="more-link" id="swapGalleryBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path>
+              <path d="M21 3v5h-5"></path>
+              <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path>
+              <path d="M8 16H3v5"></path>
+            </svg>
+            <span>换一组</span>
+          </button>
+        </div>
+        <div class="card-grid" id="galleryGrid"></div>
+      </section>
+    </div>
+
+    <!-- ============ VIEW 2: PROJECTS ============ -->
+    <div class="view-pane" id="projectsView" hidden>
+      <div class="page-bar">
+        <div class="row-g">
+          <h2 class="page-title">项目</h2>
+          <div class="seg-control" id="projTabSeg" role="group" aria-label="项目状态">
+            <span class="seg-thumb" aria-hidden="true"></span>
+            <button type="button" class="seg-btn active" data-val="active" aria-pressed="true">当前</button>
+            <button type="button" class="seg-btn" data-val="archived" aria-pressed="false">已归档</button>
+          </div>
+        </div>
+        <div class="row-g page-controls">
+          <label class="search-field">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle>
+            </svg>
+            <input type="search" id="projSearch" aria-label="搜索项目" placeholder="搜索项目" maxlength="100">
+            <button type="button" class="field-clear" id="projSearchClear" aria-label="清空搜索" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+            </button>
+          </label>
+          <button type="button" id="projSort" class="soft-picker" aria-label="项目排序" aria-haspopup="listbox" aria-expanded="false">
+            <span class="picker-label">最近编辑</span>
+            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <button type="button" class="primary-btn compact" id="projNewBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14"></path><path d="M12 5v14"></path>
+            </svg>
+            <span>新建项目</span>
+          </button>
+        </div>
+      </div>
+      <div class="proj-grid" id="projectsGrid"></div>
+    </div>
+
+    <!-- ============ VIEW 3: ASSET LIBRARY ============ -->
+    <div class="view-pane assets-shell" id="assetsView" hidden>
+      <div class="ins-shade" id="insShade" aria-hidden="true"></div>
+
+      <!-- Column 1: Library Tree -->
+      <div class="lib-tree" id="libTree" aria-label="资产库导航">
+        <div class="tree-head">
+          <h2>资产库</h2>
+          <button type="button" class="soft-chip sm" id="assetImportBtn" aria-haspopup="menu">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12"></path><path d="m17 8-5-5-5 5"></path>
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            </svg>
+            <span>导入</span>
+          </button>
+        </div>
+
+        <button type="button" id="mobileAssetViewSelect" class="soft-picker sm mobile-view-select" aria-label="资产库视图" aria-haspopup="listbox" aria-expanded="false">
+          <span class="picker-label">全部</span>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+        </button>
+
+        <div class="tree-scroll glide-scope" id="libTreeList">
+          <span class="glide-fill" aria-hidden="true"></span>
+          <div id="libTreeFixed"></div>
+          <div class="tree-sec-head"><span>内置</span></div>
+          <div id="libTreeBuiltin"></div>
+          <div class="tree-sec-head">
+            <span>分组</span>
+            <button type="button" class="micro-icon" id="addGroupBtn" aria-label="新建分组" title="新建分组">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
+            </button>
+          </div>
+          <div id="libTreeGroups"></div>
+          <div class="tree-sec-head"><span>标签</span></div>
+          <div id="libTreeTags"></div>
+        </div>
+
+        <div class="quota-box" id="quotaBox">
+          <div class="quota-text"><span id="quotaSummary" class="tabular">16 项 · 已用 218 MB / 20 GB</span></div>
+          <div class="quota-meter" role="meter" aria-label="存储配额" aria-valuemin="0" aria-valuemax="100" aria-valuenow="14">
+            <i style="width:14%"></i>
+          </div>
+        </div>
+      </div>
+
+      <!-- Column 2: Asset Browser -->
+      <div class="lib-feed" id="libFeed">
+        <div class="feed-bar">
+          <h2 id="assetViewHeading"><span class="view-name">全部</span><span class="count-sub tabular" id="assetViewCount">16 项</span></h2>
+          <div class="row-g feed-right">
+            <label class="search-field">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle>
+              </svg>
+              <input type="search" id="assetSearch" aria-label="搜索素材" placeholder="搜索素材">
+              <button type="button" class="field-clear" id="assetSearchClear" aria-label="清空搜索" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+              </button>
+              <kbd class="kbd-key" aria-hidden="true">/</kbd>
+            </label>
+            <button type="button" id="assetSort" class="soft-picker" aria-label="资产排序" aria-haspopup="listbox" aria-expanded="false">
+              <span class="picker-label">最近添加</span>
+              <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            </button>
+            <div class="seg-control compact" id="layoutSeg" role="group" aria-label="画廊布局">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button type="button" class="seg-btn active" data-layout="masonry" aria-label="瀑布流" title="瀑布流" aria-pressed="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M3 9h18"></path><path d="M9 21V9"></path>
+                </svg>
+              </button>
+              <button type="button" class="seg-btn" data-layout="grid" aria-label="方格" title="方格" aria-pressed="false">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3v18"></path><path d="M3 12h18"></path><rect x="3" y="3" width="18" height="18" rx="2"></rect>
+                </svg>
+              </button>
+            </div>
+            <button type="button" class="icon-btn sm active" id="toggleInsBtn" aria-label="收起检查器" title="收起检查器" aria-pressed="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M15 3v18"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Trash Retention Controls (only in Trash view) -->
+        <div class="trash-bar" id="trashBar" hidden>
+          <span class="trash-note">回收站素材在到期后自动清除，可随时恢复。</span>
+          <div class="row-g">
+            <div class="row-g trash-ret">
+              <span>自动清除</span>
+              <button type="button" id="trashRetention" class="soft-picker sm" aria-label="回收站保留时长" aria-haspopup="listbox" aria-expanded="false">
+                <span class="picker-label">30 天</span>
+                <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+              </button>
+            </div>
+            <button type="button" class="danger-outline-btn" id="emptyTrashBtn">清空回收站</button>
+          </div>
+        </div>
+
+        <!-- Type Filter Row -->
+        <div class="feed-bar sub-bar" id="assetKindBar">
+          <div class="seg-control compact" id="kindSeg" role="group" aria-label="素材类型">
+            <span class="seg-thumb" aria-hidden="true"></span>
+            <button type="button" class="seg-btn active" data-kind="all" aria-pressed="true">全部 <em class="tabular">16</em></button>
+            <button type="button" class="seg-btn" data-kind="image" aria-pressed="false">图片 <em class="tabular">8</em></button>
+            <button type="button" class="seg-btn" data-kind="character" aria-pressed="false">角色卡 <em class="tabular">1</em></button>
+            <button type="button" class="seg-btn" data-kind="hdri" aria-pressed="false">HDRI <em class="tabular">2</em></button>
+            <button type="button" class="seg-btn" data-kind="pose" aria-pressed="false">姿态 <em class="tabular">2</em></button>
+            <button type="button" class="seg-btn" data-kind="text" aria-pressed="false">文字 <em class="tabular">1</em></button>
+            <button type="button" class="seg-btn" data-kind="link" aria-pressed="false">链接 <em class="tabular">1</em></button>
+            <button type="button" class="seg-btn" data-kind="audio" aria-pressed="false">音频 <em class="tabular">1</em></button>
+          </div>
+          <button type="button" class="soft-chip sm" id="newCharBtn" aria-label="新建角色卡" title="新建角色卡">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 21a8 8 0 0 1 13.292-6"></path><circle cx="10" cy="8" r="5"></circle>
+              <path d="M19 16v6"></path><path d="M22 19h-6"></path>
+            </svg>
+            <span>新建角色卡</span>
+          </button>
+        </div>
+
+        <!-- Attribute Filters + Density Slider -->
+        <div class="feed-bar sub-bar" id="assetFilterBar">
+          <div class="filter-chips" id="filterChips">
+            <button type="button" class="filter-chip" data-flt="color" aria-haspopup="menu">
+              <span>颜色</span>
+              <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            </button>
+            <button type="button" class="filter-chip" data-flt="shape" aria-haspopup="menu">
+              <span>画幅</span>
+              <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            </button>
+            <button type="button" class="filter-chip" data-flt="rating" aria-haspopup="menu">
+              <span>评分</span>
+              <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            </button>
+            <button type="button" class="filter-chip" data-flt="tag" aria-haspopup="menu">
+              <span>标签</span>
+              <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            </button>
+          </div>
+          <div class="density-ctrl">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+              <path d="M14 15H9v-5"></path><path d="M16 3h5v5"></path><path d="M21 3 9 15"></path>
+            </svg>
+            <input id="wallDensity" type="range" min="2" max="5" value="4" aria-label="缩略图密度">
+          </div>
+        </div>
+
+        <!-- Active Filter Pills -->
+        <div class="active-pills" id="activePills" hidden aria-label="生效的条件"></div>
+
+        <!-- Asset Wall (Marquee selectable!) -->
+        <div class="wall-stage" id="wallStage">
+          <div class="asset-wall" id="assetWall"></div>
+          <div class="marquee-rect" id="assetMarquee" hidden></div>
+        </div>
+
+        <!-- Floating BatchBar for Multi-Selection (Production parity) -->
+        <div class="batch-bar" id="batchBar" hidden role="toolbar" aria-label="批量操作">
+          <span class="batch-count tabular" id="batchCount">已选 2 项</span>
+          <span class="bar-sep" aria-hidden="true"></span>
+          <div class="batch-actions" id="batchActions"></div>
+          <button type="button" class="icon-btn xs" id="batchClearBtn" aria-label="取消选择" title="取消选择 (Esc)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Column 3: Inspector -->
+      <aside class="lib-ins" id="libInspector" aria-label="检查器"></aside>
+    </div>
+
+    <!-- ============ VIEW 4: EXTERNAL AGENTS (MCP Overview) ============ -->
+    <div class="view-pane" id="agentsView" hidden>
+      <div class="page-bar">
+        <div class="row-g">
+          <h2 class="page-title">外部助手</h2>
+          <span class="sec-note">MCP 授权连接 · 与 CRM 客户数据隔离</span>
+        </div>
+      </div>
+      <div class="narrow-stack">
+        <div class="surface-card">
+          <div class="card-row">
+            <div>
+              <h3>连接本机或桌面 AI 助手</h3>
+              <p class="muted-p">通过标准 MCP 协议读写画布、管理素材库与编辑 3D 场景。外部助手无法读取 CRM 客户、订单或账号密码。</p>
+            </div>
+            <span class="status-tag ok">已就绪</span>
+          </div>
+          <div class="scope-grid">
+            <div class="scope-col">
+              <div class="scope-label">授权后可以</div>
+              <ul>
+                <li>读取与编辑画布节点及提示词</li>
+                <li>调用图像 / 视频生成（计入账号配额）</li>
+                <li>整理资产库分组、标签与回收站</li>
+                <li>构建 3D 场景与读取内置技能</li>
+              </ul>
+            </div>
+            <div class="scope-col">
+              <div class="scope-label">始终不能</div>
+              <ul>
+                <li>查看 CRM 客户资料、订单与档期</li>
+                <li>读取登录密码或修改账号安全设置</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ VIEW 5: UNIFIED ACCOUNT CENTER ============ -->
+    <div class="view-pane" id="accountView" hidden>
+      <div class="page-bar">
+        <div class="row-g">
+          <button type="button" class="soft-chip" id="accountBackBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"></path><path d="M19 12H5"></path></svg>
+            <span id="accountBackLabel">返回创意空间</span>
+          </button>
+          <h2 class="page-title">账号中心</h2>
+        </div>
+      </div>
+      <div class="narrow-stack">
+        <div class="surface-card">
+          <div class="card-row">
+            <div class="row-g">
+              <span class="acct-avatar lg">林</span>
+              <div>
+                <h3>林一</h3>
+                <p class="muted-p">studio@example.com · 创意空间与 CRM 共用同一会话</p>
+              </div>
+            </div>
+            <button type="button" class="danger-outline-btn" id="acctLogoutBtn">退出登录</button>
+          </div>
+        </div>
+
+        <div class="surface-card">
+          <div class="card-row">
+            <div>
+              <h3>外观主题</h3>
+              <p class="muted-p">默认深色，切换后自动保存在当前浏览器，两侧系统同步生效。</p>
+            </div>
+            <div class="seg-control" id="acctThemeSeg" role="group" aria-label="界面主题">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button type="button" class="seg-btn active" data-theme-val="dark" aria-pressed="true">深色</button>
+              <button type="button" class="seg-btn" data-theme-val="light" aria-pressed="false">浅色</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="surface-card">
+          <div class="card-row">
+            <div>
+              <h3>AI 外发说明与素材检索授权</h3>
+              <p class="muted-p" id="egressStatusText">尚未确认外发说明，首次发送创作请求前会进行明确提示。</p>
+            </div>
+            <button type="button" class="soft-chip" id="manageEgressBtn">查看外发说明</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ VIEW 6: CRM INDEPENDENT WORKSPACE PREVIEW ============ -->
+    <div class="view-pane" id="crmView" hidden>
+      <div class="page-bar">
+        <div class="row-g">
+          <h2 class="page-title" id="crmHeading">经营仪表盘</h2>
+          <span class="sec-note">独立经营系统（/crm）· 与创意空间共用账号与主题</span>
+        </div>
+        <button type="button" class="soft-chip" id="crmBackCreativeBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg>
+          <span>回到创意空间</span>
+        </button>
+      </div>
+      <div class="crm-metrics">
+        <div class="surface-card metric-card"><span class="metric-k">本周拍摄档期</span><strong class="metric-v tabular">4</strong><span class="metric-s">2 场外景 · 2 场棚拍</span></div>
+        <div class="surface-card metric-card"><span class="metric-k">待跟进提醒</span><strong class="metric-v tabular">3</strong><span class="metric-s">1 条今日到期</span></div>
+        <div class="surface-card metric-card"><span class="metric-k">本月成交订单</span><strong class="metric-v tabular">¥ 38,600</strong><span class="metric-s">6 笔已收定金</span></div>
+      </div>
+      <div class="surface-card crm-list-card">
+        <h3>近期拍摄与客户日程（独立外壳演示）</h3>
+        <div class="crm-rows">
+          <div class="crm-row"><span>周六 14:00 · 许知夏 · 海岸婚纱外景</span><span class="muted-p">已确认档期 · 关联项目「雪山婚纱 · 二稿」</span></div>
+          <div class="crm-row"><span>周日 10:00 · 鹿鸣香氛 · 产品静物棚拍</span><span class="muted-p">待发拍摄分镜 · 关联项目「漂浮」</span></div>
+          <div class="crm-row"><span>下周二 16:00 · 陆然 · 毕业写真光影试拍</span><span class="muted-p">已付定金 · 提醒选片</span></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ==================== FULLSCREEN CANVAS EDITOR ==================== -->
+  <div class="canvas-root" id="canvasRoot" hidden>
+    <div class="canvas-stage" id="canvasStage">
+      <div class="blank-canvas-hint" id="blankCanvasHint" hidden>空白画布 · 点击左侧「+」添加节点，或从资产库抽屉放入参考图</div>
+      <svg class="canvas-wires" id="canvasWires" aria-hidden="true"></svg>
+      <div class="canvas-nodes" id="canvasNodes"></div>
+      <!-- Wire Midpoint Cut Button (scale-invariant) -->
+      <button type="button" class="wire-cut-btn" id="wireCutBtn" hidden aria-label="断开连线" title="断开连线 (也可双击连线)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle>
+          <path d="M20 4 8.12 15.88"></path><path d="M14.47 14.48 20 20"></path><path d="M8.12 8.12 12 12"></path>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Canvas Marquee Selection Box -->
+    <div class="marquee-rect" id="canvasMarquee" hidden></div>
+
+    <!-- Top-Left Floating Project Pill + Quiet Save Status -->
+    <div class="canvas-pill back-pill">
+      <button type="button" id="canvasBackBtn" title="返回" aria-label="返回上一页">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m12 19-7-7 7-7"></path><path d="M19 12H5"></path>
+        </svg>
+        <span id="canvasProjName">风的形状</span>
+      </button>
+      <button type="button" id="boardMenuBtn" class="pill-icon-only" title="项目菜单" aria-label="项目菜单" aria-haspopup="menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+      </button>
+      <span class="save-status" id="saveStatus" hidden>已保存</span>
+    </div>
+
+    <!-- Top-Right Collapsed Creative Assistant Pill (with strict wait > run dot) -->
+    <div class="canvas-pill chat-pill" id="chatLauncher">
+      <button type="button" id="openAgentBtn" aria-label="打开创作助手">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"></path>
+        </svg>
+        <span>创作助手</span>
+        <i class="agent-dot" id="agentLaunchDot" hidden></i>
+      </button>
+    </div>
+
+    <!-- Left Vertical Tool Rail -->
+    <div class="canvas-pill left-rail" role="toolbar" aria-label="画布工具">
+      <button type="button" class="rail-primary" id="toolAddBtn" title="添加节点" aria-label="添加节点" aria-haspopup="menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
+      </button>
+      <span class="rail-sep" aria-hidden="true"></span>
+      <button type="button" class="active" id="toolSelectBtn" title="选择 (V)" aria-label="选择工具" aria-pressed="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"></path>
+        </svg>
+      </button>
+      <button type="button" id="toolHandBtn" title="平移 (H / 空格)" aria-label="平移工具" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"></path><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"></path>
+          <path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"></path>
+          <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"></path>
+        </svg>
+      </button>
+      <span class="rail-sep" aria-hidden="true"></span>
+      <button type="button" id="toolTreeBtn" title="节点树" aria-label="画布节点树" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M8 5h13"></path><path d="M13 12h8"></path><path d="M13 19h8"></path>
+          <path d="M3 10a2 2 0 0 0 2 2h3"></path><path d="M3 5v12a2 2 0 0 0 2 2h3"></path>
+        </svg>
+      </button>
+      <button type="button" id="toolLibBtn" title="资产库" aria-label="画布资产库" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m16 6 4 14"></path><path d="M12 6v14"></path><path d="M8 8v12"></path><path d="M4 4v16"></path>
+        </svg>
+      </button>
+      <button type="button" id="toolHelpBtn" title="快捷键与帮助 (?)" aria-label="画布快捷键">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><path d="M12 17h.01"></path>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Left Dual-Tab Drawer (Outline | Assets — full production LibraryDrawer + NodeOutline parity) -->
+    <aside class="left-drawer" id="leftDrawer" hidden tabindex="-1" aria-label="画布资源抽屉">
+      <div class="drawer-head">
+        <div class="seg-control compact" id="drawerTabSeg" role="tablist" aria-label="左侧面板">
+          <span class="seg-thumb" aria-hidden="true"></span>
+          <button type="button" class="seg-btn active" data-tab="outline" role="tab" aria-selected="true">画布</button>
+          <button type="button" class="seg-btn" data-tab="assets" role="tab" aria-selected="false">资产</button>
+        </div>
+        <div class="row-g drawer-head-acts">
+          <button type="button" class="soft-chip xs" id="drawerImportBtn" hidden title="导入素材到当前视图">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
+            <span>导入</span>
+          </button>
+          <button type="button" class="icon-btn xs" id="drawerWidthBtn" hidden title="加宽并显示资料库" aria-label="切换抽屉宽度">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M15 3h6v6"></path><path d="m21 3-7 7"></path><path d="m3 21 7-7"></path><path d="M9 21H3v-6"></path>
+            </svg>
+          </button>
+          <button type="button" class="icon-btn xs" id="drawerCloseBtn" title="收起抽屉" aria-label="收起抽屉">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M9 3v18"></path><path d="m16 15-3-3 3-3"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Tab 1: Canvas Node Outline (NodeOutline.tsx parity) -->
+      <div class="drawer-pane" id="drawerOutlinePane" role="tabpanel">
+        <div class="outline-tools">
+          <label class="drawer-search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle>
+            </svg>
+            <input type="search" id="outlineSearch" aria-label="搜索节点名称" placeholder="搜索节点名称">
+            <button type="button" class="field-clear" id="outlineSearchClear" aria-label="清空搜索" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+            </button>
+          </label>
+          <button type="button" class="icon-btn xs" id="outlineFilterBtn" title="按类型筛选" aria-label="按类型筛选" aria-haspopup="menu">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 6h18"></path><path d="M7 12h10"></path><path d="M10 18h4"></path>
+            </svg>
+          </button>
+        </div>
+        <div class="outline-list glide-scope" id="outlineList" role="tree" aria-label="画布节点">
+          <span class="glide-fill" aria-hidden="true"></span>
+        </div>
+        <footer class="drawer-foot" id="outlineFoot">共 0 节点</footer>
+      </div>
+
+      <!-- Tab 2: Canvas Asset Library (LibraryDrawer.tsx + AssetBrowser.tsx parity) -->
+      <div class="drawer-pane" id="drawerAssetsPane" role="tabpanel" hidden>
+        <div class="drawer-assets-body">
+          <!-- Wide-mode Left LibraryTree -->
+          <div class="drawer-tree" id="drawerLibTree" hidden aria-label="资料库导航">
+            <div class="drawer-tree-scroll glide-scope" id="drawerTreeList">
+              <span class="glide-fill" aria-hidden="true"></span>
+              <div id="drawerTreeViews"></div>
+              <div class="tree-sec-head"><span>分组</span></div>
+              <div id="drawerTreeGroups"></div>
+              <div class="tree-sec-head"><span>标签</span></div>
+              <div id="drawerTreeTags"></div>
+            </div>
+          </div>
+
+          <!-- Right / Main Asset Browser inside Drawer -->
+          <div class="drawer-browser">
+            <div class="drawer-subhead">
+              <div class="drawer-view-slot">
+                <button type="button" id="drawerViewSelect" class="soft-picker sm drawer-view-select" aria-label="切换资产视图或分组" aria-haspopup="listbox" aria-expanded="false">
+                  <span class="picker-label">全部</span>
+                  <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+                </button>
+                <span class="drawer-wide-title" id="drawerWideTitle" hidden>全部</span>
+                <span class="count-sub tabular" id="drawerAssetCount">16 项</span>
+              </div>
+              <button type="button" id="drawerSortSelect" class="soft-picker sm" aria-label="资产排序" aria-haspopup="listbox" aria-expanded="false">
+                <span class="picker-label">最近添加</span>
+                <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+              </button>
+            </div>
+
+            <div class="drawer-search-row">
+              <label class="drawer-search">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle>
+                </svg>
+                <input type="search" id="drawerAssetSearch" aria-label="搜索资产" placeholder="搜索标题、备注、标签、域名…">
+                <button type="button" class="field-clear" id="drawerSearchClear" aria-label="清空搜索" hidden>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+                </button>
+              </label>
+            </div>
+
+            <div class="drawer-kind-row" id="drawerKindRow" role="group" aria-label="素材类型"></div>
+
+            <div class="drawer-facet-row" id="drawerFacetRow">
+              <button type="button" class="flt-chip xs" data-dflt="color" aria-haspopup="menu"><span>颜色</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m6 9 6 6 6-6"/></svg></button>
+              <button type="button" class="flt-chip xs" data-dflt="shape" aria-haspopup="menu"><span>画幅</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m6 9 6 6 6-6"/></svg></button>
+              <button type="button" class="flt-chip xs" data-dflt="rating" aria-haspopup="menu"><span>评分</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m6 9 6 6 6-6"/></svg></button>
+              <button type="button" class="flt-chip xs" data-dflt="tag" aria-haspopup="menu"><span>标签</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m6 9 6 6 6-6"/></svg></button>
+            </div>
+
+            <div class="active-pills drawer-pills" id="drawerActivePills" hidden></div>
+
+            <div class="drawer-wall-stage" id="drawerWallStage">
+              <div class="marquee-box" id="drawerMarquee" hidden></div>
+              <div class="drawer-masonry" id="drawerAssetWall"></div>
+            </div>
+          </div>
+        </div>
+        <footer class="drawer-foot" id="drawerAssetsFoot"></footer>
+      </div>
+    </aside>
+
+    <!-- Bottom-Left Viewport & History Dock -->
+    <div class="canvas-pill dock-pill" role="toolbar" aria-label="视图与历史">
+      <button type="button" id="undoBtn" title="撤销 (⌘/Ctrl+Z)" aria-label="撤销" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 14 4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"></path>
+        </svg>
+      </button>
+      <button type="button" id="redoBtn" title="重做 (⇧⌘Z)" aria-label="重做" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m15 14 5-5-5-5"></path><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"></path>
+        </svg>
+      </button>
+      <span class="bar-sep" aria-hidden="true"></span>
+      <button type="button" id="zoomOutBtn" title="缩小 (- / ⌘或Ctrl+滚轮)" aria-label="缩小">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path></svg>
+      </button>
+      <button type="button" id="zoomResetBtn" class="zoom-pct tabular" title="重置为 100% (⌘0)" aria-label="重置缩放为 100%">100%</button>
+      <button type="button" id="zoomInBtn" title="放大 (+ / ⌘或Ctrl+滚轮)" aria-label="放大">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
+      </button>
+      <button type="button" id="zoomFitBtn" title="适应全部节点 (⇧1 / 0)" aria-label="适应画布">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 7V5a2 2 0 0 1 2-2h2"></path><path d="M17 3h2a2 2 0 0 1 2 2v2"></path>
+          <path d="M21 17v2a2 2 0 0 1-2 2h-2"></path><path d="M7 21H5a2 2 0 0 1-2-2v-2"></path>
+        </svg>
+      </button>
+      <span class="bar-sep" aria-hidden="true"></span>
+      <button type="button" id="minimapBtn" title="小地图" aria-label="切换小地图" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"></path>
+          <path d="M15 5.764v15"></path><path d="M9 3.236v15"></path>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Live Minimap -->
+    <div class="minimap" id="minimap" hidden aria-label="画布小地图">
+      <div class="mm-nodes" id="mmNodes"></div>
+      <div class="mm-view" id="mmView"></div>
+    </div>
+
+    <!-- Floating Selection Top Toolbar (adapts to Solo Image / Solo Text / Multi-Select) -->
+    <div class="canvas-pill node-toolbar" id="nodeToolbar" hidden role="toolbar" aria-label="节点操作"></div>
+
+    <!-- Floating Bottom Generation Panel (Prompt + Versions + Params + Refs) -->
+    <div class="canvas-panel node-prompt" id="nodePrompt" hidden>
+      <div class="np-head">
+        <span class="np-status" id="npStatus">尚未生成</span>
+        <button type="button" class="np-ver-toggle" id="npVerToggle">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+            <path d="M3 3v5h5"></path><path d="M12 7v5l4 2"></path>
+          </svg>
+          <span id="npVerLabel">作品版本</span>
+        </button>
+      </div>
+
+      <!-- Prompt Tab -->
+      <div id="npPromptBody">
+        <div class="np-refs" id="npRefs"></div>
+        <textarea id="npTextarea" placeholder="描述你想创作的内容，@ 引用已连接的参考…" aria-label="节点创作描述"></textarea>
+        <div class="np-foot">
+          <div class="row-g">
+            <button type="button" class="np-chip" id="npModelBtn" aria-haspopup="menu">
+              <span>识图生图</span>
+              <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            </button>
+            <button type="button" class="np-chip" id="npParamsBtn" aria-haspopup="menu">
+              <i class="ratio-glyph" id="npRatioGlyph"></i>
+              <span id="npParamsLabel">16:9 · 2K</span>
+            </button>
+          </div>
+          <button type="button" class="send-btn sm" id="npGoBtn" title="生成（演示）" aria-label="生成" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m5 12 7-7 7 7"></path><path d="M12 19V5"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Versions Tab (Production NodeVersionStrip parity) -->
+      <div id="npVersionsBody" hidden>
+        <div class="ver-banner" id="verPreviewBanner" hidden>
+          <span>正在预览历史版本 · 下游仍使用主版本</span>
+          <button type="button" class="link-btn" id="verPinPrimaryBtn">设为主版本</button>
+        </div>
+        <div class="ver-list" id="npVersionsList"></div>
+      </div>
+    </div>
+
+    <!-- Mobile Bottom Sheet Container for Node Toolbar + Prompt Panel -->
+    <div class="canvas-mobile-sheet" id="canvasMobileSheet" hidden></div>
+
+    <!-- Right Creative Assistant Panel (Production AgentPanel parity!) -->
+    <aside class="agent-panel" id="agentPanel" hidden aria-label="创作助手">
+      <div class="agent-head">
+        <input type="text" class="agent-title-input" id="agentTitleInput" value="光影与构图推进" aria-label="对话标题" maxlength="80">
+        <div class="row-g">
+          <button type="button" class="icon-btn xs" id="agentNewChatBtn" title="新对话" aria-label="新对话">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+              <path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"></path>
+            </svg>
+          </button>
+          <button type="button" class="icon-btn xs" id="agentMoreBtn" title="更多操作" aria-label="助手菜单" aria-haspopup="menu">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle>
+            </svg>
+          </button>
+          <button type="button" class="icon-btn xs" id="agentCloseBtn" title="收起助手" aria-label="收起创作助手">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="agent-scroll" id="agentScroll"></div>
+
+      <div class="agent-compose-wrap">
+        <div class="agent-auto-refs" id="agentAutoRefs" hidden></div>
+        <form class="agent-form" id="agentForm">
+          <textarea id="agentInput" rows="2" placeholder="对创作助手说，输入 @ 引用画布节点…" aria-label="对创作助手说"></textarea>
+          <div class="agent-form-bar">
+            <div class="row-g">
+              <button type="button" class="icon-btn xs" id="agentAtBtn" title="引用画布节点 (@)" aria-label="引用画布节点">@</button>
+              <button type="button" class="context-ring-btn" id="agentContextBtn" title="上下文占用" aria-label="查看上下文占用" aria-haspopup="menu">
+                <svg class="ctx-ring" viewBox="0 0 20 20" aria-hidden="true">
+                  <circle class="ctx-track" cx="10" cy="10" r="7.5"></circle>
+                  <circle class="ctx-fill" id="ctxRingFill" cx="10" cy="10" r="7.5" stroke-dasharray="47.12" stroke-dashoffset="36"></circle>
+                </svg>
+              </button>
+            </div>
+            <button type="submit" class="send-btn sm" id="agentSendBtn" aria-label="发送" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m5 12 7-7 7 7"></path><path d="M12 19V5"></path>
+              </svg>
+            </button>
+          </div>
+        </form>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ==================== SHARED POPOVER, DIALOGS, FLIP LIGHTBOX, TOAST STACK ==================== -->
+  <div class="popover glide-scope" id="popover" hidden role="menu"></div>
+
+  <!-- Sign-in Dialog -->
+  <dialog id="signinDialog" class="eurika-dialog" aria-labelledby="signinTitle">
+    <div class="dlg-head">
+      <div class="brand-lockup">
+        <img class="brand-mark sm" alt="" src="media/still0.svg">
+        <svg class="brand-word sm" viewBox="6 42 608 166" role="img" aria-label="Eurika" fill="none" stroke="currentColor" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 150 H106 A46 46 0 1 0 95.2 179.6 M142 100 V150 A46 46 0 0 0 234 150 V100 M234 100 V200 M270 100 V200 M270 150 A46 46 0 0 1 339 110.2 M375 100 V200 M411 50 V200 M477 100 L411 164 M439 137 L481 200 M605 150 A46 46 0 1 1 605 149.9 M605 100 V200" />
+          <path d="M375 49 Q376.5 66.5 394 68 Q376.5 69.5 375 87 Q373.5 69.5 356 68 Q373.5 66.5 375 49Z" fill="currentColor" stroke="none" />
+        </svg>
+      </div>
+      <button type="button" class="icon-btn xs" id="signinCloseBtn" aria-label="关闭登录">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+      </button>
+    </div>
+    <h2 id="signinTitle">登录 Eurika</h2>
+    <p class="dlg-desc" id="signinDesc"></p>
+    <form id="signinForm">
+      <label class="field-label" for="demoEmail">邮箱<span class="demo-pill">演示账号</span></label>
+      <input class="ro-input" id="demoEmail" type="email" readonly tabindex="-1" value="studio@example.com">
+      <div class="field-row">
+        <label class="field-label" for="demoPwd">登录密码</label>
+        <button type="button" class="link-btn" data-auth-link="找回密码">忘记密码？</button>
+      </div>
+      <input class="ro-input" id="demoPwd" type="password" autocomplete="off" readonly tabindex="-1" value="demo1234">
+      <button type="submit" class="primary-btn full" id="signinSubmitBtn">模拟登录</button>
+    </form>
+    <div class="dlg-foot-row" id="signinRegRow">
+      <span>还没有账号？</span>
+      <button type="button" class="link-btn" data-auth-link="注册">注册</button>
+    </div>
+    <small class="dlg-hint" id="signinHint" role="status" aria-live="polite">演示账号 · 按 Enter 直接登录，取消后保留底层草稿</small>
+  </dialog>
+
+  <!-- Generic Confirm / Info / Egress Dialog -->
+  <dialog id="confirmDialog" class="eurika-dialog" aria-labelledby="confirmTitle">
+    <div class="dlg-head">
+      <h2 id="confirmTitle"></h2>
+      <button type="button" class="icon-btn xs" id="confirmCloseBtn" aria-label="关闭">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+      </button>
+    </div>
+    <div class="dlg-body" id="confirmBody"></div>
+    <div class="dlg-actions" id="confirmActions"></div>
+  </dialog>
+
+  <!-- Unified Quick-View Asset Viewer & FLIP Lightbox (Production AssetViewer + AssetInfoPanel parity) -->
+  <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="快速查看">
+    <div class="lb-backdrop" id="lbBackdrop"></div>
+    <div class="viewer-shell" id="viewerShell">
+      <div class="viewer-stage" id="lbStage">
+        <div class="viewer-ambient" id="lbAmbient" aria-hidden="true"></div>
+        <div class="lb-top">
+          <div class="lb-meta tabular" id="lbMeta"></div>
+          <div class="row-g">
+            <div class="lb-stars" id="lbStars" hidden></div>
+            <button type="button" class="lb-pill-btn" id="lbResetZoom" hidden>100% · 还原</button>
+            <button type="button" class="lb-pill-btn" id="lbInfoToggle" hidden aria-pressed="true" title="展开/收起信息面板">信息</button>
+            <button type="button" class="lb-icon-btn" id="lbCloseBtn" aria-label="关闭预览 (Esc)" title="关闭 (Esc)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+            </button>
+          </div>
+        </div>
+        <button type="button" class="lb-step prev" id="lbPrevBtn" aria-label="上一项" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg>
+        </button>
+        <button type="button" class="lb-step next" id="lbNextBtn" aria-label="下一项" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
+        </button>
+        <div class="viewer-media-wrap" id="lbMediaWrap">
+          <img id="lbImg" alt="" draggable="false">
+          <div class="viewer-rich" id="lbRich" hidden></div>
+        </div>
+        <div class="lb-caption" id="lbCaption" hidden></div>
+      </div>
+      <aside class="viewer-panel" id="lbInfoPanel" hidden aria-label="素材信息"></aside>
+    </div>
+  </div>
+
+  <!-- Stacked Toast Region (Kettu floor-avoiding stack) -->
+  <div class="toast-stack" id="toastStack" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

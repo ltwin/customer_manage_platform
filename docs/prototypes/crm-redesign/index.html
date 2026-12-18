@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="prototype-rev" content="v1">
+  <title>Eurika 有光 · CRM 经营台</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-app="crm" data-view="dashboard">
+  <div class="shade" id="navShade" hidden aria-hidden="true"></div>
+
+  <!-- ==================== Independent CRM Sidebar (Desk Plane) ==================== -->
+  <aside id="sidebar" aria-label="CRM 主导航">
+    <div class="side-head">
+      <button type="button" class="brand-btn" id="brandHomeBtn" aria-label="返回 CRM 仪表盘" title="返回 CRM 仪表盘">
+        <img class="brand-mark" alt="" src="media/still0.svg">
+        <svg class="brand-word" viewBox="6 42 608 166" role="img" aria-label="Eurika" fill="none" stroke="currentColor" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 150 H106 A46 46 0 1 0 95.2 179.6 M142 100 V150 A46 46 0 0 0 234 150 V100 M234 100 V200 M270 100 V200 M270 150 A46 46 0 0 1 339 110.2 M375 100 V200 M411 50 V200 M477 100 L411 164 M439 137 L481 200 M605 150 A46 46 0 1 1 605 149.9 M605 100 V200" />
+          <path d="M375 49 Q376.5 66.5 394 68 Q376.5 69.5 375 87 Q373.5 69.5 356 68 Q373.5 66.5 375 49Z" fill="currentColor" stroke="none" />
+        </svg>
+        <span class="brand-badge">经营台</span>
+      </button>
+      <button type="button" class="icon-btn fold-btn" id="foldBtn" aria-label="收起侧栏" aria-expanded="true" data-tip="收起侧栏">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect width="18" height="18" x="3" y="3" rx="2"></rect>
+          <path d="M9 3v18"></path>
+          <path d="m16 15-3-3 3-3"></path>
+        </svg>
+      </button>
+    </div>
+
+    <div class="side-body">
+      <button type="button" class="quick-create-btn" id="sideQuickNewBtn" data-tip="30 秒建档" aria-label="30 秒建档">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 12h14"></path>
+          <path d="M12 5v14"></path>
+        </svg>
+        <span class="side-label">30 秒建档</span>
+      </button>
+
+      <nav class="side-nav glide-scope" id="crmNavList" aria-label="经营模块">
+        <span class="glide-fill" aria-hidden="true"></span>
+        <button type="button" class="nav-item current" data-nav="dashboard" data-glide-item data-tip="仪表盘" aria-current="page">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect width="7" height="9" x="3" y="3" rx="1.5"></rect>
+            <rect width="7" height="5" x="14" y="3" rx="1.5"></rect>
+            <rect width="7" height="9" x="14" y="12" rx="1.5"></rect>
+            <rect width="7" height="5" x="3" y="16" rx="1.5"></rect>
+          </svg>
+          <span class="side-label">仪表盘</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="customers" data-glide-item data-tip="客户">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+          </svg>
+          <span class="side-label">客户</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="orders" data-glide-item data-tip="订单">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"></path>
+            <path d="M14 8H8"></path><path d="M16 12H8"></path><path d="M13 16H8"></path>
+          </svg>
+          <span class="side-label">订单</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="calendar" data-glide-item data-tip="档期">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 2v4"></path><path d="M16 2v4"></path>
+            <rect width="18" height="18" x="3" y="4" rx="2"></rect>
+            <path d="M3 10h18"></path>
+          </svg>
+          <span class="side-label">档期</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="packages" data-glide-item data-tip="套系">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3 20 7.5v9L12 21 4 16.5v-9L12 3z"></path>
+            <path d="M4 7.5 12 12l8-4.5"></path>
+            <path d="M12 12v9"></path>
+          </svg>
+          <span class="side-label">套系</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="reminders" data-glide-item data-tip="提醒">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path>
+            <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path>
+          </svg>
+          <span class="side-label">提醒</span>
+          <span class="nav-count" id="navRemCount">4</span>
+        </button>
+      </nav>
+
+      <div class="side-pulse" id="sidePulse">
+        <div class="side-pulse-k"><span>今日概览</span><span class="num">12-18</span></div>
+        <div class="side-pulse-v" id="sidePulseMain">2 场拍摄 · 4 条待办</div>
+        <div class="side-pulse-sub" id="sidePulseSub">本月档期利用率 74%</div>
+      </div>
+    </div>
+
+    <div class="side-foot">
+      <button type="button" class="nav-item bridge-btn" id="toCreativeBtn" data-tip="前往创意空间" aria-label="前往创意空间">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M7 7h10v10"></path>
+          <path d="M7 17 17 7"></path>
+        </svg>
+        <span class="side-label">前往创意空间</span>
+      </button>
+
+      <div class="foot-row">
+        <button type="button" class="account-trigger" id="sideAccountBtn" aria-haspopup="menu" aria-expanded="false" data-tip="林一 · 账号菜单">
+          <span class="acct-avatar">林</span>
+          <span class="side-label">林一</span>
+          <svg class="acct-chev side-label" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6"></path>
+          </svg>
+        </button>
+        <button type="button" class="icon-btn theme-btn" id="themeToggleBtn" aria-label="切换到浅色" data-tip="切换深浅主题">
+          <svg class="ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2"></path><path d="M12 20v2"></path>
+            <path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path>
+            <path d="M2 12h2"></path><path d="M20 12h2"></path>
+            <path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path>
+          </svg>
+          <svg class="ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ==================== Elevated Main Sheet ==================== -->
+  <main class="sheet" id="mainSheet">
+    <!-- Mobile Top Header (<=800px) -->
+    <div class="mobile-bar">
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button type="button" class="icon-btn sm" id="mobileMenuBtn" aria-label="打开导航">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 6h16"></path><path d="M4 12h16"></path><path d="M4 18h16"></path>
+          </svg>
+        </button>
+        <button type="button" class="brand-lockup" id="mobileBrandBtn" aria-label="返回 CRM 仪表盘">
+          <img class="brand-mark sm" alt="" src="media/still0.svg">
+          <svg class="brand-word sm" viewBox="6 42 608 166" role="img" aria-label="Eurika" fill="none" stroke="currentColor" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 150 H106 A46 46 0 1 0 95.2 179.6 M142 100 V150 A46 46 0 0 0 234 150 V100 M234 100 V200 M270 100 V200 M270 150 A46 46 0 0 1 339 110.2 M375 100 V200 M411 50 V200 M477 100 L411 164 M439 137 L481 200 M605 150 A46 46 0 1 1 605 149.9 M605 100 V200" />
+            <path d="M375 49 Q376.5 66.5 394 68 Q376.5 69.5 375 87 Q373.5 69.5 356 68 Q373.5 66.5 375 49Z" fill="currentColor" stroke="none" />
+          </svg>
+          <span class="brand-badge">经营台</span>
+        </button>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button type="button" class="icon-btn sm theme-btn" id="mobileThemeBtn" aria-label="切换主题">
+          <svg class="ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2"></path><path d="M12 20v2"></path>
+            <path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path>
+            <path d="M2 12h2"></path><path d="M20 12h2"></path>
+            <path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path>
+          </svg>
+          <svg class="ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+          </svg>
+        </button>
+        <button type="button" class="btn btn-sm" id="mobileAccountBtn" aria-haspopup="menu" aria-expanded="false">林一</button>
+      </div>
+    </div>
+
+    <!-- Active View Content -->
+    <div id="viewRoot" class="view-pane"></div>
+  </main>
+
+  <!-- Mobile 6-Item CRM Bottom Nav (strictly 6 CRM modules, zero mixed nav) -->
+  <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="CRM 底部主导航">
+    <button type="button" class="current" data-nav="dashboard">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="9" x="3" y="3" rx="1.5"></rect><rect width="7" height="5" x="14" y="3" rx="1.5"></rect><rect width="7" height="9" x="14" y="12" rx="1.5"></rect><rect width="7" height="5" x="3" y="16" rx="1.5"></rect></svg>
+      <span>仪表盘</span>
+    </button>
+    <button type="button" data-nav="customers">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle></svg>
+      <span>客户</span>
+    </button>
+    <button type="button" data-nav="orders">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"></path><path d="M14 8H8"></path><path d="M16 12H8"></path></svg>
+      <span>订单</span>
+    </button>
+    <button type="button" data-nav="calendar">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"></path><path d="M16 2v4"></path><rect width="18" height="18" x="3" y="4" rx="2"></rect><path d="M3 10h18"></path></svg>
+      <span>档期</span>
+    </button>
+    <button type="button" data-nav="packages">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 20 7.5v9L12 21 4 16.5v-9L12 3z"></path><path d="M4 7.5 12 12l8-4.5"></path></svg>
+      <span>套系</span>
+    </button>
+    <button type="button" data-nav="reminders">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path></svg>
+      <span>提醒</span>
+    </button>
+  </nav>
+
+  <!-- Shared Modal Dialog -->
+  <dialog class="crm-dialog" id="crmDialog" aria-modal="true"></dialog>
+
+  <!-- Floating Overlays -->
+  <div id="popoverHost"></div>
+  <div id="quickNoteHost"></div>
+  <div id="hoverCardHost"></div>
+  <div class="side-tooltip" id="sideTooltip" hidden role="tooltip"></div>
+  <div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

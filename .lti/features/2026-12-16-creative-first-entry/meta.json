@@ -1,0 +1,35 @@
+{
+  "uid": "c4aee31c-a322-4a0b-b16d-ea1650b67e29",
+  "revision": 2,
+  "id": "creative-first-entry",
+  "kind": "feature",
+  "assurance": "governed",
+  "state": "approved",
+  "createdAt": "2026-12-16T11:58:09.081Z",
+  "updatedAt": "2026-12-18T04:45:23.584Z",
+  "risk": {
+    "factors": [
+      "trust-boundary",
+      "broad-impact",
+      "perf-sensitive"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "Samson Lee",
+      "at": "2026-12-18T04:45:23.023Z",
+      "contentHash": "4fda4c9ea950ca34"
+    },
+    "design": {
+      "by": "Samson Lee",
+      "at": "2026-12-18T04:45:23.023Z",
+      "contentHash": "dcdb6a4c0ba0c544"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}

@@ -1,0 +1,279 @@
+/* ==========================================================================
+   Eurika CRM Design System Tokens
+   Shared 1:1 with Eurika Creative Space Main Site (Lovart + Kettu language):
+   - 5-step darkroom surface ladder (Desk -> Sheet -> Panel -> Elevated -> Raised)
+   - 0.5px hairline rings + subtle top-rim light + concentric border radii
+   - Dark default (#161618 sheet on #101012 desk); Light toggle (#fefefe on #f4f4f6)
+   - Monochrome primary CTA (--strong / --on); calm domain data tokens for CRM
+   ========================================================================== */
+
+@font-face {
+  font-family: 'Platform Chinese';
+  src: local('PingFang SC Regular'), local('PingFang SC'), local('Hiragino Sans GB'), local('Microsoft YaHei');
+  font-weight: 300 449;
+}
+@font-face {
+  font-family: 'Platform Chinese';
+  src: local('PingFang SC Medium'), local('Hiragino Sans GB W3'), local('Microsoft YaHei');
+  font-weight: 450 549;
+}
+@font-face {
+  font-family: 'Platform Chinese';
+  src: local('PingFang SC Semibold'), local('Hiragino Sans GB W6'), local('Microsoft YaHei Bold');
+  font-weight: 550 700;
+}
+
+@property --side-w {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 224px;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* ---- 5-Step Darkroom Surface Ladder ---- */
+  --desk: #101012;
+  --page: #161618;
+  --sheet: #161618;
+  --rail: #101012;
+  --panel: #1d1d21;
+  --elevated: #242429;
+  --raised: #2f2f35;
+  --chip: #202024;
+  --mini: #1b1b1f;
+
+  /* ---- Interactive Neutral Washes ---- */
+  --faint: rgb(255 255 255 / 4.5%);
+  --hover: rgb(255 255 255 / 6.5%);
+  --active: rgb(255 255 255 / 10%);
+  --glide: rgb(255 255 255 / 6.5%);
+  --pop-glide: rgb(255 255 255 / 11%);
+  --pop-glide-rim: rgb(255 255 255 / 9.5%);
+  --pop-glide-top: rgb(255 255 255 / 7%);
+  --press: #2c2c31;
+  --seg-track: rgb(0 0 0 / 32%);
+  --seg-thumb: #313137;
+  --seg-thumb-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 16%), inset 0 1px 0 rgb(255 255 255 / 11%), 0 1px 2px rgb(0 0 0 / 48%);
+
+  /* ---- Borders & Hairline Rings ---- */
+  --sheet-line: rgb(255 255 255 / 7%);
+  --rim: rgb(255 255 255 / 8.5%);
+  --rim-strong: rgb(255 255 255 / 14%);
+  --rim-hover: rgb(255 255 255 / 19%);
+  --top-rim: rgb(255 255 255 / 7.5%);
+  --rule: rgb(255 255 255 / 6.5%);
+
+  /* ---- Stepped Ink Hierarchy ---- */
+  --ink-strong: #f2f2f4;
+  --text: #e4e4e7;
+  --sub: #a8a8b0;
+  --mute: #7e7e88;
+  --faint-ink: #62626c;
+
+  /* ---- Primary Monochrome & Semantic Status ---- */
+  --strong: #f3f3f5;
+  --on: #141416;
+  --focus: #9fa8d6;
+  --focus-halo: rgb(159 168 214 / 32%);
+
+  /* Domain Data Encodings (Restrained Editorial Darkroom Tones) */
+  --crm-shoot: #9ba8e2;
+  --crm-shoot-on: #11131b;
+  --crm-shoot-soft: rgb(155 168 226 / 13%);
+  --crm-shoot-rim: rgb(155 168 226 / 28%);
+
+  --amber: #e2a453;
+  --amber-on: #1b1408;
+  --amber-soft: rgb(226 164 83 / 14%);
+  --amber-rim: rgb(226 164 83 / 30%);
+
+  --ok: #7bcf9b;
+  --ok-on: #0d1d13;
+  --ok-soft: rgb(123 207 155 / 13%);
+  --ok-rim: rgb(123 207 155 / 28%);
+
+  --danger: #ef7a70;
+  --danger-bg: #c9463e;
+  --danger-on: #ffffff;
+  --danger-soft: rgb(239 122 112 / 12%);
+  --danger-rim: rgb(239 122 112 / 32%);
+
+  --crm-busy: #7e7e88;
+  --crm-busy-soft: rgb(255 255 255 / 5.5%);
+
+  /* Revenue & Matrix Tonal Ladder */
+  --wf-confirmed: #e8e8ee;
+  --wf-confirmed-on: #141416;
+  --wf-receivable: #6d7ab2;
+  --wf-receivable-on: #f7f8fc;
+  --wf-pipeline: #2b2b32;
+  --wf-pipeline-on: #a8a8b0;
+
+  /* ---- Elevation & Hairline Shadows ---- */
+  --shadow-card: 0 0 0 0.5px var(--rim), 0 1px 2px rgb(0 0 0 / 34%);
+  --shadow-card-hover: 0 0 0 0.5px var(--rim-hover), 0 8px 22px -8px rgb(0 0 0 / 48%), 0 2px 4px rgb(0 0 0 / 24%);
+  --shadow-focus-card: 0 0 0 0.5px var(--rim-strong), inset 0 1px 0 var(--top-rim), 0 10px 28px -12px rgb(0 0 0 / 50%);
+  --shadow-popover: 0 0 0 0.5px var(--rim-strong), inset 0 1px 0 var(--top-rim), 0 16px 36px -10px rgb(0 0 0 / 60%), 0 2px 6px rgb(0 0 0 / 35%);
+  --shadow-dialog: inset 0 0 0 0.5px var(--rim-strong), inset 0 1px 0 rgb(255 255 255 / 8%), 0 28px 72px -16px rgb(0 0 0 / 68%), 0 4px 14px rgb(0 0 0 / 34%);
+  --scrim: rgb(8 8 11 / 56%);
+  --hud-bg: rgb(22 22 24 / 86%);
+  --tooltip-bg: #2a2a30;
+  --tooltip-fg: #f3f3f5;
+  --tooltip-rim: rgb(255 255 255 / 14%);
+
+  /* ---- Typography ---- */
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Inter', 'Platform Chinese', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, Consolas, monospace;
+
+  /* ---- Concentric Border Radii ---- */
+  --r-sheet: 14px;
+  --r-dialog: 22px;
+  --r-card: 16px;
+  --r-inner: 11px;
+  --r-popover: 14px;
+  --r-popover-item: 9px;
+  --r-seg: 11px;
+  --r-seg-thumb: 8px;
+  --r-nav: 10px;
+  --r-btn: 10px;
+  --r-input: 11px;
+  --r-pill: 9999px;
+
+  /* ---- Layout ---- */
+  --side-w: 224px;
+  --sheet-gap: 8px;
+
+  /* ---- Kettu Calibrated Motion Ladder (zero overshoot) ---- */
+  --motion-scale: 1;
+  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-out-quart: cubic-bezier(0.165, 0.84, 0.44, 1);
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-seg: cubic-bezier(0.25, 0.9, 0.3, 1);
+  --ease-morph: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-leave: cubic-bezier(0.4, 0, 1, 1);
+
+  --dur-instant: calc(60ms * var(--motion-scale));
+  --dur-xs: calc(120ms * var(--motion-scale));
+  --dur-fast: calc(150ms * var(--motion-scale));
+  --dur-base: calc(180ms * var(--motion-scale));
+  --dur-rise: calc(200ms * var(--motion-scale));
+  --dur-slow: calc(220ms * var(--motion-scale));
+  --dur-card: calc(240ms * var(--motion-scale));
+  --dur-side: calc(300ms * var(--motion-scale));
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --desk: #f4f4f6;
+  --page: #fefefe;
+  --sheet: #fefefe;
+  --rail: #f4f4f6;
+  --panel: #ffffff;
+  --elevated: #ffffff;
+  --raised: #f2f2f5;
+  --chip: #f4f4f6;
+  --mini: #f3f3f6;
+
+  --faint: rgb(18 18 26 / 4.2%);
+  --hover: rgb(18 18 26 / 6%);
+  --active: rgb(18 18 26 / 8.5%);
+  --glide: rgb(18 18 26 / 5.2%);
+  --pop-glide: rgb(18 18 26 / 7.5%);
+  --pop-glide-rim: rgb(18 18 26 / 7%);
+  --pop-glide-top: rgb(255 255 255 / 65%);
+  --press: #ffffff;
+  --seg-track: rgb(18 18 26 / 5.5%);
+  --seg-thumb: #ffffff;
+  --seg-thumb-shadow: 0 0 0 0.5px rgb(18 18 26 / 8%), 0 1px 2px rgb(18 18 26 / 9%);
+
+  --sheet-line: rgb(18 18 26 / 6.5%);
+  --rim: rgb(18 18 26 / 8%);
+  --rim-strong: rgb(18 18 26 / 12%);
+  --rim-hover: rgb(18 18 26 / 18%);
+  --top-rim: rgb(255 255 255 / 92%);
+  --rule: rgb(18 18 26 / 6.5%);
+
+  --ink-strong: #1a1a1d;
+  --text: #2e2e33;
+  --sub: #595962;
+  --mute: #767681;
+  --faint-ink: #9797a2;
+
+  --strong: #232327;
+  --on: #ffffff;
+  --focus: #576091;
+  --focus-halo: rgb(87 96 145 / 24%);
+
+  --crm-shoot: #4f5d9a;
+  --crm-shoot-on: #ffffff;
+  --crm-shoot-soft: rgb(79 93 154 / 9.5%);
+  --crm-shoot-rim: rgb(79 93 154 / 24%);
+
+  --amber: #b8761f;
+  --amber-on: #ffffff;
+  --amber-soft: rgb(199 131 40 / 12%);
+  --amber-rim: rgb(199 131 40 / 28%);
+
+  --ok: #267d4b;
+  --ok-on: #ffffff;
+  --ok-soft: rgb(45 138 85 / 11%);
+  --ok-rim: rgb(45 138 85 / 26%);
+
+  --danger: #c6433b;
+  --danger-bg: #c6433b;
+  --danger-on: #ffffff;
+  --danger-soft: rgb(198 67 59 / 9%);
+  --danger-rim: rgb(198 67 59 / 28%);
+
+  --crm-busy: #767681;
+  --crm-busy-soft: rgb(18 18 26 / 5%);
+
+  --wf-confirmed: #25252b;
+  --wf-confirmed-on: #ffffff;
+  --wf-receivable: #6270ab;
+  --wf-receivable-on: #ffffff;
+  --wf-pipeline: #ececf1;
+  --wf-pipeline-on: #595962;
+
+  --shadow-card: 0 0 0 0.5px var(--rim), 0 1px 2px rgb(18 18 26 / 4.5%);
+  --shadow-card-hover: 0 0 0 0.5px var(--rim-hover), 0 8px 20px -8px rgb(18 18 26 / 12%), 0 2px 4px rgb(18 18 26 / 5%);
+  --shadow-focus-card: 0 0 0 0.5px rgb(18 18 26 / 10%), 0 8px 24px -10px rgb(18 18 26 / 10%), 0 2px 4px rgb(18 18 26 / 4%);
+  --shadow-popover: 0 0 0 0.5px rgb(18 18 26 / 8%), 0 14px 32px -10px rgb(18 18 26 / 16%), 0 2px 6px rgb(18 18 26 / 5%);
+  --shadow-dialog: inset 0 0 0 0.5px rgb(18 18 26 / 9%), 0 26px 68px -16px rgb(18 18 26 / 26%), 0 4px 12px rgb(18 18 26 / 7%);
+  --scrim: rgb(16 18 26 / 28%);
+  --hud-bg: rgb(254 254 254 / 88%);
+  --tooltip-bg: #1e1e22;
+  --tooltip-fg: #ffffff;
+  --tooltip-rim: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-scale: 0 !important; }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root, :root[data-theme='light'] { --hud-bg: var(--sheet); }
+}
+
+/* Atomic View-Transition theme switch */
+:root.switching *,
+:root.switching *::before,
+:root.switching *::after {
+  transition: none !important;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--dur-slow);
+  animation-timing-function: var(--ease-standard);
+}
+
+/* Window blur / background tab power hygiene */
+:root[data-window-blurred] *,
+:root[data-window-blurred] *::before,
+:root[data-window-blurred] *::after {
+  animation-play-state: paused !important;
+}
