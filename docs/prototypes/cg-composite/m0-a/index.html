@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b0b0c" />
+    <title>cg-composite M0-A · 暗房合成与轻度 3D 交互原型</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="proto-stage">
+      <!-- 原型外置演示控制带（用于一键切查 10 态交互矩阵与 1440/1280/1024 桌面宽度，清晰区隔于正式工作台） -->
+      <div class="proto-strip" aria-label="原型演示状态切换条">
+        <span class="proto-strip-label">
+          <span class="proto-strip-tag">M0-A 本地可交互原型</span>
+          十态矩阵快切：
+        </span>
+        <div class="proto-scenarios" id="proto-scenarios">
+          <button class="proto-chip" data-scenario="normal" aria-pressed="true">1 正常双层蒙版</button>
+          <button class="proto-chip" data-scenario="empty" aria-pressed="false">2 空态/起盘模板</button>
+          <button class="proto-chip" data-scenario="queue" aria-pressed="false">3 RunningHub 串行队列</button>
+          <button class="proto-chip" data-scenario="review" aria-pressed="false">4 原地卷帘/拼装笔刷</button>
+          <button class="proto-chip" data-scenario="protection" aria-pressed="false">5 5级保护冲突</button>
+          <button class="proto-chip" data-scenario="safety" aria-pressed="false">6 Cosplay 误杀逃生</button>
+          <button class="proto-chip" data-scenario="late" aria-pressed="false">7 迟到不覆写</button>
+          <button class="proto-chip" data-scenario="drift" aria-pressed="false">8 漂移拒拼</button>
+          <button class="proto-chip" data-scenario="shift" aria-pressed="false">9 移位需重融</button>
+          <button class="proto-chip" data-scenario="light3d" aria-pressed="false">10 轻度3D·浅景深</button>
+        </div>
+        <span class="proto-sep"></span>
+        <div class="proto-width-group" role="group" aria-label="桌面宽度档位模拟">
+          <button class="proto-width-btn" data-width="full" aria-pressed="true">全宽</button>
+          <button class="proto-width-btn mono" data-width="1440" aria-pressed="false">1440</button>
+          <button class="proto-width-btn mono" data-width="1280" aria-pressed="false">1280</button>
+          <button class="proto-width-btn mono" data-width="1024" aria-pressed="false">1024</button>
+        </div>
+      </div>
+
+      <!-- 正式工作台（严格遵循 v6 暗房三档桌面宽度协议） -->
+      <div class="cc-workbench" id="workbench" data-tier="wide">
+        <!-- 1. 40px 顶栏 -->
+        <header class="topbar" aria-label="工作台顶栏">
+          <div class="topbar-group">
+            <button class="btn btn-ghost" id="btn-back" title="返回创意画布">← 画布</button>
+            <span class="proto-sep"></span>
+            <span class="doc-title" title="漫展半合成 · 暗顶长枪场照.eimg">漫展半合成 · 暗顶长枪场照.eimg</span>
+            <span class="save-pill" id="save-pill">
+              <span class="save-dot" id="save-dot"></span>
+              <span id="save-text" class="mono">r14 · 已保存</span>
+            </span>
+          </div>
+
+          <!-- 零横向税槽位 1：2D 合成 | 轻度 3D 辅助 + 起盘模板 -->
+          <div class="topbar-group">
+            <div class="seg" role="group" aria-label="视图模式切换">
+              <button class="seg-btn" id="mode-2d" aria-pressed="true" title="2D 合成视图 (⌥⇧D)">2D 合成</button>
+              <button class="seg-btn" id="mode-3d" aria-pressed="false" title="轻度 3D 辅助视口 (⌥⇧D)">轻度 3D 辅助</button>
+            </div>
+            <button class="btn btn-ghost" id="btn-presets" aria-expanded="false" title="5 个官方轻量引导起盘模板（非破坏追加）">
+              起盘模板 ▾
+            </button>
+          </div>
+
+          <div class="topbar-group">
+            <!-- 1024px 窄屏互斥收纳中性胶囊（非琥珀） -->
+            <button class="collapsed-capsule" id="btn-collapsed-dock" hidden title="展开被收纳的图层与属性坞">
+              图层与属性 · 已收纳 ▾
+            </button>
+            <button class="collapsed-capsule" id="btn-collapsed-agent" hidden title="展开被收纳的创作助手">
+              助手 · 已收纳 ▾
+            </button>
+            <button class="btn-icon" id="btn-undo" title="撤销 (⌘Z)">↶</button>
+            <button class="btn-icon" id="btn-redo" title="重做 (⇧⌘Z)">↷</button>
+            <button class="btn btn-ghost" id="btn-shortcuts" title="零冲突快捷键速查">快捷键</button>
+            <button class="btn btn-primary" id="btn-export" title="导出平面成片回画布（M0-A 轻交付）">导出</button>
+            <button class="btn btn-ghost" id="btn-toggle-agent" aria-pressed="true" title="展开/收起右侧共享创作助手">✦ 助手</button>
+          </div>
+        </header>
+
+        <!-- 2. 36px 动态选项栏（2D 双层蒙版态 / 3D 叠底落图态 / Comping Brush 态） -->
+        <section class="optionsbar" id="optionsbar" aria-label="工具动态选项栏"></section>
+
+        <!-- 3. 主工作区：左 11 工具轨 + 中央视口 + 右 312px 坞 + 最右 392px 共享助手 -->
+        <main class="workspace-body">
+          <!-- 左侧严格锁定 11 工具槽位（L 组折叠自由套索 / 多段合成轨迹 ⇧L） -->
+          <aside class="tool-rail" id="tool-rail" aria-label="图像编辑 11 工具轨"></aside>
+
+          <!-- 中央视口（硬守 >= 520px） -->
+          <section class="viewport-col" id="viewport-col" aria-label="合成与轻度 3D 视口">
+            <div class="canvas-stage" id="canvas-stage">
+              <!-- 左上角叠色图例或 3D 通道 B 边缘快检 -->
+              <div class="vp-top-left" id="vp-top-left"></div>
+
+              <!-- 右上角诊断胶囊（全套采用 Alt+Shift 物理键避让） -->
+              <div class="diag-hud" id="diag-hud" aria-label="毫秒级视觉诊断浮层">
+                <button class="diag-btn mono" data-diag="rgb" aria-pressed="true" title="全彩 RGB (⌥⇧C)">RGB</button>
+                <button class="diag-btn mono" data-diag="r" aria-pressed="false" title="红通道 (⌥⇧R)">R</button>
+                <button class="diag-btn mono" data-diag="g" aria-pressed="false" title="绿通道 (⌥⇧G)">G</button>
+                <button class="diag-btn mono" data-diag="b" aria-pressed="false" title="蓝通道 (⌥⇧B)">B</button>
+                <button class="diag-btn mono" data-diag="a" aria-pressed="false" title="Alpha/蒙版 (⌥⇧A)">A</button>
+                <span class="proto-sep"></span>
+                <button class="diag-btn" data-diag="ruby" aria-pressed="false" title="红罩检视 (⌥⇧M)">红罩</button>
+                <button class="diag-btn" id="btn-wipe-toggle" aria-pressed="false" title="A/B 卷帘比对 (⌥⇧W)">卷帘</button>
+                <button class="diag-btn" id="btn-loupe-toggle" aria-pressed="false" title="100% 悬浮放大镜 (⌥⇧L)">放大镜</button>
+              </div>
+
+              <!-- 视口内联横幅（5 级保护 / 移位重融 / 模板轻提示 / 粘贴回转） -->
+              <div class="vp-banners" id="vp-banners"></div>
+
+              <!-- 主画布框 -->
+              <div class="canvas-frame" id="canvas-frame">
+                <canvas id="main-canvas" width="760" height="500"></canvas>
+                <!-- 可拖拽 A/B 卷帘分割线 -->
+                <div class="wipe-divider" id="wipe-divider" hidden>
+                  <div class="wipe-handle">⇆</div>
+                  <span class="wipe-tag left" id="wipe-label-left">原片</span>
+                  <span class="wipe-tag right" id="wipe-label-right">候选 1</span>
+                </div>
+                <!-- 180px 100% 放大镜 -->
+                <div class="loupe" id="loupe" hidden>
+                  <canvas id="loupe-canvas" width="176" height="176"></canvas>
+                  <span class="loupe-label mono">100%</span>
+                </div>
+              </div>
+
+              <!-- 0 图层空态引导卡 -->
+              <div class="empty-card" id="empty-card" hidden>
+                <div>
+                  <div class="empty-title">空白图像文档（0 图层）</div>
+                  <div class="empty-sub">顶栏导出在 0 图层时保持禁用。置入原片或选用下方轻量起盘模板直接生成可编辑标准图层。</div>
+                </div>
+                <div class="empty-actions">
+                  <button class="btn btn-primary" id="empty-load-photo">置入漫展原片</button>
+                  <button class="btn btn-surface" id="empty-new-layer">新建空白图层</button>
+                  <button class="btn btn-surface" id="empty-ask-agent">让助手起草底图</button>
+                </div>
+                <div class="empty-presets-head">
+                  <span>5 个官方轻量引导起盘模板（标准图层，随时手修接管）</span>
+                  <span>M0-A</span>
+                </div>
+                <div class="preset-grid" id="empty-preset-grid"></div>
+              </div>
+
+              <!-- 零横向税槽位 3：底部居中非模态合成浮条 (.cc-comp-hud) -->
+              <div class="comp-hud-anchor" id="comp-hud-anchor"></div>
+            </div>
+
+            <!-- 26px 底部状态条 -->
+            <footer class="statusbar" aria-label="视口状态条">
+              <div class="status-group">
+                <span class="mono" id="status-vp-width">视口 696px (wide)</span>
+                <span class="mono">8192 × 5461 · Display sRGB 8-bit</span>
+                <span id="status-tool-hint">多段合成轨迹：在画布拖画轨迹段，切 Holdout 擦除前景枪杆/手指</span>
+              </div>
+              <div class="status-group">
+                <span class="mono" id="status-cursor">X 0 · Y 0</span>
+                <span class="mono">100%</span>
+              </div>
+            </footer>
+          </section>
+
+          <!-- 零横向税槽位 4：既有右侧 312/256/280px 属性与图层坞 -->
+          <aside class="right-dock" id="right-dock" aria-label="属性与图层坞">
+            <section class="dock-props">
+              <div class="pane-head">
+                <span id="props-title">属性 · 双层语义蒙版</span>
+                <span class="mono" id="props-sub" style="font-size:10.5px;color:var(--fg-3)">参数化源</span>
+              </div>
+              <div class="pane-body" id="props-body"></div>
+            </section>
+            <section class="dock-layers">
+              <div class="pane-head">
+                <span>图层与 DAG 载体</span>
+                <span style="display:inline-flex;gap:4px">
+                  <button class="btn-icon" id="btn-add-layer" style="width:22px;height:22px" title="新建空白图层">+</button>
+                </span>
+              </div>
+              <div class="layer-list" id="layer-list"></div>
+            </section>
+          </aside>
+
+          <!-- 最右 392/368/360px 共享创作助手（与直操同源） -->
+          <aside class="agent-panel" id="agent-panel" aria-label="共享创作助手面板">
+            <div class="agent-head">
+              <span>✦ 创作助手 · 与画布同源</span>
+              <span class="micro-badge" id="agent-sync-badge">共享选区与 5 级保护</span>
+            </div>
+            <div class="agent-feed" id="agent-feed"></div>
+            <div class="agent-composer">
+              <input class="hud-input" id="agent-input" placeholder="一句话协同（遵循 5 级保护与经济档 N=2）…" />
+              <button class="btn btn-primary" id="agent-send">发送</button>
+            </div>
+          </aside>
+        </main>
+      </div>
+    </div>
+
+    <!-- 共享悬浮弹层与 Toast 容器 -->
+    <div id="portal-root"></div>
+    <div class="toast" id="toast" hidden></div>
+
+    <script src="scene-render.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
