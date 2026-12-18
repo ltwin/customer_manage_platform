@@ -5,6 +5,7 @@ import {
   applyGenerationMode,
   assertGenerationSnapshot,
   consecutiveIntegerOptions,
+  defaultModelKeyForNode,
   eligibleCanvasReferenceNodes,
   emptyNodeRatio,
   emptyNodePreviewSize,
@@ -328,6 +329,18 @@ test('空视频节点比例解析由目录 modes 驱动，覆盖默认 16:9、ad
   // 同模型切到首尾帧模式时立即返回 first_frame（即使旧草稿残存 aspect_ratio 也被 modes 过滤）。
   assert.equal(emptyNodeRatio(base, { model_key: 'minimax-h3', parameters: { generation_mode: 'frames' } }, catalog), 'first_frame')
   assert.equal(emptyNodeRatio(base, { model_key: 'seedance-mock', parameters: { generation_mode: 'frames' } }, catalog), '16:9')
+  // 新建尚未保存提示词的节点默认选中同类型首个模型，空节点比例随之回落到该模型默认值。
+  const freshVideo: CanvasNode = {
+    ...fixture().nodes[0]!,
+    metadata: { ...fixture().nodes[0]!.metadata, type_key: 'core.video' },
+    prompt: null,
+  }
+  assert.equal(defaultModelKeyForNode(freshVideo, catalog), 'minimax-h3')
+  assert.equal(emptyNodeRatio(freshVideo, undefined, catalog), '16:9')
+  // 已有保存提示词（含原模型下架）与无匹配模型的节点不覆盖或误选。
+  assert.equal(defaultModelKeyForNode(base, catalog), '')
+  assert.equal(defaultModelKeyForNode(fixture().nodes[0]!, catalog), '')
+  assert.equal(defaultModelKeyForNode(freshVideo, null), '')
 })
 
 test('窄空节点选 21:9 严格兜底最小高度 100 且角色卡放行视频节点', () => {

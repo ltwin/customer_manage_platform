@@ -1,3 +1,4 @@
+import type { AccountOrigin } from '../routing/routes.ts'
 import {
 	createContext,
 	useCallback,
@@ -21,7 +22,13 @@ export type ProfileReadState =
 	| { kind: 'ready'; data: AccountProfile; freshness: 'stale'; refreshError: string }
 	| { kind: 'error'; retry: () => void }
 
-export type AccountCenterValue = {
+type AppContext = {
+  origin: AccountOrigin
+  timezoneRevision: number
+  invalidateTimezone(): void
+}
+
+export type AccountCenterValue = AppContext & {
 	account: AuthenticatedAccount
 	profile: ProfileReadState
 	theme: 'light' | 'dark'
@@ -33,14 +40,14 @@ export type AccountCenterValue = {
 
 const AccountCenterContext = createContext<AccountCenterValue | null>(null)
 
-type Props = {
+type Props = AppContext & {
 	theme: 'light' | 'dark'
 	setTheme(theme: 'light' | 'dark'): void
 	notify(message: string): void
 	children: ReactNode
 }
 
-export function AccountCenterProvider({ theme, setTheme, notify, children }: Props) {
+export function AccountCenterProvider({ theme, setTheme, notify, origin, timezoneRevision, invalidateTimezone, children }: Props) {
 	const auth = useSyncExternalStore(subscribeAuth, getAuthSnapshot)
 	const account = auth.status === 'authenticated' ? auth.account : null
 	const [profile, setProfile] = useState<ProfileReadState>({ kind: 'loading' })
@@ -98,6 +105,7 @@ export function AccountCenterProvider({ theme, setTheme, notify, children }: Pro
 	const value = useMemo<AccountCenterValue | null>(() => {
 		if (!account) return null
 		return {
+      origin, timezoneRevision, invalidateTimezone,
 			account,
 			profile,
 			theme,
@@ -106,7 +114,7 @@ export function AccountCenterProvider({ theme, setTheme, notify, children }: Pro
 			notify,
 			replaceProfile,
 		}
-	}, [account, profile, theme, refreshProfile, setTheme, notify, replaceProfile])
+	}, [account, origin, timezoneRevision, invalidateTimezone, profile, theme, refreshProfile, setTheme, notify, replaceProfile])
 
 	if (!value) return children
 

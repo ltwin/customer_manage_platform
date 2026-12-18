@@ -1,3 +1,4 @@
+import { isCalendarPath } from '../../routing/routes.ts'
 import {
   instantToLocalDateTime,
   isValidDate,
@@ -93,7 +94,7 @@ export async function reconcileCalendarDeleteRefresh({
   requestCurrentReload(): void
 }): Promise<CalendarDeleteCompletion | null> {
   const initialLocation = readLocation()
-  if (initialLocation.pathname !== '/calendar') return null
+  if (!isCalendarPath(initialLocation.pathname)) return null
   if (!initialLocation.timezone) {
     requestCurrentReload()
     return null
@@ -116,7 +117,7 @@ export async function reconcileCalendarDeleteRefresh({
   await refreshOriginal()
 
   const currentLocation = readLocation()
-  if (currentLocation.pathname !== '/calendar' || !currentLocation.timezone) return null
+  if (!isCalendarPath(currentLocation.pathname) || !currentLocation.timezone) return null
   return calendarDeleteCompletion(
     new URLSearchParams(currentLocation.search),
     deletedSlotID,

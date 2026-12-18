@@ -96,7 +96,7 @@ export default function CrmLinkPanel({ plan, busy, runCommand }: { plan: ShootPl
               <>
                 {customerName ?? crm.customer_id}
                 {' · '}
-                <Link to={`/customers/${crm.customer_id}`}>查看客户档案</Link>
+                <Link to={`/crm/customers/${crm.customer_id}`}>查看客户档案</Link>
               </>
             ) : (
               <span className="muted-text">未关联</span>
@@ -218,7 +218,7 @@ export default function CrmLinkPanel({ plan, busy, runCommand }: { plan: ShootPl
           </button>
         )}
         {futureSlot?.slot_id && (
-          <Link className="btn btn-ghost btn-sm" to="/calendar">查看档期</Link>
+          <Link className="btn btn-ghost btn-sm" to="/crm/calendar">查看档期</Link>
         )}
       </div>
 

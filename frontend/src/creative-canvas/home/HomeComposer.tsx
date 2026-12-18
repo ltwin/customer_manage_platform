@@ -1,3 +1,4 @@
+import { peekGuestDraft, clearGuestDraft } from '../../auth/guestDraftStore'
 import {
   useEffect,
   useImperativeHandle,
@@ -12,7 +13,7 @@ import {
   Paperclip,
   Plus,
   RotateCw,
-  Sparkles,
+  NotebookPen,
   X,
 } from 'lucide-react'
 import type { components } from '../../api/schema'
@@ -65,7 +66,7 @@ import {
 } from './startProject.ts'
 
 type Catalog = components['schemas']['CreativeAgentCatalog']
-export type ComposerControls = { addReference(id: string, title: string): void }
+export type ComposerControls = { addReference(id: string, title: string): void; prefill(prompt: string): void }
 
 // 场景 chip：点一下填进示例文字，目录里有对应的平台 Skill 就一并选上；不发送。
 // 只写已经上线的 Skill，以后加了新的再补（owner 2026-10-11）。
@@ -113,7 +114,7 @@ export default function HomeComposer({
   const storeKey = homeStartKey(account)
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [catalogError, setCatalogError] = useState('')
-  const [text, setText] = useState('')
+  const [text, setText] = useState(peekGuestDraft)
   const [model, setModel] = useState('')
   const [reasoningEffort, setReasoningEffort] = useState('')
   const [skill, setSkill] = useState('')
@@ -171,6 +172,7 @@ export default function HomeComposer({
       }
       return
     }
+    clearGuestDraft()
     setStart(recovery.start)
     setText(recovery.start.text)
     setModel(recovery.start.model)
@@ -226,11 +228,17 @@ export default function HomeComposer({
   useImperativeHandle(
     controls,
     () => ({
+      prefill(prompt) {
+        if (locked || (text.trim() && !window.confirm('用这个示例替换当前草稿？'))) return
+        clearGuestDraft()
+        setText(prompt)
+        input.current?.focus()
+      },
       addReference(id, title) {
         if (!locked) attachments.addRevision(id, title)
       },
     }),
-    [locked, attachments],
+    [locked, attachments, text],
   )
 
   function save(next: HomeStart | null) {
@@ -354,6 +362,7 @@ export default function HomeComposer({
   }
   async function send() {
     if (!canSend || !queue) return
+    clearGuestDraft()
     // 首次外发说明放在建项目之前：取消时什么都不建，输入和参考图原样留着。
     let current: HomeStart = {
       ...(start?.projectID
@@ -466,6 +475,7 @@ export default function HomeComposer({
     }
   }
   function edit(value: string) {
+    clearGuestDraft()
     setText(value)
     // 被拒后摄影师自己清空了输入框：这次提交就此放下，下次从头开始。
     if (!value.trim() && !attachments.items.length && start && !pending) {
@@ -475,6 +485,7 @@ export default function HomeComposer({
   }
   function pickScene(scene: (typeof scenes)[number]) {
     if (locked) return
+    clearGuestDraft()
     setText(scene.text)
     const match = catalog?.skills.find(
       (item) =>
@@ -496,6 +507,7 @@ export default function HomeComposer({
   }
   function chooseSlash(item: SlashItem) {
     if (item.kind !== 'skill') return
+    clearGuestDraft()
     setText('')
     chooseSkill(item.skill.skill_version_id)
   }
@@ -761,7 +773,7 @@ export default function HomeComposer({
             disabled={locked}
             onClick={() => pickScene(scene)}
           >
-            <Sparkles size={14} />
+            <NotebookPen size={14} />
             {scene.label}
           </button>
         ))}

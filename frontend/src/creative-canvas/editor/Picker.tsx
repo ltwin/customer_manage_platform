@@ -1,3 +1,4 @@
+import { GlideScope } from '../../components/ui/GlideScope'
 import {
   Fragment,
   useEffect,
@@ -25,6 +26,7 @@ export type PickerOption = {
   /** 所在分组；相邻同组的项归在一个组名下。 */
   group?: string
   disabled?: boolean
+  danger?: boolean
 }
 
 type Common = {
@@ -180,9 +182,10 @@ export default function Picker(props: Single | Multiple) {
     const item =
       open && active >= 0 ? document.getElementById(`${id}-${active}`) : null
     if (!l || !item) return
-    if (item.offsetTop < l.scrollTop) l.scrollTop = item.offsetTop - gap
-    else if (item.offsetTop + item.offsetHeight > l.scrollTop + l.clientHeight)
-      l.scrollTop = item.offsetTop + item.offsetHeight - l.clientHeight + gap
+    const distance = item.getBoundingClientRect().top - l.getBoundingClientRect().top
+    if (distance < 0) l.scrollTop += distance - gap
+    else if (distance + item.offsetHeight > l.clientHeight)
+      l.scrollTop += distance + item.offsetHeight - l.clientHeight + gap
   }, [open, active, id])
 
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
@@ -272,7 +275,7 @@ export default function Picker(props: Single | Multiple) {
             {options.length === 0 && (
               <div className="cc-picker-empty">{empty}</div>
             )}
-            {options.map((option, index) => {
+            <GlideScope className="ui-pop-glide">{options.map((option, index) => {
               const on = isSelected(option)
               const heading =
                 option.group && option.group !== options[index - 1]?.group
@@ -286,6 +289,8 @@ export default function Picker(props: Single | Multiple) {
                   <div
                     id={`${id}-${index}`}
                     role="option"
+                    data-glide={option.disabled ? undefined : ''}
+                    data-danger={option.danger || undefined}
                     aria-selected={on}
                     aria-disabled={option.disabled || undefined}
                     className={`cc-picker-option${index === active ? ' is-active' : ''}${on ? ' is-selected' : ''}`}
@@ -329,7 +334,7 @@ export default function Picker(props: Single | Multiple) {
                   </div>
                 </Fragment>
               )
-            })}
+            })}</GlideScope>
           </div>,
           host,
         )}

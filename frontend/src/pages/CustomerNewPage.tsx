@@ -1,3 +1,4 @@
+import { SelectField } from '../components/ui/SelectField.tsx'
 import { Link, useNavigate } from 'react-router-dom'
 import { useState } from 'react'
 import { ApiError, createCustomer } from '../api/client'
@@ -60,7 +61,7 @@ export default function CustomerNewPage() {
         })),
       })
       notify(`已建档「${created.display_name}」`)
-      navigate(`/customers/${created.id}`)
+      navigate(`/crm/customers/${created.id}`)
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         navigate('/login', { replace: true })
@@ -76,11 +77,11 @@ export default function CustomerNewPage() {
     <>
       <header className="topbar">
         <div>
-          <div className="crumb"><Link to="/customers">客户</Link> / 新建</div>
+          <div className="crumb"><Link to="/crm/customers">客户</Link> / 新建</div>
           <h1>30 秒建档</h1>
         </div>
         <div className="topbar-actions">
-          <Link className="btn" to="/customers">取消</Link>
+          <Link className="btn" to="/crm/customers">取消</Link>
           <button className="btn btn-primary" type="button" onClick={submit} disabled={saving}>保存并打开档案</button>
         </div>
       </header>
@@ -102,13 +103,17 @@ export default function CustomerNewPage() {
 
           <div className="field">
             <label htmlFor="channel">来源渠道</label>
-            <select id="channel" className="input" value={channel} onChange={(event) => {
-			  const next = event.target.value as CustomerChannel
-			  setChannel(next)
-			  if (next !== 'referral') setReferrerCustomerID('')
-			}}>
-              {channelOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-            </select>
+            <SelectField
+              id="channel"
+              aria-label="来源渠道"
+              className="input"
+              value={channel}
+              onChange={(next) => {
+                setChannel(next)
+                if (next !== 'referral') setReferrerCustomerID('')
+              }}
+              options={channelOptions.map(([value, label]) => ({ value, label }))}
+            />
           </div>
 
           {channel === 'referral' && (
@@ -132,14 +137,14 @@ export default function CustomerNewPage() {
               <div className="identity-row" key={index}>
                 <div className="field">
                   <label htmlFor={`platform-${index}`}>平台</label>
-                  <select
+                  <SelectField
                     id={`platform-${index}`}
+                    aria-label="平台"
                     className="input"
                     value={identity.platform}
-                    onChange={(event) => updateIdentity(index, { platform: event.target.value as SocialPlatform })}
-                  >
-                    {platformOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-                  </select>
+                    onChange={(platform) => updateIdentity(index, { platform })}
+                    options={platformOptions.map(([value, label]) => ({ value, label }))}
+                  />
                 </div>
                 <div className={`field${submitted && !identity.handle.trim() ? ' show-err' : ''}`}>
                   <label htmlFor={`handle-${index}`}>账号 / ID *</label>

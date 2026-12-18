@@ -331,7 +331,7 @@ test('auth routes and pages are mounted without the legacy storage token contrac
     readFile('src/account/AccountMenu.tsx', 'utf8'),
     readFile('src/account/AccountSecurityPage.tsx', 'utf8'),
     readFile('src/components/AppShell.tsx', 'utf8'),
-    readFile('src/pages/WelcomePage.tsx', 'utf8'),
+    readFile('src/creative-canvas/home/GuestCreativeHome.tsx', 'utf8'),
     readFile('src/auth/session.ts', 'utf8'),
     readFile('../Makefile', 'utf8'),
   ])
@@ -362,10 +362,12 @@ test('auth routes and pages are mounted without the legacy storage token contrac
   assert.match(transport, /export async function sharedRequest/)
   assert.match(transport, /credentials: 'omit'/)
   assert.match(transport, /referrerPolicy: 'no-referrer'/)
-  assert.match(loginPage, /login\(email, password\)/)
-  assert.match(loginPage, /to="\/forgot-password"/)
+  const loginForm = await readFile('src/auth/LoginForm.tsx', 'utf8')
+  assert.match(loginPage, /<LoginForm/)
+  assert.match(loginForm, /login\(email, password\)/)
+  assert.match(loginForm, /to="\/forgot-password"/)
   assert.doesNotMatch(loginPage, /手机号|短信|验证码/)
-  assert.match(registerPage, /fetchAuthCapabilities/)
+  assert.match(registerPage, /useAuthCapabilities/)
   assert.match(registerPage, /capability === 'open' && !submitted/)
   assert.match(verifyPage, /consumeActionToken/)
   assert.match(verifyPage, /useLayoutEffect/)
@@ -380,8 +382,8 @@ test('auth routes and pages are mounted without the legacy storage token contrac
   assert.match(accountMenu, /logoutSession\(\)/)
   assert.match(securityPage, /to="\/account\/security\/password"/)
   assert.match(securityPage, /logoutSession\(\)/)
-  assert.match(welcomePage, /fetchAuthCapabilities/)
-  assert.match(welcomePage, /to="\/register"/)
+  assert.match(loginForm, /fetchAuthCapabilities/)
+  assert.match(loginForm, /capability === 'open'[\s\S]*to="\/register"/)
   // 注册守卫：门禁不再逐个登记 runner，test-frontend 用 glob 发现 scripts/*.test.*，
   // 本文件因此自动入闸。改为钉住发现机制——换回手工清单会让这条失败。
   assert.match(makefile, /node --test .*"scripts\/\*\.test\.ts" "scripts\/\*\.test\.mjs"/)

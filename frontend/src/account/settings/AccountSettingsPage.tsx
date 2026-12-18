@@ -10,7 +10,7 @@ import {
 	type UpdateSettingsBody,
 } from '../../api/client.ts'
 import StateNotice from '../../components/StateNotice.tsx'
-import { useShell } from '../../components/shellContext.ts'
+import { SegmentedControl } from '../../components/ui/SegmentedControl'
 import { openTelegramDeepLink } from '../../components/telegramBinding.ts'
 import AvailabilityEditor from '../../pages/settings/AvailabilityEditor.tsx'
 import {
@@ -94,8 +94,7 @@ function validateSection(
 
 export default function AccountSettingsPage() {
 	const navigate = useNavigate()
-	const { notify, retryTimezone } = useShell()
-	const { theme, setTheme } = useAccountCenter()
+	const { notify, invalidateTimezone, theme, setTheme } = useAccountCenter()
 	const [state, setState] = useState(initialSettingsControllerState)
 	const stateRef = useRef(state)
 	stateRef.current = state
@@ -145,7 +144,7 @@ export default function AccountSettingsPage() {
 								: 'Telegram 摘要已保存',
 				)
 				if (section === 'general') {
-					retryTimezone()
+					invalidateTimezone()
 				}
 			},
 			onFailure(section, message) {
@@ -163,7 +162,7 @@ export default function AccountSettingsPage() {
 				queueRef.current = null
 			}
 		}
-	}, [dispatchSynced, navigate, notify, retryTimezone])
+	}, [dispatchSynced, navigate, notify, invalidateTimezone])
 
 	useEffect(() => {
 		const seq = dispatchSynced({ type: 'LOAD_START' }).latestSeq
@@ -692,18 +691,9 @@ export default function AccountSettingsPage() {
 					<p className="sub">仅作用于当前浏览器，不会同步到其他设备。</p>
 				</div>
 				<div className="account-settings-theme-row">
-					<label>
-						<span>主题</span>
-						<select
-							value={theme}
-							onChange={(event) =>
-								setTheme(event.target.value === 'dark' ? 'dark' : 'light')
-							}
-						>
-							<option value="light">浅色</option>
-							<option value="dark">暗色</option>
-						</select>
-					</label>
+					<SegmentedControl aria-label="主题" value={theme}
+            options={[{ value: 'light', label: '浅色' }, { value: 'dark', label: '深色' }]}
+            onChange={value => setTheme(value === 'light' ? 'light' : 'dark')} />
 				</div>
 			</section>
 		</main>

@@ -1,12 +1,12 @@
 {
   "uid": "c4aee31c-a322-4a0b-b16d-ea1650b67e29",
-  "revision": 2,
+  "revision": 19,
   "id": "creative-first-entry",
   "kind": "feature",
   "assurance": "governed",
-  "state": "approved",
+  "state": "closed",
   "createdAt": "2026-12-16T11:58:09.081Z",
-  "updatedAt": "2026-12-18T04:45:23.584Z",
+  "updatedAt": "2026-12-18T10:12:59.777Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -28,8 +28,1062 @@
   },
   "approvalHistory": [],
   "revisions": [],
-  "verify": [],
-  "checkRuns": [],
+  "baseline": {
+    "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+    "at": "2026-12-18T06:46:26.539Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "0f0c9789d3bc516028961fc67796a9a8e6933c1d206069b4233b6ee702431d7a"
+    },
+    "preExisting": [
+      ".lti/snapshots/0f0c9789d3bc516028961fc67796a9a8e6933c1d206069b4233b6ee702431d7a.json"
+    ]
+  },
+  "verify": [
+    {
+      "by": "antigravity",
+      "at": "2026-12-18T07:31:25.038Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-b27e8323e751",
+            "status": "verified",
+            "evidence": "GuestCreativeHome.tsx + CreativeSidebarChrome.tsx + App.tsx; verified via creative-first-entry.test.ts (zero editor/* static imports) and Kettu live browser on / (59 network requests, 0 private APIs, 0 ReactFlow/3D/editor chunks)"
+          },
+          {
+            "criterionId": "AC-2803d059d750",
+            "status": "verified",
+            "evidence": "GuestHomeComposer.tsx + publicSamples.ts + ConfirmDialog; verified via Kettu live browser on / (sample prefill, custom ConfirmDialog cancel keeps draft, confirm replaces, 0 network writes)"
+          },
+          {
+            "criterionId": "AC-e117642cb6b8",
+            "status": "verified",
+            "evidence": "guestDraftStore.ts + session.ts + SignInDialog.tsx + HomeComposer.tsx + AuthenticatedRoot.tsx; verified via creative-first-entry.test.ts (anonymous retry keeps draft, logout/cross-account clears, zero URL/WebStorage) and Kettu live browser"
+          },
+          {
+            "criterionId": "AC-711addb66a5a",
+            "status": "verified",
+            "evidence": "LoginForm.tsx (useAuthCapabilities fail-closed) + SignInDialog.tsx + LoginPage.tsx + RegisterPage.tsx + GuestHomeComposer.tsx (image onError fallback); verified via auth.test.ts and Kettu live browser (/login and SignInDialog hide registration when capabilities unavailable)"
+          },
+          {
+            "criterionId": "AC-f5259a177ed5",
+            "status": "verified",
+            "evidence": "App.tsx (RootEntry, AnonymousEntry) + VerifyEmailPage.tsx (/creative) + routing/routes.ts; verified via creative-first-entry.test.ts, auth.test.ts, and independent reviewer audit"
+          },
+          {
+            "criterionId": "AC-2f6039b4d5bd",
+            "status": "verified",
+            "evidence": "App.tsx (restoring gate + RequireAuth) + routing/routes.ts (sanitizeReturnTo segment allowlist, blocks external URLs, //, CRLF/backslash, #token=/?token=, unknown subpaths); verified via creative-first-entry.test.ts and auth.test.ts"
+          },
+          {
+            "criterionId": "AC-84b2625f92cb",
+            "status": "verified",
+            "evidence": "App.tsx (RequireAuth pathname+search+hash + 6 explicit LegacyCrmRedirect preserving search/hash/state) + CalendarPage.tsx & urlState.ts (isCalendarPath); verified via creative-first-entry.test.ts, schedule.test.ts, prototype-contract.test.mjs"
+          },
+          {
+            "criterionId": "AC-0f0fcc5679b3",
+            "status": "verified",
+            "evidence": "AuthenticatedRoot.tsx + AppShell.tsx (6 CRM nav items + desktop jump + mobile AccountMenu jump) + CreativeLayout.tsx/AppSidebar.tsx + AccountCenterLayout.tsx + AccountSettingsPage.tsx (invalidateTimezone); verified via account-center.test.ts, shoot-planning.test.ts, v1-hardening.test.ts, and zero forbidden terminology scan"
+          },
+          {
+            "criterionId": "AC-4f6251718ee2",
+            "status": "verified",
+            "evidence": "session.ts + AuthenticatedRoot.tsx (logout clears guestDraftStore & resets AccountOrigin) + CreativeLayout.tsx (non-portal drawer respects navigationBlocked); verified via creative-first-entry.test.ts and reviewer diff audit"
+          },
+          {
+            "criterionId": "AC-de0db00b6fe0",
+            "status": "verified",
+            "evidence": "App.tsx + routing/routes.ts (preserves /verify-email, /reset-password, /shared/plans/:token, /privacy, /oauth/consent?request=..., /shoot-plans/*); verified via auth.test.ts, plan-share.test.ts, creative-first-entry.test.ts"
+          },
+          {
+            "criterionId": "AC-bb5433f54140",
+            "status": "verified",
+            "evidence": "index.html + themeStore.ts + ThemeProvider.tsx + index.css + WorkspacePage.tsx (.cc-header theme switch) + CanvasView.tsx (4 themed draws) + darkroom locks (.cc-scene-editor/.cc-image-editor/.v-stage); verified via creative-first-entry.test.ts, Kettu live browser dark/light checks, and Codex Chrome contrast audit (B1/B2 fixed)"
+          },
+          {
+            "criterionId": "AC-591bfcd0db65",
+            "status": "verified",
+            "evidence": "HomePage.tsx (empty-account SampleCards + retry error state + 16:10 covers + asset +参考) + HomeComposer.tsx (StrictMode-safe draft handoff without overwriting active HomeStart); verified via creative-home-start.test.ts and reviewer audit"
+          },
+          {
+            "criterionId": "AC-bcbe625b5b21",
+            "status": "verified",
+            "evidence": "index.css + sidebar.css + dashboardV2.css + calendar.css + v1-hardening.css + motion.css; verified via app-shell-layout.test.mjs, dashboard-v2-layout.test.mjs, v1-hardening.test.ts, Kettu browser (1440x900 8px/14px sheet, 390x844 0px full-bleed & drawer), and Codex 32/32 CRM route checks"
+          },
+          {
+            "criterionId": "AC-13856e4578e8",
+            "status": "verified",
+            "evidence": "index.css + components/ui/{GlideScope,SegmentedControl,SelectField,ui.css} + Picker.tsx + AuthPageShell.tsx + AppShell.tsx; verified via zero native <select> scan across creative-canvas/pages/components/account, dark/light contrast verification (topbar 16.16:1, avatar 11.90:1), and Kettu browser screenshots"
+          },
+          {
+            "criterionId": "AC-e404accf4517",
+            "status": "verified",
+            "evidence": "LibraryDrawer.tsx + CanvasView.tsx + viewer.css (scale press physics, .v-stage darkroom lock) + outline.css; verified via creative-canvas-* & creative-assets* unit tests (1902/1902 pass) and independent reviewer zero-regression audit"
+          },
+          {
+            "criterionId": "AC-30f5214730e9",
+            "status": "verified",
+            "evidence": "Full 1902/1902 make test-frontend + backend-check + frontend-check + generate-check + npm run build pass, plus independent read-only Reviewer line-by-line audit of all 16 core business pages/components confirming zero unauthorized business logic changes or feature deletions"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "review",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "13/13 tasks completed in LTI worktree; independent heterogeneous read-only Spec+Code review caught 2 Blockers (dark CRM topbar/avatar token overrides, light canvas/home hardcoded colors) + 7 Majors + minor polish including custom ConfirmDialog, all fixed and re-verified; lti verify --run 4/4 checks passed (backend-check, frontend-check, frontend-test 1902/1902, generate-check) + npm run build passed + Kettu browser dark/light desktop/mobile verified; zero native <select>, zero forbidden terminology, zero unauthorized business logic changes; awaiting Owner acceptance and live-backend/commercial sample photography confirmation before production release.",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "c75d5fa1b07edf2c2f165e2a199501f04766f2be7fff2e143f188c6f46bb36cd"
+      }
+    },
+    {
+      "by": "antigravity",
+      "at": "2026-12-18T08:38:39.024Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-b27e8323e751",
+            "status": "verified",
+            "evidence": "GuestCreativeHome.tsx + CreativeSidebarChrome.tsx + App.tsx; verified via creative-first-entry.test.ts (zero editor/* static imports) and Kettu live browser on / (59 network requests, 0 private APIs, 0 ReactFlow/3D/editor chunks)"
+          },
+          {
+            "criterionId": "AC-2803d059d750",
+            "status": "verified",
+            "evidence": "GuestHomeComposer.tsx + publicSamples.ts (3 production-cleared /marketing/{work-1,work-2,hero-studio}.jpg editorial visual cards with onError fallback) + ConfirmDialog; verified via Kettu live browser dark/light screenshots"
+          },
+          {
+            "criterionId": "AC-e117642cb6b8",
+            "status": "verified",
+            "evidence": "guestDraftStore.ts + session.ts + SignInDialog.tsx + HomeComposer.tsx + AuthenticatedRoot.tsx; verified via creative-first-entry.test.ts (anonymous retry keeps draft, logout/cross-account clears, zero URL/WebStorage) and Kettu live browser"
+          },
+          {
+            "criterionId": "AC-711addb66a5a",
+            "status": "verified",
+            "evidence": "LoginForm.tsx (useAuthCapabilities fail-closed) + SignInDialog.tsx + LoginPage.tsx + RegisterPage.tsx + GuestHomeComposer.tsx (image onError fallback); verified via auth.test.ts and Kettu live browser (/login and SignInDialog hide registration when capabilities unavailable)"
+          },
+          {
+            "criterionId": "AC-f5259a177ed5",
+            "status": "verified",
+            "evidence": "App.tsx (RootEntry, AnonymousEntry) + VerifyEmailPage.tsx (/creative) + routing/routes.ts; verified via creative-first-entry.test.ts, auth.test.ts, and independent reviewer audit"
+          },
+          {
+            "criterionId": "AC-2f6039b4d5bd",
+            "status": "verified",
+            "evidence": "App.tsx (restoring gate + RequireAuth) + routing/routes.ts (sanitizeReturnTo segment allowlist, blocks external URLs, //, CRLF/backslash, #token=/?token=, unknown subpaths); verified via creative-first-entry.test.ts and auth.test.ts"
+          },
+          {
+            "criterionId": "AC-84b2625f92cb",
+            "status": "verified",
+            "evidence": "App.tsx (RequireAuth pathname+search+hash + 6 explicit LegacyCrmRedirect preserving search/hash/state) + CalendarPage.tsx & urlState.ts (isCalendarPath); verified via creative-first-entry.test.ts, schedule.test.ts, prototype-contract.test.mjs"
+          },
+          {
+            "criterionId": "AC-0f0fcc5679b3",
+            "status": "verified",
+            "evidence": "AuthenticatedRoot.tsx + AppShell.tsx (6 CRM nav items + desktop jump + mobile AccountMenu jump) + CreativeLayout.tsx/AppSidebar.tsx + AccountCenterLayout.tsx + AccountSettingsPage.tsx (invalidateTimezone); verified via account-center.test.ts, shoot-planning.test.ts, v1-hardening.test.ts, and zero forbidden terminology scan"
+          },
+          {
+            "criterionId": "AC-4f6251718ee2",
+            "status": "verified",
+            "evidence": "session.ts + AuthenticatedRoot.tsx (logout clears guestDraftStore & resets AccountOrigin) + CreativeLayout.tsx (non-portal drawer respects navigationBlocked); verified via creative-first-entry.test.ts and reviewer diff audit"
+          },
+          {
+            "criterionId": "AC-de0db00b6fe0",
+            "status": "verified",
+            "evidence": "App.tsx + routing/routes.ts (preserves /verify-email, /reset-password, /shared/plans/:token, /privacy, /oauth/consent?request=..., /shoot-plans/*); verified via auth.test.ts, plan-share.test.ts, creative-first-entry.test.ts"
+          },
+          {
+            "criterionId": "AC-bb5433f54140",
+            "status": "verified",
+            "evidence": "index.html + themeStore.ts + ThemeProvider.tsx + ThemeGlyph.tsx + index.css + WorkspacePage.tsx (.cc-header borderless circular theme pill + 0.5px divider) + CanvasView.tsx (4 themed draws) + darkroom locks; verified via creative-first-entry.test.ts and Playwright Canvas Light/Dark + Kettu live screenshots"
+          },
+          {
+            "criterionId": "AC-591bfcd0db65",
+            "status": "verified",
+            "evidence": "HomePage.tsx (empty-account SampleCards + retry error state + 16:10 covers + asset +参考) + HomeComposer.tsx (StrictMode-safe draft handoff without overwriting active HomeStart); verified via creative-home-start.test.ts and reviewer audit"
+          },
+          {
+            "criterionId": "AC-bcbe625b5b21",
+            "status": "verified",
+            "evidence": "index.css + sidebar.css + dashboardV2.css + calendar.css + v1-hardening.css + motion.css; verified via app-shell-layout.test.mjs, dashboard-v2-layout.test.mjs, v1-hardening.test.ts, Kettu browser (1440x900 8px/14px sheet, 390x844 0px full-bleed & drawer), and Codex 32/32 CRM route checks"
+          },
+          {
+            "criterionId": "AC-13856e4578e8",
+            "status": "verified",
+            "evidence": "index.css + components/ui/{GlideScope,SegmentedControl,SelectField,ui.css} + SignInDialog.tsx (Flex brand header, flush close, contextual draft copy, inline forgot-password) + Picker.tsx + AuthPageShell.tsx + AppShell.tsx (same-row brand/fold, 40px aligned footer); verified via 0 native <select> scan and Kettu/Playwright dark & light screenshots"
+          },
+          {
+            "criterionId": "AC-e404accf4517",
+            "status": "verified",
+            "evidence": "LibraryDrawer.tsx + CanvasView.tsx + viewer.css (scale press physics, .v-stage darkroom lock) + outline.css; verified via creative-canvas-* & creative-assets* unit tests (1902/1902 pass) and independent reviewer zero-regression audit"
+          },
+          {
+            "criterionId": "AC-30f5214730e9",
+            "status": "verified",
+            "evidence": "Full 1902/1902 make test-frontend + backend-check + frontend-check + generate-check + npm run build pass, plus independent read-only Reviewer line-by-line audit of all 16 core business pages/components confirming zero unauthorized business logic changes or feature deletions"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "review",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "gemini-4-neon (xhigh) full-site Lovart+Kettu UI & motion overhaul completed across all 7 zones (fixing canvas header button border, Guest Home editorial photography cards & sidebar footer, SignInDialog Flex brand header, CRM single-row sidebar head & 6 modules, Account Center, and shared ui.css primitives); independently verified via Kettu live browser & Playwright dark/light screenshots (0 console errors, 0 private APIs on /, 0 native selects, 0 forbidden words) plus fresh lti verify --run 4/4 pass and npm run build pass.",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "1720a141dbaf59b1420b7920b091e4ad516c44ba158aa1b410f4922aa4834684"
+      }
+    },
+    {
+      "by": "antigravity",
+      "at": "2026-12-18T09:21:59.469Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-b27e8323e751",
+            "status": "verified",
+            "evidence": "GuestCreativeHome.tsx + CreativeSidebarChrome.tsx + App.tsx; verified via creative-first-entry.test.ts (zero editor/* static imports) and Kettu live browser on / (59 network requests, 0 private APIs, 0 ReactFlow/3D/editor chunks)"
+          },
+          {
+            "criterionId": "AC-2803d059d750",
+            "status": "verified",
+            "evidence": "GuestHomeComposer.tsx + publicSamples.ts (3 production-cleared /marketing/{work-1,work-2,hero-studio}.jpg editorial visual cards with onError fallback) + ConfirmDialog; verified via Kettu live browser dark/light screenshots"
+          },
+          {
+            "criterionId": "AC-e117642cb6b8",
+            "status": "verified",
+            "evidence": "guestDraftStore.ts + session.ts + SignInDialog.tsx + HomeComposer.tsx + AuthenticatedRoot.tsx; verified via creative-first-entry.test.ts (anonymous retry keeps draft, logout/cross-account clears, zero URL/WebStorage) and Kettu live browser"
+          },
+          {
+            "criterionId": "AC-711addb66a5a",
+            "status": "verified",
+            "evidence": "LoginForm.tsx (useAuthCapabilities fail-closed) + SignInDialog.tsx + LoginPage.tsx + RegisterPage.tsx + GuestHomeComposer.tsx (image onError fallback); verified via auth.test.ts and Kettu live browser (/login and SignInDialog hide registration when capabilities unavailable)"
+          },
+          {
+            "criterionId": "AC-f5259a177ed5",
+            "status": "verified",
+            "evidence": "App.tsx (RootEntry, AnonymousEntry) + VerifyEmailPage.tsx (/creative) + routing/routes.ts; verified via creative-first-entry.test.ts, auth.test.ts, and independent reviewer audit"
+          },
+          {
+            "criterionId": "AC-2f6039b4d5bd",
+            "status": "verified",
+            "evidence": "App.tsx (restoring gate + RequireAuth) + routing/routes.ts (sanitizeReturnTo segment allowlist, blocks external URLs, //, CRLF/backslash, #token=/?token=, unknown subpaths); verified via creative-first-entry.test.ts and auth.test.ts"
+          },
+          {
+            "criterionId": "AC-84b2625f92cb",
+            "status": "verified",
+            "evidence": "App.tsx (RequireAuth pathname+search+hash + 6 explicit LegacyCrmRedirect preserving search/hash/state) + CalendarPage.tsx & urlState.ts (isCalendarPath); verified via creative-first-entry.test.ts, schedule.test.ts, prototype-contract.test.mjs"
+          },
+          {
+            "criterionId": "AC-0f0fcc5679b3",
+            "status": "verified",
+            "evidence": "AuthenticatedRoot.tsx + AppShell.tsx (6 CRM nav items + desktop jump + mobile AccountMenu jump) + CreativeLayout.tsx/AppSidebar.tsx + AccountCenterLayout.tsx + AccountSettingsPage.tsx (invalidateTimezone); verified via account-center.test.ts, shoot-planning.test.ts, v1-hardening.test.ts, and zero forbidden terminology scan"
+          },
+          {
+            "criterionId": "AC-4f6251718ee2",
+            "status": "verified",
+            "evidence": "session.ts + AuthenticatedRoot.tsx (logout clears guestDraftStore & resets AccountOrigin) + CreativeLayout.tsx (non-portal drawer respects navigationBlocked); verified via creative-first-entry.test.ts and reviewer diff audit"
+          },
+          {
+            "criterionId": "AC-de0db00b6fe0",
+            "status": "verified",
+            "evidence": "App.tsx + routing/routes.ts (preserves /verify-email, /reset-password, /shared/plans/:token, /privacy, /oauth/consent?request=..., /shoot-plans/*); verified via auth.test.ts, plan-share.test.ts, creative-first-entry.test.ts"
+          },
+          {
+            "criterionId": "AC-bb5433f54140",
+            "status": "verified",
+            "evidence": "index.html + themeStore.ts + ThemeProvider.tsx + ThemeGlyph.tsx + index.css + WorkspacePage.tsx (.cc-header borderless circular theme pill + 0.5px divider) + CanvasView.tsx (4 themed draws) + darkroom locks; verified via creative-first-entry.test.ts and Playwright Canvas Light/Dark + Kettu live screenshots"
+          },
+          {
+            "criterionId": "AC-591bfcd0db65",
+            "status": "verified",
+            "evidence": "HomePage.tsx (empty-account SampleCards + retry error state + 16:10 covers + asset +参考) + HomeComposer.tsx (StrictMode-safe draft handoff without overwriting active HomeStart); verified via creative-home-start.test.ts and reviewer audit"
+          },
+          {
+            "criterionId": "AC-bcbe625b5b21",
+            "status": "verified",
+            "evidence": "index.css + sidebar.css + dashboardV2.css + calendar.css + v1-hardening.css + motion.css; verified via app-shell-layout.test.mjs, dashboard-v2-layout.test.mjs, v1-hardening.test.ts, Kettu browser (1440x900 8px/14px sheet, 390x844 0px full-bleed & drawer), and Codex 32/32 CRM route checks"
+          },
+          {
+            "criterionId": "AC-13856e4578e8",
+            "status": "verified",
+            "evidence": "index.css + components/ui/{GlideScope,SegmentedControl,SelectField,ui.css} + SignInDialog.tsx (Flex brand header, flush close, contextual draft copy, inline forgot-password) + Picker.tsx + AuthPageShell.tsx + AppShell.tsx (same-row brand/fold, 40px aligned footer); verified via 0 native <select> scan and Kettu/Playwright dark & light screenshots"
+          },
+          {
+            "criterionId": "AC-e404accf4517",
+            "status": "verified",
+            "evidence": "LibraryDrawer.tsx + CanvasView.tsx + viewer.css (scale press physics, .v-stage darkroom lock, zero fullscreen backdrop-filter, 340px panel) + outline.css + cards.css + assets.css + ui.css (zero permanent will-change) + pages.ts/AppShell.tsx/App.tsx (hover preload + route Suspense); verified via creative-canvas-* & creative-assets* unit tests (1902/1902 pass), CDP LayerTree (13->7 layers, 0 BackdropFilter/permanent WillChange), and creative-assets.e2e.mjs (AC-01/long-content/AC-09/viewer-image-zoom/viewer-performance-* all pass)"
+          },
+          {
+            "criterionId": "AC-30f5214730e9",
+            "status": "verified",
+            "evidence": "Full 1902/1902 make test-frontend + backend-check + frontend-check + generate-check + npm run build pass, independent read-only Reviewer audit of 16 core pages, plus performance & browser regression audit (CDP LayerTree + creative-assets/canvas-viewport/canvas-outline/library-baseline E2E) confirming zero regressions"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "review",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "Round 3 performance & browser regression audit: verified asset viewer preview->original pipeline untouched and 6K zoom sharp; removed fullscreen backdrop-filter on .viewer-back/.overlay, per-tile card badge blur, and permanent will-change on SegmentedControl/GlideScope (CDP LayerTree 13->7, 0 BackdropFilter/permanent WillChange); restored 340px viewer panel, AssetBrowser layout toggle & star alignment, AppShell/pages.ts hover preloading and route-level CreativeLayout Suspense; AC-01/long-content/AC-09/viewer-image-zoom/viewer-performance-* E2E pass and 4/4 lti checks (1902/1902 tests) + build pass.",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "7106433b8b5d8da276cff225eae403bc76290ed7106e7a7cd5584a850b63a1c9"
+      }
+    },
+    {
+      "by": "antigravity",
+      "at": "2026-12-18T09:41:32.076Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-b27e8323e751",
+            "status": "verified",
+            "evidence": "GuestCreativeHome.tsx + CreativeSidebarChrome.tsx + App.tsx; verified via creative-first-entry.test.ts (zero editor/* static imports) and Kettu live browser on / (59 network requests, 0 private APIs, 0 ReactFlow/3D/editor chunks)"
+          },
+          {
+            "criterionId": "AC-2803d059d750",
+            "status": "verified",
+            "evidence": "GuestHomeComposer.tsx + publicSamples.ts (3 production-cleared /marketing/{work-1,work-2,hero-studio}.jpg editorial visual cards with onError fallback) + ConfirmDialog; verified via Kettu live browser dark/light screenshots"
+          },
+          {
+            "criterionId": "AC-e117642cb6b8",
+            "status": "verified",
+            "evidence": "guestDraftStore.ts + session.ts + SignInDialog.tsx + HomeComposer.tsx + AuthenticatedRoot.tsx; verified via creative-first-entry.test.ts (anonymous retry keeps draft, logout/cross-account clears, zero URL/WebStorage) and Kettu live browser"
+          },
+          {
+            "criterionId": "AC-711addb66a5a",
+            "status": "verified",
+            "evidence": "LoginForm.tsx (useAuthCapabilities fail-closed) + SignInDialog.tsx + LoginPage.tsx + RegisterPage.tsx + GuestHomeComposer.tsx (image onError fallback); verified via auth.test.ts and Kettu live browser (/login and SignInDialog hide registration when capabilities unavailable)"
+          },
+          {
+            "criterionId": "AC-f5259a177ed5",
+            "status": "verified",
+            "evidence": "App.tsx (RootEntry, AnonymousEntry) + VerifyEmailPage.tsx (/creative) + routing/routes.ts; verified via creative-first-entry.test.ts, auth.test.ts, and independent reviewer audit"
+          },
+          {
+            "criterionId": "AC-2f6039b4d5bd",
+            "status": "verified",
+            "evidence": "App.tsx (restoring gate + RequireAuth) + routing/routes.ts (sanitizeReturnTo segment allowlist, blocks external URLs, //, CRLF/backslash, #token=/?token=, unknown subpaths); verified via creative-first-entry.test.ts and auth.test.ts"
+          },
+          {
+            "criterionId": "AC-84b2625f92cb",
+            "status": "verified",
+            "evidence": "App.tsx (RequireAuth pathname+search+hash + 6 explicit LegacyCrmRedirect preserving search/hash/state) + CalendarPage.tsx & urlState.ts (isCalendarPath); verified via creative-first-entry.test.ts, schedule.test.ts, prototype-contract.test.mjs"
+          },
+          {
+            "criterionId": "AC-0f0fcc5679b3",
+            "status": "verified",
+            "evidence": "AuthenticatedRoot.tsx + AppShell.tsx (6 CRM nav items + desktop jump + mobile AccountMenu jump) + CreativeLayout.tsx/AppSidebar.tsx + AccountCenterLayout.tsx + AccountSettingsPage.tsx (invalidateTimezone); verified via account-center.test.ts, shoot-planning.test.ts, v1-hardening.test.ts, and zero forbidden terminology scan"
+          },
+          {
+            "criterionId": "AC-4f6251718ee2",
+            "status": "verified",
+            "evidence": "session.ts + AuthenticatedRoot.tsx (logout clears guestDraftStore & resets AccountOrigin) + CreativeLayout.tsx (non-portal drawer respects navigationBlocked); verified via creative-first-entry.test.ts and reviewer diff audit"
+          },
+          {
+            "criterionId": "AC-de0db00b6fe0",
+            "status": "verified",
+            "evidence": "App.tsx + routing/routes.ts (preserves /verify-email, /reset-password, /shared/plans/:token, /privacy, /oauth/consent?request=..., /shoot-plans/*); verified via auth.test.ts, plan-share.test.ts, creative-first-entry.test.ts"
+          },
+          {
+            "criterionId": "AC-bb5433f54140",
+            "status": "verified",
+            "evidence": "index.html + themeStore.ts + ThemeProvider.tsx + ThemeGlyph.tsx + index.css + WorkspacePage.tsx (.cc-header borderless circular theme pill + 0.5px divider) + CanvasView.tsx (4 themed draws) + darkroom locks; verified via creative-first-entry.test.ts and Playwright Canvas Light/Dark + Kettu live screenshots"
+          },
+          {
+            "criterionId": "AC-591bfcd0db65",
+            "status": "verified",
+            "evidence": "HomePage.tsx (empty-account SampleCards + retry error state + 16:10 covers + asset +参考) + HomeComposer.tsx (StrictMode-safe draft handoff without overwriting active HomeStart); verified via creative-home-start.test.ts and reviewer audit"
+          },
+          {
+            "criterionId": "AC-bcbe625b5b21",
+            "status": "verified",
+            "evidence": "index.css + sidebar.css + dashboardV2.css + calendar.css + v1-hardening.css + motion.css; verified via app-shell-layout.test.mjs, dashboard-v2-layout.test.mjs, v1-hardening.test.ts, Kettu browser (1440x900 8px/14px sheet, 390x844 0px full-bleed & drawer), and Codex 32/32 CRM route checks"
+          },
+          {
+            "criterionId": "AC-13856e4578e8",
+            "status": "verified",
+            "evidence": "index.css + components/ui/{GlideScope,SegmentedControl,SelectField,ui.css} + SignInDialog.tsx (Flex brand header, flush close, contextual draft copy, inline forgot-password) + Picker.tsx + AuthPageShell.tsx + AppShell.tsx (same-row brand/fold, 40px aligned footer); verified via 0 native <select> scan and Kettu/Playwright dark & light screenshots"
+          },
+          {
+            "criterionId": "AC-e404accf4517",
+            "status": "verified",
+            "evidence": "LibraryDrawer.tsx + CanvasView.tsx + viewer.css (scale press physics, .v-stage darkroom lock, zero fullscreen backdrop-filter, 340px panel) + outline.css + cards.css + assets.css + character.css + CharacterFields.tsx + AssetBrowser.tsx + AssetsPage.tsx (single-row compound capsule character filters, promoted CTA, IP/work active pills, dual-theme modal) + ui.css (zero permanent will-change) + pages.ts/AppShell.tsx/App.tsx (hover preload + route Suspense); verified via 1902/1902 unit tests, CDP LayerTree (13->7 layers), creative-character-cards.e2e.mjs, creative-assets.e2e.mjs, and dark/light browser screenshots"
+          },
+          {
+            "criterionId": "AC-30f5214730e9",
+            "status": "verified",
+            "evidence": "Full 1902/1902 make test-frontend + backend-check + frontend-check + generate-check + npm run build pass, independent read-only Reviewer audit of 16 core pages, plus performance & browser regression audit (CDP LayerTree + creative-assets/canvas-viewport/canvas-outline/library-baseline E2E) confirming zero regressions"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "review",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "Round 4 Character Card library UI redesign: moved 新建角色卡 out of left-of-heading slot to right-aligned monochrome pill CTA on character bar (subtle filter chip elsewhere); replaced 3-row stacked IP/work raw form with single-row 32px compound capsule filters (inline label + input + hairline divider + candidate picker, Enter submits); added IP/work active pills and hid empty al-pills row; upgraded character.css and .al-pill to Kettu dual-theme tokens. Verified via dark/light screenshots (0px overflow, 44px bar), creative-character-cards.e2e.mjs pass, AC-01/long-content/AC-09 pass, and 4/4 lti checks (1902/1902 tests) + build pass.",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "387923a67cfe91aa07f8806aabc3057466ad96670c30b5d6978ce4898334f069"
+      }
+    },
+    {
+      "by": "antigravity",
+      "at": "2026-12-18T09:55:33.032Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-b27e8323e751",
+            "status": "verified",
+            "evidence": "GuestCreativeHome.tsx + CreativeSidebarChrome.tsx + App.tsx; verified via creative-first-entry.test.ts (zero editor/* static imports) and Kettu live browser on / (59 network requests, 0 private APIs, 0 ReactFlow/3D/editor chunks)"
+          },
+          {
+            "criterionId": "AC-2803d059d750",
+            "status": "verified",
+            "evidence": "GuestHomeComposer.tsx + publicSamples.ts (3 production-cleared /marketing/{work-1,work-2,hero-studio}.jpg editorial visual cards with onError fallback) + ConfirmDialog; verified via Kettu live browser dark/light screenshots"
+          },
+          {
+            "criterionId": "AC-e117642cb6b8",
+            "status": "verified",
+            "evidence": "guestDraftStore.ts + session.ts + SignInDialog.tsx + HomeComposer.tsx + AuthenticatedRoot.tsx; verified via creative-first-entry.test.ts (anonymous retry keeps draft, logout/cross-account clears, zero URL/WebStorage) and Kettu live browser"
+          },
+          {
+            "criterionId": "AC-711addb66a5a",
+            "status": "verified",
+            "evidence": "LoginForm.tsx (useAuthCapabilities fail-closed) + SignInDialog.tsx + LoginPage.tsx + RegisterPage.tsx + GuestHomeComposer.tsx (image onError fallback); verified via auth.test.ts and Kettu live browser (/login and SignInDialog hide registration when capabilities unavailable)"
+          },
+          {
+            "criterionId": "AC-f5259a177ed5",
+            "status": "verified",
+            "evidence": "App.tsx (RootEntry, AnonymousEntry) + VerifyEmailPage.tsx (/creative) + routing/routes.ts; verified via creative-first-entry.test.ts, auth.test.ts, and independent reviewer audit"
+          },
+          {
+            "criterionId": "AC-2f6039b4d5bd",
+            "status": "verified",
+            "evidence": "App.tsx (restoring gate + RequireAuth) + routing/routes.ts (sanitizeReturnTo segment allowlist, blocks external URLs, //, CRLF/backslash, #token=/?token=, unknown subpaths); verified via creative-first-entry.test.ts and auth.test.ts"
+          },
+          {
+            "criterionId": "AC-84b2625f92cb",
+            "status": "verified",
+            "evidence": "App.tsx (RequireAuth pathname+search+hash + 6 explicit LegacyCrmRedirect preserving search/hash/state) + CalendarPage.tsx & urlState.ts (isCalendarPath); verified via creative-first-entry.test.ts, schedule.test.ts, prototype-contract.test.mjs"
+          },
+          {
+            "criterionId": "AC-0f0fcc5679b3",
+            "status": "verified",
+            "evidence": "AuthenticatedRoot.tsx + AppShell.tsx (6 CRM nav items + desktop jump + mobile AccountMenu jump) + CreativeLayout.tsx/AppSidebar.tsx + AccountCenterLayout.tsx + AccountSettingsPage.tsx (invalidateTimezone); verified via account-center.test.ts, shoot-planning.test.ts, v1-hardening.test.ts, and zero forbidden terminology scan"
+          },
+          {
+            "criterionId": "AC-4f6251718ee2",
+            "status": "verified",
+            "evidence": "session.ts + AuthenticatedRoot.tsx (logout clears guestDraftStore & resets AccountOrigin) + CreativeLayout.tsx (non-portal drawer respects navigationBlocked); verified via creative-first-entry.test.ts and reviewer diff audit"
+          },
+          {
+            "criterionId": "AC-de0db00b6fe0",
+            "status": "verified",
+            "evidence": "App.tsx + routing/routes.ts (preserves /verify-email, /reset-password, /shared/plans/:token, /privacy, /oauth/consent?request=..., /shoot-plans/*); verified via auth.test.ts, plan-share.test.ts, creative-first-entry.test.ts"
+          },
+          {
+            "criterionId": "AC-bb5433f54140",
+            "status": "verified",
+            "evidence": "index.html + themeStore.ts + ThemeProvider.tsx + ThemeGlyph.tsx + index.css + WorkspacePage.tsx (.cc-header borderless circular theme pill + 0.5px divider) + CanvasView.tsx (4 themed draws) + darkroom locks; verified via creative-first-entry.test.ts and Playwright Canvas Light/Dark + Kettu live screenshots"
+          },
+          {
+            "criterionId": "AC-591bfcd0db65",
+            "status": "verified",
+            "evidence": "HomePage.tsx (empty-account SampleCards + retry error state + 16:10 covers + asset +参考) + HomeComposer.tsx (StrictMode-safe draft handoff without overwriting active HomeStart); verified via creative-home-start.test.ts and reviewer audit"
+          },
+          {
+            "criterionId": "AC-bcbe625b5b21",
+            "status": "verified",
+            "evidence": "index.css + sidebar.css + dashboardV2.css + calendar.css + v1-hardening.css + motion.css; verified via app-shell-layout.test.mjs, dashboard-v2-layout.test.mjs, v1-hardening.test.ts, Kettu browser (1440x900 8px/14px sheet, 390x844 0px full-bleed & drawer), and Codex 32/32 CRM route checks"
+          },
+          {
+            "criterionId": "AC-13856e4578e8",
+            "status": "verified",
+            "evidence": "index.css + components/ui/{GlideScope,SegmentedControl,SelectField,ui.css} + SignInDialog.tsx (Flex brand header, flush close, contextual draft copy, inline forgot-password) + Picker.tsx + AuthPageShell.tsx + AppShell.tsx (same-row brand/fold, 40px aligned footer); verified via 0 native <select> scan and Kettu/Playwright dark & light screenshots"
+          },
+          {
+            "criterionId": "AC-e404accf4517",
+            "status": "verified",
+            "evidence": "LibraryDrawer.tsx + CanvasView.tsx + viewer.css (scale press physics, .v-stage darkroom lock, zero fullscreen backdrop-filter, 340px panel) + outline.css + cards.css + assets.css + character.css + CharacterFields.tsx + AssetBrowser.tsx + AssetsPage.tsx (single-row compound capsule character filters, promoted CTA, IP/work active pills, dual-theme modal) + ui.css (zero permanent will-change) + pages.ts/AppShell.tsx/App.tsx (hover preload + route Suspense); verified via 1902/1902 unit tests, CDP LayerTree (13->7 layers), creative-character-cards.e2e.mjs, creative-assets.e2e.mjs, and dark/light browser screenshots"
+          },
+          {
+            "criterionId": "AC-30f5214730e9",
+            "status": "verified",
+            "evidence": "Full 1902/1902 make test-frontend + backend-check + frontend-check + generate-check + npm run build pass, independent read-only Reviewer audit of 16 core pages, plus performance & browser regression audit (CDP LayerTree + creative-assets/canvas-viewport/canvas-outline/library-baseline E2E) confirming zero regressions"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "review",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "Round 5 canvas dot grid calibration: increased React Flow <Background> size from 1 (r=0.5px, practically invisible) to 2 (r=1px matching prototype) and calibrated --cc-dot to rgb(255 255 255 / 18%) dark / rgb(18 18 26 / 20%) light. Verified via dark/light browser screenshots, creative-canvas-viewport.e2e.mjs 6/6 pass, and 4/4 lti checks (1902/1902 tests) + build pass.",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "d09fa097b2b6f12c606124eee0e519d5c61f313bb20d1b4437865aa04b7e4dc4"
+      }
+    },
+    {
+      "by": "antigravity",
+      "at": "2026-12-18T10:06:11.064Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-b27e8323e751",
+            "status": "verified",
+            "evidence": "GuestCreativeHome.tsx + CreativeSidebarChrome.tsx + App.tsx; verified via creative-first-entry.test.ts (zero editor/* static imports) and Kettu live browser on / (59 network requests, 0 private APIs, 0 ReactFlow/3D/editor chunks)"
+          },
+          {
+            "criterionId": "AC-2803d059d750",
+            "status": "verified",
+            "evidence": "GuestHomeComposer.tsx + publicSamples.ts (3 production-cleared /marketing/{work-1,work-2,hero-studio}.jpg editorial visual cards with onError fallback) + ConfirmDialog; verified via Kettu live browser dark/light screenshots"
+          },
+          {
+            "criterionId": "AC-e117642cb6b8",
+            "status": "verified",
+            "evidence": "guestDraftStore.ts + session.ts + SignInDialog.tsx + HomeComposer.tsx + AuthenticatedRoot.tsx; verified via creative-first-entry.test.ts (anonymous retry keeps draft, logout/cross-account clears, zero URL/WebStorage) and Kettu live browser"
+          },
+          {
+            "criterionId": "AC-711addb66a5a",
+            "status": "verified",
+            "evidence": "LoginForm.tsx (useAuthCapabilities fail-closed) + SignInDialog.tsx + LoginPage.tsx + RegisterPage.tsx + GuestHomeComposer.tsx (image onError fallback); verified via auth.test.ts and Kettu live browser (/login and SignInDialog hide registration when capabilities unavailable)"
+          },
+          {
+            "criterionId": "AC-f5259a177ed5",
+            "status": "verified",
+            "evidence": "App.tsx (RootEntry, AnonymousEntry) + VerifyEmailPage.tsx (/creative) + routing/routes.ts; verified via creative-first-entry.test.ts, auth.test.ts, and independent reviewer audit"
+          },
+          {
+            "criterionId": "AC-2f6039b4d5bd",
+            "status": "verified",
+            "evidence": "App.tsx (restoring gate + RequireAuth) + routing/routes.ts (sanitizeReturnTo segment allowlist, blocks external URLs, //, CRLF/backslash, #token=/?token=, unknown subpaths); verified via creative-first-entry.test.ts and auth.test.ts"
+          },
+          {
+            "criterionId": "AC-84b2625f92cb",
+            "status": "verified",
+            "evidence": "App.tsx (RequireAuth pathname+search+hash + 6 explicit LegacyCrmRedirect preserving search/hash/state) + CalendarPage.tsx & urlState.ts (isCalendarPath); verified via creative-first-entry.test.ts, schedule.test.ts, prototype-contract.test.mjs"
+          },
+          {
+            "criterionId": "AC-0f0fcc5679b3",
+            "status": "verified",
+            "evidence": "AuthenticatedRoot.tsx + AppShell.tsx (6 CRM nav items + desktop jump + mobile AccountMenu jump) + CreativeLayout.tsx/AppSidebar.tsx + AccountCenterLayout.tsx + AccountSettingsPage.tsx (invalidateTimezone); verified via account-center.test.ts, shoot-planning.test.ts, v1-hardening.test.ts, and zero forbidden terminology scan"
+          },
+          {
+            "criterionId": "AC-4f6251718ee2",
+            "status": "verified",
+            "evidence": "session.ts + AuthenticatedRoot.tsx (logout clears guestDraftStore & resets AccountOrigin) + CreativeLayout.tsx (non-portal drawer respects navigationBlocked); verified via creative-first-entry.test.ts and reviewer diff audit"
+          },
+          {
+            "criterionId": "AC-de0db00b6fe0",
+            "status": "verified",
+            "evidence": "App.tsx + routing/routes.ts (preserves /verify-email, /reset-password, /shared/plans/:token, /privacy, /oauth/consent?request=..., /shoot-plans/*); verified via auth.test.ts, plan-share.test.ts, creative-first-entry.test.ts"
+          },
+          {
+            "criterionId": "AC-bb5433f54140",
+            "status": "verified",
+            "evidence": "index.html + themeStore.ts + ThemeProvider.tsx + ThemeGlyph.tsx + index.css + WorkspacePage.tsx (.cc-header borderless circular theme pill + 0.5px divider) + CanvasView.tsx (4 themed draws) + darkroom locks; verified via creative-first-entry.test.ts and Playwright Canvas Light/Dark + Kettu live screenshots"
+          },
+          {
+            "criterionId": "AC-591bfcd0db65",
+            "status": "verified",
+            "evidence": "HomePage.tsx (empty-account SampleCards + retry error state + 16:10 covers + asset +参考) + HomeComposer.tsx (StrictMode-safe draft handoff without overwriting active HomeStart); verified via creative-home-start.test.ts and reviewer audit"
+          },
+          {
+            "criterionId": "AC-bcbe625b5b21",
+            "status": "verified",
+            "evidence": "index.css + sidebar.css + dashboardV2.css + calendar.css + v1-hardening.css + motion.css; verified via app-shell-layout.test.mjs, dashboard-v2-layout.test.mjs, v1-hardening.test.ts, Kettu browser (1440x900 8px/14px sheet, 390x844 0px full-bleed & drawer), and Codex 32/32 CRM route checks"
+          },
+          {
+            "criterionId": "AC-13856e4578e8",
+            "status": "verified",
+            "evidence": "index.css + components/ui/{GlideScope,SegmentedControl,SelectField,ui.css} + SignInDialog.tsx (Flex brand header, flush close, contextual draft copy, inline forgot-password) + Picker.tsx + AuthPageShell.tsx + AppShell.tsx (same-row brand/fold, 40px aligned footer); verified via 0 native <select> scan and Kettu/Playwright dark & light screenshots"
+          },
+          {
+            "criterionId": "AC-e404accf4517",
+            "status": "verified",
+            "evidence": "LibraryDrawer.tsx + CanvasView.tsx + viewer.css (scale press physics, .v-stage darkroom lock, zero fullscreen backdrop-filter, 340px panel) + outline.css + cards.css + assets.css + character.css + CharacterFields.tsx + AssetBrowser.tsx + AssetsPage.tsx (single-row compound capsule character filters, promoted CTA, IP/work active pills, dual-theme modal) + ui.css (zero permanent will-change) + pages.ts/AppShell.tsx/App.tsx (hover preload + route Suspense); verified via 1902/1902 unit tests, CDP LayerTree (13->7 layers), creative-character-cards.e2e.mjs, creative-assets.e2e.mjs, and dark/light browser screenshots"
+          },
+          {
+            "criterionId": "AC-30f5214730e9",
+            "status": "verified",
+            "evidence": "Full 1902/1902 make test-frontend + backend-check + frontend-check + generate-check + npm run build pass, independent read-only Reviewer audit of 16 core pages, plus performance & browser regression audit (CDP LayerTree + creative-assets/canvas-viewport/canvas-outline/library-baseline E2E) confirming zero regressions"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "review",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "Round 6 canvas new-node UX & race fix: deferred /versions read in NodeGenerationPanel while add_node is unconfirmed in outbox (localNodeIDs) or pending preview to eliminate transient 404 '创意内容不存在' sticking on new nodes; added defaultModelKeyForNode in generation.ts to auto-select first catalog model for unconfigured nodes (syncing parameter summary, empty node aspect ratio badge, edit/save/generate without ghost auto-saves and preserving withdrawn-model behavior). Verified via real Chromium 250ms-latency add_node regression, creative-generation.test.ts, creative-canvas-sync-stabilize.test.ts, and 4/4 lti checks (1902/1902 tests) + build pass.",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "a69f227de607ade8823f5d6cc57aa494f384b71045c72a37ec896a2766c1b7d2"
+      }
+    },
+    {
+      "by": "Samson Lee",
+      "at": "2026-12-18T10:12:48.203Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-b27e8323e751",
+            "status": "verified",
+            "evidence": "GuestCreativeHome.tsx + CreativeSidebarChrome.tsx + App.tsx; verified via creative-first-entry.test.ts (zero editor/* static imports) and Kettu live browser on / (59 network requests, 0 private APIs, 0 ReactFlow/3D/editor chunks)"
+          },
+          {
+            "criterionId": "AC-2803d059d750",
+            "status": "verified",
+            "evidence": "GuestHomeComposer.tsx + publicSamples.ts (3 production-cleared /marketing/{work-1,work-2,hero-studio}.jpg editorial visual cards with onError fallback) + ConfirmDialog; verified via Kettu live browser dark/light screenshots"
+          },
+          {
+            "criterionId": "AC-e117642cb6b8",
+            "status": "verified",
+            "evidence": "guestDraftStore.ts + session.ts + SignInDialog.tsx + HomeComposer.tsx + AuthenticatedRoot.tsx; verified via creative-first-entry.test.ts (anonymous retry keeps draft, logout/cross-account clears, zero URL/WebStorage) and Kettu live browser"
+          },
+          {
+            "criterionId": "AC-711addb66a5a",
+            "status": "verified",
+            "evidence": "LoginForm.tsx (useAuthCapabilities fail-closed) + SignInDialog.tsx + LoginPage.tsx + RegisterPage.tsx + GuestHomeComposer.tsx (image onError fallback); verified via auth.test.ts and Kettu live browser (/login and SignInDialog hide registration when capabilities unavailable)"
+          },
+          {
+            "criterionId": "AC-f5259a177ed5",
+            "status": "verified",
+            "evidence": "App.tsx (RootEntry, AnonymousEntry) + VerifyEmailPage.tsx (/creative) + routing/routes.ts; verified via creative-first-entry.test.ts, auth.test.ts, and independent reviewer audit"
+          },
+          {
+            "criterionId": "AC-2f6039b4d5bd",
+            "status": "verified",
+            "evidence": "App.tsx (restoring gate + RequireAuth) + routing/routes.ts (sanitizeReturnTo segment allowlist, blocks external URLs, //, CRLF/backslash, #token=/?token=, unknown subpaths); verified via creative-first-entry.test.ts and auth.test.ts"
+          },
+          {
+            "criterionId": "AC-84b2625f92cb",
+            "status": "verified",
+            "evidence": "App.tsx (RequireAuth pathname+search+hash + 6 explicit LegacyCrmRedirect preserving search/hash/state) + CalendarPage.tsx & urlState.ts (isCalendarPath); verified via creative-first-entry.test.ts, schedule.test.ts, prototype-contract.test.mjs"
+          },
+          {
+            "criterionId": "AC-0f0fcc5679b3",
+            "status": "verified",
+            "evidence": "AuthenticatedRoot.tsx + AppShell.tsx (6 CRM nav items + desktop jump + mobile AccountMenu jump) + CreativeLayout.tsx/AppSidebar.tsx + AccountCenterLayout.tsx + AccountSettingsPage.tsx (invalidateTimezone); verified via account-center.test.ts, shoot-planning.test.ts, v1-hardening.test.ts, and zero forbidden terminology scan"
+          },
+          {
+            "criterionId": "AC-4f6251718ee2",
+            "status": "verified",
+            "evidence": "session.ts + AuthenticatedRoot.tsx (logout clears guestDraftStore & resets AccountOrigin) + CreativeLayout.tsx (non-portal drawer respects navigationBlocked); verified via creative-first-entry.test.ts and reviewer diff audit"
+          },
+          {
+            "criterionId": "AC-de0db00b6fe0",
+            "status": "verified",
+            "evidence": "App.tsx + routing/routes.ts (preserves /verify-email, /reset-password, /shared/plans/:token, /privacy, /oauth/consent?request=..., /shoot-plans/*); verified via auth.test.ts, plan-share.test.ts, creative-first-entry.test.ts"
+          },
+          {
+            "criterionId": "AC-bb5433f54140",
+            "status": "verified",
+            "evidence": "index.html + themeStore.ts + ThemeProvider.tsx + ThemeGlyph.tsx + index.css (calibrated --cc-dot dark/light) + WorkspacePage.tsx (.cc-header borderless circular theme pill + 0.5px divider) + CanvasView.tsx (4 themed draws + size=2 dot grid matching prototype) + darkroom locks; verified via creative-first-entry.test.ts, creative-canvas-viewport.e2e.mjs 6/6, and Playwright Canvas Light/Dark + Kettu live screenshots"
+          },
+          {
+            "criterionId": "AC-591bfcd0db65",
+            "status": "verified",
+            "evidence": "HomePage.tsx (empty-account SampleCards + retry error state + 16:10 covers + asset +参考) + HomeComposer.tsx (StrictMode-safe draft handoff without overwriting active HomeStart); verified via creative-home-start.test.ts and reviewer audit"
+          },
+          {
+            "criterionId": "AC-bcbe625b5b21",
+            "status": "verified",
+            "evidence": "index.css + sidebar.css + dashboardV2.css + calendar.css + v1-hardening.css + motion.css; verified via app-shell-layout.test.mjs, dashboard-v2-layout.test.mjs, v1-hardening.test.ts, Kettu browser (1440x900 8px/14px sheet, 390x844 0px full-bleed & drawer), and Codex 32/32 CRM route checks"
+          },
+          {
+            "criterionId": "AC-13856e4578e8",
+            "status": "verified",
+            "evidence": "index.css + components/ui/{GlideScope,SegmentedControl,SelectField,ui.css} + SignInDialog.tsx (Flex brand header, flush close, contextual draft copy, inline forgot-password) + Picker.tsx + AuthPageShell.tsx + AppShell.tsx (same-row brand/fold, 40px aligned footer); verified via 0 native <select> scan and Kettu/Playwright dark & light screenshots"
+          },
+          {
+            "criterionId": "AC-e404accf4517",
+            "status": "verified",
+            "evidence": "LibraryDrawer.tsx + CanvasView.tsx + NodeGenerationPanel.tsx + generation.ts + creative-generation.test.ts (new-node optimistic outbox /versions race fix + default first model selection) + viewer.css (scale press physics, .v-stage darkroom lock, zero fullscreen backdrop-filter, 340px panel) + outline.css + cards.css + assets.css + character.css + CharacterFields.tsx + AssetBrowser.tsx + AssetsPage.tsx (single-row compound capsule character filters, promoted CTA, IP/work active pills, dual-theme modal) + ui.css (zero permanent will-change) + pages.ts/AppShell.tsx/App.tsx (hover preload + route Suspense); verified via 1902/1902 unit tests, CDP LayerTree (13->7 layers), creative-character-cards.e2e.mjs, creative-assets.e2e.mjs, delayed-add_node Chromium test, and dark/light browser screenshots"
+          },
+          {
+            "criterionId": "AC-30f5214730e9",
+            "status": "verified",
+            "evidence": "Full 1902/1902 make test-frontend + backend-check + frontend-check + generate-check + npm run build pass, independent read-only Reviewer audit of 16 core pages, plus performance & browser regression audit (CDP LayerTree + creative-assets/canvas-viewport/canvas-outline/library-baseline E2E) confirming zero regressions"
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "review",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "Owner 验收通过（复用第 6 轮新鲜技术快照 a69f227de607ade8）：创意空间设为默认主入口并落地全站 Lovart × Kettu 深浅双主题、CRM 路由拆分与视觉统一、0 原生下拉、性能回归与合成层清零、角色卡单行胶囊筛选重构、画布点阵校准、新建节点 404 时序修复及默认选中首个模型；4/4 项目门禁（1902/1902 前端单测）与多轮真实浏览器/E2E 回归全部通过，授权结案并合入 develop。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "a69f227de607ade8823f5d6cc57aa494f384b71045c72a37ec896a2766c1b7d2"
+      }
+    }
+  ],
+  "checkRuns": [
+    {
+      "id": "backend-check",
+      "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+      "exitCode": 0,
+      "at": "2026-12-18T07:27:38.911Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "61070048ee7d58f0168be0d3cd58a38af036500fcdd3574bc22d91fb1f9e8669",
+      "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+    },
+    {
+      "id": "frontend-check",
+      "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+      "exitCode": 0,
+      "at": "2026-12-18T07:27:52.821Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "61070048ee7d58f0168be0d3cd58a38af036500fcdd3574bc22d91fb1f9e8669",
+      "tail": "…(truncated)\n110 |   const m = node(id).locator('.cc-node-header .cc-node-meta')\n     `----\n  help: Consider removing this declaration.\n\n  ! eslint(no-unused-vars): Variable 'title' is declared but never used. Unused variables should start with a '_'.\n     ,-[scripts/creative-node-resize.e2e.mjs:118:7]\n 117 | })\n 118 | const title = (id) => node(id).locator('.cc-node-header h3').textContent()\n     :       ^^|^^\n     :         `-- 'title' is declared here\n 119 | const newIDs = async (before) => (await ids()).filter((id) => !before.includes(id))\n     `----\n  help: Consider removing this declaration.\n\n  ! eslint(no-unused-vars): Variable 'waitNew' is declared but never used. Unused variables should start with a '_'.\n     ,-[scripts/creative-node-resize.e2e.mjs:120:7]\n 119 | const newIDs = async (before) => (await ids()).filter((id) => !before.includes(id))\n 120 | const waitNew = async (before, n = 1) => {\n     :       ^^^|^^^\n     :          `-- 'waitNew' is declared here\n 121 |   for (let i = 0; i < 60; i++) {\n     `----\n  help: Consider removing this declaration.\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Move your React context(s) to a separate file.\n     ,-[src/creative-scene/panels/Properties.tsx:442:14]\n 441 | \n 442 | export const KeysContext = createContext<FieldKeys | null>(null)\n     :              ^^^^^^^^^^^\n 443 | \n     `----\n\n  ! eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'.\n       ,-[scripts/creative-scene.e2e.mjs:14707:7]\n 14706 | const wall = gid('wall')\n 14707 | const card = gid('card')\n       :       ^^|^\n       :         `-- 'card' is declared here\n 14708 | const markerOf = (n, frame, camera = camA, name = '') => ({ id: `smk_${String(n).padStart(21, '0')}`, name, frame, camera_object_id: camera })\n       `----\n  help: Consider removing this declaration.\n\nFound 27 warnings and 0 errors.\nFinished in 90ms on 985 files with 103 rules using 12 threads."
+    },
+    {
+      "id": "frontend-test",
+      "command": "make test-frontend",
+      "exitCode": 0,
+      "at": "2026-12-18T07:28:18.736Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "61070048ee7d58f0168be0d3cd58a38af036500fcdd3574bc22d91fb1f9e8669",
+      "tail": "…(truncated)\n stays bounded (0.427292ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.376334ms)\n(node:5322) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (33.819958ms)\n✔ reconnects resume from the caller cursor (1143.423208ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2167.667667ms)\n(node:5323) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (21.109042ms)\n✔ working windows count as active; idle hours around them collapse (6.874375ms)\n✔ overnight slots keep their hours active before the working window (10.687792ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (6.087375ms)\n✔ filtered-out slot types do not count as active (5.396666ms)\n✔ cancelled shoots are ignored unless explicitly shown (6.116458ms)\n✔ idle runs shorter than two hours do not collapse (5.25075ms)\n✔ segments cover the timeline and honour expanded keys (0.187125ms)\n✔ weekCollapseBandKey is stable across weeks (0.069333ms)\n✔ scale maps minutes through collapsed bands (0.192875ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.446ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (1.154125ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.738791ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.047959ms)\n✔ cross-month week headings disclose the month of each date (0.062666ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.374583ms)\nℹ tests 1902\nℹ suites 0\nℹ pass 1902\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 24764.858792"
+    },
+    {
+      "id": "generate-check",
+      "command": "make generate-check",
+      "exitCode": 0,
+      "at": "2026-12-18T07:28:22.673Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "61070048ee7d58f0168be0d3cd58a38af036500fcdd3574bc22d91fb1f9e8669",
+      "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [204.5ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/hdris.json frontend/src/creative-scene/hdris.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin\ncp -R backend/internal/creativescene/builtin_hdri_thumbnails frontend/src/creative-canvas/assets/builtin/hdri"
+    },
+    {
+      "id": "backend-check",
+      "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+      "exitCode": 0,
+      "at": "2026-12-18T08:36:19.624Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "b5ad247303f0853e3bd333e9c202005972a44bf186fafaa88e1d00dd095ef26f",
+      "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+    },
+    {
+      "id": "frontend-check",
+      "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+      "exitCode": 0,
+      "at": "2026-12-18T08:36:32.381Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "b5ad247303f0853e3bd333e9c202005972a44bf186fafaa88e1d00dd095ef26f",
+      "tail": "…(truncated)\nnts): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n    ,-[src/creative-canvas/editor/EgressNotice.tsx:56:17]\n 55 | // 让调用方把还没落盘的草稿存好。\n 56 | export function useEgressConsent(account: string) {\n    :                 ^^^^^^^^^^^^^^^^\n 57 |   const [ask, setAsk] = useState<Ask | null>(null)\n    `----\n\n  ! eslint(no-unused-vars): Identifier 'contentUnit' is imported but never used.\n   ,-[scripts/creative-scene-dope-sheet-playback.e2e.mjs:8:45]\n 7 | import { chromium } from 'playwright'\n 8 | import { applyOps, applyPatch, contentKeys, contentUnit, placementKeys, sceneUnitChannels, unitChannels } from '../src/creative-scene/state/apply.ts'\n   :                                             ^^^^^|^^^^^\n   :                                                  `-- 'contentUnit' is imported here\n 9 | import { changedUnits } from '../src/creative-scene/state/intents.ts'\n   `----\n  help: Consider removing this import.\n\n  ! eslint(no-unused-vars): Parameter 'path' is declared but never used. Unused parameters should start with a '_'.\n     ,-[scripts/agent-stop.e2e.mjs:320:22]\n 319 |       },\n 320 |       send: async ({ path, json, server }) => {\n     :                      ^^|^\n     :                        `-- 'path' is declared here\n 321 |         await gate\n     `----\n  help: Consider removing this parameter.\n\n  ! eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'.\n       ,-[scripts/creative-scene.e2e.mjs:14707:7]\n 14706 | const wall = gid('wall')\n 14707 | const card = gid('card')\n       :       ^^|^\n       :         `-- 'card' is declared here\n 14708 | const markerOf = (n, frame, camera = camA, name = '') => ({ id: `smk_${String(n).padStart(21, '0')}`, name, frame, camera_object_id: camera })\n       `----\n  help: Consider removing this declaration.\n\nFound 27 warnings and 0 errors.\nFinished in 98ms on 986 files with 103 rules using 12 threads."
+    },
+    {
+      "id": "frontend-test",
+      "command": "make test-frontend",
+      "exitCode": 0,
+      "at": "2026-12-18T08:36:57.725Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "b5ad247303f0853e3bd333e9c202005972a44bf186fafaa88e1d00dd095ef26f",
+      "tail": "…(truncated)\n stays bounded (1.446666ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.850458ms)\n(node:26758) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (29.953625ms)\n✔ reconnects resume from the caller cursor (1025.23925ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2226.932917ms)\n(node:26759) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (21.418291ms)\n✔ working windows count as active; idle hours around them collapse (10.810292ms)\n✔ overnight slots keep their hours active before the working window (6.951875ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (6.345041ms)\n✔ filtered-out slot types do not count as active (9.172084ms)\n✔ cancelled shoots are ignored unless explicitly shown (6.361959ms)\n✔ idle runs shorter than two hours do not collapse (3.7075ms)\n✔ segments cover the timeline and honour expanded keys (0.185875ms)\n✔ weekCollapseBandKey is stable across weeks (0.061667ms)\n✔ scale maps minutes through collapsed bands (0.184959ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.053834ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (0.53925ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.837917ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.047042ms)\n✔ cross-month week headings disclose the month of each date (0.051958ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.3885ms)\nℹ tests 1902\nℹ suites 0\nℹ pass 1902\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 24332.916292"
+    },
+    {
+      "id": "generate-check",
+      "command": "make generate-check",
+      "exitCode": 0,
+      "at": "2026-12-18T08:37:01.221Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "b5ad247303f0853e3bd333e9c202005972a44bf186fafaa88e1d00dd095ef26f",
+      "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [208.8ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/hdris.json frontend/src/creative-scene/hdris.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin\ncp -R backend/internal/creativescene/builtin_hdri_thumbnails frontend/src/creative-canvas/assets/builtin/hdri"
+    },
+    {
+      "id": "backend-check",
+      "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+      "exitCode": 0,
+      "at": "2026-12-18T09:14:26.435Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "7ddd403ac2f744dcf190f86a63bf466607a8d47c0a6e2f3e1f2c7860b0a29e9c",
+      "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+    },
+    {
+      "id": "frontend-check",
+      "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+      "exitCode": 0,
+      "at": "2026-12-18T09:14:39.269Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "7ddd403ac2f744dcf190f86a63bf466607a8d47c0a6e2f3e1f2c7860b0a29e9c",
+      "tail": "…(truncated)\n declaration.\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n    ,-[src/creative-scene/panels/MaterialSlots.tsx:36:14]\n 35 | \n 36 | export const PRINCIPLED_PARAM_GROUPS: readonly PrincipledParamGroup[] = [\n    :              ^^^^^^^^^^^^^^^^^^^^^^^\n 37 |   { id: 'base', title: '基础表面', defaultOpen: true, keys: ['color', 'metalness', 'roughness', 'ior', 'opacity'] },\n    `----\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n    ,-[src/creative-scene/panels/MaterialSlots.tsx:48:17]\n 47 | \n 48 | export function isMaterialParamModified(spec: ParamSpec, value: unknown): boolean {\n    :                 ^^^^^^^^^^^^^^^^^^^^^^^\n 49 |   if (spec.type === 'number') return typeof value === 'number' && Math.abs(value - Number(spec.default)) > 1e-6\n    `----\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n   ,-[src/auth/LoginForm.tsx:7:17]\n 6 | \n 7 | export function useAuthCapabilities() {\n   :                 ^^^^^^^^^^^^^^^^^^^\n 8 |   const [capability, setCapability] = useState<'loading' | 'open' | 'closed' | 'unavailable'>('loading')\n   `----\n\n  ! eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'.\n       ,-[scripts/creative-scene.e2e.mjs:14707:7]\n 14706 | const wall = gid('wall')\n 14707 | const card = gid('card')\n       :       ^^|^\n       :         `-- 'card' is declared here\n 14708 | const markerOf = (n, frame, camera = camA, name = '') => ({ id: `smk_${String(n).padStart(21, '0')}`, name, frame, camera_object_id: camera })\n       `----\n  help: Consider removing this declaration.\n\nFound 27 warnings and 0 errors.\nFinished in 87ms on 986 files with 103 rules using 12 threads."
+    },
+    {
+      "id": "frontend-test",
+      "command": "make test-frontend",
+      "exitCode": 2,
+      "at": "2026-12-18T09:15:04.113Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "7ddd403ac2f744dcf190f86a63bf466607a8d47c0a6e2f3e1f2c7860b0a29e9c",
+      "tail": "…(truncated)\nents cover the timeline and honour expanded keys (0.3695ms)\n✔ weekCollapseBandKey is stable across weeks (0.161833ms)\n✔ scale maps minutes through collapsed bands (0.430458ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.156208ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (1.321875ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.928959ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.06725ms)\n✔ cross-month week headings disclose the month of each date (0.056417ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.357083ms)\nℹ tests 1902\nℹ suites 0\nℹ pass 1901\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 23862.345625\n\n✖ failing tests:\n\ntest at scripts/shoot-planning.test.ts:156:1\n✖ planning workspace stays in AppShell while Run Mode is independently authenticated outside it (0.604541ms)\n  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /path=\"\\/shoot-plans\" element=\\{<ShootPlansPage \\/>\\}/. Input:\n  \n  ''\n  \n      at TestContext.<anonymous> (/Users/samson/workspace/my_project/customer_manage_platform/.worktrees/creative-first-entry-c4aee31c/frontend/scripts/shoot-planning.test.ts:162:10)\n      at Test.runInAsyncScope (node:async_hooks:214:14)\n      at Test.run (node:internal/test_runner/test:1106:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)\n      at Test.postRun (node:internal/test_runner/test:1235:19)\n      at Test.run (node:internal/test_runner/test:1163:12)\n      at process.processTicksAndRejections (node:internal/process/task_queues:103:5)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: '',\n    expected: /path=\"\\/shoot-plans\" element=\\{<ShootPlansPage \\/>\\}/,\n    operator: 'match',\n    diff: 'simple'\n  }\nmake: *** [test-frontend] Error 1"
+    },
+    {
+      "id": "generate-check",
+      "command": "make generate-check",
+      "exitCode": 0,
+      "at": "2026-12-18T09:15:06.451Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "7ddd403ac2f744dcf190f86a63bf466607a8d47c0a6e2f3e1f2c7860b0a29e9c",
+      "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [208.5ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/hdris.json frontend/src/creative-scene/hdris.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin\ncp -R backend/internal/creativescene/builtin_hdri_thumbnails frontend/src/creative-canvas/assets/builtin/hdri"
+    },
+    {
+      "id": "backend-check",
+      "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+      "exitCode": 0,
+      "at": "2026-12-18T09:17:58.159Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "184d4d307fc587c3b7396d2282ad674611a4b7c91ae07b0e439210e2940c6a01",
+      "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+    },
+    {
+      "id": "frontend-check",
+      "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+      "exitCode": 2,
+      "at": "2026-12-18T09:18:12.296Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "184d4d307fc587c3b7396d2282ad674611a4b7c91ae07b0e439210e2940c6a01",
+      "tail": "…(truncated)\nconstants or functions between components.\n    ,-[src/creative-canvas/editor/MediaView.tsx:55:17]\n 54 | // useMediaURL resolves a ticketed URL for one revision/rendition lazily.\n 55 | export function useMediaURL(\n    :                 ^^^^^^^^^^^\n 56 |   revision: string | null | undefined,\n    `----\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n     ,-[src/creative-canvas/editor/MediaView.tsx:119:17]\n 118 | // useNearViewport defers ticket requests until the element is close to view.\n 119 | export function useNearViewport<T extends HTMLElement>() {\n     :                 ^^^^^^^^^^^^^^^\n 120 |   const ref = useRef<T>(null)\n     `----\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n     ,-[src/creative-canvas/editor/MediaView.tsx:285:23]\n 284 | // original bytes under the node/asset title; never modifies content.\n 285 | export async function downloadMedia(\n     :                       ^^^^^^^^^^^^^\n 286 |   content: Content,\n     `----\n\n  ! eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'.\n       ,-[scripts/creative-scene.e2e.mjs:14707:7]\n 14706 | const wall = gid('wall')\n 14707 | const card = gid('card')\n       :       ^^|^\n       :         `-- 'card' is declared here\n 14708 | const markerOf = (n, frame, camera = camA, name = '') => ({ id: `smk_${String(n).padStart(21, '0')}`, name, frame, camera_object_id: camera })\n       `----\n  help: Consider removing this declaration.\n\nFound 28 warnings and 0 errors.\nFinished in 87ms on 986 files with 103 rules using 12 threads.\nsrc/App.tsx(156,17): error TS2322: Type '{ onPreloadLink: (target: EventTarget) => void; }' is not assignable to type 'IntrinsicAttributes'.\n  Property 'onPreloadLink' does not exist on type 'IntrinsicAttributes'."
+    },
+    {
+      "id": "frontend-test",
+      "command": "make test-frontend",
+      "exitCode": 0,
+      "at": "2026-12-18T09:18:37.103Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "184d4d307fc587c3b7396d2282ad674611a4b7c91ae07b0e439210e2940c6a01",
+      "tail": "…(truncated)\nstays bounded (1.110542ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (1.1015ms)\n(node:4171) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (10.727584ms)\n✔ reconnects resume from the caller cursor (1056.915417ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2275.182209ms)\n(node:4172) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (26.144584ms)\n✔ working windows count as active; idle hours around them collapse (11.60775ms)\n✔ overnight slots keep their hours active before the working window (10.502167ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (3.871625ms)\n✔ filtered-out slot types do not count as active (7.381958ms)\n✔ cancelled shoots are ignored unless explicitly shown (11.88625ms)\n✔ idle runs shorter than two hours do not collapse (7.804625ms)\n✔ segments cover the timeline and honour expanded keys (0.409417ms)\n✔ weekCollapseBandKey is stable across weeks (0.134458ms)\n✔ scale maps minutes through collapsed bands (0.777417ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.117541ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (3.11825ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.737917ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.044375ms)\n✔ cross-month week headings disclose the month of each date (0.056458ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.339625ms)\nℹ tests 1902\nℹ suites 0\nℹ pass 1902\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 24159.218167"
+    },
+    {
+      "id": "generate-check",
+      "command": "make generate-check",
+      "exitCode": 0,
+      "at": "2026-12-18T09:18:39.607Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "184d4d307fc587c3b7396d2282ad674611a4b7c91ae07b0e439210e2940c6a01",
+      "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [209.1ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/hdris.json frontend/src/creative-scene/hdris.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin\ncp -R backend/internal/creativescene/builtin_hdri_thumbnails frontend/src/creative-canvas/assets/builtin/hdri"
+    },
+    {
+      "id": "backend-check",
+      "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+      "exitCode": 0,
+      "at": "2026-12-18T09:20:10.139Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "05266171fb85e19ca256aadebcfecc28fa0e6510c44951350858a4c6b3999f4e",
+      "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+    },
+    {
+      "id": "frontend-check",
+      "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+      "exitCode": 0,
+      "at": "2026-12-18T09:20:23.594Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "05266171fb85e19ca256aadebcfecc28fa0e6510c44951350858a4c6b3999f4e",
+      "tail": "…(truncated)\narget) => void) {\n    :                 ^^^^^^^^^^^^^^^^^^^^^^^^\n 34 |   appLinkPreloader = fn\n    `----\n\n  ! eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'.\n       ,-[scripts/creative-scene.e2e.mjs:14707:7]\n 14706 | const wall = gid('wall')\n 14707 | const card = gid('card')\n       :       ^^|^\n       :         `-- 'card' is declared here\n 14708 | const markerOf = (n, frame, camera = camA, name = '') => ({ id: `smk_${String(n).padStart(21, '0')}`, name, frame, camera_object_id: camera })\n       `----\n  help: Consider removing this declaration.\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n     ,-[src/account/AccountCenterContext.tsx:124:17]\n 123 | \n 124 | export function useAccountCenter(): AccountCenterValue {\n     :                 ^^^^^^^^^^^^^^^^\n 125 |     const value = useContext(AccountCenterContext)\n     `----\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n     ,-[src/account/AccountCenterContext.tsx:132:17]\n 131 | \n 132 | export function useOptionalAccountCenter(): AccountCenterValue | null {\n     :                 ^^^^^^^^^^^^^^^^^^^^^^^^\n 133 |     return useContext(AccountCenterContext)\n     `----\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n   ,-[src/creative-scene/components/DarkroomSelect.tsx:2:10]\n 1 | export { DarkroomSelect, type SelectOption } from '../../creative-canvas/components/DarkroomSelect.tsx'\n 2 | export { hasOpenDarkroomSelect } from '../../creative-canvas/components/darkroomSelectState.ts'\n   :          ^^^^^^^^^^^^^^^^^^^^^\n   `----\n\nFound 28 warnings and 0 errors.\nFinished in 142ms on 986 files with 103 rules using 12 threads."
+    },
+    {
+      "id": "frontend-test",
+      "command": "make test-frontend",
+      "exitCode": 0,
+      "at": "2026-12-18T09:20:49.193Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "05266171fb85e19ca256aadebcfecc28fa0e6510c44951350858a4c6b3999f4e",
+      "tail": "…(truncated)\nstays bounded (0.494042ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.424916ms)\n(node:10288) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (20.635708ms)\n✔ reconnects resume from the caller cursor (1047.227958ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2309.960334ms)\n(node:10289) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (18.443792ms)\n✔ working windows count as active; idle hours around them collapse (28.968167ms)\n✔ overnight slots keep their hours active before the working window (19.848666ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (7.546584ms)\n✔ filtered-out slot types do not count as active (9.542541ms)\n✔ cancelled shoots are ignored unless explicitly shown (3.336667ms)\n✔ idle runs shorter than two hours do not collapse (7.941208ms)\n✔ segments cover the timeline and honour expanded keys (0.20275ms)\n✔ weekCollapseBandKey is stable across weeks (0.075959ms)\n✔ scale maps minutes through collapsed bands (0.202958ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.057834ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (0.601708ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.779834ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.049041ms)\n✔ cross-month week headings disclose the month of each date (0.0535ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.446958ms)\nℹ tests 1902\nℹ suites 0\nℹ pass 1902\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 24439.694"
+    },
+    {
+      "id": "generate-check",
+      "command": "make generate-check",
+      "exitCode": 0,
+      "at": "2026-12-18T09:20:51.709Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "05266171fb85e19ca256aadebcfecc28fa0e6510c44951350858a4c6b3999f4e",
+      "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [221.5ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/hdris.json frontend/src/creative-scene/hdris.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin\ncp -R backend/internal/creativescene/builtin_hdri_thumbnails frontend/src/creative-canvas/assets/builtin/hdri"
+    },
+    {
+      "id": "backend-check",
+      "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+      "exitCode": 0,
+      "at": "2026-12-18T09:39:48.566Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "f1d29791c6da587ba97340c2e60428ba64292d2ec995329d5c74b35aa96d3ccf",
+      "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+    },
+    {
+      "id": "frontend-check",
+      "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+      "exitCode": 0,
+      "at": "2026-12-18T09:40:02.043Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "f1d29791c6da587ba97340c2e60428ba64292d2ec995329d5c74b35aa96d3ccf",
+      "tail": "…(truncated)\nlared here\n 129 | const prompt = () => page.getByRole('textbox', { name: '提示词', exact: true })\n     `----\n  help: Consider removing this declaration.\n\n  ! eslint(no-unused-vars): Variable 'activeLabel' is declared but never used. Unused variables should start with a '_'.\n     ,-[scripts/creative-node-toolbar.e2e.mjs:150:7]\n 149 | const promptBox = prompt\n 150 | const activeLabel = active\n     :       ^^^^^|^^^^^\n     :            `-- 'activeLabel' is declared here\n 151 | const selectedIDs = selected\n     `----\n  help: Consider removing this declaration.\n\n  ! eslint(no-unused-vars): Variable 'selectedIDs' is declared but never used. Unused variables should start with a '_'.\n     ,-[scripts/creative-node-toolbar.e2e.mjs:151:7]\n 150 | const activeLabel = active\n 151 | const selectedIDs = selected\n     :       ^^^^^|^^^^^\n     :            `-- 'selectedIDs' is declared here\n 152 | \n     `----\n  help: Consider removing this declaration.\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n   ,-[src/creative-canvas/assets/AssetDescriptionInput.tsx:4:17]\n 3 | export const ASSET_DESCRIPTION_LIMIT = 1000\n 4 | export function assetDescriptionError(value: string): string | null {\n   :                 ^^^^^^^^^^^^^^^^^^^^^\n 5 |   const count = Array.from(value).length\n   `----\n\n  ! eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'.\n       ,-[scripts/creative-scene.e2e.mjs:14707:7]\n 14706 | const wall = gid('wall')\n 14707 | const card = gid('card')\n       :       ^^|^\n       :         `-- 'card' is declared here\n 14708 | const markerOf = (n, frame, camera = camA, name = '') => ({ id: `smk_${String(n).padStart(21, '0')}`, name, frame, camera_object_id: camera })\n       `----\n  help: Consider removing this declaration.\n\nFound 28 warnings and 0 errors.\nFinished in 101ms on 986 files with 103 rules using 12 threads."
+    },
+    {
+      "id": "frontend-test",
+      "command": "make test-frontend",
+      "exitCode": 0,
+      "at": "2026-12-18T09:40:27.678Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "f1d29791c6da587ba97340c2e60428ba64292d2ec995329d5c74b35aa96d3ccf",
+      "tail": "…(truncated)\nt stays bounded (1.377833ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.985625ms)\n(node:46020) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (14.708833ms)\n✔ reconnects resume from the caller cursor (1038.348209ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2177.518ms)\n(node:46021) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (19.033542ms)\n✔ working windows count as active; idle hours around them collapse (5.9225ms)\n✔ overnight slots keep their hours active before the working window (9.090084ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (8.232083ms)\n✔ filtered-out slot types do not count as active (5.108333ms)\n✔ cancelled shoots are ignored unless explicitly shown (6.55575ms)\n✔ idle runs shorter than two hours do not collapse (10.040208ms)\n✔ segments cover the timeline and honour expanded keys (0.183875ms)\n✔ weekCollapseBandKey is stable across weeks (0.078375ms)\n✔ scale maps minutes through collapsed bands (0.184375ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.056958ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (0.594583ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.728083ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.04975ms)\n✔ cross-month week headings disclose the month of each date (0.627959ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (1.435791ms)\nℹ tests 1902\nℹ suites 0\nℹ pass 1902\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 24525.368708"
+    },
+    {
+      "id": "generate-check",
+      "command": "make generate-check",
+      "exitCode": 0,
+      "at": "2026-12-18T09:40:30.053Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "f1d29791c6da587ba97340c2e60428ba64292d2ec995329d5c74b35aa96d3ccf",
+      "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [205.4ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/hdris.json frontend/src/creative-scene/hdris.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin\ncp -R backend/internal/creativescene/builtin_hdri_thumbnails frontend/src/creative-canvas/assets/builtin/hdri"
+    },
+    {
+      "id": "backend-check",
+      "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+      "exitCode": 0,
+      "at": "2026-12-18T09:53:46.297Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "24c1f2a7d9b72b395228253bf94f50cb9109fc5a9fdde2fb32893db2e4a65bb1",
+      "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+    },
+    {
+      "id": "frontend-check",
+      "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+      "exitCode": 0,
+      "at": "2026-12-18T09:54:00.428Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "24c1f2a7d9b72b395228253bf94f50cb9109fc5a9fdde2fb32893db2e4a65bb1",
+      "tail": "…(truncated)\n  :              ^^^^^^^^^^^\n 443 | \n     `----\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n    ,-[src/creative-scene/panels/Toolbar.tsx:41:17]\n 40 | \n 41 | export function modeToolItems(props: ToolbarProps): (ToolItem | 'separator')[] {\n    :                 ^^^^^^^^^^^^^\n 42 |   if (props.mode === 'object') return objectTools.map(({ tool, ...item }) => ({\n    `----\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n    ,-[src/creative-scene/panels/ExportDialog.tsx:17:17]\n 16 | \n 17 | export function exportableTargetIDs(shots: readonly ExportShot[], cameras: readonly SceneObject[]): string[] {\n    :                 ^^^^^^^^^^^^^^^^^^^\n 18 |   return shots.length > 0 ? shots.filter((s) => s.bound).map((s) => s.id) : cameras.map((c) => c.id)\n    `----\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n    ,-[src/creative-scene/panels/ExportDialog.tsx:21:17]\n 20 | \n 21 | export function intersectExportSelection(\n    :                 ^^^^^^^^^^^^^^^^^^^^^^^^\n 22 |   selected: readonly string[] | ReadonlySet<string> | undefined,\n    `----\n\n  ! eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'.\n       ,-[scripts/creative-scene.e2e.mjs:14707:7]\n 14706 | const wall = gid('wall')\n 14707 | const card = gid('card')\n       :       ^^|^\n       :         `-- 'card' is declared here\n 14708 | const markerOf = (n, frame, camera = camA, name = '') => ({ id: `smk_${String(n).padStart(21, '0')}`, name, frame, camera_object_id: camera })\n       `----\n  help: Consider removing this declaration.\n\nFound 28 warnings and 0 errors.\nFinished in 87ms on 986 files with 103 rules using 12 threads."
+    },
+    {
+      "id": "frontend-test",
+      "command": "make test-frontend",
+      "exitCode": 0,
+      "at": "2026-12-18T09:54:28.132Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "24c1f2a7d9b72b395228253bf94f50cb9109fc5a9fdde2fb32893db2e4a65bb1",
+      "tail": "…(truncated)\ncontent stays bounded (0.875167ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.398167ms)\n(node:75283) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (14.140125ms)\n✔ reconnects resume from the caller cursor (1086.084958ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2041.914416ms)\n(node:75284) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (27.5285ms)\n✔ working windows count as active; idle hours around them collapse (8.812334ms)\n✔ overnight slots keep their hours active before the working window (7.485208ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (7.221292ms)\n✔ filtered-out slot types do not count as active (4.0075ms)\n✔ cancelled shoots are ignored unless explicitly shown (6.004958ms)\n✔ idle runs shorter than two hours do not collapse (7.021958ms)\n✔ segments cover the timeline and honour expanded keys (0.397458ms)\n✔ weekCollapseBandKey is stable across weeks (0.078875ms)\n✔ scale maps minutes through collapsed bands (0.1955ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.0545ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (0.7265ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (1.277792ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.1205ms)\n✔ cross-month week headings disclose the month of each date (0.144708ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (1.020583ms)\nℹ tests 1902\nℹ suites 0\nℹ pass 1902\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 26640.626875"
+    },
+    {
+      "id": "generate-check",
+      "command": "make generate-check",
+      "exitCode": 0,
+      "at": "2026-12-18T09:54:30.674Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "24c1f2a7d9b72b395228253bf94f50cb9109fc5a9fdde2fb32893db2e4a65bb1",
+      "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [233.8ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/hdris.json frontend/src/creative-scene/hdris.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin\ncp -R backend/internal/creativescene/builtin_hdri_thumbnails frontend/src/creative-canvas/assets/builtin/hdri"
+    },
+    {
+      "id": "backend-check",
+      "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+      "exitCode": 0,
+      "at": "2026-12-18T10:04:28.337Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "afb2119b5f90a69ac87313022c653bf2a3f1454df2b7af84ae808b750fbfbd7d",
+      "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+    },
+    {
+      "id": "frontend-check",
+      "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+      "exitCode": 0,
+      "at": "2026-12-18T10:04:41.653Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "afb2119b5f90a69ac87313022c653bf2a3f1454df2b7af84ae808b750fbfbd7d",
+      "tail": "…(truncated)\n.e2e.mjs:150:7]\n 149 | const promptBox = prompt\n 150 | const activeLabel = active\n     :       ^^^^^|^^^^^\n     :            `-- 'activeLabel' is declared here\n 151 | const selectedIDs = selected\n     `----\n  help: Consider removing this declaration.\n\n  ! eslint(no-unused-vars): Variable 'selectedIDs' is declared but never used. Unused variables should start with a '_'.\n     ,-[scripts/creative-node-toolbar.e2e.mjs:151:7]\n 150 | const activeLabel = active\n 151 | const selectedIDs = selected\n     :       ^^^^^|^^^^^\n     :            `-- 'selectedIDs' is declared here\n 152 | \n     `----\n  help: Consider removing this declaration.\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Move your React context(s) to a separate file.\n     ,-[src/creative-scene/panels/Properties.tsx:442:14]\n 441 | \n 442 | export const KeysContext = createContext<FieldKeys | null>(null)\n     :              ^^^^^^^^^^^\n 443 | \n     `----\n\n  ! eslint(no-unused-vars): Variable 'cards' is declared but never used. Unused variables should start with a '_'.\n     ,-[scripts/creative-projects.e2e.mjs:129:7]\n 128 | }\n 129 | const cards = () => page.locator('.pp-card')\n     :       ^^|^^\n     :         `-- 'cards' is declared here\n 130 | const names = () => page.locator('.pp-card .pp-title strong').allInnerTexts()\n     `----\n  help: Consider removing this declaration.\n\n  ! eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'.\n       ,-[scripts/creative-scene.e2e.mjs:14707:7]\n 14706 | const wall = gid('wall')\n 14707 | const card = gid('card')\n       :       ^^|^\n       :         `-- 'card' is declared here\n 14708 | const markerOf = (n, frame, camera = camA, name = '') => ({ id: `smk_${String(n).padStart(21, '0')}`, name, frame, camera_object_id: camera })\n       `----\n  help: Consider removing this declaration.\n\nFound 28 warnings and 0 errors.\nFinished in 81ms on 986 files with 103 rules using 12 threads."
+    },
+    {
+      "id": "frontend-test",
+      "command": "make test-frontend",
+      "exitCode": 0,
+      "at": "2026-12-18T10:05:07.300Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "afb2119b5f90a69ac87313022c653bf2a3f1454df2b7af84ae808b750fbfbd7d",
+      "tail": "…(truncated)\n bounded (0.442959ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (1.225917ms)\n(node:97268) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (15.191917ms)\n✔ reconnects resume from the caller cursor (1147.156708ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2248.521042ms)\n(node:97270) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (27.709667ms)\n✔ working windows count as active; idle hours around them collapse (10.906958ms)\n✔ overnight slots keep their hours active before the working window (24.034542ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (14.874459ms)\n✔ filtered-out slot types do not count as active (7.830167ms)\n✔ cancelled shoots are ignored unless explicitly shown (7.997875ms)\n✔ idle runs shorter than two hours do not collapse (9.224958ms)\n✔ segments cover the timeline and honour expanded keys (0.206875ms)\n✔ weekCollapseBandKey is stable across weeks (0.069042ms)\n✔ scale maps minutes through collapsed bands (0.202541ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.08325ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (5.06275ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (3.149292ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.085083ms)\n✔ cross-month week headings disclose the month of each date (0.076792ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.458084ms)\nℹ tests 1902\nℹ suites 0\nℹ pass 1902\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 24638.407709"
+    },
+    {
+      "id": "generate-check",
+      "command": "make generate-check",
+      "exitCode": 0,
+      "at": "2026-12-18T10:05:09.720Z",
+      "commit": "66f7d58b424d2334ff5c96e56088e77a5eb36433",
+      "codeDigest": "afb2119b5f90a69ac87313022c653bf2a3f1454df2b7af84ae808b750fbfbd7d",
+      "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [217.2ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/hdris.json frontend/src/creative-scene/hdris.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin\ncp -R backend/internal/creativescene/builtin_hdri_thumbnails frontend/src/creative-canvas/assets/builtin/hdri"
+    }
+  ],
+  "closed": {
+    "at": "2026-12-18T10:12:59.314Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }

@@ -1,3 +1,4 @@
+import { clearGuestDraft, setPostAuthTarget } from './guestDraftStore.ts'
 import type { components } from '../api/schema.ts'
 
 export type AuthStatus = 'anonymous' | 'restoring' | 'authenticated'
@@ -177,6 +178,8 @@ export function authorizedFetchOnce(
 }
 
 export async function logoutSession(): Promise<void> {
+  clearGuestDraft()
+  setPostAuthTarget(null)
   const priorMutations = [...cookieMutationFlights]
   const epoch = advanceSessionEpoch()
   accessToken = null
@@ -280,6 +283,12 @@ function isCurrentEpoch(epoch: number): boolean {
 }
 
 function publish(next: AuthSnapshotUpdate): void {
+  if (snapshot.status === 'authenticated' && (
+    next.status === 'anonymous' || (next.status === 'authenticated' && next.account.id !== snapshot.account.id)
+  )) {
+    clearGuestDraft()
+    setPostAuthTarget(null)
+  }
   snapshot = Object.freeze({ ...next, generation: snapshot.generation + 1 }) as AuthSnapshot
   listeners.forEach((listener) => listener())
 }

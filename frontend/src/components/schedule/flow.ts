@@ -69,7 +69,7 @@ export function orderInUseScheduleAction(
       try {
         const date = instantToLocalDateTime(startAt, timezone).date
         return {
-          href: `/calendar?date=${date}&slot=${encodeURIComponent(slotID)}`,
+          href: `/crm/calendar?date=${date}&slot=${encodeURIComponent(slotID)}`,
           label: '查看占用档期',
         }
       } catch {
@@ -77,7 +77,7 @@ export function orderInUseScheduleAction(
       }
     }
   }
-  return { href: '/calendar', label: '前往日历查找关联档期' }
+  return { href: '/crm/calendar', label: '前往日历查找关联档期' }
 }
 
 export function scheduleKnownSlotAction(
@@ -95,14 +95,14 @@ export function scheduleKnownSlotAction(
     try {
       const date = instantToLocalDateTime(startAt, timezone).date
       return {
-        href: `/calendar?date=${date}&slot=${encodeURIComponent(flow.known_slot_id)}`,
+        href: `/crm/calendar?date=${date}&slot=${encodeURIComponent(flow.known_slot_id)}`,
         label: '查看档期',
       }
     } catch {
       // Use the calendar-level fallback when the stored timestamp is malformed.
     }
   }
-  return { href: '/calendar', label: '前往日历核对档期' }
+  return { href: '/crm/calendar', label: '前往日历核对档期' }
 }
 
 export function scheduleDialogShouldOpen(

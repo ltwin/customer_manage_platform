@@ -12,6 +12,7 @@ import { CreativeShellContext, type CreativeShell } from './creativeShell.ts'
 
 const loadingLabels: Record<SidebarView, string> = {
   home: '正在打开创意空间…',
+  none: '正在打开账号中心…',
   projects: '正在打开项目…',
   library: '正在打开资产库…',
   agents: '正在打开外部助手…',
@@ -21,6 +22,7 @@ function viewOf(pathname: string): SidebarView {
   if (pathname.startsWith('/creative/projects')) return 'projects'
   if (pathname.startsWith('/creative/library')) return 'library'
   if (pathname.startsWith('/creative/agents')) return 'agents'
+  if (pathname === '/account' || pathname.startsWith('/account/')) return 'none'
   return 'home'
 }
 
@@ -84,7 +86,7 @@ export default function CreativeLayout() {
         />
         {/* key 按页面区分：每个页面是新的边界，导航时立刻换成骨架，不留旧页面 */}
         <Suspense key={view} fallback={<PageLoading label={loadingLabels[view]} />}>
-          <Outlet />
+          {view === 'none' ? <div className="cs-main"><Outlet /></div> : <Outlet />}
         </Suspense>
       </div>
     </CreativeShellContext.Provider>
@@ -102,16 +104,5 @@ function PageLoading({ label }: { label: string }) {
         ))}
       </div>
     </main>
-  )
-}
-
-// 创作台全屏、没有侧栏；加载中与它自己读画布时的空态一致，chunk 到了无缝接上。
-export function CanvasLoading() {
-  return (
-    <div className="cc-workspace">
-      <div className="cc-canvas-empty" role="status">
-        <h2>正在打开画布…</h2>
-      </div>
-    </div>
   )
 }

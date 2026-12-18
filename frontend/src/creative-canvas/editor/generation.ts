@@ -456,19 +456,42 @@ export function generationSummary(
 }
 
 /**
+ * 节点尚未保存过提示词时，默认选中该节点类型在目录里的第一个生成模型。
+ * 已有已保存提示词（含原模型下架场景）时返回空串，由调用方保留原模型，不静默替换。
+ */
+export function defaultModelKeyForNode(
+  node: Pick<CanvasNode, 'metadata' | 'prompt'>,
+  catalog: GenerationCatalog | null,
+): string {
+  if (node.prompt) return ''
+  const first = catalog?.models.find(
+    (m) => `core.${m.kind}` === node.metadata.type_key,
+  )
+  return first?.key ?? ''
+}
+
+/**
  * 解析空媒体节点当前应展示的比例标识：
  * - 当前模式下不暴露 aspect_ratio 参数时（如 MiniMax H3 首尾帧模式）返回 'first_frame'；
- * - 其余优先本地/服务端草稿显式值，否则回落到目录默认值。
+ * - 其余优先本地/服务端草稿显式值，否则回落到当前模型或默认首个模型的目录默认值。
  */
 export function emptyNodeRatio(
-  node: Pick<CanvasNode, 'prompt'>,
+  node: Pick<CanvasNode, 'prompt'> & Partial<Pick<CanvasNode, 'metadata'>>,
   draft: Pick<Prompt, 'model_key' | 'parameters'> | undefined,
   catalog: GenerationCatalog | null,
 ): string {
   const active = draft ?? node.prompt
-  if (!active) return ''
-  const params = active.parameters ?? {}
-  const model = catalog?.models.find((m) => m.key === active.model_key)
+  const modelKey =
+    active?.model_key ||
+    (node.metadata
+      ? defaultModelKeyForNode(
+          { metadata: node.metadata, prompt: node.prompt },
+          catalog,
+        )
+      : '')
+  if (!active && !modelKey) return ''
+  const params = active?.parameters ?? {}
+  const model = catalog?.models.find((m) => m.key === modelKey)
   if (model) {
     const visible = visibleParameters(model.parameters, params)
     const ratioField = visible.find((f) => f.key === 'aspect_ratio')

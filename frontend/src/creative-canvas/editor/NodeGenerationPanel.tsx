@@ -11,6 +11,7 @@ import type { components } from '../../api/schema'
 import * as api from './api.ts'
 import { graphActionReadSet, graphReadSet, worldPoint } from './graph.ts'
 import { errorMessage, type SaveQueue } from './queue.ts'
+import { localNodeIDs } from './outbox.ts'
 import type { Draft } from './journal.ts'
 import {
   revisionFromResult,
@@ -21,6 +22,7 @@ import {
   activeGenerationMode,
   applyGenerationMode,
   assertGenerationSnapshot,
+  defaultModelKeyForNode,
   eligibleCanvasReferenceNodes,
   effectiveNodePrompt,
   emptyNodePreviewSize,
@@ -283,10 +285,6 @@ export default function NodeGenerationPanel({
     confirmed,
     inFlightSave: inFlightPromptSave,
   })
-  const prompt: Prompt = {
-    ...rawPrompt,
-    text: draftState.displayText,
-  }
   const editor = useRef<PromptEditorHandle>(null)
   const insertedRequest = useRef(0)
   const mediaRefs = useMemo(
@@ -300,6 +298,12 @@ export default function NodeGenerationPanel({
   )
   const thumbnails = useThumbnails(mediaRefs.map((n) => n.content))
   const { catalog, error: catalogError } = useGenerationCatalog()
+  const defaultModelKey = defaultModelKeyForNode(effectiveNode, catalog)
+  const prompt: Prompt = {
+    ...rawPrompt,
+    text: draftState.displayText,
+    model_key: rawPrompt.model_key || defaultModelKey,
+  }
   const [versions, setVersions] = useState<Versions | null>(null)
   const [execution, setExecution] = useState<Execution | null>(null)
   const [preview, setPreview] = useState<api.Content | null>(null)
@@ -351,6 +355,8 @@ export default function NodeGenerationPanel({
   latestNodeRef.current = node
   const latestAssetsRef = useRef(assets)
   latestAssetsRef.current = assets
+  const latestCatalogRef = useRef(catalog)
+  latestCatalogRef.current = catalog
   const latestAllowedRef = useRef(allowed)
   latestAllowedRef.current = allowed
   const latestRefresh = useRef(refresh)
@@ -363,10 +369,16 @@ export default function NodeGenerationPanel({
       mounted.current = false
     }
   }, [])
+  const isPreviewNode = node.id.startsWith('pending:')
+  // 新建节点的 add_node 尚未落库确认前，服务端还没有该节点记录；推迟 /versions 读取，
+  // 待创建确认后自动拉取，避免瞬态 404「创意内容不存在」滞留在面板中。
+  const isPendingCreation =
+    isPreviewNode || localNodeIDs(queue.outbox).has(node.id)
   // 模型目录是账号级的共享数据，不在这里读；作品版本只在节点数据/版本/执行态变化时重读，
   // 避免纯提示词自动保存推进 canvas.revision 时重复打 /versions 请求。
   const versionsKey = `${node.data_revision}:${node.data.selected_version_id ?? ''}:${node.data.content_revision_id ?? ''}:${node.status.latest_execution_id ?? ''}:${node.status.apply_state ?? ''}`
   useEffect(() => {
+    if (isPendingCreation) return
     const controller = new AbortController()
     void api
       .read<Versions>(`${nodePath}/versions`, controller.signal)
@@ -380,7 +392,7 @@ export default function NodeGenerationPanel({
         if (!controller.signal.aborted) setReadError(errorMessage(e))
       })
     return () => controller.abort()
-  }, [nodePath, versionsKey, reload])
+  }, [nodePath, versionsKey, reload, isPendingCreation])
   useEffect(() => {
     if (!executionID) return
     const controller = new AbortController()
@@ -482,7 +494,15 @@ export default function NodeGenerationPanel({
         ...currentNode,
         prompt: currentEffective,
       })
-    const next = mutator(base)
+    const fallbackModel = defaultModelKeyForNode(
+      { metadata: currentNode.metadata, prompt: currentEffective },
+      latestCatalogRef.current,
+    )
+    const seededBase =
+      !base.model_key && fallbackModel
+        ? { ...base, model_key: fallbackModel }
+        : base
+    const next = mutator(seededBase)
     const stored: Prompt = { ...next, read_set: [] }
     void queue
       .updateDraft(key, {
@@ -518,7 +538,6 @@ export default function NodeGenerationPanel({
 
   const activeJob = queue.value.job
   const idleBlockedJob = !!activeJob && !queue.busy
-  const isPreviewNode = node.id.startsWith('pending:')
   // 输入许可与发送许可解耦：本地编辑不依赖发送槽，仅在不可编辑、显式面板动作中、
   // 临时预览节点或存在需人工处理的阻塞任务时禁用输入，绝不在后台保存/落盘瞬间翻转 contentEditable。
   const editDisabled = disabled || busy || idleBlockedJob || isPreviewNode
@@ -853,9 +872,14 @@ export default function NodeGenerationPanel({
       if (liveEval.conflict)
         throw new Error('提示词或参考关系已变化，请先核对本机草稿')
       if (liveEval.dirty || !evalNode.prompt) {
+        const fallbackModel = defaultModelKeyForNode(
+          { metadata: currentNode.metadata, prompt: evalNode.prompt },
+          latestCatalogRef.current,
+        )
         return persistPrompt(
           {
             ...live,
+            model_key: live.model_key || fallbackModel,
             text: liveEval.displayText,
           },
           { refreshMode: 'none' },

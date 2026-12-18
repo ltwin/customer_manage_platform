@@ -27,7 +27,7 @@ export default function VerifyEmailPage() {
 
     void establishSession(() => verifyEmail(token))
       .then((established) => {
-        if (established) navigate('/dashboard', { replace: true })
+        if (established) navigate('/creative', { replace: true })
       })
       .catch((error: unknown) => {
         setState('failed')

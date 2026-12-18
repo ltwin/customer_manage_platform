@@ -1,32 +1,31 @@
-/* v6 节点输入框：提示词、参考缩略图、参数 chip、圆形生成键。 */
+/* 底部节点生成面板（对齐原型 .node-prompt 20px 圆角 + 0.5px 细线 + 单色发送键） */
 .cc-generation {
   position: absolute;
   z-index: 26;
-  width: min(460px, calc(100% - 16px));
+  width: min(464px, calc(100% - 16px));
   max-height: min(560px, calc(100% - 60px));
   overflow: auto;
   border: 0;
-  border-radius: var(--r-lg);
-  background: var(--s2);
-  color: var(--fg);
-  box-shadow: var(--shadow);
-  font-size: 12px;
+  border-radius: 20px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow-popover);
+  font-size: 12.5px;
   line-height: 1.5;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  color-scheme: dark;
 }
 .cc-generation > header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 12px 0;
-  color: var(--fg-3);
-  font-size: 11px;
+  padding: 10px 13px 0;
+  color: var(--mute);
+  font-size: 11.5px;
 }
 .cc-generation.is-running > header {
-  color: var(--run);
+  color: var(--amber);
 }
 .cc-generation button {
   display: inline-flex;
@@ -34,25 +33,33 @@
   justify-content: center;
   gap: 5px;
   border: 0;
-  border-radius: 7px;
-  background: var(--s3);
-  color: var(--fg-2);
-  padding: 6px 9px;
+  border-radius: 9px;
+  background: var(--faint);
+  box-shadow: inset 0 0 0 0.5px var(--rim);
+  color: var(--sub);
+  padding: 6px 10px;
   cursor: pointer;
   font: inherit;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
 }
-.cc-generation button:hover {
-  background: var(--s4);
-  color: var(--fg);
+.cc-generation button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink-strong);
 }
 .cc-generation button:disabled {
-  opacity: 0.45;
+  opacity: 0.42;
   cursor: not-allowed;
 }
 .cc-generation button.cc-generation-history {
-  background: none;
-  padding: 3px 4px;
-  font-size: 11px;
+  background: transparent;
+  box-shadow: none;
+  padding: 3px 6px;
+  font-size: 11.5px;
+}
+.cc-generation button.cc-generation-history:hover:not(:disabled) {
+  background: var(--hover);
 }
 .cc-generation > p {
   padding: 0 14px;
@@ -113,8 +120,10 @@
   width: 28px;
   height: 28px;
   padding: 0;
-  background: none;
-  box-shadow: inset 0 0 0 1px var(--line-2);
+  border-radius: 50%;
+  background: var(--faint);
+  color: var(--sub);
+  box-shadow: inset 0 0 0 0.5px var(--rim-strong);
 }
 .cc-generation .cc-generation-prompt {
   display: block;
@@ -163,20 +172,23 @@
 }
 .cc-generation button.cc-generation-send {
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   padding: 0;
   border-radius: 50%;
-  background: var(--primary);
-  color: var(--on-primary);
+  background: var(--strong);
+  color: var(--on);
+  box-shadow: none;
 }
-.cc-generation button.cc-generation-send:hover {
-  background: #ddd;
-  color: var(--on-primary);
+.cc-generation button.cc-generation-send:hover:not(:disabled) {
+  background: var(--strong);
+  color: var(--on);
+  filter: brightness(0.92);
 }
 .cc-generation.is-running button.cc-generation-send {
-  background: var(--s4);
-  color: var(--fg);
+  background: var(--active);
+  color: var(--ink-strong);
+  box-shadow: inset 0 0 0 0.5px var(--rim-strong);
 }
 .cc-generation-options {
   max-width: 270px;
@@ -345,7 +357,7 @@
   user-select: all;
 }
 .cc-prompt-mention:hover {
-  background: #3a3a3e;
+  background: var(--s3);
 }
 /* 上传中的图片：转圈代替缩略图；失败的描红边，悬停说明原因。 */
 .cc-prompt-mention .cc-mention-spin {
@@ -678,9 +690,9 @@
   height: 28px;
   padding: 0;
   border-radius: 50%;
-  background: var(--s3);
-  color: var(--fg-2);
-  box-shadow: inset 0 0 0 1px var(--line-2);
+  background: var(--faint);
+  color: var(--sub);
+  box-shadow: inset 0 0 0 0.5px var(--rim-strong);
 }
 .cc-generation button.cc-ref-add-trigger:hover,
 .cc-generation button.cc-ref-add-trigger.is-open {
@@ -773,7 +785,7 @@
 
 .cc-generation-frame-warn {
   margin: 4px 12px 0;
-  color: var(--warn, #e2a74b);
+  color: var(--warning);
   font-size: 11px;
 }
 

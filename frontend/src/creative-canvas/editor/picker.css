@@ -1,58 +1,77 @@
-/* 画布下拉：触发按钮是安静的 chip，列表是带图标的行，高亮行展开一句说明。 */
+/* 画布与项目页自定义下拉（对齐原型 .soft-picker + 丝绒滑层弹层） */
 .cc-picker {
   position: relative;
   display: inline-flex;
   min-width: 0;
   max-width: 100%;
 }
+
 .cc-picker > .cc-picker-trigger {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
   max-width: 100%;
-  height: 30px;
+  height: 32px;
   margin: 0;
-  padding: 0 8px;
+  padding: 0 10px 0 11px;
   border: 0;
-  border-radius: 8px;
-  background: none;
-  color: var(--fg-2);
+  border-radius: var(--r-pill, 9999px);
+  background: var(--faint);
+  box-shadow: inset 0 0 0 0.5px var(--rim);
+  color: var(--sub);
   font: inherit;
-  font-size: 12px;
+  font-size: 12.5px;
   cursor: pointer;
   transition:
-    background-color 0.12s var(--ease),
-    color 0.12s var(--ease);
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard);
 }
-.cc-picker > .cc-picker-trigger:hover:not(:disabled),
+
+.cc-picker > .cc-picker-trigger:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink-strong);
+  box-shadow: inset 0 0 0 0.5px var(--rim-strong);
+}
+
 .cc-picker > .cc-picker-trigger[aria-expanded='true'] {
-  background: var(--s3);
-  color: var(--fg);
+  background: var(--active);
+  color: var(--ink-strong);
+  box-shadow: inset 0 0 0 0.5px var(--rim-hover);
 }
+
 .cc-picker > .cc-picker-trigger:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
 .cc-picker > .cc-picker-trigger:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 1px;
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
+
 .cc-picker > .cc-picker-trigger svg {
   flex: none;
 }
+
 .cc-picker-value {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .cc-picker-chev {
-  color: var(--fg-3);
-  transition: transform 0.15s var(--ease);
+  color: var(--mute);
+  transition:
+    transform var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
 }
+
 .cc-picker-trigger[aria-expanded='true'] > .cc-picker-chev {
   transform: rotate(180deg);
+  color: var(--sub);
 }
 
 .cc-picker-list {
@@ -62,179 +81,245 @@
   max-height: 360px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 6px;
-  border-radius: var(--r-lg);
-  background: var(--s2);
-  box-shadow: var(--shadow);
-  color: var(--fg);
+  padding: 5px;
+  border-radius: var(--r-popover, 14px);
+  background: var(--elevated);
+  box-shadow: var(--shadow-popover);
+  color: var(--text);
   font-size: 13px;
   line-height: 1.4;
   scrollbar-width: thin;
   transform-origin: top left;
-  animation: cc-picker-in 0.14s var(--ease);
+  animation: cc-picker-in var(--dur-rise, 200ms) var(--ease-morph, cubic-bezier(0.32, 0.72, 0, 1));
 }
+
 .cc-picker-list[data-side='top'] {
   transform-origin: bottom left;
+  animation-name: cc-picker-in-up;
 }
+
 .cc-picker-list .cc-picker-option {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 40px;
-  padding: 5px 10px 5px 5px;
-  border-radius: 10px;
+  min-height: 36px;
+  padding: 6px 10px 6px 7px;
+  border-radius: var(--r-popover-item, 9px);
+  color: var(--text);
   cursor: pointer;
   user-select: none;
+  transition: color var(--dur-fast) var(--ease-standard);
 }
+
 .cc-picker-list .cc-picker-option + .cc-picker-option {
   margin-top: 2px;
 }
+
 .cc-picker-list .cc-picker-option.is-active {
-  background: var(--s3);
+  background: var(--pop-glide);
+  color: var(--ink-strong);
+  box-shadow:
+    inset 0 0 0 0.5px var(--pop-glide-rim),
+    inset 0 1px 0 var(--pop-glide-top);
 }
+
+.cc-picker-list [data-hovering] .cc-picker-option.is-active {
+  background: transparent;
+  box-shadow: none;
+}
+
+.cc-picker-option[data-danger] {
+  color: var(--danger);
+}
+
 .cc-picker-list .cc-picker-option[aria-disabled='true'] {
   opacity: 0.4;
   cursor: not-allowed;
 }
+
 .cc-picker-list .cc-picker-icon {
   display: grid;
   flex: none;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   border-radius: 8px;
-  background: var(--s3);
-  color: var(--fg);
+  background: var(--faint);
+  box-shadow: inset 0 0 0 0.5px var(--rim);
+  color: var(--sub);
 }
+
 .cc-picker-list .cc-picker-option.is-active .cc-picker-icon {
-  background: var(--s4);
+  color: var(--ink-strong);
 }
+
 .cc-picker-list .cc-picker-text {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
 }
+
 .cc-picker-list .cc-picker-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .cc-picker-list .cc-picker-option.is-selected .cc-picker-label {
-  font-weight: 600;
+  color: var(--ink-strong);
+  font-weight: 550;
 }
+
 .cc-picker-list .cc-picker-desc {
   margin-top: 2px;
-  color: var(--fg-3);
+  color: var(--mute);
   font-size: 11.5px;
 }
+
 .cc-picker-list .cc-picker-meta {
   flex: none;
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: var(--s3);
-  color: var(--fg-2);
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--faint);
+  box-shadow: inset 0 0 0 0.5px var(--rim);
+  color: var(--sub);
   font-size: 11px;
 }
-.cc-picker-list .cc-picker-option.is-active .cc-picker-meta {
-  background: var(--s4);
-}
+
 .cc-picker-list .cc-picker-check {
   flex: none;
-  color: var(--fg-2);
+  color: var(--ink-strong);
 }
+
 .cc-picker-list .cc-picker-empty {
   padding: 10px;
-  color: var(--fg-3);
+  color: var(--mute);
   font-size: 12px;
 }
+
 @keyframes cc-picker-in {
   from {
     opacity: 0;
-    transform: scale(0.97);
+    transform: scale(0.96) translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
   }
 }
+
+@keyframes cc-picker-in-up {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cc-picker-list {
     animation: none;
   }
 }
 
-/* 表单里的整行字段：和 .input 同高同底色，值靠左、箭头靠右。 */
+/* 表单整行选择字段 */
 .cc-picker.is-field {
   display: flex;
   width: 100%;
 }
+
 .cc-picker.is-field > .cc-picker-trigger {
   justify-content: space-between;
   width: 100%;
   height: 36px;
-  padding: 0 10px;
-  border-radius: var(--r-sm);
-  background: var(--s1);
-  box-shadow: inset 0 0 0 1px var(--line);
-  color: var(--fg);
-  font-size: 12px;
+  padding: 0 11px;
+  border-radius: var(--r-input, 11px);
+  background: var(--faint);
+  box-shadow: inset 0 0 0 0.5px var(--rim-strong);
+  color: var(--ink-strong);
+  font-size: 13px;
 }
-.cc-picker.is-field > .cc-picker-trigger:hover:not(:disabled),
+
+.cc-picker.is-field > .cc-picker-trigger:hover:not(:disabled) {
+  background: var(--hover);
+  box-shadow: inset 0 0 0 0.5px var(--rim-hover);
+}
+
 .cc-picker.is-field > .cc-picker-trigger[aria-expanded='true'] {
-  background: var(--s1);
-  box-shadow: inset 0 0 0 1px var(--line-3);
+  background: var(--elevated);
+  box-shadow:
+    inset 0 0 0 1px var(--rim-hover),
+    0 0 0 3px var(--focus-halo);
 }
+
 .cc-picker.is-field .cc-picker-value {
   flex: 1;
   text-align: left;
 }
+
 .cc-picker-value.is-empty {
-  color: var(--fg-3);
+  color: var(--mute);
 }
+
 .cc-picker-list .cc-picker-box {
   display: grid;
   flex: none;
   place-items: center;
   width: 16px;
   height: 16px;
-  margin-left: 5px;
+  margin-left: 4px;
   border-radius: 5px;
-  box-shadow: inset 0 0 0 1px var(--line-3);
-  color: var(--on-primary);
+  box-shadow: inset 0 0 0 1px var(--rim-hover);
+  color: var(--on);
 }
+
 .cc-picker-list .cc-picker-option.is-selected .cc-picker-box {
-  background: var(--primary);
+  background: var(--strong);
   box-shadow: none;
 }
 
-/* 分组名：安静的小字，第一组之后留出间隔。 */
+/* 分组名 */
 .cc-picker-list .cc-picker-group {
   padding: 6px 10px 4px;
-  color: var(--fg-3);
-  font-size: 11.5px;
+  color: var(--mute);
+  font-size: 11px;
+  font-weight: 500;
   user-select: none;
 }
+
 .cc-picker-list .cc-picker-option + .cc-picker-group {
   margin-top: 6px;
 }
 
-/* 动作菜单：行更紧凑，图标不加底，说明跟在名称后面。 */
+/* 动作菜单 */
 .cc-picker-list.is-action .cc-picker-option {
   min-height: 34px;
-  padding: 4px 10px;
+  padding: 5px 10px;
 }
+
 .cc-picker-list.is-action .cc-picker-icon,
 .cc-picker-list.is-action .cc-picker-option.is-active .cc-picker-icon {
   width: 18px;
   height: 18px;
   background: none;
-  color: var(--fg-2);
+  box-shadow: none;
+  color: var(--sub);
 }
+
 .cc-picker-list.is-action .cc-picker-text {
   flex-direction: row;
   align-items: baseline;
   gap: 8px;
 }
+
 .cc-picker-list.is-action .cc-picker-label {
   flex: none;
 }
+
 .cc-picker-list.is-action .cc-picker-desc {
   overflow: hidden;
   margin-top: 0;

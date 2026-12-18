@@ -1,3 +1,4 @@
+import { GlideScope } from '../../components/ui/GlideScope'
 import {
   ChevronRight,
   Clock,
@@ -172,7 +173,7 @@ export default function LibraryTree({
         <h1>资产库</h1>
         {importButton}
       </div>
-      <div className="al-tree-scroll">
+      <GlideScope className="al-tree-scroll">
         {error && (
           <p className="al-tree-error" role="alert">
             分组和标签读取失败：{error}
@@ -185,7 +186,7 @@ export default function LibraryTree({
               <button
                 key={v.key}
                 type="button"
-                className="al-row"
+                data-glide className="al-row"
                 aria-current={
                   !builtin && !builtinModels && !query.group && query.view === v.key
                     ? 'page'
@@ -204,7 +205,7 @@ export default function LibraryTree({
             <header id="alBuiltin">内置</header>
             <button
               type="button"
-              className="al-row"
+              data-glide className="al-row"
               aria-current={builtin ? 'page' : undefined}
               onClick={onBuiltin}
             >
@@ -214,7 +215,7 @@ export default function LibraryTree({
             {onBuiltinModels && (
               <button
                 type="button"
-                className="al-row"
+                data-glide className="al-row"
                 aria-current={builtinModels ? 'page' : undefined}
                 onClick={onBuiltinModels}
               >
@@ -316,7 +317,7 @@ export default function LibraryTree({
           onTag={onTag}
           onCommand={onTagCommand}
         />
-      </div>
+      </GlideScope>
       {usage && (
         <footer className="al-usage">
           <span>
@@ -368,6 +369,7 @@ function GroupRow({
   return (
     <button
       type="button"
+      data-glide
       className={`al-row${child ? ' al-child' : ''}`}
       aria-current={query.group === group.id ? 'page' : undefined}
       // 画布抽屉里，节点拖到分组上即存入该组（editor/libraryDrop.ts）。

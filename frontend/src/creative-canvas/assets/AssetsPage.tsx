@@ -357,15 +357,22 @@ function Assets({ account }: { account: string }) {
           />
         ) : (
         <AssetBrowser
-          importButton={
-            <>
-              {importer.button('al-phone-import')}
-              {query.view !== 'trash' && (
-                <button type="button" className="btn" disabled={actions.blocked || importer.busy} onClick={() => createCharacter()}>
-                  <UserRoundPlus size={14} /> 新建角色卡
-                </button>
-              )}
-            </>
+          importButton={importer.button('al-phone-import')}
+          characterAction={
+            query.view !== 'trash' ? (
+              <button
+                type="button"
+                className={
+                  query.kind === 'character'
+                    ? 'al-character-cta'
+                    : 'al-chip al-character-new'
+                }
+                disabled={actions.blocked || importer.busy}
+                onClick={() => createCharacter()}
+              >
+                <UserRoundPlus size={14} /> 新建角色卡
+              </button>
+            ) : null
           }
           onImportFiles={importer.files}
           importBlocked={

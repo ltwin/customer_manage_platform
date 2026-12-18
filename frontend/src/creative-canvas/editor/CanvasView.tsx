@@ -1635,8 +1635,8 @@ export default function CanvasView({
           : selectedEdge === e.id
             ? 'var(--primary)'
             : hot
-              ? 'rgba(255, 255, 255, 0.6)'
-              : 'rgba(255, 255, 255, 0.22)',
+              ? 'var(--cc-wire-active)'
+              : 'var(--cc-wire)',
         strokeWidth: 1.5,
         strokeDasharray: live ? '5 5' : undefined,
       },
@@ -2656,7 +2656,7 @@ export default function CanvasView({
           }
         }}
       >
-        <Background gap={24} size={1} color="rgba(255, 255, 255, 0.075)" />
+        <Background gap={24} size={2} color="var(--cc-dot)" />
         {addMenu?.dropped && addMenu.link && (
           <DraftLink link={addMenu.link} to={addMenu.world} />
         )}
@@ -2664,8 +2664,8 @@ export default function CanvasView({
           <MiniMap
             pannable
             zoomable
-            nodeColor="#3a3a3e"
-            maskColor="rgba(11, 11, 12, 0.6)"
+            nodeColor="var(--cc-minimap-node)"
+            maskColor="var(--cc-minimap-mask)"
           />
         )}
       </ReactFlow>

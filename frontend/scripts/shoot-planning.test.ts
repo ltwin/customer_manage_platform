@@ -157,10 +157,13 @@ test('planning workspace stays in AppShell while Run Mode is independently authe
   const app = source('../src/App.tsx')
   const shell = source('../src/components/AppShell.tsx')
 
-  assert.match(app, /<RequireAuth status=\{auth\.status\}>[\s\S]*<AppShell \/>[\s\S]*<Route path="\/shoot-plans"/)
-  assert.match(app, /<Route path="\/shoot-plans\/:id"/)
-  assert.match(app, /<Route path="\/settings"[^\n]*\/>[\s\S]*<Route path="\/shoot-plans\/:id\/run" element=\{<RequireAuth status=\{auth\.status\}><ShootPlanRunPage \/><\/RequireAuth>\} \/>/)
-  assert.match(shell, /label: '创意空间',\s*to: '\/creative'/)
+  assert.match(app, /<RequireAuth status=\{auth\.status\}>\s*<AuthenticatedRoot\b/)
+  const crmRoutes = app.match(/<Route element=\{<AppShell \/>\}>([\s\S]*?)<\/Route>/)?.[1] ?? ''
+  assert.match(crmRoutes, /path="\/shoot-plans" element=\{<ShootPlansPage \/>\}/)
+  assert.match(crmRoutes, /path="\/shoot-plans\/:id" element=\{<ShootPlanWorkspacePage \/>\}/)
+  assert.doesNotMatch(crmRoutes, /ShootPlanRunPage/)
+  assert.match(app, /path="\/shoot-plans\/:id\/run" element=\{<RequireAuth status=\{auth\.status\}><ShootPlanRunPage \/><\/RequireAuth>\}/)
+  assert.match(shell, /to="\/creative"[^>]*aria-label="前往创意空间"/)
 })
 
 test('workspace exposes the approved core sections, share collaboration, and private business workbench', () => {
@@ -234,6 +237,7 @@ test('calendar consumes the planning prefill once and submits only the ordinary 
   const prefill = source('../src/components/schedule/businessPrefill.ts')
   const client = source('../src/api/client.ts')
 
+  assert.match(source('../src/planning/panels/BusinessPanel.tsx'), /navigate\('\/crm\/calendar',/)
   assert.match(calendar, /parsePlanningSchedulePrefill\(location\.state\)/)
   assert.match(calendar, /replace:\s*true, state:\s*null/)
   assert.match(calendar, /listOrders\(\{ id: prefill\.order_id, page: 1, pageSize: 1 \}\)/)
@@ -727,7 +731,7 @@ test('workspace success feedback toasts through the shell while recovery warning
   assert.match(workspace, /const \{ notify \} = useShell\(\)/)
   assert.ok(workspace.includes("notify('已保存最新版本。')"))
   assert.ok(workspace.includes("notify('策划状态已更新。')"))
-  // 需要用户后续动作的告警保留页面级 planning-feedback。
+  // 需要创作者后续操作的告警保留页面级 planning-feedback。
   assert.match(workspace, /setFeedback\('更改已提交，但最新页面加载失败；请刷新页面查看结果。'\)/)
   assert.match(workspace, /setFeedback\('策划已在其他页面更新。页面已刷新，请核对保留的输入后重新保存。'\)/)
 })
@@ -875,7 +879,7 @@ test('plan list搜索与排序走生成契约，过滤与排序都在服务端',
   assert.match(plans, /<span>排序<\/span>/)
 })
 
-// 用户可见文案里不允许再出现英文功能名或同一功能的旧称。
+// 界面文案里不允许再出现英文功能名或同一功能的旧称。
 test('planning UI copy uses 现场模式 and 从聊天整理 instead of Run Mode and 摄取工作台', () => {
   for (const path of [
     '../src/planning/ShootPlansPage.tsx',

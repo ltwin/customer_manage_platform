@@ -451,12 +451,12 @@ test('deleting the current deep-link target replaces only the latest matching sl
   ), null)
 
   const router = createMemoryRouter([{ path: '*' }], {
-    initialEntries: ['/before', '/calendar?date=2026-08-01&slot=slot-1&view=week'],
+    initialEntries: ['/before', '/crm/calendar?date=2026-08-01&slot=slot-1&view=week'],
     initialIndex: 1,
   })
   try {
     assert.ok(next)
-    await router.navigate({ pathname: '/calendar', search: `?${next.toString()}` }, { replace: true })
+    await router.navigate({ pathname: '/crm/calendar', search: `?${next.toString()}` }, { replace: true })
     assert.equal(router.state.location.search, '?date=2026-08-01&view=week')
     await router.navigate(-1)
     assert.equal(router.state.location.pathname, '/before')
@@ -573,7 +573,7 @@ test('deferred delete refresh never restarts an obsolete calendar range', async 
     '',
   ), rangeM1)
 
-  let location = { pathname: '/calendar', search: '?date=2026-08-01&slot=slot-1', timezone: 'Asia/Shanghai' }
+  let location = { pathname: '/crm/calendar', search: '?date=2026-08-01&slot=slot-1', timezone: 'Asia/Shanghai' }
   let originalRefreshes = 0
   let currentReloads = 0
   const reconcile = (refreshOriginal: () => Promise<void>) => reconcileCalendarDeleteRefresh({
@@ -590,29 +590,29 @@ test('deferred delete refresh never restarts an obsolete calendar range', async 
   assert.equal(originalRefreshes, 1)
   assert.equal(currentReloads, 0)
 
-  location = { pathname: '/calendar', search: '?date=2026-09-01&slot=slot-2', timezone: 'Asia/Shanghai' }
+  location = { pathname: '/crm/calendar', search: '?date=2026-09-01&slot=slot-2', timezone: 'Asia/Shanghai' }
   next = await reconcile(async () => { originalRefreshes += 1 })
   assert.equal(next, null)
   assert.equal(originalRefreshes, 1)
   assert.equal(currentReloads, 1)
 
-  location = { pathname: '/calendar', search: '?date=2026-08-01&slot=slot-1', timezone: 'Asia/Shanghai' }
+  location = { pathname: '/crm/calendar', search: '?date=2026-08-01&slot=slot-1', timezone: 'Asia/Shanghai' }
   next = await reconcile(async () => {
     originalRefreshes += 1
-    location = { pathname: '/calendar', search: '?date=2026-09-01&slot=slot-2', timezone: 'Asia/Shanghai' }
+    location = { pathname: '/crm/calendar', search: '?date=2026-09-01&slot=slot-2', timezone: 'Asia/Shanghai' }
   })
   assert.equal(next, null)
   assert.equal(originalRefreshes, 2)
   assert.equal(currentReloads, 1)
 
-  location = { pathname: '/calendar', search: '?date=2026-09-01&slot=slot-1', timezone: 'Asia/Shanghai' }
+  location = { pathname: '/crm/calendar', search: '?date=2026-09-01&slot=slot-1', timezone: 'Asia/Shanghai' }
   next = await reconcile(async () => { originalRefreshes += 1 })
   assert.equal(next?.searchParams.toString(), 'date=2026-09-01')
   assert.equal(originalRefreshes, 2)
   assert.equal(currentReloads, 2)
 
   location = {
-    pathname: '/calendar',
+    pathname: '/crm/calendar',
     search: '?date=2026-08-01&slot=slot-1',
     timezone: 'America/New_York',
   }
@@ -621,7 +621,7 @@ test('deferred delete refresh never restarts an obsolete calendar range', async 
   assert.equal(originalRefreshes, 2)
   assert.equal(currentReloads, 3)
 
-  location = { pathname: '/calendar', search: '?slot=slot-1', timezone: 'America/New_York' }
+  location = { pathname: '/crm/calendar', search: '?slot=slot-1', timezone: 'America/New_York' }
   next = await reconcile(async () => { originalRefreshes += 1 })
   assert.equal(next?.searchParams.toString(), 'date=2026-08-04')
   assert.equal(next?.rangeKey, calendarRangeKeyForSearch(
@@ -632,16 +632,22 @@ test('deferred delete refresh never restarts an obsolete calendar range', async 
   assert.equal(originalRefreshes, 2)
   assert.equal(currentReloads, 4)
 
-  location = { pathname: '/calendar', search: '?date=invalid&slot=slot-1', timezone: 'America/New_York' }
+  location = { pathname: '/crm/calendar', search: '?date=invalid&slot=slot-1', timezone: 'America/New_York' }
   next = await reconcile(async () => { originalRefreshes += 1 })
   assert.equal(next?.searchParams.toString(), 'date=2026-08-04')
   assert.equal(originalRefreshes, 2)
   assert.equal(currentReloads, 5)
 
-  location = { pathname: '/customers', search: '?slot=slot-1', timezone: 'America/New_York' }
+  location = { pathname: '/crm/customers', search: '?slot=slot-1', timezone: 'America/New_York' }
   next = await reconcile(async () => { originalRefreshes += 1 })
   assert.equal(next, null)
   assert.equal(originalRefreshes, 2)
+  assert.equal(currentReloads, 5)
+
+  location = { pathname: '/calendar', search: '?date=2026-08-01&slot=slot-1', timezone: 'Asia/Shanghai' }
+  const legacyCompletion = await reconcile(async () => { originalRefreshes += 1 })
+  assert.equal(legacyCompletion?.searchParams.toString(), 'date=2026-08-01')
+  assert.equal(originalRefreshes, 3)
   assert.equal(currentReloads, 5)
 })
 
@@ -939,7 +945,7 @@ test('pending journal and handoff draft use separate expiry boundaries', () => {
     start_at: createdAt,
     end_at: '2026-07-10T01:00:00Z',
     source: 'calendar',
-    return_to: '/calendar?date=2026-07-10',
+    return_to: '/crm/calendar?date=2026-07-10',
     created_at: createdAt,
   }
   writeScheduleDraft(draft, storage)
@@ -997,7 +1003,7 @@ test('order_in_use details produce an account-timezone calendar deep link', () =
   }, 'Asia/Shanghai')
 
   assert.deepEqual(action, {
-    href: '/calendar?date=2026-07-11&slot=slot-1',
+    href: '/crm/calendar?date=2026-07-11&slot=slot-1',
     label: '查看占用档期',
   })
 })
@@ -1013,7 +1019,7 @@ test('known slot recovery links include the account-local date for cross-month n
   })
 
   assert.deepEqual(scheduleKnownSlotAction(flow, 'Asia/Shanghai', null), {
-    href: '/calendar?date=2026-09-01&slot=slot-1',
+    href: '/crm/calendar?date=2026-09-01&slot=slot-1',
     label: '查看档期',
   })
 })
@@ -1027,11 +1033,11 @@ test('status sync recovery derives the known slot date from its source draft', (
   const draft = scheduleDraft({ start_at: '2026-08-31T16:30:00Z' })
 
   assert.deepEqual(scheduleKnownSlotAction(flow, 'Asia/Shanghai', draft), {
-    href: '/calendar?date=2026-09-01&slot=slot-2',
+    href: '/crm/calendar?date=2026-09-01&slot=slot-2',
     label: '查看档期',
   })
   assert.deepEqual(scheduleKnownSlotAction(flow, 'Asia/Shanghai', null), {
-    href: '/calendar',
+    href: '/crm/calendar',
     label: '前往日历核对档期',
   })
 })
@@ -1039,7 +1045,7 @@ test('status sync recovery derives the known slot date from its source draft', (
 test('malformed order_in_use details fall back to the calendar without guessing a date', () => {
   assert.deepEqual(
     orderInUseScheduleAction({ code: 'order_in_use', details: { schedule_slot_id: 42 } }, 'Asia/Shanghai'),
-    { href: '/calendar', label: '前往日历查找关联档期' },
+    { href: '/crm/calendar', label: '前往日历查找关联档期' },
   )
   assert.equal(orderInUseScheduleAction({ code: 'validation_failed' }, 'Asia/Shanghai'), null)
 })
@@ -1165,7 +1171,7 @@ test('backfill completion persists pending id, then draft id, then clears pendin
     start_at: '2026-07-10T00:00:00Z',
     end_at: '2026-07-10T01:00:00Z',
     source: 'calendar',
-    return_to: '/calendar?date=2026-07-10',
+    return_to: '/crm/calendar?date=2026-07-10',
     created_at: flow.created_at,
   }
   writePendingSchedule(flow, storage)
@@ -1202,7 +1208,7 @@ test('backfill local persistence retries do not repeat a known order request', a
     start_at: '2026-07-10T00:00:00Z',
     end_at: '2026-07-10T01:00:00Z',
     source: 'calendar',
-    return_to: '/calendar?date=2026-07-10',
+    return_to: '/crm/calendar?date=2026-07-10',
     created_at: flow.created_at,
   }
   let requestCount = 0
@@ -1278,7 +1284,7 @@ test('completed handoff restores the original local range, note, customer, and o
     end_at: '2026-07-10T03:00:00Z',
     note: '保留原备注',
     source: 'calendar',
-    return_to: '/calendar?date=2026-07-10',
+    return_to: '/crm/calendar?date=2026-07-10',
     created_at: '2026-07-10T00:00:00Z',
   }
 
@@ -1533,7 +1539,7 @@ function scheduleDraft(overrides: Partial<ScheduleDraft> = {}): ScheduleDraft {
     start_at: '2026-07-10T00:00:00Z',
     end_at: '2026-07-10T01:00:00Z',
     source: 'calendar',
-    return_to: '/calendar?date=2026-07-10',
+    return_to: '/crm/calendar?date=2026-07-10',
     created_at: '2026-07-10T00:00:00Z',
     ...overrides,
   }
@@ -1623,7 +1629,7 @@ test('delete refresh waits for an available account timezone instead of deriving
   let reloads = 0
   const next = await reconcileCalendarDeleteRefresh({
     deletedSlotID: 'slot-1', deletedSlotStartAt: '2026-08-05T01:00:00Z', expectedRangeKey: '',
-    readLocation: () => ({ pathname: '/calendar', search: '?slot=slot-1', timezone: null }),
+    readLocation: () => ({ pathname: '/crm/calendar', search: '?slot=slot-1', timezone: null }),
     refreshOriginal: async () => { assert.fail('must wait for timezone') },
     requestCurrentReload: () => { reloads++ },
   })

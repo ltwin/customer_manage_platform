@@ -1,3 +1,6 @@
+import { GlideScope } from '../ui/GlideScope.tsx'
+import { SegmentedControl } from '../ui/SegmentedControl.tsx'
+import { SelectField } from '../ui/SelectField.tsx'
 import { Link, useNavigate } from 'react-router-dom'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -507,7 +510,7 @@ export default function OrderWorkspace({
       setScheduleIdempotencyConflict(false)
       setFormError(null)
       setDialogOpen(false)
-      navigate(`/customers/${customerID}?tab=orders`, { replace: true })
+      navigate(`/crm/customers/${customerID}?tab=orders`, { replace: true })
     } catch (reason) {
       setFormError(reason instanceof Error ? reason.message : '放弃恢复记录失败')
     }
@@ -620,8 +623,8 @@ export default function OrderWorkspace({
   const scheduleRecoveryAction = (schedulePendingIsExpired || scheduleIdempotencyConflict) && scheduleRecoveryCustomerID
     ? {
         href: scheduleRecoveryOrderID
-          ? `/customers/${scheduleRecoveryCustomerID}?tab=orders&order=${scheduleRecoveryOrderID}`
-          : `/customers/${scheduleRecoveryCustomerID}?tab=orders`,
+          ? `/crm/customers/${scheduleRecoveryCustomerID}?tab=orders&order=${scheduleRecoveryOrderID}`
+          : `/crm/customers/${scheduleRecoveryCustomerID}?tab=orders`,
         label: scheduleRecoveryOrderID ? '查看已知订单' : '前往客户订单核对',
       }
     : null
@@ -643,19 +646,12 @@ export default function OrderWorkspace({
       <div className="order-toolbar">
         <div className="order-filters">
           <div className="order-filter-row">
-            <div className="status-track" role="group" aria-label="按状态筛选">
-              {pipelineStatusFilters.map(([key, label]) => (
-                <button
-                  key={key || 'all'}
-                  className={`chip${status === key ? ' active' : ''}`}
-                  type="button"
-                  aria-pressed={status === key}
-                  onClick={() => setStatus(key)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              aria-label="按状态筛选"
+              value={status}
+              onChange={setStatus}
+              options={pipelineStatusFilters.map(([value, label]) => ({ value, label }))}
+            />
             <button
               className={`chip chip-side${status === 'cancelled' ? ' active' : ''}`}
               type="button"
@@ -1022,7 +1018,7 @@ function OrderRow({
         <PlanningSummaryLink summary={order.planning_summary} />
         <div className="order-meta">
           {!fixedCustomer && (
-            <Link to={`/customers/${order.customer_id}`}>{order.customer_display_name}</Link>
+            <Link to={`/crm/customers/${order.customer_id}`}>{order.customer_display_name}</Link>
           )}
           {fixedCustomer && <span>{order.customer_display_name}</span>}
           <span className="sep" aria-hidden="true">·</span>
@@ -1066,12 +1062,14 @@ function OrderRow({
               <MoreHorizontal aria-hidden="true" strokeWidth={2} />
             </button>
             {menuOpen && (
-              <div className="order-more-menu" role="menu">
+              <GlideScope className="order-more-menu" role="menu">
                 {overflow.map(({ key, label, icon: Icon, danger, disabled, run }) => (
                   <button
                     key={key}
                     type="button"
                     role="menuitem"
+                    data-glide={busy || disabled ? undefined : ''}
+                    data-danger={danger ? '' : undefined}
                     className={danger ? 'danger' : undefined}
                     disabled={busy || disabled}
                     onClick={() => runAction(run)}
@@ -1080,7 +1078,7 @@ function OrderRow({
                     {label}
                   </button>
                 ))}
-              </div>
+              </GlideScope>
             )}
           </div>
         )}
@@ -1184,14 +1182,20 @@ function OrderDialog({
         <div className="field-row">
           <div className="field">
             <label htmlFor="orderPackage">套系</label>
-            <select id="orderPackage" className="input" value={draft.packageId} onChange={(event) => onDraft({ ...draft, packageId: event.target.value })}>
-              <option value="">不关联套系</option>
-              {packages.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}{item.status === 'archived' ? '（已下架）' : ''}
-                </option>
-              ))}
-            </select>
+            <SelectField
+              id="orderPackage"
+              aria-label="套系"
+              className="input"
+              value={draft.packageId}
+              onChange={(packageId) => onDraft({ ...draft, packageId })}
+              options={[
+                { value: '', label: '不关联套系' },
+                ...packages.map((item) => ({
+                  value: item.id,
+                  label: item.name + (item.status === 'archived' ? '（已下架）' : ''),
+                })),
+              ]}
+            />
           </div>
           <div className="field">
             <label htmlFor="orderPrice">价格（元）</label>
@@ -1238,9 +1242,14 @@ function OrderDialog({
             <div className="field-row">
               <div className="field">
                 <label htmlFor="orderStatus">状态</label>
-                <select id="orderStatus" className="input" value={draft.status} onChange={(event) => onDraft({ ...draft, status: event.target.value as OrderStatusValue })}>
-	                  {(scheduleDraft ? scheduleDraftStatusOrder : backfillStatusOrder).map((item) => <option key={item} value={item}>{statusLabels[item]}</option>)}
-                </select>
+                <SelectField
+                  id="orderStatus"
+                  aria-label="状态"
+                  className="input"
+                  value={draft.status}
+                  onChange={(status) => onDraft({ ...draft, status })}
+                  options={(scheduleDraft ? scheduleDraftStatusOrder : backfillStatusOrder).map((value) => ({ value, label: statusLabels[value] }))}
+                />
               </div>
               <div className="field">
                 <label htmlFor="orderNote">备注</label>

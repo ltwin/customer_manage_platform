@@ -1,82 +1,99 @@
-/* 外部助手授权确认页：沿用登录页的外壳与 token，视觉依据 docs/prototypes/creative-mcp/web/auth.css。 */
+/* 外部助手授权确认页：沿用认证外壳与统一双主题令牌。 */
 
 .consent-warn {
-  border-color: var(--accent-tint);
-  background: var(--accent-weak);
-  color: var(--accent);
+  box-shadow: inset 0 0 0 0.5px var(--rim-strong);
+  background: var(--faint);
+  color: var(--text);
 }
+
 .consent-account {
   display: flex;
   align-items: center;
   gap: 10px;
   margin-top: 16px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-m);
-  background: var(--surface);
+  padding: 11px 13px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--faint);
+  box-shadow: inset 0 0 0 0.5px var(--rim);
 }
+
 .consent-av {
   display: grid;
   place-items: center;
   width: 32px;
   height: 32px;
   flex: none;
-  border-radius: 50%;
-  background: var(--accent-weak);
-  color: var(--accent);
-  font-weight: 700;
+  border-radius: 9px;
+  background: var(--raised);
+  color: var(--ink-strong);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 0.5px var(--rim-strong);
 }
+
 .consent-account div {
   flex: 1;
   display: grid;
   min-width: 0;
   line-height: 1.35;
 }
+
 .consent-account b {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--ink-strong);
 }
+
 .consent-account small {
-  color: var(--muted);
+  color: var(--mute);
   font-size: 12px;
 }
+
 .consent-text-btn {
   border: 0;
   background: none;
-  padding: 0;
-  color: var(--accent);
+  padding: 4px 6px;
+  border-radius: 6px;
+  color: var(--sub);
   font-size: 12.5px;
-  font-weight: 550;
+  font-weight: 500;
   cursor: pointer;
 }
+
 .consent-text-btn:hover {
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  color: var(--ink-strong);
+  background: var(--hover);
 }
+
 .consent-scope {
   display: grid;
   gap: 14px;
   margin-top: 18px;
 }
+
 .consent-scope h3 {
   margin: 0 0 6px;
-  color: var(--muted);
-  font-size: 12.5px;
-  font-weight: 600;
+  color: var(--mute);
+  font-size: 12px;
+  font-weight: 550;
 }
+
 .consent-scope ul {
   display: grid;
-  gap: 6px;
+  gap: 7px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
+
 .consent-scope li {
   display: flex;
   gap: 8px;
   font-size: 13.5px;
+  color: var(--text);
 }
+
 .consent-scope li svg,
 .consent-egress svg {
   width: 14px;
@@ -84,61 +101,76 @@
   flex: none;
   margin-top: 4px;
 }
+
 .consent-can svg {
-  color: var(--success);
+  color: var(--ok);
 }
+
 .consent-cannot svg {
-  color: var(--muted);
+  color: var(--mute);
 }
+
 .consent-scope li small {
-  color: var(--muted);
+  color: var(--mute);
 }
+
 .consent-egress {
   display: flex;
   gap: 8px;
   margin: 0;
-  color: var(--muted);
+  color: var(--mute);
   font-size: 12.5px;
+  line-height: 1.55;
 }
+
 .consent-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
-  margin-top: 24px;
+  margin-top: 22px;
 }
+
 .consent-actions .btn {
-  min-height: 44px;
+  min-height: 42px;
+  border-radius: 11px;
 }
+
 .consent-result {
   text-align: center;
 }
+
 .consent-big {
   display: grid;
   place-items: center;
   width: 56px;
   height: 56px;
-  margin: 0 auto 8px;
+  margin: 0 auto 10px;
   border-radius: 50%;
-  background: var(--success-weak);
-  color: var(--success);
+  background: var(--ok-soft);
+  color: var(--ok);
 }
+
 .consent-big.no {
-  background: var(--surface-2);
-  color: var(--muted);
+  background: var(--faint);
+  color: var(--mute);
 }
+
 .consent-big.err {
-  background: var(--danger-weak);
+  background: var(--danger-soft);
   color: var(--danger);
 }
+
 .consent-big svg {
   width: 26px;
   height: 26px;
 }
+
 .consent-fine {
   margin-top: 12px;
-  color: var(--muted);
+  color: var(--mute);
   font-size: 12px;
 }
+
 .auth-legal code,
 .consent-fine code {
   font: 11.5px var(--font-mono, ui-monospace, monospace);

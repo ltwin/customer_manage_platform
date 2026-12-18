@@ -1,3 +1,4 @@
+import { SegmentedControl } from '../../components/ui/SegmentedControl'
 import { CharacterIPFields } from './CharacterFields.tsx'
 import { characterIdentity } from './character.ts'
 import { SHAPES, SWATCHES } from './appearance.ts'
@@ -74,6 +75,7 @@ export default function AssetBrowser({
   onOpen,
   toolbar,
   importButton,
+  characterAction,
   onImportFiles,
   importBlocked,
   notice,
@@ -97,6 +99,7 @@ export default function AssetBrowser({
   onMenu: (asset: api.Asset, at: Point) => void
   onOpen: (asset: api.Asset) => void
   importButton?: React.ReactNode
+  characterAction?: React.ReactNode
   notice?: React.ReactNode
   onImportFiles: (files: File[]) => void
   importBlocked: boolean
@@ -120,6 +123,15 @@ export default function AssetBrowser({
   const kinds = list.facets?.kinds
   const total = kinds ? Object.values(kinds).reduce((a, b) => a + b, 0) : null
   const filtered = narrowed(query)
+  const hasActivePills = !!(
+    query.color ||
+    query.shape ||
+    query.rating ||
+    query.tags.length ||
+    query.q ||
+    query.characterIP ||
+    query.characterWork
+  )
   const selectKind = (kind: LibraryQuery['kind']) =>
     onQuery({
       ...query,
@@ -176,7 +188,6 @@ export default function AssetBrowser({
         </div>
       )}
       <header className="al-head">
-        {!drawer && importButton}
         <div className="al-crumb">
           <h2>
             {group ? (
@@ -204,6 +215,7 @@ export default function AssetBrowser({
           </h2>
           {list.page && <small>{list.page.total_count} 项</small>}
         </div>
+        {!drawer && importButton}
         <SearchBox
           value={query.q}
           placeholder={query.kind === 'pose' ? '搜索标题、备注、标签' : '搜索标题、备注、正文、网址、标签'}
@@ -221,26 +233,10 @@ export default function AssetBrowser({
         />
         {!drawer && (
           <>
-            <div className="al-seg al-seg-icon" role="group" aria-label="布局">
-              <button
-                type="button"
-                aria-pressed={prefs.layout === 'masonry'}
-                aria-label="瀑布流"
-                title="瀑布流"
-                onClick={() => onPrefs({ ...prefs, layout: 'masonry' })}
-              >
-                <LayoutDashboard size={14} />
-              </button>
-              <button
-                type="button"
-                aria-pressed={prefs.layout === 'grid'}
-                aria-label="方格"
-                title="方格"
-                onClick={() => onPrefs({ ...prefs, layout: 'grid' })}
-              >
-                <LayoutGrid size={14} />
-              </button>
-            </div>
+            <SegmentedControl className="al-seg-icon" aria-label="布局" value={prefs.layout} options={[
+              {value: 'masonry', title: '瀑布流', label: <><LayoutDashboard size={14}/><span className="sr-only">瀑布流</span></>},
+              {value: 'grid', title: '方格', label: <><LayoutGrid size={14}/><span className="sr-only">方格</span></>},
+            ]} onChange={layout => onPrefs({...prefs,layout})}/>
             <input
               className="al-zoom"
               type="range"
@@ -280,28 +276,12 @@ export default function AssetBrowser({
       />
 
       <div className="al-filters">
-        <div className="al-seg" role="group" aria-label="类型">
-          <button
-            type="button"
-            aria-pressed={!query.kind}
-            onClick={() => selectKind('')}
-          >
-            全部{total !== null && <small>{total}</small>}
-          </button>
-          {KINDS.filter(
-            (k) => query.kind === k.key || (kinds?.[k.key] ?? 0) > 0 || (!drawer && (k.key === 'character' || k.key === 'pose' || k.key === 'hdri')),
-          ).map((k) => (
-            <button
-              key={k.key}
-              type="button"
-              aria-pressed={query.kind === k.key}
-              onClick={() => selectKind(k.key)}
-            >
-              {k.label}
-              {kinds && <small>{kinds[k.key]}</small>}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl aria-label="类型" value={query.kind} onChange={selectKind} options={[
+          {value: '', label: <>全部{total !== null && <small>{total}</small>}</>},
+          ...KINDS.filter(k => query.kind === k.key || (kinds?.[k.key] ?? 0) > 0 ||
+            (!drawer && (k.key === 'character' || k.key === 'pose' || k.key === 'hdri')))
+            .map(k => ({value: k.key,label: <>{k.label}{kinds && <small>{kinds[k.key]}</small>}</>})),
+        ]}/>
         {query.kind === 'pose' && onBuiltinPoses && (
           <PoseSourceSwitch builtin={false} onChange={onBuiltinPoses} />
         )}
@@ -376,18 +356,34 @@ export default function AssetBrowser({
           {query.tags.length ? `标签 · ${query.tags.length}` : '标签'}
           <ChevronDown size={12} />
         </button>
+        {!drawer && query.kind !== 'character' && characterAction}
       </div>
 
       {query.kind === 'character' && (
-        <CharacterFilters
-          key={`${query.characterIP ?? ''}:${query.characterWork ?? ''}`}
-          query={query}
-          onQuery={onQuery}
-        />
+        <div className="al-character-bar">
+          <CharacterFilters
+            key={`${query.characterIP ?? ''}:${query.characterWork ?? ''}`}
+            query={query}
+            onQuery={onQuery}
+          />
+          {!drawer && characterAction}
+        </div>
       )}
 
-      {(filtered || query.tags.length > 0) && (
+      {hasActivePills && (
         <div className="al-pills" aria-label="生效的条件">
+          {query.characterIP && (
+            <Pill
+              label={`IP：${query.characterIP}`}
+              onRemove={() => onQuery({ ...query, characterIP: '' })}
+            />
+          )}
+          {query.characterWork && (
+            <Pill
+              label={`作品：${query.characterWork}`}
+              onRemove={() => onQuery({ ...query, characterWork: '' })}
+            />
+          )}
           {query.color && (
             <span className="al-pill">
               <i className="al-color-dot" style={{ background: query.color }} />
@@ -471,6 +467,7 @@ export default function AssetBrowser({
 
       <Tiles
         importButton={importButton}
+        characterAction={characterAction}
         query={query}
         list={list}
         prefs={prefs}
@@ -696,9 +693,11 @@ function Tiles({
   onOpen,
   onCardDrag,
   importButton,
+  characterAction,
 }: {
   onCardDrag?: (asset: api.Asset, e: React.DragEvent) => void
   importButton?: React.ReactNode
+  characterAction?: React.ReactNode
   query: LibraryQuery
   list: List
   prefs: Prefs
@@ -914,7 +913,10 @@ function Tiles({
             <>
               <strong>这里还没有素材</strong>
               <span>把文件拖进来，或者通过「导入」添加文件、链接与文字。</span>
-              <div className="al-empty-btns">{importButton}</div>
+              <div className="al-empty-btns">
+                {importButton}
+                {characterAction}
+              </div>
             </>
           )}
         </div>
@@ -1061,6 +1063,9 @@ function AssetCard({
 function CharacterFilters({ query, onQuery }: { query: LibraryQuery; onQuery: (next: LibraryQuery) => void }) {
   const [ip, setIP] = useState<{ name: string; key?: string }>({ name: query.characterIP ?? '' })
   const [work, setWork] = useState(query.characterWork ?? '')
+  const dirty =
+    ip.name.trim() !== (query.characterIP ?? '') ||
+    work.trim() !== (query.characterWork ?? '')
   return (
     <form className="al-character-filter" aria-label="角色卡筛选" onSubmit={(event) => {
       event.preventDefault()
@@ -1070,7 +1075,7 @@ function CharacterFilters({ query, onQuery }: { query: LibraryQuery; onQuery: (n
         setIP(value)
         setWork(nextWork)
       }} />
-      <button type="submit" className="btn">筛选</button>
+      <button type="submit" className={`al-cf-submit${dirty ? ' is-dirty' : ''}`}>筛选</button>
     </form>
   )
 }

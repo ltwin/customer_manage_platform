@@ -1,3 +1,4 @@
+import { SelectField } from '../ui/SelectField.tsx'
 import { useState } from 'react'
 import { ApiError, addCustomerIdentity, deleteCustomerIdentity } from '../../api/client'
 import type { CustomerDetail } from '../../api/client'
@@ -95,14 +96,14 @@ export default function IdentitySection({ customer, onChanged, onUnauthorized }:
         <div className="identity-row">
           <div className="field">
             <label htmlFor="new-identity-platform">平台</label>
-            <select
+            <SelectField
               id="new-identity-platform"
+              aria-label="平台"
               className="input"
               value={platform}
-              onChange={(event) => setPlatform(event.target.value as SocialPlatform)}
-            >
-              {platformOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-            </select>
+              onChange={setPlatform}
+              options={platformOptions.map(([value, label]) => ({ value, label }))}
+            />
           </div>
           <div className="field">
             <label htmlFor="new-identity-handle">账号 / ID *</label>

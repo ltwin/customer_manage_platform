@@ -289,6 +289,7 @@ export default function TagTree({
                   <button
                     key={t.id}
                     type="button"
+                    data-glide
                     className="al-row"
                     aria-pressed={selected.includes(t.id)}
                     draggable={!blocked}

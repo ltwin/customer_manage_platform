@@ -67,7 +67,7 @@
 .btn.cc-darkroom-select[aria-expanded="true"],
 .cc-workspace .btn.cc-darkroom-select[aria-expanded="true"] {
   background: var(--s2, #1b1b1d);
-  border-color: var(--run, #e2a453);
+  border-color: var(--line-3);
 }
 .btn.cc-darkroom-select:disabled,
 .cc-workspace .btn.cc-darkroom-select:disabled {
@@ -100,7 +100,7 @@
 }
 .btn.cc-darkroom-select[aria-expanded="true"] .cc-darkroom-select-caret {
   transform: rotate(180deg);
-  color: var(--run, #e2a453);
+  color: var(--fg);
 }
 .cc-darkroom-select-popup {
   display: flex;

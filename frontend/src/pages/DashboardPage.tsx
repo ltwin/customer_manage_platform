@@ -305,10 +305,10 @@ export default function DashboardPage() {
           </div>
         </div>
         <div className="topbar-actions">
-          <Link className="btn hide-mobile" to="/calendar">
+          <Link className="btn hide-mobile" to="/crm/calendar">
             查看档期
           </Link>
-          <Link className="btn btn-primary" to="/customers/new">
+          <Link className="btn btn-primary" to="/crm/customers/new">
             ＋ 30 秒建档
           </Link>
         </div>
@@ -325,7 +325,7 @@ export default function DashboardPage() {
               <span className="count">
                 · {todayShootCount} 场拍摄，{data.today_openings.openings.length} 段空档
               </span>
-              <Link className="more" to="/calendar">
+              <Link className="more" to="/crm/calendar">
                 打开日历 →
               </Link>
             </h2>
@@ -343,7 +343,7 @@ export default function DashboardPage() {
           <section className="card">
             <h2 className="card-title">
               今日待办 · 近 3 天 <span className="count">· {due.length}</span>
-              <Link className="more" to="/reminders">
+              <Link className="more" to="/crm/reminders">
                 全部提醒 →
               </Link>
             </h2>
@@ -375,7 +375,7 @@ export default function DashboardPage() {
                   : ''}
                 {overdueCount > 0 ? ` · ${overdueCount} 单已逾期` : ''}
               </span>
-              <Link className="more" to="/orders?status=shot">
+              <Link className="more" to="/crm/orders?status=shot">
                 拍摄后订单 →
               </Link>
             </h2>
@@ -483,7 +483,7 @@ export default function DashboardPage() {
             <h2 className="card-title">
               健康度分层
               <span className="count">· 共 {health.total} 位在册客户 · 按个人拍摄节奏分层</span>
-              <Link className="more" to="/customers">
+              <Link className="more" to="/crm/customers">
                 全部客户 →
               </Link>
             </h2>
@@ -682,16 +682,16 @@ function FocusCard({
               ? `今天还有 ${rest.length} 项非拍摄安排（预留 / 占用）`
               : '去日历里挑一天开新单，或把意向客户约起来'}
           </div>
-          <Link className="btn btn-sm" to="/calendar">打开日历</Link>
+          <Link className="btn btn-sm" to="/crm/calendar">打开日历</Link>
         </div>
       </article>
     )
   }
   const customerHref = focus.slot && focus.slot.type === 'shoot' && focus.slot.customer_id
-    ? `/customers/${focus.slot.customer_id}`
+    ? `/crm/customers/${focus.slot.customer_id}`
     : null
   const orderHref = focus.slot && focus.slot.type === 'shoot' && focus.slot.customer_id
-    ? `/customers/${focus.slot.customer_id}?tab=orders&order=${focus.slot.order_id}`
+    ? `/crm/customers/${focus.slot.customer_id}?tab=orders&order=${focus.slot.order_id}`
     : null
   return (
     <article className="dv2-focus-next">
@@ -807,7 +807,7 @@ function ReminderRow({
   const detailLink = reminder.plan_id
     ? `/shoot-plans/${reminder.plan_id}?tab=readiness`
     : reminder.customer_id
-      ? `/customers/${reminder.customer_id}`
+      ? `/crm/customers/${reminder.customer_id}`
       : null
   return (
     <div className="row-item">
@@ -842,7 +842,7 @@ function ReminderRow({
 
 function DeliveryRow({ row }: { row: ReturnType<typeof v2DeliveryRows>[number] }) {
   const orderHref = row.customerId
-    ? `/customers/${row.customerId}?tab=orders&order=${row.orderId}`
+    ? `/crm/customers/${row.customerId}?tab=orders&order=${row.orderId}`
     : null
   return (
     <div className="dv2-dl-row">

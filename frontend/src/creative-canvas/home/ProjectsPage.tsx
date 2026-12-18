@@ -1,3 +1,5 @@
+import Picker from '../editor/Picker'
+import { SegmentedControl } from '../../components/ui/SegmentedControl'
 import {
   Archive,
   ArchiveRestore,
@@ -307,22 +309,7 @@ function Projects({ account }: { account: string }) {
         <div className="pp-view">
           <header className="pp-head">
             <h1>项目</h1>
-            <div className="pp-seg" role="group" aria-label="项目状态">
-              <button
-                type="button"
-                aria-pressed={!archived}
-                onClick={() => update({ view: '' })}
-              >
-                当前
-              </button>
-              <button
-                type="button"
-                aria-pressed={archived}
-                onClick={() => update({ view: 'archived' })}
-              >
-                已归档
-              </button>
-            </div>
+            <SegmentedControl aria-label="项目状态" value={archived ? 'archived' : ''} options={[{value:'',label:'当前'},{value:'archived',label:'已归档'}]} onChange={view => update({view})}/>
             <span className="pp-grow" />
             <label className="pp-search">
               <Search size={14} />
@@ -337,26 +324,8 @@ function Projects({ account }: { account: string }) {
                 }
               />
             </label>
-            <label className="pp-sort">
-              <select
-                aria-label="排序"
-                value={sort}
-                onChange={(event) =>
-                  update({
-                    sort:
-                      event.currentTarget.value === 'edited_desc'
-                        ? ''
-                        : event.currentTarget.value,
-                  })
-                }
-              >
-                {projectSorts.map((s) => (
-                  <option key={s.value} value={s.value}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <Picker label="排序" options={[...projectSorts]} value={sort}
+              onChange={value => update({sort: value === 'edited_desc' ? '' : value})}/>
             <button
               className="btn btn-primary"
               type="button"

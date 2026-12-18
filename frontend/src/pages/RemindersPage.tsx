@@ -1,3 +1,4 @@
+import { SegmentedControl } from '../components/ui/SegmentedControl.tsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
@@ -139,18 +140,13 @@ export default function RemindersPage() {
       </header>
 
       <main className="content">
-        <div className="filter-row">
-          {statusFilters.map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              className={`chip${status === key ? ' active' : ''}`}
-              onClick={() => setStatus(key)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          className="reminder-status-filter"
+          aria-label="提醒状态"
+          value={status}
+          onChange={setStatus}
+          options={statusFilters.map(([value, label]) => ({ value, label }))}
+        />
 
         {scanResult && (
           <div className="card section-gap" role="status">

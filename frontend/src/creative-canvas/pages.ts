@@ -13,20 +13,26 @@ function lazyPage(load: () => Promise<{ default: ComponentType }>) {
   return { Page: lazy(preload), preload }
 }
 
+const layout = lazyPage(() => import('./home/CreativeLayout.tsx'))
 const home = lazyPage(() => import('./home/HomePage.tsx'))
 const projects = lazyPage(() => import('./home/ProjectsPage.tsx'))
 const library = lazyPage(() => import('./assets/AssetsPage.tsx'))
 const agents = lazyPage(() => import('./agents/AgentsPage.tsx'))
 const canvas = lazyPage(() => import('./editor/WorkspacePage.tsx'))
 
+export const CreativeLayoutPage = layout.Page
 export const CreativeHomePage = home.Page
 export const CreativeProjectsPage = projects.Page
 export const CreativeAssetsPage = library.Page
 export const CreativeAgentsPage = agents.Page
 export const CreativeCanvasPage = canvas.Page
 
+export function preloadCreativeLayout() {
+  layout.preload().catch(() => {})
+}
+
 export function preloadCreativePages() {
-  for (const page of [home, projects, library, agents, canvas])
+  for (const page of [layout, home, projects, library, agents, canvas])
     page.preload().catch(() => {})
 }
 
@@ -45,7 +51,8 @@ export function preloadLinkTarget(target: EventTarget) {
   const link = target.closest('a[href]')
   if (!(link instanceof HTMLAnchorElement) || link.origin !== location.origin)
     return
-  pageOf(link.pathname)
-    ?.preload()
-    .catch(() => {})
+  const page = pageOf(link.pathname)
+  if (!page) return
+  if (page !== canvas) preloadCreativeLayout()
+  page.preload().catch(() => {})
 }

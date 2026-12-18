@@ -193,8 +193,8 @@ test('mobile shell keeps Customers and Calendar direct with safe-area and touch-
   const baseCssSource = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8')
   const hardeningCssSource = readFileSync(new URL('../src/v1-hardening.css', import.meta.url), 'utf8')
 
-  assert.match(shellSource, /label: '客户', to: '\/customers'/)
-  assert.match(shellSource, /label: '档期', to: '\/calendar'/)
+  assert.match(shellSource, /label: '客户', to: '\/crm\/customers'/)
+  assert.match(shellSource, /label: '档期', to: '\/crm\/calendar'/)
   assert.match(shellSource, /<nav\s+className="bottom-nav"\s+aria-label="主导航"/)
   assert.match(baseCssSource, /\.bottom-nav\s*\{[\s\S]*env\(safe-area-inset-bottom\)/)
   assert.match(baseCssSource, /\.bottom-nav a\s*\{[\s\S]*min-height:\s*48px;/)

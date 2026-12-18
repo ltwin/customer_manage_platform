@@ -1,3 +1,4 @@
+import { SelectField } from '../ui/SelectField.tsx'
 import { useEffect, useMemo, useState } from 'react'
 
 import {
@@ -176,25 +177,24 @@ export default function ShootOrderFlow({
       {value.source === 'existing' ? (
         <div className="field">
           <label htmlFor="scheduleOrder">可排期订单</label>
-          <select
+          <SelectField
             id="scheduleOrder"
+            aria-label="可排期订单"
             className="input"
             value={value.orderId}
             disabled={!value.customerId || loadingOrders}
-            onChange={(event) => selectOrder(event.target.value)}
-          >
-            <option value="">{loadingOrders ? '加载中' : '选择订单'}</option>
-            {missingSelectedOrderOption(value.orderId, orders) && (
-              <option value={value.orderId}>
-                {value.title || '当前订单'} · {orderStatusLabel(value.orderStatus ?? '')}
-              </option>
-            )}
-            {orders.map((order) => (
-              <option key={order.id} value={order.id}>
-                {order.title ?? order.package_name ?? '未命名订单'} · {orderStatusLabel(order.status)}
-              </option>
-            ))}
-          </select>
+            onChange={selectOrder}
+            options={[
+              { value: '', label: loadingOrders ? '加载中' : '选择订单' },
+              ...(missingSelectedOrderOption(value.orderId, orders)
+                ? [{ value: value.orderId, label: `${value.title || '当前订单'} · ${orderStatusLabel(value.orderStatus ?? '')}` }]
+                : []),
+              ...orders.map((order) => ({
+                value: order.id,
+                label: `${order.title ?? order.package_name ?? '未命名订单'} · ${orderStatusLabel(order.status)}`,
+              })),
+            ]}
+          />
           {selectedOrder && (
             <div className="hint">
               {selectedOrder.customer_display_name} · {orderStatusLabel(selectedOrder.status)}
@@ -213,10 +213,17 @@ export default function ShootOrderFlow({
         <>
           <div className="field">
             <label htmlFor="schedulePackage">套系</label>
-            <select id="schedulePackage" className="input" value={value.packageId} onChange={(event) => selectPackage(event.target.value)}>
-              <option value="">不关联套系</option>
-              {packages.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
+            <SelectField
+              id="schedulePackage"
+              aria-label="套系"
+              className="input"
+              value={value.packageId}
+              onChange={selectPackage}
+              options={[
+                { value: '', label: '不关联套系' },
+                ...packages.map((item) => ({ value: item.id, label: item.name })),
+              ]}
+            />
           </div>
           <div className="field-row">
             <div className="field">

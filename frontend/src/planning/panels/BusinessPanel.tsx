@@ -169,7 +169,7 @@ export default function BusinessPanel({
   }
 
   function openCalendar(draft: ScheduleDurationDraftView) {
-    navigate('/calendar', {
+    navigate('/crm/calendar', {
       state: {
         kind: 'planning-schedule-prefill-v1',
         order_id: plan.crm?.order_id ?? '',

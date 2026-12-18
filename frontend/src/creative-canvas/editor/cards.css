@@ -1,5 +1,4 @@
-/* 卡片主体（V6-060）：抽屉、悬停放大和资产库页共用。
-   视觉依据 docs/prototypes/creative-workspace/v6/assets.css 的 card-text / card-link / card-audio。 */
+/* 非视觉素材卡片与徽标（原型 .tile-face-card / .tile-kind-pill 对齐） */
 .cl-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -8,31 +7,31 @@
   width: 100%;
   min-width: 0;
   padding: 12px 12px 14px;
-  background: #141416;
-  color: var(--fg-2);
+  background: color-mix(in srgb, var(--panel), var(--desk) 36%);
+  color: var(--sub);
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.55;
 }
 .cl-card b {
   min-width: 0;
   overflow: hidden;
-  color: var(--fg);
-  font-size: 13px;
-  font-weight: 500;
+  color: var(--ink-strong);
+  font-size: 12.5px;
+  font-weight: 550;
   overflow-wrap: anywhere;
 }
 .cl-card-text p {
   display: -webkit-box;
   margin: 0;
   overflow: hidden;
-  -webkit-line-clamp: 7;
+  -webkit-line-clamp: 6;
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
   white-space: pre-line;
+  color: var(--sub);
+  font-size: 11.5px;
 }
-.cl-card-link {
-  gap: 4px;
-}
+.cl-card-link { gap: 4px; }
 .cl-card-link b {
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -43,35 +42,32 @@
   align-items: center;
   gap: 5px;
   min-width: 0;
-  color: var(--fg-3);
+  color: var(--mute);
   font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cl-card-link small svg {
-  flex: none;
-}
-.cl-card-audio {
-  gap: 10px;
-}
+.cl-card-link small svg { flex: none; }
+.cl-card-audio { gap: 9px; }
 .cl-wave {
   display: flex;
   align-items: center;
   gap: 2px;
-  height: 36px;
+  height: 32px;
   overflow: hidden;
 }
 .cl-wave i {
   flex: 1;
-  min-width: 1px;
-  border-radius: 1px;
-  background: var(--fg-3);
+  min-width: 1.5px;
+  border-radius: 1.5px;
+  background: var(--mute);
+  opacity: 0.72;
 }
 .cl-card-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   min-width: 0;
 }
 .cl-card-row b {
@@ -82,71 +78,68 @@
 }
 .cl-card-row small {
   flex: none;
-  color: var(--fg-3);
+  color: var(--mute);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 .cl-play {
   display: grid;
   flex: none;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 21px;
+  height: 21px;
   border-radius: 50%;
-  background: var(--fg);
-  color: var(--bg);
+  background: var(--strong);
+  color: var(--on);
 }
-.cl-play svg {
-  fill: currentColor;
-}
+.cl-play svg { fill: currentColor; }
 .cl-video-badge {
   position: absolute;
-  left: 8px;
-  bottom: 8px;
+  left: 7px;
+  bottom: 7px;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 5px;
-  background: rgba(11, 11, 12, 0.75);
-  color: var(--fg);
-  font-size: 10px;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: rgb(14 14 17 / 84%);
+  color: #f3f3f5;
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 14%);
+  font-size: 10.5px;
+  font-weight: 500;
   pointer-events: none;
 }
-.cl-video-badge svg {
-  fill: currentColor;
-}
+.cl-video-badge svg { fill: currentColor; }
 .cl-character-badge {
-  padding: 0 6px;
-  background: rgba(11, 11, 12, 0.8);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(4px);
+  padding: 0 7px;
+  background: rgb(14 14 17 / 86%);
+  border: 0;
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 16%);
+  color: #f3f3f5;
   font-weight: 500;
 }
-.cl-character-badge svg {
-  fill: none;
-}
+.cl-character-badge svg { fill: none; }
 
-/* 只读星级：白色，半星用裁切；琥珀只表示运行中，不用在这里 */
+/* 只读星级 */
 .cl-stars {
   display: inline-flex;
   flex: none;
-  gap: 1px;
-  color: rgba(255, 255, 255, 0.28);
+  gap: 1.5px;
+  color: var(--mute);
 }
 .cl-star {
   position: relative;
   display: inline-flex;
+  align-items: center;
 }
 .cl-star-fill {
   position: absolute;
   inset: 0 auto 0 0;
+  display: inline-flex;
+  align-items: center;
   overflow: hidden;
-  color: #fff;
+  color: var(--fg);
 }
-.cl-star svg {
-  flex: none;
-}
-.cl-star-fill svg {
-  fill: currentColor;
-}
+.cl-star svg { flex: none; }
+.cl-star-fill svg { fill: currentColor; }
