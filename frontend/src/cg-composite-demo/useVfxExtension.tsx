@@ -736,13 +736,37 @@ export function useVfxExtension(args: HookArgs) {
   const startGenerate = useCallback(
     (opts?: { localCropHint?: boolean }) => {
       setNb3Status((prev) => ({ ...prev, error: null }))
-      if (engineMode === 'nb3-live' && nb3Status.ready) {
-        void startLiveNb3Generate(opts)
-      } else {
-        startLocalReplayGenerate()
-      }
+      void (async () => {
+        if ((!selection || selection.max === 0) && !structure3D) {
+          await executeSelection({
+            type: 'draw',
+            shape: {
+              kind: 'lasso',
+              points: rightEmptyZonePolygon(activeCanvas.width, activeCanvas.height),
+            },
+            op: 'replace',
+            feather: 12,
+          })
+          setShowMaskOverlay(true)
+        }
+        if (engineMode === 'nb3-live' && nb3Status.ready) {
+          await startLiveNb3Generate(opts)
+        } else {
+          startLocalReplayGenerate()
+        }
+      })()
     },
-    [engineMode, nb3Status.ready, startLiveNb3Generate, startLocalReplayGenerate],
+    [
+      selection,
+      structure3D,
+      executeSelection,
+      activeCanvas.width,
+      activeCanvas.height,
+      engineMode,
+      nb3Status.ready,
+      startLiveNb3Generate,
+      startLocalReplayGenerate,
+    ],
   )
 
   const handleStopRemaining = useCallback(() => {
@@ -1425,22 +1449,6 @@ export function useVfxExtension(args: HookArgs) {
         onToggleProtectSpear={() => setProtectSpear((v) => !v)}
         onToggleMaskOverlay={() => setShowMaskOverlay((v) => !v)}
         references={references}
-        onAddSampleRef={() => {
-          setReferences((prev) => {
-            if (prev.length >= 6) return prev
-            return [
-              ...prev,
-              {
-                id: `ref-paste-${Date.now()}`,
-                name: '剪贴板道具截图',
-                thumb: '/cg-demo-assets/ref-mascot.jpg',
-                kind: 'photo-ref',
-                intent: '提取道具主体',
-                egress: true,
-              },
-            ]
-          })
-        }}
         onUploadRef={({ name, dataUrl }) => {
           setReferences((prev) => {
             if (prev.length >= 6) return prev

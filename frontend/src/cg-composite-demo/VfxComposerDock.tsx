@@ -1,23 +1,26 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
+  ArrowUp,
   Box,
   Brush,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Columns2,
   Cpu,
   Eye,
   EyeOff,
-  ImagePlus,
   Layers,
   Lock,
+  Maximize2,
+  Plus,
   RotateCcw,
   Scan,
   ShieldAlert,
-  SlidersHorizontal,
   Sparkles,
-  Upload,
+  Trash2,
   X,
 } from 'lucide-react'
 import {
@@ -65,7 +68,7 @@ export type VfxComposerDockProps = {
   onClearStructure3D: () => void
   onToggle3DContour: () => void
 
-  // 光影过渡与前景保护（默认智能开启，细节收进「精调」）
+  // 光影过渡与前景保护（默认智能开启，细节收进模型设置弹层）
   ringWidthPx: number
   protectSpear: boolean
   showMaskOverlay: boolean
@@ -74,9 +77,8 @@ export type VfxComposerDockProps = {
   onToggleProtectSpear: () => void
   onToggleMaskOverlay: () => void
 
-  // 参考图托盘（支持本地上传与 ⌘V 直接贴图）
+  // 参考图托盘（支持 + 上传、拖拽与 ⌘V 直接粘贴剪贴板图片）
   references: readonly VfxReferenceItem[]
-  onAddSampleRef: () => void
   onUploadRef: (payload: { name: string; dataUrl: string; file?: File }) => void
   onRemoveRef: (id: string) => void
   onUpdateRef: (id: string, patch: Partial<VfxReferenceItem>) => void
@@ -128,6 +130,9 @@ export type VfxComposerDockProps = {
 }
 
 type PopoverAnchor = { left: number; top: number; right: number }
+type LightboxTarget = { kind: '3d' } | { kind: 'ref'; id: string }
+
+const MAX_REFERENCES = 6
 
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -138,6 +143,25 @@ function readFileAsDataUrl(file: File): Promise<string> {
   })
 }
 
+function extractImageFiles(dt: DataTransfer | null): File[] {
+  if (!dt) return []
+  const out: File[] = []
+  if (dt.items && dt.items.length > 0) {
+    for (const item of Array.from(dt.items)) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const f = item.getAsFile()
+        if (f) out.push(f)
+      }
+    }
+  }
+  if (out.length === 0 && dt.files && dt.files.length > 0) {
+    for (const f of Array.from(dt.files)) {
+      if (f.type.startsWith('image/')) out.push(f)
+    }
+  }
+  return out
+}
+
 function shortModelTag(modelId: string, label?: string): string {
   if (modelId === 'nano-banana-3') return 'NB3'
   if (modelId === 'nano-banana-pro') return 'NB Pro'
@@ -146,16 +170,52 @@ function shortModelTag(modelId: string, label?: string): string {
   return label ? label.slice(0, 8) : 'NB3'
 }
 
+function shortIntentTag(intent: VfxReferenceItem['intent'], egress: boolean): string {
+  if (!egress) return '仅本地'
+  if (intent === '提取道具主体') return '主体'
+  if (intent === '按实拍质感重绘') return '质感'
+  if (intent === '仅借几何轮廓') return '轮廓'
+  return '材质'
+}
+
 export function VfxComposerDock(props: VfxComposerDockProps) {
-  const [openRefId, setOpenRefId] = useState<string | null>(null)
-  const [refAnchor, setRefAnchor] = useState<PopoverAnchor | null>(null)
   const [tuneAnchor, setTuneAnchor] = useState<PopoverAnchor | null>(null)
+  const [lightbox, setLightbox] = useState<LightboxTarget | null>(null)
   const [structPreviewMode, setStructPreviewMode] = useState<'clay' | 'depth'>('clay')
+  const [dragging, setDragging] = useState(false)
+  const [pasteFeedback, setPasteFeedback] = useState<string | null>(null)
   const [localElapsed, setLocalElapsed] = useState(0)
 
   const dockRef = useRef<HTMLDivElement>(null)
-  const promptInputRef = useRef<HTMLInputElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const feedbackTimerRef = useRef<number | null>(null)
+
+  const isPromptStage = props.stage === 'idle' || props.stage === 'compose'
+
+  const showFeedback = useCallback((msg: string) => {
+    setPasteFeedback(msg)
+    if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current)
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setPasteFeedback(null)
+      feedbackTimerRef.current = null
+    }, 2400)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current)
+    }
+  }, [])
+
+  // 自动调整多行提示词高度（单行起跳、最多约 4 行，保持整体优雅纤薄）
+  useEffect(() => {
+    const el = textareaRef.current
+    if (!el) return
+    el.style.height = '0px'
+    const next = Math.max(36, Math.min(108, el.scrollHeight))
+    el.style.height = `${next}px`
+  }, [props.prompt, props.stage, props.collapsed])
 
   useEffect(() => {
     if (props.stage !== 'generating') {
@@ -169,78 +229,141 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
     return () => window.clearInterval(id)
   }, [props.stage])
 
-  // 点击弹层外部关闭
+  // 若灯箱指向的资源已被移除，自动关闭灯箱
+  useEffect(() => {
+    if (!lightbox) return
+    if (lightbox.kind === '3d' && !props.structure3D) setLightbox(null)
+    if (lightbox.kind === 'ref' && !props.references.some((r) => r.id === lightbox.id)) {
+      setLightbox(null)
+    }
+  }, [lightbox, props.structure3D, props.references])
+
+  // 统一导入参考图文件（支持 + 上传、拖拽与 ⌘V 粘贴）
+  const ingestImageFiles = useCallback(
+    async (files: File[], source: 'paste' | 'drop' | 'upload') => {
+      if (files.length === 0) return
+      const slotsLeft = Math.max(0, MAX_REFERENCES - props.references.length)
+      if (slotsLeft === 0) {
+        showFeedback(`最多添加 ${MAX_REFERENCES} 张参考图，可先点缩略图右上角移除`)
+        return
+      }
+      const picked = files.slice(0, slotsLeft)
+      let added = 0
+      const stamp = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+      for (let i = 0; i < picked.length; i++) {
+        const file = picked[i]!
+        try {
+          const dataUrl = await readFileAsDataUrl(file)
+          const fallbackName =
+            source === 'paste'
+              ? `剪贴板图片 ${stamp}${picked.length > 1 ? ` #${i + 1}` : ''}`
+              : `参考图 ${stamp}`
+          props.onUploadRef({
+            name: file.name && file.name !== 'image.png' ? file.name : fallbackName,
+            dataUrl,
+            file,
+          })
+          added++
+        } catch {
+          // 跳过不可读取的图片
+        }
+      }
+      if (added > 0) {
+        const actionWord = source === 'paste' ? '已粘贴' : source === 'drop' ? '已拖入' : '已添加'
+        showFeedback(`${actionWord} ${added} 张参考图`)
+      }
+    },
+    [props.references.length, props.onUploadRef, showFeedback],
+  )
+
+  // 点击外部关闭设置弹层
   useEffect(() => {
     const close = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null
-      if (
-        target?.closest('.vfx-popover') ||
-        target?.closest('.vfx-ref-chip') ||
-        target?.closest('[data-tune-trigger]')
-      ) {
+      if (target?.closest('.vfx-popover') || target?.closest('[data-tune-trigger]')) {
         return
       }
-      setOpenRefId(null)
       setTuneAnchor(null)
     }
     window.addEventListener('pointerdown', close)
     return () => window.removeEventListener('pointerdown', close)
   }, [])
 
-  // Esc 关闭弹层
+  // 键盘导航：Esc 关闭灯箱/弹层；灯箱打开时 ←/→ 切换查看全部附件大图
+  const galleryItems: LightboxTarget[] = [
+    ...(props.structure3D ? ([{ kind: '3d' }] as const) : []),
+    ...props.references.map((r) => ({ kind: 'ref' as const, id: r.id })),
+  ]
+
+  const activeGalleryIndex = lightbox
+    ? galleryItems.findIndex((item) =>
+        item.kind === '3d'
+          ? lightbox.kind === '3d'
+          : lightbox.kind === 'ref' && item.id === lightbox.id,
+      )
+    : -1
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setOpenRefId(null)
+        if (lightbox) {
+          e.preventDefault()
+          setLightbox(null)
+          return
+        }
         setTuneAnchor(null)
+        return
+      }
+      if (lightbox && galleryItems.length > 1) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault()
+          const prev = (activeGalleryIndex - 1 + galleryItems.length) % galleryItems.length
+          setLightbox(galleryItems[prev] ?? null)
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault()
+          const next = (activeGalleryIndex + 1) % galleryItems.length
+          setLightbox(galleryItems[next] ?? null)
+        }
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [lightbox, galleryItems, activeGalleryIndex])
 
-  // ⌘V 粘贴参考图：优先读剪贴板真实图片，否则贴入示例参考图
+  // 全局 ⌘V 粘贴图片监听：无论焦点在输入框还是画布上，只要剪贴板有图片就无缝贴入参考图；纯文本绝不拦截
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      if (props.collapsed || props.stage !== 'compose') return
-      const tag = (e.target as HTMLElement | null)?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return
-      const items = Array.from(e.clipboardData?.items ?? [])
-      const imgItem = items.find((it) => it.type.startsWith('image/'))
-      if (imgItem) {
-        const file = imgItem.getAsFile()
-        if (file) {
-          e.preventDefault()
-          void readFileAsDataUrl(file).then((dataUrl) => {
-            props.onUploadRef({
-              name: file.name || `剪贴板参考_${new Date().toLocaleTimeString('zh-CN', { hour12: false })}.png`,
-              dataUrl,
-              file,
-            })
-          })
-          return
-        }
+      if (props.collapsed || !isPromptStage || e.defaultPrevented) return
+      const target = e.target as HTMLElement | null
+      // 若焦点在右侧 AI 助手等其他独立输入区，不抢它的粘贴
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) &&
+        !dockRef.current?.contains(target)
+      ) {
+        return
       }
+      const images = extractImageFiles(e.clipboardData)
+      if (images.length === 0) return
       e.preventDefault()
-      props.onAddSampleRef()
+      void ingestImageFiles(images, 'paste')
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [props.collapsed, props.stage, props.onUploadRef, props.onAddSampleRef])
+  }, [props.collapsed, isPromptStage, ingestImageFiles])
 
   if (props.collapsed) {
     return (
       <div className="vfx-dock-anchor">
         <button type="button" className="vfx-dock-pill" onClick={props.onToggleCollapse}>
           <Sparkles size={14} className="vfx-icon-amber" />
-          <span>展开 AI 局部生成栏</span>
+          <span>展开 AI 创作输入框</span>
           {props.stage === 'generating' && <span className="vfx-dot-run" />}
         </button>
       </div>
     )
   }
 
-  const activeRef = openRefId ? props.references.find((r) => r.id === openRefId) : null
   const selectedModel =
     props.nb3Status.models.find((m) => m.id === props.nb3Status.selectedModelId) ??
     props.nb3Status.models[0] ??
@@ -248,22 +371,17 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
 
   const isLiveMode = props.engineMode === 'nb3-live'
   const elapsedSec = props.genElapsedSec ?? localElapsed
+  const canSubmit = Boolean(props.prompt.trim()) && (!isLiveMode || props.nb3Status.ready)
+  const hasAttachments = Boolean(props.structure3D) || props.references.length > 0
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
+    const files = Array.from(e.target.files ?? [])
     e.target.value = ''
-    if (!file) return
-    try {
-      const dataUrl = await readFileAsDataUrl(file)
-      props.onUploadRef({ name: file.name, dataUrl, file })
-    } catch {
-      // 忽略无效文件读取
-    }
+    await ingestImageFiles(files, 'upload')
   }
 
   const toggleTunePopover = (el: HTMLElement) => {
     const r = el.getBoundingClientRect()
-    setOpenRefId(null)
     setTuneAnchor((prev) => (prev ? null : { left: r.left, top: r.top, right: r.right }))
   }
 
@@ -275,8 +393,8 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
     const phase = props.genPhase ?? (props.c1Ready ? 'running-2' : 'running-1')
     if (phase === 'uploading') {
       return isLiveMode
-        ? '正在把画面、保护范围与参考图发往云端…'
-        : '正在准备画面范围与参考素材…'
+        ? '正在把画面、选区与参考图发往云端…'
+        : '正在准备画面选区与参考素材…'
     }
     if (phase === 'running-2' || props.c1Ready) {
       return '第 1 张已画好并显示在画面上 · 第 2 张正在生成…'
@@ -292,9 +410,12 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
   const popoverBottom = (anchor: PopoverAnchor) =>
     Math.max(12, window.innerHeight - anchor.top + 8)
 
-  const tuneBadgeText = isLiveMode
+  const modelPillText = isLiveMode
     ? `${shortModelTag(selectedModel?.id ?? props.nb3Status.selectedModelId, selectedModel?.label)} · ${props.resolution.toUpperCase()}${props.batchCount === 2 ? ' · 2张' : ''}`
     : `本地回放${props.batchCount === 2 ? ' · 2张' : ''}`
+
+  const activeLightboxRef =
+    lightbox?.kind === 'ref' ? props.references.find((r) => r.id === lightbox.id) ?? null : null
 
   return (
     <div className="vfx-dock-anchor" ref={dockRef}>
@@ -302,16 +423,41 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
         ref={fileInputRef}
         type="file"
         accept="image/*"
+        multiple
         hidden
         onChange={(e) => void handleFileChange(e)}
       />
 
-      <div className="vfx-dock-card" role="region" aria-label="AI 局部生成与 3D 联动栏">
+      <div
+        className={`vfx-composer ${dragging ? 'is-dragging' : ''}`}
+        role="region"
+        aria-label="AI 创作对话框"
+        onDragOver={(e) => {
+          if (!isPromptStage || !e.dataTransfer.types.includes('Files')) return
+          e.preventDefault()
+          setDragging(true)
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setDragging(false)
+          }
+        }}
+        onDrop={(e) => {
+          if (!isPromptStage) return
+          e.preventDefault()
+          setDragging(false)
+          const images = extractImageFiles(e.dataTransfer)
+          if (images.length > 0) void ingestImageFiles(images, 'drop')
+        }}
+      >
         {props.stage === 'generating' && (
-          <div className="vfx-dock-progress" style={{ width: `${Math.max(6, Math.min(100, props.queueProgress))}%` }} />
+          <div
+            className="vfx-dock-progress"
+            style={{ width: `${Math.max(6, Math.min(100, props.queueProgress))}%` }}
+          />
         )}
 
-        {/* 五官自动保护提醒（仅在选区碰到人脸时才出现） */}
+        {/* 五官自动保护提醒（仅选区碰到人脸时才显现） */}
         {props.faceConflict && (
           <div className="vfx-face-guard" role="alert">
             <span className="vfx-face-guard-icon">
@@ -324,8 +470,8 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
           </div>
         )}
 
-        {/* 实机错误直出条（绝不藏在折叠菜单里） */}
-        {props.stage === 'compose' && isLiveMode && props.nb3Status.error && (
+        {/* 实机错误直出条 */}
+        {isPromptStage && isLiveMode && props.nb3Status.error && (
           <div className="vfx-dock-alert" role="alert">
             <span>{props.nb3Status.error}</span>
             <button
@@ -338,604 +484,464 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
           </div>
         )}
 
-        <div className="vfx-dock-body">
-          {/* 1. 初始 / 完成态：清爽单行入口，一眼知道能干嘛 */}
-          {props.stage === 'idle' && (
-            <div className="vfx-dock-row">
-              <div className="vfx-dock-hint">
-                {props.hasAiLayer ? (
-                  <>
-                    <span className="vfx-dot-ok" />
-                    <span>
-                      <strong>已分层存入画布</strong>
-                      {props.has3DLayer
-                        ? ' · 右侧图层栏可单独调道具和影子，点 3D 可随时回 3D 重调'
-                        : ' · 右侧可单独调道具和影子，或去 3D 空间补个虚化前景'}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles size={14} className="vfx-icon-amber" />
-                    <span>
-                      圈选画面直接让 AI 生成，或先去 <strong>3D 空间</strong> 摆好位置和透视
-                    </span>
-                  </>
-                )}
-              </div>
-
-              <div className="vfx-3d-group">
-                {!props.hasAiLayer ? (
-                  <>
-                    <button
-                      type="button"
-                      className="btn is-ghost is-compact"
-                      title="让 AI 助手自动演示一遍从局部生成到分层落图的完整效果"
-                      onClick={props.onAutopilot}
-                    >
-                      <Sparkles size={13} className="vfx-icon-amber" /> 看一遍演示
-                    </button>
-                    <button
-                      type="button"
-                      className="btn is-compact"
-                      title="进入真实 3D 空间摆粗模定透视，或直接渲染虚化前景"
-                      onClick={props.onEnter3D}
-                    >
-                      <Box size={13} /> 去 3D 摆位置
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary is-compact"
-                      onClick={props.onQuickSelectRight}
-                    >
-                      框选区域开始生成
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    {!props.has3DLayer && (
-                      <button type="button" className="btn is-compact" onClick={props.onEnter3D}>
-                        <Box size={13} /> 去 3D 加虚化前景
-                      </button>
-                    )}
-                    <button type="button" className="btn is-compact" onClick={props.onQuickSelectRight}>
-                      继续局部生成
-                    </button>
-                    <button type="button" className="btn btn-primary is-compact" onClick={props.onOpenExport}>
-                      导出成片
-                    </button>
-                  </>
-                )}
-
-                <button
-                  type="button"
-                  className={`btn is-icon ${tuneAnchor ? 'is-active' : ''}`}
-                  data-tune-trigger="1"
-                  aria-label="精调与演示工具"
-                  title="精调参数、切换引擎或重置原片"
-                  onClick={(e) => toggleTunePopover(e.currentTarget)}
-                >
-                  <SlidersHorizontal size={14} />
+        {/* 落层完成后的安静微提示条（不打断继续发下一条指令） */}
+        {props.stage === 'idle' && props.hasAiLayer && (
+          <div className="vfx-composer-done-bar">
+            <span className="vfx-composer-done-text">
+              <span className="vfx-dot-ok" />
+              <span>
+                已分层存入画布
+                {props.has3DLayer
+                  ? ' · 右侧图层可单独调道具、影子与 3D 景深'
+                  : ' · 右侧图层可单独调道具和影子，或去 3D 加虚化前景'}
+              </span>
+            </span>
+            <div className="vfx-composer-done-actions">
+              {!props.has3DLayer && (
+                <button type="button" className="vfx-ghost-link" onClick={props.onEnter3D}>
+                  去 3D 加前景
                 </button>
-                <button
-                  type="button"
-                  className="btn is-icon"
-                  title="收起底部栏"
-                  aria-label="收起底部栏"
-                  onClick={props.onToggleCollapse}
-                >
-                  <ChevronDown size={14} />
-                </button>
-              </div>
+              )}
+              <button type="button" className="vfx-ghost-link is-strong" onClick={props.onOpenExport}>
+                导出成片
+              </button>
             </div>
-          )}
+          </div>
+        )}
 
-          {/* 2. 极简生成配置态：仅保留 2 行（参考素材行 + 一句话输入与主按钮） */}
-          {props.stage === 'compose' && (
-            <>
-              {/* 行 1：3D 构图卡 / 参考图 + 画面范围显隐 */}
-              <div className="vfx-compose-top">
-                <div className="vfx-ref-strip">
-                  {props.structure3D ? (
-                    <div className="vfx-ref-chip is-3d-anchor">
-                      <button
-                        type="button"
-                        className="vfx-ref-thumb-wrap"
-                        title="点击切换查看 3D 白模草图 / 远近深度图"
-                        onClick={() => setStructPreviewMode((m) => (m === 'clay' ? 'depth' : 'clay'))}
-                      >
-                        <img
-                          src={
-                            structPreviewMode === 'clay'
-                              ? props.structure3D.clayDataUrl
-                              : props.structure3D.depthDataUrl
-                          }
-                          alt={structPreviewMode === 'clay' ? '3D 白模草图' : '3D 深度图'}
-                        />
-                        <span className="vfx-ref-thumb-tag">
-                          {structPreviewMode === 'clay' ? '白模' : '深度'}
-                        </span>
-                      </button>
-
-                      <div className="vfx-ref-meta">
-                        <span className="vfx-ref-name">已连 3D 构图</span>
-                        <span className="vfx-ref-intent">
-                          {props.structure3D.strictLock ? '精模严保轮廓' : '粗模自由发挥'}
-                        </span>
-                      </div>
-
-                      <button
-                        type="button"
-                        className={`vfx-ref-lock-btn ${props.structure3D.strictLock ? 'is-strict' : ''}`}
-                        title="切换 3D 贴合方式：粗模自由发挥（按参考图画真）vs 精模严保（紧锁模型造型只融光影）"
-                        onClick={props.onToggle3DStrictLock}
-                      >
-                        {props.structure3D.strictLock && <Lock size={10.5} />}
-                        {props.structure3D.strictLock ? '精模严保' : '粗模参考'}
-                      </button>
-
-                      <button
-                        type="button"
-                        className="vfx-ref-del"
-                        aria-label="断开 3D 构图"
-                        title="不再按 3D 构图约束"
-                        onClick={props.onClearStructure3D}
-                      >
-                        <X size={12} />
-                      </button>
-                    </div>
-                  ) : (
+        {/* 1. 现代多模态 Agent / Google Flow 对话框（idle 与 compose 统一为同一张沉静卡片） */}
+        {isPromptStage && (
+          <form
+            className="vfx-composer-form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (canSubmit) props.onStartGenerate()
+            }}
+            onPaste={(e) => {
+              const images = extractImageFiles(e.clipboardData)
+              if (images.length === 0) return
+              e.preventDefault()
+              void ingestImageFiles(images, 'paste')
+            }}
+          >
+            {/* 顶部视觉素材区：纯粹的圆角缩略图卡片，点击即弹出高清大图灯箱 */}
+            {hasAttachments && (
+              <div className="vfx-media-strip" role="list" aria-label="已引用素材">
+                {props.structure3D && (
+                  <div className="vfx-media-item" role="listitem">
                     <button
                       type="button"
-                      className="vfx-ref-entry-btn"
-                      title="去 3D 空间像摆积木一样定好位置和透视，再带回来让 AI 画真"
-                      onClick={props.onEnter3D}
+                      className="vfx-media-tile is-3d"
+                      title={`3D 空间构图（${props.structure3D.strictLock ? '精模严保轮廓' : '粗模自由发挥'}）· 点击查看大图与设置`}
+                      onClick={() => setLightbox({ kind: '3d' })}
                     >
-                      <Box size={13} />
-                      <span>去 3D 摆位置</span>
-                    </button>
-                  )}
-
-                  {props.references.map((r) => (
-                    <div
-                      key={r.id}
-                      className={`vfx-ref-chip ${!r.egress ? 'is-local-only' : ''}`}
-                      title="点击选择让 AI 怎么参考这张图"
-                      onClick={(e) => {
-                        if ((e.target as HTMLElement).closest('.vfx-ref-del')) return
-                        const rect = e.currentTarget.getBoundingClientRect()
-                        setTuneAnchor(null)
-                        setOpenRefId(openRefId === r.id ? null : r.id)
-                        setRefAnchor({ left: rect.left, top: rect.top, right: rect.right })
-                      }}
-                    >
-                      <img src={r.thumb} alt={r.name} />
-                      <div className="vfx-ref-meta">
-                        <span className="vfx-ref-name">{r.name}</span>
-                        <span className="vfx-ref-intent">
-                          {r.intent}{!r.egress ? ' · 仅本地' : ''}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        className="vfx-ref-del"
-                        aria-label={`移除 ${r.name}`}
-                        onClick={() => props.onRemoveRef(r.id)}
-                      >
-                        <X size={12} />
-                      </button>
-                    </div>
-                  ))}
-
-                  <button
-                    type="button"
-                    className="btn is-ghost is-compact"
-                    title="从电脑选择参考图"
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    <Upload size={12.5} /> 加参考图
-                  </button>
-
-                  <button
-                    type="button"
-                    className="btn is-ghost is-compact"
-                    title="按 ⌘V 直接粘贴截图，或点此贴入示例参考图"
-                    onClick={props.onAddSampleRef}
-                  >
-                    <ImagePlus size={12.5} /> 贴图 ⌘V
-                  </button>
-                </div>
-
-                <div className="vfx-compose-tools">
-                  <button
-                    type="button"
-                    className={`btn is-ghost is-compact ${props.showMaskOverlay ? 'is-active' : ''}`}
-                    aria-pressed={props.showMaskOverlay}
-                    title="在画面上显示/隐藏生成区（蓝）、光影过渡（黄）与保护区（红）"
-                    onClick={props.onToggleMaskOverlay}
-                  >
-                    {props.showMaskOverlay ? <Eye size={13} /> : <EyeOff size={13} />}
-                    <span>范围示意</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn is-icon"
-                    title="收起底部栏，专注手绘与图层"
-                    aria-label="收起底部栏"
-                    onClick={props.onToggleCollapse}
-                  >
-                    <ChevronDown size={14} />
-                  </button>
-                </div>
-              </div>
-
-              {/* 行 2：宽敞人话输入框 + 精调抽屉按钮 + 主生成按钮 */}
-              <div className="vfx-compose-main">
-                <input
-                  ref={promptInputRef}
-                  type="text"
-                  className="vfx-input"
-                  value={props.prompt}
-                  placeholder="用人话描述想在这里加入或修改什么，例如：加一座蓝白街灯路牌和机械邦布…"
-                  onChange={(e) => props.onChangePrompt(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') props.onStartGenerate()
-                  }}
-                />
-
-                <button
-                  type="button"
-                  className={`vfx-tune-trigger ${tuneAnchor ? 'is-open' : ''}`}
-                  data-tune-trigger="1"
-                  aria-haspopup="dialog"
-                  aria-expanded={Boolean(tuneAnchor)}
-                  title="展开高级精调：光影过渡范围、前景人物保护、AI 引擎与清晰度"
-                  onClick={(e) => toggleTunePopover(e.currentTarget)}
-                >
-                  <span
-                    className={`vfx-engine-dot ${
-                      isLiveMode
-                        ? props.nb3Status.ready
-                          ? 'is-live'
-                          : 'is-warn'
-                        : 'is-replay'
-                    }`}
-                  />
-                  <SlidersHorizontal size={12.5} />
-                  <span>精调</span>
-                  <span className="vfx-tune-summary">{tuneBadgeText}</span>
-                </button>
-
-                <button
-                  type="button"
-                  className="btn btn-primary vfx-run-btn"
-                  disabled={isLiveMode && !props.nb3Status.ready}
-                  title={
-                    isLiveMode && !props.nb3Status.ready
-                      ? '云端引擎未就绪，可在「精调」里切至本地回放'
-                      : '按选定范围与参考图开始生成'
-                  }
-                  onClick={props.onStartGenerate}
-                >
-                  <Sparkles size={13.5} />
-                  <span>{props.batchCount === 2 ? '生成 2 张' : '开始生成'}</span>
-                </button>
-              </div>
-            </>
-          )}
-
-          {/* 3. 生成进行中 */}
-          {props.stage === 'generating' && (
-            <div className="vfx-gen-row">
-              <div className="vfx-gen-main">
-                <div className="vfx-dock-hint">
-                  <span className="vfx-dot-run" />
-                  <span>{phaseText}</span>
-                </div>
-                <div className="vfx-gen-meta">
-                  <span className="vfx-gen-elapsed vfx-mono">{elapsedSec.toFixed(1)}s</span>
-                  <span className="vfx-gen-endpoint">
-                    <Cpu size={11.5} />
-                    {isLiveMode
-                      ? selectedModel?.label ?? 'Nano Banana 3'
-                      : '本地零消耗回放'}
-                    {' · '}
-                    {props.resolution.toUpperCase()}
-                    {' · 光影过渡 '}
-                    {props.ringWidthPx}px
-                  </span>
-                </div>
-              </div>
-
-              <div className="vfx-3d-group">
-                {props.c1Ready && props.batchCount === 2 ? (
-                  <button type="button" className="btn is-compact" onClick={props.onStopRemaining}>
-                    先用第 1 张
-                  </button>
-                ) : (
-                  <button type="button" className="btn is-ghost is-compact" onClick={props.onCancelGenerate}>
-                    取消
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* 4. 出图审阅与分层存入画布 */}
-          {props.stage === 'review' && (
-            <>
-              <div className="vfx-dock-row">
-                <div className="vfx-3d-group">
-                  {props.c2Ready ? (
-                    <>
-                      <button
-                        type="button"
-                        className="vfx-cand-btn"
-                        aria-pressed={props.activeScheme === 'c1'}
-                        onClick={() => props.onSelectScheme('c1')}
-                      >
-                        <span className="vfx-dot-ok" /> {c1Label}
-                      </button>
-                      <button
-                        type="button"
-                        className="vfx-cand-btn"
-                        aria-pressed={props.activeScheme === 'c2'}
-                        onClick={() => props.onSelectScheme('c2')}
-                      >
-                        <span className="vfx-dot-ok" /> {c2Label}
-                      </button>
-                      <button
-                        type="button"
-                        className="vfx-cand-btn"
-                        aria-pressed={props.activeScheme === 'blend'}
-                        onClick={() => props.onSelectScheme('blend')}
-                      >
-                        局部拼合
-                      </button>
-                    </>
-                  ) : (
-                    <span className="vfx-dock-hint">
-                      <span className="vfx-dot-ok" />
-                      <strong>已生成预览</strong>
-                      <span>· 满意即可拆成独立图层存入画布</span>
-                    </span>
-                  )}
-                </div>
-
-                <div className="vfx-3d-group">
-                  {props.structure3D && (
-                    <button
-                      type="button"
-                      className={`btn is-compact ${props.show3DContour ? 'is-active' : 'is-ghost'}`}
-                      aria-pressed={props.show3DContour}
-                      title="叠加 3D 轮廓线，检查生成物位置和透视是否对齐"
-                      onClick={props.onToggle3DContour}
-                    >
-                      <Scan size={12.5} /> 校对 3D 轮廓
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    className={`btn is-compact ${props.compareEnabled ? 'is-active' : 'is-ghost'}`}
-                    aria-pressed={props.compareEnabled}
-                    onClick={props.onToggleCompare}
-                  >
-                    <Columns2 size={12.5} /> 对比原片
-                  </button>
-
-                  {props.c2Ready && (
-                    <button
-                      type="button"
-                      className={`btn is-compact ${props.compBrushActive ? 'is-active' : ''}`}
-                      aria-pressed={props.compBrushActive}
-                      title="直接在画布上涂抹，把两版各自满意的部分拼在一起"
-                      onClick={props.onToggleCompBrush}
-                    >
-                      <Brush size={12.5} /> 拼合画笔
-                    </button>
-                  )}
-
-                  <button type="button" className="btn is-ghost is-compact" onClick={props.onRecompose}>
-                    调整再画
-                  </button>
-
-                  <button
-                    type="button"
-                    className="btn btn-primary is-compact"
-                    disabled={props.busyCommit}
-                    title="自动拆分为「道具主体」与「独立地面影子」两层，方便后续挪位置、调明暗"
-                    onClick={props.onCommitAiLayer}
-                  >
-                    <Layers size={13} />
-                    <span>{props.busyCommit ? '正在分层存入…' : '分层存入画布'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {props.compBrushActive && props.c2Ready && (
-                <div className="vfx-subrow">
-                  <span className="vfx-dock-hint">在画布区域直接涂抹，把两版结果无缝拼到一起：</span>
-                  <div className="vfx-seg">
-                    <button
-                      type="button"
-                      className={props.compBrushTarget === 'c1' ? 'is-active' : ''}
-                      onClick={() => props.onChangeCompBrushTarget('c1')}
-                    >
-                      刷入第 1 版
+                      <img
+                        src={
+                          structPreviewMode === 'clay'
+                            ? props.structure3D.clayDataUrl
+                            : props.structure3D.depthDataUrl
+                        }
+                        alt="3D 空间构图"
+                      />
+                      <span className="vfx-media-zoom" aria-hidden="true">
+                        <Maximize2 size={13} />
+                      </span>
+                      <span className="vfx-media-badge is-3d">
+                        {props.structure3D.strictLock ? '3D严保' : '3D'}
+                      </span>
                     </button>
                     <button
                       type="button"
-                      className={props.compBrushTarget === 'c2' ? 'is-active' : ''}
-                      onClick={() => props.onChangeCompBrushTarget('c2')}
+                      className="vfx-media-remove"
+                      aria-label="断开 3D 构图"
+                      title="移除 3D 构图"
+                      onClick={props.onClearStructure3D}
                     >
-                      刷入第 2 版
+                      <X size={11} />
                     </button>
                   </div>
-                </div>
+                )}
+
+                {props.references.map((r) => (
+                  <div key={r.id} className="vfx-media-item" role="listitem">
+                    <button
+                      type="button"
+                      className={`vfx-media-tile ${!r.egress ? 'is-local-only' : ''}`}
+                      title={`${r.name} · ${r.intent}（点击查看大图与修改参考方式）`}
+                      onClick={() => setLightbox({ kind: 'ref', id: r.id })}
+                    >
+                      <img src={r.thumb} alt={r.name} />
+                      <span className="vfx-media-zoom" aria-hidden="true">
+                        <Maximize2 size={13} />
+                      </span>
+                      <span className={`vfx-media-badge ${!r.egress ? 'is-local' : ''}`}>
+                        {shortIntentTag(r.intent, r.egress)}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="vfx-media-remove"
+                      aria-label={`移除 ${r.name}`}
+                      title={`移除 ${r.name}`}
+                      onClick={() => props.onRemoveRef(r.id)}
+                    >
+                      <X size={11} />
+                    </button>
+                  </div>
+                ))}
+
+                {pasteFeedback && (
+                  <span className="vfx-paste-toast" role="status">
+                    {pasteFeedback}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* 中间核心区：无边框、宽敞、自动增高的自然语言输入框 */}
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              className="vfx-prompt-input"
+              aria-label="描述想生成的画面内容"
+              value={props.prompt}
+              placeholder="描述想在画面里加入或修改什么… 可直接 ⌘V 粘贴或拖入参考图"
+              onChange={(e) => props.onChangePrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault()
+                  if (canSubmit) props.onStartGenerate()
+                }
+              }}
+            />
+
+            {/* 底部极简操作行（对齐 Google Flow 与仓库 HomeComposer 气质：零堆砌方框） */}
+            <div className="vfx-composer-foot">
+              <button
+                type="button"
+                className="vfx-foot-icon"
+                aria-label="添加参考图"
+                title="上传本地参考图（也可直接 ⌘V 粘贴或拖入图片）"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Plus size={16} />
+              </button>
+
+              <button
+                type="button"
+                className={`vfx-foot-pill ${props.structure3D ? 'is-linked' : ''}`}
+                title={
+                  props.structure3D
+                    ? '已连接 3D 构图，点击可回到 3D 空间继续调整位置或视角'
+                    : '去 3D 空间摆粗模定透视，或直接渲染物理虚化前景'
+                }
+                onClick={props.onEnter3D}
+              >
+                <Box size={14} />
+                <span>{props.structure3D ? '3D 已连' : '3D 构图'}</span>
+              </button>
+
+              {!props.hasSelection ? (
+                <button
+                  type="button"
+                  className="vfx-foot-pill"
+                  title="自动圈出右侧空地（也可以直接用左侧套索或选框工具在画面上手动画）"
+                  onClick={props.onQuickSelectRight}
+                >
+                  <Scan size={13.5} />
+                  <span>框选区域</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={`vfx-foot-icon ${props.showMaskOverlay ? 'is-active' : ''}`}
+                  aria-pressed={props.showMaskOverlay}
+                  aria-label={props.showMaskOverlay ? '隐藏选区示意色' : '显示选区示意色'}
+                  title={
+                    props.showMaskOverlay
+                      ? '隐藏画布上的选区示意色（蓝=生成区 / 黄=光影过渡 / 红=保护区）'
+                      : '显示画布上的选区示意色'
+                  }
+                  onClick={props.onToggleMaskOverlay}
+                >
+                  {props.showMaskOverlay ? <Eye size={14.5} /> : <EyeOff size={14.5} />}
+                </button>
               )}
 
-              <div className="vfx-whitebox-note">
-                <Check size={12} />
-                <span>
-                  存入时会自动拆成「道具主体」和「独立地面影子」两层，后续可随时挪动位置、开关影子或调透明度
+              {!hasAttachments && pasteFeedback && (
+                <span className="vfx-paste-toast" role="status">
+                  {pasteFeedback}
                 </span>
-              </div>
-            </>
-          )}
+              )}
 
-          {/* 5. 审核误杀 0 扣费兜底 */}
-          {props.stage === 'safety' && (
-            <>
-              <div className="vfx-safety-head">
-                <span className="vfx-safety-title">
-                  <AlertTriangle size={14} />
-                  <span>整张原片触发了云端审核，已自动拦截退回</span>
-                </span>
-                <span className="vfx-zero-pill">已确认 0 扣费</span>
+              <span className="vfx-foot-grow" />
+
+              {!props.hasAiLayer && !props.hasSelection && props.stage === 'idle' && (
+                <button
+                  type="button"
+                  className="vfx-foot-pill"
+                  title="自动跑一遍本地零消耗演示，10 秒看懂从局部生成到自动拆层的完整效果"
+                  onClick={props.onAutopilot}
+                >
+                  <Sparkles size={13} className="vfx-icon-amber" />
+                  <span>看演示</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                className={`vfx-model-pill ${tuneAnchor ? 'is-open' : ''}`}
+                data-tune-trigger="1"
+                aria-haspopup="dialog"
+                aria-expanded={Boolean(tuneAnchor)}
+                title="切换模型、清晰度、出图张数，或微调光影过渡与前景保护"
+                onClick={(e) => toggleTunePopover(e.currentTarget)}
+              >
+                <span
+                  className={`vfx-engine-dot ${
+                    isLiveMode
+                      ? props.nb3Status.ready
+                        ? 'is-live'
+                        : 'is-warn'
+                      : 'is-replay'
+                  }`}
+                />
+                <span>{modelPillText}</span>
+                <ChevronDown size={13} className="vfx-model-caret" />
+              </button>
+
+              <button
+                type="button"
+                className="vfx-foot-icon is-subtle"
+                aria-label="收起输入框"
+                title="收起输入框，专注看全图"
+                onClick={props.onToggleCollapse}
+              >
+                <ChevronDown size={14.5} />
+              </button>
+
+              <button
+                type="submit"
+                className="vfx-send-btn"
+                aria-label={props.batchCount === 2 ? '生成 2 张' : '开始生成'}
+                title={
+                  isLiveMode && !props.nb3Status.ready
+                    ? '云端引擎未就绪，可点左侧模型菜单切至本地回放'
+                    : props.batchCount === 2
+                      ? '开始生成 2 张（Enter）'
+                      : '开始生成（Enter）'
+                }
+                disabled={!canSubmit}
+              >
+                <ArrowUp size={16} strokeWidth={2.2} />
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* 2. 生成进行中 */}
+        {props.stage === 'generating' && (
+          <div className="vfx-composer-status">
+            <div className="vfx-gen-main">
+              <div className="vfx-dock-hint">
+                <span className="vfx-dot-run" />
+                <span>{phaseText}</span>
               </div>
-              <div className="vfx-dock-row">
-                <span className="vfx-dock-hint">
-                  可以只截取避开人物的右侧空地重新生成，生成完自动无缝拼回原片。
+              <div className="vfx-gen-meta">
+                <span className="vfx-gen-elapsed vfx-mono">{elapsedSec.toFixed(1)}s</span>
+                <span className="vfx-gen-endpoint">
+                  <Cpu size={11.5} />
+                  {isLiveMode ? selectedModel?.label ?? 'Nano Banana 3' : '本地零消耗回放'}
+                  {' · '}
+                  {props.resolution.toUpperCase()}
+                  {' · 光影过渡 '}
+                  {props.ringWidthPx}px
                 </span>
-                <div className="vfx-3d-group">
-                  <button type="button" className="btn is-ghost is-compact" onClick={props.onRecompose}>
-                    返回修改
+              </div>
+            </div>
+
+            <div className="vfx-3d-group">
+              {props.c1Ready && props.batchCount === 2 ? (
+                <button type="button" className="btn is-compact" onClick={props.onStopRemaining}>
+                  先用第 1 张
+                </button>
+              ) : (
+                <button type="button" className="vfx-foot-pill" onClick={props.onCancelGenerate}>
+                  取消
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 3. 出图审阅与分层存入画布 */}
+        {props.stage === 'review' && (
+          <div className="vfx-composer-review">
+            <div className="vfx-dock-row">
+              <div className="vfx-3d-group">
+                {props.c2Ready ? (
+                  <>
+                    <button
+                      type="button"
+                      className="vfx-cand-btn"
+                      aria-pressed={props.activeScheme === 'c1'}
+                      onClick={() => props.onSelectScheme('c1')}
+                    >
+                      <span className="vfx-dot-ok" /> {c1Label}
+                    </button>
+                    <button
+                      type="button"
+                      className="vfx-cand-btn"
+                      aria-pressed={props.activeScheme === 'c2'}
+                      onClick={() => props.onSelectScheme('c2')}
+                    >
+                      <span className="vfx-dot-ok" /> {c2Label}
+                    </button>
+                    <button
+                      type="button"
+                      className="vfx-cand-btn"
+                      aria-pressed={props.activeScheme === 'blend'}
+                      onClick={() => props.onSelectScheme('blend')}
+                    >
+                      局部拼合
+                    </button>
+                  </>
+                ) : (
+                  <span className="vfx-dock-hint">
+                    <span className="vfx-dot-ok" />
+                    <strong>已生成预览</strong>
+                    <span>· 自动拆成道具主体 + 独立地面影子两层</span>
+                  </span>
+                )}
+              </div>
+
+              <div className="vfx-3d-group">
+                {props.structure3D && (
+                  <button
+                    type="button"
+                    className={`vfx-foot-pill ${props.show3DContour ? 'is-linked' : ''}`}
+                    aria-pressed={props.show3DContour}
+                    title="叠加 3D 轮廓线，检查生成物位置和透视是否对齐"
+                    onClick={props.onToggle3DContour}
+                  >
+                    <Scan size={13} /> <span>3D 轮廓</span>
                   </button>
-                  <button type="button" className="btn is-compact" onClick={props.onEnter3D}>
-                    <Box size={12.5} /> 去 3D 直接渲染
+                )}
+
+                <button
+                  type="button"
+                  className={`vfx-foot-pill ${props.compareEnabled ? 'is-active' : ''}`}
+                  aria-pressed={props.compareEnabled}
+                  onClick={props.onToggleCompare}
+                >
+                  <Columns2 size={13} /> <span>对比原片</span>
+                </button>
+
+                {props.c2Ready && (
+                  <button
+                    type="button"
+                    className={`vfx-foot-pill ${props.compBrushActive ? 'is-active' : ''}`}
+                    aria-pressed={props.compBrushActive}
+                    title="直接在画布上涂抹，把两版各自满意的部分拼在一起"
+                    onClick={props.onToggleCompBrush}
+                  >
+                    <Brush size={13} /> <span>拼合画笔</span>
                   </button>
-                  <button type="button" className="btn btn-primary is-compact" onClick={props.onStartGenerate}>
-                    仅截取空地重试
+                )}
+
+                <button type="button" className="vfx-foot-pill" onClick={props.onRecompose}>
+                  调整再画
+                </button>
+
+                <button
+                  type="button"
+                  className="btn btn-primary vfx-commit-pill"
+                  disabled={props.busyCommit}
+                  title="自动拆分为「道具主体」与「独立地面影子」两层，方便后续挪位置、调明暗"
+                  onClick={props.onCommitAiLayer}
+                >
+                  <Layers size={13.5} />
+                  <span>{props.busyCommit ? '正在存入…' : '分层存入画布'}</span>
+                </button>
+              </div>
+            </div>
+
+            {props.compBrushActive && props.c2Ready && (
+              <div className="vfx-subrow">
+                <span className="vfx-dock-hint">在画布区域直接涂抹，把两版结果无缝拼到一起：</span>
+                <div className="vfx-seg">
+                  <button
+                    type="button"
+                    className={props.compBrushTarget === 'c1' ? 'is-active' : ''}
+                    onClick={() => props.onChangeCompBrushTarget('c1')}
+                  >
+                    刷入第 1 版
+                  </button>
+                  <button
+                    type="button"
+                    className={props.compBrushTarget === 'c2' ? 'is-active' : ''}
+                    onClick={() => props.onChangeCompBrushTarget('c2')}
+                  >
+                    刷入第 2 版
                   </button>
                 </div>
               </div>
-            </>
-          )}
+            )}
+          </div>
+        )}
+
+        {/* 4. 审核误杀 0 扣费兜底 */}
+        {props.stage === 'safety' && (
+          <div className="vfx-composer-review">
+            <div className="vfx-safety-head">
+              <span className="vfx-safety-title">
+                <AlertTriangle size={14} />
+                <span>整张原片触发了云端审核，已自动拦截退回</span>
+              </span>
+              <span className="vfx-zero-pill">已确认 0 扣费</span>
+            </div>
+            <div className="vfx-dock-row">
+              <span className="vfx-dock-hint">
+                可以只截取避开人物的右侧空地重新生成，生成完自动无缝拼回原片。
+              </span>
+              <div className="vfx-3d-group">
+                <button type="button" className="vfx-foot-pill" onClick={props.onRecompose}>
+                  返回修改
+                </button>
+                <button type="button" className="vfx-foot-pill" onClick={props.onEnter3D}>
+                  <Box size={13} /> <span>去 3D 直接渲染</span>
+                </button>
+                <button type="button" className="btn btn-primary vfx-commit-pill" onClick={props.onStartGenerate}>
+                  仅截取空地重试
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 拖拽放图蒙层（对齐 HomeComposer .hc-drop） */}
+        <div className="vfx-composer-drop" aria-hidden="true">
+          <span>松手添加为参考图</span>
         </div>
       </div>
 
-      {/* 暗房弹层 1：参考图用途配置 */}
-      {activeRef && refAnchor && (
-        <div
-          className="vfx-popover"
-          style={{
-            left: Math.max(12, Math.min(window.innerWidth - 292, refAnchor.left)),
-            bottom: popoverBottom(refAnchor),
-            width: 280,
-          }}
-        >
-          <div className="vfx-popover-head">怎么参考「{activeRef.name}」</div>
-          {INTENT_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              className={`vfx-popover-item ${activeRef.intent === opt.value ? 'is-active' : ''}`}
-              onClick={() => {
-                props.onUpdateRef(activeRef.id, { intent: opt.value })
-                setOpenRefId(null)
-              }}
-            >
-              <div className="vfx-popover-item-body">
-                <div>{opt.value}</div>
-                <div className="vfx-popover-item-sub">{opt.desc}</div>
-              </div>
-              {activeRef.intent === opt.value && <Check size={13.5} />}
-            </button>
-          ))}
-          <div className="vfx-popover-sep" />
-          <button
-            type="button"
-            className="vfx-popover-item"
-            onClick={() => {
-              props.onUpdateRef(activeRef.id, { egress: !activeRef.egress })
-              setOpenRefId(null)
-            }}
-          >
-            <span>发给云端模型参考</span>
-            <strong style={{ color: activeRef.egress ? 'var(--ok)' : 'var(--warning)' }}>
-              {activeRef.egress ? '已开启' : '仅本地留存'}
-            </strong>
-          </button>
-        </div>
-      )}
-
-      {/* 暗房弹层 2：统一「精调」专业抽屉（小白不用开，高手全可控） */}
+      {/* 暗房设置弹层：模型选择、清晰度/张数、防穿帮精调与演示重置 */}
       {tuneAnchor && (
         <div
           className="vfx-popover vfx-tune-popover"
           role="dialog"
-          aria-label="专业精调设置"
+          aria-label="模型与专业精调设置"
           style={{
             left: Math.max(12, Math.min(window.innerWidth - 360, tuneAnchor.right - 348)),
             bottom: popoverBottom(tuneAnchor),
             width: 348,
           }}
         >
-          {/* 分组 1：防穿帮保护与光影过渡 */}
+          {/* 分组 1：AI 引擎与输出规格（最常用放顶部） */}
           <div className="vfx-tune-section">
             <div className="vfx-popover-head">
-              <span>防穿帮保护与光影过渡</span>
-              <span className="vfx-tune-pill-note">默认已配好</span>
-            </div>
-
-            <div className="vfx-tune-block">
-              <div className="vfx-tune-row">
-                <span>边缘光影过渡</span>
-                <span className="vfx-mono">{props.ringWidthPx}px</span>
-              </div>
-              <input
-                type="range"
-                className="vfx-range-input is-wide"
-                min={0}
-                max={160}
-                step={4}
-                value={props.ringWidthPx}
-                onChange={(e) => props.onChangeRingWidthPx(Number(e.target.value))}
-              />
-              <div className="vfx-tune-help">
-                在圈选区外多留一圈柔和过渡带，让新物体的地面反光和接触影自然融进原片
-              </div>
-            </div>
-
-            <button
-              type="button"
-              className="vfx-popover-item"
-              onClick={props.onToggleProtectSpear}
-            >
-              <div className="vfx-popover-item-body">
-                <div>保护前景人物与长枪</div>
-                <div className="vfx-popover-item-sub">自动锁住前面的人物和长枪，新道具只长在后方</div>
-              </div>
-              <span className={`vfx-tune-state ${props.protectSpear ? 'is-on' : ''}`}>
-                {props.protectSpear ? '已开启' : '已关闭'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              className="vfx-popover-item"
-              onClick={props.onToggleMaskOverlay}
-            >
-              <div className="vfx-popover-item-body">
-                <div>画布范围示意色</div>
-                <div className="vfx-mask-legend">
-                  <span><i className="vfx-swatch vfx-swatch-core" />生成区</span>
-                  <span><i className="vfx-swatch vfx-swatch-ring" />光影过渡</span>
-                  <span><i className="vfx-swatch vfx-swatch-holdout" />保护区</span>
-                </div>
-              </div>
-              <span className={`vfx-tune-state ${props.showMaskOverlay ? 'is-on' : ''}`}>
-                {props.showMaskOverlay ? '显示' : '隐藏'}
-              </span>
-            </button>
-          </div>
-
-          <div className="vfx-popover-sep" />
-
-          {/* 分组 2：AI 引擎与规格 */}
-          <div className="vfx-tune-section">
-            <div className="vfx-popover-head">
-              <span>AI 引擎与输出规格</span>
+              <span>AI 引擎与规格</span>
               <span className={`vfx-popover-status ${props.nb3Status.ready ? 'is-ready' : 'is-warn'}`}>
                 {props.nb3Status.loading ? '检测中…' : props.nb3Status.ready ? '云端在线' : '离线'}
               </span>
@@ -1025,7 +1031,68 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
 
           <div className="vfx-popover-sep" />
 
-          {/* 分组 3：演示辅助（安静收在最底） */}
+          {/* 分组 2：防穿帮保护与光影过渡（默认已配好） */}
+          <div className="vfx-tune-section">
+            <div className="vfx-popover-head">
+              <span>边缘光影与前景保护</span>
+              <span className="vfx-tune-pill-note">默认已配好</span>
+            </div>
+
+            <div className="vfx-tune-block">
+              <div className="vfx-tune-row">
+                <span>边缘光影过渡</span>
+                <span className="vfx-mono">{props.ringWidthPx}px</span>
+              </div>
+              <input
+                type="range"
+                className="vfx-range-input is-wide"
+                min={0}
+                max={160}
+                step={4}
+                value={props.ringWidthPx}
+                onChange={(e) => props.onChangeRingWidthPx(Number(e.target.value))}
+              />
+              <div className="vfx-tune-help">
+                在圈选区外多留一圈柔和过渡带，让新物体的地面反光和接触影自然融进原片
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="vfx-popover-item"
+              onClick={props.onToggleProtectSpear}
+            >
+              <div className="vfx-popover-item-body">
+                <div>保护前景人物与长枪</div>
+                <div className="vfx-popover-item-sub">自动锁住前面的人物和长枪，新道具只长在后方</div>
+              </div>
+              <span className={`vfx-tune-state ${props.protectSpear ? 'is-on' : ''}`}>
+                {props.protectSpear ? '已开启' : '已关闭'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="vfx-popover-item"
+              onClick={props.onToggleMaskOverlay}
+            >
+              <div className="vfx-popover-item-body">
+                <div>画布选区示意色</div>
+                <div className="vfx-mask-legend">
+                  <span><i className="vfx-swatch vfx-swatch-core" />生成区</span>
+                  <span><i className="vfx-swatch vfx-swatch-ring" />光影过渡</span>
+                  <span><i className="vfx-swatch vfx-swatch-holdout" />保护区</span>
+                </div>
+              </div>
+              <span className={`vfx-tune-state ${props.showMaskOverlay ? 'is-on' : ''}`}>
+                {props.showMaskOverlay ? '显示' : '隐藏'}
+              </span>
+            </button>
+          </div>
+
+          <div className="vfx-popover-sep" />
+
+          {/* 分组 3：演示辅助（安静收底） */}
           <div className="vfx-tune-footer">
             <button
               type="button"
@@ -1048,6 +1115,211 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
             >
               <RotateCcw size={12} /> 重置干净原片
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* 暗房大图预览灯箱（点击任意参考图或 3D 构图缩略图弹出，查看高清原图 + 配置参考方式） */}
+      {lightbox && (lightbox.kind === '3d' ? Boolean(props.structure3D) : Boolean(activeLightboxRef)) && (
+        <div
+          className="vfx-lightbox-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightbox.kind === '3d' ? '3D 空间构图预览' : `参考图预览：${activeLightboxRef?.name ?? ''}`}
+          onClick={() => setLightbox(null)}
+        >
+          <div className="vfx-lightbox-shell" onClick={(e) => e.stopPropagation()}>
+            {/* 顶栏：名称、序数与关闭按钮 */}
+            <header className="vfx-lightbox-head">
+              <div className="vfx-lightbox-title">
+                {lightbox.kind === '3d' ? (
+                  <>
+                    <Box size={15} className="vfx-lightbox-cyan" />
+                    <span>3D 空间构图参考</span>
+                  </>
+                ) : (
+                  <span>{activeLightboxRef?.name}</span>
+                )}
+                {galleryItems.length > 1 && activeGalleryIndex >= 0 && (
+                  <span className="vfx-lightbox-count vfx-mono">
+                    {activeGalleryIndex + 1} / {galleryItems.length}
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className="vfx-lightbox-close"
+                aria-label="关闭大图预览"
+                onClick={() => setLightbox(null)}
+              >
+                <X size={16} />
+              </button>
+            </header>
+
+            {/* 中央纯暗房高清大图舞台 */}
+            <div className="vfx-lightbox-stage">
+              {galleryItems.length > 1 && (
+                <button
+                  type="button"
+                  className="vfx-lightbox-nav is-prev"
+                  aria-label="上一张"
+                  onClick={() => {
+                    const prev = (activeGalleryIndex - 1 + galleryItems.length) % galleryItems.length
+                    setLightbox(galleryItems[prev] ?? null)
+                  }}
+                >
+                  <ChevronLeft size={18} />
+                </button>
+              )}
+
+              {lightbox.kind === '3d' && props.structure3D ? (
+                <img
+                  src={
+                    structPreviewMode === 'clay'
+                      ? props.structure3D.clayDataUrl
+                      : props.structure3D.depthDataUrl
+                  }
+                  alt={structPreviewMode === 'clay' ? '3D 白模草图' : '3D 远近深度图'}
+                  className="vfx-lightbox-img"
+                />
+              ) : activeLightboxRef ? (
+                <img
+                  src={activeLightboxRef.thumb}
+                  alt={activeLightboxRef.name}
+                  className="vfx-lightbox-img"
+                />
+              ) : null}
+
+              {galleryItems.length > 1 && (
+                <button
+                  type="button"
+                  className="vfx-lightbox-nav is-next"
+                  aria-label="下一张"
+                  onClick={() => {
+                    const next = (activeGalleryIndex + 1) % galleryItems.length
+                    setLightbox(galleryItems[next] ?? null)
+                  }}
+                >
+                  <ChevronRight size={18} />
+                </button>
+              )}
+            </div>
+
+            {/* 底部配置条：在看清大图的同时直接决定 AI 怎么用这张图 */}
+            {lightbox.kind === '3d' && props.structure3D ? (
+              <footer className="vfx-lightbox-foot">
+                <div className="vfx-lightbox-controls">
+                  <div className="vfx-seg" role="group" aria-label="切换查看通道">
+                    <button
+                      type="button"
+                      className={structPreviewMode === 'clay' ? 'is-active' : ''}
+                      onClick={() => setStructPreviewMode('clay')}
+                    >
+                      白模草图
+                    </button>
+                    <button
+                      type="button"
+                      className={structPreviewMode === 'depth' ? 'is-active' : ''}
+                      onClick={() => setStructPreviewMode('depth')}
+                    >
+                      远近深度图
+                    </button>
+                  </div>
+
+                  <div className="vfx-seg" role="group" aria-label="3D 贴合模式">
+                    <button
+                      type="button"
+                      className={!props.structure3D.strictLock ? 'is-active' : ''}
+                      onClick={() => {
+                        if (props.structure3D?.strictLock) props.onToggle3DStrictLock()
+                      }}
+                    >
+                      粗模自由发挥
+                    </button>
+                    <button
+                      type="button"
+                      className={props.structure3D.strictLock ? 'is-active' : ''}
+                      onClick={() => {
+                        if (!props.structure3D?.strictLock) props.onToggle3DStrictLock()
+                      }}
+                    >
+                      <Lock size={11} style={{ marginRight: 3, verticalAlign: '-1px' }} />
+                      精模严保轮廓
+                    </button>
+                  </div>
+                </div>
+
+                <div className="vfx-lightbox-actions">
+                  <button
+                    type="button"
+                    className="btn is-compact"
+                    onClick={() => {
+                      setLightbox(null)
+                      props.onEnter3D()
+                    }}
+                  >
+                    <Box size={13} /> 回 3D 空间调整
+                  </button>
+                  <button
+                    type="button"
+                    className="btn is-ghost is-compact"
+                    onClick={() => {
+                      props.onClearStructure3D()
+                      setLightbox(null)
+                    }}
+                  >
+                    <Trash2 size={13} /> 断开
+                  </button>
+                </div>
+              </footer>
+            ) : activeLightboxRef ? (
+              <footer className="vfx-lightbox-foot">
+                <div className="vfx-lightbox-intent-col">
+                  <div className="vfx-seg" role="group" aria-label="参考用途">
+                    {INTENT_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={activeLightboxRef.intent === opt.value ? 'is-active' : ''}
+                        onClick={() => props.onUpdateRef(activeLightboxRef.id, { intent: opt.value })}
+                      >
+                        {opt.value}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="vfx-lightbox-desc">
+                    {INTENT_OPTIONS.find((o) => o.value === activeLightboxRef.intent)?.desc}
+                  </div>
+                </div>
+
+                <div className="vfx-lightbox-actions">
+                  <button
+                    type="button"
+                    className={`btn is-compact ${activeLightboxRef.egress ? '' : 'is-ghost'}`}
+                    title="控制生成时是否把这张参考图发送给云端模型"
+                    onClick={() =>
+                      props.onUpdateRef(activeLightboxRef.id, { egress: !activeLightboxRef.egress })
+                    }
+                  >
+                    <span
+                      className={`vfx-engine-dot ${activeLightboxRef.egress ? 'is-live' : 'is-warn'}`}
+                    />
+                    <span>{activeLightboxRef.egress ? '发往云端参考' : '仅本地留存'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn is-ghost is-compact"
+                    onClick={() => {
+                      props.onRemoveRef(activeLightboxRef.id)
+                      setLightbox(null)
+                    }}
+                  >
+                    <Trash2 size={13} /> 移除
+                  </button>
+                </div>
+              </footer>
+            ) : null}
           </div>
         </div>
       )}
