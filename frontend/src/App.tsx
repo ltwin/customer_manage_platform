@@ -41,6 +41,7 @@ import {
 } from './creative-canvas/pages.ts'
 
 const AgentConsentPage = lazy(() => import('./pages/auth/AgentConsentPage'))
+const CgCompositeDemoPage = lazy(() => import('./cg-composite-demo/CgCompositeDemoPage.tsx'))
 
 // 懒加载路由的 Suspense 各带不同 key：路由元素本身没有 key，同类型的 Suspense 会被
 // React 复用成「已显示」的边界，而 React Router 把导航放在 transition 里，结果是
@@ -77,7 +78,8 @@ export default function App() {
   const auth = useSyncExternalStore(subscribeAuth, getAuthSnapshot)
   const isActionTokenRoute = location.pathname === '/verify-email' || location.pathname === '/reset-password'
   const isPublicShareRoute = location.pathname.startsWith('/shared/plans/')
-  const skipSessionRestore = isActionTokenRoute || isPublicShareRoute || location.pathname === '/privacy'
+  const isPrototypeRoute = location.pathname === '/prototype/cg-composite'
+  const skipSessionRestore = isActionTokenRoute || isPublicShareRoute || isPrototypeRoute || location.pathname === '/privacy'
 
   useEffect(() => {
     if (!skipSessionRestore && auth.status === 'restoring') void restoreSession()
@@ -122,6 +124,14 @@ export default function App() {
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/shared/plans/:token" element={<SharedPlanPage />} />
       <Route path="/privacy" element={<PrivacyPage />} />
+      <Route
+        path="/prototype/cg-composite"
+        element={
+          <Suspense key="cg-composite-demo" fallback={<CanvasLoading />}>
+            <CgCompositeDemoPage />
+          </Suspense>
+        }
+      />
       <Route path="/" element={<RootEntry status={auth.status} />} />
       <Route
         element={

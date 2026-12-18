@@ -3,6 +3,7 @@ import path from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { defineConfig, type Connect, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+import { cgCompositeDemoApi } from './src/cg-composite-demo/viteDemoApiPlugin.ts'
 
 const sandboxDir = path.resolve(import.meta.dirname, 'public/scene-sandbox')
 
@@ -48,7 +49,7 @@ function sceneSandbox(): Plugin {
 
 // dev 期前端流量走 Vite dev server，/api 代理到后端（design D7）
 export default defineConfig({
-  plugins: [react(), sceneSandbox()],
+  plugins: [react(), sceneSandbox(), cgCompositeDemoApi()],
   worker: {
     format: 'es',
   },

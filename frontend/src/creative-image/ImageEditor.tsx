@@ -203,6 +203,7 @@ import type { ImageRunPage, ImageResolutionStart } from './api.ts'
 import { useImageComposer } from './ui/useImageComposer.ts'
 import type { ConflictPlan } from '../creative-canvas/editor/imageComposer.ts'
 import type { ImageRunNotice } from '../creative-canvas/editor/AgentImage.tsx'
+import { useVfxExtension, type VfxDemoBridge } from '../cg-composite-demo/useVfxExtension.tsx'
 import './image.css'
 
 export type ImageEditorProps = {
@@ -223,6 +224,7 @@ export type ImageEditorProps = {
   onExported?: (nodeID: string) => void
   onFocusExportedNode?: (nodeID: string) => void
   onClose: () => void
+  vfxDemo?: VfxDemoBridge
 }
 
 const marquees=[{id:'rect',label:'矩形选框',icon:SquareDashed},{id:'ellipse',label:'椭圆选框',icon:CircleDashed}] as const
@@ -556,6 +558,7 @@ export default function ImageEditor({
   onExported,
   onFocusExportedNode,
   onClose,
+  vfxDemo,
 }: ImageEditorProps) {
   const account = currentAccount() ?? ''
   const rootRef = useRef<HTMLElement>(null)
@@ -2556,6 +2559,14 @@ export default function ImageEditor({
         }
         setExportOpen(false)
         setExportProgress(null)
+        if (vfxDemo) {
+          const dl = document.createElement('a')
+          dl.href = '/__cg-demo/last-export'
+          dl.download = `${params.title || '漫展半合成-成片'}.${params.format === 'jpeg' ? 'jpg' : params.format}`
+          document.body.appendChild(dl)
+          dl.click()
+          dl.remove()
+        }
         onExported?.(res.node_id)
         if (params.mode === 'new_node') {
           onFocusExportedNode?.(res.node_id)
@@ -5118,6 +5129,25 @@ export default function ImageEditor({
         : `${draftRect.width} × ${draftRect.height} px`
   )
 
+  const vfx = useVfxExtension({
+    bridge: vfxDemo,
+    sessionRef,
+    gpuDevice: gpuRef.current?.device ?? null,
+    viewportCanvasRef: canvasRef,
+    activeCanvas,
+    activeLayers,
+    selection,
+    executeSelection: (cmd) => sel.execute(cmd),
+    selectLayer: (id, multi) => selectLayer(id, multi),
+    openExport: () => {
+      setExportFailure(null)
+      setExportOpen(true)
+    },
+    canvasTopLeft,
+    canvasScreenW,
+    canvasScreenH,
+  })
+
   return (
     <section
       ref={rootRef}
@@ -5253,17 +5283,21 @@ export default function ImageEditor({
           </button>
         </div>
 
-        {layout.tier !== 'narrow' && !layout.dockAutoCollapsed && (
-          <div className="cc-image-topbar-center">
-            <button
-              type="button"
-              className="cc-image-meta-btn"
-              title={shortcutLabel('点击适应视口（Ctrl+0 / Shift+1）')}
-              onClick={() => fitViewport()}
-            >
-              {pendingSize ? '等待首张图片' : `${activeCanvas.width} × ${activeCanvas.height} · ${zoomPercent}%`}
-            </button>
-          </div>
+        {vfx.topbarCenterSlot ? (
+          <div className="cc-image-topbar-center">{vfx.topbarCenterSlot}</div>
+        ) : (
+          layout.tier !== 'narrow' && !layout.dockAutoCollapsed && (
+            <div className="cc-image-topbar-center">
+              <button
+                type="button"
+                className="cc-image-meta-btn"
+                title={shortcutLabel('点击适应视口（Ctrl+0 / Shift+1）')}
+                onClick={() => fitViewport()}
+              >
+                {pendingSize ? '等待首张图片' : `${activeCanvas.width} × ${activeCanvas.height} · ${zoomPercent}%`}
+              </button>
+            </div>
+          )
         )}
 
         <div className="cc-image-topbar-right">
@@ -5545,6 +5579,7 @@ export default function ImageEditor({
 
         {/* 中央视口区 */}
         <div className="cc-image-stage">
+          {vfx.stageBannerSlot}
           {deviceLostInfo && (
             <div className="cc-image-banner is-danger" role="alert">
               <div className="cc-image-banner-text">
@@ -5774,6 +5809,7 @@ export default function ImageEditor({
                 {!previewRevision && !placement && !cropDraft && (
                   <SelectionOverlay origin={canvasTopLeft} zoom={displayCamera.zoom} value={selection} preview={sel.preview} />
                 )}
+                {vfx.viewportAlignedOverlay}
                 {gradientLine&&<svg className="cc-image-gradient-line" data-preview={!!paintPreview}>
                   <line x1={gradientLine[0]!.x} y1={gradientLine[0]!.y} x2={gradientLine[1]!.x} y2={gradientLine[1]!.y}/>
                   {gradientLine.map(({x,y},i)=><circle key={i} cx={x} cy={y} r={5} fill={i?'white':'black'}/>)}
@@ -5888,6 +5924,7 @@ export default function ImageEditor({
                 </div>
               </div>
             )}
+            {vfx.viewportDockAnd3DSlot}
           </div>
 
           {review && sessionSnap && sessionRef.current && gpuRef.current && poolRef.current && (
@@ -6113,6 +6150,10 @@ export default function ImageEditor({
             onChangeTransform={changeTransform}
             onCommitTransform={() => void commitTransform()}
             onCancelTransform={cancelTransform}
+            vfxMetaByLayer={vfxDemo ? vfx.vfxMetaByLayer : undefined}
+            activeSidecarPass={vfxDemo ? vfx.sidecarPass : undefined}
+            onToggleSidecarPass={vfxDemo ? vfx.setSidecarPass : undefined}
+            onRefuseAiLayer={vfxDemo ? vfx.handleRefuseAiLayer : undefined}
           />
         )}
       </div>

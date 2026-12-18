@@ -1,4 +1,5 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type DragEvent } from 'react'
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type DragEvent } from 'react'
+import type { VfxLayerCarrier, VfxSidecarPass } from '../../cg-composite-demo/vfxTypes.ts'
 import {
   CornerDownRight,
   Grid2x2,
@@ -332,6 +333,10 @@ export function LayerDock({
   onChangeTransform,
   onCommitTransform,
   onCancelTransform,
+  vfxMetaByLayer,
+  activeSidecarPass,
+  onToggleSidecarPass,
+  onRefuseAiLayer,
 }: {
   runningLayers?: ReadonlySet<string>
   maskControls: MaskControls
@@ -380,12 +385,17 @@ export function LayerDock({
   onChangeTransform: (next: AffineTransform) => void
   onCommitTransform: () => void
   onCancelTransform: () => void
+  vfxMetaByLayer?: Readonly<Record<string, VfxLayerCarrier>>
+  activeSidecarPass?: VfxSidecarPass | null
+  onToggleSidecarPass?: (pass: VfxSidecarPass | null) => void
+  onRefuseAiLayer?: (layerId: string) => void
 }) {
   const thumbnails = useMemo(
     () => ({ manifests, read: readThumbnail, cache: getThumbnailCache }),
     [manifests, readThumbnail, getThumbnailCache],
   )
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set())
+  const [expanded3D, setExpanded3D] = useState<Set<string>>(() => new Set())
   const [editingNameID, setEditingNameID] = useState<string | null>(null)
   const [draftName, setDraftName] = useState('')
 
@@ -846,9 +856,11 @@ export function LayerDock({
             rows.map(({ layer, depth, hasChildren, above }, index) => {
               const isSelected = selectedSet.has(layer.id)
               const isCollapsed = collapsedGroups.has(layer.id)
+              const vfxMeta = vfxMetaByLayer?.[layer.id]
+              const is3DOpen = expanded3D.has(layer.id)
               return (
+                <Fragment key={layer.id}>
                 <div
-                  key={layer.id}
                   role="option"
                   aria-selected={isSelected}
                   data-layer-id={layer.id}
@@ -1031,7 +1043,45 @@ export function LayerDock({
                         }}
                       />
                     ) : (
-                      <strong>{layer.name}</strong>
+                      <div style={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
+                        <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{layer.name}</strong>
+                        {vfxMeta?.kind === '3d-prop' && (
+                          <button
+                            type="button"
+                            className="vfx-layer-chip"
+                            title="展开 3D 随行深度/法线通道"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setExpanded3D((prev) => {
+                                const next = new Set(prev)
+                                if (next.has(layer.id)) next.delete(layer.id)
+                                else next.add(layer.id)
+                                return next
+                              })
+                            }}
+                          >
+                            3D {is3DOpen ? '▴' : '▾'}
+                          </button>
+                        )}
+                        {vfxMeta?.kind === 'ai-insert' && vfxMeta.needsRefuse && (
+                          <button
+                            type="button"
+                            className="vfx-layer-chip is-warn"
+                            title="图层位置已移动，点击原位重融地面光影"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onRefuseAiLayer?.(layer.id)
+                            }}
+                          >
+                            需重融
+                          </button>
+                        )}
+                        {vfxMeta?.kind === 'ai-insert' && !vfxMeta.needsRefuse && (
+                          <span className="vfx-layer-chip" title="AI 局部植入图层 · 前景遮挡联动">
+                            AI
+                          </span>
+                        )}
+                      </div>
                     )}
                     <span className="cc-image-hint">
                       {blendModeLabel(layer.blend_mode)} · {Math.round(layer.opacity * 100)}%
@@ -1054,6 +1104,49 @@ export function LayerDock({
                     </span>
                   )}
                 </div>
+                {vfxMeta?.kind === '3d-prop' && is3DOpen && (
+                  <div className="vfx-sidecar-panel" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      className={`vfx-sidecar-btn ${!activeSidecarPass ? 'is-active' : ''}`}
+                      onClick={() => onToggleSidecarPass?.(null)}
+                    >
+                      <span>美感渲染图</span>
+                      <span>默认</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`vfx-sidecar-btn ${activeSidecarPass?.layerId === layer.id && activeSidecarPass.pass === 'depth' ? 'is-active' : ''}`}
+                      onClick={() =>
+                        onToggleSidecarPass?.({
+                          layerId: layer.id,
+                          layerName: layer.name,
+                          pass: 'depth',
+                          dataUrl: vfxMeta.depthDataUrl,
+                        })
+                      }
+                    >
+                      <span>深度通道 (Depth)</span>
+                      <span>点击透视</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`vfx-sidecar-btn ${activeSidecarPass?.layerId === layer.id && activeSidecarPass.pass === 'normal' ? 'is-active' : ''}`}
+                      onClick={() =>
+                        onToggleSidecarPass?.({
+                          layerId: layer.id,
+                          layerName: layer.name,
+                          pass: 'normal',
+                          dataUrl: vfxMeta.normalDataUrl,
+                        })
+                      }
+                    >
+                      <span>法线通道 (Normal)</span>
+                      <span>点击透视</span>
+                    </button>
+                  </div>
+                )}
+                </Fragment>
               )
             })
           )}
