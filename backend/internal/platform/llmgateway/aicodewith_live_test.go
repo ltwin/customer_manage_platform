@@ -22,12 +22,12 @@ const aicodewithBudgetMicros = 1_000_000
 // entry: the relay answers under the model id the catalog accepts, with usage.
 func TestLiveAICodeWithModelsAnswer(t *testing.T) {
 	gateway, scope, _ := liveFixtureFor(t, "AICODEWITH_API_KEY", aicodewithBudgetMicros)
-	for _, key := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol"} {
+	for _, key := range []string{"gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol"} {
 		t.Run(key, func(t *testing.T) {
 			chat := liveChat(2000, "用一句话说明逆光人像的要点。")
 			chat.ModelKey = key
 			_, result := liveTurn(t, gateway, scope, "live-"+key, chat, false)
-			if strings.TrimSpace(result.Text) == "" || result.FinishReason != llmgateway.FinishStop {
+			if result.Model != key || strings.TrimSpace(result.Text) == "" || result.FinishReason != llmgateway.FinishStop {
 				t.Fatalf("no complete answer: %+v", result)
 			}
 			if result.Usage.InputTotalTokens == nil || result.Usage.OutputTokens == nil {
@@ -42,6 +42,7 @@ func TestLiveAICodeWithModelsAnswer(t *testing.T) {
 				*result.Usage.InputTotalTokens, *result.Usage.OutputTokens, result.Text)
 		})
 	}
+	liveGPTToolVision(t, gateway, scope, "gpt-6.3-astra")
 }
 
 // TestLiveAICodeWithReasoningToolLoop is the evidence that sealed reasoning

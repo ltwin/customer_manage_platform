@@ -110,7 +110,7 @@
 
 ### 内置目录
 
-内置目录 `DefaultCatalog` 版本 `deepseek-aicodewith-krill-claude-4router-gemini-2026-12-01-v2`（共 8 个在架模型；`deepseek-flash` 非思考模式、`deepseek-v4-pro`、`gpt-6-sol`、`gpt-6-astra` 已于 2026-12-01 下架），GPT-6 模型依次尝试选择已配置凭证的 Krill、AiCodeWith 部署，Claude 模型依次尝试 4Router、AiCodeWith 部署，Gemini 4 首批接入 AiCodeWith 单部署，DeepSeek 保持单部署。DeepSeek 价格来源见
+内置目录 `DefaultCatalog` 版本 `deepseek-aicodewith-krill-claude-4router-gemini-2026-12-16-v2`（共 9 个在架模型；`deepseek-flash` 非思考模式、`deepseek-v4-pro`、`gpt-6-sol`、`gpt-6-astra` 已于 2026-12-01 下架），GPT-6 系列优先使用 Krill，备用供应商为 AiCodeWith。Claude 模型依次尝试 4Router、AiCodeWith 部署，Gemini 4 首批接入 AiCodeWith 单部署，DeepSeek 保持单部署。DeepSeek 价格来源见
 <https://api-docs.deepseek.com/quick_start/pricing>（2026-09-11 读取）：
 
 | model_key | 显示名 | 供应商模型 | 思考模式 | tool_choice | 图片输入 |
@@ -123,15 +123,16 @@ GPT-6 系列原有 AiCodeWith 部署经 AiCodeWith 中转（`vendor_key=aicodewi
 
 | model_key | 推理强度 | 输入 / 缓存 / 输出（USD 每百万） | 上下文 / 最大输出 |
 |---|---|---|---|
+| `gpt-6.3-astra` | medium | 20 / 0.8 / 60（保守上界） | 1M / 128K |
 | `gpt-6.2-sol` | medium | 5 / 0.2 / 15（保守上界） | 1M / 128K |
 | `gpt-6.2-astra` | medium | 20 / 0.8 / 60（保守上界） | 1M / 128K |
 | `gpt-6.1-sol` | medium | 2 / 0.1 / 10 | 1M / 128K |
 
 **中转注入的系统提示**（2026-10-09 实测）：请求不带 `instructions` 时，AiCodeWith 会塞入约 2.2 万字符、约 4300 token 的 Codex 编程助手提示词，模型会自称 Codex，每次调用也多出这部分输入。所以适配器把**开头的纯文字系统消息合并进顶层 `instructions`**（对话中途的系统消息仍留在 `input` 原位）；带上自己的指令后，一句话提问的输入从约 4300 token 降到约 120。中转仍会在指令末尾追加一段 `<gateway_time_context>`，时区写的是 `America/Los_Angeles`，并声明它优先于其他来源的当前时间——北京上午时它给出的「今天」是前一天，涉及日期的提示词要注意这一点。
 
-其他实测：三个模型回包的模型名与请求 ID 完全一致；400 px 图片约 200 个输入 token 且描述正确；加密推理连续三轮跨轮交回都被接受；medium 强度下一轮 3–8 秒，远低于传输上限；medium 下简单步骤经常不产生推理（推理 token 为 0），这是模型自己的选择。真实接口测试为保证产生推理，工具循环用 high 强度。
+此前对 GPT-6 系列的实测中，回包的模型名与请求 ID 完全一致；400 px 图片约 200 个输入 token 且描述正确；加密推理连续三轮跨轮交回都被接受；medium 强度下一轮 3–8 秒，远低于传输上限；medium 下简单步骤经常不产生推理（推理 token 为 0），这是模型自己的选择。真实接口测试为保证产生推理，工具循环用 high 强度。
 
-价格是 OpenAI 官方价（经 Artificial Analysis 2026-10-09 读取）。AiCodeWith 按「官方价 × 渠道折扣」扣费（订阅渠道约 1 折），便宜渠道被风控时自动切到更贵的渠道，所以目录按官方价记账，作为始终成立的上界；账面费用会高于中转实扣。中转未公开任何「处理前拒绝」的状态码，`UnacceptedStatuses` 为空。三个部署共用 `aicodewith/api` 限流键。
+GPT-6.3 Astra 的平台价格依据 [OpenAI Standard 长上下文价格](https://developers.openai.com/api/docs/models/gpt-6.3-astra)，与 Krill 部署使用相同的计费上界。AiCodeWith 按「官方价 × 渠道折扣」扣费（订阅渠道约 1 折），便宜渠道被风控时自动切到更贵的渠道，所以目录按官方价记账，作为始终成立的上界；账面费用会高于中转实扣。中转未公开任何「处理前拒绝」的状态码，`UnacceptedStatuses` 为空。
 
 ### Claude 5.5 系列（AiCodeWith，2026-10-16）
 
@@ -168,15 +169,16 @@ AiCodeWith 的 Claude 渠道对智能体任务太慢（owner 2026-10-16），新
 依据登录后的 [Openai 官渠教程](https://www.krill-code.com/app/tutorial?channel=Openai+%E5%AE%98%E6%B8%A0&client=api-code)、同页 OpenCode 配置和[模型广场](https://www.krill-code.com/app/pricing)：
 
 - `vendor_key=krill-ai`，部署键为 `krill-ai/codex/<model_key>`，API Base URL 为 `https://api.kbsfdxc.net/backend-api/codex`；使用 Bearer 鉴权，凭证环境变量为 `KRILL_AI_API_KEY`。
-- 接入现有 `gpt-6.2-sol`、`gpt-6.2-astra`、`gpt-6.1-sol` 模型，同名发送；复用 Responses 适配器，POST `/backend-api/codex/responses`，medium 推理、`store:false`、加密推理回传。`reasoning_context` 是部署可选扩展，Krill 留空不发送，AiCodeWith 继续设置 `all_turns`。
+- 接入 `gpt-6.3-astra`、`gpt-6.2-sol`、`gpt-6.2-astra`、`gpt-6.1-sol` 模型，同名发送；复用 Responses 适配器，POST `/backend-api/codex/responses`，medium 推理、`store:false`、加密推理回传。`reasoning_context` 是部署可选扩展，Krill 留空不发送，AiCodeWith 继续设置 `all_turns`。
 - 模型广场给出 1.05M 上下文、128K 输出，目录沿用保守的 1M/128K；教程 OpenCode 示例统一写 272K，不用该客户端示例覆盖模型广场的能力表。
-- 两个密钥都配置时，新请求优先 Krill；没有 Krill 密钥时继续使用 AiCodeWith。已冻结的 AiCodeWith 请求仍使用原部署。超时、429、5xx 按下述对话容灾策略重试和切换，每次单独记账。历史文本与工具结果保留，其他部署的加密推理不发给 Krill。
+- 包括 `gpt-6.3-astra` 在内的 GPT-6 模型优先使用 Krill。仅配置 `AICODEWITH_API_KEY` 时直接使用 AiCodeWith。两个密钥都缺失时，模型仍列出并标为不可用。已冻结的 AiCodeWith 请求仍使用原部署。超时、429、5xx 按下述对话容灾策略重试和切换，每次单独记账。历史文本与工具结果保留，其他部署的加密推理不发给 Krill。
 - Krill 模型不设置平台共享并发/频率门禁；查询、取消能力暂不声明。
 
-平台费用继续采用**保守上界**，不是 Krill 钱包扣款镜像。登录价格表显示 Standard 渠道倍率 0.15，且钱包有单独的充值换算；平台不把折扣或钱包单位直接当 USD 结算。按未打折价格、>272K 长上下文档以及非缓存输入包含 30 分钟缓存写入（1.25×）的上界记账；`gpt-6.2-astra` 的平台输入窗口收紧至 `128K`（其余内置模型为 `256K`），保证在无分词器前提下同时覆盖 >272K 与缓存写入，且首轮预留（\$17.92）仍落在默认 20 USD 月度额度内（AiCodeWith 的 GPT-6.2 兜底部署采用相同的 >272K + 30 分钟缓存写入上界：`gpt-6.2-sol` 5 / 0.2 / 15，`gpt-6.2-astra` 20 / 0.8 / 60）：
+平台采用**保守上界**记账，金额可能高于 Krill 钱包实扣。登录价格表显示 Standard 渠道倍率 0.15，且钱包有单独的充值换算；平台不把折扣或钱包单位直接当 USD 结算。按未打折价格、>272K 长上下文档以及非缓存输入包含 30 分钟缓存写入（1.25×）的上界记账；`gpt-6.3-astra` 和 `gpt-6.2-astra` 的平台输入窗口收紧至 `128K`（其余内置模型为 `256K`），保证在无分词器前提下同时覆盖 >272K 与缓存写入，且首轮预留（\$17.92）仍落在默认 20 USD 月度额度内（AiCodeWith 的 GPT-6.2 和 GPT-6.3 兜底部署采用相同的 >272K + 30 分钟缓存写入上界：`gpt-6.2-sol` 5 / 0.2 / 15，两款 Astra 均为 20 / 0.8 / 60）：
 
 | model_key | 输入 / 缓存读取 / 输出（平台 USD 每百万 token） |
 |---|---|
+| `gpt-6.3-astra` | 20 / 0.8 / 60（[OpenAI Standard 长上下文价格](https://developers.openai.com/api/docs/models/gpt-6.3-astra)，含 30 分钟缓存写入） |
 | `gpt-6.2-sol` | 5 / 0.4 / 15 |
 | `gpt-6.2-astra` | 20 / 0.8 / 60 |
 | `gpt-6.1-sol` | 5 / 0.4 / 15 |
@@ -191,10 +193,20 @@ AiCodeWith 的 Claude 渠道对智能体任务太慢（owner 2026-10-16），新
 # 从项目工作区根目录运行；会调用真实供应商，测试账号预算上限 1 USD。
 set -a && . ./.env && set +a
 cd backend
-KRILL_AI_LIVE=1 go test ./internal/platform/llmgateway/ -run '^TestLiveKrill' -count=1 -v
+KRILL_AI_LIVE=1 go test ./internal/platform/llmgateway/ -run '^TestLiveKrillModelsAndToolHistory$' -count=1 -v
+# 如只验收 GPT-6.3 Astra，将上面的 -run 参数改为 '^TestLiveKrillModelsAndToolHistory$/^(tool-vision-)?gpt-6[.]3-astra$'
 ```
 
 实测 `TestLiveKrillModelsAndToolHistory` 全部通过：共 5 次请求，三个模型的非流式回答均返回匹配的模型 ID 和输入/输出用量；GPT-6.1 Sol 完成图片识别、流式工具调用及工具结果回传后的回答。主体耗时 85.83 秒，其中三个单轮回答分别为 56.49 / 11.87 / 5.46 秒。测试账号预算上限 1 USD，不代表实际消费 1 USD；未核对供应商钱包扣款。该用例允许模型不产生加密推理，因此不单独证明每轮均有非空加密推理回传。
+
+2026-12-16 分别验收 Krill 和 AiCodeWith 的 `gpt-6.3-astra`（默认 `medium`）。两条线路均同名返回，流式工具调用后都正确识别了测试图左右颜色和工具返回的 3 个节点。两次首轮工具调用均未返回加密推理，未验证非空推理回放。
+
+| 供应商 | 单轮文本输入 / 输出 token | 工具结果回传后输入 / 输出 token |
+|---|---|---|
+| Krill | 3,493 / 49 | 3,850 / 28 |
+| AiCodeWith | 35 / 39 | 314 / 28 |
+
+同一短文本请求在 Krill 上报的输入量明显更高，原因未确认。`EstimateInputTokens` 按模型每轮额外预留 4,096 token，两条线路均采用这个预留值，结算仍按实际用量。单独复验 AiCodeWith 可在已配置 `AICODEWITH_API_KEY` 的 backend 目录运行 `go test ./internal/platform/llmgateway/ -run '^TestLiveAICodeWithModelsAnswer$/^(tool-vision-)?gpt-6[.]3-astra$' -count=1 -v`，会产生费用。
 
 2026-11-27 接入 `gpt-6.2-sol`、`gpt-6.2-astra` 实测通过：
 - AiCodeWith：`TestLiveAICodeWithModelsAnswer`（`gpt-6.2-sol` 3.76s / in 35 out 33、`gpt-6.2-astra` 3.61s / in 35 out 39，同名返回且无注入提示词）、`TestLiveAICodeWithReasoningToolLoop`（`gpt-6.2-sol` 连续 3 轮加密推理跨轮交回与流式工具调用，16.06s）、`TestLiveAICodeWithSeesAnImage`（400 px 图片 in 243 token，2.12s）。
@@ -207,6 +219,7 @@ KRILL_AI_LIVE=1 go test ./internal/platform/llmgateway/ -run '^TestLiveKrill' -c
 | model_key | 支持的 `reasoning_efforts` | 默认值 | 实测依据 |
 |---|---|---|---|
 | `deepseek-flash-thinking`（显示名 DeepSeek Flash） | `low`, `high`, `max` | `high` | DeepSeek 原生思考强度，2026-11-27 实测均 200 且返回 `reasoning_content` |
+| `gpt-6.3-astra` | `low`, `medium`, `high`, `xhigh`, `max` | `medium` | [OpenAI 模型说明](https://developers.openai.com/api/docs/models/gpt-6.3-astra)，Krill 和 AiCodeWith 实测 `medium` |
 | `gpt-6.2-sol` / `gpt-6.2-astra` / `gpt-6.1-sol` | `low`, `medium`, `high`, `xhigh`, `max` | `medium` | Krill 与 AiCodeWith 均接受这 5 档，`none`/`minimal`/`ultra` 均 400 |
 | `claude-opus-5-5` / `claude-sonnet-5-5` | `low`, `medium`, `high`, `xhigh`, `max` | `medium` | Anthropic 官方 `output_config.effort` 与 AiCodeWith 实测均 200 |
 | `gemini-4-hydrogen` / `gemini-4-neon` | `low`, `medium`, `high`, `xhigh` | `medium` | Google 官方 Gemini 4 `thinkingLevel` 枚举与 AiCodeWith `/gemini_cli` 实测均 200 |
@@ -231,7 +244,7 @@ KRILL_AI_LIVE=1 go test ./internal/platform/llmgateway/ -run '^TestLiveKrill' -c
   - `TestLiveGeminiToolVisionAndThoughtSignature`：`gemini-4-hydrogen`（7.37s，封存 1,348 字节）与 `gemini-4-neon`（12.41s，封存 1,616 字节）均完成流式工具调用、`thoughtSignature` 跨轮回放与 `functionResponse.parts` 识图验证。
   - `TestLiveGeminiReasoningEfforts`：`gemini-4-hydrogen`（15.31s）与 `gemini-4-neon`（31.09s）四档思考强度 `low` / `medium` / `high` / `xhigh` 全部通过。
 
-真实测试覆盖三个模型、图片与流式工具回合；仅有密钥不会触发，必须显式设置 `KRILL_AI_LIVE=1`。AiCodeWith 的真实测试固定选用其自身部署，不因 Krill 优先级而误测另一家。
+Krill 对话测试覆盖四个模型的文本回答，以及 GPT-6.2、GPT-6.3 的识图与流式工具回合；仅有密钥不会触发，必须显式设置 `KRILL_AI_LIVE=1`。AiCodeWith 的真实测试固定选用其自身部署，不因 Krill 优先级而误测另一家。
 
 2026-10-16 起平台供应商并发与频率门禁退役。旧目录的 `limit_key` / `concurrency` / `rate_limit_per_minute` 仅兼容读取，不再参与校验或派发。内置目录不再声明这些字段；账号级限制以后单独实现。
 
@@ -243,13 +256,13 @@ KRILL_AI_LIVE=1 go test ./internal/platform/llmgateway/ -run '^TestLiveKrill' -c
 
 本节取代此前“不确定结果不重试”的生产对话策略；生图任务不受本次调整影响。
 
-- 每轮模型调用从目录优先级最高的已启用部署开始，没有熔断或跨轮降级记忆。Krill → AiCodeWith，仅切换同一模型的部署。
+- 每轮模型调用从目录优先级最高的已启用部署开始，没有熔断或跨轮降级记忆。仅切换同一模型的部署。GPT-6 系列均可从 Krill 切到 AiCodeWith。
 - 每家首次调用失败后，最多再重试 5 次，即每家最多 6 次；距离上次传输结束至少 5 秒后再派发，切换下一家也沿用该间隔。
 - HTTP 429、500/502/503/504、网络错误、本地传输超时、断流和上游响应失败可重试。401/402/403 直接跳到下一家。413 等请求内容错误停止派发。每次派发重新执行授权、运行资格和额度检查。取消和截止时间会中断等待及后续派发。
 - HTTP 522、524 记为 `proxy_timeout`，按持久化状态码跳过当前部署的剩余尝试，沿用 5 秒间隔，下一家只接续当前模型步骤。已完成的工具结果随上下文传递，工具不重新执行。每次调用独立计费，超时尝试仍保留待核实的预留。此过程不向用户显示状态码、供应商或切换信息。
 - 所有供应商尝试耗尽后返回 `ErrProvidersExhausted`，Agent 结束本轮并释放运行槽，显示“这次没能完成回复，请稍后再试。”费用结算可继续为 unknown，不因此展示无限核实进度。
 - 耗尽有两种可区分的原因，错误同时包裹 `ErrProvidersExhausted` 与具体原因：后续尝试因月度额度放不下新预留而无法准入（包裹 `ErrBudget`，先尝试下一家，仍不行即结束，Agent 显示 `creative_llm_budget_exceeded`）；模型的所有部署都已禁用或从目录撤下、一次也没准入（包裹 `ErrUnavailable`，Agent 显示 `creative_model_unavailable`）。已撤下或禁用的部署在准入前跳过，不会让进行中的路线在重放时永久冲突。
-- **额度算术（默认配置下的已知限制）**：每次尝试按上界独立预留（输入上界 256K token、输出上界 128K token），未知结果的预留在核实前不释放。GPT-6 Astra 每次约 9–9.7 USD，Sol 经 Krill 每次约 3.2 USD，每次约 39 万 token；默认月度上限 20 USD / 500 万 token 下，连续 5xx 时 Astra 约第 3 次、Sol 约第 6 次就会因额度停止，到不了“每家 6 次再切换”。收紧预留和核实释放由计费整改 issue 处理。
+- **额度算术（默认配置下的已知限制）** 每次尝试独立预留，结果未知的预留在核实前不释放。以 GPT-6.2 和 GPT-6.3 Astra 为例，首轮按 128K 输入窗口的 4 倍和 128K 输出上限预留 17.92 USD。如果首次请求结果未知，在默认 20 USD 月度额度内，余额不足以再次按相同上限预留。实际重试次数受剩余额度和本次请求预留金额限制。
 - `Build` 启用 `Config.ChatRetry`，低层 `New`/阶段端口仍可使用原有单请求协议。`llm_chat_routes` 冻结本轮部署顺序并指向最终成功请求；后续尝试采用由首请求和序号派生的稳定绑定。一次完整结果最多消费一次；已结束的对话调用重放不会重新购买尝试。
 - 每次网络尝试独立准入、冻结部署/价格、预留和记账。未知结果的请求在已确认本地传输结束后标为响应失败，原 attempt 的 unknown 和预算预留继续保留；`VerifyUnacceptedInTx` 接受这类“failed 但仍有 unknown attempt”的请求，核实后只释放预留，不会把它恢复成可派发。Agent 的运行结算按整个调用组汇总，重试后成功的运行会因被取代的 unknown 尝试显示待核实，直到核实或派发满 23 分钟后按估算结清。重试可能重复产生上游费用，这是 owner 授权的新可用性策略；不会伪造“未受理”来释放旧预留。计费核实与清理仍由独立整改 issue 跟踪。
 - 仅有明确的本地传输结束记录才进入额外尝试。进程中断、正在派发的并发调用、无结束证据的历史 unknown 请求保持原有核实路径，不因升级自动重发。
@@ -271,7 +284,7 @@ set -a && . ./.env && set +a && cd backend && go test ./internal/platform/llmgat
 set -a && . ./.env && set +a && cd backend && GEMINI_LIVE=1 go test ./internal/platform/llmgateway/ -run '^TestLiveGemini' -timeout 10m -count=1 -v
 ```
 
-AiCodeWith 的真实调用测试按官方价自带 1 USD 月度上限（中转实扣约其一折），覆盖三个模型各答一次（并断言输入没有被注入提示词撑大）、加密推理跨轮交回的流式工具循环（连跑三轮）、看图。`TestLiveClaude*` 对每个配置了凭证的 Claude 供应商（4Router、AiCodeWith，各自单独成目录）分别覆盖两个 Claude 模型各答一次（断言自称以我们的 system 提示为准）、带签名 thinking 跨轮交回的流式工具循环（每模型两轮）、提示缓存读回、看图；2026-10-16 两家各自全部通过（4Router 约 65 秒，AiCodeWith 约 136 秒）。中转的 Cloudflare 会以 403「error code: 1010」拦截 Python urllib 默认 UA，手工探测时需要带 `User-Agent`；Go 客户端不受影响。
+AiCodeWith 的 GPT 对话测试为每个独立测试账号设置 1 USD 月度上限。测试覆盖四个 GPT 模型的单轮回答和输入量检查、GPT-6.3 Astra 的识图与流式工具调用、GPT-6.2 Sol 的三轮加密推理回传和识图。`TestLiveClaude*` 对每个配置了凭证的 Claude 供应商（4Router、AiCodeWith，各自单独成目录）分别覆盖两个 Claude 模型各答一次（断言自称以我们的 system 提示为准）、带签名 thinking 跨轮交回的流式工具循环（每模型两轮）、提示缓存读回、看图；2026-10-16 两家各自全部通过（4Router 约 65 秒，AiCodeWith 约 136 秒）。中转的 Cloudflare 会以 403「error code: 1010」拦截 Python urllib 默认 UA，手工探测时需要带 `User-Agent`；Go 客户端不受影响。
 
 真实调用测试自带 0.05 USD 的月度上限，三个用例覆盖非流式、流式重组与真实工具调用；它不进入默认 `make check-go` 的必跑路径。默认 `-run` 全跑时是 60 个非 live 用例通过 + 3 个 live 用例按凭证缺失 skip。
 

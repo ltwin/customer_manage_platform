@@ -16,8 +16,7 @@ func krillDeployments(credential func(string) (string, bool)) map[string]Deploym
 	_, enabled := credential("KRILL_AI_API_KEY")
 	disabled := ""
 	if !enabled {
-		// Krill heads the route, so this is what the model list shows when
-		// neither vendor is configured; either key makes the model usable.
+		// Krill heads each GPT route, so the model list uses this reason when both keys are missing.
 		disabled = "未配置 KRILL_AI_API_KEY 或 AICODEWITH_API_KEY"
 	}
 	standardGPTEfforts := []string{"low", "medium", "high", "xhigh", "max"}
@@ -29,11 +28,12 @@ func krillDeployments(credential func(string) (string, bool)) map[string]Deploym
 		rate         Rate
 		efforts      []string
 	}{
-		// Both GPT-6.2 deployments use the >272K + 30-minute cache-write upper
+		// GPT-6.2 and GPT-6.3 deployments use the >272K + 30-minute cache-write upper
 		// bound (2x input * 1.25x cache write, 1.5x output) so reservations
-		// stay sound even without a tokenizer before dispatch. GPT-6.2 Astra's
+		// stay sound even without a tokenizer before dispatch. Astra's
 		// context window is capped at 128K in catalog_default.go so its
 		// first-turn hold ($17.92) stays within the 20 USD default monthly cap.
+		{modelKey: gpt63AstraKey, id: gpt63AstraKey, priceVersion: "krill-gpt-6.3-astra-upper-bound-2026-12-16", priceSource: priceSourceOpenAI63, rate: Rate{InputCached: 800_000, InputUncached: 20_000_000, Output: 60_000_000}, efforts: standardGPTEfforts},
 		{modelKey: "gpt-6.2-sol", id: "gpt-6.2-sol", priceVersion: "krill-gpt-6.2-sol-upper-bound-2026-11-27", priceSource: priceSourceKrill62, rate: Rate{InputCached: 400_000, InputUncached: 5_000_000, Output: 15_000_000}, efforts: standardGPTEfforts},
 		{modelKey: "gpt-6.2-astra", id: "gpt-6.2-astra", priceVersion: "krill-gpt-6.2-astra-upper-bound-2026-11-27-v2", priceSource: priceSourceKrill62, rate: Rate{InputCached: 800_000, InputUncached: 20_000_000, Output: 60_000_000}, efforts: standardGPTEfforts},
 		// Use the >272K tier throughout. Uncached input includes cache writes,

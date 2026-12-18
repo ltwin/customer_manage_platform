@@ -3,7 +3,7 @@ package llmgateway
 // DefaultCatalogVersion changes whenever a deployment entry, capability or
 // price recipe below changes. It is persisted with every request, so an edit
 // never rewrites an in-flight call.
-const DefaultCatalogVersion = "deepseek-aicodewith-krill-claude-4router-gemini-2026-12-01-v2"
+const DefaultCatalogVersion = "deepseek-aicodewith-krill-claude-4router-gemini-2026-12-16-v2"
 
 // defaultContextWindowTokens is the input window built-in models use unless a
 // steeper long-context upper bound requires a tighter cost cap.
@@ -13,11 +13,11 @@ const DefaultCatalogVersion = "deepseek-aicodewith-krill-claude-4router-gemini-2
 // from 128k to 256k by owner 2026-10-15).
 const defaultContextWindowTokens = 256_000
 
-// gpt62AstraContextWindowTokens caps GPT-6.2 Astra at 128K tokens (512 KiB max
-// input) so its true >272K + 30-minute cache-write conservative upper bound
+// gptAstraContextWindowTokens caps both Astra models at 128K tokens so the
+// >272K + 30-minute cache-write conservative upper bound
 // ($20/M uncached input, $60/M output) stays within the 20 USD default monthly
 // budget on a first-turn hold ($10.24 + $7.68 = $17.92 <= $20).
-const gpt62AstraContextWindowTokens = 128_000
+const gptAstraContextWindowTokens = 128_000
 
 // priceSourceDeepSeek records where the rates came from and when, because a
 // price recipe without a provenance cannot be reconciled against an invoice.
@@ -34,6 +34,10 @@ const priceSourceOpenAI = "https://artificialanalysis.ai/models (official OpenAI
 // 2026-11-27 (short <=272K: sol $2/$2.50w/$0.10/$10, astra $8/$10w/$0.40/$40;
 // long >272K 2x input / 1.5x output: sol $5w/$0.20/$15, astra $20w/$0.80/$60).
 const priceSourceOpenAI62 = "official OpenAI API pricing (read 2026-11-27; conservative >272K + 30m cache-write upper bound: gpt-6.2-sol $5/$0.20/$15, gpt-6.2-astra $20/$0.80/$60); https://docs.aicodewith.ai/zh/docs/subscription-package-selection"
+
+const gpt63AstraKey = "gpt-6.3-astra"
+
+const priceSourceOpenAI63 = "https://developers.openai.com/api/docs/models/gpt-6.3-astra (read 2026-12-16; Standard undiscounted >272K + 30m cache-write upper bound)"
 
 // priceSourceAnthropic records the official Claude rates AiCodeWith bills
 // against, times a channel discount (1.9–6.5 of 10 on 2026-10-16).
@@ -214,17 +218,18 @@ func aicodewithModels(credential func(string) (string, bool)) ([]Model, []Deploy
 	// and ultra with 400. gpt-6-sol and gpt-6-astra were retired on 2026-12-01.
 	standardGPTEfforts := []string{"low", "medium", "high", "xhigh", "max"}
 	deployments := []Deployment{
+		deployment(gpt63AstraKey, "gpt-6.3-astra-upper-bound-2026-12-16", priceSourceOpenAI63, Rate{InputCached: 800_000, InputUncached: 20_000_000, Output: 60_000_000}, standardGPTEfforts),
 		deployment("gpt-6.2-sol", "gpt-6.2-sol-upper-bound-2026-11-27", priceSourceOpenAI62, Rate{InputCached: 200_000, InputUncached: 5_000_000, Output: 15_000_000}, standardGPTEfforts),
 		deployment("gpt-6.2-astra", "gpt-6.2-astra-upper-bound-2026-11-27", priceSourceOpenAI62, Rate{InputCached: 800_000, InputUncached: 20_000_000, Output: 60_000_000}, standardGPTEfforts),
 		// The relay's everyday default: near Astra's capability at Sol's price.
 		deployment("gpt-6.1-sol", "gpt-6.1-sol-2026-10-09", priceSourceOpenAI, Rate{InputCached: 100_000, InputUncached: 2_000_000, Output: 10_000_000}, standardGPTEfforts),
 	}
-	names := []string{"GPT-6.2 Sol", "GPT-6.2 Astra", "GPT-6.1 Sol"}
+	names := []string{"GPT-6.3 Astra", "GPT-6.2 Sol", "GPT-6.2 Astra", "GPT-6.1 Sol"}
 	models := make([]Model, len(deployments))
 	for i, d := range deployments {
 		window := defaultContextWindowTokens
-		if d.RequestModelID == "gpt-6.2-astra" {
-			window = gpt62AstraContextWindowTokens
+		if d.RequestModelID == gpt63AstraKey || d.RequestModelID == "gpt-6.2-astra" {
+			window = gptAstraContextWindowTokens
 		}
 		models[i] = Model{ModelKey: d.RequestModelID, DisplayName: names[i], Capability: d.Capability, DefaultReasoningEffort: d.ReasoningEffort, ContextWindowTokens: window, Deployments: []string{d.DeploymentKey}}
 	}

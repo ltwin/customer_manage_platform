@@ -26,6 +26,7 @@ func TestBuiltInCatalogDeclaresVerifiedReasoningEfforts(t *testing.T) {
 		def     string
 	}{
 		"deepseek-flash-thinking": {display: "DeepSeek Flash", efforts: []string{"low", "high", "max"}, def: "high"},
+		"gpt-6.3-astra":           {display: "GPT-6.3 Astra", efforts: []string{"low", "medium", "high", "xhigh", "max"}, def: "medium"},
 		"gpt-6.2-sol":             {display: "GPT-6.2 Sol", efforts: []string{"low", "medium", "high", "xhigh", "max"}, def: "medium"},
 		"gpt-6.2-astra":           {display: "GPT-6.2 Astra", efforts: []string{"low", "medium", "high", "xhigh", "max"}, def: "medium"},
 		"gpt-6.1-sol":             {display: "GPT-6.1 Sol", efforts: []string{"low", "medium", "high", "xhigh", "max"}, def: "medium"},

@@ -30,7 +30,7 @@ func TestKrillRoutingPreservesExistingDeployments(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(catalog.List()) != 8 || !slices.Contains(catalog.Vendors(), "krill-ai") {
+			if len(catalog.List()) != 9 || !slices.Contains(catalog.Vendors(), "krill-ai") {
 				t.Fatal("model identities or vendors changed")
 			}
 			for _, retired := range []string{"deepseek-flash", "deepseek-v4-pro", "gpt-6-sol", "gpt-6-astra"} {
@@ -38,7 +38,7 @@ func TestKrillRoutingPreservesExistingDeployments(t *testing.T) {
 					t.Fatalf("retired model %s still listed: %v", retired, err)
 				}
 			}
-			for _, key := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol"} {
+			for _, key := range []string{"gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol"} {
 				model, err := catalog.Model(key)
 				if tc.vendor == "" {
 					if !errors.Is(err, llmgateway.ErrUnavailable) {
@@ -63,13 +63,22 @@ func TestKrillRoutingPreservesExistingDeployments(t *testing.T) {
 			// limit on creativeagent's first-turn reservation hold
 			// (window * 4 bytes input ceiling + max output tokens).
 			const defaultMonthlyLimitMicros = 20_000_000
-			// GPT-6.2 deployments must conservatively bound official >272K +
+			// GPT-6.2 and GPT-6.3 deployments must conservatively bound official >272K +
 			// 30-minute cache-write rates (2x input * 1.25x cache write, 1.5x output).
-			minGPT62Rates := map[string]llmgateway.Rate{
+			minGPTRates := map[string]llmgateway.Rate{
+				"gpt-6.3-astra": {InputCached: 800_000, InputUncached: 20_000_000, Output: 60_000_000},
 				"gpt-6.2-sol":   {InputCached: 200_000, InputUncached: 5_000_000, Output: 15_000_000},
 				"gpt-6.2-astra": {InputCached: 800_000, InputUncached: 20_000_000, Output: 60_000_000},
 			}
 			for _, entry := range catalog.List() {
+				if entry.ModelKey == "gpt-6.3-astra" {
+					if entry.Available != (tc.krill || tc.aicode) {
+						t.Fatalf("wrong GPT-6.3 availability: %+v", entry)
+					}
+					if !entry.Available && entry.UnavailableWhy != "未配置 KRILL_AI_API_KEY 或 AICODEWITH_API_KEY" {
+						t.Fatalf("wrong GPT-6.3 credential hint: %s", entry.UnavailableWhy)
+					}
+				}
 				if !entry.Available {
 					continue
 				}
@@ -78,7 +87,7 @@ func TestKrillRoutingPreservesExistingDeployments(t *testing.T) {
 					t.Fatal(err)
 				}
 				bound := model.Price.UpperBound()
-				if minRate, ok := minGPT62Rates[entry.ModelKey]; ok {
+				if minRate, ok := minGPTRates[entry.ModelKey]; ok {
 					if bound.InputCached < minRate.InputCached || bound.InputUncached < minRate.InputUncached || bound.Output < minRate.Output {
 						t.Fatalf("%s (%s) upper bound %+v below official >272K+cache-write minimum %+v",
 							entry.ModelKey, model.DeploymentKey, bound, minRate)
@@ -92,6 +101,18 @@ func TestKrillRoutingPreservesExistingDeployments(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestKrillAstraInputEstimateCoversReportedUsage(t *testing.T) {
+	chat := liveChat(2000, "用一句话说明逆光人像的要点。")
+	chat.ModelKey = "gpt-6.3-astra"
+	if got := llmgateway.EstimateInputTokens(chat); got < 3493 {
+		t.Fatalf("estimated %d input tokens, Krill reported 3493", got)
+	}
+	chat.ModelKey = "gpt-6.2-astra"
+	if got := llmgateway.EstimateInputTokens(chat); got >= 3493 {
+		t.Fatalf("unexpected GPT-6.3 overhead on GPT-6.2: %d", got)
 	}
 }
 

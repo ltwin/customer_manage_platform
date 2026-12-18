@@ -247,7 +247,7 @@ func TestBuiltInModelsUseTheDefaultWindow(t *testing.T) {
 	}
 	for _, entry := range catalog.List() {
 		want := 256_000
-		if entry.ModelKey == "gpt-6.2-astra" {
+		if entry.ModelKey == "gpt-6.2-astra" || entry.ModelKey == "gpt-6.3-astra" {
 			want = 128_000
 		}
 		if entry.ContextWindowTokens != want {

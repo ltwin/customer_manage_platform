@@ -332,6 +332,11 @@ func toEinoMessage(r Result) *schema.Message {
 // the budget cannot actually cover.
 func EstimateInputTokens(r ChatRequest) int64 {
 	var bytes int64
+	// Krill reported 3,493 input tokens for a short text prompt on 2026-12-16.
+	// Reserve for the larger route before a turn can retry or switch vendors.
+	if r.ModelKey == gpt63AstraKey {
+		bytes += 4096
+	}
 	for _, t := range r.Tools {
 		// Tool definitions are sent on every turn and are part of the input.
 		bytes += int64(len(t.Name) + len(t.Description) + len(t.InputSchema))
