@@ -27,7 +27,6 @@
   border: 0;
   border-radius: var(--r-lg);
   background: var(--s2);
-  color-scheme: dark;
   color: var(--fg);
   box-shadow: var(--shadow);
   overflow: auto;
@@ -165,17 +164,22 @@
   color: var(--danger);
 }
 
-/* v6：顶栏是会话标题 + 新对话 / 历史 / 收起；输入框底部承载 Skill 与模型。 */
+/* 右侧创作助手面板与胶囊入口（对齐原型 .chat-pill 与 .agent-panel） */
 .cc-agent-panel {
+  top: 12px;
   right: 12px;
-  width: min(380px, calc(100vw - 16px));
+  bottom: 12px;
+  width: min(384px, calc(100vw - 24px));
+  border-radius: 20px;
+  background: var(--panel);
+  box-shadow: var(--shadow-popover);
   overflow: hidden;
 }
 .cc-agent-panel > header {
   height: 52px;
-  padding: 0 10px 0 16px;
-  gap: 2px;
-  border-bottom: 0;
+  padding: 0 12px 0 16px;
+  gap: 4px;
+  border-bottom: 0.5px solid var(--rim);
 }
 .cc-agent-title {
   flex: 1;
@@ -183,7 +187,8 @@
   margin: 0;
   overflow: hidden;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 550;
+  color: var(--ink-strong);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -195,12 +200,12 @@
   padding: 0 8px;
   border: 0;
   border-radius: 8px;
-  background: var(--s1);
-  box-shadow: inset 0 0 0 1px var(--accent);
-  color: var(--fg);
+  background: var(--faint);
+  box-shadow: inset 0 0 0 1.5px var(--focus);
+  color: var(--ink-strong);
   font: inherit;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 550;
 }
 .cc-agent-panel .cc-agent-title-input:focus-visible {
   outline: 0;
@@ -214,65 +219,69 @@
   gap: 8px;
   margin: 0 12px 12px;
   padding: 10px 12px;
-  border-radius: var(--r);
-  background: var(--s1);
-  box-shadow: inset 0 0 0 1px var(--line-2);
-  color: var(--fg-2);
-  font-size: 13px;
+  border-radius: 13px;
+  background: var(--faint);
+  box-shadow: inset 0 0 0 0.5px var(--rim-strong);
+  color: var(--sub);
+  font-size: 12.5px;
 }
 .cc-agent-panel .cc-agent-archived button {
   flex: none;
   padding: 5px 12px;
   border: 0;
   border-radius: 8px;
-  background: var(--fg);
-  color: var(--bg);
+  background: var(--strong);
+  color: var(--on);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 550;
 }
 .cc-agent-panel button.cc-agent-tool,
 .cc-agent-tool > .cc-picker-trigger {
   display: inline-grid;
   flex: none;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: 0;
   border-radius: 8px;
-  background: none;
-  color: var(--fg-2);
+  background: transparent;
+  box-shadow: none;
+  color: var(--sub);
 }
 .cc-agent-panel button.cc-agent-tool:hover:not(:disabled) {
-  background: var(--s3);
-  color: var(--fg);
+  background: var(--hover);
+  color: var(--ink-strong);
 }
 .cc-agent-compose {
-  padding: 0 12px 12px;
-  border: 0;
+  padding: 10px 12px 12px;
+  border-top: 0.5px solid var(--rim);
+  background: color-mix(in srgb, var(--panel), var(--desk) 22%);
   gap: 8px;
 }
 .cc-agent-box {
-  border-radius: var(--r);
-  background: var(--s1);
-  box-shadow: inset 0 0 0 1px var(--line-2);
+  border-radius: 15px;
+  background: var(--elevated);
+  box-shadow: inset 0 0 0 0.5px var(--rim-strong);
+  transition: box-shadow var(--dur-fast) var(--ease-standard);
 }
 .cc-agent-box:focus-within {
-  box-shadow: inset 0 0 0 1px var(--line-3);
+  box-shadow: inset 0 0 0 1px var(--rim-hover);
 }
 .cc-agent-box textarea.resize-none {
   display: block;
   width: 100%;
-  min-height: 64px;
-  max-height: 160px;
+  min-height: 54px;
+  max-height: 150px;
   padding: 10px 12px 2px;
   border: 0;
   border-radius: 0;
   outline: none;
   background: none;
+  color: var(--ink-strong);
   font: inherit;
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 13.5px;
+  line-height: 1.55;
 }
 .cc-agent-box textarea.resize-none:focus-visible {
   outline: none;
@@ -282,13 +291,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  padding: 4px 6px 6px;
+  padding: 4px 7px 7px;
 }
 .cc-agent-options {
   display: flex;
   align-items: center;
   min-width: 0;
-  gap: 2px;
+  gap: 3px;
 }
 .cc-agent-options .cc-picker {
   flex: 0 1 auto;
@@ -300,30 +309,42 @@
 }
 .cc-agent-options .cc-picker > .cc-picker-trigger {
   height: 28px;
-  padding: 0 7px;
+  padding: 0 8px;
 }
 .cc-agent-panel button.cc-agent-send {
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: var(--primary);
-  color: var(--on-primary);
+  background: var(--strong);
+  color: var(--on);
 }
-/* 运行中发送键变成停止键：中性色，不和发送抢锚点色 */
+/* 运行中发送键变成停止键：中性高对比，不和运行琥珀冲突 */
 .cc-agent-panel button.cc-agent-send.is-stop {
-  background: var(--fg);
-  color: var(--bg);
+  background: var(--ink-strong);
+  color: var(--on);
 }
 .cc-agent-launch {
-  background: var(--s2);
+  top: 14px;
+  right: 14px;
+  height: 40px;
+  padding: 0 14px;
   border: 0;
-  box-shadow: var(--shadow);
-  padding: 10px 14px;
+  border-radius: var(--r-pill, 9999px);
+  background: var(--hud-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-pill);
+  color: var(--ink-strong);
+  font-size: 13px;
+  font-weight: 500;
+}
+.cc-agent-launch:hover {
+  background: var(--elevated);
 }
 @media (max-width: 760px) {
   .cc-agent-panel {
@@ -502,12 +523,14 @@
 .cc-agent-user {
   width: fit-content;
   max-width: 88%;
-  margin: 0 0 8px auto;
-  padding: 8px 12px;
-  border-radius: 14px 14px 4px 14px;
-  background: var(--s3);
-  font-size: 13px;
-  line-height: 1.6;
+  margin: 0 0 10px auto;
+  padding: 9px 13px;
+  border-radius: 14px 14px 5px 14px;
+  background: var(--elevated);
+  color: var(--ink-strong);
+  box-shadow: inset 0 0 0 0.5px var(--rim);
+  font-size: 13.5px;
+  line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -667,7 +690,7 @@
 .cc-agent-spin {
   width: 12px;
   height: 12px;
-  border: 1.5px solid rgb(226 164 83 / 25%);
+  border: 1.5px solid color-mix(in srgb, var(--run) 25%, transparent);
   border-top-color: var(--run);
   border-radius: 50%;
   animation: cc-agent-spin 0.8s linear infinite;

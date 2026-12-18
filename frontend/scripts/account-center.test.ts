@@ -212,12 +212,11 @@ test('final /account/* routes are mounted without placeholder dead links', () =>
 	assert.doesNotMatch(appSource, /即将上线|coming soon|TODO.*account/i)
 })
 
-test('hardening A1/A2: fixed replace redirects discard search/hash via pathname-only from', () => {
+test('hardening A1/A2: fixed aliases discard search/hash and protected routes retain the complete target', () => {
 	assert.match(appSource, /path="\/settings" element=\{<Navigate to="\/account\/settings" replace/)
 	assert.match(appSource, /path="\/change-password" element=\{<Navigate to="\/account\/security\/password" replace/)
-	// RequireAuth 只传 pathname，保证登录后二次落到无 query/hash 的旧 path 再 replace
-	assert.match(appSource, /from: location\.pathname/)
-	assert.doesNotMatch(appSource, /from: location\.pathname \+ location\.search/)
+	assert.match(appSource, /const from = location\.pathname \+ location\.search \+ location\.hash/)
+
 })
 
 test('hardening A3/A13: navItems drop settings; floating theme-toggle removed', () => {
@@ -228,7 +227,7 @@ test('hardening A3/A13: navItems drop settings; floating theme-toggle removed', 
 	assert.doesNotMatch(appShellSource, /\bSun\b|\bMoon\b/)
 	assert.doesNotMatch(indexCSS, /\.theme-toggle/)
 	const navKeys = [...appShellSource.matchAll(/key: '([^']+)'/g)].map((match) => match[1])
-	assert.deepEqual(navKeys, ['dashboard', 'customers', 'orders', 'calendar', 'planning', 'packages', 'reminders'])
+	assert.deepEqual(navKeys, ['dashboard', 'customers', 'orders', 'calendar', 'packages', 'reminders'])
 })
 
 test('hardening A4: AccountMenu cycles ArrowUp/Down/Home/End via nextMenuIndex', () => {
@@ -244,11 +243,11 @@ test('hardening A4: AccountMenu cycles ArrowUp/Down/Home/End via nextMenuIndex',
 	assert.equal(menuModel.nextMenuIndex(0, -1, 6), 5)
 })
 
-test('STEP-000b seams: layout forwards ShellContext; theme via AccountCenterContext', () => {
-	assert.match(layoutSource, /useOutletContext<ShellContext>/)
-	assert.match(layoutSource, /<Outlet context=\{shell\} \/>/)
-	assert.match(accountSettingsSource, /useShell\(\)/)
-	assert.match(accountSettingsSource, /retryTimezone/)
+test('STEP-000b seams: layout is independent of ShellContext; theme via AccountCenterContext', () => {
+	assert.doesNotMatch(layoutSource, /ShellContext/)
+	assert.match(layoutSource, /<Outlet \/>/)
+	assert.doesNotMatch(accountSettingsSource, /useShell\(\)/)
+	assert.match(accountSettingsSource, /invalidateTimezone/)
 	assert.match(accountSettingsSource, /useAccountCenter\(\)/)
 	assert.match(accountSettingsSource, /setTheme/)
 	assert.doesNotMatch(accountSettingsSource, /localStorage/)
@@ -532,10 +531,12 @@ test('A7 Telegram bind uses button + openTelegramDeepLink without href/storage',
 	assert.doesNotMatch(accountSettingsSource, /console\.(log|info|debug|warn|error)/)
 })
 
-test('A8/A13 appearance uses AccountCenterContext; od-crm-theme single write in AppShell', () => {
+test('A8/A13 appearance uses AccountCenterContext; od-crm-theme single write in the theme store', () => {
 	assert.match(accountSettingsSource, /仅作用于当前浏览器/)
 	assert.match(accountSettingsSource, /setTheme\(/)
-	const themeWrites = appShellSource.match(/localStorage\.setItem\('od-crm-theme'/g) ?? []
+	const store = readFileSync(new URL('../src/theme/themeStore.ts', import.meta.url), 'utf8')
+	assert.doesNotMatch(appShellSource, /od-crm-theme/)
+	const themeWrites = store.match(/localStorage\.setItem\('od-crm-theme'/g) ?? []
 	assert.equal(themeWrites.length, 1)
 	assert.doesNotMatch(accountSettingsSource, /localStorage/)
 })

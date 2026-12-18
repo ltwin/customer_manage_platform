@@ -1,35 +1,21 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertCircle, CheckCircle2 } from 'lucide-react'
-import { ApiError, fetchAuthCapabilities, registerAccount } from '../../api/client'
+import { ApiError, registerAccount } from '../../api/client'
 import AuthPageShell from './AuthPageShell'
 import './LoginPage.css'
 
-type CapabilityState = 'loading' | 'open' | 'closed' | 'unavailable'
+import { useAuthCapabilities } from '../../auth/LoginForm'
 
 export default function RegisterPage() {
-  const [capability, setCapability] = useState<CapabilityState>('loading')
+  const [capability, setCapability] = useAuthCapabilities()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
   const [submitted, setSubmitted] = useState(false)
   const [submitting, setSubmitting] = useState(false)
-
-  useEffect(() => {
-    let active = true
-    void fetchAuthCapabilities()
-      .then((response) => {
-        if (active) setCapability(response.public_registration_enabled ? 'open' : 'closed')
-      })
-      .catch(() => {
-        if (active) setCapability('unavailable')
-      })
-    return () => {
-      active = false
-    }
-  }, [])
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -64,7 +50,7 @@ export default function RegisterPage() {
   return (
     <AuthPageShell
       eyebrow="创建账号"
-      title="注册你的经营台"
+      title="创建 Eurika 账号"
       subtitle="开放状态由服务端实时决定；未开放或读取失败时不会显示注册表单。"
       footer={
         <p className="auth-foot">

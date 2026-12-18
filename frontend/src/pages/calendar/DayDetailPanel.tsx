@@ -71,7 +71,7 @@ export default function DayDetailPanel({
         {lastDeletedShoot?.slot.type === 'shoot' && lastDeletedShoot.date === day?.date && (
           <div className="schedule-preview-clear">
             档期已删除，订单仍保留。
-            <Link to={`/customers/${lastDeletedShoot.slot.customer_id}?tab=orders&order=${lastDeletedShoot.slot.order_id}`}>查看订单</Link>
+            <Link to={`/crm/customers/${lastDeletedShoot.slot.customer_id}?tab=orders&order=${lastDeletedShoot.slot.order_id}`}>查看订单</Link>
           </div>
         )}
         {active.length === 0 && cancelled.length === 0 ? (
@@ -171,7 +171,7 @@ function SlotDetail({
       )}
       <div className="calendar-v2-slot-actions">
         {slot.type === 'shoot' && (
-          <Link className="btn btn-sm" to={`/customers/${slot.customer_id}?tab=orders&order=${slot.order_id}`}>查看订单</Link>
+          <Link className="btn btn-sm" to={`/crm/customers/${slot.customer_id}?tab=orders&order=${slot.order_id}`}>查看订单</Link>
         )}
         <button className="btn btn-sm" type="button" disabled={!writesEnabled} onClick={() => onEdit(slot)}>编辑</button>
         <button className="btn btn-sm btn-danger-ghost" type="button" onClick={() => onDelete(slot)}>删除</button>

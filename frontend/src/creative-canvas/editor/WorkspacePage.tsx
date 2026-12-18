@@ -1,3 +1,5 @@
+import { useTheme } from '../../theme/ThemeProvider'
+import { ThemeGlyph } from '../../theme/ThemeGlyph'
 import AgentConnectionBadge from './AgentConnectionBadge.tsx'
 import {
   Archive,
@@ -198,6 +200,7 @@ export default function WorkspacePage() {
   )
 }
 function Workspace({ account }: { account: string }) {
+  const {theme, toggleTheme} = useTheme()
   const { queue, error: storageError, lockConflict } = useJournal(account)
   const online = useOnline()
   // 模型目录与画布无关：进工作区就预取，切换画布不重读。
@@ -2371,6 +2374,16 @@ function Workspace({ account }: { account: string }) {
         )}
         {hostHolding && <span className="cc-scene-host" role="status">{hostHolding}</span>}
         {canvasID && <AgentConnectionBadge signal={canvas} />}
+        <span className="cc-header-sep" aria-hidden="true" />
+        <button
+          className="cc-home cc-theme-toggle"
+          type="button"
+          onClick={toggleTheme}
+          aria-label={theme === 'dark' ? '切换浅色画布' : '切换深色画布'}
+          title={theme === 'dark' ? '切换浅色画布' : '切换深色画布'}
+        >
+          <ThemeGlyph theme={theme} size={16} />
+        </button>
       </header>
       {projectMenu && activeProject && (
         <>

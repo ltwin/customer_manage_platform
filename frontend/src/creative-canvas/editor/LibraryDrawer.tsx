@@ -1,3 +1,4 @@
+import { SegmentedControl } from '../../components/ui/SegmentedControl'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Maximize, Minimize, PanelLeftClose, X } from 'lucide-react'
 import * as api from './api.ts'
@@ -395,28 +396,15 @@ export default function LibraryDrawer({
       >
         <header className="cl-head">
           {tabs ? (
-            <div className="cl-tabs" role="tablist" aria-label="左侧面板">
-              <button
-                type="button"
-                role="tab"
-                id="cl-tab-canvas"
-                aria-selected={tab === 'canvas'}
-                aria-controls="cl-pane-canvas"
-                onClick={() => onTab?.('canvas')}
-              >
-                画布
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id="cl-tab-assets"
-                aria-selected={tab === 'assets'}
-                aria-controls="cl-pane-assets"
-                onClick={() => onTab?.('assets')}
-              >
-                资产
-              </button>
-            </div>
+            <SegmentedControl<PanelTab>
+              className="cl-tabs"
+              aria-label="左侧面板"
+              tabIdPrefix="cl-tab-"
+              panelIdPrefix="cl-pane-"
+              value={tab}
+              options={[{ value: 'canvas', label: '画布' }, { value: 'assets', label: '资产' }]}
+              onChange={next => onTab?.(next)}
+            />
           ) : (
             <h2>{title}</h2>
           )}

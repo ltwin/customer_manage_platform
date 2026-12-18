@@ -5,21 +5,21 @@
   display: grid;
   place-items: center;
   padding: 3vh 3vw;
-  background: rgba(0, 0, 0, 0.72);
-  animation: rise 0.16s var(--ease);
+  background: var(--lightbox-scrim, rgb(10 10 12 / 90%));
+  animation: rise var(--dur-rise, 200ms) var(--ease-out-quart, cubic-bezier(0.165, 0.84, 0.44, 1));
 }
 .viewer {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
-  width: min(1320px, 100%);
-  height: min(860px, 100%);
+  width: min(1280px, 100%);
+  height: min(840px, 100%);
   overflow: hidden;
-  border-radius: var(--r-lg);
-  background: var(--s1);
+  border-radius: 20px;
+  background: var(--panel);
   box-shadow:
-    0 0 0 1px var(--line-2),
-    0 40px 120px rgba(0, 0, 0, 0.8);
+    0 0 0 0.5px rgb(255 255 255 / 14%),
+    0 36px 100px rgb(0 0 0 / 72%);
 }
 .v-close {
   position: absolute;
@@ -34,6 +34,36 @@ body:has(.viewer-back) :is(.menu, .popover) {
 
 /* 左：媒体 */
 .v-stage {
+  color-scheme: dark;
+  --bg: #0b0b0c;
+  --dot: rgba(255, 255, 255, 0.075);
+  --s1: #151516; /* 节点 */
+  --s2: #1b1b1d; /* 浮层 */
+  --s3: #252527; /* hover / chip */
+  --s4: #2f2f32; /* pressed */
+  --line: rgba(255, 255, 255, 0.07);
+  --line-2: rgba(255, 255, 255, 0.11);
+  --line-3: rgba(255, 255, 255, 0.2);
+  --fg: #ededee;
+  --fg-2: #a1a1a7;
+  --fg-3: #6d6d73;
+  --primary: #f4f4f5;
+  --on-primary: #0b0b0c;
+  --run: #e2a453;
+  --ok: #7bcf9b;
+  --danger: #ef7a70;
+  --warning: #d7bf98;
+  --muted: var(--fg-2);
+  --surface: var(--s1);
+  --surface-2: var(--s3);
+  --border: var(--line-2);
+  --border-strong: var(--line-3);
+  --glass-bg: var(--s2);
+  --accent: var(--primary);
+  --accent-weak: var(--s3);
+  --rim: var(--line);
+  --pop-glide: var(--s3);
+  --shadow: 0 0 0 1px var(--line-2), 0 12px 32px rgb(0 0 0 / 32%);
   position: relative;
   min-width: 0;
   min-height: 0;
@@ -316,8 +346,8 @@ body:has(.viewer-back) :is(.menu, .popover) {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-left: 1px solid var(--line);
-  background: var(--s1);
+  border-left: 0.5px solid var(--rim);
+  background: var(--panel);
 }
 .v-body {
   flex: 1;
@@ -446,8 +476,9 @@ body:has(.viewer-back) :is(.menu, .popover) {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
-  padding: 12px 18px 18px;
-  border-top: 1px solid var(--line);
+  padding: 12px 18px 16px;
+  border-top: 0.5px solid var(--rim);
+  background: color-mix(in srgb, var(--panel), var(--desk) 18%);
 }
 .v-foot .btn {
   justify-content: center;
@@ -663,7 +694,7 @@ body:has(.viewer-back) :is(.menu, .popover) {
   place-items: center;
   border: 0;
   border-radius: 6px;
-  background: rgba(11, 11, 12, 0.8);
+  background: var(--hud-bg);
   color: var(--fg);
   opacity: 0;
   z-index: 2;

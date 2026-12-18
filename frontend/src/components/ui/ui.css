@@ -1,0 +1,322 @@
+/* ==========================================================================
+   Shared UI Primitives — GlideScope, SegmentedControl, SelectField
+   Lovart + Kettu visual physics: 0.5px hairlines, top-rim light, velvet glide,
+   asymmetric leading-edge thumb, corner-unfolding popovers.
+   ========================================================================== */
+
+/* ---- GlideScope ---- */
+.ui-glide {
+  position: relative;
+  isolation: isolate;
+}
+
+.ui-glide-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: var(--r-nav, 10px);
+  background: var(--glide);
+  opacity: 0;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform var(--dur-base, 180ms) var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)),
+    width var(--dur-base, 180ms) var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)),
+    height var(--dur-base, 180ms) var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)),
+    background-color var(--dur-fast, 150ms) var(--ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1)),
+    box-shadow var(--dur-fast, 150ms) var(--ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1)),
+    opacity var(--dur-fast, 150ms) var(--ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1));
+}
+
+.ui-glide[data-hovering] > .ui-glide-layer {
+  opacity: 1;
+  will-change: transform, opacity;
+}
+
+.ui-glide [data-glide]:not(:disabled):not([aria-disabled="true"]):hover {
+  background: transparent;
+}
+
+/* Velvet glide upgrade inside popovers / dropdowns / menus */
+.ui-pop-glide > .ui-glide-layer,
+.ui-select-pop .ui-glide-layer,
+.cc-pick-menu .ui-glide-layer,
+.account-menu-panel .ui-glide-layer,
+.order-more-menu .ui-glide-layer {
+  border-radius: var(--r-popover-item, 9px);
+  background: var(--pop-glide);
+  box-shadow:
+    inset 0 0 0 0.5px var(--pop-glide-rim),
+    inset 0 1px 0 var(--pop-glide-top);
+}
+
+.ui-glide-layer[data-danger] {
+  background: var(--danger-soft) !important;
+  box-shadow: inset 0 0 0 0.5px var(--danger-rim) !important;
+}
+
+/* ---- Asymmetric Leading-Edge SegmentedControl & SegmentedNavigation ---- */
+.ui-segments {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-radius: var(--r-seg, 11px);
+  background: var(--seg-track);
+  box-shadow: inset 0 0 0 0.5px var(--rim);
+  isolation: isolate;
+}
+
+.ui-segments::-webkit-scrollbar {
+  display: none;
+}
+
+.ui-segment-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: var(--seg-left, 3px);
+  right: var(--seg-right, 100%);
+  z-index: 0;
+  pointer-events: none;
+  border-radius: var(--r-seg-thumb, 8px);
+  background: var(--seg-thumb);
+  box-shadow: var(--seg-thumb-shadow);
+}
+
+.ui-segments[data-ready] > .ui-segment-thumb {
+  transition:
+    left calc(220ms * var(--motion-scale, 1)) var(--ease-seg, cubic-bezier(0.25, 0.9, 0.3, 1)),
+    right calc(160ms * var(--motion-scale, 1)) var(--ease-seg, cubic-bezier(0.25, 0.9, 0.3, 1)),
+    transform calc(120ms * var(--motion-scale, 1)) var(--ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1));
+}
+
+.ui-segments[data-ready][data-direction="left"] > .ui-segment-thumb {
+  transition:
+    left calc(160ms * var(--motion-scale, 1)) var(--ease-seg, cubic-bezier(0.25, 0.9, 0.3, 1)),
+    right calc(220ms * var(--motion-scale, 1)) var(--ease-seg, cubic-bezier(0.25, 0.9, 0.3, 1)),
+    transform calc(120ms * var(--motion-scale, 1)) var(--ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1));
+}
+
+.ui-segments[data-pressing] > .ui-segment-thumb {
+  transform: scale(0.97);
+  will-change: left, right, transform;
+}
+
+.ui-segments > button,
+.ui-segments > a {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: 1 0 auto;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-seg-thumb, 8px);
+  background: transparent;
+  color: var(--sub);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  text-decoration: none;
+  transition: color var(--dur-fast, 150ms) var(--ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1));
+}
+
+.ui-segments > button:not(:disabled):hover,
+.ui-segments > a:hover {
+  color: var(--text);
+}
+
+.ui-segments > button[data-selected="true"],
+.ui-segments > a[aria-current="page"] {
+  color: var(--ink-strong);
+  font-weight: 550;
+}
+
+.ui-segments > button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* ---- SelectField (Custom Popover Select, Zero Native <select>) ---- */
+.ui-select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 10px 0 11px;
+  border: 0;
+  border-radius: var(--r-input, 11px);
+  background: var(--faint);
+  color: var(--ink-strong);
+  box-shadow: inset 0 0 0 0.5px var(--rim-strong);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 450;
+  text-align: start;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast, 150ms) var(--ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1)),
+    color var(--dur-fast, 150ms) var(--ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1)),
+    box-shadow var(--dur-fast, 150ms) var(--ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1));
+}
+
+.ui-select:not(:disabled):hover {
+  background: var(--hover);
+  box-shadow: inset 0 0 0 0.5px var(--rim-hover);
+}
+
+.ui-select[aria-expanded="true"] {
+  background: var(--elevated);
+  box-shadow:
+    inset 0 0 0 1px var(--rim-hover),
+    0 0 0 3px var(--focus-halo);
+}
+
+.ui-select-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-select-chev {
+  flex: none;
+  color: var(--mute);
+  transition:
+    transform var(--dur-fast, 150ms) var(--ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1)),
+    color var(--dur-fast, 150ms) var(--ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1));
+}
+
+.ui-select[aria-expanded="true"] > .ui-select-chev {
+  transform: rotate(180deg);
+  color: var(--sub);
+}
+
+.ui-select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ui-select-pop {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-height: 320px;
+  max-width: calc(100vw - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 0;
+  padding: 5px;
+  border-radius: var(--r-popover, 14px);
+  background: var(--elevated);
+  color: var(--text);
+  box-shadow: var(--shadow-popover);
+  transform-origin: left top;
+  animation: ui-pop-unfold var(--dur-rise, 200ms) var(--ease-morph, cubic-bezier(0.32, 0.72, 0, 1));
+}
+
+.ui-select-pop[data-side="top"] {
+  transform-origin: left bottom;
+  animation-name: ui-pop-unfold-up;
+}
+
+@keyframes ui-pop-unfold {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes ui-pop-unfold-up {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.ui-select-pop [role="option"] {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 34px;
+  padding: 7px 10px;
+  border-radius: var(--r-popover-item, 9px);
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--text);
+  user-select: none;
+  transition: color var(--dur-fast, 150ms) var(--ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1));
+}
+
+.ui-select-opt-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ui-select-pop [role="option"][aria-selected="true"] {
+  color: var(--ink-strong);
+  font-weight: 550;
+}
+
+.ui-select-pop [role="option"]:not([aria-disabled="true"]):hover,
+.ui-select-pop [role="option"][data-highlight="true"] {
+  color: var(--ink-strong);
+}
+
+.ui-select-pop [role="option"][aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ui-select-pop .ui-glide:not([data-hovering]) [data-highlight="true"] {
+  background: var(--pop-glide);
+  box-shadow:
+    inset 0 0 0 0.5px var(--pop-glide-rim),
+    inset 0 1px 0 var(--pop-glide-top);
+}
+
+.ui-select-check {
+  flex: none;
+  color: var(--ink-strong);
+}
+
+/* Focus visibility */
+.ui-select:focus-visible,
+.ui-segments > button:focus-visible,
+.ui-segments > a:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-glide-layer,
+  .ui-segment-thumb,
+  .ui-select-chev {
+    transition: none !important;
+  }
+  .ui-select-pop {
+    animation: none !important;
+  }
+}

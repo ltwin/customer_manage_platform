@@ -1,176 +1,293 @@
-/* 应用侧栏，照搬 docs/prototypes/creative-workspace/v6/side.css：展开 216px，
-   折叠 56px，图标在两种状态下位置不变，折叠只是把右边的字收起来。 */
+/* ==========================================================================
+   创意空间应用侧栏与 Desk + Elevated Sheet 外壳
+   像素级对齐 docs/prototypes/creative-first-entry/style.css
+   ========================================================================== */
+
 .cs-app {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
+  min-height: 100dvh;
+  background: var(--desk);
+  color: var(--text);
 }
+
 .cs-main {
   height: 100dvh;
   min-width: 0;
   overflow: auto;
+  background: var(--sheet);
 }
 
+.cs-guest {
+  --line: var(--rim);
+  --line-2: var(--rim-strong);
+  --line-3: var(--rim-hover);
+  --s1: var(--panel);
+  --s2: var(--elevated);
+  --s3: var(--raised);
+  --s4: var(--seg-thumb);
+  --fg-2: var(--sub);
+  --fg-3: var(--mute);
+  --r: var(--r-card, 16px);
+  --r-sm: var(--r-nav, 10px);
+  --ease: var(--ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1));
+  height: 100dvh;
+  font-size: 14px;
+}
+
+/* ---- 侧栏骨架 ---- */
 .cs-side {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  width: 216px;
+  width: var(--side-w, 224px);
   height: 100dvh;
-  padding: 16px 10px;
+  padding: 14px 10px;
   overflow: hidden;
-  border-right: 1px solid var(--line);
-  background: var(--bg);
-  transition: width 0.18s var(--ease);
+  background: var(--rail, var(--desk));
+  transition: width var(--dur-side, 300ms) var(--ease-out-quint, cubic-bezier(0.22, 1, 0.36, 1));
 }
+
 .cs-side.collapsed {
-  width: 56px;
+  width: 60px;
 }
+
 .cs-side a {
   color: inherit;
   text-decoration: none;
 }
+
 .cs-side-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: opacity 0.12s;
-}
-.cs-side.collapsed .cs-side-text {
-  opacity: 0;
+  transition: opacity var(--dur-fast, 150ms) var(--ease-standard);
 }
 
+.cs-side.collapsed .cs-side-text {
+  opacity: 0;
+  width: 0;
+  pointer-events: none;
+}
+
+/* ---- 顶部品牌区 ---- */
 .cs-side-top {
   display: flex;
   align-items: center;
-  gap: 4px;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 2px 0 4px;
   margin-bottom: 14px;
+  flex: none;
 }
+
 .cs-side-brand {
-  display: flex;
-  flex: 1;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   min-width: 0;
   height: 36px;
-  padding: 0 8px;
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  padding: 4px 6px 4px 4px;
+  border-radius: 10px;
+  color: var(--ink-strong);
+  transition: background-color var(--dur-fast) var(--ease-standard);
 }
+
+.cs-side-brand:hover {
+  background: var(--hover);
+}
+
 .cs-side-brand svg {
   flex: none;
 }
-/* 品牌位用 Eurika 主标：星与折叠后的导航图标同为 20px，字标随侧栏折叠淡出 */
+
 .cs-side-mark {
   display: block;
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: 25px;
+  height: 25px;
+  border-radius: 8px;
 }
+
 .cs-side-wordmark {
   display: block;
-  height: 14px;
-  width: auto;
+  width: 62px;
+  height: auto;
+  color: var(--ink-strong);
 }
+
 .cs-side-toggle {
-  display: grid;
+  display: inline-flex;
   flex: none;
-  place-items: center;
+  align-items: center;
+  justify-content: center;
   width: 32px;
   height: 32px;
   border: 0;
-  border-radius: var(--r-sm);
+  border-radius: 9px;
   background: transparent;
-  color: var(--fg-3);
+  color: var(--sub);
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    scale var(--dur-instant) var(--ease-standard);
 }
+
 .cs-side-toggle:hover {
-  background: var(--s2);
-  color: var(--fg);
+  background: var(--hover);
+  color: var(--ink-strong);
 }
+
 .cs-side.collapsed .cs-side-top {
   flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
 }
+
+.cs-side.collapsed .cs-side-brand {
+  justify-content: center;
+  gap: 0;
+  padding: 4px;
+}
+
 .cs-side.collapsed .cs-side-toggle {
   width: 36px;
+  height: 32px;
 }
+
 .cs-side.forced .cs-side-toggle {
   display: none;
 }
 
-.cs-side-nav,
-.cs-side-recent nav,
-.cs-side-foot {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
+/* ---- 侧栏滚动主体 ---- */
+.cs-side-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
 }
+
+.cs-side-body::-webkit-scrollbar {
+  display: none;
+}
+
+/* ---- 主导航 ---- */
+.cs-side-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: none;
+}
+
 .cs-side-nav a,
 .cs-side-recent a,
 .cs-side-link {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
-  height: 34px;
-  padding: 0 10px;
+  height: 35px;
+  padding: 0 11px;
   overflow: hidden;
-  border-radius: var(--r-sm);
-  color: var(--fg-2);
+  border-radius: var(--r-nav, 10px);
+  color: var(--sub);
+  font-size: 13.5px;
+  font-weight: 450;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
 }
+
 .cs-side-nav svg,
 .cs-side-link svg {
   flex: none;
 }
+
 .cs-side-nav a:hover,
 .cs-side-recent a:hover,
 .cs-side-link:hover {
-  background: var(--s2);
-  color: var(--fg);
-}
-.cs-side-nav a[aria-current='page'] {
-  background: var(--s3);
-  color: var(--fg);
+  background: var(--glide);
+  color: var(--ink-strong);
 }
 
-/* 最近打开排在导航后面：导航加条目时它整体下移，空间不够就在自己的区域里滚动 */
+.cs-side-nav [data-glide]:hover:not([aria-current='page']),
+.cs-side-recent [data-glide]:hover {
+  background: transparent;
+}
+
+.cs-side-nav a[aria-current='page'] {
+  background: var(--active) !important;
+  color: var(--ink-strong);
+  font-weight: 500;
+}
+
+.cs-side-nav a[aria-current='page'] svg {
+  color: var(--ink-strong);
+}
+
+.cs-side.collapsed .cs-side-nav a,
+.cs-side.collapsed .cs-side-recent a,
+.cs-side.collapsed .cs-side-link {
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+}
+
+/* ---- 最近打开 ---- */
 .cs-side-recent {
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  margin-top: 18px;
 }
+
 .cs-side-label {
-  margin: 18px 10px 4px;
-  color: var(--fg-3);
-  font-size: 11px;
+  padding: 0 11px 6px;
+  color: var(--mute);
+  font-size: 11.5px;
   white-space: nowrap;
 }
+
 .cs-side.collapsed .cs-side-label {
-  height: 1px;
-  margin: 14px 8px 8px;
-  background: var(--line);
+  height: 0.5px;
+  width: 22px;
+  padding: 0;
+  margin: 6px auto 10px;
+  background: var(--rim);
 }
-.cs-side-recent nav {
+
+.cs-side-recent [role='navigation'] {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-height: 0;
   overflow: hidden auto;
   scrollbar-width: none;
 }
+
 .cs-side-recent a {
-  padding: 0 8px;
-  font-size: 12px;
+  height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
 }
+
 .cs-side-thumb {
   position: relative;
   flex: none;
   width: 20px;
   height: 20px;
   border-radius: 5px;
-  background: var(--s3);
+  background: radial-gradient(var(--dot) 0.8px, transparent 0.9px) center / 5px 5px, var(--mini);
+  box-shadow: inset 0 0 0 0.5px var(--rim);
 }
+
 .cs-side-thumb img {
   display: block;
   width: 100%;
@@ -178,7 +295,8 @@
   border-radius: inherit;
   object-fit: cover;
 }
-/* 琥珀只表示运行中；等你确认用白点 */
+
+/* 琥珀仅表示运行中；等你确认用静白点，优先级 wait > run */
 .cs-side-dot {
   position: absolute;
   top: -2px;
@@ -186,146 +304,364 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--run);
-  box-shadow: 0 0 0 2px var(--bg);
-}
-.cs-side-dot.wait {
-  background: var(--primary);
+  background: var(--amber);
+  box-shadow: 0 0 0 2px var(--rail, var(--desk));
 }
 
-.cs-side-foot {
-  gap: 4px;
-  margin-top: auto;
-  padding-top: 8px;
+.cs-side-dot.wait {
+  background: var(--strong);
 }
-.cs-side-account {
+
+/* ---- 侧栏底区（CRM 互跳 + 双栏底行：登录/账号 + 方形主题按钮） ---- */
+.cs-side-foot {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--rim);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: none;
+}
+
+.cs-bridge-link {
+  font-size: 13px;
+  color: var(--sub);
+}
+
+.cs-foot-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-width: 0;
-  margin-top: 6px;
-  padding: 14px 4px 4px;
-  overflow: hidden;
-  border-top: 1px solid var(--line);
-  font-size: 12px;
-}
-.cs-side-avatar {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--s4);
-  font-weight: 600;
+  gap: 6px;
 }
 
+.cs-foot-account {
+  flex: 1;
+  min-width: 0;
+}
+
+.cs-guest-login {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-nav, 10px);
+  background: var(--strong);
+  color: var(--on);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    filter var(--dur-fast) var(--ease-standard),
+    scale var(--dur-instant) var(--ease-standard);
+}
+
+.cs-guest-login:hover {
+  filter: brightness(0.92);
+}
+
+.cs-guest-login svg {
+  flex: none;
+}
+
+.cs-theme-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-nav, 10px);
+  background: var(--faint);
+  color: var(--sub);
+  box-shadow: inset 0 0 0 0.5px var(--rim);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard),
+    scale var(--dur-instant) var(--ease-standard);
+}
+
+.cs-theme-btn:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+  box-shadow: inset 0 0 0 0.5px var(--rim-strong);
+}
+
+.cs-theme-btn:focus-visible,
+.cs-guest-login:focus-visible,
+.cs-side-toggle:focus-visible,
+.cs-side-nav a:focus-visible,
+.cs-side-link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* 折叠态底行竖排居中，图标 40x40 对齐绝不裁切 */
+.cs-side.collapsed .cs-foot-row {
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.cs-side.collapsed .cs-foot-account {
+  flex: none;
+  width: 40px;
+}
+
+.cs-side.collapsed .cs-guest-login {
+  width: 40px;
+  padding: 0;
+  gap: 0;
+}
+
+.cs-side.collapsed .account-menu-trigger {
+  width: 40px;
+  min-width: 36px;
+  height: 36px;
+  padding: 0;
+  justify-content: center;
+}
+
+.cs-side.collapsed .account-menu-trigger-text,
+.cs-side.collapsed .account-menu-caret {
+  display: none;
+}
+
+/* ---- 折叠态固定 Tooltip（永不裁切） ---- */
 .cs-side-tip {
   position: fixed;
   z-index: 80;
   translate: 0 -50%;
-  padding: 4px 8px;
-  border-radius: 6px;
-  background: var(--s3);
-  box-shadow: var(--shadow);
-  color: var(--fg);
+  padding: 5px 9px;
+  border-radius: 7.5px;
+  background: var(--tooltip-bg);
+  color: var(--tooltip-fg);
+  box-shadow:
+    0 0 0 0.5px var(--tooltip-rim),
+    0 8px 20px -6px rgb(0 0 0 / 45%);
   font-size: 12px;
+  font-weight: 450;
+  line-height: 1.3;
   white-space: nowrap;
   pointer-events: none;
+  animation: cs-tip-in var(--dur-xs, 120ms) var(--ease-out-quint);
 }
 
-/* 手机：收成顶栏，只留品牌和三个入口，主区排在它下面 */
+@keyframes cs-tip-in {
+  from {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* ---- 桌面端 8px 外边距 + 14px 圆角浮起主纸面 ---- */
+@media (min-width: 761px) {
+  .cs-app > .cs-main {
+    height: calc(100dvh - var(--sheet-gap, 8px) * 2);
+    margin: var(--sheet-gap, 8px) var(--sheet-gap, 8px) var(--sheet-gap, 8px) 0;
+    border-radius: var(--r-sheet, 14px);
+    box-shadow: 0 0 0 0.5px var(--sheet-line);
+    isolation: isolate;
+  }
+}
+
+/* ---- 移动端顶栏 + 抽屉 ---- */
+.cs-mobile-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.cs-mobile-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--sub);
+}
+
+.cs-mobile-icon:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.cs-mobile-login {
+  height: 32px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--strong);
+  color: var(--on);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.cs-mobile-login:hover {
+  filter: brightness(0.92);
+}
+
+.cs-drawer {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  max-height: 100dvh;
+  height: 100dvh;
+  width: min(286px, 84vw);
+  background: var(--rail, var(--desk));
+  color: var(--text);
+  box-shadow: var(--shadow-dialog);
+}
+
+.cs-drawer::backdrop {
+  background: var(--scrim);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.cs-drawer-inner {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 14px 12px;
+  overflow: hidden;
+}
+
+.cs-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  padding: 0 2px;
+  flex: none;
+}
+
+.cs-drawer-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--sub);
+}
+
+.cs-drawer-close:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.cs-drawer a {
+  text-decoration: none;
+}
+
 @media (max-width: 760px) {
   .cs-app {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
+    background: var(--sheet);
   }
   .cs-main {
     height: auto;
+    min-height: calc(100dvh - 56px);
   }
   .cs-side {
+    position: sticky;
+    top: 0;
+    z-index: 20;
     flex-direction: row;
     align-items: center;
+    justify-content: space-between;
     width: auto;
-    height: auto;
-    padding: 8px 12px;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
+    height: 56px;
+    padding: 0 12px;
+    background: color-mix(in srgb, var(--sheet) 92%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-bottom: 0.5px solid var(--rim);
   }
   .cs-side-top {
     min-width: 0;
-    margin: 0 auto 0 0;
+    margin: 0;
+    padding: 0;
   }
   .cs-side-brand {
-    padding: 0 4px;
-  }
-  .cs-side-nav {
-    display: flex;
-  }
-  .cs-side-nav a {
-    gap: 6px;
-    padding: 0 8px;
-  }
-  .cs-side-recent,
-  .cs-side-foot {
-    display: none;
-  }
-}
-/* 字标不能像文字那样省略截断，顶栏放不下导航时只留星 */
-@media (max-width: 480px) {
-  .cs-side-brand .cs-side-text {
-    display: none;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cs-side,
-  .cs-side-text {
-    transition: none;
+    padding: 4px;
   }
 }
 
-/* 内容区按需加载时的骨架：稍等片刻才淡入，预取过的页面一闪而过时不出现。 */
+/* ---- 懒加载骨架 ---- */
 .cs-loading {
-  padding: 40px;
-  animation: cs-loading-in 0.2s var(--ease) 0.15s both;
+  padding: 40px clamp(20px, 4vw, 56px);
+  animation: cs-loading-in 0.2s var(--ease-standard) 0.15s both;
 }
+
 .cs-loading-head {
   width: 160px;
   height: 28px;
   margin-bottom: 28px;
-  border-radius: var(--r-sm);
-  background: var(--s1);
+  border-radius: var(--r-nav);
+  background: var(--panel);
 }
+
 .cs-loading-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: 20px 16px;
 }
+
 .cs-loading-grid > div {
-  aspect-ratio: 4 / 3;
-  border-radius: var(--r);
-  background: var(--s1);
+  aspect-ratio: 16 / 10;
+  border-radius: var(--r-card);
+  background: var(--panel);
 }
+
 .cs-loading-head,
 .cs-loading-grid > div {
   animation: cs-loading-pulse 1.6s ease-in-out infinite;
 }
+
 @keyframes cs-loading-in {
   from {
     opacity: 0;
   }
 }
+
 @keyframes cs-loading-pulse {
   50% {
-    opacity: 0.55;
+    opacity: 0.52;
   }
 }
+
 @media (max-width: 760px) {
   .cs-loading {
     padding: 24px 16px;
   }
 }
+
 @media (prefers-reduced-motion: reduce) {
+  .cs-side,
+  .cs-side-text {
+    transition: none;
+  }
+  .cs-side-tip,
   .cs-loading,
   .cs-loading-head,
   .cs-loading-grid > div {

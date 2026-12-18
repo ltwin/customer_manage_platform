@@ -1,3 +1,4 @@
+import { SegmentedControl } from '../components/ui/SegmentedControl.tsx'
 import { Link, useNavigate } from 'react-router-dom'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, listCustomers } from '../api/client'
@@ -98,7 +99,7 @@ export default function CustomersPage() {
           <div className="sub">共 <span className="num">{total}</span> 位 · 私域渠道统一管理</div>
         </div>
         <div className="topbar-actions">
-          <Link className="btn btn-primary" to="/customers/new">＋ 30 秒建档</Link>
+          <Link className="btn btn-primary" to="/crm/customers/new">＋ 30 秒建档</Link>
         </div>
       </header>
 
@@ -114,37 +115,21 @@ export default function CustomersPage() {
               placeholder="搜索昵称 / 手机号 / 平台账号…"
             />
           </label>
-          <div className="chips">
-            {statusFilters.map(([key, label]) => (
-              <button
-                key={key}
-                className={`chip${status === key ? ' active' : ''}`}
-                type="button"
-                onClick={() => setStatus(key)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="chips">
-            <button
-              className={`chip${channel === 'all' ? ' active' : ''}`}
-              type="button"
-              onClick={() => setChannel('all')}
-            >
-              全部渠道
-            </button>
-            {channelOptions.map(([key, label]) => (
-              <button
-                key={key}
-                className={`chip${channel === key ? ' active' : ''}`}
-                type="button"
-                onClick={() => setChannel(key)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            aria-label="客户状态"
+            value={status}
+            onChange={setStatus}
+            options={statusFilters.map(([value, label]) => ({ value, label }))}
+          />
+          <SegmentedControl
+            aria-label="来源渠道"
+            value={channel}
+            onChange={setChannel}
+            options={[
+              { value: 'all', label: '全部渠道' },
+              ...channelOptions.map(([value, label]) => ({ value, label })),
+            ]}
+          />
         </div>
 
         {presentation.notice && <StateNotice {...presentation.notice} />}
@@ -165,7 +150,7 @@ export default function CustomersPage() {
               {items.map((customer) => {
                 const [badgeClass, badgeLabel] = customerStatusBadge(customer.status)
                 return (
-                  <tr key={customer.id} onClick={() => navigate(`/customers/${customer.id}`)}>
+                  <tr key={customer.id} onClick={() => navigate(`/crm/customers/${customer.id}`)}>
                     <td>
                       <div className="cell-name">
                         <CustomerAvatar
@@ -207,7 +192,7 @@ export default function CustomersPage() {
               <CustomerResult
                 key={customer.id}
                 customer={customer}
-                onOpen={() => navigate(`/customers/${customer.id}`)}
+                onOpen={() => navigate(`/crm/customers/${customer.id}`)}
                 onQuickNoteSaved={() => setReloadTick((tick) => tick + 1)}
                 onUnauthorized={goLogin}
               />

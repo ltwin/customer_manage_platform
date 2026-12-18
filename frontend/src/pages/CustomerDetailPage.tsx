@@ -1,7 +1,7 @@
+import { SegmentedControl } from '../components/ui/SegmentedControl.tsx'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, CalendarPlus, GitMerge, Pencil, Archive, ArchiveRestore } from 'lucide-react'
-import clsx from 'clsx'
 import { ApiError, deleteCustomerAvatar, fetchCustomer, putCustomerAvatar, updateCustomer } from '../api/client'
 import type { CustomerDetail } from '../api/client'
 import { channelLabels } from './customerLabels'
@@ -39,7 +39,6 @@ const statusLabels: Record<string, string> = {
 
 type CustomerTabKey = 'notes' | 'reminders' | 'orders'
 
-const customerTabKeys: CustomerTabKey[] = ['notes', 'reminders', 'orders']
 
 export default function CustomerDetailPage() {
   const { id = '' } = useParams()
@@ -207,18 +206,6 @@ export default function CustomerDetailPage() {
 		}
 	}
 
-  // 左右方向键在 tablist 内切换，是 role="tablist" 的键盘契约
-  function onTabKeyDown(event: React.KeyboardEvent<HTMLButtonElement>) {
-    const offset = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
-    if (offset === 0) return
-    event.preventDefault()
-    const index = customerTabKeys.indexOf(activeTab)
-    const next = customerTabKeys[(index + offset + customerTabKeys.length) % customerTabKeys.length]
-    if (!next) return
-    setActiveTab(next)
-    document.getElementById(`customerTab-${next}`)?.focus()
-  }
-
   const presentation = pageReadPresentation(readState)
   const customer = readyPageData(readState)
 
@@ -227,7 +214,7 @@ export default function CustomerDetailPage() {
       <>
         <header className="topbar">
           <div>
-            <div className="crumb"><Link to="/customers">客户</Link> / 档案</div>
+            <div className="crumb"><Link to="/crm/customers">客户</Link> / 档案</div>
             <h1>客户档案</h1>
           </div>
         </header>
@@ -250,7 +237,7 @@ export default function CustomerDetailPage() {
     <>
       <header className="topbar">
         <div>
-          <div className="crumb"><Link to="/customers">客户</Link> / 档案</div>
+          <div className="crumb"><Link to="/crm/customers">客户</Link> / 档案</div>
           <h1>{customer.display_name}</h1>
           <PlanningSummaryLink summary={customer.planning_summary} />
         </div>
@@ -281,7 +268,7 @@ export default function CustomerDetailPage() {
               )}
             </>
           )}
-          <Link className="btn" to="/customers">
+          <Link className="btn" to="/crm/customers">
             <ArrowLeft aria-hidden="true" strokeWidth={2} />
             返回列表
           </Link>
@@ -297,7 +284,7 @@ export default function CustomerDetailPage() {
             {customer.merged_into_customer_id && (
               <>
                 {' '}
-                <Link to={`/customers/${customer.merged_into_customer_id}`}>查看合并后的档案 →</Link>
+                <Link to={`/crm/customers/${customer.merged_into_customer_id}`}>查看合并后的档案 →</Link>
               </>
             )}
           </div>
@@ -380,24 +367,15 @@ export default function CustomerDetailPage() {
           </div>
 
           <section className="card">
-            <div className="tabs" role="tablist" aria-label="客户资料分区">
-              {tabItems.map(({ key, label }) => (
-                <button
-                  key={key}
-                  id={`customerTab-${key}`}
-                  className={clsx('tab', activeTab === key && 'active')}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === key}
-                  aria-controls={`customerPanel-${key}`}
-                  tabIndex={activeTab === key ? 0 : -1}
-                  onKeyDown={onTabKeyDown}
-                  onClick={() => setActiveTab(key)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              className="customer-section-tabs"
+              aria-label="客户资料分区"
+              tabIdPrefix="customerTab-"
+              panelIdPrefix="customerPanel-"
+              value={activeTab}
+              onChange={setActiveTab}
+              options={tabItems.map(({ key, label }) => ({ value: key, label }))}
+            />
             {activeTab === 'notes' && (
               <div className="tab-panel active" id="customerPanel-notes" role="tabpanel" aria-labelledby="customerTab-notes" tabIndex={0}>
                 <NotesPanel customer={customer} onChanged={reload} onUnauthorized={goLogin} />
@@ -467,7 +445,7 @@ export default function CustomerDetailPage() {
       {scheduledDate && (
         <div className="schedule-complete-bar" role="status">
           拍摄档期已保存
-          <Link to={`/calendar?date=${scheduledDate}`}>查看该日档期</Link>
+          <Link to={`/crm/calendar?date=${scheduledDate}`}>查看该日档期</Link>
           <button className="icon-btn" type="button" aria-label="关闭" onClick={() => setScheduledDate(null)}>×</button>
         </div>
       )}

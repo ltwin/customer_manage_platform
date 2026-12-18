@@ -1,3 +1,4 @@
+import Picker from './Picker'
 import {
   useEffect,
   useLayoutEffect,
@@ -294,18 +295,9 @@ export function CropControls({
       </button>
       <span className="cc-tool-sep" />
       <label className="cc-crop-ratio">
-        <select
-          aria-label="裁切比例"
-          value={session.ratio}
-          disabled={working}
-          onChange={(e) => onRatio(e.target.value as CropRatio)}
-        >
-          {cropRatios.map((r) => (
-            <option key={r.key} value={r.key}>
-              {r.label}
-            </option>
-          ))}
-        </select>
+        <Picker label="裁切比例" value={session.ratio} disabled={working}
+          options={cropRatios.map(r => ({value:r.key,label:r.label}))}
+          onChange={value => onRatio(value as CropRatio)} />
       </label>
       <button type="button" className="cc-tool" disabled={working} onClick={onReset}>
         重置

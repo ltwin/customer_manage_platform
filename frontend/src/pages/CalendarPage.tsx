@@ -1,3 +1,4 @@
+import { isCalendarPath } from '../routing/routes.ts'
 import {
   useCallback,
   useEffect,
@@ -229,7 +230,7 @@ export default function CalendarPage() {
 
   const applyDeferredDeleteReconciliation = useCallback((timezone: string) => {
     const pending = deferredDeleteReconciliationRef.current
-    if (!pending || window.location.pathname !== '/calendar') return
+    if (!pending || !isCalendarPath(window.location.pathname)) return
     const completion = calendarDeleteCompletionAfterSettings(
       new URLSearchParams(window.location.search),
       pending.expectedSearch,

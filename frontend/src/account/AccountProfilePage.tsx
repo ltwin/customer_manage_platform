@@ -115,7 +115,7 @@ export default function AccountProfilePage() {
 	if (profile.kind === 'loading') {
 		return (
 			<main className="content">
-				<p className="sub">正在加载用户资料…</p>
+				<p className="sub">正在加载账号资料…</p>
 			</main>
 		)
 	}

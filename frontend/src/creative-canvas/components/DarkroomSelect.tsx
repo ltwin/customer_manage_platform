@@ -301,7 +301,7 @@ export function DarkroomSelect<T extends string = string>({
             ))}
           </div>
         </div>,
-        triggerRef.current?.closest('.cc-workspace') ?? document.body,
+        triggerRef.current?.closest('.cc-scene-editor, .cc-image-editor, .v-stage, .cc-workspace') ?? document.body,
       )}
     </>
   )

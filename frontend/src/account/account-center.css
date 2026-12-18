@@ -1,32 +1,81 @@
+/* 共用账号中心样式（适配创意空间与 CRM 双来源外壳） */
 .account-center {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 18px;
   min-height: 100%;
+  color: var(--text);
+}
+
+.account-center .topbar {
+  padding: 20px 28px 16px;
+  border-bottom: 0.5px solid var(--rule);
+  background: color-mix(in srgb, var(--sheet) 92%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.account-center .topbar a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 8px;
+  padding: 3px 9px 3px 7px;
+  border-radius: var(--r-pill);
+  background: var(--faint);
+  box-shadow: inset 0 0 0 0.5px var(--rim);
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 450;
+  text-decoration: none;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard);
+}
+
+.account-center .topbar a:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+  box-shadow: inset 0 0 0 0.5px var(--rim-strong);
 }
 
 .account-center-nav {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  padding: 0 1.25rem;
+  align-items: center;
+  max-width: 1280px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 0 28px;
+}
+
+.account-center-nav .ui-segments {
+  padding: 3px;
 }
 
 .account-center-nav-link {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
-  padding: 0.35rem 0.85rem;
-  border-radius: var(--radius-pill);
-  color: inherit;
+  justify-content: center;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: var(--r-seg-thumb, 8px);
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 500;
   text-decoration: none;
-  opacity: 0.78;
+  transition: color var(--dur-fast) var(--ease-standard);
+}
+
+.account-center-nav-link:hover {
+  color: var(--text);
 }
 
 .account-center-nav-link.active,
-.account-center-nav-link:hover {
-  background: rgb(0 0 0 / 0.06);
-  opacity: 1;
+.account-center-nav-link[aria-current='page'] {
+  color: var(--ink-strong);
+  font-weight: 560;
 }
 
 .account-center-body {
@@ -35,35 +84,49 @@
 
 .account-overview-grid {
   display: grid;
-  gap: 1rem;
-  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
 }
 
 .account-overview-card {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 12px;
+}
+
+.account-overview-card > a,
+.account-overview-card > .btn {
+  margin-top: auto;
+  align-self: flex-start;
+}
+
+.account-overview-card h2 {
+  font-size: 15px;
+  font-weight: 560;
+  color: var(--ink-strong);
 }
 
 .account-profile-avatar-row {
   display: flex;
   align-items: center;
-  gap: 1rem;
+  gap: 16px;
   flex-wrap: wrap;
 }
 
 .account-profile-avatar-preview {
-  width: 4.5rem;
-  height: 4.5rem;
-  border-radius: var(--radius-pill);
+  width: 68px;
+  height: 68px;
+  border-radius: 18px;
   overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.4rem;
+  font-size: 24px;
   font-weight: 600;
-  color: var(--fg);
-  border: 1px solid var(--border);
+  color: var(--ink-strong);
+  box-shadow:
+    inset 0 0 0 0.5px var(--rim-strong),
+    var(--shadow-card);
 }
 
 .account-profile-avatar-preview img {
@@ -81,19 +144,31 @@
 
 .account-readonly-meta {
   display: grid;
-  gap: 0.35rem;
+  gap: 4px;
 }
 
 .account-readonly-meta dt {
-  font-size: 0.8rem;
-  opacity: 0.7;
+  font-size: 11.5px;
+  color: var(--mute);
 }
 
 .account-readonly-meta dd {
-  margin: 0 0 0.65rem;
+  margin: 0 0 10px;
+  color: var(--ink-strong);
+  font-size: 13.5px;
 }
 
 .account-security-boundary .sub {
-  max-width: 40rem;
-  line-height: 1.55;
+  max-width: 42rem;
+  line-height: 1.65;
+  color: var(--sub);
+}
+
+@media (max-width: 768px) {
+  .account-center .topbar {
+    padding: 14px 16px;
+  }
+  .account-center-nav {
+    padding: 0 16px;
+  }
 }

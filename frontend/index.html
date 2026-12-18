@@ -10,9 +10,9 @@
         'data-theme',
         (() => {
           try {
-            return localStorage.getItem('od-crm-theme') === 'dark' ? 'dark' : 'light'
+            return localStorage.getItem('od-crm-theme') === 'light' ? 'light' : 'dark'
           } catch {
-            return 'light'
+            return 'dark'
           }
         })(),
       )

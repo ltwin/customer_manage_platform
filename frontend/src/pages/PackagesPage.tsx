@@ -1,3 +1,5 @@
+import { SegmentedControl } from '../components/ui/SegmentedControl.tsx'
+import { SelectField } from '../components/ui/SelectField.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -359,18 +361,12 @@ export default function PackagesPage() {
 
       <main className="content">
         <div className="toolbar">
-          <div className="chips">
-            {statusFilters.map(([key, label]) => (
-              <button
-                key={key}
-                className={`chip${status === key ? ' active' : ''}`}
-                type="button"
-                onClick={() => changeStatusFilter(key)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            aria-label="套系状态"
+            value={status}
+            onChange={changeStatusFilter}
+            options={statusFilters.map(([value, label]) => ({ value, label }))}
+          />
         </div>
 
         {actionError && <div className="form-error" role="alert">{actionError}</div>}
@@ -507,15 +503,25 @@ function PackageDialog({
         <div className="field-row">
           <div className="field">
             <label htmlFor="packageShootType">拍摄类型</label>
-            <select id="packageShootType" className="input" value={draft.shootType} onChange={(event) => onDraft({ ...draft, shootType: event.target.value as CreatePackageBody['shoot_type'] })}>
-              {Object.entries(shootTypeLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-            </select>
+            <SelectField
+              id="packageShootType"
+              aria-label="拍摄类型"
+              className="input"
+              value={draft.shootType}
+              onChange={(value) => onDraft({ ...draft, shootType: value as CreatePackageBody['shoot_type'] })}
+              options={Object.entries(shootTypeLabels).map(([value, label]) => ({ value, label }))}
+            />
           </div>
           <div className="field">
             <label htmlFor="packagePricingMode">定价模式</label>
-            <select id="packagePricingMode" className="input" value={draft.pricingMode} onChange={(event) => onDraft({ ...draft, pricingMode: event.target.value as CreatePackageBody['pricing_mode'] })}>
-              {Object.entries(pricingModeLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-            </select>
+            <SelectField
+              id="packagePricingMode"
+              aria-label="定价模式"
+              className="input"
+              value={draft.pricingMode}
+              onChange={(value) => onDraft({ ...draft, pricingMode: value as CreatePackageBody['pricing_mode'] })}
+              options={Object.entries(pricingModeLabels).map(([value, label]) => ({ value, label }))}
+            />
           </div>
         </div>
 

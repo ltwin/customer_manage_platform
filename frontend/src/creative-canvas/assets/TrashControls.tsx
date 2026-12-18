@@ -1,3 +1,4 @@
+import Picker from '../editor/Picker'
 import { useEffect, useRef, useState } from 'react'
 import { Clock } from 'lucide-react'
 import type { components } from '../../api/schema'
@@ -59,12 +60,11 @@ export default function TrashControls({
         {settings && (
           <label className="al-retention">
             保留期限
-            <select
-              aria-label="回收站保留期限"
-              value={settings.retention_days ?? ''}
+            <Picker
+              label="回收站保留期限"
+              value={String(settings.retention_days ?? '')}
               disabled={actions.blocked}
-              onChange={(e) => {
-                const value = e.currentTarget.value
+              onChange={value => {
                 void actions.execute({
                   run: operation(account, '/library-settings', {
                     expected_revision: settings.revision,
@@ -82,12 +82,8 @@ export default function TrashControls({
                   }),
                 })
               }}
-            >
-              <option value="7">7 天</option>
-              <option value="30">30 天</option>
-              <option value="90">90 天</option>
-              <option value="">不自动清除</option>
-            </select>
+              options={[{value:'7',label:'7 天'},{value:'30',label:'30 天'},{value:'90',label:'90 天'},{value:'',label:'不自动清除'}]}
+            />
           </label>
         )}
         <button

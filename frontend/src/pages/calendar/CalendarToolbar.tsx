@@ -1,3 +1,4 @@
+import { SegmentedControl } from '../../components/ui/SegmentedControl.tsx'
 import { CalendarClock, ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 
 import type { MonthOverview } from './model'
@@ -62,10 +63,12 @@ export default function CalendarToolbar({
         </div>
 
         <div className="calendar-v2-toolbar-actions">
-          <div className="calendar-v2-view-switch" role="group" aria-label="日历视图">
-            <button type="button" className={view === 'week' ? 'active' : ''} aria-pressed={view === 'week'} onClick={() => onViewChange('week')}>周</button>
-            <button type="button" className={view === 'month' ? 'active' : ''} aria-pressed={view === 'month'} onClick={() => onViewChange('month')}>月</button>
-          </div>
+          <SegmentedControl
+            aria-label="日历视图"
+            value={view}
+            onChange={onViewChange}
+            options={[{ value: 'week', label: '周' }, { value: 'month', label: '月' }]}
+          />
           <button className="btn btn-sm" type="button" disabled={!availabilityReady} onClick={onOpenings}>
             <CalendarClock aria-hidden="true" strokeWidth={2} />
             未来空档

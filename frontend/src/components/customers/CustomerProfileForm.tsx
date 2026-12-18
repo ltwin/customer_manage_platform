@@ -1,3 +1,4 @@
+import { SelectField } from '../ui/SelectField.tsx'
 import { useState } from 'react'
 import { ApiError, updateCustomer } from '../../api/client'
 import type { Customer, CustomerDetail, UpdateCustomerBody } from '../../api/client'
@@ -119,14 +120,14 @@ export default function CustomerProfileForm({ customer, onSaved, onCancel, onUna
       </div>
       <div className="field">
         <label htmlFor="edit-channel">来源渠道</label>
-        <select
+        <SelectField
           id="edit-channel"
+          aria-label="来源渠道"
           className="input"
           value={channel}
-          onChange={(event) => setChannel(event.target.value as CustomerChannel)}
-        >
-          {channelOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </select>
+          onChange={setChannel}
+          options={channelOptions.map(([value, label]) => ({ value, label }))}
+        />
       </div>
       {channel === 'referral' && (
         <div className="field">

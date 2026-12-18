@@ -50,12 +50,12 @@ export default function AccountOverviewPage() {
 							{avatarURL ? <img src={avatarURL} alt="" /> : label}
 						</span>
 						<div>
-							<h2>{data?.display_name?.trim() || '用户资料'}</h2>
+							<h2>{data?.display_name?.trim() || '账号资料'}</h2>
 							<p className="sub">{account.email}</p>
 						</div>
 					</div>
 					<p className="sub">维护展示名称与头像；全局入口会立即跟随服务端版本。</p>
-					<Link className="btn btn-primary" to="/account/profile">编辑用户资料</Link>
+					<Link className="btn btn-primary" to="/account/profile">编辑账号资料</Link>
 				</article>
 				<article className="card account-overview-card">
 					<h2>隐私与安全</h2>

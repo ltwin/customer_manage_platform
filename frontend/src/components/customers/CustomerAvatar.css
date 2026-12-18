@@ -1,6 +1,8 @@
 .customer-avatar {
   overflow: hidden;
   user-select: none;
+  outline: 0.5px solid var(--rim);
+  outline-offset: -0.5px;
 }
 
 .customer-avatar img {

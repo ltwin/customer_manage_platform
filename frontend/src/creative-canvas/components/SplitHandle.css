@@ -15,7 +15,7 @@
 }
 .cc-darkroom-split-handle:hover,
 .cc-darkroom-split-handle:focus-visible {
-  background: var(--run, #e2a453);
+  background: var(--fg-2);
 }
 .cc-darkroom-split-handle:focus-visible {
   outline: 1px solid var(--fg-2, #a1a1a7);

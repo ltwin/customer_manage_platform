@@ -1,3 +1,4 @@
+import { SelectField } from '../ui/SelectField.tsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
@@ -523,7 +524,7 @@ export default function ScheduleSlotDialog({
     }
     if (flow.phase === 'backfill_order') {
       if (flow.known_customer_id && flow.source_draft_id) {
-        navigate(`/customers/${flow.known_customer_id}?tab=orders&mode=backfill&schedule_draft=${flow.source_draft_id}`)
+        navigate(`/crm/customers/${flow.known_customer_id}?tab=orders&mode=backfill&schedule_draft=${flow.source_draft_id}`)
       }
       return
     }
@@ -872,13 +873,13 @@ export default function ScheduleSlotDialog({
       note: draft.note.trim() || undefined,
       source,
       return_to: source === 'customer'
-        ? `/customers/${customerID}`
-        : `/calendar?date=${draft.startDate}`,
+        ? `/crm/customers/${customerID}`
+        : `/crm/calendar?date=${draft.startDate}`,
       created_at: new Date().toISOString(),
     }
     try {
       writeScheduleDraft(handoff)
-      navigate(`/customers/${customerID}?tab=orders&mode=backfill&schedule_draft=${draftID}`)
+      navigate(`/crm/customers/${customerID}?tab=orders&mode=backfill&schedule_draft=${draftID}`)
     } catch (reason) {
       setError(errorMessage(reason, '无法保存补录交接草稿'))
     }
@@ -1039,7 +1040,7 @@ function RecoveryPanel({
         {flow.known_customer_id && (
           <Link
             className="btn btn-sm"
-            to={`/customers/${flow.known_customer_id}?tab=orders${flow.known_order_id ? `&order=${flow.known_order_id}` : ''}`}
+            to={`/crm/customers/${flow.known_customer_id}?tab=orders${flow.known_order_id ? `&order=${flow.known_order_id}` : ''}`}
             target="_blank"
             rel="noreferrer"
           >
@@ -1073,11 +1074,17 @@ function OccurrenceSelect({
   const first = resolveLocalDateTime(date, time, timezone, 'first')
   const second = resolveLocalDateTime(date, time, timezone, 'second')
   return (
-    <select className="input occurrence-select" value={value ?? ''} onChange={(event) => onChange(event.target.value as LocalTimeOccurrence)}>
-      <option value="">选择重复时间</option>
-      <option value="first">第一次（{first.offset}）</option>
-      <option value="second">第二次（{second.offset}）</option>
-    </select>
+    <SelectField
+      aria-label="选择重复时间"
+      className="input occurrence-select"
+      value={value ?? ''}
+      onChange={(next) => onChange(next as LocalTimeOccurrence)}
+      options={[
+        { value: '', label: '选择重复时间' },
+        { value: 'first', label: `第一次（${first.offset}）` },
+        { value: 'second', label: `第二次（${second.offset}）` },
+      ]}
+    />
   )
 }
 
@@ -1225,8 +1232,8 @@ function scheduleDraftForFlow(
     note: draft.note.trim() || undefined,
     source,
     return_to: source === 'customer'
-      ? `/customers/${draft.shoot.customerId}`
-      : `/calendar?date=${draft.startDate}`,
+      ? `/crm/customers/${draft.shoot.customerId}`
+      : `/crm/calendar?date=${draft.startDate}`,
     created_at: new Date().toISOString(),
   }
 }

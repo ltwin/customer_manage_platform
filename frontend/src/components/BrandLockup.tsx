@@ -33,7 +33,7 @@ export function BrandWordmark({ className, strokeWidth = 8 }: BrandWordmarkProps
 }
 
 // 横版：侧栏、顶栏等 28px 品牌位。
-export function BrandLockup({ subtitle = '摄影师私域客户经营' }: { subtitle?: string }) {
+export function BrandLockup({ subtitle = '经营台' }: { subtitle?: string }) {
   return (
     <>
       <img className="brand-mark" src="/brand/mark.svg" alt="" aria-hidden="true" />

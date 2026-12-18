@@ -1,0 +1,63 @@
+/* 全站按压物理、原子主题切换与低电量/减动效守护 */
+:where(
+  button:enabled:not([aria-haspopup]):not([role="radio"]):not([role="tab"]):not(.hp-sample):not(.pc-btn):not(.ca-tile),
+  a[role="button"]:not([aria-haspopup])
+):active {
+  scale: 0.97;
+}
+
+:where(
+  button.icon-btn:enabled:not([aria-haspopup]),
+  button.cc-home:enabled:not([aria-haspopup]),
+  button.cs-collapse:enabled:not([aria-haspopup]),
+  button.cs-theme-btn:enabled:not([aria-haspopup]),
+  button.sidebar-fold:enabled:not([aria-haspopup]),
+  button.sidebar-theme-btn:enabled:not([aria-haspopup]),
+  button.hc-send:enabled:not([aria-haspopup])
+):active {
+  scale: 0.94;
+}
+
+:root.theme-switching *,
+:root.theme-switching *::after,
+:root.theme-switching *::before {
+  transition: none !important;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--dur-slow, 220ms);
+  animation-timing-function: var(--ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1));
+}
+
+:root[data-window-inactive] :is(
+  .cc-outline-dot,
+  .cc-version-placeholder,
+  .cc-agent-caret,
+  .cc-agent-dot,
+  .cs-loading-grid > div
+),
+:root[data-window-inactive] .pc-badge::before,
+:root[data-window-inactive] .cc-agent-launch[data-state]::after {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:root {
+    --motion-scale: 0 !important;
+  }
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+  }
+  :where(button, a[role="button"]):active {
+    scale: 1 !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  :root[data-theme="dark"] {
+    --hud-bg: var(--elevated);
+  }
+}

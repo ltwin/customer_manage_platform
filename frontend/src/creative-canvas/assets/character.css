@@ -17,20 +17,31 @@
   resize: vertical;
 }
 .al-character-form label,
-.al-character-ip label {
+.al-character-ip:not(.is-filter) label {
   display: grid;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
+  color: var(--sub);
+  font-size: 12.5px;
+  font-weight: 500;
 }
 .al-character-form legend {
   padding: 0;
   margin-block-end: 8px;
+  color: var(--ink-strong);
+  font-size: 13px;
+  font-weight: 560;
 }
-.al-character-ip {
+.al-character-ip:not(.is-filter) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
-  gap: 8px;
+  gap: 10px 8px;
+}
+.al-character-ip:not(.is-filter) .cc-picker > .cc-picker-trigger {
+  height: 36px;
+  border-radius: var(--r-input, 11px);
+  padding: 0 11px;
 }
 .al-character-list {
   display: grid;
@@ -56,7 +67,7 @@
   display: grid;
   place-items: center;
   overflow: hidden;
-  background: var(--s1);
+  background: var(--chip);
 }
 .al-character-image .cc-media {
   width: 100%;
@@ -82,9 +93,9 @@
   gap: 8px;
   position: sticky;
   bottom: 0;
-  padding-block: 8px;
-  background: var(--s2);
-  border-top: 1px solid var(--line);
+  padding-block: 10px 4px;
+  background: var(--panel);
+  border-top: 0.5px solid var(--rim);
 }
 .al-character-form .al-character-error {
   color: var(--danger);
@@ -99,24 +110,192 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--fg-2);
+  color: var(--mute);
+  font-size: 11px;
+}
+
+/* 角色卡分类筛选条（单行复合胶囊 + 主创建按钮） */
+.al-character-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 20px 10px;
 }
 .al-character-filter {
   display: flex;
+  flex: 1 1 auto;
   flex-wrap: wrap;
-  align-items: end;
+  align-items: center;
   gap: 8px;
-  /* Lines up with .al-filters and .al-pills above and below it. */
-  padding: 6px 20px;
+  min-width: 0;
+}
+.al-character-ip.is-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.al-cf-group {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  max-width: 100%;
+  border-radius: var(--r-pill, 9999px);
+  background: var(--chip);
+  box-shadow: inset 0 0 0 0.5px var(--rim);
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard);
+}
+.al-cf-group:hover {
+  box-shadow: inset 0 0 0 0.5px var(--rim-strong);
+}
+.al-cf-group:focus-within {
+  background: var(--panel);
+  box-shadow:
+    inset 0 0 0 1px var(--focus),
+    0 0 0 3px var(--focus-halo);
+}
+.al-cf-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 100%;
+  min-width: 0;
+  padding: 0 10px 0 12px;
+  cursor: text;
+}
+.al-cf-label {
+  flex: none;
+  color: var(--mute);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  user-select: none;
+}
+.al-cf-field input {
+  width: 96px;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink-strong);
+  font: inherit;
+  font-size: 12.5px;
+}
+.al-cf-field input::placeholder {
+  color: var(--mute);
+  opacity: 0.72;
+}
+.al-cf-sep {
+  flex: none;
+  width: 0.5px;
+  height: 14px;
+  background: var(--rim-strong);
+}
+.al-cf-group .al-cf-picker {
+  flex: none;
+}
+.al-cf-group .al-cf-picker > .cc-picker-trigger {
+  height: 26px;
+  margin: 0 3px;
+  padding: 0 8px 0 9px;
+  border-radius: var(--r-pill, 9999px);
+  background: transparent;
+  box-shadow: none;
+  color: var(--sub);
+  font-size: 12px;
+}
+.al-cf-group .al-cf-picker > .cc-picker-trigger:hover:not(:disabled),
+.al-cf-group .al-cf-picker > .cc-picker-trigger[aria-expanded='true'] {
+  background: var(--hover);
+  color: var(--ink-strong);
+  box-shadow: none;
+}
+.al-cf-submit {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--r-pill, 9999px);
+  background: var(--faint);
+  box-shadow: inset 0 0 0 0.5px var(--rim-strong);
+  color: var(--sub);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard);
+}
+.al-cf-submit:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+  box-shadow: inset 0 0 0 0.5px var(--rim-hover);
+}
+.al-cf-submit.is-dirty {
+  background: var(--active);
+  color: var(--ink-strong);
+  box-shadow: inset 0 0 0 0.5px var(--rim-hover);
+}
+.al-character-cta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  height: 32px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: var(--r-pill, 9999px);
+  background: var(--strong);
+  color: var(--on);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 560;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: opacity var(--dur-fast) var(--ease-standard);
+}
+.al-character-cta:hover:not(:disabled) {
+  opacity: 0.9;
+}
+.al-character-cta:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.al-filters > .al-character-new {
+  margin-left: auto;
+  white-space: nowrap;
 }
 @media (max-width: 760px) {
-  .al-character-filter {
-    padding-left: 16px;
-    padding-right: 16px;
+  .al-character-bar {
+    padding: 2px 16px 8px;
   }
-}
-.al-character-filter .al-character-ip {
-  width: min(100%, 320px);
+  .al-cf-group {
+    flex: 1 1 160px;
+  }
+  .al-cf-field {
+    flex: 1 1 auto;
+  }
+  .al-cf-field input {
+    width: auto;
+    flex: 1 1 64px;
+  }
+  .al-character-cta {
+    margin-left: 0;
+  }
 }
 .v-character-views {
   display: grid;
@@ -136,11 +315,11 @@
   background: transparent;
   cursor: pointer;
   overflow: hidden;
-  box-shadow: 0 0 0 1px var(--line);
+  box-shadow: 0 0 0 0.5px var(--rim);
   transition: box-shadow 0.14s ease;
 }
 .v-character-thumb:hover {
-  box-shadow: 0 0 0 1.5px var(--fg-2);
+  box-shadow: 0 0 0 1px var(--rim-hover);
 }
 .v-character-thumb:focus-visible {
   outline: 2px solid var(--accent, var(--fg));

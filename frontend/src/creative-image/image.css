@@ -1,5 +1,35 @@
 /* 暗房分层图像编辑器（锁定布局 01 · 继承 .cc-workspace v6 近黑中性语义令牌；无玻璃模糊） */
 .cc-image-editor {
+  color-scheme: dark;
+  --bg: #0b0b0c;
+  --dot: rgba(255, 255, 255, 0.075);
+  --s1: #151516; /* 节点 */
+  --s2: #1b1b1d; /* 浮层 */
+  --s3: #252527; /* hover / chip */
+  --s4: #2f2f32; /* pressed */
+  --line: rgba(255, 255, 255, 0.07);
+  --line-2: rgba(255, 255, 255, 0.11);
+  --line-3: rgba(255, 255, 255, 0.2);
+  --fg: #ededee;
+  --fg-2: #a1a1a7;
+  --fg-3: #6d6d73;
+  --primary: #f4f4f5;
+  --on-primary: #0b0b0c;
+  --run: #e2a453;
+  --ok: #7bcf9b;
+  --danger: #ef7a70;
+  --warning: #d7bf98;
+  --muted: var(--fg-2);
+  --surface: var(--s1);
+  --surface-2: var(--s3);
+  --border: var(--line-2);
+  --border-strong: var(--line-3);
+  --glass-bg: var(--s2);
+  --accent: var(--primary);
+  --accent-weak: var(--s3);
+  --rim: var(--line);
+  --pop-glide: var(--s3);
+  --shadow: 0 0 0 1px var(--line-2), 0 12px 32px rgb(0 0 0 / 32%);
   --s0: #101012;
   --img-r-xs: 4px;
   --img-r-sm: 6px;

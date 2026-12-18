@@ -709,8 +709,15 @@ await check('AC-09', async () => {
   const sea = tile('海边逆光')
   assert.equal((await sea.locator('.al-cap > span').first().innerText()).trim(), '海边逆光')
   assert.equal(await sea.getByRole('img', { name: '5 星' }).count(), 1)
-  const fill = await sea.locator('.cl-star-fill').first().evaluate((e) => getComputedStyle(e).color)
-  assert.equal(fill, 'rgb(255, 255, 255)')
+  const starColors = await sea.locator('.cl-star-fill').first().evaluate((star) => {
+    const reference = document.createElement('span')
+    reference.style.color = 'var(--fg)'
+    star.append(reference)
+    const colors = { actual: getComputedStyle(star).color, expected: getComputedStyle(reference).color }
+    reference.remove()
+    return colors
+  })
+  assert.equal(starColors.actual, starColors.expected)
   assert.equal(await tile('白纱与拱门').getByRole('img', { name: '4.5 星' }).count(), 1)
   // 视频：首帧封面 + 时长。
   const clip = tile('海风走位')

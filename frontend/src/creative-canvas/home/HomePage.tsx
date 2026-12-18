@@ -1,3 +1,4 @@
+import { SampleCards } from './GuestHomeComposer'
 import { ChevronRight, Plus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
@@ -103,7 +104,8 @@ function Home({ account }: { account: string }) {
             </div>
           ) : (
             <div className="hp-state">
-              <p>还没有项目</p>
+              <p>还没有项目，从示例开始</p>
+              <SampleCards onSelect={prompt => composer.current?.prefill(prompt)}/>
               <Link className="btn" to="/creative/projects">
                 去项目页新建
               </Link>
