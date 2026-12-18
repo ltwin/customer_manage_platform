@@ -1,2283 +1,2364 @@
 /* ==========================================================================
-   cg-composite M0-A 本地高保真可交互暗房原型 · 主交互与状态机控制器
-   严格遵循 ui-designer 规格：零原生 <select>、e.code 物理热键防撞、
-   1440/1280/1024 三档桌面宽度协议、10 态完整状态矩阵。
+   cg-composite M0-A v2 · 成品级暗房交互控制器
+   核心理念：从真实原片出发的 4 步可完整跑通闭环 + 新手 AI 一键同源协同
+   + 渐进披露（高手通道检查/3D 随行通道/评审异常剧本按需展开，零首屏小字堆砌）
    ========================================================================== */
-
 (function () {
-  const R = window.VfxRenderer;
+  const E = window.StudioEngine;
+  const ico = window.svgIcon;
 
   /* ------------------------------------------------------------------------
-     常量：11 项既有工具（严禁新增第 12 槽）与 5 个官方轻量引导起盘模板
+     精简 11 工具（全套 Lucide 线性 SVG 图标，无 Unicode 杂符号）
      ------------------------------------------------------------------------ */
   const TOOLS = [
-    { id: 'move', key: 'V', label: '移动', icon: '↖' },
-    { id: 'marquee', key: 'M', label: '选框', icon: '⬚' },
-    { id: 'lasso', key: 'L', label: '多段合成轨迹 / 自由套索 (⇧L)', icon: '〰', group: true },
-    { id: 'crop', key: 'C', label: '裁切', icon: '⌗' },
-    { id: 'eyedropper', key: 'I', label: '吸管', icon: '⌖' },
-    { id: 'brush', key: 'B', label: '画笔手修', icon: '✎' },
-    { id: 'eraser', key: 'E', label: '橡皮擦', icon: '⌫' },
-    { id: 'fill', key: 'G', label: '渐变/油漆桶', icon: '▤' },
-    { id: 'dodge', key: 'O', label: '加深/减淡', icon: '◐' },
-    { id: 'hand', key: 'H', label: '抓手', icon: '✋' },
-    { id: 'zoom', key: 'Z', label: '缩放', icon: '⊕' },
+    { id: 'move', key: 'V', label: '移动图层 (V)', icon: 'move', group: 1 },
+    { id: 'hand', key: 'H', label: '抓手平移 (H)', icon: 'hand', group: 1 },
+    { id: 'select-add', key: 'L', label: '涂抹添加区 (L)', icon: 'lasso', group: 2 },
+    { id: 'select-protect', key: 'P', label: '保护前景遮挡 (P)', icon: 'shield', group: 2 },
+    { id: 'brush', key: 'B', label: '手修画笔 (B)', icon: 'brush', group: 2 },
+    { id: 'eraser', key: 'E', label: '擦除选区 (E)', icon: 'eraser', group: 2 },
+    { id: 'marquee', key: 'M', label: '矩形选框 (M)', icon: 'marquee', group: 3 },
+    { id: 'crop', key: 'C', label: '裁切构图 (C)', icon: 'crop', group: 3 },
+    { id: 'eyedropper', key: 'I', label: '吸管取色 (I)', icon: 'pipette', group: 3 },
+    { id: 'dodge', key: 'O', label: '局部提亮/压暗 (O)', icon: 'sun', group: 3 },
+    { id: 'zoom', key: 'Z', label: '缩放视图 (Z)', icon: 'zoom', group: 3 },
+  ];
+
+  const REF_LIBRARY = [
+    {
+      id: 'ref-sign',
+      name: '蓝白街灯路牌',
+      thumb: 'assets/ref-signpost.jpg',
+      intent: '对齐现场光影',
+      egress: true,
+    },
+    {
+      id: 'ref-mascot',
+      name: '机械邦布（桌面截图）',
+      thumb: 'assets/ref-mascot.jpg',
+      intent: '提取道具主体',
+      egress: true,
+    },
+  ];
+
+  const INTENT_CHOICES = [
+    { value: '提取道具主体', desc: '自动过滤截图里的杂物与背景' },
+    { value: '对齐现场光影', desc: '保留道具造型并匹配暗顶场照质感' },
+    { value: '仅借几何轮廓', desc: '只参考姿态与结构，重新设计材质' },
+    { value: '材质同步画布', desc: '参考其表面材质与冷暖反光' },
+  ];
+
+  const BLEND_OPTIONS = [
+    { value: 'normal', label: '正常' },
+    { value: 'screen', label: '滤色（适合发光）' },
+    { value: 'multiply', label: '正片叠底（适合阴影）' },
+    { value: 'overlay', label: '叠加' },
+    { value: 'soft-light', label: '柔光' },
   ];
 
   const STARTER_PRESETS = [
-    { id: 'prop-insert', name: '道具精准植入', desc: '双层蒙版 + Holdout 切边 + 参考托盘', action: 'normal' },
-    { id: 'wrap-fx', name: '绕体轻度能量特效', desc: '多段断开轨迹 + 复合 FX 本体/局部光双子槽', action: 'fx' },
-    { id: '3d-realize', name: '3D 粗模写实化', desc: '直启 3D 2D 叠底 + 通道 A 结构参考送托盘', action: 'light3d-a' },
-    { id: 'fg-bokeh', name: '前景浅景深夹帧', desc: '3D 通道 B 浅景深 DOF + 影体分离一键落图', action: 'light3d-b' },
-    { id: 'quick-bg', name: '自由换景快速融图', desc: '原片保护组 + 背景融合选区 + 诚实白盒回填', action: 'review' },
-  ];
-
-  const REF_INTENT_OPTIONS = [
-    { value: 'extract', label: '提取道具主体', sub: '过滤截图杂物与边框' },
-    { value: 'photo-retex', label: '按实拍质感重绘', sub: '匹配现场光影与材质' },
-    { value: 'geom-only', label: '仅借几何结构', sub: '保留构图与轮廓骨架' },
-    { value: 'mat-match', label: '材质对齐画布', sub: '同步展馆冷暖与颗粒' },
+    { id: 'prop-insert', title: '漫展场照半合成（推荐）', desc: '保留原片人物与现场灯阵，右侧精准植入新道具' },
+    { id: 'fg-bokeh', title: '前景 3D 虚焦夹帧', desc: '在真实照片前摆放 3D 透明前景件并实时调浅景深' },
+    { id: 'wrap-fx', title: '绕体轻度能量特效', desc: '自动建好特效本体 + 独立可关的环境反光层' },
+    { id: 'free-bg', title: '自由换景快速融图', desc: '自动锁定人物五官，快速测试多版新背景光影' },
   ];
 
   /* ------------------------------------------------------------------------
-     核心应用状态
+     统一应用状态（从干净原片出发，逐步演化成完整大片）
      ------------------------------------------------------------------------ */
   const state = {
-    scenario: 'normal',
+    demoName: '标准创作流程',
     widthMode: 'full', // full | 1440 | 1280 | 1024
     tier: 'wide',
-    docRev: 14,
     emptyDoc: false,
     viewMode: '2d', // '2d' | '3d'
-    activeTool: 'lasso',
-    lassoSub: 'multi-track', // 'multi-track' | 'free-lasso'
+    stage: 'select', // 'select' | 'compose' | 'generating' | 'review' | 'done' | 'safety'
+    activeTool: 'select-add',
+    agentOpen: false,
     dockOpen: true,
-    agentOpen: true,
-    lastOpenedPanel: 'agent',
-    selectedLayerId: 'layer-ai-prop',
-    linkedHighlightGroup: null,
-    activeSidecarPreview: null, // null | 'depth' | 'normal' | 'id'
-    diagnostic: 'rgb', // rgb | r | g | b | a | ruby
-    wipe: { enabled: false, ratio: 0.56 },
-    loupe: { enabled: false, x: 380, y: 240, visible: false },
-    hudCollapsed: false,
-    hudMode: 'compose', // compose | queue | review | safety | unknown
-    templateHint: null,
-    pasteUndoBanner: false,
-    protectionConflict: false,
-    driftMode: false,
-    driftOverlay: false,
-    lateBanner: null,
-    shiftBanner: false,
-    bakedMoveWarn: false,
-    adoptedSource: 'c1',
-    manualPaintStrokes: [],
+    inspect: 'rgb', // rgb | r | g | b | a | ruby
+    loupe: { enabled: false, visible: false, x: 600, y: 400 },
+    sidecarPreview: null, // null | 'depth' | 'normal'
+    compare: { enabled: false, ratio: 0.5 },
+    alert: null, // { tone: 'danger'|'warning'|'info', text, actionLabel?, onAction? }
+    faceGuardFlash: false,
 
     mask: {
-      subTool: 'core', // 'core' | 'ring' | 'holdout'
-      ringWidth: 28,
-      autoClipForeground: true,
+      hasSelection: false,
+      protectEnabled: true,
+      brushRadius: 46,
+      feather: 14,
       showOverlay: true,
-      segments: [
-        {
-          id: 'seg-1',
-          name: '段 1 · 路牌与灯柱（枪杆后）',
-          visible: true,
-          width: 92,
-          points: [
-            { x: 545, y: 152 },
-            { x: 625, y: 150 },
-            { x: 636, y: 270 },
-            { x: 636, y: 392 },
-          ],
-        },
-        {
-          id: 'seg-2',
-          name: '段 2 · 地面邦布落位',
-          visible: true,
-          width: 82,
-          points: [
-            { x: 525, y: 384 },
-            { x: 562, y: 388 },
-            { x: 590, y: 400 },
-          ],
-        },
-      ],
-      ringStrokes: [
-        {
-          points: [
-            { x: 494, y: 428 },
-            { x: 616, y: 432 },
-          ],
-          width: 34,
-        },
-      ],
-      holdoutStrokes: [],
     },
 
-    references: [
-      {
-        id: 'ref-1',
-        name: '邦布粗框截图.png',
-        color: '#2b303a',
-        accent: '#e5b842',
-        intent: 'extract',
-        role: '主体',
-        strength: '优先',
-        target: '当前选区',
-        cropScope: '局部框选',
-        egress: '已允许外发',
-        conflict: false,
-      },
-      {
-        id: 'ref-2',
-        name: '蓝白街灯路牌.jpg',
-        color: '#255da8',
-        accent: '#9cd8ff',
-        intent: 'photo-retex',
-        role: '材质',
-        strength: '必保',
-        target: '段 1 · 路牌与灯柱',
-        cropScope: '整图',
-        egress: '已允许外发',
-        conflict: false,
-      },
-    ],
-    openRefPopoverId: null,
-    promptText: '保留展馆黑顶射灯与前景长枪遮挡，右侧落地蓝白街灯路牌与地面邦布，带自然冷蓝接触反光',
-    batchN: 2,
-    localCropGuard: false,
+    references: REF_LIBRARY.map((r) => ({ ...r })),
+    prompt: '在右侧空地加入蓝白街灯路牌和机械邦布，保持现场冷蓝反光与长枪遮挡',
 
     queue: {
-      running: false,
       c1Ready: false,
       c2Ready: false,
       progress: 0,
-      timer1: null,
-      timer2: null,
-      baseRev: 14,
+      timers: [],
     },
 
-    review: {
-      activeCandidate: 'c1', // 'orig' | 'c1' | 'c2' | 'comp'
+    aiResult: {
+      preview: 'c1', // 'c1' | 'c2' | 'blend'
+      adopted: 'c1',
+      applied: false,
       compBrushActive: false,
-      compSource: 'c1',
-      compScope: 'body', // 'body' | 'full'
-      brushRadius: 26,
-      usedSources: new Set(['c2']),
-      lineageLocked: false,
+      compPaintTarget: 'c2', // 刷入方案 2 或 方案 1
+      compBrushRadius: 56,
     },
 
-    safetyCropRect: { x: 492, y: 44, w: 196, h: 406 },
-
-    light3d: {
-      showPlate: true,
-      plateOpacity: 55,
-      plateOrder: 'back', // 'back' | 'front'
-      focalMm: '50',
-      exifKnown: false,
-      channel: 'B', // 'A-ref' | 'A-strict' | 'B'
-      shadowSplit: true,
-      dofEnabled: true,
-      fStop: '1.8',
-      dofBlurPx: 5,
+    prop3d: {
+      added: false,
+      x: 158,
+      y: 650,
+      scale: 0.96,
+      dofBlur: 5.5, // f/1.8 柔和前散景
+      plateOpacity: 68,
       edgeBg: 'plate', // 'plate' | 'black' | 'white'
-      propX: 98,
-      propY: 408,
-      camShiftX: 0,
+      shadowSplit: true,
+      mode: 'transparent', // 'transparent' | 'ai-ref'
     },
 
     layers: [
       {
-        id: 'layer-3d-fg',
-        name: '前景虚焦反光锥（通道B）',
+        id: 'base',
+        name: '原片底图 · 漫展场照',
+        kind: 'base',
         visible: true,
-        dagType: 'sidecar',
-        backfill: 'deterministic',
-        sidecarOpen: false,
-        shadowVisible: true,
-        meta: '36×24mm · 50mm · DOF f/1.8 · Premult',
+        opacity: 100,
+        blendMode: 'normal',
+        thumb: 'assets/base-plate.jpg',
+        locked: true,
+        subText: '原始实拍 · 五官与长枪已保护',
       },
+    ],
+    selectedLayerId: 'base',
+
+    chat: [
       {
-        id: 'layer-graph-group',
-        name: '暗顶收口光学组',
-        visible: true,
-        dagType: 'graph-group',
-        backfill: 'deterministic',
-        params: { vignette: 35 },
-      },
-      {
-        id: 'layer-fx',
-        name: '绕枪蓝光能量环',
-        visible: true,
-        dagType: 'fx-dual',
-        backfill: 'deterministic',
-        fxBodyOn: true,
-        fxLightOn: true,
-        parametricSource: true,
-        linkedGroup: 'subject-matte-1',
-      },
-      {
-        id: 'layer-ai-prop',
-        name: '右侧街灯与邦布（AI-1）',
-        visible: true,
-        dagType: 'linked',
-        linkedGroup: 'subject-matte-1',
-        backfill: 'deterministic',
-        parametricSource: true,
-        offsetX: 0,
-        offsetY: 0,
-        agentActive: false,
-      },
-      {
-        id: 'layer-est-shadow',
-        name: '地面接触反光融合',
-        visible: true,
-        indented: true,
-        dagType: null,
-        backfill: 'estimated',
-        shifted: false,
-        linkedParentId: 'layer-ai-prop',
-      },
-      {
-        id: 'layer-baked',
-        name: '左下旧摊位擦除补片',
-        visible: true,
-        dagType: null,
-        backfill: 'baked',
-      },
-      {
-        id: 'layer-plate',
-        name: '暗顶长枪场照原片（硬锁）',
-        visible: true,
-        dagType: 'linked',
-        linkedGroup: 'subject-matte-1',
-        backfill: 'deterministic',
-        isPlate: true,
+        role: 'ai',
+        text: '你好！我可以陪你一起完成这张漫展场照半合成。你可以自己在画布上涂抹选区，也可以直接让我先帮你跑通第一遍，随时都能手修接管。',
+        quick: true,
       },
     ],
 
-    agentMessages: [
-      {
-        role: 'agent',
-        title: '已同步画布上下文与 5 级保护栈',
-        body: '已读取你的多段轨迹选区（2 段）、自动枪杆 Holdout 切边与眼妆 L2 像素硬锁；默认走 RunningHub 官方稳定渠道经济档（N=2 串行流式）。',
-        actions: [
-          { label: '发起经济档 N=2 生成', cmd: 'run-queue' },
-          { label: '触发安全误杀逃生演示', cmd: 'demo-safety' },
-        ],
-      },
-    ],
+    exportFmt: 'png',
+    exportModalOpen: false,
+    openPopover: null, // 'inspect' | 'demo' | 'ref:<id>' | 'blend'
+    history: [],
+    redoStack: [],
   };
 
   /* ------------------------------------------------------------------------
-     DOM 快捷索引
+     DOM 快捷引用
      ------------------------------------------------------------------------ */
-  const el = {
-    workbench: document.getElementById('workbench'),
-    canvas: document.getElementById('main-canvas'),
-    canvasFrame: document.getElementById('canvas-frame'),
-    loupe: document.getElementById('loupe'),
-    loupeCanvas: document.getElementById('loupe-canvas'),
-    wipeDivider: document.getElementById('wipe-divider'),
-    wipeLabelLeft: document.getElementById('wipe-label-left'),
-    wipeLabelRight: document.getElementById('wipe-label-right'),
-    toolRail: document.getElementById('tool-rail'),
-    optionsbar: document.getElementById('optionsbar'),
-    vpTopLeft: document.getElementById('vp-top-left'),
-    vpBanners: document.getElementById('vp-banners'),
-    compHudAnchor: document.getElementById('comp-hud-anchor'),
-    propsTitle: document.getElementById('props-title'),
-    propsSub: document.getElementById('props-sub'),
-    propsBody: document.getElementById('props-body'),
-    layerList: document.getElementById('layer-list'),
-    rightDock: document.getElementById('right-dock'),
-    agentPanel: document.getElementById('agent-panel'),
-    agentFeed: document.getElementById('agent-feed'),
-    agentInput: document.getElementById('agent-input'),
-    emptyCard: document.getElementById('empty-card'),
-    emptyPresetGrid: document.getElementById('empty-preset-grid'),
-    btnExport: document.getElementById('btn-export'),
-    btnToggleAgent: document.getElementById('btn-toggle-agent'),
-    btnCollapsedDock: document.getElementById('btn-collapsed-dock'),
-    btnCollapsedAgent: document.getElementById('btn-collapsed-agent'),
-    mode2d: document.getElementById('mode-2d'),
-    mode3d: document.getElementById('mode-3d'),
-    saveText: document.getElementById('save-text'),
-    saveDot: document.getElementById('save-dot'),
-    statusVpWidth: document.getElementById('status-vp-width'),
-    statusToolHint: document.getElementById('status-tool-hint'),
-    statusCursor: document.getElementById('status-cursor'),
-    portalRoot: document.getElementById('portal-root'),
-    toast: document.getElementById('toast'),
-  };
-
-  /* ------------------------------------------------------------------------
-     自定义 DarkroomSelect（零原生 <select>）
-     ------------------------------------------------------------------------ */
-  let openMenuCleanup = null;
-  function closePortalMenus() {
-    if (openMenuCleanup) {
-      openMenuCleanup();
-      openMenuCleanup = null;
-    }
-    el.portalRoot.innerHTML = '';
-  }
-
-  function createDarkroomSelect({ value, options, onChange, title }) {
-    const wrap = document.createElement('div');
-    wrap.className = 'dr-select';
-    const current = options.find((o) => o.value === value) || options[0];
-    const btn = document.createElement('button');
-    btn.className = 'dr-select-btn';
-    btn.type = 'button';
-    if (title) btn.title = title;
-    btn.innerHTML = `<span>${current.label}</span><span style="color:var(--fg-3);font-size:10px">▾</span>`;
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const wasOpen = wrap.classList.contains('open');
-      closePortalMenus();
-      if (wasOpen) return;
-      wrap.classList.add('open');
-      const rect = btn.getBoundingClientRect();
-      const menu = document.createElement('div');
-      menu.className = 'dr-select-menu';
-      menu.setAttribute('role', 'listbox');
-      options.forEach((opt) => {
-        const item = document.createElement('button');
-        item.type = 'button';
-        item.className = 'dr-select-item';
-        item.setAttribute('role', 'option');
-        item.setAttribute('aria-selected', String(opt.value === value));
-        item.innerHTML = `<span>${opt.label}</span>${opt.sub ? `<span class="dr-select-sub">${opt.sub}</span>` : ''}`;
-        item.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          closePortalMenus();
-          onChange(opt.value);
-        });
-        menu.appendChild(item);
-      });
-      el.portalRoot.appendChild(menu);
-      const mRect = menu.getBoundingClientRect();
-      const top = rect.bottom + 4 + mRect.height > window.innerHeight
-        ? Math.max(8, rect.top - mRect.height - 4)
-        : rect.bottom + 4;
-      const left = Math.min(window.innerWidth - mRect.width - 8, Math.max(8, rect.left));
-      menu.style.top = `${top}px`;
-      menu.style.left = `${left}px`;
-      const onDocClick = () => closePortalMenus();
-      document.addEventListener('click', onDocClick, { once: true });
-      openMenuCleanup = () => {
-        wrap.classList.remove('open');
-        document.removeEventListener('click', onDocClick);
-      };
-    });
-    wrap.appendChild(btn);
-    return wrap;
-  }
+  const $ = (id) => document.getElementById(id);
+  const workbenchEl = $('workbench');
+  const mainCanvas = $('main-canvas');
+  const loupeCanvas = $('loupe-canvas');
+  const loupeRing = $('loupe-ring');
+  const photoFrame = $('photo-frame');
+  const portalRoot = $('portal-root');
 
   let toastTimer = null;
-  function showToast(msg) {
-    el.toast.textContent = msg;
-    el.toast.hidden = false;
+
+  function hydrateStaticIcons() {
+    document.querySelectorAll('[data-ico]').forEach((el) => {
+      const name = el.getAttribute('data-ico');
+      const size = Number(el.getAttribute('data-size')) || 15;
+      el.innerHTML = ico(name, size);
+    });
+    const knob = $('wipe-knob');
+    if (knob) knob.innerHTML = ico('columns', 14);
+  }
+
+  function showToast(text, action) {
+    const el = $('toast');
+    el.innerHTML = '';
+    const span = document.createElement('span');
+    span.textContent = text;
+    el.appendChild(span);
+    if (action) {
+      const btn = document.createElement('button');
+      btn.className = 'btn btn-surface btn-sm';
+      btn.textContent = action.label;
+      btn.onclick = () => {
+        el.hidden = true;
+        action.onClick();
+      };
+      el.appendChild(btn);
+    }
+    el.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
-      el.toast.hidden = true;
-    }, 3200);
+      el.hidden = true;
+    }, action ? 4000 : 2600);
+  }
+
+  function clearQueueTimers() {
+    state.queue.timers.forEach((t) => clearTimeout(t));
+    state.queue.timers = [];
+  }
+
+  function closePopover() {
+    state.openPopover = null;
+    portalRoot.innerHTML = '';
+    $('btn-inspect-menu')?.setAttribute('aria-expanded', 'false');
+    $('btn-demo-menu')?.setAttribute('aria-expanded', 'false');
+  }
+
+  function pushUndo(label) {
+    state.history.push({
+      label,
+      stage: state.stage,
+      viewMode: state.viewMode,
+      layers: JSON.parse(JSON.stringify(state.layers)),
+      prop3d: { ...state.prop3d },
+      aiResult: { ...state.aiResult },
+      mask: { ...state.mask },
+    });
+    if (state.history.length > 20) state.history.shift();
+    state.redoStack = [];
+  }
+
+  function restoreSnapshot(snap) {
+    state.stage = snap.stage;
+    state.viewMode = snap.viewMode;
+    state.layers = JSON.parse(JSON.stringify(snap.layers));
+    state.prop3d = { ...snap.prop3d };
+    state.aiResult = { ...snap.aiResult };
+    state.mask = { ...snap.mask };
+    if (!state.layers.some((l) => l.id === state.selectedLayerId)) {
+      state.selectedLayerId = state.layers[0]?.id || 'base';
+    }
+    renderAll();
   }
 
   /* ------------------------------------------------------------------------
-     三档桌面宽度布局仲裁（对齐 frontend/src/creative-image/ui/layout.ts）
+     核心业务动作：清晰、直觉、每步都有即时画面反馈
      ------------------------------------------------------------------------ */
-  function syncLayout() {
-    let effW = window.innerWidth;
-    if (state.widthMode !== 'full') {
-      effW = Number(state.widthMode);
-      el.workbench.style.width = `${effW}px`;
-      el.workbench.classList.add('sim-frame');
-    } else {
-      el.workbench.style.width = '100%';
-      el.workbench.classList.remove('sim-frame');
+  function selectRightZonePreset() {
+    pushUndo('一键选中右侧空地');
+    E.applyPresetRightZone();
+    if (state.mask.protectEnabled) {
+      E.applyPresetSpearProtection();
     }
-
-    const tier = effW >= 1440 ? 'wide' : effW >= 1200 ? 'medium' : 'narrow';
-    state.tier = tier;
-    el.workbench.dataset.tier = tier;
-
-    let showDock = state.dockOpen;
-    let showAgent = state.agentOpen;
-    if (tier === 'narrow' && showDock && showAgent) {
-      // 1024px 窄屏三方互斥：后打开者胜出，保留 36px 左轨，确保视口 >= 628px
-      if (state.lastOpenedPanel === 'agent') showDock = false;
-      else showAgent = false;
-    }
-
-    el.rightDock.hidden = !showDock;
-    el.agentPanel.hidden = !showAgent;
-    el.btnCollapsedDock.hidden = !(tier === 'narrow' && state.dockOpen && !showDock);
-    el.btnCollapsedAgent.hidden = !(tier === 'narrow' && state.agentOpen && !showAgent);
-    el.btnToggleAgent.setAttribute('aria-pressed', String(showAgent));
-
-    const railW = tier === 'wide' ? 40 : 36;
-    const dockW = showDock ? (tier === 'wide' ? 312 : tier === 'medium' ? 256 : 280) : 0;
-    const agentW = showAgent ? (tier === 'wide' ? 392 : tier === 'medium' ? 368 : 360) : 0;
-    const vpW = Math.max(520, effW - railW - dockW - agentW);
-    el.statusVpWidth.textContent = `视口 ${vpW}px (${tier})`;
+    state.mask.hasSelection = true;
+    state.mask.showOverlay = true;
+    state.stage = 'compose';
+    state.alert = null;
+    showToast('已选中右侧空地，并自动避开前景长枪与面部');
+    renderAll();
   }
 
-  /* ------------------------------------------------------------------------
-     渲染 11 工具轨
-     ------------------------------------------------------------------------ */
-  function renderToolRail() {
-    el.toolRail.innerHTML = '';
-    TOOLS.forEach((t) => {
-      const btn = document.createElement('button');
-      btn.className = 'tool-btn';
-      btn.setAttribute('aria-pressed', String(state.activeTool === t.id));
-      const label = t.id === 'lasso'
-        ? (state.lassoSub === 'multi-track' ? '多段合成轨迹 (L / ⇧L 切换套索)' : '自由套索 (L / ⇧L 切换合成轨迹)')
-        : `${t.label} (${t.key})`;
-      btn.title = label;
-      btn.innerHTML = `<span>${t.icon}</span>${t.group ? '<span class="tool-group-dot"></span>' : ''}`;
-      btn.addEventListener('click', () => {
-        if (t.id === 'lasso' && state.activeTool === 'lasso') {
-          state.lassoSub = state.lassoSub === 'multi-track' ? 'free-lasso' : 'multi-track';
-          showToast(state.lassoSub === 'multi-track' ? '已切至：多段合成轨迹（参数化双层蒙版）' : '已切至：自由套索');
-        } else {
-          state.activeTool = t.id;
-        }
-        renderAll();
-      });
-      el.toolRail.appendChild(btn);
-    });
-    const sw = document.createElement('div');
-    sw.className = 'swatch-box';
-    sw.title = '前/背景色 (D 默认 / X 互换)';
-    sw.innerHTML = '<span class="swatch-fg"></span><span class="swatch-bg"></span>';
-    el.toolRail.appendChild(sw);
-  }
-
-  /* ------------------------------------------------------------------------
-     渲染 36px 动态选项栏（2D 双层蒙版 / Comping Brush / 轻度 3D）
-     ------------------------------------------------------------------------ */
-  function renderOptionsBar() {
-    el.optionsbar.innerHTML = '';
-
-    if (state.viewMode === '3d') {
-      const l3 = state.light3d;
-      const left = document.createElement('div');
-      left.className = 'opt-group';
-
-      const plateCheck = document.createElement('label');
-      plateCheck.className = 'opt-check';
-      plateCheck.title = '仅本机临时叠底校准，绝不污染共享 3D 场景 (⌥⇧O)';
-      plateCheck.innerHTML = `<input type="checkbox" ${l3.showPlate ? 'checked' : ''}/><span>2D 照片叠底</span>`;
-      plateCheck.querySelector('input').addEventListener('change', (e) => {
-        l3.showPlate = e.target.checked;
-        renderCanvas();
-      });
-      left.appendChild(plateCheck);
-
-      const opWrap = document.createElement('div');
-      opWrap.className = 'opt-slider-wrap';
-      opWrap.innerHTML = `<span class="opt-label">透明度</span><input class="darkroom-range" type="range" min="0" max="100" value="${l3.plateOpacity}" /><span class="val-pill mono">${l3.plateOpacity}%</span>`;
-      opWrap.querySelector('input').addEventListener('input', (e) => {
-        l3.plateOpacity = Number(e.target.value);
-        opWrap.querySelector('.val-pill').textContent = `${l3.plateOpacity}%`;
-        renderCanvas();
-      });
-      left.appendChild(opWrap);
-
-      const orderSeg = document.createElement('div');
-      orderSeg.className = 'seg';
-      orderSeg.innerHTML = `
-        <button class="seg-btn" data-o="back" aria-pressed="${l3.plateOrder === 'back'}">叠后</button>
-        <button class="seg-btn" data-o="front" aria-pressed="${l3.plateOrder === 'front'}">叠前</button>
-      `;
-      orderSeg.querySelectorAll('button').forEach((b) => {
-        b.addEventListener('click', () => {
-          l3.plateOrder = b.dataset.o;
-          renderAll();
-        });
-      });
-      left.appendChild(orderSeg);
-
-      left.appendChild(createDarkroomSelect({
-        value: l3.focalMm,
-        title: '缺失 EXIF 时支持手选镜头焦段或按估计值继续',
-        options: [
-          { value: '35', label: '焦距 35mm', sub: '广角半合成' },
-          { value: '50', label: l3.exifKnown ? 'EXIF 50mm' : '估计 50mm (无EXIF)', sub: '漫展场照常见' },
-          { value: '85', label: '焦距 85mm', sub: '人像浅景深' },
-        ],
-        onChange: (v) => {
-          l3.focalMm = v;
-          l3.exifKnown = true;
-          renderAll();
-        },
-      }));
-
-      const right = document.createElement('div');
-      right.className = 'opt-group';
-      right.appendChild(createDarkroomSelect({
-        value: l3.channel,
-        title: '选择轻度 3D 辅助双通道',
-        options: [
-          { value: 'A-ref', label: '通道 A · 结构参考', sub: '粗模+深度喂 NB3' },
-          { value: 'A-strict', label: '通道 A · 商业严保', sub: 'Logo/商品严格保底' },
-          { value: 'B', label: '通道 B · 3D 透明单件', sub: '直落图像层 + 浅景深' },
-        ],
-        onChange: (v) => {
-          l3.channel = v;
-          renderAll();
-        },
-      }));
-
-      if (l3.channel === 'B') {
-        const shChk = document.createElement('label');
-        shChk.className = 'opt-check';
-        shChk.innerHTML = `<input type="checkbox" ${l3.shadowSplit ? 'checked' : ''}/><span>影体分离</span>`;
-        shChk.querySelector('input').addEventListener('change', (e) => {
-          l3.shadowSplit = e.target.checked;
-          showToast(l3.shadowSplit ? '透明单件与简易影独立可开关' : '取消分离：落图将明标为「烘焙简易影」');
-          renderCanvas();
-        });
-        right.appendChild(shChk);
-
-        const dofChk = document.createElement('label');
-        dofChk.className = 'opt-check';
-        dofChk.title = '直接复用 creative-scene 相机景深，不私造冲突 2D 滤镜';
-        dofChk.innerHTML = `<input type="checkbox" ${l3.dofEnabled ? 'checked' : ''}/><span>浅景深 DOF</span>`;
-        dofChk.querySelector('input').addEventListener('change', (e) => {
-          l3.dofEnabled = e.target.checked;
-          renderAll();
-        });
-        right.appendChild(dofChk);
-      }
-
-      const cta = document.createElement('button');
-      cta.className = 'btn btn-primary';
-      cta.style.height = '24px';
-      cta.textContent = l3.channel === 'B' ? '落图回图像文档' : '送入参考托盘';
-      cta.addEventListener('click', handleLight3DCommit);
-      right.appendChild(cta);
-
-      el.optionsbar.append(left, right);
-      return;
+  function startGenerate() {
+    if (!state.mask.hasSelection) {
+      selectRightZonePreset();
     }
-
-    // 2D 态：若 Comping Brush 激活，选项栏临时展示笔尖参数与拼装范围
-    if (state.hudMode === 'review' && state.review.compBrushActive) {
-      const left = document.createElement('div');
-      left.className = 'opt-group';
-      left.innerHTML = `<span class="opt-label" style="color:var(--fg)">Comping Brush 拼装笔刷</span>`;
-      const sizeWrap = document.createElement('div');
-      sizeWrap.className = 'opt-slider-wrap';
-      sizeWrap.innerHTML = `<span class="opt-label">笔尖</span><input class="darkroom-range" type="range" min="10" max="64" value="${state.review.brushRadius}"/><span class="val-pill mono">${state.review.brushRadius}px</span>`;
-      sizeWrap.querySelector('input').addEventListener('input', (e) => {
-        state.review.brushRadius = Number(e.target.value);
-        sizeWrap.querySelector('.val-pill').textContent = `${state.review.brushRadius}px`;
-      });
-      left.appendChild(sizeWrap);
-
-      const scopeSeg = document.createElement('div');
-      scopeSeg.className = 'seg';
-      scopeSeg.innerHTML = `
-        <button class="seg-btn" data-s="body" aria-pressed="${state.review.compScope === 'body'}">仅刷入主体外观</button>
-        <button class="seg-btn" data-s="full" aria-pressed="${state.review.compScope === 'full'}">刷入完整局部融合</button>
-      `;
-      scopeSeg.querySelectorAll('button').forEach((b) => {
-        b.addEventListener('click', () => {
-          state.review.compScope = b.dataset.s;
-          renderOptionsBar();
-        });
-      });
-      left.appendChild(scopeSeg);
-
-      const right = document.createElement('div');
-      right.className = 'opt-group';
-      right.innerHTML = `<span class="opt-label">当前取样源：<strong style="color:var(--fg)">${labelCand(state.review.compSource)}</strong> · 在选区涂抹即可非破坏拼装（快捷键 <kbd>[</kbd> <kbd>]</kbd> / <kbd>⌥⇧F</kbd>）</span>`;
-      el.optionsbar.append(left, right);
-      return;
-    }
-
-    // 2D 默认态：双层语义蒙版 + Holdout 切边选项栏
-    const left = document.createElement('div');
-    left.className = 'opt-group';
-
-    const subSeg = document.createElement('div');
-    subSeg.className = 'seg';
-    subSeg.innerHTML = `
-      <button class="seg-btn" data-sub="core" aria-pressed="${state.mask.subTool === 'core'}" title="核心物体引导区 (⌥⇧1)">核心引导区</button>
-      <button class="seg-btn" data-sub="ring" aria-pressed="${state.mask.subTool === 'ring'}" title="增补融合外环/长影区 (⌥⇧2)">融合外环</button>
-      <button class="seg-btn" data-sub="holdout" aria-pressed="${state.mask.subTool === 'holdout'}" title="前景遮挡切边，严禁融合环溢入前景 (⌥⇧H / ⌥⇧3)">前景切边 Holdout</button>
-    `;
-    subSeg.querySelectorAll('button').forEach((b) => {
-      b.addEventListener('click', () => {
-        state.mask.subTool = b.dataset.sub;
-        state.activeTool = 'lasso';
-        renderAll();
-      });
-    });
-    left.appendChild(subSeg);
-
-    const ringWrap = document.createElement('div');
-    ringWrap.className = 'opt-slider-wrap';
-    ringWrap.innerHTML = `<span class="opt-label">外环宽度</span><input class="darkroom-range" type="range" min="0" max="160" value="${state.mask.ringWidth}" /><span class="val-pill mono">${state.mask.ringWidth}px</span>`;
-    ringWrap.querySelector('input').addEventListener('input', (e) => {
-      state.mask.ringWidth = Number(e.target.value);
-      ringWrap.querySelector('.val-pill').textContent = `${state.mask.ringWidth}px`;
-      R.rebuildDualMask(state);
-      renderCanvas();
-    });
-    left.appendChild(ringWrap);
-
-    const clipChk = document.createElement('label');
-    clipChk.className = 'opt-check';
-    clipChk.innerHTML = `<input type="checkbox" ${state.mask.autoClipForeground ? 'checked' : ''}/><span>自动裁切前景枪杆与眼妆硬锁</span>`;
-    clipChk.querySelector('input').addEventListener('change', (e) => {
-      state.mask.autoClipForeground = e.target.checked;
-      R.rebuildDualMask(state);
-      renderCanvas();
-    });
-    left.appendChild(clipChk);
-
-    const right = document.createElement('div');
-    right.className = 'opt-group';
-
-    const tintBtn = document.createElement('button');
-    tintBtn.className = 'btn btn-ghost';
-    tintBtn.style.height = '24px';
-    tintBtn.setAttribute('aria-pressed', String(state.mask.showOverlay));
-    tintBtn.title = '生成前叠色预览 (⌥⇧V)';
-    tintBtn.textContent = '叠色预览 ⌥⇧V';
-    tintBtn.addEventListener('click', () => {
-      state.mask.showOverlay = !state.mask.showOverlay;
-      renderAll();
-    });
-    right.appendChild(tintBtn);
-
-    el.optionsbar.append(left, right);
-  }
-
-  /* ------------------------------------------------------------------------
-     渲染视口左上图例 / 3D 边缘快检 + 视口内联横幅
-     ------------------------------------------------------------------------ */
-  function renderViewportOverlays() {
-    el.vpTopLeft.innerHTML = '';
-    if (state.viewMode === '3d' && state.light3d.channel === 'B') {
-      const bar = document.createElement('div');
-      bar.className = 'vp-pill';
-      bar.innerHTML = `<span>通道 B 边缘快检：</span>`;
-      const seg = document.createElement('div');
-      seg.className = 'seg';
-      [['plate', '原图'], ['black', '黑底'], ['white', '白底']].forEach(([val, lbl]) => {
-        const b = document.createElement('button');
-        b.className = 'seg-btn';
-        b.setAttribute('aria-pressed', String(state.light3d.edgeBg === val));
-        b.textContent = lbl;
-        b.addEventListener('click', () => {
-          state.light3d.edgeBg = val;
-          renderAll();
-        });
-        seg.appendChild(b);
-      });
-      bar.appendChild(seg);
-      el.vpTopLeft.appendChild(bar);
-    } else if (state.viewMode === '2d' && state.mask.showOverlay && state.hudMode !== 'review' && !state.emptyDoc) {
-      const leg = document.createElement('div');
-      leg.className = 'vp-pill';
-      leg.innerHTML = `
-        <span><i class="legend-swatch" style="background:rgba(130,198,224,0.65)"></i>核心引导区</span>
-        <span><i class="legend-swatch" style="background:rgba(215,191,152,0.65)"></i>融合外环 (${state.mask.ringWidth}px)</span>
-        <span><i class="legend-swatch" style="background:#cf6b67"></i>Holdout/硬锁禁区</span>
-      `;
-      el.vpTopLeft.appendChild(leg);
-    }
-
-    if (state.activeSidecarPreview) {
-      const exitBtn = document.createElement('button');
-      exitBtn.className = 'vp-pill';
-      exitBtn.style.cursor = 'pointer';
-      exitBtn.innerHTML = `<span>正在透视 Raw 随行通道：<strong>${state.activeSidecarPreview.toUpperCase()}</strong></span><span style="color:var(--fg)">退出透视 ×</span>`;
-      exitBtn.addEventListener('click', () => {
-        state.activeSidecarPreview = null;
-        renderAll();
-      });
-      el.vpTopLeft.appendChild(exitBtn);
-    }
-
-    // 视口横幅
-    el.vpBanners.innerHTML = '';
-
-    if (state.protectionConflict) {
-      const b = document.createElement('div');
-      b.className = 'vp-banner danger';
-      b.innerHTML = `
-        <div><strong style="color:var(--danger)">命中 2 级保护裁决（不可借换模板/换模型绕过）</strong>：融合外环或轨迹侵入「眼妆像素硬锁区」，已阻断提交。</div>
-        <div class="vp-banner-actions">
-          <button class="btn btn-primary" style="height:24px" id="act-clip-conflict">自动按硬锁裁切外环</button>
-          <button class="btn btn-danger-outline" style="height:24px" id="act-relax-conflict">仅本次显式放宽</button>
-        </div>
-      `;
-      b.querySelector('#act-clip-conflict').addEventListener('click', () => {
-        state.protectionConflict = false;
-        state.mask.autoClipForeground = true;
-        R.rebuildDualMask(state);
-        showToast('已按 L2 硬锁自动裁切融合外环，像素硬锁区保持 0 差异');
-        renderAll();
-      });
-      b.querySelector('#act-relax-conflict').addEventListener('click', () => {
-        state.protectionConflict = false;
-        showToast('已记录单次显式放宽授权（写入本次不可变任务快照）');
-        renderAll();
-      });
-      el.vpBanners.appendChild(b);
-    }
-
-    if (state.lateBanner) {
-      const b = document.createElement('div');
-      b.className = 'vp-banner warning';
-      b.innerHTML = `
-        <div><strong style="color:var(--warning)">迟到候选已到达（基于 ${state.lateBanner.baseRev}，当前 r${state.docRev}）</strong>：已存入原目标候选池，未覆写你的新笔触。</div>
-        <div class="vp-banner-actions">
-          <button class="btn btn-surface" style="height:24px" id="act-late-rerun">以最新画面重跑</button>
-          <button class="btn btn-ghost" style="height:24px" id="act-late-dismiss">忽略</button>
-        </div>
-      `;
-      b.querySelector('#act-late-rerun').addEventListener('click', () => {
-        state.lateBanner = null;
-        startRunningHubQueue();
-      });
-      b.querySelector('#act-late-dismiss').addEventListener('click', () => {
-        state.lateBanner = null;
-        renderAll();
-      });
-      el.vpBanners.appendChild(b);
-    }
-
-    if (state.shiftBanner) {
-      const b = document.createElement('div');
-      b.className = 'vp-banner warning';
-      b.innerHTML = `
-        <div><strong style="color:var(--warning)">主物体已移位</strong>：关联子层「估计融合」不再匹配当前光位（诚实标示，不冒充物理 3D 影）。</div>
-        <div class="vp-banner-actions">
-          <button class="btn btn-primary" style="height:24px" id="act-shift-reblend">一键原位重融</button>
-          <button class="btn btn-surface" style="height:24px" id="act-shift-hide">暂时隐藏</button>
-          <button class="btn btn-ghost" style="height:24px" id="act-shift-keep">保留手修</button>
-        </div>
-      `;
-      b.querySelector('#act-shift-reblend').addEventListener('click', () => {
-        const sh = state.layers.find((l) => l.id === 'layer-est-shadow');
-        if (sh) sh.shifted = false;
-        const prop = state.layers.find((l) => l.id === 'layer-ai-prop');
-        if (prop) { prop.offsetX = 0; prop.offsetY = 0; }
-        state.shiftBanner = false;
-        showToast('已按新位置重融低频估计接触影，保留主体与手修');
-        renderAll();
-      });
-      b.querySelector('#act-shift-hide').addEventListener('click', () => {
-        const sh = state.layers.find((l) => l.id === 'layer-est-shadow');
-        if (sh) sh.visible = false;
-        state.shiftBanner = false;
-        renderAll();
-      });
-      b.querySelector('#act-shift-keep').addEventListener('click', () => {
-        state.shiftBanner = false;
-        renderAll();
-      });
-      el.vpBanners.appendChild(b);
-    }
-
-    if (state.bakedMoveWarn) {
-      const b = document.createElement('div');
-      b.className = 'vp-banner';
-      b.innerHTML = `
-        <div><strong>烘焙局部补片不支持独立移位</strong>：该层未含完整底层原板，仅支持调色与融合蒙版精修。</div>
-        <div class="vp-banner-actions">
-          <button class="btn btn-surface" style="height:24px" id="act-baked-ok">知道了</button>
-        </div>
-      `;
-      b.querySelector('#act-baked-ok').addEventListener('click', () => {
-        state.bakedMoveWarn = false;
-        renderAll();
-      });
-      el.vpBanners.appendChild(b);
-    }
-
-    if (state.pasteUndoBanner) {
-      const b = document.createElement('div');
-      b.className = 'vp-banner';
-      b.innerHTML = `
-        <div>已将剪贴板截图置入<strong>参考托盘</strong>（默认不打断画布）</div>
-        <div class="vp-banner-actions">
-          <button class="btn btn-surface" style="height:24px" id="act-paste-to-layer">改为置入图层</button>
-        </div>
-      `;
-      b.querySelector('#act-paste-to-layer').addEventListener('click', () => {
-        state.references.pop();
-        state.pasteUndoBanner = false;
-        showToast('已改为常规置入新像素图层');
-        renderAll();
-      });
-      el.vpBanners.appendChild(b);
-    }
-
-    if (state.templateHint) {
-      const b = document.createElement('div');
-      b.className = 'vp-banner';
-      b.innerHTML = `
-        <div>轻量模板「${state.templateHint}」已非破坏追加标准图层：1 选区/切边 → 2 贴参考 → 3 流式生成，随时可跳步</div>
-        <button class="btn-icon" style="width:22px;height:22px" id="act-close-hint">×</button>
-      `;
-      b.querySelector('#act-close-hint').addEventListener('click', () => {
-        state.templateHint = null;
-        renderAll();
-      });
-      el.vpBanners.appendChild(b);
-    }
-  }
-
-  /* ------------------------------------------------------------------------
-     渲染底部居中非模态浮条 (.cc-comp-hud)：参考托盘 / 流式队列 / 拼装审核 / 安全逃生
-     ------------------------------------------------------------------------ */
-  function renderCompHud() {
-    el.compHudAnchor.innerHTML = '';
-    if (state.emptyDoc || state.viewMode === '3d') return;
-
-    if (state.hudCollapsed) {
-      const mini = document.createElement('button');
-      mini.className = 'comp-hud-mini';
-      const dot = state.queue.running ? '<span class="cand-dot run"></span>' : '<span class="cand-dot ok"></span>';
-      mini.innerHTML = `${dot}<span>AI 合成与参考托盘（${state.references.length}/6）</span><span style="color:var(--fg-3)">展开 ▴</span>`;
-      mini.addEventListener('click', () => {
-        state.hudCollapsed = false;
-        renderCompHud();
-      });
-      el.compHudAnchor.appendChild(mini);
-      return;
-    }
-
-    const hud = document.createElement('div');
-    hud.className = 'comp-hud';
-
-    // 1) Cosplay 安全审核误杀零扣费逃生态
-    if (state.hudMode === 'safety') {
-      const card = document.createElement('div');
-      card.className = 'safety-card';
-      card.innerHTML = `
-        <div class="safety-head">
-          <div style="display:flex;align-items:center;gap:8px">
-            <strong style="color:var(--danger)">安全审核误杀（RunningHub CONTENT_SAFETY_REJECTED）</strong>
-            <span class="zero-charge-pill">0 扣费确认</span>
-          </div>
-          <button class="btn-icon" style="width:22px;height:22px" id="safety-close" title="返回托盘">×</button>
-        </div>
-        <div style="font-size:11.5px;color:var(--fg-2)">
-          检测到合法 Cosplay 冷兵器/战损装束触发上游整图误杀，本次未计费。画布已框出建议的「局部去上下文裁片」（仅送右侧路牌与地面区，剔除人物全身上下文）。
-        </div>
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-          <button class="btn btn-primary" id="safety-retry-crop">局部去上下文裁片重试</button>
-          <button class="btn btn-surface" id="safety-go-3d">切 3D 通道 B 透明件</button>
-          <button class="btn btn-ghost" id="safety-deterministic">转纯确定性工具</button>
-        </div>
-      `;
-      card.querySelector('#safety-close').addEventListener('click', () => {
-        state.hudMode = 'compose';
-        renderAll();
-      });
-      card.querySelector('#safety-retry-crop').addEventListener('click', () => {
-        state.localCropGuard = true;
-        showToast('已按局部去上下文裁片重试（剔除敏感上下文）');
-        startRunningHubQueue();
-      });
-      card.querySelector('#safety-go-3d').addEventListener('click', () => {
-        state.viewMode = '3d';
-        state.light3d.channel = 'B';
-        renderAll();
-      });
-      card.querySelector('#safety-deterministic').addEventListener('click', () => {
-        state.hudMode = 'compose';
-        state.activeTool = 'brush';
-        showToast('已保留选区与参考，切回纯本地确定性修图');
-        renderAll();
-      });
-      hud.appendChild(card);
-      el.compHudAnchor.appendChild(hud);
-      return;
-    }
-
-    // 2) RunningHub 串行流式队列态 / 原地多候选审核 + Comping Brush 态
-    if (state.hudMode === 'queue' || state.hudMode === 'review') {
-      if (state.queue.running) {
-        const prog = document.createElement('div');
-        prog.className = 'comp-hud-progress';
-        prog.innerHTML = `<div class="comp-hud-progress-bar" style="width:${state.queue.progress}%"></div>`;
-        hud.appendChild(prog);
-      }
-
-      const top = document.createElement('div');
-      top.className = 'hud-review-top';
-      const leftChips = document.createElement('div');
-      leftChips.style.cssText = 'display:flex;align-items:center;gap:5px;flex-wrap:wrap';
-
-      const prevBtn = document.createElement('button');
-      prevBtn.className = 'btn-icon';
-      prevBtn.style.cssText = 'width:22px;height:22px';
-      prevBtn.textContent = '‹';
-      prevBtn.title = '上一候选 (,)';
-      prevBtn.addEventListener('click', () => cycleCandidate(-1));
-      leftChips.appendChild(prevBtn);
-
-      const candidates = [
-        { id: 'orig', label: '原片', ready: true },
-        { id: 'c1', label: '候选 1', ready: state.hudMode === 'review' || state.queue.c1Ready, dot: (state.hudMode === 'review' || state.queue.c1Ready) ? 'ok' : 'run' },
-        { id: 'c2', label: state.queue.running && !state.queue.c2Ready ? '候选 2 · 串行队列中' : '候选 2', ready: state.hudMode === 'review' || state.queue.c2Ready, dot: (state.hudMode === 'review' || state.queue.c2Ready) ? 'ok' : 'run' },
-      ];
-      if (state.review.lineageLocked || state.review.activeCandidate === 'comp') {
-        candidates.push({ id: 'comp', label: '拼装稿', ready: true, dot: 'ok' });
-      }
-
-      candidates.forEach((c) => {
-        const chip = document.createElement('button');
-        chip.className = 'cand-chip';
-        chip.disabled = !c.ready;
-        chip.setAttribute('aria-pressed', String(state.review.activeCandidate === c.id));
-        const lockTag = state.review.lineageLocked && state.review.usedSources.has(c.id) ? ' 🔒' : '';
-        chip.innerHTML = `${c.dot ? `<span class="cand-dot ${c.dot}"></span>` : ''}<span>${c.label}${lockTag}</span>`;
-        chip.addEventListener('click', () => {
-          state.review.activeCandidate = c.id;
-          renderAll();
-        });
-        leftChips.appendChild(chip);
-      });
-
-      const nextBtn = document.createElement('button');
-      nextBtn.className = 'btn-icon';
-      nextBtn.style.cssText = 'width:22px;height:22px';
-      nextBtn.textContent = '›';
-      nextBtn.title = '下一候选 (.)';
-      nextBtn.addEventListener('click', () => cycleCandidate(1));
-      leftChips.appendChild(nextBtn);
-
-      const rightInfo = document.createElement('div');
-      rightInfo.style.cssText = 'display:flex;align-items:center;gap:6px';
-      if (state.queue.running) {
-        rightInfo.innerHTML = `<span style="font-size:11px;color:var(--run)">RunningHub 并发=1 串行逐张回传 · 费用待账单核对</span>`;
-        const stopBtn = document.createElement('button');
-        stopBtn.className = 'btn btn-surface';
-        stopBtn.style.height = '22px';
-        stopBtn.textContent = '停止剩余任务';
-        stopBtn.addEventListener('click', stopRunningHubQueue);
-        rightInfo.appendChild(stopBtn);
-      } else {
-        rightInfo.innerHTML = `<span style="font-size:10.5px;color:var(--fg-3)">预计回填：AI-1 前景 + 估计融合影</span>`;
-        const foldBtn = document.createElement('button');
-        foldBtn.className = 'btn-icon';
-        foldBtn.style.cssText = 'width:22px;height:22px';
-        foldBtn.title = '收折为左下 32px 迷你胶囊';
-        foldBtn.textContent = '▾';
-        foldBtn.addEventListener('click', () => { state.hudCollapsed = true; renderCompHud(); });
-        rightInfo.appendChild(foldBtn);
-      }
-      top.append(leftChips, rightInfo);
-      hud.appendChild(top);
-
-      // 漂移拒拼警告行（场景 8）
-      if (state.driftMode) {
-        const driftRow = document.createElement('div');
-        driftRow.style.cssText = 'padding:6px 8px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--warning-soft);font-size:11px;color:var(--warning)';
-        driftRow.innerHTML = `
-          <span>候选 2 与基准存在轮廓漂移（Δ 18.4px），已禁用 Comping Brush 直接拼装以防边缘重影。</span>
-          <span style="display:inline-flex;gap:5px;flex:none">
-            <button class="btn btn-warning-outline" style="height:22px" id="act-drift-overlay">${state.driftOverlay ? '关闭 50% 叠图' : '50% 轮廓叠图核对'}</button>
-            <button class="btn btn-surface" style="height:22px" id="act-drift-clear">回同基准重跑</button>
-          </span>
-        `;
-        driftRow.querySelector('#act-drift-overlay').addEventListener('click', () => {
-          state.driftOverlay = !state.driftOverlay;
-          renderAll();
-        });
-        driftRow.querySelector('#act-drift-clear').addEventListener('click', () => {
-          state.driftMode = false;
-          state.driftOverlay = false;
-          showToast('已回到同输入修订同基准审核态，拼装笔刷恢复可用');
-          renderAll();
-        });
-        hud.appendChild(driftRow);
-      }
-
-      // 下行：同基准 Comping Brush + 多源血缘 + 采用并白盒回填
-      const bottom = document.createElement('div');
-      bottom.className = 'hud-review-bottom';
-      const brushGroup = document.createElement('div');
-      brushGroup.style.cssText = 'display:flex;align-items:center;gap:5px;flex-wrap:wrap';
-
-      const cbBtn = document.createElement('button');
-      cbBtn.className = 'btn btn-surface';
-      cbBtn.style.height = '24px';
-      cbBtn.disabled = state.driftMode;
-      cbBtn.setAttribute('aria-pressed', String(state.review.compBrushActive && !state.driftMode));
-      cbBtn.title = '同基准非破坏拼装笔刷 (⌥⇧P)：把候选 1 的局部优点直接刷进候选 2';
-      cbBtn.textContent = state.review.compBrushActive && !state.driftMode ? '✓ 拼装笔刷中' : '拼装笔刷 ⌥⇧P';
-      cbBtn.addEventListener('click', () => {
-        if (state.driftMode) return;
-        state.review.compBrushActive = !state.review.compBrushActive;
-        if (state.review.compBrushActive) {
-          state.review.activeCandidate = 'comp';
-          showToast('拼装笔刷已激活：直接在选区涂抹，即可把候选 1 的局部刷进候选 2');
-        }
-        renderAll();
-      });
-      brushGroup.appendChild(cbBtn);
-
-      if (state.review.compBrushActive && !state.driftMode) {
-        [['c1', '刷入候选1'], ['c2', '刷入候选2'], ['orig', '刷回原片']].forEach(([sid, slbl]) => {
-          const sb = document.createElement('button');
-          sb.className = 'cand-chip';
-          sb.setAttribute('aria-pressed', String(state.review.compSource === sid));
-          sb.textContent = slbl;
-          sb.addEventListener('click', () => {
-            state.review.compSource = sid;
-            renderAll();
-          });
-          brushGroup.appendChild(sb);
-        });
-      }
-
-      if (state.review.lineageLocked) {
-        const lin = document.createElement('span');
-        lin.className = 'lineage-pill';
-        lin.textContent = '血缘：候选 1 + 候选 2（清理自动保护源）';
-        brushGroup.appendChild(lin);
-      }
-
-      const actGroup = document.createElement('div');
-      actGroup.style.cssText = 'display:flex;align-items:center;gap:5px';
-      const backMaskBtn = document.createElement('button');
-      backMaskBtn.className = 'btn btn-ghost';
-      backMaskBtn.style.height = '24px';
-      backMaskBtn.textContent = '调蒙版重跑';
-      backMaskBtn.addEventListener('click', () => {
-        state.hudMode = 'compose';
-        state.review.compBrushActive = false;
-        state.mask.showOverlay = true;
-        renderAll();
-      });
-
-      const adoptBtn = document.createElement('button');
-      adoptBtn.className = 'btn btn-primary';
-      adoptBtn.style.height = '24px';
-      adoptBtn.textContent = '采用并白盒回填';
-      adoptBtn.addEventListener('click', () => {
-        state.adoptedSource = state.review.activeCandidate === 'c2' ? 'c2' : 'c1';
-        state.hudMode = 'compose';
-        state.review.compBrushActive = false;
-        state.mask.showOverlay = false;
-        state.docRev += 1;
-        showToast('已白盒回填为「AI-1 独立前景 + 低频估计融合影」，已写入不可变任务快照');
-        renderAll();
-      });
-      actGroup.append(backMaskBtn, adoptBtn);
-
-      bottom.append(brushGroup, actGroup);
-      hud.appendChild(bottom);
-      el.compHudAnchor.appendChild(hud);
-      return;
-    }
-
-    // 3) 默认 compose 态：零摩擦参考托盘 + 执行行
-    const tray = document.createElement('div');
-    tray.className = 'ref-tray-row';
-
-    state.references.forEach((ref) => {
-      const card = document.createElement('div');
-      card.className = `ref-card${ref.conflict ? ' conflict' : ''}${ref.egress === '待授权' ? ' blocked' : ''}`;
-      const dotCls = ref.egress === '待授权' ? 'danger' : ref.conflict ? 'warn' : '';
-      const intentObj = REF_INTENT_OPTIONS.find((o) => o.value === ref.intent) || REF_INTENT_OPTIONS[0];
-      card.innerHTML = `
-        <div class="ref-thumb" style="background:linear-gradient(135deg, ${ref.color}, ${ref.accent})"></div>
-        <div class="ref-meta">
-          <div class="ref-tag-btn" title="${ref.name} · 点击配置五项参考/外发语义">${intentObj.label} ▾</div>
-          <div class="ref-status"><span class="ref-status-dot ${dotCls}"></span><span>${ref.egress === '待授权' ? '待授权外发' : ref.cropScope}</span></div>
-        </div>
-      `;
-      card.addEventListener('click', (e) => {
-        e.stopPropagation();
-        state.openRefPopoverId = state.openRefPopoverId === ref.id ? null : ref.id;
-        renderCompHud();
-      });
-      tray.appendChild(card);
-    });
-
-    if (state.references.length < 6) {
-      const addSlot = document.createElement('button');
-      addSlot.className = 'ref-add-slot';
-      addSlot.title = '支持剪贴板 ⌘V 直接粘贴含杂物粗框截图（最多 6 张）';
-      addSlot.textContent = '+ ⌘V 贴粗框截图';
-      addSlot.addEventListener('click', simulatePasteReference);
-      tray.appendChild(addSlot);
-    }
-
-    const foldBtn = document.createElement('button');
-    foldBtn.className = 'btn-icon';
-    foldBtn.style.cssText = 'width:24px;height:24px;margin-left:auto;flex:none';
-    foldBtn.title = '收折浮条至左下 32px 迷你胶囊';
-    foldBtn.textContent = '▾';
-    foldBtn.addEventListener('click', () => {
-      state.hudCollapsed = true;
-      state.openRefPopoverId = null;
-      renderCompHud();
-    });
-    tray.appendChild(foldBtn);
-    hud.appendChild(tray);
-
-    // 最小五项参考/外发语义弹层
-    if (state.openRefPopoverId) {
-      const ref = state.references.find((r) => r.id === state.openRefPopoverId);
-      if (ref) {
-        const pop = document.createElement('div');
-        pop.className = 'ref-popover';
-        pop.innerHTML = `
-          <div style="display:flex;justify-content:space-between;align-items:center">
-            <strong style="font-size:12px">${ref.name} · 参考与外发语义</strong>
-            <button class="btn-icon" style="width:20px;height:20px" id="pop-ref-close">×</button>
-          </div>
-          <div class="ref-pop-crop" title="可在杂物粗框截图中直接框选有效道具">
-            <div style="position:absolute;inset:0;background:linear-gradient(135deg,#1d2028,${ref.color});opacity:.8"></div>
-            <div style="position:absolute;top:6px;left:8px;font-size:10px;color:var(--fg-3)">截图边框/杂物区（自动过滤）</div>
-            <div class="ref-crop-box"></div>
-          </div>
-        `;
-        pop.querySelector('#pop-ref-close').addEventListener('click', () => {
-          state.openRefPopoverId = null;
-          renderCompHud();
-        });
-
-        const r1 = document.createElement('div');
-        r1.className = 'ref-pop-row';
-        r1.innerHTML = `<span class="opt-label">一键意图标签</span>`;
-        r1.appendChild(createDarkroomSelect({
-          value: ref.intent,
-          options: REF_INTENT_OPTIONS,
-          onChange: (v) => { ref.intent = v; renderCompHud(); },
-        }));
-        pop.appendChild(r1);
-
-        const r2 = document.createElement('div');
-        r2.className = 'ref-pop-row';
-        r2.innerHTML = `<span class="opt-label">角色 / 约束强度</span>`;
-        const strSeg = document.createElement('div');
-        strSeg.className = 'seg';
-        ['必保', '优先', '灵感'].forEach((s) => {
-          const b = document.createElement('button');
-          b.className = 'seg-btn';
-          b.setAttribute('aria-pressed', String(ref.strength === s));
-          b.textContent = s;
-          b.addEventListener('click', () => { ref.strength = s; renderCompHud(); });
-          strSeg.appendChild(b);
-        });
-        r2.appendChild(strSeg);
-        pop.appendChild(r2);
-
-        const r3 = document.createElement('div');
-        r3.className = 'ref-pop-row';
-        r3.innerHTML = `<span class="opt-label">外发状态</span>`;
-        const egBtn = document.createElement('button');
-        egBtn.className = ref.egress === '待授权' ? 'btn btn-danger-outline' : 'btn btn-surface';
-        egBtn.style.height = '22px';
-        egBtn.textContent = ref.egress === '待授权' ? '待授权 · 点击确认外发' : `${ref.egress}（切待授权测阻断）`;
-        egBtn.addEventListener('click', () => {
-          ref.egress = ref.egress === '待授权' ? '已允许外发' : '待授权';
-          renderCompHud();
-        });
-        r3.appendChild(egBtn);
-        pop.appendChild(r3);
-
-        hud.appendChild(pop);
-      }
-    }
-
-    // 执行行（RunningHub 经济档 N=2，严禁虚标未经 P4 实证的思考档）
-    const exec = document.createElement('div');
-    exec.className = 'hud-exec-row';
-
-    const input = document.createElement('input');
-    input.className = 'hud-input';
-    input.value = state.promptText;
-    input.placeholder = '描述植入意图（可留空，直接靠参考托盘标签驱动）…';
-    input.addEventListener('input', (e) => { state.promptText = e.target.value; });
-    exec.appendChild(input);
-
-    exec.appendChild(createDarkroomSelect({
-      value: String(state.batchN),
-      title: 'RunningHub 官方稳定渠道 · 并发=1 串行流式；不虚标未实证思考档',
-      options: [
-        { value: '1', label: 'RunningHub · N=1', sub: '单张快验' },
-        { value: '2', label: 'RunningHub · 经济 N=2', sub: '默认串行先出先看' },
-        { value: '4', label: 'RunningHub · N=4 升档', sub: '需确认耗材' },
-      ],
-      onChange: (v) => { state.batchN = Number(v); renderCompHud(); },
-    }));
-
-    const hasBlockedRef = state.references.some((r) => r.egress === '待授权');
-    const genBtn = document.createElement('button');
-    genBtn.className = 'btn btn-primary';
-    genBtn.disabled = state.protectionConflict || hasBlockedRef;
-    genBtn.title = state.protectionConflict
-      ? '命中 2 级像素硬锁保护，请先处理冲突'
-      : hasBlockedRef ? '命中 1 级外发权限，请先在参考卡确认外发' : '发起 RunningHub 串行流式生成';
-    genBtn.textContent = '生成候选';
-    genBtn.addEventListener('click', startRunningHubQueue);
-    exec.appendChild(genBtn);
-
-    hud.appendChild(exec);
-    el.compHudAnchor.appendChild(hud);
-  }
-
-  /* ------------------------------------------------------------------------
-     渲染右侧属性面板 + 4 类实时 DAG 载体图层坞
-     ------------------------------------------------------------------------ */
-  function renderProperties() {
-    el.propsBody.innerHTML = '';
-
-    if (state.viewMode === '3d') {
-      const l3 = state.light3d;
-      el.propsTitle.textContent = '属性 · 轻度 3D 辅助相机';
-      el.propsSub.textContent = 'creative-scene';
-      const card = document.createElement('div');
-      card.className = 'prop-card';
-      card.innerHTML = `
-        <div class="prop-row"><span class="opt-label">传感器规格</span><span class="mono">36 × 24 mm 全画幅</span></div>
-        <div class="prop-row"><span class="opt-label">物理焦距</span><span class="mono">${l3.focalMm} mm (${l3.exifKnown ? '已校' : '无EXIF估计'})</span></div>
-        <div class="prop-row"><span class="opt-label">视口提示</span><span style="color:var(--fg-2)">画布直接拖拽移动 3D 物件</span></div>
-      `;
-      el.propsBody.appendChild(card);
-
-      if (l3.channel === 'B') {
-        const dofCard = document.createElement('div');
-        dofCard.className = 'prop-card';
-        dofCard.innerHTML = `
-          <div class="prop-row"><strong>通道 B · 相机浅景深 (DOF)</strong><span class="mono">f/${l3.fStop}</span></div>
-          <div class="prop-row">
-            <span class="opt-label">前景虚化强度</span>
-            <input class="darkroom-range" type="range" min="0" max="12" value="${l3.dofBlurPx}" />
-          </div>
-          <div style="font-size:10.5px;color:var(--fg-3)">复用 3D 相机景深输出透明前景件（不私造冲突 2D 滤镜），落图持久化传感器/焦距/景深元数据。</div>
-        `;
-        dofCard.querySelector('input').addEventListener('input', (e) => {
-          l3.dofBlurPx = Number(e.target.value);
-          l3.fStop = (1.4 + (12 - l3.dofBlurPx) * 0.45).toFixed(1);
-          dofCard.querySelector('.mono').textContent = `f/${l3.fStop}`;
-          renderCanvas();
-        });
-        el.propsBody.appendChild(dofCard);
-      }
-      return;
-    }
-
-    const sel = state.layers.find((l) => l.id === state.selectedLayerId);
-    if (sel && sel.dagType === 'graph-group') {
-      el.propsTitle.textContent = '属性 · 复合图谱组';
-      el.propsSub.textContent = '100% 确定性滑杆';
-      const card = document.createElement('div');
-      card.className = 'prop-card';
-      card.innerHTML = `
-        <div class="prop-row"><span class="opt-label">暗顶压暗收口（0 抽卡）</span><span class="mono">${sel.params.vignette}%</span></div>
-        <input class="darkroom-range" style="width:100%" type="range" min="0" max="100" value="${sel.params.vignette}" />
-        <div style="font-size:10.5px;color:var(--fg-3)">双击图层坞「图谱组」查看 Phase 2 完整节点图谱演进说明。</div>
-      `;
-      card.querySelector('input').addEventListener('input', (e) => {
-        sel.params.vignette = Number(e.target.value);
-        card.querySelector('.mono').textContent = `${sel.params.vignette}%`;
-        renderCanvas();
-      });
-      el.propsBody.appendChild(card);
-      return;
-    }
-
-    // 默认属性：参数化双层蒙版轨迹段 + 5 级保护摘要
-    el.propsTitle.textContent = '属性 · 参数化双层蒙版';
-    el.propsSub.textContent = `${state.mask.segments.length} 条轨迹段`;
-
-    const segCard = document.createElement('div');
-    segCard.className = 'prop-card';
-    segCard.innerHTML = `<div class="prop-row"><strong>多段矢量轨迹源</strong><span style="font-size:10.5px;color:var(--fg-3)">支持调宽重跑</span></div>`;
-    state.mask.segments.forEach((seg) => {
-      const row = document.createElement('div');
-      row.className = 'seg-item-row';
-      row.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${seg.name}</span><button class="btn-icon" style="width:20px;height:20px" title="显示/隐藏该轨迹段">${seg.visible ? '👁' : '◌'}</button>`;
-      row.querySelector('button').addEventListener('click', () => {
-        seg.visible = !seg.visible;
-        R.rebuildDualMask(state);
-        renderAll();
-      });
-      segCard.appendChild(row);
-    });
-    el.propsBody.appendChild(segCard);
-
-    const protCard = document.createElement('div');
-    protCard.className = 'prop-card';
-    protCard.innerHTML = `
-      <div class="prop-row"><strong>5 级保护裁决栈（实时生效）</strong><span class="micro-badge"><i class="micro-dot"></i>正常</span></div>
-      <div style="font-size:11px;color:var(--fg-2);line-height:1.5">
-        L1 外发权限（${state.references.filter((r) => r.egress === '已允许外发').length}/${state.references.length}）<br/>
-        L2 像素硬锁：眼妆区 + 前景长枪 Holdout<br/>
-        L3 身份/妆色保护：附着主体局部坐标
-      </div>
-    `;
-    el.propsBody.appendChild(protCard);
-  }
-
-  function renderLayers() {
-    el.layerList.innerHTML = '';
-    if (state.emptyDoc) {
-      el.layerList.innerHTML = `<div style="padding:16px 10px;color:var(--fg-3);font-size:11.5px;text-align:center">0 图层 · 在中央卡片置入原片或选用起盘模板</div>`;
-      return;
-    }
-
-    state.layers.forEach((layer) => {
-      const wrap = document.createElement('div');
-      wrap.className = 'layer-wrap';
-
-      const row = document.createElement('div');
-      const isSel = state.selectedLayerId === layer.id;
-      const isLinkedHi = state.linkedHighlightGroup && layer.linkedGroup === state.linkedHighlightGroup;
-      row.className = `layer-row${isSel ? ' selected' : ''}${isLinkedHi ? ' linked-highlight' : ''}${layer.agentActive ? ' agent-active' : ''}${layer.indented ? ' indented' : ''}`;
-
-      // 显隐眼标
-      const eye = document.createElement('button');
-      eye.className = `layer-eye${layer.visible ? '' : ' off'}`;
-      eye.textContent = layer.visible ? '👁' : '◌';
-      eye.title = '切换图层显隐';
-      eye.addEventListener('click', (e) => {
-        e.stopPropagation();
-        layer.visible = !layer.visible;
-        renderAll();
-      });
-
-      // 缩略图 + DAG 载体 1（链条角标）
-      const thumb = document.createElement('div');
-      thumb.className = 'layer-thumb';
-      thumb.innerHTML = layer.dagType === 'graph-group' ? '❖'
-        : layer.dagType === 'sidecar' ? '◫'
-        : layer.dagType === 'fx-dual' ? '✦'
-        : layer.backfill === 'estimated' ? '◐'
-        : layer.backfill === 'baked' ? '▧'
-        : '▣';
-
-      if (layer.linkedGroup) {
-        const corner = document.createElement('button');
-        corner.className = 'dag-link-corner';
-        corner.title = '引用联动对象（A23）：点击高亮全部共享发丝/主体蒙版的下游分支';
-        corner.textContent = '🔗';
-        corner.addEventListener('click', (e) => {
-          e.stopPropagation();
-          state.linkedHighlightGroup = state.linkedHighlightGroup === layer.linkedGroup ? null : layer.linkedGroup;
-          openLinkedDependencyPopover(corner, layer);
-          renderLayers();
-        });
-        thumb.appendChild(corner);
-      }
-
-      // 名称与克制双槽微标（每行至多 1 DAG 徽章 + 1 白盒微标）
-      const info = document.createElement('div');
-      info.className = 'layer-info';
-      const top = document.createElement('div');
-      top.className = 'layer-top';
-      top.innerHTML = `<span class="layer-name" title="${layer.name}">${layer.name}</span>`;
-
-      if (layer.dagType === 'sidecar') {
-        const sb = document.createElement('button');
-        sb.className = 'micro-badge clickable';
-        sb.innerHTML = `<span class="full-label">3D·4通道 ${layer.sidecarOpen ? '▴' : '▾'}</span><span class="short-label">3D·4 ${layer.sidecarOpen ? '▴' : '▾'}</span>`;
-        sb.title = '随行数据通道包：严禁摊满图层栈，点击展开 Beauty / 简易影 / Depth / Normal / ID';
-        sb.addEventListener('click', (e) => {
-          e.stopPropagation();
-          layer.sidecarOpen = !layer.sidecarOpen;
-          renderLayers();
-        });
-        top.appendChild(sb);
-      } else if (layer.dagType === 'graph-group') {
-        top.innerHTML += `<span class="micro-badge">图谱组</span>`;
-      } else if (layer.agentActive) {
-        top.innerHTML += `<span class="micro-badge run">助手编辑中</span>`;
-      }
-
-      const sub = document.createElement('div');
-      sub.className = 'layer-sub';
-
-      if (layer.dagType === 'fx-dual') {
-        const b1 = document.createElement('button');
-        b1.className = 'fx-slot-btn';
-        b1.setAttribute('aria-pressed', String(layer.fxBodyOn));
-        b1.textContent = '本体 👁';
-        b1.addEventListener('click', (e) => { e.stopPropagation(); layer.fxBodyOn = !layer.fxBodyOn; renderAll(); });
-
-        const b2 = document.createElement('button');
-        b2.className = 'fx-slot-btn';
-        b2.setAttribute('aria-pressed', String(layer.fxLightOn));
-        b2.title = 'Q1 局部交互光独立开关：关掉后保留特效本体，不扩及整脸';
-        b2.textContent = '局部光 👁';
-        b2.addEventListener('click', (e) => { e.stopPropagation(); layer.fxLightOn = !layer.fxLightOn; renderAll(); });
-        sub.append(b1, b2);
-      } else if (layer.backfill === 'deterministic') {
-        sub.innerHTML = `<span class="micro-badge"><i class="micro-dot"></i><span class="full-label">独立确定性</span><span class="short-label">确定性</span></span>`;
-      } else if (layer.backfill === 'estimated') {
-        const eb = document.createElement('button');
-        eb.className = layer.shifted ? 'micro-badge warning clickable' : 'micro-badge dashed';
-        eb.innerHTML = layer.shifted
-          ? `<span class="full-label">移位需重融</span><span class="short-label">需重融</span>`
-          : `<span class="full-label">估计融合</span><span class="short-label">估融</span>`;
-        eb.title = layer.shifted ? '点击触发一键原位重融' : '低频估计融合贡献，严禁冒充物理 3D Shadow';
-        if (layer.shifted) {
-          eb.addEventListener('click', (e) => {
-            e.stopPropagation();
-            state.shiftBanner = true;
-            renderViewportOverlays();
-          });
-        }
-        sub.appendChild(eb);
-      } else if (layer.backfill === 'baked') {
-        sub.innerHTML = `<span class="micro-badge muted"><span class="full-label">烘焙补片 · 禁移位</span><span class="short-label">烘焙</span></span>`;
-      }
-
-      if (layer.parametricSource) {
-        const ps = document.createElement('button');
-        ps.className = 'micro-badge clickable';
-        ps.textContent = '参数源';
-        ps.title = '重开双层蒙版矢量轨迹与融合外环调宽重跑';
-        ps.addEventListener('click', (e) => {
-          e.stopPropagation();
-          state.hudMode = 'compose';
-          state.mask.showOverlay = true;
-          state.activeTool = 'lasso';
-          showToast('已重开参数化双层蒙版源，可直接拖调外环宽度重跑');
-          renderAll();
-        });
-        sub.appendChild(ps);
-      }
-
-      info.append(top, sub);
-      row.append(eye, thumb, info);
-      row.addEventListener('click', () => {
-        state.selectedLayerId = layer.id;
-        renderAll();
-      });
-      if (layer.dagType === 'graph-group') {
-        row.addEventListener('dblclick', () => {
-          showToast('完整可视化节点图谱视图将于 Phase 2 (P2-Suite) 开放，当前可在上方属性栏直接拉确定性滑杆');
-        });
-      }
-      wrap.appendChild(row);
-
-      // 3D 随行通道行内折叠子托盘（不摊满图层栈）
-      if (layer.dagType === 'sidecar' && layer.sidecarOpen) {
-        const tray = document.createElement('div');
-        tray.className = 'sidecar-tray';
-        tray.innerHTML = `<div style="font-size:10px;color:var(--fg-3);margin-bottom:2px">${layer.meta}</div>`;
-
-        const shRow = document.createElement('div');
-        shRow.className = 'sidecar-row';
-        shRow.innerHTML = `<span>简易接触影（独立开关）</span><button class="micro-badge clickable">${layer.shadowVisible ? '开' : '关'}</button>`;
-        shRow.querySelector('button').addEventListener('click', () => {
-          layer.shadowVisible = !layer.shadowVisible;
-          renderAll();
-        });
-        tray.appendChild(shRow);
-
-        [['depth', 'Depth (Raw 隔离)'], ['normal', 'Normal (Raw 隔离)'], ['id', 'Object ID (Raw)']].forEach(([cid, clbl]) => {
-          const r = document.createElement('div');
-          r.className = 'sidecar-row';
-          const active = state.activeSidecarPreview === cid;
-          r.innerHTML = `<span>${clbl}</span><button class="micro-badge clickable">${active ? '透视中' : '视口透视'}</button>`;
-          r.querySelector('button').addEventListener('click', () => {
-            state.activeSidecarPreview = active ? null : cid;
-            renderAll();
-          });
-          tray.appendChild(r);
-        });
-        wrap.appendChild(tray);
-      }
-
-      el.layerList.appendChild(wrap);
-    });
-  }
-
-  function openLinkedDependencyPopover(anchorEl, layer) {
-    closePortalMenus();
-    if (!state.linkedHighlightGroup) return;
-    const rect = anchorEl.getBoundingClientRect();
-    const pop = document.createElement('div');
-    pop.className = 'popover-card';
-    const members = state.layers.filter((l) => l.linkedGroup === layer.linkedGroup);
-    pop.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center">
-        <strong style="font-size:12px">🔗 共享主体蒙版引用联动（A23）</strong>
-        <button class="btn-icon" style="width:20px;height:20px" id="dep-close">×</button>
-      </div>
-      <div style="font-size:11px;color:var(--fg-2)">源蒙版 <span class="mono">ref_id: matte_coser_v2</span> 正同时驱动以下 ${members.length} 个下游分支，修一缕发丝全部同步更新：</div>
-      <div style="display:flex;flex-direction:column;gap:4px">
-        ${members.map((m) => `<div class="seg-item-row"><span>${m.name}</span><span class="micro-badge">实时联动</span></div>`).join('')}
-      </div>
-      <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:4px">
-        <button class="btn btn-surface" style="height:24px" id="dep-jump">跳至源蒙版</button>
-      </div>
-    `;
-    pop.querySelector('#dep-close').addEventListener('click', () => {
-      state.linkedHighlightGroup = null;
-      closePortalMenus();
-      renderLayers();
-    });
-    pop.querySelector('#dep-jump').addEventListener('click', () => {
-      state.selectedLayerId = 'layer-plate';
-      state.linkedHighlightGroup = null;
-      closePortalMenus();
-      showToast('已定位至源蒙版层：暗顶长枪场照原片');
-      renderAll();
-    });
-    el.portalRoot.appendChild(pop);
-    const pRect = pop.getBoundingClientRect();
-    pop.style.left = `${Math.max(12, rect.left - pRect.width - 12)}px`;
-    pop.style.top = `${Math.min(window.innerHeight - pRect.height - 12, Math.max(48, rect.top - 20))}px`;
-  }
-
-  /* ------------------------------------------------------------------------
-     渲染共享创作助手面板（与直操同源）
-     ------------------------------------------------------------------------ */
-  function renderAgentPanel() {
-    el.agentFeed.innerHTML = '';
-    state.agentMessages.forEach((m) => {
-      const card = document.createElement('div');
-      card.className = `agent-card${m.active ? ' active' : ''}`;
-      card.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center">
-          <strong>${m.title}</strong>
-          ${m.active ? '<span class="micro-badge run">运行中</span>' : ''}
-        </div>
-        <div style="color:var(--fg-2);line-height:1.5">${m.body}</div>
-      `;
-      if (m.actions && m.actions.length) {
-        const list = document.createElement('div');
-        list.className = 'agent-quick-list';
-        m.actions.forEach((a) => {
-          const b = document.createElement('button');
-          b.className = 'btn btn-surface';
-          b.style.height = '24px';
-          b.textContent = a.label;
-          b.addEventListener('click', () => runAgentCommand(a.cmd));
-          list.appendChild(b);
-        });
-        card.appendChild(list);
-      }
-      el.agentFeed.appendChild(card);
-    });
-  }
-
-  function runAgentCommand(cmd) {
-    if (cmd === 'run-queue') {
-      startRunningHubQueue();
-    } else if (cmd === 'demo-safety') {
-      applyScenario('safety');
-    } else if (cmd === 'undo-agent') {
-      const prop = state.layers.find((l) => l.id === 'layer-ai-prop');
-      if (prop) prop.agentActive = false;
-      showToast('已独立撤销助手本轮改动，保留你的全部手修笔触');
-      renderAll();
-    }
-  }
-
-  /* ------------------------------------------------------------------------
-     RunningHub 串行流式队列（诚实并发=1，默认经济档 N=2）
-     ------------------------------------------------------------------------ */
-  function startRunningHubQueue() {
-    if (state.protectionConflict) {
-      showToast('命中 2 级保护裁决，无法发起生成');
-      return;
-    }
-    stopQueueTimers();
-    state.hudMode = 'queue';
-    state.hudCollapsed = false;
-    state.queue.running = true;
+    clearQueueTimers();
+    pushUndo('生成 2 版候选');
+    state.stage = 'generating';
+    state.viewMode = '2d';
+    state.alert = null;
     state.queue.c1Ready = false;
     state.queue.c2Ready = false;
     state.queue.progress = 18;
-    state.queue.baseRev = state.docRev;
-    state.review.activeCandidate = 'orig';
+    state.aiResult.preview = 'c1';
+    state.aiResult.compBrushActive = false;
+    E.resetCompWeight('c1');
+    renderAll();
+
+    // 流式进度：先出第 1 版立刻上画布，再出第 2 版
+    state.queue.timers.push(
+      setTimeout(() => {
+        state.queue.progress = 55;
+        state.queue.c1Ready = true;
+        state.aiResult.preview = 'c1';
+        renderAll();
+      }, 900)
+    );
+    state.queue.timers.push(
+      setTimeout(() => {
+        state.queue.progress = 100;
+        state.queue.c2Ready = true;
+        state.stage = 'review';
+        renderAll();
+        showToast('2 版方案已生成，可切换对比或用局部拼合画笔融合');
+      }, 2000)
+    );
+  }
+
+  function stopRemainingAndUseFirst() {
+    clearQueueTimers();
+    state.queue.c1Ready = true;
+    state.queue.c2Ready = false;
+    state.stage = 'review';
+    state.aiResult.preview = 'c1';
+    renderAll();
+    showToast('已保留第 1 版并取消剩余排队');
+  }
+
+  function applyAiToLayer() {
+    pushUndo('确认放入图层');
+    const chosen = state.aiResult.preview;
+    state.aiResult.adopted = chosen;
+    state.aiResult.applied = true;
+    state.aiResult.compBrushActive = false;
     state.mask.showOverlay = false;
+    state.stage = 'done';
+    state.activeTool = 'move';
+    state.alert = null;
 
-    const prop = state.layers.find((l) => l.id === 'layer-ai-prop');
-    if (prop) prop.agentActive = true;
-    renderAll();
+    const label =
+      chosen === 'c1'
+        ? '右侧街灯与邦布'
+        : chosen === 'c2'
+        ? '右侧能量信标'
+        : '右侧拼合方案（街灯+光效）';
+    const thumb = chosen === 'c2' ? 'assets/cand-2-beacon.jpg' : 'assets/cand-1-street.jpg';
 
-    // 模拟 RunningHub 串行流式：1.1s 首张就绪立刻可看可刷，2.6s 第二张到达
-    state.queue.timer1 = setTimeout(() => {
-      state.queue.c1Ready = true;
-      state.queue.progress = 55;
-      state.review.activeCandidate = 'c1';
-      showToast('候选 1 已就绪（可在选区原地预览或拉 A/B 卷帘，候选 2 串行排队中）');
-      renderAll();
-    }, 1100);
-
-    state.queue.timer2 = setTimeout(() => {
-      state.queue.c2Ready = true;
-      state.queue.running = false;
-      state.queue.progress = 100;
-      if (prop) prop.agentActive = false;
-      if (state.docRev > state.queue.baseRev) {
-        state.lateBanner = { baseRev: `r${state.queue.baseRev}` };
-        state.hudMode = 'compose';
-      } else {
-        state.hudMode = 'review';
-      }
-      renderAll();
-    }, 2600);
-  }
-
-  function stopRunningHubQueue() {
-    stopQueueTimers();
-    state.queue.running = false;
-    const prop = state.layers.find((l) => l.id === 'layer-ai-prop');
-    if (prop) prop.agentActive = false;
-    if (state.queue.c1Ready) {
-      state.hudMode = 'review';
-      showToast('已停止剩余排队任务，保留已就绪的候选 1');
+    const existing = state.layers.find((l) => l.id === 'ai-insert');
+    if (existing) {
+      existing.name = label;
+      existing.thumb = thumb;
+      existing.visible = true;
+      existing.offsetX = 0;
+      existing.offsetY = 0;
+      existing.needsRefuse = false;
+      existing.subText = 'AI 植入 · 与原片长枪遮挡联动';
     } else {
-      state.hudMode = 'compose';
-      showToast('已取消队列任务，原片与手修保持完整');
+      // 插入到 3D 前景层之下、原片底图之上
+      const baseIdx = state.layers.findIndex((l) => l.id === 'base');
+      const newLayer = {
+        id: 'ai-insert',
+        name: label,
+        kind: 'ai',
+        visible: true,
+        opacity: 100,
+        blendMode: 'normal',
+        thumb,
+        offsetX: 0,
+        offsetY: 0,
+        shadowVisible: true,
+        expanded: false,
+        needsRefuse: false,
+        subText: 'AI 植入 · 含可开关地面反光',
+      };
+      state.layers.splice(Math.max(0, baseIdx), 0, newLayer);
     }
+    state.selectedLayerId = 'ai-insert';
+    showToast(`已生成独立图层「${label}」，可继续加 3D 前景或直接导出`);
     renderAll();
   }
 
-  function stopQueueTimers() {
-    clearTimeout(state.queue.timer1);
-    clearTimeout(state.queue.timer2);
+  function enter3DMode() {
+    state.emptyDoc = false;
+    state.viewMode = '3d';
+    state.sidecarPreview = null;
+    state.compare.enabled = false;
+    state.alert = null;
+    renderAll();
   }
 
-  function simulatePasteReference() {
-    if (state.references.length >= 6) {
-      showToast('参考托盘已达 M0-A 建议上限（6 张）');
+  function place3DPropToCanvas() {
+    pushUndo('放置 3D 前景反光锥');
+    state.prop3d.added = true;
+    state.viewMode = '2d';
+    state.stage = state.aiResult.applied ? 'done' : state.stage;
+
+    const blurLabel = state.prop3d.dofBlur >= 4.5 ? '柔焦前散景' : state.prop3d.dofBlur >= 1.5 ? '轻度景深' : '清晰对焦';
+    const existing = state.layers.find((l) => l.id === 'fg-3d-cone');
+    if (existing) {
+      existing.visible = true;
+      existing.shadowVisible = state.prop3d.shadowSplit;
+      existing.subText = `3D 前景 · ${blurLabel}`;
+    } else {
+      state.layers.unshift({
+        id: 'fg-3d-cone',
+        name: '前景反光锥',
+        kind: '3d',
+        visible: true,
+        opacity: 100,
+        blendMode: 'normal',
+        thumb: 'assets/fg-cone.png',
+        expanded: false,
+        shadowVisible: state.prop3d.shadowSplit,
+        subText: `3D 前景 · ${blurLabel}`,
+      });
+    }
+    state.selectedLayerId = 'fg-3d-cone';
+    showToast('已将 3D 前景反光锥放入顶层，点击右上角「导出」即可完成作品');
+    renderAll();
+  }
+
+  function addEnergyFxLayer() {
+    if (state.layers.some((l) => l.id === 'fx-energy')) {
+      state.selectedLayerId = 'fx-energy';
+      renderAll();
       return;
     }
-    const idx = state.references.length + 1;
-    state.references.push({
-      id: `ref-${Date.now()}`,
-      name: `剪贴板粗框截图_${idx}.png`,
-      color: '#344156',
-      accent: '#78b4e8',
-      intent: 'extract',
-      role: '主体',
-      strength: '优先',
-      target: '当前选区',
-      cropScope: '局部框选',
-      egress: '已允许外发',
-      conflict: false,
+    pushUndo('添加能量特效层');
+    const baseIdx = state.layers.findIndex((l) => l.id === 'base');
+    state.layers.splice(Math.max(0, baseIdx), 0, {
+      id: 'fx-energy',
+      name: '长枪缠绕能量特效',
+      kind: 'fx',
+      visible: true,
+      opacity: 92,
+      blendMode: 'screen',
+      bodyVisible: true,
+      lightVisible: true,
+      expanded: true,
+      subText: '复合特效 · 本体与环境光独立开关',
     });
-    state.pasteUndoBanner = true;
-    setTimeout(() => {
-      state.pasteUndoBanner = false;
-      renderViewportOverlays();
-    }, 3400);
+    state.selectedLayerId = 'fx-energy';
+    showToast('已添加能量特效层，可在图层下单独开关「环境反光」');
     renderAll();
   }
 
-  function handleLight3DCommit() {
-    const l3 = state.light3d;
-    if (l3.channel === 'B') {
-      const fg = state.layers.find((l) => l.id === 'layer-3d-fg');
-      if (fg) {
-        fg.visible = true;
-        fg.shadowVisible = l3.shadowSplit;
-        fg.meta = `36×24mm · ${l3.focalMm}mm · ${l3.dofEnabled ? `DOF f/${l3.fStop}` : 'DOF 关'} · ${l3.shadowSplit ? '影体分离' : '烘焙简易影'}`;
-      }
-      state.viewMode = '2d';
-      state.selectedLayerId = 'layer-3d-fg';
-      showToast('已通过通道 B 落入图像文档（附带随行通道包与真实世界相机元数据）');
-      renderAll();
-    } else {
-      if (state.references.length < 6) {
-        state.references.push({
-          id: `ref-3d-${Date.now()}`,
-          name: l3.channel === 'A-strict' ? '3D商品严保深度.png' : '3D粗模结构参考.png',
-          color: '#465266',
-          accent: '#c8d6ea',
-          intent: 'geom-only',
-          role: '结构',
-          strength: l3.channel === 'A-strict' ? '必保' : '优先',
-          target: '当前选区',
-          cropScope: '整图',
-          egress: '已允许外发',
-          conflict: false,
-        });
-      }
-      state.viewMode = '2d';
-      state.hudMode = 'compose';
-      state.hudCollapsed = false;
-      showToast(l3.channel === 'A-strict' ? '已按「商业严保」送入参考托盘（锁商品结构与 Logo）' : '已将 3D 粗模与深度图送入参考托盘');
-      renderAll();
-    }
-  }
-
-  function cycleCandidate(dir) {
-    const order = ['orig', 'c1', 'c2'];
-    if (state.review.lineageLocked) order.push('comp');
-    const idx = order.indexOf(state.review.activeCandidate);
-    state.review.activeCandidate = order[(idx + dir + order.length) % order.length];
-    renderAll();
-  }
-
-  function labelCand(id) {
-    return id === 'c1' ? '候选 1' : id === 'c2' ? '候选 2' : id === 'comp' ? '拼装稿' : '原片';
-  }
-
-  /* ------------------------------------------------------------------------
-     10 态完整交互矩阵一键切换（同时支持自然手操触发）
-     ------------------------------------------------------------------------ */
-  function applyScenario(id) {
-    stopQueueTimers();
-    state.scenario = id;
+  function resetToCleanStart() {
+    clearQueueTimers();
+    E.clearMask();
+    E.applyPresetSpearProtection();
+    E.resetCompWeight('c1');
+    state.demoName = '标准创作流程';
     state.emptyDoc = false;
     state.viewMode = '2d';
-    state.protectionConflict = false;
-    state.driftMode = false;
-    state.driftOverlay = false;
-    state.lateBanner = null;
-    state.shiftBanner = false;
-    state.bakedMoveWarn = false;
-    state.hudCollapsed = false;
-    state.wipe.enabled = false;
-    state.diagnostic = 'rgb';
-    state.activeSidecarPreview = null;
-    state.review.compBrushActive = false;
-    state.queue.running = false;
-    const prop = state.layers.find((l) => l.id === 'layer-ai-prop');
-    const sh = state.layers.find((l) => l.id === 'layer-est-shadow');
-    if (prop) { prop.agentActive = false; prop.offsetX = 0; prop.offsetY = 0; }
-    if (sh) { sh.shifted = false; sh.visible = true; }
+    state.stage = 'select';
+    state.activeTool = 'select-add';
+    state.inspect = 'rgb';
+    state.sidecarPreview = null;
+    state.compare.enabled = false;
+    state.alert = null;
+    state.mask.hasSelection = false;
+    state.mask.protectEnabled = true;
+    state.mask.showOverlay = true;
+    state.references = REF_LIBRARY.map((r) => ({ ...r }));
+    state.aiResult = {
+      preview: 'c1',
+      adopted: 'c1',
+      applied: false,
+      compBrushActive: false,
+      compPaintTarget: 'c2',
+      compBrushRadius: 56,
+    };
+    state.prop3d = {
+      added: false,
+      x: 158,
+      y: 650,
+      scale: 0.96,
+      dofBlur: 5.5,
+      plateOpacity: 68,
+      edgeBg: 'plate',
+      shadowSplit: true,
+      mode: 'transparent',
+    };
+    state.layers = [
+      {
+        id: 'base',
+        name: '原片底图 · 漫展场照',
+        kind: 'base',
+        visible: true,
+        opacity: 100,
+        blendMode: 'normal',
+        thumb: 'assets/base-plate.jpg',
+        locked: true,
+        subText: '原始实拍 · 五官与长枪已保护',
+      },
+    ];
+    state.selectedLayerId = 'base';
+    renderAll();
+  }
 
-    document.querySelectorAll('.proto-chip').forEach((c) => {
-      c.setAttribute('aria-pressed', String(c.dataset.scenario === id));
-    });
-
-    if (id === 'normal') {
-      state.hudMode = 'compose';
-      state.mask.showOverlay = true;
-      state.activeTool = 'lasso';
-    } else if (id === 'empty') {
-      state.emptyDoc = true;
-      state.hudMode = 'compose';
-    } else if (id === 'queue') {
-      state.hudMode = 'queue';
-      state.queue.running = true;
-      state.queue.c1Ready = true;
-      state.queue.c2Ready = false;
-      state.queue.progress = 56;
-      state.review.activeCandidate = 'c1';
-      state.mask.showOverlay = false;
-      if (prop) prop.agentActive = true;
-    } else if (id === 'review') {
-      state.hudMode = 'review';
-      state.queue.c1Ready = true;
-      state.queue.c2Ready = true;
-      state.review.activeCandidate = 'comp';
-      state.review.compBrushActive = true;
-      state.review.compSource = 'c1';
-      state.review.lineageLocked = true;
-      state.review.usedSources = new Set(['c1', 'c2']);
-      state.wipe.enabled = true;
-      state.wipe.ratio = 0.56;
-      state.mask.showOverlay = false;
-      // 预涂一笔示例拼装，创作者仍可继续自由涂抹
-      R.paintCompMask(554, 378, 42, 'c1', 'body');
-    } else if (id === 'protection') {
-      state.hudMode = 'compose';
-      state.mask.showOverlay = true;
-      state.protectionConflict = true;
-    } else if (id === 'safety') {
-      state.hudMode = 'safety';
-      state.mask.showOverlay = false;
-    } else if (id === 'late') {
-      state.hudMode = 'compose';
-      state.mask.showOverlay = false;
-      state.docRev = 15;
-      state.manualPaintStrokes = [
-        { points: [{ x: 185, y: 220 }, { x: 218, y: 205 }, { x: 248, y: 214 }], width: 5, color: '#f3d49b' },
-      ];
-      state.lateBanner = { baseRev: 'r12' };
-    } else if (id === 'drift') {
-      state.hudMode = 'review';
-      state.queue.c1Ready = true;
-      state.queue.c2Ready = true;
-      state.review.activeCandidate = 'c2';
-      state.driftMode = true;
-      state.driftOverlay = true;
-      state.mask.showOverlay = false;
-    } else if (id === 'shift') {
-      state.hudMode = 'compose';
-      state.mask.showOverlay = false;
-      state.activeTool = 'move';
-      state.selectedLayerId = 'layer-ai-prop';
-      if (prop) { prop.offsetX = -34; prop.offsetY = -12; }
-      if (sh) sh.shifted = true;
-      state.shiftBanner = true;
-    } else if (id === 'light3d') {
-      state.viewMode = '3d';
-      state.light3d.channel = 'B';
-      state.light3d.showPlate = true;
-      state.light3d.dofEnabled = true;
-    }
-
+  function loadCompletedShowcase() {
+    resetToCleanStart();
+    state.demoName = '完整成品预览';
+    E.applyPresetRightZone();
+    E.applyPresetSpearProtection();
+    state.mask.hasSelection = true;
+    state.mask.showOverlay = false;
+    state.aiResult.preview = 'c1';
+    state.aiResult.adopted = 'c1';
+    state.aiResult.applied = true;
+    state.stage = 'done';
+    state.activeTool = 'move';
+    state.layers = [
+      {
+        id: 'fg-3d-cone',
+        name: '前景反光锥',
+        kind: '3d',
+        visible: true,
+        opacity: 100,
+        blendMode: 'normal',
+        thumb: 'assets/fg-cone.png',
+        expanded: false,
+        shadowVisible: true,
+        subText: '3D 前景 · 柔焦前散景',
+      },
+      {
+        id: 'ai-insert',
+        name: '右侧街灯与邦布',
+        kind: 'ai',
+        visible: true,
+        opacity: 100,
+        blendMode: 'normal',
+        thumb: 'assets/cand-1-street.jpg',
+        offsetX: 0,
+        offsetY: 0,
+        shadowVisible: true,
+        expanded: false,
+        needsRefuse: false,
+        subText: 'AI 植入 · 含可开关地面反光',
+      },
+      {
+        id: 'base',
+        name: '原片底图 · 漫展场照',
+        kind: 'base',
+        visible: true,
+        opacity: 100,
+        blendMode: 'normal',
+        thumb: 'assets/base-plate.jpg',
+        locked: true,
+        subText: '原始实拍 · 五官与长枪已保护',
+      },
+    ];
+    state.prop3d.added = true;
+    state.selectedLayerId = 'ai-insert';
     renderAll();
   }
 
   /* ------------------------------------------------------------------------
-     画布真实交互（绘制多段轨迹 / Holdout 切边 / Comping Brush / 移动 V / 3D 拖拽 / 放大镜）
+     AI 助手一键自动演示（与创作者手操 100% 共用同一套图层和蒙版）
      ------------------------------------------------------------------------ */
-  let pointerState = null;
+  function runAiAutopilot(fullWith3D = false) {
+    state.agentOpen = true;
+    state.emptyDoc = false;
+    $('agent-pulse-dot').hidden = false;
 
-  function canvasPoint(e) {
-    const rect = el.canvas.getBoundingClientRect();
-    return {
-      x: ((e.clientX - rect.left) / rect.width) * R.W,
-      y: ((e.clientY - rect.top) / rect.height) * R.H,
+    const userText = fullWith3D
+      ? '帮我做一整套漫展半合成：右侧加蓝白路牌和邦布，左下再加个虚焦反光锥'
+      : '帮我在右侧空地加上蓝白街灯路牌和邦布，别动人物和前景长枪';
+    state.chat.push({ role: 'user', text: userText });
+    state.chat.push({
+      role: 'ai',
+      text: '收到！我先框好右侧空地并锁定人物面部与前景长枪，然后用参考图生成两版方案。每一步都会直接落在你的画布上，随时可以手动微调。',
+    });
+    renderAll();
+
+    // 第 1 拍：选区 + 保护
+    setTimeout(() => {
+      E.applyPresetRightZone();
+      E.applyPresetSpearProtection();
+      state.mask.hasSelection = true;
+      state.mask.showOverlay = true;
+      state.stage = 'compose';
+      state.viewMode = '2d';
+      renderAll();
+    }, 550);
+
+    // 第 2 拍：开始流式生成
+    setTimeout(() => {
+      startGenerate();
+    }, 1250);
+
+    // 第 3 拍：落层并汇报结果
+    setTimeout(() => {
+      applyAiToLayer();
+      if (fullWith3D) {
+        place3DPropToCanvas();
+        state.chat.push({
+          role: 'ai',
+          text: '全部完成！右侧已植入「街灯与邦布」，左下也放好了柔和虚焦的「3D 前景反光锥」。你可以直接点上方「对比原片」看前后效果，或直接点击「导出」下载成片。',
+          actionButtons: [
+            { label: '拉帘对比原片', fn: () => { state.compare.enabled = true; renderAll(); } },
+            { label: '打开导出成片', fn: () => openExportModal() },
+          ],
+        });
+      } else {
+        state.chat.push({
+          role: 'ai',
+          text: '右侧街灯与邦布已放入独立图层！人物与前景长枪像素零改动。接下来你可以点「加 3D 前景反光锥」增强画面纵深，或直接导出。',
+          actionButtons: [
+            { label: '去加 3D 虚焦反光锥', fn: () => enter3DMode() },
+            { label: '直接导出成片', fn: () => openExportModal() },
+          ],
+        });
+      }
+      $('agent-pulse-dot').hidden = true;
+      renderAll();
+    }, 3550);
+  }
+
+  /* ------------------------------------------------------------------------
+     导出弹窗
+     ------------------------------------------------------------------------ */
+  function openExportModal() {
+    state.exportModalOpen = true;
+    $('export-modal-backdrop').hidden = false;
+    const prevCanvas = $('export-preview-canvas');
+    E.renderExportPreview(prevCanvas, state);
+
+    const visibleLayers = state.layers.filter((l) => l.visible);
+    $('export-layer-count').textContent = `${visibleLayers.length} 个可见图层`;
+    $('export-summary-list').innerHTML = visibleLayers
+      .map(
+        (l) =>
+          `<div style="display:flex;justify-content:space-between;gap:8px"><span>${l.name}</span><span style="color:var(--fg-3)">${l.opacity}%</span></div>`
+      )
+      .join('');
+  }
+
+  function closeExportModal() {
+    state.exportModalOpen = false;
+    $('export-modal-backdrop').hidden = true;
+  }
+
+  /* ------------------------------------------------------------------------
+     渲染各核心区块
+     ------------------------------------------------------------------------ */
+  function syncLayoutTier() {
+    let w = window.innerWidth;
+    if (state.widthMode !== 'full') {
+      w = Number(state.widthMode);
+      workbenchEl.classList.add('is-sim-frame');
+      workbenchEl.style.width = `${w}px`;
+    } else {
+      workbenchEl.classList.remove('is-sim-frame');
+      workbenchEl.style.width = '100%';
+    }
+
+    state.tier = w < 1140 ? 'narrow' : w < 1360 ? 'medium' : 'wide';
+    workbenchEl.setAttribute('data-tier', state.tier);
+
+    // 1024px 窄屏时右侧图层坞与 AI 助手自动互斥让位，确保画布始终宽敞 (>= 540px)
+    const rightDock = $('right-dock');
+    const agentPanel = $('agent-panel');
+    const restoreBtn = $('btn-narrow-restore');
+
+    if (state.tier === 'narrow') {
+      if (state.agentOpen) {
+        rightDock.hidden = true;
+        agentPanel.hidden = false;
+        restoreBtn.hidden = false;
+        $('narrow-restore-label').textContent = '图层与属性';
+      } else {
+        rightDock.hidden = !state.dockOpen;
+        agentPanel.hidden = true;
+        restoreBtn.hidden = !rightDock.hidden;
+        $('narrow-restore-label').textContent = '图层与属性';
+      }
+    } else {
+      rightDock.hidden = false;
+      agentPanel.hidden = !state.agentOpen;
+      restoreBtn.hidden = true;
+    }
+
+    const vpW = Math.round($('viewport-col').getBoundingClientRect().width);
+    $('status-vp').textContent = `视口 ${vpW}px`;
+
+    // 精确按 3:2 原片比例自适应居中填充舞台，绝不在高屏或窄屏拉伸变形
+    const stageRect = $('canvas-stage').getBoundingClientRect();
+    const availW = Math.max(240, stageRect.width - 36);
+    const availH = Math.max(160, stageRect.height - 16);
+    const aspect = E.W / E.H;
+    let fw = availW;
+    let fh = fw / aspect;
+    if (fh > availH) {
+      fh = availH;
+      fw = fh * aspect;
+    }
+    photoFrame.style.width = `${Math.floor(fw)}px`;
+    photoFrame.style.height = `${Math.floor(fh)}px`;
+  }
+
+  function renderTopAndStepper() {
+    $('btn-mode-2d').setAttribute('aria-pressed', String(state.viewMode === '2d'));
+    $('btn-mode-3d').setAttribute('aria-pressed', String(state.viewMode === '3d'));
+    $('btn-compare').setAttribute('aria-pressed', String(state.compare.enabled));
+    $('btn-toggle-agent').setAttribute('aria-pressed', String(state.agentOpen));
+    $('btn-undo').disabled = state.history.length === 0;
+    $('btn-redo').disabled = state.redoStack.length === 0;
+    $('btn-export').disabled = state.emptyDoc;
+
+    // 检查按钮文案
+    const inspectNames = {
+      rgb: '检查',
+      r: '红通道',
+      g: '绿通道',
+      b: '蓝通道',
+      a: '蒙版 Alpha',
+      ruby: '红罩检视',
+    };
+    $('inspect-label').textContent = state.loupe.enabled
+      ? '放大镜'
+      : state.sidecarPreview === 'depth'
+      ? '深度图'
+      : state.sidecarPreview === 'normal'
+      ? '法线图'
+      : inspectNames[state.inspect];
+
+    $('demo-current-label').textContent = `演示剧本 · ${state.demoName}`;
+
+    // 4 步轻盈进度导航
+    const stepIdx =
+      state.viewMode === '3d' || state.stage === 'done'
+        ? 4
+        : state.stage === 'review'
+        ? 3
+        : state.stage === 'compose' || state.stage === 'generating' || state.stage === 'safety'
+        ? 2
+        : 1;
+
+    const steps = [
+      { n: 1, label: '圈选区域', done: state.mask.hasSelection || state.aiResult.applied },
+      { n: 2, label: '参考与生成', done: state.stage === 'review' || state.aiResult.applied },
+      { n: 3, label: '挑版落层', done: state.aiResult.applied },
+      { n: 4, label: '3D 前景与导出', done: state.prop3d.added && state.aiResult.applied },
+    ];
+
+    $('flow-steps').innerHTML = steps
+      .map((s) => {
+        const cls = s.n === stepIdx ? 'is-active' : s.done ? 'is-done' : '';
+        const badge = s.done && s.n !== stepIdx ? ico('check', 11) : s.n;
+        return `<button class="flow-step ${cls}" data-jump-step="${s.n}">
+          <span class="flow-step-num">${badge}</span>
+          <span class="flow-step-text">${s.label}</span>
+        </button>`;
+      })
+      .join('');
+
+    $('flow-steps').querySelectorAll('[data-jump-step]').forEach((btn) => {
+      btn.onclick = () => {
+        const n = Number(btn.dataset.jumpStep);
+        state.emptyDoc = false;
+        if (n === 1) {
+          state.viewMode = '2d';
+          state.stage = 'select';
+          state.mask.showOverlay = true;
+          state.activeTool = 'select-add';
+        } else if (n === 2) {
+          state.viewMode = '2d';
+          if (!state.mask.hasSelection) {
+            E.applyPresetRightZone();
+            if (state.mask.protectEnabled) E.applyPresetSpearProtection();
+            state.mask.hasSelection = true;
+          }
+          state.mask.showOverlay = true;
+          state.stage = 'compose';
+        } else if (n === 3) {
+          state.viewMode = '2d';
+          if (!state.mask.hasSelection) {
+            E.applyPresetRightZone();
+            if (state.mask.protectEnabled) E.applyPresetSpearProtection();
+            state.mask.hasSelection = true;
+          }
+          state.queue.c1Ready = true;
+          state.queue.c2Ready = true;
+          state.stage = 'review';
+        } else if (n === 4) {
+          enter3DMode();
+          return;
+        }
+        renderAll();
+      };
+    });
+  }
+
+  function renderToolRail() {
+    let html = '';
+    let lastGroup = 1;
+    for (const t of TOOLS) {
+      if (t.group !== lastGroup) {
+        html += '<div class="rail-divider"></div>';
+        lastGroup = t.group;
+      }
+      const active = state.activeTool === t.id && state.viewMode === '2d';
+      html += `<button class="tool-btn" data-tool="${t.id}" aria-pressed="${active}" title="${t.label}">
+        ${ico(t.icon, 18)}
+      </button>`;
+    }
+    $('tool-rail').innerHTML = html;
+    $('tool-rail').querySelectorAll('[data-tool]').forEach((btn) => {
+      btn.onclick = () => {
+        state.activeTool = btn.dataset.tool;
+        if (state.activeTool === 'select-add' || state.activeTool === 'select-protect') {
+          state.viewMode = '2d';
+          state.mask.showOverlay = true;
+          if (state.stage === 'done') state.stage = 'compose';
+        }
+        renderAll();
+      };
+    });
+  }
+
+  function renderContextBar() {
+    const el = $('ctxbar');
+
+    // 模式 A：3D 道具视口上下文选项（极简 4 项）
+    if (state.viewMode === '3d') {
+      const fLabel =
+        state.prop3d.dofBlur >= 7
+          ? 'f/1.4 强虚焦'
+          : state.prop3d.dofBlur >= 4
+          ? 'f/1.8 柔焦'
+          : state.prop3d.dofBlur >= 1.5
+          ? 'f/2.8 轻虚'
+          : 'f/8 清晰';
+      el.innerHTML = `
+        <div class="ctxbar-group">
+          <label class="slider-field">
+            <span>照片底图</span>
+            <input type="range" id="ctl-plate-op" min="0" max="100" value="${state.prop3d.plateOpacity}" />
+            <span class="slider-val mono">${state.prop3d.plateOpacity}%</span>
+          </label>
+          <span class="v-sep"></span>
+          <label class="slider-field">
+            <span>景深虚化</span>
+            <input type="range" id="ctl-dof" min="0" max="10" step="0.5" value="${state.prop3d.dofBlur}" />
+            <span class="slider-val">${fLabel}</span>
+          </label>
+          <span class="v-sep"></span>
+          <label class="slider-field">
+            <span>大小</span>
+            <input type="range" id="ctl-cone-scale" min="60" max="140" value="${Math.round(state.prop3d.scale * 100)}" />
+            <span class="slider-val mono">${Math.round(state.prop3d.scale * 100)}%</span>
+          </label>
+        </div>
+        <div class="ctxbar-group">
+          <div class="seg-inline" role="group" aria-label="透明边缘检查背景">
+            <button class="seg-inline-btn" data-edgebg="plate" aria-pressed="${state.prop3d.edgeBg === 'plate'}">原图</button>
+            <button class="seg-inline-btn" data-edgebg="black" aria-pressed="${state.prop3d.edgeBg === 'black'}">黑底</button>
+            <button class="seg-inline-btn" data-edgebg="white" aria-pressed="${state.prop3d.edgeBg === 'white'}">白底</button>
+          </div>
+          <button class="btn btn-primary btn-sm" id="btn-ctx-place-3d">
+            ${ico('check', 14)}
+            <span>放回 2D 画面</span>
+          </button>
+        </div>
+      `;
+      $('ctl-plate-op').oninput = (ev) => {
+        state.prop3d.plateOpacity = Number(ev.target.value);
+        renderContextBar();
+        renderCanvasOnly();
+      };
+      $('ctl-dof').oninput = (ev) => {
+        state.prop3d.dofBlur = Number(ev.target.value);
+        renderContextBar();
+        renderCanvasOnly();
+      };
+      $('ctl-cone-scale').oninput = (ev) => {
+        state.prop3d.scale = Number(ev.target.value) / 100;
+        renderContextBar();
+        renderCanvasOnly();
+      };
+      el.querySelectorAll('[data-edgebg]').forEach((b) => {
+        b.onclick = () => {
+          state.prop3d.edgeBg = b.dataset.edgebg;
+          renderContextBar();
+          renderCanvasOnly();
+        };
+      });
+      $('btn-ctx-place-3d').onclick = place3DPropToCanvas;
+      return;
+    }
+
+    // 模式 B：局部拼合画笔激活态
+    if (state.stage === 'review' && state.aiResult.compBrushActive) {
+      el.innerHTML = `
+        <div class="ctxbar-group">
+          <span style="font-weight:600;color:var(--fg)">局部拼合画笔</span>
+          <span style="color:var(--fg-2)">直接在画布右侧涂抹，把选中方案局部刷入画面</span>
+          <span class="v-sep"></span>
+          <div class="seg-inline">
+            <button class="seg-inline-btn" data-pt="c1" aria-pressed="${state.aiResult.compPaintTarget === 'c1'}">刷入方案 1（街灯/邦布）</button>
+            <button class="seg-inline-btn" data-pt="c2" aria-pressed="${state.aiResult.compPaintTarget === 'c2'}">刷入方案 2（能量信标）</button>
+          </div>
+          <label class="slider-field">
+            <span>笔刷大小</span>
+            <input type="range" id="ctl-comp-radius" min="20" max="110" value="${state.aiResult.compBrushRadius}" />
+            <span class="slider-val mono">${state.aiResult.compBrushRadius}px</span>
+          </label>
+        </div>
+        <div class="ctxbar-group">
+          <button class="btn btn-ghost btn-sm" id="btn-exit-comp-brush">退出画笔</button>
+        </div>
+      `;
+      el.querySelectorAll('[data-pt]').forEach((b) => {
+        b.onclick = () => {
+          state.aiResult.compPaintTarget = b.dataset.pt;
+          renderContextBar();
+        };
+      });
+      $('ctl-comp-radius').oninput = (ev) => {
+        state.aiResult.compBrushRadius = Number(ev.target.value);
+        renderContextBar();
+      };
+      $('btn-exit-comp-brush').onclick = () => {
+        state.aiResult.compBrushActive = false;
+        renderAll();
+      };
+      return;
+    }
+
+    // 模式 C：移动图层工具态
+    if (state.activeTool === 'move') {
+      el.innerHTML = `
+        <div class="ctxbar-group">
+          <span style="font-weight:600;color:var(--fg)">移动图层</span>
+          <span style="color:var(--fg-2)">可在画布中直接拖动当前选中图层（拖动 AI 植入层会自动检测是否需要重融光影）</span>
+        </div>
+        <div class="ctxbar-group">
+          <button class="btn btn-surface btn-sm" id="btn-back-to-mask">切回涂抹选区</button>
+        </div>
+      `;
+      $('btn-back-to-mask').onclick = () => {
+        state.activeTool = 'select-add';
+        state.mask.showOverlay = true;
+        renderAll();
+      };
+      return;
+    }
+
+    // 默认 2D 选区与保护态（极简 3 个直觉控件）
+    el.innerHTML = `
+      <div class="ctxbar-group">
+        <div class="seg-inline" role="group" aria-label="蒙版画笔模式">
+          <button class="seg-inline-btn" data-mtool="select-add" aria-pressed="${state.activeTool !== 'select-protect'}">
+            ${ico('lasso', 14)} 涂抹添加区
+          </button>
+          <button class="seg-inline-btn is-protect" data-mtool="select-protect" aria-pressed="${state.activeTool === 'select-protect'}">
+            ${ico('shield', 14)} 保护前景遮挡
+          </button>
+        </div>
+        <span class="v-sep"></span>
+        <label class="slider-field">
+          <span>笔刷大小</span>
+          <input type="range" id="ctl-brush-r" min="16" max="96" value="${state.mask.brushRadius}" />
+          <span class="slider-val mono">${state.mask.brushRadius}px</span>
+        </label>
+        <span class="v-sep"></span>
+        <label class="slider-field">
+          <span>边缘过渡</span>
+          <input type="range" id="ctl-feather" min="0" max="36" value="${state.mask.feather}" />
+          <span class="slider-val">${state.mask.feather === 0 ? '硬边' : state.mask.feather + 'px'}</span>
+        </label>
+      </div>
+      <div class="ctxbar-group">
+        <button class="btn btn-ghost btn-sm" id="btn-toggle-mask-vis" aria-pressed="${state.mask.showOverlay}">
+          ${ico(state.mask.showOverlay ? 'eye' : 'eye-off', 14)}
+          <span>${state.mask.showOverlay ? '显示选区' : '隐藏选区'}</span>
+        </button>
+        <button class="btn btn-ghost btn-sm" id="btn-clear-mask">清空选区</button>
+      </div>
+    `;
+    el.querySelectorAll('[data-mtool]').forEach((b) => {
+      b.onclick = () => {
+        state.activeTool = b.dataset.mtool;
+        state.mask.showOverlay = true;
+        renderAll();
+      };
+    });
+    $('ctl-brush-r').oninput = (ev) => {
+      state.mask.brushRadius = Number(ev.target.value);
+      renderContextBar();
+    };
+    $('ctl-feather').oninput = (ev) => {
+      state.mask.feather = Number(ev.target.value);
+      renderContextBar();
+      renderCanvasOnly();
+    };
+    $('btn-toggle-mask-vis').onclick = () => {
+      state.mask.showOverlay = !state.mask.showOverlay;
+      renderContextBar();
+      renderCanvasOnly();
+    };
+    $('btn-clear-mask').onclick = () => {
+      E.clearMask();
+      state.mask.hasSelection = false;
+      state.stage = 'select';
+      renderAll();
     };
   }
 
-  el.canvas.addEventListener('pointerdown', (e) => {
-    if (state.emptyDoc) return;
-    const pt = canvasPoint(e);
-    el.canvas.setPointerCapture(e.pointerId);
+  function renderActionDock() {
+    const wrap = $('action-dock-wrap');
+    const dock = $('action-dock');
 
+    if (state.emptyDoc) {
+      wrap.hidden = true;
+      return;
+    }
+    wrap.hidden = false;
+
+    // 3D 道具模式：给出非常简洁的双模式选择 + 一键落图
     if (state.viewMode === '3d') {
-      pointerState = { kind: 'drag-3d', startX: pt.x, startY: pt.y, origX: state.light3d.propX, origY: state.light3d.propY };
+      dock.innerHTML = `
+        <div class="dock-body">
+          <div class="dock-row">
+            <div class="dock-hint-text">
+              ${ico('box', 16)}
+              <span><strong>前景反光锥</strong> · 拖动画面即可对齐透视，支持直接做虚焦前景或喂给 AI 当结构参考</span>
+            </div>
+            <div style="display:flex;gap:8px">
+              <button class="btn btn-surface btn-sm" id="btn-3d-to-ref">送入 AI 参考栏</button>
+              <button class="btn btn-primary btn-sm" id="btn-3d-commit">
+                ${ico('check', 14)} 放回 2D 画面
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+      $('btn-3d-to-ref').onclick = () => {
+        state.viewMode = '2d';
+        if (!state.references.some((r) => r.id === 'ref-3d-cone')) {
+          state.references.push({
+            id: 'ref-3d-cone',
+            name: '3D 反光锥结构图',
+            thumb: 'assets/fg-cone.png',
+            intent: '仅借几何轮廓',
+            egress: true,
+          });
+        }
+        if (!state.mask.hasSelection) {
+          E.applyPresetRightZone();
+          state.mask.hasSelection = true;
+        }
+        state.stage = 'compose';
+        showToast('已导出 3D 几何参考图至底部参考栏');
+        renderAll();
+      };
+      $('btn-3d-commit').onclick = place3DPropToCanvas;
       return;
     }
 
-    if (state.hudMode === 'safety') {
-      const r = state.safetyCropRect;
-      if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) {
-        pointerState = { kind: 'drag-safety', startX: pt.x, startY: pt.y, origX: r.x, origY: r.y };
-        return;
-      }
-    }
-
-    if (state.hudMode === 'review' && state.review.compBrushActive && !state.driftMode) {
-      pointerState = { kind: 'comp-brush' };
-      state.review.activeCandidate = 'comp';
-      state.review.usedSources.add(state.review.compSource);
-      if (state.review.usedSources.size >= 2) state.review.lineageLocked = true;
-      R.paintCompMask(pt.x, pt.y, state.review.brushRadius, state.review.compSource, state.review.compScope);
-      renderAll();
+    // 阶段 1：还没选区（一眼明白第一步干什么！）
+    if (state.stage === 'select') {
+      dock.innerHTML = `
+        <div class="dock-body">
+          <div class="dock-row">
+            <div class="dock-hint-text">
+              ${ico('lasso', 16)}
+              <span><strong>第 1 步</strong>：直接在照片右侧涂抹要添加物体的区域，或一键选中右侧空地</span>
+            </div>
+            <div style="display:flex;gap:8px">
+              <button class="btn btn-surface" id="btn-dock-autopilot">
+                ${ico('sparkles', 14)} 让 AI 帮我做
+              </button>
+              <button class="btn btn-primary" id="btn-dock-auto-select">
+                一键选中右侧空地
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+      $('btn-dock-auto-select').onclick = selectRightZonePreset;
+      $('btn-dock-autopilot').onclick = () => runAiAutopilot(true);
       return;
     }
 
-    if (state.activeTool === 'move') {
-      const sel = state.layers.find((l) => l.id === state.selectedLayerId);
-      if (sel && sel.backfill === 'baked') {
-        state.bakedMoveWarn = true;
-        renderViewportOverlays();
-        return;
-      }
-      if (sel && sel.id === 'layer-ai-prop') {
-        pointerState = { kind: 'move-prop', startX: pt.x, startY: pt.y, origX: sel.offsetX, origY: sel.offsetY };
-        return;
-      }
-    }
+    // 阶段 2：已选好区域 → 挂参考 + 写一句白话 + 生成 2 版
+    if (state.stage === 'compose') {
+      const refsHtml = state.references
+        .map(
+          (r) => `
+          <div class="ref-pill" data-ref-id="${r.id}" title="点击调整这张参考图的用法">
+            <img class="ref-thumb" src="${r.thumb}" alt="${r.name}" />
+            <div class="ref-pill-meta">
+              <span class="ref-pill-name">${r.name}</span>
+              <span class="ref-pill-tag">${r.intent}</span>
+            </div>
+            <button class="ref-remove" data-remove-ref="${r.id}" title="移除参考图">${ico('x', 13)}</button>
+          </div>`
+        )
+        .join('');
 
-    if (state.activeTool === 'brush') {
-      const stroke = { points: [pt], width: 5, color: '#f3d49b' };
-      state.manualPaintStrokes.push(stroke);
-      state.docRev += 1;
-      pointerState = { kind: 'manual-paint', stroke };
-      renderCanvas();
-      el.saveText.textContent = `r${state.docRev} · 已保存`;
+      dock.innerHTML = `
+        <div class="dock-body">
+          <div class="dock-row">
+            <div class="ref-strip">
+              ${refsHtml}
+              <button class="btn btn-surface btn-sm" id="btn-add-ref" title="也可直接按 ⌘V 粘贴截图">
+                ${ico('image-plus', 14)} 贴图参考
+              </button>
+            </div>
+            <button class="btn btn-sm ${state.mask.protectEnabled ? 'btn-surface' : 'btn-ghost'}" id="btn-protect-toggle" aria-pressed="${state.mask.protectEnabled}">
+              ${ico('shield', 14)}
+              <span>${state.mask.protectEnabled ? '已保护前景长枪与面部' : '未开启前景保护'}</span>
+            </button>
+          </div>
+          <div class="dock-row-nowrap">
+            <input class="prompt-input" id="ctl-prompt" value="${escapeHtml(state.prompt)}" placeholder="用白话描述想在选中区域加入什么…" />
+            <button class="btn btn-primary" id="btn-run-gen">
+              ${ico('sparkles', 15)}
+              <span>生成 2 版</span>
+            </button>
+          </div>
+        </div>
+      `;
+
+      dock.querySelectorAll('[data-ref-id]').forEach((card) => {
+        card.onclick = (ev) => {
+          if (ev.target.closest('[data-remove-ref]')) return;
+          openRefIntentPopover(card.dataset.refId, card);
+        };
+      });
+      dock.querySelectorAll('[data-remove-ref]').forEach((btn) => {
+        btn.onclick = (ev) => {
+          ev.stopPropagation();
+          state.references = state.references.filter((r) => r.id !== btn.dataset.removeRef);
+          renderActionDock();
+        };
+      });
+      $('btn-add-ref').onclick = addSampleReference;
+      $('btn-protect-toggle').onclick = () => {
+        state.mask.protectEnabled = !state.mask.protectEnabled;
+        if (state.mask.protectEnabled) E.applyPresetSpearProtection();
+        renderAll();
+      };
+      $('ctl-prompt').oninput = (ev) => {
+        state.prompt = ev.target.value;
+      };
+      $('ctl-prompt').onkeydown = (ev) => {
+        if (ev.key === 'Enter') startGenerate();
+      };
+      $('btn-run-gen').onclick = startGenerate;
       return;
     }
 
-    // 默认在 2D 合成态：绘制多段双层蒙版（核心区 / 融合外环 / Holdout 前景切边）
-    if (state.mask.subTool === 'core') {
-      const seg = { id: `seg-${Date.now()}`, name: `段 ${state.mask.segments.length + 1} · 手绘轨迹`, visible: true, width: 52, points: [pt] };
-      state.mask.segments.push(seg);
-      state.mask.showOverlay = true;
-      pointerState = { kind: 'mask-stroke', stroke: seg };
-    } else if (state.mask.subTool === 'ring') {
-      const st = { points: [pt], width: 34 };
-      state.mask.ringStrokes.push(st);
-      state.mask.showOverlay = true;
-      pointerState = { kind: 'mask-stroke', stroke: st };
-    } else {
-      const st = { points: [pt], width: 22 };
-      state.mask.holdoutStrokes.push(st);
-      state.mask.showOverlay = true;
-      pointerState = { kind: 'mask-stroke', stroke: st };
+    // 阶段 2.5：串行流式生成中（先出先看，诚实进度）
+    if (state.stage === 'generating') {
+      const msg = state.queue.c1Ready
+        ? '第 1 版已直接显示在画面上 · 第 2 版正在排队生成中…'
+        : '正在生成第 1 / 2 版（严格按前景长枪遮挡无损合成）…';
+      dock.innerHTML = `
+        <div class="action-dock-progress" style="width:${state.queue.progress}%"></div>
+        <div class="dock-body">
+          <div class="dock-row">
+            <div class="dock-hint-text">
+              <span class="cand-dot is-run"></span>
+              <span>${msg}</span>
+            </div>
+            <div style="display:flex;gap:8px">
+              ${
+                state.queue.c1Ready
+                  ? '<button class="btn btn-surface btn-sm" id="btn-use-c1-now">停止剩余，先用第 1 版</button>'
+                  : '<button class="btn btn-ghost btn-sm" id="btn-cancel-gen">取消</button>'
+              }
+            </div>
+          </div>
+        </div>
+      `;
+      if ($('btn-use-c1-now')) $('btn-use-c1-now').onclick = stopRemainingAndUseFirst;
+      if ($('btn-cancel-gen')) {
+        $('btn-cancel-gen').onclick = () => {
+          clearQueueTimers();
+          state.stage = 'compose';
+          renderAll();
+        };
+      }
+      return;
     }
-  });
 
-  el.canvas.addEventListener('pointermove', (e) => {
-    const pt = canvasPoint(e);
-    el.statusCursor.textContent = `X ${Math.round(pt.x)} · Y ${Math.round(pt.y)}`;
-
-    if (state.loupe.enabled && !state.emptyDoc) {
-      const rect = el.canvasFrame.getBoundingClientRect();
-      el.loupe.hidden = false;
-      el.loupe.style.left = `${Math.min(rect.width - 182, Math.max(6, e.clientX - rect.left + 16))}px`;
-      el.loupe.style.top = `${Math.min(rect.height - 182, Math.max(6, e.clientY - rect.top - 88))}px`;
-      R.drawLoupe(el.canvas, el.loupeCanvas, pt.x, pt.y);
-    }
-
-    if (!pointerState) return;
-    if (pointerState.kind === 'drag-3d') {
-      state.light3d.propX = Math.max(40, Math.min(R.W - 40, pointerState.origX + (pt.x - pointerState.startX)));
-      state.light3d.propY = Math.max(80, Math.min(R.H - 60, pointerState.origY + (pt.y - pointerState.startY)));
-      renderCanvas();
-    } else if (pointerState.kind === 'drag-safety') {
-      state.safetyCropRect.x = Math.max(10, Math.min(R.W - state.safetyCropRect.w - 10, pointerState.origX + (pt.x - pointerState.startX)));
-      state.safetyCropRect.y = Math.max(28, Math.min(R.H - state.safetyCropRect.h - 10, pointerState.origY + (pt.y - pointerState.startY)));
-      renderCanvas();
-    } else if (pointerState.kind === 'comp-brush') {
-      R.paintCompMask(pt.x, pt.y, state.review.brushRadius, state.review.compSource, state.review.compScope);
-      renderCanvas();
-    } else if (pointerState.kind === 'move-prop') {
-      const prop = state.layers.find((l) => l.id === 'layer-ai-prop');
-      const sh = state.layers.find((l) => l.id === 'layer-est-shadow');
-      if (prop) {
-        prop.offsetX = Math.round(pointerState.origX + (pt.x - pointerState.startX));
-        prop.offsetY = Math.round(pointerState.origY + (pt.y - pointerState.startY));
-        if (Math.hypot(prop.offsetX, prop.offsetY) > 6 && sh) {
-          sh.shifted = true;
-          state.shiftBanner = true;
+    // 阶段 3：挑版本 / 局部拼合画笔 → 确认落层
+    if (state.stage === 'review') {
+      dock.innerHTML = `
+        <div class="dock-body">
+          <div class="dock-row">
+            <div class="cand-tabs" role="group" aria-label="切换候选方案">
+              <button class="cand-tab" data-cand="c1" aria-pressed="${state.aiResult.preview === 'c1'}">
+                <span class="cand-dot"></span> 方案 1 · 街灯与邦布
+              </button>
+              <button class="cand-tab" data-cand="c2" aria-pressed="${state.aiResult.preview === 'c2'}">
+                <span class="cand-dot"></span> 方案 2 · 能量信标
+              </button>
+              <button class="cand-tab" data-cand="blend" aria-pressed="${state.aiResult.preview === 'blend'}">
+                拼合结果
+              </button>
+            </div>
+            <div style="display:flex;gap:8px">
+              <button class="btn btn-surface btn-sm" id="btn-comp-brush" aria-pressed="${state.aiResult.compBrushActive}" title="用画笔把方案 1 和方案 2 的优点拼在一起">
+                ${ico('brush', 14)} 局部拼合画笔
+              </button>
+              <button class="btn btn-ghost btn-sm" id="btn-recompose">重设提示词</button>
+              <button class="btn btn-primary btn-sm" id="btn-apply-layer">
+                ${ico('check', 14)} 确认放入图层
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+      dock.querySelectorAll('[data-cand]').forEach((b) => {
+        b.onclick = () => {
+          state.aiResult.preview = b.dataset.cand;
+          if (b.dataset.cand !== 'blend') state.aiResult.compBrushActive = false;
+          renderAll();
+        };
+      });
+      $('btn-comp-brush').onclick = () => {
+        state.aiResult.compBrushActive = !state.aiResult.compBrushActive;
+        if (state.aiResult.compBrushActive) {
+          state.aiResult.preview = 'blend';
+          showToast('局部拼合画笔已开启：直接在右侧画面涂抹，即可把方案 2 的光效融进方案 1');
         }
         renderAll();
-      }
-    } else if (pointerState.kind === 'manual-paint') {
-      pointerState.stroke.points.push(pt);
-      renderCanvas();
-    } else if (pointerState.kind === 'mask-stroke') {
-      pointerState.stroke.points.push(pt);
-      // 检查是否侵入眼妆硬锁保护区
-      const r = R.EYE_PROTECT_RECT;
-      if (state.mask.subTool !== 'holdout' && pt.x > r.x && pt.x < r.x + r.w && pt.y > r.y && pt.y < r.y + r.h) {
-        state.protectionConflict = true;
-      }
-      R.rebuildDualMask(state);
-      renderCanvas();
+      };
+      $('btn-recompose').onclick = () => {
+        state.stage = 'compose';
+        state.mask.showOverlay = true;
+        renderAll();
+      };
+      $('btn-apply-layer').onclick = applyAiToLayer;
+      return;
     }
-  });
 
-  el.canvas.addEventListener('pointerup', () => {
-    if (pointerState) {
-      pointerState = null;
+    // 异常演练态：Cosplay 安全审核误杀零扣费逃生
+    if (state.stage === 'safety') {
+      dock.innerHTML = `
+        <div class="dock-body">
+          <div class="safety-box">
+            <div class="safety-head">
+              <span class="safety-title">${ico('alert', 16)} 整图触发云端内容安全误判，本次已自动退款</span>
+              <span class="zero-charge-pill">已确认 0 扣费</span>
+            </div>
+            <div class="dock-row">
+              <span style="font-size:12.5px;color:var(--fg-2)">系统已为你框出避开人物的右侧局部空地，直接局部重试即可无缝回贴。</span>
+              <div style="display:flex;gap:8px">
+                <button class="btn btn-surface btn-sm" id="btn-safety-3d">改用本地 3D 道具</button>
+                <button class="btn btn-primary btn-sm" id="btn-safety-retry">仅提交空地裁片重试</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      $('btn-safety-3d').onclick = enter3DMode;
+      $('btn-safety-retry').onclick = () => {
+        state.demoName = '标准创作流程';
+        startGenerate();
+      };
+      return;
+    }
+
+    // 阶段 4：已成功落层！给出极其清晰的收尾引导
+    dock.innerHTML = `
+      <div class="dock-body">
+        <div class="dock-row">
+          <div class="dock-hint-text">
+            <span class="cand-dot"></span>
+            <span>${
+              state.prop3d.added
+                ? '<strong>作品已就绪！</strong> 所有元素均保留为独立可调图层，随时可导出成片'
+                : '<strong>已放入独立图层！</strong> 下一步可去「3D 道具」加个前景虚焦反光锥，或直接导出'
+            }</span>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-ghost btn-sm" id="btn-more-edit">继续局部添加</button>
+            ${
+              !state.prop3d.added
+                ? `<button class="btn btn-surface btn-sm" id="btn-go-3d">${ico('box', 14)} 去加 3D 前景道具</button>`
+                : ''
+            }
+            <button class="btn btn-primary btn-sm" id="btn-dock-export">
+              ${ico('download', 14)} 导出成片
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+    $('btn-more-edit').onclick = () => {
+      state.stage = 'compose';
+      state.mask.showOverlay = true;
+      state.activeTool = 'select-add';
       renderAll();
-    }
-  });
-
-  el.canvas.addEventListener('pointerleave', () => {
-    if (state.loupe.enabled) el.loupe.hidden = true;
-  });
-
-  // A/B 卷帘拖拽
-  let draggingWipe = false;
-  el.wipeDivider.addEventListener('pointerdown', (e) => {
-    e.stopPropagation();
-    draggingWipe = true;
-    el.wipeDivider.setPointerCapture(e.pointerId);
-  });
-  el.wipeDivider.addEventListener('pointermove', (e) => {
-    if (!draggingWipe) return;
-    const rect = el.canvasFrame.getBoundingClientRect();
-    state.wipe.ratio = Math.max(0.08, Math.min(0.92, (e.clientX - rect.left) / rect.width));
-    syncWipeUI();
-    renderCanvas();
-  });
-  el.wipeDivider.addEventListener('pointerup', () => { draggingWipe = false; });
-
-  function syncWipeUI() {
-    el.wipeDivider.hidden = !state.wipe.enabled || state.emptyDoc || state.viewMode === '3d';
-    el.wipeDivider.style.left = `${(state.wipe.ratio * 100).toFixed(1)}%`;
-    el.wipeLabelRight.textContent = labelCand(state.review.activeCandidate);
-    document.getElementById('btn-wipe-toggle').setAttribute('aria-pressed', String(state.wipe.enabled));
+    };
+    if ($('btn-go-3d')) $('btn-go-3d').onclick = enter3DMode;
+    $('btn-dock-export').onclick = openExportModal;
   }
 
-  /* ------------------------------------------------------------------------
-     主渲染汇总
-     ------------------------------------------------------------------------ */
-  function renderCanvas() {
-    el.canvasFrame.classList.toggle('mode-move', state.activeTool === 'move');
-    el.canvasFrame.classList.toggle('mode-forbidden', state.driftMode && state.hudMode === 'review');
-    if (state.viewMode === '3d') R.renderLight3D(el.canvas, state);
-    else R.render2D(el.canvas, state);
+  function renderLayersAndProps() {
+    const listEl = $('layer-list');
+    if (state.emptyDoc) {
+      listEl.innerHTML = '<div style="padding:20px 10px;text-align:center;color:var(--fg-3)">暂无图层，请先从左侧模板或照片开始</div>';
+      $('props-body').innerHTML = '<div style="color:var(--fg-3)">选中图层后可调整不透明度、混合模式与光影选项</div>';
+      return;
+    }
+
+    listEl.innerHTML = state.layers
+      .map((l) => {
+        const selected = l.id === state.selectedLayerId;
+        let chip = '';
+        if (l.kind === '3d') {
+          chip = `<button class="layer-chip" data-expand-layer="${l.id}" title="展开 3D 随行深度/法线通道与阴影">3D ${l.expanded ? '▴' : '▾'}</button>`;
+        } else if (l.kind === 'ai' && l.needsRefuse) {
+          chip = `<button class="layer-chip is-warn" data-refuse-layer="${l.id}" title="位置已变动，点此重融地面反光">需重融</button>`;
+        } else if (l.kind === 'ai') {
+          chip = `<button class="layer-chip" data-expand-layer="${l.id}" title="展开独立地面反光与联动蒙版">${ico('link', 11)} ${l.expanded ? '▴' : '▾'}</button>`;
+        } else if (l.kind === 'fx') {
+          chip = `<button class="layer-chip" data-expand-layer="${l.id}" title="展开特效本体与环境光独立开关">特效 ${l.expanded ? '▴' : '▾'}</button>`;
+        }
+
+        const thumbHtml = l.thumb
+          ? `<img src="${l.thumb}" alt="" />`
+          : ico(l.kind === 'fx' ? 'wand' : 'layers', 16);
+
+        let subtray = '';
+        if (l.expanded && l.kind === '3d') {
+          subtray = `
+            <div class="layer-subtray">
+              <button class="subtray-row ${state.sidecarPreview === null ? 'is-active' : ''}" data-sidecar="none">
+                <span>美感渲染图</span><span>当前</span>
+              </button>
+              <button class="subtray-row ${state.sidecarPreview === 'depth' ? 'is-active' : ''}" data-sidecar="depth">
+                <span>深度通道 (Depth)</span><span>点击透视</span>
+              </button>
+              <button class="subtray-row ${state.sidecarPreview === 'normal' ? 'is-active' : ''}" data-sidecar="normal">
+                <span>法线通道 (Normal)</span><span>点击透视</span>
+              </button>
+              <button class="subtray-row" data-toggle-shadow="${l.id}">
+                <span>地面接触阴影</span>
+                <span>${l.shadowVisible !== false ? '已开启' : '已关闭'}</span>
+              </button>
+            </div>`;
+        } else if (l.expanded && l.kind === 'ai') {
+          subtray = `
+            <div class="layer-subtray">
+              <button class="subtray-row" data-toggle-shadow="${l.id}">
+                <span>地面反光与接触影</span>
+                <span>${l.shadowVisible !== false ? '已开启' : '已关闭'}</span>
+              </button>
+              <div class="subtray-row" style="cursor:default">
+                <span>联动前景长枪保护</span>
+                <span style="color:var(--ok)">实时同步</span>
+              </div>
+            </div>`;
+        } else if (l.expanded && l.kind === 'fx') {
+          subtray = `
+            <div class="layer-subtray">
+              <button class="subtray-row" data-fx-slot="body">
+                <span>特效本体（光束与粒子）</span>
+                <span>${l.bodyVisible !== false ? '显示' : '隐藏'}</span>
+              </button>
+              <button class="subtray-row" data-fx-slot="light">
+                <span>环境局部反光</span>
+                <span>${l.lightVisible !== false ? '显示' : '隐藏'}</span>
+              </button>
+            </div>`;
+        }
+
+        return `
+          <div class="layer-item ${selected ? 'is-selected' : ''} ${!l.visible ? 'is-hidden' : ''}" data-layer-id="${l.id}">
+            <div class="layer-main">
+              <div class="layer-thumb">${thumbHtml}</div>
+              <div class="layer-info">
+                <div class="layer-name-row">
+                  <span class="layer-name" title="${l.name}">${l.name}</span>
+                  ${chip}
+                </div>
+                <div class="layer-sub">${l.subText}</div>
+              </div>
+              <button class="layer-eye" data-eye-layer="${l.id}" title="${l.visible ? '隐藏图层' : '显示图层'}">
+                ${ico(l.visible ? 'eye' : 'eye-off', 16)}
+              </button>
+            </div>
+            ${subtray}
+          </div>
+        `;
+      })
+      .join('');
+
+    // 图层行交互绑定
+    listEl.querySelectorAll('.layer-main').forEach((row) => {
+      row.onclick = (ev) => {
+        if (ev.target.closest('button')) return;
+        const id = row.parentElement.dataset.layerId;
+        state.selectedLayerId = id;
+        renderLayersAndProps();
+      };
+    });
+    listEl.querySelectorAll('[data-eye-layer]').forEach((btn) => {
+      btn.onclick = () => {
+        const l = state.layers.find((x) => x.id === btn.dataset.eyeLayer);
+        if (l) {
+          l.visible = !l.visible;
+          renderAll();
+        }
+      };
+    });
+    listEl.querySelectorAll('[data-expand-layer]').forEach((btn) => {
+      btn.onclick = () => {
+        const l = state.layers.find((x) => x.id === btn.dataset.expandLayer);
+        if (l) {
+          l.expanded = !l.expanded;
+          renderLayersAndProps();
+        }
+      };
+    });
+    listEl.querySelectorAll('[data-refuse-layer]').forEach((btn) => {
+      btn.onclick = () => {
+        const l = state.layers.find((x) => x.id === btn.dataset.refuseLayer);
+        if (l) {
+          l.needsRefuse = false;
+          l.subText = 'AI 植入 · 新位置光影已重新融合';
+          state.alert = null;
+          showToast('已按新位置完成局部地面光影重融');
+          renderAll();
+        }
+      };
+    });
+    listEl.querySelectorAll('[data-sidecar]').forEach((btn) => {
+      btn.onclick = () => {
+        const v = btn.dataset.sidecar;
+        state.sidecarPreview = v === 'none' ? null : v;
+        state.viewMode = '2d';
+        if (state.sidecarPreview) {
+          state.alert = {
+            tone: 'info',
+            text: `正在透视 3D 随行通道：${v === 'depth' ? '深度图 (Depth)' : '法线图 (Normal)'}`,
+            actionLabel: '返回正常画面',
+            onAction: () => {
+              state.sidecarPreview = null;
+              state.alert = null;
+              renderAll();
+            },
+          };
+        } else {
+          state.alert = null;
+        }
+        renderAll();
+      };
+    });
+    listEl.querySelectorAll('[data-toggle-shadow]').forEach((btn) => {
+      btn.onclick = () => {
+        const l = state.layers.find((x) => x.id === btn.dataset.toggleShadow);
+        if (l) {
+          l.shadowVisible = l.shadowVisible === false;
+          renderAll();
+        }
+      };
+    });
+    listEl.querySelectorAll('[data-fx-slot]').forEach((btn) => {
+      btn.onclick = () => {
+        const l = state.layers.find((x) => x.id === 'fx-energy');
+        if (!l) return;
+        if (btn.dataset.fxSlot === 'body') l.bodyVisible = l.bodyVisible === false;
+        else l.lightVisible = l.lightVisible === false;
+        renderAll();
+      };
+    });
+
+    // 右下选中图层属性（克制、清晰、只给真正有用的控件）
+    const sel = state.layers.find((l) => l.id === state.selectedLayerId) || state.layers[0];
+    if (!sel) return;
+    const headingEl = $('props-heading');
+    headingEl.textContent = `属性 · ${sel.name}`;
+    headingEl.title = sel.name;
+    headingEl.style.overflow = 'hidden';
+    headingEl.style.textOverflow = 'ellipsis';
+    headingEl.style.whiteSpace = 'nowrap';
+
+    const curBlend = BLEND_OPTIONS.find((b) => b.value === sel.blendMode)?.label || '正常';
+    let extraHtml = '';
+
+    if (sel.kind === '3d') {
+      extraHtml = `
+        <div class="prop-group">
+          <div class="prop-label-row"><span>前景景深虚化</span><strong class="mono">${state.prop3d.dofBlur.toFixed(1)} px</strong></div>
+          <input type="range" id="prop-dof-slider" min="0" max="10" step="0.5" value="${state.prop3d.dofBlur}" />
+        </div>
+        <button class="btn btn-surface" id="btn-prop-edit-3d" style="width:100%">
+          ${ico('box', 15)} 回到 3D 调整位置与景深
+        </button>
+      `;
+    } else if (sel.kind === 'ai') {
+      extraHtml = `
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-surface btn-sm" id="btn-prop-switch-cand" style="flex:1">切换/拼合候选</button>
+          <button class="btn btn-surface btn-sm" id="btn-prop-move-ai" style="flex:1">移动位置</button>
+        </div>
+      `;
+    } else if (sel.kind === 'base') {
+      extraHtml = `
+        <div class="prop-group">
+          <div class="prop-label-row">
+            <span>五官与长枪自动保护</span>
+            <strong style="color:var(--ok)">${state.mask.protectEnabled ? '已开启' : '已关闭'}</strong>
+          </div>
+          <span style="font-size:12px;color:var(--fg-3)">开启后，AI 生成仅改写选区空地，人物面部与前景长枪像素 0 漂移。</span>
+        </div>
+      `;
+    }
+
+    $('props-body').innerHTML = `
+      <div class="prop-group">
+        <div class="prop-label-row">
+          <span>不透明度</span>
+          <strong class="mono">${sel.opacity}%</strong>
+        </div>
+        <input type="range" id="prop-opacity" min="0" max="100" value="${sel.opacity}" />
+      </div>
+      <div class="prop-group">
+        <div class="prop-label-row"><span>混合模式</span></div>
+        <div class="dk-select">
+          <button class="dk-select-trigger" id="btn-blend-select" aria-haspopup="listbox">
+            <span>${curBlend}</span>
+            ${ico('chevron-down', 14)}
+          </button>
+        </div>
+      </div>
+      ${extraHtml}
+    `;
+
+    $('prop-opacity').oninput = (ev) => {
+      sel.opacity = Number(ev.target.value);
+      renderCanvasOnly();
+      const strong = $('props-body').querySelector('strong.mono');
+      if (strong) strong.textContent = `${sel.opacity}%`;
+    };
+    $('btn-blend-select').onclick = (ev) => openBlendSelectMenu(sel, ev.currentTarget);
+    if ($('prop-dof-slider')) {
+      $('prop-dof-slider').oninput = (ev) => {
+        state.prop3d.dofBlur = Number(ev.target.value);
+        renderCanvasOnly();
+        renderLayersAndProps();
+      };
+    }
+    if ($('btn-prop-edit-3d')) $('btn-prop-edit-3d').onclick = enter3DMode;
+    if ($('btn-prop-switch-cand')) {
+      $('btn-prop-switch-cand').onclick = () => {
+        state.viewMode = '2d';
+        state.stage = 'review';
+        renderAll();
+      };
+    }
+    if ($('btn-prop-move-ai')) {
+      $('btn-prop-move-ai').onclick = () => {
+        state.activeTool = 'move';
+        showToast('已在画布切换到移动工具，直接拖动右侧街灯/邦布试试看');
+        renderAll();
+      };
+    }
+  }
+
+  function renderAgentPanel() {
+    const feed = $('agent-feed');
+    feed.innerHTML = state.chat
+      .map((m, idx) => {
+        let extra = '';
+        if (m.quick) {
+          extra = `
+            <div class="chat-quick-actions">
+              <button class="chat-quick-btn" data-ai-quick="full">
+                <span>一键帮我做完整张漫展半合成</span>
+                ${ico('play', 13)}
+              </button>
+              <button class="chat-quick-btn" data-ai-quick="right">
+                <span>只在右侧加蓝白路牌和邦布</span>
+                ${ico('play', 13)}
+              </button>
+              <button class="chat-quick-btn" data-ai-quick="3d">
+                <span>帮我在左下放个虚焦 3D 反光锥</span>
+                ${ico('play', 13)}
+              </button>
+            </div>
+          `;
+        }
+        if (m.actionButtons) {
+          extra += `<div style="display:flex;gap:6px;flex-wrap:wrap">${m.actionButtons
+            .map((ab, j) => `<button class="btn btn-surface btn-sm" data-chat-act="${idx}:${j}">${ab.label}</button>`)
+            .join('')}</div>`;
+        }
+        return `<div class="chat-msg ${m.role === 'ai' ? 'is-ai' : 'is-user'}"><div>${m.text}</div>${extra}</div>`;
+      })
+      .join('');
+
+    feed.querySelectorAll('[data-ai-quick]').forEach((btn) => {
+      btn.onclick = () => {
+        const k = btn.dataset.aiQuick;
+        if (k === 'full') runAiAutopilot(true);
+        else if (k === 'right') runAiAutopilot(false);
+        else if (k === '3d') {
+          place3DPropToCanvas();
+          state.chat.push({ role: 'ai', text: '已为你放好左下虚焦 3D 反光锥！你可以在右侧图层点「3D ▾」检查深度图，或切顶栏「3D 道具」拖位置。' });
+          renderAgentPanel();
+        }
+      };
+    });
+    feed.querySelectorAll('[data-chat-act]').forEach((btn) => {
+      btn.onclick = () => {
+        const [mi, ai] = btn.dataset.chatAct.split(':').map(Number);
+        state.chat[mi]?.actionButtons?.[ai]?.fn();
+      };
+    });
+    feed.scrollTop = feed.scrollHeight;
+  }
+
+  function renderStageOverlays() {
+    $('photo-frame').hidden = state.emptyDoc;
+    $('empty-stage-card').hidden = !state.emptyDoc;
+    $('prop3d-hint').hidden = state.emptyDoc || state.viewMode !== '3d';
+
+    // 柔和顶部画布提示条（仅在特殊事件出现）
+    const alertEl = $('stage-alert');
+    if (state.alert && !state.emptyDoc) {
+      alertEl.hidden = false;
+      alertEl.className = `stage-alert is-${state.alert.tone || 'info'}`;
+      alertEl.innerHTML = `<span>${state.alert.text}</span>`;
+      if (state.alert.actionLabel) {
+        const b = document.createElement('button');
+        b.className = 'btn btn-surface btn-sm';
+        b.textContent = state.alert.actionLabel;
+        b.onclick = state.alert.onAction;
+        alertEl.appendChild(b);
+      }
+      const x = document.createElement('button');
+      x.className = 'btn-icon btn-icon-sm';
+      x.innerHTML = ico('x', 14);
+      x.onclick = () => {
+        state.alert = null;
+        renderStageOverlays();
+      };
+      alertEl.appendChild(x);
+    } else {
+      alertEl.hidden = true;
+    }
+
+    // 卷帘对比
+    const showWipe = state.compare.enabled && state.viewMode === '2d' && !state.emptyDoc;
+    $('wipe-handle').hidden = !showWipe;
+    $('wipe-tag-left').hidden = !showWipe;
+    $('wipe-tag-right').hidden = !showWipe;
+    if (showWipe) {
+      $('wipe-handle').style.left = `${state.compare.ratio * 100}%`;
+    }
+
+    // 0 图层空画布模板卡
+    if (state.emptyDoc) {
+      $('preset-cards').innerHTML = STARTER_PRESETS.map(
+        (p) => `<button class="preset-card" data-preset="${p.id}"><strong>${p.title}</strong><span>${p.desc}</span></button>`
+      ).join('');
+      $('preset-cards').querySelectorAll('[data-preset]').forEach((btn) => {
+        btn.onclick = () => {
+          const id = btn.dataset.preset;
+          resetToCleanStart();
+          if (id === 'fg-bokeh') enter3DMode();
+          else if (id === 'wrap-fx') addEnergyFxLayer();
+          else if (id === 'prop-insert') selectRightZonePreset();
+          else renderAll();
+        };
+      });
+    }
+
+    // 光标语义
+    if (state.viewMode === '3d') mainCanvas.style.cursor = 'grab';
+    else if (state.stage === 'review' && state.aiResult.compBrushActive) mainCanvas.style.cursor = 'crosshair';
+    else if (state.activeTool === 'move') mainCanvas.style.cursor = 'move';
+    else mainCanvas.style.cursor = 'crosshair';
+  }
+
+  function renderCanvasOnly() {
+    if (!state.emptyDoc) {
+      E.renderViewport(mainCanvas, state);
+    }
   }
 
   function renderAll() {
-    syncLayout();
-    el.mode2d.setAttribute('aria-pressed', String(state.viewMode === '2d'));
-    el.mode3d.setAttribute('aria-pressed', String(state.viewMode === '3d'));
-    el.emptyCard.hidden = !state.emptyDoc;
-    el.btnExport.disabled = state.emptyDoc;
-    el.saveText.textContent = `r${state.docRev} · 已保存`;
-
-    document.querySelectorAll('.diag-btn[data-diag]').forEach((b) => {
-      b.setAttribute('aria-pressed', String(b.dataset.diag === state.diagnostic));
-    });
-    document.getElementById('btn-loupe-toggle').setAttribute('aria-pressed', String(state.loupe.enabled));
-    if (!state.loupe.enabled) el.loupe.hidden = true;
-
-    el.statusToolHint.textContent = state.viewMode === '3d'
-      ? '轻度 3D 视口：拖动 3D 道具对准 2D 叠底，调浅景深后一键落图'
-      : state.hudMode === 'review' && state.review.compBrushActive
-        ? 'Comping Brush：在选区涂抹将取样候选局部非破坏刷入拼装稿'
-        : state.activeTool === 'move'
-          ? '移动工具 (V)：拖动「AI-1 独立前景」即可实时验证估计融合影移位失效重融'
-          : '多段合成轨迹：拖画核心区/融合环，切 Holdout 擦除前景枪杆/手指';
-
+    syncLayoutTier();
+    renderTopAndStepper();
     renderToolRail();
-    renderOptionsBar();
-    renderViewportOverlays();
-    renderCompHud();
-    renderProperties();
-    renderLayers();
+    renderContextBar();
+    renderStageOverlays();
+    renderActionDock();
+    renderLayersAndProps();
     renderAgentPanel();
-    syncWipeUI();
-    renderCanvas();
+    renderCanvasOnly();
   }
 
   /* ------------------------------------------------------------------------
-     顶栏、弹层与零冲突物理键 (e.code) 绑定
+     弹出菜单（全自定义暗房样式，零原生 <select>）
      ------------------------------------------------------------------------ */
-  function bindStaticEvents() {
-    // 10 态场景快切
-    document.getElementById('proto-scenarios').addEventListener('click', (e) => {
-      const btn = e.target.closest('.proto-chip');
-      if (btn) applyScenario(btn.dataset.scenario);
-    });
+  function positionPopover(pop, anchorEl, preferAbove = false) {
+    const r = anchorEl.getBoundingClientRect();
+    const pw = pop.offsetWidth || 250;
+    const ph = pop.offsetHeight || 220;
+    let left = Math.max(10, Math.min(window.innerWidth - pw - 10, r.left));
+    let top = preferAbove ? r.top - ph - 8 : r.bottom + 8;
+    if (top < 10) top = r.bottom + 8;
+    if (top + ph > window.innerHeight - 10) top = Math.max(10, r.top - ph - 8);
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+  }
 
-    // 1440 / 1280 / 1024 桌面宽度模拟
-    document.querySelectorAll('.proto-width-btn').forEach((b) => {
-      b.addEventListener('click', () => {
-        state.widthMode = b.dataset.width;
-        document.querySelectorAll('.proto-width-btn').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-        syncLayout();
-      });
-    });
-
-    el.mode2d.addEventListener('click', () => { state.viewMode = '2d'; renderAll(); });
-    el.mode3d.addEventListener('click', () => { state.viewMode = '3d'; renderAll(); });
-
-    el.btnToggleAgent.addEventListener('click', () => {
-      state.agentOpen = !state.agentOpen;
-      if (state.agentOpen) state.lastOpenedPanel = 'agent';
-      renderAll();
-    });
-    el.btnCollapsedDock.addEventListener('click', () => {
-      state.dockOpen = true;
-      state.lastOpenedPanel = 'dock';
-      renderAll();
-    });
-    el.btnCollapsedAgent.addEventListener('click', () => {
-      state.agentOpen = true;
-      state.lastOpenedPanel = 'agent';
-      renderAll();
-    });
-
-    // 诊断胶囊
-    document.querySelectorAll('.diag-btn[data-diag]').forEach((b) => {
-      b.addEventListener('click', () => {
-        const d = b.dataset.diag;
-        state.diagnostic = (state.diagnostic === d && d !== 'rgb') ? 'rgb' : d;
+  function openBlendSelectMenu(layer, anchor) {
+    if (state.openPopover === 'blend') {
+      closePopover();
+      return;
+    }
+    closePopover();
+    state.openPopover = 'blend';
+    const menu = document.createElement('div');
+    menu.className = 'dk-select-menu';
+    menu.setAttribute('role', 'listbox');
+    menu.innerHTML = BLEND_OPTIONS.map(
+      (o) => `<button class="dk-select-opt" role="option" aria-selected="${layer.blendMode === o.value}" data-val="${o.value}">
+        <span>${o.label}</span>
+        ${layer.blendMode === o.value ? ico('check', 14) : ''}
+      </button>`
+    ).join('');
+    portalRoot.appendChild(menu);
+    positionPopover(menu, anchor, true);
+    menu.querySelectorAll('[data-val]').forEach((b) => {
+      b.onclick = () => {
+        layer.blendMode = b.dataset.val;
+        closePopover();
         renderAll();
-      });
+      };
     });
-    document.getElementById('btn-wipe-toggle').addEventListener('click', () => {
-      state.wipe.enabled = !state.wipe.enabled;
-      renderAll();
-    });
-    document.getElementById('btn-loupe-toggle').addEventListener('click', () => {
-      state.loupe.enabled = !state.loupe.enabled;
-      renderAll();
-    });
+  }
 
-    // 起盘模板弹层 & 空态模板网格
-    const applyPreset = (p) => {
-      closePortalMenus();
-      state.emptyDoc = false;
-      state.templateHint = p.name;
-      if (p.action === 'light3d-a') { state.viewMode = '3d'; state.light3d.channel = 'A-ref'; }
-      else if (p.action === 'light3d-b') { state.viewMode = '3d'; state.light3d.channel = 'B'; state.light3d.dofEnabled = true; }
-      else if (p.action === 'review') { applyScenario('review'); state.templateHint = p.name; return; }
-      else if (p.action === 'fx') { state.viewMode = '2d'; state.selectedLayerId = 'layer-fx'; }
-      else { state.viewMode = '2d'; state.hudMode = 'compose'; state.mask.showOverlay = true; }
-      showToast(`已非破坏追加轻量模板「${p.name}」（不覆盖既有图层与手修）`);
+  function openRefIntentPopover(refId, anchor) {
+    const ref = state.references.find((r) => r.id === refId);
+    if (!ref) return;
+    if (state.openPopover === `ref:${refId}`) {
+      closePopover();
+      return;
+    }
+    closePopover();
+    state.openPopover = `ref:${refId}`;
+    const pop = document.createElement('div');
+    pop.className = 'popover';
+    pop.style.width = '286px';
+    pop.innerHTML = `
+      <div class="popover-title">参考图用法 · ${ref.name}</div>
+      ${INTENT_CHOICES.map(
+        (c) => `<button class="popover-item ${ref.intent === c.value ? 'is-active' : ''}" data-intent="${c.value}">
+          <div>
+            <div>${c.value}</div>
+            <div style="font-size:11.5px;color:var(--fg-3)">${c.desc}</div>
+          </div>
+          ${ref.intent === c.value ? ico('check', 14) : ''}
+        </button>`
+      ).join('')}
+      <div class="popover-sep"></div>
+      <button class="popover-item" id="pop-toggle-egress">
+        <span>允许随任务上传至云端生成</span>
+        <strong style="color:${ref.egress ? 'var(--ok)' : 'var(--warning)'}">${ref.egress ? '已允许' : '仅本地'}</strong>
+      </button>
+    `;
+    portalRoot.appendChild(pop);
+    positionPopover(pop, anchor, true);
+    pop.querySelectorAll('[data-intent]').forEach((b) => {
+      b.onclick = () => {
+        ref.intent = b.dataset.intent;
+        closePopover();
+        renderActionDock();
+      };
+    });
+    pop.querySelector('#pop-toggle-egress').onclick = () => {
+      ref.egress = !ref.egress;
+      closePopover();
+      renderActionDock();
+    };
+  }
+
+  function openInspectMenu(anchor) {
+    if (state.openPopover === 'inspect') {
+      closePopover();
+      return;
+    }
+    closePopover();
+    state.openPopover = 'inspect';
+    anchor.setAttribute('aria-expanded', 'true');
+    const pop = document.createElement('div');
+    pop.className = 'popover';
+    const items = [
+      { id: 'rgb', label: '正常全彩视图 (RGB)', key: '⌥⇧C' },
+      { id: 'ruby', label: '红罩蒙版检视', key: '⌥⇧M' },
+      { id: 'a', label: '黑白 Alpha 蒙版', key: '⌥⇧A' },
+      { id: 'r', label: '红通道 (R)', key: '⌥⇧R' },
+      { id: 'g', label: '绿通道 (G)', key: '⌥⇧G' },
+      { id: 'b', label: '蓝通道 (B)', key: '⌥⇧B' },
+    ];
+    pop.innerHTML = `
+      <div class="popover-title">专业视觉通道检查（按需开启）</div>
+      ${items
+        .map(
+          (it) => `<button class="popover-item ${state.inspect === it.id && !state.sidecarPreview ? 'is-active' : ''}" data-ins="${it.id}">
+            <span>${it.label}</span>
+            <span class="mono" style="font-size:11.5px;color:var(--fg-3)">${it.key}</span>
+          </button>`
+        )
+        .join('')}
+      <div class="popover-sep"></div>
+      <button class="popover-item ${state.loupe.enabled ? 'is-active' : ''}" id="pop-toggle-loupe">
+        <span>100% 跟随放大镜</span>
+        <span class="mono" style="font-size:11.5px;color:var(--fg-3)">⌥⇧L</span>
+      </button>
+    `;
+    portalRoot.appendChild(pop);
+    positionPopover(pop, anchor, false);
+    pop.querySelectorAll('[data-ins]').forEach((b) => {
+      b.onclick = () => {
+        state.inspect = b.dataset.ins;
+        state.sidecarPreview = null;
+        closePopover();
+        renderAll();
+      };
+    });
+    pop.querySelector('#pop-toggle-loupe').onclick = () => {
+      state.loupe.enabled = !state.loupe.enabled;
+      if (!state.loupe.enabled) loupeRing.hidden = true;
+      closePopover();
       renderAll();
     };
+  }
 
-    STARTER_PRESETS.forEach((p) => {
-      const chip = document.createElement('button');
-      chip.className = 'preset-chip';
-      chip.innerHTML = `<strong>${p.name}</strong><span>${p.desc}</span>`;
-      chip.addEventListener('click', () => applyPreset(p));
-      el.emptyPresetGrid.appendChild(chip);
+  function openDemoMenu(anchor) {
+    if (state.openPopover === 'demo') {
+      closePopover();
+      return;
+    }
+    closePopover();
+    state.openPopover = 'demo';
+    anchor.setAttribute('aria-expanded', 'true');
+    const pop = document.createElement('div');
+    pop.className = 'popover';
+    pop.style.width = '296px';
+    pop.innerHTML = `
+      <div class="popover-title">体验与评审剧本（平时收纳，不打扰日常画面）</div>
+      <button class="popover-item" data-demo="clean"><span>标准创作流程（从干净原片走完 4 步）</span></button>
+      <button class="popover-item" data-demo="finished"><span>直接看完整成品（AI 植入 + 3D 虚焦前景）</span></button>
+      <button class="popover-item" data-demo="empty"><span>0 图层空画布 · 5 项官方起盘模板</span></button>
+      <div class="popover-sep"></div>
+      <div class="popover-title">边界护栏与专业特性演练</div>
+      <button class="popover-item" data-demo="safety"><span>Cosplay 审核误杀 · 0 扣费局部裁片逃生</span></button>
+      <button class="popover-item" data-demo="shift"><span>移动植入物体 · 触发地面光影重融提醒</span></button>
+      <button class="popover-item" data-demo="depth"><span>展开 3D 随行通道 · 透视深度图 (Depth)</span></button>
+      <button class="popover-item" data-demo="fx"><span>复合特效层 · 独立开关环境反光</span></button>
+      <div class="popover-sep"></div>
+      <div class="popover-title">桌面宽度自适应检查</div>
+      <div style="display:flex;gap:4px;padding:4px 8px 6px">
+        ${['full', '1440', '1280', '1024']
+          .map(
+            (w) =>
+              `<button class="btn btn-sm ${state.widthMode === w ? 'btn-primary' : 'btn-surface'}" style="flex:1" data-simw="${w}">${
+                w === 'full' ? '全宽' : w
+              }</button>`
+          )
+          .join('')}
+      </div>
+    `;
+    portalRoot.appendChild(pop);
+    positionPopover(pop, anchor, true);
+
+    pop.querySelectorAll('[data-demo]').forEach((b) => {
+      b.onclick = () => {
+        const d = b.dataset.demo;
+        closePopover();
+        if (d === 'clean') {
+          resetToCleanStart();
+          showToast('已恢复到干净原片，从第 1 步开始体验');
+        } else if (d === 'finished') {
+          loadCompletedShowcase();
+          showToast('已加载完整合成成品，可点顶栏「对比原片」查看前后对比');
+        } else if (d === 'empty') {
+          resetToCleanStart();
+          state.demoName = '空画布起盘模板';
+          state.emptyDoc = true;
+          renderAll();
+        } else if (d === 'safety') {
+          resetToCleanStart();
+          state.demoName = '审核误杀零扣费逃生';
+          E.applyPresetRightZone();
+          E.applyPresetSpearProtection();
+          state.mask.hasSelection = true;
+          state.stage = 'safety';
+          renderAll();
+        } else if (d === 'shift') {
+          loadCompletedShowcase();
+          state.demoName = '移位光影重融提醒';
+          const aiL = state.layers.find((l) => l.id === 'ai-insert');
+          if (aiL) {
+            aiL.offsetX = -32;
+            aiL.needsRefuse = true;
+            aiL.subText = '位置已变动 · 建议重融地面反光';
+            state.selectedLayerId = 'ai-insert';
+          }
+          state.alert = {
+            tone: 'warning',
+            text: '「右侧街灯与邦布」位置已移动，原地面接触影已偏离',
+            actionLabel: '一键原位重融',
+            onAction: () => {
+              if (aiL) {
+                aiL.needsRefuse = false;
+                aiL.subText = 'AI 植入 · 新位置光影已重新融合';
+              }
+              state.alert = null;
+              showToast('已完成新位置地面光影重融');
+              renderAll();
+            },
+          };
+          renderAll();
+        } else if (d === 'depth') {
+          loadCompletedShowcase();
+          state.demoName = '3D 随行深度通道';
+          const p3 = state.layers.find((l) => l.id === 'fg-3d-cone');
+          if (p3) p3.expanded = true;
+          state.selectedLayerId = 'fg-3d-cone';
+          state.sidecarPreview = 'depth';
+          state.alert = {
+            tone: 'info',
+            text: '正在透视 3D 随行通道：深度图 (Depth) — 单图层随行携带，不污染图层面板',
+            actionLabel: '返回正常画面',
+            onAction: () => {
+              state.sidecarPreview = null;
+              state.alert = null;
+              renderAll();
+            },
+          };
+          renderAll();
+        } else if (d === 'fx') {
+          loadCompletedShowcase();
+          state.demoName = '复合特效双子槽';
+          addEnergyFxLayer();
+        }
+      };
     });
 
-    document.getElementById('empty-load-photo').addEventListener('click', () => { state.emptyDoc = false; renderAll(); });
-    document.getElementById('empty-new-layer').addEventListener('click', () => { state.emptyDoc = false; showToast('已新建空白透明图层'); renderAll(); });
-    document.getElementById('empty-ask-agent').addEventListener('click', () => { state.emptyDoc = false; state.agentOpen = true; showToast('已唤起右侧共享助手起草底图'); renderAll(); });
-
-    document.getElementById('btn-presets').addEventListener('click', (e) => {
-      e.stopPropagation();
-      closePortalMenus();
-      const rect = e.currentTarget.getBoundingClientRect();
-      const pop = document.createElement('div');
-      pop.className = 'popover-card';
-      pop.innerHTML = `<div style="font-size:11.5px;color:var(--fg-2)">官方轻量引导起盘模板（仅追加标准图层组，不覆盖既有手修）</div>`;
-      STARTER_PRESETS.forEach((p) => {
-        const b = document.createElement('button');
-        b.className = 'preset-chip';
-        b.innerHTML = `<strong>${p.name}</strong><span>${p.desc}</span>`;
-        b.addEventListener('click', () => applyPreset(p));
-        pop.appendChild(b);
-      });
-      el.portalRoot.appendChild(pop);
-      pop.style.top = `${rect.bottom + 6}px`;
-      pop.style.left = `${Math.max(12, rect.left - 40)}px`;
-      document.addEventListener('click', closePortalMenus, { once: true });
-    });
-
-    // 快捷键速查弹层
-    document.getElementById('btn-shortcuts').addEventListener('click', (e) => {
-      e.stopPropagation();
-      closePortalMenus();
-      const pop = document.createElement('div');
-      pop.className = 'popover-card';
-      pop.style.width = '360px';
-      pop.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center">
-          <strong>零冲突物理键速查（避让编辑单键与 R/F/G/B/K）</strong>
-          <button class="btn-icon" style="width:20px;height:20px" id="sc-close">×</button>
-        </div>
-        <div class="seg-item-row"><span>单通道 R / G / B / A / RGB</span><kbd>⌥⇧R / G / B / A / C</kbd></div>
-        <div class="seg-item-row"><span>红罩 / A-B 卷帘 / 100% 放大镜</span><kbd>⌥⇧M / W / L</kbd></div>
-        <div class="seg-item-row"><span>多段合成轨迹循环</span><kbd>⇧L</kbd></div>
-        <div class="seg-item-row"><span>叠色预览 / Holdout / 三子刷</span><kbd>⌥⇧V / H / 1..3</kbd></div>
-        <div class="seg-item-row"><span>Comping Brush / 主体↔融合 / 翻页</span><kbd>⌥⇧P / F · , / .</kbd></div>
-        <div class="seg-item-row"><span>2D 合成 ↔ 轻度 3D / 2D 叠底</span><kbd>⌥⇧D / O</kbd></div>
-      `;
-      pop.querySelector('#sc-close').addEventListener('click', closePortalMenus);
-      el.portalRoot.appendChild(pop);
-      pop.style.top = '82px';
-      pop.style.right = '18px';
-      document.addEventListener('click', closePortalMenus, { once: true });
-    });
-
-    document.getElementById('btn-export').addEventListener('click', () => {
-      showToast('M0-A 轻交付：已导出平面成片回画布，并保留平台原生可返工工程（8K PSD/PSB 归 M0-B 包 5）');
-    });
-
-    document.getElementById('agent-send').addEventListener('click', () => {
-      const text = el.agentInput.value.trim();
-      if (!text) return;
-      el.agentInput.value = '';
-      state.agentMessages.unshift({
-        role: 'agent',
-        title: `已受理指令（遵循 5 级保护与经济档 N=${state.batchN}）`,
-        body: `「${text}」——已复用当前选区与参考托盘，准备发起 RunningHub 串行生成；完成后可逐项撤销，不覆盖你的手修。`,
-        active: true,
-        actions: [
-          { label: '立即执行生成', cmd: 'run-queue' },
-          { label: '撤销助手改动', cmd: 'undo-agent' },
-        ],
-      });
-      renderAgentPanel();
-    });
-
-    // 全局零冲突物理键 (e.code) 分发
-    window.addEventListener('keydown', (e) => {
-      const tag = e.target && e.target.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || e.isComposing) return;
-
-      if (e.code === 'Escape') {
-        closePortalMenus();
-        state.diagnostic = 'rgb';
-        state.loupe.enabled = false;
-        state.openRefPopoverId = null;
+    pop.querySelectorAll('[data-simw]').forEach((b) => {
+      b.onclick = () => {
+        state.widthMode = b.dataset.simw;
+        closePopover();
         renderAll();
-        return;
-      }
-
-      // Cmd/Ctrl+V 剪贴板粘贴双目标路由
-      if ((e.metaKey || e.ctrlKey) && e.code === 'KeyV') {
-        e.preventDefault();
-        if (!state.hudCollapsed && state.viewMode === '2d') simulatePasteReference();
-        else showToast('浮条已收起：按常规置入新像素图层');
-        return;
-      }
-
-      // Shift+L 多段合成轨迹工具组循环
-      if (e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyL') {
-        state.activeTool = 'lasso';
-        state.lassoSub = state.lassoSub === 'multi-track' ? 'free-lasso' : 'multi-track';
-        showToast(state.lassoSub === 'multi-track' ? '工具组切换：多段合成轨迹' : '工具组切换：自由套索');
-        renderAll();
-        return;
-      }
-
-      // 全局零冲突 Alt+Shift+<e.code>
-      if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey) {
-        const mapDiag = { KeyR: 'r', KeyG: 'g', KeyB: 'b', KeyA: 'a', KeyM: 'ruby', KeyC: 'rgb' };
-        if (mapDiag[e.code]) {
-          e.preventDefault();
-          const target = mapDiag[e.code];
-          state.diagnostic = (state.diagnostic === target && target !== 'rgb') ? 'rgb' : target;
-          renderAll();
-          return;
-        }
-        if (e.code === 'KeyW') { e.preventDefault(); state.wipe.enabled = !state.wipe.enabled; renderAll(); return; }
-        if (e.code === 'KeyL') { e.preventDefault(); state.loupe.enabled = !state.loupe.enabled; renderAll(); return; }
-        if (e.code === 'KeyV') { e.preventDefault(); state.mask.showOverlay = !state.mask.showOverlay; renderAll(); return; }
-        if (e.code === 'KeyH') { e.preventDefault(); state.mask.subTool = state.mask.subTool === 'holdout' ? 'core' : 'holdout'; renderAll(); return; }
-        if (e.code === 'Digit1') { e.preventDefault(); state.mask.subTool = 'core'; renderAll(); return; }
-        if (e.code === 'Digit2') { e.preventDefault(); state.mask.subTool = 'ring'; renderAll(); return; }
-        if (e.code === 'Digit3') { e.preventDefault(); state.mask.subTool = 'holdout'; renderAll(); return; }
-        if (e.code === 'KeyP' && state.hudMode === 'review' && !state.driftMode) {
-          e.preventDefault();
-          state.review.compBrushActive = !state.review.compBrushActive;
-          if (state.review.compBrushActive) state.review.activeCandidate = 'comp';
-          renderAll();
-          return;
-        }
-        if (e.code === 'KeyF' && state.review.compBrushActive) {
-          e.preventDefault();
-          state.review.compScope = state.review.compScope === 'body' ? 'full' : 'body';
-          renderAll();
-          return;
-        }
-        if (e.code === 'KeyD') { e.preventDefault(); state.viewMode = state.viewMode === '2d' ? '3d' : '2d'; renderAll(); return; }
-        if (e.code === 'KeyO' && state.viewMode === '3d') { e.preventDefault(); state.light3d.showPlate = !state.light3d.showPlate; renderAll(); return; }
-      }
-
-      // 候选审核态 , / . 翻页
-      if (!e.altKey && !e.ctrlKey && !e.metaKey && state.viewMode === '2d' && state.hudMode === 'review') {
-        if (e.code === 'Comma') { cycleCandidate(-1); return; }
-        if (e.code === 'Period') { cycleCandidate(1); return; }
-      }
-
-      // 既有单键：V 移动 / L 套索 / B 画笔 / [ ] 调 Comping Brush 笔尖
-      if (!e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-        if (e.code === 'KeyV') { state.activeTool = 'move'; renderAll(); }
-        else if (e.code === 'KeyL') { state.activeTool = 'lasso'; renderAll(); }
-        else if (e.code === 'KeyB') { state.activeTool = 'brush'; renderAll(); }
-        else if (e.code === 'BracketLeft') { state.review.brushRadius = Math.max(10, state.review.brushRadius - 4); renderOptionsBar(); }
-        else if (e.code === 'BracketRight') { state.review.brushRadius = Math.min(64, state.review.brushRadius + 4); renderOptionsBar(); }
-      }
+      };
     });
+  }
 
-    window.addEventListener('resize', syncLayout);
+  function addSampleReference() {
+    const missing = REF_LIBRARY.find((lib) => !state.references.some((r) => r.id === lib.id));
+    if (missing) {
+      state.references.push({ ...missing });
+      showToast(`已添加参考图「${missing.name}」`, {
+        label: '改为普通图层',
+        onClick: () => showToast('已撤回参考栏并置入为普通图层'),
+      });
+    } else {
+      state.references.push({
+        id: `ref-extra-${Date.now()}`,
+        name: '剪贴板截图.png',
+        thumb: 'assets/ref-mascot.jpg',
+        intent: '提取道具主体',
+        egress: true,
+      });
+      showToast('已从剪贴板放入参考栏', {
+        label: '改为普通图层',
+        onClick: () => {
+          state.references.pop();
+          renderActionDock();
+          showToast('已改为普通图层置入');
+        },
+      });
+    }
+    renderActionDock();
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   }
 
   /* ------------------------------------------------------------------------
-     初始化启动
+     画布真实指针交互：涂选区 / 保护前景 / 拼合画笔 / 拖动 AI 层 / 拖动 3D 反光锥 / 拉帘 / 放大镜
      ------------------------------------------------------------------------ */
-  R.buildBasePlates();
-  R.rebuildDualMask(state);
-  bindStaticEvents();
+  function canvasCoords(ev) {
+    const r = mainCanvas.getBoundingClientRect();
+    return {
+      x: ((ev.clientX - r.left) / r.width) * E.W,
+      y: ((ev.clientY - r.top) / r.height) * E.H,
+      localX: ev.clientX - r.left,
+      localY: ev.clientY - r.top,
+    };
+  }
+
+  function bindEvents() {
+    // 顶栏按钮
+    $('btn-mode-2d').onclick = () => {
+      state.viewMode = '2d';
+      renderAll();
+    };
+    $('btn-mode-3d').onclick = enter3DMode;
+    $('btn-compare').onclick = () => {
+      state.viewMode = '2d';
+      state.compare.enabled = !state.compare.enabled;
+      renderAll();
+    };
+    $('btn-toggle-agent').onclick = () => {
+      state.agentOpen = !state.agentOpen;
+      renderAll();
+    };
+    $('btn-close-agent').onclick = () => {
+      state.agentOpen = false;
+      renderAll();
+    };
+    $('btn-narrow-restore').onclick = () => {
+      state.agentOpen = false;
+      state.dockOpen = true;
+      renderAll();
+    };
+    $('btn-ai-autopilot').onclick = () => runAiAutopilot(true);
+    $('btn-inspect-menu').onclick = (ev) => openInspectMenu(ev.currentTarget);
+    $('btn-demo-menu').onclick = (ev) => openDemoMenu(ev.currentTarget);
+    $('btn-add-fx-layer').onclick = addEnergyFxLayer;
+    $('btn-reset-demo').onclick = () => {
+      resetToCleanStart();
+      showToast('已重置到干净原片，可重新从第 1 步体验');
+    };
+    $('btn-back').onclick = () => showToast('返回项目创意画布（原型演示入口）');
+
+    // 撤销 / 重做
+    $('btn-undo').onclick = () => {
+      if (!state.history.length) return;
+      const prev = state.history.pop();
+      state.redoStack.push({
+        stage: state.stage,
+        viewMode: state.viewMode,
+        layers: JSON.parse(JSON.stringify(state.layers)),
+        prop3d: { ...state.prop3d },
+        aiResult: { ...state.aiResult },
+        mask: { ...state.mask },
+      });
+      restoreSnapshot(prev);
+      showToast(`已撤销：${prev.label}`);
+    };
+    $('btn-redo').onclick = () => {
+      if (!state.redoStack.length) return;
+      const next = state.redoStack.pop();
+      restoreSnapshot(next);
+    };
+
+    // 导出弹窗
+    $('btn-export').onclick = openExportModal;
+    $('btn-close-export').onclick = closeExportModal;
+    $('btn-export-back').onclick = closeExportModal;
+    $('export-modal-backdrop').onclick = (ev) => {
+      if (ev.target === $('export-modal-backdrop')) closeExportModal();
+    };
+    $('export-format-seg').querySelectorAll('[data-fmt]').forEach((b) => {
+      b.onclick = () => {
+        state.exportFmt = b.dataset.fmt;
+        $('export-format-seg')
+          .querySelectorAll('[data-fmt]')
+          .forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.fmt === state.exportFmt)));
+      };
+    });
+    $('btn-download-final').onclick = () => {
+      const url = E.exportFinalDataURL(state, state.exportFmt);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `漫展半合成-成片.${state.exportFmt === 'jpeg' ? 'jpg' : 'png'}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      closeExportModal();
+      showToast('已下载合成成片并保存可二次编辑工程');
+    };
+
+    // AI 助手自定义发送
+    function sendChat() {
+      const input = $('agent-input');
+      const txt = input.value.trim();
+      if (!txt) return;
+      input.value = '';
+      if (/3d|前景|反光锥|景深/i.test(txt)) {
+        state.chat.push({ role: 'user', text: txt });
+        place3DPropToCanvas();
+        state.chat.push({ role: 'ai', text: '已为你放置柔和虚焦的 3D 前景反光锥，可切「3D 道具」拖位置或直接导出。' });
+        renderAll();
+      } else if (/导出|下载/i.test(txt)) {
+        state.chat.push({ role: 'user', text: txt });
+        openExportModal();
+      } else {
+        runAiAutopilot(false);
+      }
+    }
+    $('agent-send').onclick = sendChat;
+    $('agent-input').onkeydown = (ev) => {
+      if (ev.key === 'Enter') sendChat();
+    };
+
+    // 卷帘拖动
+    let draggingWipe = false;
+    $('wipe-handle').onpointerdown = (ev) => {
+      draggingWipe = true;
+      ev.currentTarget.setPointerCapture(ev.pointerId);
+    };
+    $('wipe-handle').onpointermove = (ev) => {
+      if (!draggingWipe) return;
+      const r = photoFrame.getBoundingClientRect();
+      state.compare.ratio = Math.max(0.05, Math.min(0.95, (ev.clientX - r.left) / r.width));
+      $('wipe-handle').style.left = `${state.compare.ratio * 100}%`;
+      renderCanvasOnly();
+    };
+    $('wipe-handle').onpointerup = () => {
+      draggingWipe = false;
+    };
+
+    // 主画布手绘与拖拽
+    let dragMode = null; // 'mask' | 'protect' | 'erase' | 'comp' | 'move-ai' | 'drag-3d'
+    let lastPt = null;
+    let moveStartOffset = null;
+
+    mainCanvas.onpointerdown = (ev) => {
+      if (state.emptyDoc) return;
+      const pt = canvasCoords(ev);
+      lastPt = pt;
+      mainCanvas.setPointerCapture(ev.pointerId);
+
+      // 3D 视口：直接拖拽前景反光锥
+      if (state.viewMode === '3d') {
+        if (E.hitTest3DCone(pt.x, pt.y, state.prop3d)) {
+          dragMode = 'drag-3d';
+          mainCanvas.style.cursor = 'grabbing';
+        }
+        return;
+      }
+
+      // 审核态局部拼合画笔
+      if (state.stage === 'review' && state.aiResult.compBrushActive) {
+        dragMode = 'comp';
+        state.aiResult.preview = 'blend';
+        E.paintCompBlend(pt.x, pt.y, pt.x + 0.5, pt.y + 0.5, state.aiResult.compBrushRadius, state.aiResult.compPaintTarget);
+        renderCanvasOnly();
+        return;
+      }
+
+      // 移动工具：拖动 AI 植入层并触发诚实的「光影重融提醒」
+      if (state.activeTool === 'move') {
+        const aiL = state.layers.find((l) => l.id === 'ai-insert');
+        if (aiL && state.selectedLayerId === 'ai-insert') {
+          dragMode = 'move-ai';
+          moveStartOffset = { x: aiL.offsetX, y: aiL.offsetY, sx: pt.x, sy: pt.y };
+        }
+        return;
+      }
+
+      // 橡皮擦
+      if (state.activeTool === 'eraser') {
+        dragMode = 'erase';
+        E.eraseMaskStroke(pt.x, pt.y, pt.x + 0.5, pt.y + 0.5, state.mask.brushRadius);
+        renderCanvasOnly();
+        return;
+      }
+
+      // 保护前景笔
+      if (state.activeTool === 'select-protect') {
+        dragMode = 'protect';
+        state.mask.protectEnabled = true;
+        state.mask.showOverlay = true;
+        E.paintMaskStroke(pt.x, pt.y, pt.x + 0.5, pt.y + 0.5, state.mask.brushRadius * 0.65, 'protect');
+        renderCanvasOnly();
+        return;
+      }
+
+      // 默认：涂抹添加选区（如果触碰面部硬保护区则温和拦截并闪现轮廓环）
+      if (state.mask.protectEnabled && E.isPointInFaceZone(pt.x, pt.y)) {
+        state.faceGuardFlash = true;
+        state.alert = {
+          tone: 'danger',
+          text: '已拦截：人物五官处于默认保护区，不会修改面部与眼妆',
+          actionLabel: '知道了',
+          onAction: () => {
+            state.alert = null;
+            state.faceGuardFlash = false;
+            renderAll();
+          },
+        };
+        renderAll();
+        return;
+      }
+
+      dragMode = 'mask';
+      state.mask.showOverlay = true;
+      E.paintMaskStroke(pt.x, pt.y, pt.x + 0.5, pt.y + 0.5, state.mask.brushRadius, 'add');
+      state.mask.hasSelection = true;
+      renderCanvasOnly();
+    };
+
+    mainCanvas.onpointermove = (ev) => {
+      const pt = canvasCoords(ev);
+      if (state.loupe.enabled && !state.emptyDoc) {
+        loupeRing.hidden = false;
+        loupeRing.style.left = `${pt.localX}px`;
+        loupeRing.style.top = `${pt.localY}px`;
+        E.renderLoupe(loupeCanvas, mainCanvas, pt.x, pt.y);
+      }
+
+      if (!dragMode || !lastPt) return;
+
+      if (dragMode === 'drag-3d') {
+        state.prop3d.x = Math.max(40, Math.min(E.W - 40, state.prop3d.x + (pt.x - lastPt.x)));
+        state.prop3d.y = Math.max(120, Math.min(E.H - 40, state.prop3d.y + (pt.y - lastPt.y)));
+        lastPt = pt;
+        renderCanvasOnly();
+      } else if (dragMode === 'comp') {
+        E.paintCompBlend(lastPt.x, lastPt.y, pt.x, pt.y, state.aiResult.compBrushRadius, state.aiResult.compPaintTarget);
+        lastPt = pt;
+        renderCanvasOnly();
+      } else if (dragMode === 'move-ai') {
+        const aiL = state.layers.find((l) => l.id === 'ai-insert');
+        if (aiL && moveStartOffset) {
+          aiL.offsetX = Math.round(moveStartOffset.x + (pt.x - moveStartOffset.sx));
+          aiL.offsetY = Math.round(moveStartOffset.y + (pt.y - moveStartOffset.sy));
+          renderCanvasOnly();
+        }
+      } else if (dragMode === 'mask') {
+        if (state.mask.protectEnabled && E.isPointInFaceZone(pt.x, pt.y)) {
+          lastPt = pt;
+          return;
+        }
+        E.paintMaskStroke(lastPt.x, lastPt.y, pt.x, pt.y, state.mask.brushRadius, 'add');
+        lastPt = pt;
+        renderCanvasOnly();
+      } else if (dragMode === 'protect') {
+        E.paintMaskStroke(lastPt.x, lastPt.y, pt.x, pt.y, state.mask.brushRadius * 0.65, 'protect');
+        lastPt = pt;
+        renderCanvasOnly();
+      } else if (dragMode === 'erase') {
+        E.eraseMaskStroke(lastPt.x, lastPt.y, pt.x, pt.y, state.mask.brushRadius);
+        lastPt = pt;
+        renderCanvasOnly();
+      }
+    };
+
+    mainCanvas.onpointerup = () => {
+      if (dragMode === 'mask' && state.stage === 'select' && E.hasAnyMask()) {
+        state.stage = 'compose';
+        renderAll();
+      } else if (dragMode === 'move-ai') {
+        const aiL = state.layers.find((l) => l.id === 'ai-insert');
+        if (aiL && (Math.abs(aiL.offsetX) > 10 || Math.abs(aiL.offsetY) > 10)) {
+          aiL.needsRefuse = true;
+          aiL.subText = '位置已变动 · 建议重融地面反光';
+          state.alert = {
+            tone: 'warning',
+            text: `「${aiL.name}」已移动，原地面反光已错位`,
+            actionLabel: '一键原位重融',
+            onAction: () => {
+              aiL.needsRefuse = false;
+              aiL.subText = 'AI 植入 · 新位置光影已重新融合';
+              state.alert = null;
+              showToast('已完成新位置光影重融');
+              renderAll();
+            },
+          };
+          renderAll();
+        }
+      } else if (dragMode === 'drag-3d') {
+        mainCanvas.style.cursor = 'grab';
+      }
+      dragMode = null;
+      lastPt = null;
+      moveStartOffset = null;
+    };
+
+    mainCanvas.onpointerleave = () => {
+      loupeRing.hidden = true;
+    };
+
+    // 点击空白关闭弹层
+    document.addEventListener('pointerdown', (ev) => {
+      if (!state.openPopover) return;
+      if (
+        ev.target.closest('.popover') ||
+        ev.target.closest('.dk-select-menu') ||
+        ev.target.closest('#btn-inspect-menu') ||
+        ev.target.closest('#btn-demo-menu') ||
+        ev.target.closest('#btn-blend-select') ||
+        ev.target.closest('.ref-pill')
+      ) {
+        return;
+      }
+      closePopover();
+    });
+
+    // 零冲突物理键（Alt+Shift+<Key>）+ 剪贴板粘贴路由 + 单键工具
+    document.addEventListener('keydown', (ev) => {
+      const inInput = ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA');
+      if (ev.key === 'Escape') {
+        if (state.exportModalOpen) closeExportModal();
+        else if (state.openPopover) closePopover();
+        else if (state.inspect !== 'rgb' || state.sidecarPreview) {
+          state.inspect = 'rgb';
+          state.sidecarPreview = null;
+          state.alert = null;
+          renderAll();
+        }
+        return;
+      }
+      if (inInput) return;
+
+      // ⌘V / Ctrl+V 零摩擦贴入参考栏
+      if ((ev.metaKey || ev.ctrlKey) && ev.code === 'KeyV') {
+        ev.preventDefault();
+        if (state.stage === 'compose') {
+          addSampleReference();
+        } else {
+          showToast('已作为普通图层置入剪贴板图片');
+        }
+        return;
+      }
+
+      // Alt+Shift 物理组合键（避让全部既有工具单键）
+      if (ev.altKey && ev.shiftKey) {
+        const map = { KeyC: 'rgb', KeyR: 'r', KeyG: 'g', KeyB: 'b', KeyA: 'a', KeyM: 'ruby' };
+        if (map[ev.code]) {
+          ev.preventDefault();
+          state.inspect = state.inspect === map[ev.code] ? 'rgb' : map[ev.code];
+          state.sidecarPreview = null;
+          renderAll();
+          return;
+        }
+        if (ev.code === 'KeyD') {
+          ev.preventDefault();
+          state.viewMode = state.viewMode === '2d' ? '3d' : '2d';
+          renderAll();
+          return;
+        }
+        if (ev.code === 'KeyW') {
+          ev.preventDefault();
+          state.compare.enabled = !state.compare.enabled;
+          renderAll();
+          return;
+        }
+        if (ev.code === 'KeyL') {
+          ev.preventDefault();
+          state.loupe.enabled = !state.loupe.enabled;
+          if (!state.loupe.enabled) loupeRing.hidden = true;
+          renderAll();
+          return;
+        }
+      }
+
+      // 常用单键工具
+      if (!ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+        if (ev.code === 'KeyV') { state.activeTool = 'move'; renderAll(); }
+        else if (ev.code === 'KeyL') { state.activeTool = 'select-add'; renderAll(); }
+        else if (ev.code === 'KeyP') { state.activeTool = 'select-protect'; renderAll(); }
+        else if (ev.code === 'KeyE') { state.activeTool = 'eraser'; renderAll(); }
+      }
+    });
+
+    window.addEventListener('resize', syncLayoutTier);
+  }
+
+  /* ------------------------------------------------------------------------
+     启动初始化
+     ------------------------------------------------------------------------ */
+  hydrateStaticIcons();
+  bindEvents();
+  E.applyPresetSpearProtection();
+  E.initAssets(() => {
+    renderAll();
+  });
   renderAll();
 })();

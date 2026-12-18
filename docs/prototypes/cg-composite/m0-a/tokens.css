@@ -1,91 +1,92 @@
 /* ==========================================================================
-   cg-composite M0-A 可交互暗房原型 · 设计令牌
-   1:1 严格继承根目录 DESIGN.md 与 frontend/src/creative-canvas/editor/workspace.css (.cc-workspace)
-   视觉红线：近黑中性层级、零 backdrop-filter 玻璃模糊、白色唯一主操作色、
-   琥珀 (#e2a453) 严格仅用于 RunningHub 队列运行中 / 助手活跃态 / 下拉焦边、零霓虹紫光。
+   cg-composite M0-A v2 · Eurika v6 暗房令牌（克制近黑中性、零玻璃模糊、清晰易读字阶）
    ========================================================================== */
-
 :root {
   color-scheme: dark;
 
-  /* 表面层级（完全对齐 .cc-workspace v6 令牌） */
+  /* 暗房分层底色（严格实色，零 backdrop-filter） */
   --bg: #0b0b0c;
-  --dot: rgba(255, 255, 255, 0.075);
   --s0: #101012;
-  --s1: #151516;
-  --s2: #1b1b1d;
-  --s3: #252527;
-  --s4: #2f2f32;
+  --s1: #151517;
+  --s2: #1c1c1f;
+  --s3: #26262a;
+  --s4: #313136;
 
-  /* 1px 实色细线层级 */
-  --line: rgba(255, 255, 255, 0.07);
-  --line-2: rgba(255, 255, 255, 0.11);
-  --line-3: rgba(255, 255, 255, 0.2);
+  /* 细线边框 */
+  --line: rgba(255, 255, 255, 0.08);
+  --line-2: rgba(255, 255, 255, 0.13);
+  --line-3: rgba(255, 255, 255, 0.24);
 
-  /* 文字层级 */
-  --fg: #ededee;
-  --fg-2: #a1a1a7;
-  --fg-3: #6d6d73;
+  /* 高对比清晰文字阶梯 */
+  --fg: #f1f1f3;
+  --fg-2: #b4b4bc;
+  --fg-3: #83838c;
 
-  /* 主操作与克制语义色 */
+  /* 语义色：白主钮 + 克制语义提示（零霓虹紫） */
   --primary: #f4f4f5;
   --on-primary: #0b0b0c;
   --run: #e2a453;
-  --run-soft: rgba(226, 164, 83, 0.14);
+  --run-soft: rgba(226, 164, 83, 0.16);
   --run-line: rgba(226, 164, 83, 0.42);
   --ok: #7bcf9b;
   --ok-soft: rgba(123, 207, 155, 0.14);
-  --warning: #d7bf98;
-  --warning-soft: rgba(215, 191, 152, 0.14);
-  --warning-line: rgba(215, 191, 152, 0.4);
+  --ok-line: rgba(123, 207, 155, 0.36);
   --danger: #ef7a70;
-  --danger-soft: rgba(239, 122, 112, 0.15);
-  --danger-line: rgba(239, 122, 112, 0.44);
+  --danger-soft: rgba(239, 122, 112, 0.16);
+  --danger-line: rgba(239, 122, 112, 0.42);
+  --warning: #d7bf98;
+  --warning-soft: rgba(215, 191, 152, 0.16);
+  --warning-line: rgba(215, 191, 152, 0.42);
 
-  /* 画布内部叠色语义（仅限视口蒙版提示，绝不泄漏为工具栏装饰彩块） */
-  --mask-core-fill: rgba(130, 198, 224, 0.24);
-  --mask-core-stroke: rgba(154, 214, 236, 0.85);
-  --mask-ring-fill: rgba(215, 191, 152, 0.2);
-  --mask-ring-stroke: rgba(215, 191, 152, 0.78);
-  --mask-holdout-fill: rgba(207, 107, 103, 0.28);
-  --mask-holdout-stroke: #cf6b67;
+  /* 画布选区与保护色 */
+  --mask-add: rgba(120, 205, 245, 0.34);
+  --mask-add-stroke: rgba(140, 218, 255, 0.92);
+  --mask-protect: rgba(239, 122, 112, 0.36);
+  --mask-protect-stroke: rgba(239, 122, 112, 0.9);
 
-  /* 圆角与阴影（严格实色，无玻璃模糊） */
-  --r-xs: 4px;
-  --r-sm: 6px;
-  --r: 10px;
+  /* 阴影与圆角 */
+  --shadow: 0 0 0 1px var(--line-2), 0 16px 40px rgba(0, 0, 0, 0.56);
+  --shadow-sm: 0 0 0 1px var(--line-2), 0 8px 20px rgba(0, 0, 0, 0.4);
+  --r-xs: 5px;
+  --r-sm: 7px;
+  --r-md: 10px;
   --r-lg: 14px;
-  --shadow: 0 0 0 1px var(--line-2), 0 16px 40px -12px rgba(0, 0, 0, 0.72),
-    0 2px 8px rgba(0, 0, 0, 0.38);
-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --r-pill: 999px;
 
-  /* 字体 */
-  --font-body: -apple-system, BlinkMacSystemFont, "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+  /* 字体与清晰尺寸（彻底告别 9.5px/10px 小字） */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
 
-  /* 三档桌面宽度协议（默认 wide 1440px） */
-  --topbar-h: 40px;
-  --optbar-h: 36px;
-  --statusbar-h: 26px;
-  --rail-w: 40px;
-  --dock-w: 312px;
-  --agent-w: 392px;
+  /* 布局尺寸 */
+  --topbar-h: 46px;
+  --ctxbar-h: 42px;
+  --statusbar-h: 30px;
+  --rail-w: 48px;
+  --dock-w: 292px;
+  --agent-w: 344px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 *, *::before, *::after {
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html, body {
   margin: 0;
+  padding: 0;
+  width: 100%;
   height: 100%;
-  overflow: hidden;
   background: var(--bg);
   color: var(--fg);
-  font: 12.5px/1.45 var(--font-body);
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
+  overflow: hidden;
   user-select: none;
 }
 
@@ -95,24 +96,19 @@ button, input, textarea {
 }
 
 button {
-  cursor: pointer;
   background: none;
-  border: 0;
+  border: none;
   padding: 0;
+  cursor: pointer;
 }
 
 button:disabled {
-  opacity: 0.36;
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
-:focus-visible {
-  outline: 1.5px solid var(--primary);
-  outline-offset: 1px;
-}
-
-[hidden] {
-  display: none !important;
+input, textarea {
+  user-select: text;
 }
 
 .mono {
@@ -120,6 +116,32 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+/* 暗房滑动条 */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  background: var(--s4);
+  border-radius: 999px;
+  outline: none;
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 2px solid var(--bg);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  transition: transform 100ms var(--ease);
+}
+input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+/* 细滚动条 */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -128,21 +150,9 @@ button:disabled {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--s4);
-  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #424248;
-}
-
-kbd {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font: 10.5px/1 var(--font-mono);
-  color: var(--fg-3);
-  padding: 2px 5px;
-  border: 1px solid var(--line-2);
-  border-radius: 4px;
-  background: var(--s0);
+  background: rgba(255, 255, 255, 0.24);
 }

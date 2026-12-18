@@ -4,203 +4,239 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#0b0b0c" />
-    <title>cg-composite M0-A · 暗房合成与轻度 3D 交互原型</title>
-    <link rel="stylesheet" href="tokens.css" />
-    <link rel="stylesheet" href="styles.css" />
+    <title>Eurika · 专业 VFX 暗房合成原型</title>
+    <link rel="stylesheet" href="tokens.css?v=4" />
+    <link rel="stylesheet" href="styles.css?v=4" />
   </head>
   <body>
-    <div class="proto-stage">
-      <!-- 原型外置演示控制带（用于一键切查 10 态交互矩阵与 1440/1280/1024 桌面宽度，清晰区隔于正式工作台） -->
-      <div class="proto-strip" aria-label="原型演示状态切换条">
-        <span class="proto-strip-label">
-          <span class="proto-strip-tag">M0-A 本地可交互原型</span>
-          十态矩阵快切：
-        </span>
-        <div class="proto-scenarios" id="proto-scenarios">
-          <button class="proto-chip" data-scenario="normal" aria-pressed="true">1 正常双层蒙版</button>
-          <button class="proto-chip" data-scenario="empty" aria-pressed="false">2 空态/起盘模板</button>
-          <button class="proto-chip" data-scenario="queue" aria-pressed="false">3 RunningHub 串行队列</button>
-          <button class="proto-chip" data-scenario="review" aria-pressed="false">4 原地卷帘/拼装笔刷</button>
-          <button class="proto-chip" data-scenario="protection" aria-pressed="false">5 5级保护冲突</button>
-          <button class="proto-chip" data-scenario="safety" aria-pressed="false">6 Cosplay 误杀逃生</button>
-          <button class="proto-chip" data-scenario="late" aria-pressed="false">7 迟到不覆写</button>
-          <button class="proto-chip" data-scenario="drift" aria-pressed="false">8 漂移拒拼</button>
-          <button class="proto-chip" data-scenario="shift" aria-pressed="false">9 移位需重融</button>
-          <button class="proto-chip" data-scenario="light3d" aria-pressed="false">10 轻度3D·浅景深</button>
-        </div>
-        <span class="proto-sep"></span>
-        <div class="proto-width-group" role="group" aria-label="桌面宽度档位模拟">
-          <button class="proto-width-btn" data-width="full" aria-pressed="true">全宽</button>
-          <button class="proto-width-btn mono" data-width="1440" aria-pressed="false">1440</button>
-          <button class="proto-width-btn mono" data-width="1280" aria-pressed="false">1280</button>
-          <button class="proto-width-btn mono" data-width="1024" aria-pressed="false">1024</button>
-        </div>
-      </div>
-
-      <!-- 正式工作台（严格遵循 v6 暗房三档桌面宽度协议） -->
-      <div class="cc-workbench" id="workbench" data-tier="wide">
-        <!-- 1. 40px 顶栏 -->
-        <header class="topbar" aria-label="工作台顶栏">
+    <div class="proto-viewport-shell">
+      <div class="workbench" id="workbench" data-tier="wide">
+        <!-- 1. 极简 46px 顶栏 -->
+        <header class="topbar" aria-label="顶栏">
           <div class="topbar-group">
-            <button class="btn btn-ghost" id="btn-back" title="返回创意画布">← 画布</button>
-            <span class="proto-sep"></span>
-            <span class="doc-title" title="漫展半合成 · 暗顶长枪场照.eimg">漫展半合成 · 暗顶长枪场照.eimg</span>
-            <span class="save-pill" id="save-pill">
-              <span class="save-dot" id="save-dot"></span>
-              <span id="save-text" class="mono">r14 · 已保存</span>
+            <button class="btn btn-ghost btn-sm" id="btn-back" title="返回项目画布">
+              <span data-ico="arrow-left"></span>
+              <span>画布</span>
+            </button>
+            <span class="v-sep"></span>
+            <span class="doc-title" title="漫展半合成 · 暗顶场照">漫展半合成 · 暗顶场照</span>
+            <span class="save-badge" id="save-badge">
+              <span class="save-dot"></span>
+              <span id="save-text">已自动保存</span>
             </span>
           </div>
 
-          <!-- 零横向税槽位 1：2D 合成 | 轻度 3D 辅助 + 起盘模板 -->
+          <!-- 核心双视口一键切换 -->
           <div class="topbar-group">
-            <div class="seg" role="group" aria-label="视图模式切换">
-              <button class="seg-btn" id="mode-2d" aria-pressed="true" title="2D 合成视图 (⌥⇧D)">2D 合成</button>
-              <button class="seg-btn" id="mode-3d" aria-pressed="false" title="轻度 3D 辅助视口 (⌥⇧D)">轻度 3D 辅助</button>
+            <div class="mode-switch" role="group" aria-label="创作视图切换">
+              <button class="mode-switch-btn" id="btn-mode-2d" aria-pressed="true" title="2D 照片合成工作台 (⌥⇧D)">
+                <span data-ico="layers"></span>
+                <span>2D 合成</span>
+              </button>
+              <button class="mode-switch-btn" id="btn-mode-3d" aria-pressed="false" title="3D 前景道具与景深摆放 (⌥⇧D)">
+                <span data-ico="box"></span>
+                <span>3D 道具</span>
+              </button>
             </div>
-            <button class="btn btn-ghost" id="btn-presets" aria-expanded="false" title="5 个官方轻量引导起盘模板（非破坏追加）">
-              起盘模板 ▾
-            </button>
           </div>
 
           <div class="topbar-group">
-            <!-- 1024px 窄屏互斥收纳中性胶囊（非琥珀） -->
-            <button class="collapsed-capsule" id="btn-collapsed-dock" hidden title="展开被收纳的图层与属性坞">
-              图层与属性 · 已收纳 ▾
+            <button class="btn btn-surface btn-sm" id="btn-narrow-restore" hidden>
+              <span data-ico="layers"></span>
+              <span id="narrow-restore-label">图层面板</span>
             </button>
-            <button class="collapsed-capsule" id="btn-collapsed-agent" hidden title="展开被收纳的创作助手">
-              助手 · 已收纳 ▾
+            <button class="btn-icon" id="btn-undo" title="撤销 (⌘Z)">
+              <span data-ico="undo"></span>
             </button>
-            <button class="btn-icon" id="btn-undo" title="撤销 (⌘Z)">↶</button>
-            <button class="btn-icon" id="btn-redo" title="重做 (⇧⌘Z)">↷</button>
-            <button class="btn btn-ghost" id="btn-shortcuts" title="零冲突快捷键速查">快捷键</button>
-            <button class="btn btn-primary" id="btn-export" title="导出平面成片回画布（M0-A 轻交付）">导出</button>
-            <button class="btn btn-ghost" id="btn-toggle-agent" aria-pressed="true" title="展开/收起右侧共享创作助手">✦ 助手</button>
+            <button class="btn-icon" id="btn-redo" title="重做 (⇧⌘Z)">
+              <span data-ico="redo"></span>
+            </button>
+            <button class="btn btn-ghost btn-sm" id="btn-compare" aria-pressed="false" title="拉帘对比原片与当前成片 (⌥⇧W)">
+              <span data-ico="columns"></span>
+              <span>对比原片</span>
+            </button>
+            <button class="btn btn-surface btn-sm agent-toggle-btn" id="btn-toggle-agent" aria-pressed="false" title="展开或收起右侧 AI 创作助手">
+              <span data-ico="sparkles"></span>
+              <span>AI 助手</span>
+              <span class="agent-pulse-dot" id="agent-pulse-dot" hidden></span>
+            </button>
+            <button class="btn btn-primary btn-sm" id="btn-export" title="预览并导出成片">
+              <span data-ico="download"></span>
+              <span>导出</span>
+            </button>
           </div>
         </header>
 
-        <!-- 2. 36px 动态选项栏（2D 双层蒙版态 / 3D 叠底落图态 / Comping Brush 态） -->
-        <section class="optionsbar" id="optionsbar" aria-label="工具动态选项栏"></section>
+        <!-- 2. 42px 情境选项栏（仅显示当前动作的 2~4 个关键滑杆） -->
+        <section class="ctxbar" id="ctxbar" aria-label="当前工具选项"></section>
 
-        <!-- 3. 主工作区：左 11 工具轨 + 中央视口 + 右 312px 坞 + 最右 392px 共享助手 -->
-        <main class="workspace-body">
-          <!-- 左侧严格锁定 11 工具槽位（L 组折叠自由套索 / 多段合成轨迹 ⇧L） -->
-          <aside class="tool-rail" id="tool-rail" aria-label="图像编辑 11 工具轨"></aside>
+        <!-- 3. 主工作区：左极简图标轨 + 中央大画布 + 右清爽图层/属性 + 可选 AI 助手 -->
+        <main class="workspace-main">
+          <!-- 左 48px 线性 SVG 工具轨 -->
+          <aside class="tool-rail" id="tool-rail" aria-label="编辑工具"></aside>
 
-          <!-- 中央视口（硬守 >= 520px） -->
-          <section class="viewport-col" id="viewport-col" aria-label="合成与轻度 3D 视口">
-            <div class="canvas-stage" id="canvas-stage">
-              <!-- 左上角叠色图例或 3D 通道 B 边缘快检 -->
-              <div class="vp-top-left" id="vp-top-left"></div>
-
-              <!-- 右上角诊断胶囊（全套采用 Alt+Shift 物理键避让） -->
-              <div class="diag-hud" id="diag-hud" aria-label="毫秒级视觉诊断浮层">
-                <button class="diag-btn mono" data-diag="rgb" aria-pressed="true" title="全彩 RGB (⌥⇧C)">RGB</button>
-                <button class="diag-btn mono" data-diag="r" aria-pressed="false" title="红通道 (⌥⇧R)">R</button>
-                <button class="diag-btn mono" data-diag="g" aria-pressed="false" title="绿通道 (⌥⇧G)">G</button>
-                <button class="diag-btn mono" data-diag="b" aria-pressed="false" title="蓝通道 (⌥⇧B)">B</button>
-                <button class="diag-btn mono" data-diag="a" aria-pressed="false" title="Alpha/蒙版 (⌥⇧A)">A</button>
-                <span class="proto-sep"></span>
-                <button class="diag-btn" data-diag="ruby" aria-pressed="false" title="红罩检视 (⌥⇧M)">红罩</button>
-                <button class="diag-btn" id="btn-wipe-toggle" aria-pressed="false" title="A/B 卷帘比对 (⌥⇧W)">卷帘</button>
-                <button class="diag-btn" id="btn-loupe-toggle" aria-pressed="false" title="100% 悬浮放大镜 (⌥⇧L)">放大镜</button>
+          <!-- 中央视口（垂直三段：轻步骤条 → 纯净照片画布 → 底部行动栏，永不遮脸） -->
+          <section class="viewport-col" id="viewport-col" aria-label="创作画布">
+            <!-- 顶部轻盈步骤导航 + 一键 AI 自动跑完 + 按需通道检查 -->
+            <div class="flow-strip" id="flow-strip">
+              <div class="flow-steps" id="flow-steps" role="navigation" aria-label="合成流程进度"></div>
+              <div class="flow-right-tools">
+                <button class="btn btn-surface btn-sm" id="btn-ai-autopilot" title="让右侧 AI 助手示范并自动跑完四步合成，随时可接管微调">
+                  <span data-ico="sparkles"></span>
+                  <span>AI 帮我自动做</span>
+                </button>
+                <button class="btn btn-ghost btn-sm" id="btn-inspect-menu" aria-expanded="false" title="按需查看红/绿/蓝/Alpha 通道、红罩与放大镜">
+                  <span data-ico="scan"></span>
+                  <span id="inspect-label">检查</span>
+                  <span data-ico="chevron-down" data-size="13"></span>
+                </button>
               </div>
-
-              <!-- 视口内联横幅（5 级保护 / 移位重融 / 模板轻提示 / 粘贴回转） -->
-              <div class="vp-banners" id="vp-banners"></div>
-
-              <!-- 主画布框 -->
-              <div class="canvas-frame" id="canvas-frame">
-                <canvas id="main-canvas" width="760" height="500"></canvas>
-                <!-- 可拖拽 A/B 卷帘分割线 -->
-                <div class="wipe-divider" id="wipe-divider" hidden>
-                  <div class="wipe-handle">⇆</div>
-                  <span class="wipe-tag left" id="wipe-label-left">原片</span>
-                  <span class="wipe-tag right" id="wipe-label-right">候选 1</span>
-                </div>
-                <!-- 180px 100% 放大镜 -->
-                <div class="loupe" id="loupe" hidden>
-                  <canvas id="loupe-canvas" width="176" height="176"></canvas>
-                  <span class="loupe-label mono">100%</span>
-                </div>
-              </div>
-
-              <!-- 0 图层空态引导卡 -->
-              <div class="empty-card" id="empty-card" hidden>
-                <div>
-                  <div class="empty-title">空白图像文档（0 图层）</div>
-                  <div class="empty-sub">顶栏导出在 0 图层时保持禁用。置入原片或选用下方轻量起盘模板直接生成可编辑标准图层。</div>
-                </div>
-                <div class="empty-actions">
-                  <button class="btn btn-primary" id="empty-load-photo">置入漫展原片</button>
-                  <button class="btn btn-surface" id="empty-new-layer">新建空白图层</button>
-                  <button class="btn btn-surface" id="empty-ask-agent">让助手起草底图</button>
-                </div>
-                <div class="empty-presets-head">
-                  <span>5 个官方轻量引导起盘模板（标准图层，随时手修接管）</span>
-                  <span>M0-A</span>
-                </div>
-                <div class="preset-grid" id="empty-preset-grid"></div>
-              </div>
-
-              <!-- 零横向税槽位 3：底部居中非模态合成浮条 (.cc-comp-hud) -->
-              <div class="comp-hud-anchor" id="comp-hud-anchor"></div>
             </div>
 
-            <!-- 26px 底部状态条 -->
-            <footer class="statusbar" aria-label="视口状态条">
+            <!-- 纯净照片舞台 -->
+            <div class="canvas-stage" id="canvas-stage">
+              <div class="stage-alert" id="stage-alert" hidden></div>
+
+              <div class="photo-frame" id="photo-frame">
+                <canvas id="main-canvas" width="1200" height="800"></canvas>
+                <span class="wipe-tag left" id="wipe-tag-left" hidden>原始场照</span>
+                <span class="wipe-tag right" id="wipe-tag-right" hidden>合成效果</span>
+                <div class="wipe-handle" id="wipe-handle" hidden>
+                  <div class="wipe-knob" id="wipe-knob"></div>
+                </div>
+                <div class="loupe-ring" id="loupe-ring" hidden>
+                  <canvas id="loupe-canvas" width="176" height="176"></canvas>
+                </div>
+                <div class="prop3d-hint" id="prop3d-hint" hidden>
+                  直接拖动画面中的反光锥调整构图位置 · 拖动上方滑杆实时调浅景深虚化
+                </div>
+              </div>
+
+              <!-- 0 图层空画布模板卡 -->
+              <div class="empty-stage-card" id="empty-stage-card" hidden>
+                <div>
+                  <h2>从一张照片或模板开始合成</h2>
+                  <p>选一个起盘模板，会自动建好非破坏图层与保护区，随时可手动微调或交给 AI 协作。</p>
+                </div>
+                <div class="preset-cards" id="preset-cards"></div>
+              </div>
+            </div>
+
+            <!-- 底部居中清爽行动卡（随当前步骤自动切换，每步只给 1 个清晰主行动） -->
+            <div class="action-dock-wrap" id="action-dock-wrap">
+              <div class="action-dock" id="action-dock"></div>
+            </div>
+
+            <!-- 极安静底部状态条（左下角隐藏收纳评审演示剧本，不打扰日常界面） -->
+            <footer class="statusbar" aria-label="画布状态">
               <div class="status-group">
-                <span class="mono" id="status-vp-width">视口 696px (wide)</span>
-                <span class="mono">8192 × 5461 · Display sRGB 8-bit</span>
-                <span id="status-tool-hint">多段合成轨迹：在画布拖画轨迹段，切 Holdout 擦除前景枪杆/手指</span>
+                <button class="demo-trigger" id="btn-demo-menu" aria-expanded="false" title="切换正常体验或查看异常保护、宽屏/窄屏等评审剧本">
+                  <span data-ico="flask" data-size="13"></span>
+                  <span id="demo-current-label">演示剧本 · 标准创作流程</span>
+                  <span data-ico="chevron-down" data-size="12"></span>
+                </button>
+                <span class="mono" id="status-dim">1200 × 800 · 原片无损保护</span>
               </div>
               <div class="status-group">
-                <span class="mono" id="status-cursor">X 0 · Y 0</span>
-                <span class="mono">100%</span>
+                <span id="status-hint">按住空格平移 · ⌘V 贴参考图</span>
+                <span class="mono" id="status-vp">视口 100%</span>
               </div>
             </footer>
           </section>
 
-          <!-- 零横向税槽位 4：既有右侧 312/256/280px 属性与图层坞 -->
-          <aside class="right-dock" id="right-dock" aria-label="属性与图层坞">
-            <section class="dock-props">
-              <div class="pane-head">
-                <span id="props-title">属性 · 双层语义蒙版</span>
-                <span class="mono" id="props-sub" style="font-size:10.5px;color:var(--fg-3)">参数化源</span>
-              </div>
-              <div class="pane-body" id="props-body"></div>
-            </section>
-            <section class="dock-layers">
-              <div class="pane-head">
-                <span>图层与 DAG 载体</span>
-                <span style="display:inline-flex;gap:4px">
-                  <button class="btn-icon" id="btn-add-layer" style="width:22px;height:22px" title="新建空白图层">+</button>
-                </span>
+          <!-- 右侧 292px 清爽图层与属性坞 -->
+          <aside class="right-dock" id="right-dock" aria-label="图层与属性">
+            <section class="dock-section-layers">
+              <div class="pane-header">
+                <span>图层</span>
+                <div style="display:flex;gap:4px">
+                  <button class="btn-icon btn-icon-sm" id="btn-add-fx-layer" title="添加一条可独立关环境光的能量特效层">
+                    <span data-ico="wand" data-size="14"></span>
+                  </button>
+                  <button class="btn-icon btn-icon-sm" id="btn-reset-demo" title="恢复到干净原片重新走一遍流程">
+                    <span data-ico="refresh" data-size="14"></span>
+                  </button>
+                </div>
               </div>
               <div class="layer-list" id="layer-list"></div>
             </section>
+            <section class="dock-section-props">
+              <div class="pane-header">
+                <span id="props-heading">图层属性</span>
+              </div>
+              <div class="props-body" id="props-body"></div>
+            </section>
           </aside>
 
-          <!-- 最右 392/368/360px 共享创作助手（与直操同源） -->
-          <aside class="agent-panel" id="agent-panel" aria-label="共享创作助手面板">
-            <div class="agent-head">
-              <span>✦ 创作助手 · 与画布同源</span>
-              <span class="micro-badge" id="agent-sync-badge">共享选区与 5 级保护</span>
+          <!-- 右侧 344px AI 创作助手（默认收起，点顶栏 AI 助手 或 AI 帮我自动做 即刻展开） -->
+          <aside class="agent-panel" id="agent-panel" hidden aria-label="AI 创作助手">
+            <div class="pane-header">
+              <span style="display:inline-flex;align-items:center;gap:6px">
+                <span data-ico="sparkles" data-size="15"></span>
+                AI 创作助手
+              </span>
+              <button class="btn-icon btn-icon-sm" id="btn-close-agent" title="收起助手">
+                <span data-ico="x" data-size="15"></span>
+              </button>
             </div>
             <div class="agent-feed" id="agent-feed"></div>
             <div class="agent-composer">
-              <input class="hud-input" id="agent-input" placeholder="一句话协同（遵循 5 级保护与经济档 N=2）…" />
-              <button class="btn btn-primary" id="agent-send">发送</button>
+              <input class="prompt-input" id="agent-input" placeholder="用白话说出你想加的效果…" />
+              <button class="btn btn-primary" id="agent-send" title="发送指令">
+                <span data-ico="send" data-size="14"></span>
+              </button>
             </div>
           </aside>
         </main>
       </div>
     </div>
 
-    <!-- 共享悬浮弹层与 Toast 容器 -->
+    <!-- 导出成片弹窗（真实合成预览 + 一键下载 PNG） -->
+    <div class="modal-backdrop" id="export-modal-backdrop" hidden>
+      <div class="export-modal" role="dialog" aria-modal="true" aria-label="导出合成成片">
+        <div class="export-head">
+          <h3>导出成片</h3>
+          <button class="btn-icon" id="btn-close-export" aria-label="关闭">
+            <span data-ico="x" data-size="16"></span>
+          </button>
+        </div>
+        <div class="export-body">
+          <div class="export-preview-box">
+            <canvas id="export-preview-canvas" width="1200" height="800"></canvas>
+          </div>
+          <div class="export-meta">
+            <div class="prop-group">
+              <div class="prop-label-row"><strong>已合成图层</strong><span id="export-layer-count"></span></div>
+              <div class="export-summary-list" id="export-summary-list"></div>
+            </div>
+            <div class="prop-group">
+              <div class="prop-label-row"><strong>导出格式</strong></div>
+              <div class="seg-inline" id="export-format-seg" style="width:100%">
+                <button class="seg-inline-btn" data-fmt="png" aria-pressed="true" style="flex:1;justify-content:center">PNG 无损</button>
+                <button class="seg-inline-btn" data-fmt="jpeg" aria-pressed="false" style="flex:1;justify-content:center">JPG 高清</button>
+              </div>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--fg-2);cursor:pointer">
+              <input type="checkbox" id="export-keep-project" checked />
+              <span>同时保留可二次编辑的分层工程</span>
+            </label>
+          </div>
+        </div>
+        <div class="export-foot">
+          <button class="btn btn-ghost" id="btn-export-back">返回继续微调</button>
+          <button class="btn btn-primary" id="btn-download-final">
+            <span data-ico="download" data-size="15"></span>
+            <span>下载成片</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div id="portal-root"></div>
     <div class="toast" id="toast" hidden></div>
 
-    <script src="scene-render.js"></script>
-    <script src="app.js"></script>
+    <script src="icons.js?v=4"></script>
+    <script src="scene-render.js?v=4"></script>
+    <script src="app.js?v=4"></script>
   </body>
 </html>
