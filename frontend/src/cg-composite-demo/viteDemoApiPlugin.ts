@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import type { Connect, Plugin } from 'vite'
-import { applyDemoSceneOps, makeInitialSceneDoc } from './demoSceneData.ts'
+import { applyDemoSceneOps, makeBlankSceneDoc, makeInitialSceneDoc } from './demoSceneData.ts'
 import { createRunningHubDemoBridge } from './runninghubLiveBridge.ts'
 import { DEMO_DOC_ID, DEMO_SCENE_ID } from './demoIds.ts'
 
@@ -54,31 +54,41 @@ function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T
 }
 
-function makeInitialDoc(): { doc: AnyObj; revisions: RevisionRecord[] } {
+function makeInitialDoc(opts: {
+  docId?: string
+  title?: string
+  width?: number
+  height?: number
+  plateRevId?: string
+} = {}): { doc: AnyObj; revisions: RevisionRecord[] } {
   const now = new Date().toISOString()
+  const width = Math.max(64, Math.round(opts.width ?? 1200))
+  const height = Math.max(64, Math.round(opts.height ?? 800))
+  const plateRevId = opts.plateRevId ?? DEMO_BASE_REV_ID
+  const docId = opts.docId ?? DEMO_DOC_ID
   const image: AnyObj = {
     schema_version: 1,
     canvas: {
-      width: 1200,
-      height: 800,
+      width,
+      height,
       ppi: 72,
       color_space: 'srgb',
       bit_depth: 8,
     },
     source_origin: {
-      initial_content_revision_id: DEMO_BASE_REV_ID,
-      source_width: 1200,
-      source_height: 800,
+      initial_content_revision_id: plateRevId,
+      source_width: width,
+      source_height: height,
       source_ppi: 72,
     },
     layers: [],
   }
   const unit_revs: Record<string, string> = { canvas: '1', layers: '1' }
   const doc: AnyObj = {
-    id: DEMO_DOC_ID,
-    title: '漫展半合成 · 暗顶场照',
+    id: docId,
+    title: opts.title ?? '漫展半合成 · 暗顶场照',
     type_key: 'layered_image',
-    content_revision_id: 'crev_cg_demo_doc_1',
+    content_revision_id: `crev_cg_demo_doc_${Date.now()}`,
     revision: '1',
     unit_revs,
     trashed_at: null,
@@ -257,8 +267,10 @@ export function cgCompositeDemoApi(): Plugin {
   const manifests = new Map<string, AnyObj>()
   const genericUploads = new Map<string, AnyObj>()
   const genericUploadBytes = new Map<string, Buffer>()
+  const customPlates = new Map<string, { bytes: Buffer; mime: string }>()
   let lastExportFile: { bytes: Buffer; mime: string; name: string } | null = null
   let seqCounter = 1
+  let plateCounter = 1
 
   const resetAll = () => {
     state = makeInitialDoc()
@@ -277,10 +289,79 @@ export function cgCompositeDemoApi(): Plugin {
         return
       }
 
-      // 1. 重置演示文档
+      // 1. 重置或加载自定义底图（支持拖入任意照片自由创作 & 切入漫展分步教程）
       if (pathname === '/__cg-demo/reset' && method === 'POST') {
         resetAll()
         return sendJson(res, 200, { ok: true, revision: state.doc.revision })
+      }
+      if (pathname === '/__cg-demo/load-plate' && method === 'POST') {
+        const body = await readJson(req)
+        const stamp = `${++plateCounter}_${Date.now()}`
+        const docId = `${DEMO_DOC_ID}_${stamp}`
+        const sceneId = `${DEMO_SCENE_ID}_${stamp}`
+        if (body.mode === 'tutorial') {
+          state = makeInitialDoc({ docId })
+          sceneState = makeInitialSceneDoc()
+          sceneState.doc.id = sceneId
+          return sendJson(res, 200, {
+            ok: true,
+            mode: 'tutorial',
+            docId,
+            sceneId,
+            plateUrl: '/cg-demo-assets/base-plate.jpg',
+            width: 1200,
+            height: 800,
+            revision: state.doc.revision,
+          })
+        }
+        const dataUrl = typeof body.dataUrl === 'string' ? body.dataUrl : ''
+        const m = /^data:(image\/(?:png|jpeg|jpg|webp));base64,(.+)$/i.exec(dataUrl)
+        if (!m) {
+          return sendJson(res, 400, { error: '请提供 PNG / JPEG / WebP 图片数据' })
+        }
+        const mime = m[1]!.toLowerCase().replace('jpg', 'jpeg')
+        const bytes = Buffer.from(m[2]!, 'base64')
+        const width = Math.max(64, Math.min(4096, Math.round(Number(body.width) || 1200)))
+        const height = Math.max(64, Math.min(4096, Math.round(Number(body.height) || 800)))
+        const title =
+          typeof body.title === 'string' && body.title.trim()
+            ? body.title.trim().slice(0, 60)
+            : '自由创作画布'
+        const plateRevId = `crev_cg_user_plate_${stamp}`
+        // 仅保留最近 6 张自定义底图防止内存堆积
+        if (customPlates.size >= 6) {
+          const oldest = customPlates.keys().next().value
+          if (oldest) customPlates.delete(oldest)
+        }
+        customPlates.set(plateRevId, { bytes, mime })
+        state = makeInitialDoc({ docId, title, width, height, plateRevId })
+        sceneState = makeBlankSceneDoc(width, height, `${title} · 3D 空间`)
+        sceneState.doc.id = sceneId
+        return sendJson(res, 200, {
+          ok: true,
+          mode: 'free',
+          docId,
+          sceneId,
+          plateUrl: `/__cg-demo/plate/${encodeURIComponent(plateRevId)}`,
+          width,
+          height,
+          title,
+          revision: state.doc.revision,
+        })
+      }
+      if (pathname.startsWith('/__cg-demo/plate/') && method === 'GET') {
+        const revId = decodeURIComponent(pathname.slice('/__cg-demo/plate/'.length))
+        const plate = customPlates.get(revId)
+        if (!plate) {
+          res.statusCode = 404
+          res.end()
+          return
+        }
+        res.statusCode = 200
+        res.setHeader('Content-Type', plate.mime)
+        res.setHeader('Cache-Control', 'no-store')
+        res.end(plate.bytes)
+        return
       }
 
       // 2. 分块直传 PUT 与读取 GET（供主线程与 Web Worker TileWorkerPool 同时访问）
@@ -331,8 +412,20 @@ export function cgCompositeDemoApi(): Plugin {
       }
 
       // 4. 仅拦截演示图像/3D场景文档及配套 tile/manifest/upload API，绝不干扰正常业务请求
-      const isDemoDocRoute = pathname.startsWith(`/api/v1/creative/documents/${DEMO_DOC_ID}`)
-      const isDemoSceneRoute = pathname.startsWith(`/api/v1/creative/documents/${DEMO_SCENE_ID}`)
+      const activeDocId = String(state.doc.id || DEMO_DOC_ID)
+      const activeSceneId = String(sceneState.doc.id || DEMO_SCENE_ID)
+      const docPrefix = pathname.startsWith(`/api/v1/creative/documents/${activeDocId}`)
+        ? `/api/v1/creative/documents/${activeDocId}`
+        : pathname.startsWith(`/api/v1/creative/documents/${DEMO_DOC_ID}`)
+          ? `/api/v1/creative/documents/${DEMO_DOC_ID}`
+          : null
+      const scenePrefix = pathname.startsWith(`/api/v1/creative/documents/${activeSceneId}`)
+        ? `/api/v1/creative/documents/${activeSceneId}`
+        : pathname.startsWith(`/api/v1/creative/documents/${DEMO_SCENE_ID}`)
+          ? `/api/v1/creative/documents/${DEMO_SCENE_ID}`
+          : null
+      const isDemoDocRoute = Boolean(docPrefix)
+      const isDemoSceneRoute = Boolean(scenePrefix)
       const isTileOrManifestRoute =
         pathname.startsWith('/api/v1/creative/image-tiles/') ||
         pathname.startsWith('/api/v1/creative/image-manifests')
@@ -359,8 +452,8 @@ export function cgCompositeDemoApi(): Plugin {
         return sendJson(res, 200, { job: null })
       }
 
-      if (isDemoSceneRoute) {
-        const sub = pathname.slice(`/api/v1/creative/documents/${DEMO_SCENE_ID}`.length)
+      if (isDemoSceneRoute && scenePrefix) {
+        const sub = pathname.slice(scenePrefix.length)
         if ((sub === '' || sub === '/') && method === 'GET') {
           return sendJson(res, 200, clone(sceneState.doc))
         }
@@ -455,11 +548,20 @@ export function cgCompositeDemoApi(): Plugin {
             byte_size: 116088,
           })
         }
+        if (typeof body.content_revision_id === 'string' && customPlates.has(body.content_revision_id)) {
+          const plate = customPlates.get(body.content_revision_id)!
+          return sendJson(res, 200, {
+            url: `/__cg-demo/plate/${encodeURIComponent(body.content_revision_id)}`,
+            expires_at: new Date(Date.now() + 3600_000).toISOString(),
+            mime: plate.mime,
+            byte_size: plate.bytes.length,
+          })
+        }
         return next()
       }
 
-      if (isDemoDocRoute) {
-        const sub = pathname.slice(`/api/v1/creative/documents/${DEMO_DOC_ID}`.length)
+      if (isDemoDocRoute && docPrefix) {
+        const sub = pathname.slice(docPrefix.length)
         if ((sub === '' || sub === '/') && method === 'GET') {
           return sendJson(res, 200, clone(state.doc))
         }

@@ -5139,6 +5139,7 @@ export default function ImageEditor({
     selection,
     executeSelection: (cmd) => sel.execute(cmd),
     selectLayer: (id, multi) => selectLayer(id, multi),
+    selectTool: (t) => setTool(t),
     openExport: () => {
       setExportFailure(null)
       setExportOpen(true)

@@ -277,10 +277,21 @@ function prepare(input: Input, model: Model) {
     if (typeof ref?.name !== 'string' || typeof ref.intent !== 'string') throw new BridgeError('参考图需注明名称和创作者意图')
     add(ref.dataUrl, '参考图 ' + ref.name + '，创作者意图 / intent — ' + ref.intent)
   }
+  const hasMask = Boolean(input.maskImageDataUrl)
   if (input.localCropHint) lines.push('当前为局部裁片，只合成局部，禁止扩图。Keep crop edges aligned. No outpainting.')
-  lines.push('合成指令 / Edit — ' + prompt.trim(),
-    '仅在蒙版白色区域内无缝植入或重绘，严格保持人物面部五官、前景长枪遮挡、蒙版黑色保护区 100% 原样不变。自然匹配暗顶漫展现场冷暖光影、真实接触阴影与地面反光。',
-    'Edit strictly inside the white mask region only. Keep the face, foreground spear occlusion, and all black-masked regions untouched. Match the dark convention hall lighting, contact shadows and floor reflections.')
+  if (hasMask) {
+    lines.push(
+      '合成指令 / Edit — ' + prompt.trim(),
+      '仅在蒙版白色区域内无缝植入或重绘，严格保持蒙版黑色保护区 100% 原样不变。自然匹配主底图的镜头透视、环境光影色温、真实接触阴影与地面/表面反光。',
+      'Edit strictly inside the white mask region only. Keep all black-masked regions outside the mask 100% untouched. Match the original photo lighting, lens perspective, grain, contact shadows, and surface reflections.',
+    )
+  } else {
+    lines.push(
+      '合成指令 / Edit — ' + prompt.trim(),
+      '基于主底图进行真实摄影级合成或修改，自然保留原有构图、主体身份与未要求改动的部分，使新增元素与原画面光影、镜头景深和色彩质感浑然一体。',
+      'Apply the edit seamlessly to Image 1 while preserving original framing, photographic realism, subject identity, and untouched areas. Match real camera lighting, depth of field, grain, and natural shadows.',
+    )
+  }
   const instruction = lines.join('\n')
   if (instruction.length > (model.maskKind === 'alpha' ? 32000 : 20000)) throw new BridgeError('合成指令过长，请缩短')
 
@@ -292,8 +303,9 @@ function prepare(input: Input, model: Model) {
       background: 'auto',
       outputFormat: 'png',
       thinkingLevel: 'medium',
-      systemPrompt:
-        'You are a precision VFX compositing engine. Strictly edit only inside the white mask region of Image 1. Never alter the subject face, hair, costume, or foreground spear outside the white mask. Follow 3D perspective references when provided and match real camera grain and floor reflections.',
+      systemPrompt: hasMask
+        ? 'You are a precision VFX compositing engine. Strictly edit only inside the white mask region of Image 1. Keep every black-masked pixel outside the white mask 100% untouched. Follow 3D perspective/depth guides and reference images when provided, and match Image 1 lighting, camera grain, and contact shadows.'
+        : 'You are a precision VFX compositing engine. Seamlessly apply the requested edit to Image 1 while preserving original composition, subject fidelity, lens depth, and photorealistic lighting coherence. Follow 3D perspective/depth guides and reference images faithfully when provided.',
     }
   } else if (model.maskKind === 'alpha') {
     settings = { size: pixelSize(aspectRatio, resolution), quality: 'medium', background: 'auto', outputFormat: 'png' }

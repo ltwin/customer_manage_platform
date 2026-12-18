@@ -26,6 +26,7 @@ export type BuildDualLayerMasksArgs = {
   ringWidthPx: number
   protectSpear: boolean
   protectFace: boolean
+  fullFrameIfEmpty?: boolean
 }
 
 export type DualMaskOverlayOptions = {
@@ -370,11 +371,11 @@ function buildDilatedEnvelopeCanvas(
 }
 
 export function buildDualLayerMasks(args: BuildDualLayerMasksArgs): DualLayerMasks {
-  const { width, height, selection, structureSilhouette, ringWidthPx, protectSpear, protectFace } = args
+  const { width, height, selection, structureSilhouette, ringWidthPx, protectSpear, protectFace, fullFrameIfEmpty } = args
   const hasSelection = Boolean(selection && selection.max > 0)
   const hasSilhouette = Boolean(structureSilhouette && structureSilhouette.width > 0 && structureSilhouette.height > 0)
 
-  // 1. 原始核心植入区（支持 3D 通道 A 投影轮廓与真实 2D 选区单独使用或合并）
+  // 1. 原始核心植入区（支持 3D 通道 A 投影轮廓与真实 2D 选区单独使用或合并；自由模式无选区时支持整图直出）
   const rawCore = createCanvas(width, height)
   const rctx = rawCore.getContext('2d', { willReadFrequently: true })!
   if (hasSelection && selection) {
@@ -392,11 +393,16 @@ export function buildDualLayerMasks(args: BuildDualLayerMasksArgs): DualLayerMas
     rctx.drawImage(silNorm, 0, 0)
   }
   if (!hasSelection && !hasSilhouette) {
-    drawRightFallbackZone(rctx, width, height)
+    if (fullFrameIfEmpty) {
+      rctx.fillStyle = '#ffffff'
+      rctx.fillRect(0, 0, width, height)
+    } else {
+      drawRightFallbackZone(rctx, width, height)
+    }
   }
 
-  // 2. 前景长枪杆 + 人物五官硬锁区与面部冲突检测
-  const faceConflict = detectFaceConflict(selection, width, height)
+  // 2. 前景长枪杆 + 人物五官硬锁区与面部冲突检测（仅开启面部保护时检测，绝不误锁自由创作者照片）
+  const faceConflict = protectFace ? detectFaceConflict(selection, width, height) : false
   const holdoutCanvas = buildHoldoutCanvas(width, height, protectSpear, protectFace)
 
   // 3. 按 ringWidthPx（0–160px）计算平滑外扩融合外环，扣除核心区并严格裁去硬锁区

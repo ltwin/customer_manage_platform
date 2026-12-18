@@ -385,11 +385,13 @@ export async function captureChannelBForeground(args: {
   const camObj = scene.objects.find((o) => o.id === cameraId)
   const focalMm = camObj?.camera?.focal_mm ?? 50
   const fStop = camObj?.camera?.f_stop ?? 1.4
-  const propName = scope === 'foreground' ? '3D 前景道具（物理虚焦）' : '3D 空间全可见物件'
+  const isTutorialCone =
+    scope === 'foreground' && scene.objects.some((o) => o.id === DEMO_SCENE_OBJ.groupCone)
+  const propName = isTutorialCone ? '3D 前景道具（物理虚焦）' : '3D 空间渲染物件'
 
   return {
     targetLayerId: targetLayerId ?? null,
-    layerName: scope === 'foreground' ? '蓝白前景反光锥（3D 空间）' : '3D 空间联合渲染层',
+    layerName: isTutorialCone ? '蓝白前景反光锥（3D 空间）' : '3D 空间渲染层',
     propName,
     focalMm,
     fStop,

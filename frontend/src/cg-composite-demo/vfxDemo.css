@@ -1956,3 +1956,444 @@
   min-height: 32px;
   padding: 0 11px;
 }
+
+/* ==========================================================================
+   默认自由创作启动屏（洁净暗房拖图区 + 分步交互教程入口卡）
+   ========================================================================== */
+.vfx-start-screen {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: var(--bg, #0b0b0c);
+  color: var(--fg, #ededee);
+  display: flex;
+  flex-direction: column;
+}
+.vfx-start-header {
+  flex: none;
+  height: 48px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.vfx-start-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.vfx-start-head-btn {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--s1);
+  color: var(--fg-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background 120ms, color 120ms, border-color 120ms;
+}
+.vfx-start-head-btn:hover:not(:disabled) {
+  background: var(--s2);
+  border-color: var(--line-3);
+  color: var(--fg);
+}
+.vfx-start-main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 28px 20px 36px;
+  overflow-y: auto;
+}
+.vfx-start-wrap {
+  width: min(680px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.vfx-start-dropzone {
+  padding: 44px 32px 34px;
+  border-radius: 22px;
+  background: var(--s1);
+  border: 1.5px dashed var(--line-2);
+  box-shadow: 0 24px 64px -32px rgba(0, 0, 0, 0.9);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 150ms, background 150ms;
+}
+.vfx-start-dropzone:hover,
+.vfx-start-dropzone:focus-visible {
+  background: #161619;
+  border-color: var(--line-3);
+  outline: none;
+}
+.vfx-start-icon-ring {
+  width: 58px;
+  height: 58px;
+  border-radius: 16px;
+  background: var(--s2);
+  border: 1px solid var(--line-2);
+  color: var(--fg);
+  display: grid;
+  place-items: center;
+  margin-bottom: 18px;
+}
+.vfx-start-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+.vfx-start-sub {
+  margin: 10px 0 0;
+  max-width: 500px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--fg-2);
+}
+.vfx-start-sub strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+.vfx-start-actions {
+  margin-top: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+.vfx-start-primary {
+  height: 38px;
+  min-height: 38px;
+  padding: 0 20px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 600;
+  gap: 7px;
+}
+.vfx-start-caps {
+  margin-top: 26px;
+  padding-top: 18px;
+  width: 100%;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--fg-3);
+}
+.vfx-start-caps > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.vfx-start-error {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #1d1516;
+  border: 1px solid var(--vfx-danger-line);
+  color: #f4b7b1;
+  font-size: 12.5px;
+}
+.vfx-start-tutorial-card {
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--s1);
+  border: 1px solid var(--line-2);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  transition: border-color 140ms, background 140ms;
+}
+.vfx-start-tutorial-card:hover {
+  background: #151518;
+  border-color: var(--line-3);
+}
+.vfx-start-tutorial-thumb {
+  width: 96px;
+  height: 68px;
+  border-radius: 10px;
+  object-fit: cover;
+  flex: none;
+  border: 1px solid var(--line-2);
+}
+.vfx-start-tutorial-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.vfx-start-tutorial-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.vfx-start-tutorial-badge {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(226, 164, 83, 0.14);
+  border: 1px solid rgba(226, 164, 83, 0.34);
+  color: var(--run, #e2a453);
+  font-size: 11px;
+  font-weight: 500;
+}
+.vfx-start-tutorial-hint {
+  font-size: 11.5px;
+  color: var(--fg-3);
+}
+.vfx-start-tutorial-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.vfx-start-tutorial-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg-2);
+}
+.vfx-start-tutorial-btn {
+  flex: none;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--s2);
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms, border-color 120ms;
+}
+.vfx-start-tutorial-btn:hover:not(:disabled) {
+  background: var(--s3);
+  border-color: var(--line-3);
+}
+.vfx-start-drag-veil {
+  position: fixed;
+  inset: 14px;
+  z-index: 60;
+  display: none;
+  place-items: center;
+  border-radius: 20px;
+  background: rgba(11, 11, 12, 0.88);
+  border: 2px dashed var(--primary);
+  pointer-events: none;
+}
+.vfx-start-screen.is-dragging .vfx-start-drag-veil {
+  display: grid;
+}
+.vfx-start-drag-pill {
+  padding: 12px 22px;
+  border-radius: 999px;
+  background: var(--s2);
+  border: 1px solid var(--line-3);
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+/* ==========================================================================
+   分步交互式教程浮卡（横跨 2D 合成与 3D 空间，零遮挡暗房样式）
+   ========================================================================== */
+.vfx-coach-pill {
+  position: fixed;
+  left: 54px;
+  top: 84px;
+  z-index: 44;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--s2);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow);
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.vfx-coach-pill:hover {
+  background: var(--s3);
+  border-color: var(--line-3);
+}
+.vfx-coach-card {
+  position: fixed;
+  left: 54px;
+  top: 84px;
+  z-index: 44;
+  width: min(352px, calc(100vw - 80px));
+  border-radius: 14px;
+  background: var(--s2);
+  border: 1px solid var(--line-2);
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.72);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.vfx-coach-head {
+  padding: 9px 10px 8px 13px;
+  background: var(--s1);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.vfx-coach-head-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.vfx-coach-head-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.vfx-coach-icon-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-2);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+.vfx-coach-icon-btn:hover {
+  background: var(--s3);
+  color: var(--fg);
+}
+.vfx-coach-steps {
+  padding: 7px 9px;
+  background: var(--s0);
+  border-bottom: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+.vfx-coach-step-dot {
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg-3);
+  font-size: 11px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.vfx-coach-step-dot:hover {
+  background: var(--s2);
+  color: var(--fg-2);
+}
+.vfx-coach-step-dot.is-active {
+  background: var(--s2);
+  border-color: var(--line-3);
+  color: var(--fg);
+}
+.vfx-coach-step-dot.is-done {
+  color: var(--ok);
+}
+.vfx-coach-step-num {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--s3);
+  color: var(--fg-2);
+  font-size: 10.5px;
+  display: inline-grid;
+  place-items: center;
+}
+.vfx-coach-step-dot.is-active .vfx-coach-step-num {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.vfx-coach-step-dot.is-done .vfx-coach-step-num {
+  background: var(--vfx-ok-bg);
+  color: var(--ok);
+}
+.vfx-coach-body {
+  padding: 12px 13px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.vfx-coach-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg);
+  line-height: 1.4;
+}
+.vfx-coach-done-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.vfx-coach-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.58;
+  color: var(--fg-2);
+}
+.vfx-coach-text strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+.vfx-coach-tip {
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--s1);
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--fg-2);
+}
+.vfx-coach-actions {
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}

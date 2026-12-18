@@ -501,6 +501,169 @@ export function makeInitialSceneDoc(): { doc: AnyObj; revisions: AnyObj[] } {
   return { doc, revisions }
 }
 
+/** 自由创作模式的洁净 3D 空白舞台：按创作者照片真实画幅匹配主相机，附 1 个可随时移动/删除的参考体块与棚拍基础布光 */
+export function makeBlankSceneDoc(
+  width = 1200,
+  height = 800,
+  title = '自由创作 · 3D 空间',
+): { doc: AnyObj; revisions: AnyObj[] } {
+  const now = new Date().toISOString()
+  const safeW = Math.max(64, Math.round(width))
+  const safeH = Math.max(64, Math.round(height))
+  const aspect = `${safeW}:${safeH}`
+
+  const objects: AnyObj[] = [
+    {
+      id: DEMO_SCENE_OBJ.cameraMain,
+      kind: 'camera',
+      name: '主合成机位 · 50mm',
+      parent_id: null,
+      order: 100,
+      transform: transform([0, 0.9, 4.4], eulerQuat(0, 0, 0)),
+      visible: true,
+      locked: false,
+      camera: {
+        focal_mm: 50,
+        sensor_mm: [36, 24],
+        aspect,
+        near: 0.1,
+        far: 1000,
+        label: '匹配照片主镜',
+        depth_of_field: true,
+        f_stop: 2.0,
+        focus: 4.4,
+        focus_object_id: '',
+        iso: 100,
+        shutter_s: 0.00025,
+        exposure_mode: 'ambient',
+        exposure_compensation: 0,
+      },
+    },
+    {
+      id: 'sobj_CgFreeStarterBlock01',
+      kind: 'primitive',
+      name: '占位参考体（按 Shift+A 添加更多物件）',
+      parent_id: null,
+      order: 200,
+      transform: transform([0, 0, 0]),
+      visible: true,
+      locked: false,
+      primitive: {
+        builtin: 'box@1',
+        params: { width: 0.72, height: 0.72, depth: 0.72 },
+      },
+      material: mat('#9aa4b2', { metalness: 0.12, roughness: 0.45 }),
+    },
+    {
+      id: 'sobj_CgFreeLightKey00001',
+      kind: 'light',
+      name: '棚拍主光',
+      parent_id: null,
+      order: 600,
+      transform: transform([2.6, 3.8, 3.2], eulerQuat(-42, 34, 0)),
+      visible: true,
+      locked: false,
+      light: {
+        type: 'directional',
+        color: '#f4f7fc',
+        intensity: 2.2,
+        cast_shadow: true,
+      },
+    },
+    {
+      id: 'sobj_CgFreeLightFill0001',
+      kind: 'light',
+      name: '柔和辅光',
+      parent_id: null,
+      order: 610,
+      transform: transform([-2.4, 2.2, 3.0]),
+      visible: true,
+      locked: false,
+      light: {
+        type: 'point',
+        color: '#d8e6f8',
+        intensity: 2.8,
+        cast_shadow: false,
+        distance: 14,
+        decay: 2,
+        radius_m: 0.4,
+      },
+    },
+  ]
+
+  const unit_revs: Record<string, string> = {
+    environment: '1',
+    render: '1',
+    timeline: '1',
+    objects: '1',
+  }
+  for (const o of objects) {
+    unit_revs[`object:${o.id}`] = '1'
+    unit_revs[`object:${o.id}:content`] = '1'
+  }
+
+  const scene: AnyObj = {
+    environment: {
+      sky: { kind: 'color', color: '#0c0d11' },
+      ambient: { color: '#c4d2e4', intensity: 0.4 },
+      fog: null,
+    },
+    render: {
+      mode: 'lit',
+      exposure_ev: -0.1,
+      engine: 'workbench',
+      resolution: '2k',
+      transparent_background: true,
+      exposure_ev100: 15,
+      exposure_mode: 'ambient',
+      exposure_compensation: 0,
+    },
+    timeline: {
+      fps: 24,
+      markers: [
+        {
+          id: 'smk_CgFreeShotMain000001',
+          name: '主合成机位',
+          frame: 0,
+          camera_object_id: DEMO_SCENE_OBJ.cameraMain,
+        },
+      ],
+    },
+    objects,
+  }
+
+  const doc: AnyObj = {
+    id: DEMO_SCENE_ID,
+    title,
+    type_key: 'scene',
+    content_revision_id: `crev_cg_free_scene_${Date.now()}`,
+    revision: '1',
+    unit_revs,
+    trashed_at: null,
+    created_at: now,
+    updated_at: now,
+    scene,
+    models: {},
+    images: {},
+    hdris: {},
+  }
+
+  const revisions: AnyObj[] = [
+    {
+      revision: '1',
+      title: '初始化自由 3D 空间',
+      created_at: now,
+      changed_units: ['*'],
+      annotated_units: [],
+      removed_units: [],
+      unit_revs: clone(unit_revs),
+      scene: clone(scene),
+    },
+  ]
+
+  return { doc, revisions }
+}
+
 /** 纯内存执行 CreativeSceneDocument 命令（覆盖常用 3D 空间编辑操作） */
 export function applyDemoSceneOps(
   doc: AnyObj,

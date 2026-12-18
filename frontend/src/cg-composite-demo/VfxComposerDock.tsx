@@ -54,6 +54,7 @@ export type Nb3EngineStatus = {
 export type VfxGeneratingPhase = 'uploading' | 'running-1' | 'running-2' | 'finalizing'
 
 export type VfxComposerDockProps = {
+  sessionMode: 'free' | 'tutorial'
   stage: VfxStage
   collapsed: boolean
   hasSelection: boolean
@@ -122,6 +123,9 @@ export type VfxComposerDockProps = {
   // 快捷入口与演示辅助
   onToggleCollapse: () => void
   onQuickSelectRight: () => void
+  onInspectLightbox?: () => void
+  onReplacePhoto?: () => void
+  onStartTutorial?: () => void
   onAutopilot: () => void
   onEnter3D: () => void
   onOpenExport: () => void
@@ -370,9 +374,15 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
     null
 
   const isLiveMode = props.engineMode === 'nb3-live'
+  const isTutorial = props.sessionMode === 'tutorial'
   const elapsedSec = props.genElapsedSec ?? localElapsed
   const canSubmit = Boolean(props.prompt.trim()) && (!isLiveMode || props.nb3Status.ready)
   const hasAttachments = Boolean(props.structure3D) || props.references.length > 0
+
+  const openLightbox = (target: LightboxTarget) => {
+    setLightbox(target)
+    props.onInspectLightbox?.()
+  }
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? [])
@@ -533,7 +543,7 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
                       type="button"
                       className="vfx-media-tile is-3d"
                       title={`3D 空间构图（${props.structure3D.strictLock ? '精模严保轮廓' : '粗模自由发挥'}）· 点击查看大图与设置`}
-                      onClick={() => setLightbox({ kind: '3d' })}
+                      onClick={() => openLightbox({ kind: '3d' })}
                     >
                       <img
                         src={
@@ -568,7 +578,7 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
                       type="button"
                       className={`vfx-media-tile ${!r.egress ? 'is-local-only' : ''}`}
                       title={`${r.name} · ${r.intent}（点击查看大图与修改参考方式）`}
-                      onClick={() => setLightbox({ kind: 'ref', id: r.id })}
+                      onClick={() => openLightbox({ kind: 'ref', id: r.id })}
                     >
                       <img src={r.thumb} alt={r.name} />
                       <span className="vfx-media-zoom" aria-hidden="true">
@@ -605,7 +615,13 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
               className="vfx-prompt-input"
               aria-label="描述想生成的画面内容"
               value={props.prompt}
-              placeholder="描述想在画面里加入或修改什么… 可直接 ⌘V 粘贴或拖入参考图"
+              placeholder={
+                props.hasSelection
+                  ? '描述想在选中区域加入或修改什么… 支持 ⌘V 粘贴或拖入参考图'
+                  : isTutorial
+                    ? '描述想在画面里加入或修改什么… 可直接 ⌘V 粘贴或拖入参考图'
+                    : '输入想法直接整图精修，或先点左下「框选局部」圈出区域… 支持 ⌘V 粘贴/拖入参考图'
+              }
               onChange={(e) => props.onChangePrompt(e.target.value)}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return
@@ -646,11 +662,15 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
                 <button
                   type="button"
                   className="vfx-foot-pill"
-                  title="自动圈出右侧空地（也可以直接用左侧套索或选框工具在画面上手动画）"
+                  title={
+                    isTutorial
+                      ? '自动圈出右侧空地（也可以直接用左侧套索或选框工具手动画）'
+                      : '切到套索工具（L）在照片上圈出局部区域；不圈选时直接发送则作用于整图'
+                  }
                   onClick={props.onQuickSelectRight}
                 >
                   <Scan size={13.5} />
-                  <span>框选区域</span>
+                  <span>{isTutorial ? '框选区域' : '框选局部'}</span>
                 </button>
               ) : (
                 <button
@@ -676,18 +696,6 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
               )}
 
               <span className="vfx-foot-grow" />
-
-              {!props.hasAiLayer && !props.hasSelection && props.stage === 'idle' && (
-                <button
-                  type="button"
-                  className="vfx-foot-pill"
-                  title="自动跑一遍本地零消耗演示，10 秒看懂从局部生成到自动拆层的完整效果"
-                  onClick={props.onAutopilot}
-                >
-                  <Sparkles size={13} className="vfx-icon-amber" />
-                  <span>看演示</span>
-                </button>
-              )}
 
               <button
                 type="button"
@@ -811,7 +819,11 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
                   <span className="vfx-dock-hint">
                     <span className="vfx-dot-ok" />
                     <strong>已生成预览</strong>
-                    <span>· 自动拆成道具主体 + 独立地面影子两层</span>
+                    <span>
+                      {isTutorial || props.hasSelection
+                        ? ' · 自动拆成道具主体 + 独立地面影子两层'
+                        : ' · 作为独立图层叠在原片上方，随时可开关或加蒙版'}
+                    </span>
                   </span>
                 )}
               </div>
@@ -858,11 +870,21 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
                   type="button"
                   className="btn btn-primary vfx-commit-pill"
                   disabled={props.busyCommit}
-                  title="自动拆分为「道具主体」与「独立地面影子」两层，方便后续挪位置、调明暗"
+                  title={
+                    isTutorial || props.hasSelection
+                      ? '自动拆分为「道具主体」与「独立地面影子」两层，方便后续挪位置、调明暗'
+                      : '作为非破坏独立合成图层存入画布，原底图完好保留'
+                  }
                   onClick={props.onCommitAiLayer}
                 >
                   <Layers size={13.5} />
-                  <span>{props.busyCommit ? '正在存入…' : '分层存入画布'}</span>
+                  <span>
+                    {props.busyCommit
+                      ? '正在存入…'
+                      : isTutorial || props.hasSelection
+                        ? '分层存入画布'
+                        : '存入新图层'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -1015,26 +1037,28 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
               )
             })}
 
-            <button
-              type="button"
-              title="不花云端额度，秒看完整生成与分层流程"
-              className={`vfx-popover-item is-compact-row ${!isLiveMode ? 'is-active' : ''}`}
-              onClick={() => props.onChangeEngineMode('local-replay')}
-            >
-              <div className="vfx-popover-title-row">
-                <span>本地即时回放</span>
-                <span className="vfx-popover-tag">0 消耗</span>
-              </div>
-              {!isLiveMode && <Check size={13.5} />}
-            </button>
+            {(isTutorial || !props.nb3Status.ready) && (
+              <button
+                type="button"
+                title="不花云端额度，秒看完整生成与分层流程"
+                className={`vfx-popover-item is-compact-row ${!isLiveMode ? 'is-active' : ''}`}
+                onClick={() => props.onChangeEngineMode('local-replay')}
+              >
+                <div className="vfx-popover-title-row">
+                  <span>本地即时回放</span>
+                  <span className="vfx-popover-tag">0 消耗</span>
+                </div>
+                {!isLiveMode && <Check size={13.5} />}
+              </button>
+            )}
           </div>
 
           <div className="vfx-popover-sep" />
 
-          {/* 分组 2：防穿帮保护与光影过渡（默认已配好） */}
+          {/* 分组 2：边缘光影与保护设置 */}
           <div className="vfx-tune-section">
             <div className="vfx-popover-head">
-              <span>边缘光影与前景保护</span>
+              <span>{isTutorial ? '边缘光影与前景保护' : '局部蒙版融合设置'}</span>
               <span className="vfx-tune-pill-note">默认已配好</span>
             </div>
 
@@ -1053,23 +1077,25 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
                 onChange={(e) => props.onChangeRingWidthPx(Number(e.target.value))}
               />
               <div className="vfx-tune-help">
-                在圈选区外多留一圈柔和过渡带，让新物体的地面反光和接触影自然融进原片
+                圈选局部时，在选区外多留一圈柔和过渡带，让新物体的地面反光和接触影自然融进原片
               </div>
             </div>
 
-            <button
-              type="button"
-              className="vfx-popover-item"
-              onClick={props.onToggleProtectSpear}
-            >
-              <div className="vfx-popover-item-body">
-                <div>保护前景人物与长枪</div>
-                <div className="vfx-popover-item-sub">自动锁住前面的人物和长枪，新道具只长在后方</div>
-              </div>
-              <span className={`vfx-tune-state ${props.protectSpear ? 'is-on' : ''}`}>
-                {props.protectSpear ? '已开启' : '已关闭'}
-              </span>
-            </button>
+            {isTutorial && (
+              <button
+                type="button"
+                className="vfx-popover-item"
+                onClick={props.onToggleProtectSpear}
+              >
+                <div className="vfx-popover-item-body">
+                  <div>保护前景人物与长枪</div>
+                  <div className="vfx-popover-item-sub">自动锁住前面的人物和长枪，新道具只长在后方</div>
+                </div>
+                <span className={`vfx-tune-state ${props.protectSpear ? 'is-on' : ''}`}>
+                  {props.protectSpear ? '已开启' : '已关闭'}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -1081,7 +1107,7 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
                 <div className="vfx-mask-legend">
                   <span><i className="vfx-swatch vfx-swatch-core" />生成区</span>
                   <span><i className="vfx-swatch vfx-swatch-ring" />光影过渡</span>
-                  <span><i className="vfx-swatch vfx-swatch-holdout" />保护区</span>
+                  {isTutorial && <span><i className="vfx-swatch vfx-swatch-holdout" />保护区</span>}
                 </div>
               </div>
               <span className={`vfx-tune-state ${props.showMaskOverlay ? 'is-on' : ''}`}>
@@ -1092,29 +1118,60 @@ export function VfxComposerDock(props: VfxComposerDockProps) {
 
           <div className="vfx-popover-sep" />
 
-          {/* 分组 3：演示辅助（安静收底） */}
+          {/* 分组 3：底部快捷切换 */}
           <div className="vfx-tune-footer">
-            <button
-              type="button"
-              className="btn is-ghost is-compact"
-              title="模拟整图触发云端审核时 0 扣费自动退回并局部重试"
-              onClick={() => {
-                setTuneAnchor(null)
-                props.onTriggerSafetyDemo()
-              }}
-            >
-              <AlertTriangle size={12} /> 审核兜底演练
-            </button>
-            <button
-              type="button"
-              className="btn is-ghost is-compact"
-              onClick={() => {
-                setTuneAnchor(null)
-                props.onResetDemo()
-              }}
-            >
-              <RotateCcw size={12} /> 重置干净原片
-            </button>
+            {isTutorial ? (
+              <>
+                <button
+                  type="button"
+                  className="btn is-ghost is-compact"
+                  title="模拟整图触发云端审核时 0 扣费自动退回并局部重试"
+                  onClick={() => {
+                    setTuneAnchor(null)
+                    props.onTriggerSafetyDemo()
+                  }}
+                >
+                  <AlertTriangle size={12} /> 审核兜底演练
+                </button>
+                <button
+                  type="button"
+                  className="btn is-ghost is-compact"
+                  onClick={() => {
+                    setTuneAnchor(null)
+                    props.onResetDemo()
+                  }}
+                >
+                  <RotateCcw size={12} /> 重置教程画布
+                </button>
+              </>
+            ) : (
+              <>
+                {props.onReplacePhoto && (
+                  <button
+                    type="button"
+                    className="btn is-ghost is-compact"
+                    onClick={() => {
+                      setTuneAnchor(null)
+                      props.onReplacePhoto?.()
+                    }}
+                  >
+                    <RotateCcw size={12} /> 换一张照片
+                  </button>
+                )}
+                {props.onStartTutorial && (
+                  <button
+                    type="button"
+                    className="btn is-ghost is-compact"
+                    onClick={() => {
+                      setTuneAnchor(null)
+                      props.onStartTutorial?.()
+                    }}
+                  >
+                    <Sparkles size={12} className="vfx-icon-amber" /> 进入分步教程
+                  </button>
+                )}
+              </>
+            )}
           </div>
         </div>
       )}

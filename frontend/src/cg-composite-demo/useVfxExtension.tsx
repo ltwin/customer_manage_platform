@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Box, Columns2, Layers, RotateCcw } from 'lucide-react'
+import { BookOpen, Box, Columns2, ImagePlus, Layers, RotateCcw } from 'lucide-react'
 import { generateLayerID, type ImageCanvas, type ImageLayer } from '../creative-image/api.ts'
 import type { ImageOperation } from '../creative-image/state/apply.ts'
 import { withImageTiles, type DecodedTileBatch, type DecodedTileSlice } from '../creative-image/state/imageDecode.ts'
+import type { ImageToolID } from '../creative-image/state/keymap.ts'
 import type { Selection, SelectionCommand } from '../creative-image/state/selection.ts'
 import type { ImageSession } from '../creative-image/state/session.ts'
 import {
@@ -36,6 +37,8 @@ import {
 } from './vfxTypes.ts'
 
 export type VfxDemoBridge = {
+  sessionMode: 'free' | 'tutorial'
+  basePlateUrl: string
   agentCommand: { seq: number; cmd: VfxAgentCommand } | null
   incomingChannelA: { seq: number; payload: Scene3DChannelAPayload } | null
   incomingChannelB: { seq: number; payload: Scene3DChannelBPayload } | null
@@ -44,6 +47,17 @@ export type VfxDemoBridge = {
   onAgentBusyChange: (busy: boolean) => void
   onAgentNotice: (text: string, actions?: { label: string; cmd: VfxAgentCommand }[]) => void
   onDemoReset: () => void
+  onReplacePhoto?: () => void
+  onStartTutorial?: () => void
+  onToggleTutorialCoach?: () => void
+  tutorialCoachOpen?: boolean
+  onTutorialProgress?: (patch: {
+    stage?: VfxStage
+    hasStructure3D?: boolean
+    inspectedLightbox?: boolean
+    hasAiLayer?: boolean
+    has3DLayer?: boolean
+  }) => void
 }
 
 type HookArgs = {
@@ -56,6 +70,7 @@ type HookArgs = {
   selection: Selection | null
   executeSelection: (cmd: SelectionCommand | null) => Promise<void>
   selectLayer: (id: string, multi: boolean) => void
+  selectTool?: (tool: ImageToolID) => void
   openExport: () => void
   canvasTopLeft: { x: number; y: number }
   canvasScreenW: number
@@ -87,6 +102,34 @@ async function collectTiles(batches: AsyncIterable<DecodedTileBatch>): Promise<D
   return out
 }
 
+const NB3_RATIOS: readonly { label: string; val: number }[] = [
+  { label: '1:1', val: 1 },
+  { label: '3:2', val: 3 / 2 },
+  { label: '2:3', val: 2 / 3 },
+  { label: '4:3', val: 4 / 3 },
+  { label: '3:4', val: 3 / 4 },
+  { label: '5:4', val: 5 / 4 },
+  { label: '4:5', val: 4 / 5 },
+  { label: '16:9', val: 16 / 9 },
+  { label: '9:16', val: 9 / 16 },
+  { label: '21:9', val: 21 / 9 },
+]
+
+function closestNb3AspectRatio(width: number, height: number): string {
+  if (width <= 0 || height <= 0) return '3:2'
+  const r = width / height
+  let best = NB3_RATIOS[0]!
+  let bestDiff = Infinity
+  for (const cand of NB3_RATIOS) {
+    const diff = Math.abs(Math.log(r / cand.val))
+    if (diff < bestDiff) {
+      bestDiff = diff
+      best = cand
+    }
+  }
+  return best.label
+}
+
 async function urlToJpegOrPngDataUrl(src: string, maxSide = 1200): Promise<string> {
   if (src.startsWith('data:image/png;base64,') || src.startsWith('data:image/jpeg;base64,')) {
     return src
@@ -113,6 +156,7 @@ export function useVfxExtension(args: HookArgs) {
     selection,
     executeSelection,
     selectLayer,
+    selectTool,
     openExport,
     canvasTopLeft,
     canvasScreenW,
@@ -120,16 +164,22 @@ export function useVfxExtension(args: HookArgs) {
   } = args
 
   const enabled = Boolean(bridge)
+  const isTutorial = bridge?.sessionMode === 'tutorial'
+  const basePlateUrl = bridge?.basePlateUrl || '/cg-demo-assets/base-plate.jpg'
 
-  // 工作流核心态
+  // 工作流核心态：自由创作态保持空白干净；分步教程态预置漫展示例素材与提示词
   const [stage, setStage] = useState<VfxStage>('idle')
   const [collapsed, setCollapsed] = useState(false)
-  const [references, setReferences] = useState<VfxReferenceItem[]>(() => DEMO_REFERENCES.map((r) => ({ ...r })))
-  const [prompt, setPrompt] = useState('在右侧空地加一座蓝白街灯路牌和一只机械邦布，自然融入现场冷蓝反光')
+  const [references, setReferences] = useState<VfxReferenceItem[]>(() =>
+    isTutorial ? DEMO_REFERENCES.map((r) => ({ ...r })) : [],
+  )
+  const [prompt, setPrompt] = useState(() =>
+    isTutorial ? '在右侧空地加一座蓝白街灯路牌和一只机械邦布，自然融入现场冷蓝反光' : '',
+  )
 
-  // 双层语义蒙版 + 3D 通道 A 结构联动态
-  const [ringWidthPx, setRingWidthPx] = useState(48)
-  const [protectSpear, setProtectSpear] = useState(true)
+  // 双层语义蒙版 + 3D 通道 A 结构联动态（自由创作态绝不启用教程写死的长枪/五官坐标锁）
+  const [ringWidthPx, setRingWidthPx] = useState(isTutorial ? 48 : 40)
+  const [protectSpear, setProtectSpear] = useState(isTutorial)
   const [showMaskOverlay, setShowMaskOverlay] = useState(true)
   const [structure3D, setStructure3D] = useState<Scene3DChannelAPayload | null>(null)
   const [show3DContour, setShow3DContour] = useState(false)
@@ -140,7 +190,7 @@ export function useVfxExtension(args: HookArgs) {
     ready: false,
     loading: true,
     models: [],
-    selectedModelId: 'nano-banana-pro',
+    selectedModelId: 'nano-banana-3',
     endpointHint: '',
     error: null,
   })
@@ -238,30 +288,47 @@ export function useVfxExtension(args: HookArgs) {
     }
   }, [enabled, bridge])
 
-  // 实时计算双层语义蒙版（Selection / 3D 通道 A 投影 + 0–160px 融合外环 + 前景长枪 Holdout + 面部硬锁）
+  // 实时计算双层语义蒙版（自由创作态无选区时支持整图直出，不套用漫展写死坐标）
+  const hasExplicitMask = Boolean((selection && selection.max > 0) || structure3D?.silhouetteCanvas)
+  const isLocalMaskedEdit = isTutorial || hasExplicitMask
+
   const dualMasks = useMemo(() => {
     if (!enabled || activeCanvas.width <= 0 || activeCanvas.height <= 0) return null
-    const hasInput = Boolean((selection && selection.max > 0) || structure3D?.silhouetteCanvas)
-    if (!hasInput && stage === 'idle') return null
+    if (!hasExplicitMask && stage === 'idle') return null
     return buildDualLayerMasks({
       width: activeCanvas.width,
       height: activeCanvas.height,
       selection,
       structureSilhouette: structure3D?.silhouetteCanvas ?? null,
       ringWidthPx,
-      protectSpear,
-      protectFace: true,
+      protectSpear: isTutorial ? protectSpear : false,
+      protectFace: isTutorial,
+      fullFrameIfEmpty: !isTutorial,
     })
-  }, [enabled, activeCanvas.width, activeCanvas.height, selection, structure3D, ringWidthPx, protectSpear, stage])
+  }, [
+    enabled,
+    activeCanvas.width,
+    activeCanvas.height,
+    hasExplicitMask,
+    selection,
+    structure3D,
+    ringWidthPx,
+    isTutorial,
+    protectSpear,
+    stage,
+  ])
 
-  // 在 2D 视口精确叠加绘制双层语义蒙版与 3D 轮廓校验线
+  // 在 2D 视口精确叠加绘制双层语义蒙版与 3D 轮廓校验线（仅在存在显式选区或教程态显示）
   useEffect(() => {
     const canvas = maskOverlayRef.current
     if (!canvas) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     const shouldDrawOverlay = Boolean(
-      dualMasks && (stage === 'compose' || stage === 'safety' || dualMasks.faceConflict) && showMaskOverlay,
+      dualMasks &&
+        hasExplicitMask &&
+        (stage === 'compose' || stage === 'safety' || dualMasks.faceConflict) &&
+        showMaskOverlay,
     )
     const shouldDrawContour = Boolean(show3DContour && structure3D?.contourDataUrl)
     if (!shouldDrawOverlay && !shouldDrawContour) {
@@ -353,8 +420,8 @@ export function useVfxExtension(args: HookArgs) {
         // 回退原片底图
       }
     }
-    return urlToJpegOrPngDataUrl('/cg-demo-assets/base-plate.jpg')
-  }, [viewportCanvasRef, activeCanvas.width, activeCanvas.height, canvasTopLeft.x, canvasTopLeft.y, canvasScreenW, canvasScreenH])
+    return urlToJpegOrPngDataUrl(basePlateUrl)
+  }, [viewportCanvasRef, activeCanvas.width, activeCanvas.height, canvasTopLeft.x, canvasTopLeft.y, canvasScreenW, canvasScreenH, basePlateUrl])
 
   // 通过真实 ImageEditor 的 WebGPU 512×512 管线写入新图层或原位更新既有图层
   const stageBlobToManifest = useCallback(
@@ -469,8 +536,9 @@ export function useVfxExtension(args: HookArgs) {
         selection,
         structureSilhouette: structure3D?.silhouetteCanvas ?? null,
         ringWidthPx,
-        protectSpear,
-        protectFace: true,
+        protectSpear: isTutorial ? protectSpear : false,
+        protectFace: isTutorial,
+        fullFrameIfEmpty: !isTutorial,
       })
     const patch = await compositeLiveCandidate({
       width: activeCanvas.width,
@@ -580,6 +648,7 @@ export function useVfxExtension(args: HookArgs) {
       }, 1000)
 
       try {
+        const useMask = isTutorial || Boolean((selection && selection.max > 0) || structure3D?.silhouetteCanvas)
         const masks =
           dualMasks ??
           buildDualLayerMasks({
@@ -588,14 +657,15 @@ export function useVfxExtension(args: HookArgs) {
             selection,
             structureSilhouette: structure3D?.silhouetteCanvas ?? null,
             ringWidthPx,
-            protectSpear,
-            protectFace: true,
+            protectSpear: isTutorial ? protectSpear : false,
+            protectFace: isTutorial,
+            fullFrameIfEmpty: !isTutorial,
           })
 
         const baseImageDataUrl = await captureCurrent2DSnapshot()
         const baseImg = await loadDemoImage(baseImageDataUrl)
-        const visualOverlayDataUrl = renderAnnotatedGuideDataUrl(baseImg, masks)
-        const maskImageDataUrl = renderMaskBinaryDataUrl(masks.finalEditableMaskCanvas)
+        const visualOverlayDataUrl = useMask ? renderAnnotatedGuideDataUrl(baseImg, masks) : undefined
+        const maskImageDataUrl = useMask ? renderMaskBinaryDataUrl(masks.finalEditableMaskCanvas) : undefined
 
         const egressRefs = references.filter((r) => r.egress)
         const encodedRefs = await Promise.all(
@@ -609,12 +679,12 @@ export function useVfxExtension(args: HookArgs) {
         const payload = {
           modelId: nb3Status.selectedModelId,
           prompt,
-          aspectRatio: '3:2',
+          aspectRatio: closestNb3AspectRatio(activeCanvas.width, activeCanvas.height),
           resolution,
           count: batchCount,
           baseImageDataUrl,
-          maskImageDataUrl,
-          visualOverlayDataUrl,
+          ...(maskImageDataUrl ? { maskImageDataUrl } : {}),
+          ...(visualOverlayDataUrl ? { visualOverlayDataUrl } : {}),
           structure3D: structure3D
             ? {
                 clayDataUrl: structure3D.clayDataUrl,
@@ -737,7 +807,8 @@ export function useVfxExtension(args: HookArgs) {
     (opts?: { localCropHint?: boolean }) => {
       setNb3Status((prev) => ({ ...prev, error: null }))
       void (async () => {
-        if ((!selection || selection.max === 0) && !structure3D) {
+        // 仅在漫展教程态自动框出右侧示例区；自由创作态尊重创作者画的选区，未画选区则直接整图生成
+        if (isTutorial && (!selection || selection.max === 0) && !structure3D) {
           await executeSelection({
             type: 'draw',
             shape: {
@@ -757,6 +828,7 @@ export function useVfxExtension(args: HookArgs) {
       })()
     },
     [
+      isTutorial,
       selection,
       structure3D,
       executeSelection,
@@ -790,7 +862,7 @@ export function useVfxExtension(args: HookArgs) {
     setStage('compose')
   }, [clearTimers])
 
-  // 诚实白盒两层落入真实 WebGPU 图层栈（AI 主体层 + 独立估计地面反光与接触影层）
+  // 诚实白盒落入真实 WebGPU 图层栈（局部选区自动拆主体+光影两层；整图编辑落为独立可逆合成层）
   const handleCommitAiLayer = useCallback(async () => {
     if (!c1Url) return
     const masks =
@@ -801,8 +873,9 @@ export function useVfxExtension(args: HookArgs) {
         selection,
         structureSilhouette: structure3D?.silhouetteCanvas ?? null,
         ringWidthPx,
-        protectSpear,
-        protectFace: true,
+        protectSpear: isTutorial ? protectSpear : false,
+        protectFace: isTutorial,
+        fullFrameIfEmpty: !isTutorial,
       })
 
     const mergedPatch = await compositeLiveCandidate({
@@ -815,70 +888,97 @@ export function useVfxExtension(args: HookArgs) {
       blendMaskCanvas: blendMaskRef.current,
     })
 
-    // 将融合后预览图还原为完整画幅以供低频光照比值白盒拆分
-    const baseImg = await loadDemoImage('/cg-demo-assets/base-plate.jpg')
-    const fullGenerated = document.createElement('canvas')
-    fullGenerated.width = activeCanvas.width
-    fullGenerated.height = activeCanvas.height
-    const fgCtx = fullGenerated.getContext('2d')!
-    fgCtx.drawImage(baseImg, 0, 0, activeCanvas.width, activeCanvas.height)
-    fgCtx.drawImage(mergedPatch, 0, 0)
-    const genImg = await loadDemoImage(fullGenerated.toDataURL('image/png'))
+    if (!isLocalMaskedEdit) {
+      const fullBlob = await canvasToPngBlob(mergedPatch)
+      const label = 'AI 整图合成'
+      await commitLayersBatch(`存入画布 · ${label}`, [
+        {
+          name: label,
+          blob: fullBlob,
+          blendMode: 'normal',
+          opacity: 1,
+          colorTag: 'blue',
+          meta: () => ({
+            kind: 'ai-insert',
+            label,
+            bakedOffsetX: 0,
+            bakedOffsetY: 0,
+            linkedHoldout: false,
+            ringWidthPx: 0,
+            has3DAnchor: Boolean(structure3D),
+            linkedShadowLayerId: null,
+            scheme: activeScheme,
+          }),
+        },
+      ])
+    } else {
+      // 将融合后预览图还原为完整画幅以供低频光照比值白盒拆分
+      const baseImg = await loadDemoImage(basePlateUrl)
+      const fullGenerated = document.createElement('canvas')
+      fullGenerated.width = activeCanvas.width
+      fullGenerated.height = activeCanvas.height
+      const fgCtx = fullGenerated.getContext('2d')!
+      fgCtx.drawImage(baseImg, 0, 0, activeCanvas.width, activeCanvas.height)
+      fgCtx.drawImage(mergedPatch, 0, 0)
+      const genImg = await loadDemoImage(fullGenerated.toDataURL('image/png'))
 
-    const { subjectCanvas, shadowCanvas } = splitWhiteboxSubjectAndShadow({
-      baseCanvas: baseImg,
-      generatedImg: genImg,
-      masks,
-      width: activeCanvas.width,
-      height: activeCanvas.height,
-    })
+      const { subjectCanvas, shadowCanvas } = splitWhiteboxSubjectAndShadow({
+        baseCanvas: baseImg,
+        generatedImg: genImg,
+        masks,
+        width: activeCanvas.width,
+        height: activeCanvas.height,
+      })
 
-    const [shadowBlob, subjectBlob] = await Promise.all([
-      canvasToPngBlob(shadowCanvas),
-      canvasToPngBlob(subjectCanvas),
-    ])
+      const [shadowBlob, subjectBlob] = await Promise.all([
+        canvasToPngBlob(shadowCanvas),
+        canvasToPngBlob(subjectCanvas),
+      ])
 
-    const subjectLabel =
-      activeScheme === 'c1'
-        ? engineMode === 'nb3-live'
-          ? '右侧 AI 道具'
-          : '右侧街灯与邦布'
-        : activeScheme === 'c2'
-          ? '右侧能量信标'
-          : '右侧拼合道具'
+      const subjectLabel = isTutorial
+        ? activeScheme === 'c1'
+          ? engineMode === 'nb3-live'
+            ? '右侧 AI 道具'
+            : '右侧街灯与邦布'
+          : activeScheme === 'c2'
+            ? '右侧能量信标'
+            : '右侧拼合道具'
+        : 'AI 局部生成主体'
+      const shadowLabel = isTutorial ? '右侧地面影子与反光' : '地面影子与反光'
 
-    await commitLayersBatch(`分层存入画布 · ${subjectLabel}`, [
-      {
-        name: '右侧地面影子与反光',
-        blob: shadowBlob,
-        blendMode: 'multiply',
-        opacity: 0.86,
-        colorTag: 'gray',
-        meta: (_id, allIds) => ({
-          kind: 'ai-shadow',
-          label: '右侧地面影子与反光',
-          linkedSubjectLayerId: allIds[1] ?? '',
-        }),
-      },
-      {
-        name: subjectLabel,
-        blob: subjectBlob,
-        blendMode: 'normal',
-        opacity: 1,
-        colorTag: 'blue',
-        meta: (_id, allIds) => ({
-          kind: 'ai-insert',
-          label: subjectLabel,
-          bakedOffsetX: 0,
-          bakedOffsetY: 0,
-          linkedHoldout: protectSpear,
-          ringWidthPx,
-          has3DAnchor: Boolean(structure3D),
-          linkedShadowLayerId: allIds[0] ?? null,
-          scheme: activeScheme,
-        }),
-      },
-    ])
+      await commitLayersBatch(`分层存入画布 · ${subjectLabel}`, [
+        {
+          name: shadowLabel,
+          blob: shadowBlob,
+          blendMode: 'multiply',
+          opacity: 0.86,
+          colorTag: 'gray',
+          meta: (_id, allIds) => ({
+            kind: 'ai-shadow',
+            label: shadowLabel,
+            linkedSubjectLayerId: allIds[1] ?? '',
+          }),
+        },
+        {
+          name: subjectLabel,
+          blob: subjectBlob,
+          blendMode: 'normal',
+          opacity: 1,
+          colorTag: 'blue',
+          meta: (_id, allIds) => ({
+            kind: 'ai-insert',
+            label: subjectLabel,
+            bakedOffsetX: 0,
+            bakedOffsetY: 0,
+            linkedHoldout: isTutorial ? protectSpear : false,
+            ringWidthPx,
+            has3DAnchor: Boolean(structure3D),
+            linkedShadowLayerId: allIds[0] ?? null,
+            scheme: activeScheme,
+          }),
+        },
+      ])
+    }
 
     // 清除旧 AI 图层上的「3D 已改」提醒
     setVfxMetaByLayer((prev) => {
@@ -1247,9 +1347,23 @@ export function useVfxExtension(args: HookArgs) {
   const hasAiLayer = Object.values(vfxMetaByLayer).some((m) => m.kind === 'ai-insert')
   const has3DLayer = Object.values(vfxMetaByLayer).some((m) => m.kind === '3d-prop')
 
-  // 顶栏居中扩展槽：2D 合成 | 3D 空间 + 原片对比
+  // 实时回传交互教程进度（用 ref 持有回调，仅在真实里程碑字段变化时通知，杜绝渲染循环）
+  const tutorialProgressCbRef = useRef(bridge?.onTutorialProgress)
+  tutorialProgressCbRef.current = bridge?.onTutorialProgress
+  const hasStructure3D = Boolean(structure3D)
+  useEffect(() => {
+    if (!enabled || !isTutorial) return
+    tutorialProgressCbRef.current?.({
+      stage,
+      hasStructure3D,
+      hasAiLayer,
+      has3DLayer,
+    })
+  }, [enabled, isTutorial, stage, hasStructure3D, hasAiLayer, has3DLayer])
+
+  // 顶栏居中扩展槽：2D 合成 | 3D 空间 + 原片对比 + 换照片 + 教程
   const topbarCenterSlot = enabled ? (
-    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
       <div className="vfx-mode-seg" role="group" aria-label="2D 合成与 3D 空间切换">
         <button type="button" aria-pressed={true}>
           <Layers size={13} /> 2D 合成
@@ -1262,11 +1376,40 @@ export function useVfxExtension(args: HookArgs) {
         type="button"
         className={`btn is-ghost is-compact ${compareEnabled ? 'is-active' : ''}`}
         aria-pressed={compareEnabled}
-        title="拉帘对比原始场照与当前合成画面"
+        title="拉帘对比原图与当前合成画面"
         onClick={() => setCompareEnabled((v) => !v)}
       >
         <Columns2 size={13} /> 对比原片
       </button>
+      {bridge?.onReplacePhoto && (
+        <button
+          type="button"
+          className="btn is-ghost is-compact"
+          title="换一张本地照片重新开始创作"
+          onClick={bridge.onReplacePhoto}
+        >
+          <ImagePlus size={13} /> 换照片
+        </button>
+      )}
+      {isTutorial && bridge?.onToggleTutorialCoach ? (
+        <button
+          type="button"
+          className={`btn is-ghost is-compact ${bridge.tutorialCoachOpen ? 'is-active' : ''}`}
+          title="显示或隐藏分步教程引导卡片"
+          onClick={bridge.onToggleTutorialCoach}
+        >
+          <BookOpen size={13} className="vfx-icon-amber" /> 教程引导
+        </button>
+      ) : bridge?.onStartTutorial ? (
+        <button
+          type="button"
+          className="btn is-ghost is-compact"
+          title="进入 5 步漫展半合成分步交互教程"
+          onClick={bridge.onStartTutorial}
+        >
+          <BookOpen size={13} /> 教程
+        </button>
+      ) : null}
     </div>
   ) : null
 
@@ -1380,8 +1523,8 @@ export function useVfxExtension(args: HookArgs) {
             }}
           >
             <img
-              src="/cg-demo-assets/base-plate.jpg"
-              alt="原始场照"
+              src={basePlateUrl}
+              alt="原始照片"
               draggable={false}
               style={{
                 position: 'absolute',
@@ -1425,9 +1568,10 @@ export function useVfxExtension(args: HookArgs) {
   const viewportDockSlot =
     enabled && activeLayers.length > 0 ? (
       <VfxComposerDock
+        sessionMode={isTutorial ? 'tutorial' : 'free'}
         stage={stage}
         collapsed={collapsed}
-        hasSelection={Boolean((selection && selection.max > 0) || structure3D)}
+        hasSelection={hasExplicitMask}
         hasAiLayer={hasAiLayer}
         has3DLayer={has3DLayer}
         busyCommit={busyCommit}
@@ -1514,7 +1658,17 @@ export function useVfxExtension(args: HookArgs) {
         }}
         onCommitAiLayer={() => void handleCommitAiLayer()}
         onToggleCollapse={() => setCollapsed((v) => !v)}
-        onQuickSelectRight={() => void handleQuickSelectRight()}
+        onQuickSelectRight={() => {
+          if (isTutorial) {
+            void handleQuickSelectRight()
+          } else {
+            selectTool?.('lasso')
+            setShowMaskOverlay(true)
+          }
+        }}
+        onInspectLightbox={() => bridge?.onTutorialProgress?.({ inspectedLightbox: true })}
+        onReplacePhoto={bridge?.onReplacePhoto}
+        onStartTutorial={bridge?.onStartTutorial}
         onAutopilot={() => {
           bridge?.onAgentNotice('正在快速演示从局部生成到自动拆层的完整效果…')
           void (async () => {
