@@ -1,248 +1,133 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowRight, BookOpen, Box, ImagePlus, Layers, Sparkles, Upload } from 'lucide-react'
+import { useRef, useState, useEffect } from 'react'
+import { ArrowUpRight, ArrowRight, ImagePlus, ChevronsLeftRight, Layers3, Box, Plus } from 'lucide-react'
 
-export type PreparedPlate = {
-  title: string
-  width: number
-  height: number
-  dataUrl: string
-}
-
-/** 将创作者拖入/粘贴/选择的任意本地图片规整为画布底图（保留原始纵横比，最长边上限 1600px） */
-export async function prepareImageFileForPlate(file: File): Promise<PreparedPlate> {
-  const rawUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result))
-    reader.onerror = () => reject(new Error('读取图片文件失败'))
-    reader.readAsDataURL(file)
-  })
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const el = new Image()
-    el.onload = () => resolve(el)
-    el.onerror = () => reject(new Error('无法解码图片格式'))
-    el.src = rawUrl
-  })
-  const natW = img.naturalWidth || img.width || 1200
-  const natH = img.naturalHeight || img.height || 800
-  const maxSide = 1600
-  const scale = Math.min(1, maxSide / Math.max(natW, natH))
-  const width = Math.max(64, Math.round((natW * scale) / 2) * 2)
-  const height = Math.max(64, Math.round((natH * scale) / 2) * 2)
-
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  const ctx = canvas.getContext('2d')!
-  ctx.imageSmoothingEnabled = true
-  ctx.imageSmoothingQuality = 'high'
-  ctx.drawImage(img, 0, 0, width, height)
-
-  // PNG 较小则保真留存，否则编码高质量 JPEG，兼顾 WebGPU 切片速度与 NB3 8MiB 上限
-  const isPng = file.type === 'image/png'
-  let dataUrl = isPng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.93)
-  if (dataUrl.length > 5_500_000) {
-    dataUrl = canvas.toDataURL('image/jpeg', 0.9)
-  }
-
-  const rawTitle = (file.name || '').replace(/\.[^.]+$/, '').trim()
-  const title = rawTitle && rawTitle !== 'image' ? rawTitle : '自由创作画布'
-  return { title, width, height, dataUrl }
-}
-
-function firstImageFromTransfer(dt: DataTransfer | null): File | null {
-  if (!dt) return null
-  if (dt.items && dt.items.length > 0) {
-    for (const item of Array.from(dt.items)) {
-      if (item.kind === 'file' && item.type.startsWith('image/')) {
-        const f = item.getAsFile()
-        if (f) return f
+export function VfxStartScreen({
+  start,
+  busy,
+  error,
+}: {
+  start: (input: File | 'blank' | 'sample', prompt?: string) => Promise<void>
+  busy: boolean
+  error: string
+}) {
+  const picker = useRef<HTMLInputElement>(null)
+  const [draft, setDraft] = useState('')
+  const [drag, setDrag] = useState(false)
+  const [split, setSplit] = useState(39)
+  useEffect(() => {
+    const paste = (e: ClipboardEvent) => {
+      const f = e.clipboardData?.files[0]
+      if (f?.type.startsWith('image/')) {
+        e.preventDefault()
+        void start(f, draft)
       }
     }
-  }
-  if (dt.files && dt.files.length > 0) {
-    for (const f of Array.from(dt.files)) {
-      if (f.type.startsWith('image/')) return f
-    }
-  }
-  return null
-}
-
-export function VfxStartScreen(props: {
-  busy: boolean
-  error: string | null
-  onPickPhoto: (file: File) => void
-  onStartTutorial: () => void
-}) {
-  const [dragging, setDragging] = useState(false)
-  const fileRef = useRef<HTMLInputElement>(null)
-  const dragDepthRef = useRef(0)
-
-  const handleFile = useCallback(
-    (file: File | null) => {
-      if (!file || props.busy) return
-      props.onPickPhoto(file)
-    },
-    [props],
-  )
-
-  // 启动屏全局支持 ⌘V 直接粘贴剪贴板图片开画
-  useEffect(() => {
-    const onPaste = (e: ClipboardEvent) => {
-      const file = firstImageFromTransfer(e.clipboardData)
-      if (!file) return
-      e.preventDefault()
-      handleFile(file)
-    }
-    window.addEventListener('paste', onPaste)
-    return () => window.removeEventListener('paste', onPaste)
-  }, [handleFile])
-
+    window.addEventListener('paste', paste)
+    return () => window.removeEventListener('paste', paste)
+  }, [start, draft])
   return (
     <div
-      className={`vfx-start-screen ${dragging ? 'is-dragging' : ''}`}
-      onDragEnter={(e) => {
-        if (!e.dataTransfer.types.includes('Files')) return
-        e.preventDefault()
-        dragDepthRef.current += 1
-        setDragging(true)
-      }}
+      className={'vf-start' + (drag ? ' dragging' : '')}
       onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes('Files')) return
         e.preventDefault()
+        setDrag(true)
       }}
-      onDragLeave={() => {
-        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
-        if (dragDepthRef.current === 0) setDragging(false)
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrag(false)
       }}
       onDrop={(e) => {
         e.preventDefault()
-        dragDepthRef.current = 0
-        setDragging(false)
-        handleFile(firstImageFromTransfer(e.dataTransfer))
+        setDrag(false)
+        const f = e.dataTransfer.files[0]
+        if (f) void start(f, draft)
       }}
     >
-      <input
-        ref={fileRef}
-        type="file"
-        accept="image/*"
-        hidden
-        onChange={(e) => {
-          const f = e.target.files?.[0] ?? null
-          e.target.value = ''
-          handleFile(f)
-        }}
-      />
-
-      {/* 极简暗房顶栏 */}
-      <header className="vfx-start-header">
-        <div className="vfx-start-brand">
-          <Sparkles size={15} className="vfx-icon-amber" />
-          <span>Eurika · CG 合成创作台</span>
-        </div>
-        <button
-          type="button"
-          className="vfx-start-head-btn"
-          disabled={props.busy}
-          onClick={props.onStartTutorial}
-        >
-          <BookOpen size={14} />
-          <span>漫展半合成分步教程</span>
-        </button>
+      <header>
+        <img src="/brand/mark.svg" alt="" />
+        Eurika <span>/</span> 合成工作台 <small>原型体验</small>
       </header>
-
-      {/* 居中主舞台：核心拖图开画卡 + 下方分步交互教程卡 */}
-      <main className="vfx-start-main">
-        <div className="vfx-start-wrap">
-          <div
-            className="vfx-start-dropzone"
-            role="button"
-            tabIndex={0}
-            aria-label="拖入或选择一张本地照片开始创作"
-            onClick={() => {
-              if (!props.busy) fileRef.current?.click()
+      <main>
+        <div className="vf-start-main">
+          <div className="vf-kicker">
+            <Layers3 size={16} /> 图像合成
+          </div>
+          <h1>从一张照片开始</h1>
+          <p>
+            拖入或粘贴底图，写下想改的地方。
+            <br />
+            可以圈选局部精修，也可以把多张素材放进 3D 一起布光。
+          </p>
+          <input
+            ref={picker}
+            hidden
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              e.target.value = ''
+              if (f) void start(f, draft)
             }}
-            onKeyDown={(e) => {
-              if ((e.key === 'Enter' || e.key === ' ') && !props.busy) {
-                e.preventDefault()
-                fileRef.current?.click()
-              }
-            }}
-          >
-            <div className="vfx-start-icon-ring">
-              <ImagePlus size={26} />
-            </div>
-            <h1 className="vfx-start-title">
-              {props.busy ? '正在准备画布与 3D 空间…' : '拖入一张照片开始创作'}
-            </h1>
-            <p className="vfx-start-sub">
-              支持任意比例 JPG / PNG / WebP，也可以直接 <strong>⌘V</strong> 粘贴截图。
-              进来后可直接一句话整图精修、用套索框选局部生成，或切进 3D 空间搭粗模定透视。
-            </p>
-
-            <div className="vfx-start-actions">
-              <button
-                type="button"
-                className="btn btn-primary vfx-start-primary"
-                disabled={props.busy}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  fileRef.current?.click()
-                }}
-              >
-                <Upload size={14.5} />
-                <span>选择本地照片</span>
+          />
+          <div className="vf-entry">
+            <textarea
+              aria-label="开画指令"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="写下创作想法（可选）"
+              rows={2}
+            />
+            <div className="vf-row">
+              <button className="vf-primary" disabled={busy} onClick={() => picker.current?.click()}>
+                <ImagePlus size={16} />
+                {busy ? '正在打开…' : '选择照片'}
+              </button>
+              <button disabled={busy} onClick={() => void start('blank', draft)}>
+                <Plus size={15} />
+                空白画布
               </button>
             </div>
-
-            <div className="vfx-start-caps">
-              <span><Layers size={13} /> 2D 非破坏分层</span>
-              <span><Box size={13} /> 3D 空间透视与虚化</span>
-              <span><Sparkles size={13} /> 实机 NB3 蒙版重绘</span>
-            </div>
           </div>
-
-          {props.error && (
-            <div className="vfx-start-error" role="alert">
-              {props.error}
-            </div>
-          )}
-
-          {/* 教程入口：按需进入，一步步交互式引导完成一次完整半合成创作 */}
-          <section className="vfx-start-tutorial-card" aria-label="分步交互教程">
+          {error ? <p role="alert">{error}</p> : <small>JPG / PNG / WebP　·　确认生成前，素材仅留在本机</small>}
+        </div>
+        <section>
+          <div className="vf-before">
+            <img alt="漫展街灯合成" src="/cg-demo-assets/cand-1-street.jpg" />
             <img
+              alt="现场原片"
+              style={{ clipPath: 'inset(0 ' + (100 - split) + '% 0 0)' }}
               src="/cg-demo-assets/base-plate.jpg"
-              alt="漫展半合成教程示例"
-              className="vfx-start-tutorial-thumb"
             />
-            <div className="vfx-start-tutorial-body">
-              <div className="vfx-start-tutorial-meta">
-                <span className="vfx-start-tutorial-badge">分步交互教程 · 5 步</span>
-                <span className="vfx-start-tutorial-hint">新手推荐 · 约 2 分钟</span>
-              </div>
-              <h2 className="vfx-start-tutorial-title">漫展场照半合成实战引导</h2>
-              <p className="vfx-start-tutorial-desc">
-                用预置场照与 3D 粗模，跟着实时步骤卡片走完「3D 定透视 → 参考图灯箱 → NB3 局部生成拆层 → 3D 物理虚焦前景」完整闭环。
-              </p>
+            <span style={{ left: split + '%' }}>
+              <ChevronsLeftRight size={16} />
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={split}
+              aria-label="拖动对比原片"
+              onChange={(e) => setSplit(+e.target.value)}
+            />
+            <em>原片</em>
+            <em>合成</em>
+          </div>
+          <div className="vf-row vf-sample">
+            <div>
+              <b>
+                漫展夜场 <ArrowUpRight size={14} />
+              </b>
+              <small>
+                <Box size={13} /> 真实 3D 场景与两套物件设定
+              </small>
             </div>
-            <button
-              type="button"
-              className="vfx-start-tutorial-btn"
-              disabled={props.busy}
-              onClick={props.onStartTutorial}
-            >
-              <span>开始教程</span>
-              <ArrowRight size={14} />
+            <button disabled={busy} onClick={() => void start('sample', draft)}>
+              打开示例 <ArrowRight size={15} />
             </button>
-          </section>
-        </div>
+          </div>
+        </section>
       </main>
-
-      <div className="vfx-start-drag-veil" aria-hidden="true">
-        <div className="vfx-start-drag-pill">
-          <Upload size={18} />
-          <span>松手导入照片，立即进入创作台</span>
-        </div>
-      </div>
+      <footer>会话内编辑 · 离开或刷新前请导出成片</footer>
+      {drag && <div className="vf-drop">松开以打开底图</div>}
     </div>
   )
 }

@@ -1,0 +1,273 @@
+.vf-match-overlay {
+  position: absolute;
+  z-index: 5;
+  touch-action: none;
+  user-select: none;
+  cursor: crosshair;
+  overflow: hidden;
+}
+.vf-match-overlay text {
+  font: 600 12px system-ui;
+  stroke: #141517e6;
+  stroke-width: 3px;
+  paint-order: stroke;
+  pointer-events: none;
+}
+.vf-match-overlay .movable {
+  cursor: grab;
+}
+.vf-match-overlay .movable:active {
+  cursor: grabbing;
+}
+.vf-match-overlay .movable:hover circle:nth-child(2) {
+  stroke-width: 4px;
+}
+.vm-panel {
+  width: clamp(285px, 24vw, 330px);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--s1);
+  color: var(--fg);
+  font-size: 12px;
+  border-right: 1px solid var(--line-2);
+  font-variant-numeric: tabular-nums;
+}
+.vm-panel > header,
+.vm-panel .vm-row,
+.vm-panel .vm-label,
+.vm-panel .vm-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vm-panel > header {
+  font-size: 14px;
+  font-weight: 600;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--line-2);
+}
+.vm-panel > header small {
+  font-weight: 400;
+  color: #9ddbf4;
+  margin-left: 4px;
+}
+.vm-panel > header button,
+.vm-panel .vm-label span,
+.vm-panel strong + button,
+.vm-panel .vm-tool button:last-child {
+  margin-left: auto;
+}
+.vm-panel section {
+  padding: 12px 14px;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  flex: 1;
+}
+.vm-panel .vm-label {
+  font-weight: 600;
+  font-size: 12px;
+  margin: 14px 0 9px;
+}
+.vm-panel .vm-label span {
+  font-size: 11px;
+  color: var(--fg-2);
+  font-weight: 400;
+}
+.vm-panel p {
+  margin: 7px 0;
+  line-height: 1.55;
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.vm-panel button {
+  background: transparent;
+  font: inherit;
+  font-weight: 500;
+  border: none;
+  color: var(--fg-2);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 6px;
+  min-height: 26px;
+  padding: 0 5px;
+  justify-content: center;
+  white-space: nowrap;
+}
+.vm-panel button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.vm-panel button:enabled:hover,
+.vm-panel button[aria-pressed='true'] {
+  background: var(--s3);
+  color: #b4eaff;
+}
+.vm-panel .vm-status {
+  padding: 7px 9px 5px;
+  background: var(--s2);
+  border-radius: 8px;
+  margin-bottom: 12px;
+}
+.vm-panel .vm-status p {
+  margin: 3px 0 5px;
+}
+.vm-panel .vm-status strong {
+  font-size: 12px;
+}
+.vm-panel .vm-tabs {
+  background: var(--s0);
+  padding: 3px;
+  border-radius: 8px;
+  gap: 1px;
+}
+.vm-panel .vm-tabs button,
+.vm-panel .vm-grid button {
+  flex: auto;
+}
+.vm-panel .vm-grid {
+  border-bottom: 1px solid var(--line-2);
+  padding-bottom: 11px;
+  gap: 3px;
+}
+.vm-panel .vm-tool {
+  padding-bottom: 7px;
+}
+.vm-panel .vm-tool button,
+.vm-panel .vm-send {
+  background: var(--s2);
+  border: 1px solid var(--line-2);
+  color: var(--fg);
+  padding: 0 9px;
+}
+.vm-panel .vm-param {
+  display: grid;
+  grid-template-columns: 62px 1fr 72px 22px;
+  align-items: center;
+  gap: 7px;
+  margin: 5px 0;
+}
+.vm-panel .vm-param span {
+  color: var(--fg-2);
+}
+.vm-panel input[type='range'] {
+  appearance: auto;
+  min-width: 0;
+  width: 100%;
+  height: 4px;
+  accent-color: #92cbe8;
+  cursor: pointer;
+}
+.vm-panel .vm-param label,
+.vm-panel .vm-tool input,
+.vm-panel textarea {
+  display: flex;
+  align-items: center;
+  background: var(--s0);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--fg-2);
+  padding-right: 5px;
+  font-size: 11px;
+}
+.vm-panel .vm-param input[type='number'],
+.vm-panel .vm-tool input {
+  min-width: 0;
+  width: 100%;
+  appearance: textfield;
+  background: transparent;
+  padding: 4px;
+  border: 0;
+  font:
+    12px/17px ui-monospace,
+    monospace;
+  color: var(--fg);
+  text-align: right;
+}
+.vm-panel .vm-tool input {
+  background: var(--s0);
+  width: 60px;
+}
+.vm-panel input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.vm-panel summary {
+  color: var(--fg-2);
+  cursor: pointer;
+  padding: 7px 0;
+}
+.vm-panel details {
+  border-bottom: 1px solid var(--line-2);
+  padding-bottom: 5px;
+}
+.vm-panel textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 54px;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  font: inherit;
+  line-height: 1.5;
+  color: var(--fg);
+}
+.vm-panel .vm-send {
+  width: 100%;
+  margin-top: 7px;
+  height: 30px;
+}
+.vm-panel footer {
+  padding: 11px 14px;
+  border-top: 1px solid var(--line-2);
+}
+.vm-panel footer p {
+  color: #ffca93;
+  margin-top: 0;
+}
+.vm-panel .vm-row .vm-accept {
+  height: 34px;
+  flex: 1;
+  color: var(--on-primary, #17191b);
+  background: var(--primary, #eee);
+  font-weight: 600;
+}
+.vm-panel .vm-row .vm-accept:hover:enabled {
+  color: #111;
+  background: white;
+}
+.vm-panel footer button:first-child {
+  width: 25%;
+}
+
+.vfx-demo-shell .vfx-scene-bridge-bar .vm-hint {
+  font-size: 12px;
+  color: var(--fg-2);
+}
+.vfx-demo-shell .vfx-scene-bridge-bar .vm-match-btn {
+  color: #b4eaff;
+  background: #192b33;
+  border-color: #355869;
+}
+.vfx-demo-shell .vm-panel .vm-param input[type='range'] {
+  accent-color: #89cce7;
+}
+.vfx-demo-shell .vm-panel .vm-param input[type='range']:disabled {
+  opacity: 0.45;
+}
+.vfx-demo-shell .vm-panel > section {
+  scrollbar-gutter: stable;
+}
+
+.vm-panel .vm-place {
+  margin-top: 8px;
+  color: #b9debf;
+}
+.vm-panel .vm-place strong {
+  font-weight: 400;
+}
+.vm-panel .vm-place button {
+  padding: 0 7px;
+}

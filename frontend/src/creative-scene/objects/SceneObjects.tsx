@@ -38,7 +38,13 @@ import { pickLinesRaycast } from './pickLines.ts'
 // draws is authored in document space (Y up) and turns once inside it.
 
 
+type SurfaceDisplay = {
+  content: (object: SceneObject, edge: string | null, wire: boolean) => React.ReactNode
+  wire: (id: string) => boolean
+}
 type Props = {
+  /** Per-document image surfaces and hidden proxy outlines, for this view only. */
+  surfaces?: SurfaceDisplay | null
   scene: EvaluatedScene
   /** Summaries of the models the scene names, by content revision. */
   models: Readonly<Record<string, SceneModel>>
@@ -91,7 +97,7 @@ function grouped<T>(items: readonly T[], key: (item: T) => string | null): Map<s
   return out
 }
 
-export function SceneObjects({ scene, models, selected, active, highlighted = none, baking = none, placeholders = noPlaceholders, helpers = true, interactive = true, playing = false, warmLights = false, through = null, display = 'solid' }: Props) {
+export function SceneObjects({ surfaces = null, scene, models, selected, active, highlighted = none, baking = none, placeholders = noPlaceholders, helpers = true, interactive = true, playing = false, warmLights = false, through = null, display = 'solid' }: Props) {
   const childrenOf = useMemo(() => {
     const byParent = grouped(scene.objects, (o) => o.parent_id)
     for (const list of byParent.values()) list.sort((a, b) => a.order - b.order)
@@ -103,7 +109,7 @@ export function SceneObjects({ scene, models, selected, active, highlighted = no
     return grouped(helpers ? placeholders : noPlaceholders, (p) => (p.parentID && ids.has(p.parentID) ? p.parentID : null))
   }, [helpers, placeholders, scene.objects])
   const shadows = useMemo(() => selectShadowCasters(scene), [scene])
-  const tree: Tree = { scene, childrenOf, placeholdersOf, models, selected, active, highlighted, baking, helpers, interactive, playing: interactive && playing, warmLights, through, wire: display === 'wireframe', lit: display === 'rendered', materials: display === 'preview' || display === 'rendered', shadows }
+  const tree: Tree = { surfaces, scene, childrenOf, placeholdersOf, models, selected, active, highlighted, baking, helpers, interactive, playing: interactive && playing, warmLights, through, wire: display === 'wireframe', lit: display === 'rendered', materials: display === 'preview' || display === 'rendered', shadows }
   // A texture's image arrives after its material draws with the placeholder (materials/images.ts): draw again.
   const invalidate = useThree((s) => s.invalidate)
   useEffect(() => onImageShown(invalidate), [invalidate])
@@ -132,7 +138,7 @@ function ObjectNode({ object: o, tree }: { object: SceneObject; tree: Tree }) {
       {o.kind === 'group' && (helpers && !tree.childrenOf.get(o.id)?.length ? <EmptyMarker edge={edge} /> : edge && <GroupMarker />)}
       <group quaternion={docToView}>
         {o.kind === 'primitive' && o.primitive && (
-          <PrimitiveMesh builtin={o.primitive.builtin} params={o.primitive.params} faces={o.primitive.faces ?? null} edge={edge} wire={tree.wire} slots={tree.materials ? (o.material_slots ?? {}) : null} />
+          tree.surfaces?.content(o, edge, tree.wire) ?? <PrimitiveMesh builtin={o.primitive.builtin} params={o.primitive.params} faces={o.primitive.faces ?? null} edge={edge} wire={tree.wire || !!tree.surfaces?.wire(o.id)} slots={tree.materials ? (o.material_slots ?? {}) : null} />
         )}
         {o.kind === 'model_instance' && modelKey(o.model) && (
           <ModelMesh revision={modelKey(o.model)!} summary={summaryOf(models, o.model)} edge={edge} objectId={o.id} pose={o.pose} interactive={tree.interactive} playing={tree.playing} wire={tree.wire} slots={tree.materials ? (o.material_slots ?? {}) : null} />

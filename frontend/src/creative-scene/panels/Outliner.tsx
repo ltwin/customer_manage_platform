@@ -21,6 +21,7 @@ function placeAt(e: DragEvent<HTMLElement>): DropPlace {
 
 export function Outliner({
   objects,
+  badge,
   selection,
   highlighted,
   baking,
@@ -35,6 +36,7 @@ export function Outliner({
   onContextMenu,
 }: {
   objects: readonly SceneObject[]
+  badge?: (o: SceneObject) => React.ReactNode
   selection: Selection
   /** Objects the assistant recently changed. */
   highlighted: ReadonlySet<string>
@@ -204,6 +206,7 @@ export function Outliner({
                   {o.name || '未命名'}
                 </span>
               )}
+              {!rename && badge?.(o)}
               {ks && <span className="cc-scene-row-key" role="img" data-key={ks} aria-label={keyLabel} title={ks === 'animated' ? '其他帧有关键帧' : keyLabel} />}
               {baking?.has(o.id) ? <span className="cc-scene-row-agent">助手正在生成</span> :
                 highlighted.has(o.id) && <span className="cc-scene-row-agent">助手刚刚修改</span>}

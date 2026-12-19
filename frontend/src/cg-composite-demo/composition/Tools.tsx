@@ -1,0 +1,329 @@
+import { useEffect, useRef, type ReactNode } from 'react'
+import {
+  Box,
+  Camera,
+  Check,
+  ChevronDown,
+  Columns2,
+  Focus,
+  ImagePlus,
+  Layers,
+  Lightbulb,
+  MousePointer2,
+  PanelLeft,
+  Plus,
+  Scan,
+  SlidersHorizontal,
+  Sun,
+  Video,
+  WandSparkles,
+  X,
+} from 'lucide-react'
+import type { CompositionTools } from './useComposition.ts'
+import { lightLabels } from '../../creative-scene/editing.ts'
+import { surfaces } from './commands.ts'
+import type { Split, ViewMode } from './renderer.ts'
+import './composite.css'
+
+function Menu({
+  id,
+  c,
+  children,
+  title,
+  icon,
+  right = false,
+  split = false,
+}: {
+  id: string
+  c: CompositionTools
+  children: ReactNode
+  title: string
+  icon?: ReactNode
+  right?: boolean
+  split?: boolean
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const open = c.menu === id
+  const setMenu = c.setMenu
+  useEffect(() => {
+    if (!open) return
+    const outside = (e: Event) => {
+      if (!ref.current?.contains(e.target as Node)) setMenu('')
+    }
+    window.addEventListener('pointerdown', outside, true)
+    return () => window.removeEventListener('pointerdown', outside, true)
+  }, [setMenu, open])
+  return (
+    <div ref={ref} className="cx-pop">
+      <button aria-expanded={open} aria-label={title} title={title} onClick={() => c.setMenu(open ? '' : id)}>
+        {icon}
+        {!split && title}
+        <ChevronDown />
+      </button>
+      {open && <div className={'cx-dropdown' + (right ? ' at-end' : '')}>{children}</div>}
+    </div>
+  )
+}
+export function QuickTools({ c, match, canMatch }: { c: CompositionTools; match: () => void; canMatch: boolean }) {
+  const picker = useRef<HTMLInputElement>(null)
+  const extractPicker = useRef<HTMLInputElement>(null)
+  return (
+    <div className="cx-row cx-tools">
+      <button onClick={match} disabled={!canMatch}>
+        <Camera />
+        匹配照片
+      </button>
+      <i />
+      <input
+        ref={extractPicker}
+        type="file"
+        aria-label="选择待提取照片"
+        accept="image/png,image/jpeg,image/webp"
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0]
+          e.target.value = ''
+          if (file) void c.openFile(file)
+        }}
+      />
+      <input
+        ref={picker}
+        type="file"
+        aria-label="导入图像元素"
+        accept="image/png,image/jpeg,image/webp"
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? [])
+          e.target.value = ''
+          void c.importImages(files)
+        }}
+      />
+      <div className="cx-pair">
+        <button onClick={() => picker.current?.click()} title="可多选 JPG、PNG、WebP，保留原图与透明度">
+          <ImagePlus />
+          导入元素
+        </button>
+        <Menu c={c} id="source" title="从画布添加" split>
+          <button
+            onClick={() => {
+              c.setMenu('')
+              extractPicker.current?.click()
+            }}
+          >
+            <WandSparkles />
+            从文件提取
+          </button>
+          <strong>从画布添加</strong>
+          <button disabled={!c.link?.selection} onClick={() => c.extract(c.plate, c.link?.selection, false)}>
+            <Scan />
+            使用 2D 选区
+          </button>
+          {c.link?.layers?.map((l) => (
+            <button
+              key={l.id}
+              onClick={() => {
+                c.setMenu('')
+                void c.fromLayer(l.id, l.name)
+              }}
+            >
+              <Layers />
+              {l.name}
+              {l.visible ? null : ' · 已隐藏'}
+            </button>
+          ))}
+          <small>可从已隐藏的图层取材，避免把原图叠加两次。来源更新后可手动刷新。</small>
+          <button onClick={() => void c.sampleSubject()}>
+            <Sun />
+            试用实测法线 · LUNE
+          </button>
+          <small>程序绘制的瓶子与 NB3 估计法线，已保存在本机。</small>
+        </Menu>
+      </div>
+      <button
+        disabled={!c.plate}
+        onClick={() => c.extract(c.plate, c.link?.selection)}
+        title="从完整底图点选、框选，或从 2D 选区提取"
+      >
+        <WandSparkles />
+        提取元素
+      </button>
+      <button onClick={c.makeGround}>
+        <Plus />
+        接影地面
+      </button>
+      <Menu id="proxy" c={c} title="画代理" icon={<Box />}>
+        <strong>在照片上标记</strong>
+        {(['wall', 'pillar', 'stairs', 'box', 'ground'] as const).map((k) => (
+          <button key={k} onClick={() => c.start(k)}>
+            <MousePointer2 />
+            {surfaces[k]}
+          </button>
+        ))}
+        <small>底边与高度决定真实几何，可继续变换和编组。</small>
+      </Menu>
+      <Menu id="lights" c={c} title="灯光" icon={<Lightbulb />}>
+        <strong>场景灯光</strong>
+        {c.objects
+          .filter((o) => o.light)
+          .map((o) => (
+            <button
+              key={o.id}
+              onClick={() => {
+                c.end()
+                c.choose([o.id])
+                c.setInspector(true)
+              }}
+            >
+              <Lightbulb />
+              {o.name}
+            </button>
+          ))}
+        <button onClick={() => c.start('aim')}>
+          <Sun />
+          从影子匹配光向
+        </button>
+        <strong>添加灯光</strong>
+        {(['directional', 'point', 'spot', 'area'] as const).map((t) => (
+          <button key={t} onClick={() => c.addLight(t)}>
+            <Plus />
+            {lightLabels[t]}
+          </button>
+        ))}
+      </Menu>
+      <button title="向当前场景加入立体背景墙、地面和两盏可编辑的灯" onClick={c.studio}>
+        <Columns2 />
+        搭建影棚
+      </button>
+      <button
+        className="cx-has-auto"
+        aria-pressed={c.inspector}
+        onClick={() => c.setInspector(!c.inspector)}
+        title="查看所选物件的合成属性"
+      >
+        <SlidersHorizontal />
+        合成属性
+      </button>
+    </div>
+  )
+}
+export function Output({ c, pending, advanced }: { c: CompositionTools; pending: boolean; advanced: ReactNode }) {
+  return (
+    <div className="cx-row cx-outputs">
+      <Menu c={c} right id="advanced" title="单件与 AI 选项" icon={<PanelLeft />}>
+        {advanced}
+      </Menu>
+      <div className="cx-pair cx-output">
+        <button
+          disabled={pending || !!c.problem || !c.frame || !c.plate || !!c.reviewing}
+          className="cx-primary"
+          onClick={() => void c.send()}
+        >
+          <Layers />
+          {c.onlyShadows
+            ? '回传阴影'
+            : c.onlyLights
+              ? '回传补光'
+              : c.link?.replace.length
+                ? '更新 2D 图层'
+                : '分层回传 2D'}
+        </button>
+        <Menu c={c} id="output" title="分层输出设置" right split>
+          <strong>
+            画幅　{c.frame?.width} × {c.frame?.height}
+          </strong>
+          <label className="cx-check">
+            <input
+              type="checkbox"
+              checked={c.onlyShadows}
+              onChange={(e) => c.setOutput(e.target.checked ? 'shadows' : 'all')}
+            />
+            仅回传阴影
+          </label>
+          <label className="cx-check">
+            <input
+              type="checkbox"
+              checked={c.onlyLights}
+              onChange={(e) => c.setOutput(e.target.checked ? 'lights' : 'all')}
+            />
+            仅回传补光
+          </label>
+          <strong>光影通道</strong>
+          {(
+            [
+              ['combined', '合并灯光'],
+              ['light', '按灯光拆分'],
+              ['object', '按投影物件拆分'],
+            ] as [Split, string][]
+          ).map(([k, n]) => (
+            <button key={k} aria-pressed={c.split === k} onClick={() => c.setSplit(k)}>
+              {c.split === k && <Check />}
+              {n}
+            </button>
+          ))}
+          <small>
+            按物件保留图层。补光、接触影和投射影单独输出，空通道会略过。按灯光拆分时也拆分补光。更新时隐藏旧版，可在
+            2D 撤销。只更新一类通道时会保留其他图层。
+          </small>
+        </Menu>
+      </div>
+    </div>
+  )
+}
+export function CompositeViews({
+  c,
+  inCamera,
+  toggle,
+}: {
+  c: CompositionTools
+  inCamera: boolean
+  toggle: () => void
+}) {
+  return (
+    <div className="cx-row">
+      <button
+        aria-pressed={!inCamera}
+        onClick={toggle}
+        title={inCamera ? '自由旋转检查物件和灯光位置' : '返回照片机位'}
+      >
+        <Video />
+        {inCamera ? '自由视角' : '照片机位'}
+      </button>
+      <div className="cx-segment">
+        {(
+          [
+            ['composite', '合成'],
+            ['guides', '代理'],
+            ['shadows', '阴影'],
+            ['plate', '原片'],
+          ] as [ViewMode, string][]
+        ).map(([k, title]) => (
+          <button
+            key={k}
+            aria-pressed={!!c.activeView && c.mode === k}
+            onClick={() => {
+              c.end()
+              c.show(k)
+            }}
+          >
+            {k === 'composite' && <Focus />}
+            {title}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+export function Status({ c }: { c: CompositionTools }) {
+  return c.busy ? (
+    <div role="status" className="cx cx-message">
+      {c.busy}
+      {c.signal && (
+        <button onClick={c.cancel}>
+          <X />
+          取消
+        </button>
+      )}
+    </div>
+  ) : null
+}

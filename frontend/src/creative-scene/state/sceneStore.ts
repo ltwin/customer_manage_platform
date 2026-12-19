@@ -43,7 +43,7 @@ export type CompareViewLock = {
   cameraMissingInBefore: boolean
 } & (
   | { ortho: true; left: number; right: number; top: number; bottom: number }
-  | { ortho: false; fov: number; aspect: number; framingFov?: number; framingAspect?: number }
+  | { ortho: false; fov: number; aspect: number; framingFov?: number; framingAspect?: number; photoCenter?: { x: number; y: number } }
 )
 
 export type DopeFocusTarget = { seq: number; targetId: string; path?: string; frame?: number }

@@ -1,3 +1,6 @@
+import { visionBridge } from './camera/visionBridge.ts'
+import { subjectBridge } from './composition/subject/agentBridge.ts'
+import { projectStarter } from './starter.ts'
 import crypto from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
@@ -260,7 +263,9 @@ export function cgCompositeDemoApi(): Plugin {
   let sceneState = makeInitialSceneDoc()
   // worktree 目录位于 <repoRoot>/.worktrees/<name>/frontend，向上找含 .env 的主仓库根
   const repoRoot = path.resolve(process.cwd(), '../../..')
+  const vision = visionBridge(repoRoot,path.resolve(import.meta.dirname, 'camera/PhotoVision.swift'))
   const nb3Bridge = createRunningHubDemoBridge({ repoRoot })
+  const subjects = subjectBridge(repoRoot)
   const tilesByKey = new Map<string, string>() // hash:format:wxh -> tile_id
   const tileBytes = new Map<string, Buffer>()  // tile_id -> raw wire bytes
   const pendingTileUploads = new Map<string, { key: string; tileId: string; bytes?: Buffer }>()
@@ -284,12 +289,29 @@ export function cgCompositeDemoApi(): Plugin {
     const method = (req.method ?? 'GET').toUpperCase()
 
     try {
+      if (await vision.handle(req, res, pathname)) return
+      if (await subjects(req,res,pathname)) return
       // 0. 真实 RunningHub NB3 / Nano Banana / GPT-2.6 本地调用桥
       if (await nb3Bridge.handleRequest(req, res, pathname, method)) {
         return
       }
 
       // 1. 重置或加载自定义底图（支持拖入任意照片自由创作 & 切入漫展分步教程）
+      if (pathname === '/__cg-demo/align-starter' && method === 'POST') {
+        const { sceneId, area } = await readJson(req)
+        const scene = sceneState.doc.scene
+        const block = scene.objects.find((o: AnyObj) => o.id === 'sobj_CgFreeStarterBlock01')
+        if (!block || sceneId !== sceneState.doc.id || sceneState.doc.revision !== '1' ||
+            !area || ![area.x, area.y, area.width, area.height].every(Number.isFinite)) {
+          return sendJson(res, 409, { error: '场景已改变' })
+        }
+        const {width,height}=state.doc.image.canvas
+        const fit=projectStarter(area,width,height)
+        block.transform.position=fit.position
+        block.primitive.params=fit.params
+        sceneState.revisions[0].scene=clone(scene)
+        return sendJson(res, 200, {ok:true})
+      }
       if (pathname === '/__cg-demo/reset' && method === 'POST') {
         resetAll()
         return sendJson(res, 200, { ok: true, revision: state.doc.revision })
@@ -465,7 +487,7 @@ export function cgCompositeDemoApi(): Plugin {
           const payload = body.payload ?? {}
           const ops: AnyObj[] = payload.operations ?? []
           const nextRev = String(Number(sceneState.doc.revision) + 1)
-          const applied = applyDemoSceneOps(sceneState.doc, ops, nextRev)
+          const applied = applyDemoSceneOps(sceneState.doc, ops, nextRev, sceneState.revisions)
           sceneState.doc = applied.nextDoc
           sceneState.revisions.unshift({
             revision: nextRev,
@@ -877,6 +899,7 @@ export function cgCompositeDemoApi(): Plugin {
   return {
     name: 'cg-composite-demo-api',
     configureServer(server) {
+      server.httpServer?.once('close', vision.dispose)
       server.middlewares.use(handler)
     },
   }

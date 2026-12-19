@@ -807,13 +807,14 @@ export default function ImageEditor({
     (cropExtent.width > activeCanvas.width || cropExtent.height > activeCanvas.height))
   const revealable = hasOverflow && cropExtent && cropExtent.width <= 20000 && cropExtent.height <= 20000 &&
     cropExtent.width * cropExtent.height <= 10240 ** 2 ? cropExtent : null
+  const compactFit = Boolean(vfxDemo)
   const camera = useMemo<ViewportCamera>(() => {
     if (manualCamera) return manualCamera
     const width = activeCanvas.width
     const height = activeCanvas.height
     // A far-away layer must not shrink the actual canvas to a speck.
     if (!cropExtent || cropExtent.width > 20000 || cropExtent.height > 20000) {
-      return { zoom: fitZoom({ width, height }, viewportSize), panX: 0, panY: 0 }
+      return { zoom: fitZoom({ width, height }, viewportSize, compactFit ? 16 : undefined), panX: 0, panY: 0 }
     }
     const zoom = fitZoom(cropExtent, viewportSize)
     return {
@@ -821,7 +822,7 @@ export default function ImageEditor({
       panX: ((width - cropExtent.width) / 2 - cropExtent.x) * zoom,
       panY: ((height - cropExtent.height) / 2 - cropExtent.y) * zoom,
     }
-  }, [manualCamera, activeCanvas.width, activeCanvas.height, cropExtent, viewportSize])
+  }, [manualCamera, activeCanvas.width, activeCanvas.height, cropExtent, viewportSize, compactFit])
   const ratio = cropAspect(cropConstraint)
   const nextPpi = cropConstraint.preset === 'pixels' ? cropPpi : activeCanvas.ppi
   const drawOnCanvas = Boolean(cropDraft && !hasOverflow && !ratio && !cropDraft.x && !cropDraft.y &&
@@ -2562,7 +2563,7 @@ export default function ImageEditor({
         if (vfxDemo) {
           const dl = document.createElement('a')
           dl.href = '/__cg-demo/last-export'
-          dl.download = `${params.title || '漫展半合成-成片'}.${params.format === 'jpeg' ? 'jpg' : params.format}`
+          dl.download = `${params.title || '合成作品'}.${params.format === 'jpeg' ? 'jpg' : params.format}`
           document.body.appendChild(dl)
           dl.click()
           dl.remove()
@@ -2611,6 +2612,7 @@ export default function ImageEditor({
       trustedWriteback,
       onExported,
       onFocusExportedNode,
+      vfxDemo,
     ],
   )
 
@@ -3050,7 +3052,14 @@ export default function ImageEditor({
         break
     }
   })
-  useEffect(() => {
+  // The composite keeps this document mounted underneath the scene. An inert
+  // subtree still receives window capture listeners, ahead of the scene root.
+  useLayoutEffect(() => {
+    if (vfxDemo?.insideScene) {
+      setSpacePressed(false)
+      opacityDigit.current = null
+      return
+    }
     const onKeyDown = (e: KeyboardEvent) => dispatchShortcut(e)
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') setSpacePressed(false)
@@ -3064,7 +3073,7 @@ export default function ImageEditor({
       window.removeEventListener('keyup', onKeyUp, true)
       window.removeEventListener('blur', onBlur)
     }
-  }, [])
+  }, [vfxDemo?.insideScene])
 
   // Coordinate conversions between viewport CSS pixels and document pixels.
   const docToScreen = useCallback(
@@ -5133,10 +5142,41 @@ export default function ImageEditor({
     bridge: vfxDemo,
     sessionRef,
     gpuDevice: gpuRef.current?.device ?? null,
-    viewportCanvasRef: canvasRef,
+    revision: sessionSnap?.base?.revision,
+    ready: reviewReady,
+    selectedID,
+    capture: async (omit = [], isolate) => {
+      const session = sessionRef.current
+      const compositor = compositorRef.current
+      if (!session || !compositor || !activeState || !reviewReady) throw new Error('请先完成当前编辑并等待图像保存')
+      const manifests = await session.pixelsForRead(activeState.layers, (id, tile) => compositor.adoptImportedTile(id, tile))
+      // A source can be hidden so a placed element never doubles its original.
+      // Read its own transform, transparency and mask without sibling clipping.
+      const source = isolate ? activeState.layers.find(l => l.id === isolate && l.kind === 'pixel') : undefined
+      if (isolate && !source) throw new Error('来源图层已移除')
+      const snapshot = source ? {
+        ...activeState,
+        layers: [{ ...source, visible: true, parent_id: null, clipped: false, blend_mode: 'normal' as const }],
+      } : omit.length ? {
+        ...activeState,
+        layers: activeState.layers.map(layer => omit.includes(layer.id) ? { ...layer, visible: false } : layer),
+      } : activeState
+      const scene = toCompositorScene(snapshot, manifests, session.snapshot().revisionEpoch, null)
+      const output = await runStripedExport(compositor, {
+        scene, outputWidth: activeCanvas.width, outputHeight: activeCanvas.height,
+        quality: 100, format: 'png', maxBytes: EXPORT_MAX_BYTES,
+      })
+      return new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result))
+        reader.onerror = () => reject(new Error('合成快照读取失败'))
+        reader.readAsDataURL(new Blob([new Uint8Array(output.bytes)], { type: 'image/png' }))
+      })
+    },
     activeCanvas,
     activeLayers,
     selection,
+    pairSelection,
     executeSelection: (cmd) => sel.execute(cmd),
     selectLayer: (id, multi) => selectLayer(id, multi),
     selectTool: (t) => setTool(t),
@@ -6151,6 +6191,7 @@ export default function ImageEditor({
             onChangeTransform={changeTransform}
             onCommitTransform={() => void commitTransform()}
             onCancelTransform={cancelTransform}
+            vfxInspector={vfx.inspector}
             vfxMetaByLayer={vfxDemo ? vfx.vfxMetaByLayer : undefined}
             activeSidecarPass={vfxDemo ? vfx.sidecarPass : undefined}
             onToggleSidecarPass={vfxDemo ? vfx.setSidecarPass : undefined}
@@ -6191,6 +6232,7 @@ export default function ImageEditor({
 
       {exportOpen && sessionSnap?.base && (
         <ExportDialog
+          localDownload={Boolean(vfxDemo)}
           documentTitle={docTitle}
           canvasWidth={activeCanvas.width}
           canvasHeight={activeCanvas.height}

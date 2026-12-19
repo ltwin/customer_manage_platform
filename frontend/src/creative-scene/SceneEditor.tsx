@@ -1,5 +1,13 @@
+import { MatchPanel } from '../cg-composite-demo/camera/MatchPanel.tsx'
+import { useComposition } from '../cg-composite-demo/composition/useComposition.ts'
+import { entryFor, entryName } from '../cg-composite-demo/composition/document.ts'
+import { AssetMask } from '../cg-composite-demo/composition/AssetMask.tsx'
+import { Inspector } from '../cg-composite-demo/composition/Inspector.tsx'
+import {SceneBar} from '../cg-composite-demo/composition/SceneBar.tsx'
+import { Status as CompositionStatus } from '../cg-composite-demo/composition/Tools.tsx'
+import { useMatch } from '../cg-composite-demo/camera/useMatch.ts'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { Bone, Box, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleHelp, Cloud, Film, Folder, Globe, History, ImageDown, Layers, Lightbulb, Minimize2, Palette, PanelBottom, PanelLeft, Redo2, Shapes, SlidersHorizontal, Sparkles, Sun, Triangle, Undo2, Video } from 'lucide-react'
+import { Bone, Box, Camera, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleHelp, Cloud, Film, Folder, Globe, History, ImageDown, Layers, Lightbulb, Minimize2, Palette, PanelBottom, PanelLeft, Redo2, Shapes, SlidersHorizontal, Sun, Triangle, Undo2, Video } from 'lucide-react'
 import { useStore } from 'zustand'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { currentAccount, read } from '../creative-canvas/editor/api.ts'
@@ -132,7 +140,7 @@ import { PosePanel, type PoseEditContext, type PoseFieldsProps } from './pose/Po
 import { shownPosableForRevision, shownPosables } from './rig/pose.ts'
 import { poseChannel } from './timeline/channels.ts'
 import type { BoneKeyState } from './pose/BoneOverlay.tsx'
-import { captureChannelAStructure, captureChannelBForeground } from '../cg-composite-demo/scene3dPasses.ts'
+import { binding, targetForScene } from '../cg-composite-demo/shot.ts'
 import type { SceneCompositeBridge } from '../cg-composite-demo/vfxTypes.ts'
 import './scene.css'
 
@@ -324,13 +332,6 @@ export default function SceneEditor({
   }, [])
   const s = useStore(session.store)
   const u = useStore(ui)
-  const [plateOpacity, setPlateOpacity] = useState(84)
-  const [platePlacement, setPlatePlacement] = useState<'behind' | 'front'>('behind')
-  const [channelAStrict, setChannelAStrict] = useState(false)
-  const [channelBScope, setChannelBScope] = useState<'foreground' | 'all'>('foreground')
-  const [channelBDof, setChannelBDof] = useState(true)
-  const [channelBShadow, setChannelBShadow] = useState(true)
-  const [bridgeBusy, setBridgeBusy] = useState<string | null>(null)
   const compositeInitRef = useRef(false)
 
   useEffect(() => {
@@ -339,14 +340,18 @@ export default function SceneEditor({
     if (!scene) return
     const camExists = scene.objects.some((o) => o.id === compositeBridge.initialCameraId && o.kind === 'camera')
     if (!camExists) return
+    const main = scene.objects.find(o=>o.id===compositeBridge.initialCameraId)
+    const last = compositeBridge.composition.focusId ?? compositeBridge.workspace.current
+    const target = scene.objects.find(o=>o.id===last) ?? scene.objects.find(o=>o.kind==='group' && o.visible) ?? scene.objects.find(o=>o.kind==='primitive' && o.visible)
     compositeInitRef.current = true
     ui.setState({
       cameraView: compositeBridge.initialCameraId,
       lastCamera: compositeBridge.initialCameraId,
       display: 'rendered',
-      dofPreview: true,
+      dofPreview: !!main?.camera?.depth_of_field,
       bottomOpen: false,
-      tool: 'move',
+      tool: 'tweak',
+      ...(target ? {selection:{active:target.id,selected:[target.id]}} : {}),
     })
   }, [compositeBridge, s.view?.scene, ui])
   const [inspection, setInspection] = useInspection(documentID)
@@ -866,6 +871,22 @@ export default function SceneEditor({
   const byID = useMemo(() => new Map(objects.map((o) => [o.id, o])), [objects])
   const selected = u.selection.selected
   const active = u.selection.active ? (byID.get(u.selection.active) ?? null) : null
+  const individual = active && (compositeBridge?.composition.document?.entries[active.id]?.image || compositeBridge?.workspace.bindings[active.id]?.refs.length)
+  const picked = compositeBridge ? individual ? { id: active.id, name: active.name } : targetForScene(objects, active?.id) : undefined
+  const match = useMatch({ scene: shown, bridge: compositeBridge, models, target: picked, cameraId: u.cameraView })
+  // Matching replaces the focused button on both entry and exit. Removing it
+  // can leave focus on body without a blur event reaching the scene.
+  const matchOpen = !!match.panel
+  useLayoutEffect(() => {
+    if (match.enabled && document.activeElement === document.body) root.current?.focus({ preventScroll: true })
+  }, [match.enabled, matchOpen])
+  const openMatch = (place = false) => {
+    if (!compositeBridge) return
+    stopPlayback()
+    ui.setState({ cameraView: compositeBridge.initialCameraId, lastCamera: compositeBridge.initialCameraId,
+      tool: 'tweak', npanelOpen: false, bottomOpen: false, history: false })
+    match.open(false, place ? 'place' : 'horizon')
+  }
   const poses = useStore(shownPosables)
   const poseRig = u.poseMode ? poses[u.poseMode.objectID] : undefined
   const editableBones = poseRig ? bonesOf(poseRig).map((bone) => bone.key) : []
@@ -1552,6 +1573,34 @@ export default function SceneEditor({
   const select = (ids: string[]) => {
     if (!ui.getState().preview?.compare) ui.setState({ selection: { selected: ids, active: ids.at(-1) ?? null } })
   }
+  const composition = useComposition({
+    bridge: compositeBridge, scene: shown, active: shownActive, selected, cameraId: u.cameraView, edit, select, session, undo, notify,
+    stop: stopPlayback, focus: () => root.current?.focus({ preventScroll: true }),
+    setCamera: id => ui.setState({ cameraView: id, lastCamera: id, viewBack: null, ortho: false }),
+    native: id => handle.current?.objectNode(id) ?? null,
+  })
+  const inspectComposite = !!compositeBridge && composition.inspector && !u.poseMode && !u.faceEdit
+  const viewingComposite = !!compositeBridge && composition.activeView && !match.panel && !u.poseMode && !u.faceEdit
+  const openNative = (tab: 'data'|'object') => {
+    composition.setInspector(false)
+    ui.setState({ propertiesTab: tab })
+  }
+  const transformLocked = !!u.modal || composition.blocked || readOnly
+  const toggleGate = () => {
+    if (!compositeBridge) return
+    composition.end()
+    if (u.cameraView) ui.setState({ cameraView: null, viewBack: null })
+    else ui.setState({ cameraView: compositeBridge.initialCameraId, lastCamera: compositeBridge.initialCameraId, ortho:false })
+  }
+  const toComposite = () => {
+    if (!compositeBridge) return
+    if (viewingComposite) composition.reset()
+    else { composition.show(); composition.setInspector(true) }
+    root.current?.focus({ preventScroll: true })
+  }
+  useEffect(() => {
+    if (inspectComposite && !ui.getState().sidebar) ui.setState(st=>({ sidebar:true,...prioritizePanel(st,'left') }))
+  }, [inspectComposite, ui])
   /** The selection a transform moves: topmost, effectively unlocked. */
   const movable = () => topmost(selected, shownObjects).filter((id) => !lockedOf(id))
   const label = (verb: string, ids: string[]) => objectsLabel(verb, ids.length, byID.get(ids[0])?.name)
@@ -1637,6 +1686,15 @@ export default function SceneEditor({
     const roots = copies.filter((c) => !c.parent_id || !copied.has(c.parent_id)).map((c) => c.id)
     const held = edit([{ op: 'add_objects', objects: copies }], label('复制', ids), { held: true })
     if (!held) return
+    if (compositeBridge) {
+      const original = subtree(objects, ids)
+      const rows = objects.filter(o => original.has(o.id))
+      composition.copy(new Map(rows.map((o, i) => [o.id, copies[i].id])))
+      rows.forEach((o,i) => {
+        const source = compositeBridge.workspace.bindings[o.id]
+        if (source?.refs.length) compositeBridge.workspace.change(binding({id: copies[i].id, name: copies[i].name}, source.refs.slice()))
+      })
+    }
     select(roots)
     // The copies exist in the 3D scene once React has rendered them.
     let tries = 0
@@ -2347,7 +2405,9 @@ export default function SceneEditor({
   const historyTarget = (direction: 'undo' | 'redo', history: DraftHistory) => {
     const serverOrder = direction === 'undo' ? undo.latestUndoOrder() : undo.earliestRedoOrder()
     const local = history[direction].at(-1)
-    return local?.coupledID && serverOrder === local.order ? 'server' : nextHistoryTarget(direction, serverOrder, local?.order)
+    const next = local?.coupledID && serverOrder === local.order ? 'server' : nextHistoryTarget(direction, serverOrder, local?.order)
+    if (compositeBridge && composition.history.precedes(direction, next === 'draft' ? local?.order : serverOrder)) return 'composition'
+    return next
   }
   const canUndo = historyTarget('undo', draftHistory) !== null
   const canRedo = historyTarget('redo', draftHistory) !== null
@@ -2356,6 +2416,7 @@ export default function SceneEditor({
     const history = draftHistoryRef.current
     const opposite = direction === 'undo' ? 'redo' : 'undo'
     const target = historyTarget(direction, history)
+    if (target === 'composition') return composition.step(direction)
     if (target === 'server' && undo[direction]() !== 'empty') return
     if (!target) return
     const top = history[direction].at(-1)
@@ -3006,6 +3067,19 @@ export default function SceneEditor({
   }, [u.preview?.compare, ui, confirmRestoreRevision, screenshotOpen, mergeModal, closePreview])
 
   const onKeyDown = (e: ReactKeyboardEvent) => {
+    if (compositeBridge && (composition.panelOpen || composition.busy || composition.menu)) {
+      e.stopPropagation()
+      if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+        if (composition.busy) composition.cancel()
+        else composition.end()
+      }
+      return
+    }
+    if (match.panel) {
+      e.stopPropagation()
+      if (e.key === 'Escape' && !e.nativeEvent.isComposing) match.panel.close()
+      return
+    }
     if (screenshotOpen || poseSaveOpen || mergeModal || (e.target instanceof HTMLElement && e.target.closest('.cc-pose-dialog'))) return
     if (hasOpenDarkroomSelect()) return
     // Keys never reach the canvas behind the editor, matched or not.
@@ -3265,6 +3339,8 @@ export default function SceneEditor({
 
   const hint = (() => {
     const m = mac ? '⌘' : 'Ctrl'
+    if (composition.draw) return '正在视口绘制 · 按 Esc 结束'
+    if (matchOpen) return '正在匹配照片 · 应用或按 Esc 取消后可用 G / R / S 变换物件'
     if (u.modal) return `${u.modal}  ·  X/Y/Z 锁轴 · ${m} 吸附 · Shift 精细 · 输入数字 · 左键确认 · 右键取消`
     if (u.pickFocus) return '点选要对焦的物件（基础体、模型实例或空物体） · Esc 取消'
     if (u.preview) return `正在预览第 ${u.preview.revision} 版 · 只读`
@@ -3353,11 +3429,14 @@ export default function SceneEditor({
           {compositeBridge ? (
             <>
               <div className="vfx-mode-seg" role="group" aria-label="2D 合成与 3D 空间切换">
-                <button type="button" aria-pressed={false} onClick={compositeBridge.onSwitchTo2D}>
+                <button type="button" aria-pressed={false} disabled={!!match.panel || !!u.modal || composition.blocked || s.queue.length > 0} onClick={compositeBridge.onSwitchTo2D}>
                   <Layers size={13} /> 2D 合成
                 </button>
-                <button type="button" aria-pressed={true}>
+                <button type="button" aria-pressed={!viewingComposite} disabled={composition.blocked || !!u.modal} onClick={composition.reset}>
                   <Box size={13} /> 3D 空间
+                </button>
+                <button type="button" aria-pressed={viewingComposite} disabled={transformLocked || !!match.panel} onClick={toComposite}>
+                  <Layers size={13}/> 合成预览
                 </button>
               </div>
               <span className="cc-scene-sep" aria-hidden="true" />
@@ -3377,7 +3456,7 @@ export default function SceneEditor({
             </>
           )}
         </div>
-        <div className="cc-scene-topbar-actions">
+        <div className="cc-scene-topbar-actions" inert={!!match.panel || composition.blocked}>
           <button type="button" className="btn is-ghost is-icon" aria-label="精调浮条" aria-pressed={u.npanelOpen} disabled={!!u.modal}
             title={`精调浮条 · ${shortcutFor('toggle-npanel', mac)}`} onClick={() => run('toggle-npanel')}>
             <SlidersHorizontal size={16} />
@@ -3399,7 +3478,7 @@ export default function SceneEditor({
           <button type="button" className="btn is-ghost" aria-label="历史" aria-pressed={u.history && !workspaceLayout.drawerAutoHidden} title="历史版本" onClick={toggleHistory}>
             <History size={16} /> <span>历史</span>
           </button>
-          <button type="button" className="btn is-ghost" aria-label="视口截图" disabled={!shown || !renderable || !!u.modal} title="截取当前视口，可下载或导出到画布" onClick={() => setScreenshotOpen(true)}>
+          <button type="button" className="btn is-ghost" aria-label="视口截图" disabled={viewingComposite || !shown || !renderable || !!u.modal} title="截取当前视口，可下载或导出到画布" onClick={() => setScreenshotOpen(true)}>
             <Camera size={16} /> <span>视口截图</span>
           </button>
           {canvasID && sceneNodeID && (
@@ -3441,12 +3520,19 @@ export default function SceneEditor({
           </div>
         ) : (
           <>
-            {workspaceLayout.tpanelWidth > 0 && <Toolbar {...toolbar} compact={workspaceLayout.tier !== 'wide'} />}
-            {workspaceLayout.leftWidth > 0 && (
-              <aside className="cc-scene-sidebar" aria-label="侧栏" style={{ width: workspaceLayout.leftWidth }}>
+            {match.panel && <MatchPanel state={match.panel}
+              commit={(updates) => !!edit([{ op: 'update_objects', updates }], '匹配照片机位与落点')} />}
+            {!match.panel && workspaceLayout.tpanelWidth > 0 && <Toolbar {...toolbar} compact={workspaceLayout.tier !== 'wide'} />}
+            {!match.panel && workspaceLayout.leftWidth > 0 && (
+              <aside inert={composition.blocked} className="cc-scene-sidebar" aria-label="侧栏" style={{ width: workspaceLayout.leftWidth }}>
                 <div className="cc-scene-outliner-pane" style={{ flexBasis: `${panelSizes.outlinerRatio * 100}%` }}>
                   <Outliner
                     objects={shown.objects}
+                    badge={compositeBridge ? o => {
+                      const entry=entryFor(composition.doc,o.id)
+                      const name=entryName(entry)
+                      return name ? <span className={'cx-badge'+(name==='停用'?' is-muted':'')}>{name}</span> : null
+                    } : undefined}
                     selection={u.selection}
                     highlighted={u.preview ? noObjects : recentlyChangedObjects}
                     baking={u.preview ? noObjects : bakingIDs}
@@ -3477,6 +3563,8 @@ export default function SceneEditor({
                 />
                 <div className="cc-scene-props-shell">
                   <div className="cc-scene-prop-rail" role="tablist" aria-label="属性" aria-orientation="vertical">
+                    {compositeBridge && <button type="button" data-tab="composite" role="tab" aria-label="合成属性" title="合成属性 · 入镜、投影、接影、遮挡与灯光关联"
+                      aria-selected={inspectComposite} onClick={()=>composition.setInspector(true)}><Layers size={16}/></button>}
                     {propertyOrder.map((tab) => {
                       const { label, icon } = propertiesTabs[tab]
                       const Icon = tab === 'data' && shownActive ? dataIcons[shownActive.kind] ?? icon : icon
@@ -3490,12 +3578,12 @@ export default function SceneEditor({
                             role="tab"
                             data-tab={tab}
                             aria-label={label}
-                            aria-selected={u.propertiesTab === tab}
+                            aria-selected={!inspectComposite && u.propertiesTab === tab}
                             data-disabled={!!reason || undefined}
                             data-agent-highlighted={highlighted || undefined}
                             title={reason ? `${label} · ${reason}` : highlighted ? `${label} · 助手刚刚修改` : label}
                             aria-description={highlighted ? '助手刚刚修改' : undefined}
-                            onClick={() => ui.setState(isSceneTab(tab) ? { propertiesTab: tab, sceneTab: tab } : { propertiesTab: tab })}
+                            onClick={() => { composition.setInspector(false); ui.setState(isSceneTab(tab) ? { propertiesTab: tab, sceneTab: tab } : { propertiesTab: tab }) }}
                           >
                             <Icon size={16} />
                           </button>
@@ -3503,6 +3591,8 @@ export default function SceneEditor({
                       )
                     })}
                   </div>
+                  {inspectComposite && compositeBridge ?
+                    <Inspector c={composition} workspace={compositeBridge.workspace} native={openNative}/> :
                   <div className="cc-scene-props-content">
                     <h3 className="cc-scene-props-title" aria-label={propertiesTabs[u.propertiesTab].label}>
                       <ActiveTabIcon size={13} aria-hidden="true" />
@@ -3690,7 +3780,7 @@ export default function SceneEditor({
                         </div>
                       ) : <div className="cc-scene-props is-empty">{tabAvail.material.reason}</div>
                     )}
-                  </div>
+                  </div>}
                 </div>
                 {workspaceLayout.tier !== 'narrow' && (
                   <SplitHandle
@@ -3707,7 +3797,7 @@ export default function SceneEditor({
               </aside>
             )}
             <div className="cc-scene-main">
-              <div className="cc-scene-vp-header">
+              <div className="cc-scene-vp-header" inert={!!match.panel || composition.blocked}>
                 <DarkroomSelect
                   size="sm"
                   className="cc-scene-modeselect"
@@ -3725,7 +3815,7 @@ export default function SceneEditor({
                   toolbar={workspaceLayout.tpanelAutoCollapsed ? toolbar : undefined}
                 />
                 <div className="cc-scene-vp-actions">
-                  <button type="button" className="btn is-icon" aria-label="相机视图" aria-pressed={!!u.cameraView} title={`相机视图 · ${shortcutFor('camera-view', mac)}`} onClick={cameraView}>
+                  <button type="button" className="btn is-icon" aria-label="相机视图" aria-pressed={!!u.cameraView} title={`相机视图 · ${shortcutFor('camera-view', mac)}`} onClick={() => { if (composition.draw) composition.end(); cameraView() }}>
                     <Video size={15} />
                   </button>
                   <button type="button" className="btn is-icon cc-scene-overlays" aria-label="显示叠加层" aria-pressed={u.showOverlays} title={u.showOverlays ? '隐藏叠加层' : '显示叠加层'} onClick={() => ui.setState((st) => ({ showOverlays: !st.showOverlays }))}>
@@ -3739,12 +3829,12 @@ export default function SceneEditor({
                       title={`显示模式 · ${shortcutFor('display-menu', mac)}`}
                       value={display}
                       options={displayModes.map(({ mode, label }) => ({ value: mode, label }))}
-                      onChange={(mode) => ui.setState({ display: mode })}
+                      onChange={(mode) => {composition.reset();ui.setState({ display: mode })}}
                     />
                   ) : (
                     <div className="cc-scene-shading" role="group" aria-label="显示模式">
                       {displayModes.map(({ mode, label }) => (
-                        <button key={mode} type="button" className="btn" aria-pressed={display === mode} title={`${label} · ${shortcutFor('display-menu', mac)}`} onClick={() => ui.setState({ display: mode })}>
+                        <button key={mode} type="button" className="btn" aria-pressed={!viewingComposite && display === mode} title={`${label} · ${shortcutFor('display-menu', mac)}`} onClick={() => {composition.reset();ui.setState({ display: mode })}}>
                           {label}
                         </button>
                       ))}
@@ -3798,14 +3888,16 @@ export default function SceneEditor({
                   capture={capture}
                   inspecting={inspection !== null}
                   hdris={s.base?.hdris}
-                  scene={inspectedView ?? shown}
+                  scene={match.preview ?? inspectedView ?? shown}
+                  matchPanel={match.panel}
+                  composition={compositeBridge && !u.preview ? composition : undefined}
                   sourceScene={stored}
                   models={models}
                   ghost={u.preview ? null : baking.ghost}
                   highlighted={u.preview ? noObjects : recentlyChangedObjects}
                   baking={u.preview ? noObjects : bakingIDs}
                   placeholders={u.preview ? undefined : placeholders}
-                  readOnly={readOnly}
+                  readOnly={readOnly || !!match.panel || composition.blocked}
                   ui={ui}
                   mac={mac}
                   handle={handle}
@@ -3854,166 +3946,31 @@ export default function SceneEditor({
                   onFaceBox={(caught, mode) => selectFaces((sel, meshes) => boxFaces(sel, caught, meshes, mode))}
                   compositePlate={
                     compositeBridge?.plateUrl
-                      ? { url: compositeBridge.plateUrl, opacity: plateOpacity, placement: platePlacement }
+                      ? { url: compositeBridge.plateUrl, opacity: composition.plateOpacity, placement: composition.platePlacement }
                       : null
                   }
                 />
-                {compositeBridge && shown && (
-                  <div className="vfx-scene-bridge-bar" role="region" aria-label="3D 空间与 2D 合成联动栏">
-                    <div className="vfx-scene-bridge-group">
-                      <button
-                        type="button"
-                        className={`btn is-compact ${u.cameraView ? 'is-active' : ''}`}
-                        title="在对齐 2D 照片的机位视角与 360° 自由旋转视角之间切换"
-                        onClick={() => {
-                          if (u.cameraView) {
-                            ui.setState({ cameraView: null, viewBack: null })
-                          } else {
-                            ui.setState({
-                              cameraView: compositeBridge.initialCameraId,
-                              lastCamera: compositeBridge.initialCameraId,
-                            })
-                          }
-                        }}
-                      >
-                        <Video size={13} /> {u.cameraView ? '已对齐照片（切自由视角）' : '回到照片机位'}
-                      </button>
-                      <label className="vfx-scene-plate-slider" title="仅用于本机对齐透视，不影响 3D 场景文件">
-                        <span>照片底图</span>
-                        <input
-                          type="range"
-                          min={0}
-                          max={100}
-                          value={plateOpacity}
-                          onChange={(e) => setPlateOpacity(Number(e.target.value))}
-                        />
-                        <span className="vfx-mono">{plateOpacity}%</span>
-                      </label>
-                      <div className="vfx-seg">
-                        <button
-                          type="button"
-                          className={platePlacement === 'behind' ? 'is-active' : ''}
-                          onClick={() => setPlatePlacement('behind')}
-                        >
-                          叠在后面
-                        </button>
-                        <button
-                          type="button"
-                          className={platePlacement === 'front' ? 'is-active' : ''}
-                          onClick={() => setPlatePlacement('front')}
-                        >
-                          叠前校对
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="vfx-scene-bridge-group">
-                      <label
-                        className="vfx-check-inline"
-                        title="关闭：把 3D 当粗模草图，让 AI 按参考图自由画真；开启：严格保住 3D 模型轮廓，只让 AI 融光影质感"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={channelAStrict}
-                          onChange={(e) => setChannelAStrict(e.target.checked)}
-                        />
-                        <span>精模严保</span>
-                      </label>
-                      <button
-                        type="button"
-                        className="btn is-compact"
-                        disabled={!!bridgeBusy || !!compositeBridge.busyAction}
-                        title="把当前 3D 构图和远近深度带回 2D，让 AI 按这个位置和透视画真"
-                        onClick={() => {
-                          const camId = u.cameraView ?? compositeBridge.initialCameraId
-                          setBridgeBusy('正在抓取 3D 构图与深度…')
-                          void captureChannelAStructure({
-                            scene: shown,
-                            models,
-                            cameraId: camId,
-                            strictLock: channelAStrict,
-                          })
-                            .then((payload) => {
-                              compositeBridge.onSendChannelA(payload)
-                            })
-                            .catch((err) => {
-                              notify(err instanceof Error ? err.message : '抓取 3D 构图失败', 'error')
-                            })
-                            .finally(() => setBridgeBusy(null))
-                        }}
-                      >
-                        <Sparkles size={13} /> {bridgeBusy?.includes('构图') ? bridgeBusy : '带回 2D，让 AI 画真'}
-                      </button>
-
-                      <span className="cc-scene-sep" aria-hidden="true" />
-
-                      <div className="vfx-seg" title="选择直接 3D 渲染放入 2D 图层的物件范围">
-                        <button
-                          type="button"
-                          className={channelBScope === 'foreground' ? 'is-active' : ''}
-                          onClick={() => setChannelBScope('foreground')}
-                        >
-                          仅前景
-                        </button>
-                        <button
-                          type="button"
-                          className={channelBScope === 'all' ? 'is-active' : ''}
-                          onClick={() => setChannelBScope('all')}
-                        >
-                          全部可见
-                        </button>
-                      </div>
-                      <label className="vfx-check-inline" title="使用 3D 相机真实物理浅景深虚化">
-                        <input
-                          type="checkbox"
-                          checked={channelBDof}
-                          onChange={(e) => setChannelBDof(e.target.checked)}
-                        />
-                        <span>景深虚化</span>
-                      </label>
-                      <label className="vfx-check-inline" title="同时生成一层独立的 3D 地面接触影，方便在 2D 单独调透明度">
-                        <input
-                          type="checkbox"
-                          checked={channelBShadow}
-                          onChange={(e) => setChannelBShadow(e.target.checked)}
-                        />
-                        <span>独立影子</span>
-                      </label>
-                      <button
-                        type="button"
-                        className="btn btn-primary is-compact"
-                        disabled={!!bridgeBusy || !!compositeBridge.busyAction}
-                        title="不经过 AI，直接用 3D 渲染透明图层 + 真实物理景深并放入 2D 图层栈（附带深度/法线图，随时可回 3D 重调）"
-                        onClick={() => {
-                          const camId = u.cameraView ?? compositeBridge.initialCameraId
-                          setBridgeBusy('正在渲染 3D 透明图层…')
-                          void captureChannelBForeground({
-                            scene: shown,
-                            models,
-                            cameraId: camId,
-                            scope: channelBScope,
-                            dofEnabled: channelBDof,
-                            separateShadow: channelBShadow,
-                            targetLayerId: compositeBridge.reeditTargetLayer?.id ?? null,
-                          })
-                            .then((payload) => compositeBridge.onCommitChannelB(payload))
-                            .catch((err) => {
-                              notify(err instanceof Error ? err.message : '3D 渲染放入图层失败', 'error')
-                            })
-                            .finally(() => setBridgeBusy(null))
-                        }}
-                      >
-                        <Check size={13} />{' '}
-                        {bridgeBusy?.includes('渲染') || compositeBridge.busyAction
-                          ? bridgeBusy ?? compositeBridge.busyAction
-                          : compositeBridge.reeditTargetLayer
-                            ? `原位刷新「${compositeBridge.reeditTargetLayer.name}」`
-                            : '直接 3D 渲染放入 2D'}
-                      </button>
-                    </div>
+                {composition.mask && <AssetMask edit={composition.mask} onApply={composition.applyMask} close={composition.end} />}
+                <CompositionStatus c={composition}/>
+                {compositeBridge && match.panel && (
+                  <div className="vfx-scene-bridge-bar">
+                    <span className="vm-hint">辅助线不会出现在成片中</span>
+                    <label className="vfx-scene-plate-slider">照片底图
+                      <input type="range" min={0} max={100} value={composition.plateOpacity} onChange={e=>composition.setPlateOpacity(+e.target.value)} />
+                      {composition.plateOpacity}%
+                    </label>
+                    <button className="btn" onClick={composition.flipPlate}>
+                      {composition.platePlacement==='front'?'置于物件后':'叠前校对'}
+                    </button>
                   </div>
                 )}
-                {u.npanelOpen && <NPanel
+                {compositeBridge && shown && !match.panel && !u.preview && (
+                  <SceneBar c={composition} bridge={compositeBridge} scene={shown} sceneId={documentID}
+                    models={models} cameraId={u.cameraView} picked={picked} locked={transformLocked}
+                    pending={s.queue.length>0} canMatch={match.enabled} inspecting={inspectComposite}
+                    match={openMatch} toggle={toggleGate}/>
+                )}
+                {u.npanelOpen && !match.panel && <NPanel
                   showOverlays={u.showOverlays}
                   readOnly={readOnly}
                   panel={u.faceEdit ? {
@@ -4037,7 +3994,7 @@ export default function SceneEditor({
                   onClose={closeNPanel}
                 />}
                 {facePrompt?.source === 'menu' && <div className="cc-scene-view-assignment cc-surface">{faceConfirmation}</div>}
-                <FirstRunHint onShortcuts={() => ui.setState({ sheet: true })} />
+                {!compositeBridge && <FirstRunHint onShortcuts={() => ui.setState({ sheet: true })} />}
               </div>
               <div className="cc-scene-bottom-shell">
                 {u.bottomOpen && (
@@ -4228,7 +4185,7 @@ export default function SceneEditor({
         mode={u.faceEdit ? `面编辑：${faceObject?.name || '物件'}` : u.poseMode ? `姿态模式：${byID.get(u.poseMode.objectID)?.name || '角色'}` : ''}
         hint={hint}
         status={s.status}
-        notice={u.notice}
+        notice={compositeBridge && u.modal && u.noticeLevel !== 'error' ? '' : u.notice}
         noticeLevel={u.noticeLevel}
         noticeSeq={u.noticeSeq}
         modal={!!u.modal}

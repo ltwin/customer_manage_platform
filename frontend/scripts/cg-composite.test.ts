@@ -1,0 +1,175 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import {
+  binding,
+  boundsOfAlpha,
+  canAdopt,
+  freeTarget,
+  projectedRefs,
+  targetForScene,
+  visibleRegions,
+} from '../src/cg-composite-demo/shot.ts'
+import { projectStarter } from '../src/cg-composite-demo/starter.ts'
+import { createRunningHubDemoBridge } from '../src/cg-composite-demo/runninghubLiveBridge.ts'
+import type { VfxReferenceItem, Binding } from '../src/cg-composite-demo/vfxTypes.ts'
+
+const a = { id: 'a', name: '机械伴侣' }
+const b = { id: 'b', name: '路灯' }
+const img = (id: string, egress = true): VfxReferenceItem => ({
+  id,
+  name: id,
+  thumb: 'local',
+  view: '背面',
+  intent: '仅借几何轮廓',
+  egress,
+})
+const bindings = { a: binding(a, [img('a1'), img('private', false)]), b: binding(b, [img('b1')]) }
+
+test('纯平面局部重绘不带入场景参考，指定物件只发送允许的设定', () => {
+  assert.deepEqual(projectedRefs(binding(freeTarget), bindings, 600, 300), [])
+  const refs = projectedRefs(bindings.a, bindings, 600, 300)
+  assert.deepEqual(
+    refs.map((r) => r.ref.id),
+    ['a1'],
+  )
+  assert.match(refs[0]!.intent, /机械伴侣.*背面.*仅借几何轮廓/)
+})
+
+test('相机投影按可见像素分物件，保留孔洞和前景遮挡', () => {
+  const ids = [1, 0, 1, 2, 2, 1, 2, 1, 0, 0]
+  const pixels = new Uint8ClampedArray(ids.flatMap((v) => [0, 0, v, v ? 255 : 0]))
+  const both = visibleRegions(pixels.slice(), 5, [a, b])
+  assert.deepEqual(both, [
+    { ...a, x: 0, y: 0, width: 3, height: 2 },
+    { ...b, x: 1, y: 0, width: 4, height: 2 },
+  ])
+  const only = visibleRegions(pixels, 5, [a, b], a.id)
+  assert.equal(only.length, 1)
+  assert.deepEqual(
+    Array.from(pixels.filter((_, i) => i % 4 === 3)),
+    ids.map((v) => (v === 1 ? 255 : 0)),
+  )
+  assert.deepEqual(boundsOfAlpha(pixels, 5, 2, 1), { x: 0, y: 0, width: 4, height: 2 })
+  assert.equal(boundsOfAlpha(new Uint8ClampedArray(8), 2, 1), undefined)
+})
+
+test('联合构图按相机画幅定位设定，裁片外的物件不发送', () => {
+  const scene: Binding = {
+    ...binding({ id: 'scene', name: '构图' }),
+    guide: {
+      target: { id: 'scene', name: '构图' },
+      silhouetteCanvas: { width: 100, height: 100 } as HTMLCanvasElement,
+      objectCount: 2,
+      strictLock: false,
+      clayDataUrl: '',
+      depthDataUrl: '',
+      contourDataUrl: '',
+      cameraSummary: '',
+      parts: [
+        { ...a, x: 0, y: 20, width: 40, height: 60 },
+        { ...b, x: 60, y: 0, width: 40, height: 100 },
+      ],
+    },
+  }
+  const refs = projectedRefs(scene, bindings, 200, 200)
+  assert.deepEqual(
+    refs.map((r) => r.ref.id),
+    ['a1', 'b1'],
+  )
+  assert.match(refs[0]!.intent, /0–40%.*20–80%/)
+  assert.deepEqual(
+    projectedRefs(scene, bindings, 200, 200, { x: 100, y: 0, width: 100, height: 200 }).map((r) => r.owner),
+    ['路灯'],
+  )
+})
+
+test('选择零件默认定位所属物件，相机和灯光不作为参考目标', () => {
+  const objects = [
+    { ...a, kind: 'group' },
+    { id: 'ear', kind: 'primitive', name: '左耳', parent_id: a.id },
+    { ...b, kind: 'light' },
+  ]
+  assert.deepEqual(targetForScene(objects, 'ear'), a)
+  assert.equal(targetForScene(objects, 'b'), undefined)
+})
+
+test('选区映射到方块底部中心，支持横竖幅，旧结果不可覆盖新修订', () => {
+  for (const [w, h] of [
+    [1200, 800],
+    [800, 1200],
+  ]) {
+    const projected = projectStarter({ x: w / 2, y: h / 2, width: 100, height: 150 }, w, h)
+    const units = (4.4 * 36) / 50 / 1200
+    assert.equal(projected.position[0], 50 * units)
+    assert.equal(projected.position[1], 0.9 - 150 * units)
+    assert.equal(projected.params.height, 150 * units)
+  }
+  assert.ok(canAdopt('2', '2', false))
+  assert.ok(!canAdopt('2', '3', false))
+  assert.ok(!canAdopt('2', '2', true))
+})
+
+test('本地桥接按 NB3 原生蒙版格式发送并取回候选，缺少蒙版能力时拒绝请求', async (t) => {
+  const key = process.env.RUNNINGHUB_API_KEY
+  process.env.RUNNINGHUB_API_KEY = 'test-only'
+  const localFetch = globalThis.fetch
+  const bridge = createRunningHubDemoBridge({ repoRoot: '.' })
+  const server = createServer(async (req, res) => {
+    await bridge.handleRequest(req, res, req.url!, req.method!)
+  })
+  t.after(() => {
+    if (key === undefined) delete process.env.RUNNINGHUB_API_KEY
+    else process.env.RUNNINGHUB_API_KEY = key
+    server.close()
+  })
+  const bytes = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4//8/AwAI/AL+l+2QZAAAAABJRU5ErkJggg==',
+    'base64',
+  )
+  const image = 'data:image/png;base64,' + bytes.toString('base64')
+  let uploads = 0
+  const calls: Record<string, unknown>[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string | URL, init: RequestInit) => {
+    const path = new URL(url).pathname
+    if (path.endsWith('media/upload/binary'))
+      return Response.json({ data: { download_url: 'https://mock.runninghub.ai/' + ++uploads } })
+    if (path.endsWith('/nano-banana-3/edit')) {
+      calls.push(JSON.parse(String(init.body)))
+      return Response.json({ status: 'SUCCESS', results: [{ url: 'https://mock.runninghub.ai/result' }] })
+    }
+    if (path === '/result') return new Response(bytes)
+    throw new Error('unexpected request')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const addr = server.address()
+  assert.ok(addr && typeof addr !== 'string')
+  const root = 'http://127.0.0.1:' + addr.port + '/__cg-demo/nb3'
+  const submit = (modelId: string) =>
+    localFetch(root + '/jobs', {
+      method: 'POST',
+      body: JSON.stringify({
+        modelId,
+        prompt: '修复碎发',
+        baseImageDataUrl: image,
+        maskImageDataUrl: image,
+        references: [],
+        count: 1,
+      }),
+    })
+  assert.equal((await submit('nano-banana-pro')).status, 400)
+  assert.equal(uploads, 0)
+  const created = await submit('nano-banana-3')
+  assert.equal(created.status, 202)
+  const { jobId } = await created.json()
+  const result = await (await localFetch(root + '/jobs/' + jobId)).json()
+  assert.equal(result.status, 'done')
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0]!.imageUrls, ['https://mock.runninghub.ai/1'])
+  assert.equal(calls[0]!.maskUrl, 'https://mock.runninghub.ai/2')
+  assert.match(String(calls[0]!.prompt), /修复碎发/)
+  const photo = await localFetch('http://127.0.0.1:' + addr.port + result.candidates[0].imageUrl)
+  assert.deepEqual(Buffer.from(await photo.arrayBuffer()), bytes)
+})

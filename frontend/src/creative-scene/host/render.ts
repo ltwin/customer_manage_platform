@@ -1,3 +1,4 @@
+import { setPhotoCenter } from '../photoLens.ts'
 import { createElement } from 'react'
 import { createRoot, extend } from '@react-three/fiber'
 import * as THREE from 'three'
@@ -283,7 +284,7 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
         camera.far = framing.far
         camera.position.fromArray(framing.position)
         camera.quaternion.fromArray(framing.quaternion)
-        camera.updateProjectionMatrix()
+        setPhotoCenter(camera, framing.photoCenter)
         camera.updateMatrixWorld()
         g.resetFrames()
         // Reuse compilation only within this shooter. No temporal state or probe volume survives the shot.

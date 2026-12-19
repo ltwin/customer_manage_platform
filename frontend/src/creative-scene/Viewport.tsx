@@ -1,3 +1,8 @@
+import { CompositionOverlay, type LiveTransform } from '../cg-composite-demo/composition/Overlay.tsx'
+import type { CompositionTools } from '../cg-composite-demo/composition/useComposition.ts'
+import { ElementMesh,FittedMesh } from '../cg-composite-demo/composition/ElementMesh.tsx'
+import { MatchOverlay } from '../cg-composite-demo/camera/MatchOverlay.tsx'
+import type { MatchPanelState } from '../cg-composite-demo/camera/useMatch.ts'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MutableRefObject, type RefObject } from 'react'
 import { Aperture, Grid3x3 } from 'lucide-react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
@@ -66,6 +71,7 @@ import { effectiveEngine, engineOf } from './render/engines.ts'
 import { frameExposure } from './render/litLook.ts'
 import { docToView, positionToDoc, positionToView, transformToDoc } from './space.ts'
 import type { CameraView } from './viewState.ts'
+import { setPhotoCenter } from './photoLens.ts'
 import { aspectOf, cameraViewFov } from './cameraOptics.ts'
 import { cameraExposure, cameraFraming } from './host/framing.ts'
 import { sceneLowSun, sceneLux } from './world/exposure.ts'
@@ -88,6 +94,7 @@ import { clampHipsPosition } from './pose/euler.ts'
 import { canIKFor } from './pose/state.ts'
 import { boxTriangles, meshWorld, pickTriangle, type EditMesh } from './faceEdit/meshes.ts'
 import { FrameCapture, type CaptureViewport } from './screenshot.ts'
+import { targetForScene } from '../cg-composite-demo/shot.ts'
 import type { CompositePlateOverlay } from '../cg-composite-demo/vfxTypes.ts'
 
 export type ModalAction =
@@ -97,6 +104,7 @@ export type ModalAction =
   | 'confirm' | 'cancel'
 
 export type ViewportHandle = {
+  objectNode(id: string): Object3D | null
   /** Starts G / R / S on these objects; false when there is nothing to move. */
   startTransform(mode: Mode, ids: string[], options?: { held?: string; label?: string }): boolean
   /**
@@ -194,6 +202,8 @@ export type ViewportProps = {
   /** Pose mode's bones as the timeline has them at the frame, for their outlines. */
   boneKeyState?(key: string): BoneKeyState
   /** 本机临时 2D 底图叠视口（P0 M0-A 轻度 3D 辅助，严禁写入共享场景快照）。 */
+  composition?: CompositionTools
+  matchPanel?: MatchPanelState
   compositePlate?: CompositePlateOverlay | null
 }
 
@@ -277,6 +287,30 @@ export function Viewport(props: ViewportProps) {
   const viewedCameraObj = cameraView ? props.scene.objects.find((o) => o.id === cameraView) : undefined
   const viewedCameraAspect = viewedCameraObj?.camera?.aspect ? aspectOf(viewedCameraObj.camera.aspect) : 3 / 2
   const plateFrame = props.compositePlate && cameraView && size.width > 0 ? frameBox(size, viewedCameraAspect) : null
+  const composition = props.composition
+  const composing = !!(composition?.activeView && plateFrame && !props.matchPanel && !inside && !viewLock)
+  const [live, setLive] = useState<LiveTransform[]>([])
+  const showTransform = useCallback((results: LocalTransform[]) => {
+    setLive(results.map(t => ({ id: t.id, transform: transformToDoc(t) })))
+  }, [])
+  const surfaces = composition ? {
+    content: (object: EvaluatedScene['objects'][number], edge: string | null, wire: boolean) => {
+      const entry = composition.doc.entries[object.id]
+      if(entry?.fittedProxy){
+        const owner=composition.objects.find(o=>o.id===entry.proxyFor)
+        const ref=owner&&composition.doc.entries[owner.id]
+        if(!owner||!ref?.image||!ref.subject?.shape)return <></>
+        return <FittedMesh object={object} owner={owner} image={ref.image} shape={ref.subject.shape}
+          dims={entry.fittedProxy} selected={!!edge} wire={wire}/>
+      }
+      const image = entry?.image
+      const subject = composition.doc.entries[object.id]?.subject
+      const independent=image&&composition.objects.some(o=>o.visible&&composition.doc.entries[o.id]?.fittedProxy&&composition.doc.entries[o.id].proxyFor===object.id)
+      return image ? <ElementMesh object={object} image={image} edge={edge} wire={wire}
+        shape={!independent&&!composing && subject?.proxyMode === 'volume' ? subject.shape : undefined} /> : null
+    },
+    wire: (id: string) => composition.doc.entries[id]?.flags.visible === false,
+  } : undefined
   const viewportClasses = [
     'cc-scene-viewport',
     display === 'rendered' && props.scene.render.transparent_background === true ? 'is-transparent' : '',
@@ -323,7 +357,10 @@ export function Viewport(props: ViewportProps) {
         if (placed) props.onDropModel?.(placed)
       }}
     >
-      {plateFrame && props.compositePlate && (
+      {composing && cameraView && composition && plateFrame && (
+        <CompositionOverlay c={composition} scene={props.scene} cameraId={cameraView} box={plateFrame} live={live} showOverlays={showOverlays} />
+      )}
+      {!composing && plateFrame && props.compositePlate && (
         <img
           src={props.compositePlate.url}
           alt="2D 合成底图参考"
@@ -367,10 +404,11 @@ export function Viewport(props: ViewportProps) {
           dpr={[1, 2]}
           camera={{ position: positionToView([10, 8, 12]), up: [0, 0, 1], fov: 45, near: 0.05, far: 5000 }}
         >
-          <Lighting hdris={props.hdris} onError={props.onToolHint} environment={props.scene.environment} display={display} engine={effectiveEngine(engineOf(props.scene.render), display, !ortho)} />
-          {showOverlays && <InfiniteGrid ref={grid} position={[0, 0, 0.002]} rotation={[Math.PI / 2, 0, 0]} cellSize={1} sectionSize={5} cellColor="#9a968e" sectionColor="#77736c" fadeDistance={80} />}
+          {!composing && <Lighting hdris={props.hdris} onError={props.onToolHint} environment={props.scene.environment} display={display} engine={effectiveEngine(engineOf(props.scene.render), display, !ortho)} />}
+          {showOverlays && !composing && !props.matchPanel && <InfiniteGrid ref={grid} position={[0, 0, 0.002]} rotation={[Math.PI / 2, 0, 0]} cellSize={1} sectionSize={5} cellColor="#9a968e" sectionColor="#77736c" fadeDistance={80} />}
           {/* Face edit draws its own lines and tint instead of the object's outline. */}
           <SceneObjects
+            surfaces={surfaces}
             scene={props.scene}
             models={props.models}
             selected={inside ? noneSelected : selected}
@@ -378,29 +416,30 @@ export function Viewport(props: ViewportProps) {
             highlighted={props.highlighted}
             baking={props.baking}
             placeholders={props.placeholders}
-            helpers={showOverlays}
+            helpers={showOverlays && !props.matchPanel}
             interactive={!props.readOnly}
             playing={playing}
             warmLights
             through={cameraView}
-            display={display}
+            display={composing ? 'solid' : display}
           />
           {props.ghost && <GhostModel revision={props.ghost.revision} position={props.ghost.position} summary={props.models[props.ghost.revision]} />}
           {drag && dragAt && <GhostModel revision={drag.revision} position={dragAt.position} rotation={dragAt.rotation} summary={drag.summary} outline />}
           <OrthoSwitch ortho={ortho} />
-          <CameraControls makeDefault enabled={!viewLock} />
+          <CameraControls makeDefault enabled={!viewLock && !(props.compositePlate && cameraView)} />
           <ViewKeeper initial={props.camera} onChange={(camera) => { if (!viewLock) props.onCamera(camera) }} />
           <CameraViewRig scene={props.scene} ui={props.ui} />
           {showOverlays && faceEdit && props.faceMeshes && <FaceOverlay objectID={faceEdit.objectID} meshes={props.faceMeshes} selected={faceEdit.selected} />}
           {showOverlays && poseMode && <BoneOverlay objectID={poseMode.objectID} selected={poseMode.selected} keyState={props.boneKeyState ?? noKeyState} />}
           {!playing && showOverlays && !props.readOnly && !modal && !inside && ['move', 'rotate', 'scale'].includes(tool) && (
-            <Gizmo tool={tool} scene={props.scene} ui={props.ui} ids={topmost(selection.selected, props.scene.objects)} mac={props.mac} onCommit={onCommit} onDragging={props.onDragging} />
+            <Gizmo preview={composing ? showTransform : undefined} tool={tool} scene={props.scene} ui={props.ui} ids={topmost(selection.selected, props.scene.objects)} mac={props.mac} onCommit={onCommit} onDragging={props.onDragging} />
           )}
-          {showOverlays && <AxisGizmo />}
-          <LookView scene={props.scene} sourceScene={props.sourceScene} ui={props.ui} grid={grid} display={display} capture={props.capture} />
-          <Controller {...props} onCommit={onCommit} setBox={setBox} tool={tool} />
+          {showOverlays && !props.matchPanel && <AxisGizmo />}
+          {composing ? <CompositionHelpers show={showOverlays && composition?.mode === 'guides'} /> : <LookView scene={props.scene} sourceScene={props.sourceScene} ui={props.ui} grid={grid} display={display} capture={props.capture} />}
+          <Controller {...props} previewTransform={composing ? showTransform : undefined} onCommit={onCommit} setBox={setBox} tool={tool} />
         </Canvas>
       )}
+      {plateFrame && props.matchPanel && <MatchOverlay state={props.matchPanel} frame={plateFrame} />}
       {cameraView && <CameraFrame scene={props.scene} ui={props.ui} id={cameraView} size={size} showOverlays={showOverlays} />}
       {ortho && engineOf(props.scene.render) === 'realtime_gi' && display === 'rendered' && (
         <div className="cc-scene-viewbadge" role="status">
@@ -557,7 +596,7 @@ type BoneValues = Record<string, { rotation?: number[]; position?: number[] }>
 
 const rotationsOf = (r: Record<string, number[]>): BoneValues => Object.fromEntries(Object.entries(r).map(([k, rotation]) => [k, { rotation }]))
 
-function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool: Tool }) {
+function Controller(props: ViewportProps & { previewTransform?: (results: LocalTransform[]) => void; setBox(b: Rect | null): void; tool: Tool }) {
   const { camera, scene, gl, invalidate, get } = useThree()
   const controls = useThree((s) => s.controls) as CameraControlsImpl | null
   const latest = useRef(props)
@@ -613,7 +652,20 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
     const objectAt = (x: number, y: number): string | null => {
       aimAt(x, y, false)
       const canPick = pickableIn(latest.current.scene.objects)
-      return firstPickableObject(raycaster.intersectObjects(scene.children, true), objectOf, canPick)
+      const comp = latest.current.composition
+      const hits = raycaster.intersectObjects(scene.children, true)
+      if (!comp) return firstPickableObject(hits, objectOf, canPick)
+      return firstPickableObject(hits.filter(hit => {
+        const id = objectOf(hit.object)
+        const e = id && comp.doc.entries[id]
+        if (!e) return true
+        if (comp.activeView && comp.mode !== 'guides' && !e.flags.visible) return false
+        const source = e.image?.pixels
+        if (!source || !hit.uv) return true
+        const x = Math.max(0, Math.min(source.width - 1, Math.floor(hit.uv.x * source.width)))
+        const y = Math.max(0, Math.min(source.height - 1, Math.floor((1 - hit.uv.y) * source.height)))
+        return (source.getContext('2d')?.getImageData(x, y, 1, 1).data[3] ?? 0) > 12
+      }), objectOf, canPick)
     }
     const node = (id: string) => scene.getObjectByName(id) ?? null
     /** Pose mode's bone under a point, on screen (pose/pick.ts). */
@@ -692,6 +744,7 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
         n.quaternion.set(...r.rotation)
         n.scale.set(...r.scale)
       }
+      latest.current.previewTransform?.(e.results)
       invalidate()
       latest.current.ui.setState({ modal: status(m) })
     }
@@ -699,6 +752,7 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       const m = modal.current
       if (!m) return
       modal.current = null
+      latest.current.previewTransform?.([])
       latest.current.ui.setState({ modal: null })
       latest.current.onDragging(false)
       const changed = m.last && !unchanged(m.state.targets, m.last.results)
@@ -786,11 +840,12 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
     const lockedView = () => latest.current.ui.getState().preview?.compare?.viewLock
     /** Navigating by hand leaves the camera view, from where it looks now. */
     const leaveCameraView = () => {
+      if (latest.current.compositePlate) return
       if (latest.current.ui.getState().cameraView) latest.current.ui.setState({ cameraView: null, viewBack: null })
     }
     const applyButtons = (e: { altKey: boolean; shiftKey: boolean; ctrlKey: boolean }) => {
       if (!controls) return
-      if (lockedView()) {
+      if (lockedView() || (latest.current.compositePlate && latest.current.ui.getState().cameraView)) {
         controls.mouseButtons.left = ACTION.NONE
         controls.mouseButtons.middle = ACTION.NONE
         return
@@ -852,6 +907,7 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
         copy.updateMatrixWorld(true)
         return { viewportCamera: copy, objectWorldMatrix: object?.matrixWorld.clone().multiply(new Matrix4().makeRotationFromQuaternion(docToView)) }
       },
+      objectNode: node,
       cancelPointerGesture: cancelGesture,
       startTransform: (mode, ids, options) => begin(mode, ids, options),
       startBoneTransform: (objectID, keys, mode) => beginBones(objectID, keys, mode),
@@ -997,7 +1053,7 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
         const framing = cameraView ? cameraFraming(latest.current.scene, cameraView) : null
         return {
           ...base, ortho: false, fov: view.fov, aspect: view.aspect,
-          ...(framing && !('error' in framing) ? { framingFov: framing.fov, framingAspect: framing.width / framing.height } : {}),
+          ...(framing && !('error' in framing) ? { framingFov: framing.fov, framingAspect: framing.width / framing.height, photoCenter: framing.photoCenter } : {}),
         }
       },
       viewPose: () => {
@@ -1064,9 +1120,10 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       if (e.button === 0 && (gizmo.current?.axis || p.readOnly || state.preview)) return
       if (e.button !== 0 && e.button !== 2) return
       const inside = !!(state.faceEdit || state.poseMode)
+      const hit = e.button === 0 && !inside ? objectAt(e.clientX, e.clientY) : null
       down = {
         x: e.clientX, y: e.clientY, button: e.button, shift: e.shiftKey, mod: p.mac ? e.metaKey : e.ctrlKey,
-        objectID: e.button === 0 && !inside ? objectAt(e.clientX, e.clientY) : null,
+        objectID: p.compositePlate && !e.metaKey && !e.ctrlKey ? targetForScene(p.scene.objects,hit)?.id ?? hit : hit,
         bone: e.button === 0 && state.poseMode ? boneAt(e.clientX, e.clientY) : null,
         dragging: false,
       }
@@ -1300,6 +1357,7 @@ const gizmo: { current: (Object3D & { axis: string | null }) | null } = { curren
 
 /** Move / rotate / scale gizmo on a proxy at the selection's midpoint. */
 function Gizmo({
+  preview,
   tool,
   scene,
   ui,
@@ -1308,6 +1366,7 @@ function Gizmo({
   onCommit,
   onDragging,
 }: {
+  preview?: (results: LocalTransform[]) => void
   tool: Tool
   scene: EvaluatedScene
   ui: EditorStore
@@ -1401,17 +1460,19 @@ function Gizmo({
           if (!d) return
           proxy.updateMatrixWorld(true)
           const delta = proxy.matrixWorld.clone().multiply(d.start.clone().invert())
-          for (const t of d.targets) {
-            const r = localFromWorld(t, delta.clone().multiply(t.world))
-            const o = three.getObjectByName(t.id)
+          const changes = d.targets.map(t => localFromWorld(t, delta.clone().multiply(t.world)))
+          for (const r of changes) {
+            const o = three.getObjectByName(r.id)
             if (!o) continue
             o.position.set(...r.position)
             o.quaternion.set(...r.rotation)
             o.scale.set(...r.scale)
           }
+          preview?.(changes)
           invalidate()
         }}
         onMouseUp={() => {
+          preview?.([])
           const d = endDrag()
           if (!d) return
           proxy.updateMatrixWorld(true)
@@ -1458,13 +1519,24 @@ function CameraViewRig({ scene, ui }: { scene: EvaluatedScene; ui: EditorStore }
     void controls.setLookAt(...lock.position, ...lock.target, false)
     void controls.zoomTo(zoom, false)
     view.zoom = zoom
-    view.updateProjectionMatrix()
+    if (!lock.ortho && 'isPerspectiveCamera' in view) {
+      const frame = frameBox({ width: size.width, height: size.height }, lock.framingAspect ?? view.aspect)
+      setPhotoCenter(view, lock.photoCenter, frame.width / size.width, frame.height / size.height)
+    } else view.updateProjectionMatrix()
     controls.update(0)
     view.updateMatrixWorld()
     invalidate()
   }, [lock, camera, controls, invalidate, size.width, size.height])
   useFrame(() => {
-    if (!lock) return
+    if (!lock) {
+      // A look-at target alone cannot represent roll. Restore the authored
+      // pose after orbit controls have updated, before picking and rendering.
+      if (!framing || 'error' in framing || !id || ui.getState().cameraView !== id) return
+      camera.position.fromArray(framing.position)
+      camera.quaternion.fromArray(framing.quaternion)
+      camera.updateMatrixWorld()
+      return
+    }
     // Controls convert the pose through spherical coordinates each frame.
     // Use the captured transform after their update so the matrices match.
     camera.position.fromArray(lock.position)
@@ -1494,8 +1566,11 @@ function CameraViewRig({ scene, ui }: { scene: EvaluatedScene; ui: EditorStore }
     const target = position.clone().addScaledVector(forward, Math.max(framing.optics?.focusM ?? 5, 1))
     void controls.setLookAt(position.x, position.y, position.z, target.x, target.y, target.z, false)
     persp.fov = cameraViewFov(framing.fov, framing.width / framing.height, size.width / Math.max(size.height, 1))
-    persp.updateProjectionMatrix()
+    const frame = frameBox({ width: size.width, height: size.height }, framing.width / framing.height)
+    setPhotoCenter(persp, framing.photoCenter, frame.width / Math.max(1, size.width), frame.height / Math.max(1, size.height))
     controls.update(0)
+    persp.position.copy(position)
+    persp.quaternion.fromArray(framing.quaternion)
     persp.updateMatrixWorld()
     invalidate()
   }, [lock, id, framing, camera, controls, size.width, size.height, ui, invalidate])
@@ -1531,9 +1606,9 @@ function CameraViewRig({ scene, ui }: { scene: EvaluatedScene; ui: EditorStore }
   }, [lock, camera, controls, invalidate])
   useEffect(() => {
     const persp = camera as PerspectiveCamera
-    if (lock || id || !persp.isPerspectiveCamera || persp.fov === freeFov) return
+    if (lock || id || !persp.isPerspectiveCamera) return
     persp.fov = freeFov
-    persp.updateProjectionMatrix()
+    setPhotoCenter(persp)
     invalidate()
   }, [lock, id, camera, invalidate])
   return null
@@ -1557,6 +1632,35 @@ function frameBox(size: Size, aspect: number) {
   const height = viewAspect >= aspect ? size.height * 0.9 : (size.width * 0.9) / aspect
   const width = height * aspect
   return { left: (size.width - width) / 2, top: (size.height - height) / 2, width, height }
+}
+
+// While the photo passes fill the camera gate, keep the same interactive
+// three scene, picking and transform gizmo. Only helpers draw over the gate.
+function CompositionHelpers({ show }: { show: boolean }) {
+  const invalidate = useThree(s => s.invalidate)
+  useLayoutEffect(() => { invalidate() }, [invalidate, show])
+  useFrame(({ gl, scene, camera, size, viewport }) => {
+    const renderer = gpuOf(gl).renderer
+    const saved = camera.layers.mask
+    const background = scene.background
+    const auto = renderer.autoClear
+    try {
+      gizmo.current?.traverse(o => o.layers.set(OVERLAY_LAYER))
+      camera.layers.set(OVERLAY_LAYER)
+      if (show) camera.layers.enable(ASIDE_LAYER)
+      scene.background = null
+      renderer.autoClear = true
+      renderer.setClearColor(0x000000, 0)
+      renderer.setPixelRatio(viewport.dpr)
+      renderer.setSize(size.width, size.height, false)
+      renderer.render(scene, camera)
+    } finally {
+      renderer.autoClear = auto
+      scene.background = background
+      camera.layers.mask = saved
+    }
+  }, 1)
+  return null
 }
 
 /**
@@ -1767,7 +1871,7 @@ function CameraFrame({ scene, ui, id, size, showOverlays }: { scene: EvaluatedSc
   const camera = { ...cameraDefaults, ...object?.camera }
   const { left, top, width, height } = frameBox(size, aspectOf(camera.aspect))
   if (!object || size.width === 0) return null
-  const lens = `${object.name || '摄像机'} · ${camera.focal_mm} mm${camera.depth_of_field ? ` · f/${camera.f_stop}` : ''}`
+  const lens = `${object.name || '摄像机'} · ${+camera.focal_mm.toFixed(2)} mm${camera.depth_of_field ? ` · f/${camera.f_stop}` : ''}`
   return (
     <div className="cc-scene-camframe" style={{ left, top, width, height }}>
       {showOverlays && <CameraFrameOverlays ui={ui} lens={lens} depthOfField={camera.depth_of_field} />}

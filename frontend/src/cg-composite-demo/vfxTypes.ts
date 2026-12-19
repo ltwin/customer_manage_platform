@@ -1,29 +1,17 @@
-/* ==========================================================================
-   cg-composite P0 (M0-A) · 真实 2D ImageEditor ↔ 真实 3D SceneEditor 协同类型
-   ========================================================================== */
-
-export const DEMO_DOC_ID = 'doc_cg_composite_demo'
-export const DEMO_SCENE_ID = 'doc_cg_composite_scene'
-
-// 固定 21 位 nanoid 合法对象 ID（匹配 creative-scene objectOfUnit 正则）
-export const DEMO_SCENE_OBJ = {
-  cameraMain: 'sobj_CgDemoCameraMain00001',
-  groupRight: 'sobj_CgDemoRightStruct0001',
-  groupCone: 'sobj_CgDemoFgConeGroup0001',
-  groupHex: 'sobj_CgDemoHexPedestal0001',
-  standin: 'sobj_CgDemoStandinRef00001',
-} as const
+import type { Exif, Locks } from './camera/match.ts'
+import type { CompositionBridge } from './composition/document.ts'
+import type { DualLayerMasks } from './vfxCompositeMath.ts'
+export { DEMO_SCENE_OBJ, DEMO_DOC_ID, DEMO_SCENE_ID } from './demoIds.ts'
 
 export type VfxLayerCarrier =
+  | { kind: '3d-shadow'; linkedSubjectLayerId: string }
+  | { kind: 'composite'; family: string; shadow: boolean; objectId?: string; lightId?: string; pass: string }
   | {
       kind: 'ai-insert'
       label: string
-      bakedOffsetX: number
-      bakedOffsetY: number
+      take: EditRecord
       needsRefuse?: boolean
       upstream3DChanged?: boolean
-      linkedHoldout: boolean
-      ringWidthPx: number
       has3DAnchor: boolean
       linkedShadowLayerId?: string | null
       scheme: 'c1' | 'c2' | 'blend'
@@ -43,6 +31,8 @@ export type VfxLayerCarrier =
       scope: 'foreground' | 'all'
       depthDataUrl: string
       normalDataUrl: string
+      targetId?: string
+      shadowId?: string
       sceneDocId: string
       cameraId: string
     }
@@ -51,14 +41,13 @@ export type VfxReferenceItem = {
   id: string
   name: string
   thumb: string
+  view?: string
   kind?: 'photo-ref' | '3d-structure'
   depthThumb?: string
   strictLock?: boolean
   intent: '提取道具主体' | '按实拍质感重绘' | '仅借几何轮廓' | '材质对齐画布'
   egress: boolean
 }
-
-export type VfxStage = 'idle' | 'compose' | 'generating' | 'review' | 'safety'
 
 export type VfxSidecarPass = {
   layerId: string
@@ -74,16 +63,21 @@ export type CompositePlateOverlay = {
 }
 
 export type Scene3DChannelAPayload = {
+  picking?: { pixels: ImageData; targets: Target[] }
+  parts: (Target & { x: number; y: number; width: number; height: number })[]
+  target: Target
   clayDataUrl: string
   depthDataUrl: string
   contourDataUrl: string
   silhouetteCanvas: HTMLCanvasElement
+  cameraVersion?: number
   cameraSummary: string
   objectCount: number
   strictLock: boolean
 }
 
 export type Scene3DChannelBPayload = {
+  target?: Target
   targetLayerId?: string | null
   layerName: string
   propName: string
@@ -100,25 +94,28 @@ export type Scene3DChannelBPayload = {
 }
 
 export type SceneCompositeBridge = {
+  subjectJobs: import('./composition/subject/useSubjectJobs.ts').SubjectJobs
+  composition: CompositionBridge
+  workspace: ShotWorkspace
+  size: { width: number; height: number }
   plateUrl: string | null
   initialCameraId: string
+  match: {
+    auto: boolean
+    area?: { x: number; y: number; width: number; height: number }
+    exif: Exif
+    prompt: string
+    locks: Locks
+    setLocks: (locks: Locks) => void
+    version: number
+    onApply: () => void
+  }
   reeditTargetLayer?: { id: string; name: string } | null
   busyAction: string | null
   onSwitchTo2D: () => void
   onSendChannelA: (payload: Scene3DChannelAPayload) => void
   onCommitChannelB: (payload: Scene3DChannelBPayload) => Promise<void>
 }
-
-export type VfxAgentCommand =
-  | { type: 'autopilot-full' }
-  | { type: 'autopilot-step-3d-a' }
-  | { type: 'autopilot-step-nb3' }
-  | { type: 'autopilot-step-3d-b' }
-  | { type: 'open-3d' }
-  | { type: 'open-export' }
-  | { type: 'toggle-compare' }
-  | { type: 'trigger-safety' }
-  | { type: 'reset-demo' }
 
 export const DEMO_REFERENCES: VfxReferenceItem[] = [
   {
@@ -128,6 +125,7 @@ export const DEMO_REFERENCES: VfxReferenceItem[] = [
     kind: 'photo-ref',
     intent: '按实拍质感重绘',
     egress: true,
+    view: '主视图',
   },
   {
     id: 'ref-mascot',
@@ -136,12 +134,44 @@ export const DEMO_REFERENCES: VfxReferenceItem[] = [
     kind: 'photo-ref',
     intent: '提取道具主体',
     egress: true,
+    view: '主视图',
   },
 ]
 
 export const INTENT_OPTIONS: readonly { value: VfxReferenceItem['intent']; desc: string }[] = [
   { value: '提取道具主体', desc: '自动忽略粗框截图里的桌面杂物与边框' },
-  { value: '按实拍质感重绘', desc: '保留道具造型并按漫展暗顶冷暖光实拍化' },
+  { value: '按实拍质感重绘', desc: '保持造型，匹配当前画面的现场光' },
   { value: '仅借几何轮廓', desc: '只锚定透视与比例结构，按画面重画表面材质' },
   { value: '材质对齐画布', desc: '同步现场反光高光、颗粒与对比度' },
 ]
+
+export type Target = { id: string; name: string }
+export type Binding = Target & {
+  refs: VfxReferenceItem[]
+  version: number
+  guide?: Scene3DChannelAPayload
+  region?: HTMLCanvasElement
+}
+export type ShotWorkspace = {
+  bindings: Record<string, Binding>
+  current: string
+  select: (target: Target) => void
+  change: (binding: Binding) => void
+}
+// Keep a single source mask per adopted edit. Preview buffers are released on adoption.
+export type EditRecord = Omit<Take, 'base' | 'masks'> & { core: HTMLCanvasElement | null }
+export type Take = {
+  target: Binding
+  prompt: string
+  masks: DualLayerMasks | null
+  revision: string
+  ring: number
+  source: string
+  base: string
+  replaceIds: string[]
+  protection: HTMLCanvasElement | null
+  references: { ref: VfxReferenceItem; owner: string; intent: string }[]
+  parent?: string
+  split: boolean
+  crop?: { x: number; y: number; width: number; height: number }
+}

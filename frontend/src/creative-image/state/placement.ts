@@ -132,9 +132,9 @@ export function samplingPlan(source: TransformSource) {
     transform: plan.transform, output: plan.output }
 }
 
-export function fitZoom(canvas: Size, viewport: Size): number {
-  return Math.min(1, Math.max(1, viewport.width - 96) / canvas.width,
-    Math.max(1, viewport.height - 96) / canvas.height)
+export function fitZoom(canvas: Size, viewport: Size, margin = 48): number {
+  return Math.min(1, Math.max(1, viewport.width - 2 * margin) / canvas.width,
+    Math.max(1, viewport.height - 2 * margin) / canvas.height)
 }
 
 export function placementOps(

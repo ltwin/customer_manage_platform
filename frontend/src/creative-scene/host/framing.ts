@@ -1,3 +1,4 @@
+import { principalOf, type Principal } from '../photoLens.ts'
 import { Box3, Matrix4, Quaternion, Vector3 } from 'three'
 import type { EvaluatedScene, SceneObject } from '../api.ts'
 import { primitiveGeometry } from '../builtins/geometry.ts'
@@ -41,6 +42,7 @@ export type RenderRequest = {
 export type Framing = {
   position: Vec3
   quaternion: Quat
+  photoCenter?: Principal
   fov: number
   near: number
   far: number
@@ -116,6 +118,7 @@ export function cameraFraming(scene: EvaluatedScene, id: string, side = longSide
   return {
     position: vec(position),
     quaternion: quat(rotation),
+    ...(principalOf(camera) && { photoCenter: principalOf(camera) }),
     fov: verticalFov(camera.focal_mm, camera.sensor_mm, aspect),
     near: camera.near,
     far: camera.far,

@@ -3,8 +3,8 @@ import { coverageAt } from '../creative-image/state/selection.ts'
 
 /**
  * cg-composite P0 (M0-A) 合成数学内核：
- * - 双层语义蒙版（核心植入区 + 欧氏外扩融合外环 - 前景长枪/五官硬锁）
- * - 3D 通道 A 轮廓自动提取包围多边形（直通真实 ImageEditor 套索选区）
+ * - 双层语义蒙版（核心植入区 + 欧氏外扩融合外环 - 手绘保护区）
+ * - 3D 通道 A 逐像素轮廓与 2D 选区使用相同坐标
  * - 真实 RunningHub NB3 引导图与黑白硬蒙版编码
  * - 诚实白盒两层拆分（AI 主体层 + 估计地面反光与接触影）
  * - 像素级严格锁定的候选合成（选区外与前景/面部 0 像素改动）
@@ -15,18 +15,14 @@ export type DualLayerMasks = {
   ringCanvas: HTMLCanvasElement
   holdoutCanvas: HTMLCanvasElement
   finalEditableMaskCanvas: HTMLCanvasElement
-  faceConflict: boolean
 }
 
 export type BuildDualLayerMasksArgs = {
   width: number
   height: number
-  selection: Selection | null
-  structureSilhouette: HTMLCanvasElement | null
+  selection: Selection
   ringWidthPx: number
-  protectSpear: boolean
-  protectFace: boolean
-  fullFrameIfEmpty?: boolean
+  holdout?: HTMLCanvasElement | null
 }
 
 export type DualMaskOverlayOptions = {
@@ -57,10 +53,6 @@ export type CompositeLiveCandidateArgs = {
   finalEditableMaskCanvas: HTMLCanvasElement
   blendMaskCanvas: HTMLCanvasElement | null
 }
-
-// 1200×800 基准坐标系下的人物面部五官硬锁区与前景长枪杆切边几何（精校至实拍原片像素）
-const FACE_LOCK_BASE = { cx: 408, cy: 206, rx: 46, ry: 56 } as const
-const SPEAR_LOCK_BASE = { x1: 422, y1: 688, x2: 734, y2: 168, width: 32 } as const
 
 const imageCache = new Map<string, Promise<HTMLImageElement>>()
 const selectionCanvasCache = new WeakMap<Selection, { width: number; height: number; canvas: HTMLCanvasElement }>()
@@ -97,10 +89,11 @@ export function loadDemoImage(src: string): Promise<HTMLImageElement> {
     img.onload = () => resolve(img)
     img.onerror = () => {
       imageCache.delete(src)
-      reject(new Error(`加载演示素材失败：${src}`))
+      reject(new Error('素材加载失败，请检查图片'))
     }
     img.src = src
   })
+  if (imageCache.size >= 8) imageCache.delete(imageCache.keys().next().value!)
   imageCache.set(src, p)
   return p
 }
@@ -114,33 +107,7 @@ export function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   })
 }
 
-export function rightEmptyZonePolygon(width: number, height: number): { x: number; y: number }[] {
-  const sx = width / 1200
-  const sy = height / 800
-  return [
-    { x: Math.round(640 * sx), y: Math.round(28 * sy) },
-    { x: Math.round(1185 * sx), y: Math.round(28 * sy) },
-    { x: Math.round(1185 * sx), y: Math.round(788 * sy) },
-    { x: Math.round(630 * sx), y: Math.round(788 * sy) },
-    { x: Math.round(612 * sx), y: Math.round(510 * sy) },
-  ]
-}
-
-function drawRightFallbackZone(ctx: CanvasRenderingContext2D, width: number, height: number) {
-  const sx = width / 1200
-  const sy = height / 800
-  ctx.fillStyle = '#ffffff'
-  ctx.beginPath()
-  ctx.moveTo(640 * sx, 28 * sy)
-  ctx.lineTo(1185 * sx, 28 * sy)
-  ctx.lineTo(1185 * sx, 788 * sy)
-  ctx.lineTo(630 * sx, 788 * sy)
-  ctx.quadraticCurveTo(605 * sx, 520 * sy, 640 * sx, 28 * sy)
-  ctx.closePath()
-  ctx.fill()
-}
-
-function rasterizeSelection(selection: Selection, width: number, height: number): HTMLCanvasElement {
+export function rasterizeSelection(selection: Selection, width: number, height: number): HTMLCanvasElement {
   const cached = selectionCanvasCache.get(selection)
   if (cached && cached.width === width && cached.height === height) {
     return cached.canvas
@@ -170,84 +137,6 @@ function rasterizeSelection(selection: Selection, width: number, height: number)
   ctx.putImageData(imgData, 0, 0)
   selectionCanvasCache.set(selection, { width, height, canvas })
   return canvas
-}
-
-function detectFaceConflict(selection: Selection | null, width: number, height: number): boolean {
-  if (!selection || selection.max <= 0) return false
-  const sx = width / 1200
-  const sy = height / 800
-  const cx = FACE_LOCK_BASE.cx * sx
-  const cy = FACE_LOCK_BASE.cy * sy
-  const rx = FACE_LOCK_BASE.rx * sx
-  const ry = FACE_LOCK_BASE.ry * sy
-  const x0 = Math.max(0, Math.floor(cx - rx))
-  const x1 = Math.min(width - 1, Math.ceil(cx + rx))
-  const y0 = Math.max(0, Math.floor(cy - ry))
-  const y1 = Math.min(height - 1, Math.ceil(cy + ry))
-  const scaleX = selection.width / width
-  const scaleY = selection.height / height
-
-  let hitCount = 0
-  for (let y = y0; y <= y1; y += 2) {
-    const dy = (y - cy) / ry
-    const dy2 = dy * dy
-    if (dy2 > 1) continue
-    const selY = Math.min(selection.height - 1, Math.floor(y * scaleY))
-    for (let x = x0; x <= x1; x += 2) {
-      const dx = (x - cx) / rx
-      if (dx * dx + dy2 > 1) continue
-      const selX = Math.min(selection.width - 1, Math.floor(x * scaleX))
-      if (coverageAt(selection, selX, selY) >= 24) {
-        hitCount++
-        if (hitCount >= 6) return true
-      }
-    }
-  }
-  return false
-}
-
-function buildHoldoutCanvas(
-  width: number,
-  height: number,
-  protectSpear: boolean,
-  protectFace: boolean,
-): HTMLCanvasElement {
-  const holdout = createCanvas(width, height)
-  if (!protectSpear && !protectFace) return holdout
-  const ctx = holdout.getContext('2d')!
-  const sx = width / 1200
-  const sy = height / 800
-  const sMin = Math.min(sx, sy)
-
-  ctx.fillStyle = '#ffffff'
-  ctx.strokeStyle = '#ffffff'
-
-  if (protectSpear) {
-    ctx.save()
-    ctx.lineCap = 'round'
-    ctx.lineWidth = SPEAR_LOCK_BASE.width * sMin
-    ctx.beginPath()
-    ctx.moveTo(SPEAR_LOCK_BASE.x1 * sx, SPEAR_LOCK_BASE.y1 * sy)
-    ctx.lineTo(SPEAR_LOCK_BASE.x2 * sx, SPEAR_LOCK_BASE.y2 * sy)
-    ctx.stroke()
-    ctx.restore()
-  }
-
-  if (protectFace) {
-    ctx.beginPath()
-    ctx.ellipse(
-      FACE_LOCK_BASE.cx * sx,
-      FACE_LOCK_BASE.cy * sy,
-      FACE_LOCK_BASE.rx * sx,
-      FACE_LOCK_BASE.ry * sy,
-      0,
-      0,
-      Math.PI * 2,
-    )
-    ctx.fill()
-  }
-
-  return holdout
 }
 
 /**
@@ -371,39 +260,10 @@ function buildDilatedEnvelopeCanvas(
 }
 
 export function buildDualLayerMasks(args: BuildDualLayerMasksArgs): DualLayerMasks {
-  const { width, height, selection, structureSilhouette, ringWidthPx, protectSpear, protectFace, fullFrameIfEmpty } = args
-  const hasSelection = Boolean(selection && selection.max > 0)
-  const hasSilhouette = Boolean(structureSilhouette && structureSilhouette.width > 0 && structureSilhouette.height > 0)
-
-  // 1. 原始核心植入区（支持 3D 通道 A 投影轮廓与真实 2D 选区单独使用或合并；自由模式无选区时支持整图直出）
-  const rawCore = createCanvas(width, height)
-  const rctx = rawCore.getContext('2d', { willReadFrequently: true })!
-  if (hasSelection && selection) {
-    const selCanvas = rasterizeSelection(selection, width, height)
-    rctx.drawImage(selCanvas, 0, 0, width, height)
-  }
-  if (hasSilhouette && structureSilhouette) {
-    // 归一化为纯白 Alpha，与选区无缝合并
-    const silNorm = createCanvas(width, height)
-    const snctx = silNorm.getContext('2d')!
-    snctx.drawImage(structureSilhouette, 0, 0, width, height)
-    snctx.globalCompositeOperation = 'source-in'
-    snctx.fillStyle = '#ffffff'
-    snctx.fillRect(0, 0, width, height)
-    rctx.drawImage(silNorm, 0, 0)
-  }
-  if (!hasSelection && !hasSilhouette) {
-    if (fullFrameIfEmpty) {
-      rctx.fillStyle = '#ffffff'
-      rctx.fillRect(0, 0, width, height)
-    } else {
-      drawRightFallbackZone(rctx, width, height)
-    }
-  }
-
-  // 2. 前景长枪杆 + 人物五官硬锁区与面部冲突检测（仅开启面部保护时检测，绝不误锁自由创作者照片）
-  const faceConflict = protectFace ? detectFaceConflict(selection, width, height) : false
-  const holdoutCanvas = buildHoldoutCanvas(width, height, protectSpear, protectFace)
+  const { width, height, selection, ringWidthPx } = args
+  const rawCore = rasterizeSelection(selection,width,height)
+  const holdoutCanvas = createCanvas(width,height)
+  if (args.holdout) holdoutCanvas.getContext('2d')!.drawImage(args.holdout,0,0,width,height)
 
   // 3. 按 ringWidthPx（0–160px）计算平滑外扩融合外环，扣除核心区并严格裁去硬锁区
   const clampedRing = Math.max(0, Math.min(160, ringWidthPx))
@@ -415,7 +275,7 @@ export function buildDualLayerMasks(args: BuildDualLayerMasksArgs): DualLayerMas
     ringCtx.drawImage(envelopeCanvas, 0, 0)
     ringCtx.globalCompositeOperation = 'destination-out'
     ringCtx.drawImage(rawCore, 0, 0)
-    if (protectSpear || protectFace) {
+    if (args.holdout) {
       ringCtx.drawImage(holdoutCanvas, 0, 0)
     }
     ringCtx.globalCompositeOperation = 'source-over'
@@ -425,7 +285,7 @@ export function buildDualLayerMasks(args: BuildDualLayerMasksArgs): DualLayerMas
   const coreCanvas = createCanvas(width, height)
   const coreCtx = coreCanvas.getContext('2d', { willReadFrequently: true })!
   coreCtx.drawImage(rawCore, 0, 0)
-  if (protectSpear || protectFace) {
+  if (args.holdout) {
     coreCtx.globalCompositeOperation = 'destination-out'
     coreCtx.drawImage(holdoutCanvas, 0, 0)
     coreCtx.globalCompositeOperation = 'source-over'
@@ -438,7 +298,7 @@ export function buildDualLayerMasks(args: BuildDualLayerMasksArgs): DualLayerMas
     fctx.drawImage(envelopeCanvas, 0, 0)
   }
   fctx.drawImage(rawCore, 0, 0)
-  if (protectSpear || protectFace) {
+  if (args.holdout) {
     fctx.globalCompositeOperation = 'destination-out'
     fctx.drawImage(holdoutCanvas, 0, 0)
     fctx.globalCompositeOperation = 'source-over'
@@ -449,7 +309,6 @@ export function buildDualLayerMasks(args: BuildDualLayerMasksArgs): DualLayerMas
     ringCanvas,
     holdoutCanvas,
     finalEditableMaskCanvas,
-    faceConflict,
   }
 }
 
@@ -585,52 +444,23 @@ function drawDualMaskOverlaySync(
     ctx.drawImage(coreEdge, 0, 0, w, h)
   }
 
-  // 3. 前景 Holdout 切边与面部硬锁：开启叠色或触发面部硬拦截时显眼渲染
-  if (opts.showOverlay || masks.faceConflict) {
+  // 独立绘制画幅保护区
+  if (opts.showOverlay) {
     const holdoutPat = ctx.createPattern(getHoldoutHatchCanvas(), 'repeat')
     if (holdoutPat) {
       drawMaskedLayer(ctx, w, h, masks.holdoutCanvas, holdoutPat)
     }
     const holdoutEdge = buildMaskEdgeCanvas(
       masks.holdoutCanvas,
-      masks.faceConflict ? [244, 114, 104, 250] : [239, 122, 112, 215],
+      [239, 122, 112, 215],
       {
         threshold: 96,
-        thickness: masks.faceConflict ? 3 : 2,
+        thickness: 2,
         dashed: false,
       },
     )
     ctx.drawImage(holdoutEdge, 0, 0, w, h)
 
-    if (masks.faceConflict) {
-      const sx = w / 1200
-      const sy = h / 800
-      const cx = FACE_LOCK_BASE.cx * sx
-      const topY = Math.max(22, (FACE_LOCK_BASE.cy - FACE_LOCK_BASE.ry) * sy - 16)
-      const label = '五官硬锁 · 已扣除'
-      ctx.save()
-      ctx.font = `600 ${Math.max(12, Math.round(13 * Math.min(sx, sy)))}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`
-      const tw = ctx.measureText(label).width
-      const padX = 10
-      const pillW = tw + padX * 2
-      const pillH = Math.max(22, Math.round(24 * Math.min(sx, sy)))
-      const pillX = Math.max(8, Math.min(w - pillW - 8, cx - pillW / 2))
-      const pillY = Math.max(8, topY - pillH / 2)
-
-      ctx.fillStyle = '#1b1516'
-      ctx.strokeStyle = 'rgba(239, 122, 112, 0.82)'
-      ctx.lineWidth = 1.5
-      ctx.beginPath()
-      ctx.roundRect(pillX, pillY, pillW, pillH, 6)
-      ctx.fill()
-      ctx.stroke()
-
-      ctx.fillStyle = '#f6b3ad'
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      ctx.fillText(label, pillX + pillW / 2, pillY + pillH / 2 + 0.5)
-      ctx.restore()
-    }
   }
 
   // 4. 3D 通道 A 轮廓核验线（可用于 compose 预览及 review 对齐核验）
@@ -667,55 +497,6 @@ export function renderDualMaskOverlayCanvas(
         // 轮廓图加载失败时保持已渲染的双层蒙版不变
       })
   }
-}
-
-/**
- * 合成「原图 + 醒目青色可改区域轮廓 + 红区禁改提示」引导图，
- * 供真实 RunningHub NB3 模型精准理解局部植入边界与人物硬锁边界。
- */
-export function renderAnnotatedGuideDataUrl(
-  baseImage: HTMLImageElement | HTMLCanvasElement,
-  masks: DualLayerMasks,
-): string {
-  const w = masks.coreCanvas.width
-  const h = masks.coreCanvas.height
-  const out = createCanvas(w, h)
-  const ctx = out.getContext('2d')!
-
-  ctx.drawImage(baseImage, 0, 0, w, h)
-
-  // 可改核心区：淡青提示 + 醒目青色实线外框
-  drawMaskedLayer(ctx, w, h, masks.coreCanvas, 'rgba(0, 224, 255, 0.13)')
-  const coreBorder = buildMaskEdgeCanvas(masks.coreCanvas, [0, 232, 255, 245], {
-    threshold: 96,
-    thickness: 3,
-    dashed: false,
-  })
-  ctx.drawImage(coreBorder, 0, 0)
-
-  // 融合外环外边界：柔和暖金虚线提示光影自然过渡范围
-  const outerBorder = buildMaskEdgeCanvas(masks.finalEditableMaskCanvas, [242, 206, 134, 175], {
-    threshold: 28,
-    thickness: 2,
-    dashed: true,
-  })
-  ctx.drawImage(outerBorder, 0, 0)
-
-  // 前景长枪与人物五官禁改区：红斜线 Holdout + 暗红警示轮廓（匹配 NB3 桥接引导语义）
-  const holdoutPat = ctx.createPattern(getHoldoutHatchCanvas(), 'repeat')
-  if (holdoutPat) {
-    drawMaskedLayer(ctx, w, h, masks.holdoutCanvas, holdoutPat)
-  } else {
-    drawMaskedLayer(ctx, w, h, masks.holdoutCanvas, 'rgba(255, 68, 68, 0.14)')
-  }
-  const lockBorder = buildMaskEdgeCanvas(masks.holdoutCanvas, [255, 78, 74, 235], {
-    threshold: 96,
-    thickness: 2,
-    dashed: false,
-  })
-  ctx.drawImage(lockBorder, 0, 0)
-
-  return out.toDataURL('image/jpeg', 0.92)
 }
 
 /**
@@ -1018,133 +799,4 @@ export async function compositeLiveCandidate(
   ctx.drawImage(finalEditableMaskCanvas, 0, 0, width, height)
   ctx.globalCompositeOperation = 'source-over'
   return out
-}
-
-/**
- * 从 3D 通道 A 投影轮廓自动提取平滑外扩包围多边形（Andrew 单调链凸包），
- * 直接喂给真实 ImageEditor 的 executeSelection 生成真实蚁行线选区。
- */
-export function silhouetteToLassoPolygon(
-  silhouetteCanvas: HTMLCanvasElement,
-): { x: number; y: number }[] {
-  const w = silhouetteCanvas.width
-  const h = silhouetteCanvas.height
-  if (w <= 0 || h <= 0) return rightEmptyZonePolygon(1200, 800)
-
-  const ctx = silhouetteCanvas.getContext('2d')
-  if (!ctx) return rightEmptyZonePolygon(w, h)
-  const data = ctx.getImageData(0, 0, w, h).data
-
-  const step = Math.max(2, Math.round(Math.min(w, h) / 220))
-  const points: { x: number; y: number }[] = []
-
-  for (let y = 0; y < h; y += step) {
-    let minX = -1
-    let maxX = -1
-    const rowOff = y * w
-    for (let x = 0; x < w; x += step) {
-      if (data[(rowOff + x) * 4 + 3]! >= 64) {
-        if (minX === -1) minX = x
-        maxX = x
-      }
-    }
-    if (minX !== -1) {
-      points.push({ x: minX, y })
-      if (maxX !== minX) points.push({ x: maxX, y })
-    }
-  }
-
-  if (points.length < 3) {
-    return rightEmptyZonePolygon(w, h)
-  }
-
-  // Andrew's Monotone Chain 凸包（O(M log M)，零自交，兼容多物体分组轮廓）
-  points.sort((a, b) => (a.x !== b.x ? a.x - b.x : a.y - b.y))
-  const cross = (o: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }) =>
-    (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
-
-  const lower: { x: number; y: number }[] = []
-  for (const p of points) {
-    while (lower.length >= 2 && cross(lower[lower.length - 2]!, lower[lower.length - 1]!, p) <= 0) {
-      lower.pop()
-    }
-    lower.push(p)
-  }
-  const upper: { x: number; y: number }[] = []
-  for (let i = points.length - 1; i >= 0; i--) {
-    const p = points[i]!
-    while (upper.length >= 2 && cross(upper[upper.length - 2]!, upper[upper.length - 1]!, p) <= 0) {
-      upper.pop()
-    }
-    upper.push(p)
-  }
-  lower.pop()
-  upper.pop()
-  const hull = lower.concat(upper)
-  if (hull.length < 3) return rightEmptyZonePolygon(w, h)
-
-  // 计算质心并沿法向温和外扩约 18px，为 NB3 留出干净的结构呼吸边
-  let cx = 0
-  let cy = 0
-  for (const p of hull) {
-    cx += p.x
-    cy += p.y
-  }
-  cx /= hull.length
-  cy /= hull.length
-
-  const pad = Math.max(12, Math.round(Math.min(w, h) * 0.022))
-  const expanded: { x: number; y: number }[] = []
-  for (const p of hull) {
-    const dx = p.x - cx
-    const dy = p.y - cy
-    const len = Math.hypot(dx, dy) || 1
-    const nx = Math.max(4, Math.min(w - 4, Math.round(p.x + (dx / len) * pad)))
-    const ny = Math.max(4, Math.min(h - 4, Math.round(p.y + (dy / len) * pad)))
-    const prev = expanded[expanded.length - 1]
-    if (!prev || Math.hypot(nx - prev.x, ny - prev.y) >= 8) {
-      expanded.push({ x: nx, y: ny })
-    }
-  }
-
-  return expanded.length >= 3 ? expanded : rightEmptyZonePolygon(w, h)
-}
-
-/* ---------- 兼容保留旧签名（基于新版双层蒙版内核） ---------- */
-
-export function selectionToMaskCanvas(
-  selection: Selection | null,
-  width: number,
-  height: number,
-  protectSpear: boolean,
-): HTMLCanvasElement {
-  return buildDualLayerMasks({
-    width,
-    height,
-    selection,
-    structureSilhouette: null,
-    ringWidthPx: 0,
-    protectSpear,
-    protectFace: protectSpear,
-  }).finalEditableMaskCanvas
-}
-
-export async function renderCandidatePatchCanvas(args: {
-  width: number
-  height: number
-  scheme: 'c1' | 'c2' | 'blend'
-  selection: Selection | null
-  protectSpear: boolean
-  blendMaskCanvas: HTMLCanvasElement | null
-}): Promise<HTMLCanvasElement> {
-  const mask = selectionToMaskCanvas(args.selection, args.width, args.height, args.protectSpear)
-  return compositeLiveCandidate({
-    width: args.width,
-    height: args.height,
-    primaryUrl: '/cg-demo-assets/cand-1-street.jpg',
-    secondaryUrl: '/cg-demo-assets/cand-2-beacon.jpg',
-    scheme: args.scheme,
-    finalEditableMaskCanvas: mask,
-    blendMaskCanvas: args.blendMaskCanvas,
-  })
 }

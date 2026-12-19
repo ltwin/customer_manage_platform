@@ -67,6 +67,9 @@ const models = [
 ]
 type Model = typeof models[number]
 type Input = {
+  purpose?: 'subject-normal'
+  confirm?: boolean
+  requestId?: string
   modelId?: string
   prompt: string
   aspectRatio?: string
@@ -74,7 +77,7 @@ type Input = {
   count?: 1 | 2
   baseImageDataUrl: string
   maskImageDataUrl?: string
-  visualOverlayDataUrl?: string
+  blank?: boolean
   structure3D?: { clayDataUrl: string, depthDataUrl?: string, strictLock: boolean } | null
   references?: { name: string, dataUrl: string, intent: string }[]
   localCropHint?: boolean
@@ -89,6 +92,8 @@ type Candidate = {
   billable?: boolean
 }
 type Job = {
+  purpose?: Input['purpose']
+  requestId?: string
   jobId: string
   modelId: string
   modelLabel: string
@@ -236,12 +241,62 @@ function pixelSize(ratio: string, resolution: string) {
   return Math.ceil(x * scale / 16) * 16 + 'x' + Math.ceil(y * scale / 16) * 16
 }
 
+function prepareNormal(input: Input, model: Model) {
+  if (
+    model.id !== 'nano-banana-3' ||
+    !input.aspectRatio ||
+    !ratios.includes(input.aspectRatio) ||
+    input.resolution !== '1k' ||
+    input.count !== 1 ||
+    !input.maskImageDataUrl ||
+    input.structure3D ||
+    input.references?.length ||
+    input.blank ||
+    input.confirm !== true ||
+    !input.requestId ||
+    !/^[a-z0-9-]{24,64}$/i.test(input.requestId)
+  )
+    throw new BridgeError('请核对已确认的单张法线请求')
+  const base = decode(input.baseImageDataUrl),
+    mask = decode(input.maskImageDataUrl)
+  if (
+    base.mime !== 'image/png' ||
+    mask.mime !== 'image/png' ||
+    base.bytes.length < 33 ||
+    mask.bytes.length < 33 ||
+    !base.bytes.subarray(16, 24).equals(mask.bytes.subarray(16, 24)) ||
+    base.bytes.readUInt32BE(16) > 1024 ||
+    base.bytes.readUInt32BE(20) > 1024
+  )
+    throw new BridgeError('需要不超过 1024 像素的等大 PNG 裁片和黑白蒙版')
+  return {
+    photos: [base],
+    mask,
+    count: 1,
+    params: {
+      aspectRatio: input.aspectRatio,
+      resolution: '1K',
+      background: 'opaque',
+      outputFormat: 'png',
+      thinkingLevel: 'minimal',
+      systemPrompt:
+        'Perform dense surface-normal estimation. Return only a single pixel-aligned camera-space normal map as raw RGB data. Never output a photograph, depth map, illustration or labels.',
+      prompt: [
+        'Convert the object in Image 1 within the white editable mask into its dense camera-space surface normal map. Preserve every edge, hole, viewpoint, scale, orientation and position. Leave the black protected region exactly unchanged.',
+        'Encode unit vectors as RGB = 255 * (N + 1) / 2. +X points to image right (red), +Y points up (green), +Z faces the camera (blue). Frontal surfaces are (128,128,255), left faces low red, right faces high red, upward faces high green. Smooth continuous gradients over curved surfaces. Model the volume and fine relief.',
+        'Remove all albedo, printed graphics, highlights, shadows, light and texture colour. Do not redraw the silhouette or add a border, chart, text, cast shadow or extra view.',
+      ].join(' '),
+    },
+  }
+}
 function prepare(input: Input, model: Model) {
+  if (input.purpose === 'subject-normal') return prepareNormal(input, model)
   const { prompt, aspectRatio = '3:2', resolution = '2k', count = 1, structure3D, references = [] } = input
   const allowed = model.id === 'nano-banana-3' || model.id.startsWith('nano-banana-2') ? wide : ratios
   if (typeof prompt !== 'string' || !prompt.trim() || ![1, 2].includes(count) ||
       !['1k', '2k'].includes(resolution) || !allowed.includes(aspectRatio) || !Array.isArray(references))
     throw new BridgeError('请检查指令、张数、分辨率与画幅')
+  if (input.maskImageDataUrl && !model.supportsNativeMask) throw new BridgeError('该模型不支持硬蒙版，请选择 NB3 或支持蒙版的模型')
   const photos: Photo[] = []
   const lines: string[] = []
   function add(data: string, role: string) {
@@ -249,7 +304,7 @@ function prepare(input: Input, model: Model) {
     photos.push(decode(data))
     lines.push('Image ' + photos.length + ' — ' + role)
   }
-  add(input.baseImageDataUrl, '主底图 / original base plate. Keep framing, lens, lighting and untouched areas identical.')
+  add(input.baseImageDataUrl, input.blank ? '空白画布，仅用于指定构图比例，按照创作指令生成完整画面。' : '主底图 / original base plate. Keep framing, lens, lighting and untouched areas identical.')
   let mask: Photo | undefined
   if (input.maskImageDataUrl) {
     if (model.maskKind === 'bw') {
@@ -257,16 +312,7 @@ function prepare(input: Input, model: Model) {
       mask = decode(input.maskImageDataUrl)
     } else if (model.maskKind === 'alpha') {
       mask = alphaMask(decode(input.maskImageDataUrl), photos[0])
-    } else {
-      if (input.visualOverlayDataUrl) {
-        add(input.visualOverlayDataUrl,
-          '位置引导。青色内可改，红斜线 Holdout 硬锁。Edit cyan only. Protect red hatching. Remove all guide marks.')
-      }
-      add(input.maskImageDataUrl, '黑白蒙版，仅白区可改。White permits edits, black locks pixels. Never render the mask.')
     }
-  } else if (input.visualOverlayDataUrl && !model.supportsNativeMask) {
-    add(input.visualOverlayDataUrl,
-      '位置引导。青色内可改，红斜线 Holdout 硬锁。Edit cyan only. Protect red hatching. Remove all guide marks.')
   }
   if (structure3D) {
     add(structure3D.clayDataUrl, '3D 通道 A 白模，仅锚定位置、体量与透视。' +
@@ -279,11 +325,13 @@ function prepare(input: Input, model: Model) {
   }
   const hasMask = Boolean(input.maskImageDataUrl)
   if (input.localCropHint) lines.push('当前为局部裁片，只合成局部，禁止扩图。Keep crop edges aligned. No outpainting.')
-  if (hasMask) {
+  if (input.blank && !hasMask) {
+    lines.push(prompt.trim())
+  } else if (hasMask) {
     lines.push(
       '合成指令 / Edit — ' + prompt.trim(),
-      '仅在蒙版白色区域内无缝植入或重绘，严格保持蒙版黑色保护区 100% 原样不变。自然匹配主底图的镜头透视、环境光影色温、真实接触阴影与地面/表面反光。',
-      'Edit strictly inside the white mask region only. Keep all black-masked regions outside the mask 100% untouched. Match the original photo lighting, lens perspective, grain, contact shadows, and surface reflections.',
+      '仅在蒙版白色区域内无缝植入或重绘，严格保持蒙版黑色保护区 100% 原样不变。保持原片的透视和现场光。仅按创作指令修改，未要求新增物体时不要添加道具或投影。',
+      'Edit strictly inside the white mask region only. Keep all black-masked regions outside the mask 100% untouched. Preserve context and style unless requested otherwise. Avoid changes not requested in the brief.',
     )
   } else {
     lines.push(
@@ -303,9 +351,9 @@ function prepare(input: Input, model: Model) {
       background: 'auto',
       outputFormat: 'png',
       thinkingLevel: 'medium',
-      systemPrompt: hasMask
-        ? 'You are a precision VFX compositing engine. Strictly edit only inside the white mask region of Image 1. Keep every black-masked pixel outside the white mask 100% untouched. Follow 3D perspective/depth guides and reference images when provided, and match Image 1 lighting, camera grain, and contact shadows.'
-        : 'You are a precision VFX compositing engine. Seamlessly apply the requested edit to Image 1 while preserving original composition, subject fidelity, lens depth, and photorealistic lighting coherence. Follow 3D perspective/depth guides and reference images faithfully when provided.',
+      systemPrompt: input.blank && !hasMask ? 'Create a new image based on the brief. The white base is only a framing guide.' : hasMask
+        ? 'You are a precision VFX compositing engine. Strictly edit only inside the white mask region of Image 1. Keep every black-masked pixel outside the white mask 100% untouched. Follow 3D perspective/depth guides and reference images when provided, and the creator’s brief.'
+        : 'You are a precision VFX compositing engine. Apply the requested edit to Image 1. Preserve unrequested areas and follow any explicit style, lighting, subject or composition changes. Follow 3D perspective/depth guides and reference images faithfully when provided.',
     }
   } else if (model.maskKind === 'alpha') {
     settings = { size: pixelSize(aspectRatio, resolution), quality: 'medium', background: 'auto', outputFormat: 'png' }
@@ -342,7 +390,8 @@ async function post(path: string, key: string, body: object, job: Job): Promise<
       return result
     }
     // 国际区 (.ai) 与中国区 (.cn) 账号域自动切换一次
-    if ((code === '1' || code === '412') && !triedAlternateHost) {
+    const onceOnly = job.purpose === 'subject-normal' && path === job.endpoint
+    if (!onceOnly && (code === '1' || code === '412') && !triedAlternateHost) {
       triedAlternateHost = true
       hostIdx = hostIdx === 0 ? 1 : 0
       continue
@@ -353,7 +402,7 @@ async function post(path: string, key: string, body: object, job: Job): Promise<
       /safety|content[_ -]?(?:policy|security|filter|moderation)|nsfw|real people prohibited|违规|敏感|内容安全|审核未通过/i.test(reason)
     const safeCode = /^\d{1,6}$/.test(code) ? code : 'PROVIDER_ERROR'
     if (safety) throw new BridgeError('内容安全审核未通过，请调整素材或指令', safeCode, true)
-    if (limited.has(code) && retry < 4 && !(result.taskId && path !== api + 'query')) {
+    if (!onceOnly && limited.has(code) && retry < 4 && !(result.taskId && path !== api + 'query')) {
       const seconds = 2 ** (retry + 1)
       job.message = '服务繁忙，' + seconds + ' 秒后重试（' + (retry + 1) + '/4）'
       await sleep(seconds * 1000)
@@ -550,18 +599,39 @@ export function createRunningHubDemoBridge(options: { repoRoot: string }) {
     if (!key) return send(503, { error: '未配置 RunningHub 凭据' })
     try {
       const body = await readInput(req)
+      if (body.purpose === 'subject-normal') {
+        if (
+          !origin ||
+          !host ||
+          !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host) ||
+          !req.headers['content-type']?.startsWith('application/json') ||
+          body.confirm !== true
+        )
+          return send(403, { error: '请在本机工作台确认发送' })
+        const existing = Array.from(jobs.values()).find(
+          (j) => j.purpose === body.purpose && j.requestId === body.requestId,
+        )
+        if (existing) return send(202, { jobId: existing.jobId })
+      }
       const model = models.find(m => m.id === (body.modelId ?? models[0].id))
       if (!model) return send(400, { error: '模型不存在' })
       const input = prepare(body, model)
       const job: Job = {
-        jobId: randomUUID(), modelId: model.id, modelLabel: model.label, endpoint: model.endpoint,
-        status: 'uploading', message: '等待上传',
+        ...(body.purpose === 'subject-normal' ? { purpose: body.purpose, requestId: body.requestId } : {}),
+        jobId: randomUUID(),
+        modelId: model.id,
+        modelLabel: model.label,
+        endpoint: model.endpoint,
+        status: 'uploading',
+        message: '等待上传',
         probeNote:
-          model.maskKind === 'bw'
-            ? 'NB3 原生黑白硬蒙版 maskUrl + 本地双层保护锁回贴'
-            : model.maskKind === 'alpha'
-              ? '原生透明蒙版，锁定区同步本地回贴'
-              : '视觉引导，硬锁区域同步底图回贴',
+          body.purpose === 'subject-normal'
+            ? 'NB3 估计法线 · 1K · 需核对朝向和轮廓'
+            : model.maskKind === 'bw'
+              ? 'NB3 原生黑白硬蒙版 maskUrl + 本地双层保护锁回贴'
+              : model.maskKind === 'alpha'
+                ? '原生透明蒙版，锁定区同步本地回贴'
+                : '视觉引导，硬锁区域同步底图回贴',
         candidates: Array.from({ length: input.count }, (_, index) => ({ index, status: 'queued' })),
       }
       jobs.set(job.jobId, job)

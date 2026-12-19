@@ -27,6 +27,7 @@ const MATTE_PRESETS = [
 ] as const
 
 export function ExportDialog({
+  localDownload,
   documentTitle,
   canvasWidth,
   canvasHeight,
@@ -39,6 +40,7 @@ export function ExportDialog({
   onClearFailure,
   onClose,
 }: {
+  localDownload?: boolean
   documentTitle: string
   canvasWidth: number
   canvasHeight: number
@@ -230,7 +232,7 @@ export function ExportDialog({
             </p>
           )}
 
-          <div className="cc-image-form-stack">
+          {!localDownload && <div className="cc-image-form-stack">
             <span className="cc-image-label">导出目标</span>
             <button
               type="button"
@@ -267,11 +269,11 @@ export function ExportDialog({
                 </span>
               </div>
             </button>
-          </div>
+          </div>}
 
           {effectiveMode === 'new_node' && (
             <div className="cc-image-form-row">
-              <label htmlFor="cc-img-export-title">新节点标题</label>
+              <label htmlFor="cc-img-export-title">{localDownload ? '文件名称' : '新节点标题'}</label>
               <input
                 id="cc-img-export-title"
                 type="text"
@@ -385,7 +387,7 @@ export function ExportDialog({
             disabled={busy || jpegNeedsConfirm || overPixelLimit}
             onClick={() => submitWith()}
           >
-            {busy ? '正在导出…' : effectiveMode === 'writeback_source' ? '写回来源节点' : '导出到画布'}
+            {busy ? '正在导出…' : localDownload ? '下载到本机' : effectiveMode === 'writeback_source' ? '写回来源节点' : '导出到画布'}
           </button>
         </footer>
       </div>

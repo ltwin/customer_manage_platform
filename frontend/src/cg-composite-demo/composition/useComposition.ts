@@ -1,0 +1,815 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Vector3, type Object3D } from 'three'
+import type { EvaluatedScene, ObjectUpdate, SceneObject } from '../../creative-scene/api.ts'
+import type { WireOp } from '../../creative-scene/state/apply.ts'
+import type { UndoStack } from '../../creative-scene/state/undo.ts'
+import type { SceneSession } from '../../creative-scene/state/sync.ts'
+import { lockedIn } from '../../creative-scene/objects/shadowBudget.ts'
+import { worldOf } from '../../creative-scene/state/world.ts'
+import { type Pt } from '../camera/match.ts'
+import { areaOf, asCanvas } from '../shotImages.ts'
+import { canvasToPngBlob } from '../vfxCompositeMath.ts'
+import type { SceneCompositeBridge } from '../vfxTypes.ts'
+import {
+  aimLight,
+  changeDepth,
+  drawSurface,
+  fittedProxy,
+  imageObject,
+  lightAt,
+  lightAngles,
+  projectLight,
+  proxyFor,
+  studioObjects,
+  surface,
+  surfaces,
+  toPosition,
+  type Addition,
+  type SurfaceKind,
+} from './commands.ts'
+import {
+  type Composition,
+  createComposition,
+  duplicateEntries,
+  entryFor,
+  effectiveObjects,
+  normal,
+  catcher,
+  type Entry,
+  type ElementImage,
+  type LayerPass,
+  type Source,
+} from './document.ts'
+import {
+  floorAt,
+  groundPoint,
+  lensCamera,
+  refitMask,
+  fitSupport,
+  pointOnCard,
+  elementHeight,
+  elementSize,
+} from './geometry.ts'
+import { supportAt } from './surfaces.ts'
+import { CompositionHistory, type Direction } from './history.ts'
+import { fileSource, elementImage, source, detectContacts } from './media.ts'
+import { createCompositor, type ViewMode, type Split } from './renderer.ts'
+import { DEMO_SCENE_OBJ } from '../demoIds.ts'
+import { alignedNormal, reviseSubject } from './subject/normal.ts'
+import { applyTool, withNormal } from './subject/tools.ts'
+import { type Tool } from './subject/contract.ts'
+
+const emptyObjects: SceneObject[] = []
+type CaptureScope = {
+  selection: boolean
+  geometry: 'foreground' | 'all'
+  strict: boolean
+  shadow: boolean
+  dof?: boolean
+}
+export type Draw = SurfaceKind | 'aim' | 'place' | 'protect' | 'restore' | 'contacts' | 'shade' | 'unshade'
+export type SubjectTab = 'volume' | 'light' | 'assistant'
+export type MaskEdit = {
+  source: Source
+  image?: ElementImage
+  id?: string
+  align: boolean
+  initial?: HTMLCanvasElement
+}
+type Options = {
+  scene?: EvaluatedScene | null
+  bridge?: SceneCompositeBridge
+  selected: string[]
+  active?: SceneObject | null
+  cameraId: string | null
+  edit: (ops: WireOp[], label: string, options?: { merge?: string }) => unknown
+  select: (ids: string[]) => void
+  focus: () => void
+  setCamera: (id: string | null) => void
+  stop: () => void
+  notify: (text: string, level?: 'error' | 'warning' | 'info') => void
+  undo: UndoStack
+  session: SceneSession
+  native: (id: string) => Object3D | null
+}
+export function useComposition(opts: Options) {
+  const { bridge, scene, active, selected, edit, select, notify, undo, session } = opts
+  const link = bridge?.composition
+  const enabled = !!link
+  const size = bridge?.size
+  const objects = scene?.objects ?? emptyObjects
+  const [doc, publish] = useState(() => link?.document ?? createComposition())
+  const current = useRef(doc)
+  const [history] = useState(() => new CompositionHistory())
+  const [inspector, setInspector] = useState(!!link?.preview)
+  const [preview, setPreview] = useState(!!link?.preview)
+  const [mode, setMode] = useState<ViewMode>('composite')
+  const [split, setSplit] = useState<Split>(doc.split ?? 'combined')
+  const [scope, setScope] = useState<CaptureScope>({
+    selection: true,
+    geometry: 'foreground',
+    strict: false,
+    shadow: true,
+  })
+  const [platePlacement, setPlatePlacement] = useState<'front' | 'behind'>('behind')
+  const [plateOpacity, setPlateOpacity] = useState(84)
+  const [output, setOutput] = useState<'all' | 'shadows' | 'lights'>('all')
+  const onlyShadows = output === 'shadows'
+  const onlyLights = output === 'lights'
+  const [draw, setDraw] = useState<Draw>()
+  const [points, setPoints] = useState<Pt[]>([])
+  const [height, setHeight] = useState(1)
+  const [radius, setRadius] = useState(3)
+  const [mask, setMask] = useState<MaskEdit>()
+  const [subjectPanel, setSubjectPanel] = useState<{ ids: string[]; tab: SubjectTab }>()
+  const [review, setReview] = useState<{ base: Composition; document: Composition; label: string }>()
+  const subjectTab =
+    inspector &&
+    subjectPanel &&
+    subjectPanel.ids.every((id) => selected.includes(id)) &&
+    subjectPanel.ids.length === selected.length
+      ? subjectPanel.tab
+      : undefined
+  const reviewing = subjectTab && review?.base === doc ? review : undefined
+  useEffect(() => {
+    if (review && !reviewing) setReview(undefined)
+  }, [review, reviewing])
+  const [busy, setBusy] = useState('')
+  const [problem, setProblem] = useState('')
+  const [plate, setPlate] = useState<Source>()
+  const [pendingSource, setPendingSource] = useState<{ id: string; source: Source }>()
+  const available = useMemo(() => (enabled ? effectiveObjects(objects) : emptyObjects), [objects, enabled])
+  const studioVisible = available.some((o) => {
+    const e = doc.entries[o.id]
+    return e?.role === 'surface' && e.flags.visible && o.primitive?.builtin !== 'ground@1'
+  })
+  const [menu, setMenu] = useState('')
+  const abort = useRef<AbortController | null>(null)
+  const panelOpen = !!mask || !!draw || !!reviewing
+  const id = opts.cameraId ?? bridge?.initialCameraId
+  const frame = useMemo(() => {
+    if (!scene || !id || !size || !scene.objects.some((o) => o.camera && o.id === id)) return null
+    return lensCamera(scene, id, Math.max(size.width, size.height))
+  }, [scene, id, size])
+  const camera = frame?.camera
+  const entry = active ? entryFor(doc, active.id) : undefined
+  const locked = useMemo(() => lockedIn(enabled ? objects : emptyObjects), [objects, enabled])
+  const measuredHeight = useMemo(
+    () => (active && entry?.image ? elementHeight(entry.image, active, worldOf(objects)(active.id)) : undefined),
+    [active, entry?.image, objects],
+  )
+  const cameraDepth =
+    active && entry?.image?.floating && camera
+      ? -new Vector3().setFromMatrixPosition(worldOf(objects)(active.id)).applyMatrix4(camera.matrixWorldInverse).z
+      : undefined
+  const initial = useRef(false)
+  const activeView = !!bridge && !!opts.cameraId && preview
+  const blocked = !!busy || !!mask
+  const sky = scene?.environment.sky.kind
+  const hasSun = sky === 'procedural' || sky === 'physical'
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      abort.current?.abort()
+    }
+  }, [])
+  useEffect(() => {
+    if (!bridge?.plateUrl) return
+    let live = true
+    void asCanvas(bridge.plateUrl)
+      .then((c) => {
+        if (live) setPlate(source(c, '底图元素'))
+      })
+      .catch(() => {
+        if (live) setProblem('无法读取 2D 底图')
+      })
+    return () => {
+      live = false
+    }
+  }, [bridge?.plateUrl])
+  useEffect(() => {
+    if (!enabled) return
+    return session.observe({
+      queued(intent) {
+        if (!intent.step) history.branch()
+      },
+    })
+  }, [history, enabled, session])
+  useEffect(() => {
+    if (!link || !scene || initial.current || !opts.cameraId) return
+    initial.current = true
+    if (link.focusId && objects.some((o) => o.id === link.focusId)) select([link.focusId])
+  }, [scene, link, opts.cameraId, select, objects])
+  function save(next: Composition) {
+    current.current = next
+    publish(next)
+    link?.save(next)
+  }
+  function change(next: Composition, label: string, merge?: string) {
+    if (!link) return
+    history.push(undo.allocateOrder(), current.current, next, label, merge)
+    undo.clearRedo()
+    save(next)
+  }
+  function step(direction: Direction) {
+    const taken = history.turn(direction, current.current)
+    if (taken) {
+      save(taken.next)
+      notify((direction === 'undo' ? '已撤销' : '已重做') + ' · ' + taken.label)
+    }
+  }
+  function modify(next: Partial<Composition>, label: string, merge?: string) {
+    change({ ...current.current, ...next }, label, merge)
+  }
+  function patch(ids: string[], fn: (old: Entry, id: string) => Entry, label: string, merge?: string) {
+    const entries = { ...current.current.entries }
+    let changed = false
+    for (const id of ids) {
+      if (locked(id)) continue
+      const before = entryFor(current.current, id)
+      const after = fn(before, id)
+      if (after !== before) {
+        entries[id] = after
+        changed = true
+      }
+    }
+    if (!changed) return notify('请先选择未锁定的物件', 'warning')
+    modify({ entries }, label, merge)
+  }
+  function copy(mapping: Map<string, string>) {
+    if (link) save(duplicateEntries(current.current, mapping))
+  }
+  function show(next: ViewMode = 'composite') {
+    if (!id || !camera) {
+      notify('请先选择可用的场景摄像机', 'warning')
+      return
+    }
+    opts.stop()
+    setPreview(true)
+    if (opts.cameraId !== id) opts.setCamera(id)
+    setMode(next)
+  }
+  function end() {
+    setReview(undefined)
+    setDraw(undefined)
+    setPoints([])
+    setMenu('')
+    setMask(undefined)
+    opts.focus()
+  }
+  function openSubject(tab?: SubjectTab, ids = selected) {
+    end()
+    setSubjectPanel(tab ? { ids, tab } : undefined)
+    if (tab) {
+      setInspector(true)
+      if (!activeView) show()
+    }
+  }
+  function subjectTool(tool: Tool, label: string, merge?: string) {
+    const target = tool.args.subject
+    try {
+      patch(
+        [target],
+        (entry) => applyTool(entry, tool, tool.name === 'set_light' ? tool.args.light : undefined),
+        label,
+        merge && target + ':' + merge,
+      )
+    } catch (e) {
+      fail(e)
+    }
+  }
+  function reset() {
+    end()
+    setPreview(false)
+  }
+  function start(tool: Draw) {
+    if (!camera) return
+    end()
+    show(tool === 'contacts' ? 'guides' : 'composite')
+    setDraw(tool)
+  }
+  function submit(items: Addition[], label: string, extra: WireOp[] = []) {
+    if (!link || !items.length) return
+    if (!edit([...extra, { op: 'add_objects', objects: items.map((i) => i.object) }], label)) return
+    const entries = { ...current.current.entries }
+    for (const item of items) if (item.entry) entries[item.object.id] = item.entry
+    save({ ...current.current, entries })
+    const ids = items.map((i) => i.object.id)
+    select(ids)
+    setInspector(true)
+    end()
+    show()
+    notify(label)
+  }
+  function update(update: ObjectUpdate, label: string, merge?: string) {
+    if (locked(update.object_id)) return notify('请先解锁物件', 'warning')
+    edit([{ op: 'update_objects', updates: [update] }], label, { merge })
+  }
+  function setDirection(azimuth: number, elevation: number) {
+    if (!active?.light) return
+    update(aimLight(objects, active, azimuth, elevation), '调整灯光方向', 'direction:' + active.id)
+  }
+  function makeGround() {
+    const floor = available.find((o) => o.primitive?.builtin === 'ground@1')
+    if (floor) {
+      select([floor.id])
+      setInspector(true)
+      show()
+      setMenu('')
+      if (entryFor(doc, floor.id).flags.visible)
+        patch([floor.id], (e) => ({ ...e, role: 'surface', flags: catcher }), '设为接影地面')
+      else notify('已选择场景中的接影地面')
+      return
+    }
+    submit([surface(objects, 'ground')], '建立接影地面')
+  }
+  function studio() {
+    if (!camera) return
+    const floor = available.find((o) => o.primitive?.builtin === 'ground@1')
+    const additions = studioObjects(objects, camera, !!floor)
+    // Hide just the untouched starter for the empty canvas template.
+    const starter = objects.find((o) => o.id === DEMO_SCENE_OBJ.starter)
+    const shape = starter?.primitive?.params
+    const hide =
+      starter &&
+      starter.visible &&
+      !starter.locked &&
+      !starter.parent_id &&
+      !starter.material_slots &&
+      !doc.entries[starter.id] &&
+      starter.name === '构图方块' &&
+      !bridge?.workspace.bindings[starter.id] &&
+      !objects.some((child) => child.parent_id === starter.id) &&
+      starter.primitive?.builtin === 'box@1' &&
+      shape?.width === 0.72 &&
+      shape.height === 0.72 &&
+      shape.depth === 0.72 &&
+      starter.transform.position.every((n) => !n) &&
+      starter.transform.scale.every((n) => n === 1) &&
+      starter.transform.rotation.every((n, i) => n === (i === 3 ? 1 : 0))
+    const extra: WireOp[] = hide
+      ? [{ op: 'update_objects', updates: [{ object_id: starter.id, visible: false }] }]
+      : []
+    submit(additions, '搭建影棚', extra)
+    if (floor && !entryFor(doc, floor.id).flags.visible) {
+      patch([floor.id], (e) => ({ ...e, role: 'surface', flags: { ...normal, cast: false } }), '显示棚景地面')
+    }
+    select([additions[0].object.id])
+  }
+  function addLight(type: NonNullable<SceneObject['light']>['type']) {
+    if (camera) submit([lightAt(objects, camera, type)], '添加场景灯光')
+  }
+  function addProxy(kind: SurfaceKind) {
+    if (!active || locked(active.id)) return
+    submit([proxyFor(objects, active, kind, entry?.image)], '添加联动投影代理')
+  }
+  function moveProxy() {
+    if (!active || !entry?.image || locked(active.id)) return
+    const child = objects.find((o) => doc.entries[o.id]?.fittedProxy && doc.entries[o.id]?.proxyFor === active.id)
+    try {
+      if (child) {
+        select([child.id])
+        end()
+        if (!child.visible) notify('代理已隐藏，可在大纲开启显示', 'warning')
+      } else submit([fittedProxy(objects, active, entry)], '建立联动体积代理')
+      show('guides')
+    } catch (err) {
+      fail(err)
+    }
+  }
+  function addElement(images: ElementImage[], align = false, light = false, sample?: HTMLCanvasElement) {
+    if (!camera) return
+    const items: Addition[] = []
+    const existing = objects.filter((o) => doc.entries[o.id]?.image && o.visible).length
+    for (const [i, image] of images.entries()) {
+      const addition = imageObject(
+        [...objects, ...items.map((item) => item.object)],
+        camera,
+        image,
+        align,
+        i,
+        images.length,
+      )
+      if (existing > 0 && images.length === 1 && !align) {
+        const foot = floorAt(camera, [0.7, 0.3, 0.81, 0.19][(existing - 1) % 4], 0.86)
+        if (foot) addition.object.transform.position = [foot.x, 0, foot.z]
+      }
+      if (sample) {
+        const item = addition.object.id
+        const mapped = withNormal(
+          addition.entry!,
+          alignedNormal(image, sample, 'nb3', 'NB3 · 实测样片 · JPEG').map,
+        )
+        addition.entry = applyTool(mapped, { name: 'fit_volume', args: { subject: item } })
+      } else if (light) {
+        addition.entry = applyTool(addition.entry!, {
+          name: 'set_normals',
+          args: { subject: addition.object.id, source: 'silhouette' },
+        })
+      }
+      items.push(addition)
+    }
+    submit(
+      items,
+      light ? '原位保留底图，勾选灯光即可补光' : align ? '建立原位遮挡' : '添加 ' + items.length + ' 个图像元素',
+    )
+    if (light || sample)
+      openSubject(
+        'light',
+        items.map((s) => s.object.id),
+      )
+  }
+  async function sampleSubject() {
+    if (busy) return
+    setBusy('读取本机素材…')
+    try {
+      const [pixels, map] = await Promise.all(
+        ['subject-bottle', 'subject-bottle-normal'].map((name) => asCanvas('/cg-demo-assets/' + name + '.png')),
+      )
+      if (mounted.current) addElement([elementImage(source(pixels, 'LUNE'))], false, false, map)
+    } catch (err) {
+      fail(err)
+    } finally {
+      setBusy('')
+    }
+  }
+  function fail(error: unknown) {
+    notify(error instanceof Error ? error.message : '操作失败，请重试', 'error')
+  }
+  async function importImages(files: File[]) {
+    if (!files.length || busy) return
+    setBusy('读取素材…')
+    try {
+      const images = []
+      for (const file of files) images.push(elementImage(await fileSource(file)))
+      if (mounted.current) addElement(images)
+    } catch (err) {
+      fail(err)
+    } finally {
+      setBusy('')
+    }
+  }
+  async function openFile(file: File) {
+    if (busy) return
+    setBusy('读取原图…')
+    try {
+      const asset = await fileSource(file)
+      if (mounted.current) extract(asset, undefined, false)
+    } catch (err) {
+      fail(err)
+    } finally {
+      setBusy('')
+    }
+  }
+  async function readLayer(id: string, name: string) {
+    const layer = link?.layers?.find((l) => l.id === id)
+    if (!link?.captureLayer || !layer) throw Error('来源图层已移除，保留上次快照')
+    const existing = Object.values(doc.entries).find(
+      (e) => e.image?.source.fromLayer === id && e.image.source.layerVersion === layer.version,
+    )
+    if (existing?.image) return existing.image.source
+    const pixels = await asCanvas(await link.captureLayer(id))
+    return { ...source(pixels, name, id), layerVersion: layer.version }
+  }
+  async function refreshSource(file?: File) {
+    const image = entry?.image
+    if (!image || !active || busy) return
+    setBusy('读取新版素材…')
+    try {
+      const next = file ? await fileSource(file) : await readLayer(image.source.fromLayer!, image.source.title)
+      if (mounted.current) {
+        elementImage(next, image.mask)
+        setPendingSource({ id: active.id, source: next })
+      }
+    } catch (err) {
+      fail(err)
+    } finally {
+      setBusy('')
+    }
+  }
+  function acceptSource(shared: boolean) {
+    if (!pendingSource || !active || !entry?.image || pendingSource.id !== active.id) return
+    const { source } = pendingSource
+    const ids = shared
+      ? objects.filter((o) => doc.entries[o.id]?.image?.source.id === entry.image!.source.id).map((o) => o.id)
+      : [active.id]
+    try {
+      if (ids.some(locked)) throw Error('同源元素已锁定，可以仅更新当前物件')
+      patch(
+        ids,
+        (old, id) => {
+          const object = objects.find((o) => o.id === id)!
+          const previous = old.image!
+          const next = elementImage(source, previous.mask)
+          return reviseSubject(old, trimmedImage(previous, next, object))
+        },
+        shared ? '更新同源素材' : '更新当前素材',
+      )
+      setPendingSource(undefined)
+      opts.focus()
+    } catch (err) {
+      fail(err)
+    }
+  }
+  function trimmedImage(previous: ElementImage, next: ElementImage, o: SceneObject): ElementImage {
+    const image = { ...next, aligned: previous.aligned, floating: previous.floating }
+    image.registration = refitMask({ ...previous, fitted: undefined }, next, o)
+    if (previous.fitted) image.fitted = refitMask(previous, next, o)
+    return image
+  }
+  async function fromLayer(id: string, name: string) {
+    if (!link?.captureLayer) return
+    setBusy('读取图层…')
+    try {
+      const asset = await readLayer(id, name)
+      if (mounted.current) addElement([elementImage(asset)])
+    } catch (err) {
+      fail(err)
+    } finally {
+      setBusy('')
+    }
+  }
+  function extract(
+    asset = plate,
+    initial?: HTMLCanvasElement,
+    align = asset === plate && doc.background === 'plate' && !studioVisible,
+  ) {
+    if (!asset) return
+    end()
+    show()
+    setMask({ source: asset, initial, align })
+  }
+  function refine() {
+    const image = entry?.image
+    if (!active || !image) return
+    end()
+    show()
+    setMask({ source: image.source, image, id: active.id, align: false, initial: image.mask })
+  }
+  function applyMask(input: ElementImage, aligned: boolean, light = false) {
+    if (!mask || !camera) return
+    if (!mask.id) {
+      addElement([input], aligned, light)
+      return
+    }
+    const o = objects.find((o) => o.id === mask.id)
+    if (!o) throw Error('原物件已被移除')
+    const old = entryFor(doc, o.id).image
+    if (!old) throw Error('缺少图像来源')
+    const image = trimmedImage(old, input, o)
+    patch([o.id], (v) => reviseSubject(v, image), '修整元素蒙版')
+    end()
+  }
+  function setDepth(meters: number) {
+    if (!camera || !active) return
+    const transform = changeDepth(objects, active, camera, meters)
+    if (!transform) return notify('请指定相机有效范围内的深度', 'warning')
+    update({ object_id: active.id, transform }, '原位调整遮挡深度')
+    opts.focus()
+  }
+  function resize(meters: number) {
+    if (!measuredHeight || !active) return
+    const scale = active.transform.scale.map((n) => (n * meters) / measuredHeight)
+    if (scale.some((n) => !Number.isFinite(n) || n < 0.001 || n > 1000))
+      return notify('高度超出可用范围', 'warning')
+    const scaled = { ...active, transform: { ...active.transform, scale } }
+    const before = worldOf(objects)(active.id)
+    const after = worldOf(objects, [scaled])(active.id)
+    const anchor = elementSize(entry!.image!, active).base
+    const transform = toPosition(
+      objects.map((item) => (item.id === scaled.id ? scaled : item)),
+      scaled,
+      anchor.clone().applyMatrix4(before),
+      anchor.applyMatrix4(after),
+    )
+    update({ object_id: active.id, transform }, '按实物高度缩放')
+    opts.focus()
+  }
+  function alignContacts(contacts?: Pt[]) {
+    if (!active || !entry?.image || !camera) return
+    const original = entry.image
+    const fitted = contacts
+      ? fitSupport(original, active, camera, worldOf(objects)(active.id), contacts)
+      : undefined
+    if (contacts && !fitted) throw Error('支撑点无法与当前落点贴合，请选择靠近同一支撑面的两个点')
+    patch([active.id], (e) => ({ ...e, image: { ...original, fitted } }), '校准支撑点')
+  }
+  function fit() {
+    if (!entry?.image) return
+    const contacts = detectContacts(entry.image)
+    if (!contacts) return start('contacts')
+    try {
+      alignContacts(contacts)
+    } catch {
+      start('contacts')
+    }
+  }
+  function imagePoint(pt: Pt) {
+    if (!camera || !active || !entry?.image) return
+    const uv = pointOnCard(camera, active, entry.image, worldOf(objects)(active.id), pt)
+    return uv && { x: uv.x, y: 1 - uv.y }
+  }
+  function clickPoint(pt: Pt) {
+    if (!draw || !camera) return
+    if (draw === 'shade' || draw === 'unshade') return
+    const next = [...points, pt]
+    try {
+      const count = draw === 'place' || draw === 'ground' ? 1 : draw === 'aim' || draw === 'contacts' ? 2 : 3
+      if (next.length < count) {
+        if (!points.length && draw !== 'contacts') groundPoint(camera, pt)
+        return setPoints(next)
+      }
+      if (draw === 'aim') {
+        const { azimuth, elevation } = projectLight(camera, next[0], next[1], height)
+        if (active?.light && active.light.type !== 'point') setDirection(azimuth, elevation)
+        else {
+          const item = lightAt(objects, camera, 'directional')
+          const direction = aimLight([...objects, item.object], item.object, azimuth, elevation)
+          item.object.transform = direction.transform!
+          submit([item], '按原片影子添加平行光')
+        }
+      } else if (draw === 'contacts' && entry?.image && active) {
+        const matrix = worldOf(objects)(active.id)
+        const picked = next.map((p) => pointOnCard(camera, active, entry.image!, matrix, p))
+        if (!picked[0] || !picked[1]) throw Error('请在图像平面上点选两个支撑点')
+        alignContacts([picked[0], picked[1]])
+      } else if (draw === 'place' && active) {
+        const target =
+          (scene ? supportAt(scene, doc, camera, pt, active.id, opts.native) : null) ?? groundPoint(camera, pt)
+        const anchor = entry?.image ? elementSize(entry.image, active).base : new Vector3()
+        const origin = anchor.applyMatrix4(worldOf(objects)(active.id))
+        update({ object_id: active.id, transform: toPosition(objects, active, target, origin) }, '移动到落点')
+      } else if (draw !== 'contacts' && draw !== 'place' && draw !== 'protect' && draw !== 'restore') {
+        submit([drawSurface(objects, camera, draw, next)], '绘制' + surfaces[draw])
+      }
+      end()
+    } catch (err) {
+      setPoints([])
+      fail(err)
+    }
+  }
+  async function transfer(label: string, action: () => Promise<void>) {
+    if (busy || !link) return
+    if (session.hasUnsaved()) return notify('请等待场景保存完成', 'warning')
+    end()
+    opts.stop()
+    setBusy(label)
+    try {
+      await action()
+    } catch (err) {
+      fail(err)
+    } finally {
+      if (mounted.current) setBusy('')
+    }
+  }
+  async function send() {
+    if (!scene || !link || !frame || !id || busy || problem) return
+    if (!plate || frame.width !== plate.pixels.width || frame.height !== plate.pixels.height) {
+      return notify('相机画幅与当前画布不同，请先在匹配照片中应用当前画幅', 'warning')
+    }
+    if (session.hasUnsaved()) return notify('等待 3D 场景保存完成后再输出', 'warning')
+    opts.stop()
+    const controller = new AbortController()
+    abort.current = controller
+    let comp: ReturnType<typeof createCompositor> | undefined
+    setBusy('渲染合成通道…')
+    try {
+      comp = createCompositor()
+      await new Promise((r) => setTimeout(r, 34))
+      controller.signal.throwIfAborted()
+      const out = comp.render(scene, id, doc, {
+        side: Math.max(frame.width, frame.height),
+        split,
+        final: true,
+        layeredLight: true,
+        onlyShadows,
+        onlyLights,
+        native: opts.native,
+      })
+      const layers: LayerPass[] = []
+      let i = 0
+      for (const { canvas, ...meta } of out.layers) {
+        controller.signal.throwIfAborted()
+        setBusy('写入通道 ' + ++i + ' / ' + out.layers.length)
+        if (areaOf(canvas)) layers.push({ ...meta, blob: await canvasToPngBlob(canvas) })
+        canvas.width = 1
+      }
+      controller.signal.throwIfAborted()
+      if (!layers.length && onlyLights && !link.previousLights)
+        throw Error('没有新增补光。请勾选主体受光，并确认灯具方向和亮度。')
+      if (!layers.length && !(onlyShadows && link.previousShadows) && !(onlyLights && link.previousLights))
+        throw Error('没有可见输出，请检查物件的入镜、投影、接影与灯光开关')
+      link.commit({
+        document: { ...doc, split },
+        layers,
+        replace: link.replace,
+        revision: link.revision,
+        onlyShadows,
+        onlyLights,
+      })
+    } catch (err) {
+      if (!controller.signal.aborted) fail(err)
+    } finally {
+      comp?.dispose()
+      abort.current = null
+      setBusy('')
+    }
+  }
+  return {
+    doc,
+    scene,
+    jobs: bridge?.subjectJobs,
+    openSubject,
+    subjectTab,
+    subjectTool,
+    sampleSubject,
+    reviewing,
+    setReview,
+    imagePoint,
+    hasSun,
+    choose: select,
+    history,
+    step,
+    copy,
+    modify,
+    patch,
+    change,
+    active,
+    selected,
+    objects,
+    entry,
+    locked,
+    update,
+    draw,
+    points,
+    height,
+    setHeight,
+    radius,
+    setRadius,
+    clickPoint,
+    show,
+    reset,
+    start,
+    end,
+    preview,
+    activeView,
+    mode,
+    frame,
+    inspector,
+    setInspector,
+    menu,
+    setMenu,
+    problem,
+    setProblem,
+    mask,
+    setMask,
+    plate,
+    blocked,
+    panelOpen,
+    split,
+    setSplit,
+    onlyShadows,
+    onlyLights,
+    setOutput,
+    send,
+    busy,
+    cancel: () => abort.current?.abort(),
+    signal: !!abort.current,
+    makeGround,
+    studio,
+    addLight,
+    addProxy,
+    moveProxy,
+    setDirection,
+    lightAngles: link && active?.light ? lightAngles(objects, active.id) : undefined,
+    importImages,
+    openFile,
+    extract,
+    refine,
+    applyMask,
+    fit,
+    alignContacts,
+    fromLayer,
+    link,
+    native: opts.native,
+    refreshSource,
+    acceptSource,
+    pendingSource,
+    setPendingSource,
+    measuredHeight,
+    cameraDepth,
+    setDepth,
+    resize,
+    scope,
+    configure: (patch: Partial<CaptureScope>) => setScope((previous) => ({ ...previous, ...patch })),
+    transfer,
+    platePlacement,
+    plateOpacity,
+    setPlateOpacity,
+    flipPlate: () => setPlatePlacement((p) => (p === 'behind' ? 'front' : 'behind')),
+    focus: opts.focus,
+  }
+}
+export type CompositionTools = ReturnType<typeof useComposition>

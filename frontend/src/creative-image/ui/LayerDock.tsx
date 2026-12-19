@@ -338,6 +338,7 @@ export function LayerDock({
   onToggleSidecarPass,
   onRefuseAiLayer,
   onRegenerateAiLayer,
+  vfxInspector,
   onReedit3DLayer,
 }: {
   runningLayers?: ReadonlySet<string>
@@ -392,6 +393,7 @@ export function LayerDock({
   onToggleSidecarPass?: (pass: VfxSidecarPass | null) => void
   onRefuseAiLayer?: (layerId: string) => void
   onRegenerateAiLayer?: (layerId: string) => void
+  vfxInspector?: ReactNode
   onReedit3DLayer?: (layerId: string, layerName: string) => void
 }) {
   const thumbnails = useMemo(
@@ -399,6 +401,7 @@ export function LayerDock({
     [manifests, readThumbnail, getThumbnailCache],
   )
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set())
+  const [showProperties, setShowProperties] = useState(false)
   const [expanded3D, setExpanded3D] = useState<Set<string>>(() => new Set())
   const [editingNameID, setEditingNameID] = useState<string | null>(null)
   const [draftName, setDraftName] = useState('')
@@ -634,7 +637,15 @@ export function LayerDock({
         onCommit={onCommitDockWidth}
       />
 
-      <section
+      {vfxInspector && !transformDraft && !cropDraft && !editingMask && !adjustment && (
+        <div className="vf vf-tabs">
+          <button aria-pressed={!showProperties} onClick={() => setShowProperties(false)}>创作</button>
+          <button aria-pressed={showProperties} onClick={() => setShowProperties(true)}>属性</button>
+        </div>
+      )}
+      {vfxInspector && !showProperties && !transformDraft && !cropDraft && !editingMask && !adjustment ?
+        <section className="vf vf-inspector" style={{ flexBasis: (propsRatio * 100 + 6) + '%' }}>{vfxInspector}</section>
+      : <section
         className="cc-image-props"
         inert={busy}
         style={{ flexBasis: `${propsRatio * 100}%` }}
@@ -739,7 +750,7 @@ export function LayerDock({
             <p className="cc-image-hint">选中图层后在此调整偏移、色标与变换参数。</p>
           )}
         </div>
-      </section>
+      </section>}
 
       <SplitHandle
         orientation="horizontal"
@@ -1049,6 +1060,13 @@ export function LayerDock({
                     ) : (
                       <div style={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
                         <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{layer.name}</strong>
+                        {(vfxMeta?.kind === 'composite' || vfxMeta?.kind === '3d-shadow') && (
+                          <button type="button" className="vfx-layer-chip is-3d" disabled={!onReedit3DLayer}
+                            title="回到统一 3D 场景，定位关联物件并继续调整"
+                            onClick={(e) => { e.stopPropagation(); onReedit3DLayer?.(layer.id, layer.name) }}>
+                            回场景
+                          </button>
+                        )}
                         {vfxMeta?.kind === '3d-prop' && (
                           <button
                             type="button"
@@ -1067,43 +1085,19 @@ export function LayerDock({
                             3D {is3DOpen ? '▴' : '▾'}
                           </button>
                         )}
-                        {vfxMeta?.kind === 'ai-insert' && vfxMeta.needsRefuse && (
-                          <button
-                            type="button"
-                            className="vfx-layer-chip is-warn"
-                            title="道具位置已挪动，点击让地面影子重新对齐融合"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              onRefuseAiLayer?.(layer.id)
-                            }}
-                          >
-                            位置变了 · 重融
+                        {vfxMeta?.kind === 'ai-insert' && (
+                          <button type="button" className={'vfx-layer-chip ' + (vfxMeta.upstream3DChanged || vfxMeta.needsRefuse ? 'is-warn' : 'is-ai-subject')}
+                            title="取回这一版的范围和设定，基于当前合成继续修改"
+                            onClick={e => {e.stopPropagation(); setShowProperties(false); onRegenerateAiLayer?.(layer.id)}}>
+                            {vfxMeta.needsRefuse ? '移位 · 复核' : vfxMeta.upstream3DChanged ? '构图已改' : '再改'}
                           </button>
-                        )}
-                        {vfxMeta?.kind === 'ai-insert' && !vfxMeta.needsRefuse && vfxMeta.upstream3DChanged && (
-                          <button
-                            type="button"
-                            className="vfx-layer-chip is-warn"
-                            title="上游 3D 构图已更新，旧 AI 图层完好保留；点击按新构图重画"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              onRegenerateAiLayer?.(layer.id)
-                            }}
-                          >
-                            3D 已改 · 重画
-                          </button>
-                        )}
-                        {vfxMeta?.kind === 'ai-insert' && !vfxMeta.needsRefuse && !vfxMeta.upstream3DChanged && (
-                          <span className="vfx-layer-chip is-ai-subject" title="AI 生成的独立道具层，可自由移动、调色或加遮罩">
-                            AI 道具
-                          </span>
                         )}
                         {vfxMeta?.kind === 'ai-shadow' && (
                           vfxMeta.needsRefuse ? (
                             <button
                               type="button"
                               className="vfx-layer-chip is-warn"
-                              title="对应道具已挪动位置，点击重新融合地面光影"
+                              title="取回修改范围，重新预览光影"
                               onClick={(e) => {
                                 e.stopPropagation()
                                 if (vfxMeta.linkedSubjectLayerId) onRefuseAiLayer?.(vfxMeta.linkedSubjectLayerId)
@@ -1114,7 +1108,7 @@ export function LayerDock({
                           ) : (
                             <span
                               className="vfx-layer-chip is-dashed"
-                              title="自动拆出的独立地面影子与反光层，可单独开关或调透明度"
+                              title="估计接触影，可单独调节"
                             >
                               地面光影
                             </span>

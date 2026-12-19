@@ -1,0 +1,443 @@
+.cx .sx-title,
+.cx .sx-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  min-width: 0;
+}
+.cx .sx-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 6px 10px 6px 5px;
+  gap: 8px;
+  background: #1d1f24;
+  border-bottom: 1px solid var(--line-c);
+}
+.sx-head strong,
+.sx-readout strong,
+.sx-thumbs small,
+.sx-lamp span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sx-head button svg,
+.sx-entry button svg,
+.sx-title strong svg,
+.sx-options button svg,
+.sx-intro svg {
+  color: var(--glow);
+}
+.sx-title strong,
+.sx-intro {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.sx-title strong {
+  flex-shrink: 0;
+}
+.sx-entry {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  border: 1px solid #394944;
+  border-radius: 8px;
+  padding: 7px;
+  background: linear-gradient(130deg, #1e3130, #20262b 67%);
+}
+.sx-entry .sx-title button {
+  color: var(--glow);
+  background: #253b38;
+  border-radius: 5px;
+}
+.sx-entry .cx-row.cx-equal button {
+  border-color: #43504e;
+  background: #131f22;
+  gap: 4px;
+  font-weight: 500;
+  color: #e1ebe9;
+  min-height: 28px;
+}
+.sx-entry .cx-equal button svg:last-child {
+  width: 12px;
+  color: var(--dim);
+}
+.sx-entry small:empty {
+  display: none;
+}
+.cx .sx-tabs {
+  width: 100%;
+  display: flex;
+}
+.cx .sx-tabs > button {
+  flex: 1;
+  min-width: 0;
+  padding: 4px;
+  gap: 4px;
+  font-size: 11.5px;
+  min-height: 25px;
+}
+.cx .sx-tabs > button[aria-pressed='true'] {
+  box-shadow: 0 0 0 1px #42635e inset;
+  color: #b5ffea;
+}
+.cx-inspector section.sx-body {
+  gap: 9px;
+  padding: 10px;
+  border-bottom: none;
+}
+.sx-body .sx-top {
+  position: sticky;
+  top: 42px;
+  z-index: 2;
+  margin-bottom: 2px;
+  box-shadow: 0 0 0 6px #191a1e;
+}
+.cx-inspector .sx-body .sx-call {
+  margin-left: 0;
+}
+.sx-targets {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.sx-targets button {
+  border: 1px solid #3b4248;
+  background: #16191d;
+  font-size: 10.5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.sx-targets b {
+  color: var(--glow);
+  font-weight: 500;
+}
+.sx-entry .cx-equal button {
+  min-height: 27px;
+}
+.sx-hot:focus-within {
+  outline: 1px dashed #91e0c955;
+}
+.sx-body .sx-title > button,
+.sx-body .sx-download,
+.sx-readout .cx-row button {
+  padding: 3px 6px;
+  color: #c1c9ce;
+  font-size: 11px;
+  border: 1px solid #3b414a;
+  gap: 4px;
+}
+.cx .cx-row.cx-equal button.sx-commit,
+.sx-body .cx-primary {
+  color: #0e2923;
+  background: var(--glow);
+  font-weight: 600;
+}
+.sx-body .sx-adjust {
+  min-height: 22px;
+}
+.sx-body .sx-adjust output {
+  min-width: 39px;
+  text-align: right;
+}
+.sx-body .sx-adjust span {
+  width: 49px;
+  white-space: nowrap;
+}
+.cx .sx-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+}
+.sx-box {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 150px;
+  overflow: hidden;
+  border: 1px solid #333940;
+  border-radius: 7px;
+  background: #101216;
+}
+.sx-box > span {
+  position: absolute;
+  bottom: 4px;
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  color: #acb5c1;
+  pointer-events: none;
+}
+.sx-box > img,
+.sx-box > canvas {
+  width: 100%;
+  height: 121px;
+  margin-bottom: 17px;
+  object-fit: contain;
+  min-width: 0;
+  user-select: none;
+}
+.sx-box.sx-spin {
+  cursor: grab;
+  touch-action: none;
+  background: radial-gradient(ellipse at center, #253338, #101214 78%);
+}
+.sx-box.sx-spin:active {
+  cursor: grabbing;
+}
+.sx-pins {
+  container-type: size;
+  padding: 9px 9px 22px;
+  touch-action: none;
+}
+.sx-hot {
+  position: relative;
+  cursor: crosshair;
+}
+.sx-hot > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.sx-pins .sx-hot > button,
+.sx-pins .sx-hot > i {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  touch-action: none;
+}
+.sx-pins .sx-hot > button {
+  min-height: 16px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: move;
+  color: #fff;
+  background: #162422;
+  border: 1px solid var(--glow);
+  box-shadow: 0 1px 4px #0007;
+}
+.sx-pins .sx-hot > button[aria-pressed='true'] {
+  background: #a9ffe5;
+  color: #132222;
+}
+.sx-pins .sx-hot > i {
+  border: 1px dashed #b9ffed;
+  background: #61deb228;
+  pointer-events: none;
+}
+.sx-body :is(.sx-warning, [role='alert']) {
+  overflow-wrap: anywhere;
+  color: #ffcd95;
+  background: #3d3024a1;
+  border-radius: 5px;
+  padding: 6px;
+}
+.sx-lamps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sx-lamp {
+  background: #111316;
+  border: 1px solid #32353b;
+  border-radius: 5px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 6px;
+  min-width: 0;
+}
+.sx-lamp:has(input:checked) {
+  border-color: #38514d;
+  background: #172322;
+}
+.sx-lamp .cx-check {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  cursor: pointer;
+  color: #d8dde4;
+}
+.sx-lamp i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+}
+.sx-lamp label + label {
+  width: 44%;
+  gap: 3px;
+}
+.sx-lamp output {
+  font-size: 11px;
+  width: 34px;
+  text-align: right;
+}
+.sx-readout {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #111316;
+  border-radius: 6px;
+  padding: 6px;
+  min-width: 0;
+}
+.sx-readout canvas {
+  width: 33%;
+  height: 72px;
+  object-fit: contain;
+}
+.sx-readout > div {
+  flex: 1;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.sx-readout .cx-row {
+  gap: 4px;
+}
+.sx-readout small {
+  font-size: 10px;
+}
+.sx-body p svg {
+  vertical-align: middle;
+}
+.sx-job {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  border-radius: 7px;
+  padding: 8px;
+  background: #14191e;
+  border: 1px solid #40504f;
+}
+.sx-job strong {
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.sx-body .sx-job .sx-box {
+  height: 125px;
+}
+.sx-job .sx-box > :is(canvas, img) {
+  height: 94px;
+}
+.sx-body .sx-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.sx-prompts button {
+  font-size: 11px;
+  padding: 4px;
+  color: #b4c9c4;
+  background: #212d2e;
+}
+.sx-body textarea {
+  min-height: 80px;
+  resize: vertical;
+  border: 1px solid #3a404a;
+  font-family: inherit;
+  line-height: 1.6;
+  font-size: 12px;
+  color: #e0e6ec;
+  background: #121418;
+  border-radius: 7px;
+  padding: 8px;
+  width: 100%;
+}
+.sx-body textarea:focus {
+  outline: none;
+  border-color: #62877d;
+}
+.sx-thumbs {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  min-height: 108px;
+}
+.sx-thumbs > div {
+  flex: 1;
+  min-width: 75px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: stretch;
+}
+.sx-thumbs img {
+  width: 100%;
+  object-fit: contain;
+  background: #111418;
+  border-radius: 6px;
+  height: 85px;
+}
+.sx-thumbs small {
+  text-align: center;
+}
+.sx-body .sx-call {
+  align-items: flex-start;
+  gap: 7px;
+  line-height: 1.55;
+  padding: 6px;
+  background: #101215;
+  border-radius: 5px;
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.sx-call input {
+  margin-top: 2px !important;
+}
+.sx-call:has(input:checked) {
+  color: #ccede4;
+}
+.sx-body pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  background: #13171b;
+  padding: 6px;
+  border-radius: 5px;
+}
+.sx-body .sx-note {
+  color: #dbe0e9;
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.sx-running {
+  color: var(--glow);
+  font-size: 12px;
+}
+.sx-running:before {
+  content: '';
+  margin-right: 6px;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 100%;
+  background: currentColor;
+}
+
+.sx-catch {
+  font-size: 11.5px;
+  color: var(--muted);
+  border: 1px solid var(--line-c);
+  border-radius: 6px;
+  padding: 0 8px;
+}
+.sx-catch .cx-check {
+  padding: 5px 0;
+  overflow-wrap: anywhere;
+}
+.sx-catch p {
+  margin: 5px 0 8px;
+}

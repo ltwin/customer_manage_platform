@@ -70,7 +70,7 @@ export function makeInitialSceneDoc(): { doc: AnyObj; revisions: AnyObj[] } {
     {
       id: DEMO_SCENE_OBJ.cameraMain,
       kind: 'camera',
-      name: '主合成机位 · 50mm',
+      name: '参考机位 · 估算',
       parent_id: null,
       order: 100,
       transform: transform([0, 0.58, 4.6], eulerQuat(4.0, 0, 0)),
@@ -98,7 +98,7 @@ export function makeInitialSceneDoc(): { doc: AnyObj; revisions: AnyObj[] } {
     {
       id: DEMO_SCENE_OBJ.groupRight,
       kind: 'group',
-      name: '右侧街灯与邦布粗模（AI 构图参考）',
+      name: '蓝白街灯',
       parent_id: null,
       order: 200,
       transform: transform([1.28, 0, -0.55]),
@@ -166,10 +166,20 @@ export function makeInitialSceneDoc(): { doc: AnyObj; revisions: AnyObj[] } {
       material_slots: mat('#9bb0c6', { metalness: 0.5, roughness: 0.35, emissive: '#2998e6', emissive_intensity: 0.65 }),
     },
     {
+      id: DEMO_SCENE_OBJ.mascot,
+      kind: 'group',
+      name: '机械邦布',
+      parent_id: null,
+      order: 250,
+      transform: transform([1.28, 0, -0.55]),
+      visible: true,
+      locked: false,
+    },
+    {
       id: 'sobj_CgDemoMascotBody0001',
       kind: 'primitive',
       name: '机械邦布粗模 · 躯干',
-      parent_id: DEMO_SCENE_OBJ.groupRight,
+      parent_id: DEMO_SCENE_OBJ.mascot,
       order: 140,
       transform: transform([-0.34, 0, 0.32], eulerQuat(0, -18, 0)),
       visible: true,
@@ -184,7 +194,7 @@ export function makeInitialSceneDoc(): { doc: AnyObj; revisions: AnyObj[] } {
       id: 'sobj_CgDemoMascotHead0001',
       kind: 'primitive',
       name: '机械邦布粗模 · 头部',
-      parent_id: DEMO_SCENE_OBJ.groupRight,
+      parent_id: DEMO_SCENE_OBJ.mascot,
       order: 150,
       transform: transform([-0.34, 0.38, 0.32]),
       visible: true,
@@ -199,7 +209,7 @@ export function makeInitialSceneDoc(): { doc: AnyObj; revisions: AnyObj[] } {
       id: 'sobj_CgDemoMascotEarL0001',
       kind: 'primitive',
       name: '机械邦布粗模 · 左耳',
-      parent_id: DEMO_SCENE_OBJ.groupRight,
+      parent_id: DEMO_SCENE_OBJ.mascot,
       order: 160,
       transform: transform([-0.42, 0.68, 0.32], eulerQuat(0, 0, 12)),
       visible: true,
@@ -214,7 +224,7 @@ export function makeInitialSceneDoc(): { doc: AnyObj; revisions: AnyObj[] } {
       id: 'sobj_CgDemoMascotEarR0001',
       kind: 'primitive',
       name: '机械邦布粗模 · 右耳',
-      parent_id: DEMO_SCENE_OBJ.groupRight,
+      parent_id: DEMO_SCENE_OBJ.mascot,
       order: 170,
       transform: transform([-0.26, 0.68, 0.32], eulerQuat(0, 0, -12)),
       visible: true,
@@ -516,7 +526,7 @@ export function makeBlankSceneDoc(
     {
       id: DEMO_SCENE_OBJ.cameraMain,
       kind: 'camera',
-      name: '主合成机位 · 50mm',
+      name: '参考机位 · 估算',
       parent_id: null,
       order: 100,
       transform: transform([0, 0.9, 4.4], eulerQuat(0, 0, 0)),
@@ -529,7 +539,7 @@ export function makeBlankSceneDoc(
         near: 0.1,
         far: 1000,
         label: '匹配照片主镜',
-        depth_of_field: true,
+        depth_of_field: false,
         f_stop: 2.0,
         focus: 4.4,
         focus_object_id: '',
@@ -540,9 +550,9 @@ export function makeBlankSceneDoc(
       },
     },
     {
-      id: 'sobj_CgFreeStarterBlock01',
+      id: DEMO_SCENE_OBJ.starter,
       kind: 'primitive',
-      name: '占位参考体（按 Shift+A 添加更多物件）',
+      name: '构图方块',
       parent_id: null,
       order: 200,
       transform: transform([0, 0, 0]),
@@ -669,6 +679,7 @@ export function applyDemoSceneOps(
   doc: AnyObj,
   ops: AnyObj[],
   nextRev: string,
+  revisions: AnyObj[] = [],
 ): { nextDoc: AnyObj; changed_units: string[]; removed_units: string[] } {
   const next = clone(doc)
   const changed = new Set<string>()
@@ -689,7 +700,38 @@ export function applyDemoSceneOps(
   }
 
   for (const op of ops) {
-    if (op.op === 'rename' && typeof op.title === 'string') {
+    if (op.op === 'restore_units') {
+      // SceneEditor undoes one confirmed edit by restoring only its units.
+      // In particular a camera pose and its optics live in different units.
+      const source = revisions.find(r => r.revision === op.from_revision)
+      if (!source) throw new Error('找不到要恢复的场景版本')
+      for (const unit of op.units ?? []) {
+        const [, id, content] = /^object:([^:]+)(:content)?$/.exec(unit) ?? []
+        if (id) {
+          const old = source.scene.objects.find((o: AnyObj) => o.id === id)
+          const current = find(id)
+          if (!old) {
+            next.scene.objects = next.scene.objects.filter((o: AnyObj) => o.id !== id)
+            delete next.unit_revs[unit]
+            removed.add(unit)
+            continue
+          }
+          if (!current) next.scene.objects.push(clone(old))
+          else {
+            const keys = content
+              ? ['primitive', 'model', 'material_slots', 'light', 'camera', 'volume', 'pose']
+              : ['name', 'transform', 'visible', 'locked']
+            for (const key of keys) {
+              if (old[key] === undefined) delete current[key]
+              else current[key] = clone(old[key])
+            }
+          }
+        } else if (['environment', 'render', 'timeline'].includes(unit)) {
+          next.scene[unit] = clone(source.scene[unit])
+        }
+        changed.add(unit)
+      }
+    } else if (op.op === 'rename' && typeof op.title === 'string') {
       next.title = op.title
       changed.add('title')
     } else if (op.op === 'set_environment') {
