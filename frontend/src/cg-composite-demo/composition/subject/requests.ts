@@ -3,31 +3,17 @@ import type { EvaluatedScene } from '../../../creative-scene/api.ts'
 import { worldOf } from '../../../creative-scene/state/world.ts'
 import { closestNb3AspectRatio, newCanvas } from '../../shotImages.ts'
 import { isLit, castsFor, renderables, entryFor, type ElementImage, type Composition } from '../document.ts'
+import { effectiveLights } from '../lightGroups.ts'
 import { sceneLights } from '../light.ts'
 import { elementGeometry } from '../geometry.ts'
 import { readSilhouette, fitVolume } from './field.ts'
 import { alignedNormal, rawPixels } from './normal.ts'
-import { verifyTools, type Plan } from './contract.ts'
 import type { Scope } from './tools.ts'
 
 const round = (v: number) => +v.toFixed(3)
-function preview(image: ElementImage) {
-  const { pixels } = image
-  const scale = Math.min(1, 640 / Math.max(pixels.width, pixels.height))
-  const out = newCanvas(
-    Math.max(1, Math.round(scale * pixels.width)),
-    Math.max(1, Math.round(scale * pixels.height)),
-  )
-  const ctx = out.getContext('2d')!
-  ctx.fillStyle = '#292d34'
-  ctx.fillRect(0, 0, out.width, out.height)
-  ctx.drawImage(pixels, 0, 0, out.width, out.height)
-  return out.toDataURL('image/jpeg', 0.92)
-}
-
 // The UI and the provider must agree on aliases, even with hidden groups.
 export function subjectScope(scene: EvaluatedScene, doc: Composition, ids: string[]) {
-  const emitters = sceneLights(scene)
+  const emitters = effectiveLights(doc, sceneLights(scene))
   const catchers = renderables(scene.objects).filter(
     (o) => entryFor(doc, o.id).flags.receive && !ids.includes(o.id),
   )
@@ -83,6 +69,7 @@ export function inspectSubjects(scene: EvaluatedScene, doc: Composition, ids: st
         relief: s?.relief ?? 1,
         flipX: !!s?.flipX,
         flipY: !!s?.flipY,
+        selfOcclusion: s?.selfOcclusion ?? 0,
         lights: emitters.map((l, i) => {
           const axis = l.spec.type === 'directional' ? l.axis.clone() : l.at.clone().sub(center)
           const d = Math.max(0.01, axis.length(), l.size)
@@ -114,36 +101,11 @@ export function inspectSubjects(scene: EvaluatedScene, doc: Composition, ids: st
       shadows: spec.cast_shadow,
     })),
   }
-  return { scope, context, images: scope.subjects.map((s) => preview(s.entry.image!)) }
+  return { scope, context }
 }
 
 export type SubjectReport = ReturnType<typeof inspectSubjects>
-export async function planSubjects(
-  { scope, context, images }: SubjectReport,
-  request: string,
-  signal: AbortSignal,
-): Promise<Plan> {
-  const r = await fetch('/__cg-demo/subject/plan', {
-    method: 'POST',
-    signal,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ images, context, request, confirm: true }),
-  })
-  const reply = await r.json()
-  if (!r.ok) throw Error(typeof reply?.error === 'string' ? reply.error : '助手未返回有效的建议')
-  return {
-    tools: verifyTools(
-      reply.tools,
-      scope.subjects.map((s) => s.alias),
-      scope.lights.map((l) => l.alias),
-      scope.receivers?.map((r) => r.alias),
-    ),
-    note: typeof reply.note === 'string' ? reply.note : '',
-  }
-}
 
-// Choose an exact supported ratio. Pad instead of stretching a custom crop.
-// Keep the rectangle so 1K provider variants can be resampled back to the UVs.
 export function normalRequest(image: ElementImage) {
   const { pixels } = image
   const aspectRatio = closestNb3AspectRatio(pixels.width, pixels.height)

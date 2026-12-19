@@ -5,9 +5,13 @@ import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { createServer } from 'vite'
 
-export async function openDemo(t) {
+export async function openDemo(t, config = {}) {
   const cacheDir = await mkdtemp(join(tmpdir(), 'cg-composite-'))
-  const server = await createServer({ cacheDir, server: { host: '127.0.0.1', port: 0, strictPort: true } })
+  const server = await createServer({
+    ...config,
+    cacheDir,
+    server: { host: '127.0.0.1', port: 0, strictPort: true },
+  })
   t.after(async () => {
     await server.close()
     await rm(cacheDir, { recursive: true, force: true })

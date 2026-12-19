@@ -9,6 +9,7 @@ import {
   ImagePlus,
   Layers,
   Lightbulb,
+  Link2,
   MousePointer2,
   PanelLeft,
   Plus,
@@ -24,6 +25,9 @@ import { lightLabels } from '../../creative-scene/editing.ts'
 import { surfaces } from './commands.ts'
 import type { Split, ViewMode } from './renderer.ts'
 import './composite.css'
+import { UpdateMenu } from './Links.tsx'
+import { canSync } from './passGraph.ts'
+import { OutputScope } from './LightControls.tsx'
 
 function Menu({
   id,
@@ -54,17 +58,30 @@ function Menu({
     return () => window.removeEventListener('pointerdown', outside, true)
   }, [setMenu, open])
   return (
-    <div ref={ref} className="cx-pop">
+    <div ref={ref} className={'cx-pop' + (id === 'sync' ? ' lk-toggle' : '')}>
       <button aria-expanded={open} aria-label={title} title={title} onClick={() => c.setMenu(open ? '' : id)}>
         {icon}
         {!split && title}
+        {id === 'sync' && c.updates.some(canSync) && (
+          <span aria-hidden="true" className="lk-count">
+            {c.updates.filter(canSync).length}
+          </span>
+        )}
         <ChevronDown />
       </button>
       {open && <div className={'cx-dropdown' + (right ? ' at-end' : '')}>{children}</div>}
     </div>
   )
 }
-export function QuickTools({ c, match, canMatch }: { c: CompositionTools; match: () => void; canMatch: boolean }) {
+export function QuickTools({
+  c,
+  match,
+  canMatch,
+}: {
+  c: CompositionTools
+  match: () => void
+  canMatch: boolean
+}) {
   const picker = useRef<HTMLInputElement>(null)
   const extractPicker = useRef<HTMLInputElement>(null)
   return (
@@ -207,9 +224,22 @@ export function QuickTools({ c, match, canMatch }: { c: CompositionTools; match:
     </div>
   )
 }
-export function Output({ c, pending, advanced }: { c: CompositionTools; pending: boolean; advanced: ReactNode }) {
+export function Output({
+  c,
+  pending,
+  advanced,
+}: {
+  c: CompositionTools
+  pending: boolean
+  advanced: ReactNode
+}) {
   return (
     <div className="cx-row cx-outputs">
+      {c.updates.length > 0 && (
+        <Menu c={c} right id="sync" title={'联动 · ' + c.updates.filter(canSync).length} icon={<Link2 />}>
+          <UpdateMenu c={c} />
+        </Menu>
+      )}
       <Menu c={c} right id="advanced" title="单件与 AI 选项" icon={<PanelLeft />}>
         {advanced}
       </Menu>
@@ -223,7 +253,9 @@ export function Output({ c, pending, advanced }: { c: CompositionTools; pending:
           {c.onlyShadows
             ? '回传阴影'
             : c.onlyLights
-              ? '回传补光'
+              ? c.target
+                ? '更新指定补光'
+                : '回传补光'
               : c.link?.replace.length
                 ? '更新 2D 图层'
                 : '分层回传 2D'}
@@ -253,6 +285,7 @@ export function Output({ c, pending, advanced }: { c: CompositionTools; pending:
             [
               ['combined', '合并灯光'],
               ['light', '按灯光拆分'],
+              ['group', '按灯组拆分'],
               ['object', '按投影物件拆分'],
             ] as [Split, string][]
           ).map(([k, n]) => (
@@ -261,10 +294,23 @@ export function Output({ c, pending, advanced }: { c: CompositionTools; pending:
               {n}
             </button>
           ))}
-          <small>
-            按物件保留图层。补光、接触影和投射影单独输出，空通道会略过。按灯光拆分时也拆分补光。更新时隐藏旧版，可在
-            2D 撤销。只更新一类通道时会保留其他图层。
-          </small>
+          {!!c.updates.length &&
+            !c.onlyLights &&
+            !c.onlyShadows &&
+            c.split === (c.doc.split ?? 'combined') && (
+              <label className="cx-check">
+                <input type="checkbox" checked={c.rebuild} onChange={(e) => c.setRebuild(e.target.checked)} />
+                重新分层回传
+              </label>
+            )}
+          {c.syncDefault ? (
+            <small>只同步已关联的动态层，保留 2D 参数和蒙版。新增通道请选「重新分层回传」。</small>
+          ) : (
+            <>
+              <OutputScope c={c} />
+              <small>首次回传建立动态关联。重新分层或指定通道回传会隐藏旧版，可在 2D 撤销。</small>
+            </>
+          )}
         </Menu>
       </div>
     </div>
@@ -300,6 +346,7 @@ export function CompositeViews({
         ).map(([k, title]) => (
           <button
             key={k}
+            title={k === 'guides' ? '预览几何形体。启停模型请在主体光影中操作。' : undefined}
             aria-pressed={!!c.activeView && c.mode === k}
             onClick={() => {
               c.end()

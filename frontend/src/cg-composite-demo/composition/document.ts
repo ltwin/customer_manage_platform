@@ -1,3 +1,6 @@
+import type { PassReceipt } from './passGraph.ts'
+import type { PreviousPass } from './delivery.ts'
+import type { LightGroup } from './lightGroups.ts'
 import { shownIn } from '../../creative-scene/objects/shadowBudget.ts'
 import type { SceneObject } from '../../creative-scene/api.ts'
 import type { Pt } from '../camera/match.ts'
@@ -13,6 +16,7 @@ export type Source = {
   title: string
   pixels: HTMLCanvasElement
   fromLayer?: string
+  fromReference?: string
   layerVersion?: string
 }
 export type Registration = { local: Float32Array; width: number; height: number }
@@ -41,12 +45,14 @@ export type Entry = {
   // user's shape and source pixels remain on its owner, never on this link.
   fittedProxy?: { width: number; height: number; depth: number }
   // Per-object overrides. Unlisted lights keep their defaults, including new lights.
+  geometryWeights?: Record<string, number>
   litBy?: Record<string, boolean>
   castsFor?: Record<string, boolean>
 }
-export type Stroke = { points: Pt[]; radius: number; erase: boolean }
-export type Split = 'combined' | 'light' | 'object'
+export type Stroke = { points: Pt[]; radius: number; erase: boolean; softness?: number; opacity?: number }
+export type Split = 'combined' | 'light' | 'object' | 'group'
 export type Composition = {
+  groups?: LightGroup[]
   split?: Split
   entries: Record<string, Entry>
   strength: number
@@ -55,19 +61,27 @@ export type Composition = {
   background: 'plate' | 'sky'
 }
 export type LayerPass = {
+  receipt?: PassReceipt
+  layerId?: string
   name: string
   blob: Blob
   shadow: boolean
   illumination?: boolean
   objectId?: string
   lightId?: string
+  groupId?: string
+  members?: string[]
   key: string
 }
 export type CompositeResult = {
+  // Optional acknowledgement from the native 2D transaction.
+  settled?: (result: { ids: string[] } | { error: unknown }) => void
+  sync?: { skipped: number; checked: number; unchanged: { id: string; receipt: PassReceipt }[] }
   document: Composition
   layers: LayerPass[]
   replace: string[]
   revision?: string
+  hideIds?: string[]
   onlyShadows: boolean
   onlyLights?: boolean
 }
@@ -79,6 +93,12 @@ export type CompositionBridge = {
   captureLayer?: (id: string) => Promise<string>
   focusId?: string
   replace: string[]
+  inspect?: (report: import('./passGraph.ts').Inspection) => void
+  previous?: PreviousPass[]
+  autoSync?: boolean
+  setAutoSync?: (value: boolean) => void
+  refresh?: string
+  focusPass?: string
   previousShadows?: number
   previousLights?: number
   revision?: string
@@ -146,7 +166,7 @@ export function shadowSet(surfaces: readonly { object: SceneObject; entry: Entry
 }
 export function duplicateEntries(doc: Composition, mapping: Map<string, string>) {
   const entries = { ...doc.entries }
-  const copyLinks = <T extends boolean | number>(values?: Record<string, T>) => {
+  const copyLinks = <T>(values?: Record<string, T>) => {
     if (!values) return
     const next = { ...values }
     for (const [from, to] of mapping) if (from in values) next[to] = values[from]
@@ -162,15 +182,21 @@ export function duplicateEntries(doc: Composition, mapping: Map<string, string>)
         ? {
             ...e.subject,
             weights: copyLinks(e.subject.weights),
+            lampMasks: copyLinks(e.subject.lampMasks),
             skipReceivers: e.subject.skipReceivers?.map((id) => mapping.get(id) ?? id),
           }
         : undefined,
       proxyFor: e.proxyFor ? (mapping.get(e.proxyFor) ?? e.proxyFor) : undefined,
+      geometryWeights: copyLinks(e.geometryWeights),
       litBy: copyLinks(e.litBy),
       castsFor: copyLinks(e.castsFor),
     }
   }
-  return { ...doc, entries }
+  const groups = doc.groups?.map((g) => ({
+    ...g,
+    lights: [...new Set(g.lights.flatMap((id) => (mapping.has(id) ? [id, mapping.get(id)!] : [id])))],
+  }))
+  return groups ? { ...doc, groups, entries } : { ...doc, entries }
 }
 export const appliesToImage = (o: SceneObject) => o.kind === 'primitive' || o.kind === 'model_instance'
 export function sceneForGeometry<T extends { objects: SceneObject[] }>(scene: T, doc: Composition): T {

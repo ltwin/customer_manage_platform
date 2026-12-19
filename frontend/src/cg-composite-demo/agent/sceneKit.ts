@@ -1,0 +1,468 @@
+import type { ObjectUpdate, SceneObject } from '../../creative-scene/api.ts'
+import { Euler, Quaternion, Vector3 } from 'three'
+import { worldOf } from '../../creative-scene/state/world.ts'
+import { elementHeight } from '../composition/geometry.ts'
+import type { SceneModel } from '../../creative-scene/models/cache.ts'
+import type { MatchPanelState } from '../camera/useMatch.ts'
+import { readLens } from '../camera/match.ts'
+import type { CompositionTools } from '../composition/useComposition.ts'
+import type { SceneCompositeBridge } from '../vfxTypes.ts'
+import { proxyAction, proxyContext, inspectProxy } from './proxyTools.ts'
+import { lightTools } from './lightTools.ts'
+import { axisSummary } from '../composition/subject/orientation.ts'
+import { entryFor, appliesToImage, renderables } from '../composition/document.ts'
+import { lightAngles } from '../composition/commands.ts'
+import { createCompositor, paintFrame } from '../composition/renderer.ts'
+import { elementImage, predictMask, source } from '../composition/media.ts'
+import { sceneLights } from '../composition/light.ts'
+import { runTools, withNormal, type Scope } from '../composition/subject/tools.ts'
+import { verifyTools } from '../composition/subject/contract.ts'
+import { normalRequest } from '../composition/subject/requests.ts'
+import { currentMap } from '../composition/subject/useSubjectJobs.ts'
+import { fitVolume, readSilhouette } from '../composition/subject/field.ts'
+import { captureChannelAStructure } from '../scene3dPasses.ts'
+import { newCanvas } from '../shotImages.ts'
+import { addGeometry, alignCamera, editLight, editObject } from './sceneOps.ts'
+import { materials } from './references.ts'
+import { bool, choice, keys, point, string, type Args } from './args.ts'
+import { until, type EditorHost, type Kit, type Session } from './host.ts'
+
+export type SceneInputs = {
+  c: CompositionTools
+  bridge: SceneCompositeBridge
+  models: Record<string, SceneModel>
+  cameraId: string
+  revision?: string
+  frame: number
+  match?: MatchPanelState
+  readOnly: boolean
+  saved: () => boolean
+  update: (updates: ObjectUpdate[], label: string) => void
+}
+
+function findObject(host: EditorHost, c: CompositionTools, key: unknown, write = false) {
+  const o = c.objects.find((o) => host.id('o', o.id) === key)
+  if (!o) throw Error('对象已不存在或不在当前工程，请重新读取')
+  if (write && c.locked(o.id)) throw Error('对象已锁定，请保留手动设置')
+  return o
+}
+function subjectActions(p: SceneInputs, host: EditorHost, tool: string, a: Args) {
+  const { c } = p
+  const subject = findObject(host, c, a.subject, true)
+  const entry = c.doc.entries[subject.id]
+  if (!entry?.image) throw Error('请选择图像主体')
+  const scope: Scope = {
+    subjects: [{ id: subject.id, name: subject.name, alias: host.id('o', subject.id), entry }],
+    lights: sceneLights(c.scene!).map((l) => ({ id: l.id, name: l.name, alias: host.id('o', l.id) })),
+    receivers: renderables(c.objects)
+      .filter((o) => entryFor(c.doc, o.id).flags.receive && o.id !== subject.id)
+      .map((o) => ({ id: o.id, name: o.name, alias: host.id('o', o.id) })),
+  }
+  if (
+    tool === 'set_shadow' &&
+    a.mode === 'linked' &&
+    !c.objects.some((o) => c.doc.entries[o.id]?.proxyFor === subject.id && !c.doc.entries[o.id]?.fittedProxy)
+  )
+    throw Error('还没有附加的手工代理')
+  const { version: _version, ...args } = a
+  const actions = verifyTools(
+    [{ name: tool, args }],
+    scope.subjects.map((s) => s.alias),
+    scope.lights.map((l) => l.alias),
+    scope.receivers?.map((r) => r.alias),
+  )
+  const next = runTools(c.doc, scope, actions, c.locked)
+  if (next.changed) c.change(next.document, '助手 · 主体光影')
+  c.choose([subject.id])
+  c.show()
+  return { subject: a.subject, updated: next.changed }
+}
+
+async function normalAction(p: SceneInputs, tool: string, a: Args, session: Session) {
+  keys(a, 'subject')
+  const { c } = p
+  const o = findObject(session.host, c, a.subject, true)
+  const entry = c.doc.entries[o.id]
+  const jobs = c.jobs!
+  if (!entry?.image) throw Error('请选择图像主体')
+  const task = jobs.tasks[o.id]
+  if (tool === 'apply_normal') {
+    if (!task?.candidate || !currentMap(task, entry)) throw Error('没有适用于这一版素材的法线候选')
+    const candidate = task.candidate
+    await session.confirm({
+      title: '将这张法线用于主体受光',
+      detail: axisSummary(candidate.map.orientation) + '。将应用当前候选的方向设置，可在物件属性中修改。',
+      images: [{ src: candidate.map.pixels.toDataURL(), label: '法线候选' }],
+      options: ['采用法线'],
+    })
+    await session.beforeWrite()
+    c.patch([o.id], (e) => withNormal(e, candidate.map, task.axes), '助手 · 采用主体法线')
+    jobs.clear(o.id)
+    c.show()
+    return { subject: a.subject, status: '已采用' }
+  }
+  if (task) throw Error('此主体已有法线任务或候选，请处理后再试')
+  const request = normalRequest(entry.image)
+  const { input } = request
+  await session.confirm({
+    title: '生成 1 张 NB3 法线',
+    detail: '仅发送这份裁片与蒙版到 RunningHub，可能计费，金额未知。生成后仍需采用。',
+    images: [
+      { src: input.baseImageDataUrl, label: '主体裁片' },
+      { src: input.maskImageDataUrl, label: '蒙版' },
+    ],
+    options: ['确认生成 1 张法线'],
+    paid: true,
+  })
+  await session.beforeWrite()
+  const result = await jobs.execute(o.id, entry, undefined, request)
+  if (!result) throw Error('法线未完成，请查看任务状态，不要重复提交')
+  return {
+    subject: a.subject,
+    status: '待采用',
+    flat: result.stats.flat,
+    orientation: result.map.orientation,
+  }
+}
+
+async function extractImage(p: SceneInputs, a: Args, session: Session) {
+  keys(a, 'source', 'point', 'target', 'placement')
+  const { c } = p
+  const from = choice(a, 'source', ['selection', 'point', 'portrait', 'layer', 'reference'])
+  const placement = choice(a, 'placement', ['free', 'block', 'relight'])
+  const plate = c.plate!
+  async function prepare() {
+    if (from === 'reference') {
+      if (placement !== 'free') throw Error('外部参考请独立摆放')
+      const refs = materials(session.host, p.bridge.workspace)
+      const alias = string(a, 'target')
+      const fromReference = refs.native(alias)
+      // Retain the same source identity for multiple masks from one photo,
+      // just like elements extracted by hand from a single layer.
+      const previous = Object.values(c.doc.entries).find(
+        (e) => e.image?.source.fromReference === fromReference,
+      )
+      const asset = previous?.image?.source ?? {
+        ...source(await refs.image(alias), '素材 ' + alias),
+        fromReference,
+      }
+      return elementImage(
+        asset,
+        a.point === undefined ? undefined : await predictMask(asset.pixels, point(a.point), session.signal),
+      )
+    }
+    if (from === 'layer') {
+      const layer = c.link?.layers?.find((l) => session.host.id('i', l.id) === a.target)
+      if (!layer) throw Error('来源图层不可读')
+      const asset = await c.readLayer(layer.id, layer.name)
+      return elementImage(
+        asset,
+        a.point === undefined ? undefined : await predictMask(asset.pixels, point(a.point), session.signal),
+      )
+    }
+    if (a.target !== undefined || (from !== 'point' && a.point !== undefined))
+      throw Error('原片点选请仅提供 point，选区或人像提取无需目标编号和坐标')
+    const mask =
+      from === 'selection'
+        ? c.link?.selection
+        : await predictMask(plate.pixels, from === 'point' ? point(a.point) : undefined, session.signal)
+    if (!mask) throw Error('请先在 2D 圈选或指定点选位置')
+    return elementImage(plate, mask)
+  }
+  const next = await prepare()
+  await session.beforeWrite()
+  const ids = c.addElement([next], placement !== 'free', placement === 'relight')
+  if (!ids?.length) throw Error('未能放置主体')
+  return { subject: session.host.id('o', ids[0]), placement }
+}
+
+export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
+  const { c, bridge, match } = p
+  const { workspace } = bridge
+  const lighting = lightTools(c, host)
+  const id = (key: string) => host.id('o', key)
+  const get = (alias: unknown, write = true) => findObject(host, c, alias, write)
+  const refs = materials(host, workspace)
+  const selected = c.selected.map(id)
+  const scope = () =>
+    ['3D 场景', selected.length ? '已选 ' + selected.join('、') : '全景', match && '机位预览']
+      .filter(Boolean)
+      .join(' · ')
+  const camera = c.objects.find((o) => o.id === bridge.initialCameraId)
+  const version = JSON.stringify([
+    p.revision,
+    p.frame,
+    p.cameraId,
+    bridge.composition.autoSync,
+    host.token(c.doc),
+    c.solo?.id,
+    c.mode,
+    selected,
+    host.token(workspace.bindings),
+    workspace.current,
+    bridge.match.locks,
+    match?.lens,
+    !!match?.loading,
+    host.token(c.jobs?.tasks),
+    Object.entries(c.proxies?.drafts ?? {}).map(([id, d]) => [
+      id,
+      d.status,
+      host.token(d.views),
+      host.token(d.candidate),
+      host.token(d.plan),
+    ]),
+    !!c.mask,
+    !!c.draw,
+    !!c.reviewing,
+    p.readOnly,
+  ])
+  const describe = () => {
+    const lights = sceneLights(c.scene!)
+    const world = worldOf(c.objects)
+    const subject = (o: SceneObject) => {
+      const e = c.doc.entries[o.id]
+      if (!e?.image) return
+      const s = e.subject
+      const mask = readSilhouette(e.image.pixels)
+      const transform = world(o.id)
+      return {
+        height: +elementHeight(e.image, o, transform).toFixed(5),
+        camera_depth: c.frame
+          ? -new Vector3().setFromMatrixPosition(transform).applyMatrix4(c.frame.camera.matrixWorldInverse).z
+          : undefined,
+        alignment: e.image.aligned ? 'plate' : 'free',
+        fromReference: e.image.source.fromReference ? host.id('r', e.image.source.fromReference) : undefined,
+        fromLayer: e.image.source.fromLayer ? host.id('i', e.image.source.fromLayer) : undefined,
+        estimatedDepth: fitVolume(mask).depth,
+        coverage: +mask.coverage.toFixed(3),
+        proxy: proxyContext(e, c.proxies?.drafts[o.id]),
+        shadow: s?.proxyMode ?? 'default',
+        shape: s?.shape,
+        normal: s?.normal ?? 'flat',
+        hasMap: !!s?.map,
+        mapSource: s?.map?.kind,
+        normalFallback: s?.beforeMap,
+        gain: s?.gain,
+        muted: s?.muted,
+        lights: lighting.links(o.id),
+        flipX: !!s?.flipX,
+        flipY: !!s?.flipY,
+        occlusion: s?.proxyMode === 'mesh' ? s.rig?.occlusion : (s?.selfOcclusion ?? 0),
+        orientation: s?.map?.orientation,
+        protected: !!s?.exclude?.length,
+        candidateOrientation: c.jobs?.tasks[o.id]?.candidate?.map.orientation,
+        skipReceivers: s?.skipReceivers?.map(id),
+        normalTask: c.jobs?.tasks[o.id]?.status,
+      }
+    }
+    return {
+      ...refs.describe(),
+      ...lighting.describe(),
+      autoSync: c.link?.autoSync,
+      sceneLinks: c.updates.map(({ pass, changes, blocked }) => ({
+        layer: host.id('i', pass.id),
+        name: pass.name.slice(0, 60),
+        mode: pass.mode,
+        changes,
+        blocked,
+        subject: pass.objectId ? id(pass.objectId) : undefined,
+      })),
+      selected,
+      size: [bridge.size.width, bridge.size.height],
+      selection: !!c.link?.selection,
+      layers: c.link?.layers?.map((l) => ({
+        id: host.id('i', l.id),
+        title: l.name.slice(0, 60),
+        visible: l.visible,
+      })),
+      camera: match?.lens ?? (camera && readLens(camera, bridge.size)),
+      locks: bridge.match.locks,
+      cameraDraft: !!match,
+      emitting: lights.map((l) => ({
+        id: id(l.id),
+        type: l.spec.type,
+        color: l.spec.color,
+        intensity: l.spec.intensity,
+        cast: l.spec.cast_shadow,
+      })),
+      objects: c.objects.map((o) => {
+        const e = entryFor(c.doc, o.id)
+        // edit_object accepts XYZ degrees. Keep readback in the same units.
+        const angles = new Euler().setFromQuaternion(new Quaternion().fromArray(o.transform.rotation))
+        return {
+          id: id(o.id),
+          title: o.name.slice(0, 60),
+          kind: e.image ? 'image' : (o.primitive?.builtin ?? o.kind),
+          parent: o.parent_id ? id(o.parent_id) : undefined,
+          enabled: o.visible,
+          locked: c.locked(o.id),
+          flags: !o.light && !o.camera ? e.flags : undefined,
+          transform: {
+            ...o.transform,
+            rotation: [angles.x, angles.y, angles.z].map((n) => +((n * 180) / Math.PI).toFixed(4)),
+          },
+          dimensions: o.primitive?.params,
+          light: o.light && { ...o.light, ...lightAngles(c.objects, o.id) },
+          subject: subject(o),
+          links: !e.image && appliesToImage(o) ? lighting.links(o.id) : undefined,
+          owner: e.proxyFor ? id(e.proxyFor) : undefined,
+        }
+      }),
+    }
+  }
+  return {
+    label: [
+      '3D 场景',
+      match
+        ? '匹配照片'
+        : selected.length
+          ? c.active?.name + (selected.length > 1 ? ' 等 ' + selected.length + ' 个' : '')
+          : c.objects.length + ' 个物件',
+    ].join(' · '),
+    ready: () => !!c.scene && !!c.frame && !!c.plate && !match?.loading && p.saved(),
+    title: (alias) =>
+      lighting.group(alias)?.name ?? c.objects.find((o) => id(o.id) === alias)?.name ?? refs.title(alias),
+    scope,
+    version,
+    describe,
+    picture: async (type, target) => {
+      if (type === 'proxy' || type === 'proxy_views') {
+        const o = get(target, false)
+        return inspectProxy(entryFor(c.doc, o.id), c.proxies?.drafts[o.id], type)
+      }
+      if (type === 'subject') {
+        const e = c.doc.entries[get(target, false).id]
+        if (!e?.image) throw Error('请指定独立的图像主体')
+        return e.image.pixels
+      }
+      if (!['shadow', 'composite', 'lighting'].includes(type)) throw Error('当前预览不可用')
+      const renderer = createCompositor()
+      try {
+        const frame = renderer.render(c.scene!, p.cameraId, c.doc, {
+          side: 1024,
+          native: c.native,
+          onlyShadows: type === 'shadow',
+          onlyLights: type === 'lighting',
+          layeredLight: true,
+          solo: type === 'lighting' && target ? lighting.channel(target).lights : undefined,
+        })
+        const out = newCanvas(frame.width, frame.height)
+        paintFrame(
+          out.getContext('2d')!,
+          frame,
+          c.doc.background === 'plate' ? c.plate?.pixels : undefined,
+          type === 'shadow' ? 'shadows' : type === 'lighting' ? 'lights' : 'composite',
+        )
+        return out
+      } finally {
+        renderer.dispose()
+      }
+    },
+    execute: async (tool, a, session) => {
+      if (c.blocked || c.panelOpen || p.readOnly) throw Error('当前正在手动编辑、预览或渲染，请先完成这一步')
+      if (match && tool !== 'match_camera') throw Error('机位仍在预览，请先确认或关闭匹配')
+      switch (tool) {
+        case 'switch_view':
+          keys(a, 'view')
+          if (choice(a, 'view', ['2d', '3d']) === '2d') {
+            await c.backToImage(session)
+            await until(() => !host.scene || undefined, session.signal)
+          }
+          return { active: a.view }
+        case 'add_geometry': {
+          const ids = addGeometry(p, a, a.owner !== undefined ? get(a.owner) : undefined)
+          if (!ids?.length) throw Error('未能添加几何')
+          return { created: ids.map(id) }
+        }
+        case 'set_light':
+          return lighting.link(a)
+        case 'edit_light_group':
+          return lighting.editGroup(a)
+        case 'paint_light_mask':
+          return lighting.paint(a)
+        case 'inspect_lighting':
+          return lighting.inspect(a)
+        case 'edit_light':
+          return { lamp: id(editLight(p, a, a.target !== undefined ? get(a.target) : undefined)) }
+        case 'edit_object':
+          return editObject(p, a, get(a.target))
+        case 'match_camera':
+          return alignCamera(p, a, session)
+        case 'bind_reference':
+          if (a.target !== 'free') get(a.target)
+          return refs.bind(a, c.objects)
+        case 'add_element':
+          return extractImage(p, a, session)
+        case 'set_proxy_view':
+        case 'generate_proxy':
+        case 'resume_proxy':
+        case 'apply_proxy':
+        case 'adjust_proxy':
+          return proxyAction(c, get(a.subject).id, tool, a, session, refs)
+        case 'prepare_nb3_normal':
+        case 'apply_normal':
+          return normalAction(p, tool, a, session)
+        case 'send_structure': {
+          keys(a, 'target', 'strict')
+          const o = a.target !== undefined ? get(a.target, false) : undefined
+          const payload = await captureChannelAStructure({
+            scene: c.scene!,
+            composition: c.doc,
+            native: c.native,
+            models: p.models,
+            cameraId: p.cameraId,
+            target: o ? { id: o.id, name: o.name } : undefined,
+            strictLock: a.strict !== undefined && bool(a, 'strict'),
+            keepObjects: new Set(
+              Object.values(workspace.bindings)
+                .filter((b) => b.refs.length)
+                .map((b) => b.id),
+            ),
+          })
+          await session.beforeWrite()
+          bridge.onSendChannelA({ ...payload, cameraVersion: bridge.match.version })
+          // A previous selection may still be published while the imported
+          // silhouette is being committed. Match the actual canvas instance.
+          await until(
+            () => (!host.scene && host.image?.receivedGuide?.(payload.silhouetteCanvas)) || undefined,
+            session.signal,
+          )
+          return { structure: '已回传 2D 结构、深度和轮廓', target: id(payload.target.id) }
+        }
+        case 'render_layers': {
+          keys(a, 'passes', 'split', 'channel', 'subject')
+          const requested = choice(a, 'passes', ['all', 'shadows', 'lights', 'linked'])
+          if (requested === 'linked') {
+            keys(a, 'passes')
+            if (!c.updates.length) throw Error('没有动态关联的输出。需要新图层时请先明确回传范围。')
+            const ids = await c.syncLinks(undefined, session)
+            return {
+              layers: (ids ?? []).map((k) => host.id('i', k)),
+              passes: requested,
+              retained: c.updates
+                .filter((i) => i.changes.length && (i.blocked || i.pass.mode === 'frozen'))
+                .map((i) => host.id('i', i.pass.id)),
+            }
+          }
+          const split =
+            a.split === undefined ? c.split : choice(a, 'split', ['combined', 'light', 'object', 'group'])
+          if (a.subject !== undefined && a.channel === undefined) throw Error('请同时指定灯或灯组编号')
+          if (a.channel !== undefined && (requested !== 'lights' || !['light', 'group'].includes(split)))
+            throw Error('仅逐灯或逐组补光可指定通道')
+          const target =
+            a.channel === undefined
+              ? undefined
+              : {
+                  channelId: lighting.channel(a.channel).id,
+                  objectId: a.subject === undefined ? undefined : lighting.subject(a.subject, false).id,
+                }
+          const ids = await c.outputLayers(requested, split, session, target)
+          if (!ids) throw Error('没有写入图层')
+          return { layers: ids.map((k) => host.id('i', k)), passes: requested, split }
+        }
+        default:
+          return subjectActions(p, host, tool, a)
+      }
+    },
+  }
+}

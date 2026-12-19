@@ -5,7 +5,7 @@ import type { Stroke } from './document.ts'
 import type { CompositionTools, Draw } from './useComposition.ts'
 import { createCompositor, paintFrame } from './renderer.ts'
 import { surfaces } from './commands.ts'
-import { editSubject } from './subject/tools.ts'
+import { editMask, maskStrokes } from './subject/tools.ts'
 
 type FrameBox = { left: number; top: number; width: number; height: number }
 export type LiveTransform = { id: string; transform: SceneTransform }
@@ -46,6 +46,8 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
   const drawing = useRef<Stroke | null>(null)
   const [draft, stroke] = useState<Stroke>()
   const [cursor, setCursor] = useState<Pt>()
+  const [softness, setSoftness] = useState(60)
+  const [opacity, setOpacity] = useState(100)
   const [renderError, setRenderError] = useState('')
   const backend = useRef<ReturnType<typeof createCompositor> | null>(null)
   const { mode, draw, points, plate, selected, radius, setProblem } = c
@@ -53,13 +55,14 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
   const focusId = c.active?.id
   const native = useRef(c.native)
   native.current = c.native
+  const { solo, brushLight } = c
   const lampMask = draw === 'shade' || draw === 'unshade'
   const brush = draw === 'protect' || draw === 'restore' || lampMask
   useLayoutEffect(() => {
     drawing.current = null
     stroke(undefined)
     setCursor(undefined)
-  }, [draw, focusId])
+  }, [draw, focusId, brushLight])
   const side = Math.min(
     1440,
     Math.max(80, Math.round(Math.max(box.width, box.height) * Math.min(devicePixelRatio, 1.5))),
@@ -101,7 +104,7 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
             ...doc,
             entries: {
               ...doc.entries,
-              [focusId]: editSubject(e, { exclude: [...(e.subject?.exclude ?? []), draft] }),
+              [focusId]: editMask(e, brushLight, draft),
             },
           }
         } else if (draft && (draw === 'protect' || draw === 'restore'))
@@ -110,7 +113,10 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
           side: live.length ? Math.min(800, side) : side,
           guides: mode === 'guides',
           layeredLight: true,
-          selected: !showOverlays || mode === 'shadows' || mode === 'plate' ? [] : selected,
+          solo: solo?.lights,
+          onlyLights: mode === 'lights',
+          selected:
+            !showOverlays || mode === 'lights' || mode === 'shadows' || mode === 'plate' ? [] : selected,
           native: (id) => native.current(id),
         })
         if (el.width !== out.width || el.height !== out.height) {
@@ -146,6 +152,8 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
     setProblem,
     focusId,
     lampMask,
+    solo,
+    brushLight,
     draw,
   ])
   useEffect(
@@ -174,8 +182,15 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
       const next = c.imagePoint({ ...pt, x: pt.x + 0.001 }) ?? c.imagePoint({ ...pt, x: pt.x - 0.001 })
       if (!next) return
       const image = c.entry!.image!
-      const slope = Math.hypot(next.x - uv.x, ((next.y - uv.y) * image.pixels.height) / image.pixels.width) / 0.001
-      drawing.current = { points: [uv], radius: (radius * slope) / 100, erase: draw === 'unshade' }
+      const slope =
+        Math.hypot(next.x - uv.x, ((next.y - uv.y) * image.pixels.height) / image.pixels.width) / 0.001
+      drawing.current = {
+        points: [uv],
+        radius: (radius * slope) / 100,
+        erase: draw === 'unshade',
+        softness: softness / 100,
+        opacity: opacity / 100,
+      }
     } else drawing.current = { points: [pt], radius: radius / 100, erase: draw === 'restore' }
     e.currentTarget.setPointerCapture(e.pointerId)
     stroke(drawing.current)
@@ -193,11 +208,7 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
     if (!drawing.current) return
     const mark = drawing.current
     if (lampMask && focusId && c.entry?.image)
-      c.patch(
-        [focusId],
-        (e) => editSubject(e, { exclude: [...(e.subject?.exclude ?? []), mark] }),
-        '调整局部补光保护',
-      )
+      c.patch([focusId], (e) => editMask(e, brushLight, mark), '调整局部补光保护')
     else if (draw === 'protect' || draw === 'restore')
       c.modify({ protection: [...doc.protection, mark] }, '调整旧影保护')
     drawing.current = null
@@ -216,16 +227,25 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
         onPointerUp={finish}
         onLostPointerCapture={finish}
       />
+      {(solo || mode === 'lights') && !draw && !c.reviewing && (
+        <aside className="cx ml-diagnostic">
+          <span>
+            {solo ? '独看 · ' + solo.name : '全部灯光'}
+            {mode === 'lights' ? ' · 仅看补光' : ''}
+          </span>
+          <button onClick={() => c.inspectLight()}>恢复全部</button>
+        </aside>
+      )}
       {renderError && (
         <div className="cx-message" role="alert">
           {renderError}
         </div>
       )}
       {c.reviewing && (
-        <div className="cx cx-instruction">
+        <aside className="cx cx-instruction">
           <b>{c.reviewing.label} · 试看</b>
           <button onClick={c.end}>退出试看 · Esc</button>
-        </div>
+        </aside>
       )}
       {draw && (
         <>
@@ -263,8 +283,14 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
               </>
             )}
           </svg>
-          <div className="cx cx-instruction">
-            <b>{toolLabel[draw]}</b>
+          <aside className="cx cx-instruction">
+            <b>
+              {toolLabel[draw]}
+              {lampMask
+                ? ' · ' +
+                  (brushLight ? (c.emitters.find((l) => l.id === brushLight)?.name ?? '指定灯') : '全部灯')
+                : ''}
+            </b>
             {draw === 'aim' && (
               <label>
                 参照高度{' '}
@@ -290,6 +316,34 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
                   value={radius}
                   onChange={(e) => c.setRadius(Number(e.target.value))}
                 />
+                {lampMask && (
+                  <>
+                    <label>
+                      柔边
+                      <input
+                        type="range"
+                        aria-label="保护笔柔边"
+                        min="0"
+                        max="100"
+                        value={softness}
+                        onChange={(e) => setSoftness(+e.target.value)}
+                      />
+                      <output>{softness}%</output>
+                    </label>
+                    <label>
+                      强度
+                      <input
+                        type="range"
+                        aria-label="保护笔强度"
+                        min="1"
+                        max="100"
+                        value={opacity}
+                        onChange={(e) => setOpacity(+e.target.value)}
+                      />
+                      <output>{opacity}%</output>
+                    </label>
+                  </>
+                )}
                 <button
                   onClick={() =>
                     c.start(
@@ -306,10 +360,12 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
                   {draw === 'protect' || draw === 'shade' ? '恢复' : '保护'}
                 </button>
                 <button
-                  disabled={lampMask ? !c.entry?.subject?.exclude?.length : !doc.protection.length}
+                  disabled={
+                    lampMask ? !c.entry || !maskStrokes(c.entry, brushLight)?.length : !doc.protection.length
+                  }
                   onClick={() =>
                     lampMask && focusId
-                      ? c.patch([focusId], (e) => editSubject(e, { exclude: [] }), '清空补光保护')
+                      ? c.patch([focusId], (e) => editMask(e, brushLight), '清空补光保护')
                       : c.modify({ protection: [] }, '清空保护')
                   }
                 >
@@ -317,9 +373,9 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
                 </button>
               </>
             )}
-            <span>{steps[draw][points.length]}</span>
+            {!lampMask && <span>{steps[draw][points.length]}</span>}
             <button onClick={c.end}>{brush ? '完成' : '取消'} · Esc</button>
-          </div>
+          </aside>
         </>
       )}
     </>

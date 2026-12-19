@@ -13,6 +13,7 @@ import type { SceneCompositeBridge } from '../vfxTypes.ts'
 import {
   aimLight,
   changeDepth,
+  resizeElement,
   drawSurface,
   fittedProxy,
   imageObject,
@@ -54,6 +55,11 @@ import { supportAt } from './surfaces.ts'
 import { CompositionHistory, type Direction } from './history.ts'
 import { fileSource, elementImage, source, detectContacts } from './media.ts'
 import { createCompositor, type ViewMode, type Split } from './renderer.ts'
+import { sceneLights } from './light.ts'
+import { lightChannels, type LightTarget } from './lightGroups.ts'
+import { passGraph, planUpdates, canSync } from './passGraph.ts'
+import { receipt, refreshLayers } from './refresh.ts'
+import { planDelivery, type OutputMode } from './delivery.ts'
 import { DEMO_SCENE_OBJ } from '../demoIds.ts'
 import { alignedNormal, reviseSubject } from './subject/normal.ts'
 import { applyTool, withNormal } from './subject/tools.ts'
@@ -68,7 +74,7 @@ type CaptureScope = {
   dof?: boolean
 }
 export type Draw = SurfaceKind | 'aim' | 'place' | 'protect' | 'restore' | 'contacts' | 'shade' | 'unshade'
-export type SubjectTab = 'volume' | 'light' | 'assistant'
+export type SubjectTab = 'volume' | 'light' | 'normal' | 'assistant' | 'mesh'
 export type MaskEdit = {
   source: Source
   image?: ElementImage
@@ -104,7 +110,11 @@ export function useComposition(opts: Options) {
   const [inspector, setInspector] = useState(!!link?.preview)
   const [preview, setPreview] = useState(!!link?.preview)
   const [mode, setMode] = useState<ViewMode>('composite')
-  const [split, setSplit] = useState<Split>(doc.split ?? 'combined')
+  const [soloId, setSoloId] = useState<string>()
+  const [brushTarget, setBrushTarget] = useState<{ object: string; light: string }>()
+  const [target, setTarget] = useState<LightTarget>()
+  const [approval, setApproval] = useState<string>()
+  const [split, chooseSplit] = useState<Split>(doc.split ?? 'combined')
   const [scope, setScope] = useState<CaptureScope>({
     selection: true,
     geometry: 'foreground',
@@ -113,7 +123,46 @@ export function useComposition(opts: Options) {
   })
   const [platePlacement, setPlatePlacement] = useState<'front' | 'behind'>('behind')
   const [plateOpacity, setPlateOpacity] = useState(84)
-  const [output, setOutput] = useState<'all' | 'shadows' | 'lights'>('all')
+  const [output, chooseOutput] = useState<OutputMode>('all')
+  const emitters = useMemo(() => (enabled && scene ? sceneLights(scene) : []), [scene, enabled])
+  const solo = useMemo(
+    () =>
+      soloId
+        ? (lightChannels(doc, emitters, 'light').find((ch) => ch.id === soloId) ??
+          lightChannels(doc, emitters, 'group').find((ch) => ch.id === soloId))
+        : undefined,
+    [emitters, doc, soloId],
+  )
+  const brushLight = brushTarget && brushTarget.object === active?.id ? brushTarget.light : undefined
+  const channels = lightChannels(doc, emitters, split)
+  const deliveryPlan = planDelivery(link?.previous ?? [], output, channels, target)
+  const approvalKey = JSON.stringify(deliveryPlan.edited.map((p) => p.id))
+  const allowEdited = approval === approvalKey
+  function setSplit(value: Split) {
+    chooseSplit(value)
+    setTarget(undefined)
+    setApproval(undefined)
+  }
+  function setOutput(value: OutputMode) {
+    chooseOutput(value)
+    setTarget(undefined)
+    setApproval(undefined)
+  }
+  function selectTarget(next?: LightTarget) {
+    setTarget(next)
+    setApproval(undefined)
+  }
+  function inspectLight(key?: string, pass = false) {
+    end()
+    setSoloId(key)
+    show(pass ? 'lights' : 'composite')
+  }
+  function protectLight(light?: string) {
+    if (!active) return
+    if (light && solo && !solo.lights.includes(light)) setSoloId(light)
+    setBrushTarget(light ? { object: active.id, light } : undefined)
+    start('shade')
+  }
   const onlyShadows = output === 'shadows'
   const onlyLights = output === 'lights'
   const [draw, setDraw] = useState<Draw>()
@@ -151,16 +200,30 @@ export function useComposition(opts: Options) {
     if (!scene || !id || !size || !scene.objects.some((o) => o.camera && o.id === id)) return null
     return lensCamera(scene, id, Math.max(size.width, size.height))
   }, [scene, id, size])
+  const [rebuild, setRebuild] = useState(false)
+  const graph = useMemo(
+    () => (scene && frame ? passGraph(scene, doc, frame) : undefined),
+    [scene, doc, frame],
+  )
+  const updates = useMemo(
+    () => (graph ? planUpdates(graph, link?.previous ?? [], doc, link?.layers) : []),
+    [graph, doc, link?.previous, link?.layers],
+  )
+  const syncDefault =
+    updates.length > 0 && !onlyShadows && !onlyLights && (doc.split ?? 'combined') === split && !rebuild
   const camera = frame?.camera
   const entry = active ? entryFor(doc, active.id) : undefined
   const locked = useMemo(() => lockedIn(enabled ? objects : emptyObjects), [objects, enabled])
   const measuredHeight = useMemo(
-    () => (active && entry?.image ? elementHeight(entry.image, active, worldOf(objects)(active.id)) : undefined),
+    () =>
+      active && entry?.image ? elementHeight(entry.image, active, worldOf(objects)(active.id)) : undefined,
     [active, entry?.image, objects],
   )
   const cameraDepth =
     active && entry?.image?.floating && camera
-      ? -new Vector3().setFromMatrixPosition(worldOf(objects)(active.id)).applyMatrix4(camera.matrixWorldInverse).z
+      ? -new Vector3()
+          .setFromMatrixPosition(worldOf(objects)(active.id))
+          .applyMatrix4(camera.matrixWorldInverse).z
       : undefined
   const initial = useRef(false)
   const activeView = !!bridge && !!opts.cameraId && preview
@@ -283,11 +346,18 @@ export function useComposition(opts: Options) {
   function reset() {
     end()
     setPreview(false)
+    setSoloId(undefined)
   }
   function start(tool: Draw) {
     if (!camera) return
     end()
-    show(tool === 'contacts' ? 'guides' : 'composite')
+    show(
+      tool === 'contacts'
+        ? 'guides'
+        : (tool === 'shade' || tool === 'unshade') && mode === 'lights'
+          ? 'lights'
+          : 'composite',
+    )
     setDraw(tool)
   }
   function submit(items: Addition[], label: string, extra: WireOp[] = []) {
@@ -302,6 +372,7 @@ export function useComposition(opts: Options) {
     end()
     show()
     notify(label)
+    return ids
   }
   function update(update: ObjectUpdate, label: string, merge?: string) {
     if (locked(update.object_id)) return notify('请先解锁物件', 'warning')
@@ -352,11 +423,13 @@ export function useComposition(opts: Options) {
     const extra: WireOp[] = hide
       ? [{ op: 'update_objects', updates: [{ object_id: starter.id, visible: false }] }]
       : []
-    submit(additions, '搭建影棚', extra)
+    const added = submit(additions, '搭建影棚', extra)
+    if (!added) return
     if (floor && !entryFor(doc, floor.id).flags.visible) {
       patch([floor.id], (e) => ({ ...e, role: 'surface', flags: { ...normal, cast: false } }), '显示棚景地面')
     }
     select([additions[0].object.id])
+    return added
   }
   function addLight(type: NonNullable<SceneObject['light']>['type']) {
     if (camera) submit([lightAt(objects, camera, type)], '添加场景灯光')
@@ -367,7 +440,9 @@ export function useComposition(opts: Options) {
   }
   function moveProxy() {
     if (!active || !entry?.image || locked(active.id)) return
-    const child = objects.find((o) => doc.entries[o.id]?.fittedProxy && doc.entries[o.id]?.proxyFor === active.id)
+    const child = objects.find(
+      (o) => doc.entries[o.id]?.fittedProxy && doc.entries[o.id]?.proxyFor === active.id,
+    )
     try {
       if (child) {
         select([child.id])
@@ -411,22 +486,29 @@ export function useComposition(opts: Options) {
       }
       items.push(addition)
     }
-    submit(
+    const ids = submit(
       items,
-      light ? '原位保留底图，勾选灯光即可补光' : align ? '建立原位遮挡' : '添加 ' + items.length + ' 个图像元素',
+      light
+        ? '原位保留底图，勾选灯光即可补光'
+        : align
+          ? '建立原位遮挡'
+          : '添加 ' + items.length + ' 个图像元素',
     )
     if (light || sample)
       openSubject(
         'light',
         items.map((s) => s.object.id),
       )
+    return ids
   }
   async function sampleSubject() {
     if (busy) return
     setBusy('读取本机素材…')
     try {
       const [pixels, map] = await Promise.all(
-        ['subject-bottle', 'subject-bottle-normal'].map((name) => asCanvas('/cg-demo-assets/' + name + '.png')),
+        ['subject-bottle', 'subject-bottle-normal'].map((name) =>
+          asCanvas('/cg-demo-assets/' + name + '.png'),
+        ),
       )
       if (mounted.current) addElement([elementImage(source(pixels, 'LUNE'))], false, false, map)
     } catch (err) {
@@ -478,7 +560,9 @@ export function useComposition(opts: Options) {
     if (!image || !active || busy) return
     setBusy('读取新版素材…')
     try {
-      const next = file ? await fileSource(file) : await readLayer(image.source.fromLayer!, image.source.title)
+      const next = file
+        ? await fileSource(file)
+        : await readLayer(image.source.fromLayer!, image.source.title)
       if (mounted.current) {
         elementImage(next, image.mask)
         setPendingSource({ id: active.id, source: next })
@@ -570,20 +654,9 @@ export function useComposition(opts: Options) {
     opts.focus()
   }
   function resize(meters: number) {
-    if (!measuredHeight || !active) return
-    const scale = active.transform.scale.map((n) => (n * meters) / measuredHeight)
-    if (scale.some((n) => !Number.isFinite(n) || n < 0.001 || n > 1000))
-      return notify('高度超出可用范围', 'warning')
-    const scaled = { ...active, transform: { ...active.transform, scale } }
-    const before = worldOf(objects)(active.id)
-    const after = worldOf(objects, [scaled])(active.id)
-    const anchor = elementSize(entry!.image!, active).base
-    const transform = toPosition(
-      objects.map((item) => (item.id === scaled.id ? scaled : item)),
-      scaled,
-      anchor.clone().applyMatrix4(before),
-      anchor.applyMatrix4(after),
-    )
+    if (!active || !entry?.image) return
+    const transform = resizeElement(objects, active, entry.image, meters)
+    if (!transform) return notify('高度超出可用范围', 'warning')
     update({ object_id: active.id, transform }, '按实物高度缩放')
     opts.focus()
   }
@@ -637,7 +710,8 @@ export function useComposition(opts: Options) {
         alignContacts([picked[0], picked[1]])
       } else if (draw === 'place' && active) {
         const target =
-          (scene ? supportAt(scene, doc, camera, pt, active.id, opts.native) : null) ?? groundPoint(camera, pt)
+          (scene ? supportAt(scene, doc, camera, pt, active.id, opts.native) : null) ??
+          groundPoint(camera, pt)
         const anchor = entry?.image ? elementSize(entry.image, active).base : new Vector3()
         const origin = anchor.applyMatrix4(worldOf(objects)(active.id))
         update({ object_id: active.id, transform: toPosition(objects, active, target, origin) }, '移动到落点')
@@ -664,12 +738,178 @@ export function useComposition(opts: Options) {
       if (mounted.current) setBusy('')
     }
   }
-  async function send() {
-    if (!scene || !link || !frame || !id || busy || problem) return
-    if (!plate || frame.width !== plate.pixels.width || frame.height !== plate.pixels.height) {
-      return notify('相机画幅与当前画布不同，请先在匹配照片中应用当前画幅', 'warning')
+  type RenderRequest = { signal: AbortSignal; check: () => void }
+
+  function publishChanges() {
+    if (!graph || !link?.inspect) return
+    link.inspect(
+      Object.fromEntries(
+        updates.map(({ pass, inputs, blocked }) => [
+          pass.id,
+          {
+            inputs,
+            issue: pass.locked || blocked === pass.protection ? undefined : blocked,
+          },
+        ]),
+      ),
+    )
+  }
+  function skipSync() {
+    publishChanges()
+    bridge?.onSwitchTo2D()
+  }
+  async function deliver(result: Parameters<NonNullable<typeof link>['commit']>[0], request?: RenderRequest) {
+    if (!link) return
+    request?.check()
+    publishChanges()
+    if (!request) {
+      link.commit(result)
+      return
     }
-    if (session.hasUnsaved()) return notify('等待 3D 场景保存完成后再输出', 'warning')
+    return await new Promise<string[]>((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error('等候图层写入超时，请先核实图层记录')), 120000)
+      result.settled = (out) => {
+        clearTimeout(timer)
+        if ('error' in out) reject(out.error)
+        else resolve(out.ids)
+      }
+      link.commit(result)
+    })
+  }
+
+  // The image editor stays mounted behind the scene. End the interactive
+  // preview with a single full-resolution refresh at the 2D boundary.
+  async function syncLinks(only?: string, request?: RenderRequest) {
+    if (!link || !bridge) return
+    const failUpdate = (message: string) => {
+      if (request) throw Error(message)
+      notify(message, 'warning')
+    }
+    if (!scene || !graph || !id || !frame || !plate || busy || panelOpen || problem)
+      return failUpdate(problem || '请先完成当前编辑并等待场景就绪')
+    if (frame.width !== plate.pixels.width || frame.height !== plate.pixels.height)
+      return failUpdate('当前机位画幅已改变，请先匹配照片或选择暂不同步')
+    if (session.hasUnsaved()) return failUpdate('请等待 3D 场景保存后再同步')
+    const eligible = only
+      ? updates.filter((u) => u.pass.id === only && !u.blocked && u.changes.length)
+      : updates.filter(canSync)
+    if (only && !eligible.length && !updates.some((i) => i.pass.id === only && !i.blocked))
+      return failUpdate(updates.find((i) => i.pass.id === only)?.blocked ?? '请先核对图层')
+    opts.stop()
+    const controller = new AbortController()
+    abort.current = controller
+    const check = () => {
+      controller.signal.throwIfAborted()
+      request?.signal.throwIfAborted()
+    }
+    let comp: ReturnType<typeof createCompositor> | undefined
+    try {
+      if (eligible.length) {
+        setBusy('同步关联图层 · ' + eligible.length + ' 层')
+        await new Promise((r) => setTimeout(r, 34))
+        check()
+        comp = createCompositor()
+      }
+      const result = await refreshLayers(
+        eligible,
+        (layout, keys) =>
+          comp!.render(scene, id, doc, {
+            side: Math.max(frame.width, frame.height),
+            final: true,
+            layeredLight: true,
+            passKeys: keys,
+            split: layout,
+            native: opts.native,
+            onlyLights: [...keys].every((key) => key.startsWith('illumination:')),
+            onlyShadows: [...keys].every((key) => key.startsWith('cast:') || key.startsWith('contact:')),
+          }),
+        check,
+      )
+      result.sync.skipped = updates.filter((i) => i.changes.length && !eligible.includes(i)).length
+      return await deliver(
+        { ...result, document: doc, replace: [], revision: link.revision, onlyShadows: false },
+        request,
+      )
+    } catch (err) {
+      if (request) throw err
+      if (!controller.signal.aborted) fail(err)
+    } finally {
+      comp?.dispose()
+      abort.current = null
+      setBusy('')
+    }
+  }
+  async function backToImage(request?: RenderRequest) {
+    if (link?.autoSync !== false && link?.previous?.some((p) => p.receipt && p.mode !== 'independent')) {
+      if (!updates.some((u) => u.changes.length) && graph && !link.refresh) {
+        skipSync()
+        return
+      }
+      return await syncLinks(undefined, request)
+    }
+    skipSync()
+  }
+  const openedRefresh = useRef(false)
+  useEffect(() => {
+    if (!link?.refresh || openedRefresh.current || !graph || !plate || session.hasUnsaved() || !opts.cameraId)
+      return
+    openedRefresh.current = true
+    void syncLinks(link.refresh === 'all' ? undefined : link.refresh)
+  })
+  async function outputLayers(
+    output: 'all' | 'shadows' | 'lights',
+    split: Split,
+    request?: RenderRequest,
+    selectedTarget?: LightTarget,
+    approveEdits = false,
+  ) {
+    const onlyShadows = output === 'shadows',
+      onlyLights = output === 'lights'
+    const refuse = (message: string) => {
+      if (request) throw Error(message)
+      notify(message, 'warning')
+      return undefined
+    }
+    if (!scene || !link || !frame || !graph || !id || busy || problem)
+      return refuse(problem || '场景尚未就绪')
+    if (!plate || frame.width !== plate.pixels.width || frame.height !== plate.pixels.height) {
+      return refuse('相机画幅与当前画布不同，请先在匹配照片中应用当前画幅')
+    }
+    if (session.hasUnsaved()) return refuse('等待 3D 场景保存完成后再输出')
+    if (
+      selectedTarget?.objectId &&
+      !objects.some((o) => o.id === selectedTarget.objectId && doc.entries[o.id]?.image)
+    )
+      return refuse('目标主体已移除，请重新选择')
+    const plan = planDelivery(
+      link.previous ?? [],
+      output,
+      lightChannels(doc, emitters, split),
+      selectedTarget,
+    )
+    if (plan.issue) return refuse(plan.issue)
+    if (plan.edited.length && !approveEdits)
+      return refuse('「' + plan.edited[0].name + '」有手修。请在分层输出设置中确认保留旧版，或只更新其他灯。')
+    if (selectedTarget) {
+      const affected = lightChannels(doc, emitters, split).find((ch) => ch.id === selectedTarget.channelId)
+      const stale = objects.find((o) => {
+        if (selectedTarget.objectId && o.id !== selectedTarget.objectId) return false
+        const entry = doc.entries[o.id]
+        if (
+          !entry?.image ||
+          (!affected?.lights.some((light) => entry.litBy?.[light]) &&
+            !plan.replace.some((p) => p.objectId === o.id))
+        )
+          return false
+        const src = entry.image.source
+        return (
+          src?.fromLayer &&
+          src.layerVersion &&
+          link.layers?.find((l) => l.id === src.fromLayer)?.version !== src.layerVersion
+        )
+      })
+      if (stale) return refuse('「' + stale.name + '」的来源已更改，请先在合成属性中核对素材。')
+    }
     opts.stop()
     const controller = new AbortController()
     abort.current = controller
@@ -683,6 +923,7 @@ export function useComposition(opts: Options) {
         side: Math.max(frame.width, frame.height),
         split,
         final: true,
+        target: selectedTarget,
         layeredLight: true,
         onlyShadows,
         onlyLights,
@@ -693,23 +934,35 @@ export function useComposition(opts: Options) {
       for (const { canvas, ...meta } of out.layers) {
         controller.signal.throwIfAborted()
         setBusy('写入通道 ' + ++i + ' / ' + out.layers.length)
-        if (areaOf(canvas)) layers.push({ ...meta, blob: await canvasToPngBlob(canvas) })
+        if (areaOf(canvas)) {
+          const blob = await canvasToPngBlob(canvas)
+          const inputs = graph.inputs({ ...meta, channelId: meta.groupId ?? meta.lightId }, split)
+          layers.push({ ...meta, blob, receipt: await receipt(blob, inputs, split) })
+        }
         canvas.width = 1
       }
       controller.signal.throwIfAborted()
+      if (!layers.length && selectedTarget && !plan.replace.length)
+        return refuse('选定范围没有新增补光或可更新的旧层')
       if (!layers.length && onlyLights && !link.previousLights)
         throw Error('没有新增补光。请勾选主体受光，并确认灯具方向和亮度。')
       if (!layers.length && !(onlyShadows && link.previousShadows) && !(onlyLights && link.previousLights))
         throw Error('没有可见输出，请检查物件的入镜、投影、接影与灯光开关')
-      link.commit({
+      controller.signal.throwIfAborted()
+      request?.signal.throwIfAborted()
+      request?.check()
+      const delivery: Parameters<typeof link.commit>[0] = {
         document: { ...doc, split },
         layers,
         replace: link.replace,
+        hideIds: link.previous ? plan.replace.map((p) => p.id) : undefined,
         revision: link.revision,
         onlyShadows,
         onlyLights,
-      })
+      }
+      return await deliver(delivery, request)
     } catch (err) {
+      if (request) throw err
       if (!controller.signal.aborted) fail(err)
     } finally {
       comp?.dispose()
@@ -721,6 +974,8 @@ export function useComposition(opts: Options) {
     doc,
     scene,
     jobs: bridge?.subjectJobs,
+    proxies: bridge?.proxyJobs,
+    modelRefs: (active&&bridge?.workspace.bindings[active.id]?.refs.filter(r=>r.egress&&(!r.view||['主视图','侧面','背面','三视图'].includes(r.view)))) || [],
     openSubject,
     subjectTab,
     subjectTool,
@@ -769,11 +1024,36 @@ export function useComposition(opts: Options) {
     blocked,
     panelOpen,
     split,
+    solo,
+    inspectLight,
+    brushLight,
+    protectLight,
+    emitters,
+    channels,
+    deliveryPlan,
+    syncLinks,
+    backToImage,
+    skipSync,
+    updates,
+    syncDefault,
+    rebuild,
+    setRebuild,
+    allowEdited,
+    setAllowEdited: (on: boolean) => setApproval(on ? approvalKey : undefined),
+    target,
+    selectTarget,
     setSplit,
     onlyShadows,
     onlyLights,
     setOutput,
-    send,
+    send: async () => {
+      if (syncDefault) await syncLinks()
+      else await outputLayers(output, split, undefined, target, allowEdited)
+    },
+    outputLayers,
+    submit,
+    addElement,
+    readLayer,
     busy,
     cancel: () => abort.current?.abort(),
     signal: !!abort.current,

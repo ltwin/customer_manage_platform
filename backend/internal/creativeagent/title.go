@@ -65,7 +65,7 @@ type titleTask struct {
 func (s *Service) queueTitleInTx(ctx context.Context, tx store.TxAccountScope, held claim, now time.Time) error {
 	// A /compact run says nothing to be named after, and must not use up the
 	// conversation's one naming either.
-	if s.runtime == nil || held.Kind == runKindCompact {
+	if s.runtime == nil || held.Kind == runKindCompact || s.editor != nil {
 		return nil
 	}
 	earlier, err := tx.Count(ctx, "creative_agent_runs",

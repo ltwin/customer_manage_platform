@@ -1,0 +1,195 @@
+.vfx-layer-chip.lk-chip {
+  padding: 0 4px;
+  color: #81daca;
+  background: #69d3cc0c;
+  border-color: #7fe5db3b;
+}
+.lk-chip.is-frozen {
+  color: #9ccaff;
+  border-color: #91baff42;
+}
+.lk-chip.is-independent {
+  color: #a3a5ae;
+  background: none;
+  border-color: #b9c0cf24;
+}
+.vf-header .lk-access {
+  color: #97ddcf;
+  background: #7adfc40d;
+}
+.lk-policy,
+.lk-policy > div,
+.lk-foot,
+.lk-entry,
+.lk-steps > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lk-policy,
+.lk-foot,
+.lk-steps > div {
+  justify-content: space-between;
+}
+.lk-policy > div {
+  gap: 2px;
+  background: #101013;
+  padding: 3px;
+  border-radius: 7px;
+}
+.lk-policy {
+  font-size: 12px;
+  color: #d7d8dd;
+}
+.lk-policy > div > button {
+  font-size: 12px;
+  line-height: 18px;
+  padding: 5px 10px;
+  border-radius: 5px;
+  width: auto;
+}
+.lk-policy > div > button[aria-pressed='true'] {
+  background: #25443f;
+  color: #b6f5e2;
+}
+.lk-table {
+  overflow-y: auto;
+  max-height: 45dvh;
+  border: 1px solid #ffffff1c;
+  border-radius: 9px;
+}
+.lk-entry,
+.lk-steps > div {
+  padding: 10px 9px;
+  font-size: 12px;
+  line-height: 18px;
+}
+.lk-entry + .lk-entry,
+.lk-steps > div + div {
+  border-top: 1px solid #ffffff12;
+}
+.lk-entry.current {
+  background: #78e4ce0c;
+  box-shadow: inset 2px 0 #82dbc6;
+}
+.lk-entry > div,
+.lk-steps > div > div {
+  min-width: 0;
+  flex: 1;
+}
+.lk-entry b,
+.lk-steps b,
+.lk-entry small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lk-entry small.warning {
+  color: #fbd294;
+}
+.lk-entry select {
+  font-size: 12px;
+}
+.lk-entry button {
+  padding: 7px;
+}
+.lk-foot {
+  margin-top: 16px;
+}
+.lk-foot .lk-assist {
+  color: #edcc96;
+}
+.lk-foot {
+  flex-wrap: wrap;
+}
+.lk-foot small {
+  flex: 1;
+  min-width: 145px;
+  max-width: 230px;
+}
+.lk-plan {
+  width: min(274px, 80vw);
+  padding: 4px;
+}
+.lk-plan .lk-steps {
+  max-height: 24dvh;
+  overflow: auto;
+  background: #101215;
+  border-radius: 6px;
+}
+.lk-steps > div {
+  padding: 7px 9px;
+  color: #b8decf;
+}
+.lk-steps b {
+  font-weight: 500;
+  color: #f0f1f3;
+}
+.cx .lk-steps small {
+  padding: 0;
+  line-height: 1.4;
+}
+.cx .lk-policy button {
+  width: auto;
+  padding: 4px 7px;
+}
+.cx .lk-plan > button {
+  justify-content: center;
+}
+.lk-note {
+  pointer-events: auto;
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #1d2928f7;
+  padding: 7px 10px;
+  color: #a8ebd8;
+  border: 1px solid #93efdf44;
+  border-radius: 9px;
+  font-size: 12px;
+  z-index: 18;
+  box-shadow: 0 4px 17px #0005;
+}
+.lk-note button {
+  padding: 2px 4px;
+}
+.lk-note span {
+  white-space: nowrap;
+}
+
+.lk-count {
+  display: inline-flex;
+  justify-content: center;
+  min-width: 16px;
+  padding: 0 3px;
+  border-radius: 5px;
+  background: #edbd77;
+  color: #241804;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+}
+.lk-chip.pending {
+  color: #edbd77;
+  border-color: #edbd7770;
+}
+.lk-toggle .lk-count {
+  display: none;
+}
+@media (max-width: 1450px) {
+  .cx-bar .cx-outputs > .cx-pop.lk-toggle > button {
+    font-size: 12px;
+    gap: 5px;
+  }
+}
+@media (max-width: 1050px) {
+  .cx-bar .cx-outputs > .cx-pop.lk-toggle > button {
+    font-size: 0;
+    gap: 2px;
+  }
+  .lk-toggle .lk-count {
+    display: inline-flex;
+  }
+}

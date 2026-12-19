@@ -334,6 +334,7 @@ export function LayerDock({
   onCommitTransform,
   onCancelTransform,
   vfxMetaByLayer,
+  linkControl,
   activeSidecarPass,
   onToggleSidecarPass,
   onRefuseAiLayer,
@@ -388,6 +389,7 @@ export function LayerDock({
   onChangeTransform: (next: AffineTransform) => void
   onCommitTransform: () => void
   onCancelTransform: () => void
+  linkControl?: (id: string) => ReactNode
   vfxMetaByLayer?: Readonly<Record<string, VfxLayerCarrier>>
   activeSidecarPass?: VfxSidecarPass | null
   onToggleSidecarPass?: (pass: VfxSidecarPass | null) => void
@@ -1060,7 +1062,8 @@ export function LayerDock({
                     ) : (
                       <div style={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
                         <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{layer.name}</strong>
-                        {(vfxMeta?.kind === 'composite' || vfxMeta?.kind === '3d-shadow') && (
+                        {vfxMeta?.kind === 'composite' && linkControl?.(layer.id)}
+                        {((vfxMeta?.kind === 'composite' && vfxMeta.mode !== 'independent') || vfxMeta?.kind === '3d-shadow') && (
                           <button type="button" className="vfx-layer-chip is-3d" disabled={!onReedit3DLayer}
                             title="回到统一 3D 场景，定位关联物件并继续调整"
                             onClick={(e) => { e.stopPropagation(); onReedit3DLayer?.(layer.id, layer.name) }}>

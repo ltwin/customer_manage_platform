@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
+import { createServer as createViteServer } from 'vite'
 import {
   binding,
   boundsOfAlpha,
@@ -13,6 +14,7 @@ import {
 } from '../src/cg-composite-demo/shot.ts'
 import { projectStarter } from '../src/cg-composite-demo/starter.ts'
 import { createRunningHubDemoBridge } from '../src/cg-composite-demo/runninghubLiveBridge.ts'
+import { cgCompositeDemoApi, DEMO_DOC_ID } from '../src/cg-composite-demo/viteDemoApiPlugin.ts'
 import type { VfxReferenceItem, Binding } from '../src/cg-composite-demo/vfxTypes.ts'
 
 const a = { id: 'a', name: '机械伴侣' }
@@ -172,4 +174,35 @@ test('本地桥接按 NB3 原生蒙版格式发送并取回候选，缺少蒙版
   assert.match(String(calls[0]!.prompt), /修复碎发/)
   const photo = await localFetch('http://127.0.0.1:' + addr.port + result.candidates[0].imageUrl)
   assert.deepEqual(Buffer.from(await photo.arrayBuffer()), bytes)
+})
+
+test('演示图像任务列表在初始和切换后的文档都返回完整 JSON，释放连接供 NB3 轮询', async (t) => {
+  const server = await createViteServer({
+    configFile: false,
+    plugins: [cgCompositeDemoApi()],
+    server: { host: '127.0.0.1', port: 0, watch: null, hmr: false },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => server.close())
+  await server.listen()
+  const origin = server.resolvedUrls?.local[0]
+  assert.ok(origin)
+  const check = async (id: string) => {
+    const url = new URL('/api/v1/creative/documents/' + id + '/image-jobs', origin)
+    const response = await fetch(url, { signal: AbortSignal.timeout(5000) })
+    assert.equal(response.status, 200)
+    assert.match(response.headers.get('content-type') ?? '', /^application\/json\b/)
+    assert.deepEqual(await response.json(), { jobs: [] })
+  }
+  await check(DEMO_DOC_ID)
+  const plate = await fetch(new URL('/__cg-demo/load-plate', origin), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'tutorial' }),
+    signal: AbortSignal.timeout(5000),
+  })
+  assert.equal(plate.status, 200)
+  const { docId } = await plate.json()
+  assert.notEqual(docId, DEMO_DOC_ID)
+  await check(docId)
 })

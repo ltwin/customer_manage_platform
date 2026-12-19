@@ -2030,7 +2030,7 @@ export default function ImageEditor({
       : { op: 'add_layers', anchor: activeLayer?.id ?? null, layer: group })
   }
 
-  const savePlacement = useCallback(async (draft: Placement, transform: AffineTransform, blob = draft.blob) => {
+  const savePlacement = useCallback(async (draft: Placement, transform: AffineTransform, blob = draft.blob, signal?:AbortSignal) => {
     const session = sessionRef.current
     const pool = poolRef.current
     const compositor = compositorRef.current
@@ -2067,6 +2067,7 @@ export default function ImageEditor({
       staged.push(original)
       const ops = placementOps(currentState(), draft, plan.output, original,
         plan.identity ? undefined : sampledSource(original, bounds, transform, 0, 0))
+      signal?.throwIfAborted()
       await session.commitOps({ label: `置入图片（${draft.title}）`, ops })
       if (sessionRef.current !== session) return
       setPlacement(null)
@@ -5140,6 +5141,26 @@ export default function ImageEditor({
 
   const vfx = useVfxExtension({
     bridge: vfxDemo,
+    placeImage: async (blob, size, title, center, fit, signal) => {
+      const base = preparePlacement()
+      checkImageSize(size)
+      const { width, height } = size
+      const draft: Placement = { ...base, width, height, title, blob, url: '', canvas: base.first ? { width, height } : base.canvas }
+      const at = placementTransform(draft, draft.canvas)
+      if (!base.first) {
+        const x = draft.canvas.width / size.width, y = draft.canvas.height / size.height
+        const scale = fit === 'cover' ? Math.max(x, y) : fit === 'contain' ? Math.min(x, y) : 1
+        at.scaleX = at.scaleY = scale
+        at.pivotX = center.x * draft.canvas.width
+        at.pivotY = center.y * draft.canvas.height
+      }
+      await savePlacement(draft, at, blob, signal)
+      if (!sessionRef.current?.snapshot().projected?.layers.some(l => l.id === draft.id)) {
+        throw Error('素材未写入，请检查当前画面和素材尺寸')
+      }
+      selectLayer(draft.id, false)
+      return draft.id
+    },
     sessionRef,
     gpuDevice: gpuRef.current?.device ?? null,
     revision: sessionSnap?.base?.revision,
@@ -5409,7 +5430,7 @@ export default function ImageEditor({
               }}
             >
               <Bot size={14} />
-              {!layout.compactHeader && <span>助手</span>}
+              {(!layout.compactHeader || !!vfxDemo) && <span>助手</span>}
               {agentState === 'run' && <span className="cc-image-agent-dot" aria-hidden="true" />}
             </button>
           )}
@@ -6192,6 +6213,7 @@ export default function ImageEditor({
             onCommitTransform={() => void commitTransform()}
             onCancelTransform={cancelTransform}
             vfxInspector={vfx.inspector}
+            linkControl={vfxDemo ? vfx.linkControl : undefined}
             vfxMetaByLayer={vfxDemo ? vfx.vfxMetaByLayer : undefined}
             activeSidecarPass={vfxDemo ? vfx.sidecarPass : undefined}
             onToggleSidecarPass={vfxDemo ? vfx.setSidecarPass : undefined}

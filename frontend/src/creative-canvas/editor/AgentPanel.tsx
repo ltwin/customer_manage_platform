@@ -240,7 +240,26 @@ function single(
   return { steps: [agentStep(path, payload)], ...(draft ? { draft } : {}) }
 }
 
+// Editors supply context and quick drafts, while the panel owns conversations,
+// consent, model selection, Skill references, steering and run recovery.
+export type AgentEditorContext = {
+  title: string
+  intro: string
+  starters: typeof starters
+  scope: () => string
+  skillSlug: string
+  prefill?: { id: string; text: string }
+  onConsumed: (id: string) => void
+  onFiles: (files: File[]) => void
+  toolReceipt?: TurnContext['toolReceipt']
+  question?: { id: string; run: string; answer: (text: string) => void }
+  disclosure: string[]
+  controls: React.ReactNode
+  action: React.ReactNode
+}
+
 export default function AgentPanel({
+  editorContext,
   account,
   canvasID,
   canvas,
@@ -261,6 +280,7 @@ export default function AgentPanel({
   onEditCharacter,
   onPlaceCharacter,
 }: {
+  editorContext?: AgentEditorContext
   account: string
   canvasID: string
   canvas?: api.Canvas | null
@@ -337,9 +357,10 @@ export default function AgentPanel({
       >
         <MessageCircle size={18} /> 创作助手
       </button>
-      {isOpen && (
+      {(isOpen || editorContext) && (
         <AgentConversation
           key={`${account}:${canvasID}`}
+          editorContext={editorContext}
           account={account}
           canvasID={canvasID}
           canvas={canvas}
@@ -353,7 +374,7 @@ export default function AgentPanel({
           onConsumeQuickIntent={onConsumeQuickIntent}
           onEditCharacter={onEditCharacter}
           onPlaceCharacter={onPlaceCharacter}
-          parked={!!parked}
+          parked={!!parked || !isOpen}
           onParkedBlur={onParkedBlur}
           onClose={() => setOpen(false)}
         />
@@ -362,6 +383,7 @@ export default function AgentPanel({
   )
 }
 function AgentConversation({
+  editorContext,
   account,
   canvasID,
   canvas,
@@ -379,6 +401,7 @@ function AgentConversation({
   onParkedBlur,
   onClose,
 }: {
+  editorContext?: AgentEditorContext
   account: string
   canvasID: string
   canvas?: api.Canvas | null
@@ -399,7 +422,7 @@ function AgentConversation({
   const storageKey = agentPendingKey(account, canvasID)
   const reloadKey = agentReloadDraftKey(account, canvasID)
   const quickIntentKey = agentQuickIntentPendingKey(account, canvasID)
-  const notice = useEgressConsent(account)
+  const notice = useEgressConsent(account, editorContext?.disclosure)
   const [egressOpen, setEgressOpen] = useState(false)
   const editor = useRef<PromptEditorHandle>(null)
   const panelRef = useRef<HTMLElement>(null)
@@ -447,8 +470,9 @@ function AgentConversation({
   const [reasoningEffort, setReasoningEffort] = useState('')
   const [skill, setSkill] = useState('')
   const [draft, setDraft] = useState('')
+  const [response, setResponse] = useState({ id: '', text: '' })
   const [materials, setMaterials] = useState<AgentMaterial[]>([])
-  const attachments = useChatAttachments(attachmentCap(catalog?.limits))
+  const attachments = useChatAttachments(attachmentCap(catalog?.limits), !editorContext)
   const uploadInput = useRef<HTMLInputElement>(null)
   const [pickingMaterial, setPickingMaterial] = useState(false)
   const materialRefs = agentReferences(canvas, materials)
@@ -550,6 +574,10 @@ function AgentConversation({
   const active = live.find(isActiveRun)
   const waiting = live.find((run) => run.state === 'waiting_input')
   const latest = active ?? waiting
+  // A tool question borrows the existing input without touching a follow-up
+  // draft. A response must never become a new run or answer another thread.
+  const question = editorContext?.question?.run === latest?.id ? editorContext?.question : undefined
+  const answer = response.id === question?.id ? response.text : ''
   const chosenModel = catalog?.models.find((item) => item.model_key === model)
   // 插队和补充用的是这次运行的模型，不是输入框里选的。
   const runImageInput = !!catalog?.models.find(
@@ -789,6 +817,17 @@ function AgentConversation({
   // 引用数量、图片能力这些检查都按转正后的正文算。
   const [submitAfterCommit, setSubmitAfterCommit] = useState(false)
   function submit() {
+    if (question) {
+      if (locked || !answer.trim()) return
+      if (answer.length > 2000) {
+        setError('请把这次答复控制在 2000 字以内')
+        return
+      }
+      setError('')
+      question.answer(answer.trim())
+      setResponse({ id: '', text: '' })
+      return
+    }
     if (pendingKey && !waiting) {
       editor.current?.commitPending()
       setPendingKey(null)
@@ -1424,8 +1463,9 @@ function AgentConversation({
     // 同意弹窗取消不丢失草稿，弹窗或排队期间切换画布选区不影响已冻结内容。
     let frozen: FrozenSubmission
     try {
+      const scope = editorContext?.scope()
       frozen = freezeComposerSubmission({
-        draft,
+        draft: scope ? draft + '\n〔' + scope + '〕' : draft,
         references,
         mentioned,
         uploaded,
@@ -1440,6 +1480,7 @@ function AgentConversation({
         openScene,
         titleOf,
       })
+      if (scope) frozen.saved.text = draft
     } catch (e) {
       setError(e instanceof Error ? e.message : '引用不可用')
       return
@@ -1531,10 +1572,13 @@ function AgentConversation({
     keepDraft = false,
     reloadDraftOverride?: () => AgentDraft | undefined,
   ) {
+    const title = editorContext
+      ? Array.from(saved.text.trim().replace(/\s+/g, ' ')).slice(0, 22).join('') || untitled
+      : undefined
     return perform(
       {
         steps: [
-          ...(saved.conversation ? [] : [conversationStep(canvasID)]),
+          ...(saved.conversation ? [] : [conversationStep(canvasID, title)]),
           ...messageSteps(saved.conversation || conversationSlot, send),
         ],
         ...(keepDraft ? {} : { draft: saved }),
@@ -1976,6 +2020,7 @@ function AgentConversation({
     () => ({
       canvas,
       account,
+      toolReceipt: editorContext?.toolReceipt,
       taskReadOnly: archivedView || !!canvas?.archived,
       titleOf: (revisionID) => titleRef.current(revisionID),
       onEditCharacter: hasEditCharacter
@@ -2003,6 +2048,7 @@ function AgentConversation({
     [
       canvas,
       account,
+      editorContext?.toolReceipt,
       locked,
       archivedView,
       runs,
@@ -2237,12 +2283,29 @@ function AgentConversation({
       show(conversations[0]?.id ?? '')
     } else if (value === 'egress') setEgressOpen(true)
   }
+  const inserted = useRef('')
+  const editorSkill = skills.find((item) => item.slug === editorContext?.skillSlug)
+  useEffect(() => {
+    const suggestion = editorContext?.prefill
+    if (!suggestion || !catalog || locked || listRead !== 'ready' || archivedView ||
+        inserted.current === suggestion.id) return
+    inserted.current = suggestion.id
+    if (question) {
+      setResponse({ id: question.id, text: answer + suggestion.text })
+    } else {
+      setDraft(old => old.trim() ? old + '\n' + suggestion.text : suggestion.text)
+      if (editorSkill && !waiting) setSkill(editorSkill.skill_version_id)
+    }
+    editorContext.onConsumed(suggestion.id)
+    requestAnimationFrame(() => editor.current?.focus())
+  }, [editorContext, editorSkill, catalog, locked, listRead, archivedView, waiting, question, answer])
   function applyStarter(starter: (typeof starters)[number]) {
     if (!starter.text) {
       setPickingMaterial(true)
       return
     }
-    setDraft(starter.text)
+    setDraft(old => editorContext && old.trim() ? old + '\n' + starter.text : starter.text!)
+    if (editorSkill) setSkill(editorSkill.skill_version_id)
     requestAnimationFrame(() => editor.current?.focus())
   }
   // Skill 跟着这一条消息走：选好后标签留在输入框，发出即清空。
@@ -2259,7 +2322,7 @@ function AgentConversation({
   }
   const slash = useSlashMenu(
     draft,
-    waiting || locked ? [] : slashSuggestions(draft, skills),
+    waiting || locked || question ? [] : slashSuggestions(draft, skills),
     chooseSlash,
   )
   const compactBlocked = !conversation
@@ -2311,6 +2374,7 @@ function AgentConversation({
   )
   function addFiles(files: File[]) {
     if (locked) return
+    if (editorContext) return editorContext.onFiles(files)
     void attachments.addFiles(files).then((keys) => {
       if (keys.length) setInserting(keys)
     })
@@ -2327,7 +2391,7 @@ function AgentConversation({
       sendCommand({ name: 'compact', args: '' }, true)
   }
   // 运行中或等补充时，输入框空着发送键就是停止键；有内容时是排队或补充。
-  const hasDraft = !!draft.trim() || uploaded.length > 0 || (!!pendingKey && !waiting)
+  const hasDraft = question ? !!answer.trim() : !!draft.trim() || uploaded.length > 0 || (!!pendingKey && !waiting)
   const stoppable = hasDraft ? undefined : latest
   // 压缩是对整个对话的操作，不进队列。
   const commandBlocked = !!command && !!active
@@ -2341,7 +2405,7 @@ function AgentConversation({
     !referenceLimit &&
     !commandBlocked &&
     (!!waiting || !!chosenModel?.available)
-  const sendLabel = waiting ? '补充并继续' : active ? '加入排队' : '发送'
+  const sendLabel = question ? '答复助手' : waiting ? '补充并继续' : active ? '加入排队' : '发送'
   // 插队按钮为什么不能用；没有可以插进去的运行时不出现。
   function steerReason(item: QueuedMessage): string | null {
     if (!latest) return null
@@ -2387,7 +2451,7 @@ function AgentConversation({
                 />
               </>
             ) : (
-              (current?.title ?? (archivedView ? '已归档的对话' : untitled))
+              (current?.title ?? (archivedView ? '已归档的对话' : editorContext?.title ?? untitled))
             )}
           </h2>
         )}
@@ -2434,6 +2498,12 @@ function AgentConversation({
           <Minus size={18} />
         </button>
       </header>
+      {editorContext?.controls}
+      {editorContext && catalog && !catalog.models.some((item) => item.available) && (
+        <div className="cc-agent-notice" role="status">
+          暂无可用模型。点开下方模型列表可查看缺少的配置，手动编辑仍可使用。
+        </div>
+      )}
       {error && (
         <div className="cc-agent-error" role="alert">
           {error}
@@ -2484,11 +2554,11 @@ function AgentConversation({
               <span className="cc-agent-empty-mark" aria-hidden="true">
                 <Sparkles size={22} />
               </span>
-              <h3>让创作助手陪你把想法落到画布上</h3>
-              <p>助手会读画布，输入 @ 引用画布里的文本或图片</p>
+              <h3>{editorContext?.title ?? '让创作助手陪你把想法落到画布上'}</h3>
+              <p>{editorContext?.intro ?? '助手会读画布，输入 @ 引用画布里的文本或图片'}</p>
               {!waiting && (
                 <ul className="cc-agent-starters" aria-label="从这里开始">
-                  {starters.map((starter) => (
+                  {(editorContext?.starters ?? starters).map((starter) => (
                     <li key={starter.label}>
                       <button
                         type="button"
@@ -2557,6 +2627,13 @@ function AgentConversation({
           </AgentTurnContext.Provider>
         </div>
       </div>
+      {(!editorContext?.question || question) && editorContext?.action}
+      {editorContext && latest?.state === 'reconciling' && (
+        <div className="cc-agent-notice" role="status">
+          <span>暂时无法确认模型回复。已完成的编辑会保留，停止本轮后可继续对话。</span>
+          <button type="button" disabled={locked} onClick={() => stop(latest)}>停止本轮</button>
+        </div>
+      )}
       {archivedView ? (
         <div className="cc-agent-archived" role="status">
           {current ? (
@@ -2600,7 +2677,7 @@ function AgentConversation({
               onRestore={restoreQueuedDraft}
             />
           )}
-          {(latest || starting) && <RunStatus run={latest} />}
+          {!question && (latest || starting) && <RunStatus run={latest} />}
           {blockedQuickIntent && (
             <div className="cc-agent-intent-blocked" role="status">
               <span>{blockedQuickIntent.message}</span>
@@ -2704,7 +2781,7 @@ function AgentConversation({
                 {selectionPlan.message}
               </p>
             )}
-            {!waiting && selectedSkill && (
+            {!waiting && !question && selectedSkill && (
               <div className="cc-agent-skill">
                 <SkillTag
                   skill={selectedSkill}
@@ -2714,24 +2791,26 @@ function AgentConversation({
               </div>
             )}
             <label className="sr-only" htmlFor="creative-agent-draft">
-              {waiting ? '补充内容' : '创作问题'}
+              {question ? '给助手的答复' : waiting ? '补充内容' : '创作问题'}
             </label>
             <PromptEditor
+              key={question?.id ?? 'draft'}
               ref={editor}
-              text={draft}
+              text={question ? answer : draft}
               references={references}
               thumbnails={thumbnails}
               disabled={locked}
-              label={waiting ? '补充内容' : '创作问题'}
+              label={question ? '给助手的答复' : waiting ? '补充内容' : '创作问题'}
               referenceTitle="可引用的画布素材"
               placeholder={
-                waiting
+                question ? '直接在这里答复，也可以点上方选项…' : waiting
                   ? '补充原任务所需的信息…'
                   : active
                     ? '写下一条，会在这一轮结束后发送…'
-                    : '想讨论什么创作方向？输入 @ 引用画布素材…'
+                    : editorContext ? '描述想改的地方，输入 / 选用 Skill…' : '想讨论什么创作方向？输入 @ 引用画布素材…'
               }
               onChange={(text) => {
+                if (question) return setResponse({ id: question.id, text })
                 setMaterials(referencedMaterials(text, materialRefs))
                 const typed = waiting ? null : typedSkill(text, skills)
                 if (typed) {
@@ -2745,7 +2824,7 @@ function AgentConversation({
               onSceneRef={waiting ? undefined : addSceneRef}
               highlighted={highlighted}
               onPendingCommit={() => setPendingKey(null)}
-              onLibrary={() => setPickingMaterial(true)}
+              onLibrary={editorContext ? undefined : () => setPickingMaterial(true)}
               onFiles={addFiles}
             />
             {failedUploads.length > 0 && (
@@ -2758,7 +2837,7 @@ function AgentConversation({
               </ul>
             )}
             {attachments.message && <p role="status">{attachments.message}</p>}
-            {command && (
+            {!question && command && (
               <p className="cc-agent-hint" role="status">
                 {commandBlocked
                   ? '这次运行结束后才能压缩。'
@@ -2809,7 +2888,10 @@ function AgentConversation({
                   className="cc-agent-add"
                   label="添加"
                   value=""
-                  options={addOptions}
+                  options={editorContext ? [
+                    { value: 'upload', label: '添加本机素材', description: '作为参考加入当前作品，发送图片前会再次确认', icon: <Paperclip size={15} /> },
+                    ...addOptions.filter(item => item.value === 'compact'),
+                  ] : addOptions}
                   minWidth={300}
                   disabled={locked}
                   action
@@ -2819,7 +2901,8 @@ function AgentConversation({
                 </Picker>
                 <input ref={uploadInput} type="file" accept="image/*" multiple hidden onChange={(event) => { const files = Array.from(event.target.files ?? []); event.target.value = ''; addFiles(files) }} />
                 {/* 补充沿用这次运行的 Skill 和模型。 */}
-                {!waiting && (
+                {question && <span className="cc-agent-hint">答复当前问题</span>}
+                {!waiting && !question && (
                   <>
                     <SkillPanel
                       skills={skills}
@@ -2831,6 +2914,7 @@ function AgentConversation({
                     <Picker
                       className="cc-agent-model"
                       label="模型"
+                      placeholder={editorContext ? '选择模型' : undefined}
                       align="end"
                       value={model}
                       options={modelOptions}
@@ -2853,7 +2937,7 @@ function AgentConversation({
                   </>
                 )}
               </div>
-              {!waiting && (
+              {!waiting && !question && (
                 <AgentContextRing
                   view={ring}
                   compactPercent={compactPercent}
@@ -2878,7 +2962,7 @@ function AgentConversation({
                   aria-label={sendLabel}
                   title={`${sendLabel} · Enter`}
                   type="submit"
-                  disabled={!sendable}
+                  disabled={question ? locked || !hasDraft : !sendable}
                 >
                   <ArrowUp size={17} />
                 </button>
@@ -2917,7 +3001,7 @@ function AgentConversation({
         />
       )}
       {egressOpen && (
-        <EgressSettings account={account} onClose={() => setEgressOpen(false)} />
+        <EgressSettings account={account} editorNotice={editorContext?.disclosure} onClose={() => setEgressOpen(false)} />
       )}
       {notice.dialog}
     </aside>

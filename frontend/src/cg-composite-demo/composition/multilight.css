@@ -1,0 +1,240 @@
+.cx.cx-instruction {
+  max-width: calc(100% - 24px);
+  width: max-content;
+  white-space: normal;
+  flex-wrap: wrap;
+  justify-content: center;
+  pointer-events: auto;
+}
+.cx.cx-instruction b {
+  max-width: 185px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cx.cx-instruction label input[type='range'] {
+  width: 62px;
+}
+.cx.cx-instruction output {
+  width: 32px;
+  text-align: right;
+}
+.cx .cx-output .cx-dropdown:has(.ml-output) {
+  width: min(290px, 90vw);
+  max-height: min(72vh, 604px);
+}
+.cx .ml-output button {
+  color: var(--glow);
+  background: var(--g);
+}
+.cx .ml-output details[open] {
+  border-left: 1px solid var(--line-c);
+  padding-left: 6px;
+}
+.cx .ml-row,
+.cx .ml-weight,
+.cx .ml-link .cx-links span,
+.cx .ml-checks {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.cx .ml-group,
+.cx .ml-calibration {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+  padding: 8px;
+  background: #161e21;
+  border: 1px solid #344c4a;
+  border-radius: 8px;
+}
+.cx .ml-groups summary {
+  color: var(--glow);
+  font-size: 11px;
+  cursor: pointer;
+}
+.cx .ml-groups .ml-link {
+  margin-top: 5px;
+}
+.cx .ml-groups .ml-title {
+  white-space: nowrap;
+}
+.cx .ml-groups .cx-check {
+  min-width: 0;
+}
+.cx .ml-group small,
+.cx .ml-calibration small {
+  color: #a6b6bd;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.cx .ml-group [role='alert'],
+.cx .ml-output [role='alert'] {
+  color: #ffca8d;
+}
+.cx .ml-group svg,
+.cx .ml-checks svg {
+  color: var(--glow);
+}
+.cx .ml-title {
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.cx .ml-row input[type='text'],
+.cx .ml-row select,
+.cx .ml-choice select,
+.cx .ml-output select {
+  min-width: 0;
+  flex: 1 1 0;
+  min-height: 27px;
+  font: inherit;
+  color: #e4e9ed;
+  background: #121519;
+  border: 1px solid #3a444b;
+  border-radius: 5px;
+  padding: 3px 5px;
+  text-overflow: ellipsis;
+}
+.cx .ml-row input:focus,
+.cx .ml-row select:focus,
+.cx .ml-output select:focus,
+.cx .ml-choice select:focus {
+  outline: 1px solid var(--glow);
+}
+.cx .ml-icon {
+  padding: 3px;
+  min-width: 24px;
+  min-height: 24px;
+  justify-content: center;
+  flex: none;
+  color: #92a4ac;
+}
+.cx .ml-icon[aria-pressed='true'] {
+  background: #244841;
+  color: #a6ffe6;
+}
+.cx .ml-icon svg {
+  height: 14px;
+  width: 14px;
+}
+.cx .ml-group .ml-row strong {
+  font-size: 12px;
+}
+.cx .ml-weight {
+  font-size: 11px;
+  color: #acbac3;
+  padding-left: 5px;
+}
+.cx .ml-weight input[type='range'] {
+  flex: 1;
+  min-width: 34px;
+  width: 0;
+}
+.cx .ml-weight output {
+  min-width: 36px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.cx .ml-link {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 5px;
+  border: 1px solid #30353a;
+  border-radius: 6px;
+  background: #171b20;
+}
+.cx .ml-link .cx-links {
+  grid-template-columns: minmax(0, 1fr) 42px 22px;
+}
+.cx .ml-link .cx-links span {
+  white-space: normal;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  max-height: 40px;
+}
+.cx .ml-output details {
+  margin: 4px 8px;
+  padding: 5px 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+.cx .ml-output summary {
+  cursor: pointer;
+}
+.cx .ml-output details small {
+  padding: 2px 5px;
+  overflow-wrap: anywhere;
+}
+.cx .ml-output select {
+  max-width: 210px;
+}
+.cx .ml-output label:not(.cx-check) {
+  white-space: nowrap;
+}
+.cx .ml-output .cx-check {
+  line-height: 1.5;
+}
+.cx .ml-calibration {
+  font-size: 11px;
+  line-height: 1.5;
+  color: #a2ddcd;
+}
+.cx.ml-diagnostic {
+  position: absolute;
+  z-index: 17;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 9px;
+  background: #101a1def;
+  border: 1px solid #476761;
+  color: #a7eedc;
+  box-shadow: 0 3px 12px #0005;
+  padding: 4px 6px 4px 11px;
+  max-width: 90%;
+  pointer-events: auto;
+}
+.cx.ml-diagnostic span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cx.ml-diagnostic button {
+  color: var(--glow);
+  background: #263e39;
+}
+.cx .ml-choice {
+  min-width: 0;
+}
+.cx .sx-lamp .ml-icon {
+  margin: -3px 0 -3px -3px;
+}
+.cx .sx-lamp .cx-check {
+  gap: 4px;
+}
+.cx .sx-lamp .cx-check input,
+.cx .sx-lamp .cx-check i {
+  flex: none;
+}
+.cx .sx-lamp label + label {
+  min-width: 0;
+}
+.cx .sx-lamp label + label input {
+  min-width: 18px;
+}
+.cx .sx-lamp label + label output {
+  flex: none;
+}
+.cx .sx-lamp span {
+  min-width: 0;
+}

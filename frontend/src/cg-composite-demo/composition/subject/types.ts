@@ -1,3 +1,4 @@
+import type { Orientation, Axes } from './orientation.ts'
 import type { Area } from '../../shot.ts'
 import type { Stroke } from '../document.ts'
 
@@ -13,6 +14,7 @@ export type Volume = {
 }
 export type NormalSource = 'flat' | 'silhouette' | 'map'
 export type NormalMap = {
+  orientation?: Orientation
   kind: 'file' | 'nb3'
   pixels: HTMLCanvasElement
   sourceId: string
@@ -21,7 +23,12 @@ export type NormalMap = {
 }
 export type Subject = {
   shape?: Volume
-  proxyMode?: 'volume' | 'card' | 'linked'
+  proxyMode?: 'volume' | 'card' | 'linked' | 'mesh'
+  // Restore the artist's last alternative when bypassing either input.
+  beforeModel?: 'volume' | 'card' | 'linked'
+  beforeMap?: Exclude<NormalSource, 'map'>
+  blendBySource?: Partial<Record<NormalSource, number>>
+  rig?: import('../proxy/model.ts').Rig
   // A plate may already include this subject's shadow on the floor, but the
   // subject can still need to cast onto a newly added wall or prop.
   skipReceivers?: string[]
@@ -32,6 +39,9 @@ export type Subject = {
   relief?: number
   flipX?: boolean
   flipY?: boolean
+  axesBySource?: Partial<Record<NormalSource, Axes>>
+  selfOcclusion?: number
+  lampMasks?: Record<string, Stroke[]>
   weights?: Record<string, number>
   // Brush marks cover only new light. They never destroy the original matte.
   exclude?: Stroke[]

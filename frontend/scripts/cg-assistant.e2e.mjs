@@ -1,0 +1,913 @@
+// cd frontend && node --experimental-transform-types --test scripts/cg-assistant.e2e.mjs
+// All provider replies come from a test-only Go executable. No paid requests.
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+import { fixture } from './cg-assistant-host.mjs'
+
+const bottle = 'public/cg-demo-assets/subject-bottle.png'
+const cone = 'public/cg-demo-assets/fg-cone.png'
+const tool = (name, args = {}) => ({ calls: [{ name, args }] })
+const read = () => tool('read_workspace')
+const write =
+  (name, args = {}) =>
+  (ctx) =>
+    tool(name, { version: ctx.version, ...(typeof args === 'function' ? args(ctx) : args) })
+const view = (source, target) => () => tool('view_artwork', { source, target, reason: '核对局部画面' })
+const current = (ctx) => ctx.scene.selected[0]
+const twoD = write('switch_view', { view: '2d' })
+const threeD = write('switch_view', { view: '3d' })
+function editorDriver() {
+  let ctx, queue
+  function setup(title, steps) {
+    ctx = { title, results: [], frames: [], images: [], errors: [] }
+    queue = [...steps]
+    return ctx
+  }
+  async function reply(request) {
+    const msg = request.messages.at(-1)
+    ctx.frames.push(request)
+    ctx.images.push(request.images)
+    let r
+    try {
+      r = JSON.parse(msg)
+    } catch {}
+    if (r?.success === false) ctx.errors.push(r)
+    if (r?.version) ctx.version = r.version
+    if (r?.access) ctx[r.view === '2d' ? 'image' : 'scene'] = r
+    ctx.sid ??= request.messages.join(' ').match(/ccsv_[0-9a-f-]+/)?.[0]
+    ctx.last = r
+    ctx.results.push(r)
+    if (!queue.length) return { text: ctx.title }
+    return queue.shift()(ctx)
+  }
+  return { setup, reply }
+}
+
+test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout: 260000 }, async (t) => {
+  const driver = editorDriver()
+  const { page, calls } = await fixture(t, driver.reply)
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.setDefaultTimeout(18000)
+  const btn = (name, root = page) => root.getByRole('button', { name, exact: true })
+  const click = (name, root = page) => btn(name, root).first().click()
+  const panel = page.getByRole('complementary', { name: '创作助手' })
+  const draft = panel.getByRole('textbox', { name: '创作问题' })
+  const mode = page.getByLabel('助手编辑权限')
+  const choose = async (value) => {
+    await mode.selectOption(value)
+  }
+  const permit = async () => {
+    await click('同意并发送')
+  }
+  const send = async (text) => {
+    if (text) await draft.fill(text)
+    await click('发送', panel)
+  }
+  const done = async (state) => {
+    await panel.getByText(state.title, { exact: true }).waitFor({ timeout: 40000 })
+    assert.deepEqual(state.errors, [])
+  }
+  const fresh = async (files = []) => {
+    await page.reload()
+    await click('空白画布')
+    await click('切换助手面板')
+    await draft.waitFor()
+    await choose('auto')
+    if (files.length) {
+      await panel.locator('input[type=file]').first().setInputFiles(files)
+      await panel
+        .locator('.ca-media button')
+        .nth(files.length - 1)
+        .waitFor()
+    }
+  }
+  const uploadRequests = []
+  await page.route('**/__cg-demo/nb3/jobs', async (r) => {
+    uploadRequests.push(r.request().postDataJSON())
+    await r.fulfill({ status: 422, json: { error: '测试通道已拒绝' } })
+  })
+
+  await t.test(
+    '纯 2D 从快捷入口带入草稿，拒绝首次外发不调用模型，回看仅共享选区，候选可改稿导出',
+    async () => {
+      await fresh()
+      const state = driver.setup('局部调光已完成', [
+        read,
+        write('select_region', {
+          shape: 'ellipse',
+          points: [
+            [0.12, 0.25],
+            [0.45, 0.8],
+          ],
+        }),
+        read,
+        view('selection'),
+        () => tool('ask_artist', { question: '想怎么处理？', options: ['只调整亮度', '不必修改'] }),
+        write('make_candidate', { area: 'selection', prompt: '提亮选中位置', engine: 'local' }),
+        write('review_candidate', (ctx) => ({ target: ctx.last.candidate, action: 'apply' })),
+        read,
+        write('edit_layer', (ctx) => ({ target: ctx.image.selected, opacity: 0.65, name: '局部提亮' })),
+        read,
+        write('export_artwork'),
+      ])
+      await page.getByLabel('创作指令', { exact: true }).fill('请给左侧加一点光')
+      await click('问助手')
+      await panel.getByText('摄影后期合成', { exact: true }).first().waitFor()
+      assert.match(await draft.innerText(), /给左侧/)
+      assert.equal(calls.length, 0)
+      await send()
+      await page.getByText('发送前说明', { exact: true }).waitFor()
+      await click('取消', page.getByRole('alertdialog').last())
+      assert.equal(calls.length, 0)
+      assert.match(await draft.innerText(), /给左侧/)
+      await send()
+      await permit()
+      await panel.getByText('共享选区内的像素预览', { exact: true }).waitFor()
+      assert.ok(state.images.every((n) => n === 0))
+      await click('同意发送这张预览')
+      await click('只调整亮度')
+      const download = page.waitForEvent('download')
+      await click('下载 PNG')
+      assert.equal((await download).suggestedFilename(), '合成作品.png')
+      await done(state)
+      assert.equal(state.image.layers.length, 2)
+      assert.equal(state.image.layers[1].opacity, 0.65)
+      assert.deepEqual(state.image.selection, { x: 184, y: 256, width: 508, height: 564 })
+      assert.equal(
+        state.images.reduce((a, b) => a + b),
+        1,
+      )
+      assert.ok(state.frames[0].messages.some((s) => s.includes('只为必要的步骤付出时间')))
+      assert.equal(
+        state.frames.some((f) => f.messages.join('').includes('data:image')),
+        false,
+      )
+      assert.equal(uploadRequests.length, 0)
+    },
+  )
+
+  await t.test(
+    '全合成按需加载 Skill 与方法，两件素材独立关联与投影，按灯回传，手动与助手交替操作',
+    async () => {
+      await fresh([bottle, cone])
+      const state = driver.setup('双主体已回传', [
+        (ctx) => tool('load_skill', { skill_version_id: ctx.sid }),
+        (ctx) => tool('read_skill_resource', { skill_version_id: ctx.sid, path: 'references/studio.md' }),
+        read,
+        threeD,
+        write('add_geometry', { kind: 'studio' }),
+        write('add_element', { source: 'reference', target: 'r1', placement: 'free' }),
+        read,
+        write('bind_reference', (ctx) => ({ target: current(ctx), reference: 'r1' })),
+        write('edit_object', (ctx) => ({ target: current(ctx), height: 1.28 })),
+        (ctx) => ({
+          calls: [
+            {
+              name: 'fit_volume',
+              args: {
+                subject: current(ctx),
+                version: ctx.version,
+                depth: 0.62,
+                pins: [{ x: 0.5, y: 0.2, radius: 0.2, depth: 0.75, shift: 0.1 }],
+              },
+            },
+            {
+              name: 'set_normals',
+              args: { subject: current(ctx), version: ctx.version, source: 'silhouette' },
+            },
+            {
+              name: 'set_light',
+              args: {
+                subject: current(ctx),
+                version: ctx.version,
+                light: ctx.scene.emitting[0].id,
+                lit: true,
+              },
+            },
+          ],
+        }),
+        write('edit_light', (ctx) => ({ target: ctx.scene.emitting[0].id, azimuth: 90, elevation: 36 })),
+        write('add_element', { source: 'reference', target: 'r2', placement: 'free' }),
+        read,
+        write('bind_reference', (ctx) => ({ target: current(ctx), reference: 'r2' })),
+        write('edit_object', (ctx) => ({ target: current(ctx), camera_depth: 3.25 })),
+        write('set_shadow', (ctx) => ({ subject: current(ctx), mode: 'off' })),
+        read,
+        (ctx) =>
+          tool('view_artwork', { source: 'subject', target: current(ctx), reason: '仅核对第二件物品' }),
+        write('render_layers', { passes: 'all', split: 'light' }),
+        read,
+      ])
+      await send('用本机两件素材搭建影棚，保留第一件主体的投影，按灯回传。')
+      await permit()
+      await panel.getByText('共享图像主体预览').waitFor({ timeout: 30000 })
+      const subjects = state.scene.objects.filter((o) => o.subject)
+      assert.equal(subjects.length, 2)
+      assert.deepEqual(
+        subjects.map((s) => s.subject.fromReference),
+        ['r1', 'r2'],
+      )
+      assert.equal(subjects[0].subject.shape.depth, 0.62)
+      assert.ok(Math.abs(subjects[0].subject.height - 1.28) < 1e-4)
+      assert.ok(Math.abs(subjects[1].subject.camera_depth - 3.25) < 1e-4)
+      assert.equal(subjects[1].transform.rotation.length, 3)
+      assert.equal(subjects[0].subject.shape.pins[0].depth, 0.75)
+      assert.equal(subjects[0].subject.normal, 'silhouette')
+      assert.equal(subjects[0].subject.lights[0].lit, true)
+      assert.equal(subjects[1].flags.cast, false)
+      assert.equal(subjects[1].subject.lights[0].lit, false)
+      assert.equal(state.scene.objects.find((o) => o.title === '构图方块').enabled, false)
+      assert.deepEqual(
+        subjects.map((o) => state.scene.bindings.find((b) => b.id === o.id).refs[0].id),
+        ['r1', 'r2'],
+      )
+      assert.equal(await panel.locator('.ca-strip img').count(), 1)
+      assert.ok(state.frames[2].messages.at(-1).includes('全合成'))
+      await click('同意发送这张预览')
+      await done(state)
+      assert.ok(state.image.layers.length >= 6)
+      assert.ok(state.image.layers.some((l) => l.title.includes('补光')))
+      assert.equal(
+        state.images.reduce((a, b) => a + b),
+        1,
+      )
+      assert.equal(uploadRequests.length, 0)
+      await click('收起创作助手')
+      await click('合成预览')
+      await page.locator('.cx-frame[data-rendered]').waitFor()
+      await page.locator('[role=treeitem]').filter({ hasText: '素材 r1' }).first().click()
+      await click('问助手', page.locator('.cx-inspector'))
+      await panel.getByText(state.title, { exact: true }).waitFor()
+      await draft.press('g')
+      assert.match(await draft.innerText(), /g/)
+      assert.match(await draft.innerText(), /投影/)
+      const actions = state.frames.length
+      await click('收起创作助手')
+      await click('助手', page.locator('.cc-scene-topbar'))
+      assert.equal(state.frames.length, actions)
+      assert.match(await draft.innerText(), /投影/)
+    },
+  )
+
+  await t.test('助手读取动态层，冻结一层，原位同步另一层并保留手动样式', async () => {
+    await fresh([bottle])
+    const subject = (ctx) => ctx.scene.objects.find((o) => o.subject).id
+    const lights = (ctx) => ctx.image.layers.filter((l) => l.title.endsWith(' · 补光'))
+    let kept, updated
+    const state = driver.setup('动态关联已检查', [
+      read,
+      threeD,
+      write('add_element', { source: 'reference', target: 'r1', placement: 'free' }),
+      read,
+      ...[0, 1].map((index) =>
+        write('set_light', (ctx) => ({
+          subject: subject(ctx),
+          light: ctx.scene.emitting[index].id,
+          lit: true,
+        })),
+      ),
+      write('set_normals', (ctx) => ({ subject: subject(ctx), source: 'silhouette' })),
+      write('render_layers', { passes: 'lights', split: 'light' }),
+      read,
+      write('set_layer_link', (ctx) => {
+        const pair = lights(ctx)
+        kept = pair[0].id
+        updated = pair[1].id
+        return { target: kept, mode: 'frozen' }
+      }),
+      write('edit_layer', () => ({ target: updated, opacity: 0.62 })),
+      read,
+      threeD,
+      read,
+      write('set_gain', (ctx) => ({ subject: subject(ctx), gain: 0.5 })),
+      read,
+      write('render_layers', { passes: 'linked' }),
+      read,
+    ])
+    await send('两盏灯都照商品，按灯导出补光，冻结第一层，把另一层透明度设为 62%，整体补光减半并同步动态层。')
+    await permit()
+    await done(state)
+    assert.equal(state.scene.sceneLinks.filter((l) => l.changes.length).length, 2)
+    const answer = state.results.find((r) => r?.passes === 'linked')
+    assert.deepEqual(answer.layers, [updated])
+    assert.deepEqual(answer.retained, [kept])
+    assert.equal(state.image.sceneLinks.find((l) => l.layer === kept).mode, 'frozen')
+    assert.equal(lights(state).find((l) => l.id === updated).opacity, 0.62)
+    assert.equal(lights(state).length, 2)
+    assert.ok(state.image.sceneLinks.find((l) => l.layer === kept).changes.length)
+    assert.deepEqual(state.image.sceneLinks.find((l) => l.layer === updated).changes, [])
+    const frames = state.frames.length
+    await click('收起创作助手')
+    await click('3D 图层联动')
+    await click('问助手', page.getByRole('dialog', { name: '3D 图层联动' }))
+    await draft.waitFor()
+    assert.match(await draft.innerText(), /只检查图层联动/)
+    assert.equal(state.frames.length, frames)
+    assert.equal(uploadRequests.length, 0)
+  })
+
+  await t.test('助手建立灯组、单灯保护、独看和指定主体的分组回传，不触发外发', async () => {
+    await fresh([bottle])
+    const item = (ctx) => ctx.scene.objects.find((o) => o.subject).id
+    const group = (ctx) => ctx.scene.lightingGroups[0].id
+    const state = driver.setup('灯组回传完成', [
+      read,
+      threeD,
+      write('add_element', { source: 'reference', target: 'r1', placement: 'free' }),
+      read,
+      write('edit_light_group', (ctx) => ({
+        action: 'create',
+        lights: ctx.scene.emitting.map((l) => l.id),
+        name: '瓶身',
+      })),
+      read,
+      write('set_light', (ctx) => ({ subject: item(ctx), light: group(ctx), lit: true, weight: 0.85 })),
+      write('set_normals', (ctx) => ({ subject: item(ctx), source: 'silhouette', occlusion: 0.4 })),
+      write('paint_light_mask', (ctx) => ({
+        action: 'protect',
+        subject: item(ctx),
+        light: ctx.scene.emitting[0].id,
+        points: [
+          [0.5, 0.3],
+          [0.5, 0.55],
+        ],
+        radius: 0.15,
+      })),
+      write('inspect_lighting', (ctx) => ({ target: group(ctx), isolated: true })),
+      read,
+      write('render_layers', (ctx) => ({
+        passes: 'lights',
+        split: 'group',
+        channel: group(ctx),
+        subject: item(ctx),
+      })),
+      read,
+    ])
+    await send('给瓶子加两盏灯，编为瓶身灯组，保护主灯中央，检查后只回传这组补光。')
+    await permit()
+    await done(state)
+    for (const name of [
+      'edit_light_group',
+      'inspect_lighting',
+      'paint_light_mask',
+      'set_light',
+      'render_layers',
+    ]) {
+      assert.ok(
+        state.frames.some((f) => f.tools.includes(name)),
+        name,
+      )
+    }
+    const s = state.scene.objects.find((o) => o.subject).subject
+    assert.equal(s.occlusion, 0.4)
+    assert.ok(s.lights.every((l) => l.lit && l.weight === 0.85))
+    assert.equal(s.lights.filter((l) => l.protected).length, 1)
+    assert.equal(state.scene.preview.solo, group(state))
+    assert.ok(state.scene.preview.isolated)
+    assert.equal(state.image.layers.filter((l) => l.title.includes('瓶身 · 补光')).length, 1)
+    assert.equal(uploadRequests.length, 0)
+    assert.ok(state.images.every((n) => n === 0))
+  })
+
+  await t.test('半合成校准荷兰角、接影面与场景灯，主体不入镜，只回传两层阴影', async () => {
+    await fresh()
+    const state = driver.setup('阴影已回传', [
+      read,
+      threeD,
+      read,
+      write('match_camera', { roll: -11, focal: 39 }),
+      write('add_geometry', { kind: 'ground', visible: false }),
+      read,
+      write('edit_object', (ctx) => ({
+        target: ctx.scene.objects.find((o) => o.kind === 'box@1').id,
+        visible: false,
+        cast: true,
+      })),
+      write('edit_light', { kind: 'directional', azimuth: 80, elevation: 35, intensity: 2.4, cast: true }),
+      view('shadow'),
+      write('render_layers', { passes: 'shadows', split: 'combined' }),
+      read,
+    ])
+    await send('保留斜构图，把物件的地面阴影单独送回画布。')
+    await permit()
+    await click('同意发送这张预览')
+    await done(state)
+    assert.ok(Math.abs(state.scene.camera.roll + 11) < 0.01)
+    assert.deepEqual(
+      state.image.layers.map((l) => l.title),
+      ['底图', '投射影', '接触影'],
+    )
+    assert.equal(uploadRequests.length, 0)
+  })
+
+  await t.test('素材局部植入与 NB3 单独确认，跳过后可继续本机编辑', async () => {
+    await fresh([bottle])
+    const state = driver.setup('已保留素材图层', [
+      read,
+      write('place_image', { reference: 'r1', name: '瓶子', fit: 'contain' }),
+      read,
+      write('select_region', {
+        shape: 'rectangle',
+        points: [
+          [0.42, 0.28],
+          [0.66, 0.51],
+        ],
+      }),
+      write('make_candidate', { engine: 'nb3', prompt: '让标签反光更柔和', area: 'selection', crop: true }),
+      read,
+    ])
+    await send('把商品放在画布中间，局部改标签。')
+    await permit()
+    await panel.getByText('NB3 · 生成 1 张候选').waitFor()
+    assert.equal(uploadRequests.length, 0)
+    assert.equal(await panel.locator('.ca-strip img').count(), 2)
+    await click('跳过', panel)
+    await done(state)
+    assert.equal(uploadRequests.length, 0)
+    assert.ok(state.results.some((r) => r?.status === 'skipped'))
+    assert.equal(state.image.layers[1].title, '瓶子')
+    await panel.locator('.cc-agent-fold[aria-expanded="false"]').first().click()
+    await panel.getByText('已置入图层「瓶子」', { exact: true }).waitFor()
+    await panel.getByText('已跳过，保留现状', { exact: true }).waitFor()
+    const another = driver.setup('继续留在本地', [
+      read,
+      write('edit_layer', (ctx) => ({ target: ctx.image.selected, opacity: 0.4 })),
+      read,
+    ])
+    await send('刚才的商品图层改到四成不透明度。')
+    await done(another)
+    assert.ok(another.frames[0].messages.some((m) => m.includes('商品放在画布中间')))
+    assert.equal(another.image.layers[1].opacity, 0.4)
+  })
+
+  await t.test('绑定物件的结构、深度、选区和设定图一起回到 2D，请求不包含其他素材', async () => {
+    await fresh([bottle, cone])
+    const cube = (ctx) => ctx.scene.objects.find((o) => o.title === '构图方块').id
+    const state = driver.setup('结构已保留', [
+      read,
+      write('select_region', {
+        shape: 'rectangle',
+        points: [
+          [0.1, 0.13],
+          [0.3, 0.4],
+        ],
+      }),
+      threeD,
+      read,
+      write('bind_reference', (ctx) => ({
+        target: cube(ctx),
+        reference: 'r1',
+        view: '三视图',
+        intent: '材质对齐画布',
+      })),
+      write('send_structure', (ctx) => ({ target: cube(ctx), strict: true })),
+      read,
+      write('make_candidate', {
+        engine: 'nb3',
+        prompt: '保持瓶身轮廓，用对应的设定图完善质感。',
+        area: 'selection',
+      }),
+      read,
+    ])
+    await send('构图方块按第一份设定图生成。先给我看将用于生成的素材。')
+    await permit()
+    await panel.getByText('NB3 · 生成 1 张候选').waitFor({ timeout: 35000 })
+    const labels = await panel.locator('.ca-strip figcaption').allTextContents()
+    assert.deepEqual(labels, ['底图', '实际蒙版', '结构', '深度', '构图方块 1'])
+    await click('放大查看实际蒙版', panel)
+    const preview = page.getByRole('dialog', { name: '核对图片' })
+    await preview.getByAltText('实际蒙版').waitFor()
+    await click('下一张预览', preview)
+    await preview.getByAltText('结构').waitFor()
+    await click('关闭图片预览', preview)
+    await preview.waitFor({ state: 'hidden' })
+    assert.equal(state.image.target, cube(state))
+    assert.ok(state.image.selection?.width > 0)
+    assert.deepEqual(state.image.bindings.find((b) => b.id === cube(state))?.refs, [
+      { id: 'r1', view: '三视图', intent: '材质对齐画布', enabled: true },
+    ])
+    assert.equal(uploadRequests.length, 0)
+    await click('跳过', panel)
+    await done(state)
+    assert.equal(state.image.candidate, null)
+    assert.equal(uploadRequests.length, 0)
+  })
+
+  await t.test('云端中断保留已写入的图层，停止本轮后继续对话，避免重复置入', async () => {
+    await fresh([bottle])
+    const interrupted = driver.setup('不应自动重发', [
+      read,
+      write('place_image', { reference: 'r1', name: '玻璃瓶', fit: 'contain' }),
+      () => ({ unknown: true }),
+    ])
+    await send('把 r1 独立置入为玻璃瓶')
+    await permit()
+    await panel.getByText('已置入图层「玻璃瓶」', { exact: true }).waitFor()
+    await click('停止本轮', panel)
+    assert.equal(interrupted.frames.length, 3)
+    await btn('隐藏 玻璃瓶').waitFor()
+    const next = driver.setup('保留当前画面', [read])
+    await send('确认刚才的图层还在')
+    await done(next)
+    assert.deepEqual(
+      next.image.layers.map((l) => l.title),
+      ['底图', '玻璃瓶'],
+    )
+    assert.equal(uploadRequests.length, 0)
+  })
+
+  await t.test('逐步确认支持停止，本机选择变化使旧确认失效', async () => {
+    await fresh()
+    await choose('ask')
+    const state = driver.setup('已跳过旧修改', [
+      read,
+      write('edit_layer', (ctx) => ({ target: ctx.image.selected, opacity: 0.6 })),
+      read,
+    ])
+    await send('把底图调到六成')
+    await permit()
+    await panel.getByText('调整图层', { exact: true }).last().waitFor()
+    await btn('执行这一步', panel).waitFor()
+    await click('隐藏 底图')
+    await btn('显示 底图').waitFor()
+    await click('执行这一步', panel)
+    await panel.getByText(state.title, { exact: true }).waitFor()
+    assert.equal(state.image.layers[0].visible, false)
+    assert.equal(state.image.layers[0].opacity, 1)
+    assert.equal(state.errors.length, 1)
+    await click('显示 底图')
+    const cancelled = driver.setup('不应抵达', [
+      read,
+      write('edit_layer', (ctx) => ({ target: ctx.image.selected, opacity: 0.1 })),
+    ])
+    await send('再把底图调到一成')
+    await btn('执行这一步', panel).waitFor()
+    await click('停止', panel)
+    await btn('执行这一步', panel).waitFor({ state: 'detached' })
+    assert.equal(cancelled.frames.length, 2)
+  })
+  await t.test('提问借用主输入框，补交素材后把答复交给本轮，原来的下一条草稿保留', async () => {
+    await fresh()
+    let resume
+    const hold = new Promise((ok) => {
+      resume = ok
+    })
+    const state = driver.setup('收到这次答复', [
+      read,
+      async () => {
+        await hold
+        return tool('ask_artist', { question: '想加哪件商品？', options: ['暂时不加'] })
+      },
+      read,
+    ])
+    await send('先问我想加什么')
+    await permit()
+    await btn('停止', panel).waitFor()
+    await draft.fill('下一步先看效果')
+    resume()
+    const response = panel.getByRole('textbox', { name: '给助手的答复' })
+    await response.waitFor()
+    assert.equal(await draft.count(), 0)
+    await panel.locator('input[type=file]').first().setInputFiles(bottle)
+    await panel.locator('.ca-media button').first().click()
+    await response.fill('我刚加的 r1，居中放置')
+    await click('答复助手', panel)
+    await done(state)
+    assert.equal(state.results.find((r) => r?.answer)?.answer, '我刚加的 r1，居中放置')
+    assert.ok(state.results.find((r) => r?.answer)?.workspaceChanged)
+    assert.equal(state.image.references.length, 1)
+    assert.ok(state.images.every((n) => n === 0))
+    assert.equal(await draft.innerText(), '下一步先看效果')
+  })
+
+  await t.test('首页一句话保留草稿，随时切换编辑器，离开作品时清理授权', async () => {
+    await page.reload()
+    const text = '帮我查看 3D 机位，再回原画布，不要生成和渲染。'
+    const before = calls.length
+    await page.getByLabel('开画指令').fill(text)
+    await click('从对话开始')
+    await panel.getByText('摄影后期合成', { exact: true }).first().waitFor()
+    assert.equal(await draft.innerText(), text)
+    assert.equal(await mode.inputValue(), 'ask')
+    assert.equal(calls.length, before)
+    const flow = driver.setup('回到原图', [read, threeD, read, twoD, read])
+    await send()
+    await permit()
+    await click('本轮允许本机编辑', panel)
+    await done(flow)
+    assert.equal(flow.scene.view, '3d')
+    assert.equal(flow.image.view, '2d')
+    assert.equal(flow.image.layers.length, 1)
+    assert.equal(uploadRequests.length, 0)
+    const closing = page.waitForResponse((res) => res.url().endsWith('/assistant/close'))
+    page.once('dialog', (dialog) => dialog.accept())
+    await page.getByTitle('返回画布（Shift+W）', { exact: true }).click()
+    assert.equal((await closing).status(), 204)
+    await click('从对话开始')
+    await draft.waitFor()
+    assert.equal(await panel.getByText(flow.title, { exact: true }).count(), 0)
+    await send('只分析')
+    await page.getByText('发送前说明', { exact: true }).waitFor()
+    await click('取消', page.getByRole('alertdialog').last())
+  })
+  await t.test('统一助手由参考准备视图，计费与采用分开确认，调整 GLB 不重提', async () => {
+    await fresh([bottle, cone])
+    const requests = []
+    await page.route('**/__cg-demo/tripo/jobs**', async (r) => {
+      if (r.request().method() === 'POST') {
+        const body = r.request().postDataJSON()
+        requests.push(body)
+        return r.fulfill({ json: { id: body.requestId } })
+      }
+      if (r.request().url().endsWith('/model'))
+        return r.fulfill({
+          contentType: 'model/gltf-binary',
+          body: await readFile('public/cg-demo-assets/subject-bottle.glb'),
+        })
+      return r.fulfill({
+        json: { id: requests[0].requestId, step: 'multi', status: 'ready', credits: 20, assets: ['model'] },
+      })
+    })
+    const subject = (ctx) => ctx.scene.objects.find((o) => o.subject).id
+    const state = driver.setup('几何代理已采用并调整', [
+      read,
+      threeD,
+      write('add_element', { source: 'reference', target: 'r1', placement: 'free' }),
+      read,
+      write('set_proxy_view', (ctx) => ({ subject: subject(ctx), view: 'front', reference: 'r1' })),
+      write('set_proxy_view', (ctx) => ({ subject: subject(ctx), view: 'back', reference: 'r2' })),
+      read,
+      write('generate_proxy', (ctx) => ({ subject: subject(ctx), step: 'multi' })),
+      read,
+      write('apply_proxy', (ctx) => ({ subject: subject(ctx) })),
+      read,
+      write('adjust_proxy', (ctx) => ({
+        subject: subject(ctx),
+        part: 1,
+        depth: 0.68,
+        occlusion: 0.29,
+        pin: [0.5, 0.3, 0.02, 0, 0.1, 0.2],
+      })),
+      write('set_shadow', (ctx) => ({ subject: subject(ctx), mode: 'off' })),
+      write('adjust_proxy', (ctx) => ({ subject: subject(ctx), active: false })),
+      read,
+      write('adjust_proxy', (ctx) => ({ subject: subject(ctx), active: true })),
+      read,
+    ])
+    await send('把 r1 置入 3D，用这两张参考建模，确认后采用。调整局部并关闭外投影，再停用和恢复模型。')
+    await permit()
+    await btn('确认发送并生成', panel).waitFor()
+    assert.equal(requests.length, 0)
+    await click('确认发送并生成', panel)
+    await btn('确认采用模型', panel).waitFor()
+    assert.equal(requests.length, 1)
+    assert.deepEqual(Object.keys(requests[0].images).sort(), ['back', 'front'])
+    await click('确认采用模型', panel)
+    await done(state)
+    assert.equal(requests.length, 1)
+    const o = state.scene.objects.find((o) => o.subject)
+    const paused = state.results.flatMap((r) => r?.objects ?? []).find((x) => x.subject?.proxy?.parts?.length && !x.subject.proxy.active)
+    assert.equal(paused.flags.cast,false)
+    assert.equal(paused.subject.proxy.parts[0].enabled,true)
+    assert.equal(o.subject.proxy.active,true)
+    assert.equal(o.subject.shadow, 'mesh')
+    assert.equal(o.flags.cast, false)
+    assert.equal(o.subject.proxy.occlusion, 0.29)
+    assert.equal(o.subject.proxy.parts[0].pose.depth, 0.68)
+    assert.equal(o.subject.proxy.parts[0].controls, 1)
+    assert.equal(o.subject.proxy.parts[0].triangles, 87160)
+    assert.equal(
+      state.images.every((n) => n === 0),
+      true,
+    )
+    assert.doesNotMatch(JSON.stringify(state.results), /data:image|model_url|file_token/)
+  })
+  await t.test('组合手工投影代理，按接影面排除，法线提交和采用分开确认', async () => {
+    await fresh([bottle])
+    const subject = (ctx) => ctx.scene.objects.find((o) => o.subject).id
+    const state = driver.setup('仅为瓶子采用贴图', [
+      read,
+      threeD,
+      write('add_geometry', { kind: 'ground', name: '摄影地面', visible: false }),
+      write('add_element', { source: 'reference', target: 'r1', placement: 'free' }),
+      read,
+      write('add_geometry', (ctx) => ({
+        kind: 'cylinder',
+        owner: subject(ctx),
+        name: '瓶身代理',
+        size: [0.3, 0.84, 0.3],
+      })),
+      write('add_geometry', (ctx) => ({
+        kind: 'sphere',
+        owner: subject(ctx),
+        name: '瓶盖代理',
+        position: [0, 0.63, 0],
+        size: [0.2, 0.23, 0.2],
+      })),
+      write('set_shadow', (ctx) => ({ subject: subject(ctx), mode: 'linked' })),
+      write('set_receiver', (ctx) => ({
+        subject: subject(ctx),
+        receiver: ctx.scene.objects.find((o) => o.title === '摄影地面').id,
+        cast: false,
+      })),
+      read,
+      write('prepare_nb3_normal', (ctx) => ({ subject: subject(ctx) })),
+      read,
+      write('apply_normal', (ctx) => ({ subject: subject(ctx) })),
+      read,
+    ])
+    // Exercise the full request and candidate lifecycle with the archived bottle map.
+    // All three routes terminate in the browser. No production generation is possible.
+    await page.route('**/__cg-demo/nb3/jobs', (r) => {
+      uploadRequests.push(r.request().postDataJSON())
+      return r.fulfill({ json: { jobId: 'local-map' } })
+    })
+    await page.route('**/__cg-demo/nb3/jobs/local-map', (r) =>
+      r.fulfill({
+        json: {
+          status: 'done',
+          candidates: [{ status: 'ready', imageUrl: '/__cg-demo/nb3/image/local-map' }],
+        },
+      }),
+    )
+    await page.route('**/__cg-demo/nb3/image/local-map', async (r) => {
+      // The archived map is a trimmed object. The transport delivers it in
+      // the padded frame sent to the provider, before the app crops it back.
+      const data = await page.evaluate(async (maskURL) => {
+        const mask = new Image(),
+          map = new Image()
+        mask.src = maskURL
+        map.src = '/cg-demo-assets/subject-bottle-normal.png'
+        await Promise.all([mask.decode(), map.decode()])
+        const canvas = document.createElement('canvas')
+        const w = (canvas.width = mask.naturalWidth)
+        const h = (canvas.height = mask.naturalHeight)
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(mask, 0, 0)
+        const pixels = ctx.getImageData(0, 0, w, h).data
+        let x = w,
+          y = h,
+          right = 0,
+          bottom = 0
+        for (let i = 0; i < w * h; i++)
+          if (pixels[i * 4]) {
+            x = Math.min(x, i % w)
+            y = Math.min(y, Math.floor(i / w))
+            right = Math.max(right, i % w)
+            bottom = Math.max(bottom, Math.floor(i / w))
+          }
+        ctx.fillStyle = '#8080ff'
+        ctx.fillRect(0, 0, w, h)
+        ctx.drawImage(map, x, y, right - x + 1, bottom - y + 1)
+        return canvas.toDataURL().split(',')[1]
+      }, uploadRequests[0].maskImageDataUrl)
+      await r.fulfill({ body: Buffer.from(data, 'base64'), contentType: 'image/png' })
+    })
+    await send('做两个手工几何代理，保留地面原影。给瓶子生成法线，采用前让我看。')
+    await permit()
+    await panel.getByText('生成 1 张 NB3 法线').waitFor({ timeout: 35000 })
+    assert.equal(uploadRequests.length, 0)
+    assert.deepEqual(await panel.locator('.ca-strip figcaption').allTextContents(), ['主体裁片', '蒙版'])
+    const item = state.scene.objects.find((o) => o.subject)
+    assert.equal(item.subject.shadow, 'linked')
+    assert.deepEqual(item.subject.skipReceivers, [state.scene.objects.find((o) => o.title === '摄影地面').id])
+    assert.equal(
+      state.scene.objects.filter((o) => o.parent === item.id && o.owner === item.id && !o.flags.visible)
+        .length,
+      2,
+    )
+    await click('确认生成 1 张法线', panel)
+    const checkMap = panel.getByText('将这张法线用于主体受光')
+    await checkMap
+      .or(panel.getByText(state.title, { exact: true }))
+      .first()
+      .waitFor()
+    assert.deepEqual(
+      state.errors,
+      [],
+      '法线任务 ' +
+        JSON.stringify({
+          errors: state.errors,
+          pending: state.scene.objects.find((o) => o.subject)?.subject.normalTask,
+          ratio: uploadRequests[0]?.aspectRatio,
+        }),
+    )
+    assert.ok(await checkMap.isVisible())
+    assert.equal(uploadRequests.length, 1)
+    assert.equal(uploadRequests[0].purpose, 'subject-normal')
+    assert.equal(uploadRequests[0].references, undefined)
+    assert.equal(state.scene.objects.find((o) => o.subject).subject.hasMap, false)
+    await click('采用法线', panel)
+    await done(state)
+    assert.equal(state.scene.objects.find((o) => o.subject).subject.normal, 'map')
+    assert.equal(uploadRequests.length, 1)
+    assert.ok(state.images.every((n) => n === 0))
+  })
+  await t.test('局部候选按裁片还原，二次改稿导出后蒙版外仍是底图', async () => {
+    await fresh()
+    const jobs = []
+    // The test vendor deliberately paints the entire crop. Outside the
+    // approved mask the editor must keep the original even inside that crop.
+    await page.route('**/__cg-demo/nb3/jobs', (r) => {
+      jobs.push(r.request().postDataJSON())
+      return r.fulfill({ json: { jobId: 'test-retouch' } })
+    })
+    await page.route('**/__cg-demo/nb3/jobs/test-retouch', (r) =>
+      r.fulfill({
+        json: {
+          status: 'done',
+          candidates: [{ index: 0, status: 'ready', imageUrl: '/__cg-demo/nb3/image/test-retouch' }],
+        },
+      }),
+    )
+    await page.route('**/__cg-demo/nb3/image/test-retouch', async (r) => {
+      const png = await page.evaluate(async (url) => {
+        const base = new Image()
+        base.src = url
+        await base.decode()
+        const c = document.createElement('canvas')
+        c.width = base.naturalWidth
+        c.height = base.naturalHeight
+        const ctx = c.getContext('2d')
+        ctx.fillStyle = '#2070c0'
+        ctx.fillRect(0, 0, c.width, c.height)
+        return c.toDataURL().split(',')[1]
+      }, jobs[0].baseImageDataUrl)
+      await r.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') })
+    })
+    const apply = write('review_candidate', (ctx) => ({ target: ctx.last.candidate, action: 'apply' }))
+    const first = driver.setup('已写入第一版', [
+      read,
+      write('select_region', {
+        shape: 'rectangle',
+        points: [
+          [0.28, 0.25],
+          [0.72, 0.75],
+        ],
+      }),
+      write('make_candidate', { engine: 'nb3', prompt: '只在框内填充蓝色', area: 'selection', crop: true }),
+      apply,
+      read,
+    ])
+    await send('只修改选区，使用局部生成并采用')
+    await permit()
+    await btn('确认生成 1 张', panel).waitFor()
+    assert.equal(jobs.length, 0)
+    await click('确认生成 1 张', panel)
+    await done(first)
+    assert.equal(jobs.length, 1)
+    assert.equal(jobs[0].localCropHint, true)
+    assert.equal(jobs[0].modelId, 'nano-banana-3')
+    assert.match(jobs[0].maskImageDataUrl, /^data:image\/png/)
+    assert.equal(first.image.layers.length, 2)
+    const next = driver.setup('已局部提亮并导出', [
+      read,
+      write('select_region', {
+        shape: 'ellipse',
+        points: [
+          [0.43, 0.38],
+          [0.57, 0.62],
+        ],
+      }),
+      write('make_candidate', { engine: 'local', prompt: '提亮瓶身中间', area: 'selection' }),
+      apply,
+      read,
+      write('export_artwork'),
+    ])
+    await send('中心区域再提亮一点，采用后导出')
+    const job = page.waitForEvent('download')
+    await click('下载 PNG', panel)
+    const file = await job
+    await done(next)
+    assert.equal(next.image.layers.length, 3)
+    assert.equal(jobs.length, 1)
+    const pixels = await page.evaluate(
+      async (data) => {
+        const im = new Image()
+        im.src = data
+        await im.decode()
+        const c = document.createElement('canvas')
+        c.width = im.width
+        c.height = im.height
+        const ctx = c.getContext('2d')
+        ctx.drawImage(im, 0, 0)
+        return {
+          size: [im.width, im.height],
+          samples: [0.04, 0.26, 0.33, 0.5].map((x) => [
+            ...ctx.getImageData(Math.round(x * c.width), c.height / 2, 1, 1).data,
+          ]),
+        }
+      },
+      'data:image/png;base64,' + (await readFile(await file.path())).toString('base64'),
+    )
+    assert.deepEqual(pixels.size, [1536, 1024])
+    const [outside, near, inside, center] = pixels.samples
+    assert.deepEqual(outside, [255, 255, 255, 255])
+    assert.deepEqual(near, outside)
+    assert.ok(inside[0] < 60 && inside[2] > 160 && inside[3] === 255, JSON.stringify(pixels))
+    assert.ok(center[2] > inside[2] + 8, JSON.stringify(pixels))
+  })
+  assert.deepEqual(errors, [])
+})

@@ -5,6 +5,8 @@ import { elementGeometry } from './geometry.ts'
 import type { ElementImage, Entry } from './document.ts'
 import type { Volume } from './subject/types.ts'
 import { linkedVolume, volumeGeometry } from './subject/volume.ts'
+import { meshGeometry } from './proxy/geometry.ts'
+import type { Rig } from './proxy/model.ts'
 import { EdgeLines } from '../../creative-scene/objects/EdgeLines.tsx'
 
 // The same object-local surface is used by the native camera, free view,
@@ -15,7 +17,9 @@ export function ElementMesh({
   edge,
   wire,
   shape,
+  rig,
 }: {
+  rig?: Rig
   shape?: Volume
   object: SceneObject
   image: ElementImage
@@ -23,7 +27,10 @@ export function ElementMesh({
   wire: boolean
 }) {
   const geometry = useMemo(() => elementGeometry(object, image), [object, image])
-  const volume = useMemo(() => shape && volumeGeometry(object, image, shape).clone(), [object, image, shape])
+  const volume = useMemo(
+    () => (rig ? meshGeometry(object, image, rig) : shape && volumeGeometry(object, image, shape).clone()),
+    [object, image, shape, rig],
+  )
   useEffect(() => () => volume?.dispose(), [volume])
   const map = useMemo(() => {
     const value = new CanvasTexture(image.pixels)

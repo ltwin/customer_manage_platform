@@ -1,4 +1,7 @@
 import { lensTags } from './camera/estimate.ts'
+import { useAssistant } from './agent/useAssistant.tsx'
+import { EditorContext } from './agent/host.ts'
+import { useProxyJobs } from './composition/proxy/useProxyJobs.ts'
 import { useSubjectJobs } from './composition/subject/useSubjectJobs.ts'
 import type { CompositeResult, Composition, CompositionBridge } from './composition/document.ts'
 import type { Exif, Locks } from './camera/match.ts'
@@ -30,6 +33,7 @@ type Session = {
   sample: boolean
   blank: boolean
   exif: Exif
+  assisted: boolean
 }
 type Input = File | 'sample' | 'blank'
 
@@ -50,7 +54,7 @@ export default function CgCompositeDemoPage() {
     )
   }, [])
 
-  async function start(input: Input, prompt = '') {
+  async function start(input: Input, prompt = '', assisted = false) {
     if (busy) return
     setBusy(true)
     setError('')
@@ -58,7 +62,9 @@ export default function CgCompositeDemoPage() {
       const sample = input === 'sample'
       const blank = input === 'blank'
       const exif = input instanceof File ? lensTags(await input.slice(0, 4 * 1024 * 1024).arrayBuffer()) : {}
-      const body = sample ? { mode: 'tutorial' } : { mode: 'free', ...(await prepareImageFileForPlate(input)) }
+      const body = sample
+        ? { mode: 'tutorial' }
+        : { mode: 'free', ...(await prepareImageFileForPlate(input)) }
       const res = await fetch('/__cg-demo/load-plate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -66,7 +72,7 @@ export default function CgCompositeDemoPage() {
       })
       const data = await res.json()
       if (!res.ok || !data.ok) throw new Error(data.error || '导入失败')
-      setSession({ ...data, prompt, sample, blank, exif })
+      setSession({ ...data, prompt, sample, blank, exif, assisted })
     } catch (e) {
       setError(e instanceof Error ? e.message : '无法导入照片')
     } finally {
@@ -74,7 +80,8 @@ export default function CgCompositeDemoPage() {
     }
   }
   function leave(replace = false) {
-    if (!window.confirm('当前原型在本次会话中保留图层与改稿记录。离开前请先导出需要的图片。继续离开？')) return
+    if (!window.confirm('当前原型在本次会话中保留图层与改稿记录。离开前请先导出需要的图片。继续离开？'))
+      return
     if (replace) picker.current?.click()
     else setSession(null)
   }
@@ -131,9 +138,11 @@ function Shot({ session, leave }: { session: Session; leave: (replace?: boolean)
     },
   }
   const [lensLocks, setLensLocks] = useState<Locks>({})
+  const [autoSync, setAutoSync] = useState(true)
   const [cameraVersion, setCameraVersion] = useState(0)
   const [documentState, setDocumentState] = useState<Composition>()
   const subjectJobs = useSubjectJobs()
+  const proxyJobs = useProxyJobs()
   const [incomingRender, deliver] = useState<CompositeResult>()
   const [scene, setScene] = useState<{
     composition: Omit<CompositionBridge, 'save' | 'commit'>
@@ -146,6 +155,12 @@ function Shot({ session, leave }: { session: Session; leave: (replace?: boolean)
   const [guide, setGuide] = useState<Scene3DChannelAPayload | null>(null)
   const [prop, setProp] = useState<Scene3DChannelBPayload | null>(null)
   const visited = useRef(false)
+  const assistant = useAssistant(
+    session.docId,
+    !!scene,
+    workspace,
+    session.assisted ? session.prompt : undefined,
+  )
   async function enter(
     plate: string,
     layer?: { id: string; name: string } | null,
@@ -163,7 +178,7 @@ function Shot({ session, leave }: { session: Session; leave: (replace?: boolean)
     }
     if (!visited.current && !session.sample) {
       const original = bindings[active]
-      if (original?.refs.length) {
+      if (!composition.preview && original?.refs.some((ref) => ref.egress)) {
         const starter = binding({ id: DEMO_SCENE_OBJ.starter, name: '构图方块' }, original.refs)
         workspace.change(starter)
         workspace.select(starter)
@@ -188,7 +203,8 @@ function Shot({ session, leave }: { session: Session; leave: (replace?: boolean)
     return () => window.removeEventListener('beforeunload', warn)
   }, [])
   return (
-    <>
+    <EditorContext.Provider value={assistant.host}>
+      {assistant.panel}
       <div
         className="vfx-editor-layer"
         style={{ position: 'absolute', inset: 0, visibility: scene ? 'hidden' : 'visible' }}
@@ -199,20 +215,24 @@ function Shot({ session, leave }: { session: Session; leave: (replace?: boolean)
           canvasID="cnv_cg_demo"
           nodeID="node_cg_demo"
           canvasNodes={[]}
-          agentOpen={false}
-          agentState="wait"
+          agentOpen={!scene && assistant.open}
+          agentState={assistant.state}
+          onToggleAgent={assistant.toggle}
+          onAgentParkedChange={scene ? undefined : assistant.park}
           onClose={() => leave()}
           vfxDemo={{
             workspace,
             basePlateUrl: session.plateUrl,
             sample: session.sample,
             blank: session.blank,
-            initialPrompt: session.prompt,
+            initialPrompt: session.assisted ? '' : session.prompt,
             incomingChannelA: guide,
             incomingRender,
             incomingChannelB: prop,
             cameraVersion,
             insideScene: !!scene,
+            autoSync,
+            setAutoSync,
             onEnter3D: enter,
             onReplacePhoto: () => leave(true),
           }}
@@ -223,12 +243,17 @@ function Shot({ session, leave }: { session: Session; leave: (replace?: boolean)
           <SceneEditor
             documentID={session.sceneId}
             onClose={() => setScene(null)}
-            agentOpen={false}
-            agentState="wait"
+            agentOpen={assistant.open}
+            agentState={assistant.state}
+            onToggleAgent={assistant.toggle}
+            onAgentParkedChange={assistant.park}
             compositeBridge={{
               subjectJobs,
+              proxyJobs,
               composition: {
                 ...scene.composition,
+                autoSync,
+                setAutoSync,
                 document: documentState,
                 save: setDocumentState,
                 commit(result) {
@@ -266,6 +291,6 @@ function Shot({ session, leave }: { session: Session; leave: (replace?: boolean)
           />
         </div>
       )}
-    </>
+    </EditorContext.Provider>
   )
 }

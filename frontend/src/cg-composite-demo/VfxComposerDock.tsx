@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
+import { EditorContext } from './agent/host.ts'
 import {
   ArrowUp,
   Box,
@@ -64,6 +65,7 @@ type Controls = {
   onFree: () => void
 }
 export function VfxComposerDock(p: Controls) {
+  const host = useContext(EditorContext)
   const { generation: g, local, target, engine, model } = p
   const [drag, setDrag] = useState(false)
   const settingsLabel =
@@ -217,6 +219,22 @@ export function VfxComposerDock(p: Controls) {
               </button>
             )}
             <div className="vf-space" />
+            {host && (
+              <button
+                className="ca-shortcut"
+                type="button"
+                aria-label="问助手"
+                title="把指令和当前范围带到创作助手"
+                onClick={() =>
+                  host.open(
+                    p.prompt.trim() ||
+                      (local ? '只修改当前选区，保留其他区域。' : '请检查当前画面，先提出修改建议。'),
+                  )
+                }
+              >
+                <Sparkles size={13} /> <span>问助手</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => p.setSettings(true)}
@@ -310,7 +328,10 @@ export function VfxComposerDock(p: Controls) {
                 {local && (
                   <label>
                     发送底图
-                    <select value={p.crop ? 'crop' : 'full'} onChange={(e) => p.setCrop(e.target.value === 'crop')}>
+                    <select
+                      value={p.crop ? 'crop' : 'full'}
+                      onChange={(e) => p.setCrop(e.target.value === 'crop')}
+                    >
                       <option value="full">全幅上下文，只写入选区</option>
                       <option value="crop">仅发送局部裁片与周边</option>
                     </select>
@@ -338,7 +359,9 @@ export function VfxComposerDock(p: Controls) {
                 <input type="checkbox" checked={p.split} onChange={(e) => p.setSplit(e.target.checked)} />
               </label>
             )}
-            {local && <small>人像和发丝精修建议使用默认局部补片。估计分层适合新增道具，分离后外观可能不同。</small>}
+            {local && (
+              <small>人像和发丝精修建议使用默认局部补片。估计分层适合新增道具，分离后外观可能不同。</small>
+            )}
           </div>
           <button className="vf-primary" onClick={() => p.setSettings(false)}>
             完成

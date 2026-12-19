@@ -1,5 +1,6 @@
 import {
   createContext,
+  type ReactNode,
   useCallback,
   useEffect,
   useRef,
@@ -331,6 +332,8 @@ export async function controlToolTask(
 // subscribe, so a canvas edit does not re-render the conversation.
 export interface TurnContext {
   canvas?: api.Canvas | null
+  // The editor can show a local receipt even before the next model turn.
+  toolReceipt?: (stepID: string) => ReactNode
   // The page's account: restoring a scene from the run's change list writes as it.
   account?: string
   taskReadOnly?: boolean

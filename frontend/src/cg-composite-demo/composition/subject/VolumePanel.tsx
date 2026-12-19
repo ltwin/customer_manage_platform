@@ -5,11 +5,12 @@ import type { CompositionTools } from '../useComposition.ts'
 import type { Pin, Volume } from './types.ts'
 import { fitVolume, readSilhouette } from './field.ts'
 import { editSubject } from './tools.ts'
+import { enableModel } from '../proxy/geometry.ts'
 import { volumeGeometry } from './volume.ts'
 import { Adjust, Tile } from './Controls.tsx'
 import { entryFor, renderables } from '../document.ts'
 
-function Spin({ mesh }: { mesh: T.BufferGeometry }) {
+export function Spin({ mesh }: { mesh: T.BufferGeometry }) {
   const el = useRef<HTMLCanvasElement>(null)
   const view = useRef<T.WebGLRenderer | undefined>(undefined)
   const [failed, fail] = useState(false)
@@ -159,7 +160,9 @@ function Pins({
       >
         <Tile pixels={pixels} label="主体轮廓" />
         {pin && (
-          <i style={{ left: pin.x * 100 + '%', top: pin.y * 100 + '%', width: radius * 2, height: radius * 2 }} />
+          <i
+            style={{ left: pin.x * 100 + '%', top: pin.y * 100 + '%', width: radius * 2, height: radius * 2 }}
+          />
         )}
         {shape.pins.map((p, i) => (
           <button
@@ -185,7 +188,9 @@ export function VolumePanel({ c }: { c: CompositionTools }) {
     id = object.id
   const [index, setIndex] = useState(0)
   const [problem, setProblem] = useState('')
-  const linked = c.objects.filter((o) => c.doc.entries[o.id]?.proxyFor === id && !c.doc.entries[o.id]?.fittedProxy)
+  const linked = c.objects.filter(
+    (o) => c.doc.entries[o.id]?.proxyFor === id && !c.doc.entries[o.id]?.fittedProxy,
+  )
   const independent = c.objects.find(
     (o) => c.doc.entries[o.id]?.proxyFor === id && c.doc.entries[o.id]?.fittedProxy,
   )
@@ -208,7 +213,10 @@ export function VolumePanel({ c }: { c: CompositionTools }) {
     )
   }
   const patchPin = (change: Partial<Pin>, merge: string) =>
-    patchShape({ pins: shape!.pins.map((p, i) => (i === index ? { ...p, ...change } : p)) }, 'pin' + index + merge)
+    patchShape(
+      { pins: shape!.pins.map((p, i) => (i === index ? { ...p, ...change } : p)) },
+      'pin' + index + merge,
+    )
   const useVolume = () => c.subjectTool({ name: 'fit_volume', args: { subject: id } }, '拟合主体体积')
   const fit = () => {
     try {
@@ -250,6 +258,16 @@ export function VolumePanel({ c }: { c: CompositionTools }) {
         <button aria-pressed={mode === 'volume'} onClick={useVolume}>
           拟合体积
         </button>
+        <button
+          aria-pressed={mode === 'mesh'}
+          onClick={() =>
+            s?.rig && mode !== 'mesh'
+              ? c.patch([id], (entry) => enableModel(entry, true), '启用模型代理')
+              : c.openSubject('mesh')
+          }
+        >
+          模型代理
+        </button>
         {linked.length > 0 && (
           <button
             aria-pressed={mode === 'linked'}
@@ -274,7 +292,10 @@ export function VolumePanel({ c }: { c: CompositionTools }) {
                   checked={!s?.skipReceivers?.includes(o.id)}
                   onChange={(ev) =>
                     c.subjectTool(
-                      { name: 'set_receiver', args: { subject: id, receiver: o.id, cast: ev.target.checked } },
+                      {
+                        name: 'set_receiver',
+                        args: { subject: id, receiver: o.id, cast: ev.target.checked },
+                      },
                       '更改投影接收范围',
                     )
                   }
@@ -287,6 +308,14 @@ export function VolumePanel({ c }: { c: CompositionTools }) {
         ) : (
           <p className="sx-warning">尚无接影物件。可以加一个接影地面。</p>
         ))}
+      {mode === 'mesh' && (
+        <>
+          <p>模型同时提供投影、遮挡和受光信息。切换为其他形体会停用模型，保留模型和参数。</p>
+          <button className="cx-primary" onClick={() => c.openSubject('mesh')}>
+            调整模型代理
+          </button>
+        </>
+      )}
       {mode === 'card' && (
         <>
           <p>平面沿灯光侧向变薄。侧光或长影可从蒙版估计厚度，保留原图入镜。</p>
@@ -337,7 +366,12 @@ export function VolumePanel({ c }: { c: CompositionTools }) {
             value={shape.depth}
             change={(depth) => patchShape({ depth }, 'depth')}
           />
-          <Adjust label="前后" min={-100} value={shape.shift} change={(shift) => patchShape({ shift }, 'shift')} />
+          <Adjust
+            label="前后"
+            min={-100}
+            value={shape.shift}
+            change={(shift) => patchShape({ shift }, 'shift')}
+          />
           <Adjust
             label="圆润度"
             value={shape.roundness}

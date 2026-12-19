@@ -1,3 +1,4 @@
+import type { LinkMode, PassReceipt } from './composition/passGraph.ts'
 import type { Exif, Locks } from './camera/match.ts'
 import type { CompositionBridge } from './composition/document.ts'
 import type { DualLayerMasks } from './vfxCompositeMath.ts'
@@ -5,7 +6,22 @@ export { DEMO_SCENE_OBJ, DEMO_DOC_ID, DEMO_SCENE_ID } from './demoIds.ts'
 
 export type VfxLayerCarrier =
   | { kind: '3d-shadow'; linkedSubjectLayerId: string }
-  | { kind: 'composite'; family: string; shadow: boolean; objectId?: string; lightId?: string; pass: string }
+  | {
+      kind: 'composite'
+      family: string
+      replacedBy?: readonly string[]
+      mode?: LinkMode
+      receipt?: PassReceipt
+      versions?: { root: string; receipt: PassReceipt }[]
+      shadow: boolean
+      groupId?: string
+      members?: string[]
+      appearance?: string
+      pixelRoot?: string
+      objectId?: string
+      lightId?: string
+      pass: string
+    }
   | {
       kind: 'ai-insert'
       label: string
@@ -38,6 +54,9 @@ export type VfxLayerCarrier =
     }
 
 export type VfxReferenceItem = {
+  // Original alpha and resolution for local staging. Outbound requests still
+  // use only the preview explicitly listed in the sending sheet.
+  original?: File
   id: string
   name: string
   thumb: string
@@ -94,6 +113,7 @@ export type Scene3DChannelBPayload = {
 }
 
 export type SceneCompositeBridge = {
+  proxyJobs: ReturnType<typeof import('./composition/proxy/useProxyJobs.ts').useProxyJobs>
   subjectJobs: import('./composition/subject/useSubjectJobs.ts').SubjectJobs
   composition: CompositionBridge
   workspace: ShotWorkspace
@@ -138,6 +158,7 @@ export const DEMO_REFERENCES: VfxReferenceItem[] = [
   },
 ]
 
+export const REFERENCE_VIEWS = ['主视图', '侧面', '背面', '三视图', '细节', '风格'] as const
 export const INTENT_OPTIONS: readonly { value: VfxReferenceItem['intent']; desc: string }[] = [
   { value: '提取道具主体', desc: '自动忽略粗框截图里的桌面杂物与边框' },
   { value: '按实拍质感重绘', desc: '保持造型，匹配当前画面的现场光' },

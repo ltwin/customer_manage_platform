@@ -296,7 +296,7 @@ test('实测样片可转动、添加局部调节点、刷掉补光、分灯回�
   assert.equal(await lamp('棚拍主光').isChecked(), false)
   await lamp('棚拍主光').check()
   await slider('棚拍主光 · 受光强度').fill('155')
-  await side('体积')
+  await side('投影')
   await mark('.sx-hot', 0.47, 0.31)
   await slider('局部厚度').fill('122')
   const spin = page.locator('.sx-spin canvas')
@@ -331,7 +331,7 @@ test('实测样片可转动、添加局部调节点、刷掉补光、分灯回�
   await side('主体受光')
   assert.equal(await slider('棚拍主光 · 受光强度').inputValue(), '155')
   assert.equal(await props.getByRole('button', { name: '清除保护' }).isEnabled(), true)
-  await side('体积')
+  await side('投影')
   assert.equal(await slider('局部厚度').inputValue(), '122')
   await side('受光')
   await lamp('暖色轮廓灯').uncheck()
@@ -374,6 +374,7 @@ test('原位补光保留照片，既不复制主体也不重造地面影，导�
   await click('添加到场景', edit)
   await lamp('棚拍主光').check()
   await props.getByText(/只回传新增补光/).waitFor()
+  await side('法线')
   const upload = props.getByLabel('选择法线贴图')
   await upload.setInputFiles('public/cg-demo-assets/subject-bottle-normal.png')
   await side('试看')
@@ -390,76 +391,27 @@ test('原位补光保留照片，既不复制主体也不重造地面影，导�
   assert.deepEqual(errors, [])
 })
 
-test('助手只接收所选裁片，确认前不发送，逐项试看、一起撤销，NB3 由创作者另行确认', async (t) => {
-  const { page, props, side, lamp, slider, object, start, errors } = await setup(t)
-  let calls = 0,
-    normal = 0,
-    payload
-  await page.route('**/__cg-demo/subject/plan', async (route) => {
-    calls++
-    payload = route.request().postDataJSON()
-    await route.fulfill({
-      json: {
-        note: '确认轮廓与厚度',
-        tools: [
-          {
-            name: 'fit_volume',
-            args: { subject: 's1', depth: 0.43, pins: [{ x: 0.5, y: 0.2, radius: 0.2, depth: 0.75, shift: 0.1 }] },
-          },
-          { name: 'set_light', args: { subject: 's1', light: 'l1', lit: true } },
-          { name: 'set_gain', args: { subject: 's1', gain: 1.2 } },
-          { name: 'prepare_nb3_normal', args: { subject: 's1' } },
-        ],
-      },
-    })
+test('主体的问助手入口只准备上下文，未发送消息时不调用分析或生成', async (t) => {
+  const { page, props, side, object, start, errors } = await setup(t)
+  // Do not let this manual-only suite start the model worker. Full dialogue,
+  // consent and egress checks are exercised by cg-assistant.e2e.mjs.
+  let opens = 0
+  await page.route('**/__cg-demo/assistant/**', async (route) => {
+    if (!route.request().url().endsWith('/session')) errors.push('意外的助手请求')
+    opens++
+    await route.fulfill({ status: 503, json: { error: { message: '暂时离线' } } })
   })
-  await page.route('**/__cg-demo/nb3/jobs', async (route) => {
-    normal++
-    await route.fulfill({ json: { jobId: 'test-job' } })
-  })
-  await page.route('**/__cg-demo/nb3/jobs/test-job', async (route) =>
-    route.fulfill({ json: { status: 'failed', candidates: [{ errorMessage: '测试失败，不收费' }] } }),
-  )
   await start()
-  await page
-    .getByLabel('导入图像元素')
-    .setInputFiles(['public/cg-demo-assets/subject-bottle.png', 'public/cg-demo-assets/fg-cone.png'])
+  await page.getByLabel('导入图像元素').setInputFiles('public/cg-demo-assets/subject-bottle.png')
   await object('subject-bottle').click()
-  await side('光影助手')
-  const text = props.getByLabel('主体光影指令')
-  await text.fill('按轮廓拟合。')
-  await text.press('g')
-  assert.match(await text.inputValue(), /g$/)
-  await side('检查发送范围')
-  assert.equal(calls, 0)
-  await side('确认分析')
-  await props.getByText('确认轮廓与厚度').waitFor()
-  assert.equal(calls, 1)
-  assert.equal(payload.images.length, 1)
-  assert.equal(payload.context.subjects.length, 1)
-  assert.equal(JSON.stringify(payload.context).includes('subject-bottle'), false)
-  await props.locator('.sx-call').filter({ hasText: '120%' }).click()
-  await side('试看方案')
-  await page.getByText('助手方案 · 试看').waitFor()
-  await side('应用所选')
-  await props.getByText('确认生成法线').waitFor()
-  assert.equal(normal, 0)
-  assert.equal(await lamp('棚拍主光').isChecked(), true)
-  assert.equal(await slider('补光强度').inputValue(), '100')
-  await side('确认生成法线')
-  await props.getByText('测试失败，不收费').waitFor()
-  assert.equal(normal, 1)
-  await side('移除记录')
-  await side('体积')
-  assert.equal(await slider('厚度').inputValue(), '43')
-  assert.equal(await slider('局部厚度').inputValue(), '75')
-  await page.keyboard.press('ControlOrMeta+z')
-  await props.getByText('自动拟合体积').waitFor()
-  await side('受光')
-  assert.equal(await lamp('棚拍主光').isChecked(), false)
-  await object('fg-cone').click()
-  await side('主体受光')
-  assert.equal(await lamp('棚拍主光').isChecked(), false)
+  await side('问助手')
+  await page.getByText('暂时离线', { exact: true }).waitFor()
+  assert.ok(opens > 0)
+  assert.equal(await props.getByLabel('主体光影指令').count(), 0)
+  await page.getByRole('button', { name: '收起创作助手' }).click()
+  await side('投影形体')
+  await side('拟合体积')
+  await props.getByRole('slider', { name: '厚度', exact: true }).waitFor()
   assert.deepEqual(errors, [])
 })
 
@@ -468,7 +420,7 @@ test('本机建议按轮廓生成调节点，独立体积代理支持原生 G/R/
   await start()
   await page.getByLabel('导入图像元素').setInputFiles('public/cg-demo-assets/subject-bottle.png')
   await object('subject-bottle').waitFor()
-  await side('光影助手')
+  await side('本机光影建议')
   await props.getByLabel('试补光').check()
   await side('查看本机建议')
   await props.getByText(/1 处微调/).waitFor()
@@ -530,7 +482,7 @@ test('法线确认前不提交，任务跨 2D 切换保留，更换素材后的�
   await start()
   await page.getByLabel('导入图像元素').setInputFiles('public/cg-demo-assets/subject-bottle.png')
   await object('subject-bottle').waitFor()
-  await side('主体受光')
+  await side('法线贴图')
   await side('NB3 法线')
   await props.getByAltText('主体硬蒙版').waitFor()
   assert.equal(created, 0)
@@ -546,12 +498,12 @@ test('法线确认前不提交，任务跨 2D 切换保留，更换素材后的�
   await click('合成预览')
   await preview()
   await object('subject-bottle').click()
-  await side('主体受光')
+  await side('法线贴图')
   await props.getByText('暂停查询').waitFor()
   await side('返回合成属性')
   await props.getByLabel('选择替换素材').setInputFiles('public/cg-demo-assets/fg-cone.png')
   await side('应用替换')
-  await side('主体受光')
+  await side('法线贴图')
   // Simulate a provider respecting the padded upload dimensions.
   const generated = await page.evaluate(async (url) => {
     const img = new Image()

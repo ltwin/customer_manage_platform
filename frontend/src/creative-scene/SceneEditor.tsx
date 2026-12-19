@@ -1,6 +1,8 @@
 import { MatchPanel } from '../cg-composite-demo/camera/MatchPanel.tsx'
+import {useEditorKit} from '../cg-composite-demo/agent/host.ts'
+import {sceneKit} from '../cg-composite-demo/agent/sceneKit.ts'
 import { useComposition } from '../cg-composite-demo/composition/useComposition.ts'
-import { entryFor, entryName } from '../cg-composite-demo/composition/document.ts'
+import { SubjectBadge } from '../cg-composite-demo/composition/subject/SourceControls.tsx'
 import { AssetMask } from '../cg-composite-demo/composition/AssetMask.tsx'
 import { Inspector } from '../cg-composite-demo/composition/Inspector.tsx'
 import {SceneBar} from '../cg-composite-demo/composition/SceneBar.tsx'
@@ -1579,6 +1581,15 @@ export default function SceneEditor({
     setCamera: id => ui.setState({ cameraView: id, lastCamera: id, viewBack: null, ortho: false }),
     native: id => handle.current?.objectNode(id) ?? null,
   })
+  useEditorKit('3d', host => compositeBridge ? sceneKit(host, {
+    c: composition, bridge: compositeBridge, models, match: match.panel,
+    cameraId: u.cameraView ?? compositeBridge.initialCameraId,
+    frame: u.frame, revision: s.base?.revision, saved: () => !session.hasUnsaved(),
+    readOnly: readOnly || !!u.preview || !!u.modal || !!u.poseMode || !!u.faceEdit,
+    update(updates, label) {
+      if (!edit([{ op: 'update_objects', updates }], label)) throw Error('场景未接受此改动，请检查锁定和预览状态')
+    },
+  }) : undefined)
   const inspectComposite = !!compositeBridge && composition.inspector && !u.poseMode && !u.faceEdit
   const viewingComposite = !!compositeBridge && composition.activeView && !match.panel && !u.poseMode && !u.faceEdit
   const openNative = (tab: 'data'|'object') => {
@@ -3429,7 +3440,7 @@ export default function SceneEditor({
           {compositeBridge ? (
             <>
               <div className="vfx-mode-seg" role="group" aria-label="2D 合成与 3D 空间切换">
-                <button type="button" aria-pressed={false} disabled={!!match.panel || !!u.modal || composition.blocked || s.queue.length > 0} onClick={compositeBridge.onSwitchTo2D}>
+                <button type="button" aria-pressed={false} disabled={!!match.panel || !!u.modal || composition.blocked || s.queue.length > 0} title={compositeBridge.composition.autoSync !== false ? '同步动态关联层并返回 2D' : '保留原图层并返回 2D'} onClick={() => void composition.backToImage()}>
                   <Layers size={13} /> 2D 合成
                 </button>
                 <button type="button" aria-pressed={!viewingComposite} disabled={composition.blocked || !!u.modal} onClick={composition.reset}>
@@ -3528,11 +3539,7 @@ export default function SceneEditor({
                 <div className="cc-scene-outliner-pane" style={{ flexBasis: `${panelSizes.outlinerRatio * 100}%` }}>
                   <Outliner
                     objects={shown.objects}
-                    badge={compositeBridge ? o => {
-                      const entry=entryFor(composition.doc,o.id)
-                      const name=entryName(entry)
-                      return name ? <span className={'cx-badge'+(name==='停用'?' is-muted':'')}>{name}</span> : null
-                    } : undefined}
+                    badge={compositeBridge ? o => <SubjectBadge c={composition} id={o.id} name={o.name} /> : undefined}
                     selection={u.selection}
                     highlighted={u.preview ? noObjects : recentlyChangedObjects}
                     baking={u.preview ? noObjects : bakingIDs}
@@ -3818,7 +3825,7 @@ export default function SceneEditor({
                   <button type="button" className="btn is-icon" aria-label="相机视图" aria-pressed={!!u.cameraView} title={`相机视图 · ${shortcutFor('camera-view', mac)}`} onClick={() => { if (composition.draw) composition.end(); cameraView() }}>
                     <Video size={15} />
                   </button>
-                  <button type="button" className="btn is-icon cc-scene-overlays" aria-label="显示叠加层" aria-pressed={u.showOverlays} title={u.showOverlays ? '隐藏叠加层' : '显示叠加层'} onClick={() => ui.setState((st) => ({ showOverlays: !st.showOverlays }))}>
+                  <button type="button" className="btn is-icon cc-scene-overlays" aria-label="显示叠加层" aria-pressed={u.showOverlays} title={(u.showOverlays ? '隐藏叠加层' : '显示叠加层') + (compositeBridge && !viewingComposite ? ' · 含主体代理，合成结果不变' : '')} onClick={() => ui.setState((st) => ({ showOverlays: !st.showOverlays }))}>
                     <Layers size={15} />
                   </button>
                   {workspaceLayout.compactHeader ? (

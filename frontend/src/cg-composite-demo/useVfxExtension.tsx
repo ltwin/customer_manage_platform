@@ -1,4 +1,10 @@
+import { useEditorKit } from './agent/host.ts'
+import { imageKit } from './agent/imageKit.ts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { layerAppearance } from './composition/delivery.ts'
+import { LinkChip, LinkInspector } from './composition/Links.tsx'
+import { linkedLayers, commitLinkedLayers } from './composition/linkedLayers.ts'
+import type { LinkMode, Inspection } from './composition/passGraph.ts'
 import type { CompositeResult, CompositionBridge } from './composition/document.ts'
 import { Box, Columns2, ImagePlus, Layers, Scan, Plus, Link2, Eye, EyeOff, PencilLine } from 'lucide-react'
 import { generateLayerID, type ImageCanvas, type ImageLayer } from '../creative-image/api.ts'
@@ -36,6 +42,8 @@ import type {
 } from './vfxTypes.ts'
 
 export type VfxDemoBridge = {
+  autoSync: boolean
+  setAutoSync: (value: boolean) => void
   incomingRender?: CompositeResult
   sample: boolean
   blank: boolean
@@ -56,7 +64,7 @@ export type VfxDemoBridge = {
   onReplacePhoto: () => void
 }
 
-type HookArgs = {
+export type HookArgs = {
   bridge: VfxDemoBridge | undefined
   sessionRef: React.RefObject<ImageSession | null>
   gpuDevice: GPUDevice | null
@@ -71,6 +79,14 @@ type HookArgs = {
   executeSelection: (cmd: SelectionCommand | null) => Promise<void>
   selectLayer: (id: string, multi: boolean) => void
   selectTool?: (tool: ImageToolID) => void
+  placeImage: (
+    source: Blob,
+    size: { width: number; height: number },
+    name: string,
+    center: { x: number; y: number },
+    fit: 'cover' | 'contain' | 'native',
+    signal: AbortSignal,
+  ) => Promise<string>
   openExport: () => void
   canvasTopLeft: { x: number; y: number }
   canvasScreenW: number
@@ -170,6 +186,7 @@ export function useVfxExtension(args: HookArgs) {
   const wipeDragRef = useRef(false)
   const lastGuide = useRef<Scene3DChannelAPayload | null>(null)
   const lastProp = useRef<Scene3DChannelBPayload | null>(null)
+  const committedGuide = useRef<HTMLCanvasElement | null>(null)
   const generation = useCandidates(enabled)
   const { result, running, setFailure } = generation
   const busy = busyCommit || running || !!result || !!approval
@@ -177,6 +194,31 @@ export function useVfxExtension(args: HookArgs) {
   const stage = result ? 'review' : 'compose'
   const c1Ready = !!result
   const local = !!(selection && selection.max > 0)
+  const [linksOpen, setLinksOpen] = useState<string>()
+  const [syncNote, setSyncNote] = useState('')
+  useEffect(() => {
+    if (!syncNote) return
+    const timer = window.setTimeout(() => setSyncNote(''), 4600)
+    return () => window.clearTimeout(timer)
+  }, [syncNote])
+  const [inspection, setInspection] = useState<Inspection>({})
+  const links = enabled
+    ? linkedLayers(
+        activeLayers,
+        vfxMetaByLayer,
+        (a, b) => !!sessionRef.current?.samePixelRoot(a, b),
+        inspection,
+      )
+    : []
+  const pendingLinks = links.filter(
+    (p) => p.pending?.length && p.mode === 'live' && !p.locked && !p.protection && !p.issue,
+  ).length
+  function setLinkMode(id: string, mode: LinkMode) {
+    setVfxMetaByLayer((prev) => {
+      const m = prev[id]
+      return m?.kind === 'composite' ? { ...prev, [id]: { ...m, mode } } : prev
+    })
+  }
   const selectedMeta = args.selectedID ? vfxMetaByLayer[args.selectedID] : undefined
   const rerunnable = activeLayers
     .filter((l) => vfxMetaByLayer[l.id]?.kind === 'ai-insert')
@@ -247,7 +289,7 @@ export function useVfxExtension(args: HookArgs) {
     [selection, executeSelection, activate, width, height],
   )
 
-  async function enter3D(layer?: { id: string; name: string }, preview = false) {
+  async function enter3D(layer?: { id: string; name: string }, preview = false, refresh?: string) {
     if (!bridge || busy) return
     setBusyCommit(true)
     try {
@@ -255,13 +297,12 @@ export function useVfxExtension(args: HookArgs) {
       const prior = meta?.kind === 'composite' ? meta : undefined
       // Composite outputs never feed their own source. Even a selection of a
       // regular 2D layer can re-open the current composition safely.
-      const old = activeLayers
-        .filter((l) => {
-          const m = vfxMetaByLayer[l.id]
-          return l.visible && m?.kind === 'composite' && (!prior || prior.family === m.family)
-        })
-        .sort((a, b) => b.order - a.order)
-      const replace = old.map((l) => l.id)
+      setSyncNote('')
+      const previous = links.filter((l) => {
+        const m = vfxMetaByLayer[l.id]
+        return m?.kind === 'composite' && (!prior || m.family === prior.family)
+      })
+      const replace = previous.filter((p) => p.mode !== 'independent').map((p) => p.id)
       const editingProp = layer && meta?.kind === '3d-prop' ? meta : undefined
       const omit =
         layer && editingProp
@@ -269,18 +310,19 @@ export function useVfxExtension(args: HookArgs) {
           : replace
       const snapshot = await args.capture(omit)
       const area = dualMasks ? areaOf(dualMasks.coreCanvas) : undefined
-      const sources = activeLayers.filter((l) => l.kind === 'pixel' && vfxMetaByLayer[l.id]?.kind !== 'composite')
+      const sources = activeLayers.filter((l) => {
+        const m = vfxMetaByLayer[l.id]
+        return l.kind === 'pixel' && (m?.kind !== 'composite' || m.mode === 'independent')
+      })
       setCompareEnabled(false)
       setSidecarPass(null)
       await bridge.onEnter3D(snapshot, prior ? undefined : layer, area, prompt, {
-        previousLights: old.filter((l) => {
-          const m = vfxMetaByLayer[l.id]
-          return m?.kind === 'composite' && m.pass.startsWith('illumination:')
-        }).length,
-        previousShadows: old.filter((l) => {
-          const m = vfxMetaByLayer[l.id]
-          return m?.kind === 'composite' && m.shadow
-        }).length,
+        inspect: setInspection,
+        focusPass: prior?.pass,
+        previous,
+        refresh,
+        previousLights: previous.filter((p) => p.key.startsWith('illumination:')).length,
+        previousShadows: previous.filter((p) => p.shadow).length,
         replace,
         revision,
         size: { width, height },
@@ -328,7 +370,10 @@ export function useVfxExtension(args: HookArgs) {
     }
     workspace.change(next)
     void choose(next)
-      .then(() => setContour(true))
+      .then(() => {
+        committedGuide.current = incoming.silhouetteCanvas
+        setContour(true)
+      })
       .catch(report)
     setVfxMetaByLayer((old) => {
       const updated = { ...old }
@@ -368,7 +413,13 @@ export function useVfxExtension(args: HookArgs) {
     if (!enabled || bridge?.insideScene) return
     const paste = (e: ClipboardEvent) => {
       const files = Array.from(e.clipboardData?.files ?? [])
-      if (!files.length || busy || document.querySelector('.vf-sheet')) return
+      if (
+        !files.length ||
+        busy ||
+        document.querySelector('.vf-sheet') ||
+        (e.target instanceof Element && e.target.closest('.cc-agent-panel'))
+      )
+        return
       e.preventDefault()
       e.stopImmediatePropagation()
       void addReferences(target, files)
@@ -423,7 +474,12 @@ export function useVfxExtension(args: HookArgs) {
           nextOrder += 100
           const layerId = preIds[i]!
           layersToAdd.push(pixelLayer(layerId, entry, nextOrder, { decoded, manifestID }))
-          metasToSet[layerId] = entry.meta(layerId, preIds)
+          const meta = entry.meta(layerId, preIds)
+          if (meta.kind === 'composite') {
+            meta.pixelRoot = manifestID
+            meta.appearance = layerAppearance(layersToAdd[i])
+          }
+          metasToSet[layerId] = meta
         }
         const ops: ImageOperation[] = []
         if (above) {
@@ -452,7 +508,17 @@ export function useVfxExtension(args: HookArgs) {
         )
           throw new Error('画面已经更新，保留旧候选，请重新生成')
         await session.commitOps({ label, ops })
-        setVfxMetaByLayer((prev) => ({ ...prev, ...metasToSet }))
+        setVfxMetaByLayer((prev) => {
+          const next = { ...prev, ...metasToSet }
+          // An archived layer may be shown for comparison. It becomes live
+          // again only if native undo removes the replacement batch.
+          if (preIds.length)
+            for (const id of replaceIds) {
+              const m = prev[id]
+              if (m?.kind === 'composite') next[id] = { ...m, replacedBy: preIds }
+            }
+          return next
+        })
         const topId = layersToAdd.at(-1)?.id
         if (topId) selectLayer(topId, false)
         return layersToAdd.map((l) => l.id)
@@ -468,25 +534,53 @@ export function useVfxExtension(args: HookArgs) {
     const result = bridge?.incomingRender
     if (!result || result === lastRender.current) return
     lastRender.current = result
+    if (result.sync) {
+      const session = sessionRef.current
+      if (!session) {
+        result.settled?.({ error: Error('画布尚未就绪') })
+        return
+      }
+      setBusyCommit(true)
+      const sync = result.sync
+      void commitLinkedLayers(result, session, vfxMetaByLayer, stageBlobToManifest)
+        .then(({ ids, updated }) => {
+          setVfxMetaByLayer((old) => ({ ...old, ...updated }))
+          const skipped = sync.skipped ? ' · ' + sync.skipped + ' 层保留原样' : ''
+          setSyncNote((ids.length ? '已原位同步 ' + ids.length + ' 层' : '没有像素变化') + skipped)
+          result.settled?.({ ids })
+        })
+        .catch((error) => {
+          result.settled?.({ error })
+          report(error)
+        })
+        .finally(() => setBusyCommit(false))
+      return
+    }
     const label = result.onlyShadows ? '更新阴影' : result.onlyLights ? '更新补光' : '合成场景'
     const old = vfxMetaByLayer[result.replace[0]]
     const family = old?.kind === 'composite' ? old.family : crypto.randomUUID()
     const hide =
-      result.onlyShadows || result.onlyLights
+      result.hideIds ??
+      (result.onlyShadows || result.onlyLights
         ? result.replace.filter((id) => {
             const m = vfxMetaByLayer[id]
-            return m?.kind === 'composite' && (result.onlyLights ? m.pass.startsWith('illumination:') : m.shadow)
+            return (
+              m?.kind === 'composite' && (result.onlyLights ? m.pass.startsWith('illumination:') : m.shadow)
+            )
           })
-        : result.replace
+        : result.replace)
     if (hide.some((id) => activeLayers.find((l) => l.id === id)?.locked_all)) {
-      report(Error('旧版图层已锁定，已保留场景。解锁后可再回传。'))
+      const error = Error('旧版图层已锁定，已保留场景。解锁后可再回传。')
+      result.settled?.({ error })
+      report(error)
       return
     }
     const base = result.onlyLights
-      ? result.replace.find((id) => {
+      ? (hide[0] ??
+        result.replace.find((id) => {
           const m = vfxMetaByLayer[id]
           return m?.kind === 'composite' && !m.shadow
-        })
+        }))
       : undefined
     void commitLayersBatch(
       label + ' · 分层光影',
@@ -501,6 +595,9 @@ export function useVfxExtension(args: HookArgs) {
           shadow: l.shadow,
           objectId: l.objectId,
           lightId: l.lightId,
+          groupId: l.groupId,
+          members: l.members,
+          receipt: l.receipt,
           pass: l.key,
         }),
       })),
@@ -508,12 +605,24 @@ export function useVfxExtension(args: HookArgs) {
       hide,
       base ? activeLayers.find((l) => l.id === base) : undefined,
     )
-      .then(() => {
+      .then((ids) => {
+        result.settled?.({ ids })
         setOverlay(false)
         setContour(false)
       })
-      .catch(report)
-  }, [bridge?.incomingRender, commitLayersBatch, report, vfxMetaByLayer, activeLayers])
+      .catch((error) => {
+        result.settled?.({ error })
+        report(error)
+      })
+  }, [
+    bridge?.incomingRender,
+    commitLayersBatch,
+    report,
+    vfxMetaByLayer,
+    activeLayers,
+    sessionRef,
+    stageBlobToManifest,
+  ])
 
   useEffect(() => {
     const payload = bridge?.incomingChannelB
@@ -643,67 +752,102 @@ export function useVfxExtension(args: HookArgs) {
     setActiveScheme('c1')
     setCompBrushActive(false)
     blendMaskRef.current = newCanvas(width, height)
-    void generation.run(submission)
+    return generation.run(submission)
   }
   async function prepare() {
     if (!bridge || busy || !ready || !revision) return
     setFailure('')
     setBusyCommit(true)
     try {
-      if (engine === 'cloud' && !generation.online)
-        throw new Error('本地服务没有配置 RunningHub 凭据，可选择本地调光')
-      if (engine === 'cloud' && !prompt.trim()) throw new Error('请先描述希望看到的变化')
-      if (!dualMasks && (holdout || target.region || selection))
-        throw new Error('请画出允许修改的范围，或切回自由创作并清除保护区')
-      if (dualMasks && !areaOf(dualMasks.finalEditableMaskCanvas))
-        throw new Error('选区没有可修改像素，请检查保护区')
-      if (engine === 'cloud' && dualMasks && !generation.models.find((m) => m.id === model)?.supportsNativeMask)
-        throw new Error('局部修改需要原生蒙版，请选择 NB3 等支持蒙版的模型')
-      const replaceIds = replace && local ? relatedIds : []
-      const base = await args.capture(replaceIds)
-      const area =
-        dualMasks && crop
-          ? areaOf(dualMasks.finalEditableMaskCanvas, Math.min(96, Math.round(Math.min(width, height) * 0.06)))
-          : undefined
-      if (area && area.width === width && area.height === height)
-        throw new Error('选区加过渡已覆盖全幅，请缩小范围或明确选择整图上下文')
-      const snapshot: Take = {
+      const submission = await createSubmission({
+        engine,
+        prompt,
+        crop,
+        count,
+        model,
         target,
-        replaceIds,
-        references: projectedRefs(target, bridge.workspace.bindings, width, height, area),
-        protection: holdout,
-        prompt: prompt.trim(),
-        base,
-        revision,
-        masks: dualMasks,
-        ring,
-        parent,
-        split: split && local,
-        crop: area,
-        source: engine === 'local' ? '本地调光' : engine === 'sample' ? '示例回放' : model,
-      }
-      if (engine === 'cloud') {
-        const request = await prepareRequest(snapshot, {
-          modelId: model,
-          count,
-          resolution,
-          blank: bridge.blank && activeLayers.length === 1 && !local,
-        })
-        const limits: Record<string, number> = {
-          'nano-banana-3': 14,
-          'nano-banana-pro': 10,
-          'nano-banana-2.1-official': 14,
-          'gpt-image-2.6-sunburst': 16,
-        }
-        if (request.references.length + (request.structure3D ? 3 : 1) > (limits[model] ?? 1))
-          throw new Error('参考总数超过模型限制，请关闭部分参考图或只发送选中的物件')
-        setApproval({ take: snapshot, request, count, engine })
-      } else run({ take: snapshot, engine, count })
+        resolution,
+        fromAssistant: false,
+      })
+      if (submission.request) setApproval(submission)
+      else void run(submission)
     } catch (e) {
       report(e)
     } finally {
       setBusyCommit(false)
     }
+  }
+
+  async function createSubmission({
+    engine,
+    prompt,
+    crop,
+    count,
+    model,
+    target,
+    resolution,
+    fromAssistant,
+  }: {
+    engine: Engine
+    prompt: string
+    crop: boolean
+    count: number
+    model: string
+    target: Binding
+    resolution: string
+    fromAssistant: boolean
+  }): Promise<Submission> {
+    if (!bridge || busy || !ready || !revision) throw Error('等待图像保存或处理已有候选')
+    if (engine === 'cloud' && !generation.online)
+      throw new Error('本地服务没有配置 RunningHub 凭据，可选择本地调光')
+    if (engine === 'cloud' && !prompt.trim()) throw new Error('请先描述希望看到的变化')
+    if (!dualMasks && (holdout || target.region || selection))
+      throw new Error('请画出允许修改的范围，或切回自由创作并清除保护区')
+    if (dualMasks && !areaOf(dualMasks.finalEditableMaskCanvas))
+      throw new Error('选区没有可修改像素，请检查保护区')
+    if (engine === 'cloud' && dualMasks && !generation.models.find((m) => m.id === model)?.supportsNativeMask)
+      throw new Error('局部修改需要原生蒙版，请选择 NB3 等支持蒙版的模型')
+    const replaceIds = !fromAssistant && replace && local ? relatedIds : []
+    const base = await args.capture(replaceIds)
+    const area =
+      dualMasks && crop
+        ? areaOf(dualMasks.finalEditableMaskCanvas, Math.min(96, Math.round(Math.min(width, height) * 0.06)))
+        : undefined
+    if (area && area.width === width && area.height === height)
+      throw new Error('选区加过渡已覆盖全幅，请缩小范围或明确选择整图上下文')
+    const snapshot: Take = {
+      target,
+      replaceIds,
+      references: projectedRefs(target, bridge.workspace.bindings, width, height, area),
+      protection: holdout,
+      prompt: prompt.trim(),
+      base,
+      revision,
+      masks: dualMasks,
+      ring,
+      parent,
+      split: !fromAssistant && split && local,
+      crop: area,
+      source: engine === 'local' ? '本地调光' : engine === 'sample' ? '示例回放' : model,
+    }
+    if (engine === 'cloud') {
+      const request = await prepareRequest(snapshot, {
+        modelId: model,
+        count,
+        resolution,
+        blank: bridge.blank && activeLayers.length === 1 && !local,
+      })
+      const limits: Record<string, number> = {
+        'nano-banana-3': 14,
+        'nano-banana-pro': 10,
+        'nano-banana-2.1-official': 14,
+        'gpt-image-2.6-sunburst': 16,
+      }
+      if (request.references.length + (request.structure3D ? 3 : 1) > (limits[model] ?? 1))
+        throw new Error('参考总数超过模型限制，请关闭部分参考图或只发送选中的物件')
+      return { take: snapshot, request, count, engine }
+    }
+    return { take: snapshot, engine, count }
   }
 
   const renderPatch = useCallback(async () => {
@@ -807,12 +951,55 @@ export function useVfxExtension(args: HookArgs) {
       setPrompt('')
       setSplit(false)
       setFailure('')
+      return ids
     } catch (e) {
       report(e)
     } finally {
       setBusyCommit(false)
     }
   }
+
+  useEditorKit('2d', (host) =>
+    bridge && workspace
+      ? imageKit(host, {
+          args,
+          links,
+          setLinkMode,
+          aiLayers: rerunnable.map((l) => l.id),
+          workspace,
+          dualMasks,
+          holdout,
+          ring,
+          target,
+          activeScheme,
+          receivedGuide: (mask) =>
+            !!dualMasks && mask === committedGuide.current && target.guide?.silhouetteCanvas === mask,
+          take,
+          result,
+          busyCommit,
+          approval,
+          running,
+          stale,
+          enter: () => enter3D(undefined, true),
+          adopt,
+          discard: generation.discard,
+          renderPatch,
+          generate: async (engine, prompt, crop, target) => {
+            const draft = await createSubmission({
+              engine,
+              prompt,
+              crop,
+              target,
+              count: 1,
+              model: 'nano-banana-3',
+              resolution: '1k',
+              fromAssistant: true,
+            })
+            return { draft, start: () => run(draft) }
+          },
+        })
+      : undefined,
+  )
 
   // 局部拼合画笔涂抹（Comping Brush）
   const paintCompAtClient = (clientX: number, clientY: number, isStart: boolean) => {
@@ -861,7 +1048,14 @@ export function useVfxExtension(args: HookArgs) {
       ...(workspace.bindings[item.id] ?? binding(item)),
       ...item,
       region,
-      guide: { ...groupGuide, parts, objectCount: 1, target: item, silhouetteCanvas: region, contourDataUrl: '' },
+      guide: {
+        ...groupGuide,
+        parts,
+        objectCount: 1,
+        target: item,
+        silhouetteCanvas: region,
+        contourDataUrl: '',
+      },
     }
     workspace.change(next)
     void choose(next).catch(report)
@@ -1050,7 +1244,9 @@ export function useVfxExtension(args: HookArgs) {
       </div>
       {target.guide && <small className="vf-note">{target.guide.cameraSummary}</small>}
       {oldCamera && (
-        <small className="vf-note">机位或落点已更新，当前保留旧投影。点「调整」重新取景，或继续使用此版。</small>
+        <small className="vf-note">
+          机位或落点已更新，当前保留旧投影。点「调整」重新取景，或继续使用此版。
+        </small>
       )}
       {target.guide ? (
         <div className="vf-row vf-guide">
@@ -1164,7 +1360,9 @@ export function useVfxExtension(args: HookArgs) {
           <Link2 size={13} />
           改稿记录 {rerunnable.length}
         </button>
-        {selectedMeta?.kind === 'ai-insert' && <button onClick={() => restore(args.selectedID!)}>取回此版</button>}
+        {selectedMeta?.kind === 'ai-insert' && (
+          <button onClick={() => restore(args.selectedID!)}>取回此版</button>
+        )}
       </div>
     </div>
   ) : null
@@ -1198,6 +1396,33 @@ export function useVfxExtension(args: HookArgs) {
           范围
         </button>
       </div>
+      {links.length > 0 && (
+        <button
+          className="lk-access"
+          aria-label="3D 图层联动"
+          title="管理动态、冻结和独立图层"
+          onClick={() => setLinksOpen(args.selectedID ?? 'all')}
+        >
+          <Link2 size={14} />
+          联动
+          {!!pendingLinks && <span className="lk-count">{pendingLinks}</span>}
+        </button>
+      )}
+      {bridge && !bridge.insideScene && linksOpen && (
+        <LinkInspector
+          rows={links}
+          focus={linksOpen}
+          auto={bridge.autoSync}
+          setAuto={bridge.setAutoSync}
+          setMode={setLinkMode}
+          disabled={!ready || busy}
+          close={() => setLinksOpen(undefined)}
+          refresh={(id) => {
+            setLinksOpen(undefined)
+            void enter3D(undefined, true, id)
+          }}
+        />
+      )}
       <button onClick={() => setCompareEnabled(!compareEnabled)} aria-pressed={compareEnabled}>
         <Columns2 size={14} />
         原片对比
@@ -1208,7 +1433,20 @@ export function useVfxExtension(args: HookArgs) {
       </button>
     </div>
   ) : null
-  const stageBannerSlot = sidecarPass ? (
+  const stageBannerSlot = syncNote ? (
+    <div role="status" className="vf vf-row lk-note">
+      <Link2 size={14} />
+      <span>{syncNote}</span>
+      <button
+        onClick={() => {
+          setSyncNote('')
+          setLinksOpen('all')
+        }}
+      >
+        查看联动
+      </button>
+    </div>
+  ) : sidecarPass ? (
     <div className="vf vf-banner">
       {sidecarPass.layerName} · {sidecarPass.pass === 'depth' ? '深度' : '法线'}
       <button onClick={() => setSidecarPass(null)}>返回合成</button>
@@ -1250,7 +1488,9 @@ export function useVfxExtension(args: HookArgs) {
           setCompBrushActive,
           compBrushTarget,
           setCompBrushTarget,
-          adopt,
+          adopt: async () => {
+            await adopt()
+          },
         }}
         target={target}
         refCount={refs.length}
@@ -1344,6 +1584,10 @@ export function useVfxExtension(args: HookArgs) {
     viewportDockSlot,
     inspector,
     vfxMetaByLayer: projected,
+    linkControl: (id: string) => {
+      const row = links.find((item) => item.id === id)
+      return row ? <LinkChip row={row} open={() => setLinksOpen(id)} /> : null
+    },
     sidecarPass,
     setSidecarPass,
     handleRefuseAiLayer: restore,

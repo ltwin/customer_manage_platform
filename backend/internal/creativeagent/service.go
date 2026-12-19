@@ -233,6 +233,7 @@ type Service struct {
 	gateway     *llmgateway.Service
 	models      *llmgateway.Catalog
 	skills      SkillDirectory
+	editor      editorPreviews
 	limits      Limits
 	// runtime is the queue this service enqueues into inside its own
 	// transaction. A deployment whose queue schema is absent leaves it nil, and

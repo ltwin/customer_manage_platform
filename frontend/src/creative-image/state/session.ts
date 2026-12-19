@@ -1282,6 +1282,12 @@ export class ImageSession {
     return this.undoStack.ownRevisionSet
   }
 
+  // Publication renames a raster without changing its pixels. Keep this
+  // comparison in the owning session rather than exposing the alias table.
+  samePixelRoot(a: string | undefined, b: string | undefined): boolean {
+    return a === b || (!!a && !!b && (this.published.get(a) ?? a) === (this.published.get(b) ?? b))
+  }
+
   snapshot(): ImageSessionSnapshot {
     if (!this.snapshotCache) {
       this.snapshotCache = {

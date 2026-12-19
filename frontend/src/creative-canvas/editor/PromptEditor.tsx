@@ -94,7 +94,7 @@ type Props = {
   onChange: (text: string) => void
   onGenerate: () => void
   onFiles?: (files: File[]) => void
-  onLibrary: () => void
+  onLibrary?: () => void
   /** 外层的浮动菜单（如斜杠菜单）先看按键；返回 true 表示已处理。 */
   onKey?: (event: KeyboardEvent<HTMLDivElement>) => boolean
   /** 第一级菜单里列出的场景；不传就没有场景组。 */
@@ -783,10 +783,10 @@ export default forwardRef<PromptEditorHandle, Props>(function PromptEditor(
                       ? '没有匹配的节点'
                       : references.length || scenes?.length
                         ? '没有可引用的节点'
-                        : '先连接画布上的节点，或从资产库添加参考'}
+                        : onLibrary ? '先连接画布上的节点，或从资产库添加参考' : '可在输入框下方点加号添加本机素材'}
                   </p>
                 )}
-                <button
+                {onLibrary && <button
                   type="button"
                   className="cc-prompt-library"
                   onClick={() => {
@@ -804,7 +804,7 @@ export default forwardRef<PromptEditorHandle, Props>(function PromptEditor(
                 >
                   <Library size={14} />
                   从资产库添加参考
-                </button>
+                </button>}
               </>
             )}
           </div>,

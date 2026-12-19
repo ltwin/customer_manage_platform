@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Entry, ElementImage } from '../document.ts'
-import type { Plan } from './contract.ts'
 import { readNormal, startNormal, type Candidate } from './jobs.ts'
 import { alignedNormal, rawPixels } from './normal.ts'
-import { normalRequest, planSubjects, type NormalRequest, type SubjectReport } from './requests.ts'
+import { recommendedAxes, type Axes } from './orientation.ts'
+import { normalRequest, type NormalRequest } from './requests.ts'
 
 export type MapTask = {
   image: ElementImage
@@ -12,13 +12,8 @@ export type MapTask = {
   id?: string
   status: 'ready' | 'running' | 'candidate' | 'error' | 'paused'
   message: string
+  axes?: Axes
   candidate?: Candidate
-}
-type Analysis = {
-  report: SubjectReport
-  prompt: string
-  plan?: Plan
-  error?: string
 }
 const message = (e: unknown) =>
   e instanceof TypeError
@@ -35,7 +30,6 @@ export function currentMap(task: MapTask, entry: Entry) {
 // shots. Completion only adds a candidate. No async writer touches the scene.
 export function useSubjectJobs() {
   const [tasks, setTasks] = useState<Record<string, MapTask>>({})
-  const [agent, setAgent] = useState<Analysis>()
   const flights = useRef(new Map<string, AbortController>())
   useEffect(() => {
     const pending = flights.current
@@ -64,11 +58,19 @@ export function useSubjectJobs() {
       return next
     })
   }
-  async function execute(id: string, entry: Entry, file?: File) {
+  async function execute(id: string, entry: Entry, file?: File, prepared?: NormalRequest) {
     if (!entry.image || flights.current.has(id)) return
     const task: MapTask | undefined = file
       ? { image: entry.image, before: entry.subject?.map?.pixels, status: 'running', message: '读取贴图' }
-      : tasks[id]
+      : prepared && !tasks[id]
+        ? {
+            image: entry.image,
+            before: entry.subject?.map?.pixels,
+            request: prepared,
+            status: 'ready',
+            message: '',
+          }
+        : tasks[id]
     if (
       !task ||
       (!file && !task.request) ||
@@ -86,7 +88,10 @@ export function useSubjectJobs() {
       setTasks((old) => ({ ...old, [id]: value }))
     }
     try {
-      update({ status: 'running', message: file ? '读取贴图…' : task.id ? '恢复查询…' : '正在提交 1 张法线图…' })
+      update({
+        status: 'running',
+        message: file ? '读取贴图…' : task.id ? '恢复查询…' : '正在提交 1 张法线图…',
+      })
       let candidate: Candidate
       if (file) {
         candidate = alignedNormal(task.image, await rawPixels(file), 'file', file.name)
@@ -96,7 +101,13 @@ export function useSubjectJobs() {
         update({ id: ticket, message: '已提交，等待结果…' })
         candidate = await readNormal(task.image, request, ticket, update, ctrl.signal)
       }
-      update({ candidate, status: 'candidate', message: '' })
+      update({
+        candidate,
+        axes: recommendedAxes(candidate.map.orientation),
+        status: 'candidate',
+        message: '',
+      })
+      return candidate
     } catch (err) {
       update({ status: 'error', message: message(err) })
     } finally {
@@ -113,25 +124,9 @@ export function useSubjectJobs() {
       [id]: { ...task, status: 'paused', message: '已暂停查询。云端任务可能仍在运行及计费。' },
     }))
   }
-  async function analyze(report: SubjectReport, prompt: string) {
-    if (flights.current.has('agent')) return
-    const ctrl = new AbortController()
-    flights.current.set('agent', ctrl)
-    setAgent({ report, prompt })
-    try {
-      const plan = await planSubjects(report, prompt, ctrl.signal)
-      if (!ctrl.signal.aborted) setAgent({ report, prompt, plan })
-    } catch (err) {
-      if (!ctrl.signal.aborted) setAgent({ report, prompt, error: message(err) })
-    } finally {
-      if (flights.current.get('agent') === ctrl) flights.current.delete('agent')
-    }
+  function setAxes(id: string, axes: Axes) {
+    setTasks((old) => (old[id]?.candidate ? { ...old, [id]: { ...old[id], axes } } : old))
   }
-  function resetAgent() {
-    flights.current.get('agent')?.abort()
-    flights.current.delete('agent')
-    setAgent(undefined)
-  }
-  return { tasks, prepare, execute, pause, clear, agent, analyze, resetAgent }
+  return { tasks, prepare, execute, pause, clear, setAxes }
 }
 export type SubjectJobs = ReturnType<typeof useSubjectJobs>

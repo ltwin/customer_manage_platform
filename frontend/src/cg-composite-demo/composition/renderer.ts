@@ -1,21 +1,25 @@
 import * as T from 'three'
 import type { EvaluatedScene } from '../../creative-scene/api.ts'
 import { type Composition, type Stroke, type Split, isLit, shadowSet } from './document.ts'
+import { effectiveLights, lightChannels, lampWeight, type LightTarget } from './lightGroups.ts'
 import { lensCamera } from './geometry.ts'
 import { attachEmitter, sceneSurfaces } from './surfaces.ts'
 import { ambientOf, sceneLights } from './light.ts'
 import { measureLights, surfaceInputs, type Surface, type Part } from './lightingPass.ts'
-import { vertex, imageFragment } from './shaders.ts'
+import { activeRig } from './proxy/geometry.ts'
+import { vertex, imageFragment, clipFragment, profile } from './shaders.ts'
 import { outline } from './structure.ts'
 import { newCanvas } from '../shotImages.ts'
 import { lightExclusion } from './subject/normal.ts'
 
 export type { Split } from './document.ts'
-export type ViewMode = 'composite' | 'shadows' | 'guides' | 'plate'
+export type ViewMode = 'composite' | 'shadows' | 'guides' | 'plate' | 'lights'
 export type LayerFrame = {
   name: string
   objectId?: string
   lightId?: string
+  groupId?: string
+  members?: string[]
   canvas: HTMLCanvasElement
   shadow: boolean
   illumination?: boolean
@@ -30,6 +34,9 @@ type Options = {
   split?: Split
   onlyShadows?: boolean
   onlyLights?: boolean
+  target?: LightTarget
+  passKeys?: ReadonlySet<string>
+  solo?: string[]
   layeredLight?: boolean
   native?: (id: string) => T.Object3D | null
 }
@@ -59,13 +66,16 @@ export function paintFrame(
 ) {
   const { width: w, height: h } = ctx.canvas
   ctx.clearRect(0, 0, w, h)
-  if (mode === 'shadows') {
+  if (mode === 'lights') {
+    ctx.fillStyle = '#070a0d'
+    ctx.fillRect(0, 0, w, h)
+  } else if (mode === 'shadows') {
     ctx.fillStyle = '#e7e7e7'
     ctx.fillRect(0, 0, w, h)
   } else if (plate) ctx.drawImage(plate, 0, 0, w, h)
   if (mode === 'plate') return
   for (const layer of frame.layers) {
-    if (mode === 'shadows' && !layer.shadow) continue
+    if ((mode === 'shadows' && !layer.shadow) || (mode === 'lights' && !layer.illumination)) continue
     ctx.globalCompositeOperation = layer.shadow ? 'multiply' : layer.illumination ? 'screen' : 'source-over'
     ctx.drawImage(layer.canvas, 0, 0, w, h)
   }
@@ -87,7 +97,8 @@ export function createCompositor() {
   let previous: T.Material[] = []
   function render(scene: EvaluatedScene, id: string, doc: Composition, options: Options): Frame {
     const { camera, width, height } = lensCamera(scene, id, options.side)
-    if (Math.max(width, height) > renderer.capabilities.maxTextureSize) throw Error('当前设备无法按画布尺寸渲染')
+    if (Math.max(width, height) > renderer.capabilities.maxTextureSize)
+      throw Error('当前设备无法按画布尺寸渲染')
     if (renderer.domElement.width !== width || renderer.domElement.height !== height)
       renderer.setSize(width, height, false)
     const world = new T.Scene()
@@ -108,20 +119,44 @@ export function createCompositor() {
       return c
     }
     try {
+      const wanted = (key: string) => !options.passKeys || options.passKeys.has(key)
       const surfaces = sceneSurfaces(scene, doc, world, own, options.native)
-      const lights = sceneLights(scene)
+      const lampsInScene = effectiveLights(doc, sceneLights(scene))
+      const lights = options.solo ? lampsInScene.filter((l) => options.solo!.includes(l.id)) : lampsInScene
       const ambient = ambientOf(scene)
-      const measure = measureLights(renderer, world, camera, surfaces, lights, doc, ambient, own, !!options.final)
+      const hasShadows =
+        !options.onlyLights &&
+        (!options.passKeys ||
+          [...options.passKeys].some((k) => k.startsWith('cast:') || k.startsWith('contact:')))
+      const measure = measureLights(
+        renderer,
+        world,
+        camera,
+        surfaces,
+        lights,
+        doc,
+        ambient,
+        own,
+        !!options.final,
+        !hasShadows ? { objectId: options.target?.objectId } : undefined,
+      )
       const layers: LayerFrame[] = []
-      const mask = paintProtection(doc.protection, width, height)
+      const mask = !hasShadows ? undefined : paintProtection(doc.protection, width, height)
       const split = options.split ?? 'combined'
+      const channels = split === 'light' || split === 'group' ? lightChannels(doc, lights, split) : undefined
+      const target = options.target
+      if (target && (!options.onlyLights || !channels?.some((ch) => ch.id === target.channelId)))
+        throw Error('指定的补光通道已改变，请重新选择')
       const shadows: LayerFrame[] = []
       function addShadow(label = '', part?: Part) {
+        const tag = part?.groupId ?? part?.lightId ?? part?.objectId ?? 'all'
+        if (!wanted('cast:' + tag) && !wanted('contact:' + tag)) return
         const { shadow, contact } = measure.readMasks(capture, part)
         for (const [key, name, canvas] of [
           ['cast', '投射影', shadow],
           ['contact', '接触影', contact],
         ] as const) {
+          if (!wanted(key + ':' + tag)) continue
           if (mask) {
             const ctx = canvas.getContext('2d')!
             ctx.globalCompositeOperation = 'destination-out'
@@ -132,16 +167,20 @@ export function createCompositor() {
           }
           shadows.push({
             ...part,
-            key: key + ':' + (part?.lightId ?? part?.objectId ?? 'all'),
+            key: key + ':' + tag,
             name: label ? label + ' · ' + name : name,
             canvas,
             shadow: true,
           })
         }
       }
-      if (!options.onlyLights) {
-        if (split === 'light') {
-          for (const l of lights) if (l.spec.cast_shadow && l.spec.intensity) addShadow(l.name, { lightId: l.id })
+      if (hasShadows) {
+        if (channels) {
+          for (const ch of channels) {
+            if (!lights.some((l) => ch.lights.includes(l.id) && l.spec.cast_shadow && l.spec.intensity))
+              continue
+            addShadow(ch.name, ch.grouped ? { groupId: ch.id, members: ch.lights } : { lightId: ch.id })
+          }
         } else if (split === 'object') {
           const contributors = new Set(
             lights
@@ -154,7 +193,14 @@ export function createCompositor() {
           }
         } else addShadow()
       }
-      const lamps = lights.map((l) => ({ id: l.id, lamp: own(attachEmitter(world, l)) }))
+      const lamps = options.onlyLights
+        ? []
+        : lights.map((l) => ({
+            id: l.id,
+            intensity:
+              l.spec.intensity * (l.spec.type === 'area' && l.spec.shape === 'ellipse' ? Math.PI / 4 : 1),
+            lamp: own(attachEmitter(world, l)),
+          }))
       world.add(new T.AmbientLight(ambient, 1))
       const byObject = new Map<string, Surface[]>()
       for (const s of surfaces) {
@@ -172,19 +218,30 @@ export function createCompositor() {
         depth.set(key, bounds.getCenter(new T.Vector3()).applyMatrix4(camera.matrixWorldInverse).z)
       }
       const ordered = Array.from(byObject.keys()).sort((a, b) => depth.get(a)! - depth.get(b)!)
-      const occluders = new Map<Surface, T.MeshBasicMaterial>()
+      const occluders = new Map<Surface, T.Material>()
       const covered = new Set<string>()
       function clip(s: Surface) {
         const mat =
           occluders.get(s) ??
           own(
-            new T.MeshBasicMaterial({
-              colorWrite: false,
-              side: T.DoubleSide,
-              map: s.image,
-              opacity: s.beauty.opacity,
-              alphaTest: 0.45,
-            }),
+            s.profile && activeRig(s.entry)?.depth
+              ? new T.ShaderMaterial({
+                  glslVersion: T.GLSL3,
+                  vertexShader: vertex,
+                  fragmentShader: clipFragment,
+                  colorWrite: false,
+                  side: T.DoubleSide,
+                  uniforms: Object.fromEntries(
+                    Object.entries(surfaceInputs(s)).map(([k, value]) => [k, { value }]),
+                  ),
+                })
+              : new T.MeshBasicMaterial({
+                  colorWrite: false,
+                  side: T.DoubleSide,
+                  map: s.image,
+                  opacity: s.beauty.opacity,
+                  alphaTest: 0.45,
+                }),
           )
         occluders.set(s, mat)
         s.mesh.visible = true
@@ -194,14 +251,20 @@ export function createCompositor() {
       function draw(ids: string[], contribution?: T.Texture) {
         const included = new Set(ids)
         const active = byObject.get(ids[0])![0]
-        for (const { lamp, id } of lamps) lamp.visible = isLit(active.entry, id)
+        for (const { lamp, id, intensity } of lamps) {
+          lamp.visible = isLit(active.entry, id)
+          lamp.intensity = intensity * lampWeight(active.entry, id)
+        }
         for (const s of surfaces) {
           s.mesh.visible = false
           if (included.has(s.object.id)) {
             s.mesh.visible = true
             s.mesh.renderOrder = 0
             s.mesh.material = s.beauty
-            if (s.image && (contribution || (!options.layeredLight && lights.some((l) => isLit(s.entry, l.id))))) {
+            if (
+              s.image &&
+              (contribution || (!options.layeredLight && lights.some((l) => isLit(s.entry, l.id))))
+            ) {
               const subject = s.entry.subject
               const exclusion = lightExclusion(s.entry.image!, subject?.exclude)
               const values = {
@@ -221,6 +284,25 @@ export function createCompositor() {
                   uniforms: Object.fromEntries(Object.entries(values).map(([k, value]) => [k, { value }])),
                 }),
               )
+            } else if (s.image && s.profile && activeRig(s.entry)?.depth) {
+              // Keep the exact same unlit material, color conversion and alpha
+              // test as the original photograph. Change only the depth test.
+              const mat = s.beauty
+              mat.onBeforeCompile = (shader) => {
+                Object.assign(shader.uniforms, {
+                  meshFrame: { value: s.meshFrame },
+                  meshProfile: { value: s.profile },
+                  meshDepth: { value: true },
+                  hasProfile: { value: true },
+                })
+                shader.fragmentShader =
+                  profile +
+                  '\n' +
+                  shader.fragmentShader.replace(
+                    'void main() {',
+                    'void main() { gl_FragDepth=surfaceDepth(shapeAtPixel());',
+                  )
+              }
             }
           } else if (s.entry.flags.block && (!s.entry.flags.visible || covered.has(s.object.id))) clip(s)
         }
@@ -228,7 +310,7 @@ export function createCompositor() {
         return capture()
       }
       if (!options.onlyShadows) {
-        if (!options.onlyLights && doc.background === 'sky') {
+        if (wanted('backdrop') && !options.onlyLights && doc.background === 'sky') {
           const canvas = newCanvas(width, height),
             ctx = canvas.getContext('2d')!
           const sky = scene.environment.sky
@@ -241,7 +323,7 @@ export function createCompositor() {
         for (const key of ordered) {
           const s = byObject.get(key)![0]
           if (!s.entry.flags.visible) continue
-          if (options.onlyLights) {
+          if (options.onlyLights || !wanted('object:' + key)) {
             covered.add(key)
             continue
           }
@@ -266,16 +348,24 @@ export function createCompositor() {
                 ? options.layeredLight || options.onlyLights
                 : s.entry.image?.aligned && s.entry.flags.block),
           )
-        const groups = split === 'light' ? lights : [undefined]
-        for (const group of groups) {
-          const linked = targets.filter((s) => (group ? [group] : lights).some((l) => isLit(s.entry, l.id)))
+        for (const group of channels ?? [undefined]) {
+          if (target && group?.id !== target.channelId) continue
+          const included = group?.lights ?? lights.map((l) => l.id)
+          const linked = targets.filter(
+            (s) =>
+              wanted('illumination:' + s.object.id + ':' + (group?.id ?? 'all')) &&
+              (!target?.objectId || s.object.id === target.objectId) &&
+              included.some((id) => isLit(s.entry, id)),
+          )
           if (!linked.length) continue
-          const texture = measure.illumination(group?.id)
+          const texture = measure.illumination(group?.lights)
           for (const s of linked) {
             const key = s.object.id
             layers.push({
               objectId: key,
-              lightId: group?.id,
+              lightId: group?.grouped ? undefined : group?.id,
+              groupId: group?.grouped ? group.id : undefined,
+              members: included,
               key: 'illumination:' + key + ':' + (group?.id ?? 'all'),
               name: [s.object.name, group?.name, '补光'].filter(Boolean).join(' · '),
               canvas: draw([key], texture),
@@ -295,11 +385,11 @@ export function createCompositor() {
         const invisible = new T.Scene()
         for (const s of surfaces) {
           const selected = chosen.has(s.object.id)
-          if (s.entry.fittedProxy && !options.guides) continue
+          if (s.entry.fittedProxy && (!options.guides || doc.entries[s.entry.proxyFor!]?.subject?.proxyMode !== 'volume')) continue
           if (!selected && (!options.guides || s.entry.role === 'geometry')) continue
           const volume = s.entry.fittedProxy
             ? s.mesh.geometry
-            : independent.has(s.object.id)
+            : independent.has(s.object.id) && s.entry.subject?.proxyMode !== 'mesh'
               ? undefined
               : s.volume
           if (options.guides && volume) {

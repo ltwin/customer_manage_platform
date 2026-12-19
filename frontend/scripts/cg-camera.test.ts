@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PerspectiveCamera, Quaternion, Vector3 } from 'three'
 import { applyDemoSceneOps, makeBlankSceneDoc } from '../src/cg-composite-demo/demoSceneData.ts'
-import { agentAnswer } from '../src/cg-composite-demo/camera/visionBridge.ts'
+import { controlledLens } from '../src/cg-composite-demo/agent/sceneOps.ts'
+import { visionBridge } from '../src/cg-composite-demo/camera/visionBridge.ts'
 import { edgeRoll, lensTags } from '../src/cg-composite-demo/camera/estimate.ts'
 import {
   applyUnlocked,
@@ -173,76 +174,46 @@ test('点选落地以物件包围盒底部为准，机位和物件同一步撤�
   )
   assert.deepEqual(redo.nextDoc.scene, done.nextDoc.scene)
 })
-test('助手只采纳有限范围内的数值和落点，响应不能修改场景中的任意字段', () => {
-  const delta = {
-    type: 'response.output_text.delta',
-    delta: JSON.stringify({
-      roll: -16.5,
-      pitch: 90,
-      place: { x: 0.61, y: 0.8 },
-      camera: 'ignored',
-      cy: 10,
-      note: '查看脚点',
-    }),
-  }
-  assert.deepEqual(agentAnswer('data: ' + JSON.stringify(delta) + '\n\ndata: [DONE]'), {
+test('机位工具按数值范围和字段白名单校验整步，不让提示词覆盖场景', () => {
+  assert.deepEqual(controlledLens({ version: 'v1', roll: -16.5, anchor: [0.61, 0.8] }), {
     roll: -16.5,
-    place: { x: 0.61, y: 0.8 },
-    note: '查看脚点',
+    anchor: { x: 0.61, y: 0.8 },
   })
-  assert.throws(() => agentAnswer('data: {"type":"response.failed"}'))
+  for (const change of [
+    { roll: 183 },
+    { pitch: 90 },
+    { focal: 0 },
+    { altitude: Infinity },
+    { anchor: [1, 1.5] },
+    { camera: 'ignore' },
+    { roll: 0, cy: 1 },
+  ]) {
+    assert.throws(() => controlledLens(change))
+  }
 })
-
-test('云端视觉需同站且明确确认，模拟流式返回只带允许的机位参数', async (t) => {
+test('机位匹配只保留本机接口，旧的视觉接口无法绕过画布助手授权', async (t) => {
   const { createServer } = await import('node:http')
   const { once } = await import('node:events')
-  const { visionBridge } = await import('../src/cg-composite-demo/camera/visionBridge.ts')
-  const key = process.env.KRILL_AI_API_KEY
-  process.env.KRILL_AI_API_KEY = 'fake-camera-test'
-  const bridge = visionBridge('.', '')
+  const bridge = visionBridge('')
   const server = createServer(async (req, res) => {
     await bridge.handle(req, res, req.url!)
   })
-  const http = globalThis.fetch
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
   t.after(() => {
-    globalThis.fetch = http
-    if (key === undefined) delete process.env.KRILL_AI_API_KEY
-    else process.env.KRILL_AI_API_KEY = key
     server.close()
     bridge.dispose()
   })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
   const addr = server.address()
-  assert.ok(addr && typeof addr === 'object')
+  assert.ok(addr && typeof addr !== 'string')
   const root = 'http://127.0.0.1:' + addr.port
-  let calls = 0
-  const image = 'data:image/jpeg;base64,/9j/AA=='
-  globalThis.fetch = async (url, init) => {
-    calls++
-    assert.match(String(url), /\/codex\/responses$/)
-    const payload = JSON.parse(String(init!.body))
-    assert.equal(payload.store, false)
-    assert.equal(payload.input[0].content[1].image_url, image)
-    assert.match(payload.input[0].content[0].text, /低机位/)
-    return new Response(
-      'data: ' +
-        JSON.stringify({
-          type: 'response.completed',
-          response: { output: [{ content: [{ text: '{"pitch":7,"altitude":0.5,"note":"参考地砖"}' }] }] },
-        }) +
-        '\n\n',
-    )
-  }
-  const send = (origin: string, confirm: boolean) =>
-    http(root + '/__cg-demo/camera/agent', {
+  const send = (origin: string, endpoint = 'agent') =>
+    fetch(root + '/__cg-demo/camera/' + endpoint, {
       method: 'POST',
-      headers: { origin, 'content-type': 'application/json' },
-      body: JSON.stringify({ image, confirm, request: '低机位' }),
+      headers: { origin, 'Content-Type': 'application/json' },
+      body: '{"confirm":true}',
     })
-  assert.equal((await send('http://elsewhere.invalid', true)).status, 403)
-  assert.equal((await send(root, false)).status, 403)
-  assert.equal(calls, 0)
-  assert.deepEqual(await (await send(root, true)).json(), { altitude: 0.5, pitch: 7, note: '参考地砖' })
-  assert.equal(calls, 1)
+  assert.equal((await send(root)).status, 410)
+  assert.equal((await send('https://untrusted.invalid', 'local')).status, 403)
+  assert.equal((await send(root, 'local')).status, 400)
 })

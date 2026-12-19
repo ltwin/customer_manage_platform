@@ -138,6 +138,10 @@ export default function Picker(props: Single | Multiple) {
       target instanceof Node &&
       (!!trigger.current?.contains(target) || !!list.current?.contains(target))
     const dismiss = (event: Event) => {
+      // Streaming may scroll a sibling (such as the message history). Only
+      // scrolling the trigger's ancestors can move its fixed-position menu.
+      if (event.type === 'scroll' && event.target instanceof Node &&
+          !event.target.contains(trigger.current)) return
       if (!inside(event.target)) setOpen(false)
     }
     document.addEventListener('pointerdown', dismiss, true)

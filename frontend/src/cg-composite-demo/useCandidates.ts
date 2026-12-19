@@ -65,7 +65,7 @@ export function useCandidates(enabled: boolean) {
   }
 
   async function run({ take, request, count, engine }: Submission) {
-    if (task.current) return
+    if (task.current) return { error: '已有任务正在处理' }
     const token: { id?: string; stop: boolean } = { stop: false }
     task.current = token
     setRunning(true)
@@ -79,7 +79,7 @@ export function useCandidates(enabled: boolean) {
             ? ['/cg-demo-assets/cand-1-street.jpg', '/cg-demo-assets/cand-2-beacon.jpg'].slice(0, count)
             : await Promise.all(Array.from({ length: count }, (_, i) => localLight(take.base, i)))
         setResult({ take, urls })
-        return
+        return { ready: true }
       }
       setStatus('正在提交给 RunningHub…')
       const res = await fetch('/__cg-demo/nb3/jobs', {
@@ -110,12 +110,14 @@ export function useCandidates(enabled: boolean) {
           if (!urls.length) throw new Error('没有返回可用图片')
           const failed = snap.candidates.find((c) => c.errorMessage)
           if (failed) setFailure(failed.errorMessage || '部分候选未完成')
-          return
+          return { ready: true }
         }
         await new Promise((resolve) => setTimeout(resolve, 1200))
       }
     } catch (e) {
-      setFailure(e instanceof Error ? e.message : '请求状态未知，请勿盲目重试')
+      const error = e instanceof Error ? e.message : '请求状态未知，请勿盲目重试'
+      setFailure(error)
+      return { error }
     } finally {
       if (task.current === token) {
         setRunning(false)
@@ -123,5 +125,16 @@ export function useCandidates(enabled: boolean) {
       }
     }
   }
-  return { models, online, status, failure, setFailure, running, result, run, stop, discard: () => setResult(null) }
+  return {
+    models,
+    online,
+    status,
+    failure,
+    setFailure,
+    running,
+    result,
+    run,
+    stop,
+    discard: () => setResult(null),
+  }
 }

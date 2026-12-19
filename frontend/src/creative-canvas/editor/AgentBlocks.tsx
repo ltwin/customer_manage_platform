@@ -266,6 +266,7 @@ function ToolTaskStatus({ task, stopped }: { task: ToolTask; stopped: boolean })
 }
 
 function ToolRow({ block }: { block: AgentBlock }) {
+  const { toolReceipt } = useContext(AgentTurnContext)
   const open = useOpen(block.id) ?? false
   const running = block.state === 'running'
   const key = text(block.payload.tool_key)
@@ -295,6 +296,7 @@ function ToolRow({ block }: { block: AgentBlock }) {
         <span className="cc-agent-row-meta">{task ? null : toolMeta(block)}</span>
         <Chevron open={open} />
       </button>
+      {toolReceipt?.(text(block.payload.step_id))}
       {task && <ToolTaskStatus task={task} stopped={block.state === 'interrupted'} />}
       {block.state === 'failed' && key === 'read_skill_resource' && (
         <ToolRetry block={block} />

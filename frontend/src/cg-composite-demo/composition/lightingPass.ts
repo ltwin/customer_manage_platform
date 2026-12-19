@@ -1,9 +1,13 @@
 import * as T from 'three'
+import { activeRig } from './proxy/geometry.ts'
+import { meshPass, fringeTexture } from './proxy/light.ts'
 import type { SceneObject } from '../../creative-scene/api.ts'
 import { shadowSet, isLit, type Composition, type Entry } from './document.ts'
 import { projections, type Emitter } from './light.ts'
-import { atlasFragment, vertex, lighting, screenVertex, transmission } from './shaders.ts'
-import { mapTransform, normalInput } from './subject/normal.ts'
+import { atlasFragment, fringeFragment, vertex, lighting, screenVertex, transmission } from './shaders.ts'
+import { lampWeight } from './lightGroups.ts'
+import { readSilhouette, reliefField } from './subject/field.ts'
+import { lightExclusion, mapTransform, normalInput } from './subject/normal.ts'
 
 export type Surface = {
   object: SceneObject
@@ -12,13 +16,41 @@ export type Surface = {
   entry: Entry
   image: T.Texture | null
   volume?: T.BufferGeometry
+  profile?: T.Texture
+  meshFrame?: T.Vector4
   beauty: T.Material
 }
 type Own = <A extends { dispose: () => void }>(value: A) => A
 const uniforms = (values: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { value }]))
-export const surfaceInputs = (s: Surface) => ({ imageMap: s.image, hasImage: !!s.image, surfaceId: s.index })
-export type Part = { lightId?: string; objectId?: string }
+export const surfaceInputs = (s: Surface) => ({
+  imageMap: s.image,
+  hasImage: !!s.image,
+  surfaceId: s.index,
+  meshProfile: s.profile ?? null,
+  meshFrame: s.meshFrame ?? new T.Vector4(),
+  hasProfile: !!s.profile,
+  meshDepth: !!activeRig(s.entry)?.depth,
+})
+export type Part = { lightId?: string; objectId?: string; groupId?: string; members?: string[] }
+
+// Same bounded front/back field as the fitted caster. The source image remains
+// on its registered plane. Trace only additional light, never darken the plate.
+function reliefTexture(entry: Entry) {
+  const shape = entry.subject?.shape
+  if (!entry.image || !shape || !entry.subject?.selfOcclusion) return null
+  const field = readSilhouette(entry.image.pixels)
+  const { front, back } = reliefField(field, shape)
+  const pixels = new Float32Array(4 * front.length)
+  for (let i = 0; i < front.length; i++) {
+    pixels[i * 4] = front[i]
+    pixels[i * 4 + 1] = back[i]
+    pixels[i * 4 + 2] = field.solid[i]
+  }
+  const tex = new T.DataTexture(pixels, field.width, field.height, T.RGBAFormat, T.FloatType)
+  tex.needsUpdate = true
+  return tex
+}
 // Dropping the front object from an already rendered atlas would also drop
 // the next caster behind it. Render the distinct shadow relationships once
 // per emitter and restrict each accumulation to its intended receivers.
@@ -41,7 +73,10 @@ function shadowGroups(surfaces: Surface[], light: Emitter, doc: Composition) {
     const key = skip ? JSON.stringify([...skip]) : ''
     let group = groups.get(key)
     if (!group) {
-      group = { casters: skip ? new Set([...casters].filter((k) => !skip.has(k))) : casters, targets: new Set() }
+      group = {
+        casters: skip ? new Set([...casters].filter((k) => !skip.has(k))) : casters,
+        targets: new Set(),
+      }
       groups.set(key, group)
     }
     group.targets.add(id)
@@ -68,6 +103,7 @@ export function measureLights(
   ambient: T.Color,
   own: Own,
   final: boolean,
+  lightPass?: { objectId?: string },
 ) {
   const { width, height } = renderer.domElement
   if (!renderer.extensions.has('EXT_color_buffer_float'))
@@ -100,14 +136,30 @@ export function measureLights(
   const quad = new T.Mesh(own(new T.PlaneGeometry(2, 2)), read)
   quad.frustumCulled = false
   screen.add(quad)
+  const geometry = surfaces.some((s) => activeRig(s.entry))
+    ? meshPass(renderer, camera, own, final)
+    : undefined
   const logicalIds = new Map(surfaces.map((s) => [s.object.id, s.index]))
   const inputs = surfaces.map((s) => {
     // The proxy and the original plate describe one physical caster. When
     // the plate receives shadows, its own proxy must not black out the card.
     const owner = s.entry.proxyFor && logicalIds.get(s.entry.proxyFor)
+    const rig = activeRig(s.entry)
+    const worldFromClip = rig ? geometry?.register(s) : undefined
     const values = { ...surfaceInputs(s), surfaceId: owner || s.index, opacity: s.beauty.opacity }
+    // Keep all surfaces in the depth prepass for camera occlusion. A
+    // targeted return needs no shading inputs for unrelated objects.
+    const shaded = !lightPass || (!!s.image && (!lightPass.objectId || s.object.id === lightPass.objectId))
     const channel = s.entry.subject,
-      map = normalInput(s.entry)
+      map = shaded && normalInput(s.entry)
+    const depthField = shaded && !rig && reliefTexture(s.entry)
+    if (depthField) own(depthField)
+    const masks = new Map<string, T.Texture>()
+    if (s.entry.image && shaded)
+      for (const light of lights) {
+        const bitmap = lightExclusion(s.entry.image, channel?.lampMasks?.[light.id])
+        if (bitmap) masks.set(light.id, own(new T.CanvasTexture(bitmap)))
+      }
     const normalData = map ? own(new T.CanvasTexture(map)) : null
     if (normalData) normalData.colorSpace = T.NoColorSpace
     const uv =
@@ -129,6 +181,25 @@ export function measureLights(
         blending: T.NoBlending,
       }),
     )
+    let fringe: T.Mesh | undefined
+    if (rig?.fringe && s.entry.image) {
+      const edge = own(fringeTexture(s.entry.image, rig.parts))
+      const mat = own(
+        new T.ShaderMaterial({
+          vertexShader: vertex,
+          fragmentShader: fringeFragment,
+          uniforms: uniforms({ ...values, imageMap: edge, opacity: rig.fringe }),
+          side: T.DoubleSide,
+          glslVersion: T.GLSL3,
+          blending: T.NoBlending,
+        }),
+      )
+      fringe = new T.Mesh(s.mesh.geometry, mat)
+      fringe.matrixAutoUpdate = false
+      fringe.matrix.copy(s.mesh.matrix)
+      fringe.visible = false
+      world.add(fringe)
+    }
     const sum = own(
       new T.ShaderMaterial({
         vertexShader: vertex,
@@ -147,6 +218,18 @@ export function measureLights(
           normalUV: new T.Vector4().fromArray(uv),
           slopes,
           lampWeight: 1,
+          hasLampMask: false,
+          lampMask: null,
+          depthField: depthField || null,
+          selfOcclusion: depthField ? channel?.selfOcclusion : 0,
+          worldFromClip: worldFromClip ?? new T.Matrix4(),
+          normalMix: rig?.normals ?? 0,
+          throughEdge: rig?.transmission ?? 0,
+          geometryShadow: 0,
+          selfDepth: null,
+          selfInfo: new T.Vector4(),
+          selfMatrices: Array.from({ length: 6 }, () => new T.Matrix4()),
+          recordSurface: false,
           linked: false,
           passive: !s.entry.flags.visible && !s.entry.flags.block,
           receives: s.entry.flags.receive,
@@ -176,7 +259,7 @@ export function measureLights(
     // An unlit image can still catch cast shadows without replacing
     // its original exposure. Once relit, only explicitly linked lamps apply.
     const onlyReceive = !!s.image && s.entry.flags.receive && !lights.some((l) => isLit(s.entry, l.id))
-    return { surface: s, write, sum, onlyReceive, original: s.mesh.geometry }
+    return { surface: s, shaded, write, sum, masks, onlyReceive, original: s.mesh.geometry, rig, fringe }
   })
   // Keep at most one target of each layout. No per-light sampler or light-count limit.
   const targets = new Map<boolean, T.WebGLRenderTarget>()
@@ -210,22 +293,36 @@ export function measureLights(
     for (const { surface: s, sum } of inputs) {
       s.mesh.visible = receive(s)
       s.mesh.material = sum
-      sum.uniforms.linked.value = false
+      // Write the camera-visible owner into the unused energy alpha channel.
+      // Additive lamp passes keep this ID, including at cutout edges.
+      sum.uniforms.recordSurface.value = true
+      sum.blending = T.NoBlending
       sum.depthWrite = true
-      sum.colorWrite = false
     }
     renderer.render(world, camera)
     for (const light of lights) {
-      if (part?.lightId && light.id !== part.lightId) continue
+      if (part?.members ? !part.members.includes(light.id) : part?.lightId && light.id !== part.lightId)
+        continue
       const spec = light.spec
       if (spec.intensity <= 0) continue
       const directional = spec.type === 'directional'
-      const shadow = spec.cast_shadow
-      for (const { casters, targets: receivers } of shadowGroups(surfaces, light, doc)) {
+      const shadow = !lightPass && spec.cast_shadow
+      const groups = shadow
+        ? shadowGroups(surfaces, light, doc)
+        : [{ casters: new Set<string>(), targets: null }]
+      for (const { casters, targets: receivers } of groups) {
         const box = new T.Box3()
-        for (const { surface: s, write } of inputs) {
+        for (const { surface: s, write, fringe } of inputs) {
           s.mesh.material = write
           s.mesh.visible = shadow && casters.has(s.object.id)
+          if (fringe) {
+            fringe.visible = s.mesh.visible
+            if (fringe.visible) {
+              const g = fringe.geometry
+              if (!g.boundingBox) g.computeBoundingBox()
+              box.union(g.boundingBox!.clone().applyMatrix4(s.mesh.matrixWorld))
+            }
+          }
           if (!s.mesh.visible) continue
           if (s.volume) s.mesh.geometry = s.volume
           const g = s.mesh.geometry
@@ -266,23 +363,35 @@ export function measureLights(
           innerCos: Math.max(Math.cos(spec.angle) + 0.000001, Math.cos(spec.angle * (1 - spec.penumbra))),
           isolate: part?.objectId ? (logicalIds.get(part.objectId) ?? -1) : 0,
         }
-        for (const { surface: s, sum, onlyReceive, original } of inputs) {
+        const isolated: { s: Surface; sum: T.ShaderMaterial }[] = []
+        for (const { surface: s, shaded, sum, masks, onlyReceive, original, rig, fringe } of inputs) {
+          if (fringe) fringe.visible = false
           s.mesh.geometry = original
-          s.mesh.visible = receive(s) && (!receivers || receivers.has(s.object.id))
+          s.mesh.visible = shaded && receive(s) && (!receivers || receivers.has(s.object.id))
           s.mesh.material = sum
+          sum.uniforms.recordSurface.value = false
+          sum.blending = T.CustomBlending
           sum.depthWrite = false
-          sum.colorWrite = true
           for (const [key, value] of Object.entries(shared)) sum.uniforms[key].value = value
           sum.uniforms.linked.value = onlyReceive || isLit(s.entry, light.id)
-          sum.uniforms.lampWeight.value = onlyReceive ? 1 : (s.entry.subject?.weights?.[light.id] ?? 1)
+          sum.uniforms.lampWeight.value = onlyReceive ? 1 : lampWeight(s.entry, light.id)
+          sum.uniforms.lampMask.value = masks.get(light.id) ?? null
+          sum.uniforms.hasLampMask.value = !onlyReceive && masks.has(light.id)
+          sum.uniforms.geometryShadow.value = 0
+          if (s.mesh.visible && s.profile && rig?.occlusion && !onlyReceive && isLit(s.entry, light.id)) {
+            s.mesh.visible = false
+            sum.uniforms.geometryShadow.value = rig.occlusion
+            isolated.push({ s, sum })
+          }
         }
         renderer.setRenderTarget(destination)
         renderer.render(world, camera)
+        for (const { s, sum } of isolated) geometry!.self(s, light, sum, destination)
       }
     }
     renderer.setRenderTarget(null)
   }
-  calculate(total)
+  if (!lightPass) calculate(total)
   function readMasks(capture: (scene: T.Scene) => HTMLCanvasElement, part?: Part) {
     if (part) {
       partial ??= own(fbo(width, height))
@@ -297,10 +406,16 @@ export function measureLights(
     const contact = capture(screen)
     return { shadow, contact }
   }
-  function illumination(lightId?: string) {
-    if (!lightId) return total.textures[0]
+  function illumination(members?: string[]) {
+    // Only the chosen light(s) are evaluated. No shadow pass or second
+    // full-resolution target is needed when exporting additive layers alone.
+    if (lightPass) {
+      calculate(total, { members })
+      return total.textures[0]
+    }
+    if (!members || members.length === lights.length) return total.textures[0]
     partial ??= own(fbo(width, height))
-    calculate(partial, { lightId })
+    calculate(partial, { members })
     return partial.textures[0]
   }
   return { readMasks, illumination }

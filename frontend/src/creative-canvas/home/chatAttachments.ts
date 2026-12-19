@@ -103,7 +103,7 @@ export function fileTitle(name: string): string {
   }
 }
 
-export function useChatAttachments(cap: number) {
+export function useChatAttachments(cap: number, useLibrary = true) {
   const [items, setItems] = useState<ChatAttachment[]>([])
   const [message, setMessage] = useState('')
   const [preparing, setPreparing] = useState(0)
@@ -119,6 +119,7 @@ export function useChatAttachments(cap: number) {
     new Map<string, { abort: AbortController; upload?: Upload }>(),
   )
   useEffect(() => {
+    if (!useLibrary) return
     const controller = new AbortController()
     void read<MediaCapabilities>('/media-capabilities', controller.signal)
       .then((value) => {
@@ -126,7 +127,7 @@ export function useChatAttachments(cap: number) {
       })
       .catch(() => undefined)
     return () => controller.abort()
-  }, [])
+  }, [useLibrary])
   useEffect(() => {
     mounted.current = true
     const live = running.current

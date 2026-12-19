@@ -1,3 +1,4 @@
+import { checkOrientation } from './orientation.ts'
 import type { ElementImage, Entry, Stroke } from '../document.ts'
 import { newCanvas } from '../../shotImages.ts'
 import type { Area } from '../../shot.ts'
@@ -11,7 +12,9 @@ export function localNormal(pixels: HTMLCanvasElement, shape?: Volume) {
   const field = readSilhouette(pixels, 384)
   const out = newCanvas(field.width, field.height)
   const volume = shape ?? fitVolume(field)
-  out.getContext('2d')!.putImageData(new ImageData(fieldNormals(field, volume), field.width, field.height), 0, 0)
+  out
+    .getContext('2d')!
+    .putImageData(new ImageData(fieldNormals(field, volume), field.width, field.height), 0, 0)
   inferred.set(pixels, { shape: volume, pixels: out })
   return out
 }
@@ -48,9 +51,16 @@ export function reviseSubject(entry: Entry, next: ElementImage): Entry {
       subject: {
         ...s,
         normal: s.normal === 'map' ? 'flat' : s.normal,
+        rig: undefined,
+        beforeModel: undefined,
+        beforeMap: undefined,
+        blendBySource: undefined,
+        proxyMode: s.proxyMode === 'mesh' ? 'card' : s.proxyMode,
         map: undefined,
         flipX: false,
         flipY: false,
+        axesBySource: undefined,
+        lampMasks: undefined,
         shape,
         exclude: undefined,
       },
@@ -70,12 +80,17 @@ export function reviseSubject(entry: Entry, next: ElementImage): Entry {
       radius: (p.radius * Math.max(a.width, a.height)) / Math.max(b.width, b.height),
     })),
   }
-  const exclude = s.exclude?.map((stroke) => ({
-    ...stroke,
-    points: stroke.points.map(point),
-    radius: (stroke.radius * a.width) / b.width,
-  }))
-  return { ...entry, image: next, subject: { ...s, shape, exclude } }
+  const remap = (strokes: Stroke[]) =>
+    strokes.map((stroke) => ({
+      ...stroke,
+      points: stroke.points.map(point),
+      radius: (stroke.radius * a.width) / b.width,
+    }))
+  const exclude = s.exclude && remap(s.exclude)
+  const lampMasks =
+    s.lampMasks &&
+    Object.fromEntries(Object.entries(s.lampMasks).map(([id, strokes]) => [id, remap(strokes)]))
+  return { ...entry, image: next, subject: { ...s, shape, exclude, lampMasks } }
 }
 
 const feather = new WeakMap<Stroke[], HTMLCanvasElement>()
@@ -91,18 +106,29 @@ export function lightExclusion(image: ElementImage, strokes?: Stroke[]) {
     const pt = stroke.points[0]
     if (!pt) continue
     ctx.globalCompositeOperation = stroke.erase ? 'destination-out' : 'source-over'
-    ctx.lineWidth = 2 * stroke.radius * w
     ctx.beginPath()
     ctx.moveTo(pt.x * w, pt.y * h)
     for (const p of stroke.points) ctx.lineTo(p.x * w + 0.001, p.y * h)
-    ctx.stroke()
+    // Nested strokes keep the whole path at a uniform opacity, regardless
+    // of pointer event frequency and self-intersections.
+    const softness = stroke.softness ?? 0
+    const steps = softness ? 16 : 1
+    let previous = 0
+    for (let k = 0; k < steps; k++) {
+      const t = (k + 1) / steps
+      const opacity = (stroke.opacity ?? 1) * t * t * (3 - 2 * t)
+      ctx.globalAlpha = (opacity - previous) / (1 - previous)
+      ctx.lineWidth = 2 * stroke.radius * w * (1 - (softness * k) / steps)
+      ctx.stroke()
+      previous = opacity
+    }
   }
   feather.set(strokes, out)
   return out
 }
 
-// Check data, not artistic correctness. A plausible RGB field can still contain
-// wrong slopes or a drifting silhouette; the artist sees the overlay before use.
+// A plausible vector length does not establish handedness. checkOrientation
+// tests both axes independently before offering a reversible correction.
 export function checkNormal(rgba: Uint8ClampedArray, mask: Uint8ClampedArray) {
   if (rgba.length !== mask.length) throw Error('法线与主体尺寸不符')
   let count = 0,
@@ -144,12 +170,20 @@ export function alignedNormal(
   const ctx = test.getContext('2d', { willReadFrequently: true })!
   const sx = test.width / bounds.width,
     sy = test.height / bounds.height
-  ctx.drawImage(image.pixels, (cut.x - bounds.x) * sx, (cut.y - bounds.y) * sy, cut.width * sx, cut.height * sy)
+  ctx.drawImage(
+    image.pixels,
+    (cut.x - bounds.x) * sx,
+    (cut.y - bounds.y) * sy,
+    cut.width * sx,
+    cut.height * sy,
+  )
   const mask = ctx.getImageData(0, 0, test.width, test.height).data
   ctx.clearRect(0, 0, test.width, test.height)
   ctx.drawImage(raw, 0, 0, test.width, test.height)
-  const stats = checkNormal(ctx.getImageData(0, 0, test.width, test.height).data, mask)
-  const map: NormalMap = { pixels: raw, kind, bounds, sourceId: image.source.id, label }
+  const data = ctx.getImageData(0, 0, test.width, test.height).data
+  const stats = checkNormal(data, mask)
+  const orientation = checkOrientation(data, mask, test.width, test.height)
+  const map: NormalMap = { pixels: raw, kind, bounds, orientation, sourceId: image.source.id, label }
   return { map, stats }
 }
 

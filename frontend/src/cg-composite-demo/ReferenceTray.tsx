@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Plus, X, Trash2, Link2, ImagePlus } from 'lucide-react'
 import { addReferences } from './shotImages.ts'
-import { INTENT_OPTIONS, type Binding, type VfxReferenceItem } from './vfxTypes.ts'
+import { INTENT_OPTIONS, REFERENCE_VIEWS, type Binding, type VfxReferenceItem } from './vfxTypes.ts'
 
 export function Sheet({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   return createPortal(
@@ -118,7 +118,7 @@ export function ReferenceTray({ target, change }: { target: Binding; change: (ne
           <img src={item.thumb} className="vf-lightbox" alt={item.name} />
           <div className="vf-row">
             <select aria-label="参考视角" value={item.view} onChange={(e) => update({ view: e.target.value })}>
-              {['主视图', '侧面', '背面', '三视图', '细节', '风格'].map((v) => (
+              {REFERENCE_VIEWS.map((v) => (
                 <option key={v}>{v}</option>
               ))}
             </select>

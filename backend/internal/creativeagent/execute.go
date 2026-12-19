@@ -652,7 +652,7 @@ func (s *Service) assemble(ctx context.Context, scope store.AccountScope, held c
 						hasSceneContext = true
 					}
 					messages = append(messages, schema.UserMessage(*item.body))
-				} else {
+				} else if s.editor == nil {
 					messages = append(messages, schema.UserMessage("当前画布概览（详细节点请用 read_canvas）："+*item.body))
 				}
 				continue

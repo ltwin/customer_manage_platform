@@ -12,6 +12,7 @@ import { elementGeometry } from './geometry.ts'
 import { entryFor, renderables, type Composition } from './document.ts'
 import type { Emitter } from './light.ts'
 import type { Surface } from './lightingPass.ts'
+import { activeRig, meshGeometry } from './proxy/geometry.ts'
 import { volumeGeometry, linkedVolume } from './subject/volume.ts'
 
 type Own = <A extends { dispose: () => void }>(value: A) => A
@@ -115,7 +116,13 @@ export function sceneSurfaces(
       mesh.matrix.copy(m)
       mesh.matrixWorld.copy(m)
       const shape = entry.subject?.proxyMode === 'volume' && entry.subject.shape
-      const volume = shape && entry.image ? own(volumeGeometry(object, entry.image, shape).clone()) : undefined
+      const rig = activeRig(entry)
+      const volume =
+        rig && entry.image
+          ? own(meshGeometry(object, entry.image, rig))
+          : shape && entry.image
+            ? own(volumeGeometry(object, entry.image, shape).clone())
+            : undefined
       surfaces.push({ object, mesh, entry, image, index: idx + 1, beauty: material, volume })
       world.add(mesh)
     }

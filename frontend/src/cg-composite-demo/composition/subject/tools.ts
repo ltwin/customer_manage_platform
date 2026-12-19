@@ -1,5 +1,7 @@
 import type { Composition, Entry, ElementImage } from '../document.ts'
-import type { Subject, NormalMap, Volume } from './types.ts'
+import { recommendedAxes, type Axes } from './orientation.ts'
+import { enableModel } from '../proxy/geometry.ts'
+import type { Subject, NormalMap, NormalSource, Volume } from './types.ts'
 import { fitVolume, readSilhouette } from './field.ts'
 import { verifyTools, type Tool } from './contract.ts'
 
@@ -18,9 +20,45 @@ export function shapeFor(image: ElementImage, existing?: Volume) {
   return existing ?? fitVolume(readSilhouette(image.pixels))
 }
 
-export function withNormal(entry: Entry, map: NormalMap) {
+function rememberedAxes(entry: Entry) {
+  const s = entry.subject
+  return { ...s?.axesBySource, [s?.normal ?? 'flat']: { flipX: !!s?.flipX, flipY: !!s?.flipY } }
+}
+// Source changes are reversible, even while the model is bypassed. Preserve
+// each source's chosen balance including 0% and 100%, and leave the rig
+// reference alone on axis/relief changes (a model candidate may be waiting).
+function selectNormal(s: Subject = {}, source: NormalSource): Partial<Subject> {
+  const old = s.normal ?? 'flat'
+  if (source === old) return {}
+  const beforeMap = old === 'map' ? s.beforeMap : old
+  const rig = s.rig
+  if (!rig) return { beforeMap }
+  const blendBySource = { ...s.blendBySource, [old]: rig.normals }
+  const normals = blendBySource[source] ?? (source === 'flat' ? 1 : 0.35)
+  return { beforeMap, blendBySource, rig: normals === rig.normals ? rig : { ...rig, normals } }
+}
+
+export function withNormal(entry: Entry, map: NormalMap, axes: Axes = recommendedAxes(map.orientation)) {
   if (map.sourceId !== entry.image?.source.id) throw Error('法线来源已改变')
-  return editSubject(entry, { map, normal: 'map', flipX: false, flipY: false })
+  return editSubject(entry, {
+    map,
+    normal: 'map',
+    ...selectNormal(entry.subject, 'map'),
+    ...axes,
+    axesBySource: { ...rememberedAxes(entry), map: axes },
+  })
+}
+
+export function maskStrokes(entry: Entry, light?: string) {
+  return light ? entry.subject?.lampMasks?.[light] : entry.subject?.exclude
+}
+export function editMask(entry: Entry, light?: string, mark?: import('../document.ts').Stroke) {
+  const strokes = mark ? [...(maskStrokes(entry, light) ?? []), mark] : []
+  if (!light) return editSubject(entry, { exclude: strokes })
+  const lampMasks = { ...entry.subject?.lampMasks }
+  if (strokes.length) lampMasks[light] = strokes
+  else delete lampMasks[light]
+  return editSubject(entry, { lampMasks })
 }
 
 export function setLamp(
@@ -32,7 +70,9 @@ export function setLamp(
   if (settings.lit !== undefined) next = { ...next, litBy: { ...entry.litBy, [light]: settings.lit } }
   if (settings.cast !== undefined) next = { ...next, castsFor: { ...entry.castsFor, [light]: settings.cast } }
   if (settings.weight !== undefined)
-    next = editSubject(next, { weights: { ...entry.subject?.weights, [light]: settings.weight } })
+    next = !entry.image
+      ? { ...next, geometryWeights: { ...entry.geometryWeights, [light]: settings.weight } }
+      : editSubject(next, { weights: { ...entry.subject?.weights, [light]: settings.weight } })
   return next
 }
 
@@ -59,21 +99,37 @@ export function applyTool(entry: Entry, tool: Tool, light?: string): Entry {
       const { mode } = tool.args
       const changed = { ...entry, flags: { ...entry.flags, cast: mode !== 'off' } }
       if (mode === 'off') return changed
+      if (mode === 'mesh') return enableModel(changed, true)
       return editSubject(changed, {
         proxyMode: mode,
         shape: mode === 'volume' ? shapeFor(image, s?.shape) : s?.shape,
       })
     }
     case 'set_normals': {
-      const { source, relief, flipX, flipY } = tool.args
+      const { source, relief, flipX, flipY, occlusion } = tool.args
       if (source === 'map' && (!s?.map || s.map.sourceId !== image.source.id))
         throw Error('请先导入或确认一张法线图')
+      const axesBySource = rememberedAxes(entry)
+      const saved =
+        axesBySource[source] ?? recommendedAxes(source === 'map' ? s?.map?.orientation : undefined)
+      const selection = selectNormal(s, source)
+      const rig = selection.rig ?? s?.rig
       return editSubject(entry, {
+        ...selection,
+        axesBySource,
         normal: source,
-        shape: source === 'silhouette' ? shapeFor(image, s?.shape) : s?.shape,
+        shape:
+          source === 'silhouette' || (s?.proxyMode !== 'mesh' && occlusion)
+            ? shapeFor(image, s?.shape)
+            : s?.shape,
+        ...(s?.proxyMode === 'mesh' && rig
+          ? occlusion !== undefined && occlusion !== rig.occlusion
+            ? { rig: { ...rig, occlusion } }
+            : {}
+          : { selfOcclusion: occlusion ?? s?.selfOcclusion }),
         relief: relief ?? s?.relief,
-        flipX: flipX ?? s?.flipX,
-        flipY: flipY ?? s?.flipY,
+        flipX: flipX ?? saved.flipX,
+        flipY: flipY ?? saved.flipY,
       })
     }
     case 'set_receiver': {
@@ -138,7 +194,12 @@ export function describeTool(scope: Scope, tool: Tool) {
       )
     }
     case 'set_shadow':
-      return prefix + { card: '平面投影', volume: '体积投影', off: '关闭投影' }[tool.args.mode]
+      return (
+        prefix +
+        { card: '平面投影', volume: '体积投影', off: '关闭投影', linked: '手工代理', mesh: '模型投影' }[
+          tool.args.mode
+        ]
+      )
     case 'set_normals': {
       const a = tool.args
       return (
@@ -147,6 +208,7 @@ export function describeTool(scope: Scope, tool: Tool) {
           { flat: '平面朝向', silhouette: '轮廓法线', map: '已有法线图' }[a.source],
           a.relief !== undefined ? '起伏 ' + percent(a.relief) : '',
           a.flipX !== undefined ? '左右翻转 ' + (a.flipX ? '开' : '关') : '',
+          a.occlusion !== undefined ? '体积遮光 ' + percent(a.occlusion) : '',
           a.flipY !== undefined ? '上下翻转 ' + (a.flipY ? '开' : '关') : '',
         ]
           .filter(Boolean)

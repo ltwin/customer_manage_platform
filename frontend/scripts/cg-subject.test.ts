@@ -10,7 +10,11 @@ import {
   reliefField,
 } from '../src/cg-composite-demo/composition/subject/field.ts'
 import { buildVolume } from '../src/cg-composite-demo/composition/subject/volume.ts'
-import { mapTransform, checkNormal, reviseSubject } from '../src/cg-composite-demo/composition/subject/normal.ts'
+import {
+  mapTransform,
+  checkNormal,
+  reviseSubject,
+} from '../src/cg-composite-demo/composition/subject/normal.ts'
 import {
   createComposition,
   asElement,
@@ -21,11 +25,6 @@ import {
 } from '../src/cg-composite-demo/composition/document.ts'
 import { runTools, type Scope } from '../src/cg-composite-demo/composition/subject/tools.ts'
 import { verifyTools, type Tool } from '../src/cg-composite-demo/composition/subject/contract.ts'
-import {
-  parsePlan,
-  subjectBridge,
-  terminalReply,
-} from '../src/cg-composite-demo/composition/subject/agentBridge.ts'
 import { createRunningHubDemoBridge } from '../src/cg-composite-demo/runninghubLiveBridge.ts'
 import type { SceneObject } from '../src/creative-scene/api.ts'
 
@@ -78,7 +77,10 @@ test('自动厚度随内接体积变化，局部厚度和深度独立，不影�
   assert.ok(fitVolume(full).depth > fitVolume(frame).depth)
   const baseline = fitVolume(full)
   const a = reliefField(full, baseline)
-  const b = reliefField(full, { ...baseline, pins: [{ x: 0.5, y: 0.5, radius: 0.2, depth: 1.4, shift: -0.3 }] })
+  const b = reliefField(full, {
+    ...baseline,
+    pins: [{ x: 0.5, y: 0.5, radius: 0.2, depth: 1.4, shift: -0.3 }],
+  })
   const i = 40 * 48 + 24
   assert.ok(b.front[i] - b.back[i] > a.front[i] - a.back[i])
   assert.ok(b.front[i] + b.back[i] < -0.2)
@@ -151,7 +153,13 @@ test('Agent 工具仅在指定主体上执行，逐灯控制，拒绝过期或�
   assert.throws(() => runTools(out.document, scope, calls, () => false), /新修改/)
   assert.throws(() => runTools(doc, scope, calls, () => true), /锁定/)
   assert.throws(
-    () => runTools(doc, scope, [...calls, { name: 'set_gain', args: { subject: 's2', gain: 0.27 } }], () => false),
+    () =>
+      runTools(
+        doc,
+        scope,
+        [...calls, { name: 'set_gain', args: { subject: 's2', gain: 0.27 } }],
+        () => false,
+      ),
     /越界/,
   )
   for (const args of [{ depth: NaN }, { depth: 3 }, { depth: '1' }, { raw: true }, { pins: [{ x: 0.2 }] }]) {
@@ -186,16 +194,15 @@ test('手工代理和自动代理对同一盏灯只投一次，主体开关能�
   assert.deepEqual(ids(), [])
 })
 
-const call = { type: 'function_call', name: 'fit_volume', arguments: '{"subject":"s1","depth":0.52}' }
-const response = (output: unknown[]) =>
-  'data: ' + JSON.stringify({ type: 'response.completed', response: { output } }) + '\n\ndata: [DONE]\n'
-test('响应工具调用与纯文本点评可独立解析，拒绝非白名单工具', () => {
-  const p = parsePlan(response([call]), ['s1'], [])
-  assert.deepEqual(p.tools, [{ name: 'fit_volume', args: { subject: 's1', depth: 0.52 } }])
-  assert.throws(() => parsePlan(response([{ ...call, name: 'raw_mutation' }]), ['s1'], []))
-  assert.throws(() => parsePlan('data: {"type":"response.incomplete"}', ['s1'], []))
-  assert.equal(parsePlan(response([{ content: [{ text: '边缘很薄' }] }]), ['s1'], []).note, '边缘很薄')
+test('组合代理沿用同一投影总开关，拒绝未注册方法和自定义字段', () => {
+  const tools = verifyTools([{ name: 'set_shadow', args: { subject: 's1', mode: 'linked' } }], ['s1'], [])
+  assert.equal(tools[0].name, 'set_shadow')
+  assert.throws(() => verifyTools([{ name: 'raw_mutation', args: { subject: 's1' } }], ['s1'], []))
+  assert.throws(() =>
+    verifyTools([{ name: 'fit_volume', args: { subject: 's1', depth: 0.3, lighting: 1 } }], ['s1'], []),
+  )
 })
+
 async function local(
   t: test.TestContext,
   handler: (req: IncomingMessage, res: ServerResponse) => Promise<boolean>,
@@ -217,41 +224,6 @@ async function local(
   assert.ok(addr && typeof addr !== 'string')
   return 'http://127.0.0.1:' + addr.port
 }
-test('视觉助手的真实 HTTP 适配器仅允许已确认、同源请求，提供可用主体与灯光的函数参数', async (t) => {
-  const handler = subjectBridge('.')
-  const root = await local(t, (req, res) => handler(req, res, req.url!), 'KRILL_AI_API_KEY')
-  const http = globalThis.fetch
-  let calls = 0
-  t.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
-    calls++
-    assert.match(url, /codex\/responses$/)
-    const sent = JSON.parse(String(opts.body))
-    assert.equal(sent.store, false)
-    assert.equal(sent.tools.length, 6)
-    assert.deepEqual(
-      sent.tools.find((v: { name: string }) => v.name === 'set_light').parameters.properties.light.enum,
-      ['l1'],
-    )
-    assert.equal(sent.input[0].content[1].image_url, 'data:image/jpeg;base64,/9j/AA==')
-    return new Response(response([call]))
-  })
-  const send = (origin: string, confirm: boolean) =>
-    http(root + '/__cg-demo/subject/plan', {
-      method: 'POST',
-      headers: { origin, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        confirm,
-        request: '拟合代理',
-        images: ['data:image/jpeg;base64,/9j/AA=='],
-        context: { subjects: [{}], lights: [{}] },
-      }),
-    })
-  assert.equal((await send(root, false)).status, 403)
-  assert.equal((await send('https://other.invalid', true)).status, 403)
-  assert.equal(calls, 0)
-  assert.equal((await (await send(root, true)).json()).tools[0].args.depth, 0.52)
-  assert.equal(calls, 1)
-})
 test('NB3 数据通道隔离了普通修图提示，拒绝多图和额外参考，重复请求只提交一次', async (t) => {
   const bridge = createRunningHubDemoBridge({ repoRoot: '.' })
   const root = await local(
@@ -312,23 +284,68 @@ test('NB3 数据通道隔离了普通修图提示，拒绝多图和额外参考�
   assert.equal(uploaded, 2)
   assert.equal(generated, 1)
 })
-
-test('视觉模型完成时立即处理，不等待长连接关闭，半条工具消息不能当成已完成计划', async () => {
-  const payload = response([call])
-  const bytes = new TextEncoder().encode('event: response.completed\n' + payload)
-  const open = new Response(
-    new ReadableStream({
-      start(c) {
-        c.enqueue(bytes.slice(0, 39))
-        c.enqueue(bytes.slice(39))
-      },
-    }),
+test('NB3 建模补图只上传一次当前 PNG，固定四视图指令，重发同号不重复计费', async (t) => {
+  const bridge = createRunningHubDemoBridge({ repoRoot: '.' })
+  const root = await local(
+    t,
+    (req, res) => bridge.handleRequest(req, res, req.url!, req.method!),
+    'RUNNINGHUB_API_KEY',
   )
-  const text = await terminalReply(open)
-  assert.equal(parsePlan(text, ['s1'], []).tools.length, 1)
-  await assert.rejects(
-    terminalReply(new Response('data: {"type":"response.output_text.delta","delta":"Hi"}\n')),
-    /incomplete/,
-  )
-  await assert.rejects(terminalReply(new Response('data: {"type":"error"}\n')), /model-error/)
+  const http = globalThis.fetch
+  const png =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4//8/AwAI/AL+l+2QZAAAAABJRU5ErkJggg=='
+  const calls: string[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const path = new URL(url).pathname
+    calls.push(path)
+    if (path.endsWith('media/upload/binary'))
+      return Response.json({ data: { download_url: 'https://mock.runninghub.ai/cutout' } })
+    if (path.endsWith('/nano-banana-3/edit')) {
+      const input = JSON.parse(String(init.body))
+      assert.equal(input.resolution, '2K')
+      assert.equal(input.aspectRatio, '1:1')
+      assert.deepEqual(input.imageUrls, ['https://mock.runninghub.ai/cutout'])
+      assert.equal(input.maskUrl, undefined)
+      assert.match(input.prompt, /Top left front.*bottom right right profile/)
+      assert.doesNotMatch(input.prompt, /不应转发/)
+      return Response.json({ status: 'SUCCESS', results: [{ url: 'https://mock.runninghub.ai/result' }] })
+    }
+    if (path === '/result') return new Response(Buffer.from(png.split(',')[1], 'base64'))
+    throw Error('unexpected route')
+  })
+  const url = root + '/__cg-demo/nb3/jobs'
+  const send = (extra: object) =>
+    http(url, {
+      method: 'POST',
+      headers: { origin: root, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        confirm: true,
+        requestId: 'b'.repeat(36),
+        purpose: 'proxy-views',
+        modelId: 'nano-banana-3',
+        resolution: '2k',
+        aspectRatio: '1:1',
+        count: 1,
+        baseImageDataUrl: png,
+        prompt: '不应转发',
+        ...extra,
+      }),
+    })
+  assert.equal((await send({ confirm: false })).status, 403)
+  for (const change of [
+    { references: [{}] },
+    { maskImageDataUrl: png },
+    { resolution: '1k' },
+    { count: 2 },
+    { modelId: 'nano-banana-pro' },
+  ])
+    assert.equal((await send(change)).status, 400)
+  assert.equal(calls.length, 0)
+  const { jobId } = await (await send({})).json()
+  assert.ok(jobId)
+  assert.equal((await (await send({})).json()).jobId, jobId)
+  const reply = await (await http(url + '/' + jobId)).json()
+  assert.equal(reply.status, 'done')
+  assert.equal(calls.length, 3)
+  assert.equal(reply.candidates.length, 1)
 })

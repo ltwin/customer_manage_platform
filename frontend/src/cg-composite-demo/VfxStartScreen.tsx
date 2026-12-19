@@ -1,12 +1,12 @@
 import { useRef, useState, useEffect } from 'react'
-import { ArrowUpRight, ArrowRight, ImagePlus, ChevronsLeftRight, Layers3, Box, Plus } from 'lucide-react'
+import { ArrowUpRight, ArrowRight, ImagePlus, ChevronsLeftRight, Layers3, Box, Plus, Sparkles } from 'lucide-react'
 
 export function VfxStartScreen({
   start,
   busy,
   error,
 }: {
-  start: (input: File | 'blank' | 'sample', prompt?: string) => Promise<void>
+  start: (input: File | 'blank' | 'sample', prompt?: string, assisted?: boolean) => Promise<void>
   busy: boolean
   error: string
 }) {
@@ -85,9 +85,17 @@ export function VfxStartScreen({
                 <Plus size={15} />
                 空白画布
               </button>
+              <button disabled={busy} onClick={() => void start('blank', draft, true)}>
+                <Sparkles size={15} className="vfx-icon-amber" />
+                从对话开始
+              </button>
             </div>
           </div>
-          {error ? <p role="alert">{error}</p> : <small>JPG / PNG / WebP　·　确认生成前，素材仅留在本机</small>}
+          {error ? (
+            <p role="alert">{error}</p>
+          ) : (
+            <small>JPG / PNG / WebP　·　共享图片和云端生成前会请你确认</small>
+          )}
         </div>
         <section>
           <div className="vf-before">

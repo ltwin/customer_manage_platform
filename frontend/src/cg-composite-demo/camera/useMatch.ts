@@ -35,10 +35,8 @@ const initialRuler: Line = [
 export function useMatch({ scene, bridge, models, target, cameraId }: Props) {
   const [draft, setDraft] = useState<Draft>()
   const [loading, setLoading] = useState('')
-  const [cloud, setCloud] = useState(false)
   const [compare, setCompare] = useState(false)
   const [grid, setGrid] = useState(true)
-  const [request, setRequest] = useState(bridge?.match.prompt ?? '')
   const [warning, setWarning] = useState('')
   const [previous, setPrevious] = useState<Draft>()
   const initialized = useRef(false)
@@ -91,80 +89,53 @@ export function useMatch({ scene, bridge, models, target, cameraId }: Props) {
     setPrevious(base)
     setDraft(next)
   }
-  async function estimate(base: Draft, useCloud = false, first = false) {
+  async function estimate(base: Draft, first = false) {
     if (!bridge?.plateUrl) return
     const { match, size } = bridge
     const { locks } = match
     cancel()
     const req = new AbortController()
     pending.current = req
-    setLoading(useCloud ? '正在分析构图…' : '本机正在估计地平线和尺度…')
+    setLoading('本机正在估计地平线和尺度…')
     setWarning('')
     try {
       const { image, edge } = await previewPlate(bridge.plateUrl)
       req.signal.throwIfAborted()
-      if (useCloud) {
-        const res = await fetch('/__cg-demo/camera/agent', {
-          method: 'POST',
-          signal: req.signal,
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            image,
-            current: base.lens,
-            locks,
-            request: request.trim() || '匹配照片机位',
-            subject: target?.name,
-            confirm: true,
-          }),
-        })
-        const { note, place, error, ...patch } = await res.json()
-        if (!res.ok) throw Error(error || '视觉模型请求失败')
-        if (req.signal.aborted) return
-        const lens = applyUnlocked(base.lens, patch, locks)
-        propose(base, {
-          ...base,
-          lens,
-          place: target && place ? place : base.place,
-          note: '视觉助手 · ' + note,
-          tool: target && place ? 'place' : 'horizon',
-        })
-      } else {
-        const signals = await localSignals(image, req.signal).catch(() => ({}))
-        if (req.signal.aborted) return
-        // A human-height prior only makes sense when a person is actually detected.
-        const result = localEstimate(base.lens, size, match.exif, signals, edge, first ? undefined : base.meters)
-        const meters = first && result.ruler ? 1.7 : base.meters
-        const lens = applyUnlocked(base.lens, result.lens, locks)
-        if (result.ruler && !locks.altitude)
-          lens.altitude = rulerHeight(lens, size, ...result.ruler, meters) ?? base.lens.altitude
-        let place = base.place
-        if (first && target) {
-          const area = match.area
-          const dir = lens.anchor.x > 0.5 ? -1 : 1
-          const dx = dir * Math.min(0.34, (0.5 * size.height) / size.width)
-          const hint = area
-            ? { x: (area.x + area.width / 2) / size.width, y: (area.y + area.height) / size.height }
-            : {
-                x: lens.anchor.x + dx,
-                y: clamp(
-                  lens.anchor.y + (dx * Math.tan((lens.roll * Math.PI) / 180) * size.width) / size.height,
-                  0.12,
-                  0.94,
-                ),
-              }
-          if (groundAt(lens, size, hint)) place = hint
-          else if (!area) place = lens.anchor
-        }
-        propose(base, {
-          ...base,
-          lens,
-          place,
-          ruler: result.ruler ?? base.ruler,
-          meters,
-          lines: initGuides(lens, size),
-          note: result.notes.join(' · ') + (Object.values(locks).some(Boolean) ? ' · 保留锁定项' : ''),
-        })
+      const signals = await localSignals(image, req.signal).catch(() => ({}))
+      if (req.signal.aborted) return
+      // A human-height prior only makes sense when a person is actually detected.
+      const result = localEstimate(base.lens, size, match.exif, signals, edge, first ? undefined : base.meters)
+      const meters = first && result.ruler ? 1.7 : base.meters
+      const lens = applyUnlocked(base.lens, result.lens, locks)
+      if (result.ruler && !locks.altitude)
+        lens.altitude = rulerHeight(lens, size, ...result.ruler, meters) ?? base.lens.altitude
+      let place = base.place
+      if (first && target) {
+        const area = match.area
+        const dir = lens.anchor.x > 0.5 ? -1 : 1
+        const dx = dir * Math.min(0.34, (0.5 * size.height) / size.width)
+        const hint = area
+          ? { x: (area.x + area.width / 2) / size.width, y: (area.y + area.height) / size.height }
+          : {
+              x: lens.anchor.x + dx,
+              y: clamp(
+                lens.anchor.y + (dx * Math.tan((lens.roll * Math.PI) / 180) * size.width) / size.height,
+                0.12,
+                0.94,
+              ),
+            }
+        if (groundAt(lens, size, hint)) place = hint
+        else if (!area) place = lens.anchor
       }
+      propose(base, {
+        ...base,
+        lens,
+        place,
+        ruler: result.ruler ?? base.ruler,
+        meters,
+        lines: initGuides(lens, size),
+        note: result.notes.join(' · ') + (Object.values(locks).some(Boolean) ? ' · 保留锁定项' : ''),
+      })
     } catch (e) {
       if (!req.signal.aborted) setWarning(e instanceof Error ? e.message : '分析失败，可以手动匹配')
     } finally {
@@ -184,14 +155,10 @@ export function useMatch({ scene, bridge, models, target, cameraId }: Props) {
       meters: saved?.meters ?? 1,
     }
     setDraft(base)
-    if (auto) void estimate(base, false, true)
+    if (auto) void estimate(base, true)
   }
   useEffect(() => {
     if (!enabled) return
-    void fetch('/__cg-demo/camera/status')
-      .then((r) => r.json())
-      .then((v) => setCloud(!!v.available))
-      .catch(() => {})
     return () => pending.current?.abort()
   }, [enabled])
   const openFirst = useEffectEvent(() => open(true))
@@ -211,9 +178,6 @@ export function useMatch({ scene, bridge, models, target, cameraId }: Props) {
     loading,
     grid,
     setGrid,
-    request,
-    setRequest,
-    cloud,
     compare,
     setCompare,
     warning,
@@ -230,7 +194,7 @@ export function useMatch({ scene, bridge, models, target, cameraId }: Props) {
       cancel()
       bridge.match.setLocks({ ...locks, [k]: !locks[k] })
     },
-    estimate: (remote = false) => estimate(draft, remote),
+    estimate: () => estimate(draft),
     undo: previous
       ? () => propose(draft, { ...previous, lens: applyUnlocked(draft.lens, previous.lens, locks) })
       : undefined,

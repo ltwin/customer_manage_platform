@@ -1,5 +1,6 @@
+import { createTripoBridge } from './tripoBridge.ts'
 import { visionBridge } from './camera/visionBridge.ts'
-import { subjectBridge } from './composition/subject/agentBridge.ts'
+import { assistantProxy, editorService } from './agent/devServer.ts'
 import { projectStarter } from './starter.ts'
 import crypto from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -258,14 +259,16 @@ function applyOperations(state: AnyObj, ops: AnyObj[], nextRev: string, unitRevs
   }
 }
 
-export function cgCompositeDemoApi(): Plugin {
+export function cgCompositeDemoApi(editor?: ReturnType<typeof editorService>): Plugin {
   let state = makeInitialDoc()
   let sceneState = makeInitialSceneDoc()
   // worktree 目录位于 <repoRoot>/.worktrees/<name>/frontend，向上找含 .env 的主仓库根
   const repoRoot = path.resolve(process.cwd(), '../../..')
-  const vision = visionBridge(repoRoot,path.resolve(import.meta.dirname, 'camera/PhotoVision.swift'))
+  const vision = visionBridge(path.resolve(import.meta.dirname, 'camera/PhotoVision.swift'))
   const nb3Bridge = createRunningHubDemoBridge({ repoRoot })
-  const subjects = subjectBridge(repoRoot)
+  const tripo = createTripoBridge(repoRoot)
+  const service = editor ?? editorService(repoRoot)
+  const assistant = assistantProxy(service.connect, () => state.doc.id)
   const tilesByKey = new Map<string, string>() // hash:format:wxh -> tile_id
   const tileBytes = new Map<string, Buffer>()  // tile_id -> raw wire bytes
   const pendingTileUploads = new Map<string, { key: string; tileId: string; bytes?: Buffer }>()
@@ -289,8 +292,10 @@ export function cgCompositeDemoApi(): Plugin {
     const method = (req.method ?? 'GET').toUpperCase()
 
     try {
+      if (await assistant(req, res, pathname)) return
       if (await vision.handle(req, res, pathname)) return
-      if (await subjects(req,res,pathname)) return
+      if (await tripo(req, res, pathname, method)) return
+      if (pathname === '/__cg-demo/subject/plan') return sendJson(res, 410, { error: '请通过画布创作助手调整主体' })
       // 0. 真实 RunningHub NB3 / Nano Banana / GPT-2.6 本地调用桥
       if (await nb3Bridge.handleRequest(req, res, pathname, method)) {
         return
@@ -588,16 +593,8 @@ export function cgCompositeDemoApi(): Plugin {
           return sendJson(res, 200, clone(state.doc))
         }
         if (sub === '/image-jobs' && method === 'GET') {
-          res.statusCode = 200
-          res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
-          res.setHeader('Cache-Control', 'no-cache')
-          res.setHeader('Connection', 'keep-alive')
-          res.write(': ok\n\n')
-          const keepAlive = setInterval(() => {
-            if (!res.writableEnded) res.write(': ping\n\n')
-          }, 25_000)
-          req.on('close', () => clearInterval(keepAlive))
-          return
+          // watchEditorJobs 每次聚焦都读取一次快照。NB3 候选由独立的 /__cg-demo/nb3/jobs 跟踪。
+          return sendJson(res, 200, { jobs: [] })
         }
         if (sub === '/image-jobs/claim' && method === 'POST') {
           return sendJson(res, 200, { job: null })
@@ -899,6 +896,7 @@ export function cgCompositeDemoApi(): Plugin {
   return {
     name: 'cg-composite-demo-api',
     configureServer(server) {
+      server.httpServer?.once('close', service.dispose)
       server.httpServer?.once('close', vision.dispose)
       server.middlewares.use(handler)
     },

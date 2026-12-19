@@ -264,6 +264,20 @@ export function toPosition(
   return local
 }
 
+// Scale around the current cutout's contact point. Trimming a picture or
+// fitting two supports can put this point away from the native pivot.
+export function resizeElement(objects: SceneObject[], o: SceneObject, image: ElementImage, meters: number) {
+  const before = worldOf(objects)(o.id)
+  const { base, height } = elementSize(image, o)
+  const measured = height * new Vector3().setFromMatrixColumn(before, 1).length()
+  const scale = o.transform.scale.map((n) => (n * meters) / measured)
+  if (scale.some((n) => !Number.isFinite(n) || n < 0.001 || n > 1000)) return
+  const scaled = { ...o, transform: { ...o.transform, scale } }
+  const next = objects.map((item) => (item.id === o.id ? scaled : item))
+  const after = worldOf(next)(o.id)
+  return toPosition(next, scaled, base.clone().applyMatrix4(before), base.applyMatrix4(after))
+}
+
 // Uniform scaling about the lens preserves every projected pixel, including
 // the silhouette of all child proxies, at any roll and lens shift.
 export function changeDepth(

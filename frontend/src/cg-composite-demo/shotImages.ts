@@ -190,6 +190,7 @@ export async function addReferences(target: Binding, files: File[], view?: strin
     image.close()
     const slot = view || ['主视图', '侧面', '背面'].find((v) => !refs.some((r) => r.view === v)) || '细节'
     refs.push({
+      original: file,
       id: crypto.randomUUID(),
       name: file.name,
       view: slot,

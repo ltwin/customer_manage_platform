@@ -1,39 +1,24 @@
-import { useState } from 'react'
-import { Box, ChevronLeft, ChevronRight, Layers, Sparkles, Sun } from 'lucide-react'
-import { isLit } from '../document.ts'
+import { useContext, useState } from 'react'
+import { Box, ChevronLeft, ChevronRight, Layers, Sparkles } from 'lucide-react'
+import { EditorContext } from '../../agent/host.ts'
 import type { CompositionTools } from '../useComposition.ts'
+import { MeshPanel } from '../proxy/MeshPanel.tsx'
 import { VolumePanel } from './VolumePanel.tsx'
-import { MapPanel } from './MapPanel.tsx'
+import { LightPanel, MapPanel } from './MapPanel.tsx'
 import { SubjectAssistant } from './SubjectAssistant.tsx'
+import { SourceRow } from './SourceControls.tsx'
+import { activeRig } from '../proxy/geometry.ts'
+import { lightState, normalBalance, shadowShape, taskStates } from './sourceState.ts'
 import { applyTool } from './tools.ts'
 import './subject.css'
 
 type Props = { c: CompositionTools; ids: string[] }
 
 export function SubjectShortcuts({ c, ids }: Props) {
-  const e = c.entry!
+  const host = useContext(EditorContext)
   const all = ids.length > 1
   const [problem, setProblem] = useState('')
-  const modes = { card: '平面', volume: '体积', linked: '手工' }
-  const mode =
-    e.subject?.proxyMode ??
-    (c.objects.some((o) => c.doc.entries[o.id]?.proxyFor === c.active!.id) ? 'linked' : 'card')
-  const volume = all ? '批量拟合' : modes[mode] + '投影'
-  const count =
-    c.objects.filter((o) => o.light && o.visible && isLit(e, o.id)).length +
-    (c.hasSun && isLit(e, 'environment:sky') ? 1 : 0)
-  const job = c.jobs?.tasks[ids[0]]
-  const state = job
-    ? job.status === 'candidate'
-      ? '待采用'
-      : job.status === 'ready'
-        ? '待确认'
-        : job.status === 'running'
-          ? '生成中'
-          : '查看任务'
-    : ''
   const apply = () => {
-    if (!all) return c.openSubject('volume')
     try {
       c.patch(ids, (e, id) => applyTool(e, { name: 'fit_volume', args: { subject: id } }), '批量拟合体积')
       setProblem('已按各自轮廓拟合。保留各项投影开关，单选可微调。')
@@ -45,26 +30,74 @@ export function SubjectShortcuts({ c, ids }: Props) {
     <div className="sx-entry">
       <div className="cx-row sx-title">
         <strong>主体光影</strong>
-        <button onClick={() => c.openSubject('assistant')}>
+        <button aria-label="本机光影建议" onClick={() => c.openSubject('assistant')}>
+          本机建议
+        </button>
+        <button onClick={() => host?.open('请检查所选主体的投影与受光，保留已有灯光，告诉我哪里需要调整。')}>
           <Sparkles />
-          {c.jobs?.agent ? '查看建议' : '光影助手'}
+          问助手
         </button>
       </div>
-      <div className="cx-row cx-equal">
-        <button aria-label={all ? '批量拟合体积' : '投影形体'} onClick={apply}>
-          <Box />
-          {volume}
-          <ChevronRight />
-        </button>
-        {!all && (
-          <button aria-label="主体受光" onClick={() => c.openSubject('light')}>
-            <Sun />
-            {state || (count && !e.subject?.muted ? count + ' 盏灯' : '主体受光')}
-            <ChevronRight />
+      {all ? (
+        <>
+          <button className="cx-wide" onClick={apply}>
+            <Box />
+            批量拟合体积
           </button>
-        )}
-      </div>
-      {all && <small role="status">{problem}</small>}
+          <small role="status">{problem}</small>
+        </>
+      ) : (
+        <>
+          <SourceRow c={c} source="mesh" />
+          <SourceRow c={c} source="normal" />
+          {activeRig(c.entry!) && (
+            <button className="sx-summary" onClick={() => c.openSubject('normal')} aria-label="调整法线混合">
+              法线混合<span>{normalBalance(c.entry!).text}</span>
+              <ChevronRight />
+            </button>
+          )}
+          <div className="sx-destinations">
+            <button aria-label="投影形体" onClick={() => c.openSubject('volume')}>
+              投影<span>{c.entry!.flags.cast ? shadowShape(c) : '已关闭'}</span>
+              <ChevronRight />
+            </button>
+            <button aria-label="主体受光" onClick={() => c.openSubject('light')}>
+              受光<span>{lightState(c)}</span>
+              <ChevronRight />
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+function SubjectTabs({ c }: { c: CompositionTools }) {
+  const state = taskStates(c)
+  return (
+    <div className="cx-segment sx-tabs sx-top" role="group" aria-label="主体光影设置">
+      {(
+        [
+          ['volume', '投影'],
+          ['mesh', '模型'],
+          ['light', '受光'],
+          ['normal', '法线'],
+          ['assistant', '建议'],
+        ] as const
+      ).map(([key, title]) => {
+        const action = key === 'mesh' || key === 'normal' ? state[key] : ''
+        return (
+          <button
+            key={key}
+            aria-pressed={c.subjectTab === key}
+            title={action || title}
+            onClick={() => c.openSubject(key)}
+          >
+            {title}
+            {action && <i aria-hidden="true" className="px-dot" />}
+          </button>
+        )
+      })}
     </div>
   )
 }
@@ -83,26 +116,15 @@ export function SubjectPanel({ c, ids }: Props) {
         <strong title={title}>{title}</strong>
       </div>
       <section className="sx-body" inert={ids.length === 1 && c.locked(ids[0])}>
-        {ids.length === 1 && (
-          <div className="cx-segment sx-tabs sx-top">
-            <button aria-pressed={tab === 'volume'} onClick={() => c.openSubject('volume')}>
-              <Box />
-              体积
-            </button>
-            <button aria-pressed={tab === 'light'} onClick={() => c.openSubject('light')}>
-              <Sun />
-              受光
-            </button>
-            <button aria-pressed={tab === 'assistant'} onClick={() => c.openSubject('assistant')}>
-              <Sparkles />
-              助手
-            </button>
-          </div>
-        )}
-        {tab === 'volume' ? (
+        {ids.length === 1 && <SubjectTabs c={c} />}
+        {tab === 'mesh' ? (
+          <MeshPanel key={ids[0]} c={c} />
+        ) : tab === 'volume' ? (
           <VolumePanel c={c} />
         ) : tab === 'light' ? (
-          <MapPanel c={c} />
+          <LightPanel key={ids[0]} c={c} />
+        ) : tab === 'normal' ? (
+          <MapPanel key={ids[0]} c={c} />
         ) : (
           <SubjectAssistant c={c} ids={ids} />
         )}

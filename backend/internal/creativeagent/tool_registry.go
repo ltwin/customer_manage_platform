@@ -20,7 +20,7 @@ type agentToolDefinition struct {
 	resources func(string, map[string][]string, bool) []resource
 }
 
-func agentToolDefinitions() []agentToolDefinition {
+func canvasToolDefinitions() []agentToolDefinition {
 	read := func(name string) func(*runtimeHandler) tool.InvokableTool {
 		return func(h *runtimeHandler) tool.InvokableTool { return &runtimeReadTool{handler: h, name: name} }
 	}

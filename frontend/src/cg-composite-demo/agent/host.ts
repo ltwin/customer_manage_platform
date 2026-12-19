@@ -1,0 +1,599 @@
+import { createContext, useContext, useLayoutEffect } from 'react'
+import { choice, keys, reason, string, type Args } from './args.ts'
+
+export type View = '2d' | '3d'
+export type Call = { id: string; run: string; step: string; batch: string; tool: string; args: Args }
+export type Receipt = { result: Args; preview?: string } | { error: string }
+export type Prompt = {
+  title: string
+  detail?: string
+  images?: { src: string; label: string }[]
+  options: string[]
+  freeText?: boolean
+  paid?: boolean
+  localEdit?: boolean
+}
+export type Permit = { call: Call; prompt: Prompt; answer: (value?: string) => void }
+export type Mode = 'ask' | 'auto' | 'read'
+export type Session = {
+  host: EditorHost
+  check: () => void
+  confirm: (prompt: Prompt) => Promise<string>
+  beforeWrite: () => Promise<void>
+  signal: AbortSignal
+  run: string
+}
+export type Kit = {
+  ready: () => boolean
+  version: string
+  label: string
+  title?: (alias: string) => string | undefined
+  scope: () => string
+  describe: () => Args
+  execute: (tool: string, args: Args, session: Session) => Promise<Args>
+  picture: (source: string, target?: string) => Promise<HTMLCanvasElement>
+  receivedGuide?: (mask: HTMLCanvasElement) => boolean
+  addFiles?: (files: File[]) => Promise<void>
+}
+type Answer = (call: Call, prompt: Prompt, signal: AbortSignal) => Promise<string>
+const pause = () => new Promise((resolve) => setTimeout(resolve, 35))
+export async function until<T>(fn: () => T | undefined, signal: AbortSignal, ms = 15000): Promise<T> {
+  const end = Date.now() + ms
+  do {
+    signal.throwIfAborted()
+    const value = fn()
+    if (value !== undefined) return value
+    await pause()
+  } while (Date.now() < end)
+  throw Error('工作台尚未确认完成，请重新读取当前状态，勿重复执行')
+}
+
+const descriptions: Record<string, string> = {
+  place_image: '置入本机素材',
+  switch_view: '切换工作视图',
+  select_region: '调整选区',
+  edit_layer: '调整图层',
+  set_layer_link: '设置图层联动',
+  bind_reference: '更改设定图关联',
+  make_candidate: '制作调光候选',
+  review_candidate: '处理当前候选',
+  match_camera: '调整相机与地面',
+  add_element: '从素材提取图像元素',
+  add_geometry: '搭建场景物件',
+  edit_object: '调整物件',
+  edit_light: '调整场景灯光',
+  fit_volume: '拟合投影体积',
+  set_proxy_view: '准备本机建模视图',
+  generate_proxy: '生成视图或模型',
+  resume_proxy: '恢复模型查询',
+  apply_proxy: '采用模型代理',
+  adjust_proxy: '调整几何代理',
+  set_shadow: '修改主体投影',
+  set_normals: '修改受光法线',
+  edit_light_group: '编辑灯组',
+  inspect_lighting: '检查灯光贡献',
+  paint_light_mask: '绘制局部补光保护',
+  set_light: '关联灯光',
+  set_receiver: '调整接影范围',
+  set_gain: '调整主体补光',
+  render_layers: '渲染并将通道回传到 2D',
+  prepare_nb3_normal: '准备云端法线',
+  export_artwork: '下载当前成片',
+  apply_normal: '采用法线候选',
+  send_structure: '回传物件结构与选区',
+}
+const scopeImages: Record<string, string> = {
+  canvas: '2D 画布',
+  selection: '选区内的像素',
+  subject: '图像主体',
+  proxy: '主体与模型轮廓差异',
+  proxy_views: '建模视图',
+  reference: '设定图',
+  candidate: '当前候选',
+  composite: '场景合成',
+  shadow: '阴影通道',
+  lighting: '补光通道',
+}
+export function preview(canvas: HTMLCanvasElement) {
+  const out = document.createElement('canvas')
+  const ratio = Math.min(1, 1024 / Math.max(canvas.width, canvas.height))
+  out.width = Math.max(1, Math.round(canvas.width * ratio))
+  out.height = Math.max(1, Math.round(canvas.height * ratio))
+  const c = out.getContext('2d')!
+  c.fillStyle = '#292d34'
+  c.fillRect(0, 0, out.width, out.height)
+  c.drawImage(canvas, 0, 0, out.width, out.height)
+  return out.toDataURL('image/jpeg', 0.91)
+}
+
+class Skipped extends Error {}
+
+type Note = { text: string; kind: 'done' | 'skipped' | 'error' }
+
+function actionNote(call: Call, receipt: Receipt, kit?: Kit): Note | undefined {
+  if ('error' in receipt) return { kind: 'error', text: receipt.error }
+  const r = receipt.result
+  if (r.status === 'skipped') return { kind: 'skipped', text: '已跳过，保留现状' }
+  if (call.tool === 'ask_artist') return { kind: 'done', text: '已答复 · ' + r.answer }
+  if (!Object.hasOwn(descriptions, call.tool)) return
+  let text = ''
+  switch (call.tool) {
+    case 'place_image':
+      text = '已置入图层「' + r.name + '」'
+      break
+    case 'render_layers':
+      text =
+        r.passes === 'linked'
+          ? '已原位同步 ' + (Array.isArray(r.layers) ? r.layers.length : 0) + ' 层'
+          : '已向 2D 回传 ' + (Array.isArray(r.layers) ? r.layers.length + ' 个图层' : '图层')
+      break
+    case 'make_candidate':
+      text = '候选已就绪，等待采用'
+      break
+    case 'review_candidate':
+      text = r.discarded ? '已放弃候选' : '已采用为独立图层'
+      break
+    case 'bind_reference':
+      text = r.linked ? '已关联 ' + r.reference + ' → ' + r.target + ' · ' + r.viewName : '已解除关联'
+      break
+    case 'export_artwork':
+      text = '已请求下载 PNG'
+      break
+    case 'send_structure':
+      text = '已回传结构、深度与选区'
+      break
+    case 'generate_proxy':
+    case 'resume_proxy':
+      text = '模型代理 · ' + r.status
+      break
+    case 'apply_proxy':
+      text = '采用模型 · 轮廓重合 ' + r.overlap + '%'
+      break
+    case 'prepare_nb3_normal':
+      text = '法线已就绪，等待采用'
+      break
+    case 'apply_normal':
+      text = '已采用主体法线'
+      break
+    case 'add_element':
+      text = '已添加「' + (kit?.title?.(String(r.subject)) ?? r.subject) + '」'
+      break
+    case 'add_geometry':
+      text = Array.isArray(r.created)
+        ? (call.args.kind === 'studio' ? '影棚' : '场景') + ' · 新增 ' + r.created.length + ' 个物件'
+        : '已添加物件'
+      break
+    case 'switch_view':
+      text = r.view === '3d' ? '已切到 3D 场景' : '已切回 2D 图层'
+      break
+    default:
+      text = r.updated === false ? '已是当前设置' : kit ? detail(kit, call, true) : ''
+  }
+  if (!text) return
+  return { kind: 'done', text }
+}
+
+function detail(kit: Kit, call: Call, receipt = false) {
+  const a = call.args
+  if (call.tool === 'switch_view')
+    return a.view === '3d' ? '进入 3D 合成，沿用当前画面。' : '返回 2D，沿用当前联动设置。'
+  if (call.tool === 'set_layer_link') {
+    const mode = a.mode === 'live' ? '动态关联' : a.mode === 'frozen' ? '冻结' : '独立'
+    return '「' + (kit.title?.(String(a.target)) ?? a.target) + '」 · ' + mode
+  }
+  if (call.tool === 'render_layers' && a.passes === 'linked')
+    return '同步已有动态层，保留 2D 手修、冻结和独立层。'
+  if (call.tool === 'render_layers')
+    return (
+      (a.channel
+        ? '仅更新「' +
+          (kit.title?.(String(a.channel)) ?? a.channel) +
+          '」' +
+          (a.subject ? '在「' + (kit.title?.(String(a.subject)) ?? a.subject) + '」上的' : '')
+        : '保留旧版，回传') +
+      (a.passes === 'shadows' ? '阴影' : a.passes === 'lights' ? '补光' : '场景的可见通道') +
+      '。'
+    )
+  if (call.tool === 'make_candidate')
+    return (a.area === 'selection' ? '选区内' : '全画面') + ' · 只在本机改变光色，保留候选供比较。'
+  if (call.tool === 'review_candidate')
+    return a.action === 'apply'
+      ? '将正在预览的候选写入独立图层，保留原图。'
+      : '结束预览并放弃当前候选，保持原图不变。'
+  const values: Record<string, string> = {
+    part: '部件',
+    grounded: '贴合支撑面',
+    meshDepth: '网格深度',
+    normals: '网格法线',
+    fringe: '补边投影',
+    transmission: '边缘透光',
+    realign: '重置并匹配',
+    pin: '控制点',
+    flipX: '翻转 X',
+    flipY: '翻转 Y',
+    occlusion: '自身遮光',
+    radius: '半径',
+    softness: '柔边',
+    lights: '灯具',
+    isolated: '仅看补光',
+    action: '操作',
+    name: '名称',
+    intensity: '强度',
+    color: '颜色',
+    azimuth: '方位',
+    elevation: '仰角',
+    roll: '横滚',
+    focal: '焦距',
+    gain: '补光',
+    depth: '厚度',
+    roundness: '圆润',
+    visible: '入镜',
+    cast: '投影',
+    receive: '接影',
+    block: '遮挡',
+    lit: '受光',
+    opacity: '不透明度',
+    reference: '素材',
+    light: '灯光',
+    subject: '主体',
+    target: '目标',
+    kind: '类型',
+    placement: '放置',
+    shape: '选区',
+    source: '来源',
+    operation: '方式',
+    mode: '投影',
+    intent: '用途',
+    view: '视角',
+    position: '位置',
+    rotation: '旋转',
+    size: '尺寸',
+    scale: '缩放',
+    estimate: '估计初值',
+    pitch: '俯仰',
+    yaw: '水平转角',
+    altitude: '机高',
+    height: '实物高度',
+    camera_depth: '相机深度',
+    fit: '尺寸',
+    owner: '所属主体',
+    receiver: '接影面',
+    weight: '权重',
+    enabled: '整体启用',
+  }
+  const labels: Record<string, string> = {
+    create: '新建',
+    assign: '编组',
+    update: '调整',
+    remove: '移出',
+    dissolve: '解散',
+    protect: '保护',
+    restore: '恢复',
+    free: '独立摆放',
+    relight: '原位补光',
+    block: '原位遮挡',
+    layer: '图层',
+    reference: '参考图',
+    flat: '平面',
+    map: '法线贴图',
+    silhouette: '轮廓估算',
+    volume: '拟合体积',
+    mesh: '模型代理',
+    linked: '手工代理',
+    card: '透明平面',
+    off: '关',
+    selection: '选区',
+    point: '点选',
+    portrait: '人像',
+    rectangle: '矩形',
+    polygon: '多边形',
+    ellipse: '椭圆',
+    clear: '清除',
+    add: '加选',
+    subtract: '减选',
+    replace: '替换',
+    ground: '地面',
+    wall: '墙面',
+    pillar: '立柱',
+    box: '方块',
+    stairs: '台阶',
+    sphere: '球体',
+    cylinder: '圆柱',
+    studio: '影棚',
+    directional: '方向光',
+    area: '面光',
+    spot: '聚光灯',
+    contain: '适应画布',
+    cover: '覆盖画布',
+    native: '原尺寸',
+  }
+  function describe(key: string, value: unknown) {
+    if (typeof value === 'boolean') return value ? '开' : '关'
+    if (typeof value === 'number') {
+      if (key === 'opacity') return Math.round(value * 100) + '%'
+      if (['roll', 'yaw', 'pitch', 'elevation', 'azimuth'].includes(key)) return value + '°'
+      if (key === 'focal') return value + ' mm'
+      if (['height', 'camera_depth', 'altitude'].includes(key)) return value + ' m'
+    }
+    if (
+      typeof value === 'string' &&
+      ['reference', 'subject', 'target', 'receiver', 'owner', 'light'].includes(key)
+    ) {
+      const title = kit.title?.(value)
+      if (title) return receipt ? title : title + ' (' + value + ')'
+    }
+    if (typeof value === 'string' && key !== 'name' && Object.hasOwn(labels, value))
+      return key === 'kind' && value === 'point' ? '点光源' : labels[value]
+    return String(value)
+  }
+  if (call.tool === 'edit_layer') values.visible = '显示'
+  const parts = Object.entries(a)
+    .filter(([k]) => Object.hasOwn(values, k))
+    .map(([k, v]) =>
+      receipt && ['target', 'subject', 'light', 'receiver'].includes(k)
+        ? describe(k, v)
+        : values[k] + ' ' + describe(k, v),
+    )
+  if (receipt) return parts.slice(0, 4).join(' · ')
+  return [kit.label, ...parts].join(' · ')
+}
+
+// One per Shot. React publishes adapters only after a commit, so a tool never
+// writes through a render that React subsequently abandoned.
+export class EditorHost {
+  private slots = new Map<View, Kit>()
+  private names = new Map<string, string>()
+  private counts = new Map<string, number>()
+  private tokens = new WeakMap<object, number>()
+  private serial = 0
+  private sequence = 0
+  private fingerprint = ''
+  private subscribers = new Set<() => void>()
+  private receipts = new Map<string, Promise<Receipt>>()
+  private notes = new Map<string, Note>()
+  getNote = (id: string) => this.notes.get(id)
+  private label = ''
+  private view: View = '2d'
+  private trustedRun?: string
+  private baselines = new Map<string, string>()
+  private batch?: { run: string; id: string; base: string; latest: string }
+  private rejected = new Set<string>()
+  mode: Mode = 'ask'
+  getLabel = () => this.label
+  subscribe = (listener: () => void) => {
+    this.subscribers.add(listener)
+    return () => {
+      this.subscribers.delete(listener)
+    }
+  }
+  open: (draft?: string) => void = () => {}
+  ask: Answer = async () => {
+    throw Error('工作台已关闭')
+  }
+  id(prefix: string, nativeID: string) {
+    if (nativeID === 'free') return 'free'
+    const key = prefix + ':' + nativeID
+    let name = this.names.get(key)
+    if (!name) {
+      const num = (this.counts.get(prefix) ?? 0) + 1
+      this.counts.set(prefix, num)
+      name = prefix + num
+      this.names.set(key, name)
+    }
+    return name
+  }
+  token(o?: object | null) {
+    if (!o) return 0
+    const previous = this.tokens.get(o)
+    if (previous) return previous
+    this.tokens.set(o, ++this.serial)
+    return this.serial
+  }
+  publish(view: View, kit?: Kit) {
+    if (kit) this.slots.set(view, kit)
+    else this.slots.delete(view)
+    this.view = this.slots.has('3d') ? '3d' : '2d'
+    const active = this.slots.get(this.view)
+    const key = JSON.stringify([this.view, this.slots.get('2d')?.version, this.slots.get('3d')?.version])
+    if (key !== this.fingerprint) {
+      this.fingerprint = key
+      this.sequence++
+    }
+    const label = active?.label ?? '正在读取作品'
+    if (label !== this.label) {
+      this.label = label
+      for (const fn of this.subscribers) fn()
+    }
+  }
+  get version() {
+    return 'v' + this.sequence
+  }
+  get active() {
+    return this.slots.get(this.view)
+  }
+  get image() {
+    return this.slots.get('2d')
+  }
+  get scene() {
+    return this.slots.get('3d')
+  }
+  scope = () => this.active?.scope() ?? '工作台载入中'
+  setMode(mode: Mode) {
+    this.mode = mode
+    this.trustedRun = undefined
+  }
+  execute(call: Call, signal: AbortSignal, validate: () => Promise<boolean>) {
+    const existing = this.receipts.get(call.step)
+    if (existing) return existing
+    const receipt = this.dispatch(call, signal, validate)
+      .catch(
+        (e): Receipt =>
+          e instanceof Skipped
+            ? { result: { status: 'skipped', reason: e.message, version: this.version } }
+            : { error: reason(e).slice(0, 500) },
+      )
+      .then((result) => {
+        const note = actionNote(call, result, this.active)
+        if (note) {
+          this.notes.set(call.step, note)
+          for (const fn of this.subscribers) fn()
+        }
+        return result
+      })
+    this.receipts.set(call.step, receipt)
+    return receipt
+  }
+  delivered(call: Call, receipt: Receipt) {
+    if ('preview' in receipt && receipt.preview)
+      this.receipts.set(call.step, Promise.resolve({ error: '此预览仅共享一次' }))
+  }
+  private async dispatch(
+    call: Call,
+    signal: AbortSignal,
+    validate: () => Promise<boolean>,
+  ): Promise<Receipt> {
+    const { tool, args: a, run } = call
+    const kit = await until(() => (this.active?.ready() ? this.active : undefined), signal)
+    const version = this.version
+    const check = () => {
+      signal.throwIfAborted()
+      if (this.version !== version || this.active?.ready() !== true)
+        throw Error('作品、目标或选区已改变，未覆盖新稿。请重新读取并核对意图。')
+    }
+    const verify = async () => {
+      if (!(await validate())) throw Error('操作已停止')
+      check()
+    }
+    if (tool === 'read_workspace') {
+      keys(a)
+      const state = kit.describe()
+      this.baselines.set(run, version)
+      return { result: { view: this.view, version, access: this.mode, ...state } }
+    }
+    // A later grant for other local operations cannot revive a skipped edit.
+    const tag = JSON.stringify([
+      run,
+      tool,
+      a.target ?? a.subject ?? a.source ?? a.question,
+      a.reference,
+      a.light,
+      a.receiver,
+      a.channel,
+      a.lights,
+    ])
+    if (this.rejected.has(tag)) throw new Skipped('本轮已拒绝该项，请跳过')
+    const confirm: Answer = async (current, prompt, abort) => {
+      const answer = await this.ask(current, prompt, abort)
+      if (!answer) {
+        this.rejected.add(tag)
+        throw new Skipped('创作者已跳过这一步。不要重复提议或换工具执行。')
+      }
+      if (current.tool === 'ask_artist') {
+        // The artist may have added a missing asset while answering. A reply
+        // isn't a write. Invalidate the old snapshot before any later edit.
+        abort.throwIfAborted()
+        if (!(await validate())) throw Error('操作已停止')
+        if (version !== this.version) this.baselines.delete(run)
+      } else await verify()
+      return answer
+    }
+    const ask = (prompt: Prompt) => confirm(call, prompt, signal)
+    if (tool === 'ask_artist') {
+      keys(a, 'question', 'options')
+      const options = a.options
+      if (
+        !Array.isArray(options) ||
+        options.length < 1 ||
+        options.length > 5 ||
+        !options.every((x) => typeof x === 'string' && x.trim() && x.length <= 100)
+      )
+        throw Error('请提供 1 到 5 个简短选项')
+      const answer = await ask({ title: string(a, 'question', 420), options, freeText: true })
+      return {
+        result: {
+          answer,
+          version: this.version,
+          ...(version !== this.version ? { workspaceChanged: true, next: 'read_workspace' } : {}),
+        },
+      }
+    }
+    if (tool === 'view_artwork') {
+      keys(a, 'source', 'target', 'reason')
+      const source = choice(a, 'source', Object.keys(scopeImages))
+      const target = a.target === undefined ? undefined : string(a, 'target')
+      const owner = ['canvas', 'selection', 'candidate', 'reference'].includes(source)
+        ? this.image
+        : this.scene
+      if (!owner) throw Error('请先打开相应的视图')
+      const canvas = await owner.picture(source, target)
+      const data = preview(canvas)
+      check()
+      await ask({
+        title: '共享' + scopeImages[source] + '预览',
+        detail: string(a, 'reason', 400) + ' · 仅供下一轮模型查看。重试时可能转交备用服务商，可能计费。',
+        images: [{ src: data, label: scopeImages[source] }],
+        options: ['同意发送这张预览'],
+      })
+      return { result: { source, target, version, preview: '已同意本轮查看此预览' }, preview: data }
+    }
+    if (!Object.hasOwn(descriptions, tool)) throw Error('未注册的操作')
+    // Only the verified siblings of one model response may share their
+    // initial revision. A manual edit revokes it, even if the selection stays.
+    const sibling =
+      !!call.batch &&
+      this.batch?.run === run &&
+      this.batch.id === call.batch &&
+      this.batch.base === a.version &&
+      this.batch.latest === version
+    if (this.baselines.get(run) !== version || (!sibling && a.version !== version))
+      throw Error('作品版本已变化，先用 read_workspace 核对新版本和选中对象')
+    if (this.mode === 'read') throw Error('当前仅分析，不允许修改或生成')
+    const beforeWrite = async () => {
+      await verify()
+      if ((this.mode as Mode) === 'read') throw Error('创作者已切换为仅分析')
+    }
+    const cloud =
+      tool === 'generate_proxy' ||
+      tool === 'prepare_nb3_normal' ||
+      (tool === 'make_candidate' && a.engine === 'nb3')
+    if (
+      !cloud &&
+      tool !== 'export_artwork' &&
+      tool !== 'apply_normal' &&
+      tool !== 'apply_proxy' &&
+      this.mode === 'ask' &&
+      this.trustedRun !== run
+    ) {
+      const answer = await ask({
+        title: tool === 'bind_reference' && a.remove === true ? '解除设定图关联' : descriptions[tool],
+        detail: detail(kit, call),
+        options: ['执行这一步', '本轮允许本机编辑'],
+        localEdit: true,
+      })
+      if (answer === '本轮允许本机编辑') this.trustedRun = run
+    }
+    await beforeWrite()
+    const session = { host: this, check, confirm: ask, beforeWrite, signal, run }
+    const previousView = this.view
+    const result = await kit.execute(tool, a, session)
+    // Wait for the editor to publish its actual revision. The next tool must
+    // never be based on an optimistic string supplied by the model.
+    await pause()
+    await until(() => (this.active?.ready() ? true : undefined), signal, 60000)
+    this.baselines.set(run, this.version)
+    this.batch =
+      previousView === this.view
+        ? { run, id: call.batch, base: sibling ? this.batch!.base : version, latest: this.version }
+        : undefined
+    return { result: { ...result, version: this.version, view: this.view } }
+  }
+}
+
+export const EditorContext = createContext<EditorHost | null>(null)
+export function useEditorKit(view: View, build: (host: EditorHost) => Kit | undefined) {
+  const host = useContext(EditorContext)
+  useLayoutEffect(() => {
+    if (host) host.publish(view, build(host))
+  })
+  useLayoutEffect(() => () => host?.publish(view), [host, view])
+}

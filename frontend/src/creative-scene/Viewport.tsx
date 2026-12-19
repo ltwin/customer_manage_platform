@@ -1,5 +1,6 @@
 import { CompositionOverlay, type LiveTransform } from '../cg-composite-demo/composition/Overlay.tsx'
 import type { CompositionTools } from '../cg-composite-demo/composition/useComposition.ts'
+import { activeRig } from '../cg-composite-demo/composition/proxy/geometry.ts'
 import { ElementMesh,FittedMesh } from '../cg-composite-demo/composition/ElementMesh.tsx'
 import { MatchOverlay } from '../cg-composite-demo/camera/MatchOverlay.tsx'
 import type { MatchPanelState } from '../cg-composite-demo/camera/useMatch.ts'
@@ -299,7 +300,7 @@ export function Viewport(props: ViewportProps) {
       if(entry?.fittedProxy){
         const owner=composition.objects.find(o=>o.id===entry.proxyFor)
         const ref=owner&&composition.doc.entries[owner.id]
-        if(!owner||!ref?.image||!ref.subject?.shape)return <></>
+        if(!owner||!ref?.image||!ref.subject?.shape||!showOverlays||ref.subject.proxyMode!=='volume')return <></>
         return <FittedMesh object={object} owner={owner} image={ref.image} shape={ref.subject.shape}
           dims={entry.fittedProxy} selected={!!edge} wire={wire}/>
       }
@@ -307,7 +308,8 @@ export function Viewport(props: ViewportProps) {
       const subject = composition.doc.entries[object.id]?.subject
       const independent=image&&composition.objects.some(o=>o.visible&&composition.doc.entries[o.id]?.fittedProxy&&composition.doc.entries[o.id].proxyFor===object.id)
       return image ? <ElementMesh object={object} image={image} edge={edge} wire={wire}
-        shape={!independent&&!composing && subject?.proxyMode === 'volume' ? subject.shape : undefined} /> : null
+        rig={!composing && showOverlays ? activeRig(entry) : undefined}
+        shape={showOverlays&&!independent&&!composing && subject?.proxyMode === 'volume' ? subject.shape : undefined} /> : null
     },
     wire: (id: string) => composition.doc.entries[id]?.flags.visible === false,
   } : undefined

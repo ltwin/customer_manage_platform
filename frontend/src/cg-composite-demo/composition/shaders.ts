@@ -19,9 +19,39 @@ uniform sampler2D imageMap;
 uniform bool hasImage;
 uniform float surfaceId;
 float coverage(){
+  #ifdef EDGE_CASTER
+  float a=texture(imageMap,tex).r;
+  #else
   float a=hasImage?texture(imageMap,tex).a:1.;
+  #endif
   if(a<.004)discard;
   return a;
+}`
+// Camera-space G buffer is covered only where the registered mesh really
+// projects. Missing pixels keep the original image surface and its alpha.
+export const profile = `
+uniform vec4 meshFrame;
+uniform sampler2D meshProfile;
+uniform bool hasProfile;
+uniform bool meshDepth;
+vec4 shapeAtPixel(){
+  if(!hasProfile)return vec4(0.);
+  ivec2 at=ivec2(gl_FragCoord.xy)-ivec2(meshFrame.xy);
+  if(any(lessThan(at,ivec2(0)))||any(greaterThanEqual(at,textureSize(meshProfile,0))))return vec4(0.);
+  return texelFetch(meshProfile,at,0);
+}
+float surfaceDepth(vec4 hit){
+  return meshDepth && hit.w>0.?hit.w:gl_FragCoord.z;
+}`
+export const clipFragment =
+  input +
+  profile +
+  `
+out vec4 result;
+void main(){
+ if(coverage()<.45)discard;
+ gl_FragDepth=surfaceDepth(shapeAtPixel());
+ result=vec4(0.);
 }`
 export const atlasFragment =
   input +
@@ -34,8 +64,10 @@ void main(){
   result=vec4(mod(surfaceId,256.)/255.,mod(floor(surfaceId/256.),256.)/255.,floor(surfaceId/65536.)/255.,alpha);
 }`
 
+export const fringeFragment = '#define EDGE_CASTER\n' + atlasFragment
 export const lighting =
   input +
+  profile +
   `
 layout(location=0) out vec4 energy;
 layout(location=1) out vec4 blocked;
@@ -59,12 +91,24 @@ uniform float span;
 uniform float resolution;
 uniform bool useAtlas;
 uniform bool receives;
+uniform bool recordSurface;
 uniform bool linked;
 uniform sampler2D normalData;
 uniform vec4 normalUV;
 uniform vec2 slopes;
 uniform bool mapped;
 uniform float lampWeight;
+uniform bool hasLampMask;
+uniform sampler2D lampMask;
+uniform sampler2D depthField;
+uniform float selfOcclusion;
+uniform mat4 worldFromClip;
+uniform float normalMix;
+uniform float throughEdge;
+uniform float geometryShadow;
+uniform mat4 selfMatrices[6];
+uniform sampler2D selfDepth;
+uniform vec4 selfInfo;
 uniform float isolate;
 uniform bool passive;
 uniform float opacity;
@@ -89,6 +133,44 @@ vec3 worldNormal(){
   float z=max(.02,2.*raw.z-1.);
   return normalize(t*xy.x+b*xy.y+n*z);
 }
+// Trace toward the emitter in the card's UV frame. Depth is stored in
+// short-edge units. Holes and the far side of the volume stay transparent.
+float visibility(vec3 l,float d){
+  if(selfOcclusion<=0.)return 1.;
+  vec2 u=dFdx(tex),v=dFdy(tex);
+  float det=u.x*v.y-u.y*v.x;
+  if(abs(det)<1.e-12)return 1.;
+  vec3 dx=dFdx(worldPoint),dy=dFdy(worldPoint);
+  vec3 U=(dx*v.y-dy*u.y)/det, V=(dy*u.x-dx*v.x)/det;
+  vec3 N=normalize(surfaceNormal)*(gl_FrontFacing?1.:-1.);
+  float unit=max(.0001,min(length(U),length(V)));
+  float denom=dot(U,cross(V,N));
+  if(abs(denom)<1.e-10)return 1.;
+  vec3 start=texture(depthField,vec2(tex.x,1.-tex.y)).rgb;
+  if(start.b<.5)return 1.;
+  vec2 stepUV=vec2(dot(l,cross(V,N)),dot(l,cross(N,U)))*unit/denom;
+  float rise=dot(l,N);
+  float spanUV=max(abs(stepUV.x),abs(stepUV.y));
+  if(spanUV<.0001)return 1.;
+  float end=min(1./spanUV,kind==0?3.:d/unit);
+  float bias=1.5/float(max(textureSize(depthField,0).x,textureSize(depthField,0).y));
+  float cover=0.;
+  for(int i=1;i<=36;i++){
+    if(i>samples)break;
+    float t=float(i)/float(samples);
+    float at=end*t*(.15+.85*t);
+    vec2 q=tex+stepUV*at;
+    if(any(lessThan(q,vec2(0.)))||any(greaterThan(q,vec2(1.))))break;
+    vec3 h=texture(depthField,vec2(q.x,1.-q.y)).rgb;
+    if(h.b<.5)continue;
+    float z=start.r+rise*at;
+    float inside=min(h.r-z,z-h.g);
+    float softness=bias+at*(kind==0?sourceSize:sourceSize/max(.001,d));
+    cover=max(cover,smoothstep(bias,2.*bias+softness,inside));
+    if(cover>.999)break;
+  }
+  return 1.-selfOcclusion*cover;
+}
 int faceFor(vec3 delta){
   vec3 a=abs(delta);
   if(a.x>=max(a.y,a.z))return delta.x>0.?0:1;
@@ -112,9 +194,38 @@ vec2 disk(int i,int n){
  float f=float(i)+.5;
  return vec2(cos(f*2.399963),sin(f*2.399963))*sqrt(f/float(n));
 }
-vec2 shade(vec3 delta){
+// Only the mesh of this subject writes this depth map. The external
+// shadow atlas continues to reject its own ID to avoid double darkening.
+float meshVisibility(vec3 pos,vec3 normal,vec3 l) {
+ if(geometryShadow<=0.)return 1.;
+ int face=kind==0?0:faceFor(pos-lightPosition);
+ vec4 clip=selfMatrices[face]*vec4(pos,1.);
+ if(clip.w<=0.)return 1.;
+ vec3 q=clip.xyz/clip.w*.5+.5;
+ if(any(lessThan(q,vec3(0.)))||any(greaterThan(q,vec3(1.))))return 1.;
+ float a=selfInfo.x,b=selfInfo.y,spanM=selfInfo.z,res=selfInfo.w;
+ float z=kind==0?mix(a,b,q.z):a*b/(b-q.z*(b-a));
+ float extent=kind==0?spanM:max(2.*z,.001);
+ float slope=1.-abs(dot(l,normal));
+ float bias=max(.0001,extent/res*(1.4+3.*slope));
+ // Small PCF kernel. Use the blocker distance to soften the penumbra
+ // without letting a coplanar triangle black out its neighbours.
+ vec2 cell=vec2(float(face%3),float(face/3));
+ float loss=0.,radius=0.;
+ for(int i=0;i<12;i++){
+   vec2 uv=clamp(q.xy+(i==0?vec2(0.):disk(i,12)*radius),vec2(.5/res),vec2(1.-.5/res));
+   if(kind!=0)uv=(uv+cell)/vec2(3.,2.);
+   float t=texture(selfDepth,uv).r;
+   float blocker=kind==0?mix(a,b,t):a*b/(b-t*(b-a));
+   float gap=max(0.,z-blocker);
+   if(i==0)radius=clamp(sourceSize*gap/extent/(kind==0?1.:max(.02,blocker)),.6/res,.09);
+   loss+=smoothstep(bias,2.*bias,gap);
+ }
+ return 1.-geometryShadow*loss/12.;
+}
+vec2 shade(vec3 delta, vec3 point){
   int face=kind==0?0:faceFor(delta);
-  vec4 projected=projections[face]*vec4(worldPoint,1.);
+  vec4 projected=projections[face]*vec4(point,1.);
   if(projected.w<=0.)return vec2(0.);
   vec3 q=projected.xyz/projected.w*.5+.5;
   if(q.z<0.||q.z>1.||any(lessThan(q.xy,vec2(0.)))||any(greaterThan(q.xy,vec2(1.))))return vec2(0.);
@@ -147,10 +258,26 @@ void main(){
   float alpha=coverage();
   // A hidden catcher is only projected onto the unoccupied photograph.
   // It should never occlude a visible element unless "遮挡" is enabled.
-  gl_FragDepth=passive?.5+.5*gl_FragCoord.z:.5*gl_FragCoord.z;
+  vec4 hit=shapeAtPixel();
+  float cameraZ=surfaceDepth(hit);
+  gl_FragDepth=passive?.5+.5*cameraZ:.5*cameraZ;
   energy=blocked=closeLoss=vec4(0.);
+  if(recordSurface){
+    energy.a=hasImage?surfaceId:0.;
+    return;
+  }
   if(!linked)return;
-  vec3 delta=worldPoint-lightPosition;
+  vec3 point=worldPoint;
+  if(hit.w>0.){
+    // Keep textureSize's integer dimensions when reconstructing full-frame
+    // rays. A reciprocal of a float uniform can change the rounded pixel.
+    vec2 ndc=gl_FragCoord.xy/vec2(ivec2(meshFrame.zw))*2.-1.;
+    vec4 p=worldFromClip*vec4(ndc,hit.w*2.-1.,1.);
+    point=p.xyz/p.w;
+    vec3 blended=mix(n,hit.xyz,normalMix);
+    if(dot(blended,blended)>.00001)n=normalize(blended);
+  }
+  vec3 delta=point-lightPosition;
   float d=max(.001,length(delta));
   vec3 l=kind==0?lightAxis:-delta/d;
   float attenuation=kind==0?1.:1./max(.001,pow(max(d,sourceSize),falloff));
@@ -158,10 +285,13 @@ void main(){
   float cosTheta=dot(lightAxis,l);
   if(kind==2)attenuation*=smoothstep(coneCos,innerCos,cosTheta);
   if(kind==3)attenuation*=max(0.,cosTheta)*area;
-  vec3 e=lightColor*(lampWeight*attenuation*max(dot(n,l),0.));
-  energy=vec4(e,1.);
+  float protection=hasLampMask?texture(lampMask,tex).a:0.;
+  float visible=hit.w>0.?meshVisibility(point,hit.xyz,l):visibility(l,d);
+  float edge=throughEdge*(1.-alpha)*max(0.,-dot(l,normalize(surfaceNormal)));
+  vec3 e=lightColor*(lampWeight*attenuation*(max(dot(n,l),0.)*visible+edge)*(1.-protection));
+  energy=vec4(e,0.);
   if(useAtlas && receives && any(greaterThan(e,vec3(.000001)))){
-     vec2 loss=shade(delta)*(alpha*opacity);
+     vec2 loss=shade(delta,point)*(alpha*opacity);
      blocked=vec4(e*loss.x,0.);
      closeLoss=vec4(e*loss.y,0.);
   }
@@ -205,6 +335,7 @@ void main(){
 
 export const imageFragment =
   input +
+  profile +
   `
 out vec4 result;
 uniform sampler2D totalLight;
@@ -214,8 +345,12 @@ uniform bool hasExclusion;
 uniform float amount;
 void main(){
  float a=coverage();
+ gl_FragDepth=surfaceDepth(shapeAtPixel());
  vec3 rgb=texture(imageMap,tex).rgb;
- vec3 added=texelFetch(totalLight,ivec2(gl_FragCoord.xy),0).rgb;
+ // The multisampled output can straddle a different surface at a
+ // cutout edge. Never use that neighbour's lighting for this image.
+ vec4 sampleLight=texelFetch(totalLight,ivec2(gl_FragCoord.xy),0);
+ vec3 added=sampleLight.a==surfaceId?sampleLight.rgb:vec3(0.);
  float mask=hasExclusion?1.-texture(excluded,tex).a:1.;
  // Convert the additive energy into a controllable display-space screen pass.
  // Exponential transmittance composes independently per lamp, including the

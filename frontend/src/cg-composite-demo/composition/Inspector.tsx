@@ -37,6 +37,7 @@ import { SceneReferences } from '../ReferenceTray.tsx'
 import { binding } from '../shot.ts'
 import type { ShotWorkspace } from '../vfxTypes.ts'
 import { SubjectShortcuts, SubjectPanel } from './subject/SubjectPanel.tsx'
+import { GroupLinks, GroupControls, LampStrength, Solo, CheckLights } from './LightControls.tsx'
 import { setLamp } from './subject/tools.ts'
 
 const presets = [
@@ -189,6 +190,8 @@ function Lamp({ c, o }: { c: CompositionTools; o: SceneObject }) {
           />
         </>
       )}
+      <GroupControls key={o.id} c={c} ids={[o.id]} />
+      <CheckLights c={c} />
       <h4>
         <Link2 />
         灯光关联<span>受光　投影</span>
@@ -217,7 +220,9 @@ function Links({
     const editable = all.filter((id) => !casting || entryFor(c.doc, id).flags.cast)
     const values = ids.flatMap((id) => {
       const e = entryFor(c.doc, id)
-      return lights.map((light) => (casting ? e.flags.cast && e.castsFor?.[light] !== false : isLit(e, light)))
+      return lights.map((light) =>
+        casting ? e.flags.cast && e.castsFor?.[light] !== false : isLit(e, light),
+      )
     })
     const on = values.length > 0 && values.every(Boolean)
     const mixed = !on && values.some(Boolean)
@@ -225,7 +230,10 @@ function Links({
       c.patch(
         editable,
         (e) => {
-          return lights.reduce((entry, light) => setLamp(entry, light, casting ? { cast: !on } : { lit: !on }), e)
+          return lights.reduce(
+            (entry, light) => setLamp(entry, light, casting ? { cast: !on } : { lit: !on }),
+            e,
+          )
         },
         '修改灯光关联',
       )
@@ -250,10 +258,18 @@ function Links({
     }
   }
   return (
-    <div className="cx-links">
-      <span title={label}>{label}</span>
-      {control('litBy')}
-      {control('castsFor')}
+    <div className="ml-link">
+      <div className="cx-links">
+        <span title={label}>
+          {lights.length === 1 && c.emitters.some((l) => l.id === lights[0]) && !c.active?.light && (
+            <Solo c={c} id={lights[0]} label={label} />
+          )}
+          {label}
+        </span>
+        {control('litBy')}
+        {control('castsFor')}
+      </div>
+      <LampStrength c={c} lights={lights} ids={ids} label={label} />
     </div>
   )
 }
@@ -276,6 +292,7 @@ function LightGroup({ c, lights }: { c: CompositionTools; lights: string[] }) {
         <Link2 />
         关联 {lights.length} 盏灯<span>受光　投影</span>
       </h4>
+      <GroupControls key={lights.join()} c={c} ids={lights} />
       {c.objects.filter(appliesToImage).map((o) => (
         <Links key={o.id} c={c} ids={[o.id]} lights={lights} label={o.name} />
       ))}
@@ -368,7 +385,7 @@ function ImageSource({ c }: { c: CompositionTools }) {
               <small>沿用蒙版与位置 · 可撤销</small>
             </div>
           </div>
-          <p>替换会重新估计体积，移除旧法线图、局部调节点和补光保护。灯光关联不变。</p>
+          <p>替换会重估体积，移除模型代理、法线图、局部调节点和补光保护。灯光关联不变。</p>
           <div className="cx-row cx-equal">
             <button onClick={() => c.setPendingSource(undefined)}>取消</button>
             {count > 1 && <button onClick={() => c.acceptSource(true)}>同源 {count} 项</button>}
@@ -379,7 +396,15 @@ function ImageSource({ c }: { c: CompositionTools }) {
     </>
   )
 }
-function ObjectPanel({ c, workspace, ids }: { c: CompositionTools; workspace: ShotWorkspace; ids: string[] }) {
+function ObjectPanel({
+  c,
+  workspace,
+  ids,
+}: {
+  c: CompositionTools
+  workspace: ShotWorkspace
+  ids: string[]
+}) {
   const o = c.active!,
     entry = c.entry!,
     image = entry.image
@@ -493,7 +518,7 @@ function ObjectPanel({ c, workspace, ids }: { c: CompositionTools; workspace: Sh
       </div>
       {single && image && (
         <details>
-          <summary>附加几何代理 · {proxies.length}</summary>
+          <summary>附加几何代理 · {proxies.length} 个场景物件</summary>
           <div className="cx-row cx-equal">
             {(['box', 'pillar', 'stairs'] as const).map((k) => (
               <button key={k} onClick={() => c.addProxy(k)}>
@@ -571,6 +596,7 @@ function ObjectPanel({ c, workspace, ids }: { c: CompositionTools; workspace: Sh
             <Lightbulb />
             灯光关联<span>受光　投影</span>
           </h4>
+          <GroupLinks c={c} ids={ids} />
           {lights.map((light) => (
             <Links key={light.id} c={c} label={light.name} lights={[light.id]} ids={ids} />
           ))}
@@ -615,7 +641,7 @@ export function Inspector({
     (c.subjectTab === 'assistant' || (c.entry?.image && subjects.length === 1))
   return (
     <div
-      key={detail ? c.subjectTab + c.selected.join(',') : 'main'}
+      key={(detail ? c.subjectTab : 'main') + c.selected.join(',')}
       className="cc-scene-props-content cx cx-inspector"
       onPointerUp={(e) => {
         // Pointer controls give G/R/S back to the scene. Leave inputs used for
@@ -691,7 +717,9 @@ export function Inspector({
               背景来源
               <select
                 value={c.doc.background}
-                onChange={(e) => c.modify({ background: e.target.value === 'sky' ? 'sky' : 'plate' }, '切换背景')}
+                onChange={(e) =>
+                  c.modify({ background: e.target.value === 'sky' ? 'sky' : 'plate' }, '切换背景')
+                }
               >
                 <option value="plate">2D 底图</option>
                 <option value="sky">场景底色</option>

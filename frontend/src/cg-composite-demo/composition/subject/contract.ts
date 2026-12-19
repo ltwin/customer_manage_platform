@@ -11,7 +11,7 @@ export type Tool =
       name: 'fit_volume'
       args: { subject: string; depth?: number; shift?: number; roundness?: number; pins?: Pin[] }
     }
-  | { name: 'set_shadow'; args: { subject: string; mode: 'off' | 'card' | 'volume' } }
+  | { name: 'set_shadow'; args: { subject: string; mode: 'off' | 'card' | 'volume' | 'linked' | 'mesh' } }
   | {
       name: 'set_normals'
       args: {
@@ -20,9 +20,13 @@ export type Tool =
         relief?: number
         flipX?: boolean
         flipY?: boolean
+        occlusion?: number
       }
     }
-  | { name: 'set_light'; args: { subject: string; light: string; lit?: boolean; cast?: boolean; weight?: number } }
+  | {
+      name: 'set_light'
+      args: { subject: string; light: string; lit?: boolean; cast?: boolean; weight?: number }
+    }
   | { name: 'set_receiver'; args: { subject: string; receiver: string; cast: boolean } }
   | { name: 'set_gain'; args: { subject: string; gain: number } }
   | { name: 'prepare_nb3_normal'; args: { subject: string } }
@@ -83,14 +87,20 @@ export function toolCatalog(subjects: string[], lights: string[], receivers: str
     ),
     action(
       'set_shadow',
-      '选择不投影、按透明平面投影、按拟合体积投影。仅体积模式缺形状时自动拟合。',
-      { mode: oneOf('off', 'card', 'volume') },
+      'off 只关闭外投影。其他方式开启外投影，分别使用透明平面、拟合体积、联动物件或已采用模型。',
+      { mode: oneOf('off', 'card', 'volume', 'linked', 'mesh') },
       ['mode'],
     ),
     action(
       'set_normals',
       '选择平面、轮廓估算法线或已存在的贴图。relief 调整法线起伏。不自动关联灯。',
-      { source: oneOf('flat', 'silhouette', 'map'), relief: bound(0, 3), flipX: bool, flipY: bool },
+      {
+        source: oneOf('flat', 'silhouette', 'map'),
+        relief: bound(0, 3),
+        flipX: bool,
+        flipY: bool,
+        occlusion: bound(0, 1),
+      },
       ['source'],
     ),
     ...(lights.length
@@ -137,7 +147,12 @@ function valid(s: Schema, raw: unknown): boolean {
   })
 }
 
-export function verifyTools(raw: unknown, subjects: string[], lights: string[], receivers: string[] = []): Tool[] {
+export function verifyTools(
+  raw: unknown,
+  subjects: string[],
+  lights: string[],
+  receivers: string[] = [],
+): Tool[] {
   const catalog = toolCatalog(subjects, lights, receivers)
   if (!Array.isArray(raw) || raw.length > 64) throw Error('工具清单无效')
   return raw.map((item) => {

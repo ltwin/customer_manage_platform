@@ -6,17 +6,19 @@ import {
   Lightbulb,
   Paintbrush,
   RotateCcw,
-  ScanLine,
   Sparkles,
   Sun,
   Undo2,
 } from 'lucide-react'
 import { isLit, type Entry } from '../document.ts'
-import { sceneLights } from '../light.ts'
+import { activeRig } from '../proxy/geometry.ts'
+import { LightingLink, NormalMix, SourceRow, SurfaceLink } from './SourceControls.tsx'
 import type { CompositionTools } from '../useComposition.ts'
 import { Adjust, Tile } from './Controls.tsx'
 import { currentMap } from './useSubjectJobs.ts'
-import { editSubject, withNormal } from './tools.ts'
+import { axisSummary, recommendedAxes, type Axes } from './orientation.ts'
+import { GroupLinks, Solo, CheckLights } from '../LightControls.tsx'
+import { editMask, editSubject, withNormal } from './tools.ts'
 import { normalInput } from './normal.ts'
 import type { NormalSource } from './types.ts'
 import { newCanvas } from '../../shotImages.ts'
@@ -35,13 +37,24 @@ function MapJob({ c }: { c: CompositionTools }) {
   }, [task?.status])
   const candidate = task?.candidate
   const fresh = task && currentMap(task, e)
+  const axes = task?.axes ?? recommendedAxes(candidate?.map.orientation)
+  function adjustAxes(next: Axes) {
+    if (!candidate) return
+    jobs.setAxes(id, next)
+    if (c.reviewing)
+      c.setReview({
+        base: c.doc,
+        label: '法线候选',
+        document: { ...c.doc, entries: { ...c.doc.entries, [id]: withNormal(e, candidate.map, next) } },
+      })
+  }
   const cancel = () => {
     jobs.clear(id)
     c.end()
   }
   const adopt = () => {
     if (!candidate || !fresh || c.locked(id)) return
-    c.patch([id], (entry) => withNormal(entry, candidate.map), '采用主体法线')
+    c.patch([id], (entry) => withNormal(entry, candidate.map, axes), '采用主体法线')
     cancel()
   }
   const test = () => {
@@ -50,7 +63,7 @@ function MapJob({ c }: { c: CompositionTools }) {
     c.setReview({
       base: c.doc,
       label: '法线候选',
-      document: { ...c.doc, entries: { ...c.doc.entries, [id]: withNormal(e, candidate.map) } },
+      document: { ...c.doc, entries: { ...c.doc.entries, [id]: withNormal(e, candidate.map, axes) } },
     })
   }
   if (!task)
@@ -113,6 +126,9 @@ function MapJob({ c }: { c: CompositionTools }) {
   return (
     <div ref={target} className="sx-job" role="region" aria-label={candidate ? '法线候选' : '法线发送预览'}>
       <strong>{candidate ? '法线候选 · ' + candidate.map.label : 'NB3 · 1K · 1 张'}</strong>
+      {candidate && (
+        <small>{c.reviewing ? '仅在试看中，尚未采用。' : '尚未采用。采用后启用贴图，保留灯光设置。'}</small>
+      )}
       {candidate ? (
         <>
           <div className="sx-pair">
@@ -130,6 +146,23 @@ function MapJob({ c }: { c: CompositionTools }) {
               ? '起伏很小，请检查是否为平面数据。'
               : '对照轮廓与光向。仅使用 RGB 数据，保留原图与蒙版。'}
           </p>
+          <div className="ml-calibration">
+            <strong>方向检查</strong>
+            <span>{axisSummary(candidate.map.orientation)}</span>
+            <div className="cx-row cx-equal">
+              <button aria-pressed={axes.flipX} onClick={() => adjustAxes({ ...axes, flipX: !axes.flipX })}>
+                翻转 X
+              </button>
+              <button aria-pressed={axes.flipY} onClick={() => adjustAxes({ ...axes, flipY: !axes.flipY })}>
+                翻转 Y
+              </button>
+            </div>
+            <div className="cx-row cx-equal">
+              <button onClick={() => adjustAxes({ flipX: false, flipY: false })}>原始方向</button>
+              <button onClick={() => adjustAxes(recommendedAxes(candidate.map.orientation))}>使用建议</button>
+            </div>
+            <small>明确反向时已预选翻转。试看对比受光，下载保留原始通道。</small>
+          </div>
           <button className="sx-download" onClick={() => download(candidate.map.pixels, c.active!.name)}>
             <Download />
             保存候选图
@@ -209,28 +242,28 @@ function preview(entry: Entry) {
   )
   return c
 }
-export function MapPanel({ c }: { c: CompositionTools }) {
+export function LightPanel({ c }: { c: CompositionTools }) {
   const id = c.active!.id,
     e = c.entry!,
     s = e.subject,
-    image = e.image!,
-    normal = s?.normal ?? 'flat'
-  const input = useMemo(() => preview(e), [e])
-  const emitters = sceneLights(c.scene!)
+    image = e.image!
+  const emitters = c.emitters
   const linked = emitters.filter((l) => isLit(e, l.id))
+  const [maskId, setMaskId] = useState('')
+  const maskLamp = emitters.find((l) => l.id === maskId)
+  const masked = maskLamp ? s?.lampMasks?.[maskLamp.id] : s?.exclude
   const visible = e.flags.visible || (image.aligned && e.flags.block)
-  function setNormal(source: NormalSource, params: { relief?: number; flipX?: boolean; flipY?: boolean } = {}) {
-    c.subjectTool(
-      { name: 'set_normals', args: { subject: id, source, ...params } },
-      '调整受光法线',
-      params.relief !== undefined ? 'relief' : undefined,
-    )
-  }
   const change = (light: string, params: { lit?: boolean; weight?: number }) =>
     c.subjectTool(
       { name: 'set_light', args: { subject: id, light, ...params } },
       '关联主体受光',
       params.weight !== undefined ? 'weight:' + light : undefined,
+    )
+  const setOcclusion = (occlusion: number) =>
+    c.subjectTool(
+      { name: 'set_normals', args: { subject: id, source: s?.normal ?? 'flat', occlusion } },
+      '调整体积遮光',
+      'selfOcclusion',
     )
   const muted = s?.muted ?? false
   return (
@@ -260,11 +293,16 @@ export function MapPanel({ c }: { c: CompositionTools }) {
       ) : image.aligned && !e.flags.visible ? (
         <p>只回传新增补光，原位保留底图。</p>
       ) : null}
+      <SurfaceLink c={c} />
+      <CheckLights c={c} />
+      <small>点眼睛独看一盏灯。临时预览不会限制回传。</small>
+      <GroupLinks c={c} ids={[id]} />
       <div className="sx-lamps">
         {emitters.map((l) => {
           const on = isLit(e, l.id)
           return (
             <div className="sx-lamp" key={l.id}>
+              <Solo c={c} id={l.id} label={l.name} />
               <label className="cx-check">
                 <input
                   type="checkbox"
@@ -273,7 +311,10 @@ export function MapPanel({ c }: { c: CompositionTools }) {
                   onChange={() => change(l.id, { lit: !on })}
                 />
                 <i style={{ background: l.spec.color }} />
-                <span title={l.name}>{l.name}</span>
+                <span title={l.name}>
+                  {l.name}
+                  {s?.lampMasks?.[l.id]?.length ? ' · 已保护' : ''}
+                </span>
               </label>
               {on && (
                 <label>
@@ -296,26 +337,94 @@ export function MapPanel({ c }: { c: CompositionTools }) {
         label="补光强度"
         max={400}
         value={s?.gain ?? 1}
-        change={(gain) => c.subjectTool({ name: 'set_gain', args: { subject: id, gain } }, '调整主体补光', 'gain')}
+        change={(gain) =>
+          c.subjectTool({ name: 'set_gain', args: { subject: id, gain } }, '调整主体补光', 'gain')
+        }
       />
+      <label className="cx-select ml-choice">
+        保护范围
+        <select
+          aria-label="补光保护范围"
+          disabled={c.draw === 'shade' || c.draw === 'unshade'}
+          value={maskLamp?.id ?? ''}
+          onChange={(ev) => setMaskId(ev.target.value)}
+        >
+          <option value="">全部补光</option>
+          {emitters.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.name}
+              {isLit(e, l.id) ? '' : ' · 未关联'}
+            </option>
+          ))}
+        </select>
+      </label>
       <div className="cx-row cx-equal">
-        <button disabled={!linked.length} onClick={() => c.start('shade')}>
+        <button
+          disabled={!linked.length || (!!maskLamp && !isLit(e, maskLamp.id))}
+          onClick={() => c.protectLight(maskLamp?.id)}
+        >
           <Paintbrush />
           保护原光
         </button>
         <button
-          disabled={!s?.exclude?.length}
-          onClick={() => c.patch([id], (old) => editSubject(old, { exclude: [] }), '清除局部补光保护')}
+          disabled={!masked?.length}
+          onClick={() => c.patch([id], (old) => editMask(old, maskLamp?.id), '清除局部补光保护')}
         >
           <RotateCcw />
           清除保护
         </button>
       </div>
+      {activeRig(e) ? (
+        <button className="sx-related" onClick={() => c.openSubject('mesh')}>
+          模型代理<span>自身遮光 {Math.round(s!.rig!.occlusion * 100)}%</span> ›
+        </button>
+      ) : (
+        <div className="ml-group">
+          <label className="cx-check">
+            <input
+              type="checkbox"
+              checked={!!s?.selfOcclusion}
+              onChange={(ev) => setOcclusion(ev.target.checked ? 0.65 : 0)}
+            />
+            体积辅助受光
+          </label>
+          {!!s?.selfOcclusion && (
+            <Adjust label="自身遮光" value={s.selfOcclusion} min={1} change={setOcclusion} />
+          )}
+          <small>
+            {s?.shape ? '使用拟合体积' : '开启后按轮廓估算体积'}，只衰减被自身遮挡的新增光。外投影单独控制。
+          </small>
+        </div>
+      )}
+    </>
+  )
+}
+
+export function MapPanel({ c }: { c: CompositionTools }) {
+  const id = c.active!.id,
+    e = c.entry!,
+    s = e.subject,
+    image = e.image!,
+    normal = s?.normal ?? 'flat'
+  const input = useMemo(() => preview(e), [e])
+  function setNormal(
+    source: NormalSource,
+    params: { relief?: number; flipX?: boolean; flipY?: boolean } = {},
+  ) {
+    c.subjectTool(
+      { name: 'set_normals', args: { subject: id, source, ...params } },
+      '调整受光法线',
+      params.relief !== undefined ? 'relief' : undefined,
+    )
+  }
+  const task = c.jobs?.tasks[id]
+  if (task) return <MapJob key={id} c={c} />
+  return (
+    <>
+      {s?.map && <SourceRow c={c} source="normal" detail />}
+      <LightingLink c={c} />
       <div className="cx-row sx-title">
-        <strong>
-          <ScanLine />
-          表面法线
-        </strong>
+        <strong>表面法线</strong>
         {s?.map && (
           <button title="保存原始法线 PNG" onClick={() => download(s.map!.pixels, c.active!.name)}>
             <Download />
@@ -336,6 +445,8 @@ export function MapPanel({ c }: { c: CompositionTools }) {
           </button>
         )}
       </div>
+      <NormalMix c={c} />
+      <MapJob key={id} c={c} />
       {input && (
         <div className="sx-readout">
           <Tile label="当前受光法线" pixels={input} clip={image.pixels} />
@@ -361,7 +472,15 @@ export function MapPanel({ c }: { c: CompositionTools }) {
           change={(relief) => setNormal(normal, { relief })}
         />
       )}
-      <MapJob c={c} />
+      {normal === 'map' && s?.map && (
+        <div className="ml-calibration">
+          <span>{axisSummary(s.map.orientation)}</span>
+          <div className="cx-row cx-equal">
+            <button onClick={() => setNormal('map', { flipX: false, flipY: false })}>原始方向</button>
+            <button onClick={() => setNormal('map', recommendedAxes(s.map?.orientation))}>使用建议</button>
+          </div>
+        </div>
+      )}
       <p>
         <Sun /> 仅改变新增补光。法线按图像局部方向随元素转动，换灯无需重新生成。
       </p>

@@ -144,9 +144,9 @@ export function stepBody(step: AgentStep): string {
     payload: step.payload,
   })
 }
-export function conversationStep(canvasID: string): AgentStep {
+export function conversationStep(canvasID: string, title = untitledConversation): AgentStep {
   return agentStep(`/canvases/${canvasID}/conversations`, {
-    title: untitledConversation,
+    title,
   })
 }
 // 发一条消息：建一次运行。外发按账号的同意核对，请求里不带授权；首页和画布内

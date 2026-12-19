@@ -47,6 +47,8 @@ export class CompositionHistory {
       if (target.entries[key]) entries[key] = target.entries[key]
       else delete entries[key]
     }
-    return { next: { ...target, entries }, label: step.label }
+    const next = { ...target, entries }
+    if (step.before.groups === step.after.groups && current.groups) next.groups = current.groups
+    return { next, label: step.label }
   }
 }

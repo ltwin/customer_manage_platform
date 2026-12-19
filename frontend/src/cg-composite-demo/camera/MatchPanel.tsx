@@ -1,3 +1,5 @@
+import { useContext } from 'react'
+import { EditorContext } from '../agent/host.ts'
 import { Aperture, Check, Eye, Grid2X2, Lock, LockOpen, RefreshCw, Sparkles, Undo2, X } from 'lucide-react'
 import type { ObjectUpdate } from '../../creative-scene/api.ts'
 import { clamp, initGuides, type Lens } from './match.ts'
@@ -81,15 +83,7 @@ export function MatchPanel({
       </div>
     )
   })
-  const cloud = () => {
-    if (
-      !window.confirm(
-        '将当前合成画面的 JPEG 预览（最长 1024 像素）、机位、锁定项、物件名和指令发给 Krill 的 GPT-6.2 Sol，按服务商计费。只返回机位建议，不生成图片。确认发送？',
-      )
-    )
-      return
-    void d.estimate(true)
-  }
+  const host = useContext(EditorContext)
   return (
     <aside className="vm-panel" aria-label="匹配照片">
       <header>
@@ -199,22 +193,17 @@ export function MatchPanel({
             </button>
           )}
         </details>
-        <div className="vm-label">
-          <Sparkles size={13} />
-          视觉助手<span>云端 · 按次发送</span>
-        </div>
-        <textarea
-          rows={2}
-          aria-label="机位指令"
-          placeholder="例如，降低机位，把物件放在立柱右后方"
-          value={d.request}
-          onChange={(e) => d.setRequest(e.target.value)}
-          maxLength={600}
-        />
-        <button className="vm-send" disabled={!!d.loading || !d.cloud} onClick={cloud}>
-          <Sparkles size={13} />
-          {d.cloud ? '发送预览并分析…' : '未配置 Krill，可用本机估计'}
+        <button
+          type="button"
+          className="vm-send"
+          disabled={!!d.loading}
+          onClick={() =>
+            host?.open('请根据原片和当前机位预览匹配地面透视，保留锁定项与画面倾斜。需要看图时先让我确认。')
+          }
+        >
+          <Sparkles size={13} /> 请助手匹配机位
         </button>
+        <p>会带入当前机位和锁定项，照片另行确认。</p>
       </section>
       <footer>
         {(d.warning || d.issue || d.compare) && (

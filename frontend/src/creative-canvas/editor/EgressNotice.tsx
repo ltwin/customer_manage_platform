@@ -53,7 +53,7 @@ function errorText(error: unknown, fallback: string): string {
 // confirm() 在账号的同意有效时直接放行；否则弹出说明，等摄影师选择。取消不写
 // 记录，草稿由调用方原样保留，下次发送还会弹。keep 在「刷新页面」之前调用，
 // 让调用方把还没落盘的草稿存好。
-export function useEgressConsent(account: string) {
+export function useEgressConsent(account: string, editorNotice?: string[]) {
   const [ask, setAsk] = useState<Ask | null>(null)
   const waiting = useRef<((ok: boolean) => void) | null>(null)
   const keeping = useRef<(() => void) | null>(null)
@@ -85,7 +85,7 @@ export function useEgressConsent(account: string) {
         waiting.current = resolve
         keeping.current = keep ?? null
         setAsk({
-          library: state?.consent?.library_access ?? true,
+          library: editorNotice ? false : state?.consent?.library_access ?? true,
           revision: state?.revision ?? '0',
           // 服务端的说明比这一页新：不能拿旧文字去换新版本的同意。
           outdated: !!state && state.policy_version !== egressPolicyVersion,
@@ -94,7 +94,7 @@ export function useEgressConsent(account: string) {
         })
       })
     },
-    [account],
+    [account, editorNotice],
   )
   const agree = useCallback(() => {
     if (!ask || ask.busy) return
@@ -149,8 +149,8 @@ export function useEgressConsent(account: string) {
     ? ask.outdated
       ? ['发送前说明已经更新，请刷新页面查看新版说明后再发送。你的草稿会保留。']
       : [
-          ...disclosure,
-          <label key="library" className="cc-egress-library">
+          ...(editorNotice ?? disclosure),
+          ...(editorNotice ? [] : [<label key="library" className="cc-egress-library">
             <input
               type="checkbox"
               checked={ask.library}
@@ -161,7 +161,7 @@ export function useEgressConsent(account: string) {
               }}
             />
             <span>{libraryLabel}</span>
-          </label>,
+          </label>]),
           ...(ask.error
             ? [
                 <span key="error" className="cc-egress-error">
@@ -203,9 +203,11 @@ function formatTime(value: string): string {
 // 「外发说明」：查看已同意的版本和时间、修改素材库选择、撤回同意。
 export function EgressSettings({
   account,
+  editorNotice,
   onClose,
 }: {
   account: string
+  editorNotice?: string[]
   onClose: () => void
 }) {
   const [state, setState] = useState<EgressConsentState | null>(null)
@@ -263,7 +265,7 @@ export function EgressSettings({
           关闭
         </button>
       </div>
-      {disclosure.map((line, index) => (
+      {(editorNotice ?? disclosure).map((line, index) => (
         <p key={index}>{line}</p>
       ))}
       {!state && !error && <p>正在读取…</p>}
@@ -273,7 +275,7 @@ export function EgressSettings({
             已同意（版本 {consent.policy_version}，
             {formatTime(consent.granted_at)}）
           </p>
-          <label className="cc-egress-library">
+          {!editorNotice && <label className="cc-egress-library">
             <input
               type="checkbox"
               checked={consent.library_access}
@@ -285,7 +287,7 @@ export function EgressSettings({
               }}
             />
             <span>{libraryLabel}</span>
-          </label>
+          </label>}
           <button
             type="button"
             className="btn btn-danger"

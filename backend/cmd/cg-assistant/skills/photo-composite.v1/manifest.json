@@ -1,0 +1,13 @@
+{
+  "manifest_schema_version": 2,
+  "display_name": "摄影后期合成",
+  "required_tools": [
+    "read_workspace@1",
+    "read_skill_resource@2",
+    "ask_artist@1"
+  ],
+  "required_model_capabilities": [
+    "tool_calling"
+  ],
+  "output_guidance": "围绕创作者要的变化交流。需要取舍时说明收益和影响，可以跳过或继续手动。结果注明已经写入的部分、尚待采用的候选与跳过的增强。"
+}

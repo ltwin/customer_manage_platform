@@ -67,7 +67,7 @@ const models = [
 ]
 type Model = typeof models[number]
 type Input = {
-  purpose?: 'subject-normal'
+  purpose?: 'subject-normal' | 'proxy-views'
   confirm?: boolean
   requestId?: string
   modelId?: string
@@ -289,7 +289,31 @@ function prepareNormal(input: Input, model: Model) {
     },
   }
 }
+function prepareViews(input: Input, model: Model) {
+  if (model.id !== 'nano-banana-3' || input.confirm !== true || input.count !== 1 || input.resolution !== '2k' ||
+      input.aspectRatio !== '1:1' || input.structure3D || input.references?.length || input.blank || input.maskImageDataUrl ||
+      !input.requestId || !/^[a-z0-9-]{24,64}$/i.test(input.requestId))
+    throw new BridgeError('请确认仅使用当前裁片生成一张四视图')
+  const base = decode(input.baseImageDataUrl)
+  if (base.mime !== 'image/png' || base.bytes.length < 33 || base.bytes.readUInt32BE(16) > 2048 || base.bytes.readUInt32BE(20) > 2048)
+    throw new BridgeError('请使用不超过 2048 像素的主体 PNG')
+  return {
+    photos: [base], mask: undefined, count: 1,
+    params: {
+      aspectRatio: '1:1', resolution: '2K', background: 'opaque', outputFormat: 'png', thinkingLevel: 'minimal',
+      systemPrompt: 'Render exactly one square, unlabelled, orthographic 2 by 2 turnaround sheet for 3D reconstruction.',
+      prompt: [
+        'Turn this isolated subject around its upright axis. Keep the photographed instant frozen.',
+        'Exactly four equal quadrants. Top left front matching the original, top right left profile, bottom left back, bottom right right profile.',
+        'Complete subject in each cell, centered with 8% margin. Same scale, height, pose, asymmetry, accessories, hair and cloth shapes.',
+        'No standard pose or redesign. No mirrored details, perspective, ground, shadows, frames, lines, labels or typography. Uniform white background, flat diffuse illumination.',
+      ].join(' '),
+    }
+  }
+}
+
 function prepare(input: Input, model: Model) {
+  if (input.purpose === 'proxy-views') return prepareViews(input, model)
   if (input.purpose === 'subject-normal') return prepareNormal(input, model)
   const { prompt, aspectRatio = '3:2', resolution = '2k', count = 1, structure3D, references = [] } = input
   const allowed = model.id === 'nano-banana-3' || model.id.startsWith('nano-banana-2') ? wide : ratios
@@ -390,7 +414,7 @@ async function post(path: string, key: string, body: object, job: Job): Promise<
       return result
     }
     // 国际区 (.ai) 与中国区 (.cn) 账号域自动切换一次
-    const onceOnly = job.purpose === 'subject-normal' && path === job.endpoint
+    const onceOnly = !!job.purpose && path === job.endpoint
     if (!onceOnly && (code === '1' || code === '412') && !triedAlternateHost) {
       triedAlternateHost = true
       hostIdx = hostIdx === 0 ? 1 : 0
@@ -599,7 +623,7 @@ export function createRunningHubDemoBridge(options: { repoRoot: string }) {
     if (!key) return send(503, { error: '未配置 RunningHub 凭据' })
     try {
       const body = await readInput(req)
-      if (body.purpose === 'subject-normal') {
+      if (body.purpose === 'subject-normal' || body.purpose === 'proxy-views') {
         if (
           !origin ||
           !host ||
@@ -617,7 +641,7 @@ export function createRunningHubDemoBridge(options: { repoRoot: string }) {
       if (!model) return send(400, { error: '模型不存在' })
       const input = prepare(body, model)
       const job: Job = {
-        ...(body.purpose === 'subject-normal' ? { purpose: body.purpose, requestId: body.requestId } : {}),
+        ...(body.purpose === 'subject-normal' || body.purpose === 'proxy-views' ? { purpose: body.purpose, requestId: body.requestId } : {}),
         jobId: randomUUID(),
         modelId: model.id,
         modelLabel: model.label,
@@ -625,7 +649,9 @@ export function createRunningHubDemoBridge(options: { repoRoot: string }) {
         status: 'uploading',
         message: '等待上传',
         probeNote:
-          body.purpose === 'subject-normal'
+          body.purpose === 'proxy-views'
+            ? 'NB3 四视图 · 单张 2K，请核对方位与姿态'
+            : body.purpose === 'subject-normal'
             ? 'NB3 估计法线 · 1K · 需核对朝向和轮廓'
             : model.maskKind === 'bw'
               ? 'NB3 原生黑白硬蒙版 maskUrl + 本地双层保护锁回贴'

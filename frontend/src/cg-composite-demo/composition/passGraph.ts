@@ -1,0 +1,296 @@
+import type { EvaluatedScene } from '../../creative-scene/api.ts'
+import { activeRig } from './proxy/geometry.ts'
+import { worldOf } from '../../creative-scene/state/world.ts'
+import {
+  entryFor,
+  isLit,
+  renderables,
+  shadowSet,
+  type Composition,
+  type Entry,
+  type Split,
+} from './document.ts'
+import type { PreviousPass } from './delivery.ts'
+import { ambientOf, sceneLights } from './light.ts'
+import { effectiveLights, lightChannels, lampWeight } from './lightGroups.ts'
+import type { lensCamera } from './geometry.ts'
+
+// These are references to immutable render inputs in the *current* shot. Never
+// retain the full canvas, mesh or bitmap in a historical layer receipt.
+const handles = new WeakMap<object, number>()
+let seq = 0
+function handle(value?: object) {
+  if (!value) return 0
+  let key = handles.get(value)
+  if (!key) handles.set(value, (key = ++seq))
+  return key
+}
+
+// Saving a scene may reorder keys (e.g. width/height). Only arrays carry
+// meaningful order here; object insertion order is not a render input.
+function signature(value: unknown) {
+  return JSON.stringify(value, (_key, x: unknown) => {
+    if (!x || typeof x !== 'object' || Array.isArray(x)) return x
+    const v = x as Record<string, unknown>
+    return Object.fromEntries(
+      Object.keys(v)
+        .sort()
+        .map((key) => [key, v[key]]),
+    )
+  })
+}
+export type LinkMode = 'live' | 'frozen' | 'independent'
+export type Inputs = Record<string, string>
+export type PassReceipt = { inputs: Inputs; split: Split; digest: string; vacant?: boolean }
+export type PassDescriptor = Pick<PreviousPass, 'key' | 'shadow' | 'objectId' | 'channelId'>
+type Frame = ReturnType<typeof lensCamera>
+
+// Refer to immutable mesh buffers by identity. Disabled alternate takes
+// and the original GLB bytes do not participate in rendering.
+function geometryKey(e: Entry) {
+  const rig = activeRig(e)
+  return (
+    rig && [
+      rig.eye,
+      rig.grounded,
+      rig.parts
+        .filter((p) => p.enabled)
+        .map(({ asset, bounds, basis, pose, pins }) => [handle(asset), bounds, basis, pose, pins]),
+    ]
+  )
+}
+function cameraGeometry(e: Entry) {
+  return activeRig(e)?.depth ? geometryKey(e) : undefined
+}
+function relief(e: Entry) {
+  const rig = activeRig(e)
+  const s = e.subject
+  return [
+    s?.normal,
+    s?.relief,
+    s?.flipX,
+    s?.flipY,
+    rig ? [geometryKey(e), rig.normals, rig.occlusion, rig.transmission] : s?.selfOcclusion,
+    s?.normal === 'silhouette' || (!rig && s?.selfOcclusion) ? s?.shape : null,
+    s?.normal === 'map' ? [handle(s.map?.pixels), s.map?.bounds, s.map?.sourceId] : null,
+  ]
+}
+
+// One set of shared inputs per evaluated scene. A pass subscribes only to the
+// branches it uses. Names, selection, solo, gizmos and 2D styling aren't inputs.
+export function passGraph(scene: EvaluatedScene, doc: Composition, frame: Frame) {
+  const world = worldOf(scene.objects)
+  const lights = effectiveLights(doc, sceneLights(scene))
+  const surfaces = renderables(scene.objects)
+    .map((object) => ({ object, entry: entryFor(doc, object.id) }))
+    .filter(({ entry }) => Object.values(entry.flags).some(Boolean))
+  const byId = new Map(surfaces.map((s) => [s.object.id, s]))
+  const view = signature([
+    frame.width,
+    frame.height,
+    frame.camera.matrixWorld.elements,
+    frame.camera.projectionMatrix.elements,
+  ])
+  const ambient = signature(ambientOf(scene).toArray())
+  const shapes = new Map(
+    surfaces.map(({ object: o, entry: e }) => {
+      const im = e.image
+      return [
+        o.id,
+        signature([
+          o.id,
+          world(o.id).elements,
+          o.primitive,
+          o.model,
+          o.pose,
+          im && [
+            im.source.id,
+            handle(im.pixels),
+            im.bounds,
+            handle(im.registration),
+            handle(im.fitted),
+            im.aligned,
+            im.floating,
+          ],
+          e.fittedProxy,
+          e.proxyFor,
+        ]),
+      ]
+    }),
+  )
+  // Cutouts, including hidden blockers, can affect other objects at the
+  // camera. Keep these dependencies separate from surface shading.
+  const coverage = surfaces
+    .filter(({ entry: e }) => e.flags.block)
+    .map(({ object: o, entry: e }) => [
+      shapes.get(o.id),
+      e.flags.visible,
+      o.material_slots,
+      cameraGeometry(e),
+    ])
+    .flat()
+  const blockers = signature(coverage)
+  const depth = signature(
+    surfaces
+      .filter(({ entry: e }) => e.flags.visible || e.flags.block || e.flags.receive)
+      .map(({ object: o, entry: e }) => [
+        shapes.get(o.id),
+        e.flags.visible,
+        e.flags.block,
+        cameraGeometry(e),
+      ]),
+  )
+  const radiance = new Map(
+    lights.map((l) => {
+      const { cast_shadow: _, ...params } = l.spec
+      return [
+        l.id,
+        signature([
+          l.id,
+          params,
+          l.at.toArray(),
+          l.axis.toArray(),
+          l.rotation.toArray(),
+          l.color.toArray(),
+          l.size,
+        ]),
+      ]
+    }),
+  )
+  function contribution(e: Entry, lamp: string) {
+    return [radiance.get(lamp), lampWeight(e, lamp), e.subject?.lampMasks?.[lamp]]
+  }
+  const groups = lightChannels(doc, lights, 'group')
+  let shadowInputs: Inputs | undefined
+  function shadows(): Inputs {
+    if (shadowInputs) return shadowInputs
+    // Every split shadow is normalized by the total received illumination.
+    // Changes in another lamp can alter even an unchanged caster’s pass.
+    const casting = lights
+      .filter((l) => l.spec.cast_shadow)
+      .map((l) => [
+        l.id,
+        [...shadowSet(surfaces, l.id)].map((id) => {
+          const s = byId.get(id)!
+          const owner = s.entry.proxyFor ?? id
+          const subject = doc.entries[owner]?.subject
+          return [
+            shapes.get(id),
+            s.object.material_slots,
+            shapes.get(owner),
+            subject?.proxyMode,
+            subject?.proxyMode === 'volume' || s.entry.fittedProxy ? subject?.shape : null,
+            geometryKey(s.entry),
+            activeRig(s.entry)?.fringe,
+            subject?.skipReceivers,
+          ]
+        }),
+      ])
+    const receiving = surfaces
+      .filter(({ entry: e }) => e.flags.receive)
+      .map(({ object: o, entry: e }) => {
+        const passive = e.image && e.flags.receive && !lights.some((l) => isLit(e, l.id))
+        return [
+          o.id,
+          e.flags.receive,
+          o.material_slots,
+          relief(e),
+          lights.map((l) => (passive ? radiance.get(l.id) : isLit(e, l.id) ? contribution(e, l.id) : null)),
+        ]
+      })
+    shadowInputs = {
+      机位: view,
+      场景遮挡: depth,
+      投影物件: signature(casting),
+      接影与光照: signature([ambient, receiving]),
+      阴影设置: signature([doc.strength, doc.tint, doc.protection]),
+    }
+    return shadowInputs
+  }
+  function inputs(pass: PassDescriptor, split: Split): Inputs {
+    if (pass.key === 'backdrop')
+      return { 背景: signature([doc.background, frame.width, frame.height, scene.environment.sky]) }
+    const channel = pass.channelId
+    const members = !channel
+      ? undefined
+      : split === 'group'
+        ? (groups.find((g) => g.id === channel)?.lights ?? [])
+        : lights.some((l) => l.id === channel)
+          ? [channel]
+          : []
+    // A switched-off emitter is still a member. Only a change in group
+    // membership needs manual re-splitting.
+    const routing: Inputs = {}
+    if (split === 'group' && channel) {
+      const output = doc.groups?.find((g) => g.id === channel)
+      const parent = doc.groups?.find((g) => g.lights.includes(channel))
+      routing['灯组成员'] = signature(
+        output ? [output.id, [...output.lights].sort()] : [parent?.id ?? null, channel],
+      )
+    }
+    if (pass.shadow)
+      return { ...shadows(), ...routing, 阴影分层: signature([split, channel, members, pass.objectId]) }
+    const target = pass.objectId && byId.get(pass.objectId)
+    if (!target) return { ...routing, 物件: '未启用' }
+    const { object: o, entry: e } = target
+    const result: Inputs = {
+      ...routing,
+      机位: view,
+      物件与素材: shapes.get(o.id)!,
+      遮挡: blockers,
+      入镜: signature(e.flags.visible),
+      ...(activeRig(e)?.depth ? { 代理深度: signature(cameraGeometry(e)) } : {}),
+    }
+    if (pass.key.startsWith('illumination:')) {
+      const s = e.subject
+      result['深度'] = depth
+      result['主体受光'] = signature([relief(e), s?.muted, s?.gain, s?.exclude, e.flags.block])
+      result['关联灯光'] = signature(
+        lights
+          .filter((l) => (!members || members.includes(l.id)) && isLit(e, l.id))
+          .map((l) => contribution(e, l.id)),
+      )
+    } else if (!e.image) {
+      result['材质'] = signature(o.material_slots ?? null)
+      result['环境光'] = ambient
+      result['关联灯光'] = signature(lights.filter((l) => isLit(e, l.id)).map((l) => contribution(e, l.id)))
+    }
+    return result
+  }
+  return { inputs }
+}
+export type PassGraph = ReturnType<typeof passGraph>
+
+export type Inspection = Record<string, { inputs: Inputs; issue?: string }>
+export function changedInputs(before: Inputs, inputs: Inputs) {
+  return [...new Set([...Object.keys(inputs), ...Object.keys(before)])].filter((k) => inputs[k] !== before[k])
+}
+export type UpdateItem = { pass: PreviousPass; inputs: Inputs; changes: string[]; blocked?: string }
+export function planUpdates(
+  graph: PassGraph,
+  previous: PreviousPass[],
+  doc: Composition,
+  sources: readonly { id: string; version: string }[] = [],
+) {
+  const items: UpdateItem[] = []
+  for (const pass of previous) {
+    if (!pass.receipt || pass.mode === 'independent') continue
+    const { split, inputs: before } = pass.receipt
+    const inputs = graph.inputs(pass, split)
+    const changes = changedInputs(before, inputs)
+    let blocked = pass.locked ? '图层已锁定' : pass.protection
+    const src = pass.objectId && doc.entries[pass.objectId]?.image?.source
+    if (
+      src &&
+      src.fromLayer &&
+      src.layerVersion &&
+      sources.find((l) => l.id === src.fromLayer)?.version !== src.layerVersion
+    )
+      blocked = '来源已变，请核对素材'
+    if (changes.includes('灯组成员')) blocked = '灯组成员已变，请重新分层'
+    items.push({ pass, inputs, changes, blocked })
+  }
+  return items
+}
+export const canSync = (item: UpdateItem) =>
+  !!item.changes.length && !item.blocked && item.pass.mode !== 'frozen'

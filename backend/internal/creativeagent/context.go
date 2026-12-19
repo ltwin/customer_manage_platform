@@ -2,7 +2,6 @@ package creativeagent
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,8 +25,11 @@ const (
 	imageRefsKey    = "creative_image_refs"
 )
 
-//go:embed instructions/base.md
-var assistantInstruction string
+// Optional run-local preview reader for an editor holding unsaved pixels.
+// This path is subject to the same image consent and dispatch checks.
+type editorPreviews interface {
+	previews(string, []*schema.Message) []llmgateway.Message
+}
 
 func referenceLabel(id string) string { return "<<<" + id + ">>>" }
 
@@ -646,6 +648,9 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			keptMessages = append(keptMessages, messages[i])
 		}
 		messages = keptMessages
+	}
+	if imageAuthorized && h.held.Model.Capability.ImageInput && h.service.editor != nil {
+		delayed = append(delayed, h.service.editor.previews(h.held.RunID, keptSource)...)
 	}
 	messages = append(messages, delayed...)
 	skillBytes := 0
