@@ -118,12 +118,25 @@ export function QuickTools({
           void c.importImages(files)
         }}
       />
-      <div className="cx-pair">
-        <button onClick={() => picker.current?.click()} title="可多选 JPG、PNG、WebP，保留原图与透明度">
-          <ImagePlus />
-          导入元素
+      <button onClick={() => picker.current?.click()} title="可多选 JPG、PNG、WebP，保留原图与透明度">
+        <ImagePlus />
+        导入元素
+      </button>
+      <div className="cx-pair cx-extract">
+        <button
+          disabled={!c.plate}
+          onClick={() => c.extract(c.plate, c.link?.selection)}
+          title="直接从当前底图或 2D 选区提取"
+        >
+          <WandSparkles />
+          提取元素
         </button>
-        <Menu c={c} id="source" title="从画布添加" split>
+        <Menu c={c} id="source" title="从画布添加" icon={<span>来源</span>} split>
+          <strong>提取主体</strong>
+          <button disabled={!c.plate} onClick={() => c.extract(c.plate)}>
+            <Scan />
+            从当前底图提取
+          </button>
           <button
             onClick={() => {
               c.setMenu('')
@@ -133,7 +146,7 @@ export function QuickTools({
             <WandSparkles />
             从文件提取
           </button>
-          <strong>从画布添加</strong>
+
           {host && (
             <button
               onClick={() => {
@@ -147,22 +160,34 @@ export function QuickTools({
               请助手识别多个主体
             </button>
           )}
+          <strong>2D 画布</strong>
           <button disabled={!c.link?.selection} onClick={() => c.extract(c.plate, c.link?.selection, false)}>
             <Scan />
             使用 2D 选区
           </button>
           {c.link?.layers?.map((l) => (
-            <button
-              key={l.id}
-              onClick={() => {
-                c.setMenu('')
-                void c.fromLayer(l.id, l.name)
-              }}
-            >
-              <Layers />
-              {l.name}
-              {l.visible ? null : ' · 已隐藏'}
-            </button>
+            <div key={l.id} className="cx-source-layer">
+              <button
+                title="整层置入"
+                onClick={() => {
+                  c.setMenu('')
+                  void c.fromLayer(l.id, l.name)
+                }}
+              >
+                <Layers />
+                {l.name}
+                {l.visible ? null : ' · 已隐藏'}
+              </button>
+              <button
+                aria-label={'从图层提取 · ' + l.name}
+                onClick={() => {
+                  c.setMenu('')
+                  void c.fromLayer(l.id, l.name, true)
+                }}
+              >
+                提取
+              </button>
+            </div>
           ))}
           <small>可从已隐藏的图层取材，避免把原图叠加两次。来源更新后可手动刷新。</small>
           <button onClick={() => void c.sampleSubject()}>
@@ -172,14 +197,6 @@ export function QuickTools({
           <small>程序绘制的瓶子与 NB3 估计法线，已保存在本机。</small>
         </Menu>
       </div>
-      <button
-        disabled={!c.plate}
-        onClick={() => c.extract(c.plate, c.link?.selection)}
-        title="从完整底图点选、框选，或从 2D 选区提取"
-      >
-        <WandSparkles />
-        提取元素
-      </button>
       <button onClick={c.makeGround}>
         <Plus />
         接影地面

@@ -114,6 +114,44 @@ test('Tripo 实测 GLB · 逐灯遮光、投影、原片、法线及单通道回
     }
 
     try {
+      const { trimPart, exportPart, workPart, replacePart } = await load('composition/proxy/repair')
+      const { withNormal } = await load('composition/subject/tools')
+      const { adjustProxy } = await load('agent/proxyTools')
+      const projection = () => draw().layers.find((layer) => layer.shadow && layer.lightId === key.id).canvas
+      set({ grounded: true })
+      const intact = projection(),
+        lit = lamp(draw(), key.id)
+      set({ grounded: true, parts: trimPart(part, element.bounds, (_, y) => y < 0.45, true) })
+      const splitShadow = delta(intact, projection()),
+        splitLight = delta(lit, lamp(draw(), key.id))
+      const shifted = { ...part, pose: { ...part.pose, z: 0.2 } }
+      set({ parts: [shifted], grounded: true })
+      const shiftedShadow = projection()
+      const work = workPart(
+        await loadModel(await exportPart(shifted, element), 'unchanged', 'file'),
+        element.bounds,
+      )
+      doc.entries[id] = replacePart(doc.entries[id], 0, work)
+      const returnedShadow = delta(shiftedShadow, projection())
+      const fallback = applyTool(attached, {
+        name: 'set_normals',
+        args: { subject: id, source: 'silhouette' },
+      })
+      const paired = withNormal(fallback, reference.map)
+      const lightAt = (fusion, normals) => {
+        const preset = adjustProxy(paired, { fusion }, rig.eye)
+        const disabled = applyTool(preset, {
+          name: 'set_normals',
+          args: { subject: id, source: preset.subject.beforeMap },
+        })
+        doc.entries[id] = adjustProxy(disabled, { normals }, rig.eye)
+        return lamp(draw(), key.id)
+      }
+      const low = lightAt('photo', 0),
+        high = lightAt('photo', 1)
+      const range = delta(low, high),
+        hiddenMode = delta(low, lightAt('mesh', 0)) + delta(high, lightAt('auto', 1))
+      doc.entries[id] = fitted
       const before = draw()
       set({ occlusion: 0 })
       const model = draw()
@@ -203,6 +241,11 @@ test('Tripo 实测 GLB · 逐灯遮光、投影、原片、法线及单通道回
         largeFit,
         transmission: sum(lamp(litEdge, key.id)) - sum(lamp(flatEdge, key.id)),
         fringe: delta(shadow(litEdge), shadow(flatEdge)),
+        splitShadow,
+        splitLight,
+        returnedShadow,
+        range,
+        hiddenMode,
         triangles: part.asset.indices.length / 3,
         fit,
         intensity: sum(lamp(full, key.id)),
@@ -229,6 +272,11 @@ test('Tripo 实测 GLB · 逐灯遮光、投影、原片、法线及单通道回
   assert.ok(v.depthOn < v.depthOff, JSON.stringify(v))
   assert.ok(v.transmission > 0 && v.fringe > 0, JSON.stringify(v))
   assert.ok(v.composite > 0)
+  assert.equal(v.splitShadow, 0)
+  assert.ok(v.splitLight < 0.001, JSON.stringify(v))
+  assert.equal(v.returnedShadow, 0)
+  assert.ok(v.range > 0)
+  assert.equal(v.hiddenMode, 0)
   assert.equal(v.triangles, 87160)
   assert.ok(v.fit > 0.8)
   assert.ok(v.intensity > 0 && v.unoccluded > v.intensity)
@@ -296,6 +344,24 @@ test('本地 GLB 及实测模型可选用、拖动部件、逐灯回传和改稿
   await props.getByText('2 个部件启用').waitFor()
   await side('叠加模型 2')
   await props.getByText('1 个部件启用').waitFor()
+  const rows = props.locator('.px-name')
+  const switches = () =>
+    props
+      .locator('.px-parts [aria-label^="叠加模型"]')
+      .evaluateAll((items) => items.map((el) => el.getAttribute('aria-pressed')))
+  await rows.nth(1).click()
+  assert.deepEqual(await switches(), ['true', 'false'])
+  await side('只看此件')
+  await props.getByText(/当前为临时预览/).waitFor()
+  await side('返回全部部件')
+  assert.deepEqual(await switches(), ['true', 'false'])
+  await props.getByText('切换版本', { exact: true }).click()
+  await side('确认切换版本')
+  assert.deepEqual(await switches(), ['false', 'true'])
+  await rows.first().click()
+  await props.getByText('切换版本', { exact: true }).click()
+  await side('确认切换版本')
+  assert.deepEqual(await switches(), ['true', 'false'])
   await props.getByText('位置、比例和朝向').click()
   await props.getByLabel('厚度比例').fill('117')
   await output('按灯光拆分')
@@ -762,8 +828,9 @@ test('原片和文件都能分件提取，遮挡顺序只裁剪共享像素，�
     .getByLabel('选择待提取照片')
     .setInputFiles({ name: 'items.png', mimeType: 'image/png', buffer: Buffer.from(photo, 'base64') })
   await click('框选', masks)
-  const box = await masks.getByLabel('元素蒙版', { exact: true }).boundingBox()
+  const matte = masks.getByLabel('元素蒙版', { exact: true })
   async function select(label, x, y, u, v) {
+    const box = await matte.boundingBox()
     await masks.getByLabel('当前主体名称').fill(label)
     await page.mouse.move(box.x + x * box.width, box.y + y * box.height)
     await page.mouse.down()
@@ -773,7 +840,24 @@ test('原片和文件都能分件提取，遮挡顺序只裁剪共享像素，�
   await select('前景橙盒', 0.155, 0.35, 0.557, 0.775)
   await click('保留并选下一个', masks)
   await select('后景青盒', 0.5, 0.25, 0.843, 0.7)
+  await click('透看原片', masks)
+  const alphaAtOverlap = () =>
+    matte.evaluate((el) => el.getContext('2d').getImageData(el.width * 0.53, el.height * 0.55, 1, 1).data[3])
+  assert.equal(await alphaAtOverlap(), 255)
   await masks.getByLabel('重叠处前者优先').check()
+  assert.equal(await alphaAtOverlap(), 0)
+  await click('检查重叠', masks)
+  assert.ok((await alphaAtOverlap()) > 0)
+  await click('检查重叠', masks)
+  await click('当前主体前移', masks)
+  assert.equal(await alphaAtOverlap(), 255)
+  await click('修整主体 2 · 前景橙盒', masks)
+  assert.equal(await masks.getByLabel('当前主体名称').inputValue(), '前景橙盒')
+  assert.equal(await alphaAtOverlap(), 0)
+  await click('当前主体前移', masks)
+  assert.equal(await alphaAtOverlap(), 255)
+  await click('修整主体 2 · 后景青盒', masks)
+  assert.equal(await alphaAtOverlap(), 0)
   await click('添加 2 个主体', masks)
   const obj = (n) =>
     page
@@ -1083,4 +1167,31 @@ test('镜头检查把前景遮住的模型排除在轮廓误差之外，分区�
     rgb.every((v, i) => Math.abs(v - owner[i]) <= 1),
     JSON.stringify(result),
   )
+})
+
+test('可在照片裁片外修剪超出几何，在拆分另一部件后恢复', async (t) => {
+  const { page, props, side } = await studio(t)
+  await side('模型')
+  await side('试用 Tripo 实测模型 · 本机')
+  await side('采用模型')
+  await side('在视口修形')
+  const rect = await page.getByLabel('代理修形视口').boundingBox()
+  const xy = (x, y) => [rect.x + rect.width * x, rect.y + rect.height * y]
+  await page.mouse.move(...xy(0.588, 0.41))
+  await page.mouse.down()
+  await page.mouse.move(...xy(0.626, 0.43), { steps: 6 })
+  await page.mouse.up()
+  await props.getByText('局部拆分与隐藏').click()
+  await side('隐藏面')
+  await page.mouse.click(...xy(0.613, 0.43))
+  const restore = props.getByRole('button', { name: '恢复隐藏面' })
+  await restore.waitFor()
+  await side('拆成部件')
+  await props.getByLabel('选取半径').fill('45')
+  await page.mouse.click(...xy(0.5, 0.185))
+  const parts = props.getByLabel('修形部件')
+  await parts.selectOption('0')
+  await side('恢复隐藏面')
+  assert.equal(await restore.count(), 0)
+  assert.equal(await parts.locator('option').count(), 2)
 })

@@ -145,7 +145,7 @@ func agentToolDefinitions() []agentToolDefinition {
 		"x": num("水平偏移相对裁片宽度，-1 到 1"), "y": num("向下偏移相对高度，-1 到 1"), "z": num("朝镜头偏移相对短边，-1.5 到 1.5"),
 		"scale": num("整体倍率 0.02 到 2.5"), "width": num("宽度倍率 0.05 到 2.5"), "height": num("高度倍率 0.05 到 2.5"), "depth": num("厚度倍率 0.01 到 3"),
 		"yaw": num("左右转动角度"), "pitch": num("俯仰角度"), "roll": num("画面角度"),
-		"pin":   list(num("局部控制点 [x,y,dx,dy,dz,radius]。xy 为裁片内比例，增量 -1 到 1，半径 0.02 到 1")),
+		"pin":   list(num("局部控制点 [x,y,dx,dy,dz,radius]。相对当前主体裁片左上角，xy 和平移按宽高，深度按短边，增量 -1 到 1，半径按长边 0.02 到 1")),
 		"fixed": flag("固定点不位移且阻止周边变形，配合 pin 使用"), "pinIndex": num("改动现有控制点，从 1 开始，省略则新增"), "removePin": num("移除指定控制点，从 1 开始"),
 		"fusion": str("表面策略，自适应、贴图、模型结构、手动、纯网格", "auto", "photo", "model", "manual", "mesh"),
 		"detail": num("局部细节强度 0 到 2"), "detailScale": num("分离尺度 0.25 到 4"), "spatial": flag("使用模型受光位置，与深度遮挡独立"),

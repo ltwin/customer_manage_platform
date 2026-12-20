@@ -230,7 +230,7 @@ export function ProxyInspector({ c }: Props) {
               恢复隐藏面
             </button>
           )}
-          <small>按原片坐标操作，会穿透整个部件。拆分前请确认要保留的部分。</small>
+          <small>可直接刷选紫色超出区域。会穿透前后面，拆分后可在原部件恢复隐藏面。</small>
         </details>
         {paired && (
           <div className="px-cluster">

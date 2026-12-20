@@ -185,7 +185,12 @@ export function useComposition(opts: Options) {
   const [radius, setRadius] = useState(3)
   const [mask, setMask] = useState<MaskEdit>()
   const [subjectPanel, setSubjectPanel] = useState<{ ids: string[]; tab: SubjectTab }>()
-  const [review, setReview] = useState<{ base: Composition; document: Composition; label: string }>()
+  const [review, setReview] = useState<{
+    base: Composition
+    document: Composition
+    label: string
+    returnMode?: ViewMode
+  }>()
   const subjectTab =
     inspector &&
     subjectPanel &&
@@ -359,6 +364,7 @@ export function useComposition(opts: Options) {
     })
   }
   function end() {
+    if (reviewing?.returnMode) setMode(reviewing.returnMode)
     setWorkspace(undefined)
     setReview(undefined)
     setDraw(undefined)
@@ -648,12 +654,15 @@ export function useComposition(opts: Options) {
     if (previous.fitted) image.fitted = refitMask(previous, next, o)
     return image
   }
-  async function fromLayer(id: string, name: string) {
+  async function fromLayer(id: string, name: string, isolate = false) {
     if (!link?.captureLayer) return
     setBusy('读取图层…')
     try {
       const asset = await readLayer(id, name)
-      if (mounted.current) addElement([elementImage(asset)])
+      if (mounted.current) {
+        if (isolate) extract(asset, undefined, false)
+        else addElement([elementImage(asset)])
+      }
     } catch (err) {
       fail(err)
     } finally {

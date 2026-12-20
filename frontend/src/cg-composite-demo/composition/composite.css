@@ -719,3 +719,77 @@
   min-height: 20px;
   padding: 2px;
 }
+.cx .cx-extract > .cx-pop > button {
+  padding-inline: 7px;
+  gap: 4px;
+  color: var(--glow);
+  border-left-color: #404950;
+}
+.cx-extract .cx-dropdown {
+  min-width: 245px;
+  left: -80px;
+}
+.cx-extract .cx-source-layer {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.cx-extract .cx-source-layer button:first-child {
+  min-width: 0;
+  flex: 1;
+}
+.cx .cx-source-layer button:last-child {
+  width: auto;
+  color: var(--glow);
+}
+.cx-mask .px-cuts {
+  width: min(630px, 100%);
+  gap: 6px 8px;
+  padding: 8px 10px;
+  justify-content: center;
+}
+.px-review {
+  display: flex;
+  align-items: center;
+  flex: 1 0 100%;
+  gap: 8px;
+  min-width: 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #363f47;
+}
+.cx .px-review button {
+  padding: 3px 5px;
+  min-height: 25px;
+}
+.cx .px-review .px-queue > div {
+  padding: 1px;
+  gap: 0;
+}
+.px-queue b {
+  font-weight: 500;
+  font-size: 10px;
+  color: #bcc9d5;
+}
+.px-queue > div[data-active='true'] {
+  background: var(--g);
+  border-color: #528e80;
+}
+.cx .px-queue button[aria-pressed='true']:disabled {
+  opacity: 1;
+}
+.cx .px-queue img {
+  width: 21px;
+  height: 21px;
+}
+.cx .px-assigned {
+  font-size: 11px;
+  flex: 1;
+  max-width: 160px;
+  min-width: 95px;
+}
+.cx .px-review .cx-segment {
+  flex-shrink: 0;
+}
+.cx .px-cuts > label {
+  white-space: nowrap;
+}

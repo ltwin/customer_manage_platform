@@ -12,6 +12,9 @@ export type ModelAsset = {
   points: Float32Array
   indices: Uint32Array
   source: 'file' | 'tripo' | 'sample' | 'basic'
+  // Original vertex/face identities survive compaction. Do not weld a
+  // hard edge or give an already detached triangle to two parts.
+  topology?: { root: ModelAsset; vertices: Uint32Array; faces: Uint32Array }
   provenance?: { taskId: string; credits?: number }
 }
 export type Handle = {
@@ -49,6 +52,8 @@ export type Part = {
   shade?: boolean
   block?: boolean
   original?: ModelAsset
+  // Bind to the undivided support even when this piece no longer touches it.
+  seatFrom?: Part
 }
 export const modes = {
   auto: '自适应',

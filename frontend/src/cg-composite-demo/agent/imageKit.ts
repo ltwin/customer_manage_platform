@@ -97,6 +97,16 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
   }
   return {
     ready: () => args.ready && !!args.revision && !!args.sessionRef.current && !p.busyCommit,
+    editVersion: JSON.stringify([
+      args.revision,
+      args.bridge?.autoSync,
+      p.links.map((l) => [l.id, l.mode]),
+      host.token(args.selection),
+      host.token(holdout),
+      host.token(workspace.bindings),
+      workspace.current,
+      chosen,
+    ]),
     version: JSON.stringify([
       args.revision,
       args.bridge?.autoSync,

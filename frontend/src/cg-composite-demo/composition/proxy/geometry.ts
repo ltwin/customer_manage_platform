@@ -4,7 +4,7 @@ import { worldOf } from '../../../creative-scene/state/world.ts'
 import type { ElementImage, Entry } from '../document.ts'
 import { elementGeometry } from '../geometry.ts'
 import { mappedPoints } from './match.ts'
-import type { Part, Rig } from './model.ts'
+import type { Part, Rig, ModelAsset } from './model.ts'
 
 export function activeRig(e: Entry) {
   const s = e.subject
@@ -91,32 +91,43 @@ export function buildMesh(image: ElementImage, rig: Rig, card: BufferGeometry) {
   let offset = 0,
     k = 0
   const p = new Vector3()
-  for (const part of parts) {
-    const values = mappedPoints(part, image.bounds)
-    // The card foot is the *visible* contact in the plate. Centering the
-    // solid there leaves its near edge in mid-air and its rear below the
-    // receiver. Find the front of the lowest band in the object's actual
-    // Y-up frame (including roll and contact registration), then seat the
-    // back on local Y=0. Floating parts retain their independent offset.
+  const anchors = new Map<Part, { seated: boolean; anchor: number }>()
+  // The binding eye and support are shared by all pieces of a split, even
+  // if a caster is rendered alone or some siblings are hidden.
+  function support(base: Part) {
+    const prior = anchors.get(base)
+    if (prior) return prior
+    const values = mappedPoints(base, image.bounds)
     let minimum = Infinity
-    for (let i = 0; i < values.length; i += 3) {
-      sample(values[i], values[i + 1], p).toArray(positions, offset + i)
-      minimum = Math.min(minimum, p.y)
-    }
-    const seated =
-      rig.grounded && Math.abs(minimum) < 0.075 * unit && eye && eye.y > 0 && distance > unit * 0.1
+    for (let i = 0; i < values.length; i += 3)
+      minimum = Math.min(minimum, sample(values[i], values[i + 1], p).y)
+    const seated = !!(
+      rig.grounded &&
+      Math.abs(minimum) < 0.075 * unit &&
+      eye &&
+      eye.y > 0 &&
+      distance > unit * 0.1
+    )
     let anchor = 0
     if (seated) {
       const shift =
-        (part.pose.z * Math.min(part.bounds.width, part.bounds.height)) /
+        (base.pose.z * Math.min(base.bounds.width, base.bounds.height)) /
         Math.min(image.bounds.width, image.bounds.height)
-      for (let i = 0; i < values.length; i += 3) {
-        if (positions[offset + i + 1] <= minimum + 0.018 * unit)
+      for (let i = 0; i < values.length; i += 3)
+        if (sample(values[i], values[i + 1], p).y <= minimum + 0.018 * unit)
           anchor = Math.max(anchor, values[i + 2] - shift)
-      }
     }
+    const result = { seated, anchor }
+    anchors.set(base, result)
+    return result
+  }
+  const seams = new Map<ModelAsset, Int32Array>()
+  for (const part of parts) {
+    const base = part.seatFrom ?? part
+    const { seated, anchor } = support(base)
+    const values = mappedPoints(part, image.bounds)
     for (let i = 0; i < values.length; i += 3) {
-      p.fromArray(positions, offset + i)
+      sample(values[i], values[i + 1], p)
       const z = unit * (values[i + 2] - anchor)
       // Fixed bind eye in the owner's local frame. A light/camera move
       // never causes the physical caster to swivel with it.
@@ -125,7 +136,29 @@ export function buildMesh(image: ElementImage, rig: Rig, card: BufferGeometry) {
       if (seated && p.y < 0) p.y = 0
       p.toArray(positions, offset + i)
     }
-    for (const index of part.asset.indices) indices[k++] = index + offset / 3
+    // Reuse the original shared vertex at an untouched cut. Independent
+    // parts, hard edges and vertices moved apart retain separate normals.
+    const topology = part.asset.topology
+    if (topology && part.seatFrom) {
+      let table = seams.get(topology.root)
+      if (!table) {
+        table = new Int32Array(topology.root.points.length / 3).fill(-1)
+        seams.set(topology.root, table)
+      }
+      for (const index of part.asset.indices) {
+        const v = index + offset / 3
+        const source = topology.vertices[index]
+        const other = table[source]
+        if (other === -1) table[source] = v
+        indices[k++] =
+          other >= 0 &&
+          positions[other * 3] === positions[v * 3] &&
+          positions[other * 3 + 1] === positions[v * 3 + 1] &&
+          positions[other * 3 + 2] === positions[v * 3 + 2]
+            ? other
+            : v
+      }
+    } else for (const index of part.asset.indices) indices[k++] = index + offset / 3
     offset += values.length
   }
   const geometry = new BufferGeometry()

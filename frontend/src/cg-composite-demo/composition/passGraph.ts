@@ -55,7 +55,14 @@ function geometryKey(e: Entry, channel: 'cast' | 'shade' | 'block') {
       rig.grounded,
       rig.parts
         .filter((p) => p.enabled && p[channel] !== false)
-        .map(({ asset, bounds, basis, pose, pins }) => [handle(asset), bounds, basis, pose, pins]),
+        .map(({ asset, bounds, basis, pose, pins, seatFrom }) => [
+          handle(asset),
+          bounds,
+          basis,
+          pose,
+          pins,
+          handle(seatFrom),
+        ]),
     ]
   )
 }

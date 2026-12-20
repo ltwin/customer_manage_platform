@@ -1,6 +1,8 @@
-import { useLayoutEffect, useRef, useState, type PointerEvent, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type KeyboardEvent } from 'react'
 import {
   Check,
+  ArrowLeft,
+  ArrowRight,
   Eraser,
   PenLine,
   RotateCcw,
@@ -16,7 +18,7 @@ import type { Pt } from '../camera/match.ts'
 import { newCanvas } from '../shotImages.ts'
 import type { MaskEdit } from './useComposition.ts'
 import type { ElementImage, Stroke } from './document.ts'
-import { cutoutThumb, separate, type Cutout } from './instances.ts'
+import { assignedMask, cutoutThumb, separate, type Cutout } from './instances.ts'
 import { elementImage, predictMask } from './media.ts'
 
 type Tool = 'point' | 'box' | 'brush' | 'erase'
@@ -69,6 +71,9 @@ export function AssetMask({ edit, onApply, close }: Props) {
   const redo = useRef<Action[]>([])
   const [operation, setOperation] = useState<'new' | 'add' | 'subtract'>('new')
   const [queue, store] = useState<(Cutout & { thumb: string })[]>([])
+  const [slot, place] = useState<number>()
+  const position = Math.min(slot ?? queue.length, queue.length)
+  const [compare, showOverlap] = useState(false)
   const [initial, setInitial] = useState(edit.initial)
   const [frontFirst, resolveOverlap] = useState(false)
   const [name, rename] = useState('')
@@ -160,27 +165,48 @@ export function AssetMask({ edit, onApply, close }: Props) {
     e.preventDefault()
     e.stopPropagation()
   }
+  const previewScale = Math.min(1, Math.min(4096, 1400 * view.zoom) / Math.max(src.width, src.height))
+  const covered = useMemo(() => {
+    if (!frontFirst || !position) return
+    const out = newCanvas(
+      Math.max(1, Math.round(src.width * previewScale)),
+      Math.max(1, Math.round(src.height * previewScale)),
+    )
+    const ctx = out.getContext('2d')!
+    for (const item of queue.slice(0, position)) ctx.drawImage(item.mask, 0, 0, out.width, out.height)
+    return out
+  }, [frontFirst, position, queue, src, previewScale])
   useLayoutEffect(() => {
     const canvas = c.current
     if (!canvas) return
-    const mask = paintMask(
-      { ...edit, initial },
-      steps,
-      Math.min(1, Math.min(4096, 1400 * view.zoom) / Math.max(src.width, src.height)),
-    )
+    const mask = paintMask({ ...edit, initial }, steps, previewScale)
     const { width: w, height: h } = mask
     canvas.width = w
     canvas.height = h
     const ctx = canvas.getContext('2d')!
     ctx.drawImage(src, 0, 0, w, h)
     ctx.globalCompositeOperation = 'destination-in'
-    ctx.drawImage(mask, 0, 0)
+    const assigned = covered ? assignedMask(mask, covered) : mask
+    ctx.drawImage(assigned, 0, 0)
+    if (compare && queue.length) {
+      const overlay = newCanvas(w, h),
+        o = overlay.getContext('2d')!
+      for (const item of queue) o.drawImage(item.mask, 0, 0, w, h)
+      o.globalCompositeOperation = 'destination-in'
+      o.drawImage(mask, 0, 0)
+      o.drawImage(src, 0, 0, w, h)
+      o.globalCompositeOperation = 'source-in'
+      o.fillStyle = '#ff9055be'
+      o.fillRect(0, 0, w, h)
+      ctx.globalCompositeOperation = 'source-over'
+      ctx.drawImage(overlay, 0, 0)
+    }
     if (ghost) {
       ctx.globalCompositeOperation = 'destination-over'
       ctx.globalAlpha = steps.length || edit.image || initial ? 0.36 : 0.9
       ctx.drawImage(src, 0, 0, w, h)
     }
-  }, [edit, initial, steps, src, ghost, view.zoom])
+  }, [edit, initial, steps, src, ghost, previewScale, covered, queue, compare])
   async function infer(pt?: Pt, add = false, subtract = false) {
     if (busy) return
     const ctrl = new AbortController()
@@ -232,28 +258,63 @@ export function AssetMask({ edit, onApply, close }: Props) {
     }
   }
   const hasSelection = !!(initial || steps.length || edit.image)
-  function take() {
+  useLayoutEffect(() => {
+    root.current
+      ?.querySelector('.px-queue [data-active=true]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [position, queue, hasSelection])
+  function take(): Cutout {
     return { mask: paintMask({ ...edit, initial }, steps, 1), name }
   }
-  function keep() {
+  function withCurrent<T extends Cutout>(item: T, items: T[]) {
+    const list = items.slice()
+    list.splice(position, 0, item)
+    return list
+  }
+  function saved() {
+    const item = take()
+    return { ...item, thumb: cutoutThumb(elementImage(edit.source, item.mask)) }
+  }
+  function activate(index?: number) {
     try {
-      const item = take()
-      const thumb = cutoutThumb(elementImage(edit.source, item.mask))
-      store([...queue, { ...item, thumb }])
-      setInitial(undefined)
-      rename('')
+      const list = hasSelection ? withCurrent(saved(), queue) : queue.slice()
+      const item = index === undefined ? undefined : list.splice(index, 1)[0]
+      store(list)
+      place(item ? index : undefined)
+      setInitial(item?.mask)
+      rename(item?.name ?? '')
       setSteps([])
-      setOperation('new')
-      if (tool === 'erase') setTool('point')
+      setOperation(item ? 'add' : 'new')
+      if (tool === 'erase' && !item) setTool('point')
       redo.current = []
+      if (!list.length || !item) showOverlap(false)
       setError('')
     } catch {
-      setError('先选中一个完整主体')
+      setError('当前蒙版为空，请先补画或撤销')
     }
   }
+  function remove(i: number) {
+    if (i === position && hasSelection) {
+      setInitial(undefined)
+      showOverlap(false)
+      setSteps([])
+      rename('')
+      setOperation('new')
+      place(undefined)
+      redo.current = []
+    } else {
+      const target = i > position && hasSelection ? i - 1 : i
+      store(queue.filter((_, j) => j !== target))
+      place(hasSelection ? position - Number(i < position) : undefined)
+      if (queue.length === 1) showOverlap(false)
+    }
+    setError('')
+  }
+  const items: ((Cutout & { thumb: string }) | undefined)[] = queue.slice()
+  if (hasSelection) items.splice(position, 0, undefined)
   function done() {
     try {
-      const images = separate(edit.source, [...queue, ...(hasSelection ? [take()] : [])], frontFirst)
+      const images = separate(edit.source, hasSelection ? withCurrent(take(), queue) : queue, frontFirst)
       if (!images.length) throw Error('请先选出主体')
       onApply(
         images.map((image) => ({ ...image, floating: placement === 'floating' })),
@@ -380,20 +441,60 @@ export function AssetMask({ edit, onApply, close }: Props) {
       {!edit.id && (
         <div className="px-cuts">
           {!!queue.length && (
-            <div className="px-queue">
-              {queue.map((item, i) => (
-                <div key={i}>
-                  <img src={item.thumb} alt="" />
-                  <span title={item.name}>{item.name || '主体 ' + (i + 1)}</span>
-                  <button
-                    disabled={busy}
-                    aria-label={'移除待添加主体 ' + (i + 1)}
-                    onClick={() => store(queue.filter((_, j) => i !== j))}
-                  >
-                    <X />
-                  </button>
-                </div>
-              ))}
+            <div className="px-review">
+              <div className="px-queue" role="group" aria-label="主体顺序">
+                {items.map((item, i) => {
+                  const title = (item ? item.name : name) || '主体 ' + (i + 1)
+                  return (
+                    <div key={i} data-active={!item}>
+                      <button
+                        disabled={busy || !item}
+                        aria-label={'修整主体 ' + (i + 1) + ' · ' + title}
+                        aria-pressed={!item}
+                        title={item ? '回选并修整 ' + title : '正在编辑 ' + title}
+                        onClick={() => activate(i)}
+                      >
+                        <b>{i + 1}</b>
+                        {item && <img src={item.thumb} alt="" />}
+                        <span>{title}</span>
+                      </button>
+                      <button
+                        disabled={busy}
+                        aria-label={'移除待添加主体 ' + (i + 1)}
+                        onClick={() => remove(i)}
+                      >
+                        <X />
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+              <div className="cx-segment">
+                <button
+                  aria-label="当前主体前移"
+                  title="当前主体前移"
+                  disabled={!hasSelection || busy || !position}
+                  onClick={() => place(position - 1)}
+                >
+                  <ArrowLeft />
+                </button>
+                <button
+                  aria-label="当前主体后移"
+                  title="当前主体后移"
+                  disabled={!hasSelection || busy || position >= queue.length}
+                  onClick={() => place(position + 1)}
+                >
+                  <ArrowRight />
+                </button>
+              </div>
+              <button
+                disabled={!hasSelection}
+                aria-pressed={compare}
+                onClick={() => showOverlap(!compare)}
+                title="橙色标出当前蒙版和其他蒙版重叠的区域"
+              >
+                检查重叠
+              </button>
             </div>
           )}
           <input
@@ -402,9 +503,9 @@ export function AssetMask({ edit, onApply, close }: Props) {
             aria-label="当前主体名称"
             value={name}
             onChange={(e) => rename(e.target.value)}
-            placeholder={queue.length ? '主体 ' + (queue.length + 1) : '主体名称（可选）'}
+            placeholder={queue.length ? '主体 ' + (position + 1) : '主体名称（可选）'}
           />
-          <button disabled={busy || !hasSelection} onClick={keep}>
+          <button disabled={busy || !hasSelection} onClick={() => activate()}>
             <Plus />
             保留并选下一个
           </button>
@@ -413,10 +514,26 @@ export function AssetMask({ edit, onApply, close }: Props) {
               <input
                 type="checkbox"
                 checked={frontFirst}
-                onChange={(ev) => resolveOverlap(ev.target.checked)}
+                onChange={(ev) => {
+                  showOverlap(false)
+                  resolveOverlap(ev.target.checked)
+                }}
               />
               重叠处前者优先
             </label>
+          )}
+          {!!queue.length && (
+            <small className="px-assigned">
+              {compare
+                ? '橙色为重叠区域'
+                : !hasSelection
+                  ? '继续框选或回选主体'
+                  : frontFirst
+                    ? position
+                      ? '已扣除前 ' + position + ' 项重叠区域'
+                      : '第一项优先保留'
+                    : '保留各自蒙版'}
+            </small>
           )}
         </div>
       )}
@@ -436,9 +553,7 @@ export function AssetMask({ edit, onApply, close }: Props) {
           {busy
             ? '正在本机分割…'
             : error ||
-              (brush
-                ? '滚轮缩放 · 空格拖动 · [ ] 调笔刷'
-                : 'Shift 加选 · Alt 减选 · 滚轮缩放 · 首次点选下载约 6 MB 模型')}
+              (brush ? '滚轮缩放 · 空格拖动 · [ ] 调笔刷' : 'Shift 加选 · Alt 减选 · 首次点选下载约 6 MB')}
         </span>
         {!edit.id && (
           <select value={placement} aria-label="放置方式" onChange={(e) => setPlacement(e.target.value)}>

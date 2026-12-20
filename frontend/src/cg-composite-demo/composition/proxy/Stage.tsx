@@ -81,7 +81,7 @@ export function ProxyStage({ c, box, preview, draft, children }: Props) {
   )
   function onCard(screen: Pt) {
     const hit = c.imagePoint(screen)
-    if (hit || brush) return hit
+    if (hit || isBrush(tool)) return hit
     // A silhouette handle often ends up just outside the rectangular cutout.
     // Invert the registered surface's extrapolation near the boundary.
     let uv = { ...center }
@@ -100,7 +100,7 @@ export function ProxyStage({ c, box, preview, draft, children }: Props) {
         y: uv.y + (0.001 * ((screen.y - a.y) * x - (screen.x - a.x) * y)) / det,
       }
     }
-    if (Math.max(Math.abs(uv.x - 0.5), Math.abs(uv.y - 0.5)) > 0.85) return
+    if (!cutting && Math.max(Math.abs(uv.x - 0.5), Math.abs(uv.y - 0.5)) > 0.85) return
     const mapped = project(uv)
     if (Math.hypot(mapped.x - screen.x, mapped.y - screen.y) < 0.001) return uv
   }

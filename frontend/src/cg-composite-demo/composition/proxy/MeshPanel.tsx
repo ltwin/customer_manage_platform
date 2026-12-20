@@ -211,24 +211,170 @@ function ModelControls({
       '管理几何代理',
     )
   }
-  function toggle(i: number, only = false) {
-    const next = parts.map((p, j) =>
-      only ? { ...p, enabled: i === j } : i === j ? { ...p, enabled: !p.enabled } : p,
-    )
+  function toggle(i: number) {
+    const next = parts.map((p, j) => (i === j ? { ...p, enabled: !p.enabled } : p))
     change(next)
     pick(next[i].enabled ? i : next.findIndex((p) => p.enabled))
   }
+  function alone() {
+    const next = editSubject(e, {
+      rig: { ...rig, parts: parts.map((p, i) => ({ ...p, enabled: i === index })) },
+    })
+    c.show('guides')
+    c.setReview({
+      base: c.doc,
+      label: '仅部件 ' + (index + 1),
+      returnMode: c.mode,
+      document: { ...c.doc, entries: { ...c.doc.entries, [id]: next } },
+    })
+  }
+  const [target, setTarget] = useState(-1)
+  const swap = parts[target]?.enabled ? target : parts.findIndex((p) => p.enabled)
+  if (c.reviewing)
+    return (
+      <>
+        <div className="px-notice" role="status">
+          只看部件 {index + 1} · {active.asset.label}
+          <br />
+          当前为临时预览，其他部件的设置已保留。
+        </div>
+        <Inspect c={c} />
+        <button
+          className="cx-primary"
+          onClick={() => {
+            c.end()
+          }}
+        >
+          返回全部部件
+        </button>
+        <Alignment c={c} rig={c.reviewing.document.entries[id].subject!.rig!} index={index} />
+      </>
+    )
   const enabled = !!activeRig(e)
   return (
     <>
       <SourceRow c={c} source="mesh" detail />
+      <div className="cx-row sx-title">
+        <strong>{enabled ? count + ' 个部件启用' : '已保留 ' + parts.length + ' 个部件'}</strong>
+        <button onClick={() => c.openSubject('volume')}>投影范围 ›</button>
+      </div>
+      <div className="px-parts">
+        {parts.map((p, i) => (
+          <div key={i} className="cx-row" data-off={!p.enabled} data-chosen={enabled && index === i}>
+            {enabled && parts.length > 1 && (
+              <button
+                disabled={count === 1 && p.enabled}
+                title={count === 1 && p.enabled ? '请用上方开关停用整个模型' : '叠加或停用这个部件'}
+                aria-label={'叠加模型 ' + (i + 1)}
+                aria-pressed={p.enabled}
+                onClick={() => toggle(i)}
+              >
+                {p.enabled ? <Eye /> : <EyeOff />}
+              </button>
+            )}
+            <button
+              className="px-name"
+              title={p.asset.label}
+              disabled={!enabled || parts.length === 1}
+              onClick={() => pick(i)}
+              aria-label={'选择部件 ' + (i + 1) + ' · ' + p.asset.label}
+              aria-pressed={enabled && index === i}
+            >
+              <span>
+                {i + 1} · {p.asset.label}
+              </span>
+              <small>{Math.round(p.asset.indices.length / 300) / 10}k</small>
+            </button>
+            <button
+              title={p.locked ? '解锁后可修改部件形状' : '锁定形状，防止手动或助手误改'}
+              aria-label={(p.locked ? '解锁部件 ' : '锁定部件 ') + (i + 1)}
+              aria-pressed={!!p.locked}
+              onClick={() => change(parts.map((q, j) => (j === i ? { ...q, locked: !q.locked } : q)))}
+            >
+              {p.locked ? <LockKeyhole /> : <LockKeyholeOpen />}
+            </button>
+            {p.asset.file && (
+              <button
+                aria-label={'保存模型 ' + (i + 1)}
+                title="保存原始 GLB"
+                onClick={() => saveModel(p.asset.file!, p.asset.label)}
+              >
+                <Download />
+              </button>
+            )}
+            <button
+              disabled={p.locked}
+              aria-label={'移除模型 ' + (i + 1)}
+              onClick={() => {
+                const remaining = parts.filter((_, j) => j !== i)
+                if (remaining.length && !remaining.some((part) => part.enabled))
+                  remaining[0] = { ...remaining[0], enabled: true }
+                change(remaining)
+                pick(remaining.findIndex((part) => part.enabled))
+              }}
+            >
+              <Trash2 />
+            </button>
+          </div>
+        ))}
+      </div>
+      {enabled && parts.length > 1 && (
+        <div className="px-part-actions">
+          <div className="cx-row">
+            <span>
+              部件 {index + 1} · {active.enabled ? '已启用' : '已停用'}
+            </span>
+            <button onClick={alone}>
+              <Eye />
+              只看此件
+            </button>
+            {!active.enabled && <button onClick={() => toggle(index)}>启用此件</button>}
+          </div>
+          {!active.enabled && (
+            <details>
+              <summary>切换版本</summary>
+              <label>
+                替换
+                <select
+                  aria-label="替换目标"
+                  value={swap}
+                  onChange={(ev) => setTarget(Number(ev.target.value))}
+                >
+                  {parts.map(
+                    (p, i) =>
+                      p.enabled && (
+                        <option key={i} value={i}>
+                          部件 {i + 1} · {p.asset.label}
+                        </option>
+                      ),
+                  )}
+                </select>
+              </label>
+              <small>
+                仅停用部件 {swap + 1} 并启用部件 {index + 1}，其他部件保持原样。
+              </small>
+              <button
+                disabled={parts[swap]?.locked}
+                title={parts[swap]?.locked ? '请先解锁替换目标' : undefined}
+                onClick={() =>
+                  change(
+                    parts.map((p, i) => (i === index || i === swap ? { ...p, enabled: i === index } : p)),
+                  )
+                }
+              >
+                确认切换版本
+              </button>
+            </details>
+          )}
+        </div>
+      )}
       {enabled ? (
         <>
           <Inspect c={c} />
           <button
             className="px-edit"
-            disabled={active?.locked}
-            title={active?.locked ? '先解锁当前部件' : undefined}
+            disabled={active?.locked || !active.enabled}
+            title={!active.enabled ? '启用当前部件即可修形' : active?.locked ? '先解锁当前部件' : undefined}
             onClick={() => c.editProxy('warp', index)}
           >
             <MousePointer2 />
@@ -282,72 +428,8 @@ function ModelControls({
           ，受光法线使用{normalBalance(e).source}。
         </p>
       )}
-      <div className="cx-row sx-title">
-        <strong>{enabled ? count + ' 个部件启用' : '已保留 ' + parts.length + ' 个部件'}</strong>
-        <button onClick={() => c.openSubject('volume')}>投影范围 ›</button>
-      </div>
-      <div className="px-parts">
-        {parts.map((p, i) => (
-          <div key={i} className="cx-row">
-            {enabled && parts.length > 1 && (
-              <button
-                disabled={count === 1 && p.enabled}
-                title={count === 1 && p.enabled ? '请用上方开关停用整个模型' : '叠加或停用这个部件'}
-                aria-label={'叠加模型 ' + (i + 1)}
-                aria-pressed={p.enabled}
-                onClick={() => toggle(i)}
-              >
-                {p.enabled ? <Eye /> : <EyeOff />}
-              </button>
-            )}
-            <button
-              className="px-name"
-              title={p.asset.label}
-              disabled={!enabled || parts.length === 1}
-              onClick={() => (p.enabled ? pick(i) : toggle(i, true))}
-              aria-pressed={enabled && index === i}
-            >
-              <span>{p.asset.label}</span>
-              <small>{Math.round(p.asset.indices.length / 300) / 10}k</small>
-            </button>
-            <button
-              title={p.locked ? '解锁后可修改部件形状' : '锁定形状，防止手动或助手误改'}
-              aria-label={(p.locked ? '解锁部件 ' : '锁定部件 ') + (i + 1)}
-              aria-pressed={!!p.locked}
-              onClick={() => change(parts.map((q, j) => (j === i ? { ...q, locked: !q.locked } : q)))}
-            >
-              {p.locked ? <LockKeyhole /> : <LockKeyholeOpen />}
-            </button>
-            {p.asset.file && (
-              <button
-                aria-label={'保存模型 ' + (i + 1)}
-                title="保存原始 GLB"
-                onClick={() => saveModel(p.asset.file!, p.asset.label)}
-              >
-                <Download />
-              </button>
-            )}
-            <button
-              disabled={p.locked}
-              aria-label={'移除模型 ' + (i + 1)}
-              onClick={() => {
-                const remaining = parts.filter((_, j) => j !== i)
-                if (remaining.length && !remaining.some((part) => part.enabled))
-                  remaining[0] = { ...remaining[0], enabled: true }
-                change(remaining)
-                pick(remaining.findIndex((part) => part.enabled))
-              }}
-            >
-              <Trash2 />
-            </button>
-          </div>
-        ))}
-      </div>
-      {enabled && parts.length > 1 && (
-        <small>点名称切换版本，点眼睛叠加部件。匹配和控制点只修改所选部件。</small>
-      )}
       <Status key={active?.asset.provenance?.taskId} ticket={active?.asset.provenance} />
-      {enabled && active && (
+      {enabled && active?.enabled && (
         <>
           <label className="cx-check" title="将底部前缘对到主体的支撑点，防止后缘穿过支撑面">
             <input
@@ -358,6 +440,17 @@ function ModelControls({
             />
             贴合支撑面
           </label>
+          {rig.grounded && active.seatFrom && !active.locked && (
+            <div className="px-support">
+              <small>沿用原来的贴地位置</small>
+              <button
+                title="仅按当前部件的形状重算支撑，可撤销"
+                onClick={() => change(parts.map((p, i) => (i === index ? { ...p, seatFrom: undefined } : p)))}
+              >
+                单独重算贴地
+              </button>
+            </div>
+          )}
           {active.locked && <small>部件形状已锁定。仍可试灯和检查匹配。</small>}
           <Alignment key={index} c={c} rig={rig} index={index} editable={!active.locked} />
           <Solids c={c} after={pick} />
@@ -393,7 +486,7 @@ export function MeshPanel({ c }: Props) {
     if (waitingViews) setAdding(true)
   }, [waitingViews])
   const [error, fail] = useState('')
-  const index = rig?.parts[chosen]?.enabled ? chosen : (rig?.parts.findLastIndex((p) => p.enabled) ?? -1)
+  const index = rig?.parts[chosen] ? chosen : (rig?.parts.findLastIndex((p) => p.enabled) ?? -1)
   const status = draft?.status ?? 'idle'
   const fresh = !draft || currentDraft(draft, e)
   const start = useRef<HTMLDivElement>(null)
@@ -487,10 +580,12 @@ export function MeshPanel({ c }: Props) {
       ) : !adding && rig ? (
         <>
           <ModelControls {...{ c, rig, index, pick }} />
-          <button className="cx-wide" onClick={() => setAdding(true)}>
-            <Plus />
-            添加部件或新版本
-          </button>
+          {!c.reviewing && (
+            <button className="cx-wide" onClick={() => setAdding(true)}>
+              <Plus />
+              添加部件或新版本
+            </button>
+          )}
         </>
       ) : (
         <>

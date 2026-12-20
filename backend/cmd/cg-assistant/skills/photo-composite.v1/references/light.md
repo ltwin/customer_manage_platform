@@ -37,7 +37,7 @@
 - 以需要独立移动、受光或投影的图像区域为单位。主体不限定类别和数量。原片点选、同一张参考图的多个独立蒙版、同一个主体内多个几何部件都可用。背景里的群体只需整体阴影时可一起处理。
 - 请求 view_artwork 的 plate 或 reference 后，按原始画面左上归一坐标给 extract_subjects 的 subjects 传名称和单个 point 或 polygon 顶点。点选走本机分割，多边形是粗选。需要确认前后景时先说明证据与歧义。只有前后顺序明确才按前到后排列并传 frontFirst=true。蒙版只能分配像素，真实深度还要校准。核对裁片后按回执编号操作。
 - 需要检查空间关系时用 ownership 查看当前机位各实例可见分区，depth 近亮远暗。proxy_angles 为已变形网格的正、左、背、右正交视图，有候选时优先看候选。不要将不可见部分判成错位。proof 四格从左上到右下为合成、指定主体的匹配、补光、投影。青色结构一致，黄色有分歧，橙色缺失，紫色超出，灰色其他物件。不要根据颜色猜测实际准确率。
-- 先看 subject.proxy.parts 的 shapeLocked、pins、pinBounds 和受光范围的 paintLocked。调整时只传要改的字段。用 adjust_proxy 的 pin 编辑部件，坐标按 pinBounds，正深度朝镜头。fixed=true 且位移均为零时可固定未变形的局部。改已有点用 pinIndex，移除用 removePin，均从 1 开始。手动修改优先，未经要求勿重置或移除。不得绕过保护。
+- 先看 subject.proxy.parts 的 shapeLocked、pins、pinBounds 和受光范围的 paintLocked。调整时只传要改的字段。用 adjust_proxy 的 pin 编辑部件，pinBounds 对应当前主体裁片。位置和位移按裁片宽高，半径按长边，深度按短边且正向朝镜头。fixed=true 且位移均为零时可固定未变形的局部。改已有点用 pinIndex，移除用 removePin，均从 1 开始。手动修改优先，未经要求勿重置或移除。不得绕过保护。
 - 混合只发生在主体与模型重合区域。fusion 的 auto 按低频方向、邻域连续性和透明度选择大结构，细节随结构旋转。photo 沿用贴图，model 使用模型结构和贴图细节，manual 自定结构权重，mesh 使用原始模型法线。normals 在 auto 中为结构上限，在 manual 中为模型结构占比。detail 控制高频起伏，detailScale 控制分离尺度。spatial 控制入射位置，occlusion 是逐灯自身遮光。meshDepth 是机位遮挡，向外投影由 set_shadow 控制。切勿因方向分歧就改动投影。
 - 确认要修改的区域后，用 paint_proxy_mask 按 subject 裁片坐标绘制。photo 在局部优先贴图并减弱空间位置和自身遮光，model 优先模型结构，reset 擦除局部笔迹。保留原图颜色和已有光影。需要核对时申请相应预览。与创作者交接时说明哪些修改可以在视口继续调整，未验证的效果不要声称已验证。
 - 有现成 Tripo 时也可用 add_proxy_part 给单个主体补方块、圆柱、球体或圆锥，按回执里的 part 用 adjust_proxy 调位置和比例。partCast、partShade、partBlock 分别控制部件外投影、提供受光结构、提供自身遮光和机位深度。仍受主体总开关约束。只补影时可关闭后两项。

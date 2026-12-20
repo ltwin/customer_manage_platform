@@ -51,6 +51,7 @@ uniform vec3 objectColor;
 uniform float structure;
 uniform float detailGain;
 uniform float detailScale;
+uniform bool photoMap;
 uniform bool hasBrush;
 uniform sampler2D brush;
 
@@ -171,7 +172,8 @@ void main(){
       vec3 target=direction(mix(base,large,weight),base);
       vec3 detail=scaleDetail(base,fine,detailGain);
       n=transport(detail,base,target);
-      if(fusionMode==4)n=direction(mix(hit.xyz,fine,preferPhoto),fine);
+      if(!photoMap)n=direction(mix(fine,hit.xyz,structure),fine);
+      else if(fusionMode==4)n=direction(mix(hit.xyz,fine,preferPhoto),fine);
     }
   }
   if(inspection==0){
@@ -283,10 +285,11 @@ export function fusionPass(
           inspection: { value: inspect ? Object.keys(inspections).indexOf(inspect) + 1 : 0 },
           focus: { value: focus },
           objectColor: { value: color },
-          fusionMode: { value: codes[rig?.fusion ?? 'auto'] },
+          fusionMode: { value: codes[channel?.normal === 'map' ? (rig?.fusion ?? 'auto') : 'manual'] },
           structure: { value: rig?.normals ?? 0 },
-          detailGain: { value: rig?.detail ?? 1 },
-          detailScale: { value: rig?.scale ?? 1 },
+          detailGain: { value: channel?.normal === 'map' ? (rig?.detail ?? 1) : 1 },
+          detailScale: { value: channel?.normal === 'map' ? (rig?.scale ?? 1) : 1 },
+          photoMap: { value: channel?.normal === 'map' },
           hasBrush: { value: !!strokes },
           brush: { value: strokes ? own(new T.CanvasTexture(strokes)) : null },
         },

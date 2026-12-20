@@ -4,7 +4,8 @@ import type { CompositionTools } from '../composition/useComposition.ts'
 import { directions, details, type Detail } from '../composition/proxy/cloud.ts'
 import { activeRig, enableModel, eyeFor, withPart } from '../composition/proxy/geometry.ts'
 import { fitModel } from '../composition/proxy/match.ts'
-import { checkPart, influence, putPin } from '../composition/proxy/edit.ts'
+import { checkPart, influence, putPin, remapHandle } from '../composition/proxy/edit.ts'
+import { repairProof } from '../composition/proxy/repairProof.ts'
 import { cutRegion, solids, solidPart, replacePart, type Solid } from '../composition/proxy/repair.ts'
 import { modes, type FusionMode } from '../composition/proxy/model.ts'
 import type { Pose, Rig } from '../composition/proxy/model.ts'
@@ -53,8 +54,8 @@ export function proxyContext(e: Entry, draft?: Draft) {
       partShade: p.shade !== false,
       partBlock: p.block !== false,
       hiddenFaces: p.original ? (p.original.indices.length - p.asset.indices.length) / 3 : 0,
-      pinBounds: p.bounds,
-      pins: p.pins,
+      pinBounds: e.image?.bounds ?? p.bounds,
+      pins: p.pins.map((pin) => remapHandle(pin, p.bounds, e.image?.bounds ?? p.bounds)),
     })),
     alternateViews: !!draft?.previousViews,
     views: directions.filter((k) => draft?.views[k]),
@@ -161,6 +162,7 @@ export function adjustProxy(e: Entry, a: Args, eye: Rig['eye']) {
         ...old,
         ...fitModel(old.asset, readSilhouette(e.image.pixels), e.image.bounds),
         enabled: old.enabled,
+        seatFrom: undefined,
       }
       if (rig.parts.some((q) => q.locked && q.enabled)) throw Error('其他部件已锁定，保留原匹配机位')
       next.eye = eye
@@ -170,17 +172,25 @@ export function adjustProxy(e: Entry, a: Args, eye: Rig['eye']) {
     if (a.pin !== undefined) {
       if (!Array.isArray(a.pin) || a.pin.length !== 6) throw Error('控制点需要 x, y, dx, dy, dz, radius')
       const v: Args = { ...a.pin }
-      const fixed = a.fixed === undefined ? false : bool(a, 'fixed')
       const i = a.pinIndex === undefined ? p.pins.length : number(a, 'pinIndex', 1, p.pins.length) - 1
-      p = putPin(p, i, {
-        fixed,
-        x: number(v, '0', 0, 1),
-        y: number(v, '1', 0, 1),
-        dx: number(v, '2', -1, 1),
-        dy: number(v, '3', -1, 1),
-        dz: number(v, '4', -1, 1),
-        radius: number(v, '5', 0.02, 1),
-      })
+      const fixed = a.fixed === undefined ? !!p.pins[i]?.fixed : bool(a, 'fixed')
+      p = putPin(
+        p,
+        i,
+        remapHandle(
+          {
+            fixed,
+            x: number(v, '0', 0, 1),
+            y: number(v, '1', 0, 1),
+            dx: number(v, '2', -1, 1),
+            dy: number(v, '3', -1, 1),
+            dz: number(v, '4', -1, 1),
+            radius: number(v, '5', 0.02, 1),
+          },
+          e.image.bounds,
+          p.bounds,
+        ),
+      )
       if (fixed && (p.pins[i].dx || p.pins[i].dy || p.pins[i].dz)) throw Error('固定点位移必须为零')
     }
     if (a.removePin !== undefined) p = putPin(p, number(a, 'removePin', 1, p.pins.length) - 1)
@@ -337,7 +347,7 @@ export async function proxyAction(
       action === 'restore'
         ? cutRegion(entry, index, action)
         : cutRegion(entry, index, action, (a.points as unknown[]).map(point), number(a, 'radius', 0.001, 0.5))
-    const diff = difference(next.subject!.rig!.parts, entry.image)
+    const diff = repairProof(c.objects.find((o) => o.id === id)!, entry, next, index, action)
     await session.confirm({
       title: '检查模型局部修改',
       detail:
@@ -345,8 +355,11 @@ export async function proxyAction(
         (index + 1) +
         ' · ' +
         { trim: '穿透隐藏', split: '穿透拆分', restore: '恢复隐藏面' }[action] +
-        '。按绑定视角同时处理前后面，可能产生开口。',
-      images: [{ src: diff.pixels.toDataURL(), label: '修正后的轮廓' }],
+        ' · ' +
+        diff.count.toLocaleString() +
+        ' 个三角面。橙色标出本次变更，灰色为其余区域。' +
+        (action === 'restore' ? '仅恢复该部件隐藏面。' : '穿透前后面，切口不自动封闭。'),
+      images: diff.images,
       options: ['采用这次修改'],
     })
     await session.beforeWrite()

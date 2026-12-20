@@ -42,6 +42,19 @@ export function pinSpace(p: Pt, from: Area, to: Area): Pt {
     y: (from.y + p.y * from.height - to.y) / to.height,
   }
 }
+// Tool coordinates always refer to the visible crop. The immutable pin
+// frame may be larger, offset or have a different aspect ratio.
+export function remapHandle(pin: Handle, from: Area, to: Area): Handle {
+  if (from === to) return pin
+  return {
+    ...pin,
+    ...pinSpace(pin, from, to),
+    dx: (pin.dx * from.width) / to.width,
+    dy: (pin.dy * from.height) / to.height,
+    dz: (pin.dz * Math.min(from.width, from.height)) / Math.min(to.width, to.height),
+    radius: (pin.radius * Math.max(from.width, from.height)) / Math.max(to.width, to.height),
+  }
+}
 export function partAt(r: Rig, index: number, part: Part) {
   const parts = r.parts.slice()
   parts[index] = part

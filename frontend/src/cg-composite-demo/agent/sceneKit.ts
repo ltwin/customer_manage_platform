@@ -334,6 +334,19 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
       lighting.group(alias)?.name ?? c.objects.find((o) => id(o.id) === alias)?.name ?? refs.title(alias),
     scope,
     version,
+    editVersion: JSON.stringify([
+      p.revision,
+      p.frame,
+      p.cameraId,
+      host.token(c.doc),
+      host.token(workspace.bindings),
+      bridge.match.locks,
+      match?.lens,
+      c.work,
+      !!c.mask,
+      !!c.draw,
+      p.readOnly,
+    ]),
     describe,
     picture: async (type, target) => {
       if (type === 'plate') return c.plate!.pixels

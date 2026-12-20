@@ -70,11 +70,60 @@ export function replacePart(entry: Entry, index: number, part: Part): Entry {
   const r = entry.subject?.rig
   if (!r || !r.parts[index]?.enabled) throw Error('请选择要回装的已启用部件')
   checkPart(r.parts[index])
+  // The work mesh already contains the user's Z translation. Factor it
+  // out of the baked vertices so the pose stays editable after a round trip.
+  const prev = r.parts[index]
+  const unit = (a: Area) => Math.min(a.width, a.height)
+  const z = (prev.pose.z * unit(prev.bounds)) / unit(part.bounds)
+  const basis = part.basis.slice()
+  basis[14] -= z
   const parts = r.parts.map((p, i) =>
-    i === index ? { ...part, cast: p.cast, shade: p.shade, block: p.block } : p,
+    i === index
+      ? {
+          ...part,
+          basis,
+          pose: { ...part.pose, z },
+          seatFrom: p.seatFrom ?? p,
+          cast: p.cast,
+          shade: p.shade,
+          block: p.block,
+        }
+      : p,
   )
   parts.push({ ...r.parts[index], enabled: false })
   return setRig(entry, { parts })
+}
+
+// Compact a subset while retaining stable IDs in the original indexed mesh.
+function subset(src: ModelAsset, keep: (face: number) => boolean, label = src.label): ModelAsset {
+  const root = src.topology?.root ?? src
+  const n = src.indices.length / 3
+  let count = 0
+  for (let i = 0; i < n; i++) if (keep(i)) count++
+  const faces = new Uint32Array(count)
+  const indices = new Uint32Array(count * 3)
+  const lookup = new Int32Array(src.points.length / 3).fill(-1)
+  let used = 0,
+    at = 0
+  for (let i = 0; i < n; i++) {
+    if (!keep(i)) continue
+    faces[at] = src.topology?.faces[i] ?? i
+    for (let j = 0; j < 3; j++) {
+      const v = src.indices[i * 3 + j]
+      if (lookup[v] < 0) lookup[v] = used++
+      indices[at * 3 + j] = lookup[v]
+    }
+    at++
+  }
+  const vertices = new Uint32Array(used)
+  const points = new Float32Array(used * 3)
+  for (let i = 0; i < lookup.length; i++) {
+    const j = lookup[i]
+    if (j < 0) continue
+    vertices[j] = src.topology?.vertices[i] ?? i
+    for (let k = 0; k < 3; k++) points[j * 3 + k] = src.points[i * 3 + k]
+  }
+  return { ...src, label, points, indices, topology: { root, faces, vertices } }
 }
 
 // Cut through the selected part along the binding view, including back
@@ -102,33 +151,23 @@ export function trimPart(
   }
   if (!count) throw Error('没有刷到当前部件的三角面，请检查部件或增大笔刷')
   if (count === selected.length) throw Error('选中了整个部件。请缩小范围，或直接关闭部件。')
-  function build(detach: boolean): Part {
-    const indices = new Uint32Array((detach ? count : selected.length - count) * 3)
-    const lookup = new Int32Array(src.points.length / 3).fill(-1)
-    let used = 0,
-      at = 0
-    for (let i = 0; i < selected.length; i++) {
-      if (!!selected[i] !== detach) continue
-      for (let k = 0; k < 3; k++) {
-        const v = src.indices[i * 3 + k]
-        if (lookup[v] < 0) lookup[v] = used++
-        indices[at++] = lookup[v]
-      }
-    }
-    const points = new Float32Array(used * 3)
-    for (let i = 0; i < lookup.length; i++) {
-      const j = lookup[i] * 3
-      if (j < 0) continue
-      for (let k = 0; k < 3; k++) points[j + k] = src.points[i * 3 + k]
-    }
-    const label = detach ? src.label + ' · 分件' : src.label
-    return {
-      ...part,
-      asset: { ...src, points, indices, label },
-      original: split ? undefined : (part.original ?? src),
-    }
+  const remaining = subset(src, (i) => !selected[i])
+  if (!split) return [{ ...part, asset: remaining, original: part.original ?? src }]
+  const piece = subset(src, (i) => !!selected[i], src.label + ' · 分件')
+  // Hidden faces stay with their current owner. Restoration must never
+  // resurrect a triangle that has since been assigned to another piece.
+  let original = part.original
+  if (original) {
+    const moved = new Uint8Array(piece.topology!.root.indices.length / 3)
+    for (const f of piece.topology!.faces) moved[f] = 1
+    const ids = original.topology?.faces
+    original = subset(original, (i) => !moved[ids?.[i] ?? i])
   }
-  return split ? [build(false), build(true)] : [build(false)]
+  const seatFrom = part.seatFrom ?? part
+  return [
+    { ...part, asset: remaining, original, seatFrom },
+    { ...part, asset: piece, original: undefined, seatFrom },
+  ]
 }
 
 // Use one raster footprint per gesture; testing each mesh triangle against
@@ -151,28 +190,51 @@ export function cutRegion(
     parts[index] = { ...part, asset: part.original, original: undefined }
   } else {
     if (!points.length || !radius) throw Error('请刷出需要修正的区域')
+    // Allocate around the stroke, including off-matte regions. Large
+    // projected strokes keep their aspect ratio without huge allocations.
     const width = image.pixels.width,
       height = image.pixels.height
+    const px = radius * width
+    let x0 = Infinity,
+      x1 = -Infinity,
+      y0 = Infinity,
+      y1 = -Infinity
+    for (const p of points) {
+      x0 = Math.min(x0, p.x * width - px - 1)
+      x1 = Math.max(x1, p.x * width + px + 1)
+      y0 = Math.min(y0, p.y * height - px - 1)
+      y1 = Math.max(y1, p.y * height + px + 1)
+    }
+    x0 = Math.floor(x0)
+    y0 = Math.floor(y0)
+    const scale = Math.min(1, 4096 / Math.max(x1 - x0, y1 - y0))
     const canvas = document.createElement('canvas')
-    canvas.width = width
-    canvas.height = height
+    canvas.width = Math.ceil((x1 - x0) * scale)
+    canvas.height = Math.ceil((y1 - y0) * scale)
     const ctx = canvas.getContext('2d')!
+    ctx.scale(scale, scale)
+    ctx.translate(-x0, -y0)
     ctx.lineJoin = ctx.lineCap = 'round'
     ctx.lineWidth = radius * 2 * width
     ctx.beginPath()
     ctx.moveTo(points[0].x * width, points[0].y * height)
     for (const pt of points) ctx.lineTo(pt.x * width + 0.001, pt.y * height)
     ctx.stroke()
-    const mask = ctx.getImageData(0, 0, width, height).data
+    const mask = ctx.getImageData(0, 0, canvas.width, canvas.height).data
     const [base, piece] = trimPart(
       part,
       image.bounds,
-      (x, y) =>
-        x >= 0 &&
-        y >= 0 &&
-        x < 1 &&
-        y < 1 &&
-        mask[4 * (Math.floor(x * width) + Math.floor(y * height) * width) + 3] > 127,
+      (x, y) => {
+        const col = Math.floor((x * width - x0) * scale),
+          row = Math.floor((y * height - y0) * scale)
+        return (
+          col >= 0 &&
+          row >= 0 &&
+          col < canvas.width &&
+          row < canvas.height &&
+          mask[4 * (row * canvas.width + col) + 3] > 127
+        )
+      },
       action === 'split',
     )
     parts[index] = base

@@ -26,6 +26,8 @@ export type Session = {
 export type Kit = {
   ready: () => boolean
   version: string
+  // Stable during candidate progress, changes on document edits.
+  editVersion?: string
   label: string
   title?: (alias: string) => string | undefined
   scope: () => string
@@ -170,6 +172,14 @@ function actionNote(call: Call, receipt: Receipt, kit?: Kit): Note | undefined {
     case 'apply_normal':
       text = '已采用主体法线'
       break
+    case 'repair_proxy':
+      text =
+        '部件 ' +
+        call.args.part +
+        ' · ' +
+        ({ trim: '已隐藏局部面', restore: '已恢复隐藏面', split: '已拆出新部件' }[String(call.args.action)] ??
+          '已修形')
+      break
     case 'extract_subjects':
       text = '已分别添加 ' + (Array.isArray(r.subjects) ? r.subjects.length : 0) + ' 个主体'
       break
@@ -188,6 +198,7 @@ function actionNote(call: Call, receipt: Receipt, kit?: Kit): Note | undefined {
       text = r.updated === false ? '已是当前设置' : kit ? detail(kit, call, true) : ''
   }
   if (!text) return
+  if (r.workspaceChanged) text += ' · 已保留手动修改，后续需重新核对'
   return { kind: 'done', text }
 }
 
@@ -380,6 +391,8 @@ export class EditorHost {
   private tokens = new WeakMap<object, number>()
   private serial = 0
   private sequence = 0
+  private editSequence = 0
+  private lastEdit = ''
   private fingerprint = ''
   private subscribers = new Set<() => void>()
   private receipts = new Map<string, Promise<Receipt>>()
@@ -427,6 +440,17 @@ export class EditorHost {
     else this.slots.delete(view)
     this.view = this.slots.has('3d') ? '3d' : '2d'
     const active = this.slots.get(this.view)
+    const edit = JSON.stringify([
+      this.view,
+      ...(['2d', '3d'] as const).map((view) => {
+        const editor = this.slots.get(view)
+        return editor?.editVersion ?? editor?.version
+      }),
+    ])
+    if (edit !== this.lastEdit) {
+      this.editSequence++
+      this.lastEdit = edit
+    }
     const key = JSON.stringify([this.view, this.slots.get('2d')?.version, this.slots.get('3d')?.version])
     if (key !== this.fingerprint) {
       this.fingerprint = key
@@ -610,14 +634,32 @@ export class EditorHost {
     await beforeWrite()
     const session = { host: this, check, confirm: ask, beforeWrite, signal, run }
     const previousView = this.view
+    const beforeJob = this.editSequence
+    const waiting = cloud || tool === 'resume_proxy'
     const result = await kit.execute(tool, a, session)
     // Wait for the editor to publish its actual revision. The next tool must
     // never be based on an optimistic string supplied by the model.
     await pause()
     await until(() => (this.active?.ready() ? true : undefined), signal, 60000)
+    // A completed job owns its candidate only. Never grant same-batch
+    // permission for a manual revision published while it was in flight.
+    if (waiting && beforeJob !== this.editSequence) {
+      this.baselines.delete(run)
+      this.batch = undefined
+      this.trustedRun = undefined
+      return {
+        result: {
+          ...result,
+          version: this.version,
+          view: this.view,
+          workspaceChanged: true,
+          next: 'read_workspace',
+        },
+      }
+    }
     this.baselines.set(run, this.version)
     this.batch =
-      previousView === this.view
+      previousView === this.view && !waiting
         ? { run, id: call.batch, base: sibling ? this.batch!.base : version, latest: this.version }
         : undefined
     return { result: { ...result, version: this.version, view: this.view } }

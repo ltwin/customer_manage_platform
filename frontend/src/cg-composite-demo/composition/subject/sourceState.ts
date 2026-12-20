@@ -34,7 +34,9 @@ export function normalBalance(e: Entry) {
       ? modes[rig.fusion ?? 'auto'] + ' · ' + source
       : model === 100
         ? '模型法线'
-        : source + ' + 模型'
+        : model === 0
+          ? source
+          : source + ' + 模型 ' + model + '%'
   return { model, source, text }
 }
 

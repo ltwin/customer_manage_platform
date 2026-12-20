@@ -693,6 +693,54 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
     assert.equal(piece.partShade, false)
     assert.equal(piece.partBlock, false)
     assert.equal(piece.pose.depth, 0.7)
+    const repair = driver.setup('瓶身已拆分', [
+      read,
+      write('repair_proxy', {
+        subject: elements[1].id,
+        part: 1,
+        action: 'split',
+        points: [
+          [0.28, 0.24],
+          [0.72, 0.24],
+        ],
+        radius: 0.23,
+      }),
+      read,
+    ])
+    await send('请分出玻璃瓶身上部，先给我看会拆哪些面。')
+    const review = panel.getByLabel('助手等待确认')
+    await review.getByText('检查模型局部修改').waitFor()
+    assert.deepEqual(await review.locator('.ca-strip figcaption').allTextContents(), [
+      '正面 · 变更范围',
+      '侧面 · 穿透范围',
+    ])
+    const colors = await review.locator('.ca-strip img').evaluateAll((imgs) =>
+      Promise.all(
+        imgs.map(async (img) => {
+          await img.decode()
+          const c = document.createElement('canvas')
+          c.width = img.naturalWidth
+          c.height = img.naturalHeight
+          const ctx = c.getContext('2d')
+          ctx.drawImage(img, 0, 0)
+          const data = ctx.getImageData(0, 0, c.width, c.height).data
+          let active = 0,
+            rest = 0
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i] === 255 && data[i + 1] === 133 && data[i + 2] === 48) active++
+            else if (data[i + 3]) rest++
+          }
+          return [active, rest]
+        }),
+      ),
+    )
+    assert.ok(
+      colors.every(([mark, rest]) => mark > 0 && rest > 0),
+      JSON.stringify(colors),
+    )
+    await click('采用这次修改', panel)
+    await done(repair)
+    assert.equal(repair.scene.objects.find((o) => o.id === elements[1].id).subject.proxy.parts.length, 2)
   })
   await t.test('统一助手由参考准备视图，计费与采用分开确认，调整 GLB 不重提', async () => {
     await fresh([bottle, cone])
@@ -1016,6 +1064,69 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
     assert.deepEqual(near, outside)
     assert.ok(inside[0] < 60 && inside[2] > 160 && inside[3] === 255, JSON.stringify(pixels))
     assert.ok(center[2] > inside[2] + 8, JSON.stringify(pixels))
+  })
+  await t.test('模型等待期间修改代理，候选保留，同批的过期启用指令失效', async () => {
+    const props = page.locator('.cx-inspector')
+    const sw = props.getByRole('switch', { name: '启用模型代理' })
+    await page.route('**/*', (r) =>
+      new URL(r.request().url()).hostname.match(/localhost|127\.0\.0\.1/) ? r.fallback() : r.abort(),
+    )
+    await page.setViewportSize({ width: 1440, height: 960 })
+    await fresh([bottle])
+    let ticket
+    const release = Promise.withResolvers()
+    await page.route('**/__cg-demo/tripo/jobs**', async (r) => {
+      if (r.request().method() === 'POST') {
+        ticket = r.request().postDataJSON().requestId
+        return r.fulfill({ json: { id: ticket } })
+      }
+      if (r.request().url().endsWith('/model'))
+        return r.fulfill({
+          contentType: 'model/gltf-binary',
+          body: await readFile('public/cg-demo-assets/subject-bottle.glb'),
+        })
+      await release.promise
+      return r.fulfill({
+        json: { id: ticket, step: 'single', status: 'ready', credits: 20, assets: ['model'] },
+      })
+    })
+    const sub = (c) => c.scene.objects.find((o) => o.subject).id
+    const state = driver.setup('已完成离线验证', [
+      read,
+      threeD,
+      write('add_element', { source: 'reference', target: 'r1', placement: 'free' }),
+      read,
+      write('add_proxy_part', (c) => ({ subject: sub(c), kind: 'cylinder' })),
+      read,
+      (c) => ({
+        calls: [
+          { name: 'generate_proxy', args: { subject: sub(c), step: 'single', version: c.version } },
+          { name: 'adjust_proxy', args: { subject: sub(c), active: true, version: c.version } },
+        ],
+      }),
+      read,
+    ])
+    await send('置入测试图并添加本地圆柱，随后准备单图建模候选，保持现有代理启用。')
+    await permit()
+    try {
+      await click('确认发送并生成', panel)
+      await props.getByText('等待任务进度…').waitFor()
+      assert.equal(await sw.getAttribute('aria-checked'), 'true')
+      await sw.click()
+      assert.equal(await sw.getAttribute('aria-checked'), 'false')
+    } finally {
+      release.resolve()
+    }
+    await panel.getByText(state.title, { exact: true }).waitFor({ timeout: 29000 })
+
+    assert.equal(await sw.getAttribute('aria-checked'), 'false')
+    const result = state.scene.objects.find((o) => o.subject).subject.proxy
+    assert.equal(result.active, false)
+    assert.equal(result.status, 'candidate')
+    assert.ok(
+      state.errors.some((r) => r.message.includes('作品版本已变化')),
+      JSON.stringify(state.errors),
+    )
   })
   assert.deepEqual(errors, [])
 })

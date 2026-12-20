@@ -445,3 +445,75 @@ test('局部拆分不丢面，保留部件的修形方向与外部工作坐标',
   assert.equal(next.subject!.rig!.parts[2].enabled, false)
   geometry.dispose()
 })
+
+test('贴地拆件只改变归属，保留原位置、隐藏面与兄弟部件的后续调整', async () => {
+  const { solidPart, trimPart, cutRegion, replacePart, workGeometry, workPart } = await import(
+    '../src/cg-composite-demo/composition/proxy/repair.ts'
+  )
+  const { setRig } = await import('../src/cg-composite-demo/composition/proxy/edit.ts')
+  const { image, base, bounds } = sample()
+  const p = solidPart('box', bounds, true)
+  const entry = withPart(base, p, [0, 2, 5])
+  const rig = activeRig(entry)!
+  const card = new PlaneGeometry(1, 2).translate(0, 1, 0)
+  const coords = (parts: typeof rig.parts) => {
+    const mesh = buildMesh(image, { ...rig, parts }, card)
+    const attr = mesh.getAttribute('position')
+    const rows = new Set<string>()
+    for (let i = 0; i < mesh.index!.count; i++) {
+      const v = new Vector3().fromBufferAttribute(attr, mesh.index!.getX(i))
+      rows.add(
+        v
+          .toArray()
+          .map((x) => x.toFixed(5))
+          .join(','),
+      )
+    }
+    mesh.dispose()
+    return rows
+  }
+  const split = trimPart(p, bounds, (_, y) => y < 0.5, true)
+  assert.deepEqual(coords(split), coords([p]))
+  const intact = coords([p])
+  for (const v of coords([split[1]])) assert.ok(intact.has(v))
+  const [trimmed] = trimPart(p, bounds, (x) => x < 0.12)
+  const [body, cap] = trimPart(trimmed, bounds, (_, y) => y < 0.4, true)
+  const moved = { ...cap, pose: { ...cap.pose, x: 0.2 } }
+  const restored = activeRig(cutRegion(setRig(entry, { parts: [body, moved] }), 0, 'restore'))!
+  assert.equal(restored.parts[1], moved)
+  const faces = restored.parts.flatMap((q) => Array.from(q.asset.topology!.faces))
+  assert.equal(faces.length, p.asset.indices.length / 3)
+  assert.equal(new Set(faces).size, faces.length)
+  const shifted = { ...p, pose: { ...p.pose, z: 0.2 } }
+  const raw = workGeometry(shifted, bounds)
+  const candidate = workPart(
+    { ...p.asset, points: new Float32Array(raw.getAttribute('position').array) },
+    bounds,
+  )
+  const result = activeRig(replacePart(setRig(entry, { parts: [shifted] }), 0, candidate))!
+  assert.equal(result.parts[0].pose.z, 0.2)
+  assert.deepEqual(coords(result.parts), coords([shifted]))
+  raw.dispose()
+  card.dispose()
+})
+test('助手控制点、位移和半径往返均使用修整后的裁片', async () => {
+  const { adjustProxy, proxyContext } = await import('../src/cg-composite-demo/agent/proxyTools.ts')
+  const { pinSpace } = await import('../src/cg-composite-demo/composition/proxy/edit.ts')
+  const { image, entry, bounds, rig } = sample()
+  const area = { ...bounds, x: bounds.x + 16, width: 16, height: 32 }
+  const trimmed = reviseSubject(entry, { ...image, bounds: area })
+  const args = { part: 1, pin: [0.5, 0.5, 0.1, -0.2, 0.25, 0.2] }
+  const next = adjustProxy(trimmed, args, rig.eye)
+  const stored = activeRig(next)!.parts[0].pins[0]
+  assert.deepEqual(stored, {
+    fixed: false,
+    ...pinSpace({ x: 0.5, y: 0.5 }, area, bounds),
+    dx: 0.05,
+    dy: -0.1,
+    dz: 0.125,
+    radius: 0.1,
+  })
+  const ctx = proxyContext(next)!.parts![0]
+  assert.equal(ctx.pinBounds, area)
+  assert.deepEqual(ctx.pins[0], { fixed: false, x: 0.5, y: 0.5, dx: 0.1, dy: -0.2, dz: 0.25, radius: 0.2 })
+})

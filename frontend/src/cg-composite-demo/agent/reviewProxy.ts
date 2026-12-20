@@ -4,6 +4,7 @@ import type { SceneInputs } from './sceneKit.ts'
 import { createCompositor, paintFrame, type ViewMode } from '../composition/renderer.ts'
 import { type Inspection } from '../composition/proxy/fusion.ts'
 import { activeRig, eyeFor, meshGeometry, withPart } from '../composition/proxy/geometry.ts'
+import { replacePart } from '../composition/proxy/repair.ts'
 import { candidateFor } from '../composition/proxy/requests.ts'
 import { newCanvas } from '../shotImages.ts'
 
@@ -52,20 +53,19 @@ export function angles(p: SceneInputs, object: SceneObject) {
     entry = c.doc.entries[object.id]
   if (!entry?.image) throw Error('请选择图像主体')
   const draft = c.proxies?.drafts[object.id]
-  const rig = draft?.candidate
-    ? withPart(
-        entry,
-        candidateFor(draft, entry, draft.candidate),
-        eyeFor(c.objects, object.id, c.frame?.camera),
-        true,
-      ).subject!.rig
-    : activeRig(entry)
+  let rig = activeRig(entry)
+  if (draft?.candidate) {
+    const candidate = candidateFor(draft, entry, draft.candidate)
+    const returned = draft.returnPart
+    const preview =
+      returned === undefined
+        ? withPart(entry, candidate, eyeFor(c.objects, object.id, c.frame?.camera), true)
+        : replacePart(entry, returned, candidate)
+    const next = preview.subject!.rig!
+    rig = { ...next, parts: [returned === undefined ? candidate : next.parts[returned]] }
+  }
   if (!rig) throw Error('请先选择已启用的几何代理或候选')
-  const mesh = meshGeometry(
-    object,
-    entry.image,
-    draft?.candidate ? { ...rig, parts: [draft.candidate] } : rig,
-  )
+  const mesh = meshGeometry(object, entry.image, rig)
   const box = mesh.boundingBox!
   const extent = box.getSize(new T.Vector3()).length() * 0.54
   if (!(extent > 0)) {
