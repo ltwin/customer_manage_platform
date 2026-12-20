@@ -1,7 +1,7 @@
 import { useEditorKit } from './agent/host.ts'
 import { imageKit } from './agent/imageKit.ts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { layerAppearance } from './composition/delivery.ts'
+import { layerAppearance, isLightPass } from './composition/delivery.ts'
 import { LinkChip, LinkInspector } from './composition/Links.tsx'
 import { linkedLayers, commitLinkedLayers } from './composition/linkedLayers.ts'
 import type { LinkMode, Inspection } from './composition/passGraph.ts'
@@ -321,7 +321,7 @@ export function useVfxExtension(args: HookArgs) {
         focusPass: prior?.pass,
         previous,
         refresh,
-        previousLights: previous.filter((p) => p.key.startsWith('illumination:')).length,
+        previousLights: previous.filter((p) => isLightPass(p.key)).length,
         previousShadows: previous.filter((p) => p.shadow).length,
         replace,
         revision,
@@ -564,9 +564,7 @@ export function useVfxExtension(args: HookArgs) {
       (result.onlyShadows || result.onlyLights
         ? result.replace.filter((id) => {
             const m = vfxMetaByLayer[id]
-            return (
-              m?.kind === 'composite' && (result.onlyLights ? m.pass.startsWith('illumination:') : m.shadow)
-            )
+            return m?.kind === 'composite' && (result.onlyLights ? isLightPass(m.pass) : m.shadow)
           })
         : result.replace)
     if (hide.some((id) => activeLayers.find((l) => l.id === id)?.locked_all)) {

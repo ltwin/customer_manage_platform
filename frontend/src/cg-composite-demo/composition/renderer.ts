@@ -1,4 +1,6 @@
 import * as T from 'three'
+import type { SceneModel } from '../../creative-scene/models/cache.ts'
+import { stageFor, registerStage, releaseStage, resolveStage, schedule } from './transport.ts'
 import type { EvaluatedScene } from '../../creative-scene/api.ts'
 import { type Composition, type Stroke, type Split, isLit, shadowSet } from './document.ts'
 import { effectiveLights, lightChannels, lampWeight, type LightTarget } from './lightGroups.ts'
@@ -14,7 +16,16 @@ import { newCanvas } from '../shotImages.ts'
 import { lightExclusion } from './subject/normal.ts'
 
 export type { Split } from './document.ts'
-export type ViewMode = 'composite' | 'shadows' | 'guides' | 'plate' | 'lights' | 'ownership' | 'depth'
+export type ViewMode =
+  | 'composite'
+  | 'shadows'
+  | 'guides'
+  | 'plate'
+  | 'lights'
+  | 'indirect'
+  | 'reflection'
+  | 'ownership'
+  | 'depth'
 export type LayerFrame = {
   name: string
   objectId?: string
@@ -27,7 +38,11 @@ export type LayerFrame = {
   key: string
 }
 export type Frame = { layers: LayerFrame[]; lines?: HTMLCanvasElement; width: number; height: number }
-type Options = {
+export type Options = {
+  signal?: AbortSignal
+  progress?: (status: string) => void
+  models?: Readonly<Record<string, SceneModel>>
+  observer?: { camera: T.PerspectiveCamera | T.OrthographicCamera; width: number; height: number }
   side: number
   final?: boolean
   guides?: boolean
@@ -68,7 +83,7 @@ export function paintFrame(
 ) {
   const { width: w, height: h } = ctx.canvas
   ctx.clearRect(0, 0, w, h)
-  if (mode === 'lights') {
+  if (mode === 'lights' || mode === 'indirect' || mode === 'reflection') {
     ctx.fillStyle = '#070a0d'
     ctx.fillRect(0, 0, w, h)
   } else if (mode === 'shadows') {
@@ -77,12 +92,14 @@ export function paintFrame(
   } else if (plate) ctx.drawImage(plate, 0, 0, w, h)
   if (mode === 'plate') return
   for (const layer of frame.layers) {
+    if ((mode === 'indirect' || mode === 'reflection') && !layer.key.startsWith(mode + ':')) continue
     if ((mode === 'shadows' && !layer.shadow) || (mode === 'lights' && !layer.illumination)) continue
     ctx.globalCompositeOperation = layer.shadow ? 'multiply' : layer.illumination ? 'screen' : 'source-over'
     ctx.drawImage(layer.canvas, 0, 0, w, h)
   }
   ctx.globalCompositeOperation = 'source-over'
-  if (mode !== 'shadows' && frame.lines) ctx.drawImage(frame.lines, 0, 0, w, h)
+  if (mode !== 'shadows' && mode !== 'reflection' && mode !== 'indirect' && frame.lines)
+    ctx.drawImage(frame.lines, 0, 0, w, h)
 }
 export function createCompositor() {
   const renderer = new T.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true })
@@ -98,8 +115,14 @@ export function createCompositor() {
   // Retain the last frame's materials until their replacements have been
   // compiled. Shader programs can then be reused during a continuous drag.
   let previous: T.Material[] = []
-  function render(scene: EvaluatedScene, id: string, doc: Composition, options: Options): Frame {
-    const { camera, width, height } = lensCamera(scene, id, options.side)
+  function render(
+    scene: EvaluatedScene,
+    id: string,
+    doc: Composition,
+    options: Options,
+    stage?: ReturnType<typeof stageFor>,
+  ): Frame {
+    const { camera, width, height } = options.observer ?? lensCamera(scene, id, options.side)
     if (Math.max(width, height) > renderer.capabilities.maxTextureSize)
       throw Error('当前设备无法按画布尺寸渲染')
     if (renderer.domElement.width !== width || renderer.domElement.height !== height)
@@ -146,11 +169,13 @@ export function createCompositor() {
         !hasShadows ? { objectId: options.target?.objectId } : undefined,
         options.diagnostic,
       )
+      if (stage) registerStage(stage, surfaces, lights, options, capture, own)
       if (options.diagnostic) {
         return { width, height, layers: [], lines: capture(measure.inspection) }
       }
       const layers: LayerFrame[] = []
-      const mask = !hasShadows ? undefined : paintProtection(doc.protection, width, height)
+      const mask =
+        !hasShadows || options.observer ? undefined : paintProtection(doc.protection, width, height)
       const split = options.split ?? 'combined'
       const channels = split === 'light' || split === 'group' ? lightChannels(doc, lights, split) : undefined
       const target = options.target
@@ -473,8 +498,21 @@ export function createCompositor() {
       renderer.renderLists.dispose()
     }
   }
+  async function resolve(scene: EvaluatedScene, id: string, doc: Composition, options: Options) {
+    options.signal?.throwIfAborted()
+    const stage = stageFor(scene, options)
+    if (!stage) return render(scene, id, doc, options)
+    try {
+      const frame = render(scene, id, doc, options, stage)
+      if (!stage.routes.length) return frame
+      return await schedule(() => resolveStage(stage, frame, scene, id, doc, options))
+    } finally {
+      releaseStage(stage)
+    }
+  }
   return {
     render,
+    resolve,
     dispose() {
       cache.finish(true)
       previous.forEach((o) => o.dispose())

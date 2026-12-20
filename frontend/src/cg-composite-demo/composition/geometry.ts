@@ -51,7 +51,7 @@ export function lensCamera(scene: EvaluatedScene, id: string, side: number) {
   camera.quaternion.fromArray(frame.quaternion).premultiply(basis)
   setPhotoCenter(camera, frame.photoCenter)
   camera.updateMatrixWorld()
-  return { camera, width: frame.width, height: frame.height }
+  return { camera, width: frame.width, height: frame.height, exposure: frame.exposure }
 }
 export function floorAt(camera: T.PerspectiveCamera, x: number, y: number) {
   const ray = new T.Raycaster()
@@ -104,7 +104,10 @@ export function registeredCard(
     point = new T.Vector3()
   for (let i = 0; i < points.count; i++) {
     r.setFromCamera(
-      new T.Vector2((rect.x + uv.getX(i) * rect.width) * 2 - 1, 1 - (rect.y + (1 - uv.getY(i)) * rect.height) * 2),
+      new T.Vector2(
+        (rect.x + uv.getX(i) * rect.width) * 2 - 1,
+        1 - (rect.y + (1 - uv.getY(i)) * rect.height) * 2,
+      ),
       camera,
     )
     if (!r.ray.intersectPlane(plane, point)) {

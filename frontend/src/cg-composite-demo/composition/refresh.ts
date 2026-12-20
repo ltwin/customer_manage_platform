@@ -18,7 +18,7 @@ export async function receipt(blob: Blob, inputs: Inputs, split: Split): Promise
 // history steps. A vanished output must clear, not keep the previous light.
 export async function refreshLayers(
   items: UpdateItem[],
-  render: (split: Split, keys: Set<string>) => Frame,
+  render: (split: Split, keys: Set<string>) => Frame | Promise<Frame>,
   check: () => void,
 ) {
   const layers: LayerPass[] = []
@@ -33,7 +33,7 @@ export async function refreshLayers(
   let transparent: Blob | undefined
   for (const [split, group] of batches) {
     check()
-    const out = render(split, new Set(group.map((i) => i.pass.key)))
+    const out = await render(split, new Set(group.map((i) => i.pass.key)))
     const byKey = new Map(out.layers.map((l) => [l.key, l]))
     for (const { pass, inputs } of group) {
       check()

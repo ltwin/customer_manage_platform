@@ -42,6 +42,9 @@ export type Entry = {
   // These channels belong to this instance, not the shared source photograph.
   subject?: Subject
   proxyFor?: string
+  // An explicit scene reference keeps its original parent and can be detached.
+  beforeLink?: Flags
+  priorSource?: Subject['proxyMode']
   // An optional native child can move the fitted mesh independently. The
   // user's shape and source pixels remain on its owner, never on this link.
   fittedProxy?: { width: number; height: number; depth: number }

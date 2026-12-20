@@ -1,9 +1,11 @@
+import { movedEntry } from './proxy/component.ts'
+import type { PerspectiveCamera, OrthographicCamera } from 'three'
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointer } from 'react'
 import type { EvaluatedScene, SceneTransform } from '../../creative-scene/api.ts'
 import { type Pt } from '../camera/match.ts'
 import type { Stroke } from './document.ts'
 import type { CompositionTools, Draw } from './useComposition.ts'
-import { createCompositor, paintFrame } from './renderer.ts'
+import { createCompositor, paintFrame, type Options, type Frame } from './renderer.ts'
 import { surfaces } from './commands.ts'
 import { editMask, maskStrokes } from './subject/tools.ts'
 
@@ -19,6 +21,8 @@ type Props = {
   box: FrameBox
   showOverlays: boolean
   live: LiveTransform[]
+  observer?: PerspectiveCamera | OrthographicCamera
+  monitor?: import('./renderer.ts').ViewMode
 }
 const steps: Record<Draw, string[]> = {
   ground: ['点击地面'],
@@ -44,23 +48,41 @@ const toolLabel: Record<Draw, string> = {
   shade: '保护原光',
   unshade: '恢复补光',
 }
-export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays }: Props) {
+export function CompositionOverlay({
+  c,
+  scene,
+  cameraId,
+  box,
+  live,
+  showOverlays,
+  observer,
+  monitor,
+}: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const drawing = useRef<Stroke | null>(null)
   const [draft, stroke] = useState<Stroke>()
   const [cursor, setCursor] = useState<Pt>()
   const [softness, setSoftness] = useState(60)
   const [opacity, setOpacity] = useState(100)
+  const [quality, setQuality] = useState('')
+  const [attempt, retry] = useState(0)
+  const paused = !!c.busy
   const [renderError, setRenderError] = useState('')
   const backend = useRef<ReturnType<typeof createCompositor> | null>(null)
   const { draw, points, plate, selected, radius, setProblem, work } = c
   const [working, temporary] = useState<Temporary>()
   const trial = work && working?.base === c.entry ? working?.next : undefined
   const view = work?.view
+  const requestedMode =
+    monitor ??
+    (view === 'lights' || view === 'shadows' || view === 'guides' || view === 'composite' ? view : c.mode)
+  const isolatedGI = requestedMode === 'indirect' || requestedMode === 'reflection'
   const mode =
-    view === 'lights' || view === 'shadows' || view === 'guides' || view === 'composite' ? view : c.mode
+    isolatedGI && (scene.render.engine !== 'realtime_gi' || (observer && 'isOrthographicCamera' in observer))
+      ? 'composite'
+      : requestedMode
   const diagnostic =
-    view && view in inspections
+    !monitor && view && view in inspections
       ? (view as Inspection)
       : mode === 'depth' || mode === 'ownership'
         ? mode
@@ -78,10 +100,12 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
     stroke(undefined)
     setCursor(undefined)
   }, [draw, focusId, brushLight])
-  const side = Math.min(
-    1440,
-    Math.max(80, Math.round(Math.max(box.width, box.height) * Math.min(devicePixelRatio, 1.5))),
-  )
+  const side = monitor
+    ? Math.max(120, Math.round(Math.max(box.width, box.height) * 1.25))
+    : Math.min(
+        1440,
+        Math.max(80, Math.round(Math.max(box.width, box.height) * Math.min(devicePixelRatio, 1.5))),
+      )
   useLayoutEffect(() => {
     try {
       backend.current = createCompositor()
@@ -97,8 +121,14 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
   }, [setProblem])
   const request = useRef<number | undefined>(undefined)
   const latest = useRef<() => void>(() => {})
+  const models = c.models
+  const orthographic = !!observer && 'isOrthographicCamera' in observer
   useLayoutEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    let timer: number | undefined
     latest.current = () => {
+      if (paused || signal.aborted) return
       const renderer = backend.current,
         el = canvas.current
       if (!renderer || !el) return
@@ -113,6 +143,15 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
             }
           : scene
         let state = doc
+        const moving = live.find((l) => l.id.startsWith('proxy:'))
+        if (moving && focusId && c.active && doc.entries[focusId])
+          state = {
+            ...doc,
+            entries: {
+              ...doc.entries,
+              [focusId]: movedEntry(doc.entries[focusId], c.active, { id: moving.id, ...moving.transform }),
+            },
+          }
         if (trial && focusId) state = { ...doc, entries: { ...doc.entries, [focusId]: trial } }
         if (draft && lampMask && focusId && doc.entries[focusId]?.image) {
           const e = doc.entries[focusId]
@@ -125,7 +164,17 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
           }
         } else if (draft && (draw === 'protect' || draw === 'restore'))
           state = { ...doc, protection: [...doc.protection, draft] }
-        const out = renderer.render(projected, cameraId, state, {
+        const scale = side / Math.max(1, box.width, box.height)
+        const options: Options = {
+          models,
+          signal,
+          observer: observer
+            ? {
+                camera: observer,
+                width: Math.max(1, Math.round(box.width * scale)),
+                height: Math.max(1, Math.round(box.height * scale)),
+              }
+            : undefined,
           side: live.length ? Math.min(800, side) : side,
           guides: mode === 'guides',
           diagnostic: diagnostic && inspectId !== undefined ? { view: diagnostic, id: inspectId } : undefined,
@@ -133,23 +182,59 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
           solo: solo?.lights,
           onlyLights: mode === 'lights',
           selected:
-            view || !showOverlays || mode === 'lights' || mode === 'shadows' || mode === 'plate'
+            monitor || view || !showOverlays || mode === 'lights' || mode === 'shadows' || mode === 'plate'
               ? []
               : selected,
           native: (id) => native.current(id),
-        })
-        if (el.width !== out.width || el.height !== out.height) {
-          el.width = out.width
-          el.height = out.height
         }
-        paintFrame(el.getContext('2d')!, out, diagnostic ? undefined : plate?.pixels, mode)
-        el.dataset.rendered = String(Number(el.dataset.rendered ?? 0) + 1)
-        setRenderError('')
-        setProblem('')
+        const paint = (out: Frame, stage: string) => {
+          if (el.width !== out.width || el.height !== out.height) {
+            el.width = out.width
+            el.height = out.height
+          }
+          paintFrame(el.getContext('2d')!, out, diagnostic || observer ? undefined : plate?.pixels, mode)
+          el.dataset.rendered = String(Number(el.dataset.rendered ?? 0) + 1)
+          el.dataset.quality = stage
+          setRenderError('')
+          if (!monitor) setProblem('')
+        }
+        const gi = scene.render.engine === 'realtime_gi'
+        const refining =
+          !diagnostic &&
+          mode !== 'plate' &&
+          mode !== 'guides' &&
+          mode !== 'shadows' &&
+          !orthographic &&
+          (gi || mode !== 'lights')
+        const label = gi ? '实时 GI' : '工作台'
+        paint(renderer.render(projected, cameraId, state, options), refining ? 'draft' : 'inspection')
+        setQuality(refining ? label + ' · 交互预览' : orthographic && gi ? '正交检查 · 直接光' : '')
+        if (refining && !live.length && !draft) {
+          timer = window.setTimeout(
+            () => {
+              const progress = (status: string) => {
+                if (!signal.aborted) setQuality(status)
+              }
+              void renderer
+                .resolve(projected, cameraId, state, { ...options, progress })
+                .then((out) => {
+                  if (signal.aborted) return
+                  paint(out, scene.render.engine)
+                  setQuality(label + ' · 预览完成')
+                })
+                .catch((err: unknown) => {
+                  if (signal.aborted) return
+                  setQuality('交互预览 · 未收敛')
+                  setRenderError(err instanceof Error ? err.message : '光照渲染失败')
+                })
+            },
+            monitor ? 620 : 360,
+          )
+        }
       } catch (e) {
         const reason = e instanceof Error ? e.message : '合成预览失败'
         setRenderError(reason)
-        setProblem(reason)
+        if (!monitor) setProblem(reason)
       }
     }
     if (request.current === undefined)
@@ -157,8 +242,20 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
         request.current = undefined
         latest.current()
       })
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
   }, [
+    attempt,
+    paused,
+    models,
+    orthographic,
     cameraId,
+    observer,
+    monitor,
+    box.width,
+    box.height,
     scene,
     live,
     side,
@@ -173,6 +270,7 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
     view,
     inspectId,
     setProblem,
+    c.active,
     focusId,
     lampMask,
     solo,
@@ -246,7 +344,7 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
           : { ...box, cursor: brush ? 'none' : draw ? 'crosshair' : 'default' }
       }
       ref={canvas}
-      aria-label="合成画面"
+      aria-label={monitor ? '镜头小窗画面' : '合成画面'}
       onPointerDown={down}
       onPointerMove={move}
       onPointerLeave={() => setCursor(undefined)}
@@ -254,6 +352,21 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
       onLostPointerCapture={finish}
     />
   )
+  const badge =
+    quality && !paused ? (
+      <span className="cx-quality" data-gi={scene.render.engine === 'realtime_gi'}>
+        {quality}
+      </span>
+    ) : null
+  if (monitor)
+    return renderError ? (
+      <small role="alert">{renderError}</small>
+    ) : (
+      <>
+        {frameCanvas}
+        {badge}
+      </>
+    )
   return (
     <>
       {work ? (
@@ -263,9 +376,12 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
       ) : (
         frameCanvas
       )}
+      {!work && badge}
       {!work && (mode === 'ownership' || mode === 'depth') && (
         <aside className="cx px-legend-bar">
-          <strong>{mode === 'depth' ? '机位深度 · 近亮远暗' : '可见主体'}</strong>
+          <strong>
+            {mode === 'depth' ? (observer ? '视口深度 · 近亮远暗' : '机位深度 · 近亮远暗') : '可见主体'}
+          </strong>
           {mode === 'ownership' && (
             <div>
               {renderables(c.objects).map((o, i) => {
@@ -304,7 +420,7 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
       )}
       {renderError && (
         <div className="cx-message" role="alert">
-          {renderError}
+          {renderError} <button onClick={() => retry((n) => n + 1)}>重试</button>
         </div>
       )}
       {c.reviewing && (

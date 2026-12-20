@@ -187,6 +187,15 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
   const get = (alias: unknown, write = true) => findObject(host, c, alias, write)
   const refs = materials(host, workspace)
   const selected = c.selected.map(id)
+  const editingProxy =
+    c.editing && c.active
+      ? {
+          owner: id(c.active.id),
+          part: c.linked || !c.part ? undefined : c.partIndex + 1,
+          reference: c.linked ? id(c.linked.id) : undefined,
+          display: c.mode,
+        }
+      : undefined
   const scope = () =>
     ['3D 场景', selected.length ? '已选 ' + selected.join('、') : '全景', match && '机位预览']
       .filter(Boolean)
@@ -200,6 +209,7 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
     host.token(c.doc),
     c.solo?.id,
     c.mode,
+    editingProxy,
     selected,
     host.token(workspace.bindings),
     workspace.current,
@@ -267,6 +277,8 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
       ...refs.describe(),
       ...lighting.describe(),
       viewport: c.work?.view ?? c.mode,
+      renderEngine: c.scene?.render.engine,
+      needsNewPasses: c.engineChanged,
       handEditing: !!c.panelOpen,
       autoSync: c.link?.autoSync,
       sceneLinks: c.updates.map(({ pass, changes, blocked }) => ({
@@ -278,6 +290,7 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
         subject: pass.objectId ? id(pass.objectId) : undefined,
       })),
       selected,
+      editingProxy,
       size: [bridge.size.width, bridge.size.height],
       selection: !!c.link?.selection,
       layers: c.link?.layers?.map((l) => ({
@@ -343,12 +356,13 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
       bridge.match.locks,
       match?.lens,
       c.work,
+      editingProxy,
       !!c.mask,
       !!c.draw,
       p.readOnly,
     ]),
     describe,
-    picture: async (type, target) => {
+    picture: async (type, target, signal) => {
       if (type === 'plate') return c.plate!.pixels
       if (type === 'proxy_angles') return angles(p, get(target, false))
       if (type === 'proof' || Object.hasOwn(inspections, type)) {
@@ -356,9 +370,9 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
         const owner =
           target === undefined && (view === 'ownership' || view === 'depth') ? undefined : get(target, false)
         if (owner && !c.doc.entries[owner.id]?.image) throw Error('请选择图像主体')
-        return proof(p, view, owner?.id ?? '')
+        return proof(p, view, owner?.id ?? '', signal)
       }
-      if (type === 'proxy' || type === 'proxy_views') {
+      if (type === 'proxy' || type === 'proxy_features' || type === 'proxy_views') {
         const o = get(target, false)
         return inspectProxy(entryFor(c.doc, o.id), c.proxies?.drafts[o.id], type)
       }
@@ -367,10 +381,14 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
         if (!e?.image) throw Error('请指定独立的图像主体')
         return e.image.pixels
       }
-      if (!['shadow', 'composite', 'lighting'].includes(type)) throw Error('当前预览不可用')
+      const channel = type === 'reflection' || type === 'indirect'
+      if (channel && c.scene?.render.engine !== 'realtime_gi') throw Error('此通道需要启用实时 GI')
+      if (!channel && !['shadow', 'composite', 'lighting'].includes(type)) throw Error('当前预览不可用')
       const renderer = createCompositor()
       try {
-        const frame = renderer.render(c.scene!, p.cameraId, c.doc, {
+        const frame = await renderer.resolve(c.scene!, p.cameraId, c.doc, {
+          signal,
+          models: p.models,
           side: 1024,
           native: c.native,
           onlyShadows: type === 'shadow',
@@ -383,7 +401,7 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
           out.getContext('2d')!,
           frame,
           c.doc.background === 'plate' ? c.plate?.pixels : undefined,
-          type === 'shadow' ? 'shadows' : type === 'lighting' ? 'lights' : 'composite',
+          type === 'shadow' ? 'shadows' : type === 'lighting' ? 'lights' : channel ? type : 'composite',
         )
         return out
       } finally {
@@ -405,6 +423,13 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
           const ids = addGeometry(p, a, a.owner !== undefined ? get(a.owner) : undefined)
           if (!ids?.length) throw Error('未能添加几何')
           return { created: ids.map(id) }
+        }
+        case 'set_render_engine': {
+          keys(a, 'engine')
+          const engine = choice(a, 'engine', ['realtime_gi', 'workbench'])
+          if (c.unavailable) throw Error('请先完成机位编辑')
+          c.setEngine(engine)
+          return { engine }
         }
         case 'set_light':
           return lighting.link(a)

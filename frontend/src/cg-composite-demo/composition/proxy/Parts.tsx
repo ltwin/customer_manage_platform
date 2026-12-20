@@ -1,36 +1,9 @@
 import { useRef, useState } from 'react'
-import { Download, FileInput, Plus } from 'lucide-react'
+import { Download, FileInput } from 'lucide-react'
 import type { CompositionTools } from '../useComposition.ts'
-import { eyeFor, withPart } from './geometry.ts'
-import { exportPart, solidPart, solids, type Solid } from './repair.ts'
+import { exportPart } from './repair.ts'
 import { reason } from '../../agent/args.ts'
 
-export function Solids({ c, after }: { c: CompositionTools; after?: (index: number) => void }) {
-  const image = c.entry!.image!,
-    id = c.active!.id,
-    r = c.entry!.subject?.rig
-  function create(kind: Solid) {
-    const eye = eyeFor(c.objects, id, c.frame?.camera)
-    const part = solidPart(kind, image.bounds, !r)
-    c.patch([id], (e) => withPart(e, part, eye, true), '添加' + solids[kind] + '代理')
-    c.show('guides')
-    after?.(r?.parts.length ?? 0)
-  }
-  return (
-    <details className="px-block">
-      <summary>{r ? '叠加基本体' : '手工搭建 · 基本体'}</summary>
-      <div className="px-solids">
-        {(Object.keys(solids) as Solid[]).map((k) => (
-          <button key={k} onClick={() => create(k)}>
-            <Plus />
-            {solids[k]}
-          </button>
-        ))}
-      </div>
-      <small>本机创建。可调整摆放和尺寸，再进视口修形。</small>
-    </details>
-  )
-}
 export function Exchange({ c, index }: { c: CompositionTools; index: number }) {
   const [error, report] = useState('')
   const [busy, working] = useState(false)

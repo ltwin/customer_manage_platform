@@ -2,6 +2,8 @@ import { newCanvas } from '../../shotImages.ts'
 import type { ElementImage, Entry } from '../document.ts'
 import {
   directions,
+  defaultFaces,
+  quality,
   tripoPath,
   viewNames,
   type Ticket,
@@ -13,7 +15,7 @@ import {
 } from './cloud.ts'
 import type { Area } from '../../shot.ts'
 import type { Part, Rig } from './model.ts'
-import { rememberFit, mappedPoints, overlap, silhouetteOf } from './match.ts'
+import { normalEdges, rememberFit, mappedPoints, overlap, silhouetteOf } from './match.ts'
 import { readSilhouette } from '../subject/field.ts'
 
 export type Step = TripoStep | 'nb3'
@@ -67,7 +69,7 @@ export function planFor(
   step: Step,
   image: ElementImage,
   views: Views = {},
-  faces: Detail = 100000,
+  faces: Detail = defaultFaces,
   options?: { notes?: string; guides?: boolean },
 ): Plan {
   if (step !== 'nb3' && (options?.notes || options?.guides))
@@ -97,7 +99,11 @@ export function planFor(
           Object.values(images).filter(Boolean).length +
           ' 张图到 Tripo H3.1，生成无纹理 GLB，上限 ' +
           faces / 10000 +
-          ' 万面。预计 20 积分。'
+          ' 万面，' +
+          quality(faces).label +
+          '。预计 ' +
+          quality(faces).credits +
+          ' 积分。最终以服务回执为准。'
   return { requestId: crypto.randomUUID(), step, images, faces, title, detail, notes, guides }
 }
 export function planImages(plan: Plan) {
@@ -161,8 +167,23 @@ export function matchFile(
   kind: 'file' | 'tripo' | 'sample',
   signal: AbortSignal,
   working = false,
+  normal?: import('../subject/types.ts').NormalMap,
 ) {
   const field = readSilhouette(image.pixels)
+  let cue: Float32Array | undefined
+  if (!working && normal?.sourceId === image.source.id) {
+    const g = newCanvas(field.width, field.height).getContext('2d')!
+    const b = normal.bounds,
+      a = image.bounds
+    g.drawImage(
+      normal.pixels,
+      ((b.x - a.x) * field.width) / a.width,
+      ((b.y - a.y) * field.height) / a.height,
+      (b.width * field.width) / a.width,
+      (b.height * field.height) / a.height,
+    )
+    cue = normalEdges(g.getImageData(0, 0, field.width, field.height).data, field)
+  }
   signal.throwIfAborted()
   // Decode and compare full-resolution triangle projections away from the
   // editor thread. Transfer only newly-created buffers, never a live document.
@@ -190,7 +211,7 @@ export function matchFile(
       reject(Error('无法启动本机网格匹配，请检查浏览器后重试'))
     }
     try {
-      worker.postMessage({ file, name, kind, area: image.bounds, field, working })
+      worker.postMessage({ file, name, kind, area: image.bounds, field, working, cue })
     } catch (e) {
       stop()
       reject(e)

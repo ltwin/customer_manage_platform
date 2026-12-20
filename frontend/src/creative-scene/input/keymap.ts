@@ -148,7 +148,7 @@ export const bindings: readonly Binding[] = [
   { codes: ['Slash'], mods: { shift: true }, contexts: viewing, action: 'shortcuts', label: '快捷键速查', group: '通用' },
   { codes: ['Escape'], contexts: ['idle', 'boxselect', 'menu', 'preview', 'faceedit', 'pose'], action: 'escape', label: '取消 / 退出', group: '通用' },
   // Blender's pie: held, point and let go; tapped, it stays lit for a click.
-  { codes: ['Tab'], contexts: modes, action: 'mode-wheel', label: '模式轮盘：按住指向松开，或轻按后点选（物体 / 编辑 / 姿态）', group: '通用' },
+  { codes: ['Tab'], contexts: modes, action: 'mode-wheel', label: '模式轮盘：按住指向松开，或轻按后点选（物体 / 编辑 / 姿态 / 代理）', group: '通用' },
   // Faces are given materials here, never moved: shape is the model code's (AI 原生，不做网格编辑).
   { codes: ['KeyG', 'KeyR', 'KeyS'], contexts: faceEdit, action: 'face-transform', label: 'G / R / S 不移动面：形状由模型代码决定', group: '面编辑' },
   // Bones turn (R); G is the hands', feet's and hips' (IK, 骨盆位移); S says bones do not scale.

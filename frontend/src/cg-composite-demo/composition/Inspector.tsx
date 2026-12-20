@@ -36,6 +36,7 @@ import { surfaces } from './commands.ts'
 import { SceneReferences } from '../ReferenceTray.tsx'
 import { binding } from '../shot.ts'
 import type { ShotWorkspace } from '../vfxTypes.ts'
+import { ProxyPanel } from './proxy/Reference.tsx'
 import { ProxyInspector } from './proxy/Editor.tsx'
 import { SubjectShortcuts, SubjectPanel } from './subject/SubjectPanel.tsx'
 import { GroupLinks, GroupControls, LampStrength, Solo, CheckLights } from './LightControls.tsx'
@@ -561,10 +562,7 @@ function ObjectPanel({
             <Link2 />
             {owner.name}
           </button>
-          <button
-            title="恢复本体投影，保留场景父子关系"
-            onClick={() => c.patch([o.id], (e) => ({ ...e, proxyFor: undefined }), '解除投影替代')}
-          >
+          <button title="恢复本体投影，保留场景父子关系" onClick={() => c.unlinkReference(o.id)}>
             <Unlink />
             解除
           </button>
@@ -575,14 +573,17 @@ function ObjectPanel({
           替代投影
           <select
             aria-label="替代投影"
+            disabled={!!entry.beforeLink}
             value={owner?.id ?? ''}
             onChange={(e) =>
-              c.patch([o.id], (v) => ({ ...v, proxyFor: e.target.value || undefined }), '设置投影代理')
+              !e.target.value
+                ? c.unlinkReference(o.id)
+                : c.patch([o.id], (v) => ({ ...v, proxyFor: e.target.value || undefined }), '设置投影代理')
             }
           >
             <option value="">独立物件</option>
             {c.objects
-              .filter((p) => c.doc.entries[p.id]?.image)
+              .filter((p) => c.doc.entries[p.id]?.image || p.id === owner?.id)
               .map((p) => (
                 <option value={p.id} key={p.id}>
                   {p.name}
@@ -650,7 +651,9 @@ export function Inspector({
         if (e.target instanceof HTMLInputElement && ['checkbox', 'range'].includes(e.target.type)) c.focus()
       }}
     >
-      {c.work ? (
+      {c.editing && !c.entry?.image ? (
+        <ProxyPanel c={c} />
+      ) : c.work ? (
         <ProxyInspector c={c} />
       ) : detail ? (
         <SubjectPanel c={c} ids={subjects} />

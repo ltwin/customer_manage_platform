@@ -229,7 +229,7 @@ export class SurfaceCache {
 }
 export function fusionPass(
   renderer: T.WebGLRenderer,
-  camera: T.PerspectiveCamera,
+  camera: T.PerspectiveCamera | T.OrthographicCamera,
   own: Own,
   cache: SurfaceCache,
   diagnostic?: Diagnostic,

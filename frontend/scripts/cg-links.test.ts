@@ -15,7 +15,7 @@ import {
   planUpdates,
   type PassDescriptor,
 } from '../src/cg-composite-demo/composition/passGraph.ts'
-import type { PreviousPass } from '../src/cg-composite-demo/composition/delivery.ts'
+import { planDelivery, type PreviousPass } from '../src/cg-composite-demo/composition/delivery.ts'
 import { linkedLayers } from '../src/cg-composite-demo/composition/linkedLayers.ts'
 import type { ImageLayer } from '../src/creative-image/api.ts'
 import type { VfxLayerCarrier } from '../src/cg-composite-demo/vfxTypes.ts'
@@ -56,8 +56,39 @@ function shot() {
     planUpdates(graph(), passes, doc)
       .filter(canSync)
       .map((x) => x.pass.id)
-  return { camera, key, fill, box, doc, id, graph, body, prop, main, rim, shade, passes, changes }
+  return { scene, camera, key, fill, box, doc, id, graph, body, prop, main, rim, shade, passes, changes }
 }
+test('GI · 换引擎需要重新分层，发光材质影响其他主体的间接光与反射，单灯直接光保持独立', () => {
+  const { graph, box, doc, id, main, prop, scene } = shot()
+  scene.render.engine = 'realtime_gi'
+  const previous = planUpdates(graph(), [prop, main], doc)
+  assert.ok(previous.every((p) => p.blocked?.includes('引擎')))
+  const gi = graph()
+  const list = ['indirect:', 'reflection:', 'illumination:'].map((prefix) => {
+    const pass = prefix === 'illumination:' ? main : { ...main, key: prefix + id, channelId: undefined }
+    return { ...pass, receipt: { ...pass.receipt!, inputs: gi.inputs(pass, 'light') } }
+  })
+  const pending = () =>
+    planUpdates(graph(), list, doc)
+      .filter(canSync)
+      .map((p) => p.pass.key)
+  assert.deepEqual(pending(), [])
+  box.material_slots = structuredClone(box.material_slots!)
+  box.material_slots.main.params.emissive = '#ed3d18'
+  assert.deepEqual(pending(), ['indirect:' + id, 'reflection:' + id])
+  box.material_slots.main.params.opacity = 0.6
+  assert.ok(pending().includes(main.id))
+  const giOnly = planDelivery(list, 'lights', [])
+  assert.equal(giOnly.replace.length, 3)
+  const target = planDelivery(
+    list,
+    'lights',
+    [{ id: main.channelId!, name: '主光', grouped: false, lights: [main.channelId!] }],
+    { channelId: main.channelId },
+  )
+  assert.equal(target.issue, '')
+  assert.deepEqual(target.replace, [list[2]])
+})
 test('关联 · 属性顺序、改名不失效，改灯只影响关联的几何和补光，阴影按总光归一', () => {
   const { key, fill, box, changes, prop, main, rim, shade } = shot()
   box.name = '新名字'

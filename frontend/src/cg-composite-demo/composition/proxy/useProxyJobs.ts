@@ -58,6 +58,7 @@ export function useProxyJobs() {
     if (d.status !== 'idle' || !d.previousViews) throw Error('没有可切换的视图版本')
     put(id, { ...d, views: d.previousViews, previousViews: d.views, message: '' })
   }
+  const [presets] = useState(() => new Map<string, import('./cloud.ts').Detail>())
   function prepare(id: string, entry: Entry, plan: Plan) {
     const d = read(id, entry)
     if (d.status !== 'idle') throw Error('请先处理已有任务')
@@ -155,6 +156,7 @@ export function useProxyJobs() {
         'file' in work ? 'file' : 'sample' in work ? 'sample' : 'tripo',
         ctrl.signal,
         state.returnPart !== undefined,
+        entry.subject?.normal === 'map' ? entry.subject.map : undefined,
       )
       ctrl.signal.throwIfAborted()
       if (state.receipt?.taskId)
@@ -170,5 +172,5 @@ export function useProxyJobs() {
       if (flights.current.get(id) === ctrl) flights.current.delete(id)
     }
   }
-  return { drafts, read, clear, prepare, setViews, swapViews, pause, stop, execute }
+  return { presets, drafts, read, clear, prepare, setViews, swapViews, pause, stop, execute }
 }

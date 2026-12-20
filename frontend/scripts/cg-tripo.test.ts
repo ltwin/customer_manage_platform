@@ -211,3 +211,29 @@ test('任务号找回只读授权范围内的建模结果，过期或其他类�
   assert.equal((await (await recover(task_id)).json()).status, 'failed')
   assert.deepEqual(methods, ['GET', 'GET', 'GET', 'GET'])
 })
+
+test('高精与极致面数明确提交 Ultra 几何质量，普通档不产生增强费用', async (t) => {
+  const payloads: Record<string, unknown>[] = []
+  const { send } = await open(t, async (input, init) => {
+    const uri = new URL(String(input))
+    if (uri.pathname === '/v3/files') return ok({ file_token: 'uploaded-token' })
+    payloads.push(JSON.parse(String(init?.body)))
+    return ok({ task_id: randomUUID() })
+  })
+  for (const faces of [350000, 1000000, 2000000]) {
+    const r = await send({
+      ...body(),
+      faces,
+      ...(faces === 2000000 ? { step: 'multi', images: { front: png, back: png } } : {}),
+    })
+    assert.equal(r.status, 202)
+  }
+  assert.deepEqual(
+    payloads.map((p) => [p.face_limit, p.geometry_quality, p.texture, p.pbr]),
+    [
+      [350000, undefined, false, false],
+      [1000000, 'detailed', false, false],
+      [2000000, 'detailed', false, false],
+    ],
+  )
+})

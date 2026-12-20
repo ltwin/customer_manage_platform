@@ -55,13 +55,14 @@ function geometryKey(e: Entry, channel: 'cast' | 'shade' | 'block') {
       rig.grounded,
       rig.parts
         .filter((p) => p.enabled && p[channel] !== false)
-        .map(({ asset, bounds, basis, pose, pins, seatFrom }) => [
+        .map(({ asset, bounds, basis, pose, pins, seatFrom, placement }) => [
           handle(asset),
           bounds,
           basis,
           pose,
           pins,
           handle(seatFrom),
+          placement,
         ]),
     ]
   )
@@ -140,14 +141,17 @@ export function passGraph(scene: EvaluatedScene, doc: Composition, frame: Frame)
   )
   // Cutouts, including hidden blockers, can affect other objects at the
   // camera. Keep these dependencies separate from surface shading.
+  function opacity(o: EvaluatedScene['objects'][number]) {
+    return Object.entries(o.material_slots ?? {})
+      .flatMap(([key, slot]) => {
+        const alpha = slot.params?.opacity ?? 1
+        return alpha === 1 ? [] : [[key, alpha]]
+      })
+      .sort(([a], [b]) => String(a).localeCompare(String(b)))
+  }
   const coverage = surfaces
     .filter(({ entry: e }) => e.flags.block)
-    .map(({ object: o, entry: e }) => [
-      shapes.get(o.id),
-      e.flags.visible,
-      o.material_slots,
-      cameraGeometry(e),
-    ])
+    .map(({ object: o, entry: e }) => [shapes.get(o.id), e.flags.visible, opacity(o), cameraGeometry(e)])
     .flat()
   const blockers = signature(coverage)
   const depth = signature(
@@ -196,7 +200,7 @@ export function passGraph(scene: EvaluatedScene, doc: Composition, frame: Frame)
           const subject = doc.entries[owner]?.subject
           return [
             shapes.get(id),
-            s.object.material_slots,
+            opacity(s.object),
             shapes.get(owner),
             subject?.proxyMode,
             subject?.proxyMode === 'volume' || s.entry.fittedProxy ? subject?.shape : null,
@@ -204,7 +208,7 @@ export function passGraph(scene: EvaluatedScene, doc: Composition, frame: Frame)
             activeRig(s.entry)?.fringe
               ? activeRig(s.entry)!
                   .parts.filter((p) => p.enabled)
-                  .map((p) => [handle(p.asset), p.pose, p.pins])
+                  .map((p) => [handle(p.asset), p.pose, p.pins, p.placement])
               : null,
             activeRig(s.entry)?.fringe,
             subject?.skipReceivers,
@@ -218,7 +222,7 @@ export function passGraph(scene: EvaluatedScene, doc: Composition, frame: Frame)
         return [
           o.id,
           e.flags.receive,
-          o.material_slots,
+          opacity(o),
           relief(e),
           lights.map((l) => (passive ? radiance.get(l.id) : isLit(e, l.id) ? contribution(e, l.id) : null)),
         ]
@@ -232,6 +236,28 @@ export function passGraph(scene: EvaluatedScene, doc: Composition, frame: Frame)
     }
     return shadowInputs
   }
+  // A reflection or bounce can reach the camera from an object that is
+  // outside its frustum. Keep this branch off of direct photo-light passes.
+  let transport: string | undefined
+  function transportScene() {
+    return (transport ??= signature(
+      surfaces.map(({ object: o, entry: e }) => [
+        shapes.get(o.id),
+        o.material_slots,
+        e.flags.visible,
+        e.flags.block,
+        e.image && [relief(e), e.subject?.proxyMode, e.subject?.shape, geometryKey(e, 'shade')],
+      ]),
+    ))
+  }
+  const exposure = signature([
+    scene.render.exposure_ev,
+    scene.render.exposure_mode,
+    scene.render.exposure_ev100,
+    scene.render.exposure_compensation,
+    scene.environment,
+    frame.exposure,
+  ])
   function inputs(pass: PassDescriptor, split: Split): Inputs {
     if (pass.key === 'backdrop')
       return { 背景: signature([doc.background, frame.width, frame.height, scene.environment.sky]) }
@@ -266,7 +292,13 @@ export function passGraph(scene: EvaluatedScene, doc: Composition, frame: Frame)
       入镜: signature(e.flags.visible),
       ...(activeRig(e)?.depth ? { 代理深度: signature(cameraGeometry(e)) } : {}),
     }
-    if (pass.key.startsWith('illumination:')) {
+    const indirect = pass.key.startsWith('indirect:') || pass.key.startsWith('reflection:')
+    if (indirect || !e.image || pass.key.startsWith('illumination:')) result['渲染引擎'] = scene.render.engine
+    if (indirect || !e.image) {
+      result['环境与曝光'] = exposure
+      if (scene.render.engine === 'realtime_gi') result['反弹与反射物件'] = transportScene()
+    }
+    if (pass.key.startsWith('illumination:') || (indirect && e.image)) {
       const s = e.subject
       result['深度'] = depth
       result['主体受光'] = signature([relief(e), s?.muted, s?.gain, s?.exclude, e.flags.block])
@@ -312,6 +344,7 @@ export function planUpdates(
       sources.find((l) => l.id === src.fromLayer)?.version !== src.layerVersion
     )
       blocked = '来源已变，请核对素材'
+    if (changes.includes('渲染引擎') && before['渲染引擎']) blocked = '引擎已改变，请重新分层'
     if (changes.includes('灯组成员')) blocked = '灯组成员已变，请重新分层'
     items.push({ pass, inputs, changes, blocked })
   }

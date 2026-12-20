@@ -362,7 +362,7 @@ test('本地 GLB 及实测模型可选用、拖动部件、逐灯回传和改稿
   await props.getByText('切换版本', { exact: true }).click()
   await side('确认切换版本')
   assert.deepEqual(await switches(), ['true', 'false'])
-  await props.getByText('位置、比例和朝向').click()
+  await props.getByText('匹配校正').click()
   await props.getByLabel('厚度比例').fill('117')
   await output('按灯光拆分')
   await click('分层回传 2D')
@@ -656,7 +656,7 @@ test('从大纲找到候选，模型与法线单独开关并恢复原有像素�
   assert.equal(await props.getByRole('button', { name: '叠加模型 1' }).count(), 0)
   const combined = await read()
   assert.ok(combined !== base, '采用后画面应有变化')
-  await props.getByText('位置、比例和朝向').click()
+  await props.getByText('匹配校正').click()
   await props.getByLabel('厚度比例').scrollIntoViewIfNeeded()
   // The main switch is reachable without scrolling up past the pose controls.
   assert.ok(
@@ -1088,12 +1088,12 @@ test('修形 GLB 工作坐标回装、穿透隐藏和恢复、拆分并添加几
   assert.equal(await props.getByLabel('修形部件').inputValue(), '2')
   await side('完成')
   await props.getByText('2 个部件启用').waitFor()
-  await props.getByText('叠加基本体').click()
-  await side('圆柱')
+  await side('编辑代理 Tab ↓')
+  await page.keyboard.press('Shift+a')
+  await page.getByText('圆柱', { exact: true }).last().click()
   await props.getByText('3 个部件启用').waitFor()
-  await props.getByText('位置、比例和朝向').click()
-  await props.getByLabel('水平偏移').fill('38')
-  await props.getByLabel('高度比例').fill('170')
+  await props.getByText('匹配校正').click()
+  await props.getByLabel('厚度比例').fill('170')
   await side('锁定部件 4')
   assert.ok(await props.getByRole('button', { name: /在视口修形/ }).isDisabled())
 })
@@ -1194,4 +1194,96 @@ test('可在照片裁片外修剪超出几何，在拆分另一部件后恢复',
   await side('恢复隐藏面')
   assert.equal(await restore.count(), 0)
   assert.equal(await parts.locator('option').count(), 2)
+})
+test('组件化代理 · 轮盘、部件级变换与历史、镜头小窗、特征点和视角独立', async (t) => {
+  const { page, props, click, side, object } = await studio(t)
+  const editor = page.locator('.cc-scene-editor').first(),
+    bar = page.getByRole('region', { name: '合成工具' })
+  await side('模型')
+  await side('试用 Tripo 实测模型 · 本机')
+  await side('采用模型')
+  await click('自由视角')
+  await editor.focus()
+  const view = page.locator('.cc-scene-viewport')
+  const b = await view.boundingBox(),
+    x = b.x + b.width / 2,
+    y = b.y + b.height / 2
+  const wheel = async (dir) => {
+    await page.mouse.move(x, y)
+    await editor.focus()
+    await page.keyboard.down('Tab')
+    await page.mouse.move(x + (dir === 'left' ? -84 : 0), y + (dir === 'left' ? 0 : 84))
+    await page.waitForTimeout(330)
+
+    await page.keyboard.up('Tab')
+    await page.waitForTimeout(450)
+  }
+  await wheel('down')
+  await page.getByLabel('镜头小窗画面').waitFor()
+  await page.getByLabel('代理编辑工具').waitFor()
+  await page.locator('.px-tree-part[aria-selected=true]').waitFor()
+  await page.getByRole('button', { name: '聚焦', exact: true }).click()
+  await page.waitForTimeout(650)
+
+  for (const key of ['g', 'r', 's']) {
+    await page.mouse.move(x + 30, y + 40)
+    await page.keyboard.press(key)
+    await page.mouse.move(x + 74, y + 22, { steps: 2 })
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(180)
+    assert.equal(await props.getByRole('button', { name: '重置变换' }).isEnabled(), true)
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z')
+    await page.waitForTimeout(200)
+    assert.equal(await props.getByRole('button', { name: '重置变换' }).isEnabled(), false)
+  }
+  await page.keyboard.press('Shift+d')
+  await props.getByText('2 个部件启用').waitFor()
+  await page.keyboard.press('Delete')
+  await props.getByText('1 个部件启用').waitFor()
+  await side('模型对照与特征点')
+  const dialog = page.getByRole('dialog', { name: '代理配准' })
+  for (const mode of ['原始网格', '初始配准', '当前修形']) {
+    await click(mode, dialog)
+    await dialog.getByLabel('拖动旋转体积预览').waitFor()
+  }
+  await click('特征点校正', dialog)
+  await dialog.getByLabel('模型特征视图').click()
+  const pb = await dialog.getByLabel('照片特征视图').boundingBox()
+  await page.mouse.click(pb.x + pb.width * 0.58, pb.y + pb.height * 0.5)
+  await click('试看校正', dialog)
+
+  await click('采用校正', dialog)
+  await props.getByLabel('模型控制点 1').waitFor()
+  await page.waitForTimeout(360)
+  assert.ok(await editor.evaluate((el) => el === document.activeElement))
+  await page.keyboard.press('7')
+  await page.waitForTimeout(500)
+
+  for (const n of ['合成', '阴影', '分区', '深度', '受光', '代理']) {
+    await click(n, bar)
+    assert.equal(await bar.getByRole('button', { name: '照片机位' }).count(), 1)
+    assert.equal(await bar.getByRole('button', { name: n, exact: true }).getAttribute('aria-pressed'), 'true')
+  }
+  await wheel('left')
+  assert.equal(await editor.getAttribute('data-mode'), 'object')
+  await page.locator('.px-tree-part button').first().click()
+  assert.equal(await editor.getAttribute('data-mode'), 'proxy')
+
+  await page.getByLabel('代理编辑工具').getByText('退出代理').click()
+  await object('LUNE').click()
+  await editor.focus()
+  await wheel('down')
+  await props.getByText('引用已有物件投影').click()
+  const ns = props.getByLabel('场景代理来源')
+  await ns.selectOption({ index: 1 })
+  await side('绑定并切换投影来源')
+
+  await props.getByRole('button', { name: /解除引用/ }).click()
+
+  await page.getByLabel('代理编辑工具').getByText('退出代理').click()
+  await object('背景墙').click()
+  await wheel('down')
+  await side('方块')
+
+  assert.equal(await page.locator('.px-tree-part[aria-selected=true]').count(), 1)
 })

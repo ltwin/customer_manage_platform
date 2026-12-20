@@ -1,4 +1,7 @@
 import { useMemo, useEffect } from 'react'
+import { componentID, componentOrigin, partMesh } from './proxy/component.ts'
+import type { CompositionTools } from './useComposition.ts'
+import type { Part } from './proxy/model.ts'
 import { CanvasTexture, DoubleSide, SRGBColorSpace } from 'three'
 import type { SceneObject } from '../../creative-scene/api.ts'
 import { elementGeometry } from './geometry.ts'
@@ -18,7 +21,13 @@ export function ElementMesh({
   wire,
   shape,
   rig,
+  edit,
+  reference,
+  xray,
 }: {
+  edit?: CompositionTools
+  reference?: boolean
+  xray?: boolean
   rig?: Rig
   shape?: Volume
   object: SceneObject
@@ -27,9 +36,15 @@ export function ElementMesh({
   wire: boolean
 }) {
   const geometry = useMemo(() => elementGeometry(object, image), [object, image])
+  const editing = !!edit
   const volume = useMemo(
-    () => (rig ? meshGeometry(object, image, rig) : shape && volumeGeometry(object, image, shape).clone()),
-    [object, image, shape, rig],
+    () =>
+      editing
+        ? undefined
+        : rig
+          ? meshGeometry(object, image, rig)
+          : shape && volumeGeometry(object, image, shape).clone(),
+    [object, image, shape, rig, editing],
   )
   useEffect(() => () => volume?.dispose(), [volume])
   const map = useMemo(() => {
@@ -41,20 +56,50 @@ export function ElementMesh({
   useEffect(() => () => map.dispose(), [map])
   return (
     <>
-      <mesh geometry={geometry} castShadow={false} receiveShadow={false}>
-        <meshBasicMaterial
-          map={map}
-          side={DoubleSide}
-          alphaTest={0.005}
-          transparent
-          wireframe={wire}
-          forceSinglePass
-        />
-        {edge && <EdgeLines threshold={20} lineWidth={2} color={edge} />}
-      </mesh>
+      {((!rig && !volume) || reference) && (
+        <mesh geometry={geometry} castShadow={false} receiveShadow={false}>
+          <meshBasicMaterial
+            opacity={rig || volume?.boundingBox ? 0.35 : 1}
+            depthWrite={!rig && !volume}
+            map={map}
+            side={DoubleSide}
+            alphaTest={0.005}
+            transparent
+            wireframe={wire}
+            forceSinglePass
+          />
+          {edge && <EdgeLines threshold={20} lineWidth={2} color={edge} />}
+        </mesh>
+      )}
+      {edit &&
+        rig?.parts.map(
+          (p, i) =>
+            p.enabled &&
+            (!edit.isolate || i === edit.partIndex) && (
+              <Piece
+                key={(p.id ?? i) + ':' + edit.componentRevision}
+                o={object}
+                image={image}
+                rig={rig}
+                part={p}
+                index={i}
+                active={i === edit.partIndex}
+                wire={wire}
+                xray={!!xray}
+              />
+            ),
+        )}
       {volume && (
-        <mesh geometry={volume} raycast={() => {}}>
-          <meshNormalMaterial transparent opacity={wire ? 0.68 : 0.42} depthWrite={false} />
+        <mesh geometry={volume}>
+          <meshStandardMaterial
+            color="#aebbc6"
+            roughness={0.75}
+            transparent={xray}
+            opacity={xray ? 0.42 : 1}
+            wireframe={wire}
+            depthWrite={!xray}
+            side={DoubleSide}
+          />
         </mesh>
       )}
     </>
@@ -85,7 +130,57 @@ export function FittedMesh({
   useEffect(() => () => geometry.dispose(), [geometry])
   return (
     <mesh geometry={geometry} castShadow={false} receiveShadow={false}>
-      <meshNormalMaterial transparent opacity={selected ? 0.9 : 0.56} wireframe={wire} depthWrite={false} />
+      <meshStandardMaterial color={selected ? '#97d3e4' : '#aebbc6'} wireframe={wire} side={DoubleSide} />
+    </mesh>
+  )
+}
+
+function Piece({
+  o,
+  image,
+  rig,
+  part,
+  index,
+  wire,
+  active,
+  xray,
+}: {
+  o: SceneObject
+  image: ElementImage
+  rig: Rig
+  part: Part
+  index: number
+  wire: boolean
+  active: boolean
+  xray: boolean
+}) {
+  const { mesh, pivot } = useMemo(() => {
+    const mesh = partMesh(o, image, rig, part)
+    const { pivot } = componentOrigin(o, image, rig, part, mesh)
+    mesh.translate(-pivot.x, -pivot.y, -pivot.z)
+    return { mesh, pivot: pivot.toArray() }
+  }, [o, image, rig, part])
+  useEffect(() => () => mesh.dispose(), [mesh])
+  const id = componentID(o.id, part, index)
+  return (
+    <mesh
+      key={mesh.uuid}
+      geometry={mesh}
+      name={id}
+      position={pivot}
+      userData={{ objectID: id, component: index }}
+    >
+      <meshStandardMaterial
+        color={active ? '#8dcade' : '#b2bac2'}
+        emissive={active ? '#17303b' : '#101214'}
+        roughness={0.68}
+        metalness={0}
+        transparent={xray}
+        opacity={xray ? 0.46 : 1}
+        wireframe={wire}
+        depthWrite={!xray}
+        side={DoubleSide}
+      />
     </mesh>
   )
 }

@@ -10,16 +10,16 @@ import { newCanvas } from '../shotImages.ts'
 
 // One explicit preview grant can compare four synchronized channels. The
 // selected view, solo and diagnostic overlays are never written to a layer.
-export function proof(p: SceneInputs, view: Inspection | 'proof', id: string) {
+export async function proof(p: SceneInputs, view: Inspection | 'proof', id: string, signal?: AbortSignal) {
   const { c } = p
   const comp = createCompositor()
-  const options = { native: c.native, layeredLight: true, side: view === 'proof' ? 512 : 1024 }
+  const options = { signal, native: c.native, layeredLight: true, side: view === 'proof' ? 512 : 1024 }
   if (id && !c.objects.some((o) => o.id === id && o.visible)) throw Error('此主体在镜头中已停用')
   try {
     if (view !== 'proof') {
       return comp.render(c.scene!, p.cameraId, c.doc, { ...options, diagnostic: { id, view } }).lines!
     }
-    const frame = comp.render(c.scene!, p.cameraId, c.doc, options)
+    const frame = await comp.resolve(c.scene!, p.cameraId, c.doc, { ...options, models: p.models })
     const { width, height } = frame
     const chart = newCanvas(width * 2, height * 2),
       ctx = chart.getContext('2d')!

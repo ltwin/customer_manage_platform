@@ -35,6 +35,7 @@ export function withPart(entry: Entry, part: Part, eye: Rig['eye'], append = fal
   const previous = entry.subject?.rig
   if (!append && previous?.parts.some((p) => p.enabled && p.locked))
     throw Error('模型部件已锁定，可叠加新部件或先解锁')
+  if (!part.id || previous?.parts.some((p) => p.id === part.id)) part = { ...part, id: crypto.randomUUID() }
   const parts =
     append && previous
       ? [...previous.parts, part]
@@ -76,7 +77,7 @@ function grid(card: BufferGeometry) {
     return target.lerp(q, y * n - j)
   }
 }
-export function buildMesh(image: ElementImage, rig: Rig, card: BufferGeometry) {
+export function buildMesh(image: ElementImage, rig: Rig, card: BufferGeometry, project = false) {
   const sample = grid(card)
   const center = sample(0.5, 0.5, new Vector3())
   const axis = sample(1, 0.5, new Vector3()).sub(sample(0, 0.5, new Vector3()))
@@ -88,6 +89,7 @@ export function buildMesh(image: ElementImage, rig: Rig, card: BufferGeometry) {
   const parts = rig.parts.filter((p) => p.enabled)
   const positions = new Float32Array(parts.reduce((n, p) => n + p.asset.points.length, 0))
   const indices = new Uint32Array(parts.reduce((n, p) => n + p.asset.indices.length, 0))
+  const uv = project ? new Float32Array((positions.length / 3) * 2) : undefined
   let offset = 0,
     k = 0
   const p = new Vector3()
@@ -133,8 +135,13 @@ export function buildMesh(image: ElementImage, rig: Rig, card: BufferGeometry) {
       // never causes the physical caster to swivel with it.
       if (eye && Math.abs(distance) > unit * 0.1) p.lerp(eye, Math.min(0.95, z / distance))
       else p.addScaledVector(normal, z)
-      if (seated && p.y < 0) p.y = 0
+      if (seated && !part.placement && p.y < 0) p.y = 0
       p.toArray(positions, offset + i)
+      if (uv) {
+        const k = ((offset + i) / 3) * 2
+        uv[k] = values[i]
+        uv[k + 1] = 1 - values[i + 1]
+      }
     }
     // Reuse the original shared vertex at an untouched cut. Independent
     // parts, hard edges and vertices moved apart retain separate normals.
@@ -164,6 +171,8 @@ export function buildMesh(image: ElementImage, rig: Rig, card: BufferGeometry) {
   const geometry = new BufferGeometry()
   geometry.setAttribute('position', new BufferAttribute(positions, 3))
   geometry.setIndex(new BufferAttribute(indices, 1))
+  if (uv) geometry.setAttribute('uv', new BufferAttribute(uv, 2))
+  if (parts.length === 1) geometry.userData.support = support(parts[0].seatFrom ?? parts[0])
   geometry.computeVertexNormals()
   geometry.computeBoundingBox()
   return geometry
@@ -206,6 +215,7 @@ export function meshGeometry(o: SceneObject, image: ElementImage, rig: Rig) {
     out.setAttribute(key, new BufferAttribute(a.array, a.itemSize))
   }
   out.setIndex(new BufferAttribute(data.index!.array, 1))
+  out.userData = data.userData
   out.boundingBox = data.boundingBox!.clone()
   return out
 }

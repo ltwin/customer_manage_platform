@@ -42,8 +42,9 @@ function traceNote(trace: TraceStatus, warming: boolean): string | null {
  * GI, its world-space layer's state. Each field writes set_render with only
  * itself; the exposure drag folds by its merge key as before.
  */
-export function RenderPanel({ render, backend, trace, warming, shadowFallbackNote = false, finalGatherFallbackNote = false, sharedTraceFallbackNote = false, readOnly, display, physical, keys, onRender }: {
+export function RenderPanel({ render, composite, backend, trace, warming, shadowFallbackNote = false, finalGatherFallbackNote = false, sharedTraceFallbackNote = false, readOnly, display, physical, keys, onRender }: {
   render: SceneRender
+  composite?: boolean
   backend: Backend | null
   /** The viewport's world-space layer, once known (sceneStore ui.trace). */
   trace: TraceStatus | null
@@ -85,12 +86,12 @@ export function RenderPanel({ render, backend, trace, warming, shadowFallbackNot
               }}
             />
           </div>
-          {display !== 'rendered' && <small className="cc-scene-note">渲染器只作用于「最终渲染」和材质光照导出</small>}
-          {gi && (trace?.state === 'ready' ? <small>画面外的物体也会出现在反射里，也会把光反弹进画面。正交视图按工作台显示。</small> : <small>只计算画面里可见的表面：画面外和被遮挡的物体不产生反弹光，也不出现在反射里。正交视图按工作台显示。</small>)}
+          {composite ? <small className="cc-scene-note">合成预览与分层回传共用此引擎。移动时显示交互预览。</small> : display !== 'rendered' && <small className="cc-scene-note">渲染器只作用于「最终渲染」和材质光照导出</small>}
+          {gi && !composite && (trace?.state === 'ready' ? <small>画面外的物体也会出现在反射里，也会把光反弹进画面。正交视图按工作台显示。</small> : <small>只计算画面里可见的表面：画面外和被遮挡的物体不产生反弹光，也不出现在反射里。正交视图按工作台显示。</small>)}
         </fieldset>
         <fieldset disabled={readOnly}>
           <legend>曝光</legend>
-          {display !== 'rendered' && <small className="cc-scene-note">曝光只作用于「最终渲染」和材质光照导出</small>}
+          {!composite && display !== 'rendered' && <small className="cc-scene-note">曝光只作用于「最终渲染」和材质光照导出</small>}
           {!physical && (
             <Keyed path="render.exposure_ev" label="曝光补偿（EV）" disabled={readOnly}>
               <Slider label="曝光补偿（EV）" value={render.exposure_ev} min={-10} max={10} step={0.1} onCommit={(v) => onRender({ exposure_ev: v }, '调整曝光补偿', 'render.exposure_ev')} />

@@ -49,6 +49,12 @@ export function SubjectShortcuts({ c, ids }: Props) {
       ) : (
         <>
           <SourceRow c={c} source="mesh" />
+          {activeRig(c.entry!) && (
+            <button className="sx-summary" onClick={() => c.enterProxy()}>
+              编辑代理 <span>Tab ↓</span>
+              <ChevronRight />
+            </button>
+          )}
           <SourceRow c={c} source="normal" />
           {activeRig(c.entry!) && (
             <button className="sx-summary" onClick={() => c.openSubject('normal')} aria-label="调整受光方式">

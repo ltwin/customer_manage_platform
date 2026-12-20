@@ -1,3 +1,5 @@
+import { ProxyHUD } from '../cg-composite-demo/composition/proxy/HUD.tsx'
+import { componentID } from '../cg-composite-demo/composition/proxy/component.ts'
 import { CompositionOverlay, type LiveTransform } from '../cg-composite-demo/composition/Overlay.tsx'
 import type { CompositionTools } from '../cg-composite-demo/composition/useComposition.ts'
 import { activeRig } from '../cg-composite-demo/composition/proxy/geometry.ts'
@@ -259,7 +261,7 @@ export function Viewport(props: ViewportProps) {
   // The 3D scene is in view space (Z up); everything outside it speaks the
   // document's space, so transforms convert on their way out.
   const onCommit: ViewportProps['onCommit'] = (results, label, held) =>
-    props.onCommit(results.map((t) => ({ id: t.id, ...transformToDoc(t) })), label, held)
+    results[0]?.id.startsWith('proxy:')?props.composition?.commitPart(results[0]):props.onCommit(results.map((t) => ({ id: t.id, ...transformToDoc(t) })), label, held)
 
   // Dragging a model in: the pointer is noted on dragover and snapped at most
   // once a frame; the ghost goes when the drag leaves or ends.
@@ -289,29 +291,52 @@ export function Viewport(props: ViewportProps) {
   const viewedCameraAspect = viewedCameraObj?.camera?.aspect ? aspectOf(viewedCameraObj.camera.aspect) : 3 / 2
   const plateFrame = props.compositePlate && cameraView && size.width > 0 ? frameBox(size, viewedCameraAspect) : null
   const composition = props.composition
-  const composing = !!(composition?.activeView && plateFrame && !props.matchPanel && !inside && !viewLock)
+  const [observer,observe]=useState<PerspectiveCamera|OrthographicCamera>()
+  const free = !!(!cameraView && composition?.preview && composition.mode !== 'guides' &&
+    composition.mode !== 'plate' && size.width && size.height && !props.matchPanel && !inside && !viewLock)
+  const composing = !!((composition?.activeView && plateFrame && !props.matchPanel && !inside && !viewLock) || (free && observer))
+  const proxy = composition?.editing ? composition : undefined
+  const component = proxy && (proxy.linked || !proxy.part?.locked) ? proxy.selectionID : undefined
+  const gizmoSelection = proxy ? (component ? [component] : []) : topmost(selection.selected, props.scene.objects)
+  const pip = !!(composition?.cameraID && !inside && !viewLock && !props.matchPanel &&
+    !composition.work && !composition.draw && !composition.mask && (
+      (!cameraView && (composition.pip || (composition.preview && composition.mode === 'plate'))) ||
+      (proxy && composition.pip && !composing)
+    ))
+  const trackLive=composing||pip
+  const partPick=(id:string|null)=>{
+    const owner=proxy?.active
+    if(!owner||!id)return
+    if(proxy.links.some(o=>o.id===id))return proxy.chooseLink(id)
+    const i=proxy.entry?.subject?.rig?.parts.findIndex((p,j)=>componentID(owner.id,p,j)===id)
+    if(i!==undefined&&i>=0)proxy.choosePart(i)
+  }
   const [live, setLive] = useState<LiveTransform[]>([])
   const showTransform = useCallback((results: LocalTransform[]) => {
-    setLive(results.map(t => ({ id: t.id, transform: transformToDoc(t) })))
+    setLive(results.map(t => ({ id: t.id, transform: t.id.startsWith("proxy:")?t:transformToDoc(t) })))
   }, [])
   const surfaces = composition ? {
     content: (object: EvaluatedScene['objects'][number], edge: string | null, wire: boolean) => {
-      const entry = composition.doc.entries[object.id]
+      const entry = (composition.reviewing?.document??composition.doc).entries[object.id]
+      const editing=proxy?.active?.id===object.id?proxy:undefined
+      const showProxy=!!(composition.preview && composition.mode==='guides'&&!composing)
+      if(entry?.proxyFor&& !composing && !showProxy&&!entry.flags.visible)return <></>
       if(entry?.fittedProxy){
         const owner=composition.objects.find(o=>o.id===entry.proxyFor)
         const ref=owner&&composition.doc.entries[owner.id]
-        if(!owner||!ref?.image||!ref.subject?.shape||!showOverlays||ref.subject.proxyMode!=='volume')return <></>
+        if(!showProxy||!owner||!ref?.image||!ref.subject?.shape||ref.subject.proxyMode!=='volume')return <></>
         return <FittedMesh object={object} owner={owner} image={ref.image} shape={ref.subject.shape}
           dims={entry.fittedProxy} selected={!!edge} wire={wire}/>
       }
       const image = entry?.image
-      const subject = composition.doc.entries[object.id]?.subject
+      const subject = entry?.subject
       const independent=image&&composition.objects.some(o=>o.visible&&composition.doc.entries[o.id]?.fittedProxy&&composition.doc.entries[o.id].proxyFor===object.id)
       return image ? <ElementMesh object={object} image={image} edge={edge} wire={wire}
-        rig={!composing && showOverlays ? activeRig(entry) : undefined}
-        shape={showOverlays&&!independent&&!composing && subject?.proxyMode === 'volume' ? subject.shape : undefined} /> : null
+        edit={entry.subject?.rig&&!editing?.linked ? editing:undefined} xray={composition.xray} reference={composition.reference}
+        rig={editing&&!editing.linked?entry.subject?.rig:showProxy ? activeRig(entry) : undefined}
+        shape={showProxy&&!independent&&!composing && subject?.proxyMode === 'volume' ? subject.shape : undefined} /> : null
     },
-    wire: (id: string) => composition.doc.entries[id]?.flags.visible === false,
+    wire: (id: string) => !composition.doc.entries[id]?.proxyFor && composition.doc.entries[id]?.flags.visible === false,
   } : undefined
   const viewportClasses = [
     'cc-scene-viewport',
@@ -362,6 +387,13 @@ export function Viewport(props: ViewportProps) {
       {composing && cameraView && composition && plateFrame && (
         <CompositionOverlay c={composition} scene={props.scene} cameraId={cameraView} box={plateFrame} live={live} showOverlays={showOverlays} />
       )}
+      {free && observer && composition?.cameraID && (
+        <CompositionOverlay c={composition} scene={props.scene} cameraId={composition.cameraID}
+          observer={observer} box={{ left: 0, top: 0, ...size }} live={live} showOverlays={showOverlays} />
+      )}
+      {composition && !inside && !props.matchPanel && !viewLock && (
+        <ProxyHUD c={composition} scene={props.scene} live={live} pip={pip} free={!cameraView} />
+      )}
       {!composing && plateFrame && props.compositePlate && (
         <img
           src={props.compositePlate.url}
@@ -406,6 +438,7 @@ export function Viewport(props: ViewportProps) {
           dpr={[1, 2]}
           camera={{ position: positionToView([10, 8, 12]), up: [0, 0, 1], fov: 45, near: 0.05, far: 5000 }}
         >
+          {free&&<ObserveView observe={observe}/>}
           {!composing && <Lighting hdris={props.hdris} onError={props.onToolHint} environment={props.scene.environment} display={display} engine={effectiveEngine(engineOf(props.scene.render), display, !ortho)} />}
           {showOverlays && !composing && !props.matchPanel && <InfiniteGrid ref={grid} position={[0, 0, 0.002]} rotation={[Math.PI / 2, 0, 0]} cellSize={1} sectionSize={5} cellColor="#9a968e" sectionColor="#77736c" fadeDistance={80} />}
           {/* Face edit draws its own lines and tint instead of the object's outline. */}
@@ -434,11 +467,11 @@ export function Viewport(props: ViewportProps) {
           {showOverlays && faceEdit && props.faceMeshes && <FaceOverlay objectID={faceEdit.objectID} meshes={props.faceMeshes} selected={faceEdit.selected} />}
           {showOverlays && poseMode && <BoneOverlay objectID={poseMode.objectID} selected={poseMode.selected} keyState={props.boneKeyState ?? noKeyState} />}
           {!playing && showOverlays && !props.readOnly && !modal && !inside && ['move', 'rotate', 'scale'].includes(tool) && (
-            <Gizmo preview={composing ? showTransform : undefined} tool={tool} scene={props.scene} ui={props.ui} ids={topmost(selection.selected, props.scene.objects)} mac={props.mac} onCommit={onCommit} onDragging={props.onDragging} />
+            <Gizmo preview={trackLive ? showTransform : undefined} tool={tool} component={component} scene={props.scene} ui={props.ui} ids={gizmoSelection} mac={props.mac} onCommit={onCommit} onDragging={props.onDragging} />
           )}
           {showOverlays && !props.matchPanel && <AxisGizmo />}
           {composing ? <CompositionHelpers show={showOverlays && composition?.mode === 'guides'} /> : <LookView scene={props.scene} sourceScene={props.sourceScene} ui={props.ui} grid={grid} display={display} capture={props.capture} />}
-          <Controller {...props} previewTransform={composing ? showTransform : undefined} onCommit={onCommit} setBox={setBox} tool={tool} />
+          <Controller {...props} onPick={proxy?partPick:props.onPick} onBox={proxy?ids=>partPick(ids[0]):props.onBox} previewTransform={trackLive ? showTransform : undefined} onCommit={onCommit} setBox={setBox} tool={tool} />
         </Canvas>
       )}
       {plateFrame && props.matchPanel && <MatchOverlay state={props.matchPanel} frame={plateFrame} />}
@@ -656,6 +689,10 @@ function Controller(props: ViewportProps & { previewTransform?: (results: LocalT
       const canPick = pickableIn(latest.current.scene.objects)
       const comp = latest.current.composition
       const hits = raycaster.intersectObjects(scene.children, true)
+      if(comp?.editing){
+        for(const hit of hits){const id=objectOf(hit.object);if(id?.startsWith("proxy:")||id&&comp.links.some(o=>o.id===id))return id}
+        return null
+      }
       if (!comp) return firstPickableObject(hits, objectOf, canPick)
       return firstPickableObject(hits.filter(hit => {
         const id = objectOf(hit.object)
@@ -1125,7 +1162,7 @@ function Controller(props: ViewportProps & { previewTransform?: (results: LocalT
       const hit = e.button === 0 && !inside ? objectAt(e.clientX, e.clientY) : null
       down = {
         x: e.clientX, y: e.clientY, button: e.button, shift: e.shiftKey, mod: p.mac ? e.metaKey : e.ctrlKey,
-        objectID: p.compositePlate && !e.metaKey && !e.ctrlKey ? targetForScene(p.scene.objects,hit)?.id ?? hit : hit,
+        objectID: !p.composition?.editing && p.compositePlate && !e.metaKey && !e.ctrlKey ? targetForScene(p.scene.objects,hit)?.id ?? hit : hit,
         bone: e.button === 0 && state.poseMode ? boneAt(e.clientX, e.clientY) : null,
         dragging: false,
       }
@@ -1196,6 +1233,11 @@ function Controller(props: ViewportProps & { previewTransform?: (results: LocalT
           const locked = lockedIn(p.scene.objects)
           const ids = (sel.selected.includes(down.objectID) ? topmost(sel.selected, p.scene.objects) : [down.objectID]).filter((id) => !locked(id))
           if (!sel.selected.includes(down.objectID)) p.onPick(down.objectID, false)
+          if(p.composition?.editing){
+            const owner=p.composition.active
+            const picked=owner&&p.composition.entry?.subject?.rig?.parts.find((part,i)=>componentID(owner.id,part,i)===down?.objectID)
+            if (picked?.locked || (!picked && !p.composition.links.some(o => o.id === down?.objectID))) return
+          }
           if (!ids.length) return
           pointer.current.set(down.x, down.y)
           begin('grab', ids, { dragConfirm: true })
@@ -1225,7 +1267,7 @@ function Controller(props: ViewportProps & { previewTransform?: (results: LocalT
       const ids = new Set<string>()
       for (const hit of selector.select(new Vector3(a.x, a.y, 0.5), new Vector3(b.x, b.y, 0.5))) {
         const id = objectOf(hit)
-        if (id && canPick(id)) ids.add(id)
+        if (id && (p.composition?.editing ? id.startsWith('proxy:') || p.composition.links.some(o=>o.id===id) : canPick(id))) ids.add(id)
       }
       p.onBox([...ids], mode)
       p.ui.setState({ boxing: false })
@@ -1265,6 +1307,7 @@ function Controller(props: ViewportProps & { previewTransform?: (results: LocalT
         }
         if (state.faceEdit) return p.onContextMenu(x, y, 'face')
         const id = objectAt(x, y)
+        if(p.composition?.editing)p.onPick(id,false)
         p.onContextMenu(x, y, id ? 'object' : 'add', id ?? undefined)
       }
     }
@@ -1359,7 +1402,7 @@ const gizmo: { current: (Object3D & { axis: string | null }) | null } = { curren
 
 /** Move / rotate / scale gizmo on a proxy at the selection's midpoint. */
 function Gizmo({
-  preview,
+  component,preview,
   tool,
   scene,
   ui,
@@ -1369,6 +1412,7 @@ function Gizmo({
   onDragging,
 }: {
   preview?: (results: LocalTransform[]) => void
+  component?:string
   tool: Tool
   scene: EvaluatedScene
   ui: EditorStore
@@ -1399,7 +1443,7 @@ function Gizmo({
   }, [endDrag, get, ui])
   const byID = useMemo(() => new Map(scene.objects.map((o) => [o.id, o])), [scene.objects])
   const locked = useMemo(() => lockedIn(scene.objects), [scene.objects])
-  const movable = ids.filter((id) => byID.has(id) && !locked(id))
+  const movable = ids.filter((id) => id===component||byID.has(id) && !locked(id))
   useEffect(() => {
     const key = (e: KeyboardEvent) => setSnap(mac ? e.metaKey : e.ctrlKey)
     window.addEventListener('keydown', key)
@@ -1922,4 +1966,24 @@ function CameraFrameOverlays({ ui, lens, depthOfField }: { ui: EditorStore; lens
       </div>
     </>
   )
+}
+
+// Keep the observer independent of the shot. Pass a snapshot only when
+// navigation has changed it, never publish it as a scene-camera edit.
+function ObserveView({observe}:{observe:(view:PerspectiveCamera|OrthographicCamera)=>void}) {
+  const key=useRef('')
+  useFrame(({camera})=>{
+    if(!(camera instanceof PerspectiveCamera||camera instanceof OrthographicCamera))return
+    camera.updateMatrixWorld()
+    const next=camera.matrixWorld.elements.join()+':'+camera.projectionMatrix.elements.join()
+    if(next===key.current)return
+    key.current=next
+    const copy=camera.clone()
+    const basis=docToView.clone().invert()
+    copy.position.applyQuaternion(basis)
+    copy.quaternion.premultiply(basis)
+    copy.updateMatrixWorld()
+    observe(copy)
+  })
+  return null
 }

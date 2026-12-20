@@ -22,7 +22,7 @@ export function MenuBar({ mode, onOpen, disabled, compact, toolbar }: {
 }) {
   const overflow = useRef<HTMLSpanElement>(null)
   const current = menus.filter(({ menu }) => menu === 'select' || menu === 'view' ||
-    (mode === 'object' && (menu === 'add' || menu === 'object')) ||
+    ((mode === 'object'||mode==='proxy') && (menu === 'add' || menu === 'object')) ||
     (mode === 'pose' && menu === 'pose') || (mode === 'edit' && menu === 'face'))
   const secondary = compact ? current.filter(({ menu }) => menu !== 'add' && menu !== 'view') : []
   const secondaryItems = secondary.map(({ menu, label }) => ({

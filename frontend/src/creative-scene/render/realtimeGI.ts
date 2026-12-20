@@ -690,6 +690,9 @@ export type RealtimeGIOptions = {
 export type RealtimeGI = {
   /** The linear HDR picture, antialiased (viewport) or raw linear for SSAA (export), before depth of field and tone mapping. */
   color: Node<'vec4'>
+  /** Opaque surface contributions before display mapping, shared with layered exports. */
+  indirectDiffuse: Node<'vec4'>
+  indirectSpecular: Node<'vec4'>
   /** The prepass's depth: the depth of field reads it. */
   depth: TextureNode
   /** The scene passes with the layers each draws, to compile for. */
@@ -1244,17 +1247,18 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
   }
 
   const shaded = composite({ output, base, ambient, envSpec, gi: indirect, ao, contact, reflection, cover, split, world: probes })
+  // Split the actual light integral. In particular the world-space diffuse
+  // term already includes ambient fill and replaces screen-space irradiance.
+  const specular = envSpec.rgb.mul(ao).mul(cover.oneMinus()).add(reflection.mul(split))
+  const direct = output.rgb.sub(ambient.rgb).sub(envSpec.rgb).mul(contact.sub(1).mul(split).add(1))
   // The fog as three's rangeFogFactor has it, by the view depth of the opaque surface: glass takes the fog of
   // what is behind it. The background has none, as in three, where the sky box is too near for the fog.
   // Then the aerial perspective (W4, world/atmosphere/aerial.ts), likewise by the opaque surface.
   const { fog } = lit
   const cameraNear = uniform(0).onRenderUpdate(() => persp.near)
   const cameraFar = uniform(0).onRenderUpdate(() => persp.far)
-  const foggedLinear: N = mix(
-    shaded,
-    fog.color.mul(output.a),
-    smoothstep(fog.near, fog.far, rawDepthToViewZ(depth.r, cameraNear, cameraFar).negate()).mul(fog.on).mul(opaque),
-  )
+  const haze = smoothstep(fog.near, fog.far, rawDepthToViewZ(depth.r, cameraNear, cameraFar).negate()).mul(fog.on).mul(opaque)
+  const foggedLinear: N = mix(shaded, fog.color.mul(output.a), haze)
   const aerial: N = aerialBehind(vec4(foggedLinear, output.a), depth, camera)
   // The volumes after the lighting pass, which draws the shadow maps they read (same fixed noise: an export needs no settled frames).
   // With the helpers over it, over the picture so far as a texture of its own: in the one pass, its textures, the
@@ -1283,6 +1287,8 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
 
   return {
     color,
+    indirectDiffuse: vec4(shaded.sub(direct).sub(specular).max(0).mul(haze.oneMinus()).mul(split), 0),
+    indirectSpecular: vec4(specular.max(0).mul(haze.oneMinus()).mul(split), 0),
     depth,
     passes: [
       { node: lit, layers: options.pictureLayers },

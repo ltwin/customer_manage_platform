@@ -37,6 +37,8 @@ export function layerAppearance(l: ImageLayer) {
     l.parent_id ?? null,
   ])
 }
+export const isIndirect = (key: string) => key.startsWith('indirect:') || key.startsWith('reflection:')
+export const isLightPass = (key: string) => key.startsWith('illumination:') || isIndirect(key)
 export function planDelivery(
   previous: PreviousPass[],
   output: OutputMode,
@@ -49,7 +51,7 @@ export function planDelivery(
     return { ...result, issue: '请重新指定要回传的灯光或灯组' }
   for (const p of previous) {
     if (output === 'shadows' && !p.shadow) continue
-    if (output === 'lights' && !p.key.startsWith('illumination:')) continue
+    if (output === 'lights' && (!isLightPass(p.key) || (target && isIndirect(p.key)))) continue
     if (target && selected) {
       if (target.objectId && p.objectId !== target.objectId) continue
       if (!p.channelId) {

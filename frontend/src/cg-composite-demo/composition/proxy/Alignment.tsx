@@ -6,22 +6,11 @@ import { readSilhouette } from '../subject/field.ts'
 import { Adjust, Tile } from '../subject/Controls.tsx'
 import { Spin } from '../subject/VolumePanel.tsx'
 import { changePart, eyeFor, meshGeometry } from './geometry.ts'
+import { Calibrate } from './Calibrate.tsx'
 import { fitModel } from './match.ts'
-import type { Handle, Part, Pose, Rig } from './model.ts'
+import type { Handle, Part, Rig } from './model.ts'
 
 type Props = { c: CompositionTools; rig: Rig; index: number; editable?: boolean }
-const poseValues: [keyof Pose, string, number, number][] = [
-  ['x', '水平偏移', -100, 100],
-  ['y', '垂直偏移', -100, 100],
-  ['z', '前后位置', -150, 150],
-  ['scale', '整体比例', 2, 250],
-  ['width', '宽度比例', 5, 250],
-  ['height', '高度比例', 5, 250],
-  ['depth', '厚度比例', 1, 300],
-  ['yaw', '左右转动', -180, 180],
-  ['pitch', '俯仰', -180, 180],
-  ['roll', '画面旋转', -180, 180],
-]
 export function Alignment({ c, rig, index, editable }: Props) {
   const image = c.entry!.image!,
     o = c.active!
@@ -66,6 +55,8 @@ export function Alignment({ c, rig, index, editable }: Props) {
   function align() {
     const next = {
       ...fitModel(part.asset, readSilhouette(image.pixels), image.bounds),
+      id: part.id,
+      name: part.name,
       cast: part.cast,
       block: part.block,
       shade: part.shade,
@@ -84,6 +75,7 @@ export function Alignment({ c, rig, index, editable }: Props) {
   }
   return (
     <>
+      {(!c.editing || !editable) && <Calibrate c={c} part={part} index={index} editable={editable} />}
       <div className="cx-row sx-title">
         <strong>轮廓重合 {percent}%</strong>
         {editable && (
@@ -211,7 +203,7 @@ export function Alignment({ c, rig, index, editable }: Props) {
             </div>
           )}
           <details className="px-block">
-            <summary>位置、比例和朝向</summary>
+            <summary>匹配校正</summary>
             <div className="cx-row cx-equal">
               <button
                 onClick={() =>
@@ -229,23 +221,14 @@ export function Alignment({ c, rig, index, editable }: Props) {
                 清空控制点
               </button>
             </div>
-            {poseValues.map(([key, label, min, max]) => {
-              const angle = ['yaw', 'pitch', 'roll'].includes(key)
-              return (
-                <Adjust
-                  key={key}
-                  label={label}
-                  min={min}
-                  max={max}
-                  value={part.pose[key] / (angle ? 100 : 1)}
-                  suffix={angle ? '°' : '%'}
-                  change={(value) =>
-                    patch({ pose: { ...part.pose, [key]: angle ? Math.round(value * 100) : value } }, key)
-                  }
-                />
-              )
-            })}
-            <small>位置相对裁片宽高，前后按短边计算。轮廓接近时请在侧视手动核对朝向。</small>
+            <Adjust
+              label="厚度比例"
+              min={1}
+              max={300}
+              value={part.pose.depth}
+              change={(depth) => patch({ pose: { ...part.pose, depth } }, 'depth')}
+            />
+            <small>厚度沿拍摄方向调整。移动、旋转和缩放请用代理模式。</small>
           </details>
         </>
       )}

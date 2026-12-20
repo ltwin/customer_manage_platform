@@ -27,7 +27,15 @@ export function solidPart(kind: Solid, area: Area, whole: boolean): Part {
   const basis = new T.Matrix4()
     .makeScale(whole ? 1 : d / area.width, whole ? -1 : -d / area.height, whole ? 0.6 : 0.42)
     .setPosition(0.5, 0.5, 0)
-  return { asset, enabled: true, bounds: area, pose: { ...identityPose }, basis: basis.toArray(), pins: [] }
+  return {
+    id: crypto.randomUUID(),
+    asset,
+    enabled: true,
+    bounds: area,
+    pose: { ...identityPose },
+    basis: basis.toArray(),
+    pins: [],
+  }
 }
 
 // Work coordinates before binding-eye correction and ground seating. The
@@ -35,7 +43,15 @@ export function solidPart(kind: Solid, area: Area, whole: boolean): Part {
 export function workPart(asset: ModelAsset, area: Area): Part {
   const u = Math.min(area.width, area.height)
   const basis = new T.Matrix4().makeScale(u / area.width, -u / area.height, 1).setPosition(0.5, 0.5, 0)
-  return { asset, enabled: true, bounds: area, pose: { ...identityPose }, basis: basis.toArray(), pins: [] }
+  return {
+    id: crypto.randomUUID(),
+    asset,
+    enabled: true,
+    bounds: area,
+    pose: { ...identityPose },
+    basis: basis.toArray(),
+    pins: [],
+  }
 }
 export function workGeometry(part: Part, area: Area) {
   const values = mappedPoints(part, area).slice()
@@ -48,6 +64,7 @@ export function workGeometry(part: Part, area: Area) {
   geometry.setAttribute('position', new T.BufferAttribute(values, 3))
   geometry.setIndex(new T.BufferAttribute(part.asset.indices, 1))
   geometry.computeVertexNormals()
+  geometry.computeBoundingBox()
   return geometry
 }
 export async function exportPart(part: Part, image: ElementImage) {
@@ -166,7 +183,7 @@ export function trimPart(
   const seatFrom = part.seatFrom ?? part
   return [
     { ...part, asset: remaining, original, seatFrom },
-    { ...part, asset: piece, original: undefined, seatFrom },
+    { ...part, id: crypto.randomUUID(), name: undefined, asset: piece, original: undefined, seatFrom },
   ]
 }
 

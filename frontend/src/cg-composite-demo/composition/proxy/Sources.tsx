@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Box, Cloud, Download, FileBox, ImagePlus, Plus, ScanLine, Shuffle, Sparkles, X } from 'lucide-react'
-import { Solids } from './Parts.tsx'
+import { solids, type Solid } from './repair.ts'
 import { ViewSheet } from './ViewSheet.tsx'
 import { reason } from '../../agent/args.ts'
 import type { CompositionTools } from '../useComposition.ts'
 import { Tile } from '../subject/Controls.tsx'
 import {
   details,
+  defaultFaces,
+  quality,
   directions,
   tripoPath,
   viewNames,
@@ -31,7 +33,7 @@ function Sources({ c, onError }: Props) {
   const layout = useRef<Direction | 'sheet' | 'three'>('front')
   const [notes, describe] = useState('')
   const [guide, include] = useState(false)
-  const [faces, select] = useState<Detail>(100000)
+  const [faces, select] = useState<Detail>(() => jobs.presets.get(id) ?? defaultFaces)
   const [ticket, setTicket] = useState('')
   const [ready, setReady] = useState<boolean>()
   const [reading, busy] = useState(false)
@@ -155,7 +157,21 @@ function Sources({ c, onError }: Props) {
           </button>
         </div>
       </div>
-      {!e.subject?.rig && <Solids c={c} />}
+      {!c.editing && (
+        <button className="cx-wide" onClick={() => c.enterProxy()}>
+          在场景编辑代理 · Tab ↓
+        </button>
+      )}
+      {c.editing && (
+        <div className="px-solids">
+          {(Object.keys(solids) as Solid[]).map((k) => (
+            <button key={k} onClick={() => c.addSolid(k)}>
+              <Plus />
+              {solids[k]}
+            </button>
+          ))}
+        </div>
+      )}
       {(image.source.title === 'LUNE' || e.subject?.map?.label.includes('实测样片')) && (
         <button className="cx-wide" onClick={() => open({ sample: true })}>
           <Box />
@@ -175,15 +191,23 @@ function Sources({ c, onError }: Props) {
           <select
             aria-label="模型面数上限"
             value={faces}
-            onChange={(ev) => select(Number(ev.target.value) as Detail)}
+            onChange={(ev) => {
+              const n = Number(ev.target.value) as Detail
+              jobs.presets.set(id, n)
+              select(n)
+            }}
           >
             {details.map((n) => (
               <option value={n} key={n}>
-                {n / 10000} 万三角面
+                {quality(n).label} · {n / 10000} 万面
               </option>
             ))}
           </select>
         </label>
+        <small>
+          单图 / 多视图建模 · 预计 {quality(faces).credits} 积分
+          {quality(faces).ultra ? '，含 Ultra 几何增强' : ''}。补图另计。
+        </small>
         <button className="cx-primary" disabled={!ready || reading} onClick={() => stage('single')}>
           从当前裁片单图建模
         </button>

@@ -39,6 +39,12 @@ export type Pose = {
   roll: number
 }
 export type Part = {
+  id?: string
+  // Local affine edit in the owner's physical frame. Binding data is kept
+  // separately so mask edits don't change the gesture's pivot.
+  placement?: import('./placement.ts').Placement
+  name?: string
+  cue?: boolean
   asset: ModelAsset
   enabled: boolean
   // Transform at fitting time. Bind in original-pixel coordinates so a

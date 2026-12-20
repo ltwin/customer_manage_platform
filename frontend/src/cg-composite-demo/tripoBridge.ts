@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { parseEnv } from 'node:util'
 import {
   details,
+  quality,
   directions,
   tripoModel,
   tripoPath,
@@ -150,7 +151,13 @@ export function createTripoBridge(root: string, request: typeof fetch = fetch) {
     t.message = '提交到 Tripo…'
     const payload = req.step === 'multi' ? { inputs } : { input: inputs[0].front }
     if (req.step !== 'views')
-      Object.assign(payload, { model: tripoModel, texture: false, pbr: false, face_limit: req.faces })
+      Object.assign(payload, {
+        model: tripoModel,
+        texture: false,
+        pbr: false,
+        face_limit: req.faces,
+        ...(quality(req.faces!).ultra ? { geometry_quality: 'detailed' } : {}),
+      })
     try {
       // Never retry this POST, even on a timeout. Queries and downloads
       // below cannot create another billed task.

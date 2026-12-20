@@ -8,8 +8,10 @@ import { LightingLink, NormalMix, SourceRow } from '../subject/SourceControls.ts
 import { normalBalance, shadowShape } from '../subject/sourceState.ts'
 import { editSubject } from '../subject/tools.ts'
 import { Adjust } from '../subject/Controls.tsx'
-import { Solids, Exchange } from './Parts.tsx'
+import { Exchange } from './Parts.tsx'
 import { replacePart } from './repair.ts'
+import { Reference } from './Reference.tsx'
+import { Calibrate } from './Calibrate.tsx'
 import { Alignment } from './Alignment.tsx'
 import { ViewSheet } from './ViewSheet.tsx'
 import Sources from './Sources.tsx'
@@ -60,7 +62,7 @@ function Status({ ticket: t }: { ticket?: { taskId?: string; credits?: number } 
 function Inspect({ c }: { c: CompositionTools }) {
   return (
     <div className="px-preview">
-      <span>{c.activeView ? '预览' : '机位'}</span>
+      <span>预览</span>
       <div className="cx-segment sx-tabs" role="group" aria-label="预览通道">
         {(
           [
@@ -70,7 +72,7 @@ function Inspect({ c }: { c: CompositionTools }) {
             ['shadows', '阴影'],
           ] as const
         ).map(([k, title]) => (
-          <button key={k} aria-pressed={c.activeView && c.mode === k} onClick={() => c.show(k)}>
+          <button key={k} aria-pressed={c.preview && c.mode === k} onClick={() => c.show(k)}>
             {title}
           </button>
         ))}
@@ -105,12 +107,14 @@ function Proposal({
       ).subject!.rig!,
     [entry, part, c.objects, id, c.frame, append, restore],
   )
+  const pickAdopted = () => c.choosePart(restore ?? rig.parts.length - 1)
   const commit = () => {
     try {
       if (c.locked(id)) return
       c.patch([id], make, append ? '叠加模型部件' : '采用模型代理')
       cancel()
-      c.show()
+      pickAdopted()
+      c.inspect(c.editing ? 'guides' : 'composite')
     } catch (err) {
       fail(reason(err))
     }
@@ -174,7 +178,10 @@ function Proposal({
         </button>
       </div>
       <Alignment c={c} rig={rig} index={restore ?? rig.parts.length - 1} />
-      <p>重合率仅衡量正面轮廓。请从侧面检查厚度、朝向和姿态，采用后仍可调整。</p>
+      <p>
+        {part.cue ? '配准参考了当前法线贴图的内部结构。' : ''}
+        重合率仅衡量正面轮廓。请从侧面检查厚度、朝向和姿态，采用后仍可调整。
+      </p>
     </>
   )
 }
@@ -251,16 +258,85 @@ function ModelControls({
       </>
     )
   const enabled = !!activeRig(e)
+  if (c.editing && c.linked)
+    return (
+      <button className="cx-wide" onClick={() => pick(index)}>
+        返回模型部件
+      </button>
+    )
   return (
     <>
       <SourceRow c={c} source="mesh" detail />
+      <div className="px-enter">
+        {c.editing ? (
+          <>
+            <button disabled={active.locked || !active.placement} onClick={() => c.componentAction('reset')}>
+              重置变换
+            </button>
+            <button onClick={() => c.componentAction('duplicate')} disabled={active.locked}>
+              复制部件
+            </button>
+            <button onClick={c.openSource}>导入 / 生成</button>
+          </>
+        ) : (
+          <button className="cx-primary" onClick={() => c.enterProxy(id, index)}>
+            编辑代理 <kbd>Tab ↓</kbd>
+          </button>
+        )}
+      </div>
+      {c.editing && active.placement?.prior && (
+        <small>之前的局部修形已随部件移动。重置变换可返回上一次局部修形。</small>
+      )}
+      {c.editing && (
+        <>
+          <label className="cx-select">
+            部件名称
+            <input
+              aria-label="代理部件名称"
+              key={(active.id ?? index) + ':' + (active.name ?? '')}
+              maxLength={60}
+              defaultValue={active.name ?? active.asset.label}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+              }}
+              onBlur={(ev) => {
+                const name = ev.target.value.trim()
+                if (name && name !== (active.name ?? active.asset.label))
+                  change(parts.map((p, i) => (i === index ? { ...p, name } : p)))
+              }}
+            />
+          </label>
+          <div className="cx-row">
+            {(['cast', 'shade', 'block'] as const).map((field, i) => (
+              <label key={field} className="cx-check">
+                <input
+                  type="checkbox"
+                  checked={active[field] !== false}
+                  onChange={() =>
+                    change(parts.map((p, j) => (j === index ? { ...p, [field]: p[field] === false } : p)))
+                  }
+                />
+                {['投影', '受光结构', '遮挡'][i]}
+              </label>
+            ))}
+          </div>
+        </>
+      )}
+      {c.editing && enabled && active.enabled && (
+        <Calibrate c={c} part={active} index={index} editable={!active.locked} />
+      )}
       <div className="cx-row sx-title">
         <strong>{enabled ? count + ' 个部件启用' : '已保留 ' + parts.length + ' 个部件'}</strong>
         <button onClick={() => c.openSubject('volume')}>投影范围 ›</button>
       </div>
       <div className="px-parts">
         {parts.map((p, i) => (
-          <div key={i} className="cx-row" data-off={!p.enabled} data-chosen={enabled && index === i}>
+          <div
+            key={i}
+            className="cx-row"
+            data-off={!p.enabled}
+            data-chosen={enabled && !c.linked && index === i}
+          >
             {enabled && parts.length > 1 && (
               <button
                 disabled={count === 1 && p.enabled}
@@ -275,13 +351,13 @@ function ModelControls({
             <button
               className="px-name"
               title={p.asset.label}
-              disabled={!enabled || parts.length === 1}
+              disabled={!enabled || (parts.length === 1 && !c.linked)}
               onClick={() => pick(i)}
               aria-label={'选择部件 ' + (i + 1) + ' · ' + p.asset.label}
               aria-pressed={enabled && index === i}
             >
               <span>
-                {i + 1} · {p.asset.label}
+                {i + 1} · {p.name ?? p.asset.label}
               </span>
               <small>{Math.round(p.asset.indices.length / 300) / 10}k</small>
             </button>
@@ -370,7 +446,7 @@ function ModelControls({
       )}
       {enabled ? (
         <>
-          <Inspect c={c} />
+          {!c.editing && <Inspect c={c} />}
           <button
             className="px-edit"
             disabled={active?.locked || !active.enabled}
@@ -380,47 +456,50 @@ function ModelControls({
             <MousePointer2 />
             在视口修形{count > 1 ? ' · 部件 ' + (index + 1) : ''}
           </button>
-          {!c.activeView && <small>自由视角下，「显示叠加层」可隐藏彩色网格，合成结果不变。</small>}
-          <div className="px-influence">
-            <div className="cx-row">
+          {c.editing && <small>G 移动 · R 旋转 · S 缩放 · Shift+A 添加。局部修形使用照片机位。</small>}
+          <details open={c.editing ? undefined : true} className="px-light-options">
+            <summary>投影与受光设置</summary>
+            <div className="px-influence">
+              <div className="cx-row">
+                <label className="cx-check">
+                  <input
+                    type="checkbox"
+                    aria-label="模型向外投影"
+                    checked={e.flags.cast}
+                    onChange={() =>
+                      c.patch(
+                        [id],
+                        (entry) => ({ ...entry, flags: { ...entry.flags, cast: !entry.flags.cast } }),
+                        '切换模型投影',
+                      )
+                    }
+                  />
+                  向外投影
+                </label>
+                <label className="cx-check">
+                  <input type="checkbox" checked={rig.depth} onChange={() => patch({ depth: !rig.depth })} />
+                  使用网格深度
+                </label>
+              </div>
+
               <label className="cx-check">
                 <input
                   type="checkbox"
-                  aria-label="模型向外投影"
-                  checked={e.flags.cast}
-                  onChange={() =>
-                    c.patch(
-                      [id],
-                      (entry) => ({ ...entry, flags: { ...entry.flags, cast: !entry.flags.cast } }),
-                      '切换模型投影',
-                    )
-                  }
+                  checked={rig.spatial !== false}
+                  onChange={() => patch({ spatial: rig.spatial === false })}
                 />
-                向外投影
+                用模型位置计算入射与距离
               </label>
-              <label className="cx-check">
-                <input type="checkbox" checked={rig.depth} onChange={() => patch({ depth: !rig.depth })} />
-                使用网格深度
-              </label>
-            </div>
-
-            <label className="cx-check">
-              <input
-                type="checkbox"
-                checked={rig.spatial !== false}
-                onChange={() => patch({ spatial: rig.spatial === false })}
+              <LightingLink c={c} />
+              <NormalMix c={c} />
+              <Adjust
+                label="自身遮光"
+                value={rig.occlusion}
+                change={(occlusion) => patch({ occlusion }, 'occlusion')}
               />
-              用模型位置计算入射与距离
-            </label>
-            <LightingLink c={c} />
-            <NormalMix c={c} />
-            <Adjust
-              label="自身遮光"
-              value={rig.occlusion}
-              change={(occlusion) => patch({ occlusion }, 'occlusion')}
-            />
-            <small>自身遮光只减弱新增补光，与向外投影无关。</small>
-          </div>
+              <small>自身遮光只减弱新增补光，与向外投影无关。</small>
+            </div>
+          </details>
         </>
       ) : (
         <p className="px-notice" role="status">
@@ -453,7 +532,7 @@ function ModelControls({
           )}
           {active.locked && <small>部件形状已锁定。仍可试灯和检查匹配。</small>}
           <Alignment key={index} c={c} rig={rig} index={index} editable={!active.locked} />
-          <Solids c={c} after={pick} />
+
           <Exchange c={c} index={index} />
           <details className="px-block">
             <summary>细碎与半透明边缘</summary>
@@ -477,7 +556,15 @@ export function MeshPanel({ c }: Props) {
     e = c.entry!,
     rig = e.subject?.rig
   const draft = jobs.drafts[id]
-  const [chosen, pick] = useState(-1)
+  const chosen = c.partIndex,
+    pick = c.choosePart
+  const { sourceRequest, setSourceRequest } = c
+  useLayoutEffect(() => {
+    if (sourceRequest === id) {
+      setAdding(true)
+      setSourceRequest(undefined)
+    }
+  }, [id, sourceRequest, setSourceRequest])
   const [adding, setAdding] = useState(false)
   // A four-view job can finish while a different object is selected. Bring
   // its views back into focus even if this subject already has a model.
@@ -509,6 +596,7 @@ export function MeshPanel({ c }: Props) {
   }
   return (
     <div className="px-mesh" ref={start}>
+      {c.editing && status === 'idle' && (!rig || c.linked) && <Reference c={c} />}
       {rig && (status !== 'idle' || !fresh || adding) && !c.reviewing && (
         <div className="px-current">
           <small>已绑定的模型</small>
@@ -580,7 +668,8 @@ export function MeshPanel({ c }: Props) {
       ) : !adding && rig ? (
         <>
           <ModelControls {...{ c, rig, index, pick }} />
-          {!c.reviewing && (
+          {c.editing && !c.linked && !c.reviewing && <Reference c={c} />}
+          {!c.reviewing && !c.editing && (
             <button className="cx-wide" onClick={() => setAdding(true)}>
               <Plus />
               添加部件或新版本
@@ -601,7 +690,7 @@ export function MeshPanel({ c }: Props) {
               返回已绑定模型
             </button>
           )}
-          <Sources c={c} onError={fail} />
+          <Sources key={id} c={c} onError={fail} />
         </>
       )}
       {draft?.file && (

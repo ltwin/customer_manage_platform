@@ -22,6 +22,7 @@ export type Surface = {
   profile?: T.Texture
   meshFrame?: T.Vector4
   beauty: T.Material
+  normalInputs?: T.ShaderMaterial['uniforms']
 }
 type Own = <A extends { dispose: () => void }>(value: A) => A
 const uniforms = (values: Record<string, unknown>) =>
@@ -101,7 +102,7 @@ function fbo(w: number, h: number) {
 export function measureLights(
   renderer: T.WebGLRenderer,
   world: T.Scene,
-  camera: T.PerspectiveCamera,
+  camera: T.PerspectiveCamera | T.OrthographicCamera,
   surfaces: Surface[],
   lights: Emitter[],
   doc: Composition,
@@ -268,6 +269,11 @@ export function measureLights(
       }),
     )
     if (diagnostic || shaded) sum.uniforms.joinedSurface.value = fusion.prepare(s, rig, sum.uniforms)
+    if (s.image && (map || s.profile)) {
+      s.normalInputs = Object.fromEntries(
+        ['normalData', 'normalUV', 'slopes', 'mapped', 'joinedSurface'].map((k) => [k, sum.uniforms[k]]),
+      )
+    }
     // An unlit image can still catch cast shadows without replacing
     // its original exposure. Once relit, only explicitly linked lamps apply.
     const onlyReceive = !!s.image && s.entry.flags.receive && !lights.some((l) => isLit(s.entry, l.id))

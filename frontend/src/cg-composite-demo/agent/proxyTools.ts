@@ -1,7 +1,8 @@
+import { featureProof, registerPairs, type Pair } from '../composition/proxy/landmarks.ts'
 import { asCanvas, newCanvas } from '../shotImages.ts'
 import type { Entry } from '../composition/document.ts'
 import type { CompositionTools } from '../composition/useComposition.ts'
-import { directions, details, type Detail } from '../composition/proxy/cloud.ts'
+import { directions, details, defaultFaces, type Detail } from '../composition/proxy/cloud.ts'
 import { activeRig, enableModel, eyeFor, withPart } from '../composition/proxy/geometry.ts'
 import { fitModel } from '../composition/proxy/match.ts'
 import { checkPart, influence, putPin, remapHandle } from '../composition/proxy/edit.ts'
@@ -48,6 +49,9 @@ export function proxyContext(e: Entry, draft?: Draft) {
       source: p.asset.source,
       triangles: p.asset.indices.length / 3,
       pose: p.pose,
+      localTransform: p.placement?.matrix,
+      name: p.name,
+      hasPriorCorrections: !!p.placement?.prior,
       controls: p.pins.length,
       shapeLocked: !!p.locked,
       partCast: p.cast !== false,
@@ -68,6 +72,11 @@ export function proxyContext(e: Entry, draft?: Draft) {
 export async function inspectProxy(e: Entry, draft: Draft | undefined, type: string) {
   if (!e.image) throw Error('请选择一个图像主体')
   if (draft && !currentDraft(draft, e)) throw Error('候选与当前主体不匹配')
+  if (type === 'proxy_features') {
+    const parts = e.subject?.rig?.parts
+    if (!parts?.some((p) => p.enabled)) throw Error('请先采用模型代理')
+    return featureProof(parts, e.image)
+  }
   if (type === 'proxy_views') {
     const sheet = newCanvas(768, 768)
     if (!draft || !directions.some((k) => draft.views[k])) throw Error('没有建模视图')
@@ -128,9 +137,18 @@ export function adjustProxy(e: Entry, a: Args, eye: Rig['eye']) {
     'fixed',
     'pinIndex',
     'removePin',
+    'landmarks',
+    'reach',
     ...poseKeys,
     'pin',
   )
+  if (a.reach !== undefined && a.landmarks === undefined) throw Error('请提供特征点')
+  if (
+    a.landmarks !== undefined &&
+    (a.part === undefined ||
+      Object.keys(a).some((k) => !['subject', 'part', 'landmarks', 'reach', 'version'].includes(k)))
+  )
+    throw Error('请单独为一个部件校正特征点')
   const next = { ...rig }
   for (const k of fields) if (a[k] !== undefined) next[k] = number(a, k, 0, 1)
   if (a.fusion !== undefined) next.fusion = choice(a, 'fusion', Object.keys(modes) as FusionMode[])
@@ -162,6 +180,8 @@ export function adjustProxy(e: Entry, a: Args, eye: Rig['eye']) {
         ...old,
         ...fitModel(old.asset, readSilhouette(e.image.pixels), e.image.bounds),
         enabled: old.enabled,
+        id: old.id,
+        placement: undefined,
         seatFrom: undefined,
       }
       if (rig.parts.some((q) => q.locked && q.enabled)) throw Error('其他部件已锁定，保留原匹配机位')
@@ -194,6 +214,15 @@ export function adjustProxy(e: Entry, a: Args, eye: Rig['eye']) {
       if (fixed && (p.pins[i].dx || p.pins[i].dy || p.pins[i].dz)) throw Error('固定点位移必须为零')
     }
     if (a.removePin !== undefined) p = putPin(p, number(a, 'removePin', 1, p.pins.length) - 1)
+    if (a.landmarks !== undefined) {
+      if (!p.enabled || !Array.isArray(a.landmarks)) throw Error('请为启用部件提供特征点列表')
+      p = registerPairs(
+        p,
+        e.image.bounds,
+        a.landmarks as Pair[],
+        a.reach === undefined ? 0.18 : number(a, 'reach', 0.02, 1),
+      )
+    }
     if (a.partCast !== undefined) p.cast = bool(a, 'partCast')
     if (a.partShade !== undefined) p.shade = bool(a, 'partShade')
     if (a.partBlock !== undefined) p.block = bool(a, 'partBlock')
@@ -282,8 +311,8 @@ export async function proxyAction(
   if (tool === 'generate_proxy') {
     keys(a, 'subject', 'step', 'faces', 'notes', 'guides')
     const step = choice(a, 'step', ['single', 'multi', 'nb3', 'views'])
-    const faces = a.faces === undefined ? 100000 : (number(a, 'faces', 100000, 1000000) as Detail)
-    if (!details.includes(faces)) throw Error('面数只支持 100000、350000 或 1000000')
+    const faces = a.faces === undefined ? defaultFaces : (number(a, 'faces', 100000, 2000000) as Detail)
+    if (!details.includes(faces)) throw Error('面数只支持 100000、350000、1000000 或 2000000')
     const d = jobs.read(id, entry)
     if (d.status !== 'idle') throw Error('请先处理已有任务或候选，不要重复提交')
     const plan = planFor(step, entry.image, d.views, faces, {
@@ -374,6 +403,19 @@ export async function proxyAction(
     return { subject: a.subject, updated: true, painted: next.subject!.rig!.influence?.length ?? 0 }
   }
   const next = adjustProxy(entry, a, eye)
+  if (a.landmarks !== undefined) {
+    const show = (e: Entry, label: string) => ({
+      src: featureProof(e.subject!.rig!.parts, e.image!).toDataURL(),
+      label,
+    })
+    await session.confirm({
+      title: '核对代理特征点',
+      detail: '左侧是模型，右侧是原片。检查内部特征对齐和相邻区域的变形。',
+      images: [show(entry, '校正前'), show(next, '校正后')],
+      options: ['采用特征点校正'],
+    })
+    await session.beforeWrite()
+  }
   c.patch([id], () => next, '助手 · 调整模型代理')
   reveal()
   return { subject: a.subject, updated: true, proxy: proxyContext(next, draft) }

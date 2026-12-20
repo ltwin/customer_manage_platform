@@ -10,7 +10,7 @@ import { volumeGeometry } from './volume.ts'
 import { Adjust, Tile } from './Controls.tsx'
 import { entryFor, renderables } from '../document.ts'
 
-export function Spin({ mesh }: { mesh: T.BufferGeometry }) {
+export function Spin({ mesh, compare = false }: { mesh: T.BufferGeometry; compare?: boolean }) {
   const el = useRef<HTMLCanvasElement>(null)
   const view = useRef<T.WebGLRenderer | undefined>(undefined)
   const [failed, fail] = useState(false)
@@ -35,8 +35,9 @@ export function Spin({ mesh }: { mesh: T.BufferGeometry }) {
   useEffect(() => {
     const renderer = view.current
     if (!renderer) return
-    renderer.setSize(280, 340, false)
+    renderer.setSize(compare ? 840 : 280, compare ? 1020 : 340, false)
     const scene = new T.Scene()
+    if (!mesh.boundingBox) mesh.computeBoundingBox()
     const box = mesh.boundingBox!
     const center = box.getCenter(new T.Vector3())
     const size = box.getSize(new T.Vector3())
@@ -53,14 +54,23 @@ export function Spin({ mesh }: { mesh: T.BufferGeometry }) {
     camera.lookAt(0, 0, 0)
     const group = new T.Group()
     group.rotation.set(0.11, (angle * Math.PI) / 180, 0)
-    const material = new T.MeshNormalMaterial()
+    const material = compare
+      ? new T.MeshStandardMaterial({ color: 0xbfccd7, roughness: 0.8, side: T.DoubleSide })
+      : new T.MeshNormalMaterial()
+    if (compare) {
+      const key = new T.DirectionalLight(0xfff5ec, 2.4)
+      key.position.set(-2, 4, 3)
+      const rim = new T.DirectionalLight(0xc4deff, 1.8)
+      rim.position.set(2, 1, -1)
+      scene.add(key, rim, new T.HemisphereLight(0xd0edff, 0x646c78, 0.86))
+    }
     const object = new T.Mesh(mesh, material)
     object.position.copy(center).negate()
     group.add(object)
     scene.add(group)
     renderer.render(scene, camera)
     return () => material.dispose()
-  }, [angle, mesh])
+  }, [angle, mesh, compare])
   useEffect(() => () => mesh.dispose(), [mesh])
   return (
     <div className="sx-box sx-spin">

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { Box, Camera, Cloud, Eye, EyeOff, Folder, Lightbulb, Lock, LockOpen, Plus, Shapes, X } from 'lucide-react'
 import type { SceneObject } from '../api.ts'
 import { canDrop, draggedObjects, type DropPlace } from '../grouping.ts'
@@ -21,7 +21,7 @@ function placeAt(e: DragEvent<HTMLElement>): DropPlace {
 
 export function Outliner({
   objects,
-  badge,
+  badge, componentRows, disclosure,
   selection,
   highlighted,
   baking,
@@ -36,6 +36,8 @@ export function Outliner({
   onContextMenu,
 }: {
   objects: readonly SceneObject[]
+  componentRows?: (o: SceneObject,depth:number) => React.ReactNode
+  disclosure?: (o: SceneObject) => React.ReactNode
   badge?: (o: SceneObject) => React.ReactNode
   selection: Selection
   /** Objects the assistant recently changed. */
@@ -130,8 +132,8 @@ export function Outliner({
           const inheritedLocked = !o.locked && locked(o.id)
           const lockedBy = inheritedLocked ? lockedAncestorOf(objects, o.id) : null
           return (
+            <Fragment key={o.id}>
             <div
-              key={o.id}
               role="treeitem"
               aria-selected={selected}
               aria-level={depth + 1}
@@ -172,7 +174,7 @@ export function Outliner({
               }}
               onDragEnd={end}
             >
-              <Icon size={14} />
+              {disclosure?.(o) ?? <Icon size={14} />}
               {rename?.id === o.id && !readOnly ? (
                 <input
                   className="cc-scene-row-name"
@@ -241,6 +243,8 @@ export function Outliner({
                 {o.locked || inheritedLocked ? <Lock size={13} /> : <LockOpen size={13} />}
               </button>
             </div>
+            {componentRows?.(o,depth)}
+            </Fragment>
           )
         })}
         {query.trim() && !rows.length && <p className="cc-scene-outliner-empty" role="status">没有匹配的物件</p>}

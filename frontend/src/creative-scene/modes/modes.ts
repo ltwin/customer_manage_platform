@@ -6,13 +6,13 @@ import type { SceneModel } from '../models/cache.ts'
 // modes the active object has, and the wheel's gesture as a pure state
 // machine; modes/ModeWheel.tsx draws it, SceneEditor.tsx switches.
 
-export type Mode = 'object' | 'edit' | 'pose'
+export type Mode = 'object' | 'edit' | 'pose' | 'proxy'
 
-export const modeLabels: Readonly<Record<Mode, string>> = { object: '物体模式', edit: '编辑模式', pose: '姿态模式' }
+export const modeLabels: Readonly<Record<Mode, string>> = { object: '物体模式', edit: '编辑模式', pose: '姿态模式', proxy: '代理模式' }
 
-/** Each mode's fixed direction on the wheel, a quarter turn each; down is left free for modes to come. */
+/** Each mode's fixed direction on the wheel, a quarter turn each; down edits the active object's proxy component. */
 export type Direction = 'left' | 'right' | 'up' | 'down'
-export const modeDirections: Readonly<Record<Mode, Direction>> = { object: 'left', edit: 'right', pose: 'up' }
+export const modeDirections: Readonly<Record<Mode, Direction>> = { object: 'left', edit: 'right', pose: 'up', proxy: 'down' }
 
 /** Whether a model instance's model has a skeleton: a built-in body always does. */
 export const hasSkeleton = (o: SceneObject, model: SceneModel | undefined) =>

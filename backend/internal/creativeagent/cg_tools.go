@@ -62,8 +62,8 @@ func agentToolDefinitions() []agentToolDefinition {
 	}
 
 	add("read_workspace", "读取当前作品", "读取当前编辑器、图层、选区、参考、主体、场景物件、灯光、机位及候选状态。只含结构数据。", "read_only", fields{})
-	add("view_artwork", "回看画面", "请求创作者核对并共享一张预览。selection 只看选区，subject 只看已提取主体，reference 只看设定图，shadow 看当前机位阴影。proxy 看模型与原片轮廓误差，proxy_views 看建模视图，需要 target 指定主体。plate 原始底图，ownership 主体分区，depth 近亮远暗。指定 target 后可看 proof 四格（合成、匹配、补光、投影），alignment 可见区域匹配，shape 模型方向，base 贴图结构，detail 局部细节，fused 最终受光法线，influence 手绘区，proxy_angles 当前模型或待采用候选的四个侧向。", "read_only", fields{
-		"source": str("选择范围", "canvas", "selection", "subject", "reference", "candidate", "composite", "shadow", "lighting", "proxy", "proxy_views", "plate", "ownership", "depth", "alignment", "influence", "shape", "base", "detail", "fused", "proxy_angles", "proof"),
+	add("view_artwork", "回看画面", "请求创作者核对并共享一张预览。selection 只看选区，subject 只看已提取主体，reference 只看设定图，shadow 看当前机位阴影。proxy 看模型与原片轮廓误差，proxy_features 左半为当前模型正面，右半为原片，坐标分别按每半幅归一，proxy_views 看建模视图，需要 target 指定主体。plate 原始底图，ownership 主体分区，depth 近亮远暗。指定 target 后可看 proof 四格（合成、匹配、补光、投影），alignment 可见区域匹配，shape 模型方向，base 贴图结构，detail 局部细节，fused 最终受光法线，influence 手绘区，proxy_angles 当前模型或待采用候选的四个侧向。", "read_only", fields{
+		"source": str("选择范围", "canvas", "selection", "subject", "reference", "candidate", "composite", "shadow", "lighting", "indirect", "reflection", "proxy", "proxy_features", "proxy_views", "plate", "ownership", "depth", "alignment", "influence", "shape", "base", "detail", "fused", "proxy_angles", "proof"),
 		"target": id(), "reason": str("为何需要看这张图"),
 	}, "source", "reason")
 	add("ask_artist", "询问创作者", "给出可跳过的选择，等待答复。用于有明显差异的方案、缺少素材或耗时的增强步骤，不代替素材外发和计费确认。", "read_only", fields{
@@ -116,6 +116,7 @@ func agentToolDefinitions() []agentToolDefinition {
 		"visible": flag("入镜"), "cast": flag("投影"), "receive": flag("接影"), "block": flag("遮挡"), "enabled": flag("整体启用"), "ground_point": coords(),
 		"height": num("图像元素的实物高度，米。保持落点，单独设置"), "camera_depth": num("图像元素距机位的纵深，米。保持投影位置与画幅，单独设置"),
 	}, "target")
+	add("set_render_engine", "切换渲染器", "按创作者要求在 3D 中设置合成预览与输出引擎，保留 2D 图层。实时 GI 支持 indirect 间接光和 reflection 反射验图，需要更长渲染时间。", "write", fields{"engine": str("渲染引擎", "workbench", "realtime_gi")}, "engine")
 	add("edit_light", "场景布光", "用 target 调整场景灯具或用 kind 新增一盏灯。角度定义按场景属性面板，方向光 90 度为侧光。", "write", fields{
 		"target": id(), "kind": str("新增灯类型", "directional", "point", "spot", "area"), "intensity": num("非负亮度"), "color": str("十六进制 #rrggbb"),
 		"azimuth": num("方位，度"), "elevation": num("仰角，度"), "cast": flag("产生阴影"), "position": list(num("位置，米")),
@@ -133,18 +134,19 @@ func agentToolDefinitions() []agentToolDefinition {
 		"view": str("方向，swap 与上次补图前的整套视图交换", "front", "left", "back", "right", "three", "swap"), "reference": str("除 swap 外必填参考图编号"),
 	}, "view")
 	subject("generate_proxy", "准备几何代理", "每次仅执行一个获确认的计费操作。views 用 Tripo 补图，nb3 用 NB3 补图，single 仅用原片裁片，multi 用视图槽中正面及至少另一张图生成模型。不能自动采用。", fields{
-		"step": str("本次用途", "views", "nb3", "single", "multi"), "faces": num("模型面数上限，100000、350000 或 1000000"), "notes": str("仅 nb3，600 字内的具体遮挡补全和结构要求。不能改变布局。"), "guides": flag("仅 nb3，额外发送本主体视图槽中全部设定图供补图参考，默认关闭"),
+		"step": str("本次用途", "views", "nb3", "single", "multi"), "faces": num("三角面上限，快速 100000、精细 350000（默认），1000000 或 2000000 额外启用付费 Ultra 几何增强，须明确说明并确认"), "notes": str("仅 nb3，600 字内的具体遮挡补全和结构要求。不能改变布局。"), "guides": flag("仅 nb3，额外发送本主体视图槽中全部设定图供补图参考，默认关闭"),
 	}, "step")
 	subject("resume_proxy", "继续查询代理任务", "只对 paused 任务恢复查询，不重提生成。", fields{})
 	subject("apply_proxy", "采用几何代理", "采用已有的待审核模型，先确认。保留投影开关。", fields{"append": flag("作为额外部件叠加，默认停用旧版并保留")})
 	subject("add_proxy_part", "叠加基本体代理", "本机创建当前主体的几何部件并启用，保留原有部件，不生成。调整时按回执的部件号传给 adjust_proxy。", fields{"kind": str("形状", "box", "sphere", "cylinder", "cone")}, "kind")
 	subject("repair_proxy", "修正几何部件", "仅明确要求时，按裁片归一坐标穿透选中部件的前后面，局部隐藏或拆成新部件。未自动封口，确认后生效。restore 只恢复该部件的隐藏面。", fields{"part": num("从 1 开始"), "action": str("处理方式", "trim", "split", "restore"), "points": list(coords()), "radius": num("裁片宽度比例 0.001 到 0.5")}, "part", "action")
-	subject("adjust_proxy", "调整几何代理", "调整已绑定的 GLB。active 启停整个模型，enabled 仅控制指定部件。不会修改灯光、投影总开关或触发生成。", fields{
+	subject("adjust_proxy", "调整几何代理", "调整已绑定的 GLB。active 启停整个模型，enabled 仅控制指定部件。不会修改灯光、投影总开关或触发生成。用户要求校正内部结构时，先查看 proxy_features，单独传 part 和 landmarks，每对 [模型x,模型y,照片x,照片y]，两图分别以左上角为原点，0 到 1，最多 32 对，确认后采用。", fields{
 		"active": flag("整个模型是否参与合成。停用恢复此前形体，保留模型、部件组合和参数"),
 		"part":   num("部件序号从 1 开始"), "partCast": flag("此部件提供外投影"), "partShade": flag("此部件提供受光结构"), "partBlock": flag("此部件提供本体遮光和机位深度"), "enabled": flag("叠加这个部件"), "realign": flag("重置此部件并重新匹配当前机位及轮廓"),
 		"x": num("水平偏移相对裁片宽度，-1 到 1"), "y": num("向下偏移相对高度，-1 到 1"), "z": num("朝镜头偏移相对短边，-1.5 到 1.5"),
 		"scale": num("整体倍率 0.02 到 2.5"), "width": num("宽度倍率 0.05 到 2.5"), "height": num("高度倍率 0.05 到 2.5"), "depth": num("厚度倍率 0.01 到 3"),
 		"yaw": num("左右转动角度"), "pitch": num("俯仰角度"), "roll": num("画面角度"),
+		"landmarks": list(list(num("模型与照片对应坐标"))), "reach": num("特征点影响半径，按裁片长边 0.02 至 1，默认 0.18"),
 		"pin":   list(num("局部控制点 [x,y,dx,dy,dz,radius]。相对当前主体裁片左上角，xy 和平移按宽高，深度按短边，增量 -1 到 1，半径按长边 0.02 到 1")),
 		"fixed": flag("固定点不位移且阻止周边变形，配合 pin 使用"), "pinIndex": num("改动现有控制点，从 1 开始，省略则新增"), "removePin": num("移除指定控制点，从 1 开始"),
 		"fusion": str("表面策略，自适应、贴图、模型结构、手动、纯网格", "auto", "photo", "model", "manual", "mesh"),

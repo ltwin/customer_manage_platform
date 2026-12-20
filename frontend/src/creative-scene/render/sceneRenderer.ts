@@ -765,6 +765,17 @@ export class AccumulateNode extends TempNode {
     this.weight.value = 1
   }
 
+  // Secondary light buffers have separate quad materials. Keeping them out
+  // of the presentation shader preserves its 16-texture binding budget.
+  private _companions: AccumulateNode[] = []
+  attach(...buffers: AccumulateNode[]) {
+    this._companions = buffers
+  }
+
+  get resolvedTexture() {
+    return this.targets[0].texture
+  }
+
   get lastSampleIndex(): number {
     return this._lastSampleIndex
   }
@@ -774,6 +785,7 @@ export class AccumulateNode extends TempNode {
   }
 
   setup(builder?: NodeBuilder) {
+    for (const buffer of this._companions) buffer.setup(builder)
     this.material.fog = false
     const shared = (builder as unknown as { getSharedContext?: () => unknown } | undefined)?.getSharedContext?.()
     if (shared) this.material.contextNode = context(shared as never)
@@ -805,6 +817,10 @@ export class AccumulateNode extends TempNode {
     RendererUtils.restoreRendererState(renderer, accumulateState)
     this.latest.value = write.texture
     this.targets = [write, read]
+    for (const buffer of this._companions) {
+      buffer.setSampleIndex(k)
+      buffer.updateBefore(frame)
+    }
     return undefined
   }
 
@@ -940,6 +956,7 @@ type Built = {
   gi: RealtimeGI | null
   /** Multi-frame accumulation node (exports / render_view), driven by shared zero-based sample index `k` in GI export. */
   accumulate: AccumulateNode | null
+  channels?: { diffuse: AccumulateNode; specular: AccumulateNode }
   /** Unjittered settle warmup frames skipped before equal-weight export SSAA begins (`0` or `2`). */
   settleWarmup: number
   dispose(): void
@@ -998,7 +1015,10 @@ export class SceneRenderer {
   /** The viewport's: asks for a frame once what compiles ahead of it is ready. */
   private readonly redraw: (() => void) | null
 
-  constructor(gpu: SceneGPU, scene: Scene, camera: Camera, overlays: Overlays = noOverlays, redraw: (() => void) | null = null) {
+  private readonly splitLight: boolean
+
+  constructor(gpu: SceneGPU, scene: Scene, camera: Camera, overlays: Overlays = noOverlays, redraw: (() => void) | null = null, splitLight = false) {
+    this.splitLight = splitLight
     installTransparentTransmission()
     this.gpu = gpu
     this.camera = camera
@@ -1100,6 +1120,7 @@ export class SceneRenderer {
     let dof: Dof | null = null
     let gi: RealtimeGI | null = null
     let accumulateNode: AccumulateNode | null = null
+    let channels: Built['channels']
     const settleWarmup = look.gi && look.accumulate ? exportWarmupFrames('realtime_gi', look.exportReflectMode) : 0
     if (look.gi) {
       // The viewport's helpers, apart from the GI and laid over it (realtimeGI.ts aside); an export has none.
@@ -1165,6 +1186,13 @@ export class SceneRenderer {
       if (look.accumulate) {
         accumulateNode = own(new AccumulateNode(picture, settleWarmup))
         picture = accumulateNode as unknown as Node<'vec4'>
+        if (this.splitLight) {
+          if (blur) throw new Error('分层光照须使用无景深机位')
+          const diffuse = own(new AccumulateNode(gi.indirectDiffuse, settleWarmup))
+          const specular = own(new AccumulateNode(gi.indirectSpecular, settleWarmup))
+          channels = { diffuse, specular }
+          accumulateNode.attach(diffuse, specular)
+        }
       }
     } else {
       const beautyLayers = look.transparent ? layers(0, ASIDE_LAYER) : layers(0, ASIDE_LAYER, SKY_LAYER)
@@ -1270,6 +1298,7 @@ export class SceneRenderer {
       background,
       gi,
       accumulate: accumulateNode,
+      channels,
       settleWarmup,
       dispose() {
         pipeline.dispose()
@@ -1801,8 +1830,47 @@ export class SceneRenderer {
     this.frames = 0
     this.drawnExportFrames = 0
     built.accumulate.reset()
+    built.channels?.diffuse.reset()
+    built.channels?.specular.reset()
     built.gi.resetHistory()
     return true
+  }
+
+  // Resolve two cumulative plates from the finished HDR buffers. Never
+  // advance the scene, redraw rays, or sample a discarded fallback frame.
+  async lightPlates(frame: Frame, signal?: AbortSignal) {
+    const built = this.built
+    if (!built?.accumulate || !built.channels) throw new Error('实时 GI 光照通道未就绪')
+    const renderer = this.gpu.renderer
+    const full = texture(built.accumulate.resolvedTexture)
+    const specular = texture(built.channels.specular.resolvedTexture)
+    const night = uniform(frame.nightLook ?? 0)
+    const capture = async (node: Node<'vec4'>) => {
+      signal?.throwIfAborted()
+      const pipeline = new RenderPipeline(renderer)
+      pipeline.outputColorTransform = false
+      pipeline.outputNode = vec4Of(renderOutput(nightLookNode(node, night), AgXToneMapping, SRGBColorSpace))
+      try {
+        const blob = await this.gpu.capture(() => {
+          const saved = renderer.toneMappingExposure
+          renderer.toneMappingExposure = frame.exposure ?? 1
+          try {
+            pipeline.render()
+          } finally {
+            renderer.toneMappingExposure = saved
+          }
+        }, 'image/png')
+        await this.gpu.settle()
+        signal?.throwIfAborted()
+        return blob
+      } finally {
+        pipeline.dispose()
+      }
+    }
+    const indirect = texture(built.channels.diffuse.resolvedTexture)
+    const diffuse = await capture(vec4(full.rgb.sub(specular.rgb).max(0), full.a))
+    const direct = await capture(vec4(full.rgb.sub(specular.rgb).sub(indirect.rgb).max(0), full.a))
+    return { diffuse, direct }
   }
 
   private dropNext() {

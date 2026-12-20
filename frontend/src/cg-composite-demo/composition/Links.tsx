@@ -176,7 +176,13 @@ export function UpdateMenu({ c }: { c: CompositionTools }) {
   return (
     <div className="lk-plan">
       <Policy auto={c.link?.autoSync !== false} setAuto={(v) => c.link?.setAutoSync?.(v)} />
-      <strong>{ready.length ? '待同步 · ' + ready.length + ' 层' : '动态层无需更新'}</strong>
+      <strong>
+        {c.engineChanged
+          ? '引擎已切换 · 请重新分层'
+          : ready.length
+            ? '待同步 · ' + ready.length + ' 层'
+            : '动态层无需更新'}
+      </strong>
       <div className="lk-steps">
         {ordered.map((item) => {
           const p = item.pass
@@ -209,7 +215,7 @@ export function UpdateMenu({ c }: { c: CompositionTools }) {
       </small>
       <button
         className="cx-primary"
-        disabled={!ready.length || c.blocked || !!c.reviewing}
+        disabled={c.engineChanged || !ready.length || c.blocked || !!c.reviewing}
         onClick={() => void c.syncLinks()}
       >
         同步改动并返回 2D <ArrowRight />

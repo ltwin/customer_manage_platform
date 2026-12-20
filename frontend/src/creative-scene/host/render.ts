@@ -51,6 +51,8 @@ extend(THREE as unknown as Parameters<typeof extend>[0])
 export type ShotKind = 'clay' | 'line' | 'lit'
 export type ShotOptions = {
   kind: ShotKind
+  /** Full beauty from shoot, plus direct+diffuse and direct from the same accumulation. */
+  onLightPlates?: (plates: { diffuse: Blob; direct: Blob }) => void
   type: ImageType
   depthOfField?: boolean
   /** Overrides scene.render.transparent_background for non-view clay/lit exports. */
@@ -160,7 +162,7 @@ async function holdImages(scene: EvaluatedScene): Promise<ImageHold> {
 }
 
 /** Mounts the scene on a hidden canvas in a look; every shot moves one camera. Throws TraceNotReady as setLook. */
-export async function openShooter(first: EvaluatedScene, models: Readonly<Record<string, SceneModel>>, look: Look = 'clay'): Promise<Shooter> {
+export async function openShooter(first: EvaluatedScene, models: Readonly<Record<string, SceneModel>>, look: Look = 'clay', prepareScene?: (world: THREE.Scene) => void): Promise<Shooter> {
   let scene = first
   // The night sky's stars and moon map first (W3 design「资源与确定性」): a picture without them would not be the scene.
   await loadNightAssets(scene).catch((err: unknown) => {
@@ -217,6 +219,10 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
     const state = store!.getState()
     const g = gpuOf(state.gl)
     const three = state.scene
+    if (prepareScene) {
+      prepareScene(three)
+      three.updateMatrixWorld(true)
+    }
     // The real-time GI's lit pictures draw the world-space layer: the device's base packed before the first (D7).
     const traced = (on: Look) => on === 'lit' && effectiveEngine(engineOf(scene.render), 'lit', true) === 'realtime_gi'
     const traceReady = async (on: Look) => {
@@ -288,8 +294,10 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
         camera.updateMatrixWorld()
         g.resetFrames()
         // Reuse compilation only within this shooter. No temporal state or probe volume survives the shot.
-        if (options.kind !== 'lit') releasePicture()
-        const picture = options.kind === 'line' ? null : retained ?? new SceneRenderer(g, three, camera)
+        if (options.kind !== 'lit' || options.onLightPlates) releasePicture()
+        if (options.onLightPlates && (!traced(mounted) || options.kind !== 'lit' || options.depthOfField))
+          throw new Error('分层光照仅用于无景深的实时 GI 材质光照')
+        const picture = options.kind === 'line' ? null : retained ?? new SceneRenderer(g, three, camera, undefined, null, !!options.onLightPlates)
         retained = null
         let completed = false
         const engine = options.kind === 'line' ? 'workbench' : effectiveEngine(engineOf(scene.render), options.kind, true)
@@ -302,7 +310,7 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
         // (unjittered warmup frame k=-2 in GI) and freeze them across remaining accumulation frames so
         // prepass/glass/VolumeNode reuse the maps without redundant per-frame shadow-map passes.
         const freezes = frames > 1
-        const transparent = options.use !== 'view' && options.kind !== 'line' && (options.transparent ?? (scene.render.transparent_background === true))
+        const transparent = (options.use !== 'view' || !!options.onLightPlates) && options.kind !== 'line' && (options.transparent ?? (scene.render.transparent_background === true))
         const frame = {
           width,
           height,
@@ -415,11 +423,12 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
               if (picture?.finalGatherFallbackActive) finalGatherFallback = true
             }
           }
+          if (options.onLightPlates && picture) options.onLightPlates(await picture.lightPlates(frame, options.signal))
           completed = true
           return shot
         } finally {
           thaw.undo?.()
-          if (completed && picture?.resetPicture()) retained = picture
+          if (completed && !options.onLightPlates && picture?.resetPicture()) retained = picture
           else picture?.dispose()
         }
       },

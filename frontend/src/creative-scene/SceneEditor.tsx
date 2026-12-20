@@ -1,3 +1,5 @@
+import { ComponentRows, Disclosure } from '../cg-composite-demo/composition/proxy/Tree.tsx'
+import { solids, type Solid } from '../cg-composite-demo/composition/proxy/repair.ts'
 import { MatchPanel } from '../cg-composite-demo/camera/MatchPanel.tsx'
 import {useEditorKit} from '../cg-composite-demo/agent/host.ts'
 import {sceneKit} from '../cg-composite-demo/agent/sceneKit.ts'
@@ -1031,7 +1033,12 @@ export default function SceneEditor({
   })
 
   /** The modes the active object has; a read-only scene stays in object mode. */
-  const modesHere = (): EditorMode[] => (readOnly || u.preview ? ['object'] : modesFor(active ?? undefined, modelOf(active ?? undefined), active ? lockedOf(active.id) : false))
+  const modesHere = (): EditorMode[] => {
+    if (readOnly || u.preview) return ['object']
+    const normal = modesFor(active??undefined,modelOf(active??undefined),active?lockedOf(active.id):false)
+    if (!composition.canProxy(active)) return normal
+    return composition.entry?.image?['object','proxy']:[...normal,'proxy']
+  }
 
   const poseEntry = useCallback((object: SceneObject, model: SceneModel | undefined) => ({
     poseMode: {
@@ -1048,7 +1055,12 @@ export default function SceneEditor({
   /** Into mode on the active object, from the wheel or the header; what blocks it says why. */
   const switchMode = (mode: EditorMode) => {
     const now = ui.getState()
-    if (mode === modeOf(now) || now.preview?.compare) return
+    if (mode === (composition.editing?'proxy':modeOf(now)) || now.preview?.compare) return
+    if (mode==='proxy') {
+      ui.setState({faceEdit:null, poseMode:null,popup:null})
+      return composition.enterProxy()
+    }
+    if(composition.editing) composition.exitProxy()
     if (mode === 'object') return ui.setState({ faceEdit: null, poseMode: null })
     if (readOnly || now.preview) return notify(now.preview ? '正在预览历史版本，不能切换模式' : '场景只读，不能切换模式')
     if (mode === 'edit') {
@@ -1576,11 +1588,29 @@ export default function SceneEditor({
     if (!ui.getState().preview?.compare) ui.setState({ selection: { selected: ids, active: ids.at(-1) ?? null } })
   }
   const composition = useComposition({
-    bridge: compositeBridge, scene: shown, active: shownActive, selected, cameraId: u.cameraView, edit, select, session, undo, notify,
+    unavailable: readOnly || !!u.preview || !!match.panel,
+    bridge: compositeBridge, models, scene: shown, active: shownActive, selected, cameraId: u.cameraView, edit, select, session, undo, notify,
     stop: stopPlayback, focus: () => root.current?.focus({ preventScroll: true }),
-    setCamera: id => ui.setState({ cameraView: id, lastCamera: id, viewBack: null, ortho: false }),
+    setCamera: id => ui.setState(id ? { cameraView: id, lastCamera: id } : { cameraView: null }),
+    framePart: id=>handle.current?.frame([id]),
     native: id => handle.current?.objectNode(id) ?? null,
   })
+  const [expanded, expand] = useState<Set<string>>(new Set())
+  const [folded, fold] = useState<Set<string>>(new Set())
+  const showComponents = (id: string, open: boolean) => expand(s => {
+    const next = new Set(s)
+    if (open) next.add(id)
+    else next.delete(id)
+    return next
+  })
+  const editingOwner = composition.editing ? active?.id : undefined
+  useEffect(() => {
+    if (editingOwner) {
+      showComponents(editingOwner, true)
+      fold(s => { const next = new Set(s); next.delete(editingOwner); return next })
+    }
+  }, [editingOwner])
+  const editingMode=composition.editing?'proxy':modeOf(u)
   useEditorKit('3d', host => compositeBridge ? sceneKit(host, {
     c: composition, bridge: compositeBridge, models, match: match.panel,
     cameraId: u.cameraView ?? compositeBridge.initialCameraId,
@@ -1600,13 +1630,14 @@ export default function SceneEditor({
   const toggleGate = () => {
     if (!compositeBridge) return
     composition.end()
-    if (u.cameraView) ui.setState({ cameraView: null, viewBack: null })
-    else ui.setState({ cameraView: compositeBridge.initialCameraId, lastCamera: compositeBridge.initialCameraId, ortho:false })
+    root.current?.focus({ preventScroll: true })
+    if (u.cameraView) ui.setState({ cameraView: null })
+    else ui.setState({ cameraView: compositeBridge.initialCameraId, lastCamera: compositeBridge.initialCameraId })
   }
   const toComposite = () => {
     if (!compositeBridge) return
     if (viewingComposite) composition.reset()
-    else { composition.show(); composition.setInspector(true) }
+    else { composition.show('composite', true); composition.setInspector(true) }
     root.current?.focus({ preventScroll: true })
   }
   useEffect(() => {
@@ -1660,6 +1691,12 @@ export default function SceneEditor({
 
   const transform = (mode: Mode) => {
     stopPlayback()
+    if (composition.editing) {
+      const id = composition.selectionID
+      if (!id || (!composition.linked && composition.part?.locked)) return notify('请选择未锁定的代理部件')
+      if (!handle.current?.startTransform(mode, [id], { label: '变换代理部件' })) notify('请先切回代理显示')
+      return
+    }
     const pm = ui.getState().poseMode
     if (pm) {
       // Pose mode: R turns the selected bones; G drags the active one, a hand or foot by IK or the hips; S does nothing.
@@ -2891,6 +2928,16 @@ export default function SceneEditor({
       return
     }
     const editing = !readOnly
+    if (composition.editing && editing) {
+      if (action === 'delete-confirm' || action === 'delete') return composition.componentAction('delete')
+      if (action === 'duplicate') return composition.componentAction('duplicate')
+      if (action === 'hide') return composition.componentAction('hide')
+      if ([
+        'select-all', 'select-invert', 'deselect-all', 'select-parent', 'rename', 'group',
+        'ungroup', 'parent', 'clear-parent', 'merge-models', 'hide-unselected', 'reveal',
+        'clear-location', 'clear-rotation', 'clear-scale',
+      ].includes(action)) return notify('请先退出代理模式再操作主体')
+    }
     switch (action) {
       case 'add-menu':
         return editing && openMenu('add')
@@ -2989,7 +3036,7 @@ export default function SceneEditor({
       case 'camera-to-view':
         return editing && cameraToView()
       case 'frame-selected':
-        return selected.length && handle.current?.frame(selected)
+        return selected.length && handle.current?.frame(composition.selectionID?[composition.selectionID]:selected)
       case 'frame-all': {
         const visible = shownObjects.filter((o) => shownOf(o.id))
         const withoutGround = visible.filter((o) => o.primitive?.builtin !== groundBuiltin)
@@ -3201,6 +3248,22 @@ export default function SceneEditor({
   const menuItems = (menu: MenuKind, at?: { x: number; y: number }, targetID?: string): MenuItem[] => {
     const none = !selected.length
     const k = (a: Action) => shortcutFor(a, mac)
+    if (composition.editing && menu === 'add') return [
+      { section: '添加代理部件' },
+      ...(Object.keys(solids) as Solid[])
+        .filter(k => composition.entry?.image || k !== 'cone')
+        .map(kind => ({ label: solids[kind], run: () => composition.addSolid(kind) })),
+      ...(composition.entry?.image ? [{ label: '导入 GLB 或生成…', run: composition.openSource }] : []),
+    ]
+    if (composition.linked && menu === 'object') return [{ label: '退出代理模式', run: composition.exitProxy }]
+    if (composition.editing && menu === 'object') return [
+      { section: '代理部件' },
+      { label: '复制部件', run: () => composition.componentAction('duplicate') },
+      { label: '删除部件', run: () => composition.componentAction('delete') },
+      { label: '重置变换', disabled: !composition.part?.placement, run: () => composition.componentAction('reset') },
+      'separator',
+      { label: '退出代理模式', run: composition.exitProxy },
+    ]
     if (menu === 'add') {
       // The ground comes last: a scene already has one, and a second is rare.
       const item = (b: (typeof builtins)[number]) => ({ label: b.label, run: () => addPrimitive(b.builtin, at) })
@@ -3274,13 +3337,14 @@ export default function SceneEditor({
       const targetModel = modelOf(target ?? undefined)
       const staticModel = isStaticModel(targetModel?.generator)
       const mergedModel = isMerged(targetModel?.generator)
-      const targetModes = modesFor(target ?? undefined, targetModel, target ? lockedOf(target.id) : false)
+      const targetModes = target&&composition.canProxy(target) ? modesHere() : modesFor(target ?? undefined, targetModel, target ? lockedOf(target.id) : false)
       const enter = (mode: EditorMode) => {
         if (!target) return
         // The context click has already made its target active.
         switchMode(mode)
       }
       return [
+        ...(targetModes.includes('proxy') ? [{ label: '进入代理模式', run: () => enter('proxy') }] : []),
         ...(targetModes.includes('pose') ? [{ label: '进入姿态模式', run: () => enter('pose') }] : []),
         ...(targetModes.includes('edit') ? [{ label: '进入面编辑', run: () => enter('edit') }] : []),
         { label: '复制', shortcut: k('duplicate'), disabled: none, run: () => run('duplicate') },
@@ -3357,6 +3421,7 @@ export default function SceneEditor({
     if (composition.draw) return '正在视口绘制 · 按 Esc 结束'
     if (matchOpen) return '正在匹配照片 · 应用或按 Esc 取消后可用 G / R / S 变换物件'
     if (u.modal) return `${u.modal}  ·  X/Y/Z 锁轴 · ${m} 吸附 · Shift 精细 · 输入数字 · 左键确认 · 右键取消`
+    if (composition.editing&&!u.modal) return 'G 移动 · R 旋转 · S 缩放 · Shift+A 添加部件 · Tab ← 返回物体模式'
     if (u.pickFocus) return '点选要对焦的物件（基础体、模型实例或空物体） · Esc 取消'
     if (u.preview) return `正在预览第 ${u.preview.revision} 版 · 只读`
     if (u.faceEdit) {
@@ -3428,7 +3493,7 @@ export default function SceneEditor({
       ref={root}
       tabIndex={-1}
       className="cc-scene-editor"
-      data-mode={modeOf(u)}
+      data-mode={editingMode}
       style={{ '--scene-agent-width': `${workspaceLayout.agentWidth}px` } as CSSProperties}
       aria-label="3D 场景编辑"
       onKeyDown={onKeyDown}
@@ -3543,6 +3608,17 @@ export default function SceneEditor({
                 <div className="cc-scene-outliner-pane" style={{ flexBasis: `${panelSizes.outlinerRatio * 100}%` }}>
                   <Outliner
                     objects={shown.objects}
+                    disclosure={compositeBridge ? o => composition.canProxy(o) ?
+                      <Disclosure open={expanded.has(o.id)} onClick={() => showComponents(o.id, !expanded.has(o.id))} />
+                      : null : undefined}
+                    componentRows={compositeBridge ? (o, depth) => expanded.has(o.id) && composition.canProxy(o) ?
+                      <ComponentRows c={composition} owner={o} depth={depth} folded={folded.has(o.id)}
+                        fold={() => fold(s => {
+                          const next = new Set(s)
+                          if (!next.delete(o.id)) next.add(o.id)
+                          return next
+                        })} />
+                      : null : undefined}
                     badge={compositeBridge ? o => <SubjectBadge c={composition} id={o.id} name={o.name} /> : undefined}
                     selection={u.selection}
                     highlighted={u.preview ? noObjects : recentlyChangedObjects}
@@ -3551,6 +3627,8 @@ export default function SceneEditor({
                     keyStatus={outlinerKeyStatus}
                     readOnly={readOnly}
                     onSelect={(id, mods, order) => {
+                      if (composition.editing) composition.exitProxy()
+                      if (compositeBridge) root.current?.focus({ preventScroll: true })
                       if (!ui.getState().preview?.compare) ui.setState({ selection: listClick(u.selection, id, order, mods) })
                     }}
                     onToggle={(id, field, value) => edit([{ op: 'update_objects', updates: [{ object_id: id, [field]: value }] }], `${value ? (field === 'visible' ? '显示' : '锁定') : field === 'visible' ? '隐藏' : '解锁'}「${byID.get(id)?.name || '物件'}」`)}
@@ -3612,6 +3690,7 @@ export default function SceneEditor({
                     </h3>
                     {u.propertiesTab === 'render' && (
                       <RenderPanel
+                        composite={!!compositeBridge}
                         render={shown.render}
                         backend={u.backend}
                         trace={u.trace}
@@ -3814,12 +3893,12 @@ export default function SceneEditor({
                   className="cc-scene-modeselect"
                   ariaLabel="模式"
                   title={`模式 · ${shortcutFor('mode-wheel', mac)}`}
-                  value={modeOf(u)}
+                  value={editingMode}
                   options={modesHere().map((mode) => ({ value: mode, label: modeLabels[mode] }))}
                   onChange={switchMode}
                 />
                 <MenuBar
-                  mode={modeOf(u)}
+                  mode={editingMode}
                   compact={workspaceLayout.compactHeader}
                   onOpen={openMenu}
                   disabled={(menu) => readOnly && menu !== 'view'}
@@ -3829,7 +3908,7 @@ export default function SceneEditor({
                   <button type="button" className="btn is-icon" aria-label="相机视图" aria-pressed={!!u.cameraView} title={`相机视图 · ${shortcutFor('camera-view', mac)}`} onClick={() => { if (composition.draw) composition.end(); cameraView() }}>
                     <Video size={15} />
                   </button>
-                  <button type="button" className="btn is-icon cc-scene-overlays" aria-label="显示叠加层" aria-pressed={u.showOverlays} title={(u.showOverlays ? '隐藏叠加层' : '显示叠加层') + (compositeBridge && !viewingComposite ? ' · 含主体代理，合成结果不变' : '')} onClick={() => ui.setState((st) => ({ showOverlays: !st.showOverlays }))}>
+                  <button type="button" className="btn is-icon cc-scene-overlays" aria-label="显示叠加层" aria-pressed={u.showOverlays} title={(u.showOverlays ? '隐藏叠加层' : '显示叠加层') + (compositeBridge && !viewingComposite ? ' · 控制辅助线和操纵器，合成结果不变' : '')} onClick={() => ui.setState((st) => ({ showOverlays: !st.showOverlays }))}>
                     <Layers size={15} />
                   </button>
                   {workspaceLayout.compactHeader ? (
@@ -3840,12 +3919,12 @@ export default function SceneEditor({
                       title={`显示模式 · ${shortcutFor('display-menu', mac)}`}
                       value={display}
                       options={displayModes.map(({ mode, label }) => ({ value: mode, label }))}
-                      onChange={(mode) => {composition.reset();ui.setState({ display: mode })}}
+                      onChange={(mode) => {if(!composition.editing)composition.reset();ui.setState({ display: mode })}}
                     />
                   ) : (
                     <div className="cc-scene-shading" role="group" aria-label="显示模式">
                       {displayModes.map(({ mode, label }) => (
-                        <button key={mode} type="button" className="btn" aria-pressed={!viewingComposite && display === mode} title={`${label} · ${shortcutFor('display-menu', mac)}`} onClick={() => {composition.reset();ui.setState({ display: mode })}}>
+                        <button key={mode} type="button" className="btn" aria-pressed={!viewingComposite && display === mode} title={`${label} · ${shortcutFor('display-menu', mac)}`} onClick={() => {if(!composition.editing)composition.reset();ui.setState({ display: mode })}}>
                           {label}
                         </button>
                       ))}
@@ -3928,6 +4007,7 @@ export default function SceneEditor({
                   }}
                   onCancelHeld={(held) => session.release(held)}
                   onContextMenu={(x, y, menu, objectID) => {
+                    if (composition.editing) return openMenu(menu,x,y)
                     if (objectID && !ui.getState().preview?.compare) {
                       const selection = ui.getState().selection
                       ui.setState({ selection: selection.selected.includes(objectID)
@@ -4192,8 +4272,8 @@ export default function SceneEditor({
         )}
       </div>
       <StatusBar
-        modeKind={modeOf(u)}
-        mode={u.faceEdit ? `面编辑：${faceObject?.name || '物件'}` : u.poseMode ? `姿态模式：${byID.get(u.poseMode.objectID)?.name || '角色'}` : ''}
+        modeKind={editingMode}
+        mode={composition.editing?'代理模式 · '+active?.name:u.faceEdit ? `面编辑：${faceObject?.name || '物件'}` : u.poseMode ? `姿态模式：${byID.get(u.poseMode.objectID)?.name || '角色'}` : ''}
         hint={hint}
         status={s.status}
         notice={compositeBridge && u.modal && u.noticeLevel !== 'error' ? '' : u.notice}
@@ -4404,7 +4484,7 @@ export default function SceneEditor({
           onCancel={() => setConfirmRestoreRevision(null)}
         />
       )}
-      <ModeWheel wheel={u.wheel} current={modeOf(u)} onMove={(p) => stepWheel({ kind: 'move', pointer: p })} onClick={(p) => stepWheel({ kind: 'click', pointer: p })} />
+      <ModeWheel wheel={u.wheel} current={editingMode} onMove={(p) => stepWheel({ kind: 'move', pointer: p })} onClick={(p) => stepWheel({ kind: 'click', pointer: p })} />
     </section>
   )
 }

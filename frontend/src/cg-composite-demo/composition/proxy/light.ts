@@ -44,7 +44,7 @@ export function fringeTexture(image: ElementImage, parts: Part[]) {
 export function profileBounds(
   bounds: T.Box3,
   world: T.Matrix4,
-  camera: T.PerspectiveCamera,
+  camera: T.PerspectiveCamera | T.OrthographicCamera,
   width: number,
   height: number,
   final = false,
@@ -63,7 +63,12 @@ export function profileBounds(
   if (right <= x || top <= y) return
   return { x, y, width: right - x, height: top - y }
 }
-export function meshPass(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, own: Own, final: boolean) {
+export function meshPass(
+  renderer: T.WebGLRenderer,
+  camera: T.PerspectiveCamera | T.OrthographicCamera,
+  own: Own,
+  final: boolean,
+) {
   const aux = new T.Scene()
   const material = own(
     new T.ShaderMaterial({

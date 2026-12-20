@@ -4,6 +4,7 @@ import type { EvaluatedScene, ObjectUpdate, SceneObject } from '../../creative-s
 import type { WireOp } from '../../creative-scene/state/apply.ts'
 import type { UndoStack } from '../../creative-scene/state/undo.ts'
 import type { SceneSession } from '../../creative-scene/state/sync.ts'
+import { newPrimitive } from '../../creative-scene/editing.ts'
 import { lockedIn } from '../../creative-scene/objects/shadowBudget.ts'
 import { worldOf } from '../../creative-scene/state/world.ts'
 import { type Pt } from '../camera/match.ts'
@@ -36,6 +37,8 @@ import {
   effectiveObjects,
   normal,
   catcher,
+  caster,
+  appliesToImage,
   type Entry,
   type ElementImage,
   type LayerPass,
@@ -59,17 +62,21 @@ import { sceneLights } from './light.ts'
 import { lightChannels, type LightTarget } from './lightGroups.ts'
 import { passGraph, planUpdates, canSync } from './passGraph.ts'
 import { receipt, refreshLayers } from './refresh.ts'
-import { planDelivery, type OutputMode } from './delivery.ts'
+import { isLightPass, planDelivery, type OutputMode } from './delivery.ts'
 import { DEMO_SCENE_OBJ } from '../demoIds.ts'
+import { starterMaterial } from '../demoSceneData.ts'
 import { alignedNormal, reviseSubject } from './subject/normal.ts'
 import { applyTool, withNormal } from './subject/tools.ts'
 import { type Tool } from './subject/contract.ts'
 
 import type { Inspection } from './proxy/fusion.ts'
-import { activeRig } from './proxy/geometry.ts'
+import { componentID, duplicatePart, removePart, movedEntry, resetPlacement } from './proxy/component.ts'
+import { solidPart, solids, type Solid } from './proxy/repair.ts'
+import { activeRig, eyeFor, withPart, changePart } from './proxy/geometry.ts'
 import { activePart } from './proxy/edit.ts'
 
 export type ProxyWork = {
+  free?: boolean
   owner: string
   part: number
   pin?: number
@@ -96,6 +103,8 @@ export type MaskEdit = {
   initial?: HTMLCanvasElement
 }
 type Options = {
+  models?: Readonly<Record<string, import('../../creative-scene/models/cache.ts').SceneModel>>
+  unavailable?: boolean
   scene?: EvaluatedScene | null
   bridge?: SceneCompositeBridge
   selected: string[]
@@ -109,6 +118,7 @@ type Options = {
   notify: (text: string, level?: 'error' | 'warning' | 'info') => void
   undo: UndoStack
   session: SceneSession
+  framePart: (id: string) => void
   native: (id: string) => Object3D | null
 }
 export function useComposition(opts: Options) {
@@ -122,6 +132,24 @@ export function useComposition(opts: Options) {
   const [history] = useState(() => new CompositionHistory())
   const [inspector, setInspector] = useState(!!link?.preview)
   const [preview, setPreview] = useState(!!link?.preview)
+  const [sourceRequest, setSourceRequest] = useState<string>()
+  function openSource() {
+    if (!active) return
+    openSubject('mesh')
+    setSourceRequest(active.id)
+  }
+  const [proxySession, setProxySession] = useState<{
+    owner: string
+    mode: ViewMode
+    preview: boolean
+    tab?: SubjectTab
+    inspector: boolean
+  }>()
+  const [chosen, pickPart] = useState<{ owner: string; index: number; id?: string }>()
+  const [xray, setXray] = useState(false)
+  const [reference, setReference] = useState(false)
+  const [isolate, setIsolate] = useState(false)
+  const [pip, setPip] = useState(true)
   const [mode, setMode] = useState<ViewMode>('composite')
   const [soloId, setSoloId] = useState<string>()
   const [brushTarget, setBrushTarget] = useState<{ object: string; light: string }>()
@@ -242,8 +270,16 @@ export function useComposition(opts: Options) {
     () => (graph ? planUpdates(graph, link?.previous ?? [], doc, link?.layers) : []),
     [graph, doc, link?.previous, link?.layers],
   )
+  const engineChanged = updates.some(
+    (u) => u.pass.receipt?.inputs['渲染引擎'] && u.changes.includes('渲染引擎'),
+  )
   const syncDefault =
-    updates.length > 0 && !onlyShadows && !onlyLights && (doc.split ?? 'combined') === split && !rebuild
+    !engineChanged &&
+    updates.length > 0 &&
+    !onlyShadows &&
+    !onlyLights &&
+    (doc.split ?? 'combined') === split &&
+    !rebuild
   const camera = frame?.camera
   const entry = active ? entryFor(doc, active.id) : undefined
   const locked = useMemo(() => lockedIn(enabled ? objects : emptyObjects), [objects, enabled])
@@ -259,7 +295,215 @@ export function useComposition(opts: Options) {
           .applyMatrix4(camera.matrixWorldInverse).z
       : undefined
   const initial = useRef(false)
-  const activeView = !!bridge && !!opts.cameraId && preview
+  const canProxy = (o?: SceneObject | null) =>
+    !!(o && enabled && !doc.entries[o.id]?.proxyFor && appliesToImage(o) && !locked(o.id))
+  const [referenceId, setReferenceId] = useState<string>()
+  const editing = !!(
+    proxySession &&
+    active?.id === proxySession.owner &&
+    canProxy(active) &&
+    selected.length === 1 &&
+    !locked(active.id) &&
+    !opts.unavailable
+  )
+  const rig = entry?.subject?.rig
+  const slot =
+    chosen && active?.id === chosen.owner
+      ? chosen.id
+        ? rig?.parts.findIndex((p) => p.id === chosen.id)
+        : chosen.index
+      : undefined
+  const partIndex =
+    slot !== undefined && rig?.parts[slot] ? slot : (rig?.parts.findLastIndex((p) => p.enabled) ?? -1)
+  const part = rig?.parts[partIndex]
+  const links = active ? objects.filter((o) => doc.entries[o.id]?.proxyFor === active.id) : []
+  const linked = editing
+    ? (links.find((o) => o.id === referenceId) ?? (!entry?.image ? links[0] : undefined))
+    : undefined
+  const selectionID = linked
+    ? locked(linked.id) || !linked.visible
+      ? undefined
+      : linked.id
+    : editing && active && part?.enabled
+      ? componentID(active.id, part, partIndex)
+      : undefined
+  function chooseLink(id: string) {
+    setReferenceId(id)
+    setIsolate(false)
+    opts.focus()
+  }
+  function bindReference(id: string) {
+    if (!active || !entry || !canProxy(active) || locked(id) || id === active.id) return
+    const target = entryFor(doc, id)
+    if (target.image || target.proxyFor || objects.some((o) => doc.entries[o.id]?.proxyFor === id)) return
+    const entries = { ...doc.entries }
+    entries[id] = { ...target, flags: { ...caster }, beforeLink: target.flags, proxyFor: active.id }
+    entries[active.id] = {
+      ...entry,
+      priorSource: entry.subject?.proxyMode === 'linked' ? entry.priorSource : entry.subject?.proxyMode,
+      subject: { ...entry.subject, proxyMode: 'linked' },
+    }
+    modify({ entries }, '引用场景物件投影')
+    chooseLink(id)
+    inspect('guides')
+  }
+  function unlinkReference(id: string) {
+    const target = doc.entries[id],
+      owner = target?.proxyFor
+    if (!owner || locked(id) || locked(owner) || target.fittedProxy) return
+    const ownerEntry = entryFor(doc, owner)
+    const entries = {
+      ...doc.entries,
+      [id]: {
+        ...target,
+        proxyFor: undefined,
+        flags: target.beforeLink ?? target.flags,
+        beforeLink: undefined,
+      },
+    }
+    if (
+      ownerEntry.subject?.proxyMode === 'linked' &&
+      !objects.some((o) => entries[o.id]?.proxyFor === owner && !entries[o.id]?.fittedProxy)
+    )
+      entries[owner] = {
+        ...ownerEntry,
+        priorSource: undefined,
+        subject: { ...ownerEntry.subject, proxyMode: ownerEntry.priorSource },
+      }
+    modify({ entries }, '解除场景代理引用')
+    setReferenceId(undefined)
+    opts.focus()
+  }
+  function addNativeComponent(item: Addition) {
+    if (!active || locked(active.id)) return
+    if (!edit([{ op: 'add_objects', objects: [item.object] }], '创建代理部件')) return
+    save({ ...current.current, entries: { ...current.current.entries, [item.object.id]: item.entry! } })
+    chooseLink(item.object.id)
+    inspect('guides')
+  }
+  function addFitted() {
+    if (!active || !entry?.image || !entry.subject?.shape || entry.subject.proxyMode !== 'volume') return
+    const link = links.find((o) => doc.entries[o.id]?.fittedProxy)
+    if (link) chooseLink(link.id)
+    else addNativeComponent(fittedProxy(objects, active, entry))
+  }
+  const activeView =
+    !!bridge &&
+    !!opts.cameraId &&
+    preview &&
+    (!editing || mode !== 'guides' || !!work || !!reviewing || !!draw)
+  useEffect(() => {
+    if (proxySession && !editing) {
+      setProxySession(undefined)
+      setMode(proxySession.mode)
+      setPreview(proxySession.preview)
+      setIsolate(false)
+    }
+  }, [editing, proxySession])
+  function choosePart(index: number, owner = active?.id) {
+    setReferenceId(undefined)
+    if (owner) pickPart({ index, owner, id: current.current.entries[owner]?.subject?.rig?.parts[index]?.id })
+    opts.focus()
+  }
+  function enterProxy(owner = active?.id, index?: number, linkedId?: string) {
+    if (!owner || !canProxy(objects.find((o) => o.id === owner)) || opts.unavailable) return
+    opts.stop()
+    end()
+    if (!editing || owner !== active?.id) {
+      setProxySession({
+        owner,
+        mode: proxySession?.mode ?? mode,
+        preview: proxySession?.preview ?? preview,
+        tab: proxySession?.tab ?? subjectTab,
+        inspector: proxySession?.inspector ?? inspector,
+      })
+      setMode('guides')
+      setPreview(true)
+      setIsolate(false)
+    }
+    select([owner])
+    choosePart(index ?? (chosen?.owner === owner ? partIndex : -1), owner)
+    const sourceMode = doc.entries[owner]?.subject?.proxyMode
+    if (linkedId) chooseLink(linkedId)
+    else if (index === undefined && sourceMode !== 'mesh')
+      setReferenceId(
+        objects.find(
+          (o) =>
+            doc.entries[o.id]?.proxyFor === owner &&
+            !!doc.entries[o.id].fittedProxy === (sourceMode === 'volume'),
+        )?.id,
+      )
+    setSubjectPanel({ ids: [owner], tab: 'mesh' })
+    setInspector(true)
+  }
+  function exitProxy() {
+    if (!proxySession) return
+    end()
+    setMode(proxySession.mode)
+    setPreview(proxySession.preview)
+    setInspector(proxySession.inspector)
+    setSubjectPanel(proxySession.tab ? { ids: [proxySession.owner], tab: proxySession.tab } : undefined)
+    setProxySession(undefined)
+    setIsolate(false)
+  }
+  function componentAction(action: 'delete' | 'duplicate' | 'reset' | 'hide') {
+    if (linked) return notify('引用物件可在物体模式编辑，或在代理面板解除关联')
+    if (!editing || !part || !active || !rig || part.locked)
+      return notify('请选择未锁定的代理部件', 'warning')
+    if (action === 'hide' && part.enabled && rig.parts.filter((p) => p.enabled).length === 1)
+      return notify('需要保留一个部件。可用「启用模型代理」停用整体。')
+    patch(
+      [active.id],
+      (e) => {
+        if (action === 'delete') return removePart(e, partIndex)
+        if (action === 'duplicate') return duplicatePart(e, partIndex)
+        return changePart(
+          e,
+          partIndex,
+          action === 'hide' ? (p) => ({ ...p, enabled: !p.enabled }) : resetPlacement,
+        )
+      },
+      { delete: '移除代理部件', duplicate: '复制代理部件', reset: '重置代理变换', hide: '切换代理部件' }[
+        action
+      ],
+    )
+    choosePart(action === 'duplicate' ? rig.parts.length : action === 'delete' ? -1 : partIndex)
+  }
+  function addSolid(kind: Solid) {
+    if (!active || locked(active.id)) return
+    if (!entry?.image) {
+      const object = newPrimitive(kind + '@1', [0, 0, 0], objects)
+      object.name = active.name + ' · ' + solids[kind] + '代理'
+      object.parent_id = active.id
+      return addNativeComponent({
+        object,
+        entry: { role: 'surface', flags: { ...caster }, proxyFor: active.id },
+      })
+    }
+    const p = solidPart(kind, entry.image.bounds, !rig)
+    patch(
+      [active.id],
+      (e) => withPart(e, p, eyeFor(objects, active.id, camera), true),
+      '添加' + solids[kind] + '代理',
+    )
+    choosePart(rig?.parts.length ?? 0)
+    inspect('guides')
+  }
+  const [componentRevision, restoreComponent] = useState(0)
+  function commitPart(t: import('../../creative-scene/transform/modal.ts').LocalTransform) {
+    if (!editing || !active || !t.id.startsWith('proxy:')) return
+    try {
+      patch([active.id], (e) => movedEntry(e, active, t), '变换代理部件')
+    } catch (error) {
+      fail(error)
+      restoreComponent((n) => n + 1)
+    }
+  }
+  function inspect(next: ViewMode) {
+    setPreview(true)
+    setMode(next)
+    opts.focus()
+  }
   const blocked = !!busy || !!mask
   const sky = scene?.environment.sky.kind
   const hasSun = sky === 'procedural' || sky === 'physical'
@@ -337,7 +581,11 @@ export function useComposition(opts: Options) {
   function copy(mapping: Map<string, string>) {
     if (link) save(duplicateEntries(current.current, mapping))
   }
-  function show(next: ViewMode = 'composite') {
+  function show(next: ViewMode = 'composite', force = false) {
+    if (!force && !opts.cameraId) {
+      inspect(next)
+      return
+    }
     setWorkspace(undefined)
     if (!id || !camera) {
       notify('请先选择可用的场景摄像机', 'warning')
@@ -352,10 +600,11 @@ export function useComposition(opts: Options) {
     const rig = entry && activeRig(entry)
     if (!active || !camera || !rig || locked(active.id)) return
     end()
-    show()
+    show('composite', true)
     setInspector(true)
     setWorkspace({
       owner: active.id,
+      free: !opts.cameraId,
       part: activePart(rig, part ?? work?.part),
       tool,
       radius: tool === 'photo' ? 0.07 : 0.16,
@@ -365,6 +614,11 @@ export function useComposition(opts: Options) {
   }
   function end() {
     if (reviewing?.returnMode) setMode(reviewing.returnMode)
+    if (work) {
+      choosePart(work.part)
+      if (editing) setMode('guides')
+      if (work.free) opts.setCamera(null)
+    }
     setWorkspace(undefined)
     setReview(undefined)
     setDraw(undefined)
@@ -378,7 +632,7 @@ export function useComposition(opts: Options) {
     setSubjectPanel(tab ? { ids, tab } : undefined)
     if (tab) {
       setInspector(true)
-      if (!activeView) show()
+      if (!activeView && !editing && opts.cameraId) show()
     }
   }
   function subjectTool(tool: Tool, label: string, merge?: string) {
@@ -408,6 +662,7 @@ export function useComposition(opts: Options) {
         : (tool === 'shade' || tool === 'unshade') && mode === 'lights'
           ? 'lights'
           : 'composite',
+      true,
     )
     setDraw(tool)
   }
@@ -459,7 +714,7 @@ export function useComposition(opts: Options) {
       starter.visible &&
       !starter.locked &&
       !starter.parent_id &&
-      !starter.material_slots &&
+      JSON.stringify(starter.material_slots) === JSON.stringify(starterMaterial()) &&
       !doc.entries[starter.id] &&
       starter.name === '构图方块' &&
       !bridge?.workspace.bindings[starter.id] &&
@@ -844,6 +1099,7 @@ export function useComposition(opts: Options) {
     if (frame.width !== plate.pixels.width || frame.height !== plate.pixels.height)
       return failUpdate('当前机位画幅已改变，请先匹配照片或选择暂不同步')
     if (session.hasUnsaved()) return failUpdate('请等待 3D 场景保存后再同步')
+    if (engineChanged) return failUpdate('切换引擎会改变光照通道，请用「分层回传 2D」保留旧版并重新分层')
     const eligible = only
       ? updates.filter((u) => u.pass.id === only && !u.blocked && u.changes.length)
       : updates.filter(canSync)
@@ -852,6 +1108,7 @@ export function useComposition(opts: Options) {
     opts.stop()
     const controller = new AbortController()
     abort.current = controller
+    const signal = request ? AbortSignal.any([controller.signal, request.signal]) : controller.signal
     const check = () => {
       controller.signal.throwIfAborted()
       request?.signal.throwIfAborted()
@@ -867,14 +1124,17 @@ export function useComposition(opts: Options) {
       const result = await refreshLayers(
         eligible,
         (layout, keys) =>
-          comp!.render(scene, id, doc, {
+          comp!.resolve(scene, id, doc, {
+            models: opts.models,
+            signal,
+            progress: setBusy,
             side: Math.max(frame.width, frame.height),
             final: true,
             layeredLight: true,
             passKeys: keys,
             split: layout,
             native: opts.native,
-            onlyLights: [...keys].every((key) => key.startsWith('illumination:')),
+            onlyLights: [...keys].every(isLightPass),
             onlyShadows: [...keys].every((key) => key.startsWith('cast:') || key.startsWith('contact:')),
           }),
         check,
@@ -894,6 +1154,12 @@ export function useComposition(opts: Options) {
     }
   }
   async function backToImage(request?: RenderRequest) {
+    if (engineChanged) {
+      if (request) throw Error('光照通道已改变，请明确选择重新分层或保留旧图层')
+      notify('渲染引擎已改变，本次保留 2D 原图层。需要新通道时使用「分层回传 2D」。', 'info')
+      skipSync()
+      return
+    }
     if (link?.autoSync !== false && link?.previous?.some((p) => p.receipt && p.mode !== 'independent')) {
       if (!updates.some((u) => u.changes.length) && graph && !link.refresh) {
         skipSync()
@@ -935,6 +1201,8 @@ export function useComposition(opts: Options) {
       !objects.some((o) => o.id === selectedTarget.objectId && doc.entries[o.id]?.image)
     )
       return refuse('目标主体已移除，请重新选择')
+    if (engineChanged && onlyLights)
+      return refuse('引擎已更换，请先完整分层回传，避免遗漏或重复叠加反射和间接光')
     const plan = planDelivery(
       link.previous ?? [],
       output,
@@ -973,7 +1241,10 @@ export function useComposition(opts: Options) {
       comp = createCompositor()
       await new Promise((r) => setTimeout(r, 34))
       controller.signal.throwIfAborted()
-      const out = comp.render(scene, id, doc, {
+      const out = await comp.resolve(scene, id, doc, {
+        models: opts.models,
+        signal: request ? AbortSignal.any([controller.signal, request.signal]) : controller.signal,
+        progress: setBusy,
         side: Math.max(frame.width, frame.height),
         split,
         final: true,
@@ -1025,6 +1296,47 @@ export function useComposition(opts: Options) {
     }
   }
   return {
+    models: opts.models,
+    setEngine: (engine: 'workbench' | 'realtime_gi') => {
+      if (scene && scene.render.engine !== engine && !opts.unavailable && !busy)
+        edit(
+          [{ op: 'set_render', render: { engine } }],
+          engine === 'realtime_gi' ? '启用实时 GI' : '切换工作台',
+        )
+    },
+    componentRevision,
+    framePart: opts.framePart,
+    canProxy,
+    links,
+    linked,
+    chooseLink,
+    bindReference,
+    unlinkReference,
+    addFitted,
+    cameraID: id,
+    unavailable: opts.unavailable,
+    sourceRequest,
+    setSourceRequest,
+    openSource,
+    editing,
+    choosePart,
+    partIndex,
+    part,
+    selectionID,
+    componentAction,
+    addSolid,
+    commitPart,
+    enterProxy,
+    exitProxy,
+    xray,
+    setXray,
+    reference,
+    setReference,
+    isolate,
+    setIsolate,
+    pip,
+    setPip,
+    inspect,
     doc,
     scene,
     work,
@@ -1098,6 +1410,7 @@ export function useComposition(opts: Options) {
     skipSync,
     updates,
     syncDefault,
+    engineChanged,
     rebuild,
     setRebuild,
     allowEdited,

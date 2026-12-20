@@ -35,6 +35,7 @@ export function buildVolume(mask: Silhouette, shape: Volume, card: BufferGeometr
   const left = sampleGrid(pos, 0, 0.5),
     top = sampleGrid(pos, 0.5, 0)
   const unit = Math.min(left.distanceTo(sampleGrid(pos, 1, 0.5)), top.distanceTo(sampleGrid(pos, 0.5, 1)))
+  const uv: number[] = []
   const positions: number[] = [],
     indices: number[] = []
   const corners = new Int32Array((w + 1) * (h + 1)).fill(-1)
@@ -59,6 +60,7 @@ export function buildVolume(mask: Silhouette, shape: Volume, card: BufferGeometr
       .addScaledVector(axis, (unit * f) / n)
       .toArray(positions, positions.length)
     p.addScaledVector(axis, (unit * b) / n).toArray(positions, positions.length)
+    uv.push(x / w, 1 - y / h, x / w, 1 - y / h)
     corners[k] = id
     return id
   }
@@ -82,6 +84,7 @@ export function buildVolume(mask: Silhouette, shape: Volume, card: BufferGeometr
   const geometry = new BufferGeometry()
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
   geometry.setIndex(indices)
+  geometry.setAttribute('uv', new Float32BufferAttribute(uv, 2))
   geometry.computeVertexNormals()
   geometry.computeBoundingBox()
   return geometry
@@ -93,7 +96,8 @@ export function volumeGeometry(o: SceneObject, image: ElementImage, shape: Volum
   const width = Number(o.primitive?.params?.width),
     height = Number(o.primitive?.params?.height)
   const previous = meshes.get(shape)
-  if (previous?.image === image && width === previous.width && height === previous.height) return previous.geometry
+  if (previous?.image === image && width === previous.width && height === previous.height)
+    return previous.geometry
   const card = elementGeometry(o, image)
   try {
     const geometry = buildVolume(readSilhouette(image.pixels), shape, card)

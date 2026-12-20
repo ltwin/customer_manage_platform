@@ -377,6 +377,7 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
       read,
       threeD,
       read,
+      write('set_render_engine', { engine: 'realtime_gi' }),
       write('match_camera', { roll: -11, focal: 39 }),
       write('add_geometry', { kind: 'ground', visible: false }),
       read,
@@ -390,10 +391,11 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
       write('render_layers', { passes: 'shadows', split: 'combined' }),
       read,
     ])
-    await send('保留斜构图，把物件的地面阴影单独送回画布。')
+    await send('启用实时 GI，保留斜构图，把物件的地面阴影单独送回画布。')
     await permit()
     await click('同意发送这张预览')
     await done(state)
+    assert.equal(state.scene.renderEngine, 'realtime_gi')
     assert.ok(Math.abs(state.scene.camera.roll + 11) < 0.01)
     assert.deepEqual(
       state.image.layers.map((l) => l.title),
@@ -797,6 +799,7 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
     await click('确认发送并生成', panel)
     await btn('确认采用模型', panel).waitFor()
     assert.equal(requests.length, 1)
+    assert.equal(requests[0].faces, 350000)
     assert.deepEqual(Object.keys(requests[0].images).sort(), ['back', 'front'])
     await click('确认采用模型', panel)
     await done(state)
@@ -838,6 +841,27 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
       inspect.images.reduce((a, b) => a + b),
       2,
     )
+    const pair = driver.setup('已核对并局部配准', [
+      read,
+      (ctx) =>
+        tool('view_artwork', { source: 'proxy_features', target: subject(ctx), reason: '检查瓶盖与肩部' }),
+      write('adjust_proxy', (ctx) => ({
+        subject: subject(ctx),
+        part: 1,
+        landmarks: [
+          [0.48, 0.12, 0.5, 0.12],
+          [0.5, 0.5, 0.5, 0.5],
+        ],
+        reach: 0.12,
+      })),
+      read,
+    ])
+    await send('核对原片和模型的内部特征，校正瓶盖并保持瓶身位置。')
+    await panel.getByText('共享当前代理形体与原片对照预览').waitFor()
+    await click('同意发送这张预览')
+    await click('采用特征点校正', panel)
+    await done(pair)
+    assert.equal(pair.scene.objects.find((o) => o.subject).subject.proxy.parts[0].controls, 3)
     assert.equal(requests.length, 1)
   })
   await t.test('组合手工投影代理，按接影面排除，法线提交和采用分开确认', async () => {

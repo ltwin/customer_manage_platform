@@ -511,7 +511,9 @@ export function makeInitialSceneDoc(): { doc: AnyObj; revisions: AnyObj[] } {
   return { doc, revisions }
 }
 
-/** 自由创作模式的洁净 3D 空白舞台：按创作者照片真实画幅匹配主相机，附 1 个可随时移动/删除的参考体块与棚拍基础布光 */
+export const starterMaterial = () => mat('#9aa4b2', { metalness: 0.12, roughness: 0.45 })
+
+/** 自由创作模式按照片画幅匹配主相机，附参考体块与棚拍基础布光。 */
 export function makeBlankSceneDoc(
   width = 1200,
   height = 800,
@@ -562,7 +564,7 @@ export function makeBlankSceneDoc(
         builtin: 'box@1',
         params: { width: 0.72, height: 0.72, depth: 0.72 },
       },
-      material: mat('#9aa4b2', { metalness: 0.12, roughness: 0.45 }),
+      material_slots: starterMaterial(),
     },
     {
       id: 'sobj_CgFreeLightKey00001',

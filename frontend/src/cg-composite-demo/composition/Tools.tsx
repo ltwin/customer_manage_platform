@@ -59,7 +59,10 @@ function Menu({
     return () => window.removeEventListener('pointerdown', outside, true)
   }, [setMenu, open])
   return (
-    <div ref={ref} className={'cx-pop' + (id === 'sync' ? ' lk-toggle' : '')}>
+    <div
+      ref={ref}
+      className={'cx-pop' + (id === 'sync' ? ' lk-toggle' : id === 'engine' ? ' cx-engine' : '')}
+    >
       <button aria-expanded={open} aria-label={title} title={title} onClick={() => c.setMenu(open ? '' : id)}>
         {icon}
         {!split && title}
@@ -272,6 +275,51 @@ export function Output({
           <UpdateMenu c={c} />
         </Menu>
       )}
+      <Menu
+        c={c}
+        right
+        id="engine"
+        title={c.scene?.render.engine === 'realtime_gi' ? '实时 GI' : '工作台'}
+        icon={<Sun />}
+      >
+        <strong>渲染引擎</strong>
+        {(['workbench', 'realtime_gi'] as const).map((engine) => (
+          <button
+            key={engine}
+            disabled={c.unavailable || c.blocked}
+            aria-pressed={c.scene?.render.engine === engine}
+            onClick={() => {
+              c.setEngine(engine)
+              if (engine === 'workbench' && (c.mode === 'reflection' || c.mode === 'indirect'))
+                c.inspect('composite')
+              c.setMenu('')
+            }}
+          >
+            {engine === 'workbench' ? '工作台' : '实时 GI'}
+            {c.scene?.render.engine === engine && <Check />}
+          </button>
+        ))}
+        <small>与场景渲染设置同步。移动时先显示直接光，停下后更新材质与光照。</small>
+        {c.scene?.render.engine === 'realtime_gi' && (
+          <>
+            <strong>检查光照</strong>
+            {(['composite', 'indirect', 'reflection'] as const).map((mode) => (
+              <button
+                key={mode}
+                aria-pressed={c.preview && c.mode === mode}
+                onClick={() => {
+                  c.end()
+                  c.inspect(mode)
+                  c.setMenu('')
+                }}
+              >
+                {{ composite: '合成', indirect: '间接光', reflection: '反射' }[mode]}
+              </button>
+            ))}
+            <small>透视预览 16 次采样，回传 64 次。间接光与反射按物件分层，单灯补光只更新直接光。</small>
+          </>
+        )}
+      </Menu>
       <Menu c={c} right id="advanced" title="单件与 AI 选项" icon={<PanelLeft />}>
         {advanced}
       </Menu>
@@ -289,11 +337,15 @@ export function Output({
               ? c.target
                 ? '更新指定补光'
                 : '回传补光'
-              : c.link?.replace.length
+              : c.link?.replace.length && !c.engineChanged
                 ? '更新 2D 图层'
                 : '分层回传 2D'}
         </button>
         <Menu c={c} id="output" title="分层输出设置" right split>
+          <strong>
+            {c.scene?.render.engine === 'realtime_gi' ? '实时 GI · 分离间接光与反射' : '工作台 · 材质光照'}
+          </strong>
+          {c.engineChanged && <small>引擎已更换，完整回传会重新分层，旧版保留在 2D。</small>}
           <strong>
             画幅　{c.frame?.width} × {c.frame?.height}
           </strong>
@@ -374,6 +426,7 @@ export function CompositeViews({
             ['composite', '合成'],
             ['guides', '代理'],
             ['shadows', '阴影'],
+            ['lights', '受光'],
             ['plate', '原片'],
             ...(c.objects.some((o) => c.doc.entries[o.id]?.image)
               ? [
@@ -385,11 +438,13 @@ export function CompositeViews({
         ).map(([k, title]) => (
           <button
             key={k}
-            title={k === 'guides' ? '预览几何形体。启停模型请在主体光影中操作。' : undefined}
-            aria-pressed={!!c.activeView && (c.work?.view ?? c.mode) === k}
+            title={k === 'guides' ? '显示几何代理 · 选中主体后 Tab ↓ 编辑' : undefined}
+            aria-pressed={!!c.preview && (c.work?.view ?? c.mode) === k}
             onClick={() => {
-              c.end()
-              c.show(k)
+              if (!c.work || !['guides', 'composite', 'shadows', 'lights'].includes(k)) {
+                c.end()
+                c.inspect(k)
+              } else c.setWork({ view: k as 'guides' | 'composite' | 'shadows' | 'lights' })
             }}
           >
             {k === 'composite' && <Focus />}

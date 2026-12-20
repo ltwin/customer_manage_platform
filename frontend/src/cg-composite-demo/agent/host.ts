@@ -33,7 +33,7 @@ export type Kit = {
   scope: () => string
   describe: () => Args
   execute: (tool: string, args: Args, session: Session) => Promise<Args>
-  picture: (source: string, target?: string) => Promise<HTMLCanvasElement>
+  picture: (source: string, target?: string, signal?: AbortSignal) => Promise<HTMLCanvasElement>
   receivedGuide?: (mask: HTMLCanvasElement) => boolean
   addFiles?: (files: File[]) => Promise<void>
 }
@@ -65,6 +65,7 @@ const descriptions: Record<string, string> = {
   add_element: '从素材提取图像元素',
   add_geometry: '搭建场景物件',
   edit_object: '调整物件',
+  set_render_engine: '切换场景与合成渲染器',
   edit_light: '调整场景灯光',
   fit_volume: '拟合投影体积',
   set_proxy_view: '准备本机建模视图',
@@ -103,6 +104,7 @@ const scopeImages: Record<string, string> = {
   ownership: '主体分区',
   depth: '机位深度',
   proof: '合成、匹配、补光与投影对照',
+  proxy_features: '当前代理形体与原片对照',
   proxy_angles: '模型前侧后视图',
   proxy_views: '建模视图',
   reference: '设定图',
@@ -110,6 +112,8 @@ const scopeImages: Record<string, string> = {
   composite: '场景合成',
   shadow: '阴影通道',
   lighting: '补光通道',
+  indirect: '间接光通道',
+  reflection: '反射通道',
 }
 export function preview(canvas: HTMLCanvasElement) {
   const out = document.createElement('canvas')
@@ -135,6 +139,9 @@ function actionNote(call: Call, receipt: Receipt, kit?: Kit): Note | undefined {
   if (!Object.hasOwn(descriptions, call.tool)) return
   let text = ''
   switch (call.tool) {
+    case 'set_render_engine':
+      text = '已切换至' + (r.engine === 'realtime_gi' ? '实时 GI' : '工作台')
+      break
     case 'place_image':
       text = '已置入图层「' + r.name + '」'
       break
@@ -210,6 +217,12 @@ function detail(kit: Kit, call: Call, receipt = false) {
     const mode = a.mode === 'live' ? '动态关联' : a.mode === 'frozen' ? '冻结' : '独立'
     return '「' + (kit.title?.(String(a.target)) ?? a.target) + '」 · ' + mode
   }
+  if (call.tool === 'set_render_engine')
+    return (
+      (a.engine === 'realtime_gi'
+        ? '实时 GI · 透视预览 16 次采样，正式回传 64 次'
+        : '工作台 · 直接光与材质') + '。已有图层暂不改变。'
+    )
   if (call.tool === 'render_layers' && a.passes === 'linked')
     return '同步已有动态层，保留 2D 手修、冻结和独立层。'
   if (call.tool === 'render_layers')
@@ -582,7 +595,7 @@ export class EditorHost {
         ? this.image
         : this.scene
       if (!owner) throw Error('请先打开相应的视图')
-      const canvas = await owner.picture(source, target)
+      const canvas = await owner.picture(source, target, signal)
       const data = preview(canvas)
       check()
       await ask({
@@ -620,6 +633,7 @@ export class EditorHost {
       tool !== 'apply_proxy' &&
       tool !== 'extract_subjects' &&
       tool !== 'repair_proxy' &&
+      !(tool === 'adjust_proxy' && a.landmarks !== undefined) &&
       this.mode === 'ask' &&
       this.trustedRun !== run
     ) {

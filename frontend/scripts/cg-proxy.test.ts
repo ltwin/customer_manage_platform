@@ -517,3 +517,123 @@ test('助手控制点、位移和半径往返均使用修整后的裁片', async
   assert.equal(ctx.pinBounds, area)
   assert.deepEqual(ctx.pins[0], { fixed: false, x: 0.5, y: 0.5, dx: 0.1, dy: -0.2, dz: 0.25, radius: 0.2 })
 })
+
+import {
+  componentID,
+  movedEntry,
+  partMesh,
+  duplicatePart,
+} from '../src/cg-composite-demo/composition/proxy/component.ts'
+import { registerPairs } from '../src/cg-composite-demo/composition/proxy/landmarks.ts'
+import { normalEdges } from '../src/cg-composite-demo/composition/proxy/match.ts'
+import { defaultFaces, quality } from '../src/cg-composite-demo/composition/proxy/cloud.ts'
+import { adjustProxy } from '../src/cg-composite-demo/agent/proxyTools.ts'
+test('代理变换绕部件中心，移动和转动保持真实尺度、原件和部件身份', () => {
+  const { image, entry, part, rig } = sample()
+  const o = makeBlankSceneDoc().doc.scene.objects[1]
+  const owner = { ...o, primitive: { builtin: 'plane@1', params: { height: 2, width: 1 } } }
+  const g = partMesh(owner, image, rig, part)
+  const center = g.boundingBox!.getCenter(new Vector3())
+  const id = componentID(o.id, part, 0)
+  const next = movedEntry(entry, owner, {
+    id,
+    position: center
+      .clone()
+      .add(new Vector3(0.25, 0.2, -0.3))
+      .toArray(),
+    rotation: [0, Math.SQRT1_2, 0, Math.SQRT1_2],
+    scale: [1, 1, 1],
+  })
+  const result = next.subject!.rig!
+  const moved = partMesh(owner, image, result, result.parts[0])
+  assert.equal(result.parts[0].asset, part.asset)
+  assert.equal(result.parts[0].id, part.id)
+  assert.equal(part.placement, undefined)
+  const original = g.getAttribute('position'),
+    out = moved.getAttribute('position')
+  for (let i = 0; i < original.count; i++) {
+    const expected = new Vector3()
+      .fromBufferAttribute(original, i)
+      .sub(center)
+      .applyAxisAngle(new Vector3(0, 1, 0), Math.PI / 2)
+      .add(center)
+      .add(new Vector3(0.25, 0.2, -0.3))
+    assert.ok(expected.distanceTo(new Vector3().fromBufferAttribute(out, i)) < 0.00001)
+  }
+  const copy = duplicatePart(next, 0).subject!.rig!.parts[1]
+  assert.notEqual(copy.id, part.id)
+  assert.equal(copy.asset, part.asset)
+  g.dispose()
+  moved.dispose()
+})
+test('模型与照片内部对应点联立求解，同一轮廓的细节可单独移动，保留附近结构', () => {
+  const { bounds, part, entry } = sample()
+  const original = mappedPoints(part, bounds)
+  const index = original.findIndex((v, i) => i % 3 === 0 && v === 0.5 && original[i + 1] === 0.5)
+  assert.ok(index >= 0)
+  const pairs: [number, number, number, number][] = [
+    [0.5, 0.5, 0.55, 0.51],
+    [0.65, 0.5, 0.65, 0.5],
+  ]
+  const next = registerPairs(part, bounds, pairs)
+  const mapped = mappedPoints(next, bounds)
+  assert.ok(Math.abs(mapped[index] - 0.55) < 0.00001)
+  assert.ok(Math.abs(mapped[index + 1] - 0.51) < 0.00001)
+  assert.equal(mapped[index + 2], original[index + 2])
+  assert.equal(part.pins.length, 0)
+  const updated = adjustProxy(entry, { part: 1, landmarks: pairs, version: 3 }, undefined)
+  assert.deepEqual(updated.subject!.rig!.parts[0].pins, next.pins)
+  assert.throws(() => registerPairs(part, bounds, [pairs[0], pairs[0]]))
+  assert.throws(() => registerPairs({ ...part, locked: true }, bounds, pairs))
+  assert.throws(() => registerPairs(part, bounds, [[1.1, 0, 0.1, 0.3]]))
+})
+test('平坦法线图不干预轮廓配准，Ultra 使用独立的几何质量档位', () => {
+  const { mask } = sample()
+  const data = new Uint8ClampedArray(mask.solid.length * 4).fill(255)
+  assert.equal(normalEdges(data, mask), undefined)
+  for (let i = 0; i < mask.solid.length; i++) if (i % mask.width > 12) data[i * 4] = 0
+  assert.ok(normalEdges(data, mask))
+  assert.equal(defaultFaces, 350000)
+  assert.equal(quality(defaultFaces).ultra, false)
+  assert.equal(quality(1000000).credits, 40)
+  assert.equal(quality(2000000).ultra, true)
+})
+
+test('局部修形随代理整体移动，多次变换后重置保留原来控制点', async () => {
+  const { entry, image, part, rig } = sample()
+  const { resetPlacement } = await import('../src/cg-composite-demo/composition/proxy/component.ts')
+  const o = {
+    ...makeBlankSceneDoc().doc.scene.objects[1],
+    primitive: { builtin: 'plane@1', params: { width: 1, height: 2 } },
+  }
+  const pin = { x: 0.5, y: 0.5, dx: 0.11, dy: 0.04, dz: 0.06, radius: 0.2 }
+  const sculpt = { ...part, pins: [pin] }
+  const source = { ...entry, subject: { ...entry.subject, rig: { ...rig, parts: [sculpt] } } }
+  function shift(e: Entry, dx: number) {
+    const r = e.subject!.rig!,
+      p = r.parts[0]
+    const before = partMesh(o, image, r, p)
+    const position = before
+      .boundingBox!.getCenter(new Vector3())
+      .add(new Vector3(dx, 0, 0))
+      .toArray()
+    const next = movedEntry(e, o, {
+      id: componentID(o.id, p, 0),
+      position,
+      rotation: [0, 0, 0, 1],
+      scale: [1, 1, 1],
+    })
+    const nr = next.subject!.rig!,
+      after = partMesh(o, image, nr, nr.parts[0])
+    const a = before.getAttribute('position'),
+      b = after.getAttribute('position')
+    for (let i = 0; i < a.count; i++) assert.ok(Math.abs(a.getX(i) + dx - b.getX(i)) < 0.00001)
+    before.dispose()
+    after.dispose()
+    return next
+  }
+  const moved = shift(shift(source, 0.36), -0.11)
+  const old = resetPlacement(moved.subject!.rig!.parts[0])
+  assert.deepEqual(old.pins, [pin])
+  assert.deepEqual(mappedPoints(old, image.bounds), mappedPoints(sculpt, image.bounds))
+})
