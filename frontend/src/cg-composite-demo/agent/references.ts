@@ -15,6 +15,10 @@ export function materials(host: EditorHost, workspace: ShotWorkspace) {
   }
   return {
     count: refs.size,
+    stamp: (id?: string) => {
+      const ref = id && refs.get(id)
+      return ref ? String(host.token(ref.original ?? ref)) : undefined
+    },
     title: (alias: string) => refs.get(alias)?.name ?? all.find((b) => host.id('o', b.id) === alias)?.name,
     describe: () => ({
       target: host.id('o', workspace.current),

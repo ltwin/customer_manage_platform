@@ -50,6 +50,9 @@ var (
 // never shared between accounts. All durable identities come from model step +
 // tool index; framework call IDs are only used to locate that recorded plan.
 type runtimeHandler struct {
+	// Ephemeral browser grants are revalidated for each model turn and never checkpointed.
+	editorCatalog  []*schema.ToolInfo
+	editorTurn     editorTurn
 	libraryEnabled bool
 	// legacyToolSchemas is set when the run resumes a checkpoint saved
 	// before the long-running tools offered run_in_background: it keeps the
@@ -744,6 +747,9 @@ func (h *runtimeHandler) readRunResult(ctx context.Context, raw string) (string,
 	}
 	if err := strictArguments(raw, &args); err != nil {
 		return "", err
+	}
+	if h.service.editor != nil && !strings.HasPrefix(args.ItemID, "ccci_") {
+		return "", refuseTool("read_run_result 只读取长文本回执中的 item_id。共享的图片会直接附在模型输入中，无法通过编号读取。")
 	}
 	if args.Offset < 0 || args.Limit < 1 || args.Limit > inlineResultBytes {
 		return "", creativeops.ErrValidation

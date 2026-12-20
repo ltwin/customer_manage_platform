@@ -49,6 +49,7 @@ export function editorClient(doc: string) {
         detach()
       }
     },
+    forget: (ids: string[]) => request<void>('/forget', { method: 'POST', body: JSON.stringify(ids) }),
     take: (signal: AbortSignal) => request<Call | undefined>('/take', { signal }),
     pending: (id: string, signal: AbortSignal) =>
       request<{ pending: boolean }>('/pending?id=' + encodeURIComponent(id), { signal }).then((r) => r.pending),

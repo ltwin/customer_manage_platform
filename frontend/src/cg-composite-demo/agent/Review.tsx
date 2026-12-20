@@ -20,7 +20,7 @@ export function Review({ value }: { value: Permit }) {
   const frames = p.images ?? []
   const move = (delta: number) => show((current) => (current + delta + frames.length) % frames.length)
   return (
-    <section className="ca-review" aria-label="助手等待确认">
+    <section className={p.sharingNotice ? 'ca-review is-preview' : 'ca-review'} aria-label="助手等待确认">
       <strong>
         <Sparkles size={14} />
         {p.title}
@@ -85,6 +85,7 @@ export function Review({ value }: { value: Permit }) {
           <pre>{JSON.stringify(value.call.args, null, 2)}</pre>
         </details>
       )}
+      {p.sharingNotice && <p className="ca-notice">{p.sharingNotice}</p>}
       <div className="ca-actions">
         {p.options.map((option, i) => (
           <button key={i} type="button" onClick={() => value.answer(option)}>

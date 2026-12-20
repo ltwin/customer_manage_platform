@@ -98,54 +98,146 @@ func TestCGPortCloseAndCancellation(t *testing.T) {
 	}
 }
 
-func TestCGPreviewSingleUse(t *testing.T) {
-	s, h, p := testEditor(t)
-	h.limit = 1
+func jpegPreview(t *testing.T) string {
+	t.Helper()
 	var raw bytes.Buffer
 	if err := jpeg.Encode(&raw, image.NewGray(image.Rect(0, 0, 18, 12)), nil); err != nil {
 		t.Fatal(err)
 	}
-	uri := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(raw.Bytes())
-	if _, err := h.savePreview("b", "other", uri); err == nil {
-		t.Fatal("no editor")
+	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(raw.Bytes())
+}
+
+func TestCGPreviewRequiresApprovedSource(t *testing.T) {
+	_, h, p := testEditor(t)
+	call := EditorCall{ID: "image", Run: "r", Args: json.RawMessage(`{"source":"subject","target":"o1"}`)}
+	valid := EditorReply{Preview: jpegPreview(t), Share: "once", Result: json.RawMessage(`{"source":"subject","target":"o1","version":"v2"}`)}
+	if h.savePreview(p, call, "b", valid) == nil {
+		t.Fatal("accepted another editor's preview")
 	}
-	if _, err := h.savePreview("a", "r", "data:image/jpeg;base64,AA=="); err == nil {
-		t.Fatal("bad preview")
+	for _, reply := range []EditorReply{
+		{Preview: "data:image/jpeg;base64,AA==", Share: "once", Result: valid.Result},
+		{Preview: valid.Preview, Share: "once", Result: json.RawMessage(`{"source":"subject","target":"o2","version":"v2"}`)},
+		{Preview: valid.Preview, Share: "task", Result: json.RawMessage(`{"source":"canvas","version":"v2"}`)},
+	} {
+		if h.savePreview(p, call, "a", reply) == nil {
+			t.Fatal("accepted invalid JPEG or mismatched preview scope")
+		}
 	}
+	if err := h.savePreview(p, call, "a", valid); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCGPreviewLifetime(t *testing.T) {
+	s, h, p := testEditor(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
+	uri := jpegPreview(t)
+	h.limit = 1
+	store := func(id, sharing string) error {
+		return h.savePreview(p, EditorCall{ID: id, Run: "r", Args: json.RawMessage(`{"source":"canvas"}`)}, "a", EditorReply{Result: json.RawMessage(`{"source":"canvas","version":"v1"}`), Preview: uri, Share: sharing})
+	}
+	if store("bad", "") == nil {
+		t.Fatal("missing scope")
+	}
 	result := make(chan string, 1)
 	go func() {
-		out, err := h.invoke(ctx, "a", "r", "step", "batch", "view_artwork", json.RawMessage("{}"))
+		out, err := h.invoke(ctx, "a", "r", "step", "batch", "view_artwork", json.RawMessage(`{"source":"canvas"}`))
 		if err != nil {
 			out = err.Error()
 		}
 		result <- out
 	}()
 	call, ok := p.Take(ctx)
-	if !ok || !p.Deliver(EditorReply{ID: call.ID, Result: json.RawMessage("{}"), Preview: uri}) {
-		t.Fatal("could not answer request")
+	if !ok || !p.Deliver(EditorReply{ID: call.ID, Result: json.RawMessage(`{"source":"canvas","version":"v3"}`), Share: "task", Preview: uri}) {
+		t.Fatal("could not deliver preview")
 	}
 	out := <-result
-	if !strings.Contains(out, "preview_id") || strings.Contains(out, "data:image") {
-		t.Fatalf("unexpected receipt %.80q", out)
+	if !strings.Contains(out, `"sharing":"task"`) || strings.Contains(out, "preview_id") || strings.Contains(out, "data:image") || strings.Contains(out, call.ID) {
+		t.Fatalf("preview in receipt %.120s", out)
 	}
-	if _, err := h.savePreview("a", "r", uri); err == nil {
-		t.Fatal("ignored preview limit")
+	if store("excess", "task") == nil {
+		t.Fatal("image count limit")
 	}
-	receipt := &schema.Message{Role: schema.Tool, Content: out}
-	if len(h.previews("another", []*schema.Message{receipt})) != 0 || len(h.previews("r", []*schema.Message{receipt, schema.UserMessage("new message")})) != 0 {
-		t.Fatal("preview escaped its turn")
+	bind := func(owner, run string, allowed bool, ids ...string) editorTurn {
+		return h.bindTurn(owner, run, editorSnapshot{View: "2d", Grants: ids}, allowed, nil, nil)
 	}
-	got := h.previews("r", []*schema.Message{receipt, receipt})
-	if len(got) != 1 || len(got[0].Blocks) != 2 || got[0].Blocks[1].Image.PixelWidth != 18 || len(h.previews("r", []*schema.Message{receipt})) != 0 {
-		t.Fatal("preview should be shared once")
+	if len(bind("a", "other", true, call.ID).images) > 0 || len(bind("b", "r", true, call.ID).images) > 0 {
+		t.Fatal("wrong editor or run")
 	}
-	if _, err := h.savePreview("a", "r", uri); err != nil {
+	for range 3 {
+		turn := bind("a", "r", true, call.ID, call.ID)
+		if len(turn.images) != 1 || len(turn.images[0].Blocks) != 2 || turn.images[0].Blocks[1].Image.PixelWidth != 18 || !turn.check() {
+			t.Fatal("expected one validated image each turn")
+		}
+	}
+	prior := bind("a", "r", true, call.ID)
+	s.ForgetEditorPreviews("b", []string{call.ID})
+	if !prior.check() {
+		t.Fatal("foreign revoke")
+	}
+	s.ForgetEditorPreviews("a", []string{call.ID})
+	if prior.check() {
+		t.Fatal("withdrawal not checked at dispatch")
+	}
+	if _, err := prior.images[0].Blocks[1].Image.Open(ctx); err == nil {
+		t.Fatal("withdrawn bytes survived in handle")
+	}
+	if err := store("single", "once"); err != nil {
+		t.Fatal(err)
+	}
+	if len(bind("a", "r", true, "single").images) != 1 || len(bind("a", "r", true, "single").images) > 0 {
+		t.Fatal("single share leaked")
+	}
+	if err := store("stale", "task"); err != nil {
+		t.Fatal(err)
+	}
+	if len(bind("a", "r", true).images) != 0 || len(bind("a", "r", true, "stale").images) != 0 {
+		t.Fatal("stale grant returned")
+	}
+	if err := store("consent", "task"); err != nil {
+		t.Fatal(err)
+	}
+	if len(bind("a", "r", false, "consent").images) > 0 || len(h.images) > 0 {
+		t.Fatal("consent revoked")
+	}
+	if err := store("last", "task"); err != nil {
+		t.Fatal(err)
+	}
+	h.release("a", "r")
+	if len(h.images) > 0 {
+		t.Fatal("completed run retained images")
+	}
+	if err := store("closing", "task"); err != nil {
 		t.Fatal(err)
 	}
 	s.CloseEditor("a")
-	if len(h.images) > 0 {
-		t.Fatal("closed document retained images")
+	if len(h.images) > 0 || store("late", "task") == nil {
+		t.Fatal("closed port retained or accepted images")
+	}
+}
+
+func TestCGToolMenuAndTextResult(t *testing.T) {
+	s, _, _ := testEditor(t)
+	handler := runtimeHandler{service: s}
+	if _, err := handler.readRunResult(t.Context(), `{"item_id":"a5db02d8-4e9c-4f5f-8a51-2b17262b1bd7","offset":0,"limit":8192}`); err == nil || !strings.Contains(err.Error(), "长文本") {
+		t.Fatal("unexpected preview lookup", err)
+	}
+	infos := []*schema.ToolInfo{{Name: readResultTool}, {Name: "view_artwork"}, {Name: "edit_layer"}, {Name: "render_layers"}}
+	snap := editorSnapshot{View: "2d", Access: "auto", Sources: []string{"canvas", "composite"}}
+	plain := editorTools(infos, nil, snap, true, 0)
+	if len(plain) != 2 || plain[0].Name != "view_artwork" || plain[1].Name != "edit_layer" {
+		t.Fatal("incompatible tools offered")
+	}
+	snap.View = "3d"
+	snap.Access = "read"
+	text := &schema.Message{Role: schema.Tool, Content: `{"item_id":"ccci_123","read_tool":"read_run_result","byte_size":9200}`}
+	menu := editorTools(infos, []*schema.Message{text}, snap, false, 0)
+	if len(menu) != 1 || menu[0].Name != readResultTool {
+		t.Fatal("missing long result tool or authorized read-only images incorrectly")
+	}
+	text.Extra = map[string]any{"creative_history_group": "prior"}
+	if hasTextPointer([]*schema.Message{text}) {
+		t.Fatal("pointer from another run")
 	}
 }

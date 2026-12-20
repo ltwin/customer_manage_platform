@@ -7,6 +7,8 @@ description: 摄影后期、商品与多主体合成。适用于局部重绘、�
 
 先明确本次希望改变什么、保护什么。读取 read_workspace 核对当前编辑器、版本、选区、图层、物件和参考。通过工具执行，使用实际回执检查。只要求分析时保持只读。
 
+先读需要的方法，再申请最小范围的画面。2D 成片使用 canvas，局部用 selection，3D 机位合成才用 composite。按 read_workspace 中的 previewSources 选择。获准的预览会直接附在模型输入里。sharedPreviews 表示本任务还在共享的范围，expiredPreviews 表示旧版已失效。遇到后者先核对变化，确有需要再申请查看新版。创作者跳过或停止共享时尊重选择。不要尝试用 read_run_result 或历史记录取回图片。
+
 ## 按问题选方法
 
 只做一项明确编辑时用现有工具直接完成。用 place_image 在 2D 从本机素材置入图层，用 edit_layer 调整已有图层，用 bind_reference 将参考关联给指定物件。无需重新载入本 Skill 或额外查资料。需要合成判断时按需通过 read_skill_resource 查阅下列方法，一个镜头可以同时使用几种，已有成果直接继承。

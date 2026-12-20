@@ -62,10 +62,7 @@ func agentToolDefinitions() []agentToolDefinition {
 	}
 
 	add("read_workspace", "读取当前作品", "读取当前编辑器、图层、选区、参考、主体、场景物件、灯光、机位及候选状态。只含结构数据。", "read_only", fields{})
-	add("view_artwork", "回看画面", "请求创作者核对并共享一张预览。selection 只看选区，subject 只看已提取主体，reference 只看设定图，shadow 看当前机位阴影。proxy 看模型与原片轮廓误差，proxy_features 左半为当前模型正面，右半为原片，坐标分别按每半幅归一，proxy_views 看建模视图，需要 target 指定主体。plate 原始底图，ownership 主体分区，depth 近亮远暗。指定 target 后可看 proof 四格（合成、匹配、补光、投影），alignment 可见区域匹配，shape 模型方向，base 贴图结构，detail 局部细节，fused 最终受光法线，influence 手绘区，proxy_angles 当前模型或待采用候选的四个侧向。", "read_only", fields{
-		"source": str("选择范围", "canvas", "selection", "subject", "reference", "candidate", "composite", "shadow", "lighting", "indirect", "reflection", "proxy", "proxy_features", "proxy_views", "plate", "ownership", "depth", "alignment", "influence", "shape", "base", "detail", "fused", "proxy_angles", "proof"),
-		"target": id(), "reason": str("为何需要看这张图"),
-	}, "source", "reason")
+	defs = append(defs, editorDefinition("view_artwork", "回看画面", "创作者按实际范围授权查看预览。", "read_only", previewFields(previewSources)))
 	add("ask_artist", "询问创作者", "给出可跳过的选择，等待答复。用于有明显差异的方案、缺少素材或耗时的增强步骤，不代替素材外发和计费确认。", "read_only", fields{
 		"question": str("问一件事，说明取舍"), "options": list(str("简短选项")),
 	}, "question", "options")

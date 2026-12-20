@@ -1,12 +1,14 @@
+import { Vision, taskShare, onceShare, type Sharing, type VisualSource } from './vision.ts'
 import { createContext, useContext, useLayoutEffect } from 'react'
 import { choice, keys, reason, string, type Args } from './args.ts'
 
 export type View = '2d' | '3d'
 export type Call = { id: string; run: string; step: string; batch: string; tool: string; args: Args }
-export type Receipt = { result: Args; preview?: string } | { error: string }
+export type Receipt = { result: Args; preview?: string; share?: Sharing } | { error: string }
 export type Prompt = {
   title: string
   detail?: string
+  sharingNotice?: string
   images?: { src: string; label: string }[]
   options: string[]
   freeText?: boolean
@@ -33,6 +35,8 @@ export type Kit = {
   scope: () => string
   describe: () => Args
   execute: (tool: string, args: Args, session: Session) => Promise<Args>
+  sources?: string[]
+  previewStamp?: (source: string, target?: string) => string | undefined
   picture: (source: string, target?: string, signal?: AbortSignal) => Promise<HTMLCanvasElement>
   receivedGuide?: (mask: HTMLCanvasElement) => boolean
   addFiles?: (files: File[]) => Promise<void>
@@ -136,6 +140,15 @@ function actionNote(call: Call, receipt: Receipt, kit?: Kit): Note | undefined {
   const r = receipt.result
   if (r.status === 'skipped') return { kind: 'skipped', text: '已跳过，保留现状' }
   if (call.tool === 'ask_artist') return { kind: 'done', text: '已答复 · ' + r.answer }
+  if (call.tool === 'view_artwork')
+    return {
+      kind: 'done',
+      text: r.reused
+        ? '沿用本任务已共享的预览'
+        : receipt.share === 'task'
+          ? '已授权本次任务使用该版本'
+          : '仅授权下一次模型请求',
+    }
   if (!Object.hasOwn(descriptions, call.tool)) return
   let text = ''
   switch (call.tool) {
@@ -398,6 +411,36 @@ function detail(kit: Kit, call: Call, receipt = false) {
 // One per Shot. React publishes adapters only after a commit, so a tool never
 // writes through a render that React subsequently abandoned.
 export class EditorHost {
+  readonly vision = new Vision()
+  private sources() {
+    if (!this.active) return []
+    const sources =
+      this.active.sources ?? (this.view === '2d' ? ['canvas'] : ['plate', 'composite', 'shadow', 'lighting'])
+    return this.view === '3d' && this.image?.sources?.includes('reference')
+      ? [...sources, 'reference']
+      : sources
+  }
+  private stamp = ({ source, target }: VisualSource) => {
+    const owner = source === 'reference' ? this.image : this.active
+    if (!owner || !this.sources().includes(source)) return
+    if (owner.previewStamp) return owner.previewStamp(source, target)
+    return owner.version
+  }
+  // Local state sync before every model call, including after built-in
+  // Skills which do not enter the editor command queue themselves.
+  context(run: string, available?: string[]): Receipt {
+    this.vision.prune(this.stamp)
+    const sources = this.vision.isStopped(run) ? [] : this.sources()
+    return {
+      result: {
+        view: this.view,
+        access: this.mode,
+        sources,
+        expired: this.vision.stale(run).length > 0,
+        grants: this.vision.forTurn(run, available),
+      },
+    }
+  }
   private slots = new Map<View, Kit>()
   private names = new Map<string, string>()
   private counts = new Map<string, number>()
@@ -469,6 +512,7 @@ export class EditorHost {
       this.fingerprint = key
       this.sequence++
     }
+    this.vision.prune(this.stamp)
     const label = active?.label ?? '正在读取作品'
     if (label !== this.label) {
       this.label = label
@@ -493,6 +537,15 @@ export class EditorHost {
     this.trustedRun = undefined
   }
   execute(call: Call, signal: AbortSignal, validate: () => Promise<boolean>) {
+    if (call.tool === '__cg_context') {
+      const ids = call.args.available
+      return Promise.resolve(
+        this.context(
+          call.run,
+          Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [],
+        ),
+      )
+    }
     const existing = this.receipts.get(call.step)
     if (existing) return existing
     const receipt = this.dispatch(call, signal, validate)
@@ -513,9 +566,11 @@ export class EditorHost {
     this.receipts.set(call.step, receipt)
     return receipt
   }
-  delivered(call: Call, receipt: Receipt) {
-    if ('preview' in receipt && receipt.preview)
-      this.receipts.set(call.step, Promise.resolve({ error: '此预览仅共享一次' }))
+  delivered(call: Call, receipt: Receipt, accepted = true) {
+    if ('preview' in receipt && receipt.preview) {
+      if (!accepted) this.vision.remove(call.id)
+      this.receipts.set(call.step, Promise.resolve({ error: '预览回执已处理，不重复上传' }))
+    }
   }
   private async dispatch(
     call: Call,
@@ -538,13 +593,23 @@ export class EditorHost {
       keys(a)
       const state = kit.describe()
       this.baselines.set(run, version)
-      return { result: { view: this.view, version, access: this.mode, ...state } }
+      return {
+        result: {
+          view: this.view,
+          version,
+          access: this.mode,
+          ...state,
+          previewSources: this.vision.isStopped(run) ? [] : this.sources(),
+          sharedPreviews: this.vision.shared(run),
+          expiredPreviews: this.vision.stale(run),
+        },
+      }
     }
     // A later grant for other local operations cannot revive a skipped edit.
     const tag = JSON.stringify([
       run,
       tool,
-      a.target ?? a.subject ?? a.source ?? a.question,
+      tool === 'view_artwork' ? [a.source, a.target] : (a.target ?? a.subject ?? a.source ?? a.question),
       a.reference,
       a.light,
       a.receiver,
@@ -591,20 +656,51 @@ export class EditorHost {
       keys(a, 'source', 'target', 'reason')
       const source = choice(a, 'source', Object.keys(scopeImages))
       const target = a.target === undefined ? undefined : string(a, 'target')
-      const owner = ['canvas', 'selection', 'candidate', 'reference'].includes(source)
-        ? this.image
-        : this.scene
-      if (!owner) throw Error('请先打开相应的视图')
+      if (this.vision.isStopped(run)) throw new Skipped('已停止本次任务的图片共享，请保留现状')
+      if (
+        target &&
+        ['canvas', 'selection', 'plate', 'composite', 'shadow', 'indirect', 'reflection'].includes(source)
+      )
+        throw Error('该范围不接收 target。需要单件图像时请用 reference 或 subject，不要扩大共享范围。')
+      const owner = source === 'reference' ? this.image : kit
+      const stamp = this.stamp({ source, target })
+      if (!owner || stamp === undefined) {
+        const next =
+          this.view === '2d'
+            ? '2D 当前成片用 canvas。仅需检查真实 3D 机位时，先用 switch_view 进入 3D 并重新读取工作区。'
+            : '3D 机位用 composite。请核对预览类型与主体编号。'
+        throw Error('当前视图不能提供 ' + source + '。' + next + '可用范围为 ' + this.sources().join('、'))
+      }
+      if (this.vision.shared(run).some((g) => g.source === source && g.target === target)) {
+        return {
+          result: { source, target, version, reused: true, delivery: '已共享的同一版本会随本次请求提供。' },
+        }
+      }
+      const reasonText = string(a, 'reason', 400)
       const canvas = await owner.picture(source, target, signal)
       const data = preview(canvas)
       check()
-      await ask({
+      const answer = await ask({
         title: '共享' + scopeImages[source] + '预览',
-        detail: string(a, 'reason', 400) + ' · 仅供下一轮模型查看。重试时可能转交备用服务商，可能计费。',
+        detail: reasonText,
+        sharingNotice:
+          '持续共享会在本任务内重复发送这张预览，改稿后需重新授权。单次共享仅用于下一次请求。每次请求可能计费，重试可能转交备用服务商。',
         images: [{ src: data, label: scopeImages[source] }],
-        options: ['同意发送这张预览'],
+        options: [taskShare, onceShare],
       })
-      return { result: { source, target, version, preview: '已同意本轮查看此预览' }, preview: data }
+      if (answer !== taskShare && answer !== onceShare) throw Error('请明确选择预览共享范围')
+      const share = answer === taskShare ? 'task' : 'once'
+      if (this.stamp({ source, target }) !== stamp) throw Error('预览已改变，请重新检查')
+      this.vision.approve({
+        id: call.id,
+        run,
+        source,
+        target,
+        stamp,
+        scope: share,
+        label: scopeImages[source],
+      })
+      return { result: { source, target, version }, preview: data, share }
     }
     if (!Object.hasOwn(descriptions, tool)) throw Error('未注册的操作')
     // Only the verified siblings of one model response may share their

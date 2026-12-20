@@ -230,6 +230,29 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
     !!c.reviewing,
     p.readOnly,
   ])
+  const subjects = c.objects.filter((o) => c.doc.entries[o.id]?.image)
+  const hasModel = subjects.some(
+    (o) => c.doc.entries[o.id].subject?.rig?.parts.length || c.proxies?.drafts[o.id]?.candidate,
+  )
+  const hasFeatures = subjects.some((o) =>
+    c.doc.entries[o.id].subject?.rig?.parts.some((part) => part.enabled),
+  )
+  const hasViews = subjects.some((o) => Object.values(c.proxies?.drafts[o.id]?.views ?? {}).some(Boolean))
+  const sources = [
+    'plate',
+    'composite',
+    'shadow',
+    'lighting',
+    'depth',
+    'ownership',
+    ...(c.scene?.render.engine === 'realtime_gi' ? ['indirect', 'reflection'] : []),
+    ...(subjects.length
+      ? ['subject', 'alignment', 'base', 'detail', 'fused', 'influence', 'shape', 'proof']
+      : []),
+    ...(hasModel ? ['proxy', 'proxy_angles'] : []),
+    ...(hasFeatures ? ['proxy_features'] : []),
+    ...(hasViews ? ['proxy_views'] : []),
+  ]
   const describe = () => {
     const lights = sceneLights(c.scene!)
     const world = worldOf(c.objects)
@@ -346,6 +369,16 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
     title: (alias) =>
       lighting.group(alias)?.name ?? c.objects.find((o) => id(o.id) === alias)?.name ?? refs.title(alias),
     scope,
+    sources,
+    previewStamp: (type, target) => {
+      if (type === 'plate') return c.plate ? String(host.token(c.plate.pixels)) : undefined
+      if (type === 'subject') {
+        const subject = subjects.find((o) => id(o.id) === target)
+        return subject ? String(host.token(c.doc.entries[subject.id].image?.pixels)) : undefined
+      }
+      if (!p.saved() || match?.loading || c.draw || c.mask || c.work) return
+      return version
+    },
     version,
     editVersion: JSON.stringify([
       p.revision,

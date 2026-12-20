@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"sync"
@@ -32,7 +33,7 @@ type localProvider struct {
 }
 
 func (p *localProvider) Key() gw.ProviderKey { return p.key }
-func (p *localProvider) Invoke(_ context.Context, r gw.ProviderRequest) (gw.Result, error) {
+func (p *localProvider) Invoke(ctx context.Context, r gw.ProviderRequest) (gw.Result, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var messages []string
@@ -40,6 +41,17 @@ func (p *localProvider) Invoke(_ context.Context, r gw.ProviderRequest) (gw.Resu
 	for _, m := range r.Chat.Messages {
 		for _, b := range m.Blocks {
 			if b.Image != nil {
+				reader, err := b.Image.Open(ctx)
+				if err != nil {
+					return gw.Result{}, err
+				}
+				n, err := io.Copy(io.Discard, reader)
+				if closeErr := reader.Close(); closeErr != nil {
+					return gw.Result{}, closeErr
+				}
+				if err != nil || n != b.Image.ByteSize {
+					return gw.Result{}, fmt.Errorf("incomplete test image")
+				}
 				images++
 			}
 			if b.Text != "" {
@@ -48,10 +60,14 @@ func (p *localProvider) Invoke(_ context.Context, r gw.ProviderRequest) (gw.Resu
 		}
 	}
 	var tools []string
+	var previewSchema json.RawMessage
 	for _, tool := range r.Chat.Tools {
 		tools = append(tools, tool.Name)
+		if tool.Name == "view_artwork" {
+			previewSchema = tool.InputSchema
+		}
 	}
-	buf, err := json.Marshal(map[string]any{"tools": tools, "messages": messages, "images": images,
+	buf, err := json.Marshal(map[string]any{"tools": tools, "previewSchema": previewSchema, "messages": messages, "images": images,
 		"model": r.Model.ModelKey, "vendor": r.Model.VendorKey, "protocol": p.Key(), "effort": r.Chat.ReasoningEffort})
 	if err != nil {
 		return gw.Result{}, err

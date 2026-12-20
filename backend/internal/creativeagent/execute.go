@@ -106,6 +106,9 @@ func (s *Service) workRun(ctx context.Context, scope store.AccountScope, request
 		}
 		return err
 	}
+	if s.editor != nil {
+		defer s.editor.release(scope.AccountID(), held.RunID)
+	}
 	execution := *s
 	execution.limits = held.Limits
 	s = &execution

@@ -130,6 +130,14 @@ func (s *sessions) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.WriteHeader(204)
+	case r.Method == "POST" && r.URL.Path == "/forget":
+		var ids []string
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&ids) != nil {
+			w.WriteHeader(400)
+			return
+		}
+		s.agent.ForgetEditorPreviews(e.owner, ids)
+		w.WriteHeader(204)
 	case r.Method == "GET" && r.URL.Path == "/take":
 		ctx, cancel := context.WithTimeout(r.Context(), 18*time.Second)
 		defer cancel()

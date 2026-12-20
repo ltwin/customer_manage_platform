@@ -157,7 +157,7 @@ export function assistantProxy(connect: () => Promise<string>, documentID: () =>
     if (
       !init &&
       !closing &&
-      !/^\/((take|reply|pending)$|creative\/(agent\/|conversations\/|agent-runs\/|canvases\/|agent-tool-tasks\/|egress-consent(\/|$)))/.test(
+      !/^\/((take|reply|pending|forget)$|creative\/(agent\/|conversations\/|agent-runs\/|canvases\/|agent-tool-tasks\/|egress-consent(\/|$)))/.test(
         sub,
       )
     )

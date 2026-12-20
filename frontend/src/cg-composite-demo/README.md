@@ -137,7 +137,14 @@ Tripo H3.1 输出无纹理 GLB，快速、精细两档分别限制为 10 万、3
 
 凭据可写在主仓库的 `.env`，也可在启动开发服务时通过环境变量提供，后者优先。支持 `CREATIVE_LLM_CATALOG` 覆盖内置目录，相对路径以主仓库根目录为准。网关沿用 `CREATIVE_LLM_MONTHLY_LIMIT_MICROS` 与 `CREATIVE_LLM_MONTHLY_TOKEN_LIMIT` 的配置，额度记录属于临时工作区。更新配置后先导出要保留的作品，再重启开发服务。
 
-**外发范围**　首次发消息会说明外发内容。指令、对话历史、选中的 Skill、对象编号、图层名和必要的场景参数会发送给所选模型对应的服务商。工具要看图时先展示预览，获准后只用于下一轮模型推理。一次任务可能有多次计费调用，失败时网关可能重试或切换至同一模型的备用服务商。NB3 另需配置 RunningHub，生成前单独确认。半合成、全合成、局部改稿和打光方法同在「摄影后期合成」Skill 下，任何一步都可以先手动做或按需跳过。
+### 助手如何看图
+
+- 在 2D 查看当前成片用画布预览，局部精修可以只共享选区。3D 机位合成、阴影和受光等预览随视图开放。菜单中的「实时 GI」开启后可看间接光与反射。助手每次请求模型前都会核对可用范围。
+- 「本次任务持续共享」只复用确认过的那一张预览。查阅 Skill、提问和读取工作区后，后续请求都可再次携带它，每次请求都可能产生图片输入费用。面板会列出正在共享的范围，可以随时「停止共享」。已经发出的内容无法召回。
+- 「仅发送一次」只随下一次模型请求提供，共享范围不包括之后的请求。两种方式在请求重试时均可能转交同一模型的备用服务商。
+- 相关画面编辑、选区变化或离开对应的视图后，旧预览会失效。新图要单独确认。任务结束、停止或关闭作品时释放临时预览，同一对话的下一次任务也不继承。任务内使用的预览存在本机服务内存中，不把图片字节或预览编号写进工具回执。长文本的分段读取只接受对应的结果编号。
+
+**外发范围**　首次发消息会说明外发内容。指令、对话历史、选中的 Skill、对象编号、图层名和必要的场景参数会发送给所选模型对应的服务商。工具要看图时先展示预览，你可以选择「本次任务持续共享」「仅发送一次」或「跳过」。一次任务可能有多次计费调用，失败时网关可能重试或切换至同一模型的备用服务商。NB3 另需配置 RunningHub，生成前单独确认。半合成、全合成、局部改稿和打光方法同在「摄影后期合成」Skill 下，任何一步都可以先手动做或按需跳过。
 
 ## 先试侧光，无需上传素材
 
@@ -221,7 +228,7 @@ Tripo H3.1 输出无纹理 GLB，快速、精细两档分别限制为 10 万、3
 
 ```sh
 node --experimental-transform-types --test --test-concurrency=1 scripts/cg-assistant.test.ts scripts/cg-multilight.test.ts scripts/cg-links.test.ts scripts/cg-proxy.test.ts scripts/cg-tripo.test.ts
-node --experimental-transform-types --test --test-concurrency=1 scripts/cg-assistant-models.e2e.mjs scripts/cg-assistant.e2e.mjs scripts/cg-composite-shortcuts.e2e.mjs scripts/cg-lighting.e2e.mjs scripts/cg-subject.e2e.mjs scripts/cg-multilight.e2e.mjs scripts/cg-proxy.e2e.mjs scripts/cg-transport.e2e.mjs
+node --experimental-transform-types --test --test-concurrency=1 scripts/cg-assistant-models.e2e.mjs scripts/cg-vision.e2e.mjs scripts/cg-assistant.e2e.mjs scripts/cg-composite-shortcuts.e2e.mjs scripts/cg-lighting.e2e.mjs scripts/cg-subject.e2e.mjs scripts/cg-multilight.e2e.mjs scripts/cg-proxy.e2e.mjs scripts/cg-transport.e2e.mjs
 ```
 
 助手集成测试用包内的测试模型决定工具调用，走真实画布助手、Skill、编辑器、渲染和导出。生成响应由浏览器测试拦截并回放，测试不会提交付费任务。

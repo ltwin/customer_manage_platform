@@ -13,6 +13,8 @@ import {
   Sun,
   X,
 } from 'lucide-react'
+import { useAgentRuns, shownRun } from '../../creative-canvas/editor/agentRuns.ts'
+import { isActiveRun } from '../../creative-canvas/editor/agentState.ts'
 import AgentPanel, { type AgentEditorContext } from '../../creative-canvas/editor/AgentPanel.tsx'
 import { demoAccount, editorClient } from './client.ts'
 import { EditorHost, type Mode, type Permit } from './host.ts'
@@ -22,7 +24,7 @@ import './assistant.css'
 
 const disclosure = [
   '创作助手会把请求发给所选模型对应的服务商。一次任务可能调用模型多次，失败时可能重试或切换到同一模型的备用服务商。实际费用以服务商记录为准。',
-  '会发送你的文字、当前目标编号、所选 Skill、必要的图层与场景参数、工具回执和本对话历史。共享图片前会显示实际预览，NB3 生成需要单独确认。',
+  '会发送你的文字、当前目标编号、所选 Skill、必要的图层与场景参数、工具回执和本对话历史。共享图片前会显示实际预览。可仅发送一次，或在本次任务内多次发送同一版本，随时停止共享。NB3 生成需要单独确认。',
   '同意仅在这个临时工作区有效。你可以在对话菜单的「外发说明」里撤回，已发出的内容无法召回。',
 ]
 
@@ -41,6 +43,8 @@ export function useAssistant(doc: string, scene: boolean, workspace: ShotWorkspa
   const [prefill, fill] = useState<{ id: string; text: string } | undefined>(() =>
     initial ? { id: crypto.randomUUID(), text: initial } : undefined,
   )
+  const expired = useSyncExternalStore(host.vision.subscribe, host.vision.getExpired)
+  const shared = useSyncExternalStore(host.vision.subscribe, host.vision.getStatus)
   const label = useSyncExternalStore(host.subscribe, host.getLabel)
   const toolReceipt = useCallback((step: string) => <LocalReceipt host={host} step={step} />, [host])
 
@@ -66,7 +70,22 @@ export function useAssistant(doc: string, scene: boolean, workspace: ShotWorkspa
         review({ call, prompt, answer: finish })
         host.open()
       })
-    return client.mount()
+    const detach = client.mount()
+    host.vision.forget = (ids) => {
+      void client.forget(ids).catch(() => warn('已停止在本机共享。当前连接中断，请重新连接以确认助手状态。'))
+    }
+    const unsubscribe = useAgentRuns.subscribe((store) =>
+      host.vision.finish((id) => {
+        const run = shownRun(store, id)?.run
+        return !!run && !isActiveRun(run) && run.state !== 'waiting_input'
+      }),
+    )
+    return () => {
+      unsubscribe()
+      host.vision.forget = () => {}
+      host.vision.clear()
+      detach()
+    }
   }, [client, host])
   useEffect(() => {
     if (!open || canvas) return
@@ -123,13 +142,17 @@ export function useAssistant(doc: string, scene: boolean, workspace: ShotWorkspa
         }, 1000)
         try {
           const result = await host.execute(call, AbortSignal.any([signal, action.signal]), validate)
+          let accepted = false
           try {
-            if (!action.signal.aborted) await client.reply(call.id, result, signal)
+            if (!action.signal.aborted) {
+              await client.reply(call.id, result, signal)
+              accepted = true
+            }
           } catch (error) {
             // A stop can win the race after the last pending check.
             if (!(error instanceof ApiError && error.status === 409)) throw error
           } finally {
-            host.delivered(call, result)
+            host.delivered(call, result, accepted)
           }
         } finally {
           clearInterval(poll)
@@ -149,6 +172,7 @@ export function useAssistant(doc: string, scene: boolean, workspace: ShotWorkspa
     try {
       const session = await client.connect(AbortSignal.timeout(90000))
       if (session.canvasID !== canvas) {
+        host.vision.clear()
         host.setMode('ask')
         changeMode('ask')
         setCanvas(session.canvasID)
@@ -243,6 +267,27 @@ export function useAssistant(doc: string, scene: boolean, workspace: ShotWorkspa
             <option value="read">仅分析</option>
           </select>
         </div>
+        {shared && (
+          <div className="ca-sharing" role="status">
+            <ScanEye size={15} aria-hidden />
+            <span title={shared}>本次任务共享 · {shared}</span>
+            <button
+              type="button"
+              title="停止本次任务后续请求使用预览，已发送内容无法召回"
+              onClick={() => {
+                host.vision.stop()
+                if (permit?.prompt.sharingNotice && host.vision.isStopped(permit.call.run)) permit.answer()
+              }}
+            >
+              停止共享
+            </button>
+          </div>
+        )}
+        {expired && (
+          <div role="status" className="ca-expired">
+            旧预览已失效。查看新版需要重新授权。
+          </div>
+        )}
         {!!attachments.length && (
           <div className="ca-media" aria-label="本机素材">
             {attachments.map((item, index) => {

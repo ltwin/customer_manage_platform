@@ -151,6 +151,9 @@ func (e *runExecution) admitDispatchInTx(ctx context.Context, tx store.TxAccount
 	if err != nil {
 		return err
 	}
+	if len(h.editorTurn.images) > 0 && (!consentHas(consent, "image_preview") || !h.editorTurn.check()) {
+		return errReadRefused
+	}
 	// Bound with library results/arguments while library search was open,
 	// and closed before this commit: those results must not go.
 	if h.carriesLibrary() && !libraryOpen(consent, true) {

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assistantProxy } from '../src/cg-composite-demo/agent/devServer.ts'
 import { modelEnvironment } from '../src/cg-composite-demo/agent/modelEnvironment.ts'
+import { Vision } from '../src/cg-composite-demo/agent/vision.ts'
 import { EditorHost, type Call, type Kit } from '../src/cg-composite-demo/agent/host.ts'
 
 test('助手只接收模型目录点名的凭据和额度，保留环境变量覆盖与自定义目录', async (t) => {
@@ -116,6 +117,48 @@ function workspace() {
   }
   return { host, submit, publish, writes: () => writes, confirms: () => confirms }
 }
+
+test('同步工具菜单不授予编辑权限，2D 下拒绝 3D 合成预览且不会擅自扩大分享范围', async () => {
+  const { submit, confirms, writes } = workspace()
+  const context = await submit('__cg_context', { args: { available: [] } })
+  assert.ok('result' in context)
+  assert.deepEqual(context.result.sources, ['canvas'])
+  assert.ok('error' in (await submit('edit_layer')))
+  const view = (source: string, target?: string) =>
+    submit('view_artwork', { args: { source, target, reason: '检查特效落点' } })
+  const result = await view('composite')
+  assert.ok('error' in result && result.error.includes('canvas') && result.error.includes('switch_view'))
+  const wide = await view('canvas', 'i1')
+  assert.ok('error' in wide && wide.error.includes('target'))
+  assert.equal(writes(), 0)
+  assert.equal(confirms(), 0)
+})
+
+test('预览按任务、来源和主体分别失效，撤销编辑不自动恢复授权', () => {
+  const vision = new Vision()
+  const removed: string[] = []
+  vision.forget = (ids) => removed.push(...ids)
+  const grant = { run: 'a', source: 'subject', stamp: 'v1', scope: 'task', label: '主体' } as const
+  vision.approve({ ...grant, id: '1', target: 'o1' })
+  vision.approve({ ...grant, id: '2', target: 'o2' })
+  vision.approve({ ...grant, id: '3', target: 'o3', scope: 'once' })
+  vision.approve({ ...grant, id: '4', target: 'o4', run: 'b' })
+  assert.deepEqual(vision.forTurn('a', ['1', '2', '3']), ['1', '2', '3'])
+  assert.deepEqual(vision.forTurn('a', ['1', '2', '3']), ['1', '2'])
+  vision.prune(({ target }) => (target === 'o2' ? 'v2' : 'v1'))
+  vision.prune(() => 'v1')
+  assert.deepEqual(vision.stale('a'), [{ source: 'subject', target: 'o2' }])
+  assert.deepEqual(vision.forTurn('a', ['1', '2']), ['1'])
+  assert.deepEqual(removed, ['2'])
+  vision.finish((run) => run === 'a')
+  assert.deepEqual(removed, ['2', '1'])
+  assert.equal(vision.getExpired(), false)
+  assert.deepEqual(vision.forTurn('b', ['4']), ['4'])
+  vision.stop()
+  assert.throws(() => vision.approve({ ...grant, id: '5', run: 'b' }), /停止/)
+  assert.equal(vision.getStatus(), '')
+  assert.deepEqual(removed, ['2', '1', '4'])
+})
 
 test('助手读到本轮版本后才可写，重复交付相同步骤复用回执', async () => {
   const { host, submit, writes, confirms } = workspace()

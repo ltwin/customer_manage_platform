@@ -402,6 +402,7 @@ AND EXISTS (SELECT 1 FROM creative_agent_blocks b WHERE b.account_id=$1 AND b.ru
 // Checkpoints before a supplement remain replayable. Message metadata marks
 // which immutable batches are already in Eino state; it grants no authority.
 func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk.ChatModelAgentState, _ *adk.ModelContext) (context.Context, *adk.ChatModelAgentState, error) {
+	imageAllowed := false
 	// Refresh live library consent and prune invalidated compaction checkpoints
 	// before every model call, so toggling library access mid-run immediately
 	// removes library tools from the outbound declaration and drops retired summaries.
@@ -410,6 +411,7 @@ func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk
 		if err != nil {
 			return err
 		}
+		imageAllowed = consentHas(consent, "image_preview") && h.held.Model.Capability.ImageInput
 		h.setLibraryEnabled(consent.Scope.Mode == ScopeAccountLibrary && consentHas(consent, "media_metadata"))
 		checked := map[string]bool{}
 		kept := state.Messages[:0]
@@ -434,6 +436,14 @@ func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk
 	}); err != nil {
 		return ctx, state, err
 	}
+	// The framework carries the filtered menu into the next turn. Start
+	// from this execution's original catalog, then recheck permissions.
+	if h.service.editor != nil {
+		if h.editorCatalog == nil {
+			h.editorCatalog = slices.Clone(state.ToolInfos)
+		}
+		state.ToolInfos = h.editorCatalog
+	}
 	if len(state.ToolInfos) > 0 {
 		filtered := make([]*schema.ToolInfo, 0, len(state.ToolInfos))
 		for _, info := range state.ToolInfos {
@@ -455,6 +465,16 @@ func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk
 	}
 	state.Messages = append(state.Messages, messages...)
 	h.setDelivery(batches)
+	// Ask the mounted editor outside the database transaction. It may have
+	// changed even when the preceding tool only read a Skill.
+	if editor := h.service.editor; editor != nil {
+		turn, err := editor.prepare(ctx, h.scope.AccountID(), h.held.RunID, state.Messages, state.ToolInfos, imageAllowed)
+		if err != nil {
+			return ctx, state, err
+		}
+		state.ToolInfos = turn.tools
+		h.editorTurn = turn
+	}
 	// The in-run guard: a run whose own turns outgrow the window sheds old
 	// payloads and whole earlier turns, never the summary (design §5).
 	// Tools can change with the current consent or model. Count the current

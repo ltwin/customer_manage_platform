@@ -97,6 +97,23 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
   }
   return {
     ready: () => args.ready && !!args.revision && !!args.sessionRef.current && !p.busyCommit,
+    sources: [
+      'canvas',
+      ...(dualMasks ? ['selection'] : []),
+      ...(refs.count ? ['reference'] : []),
+      ...(candidate && !p.stale && !p.running ? ['candidate'] : []),
+    ],
+    previewStamp: (source, target) => {
+      if (source === 'reference') return refs.stamp(target)
+      if (!args.ready || !args.revision || p.busyCommit) return
+      return JSON.stringify([
+        args.revision,
+        width,
+        height,
+        source === 'selection' ? [host.token(args.selection), host.token(holdout)] : null,
+        source === 'candidate' ? [candidate, p.ring, p.activeScheme, host.token(p.result)] : null,
+      ])
+    },
     editVersion: JSON.stringify([
       args.revision,
       args.bridge?.autoSync,
