@@ -16,13 +16,14 @@ import type { Pt } from '../camera/match.ts'
 import { newCanvas } from '../shotImages.ts'
 import type { MaskEdit } from './useComposition.ts'
 import type { ElementImage, Stroke } from './document.ts'
+import { cutoutThumb, separate, type Cutout } from './instances.ts'
 import { elementImage, predictMask } from './media.ts'
 
 type Tool = 'point' | 'box' | 'brush' | 'erase'
 type Action = Stroke & { box?: boolean; mask?: HTMLCanvasElement; replace?: boolean }
 type Props = {
   edit: MaskEdit
-  onApply: (image: ElementImage, align: boolean, light?: boolean) => void
+  onApply: (images: ElementImage[], align: boolean, light?: boolean) => void
   close: () => void
 }
 function paintMask(edit: MaskEdit, steps: Action[], scale: number) {
@@ -67,6 +68,10 @@ export function AssetMask({ edit, onApply, close }: Props) {
   const grab = useRef<Pt | null>(null)
   const redo = useRef<Action[]>([])
   const [operation, setOperation] = useState<'new' | 'add' | 'subtract'>('new')
+  const [queue, store] = useState<(Cutout & { thumb: string })[]>([])
+  const [initial, setInitial] = useState(edit.initial)
+  const [frontFirst, resolveOverlap] = useState(false)
+  const [name, rename] = useState('')
   const [steps, setSteps] = useState<Action[]>([])
   const [tool, setTool] = useState<Tool>(edit.id || edit.initial ? 'erase' : 'point')
   const [hover, setHover] = useState<Pt>()
@@ -139,7 +144,8 @@ export function AssetMask({ edit, onApply, close }: Props) {
     if (next) setSteps([...steps, next])
   }
   function shortcut(e: KeyboardEvent) {
-    if (e.nativeEvent.isComposing) return
+    if (e.nativeEvent.isComposing || (e.target instanceof HTMLInputElement && e.target.type === 'text'))
+      return
     if (e.code === 'Space' && !(e.target instanceof HTMLSelectElement)) setPan(true)
     else if ((e.metaKey || e.ctrlKey) && e.code === 'KeyZ') {
       if (e.shiftKey) forward()
@@ -158,7 +164,7 @@ export function AssetMask({ edit, onApply, close }: Props) {
     const canvas = c.current
     if (!canvas) return
     const mask = paintMask(
-      edit,
+      { ...edit, initial },
       steps,
       Math.min(1, Math.min(4096, 1400 * view.zoom) / Math.max(src.width, src.height)),
     )
@@ -171,10 +177,10 @@ export function AssetMask({ edit, onApply, close }: Props) {
     ctx.drawImage(mask, 0, 0)
     if (ghost) {
       ctx.globalCompositeOperation = 'destination-over'
-      ctx.globalAlpha = steps.length || edit.image || edit.initial ? 0.36 : 0.9
+      ctx.globalAlpha = steps.length || edit.image || initial ? 0.36 : 0.9
       ctx.drawImage(src, 0, 0, w, h)
     }
-  }, [edit, steps, src, ghost, view.zoom])
+  }, [edit, initial, steps, src, ghost, view.zoom])
   async function infer(pt?: Pt, add = false, subtract = false) {
     if (busy) return
     const ctrl = new AbortController()
@@ -185,7 +191,10 @@ export function AssetMask({ edit, onApply, close }: Props) {
       const mask = await predictMask(src, pt, ctrl.signal)
       if (!ctrl.signal.aborted) {
         redo.current = []
-        setSteps((old) => [...old, { mask, points: [], radius: 0, replace: !add && !subtract, erase: subtract }])
+        setSteps((old) => [
+          ...old,
+          { mask, points: [], radius: 0, replace: !add && !subtract, erase: subtract },
+        ])
       }
     } catch {
       if (!ctrl.signal.aborted) setError('本机提取失败，可直接框选或用画笔涂选')
@@ -222,10 +231,32 @@ export function AssetMask({ edit, onApply, close }: Props) {
       setSteps((old) => [...old.slice(0, -1), next])
     }
   }
+  const hasSelection = !!(initial || steps.length || edit.image)
+  function take() {
+    return { mask: paintMask({ ...edit, initial }, steps, 1), name }
+  }
+  function keep() {
+    try {
+      const item = take()
+      const thumb = cutoutThumb(elementImage(edit.source, item.mask))
+      store([...queue, { ...item, thumb }])
+      setInitial(undefined)
+      rename('')
+      setSteps([])
+      setOperation('new')
+      if (tool === 'erase') setTool('point')
+      redo.current = []
+      setError('')
+    } catch {
+      setError('先选中一个完整主体')
+    }
+  }
   function done() {
     try {
+      const images = separate(edit.source, [...queue, ...(hasSelection ? [take()] : [])], frontFirst)
+      if (!images.length) throw Error('请先选出主体')
       onApply(
-        { ...elementImage(edit.source, paintMask(edit, steps, 1)), floating: placement === 'floating' },
+        images.map((image) => ({ ...image, floating: placement === 'floating' })),
         placement !== 'free',
         placement === 'light',
       )
@@ -346,6 +377,49 @@ export function AssetMask({ edit, onApply, close }: Props) {
           )}
         </div>
       </div>
+      {!edit.id && (
+        <div className="px-cuts">
+          {!!queue.length && (
+            <div className="px-queue">
+              {queue.map((item, i) => (
+                <div key={i}>
+                  <img src={item.thumb} alt="" />
+                  <span title={item.name}>{item.name || '主体 ' + (i + 1)}</span>
+                  <button
+                    disabled={busy}
+                    aria-label={'移除待添加主体 ' + (i + 1)}
+                    onClick={() => store(queue.filter((_, j) => i !== j))}
+                  >
+                    <X />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <input
+            type="text"
+            maxLength={48}
+            aria-label="当前主体名称"
+            value={name}
+            onChange={(e) => rename(e.target.value)}
+            placeholder={queue.length ? '主体 ' + (queue.length + 1) : '主体名称（可选）'}
+          />
+          <button disabled={busy || !hasSelection} onClick={keep}>
+            <Plus />
+            保留并选下一个
+          </button>
+          {!!queue.length && (
+            <label className="cx-check" title="按加入顺序，前面的蒙版优先保留重叠像素，不推断真实空间位置">
+              <input
+                type="checkbox"
+                checked={frontFirst}
+                onChange={(ev) => resolveOverlap(ev.target.checked)}
+              />
+              重叠处前者优先
+            </label>
+          )}
+        </div>
+      )}
       <div className="cx-row">
         <div className="cx-zoom cx-segment">
           <button aria-label="缩小蒙版" disabled={view.zoom <= 1} onClick={() => zoom(1 / 1.5)}>
@@ -376,7 +450,11 @@ export function AssetMask({ edit, onApply, close }: Props) {
         )}
         <button disabled={busy} className="cx-primary" onClick={done}>
           <Check />
-          {edit.id ? '应用蒙版' : '添加到场景'}
+          {edit.id
+            ? '应用蒙版'
+            : queue.length
+              ? '添加 ' + (queue.length + Number(hasSelection)) + ' 个主体'
+              : '添加到场景'}
         </button>
       </div>
     </section>

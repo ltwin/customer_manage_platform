@@ -256,41 +256,6 @@
 .sx-related svg:last-child {
   margin-left: 0;
 }
-.sx-mix {
-  display: grid;
-  gap: 7px;
-  min-width: 0;
-}
-.sx-mix > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 5px;
-  font-size: 11.5px;
-  color: #c9baff;
-}
-.sx-mix > div span + span {
-  color: var(--glow);
-}
-.sx-mix b {
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.cx .sx-mix input[type='range'] {
-  appearance: none;
-  margin: 0;
-  width: 100%;
-  height: 14px;
-  border-radius: 4px;
-  background: linear-gradient(to right, #b79df1, var(--glow)) no-repeat center/100% 4px;
-}
-.sx-mix input[type='range']::-webkit-slider-thumb {
-  appearance: none;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: #f7faff;
-  box-shadow: 0 0 0 2px #1c2528;
-}
 .cx-inspector:has(.sx-body) {
   scroll-padding-top: 85px;
 }

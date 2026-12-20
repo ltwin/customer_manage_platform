@@ -4,6 +4,9 @@ import type { CompositionTools } from '../composition/useComposition.ts'
 import { directions, details, type Detail } from '../composition/proxy/cloud.ts'
 import { activeRig, enableModel, eyeFor, withPart } from '../composition/proxy/geometry.ts'
 import { fitModel } from '../composition/proxy/match.ts'
+import { checkPart, influence, putPin } from '../composition/proxy/edit.ts'
+import { cutRegion, solids, solidPart, replacePart, type Solid } from '../composition/proxy/repair.ts'
+import { modes, type FusionMode } from '../composition/proxy/model.ts'
 import type { Pose, Rig } from '../composition/proxy/model.ts'
 import { readSilhouette } from '../composition/subject/field.ts'
 import {
@@ -15,7 +18,7 @@ import {
   viewImage,
   type Draft,
 } from '../composition/proxy/requests.ts'
-import { bool, choice, keys, number, string, type Args } from './args.ts'
+import { bool, choice, keys, number, string, point, type Args } from './args.ts'
 import type { Session } from './host.ts'
 import type { materials } from './references.ts'
 
@@ -28,6 +31,13 @@ export function proxyContext(e: Entry, draft?: Draft) {
     meshDepth: rig?.depth,
     grounded: rig?.grounded,
     normals: rig?.normals,
+    fusion: rig?.fusion ?? 'auto',
+    paired: e.subject?.normal === 'map',
+    detail: rig?.detail ?? 1,
+    detailScale: rig?.scale ?? 1,
+    spatial: rig?.spatial !== false,
+    painted: rig?.influence?.length ?? 0,
+    paintLocked: !!rig?.protectPaint,
     occlusion: rig?.occlusion,
     fringe: rig?.fringe,
     transmission: rig?.transmission,
@@ -38,10 +48,19 @@ export function proxyContext(e: Entry, draft?: Draft) {
       triangles: p.asset.indices.length / 3,
       pose: p.pose,
       controls: p.pins.length,
+      shapeLocked: !!p.locked,
+      partCast: p.cast !== false,
+      partShade: p.shade !== false,
+      partBlock: p.block !== false,
+      hiddenFaces: p.original ? (p.original.indices.length - p.asset.indices.length) / 3 : 0,
+      pinBounds: p.bounds,
+      pins: p.pins,
     })),
+    alternateViews: !!draft?.previousViews,
     views: directions.filter((k) => draft?.views[k]),
     status: draft?.status,
     stale: draft ? !currentDraft(draft, e) : false,
+    replacePart: draft?.returnPart === undefined ? undefined : draft.returnPart + 1,
     candidateFaces: draft?.candidate && draft.candidate.asset.indices.length / 3,
   }
 }
@@ -98,21 +117,52 @@ export function adjustProxy(e: Entry, a: Args, eye: Rig['eye']) {
     'enabled',
     'realign',
     ...fields,
+    'partCast',
+    'partShade',
+    'partBlock',
+    'fusion',
+    'detail',
+    'detailScale',
+    'spatial',
+    'fixed',
+    'pinIndex',
+    'removePin',
     ...poseKeys,
     'pin',
   )
   const next = { ...rig }
   for (const k of fields) if (a[k] !== undefined) next[k] = number(a, k, 0, 1)
-  if (a.grounded !== undefined) next.grounded = bool(a, 'grounded')
+  if (a.fusion !== undefined) next.fusion = choice(a, 'fusion', Object.keys(modes) as FusionMode[])
+  if (a.detail !== undefined) next.detail = number(a, 'detail', 0, 2)
+  if (a.detailScale !== undefined) next.scale = number(a, 'detailScale', 0.25, 4)
+  if (a.spatial !== undefined) next.spatial = bool(a, 'spatial')
+  if (a.grounded !== undefined) {
+    if (rig.parts.some((p) => p.locked && p.enabled)) throw Error('存在已锁定部件，保留原支撑面')
+    next.grounded = bool(a, 'grounded')
+  }
   if (a.meshDepth !== undefined) next.depth = bool(a, 'meshDepth')
-  if (a.part !== undefined || [...poseKeys, 'realign', 'enabled', 'pin'].some((k) => a[k] !== undefined)) {
+  if (a.fixed !== undefined && a.pin === undefined) throw Error('请指定固定点')
+  if (a.pinIndex !== undefined && a.pin === undefined) throw Error('请提供控制点新值')
+  if (a.removePin !== undefined && a.pin !== undefined) throw Error('移除和修改控制点请分开操作')
+  if (
+    a.part !== undefined ||
+    [...poseKeys, 'realign', 'enabled', 'pin', 'removePin', 'partCast', 'partShade', 'partBlock'].some(
+      (k) => a[k] !== undefined,
+    )
+  ) {
     const index =
       a.part === undefined && rig.parts.length === 1 ? 0 : number(a, 'part', 1, rig.parts.length) - 1
     if (!Number.isInteger(index)) throw Error('请指定有效部件号')
     const old = rig.parts[index]
+    checkPart(old)
     let p = { ...old }
     if (a.realign !== undefined && bool(a, 'realign')) {
-      p = fitModel(old.asset, readSilhouette(e.image.pixels), e.image.bounds)
+      p = {
+        ...old,
+        ...fitModel(old.asset, readSilhouette(e.image.pixels), e.image.bounds),
+        enabled: old.enabled,
+      }
+      if (rig.parts.some((q) => q.locked && q.enabled)) throw Error('其他部件已锁定，保留原匹配机位')
       next.eye = eye
     }
     p.pose = { ...p.pose }
@@ -120,18 +170,23 @@ export function adjustProxy(e: Entry, a: Args, eye: Rig['eye']) {
     if (a.pin !== undefined) {
       if (!Array.isArray(a.pin) || a.pin.length !== 6) throw Error('控制点需要 x, y, dx, dy, dz, radius')
       const v: Args = { ...a.pin }
-      p.pins = [
-        ...p.pins,
-        {
-          x: number(v, '0', 0, 1),
-          y: number(v, '1', 0, 1),
-          dx: number(v, '2', -1, 1),
-          dy: number(v, '3', -1, 1),
-          dz: number(v, '4', -1, 1),
-          radius: number(v, '5', 0.02, 1),
-        },
-      ]
+      const fixed = a.fixed === undefined ? false : bool(a, 'fixed')
+      const i = a.pinIndex === undefined ? p.pins.length : number(a, 'pinIndex', 1, p.pins.length) - 1
+      p = putPin(p, i, {
+        fixed,
+        x: number(v, '0', 0, 1),
+        y: number(v, '1', 0, 1),
+        dx: number(v, '2', -1, 1),
+        dy: number(v, '3', -1, 1),
+        dz: number(v, '4', -1, 1),
+        radius: number(v, '5', 0.02, 1),
+      })
+      if (fixed && (p.pins[i].dx || p.pins[i].dy || p.pins[i].dz)) throw Error('固定点位移必须为零')
     }
+    if (a.removePin !== undefined) p = putPin(p, number(a, 'removePin', 1, p.pins.length) - 1)
+    if (a.partCast !== undefined) p.cast = bool(a, 'partCast')
+    if (a.partShade !== undefined) p.shade = bool(a, 'partShade')
+    if (a.partBlock !== undefined) p.block = bool(a, 'partBlock')
     if (a.enabled !== undefined) p.enabled = bool(a, 'enabled')
     next.parts = rig.parts.map((part, i) => (i === index ? p : part))
     if (!next.parts.some((p) => p.enabled)) throw Error('请保留一个选中部件，停用整个模型请用 active=false')
@@ -140,6 +195,21 @@ export function adjustProxy(e: Entry, a: Args, eye: Rig['eye']) {
   return a.active === undefined ? updated : enableModel(updated, bool(a, 'active'))
 }
 
+export function paintInfluence(entry: Entry, a: Args) {
+  keys(a, 'subject', 'action', 'points', 'radius', 'opacity', 'softness')
+  const prefer = choice(a, 'action', ['model', 'photo', 'reset', 'clear'] as const)
+  if (prefer === 'clear') return influence(entry)
+  if (!Array.isArray(a.points) || !a.points.length || a.points.length > 128)
+    throw Error('每笔请提供 1 至 128 个裁片坐标')
+  return influence(entry, {
+    prefer,
+    points: a.points.map(point),
+    radius: number(a, 'radius', 0.001, 0.5),
+    softness: a.softness === undefined ? 0.65 : number(a, 'softness', 0, 1),
+    opacity: a.opacity === undefined ? 1 : number(a, 'opacity', 0.01, 1),
+    erase: prefer === 'reset',
+  })
+}
 export async function proxyAction(
   c: CompositionTools,
   id: string,
@@ -157,8 +227,23 @@ export async function proxyAction(
     c.choose([id])
     c.openSubject('mesh', [id])
   }
+  if (tool === 'add_proxy_part') {
+    keys(a, 'subject', 'kind')
+    if (draft && draft.status !== 'idle') throw Error('请先处理已有候选')
+    const kind = choice(a, 'kind', Object.keys(solids) as Solid[])
+    const next = withPart(entry, solidPart(kind, entry.image.bounds, !entry.subject?.rig), eye, true)
+    c.patch([id], () => next, '助手 · 添加' + solids[kind] + '代理')
+    reveal()
+    return { subject: a.subject, part: next.subject!.rig!.parts.length, proxy: proxyContext(next, draft) }
+  }
   if (tool === 'set_proxy_view') {
     keys(a, 'subject', 'view', 'reference')
+    if (a.view === 'swap') {
+      if (a.reference !== undefined) throw Error('交换视图时无需参考图编号')
+      jobs.swapViews(id, entry)
+      reveal()
+      return { subject: a.subject, views: Object.keys(draft!.previousViews!) }
+    }
     const view = choice(a, 'view', [...directions, 'three'] as const)
     const next = jobs.read(id, entry)
     const url = await refs.image(string(a, 'reference'))
@@ -185,13 +270,16 @@ export async function proxyAction(
     }
   }
   if (tool === 'generate_proxy') {
-    keys(a, 'subject', 'step', 'faces')
+    keys(a, 'subject', 'step', 'faces', 'notes', 'guides')
     const step = choice(a, 'step', ['single', 'multi', 'nb3', 'views'])
     const faces = a.faces === undefined ? 100000 : (number(a, 'faces', 100000, 1000000) as Detail)
     if (!details.includes(faces)) throw Error('面数只支持 100000、350000 或 1000000')
     const d = jobs.read(id, entry)
     if (d.status !== 'idle') throw Error('请先处理已有任务或候选，不要重复提交')
-    const plan = planFor(step, entry.image, d.views, faces)
+    const plan = planFor(step, entry.image, d.views, faces, {
+      notes: a.notes === undefined ? undefined : string(a, 'notes', 600),
+      guides: a.guides === undefined ? false : bool(a, 'guides'),
+    })
     await session.confirm({
       title: plan.title,
       detail: plan.detail,
@@ -217,7 +305,11 @@ export async function proxyAction(
     if (!draft?.candidate) throw Error('没有等待采用的模型')
     const part = candidateFor(draft, entry, draft.candidate)
     const append = a.append !== undefined && bool(a, 'append')
-    const next = withPart(entry, part, eye, append)
+    if (draft.returnPart !== undefined && append) throw Error('外部修形只回装到原部件')
+    const next =
+      draft.returnPart === undefined
+        ? withPart(entry, part, eye, append)
+        : enableModel(replacePart(entry, draft.returnPart, part), true)
     const diff = difference(next.subject!.rig!.parts, entry.image)
     await session.confirm({
       title: append ? '叠加模型部件' : '采用模型代理',
@@ -233,6 +325,40 @@ export async function proxyAction(
     jobs.clear(id)
     reveal()
     return { subject: a.subject, updated: true, overlap: Number(diff.percent), status: '已采用' }
+  }
+  if (tool === 'repair_proxy') {
+    keys(a, 'subject', 'part', 'action', 'points', 'radius')
+    const action = choice(a, 'action', ['trim', 'split', 'restore'] as const)
+    const index = number(a, 'part', 1, entry.subject?.rig?.parts.length ?? 0) - 1
+    if (!Number.isInteger(index)) throw Error('请提供部件序号')
+    if (action !== 'restore' && (!Array.isArray(a.points) || !a.points.length || a.points.length > 128))
+      throw Error('请提供 1 至 128 个点')
+    const next =
+      action === 'restore'
+        ? cutRegion(entry, index, action)
+        : cutRegion(entry, index, action, (a.points as unknown[]).map(point), number(a, 'radius', 0.001, 0.5))
+    const diff = difference(next.subject!.rig!.parts, entry.image)
+    await session.confirm({
+      title: '检查模型局部修改',
+      detail:
+        '部件 ' +
+        (index + 1) +
+        ' · ' +
+        { trim: '穿透隐藏', split: '穿透拆分', restore: '恢复隐藏面' }[action] +
+        '。按绑定视角同时处理前后面，可能产生开口。',
+      images: [{ src: diff.pixels.toDataURL(), label: '修正后的轮廓' }],
+      options: ['采用这次修改'],
+    })
+    await session.beforeWrite()
+    c.patch([id], () => next, '助手 · 修正几何部件')
+    reveal()
+    return { subject: a.subject, proxy: proxyContext(next, draft) }
+  }
+  if (tool === 'paint_proxy_mask') {
+    const next = paintInfluence(entry, a)
+    c.patch([id], () => next, '助手 · 手绘受光范围')
+    reveal()
+    return { subject: a.subject, updated: true, painted: next.subject!.rig!.influence?.length ?? 0 }
   }
   const next = adjustProxy(entry, a, eye)
   c.patch([id], () => next, '助手 · 调整模型代理')

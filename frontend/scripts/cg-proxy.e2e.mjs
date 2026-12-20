@@ -117,6 +117,21 @@ test('Tripo 实测 GLB · 逐灯遮光、投影、原片、法线及单通道回
       const before = draw()
       set({ occlusion: 0 })
       const model = draw()
+      set({ occlusion: 0, parts: [{ ...part, cast: false }] })
+      const partNoShadow = draw()
+      set({ occlusion: 0, parts: [{ ...part, shade: false }] })
+      const partNoSurface = draw()
+      set({ occlusion: 1, parts: [{ ...part, block: false }] })
+      const partNoBlock = draw()
+      // Distinct geometry subsets must not share a depth or normal atlas.
+      set({
+        occlusion: 1,
+        parts: [
+          { ...part, block: false },
+          { ...part, shade: false, cast: false, pose: { ...part.pose, x: 0.16 } },
+        ],
+      })
+      const asymmetric = draw()
       set({ occlusion: 1, fringe: 0.7 })
       const full = draw()
       const target = draw({ onlyLights: true, target: { objectId: id, channelId: key.id } })
@@ -177,6 +192,12 @@ test('Tripo 实测 GLB · 逐灯遮光、投影、原片、法线及单通道回
         litEdge = fringeFrame(0.9, 0.85)
       const shadow = (frame) => frame.layers.find((l) => l.key === 'cast:' + key.id).canvas
       return {
+        partCast: delta(shadow(model), shadow(partNoShadow)),
+        partSurface: delta(lamp(model, key.id), lamp(partNoSurface, key.id)),
+        partBlock: delta(lamp(model, key.id), lamp(partNoBlock, key.id)),
+        partShadowUnchanged: delta(shadow(model), shadow(partNoSurface)),
+        partLightUnchanged: delta(lamp(model, key.id), lamp(partNoShadow, key.id)),
+        separateBuffers: delta(lamp(model, key.id), lamp(asymmetric, key.id)),
         depthOff,
         depthOn,
         largeFit,
@@ -200,6 +221,10 @@ test('Tripo 实测 GLB · 逐灯遮光、投影、原片、法线及单通道回
       comp.dispose()
     }
   })
+  assert.ok(v.partCast > 0 && v.partSurface > 0 && v.separateBuffers > 0, JSON.stringify(v))
+  assert.equal(v.partBlock, 0)
+  assert.equal(v.partShadowUnchanged, 0)
+  assert.equal(v.partLightUnchanged, 0)
   assert.ok(v.largeFit < 45, JSON.stringify(v))
   assert.ok(v.depthOn < v.depthOff, JSON.stringify(v))
   assert.ok(v.transmission > 0 && v.fringe > 0, JSON.stringify(v))
@@ -283,7 +308,7 @@ test('本地 GLB 及实测模型可选用、拖动部件、逐灯回传和改稿
   assert.equal(await props.getByLabel('自身遮光').inputValue(), '49')
   assert.equal(await props.getByLabel('厚度比例').inputValue(), '117')
   assert.equal(await props.getByLabel('模型控制点 1').count(), 1)
-  await props.getByLabel('网格法线').fill('90')
+  await props.getByLabel('结构上限').fill('90')
   await page.getByRole('button', { name: /联动 · [1-9]/ }).waitFor()
   await click('2D 合成')
   await layer(key).waitFor()
@@ -415,7 +440,11 @@ test('手工三视图与 NB3 四宫格拆分后逐格核对，不能自动提交
   await side('横排三视图')
   await (await picker).setFiles({ name: 'views.png', mimeType: 'image/png', buffer: png })
   await props.getByRole('button', { name: '用 3 张视图建模' }).waitFor()
+  await props.getByText('NB3 补图要求').click()
+  await props.getByLabel('补全说明').fill('保留瓶盖金属环')
+  await props.getByLabel(/同时参考上方/).check()
   await side('NB3 补图')
+  await props.getByText(/保留瓶盖金属环/).waitFor()
   assert.equal(requests.length, 0)
   await side('确认发送')
   await props.getByRole('button', { name: '用 4 张视图建模' }).waitFor()
@@ -444,6 +473,12 @@ test('手工三视图与 NB3 四宫格拆分后逐格核对，不能自动提交
   assert.equal(requests[0].count, 1)
   assert.equal(requests[0].confirm, true)
   assert.equal(requests[0].references, undefined)
+  assert.equal(requests[0].viewNotes, '保留瓶盖金属环')
+  assert.deepEqual(Object.keys(requests[0].viewGuides).sort(), ['back', 'front', 'left'])
+  await side('与补图前的视图交换')
+  await props.getByRole('button', { name: '用 3 张视图建模' }).waitFor()
+  await side('与补图前的视图交换')
+  await props.getByRole('button', { name: '用 4 张视图建模' }).waitFor()
   await side('返回已绑定模型')
   await props.getByText('1 个部件启用').waitFor()
   await side('添加部件或新版本')
@@ -531,7 +566,7 @@ test('从大纲找到候选，模型与法线单独开关并恢复原有像素�
     })
   const inspect = (key) => props.getByRole('button', { name: key, exact: true })
   const isOn = async (el) => (await el.getAttribute('aria-checked')) === 'true'
-  const ratio = () => props.getByRole('slider', { name: '网格法线' }).inputValue()
+  const ratio = () => props.getByRole('slider', { name: /^(结构上限|模型结构)$/ }).inputValue()
   const base = await read()
   await side('模型')
   await side('试用 Tripo 实测模型 · 本机')
@@ -550,7 +585,8 @@ test('从大纲找到候选，模型与法线单独开关并恢复原有像素�
   assert.ok((await read()) === base, '结束试看应回到相同的合成预览')
   await side('采用模型')
   assert.equal(await isOn(mesh), true)
-  assert.equal(await ratio(), '35')
+  assert.equal(await props.getByLabel('受光方式').inputValue(), 'auto')
+  assert.equal(await ratio(), '100')
   assert.equal(await props.getByRole('button', { name: '叠加模型 1' }).count(), 0)
   const combined = await read()
   assert.ok(combined !== base, '采用后画面应有变化')
@@ -573,9 +609,9 @@ test('从大纲找到候选，模型与法线单独开关并恢复原有像素�
   assert.equal(await isOn(map), true)
   await mesh.click()
   assert.ok((await read()) === combined, '重新启用应复原画面')
-  assert.match(await inspect('调整法线混合').innerText(), /NB3 65% · 模型 35%/)
-  await side('调整法线混合')
-  await props.getByLabel('网格法线').fill('59')
+  assert.match(await inspect('调整受光方式').innerText(), /自适应 · NB3/)
+  await side('调整受光方式')
+  await props.getByLabel('结构上限').fill('59')
   const tuned = await read()
   await map.click()
   assert.equal(await ratio(), '100')
@@ -583,7 +619,7 @@ test('从大纲找到候选，模型与法线单独开关并恢复原有像素�
   await page.keyboard.press('ControlOrMeta+z')
   assert.equal(await isOn(map), true)
   assert.equal(await ratio(), '59')
-  assert.ok((await read()) === tuned, '撤销后恢复混合比例')
+  assert.ok((await read()) === tuned, '撤销后恢复结构设置')
   await page.keyboard.press('ControlOrMeta+Shift+z')
   assert.equal(await isOn(map), false)
   await side('返回合成属性')
@@ -604,7 +640,7 @@ test('从大纲找到候选，模型与法线单独开关并恢复原有像素�
   await side('设置主体受光')
   assert.equal(await light('棚拍主光').isChecked(), true)
   assert.equal(await light('暖色轮廓灯').isChecked(), true)
-  assert.match(await inspect('设置表面法线').innerText(), /NB3 41% · 模型 59%/)
+  assert.match(await inspect('设置表面法线').innerText(), /自适应 · NB3/)
   await side('返回合成属性')
   await page.setViewportSize({ width: 1100, height: 750 })
   assert.deepEqual(
@@ -624,4 +660,427 @@ test('从大纲找到候选，模型与法线单独开关并恢复原有像素�
   await props.getByText(/向外投影已关闭/).waitFor()
   await side('投影')
   assert.equal(await inspect('透明平面').getAttribute('aria-pressed'), 'true')
+})
+
+test('主视口放大修形、固定点、推拉、保护与分尺度受光可撤销，不干扰地面投影', async (t) => {
+  const { page, props, click, side } = await studio(t)
+  await side('模型')
+  await side('试用 Tripo 实测模型 · 本机')
+  await side('采用模型')
+  await props.getByText('1 个部件启用').waitFor()
+  const frame = page.locator('.cx-frame')
+  const read = () =>
+    frame.evaluate(async (el) => {
+      await new Promise((ok) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(ok))),
+      )
+      return el.toDataURL()
+    })
+  const drag = async (sx, sy, x, y) => {
+    const rect = await page.getByLabel('代理修形视口').boundingBox()
+    await page.mouse.move(rect.x + sx * rect.width, rect.y + sy * rect.height)
+    await page.mouse.down()
+    await page.mouse.move(rect.x + x * rect.width, rect.y + y * rect.height, { steps: 5 })
+    await page.mouse.up()
+  }
+  await side('在视口修形')
+  await page.locator('.px-stage .cx-frame[data-rendered]').waitFor()
+  const view = props.getByLabel('检查视图')
+  const before = await read()
+  await click('放大修形视口')
+  await drag(0.39, 0.5, 0.45, 0.52)
+  await props.getByText('控制点 1', { exact: true }).waitFor()
+  const changed = await read()
+  assert.ok(before !== changed, '变形应改变匹配图')
+  await page.keyboard.press('ControlOrMeta+z')
+  assert.ok(before === (await read()), '拖动应只产生一条可撤销记录')
+  await page.keyboard.press('ControlOrMeta+Shift+z')
+  assert.ok(changed === (await read()))
+  await side('固定')
+  await drag(0.5, 0.42, 0.5, 0.42)
+  await props.getByText('固定点 2', { exact: true }).waitFor()
+  await side('推拉')
+  await drag(0.55, 0.6, 0.55, 0.52)
+  assert.ok(Number(await props.getByLabel('局部深度').inputValue()) > 0)
+  await side('锁定部件形状')
+  assert.ok(await props.getByRole('button', { name: '拖动' }).isDisabled())
+  await side('用贴图')
+  const prev = await read()
+  await drag(0.48, 0.38, 0.52, 0.6)
+  await props.getByText('助手只读', { exact: true }).waitFor()
+  const brushed = await read()
+  assert.ok(brushed !== prev)
+  await side('用模型')
+  await drag(0.53, 0.42, 0.57, 0.58)
+  assert.ok((await read()) !== brushed)
+  await side('擦除')
+  await drag(0.48, 0.38, 0.52, 0.6)
+  await view.selectOption('fused')
+  const detailed = await read()
+  await props.getByLabel('贴图细节').fill('0')
+  assert.ok((await read()) !== detailed)
+  await props.getByLabel('贴图细节').fill('100')
+  await view.selectOption('shadows')
+  const shadows = await read()
+  await props.getByLabel('受光方式').selectOption('mesh')
+  assert.ok((await read()) === shadows, '改变表面策略不应改变地面投影')
+  await view.selectOption('alignment')
+  await page.keyboard.press('Escape')
+  await props.getByText(/部件形状已锁定/).waitFor()
+  assert.ok(await props.getByRole('button', { name: '在视口修形' }).isDisabled())
+  await side('解锁部件 1')
+  assert.equal(await props.locator('.sx-hot button').count(), 3)
+  await side('检查匹配')
+  await view.selectOption('influence')
+  assert.equal(await props.getByLabel('保护手绘范围').getAttribute('aria-pressed'), 'true')
+  await side('完成')
+  assert.equal(await props.getByLabel('受光方式').inputValue(), 'mesh')
+})
+
+test('原片和文件都能分件提取，遮挡顺序只裁剪共享像素，主体独立可编辑', async (t) => {
+  const page = await fixture(t)
+  const click = (name, scope = page) => scope.getByRole('button', { name, exact: true }).click()
+  const masks = page.getByLabel('编辑元素蒙版')
+  await click('空白画布')
+  await click('合成预览')
+  await page.locator('.cx-frame[data-rendered]').waitFor()
+  const photo = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 700
+    canvas.height = 400
+    const g = canvas.getContext('2d')
+    g.fillStyle = '#222529'
+    g.fillRect(0, 0, 700, 400)
+    g.fillStyle = '#47ae98'
+    g.fillRect(350, 100, 240, 180)
+    g.fillStyle = '#da7b3c'
+    g.fillRect(110, 140, 280, 170)
+    return canvas.toDataURL().split(',')[1]
+  })
+  await click('从画布添加')
+  await page
+    .getByLabel('选择待提取照片')
+    .setInputFiles({ name: 'items.png', mimeType: 'image/png', buffer: Buffer.from(photo, 'base64') })
+  await click('框选', masks)
+  const box = await masks.getByLabel('元素蒙版', { exact: true }).boundingBox()
+  async function select(label, x, y, u, v) {
+    await masks.getByLabel('当前主体名称').fill(label)
+    await page.mouse.move(box.x + x * box.width, box.y + y * box.height)
+    await page.mouse.down()
+    await page.mouse.move(box.x + u * box.width, box.y + v * box.height, { steps: 3 })
+    await page.mouse.up()
+  }
+  await select('前景橙盒', 0.155, 0.35, 0.557, 0.775)
+  await click('保留并选下一个', masks)
+  await select('后景青盒', 0.5, 0.25, 0.843, 0.7)
+  await masks.getByLabel('重叠处前者优先').check()
+  await click('添加 2 个主体', masks)
+  const obj = (n) =>
+    page
+      .locator('.cc-scene-outliner-wrap [role=treeitem]')
+      .filter({ has: page.getByText(n, { exact: true }) })
+  await obj('前景橙盒').waitFor()
+  await obj('后景青盒').waitFor()
+  await page.keyboard.press('ControlOrMeta+z')
+  await obj('前景橙盒').waitFor({ state: 'detached' })
+  assert.equal(await obj('后景青盒').count(), 0)
+  // The native undo projects immediately. Redo becomes valid only when
+  // the scene service acknowledges that transaction.
+  const saved = () => page.locator('.cc-scene-editor').getByText('已保存', { exact: true }).first().waitFor()
+  await saved()
+  await page.keyboard.press('ControlOrMeta+Shift+z')
+  await obj('后景青盒').waitFor()
+  await saved()
+  await click('分区')
+  await page.getByRole('button', { name: '检查主体 前景橙盒' }).waitFor()
+  await click('深度')
+  await page.getByText('机位深度 · 近亮远暗').waitFor()
+  await click('分区')
+  await click('检查主体 后景青盒')
+  const props = page.locator('.cx-inspector')
+  await click('模型代理', props)
+  await props.getByLabel('当前主体裁片').waitFor()
+  const alpha = await props.getByLabel('当前主体裁片').evaluate((el) => {
+    const g = el.getContext('2d')
+    return [
+      [0.05, 0.6],
+      [0.6, 0.6],
+    ].map(([x, y]) => g.getImageData(el.width * x, el.height * y, 1, 1).data[3])
+  })
+  assert.deepEqual(alpha, [0, 255])
+  await obj('前景橙盒').click()
+  await click('模型代理', props)
+  const solid = await props
+    .getByLabel('当前主体裁片')
+    .evaluate((el) => el.getContext('2d').getImageData(el.width * 0.95, el.height * 0.5, 1, 1).data[3])
+  assert.equal(solid, 255)
+})
+
+test('法线大结构与相对细节分离，局部旋转保角，明显错位退回贴图，灯不改变法线', async (t) => {
+  const page = await fixture(t)
+  const v = await page.evaluate(async () => {
+    const load = (path) => import('/src/cg-composite-demo/' + path + '.ts')
+    const { createCompositor } = await load('composition/renderer')
+    const { makeBlankSceneDoc } = await load('demoSceneData')
+    const { createComposition } = await load('composition/document')
+    const { imageObject, aimLight } = await load('composition/commands')
+    const { lensCamera } = await load('composition/geometry')
+    const { source, elementImage } = await load('composition/media')
+    const { newCanvas } = await load('shotImages')
+    const { withPart, eyeFor } = await load('composition/proxy/geometry')
+    const { influence } = await load('composition/proxy/edit')
+    const scene = makeBlankSceneDoc().doc.scene
+    const [lens, box, key] = scene.objects
+    box.visible = false
+    const { camera } = lensCamera(scene, lens.id, 600)
+    const doc = createComposition()
+    const photo = newCanvas(256, 256)
+    photo.getContext('2d').fillRect(0, 0, 256, 256)
+    const image = elementImage(source(photo, 'tile'))
+    const { object, entry } = imageObject(scene.objects, camera, image, false)
+    const id = object.id
+    scene.objects.push(object)
+    // A known shallow ramp as the geometric base, in normalized crop coordinates.
+    const part = {
+      asset: {
+        source: 'file',
+        points: new Float32Array([0, 0, 0.19, 0, 1, 0.19, 1, 0, -0.19, 1, 1, -0.19]),
+        indices: new Uint32Array([0, 1, 2, 1, 3, 2]),
+      },
+      pose: { x: 0, y: 0, z: 0, scale: 1, width: 1, height: 1, depth: 1, yaw: 0, pitch: 0, roll: 0 },
+      basis: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+      bounds: image.bounds,
+      pins: [],
+      enabled: true,
+    }
+    const base = withPart({ ...entry, litBy: { [key.id]: true } }, part, eyeFor(scene.objects, id, camera))
+    const comp = createCompositor()
+    const paint = (angle) => {
+      const pixels = newCanvas(256, 256),
+        ctx = pixels.getContext('2d')
+      for (let i = 0; i < 256; i++) {
+        const phase = angle + 13 * Math.sin(i * 1.2)
+        const theta = (phase * Math.PI) / 180
+        ctx.fillStyle =
+          'rgb(' +
+          Math.round(128 + 127 * Math.sin(theta)) +
+          ',128,' +
+          Math.round(128 + 127 * Math.cos(theta)) +
+          ')'
+        ctx.fillRect(i, 0, 1, 256)
+      }
+      return { kind: 'file', pixels, sourceId: image.source.id, bounds: image.bounds }
+    }
+    const sample = paint(0)
+    function set(fusion, detail = 1, map = sample) {
+      doc.entries[id] = {
+        ...base,
+        subject: {
+          ...base.subject,
+          normal: 'map',
+          map,
+          rig: { ...base.subject.rig, occlusion: 0, grounded: false, fusion, detail },
+        },
+      }
+    }
+    const channel = (view) => comp.render(scene, lens.id, doc, { side: 600, diagnostic: { id, view } }).lines
+    const pixels = (view) => channel(view).getContext('2d').getImageData(255, 155, 90, 90).data
+    const normal = (a, i) => [a[i] / 127.5 - 1, a[i + 1] / 127.5 - 1, a[i + 2] / 127.5 - 1]
+    const degrees = (a, b, i) => {
+      const n = normal(a, i),
+        m = normal(b, i)
+      return (
+        (Math.acos(
+          Math.max(
+            -1,
+            Math.min(1, n.reduce((s, x, j) => s + x * m[j], 0) / (Math.hypot(...n) * Math.hypot(...m))),
+          ),
+        ) *
+          180) /
+        Math.PI
+      )
+    }
+    const delta = (a, b) => a.reduce((s, x, i) => s + Math.abs(x - b[i]), 0) / a.length
+    try {
+      set('photo')
+      const raw = pixels('fused'),
+        low = pixels('base')
+      set('model', 0)
+      const structure = pixels('fused')
+      set('model')
+      const full = pixels('fused')
+      let n = 0,
+        detail = 0,
+        error = 0
+      for (let i = 0; i < raw.length; i += 4) {
+        if (raw[i + 3] < 254 || structure[i + 3] < 254 || raw[i + 2] < 196) continue
+        const d = degrees(raw, low, i),
+          m = degrees(full, structure, i)
+        n++
+        detail += d
+        error += Math.abs(d - m)
+      }
+      const modelShift = delta(full, raw)
+      key.transform = aimLight(scene.objects, key, 100, 24).transform
+      const lampDelta = delta(full, pixels('fused'))
+      set('auto', 1, paint(-61))
+      const off = pixels('fused')
+      set('photo', 1, doc.entries[id].subject.map)
+      const original = pixels('fused')
+      doc.entries[id] = influence(
+        doc.entries[id],
+        { points: [{ x: 0.5, y: 0.5 }], prefer: 'model', erase: false, radius: 0.45 },
+        true,
+      )
+      const manual = delta(original, pixels('fused'))
+      return {
+        count: n,
+        detail: detail / n,
+        error: error / n,
+        modelShift,
+        lampDelta,
+        mismatch: delta(off, original),
+        manual,
+      }
+    } finally {
+      comp.dispose()
+    }
+  })
+  t.diagnostic(JSON.stringify(v))
+  assert.ok(v.count > 4000 && v.detail > 4 && v.error < 0.75 && v.modelShift > 4, JSON.stringify(v))
+  assert.equal(v.lampDelta, 0)
+  assert.ok(v.mismatch < 0.5 && v.manual > 3, JSON.stringify(v))
+})
+
+test('修形 GLB 工作坐标回装、穿透隐藏和恢复、拆分并添加几何部件', async (t) => {
+  const { page, props, side } = await studio(t)
+  await side('模型')
+  await side('试用 Tripo 实测模型 · 本机')
+  await side('采用模型')
+  await props.getByText('1 个部件启用').waitFor()
+  const save = page.waitForEvent('download')
+  await props.getByText('外部精修 · 部件 1').click()
+  await side('导出修形')
+  const glb = await save
+  assert.match(glb.suggestedFilename(), /修形.glb/)
+  await props.getByLabel('回装修形 GLB').setInputFiles({
+    name: 'fixed.glb',
+    mimeType: 'model/gltf-binary',
+    buffer: await (await import('node:fs/promises')).readFile(await glb.path()),
+  })
+  await props.getByText(/仅回装部件 1/).waitFor()
+  await side('采用模型')
+  await props.getByText('1 个部件启用').waitFor()
+  await props.getByRole('button', { name: '叠加模型 2' }).waitFor()
+  await side('在视口修形')
+  const frame = page.locator('.px-stage .cx-frame')
+  const read = () =>
+    frame.evaluate(async (el) => {
+      await new Promise((ok) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(ok))),
+      )
+      return el.toDataURL()
+    })
+  await props.getByText('局部拆分与隐藏').click()
+  const before = await read()
+  const drag = async () => {
+    const rect = await page.getByLabel('代理修形视口').boundingBox()
+    await page.mouse.move(rect.x + rect.width * 0.47, rect.y + rect.height * 0.42)
+    await page.mouse.down()
+    await page.mouse.move(rect.x + rect.width * 0.51, rect.y + rect.height * 0.44, { steps: 3 })
+    await page.mouse.up()
+  }
+  await side('隐藏面')
+  await drag()
+  await props.getByRole('button', { name: '恢复隐藏面' }).waitFor()
+  assert.ok((await read()) !== before)
+  await side('恢复隐藏面')
+  assert.ok((await read()) === before)
+  if (!(await props.getByRole('button', { name: '拆成部件' }).isVisible()))
+    await props.getByText('局部拆分与隐藏').click()
+  await side('拆成部件')
+  await drag()
+  await props.getByLabel('修形部件').waitFor()
+  assert.equal(await props.getByLabel('修形部件').inputValue(), '2')
+  await side('完成')
+  await props.getByText('2 个部件启用').waitFor()
+  await props.getByText('叠加基本体').click()
+  await side('圆柱')
+  await props.getByText('3 个部件启用').waitFor()
+  await props.getByText('位置、比例和朝向').click()
+  await props.getByLabel('水平偏移').fill('38')
+  await props.getByLabel('高度比例').fill('170')
+  await side('锁定部件 4')
+  assert.ok(await props.getByRole('button', { name: /在视口修形/ }).isDisabled())
+})
+
+test('镜头检查把前景遮住的模型排除在轮廓误差之外，分区能对应真实实例', async (t) => {
+  const page = await fixture(t)
+  const result = await page.evaluate(async () => {
+    const load = (path) => import('/src/cg-composite-demo/' + path + '.ts')
+    const { createCompositor } = await load('composition/renderer')
+    const { makeBlankSceneDoc } = await load('demoSceneData')
+    const { createComposition, renderables } = await load('composition/document')
+    const { imageObject } = await load('composition/commands')
+    const { lensCamera } = await load('composition/geometry')
+    const { source, elementImage } = await load('composition/media')
+    const { newCanvas } = await load('shotImages')
+    const { withPart, eyeFor } = await load('composition/proxy/geometry')
+    const { ownerHex } = await load('composition/proxy/fusion')
+    const { solidPart } = await load('composition/proxy/repair')
+    const scene = makeBlankSceneDoc().doc.scene
+    const [lens, box] = scene.objects
+    box.visible = false
+    const { camera } = lensCamera(scene, lens.id, 600)
+    const doc = createComposition()
+    const photo = newCanvas(256, 256),
+      ctx = photo.getContext('2d')
+    ctx.fillStyle = '#ccc'
+    ctx.fillRect(0, 0, 256, 256)
+    const original = source(photo, 'square')
+    const mask = newCanvas(256, 256)
+    mask.getContext('2d').fillRect(0, 0, 256, 256)
+    mask.getContext('2d').clearRect(80, 64, 96, 128)
+    const rear = elementImage(original, mask)
+    const { object, entry } = imageObject(scene.objects, camera, rear, false)
+    const id = object.id
+    scene.objects.push(object)
+    const part = solidPart('box', rear.bounds, true)
+    part.pose.depth = 0.1
+    doc.entries[id] = withPart(entry, part, eyeFor(scene.objects, id, camera))
+    const renderer = createCompositor()
+    const read = (view) => {
+      const frame = renderer.render(scene, lens.id, doc, {
+        side: 600,
+        diagnostic: { id: view === 'alignment' ? id : '', view },
+      })
+      const data = frame.lines.getContext('2d').getImageData(frame.width / 2, frame.height / 2, 1, 1).data
+      return Array.from(data)
+    }
+    try {
+      const exposed = read('alignment')
+      const front = structuredClone(object)
+      front.id = 'foreground'
+      // Move the same image card toward the fixed camera, preserving framing.
+      const cameraPos = camera.position.toArray()
+      front.transform.position = object.transform.position.map((v, i) => (v + cameraPos[i]) / 2)
+      front.transform.scale = object.transform.scale.map((v) => v / 2)
+      scene.objects.push(front)
+      doc.entries[front.id] = { ...entry, image: elementImage(original) }
+      const hidden = read('alignment')
+      const owner = read('ownership')
+      const code = ownerHex(renderables(scene.objects).findIndex((o) => o.id === front.id) + 1)
+      return { exposed, hidden, owner, code }
+    } finally {
+      renderer.dispose()
+    }
+  })
+  const { exposed, hidden, owner, code } = result
+  assert.ok(exposed[2] > 180 && exposed[0] > 100, JSON.stringify(result))
+  assert.ok(hidden[0] < 60 && hidden[2] < 70 && hidden[3] === 255, JSON.stringify(result))
+  const rgb = [1, 3, 5].map((i) => parseInt(code.slice(i, i + 2), 16))
+  assert.ok(
+    rgb.every((v, i) => Math.abs(v - owner[i]) <= 1),
+    JSON.stringify(result),
+  )
 })

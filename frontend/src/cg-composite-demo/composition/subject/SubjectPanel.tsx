@@ -51,8 +51,8 @@ export function SubjectShortcuts({ c, ids }: Props) {
           <SourceRow c={c} source="mesh" />
           <SourceRow c={c} source="normal" />
           {activeRig(c.entry!) && (
-            <button className="sx-summary" onClick={() => c.openSubject('normal')} aria-label="调整法线混合">
-              法线混合<span>{normalBalance(c.entry!).text}</span>
+            <button className="sx-summary" onClick={() => c.openSubject('normal')} aria-label="调整受光方式">
+              受光方式<span>{normalBalance(c.entry!).text}</span>
               <ChevronRight />
             </button>
           )}

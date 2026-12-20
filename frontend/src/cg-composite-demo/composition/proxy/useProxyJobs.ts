@@ -5,7 +5,7 @@ import { canResume, currentDraft, matchFile, recover, runPlan, type Draft, type 
 
 const problem = (e: unknown) =>
   e instanceof Error && !(e instanceof TypeError) ? e.message : '连接异常。远端提交可能已计费，请先核对任务。'
-type Local = { file: File } | { sample: true }
+type Local = { file: File; returnPart?: number } | { sample: true }
 type Work = { plan: Plan } | { resume: true } | { taskId: string } | Local
 function fresh(entry: Entry): Draft {
   if (!entry.image) throw Error('请选择图像主体')
@@ -44,7 +44,7 @@ export function useProxyJobs() {
     put(
       id,
       !all && d && Object.keys(d.views).length
-        ? { image: d.image, views: d.views, status: 'idle', message: '' }
+        ? { image: d.image, views: d.views, previousViews: d.previousViews, status: 'idle', message: '' }
         : undefined,
     )
   }
@@ -52,6 +52,11 @@ export function useProxyJobs() {
     const d = read(id, entry)
     if (d.status !== 'idle') throw Error('请先处理已有任务')
     put(id, { ...d, views, message: '' })
+  }
+  function swapViews(id: string, entry: Entry) {
+    const d = read(id, entry)
+    if (d.status !== 'idle' || !d.previousViews) throw Error('没有可切换的视图版本')
+    put(id, { ...d, views: d.previousViews, previousViews: d.views, message: '' })
   }
   function prepare(id: string, entry: Entry, plan: Plan) {
     const d = read(id, entry)
@@ -89,6 +94,7 @@ export function useProxyJobs() {
     flights.current.set(id, ctrl)
     let state: Draft = {
       ...d,
+      returnPart: 'file' in work ? work.returnPart : undefined,
       plan,
       before: continuing ? d.before : entry.subject?.rig,
       receipt: continuing ? d.receipt : undefined,
@@ -120,6 +126,7 @@ export function useProxyJobs() {
         if ('views' in result) {
           update({
             views: result.views,
+            previousViews: Object.values(d.views).some(Boolean) ? d.views : undefined,
             status: 'idle',
             plan: undefined,
             message: '请核对方向、姿态和配件，点任意图可替换。',
@@ -147,6 +154,7 @@ export function useProxyJobs() {
         d.image,
         'file' in work ? 'file' : 'sample' in work ? 'sample' : 'tripo',
         ctrl.signal,
+        state.returnPart !== undefined,
       )
       ctrl.signal.throwIfAborted()
       if (state.receipt?.taskId)
@@ -162,5 +170,5 @@ export function useProxyJobs() {
       if (flights.current.get(id) === ctrl) flights.current.delete(id)
     }
   }
-  return { drafts, read, clear, prepare, setViews, pause, stop, execute }
+  return { drafts, read, clear, prepare, setViews, swapViews, pause, stop, execute }
 }

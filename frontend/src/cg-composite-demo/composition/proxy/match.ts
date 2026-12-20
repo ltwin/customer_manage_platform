@@ -220,13 +220,22 @@ export function mappedPoints(part: Part, area: Area) {
     part.asset.points,
     placement(part.pose, w, h).multiply(new Matrix4().fromArray(part.basis)),
   )
+  const anchors = part.pins.filter((p) => p.fixed)
+  const movers = part.pins.filter((p) => !p.fixed)
   for (let i = 0; i < values.length; i += 3) {
     const x = values[i],
       y = values[i + 1]
-    for (const pin of part.pins) {
+    // A fixed point pins the undeformed surface, independently of the
+    // order in which neighbouring controls were placed.
+    let free = 1
+    for (const pin of anchors) {
+      const t = Math.min(1, Math.hypot((x - pin.x) * w, (y - pin.y) * h) / (Math.max(w, h) * pin.radius))
+      free = Math.min(free, t * t * (3 - 2 * t))
+    }
+    for (const pin of movers) {
       const distance = Math.hypot((x - pin.x) * w, (y - pin.y) * h) / (Math.max(w, h) * pin.radius)
       if (distance >= 1) continue
-      const weight = (1 - distance) ** 2 * (1 + 2 * distance)
+      const weight = free * (1 - distance) ** 2 * (1 + 2 * distance)
       values[i] += weight * pin.dx
       values[i + 1] += weight * pin.dy
       values[i + 2] += weight * pin.dz

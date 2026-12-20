@@ -6,6 +6,7 @@ import { lensCamera } from './geometry.ts'
 import { attachEmitter, sceneSurfaces } from './surfaces.ts'
 import { ambientOf, sceneLights } from './light.ts'
 import { measureLights, surfaceInputs, type Surface, type Part } from './lightingPass.ts'
+import { SurfaceCache, type Diagnostic } from './proxy/fusion.ts'
 import { activeRig } from './proxy/geometry.ts'
 import { vertex, imageFragment, clipFragment, profile } from './shaders.ts'
 import { outline } from './structure.ts'
@@ -13,7 +14,7 @@ import { newCanvas } from '../shotImages.ts'
 import { lightExclusion } from './subject/normal.ts'
 
 export type { Split } from './document.ts'
-export type ViewMode = 'composite' | 'shadows' | 'guides' | 'plate' | 'lights'
+export type ViewMode = 'composite' | 'shadows' | 'guides' | 'plate' | 'lights' | 'ownership' | 'depth'
 export type LayerFrame = {
   name: string
   objectId?: string
@@ -30,6 +31,7 @@ type Options = {
   side: number
   final?: boolean
   guides?: boolean
+  diagnostic?: Diagnostic
   selected?: string[]
   split?: Split
   onlyShadows?: boolean
@@ -88,6 +90,7 @@ export function createCompositor() {
   renderer.setClearColor(0, 0)
   renderer.setPixelRatio(1)
   let programError = false
+  const cache = new SurfaceCache()
   renderer.debug.onShaderError = (gl, _program, vs, fs) => {
     console.error(gl.getShaderInfoLog(vs), gl.getShaderInfoLog(fs))
     programError = true
@@ -118,6 +121,7 @@ export function createCompositor() {
       c.getContext('2d')!.drawImage(renderer.domElement, 0, 0)
       return c
     }
+    let completed = false
     try {
       const wanted = (key: string) => !options.passKeys || options.passKeys.has(key)
       const surfaces = sceneSurfaces(scene, doc, world, own, options.native)
@@ -138,8 +142,13 @@ export function createCompositor() {
         ambient,
         own,
         !!options.final,
+        cache,
         !hasShadows ? { objectId: options.target?.objectId } : undefined,
+        options.diagnostic,
       )
+      if (options.diagnostic) {
+        return { width, height, layers: [], lines: capture(measure.inspection) }
+      }
       const layers: LayerFrame[] = []
       const mask = !hasShadows ? undefined : paintProtection(doc.protection, width, height)
       const split = options.split ?? 'combined'
@@ -224,7 +233,7 @@ export function createCompositor() {
         const mat =
           occluders.get(s) ??
           own(
-            s.profile && activeRig(s.entry)?.depth
+            s.cameraProfile && activeRig(s.entry)?.depth
               ? new T.ShaderMaterial({
                   glslVersion: T.GLSL3,
                   vertexShader: vertex,
@@ -284,14 +293,16 @@ export function createCompositor() {
                   uniforms: Object.fromEntries(Object.entries(values).map(([k, value]) => [k, { value }])),
                 }),
               )
-            } else if (s.image && s.profile && activeRig(s.entry)?.depth) {
+            } else if (s.image && s.cameraProfile && activeRig(s.entry)?.depth) {
               // Keep the exact same unlit material, color conversion and alpha
               // test as the original photograph. Change only the depth test.
               const mat = s.beauty
               mat.onBeforeCompile = (shader) => {
                 Object.assign(shader.uniforms, {
                   meshFrame: { value: s.meshFrame },
-                  meshProfile: { value: s.profile },
+                  meshProfile: { value: s.cameraProfile },
+                  separateDepth: { value: false },
+                  cameraProfile: { value: null },
                   meshDepth: { value: true },
                   hasProfile: { value: true },
                 })
@@ -385,7 +396,11 @@ export function createCompositor() {
         const invisible = new T.Scene()
         for (const s of surfaces) {
           const selected = chosen.has(s.object.id)
-          if (s.entry.fittedProxy && (!options.guides || doc.entries[s.entry.proxyFor!]?.subject?.proxyMode !== 'volume')) continue
+          if (
+            s.entry.fittedProxy &&
+            (!options.guides || doc.entries[s.entry.proxyFor!]?.subject?.proxyMode !== 'volume')
+          )
+            continue
           if (!selected && (!options.guides || s.entry.role === 'geometry')) continue
           const volume = s.entry.fittedProxy
             ? s.mesh.geometry
@@ -447,8 +462,10 @@ export function createCompositor() {
           }
         }
       }
+      completed = true
       return { layers, width, height, lines }
     } finally {
+      cache.finish(!completed)
       renderer.setRenderTarget(null)
       release.forEach((o) => o.dispose())
       previous.forEach((o) => o.dispose())
@@ -459,6 +476,7 @@ export function createCompositor() {
   return {
     render,
     dispose() {
+      cache.finish(true)
       previous.forEach((o) => o.dispose())
       previous = []
       renderer.dispose()

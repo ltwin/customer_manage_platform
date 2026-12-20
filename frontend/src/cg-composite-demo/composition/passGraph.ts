@@ -47,20 +47,20 @@ type Frame = ReturnType<typeof lensCamera>
 
 // Refer to immutable mesh buffers by identity. Disabled alternate takes
 // and the original GLB bytes do not participate in rendering.
-function geometryKey(e: Entry) {
+function geometryKey(e: Entry, channel: 'cast' | 'shade' | 'block') {
   const rig = activeRig(e)
   return (
     rig && [
       rig.eye,
       rig.grounded,
       rig.parts
-        .filter((p) => p.enabled)
+        .filter((p) => p.enabled && p[channel] !== false)
         .map(({ asset, bounds, basis, pose, pins }) => [handle(asset), bounds, basis, pose, pins]),
     ]
   )
 }
 function cameraGeometry(e: Entry) {
-  return activeRig(e)?.depth ? geometryKey(e) : undefined
+  return activeRig(e)?.depth ? geometryKey(e, 'block') : undefined
 }
 function relief(e: Entry) {
   const rig = activeRig(e)
@@ -70,7 +70,20 @@ function relief(e: Entry) {
     s?.relief,
     s?.flipX,
     s?.flipY,
-    rig ? [geometryKey(e), rig.normals, rig.occlusion, rig.transmission] : s?.selfOcclusion,
+    rig
+      ? [
+          geometryKey(e, 'shade'),
+          rig.occlusion ? geometryKey(e, 'block') : null,
+          rig.normals,
+          rig.occlusion,
+          rig.transmission,
+          rig.fusion,
+          rig.detail,
+          rig.scale,
+          rig.spatial,
+          rig.influence,
+        ]
+      : s?.selfOcclusion,
     s?.normal === 'silhouette' || (!rig && s?.selfOcclusion) ? s?.shape : null,
     s?.normal === 'map' ? [handle(s.map?.pixels), s.map?.bounds, s.map?.sourceId] : null,
   ]
@@ -180,7 +193,12 @@ export function passGraph(scene: EvaluatedScene, doc: Composition, frame: Frame)
             shapes.get(owner),
             subject?.proxyMode,
             subject?.proxyMode === 'volume' || s.entry.fittedProxy ? subject?.shape : null,
-            geometryKey(s.entry),
+            geometryKey(s.entry, 'cast'),
+            activeRig(s.entry)?.fringe
+              ? activeRig(s.entry)!
+                  .parts.filter((p) => p.enabled)
+                  .map((p) => [handle(p.asset), p.pose, p.pins])
+              : null,
             activeRig(s.entry)?.fringe,
             subject?.skipReceivers,
           ]

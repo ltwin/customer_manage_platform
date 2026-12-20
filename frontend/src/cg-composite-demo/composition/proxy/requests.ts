@@ -22,6 +22,8 @@ export type Plan = {
   step: Step
   faces: Detail
   images: Views
+  notes?: string
+  guides?: Views
   title: string
   detail: string
 }
@@ -29,6 +31,7 @@ export type Receipt = { id: string; taskId?: string; credits?: number; message: 
 export type Draft = {
   image: ElementImage
   views: Views
+  previousViews?: Views
   status: 'idle' | 'confirm' | 'running' | 'paused' | 'error' | 'candidate'
   message: string
   started?: number
@@ -36,6 +39,7 @@ export type Draft = {
   receipt?: Receipt
   before?: Rig
   candidate?: Part
+  returnPart?: number
   file?: Blob
 }
 export function currentDraft(draft: Draft, entry: Entry) {
@@ -59,7 +63,19 @@ export function crop(image: ElementImage) {
   target.getContext('2d')!.drawImage(c, 0, 0, target.width, target.height)
   return target.toDataURL()
 }
-export function planFor(step: Step, image: ElementImage, views: Views = {}, faces: Detail = 100000): Plan {
+export function planFor(
+  step: Step,
+  image: ElementImage,
+  views: Views = {},
+  faces: Detail = 100000,
+  options?: { notes?: string; guides?: boolean },
+): Plan {
+  if (step !== 'nb3' && (options?.notes || options?.guides))
+    throw Error('只有 NB3 补图支持结构说明和参考视图')
+  const notes = options?.notes?.trim()
+  if (notes && notes.length > 600) throw Error('结构说明请控制在 600 字以内')
+  const guides = options?.guides ? { ...views } : undefined
+  if (guides && !directions.some((k) => guides[k])) throw Error('请先准备指定主体的设定视图')
   const images = step === 'multi' ? { ...views } : { front: crop(image) }
   if (!images.front || (step === 'multi' && directions.filter((d) => images[d]).length < 2))
     throw Error('请放入正面和至少一个其他方向的参考图')
@@ -71,7 +87,10 @@ export function planFor(step: Step, image: ElementImage, views: Views = {}, face
   }[step]
   const detail =
     step === 'nb3'
-      ? '发送这张主体裁片到 RunningHub 生成一张 2K 四宫格。可能计费，金额未知。'
+      ? '发送当前主体裁片' +
+        (guides ? '和 ' + directions.filter((k) => guides[k]).length + ' 张参考视图' : '') +
+        '到 RunningHub，生成一张 2K 四宫格。可能计费，金额未知。' +
+        (notes ? ' 补全说明「' + notes + '」' : '')
       : step === 'views'
         ? '发送这张主体裁片到 Tripo，预计 10 积分。检查视图后另行决定是否建模。'
         : '发送所示 ' +
@@ -79,14 +98,20 @@ export function planFor(step: Step, image: ElementImage, views: Views = {}, face
           ' 张图到 Tripo H3.1，生成无纹理 GLB，上限 ' +
           faces / 10000 +
           ' 万面。预计 20 积分。'
-  return { requestId: crypto.randomUUID(), step, images, faces, title, detail }
+  return { requestId: crypto.randomUUID(), step, images, faces, title, detail, notes, guides }
 }
 export function planImages(plan: Plan) {
-  return directions.flatMap((k) =>
-    plan.images[k]
-      ? [{ src: plan.images[k]!, label: plan.step === 'multi' ? viewNames[k] : '主体裁片' }]
-      : [],
-  )
+  return directions
+    .flatMap((k) =>
+      plan.images[k]
+        ? [{ src: plan.images[k]!, label: plan.step === 'multi' ? viewNames[k] : '主体裁片' }]
+        : [],
+    )
+    .concat(
+      directions.flatMap((k) =>
+        plan.guides?.[k] ? [{ src: plan.guides[k]!, label: '参考 · ' + viewNames[k] }] : [],
+      ),
+    )
 }
 export async function viewImage(file: Blob, layout: Direction | 'sheet' | 'three'): Promise<Views> {
   if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw Error('视图请用 PNG、JPEG 或 WebP')
@@ -135,6 +160,7 @@ export function matchFile(
   image: ElementImage,
   kind: 'file' | 'tripo' | 'sample',
   signal: AbortSignal,
+  working = false,
 ) {
   const field = readSilhouette(image.pixels)
   signal.throwIfAborted()
@@ -155,7 +181,7 @@ export function matchFile(
       stop()
       if (event.data.part) {
         const part = event.data.part
-        rememberFit(part, field, image.bounds)
+        if (!working) rememberFit(part, field, image.bounds)
         resolve(part)
       } else reject(Error(event.data.error || '模型无法匹配'))
     }
@@ -164,7 +190,7 @@ export function matchFile(
       reject(Error('无法启动本机网格匹配，请检查浏览器后重试'))
     }
     try {
-      worker.postMessage({ file, name, kind, area: image.bounds, field })
+      worker.postMessage({ file, name, kind, area: image.bounds, field, working })
     } catch (e) {
       stop()
       reject(e)
@@ -251,6 +277,8 @@ export async function runPlan(
           resolution: '2k',
           aspectRatio: '1:1',
           baseImageDataUrl: images.front,
+          viewNotes: plan.notes,
+          viewGuides: plan.guides,
         }
       : ({ step, images, requestId, faces } satisfies TripoRequest)
     if (!nb3) progress({ id: requestId, message: '连接本机工作台…' })

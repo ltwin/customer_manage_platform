@@ -11,7 +11,7 @@ void main(){
   surfaceNormal=normalize((vec4(normalMatrix*normal,0.)*viewMatrix).xyz);
   gl_Position=projectionMatrix*viewMatrix*p;
 }`
-const input = `
+export const input = `
 in vec3 worldPoint;
 in vec3 surfaceNormal;
 in vec2 tex;
@@ -34,14 +34,22 @@ uniform vec4 meshFrame;
 uniform sampler2D meshProfile;
 uniform bool hasProfile;
 uniform bool meshDepth;
-vec4 shapeAtPixel(){
+uniform bool separateDepth;
+uniform sampler2D cameraProfile;
+vec4 shapeAt(ivec2 at){
   if(!hasProfile)return vec4(0.);
-  ivec2 at=ivec2(gl_FragCoord.xy)-ivec2(meshFrame.xy);
   if(any(lessThan(at,ivec2(0)))||any(greaterThanEqual(at,textureSize(meshProfile,0))))return vec4(0.);
   return texelFetch(meshProfile,at,0);
 }
+vec4 shapeAtPixel(){return shapeAt(ivec2(gl_FragCoord.xy)-ivec2(meshFrame.xy));}
 float surfaceDepth(vec4 hit){
-  return meshDepth && hit.w>0.?hit.w:gl_FragCoord.z;
+  if(!meshDepth)return gl_FragCoord.z;
+  if(separateDepth){
+    ivec2 at=ivec2(gl_FragCoord.xy)-ivec2(meshFrame.xy);
+    if(any(lessThan(at,ivec2(0)))||any(greaterThanEqual(at,textureSize(cameraProfile,0))))return gl_FragCoord.z;
+    hit=texelFetch(cameraProfile,at,0);
+  }
+  return hit.w>0.?hit.w:gl_FragCoord.z;
 }`
 export const clipFragment =
   input +
@@ -65,9 +73,42 @@ void main(){
 }`
 
 export const fringeFragment = '#define EDGE_CASTER\n' + atlasFragment
+// Tangent frame of the photographed surface, including registration,
+// rolled cameras, negative UV projections and non-uniform transforms.
+export const normalFrame = `
+uniform sampler2D normalData;
+uniform vec4 normalUV;
+uniform vec2 slopes;
+uniform bool mapped;
+mat3 cardBasis(){
+  vec3 n=normalize(surfaceNormal)*(gl_FrontFacing?1.:-1.);
+  vec3 dx=dFdx(worldPoint),dy=dFdy(worldPoint);
+  vec2 du=dFdx(tex),dv=dFdy(tex);
+  float det=du.x*dv.y-du.y*dv.x;
+  vec3 t=dx*dv.y-dy*du.y, b=dy*du.x-dx*dv.x;
+  if(det==0.||dot(t,t)==0.)return mat3(vec3(0.),vec3(0.),n);
+  t=normalize(t)*sign(det);
+  b-=dot(b,t)*t;
+  if(dot(b,b)==0.)return mat3(vec3(0.),vec3(0.),n);
+  return mat3(t,normalize(b)*sign(det),n);
+}
+bool outside(vec2 uv){return any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.)));}
+vec3 decodeMap(vec3 raw){
+  vec2 xy=clamp((raw.xy*255.-128.)/127.,-1.,1.)*slopes;
+  return normalize(vec3(xy,max(.02,2.*raw.z-1.)));
+}
+vec3 worldNormal(){
+  mat3 basis=cardBasis();
+  vec2 uv=normalUV.xy+tex*normalUV.zw;
+  vec4 raw=texture(normalData,uv);
+  if(!mapped||outside(uv)||raw.a<.01)return basis[2];
+  return normalize(basis*decodeMap(raw.xyz));
+}
+`
 export const lighting =
   input +
   profile +
+  normalFrame +
   `
 layout(location=0) out vec4 energy;
 layout(location=1) out vec4 blocked;
@@ -93,17 +134,14 @@ uniform bool useAtlas;
 uniform bool receives;
 uniform bool recordSurface;
 uniform bool linked;
-uniform sampler2D normalData;
-uniform vec4 normalUV;
-uniform vec2 slopes;
-uniform bool mapped;
+uniform sampler2D joinedSurface;
+uniform bool spatial;
 uniform float lampWeight;
 uniform bool hasLampMask;
 uniform sampler2D lampMask;
 uniform sampler2D depthField;
 uniform float selfOcclusion;
 uniform mat4 worldFromClip;
-uniform float normalMix;
 uniform float throughEdge;
 uniform float geometryShadow;
 uniform mat4 selfMatrices[6];
@@ -114,25 +152,6 @@ uniform bool passive;
 uniform float opacity;
 uniform int samples;
 
-// RGB in the original crop's frame: right, up, toward the camera. Move
-// this local basis with the card, including rolled or two-contact alignment.
-vec3 worldNormal(){
-  vec3 n=normalize(surfaceNormal)*(gl_FrontFacing?1.:-1.);
-  if(!mapped)return n;
-  vec3 dx=dFdx(worldPoint),dy=dFdy(worldPoint);
-  vec2 du=dFdx(tex),dv=dFdy(tex);
-  float det=du.x*dv.y-du.y*dv.x;
-  vec3 tangent=dx*dv.y-dy*du.y;
-  vec3 bitangent=dy*du.x-dx*dv.x;
-  vec2 sampleUV=normalUV.xy+tex*normalUV.zw;
-  vec4 raw=texture(normalData,sampleUV);
-  if(det==0.||any(lessThan(sampleUV,vec2(0.)))||any(greaterThan(sampleUV,vec2(1.)))||raw.a<.01)return n;
-  vec3 t=normalize(tangent)*sign(det);
-  vec3 b=normalize(bitangent-dot(bitangent,t)*t)*sign(det);
-  vec2 xy=clamp((raw.xy*255.-128.)/127.,-1.,1.)*slopes;
-  float z=max(.02,2.*raw.z-1.);
-  return normalize(t*xy.x+b*xy.y+n*z);
-}
 // Trace toward the emitter in the card's UV frame. Depth is stored in
 // short-edge units. Holes and the far side of the volume stay transparent.
 float visibility(vec3 l,float d){
@@ -268,14 +287,20 @@ void main(){
   }
   if(!linked)return;
   vec3 point=worldPoint;
+  vec3 meshPoint=point;
+  float geometryUse=1.;
   if(hit.w>0.){
     // Keep textureSize's integer dimensions when reconstructing full-frame
     // rays. A reciprocal of a float uniform can change the rounded pixel.
     vec2 ndc=gl_FragCoord.xy/vec2(ivec2(meshFrame.zw))*2.-1.;
     vec4 p=worldFromClip*vec4(ndc,hit.w*2.-1.,1.);
-    point=p.xyz/p.w;
-    vec3 blended=mix(n,hit.xyz,normalMix);
-    if(dot(blended,blended)>.00001)n=normalize(blended);
+    meshPoint=p.xyz/p.w;
+    vec4 joined=texelFetch(joinedSurface,ivec2(gl_FragCoord.xy)-ivec2(meshFrame.xy),0);
+    if(dot(joined.xyz,joined.xyz)>.01){
+      n=normalize(joined.xyz);
+      geometryUse=joined.a;
+    }
+    if(spatial)point=mix(worldPoint,meshPoint,geometryUse);
   }
   vec3 delta=point-lightPosition;
   float d=max(.001,length(delta));
@@ -286,7 +311,7 @@ void main(){
   if(kind==2)attenuation*=smoothstep(coneCos,innerCos,cosTheta);
   if(kind==3)attenuation*=max(0.,cosTheta)*area;
   float protection=hasLampMask?texture(lampMask,tex).a:0.;
-  float visible=hit.w>0.?meshVisibility(point,hit.xyz,l):visibility(l,d);
+  float visible=hit.w>0.?mix(1.,meshVisibility(meshPoint,hit.xyz,l),geometryUse):visibility(l,d);
   float edge=throughEdge*(1.-alpha)*max(0.,-dot(l,normalize(surfaceNormal)));
   vec3 e=lightColor*(lampWeight*attenuation*(max(dot(n,l),0.)*visible+edge)*(1.-protection));
   energy=vec4(e,0.);

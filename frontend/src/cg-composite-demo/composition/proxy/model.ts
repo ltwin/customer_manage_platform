@@ -1,19 +1,28 @@
 import { Box3, InstancedMesh, Matrix4, Mesh, Vector3 } from 'three'
 import { parseImport, type Decoders } from '../../../creative-scene/import/parse.ts'
 import { MAX_GLB_BYTES } from '../../../creative-scene/sandbox/protocol.ts'
+import type { Stroke } from '../document.ts'
 import type { Area } from '../../shot.ts'
 
 // The file and vertex buffers are immutable. Copies, alternate versions, undo
 // and pass receipts must never serialize or duplicate them with scene ops.
 export type ModelAsset = {
   label: string
-  file: Blob
+  file?: Blob
   points: Float32Array
   indices: Uint32Array
-  source: 'file' | 'tripo' | 'sample'
+  source: 'file' | 'tripo' | 'sample' | 'basic'
   provenance?: { taskId: string; credits?: number }
 }
-export type Handle = { x: number; y: number; dx: number; dy: number; dz: number; radius: number }
+export type Handle = {
+  x: number
+  y: number
+  dx: number
+  dy: number
+  dz: number
+  radius: number
+  fixed?: boolean
+}
 export type Pose = {
   x: number
   y: number
@@ -35,8 +44,29 @@ export type Part = {
   basis: number[]
   pose: Pose
   pins: Handle[]
+  locked?: boolean
+  cast?: boolean
+  shade?: boolean
+  block?: boolean
+  original?: ModelAsset
 }
+export const modes = {
+  auto: '自适应',
+  photo: '贴图优先',
+  model: '模型结构',
+  manual: '自定结构',
+  mesh: '仅模型法线',
+} as const
+export type FusionMode = keyof typeof modes
+export type Influence = Stroke & { prefer: 'photo' | 'model' | 'reset' }
 export type Rig = {
+  // These are independent of camera depth and the actual shadow caster.
+  fusion?: FusionMode
+  detail?: number
+  scale?: number
+  spatial?: boolean
+  influence?: Influence[]
+  protectPaint?: boolean
   parts: Part[]
   eye?: [number, number, number]
   grounded: boolean

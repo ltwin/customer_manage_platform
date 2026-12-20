@@ -83,28 +83,41 @@ export function meshPass(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera,
     aux.add(mesh)
   }
   const worldFromClip = camera.matrixWorld.clone().multiply(camera.projectionMatrixInverse)
-  function register(s: Surface) {
+  function register(s: Surface, full = false) {
     const rig = activeRig(s.entry)
-    if (!rig || !s.volume || !(rig.depth || rig.occlusion || rig.normals)) return
+    if (!rig || !s.volume) return
     const { width, height } = renderer.domElement
     const crop = profileBounds(s.volume.boundingBox!, s.mesh.matrix, camera, width, height, final)
     if (!crop) return
-    const buffer = own(new T.WebGLRenderTarget(crop.width, crop.height, { ...filters, type: T.FloatType }))
-    buffer.viewport.set(-crop.x, -crop.y, width, height)
     s.meshFrame = new T.Vector4(crop.x, crop.y, width, height)
-    draw(s, s.volume, material)
-    renderer.setRenderTarget(buffer)
-    renderer.clear()
-    renderer.render(aux, camera)
-    renderer.setRenderTarget(null)
-    s.profile = buffer.texture
+    function drawProfile(geo: T.BufferGeometry | undefined, region: NonNullable<typeof crop>) {
+      if (!geo) return
+      const buffer = own(
+        new T.WebGLRenderTarget(region.width, region.height, { ...filters, type: T.FloatType }),
+      )
+      buffer.viewport.set(-region.x, -region.y, width, height)
+      draw(s, geo, material)
+      renderer.setRenderTarget(buffer)
+      renderer.clear()
+      renderer.render(aux, camera)
+      renderer.setRenderTarget(null)
+      return buffer.texture
+    }
+    const normalGeometry = full ? s.volume : s.proxy?.shade
+    s.profile = drawProfile(normalGeometry, crop)
+    s.cameraProfile =
+      s.proxy?.block === normalGeometry
+        ? s.profile
+        : rig.depth
+          ? drawProfile(s.proxy?.block, crop)
+          : undefined
     return worldFromClip
   }
   // One isolated shadow atlas can be reused sequentially across subjects.
   // This lets an in-place subject self-shadow even with ground casting off.
   const pool = new Map<boolean, T.WebGLRenderTarget>()
   function self(s: Surface, light: Emitter, sum: T.ShaderMaterial, destination: T.WebGLRenderTarget) {
-    const geometry = s.volume!
+    const geometry = s.proxy!.block!
     const { matrices, cameras, near, far, span } = projections(
       light,
       geometry.boundingBox!.clone().applyMatrix4(s.mesh.matrix),

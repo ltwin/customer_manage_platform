@@ -2,7 +2,9 @@ import { Box, ChevronRight, ScanLine, Sun } from 'lucide-react'
 import type { CompositionTools } from '../useComposition.ts'
 import { entryName, entryFor, type Entry } from '../document.ts'
 import { activeRig, enableModel } from '../proxy/geometry.ts'
-import { editSubject } from './tools.ts'
+import { modes, type FusionMode } from '../proxy/model.ts'
+import { setRig, type SurfaceAdjust } from '../proxy/edit.ts'
+import { Adjust } from './Controls.tsx'
 import { lightState, normalBalance, surfaceName, taskStates } from './sourceState.ts'
 
 type Props = { c: CompositionTools }
@@ -48,7 +50,7 @@ function originLabel(e: Entry, source: Source) {
   const parts = s?.rig?.parts.filter((p) => p.enabled) ?? []
   if (!parts.length) return 'Tripo / GLB'
   if (parts.length > 1) return parts.length + ' 部件'
-  return parts[0].asset.source === 'file' ? 'GLB' : 'Tripo'
+  return parts[0].asset.source === 'basic' ? '基本体' : parts[0].asset.source === 'file' ? 'GLB' : 'Tripo'
 }
 
 export function SubjectBadge({ c, id, name }: Props & { id: string; name: string }) {
@@ -125,47 +127,82 @@ export function SourceRow({ c, source, detail = false }: Props & { source: Sourc
   )
 }
 
+const descriptions: Record<FusionMode, string> = {
+  auto: '结构吻合时借用模型朝向，分歧处保留贴图。细节随表面转向。',
+  photo: '表面朝向沿用贴图。模型仍可提供空间位置、遮光和投影。',
+  model: '模型提供大结构，贴图补充局部起伏。适合已对准的模型。',
+  manual: '只调整大结构的占比，贴图细节不会随之变淡。',
+  mesh: '重合处使用模型原始法线。模型外沿用贴图。',
+}
 export function NormalMix({ c }: Props) {
   const e = c.entry!,
     id = c.active!.id
-  const { model, source, text } = normalBalance(e)
-  if (!activeRig(e)) return null
+  const rig = activeRig(e)
+  if (!rig) return null
+  const paired = e.subject?.normal === 'map'
+  const mode = rig.fusion ?? 'auto'
+  const patch = (value: SurfaceAdjust, merge?: string) =>
+    c.patch([id], (old) => setRig(old, value), '调整受光结构', merge && id + ':fusion:' + merge)
   return (
-    <div className="sx-mix">
-      <div>
-        <span>
-          {source} <b>{100 - model}%</b>
-        </span>
-        <span>
-          模型法线 <b>{model}%</b>
-        </span>
-      </div>
-      <input
-        type="range"
-        min="0"
-        max="100"
-        value={model}
-        aria-label="网格法线"
-        aria-valuetext={text}
-        title="调整重合区域的法线方向，向右增加模型权重"
-        onChange={(ev) => {
-          const normals = +ev.target.value / 100
-          c.patch(
-            [id],
-            (entry) => editSubject(entry, { rig: { ...entry.subject!.rig!, normals } }),
-            '混合网格法线',
-            id + ':mesh:normals',
-          )
-        }}
-      />
-      <small>
-        {model === 100
-          ? '重合处只用模型法线。'
-          : model === 0
-            ? '模型仍可参与遮挡和投影。'
-            : '重合处混合法线。'}
-        网格外沿用{source}。
-      </small>
+    <div className="px-fusion">
+      {paired && (
+        <>
+          <label className="cx-select">
+            受光方式
+            <select
+              aria-label="受光方式"
+              value={mode}
+              onChange={(ev) => patch({ fusion: ev.target.value as FusionMode })}
+            >
+              {Object.entries(modes).map(([key, name]) => (
+                <option key={key} value={key}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <small>{descriptions[mode]}</small>
+        </>
+      )}
+      {(!paired || mode === 'manual' || mode === 'auto') && (
+        <Adjust
+          label={paired && mode === 'auto' ? '结构上限' : '模型结构'}
+          value={rig.normals}
+          change={(normals) => patch({ normals }, 'normals')}
+        />
+      )}
+      {paired && mode !== 'mesh' && (
+        <>
+          <Adjust
+            label="贴图细节"
+            max={200}
+            value={rig.detail ?? 1}
+            change={(detail) => patch({ detail }, 'detail')}
+          />
+          {c.work && (
+            <Adjust
+              label="分离尺度"
+              min={25}
+              max={400}
+              value={rig.scale ?? 1}
+              change={(scale) => patch({ scale }, 'scale')}
+            />
+          )}
+        </>
+      )}
+      {!c.work && (
+        <div className="px-launch">
+          <button onClick={() => c.editProxy('check')}>
+            <ScanLine />
+            检查匹配
+          </button>
+          {paired && (
+            <button onClick={() => c.editProxy('photo')}>
+              手绘范围{rig.influence?.length ? ' · ' + rig.influence.length : ''}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   )
 }

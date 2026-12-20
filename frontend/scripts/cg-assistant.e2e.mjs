@@ -612,6 +612,88 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
     await page.getByText('发送前说明', { exact: true }).waitFor()
     await click('取消', page.getByRole('alertdialog').last())
   })
+  await t.test('从一份素材提取多个独立主体，先核对本机裁片，分区预览单独确认', async () => {
+    await fresh([bottle])
+    const state = driver.setup('局部分件已完成', [
+      read,
+      threeD,
+      write('extract_subjects', {
+        source: 'reference',
+        target: 'r1',
+        placement: 'free',
+        frontFirst: true,
+        subjects: [
+          {
+            name: '瓶盖',
+            polygon: [
+              [0, 0],
+              [1, 0],
+              [1, 0.21],
+              [0, 0.21],
+            ],
+          },
+          {
+            name: '玻璃瓶身',
+            polygon: [
+              [0, 0.16],
+              [1, 0.16],
+              [1, 1],
+              [0, 1],
+            ],
+          },
+        ],
+      }),
+      read,
+      view('ownership'),
+      read,
+    ])
+    await send('将原图拆为瓶盖和瓶身，核对蒙版后独立加入 3D，查看主体分区。')
+    await permit()
+    await panel.getByText('检查 2 个主体').waitFor()
+    assert.deepEqual(await panel.locator('.ca-strip figcaption').allTextContents(), ['瓶盖', '玻璃瓶身'])
+    await click('按这些蒙版添加', panel)
+    await panel.getByText('共享主体分区预览').waitFor()
+    const elements = state.scene.objects.filter((o) => o.subject)
+    assert.deepEqual(
+      elements.map((o) => o.title),
+      ['瓶盖', '玻璃瓶身'],
+    )
+    assert.deepEqual(
+      elements.map((o) => o.subject.fromReference),
+      ['r1', 'r1'],
+    )
+    assert.ok(elements[0].subject.crop.height < elements[1].subject.crop.height)
+    assert.ok(state.images.every((n) => !n))
+    await click('同意发送这张预览')
+    await done(state)
+    assert.equal(
+      state.images.reduce((a, b) => a + b),
+      1,
+    )
+    const shape = driver.setup('本机补件已完成', [
+      read,
+      write('add_proxy_part', { subject: elements[1].id, kind: 'cylinder' }),
+      write('adjust_proxy', {
+        subject: elements[1].id,
+        part: 1,
+        partShade: false,
+        partBlock: false,
+        partCast: true,
+        depth: 0.7,
+      }),
+      read,
+    ])
+    await send('只给玻璃瓶身搭一个圆柱，只用来投影。')
+    await done(shape)
+    const items = shape.scene.objects.filter((o) => o.subject)
+    assert.equal(items[0].subject.proxy, undefined)
+    const [piece] = items[1].subject.proxy.parts
+    assert.equal(piece.source, 'basic')
+    assert.equal(piece.partCast, true)
+    assert.equal(piece.partShade, false)
+    assert.equal(piece.partBlock, false)
+    assert.equal(piece.pose.depth, 0.7)
+  })
   await t.test('统一助手由参考准备视图，计费与采用分开确认，调整 GLB 不重提', async () => {
     await fresh([bottle, cone])
     const requests = []
@@ -648,6 +730,10 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
         part: 1,
         depth: 0.68,
         occlusion: 0.29,
+        fusion: 'model',
+        detail: 1.24,
+        detailScale: 1.6,
+        spatial: false,
         pin: [0.5, 0.3, 0.02, 0, 0.1, 0.2],
       })),
       write('set_shadow', (ctx) => ({ subject: subject(ctx), mode: 'off' })),
@@ -668,14 +754,19 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
     await done(state)
     assert.equal(requests.length, 1)
     const o = state.scene.objects.find((o) => o.subject)
-    const paused = state.results.flatMap((r) => r?.objects ?? []).find((x) => x.subject?.proxy?.parts?.length && !x.subject.proxy.active)
-    assert.equal(paused.flags.cast,false)
-    assert.equal(paused.subject.proxy.parts[0].enabled,true)
-    assert.equal(o.subject.proxy.active,true)
+    const paused = state.results
+      .flatMap((r) => r?.objects ?? [])
+      .find((x) => x.subject?.proxy?.parts?.length && !x.subject.proxy.active)
+    assert.equal(paused.flags.cast, false)
+    assert.equal(paused.subject.proxy.parts[0].enabled, true)
+    assert.equal(o.subject.proxy.active, true)
     assert.equal(o.subject.shadow, 'mesh')
     assert.equal(o.flags.cast, false)
     assert.equal(o.subject.proxy.occlusion, 0.29)
     assert.equal(o.subject.proxy.parts[0].pose.depth, 0.68)
+    assert.equal(o.subject.proxy.fusion, 'model')
+    assert.equal(o.subject.proxy.detail, 1.24)
+    assert.equal(o.subject.proxy.spatial, false)
     assert.equal(o.subject.proxy.parts[0].controls, 1)
     assert.equal(o.subject.proxy.parts[0].triangles, 87160)
     assert.equal(
@@ -683,6 +774,23 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
       true,
     )
     assert.doesNotMatch(JSON.stringify(state.results), /data:image|model_url|file_token/)
+    const inspect = driver.setup('镜头检查完成', [
+      read,
+      (ctx) => tool('view_artwork', { source: 'proxy_angles', target: subject(ctx), reason: '检查厚度' }),
+      (ctx) => tool('view_artwork', { source: 'proof', target: subject(ctx), reason: '检查可见关系' }),
+      read,
+    ])
+    await send('请检查这个模型的侧面和输出通道。')
+    await panel.getByText('共享模型前侧后视图预览').waitFor()
+    await click('同意发送这张预览')
+    await panel.getByText('共享合成、匹配、补光与投影对照预览').waitFor()
+    await click('同意发送这张预览')
+    await done(inspect)
+    assert.equal(
+      inspect.images.reduce((a, b) => a + b),
+      2,
+    )
+    assert.equal(requests.length, 1)
   })
   await t.test('组合手工投影代理，按接影面排除，法线提交和采用分开确认', async () => {
     await fresh([bottle])

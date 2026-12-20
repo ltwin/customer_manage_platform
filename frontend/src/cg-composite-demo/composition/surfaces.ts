@@ -12,7 +12,7 @@ import { elementGeometry } from './geometry.ts'
 import { entryFor, renderables, type Composition } from './document.ts'
 import type { Emitter } from './light.ts'
 import type { Surface } from './lightingPass.ts'
-import { activeRig, meshGeometry } from './proxy/geometry.ts'
+import { activeRig, meshGeometry, buildMesh } from './proxy/geometry.ts'
 import { volumeGeometry, linkedVolume } from './subject/volume.ts'
 
 type Own = <A extends { dispose: () => void }>(value: A) => A
@@ -123,7 +123,25 @@ export function sceneSurfaces(
           : shape && entry.image
             ? own(volumeGeometry(object, entry.image, shape).clone())
             : undefined
-      surfaces.push({ object, mesh, entry, image, index: idx + 1, beauty: material, volume })
+      // The editor can keep a part visible in guides while bypassing just
+      // its external shadow, shading geometry or camera/self occlusion.
+      const groups = new Map<string, T.BufferGeometry>()
+      function channel(key: 'cast' | 'shade' | 'block') {
+        if (!rig || !entry.image || !volume) return volume
+        if (!rig.parts.some((p) => p.enabled && p[key] === false)) return volume
+        const parts = rig.parts.filter((p) => p.enabled && p[key] !== false)
+        if (!parts.length) return
+        const id = rig.parts.map((p) => (p.enabled && p[key] !== false ? '1' : '0')).join('')
+        const existing = groups.get(id)
+        if (existing) return existing
+        const sub = own(buildMesh(entry.image, { ...rig, parts }, g))
+        groups.set(id, sub)
+        return sub
+      }
+      const proxy = rig
+        ? { cast: channel('cast'), shade: channel('shade'), block: channel('block') }
+        : undefined
+      surfaces.push({ object, mesh, entry, image, index: idx + 1, beauty: material, volume, proxy })
       world.add(mesh)
     }
     if (entry.fittedProxy) {

@@ -21,6 +21,7 @@ export type Source = {
 }
 export type Registration = { local: Float32Array; width: number; height: number }
 export type ElementImage = {
+  label?: string
   source: Source
   mask?: HTMLCanvasElement
   pixels: HTMLCanvasElement
@@ -153,6 +154,8 @@ export function shadowSet(surfaces: readonly { object: SceneObject; entry: Entry
   const byId = new Map(surfaces.map((s) => [s.object.id, s.entry]))
   for (const { object: o, entry } of surfaces) {
     if (!castsFor(entry, lightId)) continue
+    const s = entry.subject
+    if (s?.proxyMode === 'mesh' && s.rig && !s.rig.parts.some((p) => p.enabled && p.cast !== false)) continue
     if (entry.proxyFor) {
       const owner = byId.get(entry.proxyFor)
       const mode = owner?.subject?.proxyMode ?? 'linked'

@@ -58,6 +58,8 @@ const descriptions: Record<string, string> = {
   make_candidate: '制作调光候选',
   review_candidate: '处理当前候选',
   match_camera: '调整相机与地面',
+  extract_subjects: '检查并批量提取主体',
+  paint_proxy_mask: '调整模型受光范围',
   add_element: '从素材提取图像元素',
   add_geometry: '搭建场景物件',
   edit_object: '调整物件',
@@ -67,6 +69,8 @@ const descriptions: Record<string, string> = {
   generate_proxy: '生成视图或模型',
   resume_proxy: '恢复模型查询',
   apply_proxy: '采用模型代理',
+  repair_proxy: '修正局部几何',
+  add_proxy_part: '叠加基本体代理',
   adjust_proxy: '调整几何代理',
   set_shadow: '修改主体投影',
   set_normals: '修改受光法线',
@@ -87,6 +91,17 @@ const scopeImages: Record<string, string> = {
   selection: '选区内的像素',
   subject: '图像主体',
   proxy: '主体与模型轮廓差异',
+  plate: '当前镜头的原始底图',
+  alignment: '模型与可见主体匹配',
+  influence: '手绘受光范围',
+  shape: '模型表面法线',
+  base: '贴图大结构',
+  detail: '贴图相对细节',
+  fused: '最终受光法线',
+  ownership: '主体分区',
+  depth: '机位深度',
+  proof: '合成、匹配、补光与投影对照',
+  proxy_angles: '模型前侧后视图',
   proxy_views: '建模视图',
   reference: '设定图',
   candidate: '当前候选',
@@ -155,6 +170,9 @@ function actionNote(call: Call, receipt: Receipt, kit?: Kit): Note | undefined {
     case 'apply_normal':
       text = '已采用主体法线'
       break
+    case 'extract_subjects':
+      text = '已分别添加 ' + (Array.isArray(r.subjects) ? r.subjects.length : 0) + ' 个主体'
+      break
     case 'add_element':
       text = '已添加「' + (kit?.title?.(String(r.subject)) ?? r.subject) + '」'
       break
@@ -202,9 +220,19 @@ function detail(kit: Kit, call: Call, receipt = false) {
       : '结束预览并放弃当前候选，保持原图不变。'
   const values: Record<string, string> = {
     part: '部件',
+    partCast: '部件投影',
+    partShade: '部件受光结构',
+    partBlock: '部件遮挡',
     grounded: '贴合支撑面',
     meshDepth: '网格深度',
-    normals: '网格法线',
+    normals: '模型结构',
+    fusion: '受光方式',
+    spatial: '使用模型位置',
+    detail: '贴图细节',
+    detailScale: '分离尺度',
+    fixed: '固定点',
+    removePin: '移除控制点',
+    pinIndex: '控制点编号',
     fringe: '补边投影',
     transmission: '边缘透光',
     realign: '重置并匹配',
@@ -262,6 +290,11 @@ function detail(kit: Kit, call: Call, receipt = false) {
     enabled: '整体启用',
   }
   const labels: Record<string, string> = {
+    auto: '自适应',
+    photo: '贴图优先',
+    model: '模型结构',
+    manual: '自定结构',
+    reset: '擦除范围',
     create: '新建',
     assign: '编组',
     update: '调整',
@@ -561,6 +594,8 @@ export class EditorHost {
       tool !== 'export_artwork' &&
       tool !== 'apply_normal' &&
       tool !== 'apply_proxy' &&
+      tool !== 'extract_subjects' &&
+      tool !== 'repair_proxy' &&
       this.mode === 'ask' &&
       this.trustedRun !== run
     ) {

@@ -34,7 +34,7 @@ function selectNormal(s: Subject = {}, source: NormalSource): Partial<Subject> {
   const rig = s.rig
   if (!rig) return { beforeMap }
   const blendBySource = { ...s.blendBySource, [old]: rig.normals }
-  const normals = blendBySource[source] ?? (source === 'flat' ? 1 : 0.35)
+  const normals = blendBySource[source] ?? 1
   return { beforeMap, blendBySource, rig: normals === rig.normals ? rig : { ...rig, normals } }
 }
 

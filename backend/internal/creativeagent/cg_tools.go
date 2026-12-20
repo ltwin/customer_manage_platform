@@ -62,8 +62,8 @@ func agentToolDefinitions() []agentToolDefinition {
 	}
 
 	add("read_workspace", "读取当前作品", "读取当前编辑器、图层、选区、参考、主体、场景物件、灯光、机位及候选状态。只含结构数据。", "read_only", fields{})
-	add("view_artwork", "回看画面", "请求创作者核对并共享一张预览。selection 只看选区，subject 只看已提取主体，reference 只看设定图，shadow 看当前机位阴影。proxy 看模型与原片轮廓误差，proxy_views 看建模视图，二者 target 指定图像主体。", "read_only", fields{
-		"source": str("选择范围", "canvas", "selection", "subject", "reference", "candidate", "composite", "shadow", "lighting", "proxy", "proxy_views"),
+	add("view_artwork", "回看画面", "请求创作者核对并共享一张预览。selection 只看选区，subject 只看已提取主体，reference 只看设定图，shadow 看当前机位阴影。proxy 看模型与原片轮廓误差，proxy_views 看建模视图，需要 target 指定主体。plate 原始底图，ownership 主体分区，depth 近亮远暗。指定 target 后可看 proof 四格（合成、匹配、补光、投影），alignment 可见区域匹配，shape 模型方向，base 贴图结构，detail 局部细节，fused 最终受光法线，influence 手绘区，proxy_angles 当前模型或待采用候选的四个侧向。", "read_only", fields{
+		"source": str("选择范围", "canvas", "selection", "subject", "reference", "candidate", "composite", "shadow", "lighting", "proxy", "proxy_views", "plate", "ownership", "depth", "alignment", "influence", "shape", "base", "detail", "fused", "proxy_angles", "proof"),
 		"target": id(), "reason": str("为何需要看这张图"),
 	}, "source", "reason")
 	add("ask_artist", "询问创作者", "给出可跳过的选择，等待答复。用于有明显差异的方案、缺少素材或耗时的增强步骤，不代替素材外发和计费确认。", "read_only", fields{
@@ -101,6 +101,12 @@ func agentToolDefinitions() []agentToolDefinition {
 	add("add_element", "提取图像元素", "3D 从原片、选区、图层或参考提取独立主体。原片用 point 归一坐标点选、portrait 提取人像，或用当前 selection。layer 与 reference 指定 target，默认沿用透明通道，需要从同一素材提取多个主体时可分别传相对该图的 point。relight 仅补光保留已有投影，block 只遮挡，free 独立摆放，参考仅限 free。", "write", fields{
 		"source": str("来源", "point", "portrait", "selection", "layer", "reference"), "target": id(), "point": coords(), "placement": str("用途", "free", "relight", "block"),
 	}, "source", "placement")
+	add("extract_subjects", "批量提取主体", "在一份素材上按名称和独立蒙版创建一组实例。坐标相对原图左上角，0 到 1。每个主体只给 point 供本机分割，或给 polygon 多边形。添加前在本机展示每个裁片供确认。同一个体可包含多个部件，按创作需要拆分。", "write", fields{
+		"source": str("原片或素材类型", "plate", "layer", "reference"), "target": str("layer 和 reference 需要来源编号，plate 不传"),
+		"placement":  str("独立摆放，原位补光，或只遮挡。参考图只能 free", "free", "relight", "block"),
+		"subjects":   list(obj(fields{"name": str("主体名称"), "point": coords(), "polygon": list(coords())})),
+		"frontFirst": flag("仅明确前后关系时按前到后排序并分配重叠像素。不会改空间深度。"),
+	}, "source", "placement", "subjects")
 	add("add_geometry", "搭建几何与布景", "添加普通几何、接影面、指定主体的手工投影代理，或一次建立影棚。单件可选位置和尺寸。", "write", fields{
 		"kind":  str("物件类型", "ground", "wall", "pillar", "box", "stairs", "sphere", "cylinder", "studio"),
 		"owner": str("关联主体，限几何投影代理"), "name": str("名称"), "position": list(num("局部坐标，米")), "size": list(num("宽、高、深，米")), "visible": flag("入镜"),
@@ -124,24 +130,32 @@ func agentToolDefinitions() []agentToolDefinition {
 	})
 	subject("set_shadow", "切换主体投影", "off 仅关外投影。其他方式会开启外投影。仅开关模型用 adjust_proxy 的 active。", fields{"mode": str("投影方式", "off", "card", "volume", "linked", "mesh")}, "mode")
 	subject("set_proxy_view", "从参考准备建模视图", "把现有本机参考放入主体的一个视图槽。three 按正面、左侧、背面等分横排图。只改草稿，不外发。", fields{
-		"view": str("方向", "front", "left", "back", "right", "three"), "reference": id(),
-	}, "view", "reference")
+		"view": str("方向，swap 与上次补图前的整套视图交换", "front", "left", "back", "right", "three", "swap"), "reference": str("除 swap 外必填参考图编号"),
+	}, "view")
 	subject("generate_proxy", "准备几何代理", "每次仅执行一个获确认的计费操作。views 用 Tripo 补图，nb3 用 NB3 补图，single 仅用原片裁片，multi 用视图槽中正面及至少另一张图生成模型。不能自动采用。", fields{
-		"step": str("本次用途", "views", "nb3", "single", "multi"), "faces": num("模型面数上限，100000、350000 或 1000000"),
+		"step": str("本次用途", "views", "nb3", "single", "multi"), "faces": num("模型面数上限，100000、350000 或 1000000"), "notes": str("仅 nb3，600 字内的具体遮挡补全和结构要求。不能改变布局。"), "guides": flag("仅 nb3，额外发送本主体视图槽中全部设定图供补图参考，默认关闭"),
 	}, "step")
 	subject("resume_proxy", "继续查询代理任务", "只对 paused 任务恢复查询，不重提生成。", fields{})
 	subject("apply_proxy", "采用几何代理", "采用已有的待审核模型，先确认。保留投影开关。", fields{"append": flag("作为额外部件叠加，默认停用旧版并保留")})
+	subject("add_proxy_part", "叠加基本体代理", "本机创建当前主体的几何部件并启用，保留原有部件，不生成。调整时按回执的部件号传给 adjust_proxy。", fields{"kind": str("形状", "box", "sphere", "cylinder", "cone")}, "kind")
+	subject("repair_proxy", "修正几何部件", "仅明确要求时，按裁片归一坐标穿透选中部件的前后面，局部隐藏或拆成新部件。未自动封口，确认后生效。restore 只恢复该部件的隐藏面。", fields{"part": num("从 1 开始"), "action": str("处理方式", "trim", "split", "restore"), "points": list(coords()), "radius": num("裁片宽度比例 0.001 到 0.5")}, "part", "action")
 	subject("adjust_proxy", "调整几何代理", "调整已绑定的 GLB。active 启停整个模型，enabled 仅控制指定部件。不会修改灯光、投影总开关或触发生成。", fields{
 		"active": flag("整个模型是否参与合成。停用恢复此前形体，保留模型、部件组合和参数"),
-		"part":   num("部件序号从 1 开始"), "enabled": flag("叠加这个部件"), "realign": flag("重置此部件并重新匹配当前机位及轮廓"),
+		"part":   num("部件序号从 1 开始"), "partCast": flag("此部件提供外投影"), "partShade": flag("此部件提供受光结构"), "partBlock": flag("此部件提供本体遮光和机位深度"), "enabled": flag("叠加这个部件"), "realign": flag("重置此部件并重新匹配当前机位及轮廓"),
 		"x": num("水平偏移相对裁片宽度，-1 到 1"), "y": num("向下偏移相对高度，-1 到 1"), "z": num("朝镜头偏移相对短边，-1.5 到 1.5"),
 		"scale": num("整体倍率 0.02 到 2.5"), "width": num("宽度倍率 0.05 到 2.5"), "height": num("高度倍率 0.05 到 2.5"), "depth": num("厚度倍率 0.01 到 3"),
 		"yaw": num("左右转动角度"), "pitch": num("俯仰角度"), "roll": num("画面角度"),
-		"pin":       list(num("局部控制点 [x,y,dx,dy,dz,radius]。xy 为裁片内比例，增量 -1 到 1，半径 0.02 到 1")),
-		"meshDepth": flag("用模型深度判断前后关系"), "grounded": flag("将底部前缘对到主体支撑面，悬空物件关闭"), "normals": num("网格法线占比 0 到 1"), "occlusion": num("自身遮光 0 到 1"),
+		"pin":   list(num("局部控制点 [x,y,dx,dy,dz,radius]。xy 为裁片内比例，增量 -1 到 1，半径 0.02 到 1")),
+		"fixed": flag("固定点不位移且阻止周边变形，配合 pin 使用"), "pinIndex": num("改动现有控制点，从 1 开始，省略则新增"), "removePin": num("移除指定控制点，从 1 开始"),
+		"fusion": str("表面策略，自适应、贴图、模型结构、手动、纯网格", "auto", "photo", "model", "manual", "mesh"),
+		"detail": num("局部细节强度 0 到 2"), "detailScale": num("分离尺度 0.25 到 4"), "spatial": flag("使用模型受光位置，与深度遮挡独立"),
+		"meshDepth": flag("用模型深度判断前后关系"), "grounded": flag("将底部前缘对到主体支撑面，悬空物件关闭"), "normals": num("模型大结构影响，0 到 1。auto 中用作上限，manual 中用作固定结构比例"), "occlusion": num("自身遮光 0 到 1"),
 		"fringe": num("原片补边投影 0 到 1"), "transmission": num("半透明边缘透光 0 到 1"),
 	})
-	subject("set_normals", "设置受光法线", "切换法线来源，map 需要已有法线图。停用贴图可切回 normalFallback 或 flat，保留贴图与各来源的混合比例。", fields{
+	subject("paint_proxy_mask", "手绘受光范围", "仅对同时有几何代理与贴图的主体。沿用裁片左上归一坐标。photo 优先用贴图并屏蔽局部模型受光位置和自身遮光，model 偏向模型结构，reset 擦除，clear 清空。保留外投影与机位遮挡。不可改画已保护区域。", fields{
+		"action": str("处理方式", "photo", "model", "reset", "clear"), "points": list(coords()), "radius": num("裁片宽度比例 0.001 到 0.5"), "softness": num("柔边 0 到 1"), "opacity": num("强度 0.01 到 1"),
+	}, "action")
+	subject("set_normals", "设置受光法线", "切换法线来源，map 需要已有法线图。停用贴图可切回 normalFallback 或 flat，保留贴图与各来源的结构设置。", fields{
 		"source": str("法线来源", "flat", "silhouette", "map"), "relief": num("起伏强度 0 到 3"), "flipX": flag("翻转左右"), "flipY": flag("翻转上下"), "occlusion": num("拟合体积自身遮光 0 到 1，0 关闭"),
 	}, "source")
 	subject("set_light", "关联主体和灯", "设置指定物件和单灯或灯组之间的受光、投影和贡献。subject 可为图像元素或 3D 几何体，light 接受灯或灯组编号。", fields{"light": id(), "lit": flag("受光"), "cast": flag("投影"), "weight": num("补光倍率 0 到 4")}, "light")

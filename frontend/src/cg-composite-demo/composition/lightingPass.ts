@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { activeRig } from './proxy/geometry.ts'
+import { fusionPass, type SurfaceCache, type Diagnostic } from './proxy/fusion.ts'
 import { meshPass, fringeTexture } from './proxy/light.ts'
 import type { SceneObject } from '../../creative-scene/api.ts'
 import { shadowSet, isLit, type Composition, type Entry } from './document.ts'
@@ -16,6 +17,8 @@ export type Surface = {
   entry: Entry
   image: T.Texture | null
   volume?: T.BufferGeometry
+  proxy?: Partial<Record<'cast' | 'shade' | 'block', T.BufferGeometry>>
+  cameraProfile?: T.Texture
   profile?: T.Texture
   meshFrame?: T.Vector4
   beauty: T.Material
@@ -30,7 +33,9 @@ export const surfaceInputs = (s: Surface) => ({
   meshProfile: s.profile ?? null,
   meshFrame: s.meshFrame ?? new T.Vector4(),
   hasProfile: !!s.profile,
-  meshDepth: !!activeRig(s.entry)?.depth,
+  meshDepth: !!activeRig(s.entry)?.depth && !!s.cameraProfile,
+  separateDepth: !!s.cameraProfile && s.profile !== s.cameraProfile,
+  cameraProfile: s.cameraProfile ?? null,
 })
 export type Part = { lightId?: string; objectId?: string; groupId?: string; members?: string[] }
 
@@ -103,7 +108,9 @@ export function measureLights(
   ambient: T.Color,
   own: Own,
   final: boolean,
+  cache: SurfaceCache,
   lightPass?: { objectId?: string },
+  diagnostic?: Diagnostic,
 ) {
   const { width, height } = renderer.domElement
   if (!renderer.extensions.has('EXT_color_buffer_float'))
@@ -139,13 +146,16 @@ export function measureLights(
   const geometry = surfaces.some((s) => activeRig(s.entry))
     ? meshPass(renderer, camera, own, final)
     : undefined
+  const fusion = fusionPass(renderer, camera, own, cache, diagnostic)
   const logicalIds = new Map(surfaces.map((s) => [s.object.id, s.index]))
   const inputs = surfaces.map((s) => {
     // The proxy and the original plate describe one physical caster. When
     // the plate receives shadows, its own proxy must not black out the card.
     const owner = s.entry.proxyFor && logicalIds.get(s.entry.proxyFor)
     const rig = activeRig(s.entry)
-    const worldFromClip = rig ? geometry?.register(s) : undefined
+    const compare =
+      diagnostic?.id === s.object.id && (diagnostic.view === 'alignment' || diagnostic.view === 'shape')
+    const worldFromClip = rig ? geometry?.register(s, compare) : undefined
     const values = { ...surfaceInputs(s), surfaceId: owner || s.index, opacity: s.beauty.opacity }
     // Keep all surfaces in the depth prepass for camera occlusion. A
     // targeted return needs no shading inputs for unrelated objects.
@@ -223,7 +233,8 @@ export function measureLights(
           depthField: depthField || null,
           selfOcclusion: depthField ? channel?.selfOcclusion : 0,
           worldFromClip: worldFromClip ?? new T.Matrix4(),
-          normalMix: rig?.normals ?? 0,
+          joinedSurface: null,
+          spatial: rig?.spatial !== false,
           throughEdge: rig?.transmission ?? 0,
           geometryShadow: 0,
           selfDepth: null,
@@ -256,6 +267,7 @@ export function measureLights(
         }),
       }),
     )
+    if (diagnostic || shaded) sum.uniforms.joinedSurface.value = fusion.prepare(s, rig, sum.uniforms)
     // An unlit image can still catch cast shadows without replacing
     // its original exposure. Once relit, only explicitly linked lamps apply.
     const onlyReceive = !!s.image && s.entry.flags.receive && !lights.some((l) => isLit(s.entry, l.id))
@@ -324,7 +336,7 @@ export function measureLights(
             }
           }
           if (!s.mesh.visible) continue
-          if (s.volume) s.mesh.geometry = s.volume
+          if (s.volume) s.mesh.geometry = s.proxy?.cast ?? s.volume
           const g = s.mesh.geometry
           if (!g.boundingBox) g.computeBoundingBox()
           box.union(g.boundingBox!.clone().applyMatrix4(s.mesh.matrixWorld))
@@ -378,7 +390,14 @@ export function measureLights(
           sum.uniforms.lampMask.value = masks.get(light.id) ?? null
           sum.uniforms.hasLampMask.value = !onlyReceive && masks.has(light.id)
           sum.uniforms.geometryShadow.value = 0
-          if (s.mesh.visible && s.profile && rig?.occlusion && !onlyReceive && isLit(s.entry, light.id)) {
+          if (
+            s.mesh.visible &&
+            s.profile &&
+            s.proxy?.block &&
+            rig?.occlusion &&
+            !onlyReceive &&
+            isLit(s.entry, light.id)
+          ) {
             s.mesh.visible = false
             sum.uniforms.geometryShadow.value = rig.occlusion
             isolated.push({ s, sum })
@@ -391,7 +410,7 @@ export function measureLights(
     }
     renderer.setRenderTarget(null)
   }
-  if (!lightPass) calculate(total)
+  if (!lightPass && !diagnostic) calculate(total)
   function readMasks(capture: (scene: T.Scene) => HTMLCanvasElement, part?: Part) {
     if (part) {
       partial ??= own(fbo(width, height))
@@ -418,5 +437,5 @@ export function measureLights(
     calculate(partial, { members })
     return partial.textures[0]
   }
-  return { readMasks, illumination }
+  return { readMasks, illumination, inspection: fusion.scene }
 }

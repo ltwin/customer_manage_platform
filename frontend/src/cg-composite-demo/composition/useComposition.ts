@@ -65,6 +65,19 @@ import { alignedNormal, reviseSubject } from './subject/normal.ts'
 import { applyTool, withNormal } from './subject/tools.ts'
 import { type Tool } from './subject/contract.ts'
 
+import type { Inspection } from './proxy/fusion.ts'
+import { activeRig } from './proxy/geometry.ts'
+import { activePart } from './proxy/edit.ts'
+
+export type ProxyWork = {
+  owner: string
+  part: number
+  pin?: number
+  radius: number
+  opacity: number
+  tool: 'check' | 'warp' | 'fixed' | 'push' | 'photo' | 'model' | 'reset' | 'trim' | 'split'
+  view: Inspection | 'composite' | 'lights' | 'shadows' | 'guides'
+}
 const emptyObjects: SceneObject[] = []
 type CaptureScope = {
   selection: boolean
@@ -165,6 +178,7 @@ export function useComposition(opts: Options) {
   }
   const onlyShadows = output === 'shadows'
   const onlyLights = output === 'lights'
+  const [workspace, setWorkspace] = useState<ProxyWork>()
   const [draw, setDraw] = useState<Draw>()
   const [points, setPoints] = useState<Pt[]>([])
   const [height, setHeight] = useState(1)
@@ -194,7 +208,21 @@ export function useComposition(opts: Options) {
   })
   const [menu, setMenu] = useState('')
   const abort = useRef<AbortController | null>(null)
-  const panelOpen = !!mask || !!draw || !!reviewing
+  const work =
+    workspace &&
+    active?.id === workspace.owner &&
+    selected.length === 1 &&
+    opts.cameraId &&
+    preview &&
+    inspector &&
+    activeRig(entryFor(doc, active.id)) &&
+    !active.locked
+      ? workspace
+      : undefined
+  useEffect(() => {
+    if (workspace && !work) setWorkspace(undefined)
+  }, [workspace, work])
+  const panelOpen = !!mask || !!draw || !!reviewing || !!work
   const id = opts.cameraId ?? bridge?.initialCameraId
   const frame = useMemo(() => {
     if (!scene || !id || !size || !scene.objects.some((o) => o.camera && o.id === id)) return null
@@ -305,6 +333,7 @@ export function useComposition(opts: Options) {
     if (link) save(duplicateEntries(current.current, mapping))
   }
   function show(next: ViewMode = 'composite') {
+    setWorkspace(undefined)
     if (!id || !camera) {
       notify('请先选择可用的场景摄像机', 'warning')
       return
@@ -314,7 +343,23 @@ export function useComposition(opts: Options) {
     if (opts.cameraId !== id) opts.setCamera(id)
     setMode(next)
   }
+  function editProxy(tool: ProxyWork['tool'] = 'check', part?: number, view?: ProxyWork['view']) {
+    const rig = entry && activeRig(entry)
+    if (!active || !camera || !rig || locked(active.id)) return
+    end()
+    show()
+    setInspector(true)
+    setWorkspace({
+      owner: active.id,
+      part: activePart(rig, part ?? work?.part),
+      tool,
+      radius: tool === 'photo' ? 0.07 : 0.16,
+      opacity: 1,
+      view: view ?? (tool === 'photo' || tool === 'model' || tool === 'reset' ? 'influence' : 'alignment'),
+    })
+  }
   function end() {
+    setWorkspace(undefined)
     setReview(undefined)
     setDraw(undefined)
     setPoints([])
@@ -494,7 +539,7 @@ export function useComposition(opts: Options) {
           ? '建立原位遮挡'
           : '添加 ' + items.length + ' 个图像元素',
     )
-    if (light || sample)
+    if ((light || sample) && items.length === 1)
       openSubject(
         'light',
         items.map((s) => s.object.id),
@@ -632,17 +677,17 @@ export function useComposition(opts: Options) {
     show()
     setMask({ source: image.source, image, id: active.id, align: false, initial: image.mask })
   }
-  function applyMask(input: ElementImage, aligned: boolean, light = false) {
+  function applyMask(images: ElementImage[], aligned: boolean, light = false) {
     if (!mask || !camera) return
     if (!mask.id) {
-      addElement([input], aligned, light)
+      addElement(images, aligned, light)
       return
     }
     const o = objects.find((o) => o.id === mask.id)
     if (!o) throw Error('原物件已被移除')
     const old = entryFor(doc, o.id).image
     if (!old) throw Error('缺少图像来源')
-    const image = trimmedImage(old, input, o)
+    const image = trimmedImage(old, images[0], o)
     patch([o.id], (v) => reviseSubject(v, image), '修整元素蒙版')
     end()
   }
@@ -973,9 +1018,17 @@ export function useComposition(opts: Options) {
   return {
     doc,
     scene,
+    work,
+    editProxy,
+    setWork: (patch: Partial<Omit<ProxyWork, 'owner'>>) => setWorkspace((old) => old && { ...old, ...patch }),
     jobs: bridge?.subjectJobs,
     proxies: bridge?.proxyJobs,
-    modelRefs: (active&&bridge?.workspace.bindings[active.id]?.refs.filter(r=>r.egress&&(!r.view||['主视图','侧面','背面','三视图'].includes(r.view)))) || [],
+    modelRefs:
+      (active &&
+        bridge?.workspace.bindings[active.id]?.refs.filter(
+          (r) => r.egress && (!r.view || ['主视图', '侧面', '背面', '三视图'].includes(r.view)),
+        )) ||
+      [],
     openSubject,
     subjectTab,
     subjectTool,

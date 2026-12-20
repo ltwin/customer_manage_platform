@@ -7,6 +7,9 @@ import type { MatchPanelState } from '../camera/useMatch.ts'
 import { readLens } from '../camera/match.ts'
 import type { CompositionTools } from '../composition/useComposition.ts'
 import type { SceneCompositeBridge } from '../vfxTypes.ts'
+import { batchSubjects } from './subjects.ts'
+import { inspections, ownerHex, type Inspection } from '../composition/proxy/fusion.ts'
+import { proof, angles } from './reviewProxy.ts'
 import { proxyAction, proxyContext, inspectProxy } from './proxyTools.ts'
 import { lightTools } from './lightTools.ts'
 import { axisSummary } from '../composition/subject/orientation.ts'
@@ -211,6 +214,7 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
       host.token(d.candidate),
       host.token(d.plan),
     ]),
+    c.work,
     !!c.mask,
     !!c.draw,
     !!c.reviewing,
@@ -219,6 +223,7 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
   const describe = () => {
     const lights = sceneLights(c.scene!)
     const world = worldOf(c.objects)
+    const colors = new Map(renderables(c.objects).map((o, i) => [o.id, ownerHex(i + 1)]))
     const subject = (o: SceneObject) => {
       const e = c.doc.entries[o.id]
       if (!e?.image) return
@@ -230,6 +235,9 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
         camera_depth: c.frame
           ? -new Vector3().setFromMatrixPosition(transform).applyMatrix4(c.frame.camera.matrixWorldInverse).z
           : undefined,
+        crop: e.image.bounds,
+        partitionColor: e.flags.visible || e.flags.block ? colors.get(o.id) : undefined,
+        sourceSize: [e.image.source.pixels.width, e.image.source.pixels.height],
         alignment: e.image.aligned ? 'plate' : 'free',
         fromReference: e.image.source.fromReference ? host.id('r', e.image.source.fromReference) : undefined,
         fromLayer: e.image.source.fromLayer ? host.id('i', e.image.source.fromLayer) : undefined,
@@ -258,6 +266,8 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
     return {
       ...refs.describe(),
       ...lighting.describe(),
+      viewport: c.work?.view ?? c.mode,
+      handEditing: !!c.panelOpen,
       autoSync: c.link?.autoSync,
       sceneLinks: c.updates.map(({ pass, changes, blocked }) => ({
         layer: host.id('i', pass.id),
@@ -326,6 +336,15 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
     version,
     describe,
     picture: async (type, target) => {
+      if (type === 'plate') return c.plate!.pixels
+      if (type === 'proxy_angles') return angles(p, get(target, false))
+      if (type === 'proof' || Object.hasOwn(inspections, type)) {
+        const view = type as 'proof' | Inspection
+        const owner =
+          target === undefined && (view === 'ownership' || view === 'depth') ? undefined : get(target, false)
+        if (owner && !c.doc.entries[owner.id]?.image) throw Error('请选择图像主体')
+        return proof(p, view, owner?.id ?? '')
+      }
       if (type === 'proxy' || type === 'proxy_views') {
         const o = get(target, false)
         return inspectProxy(entryFor(c.doc, o.id), c.proxies?.drafts[o.id], type)
@@ -391,12 +410,17 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
         case 'bind_reference':
           if (a.target !== 'free') get(a.target)
           return refs.bind(a, c.objects)
+        case 'extract_subjects':
+          return batchSubjects(p, a, session)
         case 'add_element':
           return extractImage(p, a, session)
+        case 'add_proxy_part':
         case 'set_proxy_view':
         case 'generate_proxy':
         case 'resume_proxy':
         case 'apply_proxy':
+        case 'repair_proxy':
+        case 'paint_proxy_mask':
         case 'adjust_proxy':
           return proxyAction(c, get(a.subject).id, tool, a, session, refs)
         case 'prepare_nb3_normal':

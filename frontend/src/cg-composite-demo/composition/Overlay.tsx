@@ -7,6 +7,9 @@ import { createCompositor, paintFrame } from './renderer.ts'
 import { surfaces } from './commands.ts'
 import { editMask, maskStrokes } from './subject/tools.ts'
 
+import { ProxyStage, type Temporary } from './proxy/Stage.tsx'
+import { renderables } from './document.ts'
+import { inspections, ownerHex, type Inspection } from './proxy/fusion.ts'
 type FrameBox = { left: number; top: number; width: number; height: number }
 export type LiveTransform = { id: string; transform: SceneTransform }
 type Props = {
@@ -50,9 +53,21 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
   const [opacity, setOpacity] = useState(100)
   const [renderError, setRenderError] = useState('')
   const backend = useRef<ReturnType<typeof createCompositor> | null>(null)
-  const { mode, draw, points, plate, selected, radius, setProblem } = c
-  const doc = c.reviewing?.document ?? c.doc
+  const { draw, points, plate, selected, radius, setProblem, work } = c
+  const [working, temporary] = useState<Temporary>()
+  const trial = work && working?.base === c.entry ? working?.next : undefined
+  const view = work?.view
+  const mode =
+    view === 'lights' || view === 'shadows' || view === 'guides' || view === 'composite' ? view : c.mode
+  const diagnostic =
+    view && view in inspections
+      ? (view as Inspection)
+      : mode === 'depth' || mode === 'ownership'
+        ? mode
+        : undefined
   const focusId = c.active?.id
+  const inspectId = diagnostic === 'depth' || diagnostic === 'ownership' ? '' : focusId
+  const doc = c.reviewing?.document ?? c.doc
   const native = useRef(c.native)
   native.current = c.native
   const { solo, brushLight } = c
@@ -98,6 +113,7 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
             }
           : scene
         let state = doc
+        if (trial && focusId) state = { ...doc, entries: { ...doc.entries, [focusId]: trial } }
         if (draft && lampMask && focusId && doc.entries[focusId]?.image) {
           const e = doc.entries[focusId]
           state = {
@@ -112,18 +128,21 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
         const out = renderer.render(projected, cameraId, state, {
           side: live.length ? Math.min(800, side) : side,
           guides: mode === 'guides',
+          diagnostic: diagnostic && inspectId !== undefined ? { view: diagnostic, id: inspectId } : undefined,
           layeredLight: true,
           solo: solo?.lights,
           onlyLights: mode === 'lights',
           selected:
-            !showOverlays || mode === 'lights' || mode === 'shadows' || mode === 'plate' ? [] : selected,
+            view || !showOverlays || mode === 'lights' || mode === 'shadows' || mode === 'plate'
+              ? []
+              : selected,
           native: (id) => native.current(id),
         })
         if (el.width !== out.width || el.height !== out.height) {
           el.width = out.width
           el.height = out.height
         }
-        paintFrame(el.getContext('2d')!, out, plate?.pixels, mode)
+        paintFrame(el.getContext('2d')!, out, diagnostic ? undefined : plate?.pixels, mode)
         el.dataset.rendered = String(Number(el.dataset.rendered ?? 0) + 1)
         setRenderError('')
         setProblem('')
@@ -149,6 +168,10 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
     doc,
     plate,
     draft,
+    trial,
+    diagnostic,
+    view,
+    inspectId,
     setProblem,
     focusId,
     lampMask,
@@ -214,20 +237,63 @@ export function CompositionOverlay({ c, scene, cameraId, box, live, showOverlays
     drawing.current = null
     stroke(undefined)
   }
+  const frameCanvas = (
+    <canvas
+      className={'cx-frame' + (draw ? ' is-drawing' : '')}
+      style={
+        work
+          ? { top: 0, left: 0, width: '100%', height: '100%' }
+          : { ...box, cursor: brush ? 'none' : draw ? 'crosshair' : 'default' }
+      }
+      ref={canvas}
+      aria-label="合成画面"
+      onPointerDown={down}
+      onPointerMove={move}
+      onPointerLeave={() => setCursor(undefined)}
+      onPointerUp={finish}
+      onLostPointerCapture={finish}
+    />
+  )
   return (
     <>
-      <canvas
-        className={'cx-frame' + (draw ? ' is-drawing' : '')}
-        style={{ ...box, cursor: brush ? 'none' : draw ? 'crosshair' : 'default' }}
-        ref={canvas}
-        aria-label="合成画面"
-        onPointerDown={down}
-        onPointerMove={move}
-        onPointerLeave={() => setCursor(undefined)}
-        onPointerUp={finish}
-        onLostPointerCapture={finish}
-      />
-      {(solo || mode === 'lights') && !draw && !c.reviewing && (
+      {work ? (
+        <ProxyStage key={work.owner} c={c} box={box} preview={temporary} draft={working}>
+          {frameCanvas}
+        </ProxyStage>
+      ) : (
+        frameCanvas
+      )}
+      {!work && (mode === 'ownership' || mode === 'depth') && (
+        <aside className="cx px-legend-bar">
+          <strong>{mode === 'depth' ? '机位深度 · 近亮远暗' : '可见主体'}</strong>
+          {mode === 'ownership' && (
+            <div>
+              {renderables(c.objects).map((o, i) => {
+                const e = c.doc.entries[o.id]
+                if (!e?.image || (!e.flags.visible && !e.flags.block)) return null
+                return (
+                  <button
+                    key={o.id}
+                    title={o.name}
+                    aria-label={'检查主体 ' + o.name}
+                    onClick={() => {
+                      c.choose([o.id])
+                      c.setInspector(true)
+                      c.end()
+                      c.show()
+                    }}
+                  >
+                    <i style={{ background: ownerHex(i + 1) }} />
+                    <span>{o.name}</span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+          <button onClick={() => c.show()}>返回合成</button>
+        </aside>
+      )}
+      {!work && !diagnostic && (solo || mode === 'lights') && !draw && !c.reviewing && (
         <aside className="cx ml-diagnostic">
           <span>
             {solo ? '独看 · ' + solo.name : '全部灯光'}

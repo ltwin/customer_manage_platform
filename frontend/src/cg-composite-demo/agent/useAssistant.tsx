@@ -1,7 +1,18 @@
 import type { ShotWorkspace } from '../vfxTypes.ts'
 import { ApiError } from '../../api/transport.ts'
 import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
-import { Aperture, Box, CircleCheck, Images, Layers3, LoaderCircle, ScanEye, Sparkles, Sun, X } from 'lucide-react'
+import {
+  Aperture,
+  Box,
+  CircleCheck,
+  Images,
+  Layers3,
+  LoaderCircle,
+  ScanEye,
+  Sparkles,
+  Sun,
+  X,
+} from 'lucide-react'
 import AgentPanel, { type AgentEditorContext } from '../../creative-canvas/editor/AgentPanel.tsx'
 import { demoAccount, editorClient } from './client.ts'
 import { EditorHost, type Mode, type Permit } from './host.ts'
@@ -170,6 +181,11 @@ export function useAssistant(doc: string, scene: boolean, workspace: ShotWorkspa
             text: '分析所选主体的投影与受光。保留已有灯光，先用本机代理改善侧光投影。',
           },
           {
+            icon: ScanEye,
+            label: '识别主体与遮挡',
+            text: '请看底图，找出需要独立操作的主体和遮挡关系，标明看不见的部分。先给出拆分和代理建议，不要生成。',
+          },
+          {
             icon: Layers3,
             label: '把阴影单独送回图层',
             text: '检查场景的投影和接影设置，只把阴影分层回传到 2D。',
@@ -181,7 +197,11 @@ export function useAssistant(doc: string, scene: boolean, workspace: ShotWorkspa
             label: '检查合成哪里不自然',
             text: '只分析当前画面，指出最影响真实感的地方，先不要动图。',
           },
-          { icon: Sparkles, label: '精修选区，保留周围画面', text: '只修改当前选区，保留外部像素。想调整的是' },
+          {
+            icon: Sparkles,
+            label: '精修选区，保留周围画面',
+            text: '只修改当前选区，保留外部像素。想调整的是',
+          },
           {
             icon: Box,
             label: '让新物件融入原片',

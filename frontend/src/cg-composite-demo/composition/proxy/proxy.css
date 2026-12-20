@@ -346,3 +346,201 @@
   background: #94f3d3;
   display: inline-block;
 }
+.px-fusion,
+.px-cluster {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.px-fusion small,
+.px-cluster small {
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: #b2bcca;
+}
+.px-fusion select,
+.px-work select {
+  background: #15191d;
+  border: 1px solid #41484d;
+  border-radius: 6px;
+  padding: 5px;
+  min-width: 0;
+  color: #d6e4e7;
+  text-overflow: ellipsis;
+}
+.px-launch,
+.px-key {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cx .px-launch button,
+.cx .px-edit {
+  flex: 1;
+  gap: 5px;
+  border: 1px solid #3c5250;
+  background: #213433;
+  color: #a8e9d7;
+  font-size: 11.5px;
+  padding-inline: 4px;
+}
+.cx .px-edit {
+  min-height: 32px;
+  flex: none;
+  width: 100%;
+}
+.px-header strong {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  color: #c8e9e2;
+}
+.px-header button.sx-commit {
+  background: #a0e4cf;
+  color: #172f2c;
+}
+.cx .px-header button.sx-commit svg {
+  color: inherit;
+}
+.cx .px-cluster {
+  gap: 10px;
+  background: #1f2227;
+  border: 1px solid #353a42;
+  border-radius: 9px;
+  padding: 10px;
+}
+.cx .px-cluster .sx-tabs button {
+  padding-inline: 2px;
+}
+.cx .px-cluster .sx-title button {
+  padding-inline: 4px;
+}
+.px-key {
+  justify-content: space-between;
+  font-size: 11px;
+}
+.px-key span:before {
+  display: inline-block;
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 4px;
+  background: #60d9bf;
+}
+.px-key span:nth-of-type(2):before {
+  background: #ffcb44;
+}
+.px-key span:nth-of-type(3):before {
+  background: #ff7636;
+}
+.px-key span:nth-of-type(4):before {
+  background: #a474eb;
+}
+.px-stage {
+  position: absolute;
+  z-index: 6;
+  overflow: hidden;
+  touch-action: none;
+  pointer-events: auto;
+  background: #14171a;
+  outline: 1px solid #6bbba680;
+  user-select: none;
+}
+.px-stage > svg {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+.cx.px-bar {
+  gap: 3px;
+  border: 1px solid #455352;
+  padding: 5px 7px;
+}
+.cx.px-bar button {
+  padding: 4px;
+  min-height: 24px;
+}
+.cx.px-bar span {
+  color: #aab5c1;
+  margin: 0 6px;
+  font-size: 11px;
+}
+.cx.px-bar b {
+  margin: 0 4px;
+  font-weight: 500;
+}
+.px-solids {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+.px-solids button {
+  background: #171a1d;
+}
+.cx .px-cluster .px-action {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.cx .px-cluster .px-action button {
+  font-size: 11px;
+  flex: 1;
+  padding-inline: 4px;
+}
+.px-prompt textarea {
+  width: 100%;
+}
+.cx.px-legend-bar {
+  position: absolute;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9;
+  border-radius: 9px;
+  max-width: 95%;
+  padding: 4px 8px;
+  background: #15181ef5;
+  border: 1px solid #465052;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+.px-legend-bar strong {
+  font-weight: 500;
+  color: var(--glow);
+}
+.px-legend-bar > div {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.px-legend-bar > div button {
+  padding: 4px 6px;
+  min-height: 24px;
+  background: #ffffff08;
+}
+.px-legend-bar button span {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.px-legend-bar i {
+  width: 10px;
+  height: 10px;
+  border-radius: 4px;
+  flex: none;
+}
+.cx .px-work details:not([open]) {
+  display: block;
+}
+.px-work summary {
+  cursor: pointer;
+}

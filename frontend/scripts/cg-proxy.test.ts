@@ -84,9 +84,9 @@ test('先贴图、先模型或停用期间采用贴图都能混合，记住各�
   const { base, part, entry, image, bounds } = sample()
   const map = { sourceId: image.source.id, label: 'NB3', kind: 'nb3' as const, pixels: image.pixels, bounds }
   const after = withNormal(entry, map, { flipX: true, flipY: false })
-  assert.equal(activeRig(after)?.normals, 0.35)
-  assert.equal(activeRig(withPart(withNormal(base, map), part, undefined))?.normals, 0.35)
-  assert.equal(activeRig(enableModel(withNormal(enableModel(entry, false), map), true))?.normals, 0.35)
+  assert.equal(activeRig(after)?.normals, 1)
+  assert.equal(activeRig(withPart(withNormal(base, map), part, undefined))?.normals, 1)
+  assert.equal(activeRig(enableModel(withNormal(enableModel(entry, false), map), true))?.normals, 1)
   const source = (e: Entry, source: 'map' | 'flat' | 'silhouette') =>
     applyTool(e, { name: 'set_normals', args: { subject: 's', source } })
   for (const normals of [0, 0.17, 1]) {
@@ -131,7 +131,7 @@ test('同时准备模型和法线时，采用法线或暂停旧模型不会作�
     }),
     false,
   )
-  assert.equal(activeRig(withPart(e, part, rig.eye))?.normals, 0.35)
+  assert.equal(activeRig(withPart(e, part, rig.eye))?.normals, 1)
 })
 
 test('匹配长宽和朝向，姿态只影响同一主体实例，不动原始顶点', () => {
@@ -232,6 +232,18 @@ test('DAG 忽略文件内容与停用的模型版本，网格投影和补光按�
     return { light: compute('illumination'), shadow: compute('cast'), image: compute('object') }
   }
   const base = inputs(rig)
+  const muted = inputs({ ...rig, parts: [{ ...part, shade: false }] })
+  assert.deepEqual(muted.shadow, base.shadow)
+  assert.deepEqual(muted.image, base.image)
+  assert.notDeepEqual(muted.light, base.light)
+  const x = inputs({ ...rig, parts: [{ ...part, cast: false }] })
+  assert.notDeepEqual(x.shadow, base.shadow)
+  assert.deepEqual(x.light, base.light)
+  assert.deepEqual(inputs({ ...rig, parts: [{ ...part, locked: true }] }), base)
+  const changed = inputs({ ...rig, fusion: 'model', detail: 1.5, spatial: false })
+  assert.deepEqual(changed.shadow, base.shadow)
+  assert.deepEqual(changed.image, base.image)
+  assert.notDeepEqual(changed.light, base.light)
   assert.deepEqual(base, inputs({ ...rig, parts: [...rig.parts, { ...part, enabled: false }] }))
   const shaded = inputs({ ...rig, occlusion: 0 })
   assert.notDeepEqual(base.light, shaded.light)
@@ -346,4 +358,90 @@ test('同一绑定复用不可变顶点，重新匹配与独立销毁不改原�
   assert.notDeepEqual(changed.getAttribute('position').array, b.array)
   other.dispose()
   changed.dispose()
+})
+
+test('固定点按局部半径保护顶点，移除、换序、改画都不污染原始模型', async () => {
+  const { putPin, pinSpace } = await import('../src/cg-composite-demo/composition/proxy/edit.ts')
+  const { part, bounds } = sample()
+  const original = mappedPoints(part, bounds)
+  const anchor = { x: original[0], y: original[1], dx: 0, dy: 0, dz: 0, radius: 0.08, fixed: true }
+  const mover = { ...anchor, dx: 0.08, dy: -0.05, dz: 0.12, radius: 0.45, fixed: false }
+  const moving = putPin(part, 0, mover)
+  const held = putPin(moving, 1, anchor)
+  assert.notEqual(mappedPoints(moving, bounds)[0], original[0])
+  assert.deepEqual(mappedPoints(held, bounds).slice(0, 3), original.slice(0, 3))
+  assert.deepEqual(mappedPoints(held, bounds), mappedPoints({ ...held, pins: [anchor, mover] }, bounds))
+  assert.deepEqual(mappedPoints(putPin(held, 1), bounds), mappedPoints(moving, bounds))
+  assert.throws(() => putPin({ ...part, locked: true }, 0, mover), /锁定/)
+  const other = { ...bounds, x: 9, y: 16, width: 25 }
+  const pt = { x: 0.5, y: 0.5 }
+  assert.deepEqual(pinSpace(pinSpace(pt, bounds, other), other, bounds), pt)
+  assert.equal(part.pins.length, 0)
+})
+test('手工保护对统一助手生效，画笔跟随同源修剪，不影响兄弟实例或新素材', async () => {
+  const { influence, setRig } = await import('../src/cg-composite-demo/composition/proxy/edit.ts')
+  const { adjustProxy, paintInfluence } = await import('../src/cg-composite-demo/agent/proxyTools.ts')
+  const { entry, image, part, rig } = sample()
+  const e = { ...entry, subject: { ...entry.subject, normal: 'map' as const } }
+  const held = setRig(e, { parts: [{ ...part, locked: true }] })
+  assert.throws(() => adjustProxy(held, { part: 1, realign: true }, rig.eye), /锁定/)
+  assert.throws(() => adjustProxy(held, { part: 1, depth: 1.25 }, rig.eye), /锁定/)
+  assert.throws(() => withPart(held, part, rig.eye), /锁定/)
+  assert.equal(withPart(held, part, rig.eye, true).subject!.rig!.parts.length, 2)
+  assert.equal(adjustProxy(held, { fusion: 'model', detail: 2 }, rig.eye).subject!.rig!.detail, 2)
+  const pin = [0.5, 0.5, 0, 0, 0, 0.21]
+  const fixed = adjustProxy(e, { part: 1, pin, fixed: true }, rig.eye)
+  assert.equal(fixed.subject!.rig!.parts[0].pins[0].fixed, true)
+  assert.throws(
+    () => adjustProxy(e, { part: 1, pin: [0.5, 0.5, 0.1, 0, 0, 0.1], fixed: true }, rig.eye),
+    /位移/,
+  )
+  assert.equal(adjustProxy(fixed, { part: 1, removePin: 1 }, rig.eye).subject!.rig!.parts[0].pins.length, 0)
+  const stroke = { points: [{ x: 0.5, y: 0.5 }], prefer: 'photo' as const, radius: 0.1, erase: false }
+  const protectedEntry = influence(e, stroke, true)
+  const args = { action: 'model', points: [[0.5, 0.6]], radius: 0.15 }
+  assert.throws(() => paintInfluence(protectedEntry, args), /锁定/)
+  assert.throws(() => paintInfluence(protectedEntry, { action: 'clear' }), /锁定/)
+  const touched = paintInfluence(setRig(protectedEntry, { protectPaint: false }), args)
+  assert.equal(touched.subject!.rig!.influence!.length, 2)
+  const trimmed = reviseSubject(touched, { ...image, bounds: { ...image.bounds, width: 16 } })
+  assert.deepEqual(trimmed.subject!.rig!.influence![0].points, [{ x: 1, y: 0.5 }])
+  assert.equal(trimmed.subject!.rig!.influence![0].radius, 0.2)
+  assert.equal(
+    reviseSubject(touched, { ...image, source: { ...image.source, id: 'new' } }).subject!.rig,
+    undefined,
+  )
+  assert.equal(entry.subject!.rig!.influence, undefined)
+  assert.equal(protectedEntry.subject!.rig!.influence!.length, 1)
+})
+
+test('局部拆分不丢面，保留部件的修形方向与外部工作坐标', async () => {
+  const { solidPart, trimPart, workGeometry, workPart, replacePart } = await import(
+    '../src/cg-composite-demo/composition/proxy/repair.ts'
+  )
+  const { bounds, entry } = sample()
+  const p = solidPart('cylinder', bounds, true)
+  p.pins.push({ x: 0.51, y: 0.2, dx: 0.08, dy: 0.1, dz: -0.06, radius: 0.5 })
+  p.pose.depth = 1.4
+  p.pose.yaw = 21
+  p.pose.y = -0.03
+  const original = p.asset.indices.length
+  const [first, second] = trimPart(p, bounds, (_x, y) => y < 0.42, true)
+  assert.equal(first.asset.indices.length + second.asset.indices.length, original)
+  assert.ok(first.asset.indices.length && second.asset.indices.length)
+  assert.throws(() => trimPart(p, bounds, () => true), /整个部件/)
+  const geometry = workGeometry(p, bounds)
+  const restored = workPart(
+    { ...p.asset, points: new Float32Array(geometry.getAttribute('position').array) },
+    bounds,
+  )
+  const before = mappedPoints(p, bounds),
+    after = mappedPoints(restored, bounds)
+  assert.ok(after.every((v, i) => Math.abs(before[i] - v) < 1e-6))
+  const both = withPart(entry, { ...p, shade: false }, undefined, true)
+  const next = replacePart(both, 1, restored)
+  assert.equal(next.subject!.rig!.parts[0], entry.subject!.rig!.parts[0])
+  assert.equal(next.subject!.rig!.parts[1].shade, false)
+  assert.equal(next.subject!.rig!.parts[2].enabled, false)
+  geometry.dispose()
 })

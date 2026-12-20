@@ -3080,6 +3080,10 @@ export default function SceneEditor({
   const onKeyDown = (e: ReactKeyboardEvent) => {
     if (compositeBridge && (composition.panelOpen || composition.busy || composition.menu)) {
       e.stopPropagation()
+      if (composition.work && !readOnly && !typing(e.nativeEvent) && (e.metaKey || e.ctrlKey) && e.code === 'KeyZ') {
+        e.preventDefault()
+        performHistory(e.shiftKey ? 'redo' : 'undo')
+      }
       if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
         if (composition.busy) composition.cancel()
         else composition.end()

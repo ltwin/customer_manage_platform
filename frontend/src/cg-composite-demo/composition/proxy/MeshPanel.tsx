@@ -1,12 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Check, Download, Eye, EyeOff, LoaderCircle, Plus, Trash2, Undo2 } from 'lucide-react'
 import type { CompositionTools } from '../useComposition.ts'
+import { LockKeyhole, LockKeyholeOpen, MousePointer2 } from 'lucide-react'
 import { reason } from '../../agent/args.ts'
 import type { Entry } from '../document.ts'
 import { LightingLink, NormalMix, SourceRow } from '../subject/SourceControls.tsx'
 import { normalBalance, shadowShape } from '../subject/sourceState.ts'
 import { editSubject } from '../subject/tools.ts'
 import { Adjust } from '../subject/Controls.tsx'
+import { Solids, Exchange } from './Parts.tsx'
+import { replacePart } from './repair.ts'
 import { Alignment } from './Alignment.tsx'
 import { ViewSheet } from './ViewSheet.tsx'
 import Sources from './Sources.tsx'
@@ -87,12 +90,20 @@ function Proposal({
     entry = c.entry!
   const part = draft.candidate!,
     old = entry.subject?.rig
-  const [append, add] = useState(false)
+  const restore = draft.returnPart
+  const held = old?.parts.some((p) => p.enabled && p.locked)
+  const [append, add] = useState(restore === undefined && !!held)
   const make = (e: Entry) =>
-    withPart(e, candidateFor(draft, e, part), eyeFor(c.objects, id, c.frame?.camera), append)
+    restore === undefined
+      ? withPart(e, candidateFor(draft, e, part), eyeFor(c.objects, id, c.frame?.camera), append)
+      : enableModel(replacePart(e, restore, candidateFor(draft, e, part)), true)
   const rig = useMemo(
-    () => withPart(entry, part, eyeFor(c.objects, id, c.frame?.camera), append).subject!.rig!,
-    [entry, part, c.objects, id, c.frame, append],
+    () =>
+      (restore === undefined
+        ? withPart(entry, part, eyeFor(c.objects, id, c.frame?.camera), append)
+        : replacePart(entry, restore, part)
+      ).subject!.rig!,
+    [entry, part, c.objects, id, c.frame, append, restore],
   )
   const commit = () => {
     try {
@@ -126,9 +137,12 @@ function Proposal({
       <small className="px-notice" role="status">
         {c.reviewing ? '试看中，尚未采用。' : '尚未启用。'}采用后自动开启模型代理，保留投影和灯光设置。
       </small>
-      {old && (
+      {restore !== undefined && <p>仅回装部件 {restore + 1}，不自动拟合。其他部件保持原样。</p>}
+      {old && restore === undefined && (
         <div className="cx-segment sx-tabs">
           <button
+            disabled={held}
+            title={held ? '已锁定部件，请先解锁或叠加新部件' : undefined}
             aria-pressed={!append}
             onClick={() => {
               c.end()
@@ -159,7 +173,7 @@ function Proposal({
           采用模型
         </button>
       </div>
-      <Alignment c={c} rig={rig} index={rig.parts.length - 1} />
+      <Alignment c={c} rig={rig} index={restore ?? rig.parts.length - 1} />
       <p>重合率仅衡量正面轮廓。请从侧面检查厚度、朝向和姿态，采用后仍可调整。</p>
     </>
   )
@@ -211,6 +225,15 @@ function ModelControls({
       {enabled ? (
         <>
           <Inspect c={c} />
+          <button
+            className="px-edit"
+            disabled={active?.locked}
+            title={active?.locked ? '先解锁当前部件' : undefined}
+            onClick={() => c.editProxy('warp', index)}
+          >
+            <MousePointer2 />
+            在视口修形{count > 1 ? ' · 部件 ' + (index + 1) : ''}
+          </button>
           {!c.activeView && <small>自由视角下，「显示叠加层」可隐藏彩色网格，合成结果不变。</small>}
           <div className="px-influence">
             <div className="cx-row">
@@ -235,6 +258,14 @@ function ModelControls({
               </label>
             </div>
 
+            <label className="cx-check">
+              <input
+                type="checkbox"
+                checked={rig.spatial !== false}
+                onChange={() => patch({ spatial: rig.spatial === false })}
+              />
+              用模型位置计算入射与距离
+            </label>
             <LightingLink c={c} />
             <NormalMix c={c} />
             <Adjust
@@ -280,13 +311,24 @@ function ModelControls({
               <small>{Math.round(p.asset.indices.length / 300) / 10}k</small>
             </button>
             <button
-              aria-label={'保存模型 ' + (i + 1)}
-              title="保存原始 GLB"
-              onClick={() => saveModel(p.asset.file, p.asset.label)}
+              title={p.locked ? '解锁后可修改部件形状' : '锁定形状，防止手动或助手误改'}
+              aria-label={(p.locked ? '解锁部件 ' : '锁定部件 ') + (i + 1)}
+              aria-pressed={!!p.locked}
+              onClick={() => change(parts.map((q, j) => (j === i ? { ...q, locked: !q.locked } : q)))}
             >
-              <Download />
+              {p.locked ? <LockKeyhole /> : <LockKeyholeOpen />}
             </button>
+            {p.asset.file && (
+              <button
+                aria-label={'保存模型 ' + (i + 1)}
+                title="保存原始 GLB"
+                onClick={() => saveModel(p.asset.file!, p.asset.label)}
+              >
+                <Download />
+              </button>
+            )}
             <button
+              disabled={p.locked}
               aria-label={'移除模型 ' + (i + 1)}
               onClick={() => {
                 const remaining = parts.filter((_, j) => j !== i)
@@ -310,14 +352,18 @@ function ModelControls({
           <label className="cx-check" title="将底部前缘对到主体的支撑点，防止后缘穿过支撑面">
             <input
               type="checkbox"
+              disabled={parts.some((p) => p.enabled && p.locked)}
               checked={rig.grounded}
               onChange={() => patch({ grounded: !rig.grounded })}
             />
             贴合支撑面
           </label>
-          <Alignment key={index} c={c} rig={rig} index={index} editable />
+          {active.locked && <small>部件形状已锁定。仍可试灯和检查匹配。</small>}
+          <Alignment key={index} c={c} rig={rig} index={index} editable={!active.locked} />
+          <Solids c={c} after={pick} />
+          <Exchange c={c} index={index} />
           <details className="px-block">
-            <summary>发梢与半透明边缘</summary>
+            <summary>细碎与半透明边缘</summary>
             <Adjust label="补边投影" value={rig.fringe} change={(fringe) => patch({ fringe }, 'fringe')} />
             <Adjust
               label="边缘透光"

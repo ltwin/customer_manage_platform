@@ -80,7 +80,7 @@ export function reviseSubject(entry: Entry, next: ElementImage): Entry {
       radius: (p.radius * Math.max(a.width, a.height)) / Math.max(b.width, b.height),
     })),
   }
-  const remap = (strokes: Stroke[]) =>
+  const remap = <S extends Stroke>(strokes: S[]): S[] =>
     strokes.map((stroke) => ({
       ...stroke,
       points: stroke.points.map(point),
@@ -90,7 +90,8 @@ export function reviseSubject(entry: Entry, next: ElementImage): Entry {
   const lampMasks =
     s.lampMasks &&
     Object.fromEntries(Object.entries(s.lampMasks).map(([id, strokes]) => [id, remap(strokes)]))
-  return { ...entry, image: next, subject: { ...s, shape, exclude, lampMasks } }
+  const rig = s.rig?.influence ? { ...s.rig, influence: remap(s.rig.influence) } : s.rig
+  return { ...entry, image: next, subject: { ...s, shape, exclude, lampMasks, rig } }
 }
 
 const feather = new WeakMap<Stroke[], HTMLCanvasElement>()
@@ -103,6 +104,7 @@ export function lightExclusion(image: ElementImage, strokes?: Stroke[]) {
     ctx = out.getContext('2d')!
   ctx.lineJoin = ctx.lineCap = 'round'
   for (const stroke of strokes) {
+    if ('prefer' in stroke) ctx.strokeStyle = stroke.prefer === 'photo' ? '#f00' : '#0f0'
     const pt = stroke.points[0]
     if (!pt) continue
     ctx.globalCompositeOperation = stroke.erase ? 'destination-out' : 'source-over'

@@ -665,3 +665,57 @@
 .cx-mask select {
   flex: none;
 }
+.px-cuts,
+.px-queue,
+.px-queue > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.px-cuts {
+  margin: 0 auto 8px;
+  padding: 6px 9px;
+  background: #1d2125;
+  border: 1px solid #343b41;
+  border-radius: 8px;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.px-cuts > input[type='text'] {
+  width: 124px;
+  padding: 5px 8px;
+  background: #131518;
+  border: 1px solid #40474e;
+  border-radius: 5px;
+}
+.cx .px-cuts > button {
+  color: var(--glow);
+  background: #263936;
+}
+.px-queue {
+  flex: 1 1 95px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.px-queue > div {
+  border: 1px solid #3c454f;
+  border-radius: 5px;
+  padding: 2px 2px 2px 4px;
+  flex: none;
+}
+.px-queue span {
+  max-width: 76px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.px-queue img {
+  width: 27px;
+  height: 27px;
+  object-fit: contain;
+  background: #131619;
+}
+.px-queue button {
+  min-height: 20px;
+  padding: 2px;
+}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Box, Cloud, Download, FileBox, ImagePlus, Plus, ScanLine, Shuffle, Sparkles, X } from 'lucide-react'
+import { Solids } from './Parts.tsx'
 import { ViewSheet } from './ViewSheet.tsx'
 import { reason } from '../../agent/args.ts'
 import type { CompositionTools } from '../useComposition.ts'
@@ -28,6 +29,8 @@ function Sources({ c, onError }: Props) {
   const targets = useRef<HTMLDivElement>(null)
   const inspect = () => targets.current?.scrollIntoView({ block: 'center' })
   const layout = useRef<Direction | 'sheet' | 'three'>('front')
+  const [notes, describe] = useState('')
+  const [guide, include] = useState(false)
   const [faces, select] = useState<Detail>(100000)
   const [ticket, setTicket] = useState('')
   const [ready, setReady] = useState<boolean>()
@@ -56,7 +59,11 @@ function Sources({ c, onError }: Props) {
   function stage(step: Step) {
     try {
       onError('')
-      jobs.prepare(id, e, planFor(step, image, views, faces))
+      jobs.prepare(
+        id,
+        e,
+        planFor(step, image, views, faces, step === 'nb3' ? { notes, guides: guide && !!count } : undefined),
+      )
     } catch (err) {
       onError(reason(err))
     }
@@ -148,6 +155,7 @@ function Sources({ c, onError }: Props) {
           </button>
         </div>
       </div>
+      {!e.subject?.rig && <Solids c={c} />}
       {(image.source.title === 'LUNE' || e.subject?.map?.label.includes('实测样片')) && (
         <button className="cx-wide" onClick={() => open({ sample: true })}>
           <Box />
@@ -272,7 +280,30 @@ function Sources({ c, onError }: Props) {
             读取物件设定图 · {refs.length}
           </button>
         )}
-        <small>可逐张上传，横排图按正、左、背等分。补图会替换上方视图，采用前检查朝向和姿态。</small>
+        <small>横排图按正、左、背等分。补图后请核对朝向、遮挡和姿态。</small>
+        {!!draft?.previousViews && (
+          <button className="cx-wide" onClick={() => jobs.swapViews(id, e)}>
+            与补图前的视图交换
+          </button>
+        )}
+        <details className="px-prompt">
+          <summary>NB3 补图要求{notes || guide ? ' · 已编辑' : ''}</summary>
+          <textarea
+            aria-label="补全说明"
+            rows={3}
+            maxLength={600}
+            value={notes}
+            onChange={(ev) => describe(ev.target.value)}
+            placeholder="例如，补全被遮挡的右轮，保持左侧把手位置。"
+          />
+          {!!count && (
+            <label className="cx-check">
+              <input type="checkbox" checked={guide} onChange={(ev) => include(ev.target.checked)} />
+              同时参考上方 {count} 张视图
+            </label>
+          )}
+          <small>仅在确认 NB3 补图后发送。视图布局固定，背面和被挡部分属于推断。</small>
+        </details>
         <div className="cx-row cx-equal">
           <button disabled={!ready || reading} onClick={() => stage('views')}>
             <Sparkles />

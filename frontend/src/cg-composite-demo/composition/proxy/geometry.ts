@@ -33,6 +33,8 @@ export function eyeFor(objects: readonly SceneObject[], id: string, camera?: Per
 export function withPart(entry: Entry, part: Part, eye: Rig['eye'], append = false): Entry {
   if (!entry.image) throw Error('主体已移除')
   const previous = entry.subject?.rig
+  if (!append && previous?.parts.some((p) => p.enabled && p.locked))
+    throw Error('模型部件已锁定，可叠加新部件或先解锁')
   const parts =
     append && previous
       ? [...previous.parts, part]
@@ -40,7 +42,8 @@ export function withPart(entry: Entry, part: Part, eye: Rig['eye'], append = fal
   const rig: Rig = {
     depth: true,
     grounded: !entry.image.floating,
-    normals: entry.subject?.normal === 'map' ? 0.35 : 1,
+    normals: 1,
+    fusion: 'auto',
     occlusion: 0.75,
     transmission: 0,
     fringe: 0,

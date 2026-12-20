@@ -6,6 +6,7 @@ export function Adjust({
   min = 0,
   max = 100,
   step = 1,
+  disabled,
   change,
   suffix = '%',
 }: {
@@ -14,6 +15,7 @@ export function Adjust({
   min?: number
   max?: number
   step?: number
+  disabled?: boolean
   change: (value: number) => void
   suffix?: string
 }) {
@@ -23,6 +25,7 @@ export function Adjust({
       <span>{label}</span>
       <input
         type="range"
+        disabled={disabled}
         aria-label={label}
         min={Math.min(min, display)}
         max={Math.max(max, display)}

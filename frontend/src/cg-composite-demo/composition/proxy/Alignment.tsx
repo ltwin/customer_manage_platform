@@ -64,7 +64,13 @@ export function Alignment({ c, rig, index, editable }: Props) {
     )
   }
   function align() {
-    const next = fitModel(part.asset, readSilhouette(image.pixels), image.bounds)
+    const next = {
+      ...fitModel(part.asset, readSilhouette(image.pixels), image.bounds),
+      cast: part.cast,
+      block: part.block,
+      shade: part.shade,
+      original: part.original,
+    }
     const eye = eyeFor(c.objects, o.id, c.frame?.camera)
     c.patch(
       [o.id],
@@ -81,7 +87,11 @@ export function Alignment({ c, rig, index, editable }: Props) {
       <div className="cx-row sx-title">
         <strong>轮廓重合 {percent}%</strong>
         {editable && (
-          <button onClick={align} title="按当前机位重拟合，重置选中部件的局部修改，可撤销">
+          <button
+            disabled={rig.parts.some((p) => p.locked && p.enabled)}
+            onClick={align}
+            title="按当前机位重拟合，重置选中部件的局部修改，可撤销"
+          >
             <RotateCcw />
             重新匹配
           </button>
@@ -122,6 +132,7 @@ export function Alignment({ c, rig, index, editable }: Props) {
             onPointerMove={(e) => {
               const drag = move.current
               if (!drag || !editable) return
+              if (part.pins[drag.at]?.fixed) return
               update(drag.at, {
                 dx: drag.x + (e.clientX - drag.startX) / drag.width,
                 dy: drag.y + (e.clientY - drag.startY) / drag.height,
@@ -172,7 +183,7 @@ export function Alignment({ c, rig, index, editable }: Props) {
               <div className="cx-row sx-title">
                 <strong>
                   <LocateFixed />
-                  控制点 {picked + 1}
+                  {pin.fixed ? '固定点' : '控制点'} {picked + 1}
                 </strong>
                 <button
                   onClick={() => {
@@ -190,7 +201,13 @@ export function Alignment({ c, rig, index, editable }: Props) {
                 value={pin.radius}
                 change={(radius) => update(picked, { radius })}
               />
-              <Adjust label="局部深度" min={-100} value={pin.dz} change={(dz) => update(picked, { dz })} />
+              <Adjust
+                disabled={pin.fixed}
+                label="局部深度"
+                min={-100}
+                value={pin.dz}
+                change={(dz) => update(picked, { dz })}
+              />
             </div>
           )}
           <details className="px-block">

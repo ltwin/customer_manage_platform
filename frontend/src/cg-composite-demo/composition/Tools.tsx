@@ -1,4 +1,5 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { EditorContext } from '../agent/host.ts'
+import { useContext, useEffect, useRef, type ReactNode } from 'react'
 import {
   Box,
   Camera,
@@ -82,6 +83,7 @@ export function QuickTools({
   match: () => void
   canMatch: boolean
 }) {
+  const host = useContext(EditorContext)
   const picker = useRef<HTMLInputElement>(null)
   const extractPicker = useRef<HTMLInputElement>(null)
   return (
@@ -132,6 +134,19 @@ export function QuickTools({
             从文件提取
           </button>
           <strong>从画布添加</strong>
+          {host && (
+            <button
+              onClick={() => {
+                c.end()
+                host.open(
+                  '请检查底图里的可见主体和遮挡关系。根据创作需要用独立蒙版分开处理，让我先看裁片。暂不生成贴图或模型。',
+                )
+              }}
+            >
+              <Scan />
+              请助手识别多个主体
+            </button>
+          )}
           <button disabled={!c.link?.selection} onClick={() => c.extract(c.plate, c.link?.selection, false)}>
             <Scan />
             使用 2D 选区
@@ -245,7 +260,8 @@ export function Output({
       </Menu>
       <div className="cx-pair cx-output">
         <button
-          disabled={pending || !!c.problem || !c.frame || !c.plate || !!c.reviewing}
+          disabled={pending || !!c.problem || !c.frame || !c.plate || !!c.panelOpen}
+          title={c.work ? '请先完成视口修形' : undefined}
           className="cx-primary"
           onClick={() => void c.send()}
         >
@@ -342,12 +358,18 @@ export function CompositeViews({
             ['guides', '代理'],
             ['shadows', '阴影'],
             ['plate', '原片'],
+            ...(c.objects.some((o) => c.doc.entries[o.id]?.image)
+              ? [
+                  ['ownership', '分区'],
+                  ['depth', '深度'],
+                ]
+              : []),
           ] as [ViewMode, string][]
         ).map(([k, title]) => (
           <button
             key={k}
             title={k === 'guides' ? '预览几何形体。启停模型请在主体光影中操作。' : undefined}
-            aria-pressed={!!c.activeView && c.mode === k}
+            aria-pressed={!!c.activeView && (c.work?.view ?? c.mode) === k}
             onClick={() => {
               c.end()
               c.show(k)

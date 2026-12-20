@@ -14,6 +14,7 @@ description: 摄影后期、商品与多主体合成。适用于局部重绘、�
 - 修发丝、皮肤、商品细节、植入道具或二次改稿，读 references/retouch.md。能在 2D 完成就留在 2D。
 - 让新物件进实拍，复用原片的光和影，读 references/plate.md。
 - 重组一个或多个素材或重建场景，读 references/studio.md。
+- 识别任意数量的主体、判断遮挡或规划模型时，先确定目标是只调光、重建投影还是重排。多件可用 extract_subjects 保留独立蒙版，需要视觉证据时申请 view_artwork 的 plate 或 reference。代理的检查、手工保护和多视图策略见 references/light.md。
 - 处理实拍主体的模型代理、三视图或四视图、Tripo 建模、网格对齐或半透明轮廓，读 references/light.md。
 - 解决法线方向、多灯独看、灯组、局部补光、自遮挡、侧光纸片影或逐灯改稿，读 references/light.md。调整灯光复用现有分析。
 

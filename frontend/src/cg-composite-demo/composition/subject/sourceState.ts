@@ -1,5 +1,6 @@
 import { isLit, type Entry } from '../document.ts'
 import { effectiveLights, lampWeight } from '../lightGroups.ts'
+import { modes } from '../proxy/model.ts'
 import { activeRig } from '../proxy/geometry.ts'
 import { currentDraft } from '../proxy/requests.ts'
 import type { CompositionTools } from '../useComposition.ts'
@@ -27,7 +28,13 @@ export function normalBalance(e: Entry) {
   const rig = activeRig(e)
   const model = Math.round((rig?.normals ?? 0) * 100)
   const source = surfaceName(e)
-  const text = rig ? source + ' ' + (100 - model) + '% · 模型 ' + model + '%' : source
+  const text = !rig
+    ? source
+    : e.subject?.normal === 'map'
+      ? modes[rig.fusion ?? 'auto'] + ' · ' + source
+      : model === 100
+        ? '模型法线'
+        : source + ' + 模型'
   return { model, source, text }
 }
 

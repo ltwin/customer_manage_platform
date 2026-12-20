@@ -50,7 +50,7 @@ export function SceneBar({
     (o) => (!ids || ids.has(o.id)) && entryFor(c.doc, o.id).flags.visible,
   )
   const canCapture =
-    !pending && !c.reviewing && !bridge.busyAction && (!scope.selection || !!ids) && visible.length > 0
+    !pending && !c.panelOpen && !bridge.busyAction && (!scope.selection || !!ids) && visible.length > 0
   const canRender =
     canCapture && visible.some((o) => !c.doc.entries[o.id]?.image && !c.doc.entries[o.id]?.fittedProxy)
   const shared = {

@@ -68,6 +68,8 @@ const models = [
 type Model = typeof models[number]
 type Input = {
   purpose?: 'subject-normal' | 'proxy-views'
+  viewNotes?:string
+  viewGuides?:Record<string,string>
   confirm?: boolean
   requestId?: string
   modelId?: string
@@ -290,25 +292,87 @@ function prepareNormal(input: Input, model: Model) {
   }
 }
 function prepareViews(input: Input, model: Model) {
-  if (model.id !== 'nano-banana-3' || input.confirm !== true || input.count !== 1 || input.resolution !== '2k' ||
-      input.aspectRatio !== '1:1' || input.structure3D || input.references?.length || input.blank || input.maskImageDataUrl ||
-      !input.requestId || !/^[a-z0-9-]{24,64}$/i.test(input.requestId))
+  if (
+    model.id !== 'nano-banana-3' ||
+    input.confirm !== true ||
+    input.count !== 1 ||
+    input.resolution !== '2k' ||
+    input.aspectRatio !== '1:1' ||
+    input.structure3D ||
+    input.references?.length ||
+    input.blank ||
+    input.maskImageDataUrl ||
+    !input.requestId ||
+    !/^[a-z0-9-]{24,64}$/i.test(input.requestId)
+  )
     throw new BridgeError('请确认仅使用当前裁片生成一张四视图')
   const base = decode(input.baseImageDataUrl)
-  if (base.mime !== 'image/png' || base.bytes.length < 33 || base.bytes.readUInt32BE(16) > 2048 || base.bytes.readUInt32BE(20) > 2048)
+  if (
+    base.mime !== 'image/png' ||
+    base.bytes.length < 33 ||
+    base.bytes.readUInt32BE(16) > 2048 ||
+    base.bytes.readUInt32BE(20) > 2048
+  )
     throw new BridgeError('请使用不超过 2048 像素的主体 PNG')
+  if (input.viewNotes !== undefined && (typeof input.viewNotes !== 'string' || input.viewNotes.length > 600))
+    throw new BridgeError('结构说明过长或格式不正确')
+  const guides = input.viewGuides
+  const directions = ['front', 'left', 'back', 'right']
+  if (
+    guides !== undefined &&
+    (!guides ||
+      typeof guides !== 'object' ||
+      Array.isArray(guides) ||
+      Object.keys(guides).some((k) => !directions.includes(k)))
+  )
+    throw new BridgeError('只能使用已确认的建模参考视图')
+  const photos = [base],
+    labels: string[] = []
+  for (const k of directions) {
+    if (!guides || !Object.hasOwn(guides, k)) continue
+    const url = guides[k]
+    if (typeof url !== 'string') throw new BridgeError('参考视图格式不正确')
+    const guide = decode(url)
+    if (
+      guide.mime !== 'image/png' ||
+      guide.bytes.length < 33 ||
+      guide.bytes.readUInt32BE(16) > 2048 ||
+      guide.bytes.readUInt32BE(20) > 2048
+    )
+      throw new BridgeError('建模参考图需要不超过 2048 像素的 PNG')
+    photos.push(guide)
+    labels.push(
+      'Image ' +
+        photos.length +
+        ' shows a ' +
+        k +
+        ' reference. Use only for hidden design, not pose or background.',
+    )
+  }
+  if (photos.length > model.limit) throw new BridgeError('参考视图数量超过模型限制')
   return {
-    photos: [base], mask: undefined, count: 1,
+    photos,
+    mask: undefined,
+    count: 1,
     params: {
-      aspectRatio: '1:1', resolution: '2K', background: 'opaque', outputFormat: 'png', thinkingLevel: 'minimal',
-      systemPrompt: 'Render exactly one square, unlabelled, orthographic 2 by 2 turnaround sheet for 3D reconstruction.',
+      aspectRatio: '1:1',
+      resolution: '2K',
+      background: 'opaque',
+      outputFormat: 'png',
+      thinkingLevel: 'minimal',
+      systemPrompt:
+        'Render exactly one square, unlabelled, orthographic 2 by 2 turnaround sheet for 3D reconstruction.',
       prompt: [
-        'Turn this isolated subject around its upright axis. Keep the photographed instant frozen.',
+        'Turn only the isolated subject from Image 1 around its upright axis. Preserve visible geometry and pose. Infer missing structure where occluded. Do not copy occluders.',
+        ...labels,
+        ...(input.viewNotes?.trim()
+          ? ['Geometry notes, secondary to the required layout: ' + input.viewNotes.trim()]
+          : []),
         'Exactly four equal quadrants. Top left front matching the original, top right left profile, bottom left back, bottom right right profile.',
-        'Complete subject in each cell, centered with 8% margin. Same scale, height, pose, asymmetry, accessories, hair and cloth shapes.',
+        'Complete subject in each cell, centered with 8% margin. Same scale, height, pose, asymmetric features, openings, moving parts and surface details.',
         'No standard pose or redesign. No mirrored details, perspective, ground, shadows, frames, lines, labels or typography. Uniform white background, flat diffuse illumination.',
       ].join(' '),
-    }
+    },
   }
 }
 

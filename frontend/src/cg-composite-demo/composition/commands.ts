@@ -208,7 +208,7 @@ export function imageObject(
     )
   const o = newPrimitive('plane@1', xyz(base), objects)
   o.primitive = { builtin: 'plane@1', params: { height, width } }
-  o.name = unique(image.source.title, objects)
+  o.name = unique(image.label ?? image.source.title, objects)
   o.transform = { ...o.transform, rotation: image.floating ? camera.quaternion.toArray() : yawRotation(yaw) }
   if (align && !image.floating) image.registration = registerImage(camera, image, o)
   return { object: o, entry: { role: 'element', flags: align ? { ...blocker } : { ...asElement }, image } }

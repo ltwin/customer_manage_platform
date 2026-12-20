@@ -30,5 +30,15 @@
 - 生成和采用分别确认。generate_proxy 用 single 直接处理主体裁片，multi 才使用已核对的方向图。每次只提交一项。暂停后 resume_proxy 只查询已有任务，状态不明时不重提。候选和已有模型都能在工作台旋转检查，view_artwork 传 proxy 只共享正面轮廓误差。橙色表示缺少，紫色表示超出。轮廓吻合不能证明深度准确。
 - apply_proxy 默认保留并停用旧版，附加零件用 append。adjust_proxy 按部件号调整位置、厚度和控制点。realign 会重新匹配并清除该部件局部修正。set_shadow 的 mesh 会启用已有模型并打开外投影，off 仅停止外投影。
 - 用户要开关整个模型时，使用 adjust_proxy 的 active。false 恢复之前的投影形体，true 恢复已绑定模型。保留部件组合、法线、灯光和外投影开关。不要为此重新建模或移除部件。只想检查形体时用代理预览。
-- NB3 贴图与模型可以独立使用。首次同时启用时，重合区域通常按贴图 65% 和网格 35% 混合法线，实际比例读 proxy.normals，网格外沿用图像表面法线。停用贴图时用 set_normals 切回 normalFallback 或 flat，恢复用 map。需要补光时检查逐灯关联、强度和暂停状态。
-- 逐灯自身遮挡不依赖地面投影。normals 是网格法线占比，保留一部分原片法线能表现纹理。按需用 fringe 补投影轮廓、transmission 近似半透明逆光。不要把边缘近似描述为逐根毛发重建。
+- 生成前先看主体、已有参考和遮挡关系。使用 generate_proxy 的 nb3 时可传 notes 指明哪些结构需要补全、哪些外物不要复制、保留哪些不对称特征。确有必要时传 guides=true 附上视图槽中的全部视图。告知创作者将送出的内容。补图后用 proxy_views 检查，方向和姿态不对可以在面板更换，或用 set_proxy_view 的 swap 切换原版本。确认后再决定是否 multi。
+
+## 多主体和手动介入
+
+- 以需要独立移动、受光或投影的图像区域为单位。主体不限定类别和数量。原片点选、同一张参考图的多个独立蒙版、同一个主体内多个几何部件都可用。背景里的群体只需整体阴影时可一起处理。
+- 请求 view_artwork 的 plate 或 reference 后，按原始画面左上归一坐标给 extract_subjects 的 subjects 传名称和单个 point 或 polygon 顶点。点选走本机分割，多边形是粗选。需要确认前后景时先说明证据与歧义。只有前后顺序明确才按前到后排列并传 frontFirst=true。蒙版只能分配像素，真实深度还要校准。核对裁片后按回执编号操作。
+- 需要检查空间关系时用 ownership 查看当前机位各实例可见分区，depth 近亮远暗。proxy_angles 为已变形网格的正、左、背、右正交视图，有候选时优先看候选。不要将不可见部分判成错位。proof 四格从左上到右下为合成、指定主体的匹配、补光、投影。青色结构一致，黄色有分歧，橙色缺失，紫色超出，灰色其他物件。不要根据颜色猜测实际准确率。
+- 先看 subject.proxy.parts 的 shapeLocked、pins、pinBounds 和受光范围的 paintLocked。调整时只传要改的字段。用 adjust_proxy 的 pin 编辑部件，坐标按 pinBounds，正深度朝镜头。fixed=true 且位移均为零时可固定未变形的局部。改已有点用 pinIndex，移除用 removePin，均从 1 开始。手动修改优先，未经要求勿重置或移除。不得绕过保护。
+- 混合只发生在主体与模型重合区域。fusion 的 auto 按低频方向、邻域连续性和透明度选择大结构，细节随结构旋转。photo 沿用贴图，model 使用模型结构和贴图细节，manual 自定结构权重，mesh 使用原始模型法线。normals 在 auto 中为结构上限，在 manual 中为模型结构占比。detail 控制高频起伏，detailScale 控制分离尺度。spatial 控制入射位置，occlusion 是逐灯自身遮光。meshDepth 是机位遮挡，向外投影由 set_shadow 控制。切勿因方向分歧就改动投影。
+- 确认要修改的区域后，用 paint_proxy_mask 按 subject 裁片坐标绘制。photo 在局部优先贴图并减弱空间位置和自身遮光，model 优先模型结构，reset 擦除局部笔迹。保留原图颜色和已有光影。需要核对时申请相应预览。与创作者交接时说明哪些修改可以在视口继续调整，未验证的效果不要声称已验证。
+- 有现成 Tripo 时也可用 add_proxy_part 给单个主体补方块、圆柱、球体或圆锥，按回执里的 part 用 adjust_proxy 调位置和比例。partCast、partShade、partBlock 分别控制部件外投影、提供受光结构、提供自身遮光和机位深度。仍受主体总开关约束。只补影时可关闭后两项。
+- 只有明确要求才用 repair_proxy。trim 沿绑定视角穿透隐藏三角面，restore 恢复隐藏，split 拆成能单独调节的部件。没有自动补面。申请本机采用前说明影响范围，已有手修和锁定部件不得覆盖。外部 GLB 回装按原工作坐标替换单一部件，保留旧版，禁止自动重拟合。

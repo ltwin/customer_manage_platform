@@ -295,6 +295,7 @@ test('NB3 建模补图只上传一次当前 PNG，固定四视图指令，重发
   const png =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4//8/AwAI/AL+l+2QZAAAAABJRU5ErkJggg=='
   const calls: string[] = []
+  const prompts: { prompt: string; imageUrls: string[] }[] = []
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     const path = new URL(url).pathname
     calls.push(path)
@@ -304,7 +305,8 @@ test('NB3 建模补图只上传一次当前 PNG，固定四视图指令，重发
       const input = JSON.parse(String(init.body))
       assert.equal(input.resolution, '2K')
       assert.equal(input.aspectRatio, '1:1')
-      assert.deepEqual(input.imageUrls, ['https://mock.runninghub.ai/cutout'])
+      prompts.push(input)
+      if (prompts.length === 1) assert.deepEqual(input.imageUrls, ['https://mock.runninghub.ai/cutout'])
       assert.equal(input.maskUrl, undefined)
       assert.match(input.prompt, /Top left front.*bottom right right profile/)
       assert.doesNotMatch(input.prompt, /不应转发/)
@@ -335,6 +337,9 @@ test('NB3 建模补图只上传一次当前 PNG，固定四视图指令，重发
   for (const change of [
     { references: [{}] },
     { maskImageDataUrl: png },
+    { viewNotes: '长'.repeat(601) },
+    { viewGuides: { angle: png } },
+    { viewGuides: { left: 42 } },
     { resolution: '1k' },
     { count: 2 },
     { modelId: 'nano-banana-pro' },
@@ -348,4 +353,17 @@ test('NB3 建模补图只上传一次当前 PNG，固定四视图指令，重发
   assert.equal(reply.status, 'done')
   assert.equal(calls.length, 3)
   assert.equal(reply.candidates.length, 1)
+  const guided = {
+    requestId: 'c'.repeat(36),
+    viewNotes: '不补桌面，保留右侧把手',
+    viewGuides: { left: png, back: png },
+  }
+  const result = await (await send(guided)).json()
+  assert.ok(result.jobId)
+  const receipt = await (await http(url + '/' + result.jobId)).json()
+  assert.equal(receipt.status, 'done')
+  assert.equal(prompts[1].imageUrls.length, 3)
+  assert.match(prompts[1].prompt, /Image 2 shows a left.*Image 3 shows a back.*保留右侧把手/)
+  assert.equal((await (await send(guided)).json()).jobId, result.jobId)
+  assert.equal(prompts.length, 2)
 })

@@ -36,6 +36,7 @@ import { surfaces } from './commands.ts'
 import { SceneReferences } from '../ReferenceTray.tsx'
 import { binding } from '../shot.ts'
 import type { ShotWorkspace } from '../vfxTypes.ts'
+import { ProxyInspector } from './proxy/Editor.tsx'
 import { SubjectShortcuts, SubjectPanel } from './subject/SubjectPanel.tsx'
 import { GroupLinks, GroupControls, LampStrength, Solo, CheckLights } from './LightControls.tsx'
 import { setLamp } from './subject/tools.ts'
@@ -641,7 +642,7 @@ export function Inspector({
     (c.subjectTab === 'assistant' || (c.entry?.image && subjects.length === 1))
   return (
     <div
-      key={(detail ? c.subjectTab : 'main') + c.selected.join(',')}
+      key={(c.work ? 'work' : detail ? c.subjectTab : 'main') + c.selected.join(',')}
       className="cc-scene-props-content cx cx-inspector"
       onPointerUp={(e) => {
         // Pointer controls give G/R/S back to the scene. Leave inputs used for
@@ -649,7 +650,9 @@ export function Inspector({
         if (e.target instanceof HTMLInputElement && ['checkbox', 'range'].includes(e.target.type)) c.focus()
       }}
     >
-      {detail ? (
+      {c.work ? (
+        <ProxyInspector c={c} />
+      ) : detail ? (
         <SubjectPanel c={c} ids={subjects} />
       ) : (
         <>
