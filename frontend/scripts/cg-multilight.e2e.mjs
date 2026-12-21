@@ -508,7 +508,9 @@ test('动态关联 · 只改主体主光，原位保留 2D 蒙版、透明度和
   const next = key(after).manifest_root_id
   assert.ok(next)
   assert.deepEqual(
-    after.map((l) => (l.id === key(before).id ? { ...l, manifest_root_id: original } : l)),
+    after.map((l) =>
+      l.id === key(before).id ? { ...l, manifest_root_id: original, demo_node: key(before).demo_node } : l,
+    ),
     before,
   )
   // Capture a fresh comparison after changing only the scene. Its left side must
@@ -534,7 +536,7 @@ test('动态关联 · 只改主体主光，原位保留 2D 蒙版、透明度和
   assert.deepEqual(key(redo).mask, key(before).mask)
 })
 
-test('动态关联 · 冻结、独立与按需同步互不越界，单独刷新保留冻结', async (t) => {
+test('动态关联 · 冻结、栅格化与按需同步互不越界，单独刷新保留冻结', async (t) => {
   const { page, props, click, side, layer, preview, output } = await studio(t)
   const control = (name) => page.getByLabel(name + ' · 联动方式', { exact: true })
   const close = () => click('关闭', page.getByRole('dialog', { name: '3D 图层联动' }))
@@ -547,8 +549,14 @@ test('动态关联 · 冻结、独立与按需同步互不越界，单独刷新�
   await click('图层联动 · ' + keyName)
   await click('管理关联')
   await control(keyName).selectOption('frozen')
-  await control(rimName).selectOption('independent')
-  await close()
+  await click('原地栅格化 · ' + rimName)
+  await click('切断关联并栅格化')
+  const detached = await published(
+    page,
+    (ls) => ls.some((l) => l.name === rimName && l.demo_node.type === 'raster'),
+    '断开场景',
+  )
+  assert.equal(root(before, rimName), root(detached, rimName))
   assert.equal(await layer(rimName).getByRole('button', { name: '回场景' }).count(), 0)
   await click('回场景', layer(keyName))
   await preview()
@@ -559,7 +567,7 @@ test('动态关联 · 冻结、独立与按需同步互不越界，单独刷新�
   await click('2D 合成')
   await done()
   await page.locator('.lk-access .lk-count').filter({ hasText: /^1$/ }).waitFor()
-  assert.deepEqual(await published(page, () => true, '冻结'), before)
+  assert.deepEqual(await published(page, () => true, '冻结'), detached)
   await click('3D 图层联动')
   await click('更新一次 · ' + keyName)
   await page.locator('.cc-scene-editor').waitFor({ state: 'detached' })
@@ -568,7 +576,7 @@ test('动态关联 · 冻结、独立与按需同步互不越界，单独刷新�
   await click('3D 图层联动')
   await click('管理关联')
   assert.equal(await control(keyName).inputValue(), 'frozen')
-  assert.equal(await control(rimName).inputValue(), 'independent')
+  assert.equal(await control(rimName).count(), 0)
   await control(keyName).selectOption('live')
   await close()
   await click('回场景', layer(keyName))
@@ -577,7 +585,7 @@ test('动态关联 · 冻结、独立与按需同步互不越界，单独刷新�
   await props.getByLabel('棚拍主光 · 受光强度').fill('20')
   await click('2D 合成')
   await done()
-  assert.deepEqual(await published(page, () => true, '按需'), frozen)
+  assert.equal(root(await published(page, () => true, '按需'), keyName), root(frozen, keyName))
   await page.locator('.lk-access .lk-count').filter({ hasText: /^1$/ }).waitFor()
   await click('3D 图层联动')
   await page.getByText('待同步 · 关联灯光').waitFor()
@@ -657,16 +665,39 @@ test('动态关联 · 直接绘制和锁定的补光受保护，其他图层正�
   await click('锁定图像像素')
   await layer(keyName).getByText(keyName, { exact: true }).click()
   await paintLine(page)
+  await click('原地栅格化…')
+  await click('取消')
+  assert.equal(root(await published(page, () => true, '取消'), keyName), root(initial, keyName))
+  await paintLine(page)
+  await click('原地栅格化…')
+  await click('切断关联并栅格化')
+  const converted = await published(
+    page,
+    (ls) => ls.some((l) => l.name === keyName && l.demo_node.type === 'raster'),
+    '原位转换',
+  )
+  assert.equal(root(converted, keyName), root(initial, keyName))
+  await page.keyboard.press('ControlOrMeta+z')
+  await published(
+    page,
+    (ls) => ls.some((l) => l.name === keyName && l.demo_node.type === 'renderPass'),
+    '撤销栅格化',
+  )
+  await layer(keyName).getByRole('button', { name: '回场景' }).waitFor()
+  await page.keyboard.press('ControlOrMeta+Shift+z')
+  await published(
+    page,
+    (ls) => ls.some((l) => l.name === keyName && l.demo_node.type === 'raster'),
+    '重做栅格化',
+  )
+  await paintLine(page)
   const before = await published(
     page,
     (ls) => root(ls, keyName) !== root(initial, keyName) && ls.find((l) => l.name === rimName)?.locked_pixels,
     '像素涂改',
   )
-  await click('图层联动 · ' + keyName)
-  await page.getByText('像素已手修').waitFor()
-  assert.ok(await page.getByRole('button', { name: '更新一次 · ' + keyName }).isDisabled())
-  await click('关闭', page.getByRole('dialog', { name: '3D 图层联动' }))
-  await click('回场景', layer(keyName))
+  assert.equal(await layer(keyName).getByRole('button', { name: '回场景' }).count(), 0)
+  await click('回场景', layer(rimName))
   await preview()
   await object('棚拍主光').click()
   await props.getByRole('slider', { name: '方位', exact: true }).fill('68')
@@ -685,6 +716,16 @@ test('动态关联 · 直接绘制和锁定的补光受保护，其他图层正�
       after.find((l) => l.name === name),
       before.find((l) => l.name === name),
     )
+  await click('重新渲染到新图层 · ' + keyName)
+  await click('渲染到新图层')
+  const added = await published(page, (ls) => ls.length === after.length + 1, '重渲染')
+  assert.deepEqual(
+    added.find((l) => l.name === keyName),
+    { ...before.find((l) => l.name === keyName), visible: false },
+  )
+  assert.equal(added.find((l) => l.name === keyName + ' · 新渲染')?.demo_node.type, 'renderPass')
+  await page.keyboard.press('ControlOrMeta+z')
+  assert.deepEqual(await published(page, (ls) => ls.length === after.length, '撤销重渲染'), after)
 })
 
 test('动态关联 · 自选照片原位提取，同源两个主体，停用和恢复一盏灯后保持身份', async (t) => {
@@ -874,4 +915,105 @@ test('旧候选 · 等待生成时继续手绘，独立置入仅增加一层，�
   assert.equal(jobs, 1)
   await page.keyboard.press('ControlOrMeta+z')
   assert.deepEqual(await published(page, (ls) => ls.length === painted.length, '撤销后保留画笔'), painted)
+})
+
+test('节点权限 · 蒙版可画，反相询问，普通复制保留来源，复制栅格化与上方绘画各自可撤销', async (t) => {
+  const { page, layer, click, output } = await studio(t)
+  await output('按灯光拆分')
+  await click('分层回传 2D')
+  const row = layer(keyName)
+  const key = (ls) => ls.find((l) => l.name === keyName)
+  await row.getByText(keyName, { exact: true }).click()
+  await click('添加图层蒙版')
+  const init = await published(page, (ls) => !!key(ls)?.mask, '蒙版')
+  await row.getByLabel('图层蒙版缩略图').click()
+  await page.keyboard.press('d')
+  await paintLine(page)
+  const base = await published(page, (ls) => !!key(ls).mask.manifest_root_id, '蒙版落笔')
+  assert.equal(key(base).manifest_root_id, key(init).manifest_root_id)
+  await row.getByText(keyName, { exact: true }).click()
+  await page.keyboard.press('ControlOrMeta+i')
+  const dialog = page.getByRole('dialog', { name: '编辑 3D 渲染图层' })
+  await dialog.waitFor()
+  assert.equal(await dialog.getByText('在上方新建绘画层').count(), 0)
+  await click('取消', dialog)
+  await page.keyboard.press('ControlOrMeta+j')
+  const dupe = await published(page, (ls) => ls.length === base.length + 1, '原生复制')
+  assert.deepEqual(dupe.find((l) => !base.some((b) => b.id === l.id)).demo_node, key(base).demo_node)
+  await page.keyboard.press('ControlOrMeta+z')
+  await published(page, (ls) => ls.length === base.length, '撤销复制')
+  await row.getByText(keyName, { exact: true }).click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.locator('.vf-header button:enabled').filter({ hasText: '范围' }).waitFor()
+  await page.keyboard.press('ControlOrMeta+j')
+  const sampled = await published(page, (ls) => ls.length === base.length + 1, '通过选区拷贝像素')
+  const sample = sampled.find((l) => !base.some((b) => b.id === l.id))
+  assert.ok(sample?.manifest_root_id)
+  assert.equal(sample.demo_node, undefined)
+  await page.keyboard.press('ControlOrMeta+z')
+  await published(page, (ls) => ls.length === base.length, '撤销像素采样')
+  await page.keyboard.press('ControlOrMeta+d')
+  await row.getByText(keyName, { exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '复制并栅格化' }).click()
+  const copied = await published(
+    page,
+    (ls) => ls.length === base.length + 1 && !key(ls).visible,
+    '复制栅格化',
+  )
+  const copy = copied.find((l) => l.demo_node?.type === 'raster')
+  assert.equal(copy.manifest_root_id, key(base).manifest_root_id)
+  assert.deepEqual(copy.mask, key(base).mask)
+  await page.keyboard.press('ControlOrMeta+z')
+  assert.deepEqual(await published(page, (ls) => ls.length === base.length, '撤销副本'), base)
+  await row.getByText(keyName, { exact: true }).click()
+  await paintLine(page)
+  await dialog.waitFor()
+  if (process.env.CG_REVIEW_DIR) await dialog.screenshot({ path: process.env.CG_REVIEW_DIR + '/paint.png' })
+  assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await click('在上方新建绘画层')
+  const added = await published(page, (ls) => ls.length === base.length + 1, '新建绘画层')
+  assert.deepEqual(key(added), key(base))
+  await paintLine(page)
+  await published(
+    page,
+    (ls) => ls.some((l) => l.name === keyName + ' · 手绘' && !!l.manifest_root_id),
+    '上层手绘',
+  )
+})
+test('节点权限 · 变换后的渲染层保留缩放和位置，更新只替换变换来源', async (t) => {
+  const { page, layer, click, output, preview, side, props } = await studio(t)
+  await output('按灯光拆分')
+  await click('分层回传 2D')
+  const row = layer(keyName)
+  const key = (ls) => ls.find((l) => l.name === keyName)
+  await row.getByText(keyName, { exact: true }).click()
+  await page.keyboard.press('Shift+t')
+  const scale = page.getByLabel('缩放百分比', { exact: true })
+  await scale.fill('73')
+  await scale.press('Enter')
+  await page.keyboard.press('Enter')
+  const before = key(await published(page, (ls) => !!key(ls)?.transform_source, '变换'))
+  assert.equal(before.transform_source.scale_x, 0.73)
+  await click('回场景', row)
+  await preview()
+  await side('主体受光')
+  await props.getByLabel('棚拍主光 · 受光强度').fill('32')
+  await click('2D 合成')
+  await click('更新图层')
+  const after = key(
+    await published(page, (ls) => key(ls)?.manifest_root_id !== before.manifest_root_id, '变换后同步'),
+  )
+  assert.deepEqual(after.transform_source, {
+    ...before.transform_source,
+    manifest_root_id: after.manifest_root_id,
+  })
+  assert.deepEqual(after.pixel_bounds, before.pixel_bounds)
+  assert.equal(after.offset_x, before.offset_x)
+  await page.keyboard.press('ControlOrMeta+z')
+  assert.deepEqual(
+    key(
+      await published(page, (ls) => key(ls)?.manifest_root_id === before.manifest_root_id, '撤销变换后同步'),
+    ),
+    before,
+  )
 })

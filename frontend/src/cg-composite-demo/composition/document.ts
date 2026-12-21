@@ -78,6 +78,7 @@ export type LayerPass = {
   key: string
 }
 export type CompositeResult = {
+  reissue?: { id: string; hide: boolean }
   // Optional acknowledgement from the native 2D transaction.
   settled?: (result: { ids: string[] } | { error: unknown }) => void
   sync?: { skipped: number; checked: number; unchanged: { id: string; receipt: PassReceipt }[] }
@@ -103,6 +104,10 @@ export type CompositionBridge = {
   compare?: (result: CompositeResult) => Promise<UpdateComparison>
   review?: (comparison: UpdateComparison) => void
   refresh?: string
+  reissue?: { id: string; hide: boolean; done?: CompositeResult['settled']; signal?: AbortSignal } & (
+    | { pass: PreviousPass; model?: never }
+    | { pass?: never; model: import('../vfxTypes.ts').GeometrySource; shadow: boolean }
+  )
   keepNative?: boolean
   focusPass?: string
   previousShadows?: number

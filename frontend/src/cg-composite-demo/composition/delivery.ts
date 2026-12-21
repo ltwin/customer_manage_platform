@@ -74,8 +74,6 @@ export function planDelivery(
       }
     }
     if (p.mode === 'frozen') result.issue = '「' + p.name + '」已冻结。请恢复联动或缩小范围。'
-    if (p.mode === 'independent')
-      result.issue = '「' + p.name + '」已独立。请先隐藏旧层或缩小范围，避免重复叠加。'
     if (p.locked) result.issue = '「' + p.name + '」已锁定，请先解锁或缩小更新范围。'
     if (p.edited) result.edited.push(p)
     result.replace.push(p)

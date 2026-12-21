@@ -39,7 +39,7 @@ function signature(value: unknown) {
     )
   })
 }
-export type LinkMode = 'live' | 'frozen' | 'independent'
+export type LinkMode = 'live' | 'frozen'
 export type Inputs = Record<string, string>
 export type PassReceipt = { inputs: Inputs; split: Split; digest: string; vacant?: boolean }
 export type PassDescriptor = Pick<PreviousPass, 'key' | 'shadow' | 'objectId' | 'channelId'>
@@ -332,7 +332,7 @@ export type UpdateItem = { pass: PreviousPass; inputs: Inputs; changes: string[]
 export function planUpdates(graph: PassGraph, previous: PreviousPass[]) {
   const items: UpdateItem[] = []
   for (const pass of previous) {
-    if (!pass.receipt || pass.mode === 'independent') continue
+    if (!pass.receipt) continue
     const { split, inputs: before } = pass.receipt
     const inputs = graph.inputs(pass, split)
     const changes = changedInputs(before, inputs)

@@ -12,7 +12,13 @@ export type ImageDocument = Omit<components['schemas']['CreativeImageDocument'],
 export type ImageState = Omit<components['schemas']['CreativeImageState'], 'layers'> & { layers: ImageLayer[] }
 export type ImageCanvas = components['schemas']['CreativeImageCanvas']
 export type ImageOrigin = components['schemas']['CreativeImageOrigin']
-export type ImageLayer = Omit<components['schemas']['CreativeImageLayer'], 'adjustment'> & { adjustment?: Adjustment }
+export type ImageLayer = Omit<components['schemas']['CreativeImageLayer'], 'adjustment'> & {
+  adjustment?: Adjustment
+  // Only the in-memory CG demo transport creates this field. Render data stays
+  // in its document registry. A raster's origin is history, never an input.
+  demo_node?: { type: 'renderPass'; source: string; frozen?: boolean; archived?: boolean }
+    | { type: 'raster'; origin: string }
+}
 export type ImageMask = components['schemas']['CreativeImageMask']
 export type ImageMaskProperties = components['schemas']['CreativeImageMaskProperties']
 export type ImageBounds = components['schemas']['CreativeImageBounds']

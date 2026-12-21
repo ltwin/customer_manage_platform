@@ -59,6 +59,7 @@ const descriptions: Record<string, string> = {
   select_region: '调整选区',
   edit_layer: '调整图层',
   set_layer_link: '设置图层联动',
+  prepare_layer: '准备图层',
   bind_reference: '更改设定图关联',
   make_candidate: '制作调光候选',
   review_candidate: '处理当前候选',
@@ -224,8 +225,20 @@ function detail(kit: Kit, call: Call, receipt = false) {
   const a = call.args
   if (call.tool === 'switch_view')
     return a.view === '3d' ? '进入 3D 合成，沿用当前画面。' : '返回 2D，保留原图层。'
+  if (call.tool === 'prepare_layer') {
+    const label = (
+      {
+        paint: '新建绘画层',
+        clip: '新建剪贴绘画层',
+        copy: '复制并栅格化，保留原渲染版本',
+        rasterize: '原地栅格化，切断场景关联。之后更新场景将跳过此层。',
+        reissue: '渲染到新图层' + (a.hide_original ? '，隐藏原层' : '，保留原层显示状态'),
+      } as Record<string, string>
+    )[String(a.action)]
+    return '「' + (kit.title?.(String(a.target)) ?? a.target) + '」 · ' + label
+  }
   if (call.tool === 'set_layer_link') {
-    const mode = a.mode === 'live' ? '动态关联' : a.mode === 'frozen' ? '冻结' : '独立'
+    const mode = a.mode === 'live' ? '动态关联' : '冻结'
     return '「' + (kit.title?.(String(a.target)) ?? a.target) + '」 · ' + mode
   }
   if (call.tool === 'set_render_engine')
@@ -740,7 +753,9 @@ export class EditorHost {
       tool === 'generate_proxy' ||
       tool === 'prepare_nb3_normal' ||
       (tool === 'make_candidate' && a.engine === 'nb3')
-    if (
+    if (tool === 'prepare_layer' && a.action === 'rasterize') {
+      await ask({ title: '原地栅格化？', detail: detail(kit, call), options: ['切断关联并栅格化'] })
+    } else if (
       !cloud &&
       tool !== 'export_artwork' &&
       tool !== 'apply_normal' &&

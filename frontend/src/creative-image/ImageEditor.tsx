@@ -885,6 +885,7 @@ export default function ImageEditor({
     }
   }, [canvasRevision, resetSelection, selection, sel.pending, sel.active, tool])
   const paint = useFill({
+    onRenderEdit: (id) => vfx.editContent(id, 'pixels'),
     tool,
     state: activeState,
     layer: activeLayer,
@@ -1696,6 +1697,7 @@ export default function ImageEditor({
     const session = sessionRef.current
     const gpu = compositorRef.current
     if (!session || !gpu || !activeLayer || isReadOnly || interactionLocked || sel.pending) return
+    if (activeLayer.demo_node?.type === 'renderPass') return vfx.editContent(activeLayer.id, 'pixels')
     const id = activeLayer.id
     const ops: ImageOperation[] = []
     setBusyAction('正在应用图层蒙版…')
@@ -2201,6 +2203,10 @@ export default function ImageEditor({
       return
     }
     const { render: picked } = plan
+    if (picked.some(l => l.demo_node?.type === 'renderPass')) {
+      setActionError('合并会删除渲染来源。请先在图层右键菜单中栅格化要合并的 3D 图层。')
+      return
+    }
     const guard = session.guardRender(picked.map(l => l.id))
     const staged:ImageOperation[]=[]
     setBusyAction('正在合并图层…')
@@ -2259,7 +2265,7 @@ export default function ImageEditor({
       })
       if (ops.length) {
         guard()
-        await session.commitOps({ label: '自由变换', ops, localEdit: true })
+        await session.commitOps({ label: '自由变换', ops, localEdit: true, contentWrite: 'transform' })
       }
       compositor.setTransformPreview(null)
       setTransformDraft(null)
@@ -2343,6 +2349,10 @@ export default function ImageEditor({
     const guard=session.guardRender(activeState.layers.map(l=>l.id))
     const ops: ImageOperation[] = canvasUnchanged ? [] : [resizeOp]
 
+    if (deleteCroppedPixels && activeState.layers.some(l => l.demo_node?.type === 'renderPass')) {
+      setActionError('请保留裁外像素，或先栅格化 3D 图层再删除裁外像素。')
+      return
+    }
     setBusyAction(deleteCroppedPixels ? '正在裁剪并清理画布外像素…' : '正在应用无损裁切…')
     try {
       if (deleteCroppedPixels && compositor && pool) {
@@ -2707,6 +2717,10 @@ export default function ImageEditor({
       }
       if (settings.opacity === 0 || settings.flow === 0 ||
           ((mode === 'burn' || mode === 'dodge') && settings.exposure === 0)) return false
+      if (!editingMask && layer.demo_node?.type === 'renderPass') {
+        vfx.editContent(layer.id, mode === 'brush' ? 'paint' : 'pixels')
+        return false
+      }
       if (!editingMask && layer.transform_source) {
         const key = JSON.stringify([documentID, layer.id, layer.transform_source])
         if (confirmedBake.current !== key) {
@@ -6213,6 +6227,7 @@ export default function ImageEditor({
             onCommitTransform={() => void commitTransform()}
             onCancelTransform={cancelTransform}
             vfxInspector={vfx.inspector}
+            editContent={vfxDemo ? vfx.editContent : undefined}
             linkControl={vfxDemo ? vfx.linkControl : undefined}
             vfxMetaByLayer={vfxDemo ? vfx.vfxMetaByLayer : undefined}
             activeSidecarPass={vfxDemo ? vfx.sidecarPass : undefined}

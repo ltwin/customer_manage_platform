@@ -1,18 +1,23 @@
-import type { LinkMode, PassReceipt } from './composition/passGraph.ts'
+import type { PassReceipt } from './composition/passGraph.ts'
 import type { Exif, Locks } from './camera/match.ts'
 import type { CompositionBridge } from './composition/document.ts'
 import type { DualLayerMasks } from './vfxCompositeMath.ts'
 export { DEMO_SCENE_OBJ, DEMO_DOC_ID, DEMO_SCENE_ID } from './demoIds.ts'
 
+export type GeometrySource = {
+  cameraId: string
+  sceneDocId: string
+  targetId?: string
+  selected?: string[]
+  scope: 'foreground' | 'all'
+  dofEnabled: boolean
+}
 export type VfxLayerCarrier =
-  | { kind: '3d-shadow'; linkedSubjectLayerId: string; pixelRoot?: string }
+  | { kind: '3d-shadow'; model: GeometrySource; linkedSubjectLayerId?: string; pixelRoot?: string }
   | {
       kind: 'composite'
       family: string
-      replacedBy?: readonly string[]
-      mode?: LinkMode
       receipt?: PassReceipt
-      versions?: { root: string; receipt: PassReceipt }[]
       shadow: boolean
       groupId?: string
       members?: string[]
@@ -40,14 +45,10 @@ export type VfxLayerCarrier =
       propName: string
       focalMm: number
       fStop: number
-      dofEnabled: boolean
-      scope: 'foreground' | 'all'
+      model: GeometrySource
       depthDataUrl: string
       normalDataUrl: string
-      targetId?: string
       shadowId?: string
-      sceneDocId: string
-      cameraId: string
     }
 
 export type VfxReferenceItem = {
@@ -95,6 +96,14 @@ export type Scene3DChannelAPayload = {
 }
 
 export type Scene3DChannelBPayload = {
+  selected?: string[]
+  reissue?: {
+    id: string
+    hide: boolean
+    shadow: boolean
+    revision?: string
+    done?: import('./composition/document.ts').CompositeResult['settled']
+  }
   target?: Target
   targetLayerId?: string | null
   layerName: string

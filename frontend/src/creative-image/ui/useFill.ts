@@ -18,6 +18,7 @@ import type { ImageSession } from '../state/session.ts'
 import type { TileWorkerPool } from '../workers/pool.ts'
 
 type Args = {
+  onRenderEdit?: (id: string) => void
   tool: ImageToolID
   state: ImageState | null
   layer: ImageLayer | null
@@ -60,6 +61,7 @@ function valid(line: GradientLine | null): line is GradientLine {
 }
 
 export function useFill({
+  onRenderEdit,
   state,
   layer,
   tool,
@@ -132,6 +134,10 @@ export function useFill({
     if (blocked || painting.current) return true
     const message = paintBlockReason(state?.layers ?? [], layer, mask, selection, copying)
     if (message) error(message)
+    if (!message && !copying && !mask && layer?.demo_node?.type === 'renderPass') {
+      onRenderEdit?.(layer.id)
+      return true
+    }
     return !!message
   }
   const commit = async (
@@ -264,6 +270,8 @@ export function useFill({
           ...latest,
           id,
           name: `图层 ${now.layers.length + 1}`,
+          // Selection copy samples a new raster, never a whole render pass.
+          demo_node: undefined,
           transform_source: undefined,
           mask: undefined,
           locked_position: false,

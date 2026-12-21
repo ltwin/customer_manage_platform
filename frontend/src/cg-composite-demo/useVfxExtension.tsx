@@ -2,15 +2,10 @@ import { useEditorKit } from './agent/host.ts'
 import { imageKit } from './agent/imageKit.ts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { layerAppearance, isLightPass } from './composition/delivery.ts'
+import { useLayerContent } from './composition/useLayerContent.tsx'
+import { clippingTop, editLabels, renderReplacement } from './composition/layerNodes.ts'
 import { LinkChip, LinkInspector, ComparisonSheet } from './composition/Links.tsx'
-import {
-  keepNativeLayers,
-  linkSummary,
-  linkedLayers,
-  commitLinkedLayers,
-  compareLinkedLayers,
-} from './composition/linkedLayers.ts'
-import type { LinkMode, Inspection } from './composition/passGraph.ts'
+import { keepNativeLayers, commitLinkedLayers, compareLinkedLayers } from './composition/linkedLayers.ts'
 import type { CompositeResult, CompositionBridge, UpdateComparison } from './composition/document.ts'
 import { Box, Columns2, ImagePlus, Layers, Scan, Plus, Link2, Eye, EyeOff, PencilLine } from 'lucide-react'
 import { generateLayerID, type ImageCanvas, type ImageLayer } from '../creative-image/api.ts'
@@ -54,7 +49,6 @@ import type {
   Scene3DChannelAPayload,
   Scene3DChannelBPayload,
   VfxLayerCarrier,
-  VfxSidecarPass,
 } from './vfxTypes.ts'
 
 export type VfxDemoBridge = {
@@ -197,8 +191,6 @@ export function useVfxExtension(args: HookArgs) {
   const [activeScheme, setActiveScheme] = useState<'c1' | 'c2' | 'blend'>('c1')
   const [compBrushActive, setCompBrushActive] = useState(false)
   const [compBrushTarget, setCompBrushTarget] = useState<'c1' | 'c2'>('c2')
-  const [vfxMetaByLayer, setVfxMetaByLayer] = useState<Record<string, VfxLayerCarrier>>({})
-  const [sidecarPass, setSidecarPass] = useState<VfxSidecarPass | null>(null)
   const previewCanvasRef = useRef<HTMLCanvasElement>(null)
   const maskOverlayRef = useRef<HTMLCanvasElement>(null)
   const blendMaskRef = useRef<HTMLCanvasElement | null>(null)
@@ -218,29 +210,35 @@ export function useVfxExtension(args: HookArgs) {
   // The initial blank document has no layers until its first read resolves.
   // Keep the two actions in their final positions throughout startup.
   const canEditFull = !holdout && !selection && !target.region && !(bridge?.blank && activeLayers.length <= 1)
-  const [linksOpen, setLinksOpen] = useState<string>()
-  const [syncNote, setSyncNote] = useState('')
-  useEffect(() => {
-    if (!syncNote) return
-    const timer = window.setTimeout(() => setSyncNote(''), 4600)
-    return () => window.clearTimeout(timer)
-  }, [syncNote])
-  const inspection = useRef<Inspection>({})
-  const links = enabled
-    ? linkedLayers(
-        activeLayers,
-        vfxMetaByLayer,
-        (a, b) => !!sessionRef.current?.samePixelRoot(a, b),
-        inspection.current,
-      )
-    : []
-  const { changed: changedLinks, ready: canRefresh } = linkSummary(links)
-  function setLinkMode(id: string, mode: LinkMode) {
-    setVfxMetaByLayer((prev) => {
-      const m = prev[id]
-      return m?.kind === 'composite' ? { ...prev, [id]: { ...m, mode } } : prev
-    })
-  }
+  const report = useCallback(
+    (e: unknown) => setFailure(e instanceof Error ? e.message : '处理失败，请重试'),
+    [setFailure],
+  )
+  const {
+    registry,
+    setRegistry,
+    vfxMetaByLayer,
+    sidecarPass,
+    setSidecarPass,
+    linksOpen,
+    setLinksOpen,
+    syncNote,
+    setSyncNote,
+    inspection,
+    links,
+    changedLinks,
+    canRefresh,
+    setLinkMode,
+    changeContent,
+    editContent,
+    reissueLayer,
+    contentSheet,
+  } = useLayerContent(args, {
+    busy,
+    setBusyCommit,
+    report,
+    openScene: (request) => enter3D(undefined, true, request?.id, request),
+  })
   const selectedMeta = args.selectedID ? vfxMetaByLayer[args.selectedID] : undefined
   const rerunnable = activeLayers
     .filter((l) => vfxMetaByLayer[l.id]?.kind === 'ai-insert')
@@ -255,10 +253,6 @@ export function useVfxExtension(args: HookArgs) {
           : []
       })
     : []
-  const report = useCallback(
-    (e: unknown) => setFailure(e instanceof Error ? e.message : '处理失败，请重试'),
-    [setFailure],
-  )
   const dualMasks = useMemo(() => {
     if (!enabled || !selection?.max || !width || !height) return null
     return buildDualLayerMasks({ width, height, selection, ringWidthPx: ring, holdout })
@@ -311,7 +305,12 @@ export function useVfxExtension(args: HookArgs) {
     [selection, executeSelection, activate, width, height],
   )
 
-  async function enter3D(layer?: { id: string; name: string }, preview = false, refresh?: string) {
+  async function enter3D(
+    layer?: { id: string; name: string },
+    preview = false,
+    refresh?: string,
+    reissue?: CompositionBridge['reissue'],
+  ) {
     if (!bridge || busy) return
     setBusyCommit(true)
     try {
@@ -326,17 +325,20 @@ export function useVfxExtension(args: HookArgs) {
             const m = vfxMetaByLayer[l.id]
             return m?.kind === 'composite' && (!prior || m.family === prior.family)
           })
-      const replace = previous.filter((p) => p.mode !== 'independent').map((p) => p.id)
+      const replace = previous.map((p) => p.id)
       const editingProp = layer && meta?.kind === '3d-prop' ? meta : undefined
-      const nativeIds =
-        layer && editingProp ? [layer.id, ...(editingProp.shadowId ? [editingProp.shadowId] : [])] : []
-      const omit = [...replace, ...nativeIds]
+      const partner = editingProp?.shadowId && vfxMetaByLayer[editingProp.shadowId]
+      // A plain duplicate of a body must not take ownership of its sibling's shadow.
+      const sibling =
+        editingProp?.shadowId &&
+        (!partner || (partner.kind === '3d-shadow' && partner.linkedSubjectLayerId === layer?.id))
+          ? editingProp.shadowId
+          : undefined
+      const nativeIds = layer && editingProp ? [layer.id, ...(sibling ? [sibling] : [])] : []
+      const omit = [...replace, ...nativeIds, ...(reissue ? [reissue.id] : [])]
       const snapshot = await args.capture(omit)
       const area = dualMasks ? areaOf(dualMasks.coreCanvas) : undefined
-      const sources = activeLayers.filter((l) => {
-        const m = vfxMetaByLayer[l.id]
-        return l.kind === 'pixel' && (m?.kind !== 'composite' || m.mode === 'independent')
-      })
+      const sources = activeLayers.filter((l) => l.kind === 'pixel' && l.demo_node?.type !== 'renderPass')
       setCompareEnabled(false)
       setSidecarPass(null)
       await bridge.onEnter3D(snapshot, prior ? undefined : layer, area, prompt, {
@@ -362,6 +364,7 @@ export function useVfxExtension(args: HookArgs) {
         focusPass: prior?.pass,
         previous,
         refresh,
+        reissue,
         previousLights: previous.filter((p) => isLightPass(p.key)).length,
         previousShadows: previous.filter((p) => p.shadow).length,
         replace,
@@ -369,7 +372,7 @@ export function useVfxExtension(args: HookArgs) {
         size: { width, height },
         preview: preview || !!(layer && prior),
         selection: dualMasks?.coreCanvas,
-        focusId: prior?.objectId ?? prior?.lightId ?? editingProp?.targetId,
+        focusId: reissue?.model?.targetId ?? prior?.objectId ?? prior?.lightId ?? editingProp?.model.targetId,
         layers: sources.map((l) => ({
           id: l.id,
           name: l.name,
@@ -393,6 +396,7 @@ export function useVfxExtension(args: HookArgs) {
         },
       })
     } catch (e) {
+      if (reissue) throw e
       report(e)
     } finally {
       setBusyCommit(false)
@@ -507,6 +511,7 @@ export function useVfxExtension(args: HookArgs) {
       const session = sessionRef.current
       if (!session || (!entries.length && !replaceIds.length)) return []
       setBusyCommit(true)
+      const roots: string[] = []
       try {
         let nextOrder = activeLayers.reduce((m, l) => Math.max(m, l.order), 1000)
         const preIds = entries.map(() => generateLayerID())
@@ -515,13 +520,16 @@ export function useVfxExtension(args: HookArgs) {
         for (let i = 0; i < entries.length; i++) {
           const entry = entries[i]!
           const { decoded, manifestID } = await stageBlobToManifest(entry.blob)
+          roots.push(manifestID)
           nextOrder += 100
           const layerId = preIds[i]!
           layersToAdd.push(pixelLayer(layerId, entry, nextOrder, { decoded, manifestID }))
           const meta = entry.meta(layerId, preIds)
-          if (meta.kind === '3d-prop' || meta.kind === '3d-shadow') meta.pixelRoot = manifestID
-          if (meta.kind === 'composite') {
+          if (meta.kind === '3d-prop' || meta.kind === '3d-shadow' || meta.kind === 'composite') {
+            layersToAdd[i]!.demo_node = { type: 'renderPass', source: layerId }
             meta.pixelRoot = manifestID
+          }
+          if (meta.kind === 'composite') {
             meta.appearance = layerAppearance(layersToAdd[i])
           }
           metasToSet[layerId] = meta
@@ -542,7 +550,17 @@ export function useVfxExtension(args: HookArgs) {
           }
         } else if (layersToAdd.length) ops.push({ op: 'add_layers', layers: layersToAdd })
         if (replaceIds.length)
-          ops.unshift({ op: 'update_layers', layers: replaceIds.map((id) => ({ id, visible: false })) })
+          ops.unshift({
+            op: 'update_layers',
+            layers: replaceIds.map((id) => {
+              const node = activeLayers.find((l) => l.id === id)?.demo_node
+              return {
+                id,
+                visible: false,
+                ...(node?.type === 'renderPass' && { demo_node: { ...node, archived: true } }),
+              }
+            }),
+          })
         if (
           expectedRevision &&
           !canAdopt(
@@ -553,25 +571,18 @@ export function useVfxExtension(args: HookArgs) {
         )
           throw new Error('写入期间画面已变化，已保留原稿，请重新核对')
         await session.commitOps({ label, ops })
-        setVfxMetaByLayer((prev) => {
-          const next = { ...prev, ...metasToSet }
-          // An archived layer may be shown for comparison. It becomes live
-          // again only if native undo removes the replacement batch.
-          if (preIds.length)
-            for (const id of replaceIds) {
-              const m = prev[id]
-              if (m?.kind === 'composite') next[id] = { ...m, replacedBy: preIds }
-            }
-          return next
-        })
+        setRegistry((prev) => ({ ...prev, ...metasToSet }))
         const topId = layersToAdd.at(-1)?.id
         if (topId) selectLayer(topId, false)
         return layersToAdd.map((l) => l.id)
+      } catch (error) {
+        session.discardStagedRoots(roots)
+        throw error
       } finally {
         setBusyCommit(false)
       }
     },
-    [sessionRef, activeLayers, stageBlobToManifest, selectLayer],
+    [sessionRef, activeLayers, stageBlobToManifest, selectLayer, setRegistry],
   )
 
   const applyUpdate = useCallback(
@@ -585,7 +596,7 @@ export function useVfxExtension(args: HookArgs) {
       const sync = result.sync
       void commitLinkedLayers(result, session, vfxMetaByLayer, stageBlobToManifest)
         .then(({ ids, updated }) => {
-          setVfxMetaByLayer((old) => ({ ...old, ...updated }))
+          setRegistry((old) => ({ ...old, ...updated }))
           const skipped = sync.skipped ? ' · ' + sync.skipped + ' 层保留原样' : ''
           setSyncNote((ids.length ? '已更新 ' + ids.length + ' 层' : '没有像素变化') + skipped)
           result.settled?.({ ids })
@@ -596,7 +607,7 @@ export function useVfxExtension(args: HookArgs) {
         })
         .finally(() => setBusyCommit(false))
     },
-    [sessionRef, vfxMetaByLayer, stageBlobToManifest, report],
+    [sessionRef, vfxMetaByLayer, stageBlobToManifest, report, setSyncNote, setRegistry],
   )
   const lastRender = useRef<CompositeResult | undefined>(undefined)
   useEffect(() => {
@@ -604,6 +615,44 @@ export function useVfxExtension(args: HookArgs) {
     if (!result || result === lastRender.current) return
     lastRender.current = result
     if (result.sync) return applyUpdate(result)
+    if (result.reissue) {
+      const { id, hide } = result.reissue
+      const original = activeLayers.find((l) => l.id === id)
+      const source = original?.demo_node
+      const m = source?.type === 'raster' && registry[source.origin]
+      const pass = result.layers[0]
+      if (!original || !m || m.kind !== 'composite' || !pass || pass.key !== m.pass || !pass.receipt) {
+        const error = Error('来源已变化，已保留原图层')
+        result.settled?.({ error })
+        report(error)
+        return
+      }
+      void commitLayersBatch(
+        editLabels.reissue,
+        [
+          {
+            name: original.name + ' · 新渲染',
+            blob: pass.blob,
+            blendMode: original.blend_mode,
+            opacity: original.opacity,
+            colorTag: original.color_tag,
+            meta: () => ({ ...m, receipt: pass.receipt }),
+          },
+        ],
+        result.revision,
+        hide ? [id] : [],
+        clippingTop(activeLayers, original),
+      )
+        .then((ids) => {
+          setSyncNote(hide ? '已创建关联图层，原像素层已隐藏' : '已创建关联图层，原像素保持不变')
+          result.settled?.({ ids })
+        })
+        .catch((error) => {
+          result.settled?.({ error })
+          report(error)
+        })
+      return
+    }
     const label = result.onlyShadows ? '更新阴影' : result.onlyLights ? '更新补光' : '合成场景'
     const old = vfxMetaByLayer[result.replace[0]]
     const family = old?.kind === 'composite' ? old.family : crypto.randomUUID()
@@ -662,6 +711,8 @@ export function useVfxExtension(args: HookArgs) {
       })
   }, [
     bridge?.incomingRender,
+    setSyncNote,
+    registry,
     applyUpdate,
     commitLayersBatch,
     report,
@@ -675,6 +726,7 @@ export function useVfxExtension(args: HookArgs) {
     const payload = bridge?.incomingChannelB
     if (!payload || lastProp.current === payload) return
     lastProp.current = payload
+    const staged: string[] = []
     void (async () => {
       const session = sessionRef.current
       if (!session) throw new Error('图像编辑器尚未准备好')
@@ -686,24 +738,54 @@ export function useVfxExtension(args: HookArgs) {
       const blob = await canvasToPngBlob(c)
       // Prepare the matching selection before writing. Pair it with the image
       // transaction so one undo restores pixels, shadow, and previous selection.
-      const projection = payload.target
-        ? applySelection(null, { width, height }, toSelection(c, width, height))
-        : null
-      const meta: VfxLayerCarrier = {
-        kind: '3d-prop',
-        propName: payload.propName,
-        focalMm: payload.focalMm,
-        fStop: payload.fStop,
-        dofEnabled: payload.dofEnabled,
+      const projection =
+        payload.target && !payload.reissue
+          ? applySelection(null, { width, height }, toSelection(c, width, height))
+          : null
+      const model = {
         scope: payload.scope,
-        depthDataUrl: payload.depthDataUrl,
-        normalDataUrl: payload.normalDataUrl,
+        dofEnabled: payload.dofEnabled,
         sceneDocId: payload.sceneDocId,
         cameraId: payload.cameraId,
         targetId: payload.target?.id,
+        selected: payload.selected,
+      }
+      const meta: VfxLayerCarrier = {
+        kind: '3d-prop',
+        model,
+        propName: payload.propName,
+        focalMm: payload.focalMm,
+        fStop: payload.fStop,
+        depthDataUrl: payload.depthDataUrl,
+        normalDataUrl: payload.normalDataUrl,
       }
       const shadow = newCanvas(width, height)
       if (payload.shadowCanvas) shadow.getContext('2d')!.drawImage(payload.shadowCanvas, 0, 0, width, height)
+      if (payload.reissue) {
+        const request = payload.reissue
+        const original = activeLayers.find((l) => l.id === request.id)
+        if (!original || original.demo_node?.type !== 'raster') throw Error('来源已变化，已保留原稿')
+        if (request.shadow && !areaOf(shadow)) throw Error('当前没有可见投影，已保留原稿')
+        const ids = await commitLayersBatch(
+          editLabels.reissue,
+          [
+            {
+              name: original.name + ' · 新渲染',
+              blob: request.shadow ? await canvasToPngBlob(shadow) : blob,
+              blendMode: original.blend_mode,
+              opacity: original.opacity,
+              colorTag: original.color_tag,
+              meta: () => (request.shadow ? { kind: '3d-shadow', model } : meta),
+            },
+          ],
+          request.revision,
+          request.hide ? [request.id] : [],
+          clippingTop(activeLayers, original),
+        )
+        request.done?.({ ids })
+        setSyncNote('已另存新渲染，保留原像素层')
+        return
+      }
       const id = payload.targetLayerId
       const old = id && vfxMetaByLayer[id]
       const existing = activeLayers.find((l) => l.id === id)
@@ -712,17 +794,19 @@ export function useVfxExtension(args: HookArgs) {
         const ops: ImageOperation[] = []
         const update = async (layer: string, bytes: Blob) => {
           const { decoded, manifestID } = await stageBlobToManifest(bytes)
-          if (layer === id) meta.pixelRoot = manifestID
-          else linked[layer] = { kind: '3d-shadow', linkedSubjectLayerId: id, pixelRoot: manifestID }
-          ops.push({
-            op: 'set_layer_pixels',
-            id: layer,
-            manifest_root_id: manifestID,
-            pixel_bounds: { x: 0, y: 0, ...decoded },
+          staged.push(manifestID)
+          const current = activeLayers.find((l) => l.id === layer)
+          if (!current || current.demo_node?.type !== 'renderPass') throw Error('来源已变化，保留原稿')
+          const source = crypto.randomUUID()
+          if (layer === id) linked[source] = { ...meta, pixelRoot: manifestID }
+          else linked[source] = { kind: '3d-shadow', model, linkedSubjectLayerId: id, pixelRoot: manifestID }
+          ops.push(renderReplacement(current, manifestID, decoded), {
+            op: 'update_layers',
+            layers: [{ id: layer, demo_node: { type: 'renderPass', source } }],
           })
         }
-        await update(id, blob)
-        if (old.shadowId && activeLayers.some((l) => l.id === old.shadowId)) {
+        const partner = old.shadowId && vfxMetaByLayer[old.shadowId]
+        if (old.shadowId && partner && partner.kind === '3d-shadow' && partner.linkedSubjectLayerId === id) {
           meta.shadowId = old.shadowId
           await update(old.shadowId, await canvasToPngBlob(shadow))
         } else if (payload.shadowCanvas) {
@@ -730,26 +814,34 @@ export function useVfxExtension(args: HookArgs) {
           // Insert the missing pass in the same undo step as the body update.
           const shadowId = generateLayerID()
           const pixels = await stageBlobToManifest(await canvasToPngBlob(shadow))
+          staged.push(pixels.manifestID)
           const layer = pixelLayer(
             shadowId,
             { name: payload.layerName + ' · 场景投影', blendMode: 'multiply' },
             0,
             pixels,
           )
+          layer.demo_node = { type: 'renderPass', source: shadowId }
           ops.push(insertLayer(activeLayers, existing, layer))
           meta.shadowId = shadowId
-          linked[shadowId] = { kind: '3d-shadow', linkedSubjectLayerId: id, pixelRoot: pixels.manifestID }
+          linked[shadowId] = {
+            kind: '3d-shadow',
+            model,
+            linkedSubjectLayerId: id,
+            pixelRoot: pixels.manifestID,
+          }
         }
+        await update(id, blob)
         const snap = session.snapshot()
         if (
           !revision ||
           !canAdopt(revision, snap.base?.revision, !!snap.pendingCount || !!session.pendingStrokes)
         ) {
-          session.discardStaged(ops)
           throw Error('图层已变化，保留手修，请重新检查')
         }
-        await session.commitOps({ label: '更新 3D 渲染 · ' + payload.layerName, ops })
-        setVfxMetaByLayer((prev) => ({ ...prev, ...linked, [id]: meta }))
+        await session.commitOps({ contentWrite: 'render', label: '更新 3D 渲染 · ' + payload.layerName, ops })
+        staged.length = 0
+        setRegistry((prev) => ({ ...prev, ...linked }))
         selectLayer(id, false)
       } else {
         const entries: Parameters<typeof commitLayersBatch>[1] = []
@@ -759,7 +851,7 @@ export function useVfxExtension(args: HookArgs) {
             blob: await canvasToPngBlob(shadow),
             blendMode: 'multiply',
             opacity: 1,
-            meta: (_id, ids) => ({ kind: '3d-shadow', linkedSubjectLayerId: ids[1]! }),
+            meta: (_id, ids) => ({ kind: '3d-shadow', model, linkedSubjectLayerId: ids[1]! }),
           })
         entries.push({
           name: payload.layerName,
@@ -782,11 +874,17 @@ export function useVfxExtension(args: HookArgs) {
         setOverlay(false)
       }
     })()
-      .catch(report)
+      .catch((error) => {
+        if (staged.length) sessionRef.current?.discardStagedRoots(staged)
+        payload.reissue?.done?.({ error })
+        report(error)
+      })
       .finally(() => setBusyCommit(false))
     setBusyCommit(true)
   }, [
     bridge?.incomingChannelB,
+    setRegistry,
+    setSyncNote,
     workspace,
     activate,
     selection,
@@ -1061,6 +1159,9 @@ export function useVfxExtension(args: HookArgs) {
           args,
           links,
           setLinkMode,
+          changeContent,
+          reissueLayer,
+          registry,
           aiLayers: rerunnable.map((l) => l.id),
           workspace,
           dualMasks,
@@ -1075,7 +1176,7 @@ export function useVfxExtension(args: HookArgs) {
             !!dualMasks && mask === committedGuide.current && target.guide?.silhouetteCanvas === mask,
           take,
           result,
-          busyCommit: busyCommit || !!comparison,
+          busyCommit: busyCommit || !!comparison || !!contentSheet,
           approval,
           running,
           stale,
@@ -1540,6 +1641,7 @@ export function useVfxExtension(args: HookArgs) {
           更新图层
         </button>
       )}
+      {contentSheet}
       {comparison && !bridge?.insideScene && (
         <ComparisonSheet
           comparison={comparison}
@@ -1555,7 +1657,8 @@ export function useVfxExtension(args: HookArgs) {
         <LinkInspector
           rows={links}
           focus={linksOpen}
-          setMode={setLinkMode}
+          setMode={(id, mode) => void setLinkMode(id, mode).catch(report)}
+          rasterize={(id) => editContent(id, 'rasterize')}
           disabled={!ready || busy}
           close={() => setLinksOpen(undefined)}
           refresh={(id) => {
@@ -1578,14 +1681,16 @@ export function useVfxExtension(args: HookArgs) {
     <div role="status" className="vf vf-row lk-note">
       <Link2 size={14} />
       <span>{syncNote}</span>
-      <button
-        onClick={() => {
-          setSyncNote('')
-          setLinksOpen('all')
-        }}
-      >
-        查看联动
-      </button>
+      {!!links.length && (
+        <button
+          onClick={() => {
+            setSyncNote('')
+            setLinksOpen('all')
+          }}
+        >
+          查看联动
+        </button>
+      )}
     </div>
   ) : sidecarPass ? (
     <div className="vf vf-banner">
@@ -1718,9 +1823,10 @@ export function useVfxExtension(args: HookArgs) {
     viewportDockSlot,
     inspector,
     vfxMetaByLayer,
+    editContent,
     linkControl: (id: string) => {
       const row = links.find((item) => item.id === id)
-      return row && row.mode !== 'independent' ? <LinkChip row={row} open={() => setLinksOpen(id)} /> : null
+      return row ? <LinkChip row={row} open={() => setLinksOpen(id)} /> : null
     },
     sidecarPass,
     setSidecarPass,
@@ -1732,16 +1838,17 @@ export function useVfxExtension(args: HookArgs) {
             const shadow = vfxMetaByLayer[id]
             if (shadow?.kind === '3d-shadow') {
               const subject = activeLayers.find((l) => l.id === shadow.linkedSubjectLayerId)
-              if (!subject) {
-                setFailure('关联的渲染层已移除，仍可从 3D 摆位进入场景')
+              const body = subject && vfxMetaByLayer[subject.id]
+              if (!subject || body?.kind !== '3d-prop' || body.shadowId !== id) {
+                void enter3D()
                 return
               }
               id = subject.id
               name = subject.name
             }
             const meta = vfxMetaByLayer[id]
-            if (meta?.kind === '3d-prop' && meta.targetId && workspace?.bindings[meta.targetId])
-              workspace.select(workspace.bindings[meta.targetId]!)
+            if (meta?.kind === '3d-prop' && meta.model.targetId && workspace?.bindings[meta.model.targetId])
+              workspace.select(workspace.bindings[meta.model.targetId]!)
             void enter3D({ id, name })
           },
   }

@@ -1,3 +1,4 @@
+import { assertContentWrite } from './contentPolicy.ts'
 import {
   TAB_SESSION_LOCK_PREFIX, localRaster, patchRaster, strokeRaster, localRoots, mapPixelRoots, trimPixelCache,
   type DeferredTransform, type TransformRenderer, type DraftCandidate, type ImportSource, type LocalPublisher, type LocalRaster, type LocalTile, type PixelDraft, type PixelDraftStore,
@@ -768,7 +769,7 @@ function compactPatch(cmd: PendingImageCommand): LayerPatch | null {
   const patch = op.layers[0]!
   const old = cmd.beforeState.layers.find((layer) => layer.id === patch.id)
   if (!old || old.locked_all || patch.locked_all !== undefined || patch.locked_position !== undefined ||
-      patch.adjustment || patch.mask_properties || patch.clipped !== undefined || patch.locked_pixels !== undefined ||
+      patch.demo_node || patch.adjustment || patch.mask_properties || patch.clipped !== undefined || patch.locked_pixels !== undefined ||
       patch.locked_transparency !== undefined ||
       (old.locked_position && (patch.offset_x !== undefined || patch.offset_y !== undefined))) return null
   const forward = { ...patch }
@@ -794,6 +795,7 @@ function foldPatch(cmd: PendingImageCommand, patch: LayerPatch): void {
 }
 
 type CommitArgs = {
+  contentWrite?: 'render' | 'transform'
   evidence?: StrokeEvidence
   label: string
   ops: ImageOperation[]
@@ -3010,6 +3012,7 @@ export class ImageSession {
     if (patch) cmd.ops = [{ op: 'update_layers', layers: [patch] }]
     let projected: ImageState
     try {
+      if (!args.historyEntry) assertContentWrite(this.projected.layers, cmd.ops, args.contentWrite)
       projected = applyImageOps(this.projected, cmd.ops)
       assertImageCapacity(projected)
     } catch (error) {

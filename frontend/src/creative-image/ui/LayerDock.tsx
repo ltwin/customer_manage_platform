@@ -334,6 +334,7 @@ export function LayerDock({
   onCommitTransform,
   onCancelTransform,
   vfxMetaByLayer,
+  editContent,
   linkControl,
   activeSidecarPass,
   onToggleSidecarPass,
@@ -389,6 +390,7 @@ export function LayerDock({
   onCommitTransform: () => void
   onCancelTransform: () => void
   linkControl?: (id: string) => ReactNode
+  editContent?: (id:string, action:'paint'|'copy'|'rasterize'|'reissue', showChoices?:boolean) => void
   vfxMetaByLayer?: Readonly<Record<string, VfxLayerCarrier>>
   activeSidecarPass?: VfxSidecarPass | null
   onToggleSidecarPass?: (pass: VfxSidecarPass | null) => void
@@ -583,6 +585,17 @@ export function LayerDock({
     }
     const edit: LayerCommand[] = repaint ? [repaint] : []
     const structure: LayerCommand[] = []
+    const content: LayerCommand[] = []
+    if (active && !multi && editContent && active.demo_node) {
+      const disabled = activeLocked || active.locked_pixels || active.locked_transparency
+      if (active.demo_node.type === 'renderPass') {
+        content.push(
+          { label: '在上方绘制…', disabled, run: () => editContent(active.id, 'paint', true) },
+          { label: '复制并栅格化', disabled, run: () => editContent(active.id, 'copy') },
+          { label: '原地栅格化…', disabled, run: () => editContent(active.id, 'rasterize') },
+        )
+      } else content.push({ label: '重新渲染到新图层…', run: () => editContent(active.id, 'reissue') })
+    }
     if (active && !multi) {
       edit.push({ label: '重命名图层', disabled: activeLocked, run: () => {
         setEditingNameID(active.id)
@@ -609,7 +622,7 @@ export function LayerDock({
         { label: '新建图层…', shortcut: 'Ctrl+Shift+N', run: onOpenNewLayerDialog },
         { label: '置入图片…', run: onOpenPlaceImage },
       ],
-      edit, structure,
+      ...(content.length ? [content] : []), edit, structure,
       [
         { label: mergeLabel, shortcut: 'Ctrl+E', run: onMergeSelected, disabled: !canMerge, reason: mergeError ?? undefined },
         { label: '合并可见图层', shortcut: 'Ctrl+Shift+E', run: onMergeVisible, disabled: !!visibleError,
@@ -1061,7 +1074,14 @@ export function LayerDock({
                       <div style={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
                         <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{layer.name}</strong>
                         {vfxMeta?.kind === 'composite' && linkControl?.(layer.id)}
-                        {((vfxMeta?.kind === 'composite' && vfxMeta.mode !== 'independent') || vfxMeta?.kind === '3d-shadow') && (
+                        {layer.demo_node?.type === 'raster' && editContent && (
+                          <button type="button" className="vfx-layer-chip lk-raster" title="已栅格化 · 重新渲染到新图层"
+                            aria-label={'重新渲染到新图层 · ' + layer.name}
+                            onClick={e => {e.stopPropagation(); editContent(layer.id, 'reissue')}}>像素</button>
+                        )}
+                        {layer.demo_node?.type === 'renderPass' && layer.demo_node.archived ? (
+                          <span className="vfx-layer-chip is-dashed" title="已另存新版，此版本不再更新。右键可栅格化。">旧版</span>
+                        ) : (vfxMeta?.kind === 'composite' || vfxMeta?.kind === '3d-shadow') && (
                           <button type="button" className="vfx-layer-chip is-3d" disabled={!onReedit3DLayer}
                             title="回到统一 3D 场景，定位关联物件并继续调整"
                             onClick={(e) => { e.stopPropagation(); onReedit3DLayer?.(layer.id, layer.name) }}>

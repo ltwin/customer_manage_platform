@@ -117,7 +117,7 @@ func toolInView(name, view string) bool {
 	switch name {
 	case "switch_view", "bind_reference":
 		return true
-	case "select_region", "place_image", "set_layer_link", "edit_layer", "make_candidate", "review_candidate", "export_artwork":
+	case "select_region", "place_image", "set_layer_link", "prepare_layer", "edit_layer", "make_candidate", "review_candidate", "export_artwork":
 		return view == "2d"
 	default:
 		return view == "3d"

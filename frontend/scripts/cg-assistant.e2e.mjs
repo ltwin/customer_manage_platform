@@ -324,6 +324,50 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
     assert.equal(uploadRequests.length, 0)
   })
 
+  await t.test('助手按节点能力创建手绘层，原地栅格化需单独确认，另存新渲染不会接管像素', async () => {
+    await fresh([bottle])
+    const subject = (ctx) => ctx.scene.objects.find((o) => o.subject).id
+    let original, retouch
+    const state = driver.setup('图层转换完成', [
+      read,
+      threeD,
+      write('add_element', { source: 'reference', target: 'r1', placement: 'free' }),
+      read,
+      write('set_light', (ctx) => ({ subject: subject(ctx), light: ctx.scene.emitting[0].id, lit: true })),
+      write('set_normals', (ctx) => ({ subject: subject(ctx), source: 'silhouette' })),
+      write('render_layers', { passes: 'lights', split: 'light' }),
+      read,
+      write('prepare_layer', (ctx) => {
+        original = ctx.image.sceneLinks[0].layer
+        return { target: original, action: 'paint' }
+      }),
+      read,
+      write('prepare_layer', (ctx) => {
+        retouch = ctx.image.selected
+        return { target: original, action: 'rasterize' }
+      }),
+      read,
+      write('prepare_layer', () => ({ target: original, action: 'reissue', hide_original: true })),
+      read,
+    ])
+    await send('补光上方增加手绘层，再把补光原地栅格化。最后从场景另存一层补光，隐藏像素版。')
+    await permit()
+    await click('切断关联并栅格化')
+    await done(state)
+    const pixel = state.image.layers.find((l) => l.id === original)
+    assert.equal(pixel.node, 'raster')
+    assert.equal(pixel.canReissue, true)
+    assert.equal(pixel.canPaint, true)
+    assert.equal(pixel.visible, false)
+    assert.equal(state.image.layers.find((l) => l.id === retouch).canPaint, true)
+    assert.ok(!state.image.sceneLinks.some((l) => l.layer === original))
+    const freshLayer = state.image.layers.find((l) => l.id === state.image.selected)
+    assert.equal(freshLayer.node, 'renderPass')
+    assert.equal(freshLayer.canPaint, false)
+    assert.ok(state.image.sceneLinks.some((l) => l.layer === freshLayer.id))
+    assert.equal(uploadRequests.length, 0)
+  })
+
   await t.test('助手建立灯组、单灯保护、独看和指定主体的分组回传，不触发外发', async () => {
     await fresh([bottle])
     const item = (ctx) => ctx.scene.objects.find((o) => o.subject).id

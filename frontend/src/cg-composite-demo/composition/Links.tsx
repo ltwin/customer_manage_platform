@@ -9,19 +9,17 @@ import { canSync, type LinkMode } from './passGraph.ts'
 import type { CompositionTools } from './useComposition.ts'
 import './links.css'
 
-const modes = { live: '已关联', frozen: '冻结', independent: '解除关联' }
+const modes = { live: '已关联', frozen: '冻结' }
 export function LinkChip({ row, open }: { row: PreviousPass; open: () => void }) {
   const mode = row.mode ?? 'live'
   const Icon =
-    mode === 'independent'
-      ? Unlink2
-      : mode === 'frozen'
-        ? Snowflake
-        : row.protection || row.locked || row.issue
-          ? CirclePause
-          : row.pending?.length
-            ? RefreshCw
-            : Link2
+    mode === 'frozen'
+      ? Snowflake
+      : row.protection || row.locked || row.issue
+        ? CirclePause
+        : row.pending?.length
+          ? RefreshCw
+          : Link2
   return (
     <button
       type="button"
@@ -104,6 +102,7 @@ export function LinkInspector({
   rows,
   focus,
   setMode,
+  rasterize,
   refresh,
   close,
   disabled,
@@ -113,15 +112,14 @@ export function LinkInspector({
   disabled: boolean
   close: () => void
   setMode: (id: string, mode: LinkMode) => void
+  rasterize: (id: string) => void
   refresh: (id: string) => void
 }) {
   const host = useContext(EditorContext)
   const [advanced, setAdvanced] = useState(false)
   const { needRebuild, ready, changed } = linkSummary(rows)
   const priority = (row: PreviousPass) => (row.id === focus ? 2 : row.pending?.length ? 1 : 0)
-  const ordered = rows
-    .filter((row) => advanced || row.mode !== 'independent')
-    .sort((a, b) => priority(b) - priority(a))
+  const ordered = [...rows].sort((a, b) => priority(b) - priority(a))
   return (
     <Sheet title="3D 图层联动" close={close}>
       <div className="lk-summary">
@@ -138,33 +136,32 @@ export function LinkInspector({
           管理关联
         </button>
       </div>
-      {!ordered.length && <p>所有图层均已解除关联。展开「管理关联」可重新关联。</p>}
+      {!ordered.length && <p>当前没有可管理的场景图层。</p>}
       <div className="lk-table">
         {ordered.map((row) => {
           const mode = row.mode ?? 'live'
           const stop = row.locked ? '图层已锁定' : (row.protection ?? row.issue)
           const reason = row.pending?.join('、')
           const hint =
-            mode === 'independent'
-              ? '已解除联动，保留当前像素'
-              : (stop ??
-                (reason
-                  ? (mode === 'frozen' ? '已冻结' : '待同步') + ' · ' + reason
-                  : mode === 'frozen'
-                    ? '保持当前版本，可单独更新'
-                    : row.receipt?.vacant
-                      ? '当前无贡献，等待恢复'
-                      : '已关联'))
+            stop ??
+            (reason
+              ? (mode === 'frozen' ? '已冻结' : '待同步') + ' · ' + reason
+              : mode === 'frozen'
+                ? '保持当前版本，可单独更新'
+                : row.receipt?.vacant
+                  ? '当前无贡献，等待恢复'
+                  : '已关联')
           return (
             <div className={'lk-entry' + (row.id === focus ? ' current' : '')} key={row.id}>
               <div>
                 <b title={row.name}>{row.name}</b>
-                <small title={hint} className={(stop || reason) && mode !== 'independent' ? 'warning' : ''}>
+                <small title={hint} className={stop || reason ? 'warning' : ''}>
                   {hint}
                 </small>
               </div>
               {advanced && (
                 <select
+                  disabled={disabled || row.locked}
                   value={mode}
                   aria-label={row.name + ' · 联动方式'}
                   onChange={(ev) => setMode(row.id, ev.target.value as LinkMode)}
@@ -176,9 +173,19 @@ export function LinkInspector({
                   ))}
                 </select>
               )}
+              {advanced && (
+                <button
+                  disabled={disabled || row.locked}
+                  title="原地栅格化…"
+                  aria-label={'原地栅格化 · ' + row.name}
+                  onClick={() => rasterize(row.id)}
+                >
+                  <Unlink2 size={13} />
+                </button>
+              )}
               <button
                 aria-label={'更新一次 · ' + row.name}
-                disabled={disabled || !reason || needRebuild || mode === 'independent' || !!stop}
+                disabled={disabled || !reason || needRebuild || !!stop}
                 title="仅刷新这一层，保留当前联动方式"
                 onClick={() => refresh(row.id)}
               >

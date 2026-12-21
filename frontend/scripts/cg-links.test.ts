@@ -21,6 +21,17 @@ import {
   linkSummary,
   linkedLayers,
 } from '../src/cg-composite-demo/composition/linkedLayers.ts'
+import { assertContentWrite } from '../src/creative-image/state/contentPolicy.ts'
+import { applyImageOps, type ImageOperation } from '../src/creative-image/state/apply.ts'
+import { buildInverseOps } from '../src/creative-image/state/undo.ts'
+import {
+  activeCarriers,
+  canReissue,
+  contentType,
+  planContentEdit,
+  renderReplacement,
+} from '../src/cg-composite-demo/composition/layerNodes.ts'
+import type { ImageState } from '../src/creative-image/api.ts'
 import type { ImageLayer } from '../src/creative-image/api.ts'
 import type { VfxLayerCarrier } from '../src/cg-composite-demo/vfxTypes.ts'
 
@@ -119,14 +130,16 @@ test('关联 · 历史图层按自己的输出档位分析，局部保护、灯�
     passes.map((p) => p.id),
   )
 })
-test('关联 · 锁定、手修、冻结和独立受保护，源图层变化不阻止使用已提取快照', () => {
+test('关联 · 锁定、手修和冻结受保护，源图层变化不阻止使用已提取快照', () => {
   const { doc, id, key, graph, passes, prop, main, rim, shade } = shot()
   key.light!.intensity += 1
   prop.locked = true
   main.protection = '像素已手修'
-  rim.mode = 'independent'
   shade.mode = 'frozen'
-  const result = planUpdates(graph(), passes)
+  const result = planUpdates(
+    graph(),
+    passes.filter((p) => p !== rim),
+  )
   assert.equal(result.length, 4)
   assert.equal(result.filter(canSync).length, 0)
   assert.equal(result.find((r) => r.pass === prop)?.blocked, '图层已锁定')
@@ -139,7 +152,8 @@ test('关联 · 锁定、手修、冻结和独立受保护，源图层变化不�
 })
 test('关联 · 原生撤销、重做后按像素版本找到来源，不把蒙版与不透明度当成像素改动', () => {
   const { main, rim } = shot()
-  const layer = {
+  const layer: ImageLayer = {
+    demo_node: { type: 'renderPass', source: 'old' },
     id: 'test',
     name: '产品',
     visible: true,
@@ -148,7 +162,7 @@ test('关联 · 原生撤销、重做后按像素版本找到来源，不把蒙�
     manifest_root_id: 'old',
   } as ImageLayer
   const meta: Record<string, VfxLayerCarrier> = {
-    test: {
+    new: {
       kind: 'composite',
       pass: 'p',
       family: 'f',
@@ -156,18 +170,26 @@ test('关联 · 原生撤销、重做后按像素版本找到来源，不把蒙�
       appearance: 'init',
       pixelRoot: 'new',
       receipt: main.receipt,
-      versions: [{ root: 'old', receipt: rim.receipt! }],
+    },
+    old: {
+      kind: 'composite',
+      pass: 'p',
+      family: 'f',
+      shadow: false,
+      pixelRoot: 'old',
+      receipt: rim.receipt,
     },
   }
-  const read = () => linkedLayers([layer], meta, (a, b) => a === b)[0]
+  const read = () => linkedLayers([layer], activeCarriers([layer], meta), (a, b) => a === b)[0]
   assert.equal(read().receipt, rim.receipt)
   assert.equal(read().protection, undefined)
   layer.manifest_root_id = 'paint'
   assert.ok(read().protection)
+  layer.demo_node = { type: 'renderPass', source: 'new' }
   layer.manifest_root_id = 'new'
   assert.equal(read().receipt, main.receipt)
   layer.offset_x = 20
-  assert.ok(read().protection)
+  assert.equal(read().protection, undefined)
 })
 
 test('关联 · 组内关灯可以更新，跨组调整时原位更新避免重复叠光', () => {
@@ -203,6 +225,8 @@ test('单件渲染 · 检查本体、阴影像素及上层组锁，保留独立�
   assert.equal(protect(), true)
   layers[1].manifest_root_id = 'b'
   layers[0].offset_x = 4
+  assert.equal(protect(), false)
+  layers[1].demo_node = { type: 'raster', origin: 'shadow' }
   assert.equal(protect(), true)
 })
 
@@ -210,7 +234,12 @@ test('场景变动与可写范围独立，撤销后重新依据输入判断是�
   const { main } = shot()
   const before = main.receipt!.inputs
   const current = { ...before, 渲染引擎: 'realtime_gi' }
-  const layer = { id: 'body', visible: true, manifest_root_id: 'a' } as ImageLayer
+  const layer = {
+    id: 'body',
+    visible: true,
+    manifest_root_id: 'a',
+    demo_node: { type: 'renderPass', source: 'body' },
+  } as ImageLayer
   const meta = {
     body: {
       kind: 'composite',
@@ -234,8 +263,20 @@ test('场景变动与可写范围独立，撤销后重新依据输入判断是�
 
 test('重新分层后，显示旧版对比不会重复参与联动，撤销新版可恢复旧版关联', () => {
   const { main } = shot()
-  const older = { id: 'older', name: '旧版', visible: true, manifest_root_id: 'a' } as ImageLayer
-  const newer = { ...older, id: 'newer', name: '新版', manifest_root_id: 'b' }
+  const older = {
+    id: 'older',
+    name: '旧版',
+    visible: true,
+    manifest_root_id: 'a',
+    demo_node: { type: 'renderPass', source: 'older', archived: true },
+  } as ImageLayer
+  const newer: ImageLayer = {
+    ...older,
+    id: 'newer',
+    name: '新版',
+    manifest_root_id: 'b',
+    demo_node: { type: 'renderPass', source: 'newer' },
+  }
   const m = {
     kind: 'composite' as const,
     pass: 'p',
@@ -244,13 +285,132 @@ test('重新分层后，显示旧版对比不会重复参与联动，撤销新�
     pixelRoot: 'a',
     receipt: main.receipt,
   }
-  const meta = { older: { ...m, replacedBy: ['newer'] }, newer: { ...m, pixelRoot: 'b' } }
+  const meta = { older: m, newer: { ...m, pixelRoot: 'b' } }
   assert.deepEqual(
     linkedLayers([older, newer], meta, (a, b) => a === b).map((l) => l.id),
     ['newer'],
   )
+  older.demo_node = { type: 'renderPass', source: 'older' }
   assert.deepEqual(
     linkedLayers([older], meta, (a, b) => a === b).map((l) => l.id),
     ['older'],
   )
+})
+
+const render: ImageLayer = {
+  id: 'render',
+  kind: 'pixel',
+  name: '玻璃',
+  demo_node: { type: 'renderPass', source: 'scene-output' },
+  manifest_root_id: 'root',
+  pixel_bounds: { x: 0, y: 0, width: 240, height: 160 },
+  parent_id: null,
+  order: 4,
+  offset_x: 12,
+  offset_y: 9,
+  opacity: 0.65,
+  blend_mode: 'multiply',
+  visible: true,
+  color_tag: 'blue',
+  locked_all: false,
+  locked_position: false,
+  fill_opacity: 1,
+  mask: { enabled: true, density: 1, default_fill: 'white', feather: 0 },
+}
+test('写入权限 · 所有渲染缓存拒绝直接改画、重绘和合并，允许蒙版和非破坏变换', () => {
+  const pixels = renderReplacement(render, 'replacement', render.pixel_bounds)
+  const mask: ImageOperation = { op: 'set_mask_pixels', id: render.id, manifest_root_id: 'mask' }
+  assert.throws(() => assertContentWrite([render], [mask, pixels]), /栅格化/)
+  assert.throws(() => assertContentWrite([render], [pixels], 'transform'), /栅格化/)
+  assert.throws(
+    () => assertContentWrite([render], [{ op: 'merge_layers', ids: [render.id], layer: render }]),
+    /栅格化/,
+  )
+  assert.throws(
+    () =>
+      assertContentWrite(
+        [render],
+        [{ op: 'repaint_layer', id: render.id, params: {}, manifest_root_id: 'x' }],
+      ),
+    /栅格化/,
+  )
+  assert.doesNotThrow(() =>
+    assertContentWrite([render], [mask, { op: 'update_layers', layers: [{ id: render.id, opacity: 0.1 }] }]),
+  )
+  assert.doesNotThrow(() => assertContentWrite([render], [pixels], 'render'))
+  const affine = {
+    ...render,
+    transform_source: {
+      pixel_bounds: render.pixel_bounds,
+      manifest_root_id: 'root',
+      rotation_rad: 0.2,
+      scale_x: 0.9,
+      scale_y: 0.9,
+    },
+  }
+  const result = renderReplacement(affine, 'new', render.pixel_bounds)
+  assert.equal(result.op, 'set_layer_pixels')
+  assert.deepEqual(result.transform_source, { ...affine.transform_source, manifest_root_id: 'new' })
+  assert.throws(() => renderReplacement(affine, 'new', { width: 2, height: 2 }), /尺寸/)
+})
+test('节点 · 复制保留链接，栅格化只保留来源，撤销一次恢复关联和图层属性', () => {
+  const { main } = shot()
+  const registry = {
+    'scene-output': {
+      kind: 'composite' as const,
+      pass: 'object',
+      family: 'a',
+      shadow: false,
+      pixelRoot: 'root',
+      receipt: main.receipt,
+    },
+  }
+  const state = {
+    schema_version: 1,
+    layers: [render],
+    canvas: { width: 240, height: 160, ppi: 72 },
+  } as ImageState
+  const rows = (ls: ImageLayer[]) => linkedLayers(ls, activeCarriers(ls, registry), (a, b) => a === b)
+  const dup = applyImageOps(state, [
+    { op: 'duplicate_layers', layers: [{ source_id: 'render', id: 'dup', order: 9, parent_id: null }] },
+  ])
+  assert.equal(rows(dup.layers).length, 2)
+  for (const action of ['paint', 'clip', 'rasterize', 'copy'] as const) {
+    const { ops, id } = planContentEdit(dup.layers, 'dup', action, 'new')
+    const next = applyImageOps(dup, ops)
+    const target = next.layers.find((l) => l.id === id)!
+    assert.equal(contentType(target), 'raster')
+    assert.deepEqual(next.layers[0], render)
+    assert.equal(rows(next.layers).length, action === 'paint' || action === 'clip' ? 2 : 1)
+    if (action === 'paint' || action === 'clip') {
+      assert.equal(target.clipped, action === 'clip')
+      assert.equal(target.manifest_root_id, undefined)
+    } else {
+      assert.equal(target.id, action === 'copy' ? 'new' : 'dup')
+      assert.equal(canReissue(target, registry), true)
+      assert.equal(target.manifest_root_id, render.manifest_root_id)
+      assert.deepEqual(target.mask, render.mask)
+      assert.throws(
+        () => assertContentWrite([target], [renderReplacement(target, 'new', render.pixel_bounds)], 'render'),
+        /解除/,
+      )
+    }
+    const inverse = buildInverseOps(dup, ops)!
+    assert.deepEqual(applyImageOps(next, inverse.inverseOps), dup)
+  }
+})
+test('节点 · 父组上锁拒绝栅格化，复制剪贴基底保留原剪贴栈', () => {
+  const locked = { ...render, id: 'g', kind: 'group' as const, locked_all: true }
+  assert.throws(
+    () => planContentEdit([locked, { ...render, parent_id: 'g' }], render.id, 'rasterize', 'new'),
+    /锁定/,
+  )
+  const ls = [render, { ...render, id: 'clip', order: 9, clipped: true }]
+  const copy = planContentEdit(ls, render.id, 'copy', 'new')
+  assert.equal(copy.hidden, true)
+  assert.equal(copy.ops.length, 1)
+  const op = copy.ops[0]
+  assert.equal(op.op, 'add_layers')
+  assert.equal(op.layers[0].visible, false)
+  assert.ok(op.layers[0].order > ls[1].order)
 })

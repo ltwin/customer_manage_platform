@@ -32,7 +32,7 @@ description: 漫展场照半合成、摄影后期、商品与多主体合成。�
 
 ## 已有作品的联动
 
-- sceneLinks 只描述明确关联的渲染通道。switch_view 不更新画面。仅改场景、检查效果、同步到成片是三件事，按创作者要求执行。同步和审片细节见 references/light.md。
+- sceneLinks 只描述明确关联的渲染通道。switch_view 不更新画面。仅改场景、检查效果、同步到成片是三件事，按创作者要求执行。renderPass 不能直接手绘。优先在新层上改稿。仅明确要求断开关联才原地栅格化。同步、手绘和另存新渲染见 references/light.md。
 - 需要核对时，在 3D 看 view_artwork 的 update，左为现有 2D 成片，右为更新预览，包含手绘与补片。仅检查不回写。普通图层和 independentPatches 不随场景变化失效，勿凭图层名、位置或生成历史推断必须返工。
 - 原稿在生成期间改变时，通过 candidate 核对新画面上的候选。按 candidate.actions 操作。明确获准后用 insert 仅新增一层。未获准则保留候选，不重发生成。
 

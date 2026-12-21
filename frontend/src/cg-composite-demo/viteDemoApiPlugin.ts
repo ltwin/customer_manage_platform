@@ -210,7 +210,8 @@ function applyOperations(state: AnyObj, ops: AnyObj[], nextRev: string, unitRevs
       if (target) {
         target.manifest_root_id = op.manifest_root_id
         if (op.pixel_bounds) target.pixel_bounds = clone(op.pixel_bounds)
-        if (op.transform_source !== undefined) target.transform_source = clone(op.transform_source)
+        if (op.transform_source) target.transform_source = clone(op.transform_source)
+        else delete target.transform_source
         changed.add(`layer:${target.id}`)
         changed.add(`layer:${target.id}:pixels`)
       }

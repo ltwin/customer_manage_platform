@@ -20,6 +20,7 @@ export async function refreshLayers(
   items: UpdateItem[],
   render: (split: Split, keys: Set<string>) => Frame | Promise<Frame>,
   check: () => void,
+  reissue = false,
 ) {
   const layers: LayerPass[] = []
   const sync: NonNullable<CompositeResult['sync']> = { checked: items.length, skipped: 0, unchanged: [] }
@@ -43,7 +44,8 @@ export async function refreshLayers(
         : (transparent ??= await canvasToPngBlob(newCanvas(out.width, out.height)))
       const next = await receipt(blob, inputs, split)
       if (!value) next.vacant = true
-      if (next.digest === pass.receipt?.digest && next.vacant === pass.receipt.vacant) {
+      if (reissue && !value) throw Error('当前场景没有该通道的贡献，已保留原稿。请检查物件、灯光或分组。')
+      if (!reissue && next.digest === pass.receipt?.digest && next.vacant === pass.receipt.vacant) {
         sync.unchanged.push({ id: pass.id, receipt: next })
       } else {
         layers.push({

@@ -1,3 +1,5 @@
+import { canReissue, describeContent, type Registry, type EditAction } from '../composition/layerNodes.ts'
+import type { CompositeResult } from '../composition/document.ts'
 import type { PreviousPass } from '../composition/delivery.ts'
 import type { LinkMode } from '../composition/passGraph.ts'
 import { canvasToPngBlob } from '../vfxCompositeMath.ts'
@@ -18,7 +20,16 @@ type Inputs = {
   args: HookArgs
   links: PreviousPass[]
   aiLayers: string[]
-  setLinkMode: (id: string, mode: LinkMode) => void
+  registry: Registry
+  setLinkMode: (id: string, mode: LinkMode) => Promise<void>
+  changeContent: (id: string, action: EditAction) => Promise<string>
+  reissueLayer: (
+    id: string,
+    hide: boolean,
+    revision?: string,
+    done?: CompositeResult['settled'],
+    signal?: AbortSignal,
+  ) => Promise<void>
   workspace: ShotWorkspace
   dualMasks: DualLayerMasks | null | undefined
   holdout: HTMLCanvasElement | null
@@ -83,6 +94,7 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
   const { width, height } = args.activeCanvas
   const refs = materials(host, workspace)
   const alias = (id: string) => host.id('i', id)
+  const byId = new Map(args.activeLayers.map((l) => [l.id, l]))
   const chosen = args.selectedID && alias(args.selectedID)
   const candidate = take ? 'c' + host.token(take) : undefined
   const scope = () =>
@@ -186,6 +198,7 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
         id: alias(l.id),
         title: l.name.slice(0, 60),
         kind: l.kind,
+        ...describeContent(l, byId, p.registry),
         visible: l.visible,
         opacity: l.opacity,
         locked: l.locked_all,
@@ -272,13 +285,38 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
           )
           return { layer: alias(layer), name }
         }
+        case 'prepare_layer': {
+          keys(a, 'target', 'action', 'hide_original')
+          const layer = args.activeLayers.find((l) => alias(l.id) === a.target)
+          if (!layer) throw Error('找不到图层')
+          const action = choice(a, 'action', ['paint', 'clip', 'copy', 'rasterize', 'reissue'])
+          if (action === 'reissue') {
+            if (!canReissue(layer, p.registry)) throw Error('此层没有可重渲染的分层通道')
+            let response: Parameters<NonNullable<CompositeResult['settled']>>[0] | undefined
+            await p.reissueLayer(
+              layer.id,
+              a.hide_original === undefined ? false : bool(a, 'hide_original'),
+              args.revision,
+              (out) => {
+                response = out
+              },
+              session.signal,
+            )
+            const result = await until(() => response, session.signal, 120000)
+            if ('error' in result) throw result.error
+            return { action, layer: alias(result.ids[0]!), original: a.target }
+          }
+          if (a.hide_original !== undefined) throw Error('仅重新渲染时可以指定是否隐藏原层')
+          const id = await p.changeContent(layer.id, action)
+          return { action, layer: alias(id), node: 'raster', linked: false }
+        }
         case 'set_layer_link': {
           keys(a, 'target', 'mode')
           const row = p.links.find((l) => alias(l.id) === a.target)
           if (!row || row.locked) throw Error('请选择已回传且未锁定的图层')
-          const mode = choice(a, 'mode', ['live', 'frozen', 'independent'])
+          const mode = choice(a, 'mode', ['live', 'frozen'])
           if (mode === 'live' && row.protection) throw Error('图层已有手修，不能自动接管')
-          p.setLinkMode(row.id, mode)
+          await p.setLinkMode(row.id, mode)
           return { layer: a.target, mode, updated: mode !== row.mode }
         }
         case 'edit_layer': {

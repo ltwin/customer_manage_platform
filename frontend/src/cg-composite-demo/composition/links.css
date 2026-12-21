@@ -8,7 +8,7 @@
   color: #9ccaff;
   border-color: #91baff42;
 }
-.lk-chip.is-independent {
+.vfx-layer-chip.lk-raster {
   color: #a3a5ae;
   background: none;
   border-color: #b9c0cf24;
@@ -247,4 +247,57 @@
   .lk-toggle .lk-count {
     display: inline-flex;
   }
+}
+.vf-sheet:has(.lk-content) {
+  width: min(420px, 94vw);
+}
+.lk-content {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+.lk-content strong {
+  margin-top: 6px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  color: #9ee3d1;
+}
+.lk-content p {
+  margin: 0 0 6px;
+  line-height: 1.65;
+  color: #c7cbd1;
+}
+.lk-content > button {
+  width: 100%;
+  padding: 11px;
+  gap: 9px;
+  justify-content: flex-start;
+}
+.lk-content > button.lk-preferred {
+  background: #80d5c115;
+  border-color: #80d5c161;
+}
+.lk-content > button svg {
+  width: 16px;
+  height: 16px;
+  color: #a0cecb;
+}
+.lk-content > button small {
+  margin-left: auto;
+  color: #b0b7bd;
+}
+.lk-content label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.6;
+  font-size: 12px;
+  color: #b2bcc6;
+  margin: 2px 0 6px;
+}
+.lk-content .lk-foot {
+  justify-content: flex-end;
+  margin-top: 6px;
 }

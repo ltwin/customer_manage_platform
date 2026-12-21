@@ -5,38 +5,18 @@ import type { VfxLayerCarrier } from '../vfxTypes.ts'
 import { canAdopt } from '../shot.ts'
 import type { CompositeResult, UpdateComparison } from './document.ts'
 import { layerAppearance, type PreviousPass } from './delivery.ts'
-import { layoutIssue, changedInputs, type Inspection, type PassReceipt } from './passGraph.ts'
+import { lockedInStack, renderReplacement } from './layerNodes.ts'
+import { layoutIssue, changedInputs, type Inspection } from './passGraph.ts'
 
-type Carrier = Extract<VfxLayerCarrier, { kind: 'composite' }>
 type Carriers = Record<string, VfxLayerCarrier>
 type SameRoot = (a: string | undefined, b: string | undefined) => boolean
 
-// Native undo may restore any published manifest (including a temporary ID
-// renamed by the upload queue). Select the receipt belonging to those pixels.
-function revision(meta: Carrier, layer: ImageLayer, same: SameRoot) {
-  if (same(layer.manifest_root_id, meta.pixelRoot)) return meta.receipt
-  return meta.versions?.find((v) => same(layer.manifest_root_id, v.root))?.receipt
-}
-
-function lockedInStack(l: ImageLayer, byId: Map<string, ImageLayer>) {
-  if (l.locked_all || l.locked_pixels || l.locked_transparency) return true
-  const seen = new Set<string>()
-  let group = l.parent_id
-  while (group && !seen.has(group)) {
-    seen.add(group)
-    const parent = byId.get(group)
-    if (parent?.locked_all) return true
-    group = parent?.parent_id ?? null
-  }
-  return false
-}
-
-function moved(l: ImageLayer) {
-  return !!(l.transform_source || l.offset_x || l.offset_y)
+function sourceRoot(l: ImageLayer) {
+  return l.transform_source?.manifest_root_id ?? l.manifest_root_id
 }
 
 // A single-object render is a snapshot. Do not overwrite either half of a
-// body/shadow pair after the artist has painted, moved or locked one half.
+// body/shadow pair after the artist has detached or locked one half.
 export function keepNativeLayers(
   ids: string[],
   layers: readonly ImageLayer[],
@@ -50,9 +30,9 @@ export function keepNativeLayers(
     return (
       l &&
       (lockedInStack(l, byId) ||
-        moved(l) ||
+        l.demo_node?.type === 'raster' ||
         (m?.kind !== '3d-prop' && m?.kind !== '3d-shadow') ||
-        !same(l.manifest_root_id, m.pixelRoot))
+        !same(sourceRoot(l), m.pixelRoot))
     )
   })
 }
@@ -67,19 +47,17 @@ export function linkedLayers(
   const rows: PreviousPass[] = []
   for (const l of layers) {
     const m = meta[l.id]
-    if (m?.kind !== 'composite' || m.replacedBy?.some((id) => byId.has(id))) continue
-    const matched = revision(m, l, same)
-    const mode = m.mode ?? 'live'
-    const receipt = matched ?? m.receipt
+    const node = l.demo_node
+    if (node?.type !== 'renderPass' || node.archived || m?.kind !== 'composite') continue
+    const matched = same(sourceRoot(l), m.pixelRoot) ? m.receipt : undefined
+    const mode = node.frozen ? 'frozen' : 'live'
+    const receipt = m.receipt
     // A hidden version from an explicit re-export is archived. A pass made
     // empty by switching off a light can come back when switched on again.
     if (!l.visible && !matched?.vacant) continue
     const locked = lockedInStack(l, byId)
-    const protection = !matched ? '像素已手修' : moved(l) ? '位置或变换已手修' : undefined
-    const pending =
-      receipt && inspection?.[l.id] && mode !== 'independent'
-        ? changedInputs(receipt.inputs, inspection[l.id])
-        : []
+    const protection = !matched ? '像素与渲染记录不一致' : undefined
+    const pending = receipt && inspection?.[l.id] ? changedInputs(receipt.inputs, inspection[l.id]) : []
     rows.push({
       id: l.id,
       name: l.name,
@@ -109,14 +87,6 @@ export function linkSummary(rows: PreviousPass[]) {
     ? []
     : changed.filter((row) => row.mode === 'live' && !row.locked && !row.protection && !row.issue)
   return { changed: changed.length, ready: ready.length, needRebuild }
-}
-
-function remember(meta: Carrier, root: string, receipt: PassReceipt, same: SameRoot) {
-  const previous =
-    meta.pixelRoot && meta.receipt
-      ? [{ root: meta.pixelRoot, receipt: meta.receipt }, ...(meta.versions ?? [])]
-      : (meta.versions ?? [])
-  return { ...meta, pixelRoot: root, receipt, versions: previous.filter((v) => !same(v.root, root)) }
 }
 
 type Stage = (blob: Blob) => Promise<{ decoded: { width: number; height: number }; manifestID: string }>
@@ -149,35 +119,34 @@ async function prepareUpdate(
   for (const next of result.layers) {
     const id = next.layerId
     const current = id && allowed.get(id)
-    if (
-      !id ||
-      !current ||
-      !next.receipt ||
-      current.key !== next.key ||
-      current.mode === 'independent' ||
-      current.locked ||
-      current.protection
-    )
+    if (!id || !current || !next.receipt || current.key !== next.key || current.locked || current.protection)
       throw Error('关联图层已变化，已保留当前版本')
     const m = meta[id]
     if (m?.kind !== 'composite') throw Error('找不到关联图层')
     const { manifestID, decoded } = await stage(next.blob)
     roots.push(manifestID)
+    const layer = layers.find((l) => l.id === id)!
+    const node = layer.demo_node
+    if (node?.type !== 'renderPass') throw Error('关联已解除')
+    const source = crypto.randomUUID()
+    ops.push(renderReplacement(layer, manifestID, decoded))
     ops.push({
-      op: 'set_layer_pixels',
-      id,
-      manifest_root_id: manifestID,
-      pixel_bounds: { x: 0, y: 0, ...decoded },
+      op: 'update_layers',
+      layers: [
+        {
+          id,
+          demo_node: { ...node, source },
+          ...(!!current.receipt?.vacant !== !!next.receipt.vacant && { visible: !next.receipt.vacant }),
+        },
+      ],
     })
-    if (!!current.receipt?.vacant !== !!next.receipt.vacant)
-      ops.push({ op: 'update_layers', layers: [{ id, visible: !next.receipt.vacant }] })
-    updated[id] = remember(m, manifestID, next.receipt, same)
+    updated[source] = { ...m, pixelRoot: manifestID, receipt: next.receipt }
     ids.push(id)
   }
   for (const { id, receipt } of result.sync.unchanged) {
     const m = meta[id]
-    const root = layers.find((l) => l.id === id)?.manifest_root_id
-    if (m?.kind === 'composite' && root) updated[id] = remember(m, root, receipt, same)
+    const node = layers.find((l) => l.id === id)?.demo_node
+    if (m?.kind === 'composite' && node?.type === 'renderPass') updated[node.source] = { ...m, receipt }
   }
   return { check, ops, ids, updated }
 }
@@ -212,7 +181,8 @@ export async function commitLinkedLayers(
   try {
     const { check, ops, ids, updated } = await prepareUpdate(result, session, meta, stage, roots)
     check()
-    if (ops.length) await session.commitOps({ label: '同步 3D 关联 · ' + ids.length + ' 层', ops })
+    if (ops.length)
+      await session.commitOps({ contentWrite: 'render', label: '同步 3D 关联 · ' + ids.length + ' 层', ops })
     return { ids, updated }
   } catch (error) {
     session.discardStagedRoots(roots)

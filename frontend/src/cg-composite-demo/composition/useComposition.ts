@@ -8,6 +8,7 @@ import { newPrimitive } from '../../creative-scene/editing.ts'
 import { lockedIn } from '../../creative-scene/objects/shadowBudget.ts'
 import { worldOf } from '../../creative-scene/state/world.ts'
 import { type Pt } from '../camera/match.ts'
+import { captureChannelBForeground } from '../scene3dPasses.ts'
 import { areaOf, asCanvas } from '../shotImages.ts'
 import { canvasToPngBlob } from '../vfxCompositeMath.ts'
 import type { SceneCompositeBridge } from '../vfxTypes.ts'
@@ -1091,6 +1092,7 @@ export function useComposition(opts: Options) {
     if (!link || !bridge) return
     const failUpdate = (message: string): undefined => {
       if (request) throw Error(message)
+      link.reissue?.done?.({ error: Error(message) })
       notify(message, 'warning')
     }
     if (!scene || !graph || !id || !frame || !plate || busy || panelOpen || problem)
@@ -1098,22 +1100,65 @@ export function useComposition(opts: Options) {
     if (frame.width !== plate.pixels.width || frame.height !== plate.pixels.height)
       return failUpdate('当前机位画幅已改变，请先匹配照片或选择暂不同步')
     if (session.hasUnsaved()) return failUpdate('请等待 3D 场景保存后再同步')
-    if (engineChanged) return failUpdate('切换引擎会改变光照通道，请用「分层回传 2D」保留旧版并重新分层')
-    const eligible = only
-      ? updates.filter((u) => u.pass.id === only && !u.blocked && u.changes.length)
-      : updates.filter(canSync)
-    if (only && !eligible.length && !updates.some((i) => i.pass.id === only && !i.blocked))
+    const reissue = only && link.reissue?.id === only ? link.reissue : undefined
+    if (!reissue && engineChanged)
+      return failUpdate('切换引擎会改变光照通道，请用「分层回传 2D」保留旧版并重新分层')
+    const eligible = reissue?.pass
+      ? planUpdates(graph, [reissue.pass])
+      : only
+        ? updates.filter((u) => u.pass.id === only && !u.blocked && u.changes.length)
+        : updates.filter(canSync)
+    if (reissue && eligible[0]?.blocked) return failUpdate(eligible[0].blocked)
+    if (!reissue && only && !eligible.length && !updates.some((i) => i.pass.id === only && !i.blocked))
       return failUpdate(updates.find((i) => i.pass.id === only)?.blocked ?? '请先核对图层')
     opts.stop()
     const controller = new AbortController()
     abort.current = controller
-    const signal = request ? AbortSignal.any([controller.signal, request.signal]) : controller.signal
-    const check = () => {
-      controller.signal.throwIfAborted()
-      request?.signal.throwIfAborted()
-    }
+    const external = reissue?.signal ?? request?.signal
+    const signal = external ? AbortSignal.any([controller.signal, external]) : controller.signal
+    const check = () => signal.throwIfAborted()
     let comp: ReturnType<typeof createCompositor> | undefined
     try {
+      if (reissue?.model) {
+        const model = reissue.model
+        const target = model.targetId ? scene.objects.find((o) => o.id === model.targetId) : undefined
+        if (
+          (model.targetId && !target) ||
+          model.selected?.some((id) => !scene.objects.some((o) => o.id === id))
+        )
+          return failUpdate('原渲染的物件已移除，请重新选择渲染范围')
+        if (!scene.objects.some((o) => o.id === model.cameraId && o.camera))
+          return failUpdate('原渲染机位已移除，请重新选择机位')
+        setBusy('重新渲染到新图层…')
+        check()
+        const payload = await captureChannelBForeground({
+          scene,
+          composition: doc,
+          native: opts.native,
+          models: opts.models ?? {},
+          cameraId: model.cameraId,
+          sceneId: model.sceneDocId,
+          scope: model.scope,
+          dofEnabled: model.dofEnabled,
+          side: Math.max(frame.width, frame.height),
+          separateShadow: reissue.shadow,
+          target: target && { id: target.id, name: target.name },
+          selected: model.selected && new Set(model.selected),
+        })
+        check()
+        if (!mounted.current) throw Error('已退出场景')
+        await bridge.onCommitChannelB({
+          ...payload,
+          reissue: {
+            id: reissue.id,
+            shadow: reissue.shadow,
+            hide: reissue.hide,
+            revision: link.revision,
+            done: reissue.done,
+          },
+        })
+        return
+      }
       if (eligible.length) {
         setBusy('渲染关联图层 · ' + eligible.length + ' 层')
         await new Promise((r) => setTimeout(r, 34))
@@ -1137,6 +1182,7 @@ export function useComposition(opts: Options) {
             onlyShadows: [...keys].every((key) => key.startsWith('cast:') || key.startsWith('contact:')),
           }),
         check,
+        !!reissue,
       )
       result.sync.skipped = updates.filter((i) => i.changes.length && !eligible.includes(i)).length
       comp?.dispose()
@@ -1144,6 +1190,11 @@ export function useComposition(opts: Options) {
       check()
       return await finish({
         ...result,
+        ...(reissue && {
+          reissue: { id: reissue.id, hide: reissue.hide },
+          sync: undefined,
+          settled: reissue.done,
+        }),
         document: doc,
         replace: [],
         revision: link.revision,
@@ -1151,6 +1202,7 @@ export function useComposition(opts: Options) {
       })
     } catch (err) {
       if (request) throw err
+      reissue?.done?.({ error: err })
       if (!controller.signal.aborted) fail(err)
     } finally {
       comp?.dispose()

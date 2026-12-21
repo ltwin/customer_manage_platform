@@ -479,6 +479,7 @@ export function buildInverseOps(
             {
               id: old.id,
               ...(p.adjustment && old.adjustment ? { adjustment: cloneAdjustment(old.adjustment) } : {}),
+              ...(p.demo_node && old.demo_node ? { demo_node: old.demo_node } : {}),
               ...(p.name !== undefined ? { name: old.name } : {}),
               ...(p.visible !== undefined ? { visible: old.visible } : {}),
               ...(p.color_tag !== undefined ? { color_tag: old.color_tag } : {}),

@@ -732,3 +732,41 @@ test('单件渲染 · 锁住原件后另存图层，不写回原图', async (t) 
   )
   assert.deepEqual(errors, [])
 })
+
+test('单件渲染 · 本体和配对阴影可分别栅格化，从原机位单独重渲染，保留像素层', async (t) => {
+  const { page, errors, row, object, click, press } = await setup(t)
+  await click('空白画布')
+  await click('3D 摆位')
+  await click('接影地面')
+  await object('构图方块').click()
+  await click('单件与 AI 选项')
+  await click('渲染为图层')
+  const read = async () =>
+    (
+      await (
+        await page.request.get(new URL('/api/v1/creative/documents/doc_cg_composite_demo', page.url()).href)
+      ).json()
+    ).image.layers
+  await row('构图方块 · 场景投影').waitFor()
+  for (const name of ['构图方块', '构图方块 · 场景投影']) {
+    await row(name).getByText(name, { exact: true }).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '原地栅格化…' }).click()
+    await click('切断关联并栅格化')
+    await click('重新渲染到新图层 · ' + name)
+    await page.getByLabel('隐藏原像素层', { exact: false }).uncheck()
+    const original = (await read()).find((l) => l.name === name)
+    assert.equal(original.demo_node.type, 'raster')
+    await click('渲染到新图层')
+    await row(name + ' · 新渲染').waitFor()
+    const after = await read()
+    assert.deepEqual(
+      after.find((l) => l.id === original.id),
+      original,
+    )
+    assert.equal(after.length, 4)
+    assert.equal(after.find((l) => l.name === name + ' · 新渲染').demo_node.type, 'renderPass')
+    await press('ControlOrMeta+z')
+    await row(name + ' · 新渲染').waitFor({ state: 'detached' })
+  }
+  assert.deepEqual(errors, [])
+})

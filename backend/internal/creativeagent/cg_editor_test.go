@@ -240,13 +240,13 @@ func TestCGToolMenuAndTextResult(t *testing.T) {
 	if _, err := handler.readRunResult(t.Context(), `{"item_id":"a5db02d8-4e9c-4f5f-8a51-2b17262b1bd7","offset":0,"limit":8192}`); err == nil || !strings.Contains(err.Error(), "长文本") {
 		t.Fatal("unexpected preview lookup", err)
 	}
-	infos := []*schema.ToolInfo{{Name: readResultTool}, {Name: "view_artwork"}, {Name: "edit_layer"}, {Name: "render_layers"}}
+	infos := []*schema.ToolInfo{{Name: readResultTool}, {Name: "view_artwork"}, {Name: "edit_layer"}, {Name: "prepare_layer"}, {Name: "render_layers"}}
 	snap := editorSnapshot{View: "2d", Access: "auto", Sources: []string{"canvas", "composite", "update"}}
 	if snap.supports("update") {
 		t.Fatal("the image view cannot render a 3D update")
 	}
 	plain := editorTools(infos, nil, snap, true, 0)
-	if len(plain) != 2 || plain[0].Name != "view_artwork" || plain[1].Name != "edit_layer" {
+	if len(plain) != 3 || plain[0].Name != "view_artwork" || plain[1].Name != "edit_layer" || plain[2].Name != "prepare_layer" || toolInView("prepare_layer", "3d") {
 		t.Fatal("incompatible tools offered")
 	}
 	snap.View = "3d"

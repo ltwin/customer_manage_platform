@@ -252,6 +252,7 @@ export async function captureChannelBForeground(args: {
 
   return {
     target: args.target,
+    selected:args.selected && [...args.selected],
     targetLayerId: targetLayerId ?? null,
     layerName: args.target?.name ?? (isTutorialCone ? '蓝白前景反光锥（3D 空间）' : '3D 空间渲染层'),
     propName,

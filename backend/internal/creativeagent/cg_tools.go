@@ -74,9 +74,12 @@ func agentToolDefinitions() []agentToolDefinition {
 	add("place_image", "置入图层", "2D 从本机素材新建可编辑图层。原图透明度及变换来源保留。", "write", fields{
 		"reference": id(), "name": str("图层名"), "fit": str("尺寸适配，默认原尺寸", "native", "contain", "cover"), "center": coords(),
 	}, "reference")
-	add("set_layer_link", "设置图层联动", "在 2D 对 sceneLinks 的指定图层设置动态关联、冻结或独立。仅在创作者明确要求时改变联动方式，保持已有像素。", "write", fields{
-		"target": id(), "mode": str("联动方式", "live", "frozen", "independent"),
+	add("set_layer_link", "设置图层联动", "在 2D 对 sceneLinks 的指定图层设置动态关联或冻结。仅在创作者明确要求时改变联动方式，保持已有像素。", "write", fields{
+		"target": id(), "mode": str("联动方式", "live", "frozen"),
 	}, "target", "mode")
+	add("prepare_layer", "准备图层", "在 2D 对 renderPass 用 paint 或 clip 新建普通或剪贴绘画层，copy 复制并栅格化。仅明确要求时 rasterize 原地转独立像素并断开关联。对 canReissue 的像素层用 reissue 从当前场景另存新渲染，不会覆盖原层。", "write", fields{
+		"target": id(), "action": str("图层操作", "paint", "clip", "copy", "rasterize", "reissue"), "hide_original": flag("仅 reissue 可用，默认保留原图层显示状态"),
+	}, "target", "action")
 	add("edit_layer", "调整图层", "在 2D 修改一个未锁定图层。选中、改名、开关显示或调整不透明度，可撤销。", "write", fields{
 		"target": id(), "name": str("图层名"), "visible": flag("显示"), "opacity": num("不透明度 0 到 1"), "select": flag("选中该层"),
 	}, "target")

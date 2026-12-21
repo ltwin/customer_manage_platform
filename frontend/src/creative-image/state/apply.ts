@@ -38,6 +38,7 @@ export function assertImageCapacity(state: ImageState): void {
 }
 
 export type LayerPatch = {
+  demo_node?: ImageLayer['demo_node']
   id: string
   adjustment?: Adjustment
   name?: string
@@ -137,6 +138,7 @@ export function applyImageOp(state: ImageState, op: ImageOperation, copyOrder?: 
         if (target.locked_position && (patch.offset_x !== undefined || patch.offset_y !== undefined)) continue
         if (patch.adjustment && target.adjustment?.type === patch.adjustment.type)
           target.adjustment = cloneAdjustment(patch.adjustment)
+        if (patch.demo_node) target.demo_node = patch.demo_node
         if (patch.name !== undefined) target.name = patch.name
         if (patch.visible !== undefined) target.visible = patch.visible
         if (patch.color_tag !== undefined) target.color_tag = patch.color_tag
@@ -532,6 +534,7 @@ export function applyUnitViewPatch(
       if (props.name !== undefined) target.name = props.name
       if (props.visible !== undefined) target.visible = props.visible
       if (props.color_tag !== undefined) target.color_tag = props.color_tag
+      if (props.demo_node) target.demo_node = props.demo_node
       if (props.blend_mode !== undefined) target.blend_mode = props.blend_mode
       if (props.opacity !== undefined) target.opacity = props.opacity
       if (props.fill_opacity !== undefined) target.fill_opacity = props.fill_opacity
