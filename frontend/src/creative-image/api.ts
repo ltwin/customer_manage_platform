@@ -16,7 +16,7 @@ export type ImageLayer = Omit<components['schemas']['CreativeImageLayer'], 'adju
   adjustment?: Adjustment
   // Only the in-memory CG demo transport creates this field. Render data stays
   // in its document registry. A raster's origin is history, never an input.
-  demo_node?: { type: 'renderPass'; source: string; frozen?: boolean; archived?: boolean }
+  demo_node?: { type: 'renderPass'; source: string; frozen?: boolean; archived?: boolean; autoHidden?: boolean }
     | { type: 'raster'; origin: string }
 }
 export type ImageMask = components['schemas']['CreativeImageMask']

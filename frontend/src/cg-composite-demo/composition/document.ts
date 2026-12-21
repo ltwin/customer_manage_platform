@@ -81,7 +81,12 @@ export type CompositeResult = {
   reissue?: { id: string; hide: boolean }
   // Optional acknowledgement from the native 2D transaction.
   settled?: (result: { ids: string[] } | { error: unknown }) => void
-  sync?: { skipped: number; checked: number; unchanged: { id: string; receipt: PassReceipt }[] }
+  sync?: {
+    skipped: number
+    skippedHidden?: number
+    checked: number
+    unchanged: { id: string; receipt: PassReceipt }[]
+  }
   document: Composition
   layers: LayerPass[]
   replace: string[]
@@ -100,10 +105,12 @@ export type CompositionBridge = {
   focusId?: string
   replace: string[]
   inspect?: (report: import('./passGraph.ts').Inspection) => void
+  // All active edges for inspection/sync. Only previous is eligible for re-export.
+  tracked?: PreviousPass[]
   previous?: PreviousPass[]
   compare?: (result: CompositeResult) => Promise<UpdateComparison>
   review?: (comparison: UpdateComparison) => void
-  refresh?: string
+  refresh?: 'compare' | import('./passGraph.ts').SyncScope
   reissue?: { id: string; hide: boolean; done?: CompositeResult['settled']; signal?: AbortSignal } & (
     | { pass: PreviousPass; model?: never }
     | { pass?: never; model: import('../vfxTypes.ts').GeometrySource; shadow: boolean }

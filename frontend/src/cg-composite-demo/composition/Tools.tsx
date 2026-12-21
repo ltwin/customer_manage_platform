@@ -27,7 +27,6 @@ import { surfaces } from './commands.ts'
 import type { Split, ViewMode } from './renderer.ts'
 import './composite.css'
 import { UpdateMenu } from './Links.tsx'
-import { canSync } from './passGraph.ts'
 import { OutputScope } from './LightControls.tsx'
 
 function Menu({
@@ -66,9 +65,9 @@ function Menu({
       <button aria-expanded={open} aria-label={title} title={title} onClick={() => c.setMenu(open ? '' : id)}>
         {icon}
         {!split && title}
-        {id === 'sync' && c.updates.some(canSync) && (
+        {id === 'sync' && !!c.summary.changed && (
           <span aria-hidden="true" className="lk-count">
-            {c.updates.filter(canSync).length}
+            {c.summary.changed}
           </span>
         )}
         <ChevronDown />
@@ -268,10 +267,11 @@ export function Output({
   pending: boolean
   advanced: ReactNode
 }) {
+  const chooseScope = c.syncDefault && !c.summary.ready && c.summary.changed > 0
   return (
     <div className="cx-row cx-outputs">
       {c.updates.length > 0 && (
-        <Menu c={c} right id="sync" title={'联动 · ' + c.updates.filter(canSync).length} icon={<Link2 />}>
+        <Menu c={c} right id="sync" title={'联动 · ' + c.summary.changed} icon={<Link2 />}>
           <UpdateMenu c={c} />
         </Menu>
       )}
@@ -326,9 +326,18 @@ export function Output({
       <div className="cx-pair cx-output">
         <button
           disabled={pending || !!c.problem || !c.frame || !c.plate || !!c.panelOpen}
-          title={c.work ? '请先完成视口修形' : undefined}
+          title={
+            c.work
+              ? '请先完成视口修形'
+              : c.syncDefault
+                ? '只更新可见关联层。更新隐藏层请打开「联动」'
+                : undefined
+          }
           className="cx-primary"
-          onClick={() => void c.send()}
+          onClick={() => {
+            if (chooseScope) c.setMenu('sync')
+            else void c.send()
+          }}
         >
           <Layers />
           {c.onlyShadows
@@ -337,8 +346,12 @@ export function Output({
               ? c.target
                 ? '更新指定补光'
                 : '回传补光'
-              : c.link?.replace.length && !c.engineChanged
-                ? '更新 2D 图层'
+              : c.syncDefault
+                ? chooseScope
+                  ? c.summary.all
+                    ? '选择更新范围'
+                    : '查看关联详情'
+                  : '更新 2D 图层'
                 : '分层回传 2D'}
         </button>
         <Menu c={c} id="output" title="分层输出设置" right split>
@@ -389,7 +402,7 @@ export function Output({
               </label>
             )}
           {c.syncDefault ? (
-            <small>更新已有图层，保留 2D 参数和蒙版。新增通道请选「重新分层回传」。</small>
+            <small>默认只更新可见关联层。包含隐藏层请打开「联动」。新增通道请选「重新分层回传」。</small>
           ) : (
             <>
               <OutputScope c={c} />

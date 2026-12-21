@@ -157,7 +157,13 @@ function actionNote(call: Call, receipt: Receipt, kit?: Kit): Note | undefined {
     case 'render_layers':
       text =
         r.passes === 'linked'
-          ? '已原位同步 ' + (Array.isArray(r.layers) ? r.layers.length : 0) + ' 层'
+          ? '已原位同步 ' +
+            (Array.isArray(r.layers) ? r.layers.length : 0) +
+            ' 层' +
+            (Array.isArray(r.retained) && r.retained.length ? ' · 保留 ' + r.retained.length + ' 层' : '') +
+            (Array.isArray(r.hiddenRetained) && r.hiddenRetained.length
+              ? '（隐藏 ' + r.hiddenRetained.length + ' 层）'
+              : '')
           : '已向 2D 回传 ' + (Array.isArray(r.layers) ? r.layers.length + ' 个图层' : '图层')
       break
     case 'make_candidate':
@@ -247,8 +253,14 @@ function detail(kit: Kit, call: Call, receipt = false) {
         ? '实时 GI · 透视预览 16 次采样，正式回传 64 次'
         : '工作台 · 直接光与材质') + '。已有图层暂不改变。'
     )
-  if (call.tool === 'render_layers' && a.passes === 'linked')
-    return '同步已有动态层，保留 2D 手修、冻结和独立层。'
+  if (call.tool === 'render_layers' && a.passes === 'linked') {
+    if (a.target !== undefined)
+      return '仅更新「' + (kit.title?.(String(a.target)) ?? a.target) + '」一次，保留隐藏或冻结状态。'
+    return (
+      (a.include_hidden ? '更新全部动态关联层，保持隐藏状态。' : '只更新可见动态关联层。') +
+      '保留手修、冻结和独立层。'
+    )
+  }
   if (call.tool === 'render_layers')
     return (
       (a.channel

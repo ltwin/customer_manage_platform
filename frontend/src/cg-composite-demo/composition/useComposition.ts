@@ -63,7 +63,7 @@ import { fileSource, elementImage, source, detectContacts } from './media.ts'
 import { createCompositor, type ViewMode, type Split } from './renderer.ts'
 import { sceneLights } from './light.ts'
 import { lightChannels, type LightTarget } from './lightGroups.ts'
-import { passGraph, planUpdates, canSync } from './passGraph.ts'
+import { passGraph, planUpdates, eligible, linkSummary, inspectionKey, type SyncScope } from './passGraph.ts'
 import { receipt, refreshLayers } from './refresh.ts'
 import { isLightPass, planDelivery, type OutputMode } from './delivery.ts'
 import { DEMO_SCENE_OBJ } from '../demoIds.ts'
@@ -274,12 +274,11 @@ export function useComposition(opts: Options) {
     [scene, doc, frame],
   )
   const updates = useMemo(
-    () => (graph ? planUpdates(graph, link?.previous ?? []) : []),
-    [graph, link?.previous],
+    () => (graph ? planUpdates(graph, link?.tracked ?? []) : []),
+    [graph, link?.tracked],
   )
-  const engineChanged = updates.some(
-    (u) => u.pass.receipt?.inputs['渲染引擎'] && u.changes.includes('渲染引擎'),
-  )
+  const summary = linkSummary(updates.map((item) => item.pass))
+  const engineChanged = summary.needRebuild
   const syncDefault =
     !engineChanged &&
     updates.length > 0 &&
@@ -1060,7 +1059,11 @@ export function useComposition(opts: Options) {
   // This only publishes input versions. It never renders or writes to the image document.
   useLayoutEffect(() => {
     if (!graph || !link?.inspect) return
-    link.inspect(Object.fromEntries(updates.map(({ pass, inputs }) => [pass.id, inputs])))
+    link.inspect(
+      Object.fromEntries(
+        updates.map(({ pass, inputs }) => [inspectionKey(pass.key, pass.receipt!.split), inputs]),
+      ),
+    )
   }, [graph, updates, link])
   function backToImage() {
     bridge?.onSwitchTo2D()
@@ -1085,7 +1088,7 @@ export function useComposition(opts: Options) {
 
   // Use the same eligible passes, quality and resolution for comparison and publication.
   async function renderUpdates<T>(
-    only: string | undefined,
+    scope: SyncScope,
     request: RenderRequest | undefined,
     finish: (result: CompositeResult) => Promise<T>,
   ): Promise<T | undefined> {
@@ -1100,16 +1103,15 @@ export function useComposition(opts: Options) {
     if (frame.width !== plate.pixels.width || frame.height !== plate.pixels.height)
       return failUpdate('当前机位画幅已改变，请先匹配照片或选择暂不同步')
     if (session.hasUnsaved()) return failUpdate('请等待 3D 场景保存后再同步')
+    const only = typeof scope === 'object' ? scope.layer : undefined
     const reissue = only && link.reissue?.id === only ? link.reissue : undefined
     if (!reissue && engineChanged)
       return failUpdate('切换引擎会改变光照通道，请用「分层回传 2D」保留旧版并重新分层')
-    const eligible = reissue?.pass
+    const selected = reissue?.pass
       ? planUpdates(graph, [reissue.pass])
-      : only
-        ? updates.filter((u) => u.pass.id === only && !u.blocked && u.changes.length)
-        : updates.filter(canSync)
-    if (reissue && eligible[0]?.blocked) return failUpdate(eligible[0].blocked)
-    if (!reissue && only && !eligible.length && !updates.some((i) => i.pass.id === only && !i.blocked))
+      : updates.filter((item) => eligible(item.pass, scope))
+    if (reissue && selected[0]?.blocked) return failUpdate(selected[0].blocked)
+    if (!reissue && only && !selected.length && !updates.some((i) => i.pass.id === only && !i.blocked))
       return failUpdate(updates.find((i) => i.pass.id === only)?.blocked ?? '请先核对图层')
     opts.stop()
     const controller = new AbortController()
@@ -1159,14 +1161,14 @@ export function useComposition(opts: Options) {
         })
         return
       }
-      if (eligible.length) {
-        setBusy('渲染关联图层 · ' + eligible.length + ' 层')
+      if (selected.length) {
+        setBusy('渲染关联图层 · ' + selected.length + ' 层')
         await new Promise((r) => setTimeout(r, 34))
         check()
         comp = createCompositor()
       }
       const result = await refreshLayers(
-        eligible,
+        selected,
         (layout, keys) =>
           comp!.resolve(scene, id, doc, {
             models: opts.models,
@@ -1184,7 +1186,9 @@ export function useComposition(opts: Options) {
         check,
         !!reissue,
       )
-      result.sync.skipped = updates.filter((i) => i.changes.length && !eligible.includes(i)).length
+      const skipped = updates.filter((i) => i.changes.length && !eligible(i.pass, scope))
+      result.sync.skipped = skipped.length
+      result.sync.skippedHidden = skipped.filter((i) => i.pass.hidden).length
       comp?.dispose()
       comp = undefined
       check()
@@ -1210,13 +1214,13 @@ export function useComposition(opts: Options) {
       setBusy('')
     }
   }
-  function syncLinks(only?: string, request?: RenderRequest) {
-    return renderUpdates(only, request, (result) => deliver(result, request))
+  function syncLinks(scope: SyncScope = 'visible', request?: RenderRequest) {
+    return renderUpdates(scope, request, (result) => deliver(result, request))
   }
   async function compareLinks(read?: { signal?: AbortSignal }): Promise<UpdateComparison | undefined> {
     const signal = read ? (read.signal ?? new AbortController().signal) : undefined
     const request = signal ? { signal, check: () => signal.throwIfAborted() } : undefined
-    return renderUpdates(undefined, request, async (result) => {
+    return renderUpdates('visible', request, async (result) => {
       if (!link?.compare || !result.sync?.checked) throw Error('没有可预览的关联更新')
       setBusy('正在合成 2D 改前与改后…')
       const comparison = await link.compare(result)
@@ -1237,7 +1241,7 @@ export function useComposition(opts: Options) {
       return
     openedRefresh.current = true
     if (link.refresh === 'compare') void compareLinks()
-    else void syncLinks(link.refresh === 'all' ? undefined : link.refresh)
+    else void syncLinks(link.refresh)
   })
   async function outputLayers(
     output: 'all' | 'shadows' | 'lights',
@@ -1452,6 +1456,7 @@ export function useComposition(opts: Options) {
     backToImage,
     compareLinks,
     updates,
+    summary,
     syncDefault,
     engineChanged,
     rebuild,

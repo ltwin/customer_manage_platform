@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { layerAppearance, isLightPass } from './composition/delivery.ts'
 import { useLayerContent } from './composition/useLayerContent.tsx'
 import { clippingTop, editLabels, renderReplacement } from './composition/layerNodes.ts'
-import { LinkChip, LinkInspector, ComparisonSheet } from './composition/Links.tsx'
+import { LinkActions, LinkChip, LinkInspector, ComparisonSheet } from './composition/Links.tsx'
 import { keepNativeLayers, commitLinkedLayers, compareLinkedLayers } from './composition/linkedLayers.ts'
 import type { CompositeResult, CompositionBridge, UpdateComparison } from './composition/document.ts'
 import { Box, Columns2, ImagePlus, Layers, Scan, Plus, Link2, Eye, EyeOff, PencilLine } from 'lucide-react'
@@ -226,8 +226,7 @@ export function useVfxExtension(args: HookArgs) {
     setSyncNote,
     inspection,
     links,
-    changedLinks,
-    canRefresh,
+    summary,
     setLinkMode,
     changeContent,
     editContent,
@@ -237,7 +236,7 @@ export function useVfxExtension(args: HookArgs) {
     busy,
     setBusyCommit,
     report,
-    openScene: (request) => enter3D(undefined, true, request?.id, request),
+    openScene: (request) => enter3D(undefined, true, request && { layer: request.id }, request),
   })
   const selectedMeta = args.selectedID ? vfxMetaByLayer[args.selectedID] : undefined
   const rerunnable = activeLayers
@@ -308,7 +307,7 @@ export function useVfxExtension(args: HookArgs) {
   async function enter3D(
     layer?: { id: string; name: string },
     preview = false,
-    refresh?: string,
+    refresh?: CompositionBridge['refresh'],
     reissue?: CompositionBridge['reissue'],
   ) {
     if (!bridge || busy) return
@@ -319,12 +318,10 @@ export function useVfxExtension(args: HookArgs) {
       // Composite outputs never feed their own source. Even a selection of a
       // regular 2D layer can re-open the current composition safely.
       setSyncNote('')
-      const previous = refresh
-        ? links
-        : links.filter((l) => {
-            const m = vfxMetaByLayer[l.id]
-            return m?.kind === 'composite' && (!prior || m.family === prior.family)
-          })
+      const previous = links.filter((l) => {
+        const m = vfxMetaByLayer[l.id]
+        return !l.hidden && m?.kind === 'composite' && (refresh || !prior || m.family === prior.family)
+      })
       const replace = previous.map((p) => p.id)
       const editingProp = layer && meta?.kind === '3d-prop' ? meta : undefined
       const partner = editingProp?.shadowId && vfxMetaByLayer[editingProp.shadowId]
@@ -343,7 +340,7 @@ export function useVfxExtension(args: HookArgs) {
       setSidecarPass(null)
       await bridge.onEnter3D(snapshot, prior ? undefined : layer, area, prompt, {
         inspect: (report) => {
-          inspection.current = { ...inspection.current, ...report }
+          inspection.current = report
         },
         compare: (result) => {
           const session = sessionRef.current
@@ -362,6 +359,7 @@ export function useVfxExtension(args: HookArgs) {
             (a, b) => !!sessionRef.current?.samePixelRoot(a, b),
           ),
         focusPass: prior?.pass,
+        tracked: links,
         previous,
         refresh,
         reissue,
@@ -597,8 +595,21 @@ export function useVfxExtension(args: HookArgs) {
       void commitLinkedLayers(result, session, vfxMetaByLayer, stageBlobToManifest)
         .then(({ ids, updated }) => {
           setRegistry((old) => ({ ...old, ...updated }))
-          const skipped = sync.skipped ? ' · ' + sync.skipped + ' 层保留原样' : ''
-          setSyncNote((ids.length ? '已更新 ' + ids.length + ' 层' : '没有像素变化') + skipped)
+          const hidden = sync.skippedHidden ?? 0
+          const kept = sync.skipped - hidden
+          setSyncNote(
+            [
+              ids.length
+                ? '已更新 ' + ids.length + ' 层'
+                : sync.checked
+                  ? '没有像素变化'
+                  : '没有可更新的图层',
+              hidden && '跳过 ' + hidden + ' 个隐藏层',
+              kept && '另有 ' + kept + ' 层保留原样',
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          )
           result.settled?.({ ids })
         })
         .catch((error) => {
@@ -1621,25 +1632,12 @@ export function useVfxExtension(args: HookArgs) {
         </button>
       </div>
       {links.length > 0 && (
-        <button
-          className="lk-access"
-          aria-label="3D 图层联动"
-          title="查看来源、对比更新与管理关联"
-          onClick={() => setLinksOpen(args.selectedID ?? 'all')}
-        >
-          <Link2 size={14} />
-          {changedLinks ? '场景有更新' : '场景图层'}
-          {!!changedLinks && <span className="lk-count">{changedLinks}</span>}
-        </button>
-      )}
-      {canRefresh > 0 && (
-        <button
-          className="vf-primary"
+        <LinkActions
+          summary={summary}
           disabled={!ready || busy}
-          onClick={() => void enter3D(undefined, true, 'all')}
-        >
-          更新图层
-        </button>
+          inspect={() => setLinksOpen(args.selectedID ?? 'all')}
+          refresh={(scope) => void enter3D(undefined, true, scope)}
+        />
       )}
       {contentSheet}
       {comparison && !bridge?.insideScene && (
@@ -1661,9 +1659,9 @@ export function useVfxExtension(args: HookArgs) {
           rasterize={(id) => editContent(id, 'rasterize')}
           disabled={!ready || busy}
           close={() => setLinksOpen(undefined)}
-          refresh={(id) => {
+          refresh={(scope) => {
             setLinksOpen(undefined)
-            void enter3D(undefined, true, id)
+            void enter3D(undefined, true, scope)
           }}
         />
       )}

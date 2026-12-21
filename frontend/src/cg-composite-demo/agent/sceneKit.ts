@@ -24,7 +24,8 @@ import { normalRequest } from '../composition/subject/requests.ts'
 import { currentMap } from '../composition/subject/useSubjectJobs.ts'
 import { fitVolume, readSilhouette } from '../composition/subject/field.ts'
 import { captureChannelAStructure } from '../scene3dPasses.ts'
-import { canSync } from '../composition/passGraph.ts'
+import { describeLinks, linkedScope } from './links.ts'
+import { canSync, eligible } from '../composition/passGraph.ts'
 import { loadDemoImage } from '../vfxCompositeMath.ts'
 import { newCanvas } from '../shotImages.ts'
 import { addGeometry, alignCamera, editLight, editObject } from './sceneOps.ts'
@@ -186,6 +187,7 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
   const { workspace } = bridge
   const lighting = lightTools(c, host)
   const id = (key: string) => host.id('o', key)
+  const rows = c.updates.map((item) => item.pass)
   const get = (alias: unknown, write = true) => findObject(host, c, alias, write)
   const refs = materials(host, workspace)
   const selected = c.selected.map(id)
@@ -311,14 +313,7 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
       renderEngine: c.scene?.render.engine,
       needsNewPasses: c.engineChanged,
       handEditing: !!c.panelOpen,
-      sceneLinks: c.updates.map(({ pass, changes, blocked }) => ({
-        layer: host.id('i', pass.id),
-        name: pass.name.slice(0, 60),
-        mode: pass.mode,
-        changes,
-        blocked,
-        subject: pass.objectId ? id(pass.objectId) : undefined,
-      })),
+      ...describeLinks(host, rows),
       selected,
       editingProxy,
       size: [bridge.size.width, bridge.size.height],
@@ -374,7 +369,10 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
     ].join(' · '),
     ready: () => !!c.scene && !!c.frame && !!c.plate && !match?.loading && p.saved(),
     title: (alias) =>
-      lighting.group(alias)?.name ?? c.objects.find((o) => id(o.id) === alias)?.name ?? refs.title(alias),
+      rows.find((row) => host.id('i', row.id) === alias)?.name ??
+      lighting.group(alias)?.name ??
+      c.objects.find((o) => id(o.id) === alias)?.name ??
+      refs.title(alias),
     scope,
     sources,
     previewStamp: (type, target) => {
@@ -577,20 +575,20 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
           }
         }
         case 'render_layers': {
-          keys(a, 'passes', 'split', 'channel', 'subject')
           const requested = choice(a, 'passes', ['all', 'shadows', 'lights', 'linked'])
           if (requested === 'linked') {
-            keys(a, 'passes')
-            if (!c.updates.length) throw Error('没有动态关联的输出。需要新图层时请先明确回传范围。')
-            const ids = await c.syncLinks(undefined, session)
+            const scope = linkedScope(host, rows, a)
+            const ids = await c.syncLinks(scope, session)
+            const retained = rows.filter((row) => row.pending?.length && !eligible(row, scope))
             return {
               layers: (ids ?? []).map((k) => host.id('i', k)),
               passes: requested,
-              retained: c.updates
-                .filter((i) => i.changes.length && (i.blocked || i.pass.mode === 'frozen'))
-                .map((i) => host.id('i', i.pass.id)),
+              scope: typeof scope === 'object' ? 'single' : scope,
+              retained: retained.map((row) => host.id('i', row.id)),
+              hiddenRetained: retained.filter((row) => row.hidden).map((row) => host.id('i', row.id)),
             }
           }
+          keys(a, 'passes', 'split', 'channel', 'subject')
           const split =
             a.split === undefined ? c.split : choice(a, 'split', ['combined', 'light', 'object', 'group'])
           if (a.subject !== undefined && a.channel === undefined) throw Error('请同时指定灯或灯组编号')

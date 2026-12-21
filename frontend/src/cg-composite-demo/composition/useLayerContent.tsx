@@ -17,7 +17,8 @@ import {
   type EditPrompt,
   type EditAction,
 } from './layerNodes.ts'
-import { linkedLayers, linkSummary } from './linkedLayers.ts'
+import { linkSummary } from './passGraph.ts'
+import { linkedLayers } from './linkedLayers.ts'
 
 // The image editor and assistant invoke the same commands. Only the scene
 // produces render data. All ownership changes go through native history.
@@ -67,7 +68,7 @@ export function useLayerContent(
         inspection.current,
       )
     : []
-  const { changed: changedLinks, ready: canRefresh } = linkSummary(links)
+  const summary = linkSummary(links)
   function editableSession(expected = revision) {
     const session = sessionRef.current
     const snap = session?.snapshot()
@@ -208,8 +209,7 @@ export function useLayerContent(
     setSyncNote,
     inspection,
     links,
-    changedLinks,
-    canRefresh,
+    summary,
     setLinkMode,
     changeContent,
     editContent,

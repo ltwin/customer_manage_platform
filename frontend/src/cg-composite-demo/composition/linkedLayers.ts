@@ -5,8 +5,8 @@ import type { VfxLayerCarrier } from '../vfxTypes.ts'
 import { canAdopt } from '../shot.ts'
 import type { CompositeResult, UpdateComparison } from './document.ts'
 import { layerAppearance, type PreviousPass } from './delivery.ts'
-import { lockedInStack, renderReplacement } from './layerNodes.ts'
-import { layoutIssue, changedInputs, type Inspection } from './passGraph.ts'
+import { lockedInStack, renderReplacement, verifiedSource } from './layerNodes.ts'
+import { layoutIssue, changedInputs, inspectionKey, type Inspection } from './passGraph.ts'
 
 type Carriers = Record<string, VfxLayerCarrier>
 type SameRoot = (a: string | undefined, b: string | undefined) => boolean
@@ -37,6 +37,32 @@ export function keepNativeLayers(
   })
 }
 
+// Follow only display switches in the 2D stack. Opacity, mask coverage and
+// pixel overlap have no bearing on the scene edge or its update policy.
+function visibilityOf(layers: readonly ImageLayer[], byId: Map<string, ImageLayer>) {
+  const bases = new Map<ImageLayer['parent_id'], ImageLayer>()
+  const clips = new Map<ImageLayer, ImageLayer>()
+  if (layers.some((l) => l.clipped)) {
+    for (const layer of [...layers].sort((a, b) => a.order - b.order)) {
+      const base = bases.get(layer.parent_id)
+      if (!layer.clipped) bases.set(layer.parent_id, layer)
+      else if (base) clips.set(layer, base)
+    }
+  }
+  const off = (l: ImageLayer) => !l.visible && !(l.demo_node?.type === 'renderPass' && l.demo_node.autoHidden)
+  return (layer: ImageLayer): PreviousPass['hidden'] => {
+    const seen = new Set<string>()
+    let l: ImageLayer | undefined = layer
+    while (l && !seen.has(l.id)) {
+      seen.add(l.id)
+      if (off(l)) return l === layer ? 'layer' : 'group'
+      const base = clips.get(l)
+      if (base && off(base)) return 'clip'
+      l = l.parent_id ? byId.get(l.parent_id) : undefined
+    }
+  }
+}
+
 export function linkedLayers(
   layers: readonly ImageLayer[],
   meta: Carriers,
@@ -44,6 +70,7 @@ export function linkedLayers(
   inspection?: Inspection,
 ) {
   const byId = new Map(layers.map((l) => [l.id, l]))
+  const hidden = visibilityOf(layers, byId)
   const rows: PreviousPass[] = []
   for (const l of layers) {
     const m = meta[l.id]
@@ -52,18 +79,19 @@ export function linkedLayers(
     const matched = same(sourceRoot(l), m.pixelRoot) ? m.receipt : undefined
     const mode = node.frozen ? 'frozen' : 'live'
     const receipt = m.receipt
-    // A hidden version from an explicit re-export is archived. A pass made
-    // empty by switching off a light can come back when switched on again.
-    if (!l.visible && !matched?.vacant) continue
+    const current = receipt && inspection?.[inspectionKey(m.pass, receipt.split)]
     const locked = lockedInStack(l, byId)
     const protection = !matched ? '像素与渲染记录不一致' : undefined
-    const pending = receipt && inspection?.[l.id] ? changedInputs(receipt.inputs, inspection[l.id]) : []
+    const pending = receipt && current ? changedInputs(receipt.inputs, current) : []
     rows.push({
       id: l.id,
       name: l.name,
+      hidden: hidden(l),
+      autoHidden: !!node.autoHidden && !l.visible,
       key: m.pass,
       objectId: m.objectId,
       channelId: m.groupId ?? m.lightId,
+      grouped: !!m.groupId,
       members: m.members,
       shadow: m.shadow,
       edited: !!m.appearance && (layerAppearance(l) !== m.appearance || !!protection),
@@ -76,17 +104,6 @@ export function linkedLayers(
     })
   }
   return rows.sort((a, b) => byId.get(b.id)!.order - byId.get(a.id)!.order)
-}
-
-export function linkSummary(rows: PreviousPass[]) {
-  const changed = rows.filter((row) => row.pending?.length)
-  const needRebuild = changed.some(
-    (row) => row.pending!.includes('渲染引擎') && row.receipt?.inputs['渲染引擎'],
-  )
-  const ready = needRebuild
-    ? []
-    : changed.filter((row) => row.mode === 'live' && !row.locked && !row.protection && !row.issue)
-  return { changed: changed.length, ready: ready.length, needRebuild }
 }
 
 type Stage = (blob: Blob) => Promise<{ decoded: { width: number; height: number }; manifestID: string }>
@@ -129,14 +146,18 @@ async function prepareUpdate(
     const node = layer.demo_node
     if (node?.type !== 'renderPass') throw Error('关联已解除')
     const source = crypto.randomUUID()
+    // Only the renderer's own suppression may be undone on recovery. In
+    // particular, an explicit hidden-layer refresh must never reveal a copy.
+    const autoHidden = !!next.receipt.vacant && (layer.visible || !!node.autoHidden)
+    const visible = !next.receipt.vacant && (layer.visible || !!node.autoHidden)
     ops.push(renderReplacement(layer, manifestID, decoded))
     ops.push({
       op: 'update_layers',
       layers: [
         {
           id,
-          demo_node: { ...node, source },
-          ...(!!current.receipt?.vacant !== !!next.receipt.vacant && { visible: !next.receipt.vacant }),
+          demo_node: { ...node, source, autoHidden },
+          ...(visible !== layer.visible && { visible }),
         },
       ],
     })
@@ -146,7 +167,8 @@ async function prepareUpdate(
   for (const { id, receipt } of result.sync.unchanged) {
     const m = meta[id]
     const node = layers.find((l) => l.id === id)?.demo_node
-    if (m?.kind === 'composite' && node?.type === 'renderPass') updated[node.source] = { ...m, receipt }
+    if (m?.kind === 'composite' && node?.type === 'renderPass')
+      updated[verifiedSource(id, node.source)] = { ...m, receipt }
   }
   return { check, ops, ids, updated }
 }

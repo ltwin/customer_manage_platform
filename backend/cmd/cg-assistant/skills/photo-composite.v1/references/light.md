@@ -19,12 +19,14 @@
 
 ## 同步和保留手修
 
-- 先看 sceneLinks。3D 的 changes 列出已关联图层待复核的输入变化，blocked 给出跳过原因。改灯后需要更新整幅作品，用 render_layers 仅传 passes=linked，同步已有动态层，保留 2D 蒙版、透明度、叠放顺序和无关修饰。回执的 layers 是实际写入的层，retained 是本次跳过的改动。无需修改输出结构时避免重新分层。
+- 在当前视图读 sceneUpdates 和 sceneLinks。changed 是输入有变化的层数，hidden 是其中隐藏的层数，ready 是默认更新数，all 是连隐藏层一起更新的数量。changes 是输入变化，不能断言最终画面一定改变。visible 是当前有效显示，hiddenBy 区分图层、组、剪贴基底或自动隐藏的空通道。空通道恢复贡献时可自动显示。独立像素和归档旧版不在 sceneLinks 内。
+- 看每层的 update。current 无需更新，blocked 按原因说明。用户要求更新时在 3D 用 render_layers 的 passes=linked，仅更新 default 层。明确要求连隐藏层一起更新时加 include_hidden=true，可包含 include_hidden 层。single 表示已冻结，批量更新始终跳过。明确点名单层时只传 passes=linked 和 target=sceneLinks.layer，可单次刷新隐藏或冻结层，保留显示与冻结状态。不要擅自扩大范围，拿不准时先问。
+- 回执 layers 是实际写入的层，retained 是本次保留的待更新层，hiddenRetained 是其中的隐藏层。回到 2D 后重读核对。隐藏层未更新时提醒仍是旧版。只剩隐藏层时不要用 all 代替 linked，不要改画栅格副本或重跑生成。
 - switch_view 不同步。用户只想试灯或比较画面时保留现有图层。新增加的物件或通道没有现有图层，明确需要时再分层回传。
 - 冻结仍保留关联，保持当前版本。仅在明确请求时对 sceneLinks 中的 2D 图层用 set_layer_link 切换 live 或 frozen。恢复联动后，等创作者要求更新再同步。
 - layers.node 为 renderPass 时，场景提供像素。优先调蒙版、透明度或新建独立补片。要手绘时用 prepare_layer 的 paint 在上方建层，clip 限制在剪贴基底内。需要修改现有像素时优先用 copy 复制并栅格化。只有创作者明确要求断开关联才用 rasterize，等待单独确认。不要为 AI 局部改稿预先栅格化。
 - raster 的 origin 只记录来源。已栅格化图层永远不随场景更新。仅应要求对 canReissue 的层用 reissue，按原通道另存新渲染，保留原笔迹，未经允许不要隐藏原层。再次读取工作台，核对新层编号、可见性和叠加效果。
-- 需要视觉复核时，先在 2D 看原稿和保护意图，若已在 3D 可直接查看 update。它使用真实图层栈左右对比，左原稿、右更新已有通道后的预览。只在 previewSources 提供时调用，不要用 render_layers 试写。没有更新预览时只描述可见证据。勿把 3D 的 composite 当作最终成片。看图关闭或只读无法切换时说明限制。
+- 需要视觉复核时，先在 2D 看原稿和保护意图，若已在 3D 可直接查看 update。它使用真实图层栈左右对比，左原稿、右默认更新可见关联层后的预览。无法用成片对比判断隐藏层内容。只在 previewSources 提供时调用，不要用 render_layers 试写。没有更新预览时只描述可见证据。勿把 3D 的 composite 当作最终成片。看图关闭或只读无法切换时说明限制。
 - 按画面判断是否值得修改。关注光向、遮挡、接触影、边缘、手绘高光是否协调。只提出一两处具体位置和改法，区分观察与推测，允许保留风格化处理。勿因检查而重绘或更新。
 - 来源为 2D 的主体沿用提取时快照。snapshot=retained 表示原层已变或移除，继续使用快照即可。若要更新来源，提示在主体属性手动刷新并核对重置的代理、法线和保护范围。
 - 允许整幅作品只有普通 2D 图层。独立补片只作上下文，不能凭图层名称推断头发、服装等语义归属。

@@ -17,7 +17,8 @@ export type LayerCommand = {
   reason?: string
 }
 
-export function LayerMenu({ anchor, sections, close }: {
+export function LayerMenu({ anchor, sections, close, menuLabel }: {
+  menuLabel?: string
   anchor: MenuAnchor
   sections: LayerCommand[][]
   close: () => void
@@ -45,20 +46,23 @@ export function LayerMenu({ anchor, sections, close }: {
     window.addEventListener('focusin', outside, true)
     window.addEventListener('blur', close)
     window.addEventListener('resize', close)
-    window.addEventListener('scroll', outside, true)
+    // Selecting a row can finish scrolling it into view during this frame.
+    // Dismiss on subsequent scrolls, not the one that opened the menu.
+    const listen = requestAnimationFrame(() => window.addEventListener('scroll', outside, true))
     return () => {
       observer.disconnect()
       window.removeEventListener('pointerdown', outside, true)
       window.removeEventListener('focusin', outside, true)
       window.removeEventListener('blur', close)
       window.removeEventListener('resize', close)
+      cancelAnimationFrame(listen)
       window.removeEventListener('scroll', outside, true)
       menu.hidePopover()
     }
   }, [anchor, close])
 
   return (
-    <div ref={ref} role="menu" aria-label={label} data-layer-menu={anchor.kind} popover="manual" tabIndex={-1}
+    <div ref={ref} role="menu" aria-label={menuLabel ?? label} data-layer-menu={anchor.kind} popover="manual" tabIndex={-1}
       onContextMenu={e => { e.preventDefault(); e.stopPropagation() }}
       onKeyDown={e => {
         e.stopPropagation()

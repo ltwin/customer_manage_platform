@@ -11,6 +11,9 @@ import {
 } from '../src/cg-composite-demo/composition/document.ts'
 import {
   canSync,
+  eligible,
+  inspectionKey,
+  linkSummary,
   passGraph,
   planUpdates,
   type PassDescriptor,
@@ -18,7 +21,7 @@ import {
 import { planDelivery, type PreviousPass } from '../src/cg-composite-demo/composition/delivery.ts'
 import {
   keepNativeLayers,
-  linkSummary,
+  commitLinkedLayers,
   linkedLayers,
 } from '../src/cg-composite-demo/composition/linkedLayers.ts'
 import { assertContentWrite } from '../src/creative-image/state/contentPolicy.ts'
@@ -142,7 +145,7 @@ test('关联 · 锁定、手修和冻结受保护，源图层变化不阻止使�
   )
   assert.equal(result.length, 4)
   assert.equal(result.filter(canSync).length, 0)
-  assert.equal(result.find((r) => r.pass === prop)?.blocked, '图层已锁定')
+  assert.equal(result.find((r) => r.pass.id === prop.id)?.blocked, '图层已锁定')
   delete main.protection
   const source = doc.entries[id].image!.source
   source.fromLayer = 'layer'
@@ -250,13 +253,18 @@ test('场景变动与可写范围独立，撤销后重新依据输入判断是�
       receipt: { ...main.receipt!, inputs: { ...before, 渲染引擎: 'workbench' } },
     },
   } as Record<string, VfxLayerCarrier>
-  const summary = () => linkSummary(linkedLayers([layer], meta, (a, b) => a === b, { body: current }))
-  assert.deepEqual(summary(), { changed: 1, needRebuild: true, ready: 0 })
+  const summary = () =>
+    linkSummary(
+      linkedLayers([layer], meta, (a, b) => a === b, {
+        [inspectionKey('test', main.receipt!.split)]: current,
+      }),
+    )
+  assert.deepEqual(summary(), { changed: 1, hidden: 0, needRebuild: true, ready: 0, all: 0 })
   current.渲染引擎 = 'workbench'
   assert.equal(summary().changed, 0)
   current.机位 = 'new'
   layer.locked_all = true
-  assert.deepEqual(summary(), { changed: 1, needRebuild: false, ready: 0 })
+  assert.deepEqual(summary(), { changed: 1, hidden: 0, needRebuild: false, ready: 0, all: 0 })
   layer.locked_all = false
   assert.equal(summary().ready, 1)
 })
@@ -381,7 +389,7 @@ test('节点 · 复制保留链接，栅格化只保留来源，撤销一次恢�
     const target = next.layers.find((l) => l.id === id)!
     assert.equal(contentType(target), 'raster')
     assert.deepEqual(next.layers[0], render)
-    assert.equal(rows(next.layers).length, action === 'paint' || action === 'clip' ? 2 : 1)
+    assert.equal(rows(next.layers).length, action === 'rasterize' ? 1 : 2)
     if (action === 'paint' || action === 'clip') {
       assert.equal(target.clipped, action === 'clip')
       assert.equal(target.manifest_root_id, undefined)
@@ -413,4 +421,102 @@ test('节点 · 父组上锁拒绝栅格化，复制剪贴基底保留原剪贴�
   assert.equal(op.op, 'add_layers')
   assert.equal(op.layers[0].visible, false)
   assert.ok(op.layers[0].order > ls[1].order)
+})
+
+test('隐藏及其上级开关只决定批量范围，切换显示即重算，单层不绕过锁或分层保护', () => {
+  const { main, graph, key } = shot()
+  const meta = {
+    'scene-output': {
+      kind: 'composite' as const,
+      family: 'f',
+      pass: main.key,
+      pixelRoot: 'root',
+      shadow: false,
+      objectId: main.objectId,
+      lightId: key.id,
+      receipt: main.receipt,
+    },
+  }
+  key.light!.intensity *= 2
+  const inputs = graph().inputs(main, 'light')
+  const inspection = { [inspectionKey(main.key, 'light')]: inputs }
+  const group: ImageLayer = {
+    ...render,
+    demo_node: undefined,
+    kind: 'group',
+    id: 'g',
+    order: 10,
+    visible: false,
+  }
+  const clipped = { ...render, id: 'clipped', clipped: true, order: 6 }
+  const layers = [{ ...render, visible: false }, clipped, group, { ...render, id: 'child', parent_id: 'g' }]
+  const rows = () => linkedLayers(layers, activeCarriers(layers, meta), (a, b) => a === b, inspection)
+  const pending = rows()
+  assert.deepEqual(linkSummary(pending), { changed: 3, hidden: 3, ready: 0, all: 3, needRebuild: false })
+  assert.deepEqual(pending.map((p) => p.hidden).sort(), ['clip', 'group', 'layer'])
+  assert.equal(planDelivery(pending, 'all', []).replace.length, 0)
+  const items = planUpdates(graph(), pending)
+  assert.equal(items.filter(canSync).length, 0)
+  assert.equal(items.filter((i) => eligible(i.pass, 'all')).length, 3)
+  assert.equal(items.filter((i) => eligible(i.pass, { layer: 'child' })).length, 1)
+  const child = pending.find((p) => p.id === 'child')!
+  const frozen = { ...child, mode: 'frozen' as const }
+  assert.ok(!eligible(frozen, 'all') && eligible(frozen, { layer: 'child' }))
+  for (const stop of [{ locked: true }, { issue: '重新分层' }, { protection: '手绘' }]) {
+    assert.ok(!eligible({ ...child, ...stop }, { layer: 'child' }))
+    assert.ok(!eligible({ ...child, ...stop }, 'all'))
+  }
+  layers[0].visible = true
+  assert.deepEqual(linkSummary(rows()), { changed: 3, hidden: 1, ready: 2, all: 3, needRebuild: false })
+  const incompatible = {
+    ...child,
+    pending: ['渲染引擎'],
+    issue: '请重新分层',
+    receipt: { ...main.receipt!, inputs: { 渲染引擎: 'old' } },
+  }
+  assert.equal(linkSummary([...rows().filter((p) => !p.hidden), incompatible]).ready, 2)
+  group.visible = true
+  assert.equal(linkSummary(rows()).ready, 3)
+  assert.equal(planDelivery(rows(), 'all', []).replace.length, 3)
+})
+
+test('同源副本像素相同时，确认最新只影响选定层，其他隐藏或冻结副本仍有待更新提示', async () => {
+  const { main } = shot()
+  const registry = {
+    'scene-output': {
+      kind: 'composite' as const,
+      family: 'f',
+      pass: main.key,
+      pixelRoot: 'root',
+      shadow: false,
+      receipt: main.receipt,
+    },
+  }
+  const layers = [render, { ...render, id: 'copy', visible: false }]
+  const checked = { ...main.receipt!, inputs: { ...main.receipt!.inputs, 机位: 'new' } }
+  const result = {
+    revision: 'r',
+    layers: [],
+    replace: [],
+    onlyShadows: false,
+    document: createComposition(),
+    sync: { skipped: 1, checked: 1, unchanged: [{ id: render.id, receipt: checked }] },
+  }
+  const session = {
+    snapshot: () => ({ projected: { layers }, base: { revision: 'r' } }),
+    samePixelRoot: (a: string, b: string) => a === b,
+  } as unknown as Parameters<typeof commitLinkedLayers>[1]
+  const { updated, ids } = await commitLinkedLayers(
+    result,
+    session,
+    activeCarriers(layers, registry),
+    async () => {
+      throw Error('不应写入像素')
+    },
+  )
+  assert.deepEqual(ids, [])
+  const rows = linkedLayers(layers, activeCarriers(layers, { ...registry, ...updated }), (a, b) => a === b, {
+    [inspectionKey(main.key, 'light')]: checked.inputs,
+  })
+  assert.deepEqual(linkSummary(rows), { changed: 1, hidden: 1, ready: 0, all: 1, needRebuild: false })
 })

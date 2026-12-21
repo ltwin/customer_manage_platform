@@ -1,3 +1,4 @@
+import { describeLinks } from './links.ts'
 import { canReissue, describeContent, type Registry, type EditAction } from '../composition/layerNodes.ts'
 import type { CompositeResult } from '../composition/document.ts'
 import type { PreviousPass } from '../composition/delivery.ts'
@@ -131,7 +132,7 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
     },
     editVersion: JSON.stringify([
       args.revision,
-      p.links.map((l) => [l.id, l.mode]),
+      p.links.map((l) => [l.id, l.mode, l.hidden, l.pending]),
       host.token(args.selection),
       host.token(holdout),
       p.cropMode,
@@ -143,7 +144,7 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
     ]),
     version: JSON.stringify([
       args.revision,
-      p.links.map((l) => [l.id, l.mode]),
+      p.links.map((l) => [l.id, l.mode, l.hidden, l.pending]),
       host.token(args.selection),
       host.token(holdout),
       p.cropMode,
@@ -185,14 +186,7 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
             parts: p.target.guide.parts.map((part) => host.id('o', part.id)),
           }
         : undefined,
-      sceneLinks: p.links.map((l) => ({
-        layer: alias(l.id),
-        mode: l.mode,
-        source: l.objectId ? host.id('o', l.objectId) : undefined,
-        protected: l.locked ? 'locked' : (l.protection ?? l.issue),
-        changes: l.pending,
-        empty: l.receipt?.vacant,
-      })),
+      ...describeLinks(host, p.links),
       independentPatches: p.aiLayers.map(alias),
       layers: args.activeLayers.map((l) => ({
         id: alias(l.id),

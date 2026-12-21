@@ -319,6 +319,11 @@ export function passGraph(scene: EvaluatedScene, doc: Composition, frame: Frame)
 export type PassGraph = ReturnType<typeof passGraph>
 
 export type Inspection = Record<string, Inputs>
+// Identical passes can have different 2D versions and visibility, but share
+// current scene inputs, including when a new copy is made after inspection.
+export function inspectionKey(key: string, split: Split) {
+  return JSON.stringify([key, split])
+}
 export function changedInputs(before: Inputs, inputs: Inputs) {
   return [...new Set([...Object.keys(inputs), ...Object.keys(before)])].filter((k) => inputs[k] !== before[k])
 }
@@ -336,10 +341,38 @@ export function planUpdates(graph: PassGraph, previous: PreviousPass[]) {
     const { split, inputs: before } = pass.receipt
     const inputs = graph.inputs(pass, split)
     const changes = changedInputs(before, inputs)
-    const blocked = layoutIssue(before, changes) ?? (pass.locked ? '图层已锁定' : pass.protection)
-    items.push({ pass, inputs, changes, blocked })
+    const row = { ...pass, pending: changes, issue: layoutIssue(before, changes) }
+    items.push({ pass: row, inputs, changes, blocked: blockedReason(row) })
   }
   return items
 }
-export const canSync = (item: UpdateItem) =>
-  !!item.changes.length && !item.blocked && item.pass.mode !== 'frozen'
+export type SyncScope = 'visible' | 'all' | { layer: string }
+
+export function blockedReason(row: PreviousPass) {
+  return row.issue ?? (row.locked ? '图层已锁定' : row.protection)
+}
+
+// A single explicit update may bypass freeze/visibility, never a write guard.
+export function eligible(row: PreviousPass, scope: SyncScope) {
+  if (!row.pending?.length || blockedReason(row)) return false
+  if (typeof scope === 'object') return row.id === scope.layer
+  return row.mode !== 'frozen' && (scope === 'all' || !row.hidden)
+}
+export const canSync = (item: UpdateItem) => eligible(item.pass, 'visible')
+
+export function linkSummary(rows: PreviousPass[]) {
+  const pending = rows.filter((p) => p.pending?.length)
+  // Old hidden passes can belong to a different engine. Their own layout
+  // guard still applies, without preventing updates of the visible stack.
+  const needRebuild = pending.some(
+    (p) => !p.hidden && p.pending!.includes('渲染引擎') && p.receipt?.inputs['渲染引擎'],
+  )
+  const all = needRebuild ? [] : pending.filter((p) => eligible(p, 'all'))
+  return {
+    changed: pending.length,
+    hidden: pending.filter((p) => p.hidden).length,
+    ready: all.filter((p) => !p.hidden).length,
+    all: all.length,
+    needRebuild,
+  }
+}

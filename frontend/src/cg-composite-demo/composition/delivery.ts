@@ -8,9 +8,14 @@ export type PreviousPass = {
   name: string
   objectId?: string
   channelId?: string
+  grouped?: boolean
   members?: string[]
   key: string
   shadow: boolean
+  // A suppressed empty pass can recover on a normal refresh. Artist-hidden
+  // layers (including those behind a hidden parent/base) require explicit scope.
+  hidden?: 'layer' | 'group' | 'clip'
+  autoHidden?: boolean
   mode?: LinkMode
   receipt?: PassReceipt
   protection?: string
@@ -50,6 +55,7 @@ export function planDelivery(
   if (target && (!selected || output !== 'lights'))
     return { ...result, issue: '请重新指定要回传的灯光或灯组' }
   for (const p of previous) {
+    if (p.hidden) continue
     if (output === 'shadows' && !p.shadow) continue
     if (output === 'lights' && (!isLightPass(p.key) || (target && isIndirect(p.key)))) continue
     if (target && selected) {

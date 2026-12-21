@@ -3005,6 +3005,17 @@ export class ImageSession {
       cmd.undoMerge = pending ? { predecessor: pending.operationID, units: restoreUnits }
         : { from: args.historyEntry.mergeFrom, units: restoreUnits }
     }
+    // An explicit visibility edit takes ownership back from an empty CG
+    // pass. Include this in the command so undo restores the original intent.
+    if (!history) for (const op of cmd.ops) {
+      if (op.op !== 'update_layers') continue
+      for (const patch of op.layers) {
+        if (patch.visible === undefined || patch.demo_node) continue
+        const node = beforeState.layers.find(l => l.id === patch.id)?.demo_node
+        if (node?.type === 'renderPass' && node.autoHidden)
+          patch.demo_node = { ...node, autoHidden: false }
+      }
+    }
     const allowMerge = !args.explicitExpected && !args.opfsOperationID && !args.pixelFallback &&
       (!args.operationID || cmd.isPixel)
     const patch = local && allowMerge ? compactPatch(cmd) : null

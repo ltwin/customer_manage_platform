@@ -189,6 +189,12 @@
   padding: 0;
   line-height: 1.4;
 }
+.cx .lk-steps button.lk-once {
+  width: auto;
+  padding: 6px;
+  color: #edbd77;
+  background: #edbd7710;
+}
 .cx .lk-plan > button {
   justify-content: center;
 }
@@ -300,4 +306,42 @@
 .lk-content .lk-foot {
   justify-content: flex-end;
   margin-top: 6px;
+}
+
+.vf-header button.lk-access.pending {
+  background: #edbd7712;
+  color: #f4c88e;
+}
+.lk-split {
+  display: inline-flex;
+  gap: 1px;
+}
+.vf-header .lk-split > button:first-child:not([aria-haspopup]) {
+  border-radius: 7px 0 0 7px;
+}
+.vf-header .lk-split > button + button {
+  border-radius: 0 7px 7px 0;
+  padding-inline: 5px;
+}
+.vf-header .lk-split > button svg {
+  display: block;
+}
+.vf-sheet:has(.lk-table) {
+  width: min(600px, 94vw);
+}
+.lk-hint {
+  margin: -4px 0 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #b7bfc5;
+}
+.cc-image-layer-row.is-hidden-layer:has(.lk-chip.pending) {
+  opacity: 1;
+}
+.cc-image-layer-row.is-hidden-layer:has(.lk-chip.pending)
+  :is(.cc-image-layer-thumb, .cc-image-layer-text strong, .cc-image-hint, .is-3d) {
+  opacity: 0.58;
+}
+.cc-image-layer-row.is-hidden-layer:has(.lk-chip.pending) .lk-chip {
+  background: #edbd7718;
 }

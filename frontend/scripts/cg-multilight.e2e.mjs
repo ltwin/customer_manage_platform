@@ -563,7 +563,11 @@ test('动态关联 · 冻结、栅格化与按需同步互不越界，单独刷�
   await side('主体受光')
   await props.getByLabel('棚拍主光 · 受光强度').fill('185')
   await props.getByLabel('暖色轮廓灯 · 受光强度').fill('32')
-  await click('联动 · 0')
+  await click('联动 · 1')
+  await page
+    .locator('.lk-steps')
+    .getByText(/冻结.*关联灯光/)
+    .waitFor()
   await click('2D 合成')
   await done()
   await page.locator('.lk-access .lk-count').filter({ hasText: /^1$/ }).waitFor()
@@ -744,6 +748,11 @@ test('动态关联 · 自选照片原位提取，同源两个主体，停用和�
   await click('2D 合成')
   await click('更新图层')
   const off = await published(page, (ls) => first(ls)?.visible === false, '只关闭第一个主体补光')
+  assert.equal(first(off).demo_node.autoHidden, true)
+  await click('显示 ' + key)
+  await published(page, (ls) => first(ls)?.visible && !first(ls).demo_node.autoHidden, '手动接管空通道')
+  await page.keyboard.press('ControlOrMeta+z')
+  await published(page, (ls) => !first(ls)?.visible && first(ls).demo_node.autoHidden, '撤销恢复自动显示')
   assert.deepEqual(
     off.filter((l) => l.name !== key),
     before.filter((l) => l.name !== key),
@@ -757,6 +766,7 @@ test('动态关联 · 自选照片原位提取，同源两个主体，停用和�
   await click('更新图层')
   const on = await published(page, (ls) => first(ls)?.visible, '自动恢复')
   assert.equal(first(on).id, first(before).id)
+  assert.ok(!first(on).demo_node.autoHidden)
   assert.deepEqual(
     on.filter((l) => l.name !== key),
     before.filter((l) => l.name !== key),
@@ -1016,4 +1026,132 @@ test('节点权限 · 变换后的渲染层保留缩放和位置，更新只替�
     ),
     before,
   )
+})
+
+test('隐藏关联 · 复制栅格化后保留手绘，默认跳过隐藏原层，显示即提示，显式更新保持隐藏', async (t) => {
+  const { page, props, click, side, layer, preview, output } = await studio(t)
+  const copyName = keyName + ' · 像素副本'
+  const get = (ls, name) => ls.find((l) => l.name === name)
+  const key = (ls) => get(ls, keyName)
+  const rim = (ls) => get(ls, rimName)
+  const copy = (ls) => get(ls, copyName)
+  const chip = page.getByRole('button', { name: '图层联动 · ' + keyName, exact: true })
+  const pending = page.locator('.lk-chip.pending').and(chip)
+  const badge = page.locator('.lk-access .lk-count')
+  const snap = async (name) => {
+    if (process.env.CG_REVIEW_DIR)
+      await page.screenshot({ path: process.env.CG_REVIEW_DIR + '/' + name + '.png' })
+  }
+  await output('按灯光拆分')
+  await click('分层回传 2D')
+  await layer(keyName).locator('button:enabled').filter({ hasText: '回场景' }).waitFor()
+  await layer(keyName).getByText(keyName, { exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '复制并栅格化' }).click()
+  await layer(copyName).getByText(copyName, { exact: true }).click()
+  await paintLine(page)
+  const base = await published(
+    page,
+    (ls) => copy(ls)?.manifest_root_id && copy(ls).manifest_root_id !== key(ls).manifest_root_id,
+    '副本绘画',
+  )
+  assert.equal(key(base).visible, false)
+  await chip.waitFor()
+  await click('回场景', layer(rimName))
+  await preview()
+  await side('主体受光')
+  await props.getByLabel('棚拍主光 · 受光强度').fill('39')
+  await props.getByLabel('暖色轮廓灯 · 受光强度').fill('182')
+  await click('联动 · 2')
+  await page
+    .locator('.lk-steps')
+    .getByText(/已隐藏.*关联灯光/)
+    .waitFor()
+  assert.equal(await page.getByRole('button', { name: '更新全部关联图层（2）' }).isEnabled(), true)
+  await snap('scene')
+  await click('2D 合成')
+  await badge.filter({ hasText: /^2$/ }).waitFor()
+  await pending.waitFor()
+  assert.match(await chip.getAttribute('title'), /已隐藏.*待同步.*关联灯光/)
+  await click('选择更新范围')
+  await page.getByRole('menuitem', { name: '更新可见图层（1）' }).waitFor()
+  await page.getByRole('menuitem', { name: '更新全部关联图层（2）' }).waitFor()
+  await snap('scope')
+  await page.keyboard.press('Escape')
+  await click('更新图层')
+  const one = await published(
+    page,
+    (ls) => rim(ls).manifest_root_id !== rim(base).manifest_root_id,
+    '更新可见补光',
+  )
+  await page.getByRole('status').filter({ hasText: '跳过 1 个隐藏层' }).waitFor()
+  assert.deepEqual(key(one), key(base))
+  assert.deepEqual(copy(one), copy(base))
+  await badge.filter({ hasText: /^1$/ }).waitFor()
+  await click('显示 ' + keyName)
+  await layer(keyName).locator('.lk-chip.pending').waitFor()
+  await page
+    .locator('.vf-header button:enabled')
+    .filter({ hasText: /^更新图层$/ })
+    .waitFor()
+  assert.equal(
+    key(await published(page, (ls) => key(ls).visible, '显示原层')).manifest_root_id,
+    key(base).manifest_root_id,
+  )
+  await click('隐藏 ' + keyName)
+  await page.getByRole('button', { name: '显示 ' + keyName, exact: true }).waitFor()
+  await pending.click()
+  const dialog = page.getByRole('dialog', { name: '3D 图层联动' })
+  await dialog.getByText(/已隐藏.*待同步.*关联灯光/).waitFor()
+  assert.equal(await dialog.getByRole('button', { name: '预览更新' }).isDisabled(), true)
+  assert.ok(await dialog.evaluate((el) => el.clientWidth >= el.scrollWidth))
+  await dialog.locator('button:enabled').filter({ hasText: '更新全部关联图层' }).waitFor()
+  await snap('detail')
+  await click('关闭', dialog)
+  await click('选择更新范围')
+  assert.equal(await page.getByRole('menuitem', { name: '更新可见图层（0）' }).isDisabled(), true)
+  await page.getByRole('menuitem', { name: '更新全部关联图层（1）' }).click()
+  const both = await published(
+    page,
+    (ls) => key(ls).manifest_root_id !== key(base).manifest_root_id,
+    '更新隐藏原层',
+  )
+  assert.equal(key(both).visible, false)
+  assert.deepEqual(copy(both), copy(base))
+  assert.deepEqual(rim(both), rim(one))
+  await badge.waitFor({ state: 'detached' })
+  await page.keyboard.press('ControlOrMeta+z')
+  await pending.waitFor()
+  assert.deepEqual(
+    await published(page, (ls) => key(ls).manifest_root_id === key(base).manifest_root_id, '撤销隐藏更新'),
+    one,
+  )
+  await pending.click()
+  await click('更新一次 · ' + keyName, dialog)
+  const single = await published(
+    page,
+    (ls) => key(ls).manifest_root_id !== key(base).manifest_root_id,
+    '单独刷新隐藏层',
+  )
+  assert.equal(key(single).visible, false)
+  assert.deepEqual(copy(single), copy(base))
+  await badge.waitFor({ state: 'detached' })
+  // An explicitly hidden pass must not be promoted to "auto restore"
+  // after the light stops contributing and then comes back.
+  let lastRoot = key(single).manifest_root_id
+  for (const lit of [false, true]) {
+    await click('回场景', layer(rimName))
+    await preview()
+    await side('主体受光')
+    await props.getByLabel('棚拍主光 · 受光', { exact: true }).setChecked(lit)
+    await click('选择更新范围', page.locator('.cx-outputs'))
+    if (lit) await click('更新一次 · ' + keyName, page.locator('.lk-steps'))
+    else await click('更新全部关联图层（1）')
+    await page.locator('.cc-scene-editor').waitFor({ state: 'detached' })
+    await badge.waitFor({ state: 'detached' })
+    const refreshed = await published(page, (ls) => key(ls).manifest_root_id !== lastRoot, '隐藏补光切换')
+    lastRoot = key(refreshed).manifest_root_id
+    assert.equal(key(refreshed).visible, false)
+    assert.ok(!key(refreshed).demo_node.autoHidden)
+    assert.deepEqual(copy(refreshed), copy(base))
+  }
 })

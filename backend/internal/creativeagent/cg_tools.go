@@ -176,9 +176,11 @@ func agentToolDefinitions() []agentToolDefinition {
 		"target": id(), "strict": flag("严格结构"), "lighting": flag("用场景灯和投影引导生成，按当前引擎额外渲染光影参考"),
 		"keep_selection": flag("默认保留已有 2D 选区。无选区时用投影轮廓。明确同意改用轮廓时才传 false"),
 	})
-	add("render_layers", "回传合成图层", "在 3D 明确要求更新时用 linked 更新已关联图层，保留 2D 参数，省略其他参数。仅检查时用 view_artwork 的 update。首次或明确要求重新分层时用 all、shadows 或 lights。", "write", fields{
+	add("render_layers", "回传合成图层", "在 3D 按要求用 linked 更新已有可见关联层，默认跳过隐藏与冻结。保留 2D 参数和显示状态。只检查时用 view_artwork 的 update。首次或明确要求重新分层时用 all、shadows 或 lights。", "write", fields{
 		"passes": str("回传内容", "all", "shadows", "lights", "linked"), "split": str("分层方式", "combined", "light", "object", "group"),
-		"channel": str("可选，passes=lights 时仅更新此灯或组编号的补光，需指定对应的 light 或 group 拆分"), "subject": str("可选，在 channel 内限定单个主体编号"),
+		"include_hidden": flag("仅 linked，创作者明确要求连隐藏层一起更新时传 true。仍跳过冻结。不与 target 同用"),
+		"target":         str("仅 linked，明确要求只更新一次的 sceneLinks.layer 编号，可为隐藏或冻结层。保持其显示与冻结状态"),
+		"channel":        str("可选，passes=lights 时仅更新此灯或组编号的补光，需指定对应的 light 或 group 拆分"), "subject": str("可选，在 channel 内限定单个主体编号"),
 	}, "passes")
 	return defs
 }

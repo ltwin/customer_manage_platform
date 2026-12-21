@@ -33,12 +33,20 @@ export function contentType(layer: ImageLayer) {
   return layer.kind === 'pixel' ? (layer.demo_node?.type ?? 'raster') : layer.kind
 }
 
+// A no-pixel-change check belongs only to the checked layer/version. A
+// duplicate may still be frozen or hidden while sharing the same bitmap.
+export function verifiedSource(id: string, source: string) {
+  return 'verified:' + id + ':' + source
+}
+
 export function activeCarriers(layers: readonly ImageLayer[], registry: Registry) {
   const byLayer: Registry = {}
   for (const layer of layers) {
     const ref = layer.demo_node
     if (ref?.type === 'raster') continue
-    const meta = registry[ref?.source ?? layer.id]
+    const meta = ref
+      ? (registry[verifiedSource(layer.id, ref.source)] ?? registry[ref.source])
+      : registry[layer.id]
     if (meta) byLayer[layer.id] = meta
   }
   return byLayer

@@ -1,15 +1,115 @@
-import { useContext, useState } from 'react'
+import { useCallback, useContext, useState } from 'react'
 import { EditorContext } from '../agent/host.ts'
-import { Sparkles, ArrowRight, CirclePause, Link2, RefreshCw, Snowflake, Unlink2 } from 'lucide-react'
+import {
+  ChevronDown,
+  Sparkles,
+  ArrowRight,
+  CirclePause,
+  Link2,
+  RefreshCw,
+  Snowflake,
+  Unlink2,
+} from 'lucide-react'
 import { Sheet } from '../ReferenceTray.tsx'
 import type { UpdateComparison } from './document.ts'
-import { linkSummary } from './linkedLayers.ts'
+import { LayerMenu, type MenuAnchor } from '../../creative-image/ui/LayerMenu.tsx'
 import type { PreviousPass } from './delivery.ts'
-import { canSync, type LinkMode } from './passGraph.ts'
+import { blockedReason, linkSummary, type SyncScope, type LinkMode } from './passGraph.ts'
 import type { CompositionTools } from './useComposition.ts'
 import './links.css'
 
 const modes = { live: '已关联', frozen: '冻结' }
+function visibilityLabel(row: PreviousPass) {
+  if (row.hidden) return { layer: '已隐藏', group: '所在组隐藏', clip: '剪贴基底隐藏' }[row.hidden]
+  return row.autoHidden ? '空通道 · 自动恢复' : undefined
+}
+
+type Refresh = (scope: SyncScope | 'compare') => void
+export function LinkActions({
+  summary,
+  disabled,
+  refresh,
+  inspect,
+}: {
+  summary: ReturnType<typeof linkSummary>
+  disabled: boolean
+  refresh: Refresh
+  inspect: () => void
+}) {
+  const { changed, hidden, ready, all } = summary
+  const [anchor, setAnchor] = useState<MenuAnchor>()
+  const close = useCallback(() => setAnchor(undefined), [])
+  const showMenu = (trigger: HTMLElement) => {
+    const rect = trigger.getBoundingClientRect()
+    setAnchor(anchor ? undefined : { kind: 'panel', id: null, trigger, x: rect.left, y: rect.bottom + 5 })
+  }
+  const visibleLabel = '更新可见图层（' + ready + '）'
+  const allLabel = '更新全部关联图层（' + all + '）'
+  return (
+    <>
+      <button
+        className={'lk-access' + (changed ? ' pending' : '')}
+        aria-label="3D 图层联动"
+        title={
+          changed
+            ? changed + ' 层有变化，其中 ' + hidden + ' 层隐藏。查看关联详情'
+            : '查看来源、对比更新与管理关联'
+        }
+        onClick={inspect}
+      >
+        <Link2 size={14} />
+        {changed ? '场景有更新' : '场景图层'}
+        {!!changed && <span className="lk-count">{changed}</span>}
+      </button>
+      {all > 0 && (
+        <div className="lk-split">
+          {!!ready && (
+            <button
+              className="vf-primary"
+              disabled={disabled}
+              title={visibleLabel}
+              onClick={() => refresh('visible')}
+            >
+              更新图层
+            </button>
+          )}
+          <button
+            aria-label="选择更新范围"
+            title={ready ? '选择更新范围' : '只剩隐藏层可更新，请选择范围'}
+            aria-expanded={!!anchor}
+            aria-haspopup="menu"
+            className="vf-primary"
+            disabled={disabled}
+            onClick={(e) => showMenu(e.currentTarget)}
+          >
+            {!ready && '更新范围'}
+            <ChevronDown size={14} />
+          </button>
+          {anchor && (
+            <LayerMenu
+              anchor={anchor}
+              menuLabel="更新范围"
+              close={close}
+              sections={[
+                [
+                  { label: visibleLabel, disabled: disabled || !ready, run: () => refresh('visible') },
+                  {
+                    label: allLabel,
+                    disabled: disabled || !all,
+                    reason: '包含隐藏层，保留显示状态，跳过冻结和受保护图层',
+                    run: () => refresh('all'),
+                  },
+                ],
+                [{ label: '查看关联详情', run: inspect }],
+              ]}
+            />
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
 export function LinkChip({ row, open }: { row: PreviousPass; open: () => void }) {
   const mode = row.mode ?? 'live'
   const Icon =
@@ -24,7 +124,14 @@ export function LinkChip({ row, open }: { row: PreviousPass; open: () => void })
     <button
       type="button"
       className={'vfx-layer-chip lk-chip is-' + mode + (row.pending?.length ? ' pending' : '')}
-      title={['图层联动', modes[mode], row.protection ?? row.issue, row.pending?.join('、')]
+      title={[
+        '图层联动',
+        visibilityLabel(row),
+        modes[mode],
+        blockedReason(row),
+        row.pending?.length && '待同步',
+        row.pending?.join('、'),
+      ]
         .filter(Boolean)
         .join(' · ')}
       aria-label={'图层联动 · ' + row.name}
@@ -113,11 +220,11 @@ export function LinkInspector({
   close: () => void
   setMode: (id: string, mode: LinkMode) => void
   rasterize: (id: string) => void
-  refresh: (id: string) => void
+  refresh: Refresh
 }) {
   const host = useContext(EditorContext)
   const [advanced, setAdvanced] = useState(false)
-  const { needRebuild, ready, changed } = linkSummary(rows)
+  const { needRebuild, ready, changed, hidden, all } = linkSummary(rows)
   const priority = (row: PreviousPass) => (row.id === focus ? 2 : row.pending?.length ? 1 : 0)
   const ordered = [...rows].sort((a, b) => priority(b) - priority(a))
   return (
@@ -126,31 +233,33 @@ export function LinkInspector({
         <span>
           {needRebuild
             ? '引擎已切换，请回场景重新分层'
-            : ready
-              ? ready + ' 层可更新，保留蒙版与混合设置'
-              : changed
-                ? '关联层已保护或需重新分层'
-                : '当前没有待更新的图层'}
+            : changed
+              ? [changed + ' 层有变化', hidden && hidden + ' 层已隐藏', '默认更新 ' + ready + ' 层']
+                  .filter(Boolean)
+                  .join(' · ')
+              : '当前没有待更新的图层'}
         </span>
         <button aria-pressed={advanced} onClick={() => setAdvanced(!advanced)}>
           管理关联
         </button>
       </div>
+      {!!hidden && (
+        <div className="lk-hint">默认跳过隐藏层。更新隐藏层会保留隐藏状态，像素副本不受影响。</div>
+      )}
       {!ordered.length && <p>当前没有可管理的场景图层。</p>}
       <div className="lk-table">
         {ordered.map((row) => {
           const mode = row.mode ?? 'live'
-          const stop = row.locked ? '图层已锁定' : (row.protection ?? row.issue)
+          const stop = blockedReason(row)
           const reason = row.pending?.join('、')
-          const hint =
-            stop ??
-            (reason
-              ? (mode === 'frozen' ? '已冻结' : '待同步') + ' · ' + reason
-              : mode === 'frozen'
-                ? '保持当前版本，可单独更新'
-                : row.receipt?.vacant
-                  ? '当前无贡献，等待恢复'
-                  : '已关联')
+          const hint = [
+            visibilityLabel(row),
+            mode === 'frozen' && '已冻结',
+            stop,
+            reason ? '待同步 · ' + reason : !stop && (mode === 'frozen' ? '可单独更新' : '已关联'),
+          ]
+            .filter(Boolean)
+            .join(' · ')
           return (
             <div className={'lk-entry' + (row.id === focus ? ' current' : '')} key={row.id}>
               <div>
@@ -186,8 +295,8 @@ export function LinkInspector({
               <button
                 aria-label={'更新一次 · ' + row.name}
                 disabled={disabled || !reason || needRebuild || !!stop}
-                title="仅刷新这一层，保留当前联动方式"
-                onClick={() => refresh(row.id)}
+                title={row.hidden ? '仅更新这一层，保持隐藏' : '仅刷新这一层，保留当前联动方式'}
+                onClick={() => refresh({ layer: row.id })}
               >
                 <RefreshCw size={13} />
               </button>
@@ -203,7 +312,12 @@ export function LinkInspector({
             onClick={() => {
               close()
               host.open(
-                '请只检查图层联动。看一下场景更新前后的完整合成，告诉我具体哪些地方值得修。保留原稿，不更新图层，不生成。',
+                '请只检查图层联动。' +
+                  (hidden ? '列出哪些层已隐藏和待更新，说明默认更新会跳过哪些层。' : '') +
+                  (ready
+                    ? '对比可见层更新前后的完整成片，告诉我具体哪些地方值得修。'
+                    : '根据关联状态说明原因。') +
+                  '保留原稿，不更改可见性，不更新图层，不生成。',
               )
             }}
           >
@@ -211,35 +325,45 @@ export function LinkInspector({
             问助手
           </button>
         )}
-        <button disabled={needRebuild || !ready || disabled} onClick={() => refresh('compare')}>
-          预览更新
-        </button>
         <button
           disabled={needRebuild || !ready || disabled}
-          className="vf-primary"
-          onClick={() => refresh('all')}
+          title="仅对比默认更新的可见图层"
+          onClick={() => refresh('compare')}
         >
-          <RefreshCw size={13} />
-          更新图层
+          预览更新
         </button>
+        {all > ready && (
+          <button
+            disabled={disabled}
+            className={ready ? undefined : 'vf-primary'}
+            onClick={() => refresh('all')}
+          >
+            更新全部关联图层（{all}）
+          </button>
+        )}
+        {(!!ready || !all) && (
+          <button disabled={!ready || disabled} className="vf-primary" onClick={() => refresh('visible')}>
+            <RefreshCw size={13} />
+            {hidden ? '更新可见图层（' + ready + '）' : '更新图层'}
+          </button>
+        )}
       </div>
     </Sheet>
   )
 }
 export function UpdateMenu({ c }: { c: CompositionTools }) {
   const changed = c.updates.filter((i) => i.changes.length)
-  const ready = changed.filter(canSync)
+  const { ready, all, hidden } = c.summary
+  const disabled = c.engineChanged || c.blocked || !!c.reviewing
   const ordered = [...changed, ...c.updates.filter((i) => !i.changes.length)]
   return (
     <div className="lk-plan">
       <strong>
         {c.engineChanged
           ? '引擎已切换 · 请重新分层'
-          : ready.length
-            ? '待同步 · ' + ready.length + ' 层'
-            : changed.length
-              ? '保留已保护的图层'
-              : '没有待更新的图层'}
+          : changed.length
+            ? '待同步 · ' + changed.length + ' 层' + (hidden ? '（隐藏 ' + hidden + ' 层）' : '')
+            : '没有待更新的图层'}
       </strong>
       <div className="lk-steps">
         {ordered.map((item) => {
@@ -250,17 +374,25 @@ export function UpdateMenu({ c }: { c: CompositionTools }) {
               <div>
                 <b>{p.name}</b>
                 <small>
-                  {[item.blocked ?? (frozen ? '冻结' : ''), item.changes.join('、') || '已同步']
+                  {[visibilityLabel(p), frozen && '冻结', item.blocked, item.changes.join('、') || '已同步']
                     .filter(Boolean)
                     .join(' · ')}
                 </small>
               </div>
               {item.blocked ? (
                 <CirclePause size={13} />
+              ) : item.changes.length ? (
+                <button
+                  className="lk-once"
+                  disabled={disabled}
+                  aria-label={'更新一次 · ' + p.name}
+                  title="只更新这一层并返回 2D，保留显示与冻结状态"
+                  onClick={() => void c.syncLinks({ layer: p.id })}
+                >
+                  <RefreshCw size={13} />
+                </button>
               ) : frozen ? (
                 <Snowflake size={13} />
-              ) : item.changes.length ? (
-                <RefreshCw size={13} />
               ) : (
                 <Link2 size={13} />
               )}
@@ -269,21 +401,30 @@ export function UpdateMenu({ c }: { c: CompositionTools }) {
         })}
       </div>
       <small>
-        只同步已关联的图层。新增物件、灯光或调整分组后，可从分层输出设置重新回传。冻结与手修以 2D 为准。
+        {hidden ? '默认跳过隐藏层。更新全部关联图层也会保留隐藏状态。' : '新增通道请从分层输出设置重新回传。'}
+        冻结、锁定和独立像素层不参与批量更新。
       </small>
       <button
-        disabled={c.engineChanged || !ready.length || c.blocked || !!c.reviewing}
+        disabled={!ready || disabled}
+        title="仅对比默认更新的可见图层"
         onClick={() => void c.compareLinks()}
       >
         预览更新
       </button>
-      <button
-        className="cx-primary"
-        disabled={c.engineChanged || !ready.length || c.blocked || !!c.reviewing}
-        onClick={() => void c.syncLinks()}
-      >
-        同步改动并返回 2D <ArrowRight />
-      </button>
+      {all > ready && (
+        <button
+          className={ready ? undefined : 'cx-primary'}
+          disabled={disabled}
+          onClick={() => void c.syncLinks('all')}
+        >
+          更新全部关联图层（{all}）<ArrowRight />
+        </button>
+      )}
+      {(!!ready || !all) && (
+        <button className="cx-primary" disabled={!ready || disabled} onClick={() => void c.syncLinks()}>
+          {hidden ? '更新可见图层（' + ready + '）' : '同步改动并返回 2D'} <ArrowRight />
+        </button>
+      )}
     </div>
   )
 }

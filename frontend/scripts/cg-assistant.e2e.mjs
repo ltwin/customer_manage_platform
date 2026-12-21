@@ -324,6 +324,77 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
     assert.equal(uploadRequests.length, 0)
   })
 
+  await t.test('助手追踪隐藏关联，默认跳过，显式包含隐藏，冻结只能点名单层更新', async () => {
+    await fresh([bottle])
+    const subject = (ctx) => ctx.scene.objects.find((o) => o.subject).id
+    let original
+    const state = driver.setup('隐藏补光已核对', [
+      read,
+      threeD,
+      write('add_element', { source: 'reference', target: 'r1', placement: 'free' }),
+      read,
+      write('set_light', (ctx) => ({ subject: subject(ctx), light: ctx.scene.emitting[0].id, lit: true })),
+      write('set_normals', (ctx) => ({ subject: subject(ctx), source: 'silhouette' })),
+      write('render_layers', { passes: 'lights', split: 'light' }),
+      read,
+      write('prepare_layer', (ctx) => {
+        original = ctx.image.sceneLinks[0].layer
+        return { target: original, action: 'copy' }
+      }),
+      read,
+      threeD,
+      read,
+      write('set_gain', (ctx) => ({ subject: subject(ctx), gain: 0.35 })),
+      read,
+      write('render_layers', { passes: 'linked' }),
+      read,
+      threeD,
+      read,
+      write('render_layers', { passes: 'linked', include_hidden: true }),
+      read,
+      write('set_layer_link', () => ({ target: original, mode: 'frozen' })),
+      read,
+      threeD,
+      read,
+      write('set_gain', (ctx) => ({ subject: subject(ctx), gain: 1.5 })),
+      read,
+      write('render_layers', () => ({ passes: 'linked', target: original })),
+      read,
+    ])
+    await send(
+      '补光分层后复制并栅格化。改补光后先只更新可见层，再连隐藏层一起更新。冻结原层，修改增益后单次更新原层，始终保持隐藏。',
+    )
+    await permit()
+    await done(state)
+    const [skip, all, single] = state.results.filter((r) => r?.passes === 'linked')
+    assert.deepEqual(skip.layers, [])
+    assert.deepEqual(skip.hiddenRetained, [original])
+    assert.deepEqual(skip.retained, [original])
+    assert.equal(skip.scope, 'visible')
+    assert.deepEqual(all.layers, [original])
+    assert.equal(all.scope, 'all')
+    assert.deepEqual(single.layers, [original])
+    assert.equal(single.scope, 'single')
+    for (const view of ['2d', '3d']) {
+      const ctx = state.results.find((r) => r?.view === view && r.sceneUpdates?.hidden === 1)
+      assert.equal(ctx.sceneUpdates.ready, 0)
+      assert.equal(ctx.sceneUpdates.all, 1)
+      assert.equal(ctx.sceneLinks.length, 1)
+      assert.equal(ctx.sceneLinks[0].layer, original)
+      assert.equal(ctx.sceneLinks[0].update, 'include_hidden')
+      assert.equal(ctx.sceneLinks[0].visible, false)
+      assert.equal(ctx.sceneLinks[0].hiddenBy, 'layer')
+      assert.equal(ctx.sceneLinks[0].channel, state.scene.emitting[0].id)
+      assert.ok(!ctx.previewSources.includes('update'))
+    }
+    assert.equal(state.scene.sceneLinks[0].update, 'single')
+    assert.equal(state.image.sceneLinks[0].mode, 'frozen')
+    assert.equal(state.image.sceneLinks[0].update, 'current')
+    assert.equal(state.image.layers.find((l) => l.id === original).visible, false)
+    assert.equal(state.image.layers.find((l) => l.origin === 'renderPass').visible, true)
+    assert.equal(uploadRequests.length, 0)
+  })
+
   await t.test('助手按节点能力创建手绘层，原地栅格化需单独确认，另存新渲染不会接管像素', async () => {
     await fresh([bottle])
     const subject = (ctx) => ctx.scene.objects.find((o) => o.subject).id

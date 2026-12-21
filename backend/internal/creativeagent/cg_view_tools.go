@@ -18,7 +18,7 @@ func previewDescription(view string) string {
 	if view == "2d" {
 		desc += "当前为 2D。canvas 为当前完整画布，selection 仅选区，candidate 为候选，reference 须指定素材编号。"
 	} else {
-		desc += "有可更新的图层时用 update 看完整 2D 成片对照，左原稿右模拟更新，不写入。当前 3D 机位用 composite、shadow、lighting，plate 为原片，ownership 为主体分区，depth 近亮远暗。reference 是参考素材。指定主体 target 可看 subject、proof 四格、alignment 匹配、shape 模型法线、base 贴图结构、detail 细节、fused 最终法线、influence 手绘区或 proxy、proxy_features 左模型右原片、proxy_views 建模视图、proxy_angles 侧向。"
+		desc += "存在默认可更新的关联层时用 update 看完整 2D 成片对照，左原稿右模拟更新可见层，保留隐藏和冻结，不写入。当前 3D 机位用 composite、shadow、lighting，plate 为原片，ownership 为主体分区，depth 近亮远暗。reference 是参考素材。指定主体 target 可看 subject、proof 四格、alignment 匹配、shape 模型法线、base 贴图结构、detail 细节、fused 最终法线、influence 手绘区或 proxy、proxy_features 左模型右原片、proxy_views 建模视图、proxy_angles 侧向。"
 	}
 	return desc
 }

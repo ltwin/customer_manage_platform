@@ -8,6 +8,8 @@ import { join } from 'node:path'
 import { assistantProxy } from '../src/cg-composite-demo/agent/devServer.ts'
 import { modelEnvironment } from '../src/cg-composite-demo/agent/modelEnvironment.ts'
 import { Vision } from '../src/cg-composite-demo/agent/vision.ts'
+import { describeLinks, linkedScope } from '../src/cg-composite-demo/agent/links.ts'
+import type { PreviousPass } from '../src/cg-composite-demo/composition/delivery.ts'
 import { EditorHost, type Call, type Kit } from '../src/cg-composite-demo/agent/host.ts'
 
 test('助手只接收模型目录点名的凭据和额度，保留环境变量覆盖与自定义目录', async (t) => {
@@ -72,6 +74,41 @@ test('助手只接收模型目录点名的凭据和额度，保留环境变量�
     ),
     (e) => e instanceof Error && e.message.includes('CREATIVE_LLM_CATALOG') && !e.message.includes('secret'),
   )
+})
+
+test('助手只接受明确的关联更新范围，错号或混用参数不会退回批量更新', () => {
+  const host = new EditorHost()
+  const layer: PreviousPass = {
+    id: 'original',
+    key: 'cast:group',
+    name: '投影',
+    channelId: 'group',
+    grouped: true,
+    hidden: 'group',
+    shadow: true,
+    edited: false,
+    locked: false,
+    mode: 'live',
+    pending: ['接影与光照'],
+  }
+  const rows = [layer, { ...layer, id: 'protected', locked: true }]
+  const status = describeLinks(host, rows)
+  const target = status.sceneLinks[0].layer
+  assert.equal(status.sceneLinks[0].hiddenBy, 'group')
+  assert.equal(status.sceneLinks[0].channel, host.id('g', 'group'))
+  assert.equal(status.sceneLinks[1].update, 'blocked')
+  assert.equal(status.sceneUpdates.ready, 0)
+  assert.equal(status.sceneUpdates.all, 1)
+  const select = (options: Record<string, unknown>) =>
+    linkedScope(host, rows, { passes: 'linked', ...options })
+  assert.equal(select({}), 'visible')
+  assert.equal(select({ include_hidden: false }), 'visible')
+  assert.equal(select({ include_hidden: true }), 'all')
+  assert.deepEqual(select({ target }), { layer: layer.id })
+  assert.throws(() => select({ target, include_hidden: true }), /单层更新/)
+  assert.throws(() => select({ target: 'unknown' }), /关联图层/)
+  assert.throws(() => select({ include_hidden: 'false' }), /开关/)
+  assert.throws(() => select({ split: 'light' }), /不支持/)
 })
 
 function workspace() {
