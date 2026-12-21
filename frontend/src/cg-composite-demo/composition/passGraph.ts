@@ -318,34 +318,25 @@ export function passGraph(scene: EvaluatedScene, doc: Composition, frame: Frame)
 }
 export type PassGraph = ReturnType<typeof passGraph>
 
-export type Inspection = Record<string, { inputs: Inputs; issue?: string }>
+export type Inspection = Record<string, Inputs>
 export function changedInputs(before: Inputs, inputs: Inputs) {
   return [...new Set([...Object.keys(inputs), ...Object.keys(before)])].filter((k) => inputs[k] !== before[k])
 }
+// Re-evaluate after undo, locking or detaching a layer. Never persist a UI warning as state.
+export function layoutIssue(before: Inputs, changes: string[]) {
+  if (changes.includes('渲染引擎') && before['渲染引擎']) return '引擎已改变，请重新分层'
+  if (changes.includes('灯组成员')) return '灯组成员已变，请重新分层'
+}
+
 export type UpdateItem = { pass: PreviousPass; inputs: Inputs; changes: string[]; blocked?: string }
-export function planUpdates(
-  graph: PassGraph,
-  previous: PreviousPass[],
-  doc: Composition,
-  sources: readonly { id: string; version: string }[] = [],
-) {
+export function planUpdates(graph: PassGraph, previous: PreviousPass[]) {
   const items: UpdateItem[] = []
   for (const pass of previous) {
     if (!pass.receipt || pass.mode === 'independent') continue
     const { split, inputs: before } = pass.receipt
     const inputs = graph.inputs(pass, split)
     const changes = changedInputs(before, inputs)
-    let blocked = pass.locked ? '图层已锁定' : pass.protection
-    const src = pass.objectId && doc.entries[pass.objectId]?.image?.source
-    if (
-      src &&
-      src.fromLayer &&
-      src.layerVersion &&
-      sources.find((l) => l.id === src.fromLayer)?.version !== src.layerVersion
-    )
-      blocked = '来源已变，请核对素材'
-    if (changes.includes('渲染引擎') && before['渲染引擎']) blocked = '引擎已改变，请重新分层'
-    if (changes.includes('灯组成员')) blocked = '灯组成员已变，请重新分层'
+    const blocked = layoutIssue(before, changes) ?? (pass.locked ? '图层已锁定' : pass.protection)
     items.push({ pass, inputs, changes, blocked })
   }
   return items

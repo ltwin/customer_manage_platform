@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Vector3, type Object3D } from 'three'
 import type { EvaluatedScene, ObjectUpdate, SceneObject } from '../../creative-scene/api.ts'
 import type { WireOp } from '../../creative-scene/state/apply.ts'
@@ -31,6 +31,8 @@ import {
 } from './commands.ts'
 import {
   type Composition,
+  type CompositeResult,
+  type UpdateComparison,
   createComposition,
   duplicateEntries,
   entryFor,
@@ -271,8 +273,8 @@ export function useComposition(opts: Options) {
     [scene, doc, frame],
   )
   const updates = useMemo(
-    () => (graph ? planUpdates(graph, link?.previous ?? [], doc, link?.layers) : []),
-    [graph, doc, link?.previous, link?.layers],
+    () => (graph ? planUpdates(graph, link?.previous ?? []) : []),
+    [graph, link?.previous],
   )
   const engineChanged = updates.some(
     (u) => u.pass.receipt?.inputs['渲染引擎'] && u.changes.includes('渲染引擎'),
@@ -1053,28 +1055,18 @@ export function useComposition(opts: Options) {
   }
   type RenderRequest = { signal: AbortSignal; check: () => void }
 
-  function publishChanges() {
+  // Keep a report even when leaving via a guide, a single render or the editor close button.
+  // This only publishes input versions. It never renders or writes to the image document.
+  useLayoutEffect(() => {
     if (!graph || !link?.inspect) return
-    link.inspect(
-      Object.fromEntries(
-        updates.map(({ pass, inputs, blocked }) => [
-          pass.id,
-          {
-            inputs,
-            issue: pass.locked || blocked === pass.protection ? undefined : blocked,
-          },
-        ]),
-      ),
-    )
-  }
-  function skipSync() {
-    publishChanges()
+    link.inspect(Object.fromEntries(updates.map(({ pass, inputs }) => [pass.id, inputs])))
+  }, [graph, updates, link])
+  function backToImage() {
     bridge?.onSwitchTo2D()
   }
   async function deliver(result: Parameters<NonNullable<typeof link>['commit']>[0], request?: RenderRequest) {
     if (!link) return
     request?.check()
-    publishChanges()
     if (!request) {
       link.commit(result)
       return
@@ -1090,11 +1082,14 @@ export function useComposition(opts: Options) {
     })
   }
 
-  // The image editor stays mounted behind the scene. End the interactive
-  // preview with a single full-resolution refresh at the 2D boundary.
-  async function syncLinks(only?: string, request?: RenderRequest) {
+  // Use the same eligible passes, quality and resolution for comparison and publication.
+  async function renderUpdates<T>(
+    only: string | undefined,
+    request: RenderRequest | undefined,
+    finish: (result: CompositeResult) => Promise<T>,
+  ): Promise<T | undefined> {
     if (!link || !bridge) return
-    const failUpdate = (message: string) => {
+    const failUpdate = (message: string): undefined => {
       if (request) throw Error(message)
       notify(message, 'warning')
     }
@@ -1120,7 +1115,7 @@ export function useComposition(opts: Options) {
     let comp: ReturnType<typeof createCompositor> | undefined
     try {
       if (eligible.length) {
-        setBusy('同步关联图层 · ' + eligible.length + ' 层')
+        setBusy('渲染关联图层 · ' + eligible.length + ' 层')
         await new Promise((r) => setTimeout(r, 34))
         check()
         comp = createCompositor()
@@ -1144,10 +1139,16 @@ export function useComposition(opts: Options) {
         check,
       )
       result.sync.skipped = updates.filter((i) => i.changes.length && !eligible.includes(i)).length
-      return await deliver(
-        { ...result, document: doc, replace: [], revision: link.revision, onlyShadows: false },
-        request,
-      )
+      comp?.dispose()
+      comp = undefined
+      check()
+      return await finish({
+        ...result,
+        document: doc,
+        replace: [],
+        revision: link.revision,
+        onlyShadows: false,
+      })
     } catch (err) {
       if (request) throw err
       if (!controller.signal.aborted) fail(err)
@@ -1157,28 +1158,34 @@ export function useComposition(opts: Options) {
       setBusy('')
     }
   }
-  async function backToImage(request?: RenderRequest) {
-    if (engineChanged) {
-      if (request) throw Error('光照通道已改变，请明确选择重新分层或保留旧图层')
-      notify('渲染引擎已改变，本次保留 2D 原图层。需要新通道时使用「分层回传 2D」。', 'info')
-      skipSync()
-      return
-    }
-    if (link?.autoSync !== false && link?.previous?.some((p) => p.receipt && p.mode !== 'independent')) {
-      if (!updates.some((u) => u.changes.length) && graph && !link.refresh) {
-        skipSync()
-        return
+  function syncLinks(only?: string, request?: RenderRequest) {
+    return renderUpdates(only, request, (result) => deliver(result, request))
+  }
+  async function compareLinks(read?: { signal?: AbortSignal }): Promise<UpdateComparison | undefined> {
+    const signal = read ? (read.signal ?? new AbortController().signal) : undefined
+    const request = signal ? { signal, check: () => signal.throwIfAborted() } : undefined
+    return renderUpdates(undefined, request, async (result) => {
+      if (!link?.compare || !result.sync?.checked) throw Error('没有可预览的关联更新')
+      setBusy('正在合成 2D 改前与改后…')
+      const comparison = await link.compare(result)
+      request?.check()
+      abort.current?.signal.throwIfAborted()
+      if (!mounted.current) throw Error('已退出场景')
+      // Agent readback stays in the current editor. Only a human opens the comparison dialog.
+      if (!request) {
+        link.review?.(comparison)
+        backToImage()
       }
-      return await syncLinks(undefined, request)
-    }
-    skipSync()
+      return comparison
+    })
   }
   const openedRefresh = useRef(false)
   useEffect(() => {
     if (!link?.refresh || openedRefresh.current || !graph || !plate || session.hasUnsaved() || !opts.cameraId)
       return
     openedRefresh.current = true
-    void syncLinks(link.refresh === 'all' ? undefined : link.refresh)
+    if (link.refresh === 'compare') void compareLinks()
+    else void syncLinks(link.refresh === 'all' ? undefined : link.refresh)
   })
   async function outputLayers(
     output: 'all' | 'shadows' | 'lights',
@@ -1216,26 +1223,6 @@ export function useComposition(opts: Options) {
     if (plan.issue) return refuse(plan.issue)
     if (plan.edited.length && !approveEdits)
       return refuse('「' + plan.edited[0].name + '」有手修。请在分层输出设置中确认保留旧版，或只更新其他灯。')
-    if (selectedTarget) {
-      const affected = lightChannels(doc, emitters, split).find((ch) => ch.id === selectedTarget.channelId)
-      const stale = objects.find((o) => {
-        if (selectedTarget.objectId && o.id !== selectedTarget.objectId) return false
-        const entry = doc.entries[o.id]
-        if (
-          !entry?.image ||
-          (!affected?.lights.some((light) => entry.litBy?.[light]) &&
-            !plan.replace.some((p) => p.objectId === o.id))
-        )
-          return false
-        const src = entry.image.source
-        return (
-          src?.fromLayer &&
-          src.layerVersion &&
-          link.layers?.find((l) => l.id === src.fromLayer)?.version !== src.layerVersion
-        )
-      })
-      if (stale) return refuse('「' + stale.name + '」的来源已更改，请先在合成属性中核对素材。')
-    }
     opts.stop()
     const controller = new AbortController()
     abort.current = controller
@@ -1411,7 +1398,7 @@ export function useComposition(opts: Options) {
     deliveryPlan,
     syncLinks,
     backToImage,
-    skipSync,
+    compareLinks,
     updates,
     syncDefault,
     engineChanged,

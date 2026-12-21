@@ -177,6 +177,9 @@ func (h *editorHost) bindTurn(owner, run string, snap editorSnapshot, vision boo
 		h.images[id] = v
 		label, _ := json.Marshal(map[string]string{"source": v.source, "target": v.target, "version": v.version})
 		mode := "当前画面"
+		if v.source == "update" {
+			mode = "2D 成片对照，左为当前原稿，右为关联图层更新预览，尚未写入"
+		}
 		if v.previous != "" {
 			mode = "前后对照，左为上次画面，右为当前画面"
 		}

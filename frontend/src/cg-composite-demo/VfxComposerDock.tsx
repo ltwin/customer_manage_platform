@@ -49,6 +49,7 @@ type Controls = {
   busyCommit: boolean
   ready: boolean
   stale: boolean
+  resized: boolean
   showBefore: boolean
   setShowBefore: (v: boolean) => void
   activeScheme: 'c1' | 'c2' | 'blend'
@@ -97,48 +98,48 @@ export function VfxComposerDock(p: Controls) {
         <div className="vf-bar vf-review">
           <strong>
             {p.stale
-              ? '旧版候选 · 请基于最新画面重做'
+              ? p.resized
+                ? '画幅已改 · 等比居中，置入后可移动'
+                : '原稿已改 · 仅新增图层，保留现有内容'
               : (review.take.replaceIds.length ? '重摆 · ' : '') +
                 review.take.source +
                 ' · ' +
                 (review.take.masks ? (review.take.split ? '估计分层' : '局部补片') : '整图')}
           </strong>
-          {!p.stale && (
-            <>
-              {review.urls.map((url, i) => (
-                <button
-                  key={url.slice(-18) + i}
-                  aria-pressed={p.activeScheme === (i ? 'c2' : 'c1')}
-                  onClick={() => {
-                    p.setActiveScheme(i ? 'c2' : 'c1')
-                    p.setCompBrushActive(false)
-                    p.setShowBefore(false)
-                  }}
-                >
-                  候选 {i + 1}
-                </button>
-              ))}
-              {review.urls.length > 1 && review.take.source !== '示例回放' && (
-                <button
-                  title="在相同位置刷入另一版，轮廓不一致时请单独采用"
-                  onClick={() => {
-                    p.setCompBrushActive(true)
-                    p.setCompBrushTarget(p.compBrushActive && p.compBrushTarget === 'c2' ? 'c1' : 'c2')
-                    p.setActiveScheme('blend')
-                    p.setShowBefore(false)
-                  }}
-                  aria-pressed={p.compBrushActive}
-                >
-                  <Blend size={14} />
-                  {p.compBrushActive ? '刷入 ' + (p.compBrushTarget === 'c2' ? '2' : '1') : '拼合'}
-                </button>
-              )}
-              <button aria-pressed={p.showBefore} onClick={() => p.setShowBefore(!p.showBefore)}>
-                <Eye size={14} />
-                改前
+          <>
+            {review.urls.map((url, i) => (
+              <button
+                key={url.slice(-18) + i}
+                aria-pressed={p.activeScheme === (i ? 'c2' : 'c1')}
+                onClick={() => {
+                  p.setActiveScheme(i ? 'c2' : 'c1')
+                  p.setCompBrushActive(false)
+                  p.setShowBefore(false)
+                }}
+              >
+                候选 {i + 1}
               </button>
-            </>
-          )}
+            ))}
+            {!!review.urls[0] && !!review.urls[1] && !p.resized && review.take.source !== '示例回放' && (
+              <button
+                title="在相同位置刷入另一版，轮廓不一致时请单独采用"
+                onClick={() => {
+                  p.setCompBrushActive(true)
+                  p.setCompBrushTarget(p.compBrushActive && p.compBrushTarget === 'c2' ? 'c1' : 'c2')
+                  p.setActiveScheme('blend')
+                  p.setShowBefore(false)
+                }}
+                aria-pressed={p.compBrushActive}
+              >
+                <Blend size={14} />
+                {p.compBrushActive ? '刷入 ' + (p.compBrushTarget === 'c2' ? '2' : '1') : '拼合'}
+              </button>
+            )}
+            <button aria-pressed={p.showBefore} onClick={() => p.setShowBefore(!p.showBefore)}>
+              <Eye size={14} />
+              改前
+            </button>
+          </>
           {g.running ? (
             <button onClick={g.stop}>停止后续</button>
           ) : (
@@ -156,11 +157,11 @@ export function VfxComposerDock(p: Controls) {
               </button>
               <button
                 className="vf-primary"
-                disabled={locked || p.stale || p.showBefore}
+                disabled={locked || !p.ready || p.showBefore}
                 onClick={() => void p.adopt()}
               >
                 <Check size={14} />
-                {p.busyCommit ? '写入中' : '采用为新层'}
+                {p.busyCommit ? '写入中' : p.stale ? '独立置入' : '采用为新层'}
               </button>
             </>
           )}
@@ -281,6 +282,7 @@ export function VfxComposerDock(p: Controls) {
             />
             {refs > 0 && <small>{refs} 张参考</small>}
             <button
+              key={askForMask ? 'ask' : 'preview'}
               className="vf-primary"
               type="submit"
               disabled={!p.ready || locked || (!askForMask && engine === 'cloud' && !p.prompt.trim())}

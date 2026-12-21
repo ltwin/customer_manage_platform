@@ -1,13 +1,15 @@
-import { useContext } from 'react'
+import { useContext, useState } from 'react'
 import { EditorContext } from '../agent/host.ts'
 import { Sparkles, ArrowRight, CirclePause, Link2, RefreshCw, Snowflake, Unlink2 } from 'lucide-react'
 import { Sheet } from '../ReferenceTray.tsx'
+import type { UpdateComparison } from './document.ts'
+import { linkSummary } from './linkedLayers.ts'
 import type { PreviousPass } from './delivery.ts'
 import { canSync, type LinkMode } from './passGraph.ts'
 import type { CompositionTools } from './useComposition.ts'
 import './links.css'
 
-const modes = { live: '动态关联', frozen: '冻结', independent: '独立' }
+const modes = { live: '已关联', frozen: '冻结', independent: '解除关联' }
 export function LinkChip({ row, open }: { row: PreviousPass; open: () => void }) {
   const mode = row.mode ?? 'live'
   const Icon =
@@ -38,32 +40,74 @@ export function LinkChip({ row, open }: { row: PreviousPass; open: () => void })
   )
 }
 
-type PolicyProps = { auto: boolean; setAuto: (v: boolean) => void }
-function Policy({ auto, setAuto }: PolicyProps) {
+export function ComparisonSheet({
+  comparison,
+  valid,
+  close,
+  apply,
+}: {
+  comparison: UpdateComparison
+  valid: boolean
+  close: () => void
+  apply: () => void
+}) {
+  const [position, setPosition] = useState(50)
+  const { before, after, result } = comparison
   return (
-    <div className="lk-policy">
-      <span>回到 2D 时</span>
-      <div role="group" aria-label="同步方式">
-        <button aria-pressed={auto} onClick={() => setAuto(true)}>
-          自动同步
+    <Sheet title="预览场景更新" close={close}>
+      <div className="lk-wipe">
+        <img src={after} alt="更新后的合成预览" draggable={false} />
+        <img
+          src={before}
+          alt="当前 2D 原稿"
+          draggable={false}
+          style={{ clipPath: 'inset(0 ' + (100 - position) + '% 0 0)' }}
+        />
+        {position > 16 && <span>原稿</span>}
+        {position < 84 && <span className="lk-after">更新预览</span>}
+        {position > 0 && position < 100 && <div style={{ left: position + '%' }} />}
+        <input
+          type="range"
+          aria-label="拖动对比原稿与更新"
+          value={position}
+          min={0}
+          max={100}
+          onChange={(e) => setPosition(Number(e.target.value))}
+        />
+      </div>
+      <div className="lk-foot">
+        <button aria-pressed={position === 100} onClick={() => setPosition(100)}>
+          原稿
         </button>
-        <button aria-pressed={!auto} onClick={() => setAuto(false)}>
-          按需更新
+        <button aria-pressed={position === 50} onClick={() => setPosition(50)}>
+          左右对比
+        </button>
+        <button aria-pressed={position === 0} onClick={() => setPosition(0)}>
+          更新后
+        </button>
+        <span>
+          {valid
+            ? result.layers.length
+              ? result.layers.length + ' 层有变化 · 尚未写入'
+              : '像素没有变化'
+            : '原稿已修改，请重新预览'}
+        </span>
+        <button onClick={close}>保留原稿</button>
+        <button disabled={!valid} className="vf-primary" onClick={apply}>
+          {result.layers.length ? '应用更新' : '标记为最新'}
         </button>
       </div>
-    </div>
+    </Sheet>
   )
 }
 export function LinkInspector({
   rows,
   focus,
-  auto,
-  setAuto,
   setMode,
   refresh,
   close,
   disabled,
-}: PolicyProps & {
+}: {
   rows: PreviousPass[]
   focus: string
   disabled: boolean
@@ -72,20 +116,29 @@ export function LinkInspector({
   refresh: (id: string) => void
 }) {
   const host = useContext(EditorContext)
-  const live = rows.filter((row) => row.mode === 'live' && !row.protection && !row.issue && !row.locked)
-  const pending = live.filter((row) => row.pending?.length)
-  const summary = rows.some((row) => row.pending?.length)
+  const [advanced, setAdvanced] = useState(false)
+  const { needRebuild, ready, changed } = linkSummary(rows)
   const priority = (row: PreviousPass) => (row.id === focus ? 2 : row.pending?.length ? 1 : 0)
-  const ordered = [...rows].sort((a, b) => priority(b) - priority(a))
+  const ordered = rows
+    .filter((row) => advanced || row.mode !== 'independent')
+    .sort((a, b) => priority(b) - priority(a))
   return (
     <Sheet title="3D 图层联动" close={close}>
-      <Policy auto={auto} setAuto={setAuto} />
-      <p>
-        {auto
-          ? '调整场景后，切回 2D 时只更新有变化的动态层。'
-          : '切回 2D 保留当前画面。在这里或场景里手动同步。'}
-        图层位置、蒙版和混合设置会保留。
-      </p>
+      <div className="lk-summary">
+        <span>
+          {needRebuild
+            ? '引擎已切换，请回场景重新分层'
+            : ready
+              ? ready + ' 层可更新，保留蒙版与混合设置'
+              : changed
+                ? '关联层已保护或需重新分层'
+                : '当前没有待更新的图层'}
+        </span>
+        <button aria-pressed={advanced} onClick={() => setAdvanced(!advanced)}>
+          管理关联
+        </button>
+      </div>
+      {!ordered.length && <p>所有图层均已解除关联。展开「管理关联」可重新关联。</p>}
       <div className="lk-table">
         {ordered.map((row) => {
           const mode = row.mode ?? 'live'
@@ -101,11 +154,7 @@ export function LinkInspector({
                     ? '保持当前版本，可单独更新'
                     : row.receipt?.vacant
                       ? '当前无贡献，等待恢复'
-                      : row.shadow
-                        ? '随场景光影更新'
-                        : row.key.startsWith('illumination:')
-                          ? '随主体和关联灯更新'
-                          : '随场景更新'))
+                      : '已关联'))
           return (
             <div className={'lk-entry' + (row.id === focus ? ' current' : '')} key={row.id}>
               <div>
@@ -114,20 +163,22 @@ export function LinkInspector({
                   {hint}
                 </small>
               </div>
-              <select
-                value={mode}
-                aria-label={row.name + ' · 联动方式'}
-                onChange={(ev) => setMode(row.id, ev.target.value as LinkMode)}
-              >
-                {Object.entries(modes).map(([k, name]) => (
-                  <option value={k} key={k}>
-                    {name}
-                  </option>
-                ))}
-              </select>
+              {advanced && (
+                <select
+                  value={mode}
+                  aria-label={row.name + ' · 联动方式'}
+                  onChange={(ev) => setMode(row.id, ev.target.value as LinkMode)}
+                >
+                  {Object.entries(modes).map(([k, name]) => (
+                    <option value={k} key={k}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              )}
               <button
                 aria-label={'更新一次 · ' + row.name}
-                disabled={disabled || mode === 'independent' || !!stop}
+                disabled={disabled || !reason || needRebuild || mode === 'independent' || !!stop}
                 title="仅刷新这一层，保留当前联动方式"
                 onClick={() => refresh(row.id)}
               >
@@ -138,14 +189,6 @@ export function LinkInspector({
         })}
       </div>
       <div className="lk-foot">
-        <small>
-          {summary
-            ? pending.length
-              ? '有 ' + pending.length + ' 层待同步。'
-              : '已保留冻结或手修层。'
-            : '冻结层可单独刷新。'}
-          独立层恢复关联前请核对手修。
-        </small>
         {host && (
           <button
             className="lk-assist"
@@ -153,7 +196,7 @@ export function LinkInspector({
             onClick={() => {
               close()
               host.open(
-                '请只检查图层联动。列出待同步和受保护的层，提示独立补片可能需要复核的地方。先给建议，保留当前画面，不执行编辑或生成。',
+                '请只检查图层联动。看一下场景更新前后的完整合成，告诉我具体哪些地方值得修。保留原稿，不更新图层，不生成。',
               )
             }}
           >
@@ -161,9 +204,16 @@ export function LinkInspector({
             问助手
           </button>
         )}
-        <button disabled={!live.length || disabled} className="vf-primary" onClick={() => refresh('all')}>
+        <button disabled={needRebuild || !ready || disabled} onClick={() => refresh('compare')}>
+          预览更新
+        </button>
+        <button
+          disabled={needRebuild || !ready || disabled}
+          className="vf-primary"
+          onClick={() => refresh('all')}
+        >
           <RefreshCw size={13} />
-          同步动态层
+          更新图层
         </button>
       </div>
     </Sheet>
@@ -175,13 +225,14 @@ export function UpdateMenu({ c }: { c: CompositionTools }) {
   const ordered = [...changed, ...c.updates.filter((i) => !i.changes.length)]
   return (
     <div className="lk-plan">
-      <Policy auto={c.link?.autoSync !== false} setAuto={(v) => c.link?.setAutoSync?.(v)} />
       <strong>
         {c.engineChanged
           ? '引擎已切换 · 请重新分层'
           : ready.length
             ? '待同步 · ' + ready.length + ' 层'
-            : '动态层无需更新'}
+            : changed.length
+              ? '保留已保护的图层'
+              : '没有待更新的图层'}
       </strong>
       <div className="lk-steps">
         {ordered.map((item) => {
@@ -214,13 +265,18 @@ export function UpdateMenu({ c }: { c: CompositionTools }) {
         只同步已关联的图层。新增物件、灯光或调整分组后，可从分层输出设置重新回传。冻结与手修以 2D 为准。
       </small>
       <button
+        disabled={c.engineChanged || !ready.length || c.blocked || !!c.reviewing}
+        onClick={() => void c.compareLinks()}
+      >
+        预览更新
+      </button>
+      <button
         className="cx-primary"
         disabled={c.engineChanged || !ready.length || c.blocked || !!c.reviewing}
         onClick={() => void c.syncLinks()}
       >
         同步改动并返回 2D <ArrowRight />
       </button>
-      <button onClick={() => c.skipSync()}>本次保留原图层，返回 2D</button>
     </div>
   )
 }

@@ -89,6 +89,7 @@ export type CompositeResult = {
   onlyShadows: boolean
   onlyLights?: boolean
 }
+export type UpdateComparison = { before: string; after: string; result: CompositeResult }
 export type CompositionBridge = {
   document?: Composition
   selection?: HTMLCanvasElement
@@ -99,9 +100,10 @@ export type CompositionBridge = {
   replace: string[]
   inspect?: (report: import('./passGraph.ts').Inspection) => void
   previous?: PreviousPass[]
-  autoSync?: boolean
-  setAutoSync?: (value: boolean) => void
+  compare?: (result: CompositeResult) => Promise<UpdateComparison>
+  review?: (comparison: UpdateComparison) => void
   refresh?: string
+  keepNative?: boolean
   focusPass?: string
   previousShadows?: number
   previousLights?: number

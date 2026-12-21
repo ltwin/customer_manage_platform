@@ -138,7 +138,6 @@ function Shot({ session, leave }: { session: Session; leave: (replace?: boolean)
     },
   }
   const [lensLocks, setLensLocks] = useState<Locks>({})
-  const [autoSync, setAutoSync] = useState(true)
   const [cameraVersion, setCameraVersion] = useState(0)
   const [documentState, setDocumentState] = useState<Composition>()
   const subjectJobs = useSubjectJobs()
@@ -231,8 +230,6 @@ function Shot({ session, leave }: { session: Session; leave: (replace?: boolean)
             incomingChannelB: prop,
             cameraVersion,
             insideScene: !!scene,
-            autoSync,
-            setAutoSync,
             onEnter3D: enter,
             onReplacePhoto: () => leave(true),
           }}
@@ -252,8 +249,6 @@ function Shot({ session, leave }: { session: Session; leave: (replace?: boolean)
               proxyJobs,
               composition: {
                 ...scene.composition,
-                autoSync,
-                setAutoSync,
                 document: documentState,
                 save: setDocumentState,
                 commit(result) {

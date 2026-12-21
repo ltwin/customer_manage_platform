@@ -241,13 +241,19 @@ func TestCGToolMenuAndTextResult(t *testing.T) {
 		t.Fatal("unexpected preview lookup", err)
 	}
 	infos := []*schema.ToolInfo{{Name: readResultTool}, {Name: "view_artwork"}, {Name: "edit_layer"}, {Name: "render_layers"}}
-	snap := editorSnapshot{View: "2d", Access: "auto", Sources: []string{"canvas", "composite"}}
+	snap := editorSnapshot{View: "2d", Access: "auto", Sources: []string{"canvas", "composite", "update"}}
+	if snap.supports("update") {
+		t.Fatal("the image view cannot render a 3D update")
+	}
 	plain := editorTools(infos, nil, snap, true, 0)
 	if len(plain) != 2 || plain[0].Name != "view_artwork" || plain[1].Name != "edit_layer" {
 		t.Fatal("incompatible tools offered")
 	}
 	snap.View = "3d"
 	snap.Access = "read"
+	if !snap.supports("update") {
+		t.Fatal("the scene view should support read-only comparisons")
+	}
 	text := &schema.Message{Role: schema.Tool, Content: `{"item_id":"ccci_123","read_tool":"read_run_result","byte_size":9200}`}
 	menu := editorTools(infos, []*schema.Message{text}, snap, false, 0)
 	if len(menu) != 1 || menu[0].Name != readResultTool {

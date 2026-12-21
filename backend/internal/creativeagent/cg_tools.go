@@ -66,7 +66,7 @@ func agentToolDefinitions() []agentToolDefinition {
 	add("ask_artist", "询问创作者", "给出可跳过的选择，等待答复。用于有明显差异的方案、缺少素材或耗时的增强步骤，不代替素材外发和计费确认。", "read_only", fields{
 		"question": str("问一件事，说明取舍"), "options": list(str("简短选项")),
 	}, "question", "options")
-	add("switch_view", "切换编辑器", "切换视图。返回 2D 时按当前 autoSync 同步动态层，不发起生成。首次打开 3D 后读取真实场景。", "write", fields{"view": str("目标", "2d", "3d")}, "view")
+	add("switch_view", "切换编辑器", "只切换视图，保留 2D 原稿，不更新图层或生成。首次打开 3D 后读取真实场景。", "write", fields{"view": str("目标", "2d", "3d")}, "view")
 	add("select_region", "设置图像选区", "在 2D 设置可编辑范围。rectangle/ellipse 给出左上右下，polygon 至少三点，point 点选主体，operation=add 加选。protect 把当前选区加入保护蒙版并选中其余画面，仅传 shape 和 version。clear 只清选区。坐标按画幅归一。", "write", fields{
 		"shape":  str("选择方式", "rectangle", "ellipse", "polygon", "point", "portrait", "protect", "clear"),
 		"points": list(coords()), "operation": str("与已有选区的关系", "replace", "add", "subtract"),
@@ -88,8 +88,8 @@ func agentToolDefinitions() []agentToolDefinition {
 	add("make_candidate", "制作图像候选", "在 2D 制作一个候选。local 仅调光。nb3 在 maskRequired 时必须有有效蒙版，默认优先局部裁片附全图参考。展示实际发送内容和费用，等创作者确认才生成。不会直接采用。", "generate", fields{
 		"engine": str("引擎", "local", "nb3"), "prompt": str("画面修改要求"), "area": str("场照始终用 selection，全幅改背景先保护主体。空白创作可用 full", "selection", "full"), "crop": flag("默认省略，沿用工作台设置。仅允许发送局部时传 true 排除全图。false 指定全幅底图，仍按蒙版写入"), "target": str("free 或已绑定的物件，默认当前目标"),
 	}, "engine", "prompt", "area")
-	add("review_candidate", "处理候选", "采用候选为独立可编辑图层，或放弃候选。只允许当前版本。", "write", fields{
-		"target": id(), "action": str("处理方式", "apply", "discard"),
+	add("review_candidate", "处理候选", "按 candidate.actions 操作。apply 采用当前候选，discard 放弃。原稿已改时先预览，经明确同意用 insert 独立置入，不替换旧层。", "write", fields{
+		"target": id(), "action": str("处理方式", "apply", "insert", "discard"),
 	}, "target", "action")
 	add("export_artwork", "导出成片", "经创作者确认后在本机下载当前 2D 画面 PNG，保持原尺寸。", "write", fields{})
 	add("match_camera", "调整摄影机", "3D 机位匹配。可用本机估计起步，或仅指定几项。roll 顺时针荷兰角，pitch 正值仰拍。遵守已锁定项。", "write", fields{
@@ -173,7 +173,7 @@ func agentToolDefinitions() []agentToolDefinition {
 		"target": id(), "strict": flag("严格结构"), "lighting": flag("用场景灯和投影引导生成，按当前引擎额外渲染光影参考"),
 		"keep_selection": flag("默认保留已有 2D 选区。无选区时用投影轮廓。明确同意改用轮廓时才传 false"),
 	})
-	add("render_layers", "回传合成图层", "在 3D 用 linked 同步已有动态层，保留 2D 参数，省略其他参数。首次或明确要求重新分层时用 all、shadows 或 lights。", "write", fields{
+	add("render_layers", "回传合成图层", "在 3D 明确要求更新时用 linked 更新已关联图层，保留 2D 参数，省略其他参数。仅检查时用 view_artwork 的 update。首次或明确要求重新分层时用 all、shadows 或 lights。", "write", fields{
 		"passes": str("回传内容", "all", "shadows", "lights", "linked"), "split": str("分层方式", "combined", "light", "object", "group"),
 		"channel": str("可选，passes=lights 时仅更新此灯或组编号的补光，需指定对应的 light 或 group 拆分"), "subject": str("可选，在 channel 内限定单个主体编号"),
 	}, "passes")

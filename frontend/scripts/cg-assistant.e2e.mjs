@@ -112,7 +112,10 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
         read,
         write('export_artwork'),
       ])
+      // A blank editor can still be reading its first layer. Its shortcut must
+      // remain separate from the generation form even during this transition.
       await page.getByLabel('创作指令', { exact: true }).fill('请给左侧加一点光')
+      assert.equal(await btn('问助手').first().getAttribute('type'), 'button')
       await click('问助手')
       await panel.getByText('摄影后期合成', { exact: true }).first().waitFor()
       assert.match(await draft.innerText(), /给左侧/)
@@ -285,12 +288,23 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
       read,
       write('set_gain', (ctx) => ({ subject: subject(ctx), gain: 0.5 })),
       read,
+      view('update'),
+      twoD,
+      read,
+      (ctx) => {
+        assert.equal(ctx.image.sceneLinks.filter((l) => l.changes.length).length, 2)
+        return threeD(ctx)
+      },
+      read,
       write('render_layers', { passes: 'linked' }),
       read,
     ])
-    await send('两盏灯都照商品，按灯导出补光，冻结第一层，把另一层透明度设为 62%，整体补光减半并同步动态层。')
+    await send(
+      '两盏灯都照商品，按灯导出补光，冻结第一层，把另一层透明度设为 62%，整体补光减半，先比较完整成片，再同步动态层。',
+    )
     await permit()
     await done(state)
+    assert.ok(state.images.some((count) => count > 0))
     assert.equal(state.scene.sceneLinks.filter((l) => l.changes.length).length, 2)
     const answer = state.results.find((r) => r?.passes === 'linked')
     assert.deepEqual(answer.layers, [updated])

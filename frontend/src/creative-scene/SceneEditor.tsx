@@ -3509,7 +3509,7 @@ export default function SceneEditor({
           {compositeBridge ? (
             <>
               <div className="vfx-mode-seg" role="group" aria-label="2D 合成与 3D 空间切换">
-                <button type="button" aria-pressed={false} disabled={!!match.panel || !!u.modal || composition.blocked || s.queue.length > 0} title={compositeBridge.composition.autoSync !== false ? '同步动态关联层并返回 2D' : '保留原图层并返回 2D'} onClick={() => void composition.backToImage()}>
+                <button type="button" aria-pressed={false} disabled={!!match.panel || !!u.modal || composition.blocked || s.queue.length > 0} title="保留原图层并返回 2D" onClick={composition.backToImage}>
                   <Layers size={13} /> 2D 合成
                 </button>
                 <button type="button" aria-pressed={!viewingComposite} disabled={composition.blocked || !!u.modal} onClick={composition.reset}>

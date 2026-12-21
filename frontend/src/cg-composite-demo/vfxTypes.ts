@@ -5,7 +5,7 @@ import type { DualLayerMasks } from './vfxCompositeMath.ts'
 export { DEMO_SCENE_OBJ, DEMO_DOC_ID, DEMO_SCENE_ID } from './demoIds.ts'
 
 export type VfxLayerCarrier =
-  | { kind: '3d-shadow'; linkedSubjectLayerId: string }
+  | { kind: '3d-shadow'; linkedSubjectLayerId: string; pixelRoot?: string }
   | {
       kind: 'composite'
       family: string
@@ -26,20 +26,17 @@ export type VfxLayerCarrier =
       kind: 'ai-insert'
       label: string
       take: EditRecord
-      needsRefuse?: boolean
-      upstream3DChanged?: boolean
       has3DAnchor: boolean
-      linkedShadowLayerId?: string | null
       scheme: 'c1' | 'c2' | 'blend'
     }
   | {
       kind: 'ai-shadow'
       label: string
       linkedSubjectLayerId: string
-      needsRefuse?: boolean
     }
   | {
       kind: '3d-prop'
+      pixelRoot?: string
       propName: string
       focalMm: number
       fStop: number
@@ -185,6 +182,7 @@ export type ShotWorkspace = {
 export type EditRecord = Omit<Take, 'base' | 'masks'> & { core: HTMLCanvasElement | null }
 export type CropMode = 'auto' | 'crop' | 'full'
 export type Take = {
+  size: { width: number; height: number }
   target: Binding
   prompt: string
   masks: DualLayerMasks | null

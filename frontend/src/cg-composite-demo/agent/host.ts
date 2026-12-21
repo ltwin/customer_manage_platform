@@ -94,6 +94,7 @@ const descriptions: Record<string, string> = {
 }
 const scopeImages: Record<string, string> = {
   canvas: '2D 画布',
+  update: '2D 成片 · 左原稿 / 右更新预览',
   selection: '选区内的像素',
   subject: '图像主体',
   proxy: '主体与模型轮廓差异',
@@ -222,7 +223,7 @@ function actionNote(call: Call, receipt: Receipt, kit?: Kit): Note | undefined {
 function detail(kit: Kit, call: Call, receipt = false) {
   const a = call.args
   if (call.tool === 'switch_view')
-    return a.view === '3d' ? '进入 3D 合成，沿用当前画面。' : '返回 2D，沿用当前联动设置。'
+    return a.view === '3d' ? '进入 3D 合成，沿用当前画面。' : '返回 2D，保留原图层。'
   if (call.tool === 'set_layer_link') {
     const mode = a.mode === 'live' ? '动态关联' : a.mode === 'frozen' ? '冻结' : '独立'
     return '「' + (kit.title?.(String(a.target)) ?? a.target) + '」 · ' + mode
@@ -251,9 +252,11 @@ function detail(kit: Kit, call: Call, receipt = false) {
   if (call.tool === 'make_candidate')
     return (a.area === 'selection' ? '选区内' : '全画面') + ' · 只在本机改变光色，保留候选供比较。'
   if (call.tool === 'review_candidate')
-    return a.action === 'apply'
-      ? '将正在预览的候选写入独立图层，保留原图。'
-      : '结束预览并放弃当前候选，保持原图不变。'
+    return a.action === 'insert'
+      ? '将旧版候选作为新图层置入当前画布，不隐藏已有图层。'
+      : a.action === 'apply'
+        ? '将正在预览的候选写入独立图层，保留原图。'
+        : '结束预览并放弃当前候选，保持原图不变。'
   const values: Record<string, string> = {
     lighting: '附带场景光影',
     keep_selection: '保留原选区',
@@ -663,7 +666,9 @@ export class EditorHost {
       const target = a.target === undefined ? undefined : string(a, 'target')
       if (
         target &&
-        ['canvas', 'selection', 'plate', 'composite', 'shadow', 'indirect', 'reflection'].includes(source)
+        ['canvas', 'selection', 'update', 'plate', 'composite', 'shadow', 'indirect', 'reflection'].includes(
+          source,
+        )
       )
         throw Error('该范围不接收 target。需要单件图像时请用 reference 或 subject，不要扩大共享范围。')
       const owner = source === 'reference' ? this.image : kit
@@ -681,7 +686,7 @@ export class EditorHost {
       const last = this.vision.last(run, scope)
       const cached = last?.stamp === stamp
       const pixels = cached ? last.pixels : preview(await owner.picture(source, target, signal))
-      const before = compare ? this.vision.previous(run, scope, pixels) : undefined
+      const before = compare && source !== 'update' ? this.vision.previous(run, scope, pixels) : undefined
       const data = before ? await compareShots(before.pixels, pixels) : pixels
       signal.throwIfAborted()
       checkAccess()

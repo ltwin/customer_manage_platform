@@ -337,7 +337,6 @@ export function LayerDock({
   linkControl,
   activeSidecarPass,
   onToggleSidecarPass,
-  onRefuseAiLayer,
   onRegenerateAiLayer,
   vfxInspector,
   onReedit3DLayer,
@@ -393,7 +392,6 @@ export function LayerDock({
   vfxMetaByLayer?: Readonly<Record<string, VfxLayerCarrier>>
   activeSidecarPass?: VfxSidecarPass | null
   onToggleSidecarPass?: (pass: VfxSidecarPass | null) => void
-  onRefuseAiLayer?: (layerId: string) => void
   onRegenerateAiLayer?: (layerId: string) => void
   vfxInspector?: ReactNode
   onReedit3DLayer?: (layerId: string, layerName: string) => void
@@ -1089,33 +1087,14 @@ export function LayerDock({
                           </button>
                         )}
                         {vfxMeta?.kind === 'ai-insert' && (
-                          <button type="button" className={'vfx-layer-chip ' + (vfxMeta.upstream3DChanged || vfxMeta.needsRefuse ? 'is-warn' : 'is-ai-subject')}
+                          <button type="button" className="vfx-layer-chip is-ai-subject"
                             title="取回这一版的范围和设定，基于当前合成继续修改"
                             onClick={e => {e.stopPropagation(); setShowProperties(false); onRegenerateAiLayer?.(layer.id)}}>
-                            {vfxMeta.needsRefuse ? '移位 · 复核' : vfxMeta.upstream3DChanged ? '构图已改' : '再改'}
+                            再改
                           </button>
                         )}
                         {vfxMeta?.kind === 'ai-shadow' && (
-                          vfxMeta.needsRefuse ? (
-                            <button
-                              type="button"
-                              className="vfx-layer-chip is-warn"
-                              title="取回修改范围，重新预览光影"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                if (vfxMeta.linkedSubjectLayerId) onRefuseAiLayer?.(vfxMeta.linkedSubjectLayerId)
-                              }}
-                            >
-                              影子错位
-                            </button>
-                          ) : (
-                            <span
-                              className="vfx-layer-chip is-dashed"
-                              title="估计接触影，可单独调节"
-                            >
-                              地面光影
-                            </span>
-                          )
+                          <span className="vfx-layer-chip is-dashed" title="估计接触影，可单独调节">地面光影</span>
                         )}
                       </div>
                     )}

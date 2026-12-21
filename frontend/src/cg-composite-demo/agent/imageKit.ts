@@ -104,7 +104,7 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
       'canvas',
       ...(dualMasks ? ['selection'] : []),
       ...(refs.count ? ['reference'] : []),
-      ...(candidate && !p.stale && !p.running ? ['candidate'] : []),
+      ...(candidate && !p.running ? ['candidate'] : []),
     ],
     previewStamp: (source, target) => {
       if (source === 'reference') return refs.stamp(target)
@@ -119,7 +119,6 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
     },
     editVersion: JSON.stringify([
       args.revision,
-      args.bridge?.autoSync,
       p.links.map((l) => [l.id, l.mode]),
       host.token(args.selection),
       host.token(holdout),
@@ -132,7 +131,6 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
     ]),
     version: JSON.stringify([
       args.revision,
-      args.bridge?.autoSync,
       p.links.map((l) => [l.id, l.mode]),
       host.token(args.selection),
       host.token(holdout),
@@ -175,7 +173,6 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
             parts: p.target.guide.parts.map((part) => host.id('o', part.id)),
           }
         : undefined,
-      autoSync: args.bridge?.autoSync,
       sceneLinks: p.links.map((l) => ({
         layer: alias(l.id),
         mode: l.mode,
@@ -197,6 +194,7 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
         ? {
             id: candidate,
             stale: p.stale,
+            actions: [p.stale ? 'insert' : 'apply', 'discard'],
             engine: take?.source,
             versions: p.result?.urls.filter(Boolean).length,
           }
@@ -212,7 +210,7 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
         if (!candidate || !take || (target && target !== candidate)) throw Error('当前没有对应候选')
         const patch = await p.renderPatch()
         if (!patch) throw Error('候选尚未就绪')
-        const c = await asCanvas(take.base)
+        const c = await asCanvas(p.stale ? await args.capture() : take.base)
         c.getContext('2d')!.drawImage(patch, 0, 0)
         return c
       }
@@ -231,11 +229,16 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
       if (tool === 'review_candidate') {
         keys(a, 'target', 'action')
         if (!candidate || candidate !== a.target || p.running) throw Error('请核对候选编号和当前状态')
-        if (choice(a, 'action', ['apply', 'discard']) === 'discard') {
+        const action = choice(a, 'action', ['apply', 'insert', 'discard'])
+        if (action === 'discard') {
           p.discard()
           return { discarded: candidate }
         }
-        if (p.stale) throw Error('原图已变化，保留当前编辑，未采用旧候选')
+        if (p.stale !== (action === 'insert'))
+          throw Error(
+            p.stale ? '原稿已改。先核对候选，获准后用 insert 独立置入。' : '请用 apply 采用当前候选',
+          )
+        await session.beforeWrite()
         const ids = await p.adopt()
         if (!ids?.length) throw Error('未能采用候选，请查看编辑器提示')
         return { applied: ids.map(alias) }

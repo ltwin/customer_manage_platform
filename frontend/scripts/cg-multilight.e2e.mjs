@@ -484,6 +484,25 @@ test('动态关联 · 只改主体主光，原位保留 2D 蒙版、透明度和
   await page.getByText('待同步 · 1 层').waitFor()
   await click('2D 合成')
   await page.locator('.cc-scene-editor').waitFor({ state: 'detached' })
+  assert.deepEqual(await published(page, () => true, '只返回不写入'), before)
+  const compare = async () => {
+    await click('3D 图层联动')
+    await click('预览更新')
+    const dialog = page.getByRole('dialog', { name: '预览场景更新' })
+    await dialog.waitFor()
+    await dialog.getByRole('slider').fill('33')
+    const images = await dialog.locator('img').evaluateAll(async (nodes) => {
+      await Promise.all(nodes.map((n) => n.decode()))
+      return { different: nodes[0].src !== nodes[1].src, width: nodes[0].naturalWidth }
+    })
+    assert.ok(images.different && images.width > 0)
+    assert.deepEqual(await published(page, () => true, '预览不写入'), before)
+  }
+  await compare()
+  await click('保留原稿')
+  await compare()
+  const simulated = await page.getByAltText('更新后的合成预览').getAttribute('src')
+  await click('应用更新')
   const original = key(before).manifest_root_id
   const after = await published(page, (ls) => key(ls)?.manifest_root_id !== original, '更新主光')
   const next = key(after).manifest_root_id
@@ -492,6 +511,17 @@ test('动态关联 · 只改主体主光，原位保留 2D 蒙版、透明度和
     after.map((l) => (l.id === key(before).id ? { ...l, manifest_root_id: original } : l)),
     before,
   )
+  // Capture a fresh comparison after changing only the scene. Its left side must
+  // exactly reproduce the full-resolution right side that was just accepted.
+  await click('回场景', layer(keyName))
+  await preview()
+  await side('主体受光')
+  await props.getByLabel('棚拍主光 · 受光强度').fill('72')
+  await click('联动 · 1')
+  await click('预览更新')
+  const actual = await page.getByAltText('当前 2D 原稿').getAttribute('src')
+  assert.ok(simulated && actual === simulated, '预览与实际 2D 合成 PNG 必须一致')
+  await click('保留原稿')
   await page.keyboard.press('ControlOrMeta+z')
   await published(page, (ls) => key(ls)?.manifest_root_id === original, '撤销后主光还原')
   await click('回场景', layer(keyName))
@@ -515,6 +545,7 @@ test('动态关联 · 冻结、独立与按需同步互不越界，单独刷新�
   await layer(keyName).waitFor()
   const before = await published(page, (ls) => !!root(ls, rimName), '首次分灯')
   await click('图层联动 · ' + keyName)
+  await click('管理关联')
   await control(keyName).selectOption('frozen')
   await control(rimName).selectOption('independent')
   await close()
@@ -527,7 +558,7 @@ test('动态关联 · 冻结、独立与按需同步互不越界，单独刷新�
   await click('联动 · 0')
   await click('2D 合成')
   await done()
-  await page.getByText(/1 层保留原样/).waitFor()
+  await page.locator('.lk-access .lk-count').filter({ hasText: /^1$/ }).waitFor()
   assert.deepEqual(await published(page, () => true, '冻结'), before)
   await click('3D 图层联动')
   await click('更新一次 · ' + keyName)
@@ -535,10 +566,10 @@ test('动态关联 · 冻结、独立与按需同步互不越界，单独刷新�
   const frozen = await published(page, (ls) => root(ls, keyName) !== root(before, keyName), '冻结刷新')
   assert.equal(root(frozen, rimName), root(before, rimName))
   await click('3D 图层联动')
+  await click('管理关联')
   assert.equal(await control(keyName).inputValue(), 'frozen')
   assert.equal(await control(rimName).inputValue(), 'independent')
   await control(keyName).selectOption('live')
-  await click('按需更新')
   await close()
   await click('回场景', layer(keyName))
   await preview()
@@ -550,7 +581,7 @@ test('动态关联 · 冻结、独立与按需同步互不越界，单独刷新�
   await page.locator('.lk-access .lk-count').filter({ hasText: /^1$/ }).waitFor()
   await click('3D 图层联动')
   await page.getByText('待同步 · 关联灯光').waitFor()
-  await click('同步动态层')
+  await click('更新图层', page.getByRole('dialog'))
   const after = await published(page, (ls) => root(ls, keyName) !== root(frozen, keyName), '手动同步')
   assert.equal(root(after, rimName), root(before, rimName))
   assert.equal(after.length, before.length)
@@ -589,6 +620,7 @@ test('动态关联 · 移动场景主灯同步本体与归一化阴影，独立�
   await page.getByText('接影与光照', { exact: false }).first().waitFor()
   await click('2D 合成')
   await page.locator('.cc-scene-editor').waitFor({ state: 'detached' })
+  await click('更新图层')
   const after = await published(page, (ls) => root(ls, keyName) !== root(before, keyName), '主灯同步')
   assert.deepEqual(
     after.map((l) => l.id),
@@ -642,6 +674,7 @@ test('动态关联 · 直接绘制和锁定的补光受保护，其他图层正�
   await props.getByRole('slider', { name: '强度', exact: true }).fill('12')
   await click('2D 合成')
   await page.locator('.cc-scene-editor').waitFor({ state: 'detached' })
+  await click('更新图层')
   const after = await published(
     page,
     (ls) => root(ls, '棚景地面') !== root(before, '棚景地面'),
@@ -668,6 +701,7 @@ test('动态关联 · 自选照片原位提取，同源两个主体，停用和�
   await click('主体受光', props)
   await lamp().uncheck()
   await click('2D 合成')
+  await click('更新图层')
   const off = await published(page, (ls) => first(ls)?.visible === false, '只关闭第一个主体补光')
   assert.deepEqual(
     off.filter((l) => l.name !== key),
@@ -679,6 +713,7 @@ test('动态关联 · 自选照片原位提取，同源两个主体，停用和�
   await click('主体受光', props)
   await lamp().check()
   await click('2D 合成')
+  await click('更新图层')
   const on = await published(page, (ls) => first(ls)?.visible, '自动恢复')
   assert.equal(first(on).id, first(before).id)
   assert.deepEqual(
@@ -745,8 +780,98 @@ test('动态关联 · 局部重绘采用后叠在顶层，改灯不重发生成�
   await props.getByRole('slider', { name: '方位', exact: true }).fill('48')
   await click('2D 合成')
   await page.locator('.cc-scene-editor').waitFor({ state: 'detached' })
+  await click('更新图层')
   const after = await published(page, (ls) => root(ls, keyName) !== root(before, keyName), '重绘之后改灯')
   assert.deepEqual(top(after), top(before))
   assert.equal(jobs.length, 1)
   assert.equal(after.length, before.length)
+})
+
+test('离开场景 · 构图参考和单件直出都保留待更新状态，不暗中回传旧通道', async (t) => {
+  const { page, props, click, layer, preview, output, object } = await studio(t)
+  await output('按灯光拆分')
+  await click('分层回传 2D')
+  await layer(keyName).waitFor()
+  const initial = await published(page, (ls) => ls.some((l) => l.name === keyName), '初始图层')
+  for (const action of ['用作 AI 构图', '渲染为图层']) {
+    await click('回场景', layer(keyName))
+    await preview()
+    await object('棚拍主光').click()
+    await props
+      .getByRole('slider', { name: '方位', exact: true })
+      .fill(action === '用作 AI 构图' ? '54' : '71')
+    await object('背景墙').click()
+    if (action === '渲染为图层') {
+      await click('单件与 AI 选项')
+      await page.getByLabel('仅所选物件', { exact: true }).uncheck()
+      await click('全部可见')
+    }
+    await click(action)
+    await page.locator('.cc-scene-editor').waitFor({ state: 'detached' })
+    await page.locator('.lk-access .lk-count').waitFor()
+    const current = await published(
+      page,
+      (ls) => action === '用作 AI 构图' || ls.length > initial.length,
+      '回传结果',
+    )
+    for (const old of initial)
+      assert.deepEqual(
+        current.find((l) => l.id === old.id),
+        old,
+      )
+  }
+})
+
+test('旧候选 · 等待生成时继续手绘，独立置入仅增加一层，撤销保留画笔', async (t) => {
+  const page = await fixture(t)
+  const click = (name) => page.getByRole('button', { name, exact: true }).click()
+  let jobs = 0
+  await page.route('**/__cg-demo/nb3/jobs', (route) => {
+    jobs++
+    return route.fulfill({ json: { jobId: 'late' } })
+  })
+  const hold = Promise.withResolvers()
+  t.after(() => hold.resolve())
+  await page.route('**/__cg-demo/nb3/jobs/late', async (route) => {
+    await hold.promise
+    await route.fulfill({
+      json: {
+        status: 'done',
+        candidates: [{ index: 0, status: 'ready', imageUrl: '/cg-demo-assets/subject-bottle.png' }],
+      },
+    })
+  })
+  await click('空白画布')
+  await page.getByRole('button', { name: /^新建图层（/ }).click()
+  const initial = await published(page, (ls) => ls.length === 2, '新增图层')
+  await page.locator('.vf-bottom').getByRole('button', { name: '框选', exact: true }).click()
+  const b = await page.locator('.cc-image-canvas-frame').boundingBox()
+  await page.mouse.move(b.x + b.width * 0.18, b.y + b.height * 0.21)
+  await page.mouse.down()
+  await page.mouse.move(b.x + b.width * 0.73, b.y + b.height * 0.78, { steps: 6 })
+  await page.mouse.up()
+  await page.getByRole('button', { name: '清除选区', exact: true }).first().waitFor()
+  await page.getByLabel('创作指令').fill('仅添加一个蓝色瓶子')
+  await click('预览发送')
+  await click('确认发送并生成')
+  await page.getByRole('button', { name: '停止排队' }).waitFor()
+  await paintLine(page)
+  const painted = await published(
+    page,
+    (ls) => ls.some((l) => l.manifest_root_id !== initial.find((i) => i.id === l.id)?.manifest_root_id),
+    '生成中手绘',
+  )
+  hold.resolve()
+  await page.getByRole('button', { name: '独立置入' }).waitFor()
+  await click('改前')
+  await click('改前')
+  await click('独立置入')
+  const after = await published(page, (ls) => ls.length === painted.length + 1, '独立置入')
+  assert.deepEqual(
+    after.filter((l) => painted.some((p) => p.id === l.id)),
+    painted,
+  )
+  assert.equal(jobs, 1)
+  await page.keyboard.press('ControlOrMeta+z')
+  assert.deepEqual(await published(page, (ls) => ls.length === painted.length, '撤销后保留画笔'), painted)
 })

@@ -91,7 +91,7 @@ export function SceneBar({
         dofEnabled:
           scope.dof ?? !!scene.objects.find((o) => o.id === shared.cameraId)?.camera?.depth_of_field,
         separateShadow: scope.shadow,
-        targetLayerId: bridge.reeditTargetLayer?.id ?? null,
+        targetLayerId: c.link?.keepNative ? null : (bridge.reeditTargetLayer?.id ?? null),
       })
       await bridge.onCommitChannelB(payload)
     })
@@ -184,7 +184,11 @@ export function SceneBar({
       <small>原生几何渲染保留材质与景深。投影需要其他接影物件，图像和代理请用分层回传。</small>
       <button className="cx-native" disabled={!canRender} onClick={() => void sendGeometry()}>
         <Check />
-        {bridge.reeditTargetLayer ? '原位刷新「' + bridge.reeditTargetLayer.name + '」' : '渲染为图层'}
+        {c.link?.keepNative
+          ? '另存为图层 · 保留手修或锁定层'
+          : bridge.reeditTargetLayer
+            ? '原位刷新「' + bridge.reeditTargetLayer.name + '」'
+            : '渲染为图层'}
       </button>
     </>
   )

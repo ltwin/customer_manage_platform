@@ -24,6 +24,8 @@ import { normalRequest } from '../composition/subject/requests.ts'
 import { currentMap } from '../composition/subject/useSubjectJobs.ts'
 import { fitVolume, readSilhouette } from '../composition/subject/field.ts'
 import { captureChannelAStructure } from '../scene3dPasses.ts'
+import { canSync } from '../composition/passGraph.ts'
+import { loadDemoImage } from '../vfxCompositeMath.ts'
 import { newCanvas } from '../shotImages.ts'
 import { addGeometry, alignCamera, editLight, editObject } from './sceneOps.ts'
 import { materials } from './references.ts'
@@ -205,7 +207,6 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
     p.revision,
     p.frame,
     p.cameraId,
-    bridge.composition.autoSync,
     host.token(c.doc),
     c.solo?.id,
     c.mode,
@@ -245,6 +246,7 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
     'lighting',
     'depth',
     'ownership',
+    ...(!c.engineChanged && c.updates.some(canSync) ? ['update'] : []),
     ...(c.scene?.render.engine === 'realtime_gi' ? ['indirect', 'reflection'] : []),
     ...(subjects.length
       ? ['subject', 'alignment', 'base', 'detail', 'fused', 'influence', 'shape', 'proof']
@@ -274,6 +276,12 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
         alignment: e.image.aligned ? 'plate' : 'free',
         fromReference: e.image.source.fromReference ? host.id('r', e.image.source.fromReference) : undefined,
         fromLayer: e.image.source.fromLayer ? host.id('i', e.image.source.fromLayer) : undefined,
+        snapshot: e.image.source.fromLayer
+          ? c.link?.layers?.find((l) => l.id === e.image!.source.fromLayer)?.version ===
+            e.image.source.layerVersion
+            ? 'current'
+            : 'retained'
+          : undefined,
         estimatedDepth: fitVolume(mask).depth,
         coverage: +mask.coverage.toFixed(3),
         proxy: proxyContext(e, c.proxies?.drafts[o.id]),
@@ -303,7 +311,6 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
       renderEngine: c.scene?.render.engine,
       needsNewPasses: c.engineChanged,
       handEditing: !!c.panelOpen,
-      autoSync: c.link?.autoSync,
       sceneLinks: c.updates.map(({ pass, changes, blocked }) => ({
         layer: host.id('i', pass.id),
         name: pass.name.slice(0, 60),
@@ -396,6 +403,7 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
         p.cameraId,
         host.token(c.doc),
         host.token(c.plate?.pixels),
+        type === 'update' ? [c.link?.revision, c.updates.filter(canSync).map((item) => item.pass.id)] : null,
         match?.lens,
         Object.entries(p.models).map(([key, model]) => [key, host.token(model)]),
       ])
@@ -417,6 +425,19 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
     ]),
     describe,
     picture: async (type, target, signal) => {
+      if (type === 'update') {
+        const pair = await c.compareLinks({ signal })
+        if (!pair) throw Error('关联图层预览不可用')
+        const left = await loadDemoImage(pair.before)
+        const scale = Math.min(1, 510 / left.naturalWidth, 1024 / left.naturalHeight)
+        const w = Math.max(1, Math.round(left.naturalWidth * scale))
+        const h = Math.max(1, Math.round(left.naturalHeight * scale))
+        const comparison = newCanvas(2 * w + 4, h)
+        const context = comparison.getContext('2d')!
+        context.drawImage(left, 0, 0, w, h)
+        context.drawImage(await loadDemoImage(pair.after), w + 4, 0, w, h)
+        return comparison
+      }
       if (type === 'plate') return c.plate!.pixels
       if (type === 'proxy_angles') return angles(p, get(target, false))
       if (type === 'proof' || Object.hasOwn(inspections, type)) {
@@ -469,7 +490,7 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
         case 'switch_view':
           keys(a, 'view')
           if (choice(a, 'view', ['2d', '3d']) === '2d') {
-            await c.backToImage(session)
+            c.backToImage()
             await until(() => !host.scene || undefined, session.signal)
           }
           return { active: a.view }

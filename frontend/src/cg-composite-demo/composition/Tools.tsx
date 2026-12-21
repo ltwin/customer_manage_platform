@@ -389,11 +389,11 @@ export function Output({
               </label>
             )}
           {c.syncDefault ? (
-            <small>只同步已关联的动态层，保留 2D 参数和蒙版。新增通道请选「重新分层回传」。</small>
+            <small>更新已有图层，保留 2D 参数和蒙版。新增通道请选「重新分层回传」。</small>
           ) : (
             <>
               <OutputScope c={c} />
-              <small>首次回传建立动态关联。重新分层或指定通道回传会隐藏旧版，可在 2D 撤销。</small>
+              <small>首次回传建立关联。重新分层或指定通道回传会隐藏旧版，可在 2D 撤销。</small>
             </>
           )}
         </Menu>

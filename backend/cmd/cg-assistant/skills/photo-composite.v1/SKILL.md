@@ -32,8 +32,9 @@ description: 漫展场照半合成、摄影后期、商品与多主体合成。�
 
 ## 已有作品的联动
 
-- 编辑之前读取 sceneLinks、autoSync 和独立图层。2D 中 set_layer_link 仅在明确要求时改为 live、frozen 或 independent。独立补片和普通图层不自动绑定。3D 中检查变化来源和保护原因，切回 2D 遵守创作者当前的同步设置。联动细节见 references/light.md。
-- 当创作者请你检查光影时，结合独立补片 independentPatches 与本轮改动提示可能的光向差异。有视觉依据再指出具体位置，允许保留，勿自动覆盖、重新生成或发送照片。
+- sceneLinks 只描述明确关联的渲染通道。switch_view 不更新画面。仅改场景、检查效果、同步到成片是三件事，按创作者要求执行。同步和审片细节见 references/light.md。
+- 需要核对时，在 3D 看 view_artwork 的 update，左为现有 2D 成片，右为更新预览，包含手绘与补片。仅检查不回写。普通图层和 independentPatches 不随场景变化失效，勿凭图层名、位置或生成历史推断必须返工。
+- 原稿在生成期间改变时，通过 candidate 核对新画面上的候选。按 candidate.actions 操作。明确获准后用 insert 仅新增一层。未获准则保留候选，不重发生成。
 
 ## 只为必要的步骤付出时间
 

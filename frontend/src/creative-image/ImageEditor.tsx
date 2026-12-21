@@ -5166,16 +5166,16 @@ export default function ImageEditor({
     revision: sessionSnap?.base?.revision,
     ready: reviewReady,
     selectedID,
-    capture: async (omit = [], isolate) => {
+    capture: async (omit = [], isolate, previewLayers) => {
       const session = sessionRef.current
       const compositor = compositorRef.current
       if (!session || !compositor || !activeState || !reviewReady) throw new Error('请先完成当前编辑并等待图像保存')
-      const manifests = await session.pixelsForRead(activeState.layers, (id, tile) => compositor.adoptImportedTile(id, tile))
+      const manifests = await session.pixelsForRead(previewLayers ?? activeState.layers, (id, tile) => compositor.adoptImportedTile(id, tile))
       // A source can be hidden so a placed element never doubles its original.
       // Read its own transform, transparency and mask without sibling clipping.
       const source = isolate ? activeState.layers.find(l => l.id === isolate && l.kind === 'pixel') : undefined
       if (isolate && !source) throw new Error('来源图层已移除')
-      const snapshot = source ? {
+      const snapshot = previewLayers ? { ...activeState, layers: previewLayers } : source ? {
         ...activeState,
         layers: [{ ...source, visible: true, parent_id: null, clipped: false, blend_mode: 'normal' as const }],
       } : omit.length ? {
@@ -6217,7 +6217,6 @@ export default function ImageEditor({
             vfxMetaByLayer={vfxDemo ? vfx.vfxMetaByLayer : undefined}
             activeSidecarPass={vfxDemo ? vfx.sidecarPass : undefined}
             onToggleSidecarPass={vfxDemo ? vfx.setSidecarPass : undefined}
-            onRefuseAiLayer={vfxDemo ? vfx.handleRefuseAiLayer : undefined}
             onRegenerateAiLayer={vfxDemo ? vfx.handleRegenerateAiLayer : undefined}
             onReedit3DLayer={vfxDemo ? vfx.handleReedit3DLayer : undefined}
           />

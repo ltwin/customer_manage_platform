@@ -357,7 +357,7 @@ function ImageSource({ c }: { c: CompositionTools }) {
           </small>
           {asset.fromLayer && (
             <small className={fresh ? '' : 'cx-changed'}>
-              {fresh ? '2D 图层快照' : layer ? '2D 有新版' : '原层已移除，沿用快照'}
+              {fresh ? '2D 图层快照' : layer ? '原层有新版 · 仍用快照' : '原层已移除，沿用快照'}
             </small>
           )}
         </div>
@@ -374,7 +374,7 @@ function ImageSource({ c }: { c: CompositionTools }) {
           }}
         />
         <div>
-          {layer && !fresh && <button onClick={() => void c.refreshSource()}>刷新</button>}
+          {layer && !fresh && <button onClick={() => void c.refreshSource()}>从源图层刷新</button>}
           <button onClick={() => picker.current?.click()}>替换</button>
         </div>
       </div>

@@ -11,14 +11,14 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
-var previewSources = []string{"canvas", "selection", "reference", "candidate", "composite", "shadow", "lighting", "indirect", "reflection", "plate", "ownership", "depth", "subject", "alignment", "influence", "shape", "base", "detail", "fused", "proxy", "proxy_features", "proxy_views", "proxy_angles", "proof"}
+var previewSources = []string{"canvas", "selection", "reference", "candidate", "update", "composite", "shadow", "lighting", "indirect", "reflection", "plate", "ownership", "depth", "subject", "alignment", "influence", "shape", "base", "detail", "fused", "proxy", "proxy_features", "proxy_views", "proxy_angles", "proof"}
 
 func previewDescription(view string) string {
 	desc := "按需回看当前画面。图片仅附在下一次模型请求，直接查看，不用 read_run_result。已知结论无须重复看图。"
 	if view == "2d" {
 		desc += "当前为 2D。canvas 为当前完整画布，selection 仅选区，candidate 为候选，reference 须指定素材编号。"
 	} else {
-		desc += "当前 3D 机位用 composite、shadow、lighting，plate 为原片，ownership 为主体分区，depth 近亮远暗。reference 是参考素材。指定主体 target 可看 subject、proof 四格、alignment 匹配、shape 模型法线、base 贴图结构、detail 细节、fused 最终法线、influence 手绘区或 proxy、proxy_features 左模型右原片、proxy_views 建模视图、proxy_angles 侧向。"
+		desc += "有可更新的图层时用 update 看完整 2D 成片对照，左原稿右模拟更新，不写入。当前 3D 机位用 composite、shadow、lighting，plate 为原片，ownership 为主体分区，depth 近亮远暗。reference 是参考素材。指定主体 target 可看 subject、proof 四格、alignment 匹配、shape 模型法线、base 贴图结构、detail 细节、fused 最终法线、influence 手绘区或 proxy、proxy_features 左模型右原片、proxy_views 建模视图、proxy_angles 侧向。"
 	}
 	return desc
 }

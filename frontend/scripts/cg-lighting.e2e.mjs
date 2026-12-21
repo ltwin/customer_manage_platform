@@ -447,8 +447,8 @@ test('隐藏 2D 层可作为独立来源，刷新和同源替换必须显式应�
   await click('合成预览')
   await preview()
   await object('底图').click()
-  await inspector.getByText('2D 有新版').waitFor()
-  await click('刷新', inspector)
+  await inspector.getByText('原层有新版 · 仍用快照').waitFor()
+  await click('从源图层刷新', inspector)
   await click('应用替换')
   await inspector.getByText('2D 图层快照').waitFor()
   await click('同源再取')
@@ -700,5 +700,35 @@ test('原生渲染后再加接影面，原位刷新同时新建场景投影，�
   await row('构图方块').waitFor()
   assert.equal(await layers.locator('strong').count(), 2)
   assert.equal(await page.locator('[role=alert]').count(), 0)
+  assert.deepEqual(errors, [])
+})
+
+test('单件渲染 · 锁住原件后另存图层，不写回原图', async (t) => {
+  const { page, scene, errors, layers, row, object, click } = await setup(t)
+  await click('空白画布')
+  await click('3D 摆位')
+  await object('构图方块').click()
+  await click('单件与 AI 选项')
+  await click('渲染为图层')
+  await row('构图方块').waitFor()
+  await click('锁定图像像素')
+  const read = async () =>
+    (
+      await (
+        await page.request.get(new URL('/api/v1/creative/documents/doc_cg_composite_demo', page.url()).href)
+      ).json()
+    ).image.layers
+  await row('构图方块').getByRole('button', { name: /^3D / }).click()
+  await layers.getByRole('button', { name: /回 3D 空间重调/ }).click()
+  await object('构图方块').click()
+  const before = (await read()).find((l) => l.name === '构图方块')
+  assert.equal(before.locked_pixels, true)
+  await click('单件与 AI 选项')
+  await scene.getByRole('button', { name: /另存为图层/ }).click()
+  await layers.getByText('构图方块', { exact: true }).nth(1).waitFor()
+  assert.deepEqual(
+    (await read()).find((l) => l.id === before.id),
+    before,
+  )
   assert.deepEqual(errors, [])
 })

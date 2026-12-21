@@ -17,8 +17,7 @@
   color: #97ddcf;
   background: #7adfc40d;
 }
-.lk-policy,
-.lk-policy > div,
+.lk-summary,
 .lk-foot,
 .lk-entry,
 .lk-steps > div {
@@ -26,31 +25,91 @@
   align-items: center;
   gap: 8px;
 }
-.lk-policy,
+.lk-summary,
 .lk-foot,
 .lk-steps > div {
   justify-content: space-between;
 }
-.lk-policy > div {
-  gap: 2px;
-  background: #101013;
-  padding: 3px;
+.lk-summary {
+  color: #bfcbc9;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+.vf-sheet:has(.lk-wipe) {
+  width: fit-content;
+  max-width: 94vw;
+}
+.lk-wipe {
+  position: relative;
+  width: fit-content;
+  margin: auto;
+  overflow: hidden;
   border-radius: 7px;
+  background: #111;
 }
-.lk-policy {
+.lk-wipe img {
+  display: block;
+  max-width: min(86vw, 1440px);
+  max-height: 64vh;
+  background: #171719;
+}
+.lk-wipe img + img,
+.lk-wipe input[type='range'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.lk-wipe span {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 5px 8px;
+  border-radius: 6px;
   font-size: 12px;
-  color: #d7d8dd;
+  background: #101217ce;
+  color: #f5f5f7;
 }
-.lk-policy > div > button {
+.lk-wipe span.lk-after {
+  left: auto;
+  right: 12px;
+}
+.vf-header button.vf-primary {
+  padding: 4px 9px;
+  font-weight: 500;
+}
+.lk-wipe div {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: white;
+  box-shadow: 0 0 3px #111;
+}
+.lk-wipe div::after {
+  content: '↔';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  padding: 5px 7px;
+  background: white;
+  color: #121217;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+}
+.lk-wipe input[type='range'] {
+  cursor: ew-resize;
+  opacity: 0;
+  margin: 0;
+  touch-action: none;
+}
+.lk-wipe:focus-within {
+  outline: 2px solid #89cfbb;
+}
+.lk-foot span {
   font-size: 12px;
-  line-height: 18px;
-  padding: 5px 10px;
-  border-radius: 5px;
-  width: auto;
-}
-.lk-policy > div > button[aria-pressed='true'] {
-  background: #25443f;
-  color: #b6f5e2;
+  color: #bfd1ce;
+  margin-inline: auto;
 }
 .lk-table {
   overflow-y: auto;
@@ -129,10 +188,6 @@
 .cx .lk-steps small {
   padding: 0;
   line-height: 1.4;
-}
-.cx .lk-policy button {
-  width: auto;
-  padding: 4px 7px;
 }
 .cx .lk-plan > button {
   justify-content: center;
