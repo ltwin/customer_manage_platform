@@ -248,6 +248,7 @@ export type AgentEditorContext = {
   starters: typeof starters
   scope: () => string
   skillSlug: string
+  defaultSkillOnDraft?: boolean
   prefill?: { id: string; text: string }
   onConsumed: (id: string) => void
   onFiles: (files: File[]) => void
@@ -468,7 +469,9 @@ function AgentConversation({
   } | null>(null)
   const [model, setModel] = useState('')
   const [reasoningEffort, setReasoningEffort] = useState('')
-  const [skill, setSkill] = useState('')
+  // An empty string is an explicit removal for this draft. Only editors
+  // opting in get a default when a user starts typing without a shortcut.
+  const [skillOverride, setSkill] = useState<string>()
   const [draft, setDraft] = useState('')
   const [response, setResponse] = useState({ id: '', text: '' })
   const [materials, setMaterials] = useState<AgentMaterial[]>([])
@@ -577,6 +580,11 @@ function AgentConversation({
   // A tool question borrows the existing input without touching a follow-up
   // draft. A response must never become a new run or answer another thread.
   const question = editorContext?.question?.run === latest?.id ? editorContext?.question : undefined
+  const skills = builtinSkills(catalog?.skills ?? [])
+  const editorSkill = skills.find((item) => item.slug === editorContext?.skillSlug)
+  const skill = skillOverride ?? (editorContext?.defaultSkillOnDraft && draft.trim() && !waiting
+    ? editorSkill?.skill_version_id ?? ''
+    : '')
   const answer = response.id === question?.id ? response.text : ''
   const chosenModel = catalog?.models.find((item) => item.model_key === model)
   // 插队和补充用的是这次运行的模型，不是输入框里选的。
@@ -1980,7 +1988,7 @@ function AgentConversation({
   }, [steering, steeredSeq])
   function clearComposer() {
     setDraft('')
-    setSkill('')
+    setSkill(undefined)
     setMaterials([])
     setSceneRefs({})
     setDismissedSelectionSig(null)
@@ -2160,7 +2168,6 @@ function AgentConversation({
   const visionModels = (catalog?.models ?? []).filter(
     (item) => item.available && item.capability.image_input,
   )
-  const skills = builtinSkills(catalog?.skills ?? [])
   const selectedSkill = catalog?.skills.find(
     (item) => item.skill_version_id === skill,
   )
@@ -2284,7 +2291,6 @@ function AgentConversation({
     } else if (value === 'egress') setEgressOpen(true)
   }
   const inserted = useRef('')
-  const editorSkill = skills.find((item) => item.slug === editorContext?.skillSlug)
   useEffect(() => {
     const suggestion = editorContext?.prefill
     if (!suggestion || !catalog || locked || listRead !== 'ready' || archivedView ||

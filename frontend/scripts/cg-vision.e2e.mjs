@@ -8,7 +8,7 @@ const read = { name: 'read_workspace', args: {} }
 const look = { name: 'view_artwork', args: { source: 'canvas', reason: '检查画面中光影位置' } }
 const question = { name: 'ask_artist', args: { question: '下一步怎么处理？', options: ['继续检查'] } }
 const keys = (frame) => frame.previewSchema?.properties.source.enum ?? []
-test('助手回看 · 读取 Skill 后仍有图，改稿、停止与下一任务不继承授权', { timeout: 130000 }, async (t) => {
+test('视觉访问 · 按需看图、记录观察、前后对比、关闭与跨任务隔离', { timeout: 130000 }, async (t) => {
   let plan = [],
     title = '',
     version = '',
@@ -49,30 +49,37 @@ test('助手回看 · 读取 Skill 后仍有图，改稿、停止与下一任务
     }
   }
   const write = (name, args) => () => ({ name, args: { version, ...args() } })
-  const grant = async () => {
-    await panel.getByText('共享2D 画布预览', { exact: true }).waitFor()
-    await click('本次任务持续共享')
-  }
+  const toggle = panel.getByRole('switch', { name: '助手视觉访问' })
+  const compare = { ...look, args: { ...look.args, compare_previous: true } }
   await click('空白画布')
   await click('切换助手面板')
   await editor.waitFor()
   await page.getByLabel('助手编辑权限').selectOption('auto')
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true')
+  await panel.locator('input[type=file]').first().setInputFiles('public/cg-demo-assets/subject-bottle.png')
+  await panel.locator('.ca-media button').first().waitFor()
   const finished = await start('第一张已核对', [
     () => ({ name: 'load_skill', args: { skill_version_id: skill } }),
     read,
+    write('place_image', () => ({ reference: 'r1' })),
+    read,
     look,
+    { name: 'read_workspace', args: { observation: '瓶身侧面有高光' } },
     () => ({ name: 'read_skill_resource', args: { skill_version_id: skill, path: 'references/retouch.md' } }),
     read,
     look,
     write('edit_layer', () => ({ target: layer, opacity: 0.6 })),
     read,
+    compare,
+    read,
   ])
+  await page.getByRole('alertdialog').filter({ hasText: '无需逐张确认' }).waitFor()
+  assert.equal(calls.length, 0)
   await click('同意并发送')
-  await grant()
   const first = await finished()
   assert.deepEqual(
     first.map((r) => r.images),
-    [0, 0, 0, 1, 1, 1, 1, 0, 0],
+    [0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0],
   )
   assert.ok(
     first.every(
@@ -90,13 +97,25 @@ test('助手回看 · 读取 Skill 后仍有图，改稿、停止与下一任务
       ),
     ),
   )
-  assert.ok(first.at(-1).messages.some((m) => m.includes('"expiredPreviews":[{"source":"canvas"}]')))
-  await panel.locator('.ca-sharing').waitFor({ state: 'hidden' })
+  assert.ok(first[8].messages.some((m) => m.includes('瓶身侧面有高光') && m.includes('"state":"current"')))
+  assert.ok(first[9].messages.some((m) => m.includes('"cached":true')))
+  assert.ok(first[11].messages.some((m) => m.includes('瓶身侧面有高光') && m.includes('"state":"changed"')))
+  assert.ok(first[12].messages.some((m) => m.includes('左为上次画面')))
+  assert.equal(await panel.locator('.ca-expired, .ca-review').count(), 0)
+  await panel.locator('.cc-agent-fold[aria-expanded=false]').first().click()
+  const receipts = panel.locator('.ca-viewed > button')
+  await receipts.nth(2).click()
+  const gallery = page.getByRole('dialog', { name: '助手回看记录' })
+  await gallery.getByText(/左为上次/).waitFor()
+  const image = gallery.locator('img')
+  await image.evaluate((el) => el.decode())
+  assert.ok(await image.evaluate((el) => el.naturalWidth > el.naturalHeight * 2))
+  await click('关闭回看记录')
 
-  const release = await start('已撤回共享', [read, look, question, read])
-  await grant()
+  const release = await start('已关闭视觉访问', [read, look, question, read])
   await panel.getByText('下一步怎么处理？', { exact: true }).first().waitFor()
-  await click('停止共享')
+  await toggle.click()
+  await panel.locator('.ca-viewed').first().waitFor({ state: 'hidden' })
   await click('继续检查')
   const withdrawn = await release()
   assert.deepEqual(
@@ -104,22 +123,45 @@ test('助手回看 · 读取 Skill 后仍有图，改稿、停止与下一任务
     [0, 0, 1, 0, 0],
   )
   assert.equal(withdrawn.at(-1).tools.includes('view_artwork'), false)
-  const scoped = await start('本任务结束', [read, look, read])
-  await grant()
+  assert.ok(withdrawn.at(-1).messages.some((m) => m.includes('"visionEnabled":false')))
+  const closed = await start('仅处理参数', [read])
+  assert.ok((await closed()).every((f) => !f.images && !f.tools.includes('view_artwork')))
+  await toggle.click()
+  await page.getByLabel('助手编辑权限').selectOption('read')
+  const scoped = await start('新任务开始', [read, compare, read])
+  const next = await scoped()
   assert.deepEqual(
-    (await scoped()).map((f) => f.images),
-    [0, 0, 1, 1],
+    next.map((f) => f.images),
+    [0, 0, 1, 0],
   )
-  await panel.locator('.ca-sharing').waitFor({ state: 'hidden' })
+  assert.ok(next.every((f) => !f.tools.includes('edit_layer')))
+  assert.ok(next[2].messages.some((m) => m.includes('仅附当前版本') && m.includes('"cached":false')))
+  await page.getByLabel('助手编辑权限').selectOption('auto')
+  const camera = { name: 'view_artwork', args: { source: 'composite', reason: '核对机位合成' } }
   const check = await start('已核对工具菜单', [
     read,
     write('switch_view', () => ({ view: '3d' })),
     read,
+    camera,
+    { ...question, args: { question: '切换选择后核对机位？', options: ['核对机位'] } },
+    read,
+    camera,
     write('switch_view', () => ({ view: '2d' })),
     read,
   ])
+  await panel.getByText('切换选择后核对机位？', { exact: true }).first().waitFor()
+  await click('收起创作助手')
+  await page.locator('[role=treeitem]').filter({ hasText: '构图方块' }).first().click()
+  await page.locator('.cc-scene-topbar').getByRole('button', { name: '助手', exact: true }).click()
+  await click('核对机位')
   const switched = await check()
-  assert.ok(switched.every((f) => f.images === 0))
+  assert.deepEqual(
+    switched.map((f) => f.images),
+    [0, 0, 0, 0, 1, 0, 0, 1, 0, 0],
+  )
+  assert.ok(
+    switched[7].messages.some((m) => m.includes('"cached":true') && m.includes('"source":"composite"')),
+  )
   assert.ok(keys(switched[2]).includes('composite') && !keys(switched[2]).includes('canvas'))
   assert.ok(switched[2].tools.includes('render_layers') && !switched[2].tools.includes('edit_layer'))
   assert.ok(keys(switched.at(-1)).includes('canvas') && !keys(switched.at(-1)).includes('composite'))
@@ -141,5 +183,12 @@ test('助手回看 · 读取 Skill 后仍有图，改稿、停止与下一任务
   assert.equal(text[0].tools.includes('read_run_result'), false)
   assert.ok(text.slice(1).every((f) => f.tools.includes('read_run_result') && f.images === 0))
   assert.ok(text.at(-1).messages.some((m) => m.includes('摘要末尾') && m.includes('"eof":true')))
+  await panel.getByLabel('对话操作').click()
+  await page.getByRole('option', { name: '外发说明' }).click()
+  await click('撤回同意')
+  await page.getByRole('alertdialog').getByRole('button', { name: '撤回同意' }).click()
+  await page.getByText(/下次发送时会再请你确认/).waitFor()
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false')
+  assert.equal(await panel.locator('.ca-viewed').count(), 0)
   assert.deepEqual(errors, [])
 })

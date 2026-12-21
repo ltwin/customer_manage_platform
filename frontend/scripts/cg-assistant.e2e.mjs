@@ -124,9 +124,6 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
       assert.match(await draft.innerText(), /给左侧/)
       await send()
       await permit()
-      await panel.getByText('共享选区内的像素预览', { exact: true }).waitFor()
-      assert.ok(state.images.every((n) => n === 0))
-      await click('仅发送一次')
       await click('只调整亮度')
       const download = page.waitForEvent('download')
       await click('下载 PNG')
@@ -202,7 +199,7 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
       ])
       await send('用本机两件素材搭建影棚，保留第一件主体的投影，按灯回传。')
       await permit()
-      await panel.getByText('共享图像主体预览').waitFor({ timeout: 30000 })
+      await done(state)
       const subjects = state.scene.objects.filter((o) => o.subject)
       assert.equal(subjects.length, 2)
       assert.deepEqual(
@@ -223,10 +220,15 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
         subjects.map((o) => state.scene.bindings.find((b) => b.id === o.id).refs[0].id),
         ['r1', 'r2'],
       )
-      assert.equal(await panel.locator('.ca-strip img').count(), 1)
+      assert.ok(
+        state.frames.some(
+          (f) =>
+            f.images === 1 &&
+            f.messages.at(-1).includes('"source":"subject"') &&
+            f.messages.at(-1).includes(subjects[1].id),
+        ),
+      )
       assert.ok(state.frames[2].messages.at(-1).includes('全合成'))
-      await click('仅发送一次')
-      await done(state)
       assert.ok(state.image.layers.length >= 6)
       assert.ok(state.image.layers.some((l) => l.title.includes('补光')))
       assert.equal(
@@ -393,8 +395,11 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
     ])
     await send('启用实时 GI，保留斜构图，把物件的地面阴影单独送回画布。')
     await permit()
-    await click('仅发送一次')
     await done(state)
+    assert.equal(
+      state.images.reduce((a, b) => a + b),
+      1,
+    )
     assert.equal(state.scene.renderEngine, 'realtime_gi')
     assert.ok(Math.abs(state.scene.camera.roll + 11) < 0.01)
     assert.deepEqual(
@@ -464,11 +469,12 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
         view: '三视图',
         intent: '材质对齐画布',
       })),
-      write('send_structure', (ctx) => ({ target: cube(ctx), strict: true })),
+      write('send_structure', (ctx) => ({ target: cube(ctx), strict: true, keep_selection: false })),
       read,
       write('make_candidate', {
         engine: 'nb3',
         prompt: '保持瓶身轮廓，用对应的设定图完善质感。',
+        crop: false,
         area: 'selection',
       }),
       read,
@@ -614,7 +620,7 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
     await page.getByText('发送前说明', { exact: true }).waitFor()
     await click('取消', page.getByRole('alertdialog').last())
   })
-  await t.test('从一份素材提取多个独立主体，先核对本机裁片，分区预览单独确认', async () => {
+  await t.test('从一份素材提取多个独立主体，先核对本机裁片，按需回看分区预览', async () => {
     await fresh([bottle])
     const state = driver.setup('局部分件已完成', [
       read,
@@ -654,7 +660,7 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
     await panel.getByText('检查 2 个主体').waitFor()
     assert.deepEqual(await panel.locator('.ca-strip figcaption').allTextContents(), ['瓶盖', '玻璃瓶身'])
     await click('按这些蒙版添加', panel)
-    await panel.getByText('共享主体分区预览').waitFor()
+    await done(state)
     const elements = state.scene.objects.filter((o) => o.subject)
     assert.deepEqual(
       elements.map((o) => o.title),
@@ -665,9 +671,7 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
       ['r1', 'r1'],
     )
     assert.ok(elements[0].subject.crop.height < elements[1].subject.crop.height)
-    assert.ok(state.images.every((n) => !n))
-    await click('仅发送一次')
-    await done(state)
+    assert.ok(state.frames.some((f) => f.images === 1 && f.messages.at(-1).includes('"source":"ownership"')))
     assert.equal(
       state.images.reduce((a, b) => a + b),
       1,
@@ -832,10 +836,6 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
       read,
     ])
     await send('请检查这个模型的侧面和输出通道。')
-    await panel.getByText('共享模型前侧后视图预览').waitFor()
-    await click('仅发送一次')
-    await panel.getByText('共享合成、匹配、补光与投影对照预览').waitFor()
-    await click('仅发送一次')
     await done(inspect)
     assert.equal(
       inspect.images.reduce((a, b) => a + b),
@@ -857,8 +857,6 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
       read,
     ])
     await send('核对原片和模型的内部特征，校正瓶盖并保持瓶身位置。')
-    await panel.getByText('共享当前代理形体与原片对照预览').waitFor()
-    await click('仅发送一次')
     await click('采用特征点校正', panel)
     await done(pair)
     assert.equal(pair.scene.objects.find((o) => o.subject).subject.proxy.parts[0].controls, 3)
@@ -1152,5 +1150,274 @@ test('真实画布 Agent、Skill、队列与双编辑器共享工具', { timeout
       JSON.stringify(state.errors),
     )
   })
+  assert.deepEqual(errors, [])
+})
+
+test('漫展场照 · 多选区、场景光影、全图参考与主体保护', { timeout: 150000 }, async (t) => {
+  const driver = editorDriver()
+  const { page } = await fixture(t, driver.reply)
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.setDefaultTimeout(26000)
+  const panel = page.getByRole('complementary', { name: '创作助手' })
+  const click = (name, root = page) => root.getByRole('button', { name, exact: true }).first().click()
+  const start = async (title, steps, text) => {
+    const state = driver.setup(title, steps)
+    await panel.getByRole('textbox', { name: '创作问题' }).fill(text)
+    await click('发送', panel)
+    return state
+  }
+  const done = async (state) => {
+    await panel.getByText(state.title, { exact: true }).waitFor()
+    assert.deepEqual(state.errors, [])
+  }
+  const fill = async (url, plate = false) =>
+    page.evaluate(
+      async ({ url, plate }) => {
+        const c = document.createElement('canvas')
+        c.width = 1536
+        c.height = 1024
+        if (url) {
+          const src = new Image()
+          src.src = url
+          await src.decode()
+          c.width = src.width
+          c.height = src.height
+        }
+        const ctx = c.getContext('2d')
+        ctx.fillStyle = plate ? '#ffffff' : '#155599'
+        ctx.fillRect(0, 0, c.width, c.height)
+        if (plate) {
+          ctx.fillStyle = '#cc5120'
+          ctx.fillRect(685, 310, 160, 400)
+        }
+        return c.toDataURL().split(',')[1]
+      },
+      { url, plate },
+    )
+  const jobs = []
+  await page.route('**/__cg-demo/nb3/jobs', async (r) => {
+    jobs.push(r.request().postDataJSON())
+    await r.fulfill({ json: { jobId: 'scene' } })
+  })
+  await page.route('**/__cg-demo/nb3/jobs/scene', (r) =>
+    r.fulfill({
+      json: {
+        status: 'done',
+        candidates: [{ index: 0, status: 'ready', imageUrl: '/__cg-demo/nb3/image/scene' }],
+      },
+    }),
+  )
+  // Paint over everything returned by the provider. Only the local mask can protect the source.
+  await page.route('**/__cg-demo/nb3/image/scene', async (r) => {
+    const data = await fill(jobs.at(-1).baseImageDataUrl)
+    await r.fulfill({ contentType: 'image/png', body: Buffer.from(data, 'base64') })
+  })
+  const photo = Buffer.from(await fill('', true), 'base64')
+  const open = async (draft = '') => {
+    await page
+      .locator('.vf-start input[type=file]')
+      .setInputFiles({ name: 'studio.png', mimeType: 'image/png', buffer: photo })
+    if (draft) {
+      await page.getByLabel('创作指令', { exact: true }).fill(draft)
+      await click('问助手')
+      await panel.getByRole('button', { name: '不用 Skill「摄影后期合成」' }).waitFor()
+      assert.equal(await panel.getByRole('textbox', { name: '创作问题' }).innerText(), draft)
+    } else await click('切换助手面板')
+    await page.getByLabel('助手编辑权限').selectOption('auto')
+  }
+  const sample = (data) =>
+    page.evaluate(async (url) => {
+      const im = new Image()
+      im.src = url
+      await im.decode()
+      const c = document.createElement('canvas')
+      c.width = im.width
+      c.height = im.height
+      const ctx = c.getContext('2d')
+      ctx.drawImage(im, 0, 0)
+      return {
+        size: [c.width, c.height],
+        red: [0.04, 0.33, 0.5, 0.67, 0.95].map(
+          (x) => ctx.getImageData(Math.round(x * c.width), c.height / 2, 1, 1).data[0],
+        ),
+      }
+    }, data)
+  const download = async () => {
+    const waiting = page.waitForEvent('download')
+    await click('下载 PNG')
+    const data = await readFile(await (await waiting).path())
+    return sample('data:image/png;base64,' + data.toString('base64'))
+  }
+  const box = (left, right, operation = 'replace') =>
+    write('select_region', {
+      shape: 'rectangle',
+      points: [
+        [left, 0.25],
+        [right, 0.75],
+      ],
+      operation,
+    })
+  const generate = write('make_candidate', {
+    engine: 'nb3',
+    prompt: '按现场光向合成金属效果',
+    area: 'selection',
+  })
+  const apply = write('review_candidate', (ctx) => ({ target: ctx.image.candidate.id, action: 'apply' }))
+  const approve = () => click('确认生成 1 张', panel)
+  const receipt = panel.locator('.ca-strip figcaption')
+
+  await open()
+  const first = await start(
+    '两处已生成并采用',
+    [
+      read,
+      box(0.28, 0.38),
+      box(0.62, 0.72, 'add'),
+      read,
+      generate,
+      read,
+      view('candidate'),
+      apply,
+      read,
+      write('export_artwork'),
+    ],
+    '给漫展场照两侧各加一个特效，保留中间主体。采用并导出。',
+  )
+  await click('同意并发送')
+  await receipt.nth(2).waitFor()
+  assert.deepEqual(await receipt.allTextContents(), ['局部底图', '实际蒙版', '全图参考'])
+  assert.equal(jobs.length, 0)
+  assert.equal(first.image.maskRequired, true)
+  assert.ok(first.frames[0].messages.some((s) => s.includes('漫展场照半合成') && s.includes('shape=protect')))
+  await approve()
+  const pixels = await download()
+  await done(first)
+  assert.deepEqual(pixels, { size: [1536, 1024], red: [255, 21, 204, 21, 255] })
+  assert.equal(first.image.layers.length, 2)
+  assert.equal(jobs.length, 1)
+  assert.equal(jobs[0].structure3D, null)
+  assert.deepEqual((await sample(jobs[0].overview.dataUrl)).size, [1024, 683])
+  assert.ok((await sample(jobs[0].baseImageDataUrl)).size[0] < 1024)
+  assert.equal(
+    first.images.reduce((a, b) => a + b),
+    1,
+  )
+
+  await page.reload()
+  await open('帮我保留原片中的物件')
+  await click('不用 Skill「摄影后期合成」', panel)
+  const bad = await start(
+    '需要有效蒙版',
+    [
+      read,
+      write('make_candidate', { engine: 'nb3', area: 'full', prompt: '修改背景' }),
+      read,
+      write('select_region', {
+        shape: 'rectangle',
+        points: [
+          [0, 0],
+          [1, 1],
+        ],
+      }),
+      generate,
+    ],
+    '检查没有蒙版和全选时会发生什么。',
+  )
+  await click('同意并发送')
+  await panel.getByText(bad.title, { exact: true }).waitFor()
+  assert.ok(!bad.frames[0].messages.some((s) => s.includes('只为必要的步骤付出时间')))
+  assert.ok(
+    bad.errors.some((e) => e.message.includes('场照默认保护原片')),
+    JSON.stringify(bad.errors),
+  )
+  assert.ok(
+    bad.errors.some((e) => e.message.includes('没有保护任何像素')),
+    JSON.stringify(bad.errors),
+  )
+  assert.equal(jobs.length, 1)
+  const second = await start(
+    '保护主体后采用',
+    [
+      read,
+      () =>
+        tool('ask_artist', { question: '如何保留中间的物件？', options: ['请帮我画保护范围', '我自己画'] }),
+      read,
+      box(0.42, 0.58),
+      write('select_region', { shape: 'protect' }),
+      read,
+      generate,
+      read,
+      apply,
+      read,
+      write('export_artwork'),
+    ],
+    '要改整个背景，保留中间物件。确认范围后生成、采用并导出。',
+  )
+  await click('请帮我画保护范围', panel)
+  await receipt.nth(1).waitFor()
+  assert.ok(second.frames[0].messages.some((s) => s.includes('只为必要的步骤付出时间')))
+  assert.equal(second.image.protected, true)
+  assert.deepEqual(await receipt.allTextContents(), ['底图', '实际蒙版'])
+  assert.equal(jobs.length, 1)
+  await approve()
+  const background = await download()
+  await done(second)
+  assert.equal(jobs.length, 2)
+  assert.equal(jobs[1].overview, undefined)
+  assert.deepEqual((await sample(jobs[1].maskImageDataUrl)).red, [255, 255, 0, 255, 255])
+  assert.deepEqual(background.red, [21, 21, 204, 21, 21])
+
+  await page.reload()
+  await open()
+  await panel.locator('input[type=file]').first().setInputFiles([bottle, cone])
+  await panel.locator('.ca-media button').nth(1).waitFor()
+  const cube = (ctx) => ctx.scene.objects.find((o) => o.title === '构图方块').id
+  const third = await start(
+    '已保留机位与手绘区域',
+    [
+      (ctx) => tool('read_skill_resource', { skill_version_id: ctx.sid, path: 'references/plate.md' }),
+      read,
+      box(0.28, 0.38),
+      box(0.62, 0.72, 'add'),
+      read,
+      threeD,
+      read,
+      write('match_camera', { roll: -4, focal: 50 }),
+      read,
+      write('add_geometry', { kind: 'ground', visible: false }),
+      read,
+      write('edit_light', (ctx) => ({ target: ctx.scene.emitting[0].id, color: '#ff8033', intensity: 3 })),
+      write('bind_reference', (ctx) => ({ target: cube(ctx), reference: 'r1', view: '三视图' })),
+      write('send_structure', (ctx) => ({ target: cube(ctx), lighting: true })),
+      read,
+      generate,
+      read,
+    ],
+    '漫展场照半合成。用方块与第一份设定图，匹配机位和灯光，按两块选区准备生成。',
+  )
+  await click('同意并发送')
+  await receipt.nth(6).waitFor({ timeout: 45000 })
+  assert.ok(third.frames.some((f) => f.messages.some((s) => s.includes('需要空间约束时'))))
+  assert.deepEqual(await receipt.allTextContents(), [
+    '局部底图',
+    '实际蒙版',
+    '全图参考',
+    '结构',
+    '深度',
+    '场景光影',
+    '构图方块 1',
+  ])
+  assert.equal(third.image.structure.keptSelection, true)
+  assert.equal(third.image.structure.lighting, true)
+  assert.equal(third.image.transitionPx, 0)
+  const imgs = await panel.locator('.ca-strip img').evaluateAll((els) => els.map((e) => e.src))
+  assert.equal(imgs[1], jobs[0].maskImageDataUrl)
+  for (const i of [1, 3, 4, 5]) assert.deepEqual((await sample(imgs[i])).size, (await sample(imgs[0])).size)
+  assert.notEqual(imgs[3], imgs[5])
+  assert.equal(jobs.length, 2)
+  await click('跳过', panel)
+  await done(third)
+  assert.equal(jobs.length, 2)
   assert.deepEqual(errors, [])
 })

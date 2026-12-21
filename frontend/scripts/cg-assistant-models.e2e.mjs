@@ -100,9 +100,6 @@ test('原型助手的主线模型选择、思考强度、工具与图像输入',
         await page.getByRole('alertdialog').filter({ hasText: '备用服务商' }).waitFor()
         await click('同意并发送')
       }
-      await panel.getByText('共享2D 画布预览', { exact: true }).waitFor()
-      assert.ok(calls.slice(start).every((req) => req.images === 0))
-      await click('仅发送一次', panel)
       await panel.getByText(title, { exact: true }).waitFor()
       const sent = calls.slice(start)
       assert.equal(sent.length, fallback ? 4 : 3)
@@ -118,6 +115,7 @@ test('原型助手的主线模型选择、思考强度、工具与图像输入',
       )
       assert.equal(sent[0].vendor, vendor)
       if (fallback) assert.equal(sent[1].vendor, 'aicodewith')
+      assert.ok(sent.slice(0, -1).every((req) => req.images === 0))
       assert.equal(sent.at(-1).images, 1)
     })
   }

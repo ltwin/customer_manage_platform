@@ -117,7 +117,7 @@ func TestCGPreviewRequiresApprovedSource(t *testing.T) {
 	for _, reply := range []EditorReply{
 		{Preview: "data:image/jpeg;base64,AA==", Share: "once", Result: valid.Result},
 		{Preview: valid.Preview, Share: "once", Result: json.RawMessage(`{"source":"subject","target":"o2","version":"v2"}`)},
-		{Preview: valid.Preview, Share: "task", Result: json.RawMessage(`{"source":"canvas","version":"v2"}`)},
+		{Preview: valid.Preview, Share: "once", Result: json.RawMessage(`{"source":"canvas","version":"v2"}`)},
 	} {
 		if h.savePreview(p, call, "a", reply) == nil {
 			t.Fatal("accepted invalid JPEG or mismatched preview scope")
@@ -137,7 +137,7 @@ func TestCGPreviewLifetime(t *testing.T) {
 	store := func(id, sharing string) error {
 		return h.savePreview(p, EditorCall{ID: id, Run: "r", Args: json.RawMessage(`{"source":"canvas"}`)}, "a", EditorReply{Result: json.RawMessage(`{"source":"canvas","version":"v1"}`), Preview: uri, Share: sharing})
 	}
-	if store("bad", "") == nil {
+	if store("bad", "") == nil || store("invalid", "task") == nil {
 		t.Fatal("missing scope")
 	}
 	result := make(chan string, 1)
@@ -149,29 +149,26 @@ func TestCGPreviewLifetime(t *testing.T) {
 		result <- out
 	}()
 	call, ok := p.Take(ctx)
-	if !ok || !p.Deliver(EditorReply{ID: call.ID, Result: json.RawMessage(`{"source":"canvas","version":"v3"}`), Share: "task", Preview: uri}) {
+	if !ok || !p.Deliver(EditorReply{ID: call.ID, Result: json.RawMessage(`{"source":"canvas","version":"v3"}`), Share: "once", Preview: uri}) {
 		t.Fatal("could not deliver preview")
 	}
 	out := <-result
-	if !strings.Contains(out, `"sharing":"task"`) || strings.Contains(out, "preview_id") || strings.Contains(out, "data:image") || strings.Contains(out, call.ID) {
+	if !strings.Contains(out, `"delivery"`) || strings.Contains(out, "preview_id") || strings.Contains(out, "data:image") || strings.Contains(out, call.ID) {
 		t.Fatalf("preview in receipt %.120s", out)
 	}
-	if store("excess", "task") == nil {
+	if store("excess", "once") == nil {
 		t.Fatal("image count limit")
 	}
 	bind := func(owner, run string, allowed bool, ids ...string) editorTurn {
-		return h.bindTurn(owner, run, editorSnapshot{View: "2d", Grants: ids}, allowed, nil, nil)
+		return h.bindTurn(owner, run, editorSnapshot{View: "2d", Sources: []string{"canvas"}, Grants: ids}, allowed, nil, nil)
 	}
 	if len(bind("a", "other", true, call.ID).images) > 0 || len(bind("b", "r", true, call.ID).images) > 0 {
 		t.Fatal("wrong editor or run")
 	}
-	for range 3 {
-		turn := bind("a", "r", true, call.ID, call.ID)
-		if len(turn.images) != 1 || len(turn.images[0].Blocks) != 2 || turn.images[0].Blocks[1].Image.PixelWidth != 18 || !turn.check() {
-			t.Fatal("expected one validated image each turn")
-		}
+	prior := bind("a", "r", true, call.ID, call.ID)
+	if len(prior.images) != 1 || len(prior.images[0].Blocks) != 2 || prior.images[0].Blocks[1].Image.PixelWidth != 18 || !prior.check() {
+		t.Fatal("expected one validated image")
 	}
-	prior := bind("a", "r", true, call.ID)
 	s.ForgetEditorPreviews("b", []string{call.ID})
 	if !prior.check() {
 		t.Fatal("foreign revoke")
@@ -189,30 +186,50 @@ func TestCGPreviewLifetime(t *testing.T) {
 	if len(bind("a", "r", true, "single").images) != 1 || len(bind("a", "r", true, "single").images) > 0 {
 		t.Fatal("single share leaked")
 	}
-	if err := store("stale", "task"); err != nil {
+	compare := EditorReply{Preview: uri, Share: "once", Result: json.RawMessage(`{"source":"canvas","version":"v2","previousVersion":"v1"}`)}
+	pair := EditorCall{ID: "pair", Run: "r", Args: json.RawMessage(`{"source":"canvas"}`)}
+	if h.savePreview(p, pair, "a", compare) == nil {
+		t.Fatal("unexpected old pixels in current view")
+	}
+	pair.Args = json.RawMessage(`{"source":"canvas","compare_previous":true}`)
+	if err := h.savePreview(p, pair, "a", compare); err != nil {
+		t.Fatal(err)
+	}
+	turn := bind("a", "r", true, "pair")
+	if len(turn.images) != 1 || !strings.Contains(turn.images[0].Blocks[0].Text, "左为上次") || len(bind("a", "r", true, "pair").images) != 0 {
+		t.Fatal("comparison label or single use")
+	}
+	if err := store("stale", "once"); err != nil {
 		t.Fatal(err)
 	}
 	if len(bind("a", "r", true).images) != 0 || len(bind("a", "r", true, "stale").images) != 0 {
 		t.Fatal("stale grant returned")
 	}
-	if err := store("consent", "task"); err != nil {
+	if err := store("changed-view", "once"); err != nil {
+		t.Fatal(err)
+	}
+	changed := editorSnapshot{View: "3d", Sources: []string{"canvas", "composite"}, Grants: []string{"changed-view"}}
+	if len(h.bindTurn("a", "r", changed, true, nil, nil).images) != 0 || len(h.images) != 0 {
+		t.Fatal("attached prior view")
+	}
+	if err := store("consent", "once"); err != nil {
 		t.Fatal(err)
 	}
 	if len(bind("a", "r", false, "consent").images) > 0 || len(h.images) > 0 {
 		t.Fatal("consent revoked")
 	}
-	if err := store("last", "task"); err != nil {
+	if err := store("last", "once"); err != nil {
 		t.Fatal(err)
 	}
 	h.release("a", "r")
 	if len(h.images) > 0 {
 		t.Fatal("completed run retained images")
 	}
-	if err := store("closing", "task"); err != nil {
+	if err := store("closing", "once"); err != nil {
 		t.Fatal(err)
 	}
 	s.CloseEditor("a")
-	if len(h.images) > 0 || store("late", "task") == nil {
+	if len(h.images) > 0 || store("late", "once") == nil {
 		t.Fatal("closed port retained or accepted images")
 	}
 }

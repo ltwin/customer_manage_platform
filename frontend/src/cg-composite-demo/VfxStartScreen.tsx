@@ -55,7 +55,7 @@ export function VfxStartScreen({
           <p>
             拖入或粘贴底图，写下想改的地方。
             <br />
-            可以圈选局部精修，也可以把多张素材放进 3D 一起布光。
+            框选一处或多处加特效，也可以让助手先用 3D 定构图和光影。
           </p>
           <input
             ref={picker}
@@ -94,7 +94,7 @@ export function VfxStartScreen({
           {error ? (
             <p role="alert">{error}</p>
           ) : (
-            <small>JPG / PNG / WebP　·　共享图片和云端生成前会请你确认</small>
+            <small>JPG / PNG / WebP　·　首次使用助手会说明外发范围，可随时关闭看图</small>
           )}
         </div>
         <section>

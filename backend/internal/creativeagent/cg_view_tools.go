@@ -14,7 +14,7 @@ import (
 var previewSources = []string{"canvas", "selection", "reference", "candidate", "composite", "shadow", "lighting", "indirect", "reflection", "plate", "ownership", "depth", "subject", "alignment", "influence", "shape", "base", "detail", "fused", "proxy", "proxy_features", "proxy_views", "proxy_angles", "proof"}
 
 func previewDescription(view string) string {
-	desc := "申请查看实际图片，按创作者选择仅发一次或在本次任务内复用。授权的图片随模型请求直接提供，无须也无法用 read_run_result 读取。"
+	desc := "按需回看当前画面。图片仅附在下一次模型请求，直接查看，不用 read_run_result。已知结论无须重复看图。"
 	if view == "2d" {
 		desc += "当前为 2D。canvas 为当前完整画布，selection 仅选区，candidate 为候选，reference 须指定素材编号。"
 	} else {
@@ -25,9 +25,10 @@ func previewDescription(view string) string {
 
 func previewFields(sources []string) fields {
 	return fields{
-		"source": {Required: true, Type: schema.String, Enum: sources, Desc: "当前可共享的范围"},
-		"target": {Type: schema.String, Desc: "所选主体、素材或灯的编号。整图和选区无需指定"},
-		"reason": {Required: true, Type: schema.String, Desc: "为何需要看这张图"},
+		"source":           {Required: true, Type: schema.String, Enum: sources, Desc: "当前可共享的范围"},
+		"target":           {Type: schema.String, Desc: "所选主体、素材或灯的编号。整图和选区无需指定"},
+		"reason":           {Required: true, Type: schema.String, Desc: "为何需要看这张图"},
+		"compare_previous": {Type: schema.Boolean, Desc: "需要前后对比时设为 true。仅对比本任务同一来源和目标的上次画面，左旧右新。"},
 	}
 }
 
@@ -50,6 +51,18 @@ func hasTextPointer(source []*schema.Message) bool {
 	return false
 }
 
+// Use the same view check for the tool schema and the pending attachments.
+func (snap editorSnapshot) supports(name string) bool {
+	if !slices.Contains(snap.Sources, name) {
+		return false
+	}
+	if name == "reference" {
+		return true
+	}
+	planar := name == "canvas" || name == "selection" || name == "candidate"
+	return (snap.View == "2d") == planar
+}
+
 // Rewrite only the provider-facing menu. The execution registry remains
 // complete across view switches, with independent checks at execution time.
 func editorTools(infos []*schema.ToolInfo, source []*schema.Message, snap editorSnapshot, vision bool, count int) []*schema.ToolInfo {
@@ -61,9 +74,9 @@ func editorTools(infos []*schema.ToolInfo, source []*schema.Message, snap editor
 		current := *info
 		switch info.Name {
 		case "read_workspace":
-			current.Desc += fmt.Sprintf(" 当前视图 %s，本次请求附有 %d 张预览。以实际附件为准，早先共享的图片可能已过期或停止共享。", snap.View, count)
-			if snap.Expired {
-				current.Desc += " 作品已修改，有预览失效。核对 expiredPreviews，不要依据旧图判断新稿。"
+			current.Desc += fmt.Sprintf(" 当前视图 %s，本次请求附有 %d 张预览。viewed 列出本任务近期画面与观察。current 可沿用结论，changed 须按需回看，unavailable 暂不可读。", snap.View, count)
+			if !vision || len(snap.Sources) == 0 {
+				current.Desc += " 当前看图不可用，依据文字和参数继续，勿重复索要授权。"
 			}
 		case "view_artwork":
 			if !vision {
@@ -71,10 +84,7 @@ func editorTools(infos []*schema.ToolInfo, source []*schema.Message, snap editor
 			}
 			var sources []string
 			for _, name := range previewSources {
-				if !slices.Contains(snap.Sources, name) {
-					continue
-				}
-				if name != "reference" && (snap.View == "2d") != (name == "canvas" || name == "selection" || name == "candidate") {
+				if !snap.supports(name) {
 					continue
 				}
 				sources = append(sources, name)

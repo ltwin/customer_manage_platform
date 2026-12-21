@@ -8,6 +8,7 @@ import {
   boundsOfAlpha,
   canAdopt,
   freeTarget,
+  generationArea,
   projectedRefs,
   targetForScene,
   visibleRegions,
@@ -28,6 +29,15 @@ const img = (id: string, egress = true): VfxReferenceItem => ({
   egress,
 })
 const bindings = { a: binding(a, [img('a1'), img('private', false)]), b: binding(b, [img('b1')]) }
+
+test('局部生成按联合范围留边，覆盖大部分画面时保留全幅蒙版，隐私裁片不得退回整图', () => {
+  const box = { x: 0, y: 180, width: 300, height: 200 }
+  assert.deepEqual(generationArea(box, 1600, 1000, 'auto'), { x: 0, y: 120, width: 360, height: 320 })
+  assert.equal(generationArea(box, 1600, 1000, 'full'), undefined)
+  const full = { x: 0, y: 0, width: 1600, height: 1000 }
+  assert.equal(generationArea(full, 1600, 1000, 'auto'), undefined)
+  assert.throws(() => generationArea(full, 1600, 1000, 'crop'), /已覆盖全幅/)
+})
 
 test('纯平面局部重绘不带入场景参考，指定物件只发送允许的设定', () => {
   assert.deepEqual(projectedRefs(binding(freeTarget), bindings, 600, 300), [])
@@ -149,7 +159,7 @@ test('本地桥接按 NB3 原生蒙版格式发送并取回候选，缺少蒙版
   const addr = server.address()
   assert.ok(addr && typeof addr !== 'string')
   const root = 'http://127.0.0.1:' + addr.port + '/__cg-demo/nb3'
-  const submit = (modelId: string) =>
+  const submit = (modelId: string, extra = {}) =>
     localFetch(root + '/jobs', {
       method: 'POST',
       body: JSON.stringify({
@@ -159,6 +169,7 @@ test('本地桥接按 NB3 原生蒙版格式发送并取回候选，缺少蒙版
         maskImageDataUrl: image,
         references: [],
         count: 1,
+        ...extra,
       }),
     })
   assert.equal((await submit('nano-banana-pro')).status, 400)
@@ -174,6 +185,24 @@ test('本地桥接按 NB3 原生蒙版格式发送并取回候选，缺少蒙版
   assert.match(String(calls[0]!.prompt), /修复碎发/)
   const photo = await localFetch('http://127.0.0.1:' + addr.port + result.candidates[0].imageUrl)
   assert.deepEqual(Buffer.from(await photo.arrayBuffer()), bytes)
+  const guide = {
+    localCropHint: true,
+    overview: { dataUrl: image, bounds: [8.5, 10, 68, 90] },
+    structure3D: { clayDataUrl: image, depthDataUrl: image, lightingDataUrl: image, strictLock: true },
+    references: [{ name: '道具 A', intent: '三视图', dataUrl: image }],
+  }
+  assert.equal((await submit('nano-banana-3', { ...guide, localCropHint: false })).status, 400)
+  assert.equal(uploads, 2)
+  const shot = await submit('nano-banana-3', guide)
+  assert.equal(shot.status, 202)
+  const snap = await (await localFetch(root + '/jobs/' + (await shot.json()).jobId)).json()
+  assert.equal(snap.status, 'done')
+  assert.equal(calls.length, 2)
+  assert.equal((calls[1]!.imageUrls as string[]).length, 6)
+  assert.equal(calls[1]!.maskUrl, 'https://mock.runninghub.ai/9')
+  assert.match(String(calls[1]!.prompt), /Image 2 — 全图参考.*8.5%.*68%.*只输出与图 1 对齐的裁片/)
+  assert.match(String(calls[1]!.prompt), /Image 5 — 场景光影参考/)
+  assert.match(String(calls[1]!.prompt), /Image 6 — 参考图 道具 A.*三视图/)
 })
 
 test('演示图像任务列表在初始和切换后的文档都返回完整 JSON，释放连接供 NB3 轮询', async (t) => {

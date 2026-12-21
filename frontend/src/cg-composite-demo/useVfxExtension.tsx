@@ -22,17 +22,27 @@ import { useCandidates, type Submission, type Engine } from './useCandidates.ts'
 import { ReferenceTray, Sheet } from './ReferenceTray.tsx'
 import { VfxComposerDock, ReviewRequest } from './VfxComposerDock.tsx'
 import { addReferences, areaOf, asCanvas, newCanvas, prepareRequest, toSelection } from './shotImages.ts'
-import { binding, canAdopt, freeTarget, projectedRefs, visibleRegions, type Area } from './shot.ts'
+import {
+  binding,
+  canAdopt,
+  freeTarget,
+  generationArea,
+  projectedRefs,
+  visibleRegions,
+  type Area,
+} from './shot.ts'
 import {
   buildDualLayerMasks,
   canvasToPngBlob,
   compositeLiveCandidate,
   loadDemoImage,
+  rasterizeSelection,
   renderDualMaskOverlayCanvas,
   splitWhiteboxSubjectAndShadow,
 } from './vfxCompositeMath.ts'
 import type {
   Binding,
+  CropMode,
   ShotWorkspace,
   Take,
   Scene3DChannelAPayload,
@@ -159,7 +169,7 @@ export function useVfxExtension(args: HookArgs) {
   const [resolution, setResolution] = useState<'1k' | '2k'>('1k')
   const [count, setCount] = useState(1)
   const [ring, setRing] = useState(0)
-  const [crop, setCrop] = useState(false)
+  const [crop, setCrop] = useState<CropMode>('auto')
   const [split, setSplit] = useState(false)
   const [replace, setReplace] = useState(false)
   const [overlay, setOverlay] = useState(true)
@@ -194,6 +204,8 @@ export function useVfxExtension(args: HookArgs) {
   const stage = result ? 'review' : 'compose'
   const c1Ready = !!result
   const local = !!(selection && selection.max > 0)
+  const canEditFull =
+    !holdout && !selection && !target.region && !(bridge?.blank && activeLayers.length === 1)
   const [linksOpen, setLinksOpen] = useState<string>()
   const [syncNote, setSyncNote] = useState('')
   useEffect(() => {
@@ -273,9 +285,8 @@ export function useVfxExtension(args: HookArgs) {
       setParent(undefined)
       setReplace(false)
       setPicking(false)
-      setRing(next.guide ? 12 : 0)
+      setRing(next.guide && !next.guide.keepSelection ? 12 : 0)
       setSplit(false)
-      setCrop(false)
       setFailure('')
     },
     [workspace, setFailure],
@@ -363,18 +374,29 @@ export function useVfxExtension(args: HookArgs) {
     lastGuide.current = incoming
     const t = incoming.target
     const prior = workspace.bindings[t.id] ?? binding(t)
-    const next = { ...prior, ...t, guide: incoming, region: incoming.silhouetteCanvas }
+    if (incoming.keepSelection && !selection?.max) {
+      setFailure('原选区已失效，未更改范围，请重新框选')
+      return
+    }
+    const region =
+      incoming.keepSelection && selection
+        ? rasterizeSelection(selection, width, height)
+        : incoming.silhouetteCanvas
+    const next = { ...prior, ...t, guide: incoming, region }
     if (!areaOf(incoming.silhouetteCanvas)) {
       setFailure('投影没有可见区域，请调整物件或机位')
       return
     }
     workspace.change(next)
-    void choose(next)
-      .then(() => {
-        committedGuide.current = incoming.silhouetteCanvas
-        setContour(true)
-      })
-      .catch(report)
+    const finish = () => {
+      committedGuide.current = incoming.silhouetteCanvas
+      setContour(true)
+    }
+    // Keep the actual 2D selection and its undo history, including holes and soft edges.
+    if (incoming.keepSelection) {
+      activate(next)
+      finish()
+    } else void choose(next).then(finish).catch(report)
     setVfxMetaByLayer((old) => {
       const updated = { ...old }
       for (const [id, m] of Object.entries(old)) {
@@ -383,7 +405,7 @@ export function useVfxExtension(args: HookArgs) {
       }
       return updated
     })
-  }, [bridge?.incomingChannelA, workspace, choose, setFailure, report])
+  }, [bridge?.incomingChannelA, workspace, choose, activate, selection, width, height, setFailure, report])
 
   function restore(id: string) {
     const meta = vfxMetaByLayer[id]
@@ -752,7 +774,20 @@ export function useVfxExtension(args: HookArgs) {
     blendMaskRef.current = newCanvas(width, height)
     return generation.run(submission)
   }
-  async function prepare() {
+  async function protectSelection() {
+    if (!selection?.max || !dualMasks || !areaOf(dualMasks.coreCanvas))
+      throw Error('先圈出要保留的主体，可以加选多处')
+    const combined = newCanvas(width, height)
+    const ctx = combined.getContext('2d')!
+    if (holdout) ctx.drawImage(holdout, 0, 0, width, height)
+    ctx.drawImage(rasterizeSelection(selection, width, height), 0, 0)
+    await executeSelection({ type: 'all' })
+    setHoldout(combined)
+    setRing(0)
+    setOverlay(true)
+  }
+
+  async function prepare(allowUnmasked = false) {
     if (!bridge || busy || !ready || !revision) return
     setFailure('')
     setBusyCommit(true)
@@ -766,6 +801,7 @@ export function useVfxExtension(args: HookArgs) {
         target,
         resolution,
         fromAssistant: false,
+        allowUnmasked,
       })
       if (submission.request) setApproval(submission)
       else void run(submission)
@@ -785,15 +821,17 @@ export function useVfxExtension(args: HookArgs) {
     target,
     resolution,
     fromAssistant,
+    allowUnmasked,
   }: {
     engine: Engine
     prompt: string
-    crop: boolean
+    crop: CropMode
     count: number
     model: string
     target: Binding
     resolution: string
     fromAssistant: boolean
+    allowUnmasked?: boolean
   }): Promise<Submission> {
     if (!bridge || busy || !ready || !revision) throw Error('等待图像保存或处理已有候选')
     if (engine === 'cloud' && !generation.online)
@@ -801,18 +839,16 @@ export function useVfxExtension(args: HookArgs) {
     if (engine === 'cloud' && !prompt.trim()) throw new Error('请先描述希望看到的变化')
     if (!dualMasks && (holdout || target.region || selection))
       throw new Error('请画出允许修改的范围，或切回自由创作并清除保护区')
-    if (dualMasks && !areaOf(dualMasks.finalEditableMaskCanvas))
-      throw new Error('选区没有可修改像素，请检查保护区')
+    const emptyCanvas = bridge.blank && activeLayers.length === 1
+    if (engine === 'cloud' && !dualMasks && !emptyCanvas && (fromAssistant || !allowUnmasked))
+      throw new Error('场照默认保护原片。框选要修改的位置，或圈出主体后点「保护选区，改其余」。')
+    const bounds = dualMasks && areaOf(dualMasks.finalEditableMaskCanvas)
+    if (dualMasks && !bounds) throw new Error('选区没有可修改像素，请检查保护区')
     if (engine === 'cloud' && dualMasks && !generation.models.find((m) => m.id === model)?.supportsNativeMask)
       throw new Error('局部修改需要原生蒙版，请选择 NB3 等支持蒙版的模型')
     const replaceIds = !fromAssistant && replace && local ? relatedIds : []
     const base = await args.capture(replaceIds)
-    const area =
-      dualMasks && crop
-        ? areaOf(dualMasks.finalEditableMaskCanvas, Math.min(96, Math.round(Math.min(width, height) * 0.06)))
-        : undefined
-    if (area && area.width === width && area.height === height)
-      throw new Error('选区加过渡已覆盖全幅，请缩小范围或明确选择整图上下文')
+    const area = engine === 'cloud' && bounds ? generationArea(bounds, width, height, crop) : undefined
     const snapshot: Take = {
       target,
       replaceIds,
@@ -829,19 +865,28 @@ export function useVfxExtension(args: HookArgs) {
       source: engine === 'local' ? '本地调光' : engine === 'sample' ? '示例回放' : model,
     }
     if (engine === 'cloud') {
-      const request = await prepareRequest(snapshot, {
-        modelId: model,
-        count,
-        resolution,
-        blank: bridge.blank && activeLayers.length === 1 && !local,
-      })
+      const request = await prepareRequest(
+        snapshot,
+        {
+          modelId: model,
+          count,
+          resolution,
+          blank: emptyCanvas && !local,
+        },
+        crop === 'auto',
+      )
       const limits: Record<string, number> = {
         'nano-banana-3': 14,
         'nano-banana-pro': 10,
         'nano-banana-2.1-official': 14,
         'gpt-image-2.6-sunburst': 16,
       }
-      if (request.references.length + (request.structure3D ? 3 : 1) > (limits[model] ?? 1))
+      const inputCount =
+        1 +
+        request.references.length +
+        Number(!!request.overview) +
+        (request.structure3D ? 2 + Number(!!request.structure3D.lightingDataUrl) : 0)
+      if (inputCount > (limits[model] ?? 1))
         throw new Error('参考总数超过模型限制，请关闭部分参考图或只发送选中的物件')
       return { take: snapshot, request, count, engine }
     }
@@ -966,6 +1011,9 @@ export function useVfxExtension(args: HookArgs) {
           aiLayers: rerunnable.map((l) => l.id),
           workspace,
           dualMasks,
+          protectSelection,
+          cropMode: crop,
+          resolution,
           holdout,
           ring,
           target,
@@ -990,7 +1038,7 @@ export function useVfxExtension(args: HookArgs) {
               target,
               count: 1,
               model: 'nano-banana-3',
-              resolution: '1k',
+              resolution,
               fromAssistant: true,
             })
             return { draft, start: () => run(draft) }
@@ -1048,6 +1096,8 @@ export function useVfxExtension(args: HookArgs) {
       region,
       guide: {
         ...groupGuide,
+        keepSelection: false,
+        lightingDataUrl: undefined,
         parts,
         objectCount: 1,
         target: item,
@@ -1240,7 +1290,12 @@ export function useVfxExtension(args: HookArgs) {
           存为物件
         </button>
       </div>
-      {target.guide && <small className="vf-note">{target.guide.cameraSummary}</small>}
+      {target.guide && (
+        <small className="vf-note">
+          {target.guide.cameraSummary}
+          {target.guide.lightingDataUrl && ' · 含场景光影'}
+        </small>
+      )}
       {oldCamera && (
         <small className="vf-note">
           机位或落点已更新，当前保留旧投影。点「调整」重新取景，或继续使用此版。
@@ -1303,7 +1358,13 @@ export function useVfxExtension(args: HookArgs) {
       <div className="vf-row">
         <strong>
           <Scan size={14} />
-          {local ? '修改选区' : '修改整图'}
+          {local
+            ? '修改选区'
+            : canEditFull && engine === 'cloud'
+              ? '选择修改范围'
+              : holdout
+                ? '保护已开启'
+                : '修改整图'}
         </strong>
         {local ? (
           <button onClick={() => setOverlay(!overlay)}>
@@ -1346,13 +1407,24 @@ export function useVfxExtension(args: HookArgs) {
             设为保护区
           </button>
         ) : (
-          <small>可直接输入创作想法</small>
+          <small>
+            {canEditFull && engine === 'cloud' ? 'Shift 加选多处，或请助手帮你圈选' : '可直接输入创作想法'}
+          </small>
         )}
         {(local || target.id !== 'free') && (
           <button onClick={() => void choose(workspace.bindings.free!).catch(report)}>回到整图</button>
         )}
       </div>
-      {holdout && <small className="vf-note">已保护指定区域，重新圈出要改的部分</small>}
+      {local && !holdout && (
+        <button className="vf-link" onClick={() => void protectSelection().catch(report)}>
+          保护选区，改其余
+        </button>
+      )}
+      {holdout && (
+        <small className="vf-note">
+          {local ? '保护区内保留原像素' : '已保护指定区域，重新圈出要改的部分'}
+        </small>
+      )}
       <div className="vf-row">
         <button onClick={() => setHistory(true)}>
           <Link2 size={13} />
@@ -1492,6 +1564,7 @@ export function useVfxExtension(args: HookArgs) {
         }}
         target={target}
         refCount={refs.length}
+        canEditFull={canEditFull}
         sample={bridge.sample}
         continuing={!!parent}
         onDrop={(files) => void addReferences(target, files).then(workspace!.change).catch(report)}
@@ -1500,6 +1573,7 @@ export function useVfxExtension(args: HookArgs) {
         onClear={() => void choose(workspace!.bindings.free!).catch(report)}
         onFree={() => {
           workspace!.select(freeTarget)
+          setRing(0)
           setContour(false)
           setPicking(false)
           setParent(undefined)

@@ -71,9 +71,29 @@ function encode(c: HTMLCanvasElement) {
   return png.length > 10_900_000 ? c.toDataURL('image/jpeg', 0.96) : png
 }
 
+function overview(base: HTMLCanvasElement, crop: Area) {
+  const { width, height } = base
+  const scale = Math.min(1, 1024 / Math.max(width, height))
+  const small = newCanvas(Math.round(width * scale), Math.round(height * scale))
+  const ctx = small.getContext('2d')!
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(base, 0, 0, small.width, small.height)
+  const percent = (n: number) => Math.round(n * 1000) / 10
+  return {
+    dataUrl: small.toDataURL('image/jpeg', 0.9),
+    bounds: [
+      percent(crop.x / width),
+      percent(crop.y / height),
+      percent((crop.x + crop.width) / width),
+      percent((crop.y + crop.height) / height),
+    ],
+  }
+}
+
 export async function prepareRequest(
   take: Take,
   opts: { modelId: string; resolution: string; count: number; blank: boolean },
+  includeOverview = false,
 ) {
   const { target, masks, crop } = take
   const base = await asCanvas(take.base)
@@ -94,11 +114,15 @@ export async function prepareRequest(
     prompt: take.prompt,
     aspectRatio: closestNb3AspectRatio(plate.width, plate.height),
     baseImageDataUrl: encode(plate),
-    maskImageDataUrl: masks ? renderMaskBinaryDataUrl(cropCanvas(masks.finalEditableMaskCanvas, crop)) : undefined,
+    overview: crop && includeOverview ? overview(base, crop) : undefined,
+    maskImageDataUrl: masks
+      ? renderMaskBinaryDataUrl(cropCanvas(masks.finalEditableMaskCanvas, crop))
+      : undefined,
     structure3D: guide
       ? {
           clayDataUrl: await aligned(guide.clayDataUrl),
           depthDataUrl: await aligned(guide.depthDataUrl),
+          lightingDataUrl: guide.lightingDataUrl ? await aligned(guide.lightingDataUrl) : undefined,
           strictLock: guide.strictLock,
         }
       : null,
@@ -154,7 +178,11 @@ export async function prepareImageFileForPlate(file: File | 'blank') {
       if (
         scale < 1 &&
         !window.confirm(
-          '原片超过原型的工作尺寸。用 ' + canvas.width + ' × ' + canvas.height + ' 的副本继续？原文件保留在本机。',
+          '原片超过原型的工作尺寸。用 ' +
+            canvas.width +
+            ' × ' +
+            canvas.height +
+            ' 的副本继续？原文件保留在本机。',
         )
       )
         throw new Error('已取消导入')

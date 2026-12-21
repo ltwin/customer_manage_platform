@@ -6,6 +6,7 @@ import {
   Box,
   CircleCheck,
   Images,
+  EyeOff,
   Layers3,
   LoaderCircle,
   ScanEye,
@@ -24,13 +25,14 @@ import './assistant.css'
 
 const disclosure = [
   '创作助手会把请求发给所选模型对应的服务商。一次任务可能调用模型多次，失败时可能重试或切换到同一模型的备用服务商。实际费用以服务商记录为准。',
-  '会发送你的文字、当前目标编号、所选 Skill、必要的图层与场景参数、工具回执和本对话历史。共享图片前会显示实际预览。可仅发送一次，或在本次任务内多次发送同一版本，随时停止共享。NB3 生成需要单独确认。',
+  '会发送你的文字、所选 Skill、图层和场景参数、工具回执和对话历史。',
+  '「看图」默认开启，可在面板顶部随时关闭。开启时，助手可按需向模型服务商发送当前作品的画布、选区、主体、参考图和渲染通道等压缩预览，无需逐张确认。图片输入可能计费。NB3、Tripo 等生成仍需单独确认。',
   '同意仅在这个临时工作区有效。你可以在对话菜单的「外发说明」里撤回，已发出的内容无法召回。',
 ]
 
 export function useAssistant(doc: string, scene: boolean, workspace: ShotWorkspace, initial?: string) {
   const [host] = useState(() => new EditorHost())
-  const [client] = useState(() => editorClient(doc))
+  const [client] = useState(() => editorClient(doc, () => host.vision.setEnabled(false)))
   const [open, toggle] = useState(initial !== undefined)
   const [parked, park] = useState(false)
   const [state, setState] = useState<'run' | 'wait'>()
@@ -43,8 +45,7 @@ export function useAssistant(doc: string, scene: boolean, workspace: ShotWorkspa
   const [prefill, fill] = useState<{ id: string; text: string } | undefined>(() =>
     initial ? { id: crypto.randomUUID(), text: initial } : undefined,
   )
-  const expired = useSyncExternalStore(host.vision.subscribe, host.vision.getExpired)
-  const shared = useSyncExternalStore(host.vision.subscribe, host.vision.getStatus)
+  const vision = useSyncExternalStore(host.vision.subscribe, host.vision.getEnabled)
   const label = useSyncExternalStore(host.subscribe, host.getLabel)
   const toolReceipt = useCallback((step: string) => <LocalReceipt host={host} step={step} />, [host])
 
@@ -72,7 +73,7 @@ export function useAssistant(doc: string, scene: boolean, workspace: ShotWorkspa
       })
     const detach = client.mount()
     host.vision.forget = (ids) => {
-      void client.forget(ids).catch(() => warn('已停止在本机共享。当前连接中断，请重新连接以确认助手状态。'))
+      void client.forget(ids).catch(() => warn('本机预览已清理。连接中断，请重新连接以确认助手状态。'))
     }
     const unsubscribe = useAgentRuns.subscribe((store) =>
       host.vision.finish((id) => {
@@ -191,7 +192,7 @@ export function useAssistant(doc: string, scene: boolean, workspace: ShotWorkspa
     title: '创作助手',
     intro: scene
       ? '可以直接调整场景、灯光和投影。切回图层后仍在同一段对话。'
-      : '告诉我想改什么、保留什么。可以只修选区，也可以从素材开始搭景。',
+      : '描述你想加的效果，也可以先框选。场照优先局部生成，付费前会展示素材和范围。',
     starters: scene
       ? [
           {
@@ -202,7 +203,7 @@ export function useAssistant(doc: string, scene: boolean, workspace: ShotWorkspa
           {
             icon: Sun,
             label: '调整选中物件的光影',
-            text: '分析所选主体的投影与受光。保留已有灯光，先用本机代理改善侧光投影。',
+            text: '分析所选主体的投影与受光。保留已有灯光，需要调整代理时先问我。',
           },
           {
             icon: ScanEye,
@@ -217,19 +218,19 @@ export function useAssistant(doc: string, scene: boolean, workspace: ShotWorkspa
         ]
       : [
           {
-            icon: ScanEye,
-            label: '检查合成哪里不自然',
-            text: '只分析当前画面，指出最影响真实感的地方，先不要动图。',
-          },
-          {
             icon: Sparkles,
-            label: '精修选区，保留周围画面',
-            text: '只修改当前选区，保留外部像素。想调整的是',
+            label: '在选区里加特效',
+            text: '给这张漫展场照做半合成。只改选区，结合全图光影生成一张候选。如果还没选区，请帮我画。想加的效果是',
           },
           {
             icon: Box,
-            label: '让新物件融入原片',
-            text: '把参考里的物件放入实拍场景，匹配透视与接触影，保留原片的光影。',
+            label: '用 3D 定构图和光影',
+            text: '给漫展场照匹配机位，用 3D 粗模确定位置、大小和打光，结合原片生成局部候选。我想加',
+          },
+          {
+            icon: ScanEye,
+            label: '保护主体，修改背景',
+            text: '请先确认要保留的主体，画保护蒙版。保持原有姿态、道具和现场光影，只改背景。希望改成',
           },
           {
             icon: Images,
@@ -238,6 +239,7 @@ export function useAssistant(doc: string, scene: boolean, workspace: ShotWorkspa
           },
         ],
     skillSlug: 'photo-composite',
+    defaultSkillOnDraft: true,
     prefill,
     scope: () => host.scope() + ' · ' + { ask: '逐步确认', auto: '允许本机编辑', read: '只分析' }[mode],
     onConsumed: (id) => fill((old) => (old?.id === id ? undefined : old)),
@@ -252,9 +254,26 @@ export function useAssistant(doc: string, scene: boolean, workspace: ShotWorkspa
       <>
         <div className="ca-context">
           <span title={label}>{label}</span>
+          <button
+            type="button"
+            className="ca-vision"
+            role="switch"
+            aria-label="助手视觉访问"
+            aria-checked={vision}
+            title={
+              vision
+                ? '允许助手按需发送本作品预览给模型。点击关闭并清空预览，已经发出的内容无法召回。'
+                : '已关闭看图。点击允许助手按需发送本作品的压缩预览，图片输入可能计费。'
+            }
+            onClick={() => host.vision.setEnabled(!vision)}
+          >
+            {vision ? <ScanEye size={14} /> : <EyeOff size={14} />}
+            看图
+            <i aria-hidden="true" />
+          </button>
           <select
             aria-label="助手编辑权限"
-            title="仅影响本机操作。外发图片和生成始终单独确认。"
+            title="控制本机操作。看图由旁边的开关控制，云端生成另行确认。"
             value={mode}
             onChange={(e) => {
               const value = e.currentTarget.value as Mode
@@ -267,27 +286,6 @@ export function useAssistant(doc: string, scene: boolean, workspace: ShotWorkspa
             <option value="read">仅分析</option>
           </select>
         </div>
-        {shared && (
-          <div className="ca-sharing" role="status">
-            <ScanEye size={15} aria-hidden />
-            <span title={shared}>本次任务共享 · {shared}</span>
-            <button
-              type="button"
-              title="停止本次任务后续请求使用预览，已发送内容无法召回"
-              onClick={() => {
-                host.vision.stop()
-                if (permit?.prompt.sharingNotice && host.vision.isStopped(permit.call.run)) permit.answer()
-              }}
-            >
-              停止共享
-            </button>
-          </div>
-        )}
-        {expired && (
-          <div role="status" className="ca-expired">
-            旧预览已失效。查看新版需要重新授权。
-          </div>
-        )}
         {!!attachments.length && (
           <div className="ca-media" aria-label="本机素材">
             {attachments.map((item, index) => {
@@ -304,7 +302,7 @@ export function useAssistant(doc: string, scene: boolean, workspace: ShotWorkspa
                 </button>
               )
             })}
-            <span>点击引用 · 仅本机</span>
+            <span>{vision ? '点击引用 · 可按需看图' : '点击引用 · 看图已关'}</span>
           </div>
         )}
         {fileError && (

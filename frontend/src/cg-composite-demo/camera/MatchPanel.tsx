@@ -198,12 +198,12 @@ export function MatchPanel({
           className="vm-send"
           disabled={!!d.loading}
           onClick={() =>
-            host?.open('请根据原片和当前机位预览匹配地面透视，保留锁定项与画面倾斜。需要看图时先让我确认。')
+            host?.open('请根据原片和当前机位预览匹配地面透视，保留锁定项与画面倾斜。调整后先给我看匹配结果。')
           }
         >
           <Sparkles size={13} /> 请助手匹配机位
         </button>
-        <p>会带入当前机位和锁定项，照片另行确认。</p>
+        <p>会带入机位和锁定项，按助手的看图设置读取原片。</p>
       </section>
       <footer>
         {(d.warning || d.issue || d.compare) && (

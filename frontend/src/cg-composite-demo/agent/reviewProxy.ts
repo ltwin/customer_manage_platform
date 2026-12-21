@@ -8,7 +8,7 @@ import { replacePart } from '../composition/proxy/repair.ts'
 import { candidateFor } from '../composition/proxy/requests.ts'
 import { newCanvas } from '../shotImages.ts'
 
-// One explicit preview grant can compare four synchronized channels. The
+// One read-only preview can compare four synchronized channels. The
 // selected view, solo and diagnostic overlays are never written to a layer.
 export async function proof(p: SceneInputs, view: Inspection | 'proof', id: string, signal?: AbortSignal) {
   const { c } = p

@@ -86,6 +86,8 @@ export type Scene3DChannelAPayload = {
   parts: (Target & { x: number; y: number; width: number; height: number })[]
   target: Target
   clayDataUrl: string
+  lightingDataUrl?: string
+  keepSelection?: boolean
   depthDataUrl: string
   contourDataUrl: string
   silhouetteCanvas: HTMLCanvasElement
@@ -181,6 +183,7 @@ export type ShotWorkspace = {
 }
 // Keep a single source mask per adopted edit. Preview buffers are released on adoption.
 export type EditRecord = Omit<Take, 'base' | 'masks'> & { core: HTMLCanvasElement | null }
+export type CropMode = 'auto' | 'crop' | 'full'
 export type Take = {
   target: Binding
   prompt: string

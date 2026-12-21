@@ -512,10 +512,13 @@ export function renderMaskBinaryDataUrl(finalEditableMaskCanvas: HTMLCanvasEleme
   const octx = out.getContext('2d', { willReadFrequently: true })!
   const dstImg = octx.createImageData(w, h)
   const dst = dstImg.data
+  let editablePixels = 0
 
   for (let i = 0; i < w * h; i++) {
     const idx = i * 4
-    const editable = src[idx + 3]! >= 24
+    // Every black pixel must also be fully protected during local alpha compositing.
+    const editable = src[idx + 3]! > 0
+    if (editable) editablePixels++
     const v = editable ? 255 : 0
     dst[idx] = v
     dst[idx + 1] = v
@@ -523,6 +526,8 @@ export function renderMaskBinaryDataUrl(finalEditableMaskCanvas: HTMLCanvasEleme
     dst[idx + 3] = 255
   }
   octx.putImageData(dstImg, 0, 0)
+  if (!editablePixels) throw Error('生成蒙版内没有可改像素，请检查保护区或重新框选')
+  if (editablePixels === w * h) throw Error('蒙版没有保护任何像素。请先圈选局部，或选中主体后点「保护选区，改其余」')
   return out.toDataURL('image/png')
 }
 

@@ -18,7 +18,7 @@ import {
 } from 'lucide-react'
 import { Sheet } from './ReferenceTray.tsx'
 import type { Engine, Submission, useCandidates } from './useCandidates.ts'
-import type { Binding } from './vfxTypes.ts'
+import type { Binding, CropMode } from './vfxTypes.ts'
 
 type Controls = {
   refCount: number
@@ -37,14 +37,15 @@ type Controls = {
   setResolution: (s: '1k' | '2k') => void
   simple: boolean
   setSimple: (v: boolean) => void
-  crop: boolean
-  setCrop: (v: boolean) => void
+  crop: CropMode
+  setCrop: (v: CropMode) => void
+  canEditFull: boolean
   split: boolean
   setSplit: (v: boolean) => void
   settings: boolean
   setSettings: (v: boolean) => void
   generation: ReturnType<typeof useCandidates>
-  prepare: () => Promise<void>
+  prepare: (allowUnmasked?: boolean) => Promise<void>
   busyCommit: boolean
   ready: boolean
   stale: boolean
@@ -77,7 +78,8 @@ export function VfxComposerDock(p: Controls) {
           ? 'NB3'
           : g.models.find((m) => m.id === model)?.label.split(' ')[0]
   const refs = p.refCount
-  const scope = local ? '选区' : '整图'
+  const askForMask = !!host && p.canEditFull && engine === 'cloud'
+  const scope = local ? '选区' : p.canEditFull && engine === 'cloud' ? '待框选' : '整图'
   const title = target.id === 'free' ? scope : target.name + ' · ' + scope
   const locked = g.running || p.busyCommit
   const review = g.result
@@ -191,7 +193,9 @@ export function VfxComposerDock(p: Controls) {
           }}
           onSubmit={(e) => {
             e.preventDefault()
-            void p.prepare()
+            if (!p.ready || locked) return
+            if (askForMask) host.open(p.prompt.trim())
+            else void p.prepare()
           }}
         >
           <div className="vf-row">
@@ -199,7 +203,7 @@ export function VfxComposerDock(p: Controls) {
               <Lasso size={15} />
               套索
             </button>
-            <button type="button" title="矩形选框" onClick={p.onRect}>
+            <button type="button" title="矩形选框，按住 Shift 加选，Alt 减选" onClick={p.onRect}>
               <Scan size={14} />
               框选
             </button>
@@ -219,7 +223,7 @@ export function VfxComposerDock(p: Controls) {
               </button>
             )}
             <div className="vf-space" />
-            {host && (
+            {host && !askForMask && (
               <button
                 className="ca-shortcut"
                 type="button"
@@ -228,7 +232,9 @@ export function VfxComposerDock(p: Controls) {
                 onClick={() =>
                   host.open(
                     p.prompt.trim() ||
-                      (local ? '只修改当前选区，保留其他区域。' : '请检查当前画面，先提出修改建议。'),
+                      (local
+                        ? '用 NB3 只修改当前选区，保留其他区域。我希望'
+                        : '请检查当前画面，先提出修改建议。'),
                   )
                 }
               >
@@ -268,18 +274,35 @@ export function VfxComposerDock(p: Controls) {
                     ? '继续修改这一版，旧图层保留…'
                     : local
                       ? '只改选区，例如补齐发丝，保留原有发色与光向…'
-                      : '描述想要的画面，或先圈选局部再修改…'
+                      : p.canEditFull && engine === 'cloud'
+                        ? '先框选一处或多处，或写下需求让助手帮你画蒙版…'
+                        : '描述想要的画面，或先圈选局部再修改…'
               }
             />
             {refs > 0 && <small>{refs} 张参考</small>}
             <button
               className="vf-primary"
               type="submit"
-              disabled={!p.ready || locked || (engine === 'cloud' && !p.prompt.trim())}
-              title={p.ready ? '预览本次修改' : '等待图层保存'}
+              disabled={!p.ready || locked || (!askForMask && engine === 'cloud' && !p.prompt.trim())}
+              title={
+                !p.ready
+                  ? '等待图层保存'
+                  : askForMask
+                    ? '带着需求打开助手，可请助手圈选。发送前可以修改。'
+                    : '预览本次修改'
+              }
             >
-              {locked ? '处理中' : engine === 'cloud' ? '预览发送' : engine === 'local' ? '试调光' : '看示例'}
-              <ArrowUp size={15} />
+              {askForMask && <Sparkles size={14} />}
+              {locked
+                ? '处理中'
+                : askForMask
+                  ? '问助手'
+                  : engine === 'cloud'
+                    ? '预览发送'
+                    : engine === 'local'
+                      ? '试调光'
+                      : '看示例'}
+              {!askForMask && <ArrowUp size={15} />}
             </button>
           </div>
         </form>
@@ -328,14 +351,27 @@ export function VfxComposerDock(p: Controls) {
                 {local && (
                   <label>
                     发送底图
-                    <select
-                      value={p.crop ? 'crop' : 'full'}
-                      onChange={(e) => p.setCrop(e.target.value === 'crop')}
-                    >
-                      <option value="full">全幅上下文，只写入选区</option>
+                    <select value={p.crop} onChange={(e) => p.setCrop(e.target.value as CropMode)}>
+                      <option value="auto">局部优先 · 附全图参考</option>
+                      <option value="full">全幅底图 · 只写入蒙版</option>
                       <option value="crop">仅发送局部裁片与周边</option>
                     </select>
                   </label>
+                )}
+                {p.canEditFull && (
+                  <>
+                    <small>场照默认按蒙版改图。整图重绘可能改变主体和原片细节。</small>
+                    <button
+                      type="button"
+                      disabled={!p.prompt.trim() || !p.ready || locked}
+                      onClick={() => {
+                        p.setSettings(false)
+                        void p.prepare(true)
+                      }}
+                    >
+                      仅本次预览无蒙版整图重绘
+                    </button>
+                  </>
                 )}
                 {!g.online && <p role="alert">未检测到 RunningHub 凭据，可用本地调光测试选区。</p>}
               </>
@@ -389,10 +425,14 @@ export function ReviewRequest({
   const files = [
     { name: t.crop ? '实际裁片' : '全幅合成', url: r.baseImageDataUrl },
     ...(r.maskImageDataUrl ? [{ name: '白色可改', url: r.maskImageDataUrl }] : []),
+    ...(r.overview ? [{ name: '全图参考', url: r.overview.dataUrl }] : []),
     ...(r.structure3D
       ? [
           { name: '构图', url: r.structure3D.clayDataUrl },
           { name: '深度', url: r.structure3D.depthDataUrl },
+          ...(r.structure3D.lightingDataUrl
+            ? [{ name: '场景光影', url: r.structure3D.lightingDataUrl }]
+            : []),
         ]
       : []),
     ...r.references.map((ref, i) => ({
@@ -422,8 +462,16 @@ export function ReviewRequest({
         {zoom && <img className="vf-lightbox" alt="发送预览" src={zoom} onClick={() => setZoom('')} />}
         <p>
           上方 {files.length} 张图与指令将发送到 RunningHub。
-          {t.crop ? '底图和引导已在本机裁切。' : t.masks ? '可观察整幅画面，本地按蒙版回填。' : ''}生成 {r.count}{' '}
-          张，按服务商实际用量计费。
+          {r.overview
+            ? '局部裁片附全图缩略参考，只写回白色区域。'
+            : t.crop
+              ? '只发送裁片和所列引导，不附全图。'
+              : t.masks
+                ? '可观察整幅画面，本地按蒙版回填。'
+                : r.blank
+                  ? ''
+                  : '本次未使用蒙版，整图都会重绘。'}
+          生成 {r.count} 张，按服务商实际用量计费。
         </p>
         {!valid && <p role="alert">文档已修改，请返回重新预览。</p>}
       </div>

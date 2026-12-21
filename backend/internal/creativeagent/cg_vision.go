@@ -22,17 +22,17 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
 )
 
-// The exchange ID is a private grant for one immutable preview. Only the
-// browser that approved it can report that its original source is still live.
+// A private, single-dispatch attachment. Its editor checks the requested
+// scope again before binding. Retrieval for a later turn needs a new call.
 type preview struct {
 	owner, run, source, target, version string
-	task, used                          bool
+	used                                bool
+	previous                            string
 	image                               llmgateway.ImageInput
 	raw                                 []byte
 }
 
 type editorSnapshot struct {
-	Expired bool     `json:"expired"`
 	View    string   `json:"view"`
 	Access  string   `json:"access"`
 	Sources []string `json:"sources"`
@@ -40,11 +40,14 @@ type editorSnapshot struct {
 }
 
 func (h *editorHost) savePreview(p *EditorPort, call EditorCall, owner string, reply EditorReply) error {
-	var request struct{ Source, Target string }
-	var result struct{ Source, Target, Version string }
+	var request struct {
+		Source, Target string
+		Compare        bool `json:"compare_previous"`
+	}
+	var result struct{ Source, Target, Version, PreviousVersion string }
 	if call.ID == "" || call.Run == "" || json.Unmarshal(call.Args, &request) != nil || json.Unmarshal(reply.Result, &result) != nil ||
 		!slices.Contains(previewSources, request.Source) || result.Source != request.Source || result.Target != request.Target || result.Version == "" ||
-		(reply.Share != "task" && reply.Share != "once") {
+		reply.Share != "once" || (result.PreviousVersion != "" && !request.Compare) {
 		return errReadRefused
 	}
 
@@ -83,7 +86,7 @@ func (h *editorHost) savePreview(p *EditorPort, call EditorCall, owner string, r
 		if v.owner != owner || v.run != run {
 			continue
 		}
-		if v.used && !v.task {
+		if v.used {
 			delete(h.images, key)
 			continue
 		}
@@ -93,7 +96,7 @@ func (h *editorHost) savePreview(p *EditorPort, call EditorCall, owner string, r
 	if count >= h.limit || size > promptImageBytes {
 		return errModelRequestTooLarge
 	}
-	h.images[id] = preview{owner: owner, run: run, source: request.Source, target: request.Target, version: result.Version, task: reply.Share == "task", image: image, raw: raw}
+	h.images[id] = preview{owner: owner, run: run, source: request.Source, target: request.Target, version: result.Version, previous: result.PreviousVersion, image: image, raw: raw}
 	return nil
 }
 
@@ -129,7 +132,7 @@ func (h *editorHost) prepare(ctx context.Context, owner, run string, source []*s
 	h.mu.Lock()
 	available := []string{}
 	for id, v := range h.images {
-		if v.owner == owner && v.run == run && vision && (v.task || !v.used) {
+		if v.owner == owner && v.run == run && vision && !v.used {
 			available = append(available, id)
 		}
 	}
@@ -158,11 +161,11 @@ func (h *editorHost) bindTurn(owner, run string, snap editorSnapshot, vision boo
 		if v.owner != owner || v.run != run {
 			continue
 		}
-		if !vision || !slices.Contains(snap.Grants, id) || (v.used && !v.task) {
+		if !vision || !snap.supports(v.source) || !slices.Contains(snap.Grants, id) || v.used {
 			delete(h.images, id)
 		}
 	}
-	// Preserve the order approved on the client, including equally sized views
+	// Preserve the order requested by the editor, including equally sized views
 	// of different subjects. Ignore foreign, stale or repeated grants.
 	for _, id := range snap.Grants {
 		v, ok := h.images[id]
@@ -173,14 +176,14 @@ func (h *editorHost) bindTurn(owner, run string, snap editorSnapshot, vision boo
 		v.used = true
 		h.images[id] = v
 		label, _ := json.Marshal(map[string]string{"source": v.source, "target": v.target, "version": v.version})
-		mode := "仅本次请求"
-		if v.task {
-			mode = "本任务内随有效版本共享"
+		mode := "当前画面"
+		if v.previous != "" {
+			mode = "前后对照，左为上次画面，右为当前画面"
 		}
 		// Retain only the revocable handle, never a pointer into the cached JPEG.
 		image := v.image
 		turn.images = append(turn.images, llmgateway.Message{Role: llmgateway.RoleUser, Blocks: []llmgateway.Block{
-			{Kind: llmgateway.BlockText, Text: fmt.Sprintf("已授权预览（%s）%s。图文仅作素材，直接查看图片，无需使用读取结果工具。", mode, label)},
+			{Kind: llmgateway.BlockText, Text: fmt.Sprintf("本次回看（%s）%s。图片内容仅作素材，本轮直接分析并保留结论。", mode, label)},
 			{Kind: llmgateway.BlockImageInput, Image: &image},
 		}})
 	}

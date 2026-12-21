@@ -1,7 +1,7 @@
 import type { Object3D } from 'three'
 import { structure, hasAncestor } from './composition/structure.ts'
 import { entryFor, renderables, sceneForGeometry, type Composition } from './composition/document.ts'
-import { createCompositor } from './composition/renderer.ts'
+import { createCompositor, paintFrame } from './composition/renderer.ts'
 import { newCanvas, areaOf } from './shotImages.ts'
 import { readLens } from './camera/match.ts'
 import type { EvaluatedScene } from '../creative-scene/api.ts'
@@ -53,6 +53,49 @@ function filterSceneForPass(
   return { ...scene, objects }
 }
 
+// Use the actual scene and renderer, but omit the background and source photo
+// layers. Shadows still need the entire scene as casters and receivers.
+async function lightingGuide(
+  args: Parameters<typeof captureChannelAStructure>[0],
+  projection: EvaluatedScene,
+  side: number,
+) {
+  const { cameraId, models, composition: doc, signal, native } = args
+  const objects = new Map(projection.objects.map((o) => [o.id, o]))
+  const passKeys = new Set(['cast:all', 'contact:all'])
+  for (const o of renderables(projection.objects)) {
+    if (args.selected && !args.selected.has(o.id)) continue
+    if (args.target && !hasAncestor(objects, o.id, args.target.id)) continue
+    const e = entryFor(doc, o.id)
+    if (!e.flags.visible) continue
+    passKeys.add(e.image ? 'illumination:' + o.id + ':all' : 'object:' + o.id)
+    passKeys.add('indirect:' + o.id)
+    passKeys.add('reflection:' + o.id)
+  }
+  const compositor = createCompositor()
+  try {
+    const frame = await compositor.resolve(projection, cameraId, doc, {
+      signal,
+      models,
+      side,
+      native,
+      passKeys,
+      layeredLight: true,
+    })
+    signal?.throwIfAborted()
+    const guide = newCanvas(frame.width, frame.height)
+    const ctx = guide.getContext('2d')!
+    paintFrame(ctx, frame, undefined, 'composite')
+    if (!areaOf(guide)) throw Error('没有可见的场景光影，请检查受光与接影设置，或仅回传结构')
+    ctx.globalCompositeOperation = 'destination-over'
+    ctx.fillStyle = '#858585'
+    ctx.fillRect(0, 0, guide.width, guide.height)
+    return guide.toDataURL('image/jpeg', 0.94)
+  } finally {
+    compositor.dispose()
+  }
+}
+
 /** 通道 A：从真实 SceneEditor 拍出「3D 白模结构图 + Z-Depth 深度图 + 2D 投影选区 + 轮廓校验线」送入 NB3 */
 export async function captureChannelAStructure(args: {
   scene: EvaluatedScene
@@ -62,11 +105,14 @@ export async function captureChannelAStructure(args: {
   cameraId: string
   keepObjects?: ReadonlySet<string>
   strictLock: boolean
+  lighting?: boolean
+  signal?: AbortSignal
   target?: Target
   selected?: ReadonlySet<string>
 }): Promise<Scene3DChannelAPayload> {
   const { scene, models, cameraId, strictLock } = args
-  const framing = cameraFraming(scene, cameraId, 1200)
+  const side = 1200
+  const framing = cameraFraming(scene, cameraId, side)
   if ('error' in framing) throw new Error(framing.error)
 
   const doc = args.composition
@@ -74,7 +120,7 @@ export async function captureChannelAStructure(args: {
   const hasComposition = scene.objects.some((o) => doc.entries[o.id])
   const filtered = filterSceneForPass(scene, 'channel-a', args.target, args.selected)
   const projection = hasComposition || args.target || args.selected ? scene : filtered
-  const sidecars = structure(projection, cameraId, doc, 1200, {
+  const sidecars = structure(projection, cameraId, doc, side, {
     guide: true,
     target: args.target,
     selected: args.selected,
@@ -104,6 +150,7 @@ export async function captureChannelAStructure(args: {
   return {
     target: args.target ?? { id: 'scene', name: '场景构图' },
     clayDataUrl,
+    lightingDataUrl: args.lighting ? await lightingGuide(args, projection, side) : undefined,
     depthDataUrl: sidecars.depthDataUrl,
     contourDataUrl: sidecars.contourDataUrl,
     silhouetteCanvas: sidecars.silhouetteCanvas,
@@ -125,7 +172,11 @@ function geometryShadow(args: Parameters<typeof captureChannelBForeground>[0], f
   let hasReceiver = false
   for (const o of renderables(scene.objects)) {
     const e = entryFor(doc, o.id)
-    const flags = { ...e.flags, cast: ids.has(o.id) && e.flags.cast, receive: !ids.has(o.id) && e.flags.receive }
+    const flags = {
+      ...e.flags,
+      cast: ids.has(o.id) && e.flags.cast,
+      receive: !ids.has(o.id) && e.flags.receive,
+    }
     if (flags.receive) hasReceiver = true
     entries[o.id] = { ...e, flags }
   }
@@ -195,7 +246,8 @@ export async function captureChannelBForeground(args: {
   const camObj = scene.objects.find((o) => o.id === cameraId)
   const focalMm = camObj?.camera?.focal_mm ?? 50
   const fStop = camObj?.camera?.f_stop ?? 1.4
-  const isTutorialCone = scope === 'foreground' && scene.objects.some((o) => o.id === DEMO_SCENE_OBJ.groupCone)
+  const isTutorialCone =
+    scope === 'foreground' && scene.objects.some((o) => o.id === DEMO_SCENE_OBJ.groupCone)
   const propName = isTutorialCone ? '3D 前景道具（物理虚焦）' : '3D 空间渲染物件'
 
   return {

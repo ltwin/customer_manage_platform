@@ -61,14 +61,14 @@ func agentToolDefinitions() []agentToolDefinition {
 		defs = append(defs, editorDefinition(key, title, desc, effect, params, required...))
 	}
 
-	add("read_workspace", "读取当前作品", "读取当前编辑器、图层、选区、参考、主体、场景物件、灯光、机位及候选状态。只含结构数据。", "read_only", fields{})
-	defs = append(defs, editorDefinition("view_artwork", "回看画面", "创作者按实际范围授权查看预览。", "read_only", previewFields(previewSources)))
+	add("read_workspace", "读取当前作品", "读取当前编辑器、图层、选区、参考、主体、场景物件、灯光、机位及候选状态。只返回结构数据与观察记录。", "read_only", fields{"observation": str("可选，记录刚才最后一张预览的简短观察，最多 300 字。不要猜测未看到的内容。")})
+	defs = append(defs, editorDefinition("view_artwork", "回看画面", "按需查看当前工程的预览。", "read_only", previewFields(previewSources)))
 	add("ask_artist", "询问创作者", "给出可跳过的选择，等待答复。用于有明显差异的方案、缺少素材或耗时的增强步骤，不代替素材外发和计费确认。", "read_only", fields{
 		"question": str("问一件事，说明取舍"), "options": list(str("简短选项")),
 	}, "question", "options")
 	add("switch_view", "切换编辑器", "切换视图。返回 2D 时按当前 autoSync 同步动态层，不发起生成。首次打开 3D 后读取真实场景。", "write", fields{"view": str("目标", "2d", "3d")}, "view")
-	add("select_region", "设置图像选区", "在 2D 设置可编辑范围。rectangle/ellipse 给出左上右下，polygon 至少三点，point 点选主体，clear 清空。坐标按画幅归一。", "write", fields{
-		"shape":  str("选择方式", "rectangle", "ellipse", "polygon", "point", "portrait", "clear"),
+	add("select_region", "设置图像选区", "在 2D 设置可编辑范围。rectangle/ellipse 给出左上右下，polygon 至少三点，point 点选主体，operation=add 加选。protect 把当前选区加入保护蒙版并选中其余画面，仅传 shape 和 version。clear 只清选区。坐标按画幅归一。", "write", fields{
+		"shape":  str("选择方式", "rectangle", "ellipse", "polygon", "point", "portrait", "protect", "clear"),
 		"points": list(coords()), "operation": str("与已有选区的关系", "replace", "add", "subtract"),
 	}, "shape")
 	add("place_image", "置入图层", "2D 从本机素材新建可编辑图层。原图透明度及变换来源保留。", "write", fields{
@@ -85,8 +85,8 @@ func agentToolDefinitions() []agentToolDefinition {
 		"view":   str("该图相对这个物件的视角", "主视图", "侧面", "背面", "三视图", "细节", "风格"),
 		"intent": str("设定图用途", "提取道具主体", "按实拍质感重绘", "仅借几何轮廓", "材质对齐画布"),
 	}, "target", "reference")
-	add("make_candidate", "制作图像候选", "在 2D 为当前选区或已明确指定的整幅图制作一个候选。local 使用本机调光，nb3 生成前另行展示发送内容和费用确认。不会直接采用。", "generate", fields{
-		"engine": str("引擎", "local", "nb3"), "prompt": str("画面修改要求"), "area": str("有选区时必须用 selection", "selection", "full"), "crop": flag("仅发送选区附近的裁片"), "target": str("free 或已绑定的物件，默认当前目标"),
+	add("make_candidate", "制作图像候选", "在 2D 制作一个候选。local 仅调光。nb3 在 maskRequired 时必须有有效蒙版，默认优先局部裁片附全图参考。展示实际发送内容和费用，等创作者确认才生成。不会直接采用。", "generate", fields{
+		"engine": str("引擎", "local", "nb3"), "prompt": str("画面修改要求"), "area": str("场照始终用 selection，全幅改背景先保护主体。空白创作可用 full", "selection", "full"), "crop": flag("默认省略，沿用工作台设置。仅允许发送局部时传 true 排除全图。false 指定全幅底图，仍按蒙版写入"), "target": str("free 或已绑定的物件，默认当前目标"),
 	}, "engine", "prompt", "area")
 	add("review_candidate", "处理候选", "采用候选为独立可编辑图层，或放弃候选。只允许当前版本。", "write", fields{
 		"target": id(), "action": str("处理方式", "apply", "discard"),
@@ -169,7 +169,10 @@ func agentToolDefinitions() []agentToolDefinition {
 	subject("set_gain", "调整补光", "控制主体总补光强弱。", fields{"gain": num("补光倍率 0 到 4")}, "gain")
 	subject("prepare_nb3_normal", "准备云端法线", "仅应明确要求准备。采用前先看结果，本次发送内容和计费另行确认。", fields{})
 	subject("apply_normal", "采用主体法线", "采用当前主体等待审核的法线候选。", fields{})
-	add("send_structure", "回传物件结构", "用场景的真实机位、轮廓和深度回传 2D 选区，带上各个物件的设定图。省略 target 包含所有入镜几何体。", "write", fields{"target": id(), "strict": flag("严格结构")})
+	add("send_structure", "回传物件结构", "回到 2D，按机位回传白模、深度和物件设定。省略 target 包含所有入镜物件。仅回传参考，不生成。", "write", fields{
+		"target": id(), "strict": flag("严格结构"), "lighting": flag("用场景灯和投影引导生成，按当前引擎额外渲染光影参考"),
+		"keep_selection": flag("默认保留已有 2D 选区。无选区时用投影轮廓。明确同意改用轮廓时才传 false"),
+	})
 	add("render_layers", "回传合成图层", "在 3D 用 linked 同步已有动态层，保留 2D 参数，省略其他参数。首次或明确要求重新分层时用 all、shadows 或 lights。", "write", fields{
 		"passes": str("回传内容", "all", "shadows", "lights", "linked"), "split": str("分层方式", "combined", "light", "object", "group"),
 		"channel": str("可选，passes=lights 时仅更新此灯或组编号的补光，需指定对应的 light 或 group 拆分"), "subject": str("可选，在 channel 内限定单个主体编号"),

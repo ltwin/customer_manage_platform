@@ -171,12 +171,11 @@ func (h *editorHost) invoke(ctx context.Context, owner, run, step, batch, name s
 				return "", errReadRefused
 			}
 			if err := h.savePreview(p, call, owner, r); err != nil {
-				return "", refuseTool("预览未发送。请检查图片、共享容量与工作区状态，必要时停止共享旧图。")
+				return "", refuseTool("本次未能附图，请核对图片与工程状态，或减少同一轮回看的数量。")
 			}
 			// Only descriptive metadata enters the journal. No media handle
 			// can be mistaken for a text result pointer or used for replay.
-			result["sharing"] = r.Share
-			result["delivery"] = "图片随模型请求直接提供，不能通过 read_run_result 读取。"
+			result["delivery"] = "只随下一次请求附图，以实际附件为准。需要再看时调用 view_artwork。"
 		}
 		out, err := json.Marshal(result)
 		return string(out), err

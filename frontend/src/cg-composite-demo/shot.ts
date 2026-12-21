@@ -1,4 +1,4 @@
-import type { Binding, Target, VfxReferenceItem } from './vfxTypes.ts'
+import type { Binding, CropMode, Target, VfxReferenceItem } from './vfxTypes.ts'
 
 export const freeTarget = { id: 'free', name: '自由创作' }
 export function binding(target: Target, refs: VfxReferenceItem[] = []): Binding {
@@ -46,6 +46,20 @@ export function boundsOfAlpha(
     width: Math.min(width, right + padding + 1) - x,
     height: Math.min(height, bottom + padding + 1) - y,
   }
+}
+
+// Disconnected regions share one crop. The original mask protects the gaps.
+// A crop-only request is a privacy choice and cannot fall back to a full frame.
+export function generationArea(bounds: Area, width: number, height: number, mode: CropMode) {
+  if (mode === 'full') return
+  const padding = Math.min(96, Math.round(Math.min(width, height) * 0.06))
+  const x = Math.max(0, bounds.x - padding)
+  const y = Math.max(0, bounds.y - padding)
+  const w = Math.min(width, bounds.x + bounds.width + padding) - x
+  const h = Math.min(height, bounds.y + bounds.height + padding) - y
+  if (mode === 'auto' && w * h >= width * height * 0.85) return
+  if (w === width && h === height) throw Error('裁片已覆盖全幅。请缩小选区或选择允许发送全图的方式')
+  return { x, y, width: w, height: h }
 }
 
 export function enabledRefs(target: Binding) {

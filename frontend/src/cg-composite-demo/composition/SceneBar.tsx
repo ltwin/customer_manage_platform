@@ -63,14 +63,23 @@ export function SceneBar({
     selected,
   }
   const sendGuide = () =>
-    c.transfer('正在抓取 3D 构图与深度…', async () => {
+    c.transfer(scope.lighting ? '正在渲染构图、深度和场景光影…' : '正在抓取 3D 构图与深度…', async () => {
       const keepObjects = new Set(
         Object.values(bridge.workspace.bindings)
           .filter((b) => b.refs.length)
           .map((b) => b.id),
       )
-      const payload = await captureChannelAStructure({ ...shared, strictLock: scope.strict, keepObjects })
-      bridge.onSendChannelA({ ...payload, cameraVersion: bridge.match.version })
+      const payload = await captureChannelAStructure({
+        ...shared,
+        strictLock: scope.strict,
+        lighting: scope.lighting,
+        keepObjects,
+      })
+      bridge.onSendChannelA({
+        ...payload,
+        keepSelection: !!c.link?.selection && scope.keepSelection,
+        cameraVersion: bridge.match.version,
+      })
     })
   const sendGeometry = () =>
     c.transfer('正在渲染 3D 透明图层…', async () => {
@@ -79,7 +88,8 @@ export function SceneBar({
         sceneId,
         scope: scope.geometry,
         side: Math.max(bridge.size.width, bridge.size.height),
-        dofEnabled: scope.dof ?? !!scene.objects.find((o) => o.id === shared.cameraId)?.camera?.depth_of_field,
+        dofEnabled:
+          scope.dof ?? !!scene.objects.find((o) => o.id === shared.cameraId)?.camera?.depth_of_field,
         separateShadow: scope.shadow,
         targetLayerId: bridge.reeditTargetLayer?.id ?? null,
       })
@@ -116,9 +126,31 @@ export function SceneBar({
         仅所选物件
       </label>
       <label className="cx-check" title="让 AI 优先保持 3D 轮廓。精确结构请使用直接渲染">
-        <input type="checkbox" checked={scope.strict} onChange={(e) => configure({ strict: e.target.checked })} />
+        <input
+          type="checkbox"
+          checked={scope.strict}
+          onChange={(e) => configure({ strict: e.target.checked })}
+        />
         优先轮廓
       </label>
+      <label className="cx-check" title="按当前机位和渲染器输出场景灯光和投影，生成前可核对">
+        <input
+          type="checkbox"
+          checked={scope.lighting}
+          onChange={(e) => configure({ lighting: e.target.checked })}
+        />
+        附带场景光影
+      </label>
+      {c.link?.selection && (
+        <label className="cx-check" title="保留手绘范围和孔洞，取消勾选则按物件轮廓重新选区">
+          <input
+            type="checkbox"
+            checked={scope.keepSelection}
+            onChange={(e) => configure({ keepSelection: e.target.checked })}
+          />
+          保留 2D 选区
+        </label>
+      )}
       <strong>原生几何渲染</strong>
       {!scope.selection && (
         <div className="cx-segment" title="选择渲染范围">
@@ -142,7 +174,11 @@ export function SceneBar({
         景深虚化
       </label>
       <label className="cx-check" title="仅在其他物件上有实际投影时生成，可用「接影地面」建立支撑面">
-        <input type="checkbox" checked={scope.shadow} onChange={(e) => configure({ shadow: e.target.checked })} />
+        <input
+          type="checkbox"
+          checked={scope.shadow}
+          onChange={(e) => configure({ shadow: e.target.checked })}
+        />
         附带场景投影
       </label>
       <small>原生几何渲染保留材质与景深。投影需要其他接影物件，图像和代理请用分层回传。</small>
@@ -187,9 +223,11 @@ export function SceneBar({
           onClick={() => void sendGuide()}
           title={
             canCapture
-              ? scope.selection
-                ? '按所选物件的可见轮廓建立 AI 选区'
-                : '使用整场构图和对应设定图'
+              ? c.link?.selection && scope.keepSelection
+                ? '保留原选区，用物件结构引导 AI'
+                : scope.selection
+                  ? '按所选物件的可见轮廓建立 AI 选区'
+                  : '使用整场构图和对应设定图'
               : '选中入镜物件，或在单件与 AI 选项中取消「仅所选物件」'
           }
         >

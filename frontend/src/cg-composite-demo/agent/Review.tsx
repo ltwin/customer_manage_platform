@@ -4,7 +4,40 @@ import type { EditorHost, Permit } from './host.ts'
 
 export function LocalReceipt({ host, step }: { host: EditorHost; step: string }) {
   const note = useSyncExternalStore(host.subscribe, () => host.getNote(step))
+  const frame = useSyncExternalStore(host.vision.subscribe, () => host.vision.receipt(step))
+  const gallery = useRef<HTMLDialogElement>(null)
   if (!note) return null
+  if (frame) {
+    const compare = frame.comparison
+    return (
+      <div className="ca-viewed">
+        <button type="button" onClick={() => gallery.current?.showModal()}>
+          <CircleCheck size={12} aria-hidden />
+          <span>
+            {compare ? '已对比' : '已查看'} · {frame.label}
+          </span>
+          <Expand size={12} aria-hidden />
+        </button>
+        <dialog
+          className="ca-gallery"
+          ref={gallery}
+          aria-label="助手回看记录"
+          onKeyDown={(e) => e.stopPropagation()}
+        >
+          <header>
+            <strong>
+              {frame.label}
+              {compare ? ' · 左为上次，右为本次' : ''}
+            </strong>
+            <button type="button" aria-label="关闭回看记录" onClick={() => gallery.current?.close()}>
+              <X size={16} />
+            </button>
+          </header>
+          <img src={frame.preview} alt={frame.label} />
+        </dialog>
+      </div>
+    )
+  }
   return (
     <p className={'ca-receipt is-' + note.kind}>
       {note.kind === 'done' && <CircleCheck size={12} aria-hidden />}
@@ -20,7 +53,7 @@ export function Review({ value }: { value: Permit }) {
   const frames = p.images ?? []
   const move = (delta: number) => show((current) => (current + delta + frames.length) % frames.length)
   return (
-    <section className={p.sharingNotice ? 'ca-review is-preview' : 'ca-review'} aria-label="助手等待确认">
+    <section className="ca-review" aria-label="助手等待确认">
       <strong>
         <Sparkles size={14} />
         {p.title}
@@ -85,7 +118,6 @@ export function Review({ value }: { value: Permit }) {
           <pre>{JSON.stringify(value.call.args, null, 2)}</pre>
         </details>
       )}
-      {p.sharingNotice && <p className="ca-notice">{p.sharingNotice}</p>}
       <div className="ca-actions">
         {p.options.map((option, i) => (
           <button key={i} type="button" onClick={() => value.answer(option)}>

@@ -90,6 +90,8 @@ type CaptureScope = {
   selection: boolean
   geometry: 'foreground' | 'all'
   strict: boolean
+  lighting: boolean
+  keepSelection: boolean
   shadow: boolean
   dof?: boolean
 }
@@ -160,6 +162,8 @@ export function useComposition(opts: Options) {
     selection: true,
     geometry: 'foreground',
     strict: false,
+    lighting: false,
+    keepSelection: true,
     shadow: true,
   })
   const [platePlacement, setPlatePlacement] = useState<'front' | 'behind'>('behind')

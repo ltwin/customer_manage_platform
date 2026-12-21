@@ -5,7 +5,7 @@ import type { Call, Receipt } from './host.ts'
 
 export const demoAccount = 'acct_cg_demo'
 
-export function editorClient(doc: string) {
+export function editorClient(doc: string, onRevoke: () => void) {
   const session = crypto.randomUUID()
   const stream = (path: string, init: RequestInit) => {
     const headers = new Headers(init.headers)
@@ -31,6 +31,7 @@ export function editorClient(doc: string) {
         body?.error?.details,
       )
     }
+    if (path === '/creative/egress-consent/revoke') onRevoke()
     if (response.status === 204) return undefined as T
     return response.json()
   }

@@ -9,7 +9,7 @@ import { areaOf, asCanvas, cropCanvas, toSelection } from '../shotImages.ts'
 import type { HookArgs } from '../useVfxExtension.tsx'
 import type { Submission } from '../useCandidates.ts'
 import type { DualLayerMasks } from '../vfxCompositeMath.ts'
-import type { Binding, ShotWorkspace, Take } from '../vfxTypes.ts'
+import type { Binding, CropMode, ShotWorkspace, Take } from '../vfxTypes.ts'
 import { bool, choice, keys, number, point, string, type Args } from './args.ts'
 import { materials } from './references.ts'
 import { until, type EditorHost, type Kit, type Session } from './host.ts'
@@ -24,6 +24,9 @@ type Inputs = {
   holdout: HTMLCanvasElement | null
   receivedGuide: (mask: HTMLCanvasElement) => boolean
   ring: number
+  cropMode: CropMode
+  resolution: '1k' | '2k'
+  protectSelection: () => Promise<void>
   target: Binding
   activeScheme: string
   take?: Take
@@ -39,7 +42,7 @@ type Inputs = {
   generate: (
     engine: 'cloud' | 'local',
     prompt: string,
-    crop: boolean,
+    crop: CropMode,
     target: Binding,
   ) => Promise<{ draft: Submission; start: () => Promise<{ ready?: boolean; error?: string } | undefined> }>
 }
@@ -120,6 +123,9 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
       p.links.map((l) => [l.id, l.mode]),
       host.token(args.selection),
       host.token(holdout),
+      p.cropMode,
+      p.resolution,
+      p.ring,
       host.token(workspace.bindings),
       workspace.current,
       chosen,
@@ -130,10 +136,12 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
       p.links.map((l) => [l.id, l.mode]),
       host.token(args.selection),
       host.token(holdout),
+      p.cropMode,
+      p.resolution,
+      p.ring,
       host.token(workspace.bindings),
       workspace.current,
       chosen,
-      p.ring,
       candidate,
       p.activeScheme,
       p.running,
@@ -155,6 +163,18 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
       selected: chosen,
       selection: dualMasks ? areaOf(dualMasks.coreCanvas) : null,
       protected: !!holdout,
+      maskRequired: !(args.bridge?.blank && args.activeLayers.length === 1),
+      transitionPx: p.ring,
+      cropMode: p.cropMode,
+      resolution: p.resolution,
+      structure: p.target.guide
+        ? {
+            lighting: !!p.target.guide.lightingDataUrl,
+            keptSelection: !!p.target.guide.keepSelection,
+            cameraChanged: p.target.guide.cameraVersion !== args.bridge?.cameraVersion,
+            parts: p.target.guide.parts.map((part) => host.id('o', part.id)),
+          }
+        : undefined,
       autoSync: args.bridge?.autoSync,
       sceneLinks: p.links.map((l) => ({
         layer: alias(l.id),
@@ -282,6 +302,12 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
           return { target: a.target, ...patch, select }
         }
         case 'select_region':
+          if (a.shape === 'protect') {
+            keys(a, 'shape')
+            await session.beforeWrite()
+            await p.protectSelection()
+            return { protected: true, selection: '除保护区外的画面' }
+          }
           return region(args, a, session)
         case 'bind_reference':
           return refs.bind(a)
@@ -291,6 +317,9 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
           if ((bounds === 'selection') !== !!dualMasks)
             throw Error('选区与指定范围不一致。不能扩大修改范围，请核对选区')
           const engine = choice(a, 'engine', ['nb3', 'local'])
+          const cropMode = a.crop === undefined ? p.cropMode : bool(a, 'crop') ? 'crop' : 'full'
+          if (engine === 'nb3' && p.cropMode === 'crop' && cropMode !== 'crop')
+            throw Error('创作者已选择仅发送局部裁片，不能扩大分享范围')
           const target =
             a.target === undefined
               ? p.target
@@ -299,7 +328,7 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
           const { draft, start } = await p.generate(
             engine === 'nb3' ? 'cloud' : 'local',
             string(a, 'prompt', 1600),
-            a.crop === undefined ? false : bool(a, 'crop'),
+            cropMode,
             target,
           )
           session.check()
@@ -307,15 +336,30 @@ export function imageKit(host: EditorHost, p: Inputs): Kit {
           if (req) {
             const images = [{ src: req.baseImageDataUrl, label: req.localCropHint ? '局部底图' : '底图' }]
             if (req.maskImageDataUrl) images.push({ src: req.maskImageDataUrl, label: '实际蒙版' })
+            if (req.overview) images.push({ src: req.overview.dataUrl, label: '全图参考' })
             if (req.structure3D)
               images.push(
                 { src: req.structure3D.clayDataUrl, label: '结构' },
                 { src: req.structure3D.depthDataUrl, label: '深度' },
               )
+            if (req.structure3D?.lightingDataUrl)
+              images.push({ src: req.structure3D.lightingDataUrl, label: '场景光影' })
             for (const r of req.references) images.push({ src: r.dataUrl, label: r.name })
             await session.confirm({
               title: 'NB3 · 生成 1 张候选',
-              detail: req.prompt + ' · 发送下列素材到 RunningHub，可能计费，金额未知。',
+              detail:
+                req.prompt +
+                ' · ' +
+                req.resolution.toUpperCase() +
+                ' · ' +
+                (req.overview
+                  ? '局部裁片附全图缩略参考，只写回白色区域。'
+                  : req.localCropHint
+                    ? '仅局部裁片，不附全图。'
+                    : req.maskImageDataUrl
+                      ? '全幅底图，只写回白色区域。'
+                      : '') +
+                '发送下列素材到 RunningHub，可能消耗积分，金额未知。',
               images,
               options: ['确认生成 1 张'],
               paid: true,

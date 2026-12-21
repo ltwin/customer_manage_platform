@@ -134,30 +134,94 @@ test('同步工具菜单不授予编辑权限，2D 下拒绝 3D 合成预览且�
   assert.equal(confirms(), 0)
 })
 
-test('预览按任务、来源和主体分别失效，撤销编辑不自动恢复授权', () => {
+test('按需附图，暂时不可读不丢观察，改稿不撤权，关闭和结束任务切断后续使用', () => {
   const vision = new Vision()
   const removed: string[] = []
   vision.forget = (ids) => removed.push(...ids)
-  const grant = { run: 'a', source: 'subject', stamp: 'v1', scope: 'task', label: '主体' } as const
-  vision.approve({ ...grant, id: '1', target: 'o1' })
-  vision.approve({ ...grant, id: '2', target: 'o2' })
-  vision.approve({ ...grant, id: '3', target: 'o3', scope: 'once' })
-  vision.approve({ ...grant, id: '4', target: 'o4', run: 'b' })
-  assert.deepEqual(vision.forTurn('a', ['1', '2', '3']), ['1', '2', '3'])
-  assert.deepEqual(vision.forTurn('a', ['1', '2', '3']), ['1', '2'])
-  vision.prune(({ target }) => (target === 'o2' ? 'v2' : 'v1'))
-  vision.prune(() => 'v1')
-  assert.deepEqual(vision.stale('a'), [{ source: 'subject', target: 'o2' }])
-  assert.deepEqual(vision.forTurn('a', ['1', '2']), ['1'])
-  assert.deepEqual(removed, ['2'])
+  const frame = {
+    run: 'a',
+    source: 'subject',
+    target: 'o1',
+    stamp: 'v1',
+    version: 'v1',
+    label: '主体',
+    pixels: 'one',
+    preview: 'one',
+    id: '1',
+    step: 's1',
+  }
+  const original = () => 'v1'
+  vision.queue(frame)
+  assert.deepEqual(vision.forTurn('other', ['1'], original), [])
+  assert.deepEqual(vision.forTurn('a', ['1'], original), ['1'])
+  assert.deepEqual(vision.forTurn('a', ['1'], original), [])
+  assert.equal(vision.describe('a', original, '左上侧光')[0].state, 'current')
+  assert.equal(vision.describe('a', () => undefined)[0].state, 'unavailable')
+  assert.equal(vision.describe('a', original)[0].observation, '左上侧光')
+  assert.equal(vision.describe('a', () => 'v2')[0].state, 'changed')
+  assert.equal(vision.last('a', frame)?.pixels, 'one')
+  assert.equal(vision.last('a', { ...frame, target: 'o2' }), undefined)
+  assert.equal(vision.last('other', frame), undefined)
+  vision.queue({ ...frame, id: '2', step: 's2' })
+  assert.deepEqual(
+    vision.forTurn('a', ['2'], () => 'v2'),
+    [],
+  )
+  assert.equal(vision.getEnabled(), true)
   vision.finish((run) => run === 'a')
-  assert.deepEqual(removed, ['2', '1'])
-  assert.equal(vision.getExpired(), false)
-  assert.deepEqual(vision.forTurn('b', ['4']), ['4'])
-  vision.stop()
-  assert.throws(() => vision.approve({ ...grant, id: '5', run: 'b' }), /停止/)
-  assert.equal(vision.getStatus(), '')
-  assert.deepEqual(removed, ['2', '1', '4'])
+  assert.equal(vision.last('a', frame), undefined)
+  assert.equal(vision.receipt('s1')?.preview, 'one')
+  const recheck = vision.guard()
+  vision.queue({ ...frame, run: 'b', id: '3', step: 's3' })
+  assert.deepEqual(vision.forTurn('b', ['3'], original), ['3'])
+  vision.setEnabled(false)
+  assert.equal(vision.receipt('s1'), undefined)
+  assert.deepEqual(removed, ['3'])
+  assert.throws(() => vision.guard(), /关闭/)
+  vision.setEnabled(true)
+  assert.throws(recheck, /改变/)
+  assert.equal(vision.last('b', frame), undefined)
+})
+
+test('看图开关独立于编辑权限，草稿和只读操作不会绕开关闭状态', async () => {
+  const { host, submit, writes, confirms } = workspace()
+  host.vision.setEnabled(false)
+  for (const mode of ['ask', 'read', 'auto'] as const) {
+    host.setMode(mode)
+    const context = host.context('run1')
+    assert.ok('result' in context)
+    assert.deepEqual(context.result.sources, [])
+    const result = await submit('view_artwork', { args: { source: 'canvas', reason: '检查画面' } })
+    assert.ok('error' in result && result.error.includes('视觉访问已关闭'))
+  }
+  assert.equal(writes(), 0)
+  assert.equal(confirms(), 0)
+})
+
+test('本地回看记录最多保留八张，不跨任务复用像素', () => {
+  const vision = new Vision()
+  for (let i = 1; i <= 10; i++) {
+    const id = String(i)
+    vision.queue({
+      run: 'a',
+      source: 'canvas',
+      stamp: id,
+      version: id,
+      label: '画布',
+      pixels: id,
+      preview: id,
+      id,
+      step: id,
+    })
+    vision.forTurn('a', [id], () => id)
+  }
+  assert.equal(vision.receipt('2'), undefined)
+  assert.ok(vision.receipt('3'))
+  assert.equal(vision.describe('a', () => '10').length, 8)
+  assert.deepEqual(
+    vision.describe('b', () => '10'),
+    [],
+  )
 })
 
 test('助手读到本轮版本后才可写，重复交付相同步骤复用回执', async () => {

@@ -9,6 +9,7 @@ test('多灯投影、遮挡与透明轮廓，按灯或物件拆分可重建合�
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   const metrics = await page.evaluate(async () => {
+    const { captureChannelAStructure } = await import('/src/cg-composite-demo/scene3dPasses.ts')
     const { createCompositor, paintFrame } = await import('/src/cg-composite-demo/composition/renderer.ts')
     const { makeBlankSceneDoc } = await import('/src/cg-composite-demo/demoSceneData.ts')
     const { surface, imageObject, aimLight } = await import('/src/cg-composite-demo/composition/commands.ts')
@@ -56,9 +57,30 @@ test('多灯投影、遮挡与透明轮廓，按灯或物件拆分可重建合�
     }
     try {
       const cg = 'object:' + box.id
+      const capture = () =>
+        captureChannelAStructure({
+          scene,
+          composition: doc,
+          cameraId: lens.id,
+          models: {},
+          native: () => null,
+          strictLock: false,
+          lighting: true,
+          target: { id: box.id, name: box.name },
+        })
+      const originalGuide = await capture()
       const left = measure(out())
       key.transform = aimLight(objects, key, -58, 42).transform
       const right = measure(out())
+      const relitGuide = await capture()
+      const guide = {
+        sameClay: originalGuide.clayDataUrl === relitGuide.clayDataUrl,
+        sameDepth: originalGuide.depthDataUrl === relitGuide.depthDataUrl,
+        changedLighting:
+          !!originalGuide.lightingDataUrl &&
+          !!relitGuide.lightingDataUrl &&
+          originalGuide.lightingDataUrl !== relitGuide.lightingDataUrl,
+      }
       key.transform = aimLight(objects, key, 58, 42).transform
       fill.light.cast_shadow = true
       fill.light.intensity = 45
@@ -138,6 +160,7 @@ test('多灯投影、遮挡与透明轮廓，按灯或物件拆分可重建合�
       const lit = measure(out())
       return {
         channels,
+        guide,
         casterError,
         left: left['cast:all'],
         right: right['cast:all'],
@@ -184,6 +207,7 @@ test('多灯投影、遮挡与透明轮廓，按灯或物件拆分可重建合�
     lit,
     noCast,
   } = metrics
+  assert.deepEqual(metrics.guide, { sameClay: true, sameDepth: true, changedLighting: true })
   assert.ok(left.n > 100 && touch.n > 1 && left.x < 300 && right.x > 300)
   assert.ok(cg.n > 100 && occluded.n === 0)
   assert.ok(fill.x > 300 && key.x < 300 && dual.n > Math.max(fill.n, key.n))
@@ -245,7 +269,21 @@ async function setup(t) {
     await click('添加到场景')
     await page.locator('.cx-mask').waitFor({ state: 'hidden' })
   }
-  return { page, errors, scene, inspector, layers, row, object, click, press, preview, returnTo, mark, extract }
+  return {
+    page,
+    errors,
+    scene,
+    inspector,
+    layers,
+    row,
+    object,
+    click,
+    press,
+    preview,
+    returnTo,
+    mark,
+    extract,
+  }
 }
 test('照片机位使用原生物件与灯光，工具撤销、回场景、仅更新阴影', async (t) => {
   const { page, scene, errors, inspector, layers, row, object, click, press, preview, returnTo, mark } =
@@ -547,7 +585,11 @@ test('多选只带入对应轮廓和设定图，返回后可用同一选区做�
     return c.toDataURL().split(',')[1]
   })
   const names = ['A罐', 'B罐', 'C罐']
-  const files = names.map((n) => ({ name: n + '.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') }))
+  const files = names.map((n) => ({
+    name: n + '.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
+  }))
   await page.getByLabel('导入图像元素').setInputFiles(files)
   for (const [i, name] of names.entries()) {
     await object(name).click()
@@ -565,6 +607,9 @@ test('多选只带入对应轮廓和设定图，返回后可用同一选区做�
   await click('用作 AI 构图')
   const prompt = page.getByLabel('创作指令')
   await prompt.fill('给两侧物件增加边缘反光')
+  await click('生成设置')
+  await page.getByLabel('发送底图').selectOption('full')
+  await click('完成', page.locator('.vf-sheet'))
   await click('预览发送')
   const images = page.locator('.vf-files img')
   await images.nth(5).waitFor()

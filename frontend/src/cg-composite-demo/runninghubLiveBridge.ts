@@ -80,7 +80,8 @@ type Input = {
   baseImageDataUrl: string
   maskImageDataUrl?: string
   blank?: boolean
-  structure3D?: { clayDataUrl: string, depthDataUrl?: string, strictLock: boolean } | null
+  overview?: { dataUrl: string, bounds: number[] }
+  structure3D?: { clayDataUrl: string, depthDataUrl?: string, lightingDataUrl?: string, strictLock: boolean } | null
   references?: { name: string, dataUrl: string, intent: string }[]
   localCropHint?: boolean
 }
@@ -402,10 +403,22 @@ function prepare(input: Input, model: Model) {
       mask = alphaMask(decode(input.maskImageDataUrl), photos[0])
     }
   }
+  if (input.overview) {
+    const { bounds } = input.overview
+    if (!input.localCropHint || !mask || !Array.isArray(bounds) || bounds.length !== 4 ||
+        !bounds.every((n) => Number.isFinite(n) && n >= 0 && n <= 100) ||
+        bounds[0] >= bounds[2] || bounds[1] >= bounds[3])
+      throw new BridgeError('全图参考需对应带蒙版的局部裁片，请检查裁片范围')
+    add(input.overview.dataUrl, '全图参考，仅判断现场光向、空间、尺度和色调。图 1 是其中从左上 (' +
+      bounds[0] + '%, ' + bounds[1] + '%) 到右下 (' + bounds[2] + '%, ' + bounds[3] +
+      '%) 的裁片。只输出与图 1 对齐的裁片，禁止输出全图、拼贴或改变取景。')
+  }
   if (structure3D) {
     add(structure3D.clayDataUrl, '3D 通道 A 白模，仅锚定位置、体量与透视。' +
       (structure3D.strictLock ? 'Strictly lock silhouette and placement.' : 'Use geometry as spatial perspective guidance.'))
     if (structure3D.depthDataUrl) add(structure3D.depthDataUrl, '3D 深度图，遵循前后遮挡与接地关系。Respect spatial depth, never copy gray shading.')
+    if (structure3D.lightingDataUrl) add(structure3D.lightingDataUrl,
+      '场景光影参考，与图 1 对齐。采用物件的受光方向、明暗、色温和接触影，保留现场环境与已有阴影。忽略灰底与粗模材质，只在蒙版内融合。')
   }
   for (const ref of references) {
     if (typeof ref?.name !== 'string' || typeof ref.intent !== 'string') throw new BridgeError('参考图需注明名称和创作者意图')

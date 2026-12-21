@@ -377,7 +377,28 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
         return subject ? String(host.token(c.doc.entries[subject.id].image?.pixels)) : undefined
       }
       if (!p.saved() || match?.loading || c.draw || c.mask || c.work) return
-      return version
+      // Toolbar mode, selection, job progress and editor locks don't affect
+      // the requested render. Scope geometry diagnostics to their own draft.
+      const o = target && subjects.find((item) => id(item.id) === target)
+      const draft = o ? c.proxies?.drafts[o.id] : undefined
+      if (o && type.startsWith('proxy')) {
+        return JSON.stringify([
+          host.token(c.doc.entries[o.id]),
+          host.token(draft?.candidate),
+          host.token(draft?.views),
+          draft?.returnPart,
+          type === 'proxy_angles' ? [p.revision, p.cameraId, p.frame] : null,
+        ])
+      }
+      return JSON.stringify([
+        p.revision,
+        p.frame,
+        p.cameraId,
+        host.token(c.doc),
+        host.token(c.plate?.pixels),
+        match?.lens,
+        Object.entries(p.models).map(([key, model]) => [key, host.token(model)]),
+      ])
     },
     version,
     editVersion: JSON.stringify([
@@ -498,7 +519,10 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
         case 'apply_normal':
           return normalAction(p, tool, a, session)
         case 'send_structure': {
-          keys(a, 'target', 'strict')
+          keys(a, 'target', 'strict', 'lighting', 'keep_selection')
+          const keepSelection =
+            a.keep_selection === undefined ? !!c.link?.selection : bool(a, 'keep_selection')
+          if (keepSelection && !c.link?.selection) throw Error('没有可保留的 2D 选区，请先核对修改范围')
           const o = a.target !== undefined ? get(a.target, false) : undefined
           const payload = await captureChannelAStructure({
             scene: c.scene!,
@@ -508,6 +532,8 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
             cameraId: p.cameraId,
             target: o ? { id: o.id, name: o.name } : undefined,
             strictLock: a.strict !== undefined && bool(a, 'strict'),
+            lighting: a.lighting !== undefined && bool(a, 'lighting'),
+            signal: session.signal,
             keepObjects: new Set(
               Object.values(workspace.bindings)
                 .filter((b) => b.refs.length)
@@ -515,14 +541,19 @@ export function sceneKit(host: EditorHost, p: SceneInputs): Kit {
             ),
           })
           await session.beforeWrite()
-          bridge.onSendChannelA({ ...payload, cameraVersion: bridge.match.version })
+          bridge.onSendChannelA({ ...payload, keepSelection, cameraVersion: bridge.match.version })
           // A previous selection may still be published while the imported
           // silhouette is being committed. Match the actual canvas instance.
           await until(
             () => (!host.scene && host.image?.receivedGuide?.(payload.silhouetteCanvas)) || undefined,
             session.signal,
           )
-          return { structure: '已回传 2D 结构、深度和轮廓', target: id(payload.target.id) }
+          return {
+            structure: '已回传 2D 结构、深度和轮廓',
+            target: id(payload.target.id),
+            lighting: !!payload.lightingDataUrl,
+            keptSelection: keepSelection,
+          }
         }
         case 'render_layers': {
           keys(a, 'passes', 'split', 'channel', 'subject')
