@@ -36,8 +36,9 @@ const (
 )
 
 var (
-	errToolLimit  = errors.New("creative run tool limit exceeded")
-	errToolDenied = errors.New("creative run tool is not allowed")
+	errToolLimit       = errors.New("creative run tool limit exceeded")
+	errUnavailableTool = errors.New("tool unavailable for this call")
+	errToolDenied      = errors.New("creative run tool is not allowed")
 	// errToolFailing is one tool failing, unexplained, often enough that the
 	// model would only be retrying blind.
 	errToolFailing = errors.New("creative run tool keeps failing")
@@ -55,9 +56,13 @@ func (h *runtimeHandler) selectionTools() bool {
 // never shared between accounts. All durable identities come from model step +
 // tool index; framework call IDs are only used to locate that recorded plan.
 type runtimeHandler struct {
+	focus                  toolFocus
+	toolHint               string
+	previewEnabled         bool
 	checkpoint             *runCheckpoint
 	digestFormat           string // only used to recognize old checkpoints
 	replay                 *llmgateway.ChatRequest
+	preDiscovery           bool // old checkpoints retain their original tools
 	preViews               bool // resume a checkpoint created before observation receipts
 	libraryEnabled         bool
 	previousMaterialSchema bool // only for a parked first-generation D1 checkpoint
@@ -310,11 +315,33 @@ func (h *runtimeHandler) configure(ctx context.Context) (adk.ToolsConfig, []adk.
 			return err
 		}
 		h.setLibraryEnabled(consent.Scope.Mode == ScopeAccountLibrary && consentHas(consent, "media_metadata"))
-		h.materialTools, err = tx.Exists(ctx, "creative_run_inputs", `run_id=$2 AND batch_ordinal=0 AND input_role='selection' AND source_revision_snapshot->>'kind'='image_context' AND source_revision_snapshot->>'materials_version'='1'`, h.held.RunID)
+		// Use the frozen submission, never the currently open tab or text in a tool result.
+		rows, err := tx.Query(ctx, "creative_run_inputs", "source_revision_snapshot", `run_id=$2 AND batch_ordinal=0 AND source_revision_snapshot->>'kind' IN ('scene_ref','scene_context','image_ref','image_context')`, h.held.RunID)
 		if err != nil {
 			return err
 		}
-		return nil
+		defer rows.Close()
+		for rows.Next() {
+			var raw []byte
+			if err := rows.Scan(&raw); err != nil {
+				return err
+			}
+			var v struct {
+				Kind    string `json:"kind"`
+				Version int    `json:"materials_version"`
+			}
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return err
+			}
+			switch v.Kind {
+			case "scene_ref", "scene_context":
+				h.focus.scene = true
+			case "image_ref", "image_context":
+				h.focus.image = true
+				h.materialTools = h.materialTools || v.Kind == "image_context" && v.Version == 1
+			}
+		}
+		return rows.Err()
 	}); err != nil {
 		return adk.ToolsConfig{}, nil, err
 	}
@@ -368,7 +395,7 @@ func (h *runtimeHandler) planInTx(ctx context.Context, tx store.TxAccountScope, 
 	seen := make(map[string]bool, len(calls))
 	for index, c := range calls {
 		state, code := "prepared", ""
-		if !h.allowed(c.Name) {
+		if h.preDiscovery && !h.allowed(c.Name) {
 			state, code = "failed", "creative_tool_not_allowed"
 			h.setResultError(errToolDenied)
 		}
@@ -392,7 +419,7 @@ func (h *runtimeHandler) planInTx(ctx context.Context, tx store.TxAccountScope, 
 		}
 		// The blocks for these plans are written after the answer's text, in
 		// consumeInTx, so the order on screen is the order the model spoke in.
-		if err = tx.Insert(ctx, "creative_agent_steps", []string{"id", "run_id", "ordinal", "kind", "state", "execution_epoch", "tool_key", "tool_version", "parent_model_step_id", "tool_call_index", "input_hash", "input", "error_code", "started_at", "finished_at"}, id, h.held.RunID, ordinal+int64(index), "tool", state, h.held.Epoch, c.Name, runtimeToolVersion(c.Name), modelStep, index, hex.EncodeToString(sum[:]), input, nullableText(code), now, finished); err != nil {
+		if err = tx.Insert(ctx, "creative_agent_steps", []string{"id", "run_id", "ordinal", "kind", "state", "execution_epoch", "tool_key", "tool_version", "parent_model_step_id", "tool_call_index", "input_hash", "input", "error_code", "started_at", "finished_at"}, id, h.held.RunID, ordinal+int64(index), "tool", state, h.held.Epoch, c.Name, h.service.toolVersion(c.Name), modelStep, index, hex.EncodeToString(sum[:]), input, nullableText(code), now, finished); err != nil {
 			return err
 		}
 	}
@@ -410,11 +437,13 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 	parent, _ := h.current.get()
 	var stepID, state string
 	var saved []byte
-	var recordedRetry, waitWrite bool
+	var recordedRetry, waitWrite, unavailable, missingInput bool
 	err := h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		if err := h.service.admitDispatchInTx(ctx, tx, h.held, h.revisions); err != nil {
+		consent, err := h.service.admitDispatchConsentInTx(ctx, tx, h.held, h.revisions)
+		if err != nil {
 			return err
 		}
+		h.setLibraryEnabled(libraryOpen(consent, true) && consentHas(consent, "media_metadata"))
 		rows, err := tx.QueryPage(ctx, "creative_agent_steps", "id,state,input,output,tool_call_index,retry_of_step_id", "run_id=$2 AND parent_model_step_id=$3", []store.OrderBy{{Column: "tool_call_index"}}, h.service.limits.ToolCallsPerTurn, 0, h.held.RunID, parent)
 		if err != nil {
 			return err
@@ -432,6 +461,9 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 			if err = json.Unmarshal(raw, &c); err != nil {
 				return err
 			}
+			if stepID == "" && st == "failed" && retryOf == nil && needsToolOutput(name, args, c) {
+				missingInput = true
+			}
 			if runtimeCallID(parent, index) == callID && c.Name == name && string(c.Arguments) == args {
 				stepID, state, saved = id, st, out
 				recordedRetry = retryOf != nil
@@ -444,7 +476,14 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 			return ErrRunState
 		}
 		if state == "prepared" && !h.allowed(name) {
-			return errToolDenied
+			if recordedRetry || h.preDiscovery {
+				return errToolDenied
+			}
+			unavailable = true
+			return nil
+		}
+		if missingInput && !recordedRetry {
+			return nil
 		}
 		if state == "prepared" && imageDocumentKey(name) && name != readImageDocTool && name != inspectImageTool && name != getImageSelectionTool {
 			waitWrite, err = waitForImageWrite(ctx, tx, h.held.RunID, stepID, name, args, saved)
@@ -472,7 +511,12 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 	// publishing its result to the model, in the same transaction as the journal.
 	var result string
 	var readErr error
-	if readErr == nil {
+	switch {
+	case unavailable:
+		readErr = errUnavailableTool
+	case missingInput && !recordedRetry:
+		readErr = &structuredRefusal{result: `{"success":false,"code":"creative_tool_refused","effect":"none","message":"同批中为这个节点准备输入的操作失败，本项未执行。请先核对输入。"}`}
+	default:
 		result, readErr = read(withToolStep(ctx, stepID))
 	}
 	code := ""
@@ -480,6 +524,7 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 	var parked errParked
 	var structured *structuredRefusal
 	var characterSearch *characterSearchArguments
+	var input *toolInputError
 	switch {
 	case readErr == nil:
 	case errors.As(readErr, &parked):
@@ -487,6 +532,12 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 		return "", tool.StatefulInterrupt(ctx, clientJobInfo+parked.jobID, parked.jobID)
 	case stopsRun(ctx, readErr):
 		return "", readErr
+	case errors.Is(readErr, errUnavailableTool):
+		code, result = "creative_tool_refused", unavailableReply
+	case errors.As(readErr, &input):
+		code = "creative_tool_input_invalid"
+		raw, _ := json.Marshal(map[string]any{"success": false, "effect": "none", "code": code, "field": input.field, "message": "请按定义核对 " + input.field + " 后再调用。"})
+		result = string(raw)
 	case errors.As(readErr, &structured):
 		code, result = "creative_tool_refused", structured.result
 	case errors.As(readErr, &characterSearch):
@@ -734,6 +785,15 @@ func strictArguments(raw string, out any) error {
 	d := json.NewDecoder(strings.NewReader(raw))
 	d.DisallowUnknownFields()
 	if err := d.Decode(out); err != nil {
+		var mismatch *json.UnmarshalTypeError
+		if errors.As(err, &mismatch) && mismatch.Field != "" {
+			return &toolInputError{mismatch.Field}
+		}
+		if k, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+			if field, err := strconv.Unquote(k); err == nil && discoveryName.MatchString(field) {
+				return &toolInputError{field}
+			}
+		}
 		return errToolArguments
 	}
 	if err := d.Decode(new(any)); err != io.EOF {
@@ -750,6 +810,9 @@ type runtimeReadTool struct {
 var _ tool.InvokableTool = (*runtimeReadTool)(nil)
 
 func (t *runtimeReadTool) Info(context.Context) (*schema.ToolInfo, error) {
+	if t.name == searchToolsTool {
+		return searchToolsInfo(), nil
+	}
 	if t.name == recallViewsTool {
 		return recallInfo(), nil
 	}
@@ -766,6 +829,8 @@ func (t *runtimeReadTool) Info(context.Context) (*schema.ToolInfo, error) {
 }
 func (t *runtimeReadTool) InvokableRun(ctx context.Context, raw string, _ ...tool.Option) (string, error) {
 	switch t.name {
+	case searchToolsTool:
+		return t.handler.searchTools(ctx, raw)
 	case recallViewsTool:
 		return t.handler.recallViews(ctx, raw)
 	case readAssetTool:

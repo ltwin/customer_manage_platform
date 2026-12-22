@@ -246,7 +246,7 @@ func (e *runExecution) run(ctx context.Context) (turnOutcome, error) {
 			return e.outcome, errCheckpointMissing
 		}
 	}
-	if h.preImageTools || h.preViews {
+	if h.preImageTools || h.preViews || h.preDiscovery {
 		e.config.ToolsConfig, e.config.Handlers, err = h.configureTools(ctx)
 		if err != nil {
 			return e.outcome, err

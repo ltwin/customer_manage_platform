@@ -579,6 +579,10 @@ func TestCreativeBatchSyncRecovery(t *testing.T) {
 		return scriptedResult(r, sceneCall("look", readCanvasTool, map[string]any{"offset": 0, "limit": 10})), nil
 	}
 	cutBatch(t, f, run.ID, readCanvasTool)
+	resumeSyncBatchInChild(t, f, run)
+}
+func resumeSyncBatchInChild(t *testing.T, f *fixture, run Run) {
+	t.Helper()
 	if f.count("creative_agent_checkpoints", "run_id=$1", run.ID) != 1 {
 		t.Fatal("no continuation at the synchronous result boundary")
 	}

@@ -292,3 +292,45 @@ func (s *Service) modelsSupportSkill(required []string) (bool, string) {
 	}
 	return false, reason
 }
+
+// Search vocabulary is private to the embedded agent. The HTTP projection,
+// Skill dependencies and external tool descriptions keep their original shape.
+func toolDomain(name string) string {
+	switch name {
+	case searchSkillsTool, loadSkillTool, readSkillTool:
+		return "skill"
+	case readHistoryTool, readResultTool, updatePlanTool:
+		return "run"
+	case searchWebTool, readWebpageTool, searchImagesTool, importWebImagesTool:
+		return "web"
+	case readSceneTool, editSceneTool, renderViewTool, poseCharacterTool, writeModelTool, exportShotsTool:
+		return "scene"
+	case searchAssetsTool, readAssetTool, readLibraryTool, readLibraryResultTool, saveLibraryTool, organizeAssetsTool, manageLibraryTool, trashAssetsTool, restoreAssetsTool, conversationAssetsTool, createCharacterTool, reviseCharacterTool:
+		return "asset"
+	}
+	if imageDocumentKey(name) {
+		return "image"
+	}
+	return "canvas"
+}
+
+var discoveryAliases = map[string]string{
+	exportShotsTool:        "相机 摄像机 机位 分镜 线稿 白模图 白模 材质光照图 放到画布 导出 出图 lineart clay export",
+	renderViewTool:         "检查穿模 检查接触 握柄 右手 取景 预览 回看 打光 景深 镜头 preview render",
+	poseCharacterTool:      "关节 握柄 姿势 手指 动作 摆姿 右手 骨骼 pose",
+	readSceneTool:          "场景 层级 机位 时间线 scene",
+	editSceneTool:          "搭建 摄影机 相机 灯光 布光 修改场景 动画 关键帧",
+	writeModelTool:         "生成模型 建模 几何 mesh",
+	searchAssetsTool:       "找素材 查角色 角色 三视图 设定图 角色卡 参考图 姿态库 贴图 素材库 资产检索 reference assets",
+	readAssetTool:          "查看素材 查看参考图 读取三视图 读取设定图",
+	conversationAssetsTool: "会话素材 对话图片",
+	readCanvasTool:         "查看节点 画布结构 连接",
+	editCanvasTool:         "放到画布 修改节点 连线 置入",
+	paintImageTool:         "修发丝 头发 绘画 手绘 擦除 橡皮 笔刷 蒙版 retouch brush",
+	editImageDocTool:       "图层 调色 蒙版 混合模式 调整层",
+	inspectImageTool:       "局部 放大 回看 取色 吸管 细节 zoom",
+	getImageSelectionTool:  "选区 轮廓",
+	transformImageTool:     "图层变换 缩放 旋转",
+	generateNodeTool:       "生图 视频 generation",
+	searchImagesTool:       "搜图 网图", searchWebTool: "联网 搜索网页",
+}

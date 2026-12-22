@@ -119,6 +119,12 @@ func agentToolDefinitions() []agentToolDefinition {
 		{entry: ToolEntry{Key: importWebImagesTool, Version: 1, DisplayName: "导入网页图片", EffectClass: "write", MaxImpact: 8}, bind: func(h *runtimeHandler) tool.InvokableTool { return &importWebImagesToolImpl{handler: h} }, deployed: webImagesEnabled, resources: fixed(resource{keyCanvas, true})},
 	}
 	definitions = append(definitions, imageDefinitions()...)
+	definitions = append(definitions, agentToolDefinition{
+		internal: true, entry: ToolEntry{Key: searchToolsTool, Version: 1, DisplayName: "查找创作工具", EffectClass: "read_only"},
+		bind: read(searchToolsTool), resources: fixed(), allowed: func(h *runtimeHandler) bool {
+			return !h.preDiscovery && h.digestFormat == "" && !h.preViews && !h.preImageTools
+		},
+	})
 	return append(definitions, agentToolDefinition{
 		internal: true, entry: ToolEntry{Key: recallViewsTool, Version: 1, DisplayName: "对照画面", EffectClass: "read_only"},
 		bind: read(recallViewsTool), resources: fixed(), allowed: func(h *runtimeHandler) bool {
@@ -143,17 +149,23 @@ func generationResources(args string, upstream map[string][]string, rewired bool
 func validateToolDefinitions(definitions []agentToolDefinition) error {
 	seen := map[string]bool{}
 	for _, d := range definitions {
-		if seen[d.entry.Key] || d.entry.Key == "" || d.entry.Version < 1 || d.bind == nil {
+		if seen[d.entry.Key] || !validDiscoveryEntry(d.entry) || d.entry.Version < 1 || d.bind == nil {
 			return fmt.Errorf("invalid or duplicate agent tool: %s", d.entry.Key)
 		}
 		seen[d.entry.Key] = true
 	}
 	return nil
 }
+func (s *Service) toolDefinitions() []agentToolDefinition {
+	if s != nil && s.definitions != nil {
+		return s.definitions
+	}
+	return agentToolDefinitions()
+}
 func runtimeToolEntries() []ToolEntry { return deployedToolEntries(&Service{}) }
 func deployedToolEntries(s *Service) []ToolEntry {
 	out := []ToolEntry{}
-	for _, d := range agentToolDefinitions() {
+	for _, d := range s.toolDefinitions() {
 		if !d.internal && (d.deployed == nil || d.deployed(s)) {
 			out = append(out, d.entry)
 		}
@@ -169,7 +181,7 @@ func (d agentToolDefinition) supported(h *runtimeHandler) bool {
 }
 
 func (h *runtimeHandler) allowed(name string) bool {
-	for _, d := range agentToolDefinitions() {
+	for _, d := range h.service.toolDefinitions() {
 		if d.entry.Key == name {
 			return d.supported(h) && (!d.library || h.isLibraryEnabled())
 		}
@@ -179,7 +191,14 @@ func (h *runtimeHandler) allowed(name string) bool {
 func (h *runtimeHandler) configureTools(_ context.Context) (adk.ToolsConfig, []adk.ChatModelAgentMiddleware, error) {
 	config := adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{ExecuteSequentially: false}}
 	if h.held.Model.Capability.ToolCalling {
-		for _, d := range agentToolDefinitions() {
+		// Eino routes unknown names outside the normal middleware. Rejoin the
+		// same journal/scheduler with the original call ID, never a substitute tool.
+		if !h.preDiscovery {
+			config.UnknownToolsHandler = func(ctx context.Context, name, args string) (string, error) {
+				return h.dispatch(ctx, name, compose.GetToolCallID(ctx), args, func(context.Context) (string, error) { return "", errUnavailableTool })
+			}
+		}
+		for _, d := range h.service.toolDefinitions() {
 			if d.supported(h) && (!d.library || h.current != nil || h.isLibraryEnabled()) {
 				config.Tools = append(config.Tools, d.bind(h))
 			}
@@ -187,8 +206,9 @@ func (h *runtimeHandler) configureTools(_ context.Context) (adk.ToolsConfig, []a
 	}
 	return config, []adk.ChatModelAgentMiddleware{h}, nil
 }
-func runtimeToolVersion(name string) int {
-	for _, d := range agentToolDefinitions() {
+func runtimeToolVersion(name string) int { return (&Service{}).toolVersion(name) }
+func (s *Service) toolVersion(name string) int {
+	for _, d := range s.toolDefinitions() {
 		if d.entry.Key == name {
 			return d.entry.Version
 		}

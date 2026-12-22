@@ -1,0 +1,260 @@
+package creativeagent
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+
+	"github.com/cloudwego/eino/schema"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
+)
+
+// The gateway caps a single dispatch. This limit never applies to the registry,
+// the executable bindings, the compatibility digest or Skill validation.
+const maxPromptTools = 64
+
+type toolFocus struct {
+	image, scene bool
+	methods      map[string][]string
+}
+
+type toolPriorities struct {
+	exact, found, required, recent []string
+	active                         bool
+}
+
+func (p *toolPriorities) addMethod(refs []string) {
+	p.active = true
+	for _, ref := range refs {
+		name, _, _ := strings.Cut(dependencyRef(ref), "@")
+		p.required = append(p.required, name)
+	}
+}
+
+// Only a paired, successful search in the last answer can request disclosure.
+// Order comes from calls, not from parallel completions or the database clock.
+func (h *runtimeHandler) toolPriorities(messages []*schema.Message) toolPriorities {
+	var p toolPriorities
+	if h.held.Skill != nil {
+		p.addMethod(h.held.Skill.Manifest.Dependencies())
+	}
+	p.active = p.active || len(h.focus.methods) > 0
+	results := map[string]string{}
+	rounds := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		m := messages[i]
+		if group, _ := m.Extra["creative_history_group"].(string); group != "" {
+			continue
+		}
+		if m.Role == schema.Tool {
+			results[m.ToolCallID] = m.Content
+			continue
+		}
+		if m.Role != schema.Assistant {
+			continue
+		}
+		for _, c := range m.ToolCalls {
+			name := c.Function.Name
+			p.fromCall(name, c.Function.Arguments, results[c.ID], rounds, h.focus.methods)
+		}
+		rounds++
+	}
+	return p
+}
+
+func (p *toolPriorities) fromCall(name, args, replyText string, rounds int, methods map[string][]string) {
+	switch name {
+	case searchToolsTool:
+		var page toolPage
+		if rounds != 0 || json.Unmarshal([]byte(replyText), &page) != nil {
+			return
+		}
+		q, err := parseToolQuery(args)
+		if err != nil {
+			return
+		}
+		for _, item := range page.Matches {
+			if len(q.Names) > 0 {
+				p.exact = append(p.exact, item.Name)
+			} else {
+				p.found = append(p.found, item.Name)
+			}
+		}
+	case loadSkillTool:
+		var reply struct {
+			Version string `json:"skill_version_id"`
+		}
+		if json.Unmarshal([]byte(replyText), &reply) == nil && reply.Version != "" {
+			if deps, ok := methods[reply.Version]; ok {
+				p.addMethod(deps)
+			}
+		}
+	default:
+		if rounds < 2 {
+			p.recent = append(p.recent, name)
+		}
+	}
+}
+
+func (h *runtimeHandler) candidates(p toolPriorities) []string {
+	names := []string{searchToolsTool, searchSkillsTool, loadSkillTool, readResultTool, recallViewsTool}
+	if p.active {
+		names = append(names, readSkillTool)
+	}
+	names = append(names, p.exact...)
+	names = append(names, p.recent...)
+	if h.focus.image {
+		names = append(names, readImageDocTool, inspectImageTool, editImageDocTool, paintImageTool, getImageSelectionTool, transformImageTool, exportImageTool)
+	}
+	if h.focus.scene {
+		names = append(names, readSceneTool, renderViewTool, editSceneTool, poseCharacterTool, writeModelTool, exportShotsTool)
+	}
+	names = append(names, readCanvasTool)
+	if !h.focus.image && !h.focus.scene {
+		names = append(names, editCanvasTool)
+	}
+	names = append(names, p.found...)
+	names = append(names, p.required...)
+	if slices.Contains(p.required, readSceneTool) || slices.Contains(p.recent, readSceneTool) || slices.Contains(p.recent, editSceneTool) {
+		names = append(names, renderViewTool)
+	}
+	names = append(names, readAssetTool, updatePlanTool)
+	if !h.focus.image {
+		names = append(names, searchAssetsTool, conversationAssetsTool)
+	}
+	if !h.focus.image && !h.focus.scene {
+		names = append(names, setNodePromptTool, generateNodeTool, compressImageTool, saveLibraryTool, searchWebTool, readWebpageTool, searchImagesTool, importWebImagesTool)
+	}
+	return names
+}
+
+func (h *runtimeHandler) capabilityHint() string {
+	vision := "当前模型仅能核对文字和参数，不能声称看过图片。"
+	if h.held.Model.Capability.ImageInput {
+		vision = "模型支持看图，以实际附图为准。"
+		if !h.previewEnabled {
+			vision += "本轮未开放图片预览。"
+		}
+	}
+	scope := "素材检索限内置资源，search_assets 指定 source=builtin。"
+	if h.isLibraryEnabled() {
+		scope = "素材检索可选账号库和内置资源。"
+	}
+	return vision + scope
+}
+
+func liveMessageBytes(messages []*schema.Message) int {
+	n := 1
+	for _, m := range messages {
+		if group, _ := m.Extra["creative_history_group"].(string); group != "" {
+			continue
+		}
+		n += len(m.Content) + len(m.ReasoningContent) + perMessageOverhead
+		for _, c := range m.ToolCalls {
+			n += len(c.Function.Name) + len(c.Function.Arguments)
+		}
+		if messageImageID(m) != "" {
+			n += imageInputTokens
+		}
+	}
+	return n
+}
+
+// Rebuild from executable bindings every turn. A previous request's ToolInfos
+// is only its wire projection, never the list of what the agent may call.
+func (h *runtimeHandler) chooseTools(ctx context.Context, messages []*schema.Message, budget int) ([]*schema.ToolInfo, []llmgateway.ToolDefinition, string, error) {
+	if !h.held.Model.Capability.ToolCalling {
+		return nil, nil, "", nil
+	}
+	available := map[string]agentToolDefinition{}
+	var full []string
+	for _, d := range h.service.toolDefinitions() {
+		if d.supported(h) && (!d.library || h.isLibraryEnabled()) {
+			available[d.entry.Key] = d
+			full = append(full, d.entry.Key)
+		}
+	}
+	p := h.toolPriorities(messages)
+	order := h.candidates(p)
+	hint := h.capabilityHint()
+	if h.preDiscovery {
+		order = full
+		hint = ""
+	}
+	var infos []*schema.ToolInfo
+	for _, name := range order {
+		d, ok := available[name]
+		if !ok {
+			continue
+		}
+		delete(available, name)
+		info, err := d.bind(h).Info(ctx)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		infos = append(infos, info)
+	}
+	defs, err := llmgateway.EinoToolDefinitions(infos)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if h.preDiscovery {
+		return infos, defs, hint, nil
+	}
+	return fitToolSet(infos, defs, p, budget, hint)
+}
+
+func discoveryControl(name string) bool {
+	switch name {
+	case searchToolsTool, readResultTool, loadSkillTool, searchSkillsTool, recallViewsTool, readSkillTool:
+		return true
+	}
+	return false
+}
+
+func fitToolSet(infos []*schema.ToolInfo, defs []llmgateway.ToolDefinition, p toolPriorities, budget int, hint string) ([]*schema.ToolInfo, []llmgateway.ToolDefinition, string, error) {
+	if len(infos) <= maxPromptTools && toolDefinitionBytes(defs)+len(hint) <= budget {
+		return infos, defs, hint, nil
+	}
+	// Reserve the actual space needed for the omission notice before
+	// offering lower-priority tools. This only runs on constrained requests.
+	room := budget - len(hint)
+	var delayed []string
+	var chosen []int
+	for i, d := range defs {
+		size := toolDefinitionBytes(defs[i : i+1])
+		if len(chosen) < maxPromptTools && (size <= room || discoveryControl(d.Name)) {
+			chosen = append(chosen, i)
+			room -= size
+		} else if p.requested(d.Name) {
+			delayed = append(delayed, d.Name)
+		}
+	}
+	for len(delayed) > 0 {
+		notice := "因本次容量暂未展开 " + strings.Join(delayed, ",") + "。用 search_tools 的 names 缩小范围。"
+		if len(notice) <= room {
+			hint += notice
+			break
+		}
+		if len(chosen) == 0 || discoveryControl(defs[chosen[len(chosen)-1]].Name) {
+			// At this point only the fixed controls remain. Name the omitted
+			// group collectively rather than spend the entire budget listing it.
+			hint += "容量不足，除已列工具外的匹配项和方法依赖暂未展开。用 search_tools 的 names 缩小范围。"
+			break
+		}
+		i := chosen[len(chosen)-1]
+		chosen = chosen[:len(chosen)-1]
+		room += toolDefinitionBytes(defs[i : i+1])
+		if p.requested(defs[i].Name) {
+			delayed = append([]string{defs[i].Name}, delayed...)
+		}
+	}
+	for n, i := range chosen {
+		infos[n], defs[n] = infos[i], defs[i]
+	}
+	return infos[:len(chosen)], defs[:len(chosen)], hint, nil
+}
+func (p *toolPriorities) requested(name string) bool {
+	return slices.Contains(p.exact, name) || slices.Contains(p.found, name) || slices.Contains(p.required, name)
+}

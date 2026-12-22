@@ -92,9 +92,13 @@ func (c *runCheckpoint) matchOlderRegistry(want string) error {
 	h := c.runtime
 	// v4 included a mutable account setting. Try both old projections without
 	// modifying the execution's live permissions.
-	for _, mode := range []string{"", "v4-open", "v4-closed"} {
+	for _, mode := range []string{"", "v5", "v4-open", "v4-closed"} {
+		h.preDiscovery = mode != ""
+		if mode == "v5" {
+			mode = ""
+		}
 		h.digestFormat = mode
-		if mode != "" {
+		if h.preDiscovery {
 			for _, old := range []bool{false, true} {
 				h.legacyToolSchemas = old
 				got, err := registryDigest(h)
@@ -113,6 +117,7 @@ func (c *runCheckpoint) matchOlderRegistry(want string) error {
 		}
 	}
 	h.digestFormat = ""
+	h.preDiscovery = false
 	return errCheckpointVersion
 }
 
@@ -185,7 +190,7 @@ func (c *runCheckpoint) matchEarlierSchemas(want string) error {
 // checkpoint is saved against.
 func registryDigest(h *runtimeHandler) (string, error) {
 	var infos []*schema.ToolInfo
-	for _, d := range agentToolDefinitions() {
+	for _, d := range h.service.toolDefinitions() {
 		if d.supported(h) && (!d.library || h.digestFormat != "v4-closed") {
 			info, err := d.bind(h).Info(context.Background())
 			if err != nil {
@@ -341,6 +346,9 @@ func (c *runCheckpoint) Get(ctx context.Context, key string) ([]byte, bool, erro
 			if err := c.matchOlderRegistry(registry); err != nil {
 				return err
 			}
+		}
+		if h.preImageTools || h.preViews {
+			h.preDiscovery = true
 		}
 		if registry == c.legacyDigest && registry != c.registryDigest {
 			// Saved before run_in_background: the run keeps the tool
@@ -722,7 +730,7 @@ func toolOrderDigest(tools []llmgateway.ToolDefinition) string {
 }
 
 func (h *runtimeHandler) runtimeInfo(ctx context.Context, name string) (*schema.ToolInfo, error) {
-	for _, d := range agentToolDefinitions() {
+	for _, d := range h.service.toolDefinitions() {
 		if d.entry.Key == name && d.supported(h) {
 			return d.bind(h).Info(ctx)
 		}

@@ -558,8 +558,10 @@ func (h *runtimeHandler) exportShots(ctx context.Context, step, raw string) (any
 		TransparentBackground *bool    `json:"transparent_background"`
 	}
 	if fields := rawTopFields(raw); fields != nil {
-		if isRawNull(fields, "transparent_background") || isRawNull(fields, "frame") {
-			return nil, errToolArguments
+		for _, key := range []string{"transparent_background", "frame"} {
+			if isRawNull(fields, key) {
+				return nil, &toolInputError{key}
+			}
 		}
 	}
 	if err := strictArguments(raw, &args); err != nil {

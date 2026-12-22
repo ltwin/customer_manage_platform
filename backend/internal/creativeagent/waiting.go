@@ -16,7 +16,6 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
 	"github.com/samson/customer-manage-platform/backend/internal/creativescene"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
-	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
@@ -414,6 +413,12 @@ func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk
 			return err
 		}
 		h.setLibraryEnabled(consent.Scope.Mode == ScopeAccountLibrary && consentHas(consent, "media_metadata"))
+		h.previewEnabled = consentHas(consent, "image_preview")
+		if !h.preDiscovery && h.held.Model.Capability.ToolCalling {
+			if err := h.activeMethods(ctx, tx); err != nil {
+				return err
+			}
+		}
 		checked := map[string]bool{}
 		kept := make([]*schema.Message, 0, len(state.Messages))
 		for _, m := range state.Messages {
@@ -436,15 +441,6 @@ func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk
 		return nil
 	}); err != nil {
 		return ctx, state, err
-	}
-	if len(state.ToolInfos) > 0 {
-		filtered := make([]*schema.ToolInfo, 0, len(state.ToolInfos))
-		for _, info := range state.ToolInfos {
-			if info != nil && h.allowed(info.Name) {
-				filtered = append(filtered, info)
-			}
-		}
-		state.ToolInfos = filtered
 	}
 	seen := map[string]bool{}
 	for _, message := range state.Messages {
@@ -476,15 +472,18 @@ func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk
 	// normalized schemas, exactly as the gateway does. System messages and
 	// expanded inputs are already in state.Messages, so do not charge them or
 	// admission's assembly margin a second time.
-	definitions, err := llmgateway.EinoToolDefinitions(state.ToolInfos)
+	ceiling := min(requestByteCeiling(h.service.limits, h.held.Model), h.measure.Ratio.bytesFor(h.held.Model.InputWindowTokens()))
+	infos, definitions, hint, err := h.chooseTools(ctx, state.Messages, ceiling-liveMessageBytes(state.Messages))
 	if err != nil {
 		return ctx, state, err
 	}
 	h.mu.Lock()
+	state.ToolInfos = infos
+	h.toolHint = hint
 	h.promptTools = definitions
 	h.mu.Unlock()
 	fixed := toolDefinitionBytes(definitions)
-	budget := min(requestByteCeiling(h.service.limits, h.held.Model), h.measure.Ratio.bytesFor(h.held.Model.InputWindowTokens())) - fixed
+	budget := ceiling - fixed - len(hint)
 	// Finished background tasks follow the tool answers and the
 	// photographer's input, with room set aside before history is trimmed;
 	// what does not fit goes in the next request (design: 完成通知与送达).

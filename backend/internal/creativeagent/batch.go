@@ -95,6 +95,26 @@ func stringArgument(args, field string) string {
 	return strings.TrimSpace(s)
 }
 
+// Serialization alone does not imply a dependency. Only guard named
+// producer/consumer pairs: never republish a stale node after its input
+// failed, or veto independent edits just because they share a document.
+func needsToolOutput(name, args string, prior llmgateway.ToolCall) bool {
+	switch prior.Name {
+	case setNodePromptTool:
+		if name != generateNodeTool {
+			return false
+		}
+	case generateNodeTool, compressImageTool:
+		if name != saveLibraryTool && name != compressImageTool {
+			return false
+		}
+	default:
+		return false
+	}
+	node := stringArgument(args, "node_id")
+	return node != "" && node == stringArgument(string(prior.Arguments), "node_id")
+}
+
 // plannedCall is one call of an answer as the journal recorded it.
 type plannedCall struct {
 	id, name, args string

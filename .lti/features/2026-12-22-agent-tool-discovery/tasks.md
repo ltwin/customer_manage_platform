@@ -22,9 +22,11 @@
 
 ## 3. P1-A 平台工具发现与 Skill 协作
 
-- [ ] 3.1 在 tool_discovery_test.go 先验证注册容量及内外目录隔离。在 tool_registry.go、catalog.go、tool_discovery.go 接入 search_tools，验证中文检索、版本、分页、编码上限与目录末项（C02、C05）。
-- [ ] 3.2 在 tool_selection.go、waiting.go、skill_runtime.go 与基础说明中按当前入口、发现结果和实际方法提供完整定义。验证常用直达与跨域调用，核对手选和途中加载的真实 Skill 资源（C01–C03）。
-- [ ] 3.3 在 execution.go、runtime.go、batch.go 验证隐藏能力、单项纠错和原子性。复验百项注册、并行搜索、外部契约与发现后的中断重放（C04、C05、B04）。
+- [x] 3.1 在 tool_discovery_test.go 先验证注册容量及内外目录隔离。在 tool_registry.go、catalog.go、tool_discovery.go 接入 search_tools，验证中文检索、版本、分页、编码上限与目录末项（C02、C05）。
+- [x] 3.2 在 tool_selection.go、waiting.go、skill_runtime.go 与基础说明中按当前入口、发现结果和实际方法提供完整定义。验证常用直达与跨域调用，核对手选和途中加载的真实 Skill 资源（C01–C03）。
+- [x] 3.3 在 execution.go、runtime.go、batch.go 验证隐藏能力、单项纠错和原子性。复验百项注册、并行搜索、外部契约与发现后的中断重放（C04、C05、B04）。
+
+本组[本机技术验证记录](verification/p1-a.md)列出内置方法、工具发现、单项纠错、容量和接管证据。勾选表示本地实现与对应技术检查完成。真实模型的自主选择与成片质量另验。
 
 ## 4. P1-B 上下文与性能优化
 

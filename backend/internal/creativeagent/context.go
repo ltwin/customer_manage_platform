@@ -373,6 +373,11 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 		messages[i].ToolCalls = slices.Clone(messages[i].ToolCalls)
 		messages[i].Blocks = slices.Clone(messages[i].Blocks)
 	}
+	// Capability information belongs to this request only. It must not
+	// accumulate in framework state, change the tool JSON or outlive consent.
+	if h.toolHint != "" && len(messages) > 0 && messages[0].Role == llmgateway.RoleSystem && len(messages[0].Blocks) > 0 {
+		messages[0].Blocks[0].Text += "\n" + h.toolHint
+	}
 	toolNames := map[string]string{}
 	toolArgs := map[string]string{}
 	for _, message := range source {
@@ -513,7 +518,7 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			continue
 		}
 		name := messageToolName(message, toolNames)
-		if message.Role != schema.Tool || !payloadContainsLibrary(name, toolArgs[message.ToolCallID], message.Content) {
+		if message.Role != schema.Tool || message.Content == unavailableReply || !payloadContainsLibrary(name, toolArgs[message.ToolCallID], message.Content) {
 			continue
 		}
 		if library {

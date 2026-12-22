@@ -181,20 +181,16 @@ func (s *Service) currentMeasureInTx(ctx context.Context, tx store.TxAccountScop
 			return measure, err
 		}
 	}
-	infos := make([]*schema.ToolInfo, 0, len(input.Tools))
-	for _, tool := range input.Tools {
-		info, err := tool.Info(ctx)
-		if err != nil {
-			return measure, err
-		}
-		infos = append(infos, info)
+	h.previewEnabled = consentHas(consent, "image_preview")
+	_, definitions, hint, err := h.chooseTools(ctx, nil, requestByteCeiling(s.limits, model)-len(input.Instruction))
+	if hint != "" {
+		hint = "\n" + hint
 	}
-	definitions, err := llmgateway.EinoToolDefinitions(infos)
 	if err != nil {
 		return measure, err
 	}
 	// The caller separately budgets the current Skill's instructions.
-	measure.Fixed = len(input.Instruction) + perMessageOverhead + toolDefinitionBytes(definitions) - skillBytes
+	measure.Fixed = len(input.Instruction) + len(hint) + perMessageOverhead + toolDefinitionBytes(definitions) - skillBytes
 	return measure, nil
 }
 

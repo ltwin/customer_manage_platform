@@ -220,8 +220,9 @@ func (s *Service) imageToolEnabled(key string) bool {
 }
 
 type Service struct {
-	imagePages imagePageDispatch
-	images     ImageReader
+	definitions []agentToolDefinition // immutable after construction
+	imagePages  imagePageDispatch
+	images      ImageReader
 	// generator is nil until composition binds node generation.
 	generator Generator
 	// compressor is nil while image editing is switched off.
@@ -265,10 +266,11 @@ func NewService(gateway *llmgateway.Service, models *llmgateway.Catalog, skills 
 	if gateway == nil || models == nil || skills == nil {
 		return nil, errors.New("creative agent needs a gateway, a model catalog and a skill directory")
 	}
-	if err := validateToolDefinitions(agentToolDefinitions()); err != nil {
+	definitions := agentToolDefinitions()
+	if err := validateToolDefinitions(definitions); err != nil {
 		return nil, err
 	}
-	s := &Service{gateway: gateway, models: models, skills: skills, limits: DefaultLimits(), logger: slog.Default(), unavailableLogged: &sync.Map{},
+	s := &Service{definitions: definitions, gateway: gateway, models: models, skills: skills, limits: DefaultLimits(), logger: slog.Default(), unavailableLogged: &sync.Map{},
 		toolSources: map[string]toolTaskSource{"write_model": sceneTaskSource{}, "render_view": sceneTaskSource{}, "export_shots": sceneTaskSource{}, poseCharacterTool: sceneTaskSource{}}}
 	s.toolSources[generateNodeTool] = generationTaskSource{s: s}
 	s.toolSources[compressImageTool] = compressionTaskSource{s: s}
