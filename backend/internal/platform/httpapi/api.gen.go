@@ -7405,7 +7405,7 @@ type CreativeAgentRunPayload struct {
 		DocumentId string   `json:"document_id"`
 		LayerIds   []string `json:"layer_ids"`
 
-		// MaterialSelection 按本条消息勾选位置保序。同图允许多次使用，不作为模型的默认图片附件。
+		// MaterialSelection 按本条消息勾选位置保序。同图允许多次使用，不作为模型的默认图片附件。恢复草稿保留消息的移除选择，部分收录按条目与图片修订逐项核对。
 		MaterialSelection *[]CreativeImageMaterialSelection `json:"material_selection,omitempty"`
 
 		// MaterialsRevision 配合 materials_version 使用。有目录时必传该单元修订，无目录时省略。
@@ -7422,7 +7422,7 @@ type CreativeAgentRunPayload struct {
 		SelectionBounds  *CreativeImageBounds `json:"selection_bounds,omitempty"`
 		SelectionInputId *string              `json:"selection_input_id,omitempty"`
 
-		// SelectionSnapshot 仅与 selection_bounds 一起发送。发送页和本轮本地选区快照的随机标识，助手需要精确范围时由原页面提供，模型不可见。
+		// SelectionSnapshot 仅与 selection_bounds 一起发送。发送页和本轮本地选区快照的随机标识，助手需要精确范围时由原页面提供，模型不可见。D1 中仅目录前进不使画面选区失效。参考轮廓按操作显式载入，持续限改沿用原边界。
 		SelectionSnapshot *string                                   `json:"selection_snapshot,omitempty"`
 		Target            CreativeAgentRunPayloadImageContextTarget `json:"target"`
 	} `json:"image_context,omitempty"`
@@ -9452,7 +9452,7 @@ type CreativeImageMaterialEntryDetails struct {
 	EntryIndex int `json:"entry_index"`
 }
 
-// CreativeImageMaterialPatch 新增传名称、图片版本和实际来源。替换仅传改动项，省略保留，空串清描述。衍生版沿用原来源。
+// CreativeImageMaterialPatch 新增传名称、图片版本和实际来源。替换仅传改动项，省略保留，空串清描述。as_derivative 为 true 时，入参 source 用来验证本次选取的图片或卡视图，保存时保持旧条目的来源与基准。
 type CreativeImageMaterialPatch struct {
 	AsDerivative      *CreativeImageMaterialPatchAsDerivative `json:"as_derivative,omitempty"`
 	ContentRevisionId *string                                 `json:"content_revision_id,omitempty"`

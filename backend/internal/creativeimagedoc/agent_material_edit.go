@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
@@ -13,6 +14,7 @@ import (
 
 type materialAccess struct {
 	entries    map[string]bool
+	details    map[string]string
 	candidates map[string]materialCandidate
 	frozen     materialInput
 }
@@ -42,7 +44,7 @@ func materialAccessInTx(ctx context.Context, tx store.TxAccountScope, s RunStep,
 	if err != nil {
 		return a, err
 	}
-	a = materialAccess{map[string]bool{}, map[string]materialCandidate{}, frozen}
+	a = materialAccess{entries: map[string]bool{}, details: map[string]string{}, candidates: map[string]materialCandidate{}, frozen: frozen}
 	rows, err := tx.Query(ctx, "creative_image_agent_reads", "step_id,material_read", `
  run_id=$2 AND document_id=$3 AND revision=$4 AND material_read IS NOT NULL AND next_event=event_seq AND `+successfulDelivery+` AND EXISTS (
  SELECT 1 FROM creative_agent_steps a JOIN creative_agent_steps b ON (a.account_id,a.run_id)=(b.account_id,b.run_id)
@@ -61,6 +63,9 @@ func materialAccessInTx(ctx context.Context, tx store.TxAccountScope, s RunStep,
 			return a, err
 		}
 		read = true
+		if proof.DetailImage != "" && len(proof.Entries) == 1 {
+			a.details[proof.DetailImage] = proof.Entries[0]
+		}
 		for _, k := range proof.Entries {
 			a.entries[k] = true
 		}
@@ -77,7 +82,7 @@ func materialAccessInTx(ctx context.Context, tx store.TxAccountScope, s RunStep,
 	return a, nil
 }
 
-func (a materialAccess) patch(ctx context.Context, tx store.TxAccountScope, item agentItem) (MaterialPatch, error) {
+func (a materialAccess) patch(item agentItem) (MaterialPatch, error) {
 	p := MaterialPatch{Intent: item.Intent, EntryID: item.EntryID, Name: item.Name, Description: item.Description, AsDerivative: item.Derivative}
 	if item.Selected < 0 || item.Selected > len(a.frozen.Choices) || item.Candidate != "" && item.Selected != 0 {
 		return p, creativeops.ErrValidation
@@ -116,16 +121,11 @@ func (a materialAccess) patch(ctx context.Context, tx store.TxAccountScope, item
 	if p.Intent == "add" && p.Name == nil {
 		p.Name = &name
 	}
-	if item.Derivative != nil && p.RevisionID != nil {
-		if err := checkMaterialImage(ctx, tx, *p.RevisionID, p.Source); err != nil {
-			return p, err
-		}
-		p.Source = nil
-	}
+
 	return p, nil
 }
 
-func (a materialAccess) compile(ctx context.Context, tx store.TxAccountScope, in materialRequest, cur creativedocument.Current) (materialCommand, []string, error) {
+func (a materialAccess) compile(in materialRequest, cur creativedocument.Current) (materialCommand, []string, error) {
 	op := materialCommand{Op: in.Op}
 	if in.Op == removeMaterial {
 		if in.Selected || in.Entries != nil || !a.entries[in.EntryID] {
@@ -156,7 +156,7 @@ func (a materialAccess) compile(ctx context.Context, tx store.TxAccountScope, in
 		} else if err := decodeFields(in.Entries[j], &item); err != nil {
 			return op, nil, &MaterialError{j, err}
 		}
-		p, err := a.patch(ctx, tx, item)
+		p, err := a.patch(item)
 		if err != nil {
 			return op, nil, &MaterialError{j, err}
 		}
@@ -176,7 +176,9 @@ func (a materialAccess) compile(ctx context.Context, tx store.TxAccountScope, in
 
 func agentMaterialEdit(ctx context.Context, tx store.TxAccountScope, s RunStep, in AgentEdit, cur creativedocument.Current) (AgentEditResult, error) {
 	var out AgentEditResult
-	if cur.Revision != int64(in.Revision) {
+	// A previous read from this document is checked below. Only the
+	// directory must still match, except when creating it for the first time.
+	if rev := int64(in.Revision); rev > cur.Revision || rev < cur.UnitRevs[MaterialUnit] || cur.UnitRevs[MaterialUnit] == 0 && rev != cur.Revision {
 		return out, ErrResolutionStale
 	}
 	var request materialRequest
@@ -187,7 +189,7 @@ func agentMaterialEdit(ctx context.Context, tx store.TxAccountScope, s RunStep, 
 	if err != nil {
 		return out, err
 	}
-	op, ids, err := access.compile(ctx, tx, request, cur)
+	op, ids, err := access.compile(request, cur)
 	if err != nil {
 		return out, err
 	}
@@ -205,6 +207,31 @@ func agentMaterialEdit(ctx context.Context, tx store.TxAccountScope, s RunStep, 
 		out.EntryIDs = ids
 	}
 	return out, nil
+}
+
+// Compare resolved operations, not run-local handles, generated add IDs or
+// the text "use_selected". Replacement and removal retain the target ID.
+func materialIntent(ctx context.Context, tx store.TxAccountScope, s RunStep, raw json.RawMessage) (string, error) {
+	var op struct {
+		Op      string          `json:"op"`
+		Target  string          `json:"entry_id"`
+		Entries []MaterialPatch `json:"entries"`
+	}
+	if err := json.Unmarshal(raw, &op); err != nil {
+		return "", err
+	}
+	for n := range op.Entries {
+		if name := op.Entries[n].Name; name != nil {
+			*name = strings.TrimSpace(*name)
+		}
+		if op.Entries[n].Intent == "add" {
+			op.Entries[n].EntryID = ""
+			if op.Entries[n].Description != nil && *op.Entries[n].Description == "" {
+				op.Entries[n].Description = nil
+			}
+		}
+	}
+	return checkActionIntent(ctx, tx, s, digest("image_material", s.DocumentID, op), nil)
 }
 
 func (p *runPlan) onlyMaterialKeys(keys []string) bool {

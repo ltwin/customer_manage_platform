@@ -268,6 +268,10 @@ func recordMaterialDelta(ctx context.Context, tx store.TxAccountScope, doc strin
 
 // The directory never renders. All visual changes including layer removal
 // advance at least one surviving native unit. Whole restores reset all units.
+func samePicture(cur creativedocument.Current, rev int64) bool {
+	return rev >= pictureRevision(cur.Revision, cur.UnitRevs) && rev <= cur.Revision
+}
+
 func pictureRevision(head int64, units map[string]int64) int64 {
 	if head <= 0 || units[MaterialUnit] != head || units["canvas"] < 1 || units["layers"] < 1 {
 		return head

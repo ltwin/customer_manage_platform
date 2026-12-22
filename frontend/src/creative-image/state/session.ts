@@ -861,7 +861,7 @@ export class ImageSession {
   private readonly undoStack = new OwnUndoStack(UNDO_DEPTH)
   // Receipt-only transports cannot assign the next selection's anchor until
   // the server has accepted or skipped the document step.
-  private historyReceipt?: { selections: [Selection | null, Selection | null][]; reset: boolean }
+  private historyReceipt?: { selections: [Selection | null, Selection | null][]; reset: boolean; material?: boolean }
   // Deliberately outside PendingImageCommand: no gesture log in OPFS or on the wire.
   private readonly batches = new WeakMap<PendingImageCommand, LocalBatch>()
   private readonly delayed = new Set<LocalBatch>()
@@ -1251,7 +1251,7 @@ export class ImageSession {
   }
 
   private recordSelectionNow(before: Selection | null, after: Selection | null) {
-    if (this.historyReceipt) {
+    if (this.historyReceipt && !this.historyReceipt.material) {
       this.historyReceipt.selections.push([before, after])
       return
     }
@@ -3564,18 +3564,23 @@ export class ImageSession {
       this.flushPending()
       throw new Error('请等待画面保存完成再处理素材，当前选择已保留')
     }
-    const pending = { selections: [] as [Selection | null, Selection | null][], reset: false }
-    this.historyReceipt = pending
-    this.emit()
     const cmd = this.materialRetry ?? { id: crypto.randomUUID(), created: new Date(this.clock.now()).toISOString(), payload, label, reversal }
+    if (cmd.payload !== payload) throw new Error('请先在工程素材中核对上次保存')
+    // Local gestures can be recorded even before the first call times out.
+    // On retries, holdMaterialPosition keeps the original cursor.
+    this.undoStack.holdMaterialPosition()
+    this.materialRetry = cmd
+    this.historyReceipt = { selections: [], reset: false, material: true }
+    this.emit()
     try {
-      if (cmd.payload !== payload) throw new Error('请先在工程素材中核对上次保存')
-      this.materialRetry = cmd
       let receipt: CommandReceipt
       try {
         receipt = await this.transport.command(this.documentID, cmd.id, cmd.created, cmd.payload, false, 'composite-v1')
       } catch (error) {
-        if (isTransientImageError(error)) throw new Error('未收到保存结果，请在工程素材中核对上次保存')
+        if (isTransientImageError(error)) {
+          throw new Error('未收到保存结果，请在工程素材中核对上次保存')
+        }
+        this.undoStack.releaseMaterialPosition()
         this.materialRetry = undefined
         if (isDocumentVersionConflictError(error)) this.invalidate()
         throw error
@@ -3584,17 +3589,12 @@ export class ImageSession {
       if (this.disposed) return
       const rev = Number(receipt.revision)
       const after = { 'cg:materials': receipt.revision }
-      if (reversal) {
-        if (reversal.undo) this.undoStack.recordUndone(reversal.entry, rev, after)
-        else this.undoStack.recordRedone(reversal.entry, rev, after)
-      } else {
-        const previous = payload.expected?.['cg:materials']
-        this.undoStack.push({
-          material: true, id: cmd.id, label: cmd.label, confirmedRevision: rev,
-          unitRevsAfter: after, unitRevsBefore: previous ? { 'cg:materials': previous } : {},
-          inverseOps: [], forwardOps: [], isPixelUndo: false,
-        })
-      }
+      const previous = payload.expected?.['cg:materials']
+      this.undoStack.settleMaterial(reversal?.entry ?? {
+        material: true, id: cmd.id, label: cmd.label, confirmedRevision: rev,
+        unitRevsAfter: after, unitRevsBefore: previous ? { 'cg:materials': previous } : {},
+        inverseOps: [], forwardOps: [], isPixelUndo: false,
+      }, rev, after, reversal?.undo)
       this.blockedHistory = undefined
       try {
         await this.convergeAuthoritative(rev, !this.base.image.composition)
@@ -3605,10 +3605,7 @@ export class ImageSession {
       }
     } finally {
       this.historyReceipt = undefined
-      if (!this.disposed) {
-        for (const [before, after] of pending.selections) this.undoStack.recordSelection(before, after)
-        this.emit()
-      }
+      if (!this.disposed) this.emit()
     }
   }
 

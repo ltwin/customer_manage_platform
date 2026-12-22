@@ -169,6 +169,9 @@ func (t *imageDocumentTool) schemaForCheckpoint(desc string, p imageFields) stri
 		p["view"].Desc += "，selection 在合成图上用红色覆盖已获取选区之外的区域，省略 layer_id、measure 和 align_to"
 	}
 	if t.h != nil && t.h.materialTools && t.h.selectionTools() {
+		if !t.h.previousMaterialSchema {
+			desc = currentMaterialInstructions(t.name, desc)
+		}
 		desc = describeImageMaterials(t.name, desc, p)
 	}
 	if imageBackgroundKey(t.name) {

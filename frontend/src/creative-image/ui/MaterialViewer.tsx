@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AtSign, ImageOff, ImagePlus, Minus, Plus, X } from 'lucide-react'
 import { mediaTicket, pickRendition } from '../../creative-canvas/editor/media.ts'
 import { imageReference, startImageDrag, type ImageReference } from '../../creative-canvas/editor/imageTransfer.ts'
@@ -70,7 +70,24 @@ export function MaterialImage({ id, full = false, onContent }: { id: string; ful
 
 export function MaterialViewer({ images, close, actions }: { images: ViewImage[]; close: () => void; actions: MaterialActions }) {
   const modal = useRef<HTMLDialogElement>(null)
-  const [zoom, setZoom] = useState(1)
+  const [zoom, setZoom] = useState<number | null>(null)
+  const [sizes, setSizes] = useState<Record<string, { width: number; height: number }>>({})
+  // Fit is per pane. A numbered zoom compares all originals at the same
+  // source-pixel scale, including on high-density displays.
+  const dpr = window.devicePixelRatio || 1
+  function step(factor: number) {
+    const view = modal.current?.querySelector<HTMLElement>('.im-mat-views figure > div')
+    const size = images[0] && sizes[images[0].id]
+    const fit = view && size ? Math.min(view.clientWidth / size.width, view.clientHeight / size.height) * dpr : 1
+    setZoom(Math.max(0.01, Math.min(16, (zoom ?? fit) * factor)))
+  }
+  useLayoutEffect(() => {
+    if (zoom === null) return
+    modal.current?.querySelectorAll<HTMLElement>('.im-mat-views figure > div').forEach(view => {
+      view.scrollLeft = (view.scrollWidth - view.clientWidth) / 2
+      view.scrollTop = (view.scrollHeight - view.clientHeight) / 2
+    })
+  }, [zoom, sizes])
   useEffect(() => {
     const dialog = modal.current!
     dialog.showModal()
@@ -93,16 +110,26 @@ export function MaterialViewer({ images, close, actions }: { images: ViewImage[]
       onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') close() }}>
       <header>
         <strong>{images.length === 1 ? '查看原图' : '对比版本'}</strong>
-        <button type="button" aria-label="缩小" disabled={zoom <= 1} onClick={() => setZoom(zoom - 0.5)}><Minus size={15} /></button>
-        <button type="button" title="适应窗口" onClick={() => setZoom(1)}>{zoom * 100}%</button>
-        <button type="button" aria-label="放大" disabled={zoom >= 6} onClick={() => setZoom(zoom + 0.5)}><Plus size={15} /></button>
+        <button type="button" aria-pressed={zoom === null} onClick={() => setZoom(null)}>适应</button>
+        <button type="button" aria-pressed={zoom === 1} title="原始像素" onClick={() => setZoom(1)}>100%</button>
+        <button type="button" aria-label="缩小" disabled={zoom === 0.01} onClick={() => step(0.5)}><Minus size={15} /></button>
+        {zoom !== null && zoom !== 1 && <small>{Math.round(zoom * 100)}%</small>}
+        <button type="button" aria-label="放大" disabled={zoom === 16} onClick={() => step(2)}><Plus size={15} /></button>
         <button type="button" aria-label="关闭原图" onClick={close}><X size={16} /></button>
       </header>
       <div className="im-mat-views">{images.map(({ id, title, name, caption }, index) => {
         const image = imageReference(id, name ?? title)
+        const size = sizes[id]
+        const scale = size && zoom !== null ? { width: size.width * zoom / dpr, height: size.height * zoom / dpr } :
+          { width: '100%', height: '100%' }
         return <figure key={index + id}>
           <div><div draggable={!!(actions.place || actions.reference)} onDragStart={event => drag(event, image)}
-            style={{ width: zoom * 100 + '%', height: zoom * 100 + '%' }}><MaterialImage id={id} full /></div></div>
+            onLoadCapture={event => {
+              const img = event.target
+              if (img instanceof HTMLImageElement) {
+                setSizes(prev => ({ ...prev, [id]: { width: img.naturalWidth, height: img.naturalHeight } }))
+              }
+            }} style={scale}><MaterialImage id={id} full /></div></div>
           <figcaption>{title} <small>{caption ?? id.slice(-8)}</small>
             <ImageActions image={image} actions={actions} close={close} />
           </figcaption>

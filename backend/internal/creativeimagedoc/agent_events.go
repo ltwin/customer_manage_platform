@@ -247,6 +247,10 @@ func authorizedIntent(ctx context.Context, tx store.TxAccountScope, s RunStep, r
 	if region != "" {
 		fp = digest(fp, region)
 	}
+	return checkActionIntent(ctx, tx, s, fp, effects)
+}
+
+func checkActionIntent(ctx context.Context, tx store.TxAccountScope, s RunStep, fp string, effects []string) (string, error) {
 	blocked, err := tx.Exists(ctx, "creative_image_actions", `document_id=$2 AND (agent_intent=$3 OR agent_effects && $4::text[]) AND (
  SELECT e.kind FROM creative_image_collaboration_events e
  WHERE e.account_id=$1 AND e.document_id=$2 AND creative_image_actions.action_id=ANY(e.target_action_ids)

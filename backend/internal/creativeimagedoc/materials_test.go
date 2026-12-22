@@ -543,41 +543,38 @@ func TestMaterialDerivativeAndSourceChange(t *testing.T) {
 	}
 }
 
+func TestMaterialCardOnlyDerivative(t *testing.T) {
+	t.Setenv("CREATIVE_IMAGE_MATERIALS", "1")
+	ctx := t.Context()
+	r := setupReplay(t)
+	doc := r.doc(t)
+	a, b, c := savedImage(t, r), savedImage(t, r), savedImage(t, r)
+	cardID, saveCard := materialCardWriter(t, r)
+	card := saveCard(a, b)
+	matDo(t, r, matCommand(t, doc, 0, 1, c), 2)
+	if _, err := r.db.Exec("DELETE FROM creative_assets WHERE id=$1", b.Source.AssetID); err != nil {
+		t.Fatal(err)
+	}
+	yes := true
+	patch := MaterialPatch{Intent: "replace", EntryID: c.EntryID, RevisionID: b.RevisionID, AsDerivative: &yes}
+	if _, err := creativedocument.Command(WithReader(ctx, "composite-v1"), r.scope, matCommand(t, doc, 2, 0, patch)); err == nil {
+		t.Fatal("unverified view")
+	}
+	patch.Source = &MaterialSource{Kind: "character_view", CardRevisionID: card, AssetID: cardID, ViewIndex: 2, View: "detail"}
+	matDo(t, r, matCommand(t, doc, 2, 0, patch), 3)
+	got := readSet(t, r, doc, 3)[c.EntryID]
+	if got.DerivedFrom != *c.RevisionID || got.RevisionID != *b.RevisionID || *got.Source != *c.Source {
+		t.Fatal(got)
+	}
+}
+
 func TestMaterialCardVersionAndAccounts(t *testing.T) {
 	t.Setenv("CREATIVE_IMAGE_MATERIALS", "1")
 	ctx := t.Context()
 	r := setupReplay(t)
 	doc, other := r.doc(t), r.doc(t)
 	a, b, c := savedImage(t, r), savedImage(t, r), savedImage(t, r)
-	reference := savedImage(t, r)
-	cardID := "ccas_" + uuid.NewString()
-	base := ""
-	saveCard := func(front, detail MaterialPatch) string {
-		t.Helper()
-		var id string
-		err := r.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-			if err := tx.RequireCreativeCapability(ctx, "manual_write"); err != nil {
-				return err
-			}
-			card := creativecontent.CharacterPayload{Name: "机械剑", Appearance: "左手剑", Sources: []creativecontent.CharacterSource{{ContentRevisionID: *reference.RevisionID}}, Views: []creativecontent.CharacterView{
-				{View: "detail", ContentRevisionID: *front.RevisionID}, {View: "detail", ContentRevisionID: *detail.RevisionID},
-			}}
-			_, err := creativecontent.WriteCharacterAndRetain(ctx, tx, card, base, func(rev creativecontent.Revision) error {
-				id = rev.ID
-				if base != "" {
-					_, err := tx.Update(ctx, "creative_assets", "content_revision_id=$2,revision=revision+1", "id=$3", rev.ID, cardID)
-					return err
-				}
-				base = rev.ContentID
-				return tx.Insert(ctx, "creative_assets", []string{"id", "kind", "title", "normalized_title", "content_id", "content_revision_id"}, cardID, rev.Kind, "机械剑", "机械剑", rev.ContentID, rev.ID)
-			})
-			return err
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return id
-	}
+	cardID, saveCard := materialCardWriter(t, r)
 	card := saveCard(a, b)
 	item := b
 	item.Source = &MaterialSource{Kind: "character_view", CardRevisionID: card, AssetID: cardID, ViewIndex: 2, View: "detail"}
@@ -693,4 +690,38 @@ func TestMaterialMixedRunDecision(t *testing.T) {
 	if err = json.Unmarshal(raw, &fields); err != nil || !slices.Equal(fields[MaterialUnit], []string{a.EntryID}) || !slices.Contains(fields[reviewUnit], "name") {
 		t.Fatal("incomplete evidence", string(raw), err)
 	}
+}
+
+func materialCardWriter(t *testing.T, r replay) (string, func(MaterialPatch, MaterialPatch) string) {
+	ctx := t.Context()
+	reference := savedImage(t, r)
+	cardID := "ccas_" + uuid.NewString()
+	base := ""
+	saveCard := func(front, detail MaterialPatch) string {
+		t.Helper()
+		var id string
+		err := r.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+			if err := tx.RequireCreativeCapability(ctx, "manual_write"); err != nil {
+				return err
+			}
+			card := creativecontent.CharacterPayload{Name: "机械剑", Appearance: "左手剑", Sources: []creativecontent.CharacterSource{{ContentRevisionID: *reference.RevisionID}}, Views: []creativecontent.CharacterView{
+				{View: "detail", ContentRevisionID: *front.RevisionID}, {View: "detail", ContentRevisionID: *detail.RevisionID},
+			}}
+			_, err := creativecontent.WriteCharacterAndRetain(ctx, tx, card, base, func(rev creativecontent.Revision) error {
+				id = rev.ID
+				if base != "" {
+					_, err := tx.Update(ctx, "creative_assets", "content_revision_id=$2,revision=revision+1", "id=$3", rev.ID, cardID)
+					return err
+				}
+				base = rev.ContentID
+				return tx.Insert(ctx, "creative_assets", []string{"id", "kind", "title", "normalized_title", "content_id", "content_revision_id"}, cardID, rev.Kind, "机械剑", "机械剑", rev.ContentID, rev.ID)
+			})
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	return cardID, saveCard
 }

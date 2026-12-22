@@ -118,9 +118,11 @@ func (p MaterialPatch) merge(ms Materials, batch bool) (Material, error) {
 			return m, creativeops.ErrValidation
 		}
 	case p.AsDerivative != nil:
-		if !*p.AsDerivative || *p.RevisionID == m.RevisionID || p.Source != nil {
+		if !*p.AsDerivative || *p.RevisionID == m.RevisionID {
 			return m, creativeops.ErrValidation
 		}
+		// The incoming source proves this particular image (including one
+		// card view). Keep the entry's original source for future comparisons.
 		if m.DerivedFrom == "" {
 			m.DerivedFrom = m.RevisionID
 		}

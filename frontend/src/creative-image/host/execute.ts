@@ -128,7 +128,8 @@ export async function executeJob(account: string, canvas: string, job: ImageJob,
   const state = decodeRunImage(view.view.image)
   if (job.kind === 'get_image_selection') return fetchSelection(account, job, state, signal)
   const roots = collectManifestRootIDs(state)
-  if (job.input.selection) roots.add(str(object(job.input.selection).manifest_root_id))
+  const sharedInput = job.input.reference_selection ?? job.input.selection
+  if (sharedInput) roots.add(str(object(sharedInput).manifest_root_id))
   await ready()
   const manifests = new Map(Object.entries(await batchGetImageManifests([...roots], signal)))
   for (const id of roots) check(manifests.has(id))

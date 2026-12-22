@@ -311,6 +311,26 @@ try {
   await page.locator('.im-mat-version').first().getByText('对比',{exact:true}).click()
   await page.locator('.im-mat-views img').nth(1).waitFor()
   await screenshot('04-compare')
+  await page.locator('.im-mat-compare').getByRole('button',{name:'100%'}).click()
+  await page.waitForFunction(() => {
+    const images = [...document.querySelectorAll('.im-mat-views img')]
+    return images.length >= 2 && images.every(img => img.naturalWidth > 0 &&
+      Math.abs(img.getBoundingClientRect().width * devicePixelRatio - img.naturalWidth) < 1)
+  })
+  await screenshot('13-original-pixels')
+  // Geometry only. Supply an isolated 8K intrinsic size without fetching
+  // a real photograph or allocating an 8K document render.
+  await page.locator('.im-mat-views img').first().evaluate(async img => {
+    img.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="8192" height="4608"><rect width="8192" height="4608" fill="#333"/></svg>')
+    await img.decode()
+  })
+  await page.waitForFunction(() => {
+    const view = document.querySelector('.im-mat-views figure > div')
+    const img = view?.querySelector('img')
+    return img && img.naturalWidth === 8192 && Math.abs(img.getBoundingClientRect().width * devicePixelRatio - 8192) < 1 &&
+      view.scrollWidth > view.clientWidth
+  })
+  await click('适应')
   await click('关闭原图')
   await revise()
   await page.locator('.im-mat-version').first().getByText('采用新版',{exact:true}).click()
@@ -461,6 +481,11 @@ try {
   await page.getByRole('tab',{ name:'工程素材' }).click()
   await dropOnImage(projectPick, .5,.5)
   await cancelPlacement()
+  await click('置入图片')
+  await page.getByRole('tab',{ name:'设定图' }).click()
+  const viewPick = page.getByRole('listbox',{name:'设定图'}).getByRole('option').first()
+  await viewPick.click()
+  await cancelPlacement()
   await click('工程素材')
   await click('查看原图 · 剑柄 · 战损版')
   await page.locator('.im-mat-views img').waitFor()
@@ -510,6 +535,19 @@ try {
   await refs.filter({hasText:'机械剑 · 原版'}).waitFor()
   assert.equal(await refs.count(),3)
   await screenshot('11-narrow-assistant')
+  await click('工程素材')
+  await click('工程')
+  await click('编辑 剑柄 · 战损版')
+  const notes = page.getByLabel('描述',{exact:true})
+  await notes.fill('保留三枚铜环，第三枚有缺口')
+  await click('引用 剑柄 · 战损版')
+  await notes.waitFor({state:'hidden'})
+  await click('工程素材')
+  await notes.waitFor()
+  assert.equal(await notes.inputValue(),'保留三枚铜环，第三枚有缺口')
+  await button('保存信息').waitFor()
+  await page.locator('.im-mat-detail .im-mat-picture img').first().waitFor()
+  await screenshot('14-draft-restored')
   assert.deepEqual((await state()).image, after.image)
   // The main workspace library also exposes image cards via its native drag.
   await page.setViewportSize({ width:1440,height:900 })

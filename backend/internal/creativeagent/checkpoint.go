@@ -86,6 +86,18 @@ func (c *runCheckpoint) matchOlderRegistry(want string) error {
 	before, legacy, images, full := h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas, h.fullAdjustmentSchemas
 	prior, position, reset := h.priorBrushSchemas, h.prePositionSchemas, h.preResetSchemas
 	selection := h.preSelectionSchemas
+	if h.materialTools && !h.previousMaterialSchema {
+		h.previousMaterialSchema = true
+		got, err := registryDigest(h)
+		if err == nil && got == want {
+			c.registryDigest = got
+			return nil
+		}
+		h.previousMaterialSchema = false
+		if err != nil {
+			return err
+		}
+	}
 	h.preSelectionSchemas = true
 	for _, version := range []struct{ positioning, priorBrush, full, legacy, absent, reset bool }{
 		{positioning: true, reset: true},

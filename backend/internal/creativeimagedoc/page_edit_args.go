@@ -19,6 +19,7 @@ type pageOp struct {
 	Discard       bool     `json:"discard_pixels"`
 	FromSelection bool     `json:"from_selection"`
 	Content       string   `json:"content_revision_id"`
+	MaterialEntry string   `json:"material_entry,omitempty"`
 	OutputID      string   `json:"output_id"`
 	Width         int      `json:"width"`
 	Height        int      `json:"height"`
@@ -136,6 +137,9 @@ func (o *pageOp) encode(raw json.RawMessage) (json.RawMessage, error) {
 	if o.OutputID != "" {
 		m["output_id"], _ = json.Marshal(o.OutputID)
 		if o.Op == "place" {
+			if o.MaterialEntry != "" {
+				m["material_entry"], _ = json.Marshal(o.MaterialEntry)
+			}
 			m["width"], _ = json.Marshal(o.Width)
 			m["height"], _ = json.Marshal(o.Height)
 		}

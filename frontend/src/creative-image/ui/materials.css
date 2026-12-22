@@ -91,7 +91,9 @@
 .im-mat-compare header strong { margin-right: auto; }
 .im-mat-views { display: flex; flex: 1; gap: 1px; min-height: 0; }
 .im-mat-views figure { flex: 1; margin: 0; min-width: 0; display: flex; flex-direction: column; }
-.im-mat-views figure > div { flex: 1; overflow: auto; min-height: 0; }
+.im-mat-views figure > div { flex: 1; overflow: auto; min-height: 0; display: flex; }
+.im-mat-views figure > div > div { flex: none; margin: auto; }
+.im-mat-compare header button[aria-pressed=true] { background: var(--s3); color: var(--fg); }
 .im-mat-views figcaption { padding: 10px; text-align: center; overflow-wrap: anywhere; }
 .cc-agent-image-chips:not(:empty) { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
 .cc-agent-image-chips button { background: var(--s3, #252527); color: var(--fg, #eee); font-size: 11px; }

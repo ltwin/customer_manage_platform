@@ -166,7 +166,7 @@ func (j *pageJob) prepare(ctx context.Context, tx store.TxAccountScope) (string,
 	}
 	switch j.Kind {
 	case selectionTool:
-		if cur.Revision != j.Revision {
+		if !samePicture(cur, j.Revision) {
 			return "", ErrResolutionStale
 		}
 		j.PagePlan, err = prepareSelection(ctx, tx, j.PageRequest)

@@ -101,7 +101,7 @@ async function select(ctx: RunEditContext, r: Render, op: Input) {
     cmd = await maskCommand(r, l.mask.manifest_root_id, l.offset_x, l.offset_y,
       l.mask.default_fill === 'white' ? 255 : 0, mode(op.mode))
   } else if (op.shape === 'shared') {
-    const shared = object(r.job.input.selection)
+    const shared = object(r.job.input.reference_selection ?? r.job.input.selection)
     check(str(op.input_id) === shared.input_id)
     cmd = await maskCommand(r, str(shared.manifest_root_id), 0, 0, 0, mode(op.mode))
   } else if (op.shape === 'undo' || op.shape === 'redo') {

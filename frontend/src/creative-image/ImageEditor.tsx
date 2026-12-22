@@ -872,12 +872,13 @@ export default function ImageEditor({
     ? materialBasket.choices : [], [materialBasket, account, documentID])
   const directory = sessionSnap?.base?.image.composition?.materials
   useLayoutEffect(() => {
-    // If a panel or the assistant just added this exact batch, retire the
-    // basket. Never filter out a single failed position behind the artist's back.
+    // Retire only the exact uses that were saved. The assistant may
+    // have been asked for a subset while the artist kept adding choices.
     if (sessionSnap?.documentID !== documentID || !directory || !chosenMaterials.length) return
-    const pending = chosenMaterials.filter(c => c.kind === 'candidate')
-    if (pending.length && pending.every(c => directory[c.entry_id]?.content_revision_id === c.content_revision_id)) {
-      setBasket(current => current && { ...current, choices: current.choices.filter(c => !pending.includes(c)) })
+    const remaining = chosenMaterials.filter(c =>
+      c.kind !== 'candidate' || directory[c.entry_id]?.content_revision_id !== c.content_revision_id)
+    if (remaining.length !== chosenMaterials.length) {
+      setBasket(current => current?.choices === chosenMaterials ? { ...current, choices: remaining } : current)
     }
   }, [directory, chosenMaterials, sessionSnap?.documentID, documentID])
   useImageComposer(composer, sessionRef, poolRef, sessionSnap, canvasID, nodeID, selectedIDs,
@@ -6229,7 +6230,7 @@ export default function ImageEditor({
       )}
 
       {placeOpen && (
-        <PlaceImageDialog
+        <PlaceImageDialog canvasID={canvasID}
           canvasNodes={canvasNodes}
           materials={sessionSnap?.base?.image.composition?.materials}
           busy={Boolean(busyAction)}

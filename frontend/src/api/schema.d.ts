@@ -4984,9 +4984,9 @@ export interface components {
                 materials_version?: 1;
                 /** @description 配合 materials_version 使用。有目录时必传该单元修订，无目录时省略。 */
                 materials_revision?: components["schemas"]["CreativeRevision"];
-                /** @description 按本条消息勾选位置保序。同图允许多次使用，不作为模型的默认图片附件。 */
+                /** @description 按本条消息勾选位置保序。同图允许多次使用，不作为模型的默认图片附件。恢复草稿保留消息的移除选择，部分收录按条目与图片修订逐项核对。 */
                 material_selection?: components["schemas"]["CreativeImageMaterialSelection"][];
-                /** @description 仅与 selection_bounds 一起发送。发送页和本轮本地选区快照的随机标识，助手需要精确范围时由原页面提供，模型不可见。 */
+                /** @description 仅与 selection_bounds 一起发送。发送页和本轮本地选区快照的随机标识，助手需要精确范围时由原页面提供，模型不可见。D1 中仅目录前进不使画面选区失效。参考轮廓按操作显式载入，持续限改沿用原边界。 */
                 selection_snapshot?: string;
                 selection_input_id?: string;
                 /** @description 由冲突面板传入。仅允许解释或申请代办该冲突，不能用普通图像编辑代替。 */
@@ -8666,7 +8666,7 @@ export interface components {
             source?: components["schemas"]["CreativeImageMaterialSource"];
             readonly derived_from?: string;
         };
-        /** @description 新增传名称、图片版本和实际来源。替换仅传改动项，省略保留，空串清描述。衍生版沿用原来源。 */
+        /** @description 新增传名称、图片版本和实际来源。替换仅传改动项，省略保留，空串清描述。as_derivative 为 true 时，入参 source 用来验证本次选取的图片或卡视图，保存时保持旧条目的来源与基准。 */
         CreativeImageMaterialPatch: {
             /** Format: uuid */
             entry_id: string;

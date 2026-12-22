@@ -1,12 +1,11 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Check, ChevronRight, FolderOpen, ImagePlus, Maximize2, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react'
-import { blank } from '../../creative-canvas/assets/query.ts'
-import { useAssetList } from '../../creative-canvas/assets/useLibrary.ts'
+import { useMaterialCandidates } from './useMaterialCandidates.ts'
 import type { CanvasNode, Content } from '../../creative-canvas/editor/api.ts'
 import { imageReference, startImageDrag } from '../../creative-canvas/editor/imageTransfer.ts'
 import { ApiError } from '../../api/transport.ts'
 import type { ImageDocument, MaterialChoice, MaterialOperation, MaterialPatch, ProjectMaterial } from '../api.ts'
-import { addImages, checkSource, choiceKey, chooseImage, fromAsset, fromNode, matchesMaterial, MATERIAL_UNIT,
+import { addImages, checkSource, choiceKey, chooseImage, matchesMaterial, MATERIAL_UNIT,
   projectChoice, sourceLabel, type Pickable } from '../state/materials.ts'
 import type { ImageSession } from '../state/session.ts'
 import { ImageActions, MaterialImage, MaterialViewer, type MaterialActions, type ViewImage } from './MaterialViewer.tsx'
@@ -25,7 +24,7 @@ type Props = {
   close: () => void
 }
 
-type Inspector = { id: string; data: ProjectMaterial; rev?: string; drafting?: boolean }
+type Inspector = { id: string; data: ProjectMaterial; rev?: string; draft?: Pick<ProjectMaterial, 'name' | 'description'> }
 type Tab = 'project' | 'canvas' | 'assets' | 'cards'
 
 function position(error: unknown) {
@@ -78,7 +77,6 @@ function MaterialRow({ item, actions, position, failed, inspect, preview, toggle
 export function MaterialDrawer({ document: doc, session, nodes, canvas, width, choices, select, readOnly, close, actions }: Props) {
   const [tab, setTab] = useState<Tab>('project')
   const [query, setQuery] = useState('')
-  const [refresh, setRefresh] = useState(0)
   const [selectedItem, edit] = useState<Inspector>()
   const [replace, setReplace] = useState<'replace' | 'derive'>()
   const [zoom, setZoom] = useState<ViewImage[]>([])
@@ -89,22 +87,17 @@ export function MaterialDrawer({ document: doc, session, nodes, canvas, width, c
   const choicesRef = useRef(choices)
   useEffect(() => { choicesRef.current = choices }, [choices])
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
-  const text = useDeferredValue(query)
-  const params = useMemo(() => ({ ...blank(), kind: tab === 'assets' ? 'image' as const : 'character' as const, q: text.trim() }), [tab, text])
-  const library = tab === 'assets' || tab === 'cards'
-  const list = useAssetList(params, refresh, library && !!width)
+  const { candidates, text, library, reload, loading, error: listError, next } =
+    useMaterialCandidates(tab, query, canvas, nodes, !!width)
   const items = doc.image.composition?.materials ?? {}
   const revision = doc.unit_revs[MATERIAL_UNIT]
   // A read-only inspector follows undo and changes from another tab. As soon
   // as someone starts typing or picking a replacement, pin that edit's base.
   const current = selectedItem && items[selectedItem.id]
-  const editing = current && !selectedItem.drafting && !replace
+  const editing = current && !selectedItem.draft && !replace
     ? { ...selectedItem, data: current, rev: revision } : selectedItem
   const filtered = Object.entries(items).filter(([, m]) => matchesMaterial(m, text))
     .sort((a, b) => a[1].name.localeCompare(b[1].name, 'zh') || a[0].localeCompare(b[0]))
-  const candidates = useMemo(() => library ? (list.page?.items ?? []).flatMap(fromAsset) :
-    tab === 'canvas' ? nodes.flatMap(n => fromNode(canvas, n)).filter(m => matchesMaterial(m, text)) : [],
-    [library, list.page, nodes, canvas, tab, text])
   const frozen = choices.filter(c => c.kind === 'candidate')
   const retry = session.unconfirmedMaterial
   const locked = readOnly || busy || !!retry || !doc.image_materials_enabled
@@ -173,7 +166,7 @@ export function MaterialDrawer({ document: doc, session, nodes, canvas, width, c
   }
   function choose(m: Pickable) {
     if (!replace) toggle(chooseImage(m))
-    else if (replace === 'derive') update({ content_revision_id: m.content_revision_id, as_derivative: true }, '采用衍生图')
+    else if (replace === 'derive') update({ content_revision_id: m.content_revision_id, source: m.source, as_derivative: true }, '采用衍生图')
     else update({ content_revision_id: m.content_revision_id, source: m.source }, '替换工程图片')
   }
   const inspecting = editing && !replace
@@ -209,7 +202,7 @@ export function MaterialDrawer({ document: doc, session, nodes, canvas, width, c
         </button>
       </div>}
       {inspecting ? <InspectorPanel key={editing.id + ':' + editing.rev} actions={actions} item={editing.data} canvas={canvas} nodes={nodes}
-        pin={() => { if (!editing.drafting) edit({ ...editing, drafting: true }) }}
+        draft={editing.draft} pin={draft => edit({ ...editing, draft })}
         locked={locked || !!stale} zoom={setZoom} update={update}
         replace={mode => { edit(editing); setReplace(mode); switchTab('canvas') }}
         remove={() => void commit({ op: 'remove_image_material', entry_id: editing.id }, '移除素材')}
@@ -224,12 +217,12 @@ export function MaterialDrawer({ document: doc, session, nodes, canvas, width, c
             <Search size={14} />
             <input type="search" value={query} placeholder={tab === 'project' ? '按名称或描述查找' : '搜索' + label[tab]}
               aria-label="搜索素材" onChange={e => setQuery(e.target.value)} />
-            {library && <button type="button" title="刷新资产库" onClick={() => setRefresh(n => n + 1)}><RefreshCw size={13} /></button>}
+            {library && <button type="button" title="刷新资产库" onClick={reload}><RefreshCw size={13} /></button>}
           </div>
           {replace && <div className="im-mat-note">{replace === 'derive' ? '以所选图作为手修版，保留原来源。' : '替换当前图片及来源。'}选择前可点缩略图查看。</div>}
           <section className="im-mat-list" aria-label={label[tab] + '图片'}>
-            {library && list.error ? <p className="im-mat-msg">{list.error}</p> :
-              library && list.loading ? <p className="im-mat-note">正在读取…</p> :
+            {listError ? <p className="im-mat-msg">{listError}</p> :
+              loading ? <p className="im-mat-note">正在读取…</p> :
               empty && <div className="im-mat-empty">
                 <FolderOpen size={28} strokeWidth={1.5} />
                 <strong>{query ? '未找到匹配项' : tab === 'project' ? '留一份参考，供下次改稿' : '这里还没有可用图片'}</strong>
@@ -245,8 +238,8 @@ export function MaterialDrawer({ document: doc, session, nodes, canvas, width, c
               return <MaterialRow key={k} item={m} actions={actions} position={picked(k)} failed={failed === k}
                 locked={locked || !!stale} replace={!!replace} preview={() => setZoom([image(m)])} toggle={() => choose(m)} />
             })}
-            {library && list.page?.next_cursor && <button type="button" className="im-mat-more" onClick={() => list.stale ? setRefresh(n => n + 1) : list.loadMore()}
-              disabled={list.more === 'loading'}>{list.stale ? '资产已更新，重新加载' : '加载更多'}</button>}
+            {next && <button type="button" className="im-mat-more" onClick={next.load}
+              disabled={next.busy}>{next.title}</button>}
           </section>
           {!replace && <footer>
             {!!choices.length && <>
@@ -275,16 +268,16 @@ export function MaterialDrawer({ document: doc, session, nodes, canvas, width, c
   )
 }
 
-function InspectorPanel({ item, locked, zoom, update, remove, replace, collect, canvas, nodes, pin, actions }: {
+function InspectorPanel({ item, locked, zoom, update, remove, replace, collect, canvas, nodes, pin, draft, actions }: {
   actions: MaterialActions
-  pin: () => void
+  draft?: Inspector['draft']
+  pin: (draft: Inspector['draft']) => void
   item: ProjectMaterial; canvas: string; nodes: readonly CanvasNode[]
   locked: boolean; zoom: (images: ViewImage[]) => void
   update: (patch: Omit<MaterialPatch, 'intent'|'entry_id'>, label: string) => void
   remove: () => void; replace: (mode: 'replace' | 'derive') => void; collect: (item: Pickable) => void
 }) {
-  const [name, setName] = useState(item.name)
-  const [description, setDescription] = useState(item.description)
+  const { name, description } = draft ?? item
   const [options, setOptions] = useState<Pickable[]>([])
   const [status, setStatus] = useState('')
   const controller = useRef<AbortController | null>(null)
@@ -321,9 +314,9 @@ function InspectorPanel({ item, locked, zoom, update, remove, replace, collect, 
       {item.derived_from && <button type="button" onClick={() => zoom([image(item, '工程手修版'), { id: item.derived_from!, title: '来源基准', name: item.name + ' · 来源基准' }])}>
         对比来源基准 {item.derived_from.slice(-8)}
       </button>}
-      <label>工程名称<input aria-label="工程名称" value={name} maxLength={200} readOnly={locked} onChange={e => { pin(); setName(e.target.value) }} /></label>
+      <label>工程名称<input aria-label="工程名称" value={name} maxLength={200} readOnly={locked} onChange={e => pin({ name: e.target.value, description })} /></label>
       <label>描述<textarea aria-label="描述" rows={3} value={description} maxLength={2000} placeholder="版本、细节或用途（可选）" readOnly={locked}
-        onChange={e => { pin(); setDescription(e.target.value) }} /></label>
+        onChange={e => pin({ name, description: e.target.value })} /></label>
       {dirty && <button type="button" className="im-mat-primary" disabled={!name.trim() || locked}
         onClick={() => update({ ...(name.trim() !== item.name && { name: name.trim() }),
           ...(description !== item.description && { description }) }, '更新素材信息')}>保存信息</button>}

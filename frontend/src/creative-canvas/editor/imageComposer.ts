@@ -96,12 +96,21 @@ export function confirmedImageContext(
 export async function refreshQueuedImage(
   session: InputSession & Pick<ImageSession, 'refreshForQueue'>,
   queued: ImageContext, signal: AbortSignal,
+  // Supplied by the image editor so the canvas bundle never imports pixel code.
+  samePicture?: (revision: string) => boolean,
 ): Promise<ImageContext> {
   if (session.snapshot().documentID !== queued.document_id)
     throw new Error('请打开这条消息原来的图像文档')
   await confirmedImageContext(session, [], 'image', signal)
   await session.refreshForQueue(signal)
   const current = await confirmedImageContext(session, queued.layer_ids, queued.target, signal)
+  const base = session.snapshot().base
+  if (base && queued.materials_version === 1 && current.revision !== queued.revision &&
+      !queued.selection_input_id && !queued.resolution_id &&
+      (!queued.material_selection || queued.materials_revision === base.unit_revs['cg:materials']) &&
+      (!queued.selection_snapshot && !queued.selection_bounds || samePicture?.(queued.revision))) {
+    return { ...queued, revision: current.revision, materials_revision: base.unit_revs['cg:materials'] }
+  }
   if (queued.selection_snapshot || queued.selection_input_id || queued.resolution_id || queued.material_selection) {
     if (current.revision !== queued.revision)
       throw new Error(queued.material_selection ? '工程已更新，请核对发送时的素材后再试' : '图像已更新，请重新确认选区或冲突范围')

@@ -339,7 +339,7 @@ func (j *pageJob) adopt(ctx context.Context, tx store.TxAccountScope, result jso
 	var out any
 	switch j.Kind {
 	case selectionTool:
-		if cur.Revision != j.Revision {
+		if !samePicture(cur, j.Revision) {
 			return nil, ErrResolutionStale
 		}
 		return j.adoptSelection(ctx, tx, result)

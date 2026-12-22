@@ -93,7 +93,7 @@ func CreateEditInput(ctx context.Context, scope store.AccountScope, c creativeop
 		if err = state.checkReader(ctx); err != nil {
 			return creativeops.Outcome{}, err
 		}
-		if cur.Revision != int64(in.Revision) || !in.matches(state) {
+		if !samePicture(cur, int64(in.Revision)) || !in.matches(state) {
 			return creativeops.Outcome{}, creativecanvas.ErrVersionConflict
 		}
 		return in.stage(ctx, tx, projectID)

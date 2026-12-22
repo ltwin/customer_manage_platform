@@ -22,7 +22,7 @@ func (sc TxAccountScope) ClaimImageJob(ctx context.Context, canvas, doc string, 
  WHERE j.account_id=$1 AND ($2::text='' OR j.canvas_id=$2) AND j.kind=ANY($4::text[])
  AND (j.kind<>'get_image_selection' OR split_part(j.input->>'selection_snapshot',':',1)=$5)
  AND (j.kind<>'inspect_image' OR j.input->>'view' IS DISTINCT FROM 'selection' OR 'get_image_selection'=ANY($4::text[]))
- AND ($8::boolean OR (NOT (src.unit_revs ? 'cg:materials') AND (j.kind IN ('inspect_image','get_image_selection','export_image') OR NOT (d.unit_revs ? 'cg:materials'))))
+ AND ($8::boolean OR (NOT (j.input ? 'reference_selection') AND NOT (src.unit_revs ? 'cg:materials') AND (j.kind IN ('inspect_image','get_image_selection','export_image') OR NOT (d.unit_revs ? 'cg:materials'))))
  AND ($7::boolean OR NOT (j.expected @> '{"RequiresPositioning":true}'::jsonb))
  AND (j.state='queued' OR (j.state='running' AND j.lease_until<=clock_timestamp()))
  AND j.deadline_at>clock_timestamp() AND p.archived_at IS NULL AND d.trashed_at IS NULL

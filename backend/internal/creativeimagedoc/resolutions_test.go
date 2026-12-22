@@ -138,6 +138,39 @@ func TestResolutionInsertionReapply(t *testing.T) {
 	}
 }
 
+func TestSampledStrokeProtectsEarlierWriteInSameRun(t *testing.T) {
+	p := runPlan{}
+	p.RunID = "r"
+	first := store.ImageEventRow{ID: "first", Kind: "edit", Revision: 2, Run: "r", Actor: "agent", Changed: []string{decisionUnit}, FieldWrites: map[string][]string{decisionUnit: {"opacity"}}}
+	second := first
+	second.ID, second.Revision = "second", 3
+	p.events = []store.ImageEventRow{first, {Kind: "protection", Revision: 2, Actor: "photographer", Layer: "B", Face: "image", Sampled: true}, second}
+	p.projectEntries(DocumentState{}, []int64{2, 3})
+	if p.UndoAll != nil || len(p.Entries) != 2 || p.Entries[0].Blocked == nil || p.Entries[0].Blocked.Reason != "changed_by_others" {
+		t.Fatal("a later edit hid the sampled colour", p.Entries)
+	}
+	if _, err := p.selectEntries(p.keys(false), "revert"); err == nil {
+		t.Fatal("group undo bypassed a protected stroke")
+	}
+	if _, err := p.selectEntries([]string{p.Entries[1].Key}, "revert"); err != nil {
+		t.Fatal("the later write alone must be reversible", err)
+	}
+}
+
+func TestSampledStrokeDirectoryWindow(t *testing.T) {
+	deps := strokeDependencies{sampled: true}
+	event := store.ImageEventRow{ID: "added", Kind: "edit", Changed: []string{MaterialUnit}, FieldWrites: map[string][]string{MaterialUnit: {"one"}}, Seq: 5, Revision: 3}
+	if !deps.validInterval([]store.ImageEventRow{event}, 4, 5, 2, 3) {
+		t.Fatal("pure directory change blocked sampled stroke")
+	}
+	for _, unit := range []string{"layers", "layer:b:pixels", "*"} {
+		event.Changed = []string{unit}
+		if deps.validInterval([]store.ImageEventRow{event}, 4, 5, 2, 3) {
+			t.Fatalf("sampled stroke crossed %s", unit)
+		}
+	}
+}
+
 func TestResolutionWindow(t *testing.T) {
 	deps := strokeDependencies{face: decisionUnit + ":pixels", units: map[string]bool{"canvas": true, "layers": true, decisionUnit: true, decisionUnit + ":pixels": true, "layer:parent": true}}
 	const other = "layer:targetB:pixels"

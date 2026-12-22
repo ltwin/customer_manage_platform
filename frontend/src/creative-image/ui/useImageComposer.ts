@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, type RefObject } from 'react'
 import { confirmedImageContext, refreshQueuedImage, type ImageComposer } from '../../creative-canvas/editor/imageComposer.ts'
+import { pictureRevision } from '../state/apply.ts'
 import { selectionSummary } from '../host/input.ts'
 import { readSelectionSnapshot, rememberSelection } from '../../creative-canvas/editor/selectionSnapshots.ts'
 import type { ImageSession, ImageSessionSnapshot } from '../state/session.ts'
@@ -47,10 +48,17 @@ export function useImageComposer(
           ({ id, name, kind, parent_id, order: -order, hasMask: !!mask })),
       }),
       async refresh(queued, signal) {
-        const context = await refreshQueuedImage(session, queued, signal)
-        if (!context.materials_version && context.selection_snapshot && !readSelectionSnapshot(context.selection_snapshot,
-          { account, document, canvasID, nodeID, revision: context.revision })) {
-          throw new Error('发送时的选区已失效，请重新框选后发送')
+        const context = await refreshQueuedImage(session, queued, signal, revision => {
+          const doc = session.snapshot().base
+          return !!doc && BigInt(revision) >= BigInt(pictureRevision(doc)) && BigInt(revision) <= BigInt(doc.revision)
+        })
+        if (context.selection_snapshot && (!context.materials_version || context.revision !== queued.revision)) {
+          const source = { account, document, canvasID, nodeID, revision: queued.revision }
+          const frozen = readSelectionSnapshot(context.selection_snapshot, source)
+          if (!frozen) throw new Error('发送时的选区已失效，请重新框选后发送')
+          if (context.revision !== queued.revision) {
+            context.selection_snapshot = rememberSelection({ ...source, revision: context.revision }, frozen)
+          }
         }
         return context
       },

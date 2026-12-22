@@ -301,7 +301,12 @@ func (b agentBatch) commit(ctx context.Context, tx store.TxAccountScope, s RunSt
 	if err != nil {
 		return out, err
 	}
-	intent, err := authorizedIntent(ctx, tx, s, b.RangeKey, b.Effects)
+	var intent string
+	if materialOp(b.Ops) {
+		intent, err = materialIntent(ctx, tx, s, b.Ops[0])
+	} else {
+		intent, err = authorizedIntent(ctx, tx, s, b.RangeKey, b.Effects)
+	}
 	if err != nil {
 		return out, err
 	}

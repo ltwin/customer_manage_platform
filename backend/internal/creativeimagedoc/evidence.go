@@ -126,9 +126,7 @@ func (in evidenceInput) stage(ctx context.Context, tx store.TxAccountScope, stag
 		return creativeops.Outcome{}, err
 	}
 	if locked.revision != int64(in.Revision) {
-		if in.SampleRevision != nil {
-			return creativeops.Outcome{}, ErrResolutionStale
-		}
+		locked.deps.sampled = in.SampleRevision != nil
 		if err = locked.deps.verify(ctx, tx, in.DocumentID, int64(in.Revision), locked.revision, -1, seq); err != nil {
 			return creativeops.Outcome{}, err
 		}
@@ -175,9 +173,10 @@ func (in protectionInput) recheck(ctx context.Context, tx store.TxAccountScope, 
 	if err != nil {
 		return err
 	}
-	if (!write && rev != int64(in.Revision)) || rev > head || base >= seq || sampled != nil {
+	if (!write && rev != int64(in.Revision)) || rev > head || base >= seq {
 		return ErrResolutionStale
 	}
+	deps.sampled = sampled != nil
 	if err = deps.verify(ctx, tx, in.DocumentID, rev, head, base, seq-1); err != nil {
 		return err
 	}

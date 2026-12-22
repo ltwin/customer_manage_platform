@@ -142,6 +142,7 @@ type AgentMaterialPage struct {
 }
 
 type materialEvidence struct {
+	DetailImage  string             `json:"detail_image,omitempty"`
 	Entries      []string           `json:"entries"`
 	Candidate    *materialCandidate `json:"candidate,omitempty"`
 	PreviewEntry string             `json:"preview_entry,omitempty"`
@@ -152,6 +153,9 @@ func (p *AgentMaterialPage) evidence(preview *string) materialEvidence {
 	e := materialEvidence{Candidate: p.Candidate, Library: p.FromLibrary, Entries: []string{}}
 	for _, item := range p.Entries {
 		e.Entries = append(e.Entries, item.EntryID)
+		if item.RevisionID != "" && p.Status != "restricted" {
+			e.DetailImage = item.RevisionID
+		}
 		if preview != nil && *preview == item.RevisionID && p.Candidate == nil {
 			e.PreviewEntry = item.EntryID
 		}

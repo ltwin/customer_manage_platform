@@ -35,6 +35,9 @@ try {
   await page.route('**/fixture', route => route.fulfill({ contentType: 'text/html', body: '<main class="cc-workspace"></main>' }))
   const bounds = { x: 384, y: 256, width: 256, height: 256 }
   await page.route('**/review-tile/*', route => {
+    if (route.request().url().endsWith('/outline')) return route.fulfill({
+      contentType: 'application/octet-stream', body: Buffer.from(encodeLti1Sync(new Uint8Array(256 * 256).fill(255), 256, 256, 'r8')),
+    })
     const fill = route.request().url().endsWith('/now') ? 90 : 180
     const pixels = Uint8Array.from({ length: 256 * 256 * 4 }, (_, i) => i % 4 === 3 ? 255 : fill)
     return route.fulfill({ contentType: 'application/octet-stream', body: Buffer.from(encodeLti1Sync(pixels, 256, 256, 'rgba8')) })
@@ -45,6 +48,9 @@ try {
     if (path.endsWith('/image-jobs')) return send({ jobs: [] })
     if (path.endsWith('/image-jobs/claim')) return send({ job: null })
     if (path.endsWith('/documents/doc/revisions/1')) return send({ revision: '1', view: { image: doc.image } })
+    if (path.endsWith('/documents/doc/revisions') && doc.reloadDirectory) {
+      return send({ reset_required: true, items: [], next_cursor: null })
+    }
     if (path.endsWith('/documents/doc')) return send(doc)
     if (path.endsWith('/documents/other')) return send({
       ...doc, id: 'other', title: '参考稿', image: { ...doc.image, layers: [
@@ -61,7 +67,7 @@ try {
           historyComplete: true, offset_x: 0, offset_y: 0 } })
     }
     if (path.endsWith('/image-manifests/batch-get')) return send({
-      manifests: Object.fromEntries(req.postDataJSON().manifest_ids.map(id => [id, { bounds, pixel_format: 'rgba8',
+      manifests: Object.fromEntries(req.postDataJSON().manifest_ids.map(id => [id, { bounds, pixel_format: id === 'outline' ? 'r8' : 'rgba8',
         tile_edge: 256, tiles: [{ tx: 0, ty: 0, tile_id: id }] }])),
     })
     if (path.endsWith('/image-tiles/read-tickets')) return send({
@@ -82,11 +88,15 @@ try {
       inputs.push(req.postDataJSON().payload)
       return send({ input_id: 'share', expires_at: '2099-01-01T00:00:00Z' })
     }
-    if (path.endsWith('/assets')) return send({ items: [{
+    if (path.endsWith('/assets') && doc.moreAssets && new URL(req.url()).searchParams.get('cursor')) return send({
+      library_revision:'10',items:[{ id:'ca_extra',title:'宝石参考',description:'',kind:'image',content_revision_id:'ccrv_gem',
+        content:{kind:'image',id:'ccrv_gem',payload:{},media:[]} }],
+    })
+    if (path.endsWith('/assets')) return send({ library_revision:'10', ...(doc.moreAssets && {next_cursor:'next'}),items: [{
       id: 'ca_asset', title:'光效参考', description:'', kind:'image', content_revision_id:'ccrv_flare',
-      content:{ kind:'image', id:'ccrv_flare', media:[] },
+      content:{ kind:'image', id:'ccrv_flare', payload:{},media:[] },
     }] })
-    if (path.includes('/content-revisions/')) return send({ kind:'image', id:path.split('/').at(-1), media:[] })
+    if (path.includes('/content-revisions/')) return send({ kind:'image', id:path.split('/').at(-1), payload:{},media:[] })
     if (path.endsWith('/agent/catalog')) return send({
       limits: { attachments: 10, image_preview_count: 8, auto_compact_percent: 80 },
       skills: [], models: [{ model_key: 'text', display_name: '文字模型', available: true, capability: { image_input: !!doc.enableVision } }],
@@ -121,6 +131,8 @@ try {
     const { ImagePlanCard } = await import('/src/creative-canvas/editor/AgentImage.tsx')
     const root = createRoot(document.querySelector('main'))
     const composer = imageComposer()
+    window.prepareD1 = () => composer.getState().editor.prepare(new AbortController().signal)
+    window.refreshD1 = context => composer.getState().editor.refresh(context, new AbortController().signal)
     const props = { documentID: 'doc', canvasID: 'canvas', nodeID: 'node', canvasNodes: [], composer, onClose() {} }
     const imageRunControl = { documentID: 'doc', nodeID: 'node', composer, onRun() {} }
     const canvas = { nodes: ['doc', 'other', 'deleted'].map((document_id, i) => ({
@@ -478,6 +490,83 @@ try {
   await chips.filter({hasText:'光效参考'}).waitFor()
   assert.equal(await page.locator('[data-dragging-image],[data-image-over]').count(),0)
   console.log('direct assistant drops, click, removal, text model guard and immutable inline references passed')
+  // A queued retry remembers both opt-outs, even with an active selection
+  // and basket at the time the server returns a 422.
+  await page.evaluate(() => {
+    const text='排队的整图观察'
+    const item={ id:'excluded', steer:null, hasImage:false, parts:[{kind:'text',text}],
+      draft:{conversation:'c',model:'text',skill:'',text,omitPixels:true,omitMaterials:true},
+      send:{model:'text',segments:[{type:'text',text}],scene:null,
+        image:{document_id:'doc', revision:'2', target:'image', layer_ids:[],materials_version:1,materials_revision:'2'}} }
+    sessionStorage.setItem('creative-agent-queue:local:c',JSON.stringify({items:[item],paused:true}))
+  })
+  doc.moreAssets=true
+  await page.reload()
+  await mount()
+  await page.locator('[data-gpu-mode="webgpu"] [data-layer-id="sky"]').waitFor()
+  await click('置入图片')
+  await page.getByRole('tab',{name:'资产库'}).click()
+  await click('加载更多')
+  await page.getByRole('option',{name:'宝石参考'}).waitFor()
+  await page.getByRole('dialog',{name:'置入图片'}).getByRole('button',{name:'取消'}).click()
+  await click('工程素材')
+  await click('勾选 战损版')
+  await click('收起工程素材')
+  await click('切换助手面板')
+  await viewport.focus()
+  await page.keyboard.press('m')
+  const frame = await viewport.boundingBox()
+  await page.mouse.move(frame.x + frame.width*.35,frame.y + frame.height*.4)
+  await page.mouse.down()
+  await page.mouse.move(frame.x + frame.width*.55,frame.y + frame.height*.6,{steps:5})
+  await page.mouse.up()
+  await ants.waitFor()
+  await click('继续发送')
+  await click('重新确认图像')
+  await page.getByText('排队的整图观察',{exact:true}).first().waitFor()
+  for(const name of ['本条消息不带选区','本条消息不带素材']) assert.equal(await page.getByRole('button',{name}).count(),0)
+  const repeated=await sendHint()
+  assert.ok(!repeated.material_selection && !repeated.selection_bounds && !repeated.selection_snapshot)
+  await page.getByRole('alert').waitFor()
+  const frozen = await page.evaluate(() => window.prepareD1())
+  assert.ok(frozen.selection_snapshot && frozen.material_selection.length===1)
+  delete frozen.material_selection
+  await click('工程素材')
+  await click('清除选择')
+  await click('资产库')
+  await click('选择 光效参考')
+  await click('加载更多')
+  await click('选择 宝石参考')
+  const pair=(await page.evaluate(() => window.prepareD1())).material_selection
+  assert.equal(pair.length,2)
+  doc.reloadDirectory=true
+  doc.revision=doc.unit_revs['cg:materials']='3'
+  doc.image.composition.materials[pair[0].entry_id]={name:'光效参考',description:'',content_revision_id:pair[0].content_revision_id}
+  const rebased = await page.evaluate(context => window.refreshD1(context), frozen)
+  assert.equal(rebased.revision,'3')
+  assert.deepEqual(rebased.selection_bounds,frozen.selection_bounds)
+  assert.ok(rebased.selection_snapshot && rebased.selection_snapshot!==frozen.selection_snapshot)
+  await page.getByRole('button',{name:'添加到工程 · 1'}).waitFor()
+  const remaining=(await page.evaluate(() => window.prepareD1())).material_selection
+  assert.deepEqual(remaining,[pair[1]])
+  // Exercise the actual host and worker. A reference is available to a
+  // later select(shared), but its first undo must restore no active coverage.
+  const ordered = await page.evaluate(async () => {
+    const {executeJob} = await import('/src/creative-image/host/execute.ts')
+    const shared = {input_id:'original',manifest_root_id:'outline',layer_id:'art',face:'image',usage:'reference'}
+    const run = operations => executeJob('local','canvas',{
+      id:'ordered',kind:'edit_image_doc',document_id:'doc',revision:'1',
+      input:{reference_selection:shared,history:[],operations},
+    },new AbortController().signal,()=>false)
+    const load={op:'select',shape:'shared',input_id:'original'}
+    const active=await run([load])
+    const restored=await run([load,{op:'select',shape:'undo'}])
+    return [active.selection,restored.selection ?? null]
+  })
+  assert.deepEqual(ordered[0].bounds,bounds)
+  assert.equal(ordered[1],null)
+  console.log('passive reference loaded at the requested operation and undone in actual job host')
+  console.log('queue exclusions, paged placement, subset adoption and material-only selection refresh passed')
   console.log('image composer, independent material & selection hints, multi-document references, queue recovery and plan passed')
 } finally {
   await browser?.close()

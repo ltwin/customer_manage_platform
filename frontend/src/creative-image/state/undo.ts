@@ -71,6 +71,9 @@ export class OwnUndoStack {
   private selectionSequence = 0
   private selectionGeneration = 0
   private readonly maxDepth: number
+  // One unresolved material receipt per session. Keep the original boundary,
+  // not a copy of the document or of the user's pixel/selection history.
+  private materialBoundary?: { older: Set<string>; cursor: string | null; selection: number }
 
   constructor(maxDepth = 100) {
     this.maxDepth = maxDepth
@@ -81,11 +84,60 @@ export class OwnUndoStack {
   }
 
   get canUndo(): boolean {
-    return this.undoStack.length > 0
+    return this.available('undo')
   }
 
   get canRedo(): boolean {
-    return this.redoStack.length > 0
+    return this.available('redo')
+  }
+
+  private available(direction: HistoryDirection) {
+    const next = this.steps(direction).at(-1)
+    return !!next && !this.materialBoundary?.older.has(next.id)
+  }
+
+  holdMaterialPosition() {
+    this.materialBoundary ??= {
+      older: new Set([...this.undoStack, ...this.redoStack].map(step => step.id)),
+      cursor: this.cursor, selection: this.selectionSequence,
+    }
+  }
+
+  releaseMaterialPosition() { this.materialBoundary = undefined }
+
+  settleMaterial(entry: UndoEntry, revision: number, after: Record<string, string>, undo?: boolean) {
+    const held = this.materialBoundary
+    this.releaseMaterialPosition()
+    const branched = held && (this.selectionSequence > held.selection ||
+      [...this.undoStack, ...this.redoStack].some(step => !held.older.has(step.id)))
+    if (!held || !branched) {
+      if (undo === undefined) this.push(entry)
+      else if (undo) this.recordUndone(entry, revision, after)
+      else this.recordRedone(entry, revision, after)
+      return
+    }
+    this.recordOwnRevision(revision)
+    // New gestures already branched off the original redo chain. Settle the
+    // older receipt below them without branching again or losing their redo.
+    const at = held.cursor === null ? 0 : this.undoStack.findIndex(step => step.id === held.cursor) + 1
+    if (!at && held.cursor !== null) return // trimmed or reset
+    let anchor: string | null
+    if (undo) {
+      if (this.undoStack[at - 1]?.id !== entry.id) return
+      this.undoStack.splice(at - 1, 1)
+      anchor = this.undoStack[at - 2]?.id ?? null
+    } else {
+      this.undoStack.splice(at, 0, {
+        ...entry, confirmedRevision: revision, historyRevision: String(revision),
+        sourceRevision: entry.sourceRevision ?? String(revision),
+        unitRevsBefore: undo === false ? entry.unitRevsAfter : entry.unitRevsBefore, unitRevsAfter: after,
+      })
+      anchor = entry.id
+      if (this.undoStack.length > this.maxDepth) this.forgetSelections(this.undoStack.shift()!.id)
+    }
+    for (const step of [...this.selectionPast, ...this.selectionFuture]) {
+      if (step.at === held.cursor && step.sequence > held.selection) step.at = anchor
+    }
   }
 
   // A skipped pixel result may still be the target of undo or redo. This
@@ -161,7 +213,8 @@ export class OwnUndoStack {
   }
 
   canStepSelection(redo: boolean): boolean {
-    return (redo ? this.selectionFuture : this.selectionPast).at(-1)?.at === this.cursor
+    const step = (redo ? this.selectionFuture : this.selectionPast).at(-1)
+    return !!step && step.at === this.cursor && (!this.materialBoundary || step.sequence > this.materialBoundary.selection)
   }
 
   // Undefined delegates to a document gesture. Null explicitly clears the selection.
@@ -294,6 +347,7 @@ export class OwnUndoStack {
     this.undoStack.length = 0
     this.redoStack.length = 0
     this.ownRevisions.clear()
+    this.releaseMaterialPosition()
   }
 
   // Local history can be projected before the receipt. Retain just the
@@ -358,7 +412,7 @@ export class OwnUndoStack {
   plan(direction: HistoryDirection, head: Readonly<Record<string, string>>,
     actor?: (unit: string, rev: string) => string): UndoDecision {
     const entry = this.steps(direction).at(-1)
-    if (!entry) return { kind: 'empty' }
+    if (!entry || !this.available(direction)) return { kind: 'empty' }
     const [unit = '', extra] = Object.keys(entry.unitRevsAfter)
     const single = !extra && unit.startsWith('layer:') && entry.forwardOps.length === 1 &&
       ['update_layers', 'set_mask_pixels', 'set_layer_pixels'].includes(entry.forwardOps[0]!.op)

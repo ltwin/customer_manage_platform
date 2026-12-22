@@ -91,6 +91,8 @@ func validSelectionHint(raw json.RawMessage) bool {
 
 // AgentSelection is server-only. In particular, never serialize the manifest into a model message.
 type AgentSelection struct {
+	// Derived from the immutable run, deliberately outside legacy lease digests.
+	passive                                          bool
 	DocumentID, Usage, LayerID, Face, ID, ManifestID string
 	Revision                                         int64
 }
@@ -174,11 +176,15 @@ func PrepareAgentContextInTx(ctx context.Context, tx store.TxAccountScope, canva
 	if in.SelectionInputID == "" {
 		return nil, nil
 	}
+	return in.lockSelection(ctx, tx, canvas, state)
+}
+
+func (in AgentContext) lockSelection(ctx context.Context, tx store.TxAccountScope, canvas string, state DocumentState) (*AgentSelection, error) {
 	if len(in.LayerIDs) != 1 {
 		return nil, creativeops.ErrValidation
 	}
-	sel := AgentSelection{DocumentID: in.DocumentID, LayerID: in.LayerIDs[0], Face: in.Target, ID: in.SelectionInputID, Revision: cur.Revision}
-	err = tx.QueryRowForUpdate(ctx, "creative_image_edit_inputs", "manifest_id,usage", `
+	sel := AgentSelection{DocumentID: in.DocumentID, LayerID: in.LayerIDs[0], Face: in.Target, ID: in.SelectionInputID, Revision: int64(in.Revision)}
+	err := tx.QueryRowForUpdate(ctx, "creative_image_edit_inputs", "manifest_id,usage", `
  id=$2 AND document_id=$3 AND canvas_id=$4 AND revision=$5 AND layer_id=$6 AND face=$7
  AND width=$8 AND height=$9 AND run_id IS NULL AND expires_at>clock_timestamp() AND kind='selection'
  AND EXISTS (SELECT 1 FROM creative_nodes n JOIN creative_canvases v ON (v.account_id,v.id)=(n.account_id,n.canvas_id)
@@ -223,19 +229,24 @@ func AgentSelectionInTx(ctx context.Context, tx store.TxAccountScope, runID stri
 		return nil, err
 	}
 	var snapshot struct {
-		Snapshot   string               `json:"selection_snapshot"`
-		DocumentID string               `json:"document_id"`
-		Usage      string               `json:"selection_usage"`
-		ID         string               `json:"selection_input_id"`
-		Revision   creativeops.Revision `json:"revision"`
-		Target     string               `json:"target"`
-		Layers     []string             `json:"layer_ids"`
+		MaterialsVersion int                  `json:"materials_version"`
+		Snapshot         string               `json:"selection_snapshot"`
+		DocumentID       string               `json:"document_id"`
+		Usage            string               `json:"selection_usage"`
+		ID               string               `json:"selection_input_id"`
+		Revision         creativeops.Revision `json:"revision"`
+		Target           string               `json:"target"`
+		Layers           []string             `json:"layer_ids"`
 	}
 	if err = json.Unmarshal(raw, &snapshot); err != nil {
 		return nil, err
 	}
 	if snapshot.Snapshot != "" {
-		return fetchedSelection(ctx, tx, runID, snapshot.DocumentID, snapshot.Snapshot, int64(snapshot.Revision))
+		sel, err := fetchedSelection(ctx, tx, runID, snapshot.DocumentID, snapshot.Snapshot, int64(snapshot.Revision))
+		if sel != nil {
+			sel.passive = snapshot.MaterialsVersion == 1 && sel.Usage == "reference"
+		}
+		return sel, err
 	}
 	if snapshot.ID == "" && snapshot.Usage == "" {
 		return nil, nil

@@ -1,23 +1,23 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useState } from 'react'
 import { FolderOpen, Image as ImageIcon, Layers, Upload, X } from 'lucide-react'
 import type { CanvasNode } from '../../creative-canvas/editor/api.ts'
-import * as api from '../../creative-canvas/editor/api.ts'
+import { useMaterialCandidates } from './useMaterialCandidates.ts'
 import { imageReference, startImageDrag, type ImageReference } from '../../creative-canvas/editor/imageTransfer.ts'
 import type { ProjectMaterial } from '../api.ts'
-import { matchesMaterial } from '../state/materials.ts'
+import { choiceKey, matchesMaterial } from '../state/materials.ts'
 import { droppedImage } from '../state/placement.ts'
-import { MediaFigure } from '../../creative-canvas/editor/MediaView.tsx'
 import { MaterialImage } from './MaterialViewer.tsx'
 
-type PlaceTab = 'local' | 'library' | 'canvas' | 'project'
+type PlaceTab = 'local' | 'assets' | 'canvas' | 'project' | 'cards'
 
 export function PlaceImageDialog({
-  canvasNodes,
+  canvasID, canvasNodes,
   busy,
   materials,
   onPlace,
   onClose,
 }: {
+  canvasID: string
   canvasNodes: readonly CanvasNode[]
   busy: boolean
   materials?: Record<string, ProjectMaterial>
@@ -25,47 +25,19 @@ export function PlaceImageDialog({
   onClose: () => void
 }) {
   const [tab, setTab] = useState<PlaceTab>('local')
-  const [assets, setAssets] = useState<api.Asset[]>([])
-  const [loadingAssets, setLoadingAssets] = useState(false)
   const [query, setQuery] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [projectQuery, setProjectQuery] = useState('')
   const project = Object.entries(materials ?? {}).filter(([, m]) => matchesMaterial(m, projectQuery))
     .sort((a, b) => a[1].name.localeCompare(b[1].name, 'zh') || a[0].localeCompare(b[0]))
 
-  const readyCanvasImages = useMemo(
-    () =>
-      canvasNodes.filter(
-        (n) =>
-          n.metadata.type_key === 'core.image' &&
-          n.content?.kind === 'image' &&
-          n.status.content_state === 'ready',
-      ),
-    [canvasNodes],
-  )
-
-  useEffect(() => {
-    if (tab !== 'library') return
-    const controller = new AbortController()
-    setLoadingAssets(true)
-    const params = new URLSearchParams({ kind: 'image', limit: '40' })
-    if (query.trim()) params.set('q', query.trim())
-    api
-      .read<api.AssetPage>(`/assets?${params}`, controller.signal)
-      .then((page) => {
-        setAssets(page.items.filter((a) => !a.deleted_at && !a.unavailable))
-        setError(null)
-      })
-      .catch((err: unknown) => {
-        if (!controller.signal.aborted) {
-          setError(err instanceof Error ? err.message : '资产库读取失败')
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoadingAssets(false)
-      })
-    return () => controller.abort()
-  }, [tab, query])
+  const { candidates, loading, error: listError, next, reload } = useMaterialCandidates(tab, query, canvasID, canvasNodes)
+  const label = tab === 'cards' ? '设定图' : tab === 'canvas' ? '画布图片节点' : '资产库图片'
+  function switchTab(value: PlaceTab) {
+    setTab(value)
+    setQuery('')
+    setError(null)
+  }
 
   async function place(image: Parameters<typeof onPlace>[0]) {
     if (busy) return
@@ -133,29 +105,33 @@ export function PlaceImageDialog({
               role="tab"
               aria-selected={tab === 'local'}
               className={tab === 'local' ? 'is-active' : ''}
-              onClick={() => setTab('local')}
+              onClick={() => switchTab('local')}
             >
               <Upload size={13} /> 本机文件
             </button>
             {materials && <button type="button" role="tab" aria-selected={tab === 'project'}
-              className={tab === 'project' ? 'is-active' : ''} onClick={() => setTab('project')}>
+              className={tab === 'project' ? 'is-active' : ''} onClick={() => switchTab('project')}>
               <FolderOpen size={13} /> 工程素材
             </button>}
             <button
               type="button"
               role="tab"
-              aria-selected={tab === 'library'}
-              className={tab === 'library' ? 'is-active' : ''}
-              onClick={() => setTab('library')}
+              aria-selected={tab === 'assets'}
+              className={tab === 'assets' ? 'is-active' : ''}
+              onClick={() => switchTab('assets')}
             >
               <FolderOpen size={13} /> 资产库
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'cards'}
+              className={tab === 'cards' ? 'is-active' : ''} onClick={() => switchTab('cards')}>
+              <ImageIcon size={13} /> 设定图
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={tab === 'canvas'}
               className={tab === 'canvas' ? 'is-active' : ''}
-              onClick={() => setTab('canvas')}
+              onClick={() => switchTab('canvas')}
             >
               <Layers size={13} /> 画布节点
             </button>
@@ -214,75 +190,22 @@ export function PlaceImageDialog({
               </div>}
           </div>}
 
-          {tab === 'library' && (
+          {tab !== 'project' && tab !== 'local' && (
             <div className="cc-image-picker-pane">
-              <input
-                type="search"
-                className="cc-image-input"
-                placeholder="搜索资产库图片…"
-                aria-label="搜索资产库图片"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-              {loadingAssets ? (
-                <p className="cc-image-hint" role="status">
-                  正在读取资产库…
-                </p>
-              ) : assets.length === 0 ? (
-                <p className="cc-image-hint">资产库中暂无可用图片</p>
-              ) : (
-                <div className="cc-image-picker-grid" role="listbox" aria-label="资产库图片">
-                  {assets.map((asset) => (
-                    <button
-                      key={asset.id}
-                      type="button"
-                      role="option"
-                      aria-selected={false}
-                      className="cc-image-picker-card"
-                      {...pick(imageReference(asset.content_revision_id, asset.title, asset.content))}
-                    >
-                      <MediaFigure
-                        content={asset.content}
-                        kind="image"
-                        title={asset.title}
-                        className="cc-image-picker-thumb"
-                      />
-                      <span className="cc-image-picker-name">{asset.title}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {tab === 'canvas' && (
-            <div className="cc-image-picker-pane">
-              {readyCanvasImages.length === 0 ? (
-                <p className="cc-image-hint">当前画布上暂无已就绪的图片节点</p>
-              ) : (
-                <div className="cc-image-picker-grid" role="listbox" aria-label="画布图片节点">
-                  {readyCanvasImages.map((node) => (
-                    <button
-                      key={node.id}
-                      type="button"
-                      role="option"
-                      aria-selected={false}
-                      className="cc-image-picker-card"
-                      {...pick(imageReference(node.content!.id, node.metadata.title || '画布图片', node.content))}
-                    >
-                      <MediaFigure
-                        content={node.content}
-                        kind="image"
-                        title={node.metadata.title || '图片'}
-                        className="cc-image-picker-thumb"
-                      />
-                      <span className="cc-image-picker-name">
-                        {node.metadata.title || '未命名图片'}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
+              <input type="search" className="cc-image-input" placeholder={'搜索' + label + '…'} aria-label={'搜索' + label}
+                value={query} onChange={event => setQuery(event.target.value)} />
+              {listError ? <p className="cc-image-hint" role="alert">{listError} <button type="button" onClick={reload}>重试</button></p> :
+                loading ? <p className="cc-image-hint" role="status">正在读取…</p> :
+                !candidates.length ? <p className="cc-image-hint">没有匹配的图片</p> :
+                <div className="cc-image-picker-grid" role="listbox" aria-label={label}>
+                  {candidates.map(m => <button key={choiceKey(m)} type="button" role="option" aria-selected={false}
+                    className="cc-image-picker-card" {...pick(imageReference(m.content_revision_id, m.name))}>
+                    <span className="cc-image-picker-thumb"><MaterialImage id={m.content_revision_id} /></span>
+                    <span className="cc-image-picker-name">{m.name}</span>
+                  </button>)}
+                </div>}
+              {next && <button type="button" className="btn" disabled={busy || next.busy}
+                onClick={next.load}>{next.title}</button>}
             </div>
           )}
         </div>

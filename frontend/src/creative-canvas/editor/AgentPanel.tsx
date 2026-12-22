@@ -599,6 +599,8 @@ function AgentConversation({
   const [skipPixels, setSkipPixels] = useState<string>()
   const [skipMaterials, setSkipMaterials] = useState<string>()
   const prefill = useStore(composer, s => s.prefill)
+  const omitPixels = skipPixels === '*' || !!pixelKey && pixelKey === skipPixels
+  const omitMaterials = skipMaterials === '*' || !!materialKey && materialKey === skipMaterials
   const insertImages = useStore(composer, s => s.insertImages)
   const [conflict, setConflict] = useState<ConflictDraft>()
   const [needsResolution, setNeedsResolution] = useState(false)
@@ -835,8 +837,11 @@ function AgentConversation({
     effectiveReferencedCount > (catalog?.limits.attachments ?? 10) ||
     effectiveImageCount > (catalog?.limits.image_preview_count ?? 8)
 
-  function restoreDraft(value?: AgentDraft) {
+  const restoreDraft = useCallback((value?: AgentDraft) => {
     if (!value) return
+    const source = composer.getState().editor
+    setSkipPixels(value.omitPixels ? source?.pixelKey ?? '*' : undefined)
+    setSkipMaterials(value.omitMaterials ? source?.materialKey ?? '*' : undefined)
     if (value.resolutionRequired) setNeedsResolution(true)
     if (value.selectionRequired) setNeedsSelection(true)
     if (value.conversation) recalled.current = value.conversation
@@ -849,7 +854,7 @@ function AgentConversation({
     // 整段换掉正文时待选引用随之消失。
     setPendingKey(null)
     setDraft(value.text)
-  }
+  }, [composer])
   useEffect(() => {
     mounted.current = true
     return () => {
@@ -871,7 +876,7 @@ function AgentConversation({
       setStorageBroken(true)
       setError(e instanceof Error ? e.message : '待确认操作暂不可读')
     }
-  }, [storageKey, reloadKey, quickIntentKey])
+  }, [storageKey, reloadKey, quickIntentKey, restoreDraft])
   const queueKey = conversation ? agentQueueKey(account, conversation) : ''
   const queue = queueState.key === queueKey ? queueState.queue : emptyQueue
   // 待确认链拿着的那条由链显示（气泡、重新发送）；它仍留在队列里，被拒时放回队首。
@@ -1505,6 +1510,8 @@ function AgentConversation({
       return
     }
     if (conflict) frozen.saved.resolutionRequired = true
+    if (source && omitPixels) frozen.saved.omitPixels = true
+    if (source && omitMaterials) frozen.saved.omitMaterials = true
     const controller = new AbortController()
     if (source) {
       imageWait.current = controller
@@ -1514,8 +1521,7 @@ function AgentConversation({
       if (!ok || !mounted.current || controller.signal.aborted) return
       if (source) {
         frozen.send.image = await source.prepare(controller.signal, conflict, Object.values(scenesUsed), {
-          pixels: !!source.pixelKey && skipPixels === source.pixelKey,
-          materials: !!source.materialKey && skipMaterials === source.materialKey,
+          pixels: omitPixels, materials: omitMaterials,
         })
         if (!mounted.current || controller.signal.aborted) return
         frozen.steer = null
@@ -1540,13 +1546,7 @@ function AgentConversation({
         return
       }
       showOutgoing(frozen.parts)
-      const outcome = await sendMessage(frozen.send, frozen.saved)
-      // Rejected submissions restore the same draft. Do not silently add
-      // back a selection or basket the artist excluded from this message.
-      if (source && outcome.kind !== 'done' && mounted.current && !controller.signal.aborted) {
-        setSkipPixels(skipPixels)
-        setSkipMaterials(skipMaterials)
-      }
+      await sendMessage(frozen.send, frozen.saved)
     }).catch((error: unknown) => {
       if (mounted.current && !controller.signal.aborted)
         setError(error instanceof Error ? error.message : '图像尚未同步，指令未发送')
@@ -1587,6 +1587,8 @@ function AgentConversation({
       skill,
       text: revisionText(draft, references),
       materials: draftMaterials([...mentioned, ...uploaded]),
+      ...(omitPixels && { omitPixels: true as const }),
+      ...(omitMaterials && { omitMaterials: true as const }),
       ...(Object.keys(scenesUsed).length ? { scenes: scenesUsed } : {}),
       ...((conflict || needsResolution) ? { resolutionRequired: true as const } : {}),
       ...(needsSelection ? { selectionRequired: true as const } : {}),
@@ -2690,10 +2692,10 @@ function AgentConversation({
             )}
             {imageRunControl && !waiting && !conflict && !needsResolution && !pendingKey && (
               <div className="cc-agent-image-chips">
-                {pixelKey && pixelKey !== skipPixels && <button type="button" disabled={locked || !!preparing}
+                {pixelKey && !omitPixels && <button type="button" disabled={locked || !!preparing}
                   aria-label="本条消息不带选区" title="提供发送时的选区，按指令决定用途。点击移除"
                   onClick={() => setSkipPixels(pixelKey)}>当前选区 <span>×</span></button>}
-                {materialKey && materialKey !== skipMaterials && !!materialCount && <button type="button" disabled={locked || !!preparing}
+                {materialKey && !omitMaterials && !!materialCount && <button type="button" disabled={locked || !!preparing}
                   aria-label="本条消息不带素材" title="按勾选顺序提供素材身份，不自动附图。点击移除"
                   onClick={() => setSkipMaterials(materialKey)}>已选 {materialCount} 张素材 <span>×</span></button>}
               </div>

@@ -155,3 +155,34 @@ func TestPageEditStaleSelectionNeedsExplicitSource(t *testing.T) {
 		}
 	}
 }
+
+func TestReferenceActivationAndReset(t *testing.T) {
+	l := pageLayer(testAgentA, 0)
+	p := pageFixture(t, l)
+	p.Selection = &AgentSelection{DocumentID: p.DocumentID, Revision: 3, LayerID: l.ID, ID: "s", Face: "image", Usage: "reference", ManifestID: "m2_" + strings.Repeat("a", 64)}
+	invert := json.RawMessage(`{"op":"select","shape":"invert"}`)
+	shared := json.RawMessage(`{"op":"select","shape":"shared","input_id":"$shared"}`)
+	none := json.RawMessage(`{"op":"select","shape":"none"}`)
+	c, err := newPageCompiler(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input pageEditInput
+	if err = c.bindSelection(&p, &input, []json.RawMessage{invert}); err != nil || input.Selection == nil || input.Reference != nil {
+		t.Fatal("I5 lost its original explicit input", err)
+	}
+	p.Selection.passive = true
+	input = pageEditInput{}
+	if err = c.bindSelection(&p, &input, []json.RawMessage{shared}); err != nil || input.Selection != nil || input.Reference == nil {
+		t.Fatal("D1 reference activated too early", err)
+	}
+	p.Base.UnitRevs["layers"] = 4
+	input = pageEditInput{History: []json.RawMessage{shared}}
+	if err = c.bindSelection(&p, &input, nil); err == nil {
+		t.Fatal("lost an active selection")
+	}
+	input.History = append(input.History, none)
+	if err = c.bindSelection(&p, &input, nil); err != nil || len(input.History) != 0 || p.Selection != nil {
+		t.Fatal("selection still active after clear", err)
+	}
+}

@@ -9,6 +9,16 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 )
 
+func currentMaterialInstructions(name, desc string) string {
+	switch name {
+	case getImageSelectionTool:
+		return "按需读取发送时的精确选区，保留软边。先 read_image_doc 读取目标层，每轮成功获取一次。要反选，先执行 select(shape=shared,input_id=$shared)，再执行 select(shape=invert)。可用 inspect_image(view=selection) 查看原轮廓。"
+	case editImageDocTool:
+		return strings.Replace(desc, "place(content_revision_id来自本画布节点,title?)", "place(content_revision_id 来自当前画布图片，或本轮读取的工程素材单项详情，另需读取目标文档图层,title?)", 1)
+	}
+	return desc
+}
+
 func materialSelectionHint(items []creativeimagedoc.MaterialChoice) string {
 	var pending []string
 	for j, v := range items {

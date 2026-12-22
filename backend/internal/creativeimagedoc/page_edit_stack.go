@@ -38,7 +38,7 @@ func (c *agentCompiler) structuralOp(ctx context.Context, tx store.TxAccountScop
 	}
 	switch o.Op {
 	case "place":
-		return o.source(ctx, tx, p.CanvasID)
+		return o.source(ctx, tx, p, true)
 	case "merge":
 		if err := c.touchAll(); err != nil {
 			return err
@@ -76,13 +76,39 @@ func (c *agentCompiler) structuralOp(ctx context.Context, tx store.TxAccountScop
 	return creativeops.ErrValidation
 }
 
-func (o *pageOp) source(ctx context.Context, tx store.TxAccountScope, canvas string) error {
-	ok, err := tx.Exists(ctx, "creative_nodes", "canvas_id=$2 AND content_revision_id=$3", canvas, o.Content)
-	if err != nil {
-		return err
+// Resolve a project source only from a delivered detail read. The frozen
+// job, never the model, names the entry to recheck at adoption.
+func (o *pageOp) checkSource(ctx context.Context, tx store.TxAccountScope, p PageRequest, prepare bool) error {
+	if o.MaterialEntry == "" {
+		ok, err := tx.Exists(ctx, "creative_nodes", "canvas_id=$2 AND content_revision_id=$3", p.CanvasID, o.Content)
+		if err != nil || ok {
+			return err
+		}
+		if !prepare || p.Base.UnitRevs[MaterialUnit] == 0 {
+			return creativeops.ErrValidation
+		}
+		access, err := materialAccessInTx(ctx, tx, p.RunStep, AgentEdit{Revision: creativeops.Revision(p.Base.Revision)})
+		if err != nil {
+			return err
+		}
+		o.MaterialEntry = access.details[o.Content]
+		if o.MaterialEntry == "" {
+			return creativeops.Explain(creativeops.ErrValidation, "请先读取对应工程素材的单项详情和目标图层，再置入该版本")
+		}
 	}
-	if !ok {
-		return creativeops.ErrValidation
+	ok, err := tx.Exists(ctx, "creative_image_document_materials", `document_id=$2 AND EXISTS(
+	 SELECT FROM creative_documents d JOIN creative_image_material_sets m ON m.account_id=d.account_id AND m.document_id=d.id
+	 WHERE d.account_id=$1 AND d.id=$2 AND d.trashed_at IS NULL AND d.revision=creative_image_document_materials.revision
+	   AND m.root_id=creative_image_document_materials.root_id AND m.body->$3::text->>'content_revision_id'=$4)`, p.DocumentID, o.MaterialEntry, o.Content)
+	if err == nil && !ok {
+		return ErrResolutionStale
+	}
+	return err
+}
+
+func (o *pageOp) source(ctx context.Context, tx store.TxAccountScope, p PageRequest, prepare bool) error {
+	if err := o.checkSource(ctx, tx, p, prepare); err != nil {
+		return err
 	}
 	r, err := creativecontent.RequireUsable(ctx, tx, o.Content, "display")
 	if err != nil {

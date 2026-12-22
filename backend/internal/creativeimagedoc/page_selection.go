@@ -68,7 +68,7 @@ func prepareSelection(ctx context.Context, tx store.TxAccountScope, p PageReques
 	// A material-only revision keeps the original tab's selection coordinates.
 	// All pixel or frame changes still invalidate an unfetched snapshot.
 	if int64(hint.Revision) != p.Base.Revision {
-		if int64(hint.Revision) < pictureRevision(p.Base.Revision, p.Base.UnitRevs) || int64(hint.Revision) > p.Base.Revision {
+		if !samePicture(p.Base, int64(hint.Revision)) {
 			return PagePlan{}, ErrResolutionStale
 		}
 		in.SnapshotRevision = hint.Revision
@@ -95,7 +95,14 @@ func (j *pageJob) adoptSelection(ctx context.Context, tx store.TxAccountScope, r
 		return nil, creativeops.ErrValidation
 	}
 	// A renderer can return only a staged input for the exact frozen request.
-	s, err := PrepareAgentContextInTx(ctx, tx, j.CanvasID, AgentContext{DocumentID: j.DocumentID, Revision: in.Revision, LayerIDs: []string{in.Layer}, Target: in.Face, SelectionInputID: got.ID})
+	// adopt holds the current document and node locks. Bind the staged
+	// version, even if an unrelated directory change advanced the head.
+	state, err := decodeState(j.Base.Content.Payload)
+	if err != nil || int64(in.Revision) != j.Revision {
+		return nil, ErrResolutionStale
+	}
+	req := AgentContext{DocumentID: j.DocumentID, Revision: in.Revision, LayerIDs: []string{in.Layer}, Target: in.Face, SelectionInputID: got.ID}
+	s, err := req.lockSelection(ctx, tx, j.CanvasID, state)
 	if err != nil {
 		return nil, err
 	}

@@ -371,8 +371,9 @@ func mergeSourceFields(source *creativedocument.Current, base creativedocument.C
 // A late stroke reads one face, its placement, parent locks and canvas.
 // A source sampled from the merged image needs a broader proof instead.
 type strokeDependencies struct {
-	face  string
-	units map[string]bool
+	sampled bool
+	face    string
+	units   map[string]bool
 }
 
 func (s strokeTarget) dependencies(d DocumentState) (strokeDependencies, error) {
@@ -404,6 +405,13 @@ func (s strokeTarget) dependencies(d DocumentState) (strokeDependencies, error) 
 }
 
 func (d strokeDependencies) intersects(e store.ImageEventRow) bool {
+	// A stroke using a colour sampled from the composite can cross only
+	// proven directory changes. Unknown events and full restores still stop it.
+	if d.sampled {
+		return !slices.Contains([]string{"edit", "restore_units", "revert", "reapply"}, e.Kind) ||
+			e.ID == "" || e.Sampled || e.Layer != "" || len(e.Removed) != 0 ||
+			!slices.Equal(e.Changed, []string{MaterialUnit}) || len(e.FieldWrites[MaterialUnit]) == 0 || len(hardReads(e)) != 0
+	}
 	switch e.Kind {
 	case "protection":
 		if e.Layer == "" || (e.Face != "image" && e.Face != "mask") || e.Sampled {

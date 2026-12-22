@@ -143,3 +143,46 @@ shots="$PWD/var/m00/d1"
 ```
 
 本机日志和截图只保留在忽略目录 `var/m00/d1`，不依赖远程测试账号。本轮先跑了 90 个相关单测，随后 `lti verify cg-composite-d1 --run` 的四项检查均通过，其中前端 1,906 项全部通过，无跳过，类型检查通过。已有的 lint 警告仍在。Go 构建、静态分析、复杂度与生成物一致性通过。存储、媒体、资产库、画布、内容、文档、图像、助手和 HTTP 包均有实测。拍摄规划生成包只编译，无独立测试。首批重放的 15 帧 RGBA 差异均为零，预制回图手修结果与单次蒙版计算相同。以上不含合并、发布、实际计费或人工艺术验收。
+
+## 双路实施复审的修复复验
+
+本节按[连续操作复验](../../../verification/m0-0-d1.md#实施复审的连续操作复验)重新检查 `7017e724` 后的工作树。原 01–32 记录保留初次测试范围，遇到相同交错操作以本节结果为准。测试使用隔离 PostgreSQL，助手执行受控工具序列。浏览器覆盖真实编辑器和队列，消息端点使用本地模拟响应。
+
+| 项目 | 如何复验 | 判据和覆盖范围 |
+|---|---|---|
+| R01 | `TestMaterialRetirePreview` | 原资产删除后，助手仍能看已留用图。替换或移除后写入 v4，下一步不发失去依据的旧图，运行成功 |
+| R02 | `TestMaterialSelectionScopeAndLeases/ordered`、`TestReferenceActivationAndReset`、输入框浏览器脚本 | 全图填充在显式载入之前。参考根与初始活动范围分开，检查实际任务载入和撤销。持续限改走旧复验 |
+| R03 | `creative-image-composer.e2e.mjs` | 排队消息保留原先移除标记的取舍。模拟 422 后恢复再发，核对实际请求没有选区和素材字段 |
+| R04 | `creative-image-session.test.ts` 的两项回执测试 | 真实会话与内存传输模拟 v3 已保存但断网，或网络尚未返回时移动，v4 移动仍在栈顶。已撤销的移动可重做。另验素材撤销、重做的迟到回执。实库浏览器仍按原键核对 |
+| R05 | 输入框浏览器脚本 | 模拟先写入两张中的第一张，按钮和下一条消息均只保留第二张 |
+| R06 | `TestMaterialDifferentSelectionAfterRevert` | 撤回甲后不同来源的乙可一次写入。甲仅改候选 ID 或名称两侧留白 仍不可重放 |
+| R07 | `TestMaterialSampledStroke`、`TestSampledStrokeDirectoryWindow`、`TestSampledStrokeProtectsEarlierWriteInSameRun` | 同一组助手操作，对照手选色与吸管色保护记录。保护不阻断独立素材撤回，普通画面变动与整版恢复不获得目录豁免。两次助手写入之间的人工取色保护不能随整批撤回而失效 |
+| R08 | `TestMaterialRenameAfterBrush`、选区测试的 `beforeStage`、`beforeAdopt`、`pictureChanged` 和输入框浏览器脚本 | 仅目录变版时原页轮廓可用，真正换像素时拒绝。已有目录在手工画笔落下后仍可改名 |
+| R09 | 选区测试的 `paint`、`TestMaterialCheckpointCompatibility`、`TestImageSelectionCheckpoint` | 调整后独立绘画任务可领取且无无关蒙版。新旧工具摘要可辨识。未评估模型自主选择工具的质量 |
+| R10 | `TestMaterialPlaceFromDetail` | 列表摘要不足以置入。读详情和图层后实际认领任务，提交受控像素面并验证图层写入。移除所读条目时同版的其他项不代替它。独立浏览器验证手工置入的原图读取和变换 |
+| R11 | `TestMaterialCardOnlyDerivative` | 删除独立图片资产后，裸 ID 被拒，真实卡视图可采用，原来源和衍生基准保留 |
+| R12 | `creative-image-materials.e2e.mjs` | 1024 × 840 编辑描述，引用后返回仍显示原输入和保存按钮，文档未改 |
+| R13 | 同上 | 真实双图并看，验证 100% 的实际显示宽度乘设备像素比等于各自原图宽度。另用浏览器内 8192 × 4608 的合成矢量样本确认 100% 可滚动及适应窗口切换，只验布局，未渲染 8K 工程 |
+| R14 | 两个浏览器脚本 | 置入窗口与工程抽屉均可访问第二页，真实卡视角可置入并取消。没有创建额外条目 |
+
+### 影响范围和结论
+
+- 旧稿与留用的核心用例满足。文档命令和 `materialCommand.update` 共用实际来源校验，`agentMaterialEdit` 从本轮已交付的读取核对目录。旧稿的容量、持有及跨设备边界仍见原 01–17。
+- 手工和助手交接的复审用例满足。`MaterialDrawer` 和 `PlaceImageDialog` 共用 `useMaterialCandidates`。`AgentPanel` 恢复原消息取舍，`OwnUndoStack` 在原位置结算迟到回执。`agentBatch.commit` 按解析后的输入和动作核对撤回记录，`runPlan.checkDependencies` 保留实际画面保护。
+- I5 交接的 D1 子集满足。`prepareSelection`、`CreateEditInput`、`pageJob.adopt` 按可证实的画面版本处理，`preparePageOps` 和页面执行器区分被动参考与已激活选区。正式合入需在 I5 定稿后重核。D3 的整套像素范围验证仍另验。
+- 技术契约和行为规格已补充，复用现有数据表、命令、检查点和预览权限。没有新增迁移或公共任务路由。图索引只含主检出，沿用上文的调用方复核并直接检查工作树新增实现。既有生成包的计划外路径及理由不变。
+- 全部结论仅适用于本轮复审反例。没有用付费模型、创作者私人照片、真实慢设备或多版本后端混跑来验证。延迟与峰值未重新测量，不作为性能签收。未代替人工创作验收、I5 合入或发布放行。
+
+### 本轮复跑命令
+
+在工作树根目录执行。完整 Go 检查在前，独立复核发现的问题修正后再跑相关包用例、构建、静态分析、类型和生成物一致性。图像编辑器浏览器两条分支继续沿用上面的命令，带图时使用离线样本目录。脚本中的拒绝、冲突、丢回执均为预期输入。
+
+```sh
+make check-go GOTEST_P=2
+(cd backend && go test -p=1 -parallel=2 -count=1 -run '^(TestMaterial|TestGetImageSelection|TestSampledStroke|TestReferenceActivationAndReset|TestImageSelectionCheckpoint|TestResolution)' ./internal/creativeimagedoc ./internal/creativeagent)
+(cd frontend && node --experimental-transform-types --test --test-name-pattern='素材|助手等待' scripts/creative-image-session.test.ts)
+(cd frontend && node --experimental-transform-types scripts/creative-image-composer.e2e.mjs)
+lti verify cg-composite-d1 --run --json
+```
+
+本轮本地检查记录中，全仓 Go 检查覆盖 62 个有测试的包。独立只读复核后，另补了同轮两次写入之间的取色保护、名称首尾空白和请求尚未返回时的历史定位。定向实库测试、空稿与手修旧稿的浏览器复跑均通过。输入框脚本还通过真实页面执行器读取 R8 并撤销显式载入。前端 1,908 项测试全部通过，类型检查和生成物一致性通过。第一次综合复核报告了 Go 接收器形式混用，已将选择历史辅助逻辑改成普通函数，相关静态检查及测试通过。最新综合检查的退出码与代码摘要由 LTI 记录。
