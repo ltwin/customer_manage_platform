@@ -83,6 +83,26 @@ func newRunCheckpoint(h *runtimeHandler) (*runCheckpoint, error) {
 // whether background execution or image tools were available at all.
 func (c *runCheckpoint) matchOlderRegistry(want string) error {
 	h := c.runtime
+	if err := c.matchEarlierSchemas(want); !errors.Is(err, errCheckpointVersion) || h.preViews {
+		return err
+	}
+	h.preViews = true
+	got, err := registryDigest(h)
+	if err == nil && got == want {
+		c.registryDigest = got
+		return nil
+	}
+	if err == nil {
+		err = c.matchEarlierSchemas(want)
+	}
+	if err != nil {
+		h.preViews = false
+	}
+	return err
+}
+
+func (c *runCheckpoint) matchEarlierSchemas(want string) error {
+	h := c.runtime
 	before, legacy, images, full := h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas, h.fullAdjustmentSchemas
 	prior, position, reset := h.priorBrushSchemas, h.prePositionSchemas, h.preResetSchemas
 	selection := h.preSelectionSchemas

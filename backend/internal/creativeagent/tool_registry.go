@@ -13,6 +13,7 @@ import (
 // A definition owns all projections of an Agent capability. Domain commands
 // retain their own transactions, authorization and receipts.
 type agentToolDefinition struct {
+	internal  bool // runtime controls are not business tools or Skill dependencies
 	entry     ToolEntry
 	bind      func(*runtimeHandler) tool.InvokableTool
 	deployed  func(*Service) bool
@@ -117,7 +118,13 @@ func agentToolDefinitions() []agentToolDefinition {
 		}},
 		{entry: ToolEntry{Key: importWebImagesTool, Version: 1, DisplayName: "导入网页图片", EffectClass: "write", MaxImpact: 8}, bind: func(h *runtimeHandler) tool.InvokableTool { return &importWebImagesToolImpl{handler: h} }, deployed: webImagesEnabled, resources: fixed(resource{keyCanvas, true})},
 	}
-	return append(definitions, imageDefinitions()...)
+	definitions = append(definitions, imageDefinitions()...)
+	return append(definitions, agentToolDefinition{
+		internal: true, entry: ToolEntry{Key: recallViewsTool, Version: 1, DisplayName: "对照画面", EffectClass: "read_only"},
+		bind: read(recallViewsTool), resources: fixed(), allowed: func(h *runtimeHandler) bool {
+			return !h.preViews && h.held.Model.Capability.ImageInput
+		},
+	})
 }
 
 func wholeRun() []resource { return []resource{{keyRun, true}} }
@@ -147,7 +154,7 @@ func runtimeToolEntries() []ToolEntry { return deployedToolEntries(&Service{}) }
 func deployedToolEntries(s *Service) []ToolEntry {
 	out := []ToolEntry{}
 	for _, d := range agentToolDefinitions() {
-		if d.deployed == nil || d.deployed(s) {
+		if !d.internal && (d.deployed == nil || d.deployed(s)) {
 			out = append(out, d.entry)
 		}
 	}

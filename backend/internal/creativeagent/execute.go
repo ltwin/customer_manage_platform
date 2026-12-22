@@ -517,7 +517,7 @@ func (s *Service) assemble(ctx context.Context, scope store.AccountScope, held c
 		if err != nil {
 			return err
 		}
-		for _, item := range items {
+		for inputIndex, item := range items {
 			if item.role == "attachment" {
 				continue
 			}
@@ -637,6 +637,9 @@ func (s *Service) assemble(ctx context.Context, scope store.AccountScope, held c
 						return err
 					}
 					historyTag(ref, meta.Group)
+					if messageImageID(ref) != "" {
+						ref.Extra[viewInputKey] = fmt.Sprintf("history/%d/%d", inputIndex, len(messages))
+					}
 					messages = append(messages, ref)
 				}
 				continue
@@ -661,6 +664,9 @@ func (s *Service) assemble(ctx context.Context, scope store.AccountScope, held c
 				ref, err := resolve(*item.id)
 				if err != nil {
 					return err
+				}
+				if messageImageID(ref) != "" {
+					ref.Extra[viewInputKey] = fmt.Sprintf("input/0/%d", inputIndex)
 				}
 				messages = append(messages, ref)
 			} else if item.body != nil {

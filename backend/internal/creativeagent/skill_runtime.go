@@ -139,7 +139,7 @@ func (h *runtimeHandler) skillUnavailable(s creativeskill.Snapshot) string {
 	}
 	refs := map[string]bool{}
 	for _, d := range agentToolDefinitions() {
-		if h.allowed(d.entry.Key) {
+		if !d.internal && h.allowed(d.entry.Key) {
 			refs[toolRef(d.entry.Key, d.entry.Version)] = true
 		}
 	}

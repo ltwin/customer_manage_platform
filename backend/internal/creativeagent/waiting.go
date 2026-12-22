@@ -412,7 +412,7 @@ func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk
 		}
 		h.setLibraryEnabled(consent.Scope.Mode == ScopeAccountLibrary && consentHas(consent, "media_metadata"))
 		checked := map[string]bool{}
-		kept := state.Messages[:0]
+		kept := make([]*schema.Message, 0, len(state.Messages))
 		for _, m := range state.Messages {
 			if cid, _ := m.Extra[inputCompactionIDKey].(string); cid != "" {
 				active, ok := checked[cid]
@@ -465,6 +465,9 @@ func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk
 	if err != nil {
 		return ctx, state, err
 	}
+	h.mu.Lock()
+	h.promptTools = definitions
+	h.mu.Unlock()
 	fixed := toolDefinitionBytes(definitions)
 	budget := min(requestByteCeiling(h.service.limits, h.held.Model), h.measure.Ratio.bytesFor(h.held.Model.InputWindowTokens())) - fixed
 	// Finished background tasks follow the tool answers and the
@@ -480,7 +483,10 @@ func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk
 	}
 	state.Messages = append(state.Messages, notices...)
 	h.setNotices(noticesIn(state.Messages))
-	limitHistoryImages(state.Messages, h.service.limits.ImagePreviewCount)
+	state.Messages = copyForPrompt(state.Messages)
+	if h.preViews {
+		limitHistoryImages(state.Messages, h.service.limits.ImagePreviewCount)
+	}
 	state.Messages = compactMessages(state.Messages, budget)
 	return ctx, state, nil
 }

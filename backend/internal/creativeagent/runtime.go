@@ -55,6 +55,7 @@ func (h *runtimeHandler) selectionTools() bool {
 // never shared between accounts. All durable identities come from model step +
 // tool index; framework call IDs are only used to locate that recorded plan.
 type runtimeHandler struct {
+	preViews               bool // resume a checkpoint created before observation receipts
 	libraryEnabled         bool
 	previousMaterialSchema bool // only for a parked first-generation D1 checkpoint
 	materialTools          bool // advertised by the original image editor, fixed for checkpoint recovery
@@ -109,7 +110,11 @@ type runtimeHandler struct {
 	// candidates in creative_message_content_refs.
 	boundRevs []string
 	// Last document overview for this execution only, never checkpointed.
-	overview *llmgateway.ImageInput
+	overview      *llmgateway.ImageInput
+	overviewLimit int64
+	// Definitions for the current model turn, used to fit attachments after
+	// binding. Like composition this never becomes part of a checkpoint.
+	promptTools []llmgateway.ToolDefinition
 	// boundCompactionIDs are active compaction checkpoints carried by the
 	// request about to be dispatched; admitDispatch rechecks invalidated_at.
 	boundCompactionIDs []string
@@ -726,6 +731,9 @@ type runtimeReadTool struct {
 var _ tool.InvokableTool = (*runtimeReadTool)(nil)
 
 func (t *runtimeReadTool) Info(context.Context) (*schema.ToolInfo, error) {
+	if t.name == recallViewsTool {
+		return recallInfo(), nil
+	}
 	if t.name == readAssetTool || t.name == readCanvasTool || t.name == readHistoryTool {
 		return contextToolInfo(t.name), nil
 	}
@@ -739,6 +747,8 @@ func (t *runtimeReadTool) Info(context.Context) (*schema.ToolInfo, error) {
 }
 func (t *runtimeReadTool) InvokableRun(ctx context.Context, raw string, _ ...tool.Option) (string, error) {
 	switch t.name {
+	case recallViewsTool:
+		return t.handler.recallViews(ctx, raw)
 	case readAssetTool:
 		return t.handler.readAsset(ctx, raw)
 	case readCanvasTool:

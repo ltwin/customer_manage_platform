@@ -4,10 +4,12 @@
 
 ## 1. P0-A 视觉上下文完整性与精准定位
 
-- [ ] 1.1 在 observations.go 与 visual_continuity_test.go 验证原步骤与实发网格可恢复。覆盖两种尺寸、同像素异位、伪造说明、旧步骤缺信息，明确定位范围（A02）。
-- [ ] 1.2 在 context.go、waiting.go、image_budget.go、image_position.go 实现请求副本与按实际容量配图。回放概览和局部，核对模型输入尺寸、位置、场景取景与降级、容量说明及实际落点（A02、A04、A05）。
-- [ ] 1.3 在 tool_registry.go、runtime.go 与 observations.go 接入仅内置可用的 recall_views，验证同看换组、单图限制、按原网格恢复与未知引用拒绝（A01）。
-- [ ] 1.4 在 execute.go、image_delivery.go、image_context.go 验证请求、派发复核与已读凭据隔离。以真实存储和本地模型边界复核首次详情、缺页、取消、失败和整组视觉回归（A01–A05）。
+- [x] 1.1 在 observations.go 与 visual_continuity_test.go 验证原步骤与实发网格可恢复。覆盖两种尺寸、同像素异位、伪造说明、旧步骤缺信息，明确定位范围（A02）。
+- [x] 1.2 在 context.go、waiting.go、image_budget.go、image_position.go 实现请求副本与按实际容量配图。回放概览和局部，核对模型输入尺寸、位置、场景取景与降级、容量说明及实际落点（A02、A04、A05）。
+- [x] 1.3 在 tool_registry.go、runtime.go 与 observations.go 接入仅内置可用的 recall_views，验证同看换组、单图限制、按原网格恢复与未知引用拒绝（A01）。
+- [x] 1.4 在 execute.go、image_delivery.go、image_context.go 验证请求、派发复核与已读凭据隔离。以真实存储和本地模型边界复核首次详情、缺页、取消、失败和整组视觉回归（A01–A05）。
+
+本组[本机技术验证记录](verification/p0-a.md)列明已通过的用例与待复验项。勾选表示完成本地实施和对应检查，真实模型与创作体验另验。
 
 ## 2. P0-B 连续操作与恢复
 

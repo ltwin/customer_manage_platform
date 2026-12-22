@@ -1,12 +1,12 @@
 {
   "uid": "40827a8e-4c0c-4485-8713-624cfae0b30f",
-  "revision": 2,
+  "revision": 3,
   "id": "agent-tool-discovery",
   "kind": "feature",
   "assurance": "governed",
-  "state": "approved",
+  "state": "in-progress",
   "createdAt": "2026-12-22T10:11:57.132Z",
-  "updatedAt": "2026-12-22T12:15:24.351Z",
+  "updatedAt": "2026-12-22T12:17:04.985Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -31,8 +31,19 @@
   },
   "approvalHistory": [],
   "revisions": [],
+  "baseline": {
+    "commit": "9dd7f509af4458b07c7fcdc42a2dfff4111a01d8",
+    "at": "2026-12-22T12:17:04.028Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "98e540fe2bc52c8ea050f599a9fc48f7877e00fda8fae7d33b049de565ff7d3d"
+    },
+    "preExisting": [
+      ".lti/snapshots/98e540fe2bc52c8ea050f599a9fc48f7877e00fda8fae7d33b049de565ff7d3d.json"
+    ]
+  },
   "verify": [],
   "checkRuns": [],
   "type": "feature",
-  "stage": "define"
+  "stage": "develop"
 }
