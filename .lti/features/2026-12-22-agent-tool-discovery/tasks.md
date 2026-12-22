@@ -13,10 +13,12 @@
 
 ## 2. P0-B 连续操作与恢复
 
-- [ ] 2.1 在 batch.go、runtime.go 和观察组装中区分写入与核对，验证多层批末只核对最终画面、主动检查和失败只补观察（B01）。
-- [ ] 2.2 在 steer.go、waiting.go 与 image_context.go 验证撤销、手修、插队与 I5 三种选区用途。保留最新决定，缺证据只影响依赖操作（B02、B03）。
-- [ ] 2.3 先验证纯同步工具中断，再在 checkpoint.go、execution.go、execute.go、control.go 分离原步骤、稳定兼容性与派发许可，验证不重复执行、未知结果与撤权（B04、B05）。
-- [ ] 2.4 在 instructions/base.md、运行控制与 AgentPanel.tsx 加入可操作的纠偏及未完成说明。复验原空转轨迹和有效反复观察，自动暂停保持关闭（B06）。
+- [x] 2.1 在 batch.go、runtime.go 和观察组装中区分写入与核对，验证多层批末只核对最终画面、主动检查和失败只补观察（B01）。
+- [x] 2.2 在 steer.go、waiting.go 与 image_context.go 验证撤销、手修、插队与 I5 三种选区用途。保留最新决定，缺证据只影响依赖操作（B02、B03）。
+- [x] 2.3 先验证纯同步工具中断，再在 checkpoint.go、execution.go、execute.go、control.go 分离原步骤、稳定兼容性与派发许可，验证不重复执行、未知结果与撤权（B04、B05）。
+- [x] 2.4 在 instructions/base.md、运行控制与 AgentPanel.tsx 加入可操作的纠偏及未完成说明。复验原空转轨迹和有效反复观察，自动暂停保持关闭（B06）。
+
+本组[本机技术验证记录](verification/p0-b.md)区分隔离库、跨进程接管、脚本模型与真实创作。勾选表示本地实现及对应检查完成，未开启自动暂停。
 
 ## 3. P1-A 平台工具发现与 Skill 协作
 

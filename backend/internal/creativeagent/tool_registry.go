@@ -13,6 +13,7 @@ import (
 // A definition owns all projections of an Agent capability. Domain commands
 // retain their own transactions, authorization and receipts.
 type agentToolDefinition struct {
+	library   bool // live visibility, not part of executable compatibility
 	internal  bool // runtime controls are not business tools or Skill dependencies
 	entry     ToolEntry
 	bind      func(*runtimeHandler) tool.InvokableTool
@@ -40,7 +41,6 @@ func agentToolDefinitions() []agentToolDefinition {
 	fixed := func(rs ...resource) func(string, map[string][]string, bool) []resource {
 		return func(string, map[string][]string, bool) []resource { return append([]resource(nil), rs...) }
 	}
-	libraryAllowed := func(h *runtimeHandler) bool { return h.isLibraryEnabled() }
 	generationEnabled := func(s *Service) bool { return len(s.generationModels()) > 0 }
 	webEnabled := func(s *Service) bool { return s.fetcher != nil }
 	webImagesEnabled := func(s *Service) bool { return s.fetcher != nil && s.webImporter != nil }
@@ -50,22 +50,22 @@ func agentToolDefinitions() []agentToolDefinition {
 		{entry: ToolEntry{Key: searchSkillsTool, Version: 1, DisplayName: "查找 Skill", EffectClass: "read_only"}, bind: skill(searchSkillsTool), resources: fixed(resource{"skills", true})},
 		{entry: ToolEntry{Key: readResultTool, Version: 1, DisplayName: "读取运行结果", EffectClass: "read_only"}, bind: read(readResultTool), resources: fixed(resource{keyCanvas, false}, resource{keyNodes, false}, resource{keyLibrary, false})},
 		{entry: ToolEntry{Key: searchAssetsTool, Version: 2, DisplayName: "查找资产库", EffectClass: "read_only"}, bind: library(searchAssetsTool), resources: fixed(resource{keyLibrary, false})},
-		{entry: ToolEntry{Key: readLibraryTool, Version: 2, DisplayName: "读取资产库结构", EffectClass: "read_only"}, bind: library(readLibraryTool), allowed: libraryAllowed, resources: fixed(resource{keyLibrary, false})},
-		{entry: ToolEntry{Key: organizeAssetsTool, Version: 1, DisplayName: "整理素材", EffectClass: "write", MaxImpact: 50}, bind: library(organizeAssetsTool), allowed: libraryAllowed, resources: fixed(resource{keyLibrary, true})},
-		{entry: ToolEntry{Key: manageLibraryTool, Version: 1, DisplayName: "管理资产库结构", EffectClass: "write", MaxImpact: 20}, bind: library(manageLibraryTool), allowed: libraryAllowed, resources: fixed(resource{keyLibrary, true})},
-		{entry: ToolEntry{Key: trashAssetsTool, Version: 1, DisplayName: "移入回收站", EffectClass: "write", MaxImpact: 50}, bind: library(trashAssetsTool), allowed: libraryAllowed, resources: fixed(resource{keyLibrary, true})},
-		{entry: ToolEntry{Key: restoreAssetsTool, Version: 1, DisplayName: "从回收站恢复", EffectClass: "write", MaxImpact: 50}, bind: library(restoreAssetsTool), allowed: libraryAllowed, resources: fixed(resource{keyLibrary, true})},
-		{entry: ToolEntry{Key: readLibraryResultTool, Version: 1, DisplayName: "读取整理结果", EffectClass: "read_only"}, bind: library(readLibraryResultTool), allowed: libraryAllowed, resources: fixed(resource{keyLibrary, false})},
+		{entry: ToolEntry{Key: readLibraryTool, Version: 2, DisplayName: "读取资产库结构", EffectClass: "read_only"}, bind: library(readLibraryTool), library: true, resources: fixed(resource{keyLibrary, false})},
+		{entry: ToolEntry{Key: organizeAssetsTool, Version: 1, DisplayName: "整理素材", EffectClass: "write", MaxImpact: 50}, bind: library(organizeAssetsTool), library: true, resources: fixed(resource{keyLibrary, true})},
+		{entry: ToolEntry{Key: manageLibraryTool, Version: 1, DisplayName: "管理资产库结构", EffectClass: "write", MaxImpact: 20}, bind: library(manageLibraryTool), library: true, resources: fixed(resource{keyLibrary, true})},
+		{entry: ToolEntry{Key: trashAssetsTool, Version: 1, DisplayName: "移入回收站", EffectClass: "write", MaxImpact: 50}, bind: library(trashAssetsTool), library: true, resources: fixed(resource{keyLibrary, true})},
+		{entry: ToolEntry{Key: restoreAssetsTool, Version: 1, DisplayName: "从回收站恢复", EffectClass: "write", MaxImpact: 50}, bind: library(restoreAssetsTool), library: true, resources: fixed(resource{keyLibrary, true})},
+		{entry: ToolEntry{Key: readLibraryResultTool, Version: 1, DisplayName: "读取整理结果", EffectClass: "read_only"}, bind: library(readLibraryResultTool), library: true, resources: fixed(resource{keyLibrary, false})},
 		{entry: ToolEntry{Key: conversationAssetsTool, Version: 1, DisplayName: "找回对话内容", EffectClass: "read_only"}, bind: library(conversationAssetsTool)},
-		{entry: ToolEntry{Key: saveLibraryTool, Version: 2, DisplayName: "存入资产库", EffectClass: "write", MaxImpact: 1}, bind: canvas(saveLibraryTool), allowed: libraryAllowed, resources: func(args string, _ map[string][]string, _ bool) []resource {
+		{entry: ToolEntry{Key: saveLibraryTool, Version: 2, DisplayName: "存入资产库", EffectClass: "write", MaxImpact: 1}, bind: canvas(saveLibraryTool), library: true, resources: func(args string, _ map[string][]string, _ bool) []resource {
 			node := stringArgument(args, "node_id")
 			if node == "" {
 				return wholeRun()
 			}
 			return []resource{{keyLibrary, true}, {keyCanvas, false}, {nodeKey(node), false}}
 		}},
-		{entry: ToolEntry{Key: createCharacterTool, Version: 1, DisplayName: "创建角色卡", EffectClass: "write", MaxImpact: 1}, bind: library(createCharacterTool), allowed: libraryAllowed, resources: fixed(resource{keyLibrary, true})},
-		{entry: ToolEntry{Key: reviseCharacterTool, Version: 1, DisplayName: "修改角色卡", EffectClass: "write", MaxImpact: 1}, bind: library(reviseCharacterTool), allowed: libraryAllowed, resources: fixed(resource{keyLibrary, true})},
+		{entry: ToolEntry{Key: createCharacterTool, Version: 1, DisplayName: "创建角色卡", EffectClass: "write", MaxImpact: 1}, bind: library(createCharacterTool), library: true, resources: fixed(resource{keyLibrary, true})},
+		{entry: ToolEntry{Key: reviseCharacterTool, Version: 1, DisplayName: "修改角色卡", EffectClass: "write", MaxImpact: 1}, bind: library(reviseCharacterTool), library: true, resources: fixed(resource{keyLibrary, true})},
 		{entry: ToolEntry{Key: readAssetTool, Version: 1, DisplayName: "读取引用素材", EffectClass: "read_only"}, bind: read(readAssetTool), resources: fixed(resource{keyCanvas, false}, resource{keyNodes, false}, resource{keyLibrary, false})},
 		{entry: ToolEntry{Key: readCanvasTool, Version: 1, DisplayName: "读取画布", EffectClass: "read_only"}, bind: read(readCanvasTool), resources: fixed(resource{keyCanvas, false}, resource{keyNodes, false})},
 		{entry: ToolEntry{Key: readHistoryTool, Version: 1, DisplayName: "读取对话历史", EffectClass: "read_only"}, bind: read(readHistoryTool), resources: fixed()},
@@ -160,16 +160,18 @@ func deployedToolEntries(s *Service) []ToolEntry {
 	}
 	return out
 }
+func (d agentToolDefinition) supported(h *runtimeHandler) bool {
+	name := d.entry.Key
+	if !h.selectionTools() && name == getImageSelectionTool || h.preImageTools && imageDocumentKey(name) {
+		return false
+	}
+	return (d.deployed == nil || d.deployed(h.service)) && (d.allowed == nil || d.allowed(h))
+}
+
 func (h *runtimeHandler) allowed(name string) bool {
-	if !h.selectionTools() && name == getImageSelectionTool {
-		return false
-	}
-	if h.preImageTools && imageDocumentKey(name) {
-		return false
-	}
 	for _, d := range agentToolDefinitions() {
 		if d.entry.Key == name {
-			return (d.deployed == nil || d.deployed(h.service)) && (d.allowed == nil || d.allowed(h))
+			return d.supported(h) && (!d.library || h.isLibraryEnabled())
 		}
 	}
 	return false
@@ -178,7 +180,7 @@ func (h *runtimeHandler) configureTools(_ context.Context) (adk.ToolsConfig, []a
 	config := adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{ExecuteSequentially: false}}
 	if h.held.Model.Capability.ToolCalling {
 		for _, d := range agentToolDefinitions() {
-			if h.allowed(d.entry.Key) {
+			if d.supported(h) && (!d.library || h.current != nil || h.isLibraryEnabled()) {
 				config.Tools = append(config.Tools, d.bind(h))
 			}
 		}

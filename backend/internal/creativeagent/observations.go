@@ -81,6 +81,10 @@ func newObservation(run string, m *schema.Message, name, args string, ordinal in
 	case readAssetTool:
 		v.Source = "素材 " + referenceLabel(id)
 	}
+	if r, ok := reviewOf(m); ok {
+		v.Source = fmt.Sprintf("批末合成，文档 %s 第%s版 composite", r.Doc, r.Revision)
+		v.Rect = &r.Canvas
+	}
 	v.Ref = observationKey("O", run, key, name, id, v.Source, v.Rect)
 	return v
 }
@@ -282,7 +286,7 @@ func collectViews(run string, src []*schema.Message, names, args map[string]stri
 		}
 		m := src[i]
 		name := messageToolName(m, names)
-		if m.Role == schema.Tool && m.Extra["creative_history_group"] == nil && (name == inspectImageTool || name == renderViewTool || name == readImageDocTool) {
+		if m.Extra[batchReviewKey] != nil || m.Role == schema.Tool && m.Extra["creative_history_group"] == nil && (name == inspectImageTool || name == renderViewTool || name == readImageDocTool) {
 			active = append(active, i)
 		} else {
 			rest = append(rest, i)
@@ -492,4 +496,113 @@ func requestedViews(src []*schema.Message) []string {
 		return refs
 	}
 	return nil
+}
+
+// Limit this detector to uninterrupted, redundant inspections of one
+// document. A change in target, evidence, a new directive, a comparison in
+// one answer, or the assistant explaining a new question breaks the chain.
+// A similar rectangle is a reason to offer help, never evidence for a stop.
+type inspection struct {
+	Parent, Source, Ref, Image string
+	Rect                       viewRect
+	Width, Height              int
+}
+
+func inspectionTail(src []*schema.Message, p *promptViews) []inspection {
+	var tail []inspection
+	for i := len(src) - 1; i > 0 && len(tail) < 6; i -= 2 {
+		m, a := src[i], src[i-1]
+		if m.Role != schema.Tool || a.Role != schema.Assistant || len(a.ToolCalls) != 1 || a.Content != "" || m.Extra["creative_history_group"] != nil {
+			break
+		}
+		call := a.ToolCalls[0]
+		if call.ID != m.ToolCallID || call.Function.Name != inspectImageTool || !strings.HasSuffix(call.ID, "_0") {
+			break
+		}
+		v := p.byIndex[i]
+		var raw struct {
+			Width, Height int
+			Measurement   json.RawMessage
+		}
+		if v.Rect == nil || json.Unmarshal([]byte(m.Content), &raw) != nil || len(raw.Measurement) > 0 || raw.Width < 1 || raw.Height < 1 {
+			break
+		}
+		if len(tail) > 0 && tail[0].Source != v.Source {
+			break
+		}
+		tail = append(tail, inspection{strings.TrimSuffix(call.ID, "_0"), v.Source, v.Ref, messageImageID(m), *v.Rect, raw.Width, raw.Height})
+	}
+	return tail
+}
+
+func sameInspectionArea(a, b inspection) bool {
+	x, y := a.Rect, b.Rect
+	// Only very small translations of the same crop get a non-blocking hint.
+	return x.Width == y.Width && x.Height == y.Height &&
+		max(x.X-y.X, y.X-x.X) <= x.Width/50 && max(x.Y-y.Y, y.Y-x.Y) <= x.Height/50
+}
+
+// Compare the actual pair that reached the model, including encoded
+// precision. New upload IDs and new call IDs alone do not change the pixels.
+func inspectionEvidence(tail []inspection, messages []llmgateway.Message) (string, string) {
+	if len(tail) < 4 || !sameInspectionArea(tail[0], tail[2]) || !sameInspectionArea(tail[1], tail[3]) {
+		return "", ""
+	}
+	if tail[0].Rect != tail[2].Rect || tail[1].Rect != tail[3].Rect {
+		return "", "相邻取景有重叠。可直接比较已有画面，只有需要新细节时再取景。"
+	}
+	var facts, labels []string
+	for i, v := range tail[:2] {
+		prev := tail[i+2]
+		if v.Width != prev.Width || v.Height != prev.Height {
+			return "", ""
+		}
+		sent, ok := recordedView(messages, v.Ref)
+		if !ok {
+			return "", ""
+		}
+		digest := ""
+		for _, m := range messages {
+			for _, b := range m.Blocks {
+				if b.Image != nil && b.Image.RevisionID == v.Image {
+					digest = b.Image.Digest
+				}
+			}
+		}
+		if sent.State == "attached" && digest == "" {
+			return "", ""
+		}
+		facts = append(facts, observationKey("e", v.Source, v.Rect, v.Width, v.Height, sent.State, sent.Reason, sent.Width, sent.Height, digest))
+		label := v.Ref + " 未附图 " + sent.Reason
+		if sent.State == "attached" {
+			label = fmt.Sprintf("%s 已附图 %d×%d", v.Ref, sent.Width, sent.Height)
+		}
+		labels = append(labels, label)
+	}
+	return observationKey("pair", facts), strings.Join(labels, "，") + "。按 views 中的 rect 和实发网格定位。已齐备时直接完成委托或说明观察结论。缺图可用 recall_views 点名同看，超限时缩小组合或说明缺口。不要用重复渲染替代取回。确需反复对比，请先说明这次要检查的新细节。"
+}
+
+func (h *runtimeHandler) guideInspection(ctx context.Context, src []*schema.Message, p *promptViews, messages []llmgateway.Message) ([]llmgateway.Message, string, error) {
+	tail := inspectionTail(src, p)
+	key, hint := inspectionEvidence(tail, messages)
+	if hint == "" {
+		return messages, "", nil
+	}
+	if key != "" && len(tail) >= 6 {
+		// Both matching corrections must have gone out on successful requests
+		// *before* the calls that ignored them. Never use an in-memory counter.
+		n, err := h.scope.Count(ctx, "creative_agent_steps", `run_id=$2 AND kind='model' AND state='succeeded'
+   AND id IN ($3,$4) AND context_composition->>'review_cue'=$5`, h.held.RunID, tail[1].Parent, tail[3].Parent, key)
+		if err != nil {
+			return nil, "", err
+		}
+		if n == 2 {
+			return nil, "", errObservationStalled
+		}
+		if n == 1 {
+			hint += " 仍无法继续时，请直接交代已完成的部分、未完成的目标和需要的具体信息。"
+		}
+	}
+	msg := llmgateway.Message{Role: llmgateway.RoleUser, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: "回看进展。" + hint}}}
+	return append(messages, msg), key, nil
 }

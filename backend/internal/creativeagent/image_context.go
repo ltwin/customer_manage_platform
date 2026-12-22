@@ -53,10 +53,13 @@ func imageInputInTx(ctx context.Context, tx store.TxAccountScope, canvas string,
 		line.Snapshot["selection_snapshot"] = in.SelectionSnapshot
 		line.Snapshot["selection_bounds"] = in.SelectionBounds
 		if in.MaterialsVersion == 1 {
-			line.Text += "需要精确边界时先 read_image_doc，再用 get_image_selection(usage=reference)。按委托逐操作判断用途，可参考它改圈外，也可忽略选区调全图。仅此项局部调整用 limit_to_selection，只有明确要求持续限改才用 limited。获取失败时停止依赖范围的操作，不能用矩形代替。"
+			line.Text += "需要精确边界时先 read_image_doc，再用 get_image_selection(usage=reference)。按委托逐操作判断用途，可参考它改圈外，也可忽略选区调全图。仅此项局部调整用 limit_to_selection，仅约束这次单独新增的顶层调整层。只有明确要求持续限改才用 limited，签发后本轮保持。原页已关闭或精确边界不可用时只搁置依赖它的操作，不能用矩形、当前选区或全图代替。"
 		} else {
 			line.Text += "需要轮廓或局部操作时，先 read_image_doc，再主动用 get_image_selection 获取本轮精确选区。只改选区用 limited，观察或反选用 reference。获取失败请停止依赖选区的操作，不要用外接矩形代替。"
 		}
+	}
+	if in.MaterialsVersion == 1 && in.SelectionSnapshot == "" && sel == nil {
+		line.Text += " 本条没有携带精确选区。不要从当前页面重新附加选区。"
 	}
 	if in.ResolutionID != "" {
 		line.Snapshot["resolution_id"] = in.ResolutionID
@@ -171,4 +174,31 @@ func imagePreviewReadableInTx(ctx context.Context, tx store.TxAccountScope, runI
    JOIN creative_image_material_sets ms USING(account_id,document_id,root_id)
    WHERE h.account_id=$1 AND h.document_id=d.id AND h.revision=d.revision
      AND ms.body->(creative_image_agent_reads.material_read->>'preview_entry')->>'content_revision_id'=$3)))`, runID, id, canvas)
+}
+
+// A composite preview conveys no general read_asset permission. Recheck its
+// exact write, canvas, document head and preview on both sides of encoding.
+func (h *runtimeHandler) validReview(ctx context.Context, tx store.TxAccountScope, c Consent, r batchReview) (bool, error) {
+	if !consentHas(c, "canvas_metadata") || !consentHas(c, "image_preview") || !h.held.Model.Capability.ImageInput || r.Image == "" {
+		return false, nil
+	}
+	ok, err := tx.Exists(ctx, "creative_image_document_previews", `document_id=$2 AND rendered_revision::text=$3 AND preview_content_revision_id=$4
+ AND EXISTS (SELECT FROM creative_agent_steps s
+ JOIN creative_agent_runs a ON (a.account_id,a.id)=(s.account_id,s.run_id)
+ JOIN creative_nodes n ON n.account_id=$1 AND n.canvas_id=a.canvas_id AND n.document_id=$2 AND n.type_key='core.layered_image'
+ JOIN creative_documents d ON (d.account_id,d.id)=(n.account_id,n.document_id)
+ WHERE s.account_id=$1 AND s.run_id=$5 AND s.parent_model_step_id=$6 AND s.state='succeeded'
+ AND s.tool_key IN ('paint_image','edit_image_doc','transform_image_layer') AND s.input->'Arguments'->>'document_id'=$2
+ AND (s.output->>'result')::jsonb->>'written_revision'=$3 AND d.revision::text=$3 AND d.trashed_at IS NULL)`, r.Doc, r.Revision, r.Image, h.held.RunID, r.Parent)
+	if err != nil || !ok {
+		return false, err
+	}
+	if err = tx.RequireCreativeMediaRead(ctx); err != nil {
+		return false, err
+	}
+	_, err = creativecontent.RequireUsableShared(ctx, tx, r.Image, "display")
+	if err != nil && unreadableImage(translateContent(err)) {
+		return false, nil
+	}
+	return err == nil, err
 }

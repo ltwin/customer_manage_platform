@@ -55,6 +55,9 @@ func (h *runtimeHandler) selectionTools() bool {
 // never shared between accounts. All durable identities come from model step +
 // tool index; framework call IDs are only used to locate that recorded plan.
 type runtimeHandler struct {
+	checkpoint             *runCheckpoint
+	digestFormat           string // only used to recognize old checkpoints
+	replay                 *llmgateway.ChatRequest
 	preViews               bool // resume a checkpoint created before observation receipts
 	libraryEnabled         bool
 	previousMaterialSchema bool // only for a parked first-generation D1 checkpoint
@@ -109,6 +112,9 @@ type runtimeHandler struct {
 	// admitDispatchConsentInTx rechecks their readability without pinning
 	// candidates in creative_message_content_refs.
 	boundRevs []string
+	// Final composite checks are scoped to the current foreground batch.
+	reviews      []batchReview
+	boundReviews []batchReview
 	// Last document overview for this execution only, never checkpointed.
 	overview      *llmgateway.ImageInput
 	overviewLimit int64
@@ -283,6 +289,9 @@ func (h *runtimeHandler) AfterModelRewriteState(ctx context.Context, state *adk.
 	// durable plan identity before Eino pairs it with a tool result.
 	if len(state.Messages) > 0 {
 		last := state.Messages[len(state.Messages)-1]
+		if len(last.ToolCalls) > 0 && h.checkpoint != nil && !h.preViews {
+			h.checkpoint.outgoing = state.Messages
+		}
 		for i := range last.ToolCalls {
 			last.ToolCalls[i].ID = runtimeCallID(step, i)
 		}
@@ -398,9 +407,6 @@ func (h *runtimeHandler) WrapInvokableToolCall(_ context.Context, next adk.Invok
 }
 
 func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string, read func(context.Context) (string, error)) (string, error) {
-	if !h.allowed(name) {
-		return "", errToolDenied
-	}
 	parent, _ := h.current.get()
 	var stepID, state string
 	var saved []byte
@@ -436,6 +442,9 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 		}
 		if stepID == "" {
 			return ErrRunState
+		}
+		if state == "prepared" && !h.allowed(name) {
+			return errToolDenied
 		}
 		if state == "prepared" && imageDocumentKey(name) && name != readImageDocTool && name != inspectImageTool && name != getImageSelectionTool {
 			waitWrite, err = waitForImageWrite(ctx, tx, h.held.RunID, stepID, name, args, saved)
@@ -522,6 +531,7 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 		return "", ErrLimit
 	}
 	projection := ""
+	var sealed bool
 	err = h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		if err := h.service.admitDispatchInTx(ctx, tx, h.held, h.revisions); err != nil {
 			return err
@@ -542,8 +552,17 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 		var err error
 		projection, err = h.publishResultInTx(ctx, tx, publishedCall{StepID: stepID, CallID: callID, Name: name, Args: args, Result: result,
 			Failed: readErr != nil, Code: code, RecordedRetry: recordedRetry})
+		if err == nil && !recordedRetry {
+			sealed, err = h.checkpoint.sealBatch(ctx, tx, parent)
+			if err != nil {
+				return &stagedError{stage: "checkpoint_save", cause: err}
+			}
+		}
 		return err
 	})
+	if sealed && err == nil {
+		h.checkpoint.revision++
+	}
 	return projection, err
 }
 

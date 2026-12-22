@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/cloudwego/eino/schema"
+
 	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
@@ -119,4 +121,28 @@ func finalModelStepInTx(ctx context.Context, tx store.TxAccountScope, runID stri
 		}
 	}
 	return len(result.ToolCalls) == 0, nil
+}
+
+// A steer can arrive after the last delivered page or a synchronous
+// checkpoint. Surface unread edits, not an interpretation of their intent.
+// Only the next real read may grant a new layer or advance the event cursor.
+func (h *runtimeHandler) steeringContext(ctx context.Context) (*schema.Message, error) {
+	rows, err := h.scope.QueryPage(ctx, "creative_image_agent_reads", "document_id", `run_id=$2 AND material_read IS NULL
+ AND EXISTS (SELECT FROM creative_agent_steps m WHERE m.account_id=$1 AND m.id=creative_image_agent_reads.delivered_by AND m.run_id=$2 AND m.state='succeeded')
+ AND EXISTS (SELECT FROM creative_image_collaboration_events e WHERE e.account_id=$1 AND e.document_id=creative_image_agent_reads.document_id
+ AND e.seq>COALESCE((SELECT max(r.next_event) FROM creative_image_agent_reads r
+ JOIN creative_agent_steps m ON (m.account_id,m.id)=(r.account_id,r.delivered_by)
+ WHERE r.account_id=$1 AND r.run_id=$2 AND r.document_id=e.document_id AND m.state='succeeded'),0))`, []store.OrderBy{{Column: "document_id"}}, 1, 0, h.held.RunID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return nil, rows.Err()
+	}
+	var doc string
+	if err = rows.Scan(&doc); err != nil {
+		return nil, err
+	}
+	return schema.UserMessage("图像文档 " + doc + " 有尚未读到的编辑记录。以下是创作者的最新要求。涉及该文档时先用 read_image_doc 核对作者、撤销和保留的手修，无关事项可继续。"), nil
 }

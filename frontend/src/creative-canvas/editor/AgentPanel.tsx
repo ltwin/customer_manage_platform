@@ -1941,6 +1941,11 @@ function AgentConversation({
   // 最新一轮成功结束就发出队首；停止、失败、中途出错则暂停（见 nextQueueAction）。
   // 只看正在看的这个对话。
   const newest = live.at(0)
+  const recoveryHint = newest?.error_code === 'creative_observation_stalled'
+    ? '说说要处理的细节，或框选区域后描述目标…'
+    : newest?.error_code?.startsWith('creative_checkpoint_')
+      ? '可以先让助手核对已完成的步骤，再决定从哪里接手…'
+      : undefined
   const queueReady = !locked && !archivedView
   useEffect(() => {
     if (!queueKey || queueRef.current.key !== queueKey) return
@@ -2770,7 +2775,7 @@ function AgentConversation({
                   ? '补充原任务所需的信息…'
                   : active
                     ? '写下一条，会在这一轮结束后发送…'
-                    : '想讨论什么创作方向？输入 @ 引用画布素材…'
+                    : recoveryHint ?? '想讨论什么创作方向？输入 @ 引用画布素材…'
               }
               onChange={(text) => {
                 // Retain the local names for native undo. Only mentions

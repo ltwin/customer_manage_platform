@@ -965,3 +965,9 @@ test('restoring a draft after an interrupted send preserves mandatory image refe
     assert.deepEqual(reloadDraft(JSON.stringify(draft)), draft)
   }
 })
+
+test('repeated observations keep the next step a creator decision', () => {
+  const reason = runFailure('creative_observation_stalled')
+  assert.match(reason, /画面检查.*未完成/)
+  assert.doesNotMatch(reason, /重试|重新授权/)
+})

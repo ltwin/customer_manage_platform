@@ -825,6 +825,7 @@ func (s *Service) prepareModelStep(ctx context.Context, scope store.AccountScope
 	// What the request carries, recorded so the provider's count can calibrate
 	// the next estimate and show the creator where the context went.
 	composition.Bytes[partTools] = toolDefinitionBytes(chat.Tools)
+	composition.ToolOrder = toolOrderDigest(chat.Tools)
 	measured, err := json.Marshal(composition)
 	if err != nil {
 		return "", "", err
@@ -887,7 +888,8 @@ func (s *Service) prepareModelStep(ctx context.Context, scope store.AccountScope
 				return rowErr
 			}
 			if localStepID != "" {
-				if !matchesStepHash(existingHash, hash, existingInput, chat, held.FrozenSnapshot) {
+				var original llmgateway.ChatRequest
+				if json.Unmarshal(existingInput, &original) != nil || toolOrderDigest(original.Tools) != composition.ToolOrder || !matchesStepHash(existingHash, hash, existingInput, chat, held.FrozenSnapshot) {
 					return errCheckpointJournal
 				}
 				localBindingKey = turnBindingKey(held.RunID, existingOrdinal)
@@ -1375,6 +1377,8 @@ func failureStage(err error) string {
 func failureCode(err error) string {
 	var refused *llmgateway.ProviderError
 	switch {
+	case errors.Is(err, errObservationStalled):
+		return "creative_observation_stalled"
 	case errors.Is(err, errCheckpointMissing):
 		return "creative_checkpoint_missing"
 	case errors.Is(err, errCheckpointVersion):

@@ -364,6 +364,9 @@ func messageToolName(m *schema.Message, names map[string]string) string {
 }
 
 func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Message, messages []llmgateway.Message) ([]llmgateway.Message, error) {
+	if h.replay != nil {
+		return h.replay.Messages, nil
+	}
 	source = copyForPrompt(source)
 	messages = slices.Clone(messages)
 	for i := range messages {
@@ -379,6 +382,7 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 		}
 	}
 	var joint []viewReceipt
+	var previews []batchReview
 	characters := map[int]characterAttachments{}
 	webImports := map[int][]webImportImageItem{}
 	compactionActive := map[string]bool{}
@@ -432,6 +436,15 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			}
 			id := messageImageID(message)
 			if id == "" || readable[id] {
+				continue
+			}
+			if review, ok := reviewOf(message); ok {
+				if readable[id], err = h.validReview(ctx, tx, c, review); err != nil {
+					return err
+				}
+				if readable[id] {
+					previews = append(previews, review)
+				}
 				continue
 			}
 			if builtinImage(id) {
@@ -595,7 +608,7 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			}
 			continue
 		}
-		optional := message.Role == schema.Tool
+		optional := message.Role == schema.Tool || message.Extra[batchReviewKey] != nil
 		if group, _ := message.Extra["creative_history_group"].(string); group != "" {
 			optional = true
 		}
@@ -625,6 +638,10 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 		handle, err := prep.image, prep.err
 		if r := views.exact[i]; err == nil && r.Grid != "" && views.byIndex[i].attached(handle).Grid != r.Grid {
 			views.omit(i, "expired")
+			continue
+		}
+		if err != nil && message.Extra[batchReviewKey] != nil && ctx.Err() == nil {
+			views.omit(i, "unreadable")
 			continue
 		}
 		var sizeLimit *creativemedia.ImagePreviewLimitError
@@ -716,12 +733,31 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 	if !h.preViews {
 		messages, boundImages = h.fitViews(source, messages, views, boundImages)
 	}
+	h.boundReviews = nil
+	for _, r := range previews {
+		if reviewAttached(messages, r.Image) {
+			h.boundReviews = append(h.boundReviews, r)
+		}
+	}
+	if len(h.reviews) > 0 {
+		checked, err := h.checkReviews(ctx, messages)
+		if err != nil {
+			return nil, err
+		}
+		messages = checked
+	}
 	h.setBoundRevisions(boundImages)
 	skillBytes := 0
 	if h.held.Skill != nil {
 		skillBytes = len(h.held.Skill.Instructions)
 	}
-	h.setComposition(composeMessages(keptSource, messages, skillBytes, toolNames))
+	messages, cue, err := h.guideInspection(ctx, source, views, messages)
+	if err != nil {
+		return nil, err
+	}
+	composition := composeMessages(keptSource, messages, skillBytes, toolNames)
+	composition.ReviewCue = cue
+	h.setComposition(composition)
 	return messages, nil
 }
 

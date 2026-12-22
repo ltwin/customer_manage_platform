@@ -201,8 +201,10 @@ func (s *Service) currentMeasureInTx(ctx context.Context, tx store.TxAccountScop
 // contextComposition is one request broken into parts by text bytes, with its
 // images counted apart. It is recorded on the model step that sent it.
 type contextComposition struct {
-	Bytes  map[string]int `json:"bytes"`
-	Images int            `json:"images"`
+	ReviewCue string         `json:"review_cue,omitempty"`
+	ToolOrder string         `json:"tool_order,omitempty"`
+	Bytes     map[string]int `json:"bytes"`
+	Images    int            `json:"images"`
 }
 
 func (c contextComposition) textBytes() int {

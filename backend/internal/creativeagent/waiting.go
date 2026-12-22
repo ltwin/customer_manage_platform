@@ -402,6 +402,9 @@ AND EXISTS (SELECT 1 FROM creative_agent_blocks b WHERE b.account_id=$1 AND b.ru
 // Checkpoints before a supplement remain replayable. Message metadata marks
 // which immutable batches are already in Eino state; it grants no authority.
 func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk.ChatModelAgentState, _ *adk.ModelContext) (context.Context, *adk.ChatModelAgentState, error) {
+	if replay, err := h.replayRecorded(ctx, state); err != nil || replay {
+		return ctx, state, err
+	}
 	// Refresh live library consent and prune invalidated compaction checkpoints
 	// before every model call, so toggling library access mid-run immediately
 	// removes library tools from the outbound declaration and drops retired summaries.
@@ -452,6 +455,18 @@ func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk
 	messages, batches, err := h.unseenInputs(ctx, seen)
 	if err != nil {
 		return ctx, state, err
+	}
+	if err := h.reviewBatch(ctx, state); err != nil {
+		return ctx, state, err
+	}
+	if len(batches) > 0 && !h.preViews {
+		cue, err := h.steeringContext(ctx)
+		if err != nil {
+			return ctx, state, err
+		}
+		if cue != nil {
+			state.Messages = append(state.Messages, cue)
+		}
 	}
 	state.Messages = append(state.Messages, messages...)
 	h.setDelivery(batches)
