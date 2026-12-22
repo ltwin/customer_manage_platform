@@ -209,3 +209,21 @@ lti verify cg-composite-d1 --run --json
 **复跑入口。** 工作树内 `make generate` 后运行 `lti verify cg-composite-d1 --run --json`。前端目录运行 `npm run build` 和 `node scripts/creative-image-parity.e2e.mjs`，助手脚本用上节的命令。把 `CREATIVE_EDITOR_URL` 指到本机隔离的生产包预览服务，设置 `I1_IMPORT_ONLY=1 I3_BRUSH=1`，分别加上 `I3_CONTINUITY=eyedropper` 和 `I3_SELECT=1` 运行 `node --experimental-transform-types scripts/creative-image.e2e.mjs`。本轮 1,908 项前端测试、类型检查、生产构建、后端构建与静态分析、生成物核验通过。前端保留存量 lint 和包体警告。自动化复验不代替创作者签收。
 
 **范围核对。** 在图像编辑器和合成产品都需要解释同一行为，因此在挂载点之外同步了 ADR-011（平台职责）、VFX `decisions.md`（产品决策）和 `vision-and-architecture.md`（DAG 边界）。原有拍摄规划生成文件仍按上文的共享协议生成，本次未再改变。主检出 I5 联调清单的 50 个文件与接入时摘要一致。本轮没有改动主检出或已批准的父级契约。
+
+## 2026-12-22 · D1 交付复核
+
+本次按负责人确认的范围验收旧稿、工程素材、手工与助手交接、I5 选区。代码基线 `6e8fc01a`。交付保留开发开关。三项验收结论以本节为准，前面的逐场景记录保留测试条件和未覆盖组合。M0-0 整体和上线仍须另验。
+
+| 验收项 | 交付结论与依据 |
+| --- | --- |
+| AC-3bf4cee661b8 · 旧稿 | 核心满足。文档命令和目录持有见 01–17。实库旧稿重开、批量收录、历史恢复与独立笔迹见 `TestImageMaterialsHTTP`、`TestMaterialRoundTrip`、`TestMaterialPersonalUndo`。另开压力开关复跑四组 8K 容量边界和 0–256 项写入、撤回。 |
+| AC-5b7176f3629c · 交叉编辑 | 核心满足。面板、工具和运行补偿见 18–27、R01–R14。`TestMaterialCrossWriterHandoff`、`TestMaterialDerivativeAndSourceChange`、`TestMaterialRunReversal` 核对真实交接、查新、主动采用及冲突时整批保留。 |
+| AC-e6c8f816b09b · 选区 | D1 范围满足。见 28–32。`TestGetImageSelection` 检查实际模型请求，曾因旧指令默认限改而失败，纠正指令后通过。`TestMaterialSelectionScopeAndLeases` 核验同版取回、目录前进、画面变化、限定与独立绘画。旧任务的持续限制照旧。 |
+
+**技术检查。** 14 项任务完成，设计挂载点均有改动。额外路径为平台职责 ADR-011、套件两份产品文档及共享错误字段生成的拍摄规划契约，理由见前文。沿用父级两项交付契约与三项图像行为增量。迁移与回滚、权限边界、并发与持有、调用方、容量数据见上文同名用例和[接入说明](integration.md)。`0104` 复用选区队列，`0105` 增加目录和持有，已有数据时关新写并保留兼容读取。
+
+**实验边界。** 后续图像助手实验保留在独立工作树，不随此次交付合入。全图与局部回看空转仍未解决。工具发现与视觉上下文专项须按 `agent-tool-discovery` 的连续性用例另验，不能用本次脚本选工具的结果代替真实模型效果。
+
+**补验安排。** CG 合成负责人在 M0-0 放行前按 01–32 未覆盖项补齐实拍创作、设备性能与峰值、多页离线交错及多版本混跑。图像编辑器与合成共同复核旧页、租约、后台任务和升级回退。模型自主选图和实际创作质量另验，付费前另行确认。失败项继续保留开发开关，阻塞相应放行，重现并修复后再验。
+
+**本轮复跑。** `lti verify cg-composite-d1 --run` 的构建、静态检查、前端 1,908 项用例及生成物一致性四项通过。四个相关 Go 包定向执行 37 项，默认跳过的 `TestMaterialScale` 另以 `D1_IMAGE_STRESS=1` 通过。修正选区提示后复跑助手相关 18 项。隔离 PostgreSQL、Chrome 和历史测试样本复跑带图版 `TestImageMaterialsHTTP` 与 `creative-image-composer.e2e.mjs` 通过，含置入、重开、原图像素、正文引用与队列恢复。未调用付费模型。运行中服务仍使用实验工作树，不能据其行为判断交付版本。
