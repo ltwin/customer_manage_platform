@@ -9,11 +9,43 @@ import (
 
 func rollbackImageCollaboration(t *testing.T, url string) {
 	t.Helper()
-	for _, label := range []string{"creative-image-action-effects", "creative-image-event-delivery", "creative-image-preview-requests", "creative-image-paint-sources", "creative-image-jobs", "creative-image-agent-reads", "creative-image-resolutions", "creative-image-action-dependencies", "creative-image-run-decisions", "creative-image-evidence", "creative-image-actions", "creative-image-edit-inputs"} {
+	for _, label := range []string{"creative-image-materials", "creative-image-selection", "creative-image-action-effects", "creative-image-event-delivery", "creative-image-preview-requests", "creative-image-paint-sources", "creative-image-jobs", "creative-image-agent-reads", "creative-image-resolutions", "creative-image-action-dependencies", "creative-image-run-decisions", "creative-image-evidence", "creative-image-actions", "creative-image-edit-inputs"} {
 		if err := store.MigrateDownOneForTest(url); err != nil {
 			t.Fatalf("rollback %s: %v", label, err)
 		}
 	}
+}
+
+func TestMaterialDirectoryRollback(t *testing.T) {
+	t.Run("empty and reapply", func(t *testing.T) {
+		url, db := openMaterialTextures(t)
+		if err := store.MigrateDownOneForTest(url); err != nil {
+			t.Fatal(err)
+		}
+		var dropped bool
+		if err := db.QueryRow("SELECT to_regclass('creative_image_material_sets') IS NULL").Scan(&dropped); err != nil || !dropped {
+			t.Fatal("table still exists", err)
+		}
+		if err := store.MigrateUp(url); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("SELECT material_read FROM creative_image_agent_reads LIMIT 0"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("never discard empty historical directory", func(t *testing.T) {
+		url, db := openMaterialTextures(t)
+		if _, err := db.Exec(`INSERT INTO creative_image_material_sets(account_id,document_id,root_id,version,body,byte_size) VALUES ('test','test',gen_random_uuid(),1,'{}',2)`); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.MigrateDownOneForTest(url); err == nil || !strings.Contains(err.Error(), "Image material revisions are still in use") {
+			t.Fatal("unsafe rollback", err)
+		}
+		var kept int
+		if err := db.QueryRow("SELECT count(*) FROM creative_image_material_sets").Scan(&kept); err != nil || kept != 1 {
+			t.Fatal("lost historical data", err)
+		}
+	})
 }
 
 func TestImageDocumentMigrationRollback(t *testing.T) {

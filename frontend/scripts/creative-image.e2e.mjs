@@ -1221,6 +1221,12 @@ async function runSuite() {
         image: docState,
       })
     }
+    if (path.endsWith('/documents/doc_img_1/image-inputs')) {
+      const { payload, operation_id } = req.postDataJSON()
+      assert.equal(payload.kind, 'evidence')
+      assert.ok(payload.read_revision && payload.coverage && !('sample_revision' in payload))
+      return json({ input_id: 'input_' + operation_id, expires_at: new Date(Date.now() + 1800000).toISOString() })
+    }
     if (path.endsWith('/documents/doc_img_1/commands')) {
       if (rejectOversize) {
         rejectOversize = false
@@ -1720,7 +1726,7 @@ async function runSuite() {
   assert.equal(emptyCheck.exportDisabled, true)
   assert.match(emptyCheck.emptyText, /置入图片/)
   assert.match(emptyCheck.emptyText, /新建空白图层/)
-  assert.doesNotMatch(emptyCheck.emptyText, /起草底图/)
+  assert.match(emptyCheck.emptyText, /让助手起草底图/)
   assert.deepEqual(emptyCheck.railButtons, [
     '移动图层',
     '自由变换',
@@ -4571,6 +4577,25 @@ async function runSuite() {
         await saved(6)
         for(const [x,y] of [[1248,816],[288,264]])
           assert.deepEqual(persistedPixel(target.manifest_root_id,x,y),[0,0,0,255])
+        // Releasing over transparency must discard the previous candidate.
+        // On the new layer only the two black dabs have any coverage.
+        await kb.press('i')
+        await bar.getByLabel('取样来源').click()
+        await page.getByRole('option',{name:'当前编辑面'}).click()
+        await kb.press('x')
+        assert.equal(await source(),'#ffffff')
+        await mouse.move(...point(.78,.68))
+        await mouse.down()
+        const ring = viewport.locator('.cc-sample-ring')
+        await ring.waitFor()
+        assert.equal(await ring.getAttribute('data-color'),'#000000')
+        await mouse.move(...center)
+        await ring.waitFor({state:'detached',timeout:2500})
+        await mouse.up()
+        assert.equal(await source(),'#ffffff')
+        await kb.press('d')
+        assert.equal(await source(),'#000000')
+        assert.equal(docRevision,6)
         assert.deepEqual(pageErrors,[])
         assert.deepEqual(consoleErrors,[])
         console.log('PASS selection clip, sample from photo',sampled,'temporary Alt and growing empty layer')

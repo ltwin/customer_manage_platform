@@ -26,6 +26,17 @@ const doc: ImageDocument = {
 const draft = { id: 'photo', title: '山色', first: true }
 const full = { x: 0, y: 0, width: 10109, height: 4542 }
 
+test('material drops preserve the chosen centre and fit without enlarging native pixels', () => {
+  const place = (width: number, height: number, point?: { x: number; y: number }) => {
+    const size = { width, height }
+    return placementRect(size, placementTransform(size, state.canvas, point))
+  }
+  assert.deepEqual(place(201, 101), { x: 860, y: 490, width: 201, height: 101 })
+  assert.deepEqual(place(201, 101, { x: 120.2, y: 632.8 }), { x: 20, y: 582, width: 201, height: 101 })
+  assert.deepEqual(place(4000, 2000, { x: 1200, y: 325 }), { x: 240, y: -155, width: 1920, height: 960 })
+  assert.deepEqual(place(320, 180, { x: -500, y: 3000 }), { x: -160, y: 990, width: 320, height: 180 })
+})
+
 test('first placement keeps original pixels and resizes atomically, undo restores the empty canvas', () => {
   assert.equal(awaitingFirstImage(doc, state), true)
   const ops = placementOps(state, draft, full, 'root')

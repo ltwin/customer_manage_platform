@@ -25,6 +25,7 @@ const (
 	adjustmentReader
 	extendedAdjustmentReader
 	paintReader
+	compositeReader
 )
 
 var ErrReaderUpgrade = errors.New("image reader upgrade required")
@@ -38,6 +39,8 @@ func WithReader(ctx context.Context, render string) context.Context {
 		v = affineReader
 	case "masks-v1":
 		v = maskReader
+	case "composite-v1":
+		v = compositeReader
 	case "paint-v1":
 		v = paintReader
 	case "adjustments-v2":
@@ -55,6 +58,9 @@ func limitedReader(ctx context.Context) bool {
 
 func (d *DocumentState) checkReader(ctx context.Context) error {
 	v, http := ctx.Value(readerKey{}).(readerVersion)
+	if http && d.Composition != nil && v < compositeReader {
+		return ErrReaderUpgrade
+	}
 	if !http || v >= paintReader {
 		return nil
 	}
@@ -76,9 +82,6 @@ func (d *DocumentState) checkReader(ctx context.Context) error {
 }
 
 func (imageType) CheckReader(ctx context.Context, p creativecontent.Payload) error {
-	if !limitedReader(ctx) {
-		return nil
-	}
 	d, err := decodeState(p)
 	if err != nil {
 		return err
@@ -120,6 +123,9 @@ func (imageType) Units(p creativecontent.Payload) ([]string, error) {
 		return nil, err
 	}
 	out := []string{"canvas", "layers"}
+	if d.Composition != nil {
+		out = append(out, MaterialUnit)
+	}
 	for _, l := range d.Layers {
 		k := "layer:" + l.ID
 		out = append(out, k)
@@ -158,6 +164,9 @@ func (imageType) AfterPersist(ctx context.Context, tx store.TxAccountScope, id s
 		return err
 	}
 	if err := d.checkReader(ctx); err != nil {
+		return err
+	}
+	if err := holdDirectory(ctx, tx, id, rev, d, snapshot); err != nil {
 		return err
 	}
 	rows := make([][]any, 0, len(d.Layers)*2)
@@ -226,7 +235,7 @@ func (imageType) Summary(ctx context.Context, tx store.ReadTxAccountScope, cur c
 	return json.Marshal(map[string]any{"image": out})
 }
 
-func (imageType) View(ctx context.Context, _ store.ReadTxAccountScope, cur creativedocument.Current, units []string) (json.RawMessage, error) {
+func (imageType) View(ctx context.Context, tx store.ReadTxAccountScope, cur creativedocument.Current, units []string) (json.RawMessage, error) {
 	d, err := decodeState(cur.Content.Payload)
 	if err != nil {
 		return nil, err
@@ -234,12 +243,42 @@ func (imageType) View(ctx context.Context, _ store.ReadTxAccountScope, cur creat
 	if err := d.checkReader(ctx); err != nil {
 		return nil, err
 	}
-	if len(units) == 0 {
-		return json.Marshal(map[string]any{"image": d})
+	if (d.Composition != nil) != (cur.UnitRevs[MaterialUnit] > 0) {
+		return nil, errDirectoryIntegrity
 	}
+	var entries Materials
+	if d.Composition != nil && (len(units) == 0 || slices.Contains(units, MaterialUnit)) {
+		entries, err = readMaterials(ctx, tx, cur, d)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(units) == 0 {
+		type publicState struct {
+			DocumentState
+			Composition *materialView `json:"composition,omitempty"`
+		}
+		image := publicState{DocumentState: d}
+		if entries != nil {
+			image.Composition = &materialView{1, entries}
+		}
+		out := map[string]any{"image": image}
+		if v, ok := ctx.Value(readerKey{}).(readerVersion); ok && v >= compositeReader && MaterialsEnabled() {
+			out["image_materials_enabled"] = true
+		}
+		return json.Marshal(out)
+	}
+	return unitView(d, entries, units)
+}
+
+func unitView(d DocumentState, entries Materials, units []string) (json.RawMessage, error) {
 	result := make(map[string]any, len(units))
 	for _, u := range units {
 		switch u {
+		case MaterialUnit:
+			if entries != nil {
+				result[u] = entries
+			}
 		case "canvas":
 			result[u] = d.Canvas
 		case "layers":
@@ -257,29 +296,35 @@ func (imageType) View(ctx context.Context, _ store.ReadTxAccountScope, cur creat
 			if i < 0 {
 				continue
 			}
-			l := d.Layers[i]
-			switch {
-			case len(parts) == 2:
-				result[u] = propertyView(l)
-			case parts[2] == "pixels" && l.Kind == "pixel":
-				px := map[string]any{"pixel_bounds": l.Bounds, "manifest_root_id": l.Root}
-				if l.Paint != nil {
-					px["paint_source"] = l.Paint
-				}
-				if l.Source != nil {
-					px["transform_source"] = l.Source
-				}
-				result[u] = px
-			case parts[2] == "mask" && l.Mask != nil:
-				mask := map[string]any{"manifest_root_id": l.Mask.Root}
-				if l.Mask.Paint != nil {
-					mask["paint_source"] = l.Mask.Paint
-				}
-				result[u] = mask
+			if value := layerUnitView(d.Layers[i], parts[2:]); value != nil {
+				result[u] = value
 			}
 		}
 	}
 	return json.Marshal(map[string]any{"image_units": result})
+}
+
+func layerUnitView(l Layer, face []string) map[string]any {
+	switch {
+	case len(face) == 0:
+		return propertyView(l)
+	case len(face) == 1 && face[0] == "pixels" && l.Kind == "pixel":
+		px := map[string]any{"pixel_bounds": l.Bounds, "manifest_root_id": l.Root}
+		if l.Paint != nil {
+			px["paint_source"] = l.Paint
+		}
+		if l.Source != nil {
+			px["transform_source"] = l.Source
+		}
+		return px
+	case len(face) == 1 && face[0] == "mask" && l.Mask != nil:
+		mask := map[string]any{"manifest_root_id": l.Mask.Root}
+		if l.Mask.Paint != nil {
+			mask["paint_source"] = l.Mask.Paint
+		}
+		return mask
+	}
+	return nil
 }
 
 func propertyView(l Layer) map[string]any {

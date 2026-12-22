@@ -69,3 +69,23 @@ export function gridReader(read: ReadBand, width: number, height: number): ReadB
     return new Uint8Array(b.getImageData(0, 0, width, rows).data.buffer)
   }
 }
+
+// Draw red outside the selection over a copy of the composite. Keep partial
+// coverage and straight alpha, including where the underlying image is clear.
+export function selectionOverlay(composite: ReadBand, mask: ReadBand): ReadBand {
+  return async (top, rows) => {
+    const pixels = await composite(top, rows)
+    const coverage = await mask(top, rows)
+    for (let i = 0; i < pixels.length; i += 4) {
+      const red = (255 - coverage[i]) / 510
+      if (!red) continue
+      const base = pixels[i + 3] / 255 * (1 - red)
+      const alpha = base + red
+      pixels[i] = Math.round((255 * red + pixels[i] * base) / alpha)
+      pixels[i + 1] = Math.round(pixels[i + 1] * base / alpha)
+      pixels[i + 2] = Math.round(pixels[i + 2] * base / alpha)
+      pixels[i + 3] = Math.round(255 * alpha)
+    }
+    return pixels
+  }
+}

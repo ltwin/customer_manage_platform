@@ -66,7 +66,7 @@ func (c PageClaim) valid() bool {
 	if !account && !local {
 		return false
 	}
-	if c.Render != "paint-v1" || strings.TrimSpace(c.SessionID) == "" || len(c.SessionID) > 128 || len(c.Kinds) == 0 {
+	if (c.Render != "paint-v1" && c.Render != "composite-v1") || strings.TrimSpace(c.SessionID) == "" || len(c.SessionID) > 128 || len(c.Kinds) == 0 {
 		return false
 	}
 	if c.RetryPreview != 0 && (c.RetryPreview < 1 || c.DocumentID == "" || !slices.Equal(c.Kinds, []string{previewKind})) {
@@ -78,7 +78,7 @@ func (c PageClaim) valid() bool {
 			return false
 		}
 		switch k {
-		case "inspect_image", "export_image", "edit_image_doc", "transform_image_layer", "paint_image", previewKind:
+		case selectionTool, "inspect_image", "export_image", "edit_image_doc", "transform_image_layer", "paint_image", previewKind:
 			seen[k] = true
 		default:
 			return false
@@ -109,10 +109,10 @@ func ClaimPage(ctx context.Context, scope store.AccountScope, c PageClaim) (*Cla
 				return creativedocument.ErrNotFound
 			}
 		}
-		err := tx.ClaimImageJob(ctx, c.CanvasID, c.DocumentID, c.Kinds, c.SessionID, sum[:], c.Positioning).Scan(&p.ID, &p.CanvasID, &p.DocumentID, &p.Kind, &p.Revision, &p.Input, &p.Generation, &p.Until, &p.Deadline)
+		err := tx.ClaimImageJob(ctx, c.CanvasID, c.DocumentID, c.Kinds, c.SessionID, sum[:], c.Positioning, c.Render == "composite-v1").Scan(&p.ID, &p.CanvasID, &p.DocumentID, &p.Kind, &p.Revision, &p.Input, &p.Generation, &p.Until, &p.Deadline)
 		if errors.Is(err, store.ErrNoRows) && slices.Contains(c.Kinds, previewKind) {
 			p.Kind, p.Input = previewKind, json.RawMessage("{}")
-			return tx.ClaimImagePreview(ctx, c.CanvasID, c.DocumentID, c.SessionID, sum[:], int64(c.RetryPreview)).Scan(&p.ID, &p.CanvasID, &p.DocumentID, &p.Revision, &p.Generation, &p.Until, &p.Deadline)
+			return tx.ClaimImagePreview(ctx, c.CanvasID, c.DocumentID, c.SessionID, sum[:], int64(c.RetryPreview), c.Render == "composite-v1").Scan(&p.ID, &p.CanvasID, &p.DocumentID, &p.Revision, &p.Generation, &p.Until, &p.Deadline)
 		}
 		if err != nil {
 			return err

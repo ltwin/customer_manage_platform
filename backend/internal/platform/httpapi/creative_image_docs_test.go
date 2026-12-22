@@ -11,6 +11,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/http/httptest"
@@ -39,6 +40,11 @@ import (
 
 func newImageHTTP(t *testing.T, setup ...func(store.AccountScope, *creativemedia.Service)) (http.Handler, creativedocument.Document, string) {
 	t.Helper()
+	return imageHTTPFixture(t, false, setup...)
+}
+
+func imageHTTPFixture(t *testing.T, worker bool, setup ...func(store.AccountScope, *creativemedia.Service)) (http.Handler, creativedocument.Document, string) {
+	t.Helper()
 	cfg := creativemedia.DefaultConfig()
 	key := bytes.Repeat([]byte{3}, 32)
 	signer, err := creativemedia.NewPartSigner(key, "/api/v1/creative/media-parts")
@@ -54,6 +60,20 @@ func newImageHTTP(t *testing.T, setup ...func(store.AccountScope, *creativemedia
 		t.Fatal(err)
 	}
 	router, st, tokens, dsn := newCustomerAPIRouterWithURL(t, func(deps *httpapi.RouterDeps) { deps.CreativeMedia = svc })
+	if worker {
+		if err := st.MigrateCreativeJobs(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		queue, err := st.NewJobRuntime(svc.Handlers(), slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.SetRuntime(queue)
+		if err := queue.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = queue.Stop(context.Background()) })
+	}
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)

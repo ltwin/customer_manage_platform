@@ -28,6 +28,7 @@ export type PromptReference = {
   draftIndex?: number
   // 还没有内容修订的本机图片（助手里刚粘贴或上传的）：用本机预览，上传完才能发送。
   thumbnail?: string
+  removable?: boolean
   state?: 'uploading' | 'failed'
   // 场景引用（kind 为 scene）：按本机键写在正文里，发送时变成 scene_ref。
   scene?: SceneRefDraft

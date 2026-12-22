@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useStore } from 'zustand'
 import { noImage, type ConflictDraft } from './imageComposer.ts'
-import { ImageSelectionAttachment } from './AgentImage.tsx'
-import type { SharedSelection } from '../../creative-image/state/editRegion.ts'
+import { imageDropTarget } from './imageTransfer.ts'
+import { releaseRunSelection, trackSelection } from './selectionSnapshots.ts'
 import { useShallow } from 'zustand/react/shallow'
 import {
   ArrowRight,
@@ -73,6 +73,8 @@ import PromptEditor, { type PromptEditorHandle } from './PromptEditor.tsx'
 import Picker, { type PickerOption } from './Picker.tsx'
 import {
   agentReferences,
+  draftMaterials,
+  mentionKey,
   isAgentMaterialKind,
   maxSceneRefObjects,
   maxSceneRefs,
@@ -478,6 +480,21 @@ function AgentConversation({
     setInserting(null)
     editor.current?.insertReferences(inserting)
   }, [inserting])
+  // Drag, drawer shortcut and the existing library picker all insert an
+  // ordinary versioned mention. No upload, send, or directory write here.
+  const insertMaterials = useCallback((picked: AgentMaterial[]) => {
+    if (!picked.length) return
+    const known = new Map(materials.map(item => [mentionKey(item), item]))
+    const keys = picked.map(item => {
+      // Keep aliases out of the ID space used by canvas auto-selection.
+      const match = materials.find(prev => prev.id === item.id && prev.title === item.title)
+      const ref = item.kind === 'image' ? { ...item, alias: match?.alias ?? 'mref_' + crypto.randomUUID() } : item
+      known.set(mentionKey(ref), ref)
+      return mentionKey(ref)
+    })
+    setMaterials([...known.values()])
+    setInserting(keys)
+  }, [materials])
   // 输入框里删掉了图片的 chip，就撤掉这张图，上传中的一并中止。
   const placed = useRef(new Set<string>())
   useEffect(() => {
@@ -547,6 +564,12 @@ function AgentConversation({
   )
   const live = runs.map((run, index) => followed[index] ?? run)
     .filter((run) => run.conversation_id === conversation)
+  useEffect(() => {
+    for (const [index, original] of runs.entries()) {
+      const run = followed[index] ?? original
+      if (!isActiveRun(run) && run.state !== 'waiting_input') releaseRunSelection(run.id)
+    }
+  }, [runs, followed])
   const active = live.find(isActiveRun)
   const waiting = live.find((run) => run.state === 'waiting_input')
   const latest = active ?? waiting
@@ -570,9 +593,15 @@ function AgentConversation({
   // Edits can publish snapshots every frame. Subscribe only to selection
   // changes and read the current names when a reference is inserted.
   const imageSelection = useStore(composer, s => s.editor?.selectionKey)
-  const canShare = useStore(composer, s => !!s.editor?.share)
+  const pixelKey = useStore(composer, s => s.editor?.pixelKey)
+  const materialKey = useStore(composer, s => s.editor?.materialKey)
+  const materialCount = useStore(composer, s => s.editor?.materialCount)
+  const [skipPixels, setSkipPixels] = useState<string>()
+  const [skipMaterials, setSkipMaterials] = useState<string>()
   const prefill = useStore(composer, s => s.prefill)
-  const [shared, setShared] = useState<SharedSelection | null>(null)
+  const omitPixels = skipPixels === '*' || !!pixelKey && pixelKey === skipPixels
+  const omitMaterials = skipMaterials === '*' || !!materialKey && materialKey === skipMaterials
+  const insertImages = useStore(composer, s => s.insertImages)
   const [conflict, setConflict] = useState<ConflictDraft>()
   const [needsResolution, setNeedsResolution] = useState(false)
   const [needsSelection, setNeedsSelection] = useState(false)
@@ -581,6 +610,15 @@ function AgentConversation({
   const locked = busy || !!pending || storageBroken || !!preparing
   useEffect(() => () => imageWait.current?.abort(), [composer])
   useEffect(() => {
+    if (!insertImages || parked || listRead === 'loading' || composer.getState().insertImages !== insertImages) return
+    composer.setState({ insertImages: undefined })
+    if (archivedView || locked) {
+      setError(archivedView ? '请先切换到可编辑的对话，再引用图片' : '消息正在处理，暂时无法引用图片')
+      return
+    }
+    insertMaterials(insertImages)
+  }, [insertImages, composer, archivedView, locked, listRead, parked, insertMaterials])
+  useEffect(() => {
     if (!prefill || locked || listRead === 'loading') return
     composer.setState({ prefill: false })
     if (waiting || archivedView) {
@@ -588,7 +626,7 @@ function AgentConversation({
       return
     }
     if (typeof prefill === 'object') {
-      if (draft.trim() || shared || needsSelection || conflict || needsResolution) {
+      if (draft.trim() || needsSelection || conflict || needsResolution) {
         setError('请先处理未发送的草稿，再从对比窗口询问助手')
         return
       }
@@ -600,25 +638,12 @@ function AgentConversation({
       setDraft(old => old.trim() ? old : '请在当前图像文档中起草一张分层、可编辑的底图。画面内容是')
     }
     requestAnimationFrame(() => editor.current?.focus())
-  }, [prefill, locked, composer, listRead, waiting, archivedView, draft, shared, needsSelection, conflict, needsResolution])
-  function shareSelection() {
-    try {
-      const draft = composer.getState().editor?.share?.()
-      if (!draft) return
-      clearPending()
-      setShared(draft)
-      setNeedsSelection(false)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : '请重新选择区域')
-    }
-  }
+  }, [prefill, locked, composer, listRead, waiting, archivedView, draft, needsSelection, conflict, needsResolution])
   function removeConflict() {
     setConflict(undefined)
     setNeedsResolution(false)
   }
   function removeSelection() {
-    shared?.remove()
-    setShared(null)
     setNeedsSelection(false)
   }
   const [dismissedSelectionSig, setDismissedSelectionSig] = useState<
@@ -723,7 +748,7 @@ function AgentConversation({
   function pendingTarget(): string | null {
     if (imageRunControl) {
       const selected = selectedLayerRef()
-      return selected && !shared && !conflict && !needsResolution && !needsSelection ? addSceneRef(selected) : null
+      return selected && !conflict && !needsResolution && !needsSelection ? addSceneRef(selected) : null
     }
     if (editingSceneID) {
       if (!scene?.selected.length || scene.selected.length > maxSceneRefObjects)
@@ -812,8 +837,11 @@ function AgentConversation({
     effectiveReferencedCount > (catalog?.limits.attachments ?? 10) ||
     effectiveImageCount > (catalog?.limits.image_preview_count ?? 8)
 
-  function restoreDraft(value?: AgentDraft) {
+  const restoreDraft = useCallback((value?: AgentDraft) => {
     if (!value) return
+    const source = composer.getState().editor
+    setSkipPixels(value.omitPixels ? source?.pixelKey ?? '*' : undefined)
+    setSkipMaterials(value.omitMaterials ? source?.materialKey ?? '*' : undefined)
     if (value.resolutionRequired) setNeedsResolution(true)
     if (value.selectionRequired) setNeedsSelection(true)
     if (value.conversation) recalled.current = value.conversation
@@ -826,7 +854,7 @@ function AgentConversation({
     // 整段换掉正文时待选引用随之消失。
     setPendingKey(null)
     setDraft(value.text)
-  }
+  }, [composer])
   useEffect(() => {
     mounted.current = true
     return () => {
@@ -848,7 +876,7 @@ function AgentConversation({
       setStorageBroken(true)
       setError(e instanceof Error ? e.message : '待确认操作暂不可读')
     }
-  }, [storageKey, reloadKey, quickIntentKey])
+  }, [storageKey, reloadKey, quickIntentKey, restoreDraft])
   const queueKey = conversation ? agentQueueKey(account, conversation) : ''
   const queue = queueState.key === queueKey ? queueState.queue : emptyQueue
   // 待确认链拿着的那条由链显示（气泡、重新发送）；它仍留在队列里，被拒时放回队首。
@@ -1127,6 +1155,8 @@ function AgentConversation({
     reloadDraftOverride?: () => AgentDraft | undefined,
   ): Promise<SendOutcome> {
     const outcome = await performOnce(command, keepDraft, reloadDraftOverride)
+    if (outcome.kind === 'rejected' && !isConsentRefusal(outcome.error) && !command.draft?.queueItem)
+      trackSelection(command.steps.at(-1)?.payload.image_context)
     if (
       outcome.kind !== 'rejected' ||
       !isConsentRefusal(outcome.error) ||
@@ -1216,6 +1246,7 @@ function AgentConversation({
       if (outcome.kind === 'done') {
         const reply = outcome.reply as Reply
         if ('trigger_message_id' in reply) {
+          trackSelection(command.steps.at(-1)?.payload.image_context, reply.id)
           if (!input) setOutgoing((old) => old && acceptOutgoing(old, reply))
           setConversation(reply.conversation_id)
           if (!keepDraft && !queued) {
@@ -1389,12 +1420,12 @@ function AgentConversation({
   } | null>(null)
   function sendDraft() {
     if (imageWait.current) return
-    if ((conflict || needsResolution) && (!conflict || waiting || command || !imageRunControl || shared || needsSelection)) {
+    if ((conflict || needsResolution) && (!conflict || waiting || command || !imageRunControl || needsSelection)) {
       setError('请从对比窗口重新询问助手，或移除冲突引用后再发送')
       return
     }
-    if ((shared || needsSelection) && (waiting || command || !shared || !imageRunControl)) {
-      setError('请先重新共享选区，或移除选区限制后再发送')
+    if (needsSelection) {
+      setError('旧草稿的选区限制已失效，请核对后移除限制再发送')
       return
     }
     // 只敲了命令的开头时，回车补全命令，不当文字发出去。
@@ -1479,7 +1510,8 @@ function AgentConversation({
       return
     }
     if (conflict) frozen.saved.resolutionRequired = true
-    if (shared) frozen.saved.selectionRequired = true
+    if (source && omitPixels) frozen.saved.omitPixels = true
+    if (source && omitMaterials) frozen.saved.omitMaterials = true
     const controller = new AbortController()
     if (source) {
       imageWait.current = controller
@@ -1488,7 +1520,9 @@ function AgentConversation({
     void notice.confirm(() => keepForReload(frozen.saved)).then(async (ok) => {
       if (!ok || !mounted.current || controller.signal.aborted) return
       if (source) {
-        frozen.send.image = await source.prepare(shared, controller.signal, conflict, Object.values(scenesUsed))
+        frozen.send.image = await source.prepare(controller.signal, conflict, Object.values(scenesUsed), {
+          pixels: omitPixels, materials: omitMaterials,
+        })
         if (!mounted.current || controller.signal.aborted) return
         frozen.steer = null
         imageWait.current = null
@@ -1552,14 +1586,12 @@ function AgentConversation({
       ...(effectiveEffort ? { reasoningEffort: effectiveEffort } : {}),
       skill,
       text: revisionText(draft, references),
-      materials: referenced.map((item) => ({
-        id: item.id,
-        title: item.title,
-        kind: item.kind,
-      })),
+      materials: draftMaterials([...mentioned, ...uploaded]),
+      ...(omitPixels && { omitPixels: true as const }),
+      ...(omitMaterials && { omitMaterials: true as const }),
       ...(Object.keys(scenesUsed).length ? { scenes: scenesUsed } : {}),
       ...((conflict || needsResolution) ? { resolutionRequired: true as const } : {}),
-      ...((shared || needsSelection) ? { selectionRequired: true as const } : {}),
+      ...(needsSelection ? { selectionRequired: true as const } : {}),
     }
   }
   const composerDraftRef = useRef<AgentDraft | undefined>(undefined)
@@ -1753,7 +1785,7 @@ function AgentConversation({
     return putBack(queue, gone ? { ...item, sceneUnavailable: true } : item, gone || pause)
   }
 
-  const draftOccupied = !!shared || !!conflict || needsSelection || needsResolution || !!draft.trim() || !!skill || attachments.items.length > 0
+  const draftOccupied = !!conflict || needsSelection || needsResolution || !!draft.trim() || !!skill || attachments.items.length > 0
   function restoreQueuedDraft(item: QueuedMessage) {
     if (locked || draftOccupied || !(item.sceneUnavailable || item.imageUnavailable) || item.sending) return
     if (item.imageUnavailable && item.send.image?.document_id !== imageRunControl?.documentID) {
@@ -1935,6 +1967,8 @@ function AgentConversation({
       setSteering(null)
   }, [steering, steeredSeq])
   function clearComposer() {
+    setSkipPixels(undefined)
+    setSkipMaterials(undefined)
     setDraft('')
     setSkill('')
     setMaterials([])
@@ -2350,7 +2384,9 @@ function AgentConversation({
     return steerBlocked(item, runImageInput)
   }
   return (
-    <aside ref={panelRef} className="cc-agent-panel" aria-label="创作助手" hidden={parked || undefined} aria-hidden={parked || undefined}>
+    <aside ref={panelRef} className="cc-agent-panel" aria-label="创作助手" hidden={parked || undefined} aria-hidden={parked || undefined}
+      data-can-reference={!locked && !archivedView || undefined}
+      {...imageDropTarget<HTMLElement>(!locked && !archivedView ? insertMaterials : undefined)}>
       <header>
         {renaming !== null ? (
           <input
@@ -2640,7 +2676,7 @@ function AgentConversation({
                 <button type="button" className="cc-agent-link" disabled={locked} onClick={removeConflict}>移除引用</button>
               </div>
             )}
-            {!waiting && imageRunControl && !preparing && !shared && !conflict && !needsResolution && (
+            {!waiting && imageRunControl && !preparing && !conflict && !needsResolution && (
               <div className="cc-agent-sel-bar">
                 <span className="cc-agent-image-label" title={imageLabel}>{imageLabel ?? '等待图像编辑就绪'}</span>
                 {selectedLayerRef() && !pendingKey && (
@@ -2652,16 +2688,21 @@ function AgentConversation({
                     引用所选图层
                   </button>
                 )}
-                {canShare && (
-                  <button type="button" className="cc-agent-link" disabled={locked} onClick={shareSelection}>共享选区</button>
-                )}
               </div>
             )}
-            {shared ? (
-              <ImageSelectionAttachment draft={shared} disabled={locked} onRemove={removeSelection} />
-            ) : needsSelection && (
+            {imageRunControl && !waiting && !conflict && !needsResolution && !pendingKey && (
+              <div className="cc-agent-image-chips">
+                {pixelKey && !omitPixels && <button type="button" disabled={locked || !!preparing}
+                  aria-label="本条消息不带选区" title="提供发送时的选区，按指令决定用途。点击移除"
+                  onClick={() => setSkipPixels(pixelKey)}>当前选区 <span>×</span></button>}
+                {materialKey && !omitMaterials && !!materialCount && <button type="button" disabled={locked || !!preparing}
+                  aria-label="本条消息不带素材" title="按勾选顺序提供素材身份，不自动附图。点击移除"
+                  onClick={() => setSkipMaterials(materialKey)}>已选 {materialCount} 张素材 <span>×</span></button>}
+              </div>
+            )}
+            {needsSelection && (
               <div className="cc-agent-sel-bar" role="status">
-                <span>请重新共享选区</span>
+                <span>旧草稿的选区限制已失效</span>
                 <button type="button" className="cc-agent-link" disabled={locked} onClick={removeSelection}>移除限制</button>
               </div>
             )}
@@ -2732,7 +2773,10 @@ function AgentConversation({
                     : '想讨论什么创作方向？输入 @ 引用画布素材…'
               }
               onChange={(text) => {
-                setMaterials(referencedMaterials(text, materialRefs))
+                // Retain the local names for native undo. Only mentions
+                // actually present in the text enter the draft or submission.
+                const used = referencedMaterials(text, materialRefs).filter(item => !item.alias)
+                setMaterials(old => [...old.filter(item => item.alias), ...used])
                 const typed = waiting ? null : typedSkill(text, skills)
                 if (typed) {
                   setSkill(typed.skill.skill_version_id)
@@ -2907,12 +2951,8 @@ function AgentConversation({
                   ]
                 : []
             })
-            setMaterials((old) => [
-              ...old.filter((m) => !picked.some((p) => p.id === m.id)),
-              ...picked,
-            ])
             setPickingMaterial(false)
-            setInserting(picked.map((m) => m.id))
+            insertMaterials(picked)
           }}
         />
       )}

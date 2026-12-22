@@ -375,6 +375,8 @@ func (r reviewRecord) view(ctx context.Context, tx runReader, d DocumentState) (
 	if r.CopyOnly {
 		reason = "图层锁定或依赖关系已变，无法直接合并。"
 	}
+	// Conflict previews project only renderable layer data.
+	d.Composition = nil
 	out := ResolutionView{ID: r.ID, State: r.State, At: decimal(r.At), Seq: decimal(r.Seq), Layer: r.Base.ID, Face: r.Face, Reason: reason, Alignment: r.Alignment, Strategies: r.strategies(), Dependencies: slices.Sorted(maps.Keys(r.Expected)), Current: d, Base: d, Proposal: d}
 	out.Base.Layers = slices.Clone(d.Layers)
 	out.Proposal.Layers = slices.Clone(d.Layers)

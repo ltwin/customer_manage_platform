@@ -34,7 +34,6 @@ export type StrokeTicket = {
 }
 
 export type StrokeTarget = {
-  sampleRevision?: string
   readRevision?: string
   layerID: string
   mask: boolean

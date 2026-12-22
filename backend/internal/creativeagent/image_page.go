@@ -16,7 +16,7 @@ import (
 // not have a page executor must not advertise rendering tools.
 func (s *Service) EnableImagePages() {
 	s.imagePages = dispatchPage
-	for _, k := range []string{editImageDocTool, paintImageTool, transformImageTool, inspectImageTool, exportImageTool} {
+	for _, k := range []string{getImageSelectionTool, editImageDocTool, paintImageTool, transformImageTool, inspectImageTool, exportImageTool} {
 		s.toolSources[k] = imagePageSource{}
 	}
 }

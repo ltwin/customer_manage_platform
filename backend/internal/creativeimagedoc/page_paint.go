@@ -59,6 +59,10 @@ func parsePaint(p PageRequest) (paintInput, error) {
 }
 
 func preparePaint(p PageRequest) (PagePlan, error) {
+	// Code painting never samples a passive outline.
+	if p.Selection != nil && p.Selection.passive {
+		p.Selection = nil
+	}
 	var out PagePlan
 	c, err := newPageCompiler(p)
 	if err != nil {

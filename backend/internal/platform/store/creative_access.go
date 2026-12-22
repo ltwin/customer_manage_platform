@@ -44,5 +44,5 @@ func (tx TxAccountScope) CheckCreativeTextReferences(ctx context.Context) error 
 			return ErrCreativeTextReferences
 		}
 	}
-	return nil
+	return tx.checkImageMaterialReferences(ctx)
 }

@@ -13,7 +13,8 @@ type pageReadsKey struct{}
 // The persisted command only contains render outputs. Derive its sources
 // from the server's frozen plan, including selection history replayed by the
 // page. Never accept a list of dependencies from the candidate.
-func (input pageEditInput) reads(touched []string) ([]string, error) {
+func (input pageEditInput) reads() ([]string, error) {
+	// sample returns a colour to the caller. It never feeds another operation.
 	sources := map[string]bool{}
 	for _, raw := range slices.Concat(input.History, input.Operations) {
 		var op pageOp
@@ -26,17 +27,6 @@ func (input pageEditInput) reads(touched []string) ([]string, error) {
 			sources[unit], sources[unit+":mask"] = true, true
 		case "copy_selection":
 			sources[unit], sources[unit+":pixels"] = true, true
-		case "sample":
-			if op.ID == "" || (op.Face != "mask" && !slices.Contains(touched, unit+":pixels")) {
-				// A composite sample reads all faces and their stacking order.
-				return touched, nil
-			}
-			sources[unit] = true
-			if op.Face == "mask" {
-				sources[unit+":mask"] = true
-			} else {
-				sources[unit+":pixels"] = true
-			}
 		}
 	}
 	return slices.Sorted(maps.Keys(sources)), nil

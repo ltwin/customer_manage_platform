@@ -85,10 +85,25 @@ func (c *runCheckpoint) matchOlderRegistry(want string) error {
 	h := c.runtime
 	before, legacy, images, full := h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas, h.fullAdjustmentSchemas
 	prior, position, reset := h.priorBrushSchemas, h.prePositionSchemas, h.preResetSchemas
-	h.preResetSchemas = true
-	for _, version := range []struct{ positioning, priorBrush, full, legacy, absent bool }{
+	selection := h.preSelectionSchemas
+	if h.materialTools && !h.previousMaterialSchema {
+		h.previousMaterialSchema = true
+		got, err := registryDigest(h)
+		if err == nil && got == want {
+			c.registryDigest = got
+			return nil
+		}
+		h.previousMaterialSchema = false
+		if err != nil {
+			return err
+		}
+	}
+	h.preSelectionSchemas = true
+	for _, version := range []struct{ positioning, priorBrush, full, legacy, absent, reset bool }{
+		{positioning: true, reset: true},
 		{positioning: true}, {}, {priorBrush: true}, {priorBrush: true, full: true}, {priorBrush: true, legacy: true}, {priorBrush: true, absent: true},
 	} {
+		h.preResetSchemas = !version.reset
 		h.prePositionSchemas = !version.positioning
 		h.priorBrushSchemas = version.priorBrush
 		h.fullAdjustmentSchemas, h.legacyImageSchemas, h.preImageTools = version.full, version.legacy, version.absent
@@ -96,6 +111,7 @@ func (c *runCheckpoint) matchOlderRegistry(want string) error {
 			h.legacyToolSchemas = old
 			got, err := registryDigest(h)
 			if err != nil {
+				h.preSelectionSchemas = selection
 				h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas, h.fullAdjustmentSchemas, h.priorBrushSchemas, h.prePositionSchemas, h.preResetSchemas = before, legacy, images, full, prior, position, reset
 				return err
 			}
@@ -105,6 +121,7 @@ func (c *runCheckpoint) matchOlderRegistry(want string) error {
 			}
 		}
 	}
+	h.preSelectionSchemas = selection
 	h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas, h.fullAdjustmentSchemas, h.priorBrushSchemas, h.prePositionSchemas, h.preResetSchemas = before, legacy, images, full, prior, position, reset
 	return errCheckpointVersion
 }
@@ -127,6 +144,9 @@ func registryDigest(h *runtimeHandler) (string, error) {
 		return "", err
 	}
 	entries := h.service.registeredTools()
+	if !h.selectionTools() {
+		entries = slices.DeleteFunc(entries, func(t ToolEntry) bool { return t.Key == getImageSelectionTool })
+	}
 	if h.preImageTools {
 		entries = slices.DeleteFunc(entries, func(t ToolEntry) bool { return imageDocumentKey(t.Key) })
 	}

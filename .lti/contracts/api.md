@@ -4183,7 +4183,8 @@ Content-Type: application/json
 | edit_image_doc | 必传 operations，1–64 项，支持下方完整操作目录。单项 revert_run、reapply_run、resolve_conflict 不得混批 | 持久操作返回 written_revision、layer_ids、action_ids。临时操作返回 context_id 和选择摘要或采样值，不改文档版本。冲突返回原因和 resolution_id |
 | paint_image | 必传 code、params_schema、params、seed（无符号 32 位整数），见绘画分支。可选 layer_id，省略则新建。指定层须为无变换、非锁定的普通像素层 | written_revision、layer_id，分层时另含 layer_ids。画笔定义由平台解析冻结 |
 | transform_image_layer | 必传 layer_id，scale_x、scale_y 为正有限倍数默认 1，rotation_deg 顺时针度数默认 0。以当前层中心为默认轴，可传画布像素偏移 dx、dy 和 pivot（[x,y]，换算成同一采样网格上的平移），按手工规则联动蒙版。拒绝空变换及超限 | written_revision、layer_id |
-| inspect_image | 可选 view 取 composite（默认）、layer、mask，后两者必传已读 layer_id。可选区域 rect（x、y、width、height 为整数，画幅内正尺寸，默认全图），可选正数 zoom 默认 1，输出等比限制长边 2048 | rendered_revision、rect、width、height、content_revision_id，仅供获准回看 |
+| get_image_selection | 原页按需取回发送时的 R8 轮廓，usage 缺省 reference，持续限改用 limited | 只按有效快照获取，失败不代用现场选区 |
+| inspect_image | 可选 view 取 composite（默认）、selection、layer、mask，后两者必传已读 layer_id。可选区域 rect（x、y、width、height 为整数，画幅内正尺寸，默认全图），可选正数 zoom 默认 1，输出等比限制长边 2048 | rendered_revision、rect、width、height、content_revision_id，仅供获准回看 |
 | export_image | 必传 mode（new_node、writeback_source）及 format，编码、透明铺底与来源预期遵循「导出图像文档」，写回须有明确目标 | rendered_revision、node_id、content_revision_id、actual_format 和适用的 matte_color |
 
 ### 回看定位与跨层参考
@@ -4210,7 +4211,9 @@ paint_image 允许 coordinate_space 为 normalized，点和渐变端点按参考
 | 调整与资源 | 18 类调整逐项遵循「图像文档」版本 1 的完整设置，含色温、锐度、锐化蒙版、分通道与可移动色标。LUT 用已授权的 input_id 或合法表，禁止本机路径。已有资产引用先按复制语义校验 |
 | 协同 | revert_run / reapply_run 使用同对话 run_id 和已读清单键。resolve_conflict 使用 resolution_id 与选定策略，写操作走下方权限检查。查看历史不改变摄影师视口 |
 
-image_context 可再带显式分享的 selection_input_id。发送前可见的「仅限选区」默认开启。服务端从摄影师的选择生成不可放宽的范围上限，固定账号、文档、画幅、目标、R8 范围和授权批次。只分享形状作参考须摄影师清楚选择。范围继承到重试、运行续接、后台及所有修改入口，签发记录不能由模型重写。取消、反选、改选层或跨工具都不能扩大上限。以最终画布坐标求授权上限和工具覆盖的交集，已加载同一羽化形状时取最小值，不重复乘同一软边。任何零覆盖处保持原始 RGBA。禁止无法证明最终影响范围的组结构和整层属性变更、整份恢复及改变坐标的操作。可使用效果层配受限蒙版，前提是宿主和服务端可验证该层合成范围、不改既有剪贴关系，且无向外扩散的后续效果。否则只提供受限预览或重新请求授权，不提交。运行中的 context_id 绑定文档、运行及递增上下文版本。读、改、回看串行核对期望上下文，接受时冻结快照，重放复用已接受的输入。新运行默认空选择。没有选区和空覆盖度分开，后者不得退化为全选。示例 edit_image_doc({"document_id":"cwdoc_example","based_on_revision":"8","operations":[{"op":"select","shape":"rect","rect":{"x":20,"y":30,"width":80,"height":64},"mode":"replace"}]}) → {"context_id":"ctx_1","selection":{"empty":false,"bounds":{"x":20,"y":30,"width":80,"height":64}}}。
+发送时的选区标记可独立移除。保留时，image_context 中的 selection_bounds 只提示位置，selection_snapshot 用于原页按需取回精确覆盖。按委托判断是否使用选区，参考不限制其他独立操作。旧的 selection_input_id 沿用签发用途。详见[选区上下文与实际操作范围](#选区上下文与实际操作范围)。
+
+对已经明确签发的持续限改，服务端固定账号、文档、画幅、目标、R8 范围和授权批次，作为不可放宽的范围上限。范围继承到重试、运行续接、后台及所有修改入口，签发记录不能由模型重写。取消、反选、改选层或跨工具都不能扩大上限。以最终画布坐标求授权上限和工具覆盖的交集，已加载同一羽化形状时取最小值，不重复乘同一软边。任何零覆盖处保持原始 RGBA。禁止无法证明最终影响范围的组结构和整层属性变更、整份恢复及改变坐标的操作。可使用效果层配受限蒙版，前提是宿主和服务端可验证该层合成范围、不改既有剪贴关系，且无向外扩散的后续效果。否则只提供受限预览或重新请求授权，不提交。运行中的 context_id 绑定文档、运行及递增上下文版本。读、改、回看串行核对期望上下文，接受时冻结快照，重放复用已接受的输入。新运行默认空选择。没有选区和空覆盖度分开，后者不得退化为全选。示例 edit_image_doc({"document_id":"cwdoc_example","based_on_revision":"8","operations":[{"op":"select","shape":"rect","rect":{"x":20,"y":30,"width":80,"height":64},"mode":"replace"}]}) → {"context_id":"ctx_1","selection":{"empty":false,"bounds":{"x":20,"y":30,"width":80,"height":64}}}。
 
 绘画、变换和导出可选 run_in_background，默认 false。所有客户端任务终态含 state。inspect_image 即使传 false 也拒绝该字段。工具卡片、转后台与取消沿用「耗时工具的等待参数与结果」「转后台与取消后台任务」及既有事件。场景行为不变。
 
@@ -4233,7 +4236,7 @@ read_image_doc 可带 after_event（非负十进制字符串）。返回 events�
 
 | 方法与相对路径 | 必填输入 | 成功 200 |
 |---|---|---|
-| POST /image-jobs/claim | session_id 非空字符串，kinds 非空渲染工具名数组，image_render 为 paint-v1。仅声明 positioning=true 的页面可以领取需区域坐标、锚点、刻度或测量能力的任务。scope=account 或旧版非空 canvas_id 二选一。前者按登录账号领取，后者只领指定画布。可选 document_id 优先当前文档 | {job:null} 表示无可领项，否则 job 含 id、kind、canvas_id（任务原画布）、document_id、revision、input、generation（正整数）、lease_token、lease_until、deadline_at。input 只含该类执行所需的冻结参数和目标，源码仅给认领者 |
+| POST /image-jobs/claim | session_id 非空字符串，kinds 非空渲染工具名数组，image_render 为 paint-v1 或 composite-v1。有目录的修订要求 composite-v1，选区快照任务须匹配原会话。仅声明 positioning=true 的页面可以领取需区域坐标、锚点、刻度或测量能力的任务。scope=account 或旧版非空 canvas_id 二选一。前者按登录账号领取，后者只领指定画布。可选 document_id 优先当前文档 | {job:null} 表示无可领项，否则 job 含 id、kind、canvas_id（任务原画布）、document_id、revision、input、generation（正整数）、lease_token、lease_until、deadline_at。input 只含该类执行所需的冻结参数和目标，源码仅给认领者 |
 | POST /image-jobs/{id}/lease | session_id、generation、lease_token | lease_until |
 | POST /image-jobs/{id}/complete | 同续租，另传唯一分支 result 或 error。edit_image_doc 的 result 为操作序号对应的图像、蒙版或临时上下文候选，按冻结目标与允许的结果类型复核。作画 result 含 manifest_root_id 和 pixel_bounds，多层回包按局部键返回图像与可选蒙版清单，变换含按 I1 计算的 transform_source、pixel_bounds 与联动蒙版候选（需要时），回看及导出含 upload_id。请求开启原分辨率测量的回看另含 measurement，空区域显式标空，否则须给出区域内边界及质心。仅接受有界数值，不得用作写入依据。error 含 code 与最多 2000 字符的 message，绘画可附受限的 field 指令路径。只向助手反馈白名单原因和校验后的路径，不转发页面错误原文 | id、state、终态摘要 result。服务端校验目标、候选、类型、尺寸、资源上限与依赖后才采用 |
 | GET /documents/{id}/image-jobs | 文档 ID | jobs 数组，仅未结束任务的 id、run_id、kind、state、revision、可选 layer_id，不含凭据、输入和代码 |
@@ -4243,3 +4246,217 @@ claim 的 kinds 另可带 refresh_preview。它返回同一领取结构，id 使
 工作区与 3D 场景共用同账号的串行调度，切换画布时继续执行，原画布、原文档及版本以服务端冻结记录为准。通知只唤醒同账号页面，不广播输入。
 
 例如 POST /image-jobs/claim 发送 {"scope":"account","session_id":"page_a","kinds":["inspect_image"],"image_render":"paint-v1"}，收到 {"job":null}。POST /image-jobs/cijob_example/lease 发送 {"session_id":"page_a","generation":1,"lease_token":"opaque"}，成功返回 {"lease_until":"2026-12-16T12:00:30Z"}。已失租返回 409，错误码 image_job_lease_lost，页面释放资源并放弃候选。未知任务或越权 404 not_found，畸形输入 400 validation_failed。已接受任务的业务冲突写入 failed 结果，包含冲突单元，原请求重试读回相同结果。网络错误只重放同一完成请求。无任务的页面等下一次通知、重新聚焦或重连，不轮询。
+
+## 图像合成工程素材命令
+
+### D1 · 用途和调用
+
+公开字段按 [OpenAPI](../../api/openapi.yaml) 执行。手工和助手的输入、版本、选区及兼容处理见 [D1 与 I5 接入说明](../features/2026-11-01-cg-composite/features/2026-12-22-cg-composite-d1/verification/integration.md)。
+
+手工和画布助手均可批量收录、改名、编辑描述、换版和移除工程图片。复用 [提交文档命令](api.md#提交文档命令) 及 [图像文档命令](api.md#图像文档命令)。助手带实际写入者与 `run_id` 进入同一领域命令，不模拟 HTTP 或冒用手工身份。同步操作，不创建图层、画布节点或云端任务，不触发外发、发布或生成。
+
+`POST /api/v1/creative/documents/{id}/commands?image_render=composite-v1`
+
+| 位置与字段 | 类型、必填、空值、缺省与约束 |
+|---|---|
+| 路径 `id`、查询 `image_render` | 字符串，均必填非空。本人未入回收站的图像文档 ID。新操作要求 `composite-v1`，继承 `paint-v1`，与同期其他读端升级合并确认 |
+| 请求头 | `Authorization: Bearer <token>`，需 `manual_write`。`Content-Type: application/json`，`Idempotency-Key` 为 UUID，均必填非空 |
+| 请求体 `operation_id`、`client_created_at` | UUID 与带时区的时间字符串，必填非空。前者须与请求头同值。幂等窗口、请求体限制及重放沿用公共操作信封 |
+| `payload.expected` | 必填 `CreativeDocumentExpectedUnits`。包含 `cg:materials` 的十进制修订字符串，首次创建该单元时明确传 null。目录存在但为空仍传修订号 |
+| `payload.operations[].base_document_revision` | 仅 `put_image_material` 且 `expected["cg:materials"]` 为 null 时必传，类型 `CreativeRevision`，非空。其他情况禁止出现。图像类型在锁内比较本次首次写的文档基线，沿用 409 冲突详情的 `*` 表示文档修订冲突。普通编辑不引入整版检查 |
+| `payload.operations` | 沿用公共信封的非空数组。工程素材命令单独成批，一次只提交一个目录操作。多选图片放入同一个操作，不能逐张提交 |
+| `op`、`entries` | 写入操作 `put_image_material` 必传非空 `entries` 数组，单张也用一项数组。首次基线与 `op` 同级。移除操作 `remove_image_material` 仅传 `op` 与已有条目的 `entry_id` |
+| `entries[].intent`、`entries[].entry_id` | 必填。`add` 使用新条目 UUID，同批不得重复。`replace` 只改一个已有条目的明示字段。删除后重收用新身份，历史恢复可还原原 ID |
+| `entries[].name`、`entries[].description` | 字符串，禁止 null。新增时名称必填，去首尾空白后 1–200 字符，可从已有名称预填，描述默认空串。更新时省略保留原值，只有明示 `description: ""` 才清空描述。不得清空名称 |
+| `entries[].content_revision_id`、`entries[].source` | 新增或换图时指定实际可用的 `ccrv_` 图片修订和相应来源。纯文字修改禁止重传图片或来源，服务端合并未改字段。`replace` 至少指定一个待修改字段。已失效的来源不妨碍文字编辑 |
+
+**批量收录。** 多项只允许新增，逐项核对身份、版本、来源与用途。整批成功只写一个修订，返回一个回执并记一个可撤销动作。各项独立寻址，名称或图片内容相同不自动合并。单项失败则整笔回滚，按请求中的数组位置指出失败项，保留选择。改选后重新提交使用新操作 ID，回执遗失时先按原键查证。同一动作的撤销、重做也须完整成功或完整保留现状。
+
+### 采用版本和来源基准
+
+工程直接持有 `content_revision_id` 对应的当前图。只读查新用来源的稳定身份和基准，不能通过名称或文件位置猜测。下表为建议字段。输入按来源分型校验，不接受跨账号、未核实的视图或任意历史 ID。
+
+| 情况 | 需要核对与保存的事实 |
+|---|---|
+| 直接收录已有图片 | 库图 `source = {kind: "asset_image", asset_id, source_revision_id}`，画布图 `{kind: "canvas_image", canvas_id, node_id, source_revision_id}`。此时来源图片修订与所选实际图片一致。只有无法追溯且已独立持有的合法图片可无来源，不能省略以绕过核对 |
+| 角色卡的单张视图 | `{kind: "character_view", card_revision_id, view_index, view}`，来自库时带 `asset_id`。在该卡版本内按从 1 开始的序号、[视图值](../../backend/internal/creativecontent/character.go#L199)和实际图片核实。只持有所选图片，来源键不保活整卡。新卡换序时不能拿旧序号直接套用 |
+| 沿用本条目来源的衍生图 | 明确“把手修版存为这张的衍生版”时，`replace` 同时携带新图片 ID 和 `as_derivative: true`。新图片按其实际入口独立验版本、持有资格与用途。沿用来源只记录创作者表明的衍生关系，不认定像素相似或转授权。服务端从锁内旧条目保留 `source`，从原图记录 `derived_from` 基准图片修订，后续衍生保持原基准。该字段只读，只作追溯。例为当前 X′、基准 V1、库中候选 V2。三个值可以不同。没有可查来源也能留用。实际 X′ 的取用独立校验，不靠历史 ID 取图 |
+| 明确换成其他图片或采用来源新版 | 提交具体选中的图和可验证的新来源，替换当前图片及来源，清除当前条目的衍生标记。无来源的独立图清除原来源。先前修订保留原值。普通换图不能伪称沿用来源。`as_derivative` 仅限上述衍生写入，禁止同时修改来源 |
+
+**更新和比较。** 手工或受托助手可以保留、明确替换、另收为独立条目。可并排看图、放大，不强制进入比较页。查新不写入，既有手修不能因库升版被覆盖。明确选定 V2 后即使库已变成 V3，也只能采用仍可验证的 V2，否则保留现用并提示重选。删除来源、展示受限和生成受限分开。更新不更改其他使用位置、冻结任务、已采图层或成片。
+
+**取用边界。** D1 核对所选条目、实际图片及来源视图。整卡按既有画布入口做回归，不新增整卡编译、物件用途表或自动视图映射。生成时目标、用途、顺序、裁片和实际发送清单由后续生成阶段保存。同一图的多个使用位置保留独立身份。
+
+### 工程素材面板与画布助手
+
+**入口范围。** 开发开关控制新面板和助手素材操作。手工走已登录的文档及素材入口。助手沿用[图像助手工具](api.md#图像助手工具)的真实运行、步骤、有效读取和撤回机制。建议扩展既有 `read_image_doc` 与 `edit_image_doc` 的操作目录，复用现有图片读取能力，不另设全局素材服务。下表是领域输入和结果约定，工具字段须在共享接口评审后定稿。
+
+### 发送时的素材选择
+
+复用现有消息上下文，提供可移除的“已选 4 张素材”。[图像编辑时的附件栏](../../frontend/src/creative-canvas/editor/AgentPanel.tsx#L634)会停用画布自动附图，[附件组装](../../frontend/src/creative-canvas/editor/agentRuns.ts#L809)还按图片修订去重。D1 单独保留操作对象清单，不能从模型附件倒推。此标记与像素选区标记分别移除，移除不清空原页面的勾选。
+
+- 发送时在本轮上下文中固定目标文档、文档和目录读取基线、选择顺序及每个位置的来源身份、确切图片版本和必要的卡视图。已有条目带条目 ID，待加入项用本次选择位置关联新 UUID。只保留实际涉及的标识，使用短指代映射时由宿主解析，模型不能伪造或扩充可见范围。
+- 操作对象按使用位置保序。同图不同节点、条目或用途不能合并。只做管理时无需附带像素。传输同一张必要的预览可以去重。重排、改选和切页不重定向旧指令。新对话按工程重查，本轮指代无法核实时说明失效。
+- 发送快照不替代写入时的实际读取与版本复核。显式“第 3 张”以发送时清单或对话中已展示的那组候选为准。两个范围都可能被指代且结果不同时才问。由助手自主查找的对象以本轮实际获准读取结果为依据。
+
+### 助手读取工程图片与检索预算
+
+| 操作 | 可信输入与校验 | 输出及影响 |
+|---|---|---|
+| 查找、查看 | 当前文档、读取修订，可选名称或描述查询、稳定条目 ID、同一查询的续读位置。允许按需看候选 | 仅投影本页摘要、目录修订、匹配总数、是否还有结果及必要的续读位置。按 ID 取详情和获准预览，不写文档、不生图 |
+| 选择待加入图片 | 分开核对发送时勾选的画布节点、库条目与指定视图，以及助手按委托找到的候选。各自使用确切版本 | 查看不自动加入工程。条目不可用时保留其位置和安全提示，不能过滤后当作完整批次 |
+| 检查来源更新 | 按所读条目解析已验证来源及当前允许访问的来源版本。对比目标使用的图片、视图和必要说明，资产改名不算换图 | 分别表示当前、可比较的新版本、需重选视图、无可追溯来源和来源不可用。素材本身的展示权限另判。查新不改目录，来源不可见不泄露其详情 |
+| 收录、改名、改描述、换图、移除 | 手工与助手统一编译到上面的单一目录操作。助手按最近有效读取的 `based_on_revision` 提取目录预期和必要的首次基线。修改前核对目标和读到的版本。编辑文字保留所有未编辑值 | 复用命令回执。助手另给实际 `written_revision`、涉及的 `entry_ids`、`action_ids` 及结果摘要，不伪造图层 ID。失败返回可定位的原因，不声称部分写入 |
+| 撤销与重做 | 面板按本标签个人历史，助手按运行记录取原动作，锁内复查涉及条目和中间变化 | 按本次动作的完整集合补偿，不恢复无关目录内容。冲突保留当前值、未完成操作和草稿，供重读 |
+
+**在文档内读回。** [通用运行读取](../../backend/internal/creativeagent/context.go#L92)不能直接证明工程内某图可读。复用 [图像读取记录](../../backend/internal/creativeimagedoc/agent_events.go#L192)，将当前运行、实际交付的步骤、文档和修订、条目 ID、所指图片版本及可见范围绑定。只有标识摘要不能充当已看过原图。新会话从当前可读文档重新取得该条目的阅读依据，不借之前的工具消息永久授权。写入前据此区分已读目标与未展示的同名项。
+
+原资产移除、库检索关闭或图层未使用它时，工程自身仍持有且获准的图片可由本轮助手按需取回。核对项目、画布文档关系、账号、当前条目和用途。来源查新另验来源范围。不能以 `Snapshot.Refs` 扫读整份文档历史、同卡其他图或跨文档内容。恢复受限占位不产生新的看图权。外发、结果重放与上下文压缩仍服从当前同意、数据类别和视觉能力。新客户端、工具及检查点能力要一并协商，旧运行不能凭升级新增访问范围。
+
+**按需要看图。** 面板在本地浏览获准缩略图。助手为回答“哪把剑刃有缺口”可以在委托及既有许可内取必要的候选预览，查看后仍不明确才请创作者点选。无视觉能力或不允许外发图片时只给助手允许的结构信息，面板仍可让有权的创作者自己看图。查看候选不等于入选，更不等于送进生图模型。最终生成附件仅来自另行确定的本次输入。
+
+**检索预算。** [工具参数及结果](../../backend/internal/creativeagent/service.go#L158)默认分别为 64 KiB，[图像读取](../../backend/internal/creativeagent/image_document_tools.go#L272)另预留 1 KiB。按当次实际预算控制编码后的字节数，包含信封、图层和协同信息。素材请求可省略无关图层详情，不能把条目读取等同于取得图层编辑依据。`read_image_doc` 的素材查询仅在请求时返回，先按名称、描述或 ID 筛选，摘要可缩短但不改原文。按同一目录修订、过滤条件与确定顺序分段，目录变动时提示刷新。详情过长时提示缩小范围或按 ID 查看。不假称已读完、不自动采用首项。大批明确选择可引用已冻结清单，由服务端解析为一次命令。超过真实写入上限时保留选择并说明原因，不按检索页拆写。大批结果可在助手投影中只回实际修订、动作键、数量和续读入口，完整的条目集合仍由该动作记录。
+
+**失败与接手。** 能归因到某项的失败必须返回 `details.entry_index`，从 0 起，按原请求数组顺序。面板用冻结映射定位原缩略图和序号，筛选或换序后仍指出同一项。可只替换或移除失败项，保留其他项和编辑内容。不泄露无权目标详情。文档冲突、整体容量等批次错误不编造条目号。迟到响应不得覆盖其他文档或新选择。关写时保留读取与安全恢复。
+
+### 选区上下文与实际操作范围
+
+遵循 [ADR-011](../../.codestable/requirements/adrs/011-creative-artist-agent-responsibilities.md)。旧入口已经签发的限制继续有效。当前操作依据本轮指令与实际签发用途判断。没有新的默认限改开关，也不要求创作者先选用途。
+
+| 判定时点 | 规则 |
+|---|---|
+| 发送 | 有选区时默认带可移除标记，原页固定本轮快照。只让助手知道有这块范围，按需取精确覆盖，不直接授予写权限或外发原片。移除标记只影响本条消息，发出后重画活动选区不改已发送的快照 |
+| 解释委托 | 逐个动作判断是否依赖选区及如何使用。参考取色可改圈外招牌，保护外套可改背景，反选使用本轮覆盖的补集，全图调色可忽略选区。背景须按实际目标处理，不能自动等于反选。只看不写。实质歧义才问 |
+| 执行 | 仅在操作依赖准确边界时取 I5 的原快照。保护、反选、限改分别计算实际目标与排除区，再与有效委托和硬保护相交。明确只改圈内时保留羽化并保证区外零变化。作用域属于该操作或明确指定的持续委托，不因同一轮里有选区就限制其他动作 |
+| 独立操作 | 可信领域规划先验证身份、实际读取、锁和运行状态。纯目录命令及纯目录撤回不获取像素选区，不进入 [仅调整层的判断](../../backend/internal/creativeimagedoc/agent_adjustment.go#L16)。运行撤回按服务端记录的实际影响判定，不能通过声明目录操作绕过画面约束。含画面修改的动作仍逐项核对其真实限制 |
+| 失效与兼容 | 尚未取得精确范围而快照失效，仅暂停依赖它的动作。不得改用新选区、矩形或全图。无关的独立委托按原意执行。冻结后的重试、续接和后台采用沿用已固定的边界。旧协议已签发的 `limited` 任务保持原约束，不静默放宽。新操作不从标记或先前无关操作继承限制 |
+
+I5 交接时把读取上下文与本次写入限制分开。保留选区提示、按需读取精确轮廓和为特定操作绑定写入边界是三个不同事件。不能在消息发送时仅因标记存在就给整个运行写入 `limited`，读取轮廓也不激活持续限改。明确委托持续保护的范围则不能由后续工具自行解除。D1 先保证目录操作独立、助手接手与旧协议安全。D3 验证图像编辑和生成采用的实际像素范围，沿用同一选区协议，不给目录另造选区机制。
+
+### 回执和冲突
+
+成功 200。下列字段均必返、非 null、无隐含缺省。一次文档事务写入目录、内容引用和历史。冲突整批拒绝。同键同参回放首次回执，改参换新键。查找按助手投影预算分段。写入命令不分页、不轮询。
+
+| 字段 | 类型与解释 |
+|---|---|
+| `revision` | `CreativeRevision`，新文档修订十进制字符串 |
+| `changed_units`、`annotated_units`、`removed_units` | 字符串数组，依次为推进、仅标注、删除的单元。移除条目只推进目录，目录单元不删 |
+| `reset_required` | 布尔。明细合计超过 48 KiB 则为 true，三个数组置空，重读文档 |
+
+| HTTP 与错误码 | 触发与处理 |
+|---|---|
+| 400 `validation_failed` | 未知字段、类型错误、空更新、必填字段传 null、伪造来源、重复条目或预期单元缺失。按原选择修正 |
+| 403 `creative_usage_denied`、404 `not_found` | 新增引用缺展示权，或文档和内容不存在或不可见。改选有权图片，不透露跨账号资源 |
+| 409 `creative_document_conflict` | 预期修订不符。读取 `CreativeDocumentConflictDetails`，保留选择并刷新目录，重新核对冲突项，不能覆盖同名项 |
+| 409 `creative_state_conflict`、`idempotency_conflict` | 文档已回收则先恢复。同键异参时查原回执，用新键发起新操作 |
+| 409 `image_resolution_stale` | 个人历史或运行撤回无法证明安全。保留当前目录和待处理步骤，重读并指出争用项 |
+| 413 `creative_size_limit`、426 `image_reader_upgrade` | 区分 1 MiB 请求、原生 512 KiB、4096 单元及目录自身上限。指出实际超限项，原稿保持不变。能力不足保留草稿并升级页面 |
+
+### 改名和失败定位示例
+
+同一入口把“机械剑”改名为“左手剑”，以下只列操作体。未传的描述“保留三枚铜环”、图片版本和来源均保持。只有明确提交空字符串才清空描述。
+
+```json
+{"op":"put_image_material","entries":[{"intent":"replace","entry_id":"7aa75fd7-7a3a-4142-9fe2-2f4aabd5966d","name":"左手剑"}]}
+```
+
+另一批四项中第三项已不可用，示例为整批未写入的返回。面板按发送时顺序显示第三项，重排不改变所指对象。
+
+```json
+{"error":{"code":"not_found","message":"所选图片不可用","details":{"entry_index":2}}}
+```
+
+### 首次收录示例
+
+一次留用同一根蛇杖的侧视与细节，两张均从已保存的库图中明确选择。读取结果见[目录视图](#读取视图和持久化载荷)。
+
+```http
+POST /api/v1/creative/documents/cwdoc_0f8e2a6c-1d3b-4e5f-9a7b-2c4d6e8f0a1b/commands?image_render=composite-v1
+Authorization: Bearer <token>
+Idempotency-Key: 3c2b1a09-8f7e-4d6c-9b5a-4e3d2c1b0a99
+Content-Type: application/json
+```
+
+```json
+{
+  "operation_id": "3c2b1a09-8f7e-4d6c-9b5a-4e3d2c1b0a99",
+  "client_created_at": "2026-12-21T09:20:00Z",
+  "payload": {
+    "expected": {
+      "cg:materials": null
+    },
+    "operations": [
+      {
+        "op": "put_image_material",
+        "base_document_revision": "3",
+        "entries": [
+          {
+            "intent": "add",
+            "entry_id": "7aa75fd7-7a3a-4142-9fe2-2f4aabd5966d",
+            "name": "蛇杖 · 侧视",
+            "description": "左手握持，按此图保留铜环数量",
+            "content_revision_id": "ccrv_5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d",
+            "source": {
+              "kind": "asset_image",
+              "asset_id": "ccas_7a8b9c0d-1e2f-4a3b-8c4d-6e7f8091a2b3",
+              "source_revision_id": "ccrv_5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d"
+            }
+          },
+          {
+            "intent": "add",
+            "entry_id": "98e32d33-61aa-4239-b7fc-35d26395be9c",
+            "name": "蛇杖 · 细节",
+            "description": "保留剑形纹样",
+            "content_revision_id": "ccrv_fb5e2674-df36-4d0c-a4bc-e9085824be47",
+            "source": {
+              "kind": "asset_image",
+              "asset_id": "ccas_7a8b9c0d-1e2f-4a3b-8c4d-6e7f8091a2b4",
+              "source_revision_id": "ccrv_fb5e2674-df36-4d0c-a4bc-e9085824be47"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+从第 3 版首次收录这两张图后，目录与文档均进到第 4 版。两张可分别选用。立即撤销本次收录时，以目录修订 `"4"` 一次撤回两项，推进到新的空目录版本。
+
+```json
+{"revision":"4","changed_units":["cg:materials"],"annotated_units":[],"removed_units":[],"reset_required":false}
+```
+
+另一入口已创建目录时优先报告目录冲突。若已整版回退且目录再次不存在，则报告文档基线冲突。
+
+```json
+{"error":{"code":"creative_document_conflict","message":"文档已被修改","details":{"conflicts":[{"unit":"cg:materials","expected_rev":null,"current_rev":"5"}]}}}
+```
+
+若另一个标签已经将整份文档回退到无目录的旧内容，当前文档修订为 `"6"`，旧页面上尚未提交的首次收录仍以 `"3"` 为基线。虽然目录再次不存在，仍应返回 409。这里使用不同操作 ID，已完成操作的同键重放仍取原回执。
+
+```json
+{"error":{"code":"creative_document_conflict","message":"文档已被修改","details":{"conflicts":[{"unit":"*","expected_rev":"3","current_rev":"6"}]}}}
+```
+
+### 领域校验与回放
+
+- 手工沿用文档命令信封。助手在已有事务中使用 [CommandInTx](../../backend/internal/creativedocument/intx.go#L11) 时，由外层工具步骤持有幂等回执、运行状态和权限检查。该方法本身不负责操作去重。回放成功的旧请求只返回原回执，前端发现回执早于本地基线就核对当前状态，不用旧回执重建条目。
+- `Touched` 在现有图像分支中提供去重后的必查单元，`expected` 为这些单元提供预期值。禁止把所有额外键当作依赖，也不能让客户端决定哪些必查项可省略。对于耗时计算，实际读取依据由可信调用方在计算前记录，绑定文档、输入修订、取样单元与版本、目标面及写入意图。服务端在同一文档锁内检查证据与预期一致、所有必查项仍成立后才采用。只读依赖不写 `changed_units`，在动作的 `HardReads` 保留确有的依赖。
+- 首写基线、已删除的可选输入、曾经消失又出现的对象须带足以判定重建的依据。蒙版存在性由图层属性和原生集合规则保护。对同一层的像素和蒙版使用同一份读取依据。仅改变不参与计算的独立单元不阻止写入。无法证明时停止相关采用并保留待处理结果。见[锁内对照](../features/2026-11-01-cg-composite/discovery/research/m0-0-d1.md#真实使用过的输入)。
+- 纯目录变动包括本人和助手收录、改名、换图、移除及对应撤回。三处共用同一判断，包括[后台预览请求](../../backend/internal/creativeimagedoc/actions.go#L52)、[页面空闲渲染](../../frontend/src/creative-image/ImageEditor.tsx#L1516)与[助手预览状态](../../backend/internal/creativeimagedoc/agent_read.go#L227)。从预览实际渲染版到当前版若所有变更都只涉及 `cg:materials`，沿用原预览，保留真实 `rendered_revision`，不重新渲染、取整图块或上传，`preview_behind` 不因目录变更置真。不使已有交付过时。
+- 若之前有真实笔迹尚未生成预览，目录变更不能取消待办或让旧图冒充当前图。缺预览、历史不连续、整版重置或包含其他修改时按既有画面校验处理。有现成同目标指纹可复用，不新增全局依赖图或第二套版本时钟。
+
+### 读端迁移
+
+先升级服务端，再开写端。当前版、恢复源、历史版、拟写结果、局部读取、预览和导出实际用到的修订逐一检查。内部工具不依赖 HTTP 能力标记，必须显式校验领域操作能保留扩展。旧端缺能力时拒绝不安全读写，可经已有独立预览回看获准的平面结果。关闭开关后保留读取和防丢字段校验，旧工程仍走原协议。
+
+页面认领同样按实际修订所需能力筛选。当前[页面租约入口](../../backend/internal/creativeimagedoc/page_lease.go#L63)仅识别 `paint-v1`。扩展页面须能认领旧任务，旧页面不得取走要求 `composite-v1` 的回看、编辑、导出或预览任务。租约与代次校验照旧，能力不足时等待合适页面。
+
+| 兼容检查点 | D1 必须覆盖的情况 |
+|---|---|
+| 状态解码与保存 | 无扩展继续按原格式。已知扩展使用闭合版本和字段校验，禁止把未知项解码丢失后重新编码。完整与局部视图、当前与历史版、整版恢复、内部写入、预览与导出均按实际用到的版本验证。元数据摘要可继续展示既有许可范围内的平面结果 |
+| 能力声明 | `composite-v1` 包含 `paint-v1`。同时更新 `WithReader`、`limitedReader`、`checkReader`、[绘画来源读取](../../api/openapi.yaml#L1228)、[页面认领请求体](../../api/openapi.yaml#L17502)及前端声明。不能用提高 `limitedReader` 门槛的办法误伤 `paint-v1` 读取旧绘画来源。未知能力不继承新能力 |
+| 按实际修订认领 | 对 `creative_image_jobs.revision` 与预览 `target_revision`，分别在候选查询里匹配同账号、文档和指定修订的 `unit_revs`，D1 可由 `cg:materials` 是否存在识别目录需求，含空目录。缺证据不得发租约。若操作还依赖当前头或其他修订，能力覆盖所有实际输入。先过滤再取首项，保留原写队列前序检查、权限、选区原会话、定位能力、租约和代次 |
+| 页面完成与离线重放 | 预览按 `claimed_revision`、其他操作按冻结修订复核，换头后依原规则处理迟到写入。旧页面只因不兼容不得消耗失败次数。旧草稿和已发出的操作保留原键、载荷与预期，不给旧像素请求补造定位版本。426 时保留草稿并升级，不能丢弃扩展或盲改为新请求 |
+| 上线与回退 | 先安装兼容读写及必要存储，核对所有服务端实例、消费者和旧队列，再开新页和目录写入。关写只拦新的目录变更，保留读回、普通笔迹、已有持有及安全恢复。存在新修订或在途租约时禁止破坏性降级。恢复旧稿仅改变当前头，仍须能读历史中的新格式 |

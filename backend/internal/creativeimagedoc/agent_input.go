@@ -14,12 +14,17 @@ import (
 
 // AgentContext is a hint from a synchronized editor, never proof of a tool read.
 type AgentContext struct {
-	ResolutionID     string               `json:"resolution_id,omitempty"`
-	DocumentID       string               `json:"document_id"`
-	Revision         creativeops.Revision `json:"revision"`
-	LayerIDs         []string             `json:"layer_ids"`
-	Target           string               `json:"target"`
-	SelectionInputID string               `json:"selection_input_id,omitempty"`
+	MaterialsVersion  int                  `json:"materials_version,omitempty"`
+	MaterialsRevision creativeops.Revision `json:"materials_revision,omitempty"`
+	MaterialSelection []MaterialChoice     `json:"material_selection,omitempty"`
+	ResolutionID      string               `json:"resolution_id,omitempty"`
+	DocumentID        string               `json:"document_id"`
+	Revision          creativeops.Revision `json:"revision"`
+	LayerIDs          []string             `json:"layer_ids"`
+	Target            string               `json:"target"`
+	SelectionSnapshot string               `json:"selection_snapshot,omitempty"`
+	SelectionBounds   *Bounds              `json:"selection_bounds,omitempty"`
+	SelectionInputID  string               `json:"selection_input_id,omitempty"`
 }
 
 func (in *AgentContext) UnmarshalJSON(raw []byte) error {
@@ -31,18 +36,8 @@ func (in *AgentContext) UnmarshalJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &members); err != nil {
 		return err
 	}
-	for key := range members {
-		switch key {
-		case "document_id", "revision", "layer_ids", "target":
-		case "resolution_id":
-			if in.ResolutionID == "" || in.SelectionInputID != "" || len(in.LayerIDs) != 1 {
-				return creativeops.ErrValidation
-			}
-		case "selection_input_id":
-			if in.SelectionInputID == "" {
-				return creativeops.ErrValidation
-			}
-		default:
+	for key, value := range members {
+		if !in.validMember(key, value) {
 			return creativeops.ErrValidation
 		}
 	}
@@ -60,8 +55,44 @@ func (in *AgentContext) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+// Check field presence separately so that missing, zero and null are not
+// silently interchanged between an old run, a snapshot and an edit grant.
+func (in AgentContext) validMember(key string, value json.RawMessage) bool {
+	switch key {
+	case "document_id", "revision", "layer_ids", "target":
+		return true
+	case "materials_version", "materials_revision", "material_selection":
+		if in.MaterialsVersion != 1 || in.ResolutionID != "" {
+			return false
+		}
+		if key == "materials_revision" {
+			return in.MaterialsRevision > 0
+		}
+		return key != "material_selection" || len(in.MaterialSelection) > 0 && len(in.MaterialSelection) <= MaxMaterials
+	case "selection_snapshot":
+		return in.SelectionBounds != nil && validSnapshot(in.SelectionSnapshot)
+	case "selection_bounds":
+		return in.SelectionInputID == "" && in.ResolutionID == "" && validSelectionHint(value)
+	case "resolution_id":
+		return in.ResolutionID != "" && in.SelectionInputID == "" && len(in.LayerIDs) == 1
+	case "selection_input_id":
+		return in.SelectionInputID != ""
+	default:
+		return false
+	}
+}
+
+// Zero is a valid origin, so distinguish an explicit zero from a missing or null coordinate.
+func validSelectionHint(raw json.RawMessage) bool {
+	var fields map[string]*int
+	return json.Unmarshal(raw, &fields) == nil && len(fields) == 4 &&
+		fields["x"] != nil && fields["y"] != nil && fields["width"] != nil && fields["height"] != nil
+}
+
 // AgentSelection is server-only. In particular, never serialize the manifest into a model message.
 type AgentSelection struct {
+	// Derived from the immutable run, deliberately outside legacy lease digests.
+	passive                                          bool
 	DocumentID, Usage, LayerID, Face, ID, ManifestID string
 	Revision                                         int64
 }
@@ -123,6 +154,16 @@ func PrepareAgentContextInTx(ctx context.Context, tx store.TxAccountScope, canva
 	if err != nil {
 		return nil, err
 	}
+	if in.MaterialsVersion == 1 {
+		if err = checkMaterialSelection(ctx, tx, canvas, in, cur, state); err != nil {
+			return nil, err
+		}
+	}
+	if b := in.SelectionBounds; b != nil {
+		if !validateBounds(*b) || b.X < 0 || b.Y < 0 || b.X+b.Width > state.Canvas.Width || b.Y+b.Height > state.Canvas.Height {
+			return nil, creativeops.ErrValidation
+		}
+	}
 	for _, id := range in.LayerIDs {
 		layer, err := state.find(id)
 		if err != nil || (in.Target == "mask" && layer.Mask == nil) {
@@ -135,11 +176,15 @@ func PrepareAgentContextInTx(ctx context.Context, tx store.TxAccountScope, canva
 	if in.SelectionInputID == "" {
 		return nil, nil
 	}
+	return in.lockSelection(ctx, tx, canvas, state)
+}
+
+func (in AgentContext) lockSelection(ctx context.Context, tx store.TxAccountScope, canvas string, state DocumentState) (*AgentSelection, error) {
 	if len(in.LayerIDs) != 1 {
 		return nil, creativeops.ErrValidation
 	}
-	sel := AgentSelection{DocumentID: in.DocumentID, LayerID: in.LayerIDs[0], Face: in.Target, ID: in.SelectionInputID, Revision: cur.Revision}
-	err = tx.QueryRowForUpdate(ctx, "creative_image_edit_inputs", "manifest_id,usage", `
+	sel := AgentSelection{DocumentID: in.DocumentID, LayerID: in.LayerIDs[0], Face: in.Target, ID: in.SelectionInputID, Revision: int64(in.Revision)}
+	err := tx.QueryRowForUpdate(ctx, "creative_image_edit_inputs", "manifest_id,usage", `
  id=$2 AND document_id=$3 AND canvas_id=$4 AND revision=$5 AND layer_id=$6 AND face=$7
  AND width=$8 AND height=$9 AND run_id IS NULL AND expires_at>clock_timestamp() AND kind='selection'
  AND EXISTS (SELECT 1 FROM creative_nodes n JOIN creative_canvases v ON (v.account_id,v.id)=(n.account_id,n.canvas_id)
@@ -184,15 +229,24 @@ func AgentSelectionInTx(ctx context.Context, tx store.TxAccountScope, runID stri
 		return nil, err
 	}
 	var snapshot struct {
-		DocumentID string               `json:"document_id"`
-		Usage      string               `json:"selection_usage"`
-		ID         string               `json:"selection_input_id"`
-		Revision   creativeops.Revision `json:"revision"`
-		Target     string               `json:"target"`
-		Layers     []string             `json:"layer_ids"`
+		MaterialsVersion int                  `json:"materials_version"`
+		Snapshot         string               `json:"selection_snapshot"`
+		DocumentID       string               `json:"document_id"`
+		Usage            string               `json:"selection_usage"`
+		ID               string               `json:"selection_input_id"`
+		Revision         creativeops.Revision `json:"revision"`
+		Target           string               `json:"target"`
+		Layers           []string             `json:"layer_ids"`
 	}
 	if err = json.Unmarshal(raw, &snapshot); err != nil {
 		return nil, err
+	}
+	if snapshot.Snapshot != "" {
+		sel, err := fetchedSelection(ctx, tx, runID, snapshot.DocumentID, snapshot.Snapshot, int64(snapshot.Revision))
+		if sel != nil {
+			sel.passive = snapshot.MaterialsVersion == 1 && sel.Usage == "reference"
+		}
+		return sel, err
 	}
 	if snapshot.ID == "" && snapshot.Usage == "" {
 		return nil, nil

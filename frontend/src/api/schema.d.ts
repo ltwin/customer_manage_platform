@@ -4969,13 +4969,25 @@ export interface components {
             /** @description 必须来自目录。能力与可用性由部署决定，客户端不能据此推定模型支持图片。 */
             model_key: string;
             reasoning_effort?: components["schemas"]["CreativeAgentReasoningEffort"];
-            /** @description 与 scene_context 互斥。仅提示已同步的编辑位置，写入前仍须读取。选区仅由摄影师主动分享。 */
+            /** @description 与 scene_context 互斥。发送时的可移除选区和素材选择互相独立。selection_bounds 是画幅像素外接矩形，仅供定位。selection_snapshot 供原页面按需提供精确范围，不自动限改。旧 selection_input_id 仍遵守原约束并省略外接框。resolution_id 不与选区或素材字段混用。 */
             image_context?: {
                 document_id: string;
                 revision: components["schemas"]["CreativeRevision"];
                 layer_ids: string[];
                 /** @enum {string} */
                 target: "image" | "mask";
+                selection_bounds?: components["schemas"]["CreativeImageBounds"];
+                /**
+                 * @description 本轮支持工程素材。仅由已启用的编辑页发送，运行恢复时仍用发送时能力。
+                 * @enum {integer}
+                 */
+                materials_version?: 1;
+                /** @description 配合 materials_version 使用。有目录时必传该单元修订，无目录时省略。 */
+                materials_revision?: components["schemas"]["CreativeRevision"];
+                /** @description 按本条消息勾选位置保序。同图允许多次使用，不作为模型的默认图片附件。恢复草稿保留消息的移除选择，部分收录按条目与图片修订逐项核对。 */
+                material_selection?: components["schemas"]["CreativeImageMaterialSelection"][];
+                /** @description 仅与 selection_bounds 一起发送。发送页和本轮本地选区快照的随机标识，助手需要精确范围时由原页面提供，模型不可见。D1 中仅目录前进不使画面选区失效。参考轮廓按操作显式载入，持续限改沿用原边界。 */
+                selection_snapshot?: string;
                 selection_input_id?: string;
                 /** @description 由冲突面板传入。仅允许解释或申请代办该冲突，不能用普通图像编辑代替。 */
                 resolution_id?: string;
@@ -5169,7 +5181,7 @@ export interface components {
             /** Format: date-time */
             finished_at?: string;
             /** @enum {string} */
-            tool_key: "generate_node" | "compress_image" | "write_model" | "render_view" | "export_shots" | "pose_character" | "edit_image_doc" | "transform_image_layer" | "inspect_image" | "export_image" | "paint_image";
+            tool_key: "generate_node" | "compress_image" | "write_model" | "render_view" | "export_shots" | "pose_character" | "edit_image_doc" | "transform_image_layer" | "inspect_image" | "get_image_selection" | "export_image" | "paint_image";
             run_id: string;
             tool_step_id: string;
         };
@@ -5730,7 +5742,11 @@ export interface components {
             image_index?: number;
             content_revision_id?: string;
         };
-        ErrorDetails: components["schemas"]["CreativeCharacterFieldDetails"] | components["schemas"]["CreativeCharacterImageDetails"] | components["schemas"]["CreativeCharacterWorkDetails"] | components["schemas"]["CreativeCharacterGenerationDetails"] | components["schemas"]["CreativeImageEditBusyDetails"] | components["schemas"]["CreativeAgentBusyDetails"] | components["schemas"]["ScheduleConflictDetails"] | components["schemas"]["ArchiveAcknowledgementRequiredDetails"] | components["schemas"]["ExpiryQuoteExpiredDetails"] | components["schemas"]["BusinessDraftUnavailableDetails"] | components["schemas"]["StaleBusinessDraftDetails"] | components["schemas"]["CreativeDocumentConflictDetails"] | components["schemas"]["CreativeFieldDetails"] | components["schemas"]["CreativeLimitDetails"] | components["schemas"]["CreativeMaterialSlotDetails"] | components["schemas"]["CreativeSceneTextureDetails"] | components["schemas"]["CreativePoseIncompatibleDetails"] | components["schemas"]["CreativeUploadDetails"] | components["schemas"]["CreativeImageEvidenceExpiredDetails"];
+        ErrorDetails: components["schemas"]["CreativeCharacterFieldDetails"] | components["schemas"]["CreativeCharacterImageDetails"] | components["schemas"]["CreativeCharacterWorkDetails"] | components["schemas"]["CreativeCharacterGenerationDetails"] | components["schemas"]["CreativeImageEditBusyDetails"] | components["schemas"]["CreativeAgentBusyDetails"] | components["schemas"]["ScheduleConflictDetails"] | components["schemas"]["ArchiveAcknowledgementRequiredDetails"] | components["schemas"]["ExpiryQuoteExpiredDetails"] | components["schemas"]["BusinessDraftUnavailableDetails"] | components["schemas"]["StaleBusinessDraftDetails"] | components["schemas"]["CreativeDocumentConflictDetails"] | components["schemas"]["CreativeFieldDetails"] | components["schemas"]["CreativeLimitDetails"] | components["schemas"]["CreativeMaterialSlotDetails"] | components["schemas"]["CreativeSceneTextureDetails"] | components["schemas"]["CreativePoseIncompatibleDetails"] | components["schemas"]["CreativeUploadDetails"] | components["schemas"]["CreativeImageEvidenceExpiredDetails"] | components["schemas"]["CreativeImageMaterialEntryDetails"];
+        CreativeImageMaterialEntryDetails: {
+            /** @description 原请求中出错的素材位置，从零开始，整批失败时省略。 */
+            entry_index: number;
+        };
         /** @description image_resolution_stale 的可恢复子情形。原请求未提交，暂存已过期且基准未变，可按原操作键重新暂存后补送。 */
         CreativeImageEvidenceExpiredDetails: {
             evidence_expired: boolean;
@@ -8631,10 +8647,61 @@ export interface components {
             transform_source?: components["schemas"]["CreativeImageTransformSource"];
             mask?: components["schemas"]["CreativeImageMask"];
         };
+        /** @description 固定来源。库图用 asset_id，画布图用 canvas_id 和 node_id，两者均核对 source_revision_id。单张卡片视图还需卡片修订、序号和视图值。 */
+        CreativeImageMaterialSource: {
+            /** @enum {string} */
+            kind: "asset_image" | "canvas_image" | "character_view";
+            asset_id?: string;
+            canvas_id?: string;
+            node_id?: string;
+            source_revision_id?: string;
+            card_revision_id?: string;
+            view_index?: number;
+            view?: string;
+        };
+        CreativeImageMaterial: {
+            name: string;
+            description: string;
+            content_revision_id: string;
+            source?: components["schemas"]["CreativeImageMaterialSource"];
+            readonly derived_from?: string;
+        };
+        /** @description 新增传名称、图片版本和实际来源。替换仅传改动项，省略保留，空串清描述。as_derivative 为 true 时，入参 source 用来验证本次选取的图片或卡视图，保存时保持旧条目的来源与基准。 */
+        CreativeImageMaterialPatch: {
+            /** Format: uuid */
+            entry_id: string;
+            /** @enum {string} */
+            intent: "add" | "replace";
+            name?: string;
+            description?: string;
+            content_revision_id?: string;
+            source?: components["schemas"]["CreativeImageMaterialSource"];
+            /** @enum {boolean} */
+            as_derivative?: true;
+        };
+        /** @description 发送时冻结的位置。entry 只带已有条目及实际图片 ID。candidate 使用新条目 ID，必带 name 和可核实的 source，description 可省略。各位置须有不同的条目 ID。 */
+        CreativeImageMaterialSelection: {
+            /** Format: uuid */
+            entry_id: string;
+            /** @enum {string} */
+            kind: "entry" | "candidate";
+            content_revision_id: string;
+            name?: string;
+            description?: string;
+            source?: components["schemas"]["CreativeImageMaterialSource"];
+        };
+        CreativeImageComposition: {
+            /** @enum {integer} */
+            version: 1;
+            materials: {
+                [key: string]: components["schemas"]["CreativeImageMaterial"];
+            };
+        };
         CreativeImageState: {
             /** @enum {integer} */
             schema_version: 1;
             canvas: components["schemas"]["CreativeImageCanvas"];
+            composition?: components["schemas"]["CreativeImageComposition"];
             source_origin?: components["schemas"]["CreativeImageOrigin"];
             layers: components["schemas"]["CreativeImageLayer"][];
         };
@@ -8656,13 +8723,15 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
             image: components["schemas"]["CreativeImageState"];
+            /** @description 已开放工程素材操作。未返回时仍须保留既有目录。 */
+            image_materials_enabled?: boolean;
         };
         CreativeImagePreviewTarget: {
             document_id: string;
             rendered_revision: components["schemas"]["CreativeRevision"];
         };
         /** @enum {string} */
-        ImageJobKind: "edit_image_doc" | "transform_image_layer" | "inspect_image" | "export_image" | "paint_image" | "refresh_preview";
+        ImageJobKind: "edit_image_doc" | "transform_image_layer" | "inspect_image" | "get_image_selection" | "export_image" | "paint_image" | "refresh_preview";
         /** @description scope=account 与旧版 canvas_id 二选一。账号范围优先打开的文档，其他任务按入队顺序领取，执行使用响应中的原画布。 */
         ImageJobClaim: {
             /** @enum {string} */
@@ -8674,7 +8743,7 @@ export interface components {
             retry_preview_revision?: components["schemas"]["CreativeRevision"];
             kinds: components["schemas"]["ImageJobKind"][];
             /** @enum {string} */
-            image_render: "paint-v1";
+            image_render: "paint-v1" | "composite-v1";
             /** @description 支持绘画锚点与比例定位、刻度回看及原始测量 */
             positioning?: boolean;
         };
@@ -8881,7 +8950,10 @@ export interface components {
             /** @enum {string} */
             kind: "evidence";
             revision: components["schemas"]["CreativeRevision"];
-            /** @description 显式取色时的文档版本，合并取色按该版完整画面保守记录 */
+            /**
+             * @deprecated
+             * @description 仅兼容旧客户端重试，服务端忽略此值。新笔迹只提交实际落笔面的读取版本与覆盖。
+             */
             sample_revision?: components["schemas"]["CreativeRevision"];
             read_revision: components["schemas"]["CreativeRevision"];
             /** @description cov_ 后接同请求上传的覆盖字节的 SHA-256。服务端校验后才能生成输入凭据。 */
@@ -9047,7 +9119,7 @@ export interface components {
                 kind: "layer" | "unit";
                 layer_id?: string;
                 /** @enum {string} */
-                unit?: "layers" | "canvas" | "meta";
+                unit?: "layers" | "canvas" | "meta" | "cg:materials";
             };
             name: string;
             /** @enum {string} */
@@ -9835,9 +9907,13 @@ export interface components {
         CreativeDocumentExpectedUnits: {
             [key: string]: components["schemas"]["CreativeRevision"] | null;
         };
-        /** @description 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。单操作 set_layer_pixels 或 set_mask_pixels 可附同操作、同面、同修订暂存的 evidence_id，过期返回 409 image_resolution_stale。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 及以上在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。 */
+        /** @description 图像工程素材操作须单独成批。put_image_material 用 entries 数组，一次单改或批量新增。移除用 remove_image_material 和 entry_id。首次创建传 base_document_revision 并在 expected 明示 cg:materials 为空。通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。单操作 set_layer_pixels 或 set_mask_pixels 可附同操作、同面、同修订暂存的 evidence_id，过期返回 409 image_resolution_stale。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 及以上在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。 */
         CreativeDocumentOperation: {
             op: string;
+            base_document_revision?: components["schemas"]["CreativeRevision"];
+            /** Format: uuid */
+            entry_id?: string;
+            entries?: components["schemas"]["CreativeImageMaterialPatch"][];
         } & {
             [key: string]: unknown;
         };
@@ -10221,7 +10297,7 @@ export interface components {
             unit_revs: components["schemas"]["CreativeDocumentUnitRevisions"];
             /** Format: date-time */
             created_at: string;
-            /** @description 类型的读取分支，按该修订的快照计算；给了 units 时由类型裁剪。 */
+            /** @description 类型的读取分支，按该修订的快照计算。给了 units 时由类型裁剪，image_units 的 cg:materials 值与该版 image.composition.materials 相同，无目录时省略。 */
             view: {
                 [key: string]: unknown;
             };
@@ -10676,7 +10752,7 @@ export interface components {
         };
     };
     parameters: {
-        /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+        /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1，支持工程素材和前述图像能力传 composite-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
         ImageRenderCapability: string;
         /** @description 当前 avatar_revision 的 quoted token，例如 "ar-3" */
         AvatarIfMatch: string;
@@ -11442,7 +11518,7 @@ export interface operations {
     createCreativeImageInput: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1，支持工程素材和前述图像能力传 composite-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -11482,7 +11558,7 @@ export interface operations {
     createCreativeImageResolutionStart: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1，支持工程素材和前述图像能力传 composite-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -11522,7 +11598,7 @@ export interface operations {
     getCreativeImageResolution: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1，支持工程素材和前述图像能力传 composite-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header?: never;
@@ -11557,7 +11633,7 @@ export interface operations {
     createCreativeImageResolutionDecision: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1，支持工程素材和前述图像能力传 composite-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -11598,7 +11674,7 @@ export interface operations {
     createCreativeImageRunDecision: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1，支持工程素材和前述图像能力传 composite-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -11638,7 +11714,7 @@ export interface operations {
     createCreativeImageProtection: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1，支持工程素材和前述图像能力传 composite-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -11678,7 +11754,7 @@ export interface operations {
     setCreativeImagePreview: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1，支持工程素材和前述图像能力传 composite-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -11718,7 +11794,7 @@ export interface operations {
     exportCreativeImageDocument: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1，支持工程素材和前述图像能力传 composite-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -11894,7 +11970,7 @@ export interface operations {
             query: {
                 revision: string;
                 layer_id: string;
-                image_render: "paint-v1";
+                image_render: "paint-v1" | "composite-v1";
                 face?: "image" | "mask";
             };
             header?: never;
@@ -12112,7 +12188,7 @@ export interface operations {
                 cursor?: string;
                 preview_key?: string;
                 plan_id?: string;
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1，支持工程素材和前述图像能力传 composite-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header?: never;
@@ -12181,7 +12257,7 @@ export interface operations {
     getCreativeDocument: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1，支持工程素材和前述图像能力传 composite-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header?: never;
@@ -12215,7 +12291,7 @@ export interface operations {
     commandCreativeDocument: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1，支持工程素材和前述图像能力传 composite-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -12402,7 +12478,7 @@ export interface operations {
     getCreativeDocumentRevision: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1，支持工程素材和前述图像能力传 composite-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
                 units?: string;
             };

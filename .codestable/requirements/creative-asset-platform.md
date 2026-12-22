@@ -17,6 +17,8 @@ scope: future-product
 
 本文是未来产品的初版需求，所有分期均待独立立项与批准，不加入当前 M0–M4 的开发交付。已确认的是 owner 要求探索这个方向并为当前设计保留演进空间；关注语义、商业条款、公共分类运营等下文推荐值均未获实施批准。
 
+**平台已确认的引用原则。** 取得资产后在私有工程中的使用遵循 [ADR-010](adrs/010-creative-asset-version-references.md)。各使用位置固定内容版本，保留来源，主动更新。来源下架与用途限制分开处理。跨账号发布、取得和许可仍按本 PRD 独立评审。
+
 - 探索依据：[头脑风暴](../../docs/product/creative-asset-platform/brainstorm.md)，保留备选与未验证假设。
 - 后续创作形态：[画布、节点与 Skill 头脑风暴](../../docs/product/creative-canvas-system/brainstorm.md)，讨论画布作为主体，以及模板、场景、专业方法的未来分享；这些仍是新候选，不扩充本 PRD v0.1 的发布清单。
 - 当前执行候选：[创意空间完整迭代 Epic](../epics/creative-workspace-system.md)，只承接其「面向资产平台的演进约束」。

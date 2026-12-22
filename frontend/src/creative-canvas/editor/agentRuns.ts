@@ -28,6 +28,7 @@ import { outgoingParts, type MessagePart } from './agentOutgoing.ts'
 import { steerSegments, type QueuedMessage, type SteerSegment } from './agentQueue.ts'
 import {
   agentSegments,
+  draftMaterials,
   revisionText,
   sceneRefsInOrder,
   type AgentMaterial,
@@ -823,7 +824,8 @@ export function freezeComposerSubmission({
       ].map((item) => [item.id, item]),
     ).values(),
   ]
-  const segments: Segment[] = agentSegments(draft, references)
+  const labels: string[] = []
+  const segments: Segment[] = agentSegments(draft, references, title => labels.push(title))
   for (const item of extraImages) {
     segments.push({ type: 'content_ref', content_revision_id: item.id })
   }
@@ -842,6 +844,7 @@ export function freezeComposerSubmission({
     frozenTitleOf,
     selectedSkill,
     sceneRefsInOrder(draft, sceneRefs),
+    labels,
   )
   const saved: AgentDraft = {
     conversation,
@@ -854,7 +857,7 @@ export function freezeComposerSubmission({
     ]
       .filter(Boolean)
       .join(' '),
-    materials: referenced,
+    materials: draftMaterials([...mentioned, ...extraImages]),
     ...(Object.keys(scenesUsed).length ? { scenes: scenesUsed } : {}),
   }
   return {

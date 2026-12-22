@@ -14,6 +14,7 @@ import type {
 import { generateLayerID } from '../src/creative-image/api.ts'
 import {
   applyImageOp,
+  pictureRevision,
   buildSolidFillTileGrid,
   evaluateWritebackTrust,
   touchedUnitsForOps,
@@ -122,6 +123,65 @@ const sampleManifest = (id: string): ImageManifest => ({
   pixel_format: 'rgba8',
   bounds: { x: 0, y: 0, width: 512, height: 512 },
   tiles: [{ tx: 0, ty: 0, tile_id: `cimgt_${id.slice(3, 15)}` }],
+})
+
+test('工程素材首次收录、清空、缺失增量和整版恢复均收敛，保留画面缓存', async () => {
+  const layer = makeLayer(generateLayerID(),0)
+  const initial = makeDoc('2',[layer])
+  const key = 'cg:materials'
+  const id = crypto.randomUUID()
+  const v1 = { [id]: { name:'原版', description:'保留三环', content_revision_id:'ccrv_a' } }
+  const docs = (revision: string, materials: typeof v1): ImageDocument => ({
+    ...initial, revision, image_materials_enabled:true,
+    unit_revs:{...initial.unit_revs,[key]:revision},
+    image:{...structuredClone(initial.image),composition:{version:1,materials}},
+  })
+  let head = initial, missing = false, full = 0, tiles = 0, partial = 0
+  const item = (): RevisionItem => ({
+    title:head.title, revision:head.revision, actor_kind:'photographer', run_id:null,
+    restored_from:head.revision==='6'?'2':null, changed_units:head.revision==='6'?['*']:[key],
+    annotated_units:[], removed_units:[], created_at:head.updated_at,
+  })
+  const transport: ImageSessionTransport = {
+    async readDocument(){ full++;return head },
+    async batchGetManifests(ids){ tiles++;return Object.fromEntries(ids.map(id=>[id,sampleManifest(id)])) },
+    async readRevisions(){ return {items:[item()],next_cursor:null} },
+    async readRevision(_id,rev,units) {
+      assert.equal(rev,head.revision)
+      assert.deepEqual(units,[key])
+      partial++
+      return { ...item(),unit_revs:head.unit_revs,view:{image_units:missing?{}:{[key]:head.image.composition!.materials}} }
+    },
+    async command(){ throw new Error('同步不应写回') },
+  }
+  const { clock } = makeClock()
+  const session = new ImageSession({documentID:head.id,accountID:'acc_1',transport,clock})
+  await session.start()
+  const before = session.snapshot()
+  head = docs('3',v1)
+  assert.equal(await session.syncFromServer(),'full')
+  assert.deepEqual(session.snapshot().base?.image,head.image)
+  assert.equal(pictureRevision(head),'2')
+  const materialRevision=item()
+  head = docs('4',{})
+  assert.equal(await session.syncFromServer(),'incremental')
+  assert.deepEqual(session.snapshot().base?.image.composition?.materials,{})
+  head = docs('5',v1)
+  missing=true
+  assert.equal(await session.syncFromServer(),'full')
+  assert.deepEqual(session.snapshot().base?.image,head.image)
+  assert.strictEqual(session.snapshot().projected?.layers,before.projected?.layers)
+  assert.equal(session.snapshot().revisionEpoch,before.revisionEpoch)
+  assert.deepEqual([full,partial,tiles],[3,2,1])
+  head=makeDoc('6',[layer])
+  assert.equal(await session.syncFromServer(),'full')
+  assert.equal(session.snapshot().base?.image.composition,undefined)
+  assert.equal(pictureRevision(head),'6')
+  assert.notEqual(session.snapshot().revisionEpoch,before.revisionEpoch)
+  const groups=groupImageRevisions([materialRevision,{...materialRevision,revision:'2',changed_units:['layer:'+layer.id]}])
+  assert.equal(groups.length,2)
+  assert.match(groups[0]!.label,/工程素材/)
+  session.dispose()
 })
 
 test('Idle heartbeat keeps exact base object identity and triggers zero re-reads or emissions', async () => {
@@ -3292,6 +3352,11 @@ test('助手等待目标保存回执，独立图层可先发，等待能取消�
   await assert.rejects(confirmedImageContext(session, ['gone'], 'image', signal))
   const queued = { ...image, revision: '2' }
   assert.deepEqual(await refreshQueuedImage(session, queued, signal), image)
+  const selection_bounds = { x: 4, y: 5, width: 10, height: 12 }
+  await assert.rejects(refreshQueuedImage(session, { ...queued, selection_bounds, selection_snapshot: 'expired' }, signal))
+  const hinted = { ...image, selection_bounds }
+  assert.deepEqual(await refreshQueuedImage(session, hinted, signal), hinted)
+  assert.deepEqual(await refreshQueuedImage(session, { ...queued, selection_bounds }, signal), image)
   for (const binding of [{ selection_input_id: 'sel' }, { resolution_id: 'res' }]) {
     await assert.rejects(refreshQueuedImage(session, { ...queued, ...binding }, signal))
     assert.deepEqual(await refreshQueuedImage(session, { ...image, ...binding }, signal), { ...image, ...binding })
@@ -3385,4 +3450,86 @@ test('保存回执前撤销再重做，净变化为零仍保留上一笔的历�
   await flushSave(session)
   assert.deepEqual(sources, [undefined, '2'])
   session.dispose()
+})
+
+test('核对丢失的素材回执不会越过较新的移动或丢掉重做', async () => {
+  for (const timing of ['lost', 'lostThenUndo', 'pending', 'delayedSuccess']) {
+    const undoMove = timing === 'lostThenUndo'
+    const pending = timing === 'pending' || timing === 'delayedSuccess'
+    const reply = Promise.withResolvers<void>()
+    const layer = makeLayer(generateLayerID(), 0)
+    const initial = { ...makeDoc('2', [layer]), image_materials_enabled: true }
+    const key = 'cg:materials', id = crypto.randomUUID()
+    const item = { name: '剑柄', description: '', content_revision_id: 'ccrv_a' }
+    const material: ImageDocument = {
+      ...initial, revision: '3', unit_revs: { ...initial.unit_revs, [key]: '3' },
+      image: { ...initial.image, composition: { version: 1, materials: { [id]: item } } },
+    }
+    let first = '', stage = 2
+    const transport = localTransport(initial, async (_doc, operation, _time, body) => {
+      if (!first) {
+        first = operation
+        stage = 3
+        if (pending) await reply.promise
+        if (timing !== 'delayedSuccess') throw new TypeError('Failed to fetch')
+      }
+      const retry = first === operation
+      if (retry) assert.equal(body.operations[0]?.op, 'put_image_material')
+      return { revision: retry ? '3' : String(++stage),
+        changed_units: [retry ? key : 'layer:' + layer.id], annotated_units: [], removed_units: [], reset_required: false }
+    })
+    transport.readDocument = async () => stage === 2 ? initial : material
+    transport.readRevisions = async () => ({
+      items: stage === 3 ? [{ title: initial.title, actor_kind: 'photographer', run_id: null, revision: '3',
+        restored_from: null, changed_units: [key], removed_units: [], annotated_units: [], created_at: initial.created_at }] : [],
+      next_cursor: null,
+    })
+    const session = new ImageSession({ documentID: initial.id, accountID: 'acc', transport, clock: makeClock().clock })
+    await session.start()
+    const saving = session.commitMaterials({ op: 'put_image_material',
+      entries: [{ ...item, entry_id: id, intent: 'add' }] }, '收录', undefined)
+    if (!pending) await assert.rejects(saving, /核对/)
+    await session.syncFromServer()
+    assert.equal(session.snapshot().base?.revision, '3')
+    await session.commitOps({ label: '移动', localEdit: pending, ops: [{ op: 'update_layers', layers: [{ id: layer.id, offset_x: 12 }] }] })
+    const movement = session.historyCursor()
+    if (pending) {
+      reply.resolve()
+      if (timing === 'delayedSuccess') await saving
+      else await assert.rejects(saving, /核对/)
+      session.flushPending()
+      await untilSession(session, () => session.snapshot().base?.revision === '4')
+    }
+    if (undoMove) assert.ok((await session.undo()).applied)
+    await session.retryMaterialReceipt()
+    assert.equal(session.snapshot().base?.revision, String(stage))
+    if (undoMove) assert.ok((await session.redo()).applied)
+    assert.equal(session.historyCursor(), movement)
+    assert.ok((await session.undo()).applied)
+    assert.equal(session.historyCursor(), first)
+    session.dispose()
+  }
+})
+
+test('素材撤销和重做回执迟到时只结算原位置', () => {
+  const units = { 'cg:materials': '3' }
+  const material = { material: true, id: 'keep', label: '收录', confirmedRevision: 3,
+    unitRevsAfter: units, unitRevsBefore: {}, inverseOps: [], forwardOps: [], isPixelUndo: false }
+  const later = { ...material, material: false, id: 'move', confirmedRevision: 6, unitRevsAfter: { layer: '6' } }
+  for (const undo of [true, false]) {
+    const stack = new OwnUndoStack()
+    stack.push({ ...material })
+    const step = stack.plan('undo', units)
+    assert.ok(step.kind === 'apply')
+    if (!undo) stack.recordUndone(step.entry, 4, { 'cg:materials': '4' })
+    const target = stack.plan(undo ? 'undo' : 'redo', units)
+    assert.ok(target.kind === 'apply')
+    stack.holdMaterialPosition()
+    stack.push(later)
+    stack.settleMaterial(target.entry, 5, { 'cg:materials': '5' }, undo)
+    assert.equal(stack.cursor, 'move')
+    stack.recordUndone(later, 7, { layer: '7' })
+    assert.equal(stack.cursor, undo ? null : 'keep')
+    assert.equal(stack.canRedo, true)
+  }
 })

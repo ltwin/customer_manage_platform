@@ -213,7 +213,7 @@ const taskLabels: Record<ToolTask['state'], string> = {
 }
 
 function isImageTask(task: ToolTask) {
-  return ['edit_image_doc', 'paint_image', 'transform_image_layer', 'inspect_image', 'export_image'].includes(task.tool_key)
+  return ['edit_image_doc', 'paint_image', 'transform_image_layer', 'inspect_image', 'get_image_selection', 'export_image'].includes(task.tool_key)
 }
 
 function ToolTaskStatus({ task, stopped }: { task: ToolTask; stopped: boolean }) {
@@ -231,7 +231,7 @@ function ToolTaskStatus({ task, stopped }: { task: ToolTask; stopped: boolean })
   const image = isImageTask(settled)
   const action = unknown ? control?.action : background ? 'cancel' : 'detach'
   const showAction = !ended && !taskReadOnly && !!account &&
-    (background || (!stopped && !['render_view', 'inspect_image', 'edit_image_doc'].includes(settled.tool_key)))
+    (background || (!stopped && !['render_view', 'inspect_image', 'get_image_selection', 'edit_image_doc'].includes(settled.tool_key)))
   const status = ended ? taskLabels[settled.state]
     : unknown ? '等待确认'
     : sending ? (detaching ? '正在转到后台' : '正在取消')

@@ -65,7 +65,7 @@ export function promptChip(
   label.className = 'cc-mention-title'
   label.textContent = ref.title
   chip.append(label)
-  if (ref.scene?.image) {
+  if (ref.scene?.image || ref.removable) {
     const remove = document.createElement('span')
     remove.className = 'cc-mention-remove'
     remove.setAttribute('role', 'button')

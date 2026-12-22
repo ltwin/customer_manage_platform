@@ -290,6 +290,9 @@ func ReadPaintSource(ctx context.Context, scope store.AccountScope, id string, r
 		if err != nil {
 			return err
 		}
+		if err = d.checkReader(ctx); err != nil {
+			return err
+		}
 		l, err := d.find(layer)
 		if err != nil {
 			return creativedocument.ErrNotFound

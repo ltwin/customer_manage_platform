@@ -37,7 +37,7 @@ func (p *reviewPlan) inspect(ctx context.Context, tx store.TxAccountScope, event
 }
 
 func (p *reviewPlan) visit(ctx context.Context, tx store.TxAccountScope, ev store.ImageEventRow) error {
-	if ev.Sampled || slices.Contains(hardReads(ev), p.Unit) || slices.Contains(hardReads(ev), "*") {
+	if slices.Contains(hardReads(ev), p.Unit) || slices.Contains(hardReads(ev), "*") {
 		p.CopyOnly = true
 	}
 	if slices.Contains(ev.Changed, "canvas") || slices.Contains(ev.Removed, p.Unit) || slices.Contains(ev.Removed, "layer:"+p.Base.ID) {
@@ -134,7 +134,7 @@ func (p *reviewPlan) stale(e store.ImageEventRow) bool {
 	default:
 		return true
 	}
-	if e.Sampled || slices.Contains(e.Changed, "*") {
+	if slices.Contains(e.Changed, "*") {
 		return true
 	}
 	if e.Kind == "protection" && (e.Layer == "" || e.Layer == p.Base.ID) {

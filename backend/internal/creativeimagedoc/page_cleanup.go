@@ -40,5 +40,10 @@ func (imageType) BeforePurge(ctx context.Context, tx store.TxAccountScope, doc s
 			return err
 		}
 	}
+	for _, table := range []string{materialHolders, materialSets} {
+		if _, err = tx.Delete(ctx, table, "document_id=$2", doc); err != nil {
+			return err
+		}
+	}
 	return nil
 }

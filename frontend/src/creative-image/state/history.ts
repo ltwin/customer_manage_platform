@@ -22,8 +22,11 @@ const ACTOR_NAME: Record<string, string> = {
 const isWhole = (item: RevisionItem) =>
   item.restored_from !== null || item.changed_units.includes('*')
 
+const isMaterials = (item: RevisionItem) =>
+  item.changed_units.length === 1 && item.changed_units[0] === 'cg:materials'
+
 function joinsGroup(group: ImageHistoryGroup, prev: RevisionItem, item: RevisionItem): boolean {
-  if (isWhole(prev) || isWhole(item)) return false
+  if (isWhole(prev) || isWhole(item) || isMaterials(prev) !== isMaterials(item)) return false
   if (prev.actor_kind !== item.actor_kind) return false
   if (item.actor_kind === 'photographer') {
     return Date.parse(prev.created_at) - Date.parse(item.created_at) <= SAME_WINDOW_MS
@@ -47,6 +50,8 @@ function countLayers(items: readonly RevisionItem[]): number {
 
 function groupLabel(items: readonly RevisionItem[], actor: string): string {
   const only = items.length === 1 ? items[0] : null
+  if (items.every(isMaterials)) return only?.restored_from != null
+    ? '恢复了工程素材' : `${ACTOR_NAME[actor] ?? actor}更新了工程素材`
   if (only?.restored_from == null && only?.changed_units.includes('*')) return '新建图像文档'
   if (only?.restored_from != null) {
     return only.changed_units.includes('*')

@@ -113,6 +113,8 @@ export type AgentDraft = {
   skill: string
   text: string
   materials?: AgentMaterial[]
+  omitPixels?: true
+  omitMaterials?: true
   // 来自队列的发送：链落盘后队列移出这一条，被拒时放回队首而不是回填输入框。
   queueItem?: string
   // 恢复草稿时不会静默丢掉原有的选区限制。像素本身不写 sessionStorage。
@@ -371,6 +373,7 @@ export function readDraft(d: unknown): AgentDraft {
           record(m) &&
           typeof m.id === 'string' &&
           typeof m.title === 'string' &&
+          (m.alias === undefined || (m.kind === 'image' && typeof m.alias === 'string' && /^mref_[\w-]+$/.test(m.alias))) &&
           isAgentMaterialKind(m.kind),
       ))
   )
@@ -401,6 +404,8 @@ export function readDraft(d: unknown): AgentDraft {
       : {}),
     skill: d.skill,
     text: d.text,
+    ...(d.omitPixels === true && { omitPixels: true as const }),
+    ...(d.omitMaterials === true && { omitMaterials: true as const }),
     ...(d.selectionRequired === true && { selectionRequired: true as const }),
     ...(d.resolutionRequired === true && { resolutionRequired: true as const }),
     ...(d.materials ? { materials: d.materials as AgentMaterial[] } : {}),

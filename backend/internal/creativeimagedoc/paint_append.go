@@ -65,7 +65,7 @@ func (j *pageJob) appendInputs() bool {
 func (j *pageJob) earlierPaint(e store.ImageEventRow) bool {
 	return e.ID != "" && e.Kind == "edit" && e.Actor == "agent" && e.Run == j.RunID &&
 		slices.Equal(e.Operations, []string{"paint_image"}) && slices.Contains(e.Changed, "layers") &&
-		len(e.Removed) == 0 && e.Layer == "" && !e.Sampled && e.DecisionRun == "" && e.ResolutionID == ""
+		len(e.Removed) == 0 && e.Layer == "" && e.DecisionRun == "" && e.ResolutionID == ""
 }
 
 func (j *pageJob) appendReceipts(ctx context.Context, tx store.TxAccountScope, ids []string, events []store.ImageEventRow) ([]string, error) {

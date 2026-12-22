@@ -4,7 +4,7 @@ import type { FillSettings } from '../state/fill.ts'
 import { ValueControl } from './ValueControl'
 import { ColorField, FillModal, GradientEditor, GradientStrip, OpacityField } from './GradientEditor.tsx'
 
-type Controls = { settings: FillSettings; onChange: (next: FillSettings, channel?: 'foreground' | 'background') => void }
+type Controls = { settings: FillSettings; onChange: (next: FillSettings) => void }
 
 export function ColorSwatches({ settings, onChange, swap, reset }: Controls & { swap: () => void; reset: () => void }) {
   const color = (key: 'background' | 'foreground', label: string) => (
@@ -17,7 +17,7 @@ export function ColorSwatches({ settings, onChange, swap, reset }: Controls & { 
         type="color"
         aria-label={label}
         value={settings[key]}
-        onChange={(e) => onChange({ ...settings, [key]: e.target.value }, key)}
+        onChange={(e) => onChange({ ...settings, [key]: e.target.value })}
       />
     </label>
   )
@@ -75,7 +75,7 @@ export function FillOptions({
                   type="color"
                   aria-label="油漆桶颜色"
                   value={settings.foreground}
-                  onChange={(e) => onChange({ ...settings, foreground: e.target.value }, 'foreground')}
+                  onChange={(e) => onChange({ ...settings, foreground: e.target.value })}
                 />
               </span>
               前景色

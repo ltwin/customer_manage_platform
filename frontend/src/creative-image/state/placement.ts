@@ -57,10 +57,13 @@ export function droppedImage(files: ArrayLike<File>): File {
   return file
 }
 
-export function placementTransform(image: Size, canvas: Size): AffineTransform {
+export function placementTransform(image: Size, canvas: Size, drop?: { x: number; y: number }): AffineTransform {
   const scale = Math.min(1, canvas.width / image.width, canvas.height / image.height)
   return {
-    pivotX: canvas.width / 2, pivotY: canvas.height / 2,
+    // Keep the centre under the pointer, including in a panned/zoomed view.
+    // On the pasteboard leave the image reachable at the nearest canvas edge.
+    pivotX: drop ? Math.max(0, Math.min(canvas.width, drop.x)) : canvas.width / 2,
+    pivotY: drop ? Math.max(0, Math.min(canvas.height, drop.y)) : canvas.height / 2,
     tx: 0, ty: 0, rotationRad: 0, scaleX: scale, scaleY: scale,
   }
 }

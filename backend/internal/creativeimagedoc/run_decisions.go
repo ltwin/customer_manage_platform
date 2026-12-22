@@ -35,7 +35,7 @@ func (p *runPlan) checkDependencies(head DocumentState) {
 			b.Reason = "restored_whole"
 			foreign.mark("*", nil, b)
 		}
-		if ev.Kind == "unknown" || ev.Sampled || (ev.Kind == "protection" && ev.Layer == "") {
+		if ev.Kind == "unknown" || (ev.Kind == "protection" && ev.Layer == "") {
 			foreign.mark("*", nil, b)
 		}
 		if reviewed || ev.Run == p.RunID && ev.Actor == "agent" {
@@ -186,12 +186,13 @@ func wantedKeyAtRevision(p *runPlan, wanted map[string]bool, rev string) bool {
 }
 
 type decisionImage struct {
-	doc     string
-	at      int64
-	image   DocumentState
-	title   string
-	touched []string
-	changes creativedocument.Changes
+	materials Materials
+	doc       string
+	at        int64
+	image     DocumentState
+	title     string
+	touched   []string
+	changes   creativedocument.Changes
 }
 type decisionKey struct{}
 
@@ -230,6 +231,9 @@ func (p *runPlan) simulate(ctx context.Context, selected []*RunEntry, forward bo
 	initial := image.units()
 	var originX, originY int
 	for _, e := range selected {
+		if slices.Equal(e.Units, []string{MaterialUnit}) {
+			continue
+		}
 		src, err := e.source(ctx, r.image, forward, read)
 		if err != nil {
 			return r, err
@@ -393,6 +397,9 @@ func (p *runPlan) writeInverse(ctx context.Context, tx store.TxAccountScope, sel
 		return creativedocument.ReadAtInTx(ctx, tx, p.DocumentID, TypeKey, rev)
 	})
 	if err != nil {
+		return 0, err
+	}
+	if err = p.inverseMaterials(ctx, tx, &r, selected, forward); err != nil {
 		return 0, err
 	}
 	var ops []map[string]string

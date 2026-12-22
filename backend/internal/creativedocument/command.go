@@ -253,6 +253,7 @@ func commandInTx(ctx context.Context, tx store.TxAccountScope, actor Actor, in c
 	case opRestore:
 		w, err = planRestore(ctx, tx, t, cur, int64(*in.ExpectedRevision), in.Operations[0], next)
 	case opRestoreUnits:
+		cur.HistorySourceRevision = historySource
 		w, err = planRestoreUnits(ctx, tx, t, cur, in.Expected, in.Operations[0], retain)
 	default:
 		w, err = planBatch(ctx, tx, t, cur, actor, in.Expected, in.Operations, kinds, retain)

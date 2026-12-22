@@ -9,7 +9,7 @@ import { localRaster, localRoots, localTileID, readBlock, tileBytes, TAB_SESSION
 type Rect = Omit<LocalTile, 'block'>
 type Asset<T> = { manifest: LocalRaster['manifest']; tiles: T[] }
 type Legacy = { version: 1; commands: PixelDraft['commands']; assets: Record<string, Asset<Rect>> }
-type Index = { version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10; commands: PixelDraft['commands']; assets: Record<string,
+type Index = { version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11; commands: PixelDraft['commands']; assets: Record<string,
   Asset<Rect & { hash: string }> & { deferred?: LocalRaster['deferred'] }>
   token: string; bytes: number; preview?: string }
 type Dir = FileSystemDirectoryHandle
@@ -100,7 +100,7 @@ async function indexOf(dir: Dir) {
   }
   if (!file.size) return null
   const index: Legacy | Index = JSON.parse(await file.text())
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(index.version)) throw new Error('不支持的本地草稿版本')
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].includes(index.version)) throw new Error('不支持的本地草稿版本')
   const token = index.version !== 1 ? index.token : file.lastModified + '-' + file.size
   return { index, updated: file.lastModified, token }
 }
@@ -221,9 +221,10 @@ async function decode(dir: Dir, index: Legacy | Index): Promise<PixelDraft> {
     if (cmd.evidence && (index.version < 9 || !cmd.evidence.encoded || !cmd.evidence.stageID || !cmd.evidence.sessionID ||
         !cmd.evidence.layerID || !['mask', 'image'].includes(cmd.evidence.face) || !cmd.evidence.readRevision || !cmd.evidence.revision))
       throw new Error('笔迹覆盖草稿无效')
+    if (index.version < 11 && (cmd.wireReader === 'composite-v1' || cmd.beforeState?.composition)) throw new Error('工程素材的草稿版本无效')
     if (index.version < 10 && requiresPaint(cmd)) throw new Error('绘画图层的草稿版本无效')
     if (index.version < adjustmentVersion(cmd)) throw new Error('调整图层的草稿版本无效')
-    if (cmd.wireReader !== undefined && !['affine-v1', 'masks-v1', 'adjustments-v1', 'adjustments-v2', 'paint-v1'].includes(cmd.wireReader))
+    if (cmd.wireReader !== undefined && !['affine-v1', 'masks-v1', 'adjustments-v1', 'adjustments-v2', 'paint-v1', 'composite-v1'].includes(cmd.wireReader))
       throw new Error('本地草稿的读取版本无效')
     // The file version covers the whole queue. An offline append can put
     // an older frozen request next to a new adjustment before its first retry.
@@ -391,8 +392,17 @@ export function pixelDraftStore(account: string, documentID: string): PixelDraft
         known.set(key, file)
       }
       await runTileTasks(fresh, 4, writeBlock)
-      const version = painting ? 10 : commands.some(c => c.evidence) ? 9 : adjustments === 8 ? 8 : adjustments ? 7 : patched ? 6 : typed ? 5 : commands.some(hasSampledLayer) ? 4 : Object.values(assets).some((asset) => asset.deferred) ? 3 : 2
-      const index: Index = { version, token: crypto.randomUUID(), commands, assets, bytes: size, preview }
+      const composite = commands.some(c => c.wireReader === 'composite-v1' || c.beforeState?.composition)
+      const version = composite ? 11 : painting ? 10 : commands.some(c => c.evidence) ? 9 : adjustments === 8 ? 8 : adjustments ? 7 : patched ? 6 : typed ? 5 : commands.some(hasSampledLayer) ? 4 : Object.values(assets).some((asset) => asset.deferred) ? 3 : 2
+      // A drawing draft needs the original pixels and masks. Copying the
+      // entire material directory into every stroke would exhaust local disk.
+      const journal = composite ? commands.map(cmd => {
+        if (!cmd.beforeState?.composition) return cmd
+        const beforeState = { ...cmd.beforeState }
+        delete beforeState.composition
+        return { ...cmd, beforeState, wireReader: cmd.wireReader ?? 'composite-v1' as const }
+      }) : commands
+      const index: Index = { version, token: crypto.randomUUID(), commands: journal, assets, bytes: size, preview }
       await replace(dir, indexName, JSON.stringify(index))
       bytes = size
       // A rapid edit can supersede a raster before the next snapshot. Cache

@@ -1,6 +1,6 @@
 import { createStore } from 'zustand/vanilla'
 import type { components } from '../../api/schema'
-import type { SharedSelection } from '../../creative-image/state/editRegion.ts'
+import type { ImageReference } from './imageTransfer.ts'
 import type { ImageSession } from '../../creative-image/state/session.ts'
 
 export type ImageContext = NonNullable<components['schemas']['CreativeAgentRunPayload']['image_context']>
@@ -13,11 +13,14 @@ export type ConflictPlan = { resolution_id: string; at_revision: string; run_id:
 export type ImageSource = {
   label: string
   selectionKey: string
+  pixelKey?: string
+  materialKey?: string
+  materialCount?: number
   selected: import('./promptReferences.ts').SceneRefDraft
   current: () => import('./ScenePicker.tsx').SceneObjects
   refresh: (queued: ImageContext, signal: AbortSignal) => Promise<ImageContext>
-  share?: () => SharedSelection
-  prepare: (draft: SharedSelection | null, signal: AbortSignal, conflict?: ConflictDraft, refs?: import('./promptReferences.ts').SceneRefDraft[]) => Promise<ImageContext>
+  prepare: (signal: AbortSignal, conflict?: ConflictDraft, refs?: import('./promptReferences.ts').SceneRefDraft[],
+    omit?: { pixels: boolean; materials: boolean }) => Promise<ImageContext>
 }
 
 // Scoped to one opened editor. No image engine, pixels or pending operations
@@ -25,6 +28,8 @@ export type ImageSource = {
 export const imageComposer = () => createStore<{
   editor: ImageSource | null
   prefill: boolean | ConflictDraft
+  // Opening a closed/parked assistant mounts the prompt after the click.
+  insertImages?: ImageReference[]
   review?: (plan: ConflictPlan) => void
 }>(() => ({ editor: null, prefill: false }))
 export type ImageComposer = ReturnType<typeof imageComposer>
@@ -91,16 +96,31 @@ export function confirmedImageContext(
 export async function refreshQueuedImage(
   session: InputSession & Pick<ImageSession, 'refreshForQueue'>,
   queued: ImageContext, signal: AbortSignal,
+  // Supplied by the image editor so the canvas bundle never imports pixel code.
+  samePicture?: (revision: string) => boolean,
 ): Promise<ImageContext> {
   if (session.snapshot().documentID !== queued.document_id)
     throw new Error('请打开这条消息原来的图像文档')
   await confirmedImageContext(session, [], 'image', signal)
   await session.refreshForQueue(signal)
   const current = await confirmedImageContext(session, queued.layer_ids, queued.target, signal)
-  if (queued.selection_input_id || queued.resolution_id) {
+  const base = session.snapshot().base
+  if (base && queued.materials_version === 1 && current.revision !== queued.revision &&
+      !queued.selection_input_id && !queued.resolution_id &&
+      (!queued.material_selection || queued.materials_revision === base.unit_revs['cg:materials']) &&
+      (!queued.selection_snapshot && !queued.selection_bounds || samePicture?.(queued.revision))) {
+    return { ...queued, revision: current.revision, materials_revision: base.unit_revs['cg:materials'] }
+  }
+  if (queued.selection_snapshot || queued.selection_input_id || queued.resolution_id || queued.material_selection) {
     if (current.revision !== queued.revision)
-      throw new Error('图像已更新，请重新确认选区或冲突范围')
+      throw new Error(queued.material_selection ? '工程已更新，请核对发送时的素材后再试' : '图像已更新，请重新确认选区或冲突范围')
     return queued
+  }
+  // Do not project a queued hint onto a different revision or read a newer live selection.
+  if (queued.selection_bounds && current.revision === queued.revision) return queued
+  if (queued.materials_version === 1) {
+    current.materials_version = 1
+    current.materials_revision = session.snapshot().base?.unit_revs['cg:materials']
   }
   return current
 }

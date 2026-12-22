@@ -19,6 +19,7 @@ type pageOp struct {
 	Discard       bool     `json:"discard_pixels"`
 	FromSelection bool     `json:"from_selection"`
 	Content       string   `json:"content_revision_id"`
+	MaterialEntry string   `json:"material_entry,omitempty"`
 	OutputID      string   `json:"output_id"`
 	Width         int      `json:"width"`
 	Height        int      `json:"height"`
@@ -136,6 +137,9 @@ func (o *pageOp) encode(raw json.RawMessage) (json.RawMessage, error) {
 	if o.OutputID != "" {
 		m["output_id"], _ = json.Marshal(o.OutputID)
 		if o.Op == "place" {
+			if o.MaterialEntry != "" {
+				m["material_entry"], _ = json.Marshal(o.MaterialEntry)
+			}
 			m["width"], _ = json.Marshal(o.Width)
 			m["height"], _ = json.Marshal(o.Height)
 		}
@@ -310,7 +314,7 @@ func (c *agentCompiler) contextOp(p PageRequest, o *pageOp) error {
 			return creativeops.ErrValidation
 		}
 	case "sample":
-		return c.sampleDependencies(o)
+		return c.validateSample(o)
 	case "load_mask":
 		l := c.index[o.ID]
 		if l == nil || !c.read[o.ID] || l.Mask == nil {
@@ -322,30 +326,30 @@ func (c *agentCompiler) contextOp(p PageRequest, o *pageOp) error {
 		if o.Face == "mask" && o.IDs != nil && len(o.IDs) != 1 {
 			return creativeops.ErrValidation
 		}
+		// A context selection is local to the tool. Each edit registers its own targets.
 		for _, id := range o.IDs {
 			if c.index[id] == nil || !c.read[id] || o.Face == "mask" && (len(o.IDs) != 1 || c.index[id].Mask == nil) {
 				return creativeops.ErrValidation
 			}
-			c.touched["layer:"+id] = true
 		}
 	}
 	return nil
 }
 
-func (c *agentCompiler) sampleDependencies(o *pageOp) error {
+// A sample reads the frozen view. Its source is not a write target or a condition on an unrelated edit.
+func (c *agentCompiler) validateSample(o *pageOp) error {
 	if !between(*o.X, 0, float64(c.doc.Canvas.Width-1)) || !between(*o.Y, 0, float64(c.doc.Canvas.Height-1)) {
 		return creativeops.ErrValidation
 	}
 	if o.ID == "" && o.Face == "image" {
-		return c.touchAll()
+		return c.checkAllReadable()
 	}
 	l := c.index[o.ID]
 	if l == nil || !c.read[o.ID] || o.Face == "mask" && l.Mask == nil {
 		return creativeops.ErrValidation
 	}
 	if l.Kind != "pixel" && o.Face != "mask" {
-		return c.touchAll()
+		return c.checkAllReadable()
 	}
-	c.touchFaces(*l)
 	return nil
 }

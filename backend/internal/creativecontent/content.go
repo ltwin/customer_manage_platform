@@ -178,7 +178,7 @@ func validate(d Draft) error {
 		if d.Kind == "layered_image" {
 			raw = p.LayeredImage
 		}
-		if p.Body != nil || p.URL != nil || p.Title != nil || p.Description != nil || p.Caption != nil || len(raw) > maxScenePayload || !isJSONObject(raw) {
+		if p.Body != nil || p.URL != nil || p.Title != nil || p.Description != nil || p.Caption != nil || (d.Kind == "scene" && len(raw) > maxScenePayload) || (d.Kind == "layered_image" && !p.imagePayloadFits()) || !isJSONObject(raw) {
 			return creativeops.ErrValidation
 		}
 	case "model":
@@ -588,6 +588,9 @@ func requireRevision(ctx context.Context, tx contentReader, protectedRow func(co
 		return Revision{}, err
 	}
 	if err := creativeops.Decode(payload, &r.Payload); err != nil {
+		return Revision{}, err
+	}
+	if err := r.Payload.restoreImageBytes(); err != nil {
 		return Revision{}, err
 	}
 	if hasObjects(r.Kind) {

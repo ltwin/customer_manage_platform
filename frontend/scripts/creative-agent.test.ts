@@ -465,6 +465,34 @@ test('pasted images sit in the text by their local key until uploaded', async ()
   ])
 })
 
+test('named image uses share pixels without renaming each other or leaking draft IDs into the request', async () => {
+  const { agentReferences, agentSegments, referencedMaterials } = await import('../src/creative-canvas/editor/agentReferences.ts')
+  const { freezeComposerSubmission } = await import('../src/creative-canvas/editor/agentRuns.ts')
+  const { readDraft } = await import('../src/creative-canvas/editor/agentState.ts')
+  const image = { id: 'ccrv_sword', kind: 'image' as const }
+  const names = [
+    { ...image, title: '剑柄 · 战损版', alias: 'mref_retouch' },
+    { ...image, title: '青铜剑 · 细节', alias: 'mref_detail' },
+    { ...image, title: '已移除', alias: 'mref_removed' },
+  ]
+  const references = agentReferences(null, names)
+  const draft = '先看 @[mref_detail] 再看 @[mref_retouch]'
+  const frozen = freezeComposerSubmission({
+    draft, references, mentioned: referencedMaterials(draft, references), uploaded: [], selectionAttached: [],
+    scenesUsed: {}, sceneRefs: {}, conversation: 'c', model: 'vision', skill: '', openScene: null, titleOf: () => undefined,
+  })
+  assert.equal(frozen.referenced.length, 1)
+  assert.deepEqual(frozen.parts.flatMap(p => p.kind === 'chip' ? [p.title] : []), ['青铜剑 · 细节', '剑柄 · 战损版'])
+  assert.deepEqual(frozen.send.segments.filter(s => s.type === 'content_ref'), [
+    { type: 'content_ref', content_revision_id: image.id }, { type: 'content_ref', content_revision_id: image.id },
+  ])
+  assert.doesNotMatch(JSON.stringify(frozen.send), /mref_|战损版|已移除/)
+  const restored = readDraft(JSON.parse(JSON.stringify(frozen.saved)))
+  assert.deepEqual(restored.materials, names.slice(0, 2))
+  assert.deepEqual(agentSegments(restored.text, agentReferences(null, restored.materials!)), frozen.send.segments)
+  assert.throws(() => readDraft({ ...frozen.saved, materials: [{ ...names[0], alias: 'sref_scene' }] }))
+})
+
 test('a refused request says what to do next', () => {
   for (const code of ['creative_llm_unknown', 'creative_model_result_unknown'])
     assert.equal(runFailure(code), '暂时无法确认这次是否完成，请先查看已有结果。')

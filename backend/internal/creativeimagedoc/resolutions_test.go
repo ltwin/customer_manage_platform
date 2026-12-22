@@ -98,7 +98,6 @@ func TestResolutionDependencyTimeline(t *testing.T) {
 		{"separate field", decisionUnit, store.ImageEventRow{Changed: []string{decisionUnit}, FieldWrites: map[string][]string{decisionUnit: {"name"}}}, false},
 		{"missing proof", decisionUnit, store.ImageEventRow{Changed: []string{decisionUnit}}, true},
 		{"new layer painted", pixels, store.ImageEventRow{Changed: []string{pixels}}, true},
-		{"sampled composite", decisionUnit, store.ImageEventRow{Sampled: true}, true},
 		{"paint after resize", "canvas", store.ImageEventRow{Changed: []string{pixels}, HardReads: []string{"canvas"}}, true},
 		{"copy read A wrote B", pixels, store.ImageEventRow{Changed: []string{"layer:b:pixels"}, HardReads: []string{pixels}}, true},
 		{"unknown evidence", pixels, store.ImageEventRow{Kind: "unknown"}, true},
@@ -138,6 +137,22 @@ func TestResolutionInsertionReapply(t *testing.T) {
 	}
 }
 
+func TestIndependentStrokeBetweenWritesInSameRun(t *testing.T) {
+	p := runPlan{}
+	p.RunID = "r"
+	first := store.ImageEventRow{ID: "first", Kind: "edit", Revision: 2, Run: "r", Actor: "agent", Changed: []string{decisionUnit}, FieldWrites: map[string][]string{decisionUnit: {"opacity"}}}
+	second := first
+	second.ID, second.Revision = "second", 3
+	p.events = []store.ImageEventRow{first, {Kind: "protection", Revision: 2, Actor: "photographer", Layer: "B", Face: "image"}, second}
+	p.projectEntries(DocumentState{}, []int64{2, 3})
+	if p.UndoAll == nil || len(p.Entries) != 2 {
+		t.Fatal("independent stroke blocked grouped undo", p.Entries)
+	}
+	if _, err := p.selectEntries(p.keys(false), "revert"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestResolutionWindow(t *testing.T) {
 	deps := strokeDependencies{face: decisionUnit + ":pixels", units: map[string]bool{"canvas": true, "layers": true, decisionUnit: true, decisionUnit + ":pixels": true, "layer:parent": true}}
 	const other = "layer:targetB:pixels"
@@ -153,7 +168,7 @@ func TestResolutionWindow(t *testing.T) {
 		{"gap", func(e *store.ImageEventRow) { e.Seq-- }, true},
 		{"unknown", func(e *store.ImageEventRow) { e.Kind = "unknown" }, true},
 		{"restore", func(e *store.ImageEventRow) { e.Changed = []string{"*"} }, true},
-		{"sample", func(e *store.ImageEventRow) { e.Sampled = true }, true},
+		{"directory", func(e *store.ImageEventRow) { e.Changed = []string{MaterialUnit} }, false},
 		{"removed", func(e *store.ImageEventRow) { e.Removed = []string{decisionUnit} }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

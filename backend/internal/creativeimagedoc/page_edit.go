@@ -21,6 +21,7 @@ type pageEditInput struct {
 	History    []json.RawMessage    `json:"history"`
 	Operations []json.RawMessage    `json:"operations"`
 	Selection  *pageSharedSelection `json:"selection,omitempty"`
+	Reference  *pageSharedSelection `json:"reference_selection,omitempty"`
 }
 type pageSharedSelection struct {
 	ID      string `json:"input_id"`
@@ -68,6 +69,18 @@ func pageHistory(ctx context.Context, tx store.TxAccountScope, p PageRequest) (p
 		out.History = []json.RawMessage{}
 	}
 	return out, nil
+}
+
+// Observing an outline doesn't install an active tool selection. Only a
+// specific select(shared) command or an explicit persistent limit uses it.
+func selectsShared(ops []json.RawMessage) bool {
+	for _, raw := range ops {
+		var op struct{ Op, Shape string }
+		if json.Unmarshal(raw, &op) == nil && op.Op == "select" && op.Shape == "shared" {
+			return true
+		}
+	}
+	return false
 }
 
 func hasPageSelection(ops []json.RawMessage) bool {
@@ -149,13 +162,70 @@ func preparePageEdit(ctx context.Context, tx store.TxAccountScope, p PageRequest
 	return c.preparePageOps(ctx, tx, p, input, edit.Operations)
 }
 
+// Discard a stale selection chain only if the new command starts over or
+// the last tool selection was explicitly cleared. Never turn a failed
+// selection undo into a wider edit.
+func releaseStaleReference(input *pageEditInput, raw json.RawMessage) bool {
+	reset := resetsSelection(raw)
+	if !reset {
+		for j := len(input.History) - 1; j >= 0; j-- {
+			var op struct{ Op, Shape string }
+			if json.Unmarshal(input.History[j], &op) != nil {
+				return false
+			}
+			if op.Op == "set_context" {
+				continue
+			}
+			reset = op.Op == "select" && op.Shape == "none"
+			break
+		}
+	}
+	if !reset {
+		return false
+	}
+	input.History = slices.DeleteFunc(input.History, func(raw json.RawMessage) bool {
+		var op struct{ Op string }
+		return json.Unmarshal(raw, &op) != nil || op.Op != "set_context"
+	})
+	return true
+}
+
+// Only the old I5 protocol and a continuous limit seed the tool selection.
+// A passive reference is a source for select(shared) at its actual position.
+func (c *agentCompiler) bindSelection(p *PageRequest, input *pageEditInput, ops []json.RawMessage) error {
+	s := p.Selection
+	history := selectsShared(input.History)
+	requested := selectsShared(ops)
+	if s == nil {
+		if requested || history && !releaseStaleReference(input, p.Raw) {
+			return ErrResolutionStale
+		}
+		return nil
+	}
+	if s.passive && !history && !requested {
+		p.Selection = nil
+		return nil
+	}
+	if err := c.checkShared(*p, *s); err != nil {
+		if !s.passive || requested || !releaseStaleReference(input, p.Raw) {
+			return err
+		}
+		p.Selection = nil
+		return nil
+	}
+	shared := &pageSharedSelection{s.ID, s.Usage, s.ManifestID, s.LayerID, s.Face}
+	if s.passive {
+		input.Reference = shared
+	} else {
+		input.Selection = shared
+	}
+	return nil
+}
+
 func (c *agentCompiler) preparePageOps(ctx context.Context, tx store.TxAccountScope, p PageRequest, input pageEditInput, ops []json.RawMessage) (PagePlan, error) {
 	var out PagePlan
-	if s := p.Selection; s != nil {
-		if err := c.checkShared(p, *s); err != nil {
-			return out, err
-		}
-		input.Selection = &pageSharedSelection{s.ID, s.Usage, s.ManifestID, s.LayerID, s.Face}
+	if err := c.bindSelection(&p, &input, ops); err != nil {
+		return out, err
 	}
 	if err := c.validatePageHistory(p, input.History); err != nil {
 		if !resetsSelection(p.Raw) {
@@ -241,13 +311,22 @@ func (c *agentCompiler) checkShared(p PageRequest, s AgentSelection) error {
 	return nil
 }
 
-func (c *agentCompiler) touchAll() error {
+func (c *agentCompiler) checkAllReadable() error {
 	for _, l := range c.doc.Layers {
 		// A composite sample can follow add_layers. Only layers from the
 		// base revision have a read receipt; new IDs are compiler-issued.
 		if _, existing := c.original[l.ID]; existing && !c.read[l.ID] {
 			return creativeops.ErrValidation
 		}
+	}
+	return nil
+}
+
+func (c *agentCompiler) touchAll() error {
+	if err := c.checkAllReadable(); err != nil {
+		return err
+	}
+	for _, l := range c.doc.Layers {
 		c.touchFaces(l)
 	}
 	return nil

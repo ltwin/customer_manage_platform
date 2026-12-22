@@ -17,11 +17,25 @@ export function isAgentMaterialKind(value: unknown): value is AgentMaterialKind 
 
 export type AgentMaterial = {
   id: string
+  // Distinct uses can share one immutable revision, but have different names.
+  alias?: string
   title: string
   kind: AgentMaterialKind
   // 资产库选的带着内容，引用处能显示缩略图和预览。
   content?: Content
 }
+export const mentionKey = (item: AgentMaterial) => item.alias ?? item.id
+
+// Draft identity is per named use. Only the real revision ID goes on the wire.
+export function draftMaterials(items: readonly AgentMaterial[]) {
+  const result = new Map<string, AgentMaterial>()
+  for (const item of items) {
+    const { id, title, kind, alias } = item
+    result.set(mentionKey(item), { id, title, kind, ...(alias && { alias }) })
+  }
+  return [...result.values()]
+}
+
 export function agentReferences(
   canvas: Canvas | null | undefined,
   saved: AgentMaterial[],
@@ -36,6 +50,7 @@ export function agentReferences(
       sourceID: id,
       revisionID: id,
       title: node.metadata.title || '素材',
+      ...(kind === 'image' && { removable: true }),
       kind,
       label: kind === 'image' ? '图片' : kind === 'character' ? '角色卡' : '文本',
       content: node.content,
@@ -44,15 +59,17 @@ export function agentReferences(
   }
   for (const item of saved) {
     const previous = materials.get(item.id)
-    materials.set(item.id, {
+    const key = mentionKey(item)
+    materials.set(key, {
       ...previous,
-      key: item.id,
-      sourceID: item.id,
+      key,
+      sourceID: key,
       revisionID: item.id,
       title: item.title,
       kind: item.kind,
       label: item.kind === 'image' ? '图片' : item.kind === 'character' ? '角色卡' : '文本',
       content: item.content ?? previous?.content,
+      ...(item.kind === 'image' && { removable: true }),
       connected: false,
     })
   }
@@ -132,12 +149,13 @@ export function sceneCount(
     Object.values(usedSceneRefs(text, refs)).filter(ref => !ref.image).map((ref) => ref.documentID),
   ).size
 }
-// 发出去和存起来的文字只认内容修订：把还按本机 key 写的引用换成修订 id。
+// 草稿保留有独立名称的图片引用和文档引用。本机上传键换成正式修订号。
 export function revisionText(
   text: string,
   references: PromptReference[],
 ): string {
   return text.replace(/@\[([\w-]+)\]/g, (token, id: string) => {
+    if (id.startsWith('mref_')) return token
     const revision = references.find((item) => item.sourceID === id)?.revisionID
     return revision ? `@[${revision}]` : token
   })
@@ -145,6 +163,7 @@ export function revisionText(
 export function agentSegments(
   text: string,
   references: PromptReference[],
+  onContent?: (title: string) => void,
 ): components['schemas']['CreativeAgentInstructionSegment'][] {
   const segments: components['schemas']['CreativeAgentInstructionSegment'][] =
     []
@@ -175,6 +194,7 @@ export function agentSegments(
       )
     if (match.index! > offset)
       segments.push({ type: 'text', text: text.slice(offset, match.index) })
+    onContent?.(item.title)
     segments.push({ type: 'content_ref', content_revision_id: item.revisionID })
     offset = match.index! + match[0].length
   }
@@ -197,6 +217,7 @@ export function referencedMaterials(
       ? [
           {
             id: item.revisionID,
+            ...(item.sourceID.startsWith('mref_') && { alias: item.sourceID }),
             title: item.title,
             kind: item.kind,
             ...(item.content ? { content: item.content } : {}),

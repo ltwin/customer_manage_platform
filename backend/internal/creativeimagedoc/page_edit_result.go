@@ -51,7 +51,7 @@ func adoptPageEdit(ctx context.Context, tx store.TxAccountScope, p PageRequest, 
 		return nil, err
 	}
 	if len(b.Ops) > 0 {
-		reads, err := input.reads(plan.Touched)
+		reads, err := input.reads()
 		if err != nil {
 			return nil, err
 		}
@@ -92,7 +92,7 @@ func (r pageEditResult) compile(ctx context.Context, tx store.TxAccountScope, p 
 		case "select", "set_context", "load_mask":
 			continue
 		case "place":
-			if err = o.source(ctx, tx, p.CanvasID); err != nil {
+			if err = o.source(ctx, tx, p, false); err != nil {
 				return agentBatch{}, err
 			}
 		}

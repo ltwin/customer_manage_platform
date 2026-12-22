@@ -45,12 +45,13 @@ func TestImageInspectionSelfCorrection(t *testing.T) {
 
 func TestImageToolWireSchemas(t *testing.T) {
 	checks := map[string][]string{
-		readImageDocTool:   {"layer_ids", "非空", "changes_run_id"},
-		inspectImageTool:   {"coordinate_space", "normalized", "width", "height", "2048", "grid", "measure", "align_to"},
-		editImageDocTool:   {"operations", "adjustment", "settings_json", "position", "samples", "repaint", "read_token", "仅改指定字段", "显式设为 null", "可见合成色", "yellows", "5000", "饱和度±100", "gamma×100", "4913"},
-		paintImageTool:     {"parameters", "value", "step", "seed", "run_in_background", "2500", "65536", "131072", "coordinate_space", "reference_rect", "anchors", "reuse_layout_from"},
-		transformImageTool: {"pivot", "像素", "rotation_deg", "scale_x"},
-		exportImageTool:    {"matte_color", "#RRGGBB", "quality", "source_node_id"},
+		readImageDocTool:      {"layer_ids", "非空", "changes_run_id"},
+		getImageSelectionTool: {"layer_id", "usage", "reference", "limited", "face", "based_on_revision"},
+		inspectImageTool:      {"selection", "coordinate_space", "normalized", "width", "height", "2048", "grid", "measure", "align_to"},
+		editImageDocTool:      {"operations", "adjustment", "settings_json", "position", "samples", "repaint", "read_token", "仅改指定字段", "显式设为 null", "可见合成色", "yellows", "5000", "饱和度±100", "gamma×100", "4913"},
+		paintImageTool:        {"parameters", "value", "step", "seed", "run_in_background", "2500", "65536", "131072", "coordinate_space", "reference_rect", "anchors", "reuse_layout_from"},
+		transformImageTool:    {"pivot", "像素", "rotation_deg", "scale_x"},
+		exportImageTool:       {"matte_color", "#RRGGBB", "quality", "source_node_id"},
 	}
 	for name, keys := range checks {
 		tool := &imageDocumentTool{name: name}

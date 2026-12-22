@@ -1,6 +1,7 @@
 import type { components } from '../../api/schema'
 import { request } from '../../api/transport.ts'
 import { getAuthSnapshot } from '../../auth/session.ts'
+import { selectionPage, forgetSelection } from '../../creative-canvas/editor/selectionSnapshots.ts'
 import { currentAccount } from '../../creative-canvas/editor/api.ts'
 import { invalidateReads } from '../../creative-canvas/editor/readCache.ts'
 import type { Ticker } from '../../creative-scene/host/ticker.ts'
@@ -16,7 +17,7 @@ export type ImageJobs = {
 // the editor, pixel workers or GPU engine until a page has won a lease.
 export function pageImages(account: string, ticker: Ticker): ImageJobs {
   const epoch = getAuthSnapshot().sessionEpoch
-  const session = crypto.randomUUID()
+  const session = selectionPage
   const valid = () => currentAccount() === account && epoch === getAuthSnapshot().sessionEpoch
   let capability: Promise<boolean> | undefined
   let failed = false
@@ -50,13 +51,13 @@ export function pageImages(account: string, ticker: Ticker): ImageJobs {
         return null
       }
       const { job } = await io.claim({
-        scope: 'account', document_id: documentID, session_id: session, image_render: 'paint-v1', positioning: true,
+        scope: 'account', document_id: documentID, session_id: session, image_render: 'composite-v1', positioning: true,
         ...(retryRevision && { retry_preview_revision: retryRevision }),
-        kinds: retryRevision ? ['refresh_preview'] : ['paint_image', 'transform_image_layer', 'edit_image_doc', 'inspect_image', 'export_image', 'refresh_preview'],
+        kinds: retryRevision ? ['refresh_preview'] : ['get_image_selection', 'paint_image', 'transform_image_layer', 'edit_image_doc', 'inspect_image', 'export_image', 'refresh_preview'],
       }, AbortSignal.timeout(15_000))
       return job
     },
-    run(job, drawing) {
+    async run(job, drawing) {
       const device = new AbortController()
       const lost = () => {
         retryAt = performance.now() + 10_000
@@ -65,7 +66,7 @@ export function pageImages(account: string, ticker: Ticker): ImageJobs {
         // can reclaim the job when this lease expires.
         device.abort()
       }
-      return executeLease(job, session, {
+      const receipt = await executeLease(job, session, {
         ...io,
         execute: async (j, signal) => {
           const { executeJob } = await import('./execute.ts').catch(() => {
@@ -77,6 +78,9 @@ export function pageImages(account: string, ticker: Ticker): ImageJobs {
           return executeJob(account, j.canvas_id, j, signal, drawing, lost)
         },
       }, device.signal, 10_000, (ms, signal) => ticker.wait(ms, signal))
+      if (job.kind === 'get_image_selection' && receipt.state === 'succeeded' &&
+          typeof job.input.selection_snapshot === 'string') forgetSelection(job.input.selection_snapshot)
+      return receipt
     },
   }
 }

@@ -84,6 +84,14 @@ func payloadContainsLibrary(toolName, toolArgs, payload string) bool {
 	if libraryResultTool(toolName, toolArgs) {
 		return true
 	}
+	if toolName == readImageDocTool {
+		var result struct {
+			Materials *struct {
+				FromLibrary bool `json:"from_library"`
+			} `json:"materials"`
+		}
+		return json.Unmarshal([]byte(payload), &result) != nil || result.Materials != nil && result.Materials.FromLibrary
+	}
 	if toolName != readHistoryTool && toolName != readResultTool {
 		return false
 	}

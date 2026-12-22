@@ -1,0 +1,120 @@
+[
+  {
+    "input": "d814463e74d6e4369c51cb4ce6ef75298c1714a43338d1983f03ce5d3d2f2be3",
+    "mask": "d4d06255753555db3fed51bda411455cc172282c8ca6e4ca9202535e708d0042",
+    "endpoint": "www.runninghub.ai/openapi/v2/google/nano-banana-3/edit",
+    "params": {
+      "resolution": "1K",
+      "aspectRatio": "1:1",
+      "outputFormat": "png",
+      "background": "auto",
+      "thinkingLevel": "minimal",
+      "enableWebSearch": false,
+      "enableImageSearch": false,
+      "prompt_sha256": "ab7d36b2e7a900757340b4f757e3ab0119ed245446acb7bbf103d162dd7bd7e6"
+    },
+    "task_id_sha256": "63e671ec5737926c4692add6193b8ad843d4026647071adbafa114461104dcfc",
+    "request_sha256": "bcd8a335d1b56cd0775a4dcea98bf302688bd6803e33bd2ed138adeb409b9a57",
+    "upload_hosts": [
+      "rh-hk-images-switch.xiaoyaoyou.com"
+    ],
+    "result_host": "rh-hk-images.xiaoyaoyou.com",
+    "elapsed_s": 17.221,
+    "events": [
+      [
+        "QUEUED",
+        1.972
+      ],
+      [
+        "RUNNING",
+        7.055
+      ],
+      [
+        "RUNNING",
+        12.139
+      ],
+      [
+        "SUCCESS",
+        17.221
+      ]
+    ],
+    "sha256": "791d60e1012fdf351b650cd9f00cfb1cc9c07e04e63b67d2e35ea69ae26606bd",
+    "bytes": 1689739,
+    "size": [
+      1024,
+      1024
+    ],
+    "submissions": 1,
+    "poll_count": 3,
+    "started_utc": "2026-12-21T12:15:38Z",
+    "final_query_sha256": "6fdd44358b247da3c30ccdbd61dbd672e8daf5ef0af5687640aab5deb830105c",
+    "observed_charge_field": {
+      "thirdPartyConsumeMoney": "0.0395",
+      "currency": null
+    },
+    "tokens": {
+      "input_tokens": "2297",
+      "output_tokens": "1446",
+      "total_tokens": "3743"
+    }
+  },
+  {
+    "input": "d814463e74d6e4369c51cb4ce6ef75298c1714a43338d1983f03ce5d3d2f2be3",
+    "mask": "5d5b17f5e7c0aa47b0dad890d749fec37bd8488b303b443e83307211be048d4b",
+    "endpoint": "www.runninghub.ai/openapi/v2/google/nano-banana-3/edit",
+    "params": {
+      "resolution": "1K",
+      "aspectRatio": "1:1",
+      "outputFormat": "png",
+      "background": "auto",
+      "thinkingLevel": "minimal",
+      "enableWebSearch": false,
+      "enableImageSearch": false,
+      "prompt_sha256": "ab7d36b2e7a900757340b4f757e3ab0119ed245446acb7bbf103d162dd7bd7e6"
+    },
+    "task_id_sha256": "0365d6f47782029420a9254a33c685aef1c83ed891b6a4891954dbf9919ff014",
+    "request_sha256": "46d5a85d7717f4f4127d18dab9bad557e93aa7bf0d0e78875b1797bc65443357",
+    "upload_hosts": [
+      "rh-hk-images-switch.xiaoyaoyou.com"
+    ],
+    "result_host": "rh-hk-images.xiaoyaoyou.com",
+    "elapsed_s": 18.889,
+    "events": [
+      [
+        "QUEUED",
+        1.379
+      ],
+      [
+        "RUNNING",
+        8.728
+      ],
+      [
+        "RUNNING",
+        13.821
+      ],
+      [
+        "SUCCESS",
+        18.889
+      ]
+    ],
+    "sha256": "061b7b9a4e1bb16eaaa24d301da57fb051546c161a59e5eaa315b4a6ec196f2b",
+    "bytes": 1693924,
+    "size": [
+      1024,
+      1024
+    ],
+    "submissions": 1,
+    "poll_count": 3,
+    "started_utc": "2026-12-21T12:15:56Z",
+    "final_query_sha256": "6efa68018912fa2b6b9914f6296cf9745189c78af49ea639d35848e7a641a934",
+    "observed_charge_field": {
+      "thirdPartyConsumeMoney": "0.0399",
+      "currency": null
+    },
+    "tokens": {
+      "input_tokens": "2297",
+      "output_tokens": "1505",
+      "total_tokens": "3802"
+    }
+  }
+]

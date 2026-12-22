@@ -30,6 +30,7 @@ export function RunDrawer({ width, account, plan, error, refresh, ready, layers,
   const [failure, setFailure] = useState('')
   const [confirm, setConfirm] = useState<ImageRunDecision>()
   const summary = plan && runSummary(plan)
+  const hasPicture = plan?.entries.some(e => !e.units.includes('cg:materials'))
   const blocked = busy || !ready || !!error
   const apply = async (decision: ImageRunDecision) => {
     setBusy(true)
@@ -67,9 +68,9 @@ export function RunDrawer({ width, account, plan, error, refresh, ready, layers,
         {plan.truncated && <span>历史不完整，已暂停撤回和重新应用。</span>}
         {!ready && <span>请先完成当前编辑，待文档同步后再对比或处理。</span>}
         <div className="cc-run-buttons">
-          {plan.undo_all && <button className="btn is-compact" disabled={blocked}
+          {plan.undo_all && hasPicture && <button className="btn is-compact" disabled={blocked}
             onClick={() => onCompare(plan, 'all', '撤回本轮后')}>对比净影响</button>}
-          {plan.before_revision && <button className="btn is-compact" disabled={blocked}
+          {plan.before_revision && hasPicture && <button className="btn is-compact" disabled={blocked}
             title="包含这段时间内所有人的修改" onClick={() => onCompare(plan, 'before', '运行前版本 · 含期间所有人的差异')}>运行前版本</button>}
         </div>
       </div>
@@ -79,7 +80,8 @@ export function RunDrawer({ width, account, plan, error, refresh, ready, layers,
           const id = e.target.layer_id
           const mask = e.units.some(u => u.endsWith(':mask'))
           const face = mask ? '蒙版' : e.units.some(u => u.endsWith(':pixels')) ? '像素' : '属性'
-          const label = e.change === 'added' ? '新增' : e.change === 'removed' ? '移除' : id ? face : '修改'
+          const materials = e.units.includes('cg:materials')
+          const label = materials ? '工程素材 · 画面不变' : e.change === 'added' ? '新增' : e.change === 'removed' ? '移除' : id ? face : '修改'
           const canApply = !blocked && !e.blocked && !!e.restore
           return <li key={e.key} data-run-key={e.key}>
             <div className="cc-run-label">
@@ -95,8 +97,8 @@ export function RunDrawer({ width, account, plan, error, refresh, ready, layers,
                   onClick={() => onReview(plan, e)}>处理冲突</button>}
               {e.status === 'reverted' ? <button className="btn is-compact" disabled={!canApply}
                 onClick={() => decide('reapply', e)}>重新应用</button> : <>
-                <button className="btn is-compact" disabled={!canApply}
-                  onClick={() => onCompare(plan, e.key, e.name + ' · 撤回第 ' + e.revision + ' 版后')}>对比</button>
+                {!materials && <button className="btn is-compact" disabled={!canApply}
+                  onClick={() => onCompare(plan, e.key, e.name + ' · 撤回第 ' + e.revision + ' 版后')}>对比</button>}
                 {e.status !== 'kept' && <button className="btn is-compact" disabled={blocked || plan.truncated}
                   onClick={() => decide('keep', e)}>保留</button>}
                 <button className="btn is-compact" disabled={!canApply} onClick={() => decide('revert', e)}>撤回</button>

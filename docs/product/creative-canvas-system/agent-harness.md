@@ -9,6 +9,8 @@ architecture: architecture.md
 
 LLM 提供理解、推理和生成能力；Harness 是让模型在真实系统中持续、受控地完成任务的执行框架。**Tools + Skills 是 Harness 的基石**：Tools 提供可执行能力，Skills 提供完成任务的方法；上下文、执行循环、持久状态、权限和恢复让这两者可以可靠协作。
 
+创作场景遵循 [ADR-011](../../../.codestable/requirements/adrs/011-creative-artist-agent-responsibilities.md)。模型按委托辨认、比较和选用，工具负责准确执行并保留撤回依据。发送时分别记录本轮像素选区和有序素材选择。前者只提供上下文，使用方式按指令确定。后者保留每个使用位置，图片附件即使去重也不能改变选择。无需视觉判断时只传必要的对象信息，浏览候选不等于把候选加入生成输入。
+
 本定义细化已规划的Go业务Harness，通用运行机制采用Eino ADK，不引入另一套运行数据库、任意代码执行环境或第三方 Skill 安装能力。运行状态机继续以[data-model §7](data-model.md#运行状态机唯一权威)为准。
 
 ## 组成与职责

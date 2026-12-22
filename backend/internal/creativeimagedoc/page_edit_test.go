@@ -388,19 +388,13 @@ func TestPageEditCompositeSampleReads(t *testing.T) {
 			if err := json.Unmarshal(plan.Input, &input); err != nil {
 				t.Fatal(err)
 			}
-			got, err := input.reads(plan.Touched)
-			if err != nil {
-				t.Fatal(err)
+			got, err := input.reads()
+			if err != nil || len(got) != 0 {
+				t.Fatal("sample leaked into the independent write", kind, face, got, err)
 			}
-			want := plan.Touched
-			if face == "mask" {
-				want = []string{"layer:" + layer.ID, "layer:" + layer.ID + ":mask"}
-			}
-			if !slices.Equal(got, want) || slices.Contains(got, "layer:"+layer.ID+":pixels") {
-				t.Fatal(kind, face, got, want)
-			}
-			if face == "image" && !slices.Contains(got, "layer:"+testAgentB+":pixels") {
-				t.Fatal("lost composite read")
+			plain, err := pagePlanFor(t, p, `{"op":"invert","id":"@b"}`)
+			if err != nil || !slices.Equal(plan.Touched, plain.Touched) {
+				t.Fatal("sample changed the write preconditions", plan.Touched, plain.Touched, err)
 			}
 		}
 	}

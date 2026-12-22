@@ -19,6 +19,7 @@ import {
   Download,
   Hand,
   History,
+  FolderOpen,
   ImagePlus,
   Layers,
   Lasso,
@@ -57,6 +58,7 @@ import {
   type SelectOption,
 } from '../creative-canvas/components/DarkroomSelect.tsx'
 import { hasOpenDarkroomSelect } from '../creative-canvas/components/darkroomSelectState.ts'
+import { imageDropTarget, type ImageReference } from '../creative-canvas/editor/imageTransfer.ts'
 import { currentAccount, type CanvasNode } from '../creative-canvas/editor/api.ts'
 import {
   mediaTicket,
@@ -121,7 +123,7 @@ import {
 } from './state/apply.ts'
 import {
   awaitingFirstImage, checkImageSize, droppedImage, fitZoom, placementOps,
-  layerTransform, originalSize, placementRect, placementTransform, planTransform, sampledSource, type Placement, type PlacementPreview,
+  layerTransform, originalSize, placementPreview, placementRect, placementTransform, planTransform, sampledSource, type Placement,
 } from './state/placement.ts'
 import { importSourceFor, withImageTiles, type DecodedTileBatch, type DecodedTileSlice } from './state/imageDecode.ts'
 import {
@@ -169,7 +171,9 @@ import {
   rotateDraft, rotationCursor, scaleBy, snapCropEdges, type Handle, type Point,
 } from './state/boxGestures.ts'
 import { movableLayer, moveDelta, selectionOutlines, type LayerMove } from './state/layerPick.ts'
-import { usePlacementMedia } from './ui/usePlacementMedia.ts'
+import { readPlacementOriginal, usePlacementMedia } from './ui/usePlacementMedia.ts'
+import type { MaterialChoice } from './api.ts'
+import { MaterialDrawer } from './ui/MaterialDrawer.tsx'
 import { HistoryDrawer } from './ui/HistoryDrawer.tsx'
 import { adjustmentLabel, defaultAdjustment, sameAdjustment, type Adjustment, type AdjustmentType } from './state/adjustment'
 import type { AdjustmentHistogram } from './engine/adjustment'
@@ -200,6 +204,7 @@ import { runSummary } from './state/runChanges.ts'
 import { ConflictReview } from './ui/ConflictReview.tsx'
 import type { HistoryBlock } from './state/undo.ts'
 import type { ImageRunPage, ImageResolutionStart } from './api.ts'
+import { pictureRevision } from './state/apply.ts'
 import { useImageComposer } from './ui/useImageComposer.ts'
 import type { ConflictPlan } from '../creative-canvas/editor/imageComposer.ts'
 import type { ImageRunNotice } from '../creative-canvas/editor/AgentImage.tsx'
@@ -572,6 +577,7 @@ export default function ImageEditor({
   const [dockWant, setDockWant] = useState(true)
   const [dockWidthWant, setDockWidthWant] = useState(savedLayout.dockWidth)
   const [propsRatio, setPropsRatio] = useState(savedLayout.propsRatio)
+  const [materialBasket, setBasket] = useState<{ account: string; doc: string; choices: MaterialChoice[] }>()
   const [drawerKind, setDrawerKind] = useState<ImageDrawerKind>(null)
   const [panelOrder, setPanelOrder] = useState<ImageCompetingPanel[]>(['dock', 'agent', 'drawer'])
 
@@ -643,6 +649,8 @@ export default function ImageEditor({
   const placementURL = placement?.url ?? remoteMedia.original?.url ?? remoteMedia.previewURL
   const waitingForOriginal = Boolean(placement?.remote && !placementBlob)
   const placingRef = useRef(false)
+  const placementRead = useRef<AbortController | null>(null)
+  useEffect(() => () => placementRead.current?.abort(), [documentID, account])
   const [draggingFile, setDraggingFile] = useState(false)
   const [placeOpen, setPlaceOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
@@ -784,7 +792,13 @@ export default function ImageEditor({
   }, [])
 
   // Active document state (either live projected or read-only history preview).
-  const activeState = previewState ?? sessionSnap?.projected ?? null
+  // Project materials live outside the renderable image. A label change or
+  // an undo in the drawer must not tear down the viewport or a live tool.
+  const view = previewState ?? sessionSnap?.projected
+  const { canvas: pictureCanvas, layers: pictureLayers, source_origin } = view ?? {}
+  const activeState = useMemo<ImageState | null>(() => pictureCanvas && pictureLayers
+    ? { schema_version: 1, canvas: pictureCanvas, layers: pictureLayers, source_origin }
+    : null, [pictureCanvas, pictureLayers, source_origin])
   const activeManifests = previewManifests ?? sessionSnap?.manifests ?? EMPTY_MANIFESTS
   const awaitingImage = awaitingFirstImage(sessionSnap?.base ?? null, activeState)
   const importingSource = Boolean(activeState?.source_origin && sessionSnap?.base?.revision === '1' &&
@@ -853,9 +867,23 @@ export default function ImageEditor({
   )
 
   const editingMask = !!activeLayer?.mask && focus.mask
+  const setChosenMaterials = (choices: MaterialChoice[]) => setBasket({ account, doc: documentID, choices })
+  const chosenMaterials = useMemo(() => materialBasket?.account === account && materialBasket.doc === documentID
+    ? materialBasket.choices : [], [materialBasket, account, documentID])
+  const directory = sessionSnap?.base?.image.composition?.materials
+  useLayoutEffect(() => {
+    // Retire only the exact uses that were saved. The assistant may
+    // have been asked for a subset while the artist kept adding choices.
+    if (sessionSnap?.documentID !== documentID || !directory || !chosenMaterials.length) return
+    const remaining = chosenMaterials.filter(c =>
+      c.kind !== 'candidate' || directory[c.entry_id]?.content_revision_id !== c.content_revision_id)
+    if (remaining.length !== chosenMaterials.length) {
+      setBasket(current => current?.choices === chosenMaterials ? { ...current, choices: remaining } : current)
+    }
+  }, [directory, chosenMaterials, sessionSnap?.documentID, documentID])
   useImageComposer(composer, sessionRef, poolRef, sessionSnap, canvasID, nodeID, selectedIDs,
     editingMask, sel.pending ? null : selection,
-    isReadOnly || interactionLocked || !!cropDraft || !!transformDraft)
+    isReadOnly || interactionLocked || !!cropDraft || !!transformDraft, chosenMaterials)
 
   const showHistogram = !deviceLostInfo && !editingMask && !cropDraft && !transformDraft && gpuMode === 'webgpu' &&
     (activeLayer?.adjustment?.type === 'curves' || activeLayer?.adjustment?.type === 'levels')
@@ -893,20 +921,6 @@ export default function ImageEditor({
     setBusy: setBusyAction,
     error: setActionError,
   })
-  const changePaint = (next: typeof paint.settings, changed?: 'foreground' | 'background') => {
-    for (const channel of ['foreground', 'background'] as const) {
-      if (channel === changed || next[channel] !== paint.settings[channel]) sessionRef.current?.clearSamples(channel)
-    }
-    paint.change(next)
-  }
-  const resetPaint = () => {
-    sessionRef.current?.clearSamples()
-    paint.reset()
-  }
-  const swapPaint = () => {
-    sessionRef.current?.swapSamples()
-    paint.swap()
-  }
   const isPainting = tool === 'bucket' || tool === 'gradient'
   const paintPreview = paint.preview
   // The GPU read may finish after pointer-up. A different document, selected
@@ -1515,9 +1529,10 @@ export default function ImageEditor({
     }
     // The canvas summary survives a reload. The live receipt also covers a
     // quick remount before the parent has refreshed that summary.
-    const targetRev = base.revision
-    if (jobHost && summaryImage?.preview_target_revision === targetRev) return
-    if (savedPreviewRevision === targetRev || sessionSnap.lastPreviewRevision === targetRev) return
+    const targetRev = pictureRevision(base)
+    const covers = (rev: string | undefined | null) => rev && BigInt(rev) >= BigInt(targetRev) && BigInt(rev) <= BigInt(base.revision)
+    if (jobHost && covers(summaryImage?.preview_target_revision)) return
+    if (covers(savedPreviewRevision) || covers(sessionSnap.lastPreviewRevision)) return
     let cancelled = false
     let timer = 0
     const runIdlePreview = async () => {
@@ -2091,12 +2106,15 @@ export default function ImageEditor({
       layersRev: base.unit_revs.layers!, canvasRev: base.unit_revs.canvas! }
   }
 
-  const showPlacement = (draft: Placement) => {
+  const showPlacement = (draft: Placement, point?: Point) => {
     setActionError(null)
     setPlaceOpen(false)
-    setDrawerKind(null)
+    // Keep the source panel open: the drop point must not jump and the
+    // next image is often next to this one in the same search results.
+    if (drawerKind !== 'materials') setDrawerKind(null)
     setPlacement(draft)
-    const initial = placementTransform(draft, draft.canvas)
+    viewportRef.current?.focus({ preventScroll: true })
+    const initial = placementTransform(draft, draft.canvas, draft.first ? undefined : point)
     if (draft.first) {
       setTool('move')
       fitViewport()
@@ -2107,52 +2125,78 @@ export default function ImageEditor({
     return initial
   }
 
-  const handlePlacePreview = (remote: PlacementPreview, title: string) => {
-    const base = preparePlacement()
-    showPlacement({ ...base, width: remote.width, height: remote.height, title, revision: remote.revision,
-      remote, canvas: base.first ? remote : base.canvas })
-  }
-
   useEffect(() => {
     if (placement?.first && remoteMedia.original && !isReadOnly) {
       void savePlacement(placement, placementTransform(placement, placement.canvas), remoteMedia.original.blob)
     }
   }, [placement, remoteMedia.original, isReadOnly, savePlacement])
 
-  const handlePlaceBlob = async (blob: Blob, title: string, revision?: string) => {
+  const placeImage = async (image: ImageReference | { blob: Blob; title: string }, point?: Point) => {
     const base = preparePlacement()
     const session = sessionRef.current
+    const { title } = image
+    if ('id' in image) {
+      const remote = placementPreview(image.id, image.content)
+      if (remote) {
+        showPlacement({ ...base, width: remote.width, height: remote.height, title, revision: remote.revision,
+          remote, canvas: base.first ? remote : base.canvas }, point)
+        return
+      }
+    }
+    const controller = new AbortController()
+    placementRead.current = controller
     placingRef.current = true
-    setBusyAction('正在读取图片…')
+    setBusyAction('正在读取图片…（Esc 取消）')
     setActionError(null)
-    const url = URL.createObjectURL(blob)
+    let url: string | undefined
     let draft: Placement
     try {
+      const revision = 'id' in image ? image.id : undefined
+      const blob = 'blob' in image ? image.blob : await readPlacementOriginal(image.id, controller.signal)
+      controller.signal.throwIfAborted()
+      url = URL.createObjectURL(blob)
       const preview = new Image()
       preview.src = url
       await preview.decode()
-      if (sessionRef.current !== session) throw new Error('文档已关闭')
+      controller.signal.throwIfAborted()
+      if (sessionRef.current !== session || currentAccount() !== account) throw new Error('文档已关闭')
       const size = { width: preview.naturalWidth, height: preview.naturalHeight }
       checkImageSize(size)
       draft = { ...base, ...size, title, blob, revision, url, canvas: base.first ? size : base.canvas }
     } catch (err) {
-      URL.revokeObjectURL(url)
+      if (url) URL.revokeObjectURL(url)
+      if (controller.signal.aborted) return
       throw err instanceof DOMException ? new Error('无法读取图片，请检查文件是否完好') : err
     } finally {
+      placementRead.current = null
       placingRef.current = false
       if (sessionRef.current === session) setBusyAction(null)
     }
-    const initial = showPlacement(draft)
+    const initial = showPlacement(draft, point)
     if (draft.first) await savePlacement(draft, initial)
   }
 
-  const canDrop = Boolean(activeState && !isReadOnly && !interactionLocked &&
-    !cropDraft && !transformDraft && !newLayerOpen && !exportOpen && !settingsOpen && !placeOpen)
-
+  const canPlace = Boolean(activeState && !isReadOnly && !interactionLocked && !review && !comparison &&
+    !paint.line && !paint.dialog && !repaintTarget && !cropDraft && !transformDraft && !newLayerOpen && !exportOpen && !settingsOpen)
+  const canDrop = canPlace && !placeOpen
+  const placeMaterial = (image: ImageReference, point?: Point) => {
+    void placeImage(image, point).catch((err: unknown) => {
+      setActionError(err instanceof Error ? err.message : '无法置入图片')
+    })
+  }
+  const referenceImages = composer && onToggleAgent ? (images: ImageReference[]) => {
+    composer.setState({ insertImages: images })
+    setPanelOrder(order => promoteImagePanel(order, 'agent'))
+    onToggleAgent(true)
+  } : undefined
+  const placeDropped = canPlace ? (images: ImageReference[], point?: Point) => {
+    if (images.length !== 1) { setActionError('请一次置入一张图片'); return }
+    placeMaterial(images[0]!, point)
+  } : undefined
   const dropFile = (files: FileList) => {
     try {
       const file = droppedImage(files)
-      void handlePlaceBlob(file, file.name.replace(/\.[^.]+$/, '')).catch((err: unknown) => {
+      void placeImage({ blob: file, title: file.name.replace(/\.[^.]+$/, '') }).catch((err: unknown) => {
         setActionError(err instanceof Error ? err.message : '无法置入图片')
       })
     } catch (err) {
@@ -2675,10 +2719,7 @@ export default function ImageEditor({
     targetKey: JSON.stringify([account, documentID, selectedID, editingMask, activeCanvas.width, activeCanvas.height]),
     blocked: isReadOnly || interactionLocked || pendingSize || sel.pending || !!deviceLostInfo || gpuMode !== 'webgpu',
     colors: paint.settings,
-    setColor: (target, color, revision) => {
-      brushRef.current?.session.recordSample(target, color, revision)
-      paint.change({ ...paint.settings, [target]: color })
-    },
+    setColor: (target, color) => paint.change({ ...paint.settings, [target]: color }),
     error: setActionError,
     begin(mode, settings, point) {
       const controller = brushRef.current
@@ -2747,6 +2788,12 @@ export default function ImageEditor({
   // Keyboard shortcuts (strictly isolated from canvas & paused during selects/dialogs/inputs).
   const dispatchShortcut = useEffectEvent((e: KeyboardEvent) => {
     if (comparison || review) return
+    if (e.key === 'Escape' && placementRead.current && !placeOpen && !e.defaultPrevented && !e.isComposing) {
+      e.preventDefault()
+      e.stopPropagation()
+      placementRead.current.abort()
+      return
+    }
     // Sliders keep focus after pointer-up. Route only history commands
     // back to the document, preserving native keys in an active text edit.
     const adjustmentHistory = e.target instanceof HTMLInputElement &&
@@ -2911,10 +2958,10 @@ export default function ImageEditor({
         paint.open()
         break
       case 'paint:reset':
-        resetPaint()
+        paint.reset()
         break
       case 'paint:swap':
-        swapPaint()
+        paint.swap()
         break
       case 'selection:all':
         void sel.execute({ type: 'all' })
@@ -5267,6 +5314,19 @@ export default function ImageEditor({
         )}
 
         <div className="cc-image-topbar-right">
+          {(sessionSnap?.base?.image_materials_enabled || sessionSnap?.base?.image.composition) && (
+            <button type="button" className={`btn is-ghost ${drawerKind === 'materials' && layout.drawerWidth > 0 ? 'is-active' : ''}`}
+              aria-label="工程素材" aria-pressed={drawerKind === 'materials' && layout.drawerWidth > 0}
+              title="工程素材" disabled={interactionLocked || editing}
+              onClick={() => {
+                setPanelOrder(ord => promoteImagePanel(ord, 'drawer'))
+                setDrawerKind(drawerKind === 'materials' && layout.drawerWidth > 0 ? null : 'materials')
+              }}>
+              <FolderOpen size={15} />
+              {!layout.compactHeader && <span>工程素材</span>}
+              {chosenMaterials.length > 0 && <small>{chosenMaterials.length}</small>}
+            </button>
+          )}
           {layout.dockAutoCollapsed && (
             <button
               type="button"
@@ -5324,7 +5384,9 @@ export default function ImageEditor({
               type="button"
               className={`btn is-ghost ${agentOpen && !layout.agentParked ? 'is-active' : ''}`}
               aria-label="切换助手面板"
-              title="切换助手面板"
+              title="切换助手面板 · 也可拖入图片引用"
+              data-image-assistant={referenceImages ? true : undefined}
+              {...imageDropTarget<HTMLButtonElement>(referenceImages)}
               onClick={() => {
                 if (agentOpen && layout.agentParked) {
                   setPanelOrder((ord) => promoteImagePanel(ord, 'agent'))
@@ -5367,7 +5429,7 @@ export default function ImageEditor({
           <SelectionOptions s={sel} />
           <button type="button" className="btn is-compact" disabled={sel.pending || !activeLayer || parameterTarget} onClick={paint.open}>填充…</button>
         </>}
-        {isPainting&&<FillOptions tool={tool} settings={paint.settings} onChange={changePaint} target={paint.target}
+        {isPainting&&<FillOptions tool={tool} settings={paint.settings} onChange={paint.change} target={paint.target}
             onFill={paint.open} editing={!!paint.line} confirm={paint.confirm} cancel={paint.cancel}/>}
         {tool === 'move' && (
           <>
@@ -5539,7 +5601,7 @@ export default function ImageEditor({
                 </button>
               )
             })}
-            <ColorSwatches settings={paint.settings} onChange={changePaint} swap={swapPaint} reset={resetPaint}/>
+            <ColorSwatches settings={paint.settings} onChange={paint.change} swap={paint.swap} reset={paint.reset}/>
           </nav>
         )}
 
@@ -5715,6 +5777,12 @@ export default function ImageEditor({
           <div
             ref={viewportRef}
             className="cc-image-viewport"
+            data-can-place={canPlace || undefined}
+            data-first-image={awaitingImage || undefined}
+            {...imageDropTarget<HTMLDivElement>(placeDropped ? (images, event) => {
+              const rect = event.currentTarget.getBoundingClientRect()
+              placeDropped(images, screenToDoc(event.clientX - rect.left, event.clientY - rect.top))
+            } : undefined)}
             aria-busy={sel.pending}
             data-cursor={cursorKind}
             style={{ cursor }}
@@ -5976,6 +6044,14 @@ export default function ImageEditor({
         </div>
 
         {/* 历史版本抽屉 */}
+        {sessionSnap?.base && sessionRef.current && (sessionSnap.base.image_materials_enabled || sessionSnap.base.image.composition) && (
+          <MaterialDrawer key={documentID} document={sessionSnap.base} canvas={canvasID} nodes={canvasNodes}
+            session={sessionRef.current} width={drawerKind === 'materials' ? layout.drawerWidth : 0}
+            actions={{ place: canDrop ? placeMaterial : undefined, reference: referenceImages && (image => referenceImages([image])) }}
+            choices={chosenMaterials} select={setChosenMaterials} readOnly={isReadOnly || interactionLocked || !!previewRevision || !!pendingSave}
+            close={() => setDrawerKind(null)} />
+        )}
+
         {drawerKind === 'history' && layout.drawerWidth > 0 && sessionSnap?.base && (
           <HistoryDrawer
             onOpenRun={openRun}
@@ -6101,6 +6177,7 @@ export default function ImageEditor({
             onInvert={paint.invert}
             hasSelection={!!selection && selection.max > 0 && !editingMask && activeLayer?.kind === 'pixel'}
             emptySelection={selection?.max === 0 && !editingMask && activeLayer?.kind === 'pixel'}
+            onDropImages={placeDropped}
             onOpenPlaceImage={() => {
               if (transformDraft || cropDraft) setActionError('请先确认或取消当前操作')
               else setPlaceOpen(true)
@@ -6136,12 +6213,12 @@ export default function ImageEditor({
       )}
 
       {placeOpen && (
-        <PlaceImageDialog
+        <PlaceImageDialog canvasID={canvasID}
           canvasNodes={canvasNodes}
+          materials={sessionSnap?.base?.image.composition?.materials}
           busy={Boolean(busyAction)}
-          onPlaceBlob={handlePlaceBlob}
-          onPlacePreview={handlePlacePreview}
-          onClose={() => setPlaceOpen(false)}
+          onPlace={placeImage}
+          onClose={() => { placementRead.current?.abort(); setPlaceOpen(false) }}
         />
       )}
 

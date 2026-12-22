@@ -305,7 +305,7 @@ func stageInspection(t *testing.T, f *fixture, doc, node string, p *creativeimag
 func stagePageMedia(t *testing.T, f *fixture, doc, node string, p *creativeimagedoc.ClaimedPage, width, height int, mime string) (string, string) {
 	t.Helper()
 	image := f.sizedMediaRevision(f.alice, "image", mime, width, height)
-	target := creativestaging.ImageExportTarget{CanvasID: f.canvasID, DocumentID: doc, DocumentNodeID: node, JobID: p.ID, JobKind: p.Kind, Generation: p.Generation, RenderedRevision: 2, OutputWidth: width, OutputHeight: height, ExpectedMime: mime}
+	target := creativestaging.ImageExportTarget{CanvasID: f.canvasID, DocumentID: doc, DocumentNodeID: node, JobID: p.ID, JobKind: p.Kind, Generation: p.Generation, RenderedRevision: p.Revision, OutputWidth: width, OutputHeight: height, ExpectedMime: mime}
 	raw, err := json.Marshal(map[string]any{"kind": "staged", "image_export": target})
 	if err != nil {
 		t.Fatal(err)

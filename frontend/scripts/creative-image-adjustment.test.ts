@@ -365,7 +365,22 @@ test('v7 guards sparse masks and adjustment settings from legacy readers and fut
   assert.deepEqual((await store.read('tab'))!.commands, draft.commands)
   files.set('pending.json', new File([JSON.stringify({ ...paint, version: 9 })], 'pending.json'))
   await assert.rejects(store.read('tab'), /绘画图层/)
-  const future = new File([JSON.stringify({ ...index, version: 11 })], 'pending.json')
+  draft.commands[0]!.wireReader = 'composite-v1'
+  await store.write('tab', draft)
+  const composite = JSON.parse(await files.get('pending.json')!.text())
+  assert.equal(composite.version, 11)
+  assert.deepEqual((await store.read('tab'))!.commands, draft.commands)
+  draft.commands[0]!.beforeState = { ...image, composition: { version: 1, materials: {
+    ref: { name: '仅在工程素材中', content_revision_id: 'ccrv_fixture', description: '不进笔迹日志' },
+  } } }
+  await store.write('tab', draft)
+  assert.ok(!(await files.get('pending.json')!.text()).includes('仅在工程素材中'))
+  const drawing = await store.read('tab')
+  assert.equal(drawing?.commands[0]?.wireReader, 'composite-v1')
+  assert.deepEqual(drawing?.commands[0]?.beforeState, image)
+  files.set('pending.json', new File([JSON.stringify({ ...composite, version: 10 })], 'pending.json'))
+  await assert.rejects(store.read('tab'), /工程素材/)
+  const future = new File([JSON.stringify({ ...index, version: 12 })], 'pending.json')
   files.set('pending.json', future)
   await assert.rejects(store.read('tab'), /版本/)
   assert.equal(files.get('pending.json'), future)
@@ -639,9 +654,14 @@ test('frozen pre-I4 requests use their original reader, then upgrade only after 
     operationID: 'frozen', createdAt: 't', label: '旧稿', ops, wireOps: ops,
     expected: { 'layer:a': '1' }, state: 'pending', local: true, beforeState: { ...image, layers: [photo] }, isPixel: false,
   }], rasters: new Map() }
-  for (const changed of [false, true]) {
+  for (const mode of ['plain', 'materials', 'changed']) {
+    const changed = mode === 'changed'
     requests.length = 0
     const server = structuredClone(doc)
+    if (mode === 'materials') {
+      server.revision = server.unit_revs['cg:materials'] = '2'
+      server.image.composition = { version: 1, materials: {} }
+    }
     globalThis.fetch = async (input, init) => {
       requests.push({ url: String(input), body: init?.body, key: new Headers(init?.headers).get('Idempotency-Key') })
       if (requests.length === 1) {
@@ -657,7 +677,7 @@ test('frozen pre-I4 requests use their original reader, then upgrade only after 
     assert.equal(requests[0]!.key, 'frozen')
     assert.equal(requests.length, changed ? 1 : 2)
     if (changed) assert.ok(session.snapshot().localSave?.conflict)
-    else assert.deepEqual(requests[1], { ...requests[0], url: url + 'paint-v1' })
+    else assert.deepEqual(requests[1], { ...requests[0], url: url + (mode === 'materials' ? 'composite-v1' : 'paint-v1') })
     session.dispose()
   }
   requests.length = 0

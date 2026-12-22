@@ -226,7 +226,7 @@ func TestImageDestructivePlan(t *testing.T) {
 }
 
 func TestImageToolArgumentsAndResources(t *testing.T) {
-	for _, key := range []string{readImageDocTool, editImageDocTool, transformImageTool, inspectImageTool, exportImageTool, paintImageTool} {
+	for _, key := range []string{readImageDocTool, editImageDocTool, transformImageTool, getImageSelectionTool, inspectImageTool, exportImageTool, paintImageTool} {
 		tool := imageDocumentTool{name: key}
 		info, err := tool.Info(context.Background())
 		if err != nil || info.Name != key || runtimeToolVersion(key) != 1 {

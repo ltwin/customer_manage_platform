@@ -1,5 +1,4 @@
 import { uploadGenerated } from '../../creative-canvas/editor/media.ts'
-import type { ImageLayer } from '../api.ts'
 import { runStripedExport, ImageExportError } from '../engine/export.ts'
 import type { IntRect } from '../engine/geometry.ts'
 import { toCompositorScene } from '../engine/renderEdits.ts'
@@ -8,24 +7,21 @@ import { checkImageSize } from '../state/placement.ts'
 import { layerPath } from '../state/layerPick.ts'
 import type { ExportFormat } from '../workers/protocol.ts'
 import type { Render } from './execute.ts'
-import { gridReader, measureInspection, type ReadBand } from './inspection.ts'
-import { check, num, rect, str } from './input.ts'
+import { gridReader, measureInspection, selectionOverlay, type ReadBand } from './inspection.ts'
+import { check, num, object, rect, str } from './input.ts'
 
 // Read the raw mask (including its default outside sparse tiles) rather than
 // the layer's post-composite alpha. Each band owns only one tile at a time.
-function maskReader(r: Render, layer: ImageLayer, area: IntRect, width: number, height: number) {
-  const mask = layer.mask
-  check(mask)
-  const fill = mask.default_fill === 'white' ? 255 : 0
-  const root = mask.manifest_root_id
+function maskReader(r: Render, root: string | undefined, offsetX: number, offsetY: number, fill: number,
+  area: IntRect, width: number, height: number) {
   const face = root ? r.session.manifests.get(root) : undefined
   return async (top: number, rows: number) => {
     await r.ready()
     const pixels = new Uint8Array(width * rows * 4).fill(fill)
     for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255
     if (!face) return pixels
-    const dx = layer.offset_x + face.bounds.x - area.x
-    const dy = layer.offset_y + face.bounds.y - area.y
+    const dx = offsetX + face.bounds.x - area.x
+    const dy = offsetY + face.bounds.y - area.y
     const scaleX = area.width / width, scaleY = area.height / height
     for (const slot of face.tiles) {
       const edge = face.tile_edge
@@ -63,7 +59,9 @@ export async function deliver(r: Render, kind: 'inspect_image' | 'export_image')
     layers: layers.map(l => ({ ...l,
       ...(l.id === layer?.id && { parent_id: null, visible: true, clipped: false, blend_mode: 'normal' }) })),
   }, r.session.manifests, 1, null)
-  const reader = (w: number, h: number): ReadBand => p.view === 'mask' && layer ? maskReader(r, layer, area, w, h) :
+  const reader = (w: number, h: number): ReadBand => p.view === 'mask' && layer?.mask
+    ? maskReader(r, layer.mask.manifest_root_id, layer.offset_x, layer.offset_y,
+      layer.mask.default_fill === 'white' ? 255 : 0, area, w, h) :
     async (top, rows) => {
       await r.ready()
       return gpu.readbackCompositedBand(scene, top, rows, w, h, signal, undefined, area)
@@ -71,7 +69,12 @@ export async function deliver(r: Render, kind: 'inspect_image' | 'export_image')
   const inspecting = kind === 'inspect_image'
   const measurement = inspecting && p.measure === true
     ? await measureInspection(area, reader(area.width, area.height), p.view === 'mask') : undefined
-  const raw = reader(width, height)
+  let raw = reader(width, height)
+  if (inspecting && p.view === 'selection') {
+    const root = str(object(p.selection).manifest_root_id)
+    check(r.session.manifests.get(root)?.pixel_format === 'r8')
+    raw = selectionOverlay(raw, maskReader(r, root, 0, 0, 0, area, width, height))
+  }
   const readBand = inspecting && p.grid === true ? gridReader(raw, width, height) : raw
   const encode = (format: ExportFormat) => runStripedExport(gpu, {
     scene, outputWidth: width, outputHeight: height, format, readBand, signal,

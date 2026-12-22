@@ -71,7 +71,7 @@ export function rasterPublisher(account: string, documentID: string, pool: TileW
   }
 }
 
-// 发送前按独立快照上传。不会排入摄影师的命令队列或改变本地历史。
+// 按需上传独立选区快照。不会排入摄影师的命令队列或改变本地历史。
 export async function stageSharedSelection(
   draft: SharedSelection, pool: TileWorkerPool, operationID: string, createdAt: string, signal: AbortSignal,
   revision = draft.binding.revision,
@@ -151,7 +151,7 @@ function browserTransport(account: string): ImageSessionTransport {
       const { input_id } = await createImageInput(account, id, {
         operation_id: key, client_created_at: created, payload: {
           kind: 'evidence', upload_id: 'cov_' + hash, coverage: e.encoded,
-          target_operation_id: target, revision: e.revision, read_revision: e.readRevision, sample_revision: e.sampleRevision,
+          target_operation_id: target, revision: e.revision, read_revision: e.readRevision,
           face: e.face, layer_id: e.layerID, session_id: e.sessionID,
         },
       }, signal)
