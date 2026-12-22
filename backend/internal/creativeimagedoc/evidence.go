@@ -28,13 +28,13 @@ type strokeTarget struct {
 }
 type evidenceInput struct {
 	strokeTarget
-	Kind           string                `json:"kind"`
-	SampleRevision *creativeops.Revision `json:"sample_revision,omitempty"`
-	ReadRevision   creativeops.Revision  `json:"read_revision"`
-	SessionID      string                `json:"session_id"`
-	OperationID    string                `json:"target_operation_id"`
-	UploadID       string                `json:"upload_id"`
-	Coverage       []byte                `json:"coverage"`
+	Kind                 string                `json:"kind"`
+	LegacySampleRevision *creativeops.Revision `json:"sample_revision,omitempty"` // Accept old envelopes only. A picked colour is a value.
+	ReadRevision         creativeops.Revision  `json:"read_revision"`
+	SessionID            string                `json:"session_id"`
+	OperationID          string                `json:"target_operation_id"`
+	UploadID             string                `json:"upload_id"`
+	Coverage             []byte                `json:"coverage"`
 }
 type protectionInput struct {
 	strokeTarget
@@ -109,7 +109,6 @@ func (s strokeTarget) inputID(stage, key string, seq int64) string {
 func (in evidenceInput) stage(ctx context.Context, tx store.TxAccountScope, stageID string) (creativeops.Outcome, error) {
 	digest := sha256.Sum256(in.Coverage)
 	if in.Kind != "evidence" || !creativeops.ValidOperationID(in.OperationID) || in.ReadRevision < 1 || in.ReadRevision > in.Revision ||
-		(in.SampleRevision != nil && *in.SampleRevision > in.ReadRevision) ||
 		strings.TrimSpace(in.SessionID) == "" || utf8.RuneCountInString(in.SessionID) > 128 || strings.ContainsRune(in.SessionID, 0) ||
 		in.UploadID != "cov_"+hex.EncodeToString(digest[:]) {
 		return creativeops.Outcome{}, creativeops.ErrValidation
@@ -126,7 +125,6 @@ func (in evidenceInput) stage(ctx context.Context, tx store.TxAccountScope, stag
 		return creativeops.Outcome{}, err
 	}
 	if locked.revision != int64(in.Revision) {
-		locked.deps.sampled = in.SampleRevision != nil
 		if err = locked.deps.verify(ctx, tx, in.DocumentID, int64(in.Revision), locked.revision, -1, seq); err != nil {
 			return creativeops.Outcome{}, err
 		}
@@ -137,8 +135,8 @@ func (in evidenceInput) stage(ctx context.Context, tx store.TxAccountScope, stag
 	}
 	expires := now.Add(30 * time.Minute)
 	id := in.inputID(stageID, in.OperationID, seq)
-	err = tx.Insert(ctx, "creative_image_evidence", []string{"id", "document_id", "revision", "read_revision", "sample_revision", "session_id", "operation_id", "layer_id", "face", "coverage", "base_seq", "expires_at"},
-		id, in.DocumentID, int64(in.Revision), int64(in.ReadRevision), in.SampleRevision, in.SessionID, in.OperationID, in.LayerID, in.Face, in.Coverage, seq, expires)
+	err = tx.Insert(ctx, "creative_image_evidence", []string{"id", "document_id", "revision", "read_revision", "session_id", "operation_id", "layer_id", "face", "coverage", "base_seq", "expires_at"},
+		id, in.DocumentID, int64(in.Revision), int64(in.ReadRevision), in.SessionID, in.OperationID, in.LayerID, in.Face, in.Coverage, seq, expires)
 	if err != nil {
 		return creativeops.Outcome{}, err
 	}
@@ -164,9 +162,8 @@ func (in protectionInput) hold(ctx context.Context, tx store.TxAccountScope, key
 
 func (in protectionInput) recheck(ctx context.Context, tx store.TxAccountScope, key string, seq, head int64, deps strokeDependencies, write bool) error {
 	var rev, base int64
-	var sampled *int64
-	err := tx.QueryRow(ctx, "creative_image_evidence", "revision,base_seq,sample_revision",
-		"id=$2 AND document_id=$3 AND operation_id=$4 AND layer_id=$5 AND face=$6 AND expires_at>clock_timestamp()", in.EvidenceID, in.DocumentID, key, in.LayerID, in.Face).Scan(&rev, &base, &sampled)
+	err := tx.QueryRow(ctx, "creative_image_evidence", "revision,base_seq",
+		"id=$2 AND document_id=$3 AND operation_id=$4 AND layer_id=$5 AND face=$6 AND expires_at>clock_timestamp()", in.EvidenceID, in.DocumentID, key, in.LayerID, in.Face).Scan(&rev, &base)
 	if errors.Is(err, store.ErrNoRows) {
 		return in.expired(ctx, tx, key, seq)
 	}
@@ -176,7 +173,6 @@ func (in protectionInput) recheck(ctx context.Context, tx store.TxAccountScope, 
 	if (!write && rev != int64(in.Revision)) || rev > head || base >= seq {
 		return ErrResolutionStale
 	}
-	deps.sampled = sampled != nil
 	if err = deps.verify(ctx, tx, in.DocumentID, rev, head, base, seq-1); err != nil {
 		return err
 	}

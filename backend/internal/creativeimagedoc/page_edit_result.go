@@ -51,7 +51,7 @@ func adoptPageEdit(ctx context.Context, tx store.TxAccountScope, p PageRequest, 
 		return nil, err
 	}
 	if len(b.Ops) > 0 {
-		reads, err := input.reads(plan.Touched)
+		reads, err := input.reads()
 		if err != nil {
 			return nil, err
 		}

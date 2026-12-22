@@ -551,6 +551,8 @@ try {
   assert.deepEqual(remaining,[pair[1]])
   // Exercise the actual host and worker. A reference is available to a
   // later select(shared), but its first undo must restore no active coverage.
+  Object.assign(doc.image.layers[0], { pixel_bounds: bounds, manifest_root_id: 'now',
+    mask: { enabled: true, density: 1, feather: 0, default_fill: 'black', manifest_root_id: 'outline' } })
   const ordered = await page.evaluate(async () => {
     const {executeJob} = await import('/src/creative-image/host/execute.ts')
     const shared = {input_id:'original',manifest_root_id:'outline',layer_id:'art',face:'image',usage:'reference'}
@@ -561,10 +563,14 @@ try {
     const load={op:'select',shape:'shared',input_id:'original'}
     const active=await run([load])
     const restored=await run([load,{op:'select',shape:'undo'}])
-    return [active.selection,restored.selection ?? null]
+    const sample={op:'sample',id:'art',x:420,y:300}
+    const pixel=await run([sample])
+    const mask=await run([{...sample,face:'mask'}])
+    return [active.selection,restored.selection ?? null,pixel.sample,mask.sample,pixel.operations,mask.operations,
+      pixel.selection ?? null,mask.selection ?? null]
   })
   assert.deepEqual(ordered[0].bounds,bounds)
-  assert.equal(ordered[1],null)
+  assert.deepEqual(ordered.slice(1),[null,'#5a5a5a','#ffffff',[],[],null,null])
   console.log('passive reference loaded at the requested operation and undone in actual job host')
   console.log('queue exclusions, paged placement, subset adoption and material-only selection refresh passed')
   console.log('image composer, independent material & selection hints, multi-document references, queue recovery and plan passed')

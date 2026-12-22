@@ -1029,28 +1029,7 @@ export class ImageSession {
     return this.strokes.size
   }
 
-  private readonly samples = new Map<string, { color: string; revision: string }>()
-
-  // Only a committed pick is a source. Hover, cancellation and superseded
-  // reads must not become dependencies. A sampled colour may swap channels.
-  recordSample(channel: 'foreground' | 'background', color: string, revision: string) {
-    this.samples.set(channel, { color, revision })
-  }
-
-  clearSamples(channel?: 'foreground' | 'background') {
-    if (channel) this.samples.delete(channel)
-    else this.samples.clear()
-  }
-
-  swapSamples() {
-    const foreground = this.samples.get('foreground')
-    const background = this.samples.get('background')
-    this.samples.clear()
-    if (foreground) this.samples.set('background', foreground)
-    if (background) this.samples.set('foreground', background)
-  }
-
-  beginStroke(layerID: string, mask: boolean, color?: string, channel: 'foreground' | 'background' = 'foreground'): StrokeTicket {
+  beginStroke(layerID: string, mask: boolean): StrokeTicket {
     if (!this.base || this.base.trashed_at || this.disposed || !this.projected || !this.publishRaster) {
       throw new Error('本地图像会话不可用')
     }
@@ -1065,9 +1044,7 @@ export class ImageSession {
     if (!this.pendingStrokes) this.strokeCursor = this.undoStack.cursor
     const roots = (mask ? [layer.mask?.manifest_root_id] : [layer.manifest_root_id, layer.transform_source?.manifest_root_id])
       .filter((id): id is string => !!id)
-    const sample = this.samples.get(channel)
-    const sampleRevision = sample && sample.color === color ? sample.revision : undefined
-    const ticket = this.strokes.begin({ layerID, mask, roots, readRevision: this.base.revision, sampleRevision })
+    const ticket = this.strokes.begin({ layerID, mask, roots, readRevision: this.base.revision })
     this.recordStroke(ticket.sequence, 'down', this.strokes.size)
     return ticket
   }
@@ -1152,7 +1129,7 @@ export class ImageSession {
     if (!layer || this.disposed || !this.base || !this.projected) throw new Error('笔迹源已失效')
     const evidence: StrokeEvidence | undefined = patch.coverage && {
       ...patch.coverage, stageID: crypto.randomUUID(), sessionID: this.tabSessionID,
-      revision: this.base.revision, sampleRevision: target.sampleRevision, readRevision: target.readRevision ?? this.base.revision,
+      revision: this.base.revision, readRevision: target.readRevision ?? this.base.revision,
       layerID, face: mask ? 'mask' : 'image',
     }
     if (!patch.tiles.length) {
@@ -1424,7 +1401,6 @@ export class ImageSession {
     // Pending writes can outlive the editor. After the StrictMode grace
     // period a later attach starts a new history, even while offline.
     this.undoStack.clear()
-    this.clearSamples()
     this.blockedHistory = undefined
     this.keptHistory = []
     if (this.intermediateRoots.size) void this.checkpoint()
@@ -1498,7 +1474,16 @@ export class ImageSession {
         this.manifests.set(published.id, published.manifest)
       }
     }
-    this.queue = saved.commands.map((cmd) => ({ ...cmd, state: 'pending', recordUndo: false }))
+    this.queue = saved.commands.map((cmd) => {
+      const evidence = cmd.evidence && { ...cmd.evidence }
+      if (evidence && 'sampleRevision' in evidence) {
+        // A legacy stage may have lost its receipt. Its payload changes, so
+        // use a fresh staging key only for an input we have not received.
+        delete evidence.sampleRevision
+        if (!evidence.inputID) evidence.stageID = crypto.randomUUID()
+      }
+      return { ...cmd, evidence, state: 'pending', recordUndo: false }
+    })
     this.savedVersion = this.draftVersion
     if (first.versionConflict) this.localError = first.sizeRejected ? SIZE_MESSAGE : CONFLICT_MESSAGE
     this.notice = '已恢复本机未同步的编辑'
@@ -2141,7 +2126,7 @@ export class ImageSession {
       this.undoStack.omitUnchangedFaces(batch.marker, omitted)
       for (const unit of omitted) delete batch.after[unit]
     }
-    if (cmd.evidence && (cmd.evidence.unchanged || cmd.evidence.sampleRevision || cmd.evidence.readRevision !== cmd.evidence.revision)) {
+    if (cmd.evidence && (cmd.evidence.unchanged || cmd.evidence.readRevision !== cmd.evidence.revision)) {
       const op = resolved[0]
       if (resolved.length !== 1 || (op?.op !== 'set_layer_pixels' && op?.op !== 'set_mask_pixels'))
         throw new Error('笔迹目标与待保存的编辑不匹配')
@@ -2162,7 +2147,7 @@ export class ImageSession {
   // the original and every intervening root, including stroke protections.
   // Never replay dependent followers or transform/selection history here.
   private async rebaseFace(cmd: PendingImageCommand): Promise<boolean> {
-    if (!this.transport.mergeFace || cmd.rebased || cmd.undoOrRedo || cmd.historySource || cmd.receipt || cmd.evidence?.sampleRevision ||
+    if (!this.transport.mergeFace || cmd.rebased || cmd.undoOrRedo || cmd.historySource || cmd.receipt ||
         this.pendingStrokes || this.queue.length !== 1 || cmd.ops.length !== 1) return false
     const op = (cmd.wireOps ?? this.resolveRoots(cmd.ops))[0]
     if (!op || (op.op !== 'set_layer_pixels' && op.op !== 'set_mask_pixels') ||
@@ -2836,7 +2821,7 @@ export class ImageSession {
       (cmd.historySource?.revision === tail?.historySource?.revision &&
         cmd.historySource?.predecessor === tail?.historySource?.predecessor)
     const merge = compatible && prior && prior.kind === kind && (!tail?.evidence || cmd.undoOrRedo === 'undo' ||
-      !!cmd.evidence && cmd.evidence.sampleRevision === tail.evidence.sampleRevision) && (kind === 'patch' ||
+      !!cmd.evidence) && (kind === 'patch' ||
       (kind === 'pixels' && lastOp?.op === 'set_layer_pixels' && op.op === 'set_layer_pixels' && lastOp.id === op.id))
     const batch: LocalBatch = (cancel || merge) ? prior! : {
       marker: 'pending:' + cmd.operationID, kind, after: {}, gesture: history?.id ?? cmd.operationID, fields: new Map(),
@@ -2857,7 +2842,7 @@ export class ImageSession {
       const e = cmd.evidence
       this.undoStack.push({
         stroke: e && { sessionID: e.sessionID, layerID: e.layerID, face: e.face,
-          revision: e.revision, readRevision: e.readRevision, sampleRevision: e.sampleRevision,
+          revision: e.revision, readRevision: e.readRevision,
           encoded: e.encoded, unchanged: e.unchanged },
         id: cmd.operationID, label: cmd.label, confirmedRevision: 0, localOnly: true, restoreUnits,
         unitRevsBefore: before, unitRevsAfter: after, inverseOps: inverse.inverseOps,

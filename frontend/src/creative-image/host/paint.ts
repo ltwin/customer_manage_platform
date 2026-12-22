@@ -22,10 +22,10 @@ export async function sample(r: Render, op: Input) {
   // Group and adjustment faces read the visible composite. A mask always
   // reads its own grayscale plane, including on a non-pixel layer.
   const scope = target && (mask || target.kind === 'pixel') ? 'current' : 'all'
-  const hit = await sampleFrozenColor(r.session, r.gpu, toCompositorScene, r.state, 1, r.job.revision,
+  const hit = await sampleFrozenColor(r.session, r.gpu, toCompositorScene, r.state, 1,
     id, mask, { ...point(op), pressure: 1 }, scope, size, r.signal)
   if (!hit) throw new Error('取色范围没有可见像素')
-  return hit.color
+  return hit
 }
 
 function strokePlanner(context: RunEditContext, r: Render, op: Input) {

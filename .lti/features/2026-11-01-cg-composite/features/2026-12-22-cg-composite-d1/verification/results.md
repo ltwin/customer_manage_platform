@@ -156,7 +156,7 @@ shots="$PWD/var/m00/d1"
 | R04 | `creative-image-session.test.ts` 的两项回执测试 | 真实会话与内存传输模拟 v3 已保存但断网，或网络尚未返回时移动，v4 移动仍在栈顶。已撤销的移动可重做。另验素材撤销、重做的迟到回执。实库浏览器仍按原键核对 |
 | R05 | 输入框浏览器脚本 | 模拟先写入两张中的第一张，按钮和下一条消息均只保留第二张 |
 | R06 | `TestMaterialDifferentSelectionAfterRevert` | 撤回甲后不同来源的乙可一次写入。甲仅改候选 ID 或名称两侧留白 仍不可重放 |
-| R07 | `TestMaterialSampledStroke`、`TestSampledStrokeDirectoryWindow`、`TestSampledStrokeProtectsEarlierWriteInSameRun` | 同一组助手操作，对照手选色与吸管色保护记录。保护不阻断独立素材撤回，普通画面变动与整版恢复不获得目录豁免。两次助手写入之间的人工取色保护不能随整批撤回而失效 |
+| R07 | `TestMaterialSampledStroke`、`TestLegacyColourIndependentUndo`、`TestIndependentStrokeBetweenWritesInSameRun` | [固定色值复验](#固定色值复验)取代本项原判据。两次助手改色间的独立手修不会随整批撤回，也不阻断整批撤回。真正重叠的写入照常保护 |
 | R08 | `TestMaterialRenameAfterBrush`、选区测试的 `beforeStage`、`beforeAdopt`、`pictureChanged` 和输入框浏览器脚本 | 仅目录变版时原页轮廓可用，真正换像素时拒绝。已有目录在手工画笔落下后仍可改名 |
 | R09 | 选区测试的 `paint`、`TestMaterialCheckpointCompatibility`、`TestImageSelectionCheckpoint` | 调整后独立绘画任务可领取且无无关蒙版。新旧工具摘要可辨识。未评估模型自主选择工具的质量 |
 | R10 | `TestMaterialPlaceFromDetail` | 列表摘要不足以置入。读详情和图层后实际认领任务，提交受控像素面并验证图层写入。移除所读条目时同版的其他项不代替它。独立浏览器验证手工置入的原图读取和变换 |
@@ -185,4 +185,27 @@ make check-go GOTEST_P=2
 lti verify cg-composite-d1 --run --json
 ```
 
-本轮本地检查记录中，全仓 Go 检查覆盖 62 个有测试的包。独立只读复核后，另补了同轮两次写入之间的取色保护、名称首尾空白和请求尚未返回时的历史定位。定向实库测试、空稿与手修旧稿的浏览器复跑均通过。输入框脚本还通过真实页面执行器读取 R8 并撤销显式载入。前端 1,908 项测试全部通过，类型检查和生成物一致性通过。第一次综合复核报告了 Go 接收器形式混用，已将选择历史辅助逻辑改成普通函数，相关静态检查及测试通过。最新综合检查的退出码与代码摘要由 LTI 记录。
+本轮本地检查记录中，全仓 Go 检查覆盖 62 个有测试的包。独立只读复核后，当时补了同轮两次写入之间的取色保护、名称首尾空白和请求尚未返回时的历史定位。取色部分已由下节取代。定向实库测试、空稿与手修旧稿的浏览器复跑均通过。输入框脚本还通过真实页面执行器读取 R8 并撤销显式载入。前端 1,908 项测试全部通过，类型检查和生成物一致性通过。第一次综合复核报告了 Go 接收器形式混用，已将选择历史辅助逻辑改成普通函数，相关静态检查及测试通过。最新综合检查的退出码与代码摘要由 LTI 记录。
+
+## 固定色值复验
+
+2026-12-22，在 `43292d45` 基础上复验。对应 [R07](../../../verification/m0-0-d1.md#取色与独立手修) 与 [I5 接入契约](integration.md#固定色值与旧笔迹)。只使用程序样本和隔离环境。
+
+| 实测 | 观察到的结果 |
+|---|---|
+| Chrome 生产包，`I3_CONTINUITY=eyedropper`、`I3_SELECT=1` | 在两块交界做 101 × 101 平均取色、按住拖动、取消、延迟 GPU 回读和 Alt 临时取色。选区外对照像素不变，取到的 `#39766d` 与底片原始字节逐通道相差不超过 1。新层画两处后，从黑色拖到透明处松开保留白色，X 与 D 工作正常，文档仍是第 6 版 |
+| `creative-image-parity.e2e.mjs`、图像笔迹、草稿、画笔和会话测试 | Chrome WebGPU 和 OPFS 中，蒙版吸管只返回白色，取色不增加待保存项。取色和手选同色的蒙版擦除均保留有效覆盖，日志无取色版本。124 项定向测试通过，含不同颜色合并保存与逐笔撤回、旧草稿有无输入凭据两条恢复路径 |
+| `creative-image-composer.e2e.mjs` | 真实页面执行器与 Worker 从原图和灰度蒙版分别读出 `#5a5a5a` 和 `#ffffff`，两次写入列表均为空。被动参考未成为工具选区。显式载入、撤销、队列恢复与目录更新继续通过 |
+| `TestLegacyColourIndependentUndo`、`TestImageSelectionInputHTTP` | PostgreSQL 中模拟旧记录已带取色版，旧暂存重试命中同一输入。助手改甲后落笔乙，撤回、重做甲，逐次比对两层不可变像素根。通过 HTTP 发送旧参数仍可绑定笔迹，新记录保留真实读取版本，旧列为空 |
+| `TestPageEditFixedColourContext`、`TestPageEditCompositeSampleReads`、`TestPageEditReadsSurviveCompilation` | 像素层、组、调整层、蒙版和合成取色不扩大同批独立写入的检查。只选中甲作为工具上下文也不扩大乙的写入条件。未读图层仍拒绝。取色同时载入蒙版再填充，立即执行与回放均保留实际蒙版读取 |
+| `TestIndependentStrokeBetweenWritesInSameRun`、`TestMaterialSampledStroke`、`TestResolutionWindow` | 独立手修不拦成组撤回，素材目录与笔迹可以分别修改。真实的跨层输入、同面保护、祖先变化、整版恢复和历史断档仍拦截 |
+
+**复验边界。** 生产包由本机隔离预览服务提供，浏览器脚本用受控 HTTP 和真实分块像素。旧脚本仍断言空稿无助手入口、缺少笔迹暂存路由，已按 I5 补齐并检查请求不含取色来源。旧草稿恢复使用内存夹具，旧数据库行由测试写入。仅保留兼容入口和原有空列，不做表迁移。旧助手操作混合保存且无法分辨用途的读取集合没有批量改写。原 I5 详细设计和任务日志为结项快照，合入采用本次交接说明。
+
+**相邻能力排查。** 工程素材换版与已置入像素分开。复用同一媒体不改变取色结果。连通填充、用于生成选区的蒙版与自由变换保留所需输入。图层复制和选区拷贝仍有 I5 的读取与结构恢复检查，移动后另画轮廓光仍会要求核对位置。它们涉及实际内容或层级变化。本轮没有据此取消整类保护，也没有为推断视觉关系加新机制。
+
+**后端复跑。** `make check-go GOTEST_P=3` 的构建、静态检查、复杂度检查通过，61 个测试包通过。唯一失败的 `creativelibrary` 在运行用例前等待 PostgreSQL 容器端口时收到 Docker 超时。随后单包 `go test ./internal/creativelibrary/ -count=1` 连续三次通过。工具选层收敛后，`make check-go GOTEST_P=1 PKG="./internal/creativeimagedoc ./internal/creativelibrary"` 和助手的图像任务、蒙版回放、选区及目录定向测试通过。全仓命令首轮失败记录保留，不作整轮重跑通过的结论。
+
+**复跑入口。** 工作树内 `make generate` 后运行 `lti verify cg-composite-d1 --run --json`。前端目录运行 `npm run build` 和 `node scripts/creative-image-parity.e2e.mjs`，助手脚本用上节的命令。把 `CREATIVE_EDITOR_URL` 指到本机隔离的生产包预览服务，设置 `I1_IMPORT_ONLY=1 I3_BRUSH=1`，分别加上 `I3_CONTINUITY=eyedropper` 和 `I3_SELECT=1` 运行 `node --experimental-transform-types scripts/creative-image.e2e.mjs`。本轮 1,908 项前端测试、类型检查、生产构建、后端构建与静态分析、生成物核验通过。前端保留存量 lint 和包体警告。自动化复验不代替创作者签收。
+
+**范围核对。** 在图像编辑器和合成产品都需要解释同一行为，因此在挂载点之外同步了 ADR-011（平台职责）、VFX `decisions.md`（产品决策）和 `vision-and-architecture.md`（DAG 边界）。原有拍摄规划生成文件仍按上文的共享协议生成，本次未再改变。主检出 I5 联调清单的 50 个文件与接入时摘要一致。本轮没有改动主检出或已批准的父级契约。

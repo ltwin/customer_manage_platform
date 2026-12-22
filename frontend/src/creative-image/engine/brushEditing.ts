@@ -149,12 +149,12 @@ export async function sampleBrushColor(session: ImageSession, gpu: ImageComposit
   signal.throwIfAborted()
   const snap = session.snapshot(), state = snap.projected
   if (!state || !snap.base) return null
-  return sampleFrozenColor(session, gpu, toScene, state, snap.revisionEpoch, snap.base.revision,
+  return sampleFrozenColor(session, gpu, toScene, state, snap.revisionEpoch,
     id, mask, point, scope, size, signal)
 }
 
 export async function sampleFrozenColor(session: Pick<ImageSession, 'pixelsForRead'>, gpu: ImageCompositor,
-  toScene: Parameters<typeof sampleBrushColor>[2], state: ImageState, epoch: number, revision: string,
+  toScene: Parameters<typeof sampleBrushColor>[2], state: ImageState, epoch: number,
   id: string | undefined, mask: boolean, point: BrushPoint, scope: 'current' | 'all', size: SampleSize, signal: AbortSignal) {
   const area = sampleBounds(point.x, point.y, size, state.canvas)
   if (!area) return null
@@ -166,15 +166,14 @@ export async function sampleFrozenColor(session: Pick<ImageSession, 'pixelsForRe
   if (scope === 'current' && mask && selected?.mask) {
     const m = manifests.get(selected.mask.manifest_root_id ?? '')
     const fill = selected.mask.default_fill === 'white' ? 255 : 0
-    if (!m) return { color: fill ? '#ffffff' : '#000000', revision }
-    const color = await averageMask({
+    if (!m) return fill ? '#ffffff' : '#000000'
+    return averageMask({
       ...area, x: area.x - selected.offset_x - m.bounds.x, y: area.y - selected.offset_y - m.bounds.y,
     }, fill, m.tile_edge, async (tx, ty) => {
       signal.throwIfAborted()
       const slot = m.tiles.find(t => t.tx === tx && t.ty === ty)
       return slot ? gpu.readRawTile(slot.tile_id, signal) : undefined
     })
-    return { color, revision }
   }
   if (scope === 'current' && selected?.kind !== 'pixel') return null
   const scene = toScene({ ...state, layers }, manifests, epoch, null)
@@ -184,8 +183,7 @@ export async function sampleFrozenColor(session: Pick<ImageSession, 'pixelsForRe
   }))
   const pixels = await gpu.sampleArea(scene, area, signal)
   signal.throwIfAborted()
-  const color = averageColor(pixels)
-  return color ? { color, revision } : null
+  return averageColor(pixels)
 }
 
 export class BrushEditing {
@@ -247,9 +245,7 @@ export class BrushEditing {
     const prior = [...this.jobs]
     const wide = input.settings.size > 1024 || prior.some(pen => pen.input.settings.size > 1024)
     const gate = prior.at(wide ? -1 : -parallel)?.ticket.settled
-    const maskEraser = input.mask && input.tool === 'eraser'
-    const ticket = this.session.beginStroke(input.layer.id, input.mask,
-      input.tool === 'brush' || maskEraser ? input.color : undefined, maskEraser ? 'background' : 'foreground')
+    const ticket = this.session.beginStroke(input.layer.id, input.mask)
     try {
       const job = new Drawing(this, input, ticket, gate)
       this.jobs.add(job)

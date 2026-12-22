@@ -151,7 +151,7 @@ function browserTransport(account: string): ImageSessionTransport {
       const { input_id } = await createImageInput(account, id, {
         operation_id: key, client_created_at: created, payload: {
           kind: 'evidence', upload_id: 'cov_' + hash, coverage: e.encoded,
-          target_operation_id: target, revision: e.revision, read_revision: e.readRevision, sample_revision: e.sampleRevision,
+          target_operation_id: target, revision: e.revision, read_revision: e.readRevision,
           face: e.face, layer_id: e.layerID, session_id: e.sessionID,
         },
       }, signal)

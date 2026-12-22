@@ -921,20 +921,6 @@ export default function ImageEditor({
     setBusy: setBusyAction,
     error: setActionError,
   })
-  const changePaint = (next: typeof paint.settings, changed?: 'foreground' | 'background') => {
-    for (const channel of ['foreground', 'background'] as const) {
-      if (channel === changed || next[channel] !== paint.settings[channel]) sessionRef.current?.clearSamples(channel)
-    }
-    paint.change(next)
-  }
-  const resetPaint = () => {
-    sessionRef.current?.clearSamples()
-    paint.reset()
-  }
-  const swapPaint = () => {
-    sessionRef.current?.swapSamples()
-    paint.swap()
-  }
   const isPainting = tool === 'bucket' || tool === 'gradient'
   const paintPreview = paint.preview
   // The GPU read may finish after pointer-up. A different document, selected
@@ -2733,10 +2719,7 @@ export default function ImageEditor({
     targetKey: JSON.stringify([account, documentID, selectedID, editingMask, activeCanvas.width, activeCanvas.height]),
     blocked: isReadOnly || interactionLocked || pendingSize || sel.pending || !!deviceLostInfo || gpuMode !== 'webgpu',
     colors: paint.settings,
-    setColor: (target, color, revision) => {
-      brushRef.current?.session.recordSample(target, color, revision)
-      paint.change({ ...paint.settings, [target]: color })
-    },
+    setColor: (target, color) => paint.change({ ...paint.settings, [target]: color }),
     error: setActionError,
     begin(mode, settings, point) {
       const controller = brushRef.current
@@ -2975,10 +2958,10 @@ export default function ImageEditor({
         paint.open()
         break
       case 'paint:reset':
-        resetPaint()
+        paint.reset()
         break
       case 'paint:swap':
-        swapPaint()
+        paint.swap()
         break
       case 'selection:all':
         void sel.execute({ type: 'all' })
@@ -5446,7 +5429,7 @@ export default function ImageEditor({
           <SelectionOptions s={sel} />
           <button type="button" className="btn is-compact" disabled={sel.pending || !activeLayer || parameterTarget} onClick={paint.open}>填充…</button>
         </>}
-        {isPainting&&<FillOptions tool={tool} settings={paint.settings} onChange={changePaint} target={paint.target}
+        {isPainting&&<FillOptions tool={tool} settings={paint.settings} onChange={paint.change} target={paint.target}
             onFill={paint.open} editing={!!paint.line} confirm={paint.confirm} cancel={paint.cancel}/>}
         {tool === 'move' && (
           <>
@@ -5618,7 +5601,7 @@ export default function ImageEditor({
                 </button>
               )
             })}
-            <ColorSwatches settings={paint.settings} onChange={changePaint} swap={swapPaint} reset={resetPaint}/>
+            <ColorSwatches settings={paint.settings} onChange={paint.change} swap={paint.swap} reset={paint.reset}/>
           </nav>
         )}
 

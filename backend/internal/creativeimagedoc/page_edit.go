@@ -311,13 +311,22 @@ func (c *agentCompiler) checkShared(p PageRequest, s AgentSelection) error {
 	return nil
 }
 
-func (c *agentCompiler) touchAll() error {
+func (c *agentCompiler) checkAllReadable() error {
 	for _, l := range c.doc.Layers {
 		// A composite sample can follow add_layers. Only layers from the
 		// base revision have a read receipt; new IDs are compiler-issued.
 		if _, existing := c.original[l.ID]; existing && !c.read[l.ID] {
 			return creativeops.ErrValidation
 		}
+	}
+	return nil
+}
+
+func (c *agentCompiler) touchAll() error {
+	if err := c.checkAllReadable(); err != nil {
+		return err
+	}
+	for _, l := range c.doc.Layers {
 		c.touchFaces(l)
 	}
 	return nil

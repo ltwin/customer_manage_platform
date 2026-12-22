@@ -26,7 +26,7 @@ func TestMaterialSampledMaskGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := pageEditInput{Operations: []json.RawMessage{json.RawMessage(`{"op":"load_mask","id":"` + reviewLayerID + `"}`)}}
-	reads, err := source.reads([]string{unit})
+	reads, err := source.reads()
 	if err != nil || !slices.Contains(reads, unit) {
 		t.Fatal(err, reads)
 	}

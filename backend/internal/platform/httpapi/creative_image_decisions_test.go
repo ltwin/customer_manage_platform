@@ -135,7 +135,7 @@ func TestImageSelectionInputHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	var seq int64
-	if err := account.QueryRow(ctx, "creative_image_evidence", "event_seq", "id=$2 AND expires_at IS NULL AND read_revision=4 AND sample_revision=2", proof).Scan(&seq); err != nil || seq != 7 {
+	if err := account.QueryRow(ctx, "creative_image_evidence", "event_seq", "id=$2 AND expires_at IS NULL AND read_revision=4 AND sample_revision IS NULL", proof).Scan(&seq); err != nil || seq != 7 {
 		t.Fatal(err, seq)
 	}
 	for key, want := range map[any]bool{input: false, otherInput: true} {

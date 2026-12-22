@@ -14,7 +14,7 @@ import (
 // Walk the full intervening timeline. Restores, unknown writes, reads
 // and same-value strokes matter even if the final bytes equal the baseline.
 func (p *runPlan) checkDependencies(head DocumentState) {
-	var paint, sampled *RunBlock
+	var paint *RunBlock
 	foreign, later := newDependencyIndex(), newDependencyIndex()
 	reads := map[string]*RunBlock{}
 	entries := map[string]*RunEntry{}
@@ -35,16 +35,13 @@ func (p *runPlan) checkDependencies(head DocumentState) {
 			b.Reason = "restored_whole"
 			foreign.mark("*", nil, b)
 		}
-		if ev.Sampled {
-			sampled = b
-		}
 		if ev.Kind == "unknown" || (ev.Kind == "protection" && ev.Layer == "") {
 			foreign.mark("*", nil, b)
 		}
 		if reviewed || ev.Run == p.RunID && ev.Actor == "agent" {
 			if e := entries[ev.ID]; e != nil {
 				e.checkDependencies(head, foreign, later, reads)
-				e.applyPaintBarrier(paint, sampled)
+				e.applyPaintBarrier(paint)
 			}
 			if !reviewed {
 				continue
@@ -59,15 +56,7 @@ func (p *runPlan) checkDependencies(head DocumentState) {
 }
 
 // Older property writes may lack field-level evidence.
-func (e *RunEntry) applyPaintBarrier(paint, sampled *RunBlock) {
-	// A sampled composite may depend on every layer, never on a
-	// separately identified directory-only operation.
-	directoryOnly := slices.Equal(e.Units, []string{MaterialUnit}) && len(e.event.FieldWrites[MaterialUnit]) > 0
-	// A later write in this run can itself be selected for undo, but the
-	// intervening photographer's sample cannot be undone with the batch.
-	if sampled != nil && !directoryOnly && (e.Blocked == nil || e.Blocked.Reason == "later_action") {
-		e.Blocked = sampled
-	}
+func (e *RunEntry) applyPaintBarrier(paint *RunBlock) {
 	if paint != nil && e.Blocked == nil && len(e.Units) == 1 && len(e.event.FieldWrites) == 0 && slices.Contains(e.event.Operations, "update_layers") {
 		e.Blocked = paint
 	}

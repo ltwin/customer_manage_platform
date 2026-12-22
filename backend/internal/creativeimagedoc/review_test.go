@@ -251,6 +251,74 @@ func TestReviewProtectionAndManualRegion(t *testing.T) {
 	}
 }
 
+// Old clients supplied a document revision for their brush colour. Even an
+// already staged record must leave the two independently painted faces separate.
+func TestLegacyColourIndependentUndo(t *testing.T) {
+	r := newReview(t)
+	ctx := t.Context()
+	const b = "lyr_0123456789ABCDEFGHIJL"
+	key := uuid.NewString()
+	data := []byte{0, 0, 0, 0, 1, 0}
+	stage := makeCommand(t, reviewJSON{"document_id": r.doc, "kind": "evidence", "revision": "4", "read_revision": "4", "sample_revision": "3", "session_id": "old-brush", "layer_id": b, "face": "image", "target_operation_id": key, "coverage": data, "upload_id": fmt.Sprintf("cov_%x", sha256.Sum256(data))})
+	rec, err := CreateEditInput(ctx, r.scope, stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var proof reviewJSON
+	if err = json.Unmarshal(rec.Outcome.Response, &proof); err != nil {
+		t.Fatal(err)
+	}
+	id := proof["input_id"]
+	r.sql(t, "UPDATE creative_image_evidence SET sample_revision=3 WHERE id=$1", id)
+
+	pixels := func(layer, root string) reviewJSON {
+		return reviewJSON{"op": "set_layer_pixels", "id": layer, "manifest_root_id": root, "pixel_bounds": Bounds{Width: 256, Height: 256}}
+	}
+	change := makeCommand(t, reviewJSON{"document_id": r.doc, "expected": reviewJSON{reviewUnit + ":pixels": "4", reviewUnit: "2", "canvas": "1"}, "operations": []any{pixels(reviewLayerID, r.proposal)}})
+	if _, err = creativedocument.CommandAs(ctx, r.scope, creativedocument.Actor{Kind: "agent", RunID: &r.run}, change); err != nil {
+		t.Fatal(err)
+	}
+	var retried reviewJSON
+	if replay, err := CreateEditInput(ctx, r.scope, stage); err != nil || json.Unmarshal(replay.Outcome.Response, &retried) != nil || retried["input_id"] != id {
+		t.Fatal("lost original receipt", err)
+	}
+
+	op := pixels(b, r.candidate)
+	op["evidence_id"] = id
+	stroke := makeCommand(t, reviewJSON{"document_id": r.doc, "expected": reviewJSON{"layer:" + b + ":pixels": "2", "layer:" + b: "2", "canvas": "1"}, "operations": []any{op}})
+	stroke.OperationID = key
+	if _, err = creativedocument.Command(ctx, r.scope, stroke); err != nil {
+		t.Fatal("independent stroke rejected", err)
+	}
+
+	for _, act := range []string{"revert", "reapply"} {
+		p, err := RunChanges(ctx, r.scope, r.doc, r.run, "", "", "")
+		if err != nil || len(p.Entries) != 1 || p.Entries[0].Blocked != nil {
+			t.Fatal(act, err, p.Entries)
+		}
+		if _, err = DecideRun(ctx, r.scope, makeCommand(t, reviewJSON{"document_id": r.doc, "run_id": r.run, "action": act, "scope": "entries", "keys": []string{p.Entries[0].Key}, "at_revision": p.Current, "plan_id": p.PlanID, "event_seq": p.Seq})); err != nil {
+			t.Fatal(err)
+		}
+		want := r.head
+		if act == "reapply" {
+			want = r.proposal
+		}
+		if err = r.scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+			cur, err := creativedocument.ReadAtInSnapshot(ctx, tx, r.doc, TypeKey, 0)
+			if err != nil {
+				return err
+			}
+			doc, err := reviewImage(ctx, cur)
+			if err == nil && (doc.Layers[0].Root != want || doc.Layers[1].Root != r.candidate) {
+				t.Fatal("wrong pixels after", act)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestReviewMoveAfterRimLight(t *testing.T) {
 	r := newReview(t)
 	ctx := t.Context()

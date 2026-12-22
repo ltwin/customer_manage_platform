@@ -38,7 +38,7 @@ func TestPersonalHistoryEvidence(t *testing.T) {
 	check(false, 0, b)
 	check(false, 0, store.ImageEventRow{ID: "read", Kind: "edit", HardReads: []string{pixels}})
 	check(false, 0, store.ImageEventRow{ID: "crop", Kind: "edit", Changed: []string{"canvas"}})
-	check(false, 0, store.ImageEventRow{Kind: "protection", Layer: "B", Face: "mask", Sampled: true})
+	check(true, 0, store.ImageEventRow{Kind: "protection", Layer: "B", Face: "mask"})
 	check(true, 0, store.ImageEventRow{Kind: "protection", Layer: "A", Face: "mask"})
 	check(true, 0, store.ImageEventRow{Kind: "protection", Layer: "B", Face: "image"})
 }

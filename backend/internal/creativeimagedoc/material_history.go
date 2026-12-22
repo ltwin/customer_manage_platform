@@ -113,9 +113,7 @@ func undoMaterial(ctx context.Context, tx store.TxAccountScope, old, cur creativ
 	return reverseMaterialAction(ctx, tx, cur.Document.ID, src, false, ms, e.FieldWrites[MaterialUnit])
 }
 
-// Unlike a sampled pixel, an image in the directory is unaffected by later
-// brush strokes. For a verified local undo/redo pair, the endpoints have
-// already been compared entry by entry under the head lock.
+// A verified local undo/redo pair was already compared entry by entry under the head lock.
 func guardMaterialUndo(events []store.ImageEventRow, paired map[string]bool) error {
 	src, last := events[0], events[len(events)-1]
 	ids := src.FieldWrites[MaterialUnit]

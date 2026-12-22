@@ -6,7 +6,6 @@ export type StrokeEvidence = StrokeCoverage & {
   sessionID: string
   layerID: string
   face: 'image' | 'mask'
-  sampleRevision?: string
   readRevision: string
   revision: string
   inputID?: string

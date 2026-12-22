@@ -283,7 +283,7 @@ try {
       }
       // Use the real editor path and OPFS, with no network or colour change.
       const { ImageSession } = await import('/src/creative-image/state/session.ts')
-      const { BrushEditing } = await import('/src/creative-image/engine/brushEditing.ts')
+      const { BrushEditing, sampleBrushColor } = await import('/src/creative-image/engine/brushEditing.ts')
       const { pixelDraftStore } = await import('/src/creative-image/state/pixelDraft.ts')
       const layer = { ...base, manifest_root_id: undefined, pixel_bounds: { x: 0, y: 0, width: 0, height: 0 },
         mask: { enabled: true, density: 1, feather: 0, default_fill: 'white' } }
@@ -352,17 +352,19 @@ try {
           if (x < edge && x + spans.getUint16(i + 4, true) > edge) crossed = true
         }
         if (!crossed) throw new Error('跨块笔迹的覆盖出现断点')
-        session.recordSample('foreground', '#ffffff', '1')
-        session.swapSamples()
-        for (const sampled of [true, false]) {
-          if (!sampled) session.clearSamples('background')
-          controller.begin({ ...input, tool: 'eraser' }, samples[0])
+        const { toCompositorScene } = await import('/src/creative-image/engine/renderEdits.ts')
+        const picked = await sampleBrushColor(session, gpu, toCompositorScene, layer.id, true,
+          samples[0], 'current', 1, new AbortController().signal)
+        if (picked !== '#ffffff' || session.historyCursor() !== null || session.snapshot().pendingCount !== 1)
+          throw new Error('取色只应返回固定色值')
+        for (const [i, color] of [picked, '#ffffff'].entries()) {
+          controller.begin({ ...input, color, tool: 'eraser' }, samples[0])
           await controller.end('up')
           for (let i = 0; i < 150 && !session.snapshot().localSave?.durable; i++) await new Promise(r => setTimeout(r, 10))
           const next = await store().read('test')
-          if (next?.commands.length !== (sampled ? 2 : 3) ||
-              next.commands.at(-1)?.evidence?.sampleRevision !== (sampled ? '1' : undefined))
-            throw new Error('蒙版橡皮擦没有保留正确的背景色来源')
+          const proof = next?.commands.at(-1)?.evidence
+          if (next?.commands.length !== i + 2 || proof?.face !== 'mask' || !proof.encoded || 'sampleRevision' in proof)
+            throw new Error('蒙版同色笔迹只应保护实际覆盖')
         }
       } finally {
         controller.detach(() => {})

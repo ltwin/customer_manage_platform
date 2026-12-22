@@ -156,7 +156,7 @@ func verifyHistoryRelinks(ctx context.Context, tx store.TxAccountScope, doc stri
 }
 
 func historyIntersects(e store.ImageEventRow, affected, dependencies map[string]bool) bool {
-	if e.Sampled || e.Kind == "protection" && e.Layer == "" {
+	if e.Kind == "protection" && e.Layer == "" {
 		return true
 	}
 	for _, u := range hardReads(e) {

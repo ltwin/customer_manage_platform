@@ -14,7 +14,7 @@ func TestPageEditReadsSurviveCompilation(t *testing.T) {
 	a, b := pageLayer(testAgentA, 0), pageLayer(testAgentB, 1)
 	a.Mask = &LayerMask{Default: "white", Enabled: true, Density: 1, Root: "m2_" + strings.Repeat("a", 64)}
 	p := pageFixture(t, a, b)
-	plan, err := pagePlanFor(t, p, `{"op":"load_mask","id":"@a"},{"op":"fill","id":"@b","color":"#ff3344"}`)
+	plan, err := pagePlanFor(t, p, `{"op":"load_mask","id":"@a"},{"op":"sample","x":2,"y":9},{"op":"fill","id":"@b","color":"#ff3344"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +23,7 @@ func TestPageEditReadsSurviveCompilation(t *testing.T) {
 		t.Fatal(err)
 	}
 	op, _ := json.Marshal(agentCommand{"op": "set_layer_pixels", "id": b.ID, "manifest_root_id": "m2_" + strings.Repeat("b", 64), "pixel_bounds": b.Bounds})
-	result := pageEditResult{Ops: []json.RawMessage{op}}
+	result := pageEditResult{Ops: []json.RawMessage{op}, Sample: "#39766d"}
 	before, _ := decodeState(p.Base.Content.Payload)
 	source := "layer:" + a.ID
 	target := "layer:" + b.ID + ":pixels"
@@ -39,7 +39,7 @@ func TestPageEditReadsSurviveCompilation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sources, err := input.reads(plan.Touched)
+		sources, err := input.reads()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -63,18 +63,42 @@ func TestPageEditReadsSurviveCompilation(t *testing.T) {
 	}
 }
 
+func TestPageEditFixedColourContext(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0), pageLayer(testAgentB, 1))
+	const paint = `{"op":"fill","id":"@b","color":"#39766d"}`
+	plain, err := pagePlanFor(t, p, paint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []string{
+		`{"op":"sample","x":2,"y":9}`,
+		`{"op":"sample","id":"@a","x":2,"y":9}`,
+		`{"op":"set_context","ids":["@a"],"foreground":"#39766d"}`,
+	} {
+		raw := source + "," + paint
+		plan, err := pagePlanFor(t, p, raw)
+		if err != nil || !slices.Equal(plan.Touched, plain.Touched) || !slices.Equal(plan.Targets, plain.Targets) {
+			t.Fatal("read-only context changed the independent write", raw, plan.Touched, err)
+		}
+		delete(p.Scope.layers, testAgentA)
+		if _, err = pagePlanFor(t, p, raw); err == nil {
+			t.Fatal("unread source accepted", raw)
+		}
+		p.Scope.layers[testAgentA] = true
+	}
+}
+
 func TestPageEditSourceFaces(t *testing.T) {
 	a := "layer:" + testAgentA
-	all := []string{"canvas", "layers", a, a + ":pixels", a + ":mask"}
 	for raw, want := range map[string][]string{
-		`{"op":"sample","id":"@a","face":"mask","x":2,"y":9}`: {a, a + ":mask"},
-		`{"op":"sample","id":"@a","x":2,"y":9}`:               {a, a + ":pixels"},
-		`{"op":"sample","x":2,"y":9}`:                         all,
+		`{"op":"sample","id":"@a","face":"mask","x":2,"y":9}`: nil,
+		`{"op":"sample","id":"@a","x":2,"y":9}`:               nil,
+		`{"op":"sample","x":2,"y":9}`:                         nil,
 		`{"op":"copy_selection","id":"@a"}`:                   {a, a + ":pixels"},
 		`{"op":"set_context","ids":["@a"]}`:                   nil,
 	} {
 		input := pageEditInput{Operations: agentTestInputs(t, raw)}
-		got, err := input.reads(all)
+		got, err := input.reads()
 		if err != nil || !slices.Equal(got, want) {
 			t.Errorf("%s: %v %v", raw, got, err)
 		}

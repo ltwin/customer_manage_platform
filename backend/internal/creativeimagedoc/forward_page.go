@@ -65,7 +65,7 @@ func disputedFields(events []store.ImageEventRow, id, unit string) (map[string]b
 	disputed := map[string]bool{}
 	seen := false
 	for _, ev := range events {
-		if ev.Sampled || ev.Layer == id || slices.Contains(hardReads(ev), unit) || slices.Contains(hardReads(ev), "*") || slices.Contains(ev.Removed, unit) {
+		if ev.Layer == id || slices.Contains(hardReads(ev), unit) || slices.Contains(hardReads(ev), "*") || slices.Contains(ev.Removed, unit) {
 			return nil, false
 		}
 		if !slices.Contains(ev.Changed, unit) {

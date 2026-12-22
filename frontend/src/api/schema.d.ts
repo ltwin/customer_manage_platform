@@ -8950,7 +8950,10 @@ export interface components {
             /** @enum {string} */
             kind: "evidence";
             revision: components["schemas"]["CreativeRevision"];
-            /** @description 显式取色时的文档版本，合并取色按该版完整画面保守记录 */
+            /**
+             * @deprecated
+             * @description 仅兼容旧客户端重试，服务端忽略此值。新笔迹只提交实际落笔面的读取版本与覆盖。
+             */
             sample_revision?: components["schemas"]["CreativeRevision"];
             read_revision: components["schemas"]["CreativeRevision"];
             /** @description cov_ 后接同请求上传的覆盖字节的 SHA-256。服务端校验后才能生成输入凭据。 */

@@ -694,10 +694,9 @@ test('a late protection stays recoverable, never converts to a pixel write or re
 test('ten coalesced pens retain the exact earlier coverage when undoing unsent work and redoing it', async () => {
   const { session, journal } = await fixture()
   const gestures: string[] = []
-  session.recordSample('foreground', '#778899', '1')
   const span = (x: number, size: number) => btoa(String.fromCharCode(x, 0, 0, 0, size, 0))
   for (let i = 0; i < 10; i++) {
-    const ticket = session.beginStroke('photo', false, '#778899')
+    const ticket = session.beginStroke('photo', false)
     await ticket.seal(Promise.resolve({ ...mark(i + 1), coverage: { encoded: span(i, 1), unchanged: true } }))
     gestures.push(session.historyCursor()!)
   }
@@ -708,7 +707,7 @@ test('ten coalesced pens retain the exact earlier coverage when undoing unsent w
     const pending = journal.at(-1)!.commands
     assert.equal(pending.length, expected ? 1 : 0)
     if (expected) {
-      assert.equal(pending[0]!.evidence?.sampleRevision, '1')
+      assert.ok(!('sampleRevision' in pending[0]!.evidence!))
       assert.equal(pending[0]!.evidence?.encoded, span(0, expected))
     }
   }
@@ -813,22 +812,21 @@ test('undo removes an unsent pen even when followed by a protection-only gesture
   session.dispose()
 })
 
-test('redo keeps sampled and untracked brushes in separate commands in either order', async () => {
-  for (const colors of [['#778899', '#000000'], ['#000000', '#778899']]) {
-    const { session, journal } = await fixture()
-    session.recordSample('foreground', '#778899', '1')
-    for (const [i, color] of colors.entries()) {
-      await session.beginStroke('photo', false, color).seal(Promise.resolve({
-        ...mark(i + 1), coverage: { encoded: 'AAAAAAEA', unchanged: false },
-      }))
-    }
-    assert.ok((await session.undo()).applied)
-    assert.ok((await session.redo()).applied)
-    await setImmediate()
-    assert.deepEqual(journal.at(-1)!.commands.map(c => c.evidence?.sampleRevision),
-      colors.map(c => c === '#778899' ? '1' : undefined))
-    session.dispose()
+test('different colours coalesce without losing individual undo or redo pixels', async () => {
+  const { session, journal, local } = await fixture()
+  for (const value of [119, 20]) {
+    await session.beginStroke('photo', false).seal(Promise.resolve({
+      ...mark(value), coverage: { encoded: 'AAAAAAEA', unchanged: false },
+    }))
   }
+  assert.ok((await session.undo()).applied)
+  assert.equal((await local()).tiles[0]!.block.pixels![0], 119)
+  assert.ok((await session.redo()).applied)
+  assert.equal((await local()).tiles[0]!.block.pixels![0], 20)
+  await setImmediate()
+  assert.equal(journal.at(-1)!.commands.length, 1)
+  assert.doesNotMatch(JSON.stringify(journal.at(-1)!.commands), /sampleRevision|sample_revision/)
+  session.dispose()
 })
 
 test('an acknowledged pen undone and redone before debounce does not repaint or protect', async () => {
@@ -910,27 +908,32 @@ test('a cancelled offline layer insertion drops only the protections for the dis
   session.dispose()
 })
 
-test('colour sample provenance follows the channel across swap, manual choice and reset', async () => {
-  const { session, journal } = await fixture()
-  const stamp = async (channel: 'foreground' | 'background') => {
-    await session.beginStroke('photo', channel === 'background', '#ffffff', channel).seal(Promise.resolve({
+test('legacy colour metadata is ignored without replacing a stroke or an acknowledged input', async () => {
+  for (const staged of [false, true]) {
+    const { session, journal } = await fixture()
+    await session.beginStroke('photo', true).seal(Promise.resolve({
       ...mark(0), tiles: [], coverage: { encoded: 'AAAAAAEA', unchanged: true },
     }))
-    await setImmediate()
-    return journal.at(-1)!.commands.at(-1)!.evidence!.sampleRevision
+    await waitFor(() => !!journal.at(-1)?.commands.length)
+    const saved = structuredClone(journal.at(-1)!)
+    session.dispose()
+    const { evidence, operationID } = saved.commands[0]!
+    const oldKey = evidence!.stageID
+    Object.assign(evidence!, { sampleRevision: '1', inputID: staged ? 'original' : undefined })
+    const stages: string[] = []
+    const protectedStrokes: unknown[] = []
+    const replay = await fixture({ saved, online: true, transport: {
+      stageEvidence: async (_, key) => { stages.push(key); return 'new' },
+      protectStroke: async (_, id, _created, proof) => {
+        protectedStrokes.push([id, proof.face, proof.readRevision, proof.encoded, proof.inputID, 'sampleRevision' in proof])
+      },
+    } })
+    await waitFor(() => !replay.session.hasUnsaved)
+    assert.equal(stages.length, staged ? 0 : 1)
+    assert.ok(!stages.includes(oldKey))
+    assert.deepEqual(protectedStrokes, [[operationID, 'mask', '1', 'AAAAAAEA', staged ? 'original' : 'new', false]])
+    replay.session.dispose()
   }
-  session.recordSample('background', '#ffffff', '1')
-  assert.equal(await stamp('foreground'), undefined)
-  assert.equal(await stamp('background'), '1')
-  session.swapSamples()
-  assert.equal(await stamp('background'), undefined)
-  assert.equal(await stamp('foreground'), '1')
-  session.clearSamples('foreground')
-  assert.equal(await stamp('foreground'), undefined)
-  session.recordSample('foreground', '#ffffff', '1')
-  session.clearSamples()
-  assert.equal(await stamp('foreground'), undefined)
-  session.dispose()
 })
 
 test('expiration retries at most once for a continuous replay, preserving a rejected draft', async () => {
