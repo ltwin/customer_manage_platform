@@ -1,0 +1,29 @@
+# 内置助手连续创作与工具按需发现
+
+各项以[验收单](verification/acceptance.md)的用例先建立回归，再验证实现。按组推进，记录实测与未覆盖项。原图像助手实验仅作反例。涉及付费的实测另行确认。
+
+## 1. P0-A 视觉上下文完整性与精准定位
+
+- [ ] 1.1 在 observations.go 与 visual_continuity_test.go 验证原步骤与实发网格可恢复。覆盖两种尺寸、同像素异位、伪造说明、旧步骤缺信息，明确定位范围（A02）。
+- [ ] 1.2 在 context.go、waiting.go、image_budget.go、image_position.go 实现请求副本与按实际容量配图。回放概览和局部，核对模型输入尺寸、位置、场景取景与降级、容量说明及实际落点（A02、A04、A05）。
+- [ ] 1.3 在 tool_registry.go、runtime.go 与 observations.go 接入仅内置可用的 recall_views，验证同看换组、单图限制、按原网格恢复与未知引用拒绝（A01）。
+- [ ] 1.4 在 execute.go、image_delivery.go、image_context.go 验证请求、派发复核与已读凭据隔离。以真实存储和本地模型边界复核首次详情、缺页、取消、失败和整组视觉回归（A01–A05）。
+
+## 2. P0-B 连续操作与恢复
+
+- [ ] 2.1 在 batch.go、runtime.go 和观察组装中区分写入与核对，验证多层批末只核对最终画面、主动检查和失败只补观察（B01）。
+- [ ] 2.2 在 steer.go、waiting.go 与 image_context.go 验证撤销、手修、插队与 I5 三种选区用途。保留最新决定，缺证据只影响依赖操作（B02、B03）。
+- [ ] 2.3 先验证纯同步工具中断，再在 checkpoint.go、execution.go、execute.go、control.go 分离原步骤、稳定兼容性与派发许可，验证不重复执行、未知结果与撤权（B04、B05）。
+- [ ] 2.4 在 instructions/base.md、运行控制与 AgentPanel.tsx 加入可操作的纠偏及未完成说明。复验原空转轨迹和有效反复观察，自动暂停保持关闭（B06）。
+
+## 3. P1-A 平台工具发现与 Skill 协作
+
+- [ ] 3.1 在 tool_discovery_test.go 先验证注册容量及内外目录隔离。在 tool_registry.go、catalog.go、tool_discovery.go 接入 search_tools，验证中文检索、版本、分页、编码上限与目录末项（C02、C05）。
+- [ ] 3.2 在 tool_selection.go、waiting.go、skill_runtime.go 与基础说明中按当前入口、发现结果和实际方法提供完整定义。验证常用直达与跨域调用，核对手选和途中加载的真实 Skill 资源（C01–C03）。
+- [ ] 3.3 在 execution.go、runtime.go、batch.go 验证隐藏能力、单项纠错和原子性。复验百项注册、并行搜索、外部契约与发现后的中断重放（C04、C05、B04）。
+
+## 4. P1-B 上下文与性能优化
+
+- [ ] 4.1 在 compaction.go、context.go 验证单次长运行和跨次对话，按已交付配对收缩，保留最新决定、待办、原文与观察取回路径（D01）。
+- [ ] 4.2 在 context_window.go 与请求组装各处统一实际计量，逐项压低容量并恢复，核对预算与请求一致（D02）。
+- [ ] 4.3 在隔离环境复验前序质量、全量与渐进披露对照和暂停边界。分别记录交付、质量、返工、时间与消耗。未满足安全恢复和零误拦条件时保持自动暂停关闭（D03、D04）。
