@@ -38,6 +38,10 @@ func TestGetImageSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	run = f.resume(run.ID)
+	prompt := requestText(s.request(1))
+	if strings.Contains(prompt, "共享选区默认限定生效范围") || !strings.Contains(prompt, "仅供定位") {
+		t.Fatal("selection hint must not imply a default editing restriction")
+	}
 	claim := func(tab string) *creativeimagedoc.ClaimedPage {
 		p, err := creativeimagedoc.ClaimPage(ctx, f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: tab, Kinds: []string{getImageSelectionTool, inspectImageTool}, Render: "paint-v1"})
 		if err != nil {
