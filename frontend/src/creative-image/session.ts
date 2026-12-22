@@ -71,7 +71,7 @@ export function rasterPublisher(account: string, documentID: string, pool: TileW
   }
 }
 
-// 发送前按独立快照上传。不会排入摄影师的命令队列或改变本地历史。
+// 按需上传独立选区快照。不会排入摄影师的命令队列或改变本地历史。
 export async function stageSharedSelection(
   draft: SharedSelection, pool: TileWorkerPool, operationID: string, createdAt: string, signal: AbortSignal,
   revision = draft.binding.revision,

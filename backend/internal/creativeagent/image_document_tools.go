@@ -17,12 +17,13 @@ import (
 )
 
 const (
-	readImageDocTool   = "read_image_doc"
-	editImageDocTool   = "edit_image_doc"
-	paintImageTool     = "paint_image"
-	transformImageTool = "transform_image_layer"
-	inspectImageTool   = "inspect_image"
-	exportImageTool    = "export_image"
+	readImageDocTool      = "read_image_doc"
+	editImageDocTool      = "edit_image_doc"
+	paintImageTool        = "paint_image"
+	transformImageTool    = "transform_image_layer"
+	getImageSelectionTool = "get_image_selection"
+	inspectImageTool      = "inspect_image"
+	exportImageTool       = "export_image"
 )
 
 type imageDocumentTool struct {
@@ -36,6 +37,7 @@ func imageDefinitions() []agentToolDefinition {
 		{Key: editImageDocTool, Version: 1, DisplayName: "编辑图像文档", EffectClass: "write", MaxImpact: 64},
 		{Key: paintImageTool, Version: 1, DisplayName: "分层绘画", EffectClass: "write", MaxImpact: 1},
 		{Key: transformImageTool, Version: 1, DisplayName: "自由变换", EffectClass: "write", MaxImpact: 1},
+		{Key: getImageSelectionTool, Version: 1, DisplayName: "获取精确选区", EffectClass: "read_only"},
 		{Key: inspectImageTool, Version: 1, DisplayName: "回看图像", EffectClass: "read_only"},
 		{Key: exportImageTool, Version: 1, DisplayName: "导出图像", EffectClass: "write", MaxImpact: 1},
 	}
@@ -65,7 +67,7 @@ func imageBackgroundKey(k string) bool {
 
 func imageDocumentKey(k string) bool {
 	switch k {
-	case readImageDocTool, editImageDocTool, paintImageTool, transformImageTool, inspectImageTool, exportImageTool:
+	case readImageDocTool, getImageSelectionTool, editImageDocTool, paintImageTool, transformImageTool, inspectImageTool, exportImageTool:
 		return true
 	}
 	return false
@@ -110,6 +112,13 @@ func (t *imageDocumentTool) Info(context.Context) (*schema.ToolInfo, error) {
 			p[key] = &schema.ParameterInfo{Type: schema.Number}
 		}
 		p["pivot"] = &schema.ParameterInfo{Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.Number}}
+	case getImageSelectionTool:
+		desc = "按需获取创作者发送消息时的精确选区，保留软边，不改原图。先 read_image_doc 读取目标层，每轮成功获取一次。编辑器会载入原始覆盖度，可用 edit_image_doc 单独 select(shape=shared,input_id=$shared) 重置并测量。需要查看轮廓时再用可用的 inspect_image(view=selection)。"
+		p["layer_id"] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: "来自 detail_ids 的目标图层"}
+		p["face"] = imageChoices("image mask")
+		p["face"].Desc = "默认 image，操作已有图层蒙版时用 mask"
+		p["usage"] = imageChoices("reference limited")
+		p["usage"].Desc = "默认 reference，可用于观察、反选或取样。只改选区、局部调色时用 limited，本轮不可扩大范围，单独新增顶层调整层可自动附加选区蒙版"
 	case inspectImageTool:
 		desc = "按画幅内的矩形回看合成、图层或蒙版。"
 		p["view"] = &schema.ParameterInfo{Type: schema.String, Enum: []string{"composite", "layer", "mask"}}
@@ -154,6 +163,13 @@ func (t *imageDocumentTool) schemaForCheckpoint(desc string, p imageFields) stri
 		if t.name == editImageDocTool && t.h != nil && t.h.service != nil && t.h.service.imagePages == nil {
 			desc = structureOnlySchema(p)
 		}
+	}
+	if t.name == inspectImageTool && (t.h == nil || t.h.selectionTools()) {
+		p["view"].Enum = append(p["view"].Enum, "selection")
+		p["view"].Desc += "，selection 在合成图上用红色覆盖已获取选区之外的区域，省略 layer_id、measure 和 align_to"
+	}
+	if t.h != nil && t.h.materialTools && t.h.selectionTools() {
+		desc = describeImageMaterials(t.name, desc, p)
 	}
 	if imageBackgroundKey(t.name) {
 		desc = t.h.offerBackground(desc, p)
@@ -212,7 +228,10 @@ func imageRefusal(name string, err error) error {
 	var rect *creativeimagedoc.InspectRectError
 	var field *creativeops.FieldError
 	var public creativeops.Public
+	var item *creativeimagedoc.MaterialError
 	switch {
+	case errors.As(err, &item):
+		return imageRefusalPayload(map[string]any{"success": false, "code": "image_material_invalid", "details": map[string]int{"entry_index": item.Index}, "message": item.Error() + "，本次没有写入任何素材。保留选择，核对该项后再提交。"})
 	case errors.As(err, &field) && (field.Reason == "invalid_adjustment" || field.Reason == "invalid_brush_size"):
 		return imageRefusalPayload(map[string]any{"success": false, "code": field.Reason, "field": field.Field(), "message": field.Message + "。整批未写入"})
 	case errors.As(err, &conflict):
@@ -268,6 +287,10 @@ func (h *runtimeHandler) readImageDocument(ctx context.Context, s creativeimaged
 		if err := tx.RequireCreativeMediaRead(ctx); err != nil {
 			return err
 		}
+		in.Library = libraryOpen(consent, h.isLibraryEnabled())
+		if in.Materials != nil && !h.materialTools {
+			return errReadRefused
+		}
 		preview := in.Preview && h.held.Model.Capability.ImageInput && h.service.images != nil && consentHas(consent, "image_preview")
 		out, err = creativeimagedoc.ReadForAgentInTx(ctx, tx, s, in, preview, h.service.limits.ToolResultBytes-1024)
 		return err
@@ -302,6 +325,7 @@ func (h *runtimeHandler) editImageDocument(ctx context.Context, s creativeimaged
 			if err := h.service.admitImageDispatchInTx(ctx, tx, h.held, consent); err != nil {
 				return creativeops.Outcome{}, err
 			}
+			in.Library = libraryOpen(consent, h.isLibraryEnabled())
 			out, err := creativeimagedoc.AgentEditInTx(ctx, tx, s, in)
 			if err != nil {
 				return creativeops.Outcome{}, err

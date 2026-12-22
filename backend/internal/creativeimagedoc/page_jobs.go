@@ -125,7 +125,10 @@ func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, ki
 	}
 	until := now.Add(10 * time.Minute)
 	j.SelectionDigest = digest(j.Selection)
-	if j.Kind != "inspect_image" {
+	if j.Kind == selectionTool {
+		until = now.Add(90 * time.Second)
+	}
+	if !j.readOnly() {
 		if err = StartRunStepInTx(ctx, tx, s, j.Touched); err != nil {
 			return PageReceipt{}, err
 		}
@@ -162,6 +165,11 @@ func (j *pageJob) prepare(ctx context.Context, tx store.TxAccountScope) (string,
 		return "", err
 	}
 	switch j.Kind {
+	case selectionTool:
+		if cur.Revision != j.Revision {
+			return "", ErrResolutionStale
+		}
+		j.PagePlan, err = prepareSelection(ctx, tx, j.PageRequest)
 	case "paint_image":
 		if err = j.loadLayout(ctx, tx); err == nil {
 			j.PagePlan, err = preparePaint(j.PageRequest)
@@ -183,7 +191,7 @@ func (j *pageJob) prepare(ctx context.Context, tx store.TxAccountScope) (string,
 	if j.Approval != "" && cur.Revision != j.Revision {
 		return "", ErrResolutionStale
 	}
-	if j.Kind == "inspect_image" {
+	if j.readOnly() {
 		return project, nil
 	}
 	if err = RejectConflictBypassInTx(ctx, tx, j.RunStep); err != nil {

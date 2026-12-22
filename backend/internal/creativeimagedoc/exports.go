@@ -34,7 +34,7 @@ func Preview(ctx context.Context, scope store.AccountScope, c creativeops.Comman
 		if cur.Document.TrashedAt != nil || in.Revision < 1 || int64(in.Revision) > cur.Revision {
 			return creativeops.Outcome{}, creativeops.ErrValidation
 		}
-		if limitedReader(ctx) {
+		if v, ok := ctx.Value(readerKey{}).(readerVersion); ok && v < compositeReader {
 			source, err := creativedocument.ReadAtInTx(ctx, tx, in.DocumentID, TypeKey, int64(in.Revision))
 			if err != nil {
 				return creativeops.Outcome{}, err

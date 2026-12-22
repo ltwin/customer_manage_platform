@@ -159,6 +159,15 @@ func agentRunDecision(ctx context.Context, tx store.TxAccountScope, s RunStep, i
 		return out, err
 	}
 	action := strings.TrimSuffix(v.Op, "_run")
+	if !p.onlyMaterialKeys(v.Keys) {
+		sel, readErr := AgentSelectionInTx(ctx, tx, s.RunID)
+		if readErr != nil {
+			return out, readErr
+		}
+		if sel != nil && sel.Usage == "limited" {
+			return out, store.ErrCreativeAccessDenied
+		}
+	}
 	if in.ResolutionID == "" {
 		return p.requestDecision(ctx, tx, s, in, v, action)
 	}

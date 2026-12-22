@@ -12,13 +12,15 @@ import (
 )
 
 type AgentReadRequest struct {
-	Doc          string   `json:"document_id"`
-	Preview      bool     `json:"include_preview"`
-	IDs          []string `json:"layer_ids"`
-	After        string   `json:"after_event,omitempty"`
-	Run          string   `json:"changes_run_id,omitempty"`
-	Cursor       string   `json:"cursor,omitempty"`
-	ResolutionID string   `json:"resolution_id,omitempty"`
+	Materials    *MaterialQuery `json:"materials,omitempty"`
+	Library      bool           `json:"-"`
+	Doc          string         `json:"document_id"`
+	Preview      bool           `json:"include_preview"`
+	IDs          []string       `json:"layer_ids"`
+	After        string         `json:"after_event,omitempty"`
+	Run          string         `json:"changes_run_id,omitempty"`
+	Cursor       string         `json:"cursor,omitempty"`
+	ResolutionID string         `json:"resolution_id,omitempty"`
 }
 
 type AgentCollaboration struct {
@@ -199,7 +201,14 @@ func (out *AgentRead) recordDeliveryOffer(ctx context.Context, tx store.TxAccoun
 	if out.AgentLedger != nil {
 		plan, token, entries = &out.PlanID, &out.Token, &out.Count
 	}
-	return tx.Insert(ctx, "creative_image_agent_reads", []string{"run_id", "step_id", "document_id", "revision", "event_seq", "layer_ids", "preview_content_revision_id", "next_event", "projection_digest", "resolution_id", "plan_id", "entries_read", "read_token"}, run, step, out.DocumentID, int64(out.Revision), seq, out.DetailIDs, preview, next, ImageProjectionDigest(result), out.ResolutionID, plan, entries, token)
+	var materialRead []byte
+	if out.Materials != nil {
+		materialRead, err = json.Marshal(out.Materials.evidence(preview))
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Insert(ctx, "creative_image_agent_reads", []string{"material_read", "run_id", "step_id", "document_id", "revision", "event_seq", "layer_ids", "preview_content_revision_id", "next_event", "projection_digest", "resolution_id", "plan_id", "entries_read", "read_token"}, materialRead, run, step, out.DocumentID, int64(out.Revision), seq, out.DetailIDs, preview, next, ImageProjectionDigest(result), out.ResolutionID, plan, entries, token)
 }
 
 func CheckAgentEventHeadInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, seq int64) error {

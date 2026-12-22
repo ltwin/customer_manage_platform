@@ -102,3 +102,11 @@ test('原图测量保留局部偏移、跨条带、羽化权重和空蒙版', as
   })
   assert.deepEqual(await measureInspection(area,read,true),{empty:true})
 })
+
+test('选区回看仅在选区外叠红，保留羽化和透明像素', async () => {
+  const { selectionOverlay } = await import('../src/creative-image/host/inspection.ts')
+  const raw = async () => Uint8Array.from([5, 20, 255, 255, 0, 0, 0, 255, 0, 0, 0, 0])
+  const mask = async () => Uint8Array.from([255, 255, 255, 255, 127, 127, 127, 255, 0, 0, 0, 255])
+  const band = await selectionOverlay(raw, mask)(0, 1)
+  assert.deepEqual([...band], [5, 20, 255, 255, 64, 0, 0, 255, 255, 0, 0, 128])
+})

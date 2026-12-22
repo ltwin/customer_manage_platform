@@ -70,6 +70,18 @@ func pageHistory(ctx context.Context, tx store.TxAccountScope, p PageRequest) (p
 	return out, nil
 }
 
+// Observing an outline doesn't install an active tool selection. Only a
+// specific select(shared) command or an explicit persistent limit uses it.
+func selectsShared(ops []json.RawMessage) bool {
+	for _, raw := range ops {
+		var op struct{ Op, Shape string }
+		if json.Unmarshal(raw, &op) == nil && op.Op == "select" && op.Shape == "shared" {
+			return true
+		}
+	}
+	return false
+}
+
 func hasPageSelection(ops []json.RawMessage) bool {
 	for _, raw := range ops {
 		var o pageOp
@@ -151,6 +163,9 @@ func preparePageEdit(ctx context.Context, tx store.TxAccountScope, p PageRequest
 
 func (c *agentCompiler) preparePageOps(ctx context.Context, tx store.TxAccountScope, p PageRequest, input pageEditInput, ops []json.RawMessage) (PagePlan, error) {
 	var out PagePlan
+	if s := p.Selection; s != nil && s.Usage == "reference" && !selectsShared(input.History) && !selectsShared(ops) {
+		p.Selection = nil
+	}
 	if s := p.Selection; s != nil {
 		if err := c.checkShared(p, *s); err != nil {
 			return out, err

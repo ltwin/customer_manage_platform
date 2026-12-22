@@ -11,6 +11,7 @@ import (
 )
 
 type AgentRead struct {
+	Materials *AgentMaterialPage `json:"materials,omitempty"`
 	AgentCollaboration
 	paint           map[paintAddress]PaintDetail
 	SourceNodeID    string                `json:"source_node_id,omitempty"`
@@ -221,6 +222,9 @@ func ReadForAgentInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, i
 	if err = out.collaboration(ctx, tx, s, cur, in, seq, limit); err != nil {
 		return out, err
 	}
+	if in.Materials != nil {
+		return out.projectMaterials(ctx, tx, s, cur, d, in, preview, limit)
+	}
 	if err = out.changes(ctx, tx, s.RunID); err != nil {
 		return out, err
 	}
@@ -231,7 +235,7 @@ func ReadForAgentInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, i
 			return out, err
 		}
 		if err == nil {
-			r, behind := creativeops.Revision(rev), rev < cur.Revision
+			r, behind := creativeops.Revision(rev), rev < pictureRevision(cur.Revision, cur.UnitRevs)
 			out.PreviewRevision = &r
 			out.PreviewBehind = &behind
 		}

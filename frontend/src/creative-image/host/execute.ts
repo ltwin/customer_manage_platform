@@ -5,12 +5,14 @@ import { batchGetImageManifests, decodeRunImage, issueImageTileTickets, readImag
 import { ImageCompositor } from '../engine/compositor.ts'
 import { acquireSharedImageGpuDevice, releaseSharedImageGpuDevice } from '../engine/device.ts'
 import { readPerformanceMode } from '../engine/profile.ts'
-import { rasterPublisher } from '../session.ts'
+import { readSelectionSnapshot } from '../../creative-canvas/editor/selectionSnapshots.ts'
+import { SharedSelection } from '../state/editRegion.ts'
+import { rasterPublisher, stageSharedSelection } from '../session.ts'
 import { collectManifestRootIDs, type ImageOperation } from '../state/apply.ts'
 import type { DecodedTileSlice } from '../state/imageDecode.ts'
 import { localRaster, patchRaster, mapPixelRoots, localRoots, tileBytes, type LocalRaster, type ImportSource } from '../state/localPixels.ts'
 import { TileWorkerPool } from '../workers/pool.ts'
-import { check, object, str } from './input.ts'
+import { check, face, object, str } from './input.ts'
 import { pause, type ImageJob } from './jobs.ts'
 import { stagePreview } from './preview.ts'
 import { toCompositorScene } from '../engine/renderEdits.ts'
@@ -87,6 +89,28 @@ function isImage(image: unknown): image is components['schemas']['CreativeImageS
     'canvas' in image && !!image.canvas
 }
 
+// The original tab is the only source for this job. A changed live selection
+// must never be substituted, even if it has exactly the same bounding box.
+async function fetchSelection(account: string, job: ImageJob, state: ImageState, signal: AbortSignal) {
+  const p = job.input
+  const sessionID = str(p.selection_snapshot)
+  const source = { account, document: job.document_id, revision: job.revision,
+    canvasID: job.canvas_id, nodeID: str(p.document_node_id) }
+  const selection = readSelectionSnapshot(sessionID, { ...source,
+    revision: p.selection_revision === undefined ? source.revision : str(p.selection_revision) })
+  check(selection?.max && (p.usage === 'reference' || p.usage === 'limited'))
+  const draft = new SharedSelection({ ...source, sessionID, layerID: str(p.layer_id), face: face(p.face) },
+    state, selection, p.usage)
+  const pool = new TileWorkerPool(2)
+  try {
+    const result = await stageSharedSelection(draft, pool, crypto.randomUUID(), new Date().toISOString(), signal)
+    return { input_id: result.input_id }
+  } finally {
+    pool.dispose()
+    draft.remove()
+  }
+}
+
 // The immutable revision is the only source. No access to viewport drafts,
 // selection, OPFS outbox, private history or the user's unsaved layers.
 export async function executeJob(account: string, canvas: string, job: ImageJob, parent: AbortSignal,
@@ -102,6 +126,7 @@ export async function executeJob(account: string, canvas: string, job: ImageJob,
   const view = await readImageRevision(job.document_id, job.revision, undefined, signal)
   check(view.revision === job.revision && isImage(view.view.image))
   const state = decodeRunImage(view.view.image)
+  if (job.kind === 'get_image_selection') return fetchSelection(account, job, state, signal)
   const roots = collectManifestRootIDs(state)
   if (job.input.selection) roots.add(str(object(job.input.selection).manifest_root_id))
   await ready()

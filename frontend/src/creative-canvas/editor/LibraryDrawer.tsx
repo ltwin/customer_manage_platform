@@ -4,6 +4,7 @@ import { Maximize, Minimize, PanelLeftClose, X } from 'lucide-react'
 import * as api from './api.ts'
 import CanvasContextMenu, { type CanvasMenuItem } from './CanvasContextMenu.tsx'
 import { kindLabel, type Catalog } from './libraryState.ts'
+import { imageReference, startImageDrag } from './imageTransfer.ts'
 import { isCanvasAsset } from './assetPlacement.ts'
 import AssetViewer from '../viewer/AssetViewer.tsx'
 import AssetBrowser from '../assets/AssetBrowser.tsx'
@@ -315,6 +316,9 @@ export default function LibraryDrawer({
       list.map((x) => x.id).join(','),
     )
     e.dataTransfer.effectAllowed = 'copy'
+    if (list.every(a => a.kind === 'image')) {
+      startImageDrag(e, list.map(a => imageReference(a.content_revision_id, a.title, a.content)))
+    }
     if (list.length > 1) {
       const ghost = document.createElement('div')
       ghost.className = 'cl-drag-ghost'

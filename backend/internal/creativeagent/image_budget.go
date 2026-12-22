@@ -31,11 +31,12 @@ func retainDocumentPreviews(messages []*schema.Message, names map[string]string)
 			continue
 		}
 		var v struct {
-			Doc      string `json:"document_id"`
-			ID       string `json:"preview_content_revision_id"`
-			Rendered string `json:"preview_revision"`
+			Doc       string          `json:"document_id"`
+			ID        string          `json:"preview_content_revision_id"`
+			Rendered  string          `json:"preview_revision"`
+			Materials json.RawMessage `json:"materials"`
 		}
-		if json.Unmarshal([]byte(m.Content), &v) != nil || v.Doc == "" || v.ID == "" {
+		if json.Unmarshal([]byte(m.Content), &v) != nil || len(v.Materials) > 0 || v.Doc == "" || v.ID == "" {
 			continue
 		}
 		rev, err := strconv.ParseInt(v.Rendered, 10, 64)

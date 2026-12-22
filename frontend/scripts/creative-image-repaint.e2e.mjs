@@ -97,7 +97,7 @@ try {
   }
   const first = await getFrame()
   assert.equal(reads.length,2)
-  assert.ok(reads.every(r=>r.image_render==='paint-v1' && r.revision==='5' && r.layer_id==='tone'))
+  assert.ok(reads.every(r=>r.image_render==='composite-v1' && r.revision==='5' && r.layer_id==='tone'))
   assert.equal(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth),true)
   const change = async value => {
     await dialog.getByRole('spinbutton',{name:'gain'}).fill(value)

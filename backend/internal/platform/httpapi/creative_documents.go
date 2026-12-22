@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/oapi-codegen/nullable"
 
+	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
 	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
 	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 	"github.com/samson/customer-manage-platform/backend/internal/creativescene"
@@ -245,7 +246,30 @@ func abortFieldError(c *gin.Context, status int, code, message string, err error
 	abortErrorWithTypedDetails(c, status, code, message, details)
 }
 
+func materialEntryError(c *gin.Context, e *creativeimagedoc.MaterialError) bool {
+	status, code := 400, CodeValidationFailed
+	switch {
+	case errors.Is(e, creativecontent.ErrUsageDenied):
+		status, code = 403, "creative_usage_denied"
+	case errors.Is(e, creativecontent.ErrNotFound):
+		status, code = 404, CodeNotFound
+	case !errors.Is(e, creativeops.ErrValidation):
+		return false
+	}
+	var details ErrorDetails
+	if err := details.FromCreativeImageMaterialEntryDetails(CreativeImageMaterialEntryDetails{EntryIndex: e.Index}); err != nil {
+		abortError(c, 500, CodeInternal, "内部错误")
+	} else {
+		abortErrorWithTypedDetails(c, status, code, e.Error()+"，请重新选择", details)
+	}
+	return true
+}
+
 func creativeDocumentError(c *gin.Context, err error) bool {
+	var entry *creativeimagedoc.MaterialError
+	if errors.As(err, &entry) && materialEntryError(c, entry) {
+		return true
+	}
 	var conflict *creativedocument.ConflictError
 	var limit *creativedocument.LimitError
 	var empty *creativescene.SlotEmptyError

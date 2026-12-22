@@ -14,6 +14,17 @@ import type { CanvasNode } from '../../creative-canvas/editor/api.ts'
 
 export const MAX_IMAGE_LAYERS = 512
 
+/** Keep the actual revision of a pending or published picture across material edits. */
+export function pictureRevision(doc: { revision: string; unit_revs: Record<string, string> }) {
+  const units = doc.unit_revs
+  if (units['cg:materials'] !== doc.revision || !units.layers || !units.canvas) return doc.revision
+  let latest = 1n
+  for (const [unit, rev] of Object.entries(units)) {
+    if (unit !== 'cg:materials' && BigInt(rev) > latest) latest = BigInt(rev)
+  }
+  return String(latest)
+}
+
 // Reserve 4 KiB per ordinary layer and for the wrapper. A 24-bit LUT
 // entry adds up to eight ASCII digits plus a comma. Only serialize near
 // the limit, keeping ordinary pen and mask gestures on the cheap path.
@@ -26,7 +37,9 @@ export function assertImageCapacity(state: ImageState): void {
   if (bound <= 512 * 1024) return
   // Match the server's payload wrapper, omitted false flags, HTML escaping
   // and 67-byte published roots in place of the shorter local raster IDs.
-  const raw = JSON.stringify({ layered_image: state }, (key, value: unknown) => {
+  const native = { ...state }
+  delete native.composition
+  const raw = JSON.stringify({ layered_image: native }, (key, value: unknown) => {
     if (value === false && (key === 'locked_transparency' || key === 'locked_pixels' || key === 'clipped'))
       return undefined
     if (key === 'manifest_root_id' && typeof value === 'string' && value.startsWith('local-'))
@@ -104,6 +117,8 @@ export function cloneImageState(state: ImageState): ImageState {
     schema_version: 1,
     canvas: { ...state.canvas },
     source_origin: state.source_origin ? { ...state.source_origin } : undefined,
+    // Shared immutable directory. Never duplicate a directory per brush stroke.
+    ...(state.composition && { composition: state.composition }),
     layers: state.layers.map(cloneLayer),
   }
 }
@@ -445,7 +460,18 @@ export function applyUnitViewPatch(
   removedUnits: readonly string[],
   imageUnits: Readonly<Record<string, unknown>>,
 ): ImageState {
+  if (removedUnits.includes('cg:materials')) throw new Error('工程素材需要完整刷新')
+  let composition = base.composition
+  if ('cg:materials' in imageUnits) {
+    const materials = imageUnits['cg:materials']
+    if (!composition || !materials || typeof materials !== 'object' || Array.isArray(materials)) {
+      throw new Error('工程素材需要完整刷新')
+    }
+    composition = { version: 1, materials: materials as NonNullable<ImageState['composition']>['materials'] }
+    if (removedUnits.length === 0 && Object.keys(imageUnits).length === 1) return { ...base, composition }
+  }
   const next = cloneImageState(base)
+  if (composition) next.composition = composition
   const byID = new Map<string, ImageLayer>(next.layers.map((l) => [l.id, l]))
 
   // 1. Apply removed_units first (layers and masks).

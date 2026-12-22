@@ -1821,3 +1821,16 @@
   margin: 0;
   color: var(--fg);
 }
+
+/* Dropping inserts a draft reference. The existing send action still applies. */
+:root[data-dragging-image] .cc-agent-panel[data-can-reference] .cc-agent-compose {
+  outline: 1px dashed var(--sub); outline-offset: -5px;
+}
+:root[data-dragging-image] .cc-agent-panel[data-can-reference]::after {
+  content: '松开引用到助手草稿';
+  position: absolute; z-index: 5; left: 50%; bottom: 88px; transform: translateX(-50%);
+  white-space: nowrap; pointer-events: none; padding: 8px 15px; border-radius: 9px; background: var(--elevated);
+  box-shadow: 0 3px 16px #0003, inset 0 0 0 1px var(--rim-strong); font-size: 13px; color: var(--ink-strong);
+}
+:root[data-dragging-image] .cc-agent-panel[data-image-over]::after { color: var(--panel); background: var(--ink-strong); }
+:root[data-dragging-image] .cc-agent-panel[data-image-over] .cc-agent-compose { outline: 2px solid var(--ink-strong); }

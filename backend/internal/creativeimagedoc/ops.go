@@ -839,17 +839,38 @@ func runOps(ctx context.Context, cur creativedocument.Current, ops []json.RawMes
 	return d, slices.Sorted(maps.Keys(b.checks)), b.changes, nil
 }
 func (imageType) Touched(ctx context.Context, tx store.TxAccountScope, cur creativedocument.Current, actor creativedocument.Actor, ops []json.RawMessage) ([]string, error) {
+	if materialOp(ops) {
+		if v, http := ctx.Value(readerKey{}).(readerVersion); http && v < compositeReader {
+			return nil, ErrReaderUpgrade
+		}
+		if !MaterialsEnabled() {
+			return nil, creativeops.ErrToolUnavailable
+		}
+		return []string{MaterialUnit}, nil
+	}
 	if isRepaint(ops) {
 		_, u, _, err := runRepaint(ctx, tx, cur, actor, ops, false)
 		return u, err
 	}
 	_, u, _, err := runOps(ctx, cur, ops)
+	// The caller only supplies expected values. The trusted compiler, not an
+	// arbitrary extra expected key, decides what this operation actually sampled.
+	if reads, ok := ctx.Value(pageReadsKey{}).([]string); ok && err == nil {
+		for _, unit := range reads {
+			if unit != MaterialUnit && !slices.Contains(u, unit) {
+				u = append(u, unit)
+			}
+		}
+	}
 	return u, err
 }
-func (imageType) Apply(ctx context.Context, tx store.TxAccountScope, cur creativedocument.Current, actor creativedocument.Actor, _ creativedocument.Retain, ops []json.RawMessage) (creativedocument.Snapshot, creativedocument.Changes, error) {
+func (imageType) Apply(ctx context.Context, tx store.TxAccountScope, cur creativedocument.Current, actor creativedocument.Actor, retain creativedocument.Retain, ops []json.RawMessage) (creativedocument.Snapshot, creativedocument.Changes, error) {
 	var d DocumentState
 	var c creativedocument.Changes
 	var err error
+	if materialOp(ops) {
+		return applyMaterials(ctx, tx, cur, ops[0])
+	}
 	if isRepaint(ops) {
 		d, _, c, err = runRepaint(ctx, tx, cur, actor, ops, true)
 	} else {
@@ -858,7 +879,11 @@ func (imageType) Apply(ctx context.Context, tx store.TxAccountScope, cur creativ
 	if err != nil {
 		return creativedocument.Snapshot{}, c, err
 	}
-	s, err := d.snapshot()
+	if r, ok := ctx.Value(decisionKey{}).(decisionImage); ok && r.materials != nil && cur.Document.ID == r.doc && cur.Revision == r.at && slices.Contains(c.Changed, MaterialUnit) {
+		s, err := r.restoreDirectory(ctx, tx, cur, retain)
+		return s, c, err
+	}
+	s, err := d.nativeSnapshot(cur)
 	return s, c, err
 }
 
@@ -1030,14 +1055,23 @@ func restoreImageUnits(old, cur creativedocument.Current, units []string, resize
 	return before, touched, c, before.validateTransition(previous)
 }
 func (imageType) RestoreTouched(_ context.Context, _ store.TxAccountScope, old, cur creativedocument.Current, units []string) ([]string, error) {
+	if slices.Contains(units, MaterialUnit) {
+		if len(units) != 1 {
+			return nil, creativeops.ErrValidation
+		}
+		return []string{MaterialUnit}, nil
+	}
 	_, u, _, err := restoreUnits(old, cur, units)
 	return u, err
 }
-func (imageType) RestoreUnits(_ context.Context, _ store.TxAccountScope, old, cur creativedocument.Current, _ creativedocument.Retain, units []string) (creativedocument.Snapshot, creativedocument.Changes, error) {
+func (imageType) RestoreUnits(ctx context.Context, tx store.TxAccountScope, old, cur creativedocument.Current, _ creativedocument.Retain, units []string) (creativedocument.Snapshot, creativedocument.Changes, error) {
+	if slices.Equal(units, []string{MaterialUnit}) {
+		return restoreMaterials(ctx, tx, old, cur)
+	}
 	d, _, c, err := restoreUnits(old, cur, units)
 	if err != nil {
 		return creativedocument.Snapshot{}, c, err
 	}
-	s, err := d.snapshot()
+	s, err := d.nativeSnapshot(cur)
 	return s, c, err
 }

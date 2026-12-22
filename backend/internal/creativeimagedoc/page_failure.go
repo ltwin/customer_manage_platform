@@ -26,6 +26,9 @@ var paintHints = map[string]string{
 
 func renderFailure(kind string, failure *PageFailure) map[string]any {
 	out := map[string]any{"message": "图像处理未完成，请稍后重试"}
+	if kind == selectionTool {
+		return map[string]any{"message": "发送时的选区已不可用。请让创作者保持原页面打开并重新发送，不要用外接矩形代替选区。"}
+	}
 	if kind != "paint_image" && kind != "edit_image_doc" {
 		return out
 	}

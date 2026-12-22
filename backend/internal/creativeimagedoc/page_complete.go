@@ -330,7 +330,7 @@ func (j *pageJob) adopt(ctx context.Context, tx store.TxAccountScope, result jso
 	if err != nil {
 		return nil, err
 	}
-	if j.Kind != "inspect_image" {
+	if !j.readOnly() {
 		result, err = j.prepareWrite(ctx, tx, cur, result, forward)
 		if err != nil {
 			return nil, err
@@ -338,6 +338,11 @@ func (j *pageJob) adopt(ctx context.Context, tx store.TxAccountScope, result jso
 	}
 	var out any
 	switch j.Kind {
+	case selectionTool:
+		if cur.Revision != j.Revision {
+			return nil, ErrResolutionStale
+		}
+		return j.adoptSelection(ctx, tx, result)
 	case "paint_image":
 		out, err = adoptPaint(ctx, tx, j.PageRequest, j.PagePlan, cur, result)
 	case "edit_image_doc", "transform_image_layer":
@@ -399,7 +404,7 @@ func (j *pageJob) finish(ctx context.Context, tx store.TxAccountScope, state str
 // Preserve the document notification. Wake hosts on other canvases only
 // when a queued writer could have been blocked by this job.
 func (j *pageJob) notifyCompletion(ctx context.Context, tx store.TxAccountScope) error {
-	if err := tx.NotifyImageChange(ctx, j.DocumentID); err != nil || j.Kind == "inspect_image" {
+	if err := tx.NotifyImageChange(ctx, j.DocumentID); err != nil || j.readOnly() {
 		return err
 	}
 	waiting, err := tx.Exists(ctx, imageJobs, "document_id=$2 AND state='queued' AND kind<>'inspect_image' AND deadline_at>clock_timestamp()", j.DocumentID)

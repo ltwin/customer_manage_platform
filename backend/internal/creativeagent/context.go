@@ -616,12 +616,16 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			case renderViewTool:
 				label = "（render_view 截图）"
 			case readImageDocTool:
-				label = "（文档概览可能经过压缩，请按 preview_revision 判断版本。需要核对局部细节时使用可用的 inspect_image。）"
+				if strings.Contains(message.Content, `"materials":`) {
+					label = "（工程素材预览，仅供本次对照，画面本身未修改。）"
+				} else {
+					label = "（文档概览可能经过压缩，请按 preview_revision 判断版本。需要核对局部细节时使用可用的 inspect_image。）"
+				}
 			case inspectImageTool:
 				label = "（inspect_image 指定范围回看）"
 			}
 			if imageReadResult(toolName) {
-				if !h.prePositionSchemas {
+				if !h.prePositionSchemas && !strings.Contains(message.Content, `"materials":`) {
 					label += positionLabel(message.Content, handle)
 				}
 				boundImages = append(boundImages, id)

@@ -26,6 +26,7 @@ try {
   page.on('pageerror', error => { throw error })
   page.setDefaultTimeout(12000)
   const runs = [], decisions = [], inputs = [], masks = []
+  const selectionFetched = Promise.withResolvers()
   const doc = {
     id: 'doc', type_key: 'layered_image', title: '草稿', revision: '1',
     unit_revs: { layers: '1', canvas: '1', meta: '1' },
@@ -38,11 +39,12 @@ try {
     const pixels = Uint8Array.from({ length: 256 * 256 * 4 }, (_, i) => i % 4 === 3 ? 255 : fill)
     return route.fulfill({ contentType: 'application/octet-stream', body: Buffer.from(encodeLti1Sync(pixels, 256, 256, 'rgba8')) })
   })
-  await page.route('**/api/v1/**', route => {
+  await page.route('**/api/v1/**', async route => {
     const req = route.request(), path = new URL(req.url()).pathname
     const send = json => route.fulfill({ json })
     if (path.endsWith('/image-jobs')) return send({ jobs: [] })
     if (path.endsWith('/image-jobs/claim')) return send({ job: null })
+    if (path.endsWith('/documents/doc/revisions/1')) return send({ revision: '1', view: { image: doc.image } })
     if (path.endsWith('/documents/doc')) return send(doc)
     if (path.endsWith('/documents/other')) return send({
       ...doc, id: 'other', title: '参考稿', image: { ...doc.image, layers: [
@@ -80,9 +82,14 @@ try {
       inputs.push(req.postDataJSON().payload)
       return send({ input_id: 'share', expires_at: '2099-01-01T00:00:00Z' })
     }
+    if (path.endsWith('/assets')) return send({ items: [{
+      id: 'ca_asset', title:'光效参考', description:'', kind:'image', content_revision_id:'ccrv_flare',
+      content:{ kind:'image', id:'ccrv_flare', media:[] },
+    }] })
+    if (path.includes('/content-revisions/')) return send({ kind:'image', id:path.split('/').at(-1), media:[] })
     if (path.endsWith('/agent/catalog')) return send({
       limits: { attachments: 10, image_preview_count: 8, auto_compact_percent: 80 },
-      skills: [], models: [{ model_key: 'text', display_name: '文字模型', available: true, capability: { image_input: false } }],
+      skills: [], models: [{ model_key: 'text', display_name: '文字模型', available: true, capability: { image_input: !!doc.enableVision } }],
     })
     if (path.endsWith('/conversations')) return send({ items: [{ id: 'c', title: '底图' }] })
     if (path.endsWith('/egress-consent')) return send({
@@ -91,6 +98,7 @@ try {
     })
     if (path.endsWith('/runs') && req.method() === 'POST') {
       runs.push(req.postDataJSON().payload)
+      if (runs.length === 2) await selectionFetched.promise
       return route.fulfill({ status: 422, json: { error: { code: 'validation_failed', message: '测试拒绝' } } })
     }
     if (path.endsWith('/image-resolutions/res/decisions') || path.endsWith('/image-resolutions/merge/decisions')) {
@@ -128,7 +136,7 @@ try {
     root.render(React.createElement(Fixture))
     window.blockSave = () => {
       const original = composer.getState().editor
-      composer.setState({ editor: { ...original, prepare: (_, signal) => new Promise((_, fail) => {
+      composer.setState({ editor: { ...original, prepare: signal => new Promise((_, fail) => {
         signal.addEventListener('abort', () => fail(signal.reason), { once: true })
       }) } })
       window.unblock = () => composer.setState({ editor: original })
@@ -181,27 +189,41 @@ try {
   await page.mouse.down()
   await page.mouse.move(rect.x + rect.width * 0.65, rect.y + rect.height * 0.61, { steps: 5 })
   await page.mouse.up()
-  await click('共享选区')
-  await click('灰度')
-  const limited = page.getByRole('checkbox', { name: '仅限选区' })
-  assert.equal(await limited.isChecked(), true)
-  await click('移除')
-  await click('共享选区')
-  await page.locator('.cc-image-viewport').focus()
-  await page.keyboard.press('Control+d')
+  const ants = page.locator('.cc-image-ants[data-max-coverage="255"]')
+  await ants.waitFor()
+  assert.equal(await page.getByRole('button', { name: '共享选区' }).count(), 0)
   await editor.click()
   await page.keyboard.type('只调我选中的部分')
-  assert.equal(inputs.length + masks.length, 0)
-  if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: process.env.SCREENSHOT_DIR + '/image-composer.png' })
+  const request = page.waitForRequest(r => r.url().endsWith('/runs') && r.method() === 'POST')
   await click('发送')
-  await page.getByRole('alert').waitFor()
+  const sent = (await request).postDataJSON().payload.image_context
+  assert.ok(sent.selection_bounds && sent.selection_snapshot && !sent.selection_input_id)
+  assert.equal(inputs.length + masks.length, 0)
+  await page.locator('.cc-image-viewport').focus()
+  await page.keyboard.press('Control+d')
+  await ants.waitFor({ state: 'hidden' })
+  const fetched = await page.evaluate(async key => {
+    const { executeJob } = await import('/src/creative-image/host/execute.ts')
+    const { readSelectionSnapshot, selectionPage } = await import('/src/creative-canvas/editor/selectionSnapshots.ts')
+    const scope = { account: 'local', document: 'doc', canvasID: 'canvas', nodeID: 'node', revision: '1' }
+    if (!key.startsWith(selectionPage + ':') || readSelectionSnapshot(key, { ...scope, revision: '2' }) ||
+        readSelectionSnapshot(key, { ...scope, document: 'other' }) || readSelectionSnapshot(key, { ...scope, account: 'other' }))
+      throw new Error('selection scope mismatch')
+    const input = { selection_snapshot: key, document_node_id: 'node', layer_id: 'art', face: 'image', usage: 'limited' }
+    const job = { id: 'job', kind: 'get_image_selection', canvas_id: 'canvas', document_id: 'doc', revision: '1', input }
+    return executeJob('local', 'canvas', job, new AbortController().signal, () => false)
+  }, sent.selection_snapshot)
+  assert.deepEqual(fetched, { input_id: 'share' })
   assert.equal(inputs.length, 1)
   assert.equal(inputs[0].usage, 'limited')
+  assert.equal(inputs[0].session_id, sent.selection_snapshot)
   assert.equal(masks[0].pixel_format, 'r8')
-  assert.deepEqual(runs[1].image_context, {
-    document_id: 'doc', layer_ids: ['art'], revision: '1', target: 'image', selection_input_id: 'share',
-  })
-  assert.equal(await limited.isChecked(), true)
+  selectionFetched.resolve()
+  await page.getByRole('alert').waitFor()
+  assert.equal(await page.evaluate(async key => {
+    const { readSelectionSnapshot } = await import('/src/creative-canvas/editor/selectionSnapshots.ts')
+    return !!readSelectionSnapshot(key, { account: 'local', document: 'doc', canvasID: 'canvas', nodeID: 'node', revision: '1' })
+  }, sent.selection_snapshot), false)
   await page.evaluate(() => window.showPlan('confirm'))
   await click('允许本次操作')
   await click('撤销授权')
@@ -258,9 +280,10 @@ try {
   // Reopen a real session queue after the previous turn changed the image.
   // A simple target follows the head, a limited draft never drops its grant.
   doc.revision = '2'
-  for (const limited of [false, true]) {
+  for (const mode of ['plain', 'snapshot', 'limited']) {
     const image = { document_id: 'doc', revision: '1', layer_ids: ['art'], target: 'image',
-      ...(limited && { selection_input_id: 'old-selection' }) }
+      ...(mode === 'limited' && { selection_input_id: 'old-selection' }),
+      ...(mode === 'snapshot' && { revision: '2', selection_snapshot: sent.selection_snapshot, selection_bounds: sent.selection_bounds }) }
     await page.evaluate(image => {
       const text = '排队的底色调整'
       const item = { id: 'q', steer: null, hasImage: false, parts: [{ kind: 'text', text }],
@@ -278,7 +301,7 @@ try {
     assert.equal(runs.length, 4)
     assert.deepEqual(runs[3].image_context, { document_id: 'doc', revision: '2', layer_ids: ['art'], target: 'image' })
     await page.getByText('排队的底色调整', { exact: true }).first().waitFor()
-    if (limited) await page.getByText('请重新共享选区', { exact: true }).waitFor()
+    if (mode === 'limited') await page.getByText('旧草稿的选区限制已失效', { exact: true }).waitFor()
   }
   await page.reload()
   await mount()
@@ -336,7 +359,126 @@ try {
   await page.getByRole('alert').waitFor()
   assert.deepEqual(runs.at(-1).image_context.layer_ids, [])
   assert.ok(runs.at(-1).instruction.instruction_segments.every(s => s.type === 'text'))
-  console.log('image composer, multi-document references, queue recovery and plan passed')
+  // A local marquee is visible without sharing, even after removing the layer reference.
+  const before = inputs.length + masks.length
+  const viewport = page.locator('.cc-image-viewport')
+  async function sendHint() {
+    await editor.click()
+    await page.keyboard.type('看看这里')
+    const sent = page.waitForResponse(r => r.url().endsWith('/runs') && r.request().method() === 'POST')
+    await click('发送')
+    await sent
+    return runs.at(-1).image_context
+  }
+  await viewport.focus()
+  await page.keyboard.press('m')
+  const area = await viewport.boundingBox()
+  await page.mouse.move(area.x + area.width * 0.35, area.y + area.height * 0.35)
+  await page.mouse.down()
+  await page.mouse.move(area.x + area.width * 0.6, area.y + area.height * 0.6, { steps: 5 })
+  await page.mouse.up()
+  await ants.waitFor()
+  const hint = await sendHint()
+  assert.deepEqual(hint.layer_ids, [])
+  assert.ok(!hint.selection_input_id)
+  const { x, y, width, height } = hint.selection_bounds
+  assert.ok(x > 0 && y > 0 && width > 0 && height > 0 && x + width <= 1024 && y + height <= 768)
+  await viewport.focus()
+  await page.keyboard.press('Control+d')
+  await ants.waitFor({ state: 'hidden' })
+  assert.ok(!('selection_bounds' in await sendHint()))
+  assert.equal(inputs.length + masks.length, before)
+  // A material position and a pixel selection are two independent removable
+  // hints. A message only includes what its composer showed when sent.
+  const sword = '47fda436-e73a-4989-afbd-d04c83d22a17'
+  doc.image_materials_enabled = true
+  doc.image.composition = { version: 1, materials: { [sword]: { name:'战损版', description:'护手', content_revision_id:'ccrv_sword' } } }
+  doc.unit_revs['cg:materials'] = '2'
+  await page.reload()
+  await mount()
+  await page.locator('[data-gpu-mode="webgpu"] [data-layer-id="sky"]').waitFor()
+  await click('工程素材')
+  await click('勾选 战损版')
+  await click('收起工程素材')
+  await click('切换助手面板')
+  await page.getByText('草稿 · 已同步至 v2').waitFor()
+  await viewport.focus()
+  await page.keyboard.press('m')
+  const box = await viewport.boundingBox()
+  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.3)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width * 0.62, box.y + box.height * 0.68, { steps: 5 })
+  await page.mouse.up()
+  await ants.waitFor()
+  const both = await sendHint()
+  assert.ok(both.selection_snapshot && both.selection_bounds)
+  assert.equal(both.material_selection[0].entry_id, sword)
+  assert.equal(both.materials_revision, '2')
+  await click('本条消息不带选区')
+  const onlyMaterial = await sendHint()
+  assert.equal(onlyMaterial.material_selection[0].entry_id, sword)
+  assert.equal(onlyMaterial.selection_snapshot, undefined)
+  assert.equal(onlyMaterial.selection_bounds, undefined)
+  await ants.waitFor()
+  await click('本条消息不带素材')
+  const removed = await sendHint()
+  assert.equal(removed.material_selection, undefined)
+  await click('工程素材')
+  assert.equal(await page.getByRole('button', { name:'勾选 战损版' }).getAttribute('aria-pressed'), 'true')
+  // Unlike a selection hint, dropping a picture is a real, individually
+  // removable, versioned reference. Exercise a text-only model first.
+  const row = name => page.locator('.im-mat-row').filter({ hasText:name }).locator('.im-mat-thumb')
+  const sentBefore = runs.length
+  await row('战损版').dragTo(editor)
+  await chips.filter({hasText:'战损版'}).waitFor()
+  assert.equal(runs.length,sentBefore)
+  assert.ok(await page.getByRole('button',{name:'发送', exact:true}).isDisabled())
+  await click('移除引用 战损版')
+  assert.equal(await chips.count(),0)
+  assert.equal(await page.getByRole('button',{name:'本条消息不带素材'}).count(),0)
+  await ants.waitFor()
+
+  doc.enableVision = true
+  await page.reload()
+  await mount()
+  await page.locator('[data-gpu-mode="webgpu"] [data-layer-id="sky"]').waitFor()
+  await click('工程素材')
+  // Open via a drop on the closed assistant and preserve the draft on later drops.
+  await row('战损版').dragTo(page.getByRole('button',{name:'切换助手面板'}))
+  await chips.filter({hasText:'战损版'}).waitFor()
+  await editor.press('End')
+  await page.keyboard.type('请比较这两件素材的色调 ')
+  await click('资产库')
+  await row('光效参考').dragTo(editor)
+  await chips.filter({hasText:'光效参考'}).waitFor()
+  assert.match(await editor.innerText(),/请比较这两件素材的色调/)
+  assert.equal(await chips.count(),2)
+  assert.equal(await page.locator('.im-mat-basket').count(),0)
+  assert.equal(runs.length,sentBefore)
+  await click('移除引用 战损版')
+  assert.equal(await chips.count(),1)
+  await editor.press('ControlOrMeta+z')
+  await chips.filter({hasText:'战损版'}).waitFor()
+  await editor.press('ControlOrMeta+Shift+z')
+  assert.equal(await chips.count(),1)
+  await click('工程')
+  await click('引用 战损版')
+  await chips.filter({hasText:'战损版'}).waitFor()
+  if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: process.env.SCREENSHOT_DIR + '/09-references.png' })
+  const submitted = page.waitForResponse(r => r.url().endsWith('/runs') && r.request().method() === 'POST')
+  await click('发送')
+  await submitted
+  const refs = runs.at(-1).instruction.instruction_segments.filter(s=>s.type==='content_ref')
+  assert.deepEqual(refs.map(ref=>ref.content_revision_id).sort(),['ccrv_flare','ccrv_sword'])
+  assert.equal(runs.at(-1).image_context.material_selection,undefined)
+  assert.equal(runs.length,sentBefore+1)
+  await page.getByRole('alert').waitFor()
+  assert.equal(await chips.count(),2)
+  await chips.filter({hasText:'战损版'}).waitFor()
+  await chips.filter({hasText:'光效参考'}).waitFor()
+  assert.equal(await page.locator('[data-dragging-image],[data-image-over]').count(),0)
+  console.log('direct assistant drops, click, removal, text model guard and immutable inline references passed')
+  console.log('image composer, independent material & selection hints, multi-document references, queue recovery and plan passed')
 } finally {
   await browser?.close()
   await server.close()

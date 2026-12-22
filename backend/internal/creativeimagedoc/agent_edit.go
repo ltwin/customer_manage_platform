@@ -42,7 +42,7 @@ type agentScope struct {
 func priorImageRead(ctx context.Context, tx store.TxAccountScope, s RunStep, rev int64) (agentScope, error) {
 	out := agentScope{layers: map[string]bool{}, readAt: map[string]int64{}, seq: -1}
 	rows, err := tx.Query(ctx, "creative_image_agent_reads", "revision,layer_ids,event_seq", `
- run_id=$2 AND document_id=$3 AND revision>=$4 AND next_event=event_seq AND `+successfulDelivery+` AND EXISTS (
+ run_id=$2 AND document_id=$3 AND revision>=$4 AND material_read IS NULL AND next_event=event_seq AND `+successfulDelivery+` AND EXISTS (
  SELECT 1 FROM creative_agent_steps a JOIN creative_agent_steps b ON (a.account_id,a.run_id)=(b.account_id,b.run_id)
  WHERE a.account_id=$1 AND a.id=creative_image_agent_reads.step_id AND a.run_id=$2
  AND a.tool_key='read_image_doc' AND a.state='succeeded' AND b.id=$5 AND b.state='prepared'
@@ -91,12 +91,16 @@ func (s agentScope) start(units []string) int64 {
 }
 
 type AgentEdit struct {
-	DocumentID   string               `json:"document_id"`
-	Revision     creativeops.Revision `json:"based_on_revision"`
-	Operations   []json.RawMessage    `json:"operations"`
-	ResolutionID string               `json:"-"`
+	LimitToSelection bool                 `json:"limit_to_selection,omitempty"`
+	Library          bool                 `json:"-"`
+	DocumentID       string               `json:"document_id"`
+	Revision         creativeops.Revision `json:"based_on_revision"`
+	Operations       []json.RawMessage    `json:"operations"`
+	ResolutionID     string               `json:"-"`
 }
 type AgentEditResult struct {
+	EntryIDs      []string           `json:"entry_ids,omitempty"`
+	EntryCount    int                `json:"entry_count,omitempty"`
 	Authorization *MergeConfirmation `json:"authorization,omitempty"`
 	DocumentID    string             `json:"document_id"`
 	Written       string             `json:"written_revision,omitempty"`
@@ -123,13 +127,14 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, in A
 	if op == "resolve_conflict" {
 		return AgentResolutionInTx(ctx, tx, s, in)
 	}
-	scope, err := priorImageRead(ctx, tx, s, int64(in.Revision))
-	if err != nil {
-		return out, err
-	}
-	selection, err := AgentSelectionInTx(ctx, tx, s.RunID)
-	if err != nil {
-		return out, err
+	var scope agentScope
+	var err error
+	materials := materialOp(in.Operations)
+	if !materials {
+		scope, err = priorImageRead(ctx, tx, s, int64(in.Revision))
+		if err != nil {
+			return out, err
+		}
 	}
 	cur, err := lockRun(ctx, tx, s.DocumentID, s.RunID)
 	if err != nil {
@@ -145,11 +150,31 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, in A
 	if err = RejectConflictBypassInTx(ctx, tx, s); err != nil {
 		return out, err
 	}
+	if materials {
+		if in.LimitToSelection {
+			return out, creativeops.ErrValidation
+		}
+		return agentMaterialEdit(ctx, tx, s, in, cur)
+	}
 	if op == "revert_run" || op == "reapply_run" {
-		if selection != nil && selection.Usage == "limited" {
-			return out, store.ErrCreativeAccessDenied
+		if in.LimitToSelection {
+			return out, creativeops.ErrValidation
 		}
 		return agentRunDecision(ctx, tx, s, in, cur)
+	}
+	return in.editNative(ctx, tx, s, cur, scope)
+}
+
+// Image edits consume an independent layer read and only apply precise
+// coverage for this operation or an existing continuous restriction.
+func (in AgentEdit) editNative(ctx context.Context, tx store.TxAccountScope, s RunStep, cur creativedocument.Current, scope agentScope) (AgentEditResult, error) {
+	out := AgentEditResult{DocumentID: s.DocumentID}
+	selection, err := AgentSelectionInTx(ctx, tx, s.RunID)
+	if err != nil {
+		return out, err
+	}
+	if in.LimitToSelection && selection == nil {
+		return out, creativeops.Explain(creativeops.ErrValidation, "请先取得本轮精确选区")
 	}
 	base := cur
 	if int64(in.Revision) != cur.Revision {
@@ -160,12 +185,15 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, in A
 	}
 	batch, err := compileAgentOps(ctx, base, in.Operations, scope.layers)
 	if errors.Is(err, errImagePageRequired) {
+		if in.LimitToSelection {
+			return out, creativeops.ErrValidation
+		}
 		return out, ErrAgentPageRequired
 	}
 	if err != nil {
 		return out, err
 	}
-	if selection != nil && selection.Usage == "limited" {
+	if selection != nil && (selection.Usage == "limited" || in.LimitToSelection) {
 		batch, err = selection.restrictAdjustment(ctx, tx, base, batch, scope.layers)
 		if err != nil {
 			return out, err
@@ -262,7 +290,8 @@ func (b agentBatch) protectionConflicts(e store.ImageEventRow, conflicts []strin
 func (b agentBatch) commit(ctx context.Context, tx store.TxAccountScope, s RunStep, base creativedocument.Current) (AgentEditResult, error) {
 	out := AgentEditResult{DocumentID: s.DocumentID, Layers: b.LayerIDs}
 	expected := map[string]any{}
-	for _, unit := range b.Touched {
+	reads, _ := ctx.Value(pageReadsKey{}).([]string)
+	for _, unit := range slices.Concat(b.Touched, reads) {
 		expected[unit] = nil
 		if rev, ok := base.UnitRevs[unit]; ok {
 			expected[unit] = decimal(rev)

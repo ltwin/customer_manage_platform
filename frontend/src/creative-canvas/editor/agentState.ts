@@ -371,6 +371,7 @@ export function readDraft(d: unknown): AgentDraft {
           record(m) &&
           typeof m.id === 'string' &&
           typeof m.title === 'string' &&
+          (m.alias === undefined || (m.kind === 'image' && typeof m.alias === 'string' && /^mref_[\w-]+$/.test(m.alias))) &&
           isAgentMaterialKind(m.kind),
       ))
   )

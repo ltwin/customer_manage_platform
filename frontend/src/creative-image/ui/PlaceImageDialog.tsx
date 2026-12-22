@@ -1,24 +1,27 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { FolderOpen, Image as ImageIcon, Layers, Upload, X } from 'lucide-react'
 import type { CanvasNode } from '../../creative-canvas/editor/api.ts'
 import * as api from '../../creative-canvas/editor/api.ts'
-import { droppedImage, placementPreview, type PlacementPreview } from '../state/placement.ts'
+import { imageReference, startImageDrag, type ImageReference } from '../../creative-canvas/editor/imageTransfer.ts'
+import type { ProjectMaterial } from '../api.ts'
+import { matchesMaterial } from '../state/materials.ts'
+import { droppedImage } from '../state/placement.ts'
 import { MediaFigure } from '../../creative-canvas/editor/MediaView.tsx'
-import { readPlacementOriginal } from './usePlacementMedia.ts'
+import { MaterialImage } from './MaterialViewer.tsx'
 
-type PlaceTab = 'local' | 'library' | 'canvas'
+type PlaceTab = 'local' | 'library' | 'canvas' | 'project'
 
 export function PlaceImageDialog({
   canvasNodes,
   busy,
-  onPlaceBlob,
-  onPlacePreview,
+  materials,
+  onPlace,
   onClose,
 }: {
   canvasNodes: readonly CanvasNode[]
   busy: boolean
-  onPlaceBlob: (blob: Blob, title: string, revision?: string) => Promise<void>
-  onPlacePreview: (source: PlacementPreview, title: string) => void
+  materials?: Record<string, ProjectMaterial>
+  onPlace: (image: ImageReference | { title: string; blob: Blob }) => Promise<void>
   onClose: () => void
 }) {
   const [tab, setTab] = useState<PlaceTab>('local')
@@ -26,18 +29,17 @@ export function PlaceImageDialog({
   const [loadingAssets, setLoadingAssets] = useState(false)
   const [query, setQuery] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [fetching, setFetching] = useState(false)
-
-  const reading = useRef<AbortController | null>(null)
-  useEffect(() => () => reading.current?.abort(), [])
+  const [projectQuery, setProjectQuery] = useState('')
+  const project = Object.entries(materials ?? {}).filter(([, m]) => matchesMaterial(m, projectQuery))
+    .sort((a, b) => a[1].name.localeCompare(b[1].name, 'zh') || a[0].localeCompare(b[0]))
 
   const readyCanvasImages = useMemo(
     () =>
       canvasNodes.filter(
         (n) =>
           n.metadata.type_key === 'core.image' &&
-          n.content &&
-          n.status.content_state !== 'unavailable',
+          n.content?.kind === 'image' &&
+          n.status.content_state === 'ready',
       ),
     [canvasNodes],
   )
@@ -65,38 +67,30 @@ export function PlaceImageDialog({
     return () => controller.abort()
   }, [tab, query])
 
-  const placeFromRevision = async (contentRevisionID: string, title: string, content?: api.Content) => {
+  async function place(image: Parameters<typeof onPlace>[0]) {
+    if (busy) return
     setError(null)
-    if (reading.current) return
-    const controller = new AbortController()
     try {
-      const preview = placementPreview(contentRevisionID, content)
-      if (preview) {
-        onPlacePreview(preview, title)
-        return
-      }
-      reading.current = controller
-      setFetching(true)
-      const blob = await readPlacementOriginal(contentRevisionID, controller.signal)
-      controller.signal.throwIfAborted()
-      await onPlaceBlob(blob, title, contentRevisionID)
-      onClose()
+      await onPlace(image)
     } catch (err) {
-      if (!controller.signal.aborted) setError(err instanceof Error ? err.message : '置入图片失败')
-    } finally {
-      reading.current = null
-      if (!controller.signal.aborted) setFetching(false)
+      setError(err instanceof Error ? err.message : '置入图片失败')
     }
   }
-
-  const disabled = busy || fetching
-  const placeFiles = async (files: FileList) => {
-    if (disabled) return
-    setError(null)
+  function pick(image: ImageReference) {
+    return {
+      disabled: busy,
+      draggable: !busy,
+      onClick: () => void place(image),
+      onDragStart(event: React.DragEvent) {
+        startImageDrag(event, [image], used => { if (used) onClose() })
+      },
+    }
+  }
+  function placeFiles(files: FileList) {
+    if (busy) return
     try {
       const file = droppedImage(files)
-      await onPlaceBlob(file, file.name.replace(/\.[^.]+$/, '') || '置入图片')
-      onClose()
+      void place({ blob: file, title: file.name.replace(/\.[^.]+$/, '') || '置入图片' })
     } catch (err) {
       setError(err instanceof Error ? err.message : '置入图片失败')
     }
@@ -104,10 +98,10 @@ export function PlaceImageDialog({
 
   return (
     <div
-      className="cc-image-modal-backdrop"
+      className="cc-image-modal-backdrop cc-image-place-picker"
       role="presentation"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose()
+        if (e.target === e.currentTarget) onClose()
       }}
     >
       <div
@@ -117,7 +111,7 @@ export function PlaceImageDialog({
         aria-label="置入图片"
         onKeyDown={(e) => {
           e.stopPropagation()
-          if (e.key === 'Escape' && !busy) onClose()
+          if (e.key === 'Escape') onClose()
         }}
       >
         <header className="cc-image-modal-head">
@@ -126,7 +120,6 @@ export function PlaceImageDialog({
             type="button"
             className="btn is-icon"
             aria-label="关闭"
-            disabled={busy}
             onClick={onClose}
           >
             <X size={15} />
@@ -144,6 +137,10 @@ export function PlaceImageDialog({
             >
               <Upload size={13} /> 本机文件
             </button>
+            {materials && <button type="button" role="tab" aria-selected={tab === 'project'}
+              className={tab === 'project' ? 'is-active' : ''} onClick={() => setTab('project')}>
+              <FolderOpen size={13} /> 工程素材
+            </button>}
             <button
               type="button"
               role="tab"
@@ -165,10 +162,10 @@ export function PlaceImageDialog({
           </div>
 
           <p className="cc-image-hint">
-            置入完成后，文档会独立保留原图像素。
+            {tab === 'local' ? '置入完成后，文档会独立保留原图像素。' : '点击居中置入，或拖到画面指定位置。图层独立保留原图像素。'}
           </p>
 
-          {fetching && <p className="cc-image-hint" role="status">正在加载原图…</p>}
+          {busy && <p className="cc-image-hint" role="status">正在加载原图…</p>}
 
           {error && (
             <div className="cc-image-alert is-danger" role="alert">
@@ -181,28 +178,41 @@ export function PlaceImageDialog({
               onDragOver={(event) => {
                 event.preventDefault()
                 event.stopPropagation()
-                event.dataTransfer.dropEffect = disabled ? 'none' : 'copy'
+                event.dataTransfer.dropEffect = busy ? 'none' : 'copy'
               }}
               onDrop={(event) => {
                 event.preventDefault()
                 event.stopPropagation()
-                void placeFiles(event.dataTransfer.files)
+                placeFiles(event.dataTransfer.files)
               }}
             >
               <ImageIcon size={24} />
-              <strong>{disabled ? '正在读取图片…' : '拖入图片或点击选择文件'}</strong>
+              <strong>{busy ? '正在读取图片…' : '拖入图片或点击选择文件'}</strong>
               <span className="cc-image-hint">支持 PNG、JPEG 和 WebP</span>
               <input
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
-                disabled={disabled}
+                disabled={busy}
                 onChange={(e) => {
-                  if (e.currentTarget.files?.length) void placeFiles(e.currentTarget.files)
+                  if (e.currentTarget.files?.length) placeFiles(e.currentTarget.files)
                   e.currentTarget.value = ''
                 }}
               />
             </label>
           )}
+
+          {tab === 'project' && <div className="cc-image-picker-pane">
+            <input type="search" className="cc-image-input" placeholder="按名称或描述查找…" aria-label="搜索工程素材"
+              value={projectQuery} onChange={event => setProjectQuery(event.target.value)} />
+            {!project.length ? <p className="cc-image-hint">没有匹配的工程素材</p> :
+              <div className="cc-image-picker-grid" role="listbox" aria-label="工程素材图片">
+                {project.map(([key, m]) => <button key={key} type="button" role="option" aria-selected={false}
+                  className="cc-image-picker-card" {...pick(imageReference(m.content_revision_id, m.name))}>
+                  <span className="cc-image-picker-thumb"><MaterialImage id={m.content_revision_id} /></span>
+                  <span className="cc-image-picker-name">{m.name}</span>
+                </button>)}
+              </div>}
+          </div>}
 
           {tab === 'library' && (
             <div className="cc-image-picker-pane">
@@ -229,8 +239,7 @@ export function PlaceImageDialog({
                       role="option"
                       aria-selected={false}
                       className="cc-image-picker-card"
-                      disabled={disabled}
-                      onClick={() => void placeFromRevision(asset.content_revision_id, asset.title, asset.content)}
+                      {...pick(imageReference(asset.content_revision_id, asset.title, asset.content))}
                     >
                       <MediaFigure
                         content={asset.content}
@@ -259,10 +268,7 @@ export function PlaceImageDialog({
                       role="option"
                       aria-selected={false}
                       className="cc-image-picker-card"
-                      disabled={disabled}
-                      onClick={() =>
-                        void placeFromRevision(node.content!.id, node.metadata.title || '画布图片', node.content!)
-                      }
+                      {...pick(imageReference(node.content!.id, node.metadata.title || '画布图片', node.content))}
                     >
                       <MediaFigure
                         content={node.content}
@@ -282,7 +288,7 @@ export function PlaceImageDialog({
         </div>
 
         <footer className="cc-image-modal-foot">
-          <button type="button" className="btn" disabled={busy} onClick={onClose}>
+          <button type="button" className="btn" onClick={onClose}>
             取消
           </button>
         </footer>

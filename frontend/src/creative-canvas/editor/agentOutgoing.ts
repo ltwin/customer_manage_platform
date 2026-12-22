@@ -59,8 +59,9 @@ export function outgoingParts(
   titleOf: (revisionID: string) => string | undefined,
   skill?: MessageSkill,
   scenes: SceneRefDraft[] = [],
+  labels: string[] = [],
 ): MessagePart[] {
-  let scene = 0
+  let scene = 0, content = 0
   return segments.map((segment): MessagePart => {
     switch (segment.type) {
       case 'image_ref':
@@ -79,8 +80,10 @@ export function outgoingParts(
       }
       case 'skill_ref':
         return skill ? skillChip(skill) : { kind: 'chip', title: 'Skill' }
-      case 'content_ref':
-        return contentChip(segment.content_revision_id, titleOf)
+      case 'content_ref': {
+        const label = labels[content++]
+        return contentChip(segment.content_revision_id, id => label ?? titleOf(id))
+      }
       case 'command':
         return {
           kind: 'command',

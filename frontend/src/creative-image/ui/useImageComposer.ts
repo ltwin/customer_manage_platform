@@ -1,17 +1,19 @@
-import { useLayoutEffect, type RefObject } from 'react'
+import { useLayoutEffect, useMemo, type RefObject } from 'react'
 import { confirmedImageContext, refreshQueuedImage, type ImageComposer } from '../../creative-canvas/editor/imageComposer.ts'
-import { SharedSelection } from '../state/editRegion.ts'
-import { stageSharedSelection } from '../session.ts'
+import { selectionSummary } from '../host/input.ts'
+import { readSelectionSnapshot, rememberSelection } from '../../creative-canvas/editor/selectionSnapshots.ts'
 import type { ImageSession, ImageSessionSnapshot } from '../state/session.ts'
 import type { Selection } from '../state/selection.ts'
+import type { MaterialChoice } from '../api.ts'
 import type { TileWorkerPool } from '../workers/pool.ts'
 
 export function useImageComposer(
   composer: ImageComposer | undefined,
   sessionRef: RefObject<ImageSession | null>, poolRef: RefObject<TileWorkerPool | null>,
   snapshot: ImageSessionSnapshot | null, canvasID: string, nodeID: string,
-  ids: readonly string[], mask: boolean, selection: Selection | null, blocked: boolean,
+  ids: readonly string[], mask: boolean, selection: Selection | null, blocked: boolean, choices: readonly MaterialChoice[],
 ) {
+  const pixelKey = useMemo(() => selection?.max ? crypto.randomUUID() : undefined, [selection])
   useLayoutEffect(() => {
     if (!composer) return
     const session = sessionRef.current
@@ -22,13 +24,16 @@ export function useImageComposer(
       composer.setState({ editor: null })
       return
     }
-    const { accountID: account, documentID: document, tabSessionID: sessionID } = snapshot
+    const { accountID: account, documentID: document } = snapshot
     const face = mask ? 'mask' : 'image'
     const layerID = ids.length === 1 ? ids[0] : undefined
     const layer = layerID ? state.layers.find(l => l.id === layerID) : undefined
     const names = ids.length > 1 ? new Map(state.layers.map(l => [l.id, l.name])) : undefined
     const title = base.title || '未命名图像文档'
     composer.setState({ editor: {
+      pixelKey,
+      materialKey: choices.length && base.image_materials_enabled ? JSON.stringify(choices) : undefined,
+      materialCount: choices.length,
       label: title + ' · 已同步至 v' + base.revision,
       selectionKey: JSON.stringify([face, ...[...ids].sort()]),
       selected: {
@@ -41,41 +46,49 @@ export function useImageComposer(
         objects: state.layers.map(({ id, name, kind, parent_id, order, mask }) =>
           ({ id, name, kind, parent_id, order: -order, hasMask: !!mask })),
       }),
-      refresh: (queued, signal) => refreshQueuedImage(session, queued, signal),
-      share: layer && selection?.max ? () => new SharedSelection({
-        account, document, canvasID, nodeID, revision: base.revision, canvasRevision: base.unit_revs.canvas,
-        sessionID, layerID: layer.id, layerName: layer.name, documentTitle: title, face,
-      }, state, selection) : undefined,
-      async prepare(draft, signal, conflict, refs = []) {
+      async refresh(queued, signal) {
+        const context = await refreshQueuedImage(session, queued, signal)
+        if (!context.materials_version && context.selection_snapshot && !readSelectionSnapshot(context.selection_snapshot,
+          { account, document, canvasID, nodeID, revision: context.revision })) {
+          throw new Error('发送时的选区已失效，请重新框选后发送')
+        }
+        return context
+      },
+      async prepare(signal, conflict, refs = [], omit) {
         if (conflict) {
           const requested = conflict.context
-          if (draft || requested.document_id !== document) throw new Error('冲突不属于当前文档，请重新查看')
+          if (requested.document_id !== document) throw new Error('冲突不属于当前文档，请重新查看')
           const current = await confirmedImageContext(session, requested.layer_ids, requested.target, signal)
           if (current.revision !== requested.revision) throw new Error('图像已变化，请重新查看冲突')
           return { ...current, resolution_id: requested.resolution_id }
         }
-        // Sharing explicitly pins the original layer, irrespective of later clicks.
-        const binding = draft?.binding
         // Only visible, submitted references can supply a target. Deleting a
         // chip must never reinstate the editor's live selection at send time.
         const local = refs.filter(ref => ref.image && ref.documentID === document)
         const targets = local.some(ref => !ref.objectIDs.length) ? [] : local.flatMap(ref => ref.objectIDs)
         const target = local.length === 1 && local[0]?.mask ? 'mask' : 'image'
-        const context = await confirmedImageContext(session, binding ? [binding.layerID] : targets, binding?.face ?? target, signal)
+        const context = await confirmedImageContext(session, targets, target, signal)
         signal.throwIfAborted()
-        if (!draft || !binding) return context
-        if (binding.account !== account || binding.document !== document ||
-            binding.sessionID !== sessionID || binding.canvasID !== canvasID || binding.nodeID !== nodeID) {
-          throw new Error('共享选区不属于当前文档，请移除后重新选择')
-        }
         const current = session.snapshot().base
-        if (!current || current.revision !== context.revision) throw new Error('图像已变化，请重新发送')
-        if (current.unit_revs.canvas !== binding.canvasRevision) throw new Error('画幅已变化，请重新指定选区')
-        draft.checkTarget(current.image, binding.layerID, binding.face)
-        const staged = await stageSharedSelection(draft, pool, crypto.randomUUID(), new Date().toISOString(), signal, context.revision)
-        return { ...context, selection_input_id: staged.input_id }
+        // Snapshot the selection held at send time, never a later live edit.
+        if (current?.image_materials_enabled) {
+          context.materials_version = 1
+          context.materials_revision = current.unit_revs['cg:materials']
+          if (!omit?.materials && choices.length) {
+            context.material_selection = structuredClone([...choices])
+          }
+        }
+        if (!omit?.pixels && selection?.max && current && current.unit_revs.canvas === base.unit_revs.canvas &&
+            selection.width === current.image.canvas.width && selection.height === current.image.canvas.height) {
+          const summary = selectionSummary(selection)
+          if ('bounds' in summary) {
+            context.selection_bounds = summary.bounds
+            context.selection_snapshot = rememberSelection({ account, document, canvasID, nodeID, revision: context.revision }, selection)
+          }
+        }
+        return context
       },
     } })
-  }, [composer, sessionRef, poolRef, snapshot, canvasID, nodeID, ids, mask, selection, blocked])
+  }, [composer, sessionRef, poolRef, snapshot, canvasID, nodeID, ids, mask, selection, blocked, pixelKey, choices])
   useLayoutEffect(() => () => composer?.setState({ editor: null }), [composer])
 }

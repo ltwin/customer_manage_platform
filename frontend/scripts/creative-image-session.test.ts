@@ -14,6 +14,7 @@ import type {
 import { generateLayerID } from '../src/creative-image/api.ts'
 import {
   applyImageOp,
+  pictureRevision,
   buildSolidFillTileGrid,
   evaluateWritebackTrust,
   touchedUnitsForOps,
@@ -122,6 +123,65 @@ const sampleManifest = (id: string): ImageManifest => ({
   pixel_format: 'rgba8',
   bounds: { x: 0, y: 0, width: 512, height: 512 },
   tiles: [{ tx: 0, ty: 0, tile_id: `cimgt_${id.slice(3, 15)}` }],
+})
+
+test('工程素材首次收录、清空、缺失增量和整版恢复均收敛，保留画面缓存', async () => {
+  const layer = makeLayer(generateLayerID(),0)
+  const initial = makeDoc('2',[layer])
+  const key = 'cg:materials'
+  const id = crypto.randomUUID()
+  const v1 = { [id]: { name:'原版', description:'保留三环', content_revision_id:'ccrv_a' } }
+  const docs = (revision: string, materials: typeof v1): ImageDocument => ({
+    ...initial, revision, image_materials_enabled:true,
+    unit_revs:{...initial.unit_revs,[key]:revision},
+    image:{...structuredClone(initial.image),composition:{version:1,materials}},
+  })
+  let head = initial, missing = false, full = 0, tiles = 0, partial = 0
+  const item = (): RevisionItem => ({
+    title:head.title, revision:head.revision, actor_kind:'photographer', run_id:null,
+    restored_from:head.revision==='6'?'2':null, changed_units:head.revision==='6'?['*']:[key],
+    annotated_units:[], removed_units:[], created_at:head.updated_at,
+  })
+  const transport: ImageSessionTransport = {
+    async readDocument(){ full++;return head },
+    async batchGetManifests(ids){ tiles++;return Object.fromEntries(ids.map(id=>[id,sampleManifest(id)])) },
+    async readRevisions(){ return {items:[item()],next_cursor:null} },
+    async readRevision(_id,rev,units) {
+      assert.equal(rev,head.revision)
+      assert.deepEqual(units,[key])
+      partial++
+      return { ...item(),unit_revs:head.unit_revs,view:{image_units:missing?{}:{[key]:head.image.composition!.materials}} }
+    },
+    async command(){ throw new Error('同步不应写回') },
+  }
+  const { clock } = makeClock()
+  const session = new ImageSession({documentID:head.id,accountID:'acc_1',transport,clock})
+  await session.start()
+  const before = session.snapshot()
+  head = docs('3',v1)
+  assert.equal(await session.syncFromServer(),'full')
+  assert.deepEqual(session.snapshot().base?.image,head.image)
+  assert.equal(pictureRevision(head),'2')
+  const materialRevision=item()
+  head = docs('4',{})
+  assert.equal(await session.syncFromServer(),'incremental')
+  assert.deepEqual(session.snapshot().base?.image.composition?.materials,{})
+  head = docs('5',v1)
+  missing=true
+  assert.equal(await session.syncFromServer(),'full')
+  assert.deepEqual(session.snapshot().base?.image,head.image)
+  assert.strictEqual(session.snapshot().projected?.layers,before.projected?.layers)
+  assert.equal(session.snapshot().revisionEpoch,before.revisionEpoch)
+  assert.deepEqual([full,partial,tiles],[3,2,1])
+  head=makeDoc('6',[layer])
+  assert.equal(await session.syncFromServer(),'full')
+  assert.equal(session.snapshot().base?.image.composition,undefined)
+  assert.equal(pictureRevision(head),'6')
+  assert.notEqual(session.snapshot().revisionEpoch,before.revisionEpoch)
+  const groups=groupImageRevisions([materialRevision,{...materialRevision,revision:'2',changed_units:['layer:'+layer.id]}])
+  assert.equal(groups.length,2)
+  assert.match(groups[0]!.label,/工程素材/)
+  session.dispose()
 })
 
 test('Idle heartbeat keeps exact base object identity and triggers zero re-reads or emissions', async () => {
@@ -3292,6 +3352,11 @@ test('助手等待目标保存回执，独立图层可先发，等待能取消�
   await assert.rejects(confirmedImageContext(session, ['gone'], 'image', signal))
   const queued = { ...image, revision: '2' }
   assert.deepEqual(await refreshQueuedImage(session, queued, signal), image)
+  const selection_bounds = { x: 4, y: 5, width: 10, height: 12 }
+  await assert.rejects(refreshQueuedImage(session, { ...queued, selection_bounds, selection_snapshot: 'expired' }, signal))
+  const hinted = { ...image, selection_bounds }
+  assert.deepEqual(await refreshQueuedImage(session, hinted, signal), hinted)
+  assert.deepEqual(await refreshQueuedImage(session, { ...queued, selection_bounds }, signal), image)
   for (const binding of [{ selection_input_id: 'sel' }, { resolution_id: 'res' }]) {
     await assert.rejects(refreshQueuedImage(session, { ...queued, ...binding }, signal))
     assert.deepEqual(await refreshQueuedImage(session, { ...image, ...binding }, signal), { ...image, ...binding })

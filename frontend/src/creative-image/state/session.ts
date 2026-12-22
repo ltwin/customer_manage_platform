@@ -10,6 +10,7 @@ import { ApiError } from '../../api/transport.ts'
 import type {
   CommandReceipt,
   DocumentCommandPayload,
+  MaterialOperation,
   ImageBounds,
   ImageDocument,
   ImageLayer,
@@ -36,6 +37,7 @@ import {
   expectedMapForUnits,
   isPixelOperation,
   nextOrderInParent,
+  pictureRevision,
   replacementUnit,
   touchedUnitsForOps,
   writtenUnitsForOps,
@@ -2149,7 +2151,8 @@ export class ImageSession {
     }
     cmd.wireOps = omitted.size ? resolved.filter((op) => !omitted.has(replacementUnit(op) ?? '')) : resolved
     if (localRoots(cmd.wireOps).size) throw new Error('分块尚未完成同步')
-    cmd.wireReader = imageCommandReader({ operations: cmd.wireOps, expected: cmd.expected })
+    cmd.wireReader ??= imageCommandReader({ operations: cmd.wireOps, expected: cmd.expected },
+      cmd.beforeState.composition || this.base?.image.composition ? 'composite-v1' : 'paint-v1')
     // The recovery journal must identify exactly the request that could have
     // reached the server, including when its response is lost.
     await this.checkpoint()
@@ -2369,7 +2372,7 @@ export class ImageSession {
   // frozen envelope first. Only an explicit upgrade rejection permits this
   // comparison. Never fill missing pre-mask dependencies from a newer read.
   private async retryWithCurrentReader(cmd: PendingImageCommand): Promise<boolean> {
-    if (!cmd.wireOps || (cmd.wireReader !== 'masks-v1' && cmd.wireReader !== 'adjustments-v1' && cmd.wireReader !== 'adjustments-v2') || cmd.receipt || cmd.undoMerge) return false
+    if (!cmd.wireOps || (cmd.wireReader !== 'masks-v1' && cmd.wireReader !== 'adjustments-v1' && cmd.wireReader !== 'adjustments-v2' && cmd.wireReader !== 'paint-v1') || cmd.receipt || cmd.undoMerge) return false
     const fresh = await this.transport.readDocument(this.documentID)
     if (fresh.trashed_at || this.disposed || this.queue[0] !== cmd) return false
     const required = touchedUnitsForOps(cmd.beforeState, cmd.wireOps)
@@ -2377,7 +2380,9 @@ export class ImageSession {
         Object.entries(cmd.expected).some(([unit, rev]) => fresh.unit_revs[unit] !== rev)) return false
     const current = touchedUnitsForOps(fresh.image, cmd.wireOps)
     if (current.length !== required.length || current.some((unit, i) => unit !== required[i])) return false
-    cmd.wireReader = 'paint-v1'
+    const reader = fresh.image.composition ? 'composite-v1' : 'paint-v1'
+    if (cmd.wireReader === reader) return false
+    cmd.wireReader = reader
     cmd.state = 'pending'
     await this.checkpoint()
     return true
@@ -3128,6 +3133,10 @@ export class ImageSession {
           : wireOps,
       }
 
+      // A plain image draft stays readable by the existing paint client.
+      // Freeze the actual capability before dispatch, including ACK loss.
+      next.wireReader ??= imageCommandReader(payload,
+        next.beforeState.composition || this.base?.image.composition ? 'composite-v1' : 'paint-v1')
       const receipt = next.receipt ?? await this.transport.command(
         this.documentID,
         next.operationID,
@@ -3227,7 +3236,6 @@ export class ImageSession {
       if (!next.local && this.draftStore && (isTransientImageError(err) || isDocumentVersionConflictError(err)) &&
           !next.undoOrRedo && !next.opfsOperationID) {
         next.wireOps = next.ops
-        next.wireReader = imageCommandReader({ operations: next.wireOps, expected: next.expected })
         for (const item of this.queue) {
           item.local = true
           this.pendingResolvers.get(item.operationID)?.resolve(null)
@@ -3524,6 +3532,105 @@ export class ImageSession {
     }
   }
 
+  // The server owns material membership and provenance. Only publish a local
+  // history step after the durable document receipt, never a fabricated layer.
+  private materialRetry?: {
+    id: string; created: string; payload: DocumentCommandPayload; label: string
+    reversal?: { entry: UndoEntry; undo: boolean }
+  }
+
+  get unconfirmedMaterial() {
+    return this.historyReceipt ? undefined : this.materialRetry?.label
+  }
+
+  async retryMaterialReceipt() {
+    const previous = this.materialRetry
+    if (!previous) return
+    await this.submitMaterials(previous.payload, previous.label, previous.reversal)
+  }
+
+  async commitMaterials(operation: MaterialOperation, label: string, directoryRevision: string | undefined): Promise<void> {
+    if (this.pendingStrokes) return this.afterStrokes(() => this.commitMaterials(operation, label, directoryRevision))
+    const base = this.base
+    if (!base?.image_materials_enabled || this.disposed || base.trashed_at) throw new Error('此工程当前不可添加素材')
+    if (base.unit_revs['cg:materials'] !== directoryRevision) throw new Error('素材目录已更新，请核对后再提交')
+    if (operation.op === 'put_image_material' && !directoryRevision) operation = { ...operation, base_document_revision: base.revision }
+    return this.submitMaterials({ operations: [structuredClone(operation)], expected: { 'cg:materials': directoryRevision ?? null } }, label)
+  }
+
+  private async submitMaterials(payload: DocumentCommandPayload, label: string, reversal?: { entry: UndoEntry; undo: boolean }): Promise<void> {
+    if (!this.base || this.disposed || this.base.trashed_at || this.historyReceipt || this.resolvingConflict ||
+        this.draftCandidates.length || this.queue.length) {
+      this.flushPending()
+      throw new Error('请等待画面保存完成再处理素材，当前选择已保留')
+    }
+    const pending = { selections: [] as [Selection | null, Selection | null][], reset: false }
+    this.historyReceipt = pending
+    this.emit()
+    const cmd = this.materialRetry ?? { id: crypto.randomUUID(), created: new Date(this.clock.now()).toISOString(), payload, label, reversal }
+    try {
+      if (cmd.payload !== payload) throw new Error('请先在工程素材中核对上次保存')
+      this.materialRetry = cmd
+      let receipt: CommandReceipt
+      try {
+        receipt = await this.transport.command(this.documentID, cmd.id, cmd.created, cmd.payload, false, 'composite-v1')
+      } catch (error) {
+        if (isTransientImageError(error)) throw new Error('未收到保存结果，请在工程素材中核对上次保存')
+        this.materialRetry = undefined
+        if (isDocumentVersionConflictError(error)) this.invalidate()
+        throw error
+      }
+      this.materialRetry = undefined
+      if (this.disposed) return
+      const rev = Number(receipt.revision)
+      const after = { 'cg:materials': receipt.revision }
+      if (reversal) {
+        if (reversal.undo) this.undoStack.recordUndone(reversal.entry, rev, after)
+        else this.undoStack.recordRedone(reversal.entry, rev, after)
+      } else {
+        const previous = payload.expected?.['cg:materials']
+        this.undoStack.push({
+          material: true, id: cmd.id, label: cmd.label, confirmedRevision: rev,
+          unitRevsAfter: after, unitRevsBefore: previous ? { 'cg:materials': previous } : {},
+          inverseOps: [], forwardOps: [], isPixelUndo: false,
+        })
+      }
+      this.blockedHistory = undefined
+      try {
+        await this.convergeAuthoritative(rev, !this.base.image.composition)
+        this.notice = cmd.label + ' · 已保存'
+      } catch {
+        this.notice = cmd.label + ' · 已保存，正在重新读取目录'
+        this.invalidate()
+      }
+    } finally {
+      this.historyReceipt = undefined
+      if (!this.disposed) {
+        for (const [before, after] of pending.selections) this.undoStack.recordSelection(before, after)
+        this.emit()
+      }
+    }
+  }
+
+  private async reverseMaterials(entry: UndoEntry, undo: boolean) {
+    const source = entry.historyRevision
+    if (!source || !this.base) return { applied: false }
+    try {
+      await this.submitMaterials({
+        expected: { 'cg:materials': this.base.unit_revs['cg:materials'] ?? null },
+        history_source_revision: source,
+        operations: [{ op: 'restore_units', units: ['cg:materials'], from_revision: String(BigInt(source) - 1n) }],
+      }, (undo ? '撤销' : '重做') + entry.label, { entry, undo })
+      return { applied: true }
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'image_resolution_stale') {
+        entry.historyConflict = true
+        this.reportHistoryConflict(undo ? 'undo' : 'redo')
+      } else this.setNotice(error instanceof Error ? error.message : '撤回工程素材失败')
+      return { applied: false, notice: this.notice ?? undefined }
+    }
+  }
+
   undo() {
     return this.moveHistory('undo')
   }
@@ -3631,6 +3738,7 @@ export class ImageSession {
     }
 
     const { entry } = decision
+    if (entry.material) return this.reverseMaterials(entry, undo)
     const ops = this.resolveRoots(undo ? entry.inverseOps : entry.forwardOps)
     // The browser journals edits locally. Receipt-only callers without a
     // draft store retain their synchronous conflict/receipt contract.
@@ -3835,10 +3943,23 @@ export class ImageSession {
     const readFull = async (): Promise<'unchanged' | 'full'> => {
       const fullDoc = await this.transport.readDocument(this.documentID)
       if (this.disposed || !this.base || Number(fullDoc.revision) < Number(this.base.revision)) return 'unchanged'
-      await this.syncMissingManifests(fullDoc.image)
-      if (stale()) return 'unchanged'
-      this.base = fullDoc
-      this.revisionEpoch++
+      // The first material and a history restore both require a full read.
+      // Preserve the compositor inputs only when every native unit proves
+      // continuity, even if another tab wrote while this read was in flight.
+      const previous = this.base
+      const samePicture = fullDoc.id === previous.id && !!fullDoc.image.composition &&
+        fullDoc.revision === fullDoc.unit_revs['cg:materials'] &&
+        pictureRevision(fullDoc) === pictureRevision(previous) &&
+        Object.keys(previous.unit_revs).every(k => k === 'cg:materials' || previous.unit_revs[k] === fullDoc.unit_revs[k]) &&
+        Object.keys(fullDoc.unit_revs).every(k => k === 'cg:materials' || previous.unit_revs[k] === fullDoc.unit_revs[k])
+      if (!samePicture) await this.syncMissingManifests(fullDoc.image)
+      if (stale() || !this.base || Number(fullDoc.revision) < Number(this.base.revision)) return 'unchanged'
+      if (samePicture) {
+        this.base = { ...fullDoc, image: { ...previous.image, composition: fullDoc.image.composition } }
+      } else {
+        this.base = fullDoc
+        this.revisionEpoch++
+      }
       this.recomputeProjected()
       this.updateStatus()
       this.emit()
@@ -3926,6 +4047,8 @@ export class ImageSession {
           }
         }
 
+        if (netRemoved.has('cg:materials') || (toFetch.has('cg:materials') && !startBase.image.composition) ||
+          [...toFetch, ...netRemoved].some(u => !/^(canvas|layers|meta|cg:materials|layer:[^:]+(:(mask|pixels))?)$/.test(u))) needFull = true
         if (toFetch.size > UNIT_BATCH_LIMIT) {
           needFull = true
         }
@@ -3970,6 +4093,8 @@ export class ImageSession {
           return 'unchanged'
         }
 
+        if (toFetch.has('cg:materials') && !mergedUnits['cg:materials']) return await readFull()
+        if (!!latestUnitRevs['cg:materials'] !== !!startBase.image.composition) return await readFull()
         // Missing attribute units must not silently leave stale settings
         // under a newer revision, or turn a new adjustment into a blank row.
         if (this.base.image.layers.some((l) => l.kind === 'adjustment' &&
@@ -3989,7 +4114,7 @@ export class ImageSession {
           unit_revs: latestUnitRevs,
           image: patchedImage,
         }
-        this.revisionEpoch += 1
+        if (patchedImage.layers !== startBase.image.layers) this.revisionEpoch += 1
         this.recomputeProjected()
         this.updateStatus()
         this.emit()

@@ -1,12 +1,12 @@
 export type WidthTier = 'wide' | 'medium' | 'narrow'
-export type ImageDrawerKind = 'history' | 'run' | null
+export type ImageDrawerKind = 'history' | 'run' | 'materials' | null
 export type ImageCompetingPanel = 'dock' | 'agent' | 'drawer'
 
 export const IMAGE_MIN_VIEWPORT_WIDTH = 520
 export const IMAGE_TINY_SCREEN_MAX = 620
 export const IMAGE_AGENT_WIDTH: Record<WidthTier, number> = { wide: 392, medium: 368, narrow: 360 }
 export const IMAGE_TOOL_RAIL_WIDTH: Record<WidthTier, number> = { wide: 40, medium: 36, narrow: 36 }
-export const IMAGE_DRAWER_WIDTH = { history: 280, run: 304 } as const
+export const IMAGE_DRAWER_WIDTH = { history: 280, run: 304, materials: 320 } as const
 export const IMAGE_DOCK_WIDTH_DEFAULT = 312
 export const IMAGE_DOCK_WIDTH_MIN = 260
 export const IMAGE_DOCK_WIDTH_MAX = 440

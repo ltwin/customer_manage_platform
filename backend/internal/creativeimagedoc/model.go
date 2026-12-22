@@ -1,6 +1,7 @@
 package creativeimagedoc
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"math"
@@ -155,10 +156,11 @@ type Layer struct {
 	Mask               *LayerMask       `json:"mask,omitempty"`
 }
 type DocumentState struct {
-	Version int           `json:"schema_version"`
-	Canvas  Canvas        `json:"canvas"`
-	Origin  *SourceOrigin `json:"source_origin,omitempty"`
-	Layers  []Layer       `json:"layers"`
+	Composition *creativecontent.ImageDirectory `json:"composition,omitempty"`
+	Version     int                             `json:"schema_version"`
+	Canvas      Canvas                          `json:"canvas"`
+	Origin      *SourceOrigin                   `json:"source_origin,omitempty"`
+	Layers      []Layer                         `json:"layers"`
 }
 
 var layerID = regexp.MustCompile(`^lyr_[A-Za-z0-9_-]{21}$`)
@@ -298,8 +300,19 @@ func (d *DocumentState) validateTransition(previous map[string]string) error {
 
 func decodeState(p creativecontent.Payload) (DocumentState, error) {
 	var d DocumentState
-	err := json.Unmarshal(p.LayeredImage, &d)
-	return d, err
+	if err := creativeops.Decode(p.LayeredImage, &d); err != nil {
+		return d, ErrReaderUpgrade
+	}
+	if d.Version != 1 || d.Composition != nil && !d.Composition.Valid() {
+		return d, ErrReaderUpgrade
+	}
+	if d.Composition == nil && bytes.Contains(p.LayeredImage, []byte(`"composition"`)) {
+		var all map[string]json.RawMessage
+		if json.Unmarshal(p.LayeredImage, &all) != nil || all["composition"] != nil {
+			return d, ErrReaderUpgrade
+		}
+	}
+	return d, nil
 }
 func (d *DocumentState) snapshot() (creativedocument.Snapshot, error) {
 	if err := d.validate(); err != nil {

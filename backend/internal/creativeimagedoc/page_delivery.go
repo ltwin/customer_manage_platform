@@ -21,6 +21,7 @@ import (
 // deliveryInput is a server-generated recipe. Only an upload ID comes back;
 // the page cannot change the revision, target, format or source preconditions.
 type deliveryInput struct {
+	Selection *pageSharedSelection `json:"selection,omitempty"`
 	inspectionOptions
 	CanvasID  string               `json:"canvas_id"`
 	NodeID    string               `json:"document_node_id"`
@@ -50,7 +51,7 @@ func preparePageDelivery(ctx context.Context, tx store.TxAccountScope, p PageReq
 		return PagePlan{}, err
 	}
 	in := deliveryInput{CanvasID: p.CanvasID, NodeID: p.NodeID}
-	plan := PagePlan{Touched: slices.Sorted(maps.Keys(p.Base.UnitRevs))}
+	plan := PagePlan{Touched: slices.DeleteFunc(slices.Sorted(maps.Keys(p.Base.UnitRevs)), func(unit string) bool { return unit == MaterialUnit })}
 	switch p.Kind {
 	case "inspect_image":
 		if err = in.inspect(d, p, fields); err != nil {
@@ -99,12 +100,22 @@ func (in *deliveryInput) inspect(d DocumentState, p PageRequest, fields map[stri
 	if args.Zoom <= 0 {
 		return creativeops.Explain(creativeops.ErrValidation, "zoom 必须大于 0，默认 1，回看图长边最多 2048 像素")
 	}
-	if args.View == "composite" {
+	switch {
+	case args.View == "selection":
+		s := p.Selection
+		if s == nil || s.DocumentID != p.DocumentID || p.Base.UnitRevs["canvas"] > s.Revision || p.Base.UnitRevs["layer:"+s.LayerID] > s.Revision {
+			return creativeops.Explain(creativeops.ErrValidation, "请先用 get_image_selection 获取本轮当前画幅的精确选区")
+		}
+		if fields["layer_id"] != nil || in.Measure {
+			return creativeops.Explain(creativeops.ErrValidation, "回看选区请省略 layer_id、measure 和 align_to")
+		}
+		in.Selection = &pageSharedSelection{s.ID, s.Usage, s.ManifestID, s.LayerID, s.Face}
+	case args.View == "composite":
 		if _, ok := fields["layer_id"]; ok {
 			return creativeops.Explain(creativeops.ErrValidation, "回看合成图请省略 layer_id。单独查看图层或蒙版请用 layer 或 mask")
 		}
-	} else if !canInspectLayer(d, p.Scope, args.View, args.LayerID) {
-		return creativeops.Explain(creativeops.ErrValidation, "view 取 composite、layer 或 mask。请先读取要回看的图层或蒙版并提供 layer_id，调整效果用 composite 查看")
+	case !canInspectLayer(d, p.Scope, args.View, args.LayerID):
+		return creativeops.Explain(creativeops.ErrValidation, "view 取 composite、selection、layer 或 mask。请先读取要回看的图层或蒙版并提供 layer_id，调整效果用 composite 查看")
 	}
 	rect, err := inspectRect(d.Canvas, fields)
 	if err != nil {
@@ -230,6 +241,9 @@ func adoptPageDelivery(ctx context.Context, tx store.TxAccountScope, p PageReque
 		}
 		reply := map[string]any{"document_id": p.DocumentID, "rendered_revision": exp.Revision, "coordinate_space": "pixel", "rect": in.Rect, "width": in.Width, "height": in.Height, "content_revision_id": media.ID, "image_revision_id": media.ID}
 		in.describeInspection(reply, candidate.Measurement)
+		if in.View == "selection" {
+			reply["legend"] = "红色覆盖选区外，未覆盖区域为选区内部，半透明过渡表示羽化。"
+		}
 		return reply, nil
 	}
 	if p.Kind != "export_image" {

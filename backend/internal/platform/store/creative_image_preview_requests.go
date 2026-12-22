@@ -22,16 +22,18 @@ func (sc TxAccountScope) RequestImagePreview(ctx context.Context, doc string, re
 	return err
 }
 
-func (sc TxAccountScope) ClaimImagePreview(ctx context.Context, canvas, doc, session string, hash []byte, retryRevision int64) Row {
+func (sc TxAccountScope) ClaimImagePreview(ctx context.Context, canvas, doc, session string, hash []byte, retryRevision int64, composite bool) Row {
 	if sc.AccountID() == "" {
 		return errRow{err: ErrEmptyAccountScope}
 	}
 	return sc.scope.execRunner().QueryRow(ctx, `
  WITH candidate AS (
  SELECT q.id FROM creative_image_preview_requests q
+ JOIN creative_document_revisions src ON (src.account_id,src.document_id,src.revision)=(q.account_id,q.document_id,q.target_revision)
  JOIN creative_canvases c ON (c.account_id,c.id)=(q.account_id,q.canvas_id)
  JOIN creative_projects p ON (p.account_id,p.id)=(c.account_id,c.project_id)
  WHERE q.account_id=$1 AND ($2::text='' OR q.canvas_id=$2) AND p.archived_at IS NULL
+ AND ($7::boolean OR NOT (src.unit_revs ? 'cg:materials'))
  AND (($6::bigint=0 AND q.failures<3 AND q.retry_at<=clock_timestamp())
       OR ($6>0 AND q.failures>=3 AND q.document_id=$3 AND q.target_revision=$6))
  AND (q.lease_until IS NULL OR q.lease_until<=clock_timestamp())
@@ -41,7 +43,7 @@ func (sc TxAccountScope) ClaimImagePreview(ctx context.Context, canvas, doc, ses
  lease_generation=lease_generation+1,lease_until=clock_timestamp()+interval '30 seconds',
  deadline_at=clock_timestamp()+interval '10 minutes',wake_pending=false FROM candidate
  WHERE q.account_id=$1 AND q.id=candidate.id RETURNING q.id,q.canvas_id,q.document_id,q.claimed_revision,q.lease_generation,q.lease_until,q.deadline_at`,
-		sc.AccountID(), canvas, doc, session, hash, retryRevision)
+		sc.AccountID(), canvas, doc, session, hash, retryRevision, composite)
 }
 
 // One notification per due retry or expired lease. An idle page never polls.

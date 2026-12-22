@@ -115,6 +115,7 @@ func RunChanges(ctx context.Context, scope store.AccountScope, doc, run, cursor,
 			if err = result.image.checkReader(ctx); err != nil {
 				return err
 			}
+			result.image.Composition = nil // Storage roots are never a public composition.
 			p.Preview = &result.image
 		}
 		out, err = p.page(cursor)
@@ -255,13 +256,16 @@ func (e *RunEntry) label(image DocumentState) {
 		return
 	}
 	unit := "layers"
-	if slices.Contains(e.Units, "canvas") {
+	switch {
+	case slices.Contains(e.Units, MaterialUnit):
+		unit = MaterialUnit
+	case slices.Contains(e.Units, "canvas"):
 		unit = "canvas"
-	} else if slices.Contains(e.Units, "meta") {
+	case slices.Contains(e.Units, "meta"):
 		unit = "meta"
 	}
 	e.Target = map[string]string{"kind": "unit", "unit": unit}
-	e.Name = map[string]string{"meta": "文档名称", "layers": "图层结构", "canvas": "画幅"}[unit]
+	e.Name = map[string]string{MaterialUnit: "工程素材", "meta": "文档名称", "layers": "图层结构", "canvas": "画幅"}[unit]
 }
 
 func (p *runPlan) projectEntries(image DocumentState, revs []int64) {

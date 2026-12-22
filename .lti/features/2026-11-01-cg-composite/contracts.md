@@ -1,5 +1,5 @@
 <!--
-cg-composite · M0-0 目标契约草案，v0.7.7 D1 双路复审稿，三项决定与选区语义已确认。Epic 仍为 proposed / define，技术契约尚未批准、绑定 Change 或交付。
+cg-composite · M0-0 目标契约草案，v0.7.7 D1 双路复审稿，三项决定与选区语义已确认。本次启动 D1，以下为目标契约，实际交付另验。
 D1 的范围已确认，D2–D4 仍为候选交付边界，见 discovery/research/m0-0-implementation.md。
 共享接口先由图像编辑器统一，合成优先接入，精细抠图并行验证。重叠章节串行提交完整 MODIFY，不能只靠以下 ADD 修改线上接口。
 首批隔离验证与正式交付分开。见 docs/product/vfx-art-suite/decisions.md 的 M0-0 立项决策 R1–R6。

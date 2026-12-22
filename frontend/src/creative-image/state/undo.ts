@@ -9,6 +9,7 @@ type SelectionPair = { before: Selection | null; after: Selection | null; at: st
 type SelectionStep = SelectionPair & { sequence: number }
 
 export type UndoEntry = {
+  material?: boolean
   // One gesture's source, never a previous request's staged authority.
   stroke?: Omit<StrokeEvidence, 'inputID' | 'stageID'>
   id: string
@@ -368,7 +369,13 @@ export class OwnUndoStack {
     const expected: Record<string, string> = {}
     for (const [unit, revision] of Object.entries(entry.unitRevsAfter)) {
       const current = head[unit]
-      if (!current) return blocked('图层或蒙版已移除')
+      if (!current) return blocked(entry.material ? '工程素材已恢复到更早版本' : '图层或蒙版已移除')
+      // The server checks the actual entry IDs and every intervening
+      // event, including edit-then-revert. Other items can still change.
+      if (entry.material && unit === 'cg:materials') {
+        expected[unit] = current
+        continue
+      }
       if (current !== revision || !this.owns(entry, current)) {
         const who = actor?.(unit, current) ?? '其他写入者或另一标签页'
         return blocked(`${who}已更新该内容（第 ${current} 版）`)
@@ -379,7 +386,7 @@ export class OwnUndoStack {
       if (head[unit] !== revision && (direction === 'redo' || unit === 'canvas'))
         return blocked(unit === 'canvas' ? '画布定位已变化' : '读取的来源已变化')
     }
-    if (entry.historyConflict) return blocked('后续操作已保护或使用这部分内容，请核对后处理')
+    if (entry.historyConflict) return blocked(entry.material ? '这次收录中的素材有新的改动，请核对后处理' : '后续操作已保护或使用这部分内容，请核对后处理')
     return { kind: 'apply', entry, expected }
   }
 

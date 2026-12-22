@@ -53,10 +53,20 @@ func imageHintPayload(c Conversation, doc string) map[string]any {
 
 func TestImageContextValidation(t *testing.T) {
 	f, c, doc, _ := setupImageHint(t, false)
+	box := creativeimagedoc.Bounds{Width: 1, Height: 1}
 	for _, bad := range []map[string]any{
 		{"revision": 2}, {"revision": "0"}, {"revision": "02"}, {"target": "mask"}, {"target": "pixels"},
 		{"layer_ids": nil}, {"layer_ids": []string{imageHintLayer, imageHintLayer}}, {"layer_ids": []string{"lyr_000000000000000000000"}},
 		{"selection_input_id": nil}, {"selection_input_id": ""}, {"unknown": true}, {"selection_input_id": "input_forged"},
+		{"selection_snapshot": uuid.NewString() + ":" + uuid.NewString()},
+		{"selection_bounds": box, "selection_snapshot": "unknown"},
+		{"selection_bounds": nil}, {"selection_bounds": map[string]any{"y": 0, "width": 1, "height": 1}},
+		{"selection_bounds": map[string]any{"x": nil, "y": 0, "width": 1, "height": 1}},
+		{"selection_bounds": creativeimagedoc.Bounds{X: -1, Width: 1, Height: 1}},
+		{"selection_bounds": creativeimagedoc.Bounds{Y: 1080, Width: 1, Height: 1}},
+		{"selection_bounds": creativeimagedoc.Bounds{Height: 1}},
+		{"selection_bounds": box, "selection_input_id": "input_forged"},
+		{"selection_bounds": box, "resolution_id": "conflict"},
 		{"revision": "1"}, {"document_id": "another"},
 	} {
 		p := imageHintPayload(c, doc)
@@ -82,6 +92,47 @@ func TestImageContextValidation(t *testing.T) {
 	p = imageHintPayload(c, doc)
 	p["image_context"].(map[string]any)["layer_ids"] = []string{}
 	if _, err := f.service.CreateRun(t.Context(), f.alice, command(t, p)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestImageContextSelectionHintWithoutGrant(t *testing.T) {
+	f, c, doc, _ := setupImageHint(t, false)
+	ctx := t.Context()
+	p := imageHintPayload(c, doc)
+	hint := p["image_context"].(map[string]any)
+	hint["layer_ids"] = []string{}
+	hint["selection_bounds"] = creativeimagedoc.Bounds{X: 0, Y: 80, Width: 640, Height: 240}
+	rec, err := f.service.CreateRun(ctx, f.alice, command(t, p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var run Run
+	if err := json.Unmarshal(rec.Outcome.Response, &run); err != nil {
+		t.Fatal(err)
+	}
+	held, err := f.service.claimRun(ctx, f.alice, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages, _, _, _, err := f.service.assemble(ctx, f.alice, held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prompt strings.Builder
+	for _, m := range messages {
+		prompt.WriteString(m.Content)
+	}
+	if !strings.Contains(prompt.String(), "x=0、y=80、宽=640、高=240") || !strings.Contains(prompt.String(), "仅供定位") {
+		t.Fatal(prompt.String())
+	}
+	if err := f.alice.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		s, err := creativeimagedoc.AgentSelectionInTx(ctx, tx, run.ID)
+		if s != nil {
+			return errors.New("selection hint granted access to a mask")
+		}
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 }

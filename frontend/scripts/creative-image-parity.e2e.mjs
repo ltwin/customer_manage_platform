@@ -15,7 +15,6 @@ const server = await createServer({
       if (id === '/selection-mount.js') return `
         import React from 'react'
         import { createRoot } from 'react-dom/client'
-        import { ImageSelectionAttachment } from '/src/creative-canvas/editor/AgentImage.tsx'
         import { HistoryDrawer } from '/src/creative-image/ui/HistoryDrawer.tsx'
         export function history() {
           const host = document.createElement('div')
@@ -25,16 +24,6 @@ const server = await createServer({
             currentRevision: '9', documentID: 'i5-test', width: 264,
             kept: [{ id: 'test', direction: 'undo', label: '蒙版笔迹', reason: '助手已更新该内容（第 9 版）' }],
             onClose() { root.unmount(); host.remove() },
-          }))
-        }
-        export function mount(draft) {
-          const host = document.createElement('div')
-          host.style.width = '282px'
-          document.body.append(host)
-          const root = createRoot(host)
-          root.render(React.createElement(ImageSelectionAttachment, {
-            draft, onRemove() { root.unmount(); host.remove() },
-            onUsageChange(usage) { host.dataset.usage = usage }
           }))
         }
       `
@@ -387,39 +376,6 @@ try {
       gpu.dispose()
     }
   })
-  await page.evaluate(async () => {
-    const { mount } = await import('/selection-mount.js')
-    const { applySelection } = await import('/src/creative-image/state/selection.ts')
-    const { SharedSelection } = await import('/src/creative-image/state/editRegion.ts')
-    const canvas = { width: 80, height: 40 }
-    const selection = applySelection(null, canvas, { type: 'draw', op: 'replace', feather: 2,
-      shape: { kind: 'ellipse', points: [{ x: 20, y: 5 }, { x: 60, y: 35 }] } })
-    const draft = new SharedSelection({ account: 'local', document: 'doc', layerID: 'photo', face: 'image',
-      canvasID: 'c', nodeID: 'node', sessionID: 'draft', revision: '1' }, { canvas, layers: [{ id: 'photo' }] }, selection)
-    draft.signal.addEventListener('abort', () => { document.body.dataset.obsolete = 'true' })
-    mount(draft)
-  })
-  const scope = page.getByRole('group', { name: '共享选区' })
-  await scope.waitFor()
-  const toggle = scope.getByRole('checkbox')
-  assert.equal(await toggle.isChecked(), true)
-  const sample = () => scope.locator('canvas').evaluate(c => {
-    const rgba = x => Array.from(c.getContext('2d').getImageData(x, 20, 1, 1).data)
-    return [rgba(0), rgba(40), c.getBoundingClientRect().width, c.offsetWidth <= c.parentNode.clientWidth]
-  })
-  const [red, middle, width, fits] = await sample()
-  assert.ok(red[0] > red[1] && middle[0] === middle[1] && width > 0 && fits)
-  await scope.getByRole('button', { name: '灰度' }).click()
-  const [black, white] = await sample()
-  assert.deepEqual(black, [0, 0, 0, 255])
-  assert.deepEqual(white, [255, 255, 255, 255])
-  await toggle.uncheck()
-  assert.equal(await page.locator('body').getAttribute('data-obsolete'), 'true')
-  assert.equal(await page.locator('[data-usage="reference"]').count(), 1)
-  await toggle.check()
-  assert.equal(await page.locator('[data-usage="limited"]').count(), 1)
-  await scope.getByRole('button', { name: '移除' }).click()
-  await scope.waitFor({ state: 'detached' })
   await page.route('**/documents/i5-test/revisions?*', route => route.fulfill({ json: { items: [], next_cursor: null } }))
   await page.evaluate(async () => {
     await import('/src/creative-image/image.css')

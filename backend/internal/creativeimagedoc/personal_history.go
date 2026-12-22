@@ -178,6 +178,9 @@ func historyEvidence(events []store.ImageEventRow, restore map[string]bool) ([]i
 		return nil, err
 	}
 	src, write := events[0], events[len(events)-1]
+	if slices.Contains(src.Changed, MaterialUnit) || slices.Contains(write.Changed, MaterialUnit) {
+		return nil, guardMaterialUndo(events, paired)
+	}
 	affected, dependencies := map[string]bool{}, map[string]bool{}
 	for _, u := range slices.Concat(src.Changed, src.Removed) {
 		dependencies[u] = true

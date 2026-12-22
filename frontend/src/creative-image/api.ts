@@ -38,9 +38,16 @@ export type PartAuthorization = components['schemas']['CreativeUploadPartAuthori
 
 const documentPath = (id: string) => `/documents/${encodeURIComponent(id)}`
 
-export type ImageReader = 'affine-v1' | 'masks-v1' | 'adjustments-v1' | 'adjustments-v2' | 'paint-v1'
+export type ProjectMaterial = components['schemas']['CreativeImageMaterial']
+export type MaterialSource = components['schemas']['CreativeImageMaterialSource']
+export type MaterialPatch = components['schemas']['CreativeImageMaterialPatch']
+export type MaterialChoice = components['schemas']['CreativeImageMaterialSelection']
+export type MaterialOperation =
+  | { op: 'put_image_material'; entries: MaterialPatch[]; base_document_revision?: string }
+  | { op: 'remove_image_material'; entry_id: string }
+export type ImageReader = 'affine-v1' | 'masks-v1' | 'adjustments-v1' | 'adjustments-v2' | 'paint-v1' | 'composite-v1'
 
-function imageRenderPath(path: string, capability: ImageReader = 'paint-v1') {
+function imageRenderPath(path: string, capability: ImageReader = 'composite-v1') {
   return path + (path.includes('?') ? '&' : '?') + 'image_render=' + capability
 }
 
@@ -76,10 +83,15 @@ export async function readImageDocument(
   if (doc.type_key !== 'layered_image') {
     throw new Error('这不是分层图像文档')
   }
+  if (!!doc.image.composition !== !!doc.unit_revs['cg:materials']) throw new Error('工程素材与文档版本不一致，请重新打开')
   return { ...doc, image: decodeRunImage(doc.image) }
 }
 
 export function decodeRunImage(image: components['schemas']['CreativeImageState']): ImageState {
+  if (image.composition !== undefined && (image.composition?.version !== 1 || !image.composition.materials ||
+    typeof image.composition.materials !== 'object' || Array.isArray(image.composition.materials))) {
+    throw new Error('工程素材格式不受支持，请升级后重新打开')
+  }
   const layers = image.layers.map((layer): ImageLayer => {
     const { adjustment, ...rest } = layer
     if (layer.kind === 'adjustment' && isAdjustment(adjustment)) return { ...rest, adjustment }
@@ -89,7 +101,7 @@ export function decodeRunImage(image: components['schemas']['CreativeImageState'
   return { ...image, layers }
 }
 
-export function imageCommandReader(payload: DocumentCommandPayload, reader: ImageReader = 'paint-v1'): ImageReader {
+export function imageCommandReader(payload: DocumentCommandPayload, reader: ImageReader = 'composite-v1'): ImageReader {
   // Old outbox requests have frozen idempotency keys and no positioning
   // dependencies. Replaying them must not invent versions from a newer head.
   const legacyPixels = payload.operations.some((op) =>

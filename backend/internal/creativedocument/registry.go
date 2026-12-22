@@ -93,12 +93,14 @@ type Changes struct {
 // Current is one revision of a document. For an old revision, UnitRevs and
 // Refs are what that revision recorded.
 type Current struct {
-	Document Document
-	Revision int64
-	Title    string
-	Content  creativecontent.Revision
-	UnitRevs map[string]int64
-	Refs     []string
+	// Only present during a verified personal restore_units command.
+	HistorySourceRevision int64
+	Document              Document
+	Revision              int64
+	Title                 string
+	Content               creativecontent.Revision
+	UnitRevs              map[string]int64
+	Refs                  []string
 }
 
 // Actor is who writes; the server decides it, never the payload.

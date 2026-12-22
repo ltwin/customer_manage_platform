@@ -313,7 +313,7 @@ func checkPayloadSize(p creativecontent.Payload) error {
 	if err != nil {
 		return err
 	}
-	if len(raw) > maxSnapshotBytes {
+	if len(raw) > maxSnapshotBytes && len(raw)-p.ImageDirectoryBytes() > maxSnapshotBytes {
 		return ErrSizeLimit
 	}
 	return nil

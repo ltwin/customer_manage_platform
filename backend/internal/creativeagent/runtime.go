@@ -46,17 +46,24 @@ var (
 	errReadRefused = errors.New("creative run read is not authorised")
 )
 
+func (h *runtimeHandler) selectionTools() bool {
+	return !h.preSelectionSchemas && !h.preResetSchemas && !h.prePositionSchemas && !h.priorBrushSchemas &&
+		!h.fullAdjustmentSchemas && !h.legacyImageSchemas && !h.preImageTools
+}
+
 // runtimeHandler joins framework calls to the run journal. It is per execution,
 // never shared between accounts. All durable identities come from model step +
 // tool index; framework call IDs are only used to locate that recorded plan.
 type runtimeHandler struct {
 	libraryEnabled bool
+	materialTools  bool // advertised by the original image editor, fixed for checkpoint recovery
 	// legacyToolSchemas is set when the run resumes a checkpoint saved
 	// before the long-running tools offered run_in_background: it keeps the
 	// tool definitions that checkpoint was saved with (agent-tool-background).
 	legacyToolSchemas     bool
 	preImageTools         bool
 	preResetSchemas       bool // I5 before explicit adjustment reset and composite sampling help
+	preSelectionSchemas   bool // before on-demand editor selections
 	prePositionSchemas    bool // I5 before normalized painting and measured inspection
 	priorBrushSchemas     bool // I5 before brush limits and painting diagnostics
 	fullAdjustmentSchemas bool // typed I5 definitions before partial adjustment settings
@@ -288,6 +295,10 @@ func (h *runtimeHandler) configure(ctx context.Context) (adk.ToolsConfig, []adk.
 			return err
 		}
 		h.setLibraryEnabled(consent.Scope.Mode == ScopeAccountLibrary && consentHas(consent, "media_metadata"))
+		h.materialTools, err = tx.Exists(ctx, "creative_run_inputs", `run_id=$2 AND batch_ordinal=0 AND input_role='selection' AND source_revision_snapshot->>'kind'='image_context' AND source_revision_snapshot->>'materials_version'='1'`, h.held.RunID)
+		if err != nil {
+			return err
+		}
 		return nil
 	}); err != nil {
 		return adk.ToolsConfig{}, nil, err
@@ -420,7 +431,7 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 		if stepID == "" {
 			return ErrRunState
 		}
-		if state == "prepared" && imageDocumentKey(name) && name != readImageDocTool && name != inspectImageTool {
+		if state == "prepared" && imageDocumentKey(name) && name != readImageDocTool && name != inspectImageTool && name != getImageSelectionTool {
 			waitWrite, err = waitForImageWrite(ctx, tx, h.held.RunID, stepID, name, args, saved)
 			return err
 		}

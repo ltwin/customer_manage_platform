@@ -154,6 +154,9 @@ func deployedToolEntries(s *Service) []ToolEntry {
 	return out
 }
 func (h *runtimeHandler) allowed(name string) bool {
+	if !h.selectionTools() && name == getImageSelectionTool {
+		return false
+	}
 	if h.preImageTools && imageDocumentKey(name) {
 		return false
 	}

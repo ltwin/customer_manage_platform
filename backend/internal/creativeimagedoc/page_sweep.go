@@ -40,6 +40,9 @@ func SweepPageInTx(ctx context.Context, tx store.TxAccountScope, id string, stop
 		if !now.Before(deadline) {
 			state = "expired"
 			msg = "图像处理未能及时完成，请在电脑端打开创意空间后重试"
+			if j.Kind == selectionTool {
+				msg = "原页面未响应，请在框选后重新发送。不能用外接矩形代替精确选区"
+			}
 		}
 		data, err := json.Marshal(map[string]string{"state": state, "message": msg})
 		if err != nil {
@@ -64,7 +67,7 @@ func SweepPageInTx(ctx context.Context, tx store.TxAccountScope, id string, stop
 func (j *pageJob) active(ctx context.Context, tx store.TxAccountScope) (bool, error) {
 	return tx.Exists(ctx, "creative_documents", `id=$2 AND trashed_at IS NULL
  AND EXISTS(SELECT 1 FROM creative_nodes n WHERE n.account_id=$1 AND n.canvas_id=$3 AND n.id=$4 AND n.document_id=$2)
- AND ($5='inspect_image' OR EXISTS(SELECT 1 FROM creative_image_run_steps s
+ AND ($5 IN ('inspect_image','get_image_selection') OR EXISTS(SELECT 1 FROM creative_image_run_steps s
  WHERE s.account_id=$1 AND s.document_id=$2 AND s.run_id=$6 AND s.step_id=$7 AND s.state='pending'))
  AND ($8='' OR EXISTS(SELECT 1 FROM creative_image_edit_plans a WHERE a.account_id=$1 AND a.id=$8
  AND a.revision=creative_documents.revision AND a.state IN ('open','delegated') AND a.expires_at>clock_timestamp()

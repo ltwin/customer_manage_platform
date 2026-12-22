@@ -35,6 +35,29 @@ func imageInputInTx(ctx context.Context, tx store.TxAccountScope, canvas string,
 	if len(in.LayerIDs) == 0 {
 		line.Text = fmt.Sprintf("当前打开图像文档 %s，已同步到第 %d 版。具体操作对象以消息正文的引用为准，编辑前请用 read_image_doc 核对。", in.DocumentID, in.Revision)
 	}
+	if in.MaterialsVersion == 1 {
+		line.Snapshot["materials_version"] = 1
+		if in.MaterialsRevision > 0 {
+			line.Snapshot["materials_revision"] = in.MaterialsRevision
+		}
+		line.Text += " 工程素材可用 read_image_doc 的 materials 检索。素材和画面选区独立，查看不会收录或启动生成。"
+		if len(in.MaterialSelection) > 0 {
+			line.Snapshot["material_selection"] = in.MaterialSelection
+			line.Text += materialSelectionHint(in.MaterialSelection)
+		}
+	}
+	if b := in.SelectionBounds; b != nil {
+		line.Text += fmt.Sprintf("本轮发送时画布上有选区，外接矩形为 x=%d、y=%d、宽=%d、高=%d（画幅左上角为原点，单位为像素）。仅供定位，请按本轮指令判断是否参考。", b.X, b.Y, b.Width, b.Height)
+	}
+	if in.SelectionSnapshot != "" {
+		line.Snapshot["selection_snapshot"] = in.SelectionSnapshot
+		line.Snapshot["selection_bounds"] = in.SelectionBounds
+		if in.MaterialsVersion == 1 {
+			line.Text += "需要精确边界时先 read_image_doc，再用 get_image_selection(usage=reference)。按委托逐操作判断用途，可参考它改圈外，也可忽略选区调全图。仅此项局部调整用 limit_to_selection，只有明确要求持续限改才用 limited。获取失败时停止依赖范围的操作，不能用矩形代替。"
+		} else {
+			line.Text += "需要轮廓或局部操作时，先 read_image_doc，再主动用 get_image_selection 获取本轮精确选区。只改选区用 limited，观察或反选用 reference。获取失败请停止依赖选区的操作，不要用外接矩形代替。"
+		}
+	}
 	if in.ResolutionID != "" {
 		line.Snapshot["resolution_id"] = in.ResolutionID
 		line.Text += "本轮仅协助处理冲突 " + in.ResolutionID + "。请用 read_image_doc 携带 resolution_id 解释冲突。若受托合并，只能单独提交 resolve_conflict 申请，等待创作者在本地预览、排除保护区域并确认。不推测创作者的偏好。"
@@ -66,13 +89,24 @@ func (s *Service) admitImageDispatchInTx(ctx context.Context, tx store.TxAccount
       NULL::text AS step FROM creative_run_inputs
     WHERE account_id=$1 AND run_id=$2 AND source_revision_snapshot->>'kind' IN ('image_context','image_ref')
     UNION ALL
+    SELECT document_id,COALESCE((SELECT i.id FROM creative_image_edit_inputs i
+      WHERE i.account_id=$1 AND i.run_id=$2),''),NULL FROM creative_image_jobs
+    WHERE account_id=$1 AND run_id=$2 AND kind='get_image_selection' AND state='succeeded'
+    UNION ALL
     SELECT input->'Arguments'->>'document_id',NULL,id FROM creative_agent_steps
     WHERE account_id=$1 AND run_id=$2 AND tool_key IN ('read_image_doc','inspect_image') AND state='succeeded'
   ) requested
   LEFT JOIN creative_image_agent_reads r ON r.account_id=$1 AND r.run_id=$2 AND r.step_id=requested.step AND r.document_id=requested.doc
   WHERE NOT $3::boolean OR (requested.step IS NOT NULL AND r.step_id IS NULL)
     OR (r.preview_content_revision_id IS NOT NULL AND NOT $4::boolean)
+    OR (r.material_read @> '{"library":true}'::jsonb AND NOT $5::boolean)
     OR (requested.selection IS NOT NULL AND NOT EXISTS (
+     SELECT 1 FROM creative_run_inputs original WHERE original.account_id=$1 AND original.run_id=$2
+       AND original.batch_ordinal=0 AND original.input_role='selection'
+       AND original.source_revision_snapshot->>'kind'='image_context'
+       AND original.source_revision_snapshot->>'document_id'=requested.doc
+       AND original.source_revision_snapshot->>'materials_version'='1')
+    AND NOT EXISTS (
      SELECT 1 FROM creative_image_edit_inputs i WHERE i.account_id=$1 AND i.run_id=$2 AND i.id=requested.selection
        AND i.document_id=requested.doc AND i.expires_at>clock_timestamp()))
     OR NOT EXISTS (
@@ -81,7 +115,7 @@ func (s *Service) admitImageDispatchInTx(ctx context.Context, tx store.TxAccount
      JOIN creative_projects p ON (p.account_id,p.id)=(v.account_id,v.project_id)
      WHERE n.account_id=$1 AND n.canvas_id=creative_agent_runs.canvas_id AND n.document_id=requested.doc
      AND p.archived_at IS NULL AND n.type_key='core.layered_image' AND d.type_key='layered_image' AND d.trashed_at IS NULL)
- )`, held.RunID, consentHas(consent, "canvas_metadata"), canPreview)
+ )`, held.RunID, consentHas(consent, "canvas_metadata"), canPreview, libraryOpen(consent, consentHas(consent, "media_metadata")))
 	if err != nil {
 		return err
 	}
@@ -131,5 +165,10 @@ func imagePreviewReadableInTx(ctx context.Context, tx store.TxAccountScope, runI
 	return tx.Exists(ctx, "creative_image_agent_reads", `run_id=$2 AND preview_content_revision_id=$3 AND EXISTS(
  SELECT 1 FROM creative_nodes n JOIN creative_documents d ON (d.account_id,d.id)=(n.account_id,n.document_id)
  WHERE n.account_id=$1 AND n.canvas_id=$4 AND n.document_id=creative_image_agent_reads.document_id
- AND n.type_key='core.layered_image' AND d.type_key='layered_image' AND d.trashed_at IS NULL)`, runID, id, canvas)
+ AND n.type_key='core.layered_image' AND d.type_key='layered_image' AND d.trashed_at IS NULL
+ AND (NOT COALESCE(creative_image_agent_reads.material_read ? 'preview_entry',false) OR EXISTS(
+   SELECT FROM creative_image_document_materials h
+   JOIN creative_image_material_sets ms USING(account_id,document_id,root_id)
+   WHERE h.account_id=$1 AND h.document_id=d.id AND h.revision=d.revision
+     AND ms.body->(creative_image_agent_reads.material_read->>'preview_entry')->>'content_revision_id'=$3)))`, runID, id, canvas)
 }

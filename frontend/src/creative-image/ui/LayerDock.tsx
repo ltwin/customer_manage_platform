@@ -32,6 +32,7 @@ import {
 import type { AffineTransform, IntRect } from '../engine/geometry.ts'
 import { rasterThumbnail, type ThumbnailReader } from '../state/layerThumbnail.ts'
 import { thumbnailPlan, type LayerThumbnailCache } from '../state/thumbnailCache.ts'
+import { imageDropTarget, type ImageReference } from '../../creative-canvas/editor/imageTransfer.ts'
 import { layerPath } from '../state/layerPick.ts'
 import { mac, shortcutLabel, type ImageToolID } from '../state/keymap.ts'
 import { AdjustmentIcon, AdjustmentMenu, AdjustmentProperties, type AdjustmentControls } from './AdjustmentProperties'
@@ -323,6 +324,7 @@ export function LayerDock({
   hasSelection,
   emptySelection,
   onOpenPlaceImage,
+  onDropImages,
   onDuplicateLayer,
   onMergeSelected,
   onMergeVisible,
@@ -371,6 +373,7 @@ export function LayerDock({
   hasSelection: boolean
   emptySelection: boolean
   onOpenPlaceImage: () => void
+  onDropImages?: (images: ImageReference[]) => void
   onDuplicateLayer: () => void
   onMergeSelected: () => void
   onMergeVisible: () => void
@@ -738,7 +741,8 @@ export function LayerDock({
         onCommit={(v) => dockHeight > 0 && onCommitPropsRatio(v / dockHeight)}
       />
 
-      <section inert={placing || busy || !!transformDraft || !!cropDraft} className="cc-image-layers" aria-label="图层">
+      <section inert={placing || busy || !!transformDraft || !!cropDraft} className="cc-image-layers" aria-label="图层"
+        {...imageDropTarget<HTMLElement>(onDropImages && (images => onDropImages(images)))}>
         <header className="cc-image-section-head">
           <h3>图层</h3>
           <div className="cc-image-layer-menu">
