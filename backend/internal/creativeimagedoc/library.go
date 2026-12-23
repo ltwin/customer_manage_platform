@@ -16,7 +16,7 @@ import (
 
 // An image opened for retouching has only a frozen source until the editor
 // commits its first layer. A copy deliberately drops the write-back origin.
-func (d DocumentState) awaitingSource(units map[string]int64) bool {
+func (d *DocumentState) awaitingSource(units map[string]int64) bool {
 	return d.Origin != nil && len(d.Layers) == 0 && units["layers"] == 1
 }
 
