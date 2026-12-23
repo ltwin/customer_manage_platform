@@ -1,6 +1,6 @@
 {
   "uid": "e1c5a20a-c75d-40ad-99f5-0d382dafdca0",
-  "revision": 5,
+  "revision": 6,
   "id": "creative-brush-dynamics",
   "priorFeature": {
     "uid": "e1c5a20a-c75d-40ad-99f5-0d382dafdca0",
@@ -18,7 +18,7 @@
     "checkRuns": []
   },
   "createdAt": "2026-12-23T08:36:14.316Z",
-  "updatedAt": "2026-12-23T14:49:44.299Z",
+  "updatedAt": "2026-12-23T14:50:13.017Z",
   "state": "active",
   "designBaselines": [
     {
@@ -371,6 +371,11 @@
     {
       "uid": "d8bfb4ee-30cb-4c1d-8825-d5d0b15ab1d5",
       "changeId": "brush-precision",
+      "dependsOnUids": []
+    },
+    {
+      "uid": "e92b5e8e-3556-468c-842e-76ff42514682",
+      "changeId": "brush-artwork",
       "dependsOnUids": []
     }
   ],
