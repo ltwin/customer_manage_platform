@@ -1,0 +1,212 @@
+[
+  {
+    "mode": "full",
+    "model": "gpt-6.2-sol",
+    "attempts": 4,
+    "tools": [
+      "read_image_doc",
+      "edit_image_doc",
+      "read_image_doc"
+    ],
+    "outcome": {
+      "state": "succeeded",
+      "revision": 5,
+      "layers": 2,
+      "same_original": true,
+      "same_selection": true,
+      "visible_top_brightness": true,
+      "adjustment": {
+        "settings": {
+          "brightness": 8,
+          "contrast": 0
+        },
+        "type": "brightness_contrast",
+        "version": 1
+      }
+    },
+    "pixel_check": {
+      "protected": 72761,
+      "protectedChanged": 0,
+      "feather": 35432,
+      "featherChanged": 33101,
+      "background": 153951,
+      "brighter": 153951,
+      "alphaChanged": 0,
+      "sourceMismatch": 0
+    },
+    "requests": [
+      {
+        "request": 1,
+        "elapsed_ms": 18488,
+        "images": 0,
+        "input_tokens": 19316,
+        "reasoning_tokens": 0,
+        "schema_bytes": 62286,
+        "change": "initial",
+        "estimated_input": 25869,
+        "reserve": 77605,
+        "envelope_bytes": 79778,
+        "provider_prefix_mismatches": 0,
+        "encoded_bytes": 79755,
+        "cached_tokens": 0,
+        "output_tokens": 96
+      },
+      {
+        "request": 2,
+        "elapsed_ms": 5050,
+        "images": 1,
+        "input_tokens": 20608,
+        "reasoning_tokens": 0,
+        "schema_bytes": 62286,
+        "change": "append",
+        "estimated_input": 28397,
+        "reserve": 84487,
+        "envelope_bytes": 89790,
+        "transition": "trial",
+        "provider_prefix_mismatches": 0,
+        "encoded_bytes": 89517,
+        "cached_tokens": 19313,
+        "output_tokens": 98
+      },
+      {
+        "request": 3,
+        "elapsed_ms": 4597,
+        "images": 2,
+        "input_tokens": 21309,
+        "reasoning_tokens": 0,
+        "schema_bytes": 62286,
+        "change": "append",
+        "estimated_input": 22543,
+        "incremental": true,
+        "reserve": 89603,
+        "envelope_bytes": 130586,
+        "provider_prefix_mismatches": 0,
+        "encoded_bytes": 130031,
+        "cached_tokens": 20605,
+        "output_tokens": 82
+      },
+      {
+        "request": 4,
+        "elapsed_ms": 4414,
+        "images": 2,
+        "input_tokens": 21971,
+        "reasoning_tokens": 0,
+        "schema_bytes": 62286,
+        "change": "append",
+        "estimated_input": 21951,
+        "incremental": true,
+        "reserve": 91466,
+        "envelope_bytes": 132966,
+        "provider_prefix_mismatches": 0,
+        "encoded_bytes": 132314,
+        "cached_tokens": 21306,
+        "output_tokens": 64
+      }
+    ]
+  },
+  {
+    "mode": "discovery",
+    "model": "gpt-6.2-sol",
+    "attempts": 4,
+    "tools": [
+      "read_image_doc",
+      "edit_image_doc",
+      "read_image_doc"
+    ],
+    "outcome": {
+      "state": "succeeded",
+      "revision": 5,
+      "layers": 2,
+      "same_original": true,
+      "same_selection": true,
+      "visible_top_brightness": true,
+      "adjustment": {
+        "settings": {
+          "brightness": 8,
+          "contrast": 0
+        },
+        "type": "brightness_contrast",
+        "version": 1
+      }
+    },
+    "pixel_check": {
+      "protected": 72761,
+      "protectedChanged": 0,
+      "feather": 35432,
+      "featherChanged": 33101,
+      "background": 153951,
+      "brighter": 153951,
+      "alphaChanged": 0,
+      "sourceMismatch": 0
+    },
+    "requests": [
+      {
+        "request": 1,
+        "elapsed_ms": 4115,
+        "images": 0,
+        "input_tokens": 9289,
+        "reasoning_tokens": 0,
+        "schema_bytes": 15942,
+        "change": "initial",
+        "estimated_input": 10421,
+        "reserve": 31261,
+        "envelope_bytes": 32696,
+        "provider_prefix_mismatches": 0,
+        "encoded_bytes": 32519,
+        "cached_tokens": 0,
+        "output_tokens": 95
+      },
+      {
+        "request": 2,
+        "elapsed_ms": 4380,
+        "images": 1,
+        "input_tokens": 10570,
+        "reasoning_tokens": 0,
+        "schema_bytes": 15942,
+        "change": "append",
+        "estimated_input": 12949,
+        "reserve": 38143,
+        "envelope_bytes": 42708,
+        "transition": "trial",
+        "provider_prefix_mismatches": 0,
+        "encoded_bytes": 42281,
+        "cached_tokens": 9286,
+        "output_tokens": 97
+      },
+      {
+        "request": 3,
+        "elapsed_ms": 4246,
+        "images": 2,
+        "input_tokens": 11269,
+        "reasoning_tokens": 0,
+        "schema_bytes": 15942,
+        "change": "append",
+        "estimated_input": 12504,
+        "incremental": true,
+        "reserve": 43259,
+        "envelope_bytes": 83504,
+        "provider_prefix_mismatches": 0,
+        "encoded_bytes": 82795,
+        "cached_tokens": 10567,
+        "output_tokens": 82
+      },
+      {
+        "request": 4,
+        "elapsed_ms": 4654,
+        "images": 2,
+        "input_tokens": 11941,
+        "reasoning_tokens": 0,
+        "schema_bytes": 15942,
+        "change": "append",
+        "estimated_input": 11911,
+        "incremental": true,
+        "reserve": 45122,
+        "envelope_bytes": 85884,
+        "provider_prefix_mismatches": 0,
+        "encoded_bytes": 85078,
+        "cached_tokens": 11266,
+        "output_tokens": 87
+      }
+    ]
+  }
+]

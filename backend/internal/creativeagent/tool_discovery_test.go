@@ -249,7 +249,8 @@ func TestDiscoveryParallelOrder(t *testing.T) {
 	if len(a) < 3 || !slices.Equal(a[len(a)-3:], []string{editSceneTool, exportShotsTool, readSceneTool}) {
 		t.Fatal(a)
 	}
-	if offered(s.request(3), editSceneTool) || toolResult(s.request(3), 0) != `{"matches":[],"unavailable":[],"next_cursor":""}` {
+	// An empty query adds nothing and no longer retracts earlier matches.
+	if !slices.Equal(toolNames(s.request(3)), a) || toolResult(s.request(3), 0) != `{"matches":[],"unavailable":[],"next_cursor":""}` {
 		t.Fatal(toolNames(s.request(3)), toolResult(s.request(3), 0))
 	}
 }

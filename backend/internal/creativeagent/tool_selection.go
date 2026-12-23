@@ -21,9 +21,9 @@ type toolFocus struct {
 }
 
 type toolPriorities struct {
-	exact, found, required, recent []string
-	active                         bool
-	canvasRead                     bool
+	exact, found, required, recent, retained []string
+	active                                   bool
+	canvasRead                               bool
 }
 
 func (p *toolPriorities) addMethod(refs []string) {
@@ -34,7 +34,8 @@ func (p *toolPriorities) addMethod(refs []string) {
 	}
 }
 
-// Only a paired, successful search in the last answer can request disclosure.
+// A paired successful search earns priority on the next request. Older
+// discoveries stay at the end of the queue, subject to current availability.
 // Order comes from calls, not from parallel completions or the database clock.
 func (h *runtimeHandler) toolPriorities(messages []*schema.Message) toolPriorities {
 	var p toolPriorities
@@ -69,7 +70,7 @@ func (p *toolPriorities) fromCall(name, args, replyText string, rounds int, meth
 	switch name {
 	case searchToolsTool:
 		var page toolPage
-		if rounds != 0 || json.Unmarshal([]byte(replyText), &page) != nil {
+		if json.Unmarshal([]byte(replyText), &page) != nil {
 			return
 		}
 		q, err := parseToolQuery(args)
@@ -77,9 +78,12 @@ func (p *toolPriorities) fromCall(name, args, replyText string, rounds int, meth
 			return
 		}
 		for _, item := range page.Matches {
-			if len(q.Names) > 0 {
+			switch {
+			case rounds > 0:
+				p.retained = append(p.retained, item.Name)
+			case len(q.Names) > 0:
 				p.exact = append(p.exact, item.Name)
-			} else {
+			default:
 				p.found = append(p.found, item.Name)
 			}
 		}
@@ -93,11 +97,13 @@ func (p *toolPriorities) fromCall(name, args, replyText string, rounds int, meth
 			}
 		}
 	default:
+		if name == readCanvasTool && stringArgument(replyText, "canvas_id") != "" {
+			p.canvasRead = true
+		}
 		if rounds < 2 {
-			if name == readCanvasTool && stringArgument(replyText, "canvas_id") != "" {
-				p.canvasRead = true
-			}
 			p.recent = append(p.recent, name)
+		} else if replyText != "" {
+			p.retained = append(p.retained, name)
 		}
 	}
 }
@@ -138,7 +144,7 @@ func (h *runtimeHandler) candidates(p toolPriorities) []string {
 	if !h.focus.image && !h.focus.scene {
 		names = append(names, setNodePromptTool, generateNodeTool, compressImageTool, saveLibraryTool, searchWebTool, readWebpageTool, searchImagesTool, importWebImagesTool)
 	}
-	return names
+	return append(names, p.retained...)
 }
 
 func (h *runtimeHandler) capabilityHint() string {

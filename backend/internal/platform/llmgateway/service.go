@@ -322,6 +322,8 @@ type storedCall struct {
 }
 
 type storedUsage struct {
+	PrefixMismatches  *int   `json:"prefix_mismatches,omitempty"`
+	EncodedBytes      int    `json:"encoded_bytes,omitempty"`
 	InputTotalTokens  *int64 `json:"input_total_tokens,omitempty"`
 	InputCachedTokens *int64 `json:"input_cached_tokens,omitempty"`
 	OutputTokens      *int64 `json:"output_tokens,omitempty"`
@@ -336,6 +338,7 @@ func newStoredResult(r Result) storedResult {
 		Model:             r.Model,
 		ProviderRequestID: r.ProviderRequestID,
 		Usage: &storedUsage{
+			PrefixMismatches: r.Usage.PrefixMismatches, EncodedBytes: r.Usage.EncodedBytes,
 			InputTotalTokens:  r.Usage.InputTotalTokens,
 			InputCachedTokens: r.Usage.InputCachedTokens,
 			OutputTokens:      r.Usage.OutputTokens,
@@ -358,6 +361,7 @@ func (s storedResult) toResult() Result {
 	}
 	if s.Usage != nil {
 		result.Usage = UsageEvidence{
+			PrefixMismatches: s.Usage.PrefixMismatches, EncodedBytes: s.Usage.EncodedBytes,
 			InputTotalTokens:  s.Usage.InputTotalTokens,
 			InputCachedTokens: s.Usage.InputCachedTokens,
 			OutputTokens:      s.Usage.OutputTokens,

@@ -207,10 +207,11 @@ func (s *Service) currentMeasureInTx(ctx context.Context, tx store.TxAccountScop
 // contextComposition is one request broken into parts by text bytes, with its
 // images counted apart. It is recorded on the model step that sent it.
 type contextComposition struct {
-	ReviewCue string         `json:"review_cue,omitempty"`
-	ToolOrder string         `json:"tool_order,omitempty"`
-	Bytes     map[string]int `json:"bytes"`
-	Images    int            `json:"images"`
+	Continuity *windowStats   `json:"continuity,omitempty"`
+	ReviewCue  string         `json:"review_cue,omitempty"`
+	ToolOrder  string         `json:"tool_order,omitempty"`
+	Bytes      map[string]int `json:"bytes"`
+	Images     int            `json:"images"`
 }
 
 func (c contextComposition) textBytes() int {
@@ -356,7 +357,10 @@ func estimatedUsage(model llmgateway.ModelConfig, limits Limits, ratio tokenRati
 // announces the conversation's new usage. A result without a usable count
 // leaves the previous measure standing.
 func (h *runtimeHandler) recordMeasureInTx(ctx context.Context, tx store.TxAccountScope, stepID string, usage llmgateway.UsageEvidence) error {
-	if stepID == "" || usage.InputTotalTokens == nil || *usage.InputTotalTokens <= 0 {
+	if stepID == "" {
+		return nil
+	}
+	if usage.InputTotalTokens == nil && usage.PrefixMismatches == nil && usage.EncodedBytes == 0 {
 		return nil
 	}
 	var raw []byte
@@ -367,11 +371,32 @@ func (h *runtimeHandler) recordMeasureInTx(ctx context.Context, tx store.TxAccou
 	if err != nil {
 		return err
 	}
+	var composition contextComposition
+	if json.Unmarshal(raw, &composition) == nil && composition.Continuity != nil {
+		stats := composition.Continuity
+		stats.Mismatches, stats.Encoded = usage.PrefixMismatches, usage.EncodedBytes
+		stats.Cached, stats.Output = usage.InputCachedTokens, usage.OutputTokens
+		if usage.InputTotalTokens != nil && *usage.InputTotalTokens > 0 {
+			h.window.input = int(*usage.InputTotalTokens)
+			if usage.OutputTokens != nil {
+				h.window.output = int(*usage.OutputTokens)
+			}
+		}
+		data, err := json.Marshal(stats)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Update(ctx, "creative_agent_steps", "context_composition=jsonb_set(context_composition,'{continuity}',$3::jsonb)", "id=$2", stepID, data); err != nil {
+			return err
+		}
+	}
+	if usage.InputTotalTokens == nil || *usage.InputTotalTokens <= 0 {
+		return nil
+	}
 	if _, err := tx.Update(ctx, "creative_agent_steps", "input_tokens=$3", "id=$2", stepID, *usage.InputTotalTokens); err != nil {
 		return err
 	}
-	var composition contextComposition
-	if len(raw) == 0 || json.Unmarshal(raw, &composition) != nil {
+	if composition.Bytes == nil {
 		return nil
 	}
 	now, err := tx.CreativeNow(ctx)

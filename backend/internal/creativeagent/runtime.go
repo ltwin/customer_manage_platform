@@ -56,6 +56,8 @@ func (h *runtimeHandler) selectionTools() bool {
 // never shared between accounts. All durable identities come from model step +
 // tool index; framework call IDs are only used to locate that recorded plan.
 type runtimeHandler struct {
+	window                 requestWindow
+	preContinuity          bool
 	toolImages             toolImageHistory
 	focus                  toolFocus
 	toolHint               string
@@ -833,6 +835,9 @@ func (h *runtimeHandler) readRunResult(ctx context.Context, raw string) (string,
 	}
 	if err := strictArguments(raw, &args); err != nil {
 		return "", err
+	}
+	if strings.HasPrefix(args.ItemID, "ccrv_") {
+		return "", creativeops.Explain(&toolInputError{"item_id"}, "请原样使用工具回执中的 ccci_ 结果定位符。图片版本不能读取为文字，查看已登记的画面请用 recall_views 和观察引用")
 	}
 	if args.Offset < 0 || args.Limit < 1 || args.Limit > inlineResultBytes {
 		return "", creativeops.ErrValidation

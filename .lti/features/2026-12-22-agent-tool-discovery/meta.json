@@ -1,12 +1,12 @@
 {
   "uid": "40827a8e-4c0c-4485-8713-624cfae0b30f",
-  "revision": 5,
+  "revision": 7,
   "id": "agent-tool-discovery",
   "kind": "feature",
   "assurance": "governed",
   "state": "in-progress",
   "createdAt": "2026-12-22T10:11:57.132Z",
-  "updatedAt": "2026-12-23T03:19:26.122Z",
+  "updatedAt": "2026-12-23T07:07:59.442Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -18,15 +18,15 @@
   },
   "approvals": {
     "proposal": {
-      "by": "owner（同意按调研结论更新规格并继续推进 P1-C）",
-      "at": "2026-12-23T03:19:25.517Z",
-      "contentHash": "9bab30bd468edf30"
+      "by": "owner（同意按本次调研更新 P1-D 四阶段并继续开发，付费另行确认）",
+      "at": "2026-12-23T07:07:58.779Z",
+      "contentHash": "acddbf95f52f3c77"
     },
     "design": {
-      "by": "owner（同意按调研结论更新规格并继续推进 P1-C）",
-      "at": "2026-12-23T03:19:25.517Z",
-      "contentHash": "4b5f3c6cf9f3924f",
-      "deltaHash": "dbaab13de37a8811"
+      "by": "owner（同意按本次调研更新 P1-D 四阶段并继续开发，付费另行确认）",
+      "at": "2026-12-23T07:07:58.779Z",
+      "contentHash": "a3c396a6a827c9f3",
+      "deltaHash": "ce7d65bd93de9637"
     }
   },
   "approvalHistory": [
@@ -42,6 +42,19 @@
       "contentHash": "fc787b457f83c94f",
       "deltaHash": "de6b2bf24003f9bb",
       "role": "design"
+    },
+    {
+      "by": "owner（同意按调研结论更新规格并继续推进 P1-C）",
+      "at": "2026-12-23T03:19:25.517Z",
+      "contentHash": "9bab30bd468edf30",
+      "role": "proposal"
+    },
+    {
+      "by": "owner（同意按调研结论更新规格并继续推进 P1-C）",
+      "at": "2026-12-23T03:19:25.517Z",
+      "contentHash": "4b5f3c6cf9f3924f",
+      "deltaHash": "dbaab13de37a8811",
+      "role": "design"
     }
   ],
   "revisions": [
@@ -49,6 +62,13 @@
       "at": "2026-12-23T03:17:35.970Z",
       "summary": "按用户同意的行业调研取舍增加 P1-C，核对图文时序与容量退图，稳定工具顺序，对比画布工具披露及验证创作质量",
       "contentHash": "05fae09effe995de",
+      "added": [],
+      "removed": []
+    },
+    {
+      "at": "2026-12-23T07:05:22.273Z",
+      "summary": "P1-D 四阶段落实长任务诊断、连续回放和工具纠错、运行内交接、长轨迹创作对照",
+      "contentHash": "9bab30bd468edf30",
       "added": [],
       "removed": []
     }

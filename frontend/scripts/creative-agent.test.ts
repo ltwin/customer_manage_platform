@@ -509,6 +509,9 @@ test('a refused request says what to do next', () => {
       readFileSync(new URL(`../src/creative-canvas/editor/${file}`, import.meta.url), 'utf8'),
       /费用仍|结束等待/,
     )
+  assert.match(runFailure('creative_turn_reserve_limit'), /预留上限.*尚未发送.*已完成的编辑仍保留/)
+  assert.match(runFailure('creative_turn_window_limit'), /输入窗口.*仍保留/)
+  assert.match(runFailure('creative_turn_message_limit'), /消息过多.*仍保留/)
   assert.match(runFailure('creative_context_limit'), /缩小读取范围.*已完成的编辑仍保留/)
   assert.equal(runFailure(undefined), '')
 })

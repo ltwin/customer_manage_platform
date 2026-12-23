@@ -414,6 +414,11 @@ func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk
 		}
 		h.setLibraryEnabled(consent.Scope.Mode == ScopeAccountLibrary && consentHas(consent, "media_metadata"))
 		h.previewEnabled = consentHas(consent, "image_preview")
+		if !h.preViews {
+			if err := h.recoverToolImages(ctx, tx); err != nil {
+				return err
+			}
+		}
 		if !h.preDiscovery && h.held.Model.Capability.ToolCalling {
 			if err := h.activeMethods(ctx, tx); err != nil {
 				return err
@@ -476,6 +481,10 @@ func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk
 	// Start with the desired set. Reclaim redundant reads before making
 	// discovery compete with active tools or explicit visual comparisons.
 	infos, definitions, hint, err := h.chooseTools(ctx, state.Messages, h.textRoom(0))
+	if err != nil {
+		return ctx, state, err
+	}
+	state.Messages, err = h.beginPromptWindow(ctx, state.Messages, definitions, hint)
 	if err != nil {
 		return ctx, state, err
 	}

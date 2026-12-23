@@ -3,10 +3,12 @@ package llmgateway
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -33,7 +35,17 @@ func (a *OpenAIResponses) Key() ProviderKey { return ProviderOpenAIResponses }
 // refuse them with a 400 that may not be failed over.
 const responsesReasoningFormat = "openai_responses"
 
+// Boundaries only. The actual text and arguments always come from the
+// currently authorized message, never a second copy inside the envelope.
+type responsesPart struct {
+	Kind   string
+	End    int    `json:",omitempty"`
+	CallID string `json:",omitempty"`
+}
+
 type responsesReasoning struct {
+	Order      []responsesPart   `json:"order,omitempty"`
+	Visible    string            `json:"visible,omitempty"`
 	Format     string            `json:"format"`
 	Deployment string            `json:"deployment"`
 	Model      string            `json:"model"`
@@ -47,7 +59,7 @@ func decodeResponsesReasoning(raw string) (responsesReasoning, bool) {
 		return responsesReasoning{}, false
 	}
 	var r responsesReasoning
-	if json.Unmarshal([]byte(raw), &r) != nil || r.Format != responsesReasoningFormat || len(r.Items) == 0 {
+	if json.Unmarshal([]byte(raw), &r) != nil || r.Format != responsesReasoningFormat || (len(r.Items) == 0 && len(r.Order) == 0) {
 		return responsesReasoning{}, false
 	}
 	return r, true
@@ -115,12 +127,13 @@ type responsesItem struct {
 }
 
 type responsesBody struct {
-	ID         string            `json:"id"`
-	Model      string            `json:"model"`
-	Status     string            `json:"status"`
-	Output     []json.RawMessage `json:"output"`
-	Usage      *responsesUsage   `json:"usage"`
-	Incomplete *struct {
+	InputTransformations json.RawMessage   `json:"input_transformations"`
+	ID                   string            `json:"id"`
+	Model                string            `json:"model"`
+	Status               string            `json:"status"`
+	Output               []json.RawMessage `json:"output"`
+	Usage                *responsesUsage   `json:"usage"`
+	Incomplete           *struct {
 		Reason string `json:"reason"`
 	} `json:"incomplete_details"`
 	Error *struct {
@@ -166,6 +179,7 @@ func (a *OpenAIResponses) Invoke(ctx context.Context, p ProviderRequest) (Result
 	if err != nil {
 		return Result{}, err
 	}
+	result.Usage.EncodedBytes = len(body)
 	if err := validateResult(result, p.Snapshot); err != nil {
 		return Result{}, err
 	}
@@ -203,8 +217,18 @@ func (a *OpenAIResponses) encode(ctx context.Context, p ProviderRequest) ([]byte
 		messages = messages[1:]
 	}
 	out.Instructions = strings.Join(instructions, "\n\n")
+	aliases := newResponseAliases(messages)
 	// A system message later in the conversation keeps its place in input.
 	for _, m := range messages {
+		if m.Role == RoleAssistant {
+			if ordered, ok := aliases.restore(m, p.Model.DeploymentKey, p.Snapshot.RequestModelID); ok {
+				out.Input = append(out.Input, ordered...)
+				continue
+			}
+		}
+		if id, ok := aliases.byCall[m.ToolCallID]; m.Role == RoleTool && ok {
+			m.ToolCallID = id
+		}
 		items, err := encodeResponsesMessage(ctx, m, p.Model.DeploymentKey, p.Snapshot.RequestModelID)
 		if err != nil {
 			return nil, err
@@ -212,6 +236,145 @@ func (a *OpenAIResponses) encode(ctx context.Context, p ProviderRequest) ([]byte
 		out.Input = append(out.Input, items...)
 	}
 	return json.Marshal(out)
+}
+
+// The run journal uses durable ids. Restore the provider's ids only on the
+// wire, reserving all internal ids so duplicate provider ids cannot collide.
+type responseAliases struct {
+	used   map[string]bool
+	byCall map[string]string
+}
+
+func newResponseAliases(messages []Message) responseAliases {
+	a := responseAliases{map[string]bool{}, map[string]string{}}
+	for _, m := range messages {
+		for _, c := range m.ToolCalls {
+			a.used[c.ID] = true
+		}
+	}
+	return a
+}
+
+// PostgreSQL expands JSON exponents and may change a number’s spelling.
+// Normalize to coefficient and exponent without rounding to float64 or
+// allocating a string of zeros proportional to a user-provided exponent.
+func replayJSON(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		for k, child := range v {
+			v[k] = replayJSON(child)
+		}
+	case []any:
+		for i, child := range v {
+			v[i] = replayJSON(child)
+		}
+	case json.Number:
+		s := strings.ToLower(v.String())
+		sign := ""
+		if strings.HasPrefix(s, "-") {
+			sign = "-"
+			s = s[1:]
+		}
+		base, exp, hasExp := strings.Cut(s, "e")
+		var power int64
+		if hasExp {
+			n, err := strconv.ParseInt(exp, 10, 32)
+			if err != nil {
+				return v
+			}
+			power = n
+		}
+		integer, fraction, _ := strings.Cut(base, ".")
+		digits := strings.TrimLeft(integer+fraction, "0")
+		if digits == "" {
+			return json.Number("0")
+		}
+		coefficient := strings.TrimRight(digits, "0")
+		power += int64(len(digits) - len(coefficient) - len(fraction))
+		return json.Number(sign + coefficient + "e" + strconv.FormatInt(power, 10))
+	}
+	return value
+}
+
+func visibleDigest(text string, calls []ToolCall) string {
+	hash := sha256.New()
+	enc := json.NewEncoder(hash)
+	_ = enc.Encode(text)
+	for _, c := range calls {
+		_ = enc.Encode(c.Name)
+		// The gateway stores calls as JSONB, which changes whitespace and
+		// object order. Match by JSON value, preserving large integer digits.
+		// Encoding still uses the current authorized arguments.
+		var value any
+		decoder := json.NewDecoder(bytes.NewReader(c.Arguments))
+		decoder.UseNumber()
+		if decoder.Decode(&value) != nil {
+			return ""
+		}
+		_ = enc.Encode(replayJSON(value))
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil))
+}
+
+func (a responseAliases) restore(m Message, deployment, model string) ([]any, bool) {
+	if m.Reasoning == "" {
+		return nil, false
+	}
+	r, ok := decodeResponsesReasoning(m.Reasoning)
+	if !ok || r.Deployment != deployment || r.Model != model || len(r.Order) == 0 {
+		return nil, false
+	}
+	var body strings.Builder
+	for _, b := range m.Blocks {
+		body.WriteString(b.Text)
+	}
+	text := body.String()
+	if r.Visible == "" || visibleDigest(text, m.ToolCalls) != r.Visible {
+		return nil, false
+	}
+	var items []any
+	start, ci, ri := 0, 0, 0
+	mapped := map[string]string{}
+	claimed := map[string]bool{}
+	for _, part := range r.Order {
+		switch part.Kind {
+		case "reasoning":
+			if ri >= len(r.Items) {
+				return nil, false
+			}
+			items = append(items, r.Items[ri])
+			ri++
+		case "message":
+			if part.End < start || part.End > len(text) {
+				return nil, false
+			}
+			items = append(items, map[string]any{"type": "message", "role": "assistant", "content": []map[string]any{{"type": "output_text", "text": text[start:part.End]}}})
+			start = part.End
+		case "function_call":
+			if ci >= len(m.ToolCalls) {
+				return nil, false
+			}
+			call := m.ToolCalls[ci]
+			ci++
+			id := part.CallID
+			if id == "" || a.used[id] || claimed[id] {
+				id = call.ID
+			}
+			claimed[id] = true
+			mapped[call.ID] = id
+			items = append(items, map[string]any{"type": "function_call", "call_id": id, "name": call.Name, "arguments": string(call.Arguments)})
+		default:
+			return nil, false
+		}
+	}
+	if ci != len(m.ToolCalls) || ri != len(r.Items) || start != len(text) {
+		return nil, false
+	}
+	for call, id := range mapped {
+		a.byCall[call] = id
+		a.used[id] = true
+	}
+	return items, true
 }
 
 // encodeResponsesMessage turns one contract message into input items. An
@@ -350,6 +513,26 @@ func responsesResult(body responsesBody, deployment string) (Result, error) {
 	result := Result{Model: body.Model, ProviderRequestID: body.ID, Usage: mapResponsesUsage(body.Usage)}
 	var text strings.Builder
 	var reasoning []json.RawMessage
+	var order []responsesPart
+	// Do not retain item ids, text or unrecognized provider extensions.
+	var changes []struct {
+		Reason string `json:"reason"`
+	}
+	if json.Unmarshal(body.InputTransformations, &changes) == nil && changes != nil {
+		n := 0
+		for _, change := range changes {
+			if change.Reason == "" {
+				n = -1
+				break
+			}
+			if change.Reason == "prefix_mismatch" {
+				n++
+			}
+		}
+		if n >= 0 {
+			result.Usage.PrefixMismatches = &n
+		}
+	}
 	refused := false
 	for _, raw := range body.Output {
 		var item responsesItem
@@ -359,6 +542,7 @@ func responsesResult(body responsesBody, deployment string) (Result, error) {
 		switch item.Type {
 		case "reasoning":
 			reasoning = append(reasoning, raw)
+			order = append(order, responsesPart{Kind: item.Type})
 		case "message":
 			for _, c := range item.Content {
 				text.WriteString(c.Text)
@@ -366,15 +550,20 @@ func responsesResult(body responsesBody, deployment string) (Result, error) {
 					refused = true
 				}
 			}
+			order = append(order, responsesPart{Kind: item.Type, End: text.Len()})
 		case "function_call":
+			order = append(order, responsesPart{Kind: item.Type, CallID: item.CallID})
 			result.ToolCalls = append(result.ToolCalls, ToolCall{
 				ID: item.CallID, Index: len(result.ToolCalls), Name: item.Name, Arguments: json.RawMessage(item.Args),
 			})
 		}
 	}
 	result.Text = text.String()
-	if len(reasoning) > 0 {
-		encoded, err := json.Marshal(responsesReasoning{Format: responsesReasoningFormat, Deployment: deployment, Model: body.Model, Items: reasoning})
+	// Even responses with no reasoning can interleave messages and calls.
+	// The adapter-private envelope holds ordering metadata, never a second
+	// copy of the reply or arguments. Text-only replies need no envelope.
+	if len(reasoning) > 0 || len(result.ToolCalls) > 0 || len(order) > 1 {
+		encoded, err := json.Marshal(responsesReasoning{Format: responsesReasoningFormat, Deployment: deployment, Model: body.Model, Items: reasoning, Order: order, Visible: visibleDigest(result.Text, result.ToolCalls)})
 		if err != nil {
 			return Result{}, fmt.Errorf("encode reasoning: %w", err)
 		}

@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 )
 
 const unavailableReply = `{"success":false,"effect":"none","code":"creative_tool_refused","message":"本次无法使用该工具。请核对工具名，或用 search_tools 查找当前可用操作。"}`
@@ -84,13 +85,19 @@ func parseToolQuery(raw string) (toolQuery, error) {
 		return q, &toolInputError{"cursor"}
 	}
 	if fields["names"] != nil {
-		if len(q.Names) < 1 || len(q.Names) > discoveryPageSize || q.Query != "" || q.Domain != "" || q.Cursor != "" {
-			return q, &toolInputError{"names"}
+		if q.Query != "" || q.Domain != "" || q.Cursor != "" {
+			return q, creativeops.Explain(&toolInputError{"names"}, "names 参数有误。已知工具名时只传 names，删除 domain、query 和 cursor。按用途查找时去掉 names")
+		}
+		if len(q.Names) < 1 || len(q.Names) > discoveryPageSize {
+			return q, creativeops.Explain(&toolInputError{"names"}, "names 参数有误。需要 1–8 个工具名")
 		}
 		seen := map[string]bool{}
 		for _, k := range q.Names {
-			if seen[k] || !discoveryName.MatchString(k) {
-				return q, &toolInputError{"names"}
+			if seen[k] {
+				return q, creativeops.Explain(&toolInputError{"names"}, "names 参数有误。请去掉重复项")
+			}
+			if !discoveryName.MatchString(k) {
+				return q, creativeops.Explain(&toolInputError{"names"}, "names 参数有误。请使用英文工具标识。用中文描述时改传 query")
 			}
 			seen[k] = true
 		}

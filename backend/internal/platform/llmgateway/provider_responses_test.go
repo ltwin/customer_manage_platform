@@ -311,3 +311,92 @@ func TestResponsesToolImageOrder(t *testing.T) {
 		t.Fatalf("missing result: %+v", r)
 	}
 }
+
+func TestResponsesPrefixObservations(t *testing.T) {
+	for _, tt := range []struct {
+		ext  string
+		want int
+	}{
+		{"", -1}, {`"input_transformations":[],`, 0}, {`"input_transformations":[{"reason":"prefix_mismatch","id":"secret"},{"reason":"other"}],`, 1},
+		{`"input_transformations":{"unrecognized":true},`, -1},
+	} {
+		fixture := newProtocolFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, "{"+tt.ext+responsesToolBody[1:])
+		})
+		model := fixture.model(t, llmgateway.ProviderOpenAIResponses)
+		result, err := invokeResponses(t, model, toolRequest(), false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := result.Usage.PrefixMismatches
+		if (n == nil) != (tt.want == -1) || n != nil && *n != tt.want || result.Usage.EncodedBytes != len(fixture.body.Load().(string)) {
+			t.Fatal(tt.want, result.Usage)
+		}
+	}
+}
+
+func TestResponsesInterleavedReplaysWithScopedIDs(t *testing.T) {
+	t.Run("sealed", func(t *testing.T) { checkInterleavedReplay(t, true) })
+	t.Run("without-reasoning", func(t *testing.T) { checkInterleavedReplay(t, false) })
+}
+func checkInterleavedReplay(t *testing.T, sealed bool) {
+	body := strings.Replace(responsesToolBody, `{"type":"message"`, `{"type":"function_call","call_id":"first","name":"search_assets","arguments":"{\"query\":\"局部\",\"x\":9007199254740993,\"scale\":[1e-3,-2.30E+4]}"},{"type":"message"`, 1)
+	if !sealed {
+		body = strings.Replace(body, responsesReasoningItem+",", "", 1)
+	}
+	fixture := newProtocolFixture(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, body) })
+	model := fixture.model(t, llmgateway.ProviderOpenAIResponses)
+	r, err := invokeResponses(t, model, toolRequest(), false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Include real storage normalization and the consumer boundary.
+	f := setupGateway(t, defaultBudget())
+	f.provider.result = r
+	stored, err := f.gateway.Call(t.Context(), f.callSession(f.a, "run-replay"), llmgateway.CallInput{BindingKey: "run-replay:1", Chat: textRequest("chat")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(stored.Result.ToolCalls[0].Arguments) == string(r.ToolCalls[0].Arguments) {
+		t.Fatal("expected JSONB normalization")
+	}
+	r = stored.Result
+	chat := toolRequest()
+	chat.ToolChoice = ""
+	for _, prefix := range []string{"one", "two"} {
+		calls := append([]llmgateway.ToolCall(nil), r.ToolCalls...)
+		for k := range calls {
+			calls[k].ID = prefix + calls[k].ID
+		}
+		chat.Messages = append(chat.Messages, llmgateway.Message{Role: llmgateway.RoleAssistant, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: r.Text}}, ToolCalls: calls, Reasoning: r.Reasoning})
+		for _, call := range calls {
+			chat.Messages = append(chat.Messages, llmgateway.Message{Role: llmgateway.RoleTool, ToolCallID: call.ID, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: "ok"}}})
+		}
+	}
+	if _, err = invokeResponses(t, model, chat, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	var sent struct {
+		Input []struct {
+			Type string
+			Call string `json:"call_id"`
+		}
+	}
+	if err = json.Unmarshal([]byte(fixture.body.Load().(string)), &sent); err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	for _, v := range sent.Input[1:] {
+		calls = append(calls, v.Type+v.Call)
+	}
+	want := "reasoning,function_callfirst,message,function_callcall_1,function_call_outputfirst,function_call_outputcall_1,reasoning,function_calltwofirst,message,function_calltwocall_1,function_call_outputtwofirst,function_call_outputtwocall_1"
+	if !sealed {
+		want = strings.ReplaceAll(want, "reasoning,", "")
+	}
+	if strings.Join(calls, ",") != want {
+		t.Fatal(calls)
+	}
+	if chat.Messages[1].ToolCalls[0].ID != "onefirst" {
+		t.Fatal("journal mutated")
+	}
+}

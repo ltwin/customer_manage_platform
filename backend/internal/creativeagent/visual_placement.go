@@ -72,7 +72,8 @@ func (h *runtimeHandler) recoverToolImages(ctx context.Context, tx store.TxAccou
 		return nil
 	}
 	var raw []byte
-	err := tx.QueryRow(ctx, "creative_agent_steps", "input", "run_id=$2 AND id=$3 AND kind='model' AND state='succeeded'", h.held.RunID, step).Scan(&raw)
+	var input *int64
+	err := tx.QueryRow(ctx, "creative_agent_steps", "input,input_tokens", "run_id=$2 AND id=$3 AND kind='model' AND state='succeeded'", h.held.RunID, step).Scan(&raw, &input)
 	if errors.Is(err, store.ErrNoRows) {
 		h.toolImages = toolImageHistory{}
 		return nil
@@ -80,11 +81,15 @@ func (h *runtimeHandler) recoverToolImages(ctx context.Context, tx store.TxAccou
 	if err != nil {
 		return err
 	}
-	var saved struct{ Messages []llmgateway.Message }
+	var saved llmgateway.ChatRequest
 	if err = json.Unmarshal(raw, &saved); err != nil {
 		return err
 	}
 	h.toolImages = previousToolImages(step, saved.Messages)
+	h.window.remember(saved)
+	if input != nil {
+		h.window.input = int(*input)
+	}
 	return nil
 }
 

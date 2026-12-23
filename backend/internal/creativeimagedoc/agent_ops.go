@@ -120,6 +120,9 @@ func (p *agentCompiler) step(raw json.RawMessage) error {
 		return creativeops.ErrValidation
 	}
 	name, _ := fields["op"].(string)
+	if name == "" {
+		return layerInputProblem("op", "每项都要提供非空的操作名 op，按目标补上缺失项")
+	}
 	// The page protocol owns nested tool settings, including the same
 	// camel-cased pressure and viewport properties as the manual editor.
 	if changed, err := expandAdjustments(fields, p); err != nil {
@@ -139,7 +142,7 @@ func (p *agentCompiler) step(raw json.RawMessage) error {
 	if _, supplied := fields["destination"]; name == "add_layers" && supplied {
 		return layerInputProblem("destination", "add_layers 不接受 destination。新增到顶层请省略 destination、parent_id 和 order。移动已有层才用 reparent_layers 的 destination")
 	}
-	if name == "" || !validAgentFields(fields, name) {
+	if !validAgentFields(fields, name) {
 		return creativeops.ErrValidation
 	}
 	if name == "rename" {
@@ -237,7 +240,7 @@ func (p *agentCompiler) target(id string, moving, unlock bool) (Layer, error) {
 	for node := l; ; {
 		old, exists := p.original[node.ID]
 		if exists && !p.read[node.ID] {
-			return Layer{}, creativeops.ErrValidation
+			return Layer{}, layerInputProblem("", "缺少目标层或祖先组的详情。用 read_image_doc 的 layer_ids 补读并核对 detail_ids 后再试")
 		}
 		if ((node.Locked || old.Locked) && (!unlock || l != node)) || (moving && (node.PositionLocked || old.PositionLocked)) {
 			return Layer{}, creativeops.ErrValidation

@@ -203,3 +203,25 @@ func TestLocalAdjustmentCorrection(t *testing.T) {
 		})
 	}
 }
+
+func (d *disclosureTrace) handoffStats(x *syntheticImage, run string) {
+	rows, err := x.db.Query("SELECT ordinal,context_composition->'continuity' FROM creative_agent_steps WHERE run_id=$1 AND kind='model' ORDER BY ordinal", run)
+	checkLive(d.t, err)
+	defer func() { _ = rows.Close() }()
+	count := 0
+	for rows.Next() {
+		var ordinal int
+		var raw []byte
+		checkLive(d.t, rows.Scan(&ordinal, &raw))
+		var stats windowStats
+		checkLive(d.t, json.Unmarshal(raw, &stats))
+		d.record(map[string]any{"event": "continuity", "ordinal": ordinal, "stats": stats})
+		if stats.Transition == "trial" {
+			count++
+		}
+	}
+	checkLive(d.t, rows.Err())
+	if count != 1 {
+		d.t.Errorf("expected one forced handoff, got %d", count)
+	}
+}

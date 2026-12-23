@@ -651,11 +651,27 @@ func TestCreativeBatchFinalPreview(t *testing.T) {
 }
 
 func TestCreativeBatchResumeWriteAndSteer(t *testing.T) {
+	t.Run("original", func(t *testing.T) { testResumeWriteAndSteer(t, false) })
+	t.Run("window", func(t *testing.T) { testResumeWriteAndSteer(t, true) })
+}
+
+func testResumeWriteAndSteer(t *testing.T, roll bool) {
 	f, c, doc, _ := setupImageHint(t, false)
+	if roll {
+		f.service.limits.InputTextBytes = 192 << 10
+	}
 	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
 	adjust := materialArgs{"op": "add_layers", "layers": []any{materialArgs{"kind": "adjustment", "name": "第二次调色", "adjustment": materialArgs{"type": "brightness_contrast", "version": 1, "settings": materialArgs{"brightness": 10, "contrast": 0}}}}}
 	glow := materialArgs{"op": "add_layers", "layers": []any{materialArgs{"kind": "pixel", "name": "辉光", "blend_mode": "screen"}}}
 	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(imageCall("adjust", doc, "2", adjust)), imageTurn(read), imageTurn(imageCall("wrong", doc, "5", adjust), imageCall("glow", doc, "5", glow))}}
+	if roll {
+		step := s.turns[1]
+		s.turns[1] = func(r llmgateway.ProviderRequest) llmgateway.Result {
+			answer := step(r)
+			answer.Reasoning = strings.Repeat("r", 160<<10)
+			return answer
+		}
+	}
 	f.vendor.script = s.answer
 	receipt, err := f.service.CreateRun(t.Context(), f.alice, command(t, imageHintPayload(c, doc)))
 	var run Run
@@ -679,6 +695,9 @@ func TestCreativeBatchResumeWriteAndSteer(t *testing.T) {
 	out, err := f.service.executeTurn(t.Context(), f.alice, held)
 	if err != nil || !out.Delivered || len(s.seen) != 5 {
 		t.Fatal(err, len(s.seen))
+	}
+	if roll && occurrences(s.request(3).Chat, llmgateway.RoleUser, handoffHint) != 1 {
+		t.Fatal("missing in-run handoff on resume")
 	}
 	last := lastTool(s.request(4))
 	if occurrences(s.request(3).Chat, llmgateway.RoleUser, "尚未读到的编辑记录") != 1 || occurrences(s.request(3).Chat, llmgateway.RoleUser, "保留眼部手修，只继续画发光") != 1 || last["revision"] != "5" || !strings.Contains(fmt.Sprint(last["events"]), "photographer") || !strings.Contains(fmt.Sprint(last["events"]), "revert") || !strings.Contains(fmt.Sprint(last["layers"]), "眼部手修") {

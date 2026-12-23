@@ -1378,6 +1378,12 @@ func failureStage(err error) string {
 func failureCode(err error) string {
 	var refused *llmgateway.ProviderError
 	switch {
+	case errors.Is(err, errTurnReserve):
+		return "creative_turn_reserve_limit"
+	case errors.Is(err, errTurnMessages):
+		return "creative_turn_message_limit"
+	case errors.Is(err, errTurnWindow):
+		return "creative_turn_window_limit"
 	case errors.Is(err, errObservationStalled):
 		return "creative_observation_stalled"
 	case errors.Is(err, errCheckpointMissing):

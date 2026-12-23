@@ -236,6 +236,7 @@ const omissionLabel = "以下观察本次未附图。容量不足可点名取回
 // Rebuild from the actual sources on each bind. The ADK message slice is
 // ordered by dialogue, not by attachment priority.
 type promptViews struct {
+	prior     map[int]*schema.Message
 	byIndex   map[int]viewReceipt
 	order     []int
 	missing   []viewReceipt
@@ -243,7 +244,7 @@ type promptViews struct {
 	requested map[int]bool
 }
 
-func collectViews(run string, src []*schema.Message, names, args map[string]string, requested []viewReceipt) *promptViews {
+func collectViews(run string, src []*schema.Message, names, args map[string]string, requested []viewReceipt, previous toolImageHistory) *promptViews {
 	p := &promptViews{byIndex: map[int]viewReceipt{}, exact: map[int]viewReceipt{}, requested: map[int]bool{}}
 	byRef := map[string]int{}
 	ordinal := 0
@@ -297,6 +298,7 @@ func collectViews(run string, src []*schema.Message, names, args map[string]stri
 	}
 	p.order = append(p.order, active...)
 	p.order = append(p.order, rest...)
+	p.carryOverviews(src, originals, previous)
 	for i := range src {
 		if v, ok := p.byIndex[i]; ok && messageImageID(src[i]) == "" {
 			p.missing = append(p.missing, v.missing("superseded"))
@@ -608,4 +610,54 @@ func (h *runtimeHandler) guideInspection(ctx context.Context, src []*schema.Mess
 	}
 	msg := llmgateway.Message{Role: llmgateway.RoleUser, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: "回看进展。" + hint}}}
 	return append(messages, msg), key, nil
+}
+
+// Only the cached previous overview is eligible. Keeping an earlier view
+// must never trigger additional fetches or shrink a current comparison.
+func (p *promptViews) carryOverviews(src, originals []*schema.Message, previous toolImageHistory) {
+	for i, m := range originals {
+		if src[i] == m || p.requested[i] {
+			continue
+		}
+		for key := range previous.near {
+			if key.call == m.ToolCallID && key.id == messageImageID(m) {
+				if p.prior == nil {
+					p.prior = map[int]*schema.Message{}
+				}
+				p.prior[i] = m
+			}
+		}
+	}
+}
+
+func (p *promptViews) reuseOverview(src []*schema.Message, ready map[int]preparedView, cached *llmgateway.ImageInput, l Limits) {
+	if cached == nil || len(p.prior) == 0 || len(ready) >= l.ImagePreviewCount {
+		return
+	}
+	// Share one overview allowance. Explicit recall takes the ordinary
+	// priority path and is not subject to this opportunistic reuse limit.
+	total := cached.ByteSize
+	for _, v := range ready {
+		if v.image != nil {
+			if v.image.RevisionID == cached.RevisionID {
+				return
+			}
+			total += v.image.ByteSize
+		}
+	}
+	if total > min(overviewBytes, l.ImagePreviewTotalBytes) {
+		return
+	}
+	for i := len(src) - 1; i >= 0; i-- {
+		m := p.prior[i]
+		if m == nil || messageImageID(m) != cached.RevisionID {
+			continue
+		}
+		src[i] = m
+		p.order = append(p.order, i)
+		ready[i] = preparedView{image: cached}
+		ref := p.byIndex[i].Ref
+		p.missing = slices.DeleteFunc(p.missing, func(v viewReceipt) bool { return v.Ref == ref && v.Reason == "superseded" })
+		return
+	}
 }

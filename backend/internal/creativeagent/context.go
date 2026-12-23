@@ -542,13 +542,20 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 	views := &promptViews{}
 	var ready map[int]preparedView
 	if !h.preViews {
-		views = collectViews(h.held.RunID, source, toolNames, toolArgs, joint)
+		views = collectViews(h.held.RunID, source, toolNames, toolArgs, joint, h.toolImages)
 		order = views.order
 		if len(characters) == 0 && len(webImports) == 0 {
 			imageLimit = min(promptImageBytes, h.service.limits.ImagePreviewBytes)
 		}
 		if imageAuthorized && h.held.Model.Capability.ImageInput {
+			h.mu.Lock()
+			cached := h.overview
+			h.mu.Unlock()
 			ready = h.prepareViews(ctx, source, toolNames, views, readable, imageLimit)
+			if cached != nil && readable[cached.RevisionID] && len(characters) == 0 && len(webImports) == 0 {
+				views.reuseOverview(source, ready, cached, h.service.limits)
+				order = views.order
+			}
 		}
 	}
 	for _, i := range order {
@@ -758,6 +765,9 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			return nil, err
 		}
 	}
+	if len(messages) > 400 {
+		return nil, errTurnMessages
+	}
 	h.boundReviews = nil
 	for _, r := range previews {
 		if reviewAttached(messages, r.Image) {
@@ -779,7 +789,11 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 	composition := composeMessages(keptSource, messages, skillBytes, toolNames)
 	composition.ReviewCue = cue
 	h.setComposition(composition)
-	return placement.ordered(messages, firstExtra), nil
+	ordered := placement.ordered(messages, firstExtra)
+	if !h.preViews && len(views.missing) > 0 {
+		h.window.pinOmission(ordered, firstExtra)
+	}
+	return ordered, nil
 }
 
 type promptContext struct {

@@ -328,7 +328,7 @@ func (h *runtimeHandler) fitViews(ctx context.Context, src []*schema.Message, me
 		}
 		if len(order) == 0 {
 			if excess > 0 {
-				return nil, nil, "", fmt.Errorf("%w: 本次必要输入仍超出容量 %d 字节", ErrLimit, excess)
+				return nil, nil, "", h.windowLimit(chat, excess)
 			}
 			return nil, nil, "", errModelRequestTooLarge
 		}

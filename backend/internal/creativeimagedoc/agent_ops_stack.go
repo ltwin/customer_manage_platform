@@ -27,7 +27,10 @@ func (p *agentCompiler) selected(ids []string, moving bool) ([]Layer, error) {
 	seen := map[string]bool{}
 	for _, id := range ids {
 		l, err := p.target(id, moving, false)
-		if err != nil || seen[l.ID] {
+		if err != nil {
+			return nil, err
+		}
+		if seen[l.ID] {
 			return nil, creativeops.ErrValidation
 		}
 		seen[l.ID] = true

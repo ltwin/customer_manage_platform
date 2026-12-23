@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -172,6 +173,8 @@ func TestDisclosureImageTrial(t *testing.T) {
 	arms, limit := []bool{true, false}, int32(3)
 	dir := os.Getenv("P1B_DISCLOSURE_OUT")
 	switch mode {
+	case "krill-p1d-handoff":
+		limit = 5
 	case "krill-a8-repro":
 		arms = []bool{false}
 	case "krill-a8-verify", "krill-a8-review":
@@ -186,9 +189,12 @@ func TestDisclosureImageTrial(t *testing.T) {
 		}
 		dir = t.TempDir()
 	}
+	if mode == "krill-p1d-handoff" {
+		checkLive(t, os.Mkdir(filepath.Join(dir, "started"), 0700))
+	}
 	for _, full := range arms {
 		t.Run(fmt.Sprintf("full=%t", full), func(t *testing.T) {
-			runDisclosureTrial(t, disclosureCase{mode: mode, dir: dir, full: full, limit: limit, live: mode != "offline", review: mode == "krill-a8-review"})
+			runDisclosureTrial(t, disclosureCase{mode: mode, dir: dir, full: full, limit: limit, live: mode != "offline", review: mode == "krill-a8-review" || mode == "krill-p1d-handoff"})
 		})
 	}
 }
@@ -216,6 +222,7 @@ func runDisclosureTrial(t *testing.T, tc disclosureCase) {
 	checkLive(t, x.alice.Insert(ctx, "creative_image_document_previews", []string{"document_id", "rendered_revision", "preview_content_revision_id"}, x.doc, revision, id))
 	trace := openDisclosureTrace(t, dir)
 	guard := newDisclosureTrial(t, x, full, tc.live, limit, trace)
+	x.service.testFirstHandoff = mode == "krill-p1d-handoff"
 	if tc.pair > 0 {
 		tc.prepare(t, x, guard)
 	}
@@ -249,6 +256,9 @@ func runDisclosureTrial(t *testing.T, tc disclosureCase) {
 	done, err := x.service.ReadRun(ctx, x.alice, run.ID)
 	checkLive(t, err)
 	after := trialLayers(t, x)
+	if x.service.testFirstHandoff {
+		trace.handoffStats(x, run.ID)
+	}
 	if tc.note {
 		trace.checkNote(x, done, before, after, tc, revision)
 		return

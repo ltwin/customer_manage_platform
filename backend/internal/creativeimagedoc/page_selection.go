@@ -52,7 +52,7 @@ func prepareSelection(ctx context.Context, tx store.TxAccountScope, p PageReques
  AND source_revision_snapshot->>'kind'='image_context' AND source_revision_snapshot->>'document_id'=$3
  AND source_revision_snapshot ? 'selection_snapshot'`, p.RunID, p.DocumentID).Scan(&raw)
 	if errors.Is(err, store.ErrNoRows) {
-		return PagePlan{}, creativeops.Explain(creativeops.ErrValidation, "本轮没有该文档当前版本的选区快照。请重新框选后发送，不要用矩形代替")
+		return PagePlan{}, creativeops.Explain(creativeops.ErrValidation, "本轮没有创作者随消息附带的该文档选区快照。若刚用 select 创建了套索，直接沿用当前工具选区，无需 get_image_selection。若需要创作者的原始轮廓，请其附选区发送，不要用矩形代替")
 	}
 	if err != nil {
 		return PagePlan{}, err

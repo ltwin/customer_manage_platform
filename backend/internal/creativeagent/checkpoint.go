@@ -90,6 +90,16 @@ func newRunCheckpoint(h *runtimeHandler) (*runCheckpoint, error) {
 // whether background execution or image tools were available at all.
 func (c *runCheckpoint) matchOlderRegistry(want string) error {
 	h := c.runtime
+	// Pre-continuity checkpoints carry the old image tool descriptions.
+	h.preContinuity = true
+	got, err := registryDigest(h)
+	if err != nil {
+		return err
+	}
+	if got == want {
+		c.registryDigest = got
+		return nil
+	}
 	// v4 included a mutable account setting. Try both old projections without
 	// modifying the execution's live permissions.
 	for _, mode := range []string{"", "v5", "v4-open", "v4-closed"} {

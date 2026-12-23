@@ -104,6 +104,31 @@
 4. 使用现有本地搜索作为兼容基线。分别核查供应商原生延迟加载所需的请求、返回、续传、撤权、重放和渠道支持。未证实兼容前仅做可行性验证，不新增线上协议、额外意图模型或自动重发。
 5. 纯视觉变量通过程序试件隐藏在像素中。比较交付、过程和手修改稿再解释耗时。脚本检查协议和图层状态，真实模型另行授权。单独报告失误、未动笔及无法复验的渠道。
 
+## P1-D · 从普通续接到长任务交接
+
+依据[长任务复盘](discovery/research/long-task-continuity.md)和[工具调用复盘](discovery/research/long-task-tool-contracts.md)。本节细化 P1-B 的收缩时机和 P1-C 的交付顺序。模型决定何时观察、落笔和修正。没有额外意图分类、强制蒙版、固定轮数或后台摘要模型。
+
+### D1 · 分清发生了什么
+
+同一运行的相邻成功输入按消息位置、工具调用配对和图片描述比较，定义单列。已有模型步骤记录实发前内容和耗时，补充首处变化、估计与实测、图片数、封装长度及本地交接原因。服务商回报的处理与本地差异分开。缓存归零不能证明推理被移除。统计只含计数和枚举。
+
+### D2 · 一般续接与纠错
+
+首发沿用分页、运行内原文和观察引用。后续按当前权限重建，保留仍有效的原位图文、原工具结果和新观察的真实到达顺序。只在新增、撤权、容量或真实状态变化时调整，避免每步移动同一份缺图说明。常用定义和成功发现的定义按稳定顺序选择，显式新需求优先，未展开仍可按既有规则执行。原调用顺序和 ID 在兼容部署内校验后复放，持久执行身份仍用步骤加序号。未核实的渠道原生搜索和压缩保持关闭。
+
+区分共享选区快照、当前套索和图层蒙版。沿用 I5 选区语义，不能从存在选区推断持续限改。橡皮走笔迹，整片隐藏由助手按意图选择已有蒙版路径。不得猜笔迹、把取消选择当作清空像素、覆盖已有蒙版或把 1% 改成 100%。工具在确定失败处反馈纠正动作，未知状态先核实。
+
+### D3 · 运行内收缩
+
+1. 已记录派发优先走原请求重放。新派发在工具批已收齐、输入补充已合并且尚未购买下一次调用时检查余量。保留运行锁、版本核对、派发前撤权复查和网关费用预留。
+2. 以同部署可比较的实测为基准估计新增消息与图像，缓存不重加。缺失或不可比时独立估算。文本、图片与封装仍按原上界预留，另验消息数和传输包。触及收缩点先开始新窗口，再决定哪些已交付读取需以可恢复引用替代。
+3. 采用本地确定性整理。原委托、补充、调用与答复关系、写入结果、计划、当前详情和最近观察优先。清除已结束上下文的推理封装，保留可见正文。早期大读取只能依据已送达且可找回的结果替换。交接时提示核对最新版本、关键画面和未完成动作。不得凭摘要授予已读或把未交付观察写成看过。
+4. 整理后的事实随原步骤与检查点保存。进程中断、补充、撤销和重放仍以原日志核验。一次无法承载的必要输入有明确停止原因，禁止自动购买额外摘要、重复写入或把费用预检失败说成用户需要重新授权。
+
+### D4 · 同一任务验收
+
+重放长度和故障分布，不回放客户素材。分别改变封装、视图、工具、消息额度，覆盖插话、手修、恢复、不可承载单项。在可比较的全量和按需环境核对真实图层与像素。模型自主纠正率、耗时和费用需另获本轮实测许可。单独记录渠道能力与尚缺证据。
+
 ## 接口与数据契约
 
 [内部契约增量](contracts.md)定义可选的 `recall_views@1`、`search_tools@1`、观察交付与恢复依据。两项只读入口不要求新增 HTTP、业务工具版本、Skill 包或永久媒体表。运行内结构化说明随既有请求保存。旧步骤不猜测补全。若开发验证证明现有载荷无法无歧义复原，则先补契约和兼容安排，不以临时缓存代替。
@@ -124,6 +149,10 @@
 | `backend/internal/creativeagent/visual_placement.go`、`backend/internal/creativeagent/visual_placement_test.go` | 新增 | 工具图的顺序、兼容输出、容量和恢复测试 |
 | `backend/internal/creativeagent/context_disclosure_crossover_test.go`、`backend/internal/creativeagent/context_disclosure_live_test.go`、`backend/internal/creativeagent/context_disclosure_trace_test.go` | 修改 | 真实图像传输、画布策略与盲测 |
 | `backend/internal/platform/llmgateway/provider_responses_test.go`、`backend/internal/platform/llmgateway/provider_anthropic_test.go` | 扩展测试 | 验证混合工具结果编码，复用 Gemini 的并行结果测试 |
+| `backend/internal/creativeagent/continuity.go`、`backend/internal/creativeagent/continuity_test.go`、`backend/internal/creativeagent/result_window.go`、`backend/internal/creativeagent/image_document_tools.go` | 新增、修改 | D1–D4 请求对比、交接和工具反馈 |
+| `backend/internal/platform/llmgateway/provider_responses.go`、`backend/internal/platform/llmgateway/contract.go`、`backend/internal/platform/llmgateway/service.go` | 扩展 | 同渠道回放、可选统计和持久化 |
+| `backend/internal/creativeimagedoc/page_edit.go`、`backend/internal/creativeimagedoc/page_edit_args.go`、`backend/internal/creativeimagedoc/page_failure.go` | 修改 | 字段和资源诊断 |
+| `frontend/src/creative-scene/sandbox/paintProtocol.ts`、`frontend/src/creative-scene/sandbox/paintFailure.ts`、`frontend/src/creative-canvas/editor/agentState.ts` | 修改 | 受限原因与用户提示 |
 
 ## 验证与交付
 

@@ -140,6 +140,9 @@ const (
 // UsageEvidence carries measured dimensions. A missing dimension stays nil;
 // it is never filled with zero.
 type UsageEvidence struct {
+	// Observability only. nil means the provider did not report transformations.
+	PrefixMismatches  *int `json:"prefix_mismatches,omitempty"`
+	EncodedBytes      int  `json:"encoded_bytes,omitempty"`
 	InputTotalTokens  *int64
 	InputCachedTokens *int64
 	OutputTokens      *int64

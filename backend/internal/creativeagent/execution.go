@@ -84,10 +84,18 @@ func (s *Service) newRunExecution(ctx context.Context, scope store.AccountScope,
 		// the request it already paid for instead of buying a second one.
 		TurnKey: func(ctx context.Context, chat llmgateway.ChatRequest) (string, error) {
 			previous, _ := current.get()
-			stepID, bindingKey, err := s.prepareModelStep(ctx, scope, held, previous, chat, runtime.takeComposition(), runtime.carriedNotices(), runtime.delivery()...)
+			composition := runtime.takeComposition()
+			if runtime.replay == nil && !runtime.preDiscovery {
+				composition.Continuity = runtime.window.compare(chat, runtime.measure.Ratio)
+				if err := checkMeasuredWindow(composition.Continuity, held.Model.InputWindowTokens()); err != nil {
+					return "", err
+				}
+			}
+			stepID, bindingKey, err := s.prepareModelStep(ctx, scope, held, previous, chat, composition, runtime.carriedNotices(), runtime.delivery()...)
 			if err != nil {
 				return "", err
 			}
+			runtime.window.remember(chat)
 			runtime.toolImages = previousToolImages(stepID, chat.Messages)
 			current.set(stepID, bindingKey)
 			return bindingKey, nil

@@ -259,6 +259,7 @@ type Service struct {
 	testBeforeCompactionDispatch func()
 	// Isolated comparison only. Identical registry, prompts and consent.
 	testFullToolSet  bool
+	testFirstHandoff bool // isolated one-boundary experiment, never set in production
 	testCanvasAlways bool // isolated comparison of opt-in canvas definitions
 }
 
