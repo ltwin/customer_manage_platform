@@ -9,6 +9,7 @@ type SelectionPair = { before: Selection | null; after: Selection | null; at: st
 type SelectionStep = SelectionPair & { sequence: number }
 
 export type UndoEntry = {
+  layerImport?: boolean
   material?: boolean
   // One gesture's source, never a previous request's staged authority.
   stroke?: Omit<StrokeEvidence, 'inputID' | 'stageID'>

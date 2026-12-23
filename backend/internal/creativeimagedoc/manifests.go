@@ -46,7 +46,7 @@ type ManifestInput struct {
 }
 
 const historicalTile = `EXISTS (SELECT 1 FROM creative_image_manifest_tiles mt
- JOIN creative_image_document_manifests dm ON dm.account_id=mt.account_id AND dm.manifest_id=mt.manifest_id
+ JOIN creative_image_held_manifests dm ON dm.account_id=mt.account_id AND dm.manifest_id=mt.manifest_id
  WHERE mt.account_id=$1 AND mt.tile_id=creative_image_tiles.id)`
 const readyTile = `state='ready' AND EXISTS (SELECT 1 FROM creative_blobs b WHERE b.account_id=$1 AND b.id=creative_image_tiles.blob_id AND b.state='ready')`
 const liveTile = readyTile + ` AND (staged_expires_at>clock_timestamp() OR ` + historicalTile + `)`

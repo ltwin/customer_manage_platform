@@ -56,6 +56,7 @@ type AssetReference struct {
 	ContentRevisionID string               `json:"content_revision_id"`
 }
 type Asset struct {
+	LayeredImage      *LayeredSummary            `json:"layered_image,omitempty"`
 	Palette           []PaletteColor             `json:"palette"`
 	Favorite          bool                       `json:"is_favorite"`
 	CreatedAt         time.Time                  `json:"created_at"`
@@ -412,6 +413,9 @@ func GetAsset(ctx context.Context, scope store.AccountScope, id string) (Asset, 
 			a.Pose = &brief
 		}
 		items := []Asset{a}
+		if err = attachLayered(ctx, tx, items); err != nil {
+			return err
+		}
 		err = attachPalettes(ctx, tx, items)
 		a = items[0]
 		return err

@@ -68,7 +68,7 @@ type searchCursor struct {
 	Revision creativeops.Revision `json:"library_revision,omitempty"`
 }
 
-var assetKinds = []string{"text", "link", "image", "video", "audio", "model", "material", creativecontent.CharacterKind, creativecontent.PoseKind, creativecontent.HDRIKind}
+var assetKinds = []string{"text", "link", "image", "video", "audio", "model", "material", creativecontent.CharacterKind, creativecontent.PoseKind, creativecontent.HDRIKind, "layered_image"}
 
 // AssetKinds lists the content kinds an asset can hold.
 func AssetKinds() []string { return slices.Clone(assetKinds) }
@@ -359,6 +359,9 @@ func projectAssets(ctx context.Context, tx store.ReadTxAccountScope, items []Ass
 		if brief, ok := creativecontent.PoseBriefOf(r.Payload); ok {
 			a.Pose = &brief
 		}
+	}
+	if err := attachLayered(ctx, tx, items); err != nil {
+		return err
 	}
 	return attachPalettes(ctx, tx, items)
 }

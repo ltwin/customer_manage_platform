@@ -117,9 +117,12 @@
 :root[data-dragging-image] .cc-image-layers[data-image-over],
 :root[data-dragging-image] .cc-image-topbar [data-image-over] { outline: 2px solid var(--ok); }
 :root[data-dragging-image] .cc-image-viewport[data-image-over]::after { color: var(--ok); }
-:root[data-dragging-image] [data-image-assistant] { position: relative; }
-:root[data-dragging-image] [data-image-assistant]::after {
+.im-layered-placeholder { display: grid; place-items: center; height: 100%; color: var(--fg-2); }
+:root[data-dragging-image="layers"] .cc-image-viewport[data-can-place]::after { content: '松开导入可编辑图层组'; }
+:root[data-dragging-image="layers"] .cc-image-layers[data-image-over]::after { content: '松开居中导入图层组'; }
+:root[data-dragging-image="true"] [data-image-assistant] { position: relative; }
+:root[data-dragging-image="true"] [data-image-assistant]::after {
   content: '引用'; display: grid; place-items: center; position: absolute; inset: 0; pointer-events: none;
   background: var(--s2); color: var(--fg); border: 1px dashed var(--fg-2); border-radius: inherit; font-size: 11px;
 }
-:root[data-dragging-image] [data-image-assistant][data-image-over]::after { background: var(--ok); color: var(--on-primary); }
+:root[data-dragging-image="true"] [data-image-assistant][data-image-over]::after { background: var(--ok); color: var(--on-primary); }

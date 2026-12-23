@@ -241,7 +241,26 @@ func createTitle(title string) (string, error) {
 	return normalizeTitle(title)
 }
 
+// CreateCopyInTx allocates the destination before materializing document-scoped dependencies.
+func CreateCopyInTx(ctx context.Context, tx store.TxAccountScope, t Type, title string, actor Actor, build func(string) (Snapshot, error)) (Document, error) {
+	title, err := createTitle(title)
+	if err != nil {
+		return Document{}, err
+	}
+	id := "cwdoc_" + uuid.NewString()
+	s, err := build(id)
+	if err != nil {
+		return Document{}, err
+	}
+	draft := creativecontent.Draft{Kind: t.ContentKind(), Payload: s.Payload, Rights: creativecontent.RightsDeclarationInput{}.OrDefault()}
+	return createWithID(ctx, tx, t, title, draft, s.Refs, actor, id)
+}
+
 func create(ctx context.Context, tx store.TxAccountScope, t Type, title string, draft creativecontent.Draft, refs []string, actor Actor) (Document, error) {
+	return createWithID(ctx, tx, t, title, draft, refs, actor, "cwdoc_"+uuid.NewString())
+}
+
+func createWithID(ctx context.Context, tx store.TxAccountScope, t Type, title string, draft creativecontent.Draft, refs []string, actor Actor, id string) (Document, error) {
 	units, err := t.Units(draft.Payload)
 	if err != nil {
 		return Document{}, err
@@ -269,7 +288,7 @@ func create(ctx context.Context, tx store.TxAccountScope, t Type, title string, 
 	if err != nil {
 		return Document{}, err
 	}
-	d := Document{ID: "cwdoc_" + uuid.NewString(), TypeKey: t.Key(), Title: title, Revision: 1, UnitRevs: revs}
+	d := Document{ID: id, TypeKey: t.Key(), Title: title, Revision: 1, UnitRevs: revs}
 	r, err := creativecontent.WriteDocumentAndRetain(ctx, tx, draft, func(r creativecontent.Revision) error {
 		if err := tx.Insert(ctx, "creative_documents", []string{"id", "type_key", "title", "content_revision_id", "revision", "unit_revs"}, d.ID, d.TypeKey, d.Title, r.ID, int64(1), unitJSON); err != nil {
 			return err

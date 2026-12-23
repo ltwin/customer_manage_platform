@@ -4260,15 +4260,22 @@ export interface components {
             id: string;
             content_id: string;
             /** @enum {string} */
-            kind: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose" | "hdri";
+            kind: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose" | "hdri" | "layered_image";
             sequence: components["schemas"]["CreativeRevision"];
             payload: components["schemas"]["CreativeContentRevisionPayload"];
             media?: components["schemas"]["CreativeMediaObject"][];
+        };
+        CreativeLayeredAssetSummary: {
+            width: number;
+            height: number;
+            layer_count: number;
+            preview_content_revision_id?: string;
         };
         CreativeLibraryAsset: {
             id: string;
             title: string;
             description: string;
+            layered_image?: components["schemas"]["CreativeLayeredAssetSummary"];
             /** @description 按占比降序；未计算、失败、非图片或内容不可读时为空 */
             palette: {
                 hex: string;
@@ -4276,7 +4283,7 @@ export interface components {
             }[];
             rating: components["schemas"]["CreativeAssetRating"];
             /** @enum {string} */
-            kind: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose" | "hdri";
+            kind: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose" | "hdri" | "layered_image";
             revision: components["schemas"]["CreativeRevision"];
             content_id: string;
             content_revision_id: string;
@@ -4390,6 +4397,8 @@ export interface components {
                 material: number;
                 /** Format: int64 */
                 character: number;
+                /** Format: int64 */
+                layered_image: number;
                 /** Format: int64 */
                 hdri: number;
                 /** Format: int64 */
@@ -9910,6 +9919,10 @@ export interface components {
         /** @description 图像工程素材操作须单独成批。put_image_material 用 entries 数组，一次单改或批量新增。移除用 remove_image_material 和 entry_id。首次创建传 base_document_revision 并在 expected 明示 cg:materials 为空。通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。单操作 set_layer_pixels 或 set_mask_pixels 可附同操作、同面、同修订暂存的 evidence_id，过期返回 409 image_resolution_stale。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 及以上在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。 */
         CreativeDocumentOperation: {
             op: string;
+            /** @description import_layered_asset 单独提交，校验 layers 和 canvas，复制全部图层到新的隔离组。drop_x / drop_y 为源画幅中心的目标坐标。 */
+            layered_asset?: components["schemas"]["CreativeAssetReference"];
+            drop_x?: number;
+            drop_y?: number;
             base_document_revision?: components["schemas"]["CreativeRevision"];
             /** Format: uuid */
             entry_id?: string;
@@ -10524,6 +10537,7 @@ export interface components {
         CreativeAssetFromNodePayload: {
             canvas_id: string;
             node_id: string;
+            expected_document_revision?: components["schemas"]["CreativeRevision"];
             expected_data_revision: components["schemas"]["CreativeRevision"];
             target: components["schemas"]["CreativeUploadAssetTarget"];
         };
@@ -10781,7 +10795,7 @@ export interface operations {
                 view?: "all" | "recent" | "favorites" | "unclassified" | "trash";
                 group_id?: string;
                 include_descendants?: boolean;
-                kind?: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose" | "hdri";
+                kind?: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose" | "hdri" | "layered_image";
                 /** @description 按角色卡所属 IP 的目录 key、名称或别名筛选 */
                 character_ip?: string;
                 /** @description 按角色卡作品的名称或别名筛选。别名有歧义时返回候选 */

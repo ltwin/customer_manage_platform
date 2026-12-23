@@ -93,7 +93,7 @@ function canPreviewCharacter(n: CanvasNode): boolean {
     !!characterOf(n.content)
   )
 }
-import { acceptsCharacterReference } from './assetPlacement.ts'
+import { acceptsCharacterReference, layeredAssetSource } from './assetPlacement.ts'
 import { contentText } from './content.ts'
 import { attachMagneticPorts } from './magneticPorts.ts'
 import CanvasContextMenu, { type CanvasMenuItem } from './CanvasContextMenu.tsx'
@@ -2117,11 +2117,11 @@ export default function CanvasView({
         action: () => onPickReferences(target.id),
       })
     items.push(copy)
-    if (target.content && target.capabilities.actions.includes('save_to_library'))
+    if ((target.content || (target.document_summary && !target.document_trashed)) && target.capabilities.actions.includes('save_to_library'))
       items.push({
-        label: '存入资产库…',
+        label: layeredAssetSource(target)?.source_pending ? '底图尚未载入' : '存入资产库…',
         icon: <Library size={16} />,
-        disabled,
+        disabled: disabled || !!layeredAssetSource(target)?.source_pending,
         action: () => onSaveToLibrary(target.id),
       })
     items.push('separator', remove)
@@ -2807,6 +2807,9 @@ export default function CanvasView({
               type === 'internal.document' && icon('最大化文档', <Maximize2 size={16} />, () => onEdit(one.id)),
               type === 'core.scene' && icon('打开场景', <Maximize2 size={16} />, () => onEdit(one.id), '打开场景', !one.data.document_id),
               type === 'core.layered_image' && icon('打开图像编辑器', <Maximize2 size={16} />, () => onEdit(one.id), '打开图像编辑器', !one.data.document_id),
+              type === 'core.layered_image' && one.capabilities.actions.includes('save_to_library') &&
+                icon('存入资产库', <Library size={16} />, () => onSaveToLibrary(one.id), layeredAssetSource(one)?.source_pending ? '请打开图像编辑器，等待底图载入' : '存入资产库',
+                  disabled || !one.document_summary || one.document_trashed || !!layeredAssetSource(one)?.source_pending),
               type === 'core.link' && one.capabilities.actions.includes('edit') && tool('编辑', <Pencil size={16} />, () => onEdit(one.id)),
               more,
             ]

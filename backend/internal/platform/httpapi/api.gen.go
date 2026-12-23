@@ -1498,16 +1498,17 @@ func (e CreativeContentDraftKind) Valid() bool {
 
 // Defines values for CreativeContentRevisionKind.
 const (
-	CreativeContentRevisionKindAudio     CreativeContentRevisionKind = "audio"
-	CreativeContentRevisionKindCharacter CreativeContentRevisionKind = "character"
-	CreativeContentRevisionKindHdri      CreativeContentRevisionKind = "hdri"
-	CreativeContentRevisionKindImage     CreativeContentRevisionKind = "image"
-	CreativeContentRevisionKindLink      CreativeContentRevisionKind = "link"
-	CreativeContentRevisionKindMaterial  CreativeContentRevisionKind = "material"
-	CreativeContentRevisionKindModel     CreativeContentRevisionKind = "model"
-	CreativeContentRevisionKindPose      CreativeContentRevisionKind = "pose"
-	CreativeContentRevisionKindText      CreativeContentRevisionKind = "text"
-	CreativeContentRevisionKindVideo     CreativeContentRevisionKind = "video"
+	CreativeContentRevisionKindAudio        CreativeContentRevisionKind = "audio"
+	CreativeContentRevisionKindCharacter    CreativeContentRevisionKind = "character"
+	CreativeContentRevisionKindHdri         CreativeContentRevisionKind = "hdri"
+	CreativeContentRevisionKindImage        CreativeContentRevisionKind = "image"
+	CreativeContentRevisionKindLayeredImage CreativeContentRevisionKind = "layered_image"
+	CreativeContentRevisionKindLink         CreativeContentRevisionKind = "link"
+	CreativeContentRevisionKindMaterial     CreativeContentRevisionKind = "material"
+	CreativeContentRevisionKindModel        CreativeContentRevisionKind = "model"
+	CreativeContentRevisionKindPose         CreativeContentRevisionKind = "pose"
+	CreativeContentRevisionKindText         CreativeContentRevisionKind = "text"
+	CreativeContentRevisionKindVideo        CreativeContentRevisionKind = "video"
 )
 
 // Valid indicates whether the value is a known member of the CreativeContentRevisionKind enum.
@@ -1520,6 +1521,8 @@ func (e CreativeContentRevisionKind) Valid() bool {
 	case CreativeContentRevisionKindHdri:
 		return true
 	case CreativeContentRevisionKindImage:
+		return true
+	case CreativeContentRevisionKindLayeredImage:
 		return true
 	case CreativeContentRevisionKindLink:
 		return true
@@ -2722,13 +2725,13 @@ func (e CreativeImageResolutionStartPayloadDirection) Valid() bool {
 
 // Defines values for CreativeImageRunChangesTypeKey.
 const (
-	LayeredImage CreativeImageRunChangesTypeKey = "layered_image"
+	CreativeImageRunChangesTypeKeyLayeredImage CreativeImageRunChangesTypeKey = "layered_image"
 )
 
 // Valid indicates whether the value is a known member of the CreativeImageRunChangesTypeKey enum.
 func (e CreativeImageRunChangesTypeKey) Valid() bool {
 	switch e {
-	case LayeredImage:
+	case CreativeImageRunChangesTypeKeyLayeredImage:
 		return true
 	default:
 		return false
@@ -3094,16 +3097,17 @@ func (e CreativeInternalDocumentTypeKey) Valid() bool {
 
 // Defines values for CreativeLibraryAssetKind.
 const (
-	CreativeLibraryAssetKindAudio     CreativeLibraryAssetKind = "audio"
-	CreativeLibraryAssetKindCharacter CreativeLibraryAssetKind = "character"
-	CreativeLibraryAssetKindHdri      CreativeLibraryAssetKind = "hdri"
-	CreativeLibraryAssetKindImage     CreativeLibraryAssetKind = "image"
-	CreativeLibraryAssetKindLink      CreativeLibraryAssetKind = "link"
-	CreativeLibraryAssetKindMaterial  CreativeLibraryAssetKind = "material"
-	CreativeLibraryAssetKindModel     CreativeLibraryAssetKind = "model"
-	CreativeLibraryAssetKindPose      CreativeLibraryAssetKind = "pose"
-	CreativeLibraryAssetKindText      CreativeLibraryAssetKind = "text"
-	CreativeLibraryAssetKindVideo     CreativeLibraryAssetKind = "video"
+	CreativeLibraryAssetKindAudio        CreativeLibraryAssetKind = "audio"
+	CreativeLibraryAssetKindCharacter    CreativeLibraryAssetKind = "character"
+	CreativeLibraryAssetKindHdri         CreativeLibraryAssetKind = "hdri"
+	CreativeLibraryAssetKindImage        CreativeLibraryAssetKind = "image"
+	CreativeLibraryAssetKindLayeredImage CreativeLibraryAssetKind = "layered_image"
+	CreativeLibraryAssetKindLink         CreativeLibraryAssetKind = "link"
+	CreativeLibraryAssetKindMaterial     CreativeLibraryAssetKind = "material"
+	CreativeLibraryAssetKindModel        CreativeLibraryAssetKind = "model"
+	CreativeLibraryAssetKindPose         CreativeLibraryAssetKind = "pose"
+	CreativeLibraryAssetKindText         CreativeLibraryAssetKind = "text"
+	CreativeLibraryAssetKindVideo        CreativeLibraryAssetKind = "video"
 )
 
 // Valid indicates whether the value is a known member of the CreativeLibraryAssetKind enum.
@@ -3116,6 +3120,8 @@ func (e CreativeLibraryAssetKind) Valid() bool {
 	case CreativeLibraryAssetKindHdri:
 		return true
 	case CreativeLibraryAssetKindImage:
+		return true
+	case CreativeLibraryAssetKindLayeredImage:
 		return true
 	case CreativeLibraryAssetKindLink:
 		return true
@@ -6052,16 +6058,17 @@ func (e ListCreativeAssetsParamsView) Valid() bool {
 
 // Defines values for ListCreativeAssetsParamsKind.
 const (
-	ListCreativeAssetsParamsKindAudio     ListCreativeAssetsParamsKind = "audio"
-	ListCreativeAssetsParamsKindCharacter ListCreativeAssetsParamsKind = "character"
-	ListCreativeAssetsParamsKindHdri      ListCreativeAssetsParamsKind = "hdri"
-	ListCreativeAssetsParamsKindImage     ListCreativeAssetsParamsKind = "image"
-	ListCreativeAssetsParamsKindLink      ListCreativeAssetsParamsKind = "link"
-	ListCreativeAssetsParamsKindMaterial  ListCreativeAssetsParamsKind = "material"
-	ListCreativeAssetsParamsKindModel     ListCreativeAssetsParamsKind = "model"
-	ListCreativeAssetsParamsKindPose      ListCreativeAssetsParamsKind = "pose"
-	ListCreativeAssetsParamsKindText      ListCreativeAssetsParamsKind = "text"
-	ListCreativeAssetsParamsKindVideo     ListCreativeAssetsParamsKind = "video"
+	ListCreativeAssetsParamsKindAudio        ListCreativeAssetsParamsKind = "audio"
+	ListCreativeAssetsParamsKindCharacter    ListCreativeAssetsParamsKind = "character"
+	ListCreativeAssetsParamsKindHdri         ListCreativeAssetsParamsKind = "hdri"
+	ListCreativeAssetsParamsKindImage        ListCreativeAssetsParamsKind = "image"
+	ListCreativeAssetsParamsKindLayeredImage ListCreativeAssetsParamsKind = "layered_image"
+	ListCreativeAssetsParamsKindLink         ListCreativeAssetsParamsKind = "link"
+	ListCreativeAssetsParamsKindMaterial     ListCreativeAssetsParamsKind = "material"
+	ListCreativeAssetsParamsKindModel        ListCreativeAssetsParamsKind = "model"
+	ListCreativeAssetsParamsKindPose         ListCreativeAssetsParamsKind = "pose"
+	ListCreativeAssetsParamsKindText         ListCreativeAssetsParamsKind = "text"
+	ListCreativeAssetsParamsKindVideo        ListCreativeAssetsParamsKind = "video"
 )
 
 // Valid indicates whether the value is a known member of the ListCreativeAssetsParamsKind enum.
@@ -6074,6 +6081,8 @@ func (e ListCreativeAssetsParamsKind) Valid() bool {
 	case ListCreativeAssetsParamsKindHdri:
 		return true
 	case ListCreativeAssetsParamsKindImage:
+		return true
+	case ListCreativeAssetsParamsKindLayeredImage:
 		return true
 	case ListCreativeAssetsParamsKindLink:
 		return true
@@ -6175,16 +6184,16 @@ func (e GetCreativeImagePaintSourceParamsImageRender) Valid() bool {
 
 // Defines values for GetCreativeImagePaintSourceParamsFace.
 const (
-	GetCreativeImagePaintSourceParamsFaceImage GetCreativeImagePaintSourceParamsFace = "image"
-	GetCreativeImagePaintSourceParamsFaceMask  GetCreativeImagePaintSourceParamsFace = "mask"
+	Image GetCreativeImagePaintSourceParamsFace = "image"
+	Mask  GetCreativeImagePaintSourceParamsFace = "mask"
 )
 
 // Valid indicates whether the value is a known member of the GetCreativeImagePaintSourceParamsFace enum.
 func (e GetCreativeImagePaintSourceParamsFace) Valid() bool {
 	switch e {
-	case GetCreativeImagePaintSourceParamsFaceImage:
+	case Image:
 		return true
-	case GetCreativeImagePaintSourceParamsFaceMask:
+	case Mask:
 		return true
 	default:
 		return false
@@ -7716,16 +7725,17 @@ type CreativeAssetDigestMatches struct {
 // CreativeAssetFacets 类型计数忽略 kind 条件；标签计数在 all 模式下是「再勾上该标签后剩几项」，any 模式下忽略已选标签。数量为 0 的标签照常列出
 type CreativeAssetFacets struct {
 	Kinds struct {
-		Audio     int64 `json:"audio"`
-		Character int64 `json:"character"`
-		Hdri      int64 `json:"hdri"`
-		Image     int64 `json:"image"`
-		Link      int64 `json:"link"`
-		Material  int64 `json:"material"`
-		Model     int64 `json:"model"`
-		Pose      int64 `json:"pose"`
-		Text      int64 `json:"text"`
-		Video     int64 `json:"video"`
+		Audio        int64 `json:"audio"`
+		Character    int64 `json:"character"`
+		Hdri         int64 `json:"hdri"`
+		Image        int64 `json:"image"`
+		LayeredImage int64 `json:"layered_image"`
+		Link         int64 `json:"link"`
+		Material     int64 `json:"material"`
+		Model        int64 `json:"model"`
+		Pose         int64 `json:"pose"`
+		Text         int64 `json:"text"`
+		Video        int64 `json:"video"`
 	} `json:"kinds"`
 	Tags []struct {
 		Count int64  `json:"count"`
@@ -7764,9 +7774,12 @@ type CreativeAssetFromNodePayload struct {
 	CanvasId string `json:"canvas_id"`
 
 	// ExpectedDataRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
-	ExpectedDataRevision CreativeRevision          `json:"expected_data_revision"`
-	NodeId               string                    `json:"node_id"`
-	Target               CreativeUploadAssetTarget `json:"target"`
+	ExpectedDataRevision CreativeRevision `json:"expected_data_revision"`
+
+	// ExpectedDocumentRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	ExpectedDocumentRevision *CreativeRevision         `json:"expected_document_revision,omitempty"`
+	NodeId                   string                    `json:"node_id"`
+	Target                   CreativeUploadAssetTarget `json:"target"`
 }
 
 // CreativeAssetFromSceneMaterialPayload defines model for CreativeAssetFromSceneMaterialPayload.
@@ -8334,10 +8347,15 @@ type CreativeDocumentListItem struct {
 type CreativeDocumentOperation struct {
 	// BaseDocumentRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 	BaseDocumentRevision *CreativeRevision             `json:"base_document_revision,omitempty"`
+	DropX                *int                          `json:"drop_x,omitempty"`
+	DropY                *int                          `json:"drop_y,omitempty"`
 	Entries              *[]CreativeImageMaterialPatch `json:"entries,omitempty"`
 	EntryId              *openapi_types.UUID           `json:"entry_id,omitempty"`
-	Op                   string                        `json:"op"`
-	AdditionalProperties map[string]interface{}        `json:"-"`
+
+	// LayeredAsset import_layered_asset 单独提交，校验 layers 和 canvas，复制全部图层到新的隔离组。drop_x / drop_y 为源画幅中心的目标坐标。
+	LayeredAsset         *CreativeAssetReference `json:"layered_asset,omitempty"`
+	Op                   string                  `json:"op"`
+	AdditionalProperties map[string]interface{}  `json:"-"`
 }
 
 // CreativeDocumentPage defines model for CreativeDocumentPage.
@@ -10027,6 +10045,14 @@ type CreativeInternalDocument struct {
 // CreativeInternalDocumentTypeKey defines model for CreativeInternalDocument.TypeKey.
 type CreativeInternalDocumentTypeKey string
 
+// CreativeLayeredAssetSummary defines model for CreativeLayeredAssetSummary.
+type CreativeLayeredAssetSummary struct {
+	Height                   int     `json:"height"`
+	LayerCount               int     `json:"layer_count"`
+	PreviewContentRevisionId *string `json:"preview_content_revision_id,omitempty"`
+	Width                    int     `json:"width"`
+}
+
 // CreativeLibraryAsset defines model for CreativeLibraryAsset.
 type CreativeLibraryAsset struct {
 	Character         *CreativeCharacterBrief      `json:"character,omitempty"`
@@ -10040,6 +10066,7 @@ type CreativeLibraryAsset struct {
 	Id                string                       `json:"id"`
 	IsFavorite        bool                         `json:"is_favorite"`
 	Kind              CreativeLibraryAssetKind     `json:"kind"`
+	LayeredImage      *CreativeLayeredAssetSummary `json:"layered_image,omitempty"`
 
 	// Palette 按占比降序；未计算、失败、非图片或内容不可读时为空
 	Palette []struct {
@@ -15154,6 +15181,22 @@ func (a *CreativeDocumentOperation) UnmarshalJSON(b []byte) error {
 		delete(object, "base_document_revision")
 	}
 
+	if raw, found := object["drop_x"]; found {
+		err = json.Unmarshal(raw, &a.DropX)
+		if err != nil {
+			return fmt.Errorf("error reading 'drop_x': %w", err)
+		}
+		delete(object, "drop_x")
+	}
+
+	if raw, found := object["drop_y"]; found {
+		err = json.Unmarshal(raw, &a.DropY)
+		if err != nil {
+			return fmt.Errorf("error reading 'drop_y': %w", err)
+		}
+		delete(object, "drop_y")
+	}
+
 	if raw, found := object["entries"]; found {
 		err = json.Unmarshal(raw, &a.Entries)
 		if err != nil {
@@ -15168,6 +15211,14 @@ func (a *CreativeDocumentOperation) UnmarshalJSON(b []byte) error {
 			return fmt.Errorf("error reading 'entry_id': %w", err)
 		}
 		delete(object, "entry_id")
+	}
+
+	if raw, found := object["layered_asset"]; found {
+		err = json.Unmarshal(raw, &a.LayeredAsset)
+		if err != nil {
+			return fmt.Errorf("error reading 'layered_asset': %w", err)
+		}
+		delete(object, "layered_asset")
 	}
 
 	if raw, found := object["op"]; found {
@@ -15204,6 +15255,20 @@ func (a CreativeDocumentOperation) MarshalJSON() ([]byte, error) {
 		}
 	}
 
+	if a.DropX != nil {
+		object["drop_x"], err = json.Marshal(a.DropX)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'drop_x': %w", err)
+		}
+	}
+
+	if a.DropY != nil {
+		object["drop_y"], err = json.Marshal(a.DropY)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'drop_y': %w", err)
+		}
+	}
+
 	if a.Entries != nil {
 		object["entries"], err = json.Marshal(a.Entries)
 		if err != nil {
@@ -15215,6 +15280,13 @@ func (a CreativeDocumentOperation) MarshalJSON() ([]byte, error) {
 		object["entry_id"], err = json.Marshal(a.EntryId)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'entry_id': %w", err)
+		}
+	}
+
+	if a.LayeredAsset != nil {
+		object["layered_asset"], err = json.Marshal(a.LayeredAsset)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'layered_asset': %w", err)
 		}
 	}
 

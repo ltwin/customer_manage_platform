@@ -19,7 +19,7 @@ type TileTicket struct {
 }
 
 const readableTile = `state='ready' AND EXISTS (SELECT 1 FROM creative_blobs b WHERE b.account_id=$1 AND b.id=creative_image_tiles.blob_id AND b.state='ready')
- AND (staged_expires_at>clock_timestamp() OR EXISTS(SELECT 1 FROM creative_image_manifest_tiles mt JOIN creative_image_document_manifests dm USING(account_id,manifest_id)
+ AND (staged_expires_at>clock_timestamp() OR EXISTS(SELECT 1 FROM creative_image_manifest_tiles mt JOIN creative_image_held_manifests dm USING(account_id,manifest_id)
  WHERE mt.account_id=$1 AND mt.tile_id=creative_image_tiles.id))`
 
 func (s *Service) TileTickets(ctx context.Context, scope store.AccountScope, ids []string) ([]TileTicket, error) {

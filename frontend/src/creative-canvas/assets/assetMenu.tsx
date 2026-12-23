@@ -71,7 +71,7 @@ export function assetMenuItems({
   const items: CanvasMenuItem[] = entries
     .filter(({ kind }) =>
       (kind !== 'project' || placeable) &&
-      (kind !== 'download' || assets.some((asset) => asset.kind !== 'character'))
+      (kind !== 'download' || assets.some((asset) => asset.kind !== 'character' && asset.kind !== 'layered_image'))
     )
     .map(({ kind, label, Icon }) => ({
     label,

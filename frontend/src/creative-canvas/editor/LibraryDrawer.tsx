@@ -175,7 +175,7 @@ export default function LibraryDrawer({
   const usable = (list: api.Asset[]) =>
     list.filter((a) => !a.unavailable && !a.deleted_at)
   const canPickReference = (a: api.Asset) =>
-    isCanvasAsset(a) &&
+    isCanvasAsset(a) && a.kind !== 'layered_image' &&
     (a.kind !== 'character' || (task?.kind === 'pick' && task.allowCharacter)) &&
     (!task || task.kind !== 'pick' || !task.mediaKind || a.kind === task.mediaKind)
   const clear = () => setSelection({ ids: [], anchor: null })

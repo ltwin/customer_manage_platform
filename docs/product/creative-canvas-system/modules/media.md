@@ -150,6 +150,8 @@ Local 与 OSS 各提供适配器。Local 的分片由鉴权 API 写本地受控�
 | `creative_egress_consent_contents` | 不持有 | 迁移 0044 已声明它是授权记录而非保留根。前提是修正 `admitDispatchInTx`：现在它对授权批准过的全部修订（最多 200 个）逐个 `RequireUsable`，任何一个被回收都会让该授权下后续的所有运行失败；改为只复核本次实际发送的修订 |
 | `llm_generation_outputs` | 不持有 | `content_revision_id` 只在导入成功的同一事务里写入，此时修订已由执行保留持有；之后无读取 |
 | `creative_generation_imports` | 修订列不持有；写入中 / 已存储时持有其 blob 与 `reserved_bytes` | ready 时修订已由执行保留持有。未提交的导入可能被生成恢复（每次续 24 小时）再次拾起，不能按 blob 年龄回收；陈旧者由 GC 按 Prepare 已有的过期重置路径处理，之后的重试会重新拉取 |
+| `creative_layered_asset_refs.content_revision_id` | 分层图像资产持有入库版本的素材、来源和匹配的预览图 | 移入回收站仍保留，彻底删除资产时释放。跨项目副本独立持有 |
+| `creative_layered_asset_manifests` | 与文档修订共同持有图层、蒙版及重画来源的分块 | 通过 `creative_image_held_manifests` 判定分块可用性和回收资格。最后一份持有解除后按既有规则回收 |
 | `creative_image_document_previews.preview_content_revision_id` | 持有每份图像文档当前的预览修订 | 预览换版与暂存消费同事务交接；清除文档时释放 |
 | `creative_image_preview_status.preview_content_revision_id` | 不独立持有 | 状态视图直接读取当前文档预览，换版时随源记录更新 |
 | `creative_image_agent_reads.preview_content_revision_id` | 不独立持有 | 记录本轮读过的预览或局部回看修订，用于校验读取范围。工具结果由消息引用及保留期内的上下文引用持有，读取记录不会延长媒体保留期 |

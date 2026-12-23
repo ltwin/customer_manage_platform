@@ -69,7 +69,7 @@ export function ActionButtons({
       {entries
         .filter(({ key }) =>
           (key !== 'project' || placeable) &&
-          (key !== 'download' || assets.some((asset) => asset.kind !== 'character'))
+          (key !== 'download' || assets.some((asset) => asset.kind !== 'character' && asset.kind !== 'layered_image'))
         )
         .map(({ key, label, Icon }) => (
         <button

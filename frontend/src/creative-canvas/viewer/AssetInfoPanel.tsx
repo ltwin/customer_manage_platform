@@ -100,6 +100,10 @@ export default function AssetInfoPanel({
             ...(material ? materialRows(material) : []),
             ...assetPoseRows(asset),
             ...hdriRows(asset),
+            ...(asset.layered_image ? [
+              ['画幅', asset.layered_image.width + ' × ' + asset.layered_image.height],
+              ['图层', String(asset.layered_image.layer_count)],
+            ] : []),
           ].map(([label, value], i) => (
               <Fragment key={i}>
                 <dt>{label}</dt>
@@ -298,7 +302,7 @@ export default function AssetInfoPanel({
                 放入项目…
               </button>
             )}
-            {asset.kind === 'character' ? (
+            {asset.kind === 'layered_image' ? null : asset.kind === 'character' ? (
               onEditCharacter && character && (
                 <button type="button" className="btn btn-primary wide" disabled={disabled || asset.unavailable} onClick={onEditCharacter}>
                   编辑角色卡

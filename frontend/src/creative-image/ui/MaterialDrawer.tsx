@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Check, ChevronRight, FolderOpen, ImagePlus, Maximize2, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react'
 import { useMaterialCandidates } from './useMaterialCandidates.ts'
-import type { CanvasNode, Content } from '../../creative-canvas/editor/api.ts'
-import { imageReference, startImageDrag } from '../../creative-canvas/editor/imageTransfer.ts'
+import type { Asset, CanvasNode, Content } from '../../creative-canvas/editor/api.ts'
+import { imageReference, startImageDrag, startLayeredDrag } from '../../creative-canvas/editor/imageTransfer.ts'
 import { ApiError } from '../../api/transport.ts'
 import type { ImageDocument, MaterialChoice, MaterialOperation, MaterialPatch, ProjectMaterial } from '../api.ts'
 import { addImages, checkSource, choiceKey, chooseImage, matchesMaterial, MATERIAL_UNIT,
@@ -19,20 +19,22 @@ type Props = {
   width: number
   readOnly: boolean
   actions: MaterialActions
+  libraryTick?: number
+  importLayers?: (asset: Asset) => void
   choices: MaterialChoice[]
   select: (value: MaterialChoice[]) => void
   close: () => void
 }
 
 type Inspector = { id: string; data: ProjectMaterial; rev?: string; draft?: Pick<ProjectMaterial, 'name' | 'description'> }
-type Tab = 'project' | 'canvas' | 'assets' | 'cards'
+type Tab = 'project' | 'canvas' | 'assets' | 'cards' | 'layered'
 
 function position(error: unknown) {
   if (error instanceof ApiError && error.details && typeof error.details === 'object' && 'entry_index' in error.details &&
       typeof error.details.entry_index === 'number') return error.details.entry_index
 }
 
-const label = { project: '工程', canvas: '画布', assets: '资产库', cards: '设定图' }
+const label = { project: '工程', canvas: '画布', assets: '资产库', cards: '设定图', layered: '分层图像' }
 const image = (m: ProjectMaterial, title = m.name): ViewImage => ({ id: m.content_revision_id, title, name: m.name })
 
 function Thumb({ item, onClick, onContent, drag }: {
@@ -74,8 +76,8 @@ function MaterialRow({ item, actions, position, failed, inspect, preview, toggle
   </div>
 }
 
-export function MaterialDrawer({ document: doc, session, nodes, canvas, width, choices, select, readOnly, close, actions }: Props) {
-  const [tab, setTab] = useState<Tab>('project')
+export function MaterialDrawer({ document: doc, session, nodes, canvas, width, choices, select, readOnly, close, actions, importLayers, libraryTick }: Props) {
+  const [tab, setTab] = useState<Tab>(doc.image_materials_enabled || doc.image.composition ? 'project' : 'layered')
   const [query, setQuery] = useState('')
   const [selectedItem, edit] = useState<Inspector>()
   const [replace, setReplace] = useState<'replace' | 'derive'>()
@@ -87,8 +89,8 @@ export function MaterialDrawer({ document: doc, session, nodes, canvas, width, c
   const choicesRef = useRef(choices)
   useEffect(() => { choicesRef.current = choices }, [choices])
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
-  const { candidates, text, library, reload, loading, error: listError, next } =
-    useMaterialCandidates(tab, query, canvas, nodes, !!width)
+  const { candidates, layered, text, library, reload, loading, error: listError, next } =
+    useMaterialCandidates(tab, query, canvas, nodes, !!width, libraryTick)
   const items = doc.image.composition?.materials ?? {}
   const revision = doc.unit_revs[MATERIAL_UNIT]
   // A read-only inspector follows undo and changes from another tab. As soon
@@ -170,7 +172,7 @@ export function MaterialDrawer({ document: doc, session, nodes, canvas, width, c
     else update({ content_revision_id: m.content_revision_id, source: m.source }, '替换工程图片')
   }
   const inspecting = editing && !replace
-  const empty = tab === 'project' ? !filtered.length : !candidates.length
+  const empty = tab === 'layered' ? !layered.length : tab === 'project' ? !filtered.length : !candidates.length
   const stale = editing && editing.rev !== revision
   const choiceTitle = (c: MaterialChoice) => c.name ?? items[c.entry_id]?.name ?? '原条目已变更'
 
@@ -210,9 +212,15 @@ export function MaterialDrawer({ document: doc, session, nodes, canvas, width, c
         <>
           <div className="im-mat-tabs" role="group" aria-label="素材范围">
             {(['project', 'canvas', 'assets', 'cards'] as const).map(t => (t === 'project' && replace) ? null : (
-              <button type="button" key={t} aria-pressed={tab === t} onClick={() => switchTab(t)}>{label[t]}</button>
+              <button type="button" key={t} aria-pressed={tab === t || (tab === 'layered' && t === 'assets')} onClick={() => switchTab(t)}>{label[t]}</button>
             ))}
           </div>
+          {!replace && (tab === 'assets' || tab === 'layered') && (
+            <div className="im-mat-tabs" role="group" aria-label="资产类型">
+              <button type="button" aria-pressed={tab === 'assets'} onClick={() => switchTab('assets')}>图片</button>
+              <button type="button" aria-pressed={tab === 'layered'} onClick={() => switchTab('layered')}>分层图像</button>
+            </div>
+          )}
           <div className="im-mat-search">
             <Search size={14} />
             <input type="search" value={query} placeholder={tab === 'project' ? '按名称或描述查找' : '搜索' + label[tab]}
@@ -225,11 +233,29 @@ export function MaterialDrawer({ document: doc, session, nodes, canvas, width, c
               loading ? <p className="im-mat-note">正在读取…</p> :
               empty && <div className="im-mat-empty">
                 <FolderOpen size={28} strokeWidth={1.5} />
-                <strong>{query ? '未找到匹配项' : tab === 'project' ? '留一份参考，供下次改稿' : '这里还没有可用图片'}</strong>
+                <strong>{query ? '未找到匹配项' : tab === 'project' ? '留一份参考，供下次改稿' : tab === 'layered' ? '资产库还没有分层图像' : '这里还没有可用图片'}</strong>
                 {!query && tab === 'project' && <><p>画布、资产库和设定图里的图片都能直接拖到画面或助手。要长期留用，再勾选添加到工程。</p>
                   {!locked && <button type="button" className="im-mat-primary" onClick={() => switchTab('canvas')}><ImagePlus size={15} /> 添加素材</button>}</>}
               </div>}
-            {tab === 'project' ? filtered.map(([id, m]) => (
+            {tab === 'layered' ? layered.map(asset => (
+              <div className="im-mat-row" key={asset.id} draggable={!!importLayers}
+                onDragStart={event => startLayeredDrag(event, asset)}>
+                <div className="im-mat-thumb">
+                  {asset.layered_image?.preview_content_revision_id
+                    ? <MaterialImage id={asset.layered_image.preview_content_revision_id} />
+                    : <span className="im-layered-placeholder"><FolderOpen size={20} /></span>}
+                </div>
+                <div className="im-mat-body">
+                  <button type="button" className="im-mat-info" disabled={!importLayers}
+                    onClick={() => importLayers?.(asset)} title="拖到画面或点击导入图层组">
+                    <strong>{asset.title}</strong>
+                    <small>{asset.layered_image?.width} × {asset.layered_image?.height} · {asset.layered_image?.layer_count} 层</small>
+                  </button>
+                  <button type="button" className="im-mat-primary" disabled={!importLayers}
+                    onClick={() => importLayers?.(asset)}>导入图层组</button>
+                </div>
+              </div>
+            )) : tab === 'project' ? filtered.map(([id, m]) => (
               <MaterialRow key={id} item={m} actions={actions} position={picked(id)} locked={locked}
                 preview={() => setZoom([image(m)])} inspect={() => edit({ id, data: m, rev: revision })}
                 toggle={() => toggle(projectChoice(id, m))} />
@@ -260,7 +286,7 @@ export function MaterialDrawer({ document: doc, session, nodes, canvas, width, c
             </button> : choices.length ? <small>勾选只提供素材信息，直接拖给助手可引用图片。</small> :
             !locked && tab === 'project' && Object.keys(items).length > 0 ?
               <button type="button" className="im-mat-primary" onClick={() => switchTab('canvas')}><Plus size={14} /> 添加素材</button> :
-              <small>{doc.image_materials_enabled ? '拖到画面置入，拖到助手引用。勾选可批量收录。' : '当前仅可查看已保存的版本。'}</small>}
+              <small>{tab === 'layered' ? '拖到画面或图层面板，保留可编辑的图层组。' : doc.image_materials_enabled ? '拖到画面置入，拖到助手引用。勾选可批量收录。' : '当前仅可查看已保存的版本。'}</small>}
           </footer>}
         </>}
       {!!zoom.length && <MaterialViewer images={zoom} actions={actions} close={() => setZoom([])} />}

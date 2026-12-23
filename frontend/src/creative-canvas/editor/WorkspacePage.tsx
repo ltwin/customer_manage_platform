@@ -35,7 +35,7 @@ import { errorMessage, isWithdrawn } from './queue.ts'
 import type { Draft } from './journal.ts'
 
 import * as api from './api.ts'
-import { acceptsCharacterReference, assetActions, hasPoseAsset, isCanvasAsset, posePlacementNotice } from './assetPlacement.ts'
+import { acceptsCharacterReference, assetActions, hasPoseAsset, isCanvasAsset, layeredAssetSource, posePlacementNotice } from './assetPlacement.ts'
 import CharacterDialog from '../assets/CharacterDialog.tsx'
 import { useCanvasSnapshot } from './useCanvasSnapshot.ts'
 import {
@@ -374,9 +374,11 @@ function Workspace({ account }: { account: string }) {
     nodeID: string
     revision?: string
   } | null>(null)
+  const [editorSaveRevision, setEditorSaveRevision] = useState<string>()
   const [savingNode, setSavingNode] = useState<api.CanvasNode | null>(null)
   const [savingModel, setSavingModel] = useState<SaveRequest | null>(null)
-  // 场景里存入资产库后加一，编辑器的资产面板随之重读。
+  // 存入资产库后通知对应编辑器刷新资产面板。
+  const [imageLibraryTick, setImageLibraryTick] = useState(0)
   const [sceneLibraryTick, setSceneLibraryTick] = useState(0)
   // 多选「存入资产库…」：一次选分组，逐个入库（PRD CV-81）。
   const [savingMany, setSavingMany] = useState<string[] | null>(null)
@@ -1855,14 +1857,17 @@ function Workspace({ account }: { account: string }) {
   // 节点存回资产库：同一内容已在库里时只追加归类，不重复建资产。
   async function saveNodes(ids: string[], groupID: string | null) {
     if (!view) return
-    const nodes = ids
-      .map((id) => view.nodes.find((n) => n.id === id))
-      .filter(
-        (n): n is api.CanvasNode =>
-          !!n &&
-          !!n.content &&
-          n.capabilities.actions.includes('save_to_library'),
-      )
+    const selectedNodes = ids.map(id => view.nodes.find(n => n.id === id))
+    if (selectedNodes.some(n => n && layeredAssetSource(n)?.source_pending)) {
+      setCopyNotice('所选图像中有底图尚未载入，请打开图像编辑器，等待底图保存后再存入资产库')
+      return
+    }
+    const nodes = selectedNodes.filter(
+      (n): n is api.CanvasNode =>
+        !!n &&
+        (!!n.content || (!!layeredAssetSource(n)?.revision && !n.document_trashed)) &&
+        n.capabilities.actions.includes('save_to_library'),
+    )
     if (!nodes.length) {
       setCopyNotice('这些节点还没有内容，无法存入资产库')
       return
@@ -1876,6 +1881,7 @@ function Workspace({ account }: { account: string }) {
           canvas_id: view.id,
           node_id: n.id,
           expected_data_revision: n.data_revision,
+          expected_document_revision: layeredAssetSource(n)?.revision,
           target: {
             title:
               n.metadata.title ||
@@ -2889,9 +2895,10 @@ function Workspace({ account }: { account: string }) {
                   onDropFiles={(files, x, y) => void dropFiles(files, x, y)}
                   onUploadToNode={uploadToNode}
                   onDownload={(id) => void downloadNode(id)}
-                  onSaveToLibrary={(id) =>
+                  onSaveToLibrary={(id) => {
+                    setEditorSaveRevision(undefined)
                     setSavingNode(view.nodes.find((n) => n.id === id) ?? null)
-                  }
+                  }}
                   onSaveNodes={(ids, groupID) => void saveNodes(ids, groupID)}
                   onSaveNodesAsk={setSavingMany}
                   onCreateCharacter={setCharacterViews}
@@ -3151,6 +3158,11 @@ function Workspace({ account }: { account: string }) {
           }
         >
           <LayeredImageEditor
+            libraryTick={imageLibraryTick}
+            onSaveToLibrary={(revision) => {
+              setEditorSaveRevision(revision)
+              setSavingNode(view?.nodes.find(n => n.id === maximized.nodeID) ?? null)
+            }}
             jobHost={sceneHost.launcher}
             imageRun={imageRun}
             composer={imageRunControl?.composer}
@@ -3358,6 +3370,7 @@ function Workspace({ account }: { account: string }) {
                   canvas_id: view.id,
                   node_id: savingNode.id,
                   expected_data_revision: savingNode.data_revision,
+                  expected_document_revision: editorSaveRevision ?? layeredAssetSource(savingNode)?.revision,
                   target: { title, group_ids: groupID ? [groupID] : [] },
                 },
                 undefined,
@@ -3372,6 +3385,7 @@ function Workspace({ account }: { account: string }) {
               ).then((ok) => {
                 if (!ok) return
                 setSavingNode(null)
+                if (editorSaveRevision) setImageLibraryTick(n => n + 1)
                 const where = groupID
                   ? `「${catalog.groups.find((g) => g.id === groupID)?.name ?? '分组'}」`
                   : '资产库'
@@ -3384,14 +3398,16 @@ function Workspace({ account }: { account: string }) {
             }}
           >
             <p className="cc-muted">
-              固定当前节点内容为个人库资产；后续修改节点不会影响它。同一内容已在库中时只追加归类。
+              {savingNode.data.document_id
+                ? '保留当前版本的全部图层。放入其他项目后可独立编辑，同一版本重复保存只追加归类。'
+                : '固定当前节点内容为个人库资产；后续修改节点不会影响它。同一内容已在库中时只追加归类。'}
             </p>
             <label>
               资产名称
               <input
                 className="input"
                 name="title"
-                defaultValue={savingNode.metadata.title}
+                defaultValue={savingNode.metadata.title || (savingNode.data.document_id ? '分层图像' : '')}
                 maxLength={200}
                 autoFocus
               />
@@ -3400,6 +3416,7 @@ function Workspace({ account }: { account: string }) {
               归入分组
               <GroupField groups={catalog.groups} />
             </label>
+            {actionError && <p role="alert">{actionError}</p>}
             <button className="btn btn-primary" disabled={blocked}>
               保存资产
             </button>

@@ -20,6 +20,7 @@ import {
   Hand,
   History,
   FolderOpen,
+  FolderPlus,
   ImagePlus,
   Layers,
   Lasso,
@@ -208,6 +209,7 @@ import { pictureRevision } from './state/apply.ts'
 import { useImageComposer } from './ui/useImageComposer.ts'
 import type { ConflictPlan } from '../creative-canvas/editor/imageComposer.ts'
 import type { ImageRunNotice } from '../creative-canvas/editor/AgentImage.tsx'
+import type { Asset as LibraryAsset } from '../creative-canvas/editor/api.ts'
 import './image.css'
 
 export type ImageEditorProps = {
@@ -225,6 +227,8 @@ export type ImageEditorProps = {
   agentState?: 'run' | 'wait'
   onRenameNode?: (title: string) => void
   onPreviewPublished?: () => void
+  libraryTick?: number
+  onSaveToLibrary?: (revision: string) => void
   onExported?: (nodeID: string) => void
   onFocusExportedNode?: (nodeID: string) => void
   onClose: () => void
@@ -558,6 +562,8 @@ export default function ImageEditor({
   agentState,
   onRenameNode,
   onPreviewPublished,
+  libraryTick = 0,
+  onSaveToLibrary,
   onExported,
   onFocusExportedNode,
   onClose,
@@ -804,10 +810,11 @@ export default function ImageEditor({
   const importingSource = Boolean(activeState?.source_origin && sessionSnap?.base?.revision === '1' &&
     !activeState.layers.length)
   const pendingDraft = Boolean(sessionSnap?.draftCandidates.length)
-  const interactionLocked = Boolean(placement || busyAction || importingSource || pendingDraft || conflictOpen)
+  const groupPending = sessionSnap?.layerGroupPending
+  const interactionLocked = Boolean(groupPending || placement || busyAction || importingSource || pendingDraft || conflictOpen)
   const localSave = sessionSnap?.localSave
   const pendingSave = Boolean(sessionSnap?.pendingCount || sessionSnap?.pendingStrokes)
-  const unsafeToLeave = Boolean(sessionSnap?.pendingStrokes || (localSave && !localSave.durable))
+  const unsafeToLeave = Boolean(groupPending || sessionSnap?.pendingStrokes || (localSave && !localSave.durable))
   const pendingSize = !activeState || (awaitingImage && !placement)
   const activeCanvas: ImageCanvas = placement?.first && activeState
     ? { ...activeState.canvas, width: placement.width, height: placement.height }
@@ -2179,6 +2186,28 @@ export default function ImageEditor({
   const canPlace = Boolean(activeState && !isReadOnly && !interactionLocked && !review && !comparison &&
     !paint.line && !paint.dialog && !repaintTarget && !cropDraft && !transformDraft && !newLayerOpen && !exportOpen && !settingsOpen)
   const canDrop = canPlace && !placeOpen
+  const lastLibraryTick = useRef(libraryTick)
+  useEffect(() => {
+    if (lastLibraryTick.current !== libraryTick) {
+      lastLibraryTick.current = libraryTick
+      sessionRef.current?.setNotice('当前版本已存入资产库')
+    }
+  }, [libraryTick])
+  const importLayers = canDrop && !previewRevision ? (asset: LibraryAsset, point?: Point) => {
+    const session = sessionRef.current
+    if (!session || placingRef.current) return
+    placingRef.current = true
+    setActionError(null)
+    setBusyAction('正在导入图层组…')
+    void session.importLayeredAsset(asset, point).then(id => {
+      if (id && session === sessionRef.current) focusLayers(singleLayer(id))
+    }).catch((error: unknown) => {
+      if (session === sessionRef.current) setActionError(error instanceof Error ? error.message : '无法导入图层组')
+    }).finally(() => {
+      placingRef.current = false
+      if (session === sessionRef.current) setBusyAction(null)
+    })
+  } : undefined
   const placeMaterial = (image: ImageReference, point?: Point) => {
     void placeImage(image, point).catch((err: unknown) => {
       setActionError(err instanceof Error ? err.message : '无法置入图片')
@@ -5262,7 +5291,7 @@ export default function ImageEditor({
             role="status"
             title={localSave?.progress || (localSave?.durable ? '已存本机' : undefined)}
           >
-            {localStatus === '已存本机' && !placementStatus ? (
+            {groupPending ? (groupPending === 'saving' ? '同步中…' : '待核对') : localStatus === '已存本机' && !placementStatus ? (
               <button type="button" className="cc-image-sync-now" onClick={syncNow}
                 title={mac ? '立即同步 (⌘S)' : '立即同步 (Ctrl+S)'} aria-label="已存本机，立即同步">已存本机</button>
             ) : placementStatus ?? localStatus ?? (saveStatus.kind === 'loading'
@@ -5314,7 +5343,7 @@ export default function ImageEditor({
         )}
 
         <div className="cc-image-topbar-right">
-          {(sessionSnap?.base?.image_materials_enabled || sessionSnap?.base?.image.composition) && (
+          {sessionSnap?.base && (
             <button type="button" className={`btn is-ghost ${drawerKind === 'materials' && layout.drawerWidth > 0 ? 'is-active' : ''}`}
               aria-label="工程素材" aria-pressed={drawerKind === 'materials' && layout.drawerWidth > 0}
               title="工程素材" disabled={interactionLocked || editing}
@@ -5400,6 +5429,13 @@ export default function ImageEditor({
               {agentState === 'run' && <span className="cc-image-agent-dot" aria-hidden="true" />}
             </button>
           )}
+          {onSaveToLibrary && <button type="button" className="btn is-ghost"
+            title={pendingSave ? '正在保存图层，请稍候' : '存入资产库'} aria-label="存入资产库"
+            disabled={!canDrop || pendingSave || !!previewRevision || !sessionSnap?.base}
+            onClick={() => sessionSnap?.base && onSaveToLibrary(sessionSnap.base.revision)}>
+            <FolderPlus size={15} />
+            {!layout.compactHeader && <span>存入资产库</span>}
+          </button>}
           <button
             type="button"
             className="btn btn-primary"
@@ -5740,7 +5776,14 @@ export default function ImageEditor({
               <button type="button" className="btn is-compact" onClick={() => setUnsavedAdjustment(null)}>放弃设置</button>
             </div>
           )}
-          {!unsavedAdjustment && !placement?.first && (actionError || sessionSnap?.notice) && (
+          {groupPending && groupPending !== 'saving' && (
+            <div className="cc-image-banner" role="status">
+              <span>{groupPending === 'refresh' ? '图层组操作已保存，正在等待刷新画面。' : '图层组操作尚未确认，请联网后核对。'}</span>
+              <button type="button" className="btn is-compact"
+                onClick={() => void sessionRef.current?.syncFromServer()}>重新核对</button>
+            </div>
+          )}
+          {!groupPending && !unsavedAdjustment && !placement?.first && (actionError || sessionSnap?.notice) && (
             <div className="cc-image-banner" role="status">
               <span className="cc-image-banner-text">{actionError ?? sessionSnap?.notice}</span>
               {!actionError && sessionSnap?.blockedHistory?.sourceRevision && sessionSnap.base && (
@@ -5782,7 +5825,10 @@ export default function ImageEditor({
             {...imageDropTarget<HTMLDivElement>(placeDropped ? (images, event) => {
               const rect = event.currentTarget.getBoundingClientRect()
               placeDropped(images, screenToDoc(event.clientX - rect.left, event.clientY - rect.top))
-            } : undefined)}
+            } : undefined, importLayers && ((asset, event) => {
+              const rect = event.currentTarget.getBoundingClientRect()
+              importLayers(asset, screenToDoc(event.clientX - rect.left, event.clientY - rect.top))
+            }))}
             aria-busy={sel.pending}
             data-cursor={cursorKind}
             style={{ cursor }}
@@ -6044,9 +6090,10 @@ export default function ImageEditor({
         </div>
 
         {/* 历史版本抽屉 */}
-        {sessionSnap?.base && sessionRef.current && (sessionSnap.base.image_materials_enabled || sessionSnap.base.image.composition) && (
+        {sessionSnap?.base && sessionRef.current && (
           <MaterialDrawer key={documentID} document={sessionSnap.base} canvas={canvasID} nodes={canvasNodes}
             session={sessionRef.current} width={drawerKind === 'materials' ? layout.drawerWidth : 0}
+            importLayers={importLayers} libraryTick={libraryTick}
             actions={{ place: canDrop ? placeMaterial : undefined, reference: referenceImages && (image => referenceImages([image])) }}
             choices={chosenMaterials} select={setChosenMaterials} readOnly={isReadOnly || interactionLocked || !!previewRevision || !!pendingSave}
             close={() => setDrawerKind(null)} />
@@ -6177,6 +6224,7 @@ export default function ImageEditor({
             onInvert={paint.invert}
             hasSelection={!!selection && selection.max > 0 && !editingMask && activeLayer?.kind === 'pixel'}
             emptySelection={selection?.max === 0 && !editingMask && activeLayer?.kind === 'pixel'}
+            onDropLayers={importLayers}
             onDropImages={placeDropped}
             onOpenPlaceImage={() => {
               if (transformDraft || cropDraft) setActionError('请先确认或取消当前操作')

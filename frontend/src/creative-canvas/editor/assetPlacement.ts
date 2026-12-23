@@ -1,4 +1,9 @@
-import type { Asset, GraphAction } from './api.ts'
+import type { Asset, CanvasNode, GraphAction } from './api.ts'
+export function layeredAssetSource(node: CanvasNode) {
+  const summary = node.document_summary as { image?: { revision?: string; source_pending?: boolean } } | null
+  return summary?.image
+}
+
 export const assetGap = 40
 export const assetWidth = 300
 export const posePlacementNotice = '姿态只能用到 3D 场景里的带骨骼角色上'

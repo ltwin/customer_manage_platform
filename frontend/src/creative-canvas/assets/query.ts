@@ -15,6 +15,7 @@ export type View = (typeof VIEWS)[number]['key']
 
 export const KINDS = [
   { key: 'image', label: '图片' },
+  { key: 'layered_image', label: '分层图像' },
   { key: 'video', label: '视频' },
   { key: 'audio', label: '音频' },
   { key: 'model', label: '模型' },
@@ -84,8 +85,8 @@ export function readQuery(params: URLSearchParams): LibraryQuery {
           'all',
         ),
     group,
-    shape: ['pose', 'hdri'].includes(params.get('kind') ?? '') ? '' : pick(params.get('shape'), [...SHAPES.map((s) => s.value), ''], ''),
-    color: ['pose', 'hdri'].includes(params.get('kind') ?? '') ? '' : colorValue(params.get('color')),
+    shape: ['pose', 'hdri', 'layered_image'].includes(params.get('kind') ?? '') ? '' : pick(params.get('shape'), [...SHAPES.map((s) => s.value), ''], ''),
+    color: ['pose', 'hdri', 'layered_image'].includes(params.get('kind') ?? '') ? '' : colorValue(params.get('color')),
     tags: [
       ...new Set((params.get('tags') ?? '').split(',').filter(Boolean)),
     ].slice(0, 50),
@@ -126,8 +127,8 @@ export function writeQuery(q: LibraryQuery): URLSearchParams {
   if (characterFilterApplies(q) && q.characterWork)
     out.set('character_work', q.characterWork)
   if (q.q) out.set('q', q.q)
-  if (q.kind !== 'pose' && q.kind !== 'hdri' && q.shape) out.set('shape', q.shape)
-  if (q.kind !== 'pose' && q.kind !== 'hdri' && q.color) out.set('color', q.color)
+  if (!['pose', 'hdri', 'layered_image'].includes(q.kind) && q.shape) out.set('shape', q.shape)
+  if (!['pose', 'hdri', 'layered_image'].includes(q.kind) && q.color) out.set('color', q.color)
   if (q.rating) out.set('rating', q.rating)
   if (q.sort !== 'recent') out.set('sort', q.sort)
   return out
@@ -189,8 +190,8 @@ export function listPath(q: LibraryQuery, limit: number, cursor = ''): string {
   }
   if (q.rating === 'none') out.set('unrated', 'true')
   else if (q.rating) out.set('min_rating', q.rating)
-  if (q.kind !== 'pose' && q.kind !== 'hdri' && q.shape) out.set('shape', q.shape)
-  if (q.kind !== 'pose' && q.kind !== 'hdri' && q.color) out.set('color', q.color)
+  if (!['pose', 'hdri', 'layered_image'].includes(q.kind) && q.shape) out.set('shape', q.shape)
+  if (!['pose', 'hdri', 'layered_image'].includes(q.kind) && q.color) out.set('color', q.color)
   if (cursor) out.set('cursor', cursor)
   else out.set('include_facets', 'true')
   return `/assets?${out.toString()}`

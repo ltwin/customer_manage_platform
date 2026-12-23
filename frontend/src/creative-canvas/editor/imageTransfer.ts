@@ -1,6 +1,6 @@
 import type { DragEvent } from 'react'
 import { getAuthSnapshot } from '../../auth/session.ts'
-import type { Content } from './api.ts'
+import type { Asset, Content } from './api.ts'
 
 export type ImageReference = { id: string; title: string; kind: 'image'; content?: Content }
 
@@ -14,6 +14,7 @@ export function imageReference(id: string, title: string, content?: Content): Im
 const format = 'application/x-creative-image-reference'
 type ActiveDrag = {
   key: string
+  asset?: Asset
   images: ImageReference[]
   epoch: number
   finish: (used?: boolean) => void
@@ -22,6 +23,14 @@ let active: ActiveDrag | undefined
 
 export function startImageDrag(event: DragEvent, images: ImageReference[], onEnd?: (used: boolean) => void) {
   if (!images.length) return
+  beginDrag(event, images, onEnd)
+}
+
+export function startLayeredDrag(event: DragEvent, asset: Asset) {
+  if (asset.kind === 'layered_image' && !asset.deleted_at && !asset.unavailable) beginDrag(event, [], undefined, asset)
+}
+
+function beginDrag(event: DragEvent, images: ImageReference[], onEnd?: (used: boolean) => void, asset?: Asset) {
   active?.finish()
   const key = crypto.randomUUID()
   const { dataTransfer } = event
@@ -42,14 +51,15 @@ export function startImageDrag(event: DragEvent, images: ImageReference[], onEnd
   // A successful drop may unmount the source before it sees dragend.
   function cancel() { finish() }
   function afterDrop() { setTimeout(cancel, 0) }
-  active = { key, images, epoch: getAuthSnapshot().sessionEpoch, finish }
+  active = { key, images, asset, epoch: getAuthSnapshot().sessionEpoch, finish }
   window.addEventListener('dragend', cancel, true)
   window.addEventListener('drop', afterDrop, true)
-  document.documentElement.dataset.draggingImage = 'true'
+  document.documentElement.dataset.draggingImage = asset ? 'layers' : 'true'
 }
 
 export function imageDropTarget<T extends HTMLElement>(
   receive?: (images: ImageReference[], event: DragEvent<T>) => void,
+  receiveLayers?: (asset: Asset, event: DragEvent<T>) => void,
 ) {
   const matches = (event: DragEvent<T>) => !!active && event.dataTransfer.types.includes(format)
     && active.epoch === getAuthSnapshot().sessionEpoch
@@ -58,8 +68,9 @@ export function imageDropTarget<T extends HTMLElement>(
       if (!matches(event)) return
       event.stopPropagation()
       event.preventDefault()
-      event.dataTransfer.dropEffect = receive ? 'copy' : 'none'
-      if (receive) event.currentTarget.dataset.imageOver = 'true'
+      const handler = active?.asset ? receiveLayers : receive
+      event.dataTransfer.dropEffect = handler ? 'copy' : 'none'
+      if (handler) event.currentTarget.dataset.imageOver = 'true'
     },
     onDragLeave(event: DragEvent<T>) {
       if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)))
@@ -69,10 +80,12 @@ export function imageDropTarget<T extends HTMLElement>(
       if (!matches(event) || !active) return
       event.stopPropagation()
       event.preventDefault()
-      if (!receive || active.key !== event.dataTransfer.getData(format)) return
-      const { images } = active
+      if (active.key !== event.dataTransfer.getData(format)) return
+      const { images, asset } = active
+      if (asset ? !receiveLayers : !receive) return
       active.finish(true)
-      receive(images, event)
+      if (asset) receiveLayers?.(asset, event)
+      else receive?.(images, event)
     },
   }
 }

@@ -31,6 +31,7 @@ var referenceColumns = map[string]columnRole{
 	// Every document revision keeps its snapshot and what it referenced, so
 	// restoring an old version still finds its images (until the document is purged).
 	"creative_document_revisions.content_revision_id":      revisionHolder,
+	"creative_layered_asset_refs.content_revision_id":      revisionHolder,
 	"creative_document_content_refs.content_revision_id":   revisionHolder,
 	"creative_content_revision_refs.content_revision_id":   revisionHolder,
 	"creative_execution_refs.content_revision_id":          revisionHolder,

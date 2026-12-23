@@ -34,7 +34,11 @@ var coreDefinitions = []NodeDefinition{
 // documentDefinition is the same for every document node: the canvas only
 // places it, and the document is edited in its own maximized view.
 func documentDefinition(t creativedocument.Type) NodeDefinition {
-	return NodeDefinition{TypeKey: t.NodeTypeKey(), SchemaVersion: 1, CreationSupported: t.Creatable(), EditableFields: []string{"title", "intent", "placement"}, Ports: []string{}, Actions: []string{"move", "resize", "rename", "duplicate", "remove", "maximize"}, PromptMode: "unavailable", Maximize: true}
+	d := NodeDefinition{TypeKey: t.NodeTypeKey(), SchemaVersion: 1, CreationSupported: t.Creatable(), EditableFields: []string{"title", "intent", "placement"}, Ports: []string{}, Actions: []string{"move", "resize", "rename", "duplicate", "remove", "maximize"}, PromptMode: "unavailable", Maximize: true}
+	if _, ok := t.(libraryDocument); ok {
+		d.Actions = append(d.Actions, "save_to_library")
+	}
+	return d
 }
 
 func coreDefinition(key string) (NodeDefinition, bool) {

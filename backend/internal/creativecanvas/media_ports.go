@@ -89,10 +89,11 @@ func BindNodeRevisionInTx(ctx context.Context, tx store.TxAccountScope, t NodeTa
 
 // SaveNodeInput saves a node's current content into the personal library.
 type SaveNodeInput struct {
-	CanvasID             string                       `json:"canvas_id"`
-	NodeID               string                       `json:"node_id"`
-	ExpectedDataRevision creativeops.Revision         `json:"expected_data_revision"`
-	Target               creativelibrary.ImportTarget `json:"target"`
+	ExpectedDocumentRevision creativeops.Revision         `json:"expected_document_revision,omitempty"`
+	CanvasID                 string                       `json:"canvas_id"`
+	NodeID                   string                       `json:"node_id"`
+	ExpectedDataRevision     creativeops.Revision         `json:"expected_data_revision"`
+	Target                   creativelibrary.ImportTarget `json:"target"`
 }
 
 // SaveNodeToLibrary fixes the node's current revision as an asset; the same
@@ -121,7 +122,10 @@ func SaveNodeToLibrary(ctx context.Context, scope store.AccountScope, c creative
 		if n.DataRevision != v.ExpectedDataRevision {
 			return creativeops.Outcome{}, ErrVersionConflict
 		}
-		if n.ContentRevisionID == nil {
+		if n.DocumentID != nil {
+			return saveLibraryDocument(ctx, tx, n, v)
+		}
+		if n.ContentRevisionID == nil || v.ExpectedDocumentRevision != 0 {
 			return creativeops.Outcome{}, creativeops.ErrValidation
 		}
 		r, err := creativecontent.RequireUsable(ctx, tx, *n.ContentRevisionID, "display")

@@ -18,7 +18,16 @@ func (sc TxAccountScope) AdvanceImagePreview(ctx context.Context, doc string, re
 		return 0, false, err
 	}
 	if result.RowsAffected() == 1 {
-		return revision, true, nil
+		// A save can beat the editor's asynchronous preview upload. Only
+		// backfill assets showing this picture (directory-only edits share it).
+		_, err = sc.scope.execRunner().Exec(ctx, `WITH updated AS (
+          UPDATE creative_layered_assets la SET preview_id=$4
+          WHERE la.account_id=$1 AND la.source_document_id=$2
+            AND $3 BETWEEN la.picture_revision AND la.source_revision AND la.preview_id IS NULL
+          RETURNING la.asset_id)
+          INSERT INTO creative_layered_asset_refs (account_id,asset_id,content_revision_id)
+          SELECT $1,asset_id,$4 FROM updated ON CONFLICT DO NOTHING`, sc.AccountID(), doc, revision, content)
+		return revision, true, err
 	}
 	err = sc.QueryRow(ctx, "creative_image_document_previews", "rendered_revision", "document_id=$2", doc).Scan(&current)
 	return current, false, err
