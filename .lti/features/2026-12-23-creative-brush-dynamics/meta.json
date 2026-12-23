@@ -1,6 +1,6 @@
 {
   "uid": "e1c5a20a-c75d-40ad-99f5-0d382dafdca0",
-  "revision": 3,
+  "revision": 4,
   "id": "creative-brush-dynamics",
   "priorFeature": {
     "uid": "e1c5a20a-c75d-40ad-99f5-0d382dafdca0",
@@ -18,7 +18,7 @@
     "checkRuns": []
   },
   "createdAt": "2026-12-23T08:36:14.316Z",
-  "updatedAt": "2026-12-23T10:01:35.458Z",
+  "updatedAt": "2026-12-23T10:02:00.220Z",
   "state": "active",
   "designBaselines": [
     {
@@ -192,7 +192,13 @@
       ]
     }
   ],
-  "children": [],
+  "children": [
+    {
+      "uid": "d8bfb4ee-30cb-4c1d-8825-d5d0b15ab1d5",
+      "changeId": "brush-precision",
+      "dependsOnUids": []
+    }
+  ],
   "policy": "serial",
   "activation": {
     "by": "samson",

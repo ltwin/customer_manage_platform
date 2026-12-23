@@ -1,0 +1,63 @@
+{
+  "uid": "d8bfb4ee-30cb-4c1d-8825-d5d0b15ab1d5",
+  "revision": 3,
+  "id": "brush-precision",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "creative-brush-dynamics",
+  "designBinding": {
+    "version": 1,
+    "uses": [
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:怎样收锋又不改变亮度",
+      "design:同面画擦如何只提交一次",
+      "design:混合器如何在现有层系上工作",
+      "design:接口与数据契约",
+      "design:挂载点",
+      "design:验证与交付",
+      "design:需实证的决定",
+      "architecture:精细笔触的执行边界",
+      "patterns:连续笔触的求值",
+      "api:精细绘制与任务领取",
+      "data:版本化的绘画来源"
+    ],
+    "delivers": [
+      "architecture:精细笔触的执行边界",
+      "patterns:连续笔触的求值",
+      "api:精细绘制与任务领取",
+      "data:版本化的绘画来源"
+    ]
+  },
+  "state": "approved",
+  "createdAt": "2026-12-23T10:01:59.720Z",
+  "updatedAt": "2026-12-23T10:15:19.446Z",
+  "risk": {
+    "factors": [
+      "trust-boundary",
+      "data-migration",
+      "concurrency",
+      "perf-sensitive",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-12-23T10:15:18.903Z",
+      "contentHash": "5a9dbedfaf190168"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-12-23T10:15:18.903Z",
+      "contentHash": "f2cc135edbcd14d0"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}
