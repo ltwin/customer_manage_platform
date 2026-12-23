@@ -18,13 +18,15 @@ func TestImagePagePaint(t *testing.T) {
 }
 
 func TestFineBrushPaintHistory(t *testing.T) {
-	t.Setenv("CREATIVE_IMAGE_FINE_BRUSH", "1")
 	testImagePagePaint(t, "fine-v1")
 }
 
 func testImagePagePaint(t *testing.T, features ...string) {
 	f, c, doc, _ := setupImageHint(t, false)
 	f.service.EnableImagePages()
+	if len(features) == 0 {
+		legacyImageRegistry(f.service)
+	}
 	ctx := t.Context()
 	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
 	const code = "export default ({params}) => ({layers:[{key:'glow',name:'光',blend:'screen',opacity:0.5,ops:[{op:'fill',color:1,opacity:params.gain}],mask:{default:255,ops:[]}}]})"
@@ -71,8 +73,7 @@ func testImagePagePaint(t *testing.T, features ...string) {
 		if _, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 3, id, "image"); !errors.Is(err, creativeimagedoc.ErrReaderUpgrade) {
 			t.Fatal("old client read fine source", err)
 		}
-		t.Setenv("CREATIVE_IMAGE_FINE_BRUSH", "0")
-		f.service.EnableImagePages() // Repaints follow the source even when new issuance is off.
+		legacyImageRegistry(f.service) // Repaint must honor the saved source even with an older tool set.
 	}
 	image, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 3, id, "image", features...)
 	if err != nil || image.Code != code || !image.Clean || image.Params["gain"] != .5 || image.Key != "glow" || image.Group == "" || len(image.Outputs) != 1 || image.Outputs[0].ID != id {
@@ -278,12 +279,14 @@ func TestImagePagePaintRetainsBase(t *testing.T) {
 	testImagePagePaintRetainsBase(t)
 }
 func TestFineBrushRetainsBase(t *testing.T) {
-	t.Setenv("CREATIVE_IMAGE_FINE_BRUSH", "1")
 	testImagePagePaintRetainsBase(t, "fine-v1")
 }
 func testImagePagePaintRetainsBase(t *testing.T, features ...string) {
 	f, c, doc, node := setupImageHint(t, false)
 	f.service.EnableImagePages()
+	if len(features) == 0 {
+		legacyImageRegistry(f.service)
+	}
 	ctx := t.Context()
 	manifest := func(format string, w, h int) string {
 		t.Helper()
@@ -376,7 +379,7 @@ func TestImagePaintRadiusCorrectionAcrossCanvases(t *testing.T) {
 	if run.State != RunWaitingClient {
 		t.Fatal(run.State)
 	}
-	claim := creativeimagedoc.PageClaim{CanvasID: "other-canvas", SessionID: "other-tab", Kinds: []string{paintImageTool}, Render: "paint-v1"}
+	claim := creativeimagedoc.PageClaim{CanvasID: "other-canvas", SessionID: "other-tab", Kinds: []string{paintImageTool}, Render: "paint-v1", BrushFeatures: []string{"fine-v1"}}
 	if job, err := creativeimagedoc.ClaimPage(ctx, f.alice, claim); err != nil || job != nil {
 		t.Fatal("old tab crossed canvas", err)
 	}

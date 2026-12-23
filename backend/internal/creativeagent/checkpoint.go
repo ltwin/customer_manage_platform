@@ -90,8 +90,8 @@ func newRunCheckpoint(h *runtimeHandler) (*runCheckpoint, error) {
 // whether background execution or image tools were available at all.
 func (c *runCheckpoint) matchOlderRegistry(want string) error {
 	h := c.runtime
-	// The rollout switch only selects the registry for new runs. Recovery
-	// must work in both directions while pages and servers are upgraded.
+	// Compare both earlier brush registries before trying pre-continuity
+	// definitions. A saved run must keep its original drawing semantics.
 	if h.service.imagePages != nil {
 		h.fineBrush = !h.fineBrush
 		got, err := registryDigest(h)

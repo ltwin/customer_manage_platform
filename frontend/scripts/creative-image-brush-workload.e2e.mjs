@@ -386,7 +386,7 @@ async function tryPen(page) {
 // Use the normal host executor. Only the test store and immutable source
 // document are supplied here. Optional --adopt receives the server-frozen
 // operations on stdin and returns the actual tiles to the Go fixture.
-async function renderMixed({input, revision='5', capture, pause}) {
+async function renderMixed({input, revision='5', kind='edit_image_doc', capture, pause}) {
   const {executeJob}=await import('/src/creative-image/host/execute.ts')
   const {currentAccount}=await import('/src/creative-canvas/editor/api.ts')
   const {BrushStroke}=await import('/src/creative-image/engine/brush.ts')
@@ -403,7 +403,7 @@ async function renderMixed({input, revision='5', capture, pause}) {
     if(active)report.paused++
     return active
   }
-  const job={id:'job',canvas_id:'c',document_id:'doc',kind:'edit_image_doc',input,revision}
+  const job={id:'job',canvas_id:'c',document_id:'doc',kind,input,revision}
   BrushStroke.prototype.read=async function(...args) {
     report.reads++
     const promise=read.apply(this,args)
@@ -551,6 +551,31 @@ async function mixed(page,fixture,source) {
   const {view,errors,manifests}=fixture
   const results=[]
   const input=source?.input ?? mixedInput()
+  // A real queued program and a direct edit must rasterize the same
+  // pressure ramp, with no dependence on local editor preferences.
+  if(source?.kind){
+    const {blocks}=await page.evaluate(renderMixed,{input,revision:source.revision,kind:source.kind,capture:true})
+    assert.deepEqual(errors,[])
+    assert.equal(manifests.length,1)
+    const {bounds,put,pixel_format}=manifests[0]
+    assert.equal(pixel_format,'rgba8')
+    assert.equal(put.length,1)
+    const tile=blocks[put[0].tile_id]
+    const bytes=Buffer.from(tile.data,'base64')
+    const alpha=(x,y)=>{
+      const dx=x-bounds.x, dy=y-bounds.y
+      if(dx<0||dy<0||dx>=tile.width||dy>=tile.height)return 0
+      return bytes[(dy*tile.width+dx)*4+3]
+    }
+    const widths=[32,256,449,481].map(x=>{
+      let sum=0
+      for(let y=bounds.y;y<bounds.y+tile.height;y++)sum+=alpha(x,y)
+      return +(sum/255).toFixed(2)
+    })
+    assert.ok(Math.abs(widths[0]-40)<1 && Math.abs(widths[1]-20)<1 && widths[2]<4 && !widths[3],JSON.stringify(widths))
+    assert.equal(alpha(256,128),255)
+    return {widths,hash:digest(bytes)}
+  }
   // 33 full spans plus seven short details exceed the frozen length cap.
   // Even this late rejection must publish no manifests.
   if(!source){

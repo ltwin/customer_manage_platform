@@ -249,15 +249,74 @@ func TestSyntheticImagePage(t *testing.T) {
 	x.service.EnableImagePages()
 	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": x.doc})
 	code := `export default ({params})=>({layers:[{key:'glow',name:'光',blend:'screen',opacity:0.5,ops:[{op:'fill',color:1,opacity:params.gain}],mask:{default:255,ops:[{op:'linear',from:[0,0],to:[512,0],colors:[0,16777215],opacity:1}]}},{key:'sky',name:'天空',blend:'normal',opacity:1,ops:[{op:'fill',color:33,opacity:1}]}]})`
-	paint := sceneCall("paint", paintImageTool, map[string]any{"document_id": x.doc, "based_on_revision": "4", "code": code, "params": map[string]any{"gain": 0.5}, "params_schema": map[string]any{"gain": map[string]any{"min": 0, "max": 1, "step": 0.1}}, "seed": 42})
+	paint := sceneCall("paint", paintImageTool, map[string]any{"document_id": x.doc, "based_on_revision": "4", "code": code, "parameters": []any{map[string]any{"name": "gain", "value": 0.5, "min": 0, "max": 1, "step": 0.1}}, "seed": 42})
 	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(paint)}}
 	run := imageRun(t, x.fixture, c, x.doc, s)
 	if run.State != RunWaitingClient {
 		t.Fatal(run.State, lastTool(s.request(len(s.seen))))
 	}
 	x.paint(t)
+	if imageRevision(t, x.fixture, x.doc) != 5 {
+		t.Fatal("synthetic paint did not adopt its layers")
+	}
 	if x.resume(run.ID).State != RunSucceeded {
 		t.Fatal("did not resume")
+	}
+}
+
+// Check the actual provider schema, frozen job and pixels together. The
+// browser rehearsal uses no model or external storage.
+func TestFineBrushDefaultPixels(t *testing.T) {
+	if os.Getenv("BRUSH_BROWSER_REHEARSAL") != "1" {
+		t.Skip("local WebGPU rehearsal")
+	}
+	var first string
+	for _, kind := range []string{editImageDocTool, paintImageTool} {
+		x, c := newBrushFixture(t, t.TempDir())
+		x.service.EnableImagePages()
+		read := sceneCall("read", readImageDocTool, map[string]any{"document_id": x.doc})
+		draw := imageCall("draw", x.doc, "2", map[string]any{
+			"op": "brush", "id": imageHintLayer, "color": "#FFFFFF",
+			"settings": map[string]any{"size": 40, "hardness": 100, "opacity": 100, "flow": 100, "pressureSize": true, "pressureOpacity": false},
+			"samples":  []map[string]any{{"x": 32.5, "y": 128.5, "pressure": 1}, {"x": 480.5, "y": 128.5, "pressure": 0}},
+		})
+		field := "min_width_px"
+		if kind == paintImageTool {
+			field = "width_px"
+			draw = sceneCall("draw", kind, map[string]any{"document_id": x.doc, "based_on_revision": "2", "layer_id": imageHintLayer,
+				"parameters": []any{}, "seed": 1, "code": `export default ()=>[{op:'stroke',brush:'hard',width_px:40,color:16777215,opacity:1,points:[[32.5,128.5,1],[480.5,128.5,0]],dynamics:{pressure_size:true}}]`})
+		}
+		s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(draw)}}
+		run := imageRun(t, x.fixture, c, x.doc, s)
+		if run.State != RunWaitingClient {
+			t.Fatal(kind, run.State, run.ErrorCode, lastTool(s.request(len(s.seen))))
+		}
+		var found bool
+		for _, def := range s.request(2).Chat.Tools {
+			if def.Name == kind && bytes.Contains(def.InputSchema, []byte(field)) {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("missing brush description", kind, field)
+		}
+		job, err := img.ClaimPage(t.Context(), x.alice, img.PageClaim{Scope: "account", SessionID: "brush", DocumentID: x.doc, Kinds: []string{kind}, Render: "composite-v1", BrushFeatures: []string{"fine-v1"}})
+		checkLive(t, err)
+		if job == nil || !bytes.Contains(job.Input, []byte("fine-v1")) {
+			t.Fatal("missing fine job", kind)
+		}
+		request, err := json.Marshal(map[string]any{"kind": kind, "input": job.Input, "revision": job.Revision, "image": x.brushImageAt(t, int64(job.Revision))})
+		checkLive(t, err)
+		var result struct {
+			Widths []float64
+			Hash   string
+		}
+		brushNode(t, "--adopt", request, &result)
+		t.Log(kind, result.Widths, result.Hash)
+		if result.Hash == "" || first != "" && first != result.Hash {
+			t.Fatal("pressure ramp mismatch")
+		}
+		first = result.Hash
 	}
 }
 
@@ -267,7 +326,6 @@ func TestFineBrushBrowserAdoption(t *testing.T) {
 	if os.Getenv("BRUSH_BROWSER_REHEARSAL") != "1" {
 		t.Skip("local WebGPU rehearsal")
 	}
-	t.Setenv("CREATIVE_IMAGE_FINE_BRUSH", "1")
 	x, c := newBrushFixture(t, t.TempDir())
 	x.service.EnableImagePages()
 	key := "layer:" + imageHintLayer

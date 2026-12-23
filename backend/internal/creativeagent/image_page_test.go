@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cloudwego/eino/components/tool"
 	"github.com/google/uuid"
 	"github.com/samson/customer-manage-platform/backend/internal/creativestaging"
 
@@ -347,12 +348,27 @@ func TestImageJobPurge(t *testing.T) {
 	}
 }
 
-// A paused rollout keeps existing programs and the old page's read-only
-// jobs alive. The incompatible predecessor still orders all later writes.
+// Use the old tool registry only inside compatibility fixtures. There is
+// no deployment setting for issuing old programs. Restore before resuming
+// on the current service so registry matching runs against the real defaults.
+func legacyImageRegistry(s *Service) func() {
+	current := s.definitions
+	s.definitions = append([]agentToolDefinition(nil), current...)
+	for i, d := range s.definitions {
+		if d.entry.Key == editImageDocTool || d.entry.Key == paintImageTool {
+			s.definitions[i].bind = func(h *runtimeHandler) tool.InvokableTool {
+				h.fineBrush = false
+				return d.bind(h)
+			}
+		}
+	}
+	return func() { s.definitions = current }
+}
+
+// Incompatible predecessors still order all later writes to this document.
 func TestFineBrushQueue(t *testing.T) {
 	ctx := t.Context()
 	f, c, doc, _ := setupImageHint(t, true)
-	t.Setenv("CREATIVE_IMAGE_FINE_BRUSH", "1")
 	f.service.EnableImagePages()
 	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
 	args := map[string]any{"document_id": doc, "based_on_revision": "2", "seed": 1, "parameters": []any{}, "coordinate_space": "normalized", "code": "export default () => [{op:'fill',opacity:1,color:0}]", "run_in_background": true}
@@ -368,13 +384,12 @@ func TestFineBrushQueue(t *testing.T) {
 		return run
 	}
 	newRun := background(doc)
-	t.Setenv("CREATIVE_IMAGE_FINE_BRUSH", "0")
-	f.service.EnableImagePages()
+	legacyImageRegistry(f.service)
 	delete(args, "coordinate_space")
 	oldRun := background(doc)
 	if f.count("creative_image_jobs", "run_id=$1 AND expected->'brush_features'=input->'brush_features' AND input->>'version'='3'", newRun.ID) != 1 ||
 		f.count("creative_image_jobs", "run_id=$1 AND NOT (input ? 'brush_features') AND input->>'version'='1'", oldRun.ID) != 1 {
-		t.Fatal("rollout did not freeze separate programs")
+		t.Fatal("registries did not freeze separate programs")
 	}
 	claim := creativeimagedoc.PageClaim{Scope: "account", SessionID: "one", Kinds: []string{paintImageTool}, Render: "composite-v1", Positioning: true}
 	take := func() *creativeimagedoc.ClaimedPage {
@@ -465,14 +480,17 @@ func secondBrushDocument(t *testing.T, f *fixture) string {
 	return doc
 }
 
-// A parked run can be resumed by a process with the opposite default. The
-// next paint must still use the environment in the saved tool definitions.
+// Resume both vintages on a normal service. The saved tool definitions
+// determine the version of a paint requested after a parked read.
 func TestFineBrushResume(t *testing.T) {
-	for _, enabled := range []string{"0", "1"} {
-		t.Run(enabled, func(t *testing.T) {
-			t.Setenv("CREATIVE_IMAGE_FINE_BRUSH", enabled)
+	for _, version := range []int{1, 3} {
+		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
 			f, c, doc, _ := setupImageHint(t, false)
 			f.service.EnableImagePages()
+			restore := func() {}
+			if version == 1 {
+				restore = legacyImageRegistry(f.service)
+			}
 			read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
 			clearSelection := imageCall("clear", doc, "2", map[string]any{"op": "select", "shape": "none"})
 			s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(clearSelection), imageTurn(appendCall(doc, "paint", 1))}}
@@ -484,8 +502,7 @@ func TestFineBrushResume(t *testing.T) {
 			if first == nil {
 				t.Fatal("ordinary selection required a fine brush")
 			}
-			t.Setenv("CREATIVE_IMAGE_FINE_BRUSH", map[string]string{"0": "1", "1": "0"}[enabled])
-			f.service.EnableImagePages()
+			restore()
 			if r, err := f.service.CompleteImagePage(t.Context(), f.alice, creativeimagedoc.TileUploads{}, first.ID, pageAnswer(first, "legacy", `{"operations":[]}`)); err != nil || r.State != taskSucceeded {
 				t.Fatal(err, string(r.Result))
 			}
@@ -495,7 +512,7 @@ func TestFineBrushResume(t *testing.T) {
 			claim := creativeimagedoc.PageClaim{Scope: "account", SessionID: "one", Kinds: []string{paintImageTool}, Render: "composite-v1", BrushFeatures: []string{"fine-v1"}}
 			job, err := creativeimagedoc.ClaimPage(t.Context(), f.alice, claim)
 			var input struct{ Version int }
-			if err != nil || job == nil || json.Unmarshal(job.Input, &input) != nil || input.Version != map[string]int{"0": 1, "1": 3}[enabled] {
+			if err != nil || job == nil || json.Unmarshal(job.Input, &input) != nil || input.Version != version {
 				t.Fatal("reinterpreted parked run", job, err)
 			}
 			if r := finishPaint(t, f, job, 1); r.State != taskSucceeded {
@@ -509,7 +526,6 @@ func TestFineBrushResume(t *testing.T) {
 }
 
 func TestFineBrushQueueSelection(t *testing.T) {
-	t.Setenv("CREATIVE_IMAGE_FINE_BRUSH", "1")
 	f, c, doc, _ := setupImageHint(t, false)
 	f.service.EnableImagePages()
 	session := uuid.NewString()
@@ -548,7 +564,6 @@ func TestFineBrushQueueSelection(t *testing.T) {
 func TestFineBrushEditDispatch(t *testing.T) {
 	for _, grouped := range []bool{false, true} {
 		t.Run(fmt.Sprintf("grouped=%v", grouped), func(t *testing.T) {
-			t.Setenv("CREATIVE_IMAGE_FINE_BRUSH", "1")
 			ctx := t.Context()
 			f, c, doc, _ := setupImageHint(t, true)
 			f.service.EnableImagePages()

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"time"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
@@ -17,7 +16,6 @@ import (
 // not have a page executor must not advertise rendering tools.
 func (s *Service) EnableImagePages() {
 	s.imagePages = dispatchPage
-	s.fineBrush = os.Getenv("CREATIVE_IMAGE_FINE_BRUSH") == "1"
 	for _, k := range []string{getImageSelectionTool, editImageDocTool, paintImageTool, transformImageTool, inspectImageTool, exportImageTool} {
 		s.toolSources[k] = imagePageSource{}
 	}
