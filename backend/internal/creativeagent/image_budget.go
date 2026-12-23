@@ -247,7 +247,7 @@ func (h *runtimeHandler) omitCountLimit(ctx context.Context, src *schema.Message
 	return h.omitLimitedImage(ctx, src, m, id, "creative_image_count_limit", reason)
 }
 
-func boundViewOrder(src []*schema.Message, messages []llmgateway.Message, p *promptViews) []string {
+func boundViewOrder(src []*schema.Message, messages []llmgateway.Message, p *promptViews, sets []imageSet) []string {
 	attached := map[string]bool{}
 	for _, m := range messages {
 		for _, b := range m.Blocks {
@@ -256,8 +256,23 @@ func boundViewOrder(src []*schema.Message, messages []llmgateway.Message, p *pro
 			}
 		}
 	}
+	multi := map[int][]setImage{}
+	for _, set := range sets {
+		multi[set.source] = set.items
+		for _, item := range set.items {
+			if !item.shared {
+				attached[item.id] = true
+			}
+		}
+	}
 	order := make([]string, 0, len(p.order))
 	for _, i := range p.order {
+		for _, item := range multi[i] {
+			if !item.shared && attached[item.id] {
+				order = append(order, item.id)
+				delete(attached, item.id)
+			}
+		}
 		if _, ok := p.byIndex[i]; ok {
 			if id := messageImageID(src[i]); attached[id] {
 				order = append(order, id)
@@ -271,17 +286,22 @@ func boundViewOrder(src []*schema.Message, messages []llmgateway.Message, p *pro
 // Check the same final message shape the gateway will charge, including
 // context labels, tool definitions and padded Base64. If text alone cannot
 // fit, refuse the call before dispatch, never truncate a fresh read.
-func (h *runtimeHandler) fitViews(ctx context.Context, src []*schema.Message, messages []llmgateway.Message, p *promptViews, bound []string) ([]llmgateway.Message, []string, string, error) {
+func (h *runtimeHandler) fitViews(ctx context.Context, src []*schema.Message, messages []llmgateway.Message, p *promptViews, bound []string, placement *visualPlacement) ([]llmgateway.Message, []string, string, error) {
 	h.mu.Lock()
 	tools := h.promptTools
 	h.mu.Unlock()
 	chat := llmgateway.ChatRequest{ContractVersion: llmgateway.ContractVersion, ModelKey: h.held.Model.ModelKey, ReasoningEffort: h.held.ReasoningEffort, Tools: tools, OutputLimit: h.held.Model.Capability.MaxOutputTokens}
 	ceiling := int64(requestByteCeiling(h.service.limits, h.held.Model))
-	order := boundViewOrder(src, messages, p)
+	order := boundViewOrder(src, messages, p, placement.sets)
+	dropped := map[string]bool{}
 	retried := false
 	for {
-		candidate := p.annotate(src, slices.Clone(messages))
-		candidate, err := h.checkReviews(ctx, candidate)
+		candidate, err := placement.withSets(messages, dropped)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		candidate = p.annotate(src, candidate)
+		candidate, err = h.checkReviews(ctx, candidate)
 		if err != nil {
 			return nil, nil, "", err
 		}
@@ -314,6 +334,7 @@ func (h *runtimeHandler) fitViews(ctx context.Context, src []*schema.Message, me
 		}
 		id := order[len(order)-1]
 		order = order[:len(order)-1]
+		dropped[id] = true
 		for _, i := range p.order {
 			if messageImageID(src[i]) == id {
 				p.omit(i, "capacity")
@@ -339,6 +360,10 @@ func omitBoundView(messages []llmgateway.Message, id string) {
 			if b.Image == nil || b.Image.RevisionID != id {
 				continue
 			}
+			if m.Role == llmgateway.RoleTool {
+				messages[i].Blocks = removeToolImage(m.Blocks, j)
+				return
+			}
 			// An accompanying position label would falsely report actual delivery.
 			if len(m.Blocks) == 2 && j == 1 {
 				text, ok := withoutThumbnail(m.Blocks[0].Text, "context_limit")
@@ -347,7 +372,7 @@ func omitBoundView(messages []llmgateway.Message, id string) {
 				}
 				messages[i].Blocks = []llmgateway.Block{{Kind: llmgateway.BlockText, Text: text}}
 			} else {
-				messages[i].Blocks = slices.Delete(m.Blocks, j, j+1)
+				messages[i].Blocks = slices.Delete(slices.Clone(m.Blocks), j, j+1)
 			}
 			return
 		}

@@ -88,6 +88,7 @@ func (s *Service) newRunExecution(ctx context.Context, scope store.AccountScope,
 			if err != nil {
 				return "", err
 			}
+			runtime.toolImages = previousToolImages(stepID, chat.Messages)
 			current.set(stepID, bindingKey)
 			return bindingKey, nil
 		},

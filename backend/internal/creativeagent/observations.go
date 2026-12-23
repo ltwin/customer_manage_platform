@@ -185,10 +185,13 @@ func receiptBlock(views []viewReceipt) llmgateway.Block {
 // delivery receipt. The binder alone can pair a JSON block with an image.
 func recordedView(messages []llmgateway.Message, ref string) (viewReceipt, bool) {
 	for _, m := range messages {
-		if m.Role != llmgateway.RoleUser {
+		if m.Role != llmgateway.RoleUser && (m.Role != llmgateway.RoleTool || m.ToolCallID == "") {
 			continue
 		}
 		for i, b := range m.Blocks {
+			if m.Role == llmgateway.RoleTool && (i == 0 || i+1 >= len(m.Blocks) || m.Blocks[i+1].Image == nil) {
+				continue
+			}
 			if b.Kind != llmgateway.BlockText || !strings.HasPrefix(b.Text, `{"views":[`) || !strings.Contains(b.Text, ref) {
 				continue
 			}

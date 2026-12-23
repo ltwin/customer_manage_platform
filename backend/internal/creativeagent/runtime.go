@@ -56,6 +56,7 @@ func (h *runtimeHandler) selectionTools() bool {
 // never shared between accounts. All durable identities come from model step +
 // tool index; framework call IDs are only used to locate that recorded plan.
 type runtimeHandler struct {
+	toolImages             toolImageHistory
 	focus                  toolFocus
 	toolHint               string
 	previewEnabled         bool

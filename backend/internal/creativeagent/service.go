@@ -258,7 +258,8 @@ type Service struct {
 	// dispatch admission runs. Always nil in production.
 	testBeforeCompactionDispatch func()
 	// Isolated comparison only. Identical registry, prompts and consent.
-	testFullToolSet bool
+	testFullToolSet  bool
+	testCanvasAlways bool // isolated comparison of opt-in canvas definitions
 }
 
 // NewService takes the gateway as well as its catalog. The two must be the same

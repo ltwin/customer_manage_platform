@@ -402,6 +402,9 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 		imageAuthorized = consentHas(c, "image_preview")
 		library = libraryOpen(c, true)
 		if !h.preViews && imageAuthorized {
+			if err := h.recoverToolImages(ctx, tx); err != nil {
+				return err
+			}
 			joint, err = deliveredViews(ctx, tx, h.held.RunID, requestedViews(source))
 			if err != nil {
 				return err
@@ -532,7 +535,7 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 	h.setBoundCompactions(boundCompactions)
 	seen := map[string]bool{}
 	var total int64
-	var delayed []llmgateway.Message
+	placement := h.visualPlacement(source)
 	var boundImages []string
 	order := imageMessageOrder(source)
 	imageLimit := promptImageLimit(h.service.limits, source, order, characters, webImports)
@@ -556,9 +559,11 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 				return nil, err
 			}
 			boundImages = append(boundImages, boundIDs...)
-			if caption != "" {
+			if caption != "" && !h.preViews {
+				placement.addSet(i, "", nil, items, blocks, seen)
+			} else if caption != "" {
 				label := llmgateway.Block{Kind: llmgateway.BlockText, Text: "import_web_images 导入的网页参考图（" + caption + "；每张图上方标明对应 node_id 与修订，请逐张核对后再选用）"}
-				delayed = append(delayed, llmgateway.Message{Role: llmgateway.RoleUser, Blocks: append([]llmgateway.Block{label}, blocks...)})
+				placement.put(&messages[i], append([]llmgateway.Block{label}, blocks...), views.requested[i])
 			}
 			continue
 		}
@@ -567,10 +572,12 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			if err != nil {
 				return nil, err
 			}
-			if caption != "" {
+			if caption != "" && !h.preViews {
+				placement.addSet(i, character.id, character.views, nil, blocks, seen)
+			} else if caption != "" {
 				label := llmgateway.Block{Kind: llmgateway.BlockText, Text: referenceLabel(character.id) + " 的角色卡参考图（" + caption + "）"}
 				if message.Role == schema.Tool {
-					delayed = append(delayed, llmgateway.Message{Role: llmgateway.RoleUser, Blocks: append([]llmgateway.Block{label}, blocks...)})
+					placement.put(&messages[i], append([]llmgateway.Block{label}, blocks...), views.requested[i])
 				} else {
 					messages[i].Blocks = append(append(messages[i].Blocks, label), blocks...)
 				}
@@ -714,15 +721,22 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			if imageReadResult(toolName) {
 				boundImages = append(boundImages, id)
 			}
-			delayed = append(delayed, llmgateway.Message{Role: llmgateway.RoleUser, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: referenceLabel(id) + label}, block}})
+			placement.put(&messages[i], []llmgateway.Block{{Kind: llmgateway.BlockText, Text: referenceLabel(id) + label}, block}, views.requested[i])
 		} else {
 			messages[i].Blocks = append(messages[i].Blocks, block)
 		}
 	}
 	keptSource := source
 	if len(invalidatedCompactions) > 0 {
+		for i, set := range placement.sets {
+			for retired := range invalidatedCompactions {
+				if retired < set.source {
+					placement.sets[i].wire--
+				}
+			}
+		}
 		keptSource = make([]*schema.Message, 0, len(source)-len(invalidatedCompactions))
-		keptMessages := make([]llmgateway.Message, 0, len(messages)-len(invalidatedCompactions)+len(delayed))
+		keptMessages := make([]llmgateway.Message, 0, len(messages)-len(invalidatedCompactions)+len(placement.extra))
 		for i := range messages {
 			if invalidatedCompactions[i] {
 				continue
@@ -734,11 +748,12 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 		}
 		messages = keptMessages
 	}
-	messages = append(messages, delayed...)
+	firstExtra := len(messages)
+	messages = append(messages, placement.extra...)
 	var cue string
 	if !h.preViews {
 		var err error
-		messages, boundImages, cue, err = h.fitViews(ctx, source, messages, views, boundImages)
+		messages, boundImages, cue, err = h.fitViews(ctx, source, messages, views, boundImages, placement)
 		if err != nil {
 			return nil, err
 		}
@@ -764,7 +779,7 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 	composition := composeMessages(keptSource, messages, skillBytes, toolNames)
 	composition.ReviewCue = cue
 	h.setComposition(composition)
-	return messages, nil
+	return placement.ordered(messages, firstExtra), nil
 }
 
 type promptContext struct {

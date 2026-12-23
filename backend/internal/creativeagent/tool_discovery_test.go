@@ -237,10 +237,16 @@ func TestDiscoveryParallelOrder(t *testing.T) {
 			t.Fatal(k)
 		}
 	}
-	want := []string{exportShotsTool, readSceneTool, editSceneTool}
+	// Query order belongs to each search receipt. Only the outgoing
+	// declarations are canonicalized, regardless of completion order.
+	for i, want := range [][]string{{exportShotsTool, readSceneTool}, {editSceneTool, readSceneTool}} {
+		var page toolPage
+		if err := json.Unmarshal([]byte(toolResult(s.request(2), i)), &page); err != nil || len(page.Matches) != 2 || page.Matches[0].Name != want[0] || page.Matches[1].Name != want[1] {
+			t.Fatal(i, page, err)
+		}
+	}
 	a := toolNames(s.request(2))
-	index := slices.Index(a, exportShotsTool)
-	if index < 0 || len(a) < index+len(want) || !slices.Equal(a[index:index+len(want)], want) {
+	if len(a) < 3 || !slices.Equal(a[len(a)-3:], []string{editSceneTool, exportShotsTool, readSceneTool}) {
 		t.Fatal(a)
 	}
 	if offered(s.request(3), editSceneTool) || toolResult(s.request(3), 0) != `{"matches":[],"unavailable":[],"next_cursor":""}` {

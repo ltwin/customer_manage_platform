@@ -112,7 +112,7 @@ func deliveredParents(sent []llmgateway.Message, names, candidates map[string]st
 			}
 		}
 		id := m.ToolCallID
-		if m.Role != llmgateway.RoleTool || candidates[id] == "" || calls[id] != names[id] || len(m.Blocks) != 1 {
+		if m.Role != llmgateway.RoleTool || candidates[id] == "" || calls[id] != names[id] || len(m.Blocks) == 0 {
 			continue
 		}
 		body := m.Blocks[0].Text
@@ -298,8 +298,8 @@ func (h *runtimeHandler) reclaimBound(ctx context.Context, src []*schema.Message
 	changed := false
 	for i, m := range wire {
 		j, ok := byID[m.ToolCallID]
-		if ok && m.Role == llmgateway.RoleTool && len(m.Blocks) == 1 && m.Blocks[0].Text == src[j].Content {
-			wire[i].Blocks = []llmgateway.Block{{Kind: llmgateway.BlockText, Text: shortened[j].Content}}
+		if ok && m.Role == llmgateway.RoleTool && len(m.Blocks) > 0 && m.Blocks[0].Text == src[j].Content {
+			wire[i].Blocks[0].Text = shortened[j].Content
 			changed = true
 		}
 	}

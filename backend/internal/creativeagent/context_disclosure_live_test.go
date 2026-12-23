@@ -197,10 +197,15 @@ func runDisclosureTrial(t *testing.T, tc disclosureCase) {
 	mode, dir, full, limit := tc.mode, tc.dir, tc.full, tc.limit
 	ctx := t.Context()
 	x, c := newSyntheticImage(t, t.TempDir())
+	revision := 4
+	if tc.canvas != "" {
+		tc.setBlindBackground(t, x)
+		revision++
+	}
 	before := trialLayers(t, x)
 	input := imageHintPayload(c, x.doc)
 	hint := input["image_context"].(map[string]any)
-	hint["revision"] = "4"
+	hint["revision"] = fmt.Sprint(revision)
 	selection := "none"
 	if !tc.note {
 		selection = "limited"
@@ -208,7 +213,7 @@ func runDisclosureTrial(t *testing.T, tc disclosureCase) {
 	}
 	x.preview = x.savePNG(t, "synthetic", x.pixels, img.Bounds{Width: 512, Height: 512})
 	id := x.mediaRevision(x.alice, "image", "image/png")
-	checkLive(t, x.alice.Insert(ctx, "creative_image_document_previews", []string{"document_id", "rendered_revision", "preview_content_revision_id"}, x.doc, 4, id))
+	checkLive(t, x.alice.Insert(ctx, "creative_image_document_previews", []string{"document_id", "rendered_revision", "preview_content_revision_id"}, x.doc, revision, id))
 	trace := openDisclosureTrace(t, dir)
 	guard := newDisclosureTrial(t, x, full, tc.live, limit, trace)
 	if tc.pair > 0 {
@@ -221,6 +226,9 @@ func runDisclosureTrial(t *testing.T, tc disclosureCase) {
 	prompt := "请先查看当前图像文档的预览和图层，再根据画面决定调整幅度。" + imageTrials["A8"]
 	if tc.note {
 		prompt = canvasNotePrompt
+		if tc.canvas != "" {
+			prompt = blindNotePrompt
+		}
 	}
 	input["instruction"] = Instruction{SchemaVersion: instructionSchemaVersion, Segments: []InstructionSegment{{Type: "text", Text: prompt}}}
 	rec, err := x.service.CreateRun(ctx, x.alice, command(t, input))
@@ -229,7 +237,7 @@ func runDisclosureTrial(t *testing.T, tc disclosureCase) {
 	checkLive(t, json.Unmarshal(rec.Outcome.Response, &run))
 	start := time.Now()
 	trace.started = start
-	trace.record(map[string]any{"event": "start", "mode": mode, "full": full, "prompt": prompt, "document_id": x.doc, "revision": 4, "selection": selection, "max_requests": limit, "order": tc.pair})
+	trace.record(map[string]any{"event": "start", "mode": mode, "full": full, "prompt": prompt, "document_id": x.doc, "revision": revision, "canvas_policy": tc.canvas, "selection": selection, "max_requests": limit, "order": tc.pair})
 	defer func() {
 		t.Logf("guarded transport attempts=%d elapsed=%v", guard.sent.Load(), time.Since(start))
 		trace.record(map[string]any{"event": "end", "attempts": guard.sent.Load()})
@@ -242,7 +250,7 @@ func runDisclosureTrial(t *testing.T, tc disclosureCase) {
 	checkLive(t, err)
 	after := trialLayers(t, x)
 	if tc.note {
-		trace.checkNote(x, done, before, after)
+		trace.checkNote(x, done, before, after, tc, revision)
 		return
 	}
 	valid := trace.outcome(x, done, before, after)

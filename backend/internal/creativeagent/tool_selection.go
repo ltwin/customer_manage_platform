@@ -23,6 +23,7 @@ type toolFocus struct {
 type toolPriorities struct {
 	exact, found, required, recent []string
 	active                         bool
+	canvasRead                     bool
 }
 
 func (p *toolPriorities) addMethod(refs []string) {
@@ -93,20 +94,30 @@ func (p *toolPriorities) fromCall(name, args, replyText string, rounds int, meth
 		}
 	default:
 		if rounds < 2 {
+			if name == readCanvasTool && stringArgument(replyText, "canvas_id") != "" {
+				p.canvasRead = true
+			}
 			p.recent = append(p.recent, name)
 		}
 	}
 }
 
+var (
+	entryControls = []string{searchToolsTool, searchSkillsTool, loadSkillTool, readResultTool, recallViewsTool}
+	imageActions  = []string{readImageDocTool, inspectImageTool, editImageDocTool, paintImageTool, getImageSelectionTool, transformImageTool, exportImageTool}
+	// Projection order must not depend on the entry editor or recent calls.
+	wirePrefix = slices.Concat(entryControls, imageActions, []string{readCanvasTool, readAssetTool, updatePlanTool, editCanvasTool, searchAssetsTool, conversationAssetsTool, setNodePromptTool, generateNodeTool, compressImageTool, saveLibraryTool, searchWebTool, readWebpageTool, searchImagesTool, importWebImagesTool})
+)
+
 func (h *runtimeHandler) candidates(p toolPriorities) []string {
-	names := []string{searchToolsTool, searchSkillsTool, loadSkillTool, readResultTool, recallViewsTool}
+	names := slices.Clone(entryControls)
 	if p.active {
 		names = append(names, readSkillTool)
 	}
 	names = append(names, p.exact...)
 	names = append(names, p.recent...)
 	if h.focus.image {
-		names = append(names, readImageDocTool, inspectImageTool, editImageDocTool, paintImageTool, getImageSelectionTool, transformImageTool, exportImageTool)
+		names = append(names, imageActions...)
 	}
 	if h.focus.scene {
 		names = append(names, readSceneTool, renderViewTool, editSceneTool, poseCharacterTool, writeModelTool, exportShotsTool)
@@ -161,6 +172,12 @@ func (h *runtimeHandler) chooseTools(ctx context.Context, messages []*schema.Mes
 	}
 	p := h.toolPriorities(messages)
 	order := h.candidates(p)
+	// Successful canvas reads often lead to an edit. Offer the definition
+	// at the lowest priority, never as a new grant or a required action.
+	extraCanvas := (h.service.testCanvasAlways || p.canvasRead) && !slices.Contains(order, editCanvasTool) && !h.service.testFullToolSet && !h.preDiscovery
+	if extraCanvas {
+		order = append(order, editCanvasTool)
+	}
 	if h.service.testFullToolSet {
 		order = full
 	}
@@ -189,7 +206,49 @@ func (h *runtimeHandler) chooseTools(ctx context.Context, messages []*schema.Mes
 	if h.preDiscovery {
 		return infos, defs, hint, nil
 	}
-	return fitToolSet(infos, defs, p, budget, hint)
+	if extraCanvas && len(defs) > 0 && defs[len(defs)-1].Name == editCanvasTool {
+		text, images := h.draftSize(messages, false)
+		if text+hintBytes(hint)+toolDefinitionBytes(defs) > h.textRoom(images) {
+			infos, defs = infos[:len(infos)-1], defs[:len(defs)-1]
+		}
+	}
+	infos, defs, hint, err = fitToolSet(infos, defs, p, budget, hint)
+	if err == nil && !h.service.testFullToolSet {
+		stableDefinitions(infos, defs, wirePrefix)
+	}
+	return infos, defs, hint, err
+}
+
+// Selection is priority-ordered for admission only. Reorder the two wire
+// projections together, keeping the entry tools first and extensions in
+// canonical order. Search receipts retain the caller's requested order.
+func stableDefinitions(infos []*schema.ToolInfo, defs []llmgateway.ToolDefinition, base []string) {
+	slots := make(map[string]int, len(defs))
+	for i, d := range defs {
+		slots[d.Name] = i
+	}
+	ordered := make([]string, 0, len(defs))
+	for _, name := range base {
+		if _, ok := slots[name]; ok {
+			ordered = append(ordered, name)
+		}
+	}
+	n := len(ordered)
+	for _, d := range defs {
+		if !slices.Contains(base, d.Name) {
+			ordered = append(ordered, d.Name)
+		}
+	}
+	slices.Sort(ordered[n:])
+	for i, key := range ordered {
+		j := slots[key]
+		if i == j {
+			continue
+		}
+		slots[defs[i].Name] = j
+		infos[i], infos[j] = infos[j], infos[i]
+		defs[i], defs[j] = defs[j], defs[i]
+	}
 }
 
 func discoveryControl(name string) bool {

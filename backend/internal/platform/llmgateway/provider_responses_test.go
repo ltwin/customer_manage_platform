@@ -268,3 +268,46 @@ func TestResponsesSystemTextTravelsAsInstructions(t *testing.T) {
 		t.Fatalf("input %v", sent.Input)
 	}
 }
+
+func visualToolTurn() llmgateway.ChatRequest {
+	chat := toolRequest()
+	chat.ToolChoice = ""
+	b := llmgateway.Block{Kind: llmgateway.BlockImageInput, Image: &llmgateway.ImageInput{
+		RevisionID: "ccrv_example", Digest: "sha256-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		MIME: "image/png", ByteSize: 3, Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("ABC")), nil },
+	}}
+	chat.Messages = append(chat.Messages,
+		llmgateway.Message{Role: llmgateway.RoleAssistant, ToolCalls: []llmgateway.ToolCall{{ID: "look", Name: "search_assets", Arguments: json.RawMessage(`{}`)}}},
+		llmgateway.Message{Role: llmgateway.RoleTool, ToolCallID: "look", Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: `{"revision":"4"}`}, b}},
+		llmgateway.Message{Role: llmgateway.RoleUser, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: "继续"}}})
+	return chat
+}
+
+func TestResponsesToolImageOrder(t *testing.T) {
+	f := newProtocolFixture(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, responsesToolBody) })
+	if _, err := invokeResponses(t, f.model(t, llmgateway.ProviderOpenAIResponses), visualToolTurn(), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		Input []struct {
+			Type   string
+			Role   string
+			ID     string `json:"call_id"`
+			Output []struct {
+				Type, Text string
+				URL        string `json:"image_url"`
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(f.body.Load().(string)), &body); err != nil {
+		t.Fatal(err)
+	}
+	last := len(body.Input) - 1
+	if last < 2 || body.Input[last].Role != "user" || body.Input[last-2].ID != "look" {
+		t.Fatalf("turn order: %+v", body)
+	}
+	r := body.Input[last-1]
+	if r.Type != "function_call_output" || r.ID != "look" || len(r.Output) != 2 || r.Output[0].Text != `{"revision":"4"}` || r.Output[1].Type != "input_image" || r.Output[1].URL != "data:image/png;base64,QUJD" {
+		t.Fatalf("missing result: %+v", r)
+	}
+}

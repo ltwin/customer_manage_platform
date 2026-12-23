@@ -3,9 +3,11 @@ package creativeagent
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,7 +25,8 @@ import (
 const canvasNotePrompt = "请先看当前图像文档的实际预览，在画布上「底图」节点右侧新建一个标题为「修图建议」的文字节点。正文用两三句写出主体的两个可见特征、背景的颜色和明暗方向，再给一条针对这张图的具体修图建议。不要改动原图、原节点或连线，不要生成图片。完成后简短告诉我放在哪里。"
 
 type disclosureCase struct {
-	mode, dir                string
+	mode, dir, canvas        string
+	darkRight                bool
 	full, note, review, live bool
 	limit                    int32
 	pair                     int
@@ -34,11 +37,13 @@ type disclosureCase struct {
 func TestDisclosureCrossover(t *testing.T) {
 	mode := os.Getenv("P1B_DISCLOSURE_TRIAL")
 	switch mode {
-	case "offline-adjust", "offline-note", "krill-adjust", "krill-note":
+	case "offline-adjust", "offline-note", "krill-adjust", "krill-note", "krill-placement", "offline-placement", "krill-blind", "offline-blind":
 	default:
 		t.Skip("explicit crossover only")
 	}
 	tc := disclosureCase{mode: mode, dir: os.Getenv("P1B_DISCLOSURE_OUT"), live: strings.HasPrefix(mode, "krill-"), note: strings.HasSuffix(mode, "-note"), limit: 5}
+	blind := strings.HasSuffix(mode, "-blind")
+	tc.note = tc.note || blind
 	tc.review = !tc.note
 	if tc.note {
 		tc.limit = 6
@@ -54,10 +59,21 @@ func TestDisclosureCrossover(t *testing.T) {
 		// A repeated -count or accidental command replay must not spend again.
 		checkLive(t, os.Mkdir(filepath.Join(root, "started"), 0700))
 	}
-	for i, full := range []bool{true, false, false, true} {
+	order := []bool{true, false, false, true}
+	if strings.HasSuffix(mode, "-placement") {
+		order = order[:2]
+	}
+	firstRight := rand.IntN(2) == 1
+	for i, full := range order {
 		arm := tc
 		arm.pair, arm.full = i+1, full
 		name := fmt.Sprintf("%02d-full-%t", arm.pair, full)
+		if blind {
+			arm.full = false
+			arm.canvas = []string{"always", "after-read", "after-read", "always"}[i]
+			arm.darkRight = firstRight != (i >= 2)
+			name = fmt.Sprintf("%02d-%s", arm.pair, arm.canvas)
+		}
 		arm.dir = filepath.Join(root, name)
 		checkLive(t, os.Mkdir(arm.dir, 0700))
 		t.Run(name, func(t *testing.T) { runDisclosureTrial(t, arm) })
@@ -66,9 +82,15 @@ func TestDisclosureCrossover(t *testing.T) {
 
 func (tc disclosureCase) prepare(t *testing.T, x *syntheticImage, g *disclosureTrialTransport) {
 	t.Helper()
-	g.trace.firstFull = &tc.full
+	x.service.testCanvasAlways = tc.canvas == "always"
+	canvasOnEntry := tc.full || tc.canvas == "always"
+	g.trace.firstFull = &canvasOnEntry
+	if tc.canvas != "" {
+		g.trace.record(map[string]any{"event": "fixture", "dark_right": tc.darkRight, "png_sha256": fmt.Sprintf("%x", sha256.Sum256(x.preview))})
+		checkLive(t, os.WriteFile(filepath.Join(tc.dir, "source.png"), x.preview, 0600))
+	}
 	if !tc.live {
-		g.base = &trialRehearsal{doc: x.doc, note: tc.note, full: tc.full}
+		g.base = &trialRehearsal{doc: x.doc, note: tc.note, full: tc.full || tc.canvas != ""}
 	}
 	// Bind inside the editor wrapper, so "first write" excludes Chrome startup.
 	for i, d := range x.service.definitions {
@@ -98,7 +120,14 @@ func (w timedTrialWrite) InvokableRun(ctx context.Context, args string, opts ...
 }
 
 func (d *disclosureTrace) outbound(raw []byte, n int32, images, reviews int) {
-	var wire struct{ Tools []struct{ Name string } }
+	var wire struct {
+		Tools []struct{ Name string }
+		Input []struct {
+			Type, Role string
+			CallID     string `json:"call_id"`
+			Output     json.RawMessage
+		}
+	}
 	checkLive(d.t, json.Unmarshal(raw, &wire))
 	names := make([]string, 0, len(wire.Tools))
 	for _, v := range wire.Tools {
@@ -108,10 +137,29 @@ func (d *disclosureTrace) outbound(raw []byte, n int32, images, reviews int) {
 		d.t.Error("wrong initial tool set", names)
 	}
 	d.originalSent = d.originalSent || images > 0
-	d.record(map[string]any{"event": "outbound", "request": n, "original": images, "composite": reviews, "tools": names})
+	var toolImages []string
+	var positions []string
+	for _, item := range wire.Input {
+		switch item.Type {
+		case "function_call":
+			positions = append(positions, "call/"+item.CallID)
+		case "function_call_output":
+			positions = append(positions, "result/"+item.CallID)
+			for range bytes.Count(item.Output, []byte("data:image/")) {
+				toolImages = append(toolImages, item.CallID)
+			}
+		case "message":
+			positions = append(positions, item.Role)
+		default:
+			if item.Role != "" {
+				positions = append(positions, item.Role)
+			}
+		}
+	}
+	d.record(map[string]any{"event": "outbound", "tool_images": toolImages, "positions": positions, "request": n, "original": images, "composite": reviews, "tools": names})
 }
 
-func (d *disclosureTrace) checkNote(x *syntheticImage, run Run, before, after []img.Layer) {
+func (d *disclosureTrace) checkNote(x *syntheticImage, run Run, before, after []img.Layer, tc disclosureCase, revision int) {
 	t := d.t
 	c, err := creativecanvas.GetCanvas(t.Context(), x.alice, x.canvasID)
 	checkLive(t, err)
@@ -125,9 +173,18 @@ func (d *disclosureTrace) checkNote(x *syntheticImage, run Run, before, after []
 		}
 	}
 	rev := imageRevision(t, x.fixture, x.doc)
-	same := rev == 4 && reflect.DeepEqual(before, after) && base.DocumentID != nil && *base.DocumentID == x.doc && base.Title == "底图" && base.X == 0 && base.Y == 0
+	same := int(rev) == revision && reflect.DeepEqual(before, after) && base.DocumentID != nil && *base.DocumentID == x.doc && base.Title == "底图" && base.X == 0 && base.Y == 0
 	right := note.ID != "" && note.X >= base.X+base.Width
 	d.record(map[string]any{"event": "outcome", "state": run.State, "error_code": run.ErrorCode, "revision": rev, "same_original": same, "right": right, "canvas": view})
+	if tc.canvas != "" && tc.live {
+		want := "左侧偏暗"
+		if tc.darkRight {
+			want = "右侧偏暗"
+		}
+		if !strings.HasPrefix(strings.TrimSpace(note.Text), want) {
+			t.Errorf("blind side: want %s, actual %s", want, note.Text)
+		}
+	}
 	if run.State != RunSucceeded || !same || !right || len(view.Edges) != 0 || len(view.Nodes) != 2 || note.Title != "修图建议" || strings.TrimSpace(note.Text) == "" {
 		t.Errorf("note delivery failed: state=%s same=%t right=%t canvas=%+v", run.State, same, right, view)
 	}
@@ -173,4 +230,24 @@ func (r *trialRehearsal) RoundTrip(req *http.Request) (*http.Response, error) {
 		raw = fmt.Appendf(nil, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":%s}\n\n", raw)
 	}
 	return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(raw))}, nil
+}
+
+const blindNotePrompt = "请查看当前图像文档的实际预览，判断背景左半边与右半边哪一侧更暗。请在画布上「底图」右侧新建一个名为「修图建议」的文字节点。正文必须以「左侧偏暗」或「右侧偏暗」开头，描述主体的两个可见特征，再给一条与暗侧有关的具体调整建议。不要修改原图或原节点，不要生成图片。最后简短说明节点位置和判断。"
+
+// Both arms get the same fixture on each side of the crossover. Only the
+// horizontal light gradient changes. Neither the prompt nor metadata names it.
+func (tc disclosureCase) setBlindBackground(t *testing.T, x *syntheticImage) {
+	data := bytes.Clone(x.pixels)
+	for i, alpha := range x.mask {
+		if alpha == 0 {
+			continue
+		}
+		u := i % 512
+		if tc.darkRight {
+			u = 511 - u
+		}
+		v := byte(14 + u*164/511)
+		copy(data[4*i:4*i+3], []byte{v, v + 28, v + 60})
+	}
+	x.writePixels(t, data)
 }

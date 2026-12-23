@@ -292,3 +292,36 @@ func toolRequestWithoutChoice() llmgateway.ChatRequest {
 	r.ToolChoice = ""
 	return r
 }
+
+func TestAnthropicToolImageOrder(t *testing.T) {
+	f := newProtocolFixture(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, anthropicThinkingBody) })
+	invokeAnthropic(t, anthropicModel(f, t), visualToolTurn(), false)
+	var body struct {
+		Messages []struct {
+			Role    string
+			Content []struct {
+				Type    string
+				ID      string `json:"tool_use_id"`
+				Content []struct {
+					Type, Text string
+					Source     struct{ Data string }
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(f.body.Load().(string)), &body); err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range body.Messages {
+		for j, r := range m.Content {
+			if r.Type != "tool_result" {
+				continue
+			}
+			if i == 0 || j != 0 || body.Messages[i-1].Role != "assistant" || r.ID != "look" || len(r.Content) != 2 || r.Content[0].Text != `{"revision":"4"}` || r.Content[1].Type != "image" || r.Content[1].Source.Data != "QUJD" {
+				t.Fatalf("wrong receipt: %+v", body)
+			}
+			return
+		}
+	}
+	t.Fatal("missing tool image")
+}
