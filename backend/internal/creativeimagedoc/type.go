@@ -216,7 +216,10 @@ func (imageType) Summary(ctx context.Context, tx store.ReadTxAccountScope, cur c
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"width": d.Canvas.Width, "height": d.Canvas.Height, "layer_count": len(d.Layers)}
+	out := map[string]any{"width": d.Canvas.Width, "height": d.Canvas.Height, "layer_count": len(d.Layers), "revision": creativeops.Revision(cur.Revision)}
+	if d.awaitingSource(cur.UnitRevs) {
+		out["source_pending"] = true
+	}
 	var preview *string
 	var rev, target *int64
 	var failures *int

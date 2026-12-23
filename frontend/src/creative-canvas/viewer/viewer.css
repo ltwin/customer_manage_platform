@@ -742,3 +742,6 @@ body:has(.viewer-back) :is(.menu, .popover) {
   max-height: 85%;
   object-fit: contain;
 }
+
+.v-layered-preview.al-character-image { width: 100%; height: 100%; }
+.v-layered-preview.al-character-image img { object-fit: contain; }

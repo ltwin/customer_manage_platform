@@ -206,6 +206,7 @@ export function useOrganization({
         readOnly: true,
         run: async () => {
           for (const a of assets) {
+            if (a.kind === 'layered_image') continue
             const full = await api.read<api.Asset>(
               `/assets/${encodeURIComponent(a.id)}`,
             )

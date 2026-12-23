@@ -839,6 +839,9 @@ func runOps(ctx context.Context, cur creativedocument.Current, ops []json.RawMes
 	return d, slices.Sorted(maps.Keys(b.checks)), b.changes, nil
 }
 func (imageType) Touched(ctx context.Context, tx store.TxAccountScope, cur creativedocument.Current, actor creativedocument.Actor, ops []json.RawMessage) ([]string, error) {
+	if isLayerImport(ops) {
+		return []string{"layers", "canvas"}, nil
+	}
 	if materialOp(ops) {
 		if v, http := ctx.Value(readerKey{}).(readerVersion); http && v < compositeReader {
 			return nil, ErrReaderUpgrade
@@ -868,6 +871,9 @@ func (imageType) Apply(ctx context.Context, tx store.TxAccountScope, cur creativ
 	var d DocumentState
 	var c creativedocument.Changes
 	var err error
+	if isLayerImport(ops) {
+		return importLayers(ctx, tx, cur, actor, ops[0])
+	}
 	if materialOp(ops) {
 		return applyMaterials(ctx, tx, cur, ops[0])
 	}
@@ -1034,6 +1040,13 @@ func restoreImageUnits(old, cur creativedocument.Current, units []string, resize
 				return before, nil, c, err
 			}
 		}
+	}
+	// Reversing the creation of a group must also remove its locked
+	// children. A normal restore, an edit to an existing locked layer or an
+	// unrelated history source cannot use this path. guardPersonalHistory
+	// verifies the author and every affected unit before commit.
+	if cur.HistorySourceRevision > 0 && old.Revision+1 == cur.HistorySourceRevision && slices.Contains(units, "layers") {
+		allowGroupReversal(start, before, cur)
 	}
 	if err := checkLocked(start, before, resize); err != nil {
 		return before, nil, c, err

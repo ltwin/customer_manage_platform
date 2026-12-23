@@ -40,6 +40,7 @@ import './viewer.css'
 type MaterialSlot = components['schemas']['CreativeSceneMaterialSlot']
 
 export type ViewerItem = {
+  layered_image?: components['schemas']['CreativeLayeredAssetSummary']
   id: string
   kind: string
   title: string
@@ -185,7 +186,11 @@ export default function MediaViewer({
             </div>
           ) : (
             <>
-              {item.kind === 'model' ? (
+              {item.kind === 'layered_image' ? (
+                item.layered_image?.preview_content_revision_id
+                  ? <CharacterImage key={item.id} id={item.layered_image.preview_content_revision_id} label={item.title} className="v-layered-preview" />
+                  : <div className="v-state">此版本暂无合成预览，可放入项目继续编辑</div>
+              ) : item.kind === 'model' ? (
                 <ModelStage
                   key={`${item.id}:${item.content?.id ?? ''}`}
                   item={item}

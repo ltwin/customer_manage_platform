@@ -111,6 +111,7 @@ paths:
           - character
           - pose
           - hdri
+          - layered_image
       - name: character_ip
         in: query
         schema: {type: string, maxLength: 60}
@@ -9298,6 +9299,7 @@ components:
           - character
           - pose
           - hdri
+          - layered_image
         sequence:
           $ref: '#/components/schemas/CreativeRevision'
         payload:
@@ -9307,6 +9309,14 @@ components:
           maxItems: 20
           items:
             $ref: '#/components/schemas/CreativeMediaObject'
+    CreativeLayeredAssetSummary:
+      type: object
+      required: [width, height, layer_count]
+      properties:
+        width: {type: integer}
+        height: {type: integer}
+        layer_count: {type: integer}
+        preview_content_revision_id: {type: string}
     CreativeLibraryAsset:
       type: object
       additionalProperties: false
@@ -9334,6 +9344,7 @@ components:
           type: string
         description:
           type: string
+        layered_image: {$ref: "#/components/schemas/CreativeLayeredAssetSummary"}
         palette:
           type: array
           maxItems: 5
@@ -9365,6 +9376,7 @@ components:
           - character
           - pose
           - hdri
+          - layered_image
         revision:
           $ref: '#/components/schemas/CreativeRevision'
         content_id:
@@ -9619,6 +9631,7 @@ components:
           - character
           - pose
           - hdri
+          - layered_image
           properties:
             text:
               type: integer
@@ -9644,6 +9657,7 @@ components:
             character:
               type: integer
               format: int64
+            layered_image: {type: integer, format: int64}
             hdri: {type: integer, format: int64}
             pose:
               type: integer
@@ -20068,6 +20082,12 @@ components:
       properties:
         op:
           type: string
+        layered_asset:
+          description: import_layered_asset 单独提交，校验 layers 和 canvas，复制全部图层到新的隔离组。drop_x / drop_y 为源画幅中心的目标坐标。
+          allOf:
+          - $ref: '#/components/schemas/CreativeAssetReference'
+        drop_x: {type: integer}
+        drop_y: {type: integer}
         base_document_revision: {$ref: '#/components/schemas/CreativeRevision'}
         entry_id: {type: string, format: uuid}
         entries:
@@ -21136,6 +21156,7 @@ components:
       properties:
         canvas_id: {type: string}
         node_id: {type: string}
+        expected_document_revision: {$ref: "#/components/schemas/CreativeRevision"}
         expected_data_revision: {$ref: "#/components/schemas/CreativeRevision"}
         target: {$ref: "#/components/schemas/CreativeUploadAssetTarget"}
     CreateCreativeAssetFromNodeRequest:

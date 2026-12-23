@@ -9,7 +9,7 @@ import (
 
 func rollbackImageCollaboration(t *testing.T, url string) {
 	t.Helper()
-	for _, label := range []string{"creative-image-materials", "creative-image-selection", "creative-image-action-effects", "creative-image-event-delivery", "creative-image-preview-requests", "creative-image-paint-sources", "creative-image-jobs", "creative-image-agent-reads", "creative-image-resolutions", "creative-image-action-dependencies", "creative-image-run-decisions", "creative-image-evidence", "creative-image-actions", "creative-image-edit-inputs"} {
+	for _, label := range []string{"layered-library", "creative-image-materials", "creative-image-selection", "creative-image-action-effects", "creative-image-event-delivery", "creative-image-preview-requests", "creative-image-paint-sources", "creative-image-jobs", "creative-image-agent-reads", "creative-image-resolutions", "creative-image-action-dependencies", "creative-image-run-decisions", "creative-image-evidence", "creative-image-actions", "creative-image-edit-inputs"} {
 		if err := store.MigrateDownOneForTest(url); err != nil {
 			t.Fatalf("rollback %s: %v", label, err)
 		}
@@ -19,6 +19,9 @@ func rollbackImageCollaboration(t *testing.T, url string) {
 func TestMaterialDirectoryRollback(t *testing.T) {
 	t.Run("empty and reapply", func(t *testing.T) {
 		url, db := openMaterialTextures(t)
+		if err := store.MigrateDownOneForTest(url); err != nil {
+			t.Fatal("rollback layered-library", err)
+		}
 		if err := store.MigrateDownOneForTest(url); err != nil {
 			t.Fatal(err)
 		}
@@ -35,6 +38,9 @@ func TestMaterialDirectoryRollback(t *testing.T) {
 	})
 	t.Run("never discard empty historical directory", func(t *testing.T) {
 		url, db := openMaterialTextures(t)
+		if err := store.MigrateDownOneForTest(url); err != nil {
+			t.Fatal("rollback layered-library", err)
+		}
 		if _, err := db.Exec(`INSERT INTO creative_image_material_sets(account_id,document_id,root_id,version,body,byte_size) VALUES ('test','test',gen_random_uuid(),1,'{}',2)`); err != nil {
 			t.Fatal(err)
 		}
@@ -91,5 +97,17 @@ func TestImageDocumentMigrationRollback(t *testing.T) {
 	var present bool
 	if err := db.QueryRow("SELECT to_regclass('creative_image_document_manifests') IS NOT NULL").Scan(&present); err != nil || !present {
 		t.Fatalf("missing revision holders after re-up: %v", err)
+	}
+}
+
+func TestLayeredLibraryRollbackProtectsTrash(t *testing.T) {
+	url, db := openMaterialTextures(t)
+	_, err := db.Exec(`INSERT INTO creative_assets(id,account_id,kind,title,normalized_title,content_id,content_revision_id,deleted_at,purge_after)
+ VALUES ('asset-layered','acct','layered_image','光效','光效','ccnt_layered','ccrv_layered',now(),now()+interval '30 days')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.MigrateDownOneForTest(url); err == nil || !strings.Contains(err.Error(), "layered image assets exist") {
+		t.Fatalf("lossy rollback: %v", err)
 	}
 }

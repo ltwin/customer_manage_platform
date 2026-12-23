@@ -1,4 +1,4 @@
-// Run via TestImageMaterialsHTTP with D1_IMAGE_BROWSER=1. Only the shell is
+// Run via TestImageMaterialsHTTP with D1_IMAGE_BROWSER=1. Add D1_LAYERED_LIBRARY=1 for layered asset import. Only the shell is
 // supplied here. Documents, assets, media tickets and saves use the real router.
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
@@ -60,6 +60,7 @@ async function seedLayers(id) {
   } finally { pool.dispose() }
 }
 
+const layered = process.env.D1_LAYERED_LIBRARY === '1'
 const errors = [], posts = [], previews = []
 let tileReads = 0
 let browser, page, lost, checkedReceipt = false
@@ -86,7 +87,7 @@ try {
       const res = await route.fetch({ url: api + url.pathname + url.search, headers: { ...req.headers(), authorization: 'Bearer ' + token }, maxRedirects: 0 })
       if (url.pathname.endsWith('/image-tiles/read-tickets')) tileReads++
       if (url.pathname.endsWith('/image-preview') && res.ok()) previews.push(req.postDataJSON().payload.rendered_revision)
-      if (url.pathname.endsWith('/commands') && url.searchParams.get('image_render') === 'composite-v1') {
+      if (!layered && url.pathname.endsWith('/commands') && url.searchParams.get('image_render') === 'composite-v1') {
         // Lose only the first ACK, after the real server transaction committed.
         if (!lost) {
           assert.equal(res.status(),200)
@@ -108,8 +109,29 @@ try {
       const { setAuthenticated } = await import('/src/auth/session.ts')
       setAuthenticated({ access_token: 'fixture', expires_in: 600, token_type: 'Bearer' }, { id: 'local' })
     })
+    if (layered) await p.evaluate(async ({ canvasID, documentID, nodeID }) => {
+      const { currentAccount, send, read } = await import('/src/creative-canvas/editor/api.ts')
+      const { commandImageDocument, generateLayerID } = await import('/src/creative-image/api.ts')
+      const canvas = await read('/canvases/' + canvasID)
+      const node = canvas.nodes.find(n => n.id === nodeID)
+      if (!node.capabilities.actions.includes('save_to_library')) throw new Error('missing library action')
+      const layers = ['底图', '光效'].map((name, order) => ({
+        id: generateLayerID(), name, order, kind:'pixel', visible:true, color_tag:'none', blend_mode:'normal',
+        parent_id:null, opacity:1, fill_opacity:1, locked_all:order === 1, locked_position:false,
+        ...(order === 1 && {clipped:true,mask:{enabled:true,default_fill:'white',density:1,feather:0}}),
+        offset_x:0, offset_y:0, pixel_bounds:{x:0,y:0,width:0,height:0},
+      }))
+      const { revision } = await commandImageDocument(currentAccount(), documentID, crypto.randomUUID(), new Date().toISOString(),
+        { expected:{layers:'1'}, operations:[{op:'add_layers',layers}] }, false, 'paint-v1')
+      const operation = crypto.randomUUID()
+      await send(currentAccount(), '/assets/from-canvas-node', JSON.stringify({
+        operation_id: operation, client_created_at: new Date().toISOString(),
+        payload:{ canvas_id: canvasID, node_id: nodeID, expected_data_revision: node.data_revision,
+          expected_document_revision:revision, target:{ title:'双层光效' } },
+      }), operation)
+    }, {canvasID,documentID,nodeID})
     if (sample && !page) await p.evaluate(seedLayers,documentID)
-    await p.evaluate(async ({ canvasID,documentID,nodeID }) => {
+    await p.evaluate(async ({ canvasID,documentID,nodeID,layered }) => {
       const { React,createRoot } = await import('/d1.js')
       await import('/src/index.css')
       await import('/src/creative-canvas/editor/workspace.css')
@@ -118,6 +140,8 @@ try {
       const { default: Panel } = await import('/src/creative-canvas/editor/AgentPanel.tsx')
       const { read } = await import('/src/creative-canvas/editor/api.ts')
       const canvas = await read('/canvases/' + canvasID)
+      const savedNode = canvas.nodes.find(n => n.id === nodeID)
+      if (layered && savedNode.document_summary?.image?.revision !== '2') throw new Error('missing document revision')
       const composer = imageComposer()
       window.peekD1 = async () => {
         const source = composer.getState().editor
@@ -134,6 +158,7 @@ try {
           React.createElement(Panel, { account:'local', canvasID, canvas, open, parked, catalog, imageRunControl, onOpenChange:setOpen }),
           React.createElement(Editor, { canvasID, documentID, nodeID, documentNode: canvas.nodes.find(n=>n.id===nodeID),
             canvasNodes: canvas.nodes, composer, agentOpen:open, onAgentParkedChange:setParked,
+            onSaveToLibrary:layered ? revision => {window.savedRevision = revision} : undefined,
             onToggleAgent:next=>setOpen(next ?? !open), onClose() {} }))
       }
       const root = createRoot(document.querySelector('main'))
@@ -148,7 +173,7 @@ try {
             onClose:ignore, onWidth:ignore, onAssets:ignore, onCatalog:ignore,
           }))))
       }
-    }, { canvasID,documentID,nodeID })
+    }, { canvasID,documentID,nodeID,layered })
     return p
   }
   const button = name => page.getByRole('button', { name, exact: true })
@@ -200,6 +225,55 @@ try {
     await preview().waitFor({ state:'hidden' })
     await page.locator('.cc-image-viewport[data-can-place]').waitFor()
   }
+  if (layered) {
+    await click('存入资产库')
+    assert.equal(await page.evaluate(() => window.savedRevision),original.revision)
+    await click('工程素材')
+    await click('资产库')
+    await click('分层图像')
+    await dropOnImage(thumb('双层光效'))
+    await button('撤销本人操作').and(page.locator(':enabled')).waitFor()
+    const added = (await state()).image.layers
+    assert.equal(added.length,5)
+    assert.equal(added[2].kind,'group')
+    assert.equal(added[3].parent_id,added[2].id)
+    assert.equal(added[4].parent_id,added[2].id)
+    assert.equal(added[4].clipped,true)
+    assert.equal(added[4].locked_all,true)
+    assert.deepEqual(added[4].mask,original.image.layers[1].mask)
+    await screenshot('layered')
+    // Reverting a rename advances the parent revision even though the
+    // imported group is back to its original state.
+    const group = page.locator('[data-layer-id="' + added[2].id + '"] .cc-image-layer-text')
+    const saved = () => page.waitForResponse(r => r.url().includes('/commands') && r.request().method() === 'POST')
+    const renamed = saved()
+    await group.dblclick()
+    await group.locator('input').fill('临时组名')
+    await group.locator('input').press('Enter')
+    assert.ok((await renamed).ok())
+    await page.waitForFunction(() => document.querySelector('.cc-image-topbar')?.innerText.includes('已保存'))
+    const reversed = saved()
+    await click('撤销本人操作')
+    assert.ok((await reversed).ok())
+    await page.waitForFunction(() => document.querySelector('.cc-image-topbar')?.innerText.includes('已保存'))
+    assert.deepEqual((await state()).image.layers, added)
+    const removed = saved()
+    await click('撤销本人操作')
+    assert.ok((await removed).ok())
+    await page.locator('[data-layer-id="' + added[2].id + '"]').waitFor({ state:'detached' })
+    await button('重做').and(page.locator(':enabled')).waitFor()
+    assert.deepEqual((await state()).image.layers,original.image.layers)
+    await click('重做')
+    await button('撤销本人操作').and(page.locator(':enabled')).waitFor()
+    assert.deepEqual((await state()).image.layers,added)
+    const done = page.waitForResponse(r => r.url().includes('/commands') && r.request().method() === 'POST')
+    await thumb('双层光效').dragTo(page.locator('.cc-image-layers'))
+    assert.ok((await done).ok())
+    const twice = (await state()).image.layers
+    assert.equal(twice.length,8)
+    assert.notEqual(twice[5].id,added[2].id)
+    assert.deepEqual(errors,[])
+  } else {
   await click('工程素材')
   await click('添加素材')
   if (sample) {
@@ -560,6 +634,7 @@ try {
   console.log('Direct drop from asset library, project placement, undo/redo and cold reopen preserved the directory and original image', next.revision, after.revision)
   assert.deepEqual(errors,[])
   console.log('D1 WebGPU editor + PostgreSQL • 4 positions, lost ACK, replay, undo, redo, patch, cold reopen, single view, derivative, V2/V3 conflict, indexed rejection, repair')
+  }
 } catch(e) {
   if (page && !page.isClosed()) {
     console.log(String(e), errors, await page.locator('body').innerText().then(t=>t.slice(-650)).catch(()=>''),posts.map(p=>p[0]))

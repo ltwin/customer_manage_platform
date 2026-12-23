@@ -6,6 +6,7 @@ import { combineCoverage, WHOLE_FACE, type StrokeEvidence } from './strokeCovera
 import { StrokeQueue, type StrokeEnd, type StrokePatch, type StrokeTarget, type StrokeTicket } from './strokes.ts'
 import { LayerThumbnailCache } from './thumbnailCache.ts'
 import type { DecodedTileSlice } from './imageDecode.ts'
+import type { Asset } from '../../creative-canvas/editor/api.ts'
 import { ApiError } from '../../api/transport.ts'
 import type {
   CommandReceipt,
@@ -605,7 +606,19 @@ export type SessionClock = {
   online(): boolean
 }
 
+type LayerGroupCommand = {
+  id: string
+  created: string
+  payload: DocumentCommandPayload
+  label: string
+  before: ImageDocument['unit_revs']
+  entry?: UndoEntry
+  undo?: boolean
+  receipt?: CommandReceipt
+}
+
 export type ImageSessionSnapshot = {
+  layerGroupPending?: 'saving' | 'confirm' | 'refresh'
   documentID: string
   accountID: string
   tabSessionID: string
@@ -861,6 +874,7 @@ export class ImageSession {
   private readonly undoStack = new OwnUndoStack(UNDO_DEPTH)
   // Receipt-only transports cannot assign the next selection's anchor until
   // the server has accepted or skipped the document step.
+  private pendingLayerGroup?: LayerGroupCommand
   private historyReceipt?: { selections: [Selection | null, Selection | null][]; reset: boolean; material?: boolean }
   // Deliberately outside PendingImageCommand: no gesture log in OPFS or on the wire.
   private readonly batches = new WeakMap<PendingImageCommand, LocalBatch>()
@@ -1018,7 +1032,7 @@ export class ImageSession {
   }
 
   get hasUnsaved(): boolean {
-    return this.pendingStrokes > 0 || this.queue.length > 0 || this.inFlightOpfsCount > 0
+    return !!this.pendingLayerGroup || this.pendingStrokes > 0 || this.queue.length > 0 || this.inFlightOpfsCount > 0
   }
 
   get drawing(): boolean {
@@ -1034,7 +1048,7 @@ export class ImageSession {
       throw new Error('本地图像会话不可用')
     }
     if (this.resolvingConflict || this.strokeConflict || this.queue[0]?.versionConflict ||
-        this.strokeBarriers || this.historyReceipt || this.draftCandidates.length) {
+        this.strokeBarriers || this.historyReceipt || this.pendingLayerGroup || this.draftCandidates.length) {
       throw new Error('请先处理待完成的编辑')
     }
     const layer = this.projected.layers.find((l) => l.id === layerID)
@@ -1289,6 +1303,8 @@ export class ImageSession {
           offline: !this.clock.online(), durable: !this.pendingStrokes && this.savedVersion === this.draftVersion,
           error: this.strokes.error?.message ?? this.localError, progress: this.localProgress, diskFailed: this.diskFailed,
         } : undefined,
+        layerGroupPending: !this.pendingLayerGroup ? undefined : this.historyReceipt ? 'saving'
+          : this.pendingLayerGroup.receipt ? 'refresh' : 'confirm',
         pendingCount: this.queue.length,
         pendingStrokes: this.pendingStrokes,
         firstImportState: this.firstImportState,
@@ -2713,7 +2729,7 @@ export class ImageSession {
 
   private historyAvailable(): boolean {
     const last = this.queue.findLast(cmd => cmd.ops.length || !cmd.evidence)
-    return !this.historyReceipt && !this.resolvingConflict && !this.queue[0]?.versionConflict &&
+    return !this.pendingLayerGroup && !this.historyReceipt && !this.resolvingConflict && !this.queue[0]?.versionConflict &&
       (!last || this.batches.has(last))
   }
 
@@ -2912,6 +2928,7 @@ export class ImageSession {
   }
 
   private install(args: CommitArgs, stroke = false): Promise<CommandReceipt | null> {
+    if (this.pendingLayerGroup) return Promise.reject(new Error('请先核对图层组操作'))
     if (this.disposed) {
       return Promise.reject(new Error('会话已关闭'))
     }
@@ -3534,6 +3551,90 @@ export class ImageSession {
     await this.submitMaterials(previous.payload, previous.label, previous.reversal)
   }
 
+  async importLayeredAsset(asset: Asset, point?: { x: number; y: number }) {
+    const base = this.base
+    if (!base || asset.kind !== 'layered_image' || asset.deleted_at || asset.unavailable)
+      throw new Error('分层图像不可用')
+    return this.changeLayerGroup({
+      expected: { layers: base.unit_revs.layers!, canvas: base.unit_revs.canvas! },
+      operations: [{
+        op: 'import_layered_asset',
+        layered_asset: { asset_id: asset.id, expected_asset_revision: asset.revision, content_revision_id: asset.content_revision_id },
+        ...(point && { drop_x: Math.round(point.x), drop_y: Math.round(point.y) }),
+      }],
+    }, '导入图层组「' + asset.title + '」')
+  }
+
+  // The server allocates layer IDs and copies private paint sources. A reversal
+  // restores only collection membership (plus the first placement's canvas),
+  // even if the asset has since been deleted.
+  private async changeLayerGroup(payload: DocumentCommandPayload, label: string, entry?: UndoEntry, undo?: boolean) {
+    const base = this.base
+    if (!base || this.disposed || base.trashed_at || this.historyReceipt || this.resolvingConflict ||
+        this.draftCandidates.length || this.pendingStrokes || this.queue.length || this.materialRetry || this.pendingLayerGroup) {
+      this.flushPending()
+      throw new Error('请等待当前编辑保存完成后再操作图层组')
+    }
+    this.pendingLayerGroup = {
+      id: crypto.randomUUID(), created: new Date(this.clock.now()).toISOString(),
+      payload, label, entry, undo, before: { ...base.unit_revs },
+    }
+    return this.settleLayerGroup(true)
+  }
+
+  // A failed read after an ACK never sends a second write. If the ACK was
+  // lost, reuse the original id, timestamp and preconditions until resolved.
+  private async settleLayerGroup(initial: boolean) {
+    const cmd = this.pendingLayerGroup
+    if (!cmd || this.disposed || this.historyReceipt) return
+    const { id, created, payload, label, entry, undo, before } = cmd
+    this.historyReceipt = { selections: [], reset: false }
+    this.emit()
+    try {
+      const submit = () => this.transport.command(this.documentID, id, created, payload, false, 'composite-v1')
+      cmd.receipt ??= await submit().catch(error => {
+        if (!initial || !isTransientImageError(error)) throw error
+        return submit()
+      })
+      const receipt = cmd.receipt
+      const rev = Number(receipt.revision)
+      await this.convergeAuthoritative(rev, true)
+      if (this.disposed) return
+      const version = await this.resolutionVersion(receipt.revision)
+      if (this.disposed) return
+      const after = Object.fromEntries(Object.entries(version.unit_revs).filter(([, v]) => v === receipt.revision))
+      if (entry) {
+        if (undo) this.undoStack.recordUndone(entry, rev, after)
+        else this.undoStack.recordRedone(entry, rev, after)
+      } else {
+        this.undoStack.push({
+          layerImport: true, id, label, confirmedRevision: rev, unitRevsAfter: after,
+          unitRevsBefore: Object.fromEntries(Object.entries(before).filter(([key]) => key in after)),
+          readRevs: after.canvas ? undefined : { canvas: before.canvas! },
+          inverseOps: [], forwardOps: [], isPixelUndo: true,
+        })
+      }
+      this.blockedHistory = undefined
+      this.pendingLayerGroup = undefined
+      this.notice = label + ' · 已保存'
+      return version.image.layers.find(layer => layer.kind === 'group' && !layer.parent_id &&
+        after['layer:' + layer.id])?.id
+    } catch (error) {
+      if (cmd.receipt || isTransientImageError(error)) {
+        if (initial) this.invalidate()
+        return
+      }
+      this.pendingLayerGroup = undefined
+      this.invalidate()
+      if (initial) throw error
+      this.notice = label + '未完成，' + errorText(error)
+    } finally {
+      this.historyReceipt = undefined
+      if (!this.disposed) this.emit()
+      this.maybeDispose()
+    }
+  }
+
   async commitMaterials(operation: MaterialOperation, label: string, directoryRevision: string | undefined): Promise<void> {
     if (this.pendingStrokes) return this.afterStrokes(() => this.commitMaterials(operation, label, directoryRevision))
     const base = this.base
@@ -3545,7 +3646,7 @@ export class ImageSession {
 
   private async submitMaterials(payload: DocumentCommandPayload, label: string, reversal?: { entry: UndoEntry; undo: boolean }): Promise<void> {
     if (!this.base || this.disposed || this.base.trashed_at || this.historyReceipt || this.resolvingConflict ||
-        this.draftCandidates.length || this.queue.length) {
+        this.draftCandidates.length || this.queue.length || this.pendingLayerGroup) {
       this.flushPending()
       throw new Error('请等待画面保存完成再处理素材，当前选择已保留')
     }
@@ -3720,6 +3821,15 @@ export class ImageSession {
     }
 
     const { entry } = decision
+    if (entry.layerImport && entry.historyRevision) {
+      const units = entry.unitRevsAfter.canvas ? ['layers', 'canvas'] : ['layers']
+      await this.changeLayerGroup({
+        expected: { ...decision.expected, canvas: head.canvas! },
+        history_source_revision: entry.historyRevision,
+        operations: [{ op: 'restore_units', units, from_revision: String(BigInt(entry.historyRevision) - 1n) }],
+      }, (undo ? '撤销' : '重做') + entry.label, entry, undo)
+      return { applied: !this.pendingLayerGroup }
+    }
     if (entry.material) return this.reverseMaterials(entry, undo)
     const ops = this.resolveRoots(undo ? entry.inverseOps : entry.forwardOps)
     // The browser journals edits locally. Receipt-only callers without a
@@ -3768,6 +3878,7 @@ export class ImageSession {
 
   /** Whole-document restore to a historical revision (creates a new head revision). */
   async restoreWhole(targetRevision: string): Promise<CommandReceipt> {
+    if (this.pendingLayerGroup) throw new Error('请先核对图层组操作')
     if (this.pendingStrokes) return this.afterStrokes(() => this.restoreWhole(targetRevision))
     if (!this.base) throw new Error('文档尚未加载')
     const operationID = crypto.randomUUID()
@@ -3897,6 +4008,10 @@ export class ImageSession {
   /** Exposed directly for deterministic unit tests and immediate sync. */
   async syncFromServer(): Promise<'unchanged' | 'incremental' | 'full'> {
     if (this.disposed || !this.base) return 'unchanged'
+    if (this.pendingLayerGroup) {
+      await this.settleLayerGroup(false)
+      return this.pendingLayerGroup ? 'unchanged' : 'full'
+    }
     if (this.pendingStrokes || this.queue.some((cmd) => cmd.local)) {
       this.pendingSync = true
       return 'unchanged'

@@ -68,7 +68,7 @@ OR EXISTS (SELECT 1 FROM creative_uploads WHERE account_id=$1 AND blob_id=creati
 OR EXISTS (SELECT 1 FROM creative_generation_imports WHERE account_id=$1 AND state IN ('writing','stored') AND creative_blobs.id IN (original_blob,display_blob))
 OR EXISTS (SELECT 1 FROM creative_image_tiles t WHERE t.account_id=$1 AND t.blob_id=creative_blobs.id AND t.state='ready' AND t.staged_expires_at>clock_timestamp())
 OR EXISTS (SELECT 1 FROM creative_image_tiles t JOIN creative_image_manifest_tiles mt ON mt.account_id=t.account_id AND mt.tile_id=t.id
- JOIN creative_image_document_manifests dm ON dm.account_id=mt.account_id AND dm.manifest_id=mt.manifest_id WHERE t.account_id=$1 AND t.blob_id=creative_blobs.id)
+ JOIN creative_image_held_manifests dm ON dm.account_id=mt.account_id AND dm.manifest_id=mt.manifest_id WHERE t.account_id=$1 AND t.blob_id=creative_blobs.id)
 OR EXISTS (SELECT 1 FROM creative_image_tile_uploads WHERE account_id=$1 AND blob_id=creative_blobs.id AND state IN ('created','uploading','verifying'))
 OR EXISTS (SELECT 1 FROM creative_blob_read_pins WHERE account_id=$1 AND blob_id=creative_blobs.id AND expires_at>clock_timestamp())
 OR EXISTS (SELECT 1 FROM creative_image_edit_renders WHERE account_id=$1 AND state IN ('queued','running','ready') AND expires_at>clock_timestamp() AND creative_blobs.id IN (original_blob_id,display_blob_id))`

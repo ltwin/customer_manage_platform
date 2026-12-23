@@ -235,6 +235,10 @@ export default function AssetInspector({
               ...(material ? materialRows(material) : []),
             ...assetPoseRows(single),
             ...hdriRows(single),
+            ...(single.layered_image ? [
+              ['画幅', single.layered_image.width + ' × ' + single.layered_image.height],
+              ['图层', String(single.layered_image.layer_count)],
+            ] : []),
             ].map(([label, value], i) => (
                 <Fragment key={i}>
                   <dt>{label}</dt>

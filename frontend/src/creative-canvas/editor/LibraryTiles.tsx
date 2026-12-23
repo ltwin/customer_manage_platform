@@ -15,6 +15,15 @@ const isVisual = (kind: string) =>
  * 不用通用图标代替。画布抽屉和资产库页共用。链接只显示域名，不抓取网页。
  */
 export function TileFace({ asset: a }: { asset: api.Asset }) {
+  if (a.kind === 'layered_image') {
+    const summary = a.layered_image
+    return <>
+      {summary?.preview_content_revision_id
+        ? <CharacterImage id={summary.preview_content_revision_id} label={a.title} />
+        : <p className="cl-tile-note">{a.unavailable ? '当前无权展示' : a.title}</p>}
+      <span className="cl-video-badge">分层图像{summary && ' · ' + summary.layer_count + ' 层'}</span>
+    </>
+  }
   if (a.kind === 'character') {
     const card = characterOf(a.content)
     const cover = card?.views[0]

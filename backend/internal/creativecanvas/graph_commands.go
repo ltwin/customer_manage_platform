@@ -465,7 +465,9 @@ func (e *editGraph) add(a Action) error {
 		return creativeops.Explain(creativeops.ErrValidation, "新建节点时素材、已有内容修订和正文只能选一项")
 	case !isDocument && (a.DocumentID != "" || len(a.DocumentOptions) != 0):
 		return creativeops.Explain(creativeops.ErrValidation, "%q 节点不能挂文档", a.TypeKey)
-	case isDocument && (a.Asset != nil || a.Content != nil || a.ContentRevisionID != ""):
+	case isDocument && a.Asset != nil && (a.TypeKey != "core.layered_image" || a.DocumentID != "" || len(a.DocumentOptions) != 0):
+		return creativeops.ErrValidation
+	case isDocument && (a.Content != nil || a.ContentRevisionID != ""):
 		return creativeops.Explain(creativeops.ErrValidation, "文档节点不能带素材、内容修订或正文")
 	case a.DocumentID != "" && len(a.DocumentOptions) != 0:
 		return creativeops.Explain(creativeops.ErrValidation, "放回已有文档时不能带 document_options")
@@ -508,7 +510,7 @@ func (e *editGraph) add(a Action) error {
 			return err
 		}
 	}
-	if a.Asset != nil {
+	if !isDocument && a.Asset != nil {
 		asset, err := creativelibrary.ResolveAssetsInTx(e.ctx, e.tx, *a.Asset)
 		if err != nil {
 			return err
@@ -571,7 +573,15 @@ func (e *editGraph) attachDocument(n *Node, t creativedocument.Type, a Action) e
 		if actor.Kind == "" {
 			actor = creativedocument.Photographer
 		}
-		doc, err = creativedocument.CreateInTx(e.ctx, e.tx, t, a.Title, a.DocumentOptions, actor)
+		if a.Asset != nil {
+			copier, ok := t.(libraryDocument)
+			if !ok {
+				return creativeops.ErrValidation
+			}
+			doc, err = copier.FromLibrary(e.ctx, e.tx, *a.Asset, actor)
+		} else {
+			doc, err = creativedocument.CreateInTx(e.ctx, e.tx, t, a.Title, a.DocumentOptions, actor)
+		}
 	}
 	if err != nil {
 		return err

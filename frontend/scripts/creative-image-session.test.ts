@@ -3533,3 +3533,76 @@ test('素材撤销和重做回执迟到时只结算原位置', () => {
     assert.equal(stack.canRedo, true)
   }
 })
+
+for (const loss of ['回读失败', '连续丢失回执'] as const) {
+  test('导入图层组' + loss + '后核对同一操作，撤销和重做各一次', async () => {
+    const group = makeLayer(generateLayerID(), 0, {
+      kind: 'group', manifest_root_id: undefined, pixel_bounds: { x: 0, y: 0, width: 0, height: 0 },
+    })
+    const layers = [group, makeLayer(generateLayerID(), 0, { parent_id: group.id })]
+    let head = makeDoc('1', [])
+    let failRead = false
+    const writes = new Map<string, { body: string; receipt: CommandReceipt }>()
+    const attempts: string[] = []
+    const transport: ImageSessionTransport = {
+      async readDocument() {
+        if (failRead) {
+          failRead = false
+          throw new TypeError('Failed to fetch')
+        }
+        return head
+      },
+      async readRevisions() { return { items: [], next_cursor: null, reset_required: true } },
+      async readRevision() { throw new Error('不需要历史快照') },
+      async batchGetManifests(ids) { return Object.fromEntries(ids.map(id => [id, sampleManifest(id)])) },
+      async command(_doc, id, created, payload) {
+        attempts.push(id)
+        const body = JSON.stringify([created, payload])
+        const prior = writes.get(id)
+        if (prior) assert.equal(prior.body, body)
+        else {
+          const revision = String(writes.size + 2)
+          const operation = payload.operations[0]!
+          if (!writes.size) assert.equal(operation.op, 'import_layered_asset')
+          else {
+            assert.equal(operation.op, 'restore_units')
+            assert.equal(payload.history_source_revision, head.revision)
+            assert.equal(operation.from_revision, String(Number(head.revision) - 1))
+          }
+          head = makeDoc(revision, revision === '3' ? [] : layers)
+          const receipt = { revision, reset_required: true, changed_units: [], removed_units: [], annotated_units: [] }
+          writes.set(id, { body, receipt })
+          failRead = loss === '回读失败'
+        }
+        if (loss === '连续丢失回执' && attempts.filter(key => key === id).length <= 2)
+          throw new TypeError('Failed to fetch')
+        return writes.get(id)!.receipt
+      },
+    }
+    const { clock } = makeClock()
+    const session = new ImageSession({ documentID: head.id, accountID: 'acc_1', transport, clock })
+    const asset = { id: 'ccas_1', title: '光效', revision: '1', content_revision_id: 'ccrv_1', kind: 'layered_image' } as Parameters<ImageSession['importLayeredAsset']>[0]
+    try {
+      await session.start()
+      await session.importLayeredAsset(asset)
+      assert.ok(session.snapshot().layerGroupPending)
+      await assert.rejects(session.importLayeredAsset(asset))
+      await session.syncFromServer()
+      assert.equal(session.snapshot().base?.revision, '2')
+      assert.equal(session.snapshot().canUndo, true)
+      assert.equal(session.snapshot().layerGroupPending, undefined)
+      await session.undo()
+      await session.syncFromServer()
+      assert.equal(session.snapshot().base?.image.layers.length, 0)
+      assert.equal(session.snapshot().canRedo, true)
+      await session.redo()
+      await session.syncFromServer()
+      assert.equal(session.snapshot().base?.image.layers.length, 2)
+      assert.equal(session.snapshot().canUndo, true)
+      assert.equal(writes.size, 3)
+      assert.equal(attempts.length, loss === '回读失败' ? 3 : 9)
+    } finally {
+      session.dispose()
+    }
+  })
+}

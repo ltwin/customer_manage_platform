@@ -18,6 +18,7 @@ export const kindLabel: Record<string, string> = {
   text: '文字',
   link: '链接',
   image: '图片',
+  layered_image: '分层图像',
   video: '视频',
   audio: '音频',
   model: '模型',
@@ -29,6 +30,7 @@ export const kindLabel: Record<string, string> = {
 // 宽高比来自已核实的原图尺寸；文字与音频按固定比例排版，模型与材质的缩略图是方形。
 export function tileRatio(a: api.Asset): number {
   const m = a.content?.media?.find((x) => x.role === 'original') ?? a.content?.media?.[0]
+  if (a.layered_image) return a.layered_image.height / a.layered_image.width
   if (a.kind === 'hdri') return 0.5
   if ((a.kind === 'image' || a.kind === 'video') && m?.width && m.height)
     return m.height / m.width
