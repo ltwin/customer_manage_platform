@@ -1,12 +1,12 @@
 {
   "uid": "40827a8e-4c0c-4485-8713-624cfae0b30f",
-  "revision": 10,
+  "revision": 14,
   "id": "agent-tool-discovery",
   "kind": "feature",
   "assurance": "governed",
-  "state": "in-progress",
+  "state": "closed",
   "createdAt": "2026-12-22T10:11:57.132Z",
-  "updatedAt": "2026-12-23T08:17:09.190Z",
+  "updatedAt": "2026-12-23T08:40:37.328Z",
   "risk": {
     "factors": [
       "broad-impact",
@@ -105,8 +105,410 @@
       ".lti/snapshots/98e540fe2bc52c8ea050f599a9fc48f7877e00fda8fae7d33b049de565ff7d3d.json"
     ]
   },
-  "verify": [],
-  "checkRuns": [],
+  "verify": [
+    {
+      "by": "Codex",
+      "at": "2026-12-23T08:40:27.996Z",
+      "assessment": {
+        "method": "deferred",
+        "limitations": "已在 6e39e5c3 执行四项配置检查并通过，逐项证据在 verification/p1-d.md。技术测试无法覆盖创作者实拍、真实长时模型行为和跨设备效果，未获新一轮付费或外发个人素材授权。仅 A02、A04、D03、E04、F06 保留部分补验。未豁免代码检查。",
+        "followUp": "创作助手维护者在下一轮真实素材与模型质量复验时核对 A02 实图连续落笔、A04 多机位对照、D03 同模型长任务、E04 手修改稿与发丝审美、F06 长推理纠错及跨设备表现。先单独确认付费和素材范围，未达标时按场景复现并另开修复项。",
+        "coverage": [
+          {
+            "criterionId": "AC-3b756321bdba",
+            "status": "verified",
+            "evidence": "verification/p1-d.md A01（满足）。observations.go 的 collectViews 与 deliveredViews，TestVisualContinuityRecallThroughGateway、TestVisualContinuityOneSlotRecovery"
+          },
+          {
+            "criterionId": "AC-10cc100f7879",
+            "status": "deferred",
+            "evidence": "verification/p1-d.md A02（部分满足）。recordedView 与 image_position.go 的 viewLabel，TestVisualContinuityStoredGrids、TestVisualContinuityTransportAndOldGrid 验网格。创作者实图连续落笔待验"
+          },
+          {
+            "criterionId": "AC-a368c3ed29a9",
+            "status": "verified",
+            "evidence": "verification/p1-d.md A03（满足）。image_delivery.go 的 bindImageReadsInTx，TestVisualContinuityFirstReadWithoutPixels、TestImageEventDelivery"
+          },
+          {
+            "criterionId": "AC-0632c06a41e0",
+            "status": "deferred",
+            "evidence": "verification/p1-d.md A04（部分满足）。sceneViewSource 和 TestVisualContinuitySceneSources 区分同机位帧与模式，实拍多机位复验待补"
+          },
+          {
+            "criterionId": "AC-18e10b43561b",
+            "status": "verified",
+            "evidence": "verification/p1-d.md A05（满足）。prepareViews、fitViews，TestVisualContinuityUnevenBudget、TestVisualContinuityWindow"
+          },
+          {
+            "criterionId": "AC-5b74addb930f",
+            "status": "verified",
+            "evidence": "verification/p1-d.md B01（满足）。reviewBatch、coversFinal，TestCreativeBatchFinalPreview、TestPressureControlledDrawing"
+          },
+          {
+            "criterionId": "AC-a15c22f6c906",
+            "status": "verified",
+            "evidence": "verification/p1-d.md B02（满足）。waiting.go 接入补充，TestCreativeBatchResumeWriteAndSteer 两种窗口均保留人工改名，拒绝重做已撤销调色"
+          },
+          {
+            "criterionId": "AC-09e51a2c3d66",
+            "status": "verified",
+            "evidence": "verification/p1-d.md B03（满足）。prepareSelection 和选区读写范围，TestGetImageSelection、TestCreativeBatchRemovedSelection"
+          },
+          {
+            "criterionId": "AC-9211d3292155",
+            "status": "verified",
+            "evidence": "verification/p1-d.md B04（满足）。checkpoint.go 的 replayRecorded，TestCreativeBatchSyncRecovery、TestCreativeBatchPaidVisionReplay"
+          },
+          {
+            "criterionId": "AC-e1a41b6e938c",
+            "status": "verified",
+            "evidence": "verification/p1-d.md B05（满足）。matchOlderRegistry 及派发复核，TestDiscoveryAvailabilityAfterRecovery、TestCreativeBatchResumeLibrary"
+          },
+          {
+            "criterionId": "AC-b9b5f3bf09ef",
+            "status": "verified",
+            "evidence": "verification/p1-d.md B06（满足）。guideInspection，TestCreativeBatchObservationLoop、TestCreativeBatchNewEvidence"
+          },
+          {
+            "criterionId": "AC-dac47a6ba7ea",
+            "status": "verified",
+            "evidence": "verification/p1-d.md C01（满足）。candidates、chooseTools，TestDiscoveryEditorSwitch、TestDiscoveryParallelOrder"
+          },
+          {
+            "criterionId": "AC-4db53a49041d",
+            "status": "verified",
+            "evidence": "verification/p1-d.md C02（满足）。discoverPage、toolPriorities，TestDiscoveryVocabulary、TestDiscoverySearchAfterExit"
+          },
+          {
+            "criterionId": "AC-1e3c0afb6180",
+            "status": "verified",
+            "evidence": "verification/p1-d.md C03（满足）。skill_runtime.go 的依赖与资源读取，TestDiscoveryPoseAndExport、TestDiscoveryTextScene"
+          },
+          {
+            "criterionId": "AC-96dbe4d80d23",
+            "status": "verified",
+            "evidence": "verification/p1-d.md C04（满足）。planBatch、runtime.go 逐项结果，TestDiscoveryPairedCorrection、TestDiscoveryAtomicCorrection"
+          },
+          {
+            "criterionId": "AC-8845a92dd8c7",
+            "status": "verified",
+            "evidence": "verification/p1-d.md C05（满足）。fitToolSet 和目录隔离，TestDiscoveryHundred、TestDiscoveryBoundedPages、TestDiscoveryPressureAndOrder"
+          },
+          {
+            "criterionId": "AC-ba83b50f76d3",
+            "status": "verified",
+            "evidence": "verification/p1-d.md D01（满足）。foldReads、fitPastReads，TestPressureLongRun、TestPressureAcrossRuns"
+          },
+          {
+            "criterionId": "AC-aa93ba412851",
+            "status": "verified",
+            "evidence": "verification/p1-d.md D02（满足）。prepareModelStep、checkPromptEnvelope，TestPressureSharedImageCharge、TestPressureObservationAfterRecovery、TestImageTwentyPreviewBindings"
+          },
+          {
+            "criterionId": "AC-cef2acfa5cc6",
+            "status": "deferred",
+            "evidence": "verification/p1-d.md D03（部分满足）。交叉对照及本次短程实测。没有足够的同模型真实长时创作样本"
+          },
+          {
+            "criterionId": "AC-2f1998f23cea",
+            "status": "verified",
+            "evidence": "verification/p1-d.md D04（满足）。保持自动暂停关闭。TestPressurePauseDrill、TestPressureNoPauseDuringPaint"
+          },
+          {
+            "criterionId": "AC-2d400075d38e",
+            "status": "verified",
+            "evidence": "verification/p1-d.md E01（满足）。visualPlacement.put，TestVisualToolPlacement、TestVisualLateImagesStayAfterEdit、TestResponsesToolImageOrder"
+          },
+          {
+            "criterionId": "AC-e4835fdf7e24",
+            "status": "verified",
+            "evidence": "verification/p1-d.md E02（满足）。removeToolImage，TestVisualOmitPreservesBody、TestVisualSetFinalByteBoundary"
+          },
+          {
+            "criterionId": "AC-9d14edb5664d",
+            "status": "verified",
+            "evidence": "verification/p1-d.md E03（满足）。stableDefinitions，TestDisclosureStableOrder、TestDisclosureCanvasOnlyAfterRead。未启用未证实的原生搜索"
+          },
+          {
+            "criterionId": "AC-ebef8ac4cf7c",
+            "status": "deferred",
+            "evidence": "verification/p1-d.md E04（部分满足）。P1-C 四轮识别左右明暗。实拍发丝审美和真实模型接续手修改稿待验"
+          },
+          {
+            "criterionId": "AC-df20154c4050",
+            "status": "verified",
+            "evidence": "verification/p1-d.md F01（满足）。requestWindow.compare、recordMeasureInTx，TestContinuityAccounting、TestResponsesPrefixObservations、逐步记录。见九项复验 R1–R9。"
+          },
+          {
+            "criterionId": "AC-ec5790c69ff1",
+            "status": "verified",
+            "evidence": "verification/p1-d.md F02（满足）。responseAliases.restore 和原位附图，TestResponsesInterleavedReplaysWithScopedIDs、TestContinuityOriginalSlot、TestDiscoveryParallelOrder。见九项复验 R1–R9。"
+          },
+          {
+            "criterionId": "AC-e456815f5a81",
+            "status": "verified",
+            "evidence": "verification/p1-d.md F03（满足）。validateStrokeFields、parseToolQuery、renderFailure，TestContinuityEditCorrectionsReachModel、TestAgentStrokeFieldFeedback。浏览器核对 1%、50%、100% 橡皮与 0.5 填充，历史两次超限仅验证候选原因。见九项复验 R1–R9。"
+          },
+          {
+            "criterionId": "AC-1415e62de0bd",
+            "status": "verified",
+            "evidence": "verification/p1-d.md F04（满足）。beginPromptWindow，TestContinuityLongRevision 及逐项限额试件，原始运行最后一步的精确分支仍然未知。见九项复验 R1–R9。"
+          },
+          {
+            "criterionId": "AC-bc8753f7c4b3",
+            "status": "verified",
+            "evidence": "verification/p1-d.md F05（满足）。closedWindow、prepareModelStep、failureCode，TestContinuityGuards、TestCreativeBatchResumeWriteAndSteer、TestContinuityOldStrokeCheckpoint。见九项复验 R1–R9。"
+          },
+          {
+            "criterionId": "AC-ed8b22b2a5c9",
+            "status": "deferred",
+            "evidence": "verification/p1-d.md F06（部分满足）。55 与 100 次脚本、两轮获准短程对照。真实模型长推理、多次纠错、跨设备性能与作品质量未验证。见九项复验 R1–R9。"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "migration",
+        "performance",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "6e39e5c3 的四项配置检查通过。核对 P0-A 至 P1-D、双路评审九项修复、旧检查点及撤权、试验账号范围和交接重放。证据见 verification/p1-d.md 全 Change 技术核对及九项复验。无新增 DDL。三包测试、两种披露策略下 55 和 100 次脚本与 Chrome 真实回读通过。30 项中 25 项按记录满足，5 项仍需部分补验。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "1d2c672c99b7795eb59c6ad7baa7f92e015b0f3260ff26c4dd2d66e1a9a8f086"
+      }
+    },
+    {
+      "by": "owner（用户确认可收尾并合入 develop）",
+      "at": "2026-12-23T08:40:32.580Z",
+      "assessment": {
+        "method": "deferred",
+        "limitations": "已在 6e39e5c3 执行四项配置检查并通过，逐项证据在 verification/p1-d.md。技术测试无法覆盖创作者实拍、真实长时模型行为和跨设备效果，未获新一轮付费或外发个人素材授权。仅 A02、A04、D03、E04、F06 保留部分补验。未豁免代码检查。",
+        "followUp": "创作助手维护者在下一轮真实素材与模型质量复验时核对 A02 实图连续落笔、A04 多机位对照、D03 同模型长任务、E04 手修改稿与发丝审美、F06 长推理纠错及跨设备表现。先单独确认付费和素材范围，未达标时按场景复现并另开修复项。",
+        "coverage": [
+          {
+            "criterionId": "AC-3b756321bdba",
+            "status": "verified",
+            "evidence": "verification/p1-d.md A01（满足）。observations.go 的 collectViews 与 deliveredViews，TestVisualContinuityRecallThroughGateway、TestVisualContinuityOneSlotRecovery"
+          },
+          {
+            "criterionId": "AC-10cc100f7879",
+            "status": "deferred",
+            "evidence": "verification/p1-d.md A02（部分满足）。recordedView 与 image_position.go 的 viewLabel，TestVisualContinuityStoredGrids、TestVisualContinuityTransportAndOldGrid 验网格。创作者实图连续落笔待验"
+          },
+          {
+            "criterionId": "AC-a368c3ed29a9",
+            "status": "verified",
+            "evidence": "verification/p1-d.md A03（满足）。image_delivery.go 的 bindImageReadsInTx，TestVisualContinuityFirstReadWithoutPixels、TestImageEventDelivery"
+          },
+          {
+            "criterionId": "AC-0632c06a41e0",
+            "status": "deferred",
+            "evidence": "verification/p1-d.md A04（部分满足）。sceneViewSource 和 TestVisualContinuitySceneSources 区分同机位帧与模式，实拍多机位复验待补"
+          },
+          {
+            "criterionId": "AC-18e10b43561b",
+            "status": "verified",
+            "evidence": "verification/p1-d.md A05（满足）。prepareViews、fitViews，TestVisualContinuityUnevenBudget、TestVisualContinuityWindow"
+          },
+          {
+            "criterionId": "AC-5b74addb930f",
+            "status": "verified",
+            "evidence": "verification/p1-d.md B01（满足）。reviewBatch、coversFinal，TestCreativeBatchFinalPreview、TestPressureControlledDrawing"
+          },
+          {
+            "criterionId": "AC-a15c22f6c906",
+            "status": "verified",
+            "evidence": "verification/p1-d.md B02（满足）。waiting.go 接入补充，TestCreativeBatchResumeWriteAndSteer 两种窗口均保留人工改名，拒绝重做已撤销调色"
+          },
+          {
+            "criterionId": "AC-09e51a2c3d66",
+            "status": "verified",
+            "evidence": "verification/p1-d.md B03（满足）。prepareSelection 和选区读写范围，TestGetImageSelection、TestCreativeBatchRemovedSelection"
+          },
+          {
+            "criterionId": "AC-9211d3292155",
+            "status": "verified",
+            "evidence": "verification/p1-d.md B04（满足）。checkpoint.go 的 replayRecorded，TestCreativeBatchSyncRecovery、TestCreativeBatchPaidVisionReplay"
+          },
+          {
+            "criterionId": "AC-e1a41b6e938c",
+            "status": "verified",
+            "evidence": "verification/p1-d.md B05（满足）。matchOlderRegistry 及派发复核，TestDiscoveryAvailabilityAfterRecovery、TestCreativeBatchResumeLibrary"
+          },
+          {
+            "criterionId": "AC-b9b5f3bf09ef",
+            "status": "verified",
+            "evidence": "verification/p1-d.md B06（满足）。guideInspection，TestCreativeBatchObservationLoop、TestCreativeBatchNewEvidence"
+          },
+          {
+            "criterionId": "AC-dac47a6ba7ea",
+            "status": "verified",
+            "evidence": "verification/p1-d.md C01（满足）。candidates、chooseTools，TestDiscoveryEditorSwitch、TestDiscoveryParallelOrder"
+          },
+          {
+            "criterionId": "AC-4db53a49041d",
+            "status": "verified",
+            "evidence": "verification/p1-d.md C02（满足）。discoverPage、toolPriorities，TestDiscoveryVocabulary、TestDiscoverySearchAfterExit"
+          },
+          {
+            "criterionId": "AC-1e3c0afb6180",
+            "status": "verified",
+            "evidence": "verification/p1-d.md C03（满足）。skill_runtime.go 的依赖与资源读取，TestDiscoveryPoseAndExport、TestDiscoveryTextScene"
+          },
+          {
+            "criterionId": "AC-96dbe4d80d23",
+            "status": "verified",
+            "evidence": "verification/p1-d.md C04（满足）。planBatch、runtime.go 逐项结果，TestDiscoveryPairedCorrection、TestDiscoveryAtomicCorrection"
+          },
+          {
+            "criterionId": "AC-8845a92dd8c7",
+            "status": "verified",
+            "evidence": "verification/p1-d.md C05（满足）。fitToolSet 和目录隔离，TestDiscoveryHundred、TestDiscoveryBoundedPages、TestDiscoveryPressureAndOrder"
+          },
+          {
+            "criterionId": "AC-ba83b50f76d3",
+            "status": "verified",
+            "evidence": "verification/p1-d.md D01（满足）。foldReads、fitPastReads，TestPressureLongRun、TestPressureAcrossRuns"
+          },
+          {
+            "criterionId": "AC-aa93ba412851",
+            "status": "verified",
+            "evidence": "verification/p1-d.md D02（满足）。prepareModelStep、checkPromptEnvelope，TestPressureSharedImageCharge、TestPressureObservationAfterRecovery、TestImageTwentyPreviewBindings"
+          },
+          {
+            "criterionId": "AC-cef2acfa5cc6",
+            "status": "deferred",
+            "evidence": "verification/p1-d.md D03（部分满足）。交叉对照及本次短程实测。没有足够的同模型真实长时创作样本"
+          },
+          {
+            "criterionId": "AC-2f1998f23cea",
+            "status": "verified",
+            "evidence": "verification/p1-d.md D04（满足）。保持自动暂停关闭。TestPressurePauseDrill、TestPressureNoPauseDuringPaint"
+          },
+          {
+            "criterionId": "AC-2d400075d38e",
+            "status": "verified",
+            "evidence": "verification/p1-d.md E01（满足）。visualPlacement.put，TestVisualToolPlacement、TestVisualLateImagesStayAfterEdit、TestResponsesToolImageOrder"
+          },
+          {
+            "criterionId": "AC-e4835fdf7e24",
+            "status": "verified",
+            "evidence": "verification/p1-d.md E02（满足）。removeToolImage，TestVisualOmitPreservesBody、TestVisualSetFinalByteBoundary"
+          },
+          {
+            "criterionId": "AC-9d14edb5664d",
+            "status": "verified",
+            "evidence": "verification/p1-d.md E03（满足）。stableDefinitions，TestDisclosureStableOrder、TestDisclosureCanvasOnlyAfterRead。未启用未证实的原生搜索"
+          },
+          {
+            "criterionId": "AC-ebef8ac4cf7c",
+            "status": "deferred",
+            "evidence": "verification/p1-d.md E04（部分满足）。P1-C 四轮识别左右明暗。实拍发丝审美和真实模型接续手修改稿待验"
+          },
+          {
+            "criterionId": "AC-df20154c4050",
+            "status": "verified",
+            "evidence": "verification/p1-d.md F01（满足）。requestWindow.compare、recordMeasureInTx，TestContinuityAccounting、TestResponsesPrefixObservations、逐步记录。见九项复验 R1–R9。"
+          },
+          {
+            "criterionId": "AC-ec5790c69ff1",
+            "status": "verified",
+            "evidence": "verification/p1-d.md F02（满足）。responseAliases.restore 和原位附图，TestResponsesInterleavedReplaysWithScopedIDs、TestContinuityOriginalSlot、TestDiscoveryParallelOrder。见九项复验 R1–R9。"
+          },
+          {
+            "criterionId": "AC-e456815f5a81",
+            "status": "verified",
+            "evidence": "verification/p1-d.md F03（满足）。validateStrokeFields、parseToolQuery、renderFailure，TestContinuityEditCorrectionsReachModel、TestAgentStrokeFieldFeedback。浏览器核对 1%、50%、100% 橡皮与 0.5 填充，历史两次超限仅验证候选原因。见九项复验 R1–R9。"
+          },
+          {
+            "criterionId": "AC-1415e62de0bd",
+            "status": "verified",
+            "evidence": "verification/p1-d.md F04（满足）。beginPromptWindow，TestContinuityLongRevision 及逐项限额试件，原始运行最后一步的精确分支仍然未知。见九项复验 R1–R9。"
+          },
+          {
+            "criterionId": "AC-bc8753f7c4b3",
+            "status": "verified",
+            "evidence": "verification/p1-d.md F05（满足）。closedWindow、prepareModelStep、failureCode，TestContinuityGuards、TestCreativeBatchResumeWriteAndSteer、TestContinuityOldStrokeCheckpoint。见九项复验 R1–R9。"
+          },
+          {
+            "criterionId": "AC-ed8b22b2a5c9",
+            "status": "deferred",
+            "evidence": "verification/p1-d.md F06（部分满足）。55 与 100 次脚本、两轮获准短程对照。真实模型长推理、多次纠错、跨设备性能与作品质量未验证。见九项复验 R1–R9。"
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "migration",
+        "performance",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "用户明确确认本 Change 可收尾并合入 develop。按当前实现、已列技术证据与补验边界接受。未代称真实长推理和创作者审美通过，未授权付费实调。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "1d2c672c99b7795eb59c6ad7baa7f92e015b0f3260ff26c4dd2d66e1a9a8f086"
+      }
+    }
+  ],
+  "checkRuns": [
+    {
+      "id": "backend-check",
+      "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+      "exitCode": 0,
+      "at": "2026-12-23T08:37:34.175Z",
+      "commit": "6e39e5c35f66da46cb700a584751b846c7fca54a",
+      "codeDigest": "486f7e2594649d93102c7e25628b17caeca126e13a14b0b00ad4b6cb8bb637ef",
+      "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+    },
+    {
+      "id": "frontend-check",
+      "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+      "exitCode": 0,
+      "at": "2026-12-23T08:37:49.130Z",
+      "commit": "6e39e5c35f66da46cb700a584751b846c7fca54a",
+      "codeDigest": "486f7e2594649d93102c7e25628b17caeca126e13a14b0b00ad4b6cb8bb637ef",
+      "tail": "…(truncated)\nonents. Use a new file to share constants or functions between components.\nsrc/creative-canvas/editor/MediaView.tsx:55:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/creative-canvas/editor/MediaView.tsx:119:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/creative-canvas/editor/MediaView.tsx:285:23: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/creative-canvas/editor/EgressNotice.tsx:56:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/creative-canvas/assets/AssetDescriptionInput.tsx:4:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nscripts/creative-node-toolbar.e2e.mjs:128:7: warning eslint(no-unused-vars): Variable 'textEditor' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-toolbar.e2e.mjs:150:7: warning eslint(no-unused-vars): Variable 'activeLabel' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-toolbar.e2e.mjs:151:7: warning eslint(no-unused-vars): Variable 'selectedIDs' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-scene.e2e.mjs:14707:7: warning eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration."
+    },
+    {
+      "id": "frontend-test",
+      "command": "make test-frontend",
+      "exitCode": 0,
+      "at": "2026-12-23T08:38:14.051Z",
+      "commit": "6e39e5c35f66da46cb700a584751b846c7fca54a",
+      "codeDigest": "486f7e2594649d93102c7e25628b17caeca126e13a14b0b00ad4b6cb8bb637ef",
+      "tail": "…(truncated)\n stays bounded (0.909375ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.448125ms)\n(node:58234) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (26.898417ms)\n✔ reconnects resume from the caller cursor (1071.07225ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2185.184292ms)\n(node:58235) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (28.316333ms)\n✔ working windows count as active; idle hours around them collapse (20.29225ms)\n✔ overnight slots keep their hours active before the working window (12.401625ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (4.268958ms)\n✔ filtered-out slot types do not count as active (4.147333ms)\n✔ cancelled shoots are ignored unless explicitly shown (3.500166ms)\n✔ idle runs shorter than two hours do not collapse (4.4585ms)\n✔ segments cover the timeline and honour expanded keys (0.19275ms)\n✔ weekCollapseBandKey is stable across weeks (0.072666ms)\n✔ scale maps minutes through collapsed bands (0.214417ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.06275ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (0.638583ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.777083ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.056916ms)\n✔ cross-month week headings disclose the month of each date (0.055041ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.554709ms)\nℹ tests 1910\nℹ suites 0\nℹ pass 1910\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 23935.51775"
+    },
+    {
+      "id": "generate-check",
+      "command": "make generate-check",
+      "exitCode": 0,
+      "at": "2026-12-23T08:38:17.322Z",
+      "commit": "6e39e5c35f66da46cb700a584751b846c7fca54a",
+      "codeDigest": "486f7e2594649d93102c7e25628b17caeca126e13a14b0b00ad4b6cb8bb637ef",
+      "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [206.2ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/hdris.json frontend/src/creative-scene/hdris.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin\ncp -R backend/internal/creativescene/builtin_hdri_thumbnails frontend/src/creative-canvas/assets/builtin/hdri"
+    }
+  ],
+  "closed": {
+    "at": "2026-12-23T08:40:36.845Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "develop"
+  "stage": "closed"
 }
