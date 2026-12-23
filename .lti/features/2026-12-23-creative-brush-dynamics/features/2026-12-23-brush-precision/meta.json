@@ -1,6 +1,6 @@
 {
   "uid": "d8bfb4ee-30cb-4c1d-8825-d5d0b15ab1d5",
-  "revision": 4,
+  "revision": 7,
   "id": "brush-precision",
   "kind": "feature",
   "assurance": "governed",
@@ -30,9 +30,9 @@
       "data:版本化的绘画来源"
     ]
   },
-  "state": "in-progress",
+  "state": "closed",
   "createdAt": "2026-12-23T10:01:59.720Z",
-  "updatedAt": "2026-12-23T10:16:40.163Z",
+  "updatedAt": "2026-12-23T14:26:55.226Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -67,8 +67,143 @@
       ".lti/snapshots/8863e73dfaa0cd7af5fed0df7a12cb5cb9cde11cf88896d5bc5538b015518721.json"
     ]
   },
-  "verify": [],
+  "verify": [
+    {
+      "by": "Codex",
+      "at": "2026-12-23T14:26:17.457Z",
+      "assessment": {
+        "method": "deferred",
+        "limitations": "仅本机实库、脚本模型和浏览器实测。真笔甩锋和抬笔手感、其他设备性能与正式阈值、D2 和后续共享映射未验。未调用真实付费模型。",
+        "followUp": "图像编辑器和创作者在真笔可用时复验 A02 及更多角度导出，在异机可用时复验 A07 并校准阈值。CG 与图像编辑器随 D2 验首笔、独立蒙版，M0-B 包 1 验共享映射。异常按 verification/results.md 的交付后补验同稿修复复测。",
+        "coverage": [
+          {
+            "criterionId": "AC-8484259b31ff",
+            "status": "verified",
+            "evidence": "TestFineBrushDefaultPixels，真实页面从两种助手输入得到相同像素。40 px 压力线有效宽度 40 / 20 / 2.76 / 0，中心满色。precision 独立浓淡、圆头与零宽参见 verification/results.md。"
+          },
+          {
+            "criterionId": "AC-ec3963f41b25",
+            "status": "deferred",
+            "evidence": "浏览器模拟笔压、鼠标、撤回和重做通过。未实测真实数位笔快甩、自然抬笔及失捕，按 verification/results.md 交付后补验。"
+          },
+          {
+            "criterionId": "AC-0f7e0855f863",
+            "status": "verified",
+            "evidence": "precision、jobs 真实 GPU 检查斜线、回扫与急弯、0.5/1/2 px 及跨块。coverage-study 独立面积参照直段最差 1.189/255。4K 导出检查见 verification/results.md；真笔更多角度交付复核随 A02 补验。"
+          },
+          {
+            "criterionId": "AC-6c92129a91a8",
+            "status": "verified",
+            "evidence": "TestFineBrushBrowserAdoption 实库与 Chrome，8K 图像和蒙版 40 项同一动作、重试去重和重开。jobs、precision 与 workload 的 292 条同序和单次采用对照见 verification/results.md。"
+          },
+          {
+            "criterionId": "AC-7e98551bb5c2",
+            "status": "verified",
+            "evidence": "TestFineBrushQueue、TestImageAppendOrder、TestImagePageLease 三轮实库。结合页面错误、冲突、取消和设备丢失回归，未发生重复采用或半批提交。"
+          },
+          {
+            "criterionId": "AC-52992381ef03",
+            "status": "verified",
+            "evidence": "TestFineBrushDefaultPixels 默认配置、TestFineBrushResume、TestFineBrushCheckpoint、TestImagePositionReuse v2/v3、TestFineBrushPaintHistory 与 HTTP 兼容测试。相同图像执行器由 server 与 creative-worker 共用，未切换生产进程。"
+          },
+          {
+            "criterionId": "AC-10261a984aed",
+            "status": "deferred",
+            "evidence": "verification/workload.md 单机 4K 跟笔、8K 高低档各四轮像素摘要一致，输入让行与取消通过。第二台设备、正式阈值和 D2 关联层联验仍待补验。"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "migration",
+        "performance",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "P0 b8b5e93b：工具声明、实库任务与 Chrome 像素对拍一致。13 项评审修复、14 项离线实库与浏览器测试、三轮顺序和租约复验、主检出 develop 组合 make check-merge 通过。见 verification/results.md。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "e5edd8705fa33d5914b318537a408c97abab5b5b6c580aaa7a640ddf58a10299"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-23T14:26:40.604Z",
+      "assessment": {
+        "method": "deferred",
+        "limitations": "仅本机实库、脚本模型和浏览器实测。真笔甩锋和抬笔手感、其他设备性能与正式阈值、D2 和后续共享映射未验。未调用真实付费模型。",
+        "followUp": "图像编辑器和创作者在真笔可用时复验 A02 及更多角度导出，在异机可用时复验 A07 并校准阈值。CG 与图像编辑器随 D2 验首笔、独立蒙版，M0-B 包 1 验共享映射。异常按 verification/results.md 的交付后补验同稿修复复测。",
+        "coverage": [
+          {
+            "criterionId": "AC-8484259b31ff",
+            "status": "verified",
+            "evidence": "TestFineBrushDefaultPixels，真实页面从两种助手输入得到相同像素。40 px 压力线有效宽度 40 / 20 / 2.76 / 0，中心满色。precision 独立浓淡、圆头与零宽参见 verification/results.md。"
+          },
+          {
+            "criterionId": "AC-ec3963f41b25",
+            "status": "deferred",
+            "evidence": "浏览器模拟笔压、鼠标、撤回和重做通过。未实测真实数位笔快甩、自然抬笔及失捕，按 verification/results.md 交付后补验。"
+          },
+          {
+            "criterionId": "AC-0f7e0855f863",
+            "status": "verified",
+            "evidence": "precision、jobs 真实 GPU 检查斜线、回扫与急弯、0.5/1/2 px 及跨块。coverage-study 独立面积参照直段最差 1.189/255。4K 导出检查见 verification/results.md；真笔更多角度交付复核随 A02 补验。"
+          },
+          {
+            "criterionId": "AC-6c92129a91a8",
+            "status": "verified",
+            "evidence": "TestFineBrushBrowserAdoption 实库与 Chrome，8K 图像和蒙版 40 项同一动作、重试去重和重开。jobs、precision 与 workload 的 292 条同序和单次采用对照见 verification/results.md。"
+          },
+          {
+            "criterionId": "AC-7e98551bb5c2",
+            "status": "verified",
+            "evidence": "TestFineBrushQueue、TestImageAppendOrder、TestImagePageLease 三轮实库。结合页面错误、冲突、取消和设备丢失回归，未发生重复采用或半批提交。"
+          },
+          {
+            "criterionId": "AC-52992381ef03",
+            "status": "verified",
+            "evidence": "TestFineBrushDefaultPixels 默认配置、TestFineBrushResume、TestFineBrushCheckpoint、TestImagePositionReuse v2/v3、TestFineBrushPaintHistory 与 HTTP 兼容测试。相同图像执行器由 server 与 creative-worker 共用，未切换生产进程。"
+          },
+          {
+            "criterionId": "AC-10261a984aed",
+            "status": "deferred",
+            "evidence": "verification/workload.md 单机 4K 跟笔、8K 高低档各四轮像素摘要一致，输入让行与取消通过。第二台设备、正式阈值和 D2 关联层联验仍待补验。"
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "migration",
+        "performance",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "负责人在本次对话明确接受 P0，在默认启动、浏览器、实库与合并检查通过后合入 develop。检查已通过，真笔、异机和 D2 保留补验。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "e5edd8705fa33d5914b318537a408c97abab5b5b6c580aaa7a640ddf58a10299"
+      }
+    }
+  ],
   "checkRuns": [],
+  "closed": {
+    "at": "2026-12-23T14:26:54.745Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "develop"
+  "stage": "closed"
 }

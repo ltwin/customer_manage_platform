@@ -4603,3 +4603,88 @@ Content-Type: application/json
 ```json
 {"success":false,"code":"creative_tool_input_invalid","message":"请单独提供 names，或改用 query 搜索。"}
 ```
+
+## 精细绘制与任务领取
+
+沿用「图像助手工具」「图像客户端任务」「I5 代码作画兼容与摄影师重画」。内部工具和 HTTP 均使用 JSON。沿用账号、项目、画布、文档、运行、已读详情、图层面、锁、授权及外发核验。以下增量字段禁止 null、未知键和非有限数。无新路由与列表分页。旧会话按原注册表和已签发任务执行。
+
+### 模型输入
+
+| 位置 | 字段 | 类型、缺省与约束 |
+| --- | --- | --- |
+| 两工具 | `document_id`、`based_on_revision` | 必填字符串，来自本次有效读取。修订为正十进制字符串 |
+| `edit_image_doc` | `operations` | 必填 1–64 项。沿用画擦 `op=brush/erase`、已读 `id`、可选 `face` 默认 image。图像笔色 `color` 为 #RRGGBB，省略沿用本运行前景色，擦除不传。精细笔尖可选 `settings.preset`，对象含 id（round-hard 或 round-soft）与整数 version 2。`settings.size` 为 1–5000 整数直径，`opacity` 和 `flow` 仍为 0–100 整数百分比，缺省沿用该工具设置 |
+| 画擦操作 | `points` 或 `samples` | 恰一组，1–16384 点。均有有限数 x、y，单位文档像素。后者可含 0–1 压力 pressure 和非递减 time。直线给两个点。不能用 line、选区或单个设置代替路径 |
+| `paint_image` | `code`、`seed`、`parameters` | 仍必填，分别为同步 JS 模块、uint32、最多 32 组不重名数值参数。每组沿用 name、min、max、step、value，无参数传空数组。适配器生成内部 `params_schema` 和 `params`。可选 `layer_id` 及定位沿用原约束 |
+| 新版程序 `stroke` | `brush`、`width_px`、`opacity`、`color`、`points` | 必填。hard 或 soft，直径 (0,5000]，不透明度 0–1，颜色为 24 位 sRGB 整数，非空点列每点 [x,y] 或 [x,y,pressure]。坐标沿用声明的定位，压力 0–1。可选 `flow` 为 0–1，默认 1。蒙版仅等值灰度。旧 `radius` 表达保留原语义，与 `width_px` 互斥 |
+| 画擦操作或新版程序 `stroke` | `dynamics` | 可选对象，字段见下表。新版直接编辑缺省使用该运行笔刷的独立压感开关，程序新表达缺省两开关均关。旧半径表达不接收该对象 |
+
+| `dynamics` 内可选字段 | 语义 |
+| --- | --- |
+| `pressure_size`、`pressure_opacity` | 仅程序笔触使用，布尔，默认 false。直接编辑沿用 `settings.pressureSize`、`settings.pressureOpacity`，不要求重复填写 |
+| `min_width_px`、`start_px`、`end_px` | 数值，默认 0。最小笔径在 0 至设定全宽之间，起收长度非负。只改变几何宽度 |
+| `width`、`opacity` | 可独立指定。非空数组，点为 [行程比例,值]，位置 0–1 严格递增，区间线性插值，两端之外保持最近值。宽度值 0–5000 全宽像素，不透明度值 0–1 为沿程覆盖上限且不超过本笔设定上限。轨迹点计入展开预算 |
+
+新版注册表在受理时为新表达选择能力和版本，不要求模型管理设备。直接编辑按结构化操作和运行的笔刷设置决定。程序以本次工具定义公开的绘画环境为准，在执行代码前冻结，不靠查找 JS 字符串推测。恢复检查点使用原来的工具环境。原程序若走旧调用或旧来源始终使用旧解释。新任务可用同一新版环境中的旧半径指令，该指令仍按旧规则绘制。既有工具的参数之外不额外接受模型声明的版本、来源 ID 或根引用。
+
+### 任务、回执及兼容
+
+| 位置 | 增量 |
+| --- | --- |
+| `POST /api/v1/creative/image-jobs/claim` | 新增可选 `brush_features`，非重复的受支持能力名数组。缺省或空数组表示只执行旧任务。基础能力 `fine-v1`。沿用 session_id、kinds、image_render、scope 或 canvas_id、positioning 和原页面选区限制。所有必需能力均匹配才可领取 |
+| 成功领取的 `job.input` | 新任务必有 `brush_features`，由服务端按冻结工具、执行语义或来源确定。直接编辑成组时另有 `stroke_groups` 数组，每项必有整数 `first` 与 `last`，为 operations 中有序、不重叠、零基闭区间。未分组时省略。目标与面由原操作确定。旧任务两项均缺省 |
+| `POST /api/v1/creative/image-jobs/{id}/complete` | 请求沿用原租约、代次与 result 或 error。成组区间按 first 所在顺序返回一个对应面的最终像素命令，其余命令按原规则匹配。不得自行改变映射。成功仍返回 id、state 和原终态摘要 |
+| 写入回执 | 直接编辑与程序写入均返回 document_id、written_revision 字符串、layer_ids 与 action_ids 字符串数组。程序另返回 layer_id。无实际变化时不造修订。错误结果沿用 success=false、code、message，能定位时附 field，按零基路径提示 |
+
+仍为一次步骤一个任务、一次采用一个事务。文档变化按实际单元与保护证据核对。无匹配任务返回 200 `{"job":null}`。只有已知待执行任务且当前页面能力不足时才提示等待兼容页面，不能凭空队列推断故障或自动降格。30 秒租约、10 秒续租与 10 分钟总期限不变。过期代次 409 image_job_lease_lost，丢弃临时结果。未知或越权任务 404 not_found，非法领取字段 400 validation_failed。完成应答丢失只重放同一完成请求。助手参数非法或超限指出位置，冲突按原 resolution_id 处理，未确定是否写入时查原回执。
+
+### 请求和结果示例
+
+下列工具示例的底稿为 512 × 512，图层已读。每组独立，按请求、成功、失败顺序排列。示例采用模型可见的字段，版本选择仅在服务内部完成。
+
+```json
+{"document_id":"cwdoc_00000000-0000-4000-8000-000000000001","based_on_revision":"4","operations":[{"op":"brush","id":"lyr_0123456789ABCDEFGHIJK","color":"#FFFFFF","settings":{"size":40,"opacity":100,"flow":100,"pressureSize":true,"pressureOpacity":false,"preset":{"id":"round-hard","version":2},"hardness":100},"samples":[{"x":32.5,"y":128.5,"pressure":1},{"x":480.5,"y":128.5,"pressure":0}]},{"op":"erase","id":"lyr_0123456789ABCDEFGHIJK","settings":{"size":2},"points":[{"x":100,"y":125},{"x":104,"y":129}]}]}
+```
+```json
+{"document_id":"cwdoc_00000000-0000-4000-8000-000000000001","written_revision":"5","layer_ids":["lyr_0123456789ABCDEFGHIJK"],"action_ids":["action_5"]}
+```
+```json
+{"success":false,"code":"creative_tool_input_invalid","field":"operations[1].points","message":"第 2 项缺少路径。请提供 points 或 samples。整批未写入。"}
+```
+
+```json
+{"document_id":"cwdoc_00000000-0000-4000-8000-000000000001","based_on_revision":"4","seed":12,"parameters":[],"code":"export default () => [{op:'stroke',brush:'hard',width_px:40,opacity:1,color:16777215,points:[[32.5,128.5],[480.5,128.5]],dynamics:{width:[[0,40],[1,0]]}}]"}
+```
+```json
+{"document_id":"cwdoc_00000000-0000-4000-8000-000000000001","written_revision":"5","layer_id":"lyr_0123456789ABCDEFGHIJL","layer_ids":["lyr_0123456789ABCDEFGHIJL"],"action_ids":["action_6"]}
+```
+```json
+{"success":false,"code":"creative_tool_input_invalid","field":"ops[0].dynamics.width","message":"行程位置须在 0 到 1 之间并严格递增。未写入。"}
+```
+
+页面领取示例与已有任务 API 使用同一鉴权和错误信封。
+
+```json
+{"session_id":"page_a","scope":"account","kinds":["edit_image_doc","paint_image"],"image_render":"composite-v1","positioning":true,"brush_features":["fine-v1"]}
+```
+```json
+{"job":null}
+```
+
+```json
+{"error":{"code":"validation_failed","message":"brush_features 含不支持的能力。"}}
+```
+
+### 重画详情
+
+`GET /api/v1/creative/documents/{id}/paint-source` 沿用原 revision、layer_id、face、image_render、账号权限与持有检查。新增可选查询项 `brush_features`，取逗号分隔的不重复能力名，缺省表示仅兼容旧来源。v1、v2 返回原格式。v3 按 `CreativeImagePaintDetail` 返回，新增项见「版本化的绘画来源」。无权或无对应持有返回 404 not_found，能力不足返回 426 image_reader_upgrade。只读，不改变原作品。以下示例读取单个图像面。
+
+```http
+GET /api/v1/creative/documents/cwdoc_00000000-0000-4000-8000-000000000001/paint-source?revision=5&layer_id=lyr_0123456789ABCDEFGHIJL&face=image&image_render=composite-v1&brush_features=fine-v1
+```
+```json
+{"version":3,"brush_features":["fine-v1"],"rng_version":1,"code":"export default () => [{op:'stroke',brush:'hard',width_px:40,opacity:1,color:16777215,points:[[32.5,128.5],[480.5,128.5]],dynamics:{width:[[0,40],[1,0]]}}]","seed":12,"params_schema":{},"params":{},"initial_params":{},"brushes":[{"id":"hard","version":2,"hardness":100,"spacing":25},{"id":"soft","version":2,"hardness":0,"spacing":25}],"canvas":{"width":512,"height":512,"ppi":300,"color_space":"srgb8"},"base":{"x":0,"y":0},"clean":true,"face":"image","output_group_id":"group_6","output_key":"default","outputs":[{"key":"default","layer_id":"lyr_0123456789ABCDEFGHIJL","mask":false}]}
+```
+```json
+{"error":{"code":"image_reader_upgrade","message":"当前页面不支持该笔尖版本，已保留成图。"}}
+```
