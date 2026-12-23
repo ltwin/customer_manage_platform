@@ -694,6 +694,7 @@ export default function ImageEditor({
   useEffect(() => {
     if (tracking && run.plan?.run_id === tracking && !run.plan.pending_count && !agentState) setTracking(null)
   }, [tracking, run.plan, agentState])
+  const [waitingForBrush, setWaitingForBrush] = useState(false)
   const [jobLayers, setJobLayers] = useState<Set<string>>(new Set())
   const runningLayers = useMemo(() => new Set([
     ...jobLayers, ...(run.plan ? runSummary(run.plan).active : []),
@@ -1506,14 +1507,14 @@ export default function ImageEditor({
     void runFirstImport()
   }, [sessionSnap?.base, sessionSnap?.projected, documentID, gpuMode, runFirstImport, pendingDraft, sessionSnap?.status.kind])
 
-  const jobsReady = !!account && !!sessionSnap?.base && !sessionSnap.base.trashed_at &&
-    gpuMode === 'webgpu' && !deviceLostInfo
+  const canWatchJobs = !!account && !!sessionSnap?.base && !sessionSnap.base.trashed_at
+  const jobsReady = gpuMode === 'webgpu' && !deviceLostInfo
   useEffect(() => {
-    if (!jobsReady) return
-    return watchEditorJobs(jobHost, account, documentID, () =>
+    if (!canWatchJobs) return
+    return watchEditorJobs(jobsReady ? jobHost : undefined, account, documentID, () =>
       !!(sessionRef.current?.pendingStrokes || adjustmentView.current || dragRef.current ||
-        pendingPick.current || sel.active.current || paint.drag.current), setJobLayers)
-  }, [account, jobHost, documentID, jobsReady, sel.active, paint.drag])
+        pendingPick.current || sel.active.current || paint.drag.current), setJobLayers, setWaitingForBrush)
+  }, [account, jobHost, documentID, canWatchJobs, jobsReady, sel.active, paint.drag])
 
   // Idle monotonic preview upload (debounced after settled non-empty edits).
   useEffect(() => {
@@ -5690,6 +5691,12 @@ export default function ImageEditor({
                   恢复到此版本
                 </button>
               </div>
+            </div>
+          )}
+
+          {waitingForBrush && gpuMode !== 'initializing' && (
+            <div className="cc-image-banner" role="status">
+              精细绘画任务正在等待兼容页面。请将窗口加宽至 1024 像素，或用支持 WebGPU 的新版桌面编辑器打开作品。无需重复发送。
             </div>
           )}
 

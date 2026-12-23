@@ -1,7 +1,7 @@
 import { parse, type AnyNode, type Pattern } from 'acorn'
 import { seeded } from './compile.ts'
 import { isRecord } from './protocol.ts'
-import { PaintFailure, validatePaintInput, validatePaintOutput, type PaintInput } from './paintProtocol.ts'
+import { PaintFailure, validatePaintWork, validatePaintOutput, type PaintInput, type PaintVersion } from './paintProtocol.ts'
 
 // Keep the native module parser and CSP. Limit the ambient names visible to
 // painting programs to deterministic ECMAScript built-ins. Inspect parsed
@@ -107,7 +107,7 @@ const scope = globalThis as unknown as {
 const post = scope.postMessage.bind(scope)
 const clone = structuredClone
 
-async function compile(input: PaintInput) {
+async function compile(input: PaintInput, version: PaintVersion) {
   try { checkProgram(input.code) } catch { return post('syntax') }
   const url = URL.createObjectURL(new Blob([input.code], { type: 'text/javascript' }))
   const { width, height, params, seed } = input
@@ -124,7 +124,7 @@ async function compile(input: PaintInput) {
     // Never await a thenable or JSON-encode an arbitrary return value. The
     // bridge repeats validation on a fresh clone in its own clean realm.
     const output: unknown = clone(draw(args))
-    validatePaintOutput(output, input)
+    validatePaintOutput(output, input, version)
     post(output)
   } catch (error) {
     post(error instanceof PaintFailure ? error.diagnostic() : 'runtime')
@@ -135,6 +135,6 @@ async function compile(input: PaintInput) {
 
 scope.onmessage = ({ data }) => {
   scope.onmessage = null
-  validatePaintInput(data)
-  void compile(data)
+  validatePaintWork(data)
+  void compile(data.input, data.version)
 }

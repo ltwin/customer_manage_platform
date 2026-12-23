@@ -6,7 +6,7 @@ import {
   brushPercent,
   defaultBrush,
   isBrushTool,
-  resolveTip,
+  handTip,
   stepBrushSize,
   stepHardness,
   type BrushPoint,
@@ -111,10 +111,29 @@ export function useBrush(args: Args) {
   const dropper = !adjusting && (tool === 'eyedropper' || !!sample || (temporary && !active.current))
   const tip = settings[isBrushTool(tool) ? tool : 'brush']
   const update = useCallback((id: BrushTool, patch: Partial<Tip>) => {
-    setSettings((old) => ({ ...old, [id]: { ...old[id], ...patch } }))
+    setSettings(old => {
+      const next = { ...old[id], ...patch }
+      if (next.dynamics && (next.dynamics.min_width_px ?? 0) > next.size)
+        next.dynamics = { ...next.dynamics, min_width_px: next.size }
+      return { ...old, [id]: next }
+    })
   }, [])
+  // Until the first explicit choice, pen strokes use size pressure and
+  // mouse strokes keep the traditional brush. Freeze it on the very first
+  // down, without waiting for a hover event or a React state update.
+  const autoPressure = useRef(true)
   const change = (patch: Partial<Tip>) => {
-    if (isBrushTool(tool) && !active.current) update(tool, patch)
+    if (!isBrushTool(tool) || active.current) return
+    if (tool === 'brush' && patch.pressureSize !== undefined) autoPressure.current = false
+    update(tool, patch)
+  }
+  // Toggling the effect for comparison keeps each tool's last lengths.
+  const disabledTapers = useRef<Partial<Record<'brush' | 'eraser', Tip['dynamics']>>>({})
+  const toggleTaper = () => {
+    if ((tool !== 'brush' && tool !== 'eraser') || active.current) return
+    if (tip.dynamics) disabledTapers.current[tool] = tip.dynamics
+    change({ dynamics: tip.dynamics ? undefined : disabledTapers.current[tool] ??
+      { start_px: 0, end_px: Math.max(12, tip.size * 2), min_width_px: 0 } })
   }
   const clearAnchor = useCallback(() => {
     anchorGeneration.current++
@@ -281,8 +300,9 @@ export function useBrush(args: Args) {
     } else if (isBrushTool(mode)) {
       cancelSample()
       try {
-        const { id, version } = resolveTip(tip.preset)
-        const frozen = { ...tip, preset: { id, version } }
+        const pressureSize = mode === 'brush' && autoPressure.current ? e.pointerType === 'pen' : tip.pressureSize
+        if (pressureSize !== tip.pressureSize) update(mode, { pressureSize })
+        const frozen = handTip({ ...tip, pressureSize }, mode === 'brush' || mode === 'eraser')
         const input = new BrushInput(toPoint(e.nativeEvent), e.pointerType, frozen)
         const from = e.shiftKey && anchor.current?.tool === mode ? anchor.current.point : input.start
         if (!args.begin(mode, frozen, from)) return true
@@ -442,7 +462,7 @@ export function useBrush(args: Args) {
   }
 
   return {
-    tool, enabled, lastTone, selectTool: args.selectTool, tip, change, panel, openPanel, closePanel: () => setPanel(null),
+    tool, enabled, lastTone, selectTool: args.selectTool, tip, change, toggleTaper, panel, openPanel, closePanel: () => setPanel(null),
     target, setTarget, scope, setScope, size, setSize, sample, colors, dropper,
     showSamplingRing, setShowSamplingRing,
     active, down, move, up, cancel, contextMenu, clearAnchor, intercept, shortcut,

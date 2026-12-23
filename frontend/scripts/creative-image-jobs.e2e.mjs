@@ -1,4 +1,5 @@
 // Local synthetic document, real editor, OPFS, compositor and foreground jobs with isolated mock HTTP.
+import { addEditCases, verifyEditCases } from './creative-image-edit-strokes.e2e.mjs'
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { StreamingPngEncoder, decodeAndVerifyPng } from '../src/creative-image/workers/pngCodec.ts'
@@ -68,6 +69,7 @@ try {
     blend_mode:'overlay',pixel_bounds:{x:0,y:0,width:0,height:0}}
   edit('neutral', {op:'add_layers',layers:[next],neutral:['neutral']},
     {op:'brush',id:'neutral',points:[{x:511,y:32}],settings:{size:12}})
+  addEditCases(add, layer)
   edit('merge', { op:'merge', ids:['photo','other'], output_id:'merged' })
   edit('mask', select, { op:'mask', id:'other', from_selection:true })
   edit('apply', {op:'apply_mask', id:'photo'})
@@ -107,6 +109,65 @@ try {
     code:at('anchors.eye.x','anchors.eye.y')}
   add('anchored','paint_image',anchored)
   add('pixelref','paint_image',{...glow,code:at(512,20)})
+  // Version 3 freezes the interpreter before the code runs. The same full-width
+  // path must survive normalized positioning, direct edit and source replay.
+  const brush_features = ['fine-v1']
+  const fullWidth = {op:'stroke',brush:'hard',color:0xffffff,opacity:1,width_px:40,
+    points:[[96,32],[544,32,0]],dynamics:{pressure_size:true}}
+  const moduleCode = output => 'export default ()=>(' + JSON.stringify(output) + ')'
+  const fine = { ...paint, selection:undefined, version:3, brush_features,
+    brushes: paint.brushes.map(b=>({...b,version:2})), code:moduleCode([fullWidth]) }
+  const fineAnchored = { ...fine, layout:{coordinate_space:'normalized',anchors:[],
+    reference_rect:{x:64,y:0,width:512,height:64}},
+    code:moduleCode([{...fullWidth,points:[[.0625,.5],[.9375,.5,0]]}]) }
+  const fineMask = { ...fine, layer_id:undefined, code:moduleCode({layers:[{
+    key:'fine',name:'试笔',blend:'normal',opacity:1,ops:[fullWidth],
+    mask:{default:0,ops:[{...fullWidth,brush:'soft'}, {...fullWidth,color:0x666666,opacity:.45}]},
+  }]}) }
+  add('fine-mask','paint_image',fineMask)
+  const fineBrush = { op:'brush',id:'photo',color:'#ffffff',settings:{size:40,
+    preset:{id:'round-hard',version:2},pressureSize:true,pressureOpacity:false},
+    samples:[{x:96,y:32},{x:544,y:32,pressure:0}] }
+  const erase = { op:'erase',id:'photo',settings:{size:8},points:[{x:96,y:32}] }
+  const fineEdit = (id,operations,selection) => add(id,'edit_image_doc',{operations,brush_features,history:[],selection,
+    ...(operations.length>1 && {stroke_groups:[{first:0,last:operations.length-1}]})})
+  add('fine','paint_image',fine)
+  add('fine-anchored','paint_image',fineAnchored)
+  add('fine-radius','paint_image',{ ...fine, layer_id:undefined, code:at(512,20) })
+  fineEdit('fine-direct',[fineBrush])
+  const softPreset = {id:'round-soft',version:2}
+  add('fine-soft','paint_image',{...fine,code:moduleCode([{...fullWidth,brush:'soft'}])})
+  fineEdit('fine-soft-direct',[{...fineBrush,settings:{...fineBrush.settings,preset:softPreset}}])
+  fineEdit('fine-soft-override',[{...fineBrush,settings:{...fineBrush.settings,preset:softPreset,hardness:100}}])
+  fineEdit('fine-end-zero',[{...fineBrush,samples:[{x:96,y:32},{x:544,y:32},{x:544,y:32,pressure:0}]}])
+  add('fine-soft-context','edit_image_doc',{brush_features,operations:[{...fineBrush,settings:undefined}],
+    history:[{op:'set_context',tool:'brush',brush:{size:40,preset:softPreset,pressureSize:true}}]})
+  fineEdit('fine-group',[fineBrush,erase,fineBrush])
+  fineEdit('fine-bad-last',[fineBrush,{...erase,dynamics:{min_width_px:9}}])
+  fineEdit('fine-no-path',[fineBrush,{...erase,points:undefined}])
+  const fineLimited = { ...fine, selection:paint.selection,
+    code: moduleCode(Array(2).fill({...fullWidth,opacity:.6})) }
+  add('fine-limited','paint_image',fineLimited)
+  fineEdit('fine-direct-limited',Array(2).fill({...fineBrush,settings:{...fineBrush.settings,opacity:60}}),
+    {...paint.selection,input_id:'input'})
+  const fineMixed = { ...fine, code:`export default ()=>[
+    {op:'stroke',brush:'soft',color:0xffaa00,opacity:.8,radius:9,points:[[411,21,.5],[512,30,1]]},
+    {op:'stroke',brush:'soft',color:0x336699,opacity:1,flow:.8,width_px:1,
+      points:[[480,50],[513,27],[540,3]],dynamics:{width:[[0,0],[.5,40],[1,0]]}},
+    {op:'fill',color:0x334455,opacity:.2},
+    {op:'stroke',brush:'hard',color:0xff22aa,opacity:.7,width_px:.5,
+      points:[[511,3],[513,58]],dynamics:{opacity:[[0,.4],[1,.7]]}}]` }
+  add('fine-mixed','paint_image',fineMixed)
+  add('fine-bad-mask','paint_image',{...fine,layer_id:undefined,
+    code:`export default ()=>({layers:[{key:'m',name:'m',blend:'normal',opacity:1,
+      ops:[{op:'fill',color:0,opacity:1}],mask:{default:0,ops:[
+        {op:'stroke',brush:'hard',color:0xffffff,opacity:.7,width_px:.5,points:[[511,3,2]]}]}}]})`})
+  const dense = { ...fine, code:`export default ()=>Array.from({length:292},(_,i)=>({
+    op:'stroke',brush:'hard',color:i%2?0xffffff:0x334455,opacity:.4,width_px:1,
+    points:[[96,3.5+i%57],[544,3.5+i%57]]}))` }
+  add('dense','paint_image',dense)
+  add('fine-repaint','edit_image_doc',{brush_features,repaint:{id:'photo',face:'image',mode:'single',params:{gain:1},
+    targets:[{id:'photo',face:'image'}]}})
   add('no-output','paint_image',{ ...glow,code:glow.code.replace("color:0xfeab18,opacity:1","color:0xfeab18,opacity:0") })
   const target = { canvas_id:'canvas', document_node_id:'node', format:'png', width:40, height:30 }
   for (const view of ['mask','layer','composite']) add('inspect-'+view,'inspect_image',{ ...target, view,
@@ -148,8 +209,10 @@ try {
     if (path.endsWith('/paint-source')) {
       const q = new URL(req.url()).searchParams
       if (q.get('revision')!=='4' || q.get('layer_id')!=='photo' || q.get('face')!=='image') errors.push('wrong source')
-      return send({...paint,face:'image',output_key:'default',output_group_id:'one',clean:true,
-        canvas:image.canvas,coverage_root_id:'mask',base:{x:0,y:0,manifest_root_id:'m',pixel_bounds:bounds}})
+      if(q.get('brush_features')!=='fine-v1') errors.push('missing repaint capability')
+      const source = current === 'fine-repaint' ? fine : paint
+      return send({...source,face:'image',output_key:'default',output_group_id:'one',clean:true,
+        canvas:image.canvas,coverage_root_id:source.selection?.manifest_root_id,base:{x:0,y:0,manifest_root_id:'m',pixel_bounds:bounds}})
     }
     if (path.endsWith('/documents/doc')) return send(doc)
     if (path.endsWith('/revisions/4')) return send({revision:'4',view:{image}})
@@ -161,6 +224,7 @@ try {
     if (path.endsWith('/image-jobs/claim')) {
       if (req.postDataJSON().scope !== 'account' || 'canvas_id' in req.postDataJSON()) errors.push('claim scoped to the current canvas')
       if (idle) return send({job:null})
+      if (req.postDataJSON().brush_features?.join() !== 'fine-v1') errors.push('missing brush feature')
       if (!req.postDataJSON().positioning) errors.push('missing positioning support')
       if (!['refresh_preview','paint_image'].every(k=>req.postDataJSON().kinds.includes(k))) errors.push('missing paint')
       claims++
@@ -171,7 +235,7 @@ try {
     if (path.endsWith('/lease')) return send({lease_until:'2030-01-01T00:01:00Z'})
     if (path.includes('/image-jobs/') && path.endsWith('/complete')) {
       const body = req.postDataJSON()
-      if (body.error && !['no-output','bad-tip'].includes(current)) errors.push([current,body.error])
+      if (body.error && !['no-output','bad-tip','fine-bad-last','fine-no-path','fine-bad-mask'].includes(current)) errors.push([current,body.error])
       replies[current] = body
       return send({id:current,state:body.error?'failed':'succeeded',result:{}})
     }
@@ -246,6 +310,7 @@ try {
   assert.equal(replies.mask.result.operations[0].mask.default_fill,'black')
   for(const id of ['brush','erase','dodge','burn']) assert.equal(hashes.filter(([k])=>k===id).length,2,id)
   assert.equal(replies.neutral.result.operations[1].id,'neutral')
+  verifyEditCases(replies, candidates, hashes)
   assert.deepEqual(replies.context.result.selection,{empty:true})
   assert.deepEqual(replies.maskSelect.result.selection.bounds,bounds)
   assert.equal(replies.maskInvert.result.operations[0].op,'set_mask_pixels')
@@ -260,6 +325,25 @@ try {
   assert.ok(!candidates.some(c=>c.id==='no-output'))
   assert.equal(replies.paint.result.layers[0].name,'原图')
   const hashFor = id => hashes.filter(([k])=>k===id).map(([,hash])=>hash)
+  for (const [id,field] of [['fine-bad-last','operations[1].dynamics.min_width_px'],
+    ['fine-no-path','operations[1].points'],['fine-bad-mask','layers[0].mask.ops[0].points[0]']]) {
+    assert.equal(replies[id].error.field,field,id)
+    assert.ok(!candidates.some(c=>c.id===id))
+  }
+  assert.equal(replies['fine-bad-mask'].error.code,'paint_pressure')
+  assert.equal(replies['fine-group'].result.operations.length,1)
+  assert.equal(hashFor('fine').length,2)
+  assert.equal(hashFor('dense').length,2)
+  assert.deepEqual(hashFor('fine-anchored'),hashFor('fine'))
+  assert.deepEqual(hashFor('fine-direct'),hashFor('fine'))
+  assert.notDeepEqual(hashFor('fine-soft'),hashFor('fine'))
+  assert.deepEqual(hashFor('fine-soft-direct'),hashFor('fine-soft'))
+  assert.deepEqual(hashFor('fine-soft-context'),hashFor('fine-soft'))
+  assert.deepEqual(hashFor('fine-soft-override'),hashFor('fine'))
+  assert.deepEqual(hashFor('fine-end-zero'),hashFor('fine'))
+  assert.deepEqual(hashFor('fine-repaint'),hashFor('fine'))
+  assert.deepEqual(hashFor('fine-radius'),hashFor('pixelref'))
+  assert.deepEqual(hashFor('fine-limited'),hashFor('fine-direct-limited'))
   assert.ok(hashFor('anchored').length)
   assert.deepEqual(hashFor('anchored'),hashFor('pixelref'))
   assert.deepEqual(replies.anchored.result.layers[0].pixel_bounds,replies.pixelref.result.layers[0].pixel_bounds)
@@ -280,7 +364,7 @@ try {
     assert.deepEqual(actual,expected,id+' bytes')
   }
   const beforePreview = candidates.length
-  const redraw = await page.evaluate(async ({paint,glow,image,anchored,manifests})=>{
+  const redraw = await page.evaluate(async ({paint,glow,image,anchored,manifests,dense,fineMixed,fineAnchored,fineMask})=>{
     const {repaint,renderRepaintPreview}=await import('/src/creative-image/host/repaint.ts')
     const {openImageDocument}=await import('/src/creative-image/session.ts')
     const {ImageCompositor}=await import('/src/creative-image/engine/compositor.ts')
@@ -357,16 +441,62 @@ try {
         throw Error('unexpected delegated coverage')
       const anchoredAgain=await run([{...anchored,face:'image',layer_id:'photo',output_key:'default',
         output_group_id:'anchored',clean:true,canvas:image.canvas,base}],1,'single')
+      const replay = source => run([{...single,...source,coverage_root_id:undefined}],1,'single')
+      const fineAgain = await replay(fineAnchored)
+      const masked = {...fineMask,layer_id:'photo',output_group_id:'masked',output_key:'fine',
+        outputs:[{key:'fine',layer_id:'photo',mask:true}],canvas:image.canvas,clean:true}
+      const finePair = [{...masked,face:'image',base},{...masked,face:'mask',base:{...base,default:0}}]
+      const maskedAgain = await run(finePair,1,'group')
+      const {drawingInput}=await import('/src/creative-image/host/codePainting.ts')
+      for (const patch of [{version:4},{brush_features:[]},{brush_features:['unsupported']},
+        {brush_features:undefined},{brushes:paint.brushes},{layout:null}]) {
+        let rejected = false
+        try { drawingInput({...fineAnchored,...patch},image.canvas) } catch { rejected = true }
+        if (!rejected) throw Error('accepted an unsupported program source')
+      }
+      const {BrushEngine,BrushStroke}=await import('/src/creative-image/engine/brush.ts')
+      const read = BrushStroke.prototype.read
+      let batchReads = 0
+      try {
+        BrushStroke.prototype.read = function (...args) {
+          batchReads++
+          return read.apply(this,args)
+        }
+        await replay(dense)
+        if (batchReads !== 2) throw Error('expected one read per dense tile, saw '+batchReads)
+      } finally { BrushStroke.prototype.read = read }
+      const batch = BrushEngine.prototype.batch
+      // A deliberately slow reference reads RGBA8 after every stroke, including
+      // each shifted and overlapping line. Compare complete per-tile raw hashes.
+      const sequential = []
+      let reads = 0
+      try {
+        BrushEngine.prototype.batch = async function (tile, steps, ready) {
+          let pixels = tile.pixels
+          for (const step of steps) {
+            pixels = await batch.call(this,{...tile,pixels},[step],ready)
+            reads++
+          }
+          return pixels
+        }
+        sequential.push((await replay(dense)).hashes)
+        if (reads !== 292*2) throw Error('expected all 292 lines in both blocks, saw '+reads)
+        sequential.push((await replay(fineMixed)).hashes)
+        sequential.push((await run(finePair,1,'group')).hashes)
+      } finally { BrushEngine.prototype.batch = batch }
       const changed=await run([single],0.4,'single')
       const restored=await run([single],1,'single')
       const layers=await run(pair,1,'group')
       pair[1].clean=false
       let protectedMask=false
       try { await run(pair,1,'group') } catch { protectedMask=true }
-      return {anchoredAgain,changed,restored,layers,protectedMask,copy:await run(pair,1,'copy')}
+      return {fineAgain,maskedAgain,sequential,anchoredAgain,changed,restored,layers,protectedMask,copy:await run(pair,1,'copy')}
     } finally {gpu.dispose();releaseSharedImageGpuDevice(shared)}
-  },{paint,glow,image,anchored,manifests})
+  },{paint,glow,image,anchored,manifests,dense,fineMixed,fineAnchored,fineMask})
   const published = id=>candidates.filter(c=>c.id===id).map(c=>c.put.map(t=>t.tile_id))
+  assert.deepEqual(redraw.fineAgain.hashes,published('fine'))
+  assert.deepEqual(redraw.maskedAgain.hashes,published('fine-mask'))
+  assert.deepEqual(redraw.sequential,[published('dense'),published('fine-mixed'),published('fine-mask')])
   assert.deepEqual(published('repaint'),published('paint'))
   assert.deepEqual(Object.keys(replies.repaint.result.faces[0]).sort(),['face','id','manifest_root_id','pixel_bounds'])
   assert.notDeepEqual(redraw.changed.hashes,redraw.restored.hashes)

@@ -208,3 +208,41 @@ test('回放时旧图层或蒙版已删除，保留工具和限定选区，允�
     ctx.close()
   }
 })
+
+test('精细画擦保留程序零压和省略压力，按笔冻结轨迹，不污染下一笔和旧任务', () => {
+  const ctx = new RunEditContext(scope, { writable: true })
+  const tip = { ...defaultBrush('brush'), pressureSize: true, size: 40 }
+  const path = [{ x: 1, y: 2, time: 5, pressure: 0.5 }, { x: 8, y: 2, time: 5, pressure: 0 }]
+  const legacy = ctx.update(ctx.token, doc, { ids: ['skin'], tool: 'brush', brush: tip })
+  assert.equal(ctx.stroke(legacy, doc, path).points.at(-1)?.pressure, 0.5)
+  tip.preset.version = 2
+  const fine = ctx.update(ctx.token, doc, { brush: tip })
+  const profile = { start_px: 8, width: [[0, 0], [0.4, 100], [1, 0]] as [number, number][] }
+  const step = ctx.stroke(fine, doc, [...path, { x: 9, y: 2, time: 7 }], profile)
+  assert.deepEqual(step.points.map(p => p.pressure), [0.5, 0, 1])
+  profile.width[1]![1] = 2
+  assert.equal(step.options.settings.dynamics?.width?.[1]?.[1], 100)
+  assert.equal(ctx.stroke(fine, doc, path).options.settings.dynamics, undefined)
+  assert.equal(ctx.stroke(fine, doc, path).options.settings.size, 40)
+  assert.throws(() => ctx.stroke(fine, doc, [{ ...path[0]!, pressure: -0.5 }]))
+  assert.throws(() => ctx.stroke(fine, doc, [path[0]!, { ...path[1]!, time: 4 }]))
+  assert.throws(() => ctx.stroke(fine, doc, [{ ...path[0]!, x: Infinity }]))
+  ctx.close()
+})
+
+test('同面连续画擦只冻结一次选区，后续笔仍检查目标和锁', () => {
+  const coverage = applySelection(null, canvas, { type: 'all' })
+  const shared = new SharedSelection({ ...scope, revision: '1', layerID: 'skin', face: 'image',
+    canvasID: 'canvas', nodeID: 'node', sessionID: 'sender' }, doc, coverage, 'limited')
+  const ctx = new RunEditContext(scope, { writable: true, shared })
+  const samples = [{ x: 4, y: 5, pressure: 1, time: 0 }]
+  const token = ctx.update(ctx.token, doc, { tool: 'brush', ids: ['skin'] })
+  const selections = new WeakMap<Selection, Selection>()
+  const first = ctx.stroke(token, doc, samples, undefined, selections)
+  assert.deepEqual(first.selection, coverage)
+  assert.notEqual(first.selection, coverage)
+  for (let i = 1; i < 40; i++) assert.equal(ctx.stroke(token, doc, samples, undefined, selections).selection, first.selection)
+  const locked = { ...doc, layers: [{ ...base, locked_pixels: true }] }
+  assert.throws(() => ctx.stroke(token, locked, samples, undefined, selections))
+  ctx.close()
+})

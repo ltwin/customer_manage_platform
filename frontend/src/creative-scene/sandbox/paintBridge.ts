@@ -28,8 +28,8 @@ export function servePaint(request: unknown, port: MessagePort) {
       if (data === 'syntax' || data === 'runtime' || data === 'limit' || data === 'invalid') {
         return finish({ ...identity, error: data })
       }
-      if (isPaintDiagnostic(data)) return finish({ ...identity, ...data })
-      validatePaintOutput(data, input)
+      if (isPaintDiagnostic(data, version)) return finish({ ...identity, ...data })
+      validatePaintOutput(data, input, version)
       finish({ ...identity, output: data })
     } catch (err) {
       finish({ ...identity, ...(err instanceof PaintFailure ? err.diagnostic() : { error: 'invalid' as const }) })
@@ -40,5 +40,5 @@ export function servePaint(request: unknown, port: MessagePort) {
     finish({ ...identity, error: 'runtime' })
   }
   worker.onmessageerror = () => finish({ ...identity, error: 'invalid' })
-  worker.postMessage(input)
+  worker.postMessage({ version, input })
 }

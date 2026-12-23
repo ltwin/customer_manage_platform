@@ -1,3 +1,4 @@
+import { PaintBudget } from '../../creative-scene/sandbox/paintBudget.ts'
 import { compilePainting } from '../../creative-scene/sandbox/paintHost.ts'
 import { batchGetImageManifests, generateLayerID, readPaintSource, type ImageState, type PaintSource } from '../api.ts'
 import { applyImageOps, type ImageOperation } from '../state/apply.ts'
@@ -94,7 +95,7 @@ async function repaintFace(r: PaintSurface, s: PaintSource, output: ReturnType<t
     layer.manifest_root_id = base.manifest_root_id
     layer.pixel_bounds = base.pixel_bounds
   }
-  const result = await paintRaster(r, layer, mask, mask ? output.mask!.ops : output.ops, clip)
+  const result = await paintRaster(r, layer, mask, mask ? output.mask!.ops : output.ops, output.prefix, clip)
   check(!result || result.op === 'set_layer_pixels' || result.op === 'set_mask_pixels')
   const origin = { x: base.x, y: base.y, default: base.default }
   return {
@@ -151,8 +152,9 @@ async function renderFaces(args: RepaintRequest, session: PaintSurface['session'
   await ready()
   const first = sources[0]
   check(first)
-  const input = drawingInput({ ...first, params }, first.canvas)
-  const layers = outputs(await compilePainting(input, signal))
+  const { isolated, protocol } = drawingInput({ ...first, params }, first.canvas)
+  for (const s of sources.slice(1)) drawingInput({ ...s, params }, s.canvas)
+  const layers = outputs(await compilePainting(isolated, signal, protocol))
   validateTargets(args, layers)
   const ids = sources.flatMap(s => [s.base.manifest_root_id, s.coverage_root_id].filter((v): v is string => !!v))
   const manifests = await batchGetImageManifests(ids, signal)
@@ -166,7 +168,8 @@ async function renderFaces(args: RepaintRequest, session: PaintSurface['session'
   const clip = mode === 'copy' && !sameSize(first.canvas, state.canvas) ? state.canvas : undefined
   const coverage = first.coverage_root_id ? await loadCoverage({ ...args, ready, canvas: first.canvas },
     manifests[first.coverage_root_id]) : null
-  const r = { ...args, canvas, session, brushes: input.brushes, selection: coverage, ready }
+  const r = { ...args, canvas, session, brushes: isolated.brushes, selection: coverage, ready,
+    budget: protocol === 2 ? new PaintBudget(canvas) : undefined }
   const ops: ImageOperation[] = []
   const copies = new Map<string, string>()
   for (const s of sources) {
@@ -194,6 +197,10 @@ export async function repaintJob(r: Render) {
       return readPaintSource(r.job.document_id, r.job.revision, str(t.id), face(t.face), r.signal)
     })))
   }
+  // An old lease must never acquire a newer interpreter through a source read.
+  const features = r.job.input.brush_features
+  check(features === undefined || (Array.isArray(features) && features.length === 1 && features[0] === 'fine-v1'))
+  check(sources.every(s => (s.version === 3) === (features !== undefined)))
   const values = Object.fromEntries(Object.entries(object(params)).map(([name, value]) => [name, num(value)]))
   const ops = await renderFaces({ ...r, mode, sources, params: values }, r.session, r.ready,
     (id, manifest) => { r.session.manifests.set(id, manifest) })

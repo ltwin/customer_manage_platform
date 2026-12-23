@@ -186,3 +186,57 @@ func TestPagePaintLayout(t *testing.T) {
 		}
 	}
 }
+
+func TestPagePaintFrozenVersions(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0))
+	// The module text never selects the environment. Both environments may
+	// contain the string width_px and the same legacy radius command.
+	const module = `{"document_id":"cwdoc_a","based_on_revision":"3","params_schema":{},"params":{},"code":"export default () => [] // width_px","seed":1`
+	for _, tc := range []struct {
+		fine, positioned bool
+		version          int
+	}{
+		{false, false, 1}, {false, true, 2}, {true, false, 3}, {true, true, 3},
+	} {
+		p.FineBrush = tc.fine
+		args := module
+		if tc.positioned {
+			args += `,"coordinate_space":"normalized"`
+		}
+		p.Raw = []byte(args + "}")
+		plan, err := preparePaint(p)
+		var in paintInput
+		if err != nil || json.Unmarshal(plan.Input, &in) != nil || !in.supported() || in.Version != tc.version || (in.Layout != nil) != tc.positioned || plan.RequiresPositioning != tc.positioned {
+			t.Fatalf("wrong environment %+v: %s %v", tc, plan.Input, err)
+		}
+		if !slices.Equal(plan.BrushFeatures, in.BrushFeatures) || in.canRender(nil) == tc.fine || !in.canRender([]string{"fine-v1"}) {
+			t.Fatal("wrong capabilities", tc, plan.BrushFeatures, string(plan.Input))
+		}
+		for _, wrong := range []int{0, 4} {
+			bad := in
+			bad.Version = wrong
+			if bad.canRender([]string{"fine-v1"}) {
+				t.Fatal("unknown source", wrong)
+			}
+		}
+		if tc.fine {
+			for _, badFeatures := range [][]string{nil, {}, {"next"}, {"fine-v1", "fine-v1"}} {
+				bad := in
+				bad.BrushFeatures = badFeatures
+				if bad.supported() {
+					t.Fatal("invalid capabilities", badFeatures)
+				}
+			}
+			in.Brushes[0].Version = 1
+			if in.supported() {
+				t.Fatal("wrong frozen tip")
+			}
+		}
+	}
+	for _, field := range []string{`"version":3`, `"brush_features":["fine-v1"]`, `"source_id":"fake"`, `"rng_version":1`} {
+		p.Raw = []byte(module + "," + field + "}")
+		if _, err := parsePaint(p); err == nil {
+			t.Fatal("accepted model supplied environment", field)
+		}
+	}
+}

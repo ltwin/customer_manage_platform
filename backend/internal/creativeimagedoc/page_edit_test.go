@@ -274,6 +274,35 @@ func TestPageEditVerifiedSelection(t *testing.T) {
 	verify(77, 34, false)
 	verify(77, 0, false)
 	verify(255, 33, false)
+
+	// Two individually allowed soft edits cannot accumulate past the frozen
+	// ceiling. Check the committed result once, including omitted old tiles.
+	p.FineBrush = true
+	plan, err = pagePlanFor(t, p, `{"op":"select","shape":"none"},{"op":"brush","id":"@a","points":[{"x":16,"y":10}]},{"op":"erase","id":"@a","points":[{"x":16,"y":10}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify(180, 33, true)
+	verify(200, 33, false)
+	verify(180, 0, false)
+
+	a.Mask = &LayerMask{Enabled: true, Default: "black", Density: 1, Root: root("r8", 66, 33)}
+	p.Base = pageFixture(t, a).Base
+	p.Selection.Face = "mask"
+	plan, err = pagePlanFor(t, p, `{"op":"brush","id":"@a","face":"mask","points":[{"x":3,"y":5}]},{"op":"erase","id":"@a","face":"mask","points":[{"x":5,"y":10}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		left, right byte
+		valid       bool
+	}{{193, 33, true}, {194, 33, false}, {100, 34, false}} {
+		cmd := agentCommand{"op": "set_mask_pixels", "id": a.ID, "manifest_root_id": root("r8", test.left, test.right)}
+		b, _ := json.Marshal(agentCommand{"operations": []agentCommand{cmd}})
+		if err := r.service.VerifyPageEdit(ctx, r.scope, p, plan, b); (err == nil) != test.valid {
+			t.Fatal(test, err)
+		}
+	}
 }
 
 func TestPageEditPlacementAndCrop(t *testing.T) {
@@ -431,6 +460,190 @@ func TestAgentStrokeFieldFeedback(t *testing.T) {
 		data := renderFailure("paint_image", &PageFailure{Code: "paint_" + code, Field: "ops[0]"})
 		if data["code"] != "paint_"+code || data["field"] != "ops[0]" || !strings.Contains(data["hint"].(string), "没有写入") {
 			t.Fatal(data)
+		}
+	}
+}
+
+func TestPageEditStrokeGroups(t *testing.T) {
+	a := pageLayer(testAgentA, 0)
+	a.Mask = &LayerMask{Enabled: true, Default: "white", Density: 1}
+	p := pageFixture(t, a, pageLayer(testAgentB, 1))
+	const paint = `{"op":"brush","id":"@a","points":[{"x":20,"y":10}]}`
+	const erase = `{"op":"erase","id":"@a","face":"image","samples":[{"x":20,"y":10,"pressure":0}]}`
+	const mask = `{"op":"brush","id":"@a","face":"mask","points":[{"x":20,"y":14}]}`
+	const other = `{"op":"brush","id":"@b","points":[{"x":30,"y":10}]}`
+	if _, err := pagePlanFor(t, p, paint+","+erase); !errors.Is(err, creativeops.ErrValidation) {
+		t.Fatal("frozen v1 accepted grouped strokes", err)
+	}
+	old, err := pagePlanFor(t, p, paint)
+	if err != nil || bytes.Contains(old.Input, []byte("brush_features")) || bytes.Contains(old.Input, []byte("stroke_groups")) {
+		t.Fatal("changed legacy plan", string(old.Input), err)
+	}
+	p.FineBrush = true
+	for _, gap := range []string{
+		`{"op":"sample","id":"@a","x":3,"y":5}`, `{"op":"select","shape":"none"}`,
+		`{"op":"set_context","foreground":"#ff0000"}`, `{"op":"load_mask","id":"@a"}`, mask, other,
+	} {
+		_, err := pagePlanFor(t, p, strings.Join([]string{paint, gap, erase}, ","))
+		var field *creativeops.FieldError
+		if !errors.As(err, &field) || field.Field() != "operations[2].face" {
+			t.Fatal("unsafe grouping", gap, err)
+		}
+	}
+	plan, err := pagePlanFor(t, p, strings.Join([]string{paint, erase, paint, mask, mask, other}, ","))
+	var input pageEditInput
+	if err != nil || json.Unmarshal(plan.Input, &input) != nil || len(input.Operations) != 6 ||
+		!slices.Equal(plan.BrushFeatures, []string{"fine-v1"}) || !slices.Equal(input.BrushFeatures, plan.BrushFeatures) ||
+		!slices.Equal(input.StrokeGroups, []strokeGroup{{0, 2}, {3, 4}}) {
+		t.Fatalf("plan=%s err=%v", plan.Input, err)
+	}
+	image := `{"op":"set_layer_pixels","id":"@a","manifest_root_id":"m2_` + strings.Repeat("9", 64) + `","pixel_bounds":{"x":0,"y":0,"width":6,"height":2}}`
+	alpha := `{"op":"set_mask_pixels","id":"@a","manifest_root_id":"m2_` + strings.Repeat("8", 64) + `"}`
+	second := strings.Replace(image, "@a", "@b", 1)
+	compile := func(ops ...string) (agentBatch, error) {
+		r := pageEditResult{Ops: agentTestInputs(t, strings.Join(ops, ","))}
+		return r.compile(t.Context(), store.TxAccountScope{}, p, plan, input)
+	}
+	if batch, err := compile(image, alpha, second); err != nil || len(batch.Ops) != 3 {
+		t.Fatal("valid image and mask", batch, err)
+	}
+	for _, ops := range [][]string{{image, second}, {alpha, image, second}, {image, image, second}, {image, alpha, second, second}} {
+		if _, err := compile(ops...); !errors.Is(err, creativeops.ErrValidation) {
+			t.Fatal(ops, err)
+		}
+		result, _ := json.Marshal(pageEditResult{Ops: agentTestInputs(t, strings.Join(ops, ","))})
+		if err := (TileUploads{}).VerifyPageEdit(t.Context(), store.AccountScope{}, p, plan, result); !errors.Is(err, creativeops.ErrValidation) {
+			t.Fatal("unmatched candidates reached tile verification", ops, err)
+		}
+	}
+	// A cancelled group still consumes its planned slot. It is removed only
+	// after matching, without dirtying the existing mask or dropping other edits.
+	noop := `{"op":"set_mask_pixels","id":"@a","manifest_root_id":""}`
+	if batch, err := compile(image, noop, second); err != nil || len(batch.Ops) != 2 {
+		t.Fatal("cancelled group", batch, err)
+	}
+	for _, groups := range [][]strokeGroup{nil, {{0, 3}}, {{0, 2}, {2, 4}}, {{-1, 2}}, {{3, 4}, {0, 2}}} {
+		input.StrokeGroups = groups
+		if _, err := compile(image, alpha, second); !errors.Is(err, creativeops.ErrValidation) {
+			t.Fatal("accepted corrupt mapping", groups, err)
+		}
+	}
+}
+
+func TestPageEditFineNewLayer(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0))
+	p.FineBrush = true
+	const raw = `{"op":"add_layers","layers":[{"kind":"pixel","key":"ink","name":"笔迹"}]},
+	{"op":"brush","id":"$ink","points":[{"x":1,"y":4}]},
+	{"op":"erase","id":"$ink","points":[{"x":1,"y":4}]}`
+	plan, err := pagePlanFor(t, p, raw)
+	var input pageEditInput
+	if err != nil || json.Unmarshal(plan.Input, &input) != nil || !slices.Equal(input.StrokeGroups, []strokeGroup{{1, 2}}) {
+		t.Fatal(string(plan.Input), err)
+	}
+	var add pageAdd
+	if err := json.Unmarshal(input.Operations[0], &add); err != nil {
+		t.Fatal(err)
+	}
+	create, _ := json.Marshal(agentCommand{"op": "add_layers", "layers": add.Layers})
+	for _, changed := range []bool{true, false} {
+		root, box := "", Bounds{}
+		if changed {
+			root, box = "m2_"+strings.Repeat("6", 64), Bounds{Width: 15, Height: 20}
+		}
+		pixels, _ := json.Marshal(agentCommand{"op": "set_layer_pixels", "id": add.Layers[0].ID, "manifest_root_id": root, "pixel_bounds": box})
+		r := pageEditResult{Ops: []json.RawMessage{create, pixels}}
+		b, err := r.compile(t.Context(), store.TxAccountScope{}, p, plan, input)
+		if err != nil || changed && (len(b.Ops) != 1 || !bytes.Contains(b.Ops[0], []byte(root))) || !changed && len(b.Ops) != 0 {
+			t.Fatalf("changed=%v commands=%s err=%v", changed, b.Ops, err)
+		}
+	}
+}
+
+func TestPageEditFineDynamics(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0))
+	const start = `{"op":"set_context","tool":"brush","brush":{"size":8,"opacity":70,"preset":{"id":"round-hard","version":2}}}`
+	const pen = `{"op":"brush","id":"@a","samples":[{"x":4,"y":5},{"x":8,"y":9,"pressure":0}],"dynamics":`
+	const profile = `{"min_width_px":8,"start_px":0,"end_px":5,"width":[[0,0],[0.5,5000],[1,0]],"opacity":[[0,0.7],[1,0]]}`
+	for _, raw := range []string{start, pen + profile + "}"} {
+		if _, err := pagePlanFor(t, p, raw); !errors.Is(err, creativeops.ErrValidation) {
+			t.Fatal("old registry accepted fine expressions", raw, err)
+		}
+	}
+	p.FineBrush = true
+	for _, tc := range []struct{ args, field string }{
+		{profile, ""}, {`{"min_width_px":9}`, ".min_width_px"}, {`{"start_px":-1}`, ".start_px"},
+		{`{"end_px":null}`, ".end_px"}, {`{"pressure_size":true}`, "!"}, {`null`, "!"},
+		{`{"width":[]}`, ".width"}, {`{"width":[[0,1],[0,2]]}`, ".width"},
+		{`{"width":[[0,null]]}`, ".width"}, {`{"width":[[0,2,1]]}`, ".width"},
+		{`{"width":[[0,5001]]}`, ".width"}, {`{"opacity":[[0,0.71]]}`, ".opacity"},
+		{`{"opacity":[[1.5,0.1]]}`, ".opacity"},
+	} {
+		_, err := pagePlanFor(t, p, start+","+pen+profile+"},"+pen+tc.args+"}")
+		if tc.field == "" {
+			if err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		var field *creativeops.FieldError
+		if !errors.As(err, &field) || field.Field() != "operations[2].dynamics"+strings.TrimSuffix(tc.field, "!") {
+			t.Fatal(tc, err)
+		}
+	}
+	compiler, _ := newPageCompiler(p)
+	in := pageEditInput{History: agentTestInputs(t, start)}
+	plan, err := compiler.preparePageOps(t.Context(), store.TxAccountScope{}, p, in, agentTestInputs(t, `{"op":"sample","x":1,"y":1}`))
+	if err != nil || !slices.Equal(plan.BrushFeatures, []string{"fine-v1"}) {
+		t.Fatal("lost fine history", string(plan.Input), err)
+	}
+}
+
+func TestFineMixedAdditionSurvivesCancellation(t *testing.T) {
+	l := pageLayer(testAgentA, 0)
+	p := pageFixture(t, l)
+	p.FineBrush = true
+	for _, target := range []string{"@a", "$ink"} {
+		const layers = `{"op":"add_layers","layers":[{"kind":"pixel","key":"ink","name":"笔迹"},{"kind":"adjustment","name":"反相","adjustment":{"type":"invert","version":1,"settings":{}}}]},`
+		plan, err := pagePlanFor(t, p, layers+`{"op":"brush","id":"`+target+`","points":[{"x":2,"y":4}],"settings":{"opacity":0}}`)
+		var input pageEditInput
+		if err != nil || json.Unmarshal(plan.Input, &input) != nil {
+			t.Fatal(err)
+		}
+		var add pageAdd
+		if err := json.Unmarshal(input.Operations[0], &add); err != nil {
+			t.Fatal(err)
+		}
+		create, _ := json.Marshal(agentCommand{"op": "add_layers", "layers": add.Layers})
+		base, want := l, 2
+		if target == "$ink" {
+			base, want = add.Layers[0], 1
+		}
+		pixels, _ := json.Marshal(agentCommand{"op": "set_layer_pixels", "id": base.ID, "manifest_root_id": base.Root, "pixel_bounds": base.Bounds})
+		r := pageEditResult{Ops: []json.RawMessage{create, pixels}}
+		b, err := r.compile(t.Context(), store.TxAccountScope{}, p, plan, input)
+		var saved pageAdd
+		if err != nil || len(b.Ops) != 1 || json.Unmarshal(b.Ops[0], &saved) != nil || len(saved.Layers) != want ||
+			saved.Layers[want-1].ID != add.Layers[1].ID || saved.Layers[want-1].Kind != "adjustment" {
+			t.Fatalf("target %s lost independent layers %s: %v", target, b.Ops, err)
+		}
+	}
+}
+
+func TestFineContextPresetByTool(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0))
+	p.FineBrush = true
+	for _, tool := range []string{"brush", "eraser", "dodge", "burn"} {
+		set := `{"op":"set_context","tool":"` + tool + `"}`
+		for _, version := range []string{"1", "2"} {
+			brush := `"brush":{"preset":{"id":"round-hard","version":` + version + `}}`
+			for _, raw := range []string{set + "," + `{"op":"set_context",` + brush + `}`, strings.TrimSuffix(set, "}") + "," + brush + "}"} {
+				_, err := pagePlanFor(t, p, raw)
+				want := (tool == "brush" || tool == "eraser") == (version == "2")
+				if (err == nil) != want {
+					t.Errorf("context %s valid=%v got %v", raw, want, err)
+				}
+			}
 		}
 	}
 }

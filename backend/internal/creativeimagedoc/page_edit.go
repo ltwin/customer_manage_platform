@@ -15,14 +15,38 @@ import (
 // Only context operations survive a tool call. Replay them over a clean
 // editor so undo/redo stays private even if another browser takes the lease.
 type pageEditInput struct {
-	Repaint    *pageRepaint         `json:"repaint,omitempty"`
-	Context    string               `json:"context_id"`
-	Frame      int64                `json:"frame"`
-	History    []json.RawMessage    `json:"history"`
-	Operations []json.RawMessage    `json:"operations"`
-	Selection  *pageSharedSelection `json:"selection,omitempty"`
-	Reference  *pageSharedSelection `json:"reference_selection,omitempty"`
+	BrushFeatures []string             `json:"brush_features,omitempty"`
+	StrokeGroups  []strokeGroup        `json:"stroke_groups,omitempty"`
+	Repaint       *pageRepaint         `json:"repaint,omitempty"`
+	Context       string               `json:"context_id"`
+	Frame         int64                `json:"frame"`
+	History       []json.RawMessage    `json:"history"`
+	Operations    []json.RawMessage    `json:"operations"`
+	Selection     *pageSharedSelection `json:"selection,omitempty"`
+	Reference     *pageSharedSelection `json:"reference_selection,omitempty"`
 }
+
+// A group keeps the original indices even when a preceding operation produces
+// no output, or allocates several layers. Only adjacent strokes may share a slot.
+type strokeGroup struct {
+	First int `json:"first"`
+	Last  int `json:"last"`
+}
+
+func (o *pageOp) stroke() bool { return o.Op == "brush" || o.Op == "erase" }
+
+func (o *pageOp) follows(prev pageOp) bool {
+	return o.stroke() && prev.stroke() && o.ID == prev.ID && o.Face == prev.Face
+}
+
+func appendStroke(groups []strokeGroup, i int) []strokeGroup {
+	if n := len(groups); n != 0 && groups[n-1].Last == i-1 {
+		groups[n-1].Last = i
+		return groups
+	}
+	return append(groups, strokeGroup{First: i - 1, Last: i})
+}
+
 type pageSharedSelection struct {
 	ID      string `json:"input_id"`
 	Usage   string `json:"usage"`
@@ -236,6 +260,19 @@ func (c *agentCompiler) preparePageOps(ctx context.Context, tx store.TxAccountSc
 	if len(ops) == 0 {
 		return out, creativeops.ErrValidation
 	}
+	var brushes *pageBrushContext
+	if p.FineBrush {
+		brushes = newPageBrushContext()
+		for _, raw := range input.History {
+			var op pageOp
+			if json.Unmarshal(raw, &op) != nil {
+				return out, creativeops.ErrValidation
+			}
+			if err := brushes.apply(&op, raw); err != nil {
+				return out, err
+			}
+		}
+	}
 	writes := map[string]bool{}
 	var first struct{ Op string }
 	if json.Unmarshal(ops[0], &first) == nil && first.Op == "add_layers" {
@@ -247,26 +284,36 @@ func (c *agentCompiler) preparePageOps(ctx context.Context, tx store.TxAccountSc
 		writes["add_layers"] = true
 		ops = ops[1:]
 	}
+	var prev pageOp
 	for _, raw := range ops {
 		i := len(input.Operations)
 		var op pageOp
-		if err := op.parse(raw); err != nil {
+		if err := op.parseForBrush(raw, brushes); err != nil {
 			return out, pageOpError(i, err)
 		}
 		if !c.resolvePageKeys(&op) {
 			return out, invalidPageOp(i)
 		}
-		if err := c.pageOp(ctx, tx, p, &op, &out, writes); err != nil {
+		continuing := brushes != nil && op.follows(prev)
+		if err := c.pageOp(ctx, tx, p, &op, &out, writes, continuing); err != nil {
 			if errors.Is(err, creativeops.ErrValidation) {
 				return out, pageOpError(i, err)
 			}
 			return out, err
 		}
+		if continuing {
+			input.StrokeGroups = appendStroke(input.StrokeGroups, i)
+		}
+		prev = op
 		b, err := op.encode(raw)
 		if err != nil {
 			return out, err
 		}
 		input.Operations = append(input.Operations, b)
+	}
+	if brushes != nil && brushes.required {
+		out.BrushFeatures = []string{fineBrushFeature}
+		input.BrushFeatures = out.BrushFeatures
 	}
 	out.Touched = slices.Sorted(maps.Keys(c.touched))
 	slices.Sort(out.Targets)
@@ -332,7 +379,7 @@ func (c *agentCompiler) touchAll() error {
 	return nil
 }
 
-func (c *agentCompiler) pageOp(ctx context.Context, tx store.TxAccountScope, p PageRequest, o *pageOp, out *PagePlan, writes map[string]bool) error {
+func (c *agentCompiler) pageOp(ctx context.Context, tx store.TxAccountScope, p PageRequest, o *pageOp, out *PagePlan, writes map[string]bool, continuing bool) error {
 	switch o.Op {
 	case "set_context", "select", "sample", "load_mask":
 		return c.contextOp(p, o)
@@ -360,7 +407,7 @@ func (c *agentCompiler) pageOp(ctx context.Context, tx store.TxAccountScope, p P
 		return creativeops.ErrValidation
 	}
 	key := o.ID + ":" + o.Face
-	if writes[key] {
+	if writes[key] && !continuing {
 		return layerInputProblem("face", "同批重复写入同一个图层面，请拆成两批，首批成功后重新读取版本")
 	}
 	writes[key] = true

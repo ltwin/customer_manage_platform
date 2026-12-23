@@ -4,7 +4,9 @@ import { createPortal } from 'react-dom'
 import { Brush, ChevronDown, Eraser, Moon, PenTool, Pipette, Sun, X } from 'lucide-react'
 import { DarkroomSelect } from '../../creative-canvas/components/DarkroomSelect.tsx'
 import { SAMPLE_SIZES, type SampleSize } from '../state/brushSample.ts'
-import { MAX_BRUSH_DIAMETER, BRUSH_PRESETS, type BrushSettings } from '../state/brush.ts'
+import { MAX_BRUSH_DIAMETER, BRUSH_PRESETS, handTip } from '../state/brush.ts'
+import { BrushEngine } from '../engine/brush.ts'
+import { acquireSharedImageGpuDevice, releaseSharedImageGpuDevice } from '../engine/device.ts'
 import type { BrushController } from './useBrush.ts'
 
 const names = {
@@ -15,8 +17,8 @@ const names = {
 type Props = { brush: BrushController; parameterTarget?: boolean }
 type Field = keyof typeof names
 
-function NumberField({ brush, field, slider }: Props & { field: Field; slider?: boolean }) {
-  return <ValueControl label={names[field]} value={brush.tip[field]}
+function NumberField({ brush, field, slider, disabled }: Props & { field: Field; slider?: boolean; disabled?: boolean }) {
+  return <ValueControl label={names[field]} value={brush.tip[field]} disabled={disabled}
     layout={slider ? 'stack' : 'popup'} className={slider ? 'cc-brush-slider' : 'cc-image-opt-field'}
     min={field === 'size' || field === 'spacing' ? 1 : 0} max={field === 'size' ? MAX_BRUSH_DIAMETER : 100}
     unit={field === 'size' ? 'px' : '%'} onChange={n => brush.change({ [field]: Math.round(n) })} />
@@ -43,37 +45,86 @@ function Dot({ hardness }: { hardness: number }) {
   return <span className="cc-brush-dot" style={{ background: `radial-gradient(circle closest-side, currentColor ${hardness}%, transparent)` }} />
 }
 
-/** Demonstrate the selected tip without sampling or editing the document. */
-function TipPreview({ tip }: { tip: BrushSettings }) {
+/** Render a scaled specimen with the active engine, on a private transparent
+ * tile. The tip and its start/end lengths must use the same scale. */
+function TipPreview({ tip, paint }: { tip: BrushController['tip']; paint: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null)
+  const engine = useRef<BrushEngine | null>(null)
   useLayoutEffect(() => {
     const ctx = canvas.current?.getContext('2d')
     if (!ctx) return
     const { width, height } = ctx.canvas
-    ctx.clearRect(0, 0, width, height)
-    const color = getComputedStyle(ctx.canvas).color
-    const radius = Math.min(34, 4 + Math.sqrt(tip.size) * 2)
-    for (let x = 44; x <= width - 44; x += Math.max(1, radius * 2 * tip.spacing / 100)) {
-      const t = (x - 44) / (width - 88)
-      const y = height / 2 + Math.sin(2 * Math.PI * t) * 14
-      const pressure = tip.pressureSize ? 0.25 + 0.75 * Math.sin(Math.PI * t) : 1
-      const r = radius * pressure
-      const gradient = ctx.createRadialGradient(x, y, 0, x, y, r)
-      gradient.addColorStop(0, color)
-      gradient.addColorStop(tip.hardness / 100, color)
-      gradient.addColorStop(1, 'transparent')
-      ctx.globalAlpha = tip.flow / 100 * (tip.pressureOpacity ? t : 1)
-      ctx.fillStyle = gradient
-      ctx.fillRect(x - r, y - r, r * 2, r * 2)
+    let cancelled = false
+    async function draw(ctx: CanvasRenderingContext2D) {
+      const shared = acquireSharedImageGpuDevice()
+      try {
+        if (!shared.device) {
+          ctx.clearRect(0, 0, width, height)
+          return
+        }
+        if (engine.current?.device !== shared.device) engine.current = new BrushEngine(shared.device)
+        const size = Math.min(68, 8 + Math.sqrt(tip.size) * 4)
+        const scale = size / tip.size
+        const settings = handTip(tip, paint)
+        const d = settings.dynamics
+        settings.size = size
+        if (d) settings.dynamics = { min_width_px: (d.min_width_px ?? 0) * scale,
+          start_px: (d.start_px ?? 0) * scale, end_px: (d.end_px ?? 0) * scale }
+        const points = Array.from({ length: 65 }, (_, i) => {
+          const t = i / 64
+          return { x: 44 + t * (width - 88), y: height / 2 + Math.sin(2 * Math.PI * t) * 14,
+            pressure: .25 + .75 * Math.sin(Math.PI * t) }
+        })
+        const stroke = engine.current.start({ settings, tool: 'brush', color: '#ffffff', mask: false, lockAlpha: false })
+        try {
+          stroke.addTile('preview', { width, height, x: 0, y: 0, pixels: new Uint8Array(width * height * 4) })
+          stroke.draw(points, true)
+          const pixels = await stroke.read('preview')
+          if (cancelled) return
+          ctx.putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0)
+          ctx.save()
+          ctx.globalCompositeOperation = 'source-in'
+          ctx.fillStyle = getComputedStyle(ctx.canvas).color
+          ctx.fillRect(0, 0, width, height)
+          ctx.restore()
+        } finally { stroke.dispose() }
+      } finally { releaseSharedImageGpuDevice(shared) }
     }
-  }, [tip])
-  return <canvas ref={canvas} className="cc-brush-preview" aria-label="笔触预览" width={560} height={106} style={{ opacity: tip.opacity / 100 }} />
+    const frame = requestAnimationFrame(() => {
+      void draw(ctx).catch(() => { if (!cancelled) ctx.clearRect(0, 0, width, height) })
+    })
+    return () => { cancelled = true; cancelAnimationFrame(frame) }
+  }, [tip, paint])
+  return <canvas ref={canvas} className="cc-brush-preview" aria-label="笔触预览" width={560} height={106} />
+}
+
+function Taper({ brush }: Props) {
+  const { tip } = brush
+  const d = tip.dynamics
+  return (
+    <section>
+      <label className="cc-image-check">
+        <input type="checkbox" checked={!!d} onChange={brush.toggleTaper} />
+        收锋
+      </label>
+      {d && <>
+        {([['start_px', '起笔长度'], ['end_px', '收笔长度'], ['min_width_px', '最小笔径']] as const)
+          .map(([field, label]) => <ValueControl key={field} label={label} layout="stack" unit="px"
+            className="cc-brush-slider" min={0} max={field === 'min_width_px' ? tip.size : MAX_BRUSH_DIAMETER * 2}
+            sliderLimit={field === 'min_width_px' ? tip.size : Math.max(100, tip.size * 4)}
+            step={field === 'min_width_px' ? .1 : 1} value={d[field] ?? 0}
+            onChange={n => brush.change({ dynamics: { ...d, [field]: n } })} />)}
+        <span>长度为 0 时保留自然笔压，收锋只改变粗细。</span>
+      </>}
+    </section>
+  )
 }
 
 function TipPanel({ brush, panel }: Props & { panel: NonNullable<BrushController['panel']> }) {
   const popup = useRef<HTMLDivElement>(null)
   const { tip } = brush
   const paint = brush.tool === 'brush' || brush.tool === 'eraser'
+  const continuous = handTip(tip, paint).preset.version === 2 && tip.flow === 100
   useLayoutEffect(() => {
     const el = popup.current
     if (!el) return
@@ -133,13 +184,13 @@ function TipPanel({ brush, panel }: Props & { panel: NonNullable<BrushController
           <strong>笔尖设置</strong>
           <button type="button" className="btn is-icon" onClick={brush.closePanel} aria-label="关闭笔尖设置"><X size={14} /></button>
         </header>
-        <TipPreview tip={tip} />
+        <TipPreview tip={tip} paint={paint} />
         <NumberField brush={brush} field="size" slider />
         <NumberField brush={brush} field="hardness" slider />
         <section>
           <strong>常规画笔</strong>
           <div className="cc-brush-presets">
-            {BRUSH_PRESETS.map(({ id, version, label, hardness }) => (
+            {BRUSH_PRESETS.filter(t => t.version === tip.preset.version).map(({ id, version, label, hardness }) => (
               <button
                 type="button"
                 key={id + version}
@@ -153,7 +204,8 @@ function TipPanel({ brush, panel }: Props & { panel: NonNullable<BrushController
           </div>
         </section>
         <section>
-          <NumberField brush={brush} field="spacing" slider />
+          <NumberField brush={brush} field="spacing" slider disabled={continuous} />
+          {continuous && <span>满流量连续笔触无需间距。降低流量后可调。</span>}
           <div className={paint ? 'cc-brush-narrow' : undefined}>
             <NumberField brush={brush} field="smoothing" slider />
           </div>
@@ -162,6 +214,7 @@ function TipPanel({ brush, panel }: Props & { panel: NonNullable<BrushController
             {paint && <Pressure brush={brush} field="pressureOpacity" check />}
           </div>
         </section>
+        {paint && <Taper brush={brush} />}
       </div>
     </div>, panel.editor,
   )

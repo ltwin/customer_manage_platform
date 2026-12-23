@@ -9,7 +9,8 @@ export function BrushCursor({ brush, fallback }: { brush: BrushController; fallb
   if (!brush.showCursor || !cursor) return null
   const { x, y, width, height } = cursor
   const sampling = brush.dropper
-  const diameter = Math.max(1, tip.size * (tip.pressureSize ? cursor.pressure : 1)) * zoom
+  const min = tip.dynamics?.min_width_px ?? 0
+  const diameter = Math.max(1, (tip.pressureSize ? min + (tip.size - min) * cursor.pressure : tip.size) * zoom)
   const offset = Math.min(86, Math.max(16, diameter / 2 + 10))
   const left = Math.max(6, x + offset + 132 > width ? x - offset - 126 : x + offset)
   const top = Math.max(6, Math.min(height - 68, y - 30))

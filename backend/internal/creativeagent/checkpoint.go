@@ -90,6 +90,29 @@ func newRunCheckpoint(h *runtimeHandler) (*runCheckpoint, error) {
 // whether background execution or image tools were available at all.
 func (c *runCheckpoint) matchOlderRegistry(want string) error {
 	h := c.runtime
+	// Compare both earlier brush registries before trying pre-continuity
+	// definitions. A saved run must keep its original drawing semantics.
+	if h.service.imagePages != nil {
+		h.fineBrush = !h.fineBrush
+		got, err := registryDigest(h)
+		if err != nil {
+			return err
+		}
+		if got == want {
+			c.registryDigest = got
+			return nil
+		}
+		h.fineBrush, h.originalFineHints = true, true
+		got, err = registryDigest(h)
+		if err != nil {
+			return err
+		}
+		if got == want {
+			c.registryDigest = got
+			return nil
+		}
+		h.fineBrush, h.originalFineHints = false, false
+	}
 	// Pre-continuity checkpoints carry the old image tool descriptions.
 	h.preContinuity = true
 	got, err := registryDigest(h)

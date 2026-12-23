@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { PaintBudget } from '../src/creative-scene/sandbox/paintBudget.ts'
 import { isCompileRequest, readSandboxMessage } from '../src/creative-scene/sandbox/protocol.ts'
 import {
   readPaintReply, validatePaintInput, validatePaintOutput, validatePaintRequest, PaintFailure,
@@ -118,4 +119,169 @@ test('绘画超限回传具体原因，图层与蒙版合计，路径可以通�
   check([{ ...stroke, points:Array.from({length:100},(_,i)=>[i%2*1600,0,1]) }], 'stamps', 'ops[0]')
   check(Array(17).fill({...stroke,radius:2500}), 'area')
   check([{...stroke,points:Array(65536).fill([0.1111111111,0.1111111111,1])}], 'bytes')
+})
+
+const square = { width: 512, height: 512 }
+const oldLine = { ...stroke, radius: .5, points: [[32.5,128.5,1],[480.5,128.5,1]] }
+
+test('旧版 448 px 细线每根 449 枚笔印，291 根通过，第 292 根超 36 枚', () => {
+  validatePaintOutput(Array(291).fill(oldLine), square)
+  assert.equal(449 * 292 - 131072, 36)
+  assert.throws(() => validatePaintOutput(Array(292).fill(oldLine), square),
+    { reason: 'stamps', field: 'ops[291]' })
+})
+
+const fine: PaintRequest = {
+  ...request, version: 2,
+  input: { ...request.input, ...square, brushes: request.input.brushes.map(b => ({ ...b, version: 2 })) },
+}
+const line = { op: 'stroke', brush: 'hard', opacity: .9, color: 0xffffff, width_px: 1,
+  points: [[32.5,128.5],[480.5,128.5,0]] }
+const checkFine = (value: unknown, size = square) => validatePaintOutput(value, size, 2)
+
+test('受信信封决定表达版本，不能串版、静默降级或混入直接编辑字段', () => {
+  const { kind, version, instance, id } = fine
+  const reply = { kind, version, instance, id, output: [line, oldLine] }
+  validatePaintRequest(fine)
+  assert.deepEqual(readPaintReply(reply, fine), reply.output)
+  assert.throws(() => validatePaintRequest({ ...fine, input: request.input }), PaintFailure)
+  assert.throws(() => validatePaintRequest({ ...request, input: fine.input }), PaintFailure)
+  assert.throws(() => validatePaintRequest({ ...fine, version: 3 }), PaintFailure)
+  assert.throws(() => readPaintReply({ ...reply, version: 1 }, fine), PaintFailure)
+  assert.throws(() => readPaintReply({ ...reply, output: undefined, error: 'width_px' }, fine), PaintFailure)
+  assert.throws(() => validatePaintOutput([line], square), PaintFailure)
+  for (const field of ['operations[0].points','ops[1].dynamics.unknown','ops[1].dynamics.width\n','ops[12345]']) {
+    assert.throws(() => readPaintReply({ kind, version, instance, id, error: 'dynamics', field }, fine), { reason: 'invalid' })
+  }
+  assert.throws(() => readPaintReply({ kind, version: 1, instance, id, error: 'dynamics', field: 'ops[0].dynamics' }, request),
+    { reason: 'invalid' })
+})
+
+test('新版比例坐标换算不补空值，蒙版复用路径不改变原始值和沿程轨迹', () => {
+  const { kind, version, instance, id } = fine
+  const input = { ...fine.input, layout: { coordinate_space: 'normalized' as const,
+    reference_rect: { x: 30, y: 70, width: 400, height: 200 }, anchors: [] } }
+  const path = { ...line, points: [[.1,.5],[.5,.25,0]], flow: .25,
+    dynamics: { pressure_size: true, pressure_opacity: false, min_width_px: .3, start_px: 2, end_px: 10,
+      width: [[0,0],[.5,40],[1,0]], opacity: [[.25,.8],[.75,0]] } }
+  const reply = { kind, version, instance, id, output: { layers: [{ ...layer, ops: [path], mask: { default: 0, ops: [path] } }] } }
+  const output = readPaintReply(reply, { ...fine, input })
+  assert.ok(!Array.isArray(output))
+  const [parsed] = output.layers
+  assert.deepEqual(parsed.ops[0], { ...path, points: [[70,170],[230,120,0]] })
+  assert.deepEqual(parsed.mask?.ops, parsed.ops)
+  assert.deepEqual(path.points, [[.1,.5],[.5,.25,0]])
+})
+
+test('宽度、沿程和压力错误能从最后的蒙版穿过两层校验，异常正文不进入回包', () => {
+  const check = (op: unknown, reason: string, suffix: string) => {
+    const output = { layers: [{ ...layer, mask: { default: 0, ops: [oldLine,op] } }] }
+    const { kind, version, instance, id } = fine
+    const field = 'layers[0].mask.ops[1]' + suffix
+    assert.throws(() => checkFine(output), (e: unknown) => {
+      assert.ok(e instanceof PaintFailure)
+      assert.equal(e.reason, reason)
+      assert.equal(e.field, field)
+      assert.throws(() => readPaintReply({ kind, version, instance, id, ...e.diagnostic() }, fine), { reason, field })
+      return true
+    })
+  }
+  for (const width_px of [0, -1, null, undefined, Infinity, 5000.1]) check({ ...line, width_px }, 'width_px', '.width_px')
+  for (const flow of [null, NaN, 1.1, -1]) check({ ...line, flow }, 'flow', '.flow')
+  for (const dynamics of [null, { secret: true }, { constructor: 0 }, [], { width: undefined, extra: true }]) {
+    check({ ...line, dynamics }, 'dynamics', '.dynamics')
+  }
+  for (const dynamics of [
+    { width: [] }, { width: [[.5,0],[.5,1]] }, { width: [[1,0],[0,1]] }, { width: [[-1,1]] },
+    { width: [[1,5001]] }, { width: [[1,null]] }, { opacity: [[1,1]] }, { opacity: [[1,-.01]] },
+    { min_width_px: 1.01 }, { pressure_size: 1 }, { pressure_opacity: null }, { start_px: NaN }, { end_px: -1 },
+  ]) check({ ...line, dynamics }, 'dynamics', '.dynamics.' + Object.keys(dynamics)[0])
+  check({ ...line, points: [[0,2,1.1]] }, 'pressure', '.points[0]')
+  check({ ...line, points: [[0,2,null]] }, 'pressure', '.points[0]')
+  check({ ...line, points: [[0,2,0,1]] }, 'coordinates', '.points[0]')
+  check({ ...line, color: 255 }, 'color', '.color')
+  for (const invalid of [{ ...line, radius: 1 }, { ...oldLine, flow: 1 }, { ...oldLine, dynamics: {} },
+    { ...oldLine, points: [[1,2]] }, { ...line, points: [] }, { ...line, unexpected: 'hidden' }]) {
+    assert.throws(() => checkFine([invalid]), PaintFailure)
+  }
+})
+
+test('新表达按文档弧长计量，跨层、蒙版、旧半径与沿程参数不能拆开预算', () => {
+  checkFine(Array(292).fill(line))
+  assert.throws(() => checkFine(Array(292).fill(oldLine)), { reason: 'stamps', field: 'ops[291]' })
+  const exact = { ...line, points: Array.from({length:513}, (_,i) => [512*(i%2), 0]) }
+  checkFine([exact])
+  assert.throws(() => checkFine({ layers: [{ ...layer, ops: [exact], mask: { default: 0, ops: [line] } }] }),
+    { reason: 'length', field: 'layers[0].mask.ops[0]' })
+  const dots = { ...line, points: Array(65534).fill([0,0]), dynamics: { width: [[0,1],[1,0]] } }
+  checkFine([dots])
+  assert.throws(() => checkFine([dots,oldLine]), { reason: 'points', field: 'ops[1]' })
+  const heavy = { ...line, points: Array(1000).fill([1,1]) }
+  assert.throws(() => checkFine([...Array(291).fill(oldLine), heavy]), { reason: 'segments', field: 'ops[291]' })
+  const tiny = { width: 20, height: 20 }
+  assert.throws(() => checkFine(Array(17).fill({ ...line, points: [[1,2]], dynamics: { width: [[0,5000]] } }), tiny),
+    { reason: 'area', field: 'ops[16]' })
+  assert.throws(() => checkFine({ layers: [layer, { ...layer, key: 'second' }] }, { width: 10240, height: 10240 }),
+    { reason: 'memory', field: 'layers[1].ops[0]' })
+})
+
+test('精细线段与旧笔印、跨块次数都卡在恰好通过和再加一项', () => {
+  const dot = { ...line, points: [[512,512]] }
+  // 291 * 449 + 413 = 131072. Even near-zero segments must be bounded.
+  const tiny = { ...line, points: Array.from({length:414}, (_,i) => [i/100,0]) }
+  const mixed = [...Array(291).fill(oldLine), tiny]
+  checkFine(mixed)
+  assert.throws(() => checkFine([...mixed,dot]), { reason: 'segments', field: 'ops[292]' })
+  // 4094 four-block dots, one six-block line and a final two- or three-block line.
+  const size = { width: 1536, height: 1024 }
+  const near = [...Array(4094).fill(dot), { ...line, points: [[512,512],[1024,512]] }]
+  checkFine([...near, { ...line, points: [[512,100]] }], size)
+  assert.throws(() => checkFine([...near, { ...line, points: [[512,100],[1024,100]] }], size),
+    { reason: 'tiles', field: 'ops[4095]' })
+})
+
+test('局部定位按参考区域像素计入全局长度，超过 1 px 在宿主拒绝', () => {
+  const { kind, version, instance, id } = fine
+  const input = { ...fine.input, layout: { coordinate_space: 'normalized' as const,
+    reference_rect: { x: 0, y: 40, width: 512, height: 100 }, anchors: [] } }
+  const points = Array.from({length:513}, (_,i) => [i%2,.5])
+  const reply = {kind,version,instance,id,output:[{ ...line, points }]}
+  const result = readPaintReply(reply, { ...fine, input })
+  assert.ok(Array.isArray(result) && result[0].op === 'stroke')
+  assert.deepEqual(result[0].points[1],[512,90])
+  points.push([1/512,.5])
+  assert.throws(() => readPaintReply(reply, { ...fine, input }), {reason:'length',field:'ops[0]'})
+})
+
+test('多层输出超过 1 MiB 时按 UTF-8 大小定位到对应蒙版的指令', () => {
+  const large = { ...line, points: Array(25000).fill([.123456789123456,.123456789123456]) }
+  const extra = { ...line, points: large.points.slice(0,7000) }
+  const output = { layers: [{ ...layer, name:'图'.repeat(200), ops:[large], mask:{default:0,ops:[extra]} }] }
+  assert.throws(() => checkFine(output), {reason:'bytes',field:'layers[0].mask.ops[0]'})
+})
+
+test('暂存加单块工作内存达到 512 MiB 时允许，增加一字节即拒绝', () => {
+  const budget = new PaintBudget(square)
+  const tile = 512 * 512 * 24 + 32 * 1024
+  budget.reserve(512 * 1024 * 1024 - tile, 'ops[0]')
+  assert.throws(() => budget.reserve(1, 'ops[1]'), { reason: 'memory', field: 'ops[1]' })
+})
+
+test('极短折返也计入实际重复调度，显式窄轨迹不按未使用的宽笔尖拒绝', () => {
+  const size = { width: 8192, height: 8192 }
+  const stroke = { ...line, width_px: 5000, points: Array.from({length:8000},(_,i)=>[4096+(i%2)*.01,4096]) }
+  assert.throws(() => checkFine([stroke], size), {reason:'tiles',field:'ops[0]'})
+  checkFine([{ ...stroke, dynamics:{width:[[0,.5],[1,.5]]} }], size)
+})
+
+test('8K 稀疏笔迹按分段经过的块和每面驻留块计费，保留密集绘制上限', () => {
+  const size = { width:8192, height:8192 }
+  const dots = [2,8188].map(x=>({...line,points:[[x,x]]}))
+  checkFine({layers:['one','two'].map(key=>({...layer,key,ops:dots}))},size)
+  const diagonal = Array.from({length:2050},(_,i)=>{
+    const x=1+i*8190/2049
+    return [x,x]
+  })
+  checkFine([{...line,width_px:2,points:diagonal}],size)
+  assert.throws(()=>checkFine({layers:['a','b'].map(key=>({...layer,key,ops:[fill]}))}, size),{reason:'memory'})
 })

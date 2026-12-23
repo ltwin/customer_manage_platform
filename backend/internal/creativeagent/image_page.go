@@ -41,7 +41,7 @@ func dispatchPage(ctx context.Context, h *runtimeHandler, kind string, step crea
 		if err = h.service.admitPageInTx(ctx, tx, h.held, consent, kind); err != nil {
 			return err
 		}
-		r, err = creativeimagedoc.EnqueuePageInTx(ctx, tx, step, kind, []byte(raw))
+		r, err = creativeimagedoc.EnqueuePageInTx(ctx, tx, step, kind, []byte(raw), h.fineBrush)
 		if err != nil || r.Result != nil {
 			return err
 		}

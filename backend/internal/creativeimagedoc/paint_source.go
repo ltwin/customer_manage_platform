@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -99,7 +100,8 @@ type paintModule struct {
 	Schema paintSchema `json:"params_schema"`
 }
 type paintProgram struct {
-	Layout *paintLayout `json:"layout,omitempty"`
+	BrushFeatures []string     `json:"brush_features,omitempty"`
+	Layout        *paintLayout `json:"layout,omitempty"`
 	paintModule
 	Version int          `json:"version"`
 	RNG     int          `json:"rng_version"`
@@ -273,7 +275,26 @@ func projectPaintDetails(ctx context.Context, tx creativedocument.PageReader, cu
 	return out, rows.Err()
 }
 
-func ReadPaintSource(ctx context.Context, scope store.AccountScope, id string, rev int64, layer, face string) (PaintDetail, error) {
+func validBrushFeatures(features []string) bool {
+	return len(features) == 0 || len(features) == 1 && features[0] == fineBrushFeature
+}
+
+func (p paintProgram) canRender(features []string) bool {
+	if !p.supported() {
+		return false
+	}
+	for _, required := range p.BrushFeatures {
+		if !slices.Contains(features, required) {
+			return false
+		}
+	}
+	return true
+}
+
+func ReadPaintSource(ctx context.Context, scope store.AccountScope, id string, rev int64, layer, face string, features ...string) (PaintDetail, error) {
+	if !validBrushFeatures(features) {
+		return PaintDetail{}, creativeops.ErrValidation
+	}
 	var out PaintDetail
 	if limitedReader(ctx) {
 		return out, ErrReaderUpgrade
@@ -309,6 +330,11 @@ func ReadPaintSource(ctx context.Context, scope store.AccountScope, id string, r
 		out, ok = details[paintAddress{layer, face}]
 		if !ok {
 			return creativedocument.ErrNotFound
+		}
+		// Only disclose an upgrade requirement for an authorized, held face.
+		if !out.canRender(features) {
+			out = PaintDetail{}
+			return ErrReaderUpgrade
 		}
 		return nil
 	})

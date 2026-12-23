@@ -234,3 +234,75 @@ func TestImagePositionLabel(t *testing.T) {
 		t.Fatal("stale preview lacks warning")
 	}
 }
+
+func TestFineBrushCheckpoint(t *testing.T) {
+	f := setup(t)
+	f.service.EnableImagePages()
+	model, err := f.service.models.Model(testModelKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &runtimeHandler{service: f.service, held: claim{Model: model}}
+	legacy, err := registryDigest(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.fineBrush = true
+	current, err := newRunCheckpoint(h)
+	if err != nil || current.registryDigest == legacy {
+		t.Fatal("missing new registry", err)
+	}
+	fine := current.registryDigest
+	previous := runtimeHandler{service: f.service, held: h.held, fineBrush: true}
+	previous.originalFineHints = true
+	oldFine, err := registryDigest(&previous)
+	if err != nil || oldFine == fine {
+		t.Fatal("missing previous fine schema", err)
+	}
+	prior := &runtimeHandler{service: f.service, held: h.held}
+	restore, err := newRunCheckpoint(prior)
+	if err != nil || restore.matchOlderRegistry(oldFine) != nil || !prior.fineBrush || !prior.originalFineHints {
+		t.Fatal("previous fine schema not restored", err)
+	}
+	for _, tc := range []struct {
+		name   string
+		fields []string
+	}{
+		{editImageDocTool, []string{"dynamics", "min_width_px", "start_px", "end_px", "width", "opacity", "pressureSize", "pressureOpacity", "dodge、burn 用整数 1"}},
+		{paintImageTool, []string{"width_px", "radius", "pressure_size", "pressure_opacity", "262144", "16384", "131072", "512 MiB"}},
+	} {
+		info, err := (&imageDocumentTool{name: tc.name, h: h}).Info(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defs, err := llmgateway.EinoToolDefinitions([]*schema.ToolInfo{info})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := string(defs[0].InputSchema)
+		for _, field := range tc.fields {
+			if !strings.Contains(raw, field) {
+				t.Errorf("%s missing %s", tc.name, field)
+			}
+		}
+		if strings.Contains(raw, "brush_features") || strings.Contains(raw, "stroke_groups") || strings.Contains(raw, "source_id") {
+			t.Fatal("transport metadata exposed", raw)
+		}
+	}
+	if err := current.matchOlderRegistry(legacy); err != nil || h.fineBrush || h.preContinuity {
+		t.Fatal("changed old registry", err)
+	}
+	if got, err := registryDigest(h); err != nil || got != legacy {
+		t.Fatal("old digest", got, err)
+	}
+	paused, err := newRunCheckpoint(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := paused.matchOlderRegistry(fine); err != nil || !h.fineBrush || h.preContinuity {
+		t.Fatal("lost in-flight registry", err)
+	}
+	if got, err := registryDigest(h); err != nil || got != fine {
+		t.Fatal("new digest", got, err)
+	}
+}

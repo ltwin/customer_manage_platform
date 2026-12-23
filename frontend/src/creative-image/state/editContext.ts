@@ -1,6 +1,6 @@
 import type { ImageState } from '../api.ts'
 import type { Adjustment } from './adjustment.ts'
-import { MAX_BRUSH_DIAMETER, BrushInput, defaultBrush, isBrushTool, resolveTip, type BrushSettings, type BrushTool } from './brush.ts'
+import { MAX_BRUSH_DIAMETER, BrushInput, defaultBrush, isBrushTool, resolveTip, type BrushDynamics, type BrushSettings, type BrushTool } from './brush.ts'
 import { editCatalog, preflightEdit, type EditRequest, type Face } from './editCatalog.ts'
 import { editOperationForTool, executeSelection } from './editOperations.ts'
 import { requireLayer } from './editPlan.ts'
@@ -21,10 +21,12 @@ type ToolState = {
   brushes: Record<BrushTool, BrushSettings>
 }
 type Update = Partial<Omit<ToolState, 'brushes' | 'ids'>> & { ids?: readonly string[]; brush?: BrushSettings }
+export type StrokeSelections = WeakMap<Selection, Selection>
 type Sample = ConstructorParameters<typeof BrushInput>[0]
 
 function validateBrush(tip: BrushSettings) {
   if (tip.preset) resolveTip(tip.preset)
+  if (tip.dynamics !== undefined) throw new Error('沿程轨迹只能用于当前笔迹')
   for (const key of ['size', 'spacing', 'hardness', 'opacity', 'flow', 'exposure', 'smoothing'] as const) {
     const value = tip[key]
     const min = key === 'size' || key === 'spacing' ? 1 : 0
@@ -167,7 +169,7 @@ export class RunEditContext {
   }
 
   plan(token: Token, state: ImageState, edit: EditRequest,
-    options: { background?: boolean; newID?: () => string } = {}) {
+    options: { background?: boolean; newID?: () => string; selections?: StrokeSelections } = {}) {
     this.check(token)
     this.checkSize(state.canvas)
     if (!Object.hasOwn(editCatalog, edit.op)) throw new Error('未知的图像操作')
@@ -193,7 +195,15 @@ export class RunEditContext {
       writable: this.writable, background: !!options.background, selection,
     }, options.newID ?? noAllocation)
     if (this.ceiling && plan.destructive) throw new Error('操作会改变共享范围外的图像')
-    return { ...plan, selection: rule.target === 'face' ? structuredClone(selection) : null }
+    if (rule.target !== 'face' || !selection) return { ...plan, selection: null }
+    // At most one private copy per effective selection in this stroke group.
+    // A changed selection can never reuse an earlier mask.
+    let snapshot = options.selections?.get(selection)
+    if (!snapshot) {
+      snapshot = structuredClone(selection)
+      options.selections?.set(selection, snapshot)
+    }
+    return { ...plan, selection: snapshot }
   }
 
   private target(token: Token, state: ImageState) {
@@ -214,24 +224,30 @@ export class RunEditContext {
     return plan
   }
 
-  stroke(token: Token, state: ImageState, samples: readonly Sample[]) {
+  stroke(token: Token, state: ImageState, samples: readonly Sample[], dynamics?: BrushDynamics, selections?: StrokeSelections) {
     const layer = this.target(token, state)
     const { tool, face, foreground, background, brushes } = this.tools
     if (!isBrushTool(tool)) throw new Error('请先选择笔尖工具')
-    const plan = this.plan(token, state, { op: tool === 'eraser' ? 'erase' : tool, id: layer.id, face })
+    const plan = this.plan(token, state, { op: tool === 'eraser' ? 'erase' : tool, id: layer.id, face }, { selections })
     if (!samples.length) throw new Error('缺少笔迹')
-    let last = -Infinity
-    for (const { x, y, time, pressure } of samples) {
-      if (![x, y, time, pressure].every(Number.isFinite) || pressure < 0 || pressure > 1 || time < last)
-        throw new Error('笔迹采样无效')
-      last = time
-    }
     const settings = structuredClone(brushes[tool])
-    const input = new BrushInput(samples[0]!, 'pen', settings)
+    const fine = settings.preset?.version === 2
+    if (fine) {
+      if (dynamics !== undefined) settings.dynamics = structuredClone(dynamics)
+    } else {
+      if (dynamics !== undefined) throw new Error('旧笔尖不支持沿程轨迹')
+      let last = -Infinity
+      for (const { x, y, time, pressure } of samples) {
+        if (pressure === undefined || ![x, y, time, pressure].every(Number.isFinite) || pressure < 0 || pressure > 1 || time < last)
+          throw new Error('笔迹采样无效')
+        last = time
+      }
+    }
+    const input = new BrushInput(samples[0]!, fine ? 'program' : 'pen', settings)
     const points = [input.start, ...input.read(samples.slice(1), true)]
     const mask = face === 'mask'
     return {
-      ...plan, id: layer.id, points,
+      ...plan, id: layer.id, points, limited: !!this.ceiling,
       options: { tool, settings, mask, lockAlpha: !mask && !!layer.locked_transparency,
         color: tool === 'eraser' ? background : foreground },
     }

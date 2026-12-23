@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { executeLease, pause, type ImageJob, type JobIO } from '../src/creative-image/host/jobs.ts'
+import { executeLease, needsBrushPage, pause, type ImageJob, type JobIO } from '../src/creative-image/host/jobs.ts'
 import { draftFromInput, selectionSummary } from '../src/creative-image/host/input.ts'
 import { applySelection } from '../src/creative-image/state/selection.ts'
 import { draftTransform } from '../src/creative-image/engine/renderEdits.ts'
@@ -109,4 +109,14 @@ test('选区回看仅在选区外叠红，保留羽化和透明像素', async ()
   const mask = async () => Uint8Array.from([255, 255, 255, 255, 127, 127, 127, 255, 0, 0, 0, 255])
   const band = await selectionOverlay(raw, mask)(0, 1)
   assert.deepEqual([...band], [5, 20, 255, 255, 64, 0, 0, 255, 255, 0, 0, 128])
+})
+
+test('仅在已知精细任务排队且本页缺少所需能力时提示，新增层无需 layer_id', () => {
+  const queued = {id:'j',run_id:'r',revision:'1',kind:'paint_image',state:'queued'} as const
+  const pending = { ...queued,brush_features:['fine-v1' as const] }
+  assert.equal(needsBrushPage([],[]),false)
+  assert.equal(needsBrushPage([queued],[]),false)
+  assert.equal(needsBrushPage([pending],[]),true)
+  assert.equal(needsBrushPage([pending],['fine-v1']),false)
+  assert.equal(needsBrushPage([{ ...pending,state:'running' }],[]),false)
 })

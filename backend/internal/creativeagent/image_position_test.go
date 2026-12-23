@@ -13,8 +13,15 @@ import (
 )
 
 func TestImagePositionReuse(t *testing.T) {
+	t.Run("v2", func(t *testing.T) { testImagePositionReuse(t, 2) })
+	t.Run("v3", func(t *testing.T) { testImagePositionReuse(t, 3) })
+}
+func testImagePositionReuse(t *testing.T, version int) {
 	f, c, doc, _ := setupImageHint(t, false)
 	f.service.EnableImagePages()
+	if version == 2 {
+		legacyImageRegistry(f.service)
+	}
 	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
 	paint := func(rev, from string) llmgateway.ToolCall {
 		args := map[string]any{"document_id": doc, "based_on_revision": rev, "seed": 1, "parameters": []any{}, "code": "export default ({anchors})=>[{op:'stroke',brush:'hard',points:[[anchors.eye.x,anchors.eye.y,1]],color:1,opacity:1,radius:5}]"}
@@ -60,7 +67,7 @@ func TestImagePositionReuse(t *testing.T) {
 				}
 			}
 		}
-		if json.Unmarshal(job.Input, &recipe) != nil || recipe.Version != 2 || len(recipe.Layout.Anchors) != 1 || recipe.Layout.Anchors[0].X != .25 {
+		if json.Unmarshal(job.Input, &recipe) != nil || recipe.Version != version || len(recipe.Layout.Anchors) != 1 || recipe.Layout.Anchors[0].X != .25 {
 			t.Fatal(string(job.Input))
 		}
 		result := finishPaint(t, f, job, i+1)
@@ -77,7 +84,7 @@ func TestImagePositionReuse(t *testing.T) {
 			t.Fatal(got.State)
 		}
 		id := lastTool(s.request(3))["layer_id"].(string)
-		detail, err := img.ReadPaintSource(img.WithReader(t.Context(), "paint-v1"), f.alice, doc, int64(3+2*i), id, "image")
+		detail, err := img.ReadPaintSource(img.WithReader(t.Context(), "paint-v1"), f.alice, doc, int64(3+2*i), id, "image", "fine-v1")
 		if err != nil || detail.Layout == nil || detail.Layout.Rect.X != 4 || detail.Layout.Anchors[0].Name != "eye" {
 			t.Fatal(err, detail.Layout)
 		}
@@ -183,6 +190,7 @@ func claimPositionJob(t *testing.T, f *fixture, doc, session, kind string) *img.
 		t.Fatal("legacy client claimed positioning job", job, err)
 	}
 	c.Positioning = true
+	c.BrushFeatures = []string{"fine-v1"}
 	job, err := img.ClaimPage(t.Context(), f.alice, c)
 	if err != nil || job == nil {
 		t.Fatal(err, job)

@@ -12,6 +12,10 @@ export type JobIO = {
   transient(err: unknown): boolean
 }
 
+export function needsBrushPage(jobs: Schema['ActiveImageJobs']['jobs'], supported: readonly string[]) {
+  return jobs.some(job => job.state === 'queued' && job.brush_features?.some(feature => !supported.includes(feature)))
+}
+
 export function pause(ms: number, signal: AbortSignal) {
   signal.throwIfAborted()
   return new Promise<void>((resolve, reject) => {

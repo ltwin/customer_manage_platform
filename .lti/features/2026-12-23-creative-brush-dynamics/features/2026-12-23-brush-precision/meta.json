@@ -1,6 +1,6 @@
 {
   "uid": "d8bfb4ee-30cb-4c1d-8825-d5d0b15ab1d5",
-  "revision": 3,
+  "revision": 8,
   "id": "brush-precision",
   "kind": "feature",
   "assurance": "governed",
@@ -30,9 +30,59 @@
       "data:版本化的绘画来源"
     ]
   },
-  "state": "approved",
+  "state": "closed",
   "createdAt": "2026-12-23T10:01:59.720Z",
-  "updatedAt": "2026-12-23T10:15:19.446Z",
+  "updatedAt": "2026-12-23T14:30:02.054Z",
+  "integration": {
+    "by": "samson",
+    "at": "2026-12-23T14:30:01.894Z",
+    "summary": "feature/brush-precision 已快进至绑定的 plan/brush-precision，实施提交 d5a99c54 可达。默认配置、实库与 WebGPU 测试已过，develop 的相同代码组合已通过 make check-merge。真笔、异机和 D2 保留补验。",
+    "method": "checks",
+    "sourceCommit": "d5a99c545bd1159f5d2aebc0749a971489ef83cd",
+    "targetCommit": "d5a99c545bd1159f5d2aebc0749a971489ef83cd",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "a5eedf320479c17bfdc176c57eb0b1ace814b38d30629358dd7d8ec942530249"
+    },
+    "runs": [
+      {
+        "id": "backend-check",
+        "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+        "exitCode": 0,
+        "at": "2026-12-23T14:29:13.571Z",
+        "commit": "d5a99c545bd1159f5d2aebc0749a971489ef83cd",
+        "codeDigest": "074ba42625032c0a04b40680138b2b9a71c955f1a0216603b8b88fa6dc7a742f",
+        "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+      },
+      {
+        "id": "frontend-check",
+        "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+        "exitCode": 0,
+        "at": "2026-12-23T14:29:33.887Z",
+        "commit": "d5a99c545bd1159f5d2aebc0749a971489ef83cd",
+        "codeDigest": "074ba42625032c0a04b40680138b2b9a71c955f1a0216603b8b88fa6dc7a742f",
+        "tail": "…(truncated)\n:119:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/creative-canvas/editor/MediaView.tsx:285:23: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/creative-scene/panels/Properties.tsx:442:14: warning react(only-export-components): Fast refresh only works when a file only exports components. Move your React context(s) to a separate file.\nsrc/creative-scene/panels/Toolbar.tsx:41:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nscripts/creative-node-resize.e2e.mjs:109:7: warning eslint(no-unused-vars): Variable 'meta' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-resize.e2e.mjs:118:7: warning eslint(no-unused-vars): Variable 'title' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-resize.e2e.mjs:120:7: warning eslint(no-unused-vars): Variable 'waitNew' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-create.e2e.mjs:97:7: warning eslint(no-unused-vars): Variable 'waitNew' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-scene-dope-sheet-playback.e2e.mjs:8:45: warning eslint(no-unused-vars): Identifier 'contentUnit' is imported but never used. help: Consider removing this import.\nscripts/creative-scene.e2e.mjs:14707:7: warning eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration."
+      },
+      {
+        "id": "frontend-test",
+        "command": "make test-frontend",
+        "exitCode": 0,
+        "at": "2026-12-23T14:29:55.592Z",
+        "commit": "d5a99c545bd1159f5d2aebc0749a971489ef83cd",
+        "codeDigest": "074ba42625032c0a04b40680138b2b9a71c955f1a0216603b8b88fa6dc7a742f",
+        "tail": "…(truncated)\ncontent stays bounded (0.415959ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.61025ms)\n(node:87915) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (15.65775ms)\n✔ reconnects resume from the caller cursor (1008.087084ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2366.385333ms)\n(node:87916) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (13.455333ms)\n✔ working windows count as active; idle hours around them collapse (5.559625ms)\n✔ overnight slots keep their hours active before the working window (6.13275ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (3.327333ms)\n✔ filtered-out slot types do not count as active (3.83675ms)\n✔ cancelled shoots are ignored unless explicitly shown (3.544ms)\n✔ idle runs shorter than two hours do not collapse (4.081958ms)\n✔ segments cover the timeline and honour expanded keys (0.217042ms)\n✔ weekCollapseBandKey is stable across weeks (0.076375ms)\n✔ scale maps minutes through collapsed bands (0.204083ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.062583ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (0.620334ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.783792ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.0415ms)\n✔ cross-month week headings disclose the month of each date (0.051ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.419334ms)\nℹ tests 1926\nℹ suites 0\nℹ pass 1926\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 21095.054333"
+      },
+      {
+        "id": "generate-check",
+        "command": "make generate-check",
+        "exitCode": 0,
+        "at": "2026-12-23T14:29:58.668Z",
+        "commit": "d5a99c545bd1159f5d2aebc0749a971489ef83cd",
+        "codeDigest": "074ba42625032c0a04b40680138b2b9a71c955f1a0216603b8b88fa6dc7a742f",
+        "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [200.7ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/hdris.json frontend/src/creative-scene/hdris.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin\ncp -R backend/internal/creativescene/builtin_hdri_thumbnails frontend/src/creative-canvas/assets/builtin/hdri"
+      }
+    ]
+  },
   "risk": {
     "factors": [
       "trust-boundary",
@@ -56,8 +106,154 @@
   },
   "approvalHistory": [],
   "revisions": [],
-  "verify": [],
+  "baseline": {
+    "commit": "b2e4b0fb34dd453120b26cfd548e19a67d1b4302",
+    "at": "2026-12-23T10:16:37.895Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "8863e73dfaa0cd7af5fed0df7a12cb5cb9cde11cf88896d5bc5538b015518721"
+    },
+    "preExisting": [
+      ".lti/snapshots/8863e73dfaa0cd7af5fed0df7a12cb5cb9cde11cf88896d5bc5538b015518721.json"
+    ]
+  },
+  "verify": [
+    {
+      "by": "Codex",
+      "at": "2026-12-23T14:26:17.457Z",
+      "assessment": {
+        "method": "deferred",
+        "limitations": "仅本机实库、脚本模型和浏览器实测。真笔甩锋和抬笔手感、其他设备性能与正式阈值、D2 和后续共享映射未验。未调用真实付费模型。",
+        "followUp": "图像编辑器和创作者在真笔可用时复验 A02 及更多角度导出，在异机可用时复验 A07 并校准阈值。CG 与图像编辑器随 D2 验首笔、独立蒙版，M0-B 包 1 验共享映射。异常按 verification/results.md 的交付后补验同稿修复复测。",
+        "coverage": [
+          {
+            "criterionId": "AC-8484259b31ff",
+            "status": "verified",
+            "evidence": "TestFineBrushDefaultPixels，真实页面从两种助手输入得到相同像素。40 px 压力线有效宽度 40 / 20 / 2.76 / 0，中心满色。precision 独立浓淡、圆头与零宽参见 verification/results.md。"
+          },
+          {
+            "criterionId": "AC-ec3963f41b25",
+            "status": "deferred",
+            "evidence": "浏览器模拟笔压、鼠标、撤回和重做通过。未实测真实数位笔快甩、自然抬笔及失捕，按 verification/results.md 交付后补验。"
+          },
+          {
+            "criterionId": "AC-0f7e0855f863",
+            "status": "verified",
+            "evidence": "precision、jobs 真实 GPU 检查斜线、回扫与急弯、0.5/1/2 px 及跨块。coverage-study 独立面积参照直段最差 1.189/255。4K 导出检查见 verification/results.md；真笔更多角度交付复核随 A02 补验。"
+          },
+          {
+            "criterionId": "AC-6c92129a91a8",
+            "status": "verified",
+            "evidence": "TestFineBrushBrowserAdoption 实库与 Chrome，8K 图像和蒙版 40 项同一动作、重试去重和重开。jobs、precision 与 workload 的 292 条同序和单次采用对照见 verification/results.md。"
+          },
+          {
+            "criterionId": "AC-7e98551bb5c2",
+            "status": "verified",
+            "evidence": "TestFineBrushQueue、TestImageAppendOrder、TestImagePageLease 三轮实库。结合页面错误、冲突、取消和设备丢失回归，未发生重复采用或半批提交。"
+          },
+          {
+            "criterionId": "AC-52992381ef03",
+            "status": "verified",
+            "evidence": "TestFineBrushDefaultPixels 默认配置、TestFineBrushResume、TestFineBrushCheckpoint、TestImagePositionReuse v2/v3、TestFineBrushPaintHistory 与 HTTP 兼容测试。相同图像执行器由 server 与 creative-worker 共用，未切换生产进程。"
+          },
+          {
+            "criterionId": "AC-10261a984aed",
+            "status": "deferred",
+            "evidence": "verification/workload.md 单机 4K 跟笔、8K 高低档各四轮像素摘要一致，输入让行与取消通过。第二台设备、正式阈值和 D2 关联层联验仍待补验。"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "migration",
+        "performance",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "P0 b8b5e93b：工具声明、实库任务与 Chrome 像素对拍一致。13 项评审修复、14 项离线实库与浏览器测试、三轮顺序和租约复验、主检出 develop 组合 make check-merge 通过。见 verification/results.md。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "e5edd8705fa33d5914b318537a408c97abab5b5b6c580aaa7a640ddf58a10299"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-23T14:26:40.604Z",
+      "assessment": {
+        "method": "deferred",
+        "limitations": "仅本机实库、脚本模型和浏览器实测。真笔甩锋和抬笔手感、其他设备性能与正式阈值、D2 和后续共享映射未验。未调用真实付费模型。",
+        "followUp": "图像编辑器和创作者在真笔可用时复验 A02 及更多角度导出，在异机可用时复验 A07 并校准阈值。CG 与图像编辑器随 D2 验首笔、独立蒙版，M0-B 包 1 验共享映射。异常按 verification/results.md 的交付后补验同稿修复复测。",
+        "coverage": [
+          {
+            "criterionId": "AC-8484259b31ff",
+            "status": "verified",
+            "evidence": "TestFineBrushDefaultPixels，真实页面从两种助手输入得到相同像素。40 px 压力线有效宽度 40 / 20 / 2.76 / 0，中心满色。precision 独立浓淡、圆头与零宽参见 verification/results.md。"
+          },
+          {
+            "criterionId": "AC-ec3963f41b25",
+            "status": "deferred",
+            "evidence": "浏览器模拟笔压、鼠标、撤回和重做通过。未实测真实数位笔快甩、自然抬笔及失捕，按 verification/results.md 交付后补验。"
+          },
+          {
+            "criterionId": "AC-0f7e0855f863",
+            "status": "verified",
+            "evidence": "precision、jobs 真实 GPU 检查斜线、回扫与急弯、0.5/1/2 px 及跨块。coverage-study 独立面积参照直段最差 1.189/255。4K 导出检查见 verification/results.md；真笔更多角度交付复核随 A02 补验。"
+          },
+          {
+            "criterionId": "AC-6c92129a91a8",
+            "status": "verified",
+            "evidence": "TestFineBrushBrowserAdoption 实库与 Chrome，8K 图像和蒙版 40 项同一动作、重试去重和重开。jobs、precision 与 workload 的 292 条同序和单次采用对照见 verification/results.md。"
+          },
+          {
+            "criterionId": "AC-7e98551bb5c2",
+            "status": "verified",
+            "evidence": "TestFineBrushQueue、TestImageAppendOrder、TestImagePageLease 三轮实库。结合页面错误、冲突、取消和设备丢失回归，未发生重复采用或半批提交。"
+          },
+          {
+            "criterionId": "AC-52992381ef03",
+            "status": "verified",
+            "evidence": "TestFineBrushDefaultPixels 默认配置、TestFineBrushResume、TestFineBrushCheckpoint、TestImagePositionReuse v2/v3、TestFineBrushPaintHistory 与 HTTP 兼容测试。相同图像执行器由 server 与 creative-worker 共用，未切换生产进程。"
+          },
+          {
+            "criterionId": "AC-10261a984aed",
+            "status": "deferred",
+            "evidence": "verification/workload.md 单机 4K 跟笔、8K 高低档各四轮像素摘要一致，输入让行与取消通过。第二台设备、正式阈值和 D2 关联层联验仍待补验。"
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "migration",
+        "performance",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "负责人在本次对话明确接受 P0，在默认启动、浏览器、实库与合并检查通过后合入 develop。检查已通过，真笔、异机和 D2 保留补验。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "e5edd8705fa33d5914b318537a408c97abab5b5b6c580aaa7a640ddf58a10299"
+      }
+    }
+  ],
   "checkRuns": [],
+  "closed": {
+    "at": "2026-12-23T14:26:54.745Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }

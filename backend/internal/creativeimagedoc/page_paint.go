@@ -44,9 +44,13 @@ func parsePaint(p PageRequest) (paintInput, error) {
 	if err != nil {
 		return paintInput{}, err
 	}
-	program := paintProgram{paintModule: a.paintModule, Version: 1, RNG: 1, Brushes: []paintBrush{{"hard", 1, 100, 25}, {"soft", 1, 0, 25}}}
+	program := paintProgram{paintModule: a.paintModule, Version: 1, RNG: 1, Brushes: frozenBrushes(1)}
 	if layout != nil {
 		program.Version, program.Layout = 2, layout
+	}
+	if p.FineBrush {
+		program.Version, program.Brushes = 3, frozenBrushes(2)
+		program.BrushFeatures = []string{fineBrushFeature}
 	}
 	in := paintInput{paintProgram: program, Params: a.Params, Layer: a.Layer}
 	if s := p.Selection; s != nil {
@@ -101,6 +105,7 @@ func preparePaint(p PageRequest) (PagePlan, error) {
 	}
 	out.Touched = slices.Sorted(maps.Keys(c.touched))
 	out.RequiresPositioning = in.Layout != nil
+	out.BrushFeatures = in.BrushFeatures
 	out.Input, err = json.Marshal(in)
 	return out, err
 }

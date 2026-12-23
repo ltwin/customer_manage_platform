@@ -32,6 +32,11 @@ func (u TileUploads) VerifyPageEdit(ctx context.Context, scope store.AccountScop
 	if !r.valid(d.Canvas) {
 		return creativeops.ErrValidation
 	}
+	if input.BrushFeatures != nil || input.StrokeGroups != nil || plan.BrushFeatures != nil {
+		if _, _, err := r.matchPlan(d, plan, input); err != nil {
+			return err
+		}
+	}
 	var add pageAdd
 	if len(input.Operations) > 0 && json.Unmarshal(input.Operations[0], &add) == nil && add.Op == "add_layers" {
 		d.Layers = append(d.Layers, add.Layers...)

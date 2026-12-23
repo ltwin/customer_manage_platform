@@ -88,6 +88,10 @@ export class SceneJobLauncher {
     }
   }
 
+  get imageBrushFeatures() {
+    return this.deps.images?.brushFeatures?.() ?? []
+  }
+
   preferImage(id: string, drawing: () => boolean): () => void {
     const editor = { id, drawing }
     this.editors.push(editor)

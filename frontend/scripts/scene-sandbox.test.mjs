@@ -433,19 +433,19 @@ for (const name of browsers) {
 
 // Use the same CSP, opaque frame, built page and observable servers as geometry.
 async function checkPaint(page) {
-  const draw = (body, overrides = {}) => page.evaluate(async ({ body, overrides }) => {
+  const draw = (body, overrides = {}, version = 1) => page.evaluate(async ({ body, overrides, version }) => {
     try {
       const output = await SceneHost.compilePainting({
         code: 'export default ' + body, width: 800, height: 600, seed: 42, rng_version: 1,
         params_schema: { gain: { min: 0, max: 1, step: 0.1 } }, params: { gain: 0.6 },
-        brushes: ['soft', 'hard'].map(id => ({ id, version: 1, hardness: id === 'soft' ? 0 : 100, spacing: 25 })),
+        brushes: ['soft', 'hard'].map(id => ({ id, version, hardness: id === 'soft' ? 0 : 100, spacing: 25 })),
         ...overrides,
-      })
+      }, undefined, version)
       return { output }
     } catch (error) {
       return { failed: error.reason ?? error.message, ...(error.field && { field: error.field }) }
     }
-  }, { body, overrides })
+  }, { body, overrides, version })
 
   const fill = "{op:'fill',color:0xff8120,opacity:1}"
   const stroke = "{op:'stroke',brush:'soft',radius:4,color:0xcccccc,opacity:1,points:[[0,0,1]]}"
@@ -464,6 +464,21 @@ async function checkPaint(page) {
   ]) assert.equal((await draw(`()=>{ ${free}; return [${fill}] }`)).failed,'syntax',free)
   const layout = { coordinate_space: 'normalized', reference_rect: {x: 300,y: 101,width: 400,height: 232},
     anchors: [{name: 'eye',x: .3,y: .25}] }
+  const oldLine = "{op:'stroke',brush:'hard',radius:.5,color:0xffffff,opacity:1,points:[[32.5,128.5,1],[480.5,128.5,1]]}"
+  assert.equal((await draw(`()=>Array(291).fill(${oldLine})`)).output.length, 291)
+  assert.deepEqual(await draw(`()=>Array(292).fill(${oldLine})`), { failed: 'stamps', field: 'ops[291]' })
+  const fine = "{op:'stroke',brush:'hard',width_px:1,color:0xffffff,opacity:1,points:[[0,.5],[1,.5,0]],dynamics:{pressure_size:true}}"
+  assert.equal((await draw(`()=>[${fine}]`, { layout })).failed, 'invalid')
+  const mixed = await draw(`()=>[${fine},${stroke}]`, { layout }, 2)
+  assert.deepEqual(mixed.output[0].points, [[300,217],[700,217,0]])
+  assert.equal(mixed.output[1].radius, 4)
+  const badKnot = `{...${fine},dynamics:{width:[[0,1],[0,2]]}}`
+  assert.deepEqual(await draw(`()=>({layers:[{key:'test',name:'试笔',blend:'normal',opacity:1,ops:[${fine}],mask:{default:0,ops:[${badKnot}]}}]})`, {layout}, 2),
+    { failed: 'dynamics', field: 'layers[0].mask.ops[0].dynamics.width' })
+  assert.deepEqual(await draw(`()=>[{...${fine},dynamics:{secret:'do not forward'}}]`, {}, 2),
+    { failed: 'dynamics', field: 'ops[0].dynamics' })
+  assert.deepEqual(await draw(`()=>{throw Error('do not forward')}`, {}, 2), { failed: 'runtime' })
+  assert.equal((await draw(`()=>Array(292).fill(${fine})`, {layout}, 2)).output.length, 292)
   const anchored = await draw(`({anchors})=>[{...${stroke},points:[[anchors.eye.x,anchors.eye.y,1]]}]`, {layout})
   assert.deepEqual(anchored.output[0].points, [[420,159,1]])
   assert.equal((await draw(`({anchors})=>{anchors.eye.x=0;return [${stroke}]}`,{layout})).failed,'runtime')

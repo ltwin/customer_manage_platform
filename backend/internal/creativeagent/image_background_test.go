@@ -18,7 +18,7 @@ func imageBackground(t *testing.T, kind string, background bool) (*fixture, stri
 	switch kind {
 	case paintImageTool:
 		args["code"] = "export default () => [{op:'fill',color:1,opacity:1}]"
-		args["params_schema"], args["params"], args["seed"] = map[string]any{}, map[string]any{}, 1
+		args["parameters"], args["seed"] = []any{}, 1
 	case exportImageTool:
 		args["format"], args["mode"], args["matte_color"] = "jpeg", "new_node", "#ffffff"
 	}
@@ -42,7 +42,7 @@ func imageBackground(t *testing.T, kind string, background bool) (*fixture, stri
 
 func claimPainting(t *testing.T, f *fixture, doc, session string) *creativeimagedoc.ClaimedPage {
 	t.Helper()
-	job, err := creativeimagedoc.ClaimPage(t.Context(), f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: session, Kinds: []string{paintImageTool}, Render: "paint-v1"})
+	job, err := creativeimagedoc.ClaimPage(t.Context(), f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: session, Kinds: []string{paintImageTool}, Render: "paint-v1", BrushFeatures: []string{"fine-v1"}})
 	if err != nil || job == nil {
 		t.Fatal(err, job)
 	}

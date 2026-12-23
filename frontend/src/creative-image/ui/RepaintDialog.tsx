@@ -25,8 +25,9 @@ type Mode = 'group' | 'single' | 'copy'
 async function load({ doc, id, face }: RepaintTarget, signal: AbortSignal): Promise<Sources> {
   const read = (layer: string, part: PaintSource['face']) => readPaintSource(doc.id, doc.revision, layer, part, signal)
   const active = await read(id, face)
-  if ((active.version !== 1 && active.version !== 2) || (active.version === 2) !== !!active.layout || active.rng_version !== 1 || active.brushes.some(b => b.version !== 1))
-    throw new Error('当前版本无法重画此作品，已保留原始像素')
+  const { drawingInput } = await import('../host/codePainting.ts')
+  try { drawingInput({ ...active }, active.canvas) }
+  catch { throw new Error('当前版本无法重画此作品，已保留原始像素') }
   const targets: { key: string; layer_id: string; face: PaintSource['face'] }[] = []
   for (const { key, layer_id, mask } of active.outputs) {
     targets.push({ key, layer_id, face: 'image' })

@@ -4,9 +4,30 @@ import "regexp"
 
 // A page is not trusted to write model instructions. Only pass a fixed
 // reason and a bounded structural path. The user sees only the message.
-var paintPath = regexp.MustCompile(`^(?:layers\[[0-9]{1,2}\](?:\.mask)?\.)?ops\[[0-9]{1,4}\](?:\.(?:radius|brush|color|opacity|points\[[0-9]{1,5}\]|from|to|colors\[[01]\]))?$|^layers\[[0-9]{1,2}\](?:\.(?:opacity|blend|mask))?$`)
+const dynamicsPath = `dynamics(?:\.(?:min_width_px|start_px|end_px|width|opacity))?`
+
+var paintPath = regexp.MustCompile(`^(?:layers\[[0-9]{1,2}\](?:\.mask)?\.)?ops\[[0-9]{1,4}\](?:\.(?:` +
+	`radius|width_px|flow|brush|color|opacity|points(?:\[[0-9]{1,5}\])?|from|to|colors\[[01]\]|` +
+	dynamicsPath + `|dynamics\.(?:pressure_size|pressure_opacity)))?$|^layers\[[0-9]{1,2}\](?:\.(?:opacity|blend|mask))?$`)
+
+var editStrokePath = regexp.MustCompile(`^operations\[(?:[0-9]|[1-5][0-9]|6[0-3])\](?:\.(?:` +
+	`settings|(?:points|samples)(?:\[[0-9]{1,5}\])?|` + dynamicsPath + `))?$`)
+
+var editStrokeHints = map[string]string{
+	"paint_pressure": "samples 中的 pressure 必须在 0 到 1 之间。",
+	"paint_opacity":  "settings 中的 opacity 是 0 到 100 的整数百分比。",
+	"paint_invalid":  "画擦须提供 points 或 samples 其中一组，请检查路径和笔尖设置。",
+	"paint_points":   "每笔 1 至 16384 个点，整批路径与轨迹控制点合计最多 65536 个。",
+}
 
 var paintHints = map[string]string{
+	"paint_width_px":    "width_px 是大于 0 且不超过 5000 的像素直径，不能与 radius 同时提供。",
+	"paint_flow":        "flow 必须在 0 到 1 之间。",
+	"paint_dynamics":    "检查收锋长度和最小笔径。轨迹位置须在 0 到 1 之间且严格递增，宽度为 0 到 5000 像素，浓淡不得超过本笔不透明度。",
+	"paint_segments":    "精细线段和旧半径笔印合计超过 131072，请从标记处拆分路径或减小轨迹规模。",
+	"paint_length":      "精细路径总长超过 262144 像素，请从标记处缩短或拆分路径。",
+	"paint_tiles":       "累计绘制块数超过 16384，请缩小范围或从标记处拆分。",
+	"paint_memory":      "暂存和绘制工作内存超过 512 MiB，请缩小范围或从标记处分批。",
 	"paint_radius":      "radius 为 0.5–2500 像素的半径，请检查所有笔触，不要把直径当半径。",
 	"paint_pressure":    "每个点的第三项为 0 到 1 的笔压。",
 	"paint_opacity":     "图层和指令必须提供 0 到 1 的 opacity。",
@@ -20,7 +41,7 @@ var paintHints = map[string]string{
 	"paint_timeout":     "绘画计算超过 5 秒，请减少循环或拆分绘画。",
 	"paint_layers":      "第 17 层开始超过单批 16 个新图层上限，请分批创建。",
 	"paint_operations":  "所有层和蒙版合计超过 4096 条指令。请从标记处另起一批。",
-	"paint_points":      "所有笔迹合计超过 65536 个点，可简化采样或分批。",
+	"paint_points":      "路径与轨迹控制点合计超过 65536 个点，可简化采样或分批。",
 	"paint_stamps":      "累计笔印超过 131072 枚，请缩短或拆分轨迹。只删除共线点不能缩短路径。",
 	"paint_fills":       "图层与蒙版合计第 9 次填充或渐变超出 8 次上限，请分批。",
 	"paint_area":        "预计笔印与填充总面积超过画幅的 16 倍，请减少大笔覆盖或分批。",
@@ -40,10 +61,15 @@ func renderFailure(kind string, failure *PageFailure) map[string]any {
 		return out
 	}
 	if hint, ok := paintHints[failure.Code]; ok {
+		// Repainting within edit_image_doc still uses the program's ops path.
+		direct := kind == "edit_image_doc" && editStrokePath.MatchString(failure.Field)
+		if specific := editStrokeHints[failure.Code]; direct && specific != "" {
+			hint = specific
+		}
 		out["message"] = "这次绘画未完成，原图未改动。"
 		out["code"] = failure.Code
 		out["hint"] = hint + "本次没有写入，请修正后再试。"
-		if paintPath.MatchString(failure.Field) {
+		if direct || paintPath.MatchString(failure.Field) {
 			out["field"] = failure.Field
 		}
 	}

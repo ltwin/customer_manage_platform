@@ -14,8 +14,19 @@ import (
 )
 
 func TestImagePagePaint(t *testing.T) {
+	testImagePagePaint(t)
+}
+
+func TestFineBrushPaintHistory(t *testing.T) {
+	testImagePagePaint(t, "fine-v1")
+}
+
+func testImagePagePaint(t *testing.T, features ...string) {
 	f, c, doc, _ := setupImageHint(t, false)
 	f.service.EnableImagePages()
+	if len(features) == 0 {
+		legacyImageRegistry(f.service)
+	}
 	ctx := t.Context()
 	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
 	const code = "export default ({params}) => ({layers:[{key:'glow',name:'光',blend:'screen',opacity:0.5,ops:[{op:'fill',color:1,opacity:params.gain}],mask:{default:255,ops:[]}}]})"
@@ -25,7 +36,7 @@ func TestImagePagePaint(t *testing.T) {
 	if run.State != RunWaitingClient {
 		t.Fatalf("park %s: %v", run.State, lastTool(s.request(len(s.seen))))
 	}
-	p, err := creativeimagedoc.ClaimPage(ctx, f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: "a", Kinds: []string{"paint_image"}, Render: "paint-v1"})
+	p, err := creativeimagedoc.ClaimPage(ctx, f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: "a", Kinds: []string{"paint_image"}, Render: "paint-v1", BrushFeatures: features})
 	if err != nil || p == nil {
 		t.Fatal(err, p)
 	}
@@ -58,11 +69,20 @@ func TestImagePagePaint(t *testing.T) {
 	if _, err := creativeimagedoc.ReadPaintSource(ctx, f.bob, doc, 3, id, "image"); !errors.Is(err, creativedocument.ErrNotFound) {
 		t.Fatal(err)
 	}
-	image, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 3, id, "image")
+	if len(features) > 0 {
+		if _, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 3, id, "image"); !errors.Is(err, creativeimagedoc.ErrReaderUpgrade) {
+			t.Fatal("old client read fine source", err)
+		}
+		legacyImageRegistry(f.service) // Repaint must honor the saved source even with an older tool set.
+	}
+	image, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 3, id, "image", features...)
 	if err != nil || image.Code != code || !image.Clean || image.Params["gain"] != .5 || image.Key != "glow" || image.Group == "" || len(image.Outputs) != 1 || image.Outputs[0].ID != id {
 		t.Fatal(err, image)
 	}
-	mask, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 3, id, "mask")
+	if len(features) > 0 && (image.Version != 3 || image.Brushes[0].Version != 2 || image.Layout != nil || image.RNG != 1) {
+		t.Fatal(image)
+	}
+	mask, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 3, id, "mask", features...)
 	if err != nil || mask.Group != image.Group || mask.Base.Default == nil || *mask.Base.Default != 255 {
 		t.Fatal(err, mask)
 	}
@@ -95,25 +115,25 @@ func TestImagePagePaint(t *testing.T) {
 	}
 	reject(repaint)
 	f.writeScene(photo, doc, units, repaint, maskOp)
-	newer, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 5, id, "image")
+	newer, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 5, id, "image", features...)
 	if err != nil || newer.Params["gain"] != .6 || newer.Initial["gain"] != .5 || newer.Group != image.Group {
 		t.Fatal(err, newer)
 	}
 	f.writeScene(photo, doc, []string{k + ":pixels"}, map[string]any{"op": "set_layer_pixels", "id": id, "manifest_root_id": "", "pixel_bounds": creativeimagedoc.Bounds{}})
-	dirty, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 6, id, "image")
+	dirty, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 6, id, "image", features...)
 	if err != nil || dirty.Clean {
 		t.Fatal(err, dirty)
 	}
 	maskOp["params"] = map[string]any{"gain": .7} // A partial overwrite would also change the clean mask.
 	reject(repaint, maskOp)
-	unchanged, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 6, id, "mask")
+	unchanged, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 6, id, "mask", features...)
 	if err != nil || !unchanged.Clean || unchanged.Params["gain"] != .6 || imageRevision(t, f, doc) != 6 {
 		t.Fatal(err, unchanged)
 	}
 	copyID := "lyr_" + strings.Repeat("y", 21)
 	repaint["new_layer_id"], maskOp["new_layer_id"] = copyID, copyID
 	f.writeScene(photo, doc, units, repaint, maskOp)
-	copyDetail, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 7, copyID, "mask")
+	copyDetail, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 7, copyID, "mask", features...)
 	if err != nil || !copyDetail.Clean || copyDetail.Group == image.Group || copyDetail.Outputs[0].ID != copyID {
 		t.Fatal(err, copyDetail)
 	}
@@ -129,17 +149,17 @@ func TestImagePagePaint(t *testing.T) {
 			t.Fatal(l)
 		}
 	}
-	old, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 3, id, "image")
+	old, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 3, id, "image", features...)
 	if err != nil || !old.Clean || old.Params["gain"] != .5 {
 		t.Fatal(err, old)
 	}
-	checkAgentRepaint(t, f, c, doc, copyID, root)
-	checkReviewCopyHistory(t, f, doc, copyID)
+	checkAgentRepaint(t, f, c, doc, copyID, root, features...)
+	checkReviewCopyHistory(t, f, doc, copyID, features...)
 }
 
 // A copied face has server-owned origins. Reopen after a real delete and
 // restore, then adjust just its code mask without touching the original.
-func checkReviewCopyHistory(t *testing.T, f *fixture, doc, id string) {
+func checkReviewCopyHistory(t *testing.T, f *fixture, doc, id string, features ...string) {
 	t.Helper()
 	ctx := t.Context()
 	type body = map[string]any
@@ -165,21 +185,21 @@ func checkReviewCopyHistory(t *testing.T, f *fixture, doc, id string) {
 	submit("12", body{"layers": "12", key: "12", key + ":pixels": "12", key + ":mask": "12"}, body{"op": "remove_layers", "ids": []string{copied}})
 	submit("13", body{"layers": "13"}, body{"op": "restore_units", "from_revision": "12", "units": []string{"layers"}})
 	for _, face := range []string{"image", "mask"} {
-		detail, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 14, copied, face)
+		detail, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 14, copied, face, features...)
 		if err != nil || !detail.Clean {
 			t.Fatal(face, err, detail.Clean)
 		}
 	}
 	f.writeScene(creativedocument.Photographer, doc, []string{"canvas", "layers", key, key + ":mask"}, body{"op": "repaint_layer", "id": copied, "face": "mask", "params": map[string]float64{"gain": .9}, "manifest_root_id": ""})
 	for layer, want := range map[string]float64{copied: .9, id: .4} {
-		detail, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 15, layer, "mask")
+		detail, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 15, layer, "mask", features...)
 		if err != nil || detail.Params["gain"] != want {
 			t.Fatal(layer, err, detail.Params)
 		}
 	}
 }
 
-func checkAgentRepaint(t *testing.T, f *fixture, c Conversation, doc, id, root string) {
+func checkAgentRepaint(t *testing.T, f *fixture, c Conversation, doc, id, root string, features ...string) {
 	t.Helper()
 	ctx := t.Context()
 	run := func(mode, face string, gain float64, answers string) creativeimagedoc.PageReceipt {
@@ -199,7 +219,13 @@ func checkAgentRepaint(t *testing.T, f *fixture, c Conversation, doc, id, root s
 		if !strings.Contains(string(hint), "image_repaint") || !strings.Contains(string(hint), "params_schema") || strings.Contains(string(hint), "export default") || strings.Contains(string(hint), "source_id") || strings.Contains(string(hint), root) {
 			t.Fatal("unsafe or missing repaint hints", string(hint))
 		}
-		p := imageClaim(t, f, doc, "redraw")
+		if len(features) > 0 && imageClaim(t, f, doc, "old") != nil {
+			t.Fatal("old page took fine repaint")
+		}
+		p, err := creativeimagedoc.ClaimPage(ctx, f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: "redraw", Kinds: []string{editImageDocTool}, Render: "paint-v1", BrushFeatures: features})
+		if err != nil {
+			t.Fatal(err)
+		}
 		if p == nil || strings.Contains(string(p.Input), root) || strings.Contains(string(p.Input), "source_id") || strings.Contains(string(p.Input), "export default") {
 			t.Fatal(p)
 		}
@@ -228,7 +254,7 @@ func checkAgentRepaint(t *testing.T, f *fixture, c Conversation, doc, id, root s
 		t.Fatal("single", r.State, string(r.Result))
 	}
 	for face, want := range map[string]float64{"image": .3, "mask": .4} {
-		src, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 9, id, face)
+		src, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 9, id, face, features...)
 		if err != nil || src.Params["gain"] != want {
 			t.Fatal(err, src)
 		}
@@ -241,7 +267,7 @@ func checkAgentRepaint(t *testing.T, f *fixture, c Conversation, doc, id, root s
 	if json.Unmarshal(r.Result, &result) != nil || len(result.Layers) != 1 || result.Layers[0] == id {
 		t.Fatal(string(r.Result))
 	}
-	newSource, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 10, result.Layers[0], "mask")
+	newSource, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 10, result.Layers[0], "mask", features...)
 	if err != nil || newSource.Params["gain"] != .8 || newSource.Initial["gain"] != .5 {
 		t.Fatal(err, newSource)
 	}
@@ -250,8 +276,17 @@ func checkAgentRepaint(t *testing.T, f *fixture, c Conversation, doc, id, root s
 // Use sparse manifests here to isolate ownership from rendering. Pixel
 // interpolation is verified independently against the browser rasterizer.
 func TestImagePagePaintRetainsBase(t *testing.T) {
+	testImagePagePaintRetainsBase(t)
+}
+func TestFineBrushRetainsBase(t *testing.T) {
+	testImagePagePaintRetainsBase(t, "fine-v1")
+}
+func testImagePagePaintRetainsBase(t *testing.T, features ...string) {
 	f, c, doc, node := setupImageHint(t, false)
 	f.service.EnableImagePages()
+	if len(features) == 0 {
+		legacyImageRegistry(f.service)
+	}
 	ctx := t.Context()
 	manifest := func(format string, w, h int) string {
 		t.Helper()
@@ -284,7 +319,13 @@ func TestImagePagePaintRetainsBase(t *testing.T) {
 	hint["revision"] = "3"
 	hint["selection_input_id"] = staged.ID
 	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
-	paint := sceneCall("paint", paintImageTool, map[string]any{"document_id": doc, "based_on_revision": "3", "layer_id": imageHintLayer, "params": map[string]any{}, "params_schema": map[string]any{}, "seed": 0, "code": "export default () => [{op:'fill',opacity:1,color:1}]"})
+	args := map[string]any{"document_id": doc, "based_on_revision": "3", "layer_id": imageHintLayer, "seed": 0, "code": "export default () => [{op:'fill',opacity:1,color:1}]"}
+	if len(features) > 0 {
+		args["parameters"] = []any{}
+	} else {
+		args["params"], args["params_schema"] = map[string]any{}, map[string]any{}
+	}
+	paint := sceneCall("paint", paintImageTool, args)
 	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(paint)}}
 	f.vendor.script = s.answer
 	rec, err = f.service.CreateRun(ctx, f.alice, command(t, payload))
@@ -298,7 +339,7 @@ func TestImagePagePaintRetainsBase(t *testing.T) {
 	if got := f.resume(run.ID); got.State != RunWaitingClient {
 		t.Fatalf("park %s: %v", got.State, lastTool(s.request(len(s.seen))))
 	}
-	p, err := creativeimagedoc.ClaimPage(ctx, f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: "a", Kinds: []string{"paint_image"}, Render: "paint-v1"})
+	p, err := creativeimagedoc.ClaimPage(ctx, f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: "a", Kinds: []string{"paint_image"}, Render: "paint-v1", BrushFeatures: features})
 	if err != nil || p == nil {
 		t.Fatal(err, p)
 	}
@@ -313,7 +354,7 @@ func TestImagePagePaintRetainsBase(t *testing.T) {
 	if _, err = f.db.Exec("DELETE FROM creative_image_edit_inputs WHERE id=$1", staged.ID); err != nil {
 		t.Fatal(err)
 	}
-	detail, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 4, imageHintLayer, "image")
+	detail, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 4, imageHintLayer, "image", features...)
 	if err != nil || !detail.Clean || detail.Coverage != selection || detail.Base.Root != base || detail.Base.Bounds == nil || detail.Base.Bounds.Width != 24 {
 		t.Fatal(err, detail)
 	}
@@ -338,7 +379,7 @@ func TestImagePaintRadiusCorrectionAcrossCanvases(t *testing.T) {
 	if run.State != RunWaitingClient {
 		t.Fatal(run.State)
 	}
-	claim := creativeimagedoc.PageClaim{CanvasID: "other-canvas", SessionID: "other-tab", Kinds: []string{paintImageTool}, Render: "paint-v1"}
+	claim := creativeimagedoc.PageClaim{CanvasID: "other-canvas", SessionID: "other-tab", Kinds: []string{paintImageTool}, Render: "paint-v1", BrushFeatures: []string{"fine-v1"}}
 	if job, err := creativeimagedoc.ClaimPage(ctx, f.alice, claim); err != nil || job != nil {
 		t.Fatal("old tab crossed canvas", err)
 	}

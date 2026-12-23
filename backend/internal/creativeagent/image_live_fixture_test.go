@@ -33,6 +33,7 @@ type syntheticImage struct {
 	mem                   *versionedfstest.Memory
 	uploads               img.TileUploads
 	pixels, mask, preview []byte
+	wires                 map[string][]byte
 }
 
 func (f *syntheticImage) AgentImage(_ context.Context, _ store.AccountScope, id string, _ int64) (*llmgateway.ImageInput, error) {
@@ -45,13 +46,19 @@ func checkLive(t *testing.T, err error) {
 	}
 }
 
-func newSyntheticImage(t *testing.T, dir string) (*syntheticImage, Conversation) {
+func newBrushFixture(t *testing.T, dir string) (*syntheticImage, Conversation) {
 	f, c, doc, node := setupImageHint(t, true)
 	mem := versionedfstest.NewMemory("local")
 	cfg := creativemedia.DefaultConfig()
 	media, err := creativemedia.NewService(cfg, mem, creativemedia.NewVerifier(cfg), bytes.Repeat([]byte{1}, 32), "/media")
 	checkLive(t, err)
 	x := &syntheticImage{fixture: f, doc: doc, node: node, dir: dir, mem: mem, uploads: img.TileUploads{Media: media}, pixels: make([]byte, 512*512*4), mask: make([]byte, 512*512)}
+	return x, c
+}
+
+func newSyntheticImage(t *testing.T, dir string) (*syntheticImage, Conversation) {
+	x, c := newBrushFixture(t, dir)
+	f, doc := x.fixture, x.doc
 	for y := range 512 {
 		for u := range 512 {
 			i := y*512 + u
@@ -92,6 +99,14 @@ func (x *syntheticImage) savePNG(t *testing.T, name string, data []byte, box img
 
 func (x *syntheticImage) root(t *testing.T, format string, box img.Bounds, raw []byte) string {
 	t.Helper()
+	tileID := x.uploadBrushTile(t, format, box, raw)
+	root, err := img.CreateManifest(t.Context(), x.alice, img.ManifestInput{DocumentID: x.doc, Edge: 512, Format: format, Bounds: box, Put: []img.Slot{{TileID: tileID}}})
+	checkLive(t, err)
+	return root
+}
+
+func (x *syntheticImage) uploadBrushTile(t *testing.T, format string, box img.Bounds, raw []byte) string {
+	t.Helper()
 	d := img.TileUploadInput{TileDescriptor: img.TileDescriptor{Format: format, Width: box.Width, Height: box.Height, Hash: fmt.Sprintf("%x", sha256.Sum256(raw))}}
 	var compressed bytes.Buffer
 	z := zlib.NewWriter(&compressed)
@@ -126,9 +141,10 @@ func (x *syntheticImage) root(t *testing.T, format string, box img.Bounds, raw [
 		checkLive(t, err)
 		checkLive(t, json.Unmarshal(rec.Outcome.Response, &reply))
 	}
-	root, err := img.CreateManifest(ctx, x.alice, img.ManifestInput{DocumentID: x.doc, Edge: 512, Format: format, Bounds: box, Put: []img.Slot{{TileID: reply.Items[0].TileID}}})
-	checkLive(t, err)
-	return root
+	if x.wires != nil {
+		x.wires[reply.Items[0].TileID] = wire
+	}
+	return reply.Items[0].TileID
 }
 
 func (x *syntheticImage) saveMask(t *testing.T, name string, pixels []byte, box img.Bounds) {
@@ -233,14 +249,219 @@ func TestSyntheticImagePage(t *testing.T) {
 	x.service.EnableImagePages()
 	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": x.doc})
 	code := `export default ({params})=>({layers:[{key:'glow',name:'光',blend:'screen',opacity:0.5,ops:[{op:'fill',color:1,opacity:params.gain}],mask:{default:255,ops:[{op:'linear',from:[0,0],to:[512,0],colors:[0,16777215],opacity:1}]}},{key:'sky',name:'天空',blend:'normal',opacity:1,ops:[{op:'fill',color:33,opacity:1}]}]})`
-	paint := sceneCall("paint", paintImageTool, map[string]any{"document_id": x.doc, "based_on_revision": "4", "code": code, "params": map[string]any{"gain": 0.5}, "params_schema": map[string]any{"gain": map[string]any{"min": 0, "max": 1, "step": 0.1}}, "seed": 42})
+	paint := sceneCall("paint", paintImageTool, map[string]any{"document_id": x.doc, "based_on_revision": "4", "code": code, "parameters": []any{map[string]any{"name": "gain", "value": 0.5, "min": 0, "max": 1, "step": 0.1}}, "seed": 42})
 	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(paint)}}
 	run := imageRun(t, x.fixture, c, x.doc, s)
 	if run.State != RunWaitingClient {
 		t.Fatal(run.State, lastTool(s.request(len(s.seen))))
 	}
 	x.paint(t)
+	if imageRevision(t, x.fixture, x.doc) != 5 {
+		t.Fatal("synthetic paint did not adopt its layers")
+	}
 	if x.resume(run.ID).State != RunSucceeded {
 		t.Fatal("did not resume")
 	}
+}
+
+// Check the actual provider schema, frozen job and pixels together. The
+// browser rehearsal uses no model or external storage.
+func TestFineBrushDefaultPixels(t *testing.T) {
+	if os.Getenv("BRUSH_BROWSER_REHEARSAL") != "1" {
+		t.Skip("local WebGPU rehearsal")
+	}
+	var first string
+	for _, kind := range []string{editImageDocTool, paintImageTool} {
+		x, c := newBrushFixture(t, t.TempDir())
+		x.service.EnableImagePages()
+		read := sceneCall("read", readImageDocTool, map[string]any{"document_id": x.doc})
+		draw := imageCall("draw", x.doc, "2", map[string]any{
+			"op": "brush", "id": imageHintLayer, "color": "#FFFFFF",
+			"settings": map[string]any{"size": 40, "hardness": 100, "opacity": 100, "flow": 100, "pressureSize": true, "pressureOpacity": false},
+			"samples":  []map[string]any{{"x": 32.5, "y": 128.5, "pressure": 1}, {"x": 480.5, "y": 128.5, "pressure": 0}},
+		})
+		field := "min_width_px"
+		if kind == paintImageTool {
+			field = "width_px"
+			draw = sceneCall("draw", kind, map[string]any{"document_id": x.doc, "based_on_revision": "2", "layer_id": imageHintLayer,
+				"parameters": []any{}, "seed": 1, "code": `export default ()=>[{op:'stroke',brush:'hard',width_px:40,color:16777215,opacity:1,points:[[32.5,128.5,1],[480.5,128.5,0]],dynamics:{pressure_size:true}}]`})
+		}
+		s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(draw)}}
+		run := imageRun(t, x.fixture, c, x.doc, s)
+		if run.State != RunWaitingClient {
+			t.Fatal(kind, run.State, run.ErrorCode, lastTool(s.request(len(s.seen))))
+		}
+		var found bool
+		for _, def := range s.request(2).Chat.Tools {
+			if def.Name == kind && bytes.Contains(def.InputSchema, []byte(field)) {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("missing brush description", kind, field)
+		}
+		job, err := img.ClaimPage(t.Context(), x.alice, img.PageClaim{Scope: "account", SessionID: "brush", DocumentID: x.doc, Kinds: []string{kind}, Render: "composite-v1", BrushFeatures: []string{"fine-v1"}})
+		checkLive(t, err)
+		if job == nil || !bytes.Contains(job.Input, []byte("fine-v1")) {
+			t.Fatal("missing fine job", kind)
+		}
+		request, err := json.Marshal(map[string]any{"kind": kind, "input": job.Input, "revision": job.Revision, "image": x.brushImageAt(t, int64(job.Revision))})
+		checkLive(t, err)
+		var result struct {
+			Widths []float64
+			Hash   string
+		}
+		brushNode(t, "--adopt", request, &result)
+		t.Log(kind, result.Widths, result.Hash)
+		if result.Hash == "" || first != "" && first != result.Hash {
+			t.Fatal("pressure ramp mismatch")
+		}
+		first = result.Hash
+	}
+}
+
+// Opt in to a local browser only. The scripted provider, test database and
+// in-memory media store never receive a real account or any model credentials.
+func TestFineBrushBrowserAdoption(t *testing.T) {
+	if os.Getenv("BRUSH_BROWSER_REHEARSAL") != "1" {
+		t.Skip("local WebGPU rehearsal")
+	}
+	x, c := newBrushFixture(t, t.TempDir())
+	x.service.EnableImagePages()
+	key := "layer:" + imageHintLayer
+	x.writeScene(creativedocument.Photographer, x.doc, []string{"canvas", "layers", key}, map[string]any{
+		"op": "resize_canvas", "canvas": img.Canvas{Width: 8192, Height: 8192, PPI: 300, ColorSpace: "srgb8"}})
+	x.writeScene(creativedocument.Photographer, x.doc, []string{"canvas", "layers", key}, map[string]any{
+		"op": "set_layer_mask", "id": imageHintLayer, "mask": map[string]any{"enabled": true, "default_fill": "white", "density": 1, "feather": 0}})
+	var ops []map[string]any
+	brushNode(t, "--ops", nil, &ops)
+	for _, op := range ops {
+		op["id"] = imageHintLayer
+	}
+	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": x.doc})
+	edit := imageCall("draw", x.doc, "4", ops...)
+	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(edit)}}
+	start := time.Now()
+	run := imageRun(t, x.fixture, c, x.doc, s)
+	if run.State != RunWaitingClient {
+		t.Fatalf("not queued: %s %s %v", run.State, run.ErrorCode, lastTool(s.request(len(s.seen))))
+	}
+	queued := time.Now()
+	claim := img.PageClaim{Scope: "account", SessionID: "brush", Kinds: []string{editImageDocTool}, Render: "composite-v1", BrushFeatures: []string{"fine-v1"}}
+	job, err := img.ClaimPage(t.Context(), x.alice, claim)
+	checkLive(t, err)
+	if job == nil {
+		t.Fatal("missing image task")
+	}
+	claimed := time.Now()
+	var response brushBrowserResult
+	request, err := json.Marshal(map[string]any{
+		"input": job.Input, "revision": job.Revision, "image": x.brushImageAt(t, int64(job.Revision)),
+	})
+	checkLive(t, err)
+	brushNode(t, "--adopt", request, &response)
+	rendered := time.Now()
+	x.wires = map[string][]byte{}
+	answer := response.upload(t, x, job)
+	posted := time.Now()
+	for range 2 {
+		receipt, err := x.service.CompleteImagePage(t.Context(), x.alice, x.uploads, job.ID, answer)
+		checkLive(t, err)
+		if receipt.State != taskSucceeded {
+			t.Fatal(receipt.State, string(receipt.Result))
+		}
+	}
+	if imageRevision(t, x.fixture, x.doc) != 5 || x.count("creative_image_actions", "run_id=$1", run.ID) != 1 {
+		t.Fatal("image and mask were not adopted exactly once")
+	}
+	adopted := time.Now()
+	var saved img.DocumentState
+	checkLive(t, json.Unmarshal(x.brushImageAt(t, 5), &saved))
+	if len(saved.Layers) != 1 || saved.Layers[0].Mask == nil ||
+		saved.Layers[0].Root != response.Reply.Operations[0]["manifest_root_id"] ||
+		saved.Layers[0].Mask.Root != response.Reply.Operations[1]["manifest_root_id"] {
+		t.Fatal("saved revision lost a painted face")
+	}
+	x.checkBrushReopen(t, saved)
+	t.Logf("ops=%d queue=%v claim=%v browser=%v publish=%v adopt+retry=%v total=%v metrics=%s",
+		len(ops), queued.Sub(start), claimed.Sub(queued), rendered.Sub(claimed), posted.Sub(rendered), adopted.Sub(posted), adopted.Sub(start), response.Report)
+}
+
+// Open the saved revision and actual manifest grid in a fresh browser.
+// Serve the validated media bytes in memory, without a network media service.
+func (x *syntheticImage) checkBrushReopen(t *testing.T, saved img.DocumentState) {
+	t.Helper()
+	layer := saved.Layers[0]
+	roots, err := img.ReadManifests(t.Context(), x.alice, []string{layer.Root, layer.Mask.Root})
+	checkLive(t, err)
+	request, err := json.Marshal(map[string]any{"image": saved, "manifests": roots, "wires": x.wires})
+	checkLive(t, err)
+	var report json.RawMessage
+	brushNode(t, "--display", request, &report)
+	t.Logf("saved view=%s", report)
+}
+
+func (x *syntheticImage) brushImageAt(t *testing.T, revision int64) json.RawMessage {
+	t.Helper()
+	var image json.RawMessage
+	checkLive(t, x.alice.WithReadSnapshot(t.Context(), func(tx store.ReadTxAccountScope) error {
+		cur, err := creativedocument.ReadAtInSnapshot(t.Context(), tx, x.doc, img.TypeKey, revision)
+		if err != nil {
+			return err
+		}
+		image = cur.Content.Payload.LayeredImage
+		return nil
+	}))
+	return image
+}
+
+func brushNode(t *testing.T, mode string, input json.RawMessage, dest any) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "scripts/creative-image-brush-workload.e2e.mjs", mode)
+	cmd.Dir = "../../../frontend"
+	cmd.Stdin = bytes.NewReader(input)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.TempDir()}
+	cmd.Stderr = os.Stderr
+	b, err := cmd.Output()
+	checkLive(t, err)
+	checkLive(t, json.Unmarshal(b, dest))
+}
+
+type brushBrowserResult struct {
+	Report    json.RawMessage
+	Reply     struct{ Operations []map[string]any }
+	Manifests []img.ManifestInput
+	Blocks    map[string]struct {
+		Width, Height int
+		Data          []byte
+	}
+}
+
+func (r brushBrowserResult) upload(t *testing.T, x *syntheticImage, job *img.ClaimedPage) img.PageCompletion {
+	t.Helper()
+	if len(r.Reply.Operations) != 2 || len(r.Manifests) != 2 {
+		t.Fatal("expected image and mask")
+	}
+	for i, m := range r.Manifests {
+		op := r.Reply.Operations[i]
+		if op["manifest_root_id"] != fmt.Sprintf("m%d", i+1) || len(m.Put) < 2 || m.Edge != 512 {
+			t.Fatal("bad staged face", i)
+		}
+		m.DocumentID = x.doc
+		for j, slot := range m.Put {
+			b, ok := r.Blocks[slot.TileID]
+			if !ok || fmt.Sprintf("%x", sha256.Sum256(b.Data)) != slot.TileID {
+				t.Fatal("wrong browser tile", i, j)
+			}
+			m.Put[j].TileID = x.uploadBrushTile(t, m.Format, img.Bounds{Width: b.Width, Height: b.Height}, b.Data)
+		}
+		id, err := img.CreateManifest(t.Context(), x.alice, m)
+		checkLive(t, err)
+		op["manifest_root_id"] = id
+	}
+	reply, err := json.Marshal(map[string]any{"operations": r.Reply.Operations})
+	checkLive(t, err)
+	return pageAnswer(job, "brush", string(reply))
 }
