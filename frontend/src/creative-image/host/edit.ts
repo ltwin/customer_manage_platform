@@ -3,7 +3,7 @@ import { decodeRunImage } from '../api.ts'
 import { neutralFillForBlendMode } from '../engine/blendModes.ts'
 import { draftCrop, solidFillTiles, draftMerge, draftTransform, readCompositeTiles, toCompositorScene } from '../engine/renderEdits.ts'
 import { applyImageOps, assertImageCapacity, type ImageOperation } from '../state/apply.ts'
-import { isBrushTool } from '../state/brush.ts'
+import { isBrushTool, patchRunBrush } from '../state/brush.ts'
 import { RunEditContext } from '../state/editContext.ts'
 import { selectionCommandForShape, toolOperations } from '../state/editOperations.ts'
 import { requireLayer } from '../state/editPlan.ts'
@@ -89,7 +89,7 @@ function update(ctx: RunEditContext, r: Render, op: Input, source: 'current' | '
     ids: ids?.map(str), tool, face: op.face === undefined ? undefined : face(op.face),
     viewport: view ? { panX: num(view.panX), panY: num(view.panY), zoom: num(view.zoom) } : undefined,
     foreground: str(op.foreground ?? old.foreground), background: str(op.background ?? old.background),
-    brush: op.brush && isBrushTool(tool) ? { ...old.brushes[tool], ...object(op.brush) } : undefined,
+    brush: op.brush && isBrushTool(tool) ? patchRunBrush(old.brushes[tool], object(op.brush)) : undefined,
   }, source)
 }
 

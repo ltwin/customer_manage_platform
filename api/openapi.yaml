@@ -17724,6 +17724,11 @@ components:
               state: {type: string, enum: [queued, running]}
               revision: {$ref: '#/components/schemas/CreativeRevision'}
               layer_id: {type: string}
+              brush_features:
+                type: array
+                uniqueItems: true
+                description: 执行本任务所需的笔触能力。仅在存在排队任务且本页不具备相应能力时提示打开兼容页面。
+                items: {$ref: '#/components/schemas/ImageBrushFeature'}
     CreativeImageExportTarget:
       type: object
       additionalProperties: false

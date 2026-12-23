@@ -51,6 +51,14 @@ export function resolveTip(ref: PresetRef, catalog: readonly Preset[] = BRUSH_PR
   return tip
 }
 
+// Only explicitly picking a fine preset resets hardness. A size change
+// alone keeps the artist's value, and frozen v1 inputs keep their old rules.
+export function patchRunBrush(previous: BrushSettings, patch: Partial<BrushSettings>): BrushSettings {
+  const preset = patch.preset
+  const hardness = preset?.version === 2 ? resolveTip(preset).hardness : previous.hardness
+  return { ...previous, hardness, ...patch }
+}
+
 // Hand tools opt in when a dynamic channel is active. Frozen program
 // versions are resolved independently, including after reopening a source.
 export function handTip(tip: BrushSettings & { preset: PresetRef }, paint: boolean) {
@@ -173,6 +181,10 @@ export class BrushInput {
           pressure: p,
         }
         result.push(filtered)
+      } else if (this.program && real) {
+        // A program can refine the pressure at its last knot without
+        // depositing another dab. Device releases never rewrite that knot.
+        filtered.pressure = p
       }
       raw = { x, y, time, pressure: p }
     }
@@ -204,10 +216,6 @@ export function maxBrushWidth(s: Pick<BrushSettings, 'size' | 'dynamics'>) {
 // renderer use the same bound, including repeat visits to the same tile.
 export const FINE_SEGMENTS_PER_PASS = 32
 
-export function finePasses(points: number, dynamics?: BrushDynamics) {
-  return Math.ceil(fineSegmentBudget(points, dynamics) / FINE_SEGMENTS_PER_PASS)
-}
-
 // A linear track adds at most one cut per knot. The envelope adds two.
 export function fineSegmentBudget(points: number, d?: BrushDynamics) {
   return Math.max(1, points - 1) + (d?.width?.length ?? 0) + (d?.opacity?.length ?? 0) +
@@ -231,7 +239,7 @@ function track(keys: BrushDynamics['width'], at: number, fallback: number) {
 export type FinePoint = { x: number; y: number; width: number; opacity: number; base: number; taper: number }
 export type FineSegment = {
   a: FinePoint; b: FinePoint; end: number
-  start: number; remaining: number; nextX: number; nextY: number
+  start: number; remaining: number; enterX: number; enterY: number; exitX: number; exitY: number
 }
 
 function taperPeak(start: number, end: number, length: number) {
@@ -255,6 +263,18 @@ export function finePoint(s: BrushSettings, p: BrushPoint, distance: number, len
   return { x: p.x, y: p.y, width, opacity, base, taper }
 }
 
+// Adjacent forward sections share one half-open bisecting plane, computed
+// from the original knots even if a frame, dispatch or track splits a section.
+// On a fold the return pass must accumulate, so keep both projections.
+function join(path: readonly BrushPoint[], i: number) {
+  const a = path[i - 1], b = path[i], c = path[i + 1]
+  if (!a || !c) return [0, 0]
+  const x = b.x - a.x, y = b.y - a.y, u = c.x - b.x, v = c.y - b.y
+  if (x * u + y * v < 0) return [u, v]
+  const n = Math.hypot(x, y), m = Math.hypot(u, v)
+  return [x * m + u * n, y * m + v * n]
+}
+
 // Cumulative document distances survive frame and tile boundaries. Interactive
 // callers supply the accumulated distances and skip the sealed prefix.
 export function fineSegments(path: readonly BrushPoint[], s: BrushSettings, arcs?: readonly number[], first = 0) {
@@ -269,7 +289,7 @@ export function fineSegments(path: readonly BrushPoint[], s: BrushSettings, arcs
   const total = arcs.at(-1)!
   if (!total) {
     const a = finePoint(s, path[0], 0, 0)
-    if (a.width > 0) result.push({ a, b: a, end: 0, start: 0, remaining: 0, nextX: 0, nextY: 0 })
+    if (a.width > 0) result.push({ a, b: a, end: 0, start: 0, remaining: 0, enterX: 0, enterY: 0, exitX: 0, exitY: 0 })
     return result
   }
   const d = s.dynamics
@@ -285,10 +305,13 @@ export function fineSegments(path: readonly BrushPoint[], s: BrushSettings, arcs
     if (left === right) continue
     let a = finePoint(s, p, left, total)
     let last = left
+    let [enterX, enterY] = join(path, i - 1)
     const add = (b: FinePoint, distance: number) => {
-      const next = distance < right ? q : path[i + 1]
+      const [exitX, exitY] = distance < right ? [q.x - p.x, q.y - p.y] : join(path, i)
       if (a.base || b.base) result.push({ a, b, end: distance, start: last, remaining: total - distance,
-        nextX: next ? next.x - b.x : 0, nextY: next ? next.y - b.y : 0 })
+        enterX, enterY, exitX, exitY })
+      enterX = exitX
+      enterY = exitY
       a = b
       last = distance
     }

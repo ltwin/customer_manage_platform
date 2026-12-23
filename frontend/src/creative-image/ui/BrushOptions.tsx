@@ -17,8 +17,8 @@ const names = {
 type Props = { brush: BrushController; parameterTarget?: boolean }
 type Field = keyof typeof names
 
-function NumberField({ brush, field, slider }: Props & { field: Field; slider?: boolean }) {
-  return <ValueControl label={names[field]} value={brush.tip[field]}
+function NumberField({ brush, field, slider, disabled }: Props & { field: Field; slider?: boolean; disabled?: boolean }) {
+  return <ValueControl label={names[field]} value={brush.tip[field]} disabled={disabled}
     layout={slider ? 'stack' : 'popup'} className={slider ? 'cc-brush-slider' : 'cc-image-opt-field'}
     min={field === 'size' || field === 'spacing' ? 1 : 0} max={field === 'size' ? MAX_BRUSH_DIAMETER : 100}
     unit={field === 'size' ? 'px' : '%'} onChange={n => brush.change({ [field]: Math.round(n) })} />
@@ -124,6 +124,7 @@ function TipPanel({ brush, panel }: Props & { panel: NonNullable<BrushController
   const popup = useRef<HTMLDivElement>(null)
   const { tip } = brush
   const paint = brush.tool === 'brush' || brush.tool === 'eraser'
+  const continuous = handTip(tip, paint).preset.version === 2 && tip.flow === 100
   useLayoutEffect(() => {
     const el = popup.current
     if (!el) return
@@ -203,7 +204,8 @@ function TipPanel({ brush, panel }: Props & { panel: NonNullable<BrushController
           </div>
         </section>
         <section>
-          <NumberField brush={brush} field="spacing" slider />
+          <NumberField brush={brush} field="spacing" slider disabled={continuous} />
+          {continuous && <span>满流量连续笔触无需间距。降低流量后可调。</span>}
           <div className={paint ? 'cc-brush-narrow' : undefined}>
             <NumberField brush={brush} field="smoothing" slider />
           </div>

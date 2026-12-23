@@ -291,6 +291,14 @@ fn capWeight(delta: vec2f, radius: f32) -> f32 {
   return coverage / 64.0;
 }
 
+// The same join can be evaluated using fused or unfused dot products
+// in adjacent workgroups. Bias both tests toward the outgoing segment by
+// the same tiny document-space amount. A zero plane denotes an open end.
+fn beyondJoin(offset: vec2f, plane: vec2f) -> bool {
+  let tolerance = 2e-6 * (abs(offset.x * plane.x) + abs(offset.y * plane.y));
+  return dot(offset, plane) >= -tolerance;
+}
+
 // Each item has two endpoints (xy, full width before taper, opacity)
 // and the two envelope values. Preserve the product of pressure and
 // taper inside a segment, including zero width at BOTH ends.
@@ -299,8 +307,7 @@ fn deposit(pos: vec2f, j: u32, before: f32) -> f32 {
   let last = p.points[j+1u];
   let taper = p.points[j+2u].xy;
   let arc = p.points[j+2u].zw; // distance before/after this interval
-  let firstCap = arc.x == 0.0;
-  let next = p.points[j+3u].xy;
+  let planes = p.points[j+3u];
   let v = last.xy - first.xy;
   let relative = pos - first.xy;
   let ext = 0.71 + 0.5 * max(first.z, last.z);
@@ -308,11 +315,12 @@ fn deposit(pos: vec2f, j: u32, before: f32) -> f32 {
   let len = length(v);
   let axis = v / max(1e-6, len);
   let along = dot(relative, axis);
-  // Only the outside wedge of a turn needs a round join. A full disc
-  // on an interior station would paint past a short taper or opacity cut.
-  if (along < 0.0 && !firstCap) { return before; }
-  // Give an exact shared station to the following segment only.
-  if (arc.y > 0.0 && dot(pos - last.xy, v) >= 0.0 && dot(pos - last.xy, next) >= 0.0) { return before; }
+  // Both sides test exactly the same (unnormalized) plane and origin.
+  // One owns the boundary. Opposing directions retain their real overlap.
+  if (arc.x > 0.0 && !beyondJoin(relative, planes.xy)) { return before; }
+  let tail = pos - last.xy;
+  if (arc.y > 0.0 && beyondJoin(tail, planes.zw) &&
+      (dot(v, planes.zw) >= 0.0 || dot(tail, v) >= 0.0)) { return before; }
   let t = clamp(along / max(1e-6, len), 0.0, 1.0);
   let profile = mix(first.zw, last.zw, t);
   let radius = 0.5 * mix(min(profile.x, p.padding.x), profile.x, mix(taper.x, taper.y, t));
@@ -335,7 +343,9 @@ fn deposit(pos: vec2f, j: u32, before: f32) -> f32 {
     // Integrate along the stroke, not just the current event interval.
     // The geometric clip above already assigns each projection to a segment.
     let travel = max(0.0, min(half, len - along + arc.y) + min(half, along + arc.x));
-    density = travel / (2.0 * half * p.spacing);
+    // Contact deposits at least one dab, even if a tap jitters by a
+    // fraction of a pixel. Width and taper still control its footprint.
+    density = max(1.0, travel / (2.0 * half * p.spacing));
   }
   return before + (desired - before) * (1.0 - pow(1.0 - p.flow, density));
 }

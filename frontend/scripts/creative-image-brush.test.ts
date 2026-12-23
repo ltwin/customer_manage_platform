@@ -193,6 +193,10 @@ test('吸管跨蒙版块含边缘短行和缺省填充，每块最多读取一�
 })
 
 test('程序压力接受显式零，拒绝错误点和时间倒退，设备释放仍留末压', () => {
+  const dup = new BrushInput(point(0, 0), 'program', pressureOn)
+  assert.deepEqual(dup.read([point(5, 1, 1), point(5, 2, 0)], true), [{x: 5, y: 10, pressure: 0}])
+  const still = new BrushInput(point(0, 0), 'pen', pressureOn)
+  assert.deepEqual(still.read([point(5, 1, .5), point(5, 2, 0)], true), [{x: 5, y: 10, pressure: .5}])
   const from = point(0, 10, .75)
   const program = new BrushInput(from, 'program', pressureOn)
   assert.equal(program.read([point(1, 10, 0)])[0].pressure, 0)

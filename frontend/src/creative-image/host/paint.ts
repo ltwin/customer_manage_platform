@@ -1,4 +1,4 @@
-import { MAX_PAINT_POINTS, type PaintBudget, strokeBounds } from '../../creative-scene/sandbox/paintBudget.ts'
+import { MAX_PAINT_POINTS, type PaintBudget, passesAt, strokeBounds } from '../../creative-scene/sandbox/paintBudget.ts'
 import { PaintFailure, validateDynamics } from '../../creative-scene/sandbox/paintProtocol.ts'
 import { intersectRect, unionRect } from '../engine/geometry.ts'
 import { mixPixelCoverage } from '../workers/pixelResolution.ts'
@@ -7,9 +7,9 @@ import { sampleFrozenColor } from '../engine/brushEditing.ts'
 import type { TileColoring } from '../engine/compositor.ts'
 import { toCompositorScene } from '../engine/renderEdits.ts'
 import type { ImageOperation } from '../state/apply.ts'
-import { finePasses, isBrushTool, maxBrushWidth } from '../state/brush.ts'
+import { isBrushTool, maxBrushWidth, patchRunBrush } from '../state/brush.ts'
 import { SAMPLE_SIZES } from '../state/brushSample.ts'
-import type { RunEditContext } from '../state/editContext.ts'
+import type { RunEditContext, StrokeSelections } from '../state/editContext.ts'
 import { requireLayer } from '../state/editPlan.ts'
 import { defaultFill, paintFace, type PaintRequest } from '../state/fill.ts'
 import { placementOps } from '../state/placement.ts'
@@ -86,12 +86,12 @@ function legacySamples(op: Input) {
   })
 }
 
-function planStroke(context: RunEditContext, r: Render, op: Input, budget?: PaintBudget, path = '') {
+function planStroke(context: RunEditContext, r: Render, op: Input, budget?: PaintBudget, path = '', selections?: StrokeSelections) {
   const tool = op.op === 'erase' ? 'eraser' : str(op.op)
   check(isBrushTool(tool))
   const settings = context.snapshot(context.token)
   const patch = object(op.settings === undefined ? {} : op.settings)
-  const brush = { ...settings.brushes[tool], ...patch }
+  const brush = patchRunBrush(settings.brushes[tool], patch)
   if (budget) {
     check(tool === 'brush' || tool === 'eraser')
     check(Object.keys(patch).every(key => Object.hasOwn(settings.brushes[tool], key)))
@@ -112,14 +112,14 @@ function planStroke(context: RunEditContext, r: Render, op: Input, budget?: Pain
   }
   context.update(context.token, r.state, { tool, face: face(op.face), ids: [str(op.id)], brush,
     foreground: str(op.color ?? settings.foreground) })
-  const plan = context.stroke(context.token, r.state, input, dynamics)
+  const plan = context.stroke(context.token, r.state, input, dynamics, selections)
   if (budget) {
     // Repeated points may disappear during smoothing, but count against the
     // original input limit. Charge actual expansion on the resulting curve.
     budget.points += Math.max(0, input.length - plan.points.length)
-    budget.fine(plan.points, plan.options.settings, path)
+    return { ...plan, windows: budget.fine(plan.points, plan.options.settings, path) }
   }
-  return plan
+  return { ...plan, windows: undefined }
 }
 
 function strokePlanner(context: RunEditContext, r: Render, op: Input) {
@@ -145,16 +145,20 @@ function batchPlanner(context: RunEditContext, r: Render, batch: StrokeBatch) {
   const { strokes, first, budget, actual } = batch
   let selection: ReturnType<RunEditContext['selection']> = null
   let limited = false
+  const selections: StrokeSelections = new WeakMap()
   const steps = strokes.map((op, offset) => {
     const path = 'operations[' + (first + offset) + ']'
     try {
-      const plan = planStroke(context, r, op, budget, path)
+      // A validated group cannot switch target or selection. Still check
+      // every stroke, but take a private coverage snapshot only once.
+      const plan = planStroke(context, r, op, budget, path, selections)
       if (!offset) {
         selection = plan.selection
         limited = plan.limited
-      }
+      } else check(plan.selection === selection && plan.limited === limited)
       const { options, points } = plan
-      return { options, points, path, bounds: strokeBounds(points, maxBrushWidth(options.settings)) }
+      check(plan.windows)
+      return { options, points, path, windows: plan.windows, bounds: strokeBounds(points, maxBrushWidth(options.settings)) }
     } catch (error) {
       if (error instanceof PaintFailure) throw error
       throw new PaintFailure('invalid', path)
@@ -165,17 +169,32 @@ function batchPlanner(context: RunEditContext, r: Render, batch: StrokeBatch) {
   return {
     footprint, selection,
     colorTile: async (tile: TileColoring) => {
-      const active = steps.filter(step => intersectRect(step.bounds, tile))
+      const active = steps.flatMap(step => {
+        if (!intersectRect(step.bounds, tile)) return []
+        const passes = passesAt(step.windows, tile)
+        if (!passes.length) return []
+        actual.visit(passes.length, step.path)
+        return [{ ...step, passes }]
+      })
       if (!active.length) return tile.pixels
       // Offsets can shift the original grid relative to preflight. Count the
       // real visits independently, and only one staged buffer per work tile.
-      for (const step of active) actual.visit(finePasses(step.points.length, step.options.settings.dynamics), step.path)
       actual.reserve(tile.pixels.byteLength, active[0].path)
       engine ??= new BrushEngine(r.device)
       // Normal tool selections apply to each stroke. A mandatory ceiling
       // instead limits the whole result against the original bytes, once.
       const source = limited ? { ...tile, coverage: undefined } : tile
       const pixels = await engine.batch(source, active, r.ready)
+      // A colour painted then fully erased in this group must not create
+      // a hidden RGB-only edit. Keep the base RGB, including imported data.
+      if (!tile.mask && active.some(step => step.options.tool === 'eraser')) {
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (pixels[i+3] || tile.pixels[i+3]) continue
+          pixels[i] = tile.pixels[i]
+          pixels[i+1] = tile.pixels[i+1]
+          pixels[i+2] = tile.pixels[i+2]
+        }
+      }
       if (!limited || tile.coverage.every(c => c === 255)) return pixels
       const mixed = tile.pixels.slice()
       const stride = tile.mask ? 1 : 4

@@ -1,10 +1,10 @@
-import { type PaintBudget, strokeBounds } from '../../creative-scene/sandbox/paintBudget.ts'
+import { type PaintBudget, passesAt, preparePasses, strokeBounds } from '../../creative-scene/sandbox/paintBudget.ts'
 import type { PaintBrush, PaintOp, PaintOutput } from '../../creative-scene/sandbox/paintProtocol.ts'
 import type { ImageLayer, ImageManifest } from '../api.ts'
 import { BrushEngine, type BrushOptions } from '../engine/brush.ts'
 import type { ImageCompositor, TileColoring } from '../engine/compositor.ts'
 import { intersectRect, type IntRect, unionRect } from '../engine/geometry.ts'
-import { defaultBrush, finePasses, maxBrushWidth, type BrushPoint } from '../state/brush.ts'
+import { defaultBrush, maxBrushWidth, type BrushPoint, type FineSegment } from '../state/brush.ts'
 import { defaultFill, paintFace } from '../state/fill.ts'
 import type { MaskSelectionTile, Selection, SelectSize } from '../state/selection.ts'
 import { mixPixelCoverage } from '../workers/pixelResolution.ts'
@@ -58,7 +58,7 @@ function hex(rgb: number) {
 }
 
 type Stroke = { options: BrushOptions; points: BrushPoint[] }
-type Step = { bounds: IntRect } & (Stroke | { apply: (tile: TileColoring) => Promise<Uint8Array> })
+type Step = { bounds: IntRect; windows?: ReturnType<typeof preparePasses> } & (Stroke | { apply: (tile: TileColoring) => Promise<Uint8Array> })
 
 function plan(r: PaintSurface, op: PaintOp, mask: boolean, lockAlpha: boolean): Step {
   if (op.op !== 'stroke') {
@@ -87,6 +87,7 @@ function plan(r: PaintSurface, op: PaintOp, mask: boolean, lockAlpha: boolean): 
   const points = op.points.map(([x, y, pressure = 1]) => ({ x, y, pressure }))
   return {
     bounds: strokeBounds(points, maxBrushWidth(settings)),
+    windows: fine ? preparePasses(points, settings) : undefined,
     options: { tool: 'brush', settings, color: hex(op.color), mask, lockAlpha },
     points,
   }
@@ -105,7 +106,7 @@ export async function paintRaster(r: PaintSurface, layer: ImageLayer, mask: bool
   const colorTile = async (tile: TileColoring) => {
     const coverage = new Uint8Array(tile.coverage.length).fill(255)
     let pixels = tile.pixels
-    const strokes: Stroke[] = []
+    const strokes: (Stroke & { passes?: FineSegment[][] })[] = []
     const flush = async () => {
       if (!strokes.length) return
       pixels = await brush().batch({ ...tile, coverage, pixels }, strokes, r.ready)
@@ -116,9 +117,9 @@ export async function paintRaster(r: PaintSurface, layer: ImageLayer, mask: bool
       if (!intersectRect(step.bounds, tile)) continue
       // A shifted base grid can visit more blocks than the document-space
       // preflight. Enforce the same ceiling on the actual grid independently.
-      const passes = 'options' in step && step.options.settings.preset?.version === 2
-        ? finePasses(step.points.length, step.options.settings.dynamics) : 1
-      r.budget?.visit(passes, step.path)
+      const passes = step.windows && passesAt(step.windows, tile)
+      if (passes && !passes.length) continue
+      r.budget?.visit(passes?.length ?? 1, step.path)
       if (!counted) {
         r.budget?.reserve(tile.pixels.byteLength, step.path)
         counted = true
@@ -128,7 +129,7 @@ export async function paintRaster(r: PaintSurface, layer: ImageLayer, mask: bool
         await flush()
         await r.ready()
         pixels = await step.apply({ ...tile, coverage, pixels })
-      } else strokes.push(step)
+      } else strokes.push({ ...step, passes })
     }
     await flush()
     if (pixels === tile.pixels || tile.coverage.every(value => value === 255)) return pixels

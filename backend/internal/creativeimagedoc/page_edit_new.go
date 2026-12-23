@@ -134,6 +134,55 @@ func foldPageAdd(d DocumentState, input pageEditInput, ops []json.RawMessage) ([
 			return nil, err
 		}
 	}
+	// Validate the full response before dropping only a newly painted
+	// transparent target. A sibling adjustment or a deliberately blank
+	// layer has its own meaning, even when a stroke elsewhere cancels.
+	if len(input.BrushFeatures) > 0 {
+		layers = omitCancelledTargets(input, layers)
+		if len(layers) == 0 {
+			return out[1:], nil
+		}
+	}
 	out[0], err = json.Marshal(agentCommand{"op": "add_layers", "layers": layers})
 	return out, err
+}
+
+func omitCancelledTargets(input pageEditInput, layers []Layer) []Layer {
+	painted := make(map[string]bool)
+	for _, raw := range input.Operations {
+		var op pageOp
+		if json.Unmarshal(raw, &op) == nil && op.stroke() && op.Face != "mask" {
+			painted[op.ID] = true
+		}
+	}
+	// Do not detach a clipping group from its base. Only collapse gaps
+	// within the same parent, preserving the other IDs and relative order.
+	var removed []Layer
+	for _, l := range layers {
+		if !painted[l.ID] || l.Kind != "pixel" || l.Root != "" || l.Mask != nil || l.Clipped {
+			continue
+		}
+		if !slices.ContainsFunc(layers, func(next Layer) bool {
+			return next.Clipped && next.Order == l.Order+1 && reflect.DeepEqual(l.Parent, next.Parent)
+		}) {
+			removed = append(removed, l)
+		}
+	}
+	if len(removed) == 0 {
+		return layers
+	}
+	out := make([]Layer, 0, len(layers)-len(removed))
+	for _, l := range layers {
+		if slices.ContainsFunc(removed, func(drop Layer) bool { return drop.ID == l.ID }) {
+			continue
+		}
+		order := l.Order
+		for _, drop := range removed {
+			if drop.Order < order && reflect.DeepEqual(drop.Parent, l.Parent) {
+				l.Order--
+			}
+		}
+		out = append(out, l)
+	}
+	return out
 }

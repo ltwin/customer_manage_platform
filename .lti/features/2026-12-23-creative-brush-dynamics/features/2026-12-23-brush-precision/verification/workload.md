@@ -30,17 +30,20 @@ node scripts/creative-image-brush-workload.e2e.mjs --pen
 ## 脚本入口
 
 ```sh
+node scripts/creative-image-brush-workload.e2e.mjs --controls
 node scripts/creative-image-brush-workload.e2e.mjs --hand
 node scripts/creative-image-brush-workload.e2e.mjs --mixed
 ```
 
-第一项可通过 `BRUSH_BASELINE_ROOT` 指向只读的旧版前端根目录，按同一条输入轨迹取基线。第二项使用真实页面任务执行器，HTTP 存储由本地夹具接管。单独在 `backend` 目录运行下行命令，用本机 Docker 临时库和内存媒体存储连接真实页面结果与助手采用事务。每次执行结束核对容器和卷，避免同时运行多个容器包。
+`--controls` 用全新文档先测默认数位笔，再显式关闭，核对原分辨率导出、间距状态和等待提示。`--hand` 可通过 `BRUSH_BASELINE_ROOT` 指向只读的旧版前端根目录，按同一条输入轨迹取基线。`--mixed` 使用真实页面任务执行器，HTTP 存储由本地夹具接管。单独在 `backend` 目录运行下行命令，用本机 Docker 临时库和内存媒体存储连接真实页面结果与助手采用事务。每次执行结束核对容器和卷，避免同时运行多个容器包。
 
 ```sh
 BRUSH_BROWSER_REHEARSAL=1 go test -count=1 -p=1 -parallel=1 ./internal/creativeagent -run '^TestFineBrushBrowserAdoption$' -v
 ```
 
 ## 2026-12-23 观测结果
+
+本节记录 `cc969dc0` 之前的原始测量。修复后读数单列在文末。
 
 同一台 Mac16,8，M4 Pro、24 GiB 统一内存、Chrome 159.0.8154.113、Metal、Node 24.12。视口 1440 × 960，1∶1 画面。主线 `cde71e52` 与笔触分支起点 `b2e4b0fb` 的对应前端源码一致。每次命令新开浏览器，热态沿用同一页面和设备。未清空系统着色器缓存。数值单位为毫秒。以下记录用于确定基线，尚未冻结新的发布阈值。
 
@@ -104,3 +107,14 @@ node scripts/creative-image-brush-workload.e2e.mjs --compare
 | 后续独立页面打开至高清帧 | 699.1 ms |
 
 独立页面向 GPU 上传 40 块，图像池记录峰值 22,014,648 B。高清帧后检查视口截图，65,187 个像素满足试件色差条件。另一轮打开到高清为 671.1 ms。首块读回、完成采用、重开可见分开测量。未测线上网络、在原页面等待同次采用后第一帧可见的端到端时延、独立显卡或真实数位笔。真实模型自主创作留给 P1。
+
+## 双路评审修复复测
+
+2026-12-23，在 `cc969dc0` 基线上，使用同一台 M4 Pro 与 Chrome 159。以下均为本地程序试件。本轮重新导出 [42 条曲线样张](curves-v2.png)，笔尖相交和流量算法变化会改变像素摘要。各端在修复后按同一输入对拍。
+
+- `--controls` 在新建文档中不预置大小压感，使用浏览器发送 0.1 → 1 → 0.1 的笔压力值。40 px 硬圆的三处实际导出宽度为 11.29、39.91、11.11 px。手动关闭后为 39.98、39.98、39.98 px。满流量连续笔触间距禁用，回到传统笔尖恢复。仅在存在已知的精细任务并且没有可用执行器时出现等待提示，任务被领取后消失。
+- `--hand` 六笔，132 次移动。按下到预览帧完成 p50 / p95 为 18.3 / 23.6 ms，移动到预览帧完成为 2.3 / 10.8 ms，抬笔到本地应用为 11 / 20 ms。资源池峰值 49,334,184 B。这是单机一次复测，未冻结性能阈值。
+- `--mixed` 两档各 4 轮，低档和高档的页面执行 p50 / p95 分别为 113.2 / 121.2 ms 和 90.7 / 111.1 ms，各批 32 次读回，图像池峰值 36,227,072 B。高低档图像与蒙版摘要均为 `b7431522b603f810f2656b78376ca0d4b993712bbd3efc1b940be3a450b199c9`。并行手修两笔、让行及取消检查通过。
+- `creative-image-precision.e2e.mjs` 增加多方向接缝、弧线低流量、点按微移、重复末压及长斜线工作量测试。对实际工作的分段计数，不提高 16,384 次或 512 MiB 上限。程序与直接编辑按相同分段计划执行，工作块只跳过无相交的范围。选区快照限定在本组，并和每笔目标检查分开。
+- 手动重跑时，先在 `frontend` 运行 `npm run build:sandbox`。随后按本页入口运行独立场景，最后在 `backend` 串行执行实库试件。临时浏览器会话退出即丢弃画稿，不向生产账号写入。真实数位笔与 CG D2 的独立联验仍待完成。
+- 前述实库命令同时开启 `I5_IMAGE_REHEARSAL=1` 和 `BRUSH_BROWSER_REHEARSAL=1`，将 `-run` 改为 `'Test(SyntheticImagePage|FineBrushBrowserAdoption|FineBrushQueue|FineBrushResume|FineBrushEditDispatch|FineBrushPaintHistory|FineBrushRetainsBase)$'`。7 项通过。两次独立采用及重试共耗 3.37、3.83 秒，另开浏览器至高清分别 664.1、870.1 ms。每次在独立临时文档中，从修订 4 写到 5，重复回包后均仅有一个动作。重开各上传 40 块，截图各检出 65,187 个试件色像素。

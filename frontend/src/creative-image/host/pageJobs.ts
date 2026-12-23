@@ -8,7 +8,10 @@ import type { Ticker } from '../../creative-scene/host/ticker.ts'
 import { executeLease, type ImageJob, type JobIO } from './jobs.ts'
 import { isTransientImageError } from './transient.ts'
 
+const brushFeatures: components['schemas']['ImageBrushFeature'][] = ['fine-v1']
+
 export type ImageJobs = {
+  brushFeatures?: () => readonly string[]
   claim(documentID?: string, retryRevision?: string): Promise<ImageJob | null>
   run(job: ImageJob, drawing: () => boolean): Promise<unknown>
 }
@@ -22,10 +25,12 @@ export function pageImages(account: string, ticker: Ticker): ImageJobs {
   let capability: Promise<boolean> | undefined
   let failed = false
   let retryAt = 0
+  const eligible = () => typeof Worker !== 'undefined' && window.matchMedia('(pointer: fine)').matches &&
+    window.innerWidth >= 1024 && !!navigator.gpu
+  let missingAdapter = false
   const probe = async () => {
-    if (typeof Worker === 'undefined' || !window.matchMedia('(pointer: fine)').matches ||
-        window.innerWidth < 1024 || !navigator.gpu) return false
-    return !!(await navigator.gpu.requestAdapter())
+    missingAdapter = !(await navigator.gpu.requestAdapter())
+    return !missingAdapter
   }
   function post<T>(path: string, body: unknown, signal: AbortSignal) {
     if (!valid()) throw new Error('登录账号已变化')
@@ -42,9 +47,10 @@ export function pageImages(account: string, ticker: Ticker): ImageJobs {
     transient: isTransientImageError,
   }
   return {
+    brushFeatures: () => eligible() && !failed && !missingAdapter ? brushFeatures : [],
     async claim(documentID, retryRevision) {
-      if (!valid() || !navigator.onLine || failed || performance.now() < retryAt) return null
-      capability ??= probe().catch(() => false)
+      if (!valid() || !eligible() || !navigator.onLine || failed || performance.now() < retryAt) return null
+      capability ??= probe().catch(() => { missingAdapter = true; return false })
       if (!await capability) {
         capability = undefined
         retryAt = performance.now() + 10_000
@@ -52,7 +58,7 @@ export function pageImages(account: string, ticker: Ticker): ImageJobs {
       }
       const { job } = await io.claim({
         scope: 'account', document_id: documentID, session_id: session, image_render: 'composite-v1', positioning: true,
-        brush_features: ['fine-v1'],
+        brush_features: brushFeatures,
         ...(retryRevision && { retry_preview_revision: retryRevision }),
         kinds: retryRevision ? ['refresh_preview'] : ['get_image_selection', 'paint_image', 'transform_image_layer', 'edit_image_doc', 'inspect_image', 'export_image', 'refresh_preview'],
       }, AbortSignal.timeout(15_000))

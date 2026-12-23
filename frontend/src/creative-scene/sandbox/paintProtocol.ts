@@ -1,4 +1,4 @@
-import { MAX_BRUSH_DIAMETER, type BrushDynamics, type BrushPoint } from '../../creative-image/state/brush.ts'
+import { defaultBrush, MAX_BRUSH_DIAMETER, type BrushDynamics, type BrushPoint } from '../../creative-image/state/brush.ts'
 import { MAX_PAINT_POINTS, PaintBudget } from './paintBudget.ts'
 import { isPaintDiagnostic, PaintFailure, type PaintDiagnostic, type PaintError } from './paintFailure.ts'
 export { PaintFailure, type PaintError } from './paintFailure.ts'
@@ -266,7 +266,8 @@ function fineStroke(v: Record<string, unknown>, size: Size, mask: boolean, budge
     validateDynamics(v.dynamics, width_px, v.opacity, remaining - points.length, path + '.dynamics')
     dynamics = v.dynamics
   }
-  budget.fine(samples, { size: width_px, dynamics }, path)
+  budget.fine(samples, { ...defaultBrush('brush'), size: width_px, dynamics,
+    pressureSize: dynamics?.pressure_size ?? false }, path)
 }
 
 function ops(values: unknown, size: Size, mask: boolean, budget: PaintBudget, prefix = '') {

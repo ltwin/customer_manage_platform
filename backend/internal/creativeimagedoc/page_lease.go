@@ -174,12 +174,13 @@ func RenewPage(ctx context.Context, scope store.AccountScope, id string, l PageL
 }
 
 type ActivePage struct {
-	ID       string               `json:"id"`
-	Run      string               `json:"run_id"`
-	Kind     string               `json:"kind"`
-	State    string               `json:"state"`
-	Revision creativeops.Revision `json:"revision"`
-	Layer    string               `json:"layer_id,omitempty"`
+	BrushFeatures []string             `json:"brush_features,omitempty"`
+	ID            string               `json:"id"`
+	Run           string               `json:"run_id"`
+	Kind          string               `json:"kind"`
+	State         string               `json:"state"`
+	Revision      creativeops.Revision `json:"revision"`
+	Layer         string               `json:"layer_id,omitempty"`
 }
 
 func ActivePages(ctx context.Context, scope store.AccountScope, doc string) ([]ActivePage, error) {
@@ -210,6 +211,7 @@ func ActivePages(ctx context.Context, scope store.AccountScope, doc string) ([]A
 			if err := json.Unmarshal(raw, &f); err != nil {
 				return err
 			}
+			a.BrushFeatures = f.BrushFeatures
 			if len(f.Targets) == 1 && layerID.MatchString(f.Targets[0]) {
 				a.Layer = f.Targets[0]
 			}

@@ -1,5 +1,5 @@
-import { intersectRect, unionRect, type IntRect } from '../../creative-image/engine/geometry.ts'
-import { finePasses, fineSegmentBudget, maxBrushWidth, type BrushPoint, type BrushSettings } from '../../creative-image/state/brush.ts'
+import { intersectRect, type IntRect } from '../../creative-image/engine/geometry.ts'
+import { FINE_SEGMENTS_PER_PASS, fineSegmentBudget, fineSegments, maxBrushWidth, type FineSegment, type BrushPoint, type BrushSettings } from '../../creative-image/state/brush.ts'
 import { EDGE, type SelectSize } from '../../creative-image/state/selection.ts'
 import { PaintFailure } from './paintFailure.ts'
 
@@ -10,7 +10,7 @@ const MAX_TILES = 16384
 const MAX_BYTES = 512 * 1024 * 1024
 
 // Keep preflight and raster admission on exactly the same AA-expanded rectangle.
-export function strokeBounds(points: readonly BrushPoint[], width: number): IntRect {
+export function strokeBounds(points: readonly Pick<BrushPoint, 'x' | 'y'>[], width: number): IntRect {
   let x = Infinity, y = Infinity, right = -Infinity, bottom = -Infinity
   const radius = width / 2
   for (const p of points) {
@@ -20,6 +20,29 @@ export function strokeBounds(points: readonly BrushPoint[], width: number): IntR
     bottom = Math.max(bottom, Math.ceil(p.y + radius + 1))
   }
   return { x, y, width: right - x, height: bottom - y }
+}
+
+// Preflight and immutable host jobs share the exact same windows. Retain
+// the global arc and join data even when a tile skips an entire window.
+export function preparePasses(points: readonly BrushPoint[], settings: BrushSettings) {
+  const knots: BrushPoint[] = []
+  for (const p of points) {
+    const prev = knots.at(-1)
+    if (prev && prev.x === p.x && prev.y === p.y) knots[knots.length - 1] = p
+    else knots.push(p)
+  }
+  const parts = fineSegments(knots, settings)
+  const passes: { segments: FineSegment[]; bounds: IntRect }[] = []
+  for (let i = 0; i < parts.length; i += FINE_SEGMENTS_PER_PASS) {
+    const segments = parts.slice(i, i + FINE_SEGMENTS_PER_PASS)
+    const diameter = segments.reduce((n, { a, b }) => Math.max(n, a.base, b.base), 0)
+    passes.push({ segments, bounds: strokeBounds(segments.flatMap(({ a,b }) => [a,b]), diameter) })
+  }
+  return passes
+}
+
+export function passesAt(passes: ReturnType<typeof preparePasses>, tile: IntRect) {
+  return passes.filter(pass => intersectRect(tile, pass.bounds)).map(pass => pass.segments)
 }
 
 const area = (r: SelectSize | null) => r ? r.width * r.height : 0
@@ -35,7 +58,7 @@ export class PaintBudget {
   private coverage = 0
   private tiles = 0
   private bytes = 0
-  private bounds: IntRect | null = null
+  private readonly staged = new Set<number>()
   private channels = 0
   ops = 0
   fills = 0
@@ -49,7 +72,7 @@ export class PaintBudget {
   }
 
   beginFace(mask: boolean) {
-    this.bounds = null
+    this.staged.clear()
     this.channels = mask ? 1 : 4
   }
 
@@ -63,20 +86,23 @@ export class PaintBudget {
     if (this.tiles > MAX_TILES) throw new PaintFailure('tiles', path)
   }
 
-  private charge(bounds: IntRect, coverage: number, path: string, passes = 1) {
+  private charge(bounds: IntRect, coverage: number, path: string) {
     this.coverage += coverage
     if (this.version === 1) return // Frozen v1 reports area after all other checks.
     if (!(this.coverage <= 16 * area(this.canvas))) throw new PaintFailure('area', path)
     const clipped = intersectRect(this.canvas, bounds)
     if (!clipped) return
-    const count = (start: number, span: number) => Math.ceil((start + span) / EDGE) - Math.floor(start / EDGE)
-    this.visit(count(clipped.x, clipped.width) * count(clipped.y, clipped.height) * passes, path)
-    // The program stages one rectangle per face. Direct edits instead charge
-    // their staged tiles through reserve(), since they own their base grids.
-    if (this.channels) {
-      const next = unionRect(this.bounds, clipped)
-      this.reserve((area(next) - area(this.bounds)) * this.channels, path)
-      this.bounds = next
+    const endX = clipped.x + clipped.width, endY = clipped.y + clipped.height
+    const cols = Math.ceil(this.canvas.width / EDGE)
+    for (let y = Math.floor(clipped.y / EDGE) * EDGE; y < endY; y += EDGE) {
+      for (let x = Math.floor(clipped.x / EDGE) * EDGE; x < endX; x += EDGE) {
+        this.visit(1, path)
+        const key = (y / EDGE) * cols + x / EDGE
+        if (!this.channels || this.staged.has(key)) continue
+        this.staged.add(key)
+        const pixels = Math.min(EDGE, this.canvas.width - x) * Math.min(EDGE, this.canvas.height - y)
+        this.reserve(pixels * this.channels, path)
+      }
     }
   }
 
@@ -92,7 +118,7 @@ export class PaintBudget {
     this.charge(bounds, stamps * Math.min(area(this.canvas), Math.PI * radius ** 2), path)
   }
 
-  fine(points: readonly BrushPoint[], settings: Pick<BrushSettings, 'size' | 'dynamics'>, path: string) {
+  fine(points: readonly BrushPoint[], settings: BrushSettings, path: string) {
     this.hasFine = true
     const dynamics = settings.dynamics
     this.points += points.length + (dynamics?.width?.length ?? 0) + (dynamics?.opacity?.length ?? 0)
@@ -110,8 +136,13 @@ export class PaintBudget {
     const radius = width / 2 + 1
     // Sweep a disc along the path. Charge a turn or retrace by distance,
     // without counting a full tip at every input sample.
-    this.charge(strokeBounds(points, width),
-      2 * radius * distance + Math.min(area(this.canvas), Math.PI * radius ** 2), path, finePasses(points.length, dynamics))
+    const passes = preparePasses(points, settings)
+    let coverage = 2 * radius * distance + Math.min(area(this.canvas), Math.PI * radius ** 2)
+    for (const pass of passes) {
+      this.charge(pass.bounds, coverage, path)
+      coverage = 0
+    }
+    return passes
   }
 
   finish() {

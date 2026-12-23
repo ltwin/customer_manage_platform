@@ -102,7 +102,16 @@ func (c *runCheckpoint) matchOlderRegistry(want string) error {
 			c.registryDigest = got
 			return nil
 		}
-		h.fineBrush = false
+		h.fineBrush, h.originalFineHints = true, true
+		got, err = registryDigest(h)
+		if err != nil {
+			return err
+		}
+		if got == want {
+			c.registryDigest = got
+			return nil
+		}
+		h.fineBrush, h.originalFineHints = false, false
 	}
 	// Pre-continuity checkpoints carry the old image tool descriptions.
 	h.preContinuity = true

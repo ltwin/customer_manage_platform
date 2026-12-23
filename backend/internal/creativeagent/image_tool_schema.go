@@ -134,10 +134,10 @@ func describeBrushLimits(name, desc string, p imageFields) string {
 }
 
 // Keep the old guidance byte-for-byte stable for checkpoint recovery.
-func describeFineBrush(name, desc string, p imageFields) string {
+func describeFineBrush(name, desc string, p imageFields, original bool) string {
 	switch name {
 	case editImageDocTool:
-		describeFineOperation(p["operations"].ElemInfo.SubParams)
+		describeFineOperation(p["operations"].ElemInfo.SubParams, original)
 		return desc + " 相邻的 brush、erase 可在同层同面同范围内连续画擦。若中间取色、切换选区或改结构，再写同一面须拆批并重新读取。"
 	case paintImageTool:
 		desc = strings.Replace(desc, "radius,color,points 为 [x,y,pressure] 数组", "width_px,color,points 为 [x,y] 或 [x,y,pressure] 数组", 1)

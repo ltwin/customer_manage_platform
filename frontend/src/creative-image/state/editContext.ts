@@ -21,6 +21,7 @@ type ToolState = {
   brushes: Record<BrushTool, BrushSettings>
 }
 type Update = Partial<Omit<ToolState, 'brushes' | 'ids'>> & { ids?: readonly string[]; brush?: BrushSettings }
+export type StrokeSelections = WeakMap<Selection, Selection>
 type Sample = ConstructorParameters<typeof BrushInput>[0]
 
 function validateBrush(tip: BrushSettings) {
@@ -168,7 +169,7 @@ export class RunEditContext {
   }
 
   plan(token: Token, state: ImageState, edit: EditRequest,
-    options: { background?: boolean; newID?: () => string } = {}) {
+    options: { background?: boolean; newID?: () => string; selections?: StrokeSelections } = {}) {
     this.check(token)
     this.checkSize(state.canvas)
     if (!Object.hasOwn(editCatalog, edit.op)) throw new Error('未知的图像操作')
@@ -194,7 +195,15 @@ export class RunEditContext {
       writable: this.writable, background: !!options.background, selection,
     }, options.newID ?? noAllocation)
     if (this.ceiling && plan.destructive) throw new Error('操作会改变共享范围外的图像')
-    return { ...plan, selection: rule.target === 'face' ? structuredClone(selection) : null }
+    if (rule.target !== 'face' || !selection) return { ...plan, selection: null }
+    // At most one private copy per effective selection in this stroke group.
+    // A changed selection can never reuse an earlier mask.
+    let snapshot = options.selections?.get(selection)
+    if (!snapshot) {
+      snapshot = structuredClone(selection)
+      options.selections?.set(selection, snapshot)
+    }
+    return { ...plan, selection: snapshot }
   }
 
   private target(token: Token, state: ImageState) {
@@ -215,11 +224,11 @@ export class RunEditContext {
     return plan
   }
 
-  stroke(token: Token, state: ImageState, samples: readonly Sample[], dynamics?: BrushDynamics) {
+  stroke(token: Token, state: ImageState, samples: readonly Sample[], dynamics?: BrushDynamics, selections?: StrokeSelections) {
     const layer = this.target(token, state)
     const { tool, face, foreground, background, brushes } = this.tools
     if (!isBrushTool(tool)) throw new Error('请先选择笔尖工具')
-    const plan = this.plan(token, state, { op: tool === 'eraser' ? 'erase' : tool, id: layer.id, face })
+    const plan = this.plan(token, state, { op: tool === 'eraser' ? 'erase' : tool, id: layer.id, face }, { selections })
     if (!samples.length) throw new Error('缺少笔迹')
     const settings = structuredClone(brushes[tool])
     const fine = settings.preset?.version === 2

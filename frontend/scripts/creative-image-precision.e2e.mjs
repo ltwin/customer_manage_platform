@@ -197,6 +197,62 @@ try {
     check(info.reference.max<2 && info.reference.mask<=1 && info.reference.convergence<2,
       'area reference '+JSON.stringify(info.reference))
     info.difference=delta.toDataURL()
+    // Same straight line across three GPU packets. Each seam belongs
+    // to exactly one segment, including projections exactly on an edge.
+    const diag=Array.from({length:97},(_,j)=>point(20.5+j,10.5+j))
+    for(const size of [2,24,40]) for(const flow of [10,100]){
+      const options=pen(size,{flow})
+      const pair=await render(options,[diag[0],diag.at(-1)],tile(144,144))
+      const full=await render(options,diag,tile(144,144))
+      const diff=full.filter((v,i)=>i%4===3 && Math.abs(v-pair[i])>1)
+      check(!diff.length,'diagonal seam '+size+'px '+flow+'% '+diff.length)
+    }
+    // The same clipped pass plan drives preflight and a real offset tile.
+    // Skip distant segments, never reset arc or pressure at a grid edge.
+    const {preparePasses,passesAt}=await import('/src/creative-scene/sandbox/paintBudget.ts')
+    const long=Array.from({length:2050},(_,i)=>{
+      const x=1+8190*i/2049
+      return point(x,x,.5+.5*i/2049)
+    })
+    const longTip=pen(2,{flow:22,dynamics:{end_px:30}})
+    const planned=preparePasses(long,longTip.settings)
+    let visits=0
+    for(let y=0;y<8192;y+=512)for(let x=0;x<8192;x+=512)
+      visits+=passesAt(planned,{x,y,width:512,height:512}).length
+    check(visits>0 && visits<200,'sparse visits '+visits)
+    info.diagonalVisits=visits
+    for(const i of [0,4071,7680]){
+      const cell=tile(512,512,i,i)
+      const passes=passesAt(planned,cell)
+      const sliced=await engine.batch(cell,[{options:longTip,points:long,passes}],async()=>{})
+      check(sliced.some(Boolean),'blank diagonal')
+      compare(sliced,await render(longTip,long,cell),'sparse pass plan')
+    }
+    // Smooth turns are one pass. Real retraces, covered below, still accumulate.
+    const wash=pen(32,{flow:10,spacing:25})
+    const bent=await render(wash,[point(10.5,50.5),point(40.5,50.5),point(70.5,54.5)],tile(96,80))
+    for(const x of [38,39,40])check(bent[(60*96+x)*4+3]===88,'bend double hit')
+    for(const n of [128,256]){
+      const arc=Array.from({length:n+1},(_,i)=>{
+        const a=(i/n-.5)*Math.PI/2
+        return point(70.5+64*Math.sin(a),100.5-64*Math.cos(a))
+      })
+      const curve=await render(wash,arc,tile(144,144))
+      for(let y=37;y<=48;y++)for(let x=50;x<=90;x++)
+        check(curve[(144*y+x)*4+3]===88,'curve density '+[n,x,y,curve[(144*y+x)*4+3]])
+    }
+    const contact=point(60.5,60.5)
+    for(const tool of ['brush','eraser'])for(const length of [0,.25,1,3]){
+      const t=tile(128,128)
+      if(tool==='eraser')t.pixels.fill(255)
+      const ink=await render({...pen(80,{flow:10}),tool},[contact,point(contact.x+length,contact.y)],t)
+      const a=ink[(60*128+60)*4+3]
+      check(Math.abs((tool==='eraser'?255-a:a)-25.5)<=1,'short contact '+tool+' '+length)
+    }
+    const edge=point(125.5,64.5,0)
+    const initial=point(25.5,64.5)
+    compare(await render(pen(20),[initial,point(edge.x,edge.y),edge]),
+      await render(pen(20),[initial,edge]),'last explicit pressure')
     const tap=point(12.5,12.5)
     for (const hardness of [0,100]) {
       const tip=pen(8,{hardness,dynamics:{start_px:8,end_px:8}})

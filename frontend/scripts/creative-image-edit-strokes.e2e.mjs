@@ -20,8 +20,9 @@ export function addEditCases(add, layer) {
     history: [{ op: 'set_context', tool: 'brush', foreground: '#12abef',
       brush: { preset: { id: 'round-hard', version: 2 } } }],
   })
-  // Black then a larger hard eraser restores transparent black byte-for-byte.
+  // A white point followed by a wider eraser must not leave a hidden RGB-only layer.
   edit('fine-cancelled', [create, { ...brush, id: 'ink' }, { ...erase, id: 'ink' }], [[1, 2]])
+  edit('fine-cancelled-white', [create, { ...brush, color: '#ffffff', id: 'ink' }, { ...erase, id: 'ink' }], [[1, 2]])
   const white = { ...brush, face: 'mask', color: '#ffffff' }
   const sampleMask = { ...sample, face: 'mask' }
   // An unchanged image still occupies the first slot. Only the second face
@@ -44,9 +45,11 @@ export function verifyEditCases(replies, candidates, hashes) {
   assert.equal(added.operations[1].id, 'ink')
   assert.equal(added.sample, '#12abef')
   assert.deepEqual(outputs('fine-added'), ['rgba8'])
-  assert.equal(replies['fine-cancelled'].result.operations[1].manifest_root_id, '')
-  assert.deepEqual(outputs('fine-cancelled'), [])
-  assert.ok(!hashes.some(([id]) => id === 'fine-cancelled'))
+  for (const key of ['fine-cancelled', 'fine-cancelled-white']) {
+    assert.equal(replies[key].result.operations[1].manifest_root_id, '')
+    assert.deepEqual(outputs(key), [])
+    assert.ok(!hashes.some(([id]) => id === key))
+  }
   const faces = replies['fine-two-faces'].result
   assert.deepEqual(faces.operations.map(op => op.op), ['set_layer_pixels', 'set_mask_pixels'])
   assert.equal(faces.operations[0].manifest_root_id, 'm')

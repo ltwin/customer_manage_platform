@@ -598,3 +598,52 @@ func TestPageEditFineDynamics(t *testing.T) {
 		t.Fatal("lost fine history", string(plan.Input), err)
 	}
 }
+
+func TestFineMixedAdditionSurvivesCancellation(t *testing.T) {
+	l := pageLayer(testAgentA, 0)
+	p := pageFixture(t, l)
+	p.FineBrush = true
+	for _, target := range []string{"@a", "$ink"} {
+		const layers = `{"op":"add_layers","layers":[{"kind":"pixel","key":"ink","name":"笔迹"},{"kind":"adjustment","name":"反相","adjustment":{"type":"invert","version":1,"settings":{}}}]},`
+		plan, err := pagePlanFor(t, p, layers+`{"op":"brush","id":"`+target+`","points":[{"x":2,"y":4}],"settings":{"opacity":0}}`)
+		var input pageEditInput
+		if err != nil || json.Unmarshal(plan.Input, &input) != nil {
+			t.Fatal(err)
+		}
+		var add pageAdd
+		if err := json.Unmarshal(input.Operations[0], &add); err != nil {
+			t.Fatal(err)
+		}
+		create, _ := json.Marshal(agentCommand{"op": "add_layers", "layers": add.Layers})
+		base, want := l, 2
+		if target == "$ink" {
+			base, want = add.Layers[0], 1
+		}
+		pixels, _ := json.Marshal(agentCommand{"op": "set_layer_pixels", "id": base.ID, "manifest_root_id": base.Root, "pixel_bounds": base.Bounds})
+		r := pageEditResult{Ops: []json.RawMessage{create, pixels}}
+		b, err := r.compile(t.Context(), store.TxAccountScope{}, p, plan, input)
+		var saved pageAdd
+		if err != nil || len(b.Ops) != 1 || json.Unmarshal(b.Ops[0], &saved) != nil || len(saved.Layers) != want ||
+			saved.Layers[want-1].ID != add.Layers[1].ID || saved.Layers[want-1].Kind != "adjustment" {
+			t.Fatalf("target %s lost independent layers %s: %v", target, b.Ops, err)
+		}
+	}
+}
+
+func TestFineContextPresetByTool(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0))
+	p.FineBrush = true
+	for _, tool := range []string{"brush", "eraser", "dodge", "burn"} {
+		set := `{"op":"set_context","tool":"` + tool + `"}`
+		for _, version := range []string{"1", "2"} {
+			brush := `"brush":{"preset":{"id":"round-hard","version":` + version + `}}`
+			for _, raw := range []string{set + "," + `{"op":"set_context",` + brush + `}`, strings.TrimSuffix(set, "}") + "," + brush + "}"} {
+				_, err := pagePlanFor(t, p, raw)
+				want := (tool == "brush" || tool == "eraser") == (version == "2")
+				if (err == nil) != want {
+					t.Errorf("context %s valid=%v got %v", raw, want, err)
+				}
+			}
+		}
+	}
+}

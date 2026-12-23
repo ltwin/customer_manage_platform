@@ -8829,6 +8829,8 @@ export interface components {
                 state: "queued" | "running";
                 revision: components["schemas"]["CreativeRevision"];
                 layer_id?: string;
+                /** @description 执行本任务所需的笔触能力。仅在存在排队任务且本页不具备相应能力时提示打开兼容页面。 */
+                brush_features?: components["schemas"]["ImageBrushFeature"][];
             }[];
         };
         CreativeImageExportTarget: {

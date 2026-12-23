@@ -118,8 +118,14 @@ export function useBrush(args: Args) {
       return { ...old, [id]: next }
     })
   }, [])
+  // Until the first explicit choice, pen strokes use size pressure and
+  // mouse strokes keep the traditional brush. Freeze it on the very first
+  // down, without waiting for a hover event or a React state update.
+  const autoPressure = useRef(true)
   const change = (patch: Partial<Tip>) => {
-    if (isBrushTool(tool) && !active.current) update(tool, patch)
+    if (!isBrushTool(tool) || active.current) return
+    if (tool === 'brush' && patch.pressureSize !== undefined) autoPressure.current = false
+    update(tool, patch)
   }
   // Toggling the effect for comparison keeps each tool's last lengths.
   const disabledTapers = useRef<Partial<Record<'brush' | 'eraser', Tip['dynamics']>>>({})
@@ -294,7 +300,9 @@ export function useBrush(args: Args) {
     } else if (isBrushTool(mode)) {
       cancelSample()
       try {
-        const frozen = handTip(tip, mode === 'brush' || mode === 'eraser')
+        const pressureSize = mode === 'brush' && autoPressure.current ? e.pointerType === 'pen' : tip.pressureSize
+        if (pressureSize !== tip.pressureSize) update(mode, { pressureSize })
+        const frozen = handTip({ ...tip, pressureSize }, mode === 'brush' || mode === 'eraser')
         const input = new BrushInput(toPoint(e.nativeEvent), e.pointerType, frozen)
         const from = e.shiftKey && anchor.current?.tool === mode ? anchor.current.point : input.start
         if (!args.begin(mode, frozen, from)) return true

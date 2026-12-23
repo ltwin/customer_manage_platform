@@ -229,3 +229,20 @@ test('精细画擦保留程序零压和省略压力，按笔冻结轨迹，不�
   assert.throws(() => ctx.stroke(fine, doc, [{ ...path[0]!, x: Infinity }]))
   ctx.close()
 })
+
+test('同面连续画擦只冻结一次选区，后续笔仍检查目标和锁', () => {
+  const coverage = applySelection(null, canvas, { type: 'all' })
+  const shared = new SharedSelection({ ...scope, revision: '1', layerID: 'skin', face: 'image',
+    canvasID: 'canvas', nodeID: 'node', sessionID: 'sender' }, doc, coverage, 'limited')
+  const ctx = new RunEditContext(scope, { writable: true, shared })
+  const samples = [{ x: 4, y: 5, pressure: 1, time: 0 }]
+  const token = ctx.update(ctx.token, doc, { tool: 'brush', ids: ['skin'] })
+  const selections = new WeakMap<Selection, Selection>()
+  const first = ctx.stroke(token, doc, samples, undefined, selections)
+  assert.deepEqual(first.selection, coverage)
+  assert.notEqual(first.selection, coverage)
+  for (let i = 1; i < 40; i++) assert.equal(ctx.stroke(token, doc, samples, undefined, selections).selection, first.selection)
+  const locked = { ...doc, layers: [{ ...base, locked_pixels: true }] }
+  assert.throws(() => ctx.stroke(token, locked, samples, undefined, selections))
+  ctx.close()
+})

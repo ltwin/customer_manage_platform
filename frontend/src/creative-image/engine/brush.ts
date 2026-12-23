@@ -79,7 +79,7 @@ export class BrushEngine {
 
   // One working tile per face. Preserve the exact RGBA8 rounding between
   // strokes on the device rather than copying each one back to the host.
-  async batch(tile: InputTile, steps: readonly { options: BrushOptions; points: readonly BrushPoint[] }[],
+  async batch(tile: InputTile, steps: readonly { options: BrushOptions; points: readonly BrushPoint[]; passes?: FineSegment[][] }[],
               ready: () => Promise<void>) {
     if (!steps.length) return tile.pixels
     const stroke = this.start(steps[0].options)
@@ -91,7 +91,8 @@ export class BrushEngine {
           await ready()
         }
         if (i) stroke.next(step.options)
-        stroke.draw(step.points, true)
+        if (step.passes) stroke.drawPrepared(step.passes)
+        else stroke.draw(step.points, true)
       }
       return await stroke.read('cell')
     } finally { stroke.dispose() }
@@ -310,7 +311,10 @@ export class BrushStroke {
             throw new Error('笔迹采样无效')
           const last = this.history.at(-1)
           const delta = last ? Math.hypot(p.x - last.x, p.y - last.y) : 0
-          if (last && !delta) continue
+          if (last && !delta) {
+            last.pressure = p.pressure
+            continue
+          }
           this.arcs.push((this.arcs.at(-1) ?? 0) + delta)
           this.history.push({ ...p })
         }
@@ -329,6 +333,17 @@ export class BrushStroke {
       if (!final && predicted.length && this.history.length) {
         this.run(tiles, predicted, this.history.at(-1), true, 'predict')
       }
+    })
+  }
+
+  // Only for complete, preflighted host strokes. The cell is already
+  // resident, so no prediction, pending tail or late-tile replay is needed.
+  drawPrepared(passes: FineSegment[][]) {
+    if (this.final || this.options.settings.preset?.version !== 2) throw new Error('精细笔迹状态无效')
+    this.checked(() => {
+      const tiles = Array.from(this.tiles.values())
+      for (const parts of passes) this.dispatchFine(tiles, parts, false)
+      this.final = true
     })
   }
 
@@ -417,9 +432,9 @@ export class BrushStroke {
     data.set([(rgb >> 16) / 255, ((rgb >> 8) & 255) / 255, (rgb & 255) / 255, 1], 12)
     const points = []
     let diameter = 0
-    for (const [index, { a, b, start, remaining, nextX, nextY }] of parts.entries()) {
+    for (const [index, { a, b, start, remaining, enterX, enterY, exitX, exitY }] of parts.entries()) {
       data.set([a.x, a.y, a.base, a.opacity, b.x, b.y, b.base, b.opacity,
-        a.taper, b.taper, start, remaining, nextX, nextY], 16 + index * 16)
+        a.taper, b.taper, start, remaining, enterX, enterY, exitX, exitY], 16 + index * 16)
       diameter = Math.max(diameter, a.base, b.base)
       points.push(a, b)
     }

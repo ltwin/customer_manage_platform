@@ -125,7 +125,7 @@ try {
     mask:{default:0,ops:[{...fullWidth,brush:'soft'}, {...fullWidth,color:0x666666,opacity:.45}]},
   }]}) }
   add('fine-mask','paint_image',fineMask)
-  const fineBrush = { op:'brush',id:'photo',color:'#ffffff',settings:{size:40,hardness:100,
+  const fineBrush = { op:'brush',id:'photo',color:'#ffffff',settings:{size:40,
     preset:{id:'round-hard',version:2},pressureSize:true,pressureOpacity:false},
     samples:[{x:96,y:32},{x:544,y:32,pressure:0}] }
   const erase = { op:'erase',id:'photo',settings:{size:8},points:[{x:96,y:32}] }
@@ -135,6 +135,13 @@ try {
   add('fine-anchored','paint_image',fineAnchored)
   add('fine-radius','paint_image',{ ...fine, layer_id:undefined, code:at(512,20) })
   fineEdit('fine-direct',[fineBrush])
+  const softPreset = {id:'round-soft',version:2}
+  add('fine-soft','paint_image',{...fine,code:moduleCode([{...fullWidth,brush:'soft'}])})
+  fineEdit('fine-soft-direct',[{...fineBrush,settings:{...fineBrush.settings,preset:softPreset}}])
+  fineEdit('fine-soft-override',[{...fineBrush,settings:{...fineBrush.settings,preset:softPreset,hardness:100}}])
+  fineEdit('fine-end-zero',[{...fineBrush,samples:[{x:96,y:32},{x:544,y:32},{x:544,y:32,pressure:0}]}])
+  add('fine-soft-context','edit_image_doc',{brush_features,operations:[{...fineBrush,settings:undefined}],
+    history:[{op:'set_context',tool:'brush',brush:{size:40,preset:softPreset,pressureSize:true}}]})
   fineEdit('fine-group',[fineBrush,erase,fineBrush])
   fineEdit('fine-bad-last',[fineBrush,{...erase,dynamics:{min_width_px:9}}])
   fineEdit('fine-no-path',[fineBrush,{...erase,points:undefined}])
@@ -329,6 +336,11 @@ try {
   assert.equal(hashFor('dense').length,2)
   assert.deepEqual(hashFor('fine-anchored'),hashFor('fine'))
   assert.deepEqual(hashFor('fine-direct'),hashFor('fine'))
+  assert.notDeepEqual(hashFor('fine-soft'),hashFor('fine'))
+  assert.deepEqual(hashFor('fine-soft-direct'),hashFor('fine-soft'))
+  assert.deepEqual(hashFor('fine-soft-context'),hashFor('fine-soft'))
+  assert.deepEqual(hashFor('fine-soft-override'),hashFor('fine'))
+  assert.deepEqual(hashFor('fine-end-zero'),hashFor('fine'))
   assert.deepEqual(hashFor('fine-repaint'),hashFor('fine'))
   assert.deepEqual(hashFor('fine-radius'),hashFor('pixelref'))
   assert.deepEqual(hashFor('fine-limited'),hashFor('fine-direct-limited'))

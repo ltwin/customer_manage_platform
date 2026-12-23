@@ -78,7 +78,14 @@ func (o *pageOp) parseForBrush(raw json.RawMessage, brushes *pageBrushContext) e
 			return err
 		}
 	}
-	fine := brushes != nil && (o.stroke() || o.Op == "set_context")
+	fine := brushes != nil && o.stroke()
+	if brushes != nil && o.Op == "set_context" {
+		tool := o.Tool
+		if tool == "" {
+			tool = brushes.tool
+		}
+		fine = tool == "brush" || tool == "eraser"
+	}
 	for k, v := range m {
 		if k == "dynamics" && o.stroke() {
 			if !fine {

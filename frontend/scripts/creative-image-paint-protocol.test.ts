@@ -273,3 +273,15 @@ test('极短折返也计入实际重复调度，显式窄轨迹不按未使用�
   assert.throws(() => checkFine([stroke], size), {reason:'tiles',field:'ops[0]'})
   checkFine([{ ...stroke, dynamics:{width:[[0,.5],[1,.5]]} }], size)
 })
+
+test('8K 稀疏笔迹按分段经过的块和每面驻留块计费，保留密集绘制上限', () => {
+  const size = { width:8192, height:8192 }
+  const dots = [2,8188].map(x=>({...line,points:[[x,x]]}))
+  checkFine({layers:['one','two'].map(key=>({...layer,key,ops:dots}))},size)
+  const diagonal = Array.from({length:2050},(_,i)=>{
+    const x=1+i*8190/2049
+    return [x,x]
+  })
+  checkFine([{...line,width_px:2,points:diagonal}],size)
+  assert.throws(()=>checkFine({layers:['a','b'].map(key=>({...layer,key,ops:[fill]}))}, size),{reason:'memory'})
+})

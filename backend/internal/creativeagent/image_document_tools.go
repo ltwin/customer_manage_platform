@@ -176,7 +176,7 @@ func (t *imageDocumentTool) schemaForCheckpoint(desc string, p imageFields) stri
 	}
 	desc = t.strokeGuidance(desc)
 	if t.h != nil && t.h.fineBrush {
-		desc = describeFineBrush(t.name, desc, p)
+		desc = describeFineBrush(t.name, desc, p, t.h.originalFineHints)
 	}
 	if imageBackgroundKey(t.name) {
 		desc = t.h.offerBackground(desc, p)

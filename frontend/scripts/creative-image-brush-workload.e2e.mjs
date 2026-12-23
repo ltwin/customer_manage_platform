@@ -39,7 +39,7 @@ async function editor(page, size, mode) {
   const doc = {id:'doc',type_key:'layered_image',revision:'5',title:'本地试笔',
     image:display?.image ?? image,unit_revs:{layers:'2',canvas:'1',meta:'1','layer:ink':'5','layer:ink:pixels':'5',
       'layer:other':'5','layer:other:pixels':'5','layer:other:mask':'5'}}
-  const errors=[], commands=[], manifests=[]
+  const errors=[], commands=[], manifests=[], jobs=[]
   let preview
   page.on('pageerror',err=>{errors.push(err.message);console.error(err.message)})
   page.setDefaultTimeout(15000)
@@ -58,7 +58,7 @@ async function editor(page, size, mode) {
     if(path.endsWith('/revisions/'+(source?.revision ?? '5')))
       return send({revision:source?.revision ?? '5',view:{image:source?.image ?? image}})
     if(path.endsWith('/image-jobs/claim'))return send({job:null})
-    if(path.endsWith('/image-jobs'))return send({jobs:[]})
+    if(path.endsWith('/image-jobs'))return send({jobs})
     if(path.endsWith('/image-manifests/batch-get'))return send({manifests:display?.manifests ?? {}})
     if(display && path.endsWith('/image-tiles/read-tickets'))return send({
       items:req.postDataJSON().tile_ids.map(tile_id=>({tile_id,url:origin+'tile/'+tile_id,expires_at:'2099-01-01T00:00:00Z'}))})
@@ -116,7 +116,7 @@ async function editor(page, size, mode) {
   await page.locator('.cc-image-layer-row').filter({hasText:'手绘'}).locator('.cc-image-layer-text').click()
   await view.click()
   await page.keyboard.press('b')
-  return {errors,commands,manifests,view,canvas}
+  return {errors,commands,manifests,view,canvas,jobs}
 }
 
 async function verifySaved(page,view,opened,errors) {
@@ -142,7 +142,7 @@ async function verifySaved(page,view,opened,errors) {
   return {...metrics,openToHD:+visible.toFixed(1)}
 }
 
-async function setTip(page, size, taper) {
+async function setTip(page, size, taper, pressure = true) {
   const panel=page.getByRole('dialog',{name:'笔尖设置'})
   await page.locator('.cc-image-optionsbar').getByRole('button',{name:'笔尖设置'}).click()
   await panel.getByRole('button',{name:'硬边圆'}).click()
@@ -152,7 +152,7 @@ async function setTip(page, size, taper) {
     await input.press('Enter')
   }
   await value('大小',size)
-  await panel.getByRole('checkbox',{name:'笔压控制大小'}).check()
+  if(pressure!==null)await panel.getByRole('checkbox',{name:'笔压控制大小'}).setChecked(pressure)
   if(!old){
     await panel.getByRole('checkbox',{name:'收锋'}).setChecked(!!taper)
     if(taper)await value('收笔长度',taper)
@@ -292,6 +292,65 @@ async function hand(page,fixture) {
   assert.ok(result.rows.every(n=>n>0),'export lost a stroke')
   assert.deepEqual(errors,[])
   return {...summary,...result}
+}
+
+// Start with an untouched pressure preference. Confirm the actual PNG,
+// then explicitly disable pressure and repeat on another line.
+async function controls(page,{view,canvas,errors,jobs}) {
+  const hint=page.getByText(/精细绘画任务正在等待兼容页面/)
+  assert.equal(await hint.count(),0)
+  jobs.push({id:'pending',kind:'paint_image',run_id:'run',state:'queued',revision:'5',brush_features:['fine-v1']})
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+  await hint.waitFor()
+  jobs[0].state='running'
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+  await hint.waitFor({state:'hidden'})
+  jobs.length=0
+  const session=await page.context().newCDPSession(page)
+  const box=await view.boundingBox()
+  const x=Math.round(box.x+box.width/2), y=Math.round(box.y+box.height/2)
+  const stroke=async offset=>{
+    const send=(type,dx,force)=>session.send('Input.dispatchMouseEvent',{type,x:x+dx,y:y+offset,button:'left',
+      buttons:type==='mouseReleased'?0:1,clickCount:1,pointerType:'pen',force})
+    await send('mousePressed',-200,.1)
+    await send('mouseMoved',0,1)
+    await send('mouseMoved',200,.1)
+    await send('mouseReleased',200,0)
+    await idle(page)
+    await frame(page)
+  }
+  await setTip(page,40,0,null)
+  await stroke(-60)
+  const panel=page.getByRole('dialog',{name:'笔尖设置'})
+  const toggle=panel.getByRole('checkbox',{name:'笔压控制大小'})
+  const spacing=panel.getByRole('spinbutton',{name:'间距',exact:true})
+  await page.locator('.cc-image-optionsbar').getByRole('button',{name:'笔尖设置'}).click()
+  assert.equal(await toggle.isChecked(),true)
+  assert.equal(await spacing.isDisabled(),true)
+  await toggle.uncheck()
+  assert.equal(await spacing.isDisabled(),false)
+  await page.keyboard.press('Escape')
+  await panel.waitFor({state:'detached'})
+  await stroke(60)
+  const widths=await page.evaluate(async canvas=>{
+    const {bytes}=await window.__imageEditorDebug.runExport({format:'png',quality:1,
+      outputWidth:canvas.width,outputHeight:canvas.height})
+    const b=await createImageBitmap(new Blob([bytes],{type:'image/png'}))
+    const ctx=new OffscreenCanvas(512,256).getContext('2d')
+    ctx.drawImage(b,256-b.width/2,128-b.height/2)
+    b.close()
+    return [-60,60].map(h=>[-160,0,160].map(dx=>{
+      const col=ctx.getImageData(256+dx,88+h,1,80).data
+      let width=0
+      for(let i=3;i<col.length;i+=4)width+=col[i]/255
+      return +width.toFixed(2)
+    }))
+  },canvas)
+  const [natural,off]=widths
+  assert.ok(natural[0]<15 && natural[1]>37 && natural[2]<15,JSON.stringify(widths))
+  assert.ok(off.every(n=>Math.abs(n-40)<1),JSON.stringify(widths))
+  assert.deepEqual(errors,[])
+  return {natural,off}
 }
 
 async function tryPen(page) {
@@ -571,7 +630,10 @@ async function launch(){
   await server.listen()
   browser=await chromium.launch({channel:'chrome',headless:!manual,args:['--enable-unsafe-webgpu','--use-angle=metal']})
   const open=()=>browser.newPage({viewport:{width:1440,height:960}})
-  if(process.argv.includes('--compare'))await compareKernels(await open())
+  if(process.argv.includes('--controls')) {
+    const page=await open()
+    console.log(JSON.stringify(await controls(page,await editor(page,4096,'low'))))
+  } else if(process.argv.includes('--compare'))await compareKernels(await open())
   else if(display) {
     process.stdout.write(JSON.stringify(await editor(await open(),8192,'low')))
   } else if(source) {

@@ -135,7 +135,7 @@ func describeAdjustmentPatch(a *schema.ParameterInfo) {
 	settings["rgb"].Desc = "色阶数组。曲线各通道的二维数组改用 settings_json"
 }
 
-func describeFineOperation(fields imageFields) {
+func describeFineOperation(fields imageFields, original bool) {
 	track := func(value string) *schema.ParameterInfo {
 		list := imageList(imageList(&schema.ParameterInfo{Type: schema.Number}))
 		list.Desc = "非空 [行程比例,值] 数组，比例 0 到 1 严格递增。" + value
@@ -151,7 +151,10 @@ func describeFineOperation(fields imageFields) {
 	fields["dynamics"].Desc = "仅 brush 或 erase，本笔有效。压感开关用 settings.pressureSize 和 settings.pressureOpacity"
 	for _, k := range []string{"brush", "settings"} {
 		params := fields[k].SubParams
-		params["preset"].SubParams["version"].Desc = "精细圆笔填整数 2"
+		params["preset"].SubParams["version"].Desc = "可省略 preset。brush、erase 和 eraser 用整数 2，dodge、burn 用整数 1"
+		if original {
+			params["preset"].SubParams["version"].Desc = "精细圆笔填整数 2"
+		}
 		params["flow"].Desc = "画笔流量，整数百分比 0 到 100"
 	}
 	fields["points"].Desc = "画擦必选 points 或 samples 之一，1 至 16384 点，直线给两点"

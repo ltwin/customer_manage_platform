@@ -88,7 +88,7 @@ func (r pageEditResult) compile(ctx context.Context, tx store.TxAccountScope, p 
 		return batch, nil
 	}
 	batch.Ops, err = foldPageAdd(d, input, batch.Ops)
-	if err != nil {
+	if err != nil || len(batch.Ops) == 0 {
 		return agentBatch{}, err
 	}
 	next, touched, _, err := runOps(ctx, p.Base, batch.Ops)
@@ -146,7 +146,7 @@ func (r pageEditResult) matchPlan(d DocumentState, plan PagePlan, input pageEdit
 	var place *pageOp
 	var added []Layer
 	var out []json.RawMessage
-	sampled, cancelled, blankAdd := false, false, false
+	sampled := false
 	ops := r.Ops
 	for i, o := range slots {
 		switch o.Op {
@@ -171,7 +171,7 @@ func (r pageEditResult) matchPlan(d DocumentState, plan PagePlan, input pageEdit
 				if err != nil {
 					return nil, nil, err
 				}
-				added, blankAdd = layers, len(add.Neutral) == 0
+				added = layers
 			}
 			out = append(out, ops[0])
 			ops = ops[1:]
@@ -183,18 +183,13 @@ func (r pageEditResult) matchPlan(d DocumentState, plan PagePlan, input pageEdit
 		}
 		// An unchanged slot must match the original face in full. Do not feed
 		// it into runOps: that would dirty a paint source or bake a transform.
-		if fine && o.stroke() && unchangedStroke(d, added, o, ops[0]) {
-			cancelled = true
-		} else {
+		if !fine || !o.stroke() || !unchangedStroke(d, added, o, ops[0]) {
 			out = append(out, ops[:count]...)
 		}
 		ops = ops[count:]
 	}
 	if len(ops) != 0 || sampled != (r.Sample != "") {
 		return nil, nil, creativeops.ErrValidation
-	}
-	if cancelled && blankAdd && len(out) == 1 {
-		out = nil
 	}
 	return out, place, nil
 }

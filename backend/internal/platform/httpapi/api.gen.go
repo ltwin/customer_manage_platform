@@ -6362,9 +6362,11 @@ type AccountProfile struct {
 // ActiveImageJobs defines model for ActiveImageJobs.
 type ActiveImageJobs struct {
 	Jobs []struct {
-		Id      string       `json:"id"`
-		Kind    ImageJobKind `json:"kind"`
-		LayerId *string      `json:"layer_id,omitempty"`
+		// BrushFeatures 执行本任务所需的笔触能力。仅在存在排队任务且本页不具备相应能力时提示打开兼容页面。
+		BrushFeatures *[]ImageBrushFeature `json:"brush_features,omitempty"`
+		Id            string               `json:"id"`
+		Kind          ImageJobKind         `json:"kind"`
+		LayerId       *string              `json:"layer_id,omitempty"`
 
 		// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 		Revision CreativeRevision         `json:"revision"`

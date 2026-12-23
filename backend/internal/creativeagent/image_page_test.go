@@ -388,6 +388,16 @@ func TestFineBrushQueue(t *testing.T) {
 	if take() != nil {
 		t.Fatal("legacy page skipped a writer")
 	}
+	active, err := creativeimagedoc.ActivePages(ctx, f.alice, doc)
+	if err != nil || len(active) != 2 {
+		t.Fatal(active, err)
+	}
+	for _, job := range active {
+		if job.Run == newRun.ID && (len(job.BrushFeatures) != 1 || job.BrushFeatures[0] != "fine-v1") ||
+			job.Run == oldRun.ID && len(job.BrushFeatures) != 0 {
+			t.Fatal("missing or spurious page requirement", job)
+		}
+	}
 	// The preferred document is blocked. A writer on a different document
 	// in the same account is independent and remains eligible.
 	other := secondBrushDocument(t, f)
