@@ -1,0 +1,62 @@
+{
+  "uid": "dc912867-fbe8-4bc7-a982-b7596b0130bf",
+  "revision": 4,
+  "id": "cg-composite-d2",
+  "title": "M0-0 D2 · 关联图层、版本采用与可逆改稿",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "cg-composite",
+  "designBinding": {
+    "version": 2,
+    "uses": [
+      "design:设计上下文",
+      "design:架构设计",
+      "design:关键机制",
+      "design:技术选型",
+      "design:接口设计与一致性",
+      "design:数据与存储设计",
+      "design:验证与交付",
+      "design:未决事项",
+      "data:图像合成扩展与工程素材",
+      "api:图像合成工程素材命令",
+      "data:合成实例与版本采用",
+      "api:图像关联换版与蒙版操作"
+    ],
+    "delivers": [
+      "data:图像合成扩展与工程素材",
+      "api:图像合成工程素材命令",
+      "data:合成实例与版本采用",
+      "api:图像关联换版与蒙版操作"
+    ]
+  },
+  "state": "approved",
+  "createdAt": "2026-12-23T09:18:46.763Z",
+  "updatedAt": "2026-12-23T10:39:35.633Z",
+  "risk": {
+    "factors": [
+      "trust-boundary",
+      "data-migration",
+      "concurrency",
+      "perf-sensitive",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "owner（本轮明确批准 D2 需求与详细设计）",
+      "at": "2026-12-23T10:39:34.770Z",
+      "contentHash": "fe4a7d1b1564ccd4"
+    },
+    "design": {
+      "by": "owner（本轮明确批准 D2 需求与详细设计）",
+      "at": "2026-12-23T10:39:34.770Z",
+      "contentHash": "17bfc8045e1ab656"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}
