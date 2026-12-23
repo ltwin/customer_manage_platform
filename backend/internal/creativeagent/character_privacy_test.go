@@ -833,9 +833,9 @@ func TestP03ReadHistoryAndReadRunResultLibraryProvenance(t *testing.T) {
 	}
 }
 
-// P1-1: Turning library access OFF between model turn 1 and model turn 2 of
+// P1-1: Turning library access OFF after discovering character tools in
 // the SAME run must remove create_character, revise_character, and other
-// library-only tools from turn 2's outbound Tools declaration.
+// library-only tools from the next outbound Tools declaration.
 func TestP11MidRunLibraryToggleRemovesCharacterToolsOnNextTurn(t *testing.T) {
 	f := setup(t)
 	f.queue()
@@ -843,7 +843,7 @@ func TestP11MidRunLibraryToggleRemovesCharacterToolsOnNextTurn(t *testing.T) {
 	c := f.conversation(f.alice, f.canvasID)
 	f.agree(f.alice, true)
 
-	var turn1Tools, turn2Tools []string
+	var beforeClose, afterClose []string
 	turn := 0
 	f.vendor.script = func(_ context.Context, r llmgateway.ProviderRequest, _ int) (llmgateway.Result, error) {
 		if len(r.Chat.Tools) == 0 {
@@ -853,14 +853,19 @@ func TestP11MidRunLibraryToggleRemovesCharacterToolsOnNextTurn(t *testing.T) {
 		for i, tool := range r.Chat.Tools {
 			names[i] = tool.Name
 		}
+		// Bring the character tools into view before closing the library.
+		if turn == 0 {
+			turn++
+			return scriptedResult(r, call("find", 0, searchToolsTool, `{"names":["create_character","revise_character"]}`)), nil
+		}
 		turn++
-		if turn == 1 {
-			turn1Tools = names
-			// Toggle library OFF right after turn 1 before turn 2 is prepared.
+		if turn == 2 {
+			beforeClose = names
+			// Close the library before preparing the next request.
 			f.agree(f.alice, false)
 			return scriptedResult(r, call("rc1", 0, readCanvasTool, `{"offset":0,"limit":10}`)), nil
 		}
-		turn2Tools = names
+		afterClose = names
 		return scriptedResult(r), nil
 	}
 	run, err := f.startRun(f.alice, c.ID, "", InstructionSegment{Type: "text", Text: "先看看画布再决定"})
@@ -873,12 +878,12 @@ func TestP11MidRunLibraryToggleRemovesCharacterToolsOnNextTurn(t *testing.T) {
 	if got, err := f.service.ReadRun(ctx, f.alice, run.ID); err != nil || got.State != RunSucceeded {
 		t.Fatalf("run=%+v err=%v", got, err)
 	}
-	if !slices.Contains(turn1Tools, createCharacterTool) || !slices.Contains(turn1Tools, reviseCharacterTool) {
-		t.Fatalf("turn 1 should expose character write tools: %v", turn1Tools)
+	if !slices.Contains(beforeClose, createCharacterTool) || !slices.Contains(beforeClose, reviseCharacterTool) {
+		t.Fatalf("discovery should expose character write tools: %v", beforeClose)
 	}
 	for _, forbidden := range []string{createCharacterTool, reviseCharacterTool, readLibraryTool, organizeAssetsTool, saveLibraryTool} {
-		if slices.Contains(turn2Tools, forbidden) {
-			t.Fatalf("turn 2 still declared %s after mid-run library close: %v", forbidden, turn2Tools)
+		if slices.Contains(afterClose, forbidden) {
+			t.Fatalf("still declared %s after mid-run library close: %v", forbidden, afterClose)
 		}
 	}
 }

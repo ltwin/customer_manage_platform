@@ -189,6 +189,9 @@ try {
         pixels: new Uint8Array([1, 2, 3, 0, 0, 0, 255, 128, 4, 5, 6, 255]),
         coverage: new Uint8Array([255, 128, 0]),
       }
+      const half = await engine.colorTile({ ...solid, opacity: 0.5, lockAlpha: false })
+      if (Math.abs(half[3] - 127.5) > 0.51 || half[11] !== 255 || half[8] !== 4)
+        throw new Error('half-opacity fill or protected pixel changed')
       const locked = await engine.colorTile(solid)
       const inverted = await engine.colorTile({ ...solid, invert: true })
       const maskInverted = await engine.colorTile({

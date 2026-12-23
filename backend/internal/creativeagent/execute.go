@@ -517,7 +517,7 @@ func (s *Service) assemble(ctx context.Context, scope store.AccountScope, held c
 		if err != nil {
 			return err
 		}
-		for _, item := range items {
+		for inputIndex, item := range items {
 			if item.role == "attachment" {
 				continue
 			}
@@ -637,6 +637,10 @@ func (s *Service) assemble(ctx context.Context, scope store.AccountScope, held c
 						return err
 					}
 					historyTag(ref, meta.Group)
+					ref.Extra[historyRefKey] = block.RefID
+					if messageImageID(ref) != "" {
+						ref.Extra[viewInputKey] = fmt.Sprintf("history/%d/%d", inputIndex, len(messages))
+					}
 					messages = append(messages, ref)
 				}
 				continue
@@ -661,6 +665,9 @@ func (s *Service) assemble(ctx context.Context, scope store.AccountScope, held c
 				ref, err := resolve(*item.id)
 				if err != nil {
 					return err
+				}
+				if messageImageID(ref) != "" {
+					ref.Extra[viewInputKey] = fmt.Sprintf("input/0/%d", inputIndex)
 				}
 				messages = append(messages, ref)
 			} else if item.body != nil {
@@ -798,7 +805,7 @@ func (s *Service) admitDispatchConsentInTx(ctx context.Context, tx store.TxAccou
 // workers cannot hand out the same position.
 func (s *Service) prepareModelStep(ctx context.Context, scope store.AccountScope, held claim, previousModel string,
 	chat llmgateway.ChatRequest, composition contextComposition, notices []string, replayed ...int) (stepID, bindingKey string, err error) {
-	// The 256 KiB input contract, checked on the request as assembled — the
+	// The input contract, checked on the request as assembled — the
 	// system prompt the skill contributed, the history, the quoted bodies, the
 	// separators and the tool definitions, all of it.
 	//
@@ -819,6 +826,7 @@ func (s *Service) prepareModelStep(ctx context.Context, scope store.AccountScope
 	// What the request carries, recorded so the provider's count can calibrate
 	// the next estimate and show the creator where the context went.
 	composition.Bytes[partTools] = toolDefinitionBytes(chat.Tools)
+	composition.ToolOrder = toolOrderDigest(chat.Tools)
 	measured, err := json.Marshal(composition)
 	if err != nil {
 		return "", "", err
@@ -881,7 +889,8 @@ func (s *Service) prepareModelStep(ctx context.Context, scope store.AccountScope
 				return rowErr
 			}
 			if localStepID != "" {
-				if !matchesStepHash(existingHash, hash, existingInput, chat, held.FrozenSnapshot) {
+				var original llmgateway.ChatRequest
+				if json.Unmarshal(existingInput, &original) != nil || toolOrderDigest(original.Tools) != composition.ToolOrder || !matchesStepHash(existingHash, hash, existingInput, chat, held.FrozenSnapshot) {
 					return errCheckpointJournal
 				}
 				localBindingKey = turnBindingKey(held.RunID, existingOrdinal)
@@ -1369,6 +1378,14 @@ func failureStage(err error) string {
 func failureCode(err error) string {
 	var refused *llmgateway.ProviderError
 	switch {
+	case errors.Is(err, errTurnReserve):
+		return "creative_turn_reserve_limit"
+	case errors.Is(err, errTurnMessages):
+		return "creative_turn_message_limit"
+	case errors.Is(err, errTurnWindow):
+		return "creative_turn_window_limit"
+	case errors.Is(err, errObservationStalled):
+		return "creative_observation_stalled"
 	case errors.Is(err, errCheckpointMissing):
 		return "creative_checkpoint_missing"
 	case errors.Is(err, errCheckpointVersion):

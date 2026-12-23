@@ -281,3 +281,28 @@ func TestAgentOpsSplitPosition(t *testing.T) {
 		t.Fatalf("partial batch or missing split: %+v %v", b, err)
 	}
 }
+
+func TestAgentAddLayerFeedback(t *testing.T) {
+	cur := agentTestDoc(t, agentTestLayer(testAgentA, 0))
+	const prefix = `{"op":"rename","title":"新标题"},{"op":"add_layers","layers":[{"kind":"pixel","name":"光效","order":2},{"kind":"adjustment","name":"背景","adjustment":{"type":"brightness_contrast"},`
+	for bad, path := range map[string]string{
+		`"id":"@a"`:        "id",
+		`"order":0`:        "order",
+		`"order":2`:        "order",
+		`"order":-1`:       "order",
+		`"opacity":100`:    "opacity",
+		`"key":"不应出现在回执中"`: "key",
+	} {
+		b, err := compileAgentOps(t.Context(), cur, agentTestInputs(t, prefix+bad+`}]}`), nil)
+		var f *creativeops.FieldError
+		if !errors.As(err, &f) || f.Field() != "operations[1].layers[1]."+path || f.Reason != "invalid_layer_input" || strings.Contains(f.Message, "不应出现在") || len(b.Ops) != 0 {
+			t.Errorf("%s: %v", path, err)
+		}
+	}
+	// Shared order values under different parents and deliberate insertions
+	// into free slots must remain legal.
+	_, d := agentTestCompile(t, cur, `{"op":"add_layers","layers":[{"kind":"group","key":"g","name":"组","order":3},{"kind":"pixel","parent_id":"$g","name":"子层","order":0},{"kind":"pixel","name":"插入","order":1}]}`)
+	if d.Layers[2].Order != 0 || d.Layers[3].Order != 1 {
+		t.Fatal("lost explicit positions")
+	}
+}

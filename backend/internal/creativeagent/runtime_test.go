@@ -153,7 +153,8 @@ func TestRuntimeRejectsToolRequestsBeforeAnyExecution(t *testing.T) {
 		calls []llmgateway.ToolCall
 		code  string
 	}{
-		{"unknown", []llmgateway.ToolCall{{ID: "bad", Name: "shell", Arguments: json.RawMessage(`{}`)}}, "creative_tool_not_allowed"},
+		// Unknown names now receive a paired refusal (TestDiscoveryPairedCorrection).
+		// An over-limit envelope still rejects the whole batch.
 		{"batch above one page", oversizedBatch(), "creative_tool_limit"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

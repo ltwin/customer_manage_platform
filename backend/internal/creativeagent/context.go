@@ -364,6 +364,20 @@ func messageToolName(m *schema.Message, names map[string]string) string {
 }
 
 func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Message, messages []llmgateway.Message) ([]llmgateway.Message, error) {
+	if h.replay != nil {
+		return h.replay.Messages, nil
+	}
+	source = copyForPrompt(source)
+	messages = slices.Clone(messages)
+	for i := range messages {
+		messages[i].ToolCalls = slices.Clone(messages[i].ToolCalls)
+		messages[i].Blocks = slices.Clone(messages[i].Blocks)
+	}
+	// Capability information belongs to this request only. It must not
+	// accumulate in framework state, change the tool JSON or outlive consent.
+	if h.toolHint != "" && len(messages) > 0 && messages[0].Role == llmgateway.RoleSystem && len(messages[0].Blocks) > 0 {
+		messages[0].Blocks[0].Text += "\n" + h.toolHint
+	}
 	toolNames := map[string]string{}
 	toolArgs := map[string]string{}
 	for _, message := range source {
@@ -372,6 +386,8 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			toolArgs[call.ID] = call.Function.Arguments
 		}
 	}
+	var joint []viewReceipt
+	var previews []batchReview
 	characters := map[int]characterAttachments{}
 	webImports := map[int][]webImportImageItem{}
 	compactionActive := map[string]bool{}
@@ -385,6 +401,15 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 		}
 		imageAuthorized = consentHas(c, "image_preview")
 		library = libraryOpen(c, true)
+		if !h.preViews && imageAuthorized {
+			if err := h.recoverToolImages(ctx, tx); err != nil {
+				return err
+			}
+			joint, err = deliveredViews(ctx, tx, h.held.RunID, requestedViews(source))
+			if err != nil {
+				return err
+			}
+		}
 		for i, message := range source {
 			if cid, _ := message.Extra[inputCompactionIDKey].(string); cid != "" {
 				if _, checked := compactionActive[cid]; !checked {
@@ -419,6 +444,15 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			}
 			id := messageImageID(message)
 			if id == "" || readable[id] {
+				continue
+			}
+			if review, ok := reviewOf(message); ok {
+				if readable[id], err = h.validReview(ctx, tx, c, review); err != nil {
+					return err
+				}
+				if readable[id] {
+					previews = append(previews, review)
+				}
 				continue
 			}
 			if builtinImage(id) {
@@ -487,7 +521,7 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			continue
 		}
 		name := messageToolName(message, toolNames)
-		if message.Role != schema.Tool || !payloadContainsLibrary(name, toolArgs[message.ToolCallID], message.Content) {
+		if message.Role != schema.Tool || message.Content == unavailableReply || !payloadContainsLibrary(name, toolArgs[message.ToolCallID], message.Content) {
 			continue
 		}
 		if library {
@@ -501,10 +535,29 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 	h.setBoundCompactions(boundCompactions)
 	seen := map[string]bool{}
 	var total int64
-	var delayed []llmgateway.Message
+	placement := h.visualPlacement(source)
 	var boundImages []string
 	order := imageMessageOrder(source)
 	imageLimit := promptImageLimit(h.service.limits, source, order, characters, webImports)
+	views := &promptViews{}
+	var ready map[int]preparedView
+	if !h.preViews {
+		views = collectViews(h.held.RunID, source, toolNames, toolArgs, joint, h.toolImages)
+		order = views.order
+		if len(characters) == 0 && len(webImports) == 0 {
+			imageLimit = min(promptImageBytes, h.service.limits.ImagePreviewBytes)
+		}
+		if imageAuthorized && h.held.Model.Capability.ImageInput {
+			h.mu.Lock()
+			cached := h.overview
+			h.mu.Unlock()
+			ready = h.prepareViews(ctx, source, toolNames, views, readable, imageLimit)
+			if cached != nil && readable[cached.RevisionID] && len(characters) == 0 && len(webImports) == 0 {
+				views.reuseOverview(source, ready, cached, h.service.limits)
+				order = views.order
+			}
+		}
+	}
 	for _, i := range order {
 		message := source[i]
 		if items, ok := webImports[i]; ok {
@@ -513,9 +566,11 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 				return nil, err
 			}
 			boundImages = append(boundImages, boundIDs...)
-			if caption != "" {
+			if caption != "" && !h.preViews {
+				placement.addSet(i, "", nil, items, blocks, seen)
+			} else if caption != "" {
 				label := llmgateway.Block{Kind: llmgateway.BlockText, Text: "import_web_images 导入的网页参考图（" + caption + "；每张图上方标明对应 node_id 与修订，请逐张核对后再选用）"}
-				delayed = append(delayed, llmgateway.Message{Role: llmgateway.RoleUser, Blocks: append([]llmgateway.Block{label}, blocks...)})
+				placement.put(&messages[i], append([]llmgateway.Block{label}, blocks...), views.requested[i])
 			}
 			continue
 		}
@@ -524,10 +579,12 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			if err != nil {
 				return nil, err
 			}
-			if caption != "" {
+			if caption != "" && !h.preViews {
+				placement.addSet(i, character.id, character.views, nil, blocks, seen)
+			} else if caption != "" {
 				label := llmgateway.Block{Kind: llmgateway.BlockText, Text: referenceLabel(character.id) + " 的角色卡参考图（" + caption + "）"}
 				if message.Role == schema.Tool {
-					delayed = append(delayed, llmgateway.Message{Role: llmgateway.RoleUser, Blocks: append([]llmgateway.Block{label}, blocks...)})
+					placement.put(&messages[i], append([]llmgateway.Block{label}, blocks...), views.requested[i])
 				} else {
 					messages[i].Blocks = append(append(messages[i].Blocks, label), blocks...)
 				}
@@ -552,20 +609,66 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			omitted = "image_preview_not_allowed"
 		}
 		if omitted != "" {
-			if facts, ok := withoutThumbnail(message.Content, omitted); ok {
+			facts, hasFacts := withoutThumbnail(message.Content, omitted)
+			if hasFacts {
 				delete(message.Extra, imageRefsKey)
 				message.Content = facts
 				messages[i].Blocks = []llmgateway.Block{{Kind: llmgateway.BlockText, Text: facts}}
 			}
+			// Metadata-only results already say why there is no thumbnail. Do
+			// not register a new visual reference after access was withdrawn.
+			switch {
+			case hasFacts && !views.requested[i] && !imageReadResult(toolName):
+				delete(views.byIndex, i)
+			case omitted == "model_cannot_see_images":
+				views.omit(i, "model_unsupported")
+			default:
+				views.omit(i, "unreadable")
+			}
 			continue
 		}
-		optional := message.Role == schema.Tool
+		optional := message.Role == schema.Tool || message.Extra[batchReviewKey] != nil
 		if group, _ := message.Extra["creative_history_group"].(string); group != "" {
 			optional = true
 		}
-		handle, err := h.promptImage(ctx, id, imageLimit, message.Role == schema.Tool && toolName == readImageDocTool)
+		if !h.preViews && len(seen) >= h.service.limits.ImagePreviewCount {
+			reason := "capacity"
+			if len(views.requested) > 0 && !views.requested[i] {
+				reason = "superseded"
+			}
+			views.omit(i, reason)
+			if imageReadResult(toolName) || toolName == renderViewTool || reason == "superseded" {
+				continue
+			}
+			if optional {
+				omitImage(message)
+				messages[i].Blocks = []llmgateway.Block{{Kind: llmgateway.BlockText, Text: message.Content}}
+				continue
+			}
+			if err := h.omitCountLimit(ctx, message, &messages[i], id, len(seen)); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		prep, ok := ready[i]
+		if !ok {
+			prep.image, prep.err = h.promptImage(ctx, id, imageLimit, message.Role == schema.Tool && toolName == readImageDocTool)
+		}
+		handle, err := prep.image, prep.err
+		if r := views.exact[i]; err == nil && r.Grid != "" && views.byIndex[i].attached(handle).Grid != r.Grid {
+			views.omit(i, "expired")
+			continue
+		}
+		if err != nil && message.Extra[batchReviewKey] != nil && ctx.Err() == nil {
+			views.omit(i, "unreadable")
+			continue
+		}
 		var sizeLimit *creativemedia.ImagePreviewLimitError
 		if errors.As(err, &sizeLimit) {
+			views.omit(i, "capacity")
+			if !h.preViews && (imageReadResult(toolName) || toolName == renderViewTool) {
+				continue
+			}
 			reason := fmt.Sprintf("图片大小为 %s，单图上限 %s，本次压缩后的预览仍超过 %s。", imageBytesLabel(sizeLimit.SizeBytes), imageBytesLabel(h.service.limits.ImagePreviewBytes), imageBytesLabel(sizeLimit.LimitBytes))
 			if err := h.omitLimitedImage(ctx, message, &messages[i], id, "creative_image_size_limit", reason); err != nil {
 				return nil, err
@@ -573,6 +676,12 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			continue
 		}
 		if err != nil && unreadableImage(err) {
+			views.omit(i, "unreadable")
+			// Image-document projections have a delivery digest. A retired
+			// render_view from a prior run retains its existing plain notice.
+			if !h.preViews && imageReadResult(toolName) {
+				continue
+			}
 			// Retain structured facts when a thumbnail is unavailable.
 			if facts, ok := withoutThumbnail(message.Content, "thumbnail_unreadable"); ok {
 				delete(message.Extra, imageRefsKey)
@@ -594,14 +703,18 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			return nil, err
 		}
 		if len(seen) >= h.service.limits.ImagePreviewCount {
-			reason := fmt.Sprintf("图片数量超过上下文容量：本轮已加载 %d 张，最多允许 %d 张。", len(seen), h.service.limits.ImagePreviewCount)
-			if err := h.omitLimitedImage(ctx, message, &messages[i], id, "creative_image_count_limit", reason); err != nil {
+			if err := h.omitCountLimit(ctx, message, &messages[i], id, len(seen)); err != nil {
 				return nil, err
 			}
 			continue
 		}
-		if total+handle.ByteSize > h.service.limits.ImagePreviewTotalBytes {
-			reason := fmt.Sprintf("图片总大小超过上下文容量：已加载 %s，本图 %s，合计 %s，每轮上限 %s。", imageBytesLabel(total), imageBytesLabel(handle.ByteSize), imageBytesLabel(total+handle.ByteSize), imageBytesLabel(h.service.limits.ImagePreviewTotalBytes))
+		totalLimit := min(h.service.limits.ImagePreviewTotalBytes, promptImageBytes)
+		if total+handle.ByteSize > totalLimit {
+			views.omit(i, "capacity")
+			if !h.preViews && (imageReadResult(toolName) || toolName == renderViewTool) {
+				continue
+			}
+			reason := fmt.Sprintf("图片总大小超过上下文容量：已加载 %s，本图 %s，合计 %s，每轮上限 %s。", imageBytesLabel(total), imageBytesLabel(handle.ByteSize), imageBytesLabel(total+handle.ByteSize), imageBytesLabel(totalLimit))
 			if err := h.omitLimitedImage(ctx, message, &messages[i], id, "creative_image_total_limit", reason); err != nil {
 				return nil, err
 			}
@@ -610,36 +723,27 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 		seen[id] = true
 		total += handle.ByteSize
 		block := llmgateway.Block{Kind: llmgateway.BlockImageInput, Image: handle}
-		if message.Role == schema.Tool {
-			label := "（read_asset 读取结果）"
-			switch toolName {
-			case renderViewTool:
-				label = "（render_view 截图）"
-			case readImageDocTool:
-				if strings.Contains(message.Content, `"materials":`) {
-					label = "（工程素材预览，仅供本次对照，画面本身未修改。）"
-				} else {
-					label = "（文档概览可能经过压缩，请按 preview_revision 判断版本。需要核对局部细节时使用可用的 inspect_image。）"
-				}
-			case inspectImageTool:
-				label = "（inspect_image 指定范围回看）"
-			}
+		if message.Role == schema.Tool || views.requested[i] {
+			label := h.viewLabel(message, toolName, handle)
 			if imageReadResult(toolName) {
-				if !h.prePositionSchemas && !strings.Contains(message.Content, `"materials":`) {
-					label += positionLabel(message.Content, handle)
-				}
 				boundImages = append(boundImages, id)
 			}
-			delayed = append(delayed, llmgateway.Message{Role: llmgateway.RoleUser, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: referenceLabel(id) + label}, block}})
+			placement.put(&messages[i], []llmgateway.Block{{Kind: llmgateway.BlockText, Text: referenceLabel(id) + label}, block}, views.requested[i])
 		} else {
 			messages[i].Blocks = append(messages[i].Blocks, block)
 		}
 	}
-	h.setBoundRevisions(boundImages)
 	keptSource := source
 	if len(invalidatedCompactions) > 0 {
+		for i, set := range placement.sets {
+			for retired := range invalidatedCompactions {
+				if retired < set.source {
+					placement.sets[i].wire--
+				}
+			}
+		}
 		keptSource = make([]*schema.Message, 0, len(source)-len(invalidatedCompactions))
-		keptMessages := make([]llmgateway.Message, 0, len(messages)-len(invalidatedCompactions)+len(delayed))
+		keptMessages := make([]llmgateway.Message, 0, len(messages)-len(invalidatedCompactions)+len(placement.extra))
 		for i := range messages {
 			if invalidatedCompactions[i] {
 				continue
@@ -651,13 +755,45 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 		}
 		messages = keptMessages
 	}
-	messages = append(messages, delayed...)
+	firstExtra := len(messages)
+	messages = append(messages, placement.extra...)
+	var cue string
+	if !h.preViews {
+		var err error
+		messages, boundImages, cue, err = h.fitViews(ctx, source, messages, views, boundImages, placement)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(messages) > 400 {
+		return nil, errTurnMessages
+	}
+	h.boundReviews = nil
+	for _, r := range previews {
+		if reviewAttached(messages, r.Image) {
+			h.boundReviews = append(h.boundReviews, r)
+		}
+	}
+	if h.preViews && len(h.reviews) > 0 {
+		checked, err := h.checkReviews(ctx, messages)
+		if err != nil {
+			return nil, err
+		}
+		messages = checked
+	}
+	h.setBoundRevisions(boundImages)
 	skillBytes := 0
 	if h.held.Skill != nil {
 		skillBytes = len(h.held.Skill.Instructions)
 	}
-	h.setComposition(composeMessages(keptSource, messages, skillBytes, toolNames))
-	return messages, nil
+	composition := composeMessages(keptSource, messages, skillBytes, toolNames)
+	composition.ReviewCue = cue
+	h.setComposition(composition)
+	ordered := placement.ordered(messages, firstExtra)
+	if !h.preViews && len(views.missing) > 0 {
+		h.window.pinOmission(ordered, firstExtra)
+	}
+	return ordered, nil
 }
 
 type promptContext struct {
@@ -1200,6 +1336,65 @@ func compactMessages(messages []*schema.Message, budget int) []*schema.Message {
 		messages = kept
 	}
 	return messages
+}
+
+const historyRefKey = "creative_history_reference"
+
+// A current image may be the same asset as an older input. Never evict an
+// observation from framework state to make space for a particular dispatch.
+// First shrink old reads and then, if text alone cannot fit, remove whole
+// earlier groups. The creative brief and the latest user decision take priority.
+func (h *runtimeHandler) trimHistory(ctx context.Context, messages []*schema.Message, size, room, textLimit int) ([]*schema.Message, error) {
+	names := toolNameMap(messages)
+	done, err := h.historicalReads(ctx, messages, names)
+	if err != nil {
+		return nil, err
+	}
+	protect := map[string]bool{}
+	latest := ""
+	for _, m := range messages {
+		g, _ := m.Extra["creative_history_group"].(string)
+		if g == "" {
+			continue
+		}
+		if id, _ := m.Extra[historyRefKey].(string); id != "" && size > room && len(m.Content) > 1024 && messageImageID(m) == "" && characterAttachmentID(m) == "" {
+			old := len(m.Content)
+			m.Content = referenceLabel(id) + "（历史引用，请按需用 read_asset 读取原文。）"
+			size -= old - len(m.Content)
+		}
+		if m.Extra[inputKindKey] == inputSkillIndex || m.Extra[inputKindKey] == inputCompaction || messageImageID(m) != "" || characterAttachmentID(m) != "" || len(webImportImageIDs(m, messageToolName(m, names))) > 0 {
+			protect[g] = true
+		} else if m.Role == schema.User {
+			latest = g
+		}
+		if size > room && m.Role == schema.Tool && !protect[g] && done[m.ToolCallID] {
+			old := len(m.Content)
+			m.Content = utf8Prefix(m.Content, 512) + "\n[历史读取已缩短，细节可用 read_history 查摘录或重新读取来源]"
+			size -= old - len(m.Content)
+		}
+	}
+	protect[latest] = true
+	if size > room {
+		if err := h.foldReads(ctx, messages, size-room); err != nil {
+			return nil, err
+		}
+		size, _ = h.draftSize(messages, false)
+	}
+	for size > textLimit || len(messages) > requestMessageCap {
+		group := ""
+		for _, m := range messages {
+			if g, _ := m.Extra["creative_history_group"].(string); g != "" && !protect[g] {
+				group = g
+				break
+			}
+		}
+		if group == "" {
+			break
+		}
+		messages = slices.DeleteFunc(messages, func(m *schema.Message) bool { return m.Extra["creative_history_group"] == group })
+		size, _ = h.draftSize(messages, false)
+	}
+	return messages, nil
 }
 
 // requestMessageCap keeps a request under the gateway's 400 messages with

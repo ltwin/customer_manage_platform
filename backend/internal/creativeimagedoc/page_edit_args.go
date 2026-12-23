@@ -59,22 +59,26 @@ var pageFields = map[string]string{
 
 func (o *pageOp) parse(raw json.RawMessage) error {
 	var m map[string]json.RawMessage
-	if creativeops.Decode(raw, &m) != nil || json.Unmarshal(raw, o) != nil || pageFields[o.Op] == "" || o.Op == "repaint" {
+	if creativeops.Decode(raw, &m) != nil || json.Unmarshal(raw, o) != nil {
 		return creativeops.ErrValidation
 	}
+	if o.Op == "" {
+		return layerInputProblem("op", "每项都要提供非空的操作名 op")
+	}
+	if pageFields[o.Op] == "" || o.Op == "repaint" {
+		return creativeops.ErrValidation
+	}
+	if slices.Contains([]string{"brush", "erase", "burn", "dodge"}, o.Op) {
+		if err := validateStrokeFields(m); err != nil {
+			return err
+		}
+	}
 	for k, v := range m {
-		if k != "op" && !slices.Contains(strings.Fields(pageFields[o.Op]), k) || string(v) == "null" {
+		if k != "op" && !slices.Contains(strings.Fields(pageFields[o.Op]), k) {
 			return creativeops.ErrValidation
 		}
-		if !pageField(k, v, o.Op) {
-			if k == "brush" || k == "settings" && slices.Contains([]string{"brush", "erase", "dodge", "burn"}, o.Op) {
-				var params map[string]json.RawMessage
-				if json.Unmarshal(v, &params) == nil && params["size"] != nil && !brushSetting("size", params["size"]) {
-					return &creativeops.FieldError{Err: creativeops.ErrValidation, Op: -1, Path: k + ".size",
-						Reason: "invalid_brush_size", Message: "笔尖直径必须为 1 到 5000 之间的整数像素"}
-				}
-			}
-			return creativeops.ErrValidation
+		if string(v) == "null" || !pageField(k, v, o.Op) {
+			return invalidPageField(k, v, o.Op)
 		}
 	}
 	if o.Face == "" {
@@ -82,6 +86,62 @@ func (o *pageOp) parse(raw json.RawMessage) error {
 	}
 	if !o.required(m) {
 		return creativeops.ErrValidation
+	}
+	return nil
+}
+
+func invalidPageField(k string, v json.RawMessage, op string) error {
+	if (k == "points" || k == "samples") && op != "select" {
+		return layerInputProblem(k, "笔迹需要 1–16384 个有效点。points 只含 x、y，samples 可含 pressure 与非递减的 time")
+	}
+	if k == "brush" || k == "settings" && slices.Contains([]string{"brush", "erase", "dodge", "burn"}, op) {
+		var params map[string]json.RawMessage
+		if json.Unmarshal(v, &params) != nil || params == nil {
+			return layerInputProblem(k, "笔尖参数须为对象。不需要自定义笔尖时可省略该字段")
+		}
+		if params["size"] != nil && !brushSetting("size", params["size"]) {
+			return &creativeops.FieldError{Err: creativeops.ErrValidation, Op: -1, Path: k + ".size",
+				Reason: "invalid_brush_size", Message: "笔尖直径必须为 1 到 5000 之间的整数像素"}
+		}
+		// Paths and hints are fixed. Never echo a model-provided key or value.
+		for _, field := range []string{"opacity", "flow", "spacing", "hardness", "smoothing", "exposure", "pressureSize", "pressureOpacity", "protectTones", "range", "preset"} {
+			if value, ok := params[field]; ok && (string(value) == "null" || !brushSetting(field, value)) {
+				return layerInputProblem(k+"."+field, brushFieldHint(field))
+			}
+		}
+		return layerInputProblem(k, "笔尖包含不支持的字段，请按工具说明使用 settings 内的笔尖参数")
+	}
+	return creativeops.ErrValidation
+}
+
+func brushFieldHint(field string) string {
+	switch field {
+	case "spacing":
+		return "笔尖间距为 1–100 的整数百分比"
+	case "pressureSize", "pressureOpacity", "protectTones":
+		return "请使用布尔值 true 或 false"
+	case "range":
+		return "请选择 highlights、midtones 或 shadows"
+	case "preset":
+		return "笔尖预设须包含 id（round-soft 或 round-hard）和整数 version 1"
+	default:
+		return "笔画参数使用 0–100 的整数百分比。50% 传 50，1 表示 1%"
+	}
+}
+
+func validateStrokeFields(m map[string]json.RawMessage) error {
+	const path = "选区只限制笔迹范围。请提供非空 points（每点含 x、y）或 samples，二选一"
+	if m["brush"] != nil {
+		return layerInputProblem("brush", "将笔尖参数从 brush 移到 settings。"+path)
+	}
+	if m["line"] != nil {
+		return layerInputProblem("line", "line 用于渐变。直线笔迹请把起点和终点放进 points。"+path)
+	}
+	if m["opacity"] != nil {
+		return layerInputProblem("opacity", "改用 settings.opacity，整数 0–100，1 表示 1%")
+	}
+	if (m["points"] == nil) == (m["samples"] == nil) {
+		return layerInputProblem("points", path)
 	}
 	return nil
 }
@@ -110,8 +170,6 @@ func (o *pageOp) required(m map[string]json.RawMessage) bool {
 		return m["line"] != nil
 	case "bucket":
 		return m["seed"] != nil
-	case "brush", "erase", "dodge", "burn":
-		return (m["samples"] == nil) != (m["points"] == nil)
 	case "place":
 		return o.Content != ""
 	case "mask":

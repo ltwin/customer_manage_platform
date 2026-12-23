@@ -98,7 +98,8 @@ type contextMeasure struct {
 	Ratio tokenRatio
 	// Fixed is the instruction and tool definitions of that request in bytes,
 	// which the next request will almost certainly carry again.
-	Fixed int
+	Fixed     int
+	ToolBytes int
 	// Last is the newest request's own input count and when it was measured.
 	// It sees what a byte projection cannot, such as quoted content expanded
 	// at dispatch, so it bounds the next estimate from below.
@@ -149,11 +150,19 @@ func conversationMeasureInTx(ctx context.Context, tx store.TxAccountScope, conve
 	return out, rows.Err()
 }
 
+func (s *Service) runMeasureInTx(ctx context.Context, tx store.TxAccountScope, held claim) (contextMeasure, error) {
+	entry, err := frozenFocus(ctx, tx, held.RunID)
+	if err != nil {
+		return contextMeasure{}, err
+	}
+	return s.currentMeasureInTx(ctx, tx, held.ConversationID, held.ConsentID, held.Model, held.Skill, entry)
+}
+
 // currentMeasureInTx keeps historical token calibration, but measures fixed
 // inputs from this run's consent, model and Skill. An old tool set cannot tell
 // whether a protected summary still fits after an authorization change.
 func (s *Service) currentMeasureInTx(ctx context.Context, tx store.TxAccountScope, conversationID, consentID string,
-	model llmgateway.ModelConfig, skill *creativeskill.Snapshot) (contextMeasure, error) {
+	model llmgateway.ModelConfig, skill *creativeskill.Snapshot, entry toolFocus) (contextMeasure, error) {
 	measure, err := conversationMeasureInTx(ctx, tx, conversationID)
 	if err != nil {
 		return measure, err
@@ -163,7 +172,7 @@ func (s *Service) currentMeasureInTx(ctx context.Context, tx store.TxAccountScop
 		return measure, err
 	}
 	h := &runtimeHandler{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, service: s,
-		held: claim{Model: model, Skill: skill}, libraryEnabled: consent.Scope.Mode == ScopeAccountLibrary && consentHas(consent, "media_metadata")}
+		focus: entry, measure: measure, materialTools: entry.materials, held: claim{Model: model, Skill: skill}, libraryEnabled: consent.Scope.Mode == ScopeAccountLibrary && consentHas(consent, "media_metadata")}
 	current, skillBytes := "", 0
 	if skill != nil {
 		current, skillBytes = skill.ID, len(skill.Instructions)
@@ -181,28 +190,28 @@ func (s *Service) currentMeasureInTx(ctx context.Context, tx store.TxAccountScop
 			return measure, err
 		}
 	}
-	infos := make([]*schema.ToolInfo, 0, len(input.Tools))
-	for _, tool := range input.Tools {
-		info, err := tool.Info(ctx)
-		if err != nil {
-			return measure, err
-		}
-		infos = append(infos, info)
+	h.previewEnabled = consentHas(consent, "image_preview")
+	_, definitions, hint, err := h.chooseTools(ctx, nil, h.textRoom(0)-len(input.Instruction)-perMessageOverhead-1)
+	if hint != "" {
+		hint = "\n" + hint
 	}
-	definitions, err := llmgateway.EinoToolDefinitions(infos)
 	if err != nil {
 		return measure, err
 	}
 	// The caller separately budgets the current Skill's instructions.
-	measure.Fixed = len(input.Instruction) + perMessageOverhead + toolDefinitionBytes(definitions) - skillBytes
+	measure.ToolBytes = toolDefinitionBytes(definitions)
+	measure.Fixed = len(input.Instruction) + len(hint) + perMessageOverhead + measure.ToolBytes - skillBytes
 	return measure, nil
 }
 
 // contextComposition is one request broken into parts by text bytes, with its
 // images counted apart. It is recorded on the model step that sent it.
 type contextComposition struct {
-	Bytes  map[string]int `json:"bytes"`
-	Images int            `json:"images"`
+	Continuity *windowStats   `json:"continuity,omitempty"`
+	ReviewCue  string         `json:"review_cue,omitempty"`
+	ToolOrder  string         `json:"tool_order,omitempty"`
+	Bytes      map[string]int `json:"bytes"`
+	Images     int            `json:"images"`
 }
 
 func (c contextComposition) textBytes() int {
@@ -216,7 +225,7 @@ func (c contextComposition) textBytes() int {
 // messageBytes is the gateway's own per-message measure, without images, so a
 // composition and the hold it is held against count the same bytes.
 func messageBytes(m llmgateway.Message) (int, int) {
-	bytes, images := 16, 0
+	bytes, images := perMessageOverhead, 0
 	for _, b := range m.Blocks {
 		if b.Kind == llmgateway.BlockText {
 			bytes += len(b.Text)
@@ -348,7 +357,10 @@ func estimatedUsage(model llmgateway.ModelConfig, limits Limits, ratio tokenRati
 // announces the conversation's new usage. A result without a usable count
 // leaves the previous measure standing.
 func (h *runtimeHandler) recordMeasureInTx(ctx context.Context, tx store.TxAccountScope, stepID string, usage llmgateway.UsageEvidence) error {
-	if stepID == "" || usage.InputTotalTokens == nil || *usage.InputTotalTokens <= 0 {
+	if stepID == "" {
+		return nil
+	}
+	if usage.InputTotalTokens == nil && usage.PrefixMismatches == nil && usage.EncodedBytes == 0 {
 		return nil
 	}
 	var raw []byte
@@ -359,11 +371,30 @@ func (h *runtimeHandler) recordMeasureInTx(ctx context.Context, tx store.TxAccou
 	if err != nil {
 		return err
 	}
+	var composition contextComposition
+	if json.Unmarshal(raw, &composition) == nil && composition.Continuity != nil {
+		stats := composition.Continuity
+		stats.Mismatches, stats.Encoded = usage.PrefixMismatches, usage.EncodedBytes
+		stats.Cached, stats.Output = usage.InputCachedTokens, usage.OutputTokens
+		// Every new dispatch starts at the primary. A failover's count
+		// describes its own route and cannot calibrate this prefix.
+		stats.Primary = usage.DeploymentKey != "" && usage.DeploymentKey == h.held.Model.DeploymentKey && usage.DeploymentKey == h.held.FrozenSnapshot.DeploymentKey
+		h.restoreWindowUsage(usage.InputTotalTokens, stats)
+		data, err := json.Marshal(stats)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Update(ctx, "creative_agent_steps", "context_composition=jsonb_set(context_composition,'{continuity}',$3::jsonb)", "id=$2", stepID, data); err != nil {
+			return err
+		}
+	}
+	if usage.InputTotalTokens == nil || *usage.InputTotalTokens <= 0 {
+		return nil
+	}
 	if _, err := tx.Update(ctx, "creative_agent_steps", "input_tokens=$3", "id=$2", stepID, *usage.InputTotalTokens); err != nil {
 		return err
 	}
-	var composition contextComposition
-	if len(raw) == 0 || json.Unmarshal(raw, &composition) != nil {
+	if composition.Bytes == nil {
 		return nil
 	}
 	now, err := tx.CreativeNow(ctx)
@@ -440,4 +471,68 @@ func (s *Service) conversationUsageInTx(ctx context.Context, tx contextUsageRead
 	}
 	view := usageView(model, s.limits, tokens, composition, false, at)
 	return &view, nil
+}
+
+// The gateway hold and the model window have different units. The hold
+// includes a route-specific reserve and a worst case per image. Only the
+// provider's measured text ratio is used for the separate window estimate.
+func routeReserve(model string) int {
+	return int(llmgateway.EstimateInputTokens(llmgateway.ChatRequest{ModelKey: model}))
+}
+
+var imageHold = int(llmgateway.EstimateInputTokens(llmgateway.ChatRequest{
+	Messages: []llmgateway.Message{{Blocks: []llmgateway.Block{{Kind: llmgateway.BlockImageInput, Image: &llmgateway.ImageInput{}}}}},
+})) - perMessageOverhead
+
+func (h *runtimeHandler) textRoom(images int) int {
+	model := h.held.Model
+	room := requestByteCeiling(h.service.limits, model) - routeReserve(model.ModelKey) - images*imageHold
+	if h.measure.Ratio > 0 && model.InputWindowTokens() > 0 {
+		room = min(room, h.measure.Ratio.bytesFor(model.InputWindowTokens()-images*imageInputTokens))
+	}
+	return room
+}
+
+// This projection runs before the authorized media reader. A shared image
+// uses one slot even when several tool results describe different locations.
+// The bound messages remain authoritative for labels and actual attachments.
+func (h *runtimeHandler) draftSize(messages []*schema.Message, liveOnly bool) (int, int) {
+	text := 0
+	seen := map[string]bool{}
+	names := toolNameMap(messages)
+	for _, m := range messages {
+		if liveOnly && m.Extra["creative_history_group"] != nil {
+			continue
+		}
+		text += len(m.Content) + len(m.ReasoningContent) + perMessageOverhead
+		for _, c := range m.ToolCalls {
+			n := len(c.Function.Arguments)
+			if n == 0 {
+				n = 2
+			}
+			text += len(c.Function.Name) + n
+		}
+		if !h.previewEnabled || !h.held.Model.Capability.ImageInput {
+			continue
+		}
+		if id := messageImageID(m); id != "" {
+			seen[id] = true
+		}
+		if !webImportImagesOmitted(m) {
+			for _, id := range webImportImageIDs(m, messageToolName(m, names)) {
+				seen[id] = true
+			}
+		}
+	}
+	return text, min(len(seen), h.service.limits.ImagePreviewCount)
+}
+
+func (h *runtimeHandler) promptExcess(chat llmgateway.ChatRequest) int {
+	text, images := toolDefinitionBytes(chat.Tools), 0
+	for _, m := range chat.Messages {
+		n, i := messageBytes(m)
+		text += n
+		images += i
+	}
+	return text - h.textRoom(images)
 }

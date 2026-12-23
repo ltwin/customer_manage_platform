@@ -141,6 +141,16 @@ try {
       [3, 5, 7, 0, 130, 3, 4, 128, 9, 11, 13, 255], 'locked alpha and feathered selection')
     equal(await draw(rgba, [tap], {}, { tool: 'eraser' }),
       [3, 5, 7, 0, 4, 6, 8, 64, 9, 11, 13, 255], 'eraser preserves straight RGB')
+    // edit_image_doc accepts integer percentages. A value of 1 must not
+    // silently become a full erasure, including under a feathered selection.
+    for (const opacity of [1, 50, 100]) {
+      const pixels = new Uint8Array([3, 5, 7, 255, 4, 6, 8, 255, 9, 11, 13, 255])
+      const actual = await draw({ ...rgba, pixels }, [tap], { opacity }, { tool: 'eraser' })
+      for (const [i, coverage] of [255, 128, 0].entries()) {
+        const expected = 255 - coverage * opacity / 100
+        check(Math.abs(actual[4 * i + 3] - expected) <= 0.51, 'eraser percent ' + opacity)
+      }
+    }
     const mask = { ...rgba, pixels: new Uint8Array([20, 32, 64]) }
     equal(await draw(mask, [tap], {}, { mask: true }), [54, 43, 64], 'R8 foreground luminance')
     equal(await draw(mask, [tap], {}, { mask: true, tool: 'eraser', color: '#ffffff' }),

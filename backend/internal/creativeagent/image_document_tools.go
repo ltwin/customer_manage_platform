@@ -174,6 +174,7 @@ func (t *imageDocumentTool) schemaForCheckpoint(desc string, p imageFields) stri
 		}
 		desc = describeImageMaterials(t.name, desc, p)
 	}
+	desc = t.strokeGuidance(desc)
 	if imageBackgroundKey(t.name) {
 		desc = t.h.offerBackground(desc, p)
 	}
@@ -204,6 +205,9 @@ func (t *imageDocumentTool) InvokableRun(ctx context.Context, raw string, _ ...t
 	if t.name != readImageDocTool {
 		var rev creativeops.Revision
 		if json.Unmarshal(fields["based_on_revision"], &rev) != nil || rev < 1 {
+			if t.name == editImageDocTool {
+				return "", creativeops.Explain(&toolInputError{"based_on_revision"}, "请将本轮 read_image_doc 返回的 revision 按原样作为字符串传入，不能传数字。仅在尚未读到该文档时先读取。整批未写入。")
+			}
 			return "", refuseTool("请先调用 read_image_doc，再将返回的 revision 字符串原样传入 based_on_revision")
 		}
 	}
@@ -235,6 +239,8 @@ func imageRefusal(name string, err error) error {
 	switch {
 	case errors.As(err, &item):
 		return imageRefusalPayload(map[string]any{"success": false, "code": "image_material_invalid", "details": map[string]int{"entry_index": item.Index}, "message": item.Error() + "，本次没有写入任何素材。保留选择，核对该项后再提交。"})
+	case errors.As(err, &field) && field.Reason == "invalid_layer_input":
+		return creativeops.Explain(&toolInputError{field.Field()}, "%s 无效。%s。整批未写入。", field.Field(), field.Message)
 	case errors.As(err, &field) && (field.Reason == "invalid_adjustment" || field.Reason == "invalid_brush_size"):
 		return imageRefusalPayload(map[string]any{"success": false, "code": field.Reason, "field": field.Field(), "message": field.Message + "。整批未写入"})
 	case errors.As(err, &conflict):
@@ -362,4 +368,19 @@ func (h *runtimeHandler) editImageDocument(ctx context.Context, s creativeimaged
 		return "", &structuredRefusal{result: string(receipt.Outcome.Response)}
 	}
 	return string(receipt.Outcome.Response), nil
+}
+
+func (t *imageDocumentTool) strokeGuidance(desc string) string {
+	if t.h == nil || (t.h.selectionTools() && !t.h.previousMaterialSchema && !t.h.preDiscovery && !t.h.preViews && !t.h.preContinuity) {
+		switch t.name {
+		case editImageDocTool:
+			desc = strings.Replace(desc, "fill/bucket/gradient/invert/brush/erase/burn/dodge(id,face?,color?,seed?,line?,samples?,settings?)", "fill/bucket/gradient/invert(id,face?,color?,seed?,line?,settings?), brush(id,face?,color?,points 或 samples 必选一个,settings?), erase/burn/dodge(id,face?,points 或 samples 必选一个,settings?)", 1)
+			if t.h == nil || t.h.service == nil || t.h.service.imagePages != nil {
+				desc += " 橡皮要给笔迹，选区只限制范围。例 erase 用 points:[{x:12,y:8},{x:18,y:9}],settings:{size:8,opacity:50}。笔尖放 settings，笔画不透明度为整数百分比，1 表示 1%。隐藏选区可用蒙版，先核对已有蒙版。"
+			}
+		case getImageSelectionTool:
+			desc += " 只取创作者随消息附带的快照。自己用 select 创建的套索已可直接使用。"
+		}
+	}
+	return desc
 }

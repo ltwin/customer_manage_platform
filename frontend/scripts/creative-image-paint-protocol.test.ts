@@ -100,3 +100,22 @@ test('局部比例坐标仅换算一次，蒙版与图层复用同一笔印，�
   assert.throws(()=>validatePaintOutput([{...stroke,points:[[1.1,.3,1]]}],input))
   assert.throws(()=>validatePaintOutput([{...stroke,points:Array.from({length:400},(_,i)=>[i%2,0,1])}],input))
 })
+
+test('绘画超限回传具体原因，图层与蒙版合计，路径可以通过沙箱校验', () => {
+  const check = (output: unknown, reason: string, field?: string) => {
+    assert.throws(() => validatePaintOutput(output, request.input), (error: unknown) => {
+      if (!(error instanceof PaintFailure) || error.reason !== reason || error.field !== field) return false
+      const { kind, version, instance, id } = request
+      assert.throws(() => readPaintReply({kind, version, instance, id, ...error.diagnostic()}, request),
+        (e: unknown) => e instanceof PaintFailure && e.reason === reason && e.field === field)
+      return true
+    })
+  }
+  check({layers:Array(17).fill(layer)}, 'layers', 'layers[16]')
+  check(Array(4097).fill(stroke), 'operations', 'ops[4096]')
+  check([{ ...stroke, points:Array(65537).fill([0,0,1]) }], 'points', 'ops[0]')
+  check({layers:[{...layer,ops:Array(8).fill(fill),mask:{default:0,ops:[{...fill,color:0}]}}]},'fills','layers[0].mask.ops[0]')
+  check([{ ...stroke, points:Array.from({length:100},(_,i)=>[i%2*1600,0,1]) }], 'stamps', 'ops[0]')
+  check(Array(17).fill({...stroke,radius:2500}), 'area')
+  check([{...stroke,points:Array(65536).fill([0.1111111111,0.1111111111,1])}], 'bytes')
+})

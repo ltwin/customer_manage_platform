@@ -84,10 +84,21 @@ func (s *Service) newRunExecution(ctx context.Context, scope store.AccountScope,
 		// the request it already paid for instead of buying a second one.
 		TurnKey: func(ctx context.Context, chat llmgateway.ChatRequest) (string, error) {
 			previous, _ := current.get()
-			stepID, bindingKey, err := s.prepareModelStep(ctx, scope, held, previous, chat, runtime.takeComposition(), runtime.carriedNotices(), runtime.delivery()...)
+			composition := runtime.takeComposition()
+			if runtime.replay == nil && !runtime.preDiscovery {
+				composition.Continuity = runtime.window.compare(chat, runtime.measure.Ratio)
+				if err := checkMeasuredWindow(composition.Continuity, held.Model.InputWindowTokens()); err != nil {
+					return "", err
+				}
+			}
+			stepID, bindingKey, err := s.prepareModelStep(ctx, scope, held, previous, chat, composition, runtime.carriedNotices(), runtime.delivery()...)
 			if err != nil {
 				return "", err
 			}
+			if runtime.replay == nil {
+				runtime.window.remember(chat)
+			}
+			runtime.toolImages = previousToolImages(stepID, chat.Messages)
 			current.set(stepID, bindingKey)
 			return bindingKey, nil
 		},
@@ -138,6 +149,7 @@ func (s *Service) newRunExecution(ctx context.Context, scope store.AccountScope,
 	if err != nil {
 		return nil, err
 	}
+	runtime.checkpoint = execution.checkpoint
 	return execution, nil
 }
 
@@ -147,9 +159,22 @@ func (s *Service) newRunExecution(ctx context.Context, scope store.AccountScope,
 // status of any bound compaction checkpoints under the consent FOR SHARE lock.
 func (e *runExecution) admitDispatchInTx(ctx context.Context, tx store.TxAccountScope) error {
 	h := e.runtime
+	// A recorded provider result may be consumed locally, never redispatched.
+	if h.replay != nil {
+		return errCheckpointJournal
+	}
 	consent, err := h.service.admitDispatchConsentInTx(ctx, tx, h.held, slices.Concat(h.revisions, h.boundRevisions()))
 	if err != nil {
 		return err
+	}
+	for _, r := range h.boundReviews {
+		ok, err := h.validReview(ctx, tx, consent, r)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrRunState
+		}
 	}
 	// Bound with library results/arguments while library search was open,
 	// and closed before this commit: those results must not go.
@@ -232,7 +257,7 @@ func (e *runExecution) run(ctx context.Context) (turnOutcome, error) {
 			return e.outcome, errCheckpointMissing
 		}
 	}
-	if h.preImageTools {
+	if h.preImageTools || h.preViews || h.preDiscovery {
 		e.config.ToolsConfig, e.config.Handlers, err = h.configureTools(ctx)
 		if err != nil {
 			return e.outcome, err
@@ -244,12 +269,15 @@ func (e *runExecution) run(ctx context.Context) (turnOutcome, error) {
 	}
 	runner := adk.NewRunner(ctx, adk.RunnerConfig{Agent: agent, CheckPointStore: e.checkpoint})
 	var iterator *adk.AsyncIterator[*adk.AgentEvent]
-	if found {
+	switch {
+	case len(e.checkpoint.continuation) > 0:
+		iterator = runner.Run(ctx, e.checkpoint.continuation, adk.WithCheckPointID(h.held.RunID))
+	case found:
 		iterator, err = runner.Resume(ctx, h.held.RunID)
 		if err != nil {
 			return e.outcome, err
 		}
-	} else {
+	default:
 		iterator = runner.Run(ctx, e.prompt, adk.WithCheckPointID(h.held.RunID))
 	}
 	runErr := drainAgent(iterator)

@@ -258,7 +258,7 @@ func (c *agentCompiler) preparePageOps(ctx context.Context, tx store.TxAccountSc
 		}
 		if err := c.pageOp(ctx, tx, p, &op, &out, writes); err != nil {
 			if errors.Is(err, creativeops.ErrValidation) {
-				return out, invalidPageOp(i)
+				return out, pageOpError(i, err)
 			}
 			return out, err
 		}
@@ -353,12 +353,15 @@ func (c *agentCompiler) pageOp(ctx context.Context, tx store.TxAccountScope, p P
 		return c.structuralOp(ctx, tx, p, o, out)
 	}
 	l, err := c.target(o.ID, false, false)
-	if err != nil || !c.canPaint(l, o) || l.TransparencyLocked && c.original[l.ID].ID == "" {
+	if err != nil {
+		return err
+	}
+	if !c.canPaint(l, o) || l.TransparencyLocked && c.original[l.ID].ID == "" {
 		return creativeops.ErrValidation
 	}
 	key := o.ID + ":" + o.Face
 	if writes[key] {
-		return creativeops.ErrValidation
+		return layerInputProblem("face", "同批重复写入同一个图层面，请拆成两批，首批成功后重新读取版本")
 	}
 	writes[key] = true
 	c.touchFaces(l)

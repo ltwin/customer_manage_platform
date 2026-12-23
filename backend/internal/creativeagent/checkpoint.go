@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +24,7 @@ import (
 const (
 	checkpointRuntime    = "eino/v0.9.19"
 	checkpointSerializer = "adk-gob/creative-1"
+	batchSerializer      = "creative-batch-json/1"
 	checkpointRegistry   = "creative-runtime/4"
 	// The framework's gob holds the conversation about four times over (run
 	// session, agent state, root input, interrupt state), reasoning included.
@@ -55,6 +58,10 @@ type runCheckpoint struct {
 	skillDigest  string
 	mu           sync.Mutex
 	revision     int64
+	// Captured before fan-out. The last synchronous receipt seals this batch.
+	outgoing     []*schema.Message
+	continuation []*schema.Message
+	later        map[string]checkpointStep
 }
 
 var _ adk.CheckPointStore = (*runCheckpoint)(nil)
@@ -82,6 +89,69 @@ func newRunCheckpoint(h *runtimeHandler) (*runCheckpoint, error) {
 // A parked run must resume with exactly the schemas it saw, including
 // whether background execution or image tools were available at all.
 func (c *runCheckpoint) matchOlderRegistry(want string) error {
+	h := c.runtime
+	// Pre-continuity checkpoints carry the old image tool descriptions.
+	h.preContinuity = true
+	got, err := registryDigest(h)
+	if err != nil {
+		return err
+	}
+	if got == want {
+		c.registryDigest = got
+		return nil
+	}
+	// v4 included a mutable account setting. Try both old projections without
+	// modifying the execution's live permissions.
+	for _, mode := range []string{"", "v5", "v4-open", "v4-closed"} {
+		h.preDiscovery = mode != ""
+		if mode == "v5" {
+			mode = ""
+		}
+		h.digestFormat = mode
+		if h.preDiscovery {
+			for _, old := range []bool{false, true} {
+				h.legacyToolSchemas = old
+				got, err := registryDigest(h)
+				if err != nil {
+					return err
+				}
+				if got == want {
+					c.registryDigest = got
+					return nil
+				}
+			}
+			h.legacyToolSchemas = false
+		}
+		if err := c.matchViewRegistry(want); !errors.Is(err, errCheckpointVersion) {
+			return err
+		}
+	}
+	h.digestFormat = ""
+	h.preDiscovery = false
+	return errCheckpointVersion
+}
+
+func (c *runCheckpoint) matchViewRegistry(want string) error {
+	h := c.runtime
+	if err := c.matchEarlierSchemas(want); !errors.Is(err, errCheckpointVersion) || h.preViews {
+		return err
+	}
+	h.preViews = true
+	got, err := registryDigest(h)
+	if err == nil && got == want {
+		c.registryDigest = got
+		return nil
+	}
+	if err == nil {
+		err = c.matchEarlierSchemas(want)
+	}
+	if err != nil {
+		h.preViews = false
+	}
+	return err
+}
+
+func (c *runCheckpoint) matchEarlierSchemas(want string) error {
 	h := c.runtime
 	before, legacy, images, full := h.preImageTools, h.legacyToolSchemas, h.legacyImageSchemas, h.fullAdjustmentSchemas
 	prior, position, reset := h.priorBrushSchemas, h.prePositionSchemas, h.preResetSchemas
@@ -130,8 +200,8 @@ func (c *runCheckpoint) matchOlderRegistry(want string) error {
 // checkpoint is saved against.
 func registryDigest(h *runtimeHandler) (string, error) {
 	var infos []*schema.ToolInfo
-	for _, d := range agentToolDefinitions() {
-		if h.allowed(d.entry.Key) {
+	for _, d := range h.service.toolDefinitions() {
+		if d.supported(h) && (!d.library || h.digestFormat != "v4-closed") {
 			info, err := d.bind(h).Info(context.Background())
 			if err != nil {
 				return "", err
@@ -150,6 +220,12 @@ func registryDigest(h *runtimeHandler) (string, error) {
 	if h.preImageTools {
 		entries = slices.DeleteFunc(entries, func(t ToolEntry) bool { return imageDocumentKey(t.Key) })
 	}
+	version := checkpointRegistry
+	if h.digestFormat == "" {
+		version = "creative-runtime/5"
+		slices.SortFunc(entries, func(a, b ToolEntry) int { return strings.Compare(a.Key, b.Key) })
+		slices.SortFunc(schemas, func(a, b llmgateway.ToolDefinition) int { return strings.Compare(a.Name, b.Name) })
+	}
 	registry, err := json.Marshal(struct {
 		Version string                      `json:"version"`
 		Tools   []ToolEntry                 `json:"tools"`
@@ -157,7 +233,7 @@ func registryDigest(h *runtimeHandler) (string, error) {
 		Limits  Limits                      `json:"limits"`
 		Model   any                         `json:"model"`
 	}{
-		Version: checkpointRegistry,
+		Version: version,
 		Tools:   entries,
 		Schemas: schemas,
 		Limits:  h.service.limits,
@@ -281,13 +357,16 @@ func (c *runCheckpoint) Get(ctx context.Context, key string) ([]byte, bool, erro
 				return err
 			}
 		}
+		if h.preImageTools || h.preViews {
+			h.preDiscovery = true
+		}
 		if registry == c.legacyDigest && registry != c.registryDigest {
 			// Saved before run_in_background: the run keeps the tool
 			// definitions its model steps were built with.
 			c.registryDigest = registry
 			h.legacyToolSchemas = true
 		}
-		if runtime != checkpointRuntime || serializer != checkpointSerializer || registry != c.registryDigest || skill != c.skillDigest {
+		if runtime != checkpointRuntime || (serializer != checkpointSerializer && serializer != batchSerializer) || registry != c.registryDigest || skill != c.skillDigest {
 			return errCheckpointVersion
 		}
 		if !now.Before(retained) || savedEpoch > h.held.Epoch || len(payload) == 0 || len(payload) > checkpointMaxBytes || digestBytes(payload) != digest {
@@ -332,6 +411,19 @@ func (c *runCheckpoint) Get(ctx context.Context, key string) ([]byte, bool, erro
 				return errCheckpointJournal
 			}
 		}
+		if serializer == batchSerializer {
+			if err := c.restoreBatch(payload, currentStepID); err != nil {
+				return err
+			}
+		}
+		c.later = map[string]checkpointStep{}
+		previous := parent.ID
+		for _, step := range current {
+			if step.Ordinal > parent.Ordinal && step.Kind == "model" {
+				c.later[previous] = step
+				previous = step.ID
+			}
+		}
 		binding = turnBindingKey(key, parent.Ordinal)
 		found = true
 		return nil
@@ -367,64 +459,7 @@ func (c *runCheckpoint) Set(ctx context.Context, key string, payload []byte) err
 			if err := h.service.admitDispatchInTx(ctx, tx, h.held, h.revisions); err != nil {
 				return err
 			}
-			steps, err := c.journal(ctx, tx)
-			if err != nil {
-				return err
-			}
-			hasParent := false
-			for _, step := range steps {
-				if step.ID == modelStep && step.Kind == "model" && step.State == "succeeded" {
-					hasParent = true
-				}
-			}
-			if !hasParent {
-				return errCheckpointJournal
-			}
-			journal, err := json.Marshal(steps)
-			if err != nil {
-				return err
-			}
-			now, err := tx.CreativeNow(ctx)
-			if err != nil {
-				return err
-			}
-			retained := now.Add(contextRetention)
-			if retained.Before(h.held.Deadline) {
-				retained = h.held.Deadline
-			}
-			var id string
-			var revision int64
-			err = tx.QueryRowForUpdate(ctx, "creative_agent_checkpoints", "id,revision", "run_id=$2", key).Scan(&id, &revision)
-			switch {
-			case errors.Is(err, store.ErrNoRows):
-				if c.revision != 0 {
-					return errCheckpointConflict
-				}
-				id, err = creativeops.NewResourceID("cccp")
-				if err != nil {
-					return err
-				}
-				err = tx.Insert(ctx, "creative_agent_checkpoints", []string{"id", "run_id", "runtime_version", "serializer_version", "registry_digest", "skill_catalog_digest", "execution_epoch", "revision", "model_step_id", "journal", "payload", "payload_digest", "created_at", "updated_at", "retained_until"}, id, key, checkpointRuntime, checkpointSerializer, c.registryDigest, c.skillDigest, h.held.Epoch, nextRevision, modelStep, journal, payload, payloadDigest, now, now, retained)
-			case err != nil:
-				return err
-			default:
-				if revision != c.revision {
-					return errCheckpointConflict
-				}
-				_, err = tx.Update(ctx, "creative_agent_checkpoints", "execution_epoch=$3,revision=$4,model_step_id=$5,journal=$6,payload=$7,payload_digest=$8,updated_at=$9,retained_until=$10", "id=$2", id, h.held.Epoch, nextRevision, modelStep, journal, payload, payloadDigest, now, retained)
-			}
-			if err != nil {
-				return err
-			}
-			if _, err = tx.Delete(ctx, "creative_checkpoint_content_refs", "checkpoint_id=$2", id); err != nil {
-				return err
-			}
-			for _, revision := range h.revisions {
-				if err = tx.Insert(ctx, "creative_checkpoint_content_refs", []string{"checkpoint_id", "content_revision_id"}, id, revision); err != nil {
-					return err
-				}
-			}
-			return nil
+			return c.persistInTx(ctx, tx, modelStep, nextRevision, checkpointSerializer, payload, payloadDigest)
 		})
 	})
 	if err != nil && errors.Is(err, store.ErrCommitOutcomeUnknown) {
@@ -487,4 +522,236 @@ func (c *runCheckpoint) Delete(ctx context.Context, key string) error {
 		c.revision = 0
 	}
 	return err
+}
+
+// persistInTx shares the lease, journal, retention and CAS rules for both
+// ADK interrupts and synchronous boundaries. The caller holds the run lock.
+func (c *runCheckpoint) persistInTx(ctx context.Context, tx store.TxAccountScope, modelStep string, nextRevision int64, serializer string, payload []byte, payloadDigest string) error {
+	h := c.runtime
+	key := h.held.RunID
+	steps, err := c.journal(ctx, tx)
+	if err != nil {
+		return err
+	}
+	hasParent := false
+	for _, step := range steps {
+		if step.ID == modelStep && step.Kind == "model" && step.State == "succeeded" {
+			hasParent = true
+		}
+	}
+	if !hasParent {
+		return errCheckpointJournal
+	}
+	journal, err := json.Marshal(steps)
+	if err != nil {
+		return err
+	}
+	now, err := tx.CreativeNow(ctx)
+	if err != nil {
+		return err
+	}
+	retained := now.Add(contextRetention)
+	if retained.Before(h.held.Deadline) {
+		retained = h.held.Deadline
+	}
+	var id string
+	var revision int64
+	err = tx.QueryRowForUpdate(ctx, "creative_agent_checkpoints", "id,revision", "run_id=$2", key).Scan(&id, &revision)
+	switch {
+	case errors.Is(err, store.ErrNoRows):
+		if c.revision != 0 {
+			return errCheckpointConflict
+		}
+		id, err = creativeops.NewResourceID("cccp")
+		if err != nil {
+			return err
+		}
+		err = tx.Insert(ctx, "creative_agent_checkpoints", []string{"id", "run_id", "runtime_version", "serializer_version", "registry_digest", "skill_catalog_digest", "execution_epoch", "revision", "model_step_id", "journal", "payload", "payload_digest", "created_at", "updated_at", "retained_until"}, id, key, checkpointRuntime, serializer, c.registryDigest, c.skillDigest, h.held.Epoch, nextRevision, modelStep, journal, payload, payloadDigest, now, now, retained)
+	case err != nil:
+		return err
+	default:
+		if revision != c.revision {
+			return errCheckpointConflict
+		}
+		_, err = tx.Update(ctx, "creative_agent_checkpoints", "execution_epoch=$3,revision=$4,model_step_id=$5,journal=$6,payload=$7,payload_digest=$8,updated_at=$9,retained_until=$10,serializer_version=$11,registry_digest=$12", "id=$2", id, h.held.Epoch, nextRevision, modelStep, journal, payload, payloadDigest, now, retained, serializer, c.registryDigest)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Delete(ctx, "creative_checkpoint_content_refs", "checkpoint_id=$2", id); err != nil {
+		return err
+	}
+	for _, revision := range h.revisions {
+		if err = tx.Insert(ctx, "creative_checkpoint_content_refs", []string{"checkpoint_id", "content_revision_id"}, id, revision); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Only the last synchronous publication reaches this point with a complete
+// batch. Parked tools keep ADK's own continuation and original interrupt state.
+// No model input is regenerated from today's tool list or from the canvas.
+func (c *runCheckpoint) sealBatch(ctx context.Context, tx store.TxAccountScope, parent string) (bool, error) {
+	if c == nil || len(c.outgoing) == 0 {
+		return false, nil
+	}
+	h := c.runtime
+	calls := c.outgoing[len(c.outgoing)-1].ToolCalls
+	if len(calls) > 1 {
+		pending, err := tx.Exists(ctx, "creative_agent_steps", "run_id=$2 AND parent_model_step_id=$3 AND state='prepared'", h.held.RunID, parent)
+		if err != nil || pending {
+			return false, err
+		}
+	}
+	rows, err := tx.QueryPage(ctx, "creative_agent_steps", "tool_call_index,tool_key,state,output", "run_id=$2 AND parent_model_step_id=$3 AND retry_of_step_id IS NULL", []store.OrderBy{{Column: "tool_call_index"}}, len(calls)+1, 0, h.held.RunID, parent)
+	if err != nil {
+		return false, err
+	}
+	messages := slices.Clone(c.outgoing)
+	i := 0
+	for rows.Next() {
+		var index int
+		var name, state string
+		var raw []byte
+		var out toolProjection
+		if err = rows.Scan(&index, &name, &state, &raw); err != nil {
+			rows.Close()
+			return false, err
+		}
+		if index != i || i >= len(calls) || calls[i].Function.Name != name || calls[i].ID != runtimeCallID(parent, i) || (state != "succeeded" && state != "failed") || json.Unmarshal(raw, &out) != nil || out.ItemID == "" {
+			rows.Close()
+			return false, errCheckpointJournal
+		}
+		messages = append(messages, schema.ToolMessage(out.Result, calls[i].ID))
+		i++
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return false, err
+	}
+	if i != len(calls) {
+		return false, errCheckpointJournal
+	}
+	payload, err := json.Marshal(messages)
+	if err != nil {
+		return false, err
+	}
+	if len(payload) > checkpointMaxBytes {
+		return false, ErrLimit
+	}
+	err = c.persistInTx(ctx, tx, parent, c.revision+1, batchSerializer, payload, digestBytes(payload))
+	return err == nil, err
+}
+
+func (c *runCheckpoint) restoreBatch(payload []byte, parent string) error {
+	var messages []*schema.Message
+	if json.Unmarshal(payload, &messages) != nil || len(messages) < 2 || slices.Contains(messages, nil) {
+		return errCheckpointJournal
+	}
+	last := len(messages) - 1
+	for last >= 0 && messages[last].Role == schema.Tool {
+		last--
+	}
+	if last < 0 || messages[last].Role != schema.Assistant || len(messages[last].ToolCalls) == 0 || len(messages[last].ToolCalls) != len(messages)-last-1 {
+		return errCheckpointJournal
+	}
+	for i, call := range messages[last].ToolCalls {
+		if call.ID != runtimeCallID(parent, i) || messages[last+i+1].ToolCallID != call.ID {
+			return errCheckpointJournal
+		}
+	}
+	c.continuation = slices.DeleteFunc(messages, func(m *schema.Message) bool { return m.Role == schema.System })
+	return nil
+}
+
+// Find the paid frame by predecessor before adding new input or binding
+// images. No dispatch is admitted for this projection, even if a gateway
+// record disappears between this lookup and the adapter's call.
+func (h *runtimeHandler) replayRecorded(ctx context.Context, state *adk.ChatModelAgentState) (bool, error) {
+	h.replay = nil
+	if h.checkpoint == nil || h.current == nil {
+		return false, nil
+	}
+	previous, _ := h.current.get()
+	next, ok := h.checkpoint.later[previous]
+	if !ok {
+		return false, nil
+	}
+	binding := turnBindingKey(h.held.RunID, next.Ordinal)
+	request, err := h.service.gateway.RequestForBinding(ctx, h.scope, callerService, binding)
+	if errors.Is(err, llmgateway.ErrNotFound) && next.State == "prepared" {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if request.State == llmgateway.StateUnknown {
+		return false, llmgateway.ErrUnknown
+	}
+	if request.State != llmgateway.StateSucceeded || request.GroupID != h.held.RunID {
+		return false, errCheckpointJournal
+	}
+	var raw, composition []byte
+	var input *int64
+	if err := h.scope.QueryRow(ctx, "creative_agent_steps", "input,context_composition,input_tokens", "run_id=$2 AND id=$3", h.held.RunID, next.ID).Scan(&raw, &composition, &input); err != nil {
+		return false, err
+	}
+	var saved llmgateway.ChatRequest
+	var meta contextComposition
+	if json.Unmarshal(raw, &saved) != nil || len(composition) > 0 && json.Unmarshal(composition, &meta) != nil {
+		return false, errCheckpointJournal
+	}
+	if meta.ToolOrder != "" && meta.ToolOrder != toolOrderDigest(saved.Tools) {
+		return false, errCheckpointJournal
+	}
+	order := make([]*schema.ToolInfo, 0, len(saved.Tools))
+	for _, t := range saved.Tools {
+		info, err := h.runtimeInfo(ctx, t.Name)
+		if err != nil {
+			return false, err
+		}
+		order = append(order, info)
+	}
+	// The gateway validates descriptors before looking up a consumed
+	// result. A replay-only handle has no authority to reopen the image.
+	// Fail closed even if a future adapter tries to read prior to Admit.
+	for _, message := range saved.Messages {
+		for _, block := range message.Blocks {
+			if block.Image != nil {
+				block.Image.Open = func(context.Context) (io.ReadCloser, error) { return nil, errCheckpointJournal }
+			}
+		}
+	}
+	// A consumed result bypasses Consume. Restore its measurements here,
+	// before the next tool batch can publish a new framework checkpoint.
+	h.window.remember(saved)
+	h.restoreWindowUsage(input, meta.Continuity)
+	if meta.Continuity != nil && meta.Continuity.Transition != "" {
+		state.Messages = restoreWindowBoundary(state.Messages, saved.Messages)
+	}
+	state.ToolInfos = order
+	h.replay = &saved
+	h.setDelivery(nil)
+	h.setNotices(nil)
+	return true, nil
+}
+
+func toolOrderDigest(tools []llmgateway.ToolDefinition) string {
+	var names []string
+	for _, t := range tools {
+		names = append(names, t.Name)
+	}
+	b, _ := json.Marshal(names)
+	return digestBytes(b)
+}
+
+func (h *runtimeHandler) runtimeInfo(ctx context.Context, name string) (*schema.ToolInfo, error) {
+	for _, d := range h.service.toolDefinitions() {
+		if d.entry.Key == name && d.supported(h) {
+			return d.bind(h).Info(ctx)
+		}
+	}
+	return nil, errCheckpointVersion
 }

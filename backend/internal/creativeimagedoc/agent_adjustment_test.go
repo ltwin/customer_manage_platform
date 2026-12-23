@@ -3,12 +3,30 @@ package creativeimagedoc
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
+
+func TestSelectedLayerFeedback(t *testing.T) {
+	for field, layer := range map[string]Layer{
+		"kind":            {Kind: "pixel"},
+		"mask":            {Kind: "adjustment", Mask: &LayerMask{}},
+		"clipped":         {Kind: "adjustment", Clipped: true},
+		"offset_y":        {Kind: "adjustment", Y: 1},
+		"visible":         {Kind: "adjustment"},
+		"locked_position": {Kind: "adjustment", Visible: true, PositionLocked: true},
+	} {
+		var hint creativeops.Public
+		err := checkSelectedLayer(layer)
+		if !errors.Is(err, creativeops.ErrValidation) || !errors.As(err, &hint) || !strings.Contains(hint.PublicMessage(), field) {
+			t.Errorf("%s: %v", field, err)
+		}
+	}
+}
 
 func TestAgentFrozenAdjustment(t *testing.T) {
 	ctx := t.Context()

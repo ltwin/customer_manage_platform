@@ -511,10 +511,10 @@ func TestRetryJobIDWritesTheConflictedBakeOnce(t *testing.T) {
 // render_view is offered only to a model that can see images.
 func TestRenderViewNeedsAModelThatSeesImages(t *testing.T) {
 	for _, imageInput := range []bool{false, true} {
-		f, c, consent, _ := visualScene(t, imageInput)
+		f, c, consent, doc := visualScene(t, imageInput)
 		s := &script{}
 		f.vendor.script = s.answer
-		run, err := f.startRun(f.alice, c.ID, consent.ID, InstructionSegment{Type: "text", Text: "看看场景"})
+		run, err := f.startSceneRun(c.ID, consent.ID, map[string]any{"document_id": doc})
 		if err != nil {
 			t.Fatal(err)
 		}

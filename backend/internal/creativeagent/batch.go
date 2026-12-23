@@ -3,14 +3,20 @@ package creativeagent
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/compose"
+	"github.com/cloudwego/eino/schema"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
+	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
@@ -87,6 +93,26 @@ func stringArgument(args, field string) string {
 		return ""
 	}
 	return strings.TrimSpace(s)
+}
+
+// Serialization alone does not imply a dependency. Only guard named
+// producer/consumer pairs: never republish a stale node after its input
+// failed, or veto independent edits just because they share a document.
+func needsToolOutput(name, args string, prior llmgateway.ToolCall) bool {
+	switch prior.Name {
+	case setNodePromptTool:
+		if name != generateNodeTool {
+			return false
+		}
+	case generateNodeTool, compressImageTool:
+		if name != saveLibraryTool && name != compressImageTool {
+			return false
+		}
+	default:
+		return false
+	}
+	node := stringArgument(args, "node_id")
+	return node != "" && node == stringArgument(string(prior.Arguments), "node_id")
 }
 
 // plannedCall is one call of an answer as the journal recorded it.
@@ -311,4 +337,284 @@ func withToolStep(ctx context.Context, stepID string) context.Context {
 func toolStepFrom(ctx context.Context) string {
 	s, _ := ctx.Value(toolStepKey{}).(string)
 	return s
+}
+
+// A batch check is a read of a published preview. It never publishes a
+// read_image_doc result, advances the event cursor or creates a page job.
+const batchReviewKey = "creative_batch_preview"
+
+type batchReview struct {
+	Parent, Doc, Revision, Image string
+	Canvas                       viewRect
+	Active                       bool
+}
+
+func latestAnswer(messages []*schema.Message) (int, *schema.Message) {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == schema.Assistant {
+			if messages[i].Extra["creative_history_group"] != nil {
+				break
+			}
+			return i, messages[i]
+		}
+	}
+	return -1, nil
+}
+
+func changesPicture(name, args string) bool {
+	switch name {
+	case paintImageTool, transformImageTool:
+		return true
+	case editImageDocTool:
+		var edit struct {
+			Operations []struct {
+				Op     string
+				Layers []map[string]json.RawMessage
+			}
+		}
+		if json.Unmarshal([]byte(args), &edit) != nil {
+			return false
+		}
+		for _, op := range edit.Operations {
+			switch op.Op {
+			case "rename", "sample", "select", "set_context", "load_mask", "put_image_material", "remove_image_material":
+			case "update_layers":
+				for _, l := range op.Layers {
+					for k := range l {
+						switch k {
+						case "id", "name", "color_tag", "locked_position", "locked_all", "locked_pixels", "locked_transparency":
+						default:
+							return true
+						}
+					}
+				}
+			default:
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Use the actual receipt, not the proposed revision, step status or order
+// in which page completions arrived. Start over after each later write.
+func batchReviews(messages []*schema.Message, parent string) []batchReview {
+	at, answer := latestAnswer(messages)
+	if answer == nil || len(answer.ToolCalls) == 0 {
+		return nil
+	}
+	results := map[string]*schema.Message{}
+	for _, m := range messages[at+1:] {
+		if m.Role == schema.Tool {
+			results[m.ToolCallID] = m
+		}
+	}
+	var checks []batchReview
+	for index, c := range answer.ToolCalls {
+		m := results[c.ID]
+		if m == nil || c.ID != runtimeCallID(parent, index) {
+			continue
+		}
+		name, args := c.Function.Name, c.Function.Arguments
+		doc := stringArgument(args, "document_id")
+		if doc == "" {
+			continue
+		}
+		i := slices.IndexFunc(checks, func(v batchReview) bool { return v.Doc == doc })
+		if rev := stringArgument(m.Content, "written_revision"); rev != "" && changesPicture(name, args) {
+			next := batchReview{Parent: parent, Doc: doc, Revision: rev}
+			if i < 0 {
+				checks = append(checks, next)
+			} else {
+				checks[i] = next
+			}
+			continue
+		}
+		if i < 0 || !imageReadResult(name) || messageImageID(m) == "" {
+			continue
+		}
+		if coversFinal(m, name, args, checks[i], messages) {
+			checks[i].Active = true
+			checks[i].Image = messageImageID(m)
+		}
+	}
+	return checks
+}
+
+func coversFinal(m *schema.Message, name, args string, v batchReview, history []*schema.Message) bool {
+	if stringArgument(m.Content, "document_id") != v.Doc {
+		return false
+	}
+	if name == readImageDocTool {
+		var r struct {
+			Behind    bool `json:"preview_behind"`
+			Materials json.RawMessage
+		}
+		return json.Unmarshal([]byte(m.Content), &r) == nil && !r.Behind && len(r.Materials) == 0 && stringArgument(m.Content, "preview_revision") == v.Revision
+	}
+	view := stringArgument(args, "view")
+	if view != "" && view != "composite" || stringArgument(m.Content, "rendered_revision") != v.Revision {
+		return false
+	}
+	var r struct {
+		Rect viewRect
+		Grid bool
+	}
+	if json.Unmarshal([]byte(m.Content), &r) != nil || r.Grid || r.Rect.Width <= 0 {
+		return false
+	}
+	names := toolNameMap(history)
+	for i := len(history) - 1; i >= 0; i-- {
+		p := history[i]
+		if p.Role != schema.Tool || messageToolName(p, names) != readImageDocTool || stringArgument(p.Content, "document_id") != v.Doc {
+			continue
+		}
+		var d struct{ Canvas viewRect }
+		return json.Unmarshal([]byte(p.Content), &d) == nil && r.Rect == d.Canvas
+	}
+	return false
+}
+
+func (h *runtimeHandler) reviewBatch(ctx context.Context, state *adk.ChatModelAgentState) error {
+	h.reviews = nil
+	if h.preViews || h.current == nil {
+		return nil
+	}
+	parent, _ := h.current.get()
+	if parent == "" {
+		return nil
+	}
+	h.reviews = batchReviews(state.Messages, parent)
+	// An already published document preview is readable even when live
+	// inspection is unavailable. Keep the same consent and vision gates as
+	// read_image_doc. currentPreview and validReview recheck the exact head.
+	if len(h.reviews) == 0 || !h.previewEnabled || !h.held.Model.Capability.ImageInput || h.service.images == nil || !h.allowed(readImageDocTool) {
+		return nil
+	}
+	// Only wait for a running editor. Without one, sample the pointer once.
+	until := time.Now()
+	if h.allowed(inspectImageTool) {
+		until = until.Add(1200 * time.Millisecond)
+	}
+	for i := range h.reviews {
+		r := &h.reviews[i]
+		if r.Active {
+			continue
+		}
+		if err := h.currentPreview(ctx, r, until); err != nil {
+			return err
+		}
+		if r.Image == "" {
+			continue
+		}
+		data, _ := json.Marshal(r)
+		m := schema.UserMessage(fmt.Sprintf("批末合成预览，文档 %s 第%s版。按 views 的来源和版本核对实发图片，不作为可写凭据。历史画面会再次附带，附件顺序不代表首次送达时间。", r.Doc, r.Revision))
+		m.Extra = map[string]any{batchReviewKey: string(data), imageRefsKey: r.Image, viewInputKey: "review/" + parent + "/" + r.Doc}
+		state.Messages = append(state.Messages, m)
+	}
+	return nil
+}
+
+func (h *runtimeHandler) currentPreview(ctx context.Context, r *batchReview, until time.Time) error {
+	for {
+		var rendered, target *int64
+		var failures *int
+		err := h.scope.QueryRow(ctx, "creative_image_preview_status", "rendered_revision,target_revision,failures", "document_id=$2", r.Doc).Scan(&rendered, &target, &failures)
+		ready := rendered != nil && fmt.Sprint(*rendered) == r.Revision
+		pending := target != nil && fmt.Sprint(*target) == r.Revision && failures != nil && *failures == 0
+		if errors.Is(err, store.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if ready {
+			break
+		}
+		if !pending || time.Now().After(until) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(120 * time.Millisecond):
+		}
+	}
+	return h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		consent, err := h.service.admitRunConsentInTx(ctx, tx, h.held)
+		if err != nil {
+			return err
+		}
+		if !consentHas(consent, "image_preview") || !consentHas(consent, "canvas_metadata") {
+			return nil
+		}
+		if err = tx.RequireCreativeMediaRead(ctx); err != nil {
+			return err
+		}
+		s := creativeimagedoc.RunStep{RunID: h.held.RunID, DocumentID: r.Doc}
+		doc, err := creativeimagedoc.AgentReadInTx(ctx, tx, s, nil, true, h.service.limits.ToolResultBytes-1024)
+		if err != nil {
+			return err
+		}
+		if doc.PreviewRevision != nil && fmt.Sprint(*doc.PreviewRevision) == r.Revision && fmt.Sprint(doc.Revision) == r.Revision {
+			r.Image = doc.PreviewID
+			r.Canvas = viewRect{Width: doc.Canvas.Width, Height: doc.Canvas.Height}
+		}
+		return nil
+	})
+}
+
+func reviewOf(m *schema.Message) (batchReview, bool) {
+	var r batchReview
+	raw, ok := m.Extra[batchReviewKey].(string)
+	if !ok || json.Unmarshal([]byte(raw), &r) != nil {
+		return r, false
+	}
+	return r, r.Image != "" && r.Image == messageImageID(m)
+}
+
+func reviewAttached(messages []llmgateway.Message, id string) bool {
+	return id != "" && slices.ContainsFunc(messages, func(m llmgateway.Message) bool {
+		return slices.ContainsFunc(m.Blocks, func(b llmgateway.Block) bool { return b.Image != nil && b.Image.RevisionID == id })
+	})
+}
+func (h *runtimeHandler) checkReviews(ctx context.Context, messages []llmgateway.Message) ([]llmgateway.Message, error) {
+	for _, r := range h.reviews {
+		if reviewAttached(messages, r.Image) {
+			continue
+		}
+		text := "改动已保存，画面待核对。请核对最新合成预览，或让助手只回看画面，无需重做已保存的改动。"
+		hint := "若要补看先读取最新版本。"
+		switch {
+		case !h.held.Model.Capability.ImageInput:
+			text = "改动已保存，画面待核对。当前模型无法看图，请在编辑器中检查效果。"
+			hint = ""
+		case !h.previewEnabled || h.service.images == nil:
+			text = "改动已保存，画面待核对。本轮无法查看预览，请在编辑器中检查效果。"
+			hint = ""
+		case !h.allowed(inspectImageTool):
+			text = "改动已保存，画面待核对。尚未收到本版合成预览。"
+			hint = "本轮没有实时回看工具，无需搜索。可用 read_image_doc 核对新图层和预览。若预览仍滞后，说明已写入和未目检的部分，不要轮询或重复写入。"
+		}
+		msg := fmt.Sprintf("文档 %s 第%s版。%s 不能声称已目检。%s", r.Doc, r.Revision, text, hint)
+		messages = append(messages, llmgateway.Message{Role: llmgateway.RoleUser, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: msg}}})
+		if err := h.notice(ctx, observationKey("review", r.Parent, r.Doc), "creative_image_review_pending", text); err != nil {
+			return nil, err
+		}
+	}
+	return messages, nil
+}
+
+func (h *runtimeHandler) notice(ctx context.Context, key, code, text string) error {
+	return h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		if err := h.service.admitDispatchInTx(ctx, tx, h.held, h.revisions); err != nil {
+			return err
+		}
+		exists, err := tx.Exists(ctx, "creative_agent_blocks", "run_id=$2 AND source_key=$3", h.held.RunID, key)
+		if err != nil || exists {
+			return err
+		}
+		_, err = writeBlockInTx(ctx, tx, h.held.RunID, key, blockChange{Type: BlockNotice, State: "complete", Set: noticePayload{Code: code, Message: text}})
+		return err
+	})
 }

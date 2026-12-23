@@ -308,6 +308,52 @@ func (s *Service) enqueueControlledRun(ctx context.Context, tx store.TxAccountSc
 	return err
 }
 
+var errObservationStalled = errors.New("repeated inspection after delivered correction")
+
+// A late steer takes precedence, under the same run lock as SteerRun. An
+// unresolved dispatch takes the reconciliation path in completeAttempt.
+func (s *Service) endRepeatedInspection(ctx context.Context, tx store.TxAccountScope, c controlledRun) error {
+	now, err := tx.CreativeNow(ctx)
+	if err != nil {
+		return err
+	}
+	if c.cancelled != nil {
+		return s.endControlledRun(ctx, tx, c, RunCancelled, "creative_run_cancelled", now)
+	}
+	if !now.Before(c.DeadlineAt) {
+		return s.endControlledRun(ctx, tx, c, RunFailed, "creative_run_deadline_exceeded", now)
+	}
+	pending, err := undeliveredInputsIn(ctx, tx, c.ID)
+	if err != nil {
+		return err
+	}
+	if pending {
+		ok, err := tx.Exists(ctx, "creative_agent_checkpoints", "run_id=$2 AND retained_until>$3", c.ID, now)
+		if err != nil {
+			return err
+		}
+		if ok {
+			return s.enqueueControlledRun(ctx, tx, c, now)
+		}
+	}
+	saved, err := tx.Count(ctx, "creative_agent_steps", `run_id=$2 AND state='succeeded' AND tool_key IN ('paint_image','edit_image_doc','transform_image_layer') AND (output->>'result')::jsonb ? 'written_revision'`, c.ID)
+	if err != nil {
+		return err
+	}
+	text := "已多次回看同一画面，仍未完成委托，已停止重复请求。"
+	if saved > 0 {
+		text += "已保存的改动保留在文档中，请先核对结果。"
+	} else {
+		text += "本轮尚未确认有图像改动。"
+	}
+	text += "可以框选要处理的细节或说明下一步目标，再发新消息。"
+	code := failureCode(errObservationStalled)
+	if _, err = writeBlockInTx(ctx, tx, c.ID, "observation-stalled", blockChange{Type: BlockNotice, State: "complete", Set: noticePayload{Code: code, Message: text}}); err != nil {
+		return err
+	}
+	return s.endControlledRun(ctx, tx, c, RunFailed, code, now)
+}
+
 // completeAttempt observes the Gateway after the bounded worker exits. Unknown
 // transport results retain the slot and cannot become a fresh model attempt.
 func (s *Service) completeAttempt(ctx context.Context, scope store.AccountScope, held claim, out turnOutcome, turnErr error) error {
@@ -324,6 +370,10 @@ func (s *Service) completeAttempt(ctx context.Context, scope store.AccountScope,
 			return nil
 		}
 		if !c.unsettled() {
+			if errors.Is(turnErr, errObservationStalled) {
+				handled = true
+				return s.endRepeatedInspection(cleanup, tx, c)
+			}
 			if errors.Is(turnErr, errRunInterrupted) {
 				handled = true
 				now, err := tx.CreativeNow(cleanup)
@@ -333,7 +383,7 @@ func (s *Service) completeAttempt(ctx context.Context, scope store.AccountScope,
 				if !now.Before(c.DeadlineAt) {
 					return s.endControlledRun(cleanup, tx, c, RunFailed, "creative_run_deadline_exceeded", now)
 				}
-				exists, err := tx.Exists(cleanup, "creative_agent_checkpoints", "run_id=$2", c.ID)
+				exists, err := tx.Exists(cleanup, "creative_agent_checkpoints", "run_id=$2 AND serializer_version=$3", c.ID, checkpointSerializer)
 				if err != nil {
 					return err
 				}

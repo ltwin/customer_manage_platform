@@ -1,6 +1,6 @@
 # 内置助手连续创作与工具按需发现
 
-基线为 D1 合入后的 `develop`（`2a427e7a`）。这是待评审的设计。依据见[需求](proposal.md)、[场景规格](specs.md)、[双路评审取舍](discovery/brainstorm.md)、[分层绘画复盘](discovery/research/visual-continuity.md)。交付和实测分别按[验收单](verification/acceptance.md)登记。
+基线为 D1 合入后的 `develop`（`2a427e7a`）。P1-C 根据[调研取舍](discovery/research/agent-practices.md)和[首轮交叉实测](verification/disclosure-crossover.md)补充。依据见[需求](proposal.md)、[场景规格](specs.md)、[双路评审取舍](discovery/brainstorm.md)、[分层绘画复盘](discovery/research/visual-continuity.md)。交付和实测分别按[验收单](verification/acceptance.md)登记。
 
 ## 设计取舍
 
@@ -12,6 +12,7 @@
 | P0-B | 连续操作与恢复 | 不丢创作者决定，写入与回看分离，中断可核实、已完成步骤不重做。先提供纠偏，自动暂停保持关闭 |
 | P1-A | 平台工具发现与 Skill 协作 | 常用操作可直达，跨域能发现并执行，单项错误可纠正，公开能力不漂移 |
 | P1-B | 上下文与性能优化 | 相同质量下比较整项任务。长运行能继续，正常反复观察不受阻。自动暂停另有启用条件 |
+| P1-C | 视觉归属、工具顺序和创作能力 | 迟到图不回填，退图不丢回执。同工具同序。交叉盲测与二次修订分开记录 |
 
 先保留全量可用业务工具作为对照。P0 的容量处理仅解决实际放不下的请求和错误省略。P1 再试验更紧的常驻说明、历史收缩和候选排序。以上是研发顺序，不进入用户或 Skill 的流程约束。
 
@@ -95,6 +96,47 @@
 - 只在已核实同目标、同状态、同一重复模式且没有新证据时考虑纠偏。新角度、精度、帧、图层、修订、明确对照和新输入均需重新判断。相同次数、相似画面、无写入均不能单独触发暂停。不能可靠区分时不启用自动暂停。
 - 对照实际任务的完成率、最终落点、受保护区域、视觉质量、手修和重复确认。只有这些条件满足后才看耗时、请求、错误和用量。单轮字节、缓存命中或单一模型表现不构成放行证据。
 
+## P1-C · 原位视觉反馈与稳定工具定义
+
+1. 在 `bindMessages` 按原始回执、实际修订和位置绑定获准像素。支持图文工具结果的部署优先随同一调用发送。仅支持文本工具结果时，在该批所有工具结果之后附带独立图文消息，保留引用和用途。按真实协议适配，不能只看模型名称。无能力时延续缺图说明，不能自动重试请求。批末预览仍在写入后。主动同看保留请求顺序，不为复用像素抹去独立来源。
+2. 首次缺图之后的补齐在当前交付点，旧步骤和原始 JSON 只读。区分已请求、派发、成功回执与模型自述。一般完成说明交代结果和待核对部分，不要求模型追述感知。兼容旧检查点和原请求重放。容量让位按块处理，保护工具正文、配对、正确的送达身份与其他图片。显式图像优先于试探性展开。
+3. `chooseTools` 先按可用性、请求、Skill、近期用途选取，按容量决定成员，再用稳定顺序一起排列框架工具及网关定义。保持检索结果自身的排序和执行顺序。原始步骤沿用原顺序。全量对照保留。比较原按需策略、画布读写常驻和成功读取画布后再展示写入。无实证时不把候选升级为通用关联规则。
+4. 使用现有本地搜索作为兼容基线。分别核查供应商原生延迟加载所需的请求、返回、续传、撤权、重放和渠道支持。未证实兼容前仅做可行性验证，不新增线上协议、额外意图模型或自动重发。
+5. 纯视觉变量通过程序试件隐藏在像素中。比较交付、过程和手修改稿再解释耗时。脚本检查协议和图层状态，真实模型另行授权。单独报告失误、未动笔及无法复验的渠道。
+
+## P1-D · 从普通续接到长任务交接
+
+依据[长任务复盘](discovery/research/long-task-continuity.md)和[工具调用复盘](discovery/research/long-task-tool-contracts.md)。本节细化 P1-B 的收缩时机和 P1-C 的交付顺序。模型决定何时观察、落笔和修正。没有额外意图分类、强制蒙版、固定轮数或后台摘要模型。
+
+### D1 · 分清发生了什么
+
+同一运行的相邻成功输入按消息位置、工具调用配对和图片描述比较，定义单列。已有模型步骤记录实发前内容和耗时，补充首处变化、估计与实测、图片数、封装长度及本地交接原因。服务商回报的处理与本地差异分开。缓存归零不能证明推理被移除。统计只含计数和枚举。
+
+### D2 · 一般续接与纠错
+
+首发沿用分页、运行内原文和观察引用。后续按当前权限重建，保留仍有效的原位图文、原工具结果和新观察的真实到达顺序。只在新增、撤权、容量或真实状态变化时调整，避免每步移动同一份缺图说明。常用定义和成功发现的定义按稳定顺序选择，显式新需求优先，未展开仍可按既有规则执行。原调用顺序和 ID 在兼容部署内校验后复放，持久执行身份仍用步骤加序号。未核实的渠道原生搜索和压缩保持关闭。
+
+区分共享选区快照、当前套索和图层蒙版。沿用 I5 选区语义，不能从存在选区推断持续限改。橡皮走笔迹，整片隐藏由助手按意图选择已有蒙版路径。不得猜笔迹、把取消选择当作清空像素、覆盖已有蒙版或把 1% 改成 100%。工具在确定失败处反馈纠正动作，未知状态先核实。
+
+### D3 · 运行内收缩
+
+1. 已记录派发优先走原请求重放。新派发在工具批已收齐、输入补充已合并且尚未购买下一次调用时检查余量。保留运行锁、版本核对、派发前撤权复查和网关费用预留。
+2. 以同部署可比较的实测为基准估计新增消息与图像，缓存不重加。缺失或不可比时独立估算。文本、图片与封装仍按原上界预留，另验消息数和传输包。触及收缩点先开始新窗口，再决定哪些已交付读取需以可恢复引用替代。
+3. 采用本地确定性整理。原委托、补充、调用与答复关系、写入结果、计划、当前详情和最近观察优先。清除已结束上下文的推理封装，保留可见正文。早期大读取只能依据已送达且可找回的结果替换。交接时提示核对最新版本、关键画面和未完成动作。不得凭摘要授予已读或把未交付观察写成看过。
+4. 整理后的事实随原步骤与检查点保存。进程中断、补充、撤销和重放仍以原日志核验。一次无法承载的必要输入有明确停止原因，禁止自动购买额外摘要、重复写入或把费用预检失败说成用户需要重新授权。
+
+#### 双路评审后的交接规则
+
+- 以最近成功请求的实际部署为准。相同的模型名可能走不同供应商。网关从成功请求行取出部署，助手只保存它是否匹配本运行的首选部署。恢复时校对冻结快照与当前配置。失配或证据不足则按当前请求完整估算。
+- 窗口试算使用独立消息副本。图像增量按前后唯一引用数的差预估，旧图替换和授权变化在实际绑定时复核。估算触发整理，最终派发前才用可比较的实发前缀校验增量。无法确认回收收益时保留原回执，继续执行既有容量检查。
+- 清理旧推理时保留交错的可见文字、调用顺序与配对资料。只有经过同部署、同模型与内容核验的顺序信息可用于编码。删除本地封装可以缓解本地字节压力，不能据此推断同等的输入 token 余量。
+- 模型结果已消费而下一批工具检查点尚未保存时，恢复流程同时核实原请求和框架消息。对上一个检查点应用已记录的交接，保留可恢复读取的定位和唯一提示，之后再封存新工具批。图片、改稿范围和写入依据仍走现行授权与版本核验。
+- 搜索回执需要缩短时仅保留命中名称及原文定位等必要信息。延续工具定义仍受当前可用性、用户指令和容量约束。笔迹、笔尖、空值等参数失败会说明字段、正确单位与整批执行状态。
+
+### D4 · 同一任务验收
+
+重放长度和故障分布，不回放客户素材。分别改变封装、视图、工具、消息额度，覆盖插话、手修、恢复、不可承载单项。在可比较的全量和按需环境核对真实图层与像素。模型自主纠正率、耗时和费用需另获本轮实测许可。单独记录渠道能力与尚缺证据。
+
 ## 接口与数据契约
 
 [内部契约增量](contracts.md)定义可选的 `recall_views@1`、`search_tools@1`、观察交付与恢复依据。两项只读入口不要求新增 HTTP、业务工具版本、Skill 包或永久媒体表。运行内结构化说明随既有请求保存。旧步骤不猜测补全。若开发验证证明现有载荷无法无歧义复原，则先补契约和兼容安排，不以临时缓存代替。
@@ -112,6 +154,13 @@
 | `backend/internal/creativeagent/runtime.go`、`backend/internal/creativeagent/batch.go`、`backend/internal/creativeagent/tool_discovery_test.go` | 修改、新增 | 搜索与逐项回执、依赖调度与回归 |
 | `backend/internal/creativeagent/compaction.go`、`backend/internal/creativeagent/context_window.go` | 修改 | 长运行和跨次对话压缩、统一计量 |
 | `frontend/src/creative-canvas/editor/AgentPanel.tsx` | 修改 | 已完成事项、待核对与可行的继续方式 |
+| `backend/internal/creativeagent/visual_placement.go`、`backend/internal/creativeagent/visual_placement_test.go` | 新增 | 工具图的顺序、兼容输出、容量和恢复测试 |
+| `backend/internal/creativeagent/context_disclosure_crossover_test.go`、`backend/internal/creativeagent/context_disclosure_live_test.go`、`backend/internal/creativeagent/context_disclosure_trace_test.go`、`backend/internal/creativeagent/context_disclosure_review_test.go` | 修改 | 真实图像传输、画布策略、盲测与按账号隔离的浏览器回读 |
+| `backend/internal/platform/llmgateway/provider_responses_test.go`、`backend/internal/platform/llmgateway/provider_anthropic_test.go` | 扩展测试 | 验证混合工具结果编码，复用 Gemini 的并行结果测试 |
+| `backend/internal/creativeagent/continuity.go`、`backend/internal/creativeagent/continuity_test.go`、`backend/internal/creativeagent/result_window.go`、`backend/internal/creativeagent/image_document_tools.go` | 新增、修改 | D1–D4 请求对比、交接和工具反馈 |
+| `backend/internal/platform/llmgateway/provider_responses.go`、`backend/internal/platform/llmgateway/contract.go`、`backend/internal/platform/llmgateway/service.go` | 扩展 | 同渠道回放、可选统计和持久化 |
+| `backend/internal/creativeimagedoc/page_edit.go`、`backend/internal/creativeimagedoc/page_edit_args.go`、`backend/internal/creativeimagedoc/page_edit_test.go`、`backend/internal/creativeimagedoc/page_failure.go` | 修改 | 字段和资源诊断 |
+| `frontend/src/creative-scene/sandbox/paintProtocol.ts`、`frontend/src/creative-scene/sandbox/paintFailure.ts`、`frontend/src/creative-canvas/editor/agentState.ts` | 修改 | 受限原因与用户提示 |
 
 ## 验证与交付
 

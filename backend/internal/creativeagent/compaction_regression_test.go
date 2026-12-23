@@ -40,7 +40,7 @@ func TestCurrentBudgetIncludesSkillMiddlewareAndCurrentTools(t *testing.T) {
 	var measured contextMeasure
 	if err := f.alice.WithTxScope(t.Context(), func(tx store.TxAccountScope) error {
 		var err error
-		measured, err = f.service.currentMeasureInTx(t.Context(), tx, f.conversation.ID, f.consent.ID, model, &skill)
+		measured, err = f.service.currentMeasureInTx(t.Context(), tx, f.conversation.ID, f.consent.ID, model, &skill, toolFocus{})
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -237,19 +237,34 @@ func TestCompactionOriginalsYieldToExpandedTools(t *testing.T) {
 	}
 }
 
+// Keep the pressure on history independent of the number and size of tools
+// advertised today. The compacted input still has to fit in a real request.
+func constrainHistory(t *testing.T, f *compactionFixture, room int) {
+	t.Helper()
+	model, err := f.service.models.Model(testModelKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.alice.WithTxScope(t.Context(), func(tx store.TxAccountScope) error {
+		measure, err := f.service.currentMeasureInTx(t.Context(), tx, f.conversation.ID, f.consent.ID, model, nil, toolFocus{})
+		if err != nil {
+			return err
+		}
+		f.service.limits.InputTextBytes = measure.Fixed + historyMarginBytes + room
+		if got := f.service.historyBudget(model, measure).availableBytes(); got != room {
+			t.Errorf("history headroom %d, want %d", got, room)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
 func TestCompactionSummaryFallsBackWhenCurrentToolsOutgrowWindow(t *testing.T) {
 	f := newCompactionFixture(t, testSummary)
-	// The window leaves the same room as before the scene tools (about 7 KB of
-	// definitions in every request) and the materials, lighting and lit look
-	// (about 3 KB) were added; the light sizes (scene-light-radius) and then
-	// the textures, mappings and shadow budget (about 2.6 KB) made edit_scene's
-	// longer again, then its structured operations schema
-	// (agent-scene-tool-inputs, about 5.6 KB), then pose_character's closed
-	// joints/fingers/pole_vector schema + base.md guidance (scene-agent-posing,
-	// about 6 KB).
 	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 23300 })
 	f.queue()
 	f.service.limits.AutoCompactPercent = 0
+	constrainHistory(t, f, 12<<10)
 	summary := testSummary
 	f.vendor.script = func(_ context.Context, request llmgateway.ProviderRequest, n int) (llmgateway.Result, error) {
 		result := scriptedResult(request)
@@ -312,20 +327,10 @@ func TestCompactionReplacementAtSameCoverageUsesNewSummary(t *testing.T) {
 	if first.State != RunSucceeded {
 		t.Fatalf("first compact: %s / %s", first.State, first.ErrorCode)
 	}
-	// The window leaves the same room as before the scene tools (about 7 KB of
-	// definitions in every request), the repaint guidance for export images
-	// (about 1 KB), the materials, lighting and lit look (about 3 KB), W5's
-	// volume objects (about 1 KB), the face assignment guidance (about
-	// 0.6 KB), the textures, mappings and shadow budget (about 2.6 KB), the
-	// built-in models (about 1 KB), edit_scene's structured operations schema
-	// (agent-scene-tool-inputs), the pose schema/guidance (scene-pose-mode),
-	// and character card / web image guidance in base.md (agent-character-cards),
-	// shot/keyframe decoupling schema & guidance (scene-shot-keyframe-decoupling),
-	// and pose_character tool schema & base.md guidance (scene-agent-posing)
-	// were added.
 	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 27200 })
 	f.queue()
 	f.service.limits.AutoCompactPercent = 0
+	constrainHistory(t, f, 12<<10)
 	f.vendor.script = compactionScript(testSummary + "\nreplacement-small-summary")
 	second := f.say(InstructionSegment{Type: "command", Command: compactCommand})
 	if second.State != RunSucceeded {
@@ -537,10 +542,10 @@ func TestCompactionRejectsSummaryBeyondWindow(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			f := newCompactionFixture(t, testSummary+"\n"+strings.Repeat("摘要", 4000))
-			// Room for the tool definitions (W2's physical sky, then W3's night sky and automatic exposure, then the area light (scene-area-light), then the textures, mappings and shadow budget (scene-pbr-textures) made edit_scene's longer, then its structured operations schema (agent-scene-tool-inputs)), not for the summary.
 			useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 18900 })
 			f.queue()
 			f.service.limits.AutoCompactPercent = 0
+			constrainHistory(t, f, 12<<10)
 			f.threeTurns()
 			var run Run
 			if manual {

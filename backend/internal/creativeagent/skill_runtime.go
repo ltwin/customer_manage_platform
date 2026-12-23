@@ -130,6 +130,35 @@ func dependencyRef(ref string) string {
 	}
 	return ref
 }
+
+// Keep only the manifests of activated versions. A carried method grants
+// resource access, but its dependencies are not all permanent prompt tools.
+func (h *runtimeHandler) activeMethods(ctx context.Context, tx store.TxAccountScope) error {
+	if h.focus.methods != nil {
+		return nil
+	}
+	rows, err := tx.Query(ctx, "creative_run_skills", "skill_version_id,snapshot", "run_id=$2 AND activated_at IS NOT NULL", h.held.RunID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	h.focus.methods = map[string][]string{}
+	for rows.Next() {
+		var id string
+		var body []byte
+		var m struct {
+			Manifest creativeskill.Manifest `json:"manifest"`
+		}
+		if err := rows.Scan(&id, &body); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(body, &m); err != nil {
+			return err
+		}
+		h.focus.methods[id] = m.Manifest.Dependencies()
+	}
+	return rows.Err()
+}
 func (h *runtimeHandler) skillUnavailable(s creativeskill.Snapshot) string {
 	if !s.Usable() {
 		return "该 Skill 版本已停用"
@@ -138,8 +167,8 @@ func (h *runtimeHandler) skillUnavailable(s creativeskill.Snapshot) string {
 		return reason
 	}
 	refs := map[string]bool{}
-	for _, d := range agentToolDefinitions() {
-		if h.allowed(d.entry.Key) {
+	for _, d := range h.service.toolDefinitions() {
+		if !d.internal && d.supported(h) && (!d.library || h.isLibraryEnabled()) {
 			refs[toolRef(d.entry.Key, d.entry.Version)] = true
 		}
 	}
@@ -303,7 +332,7 @@ func skillDiscoveryText(page skillDiscoveryPage, selected *creativeskill.Snapsho
 }
 
 func skillDiscoveryTextWithHint(page skillDiscoveryPage, selected *creativeskill.Snapshot, hint string) (string, error) {
-	prefix := "按任务选择相关 Skill；先用 load_skill 加载方法，再按清单读取资源。手动指定的方法优先。目录未覆盖时用 search_skills 按名称或描述查找。加载不会改变业务权限。"
+	prefix := "手动指定的 Skill 优先。常规操作可直接用现有工具。需要专项方法时用 load_skill 加载并按清单读取资源。需要的版本未列出时用 search_skills 查找。加载不会改变业务权限。"
 	if hint != "" {
 		prefix += "\n" + hint
 	}
@@ -521,6 +550,13 @@ func (h *runtimeHandler) activateSkill(ctx context.Context, version string) (cre
 		_, err = tx.Update(ctx, "creative_run_skills", "snapshot=$4,activated_at=clock_timestamp()", "run_id=$2 AND skill_version_id=$3", h.held.RunID, version, raw)
 		return err
 	})
+	if err == nil {
+		h.mu.Lock()
+		if h.focus.methods != nil {
+			h.focus.methods[live.ID] = live.Manifest.Dependencies()
+		}
+		h.mu.Unlock()
+	}
 	return live, err
 }
 func (h *runtimeHandler) readSkillResource(ctx context.Context, raw string) (string, error) {

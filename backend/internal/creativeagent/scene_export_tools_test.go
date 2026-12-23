@@ -517,7 +517,7 @@ func TestExportShotsTransparentOverrideAndSetRenderChanges(t *testing.T) {
 				continue
 			}
 			var ans map[string]any
-			if json.Unmarshal([]byte(b.Text), &ans) == nil && ans["code"] == "creative_tool_refused" {
+			if json.Unmarshal([]byte(b.Text), &ans) == nil && ans["code"] == "creative_tool_input_invalid" && ans["field"] == "transparent_background" && ans["effect"] == "none" {
 				refusedCount++
 			}
 		}

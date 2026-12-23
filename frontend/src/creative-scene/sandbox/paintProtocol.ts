@@ -171,6 +171,7 @@ function stroke(v: Record<string, unknown>, size: Size, mask: boolean, budget: B
   color(v.color, mask, path + '.color')
   if (typeof radius !== 'number' || !Number.isFinite(radius) || radius < 0.5 || radius > MAX_BRUSH_DIAMETER / 2)
     throw new PaintFailure('radius', path + '.radius')
+  if (Array.isArray(points) && points.length + budget.points > 65536) throw new PaintFailure('points', path)
   list(points, 65536 - budget.points, 1)
   budget.points += points.length
   const rect = relativeTo(size)
@@ -185,10 +186,12 @@ function stroke(v: Record<string, unknown>, size: Size, mask: boolean, budget: B
   budget.stamps += stamps
   // A large tip can cover at most the canvas per stamp, even on a small image.
   budget.area += stamps * Math.min(size.width * size.height, Math.PI * radius ** 2)
-  requireValid(budget.stamps <= 131072, 'limit')
+  if (budget.stamps > 131072) throw new PaintFailure('stamps', path)
 }
 
 function ops(values: unknown, size: Size, mask: boolean, budget: Budget, prefix = '') {
+  if (Array.isArray(values) && values.length + budget.ops > 4096)
+    throw new PaintFailure('operations', prefix + 'ops[' + (4096 - budget.ops) + ']')
   list(values, 4096 - budget.ops, mask ? 0 : 1)
   budget.ops += values.length
   for (const [i, v] of values.entries()) {
@@ -199,7 +202,7 @@ function ops(values: unknown, size: Size, mask: boolean, budget: Budget, prefix 
       stroke(v, size, mask, budget, path)
       continue
     }
-    requireValid(++budget.fills <= 8, 'limit')
+    if (++budget.fills > 8) throw new PaintFailure('fills', path)
     budget.area += size.width * size.height
     if (v.op === 'fill') {
       fields(v, ['op', 'opacity', 'color'])
@@ -246,12 +249,13 @@ export function validatePaintOutput(value: unknown, size: Size): asserts value i
   if (Array.isArray(value)) ops(value, size, false, budget)
   else {
     fields(value, ['layers'])
+    if (Array.isArray(value.layers) && value.layers.length > 16) throw new PaintFailure('layers', 'layers[16]')
     list(value.layers, 16, 1)
     const keys = new Set<string>()
     for (const [i, item] of value.layers.entries()) layer(item, keys, size, budget, 'layers[' + i + ']')
   }
-  requireValid(budget.area <= 16 * size.width * size.height, 'limit')
-  requireValid(utf8Length(JSON.stringify(value)) <= 1024 * 1024, 'limit')
+  requireValid(budget.area <= 16 * size.width * size.height, 'area')
+  requireValid(utf8Length(JSON.stringify(value)) <= 1024 * 1024, 'bytes')
 }
 
 export function readPaintReply(value: unknown, request: PaintRequest): PaintOutput {

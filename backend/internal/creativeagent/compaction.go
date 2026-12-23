@@ -906,7 +906,7 @@ func (s *Service) consumeCompactionInTx(ctx context.Context, tx store.TxAccountS
 	}
 	checkpoint := &compactionCheckpoint{ID: id, CoversThrough: plan.CoversThrough, Summary: summary, ModelKey: held.Model.ModelKey, CreatedAt: now}
 	// What the next run will carry, projected from the new checkpoint.
-	measure, err := s.currentMeasureInTx(ctx, tx, held.ConversationID, held.ConsentID, held.Model, held.Skill)
+	measure, err := s.runMeasureInTx(ctx, tx, held)
 	if err != nil {
 		return err
 	}
@@ -930,7 +930,8 @@ func (s *Service) consumeCompactionInTx(ctx context.Context, tx store.TxAccountS
 		return ErrRunState
 	}
 	composition := projection.composition()
-	composition.Bytes[partSystem] += measure.Fixed
+	composition.Bytes[partSystem] += measure.Fixed - measure.ToolBytes
+	composition.Bytes[partTools] += measure.ToolBytes
 	view := estimatedUsage(held.Model, s.limits, measure.Ratio, composition, now)
 	checkpoint.TokensAfter = view.UsedTokens
 	rawComposition, err := json.Marshal(composition)
@@ -1031,7 +1032,7 @@ func (s *Service) settleCompactionInTx(ctx context.Context, tx store.TxAccountSc
 		return ErrRunState
 	}
 	if freeze {
-		measure, err := s.currentMeasureInTx(ctx, tx, held.ConversationID, held.ConsentID, held.Model, held.Skill)
+		measure, err := s.runMeasureInTx(ctx, tx, held)
 		if err != nil {
 			return err
 		}
@@ -1122,7 +1123,7 @@ func (s *Service) historyBudget(model llmgateway.ModelConfig, measure contextMea
 	fixed := measure.Fixed + historyMarginBytes
 	return historyBudget{
 		Tokens: model.InputWindowTokens() - measure.Ratio.tokens(fixed),
-		Bytes:  requestByteCeiling(s.limits, model) - fixed,
+		Bytes:  requestByteCeiling(s.limits, model) - fixed - routeReserve(model.ModelKey),
 		Ratio:  measure.Ratio,
 	}
 }

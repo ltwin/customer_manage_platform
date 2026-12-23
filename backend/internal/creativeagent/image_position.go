@@ -3,6 +3,7 @@ package creativeagent
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
@@ -65,4 +66,29 @@ func describePosition(name, desc string, p imageFields) string {
 		return desc + " 对齐主体时先回看测量。跨层共用命名锚点，跨轮重读后用 reuse_layout_from。normalized 下 width,height 仍是画幅像素尺寸，返回点请勿再乘宽高。绘后重读并局部核对。"
 	}
 	return desc
+}
+
+func (h *runtimeHandler) viewLabel(message *schema.Message, toolName string, img *llmgateway.ImageInput) string {
+	label := "（read_asset 读取结果）"
+	if message.Role != schema.Tool {
+		label = "（本次对照参考图）"
+	}
+	switch toolName {
+	case renderViewTool:
+		label = "（render_view 截图）"
+	case readImageDocTool:
+		if strings.Contains(message.Content, `"materials":`) {
+			label = "（工程素材预览，仅供本次对照，画面本身未修改。）"
+		} else {
+			label = "（文档概览可能经过压缩，请按 preview_revision 判断版本。需要核对局部细节时使用可用的 inspect_image。）"
+		}
+	case inspectImageTool:
+		label = "（inspect_image 指定范围回看）"
+	}
+	if imageReadResult(toolName) {
+		if !h.prePositionSchemas && !strings.Contains(message.Content, `"materials":`) {
+			label += positionLabel(message.Content, img)
+		}
+	}
+	return label
 }

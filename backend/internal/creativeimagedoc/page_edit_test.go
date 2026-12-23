@@ -399,3 +399,38 @@ func TestPageEditCompositeSampleReads(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentStrokeFieldFeedback(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0))
+	for _, c := range []struct{ args, field, reason string }{
+		{`{"op":"erase","id":"@a","face":"image","settings":{"opacity":1}}`, "points", "samples"},
+		{`{"op":"erase","id":"@a","brush":{"size":50}}`, "brush", "settings"},
+		{`{"op":"erase","id":"@a","line":{}}`, "line", "points"},
+		{`{"op":"erase","id":"@a","points":[]}`, "points", "16384"},
+		{`{"op":"erase","id":"@a","points":null}`, "points", "16384"},
+		{`{"op":"erase","id":"@a","samples":null}`, "samples", "16384"},
+		{`{"op":"erase","id":"@a","points":[{"x":1,"y":2}],"settings":{"opacity":0.5}}`, "settings.opacity", "50%"},
+		{`{"op":"brush","id":"@a","points":[{"x":1,"y":2}],"settings":{"flow":101}}`, "settings.flow", "整数"},
+		{`{"op":"dodge","id":"@a","points":[{"x":1,"y":2}],"settings":{"spacing":null}}`, "settings.spacing", "间距"},
+		{`{"op":"burn","id":"@a","points":[{"x":1,"y":2}],"settings":null}`, "settings", "对象"},
+		{`{"op":"erase","id":"@a","points":[],"samples":[]}`, "points", "二选一"},
+		{`{"id":"@a"}`, "op", "操作名"},
+	} {
+		var field *creativeops.FieldError
+		_, err := pagePlanFor(t, p, `{"op":"select","shape":"all"},`+c.args)
+		if !errors.As(err, &field) || field.Field() != "operations[1]."+c.field || !strings.Contains(field.Message, c.reason) {
+			t.Fatal(c, err)
+		}
+	}
+	for _, v := range []string{"1", "50", "100"} {
+		if _, err := pagePlanFor(t, p, `{"op":"erase","id":"@a","points":[{"x":8,"y":5}],"settings":{"opacity":`+v+`}}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, code := range []string{"layers", "points", "stamps", "operations", "fills", "area", "bytes"} {
+		data := renderFailure("paint_image", &PageFailure{Code: "paint_" + code, Field: "ops[0]"})
+		if data["code"] != "paint_"+code || data["field"] != "ops[0]" || !strings.Contains(data["hint"].(string), "没有写入") {
+			t.Fatal(data)
+		}
+	}
+}

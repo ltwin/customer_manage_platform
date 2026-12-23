@@ -267,6 +267,9 @@ func (s *Service) projectHistoryInTx(ctx context.Context, tx store.TxAccountScop
 		turn.Tokens = budget.Ratio.tokens(turn.Bytes)
 		out.Turns = append(out.Turns, turn)
 	}
+	if err := s.fitPastReads(ctx, tx, &out, budget); err != nil {
+		return out, err
+	}
 	if checkpoint != nil {
 		// The turns deliberately left out of the summary take precedence over
 		// duplicate creator originals. Reserve the newest complete suffix that

@@ -16,7 +16,6 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
 	"github.com/samson/customer-manage-platform/backend/internal/creativescene"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
-	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
@@ -402,6 +401,9 @@ AND EXISTS (SELECT 1 FROM creative_agent_blocks b WHERE b.account_id=$1 AND b.ru
 // Checkpoints before a supplement remain replayable. Message metadata marks
 // which immutable batches are already in Eino state; it grants no authority.
 func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk.ChatModelAgentState, _ *adk.ModelContext) (context.Context, *adk.ChatModelAgentState, error) {
+	if replay, err := h.replayRecorded(ctx, state); err != nil || replay {
+		return ctx, state, err
+	}
 	// Refresh live library consent and prune invalidated compaction checkpoints
 	// before every model call, so toggling library access mid-run immediately
 	// removes library tools from the outbound declaration and drops retired summaries.
@@ -411,8 +413,19 @@ func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk
 			return err
 		}
 		h.setLibraryEnabled(consent.Scope.Mode == ScopeAccountLibrary && consentHas(consent, "media_metadata"))
+		h.previewEnabled = consentHas(consent, "image_preview")
+		if !h.preViews {
+			if err := h.recoverToolImages(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if !h.preDiscovery && h.held.Model.Capability.ToolCalling {
+			if err := h.activeMethods(ctx, tx); err != nil {
+				return err
+			}
+		}
 		checked := map[string]bool{}
-		kept := state.Messages[:0]
+		kept := make([]*schema.Message, 0, len(state.Messages))
 		for _, m := range state.Messages {
 			if cid, _ := m.Extra[inputCompactionIDKey].(string); cid != "" {
 				active, ok := checked[cid]
@@ -434,15 +447,6 @@ func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk
 	}); err != nil {
 		return ctx, state, err
 	}
-	if len(state.ToolInfos) > 0 {
-		filtered := make([]*schema.ToolInfo, 0, len(state.ToolInfos))
-		for _, info := range state.ToolInfos {
-			if info != nil && h.allowed(info.Name) {
-				filtered = append(filtered, info)
-			}
-		}
-		state.ToolInfos = filtered
-	}
 	seen := map[string]bool{}
 	for _, message := range state.Messages {
 		if key, ok := message.Extra["creative_supplement"].(string); ok {
@@ -453,6 +457,18 @@ func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk
 	if err != nil {
 		return ctx, state, err
 	}
+	if err := h.reviewBatch(ctx, state); err != nil {
+		return ctx, state, err
+	}
+	if len(batches) > 0 && !h.preViews {
+		cue, err := h.steeringContext(ctx)
+		if err != nil {
+			return ctx, state, err
+		}
+		if cue != nil {
+			state.Messages = append(state.Messages, cue)
+		}
+	}
 	state.Messages = append(state.Messages, messages...)
 	h.setDelivery(batches)
 	// The in-run guard: a run whose own turns outgrow the window sheds old
@@ -461,12 +477,37 @@ func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk
 	// normalized schemas, exactly as the gateway does. System messages and
 	// expanded inputs are already in state.Messages, so do not charge them or
 	// admission's assembly margin a second time.
-	definitions, err := llmgateway.EinoToolDefinitions(state.ToolInfos)
+	state.Messages = copyForPrompt(state.Messages)
+	// Start with the desired set. Reclaim redundant reads before making
+	// discovery compete with active tools or explicit visual comparisons.
+	infos, definitions, hint, err := h.chooseTools(ctx, state.Messages, h.textRoom(0))
 	if err != nil {
 		return ctx, state, err
 	}
-	fixed := toolDefinitionBytes(definitions)
-	budget := min(requestByteCeiling(h.service.limits, h.held.Model), h.measure.Ratio.bytesFor(h.held.Model.InputWindowTokens())) - fixed
+	state.Messages, err = h.beginPromptWindow(ctx, state.Messages, definitions, hint)
+	if err != nil {
+		return ctx, state, err
+	}
+	text, images := h.draftSize(state.Messages, true)
+	need := text + toolDefinitionBytes(definitions) + hintBytes(hint) - h.textRoom(images)
+	if need > 0 && !h.preDiscovery {
+		if err := h.foldReads(ctx, state.Messages, need); err != nil {
+			return ctx, state, err
+		}
+		text, images = h.draftSize(state.Messages, true)
+		if room := h.textRoom(images) - text; room < toolDefinitionBytes(definitions)+hintBytes(hint) {
+			infos, definitions, hint, err = h.chooseTools(ctx, state.Messages, room-1)
+			if err != nil {
+				return ctx, state, err
+			}
+		}
+	}
+	h.mu.Lock()
+	state.ToolInfos = infos
+	h.toolHint = hint
+	h.promptTools = definitions
+	h.mu.Unlock()
+	budget := h.textRoom(0) - toolDefinitionBytes(definitions) - hintBytes(hint)
 	// Finished background tasks follow the tool answers and the
 	// photographer's input, with room set aside before history is trimmed;
 	// what does not fit goes in the next request (design: 完成通知与送达).
@@ -480,8 +521,19 @@ func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk
 	}
 	state.Messages = append(state.Messages, notices...)
 	h.setNotices(noticesIn(state.Messages))
-	limitHistoryImages(state.Messages, h.service.limits.ImagePreviewCount)
-	state.Messages = compactMessages(state.Messages, budget)
+	if h.preViews {
+		limitHistoryImages(state.Messages, h.service.limits.ImagePreviewCount)
+		state.Messages = compactMessages(state.Messages, budget)
+	} else {
+		total, n := h.draftSize(state.Messages, false)
+		room := h.textRoom(n) - toolDefinitionBytes(definitions) - hintBytes(hint)
+		if total > room || len(state.Messages) > requestMessageCap {
+			state.Messages, err = h.trimHistory(ctx, state.Messages, total, room, budget)
+			if err != nil {
+				return ctx, state, err
+			}
+		}
+	}
 	return ctx, state, nil
 }
 

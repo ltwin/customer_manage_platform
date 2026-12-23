@@ -62,7 +62,7 @@ func TestRenderViewIsForegroundOnly(t *testing.T) {
 		},
 	}}
 	f.vendor.script = s.answer
-	run, err := f.startRun(f.alice, c.ID, consent.ID, InstructionSegment{Type: "text", Text: "看一眼"})
+	run, err := f.startSceneRun(c.ID, consent.ID, map[string]any{"document_id": doc})
 	if err != nil {
 		t.Fatal(err)
 	}
