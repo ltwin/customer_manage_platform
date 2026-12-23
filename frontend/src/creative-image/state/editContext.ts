@@ -1,6 +1,6 @@
 import type { ImageState } from '../api.ts'
 import type { Adjustment } from './adjustment.ts'
-import { MAX_BRUSH_DIAMETER, BrushInput, defaultBrush, isBrushTool, resolveTip, type BrushSettings, type BrushTool } from './brush.ts'
+import { MAX_BRUSH_DIAMETER, BrushInput, defaultBrush, isBrushTool, resolveTip, type BrushDynamics, type BrushSettings, type BrushTool } from './brush.ts'
 import { editCatalog, preflightEdit, type EditRequest, type Face } from './editCatalog.ts'
 import { editOperationForTool, executeSelection } from './editOperations.ts'
 import { requireLayer } from './editPlan.ts'
@@ -25,6 +25,7 @@ type Sample = ConstructorParameters<typeof BrushInput>[0]
 
 function validateBrush(tip: BrushSettings) {
   if (tip.preset) resolveTip(tip.preset)
+  if (tip.dynamics !== undefined) throw new Error('沿程轨迹只能用于当前笔迹')
   for (const key of ['size', 'spacing', 'hardness', 'opacity', 'flow', 'exposure', 'smoothing'] as const) {
     const value = tip[key]
     const min = key === 'size' || key === 'spacing' ? 1 : 0
@@ -214,24 +215,30 @@ export class RunEditContext {
     return plan
   }
 
-  stroke(token: Token, state: ImageState, samples: readonly Sample[]) {
+  stroke(token: Token, state: ImageState, samples: readonly Sample[], dynamics?: BrushDynamics) {
     const layer = this.target(token, state)
     const { tool, face, foreground, background, brushes } = this.tools
     if (!isBrushTool(tool)) throw new Error('请先选择笔尖工具')
     const plan = this.plan(token, state, { op: tool === 'eraser' ? 'erase' : tool, id: layer.id, face })
     if (!samples.length) throw new Error('缺少笔迹')
-    let last = -Infinity
-    for (const { x, y, time, pressure } of samples) {
-      if (![x, y, time, pressure].every(Number.isFinite) || pressure < 0 || pressure > 1 || time < last)
-        throw new Error('笔迹采样无效')
-      last = time
-    }
     const settings = structuredClone(brushes[tool])
-    const input = new BrushInput(samples[0]!, 'pen', settings)
+    const fine = settings.preset?.version === 2
+    if (fine) {
+      if (dynamics !== undefined) settings.dynamics = structuredClone(dynamics)
+    } else {
+      if (dynamics !== undefined) throw new Error('旧笔尖不支持沿程轨迹')
+      let last = -Infinity
+      for (const { x, y, time, pressure } of samples) {
+        if (pressure === undefined || ![x, y, time, pressure].every(Number.isFinite) || pressure < 0 || pressure > 1 || time < last)
+          throw new Error('笔迹采样无效')
+        last = time
+      }
+    }
+    const input = new BrushInput(samples[0]!, fine ? 'program' : 'pen', settings)
     const points = [input.start, ...input.read(samples.slice(1), true)]
     const mask = face === 'mask'
     return {
-      ...plan, id: layer.id, points,
+      ...plan, id: layer.id, points, limited: !!this.ceiling,
       options: { tool, settings, mask, lockAlpha: !mask && !!layer.locked_transparency,
         color: tool === 'eraser' ? background : foreground },
     }

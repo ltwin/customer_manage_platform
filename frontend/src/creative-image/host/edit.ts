@@ -1,3 +1,4 @@
+import { PaintBudget } from '../../creative-scene/sandbox/paintBudget.ts'
 import { decodeRunImage } from '../api.ts'
 import { neutralFillForBlendMode } from '../engine/blendModes.ts'
 import { draftCrop, solidFillTiles, draftMerge, draftTransform, readCompositeTiles, toCompositorScene } from '../engine/renderEdits.ts'
@@ -58,11 +59,12 @@ async function maskCommand(r: Render, root: string | undefined, x: number, y: nu
   return { type: 'mask', tiles, background, op }
 }
 
-async function sharedSelection(r: Render) {
+async function sharedSelection(r: Render, fine: boolean) {
   if (!r.job.input.selection) return
   const p = object(r.job.input.selection)
   const { document_node_id, layer_id, usage } = p
   check(usage === 'limited' || usage === 'reference')
+  if (fine && usage === 'reference') return // Only an explicit select(shared) activates a reference.
   const cmd = await maskCommand(r, str(p.manifest_root_id), 0, 0, 0, 'replace')
   const coverage = await r.pool.select(null, r.state.canvas, cmd, r.signal)
   return new SharedSelection({
@@ -220,14 +222,67 @@ async function candidates(ctx: RunEditContext, r: Render, op: Input): Promise<Im
   }
 }
 
+// Consume only the server's ordered, inclusive intervals. Validate all
+// boundaries before staging the first result, including intervening reads.
+function strokeGroups(ops: Input[], raw: unknown, fine: boolean) {
+  const groups = new Map<number, number>()
+  if (raw !== undefined) {
+    check(fine && Array.isArray(raw) && raw.length > 0)
+    let previous = -1
+    for (const value of raw) {
+      const group = object(value)
+      const first = num(group.first), last = num(group.last)
+      check(Object.keys(group).length === 2 && Number.isInteger(first) && Number.isInteger(last) &&
+        first > previous && first < last && last < ops.length)
+      const head = ops[first]
+      for (let i = first; i <= last; i++) {
+        const op = ops[i]
+        check((op.op === 'brush' || op.op === 'erase') && str(op.id) === head.id && face(op.face) === face(head.face))
+      }
+      groups.set(first, last)
+      previous = last
+    }
+  }
+  if (fine) {
+    const written = new Set<string>()
+    for (let i = 0; i < ops.length; i++) {
+      const op = ops[i]
+      if (op.op !== 'brush' && op.op !== 'erase') continue
+      const key = str(op.id) + ':' + face(op.face)
+      check(!written.has(key))
+      written.add(key)
+      i = groups.get(i) ?? i
+    }
+  }
+  return groups
+}
+
+// A cancelled group still has to occupy its result slot. Keep the old
+// manifest and leave the in-memory layer (including its source) unchanged.
+function unchangedStroke(r: Render, op: Input): ImageOperation {
+  const id = str(op.id)
+  const layer = requireLayer(r.state.layers, id)
+  if (face(op.face) === 'mask') {
+    check(layer.mask)
+    return { op: 'set_mask_pixels', id, manifest_root_id: layer.mask.manifest_root_id ?? '' }
+  }
+  return { op: 'set_layer_pixels', id, manifest_root_id: layer.manifest_root_id ?? '', pixel_bounds: layer.pixel_bounds }
+}
+
 export async function edit(r: Render) {
   const { input } = r.job
-  const shared = await sharedSelection(r)
+  const features = input.brush_features
+  check(features === undefined || (Array.isArray(features) && features.length === 1 && features[0] === 'fine-v1'))
+  const fine = features !== undefined
+  const history = input.history ?? []
+  check(Array.isArray(history) && Array.isArray(input.operations) && input.operations.length > 0 && input.operations.length <= 64)
+  const ops = input.operations.map(object)
+  const groups = strokeGroups(ops, input.stroke_groups, fine)
+  const budgets = fine ? { budget: new PaintBudget(r.state.canvas), actual: new PaintBudget(r.state.canvas) } : undefined
+  const shared = await sharedSelection(r, fine)
   const ctx = new RunEditContext(scope(r), { shared, writable: true })
   try {
     const operations: ImageOperation[] = []
-    const history = input.history ?? []
-    check(Array.isArray(history) && Array.isArray(input.operations) && input.operations.length > 0)
     for (const raw of history) {
       const op = object(raw)
       check(op.op === 'select' || op.op === 'set_context' || op.op === 'load_mask')
@@ -235,19 +290,27 @@ export async function edit(r: Render) {
       else await select(ctx, r, op)
     }
     let sampled: string | undefined
-    for (const raw of input.operations) {
+    for (let i = 0; i < ops.length; i++) {
       await r.ready()
-      const op = object(raw)
-      if (op.op === 'sample') sampled = await sample(r, op)
-      else {
-        const next = await candidates(ctx, r, op)
-        if (next.length) {
-          r.state = applyImageOps(r.state, next)
-          assertImageCapacity(r.state)
-          operations.push(...next)
-        }
+      const op = ops[i]
+      if (op.op === 'sample') {
+        sampled = await sample(r, op)
+        continue
+      }
+      let next: ImageOperation[]
+      if (budgets && (op.op === 'brush' || op.op === 'erase')) {
+        const last = groups.get(i) ?? i
+        next = await paint(r, ctx, op, { first: i, strokes: ops.slice(i, last + 1), ...budgets })
+        i = last
+        if (!next.length) operations.push(unchangedStroke(r, op))
+      } else next = await candidates(ctx, r, op)
+      if (next.length) {
+        r.state = applyImageOps(r.state, next)
+        assertImageCapacity(r.state)
+        operations.push(...next)
       }
     }
+    budgets?.budget.finish()
     const selection = ctx.selection(ctx.token)
     return { operations: await r.session.publish(operations), sample: sampled, selection: selection ? selectionSummary(selection) : undefined }
   } finally {

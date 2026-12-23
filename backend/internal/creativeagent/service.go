@@ -222,6 +222,7 @@ func (s *Service) imageToolEnabled(key string) bool {
 type Service struct {
 	definitions []agentToolDefinition // immutable after construction
 	imagePages  imagePageDispatch
+	fineBrush   bool // Opt-in only for newly issued image tools.
 	images      ImageReader
 	// generator is nil until composition binds node generation.
 	generator Generator

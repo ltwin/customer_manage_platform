@@ -404,7 +404,10 @@ class Drawing {
     this.residentLimit = Math.max(8, Math.floor(budget / 4 / brushTileBytes(side, side, true, true)))
     // A single 5000px dab spans up to 121 512px tiles. Its full set of
     // accumulators alone can exceed the entire GPU pool.
-    this.wide = input.settings.size > 1024 && (Math.ceil((input.settings.size + 2) / side) + 1) ** 2 > this.residentLimit
+    const { start_px = 0, end_px = 0 } = input.settings.dynamics ?? {}
+    const span = input.settings.size + start_px + end_px
+    this.wide = (input.settings.size > 1024 || span > input.settings.size) &&
+      (Math.ceil((span + 2) / side) + 1) ** 2 > this.residentLimit
     this.init()
   }
 
@@ -520,7 +523,7 @@ class Drawing {
       if (cell.provisional) continue
       // Do not retire the last segment before its end stamp or before the
       // frame incorporating a folded-back segment has been encoded.
-      if (!this.sealed && cell.lastHit >= this.drawn) break
+      if (!this.sealed && cell.lastHit >= Math.min(this.drawn, stroke.prefixLength)) break
       this.read(cell, stroke)
       const texture = stroke.retireTile(cell.key)
       cell.release!()
@@ -561,7 +564,7 @@ class Drawing {
       if (!pin && !cell.compact && !final) return
       let release: (() => void) | undefined
       try {
-        release = gpu.reserveBrushMemory(brushTileBytes(cell.width, cell.height, false, final))
+        release = gpu.reserveBrushMemory(brushTileBytes(cell.width, cell.height, !final, final))
         stroke.addTile(cell.key, { ...cell, pixels })
         if (final) this.read(cell, stroke)
         const texture = stroke.retireTile(cell.key)
@@ -678,6 +681,11 @@ class Drawing {
     let dirty = this.prediction
     let from = this.points[Math.max(0, this.drawn - 1)]!
     const size = this.input.settings.size
+    // Extending a short stroke can change both ends. Invalidate the
+    // previous unsettled range, including cells the cursor has left.
+    const prefix = this.stroke.prefixLength
+    for (let i = prefix; i + 1 < this.drawn; i++)
+      dirty = unionRect(dirty, span(this.points[i], this.points[i + 1], size))
     for (const p of fresh) {
       dirty = unionRect(dirty, span(from, p, size))
       from = p
@@ -692,7 +700,7 @@ class Drawing {
     this.stroke.draw(fresh, final, this.wide ? [] : next)
     if (this.wide) {
       for (const cell of this.cells.values()) {
-        if (final || cell.lastHit > this.drawn) this.queueWide(cell)
+        if (final || cell.lastHit > Math.min(this.drawn, prefix)) this.queueWide(cell)
       }
     }
     this.predicted = []

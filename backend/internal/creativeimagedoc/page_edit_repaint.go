@@ -110,6 +110,7 @@ func preparePageRepaint(ctx context.Context, tx store.TxAccountScope, p PageRequ
 	}
 	source := details[paintAddress{intent.ID, intent.Face}]
 	plan.RequiresPositioning = source.Layout != nil
+	plan.BrushFeatures = source.BrushFeatures
 	targets, err := intent.targets(source)
 	if err != nil {
 		return plan, err
@@ -129,7 +130,10 @@ func preparePageRepaint(ctx context.Context, tx store.TxAccountScope, p PageRequ
 		return plan, err
 	}
 	plan.Touched = slices.Sorted(maps.Keys(c.touched))
-	plan.Input, err = json.Marshal(map[string]any{"repaint": job})
+	plan.Input, err = json.Marshal(struct {
+		Repaint       pageRepaint `json:"repaint"`
+		BrushFeatures []string    `json:"brush_features,omitempty"`
+	}{job, plan.BrushFeatures})
 	return plan, err
 }
 
@@ -180,6 +184,9 @@ func (r pageRepaint) compile(ctx context.Context, tx creativedocument.PageReader
 	faces, err := r.resolve(ctx, tx, p.Base, d, p.StepID)
 	if err != nil {
 		return nil, err
+	}
+	if (faces[0].source.Version == 3) != p.FineBrush {
+		return nil, ErrResolutionStale
 	}
 	if err = bindRepaintResults(faces, raw); err != nil {
 		return nil, err

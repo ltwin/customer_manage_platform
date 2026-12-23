@@ -8321,7 +8321,13 @@ export interface components {
             clean: boolean;
         };
         CreativeImagePaintDetail: {
-            version: number;
+            /**
+             * @description 1 为画幅像素，2 含定位，3 使用精细笔触且定位可选
+             * @enum {integer}
+             */
+            version: 1 | 2 | 3;
+            /** @description 仅第 3 版必有，由服务端在首次绘画时固定。 */
+            brush_features?: components["schemas"]["ImageBrushFeature"][];
             rng_version: number;
             layout?: {
                 /** @enum {string} */
@@ -8732,6 +8738,8 @@ export interface components {
         };
         /** @enum {string} */
         ImageJobKind: "edit_image_doc" | "transform_image_layer" | "inspect_image" | "get_image_selection" | "export_image" | "paint_image" | "refresh_preview";
+        /** @enum {string} */
+        ImageBrushFeature: "fine-v1";
         /** @description scope=account 与旧版 canvas_id 二选一。账号范围优先打开的文档，其他任务按入队顺序领取，执行使用响应中的原画布。 */
         ImageJobClaim: {
             /** @enum {string} */
@@ -8746,6 +8754,8 @@ export interface components {
             image_render: "paint-v1" | "composite-v1";
             /** @description 支持绘画锚点与比例定位、刻度回看及原始测量 */
             positioning?: boolean;
+            /** @description 页面已支持的笔触能力。缺省或空数组仅可领取无笔触能力要求的任务。 */
+            brush_features?: components["schemas"]["ImageBrushFeature"][];
         };
         ImageJob: {
             id: string;
@@ -8755,6 +8765,14 @@ export interface components {
             document_id: string;
             revision: components["schemas"]["CreativeRevision"];
             input: {
+                /** @description 本任务执行必需的全部笔触能力。旧任务省略。 */
+                brush_features?: components["schemas"]["ImageBrushFeature"][];
+                /** @description 仅直接编辑有分组时返回，按 operations 零基闭区间有序排列，组之间不能重叠。 */
+                stroke_groups?: {
+                    first: number;
+                    last: number;
+                }[];
+            } & {
                 [key: string]: unknown;
             };
             /** Format: int64 */
@@ -11971,6 +11989,8 @@ export interface operations {
                 revision: string;
                 layer_id: string;
                 image_render: "paint-v1" | "composite-v1";
+                /** @description 逗号分隔的页面执行能力，省略时仅可读取旧版来源。 */
+                brush_features?: components["schemas"]["ImageBrushFeature"][];
                 face?: "image" | "mask";
             };
             header?: never;
@@ -11990,7 +12010,7 @@ export interface operations {
                     "application/json": components["schemas"]["CreativeImagePaintDetail"];
                 };
             };
-            /** @description 无权读取或持有关系不匹配返回 404 */
+            /** @description 无权读取或持有关系不匹配返回 404，页面缺少来源所需能力返回 426 image_reader_upgrade */
             default: {
                 headers: {
                     [name: string]: unknown;

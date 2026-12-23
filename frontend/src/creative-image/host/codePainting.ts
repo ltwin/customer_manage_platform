@@ -1,5 +1,6 @@
+import { PaintBudget } from '../../creative-scene/sandbox/paintBudget.ts'
 import { compilePainting } from '../../creative-scene/sandbox/paintHost.ts'
-import { PaintFailure, validatePaintInput } from '../../creative-scene/sandbox/paintProtocol.ts'
+import { PaintFailure, validatePaintInput, type PaintVersion } from '../../creative-scene/sandbox/paintProtocol.ts'
 import type { ImageLayer } from '../api.ts'
 import { MAX_IMAGE_LAYERS } from '../state/apply.ts'
 import { requireLayer } from '../state/editPlan.ts'
@@ -11,11 +12,16 @@ import { blankLayer, loadCoverage, outputs, paintRaster, type PaintSurface } fro
 
 export function drawingInput(input: Input, { width, height }: SelectSize) {
   const { version, code, seed, rng_version, params_schema, params, brushes } = input
-  if ((version !== 1 && version !== 2) || (version === 2) !== (input.layout !== undefined) || rng_version !== 1) throw new Error('此版本的绘画来源暂不支持重画')
+  const features = input.brush_features
+  const supported = version === 3
+    ? Array.isArray(features) && features.length === 1 && features[0] === 'fine-v1'
+    : (version === 1 || version === 2) && (version === 2) === (input.layout !== undefined) && features === undefined
+  if (!supported || rng_version !== 1) throw new Error('此版本的绘画来源暂不支持重画')
+  const protocol: PaintVersion = version === 3 ? 2 : 1
   const isolated = { width, height, code, seed, rng_version, params_schema, params, brushes,
-    ...(version === 2 && { layout: input.layout }) }
-  validatePaintInput(isolated)
-  return isolated
+    ...(input.layout !== undefined && { layout: input.layout }) }
+  validatePaintInput(isolated, protocol)
+  return { isolated, protocol }
 }
 
 async function renderOutput(r: PaintSurface, output: ReturnType<typeof outputs>[number], target?: ImageLayer) {
@@ -24,7 +30,7 @@ async function renderOutput(r: PaintSurface, output: ReturnType<typeof outputs>[
   const layer = target ? { ...target, parent_id: null, mask: undefined } : {
     ...blankLayer(output.key), name: output.name, opacity: output.opacity, blend_mode: output.blend,
   }
-  const image = await paintRaster(r, layer, false, output.ops)
+  const image = await paintRaster(r, layer, false, output.ops, output.prefix)
   if (image?.op !== 'set_layer_pixels' || !image.manifest_root_id) {
     throw new PaintFailure('empty')
   }
@@ -32,7 +38,7 @@ async function renderOutput(r: PaintSurface, output: ReturnType<typeof outputs>[
   layer.pixel_bounds = image.pixel_bounds
   if (output.mask) {
     layer.mask = { enabled: true, density: 1, feather: 0, default_fill: output.mask.default ? 'white' : 'black' }
-    const mask = await paintRaster(r, layer, true, output.mask.ops)
+    const mask = await paintRaster(r, layer, true, output.mask.ops, output.prefix)
     if (mask?.op === 'set_mask_pixels' && mask.manifest_root_id) layer.mask.manifest_root_id = mask.manifest_root_id
   }
   return layer
@@ -49,8 +55,8 @@ export async function paintImage(r: Render) {
       throw new Error('请先解除锁定或固定变换后再绘制')
     }
   }
-  const request = drawingInput(input, canvas)
-  const result = await compilePainting(request, r.signal)
+  const { isolated, protocol } = drawingInput(input, canvas)
+  const result = await compilePainting(isolated, r.signal, protocol)
   if (target && !Array.isArray(result)) throw new PaintFailure('target')
   const list = outputs(result)
   if (!target && list.length + r.state.layers.length > MAX_IMAGE_LAYERS) throw new PaintFailure('limit')
@@ -61,7 +67,7 @@ export async function paintImage(r: Render) {
   const view = { ...r, canvas }
   const selection = selected && selected.usage === 'limited'
     ? await loadCoverage(view, r.session.manifests.get(str(selected.manifest_root_id))) : null
-  const surface = { ...view, selection, brushes: request.brushes }
+  const surface = { ...view, selection, budget: protocol === 2 ? new PaintBudget(canvas) : undefined, brushes: isolated.brushes }
   const layers: ImageLayer[] = []
   for (const output of list) {
     await r.ready()

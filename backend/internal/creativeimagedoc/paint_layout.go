@@ -3,6 +3,7 @@ package creativeimagedoc
 import (
 	"context"
 	"encoding/json"
+	"slices"
 
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
@@ -28,8 +29,21 @@ type paintLayout struct {
 	Anchors []paintAnchor `json:"anchors"`
 }
 
+func frozenBrushes(version int) []paintBrush {
+	return []paintBrush{{"hard", version, 100, 25}, {"soft", version, 0, 25}}
+}
+
 func (p paintProgram) supported() bool {
-	return p.Version == 1 && p.Layout == nil || p.Version == 2 && p.Layout != nil
+	if p.RNG != 1 {
+		return false
+	}
+	switch p.Version {
+	case 1, 2:
+		return (p.Version == 2) == (p.Layout != nil) && p.BrushFeatures == nil && slices.Equal(p.Brushes, frozenBrushes(1))
+	case 3:
+		return slices.Equal(p.BrushFeatures, []string{fineBrushFeature}) && slices.Equal(p.Brushes, frozenBrushes(2))
+	}
+	return false
 }
 
 func (a paintPosition) position(p PageRequest, raw map[string]json.RawMessage) (*paintLayout, error) {

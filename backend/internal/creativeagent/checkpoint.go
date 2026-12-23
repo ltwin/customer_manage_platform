@@ -90,6 +90,20 @@ func newRunCheckpoint(h *runtimeHandler) (*runCheckpoint, error) {
 // whether background execution or image tools were available at all.
 func (c *runCheckpoint) matchOlderRegistry(want string) error {
 	h := c.runtime
+	// The rollout switch only selects the registry for new runs. Recovery
+	// must work in both directions while pages and servers are upgraded.
+	if h.service.imagePages != nil {
+		h.fineBrush = !h.fineBrush
+		got, err := registryDigest(h)
+		if err != nil {
+			return err
+		}
+		if got == want {
+			c.registryDigest = got
+			return nil
+		}
+		h.fineBrush = false
+	}
 	// Pre-continuity checkpoints carry the old image tool descriptions.
 	h.preContinuity = true
 	got, err := registryDigest(h)

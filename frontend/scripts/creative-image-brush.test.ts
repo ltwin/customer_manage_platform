@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   BRUSH_PRESETS,
-  BrushInput,
+  BrushInput, fineSegments, maxBrushWidth, fineSegmentBudget,
   adjustTip,
   brushGesture,
   brushPercent,
@@ -24,7 +24,8 @@ test('内置预设按稳定标识与版本查找，不以显示名、顺序或�
   const upgraded = { ...ref, kind: 'computed', label: '柔边圆', version: 2, hardness: 30 } as const
   assert.equal(resolveTip(ref, [upgraded, ...reordered]).hardness, 0)
   assert.equal(resolveTip({ id: 'round-hard', version: 1 }).hardness, 100)
-  assert.throws(() => resolveTip({ ...ref, version: 2 }), /版本/)
+  assert.equal(resolveTip({ ...ref, version: 2 }).hardness, 0)
+  assert.throws(() => resolveTip({ ...ref, version: 3 }), /版本/)
   assert.throws(() => resolveTip({ ...ref, id: 'unknown' }), /笔尖/)
   assert.throws(() => resolveTip(ref, [{ ...ref, kind: 'sampled', label: '软圆' }]), /采样/)
   for (const tool of ['dodge', 'burn'] as const) {
@@ -189,4 +190,40 @@ test('吸管跨蒙版块含边缘短行和缺省填充，每块最多读取一�
   })
   assert.deepEqual(seen, ['0,0','1,0','0,1','1,1'])
   assert.equal(avg, '#e3e3e3')
+})
+
+test('程序压力接受显式零，拒绝错误点和时间倒退，设备释放仍留末压', () => {
+  const from = point(0, 10, .75)
+  const program = new BrushInput(from, 'program', pressureOn)
+  assert.equal(program.read([point(1, 10, 0)])[0].pressure, 0)
+  assert.equal(program.read([{ x: 2, y: 1, time: 12 }])[0].pressure, 1)
+  for (const bad of [NaN, Infinity, 1.01, -.01]) {
+    assert.throws(() => new BrushInput(point(0, 0, bad), 'program', pressureOn))
+    assert.throws(() => program.read([point(3, 13, bad)]))
+  }
+  assert.throws(() => program.read([point(3, 11)]))
+  assert.equal(new BrushInput(from,'pen',pressureOn).read([point(1,11,0)])[0].pressure,.75)
+})
+
+test('短线按弧长等比收锋。轨迹优先，宽度中点可大于笔尖，点按不收尖', () => {
+  const p = [{x:1,y:0,pressure:1},{x:11,y:0,pressure:0}]
+  const brush = {...pressureOn, size:40, pressureOpacity:true, dynamics:{start_px:12,end_px:8}}
+  const short = fineSegments(p,brush)
+  assert.equal(short.length,2)
+  assert.equal(short[0].b.x,7)
+  assert.equal(short[0].b.width,16)
+  assert.equal(short[1].b.width,0)
+  assert.equal(fineSegments([p[0],p[0]],brush)[0].a.width,40)
+  const tip = {...brush,size:1,opacity:60,dynamics:{min_width_px:1,
+    width:[[0,0],[.5,40],[1,0]] as [number,number][],opacity:[[0,.2],[1,.4]] as [number,number][]}}
+  assert.equal(maxBrushWidth(tip),40)
+  const segments = fineSegments(p,tip)
+  assert.ok(segments.length <= fineSegmentBudget(p.length,tip.dynamics))
+  assert.equal(segments[0].a.width,0)
+  assert.equal(segments[0].b.width,40)
+  assert.equal(segments[1].b.opacity,.4)
+  assert.equal(segments[1].b.width,0)
+  const full = fineSegments(p,{...brush,dynamics:{min_width_px:3}})
+  assert.equal(full[0].b.width,3)
+  assert.equal(full[0].b.opacity,0)
 })

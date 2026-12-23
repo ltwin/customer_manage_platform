@@ -1,10 +1,12 @@
-import { MAX_BRUSH_DIAMETER } from '../../creative-image/state/brush.ts'
+import { MAX_BRUSH_DIAMETER, type BrushDynamics, type BrushPoint } from '../../creative-image/state/brush.ts'
+import { MAX_PAINT_POINTS, PaintBudget } from './paintBudget.ts'
 import { isPaintDiagnostic, PaintFailure, type PaintDiagnostic, type PaintError } from './paintFailure.ts'
 export { PaintFailure, type PaintError } from './paintFailure.ts'
 import { blendModeMeta, type PixelBlendMode } from '../../creative-image/engine/blendModes.ts'
 import { isRecord, MAX_CODE_BYTES, utf8Length } from './protocol.ts'
 
-export type PaintBrush = { id: 'soft' | 'hard'; version: 1; hardness: 0 | 100; spacing: 25 }
+export type PaintVersion = 1 | 2
+export type PaintBrush = { id: 'soft' | 'hard'; version: PaintVersion; hardness: 0 | 100; spacing: 25 }
 type Layout = {
   coordinate_space: 'pixel' | 'normalized'
   reference_rect: { x: number; y: number; width: number; height: number }
@@ -25,7 +27,9 @@ type XY = [number, number]
 export type PaintOp = { opacity: number } & (
   | { op: 'fill'; color: number }
   | { op: 'linear' | 'radial'; from: XY; to: XY; colors: [number, number] }
-  | { op: 'stroke'; brush: PaintBrush['id']; radius: number; color: number; points: [number, number, number][] }
+  | { op: 'stroke'; brush: PaintBrush['id']; color: number; radius: number; points: [...XY, number][] }
+  | { op: 'stroke'; brush: PaintBrush['id']; color: number; width_px: number; flow?: number
+      dynamics?: BrushDynamics; points: (XY | [...XY, number])[] }
 )
 export type PaintLayer = {
   key: string
@@ -36,7 +40,7 @@ export type PaintLayer = {
   mask?: { default: 0 | 255; ops: PaintOp[] }
 }
 export type PaintOutput = PaintOp[] | { layers: PaintLayer[] }
-export type PaintRequest = { kind: 'paint'; version: 1; instance: string; id: string; input: PaintInput }
+export type PaintRequest = { kind: 'paint'; version: PaintVersion; instance: string; id: string; input: PaintInput }
 export type PaintReply = Omit<PaintRequest, 'input'> & ({ output: PaintOutput } | PaintDiagnostic)
 
 function requireValid(value: unknown, reason: PaintError = 'invalid'): asserts value {
@@ -109,7 +113,8 @@ function validateLayout(v: unknown, width: number, height: number) {
   }
 }
 
-export function validatePaintInput(value: unknown): asserts value is PaintInput {
+export function validatePaintInput(value: unknown, version: PaintVersion = 1): asserts value is PaintInput {
+  requireValid(version === 1 || version === 2)
   fields(value, ['code', 'width', 'height', 'seed', 'rng_version', 'params_schema', 'params', 'brushes', ...(isRecord(value) && Object.hasOwn(value, 'layout') ? ['layout'] : [])])
   const { code, width, height, seed, brushes } = value
   requireValid(typeof code === 'string' && code.length > 0 && !!code.trim())
@@ -126,7 +131,7 @@ export function validatePaintInput(value: unknown): asserts value is PaintInput 
   for (const brush of brushes) {
     fields(brush, ['id', 'version', 'hardness', 'spacing'])
     requireValid(brush.id === 'hard' || brush.id === 'soft')
-    requireValid(brush.version === 1 && brush.spacing === 25 && brush.hardness === (brush.id === 'hard' ? 100 : 0))
+    requireValid(brush.version === version && brush.spacing === 25 && brush.hardness === (brush.id === 'hard' ? 100 : 0))
     tips.add(brush.id)
   }
   requireValid(tips.size === 2)
@@ -134,9 +139,9 @@ export function validatePaintInput(value: unknown): asserts value is PaintInput 
 
 export function validatePaintRequest(value: unknown): asserts value is PaintRequest {
   fields(value, ['kind', 'version', 'instance', 'id', 'input'])
-  requireValid(value.kind === 'paint' && value.version === 1)
+  requireValid(value.kind === 'paint' && (value.version === 1 || value.version === 2))
   for (const nonce of [value.instance, value.id]) requireValid(typeof nonce === 'string' && /^[a-f0-9]{32}$/.test(nonce))
-  validatePaintInput(value.input)
+  validatePaintInput(value.input, value.version)
 }
 
 function color(value: unknown, mask: boolean, field: string) {
@@ -144,7 +149,13 @@ function color(value: unknown, mask: boolean, field: string) {
       (mask && (value & 255) * 0x010101 !== value)) throw new PaintFailure('color', field)
 }
 
-type Budget = { ops: number; points: number; fills: number; stamps: number; area: number }
+// Only the interpreter version and isolated input go to the worker, never
+// the port identity, document metadata or the page's capability list.
+export function validatePaintWork(value: unknown): asserts value is Pick<PaintRequest, 'input' | 'version'> {
+  fields(value, ['version', 'input'])
+  requireValid(value.version === 1 || value.version === 2)
+  validatePaintInput(value.input, value.version)
+}
 type Size = Pick<PaintInput, 'width' | 'height' | 'layout'>
 
 function relativeTo(size: Size) {
@@ -164,46 +175,118 @@ function coords(v: unknown, size: Size, pressure: boolean, field: string): asser
   }
 }
 
-function stroke(v: Record<string, unknown>, size: Size, mask: boolean, budget: Budget, path: string) {
+function legacyStroke(v: Record<string, unknown>, size: Size, mask: boolean, budget: PaintBudget, path: string) {
   fields(v, ['op', 'opacity', 'brush', 'radius', 'color', 'points'])
   const { brush, radius, points } = v
   if (brush !== 'soft' && brush !== 'hard') throw new PaintFailure('brush', path + '.brush')
   color(v.color, mask, path + '.color')
   if (typeof radius !== 'number' || !Number.isFinite(radius) || radius < 0.5 || radius > MAX_BRUSH_DIAMETER / 2)
     throw new PaintFailure('radius', path + '.radius')
-  if (Array.isArray(points) && points.length + budget.points > 65536) throw new PaintFailure('points', path)
-  list(points, 65536 - budget.points, 1)
+  if (Array.isArray(points) && points.length + budget.points > MAX_PAINT_POINTS) throw new PaintFailure('points', path)
+  list(points, MAX_PAINT_POINTS - budget.points, 1)
   budget.points += points.length
+  const samples: BrushPoint[] = []
   const rect = relativeTo(size)
   let distance = 0, previous: readonly number[] | undefined
   for (const [i, p] of points.entries()) {
     coords(p, size, true, path + '.points[' + i + ']')
     if (previous) distance += Math.hypot((previous[0] - p[0]) * (rect?.width ?? 1), (previous[1] - p[1]) * (rect?.height ?? 1))
+    if (budget.version === 2) samples.push(documentPoint(p, rect))
     previous = p
   }
   // I3 round v1 uses 25% diameter spacing, with pressure affecting opacity only.
   const stamps = 1 + Math.ceil(distance / Math.max(1, 2 * radius * 0.25))
-  budget.stamps += stamps
-  // A large tip can cover at most the canvas per stamp, even on a small image.
-  budget.area += stamps * Math.min(size.width * size.height, Math.PI * radius ** 2)
-  if (budget.stamps > 131072) throw new PaintFailure('stamps', path)
+  budget.legacy(stamps, radius, samples, path)
 }
 
-function ops(values: unknown, size: Size, mask: boolean, budget: Budget, prefix = '') {
+function documentPoint([x,y,pressure = 1]: XY | [...XY, number], rect: ReturnType<typeof relativeTo>): BrushPoint {
+  return rect ? { x: rect.x + x * rect.width, y: rect.y + y * rect.height, pressure } : { x, y, pressure }
+}
+
+export function validateDynamics(value: unknown, width: number, opacity: number, remaining: number, path: string):
+    asserts value is BrushDynamics {
+  try { record(value) } catch { throw new PaintFailure('dynamics', path) }
+  const allowed = ['pressure_size', 'pressure_opacity', 'min_width_px', 'start_px', 'end_px', 'width', 'opacity']
+  if (Object.keys(value).some(key => !allowed.includes(key))) throw new PaintFailure('dynamics', path)
+  for (const [key, arg] of Object.entries(value)) {
+    const field = path + '.' + key
+    try {
+      if (key === 'pressure_size' || key === 'pressure_opacity') {
+        requireValid(typeof arg === 'boolean')
+      } else if (key === 'width' || key === 'opacity') {
+        if (Array.isArray(arg) && arg.length > remaining) throw new PaintFailure('points', field)
+        list(arg, remaining, 1)
+        remaining -= arg.length
+        let previous = -1
+        for (const knot of arg) {
+          list(knot, 2, 2)
+          number(knot[0])
+          requireValid(knot[0] > previous)
+          previous = knot[0]
+          number(knot[1], 0, key === 'width' ? MAX_BRUSH_DIAMETER : opacity)
+        }
+      } else {
+        number(arg, 0, key === 'min_width_px' ? width : Infinity)
+      }
+    } catch (err) {
+      if (err instanceof PaintFailure && err.reason === 'points') throw err
+      throw new PaintFailure('dynamics', field)
+    }
+  }
+}
+
+function fineStroke(v: Record<string, unknown>, size: Size, mask: boolean, budget: PaintBudget, path: string) {
+  const extra = ['dynamics', 'flow'].filter(k => Object.hasOwn(v, k))
+  const { width_px, brush, points } = v
+  if (Object.hasOwn(v, 'radius')) throw new PaintFailure('width_px', path + '.width_px')
+  if (!Object.hasOwn(v, 'points')) throw new PaintFailure('invalid', path + '.points')
+  try { fields(v, ['op', 'opacity', 'brush', 'width_px', 'color', 'points', ...extra]) }
+  catch { throw new PaintFailure('invalid', path) }
+  if (brush !== 'hard' && brush !== 'soft') throw new PaintFailure('brush', path + '.brush')
+  color(v.color, mask, path + '.color')
+  try { number(width_px, Number.MIN_VALUE, MAX_BRUSH_DIAMETER) }
+  catch { throw new PaintFailure('width_px', path + '.width_px') }
+  if (Object.hasOwn(v, 'flow')) {
+    try { number(v.flow) } catch { throw new PaintFailure('flow', path + '.flow') }
+  }
+  const remaining = MAX_PAINT_POINTS - budget.points
+  if (Array.isArray(points) && points.length > remaining) throw new PaintFailure('points', path)
+  try { list(points, remaining, 1) } catch { throw new PaintFailure('invalid', path + '.points') }
+  const rect = relativeTo(size)
+  const samples: BrushPoint[] = []
+  for (const [i, p] of points.entries()) {
+    const field = path + '.points[' + i + ']'
+    if (!Array.isArray(p) || (p.length !== 2 && p.length !== 3)) throw new PaintFailure('coordinates', field)
+    coords(p, size, p.length === 3, field)
+    samples.push(documentPoint(p, rect))
+  }
+  let dynamics: BrushDynamics | undefined
+  if (Object.hasOwn(v, 'dynamics')) {
+    number(v.opacity)
+    validateDynamics(v.dynamics, width_px, v.opacity, remaining - points.length, path + '.dynamics')
+    dynamics = v.dynamics
+  }
+  budget.fine(samples, { size: width_px, dynamics }, path)
+}
+
+function ops(values: unknown, size: Size, mask: boolean, budget: PaintBudget, prefix = '') {
   if (Array.isArray(values) && values.length + budget.ops > 4096)
     throw new PaintFailure('operations', prefix + 'ops[' + (4096 - budget.ops) + ']')
   list(values, 4096 - budget.ops, mask ? 0 : 1)
+  budget.beginFace(mask)
   budget.ops += values.length
   for (const [i, v] of values.entries()) {
     const path = prefix + 'ops[' + i + ']'
     record(v)
     opacity(v.opacity, path)
     if (v.op === 'stroke') {
-      stroke(v, size, mask, budget, path)
+      if (budget.version === 2 && Object.hasOwn(v, 'width_px')) fineStroke(v, size, mask, budget, path)
+      else if (budget.version === 2 && (Object.hasOwn(v, 'dynamics') || Object.hasOwn(v, 'flow')))
+        throw new PaintFailure('width_px', path + '.width_px')
+      else legacyStroke(v, size, mask, budget, path)
       continue
     }
-    if (++budget.fills > 8) throw new PaintFailure('fills', path)
-    budget.area += size.width * size.height
+    budget.fill(path)
     if (v.op === 'fill') {
       fields(v, ['op', 'opacity', 'color'])
       color(v.color, mask, path + '.color')
@@ -224,7 +307,7 @@ function opacity(value: unknown, path: string) {
   try { number(value) } catch { throw new PaintFailure('opacity', path + '.opacity') }
 }
 
-function layer(v: unknown, keys: Set<string>, size: Size, budget: Budget, path: string) {
+function layer(v: unknown, keys: Set<string>, size: Size, budget: PaintBudget, path: string) {
   record(v)
   const masked = Object.hasOwn(v, 'mask')
   fields(v, ['key', 'name', 'blend', 'opacity', 'ops', ...(masked ? ['mask'] : [])])
@@ -244,8 +327,9 @@ function layer(v: unknown, keys: Set<string>, size: Size, budget: Budget, path: 
 
 // Validate bounded depth and cardinality before encoding. No stringification
 // of arbitrary Worker data (cycles, giant lists, NaN silently becoming null).
-export function validatePaintOutput(value: unknown, size: Size): asserts value is PaintOutput {
-  const budget = { ops: 0, points: 0, fills: 0, stamps: 0, area: 0 }
+function validateStructure(value: unknown, size: Size, version: PaintVersion): asserts value is PaintOutput {
+  requireValid(version === 1 || version === 2)
+  const budget = new PaintBudget(size, version)
   if (Array.isArray(value)) ops(value, size, false, budget)
   else {
     fields(value, ['layers'])
@@ -254,20 +338,50 @@ export function validatePaintOutput(value: unknown, size: Size): asserts value i
     const keys = new Set<string>()
     for (const [i, item] of value.layers.entries()) layer(item, keys, size, budget, 'layers[' + i + ']')
   }
-  requireValid(budget.area <= 16 * size.width * size.height, 'area')
-  requireValid(utf8Length(JSON.stringify(value)) <= 1024 * 1024, 'bytes')
+  budget.finish()
+}
+
+const MAX_OUTPUT_BYTES = 1024 * 1024
+
+// Only revisit oversized, structurally valid output. Charge the enclosing
+// arrays once, including each layer's UTF-8 metadata and optional mask.
+function byteOverflow(output: PaintOutput) {
+  let bytes = Array.isArray(output) ? 2 : '{"layers":[]}'.length
+  const charge = (value: unknown, index: number, path: string) => {
+    bytes += utf8Length(JSON.stringify(value)) + Number(index > 0)
+    if (bytes > MAX_OUTPUT_BYTES) throw new PaintFailure('bytes', path)
+  }
+  const face = (items: PaintOp[], prefix: string) => {
+    for (const [i, op] of items.entries()) charge(op, i, prefix + 'ops[' + i + ']')
+  }
+  if (Array.isArray(output)) face(output, '')
+  else for (const [i, l] of output.layers.entries()) {
+    const path = 'layers[' + i + ']'
+    charge({ ...l, ops: [], ...(l.mask && { mask: { ...l.mask, ops: [] } }) }, i, path)
+    face(l.ops, path + '.')
+    if (l.mask) face(l.mask.ops, path + '.mask.')
+  }
+}
+
+export function validatePaintOutput(value: unknown, size: Size, version: PaintVersion = 1): asserts value is PaintOutput {
+  validateStructure(value, size, version)
+  if (utf8Length(JSON.stringify(value)) > MAX_OUTPUT_BYTES) {
+    if (version === 2) byteOverflow(value)
+    throw new PaintFailure('bytes')
+  }
 }
 
 export function readPaintReply(value: unknown, request: PaintRequest): PaintOutput {
   record(value)
-  requireValid(value.kind === 'paint' && value.version === 1 && value.id === request.id && value.instance === request.instance)
+  requireValid(request.version === 1 || request.version === 2)
+  requireValid(value.kind === 'paint' && value.version === request.version && value.id === request.id && value.instance === request.instance)
   if (Object.hasOwn(value, 'error')) {
     const { kind: _k, version: _v, id: _id, instance: _i, ...failure } = value
-    requireValid(isPaintDiagnostic(failure))
+    requireValid(isPaintDiagnostic(failure, request.version))
     throw new PaintFailure(failure.error, failure.field)
   }
   fields(value, ['kind', 'version', 'instance', 'id', 'output'])
-  validatePaintOutput(value.output, request.input)
+  validatePaintOutput(value.output, request.input, request.version)
   const rect = relativeTo(request.input)
   if (!rect) return value.output
   // Convert only once at the trusted host. Construct new arrays because
@@ -275,7 +389,10 @@ export function readPaintReply(value: unknown, request: PaintRequest): PaintOutp
   const xy = (x: number, y: number): XY => [rect.x + x * rect.width, rect.y + y * rect.height]
   const pixel = (op: PaintOp): PaintOp => {
     if (op.op === 'fill') return op
-    if (op.op === 'stroke') return { ...op, points: op.points.map(([x,y,p]) => [...xy(x,y),p]) }
+    if (op.op === 'stroke') {
+      if ('radius' in op) return { ...op, points: op.points.map(([x,y,p]) => [...xy(x,y),p]) }
+      return { ...op, points: op.points.map(([x,y,p]) => p === undefined ? xy(x,y) : [...xy(x,y),p]) }
+    }
     return { ...op, from: xy(...op.from), to: xy(...op.to) }
   }
   if (Array.isArray(value.output)) return value.output.map(pixel)

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/samson/customer-manage-platform/backend/internal/creativestaging"
 
+	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
 	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
 	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
@@ -343,5 +344,266 @@ func TestImageJobPurge(t *testing.T) {
 	}
 	if f.count("creative_agent_tool_tasks", "source_run_id=$1 AND next_check_at<=clock_timestamp()", run.ID) != 1 {
 		t.Fatal("finisher not woken")
+	}
+}
+
+// A paused rollout keeps existing programs and the old page's read-only
+// jobs alive. The incompatible predecessor still orders all later writes.
+func TestFineBrushQueue(t *testing.T) {
+	ctx := t.Context()
+	f, c, doc, _ := setupImageHint(t, true)
+	t.Setenv("CREATIVE_IMAGE_FINE_BRUSH", "1")
+	f.service.EnableImagePages()
+	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
+	args := map[string]any{"document_id": doc, "based_on_revision": "2", "seed": 1, "parameters": []any{}, "coordinate_space": "normalized", "code": "export default () => [{op:'fill',opacity:1,color:0}]", "run_in_background": true}
+	background := func(target string) Run {
+		t.Helper()
+		args["document_id"] = target
+		readTarget := sceneCall("read", readImageDocTool, map[string]any{"document_id": target})
+		s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(readTarget), imageTurn(sceneCall("paint", paintImageTool, args))}}
+		run := imageRun(t, f, c, target, s)
+		if run.State != RunSucceeded || f.count("creative_image_jobs", "run_id=$1 AND state='queued'", run.ID) != 1 {
+			t.Fatal(run.State, run.ErrorCode, lastTool(s.request(len(s.seen))))
+		}
+		return run
+	}
+	newRun := background(doc)
+	t.Setenv("CREATIVE_IMAGE_FINE_BRUSH", "0")
+	f.service.EnableImagePages()
+	delete(args, "coordinate_space")
+	oldRun := background(doc)
+	if f.count("creative_image_jobs", "run_id=$1 AND expected->'brush_features'=input->'brush_features' AND input->>'version'='3'", newRun.ID) != 1 ||
+		f.count("creative_image_jobs", "run_id=$1 AND NOT (input ? 'brush_features') AND input->>'version'='1'", oldRun.ID) != 1 {
+		t.Fatal("rollout did not freeze separate programs")
+	}
+	claim := creativeimagedoc.PageClaim{Scope: "account", SessionID: "one", Kinds: []string{paintImageTool}, Render: "composite-v1", Positioning: true}
+	take := func() *creativeimagedoc.ClaimedPage {
+		t.Helper()
+		job, err := creativeimagedoc.ClaimPage(ctx, f.alice, claim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return job
+	}
+	if take() != nil {
+		t.Fatal("legacy page skipped a writer")
+	}
+	// The preferred document is blocked. A writer on a different document
+	// in the same account is independent and remains eligible.
+	other := secondBrushDocument(t, f)
+	background(other)
+	claim.DocumentID = doc
+	if job := take(); job == nil || job.DocumentID != other {
+		t.Fatal("unrelated document blocked", job)
+	}
+	inspect := sceneCall("inspect", inspectImageTool, map[string]any{"document_id": doc, "based_on_revision": "2"})
+	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(inspect)}}
+	if run := imageRun(t, f, c, doc, s); run.State != RunWaitingClient {
+		t.Fatal(run.State, run.ErrorCode, lastTool(s.request(len(s.seen))))
+	}
+	claim.Kinds = []string{inspectImageTool}
+	if job := take(); job == nil || job.Kind != inspectImageTool {
+		t.Fatal("inspection blocked by fine task")
+	}
+	claim.Kinds = []string{paintImageTool}
+	claim.BrushFeatures = []string{"fine-v1"}
+	claim.Positioning = false
+	if take() != nil {
+		t.Fatal("fine capability bypassed positioning")
+	}
+	claim.Positioning = true
+	first := take()
+	if first == nil || first.Generation != 1 {
+		t.Fatal("missing fine task")
+	}
+	if _, err := f.db.Exec("UPDATE creative_image_jobs SET lease_until=now()-interval '1 second' WHERE id=$1", first.ID); err != nil {
+		t.Fatal(err)
+	}
+	claim.BrushFeatures = []string{}
+	if take() != nil {
+		t.Fatal("legacy page reclaimed fine task")
+	}
+	claim.BrushFeatures = []string{"fine-v1"}
+	next := take()
+	if next == nil || next.ID != first.ID || next.Generation != 2 {
+		t.Fatal(next)
+	}
+	if _, err := f.service.CompleteImagePage(ctx, f.alice, creativeimagedoc.TileUploads{}, first.ID, paintReply(t, f, first, 1)); !errors.Is(err, creativeimagedoc.ErrPageLease) {
+		t.Fatal(err)
+	}
+	if r := finishPaint(t, f, next, 1); r.State != taskSucceeded {
+		t.Fatal(string(r.Result))
+	}
+	claim.BrushFeatures = nil
+	if job := take(); job == nil || job.ID == first.ID || strings.Contains(string(job.Input), "brush_features") {
+		t.Fatal("legacy successor blocked", job)
+	}
+}
+
+func secondBrushDocument(t *testing.T, f *fixture) string {
+	t.Helper()
+	node := "cwnode_" + uuid.NewString()
+	if _, err := creativecanvas.AddNode(t.Context(), f.alice, command(t, creativecanvas.AddNodeInput{CanvasID: f.canvasID, NodeID: node, TypeKey: creativeimagedoc.NodeTypeKey, Title: "第二张图", ExpectedTopologyRevision: 2})); err != nil {
+		t.Fatal(err)
+	}
+	var doc string
+	if err := f.alice.QueryRow(t.Context(), "creative_nodes", "document_id", "id=$2", node).Scan(&doc); err != nil {
+		t.Fatal(err)
+	}
+	layer := creativeimagedoc.Layer{ID: imageHintLayer, Kind: "pixel", Name: "底图", Visible: true, Color: "none", Blend: "normal", Opacity: 1, Fill: 1}
+	f.writeScene(creativedocument.Photographer, doc, []string{"layers"}, map[string]any{"op": "add_layers", "layers": []creativeimagedoc.Layer{layer}})
+	return doc
+}
+
+// A parked run can be resumed by a process with the opposite default. The
+// next paint must still use the environment in the saved tool definitions.
+func TestFineBrushResume(t *testing.T) {
+	for _, enabled := range []string{"0", "1"} {
+		t.Run(enabled, func(t *testing.T) {
+			t.Setenv("CREATIVE_IMAGE_FINE_BRUSH", enabled)
+			f, c, doc, _ := setupImageHint(t, false)
+			f.service.EnableImagePages()
+			read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
+			clearSelection := imageCall("clear", doc, "2", map[string]any{"op": "select", "shape": "none"})
+			s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(clearSelection), imageTurn(appendCall(doc, "paint", 1))}}
+			run := imageRun(t, f, c, doc, s)
+			if run.State != RunWaitingClient {
+				t.Fatal(run.State, run.ErrorCode)
+			}
+			first := imageClaim(t, f, doc, "legacy")
+			if first == nil {
+				t.Fatal("ordinary selection required a fine brush")
+			}
+			t.Setenv("CREATIVE_IMAGE_FINE_BRUSH", map[string]string{"0": "1", "1": "0"}[enabled])
+			f.service.EnableImagePages()
+			if r, err := f.service.CompleteImagePage(t.Context(), f.alice, creativeimagedoc.TileUploads{}, first.ID, pageAnswer(first, "legacy", `{"operations":[]}`)); err != nil || r.State != taskSucceeded {
+				t.Fatal(err, string(r.Result))
+			}
+			if got := f.resume(run.ID); got.State != RunWaitingClient {
+				t.Fatal(got.State, got.ErrorCode, lastTool(s.request(len(s.seen))))
+			}
+			claim := creativeimagedoc.PageClaim{Scope: "account", SessionID: "one", Kinds: []string{paintImageTool}, Render: "composite-v1", BrushFeatures: []string{"fine-v1"}}
+			job, err := creativeimagedoc.ClaimPage(t.Context(), f.alice, claim)
+			var input struct{ Version int }
+			if err != nil || job == nil || json.Unmarshal(job.Input, &input) != nil || input.Version != map[string]int{"0": 1, "1": 3}[enabled] {
+				t.Fatal("reinterpreted parked run", job, err)
+			}
+			if r := finishPaint(t, f, job, 1); r.State != taskSucceeded {
+				t.Fatal(string(r.Result))
+			}
+			if got := f.resume(run.ID); got.State != RunSucceeded {
+				t.Fatal(got.State, got.ErrorCode)
+			}
+		})
+	}
+}
+
+func TestFineBrushQueueSelection(t *testing.T) {
+	t.Setenv("CREATIVE_IMAGE_FINE_BRUSH", "1")
+	f, c, doc, _ := setupImageHint(t, false)
+	f.service.EnableImagePages()
+	session := uuid.NewString()
+	payload := imageHintPayload(c, doc)
+	hint := payload["image_context"].(map[string]any)
+	hint["selection_snapshot"] = session + ":" + uuid.NewString()
+	hint["selection_bounds"] = creativeimagedoc.Bounds{Width: 16, Height: 16}
+	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
+	bg := sceneCall("paint", paintImageTool, map[string]any{"document_id": doc, "based_on_revision": "2", "seed": 1, "parameters": []any{}, "code": "export default () => [{op:'fill',opacity:1,color:0}]", "run_in_background": true})
+	fetch := sceneCall("fetch", getImageSelectionTool, map[string]any{"document_id": doc, "based_on_revision": "2", "layer_id": imageHintLayer})
+	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(bg), imageTurn(fetch)}}
+	f.vendor.script = (*localScript)(s).answer
+	rec, err := f.service.CreateRun(t.Context(), f.alice, command(t, payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var run Run
+	if err = json.Unmarshal(rec.Outcome.Response, &run); err != nil {
+		t.Fatal(err)
+	}
+	if run = f.resume(run.ID); run.State != RunWaitingClient || f.count("creative_image_jobs", "run_id=$1 AND state='queued'", run.ID) != 2 {
+		t.Fatal(run.State, run.ErrorCode, lastTool(s.request(len(s.seen))))
+	}
+	claim := creativeimagedoc.PageClaim{Scope: "account", SessionID: uuid.NewString(), Kinds: []string{getImageSelectionTool}, Render: "composite-v1", BrushFeatures: []string{"fine-v1"}}
+	if job, err := creativeimagedoc.ClaimPage(t.Context(), f.alice, claim); err != nil || job != nil {
+		t.Fatal("snapshot left original page", job, err)
+	}
+	claim.SessionID, claim.BrushFeatures = session, nil
+	if job, err := creativeimagedoc.ClaimPage(t.Context(), f.alice, claim); err != nil || job == nil || job.Kind != getImageSelectionTool {
+		t.Fatal("snapshot blocked behind fine writer", job, err)
+	}
+}
+
+// Exercise the whole local model adapter, including the original indices in
+// refusals, the lease body and a failed observation after successful adoption.
+func TestFineBrushEditDispatch(t *testing.T) {
+	for _, grouped := range []bool{false, true} {
+		t.Run(fmt.Sprintf("grouped=%v", grouped), func(t *testing.T) {
+			t.Setenv("CREATIVE_IMAGE_FINE_BRUSH", "1")
+			ctx := t.Context()
+			f, c, doc, _ := setupImageHint(t, true)
+			f.service.EnableImagePages()
+			read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
+			brush := map[string]any{"op": "brush", "id": imageHintLayer, "color": "#FFFFFF",
+				"settings": map[string]any{"size": 40, "pressureSize": true, "preset": map[string]any{"id": "round-hard", "version": 2}},
+				"samples":  []map[string]any{{"x": 10, "y": 10, "pressure": 1}, {"x": 60, "y": 10, "pressure": 0}}}
+			erase := map[string]any{"op": "erase", "id": imageHintLayer}
+			missing := imageCall("missing", doc, "2", brush, erase)
+			erase["points"] = []map[string]int{{"x": 5, "y": 9}, {"x": 6, "y": 9}}
+			erase["dynamics"] = map[string]any{"width": [][]float64{{0, 2}, {0, 1}}}
+			bad := imageCall("bad", doc, "2", brush, erase)
+			erase["dynamics"] = map[string]any{"width": [][]float64{{0, 2}, {1, 0}}}
+			ops := []map[string]any{brush}
+			if grouped {
+				ops = append(ops, erase)
+			}
+			write := imageCall("write", doc, "2", ops...)
+			readAgain := sceneCall("again", readImageDocTool, map[string]any{"document_id": doc})
+			look := sceneCall("look", inspectImageTool, map[string]any{"document_id": doc, "based_on_revision": "3"})
+			s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(missing), imageTurn(bad), imageTurn(write), imageTurn(readAgain), imageTurn(look)}}
+			run := imageRun(t, f, c, doc, s)
+			if run.State != RunWaitingClient || len(s.seen) != 4 || imageRevision(t, f, doc) != 2 || f.count("creative_image_jobs", "run_id=$1", run.ID) != 1 {
+				t.Fatal(run.State, run.ErrorCode, len(s.seen), lastTool(s.request(len(s.seen))))
+			}
+			for i, path := range []string{"operations[1].points", "operations[1].dynamics.width"} {
+				if result := lastTool(s.request(i + 3)); result["success"] != false || result["field"] != path || result["effect"] != "none" {
+					t.Fatal(path, result)
+				}
+			}
+			if imageClaim(t, f, doc, "old") != nil {
+				t.Fatal("old page took fine edit")
+			}
+			job, err := creativeimagedoc.ClaimPage(ctx, f.alice, creativeimagedoc.PageClaim{Scope: "account", SessionID: "fine", Kinds: []string{editImageDocTool}, Render: "composite-v1", BrushFeatures: []string{"fine-v1"}})
+			if err != nil || job == nil || strings.Contains(string(job.Input), "stroke_groups") != grouped {
+				t.Fatal(err, job)
+			}
+			box := creativeimagedoc.Bounds{Width: 64, Height: 64}
+			root, err := creativeimagedoc.CreateManifest(ctx, f.alice, creativeimagedoc.ManifestInput{DocumentID: doc, Format: "rgba8", Bounds: box})
+			if err != nil {
+				t.Fatal(err)
+			}
+			answer := pageAnswer(job, "fine", fmt.Sprintf(`{"operations":[{"op":"set_layer_pixels","id":%q,"manifest_root_id":%q,"pixel_bounds":{"x":0,"y":0,"width":64,"height":64}}]}`, imageHintLayer, root))
+			for range 2 {
+				r, err := f.service.CompleteImagePage(ctx, f.alice, creativeimagedoc.TileUploads{}, job.ID, answer)
+				if err != nil || r.State != taskSucceeded {
+					t.Fatal(err, string(r.Result))
+				}
+			}
+			if got := f.resume(run.ID); got.State != RunWaitingClient {
+				t.Fatal(got.State, got.ErrorCode, lastTool(s.request(len(s.seen))))
+			}
+			inspect := imageClaim(t, f, doc, "old")
+			if inspect == nil || inspect.Kind != inspectImageTool {
+				t.Fatal("missing read-only follow-up")
+			}
+			failed := pageAnswer(inspect, "old", "")
+			failed.Result = nil
+			failed.Error = &creativeimagedoc.PageFailure{Code: "render", Message: "unavailable"}
+			if r, err := f.service.CompleteImagePage(ctx, f.alice, creativeimagedoc.TileUploads{}, inspect.ID, failed); err != nil || r.State != taskFailed {
+				t.Fatal(err, r.State)
+			}
+			if got := f.resume(run.ID); got.State != RunSucceeded || imageRevision(t, f, doc) != 3 || f.count("creative_image_actions", "run_id=$1", run.ID) != 1 {
+				t.Fatal(got.State, got.ErrorCode)
+			}
+		})
 	}
 }

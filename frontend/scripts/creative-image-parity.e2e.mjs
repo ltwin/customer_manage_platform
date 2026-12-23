@@ -7,7 +7,7 @@ const server = await createServer({
   configFile: false,
   cacheDir: 'node_modules/.vite-image-parity',
   server: { host: '127.0.0.1', port: 0, hmr: false },
-  optimizeDeps: { noDiscovery: true, include: ['lucide-react', 'fflate', 'react', 'react-dom/client', 'react/jsx-runtime', 'react/jsx-dev-runtime'] },
+  optimizeDeps: { noDiscovery: true, include: ['lucide-react', 'fflate', 'react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', 'react/jsx-dev-runtime'] },
   plugins: [{
     name: 'selection-fixture',
     resolveId(id) { if (id === '/selection-mount.js') return id },
@@ -16,6 +16,35 @@ const server = await createServer({
         import React from 'react'
         import { createRoot } from 'react-dom/client'
         import { HistoryDrawer } from '/src/creative-image/ui/HistoryDrawer.tsx'
+        import { BrushOptions } from '/src/creative-image/ui/BrushOptions.tsx'
+        import { useBrush } from '/src/creative-image/ui/useBrush.ts'
+        export function mountTip() {
+          const events = []
+          const host = document.createElement('div')
+          host.className = 'cc-workspace'
+          document.body.append(host)
+          function Test() {
+            const brush = useBrush({
+              tool: 'brush', targetKey: 'test', zoom: 1, colors: {}, blocked:false,
+              screenToDoc: (x,y)=>({x,y}), validAnchor:()=>true,
+              begin: (tool, settings) => {events.push(settings); return true},
+              append:()=>{}, end: reason=>{events.push(reason);return Promise.resolve(true)},
+              cancel:()=>events.push('cancel'), error:msg=>events.push(msg),
+            })
+            React.useLayoutEffect(()=>{
+              const key=e=>brush.intercept(e)
+              window.addEventListener('keydown',key)
+              return ()=>window.removeEventListener('keydown',key)
+            })
+            return React.createElement('div',{className:'cc-image-editor',
+              style:{height:650,width:900,position:'relative',display:'block'}},
+              React.createElement(BrushOptions,{brush}),
+              React.createElement('div',{tabIndex:0,id:'stroke-input',style:{width:550,height:380},
+                onPointerDown:brush.down,onPointerUp:brush.up,onPointerMove:brush.move}))
+          }
+          createRoot(host).render(React.createElement(Test))
+          return events
+        }
         export function history() {
           const host = document.createElement('div')
           document.body.append(host)
@@ -288,7 +317,7 @@ try {
       const layer = { ...base, manifest_root_id: undefined, pixel_bounds: { x: 0, y: 0, width: 0, height: 0 },
         mask: { enabled: true, density: 1, feather: 0, default_fill: 'white' } }
       const doc = { id: 'doc', revision: '1', image: { ...state, layers: [layer] },
-        unit_revs: { canvas: '1', layers: '1', 'layer:photo': '1', 'layer:photo:mask': '1' } }
+        unit_revs: { canvas: '1', layers: '1', 'layer:photo': '1', 'layer:photo:pixels': '1', 'layer:photo:mask': '1' } }
       // Actual GPU under the low 192 MiB profile, with a local ticket so we
       // can inspect the full patch without uploading a 38 MP document.
       const wide = async () => {
@@ -366,11 +395,66 @@ try {
           if (next?.commands.length !== i + 2 || proof?.face !== 'mask' || !proof.encoded || 'sampleRevision' in proof)
             throw new Error('蒙版同色笔迹只应保护实际覆盖')
         }
+
+        // Delay delivery of A, not its GPU work. B must borrow its sealed
+        // texture (including the taper) and may finish readback before A.
+        const { BrushStroke } = await import('/src/creative-image/engine/brush.ts')
+        const read = BrushStroke.prototype.readWithCoverage
+        const image = { ...input, mask: false, settings: { ...defaultBrush('brush'),
+          preset: { id:'round-hard',version:2 }, size: 18, hardness: 100, dynamics: {end_px:80} } }
+        const p = x => ({ x: x+.5, y: 12.5, pressure:1 })
+        let unlock, called = 0, second
+        const hold = new Promise(done=>{unlock=done})
+        const back = new Promise(done=>{second=done})
+        BrushStroke.prototype.readWithCoverage = async function(key) {
+          const n = ++called
+          const data = await read.call(this,key)
+          if (n===1) await hold
+          if (n===2) second()
+          return data
+        }
+        const root = () => session.snapshot().projected.layers[0].manifest_root_id
+        let a,b
+        try {
+          if (!controller.begin(image, p(8))) throw Error('A blocked')
+          controller.append([p(126)], [p(151)])
+          view.beforePresent()
+          controller.append([p(216)], [p(288)])
+          view.beforePresent()
+          a = controller.end('up')
+          if (!controller.begin({...image,tool:'eraser', settings:{...image.settings,size:6,dynamics:undefined}},p(200)))
+            throw Error('B blocked')
+          b = controller.end('up')
+          await Promise.race([back,new Promise((_,fail)=>setTimeout(()=>fail(Error('B read blocked '+messages)),3000))])
+          if (root()) throw Error('B published before A')
+        } finally {
+          BrushStroke.prototype.readWithCoverage = read
+          unlock()
+        }
+        if (!await a || !await b) throw Error('Two pens did not land '+messages)
+        const inspect = async () => {
+          const manifests = await session.pixelsForRead(session.snapshot().projected.layers,(id,t)=>view.adoptImportedTile(id,t))
+          const m=manifests.get(root())
+          const t=await view.readRawTile(m.tiles[0].tile_id)
+          const alpha=(x,y)=> x<m.bounds.x || x>=m.bounds.x+t.width || y<m.bounds.y || y>=m.bounds.y+t.height
+            ? 0 : t.pixels[4*((y-m.bounds.y)*t.width+x-m.bounds.x)+3]
+          return [alpha(200,12),alpha(190,12),alpha(190,18),alpha(220,12)]
+        }
+        const erased = await inspect()
+        if (String(erased)!=='0,255,0,0') throw Error('wrong tail '+erased)
+        if (!(await session.undo()).applied || (await inspect())[0]!==255) throw Error('undo eraser')
+        if (!(await session.undo()).applied || root()) throw Error('undo stroke')
+        for (const expected of [[255,255,0,0],erased]) {
+          const redo = await session.redo()
+          const actual = root() && await inspect()
+          if (!redo.applied || String(actual)!==String(expected)) throw Error('redo mismatch '+ JSON.stringify({redo,expected,actual,root:root(),messages,notice:session.snapshot().notice}))
+        }
+
       } finally {
         controller.detach(() => {})
         session.dispose()
       }
-      return { journal: 'OPFS', wideTiles, messages, adjustments: 18, blends: 27, footprintCases: 8, curveBytes: reference.length, brushBytes: result.length }
+      return { journal: 'OPFS', orderedFineStrokes: 2, wideTiles, messages, adjustments: 18, blends: 27, footprintCases: 8, curveBytes: reference.length, brushBytes: result.length }
     } finally {
       ctx.close()
       view.dispose()
@@ -392,6 +476,39 @@ try {
     getComputedStyle(el).overflowY === 'auto' && el.getBoundingClientRect().height > 0))
   await drawer.getByRole('button', { name: '关闭历史版本' }).click()
   await drawer.waitFor({ state: 'detached' })
+  await page.evaluate(async()=>{window.strokes=(await import('/selection-mount.js')).mountTip()})
+  const target=page.locator('#stroke-input')
+  await target.scrollIntoViewIfNeeded()
+  const tryInput = async (cancel=false)=>{
+    const rect=await target.boundingBox()
+    await page.mouse.move(rect.x+40,rect.y+40)
+    await page.mouse.down()
+    await page.mouse.move(rect.x+400,rect.y+80,{steps:6})
+    if(cancel)await page.keyboard.press('Escape')
+    await page.mouse.up()
+  }
+  await tryInput()
+  await page.getByRole('button',{name:'笔尖设置'}).click()
+  const tipPanel=page.getByRole('dialog',{name:'笔尖设置'})
+  const taper=tipPanel.getByRole('checkbox',{name:'收锋'})
+  assert.ok(!await taper.isChecked())
+  await taper.check()
+  const tail=tipPanel.getByRole('spinbutton',{name:'收笔长度'})
+  await tail.fill('48')
+  await tail.press('Enter')
+  assert.equal(await tail.inputValue(),'48')
+  await taper.uncheck()
+  assert.equal(await tail.count(),0)
+  await taper.check()
+  assert.equal(await tail.inputValue(),'48')
+  assert.ok(await tipPanel.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().height>0))
+  await page.keyboard.press('Escape')
+  await tipPanel.waitFor({state:'detached'})
+  await tryInput(true)
+  await tryInput()
+  const [old,up,current,cancel,next,done]=await page.evaluate(()=>window.strokes)
+  assert.deepEqual([old.preset.version,up,current.preset.version,cancel,next.dynamics.end_px,done],
+    [1,'up',2,'cancel',48,'up'])
   assert.deepEqual([...errors, ...report.messages], [])
   console.log(report)
 } finally {

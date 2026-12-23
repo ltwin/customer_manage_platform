@@ -132,3 +132,19 @@ func describeBrushLimits(name, desc string, p imageFields) string {
 	}
 	return desc
 }
+
+// Keep the old guidance byte-for-byte stable for checkpoint recovery.
+func describeFineBrush(name, desc string, p imageFields) string {
+	switch name {
+	case editImageDocTool:
+		describeFineOperation(p["operations"].ElemInfo.SubParams)
+		return desc + " 相邻的 brush、erase 可在同层同面同范围内连续画擦。若中间取色、切换选区或改结构，再写同一面须拆批并重新读取。"
+	case paintImageTool:
+		desc = strings.Replace(desc, "radius,color,points 为 [x,y,pressure] 数组", "width_px,color,points 为 [x,y] 或 [x,y,pressure] 数组", 1)
+		p["coordinate_space"].Desc += "。全宽、最小宽度和起收长度也始终以文档像素计"
+		code := p["code"]
+		code.Desc = strings.Replace(code.Desc, "131072 枚笔印", "精细线段与旧笔印合计 131072、精细路径总长 262144 px、按 512 px 工作块累计 16384 块、工作内存 512 MiB", 1)
+		code.Desc += " 精细 stroke 必填 brush、width_px（全宽，大于 0 且至多 5000 px）、color、opacity 和非空 points。pressure 省略为 1，显式 0 有效。flow 为 0 到 1，默认 1。可选 dynamics 含 pressure_size 和 pressure_opacity（布尔，默认关）、min_width_px（0 到全宽）、start_px 和 end_px（非负），长度默认 0。width、opacity 轨迹是非空 [行程比例,值] 数组，比例 0 到 1 严格递增，宽度 0 到 5000，不透明度 0 到本笔上限。轨迹优先于对应压力，轨迹点也计入总点数。沿用旧 radius 时不得同时给 width_px、flow 或 dynamics。例 {op:'stroke',brush:'hard',width_px:40,color:0,opacity:1,points:[[10,10],[90,10]],dynamics:{width:[[0,40],[1,0]]}}。"
+	}
+	return desc
+}

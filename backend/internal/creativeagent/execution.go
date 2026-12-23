@@ -41,7 +41,7 @@ func (s *Service) newRunExecution(ctx context.Context, scope store.AccountScope,
 
 	execution := &runExecution{prompt: prompt}
 	var current currentStep
-	runtime := &runtimeHandler{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, service: s, scope: scope, held: held, revisions: revisions, current: &current}
+	runtime := &runtimeHandler{fineBrush: s.fineBrush, BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, service: s, scope: scope, held: held, revisions: revisions, current: &current}
 	if err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		var err error
 		if runtime.measure, err = conversationMeasureInTx(ctx, tx, held.ConversationID); err != nil {

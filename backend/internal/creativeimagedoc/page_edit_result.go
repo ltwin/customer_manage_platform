@@ -57,6 +57,9 @@ func adoptPageEdit(ctx context.Context, tx store.TxAccountScope, p PageRequest, 
 		}
 		return b.commit(context.WithValue(ctx, pageReadsKey{}, reads), tx, p.RunStep, p.Base)
 	}
+	// A cancelled group may have supplied a matching old root as a slot.
+	// No raster identifiers belong in a context-only receipt.
+	r.Ops = []json.RawMessage{}
 	return struct {
 		Context string `json:"context_id"`
 		pageEditResult
@@ -71,43 +74,16 @@ func (r pageEditResult) compile(ctx context.Context, tx store.TxAccountScope, p 
 	if !r.valid(d.Canvas) {
 		return agentBatch{}, creativeops.ErrValidation
 	}
-	batch := agentBatch{RangeKey: intentRange(p.Selection), Ops: r.Ops, Touched: plan.Touched}
-	sampled := false
-	ops := r.Ops
-	for _, raw := range input.Operations {
-		var o pageOp
-		if err = json.Unmarshal(raw, &o); err != nil {
+	ops, place, err := r.matchPlan(d, plan, input)
+	if err != nil {
+		return agentBatch{}, err
+	}
+	if place != nil {
+		if err = place.source(ctx, tx, p, false); err != nil {
 			return agentBatch{}, err
 		}
-		switch o.Op {
-		case "add_layers":
-			if len(ops) == 0 {
-				return agentBatch{}, creativeops.ErrValidation
-			}
-			ops = ops[1:]
-			continue
-		case "sample":
-			sampled = true
-			continue
-		case "select", "set_context", "load_mask":
-			continue
-		case "place":
-			if err = o.source(ctx, tx, p, false); err != nil {
-				return agentBatch{}, err
-			}
-		}
-		if len(ops) == 0 {
-			return agentBatch{}, creativeops.ErrValidation
-		}
-		count, err := o.match(d, ops)
-		if err != nil {
-			return agentBatch{}, err
-		}
-		ops = ops[count:]
 	}
-	if len(ops) != 0 || sampled != (r.Sample != "") {
-		return agentBatch{}, creativeops.ErrValidation
-	}
+	batch := agentBatch{RangeKey: intentRange(p.Selection), Ops: ops, Touched: plan.Touched}
 	if len(batch.Ops) == 0 {
 		return batch, nil
 	}
@@ -126,6 +102,120 @@ func (r pageEditResult) compile(ctx context.Context, tx store.TxAccountScope, p 
 	}
 	batch.LayerIDs = changedPageLayers(d, next)
 	return batch, nil
+}
+
+// Rebuild the only valid intervals from the resolved, frozen operations.
+// Every operation is retained except the non-leading members of a group.
+func (input pageEditInput) resultSlots(plan PagePlan) ([]pageOp, error) {
+	fine := slices.Equal(input.BrushFeatures, []string{fineBrushFeature})
+	if !slices.Equal(plan.BrushFeatures, input.BrushFeatures) || !fine && len(input.BrushFeatures) != 0 {
+		return nil, creativeops.ErrValidation
+	}
+	var groups []strokeGroup
+	var prev pageOp
+	slots := make([]pageOp, 0, len(input.Operations))
+	for i, raw := range input.Operations {
+		var op pageOp
+		if json.Unmarshal(raw, &op) != nil {
+			return nil, creativeops.ErrValidation
+		}
+		if op.Face == "" {
+			op.Face = "image"
+		}
+		if fine && op.follows(prev) {
+			groups = appendStroke(groups, i)
+		} else {
+			slots = append(slots, op)
+		}
+		prev = op
+	}
+	if !slices.Equal(groups, input.StrokeGroups) {
+		return nil, creativeops.ErrValidation
+	}
+	return slots, nil
+}
+
+// Recheck the frozen slot mapping before reading candidate tiles and again
+// under the adoption lock. The page supplies only ordered result commands.
+func (r pageEditResult) matchPlan(d DocumentState, plan PagePlan, input pageEditInput) ([]json.RawMessage, *pageOp, error) {
+	slots, err := input.resultSlots(plan)
+	if err != nil {
+		return nil, nil, err
+	}
+	fine := len(input.BrushFeatures) > 0
+	var place *pageOp
+	var added []Layer
+	var out []json.RawMessage
+	sampled, cancelled, blankAdd := false, false, false
+	ops := r.Ops
+	for i, o := range slots {
+		switch o.Op {
+		case "sample":
+			sampled = true
+			continue
+		case "select", "set_context", "load_mask":
+			continue
+		case "place":
+			place = &o
+		}
+		if len(ops) == 0 {
+			return nil, nil, creativeops.ErrValidation
+		}
+		if o.Op == "add_layers" {
+			if fine {
+				var add pageAdd
+				if i != 0 || json.Unmarshal(input.Operations[0], &add) != nil {
+					return nil, nil, creativeops.ErrValidation
+				}
+				layers, err := add.validate(d.Canvas, ops[0])
+				if err != nil {
+					return nil, nil, err
+				}
+				added, blankAdd = layers, len(add.Neutral) == 0
+			}
+			out = append(out, ops[0])
+			ops = ops[1:]
+			continue
+		}
+		count, err := o.match(d, ops)
+		if err != nil {
+			return nil, nil, err
+		}
+		// An unchanged slot must match the original face in full. Do not feed
+		// it into runOps: that would dirty a paint source or bake a transform.
+		if fine && o.stroke() && unchangedStroke(d, added, o, ops[0]) {
+			cancelled = true
+		} else {
+			out = append(out, ops[:count]...)
+		}
+		ops = ops[count:]
+	}
+	if len(ops) != 0 || sampled != (r.Sample != "") {
+		return nil, nil, creativeops.ErrValidation
+	}
+	if cancelled && blankAdd && len(out) == 1 {
+		out = nil
+	}
+	return out, place, nil
+}
+
+func unchangedStroke(d DocumentState, added []Layer, o pageOp, raw json.RawMessage) bool {
+	l, err := d.find(o.ID)
+	if err != nil {
+		idx := slices.IndexFunc(added, func(l Layer) bool { return l.ID == o.ID })
+		if idx < 0 {
+			return false
+		}
+		l = &added[idx]
+	}
+	var candidate pageCandidate
+	if json.Unmarshal(raw, &candidate) != nil || candidate.Root == nil {
+		return false
+	}
+	if o.Face == "mask" {
+		return l.Mask != nil && *candidate.Root == l.Mask.Root
+	}
+	return *candidate.Root == l.Root && candidate.Bounds != nil && *candidate.Bounds == l.Bounds
 }
 
 func changedPageLayers(before, after DocumentState) []string {

@@ -1,6 +1,6 @@
 # P0 验收计划
 
-**状态为待验。** [旧版测量](../../../discovery/research/brush-baseline.md)可用于复现问题。[上层验收标准](../../../verification/acceptance.md)保持有效。本页说明本批怎样取证，没有实施结果。
+**开发验证进行中。** 见[分项实测、样张和补验条件](results.md)及[真笔入口和生产负载测量](workload.md)。[旧版测量](../../../discovery/research/brush-baseline.md)可用于复现问题。[上层验收标准](../../../verification/acceptance.md)保持有效。本页保留批准时的取证方法。
 
 ## 给创作者的试画单
 

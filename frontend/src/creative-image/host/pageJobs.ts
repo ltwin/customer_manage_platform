@@ -52,6 +52,7 @@ export function pageImages(account: string, ticker: Ticker): ImageJobs {
       }
       const { job } = await io.claim({
         scope: 'account', document_id: documentID, session_id: session, image_render: 'composite-v1', positioning: true,
+        brush_features: ['fine-v1'],
         ...(retryRevision && { retry_preview_revision: retryRevision }),
         kinds: retryRevision ? ['refresh_preview'] : ['get_image_selection', 'paint_image', 'transform_image_layer', 'edit_image_doc', 'inspect_image', 'export_image', 'refresh_preview'],
       }, AbortSignal.timeout(15_000))

@@ -1,6 +1,6 @@
 // Only these short diagnostics can cross the sandbox. Never forward exception
 // text, object keys, layer names or a stack from a program into a model prompt.
-const explanations = {
+const legacy = {
   syntax: '绘画指令中有不支持的写法',
   runtime: '这次绘画没有正常完成',
   invalid: '绘画参数或指令无效，请检查画幅、坐标、蒙版和笔尖',
@@ -25,16 +25,30 @@ const explanations = {
   target: '在已有图层上只能绘制一个面',
 } as const
 
+const explanations = {
+  ...legacy,
+  width_px: '请设置大于 0 且不超过 5000 像素的笔径',
+  flow: '流量必须在 0 至 1 之间',
+  dynamics: '请检查收锋长度、压感开关和沿程轨迹',
+  segments: '线段与笔印合计超过 131072，请从此笔拆分',
+  length: '精细路径总长超过 262144 像素，请缩短或从此笔拆分',
+  tiles: '累计绘制块数超过 16384，请缩小范围或从此笔拆分',
+  memory: '暂存和绘制工作内存超过 512 MiB，请拆分绘制',
+} as const
+
 export type PaintError = keyof typeof explanations
 export type PaintDiagnostic = { error: PaintError; field?: string }
 
-export function isPaintDiagnostic(v: unknown): v is PaintDiagnostic {
+const legacyPath = /^(?:layers\[\d{1,2}\](?:\.mask)?\.)?ops\[\d{1,4}\](?:\.(?:radius|brush|color|opacity|points\[\d{1,5}\]|from|to|colors\[[01]\]))?$|^layers\[\d{1,2}\](?:\.(?:opacity|blend|mask))?$/
+const finePath = /^(?:layers\[\d{1,2}\](?:\.mask)?\.)?ops\[\d{1,4}\]\.(?:points|width_px|flow|dynamics(?:\.(?:pressure_size|pressure_opacity|min_width_px|start_px|end_px|width|opacity))?)$/
+
+export function isPaintDiagnostic(v: unknown, version: 1 | 2 = 1): v is PaintDiagnostic {
   if (!v || typeof v !== 'object' || Object.getPrototypeOf(v) !== Object.prototype) return false
-  if (!('error' in v) || typeof v.error !== 'string' || !Object.hasOwn(explanations, v.error)) return false
+  if (!('error' in v) || typeof v.error !== 'string' || !Object.hasOwn(version === 1 ? legacy : explanations, v.error)) return false
   const keys = Object.keys(v)
   if (!('field' in v)) return keys.length === 1
-  return keys.length === 2 && typeof v.field === 'string' && v.field.length <= 96 &&
-    /^(?:layers\[\d{1,2}\](?:\.mask)?\.)?ops\[\d{1,4}\](?:\.(?:radius|brush|color|opacity|points\[\d{1,5}\]|from|to|colors\[[01]\]))?$|^layers\[\d{1,2}\](?:\.(?:opacity|blend|mask))?$/.test(v.field)
+  if (keys.length !== 2 || typeof v.field !== 'string' || v.field.length > 96) return false
+  return legacyPath.test(v.field) || (version === 2 && finePath.test(v.field))
 }
 
 export class PaintFailure extends Error {

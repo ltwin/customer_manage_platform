@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,6 +15,7 @@ import (
 )
 
 const imageJobs = "creative_image_jobs"
+const fineBrushFeature = "fine-v1"
 
 type PageRequest struct {
 	RunStep
@@ -24,9 +26,11 @@ type PageRequest struct {
 	Scope                         agentScope
 	Selection                     *AgentSelection
 	sharedLayout                  *paintLayout
+	FineBrush                     bool // Frozen tool environment at admission, frozen requirement at completion.
 }
 
 type PagePlan struct {
+	BrushFeatures       []string        `json:"brush_features,omitempty"`
 	RequiresPositioning bool            `json:",omitempty"`
 	Input               json.RawMessage `json:"-"`
 	Touched, Targets    []string
@@ -85,7 +89,7 @@ func renderingArgs(kind string, raw json.RawMessage) (json.RawMessage, error) {
 }
 
 // A replay consults the immutable step before planning or generating new IDs.
-func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, kind string, raw json.RawMessage) (PageReceipt, error) {
+func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, kind string, raw json.RawMessage, fineBrush bool) (PageReceipt, error) {
 	var j pageJob
 	fp, err := argumentsDigest(raw)
 	if err != nil {
@@ -112,7 +116,7 @@ func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, ki
 	if err != nil {
 		return PageReceipt{}, err
 	}
-	j.PageRequest = PageRequest{RunStep: s, Kind: kind, JobID: "cijob_" + uuid.NewString(), Raw: raw}
+	j.PageRequest = PageRequest{FineBrush: fineBrush, RunStep: s, Kind: kind, JobID: "cijob_" + uuid.NewString(), Raw: raw}
 	j.Arguments = fp
 	j.Revision = int64(args.Revision)
 	project, err := j.prepare(ctx, tx)
@@ -184,6 +188,9 @@ func (j *pageJob) prepare(ctx context.Context, tx store.TxAccountScope) (string,
 	if err != nil {
 		return "", err
 	}
+	if err = j.checkBrushFeatures(); err != nil {
+		return "", err
+	}
 	if len(j.Touched) == 0 {
 		j.Touched = []string{"canvas"}
 	}
@@ -205,6 +212,22 @@ func (j *pageJob) prepare(ctx context.Context, tx store.TxAccountScope) (string,
 		err = conflict
 	}
 	return project, err
+}
+
+// The page may not select an interpreter on completion. Cross-check both
+// server-owned records before dispatch, verification and adoption.
+func (j *pageJob) checkBrushFeatures() error {
+	if j.Kind != "paint_image" && j.Kind != "edit_image_doc" {
+		return nil
+	}
+	var input struct {
+		BrushFeatures []string `json:"brush_features"`
+	}
+	if json.Unmarshal(j.Input, &input) != nil || !validBrushFeatures(j.BrushFeatures) || !slices.Equal(j.BrushFeatures, input.BrushFeatures) {
+		return creativeops.ErrValidation
+	}
+	j.FineBrush = len(j.BrushFeatures) > 0
+	return nil
 }
 
 func (j *pageJob) load(ctx context.Context, tx store.TxAccountScope) (creativedocument.Current, error) {

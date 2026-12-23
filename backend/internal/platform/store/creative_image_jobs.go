@@ -4,7 +4,7 @@ import "context"
 
 // Lock only one job, never its joined run or permission rows. Final adoption
 // takes the project and run locks before returning to this row.
-func (sc TxAccountScope) ClaimImageJob(ctx context.Context, canvas, doc string, kinds []string, session string, hash []byte, positioning, composite bool) Row {
+func (sc TxAccountScope) ClaimImageJob(ctx context.Context, canvas, doc string, kinds []string, session string, hash []byte, positioning, composite bool, brushFeatures []string) Row {
 	if sc.AccountID() == "" {
 		return errRow{err: ErrEmptyAccountScope}
 	}
@@ -24,6 +24,10 @@ func (sc TxAccountScope) ClaimImageJob(ctx context.Context, canvas, doc string, 
  AND (j.kind<>'inspect_image' OR j.input->>'view' IS DISTINCT FROM 'selection' OR 'get_image_selection'=ANY($4::text[]))
  AND ($8::boolean OR (NOT (j.input ? 'reference_selection') AND NOT (src.unit_revs ? 'cg:materials') AND (j.kind IN ('inspect_image','get_image_selection','export_image') OR NOT (d.unit_revs ? 'cg:materials'))))
  AND ($7::boolean OR NOT (j.expected @> '{"RequiresPositioning":true}'::jsonb))
+ -- Filter only claim candidates. The ordering barrier below must still see
+ -- predecessors the requesting page cannot execute.
+ AND COALESCE(j.expected->'brush_features','[]'::jsonb) <@ to_jsonb(COALESCE($9::text[],ARRAY[]::text[]))
+ AND (j.expected->'brush_features') IS NOT DISTINCT FROM (j.input->'brush_features')
  AND (j.state='queued' OR (j.state='running' AND j.lease_until<=clock_timestamp()))
  AND j.deadline_at>clock_timestamp() AND p.archived_at IS NULL AND d.trashed_at IS NULL
  AND t.state='running' AND t.source_run_id=j.run_id AND t.tool_key=j.kind AND t.canvas_id=j.canvas_id
@@ -48,7 +52,7 @@ func (sc TxAccountScope) ClaimImageJob(ctx context.Context, canvas, doc string, 
  UPDATE creative_image_jobs j SET state='running',session_id=$5,lease_hash=$6,lease_generation=lease_generation+1,
  lease_until=LEAST(deadline_at,clock_timestamp()+interval '30 seconds'),updated_at=clock_timestamp()
  FROM candidate c WHERE j.account_id=$1 AND j.id=c.id
- RETURNING j.id,j.canvas_id,j.document_id,j.kind,j.revision,j.input,j.lease_generation,j.lease_until,j.deadline_at`, sc.AccountID(), canvas, doc, kinds, session, hash, positioning, composite)
+ RETURNING j.id,j.canvas_id,j.document_id,j.kind,j.revision,j.input,j.lease_generation,j.lease_until,j.deadline_at`, sc.AccountID(), canvas, doc, kinds, session, hash, positioning, composite, brushFeatures)
 }
 
 // Like a queued scene job, wake every canvas host for this account. No

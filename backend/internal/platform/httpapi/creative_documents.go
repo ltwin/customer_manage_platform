@@ -86,7 +86,17 @@ func (h *handlers) GetCreativeImagePaintSource(c *gin.Context, id string, p GetC
 		return
 	}
 	setNoStore(c)
-	out, err := creativeimagedoc.ReadPaintSource(c.Request.Context(), scope, id, rev, p.LayerId, face)
+	var features []string
+	if values, ok := c.GetQueryArray("brush_features"); ok {
+		if len(values) != 1 || values[0] == "" || p.BrushFeatures == nil || len(*p.BrushFeatures) == 0 {
+			creativeError(c, creativeops.ErrValidation)
+			return
+		}
+		for _, feature := range *p.BrushFeatures {
+			features = append(features, string(feature))
+		}
+	}
+	out, err := creativeimagedoc.ReadPaintSource(c.Request.Context(), scope, id, rev, p.LayerId, face, features...)
 	if err != nil {
 		creativeError(c, err)
 		return

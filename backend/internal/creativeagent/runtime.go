@@ -58,6 +58,7 @@ func (h *runtimeHandler) selectionTools() bool {
 type runtimeHandler struct {
 	window                 requestWindow
 	preContinuity          bool
+	fineBrush              bool // Tool contract frozen by the registry, independent of the claiming page.
 	toolImages             toolImageHistory
 	focus                  toolFocus
 	toolHint               string

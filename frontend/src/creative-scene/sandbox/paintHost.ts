@@ -1,7 +1,7 @@
 import { sandboxFrame } from './frame.ts'
 import { COMPILE_TIMEOUT_MS, isRecord, SANDBOX_PAGE } from './protocol.ts'
 import {
-  PaintFailure, readPaintReply, validatePaintInput, type PaintInput, type PaintOutput, type PaintRequest,
+  PaintFailure, readPaintReply, validatePaintInput, type PaintInput, type PaintOutput, type PaintRequest, type PaintVersion,
 } from './paintProtocol.ts'
 
 function nonce() {
@@ -10,11 +10,11 @@ function nonce() {
 
 // Never pool a painting frame. Its only reply channel is transferred once,
 // and a late message cannot be attributed to the next render or to geometry.
-export async function compilePainting(input: PaintInput, signal?: AbortSignal): Promise<PaintOutput> {
+export async function compilePainting(input: PaintInput, signal?: AbortSignal, version: PaintVersion = 1): Promise<PaintOutput> {
   signal?.throwIfAborted()
   const snapshot = structuredClone(input)
-  validatePaintInput(snapshot)
-  const request: PaintRequest = { kind: 'paint', version: 1, instance: nonce(), id: nonce(), input: snapshot }
+  validatePaintInput(snapshot, version)
+  const request: PaintRequest = { kind: 'paint', version, instance: nonce(), id: nonce(), input: snapshot }
   const { port1, port2 } = new MessageChannel()
   const timeout = AbortSignal.timeout(COMPILE_TIMEOUT_MS)
   const lifetime = signal ? AbortSignal.any([signal, timeout]) : timeout

@@ -10,6 +10,7 @@ import (
 )
 
 type pageOp struct {
+	Tool          string   `json:"tool"`
 	Op            string   `json:"op"`
 	ID            string   `json:"id"`
 	IDs           []string `json:"ids"`
@@ -58,6 +59,10 @@ var pageFields = map[string]string{
 }
 
 func (o *pageOp) parse(raw json.RawMessage) error {
+	return o.parseForBrush(raw, nil)
+}
+
+func (o *pageOp) parseForBrush(raw json.RawMessage, brushes *pageBrushContext) error {
 	var m map[string]json.RawMessage
 	if creativeops.Decode(raw, &m) != nil || json.Unmarshal(raw, o) != nil {
 		return creativeops.ErrValidation
@@ -73,12 +78,19 @@ func (o *pageOp) parse(raw json.RawMessage) error {
 			return err
 		}
 	}
+	fine := brushes != nil && (o.stroke() || o.Op == "set_context")
 	for k, v := range m {
+		if k == "dynamics" && o.stroke() {
+			if !fine {
+				return layerInputProblem(k, "原有工具环境不支持沿程笔触参数")
+			}
+			continue
+		}
 		if k != "op" && !slices.Contains(strings.Fields(pageFields[o.Op]), k) {
 			return creativeops.ErrValidation
 		}
-		if string(v) == "null" || !pageField(k, v, o.Op) {
-			return invalidPageField(k, v, o.Op)
+		if string(v) == "null" || !pageField(k, v, o.Op, fine) {
+			return invalidPageField(k, v, o.Op, fine)
 		}
 	}
 	if o.Face == "" {
@@ -87,10 +99,13 @@ func (o *pageOp) parse(raw json.RawMessage) error {
 	if !o.required(m) {
 		return creativeops.ErrValidation
 	}
+	if brushes != nil {
+		return brushes.apply(o, raw)
+	}
 	return nil
 }
 
-func invalidPageField(k string, v json.RawMessage, op string) error {
+func invalidPageField(k string, v json.RawMessage, op string, fine bool) error {
 	if (k == "points" || k == "samples") && op != "select" {
 		return layerInputProblem(k, "笔迹需要 1–16384 个有效点。points 只含 x、y，samples 可含 pressure 与非递减的 time")
 	}
@@ -103,8 +118,14 @@ func invalidPageField(k string, v json.RawMessage, op string) error {
 			return &creativeops.FieldError{Err: creativeops.ErrValidation, Op: -1, Path: k + ".size",
 				Reason: "invalid_brush_size", Message: "笔尖直径必须为 1 到 5000 之间的整数像素"}
 		}
+		if fine && params["preset"] != nil && !brushPreset(params["preset"], 2) {
+			return layerInputProblem(k+".preset", "笔尖预设须包含 id（round-soft 或 round-hard）和整数 version 2")
+		}
 		// Paths and hints are fixed. Never echo a model-provided key or value.
 		for _, field := range []string{"opacity", "flow", "spacing", "hardness", "smoothing", "exposure", "pressureSize", "pressureOpacity", "protectTones", "range", "preset"} {
+			if fine && field == "preset" {
+				continue
+			}
 			if value, ok := params[field]; ok && (string(value) == "null" || !brushSetting(field, value)) {
 				return layerInputProblem(k+"."+field, brushFieldHint(field))
 			}
@@ -183,6 +204,9 @@ func (o *pageOp) encode(raw json.RawMessage) (json.RawMessage, error) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, err
 	}
+	if o.Op == "set_context" && o.Tool != "" {
+		m["tool"], _ = json.Marshal(o.Tool)
+	}
 	if o.Op == "select" && o.Shape == "shared" {
 		m["input_id"], _ = json.Marshal(o.Input)
 	}
@@ -208,7 +232,7 @@ func (o *pageOp) encode(raw json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(m)
 }
 
-func pageField(k string, v json.RawMessage, op string) bool {
+func pageField(k string, v json.RawMessage, op string, fine bool) bool {
 	var s string
 	var n float64
 	switch k {
@@ -244,7 +268,7 @@ func pageField(k string, v json.RawMessage, op string) bool {
 	case "dx", "dy", "rotation_deg":
 		return json.Unmarshal(v, &n) == nil && math.Abs(n) <= 200000
 	case "settings", "brush":
-		return validPageSettings(v, k == "brush" || slices.Contains([]string{"brush", "erase", "dodge", "burn"}, op))
+		return validPageSettings(v, k == "brush" || slices.Contains([]string{"brush", "erase", "dodge", "burn"}, op), fine)
 	case "viewport":
 		var view struct{ PanX, PanY, Zoom *float64 }
 		return decodeFields(v, &view) == nil && view.PanX != nil && view.PanY != nil && view.Zoom != nil && between(*view.Zoom, 0.001, 16)
@@ -286,12 +310,18 @@ func validPoint(v json.RawMessage, samples bool, last *float64) bool {
 	return p.Pressure == nil || between(*p.Pressure, 0, 1)
 }
 
-func validPageSettings(raw json.RawMessage, brush bool) bool {
+func validPageSettings(raw json.RawMessage, brush, fine bool) bool {
 	var m map[string]json.RawMessage
 	if decodeFields(raw, &m) != nil {
 		return false
 	}
 	for k, v := range m {
+		if fine && k == "preset" {
+			if !brushPreset(v, 2) {
+				return false
+			}
+			continue
+		}
 		if brush && !brushSetting(k, v) || !brush && !fillSetting(k, v) {
 			return false
 		}
@@ -316,13 +346,24 @@ func brushSetting(k string, v json.RawMessage) bool {
 	case "range":
 		return json.Unmarshal(v, &s) == nil && slices.Contains([]string{"highlights", "midtones", "shadows"}, s)
 	case "preset":
-		var p struct {
-			ID      string
-			Version int
-		}
-		return decodeFields(v, &p) == nil && p.Version == 1 && (p.ID == "round-soft" || p.ID == "round-hard")
+		return brushPreset(v, 1)
 	}
 	return false
+}
+
+func brushPreset(raw json.RawMessage, version int) bool {
+	var p struct {
+		ID      string
+		Version int
+	}
+	if decodeFields(raw, &p) != nil || p.Version != version || p.ID != "round-soft" && p.ID != "round-hard" {
+		return false
+	}
+	if version == 1 {
+		return true
+	}
+	var fields map[string]json.RawMessage
+	return json.Unmarshal(raw, &fields) == nil && len(fields) == 2 && fields["id"] != nil && fields["version"] != nil
 }
 
 func fillSetting(k string, v json.RawMessage) bool {
@@ -331,7 +372,7 @@ func fillSetting(k string, v json.RawMessage) bool {
 	var s string
 	switch k {
 	case "opacity", "foreground", "background":
-		return pageField(k, v, "fill")
+		return pageField(k, v, "fill", false)
 	case "tolerance":
 		return json.Unmarshal(v, &n) == nil && n >= 0 && n <= 255
 	case "reverse", "dither", "contiguous":
@@ -410,4 +451,135 @@ func (c *agentCompiler) validateSample(o *pageOp) error {
 		return c.checkAllReadable()
 	}
 	return nil
+}
+
+// Mirror only the tool defaults needed to validate a trajectory. The renderer
+// still owns the complete brush settings and resolves every point in order.
+type pageBrushLimits struct {
+	Size, Opacity int
+	Preset        struct{ Version int }
+}
+
+type pageBrushContext struct {
+	tool     string
+	limits   map[string]pageBrushLimits
+	required bool
+	points   int
+}
+
+func newPageBrushContext() *pageBrushContext {
+	return &pageBrushContext{limits: map[string]pageBrushLimits{
+		"brush": {Size: 160, Opacity: 100}, "eraser": {Size: 80, Opacity: 100},
+	}}
+}
+
+func (b *pageBrushContext) apply(o *pageOp, raw json.RawMessage) error {
+	switch o.Op {
+	case "set_context":
+		if o.Tool != "" {
+			b.tool = o.Tool
+		}
+	case "erase":
+		b.tool = "eraser"
+	case "brush", "burn", "dodge":
+		b.tool = o.Op
+	default:
+		return nil
+	}
+	var args struct {
+		Brush, Settings, Dynamics json.RawMessage
+		Points, Samples           []json.RawMessage
+	}
+	if json.Unmarshal(raw, &args) != nil {
+		return creativeops.ErrValidation
+	}
+	settings := args.Settings
+	if o.Op == "set_context" {
+		if args.Brush == nil {
+			return nil
+		}
+		// Persist the resolved tool when a context change relies on a preceding
+		// stroke. Strokes themselves are never replayed into a later job.
+		o.Tool = b.tool
+		settings = args.Brush
+	}
+	limits := b.limits[b.tool]
+	if settings != nil {
+		if json.Unmarshal(settings, &limits) != nil {
+			return creativeops.ErrValidation
+		}
+		b.limits[b.tool] = limits
+	}
+	if limits.Preset.Version == 2 && b.tool != "eraser" && b.tool != "brush" {
+		return layerInputProblem("brush.preset", "精细圆笔可用于画笔或橡皮，请选择 brush 或 eraser")
+	}
+	b.required = b.required || o.stroke() || limits.Preset.Version == 2
+	if !o.stroke() {
+		return nil
+	}
+	field := "points"
+	if args.Samples != nil {
+		field = "samples"
+	}
+	if err := b.count(field, len(args.Points)+len(args.Samples)); err != nil {
+		return err
+	}
+	if args.Dynamics == nil {
+		return nil
+	}
+	return b.checkDynamics(args.Dynamics, limits)
+}
+
+func (b *pageBrushContext) count(field string, n int) error {
+	b.points += n
+	if b.points > 65536 {
+		return layerInputProblem(field, "本批路径与轨迹合计超过 65536 点，请从此项起拆分")
+	}
+	return nil
+}
+
+func (b *pageBrushContext) checkDynamics(raw json.RawMessage, limits pageBrushLimits) error {
+	var values map[string]json.RawMessage
+	if json.Unmarshal(raw, &values) != nil || values == nil {
+		return layerInputProblem("dynamics", "沿程笔触参数须为对象")
+	}
+	for k, v := range values {
+		switch k {
+		case "min_width_px", "start_px", "end_px":
+			var n float64
+			if string(v) == "null" || json.Unmarshal(v, &n) != nil || n < 0 || k == "min_width_px" && n > float64(limits.Size) {
+				return layerInputProblem("dynamics."+k, "长度应为非负像素数，最小笔径不得超过当前直径")
+			}
+		case "width", "opacity":
+			maximum := float64(MaxBrushDiameter)
+			if k == "opacity" {
+				maximum = float64(limits.Opacity) / 100
+			}
+			count, ok := validBrushTrack(v, maximum)
+			if !ok {
+				return layerInputProblem("dynamics."+k, "请提供非空 [行程比例,值] 列表。比例在 0–1 内严格递增，宽度为 0–5000 像素，不透明度在 0–1 内且不超过本笔上限")
+			}
+			if err := b.count("dynamics."+k, count); err != nil {
+				return err
+			}
+		default:
+			return layerInputProblem("dynamics", "沿程笔触参数含未知字段。压感开关请使用 settings.pressureSize 和 settings.pressureOpacity")
+		}
+	}
+	return nil
+}
+
+func validBrushTrack(raw json.RawMessage, maximum float64) (int, bool) {
+	var track [][]*float64
+	if json.Unmarshal(raw, &track) != nil || len(track) == 0 {
+		return 0, false
+	}
+	previous := -1.0
+	for _, pair := range track {
+		if len(pair) != 2 || pair[0] == nil || pair[1] == nil || !between(*pair[0], 0, 1) || *pair[0] <= previous || !between(*pair[1], 0, maximum) {
+			return 0, false
+		}
+		previous = *pair[0]
+	}
+	return len(track), true
 }

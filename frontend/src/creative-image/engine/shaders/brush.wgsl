@@ -241,3 +241,122 @@ fn packFootprint(@builtin(global_invocation_id) id: vec3u) {
   }
   footprint[word] = bits;
 }
+
+// v2. Project the pixel square onto the stroke normal. Its area below
+// a line is a trapezoid CDF. Subtract both sides so a half-pixel strand
+// does not become a full pixel, even exactly through a pixel centre.
+fn areaBelow(x: f32, axes: vec2f) -> f32 {
+  let a = max(axes.x, axes.y);
+  let b = min(axes.x, axes.y);
+  let t = max(0.0, (a + b) * 0.5 - abs(x));
+  var c = (t - b * 0.5) / a;
+  if (t < b) { c = t * t / (2.0 * a * b); }
+  return select(c, 1.0 - c, x > 0.0);
+}
+
+fn band(d: f32, radius: f32, axes: vec2f) -> f32 {
+  return clamp(areaBelow(d + radius, axes) - areaBelow(d - radius, axes), 0.0, 1.0);
+}
+
+fn fineWeight(d: f32, radius: f32, axes: vec2f) -> f32 {
+  let core = p.hardness * radius;
+  if (d >= radius + 0.71 || radius <= 0.0) { return 0.0; }
+  if (d <= core - 0.71) { return 1.0; }
+  if (p.hardness == 1.0) { return band(d, radius, axes); }
+  if (radius - core > 8.0) { return 1.0 - smoothstep(core, radius, d); }
+  var result = 0.0;
+  for (var j = 0u; j < 8u; j++) {
+    let t = f32(j) / 8.0;
+    let delta = smoothstep(0.0, 1.0, t + 0.125) - smoothstep(0.0, 1.0, t);
+    result += delta * band(d, mix(core, radius, t + 0.0625), axes);
+  }
+  return result;
+}
+
+// End caps and isolated taps have curvature in both dimensions.
+fn capWeight(delta: vec2f, radius: f32) -> f32 {
+  let d = length(delta);
+  if (d > radius + 0.71 || radius <= 0.0) { return 0.0; }
+  // At the centre a radial normal is undefined. Use the same area
+  // samples as a small tap there, including for soft pressure dots.
+  if (radius >= 1.5 && d > 1e-6) { return fineWeight(d, radius, abs(delta) / d); }
+  var coverage = 0.0;
+  for (var j = 0u; j < 64u; j++) {
+    let r = length(delta + (vec2f(f32(j % 8u), f32(j / 8u)) + 0.5) / 8.0 - 0.5);
+    if (r < radius) {
+      if (p.hardness == 1.0) { coverage += 1.0; }
+      else { coverage += 1.0 - smoothstep(p.hardness * radius, radius, r); }
+    }
+  }
+  return coverage / 64.0;
+}
+
+// Each item has two endpoints (xy, full width before taper, opacity)
+// and the two envelope values. Preserve the product of pressure and
+// taper inside a segment, including zero width at BOTH ends.
+fn deposit(pos: vec2f, j: u32, before: f32) -> f32 {
+  let first = p.points[j];
+  let last = p.points[j+1u];
+  let taper = p.points[j+2u].xy;
+  let arc = p.points[j+2u].zw; // distance before/after this interval
+  let firstCap = arc.x == 0.0;
+  let next = p.points[j+3u].xy;
+  let v = last.xy - first.xy;
+  let relative = pos - first.xy;
+  let ext = 0.71 + 0.5 * max(first.z, last.z);
+  if (any(abs(relative - v*0.5) > abs(v)*0.5 + ext)) { return before; }
+  let len = length(v);
+  let axis = v / max(1e-6, len);
+  let along = dot(relative, axis);
+  // Only the outside wedge of a turn needs a round join. A full disc
+  // on an interior station would paint past a short taper or opacity cut.
+  if (along < 0.0 && !firstCap) { return before; }
+  // Give an exact shared station to the following segment only.
+  if (arc.y > 0.0 && dot(pos - last.xy, v) >= 0.0 && dot(pos - last.xy, next) >= 0.0) { return before; }
+  let t = clamp(along / max(1e-6, len), 0.0, 1.0);
+  let profile = mix(first.zw, last.zw, t);
+  let radius = 0.5 * mix(min(profile.x, p.padding.x), profile.x, mix(taper.x, taper.y, t));
+  if (radius <= 0.0 || profile.y <= before || p.flow == 0.0) { return before; }
+  var weightAtPixel: f32;
+  if (along < 0.0 || along > len || len < 1e-6) {
+    weightAtPixel = capWeight(relative - t*v, radius);
+  } else {
+    let normal = vec2f(-axis.y, axis.x);
+    weightAtPixel = fineWeight(abs(dot(relative, normal)), radius, abs(normal));
+  }
+  let desired = profile.y * weightAtPixel;
+  if (desired <= before) { return before; }
+  // Full flow is a union. At lower flow use the length under the tip,
+  // preserving density when one straight run arrives in several packets.
+  if (p.flow == 1.0) { return desired; }
+  var density = 1.0;
+  if (len > 0.0) {
+    let half = max(radius, 0.5);
+    // Integrate along the stroke, not just the current event interval.
+    // The geometric clip above already assigns each projection to a segment.
+    let travel = max(0.0, min(half, len - along + arc.y) + min(half, along + arc.x));
+    density = travel / (2.0 * half * p.spacing);
+  }
+  return before + (desired - before) * (1.0 - pow(1.0 - p.flow, density));
+}
+
+@compute @workgroup_size(8, 8)
+fn paintFine(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= tile.extent)) { return; }
+  let pixel = tile.offset + id.xy;
+  let i = pixel.y * textureDimensions(source).x + pixel.x;
+  let mask = textureLoad(selection, pixel, 0).r;
+  if (mask == 0.0) { return; }
+  let pos = vec2f(tile.origin + vec2i(pixel)) + 0.5;
+  var a = amount[i];
+  let before = a;
+  for (var j = 0u; j < p.count && a < 1.0; j += 4u) {
+    a = deposit(pos, j, a);
+  }
+  if (a == before && !enabled(128u)) { return; }
+  if (!enabled(PREDICT)) { amount[i] = a; }
+  let src = textureLoad(source, pixel, 0);
+  var result = src;
+  if (a > 0.0) { result = shade(src, min(a, p.opacity) * mask); }
+  textureStore(output, pixel, result);
+}

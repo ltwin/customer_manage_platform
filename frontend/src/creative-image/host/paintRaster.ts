@@ -1,9 +1,10 @@
+import { type PaintBudget, strokeBounds } from '../../creative-scene/sandbox/paintBudget.ts'
 import type { PaintBrush, PaintOp, PaintOutput } from '../../creative-scene/sandbox/paintProtocol.ts'
 import type { ImageLayer, ImageManifest } from '../api.ts'
-import { BrushEngine } from '../engine/brush.ts'
+import { BrushEngine, type BrushOptions } from '../engine/brush.ts'
 import type { ImageCompositor, TileColoring } from '../engine/compositor.ts'
 import { intersectRect, type IntRect, unionRect } from '../engine/geometry.ts'
-import { defaultBrush } from '../state/brush.ts'
+import { defaultBrush, finePasses, maxBrushWidth, type BrushPoint } from '../state/brush.ts'
 import { defaultFill, paintFace } from '../state/fill.ts'
 import type { MaskSelectionTile, Selection, SelectSize } from '../state/selection.ts'
 import { mixPixelCoverage } from '../workers/pixelResolution.ts'
@@ -20,11 +21,12 @@ export type PaintSurface = {
   canvas: SelectSize
   selection: Selection | null
   brushes: PaintBrush[]
+  budget?: PaintBudget
 }
 
 export function outputs(result: PaintOutput) {
-  if (!Array.isArray(result)) return result.layers
-  return [{ key: 'default', name: '代码绘画', blend: 'normal', opacity: 1, ops: result, mask: undefined }]
+  if (!Array.isArray(result)) return result.layers.map((layer, i) => ({ ...layer, prefix: 'layers[' + i + '].' }))
+  return [{ prefix: '', key: 'default', name: '代码绘画', blend: 'normal', opacity: 1, ops: result, mask: undefined }]
 }
 
 export function blankLayer(id: string): ImageLayer {
@@ -55,7 +57,10 @@ function hex(rgb: number) {
   return '#' + rgb.toString(16).padStart(6, '0')
 }
 
-function plan(r: PaintSurface, op: PaintOp) {
+type Stroke = { options: BrushOptions; points: BrushPoint[] }
+type Step = { bounds: IntRect } & (Stroke | { apply: (tile: TileColoring) => Promise<Uint8Array> })
+
+function plan(r: PaintSurface, op: PaintOp, mask: boolean, lockAlpha: boolean): Step {
   if (op.op !== 'stroke') {
     const fill = op.op === 'fill' ? { color: hex(op.color) } : {
       gradient: {
@@ -69,35 +74,30 @@ function plan(r: PaintSurface, op: PaintOp) {
   }
   const tip = r.brushes.find(b => b.id === op.brush)
   check(tip)
-  const settings = { ...defaultBrush('brush'), size: 2 * op.radius, opacity: op.opacity * 100,
-    pressureOpacity: true, spacing: tip.spacing, hardness: tip.hardness,
-    preset: { id: 'round-' + tip.id, version: tip.version } }
-  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity
-  const points = op.points.map(([x, y, pressure]) => {
-    left = Math.min(left, Math.floor(x - op.radius - 1))
-    top = Math.min(top, Math.floor(y - op.radius - 1))
-    right = Math.max(right, Math.ceil(x + op.radius + 1))
-    bottom = Math.max(bottom, Math.ceil(y + op.radius + 1))
-    return { x, y, pressure }
-  })
+  const fine = 'width_px' in op
+  const dynamics = fine ? op.dynamics : undefined
+  const settings = {
+    ...defaultBrush('brush'), size: fine ? op.width_px : 2 * op.radius, opacity: op.opacity * 100,
+    flow: fine ? (op.flow ?? 1) * 100 : 100, spacing: tip.spacing, hardness: tip.hardness,
+    pressureSize: dynamics?.pressure_size ?? false, pressureOpacity: fine ? dynamics?.pressure_opacity ?? false : true,
+    // A v2 program may mix diameter and radius instructions. Radius always
+    // means v1, including the original pressure-only opacity channel.
+    preset: { id: 'round-' + tip.id, version: fine ? 2 : 1 }, dynamics,
+  }
+  const points = op.points.map(([x, y, pressure = 1]) => ({ x, y, pressure }))
   return {
-    bounds: { x: left, y: top, width: right - left, height: bottom - top },
-    apply: async (tile: TileColoring, engine: () => BrushEngine) => {
-      const stroke = engine().start({ tool: 'brush', settings, color: hex(op.color), mask: tile.mask, lockAlpha: tile.lockAlpha })
-      try {
-        // Each cell replays the same path, preserving phase across tile edges.
-        stroke.addTile('cell', tile)
-        stroke.draw(points, true)
-        return await stroke.read('cell')
-      } finally { stroke.dispose() }
-    },
+    bounds: strokeBounds(points, maxBrushWidth(settings)),
+    options: { tool: 'brush', settings, color: hex(op.color), mask, lockAlpha },
+    points,
   }
 }
 
 // Render directly into a single staged face. No per-op manifests, tickets,
 // uploads, history or repeated application of a feathered selection.
-export async function paintRaster(r: PaintSurface, layer: ImageLayer, mask: boolean, ops: PaintOp[], clipBase?: SelectSize) {
-  const steps = ops.filter(op => op.opacity > 0).map(op => plan(r, op))
+export async function paintRaster(r: PaintSurface, layer: ImageLayer, mask: boolean, ops: PaintOp[], prefix: string, clipBase?: SelectSize) {
+  const lockAlpha = !mask && !!layer.locked_transparency
+  const steps = ops.flatMap((op, i) => op.opacity > 0
+    ? [{ ...plan(r, op, mask, lockAlpha), path: prefix + (mask ? 'mask.' : '') + 'ops[' + i + ']' }] : [])
   const footprint = steps.reduce<IntRect | null>((box, step) => unionRect(box, step.bounds), null)
   if (!footprint && !clipBase) return null
   let engine: BrushEngine | undefined
@@ -105,11 +105,32 @@ export async function paintRaster(r: PaintSurface, layer: ImageLayer, mask: bool
   const colorTile = async (tile: TileColoring) => {
     const coverage = new Uint8Array(tile.coverage.length).fill(255)
     let pixels = tile.pixels
+    const strokes: Stroke[] = []
+    const flush = async () => {
+      if (!strokes.length) return
+      pixels = await brush().batch({ ...tile, coverage, pixels }, strokes, r.ready)
+      strokes.length = 0
+    }
+    let counted = false
     for (const step of steps) {
       if (!intersectRect(step.bounds, tile)) continue
-      await r.ready()
-      pixels = await step.apply({ ...tile, coverage, pixels }, brush)
+      // A shifted base grid can visit more blocks than the document-space
+      // preflight. Enforce the same ceiling on the actual grid independently.
+      const passes = 'options' in step && step.options.settings.preset?.version === 2
+        ? finePasses(step.points.length, step.options.settings.dynamics) : 1
+      r.budget?.visit(passes, step.path)
+      if (!counted) {
+        r.budget?.reserve(tile.pixels.byteLength, step.path)
+        counted = true
+      }
+      if ('apply' in step) {
+        // Fill and gradient read the preceding strokes' exact RGBA8 result.
+        await flush()
+        await r.ready()
+        pixels = await step.apply({ ...tile, coverage, pixels })
+      } else strokes.push(step)
     }
+    await flush()
     if (pixels === tile.pixels || tile.coverage.every(value => value === 255)) return pixels
     const mixed = tile.pixels.slice()
     const stride = tile.mask ? 1 : 4

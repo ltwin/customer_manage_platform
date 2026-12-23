@@ -1105,13 +1105,13 @@ func (e CreativeAgentSkillManifestV1ManifestSchemaVersion) Valid() bool {
 
 // Defines values for CreativeAgentSkillManifestV2ManifestSchemaVersion.
 const (
-	N2 CreativeAgentSkillManifestV2ManifestSchemaVersion = 2
+	CreativeAgentSkillManifestV2ManifestSchemaVersionN2 CreativeAgentSkillManifestV2ManifestSchemaVersion = 2
 )
 
 // Valid indicates whether the value is a known member of the CreativeAgentSkillManifestV2ManifestSchemaVersion enum.
 func (e CreativeAgentSkillManifestV2ManifestSchemaVersion) Valid() bool {
 	switch e {
-	case N2:
+	case CreativeAgentSkillManifestV2ManifestSchemaVersionN2:
 		return true
 	default:
 		return false
@@ -2567,6 +2567,27 @@ func (e CreativeImagePaintDetailLayoutCoordinateSpace) Valid() bool {
 	case CreativeImagePaintDetailLayoutCoordinateSpaceNormalized:
 		return true
 	case CreativeImagePaintDetailLayoutCoordinateSpacePixel:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImagePaintDetailVersion.
+const (
+	CreativeImagePaintDetailVersionN1 CreativeImagePaintDetailVersion = 1
+	CreativeImagePaintDetailVersionN2 CreativeImagePaintDetailVersion = 2
+	CreativeImagePaintDetailVersionN3 CreativeImagePaintDetailVersion = 3
+)
+
+// Valid indicates whether the value is a known member of the CreativeImagePaintDetailVersion enum.
+func (e CreativeImagePaintDetailVersion) Valid() bool {
+	switch e {
+	case CreativeImagePaintDetailVersionN1:
+		return true
+	case CreativeImagePaintDetailVersionN2:
+		return true
+	case CreativeImagePaintDetailVersionN3:
 		return true
 	default:
 		return false
@@ -4979,6 +5000,21 @@ func (e FeedbackCreateResultV1TargetKind) Valid() bool {
 	case FeedbackCreateResultV1TargetKindPlan:
 		return true
 	case FeedbackCreateResultV1TargetKindShot:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImageBrushFeature.
+const (
+	FineV1 ImageBrushFeature = "fine-v1"
+)
+
+// Valid indicates whether the value is a known member of the ImageBrushFeature enum.
+func (e ImageBrushFeature) Valid() bool {
+	switch e {
+	case FineV1:
 		return true
 	default:
 		return false
@@ -9517,7 +9553,10 @@ type CreativeImagePaintDetail struct {
 		X              int                  `json:"x"`
 		Y              int                  `json:"y"`
 	} `json:"base"`
-	Brushes []struct {
+
+	// BrushFeatures 仅第 3 版必有，由服务端在首次绘画时固定。
+	BrushFeatures *[]ImageBrushFeature `json:"brush_features,omitempty"`
+	Brushes       []struct {
 		Hardness int                               `json:"hardness"`
 		Id       CreativeImagePaintDetailBrushesId `json:"id"`
 		Spacing  int                               `json:"spacing"`
@@ -9555,7 +9594,9 @@ type CreativeImagePaintDetail struct {
 	} `json:"params_schema"`
 	RngVersion int   `json:"rng_version"`
 	Seed       int64 `json:"seed"`
-	Version    int   `json:"version"`
+
+	// Version 1 为画幅像素，2 含定位，3 使用精细笔触且定位可选
+	Version CreativeImagePaintDetailVersion `json:"version"`
 }
 
 // CreativeImagePaintDetailBrushesId defines model for CreativeImagePaintDetail.Brushes.Id.
@@ -9566,6 +9607,9 @@ type CreativeImagePaintDetailFace string
 
 // CreativeImagePaintDetailLayoutCoordinateSpace defines model for CreativeImagePaintDetail.Layout.CoordinateSpace.
 type CreativeImagePaintDetailLayoutCoordinateSpace string
+
+// CreativeImagePaintDetailVersion 1 为画幅像素，2 含定位，3 使用精细笔触且定位可选
+type CreativeImagePaintDetailVersion int
 
 // CreativeImagePaintSource defines model for CreativeImagePaintSource.
 type CreativeImagePaintSource struct {
@@ -12601,29 +12645,47 @@ type HealthTiers struct {
 	SleepingRatio float32 `json:"sleeping_ratio"`
 }
 
+// ImageBrushFeature defines model for ImageBrushFeature.
+type ImageBrushFeature string
+
 // ImageJob defines model for ImageJob.
 type ImageJob struct {
 	// CanvasId 服务端冻结的任务原画布
-	CanvasId   string                 `json:"canvas_id"`
-	DeadlineAt time.Time              `json:"deadline_at"`
-	DocumentId string                 `json:"document_id"`
-	Generation int64                  `json:"generation"`
-	Id         string                 `json:"id"`
-	Input      map[string]interface{} `json:"input"`
-	Kind       ImageJobKind           `json:"kind"`
-	LeaseToken string                 `json:"lease_token"`
-	LeaseUntil time.Time              `json:"lease_until"`
+	CanvasId   string         `json:"canvas_id"`
+	DeadlineAt time.Time      `json:"deadline_at"`
+	DocumentId string         `json:"document_id"`
+	Generation int64          `json:"generation"`
+	Id         string         `json:"id"`
+	Input      ImageJob_Input `json:"input"`
+	Kind       ImageJobKind   `json:"kind"`
+	LeaseToken string         `json:"lease_token"`
+	LeaseUntil time.Time      `json:"lease_until"`
 
 	// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 	Revision CreativeRevision `json:"revision"`
 }
 
+// ImageJob_Input defines model for ImageJob.Input.
+type ImageJob_Input struct {
+	// BrushFeatures 本任务执行必需的全部笔触能力。旧任务省略。
+	BrushFeatures *[]ImageBrushFeature `json:"brush_features,omitempty"`
+
+	// StrokeGroups 仅直接编辑有分组时返回，按 operations 零基闭区间有序排列，组之间不能重叠。
+	StrokeGroups *[]struct {
+		First int `json:"first"`
+		Last  int `json:"last"`
+	} `json:"stroke_groups,omitempty"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
 // ImageJobClaim scope=account 与旧版 canvas_id 二选一。账号范围优先打开的文档，其他任务按入队顺序领取，执行使用响应中的原画布。
 type ImageJobClaim struct {
-	CanvasId    *string                  `json:"canvas_id,omitempty"`
-	DocumentId  *string                  `json:"document_id,omitempty"`
-	ImageRender ImageJobClaimImageRender `json:"image_render"`
-	Kinds       []ImageJobKind           `json:"kinds"`
+	// BrushFeatures 页面已支持的笔触能力。缺省或空数组仅可领取无笔触能力要求的任务。
+	BrushFeatures *[]ImageBrushFeature     `json:"brush_features,omitempty"`
+	CanvasId      *string                  `json:"canvas_id,omitempty"`
+	DocumentId    *string                  `json:"document_id,omitempty"`
+	ImageRender   ImageJobClaimImageRender `json:"image_render"`
+	Kinds         []ImageJobKind           `json:"kinds"`
 
 	// Positioning 支持绘画锚点与比例定位、刻度回看及原始测量
 	Positioning *bool `json:"positioning,omitempty"`
@@ -14214,7 +14276,10 @@ type GetCreativeImagePaintSourceParams struct {
 	Revision    string                                       `form:"revision" json:"revision"`
 	LayerId     string                                       `form:"layer_id" json:"layer_id"`
 	ImageRender GetCreativeImagePaintSourceParamsImageRender `form:"image_render" json:"image_render"`
-	Face        *GetCreativeImagePaintSourceParamsFace       `form:"face,omitempty" json:"face,omitempty"`
+
+	// BrushFeatures 逗号分隔的页面执行能力，省略时仅可读取旧版来源。
+	BrushFeatures *[]ImageBrushFeature                   `form:"brush_features,omitempty" json:"brush_features,omitempty"`
+	Face          *GetCreativeImagePaintSourceParamsFace `form:"face,omitempty" json:"face,omitempty"`
 }
 
 // GetCreativeImagePaintSourceParamsImageRender defines parameters for GetCreativeImagePaintSource.
@@ -15288,6 +15353,89 @@ func (a CreativeNodeVersion_GenerationProvenance) MarshalJSON() ([]byte, error) 
 		object["characters"], err = json.Marshal(a.Characters)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'characters': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// Getter for additional properties for ImageJob_Input. Returns the specified
+// element and whether it was found
+func (a ImageJob_Input) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for ImageJob_Input
+func (a *ImageJob_Input) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for ImageJob_Input to handle AdditionalProperties
+func (a *ImageJob_Input) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["brush_features"]; found {
+		err = json.Unmarshal(raw, &a.BrushFeatures)
+		if err != nil {
+			return fmt.Errorf("error reading 'brush_features': %w", err)
+		}
+		delete(object, "brush_features")
+	}
+
+	if raw, found := object["stroke_groups"]; found {
+		err = json.Unmarshal(raw, &a.StrokeGroups)
+		if err != nil {
+			return fmt.Errorf("error reading 'stroke_groups': %w", err)
+		}
+		delete(object, "stroke_groups")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for ImageJob_Input to handle AdditionalProperties
+func (a ImageJob_Input) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.BrushFeatures != nil {
+		object["brush_features"], err = json.Marshal(a.BrushFeatures)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'brush_features': %w", err)
+		}
+	}
+
+	if a.StrokeGroups != nil {
+		object["stroke_groups"], err = json.Marshal(a.StrokeGroups)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'stroke_groups': %w", err)
 		}
 	}
 
@@ -23128,6 +23276,14 @@ func (siw *ServerInterfaceWrapper) GetCreativeImagePaintSource(c *gin.Context) {
 	err = runtime.BindQueryParameterWithOptions("form", true, true, "image_render", c.Request.URL.Query(), &params.ImageRender, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter image_render: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "brush_features" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "brush_features", c.Request.URL.Query(), &params.BrushFeatures, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter brush_features: %w", err), http.StatusBadRequest)
 		return
 	}
 

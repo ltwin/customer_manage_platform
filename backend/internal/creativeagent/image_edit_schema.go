@@ -134,3 +134,28 @@ func describeAdjustmentPatch(a *schema.ParameterInfo) {
 	settings["tint"].Desc = "色调整数。black_white 的布尔 tint 改用 settings_json"
 	settings["rgb"].Desc = "色阶数组。曲线各通道的二维数组改用 settings_json"
 }
+
+func describeFineOperation(fields imageFields) {
+	track := func(value string) *schema.ParameterInfo {
+		list := imageList(imageList(&schema.ParameterInfo{Type: schema.Number}))
+		list.Desc = "非空 [行程比例,值] 数组，比例 0 到 1 严格递增。" + value
+		return list
+	}
+	fields["dynamics"] = imageObject(imageFields{
+		"start_px":     {Type: schema.Number, Desc: "起笔长度，非负像素，默认 0"},
+		"end_px":       {Type: schema.Number, Desc: "收笔长度，非负像素，默认 0"},
+		"min_width_px": {Type: schema.Number, Desc: "最小笔径，0 至本笔直径，默认 0"},
+		"width":        track("全宽 0 到 5000 像素，覆盖该通道压感"),
+		"opacity":      track("不透明度 0 到 1，不得超过本笔上限，覆盖该通道压感"),
+	})
+	fields["dynamics"].Desc = "仅 brush 或 erase，本笔有效。压感开关用 settings.pressureSize 和 settings.pressureOpacity"
+	for _, k := range []string{"brush", "settings"} {
+		params := fields[k].SubParams
+		params["preset"].SubParams["version"].Desc = "精细圆笔填整数 2"
+		params["flow"].Desc = "画笔流量，整数百分比 0 到 100"
+	}
+	fields["points"].Desc = "画擦必选 points 或 samples 之一，1 至 16384 点，直线给两点"
+	sample := fields["samples"].ElemInfo.SubParams
+	sample["pressure"].Desc = "0 到 1，省略为 1，显式 0 生效"
+	sample["time"].Desc = "时间非递减"
+}

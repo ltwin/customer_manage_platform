@@ -1226,6 +1226,12 @@ paths:
       - {in: query, name: revision, required: true, schema: {type: string, pattern: '^[1-9][0-9]*$'}}
       - {in: query, name: layer_id, required: true, schema: {type: string}}
       - {in: query, name: image_render, required: true, schema: {type: string, enum: [paint-v1, composite-v1]}}
+      - in: query
+        name: brush_features
+        style: form
+        explode: false
+        description: 逗号分隔的页面执行能力，省略时仅可读取旧版来源。
+        schema: {type: array, minItems: 1, uniqueItems: true, items: {$ref: '#/components/schemas/ImageBrushFeature'}}
       - {in: query, name: face, schema: {type: string, enum: [image, mask]}}
       responses:
         '200':
@@ -1234,7 +1240,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/CreativeImagePaintDetail'}
         default:
-          description: 无权读取或持有关系不匹配返回 404
+          description: 无权读取或持有关系不匹配返回 404，页面缺少来源所需能力返回 426 image_reader_upgrade
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorEnvelope'}
@@ -16891,7 +16897,13 @@ components:
       additionalProperties: false
       required: [version, rng_version, code, seed, params, params_schema, initial_params, brushes, canvas, base, clean, face, output_group_id, output_key, outputs]
       properties:
-        version: {type: integer}
+        version: {type: integer, enum: [1, 2, 3], description: 1 为画幅像素，2 含定位，3 使用精细笔触且定位可选}
+        brush_features:
+          description: 仅第 3 版必有，由服务端在首次绘画时固定。
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/ImageBrushFeature'}
         rng_version: {type: integer}
         layout:
           type: object
@@ -17584,6 +17596,9 @@ components:
     ImageJobKind:
       type: string
       enum: [edit_image_doc, transform_image_layer, inspect_image, get_image_selection, export_image, paint_image, refresh_preview]
+    ImageBrushFeature:
+      type: string
+      enum: [fine-v1]
     ImageJobClaim:
       type: object
       additionalProperties: false
@@ -17601,6 +17616,11 @@ components:
         kinds: {type: array, minItems: 1, uniqueItems: true, items: {$ref: '#/components/schemas/ImageJobKind'}}
         image_render: {type: string, enum: [paint-v1, composite-v1]}
         positioning: {type: boolean, description: 支持绘画锚点与比例定位、刻度回看及原始测量}
+        brush_features:
+          description: 页面已支持的笔触能力。缺省或空数组仅可领取无笔触能力要求的任务。
+          type: array
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/ImageBrushFeature'}
     ImageJob:
       type: object
       additionalProperties: false
@@ -17611,7 +17631,28 @@ components:
         kind: {$ref: '#/components/schemas/ImageJobKind'}
         document_id: {type: string}
         revision: {$ref: '#/components/schemas/CreativeRevision'}
-        input: {type: object, additionalProperties: true}
+        input:
+          type: object
+          additionalProperties: true
+          properties:
+            brush_features:
+              description: 本任务执行必需的全部笔触能力。旧任务省略。
+              type: array
+              minItems: 1
+              uniqueItems: true
+              items: {$ref: '#/components/schemas/ImageBrushFeature'}
+            stroke_groups:
+              description: 仅直接编辑有分组时返回，按 operations 零基闭区间有序排列，组之间不能重叠。
+              type: array
+              minItems: 1
+              maxItems: 32
+              items:
+                type: object
+                additionalProperties: false
+                required: [first, last]
+                properties:
+                  first: {type: integer, minimum: 0, maximum: 63}
+                  last: {type: integer, minimum: 0, maximum: 63}
         generation: {type: integer, format: int64, minimum: 1}
         lease_token: {type: string}
         lease_until: {type: string, format: date-time}

@@ -1,6 +1,6 @@
 {
   "uid": "d8bfb4ee-30cb-4c1d-8825-d5d0b15ab1d5",
-  "revision": 3,
+  "revision": 4,
   "id": "brush-precision",
   "kind": "feature",
   "assurance": "governed",
@@ -30,9 +30,9 @@
       "data:版本化的绘画来源"
     ]
   },
-  "state": "approved",
+  "state": "in-progress",
   "createdAt": "2026-12-23T10:01:59.720Z",
-  "updatedAt": "2026-12-23T10:15:19.446Z",
+  "updatedAt": "2026-12-23T10:16:40.163Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -56,8 +56,19 @@
   },
   "approvalHistory": [],
   "revisions": [],
+  "baseline": {
+    "commit": "b2e4b0fb34dd453120b26cfd548e19a67d1b4302",
+    "at": "2026-12-23T10:16:37.895Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "8863e73dfaa0cd7af5fed0df7a12cb5cb9cde11cf88896d5bc5538b015518721"
+    },
+    "preExisting": [
+      ".lti/snapshots/8863e73dfaa0cd7af5fed0df7a12cb5cb9cde11cf88896d5bc5538b015518721.json"
+    ]
+  },
   "verify": [],
   "checkRuns": [],
   "type": "feature",
-  "stage": "define"
+  "stage": "develop"
 }
