@@ -1,12 +1,62 @@
 {
   "uid": "40827a8e-4c0c-4485-8713-624cfae0b30f",
-  "revision": 14,
+  "revision": 15,
   "id": "agent-tool-discovery",
   "kind": "feature",
   "assurance": "governed",
   "state": "closed",
   "createdAt": "2026-12-22T10:11:57.132Z",
-  "updatedAt": "2026-12-23T08:40:37.328Z",
+  "updatedAt": "2026-12-23T08:52:57.628Z",
+  "integration": {
+    "by": "Codex（按用户确认合入 develop）",
+    "at": "2026-12-23T08:52:57.466Z",
+    "summary": "主检出 develop 已将 bb15acd3 通过 f980fba2 合入。合并前 make check-merge 通过，1910 个前端测试和 62 个 Go 测试包通过，HEAD 树与实施分支一致。其他工作未纳入提交。五项部分补验保留在结案记录。",
+    "method": "checks",
+    "sourceCommit": "bb15acd363b89d66ea942c54bb957d950e7acf55",
+    "targetCommit": "f980fba2ea91654cc48d2bf0d2788d0ef40bd65f",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "1104ce22e72ed6f8f505d2100a1d8c248cf24685528280b73030c277927f8fdf"
+    },
+    "runs": [
+      {
+        "id": "backend-check",
+        "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+        "exitCode": 0,
+        "at": "2026-12-23T08:52:16.869Z",
+        "commit": "f980fba2ea91654cc48d2bf0d2788d0ef40bd65f",
+        "codeDigest": "486f7e2594649d93102c7e25628b17caeca126e13a14b0b00ad4b6cb8bb637ef",
+        "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+      },
+      {
+        "id": "frontend-check",
+        "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+        "exitCode": 0,
+        "at": "2026-12-23T08:52:30.193Z",
+        "commit": "f980fba2ea91654cc48d2bf0d2788d0ef40bd65f",
+        "codeDigest": "486f7e2594649d93102c7e25628b17caeca126e13a14b0b00ad4b6cb8bb637ef",
+        "tail": "…(truncated)\nnly-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/account/AccountCenterContext.tsx:132:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/creative-canvas/editor/EgressNotice.tsx:56:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nscripts/creative-scene.e2e.mjs:14707:7: warning eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-projects.e2e.mjs:129:7: warning eslint(no-unused-vars): Variable 'cards' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-create.e2e.mjs:97:7: warning eslint(no-unused-vars): Variable 'waitNew' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-resize.e2e.mjs:109:7: warning eslint(no-unused-vars): Variable 'meta' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-resize.e2e.mjs:118:7: warning eslint(no-unused-vars): Variable 'title' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-resize.e2e.mjs:120:7: warning eslint(no-unused-vars): Variable 'waitNew' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/agent-stop.e2e.mjs:320:22: warning eslint(no-unused-vars): Parameter 'path' is declared but never used. Unused parameters should start with a '_'. help: Consider removing this parameter."
+      },
+      {
+        "id": "frontend-test",
+        "command": "make test-frontend",
+        "exitCode": 0,
+        "at": "2026-12-23T08:52:52.669Z",
+        "commit": "f980fba2ea91654cc48d2bf0d2788d0ef40bd65f",
+        "codeDigest": "486f7e2594649d93102c7e25628b17caeca126e13a14b0b00ad4b6cb8bb637ef",
+        "tail": "…(truncated)\nt stays bounded (1.013917ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.582208ms)\n(node:82781) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (14.677875ms)\n✔ reconnects resume from the caller cursor (1156.399833ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2191.733167ms)\n(node:82782) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (13.932833ms)\n✔ working windows count as active; idle hours around them collapse (6.493125ms)\n✔ overnight slots keep their hours active before the working window (6.437166ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (3.423583ms)\n✔ filtered-out slot types do not count as active (4.048208ms)\n✔ cancelled shoots are ignored unless explicitly shown (3.720167ms)\n✔ idle runs shorter than two hours do not collapse (3.964416ms)\n✔ segments cover the timeline and honour expanded keys (0.200041ms)\n✔ weekCollapseBandKey is stable across weeks (0.069792ms)\n✔ scale maps minutes through collapsed bands (0.321292ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.1065ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (1.236ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.767958ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.04825ms)\n✔ cross-month week headings disclose the month of each date (0.053584ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.372334ms)\nℹ tests 1910\nℹ suites 0\nℹ pass 1910\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 21217.460542"
+      },
+      {
+        "id": "generate-check",
+        "command": "make generate-check",
+        "exitCode": 0,
+        "at": "2026-12-23T08:52:54.955Z",
+        "commit": "f980fba2ea91654cc48d2bf0d2788d0ef40bd65f",
+        "codeDigest": "486f7e2594649d93102c7e25628b17caeca126e13a14b0b00ad4b6cb8bb637ef",
+        "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [210.1ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/hdris.json frontend/src/creative-scene/hdris.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin\ncp -R backend/internal/creativescene/builtin_hdri_thumbnails frontend/src/creative-canvas/assets/builtin/hdri"
+      }
+    ]
+  },
   "risk": {
     "factors": [
       "broad-impact",
