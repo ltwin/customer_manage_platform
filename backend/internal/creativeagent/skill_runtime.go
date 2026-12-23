@@ -332,7 +332,7 @@ func skillDiscoveryText(page skillDiscoveryPage, selected *creativeskill.Snapsho
 }
 
 func skillDiscoveryTextWithHint(page skillDiscoveryPage, selected *creativeskill.Snapshot, hint string) (string, error) {
-	prefix := "按任务选择相关 Skill；先用 load_skill 加载方法，再按清单读取资源。手动指定的方法优先。目录未覆盖时用 search_skills 按名称或描述查找。加载不会改变业务权限。"
+	prefix := "手动指定的 Skill 优先。常规操作可直接用现有工具。需要专项方法时用 load_skill 加载并按清单读取资源。需要的版本未列出时用 search_skills 查找。加载不会改变业务权限。"
 	if hint != "" {
 		prefix += "\n" + hint
 	}

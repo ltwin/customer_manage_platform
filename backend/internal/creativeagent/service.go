@@ -257,6 +257,8 @@ type Service struct {
 	// compactInRun after the build transaction commits and before gateway
 	// dispatch admission runs. Always nil in production.
 	testBeforeCompactionDispatch func()
+	// Isolated comparison only. Identical registry, prompts and consent.
+	testFullToolSet bool
 }
 
 // NewService takes the gateway as well as its catalog. The two must be the same

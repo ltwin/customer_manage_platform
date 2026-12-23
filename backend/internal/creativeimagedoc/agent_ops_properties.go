@@ -2,6 +2,7 @@ package creativeimagedoc
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -104,6 +105,12 @@ func (p *agentCompiler) translate(raw json.RawMessage) (agentCommand, error) {
 	return agentCommand{"op": "update_layers", "layers": patches}, nil
 }
 
+// Preserve the source operation and layer indices. Only fixed field names
+// and hints are safe to publish, never arbitrary layer names or JSON values.
+func layerInputProblem(path, hint string) error {
+	return &creativeops.FieldError{Err: creativeops.ErrValidation, Op: -1, Path: path, Reason: "invalid_layer_input", Message: hint}
+}
+
 func (p *agentCompiler) add(raw json.RawMessage) (agentCommand, error) {
 	var v struct {
 		Op     string
@@ -129,14 +136,21 @@ func (p *agentCompiler) newLayer(raw json.RawMessage, pending []Layer) (Layer, e
 	if decodeFields(raw, &fields, "parent_id") != nil {
 		return Layer{}, creativeops.ErrValidation
 	}
+	problem := func(field, hint string) (Layer, error) {
+		return Layer{}, layerInputProblem(fmt.Sprintf("layers[%d].%s", len(pending), field), hint)
+	}
+	if fields["id"] != nil {
+		return problem("id", "新增图层的 id 由系统分配，请省略。要在本批引用新层，可设置 key 并用 $key 引用")
+	}
 	for key := range fields {
-		if strings.ToLower(key) != key || slices.Contains([]string{"id", "pixel_bounds", "transform_source", "manifest_root_id"}, key) {
+		if strings.ToLower(key) != key || slices.Contains([]string{"pixel_bounds", "transform_source", "manifest_root_id"}, key) {
 			return Layer{}, creativeops.ErrValidation
 		}
 	}
 	var key string
+	const keyHint = "key 请用本批唯一的英文标识，以字母开头，后接字母、数字、下划线或短横线，最多 64 字符。无需引用时可省略"
 	if fields["key"] != nil && (json.Unmarshal(fields["key"], &key) != nil || key == "") {
-		return Layer{}, creativeops.ErrValidation
+		return problem("key", keyHint)
 	}
 	delete(fields, "key")
 	body, err := json.Marshal(fields)
@@ -161,15 +175,43 @@ func (p *agentCompiler) newLayer(raw json.RawMessage, pending []Layer) (Layer, e
 		}
 		l.Parent = &id
 	}
-	if fields["order"] == nil {
-		for _, other := range slices.Concat(p.doc.Layers, pending) {
-			if mergeParent(l.Parent) == mergeParent(other.Parent) {
+	if !between(l.Opacity, 0, 1) {
+		return problem("opacity", "opacity 取 0 到 1，完全不透明时填 1 或省略")
+	}
+	if !between(l.Fill, 0, 1) {
+		return problem("fill_opacity", "fill_opacity 取 0 到 1，默认 1")
+	}
+	if strings.TrimSpace(l.Name) == "" {
+		return problem("name", "请给新图层填写非空名称")
+	}
+	if err := p.placeNewLayer(&l, pending, fields["order"] != nil); err != nil {
+		return Layer{}, err
+	}
+	l.ID, err = p.allocate(key)
+	if err != nil {
+		return problem("key", keyHint)
+	}
+	return l, nil
+}
+
+func (p *agentCompiler) placeNewLayer(l *Layer, pending []Layer, explicit bool) error {
+	path := fmt.Sprintf("layers[%d].order", len(pending))
+	if l.Order < 0 {
+		return layerInputProblem(path, "order 须为非负整数，省略时放在同级最上方")
+	}
+	for _, layers := range [][]Layer{p.doc.Layers, pending} {
+		for _, other := range layers {
+			if mergeParent(l.Parent) != mergeParent(other.Parent) {
+				continue
+			}
+			if !explicit {
 				l.Order = max(l.Order, other.Order+1)
+			} else if l.Order == other.Order {
+				return layerInputProblem(path, "同级已有图层使用该 order。放在最上方请省略 order，指定位置须用空闲层序")
 			}
 		}
 	}
-	l.ID, err = p.allocate(key)
-	return l, err
+	return nil
 }
 
 // Normalize consecutive property edits into a single document write. A

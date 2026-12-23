@@ -472,18 +472,33 @@ func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk
 	// normalized schemas, exactly as the gateway does. System messages and
 	// expanded inputs are already in state.Messages, so do not charge them or
 	// admission's assembly margin a second time.
-	ceiling := min(requestByteCeiling(h.service.limits, h.held.Model), h.measure.Ratio.bytesFor(h.held.Model.InputWindowTokens()))
-	infos, definitions, hint, err := h.chooseTools(ctx, state.Messages, ceiling-liveMessageBytes(state.Messages))
+	state.Messages = copyForPrompt(state.Messages)
+	// Start with the desired set. Reclaim redundant reads before making
+	// discovery compete with active tools or explicit visual comparisons.
+	infos, definitions, hint, err := h.chooseTools(ctx, state.Messages, h.textRoom(0))
 	if err != nil {
 		return ctx, state, err
+	}
+	text, images := h.draftSize(state.Messages, true)
+	need := text + toolDefinitionBytes(definitions) + hintBytes(hint) - h.textRoom(images)
+	if need > 0 && !h.preDiscovery {
+		if err := h.foldReads(ctx, state.Messages, need); err != nil {
+			return ctx, state, err
+		}
+		text, images = h.draftSize(state.Messages, true)
+		if room := h.textRoom(images) - text; room < toolDefinitionBytes(definitions)+hintBytes(hint) {
+			infos, definitions, hint, err = h.chooseTools(ctx, state.Messages, room-1)
+			if err != nil {
+				return ctx, state, err
+			}
+		}
 	}
 	h.mu.Lock()
 	state.ToolInfos = infos
 	h.toolHint = hint
 	h.promptTools = definitions
 	h.mu.Unlock()
-	fixed := toolDefinitionBytes(definitions)
-	budget := ceiling - fixed - len(hint)
+	budget := h.textRoom(0) - toolDefinitionBytes(definitions) - hintBytes(hint)
 	// Finished background tasks follow the tool answers and the
 	// photographer's input, with room set aside before history is trimmed;
 	// what does not fit goes in the next request (design: 完成通知与送达).
@@ -497,11 +512,19 @@ func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk
 	}
 	state.Messages = append(state.Messages, notices...)
 	h.setNotices(noticesIn(state.Messages))
-	state.Messages = copyForPrompt(state.Messages)
 	if h.preViews {
 		limitHistoryImages(state.Messages, h.service.limits.ImagePreviewCount)
+		state.Messages = compactMessages(state.Messages, budget)
+	} else {
+		total, n := h.draftSize(state.Messages, false)
+		room := h.textRoom(n) - toolDefinitionBytes(definitions) - hintBytes(hint)
+		if total > room || len(state.Messages) > requestMessageCap {
+			state.Messages, err = h.trimHistory(ctx, state.Messages, total, room, budget)
+			if err != nil {
+				return ctx, state, err
+			}
+		}
 	}
-	state.Messages = compactMessages(state.Messages, budget)
 	return ctx, state, nil
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
 // The gateway caps a single dispatch. This limit never applies to the registry,
@@ -15,8 +16,8 @@ import (
 const maxPromptTools = 64
 
 type toolFocus struct {
-	image, scene bool
-	methods      map[string][]string
+	image, scene, materials bool
+	methods                 map[string][]string
 }
 
 type toolPriorities struct {
@@ -144,23 +145,6 @@ func (h *runtimeHandler) capabilityHint() string {
 	return vision + scope
 }
 
-func liveMessageBytes(messages []*schema.Message) int {
-	n := 1
-	for _, m := range messages {
-		if group, _ := m.Extra["creative_history_group"].(string); group != "" {
-			continue
-		}
-		n += len(m.Content) + len(m.ReasoningContent) + perMessageOverhead
-		for _, c := range m.ToolCalls {
-			n += len(c.Function.Name) + len(c.Function.Arguments)
-		}
-		if messageImageID(m) != "" {
-			n += imageInputTokens
-		}
-	}
-	return n
-}
-
 // Rebuild from executable bindings every turn. A previous request's ToolInfos
 // is only its wire projection, never the list of what the agent may call.
 func (h *runtimeHandler) chooseTools(ctx context.Context, messages []*schema.Message, budget int) ([]*schema.ToolInfo, []llmgateway.ToolDefinition, string, error) {
@@ -177,6 +161,9 @@ func (h *runtimeHandler) chooseTools(ctx context.Context, messages []*schema.Mes
 	}
 	p := h.toolPriorities(messages)
 	order := h.candidates(p)
+	if h.service.testFullToolSet {
+		order = full
+	}
 	hint := h.capabilityHint()
 	if h.preDiscovery {
 		order = full
@@ -257,4 +244,58 @@ func fitToolSet(infos []*schema.ToolInfo, defs []llmgateway.ToolDefinition, p to
 }
 func (p *toolPriorities) requested(name string) bool {
 	return slices.Contains(p.exact, name) || slices.Contains(p.found, name) || slices.Contains(p.required, name)
+}
+
+func (f *toolFocus) addInput(kind string, version int) {
+	switch kind {
+	case "scene_ref", "scene_context":
+		f.scene = true
+	case "image_ref", "image_context":
+		f.image = true
+		f.materials = f.materials || kind == "image_context" && version == 1
+	}
+}
+func initialFocus(blocks []Block, scenes []sceneInput) toolFocus {
+	var f toolFocus
+	for _, b := range blocks {
+		f.addInput(b.Type, 0)
+	}
+	for _, s := range scenes {
+		kind, _ := s.Snapshot["kind"].(string)
+		version, _ := s.Snapshot["materials_version"].(int)
+		f.addInput(kind, version)
+	}
+	return f
+}
+func frozenFocus(ctx context.Context, tx store.TxAccountScope, run string) (toolFocus, error) {
+	var f toolFocus
+	// Use the frozen submission, never the currently open tab or text in a tool result.
+	rows, err := tx.Query(ctx, "creative_run_inputs", "source_revision_snapshot", `run_id=$2 AND batch_ordinal=0 AND source_revision_snapshot->>'kind' IN ('scene_ref','scene_context','image_ref','image_context')`, run)
+	if err != nil {
+		return f, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return f, err
+		}
+		var v struct {
+			Kind    string `json:"kind"`
+			Version int    `json:"materials_version"`
+		}
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return f, err
+		}
+
+		f.addInput(v.Kind, v.Version)
+	}
+	return f, rows.Err()
+}
+
+func hintBytes(hint string) int {
+	if hint == "" {
+		return 0
+	}
+	return 1 + len(hint)
 }

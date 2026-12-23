@@ -735,8 +735,13 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 		messages = keptMessages
 	}
 	messages = append(messages, delayed...)
+	var cue string
 	if !h.preViews {
-		messages, boundImages = h.fitViews(source, messages, views, boundImages)
+		var err error
+		messages, boundImages, cue, err = h.fitViews(ctx, source, messages, views, boundImages)
+		if err != nil {
+			return nil, err
+		}
 	}
 	h.boundReviews = nil
 	for _, r := range previews {
@@ -744,7 +749,7 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			h.boundReviews = append(h.boundReviews, r)
 		}
 	}
-	if len(h.reviews) > 0 {
+	if h.preViews && len(h.reviews) > 0 {
 		checked, err := h.checkReviews(ctx, messages)
 		if err != nil {
 			return nil, err
@@ -755,10 +760,6 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 	skillBytes := 0
 	if h.held.Skill != nil {
 		skillBytes = len(h.held.Skill.Instructions)
-	}
-	messages, cue, err := h.guideInspection(ctx, source, views, messages)
-	if err != nil {
-		return nil, err
 	}
 	composition := composeMessages(keptSource, messages, skillBytes, toolNames)
 	composition.ReviewCue = cue
@@ -1306,6 +1307,65 @@ func compactMessages(messages []*schema.Message, budget int) []*schema.Message {
 		messages = kept
 	}
 	return messages
+}
+
+const historyRefKey = "creative_history_reference"
+
+// A current image may be the same asset as an older input. Never evict an
+// observation from framework state to make space for a particular dispatch.
+// First shrink old reads and then, if text alone cannot fit, remove whole
+// earlier groups. The creative brief and the latest user decision take priority.
+func (h *runtimeHandler) trimHistory(ctx context.Context, messages []*schema.Message, size, room, textLimit int) ([]*schema.Message, error) {
+	names := toolNameMap(messages)
+	done, err := h.historicalReads(ctx, messages, names)
+	if err != nil {
+		return nil, err
+	}
+	protect := map[string]bool{}
+	latest := ""
+	for _, m := range messages {
+		g, _ := m.Extra["creative_history_group"].(string)
+		if g == "" {
+			continue
+		}
+		if id, _ := m.Extra[historyRefKey].(string); id != "" && size > room && len(m.Content) > 1024 && messageImageID(m) == "" && characterAttachmentID(m) == "" {
+			old := len(m.Content)
+			m.Content = referenceLabel(id) + "（历史引用，请按需用 read_asset 读取原文。）"
+			size -= old - len(m.Content)
+		}
+		if m.Extra[inputKindKey] == inputSkillIndex || m.Extra[inputKindKey] == inputCompaction || messageImageID(m) != "" || characterAttachmentID(m) != "" || len(webImportImageIDs(m, messageToolName(m, names))) > 0 {
+			protect[g] = true
+		} else if m.Role == schema.User {
+			latest = g
+		}
+		if size > room && m.Role == schema.Tool && !protect[g] && done[m.ToolCallID] {
+			old := len(m.Content)
+			m.Content = utf8Prefix(m.Content, 512) + "\n[历史读取已缩短，细节可用 read_history 查摘录或重新读取来源]"
+			size -= old - len(m.Content)
+		}
+	}
+	protect[latest] = true
+	if size > room {
+		if err := h.foldReads(ctx, messages, size-room); err != nil {
+			return nil, err
+		}
+		size, _ = h.draftSize(messages, false)
+	}
+	for size > textLimit || len(messages) > requestMessageCap {
+		group := ""
+		for _, m := range messages {
+			if g, _ := m.Extra["creative_history_group"].(string); g != "" && !protect[g] {
+				group = g
+				break
+			}
+		}
+		if group == "" {
+			break
+		}
+		messages = slices.DeleteFunc(messages, func(m *schema.Message) bool { return m.Extra["creative_history_group"] == group })
+		size, _ = h.draftSize(messages, false)
+	}
+	return messages, nil
 }
 
 // requestMessageCap keeps a request under the gateway's 400 messages with

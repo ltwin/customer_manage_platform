@@ -136,6 +136,9 @@ func (p *agentCompiler) step(raw json.RawMessage) error {
 	if pageFields[name] != "" && (name != "mask" || fields["from_selection"] != nil) {
 		return errImagePageRequired
 	}
+	if _, supplied := fields["destination"]; name == "add_layers" && supplied {
+		return layerInputProblem("destination", "add_layers 不接受 destination。新增到顶层请省略 destination、parent_id 和 order。移动已有层才用 reparent_layers 的 destination")
+	}
 	if name == "" || !validAgentFields(fields, name) {
 		return creativeops.ErrValidation
 	}

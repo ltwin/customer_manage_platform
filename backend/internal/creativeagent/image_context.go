@@ -53,7 +53,7 @@ func imageInputInTx(ctx context.Context, tx store.TxAccountScope, canvas string,
 		line.Snapshot["selection_snapshot"] = in.SelectionSnapshot
 		line.Snapshot["selection_bounds"] = in.SelectionBounds
 		if in.MaterialsVersion == 1 {
-			line.Text += "需要精确边界时先 read_image_doc，再用 get_image_selection(usage=reference)。按委托逐操作判断用途，可参考它改圈外，也可忽略选区调全图。仅此项局部调整用 limit_to_selection，仅约束这次单独新增的顶层调整层。只有明确要求持续限改才用 limited，签发后本轮保持。原页已关闭或精确边界不可用时只搁置依赖它的操作，不能用矩形、当前选区或全图代替。"
+			line.Text += "需要精确边界时先 read_image_doc，再用 get_image_selection(usage=reference)。按委托逐操作判断用途，可参考它改圈外，也可忽略选区调全图。仅此项局部调整用 limit_to_selection，单独用 add_layers 新增顶层调整层，省略 destination、order 和 mask，系统附加选区蒙版。只有明确要求持续限改才用 limited，签发后本轮保持。原页已关闭或精确边界不可用时只搁置依赖它的操作，不能用矩形、当前选区或全图代替。"
 		} else {
 			line.Text += "需要轮廓或局部操作时，先 read_image_doc，再主动用 get_image_selection 获取本轮精确选区。只改选区用 limited，观察或反选用 reference。获取失败请停止依赖选区的操作，不要用外接矩形代替。"
 		}
@@ -70,12 +70,17 @@ func imageInputInTx(ctx context.Context, tx store.TxAccountScope, canvas string,
 		line.Snapshot["selection_usage"] = sel.Usage
 		if sel.Usage == "limited" {
 			line.Text += "创作者已分享选区，仅允许在该选区内编辑。"
+			if sel.Face == "image" {
+				line.Text += fmt.Sprintf("精确选区已就绪。局部调色先用 read_image_doc 读取图层 %s 的详情。使用返回的 document_id 和 revision 字符串作为 document_id 和 based_on_revision。", sel.LayerID) + localAdjustmentHint
+			}
 		} else {
 			line.Text += "创作者已分享选区供参考。"
 		}
 	}
 	return line, sel, nil
 }
+
+const localAdjustmentHint = "局部调色用 add_layers 单独新增顶层调整层，layers 中填 kind=adjustment、name 和 adjustment（type、settings）。省略 destination 及层的 id、order、parent_id、clipped、mask。系统自动附加原选区蒙版。调整类型和数值按委托与画面决定。"
 
 const imageReadHistory = "已在先前的运行中查看过图像，如需当前内容请重新调用 read_image_doc。"
 

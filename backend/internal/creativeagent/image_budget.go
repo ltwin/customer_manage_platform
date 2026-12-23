@@ -102,6 +102,9 @@ func promptImageLimit(l Limits, source []*schema.Message, order []int, character
 // a model step or acquiring a dispatch permit, even for custom media readers.
 func checkPromptEnvelope(chat llmgateway.ChatRequest, metadataBytes int) error {
 	size := int64(metadataBytes)
+	if size > promptEnvelopeBytes {
+		return errModelRequestTooLarge
+	}
 	for _, m := range chat.Messages {
 		for _, b := range m.Blocks {
 			if b.Image == nil {
@@ -244,27 +247,70 @@ func (h *runtimeHandler) omitCountLimit(ctx context.Context, src *schema.Message
 	return h.omitLimitedImage(ctx, src, m, id, "creative_image_count_limit", reason)
 }
 
+func boundViewOrder(src []*schema.Message, messages []llmgateway.Message, p *promptViews) []string {
+	attached := map[string]bool{}
+	for _, m := range messages {
+		for _, b := range m.Blocks {
+			if b.Image != nil {
+				attached[b.Image.RevisionID] = true
+			}
+		}
+	}
+	order := make([]string, 0, len(p.order))
+	for _, i := range p.order {
+		if _, ok := p.byIndex[i]; ok {
+			if id := messageImageID(src[i]); attached[id] {
+				order = append(order, id)
+				delete(attached, id)
+			}
+		}
+	}
+	return order
+}
+
 // Check the same final message shape the gateway will charge, including
 // context labels, tool definitions and padded Base64. If text alone cannot
-// fit, prepareModelStep still refuses the call, never truncates a read.
-func (h *runtimeHandler) fitViews(src []*schema.Message, messages []llmgateway.Message, p *promptViews, bound []string) ([]llmgateway.Message, []string) {
+// fit, refuse the call before dispatch, never truncate a fresh read.
+func (h *runtimeHandler) fitViews(ctx context.Context, src []*schema.Message, messages []llmgateway.Message, p *promptViews, bound []string) ([]llmgateway.Message, []string, string, error) {
 	h.mu.Lock()
 	tools := h.promptTools
 	h.mu.Unlock()
 	chat := llmgateway.ChatRequest{ContractVersion: llmgateway.ContractVersion, ModelKey: h.held.Model.ModelKey, ReasoningEffort: h.held.ReasoningEffort, Tools: tools, OutputLimit: h.held.Model.Capability.MaxOutputTokens}
 	ceiling := int64(requestByteCeiling(h.service.limits, h.held.Model))
-	order := make([]string, 0, len(p.order))
-	for _, i := range p.order {
-		if _, ok := p.byIndex[i]; ok {
-			if id := messageImageID(src[i]); id != "" && !slices.Contains(order, id) {
-				order = append(order, id)
+	order := boundViewOrder(src, messages, p)
+	retried := false
+	for {
+		candidate := p.annotate(src, slices.Clone(messages))
+		candidate, err := h.checkReviews(ctx, candidate)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		candidate, cue, err := h.guideInspection(ctx, src, p, candidate)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		chat.Messages = candidate
+		excess := h.promptExcess(chat)
+		if excess <= 0 && fitsPrompt(chat, ceiling) {
+			return chat.Messages, bound, cue, nil
+		}
+		// Newly bound labels, notices, or a multi-image card may exceed the
+		// first projection. Try older delivered reads before sacrificing a view.
+		if excess > 0 && !retried {
+			retried = true
+			changed, err := h.reclaimBound(ctx, src, messages, excess)
+			if err != nil {
+				return nil, nil, "", err
+			}
+			if changed {
+				continue
 			}
 		}
-	}
-	for {
-		chat.Messages = p.annotate(src, slices.Clone(messages))
-		if len(order) == 0 || fitsPrompt(chat, ceiling) {
-			return chat.Messages, bound
+		if len(order) == 0 {
+			if excess > 0 {
+				return nil, nil, "", fmt.Errorf("%w: 本次必要输入仍超出容量 %d 字节", ErrLimit, excess)
+			}
+			return nil, nil, "", errModelRequestTooLarge
 		}
 		id := order[len(order)-1]
 		order = order[:len(order)-1]

@@ -637,6 +637,7 @@ func (s *Service) assemble(ctx context.Context, scope store.AccountScope, held c
 						return err
 					}
 					historyTag(ref, meta.Group)
+					ref.Extra[historyRefKey] = block.RefID
 					if messageImageID(ref) != "" {
 						ref.Extra[viewInputKey] = fmt.Sprintf("history/%d/%d", inputIndex, len(messages))
 					}
@@ -804,7 +805,7 @@ func (s *Service) admitDispatchConsentInTx(ctx context.Context, tx store.TxAccou
 // workers cannot hand out the same position.
 func (s *Service) prepareModelStep(ctx context.Context, scope store.AccountScope, held claim, previousModel string,
 	chat llmgateway.ChatRequest, composition contextComposition, notices []string, replayed ...int) (stepID, bindingKey string, err error) {
-	// The 256 KiB input contract, checked on the request as assembled — the
+	// The input contract, checked on the request as assembled — the
 	// system prompt the skill contributed, the history, the quoted bodies, the
 	// separators and the tool definitions, all of it.
 	//

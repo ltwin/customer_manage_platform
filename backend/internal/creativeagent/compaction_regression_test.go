@@ -40,7 +40,7 @@ func TestCurrentBudgetIncludesSkillMiddlewareAndCurrentTools(t *testing.T) {
 	var measured contextMeasure
 	if err := f.alice.WithTxScope(t.Context(), func(tx store.TxAccountScope) error {
 		var err error
-		measured, err = f.service.currentMeasureInTx(t.Context(), tx, f.conversation.ID, f.consent.ID, model, &skill)
+		measured, err = f.service.currentMeasureInTx(t.Context(), tx, f.conversation.ID, f.consent.ID, model, &skill, toolFocus{})
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -246,7 +246,7 @@ func constrainHistory(t *testing.T, f *compactionFixture, room int) {
 		t.Fatal(err)
 	}
 	if err := f.alice.WithTxScope(t.Context(), func(tx store.TxAccountScope) error {
-		measure, err := f.service.currentMeasureInTx(t.Context(), tx, f.conversation.ID, f.consent.ID, model, nil)
+		measure, err := f.service.currentMeasureInTx(t.Context(), tx, f.conversation.ID, f.consent.ID, model, nil, toolFocus{})
 		if err != nil {
 			return err
 		}

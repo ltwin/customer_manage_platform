@@ -485,12 +485,17 @@ func (h *runtimeHandler) reviewBatch(ctx context.Context, state *adk.ChatModelAg
 		return nil
 	}
 	h.reviews = batchReviews(state.Messages, parent)
-	if len(h.reviews) == 0 || !h.allowed(inspectImageTool) {
+	// An already published document preview is readable even when live
+	// inspection is unavailable. Keep the same consent and vision gates as
+	// read_image_doc. currentPreview and validReview recheck the exact head.
+	if len(h.reviews) == 0 || !h.previewEnabled || !h.held.Model.Capability.ImageInput || h.service.images == nil || !h.allowed(readImageDocTool) {
 		return nil
 	}
-	// One short wait shared by the entire batch, only while the editor is
-	// already rendering this exact revision. Never hold a transaction asleep.
-	until := time.Now().Add(1200 * time.Millisecond)
+	// Only wait for a running editor. Without one, sample the pointer once.
+	until := time.Now()
+	if h.allowed(inspectImageTool) {
+		until = until.Add(1200 * time.Millisecond)
+	}
 	for i := range h.reviews {
 		r := &h.reviews[i]
 		if r.Active {
@@ -503,7 +508,7 @@ func (h *runtimeHandler) reviewBatch(ctx context.Context, state *adk.ChatModelAg
 			continue
 		}
 		data, _ := json.Marshal(r)
-		m := schema.UserMessage(fmt.Sprintf("批末合成预览，文档 %s 第%s版。按实发图片核对，不作为可写凭据。", r.Doc, r.Revision))
+		m := schema.UserMessage(fmt.Sprintf("批末合成预览，文档 %s 第%s版。按 views 的来源和版本核对实发图片，不作为可写凭据。历史画面会再次附带，附件顺序不代表首次送达时间。", r.Doc, r.Revision))
 		m.Extra = map[string]any{batchReviewKey: string(data), imageRefsKey: r.Image, viewInputKey: "review/" + parent + "/" + r.Doc}
 		state.Messages = append(state.Messages, m)
 	}
@@ -579,10 +584,19 @@ func (h *runtimeHandler) checkReviews(ctx context.Context, messages []llmgateway
 			continue
 		}
 		text := "改动已保存，画面待核对。请核对最新合成预览，或让助手只回看画面，无需重做已保存的改动。"
-		if !h.held.Model.Capability.ImageInput {
+		hint := "若要补看先读取最新版本。"
+		switch {
+		case !h.held.Model.Capability.ImageInput:
 			text = "改动已保存，画面待核对。当前模型无法看图，请在编辑器中检查效果。"
+			hint = ""
+		case !h.previewEnabled || h.service.images == nil:
+			text = "改动已保存，画面待核对。本轮无法查看预览，请在编辑器中检查效果。"
+			hint = ""
+		case !h.allowed(inspectImageTool):
+			text = "改动已保存，画面待核对。尚未收到本版合成预览。"
+			hint = "本轮没有实时回看工具，无需搜索。可用 read_image_doc 核对新图层和预览。若预览仍滞后，说明已写入和未目检的部分，不要轮询或重复写入。"
 		}
-		msg := fmt.Sprintf("文档 %s 第%s版。%s 不能声称已目检，若要补看先读取最新版本。", r.Doc, r.Revision, text)
+		msg := fmt.Sprintf("文档 %s 第%s版。%s 不能声称已目检。%s", r.Doc, r.Revision, text, hint)
 		messages = append(messages, llmgateway.Message{Role: llmgateway.RoleUser, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: msg}}})
 		if err := h.notice(ctx, observationKey("review", r.Parent, r.Doc), "creative_image_review_pending", text); err != nil {
 			return nil, err

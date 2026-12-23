@@ -204,6 +204,9 @@ func (t *imageDocumentTool) InvokableRun(ctx context.Context, raw string, _ ...t
 	if t.name != readImageDocTool {
 		var rev creativeops.Revision
 		if json.Unmarshal(fields["based_on_revision"], &rev) != nil || rev < 1 {
+			if t.name == editImageDocTool {
+				return "", creativeops.Explain(&toolInputError{"based_on_revision"}, "请将本轮 read_image_doc 返回的 revision 按原样作为字符串传入，不能传数字。仅在尚未读到该文档时先读取。整批未写入。")
+			}
 			return "", refuseTool("请先调用 read_image_doc，再将返回的 revision 字符串原样传入 based_on_revision")
 		}
 	}
@@ -235,6 +238,8 @@ func imageRefusal(name string, err error) error {
 	switch {
 	case errors.As(err, &item):
 		return imageRefusalPayload(map[string]any{"success": false, "code": "image_material_invalid", "details": map[string]int{"entry_index": item.Index}, "message": item.Error() + "，本次没有写入任何素材。保留选择，核对该项后再提交。"})
+	case errors.As(err, &field) && field.Reason == "invalid_layer_input":
+		return creativeops.Explain(&toolInputError{field.Field()}, "%s。整批未写入。", field.Message)
 	case errors.As(err, &field) && (field.Reason == "invalid_adjustment" || field.Reason == "invalid_brush_size"):
 		return imageRefusalPayload(map[string]any{"success": false, "code": field.Reason, "field": field.Field(), "message": field.Message + "。整批未写入"})
 	case errors.As(err, &conflict):

@@ -315,33 +315,9 @@ func (h *runtimeHandler) configure(ctx context.Context) (adk.ToolsConfig, []adk.
 			return err
 		}
 		h.setLibraryEnabled(consent.Scope.Mode == ScopeAccountLibrary && consentHas(consent, "media_metadata"))
-		// Use the frozen submission, never the currently open tab or text in a tool result.
-		rows, err := tx.Query(ctx, "creative_run_inputs", "source_revision_snapshot", `run_id=$2 AND batch_ordinal=0 AND source_revision_snapshot->>'kind' IN ('scene_ref','scene_context','image_ref','image_context')`, h.held.RunID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var raw []byte
-			if err := rows.Scan(&raw); err != nil {
-				return err
-			}
-			var v struct {
-				Kind    string `json:"kind"`
-				Version int    `json:"materials_version"`
-			}
-			if err := json.Unmarshal(raw, &v); err != nil {
-				return err
-			}
-			switch v.Kind {
-			case "scene_ref", "scene_context":
-				h.focus.scene = true
-			case "image_ref", "image_context":
-				h.focus.image = true
-				h.materialTools = h.materialTools || v.Kind == "image_context" && v.Version == 1
-			}
-		}
-		return rows.Err()
+		entry, err := frozenFocus(ctx, tx, h.held.RunID)
+		h.focus, h.materialTools = entry, entry.materials
+		return err
 	}); err != nil {
 		return adk.ToolsConfig{}, nil, err
 	}
@@ -536,7 +512,13 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 		code, result = "creative_tool_refused", unavailableReply
 	case errors.As(readErr, &input):
 		code = "creative_tool_input_invalid"
-		raw, _ := json.Marshal(map[string]any{"success": false, "effect": "none", "code": code, "field": input.field, "message": "请按定义核对 " + input.field + " 后再调用。"})
+		message := "请按定义核对 " + input.field + " 后再调用。"
+		// Domain validation may wrap the field with a more specific, safe
+		// explanation. Keep the original wording for plain schema errors.
+		if errors.As(readErr, &public) && public != input {
+			message = public.PublicMessage()
+		}
+		raw, _ := json.Marshal(map[string]any{"success": false, "effect": "none", "code": code, "field": input.field, "message": message})
 		result = string(raw)
 	case errors.As(readErr, &structured):
 		code, result = "creative_tool_refused", structured.result

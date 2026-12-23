@@ -519,7 +519,7 @@ const failures: Record<string, string> = {
     '素材库检索已关闭，本次运行已停止；需要时在「外发说明」里重新打开',
   creative_skill_unavailable: '所选 Skill 已不可用',
   creative_llm_budget_exceeded: '本月模型额度已用完',
-  creative_context_limit: '内容超过本次运行的长度上限',
+  creative_context_limit: '本次所需内容超出上下文容量。请缩小读取范围、分次提供参考，或换用更大窗口的模型。已完成的编辑仍保留。',
   creative_input_unavailable: '引用的内容已不可读',
   creative_canvas_integrity: '画布数据校验未通过，已停止修改，请联系我们处理',
   creative_tool_failing: '同一工具多次出错，已停止执行，请稍后再试',

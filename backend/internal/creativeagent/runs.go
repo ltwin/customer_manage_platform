@@ -515,7 +515,7 @@ func (s *Service) openRunInTx(ctx context.Context, tx store.TxAccountScope, in o
 	// the history's share like the submission does.
 	planned := in.Resolved
 	planned.Bytes += sceneInputBytes(in.Scenes)
-	history, err := s.planHistoryInTx(ctx, tx, in.ConversationID, in.ConsentID, int64(in.Trigger.Ordinal), in.Model, planned)
+	history, err := s.planHistoryInTx(ctx, tx, in.ConversationID, in.ConsentID, int64(in.Trigger.Ordinal), in.Model, planned, initialFocus(planned.Body.Blocks, in.Scenes))
 	if err != nil {
 		return Run{}, err
 	}
@@ -578,12 +578,12 @@ type plannedHistory struct {
 // compaction line of the model's window (design §8.1), or when the creator
 // asked with /compact.
 func (s *Service) planHistoryInTx(ctx context.Context, tx store.TxAccountScope, conversationID, consentID string, before int64,
-	model llmgateway.ModelConfig, resolved ResolvedInstruction) (plannedHistory, error) {
+	model llmgateway.ModelConfig, resolved ResolvedInstruction, entry toolFocus) (plannedHistory, error) {
 	var skill *creativeskill.Snapshot
 	if resolved.Skill != nil {
 		skill = &resolved.Skill.Snapshot
 	}
-	measure, err := s.currentMeasureInTx(ctx, tx, conversationID, consentID, model, skill)
+	measure, err := s.currentMeasureInTx(ctx, tx, conversationID, consentID, model, skill, entry)
 	if err != nil {
 		return plannedHistory{}, err
 	}
