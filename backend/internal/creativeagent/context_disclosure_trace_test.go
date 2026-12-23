@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	img "github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
@@ -18,8 +19,11 @@ import (
 // journal. JSONB normalizes argument order. The provider string is verbatim.
 // Never collect the request envelope, credentials, image bytes, or reasoning.
 type disclosureTrace struct {
-	file *os.File
-	t    *testing.T
+	started      time.Time
+	firstFull    *bool
+	originalSent bool
+	file         *os.File
+	t            *testing.T
 }
 
 func openDisclosureTrace(t *testing.T, dir string) *disclosureTrace {
@@ -36,8 +40,9 @@ func (d *disclosureTrace) record(event any) {
 		d.t.Errorf("save trial evidence: %v", err)
 	}
 }
-func (d *disclosureTrace) response(n int, r llmgateway.ProviderRequest, result llmgateway.Result) {
-	d.record(map[string]any{"event": "response", "request": n, "model": r.Chat.ModelKey, "images": len(materialImages(r)), "image_ids": materialImages(r), "usage": result.Usage, "answer": result.Text})
+func (d *disclosureTrace) response(n int, r llmgateway.ProviderRequest, result llmgateway.Result, elapsed time.Duration) {
+	ms := elapsed.Milliseconds()
+	d.record(map[string]any{"event": "response", "elapsed_ms": ms, "schema_bytes": toolDefinitionBytes(r.Chat.Tools), "request": n, "model": r.Chat.ModelKey, "images": len(materialImages(r)), "image_ids": materialImages(r), "usage": result.Usage, "answer": result.Text})
 	for _, call := range result.ToolCalls {
 		d.record(map[string]any{"event": "model_call", "request": n, "call_id": call.ID, "tool": call.Name, "raw_arguments": string(call.Arguments)})
 	}
@@ -139,7 +144,7 @@ func exerciseAdjustmentCorrection(t *testing.T, edits func(string) (llmgateway.T
 	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(bad), imageTurn(corrected)}}
 	x.vendor.script = func(ctx context.Context, r llmgateway.ProviderRequest, n int) (llmgateway.Result, error) {
 		answer, err := s.answer(ctx, r, n)
-		d.response(n, r, answer)
+		d.response(n, r, answer, 0)
 		return answer, err
 	}
 	rec, err := x.service.CreateRun(t.Context(), x.alice, command(t, input))

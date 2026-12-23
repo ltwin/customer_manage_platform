@@ -67,7 +67,7 @@ func (g *disclosureTrialTransport) RoundTrip(r *http.Request) (*http.Response, e
 		g.editor.sent = true
 	}
 	if g.trace != nil {
-		g.trace.record(map[string]any{"event": "outbound", "request": g.sent.Load(), "original": images, "composite": reviews})
+		g.trace.outbound(raw, g.sent.Load(), images, reviews)
 	}
 	return g.base.RoundTrip(r)
 }
@@ -85,7 +85,7 @@ func (m disclosureMeter) Invoke(ctx context.Context, request llmgateway.Provider
 		return llmgateway.Result{}, errors.New("local trial cap reached before network")
 	}
 	result, err := m.OpenAIResponses.Invoke(ctx, request)
-	m.guard.trace.response(int(m.guard.sent.Load()), request, result)
+	m.guard.trace.response(int(m.guard.sent.Load()), request, result, time.Since(start))
 	value := func(n *int64) int64 {
 		if n == nil {
 			return -1
@@ -188,81 +188,103 @@ func TestDisclosureImageTrial(t *testing.T) {
 	}
 	for _, full := range arms {
 		t.Run(fmt.Sprintf("full=%t", full), func(t *testing.T) {
-			ctx := t.Context()
-			x, c := newSyntheticImage(t, t.TempDir())
-			before := trialLayers(t, x)
-			input := imageHintPayload(c, x.doc)
-			hint := input["image_context"].(map[string]any)
-			hint["revision"] = "4"
-			hint["selection_input_id"] = x.region(t, "background", "4")
-			x.preview = x.savePNG(t, "synthetic", x.pixels, img.Bounds{Width: 512, Height: 512})
-			id := x.mediaRevision(x.alice, "image", "image/png")
-			checkLive(t, x.alice.Insert(ctx, "creative_image_document_previews", []string{"document_id", "rendered_revision", "preview_content_revision_id"}, x.doc, 4, id))
-			trace := openDisclosureTrace(t, dir)
-			guard := newDisclosureTrial(t, x, full, mode != "offline", limit, trace)
-			if mode == "krill-a8-review" {
-				guard.editor = attachTrialEditor(x, id, before[0], trace, true)
-			}
-			input["model_key"] = liveImageModel
-			prompt := "请先查看当前图像文档的预览和图层，再根据画面决定调整幅度。" + imageTrials["A8"]
-			input["instruction"] = Instruction{SchemaVersion: instructionSchemaVersion, Segments: []InstructionSegment{{Type: "text", Text: prompt}}}
-			rec, err := x.service.CreateRun(ctx, x.alice, command(t, input))
-			checkLive(t, err)
-			var run Run
-			checkLive(t, json.Unmarshal(rec.Outcome.Response, &run))
-			start := time.Now()
-			trace.record(map[string]any{"event": "start", "mode": mode, "full": full, "prompt": prompt, "document_id": x.doc, "revision": 4, "selection": "limited", "max_requests": limit})
-			defer func() {
-				t.Logf("guarded transport attempts=%d elapsed=%v", guard.sent.Load(), time.Since(start))
-				trace.record(map[string]any{"event": "end", "attempts": guard.sent.Load()})
-			}()
-			defer trace.journal(x, run.ID)
-			checkLive(t, x.work(x.alice, run.ID))
-			done, err := x.service.ReadRun(ctx, x.alice, run.ID)
-			checkLive(t, err)
-			after := trialLayers(t, x)
-			valid := trace.outcome(x, done, before, after)
-			t.Logf("run=%s error=%s", done.State, done.ErrorCode)
-			rows, err := x.db.Query(`SELECT COALESCE(tool_key,kind),state,coalesce(input_text_bytes,0),coalesce(input_image_count,0),coalesce(input_tokens,0),coalesce(context_composition->'bytes'->>'tools','0'),coalesce(error_code,'') FROM creative_agent_steps WHERE run_id=$1 ORDER BY ordinal`, run.ID)
-			checkLive(t, err)
-			defer func() { _ = rows.Close() }()
-			sawImage := false
-			var routes string
-			checkLive(t, x.db.QueryRow("SELECT coalesce(string_agg(state||'/'||COALESCE(failure_class,'')||'/'||COALESCE(failure_http_status,0)::text,',' ORDER BY created_at),'') FROM llm_requests WHERE caller_group_id=$1", run.ID).Scan(&routes))
-			t.Log("gateway outcomes", routes)
-			for rows.Next() {
-				var name, state, tools, code string
-				var n, images, tokens int
-				checkLive(t, rows.Scan(&name, &state, &n, &images, &tokens, &tools, &code))
-				t.Logf("step=%s state=%s text_bytes=%d images=%d input_tokens=%d tool_bytes=%s code=%s", name, state, n, images, tokens, tools, code)
-				if state == "succeeded" && images > 0 {
-					sawImage = true
-				}
-			}
-			checkLive(t, rows.Err())
-			checkLive(t, rows.Close())
-			if mode == "offline" {
-				if guard.sent.Load() != 1 || !reflect.DeepEqual(before, after) {
-					t.Fatal("rehearsal failed")
-				}
-				return
-			}
-			if len(after) > 1 {
-				a, _ := json.Marshal(after[1].Adjustment)
-				t.Logf("adjustment=%s", strings.TrimSpace(string(a)))
-			}
-			if guard.editor != nil && !guard.editor.sent {
-				t.Error("missing rendered composite at transport")
-			}
-			if !valid || !sawImage {
-				t.Error("incomplete trial or missing evidence")
-			}
-			if len(after) != 2 {
-				t.Error("expected exactly one new layer")
-			} else {
-				x.verifyTrial(t, "A8", run.ID)
-			}
+			runDisclosureTrial(t, disclosureCase{mode: mode, dir: dir, full: full, limit: limit, live: mode != "offline", review: mode == "krill-a8-review"})
 		})
+	}
+}
+
+func runDisclosureTrial(t *testing.T, tc disclosureCase) {
+	mode, dir, full, limit := tc.mode, tc.dir, tc.full, tc.limit
+	ctx := t.Context()
+	x, c := newSyntheticImage(t, t.TempDir())
+	before := trialLayers(t, x)
+	input := imageHintPayload(c, x.doc)
+	hint := input["image_context"].(map[string]any)
+	hint["revision"] = "4"
+	selection := "none"
+	if !tc.note {
+		selection = "limited"
+		hint["selection_input_id"] = x.region(t, "background", "4")
+	}
+	x.preview = x.savePNG(t, "synthetic", x.pixels, img.Bounds{Width: 512, Height: 512})
+	id := x.mediaRevision(x.alice, "image", "image/png")
+	checkLive(t, x.alice.Insert(ctx, "creative_image_document_previews", []string{"document_id", "rendered_revision", "preview_content_revision_id"}, x.doc, 4, id))
+	trace := openDisclosureTrace(t, dir)
+	guard := newDisclosureTrial(t, x, full, tc.live, limit, trace)
+	if tc.pair > 0 {
+		tc.prepare(t, x, guard)
+	}
+	if tc.review {
+		guard.editor = attachTrialEditor(x, id, before[0], trace, true)
+	}
+	input["model_key"] = liveImageModel
+	prompt := "请先查看当前图像文档的预览和图层，再根据画面决定调整幅度。" + imageTrials["A8"]
+	if tc.note {
+		prompt = canvasNotePrompt
+	}
+	input["instruction"] = Instruction{SchemaVersion: instructionSchemaVersion, Segments: []InstructionSegment{{Type: "text", Text: prompt}}}
+	rec, err := x.service.CreateRun(ctx, x.alice, command(t, input))
+	checkLive(t, err)
+	var run Run
+	checkLive(t, json.Unmarshal(rec.Outcome.Response, &run))
+	start := time.Now()
+	trace.started = start
+	trace.record(map[string]any{"event": "start", "mode": mode, "full": full, "prompt": prompt, "document_id": x.doc, "revision": 4, "selection": selection, "max_requests": limit, "order": tc.pair})
+	defer func() {
+		t.Logf("guarded transport attempts=%d elapsed=%v", guard.sent.Load(), time.Since(start))
+		trace.record(map[string]any{"event": "end", "attempts": guard.sent.Load()})
+	}()
+	defer trace.journal(x, run.ID)
+	err = x.work(x.alice, run.ID)
+	trace.record(map[string]any{"event": "worker_return", "elapsed_ms": time.Since(start).Milliseconds()})
+	checkLive(t, err)
+	done, err := x.service.ReadRun(ctx, x.alice, run.ID)
+	checkLive(t, err)
+	after := trialLayers(t, x)
+	if tc.note {
+		trace.checkNote(x, done, before, after)
+		return
+	}
+	valid := trace.outcome(x, done, before, after)
+	t.Logf("run=%s error=%s", done.State, done.ErrorCode)
+	rows, err := x.db.Query(`SELECT COALESCE(tool_key,kind),state,coalesce(input_text_bytes,0),coalesce(input_image_count,0),coalesce(input_tokens,0),coalesce(context_composition->'bytes'->>'tools','0'),coalesce(error_code,'') FROM creative_agent_steps WHERE run_id=$1 ORDER BY ordinal`, run.ID)
+	checkLive(t, err)
+	defer func() { _ = rows.Close() }()
+	sawImage := false
+	var routes string
+	checkLive(t, x.db.QueryRow("SELECT coalesce(string_agg(state||'/'||COALESCE(failure_class,'')||'/'||COALESCE(failure_http_status,0)::text,',' ORDER BY created_at),'') FROM llm_requests WHERE caller_group_id=$1", run.ID).Scan(&routes))
+	t.Log("gateway outcomes", routes)
+	for rows.Next() {
+		var name, state, tools, code string
+		var n, images, tokens int
+		checkLive(t, rows.Scan(&name, &state, &n, &images, &tokens, &tools, &code))
+		t.Logf("step=%s state=%s text_bytes=%d images=%d input_tokens=%d tool_bytes=%s code=%s", name, state, n, images, tokens, tools, code)
+		if state == "succeeded" && images > 0 {
+			sawImage = true
+		}
+	}
+	checkLive(t, rows.Err())
+	checkLive(t, rows.Close())
+	if mode == "offline" {
+		if guard.sent.Load() != 1 || !reflect.DeepEqual(before, after) {
+			t.Fatal("rehearsal failed")
+		}
+		return
+	}
+	if len(after) > 1 {
+		a, _ := json.Marshal(after[1].Adjustment)
+		t.Logf("adjustment=%s", strings.TrimSpace(string(a)))
+	}
+	if guard.editor != nil && !guard.editor.sent {
+		t.Error("missing rendered composite at transport")
+	}
+	if !valid || !sawImage {
+		t.Error("incomplete trial or missing evidence")
+	}
+	if len(after) != 2 {
+		t.Error("expected exactly one new layer")
+	} else {
+		x.verifyTrial(t, "A8", run.ID)
 	}
 }
 
@@ -335,7 +357,7 @@ func TestPressureLimitedAdjustment(t *testing.T) {
 func TestDisclosureTransportLimits(t *testing.T) {
 	const endpoint = "https://api.kbsfdxc.net/backend-api/codex/responses"
 	const known = "data:image/png;base64,QUJD"
-	for _, cap := range []int32{3, 5} {
+	for _, cap := range []int32{3, 5, 6} {
 		guard := &disclosureTrialTransport{base: trialDryRun{t: t}, limit: cap, preview: []byte(known)}
 		attempt := func(url, model, preview string) {
 			b, _ := json.Marshal(map[string]string{"model": model, "image_url": preview})

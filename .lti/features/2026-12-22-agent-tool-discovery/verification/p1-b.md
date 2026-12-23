@@ -64,6 +64,10 @@
 
 最终一次从第 4 版原图新增一个可编辑调整层，亮度 +8、对比度 0，复用原选区蒙版并保留羽化。服务商收到原图和 Chrome 生成的第 5 版合成图。模型核对层结构并回复，未重复写入。保护区零差异。回复中关于原图首次送达时间的一句描述有误，已补充附件顺序说明并离线验证。此例没有配套的同条件全量工具交叉复测，不能据此评定成本优劣。
 
+### 2026-12-23 同条件真实模型交叉对照
+
+[分轮记录、图像和原始工具回执](disclosure-crossover.md)覆盖两组各四轮，Krill 共 37 次请求。两种策略都保住原图并完成一次局部调整，四份合成 PNG 逐字节相同。写修图建议时，按需两轮都自主发现了画布编辑工具，平均比全量晚约 2.16 秒写入，完成晚约 3.95 秒。未缓存输入也更多。全量一轮、按需三轮误述了原图首次送达时间。交付结果和过程说明分开验收，未据此放行所有创作场景。
+
 ## D04 · 自动暂停保持关闭
 
 `TestPressurePauseDrill` 只在测试文件中演练等待候选条件。持有真实运行锁，模拟文字可补充、场景引用只能排队、检查点缺失、停止、剩余 10 秒、补充用完、第 12 次插队与执行代次过期。文字补充路径通过已有等待和继续机制，画布读取只有一次。第 12 次纠正走正式的继续处理，下一请求只出现一次。未开放等待的组不会占住等待状态。`TestPressureNoPauseDuringPaint` 另验在途绘画。
@@ -101,7 +105,7 @@
 | C05 | `tool_registry.go` 的 `configureTools`、`tool_selection.go` 的 `fitToolSet` | 满足。`TestDiscoveryHundred` 和 `TestDiscoveryBoundedPages` 验证百项、版本及编码上限 |
 | D01 | `result_window.go` 的 `foldReads`、`fitPastReads` | 满足。两组 30 次大读取及交叉取回结果见上文 |
 | D02 | `context_window.go` 的 `currentMeasureInTx`、`textRoom` 和 `image_budget.go` 的 `fitViews` | 满足本地请求边界。见本阶段逐步计量，供应商真实分词和缓存不在本地估算中 |
-| D03 | `tool_selection.go` 的 `chooseTools` 与 `context_evaluation_test.go` | 部分满足。本地交叉对照完成。首次两组真实调用未写入。后续按需工具一例已写入并完成，缺同条件全量交叉复测，暂不放行性能结论 |
+| D03 | `tool_selection.go` 的 `chooseTools` 与 `context_evaluation_test.go` | [真实交叉对照已完成](disclosure-crossover.md)。两个短任务交付通过。跨画布增加等待，预览时序误述待修，未验证实拍和长时质量 |
 | D04 | `control.go` 的 `completeAttempt`、`context_evaluation_test.go` 的 `trialTextPause` | 满足保持关闭的条件。等待只在隔离测试文件中演练，未批准上线 |
 
 ### 设计、契约与影响范围
@@ -121,4 +125,4 @@
 
 - 两次运行 `make check-go PKG=./internal/creativeagent GOTEST_P=3` 均通过。后端构建成功，静态检查与增量复杂度均为 0 个问题。首次整包用时 299.682 秒。实调后修改说明、补充诊断与选区调整用例，再跑整包用时 324.773 秒。两轮均未启用付费试验。开发过程中出现过的复杂度超限、历史长引用挤占和测试计数问题均已在最终版本复验。
 - 在 backend 目录运行 `P1B_DISCLOSURE_TRIAL=offline go test ./internal/creativeagent -run '^(TestPressureObservationAfterRecovery|TestPressurePauseDrill|TestPressureNoPauseDuringPaint|TestDiscoveryParallelOrder|TestPressureLimitedAdjustment|TestDisclosureImageTrial)$' -count=3 -parallel=3 -v`，6 项连续 3 轮通过，用时 26.196 秒。offline 模式用本地拒绝传输检验请求边界，无外发。
-- `lti validate`、Git 空白检查和 Go 格式检查通过。`lti verify` 清单显示本地任务 14 / 14、20 条验收条件，四项规格增量可应用。未记录技术放行或代替创作者验收。真实模型的同质量交叉对照仍待补齐。未合并、发布或重载服务。
+- `lti validate`、Git 空白检查和 Go 格式检查通过。`lti verify` 清单显示本地任务 14 / 14、20 条验收条件，四项规格增量可应用。未记录技术放行或代替创作者验收。后续实调见 [D03 交叉对照](disclosure-crossover.md)。未合并、发布或重载服务。
