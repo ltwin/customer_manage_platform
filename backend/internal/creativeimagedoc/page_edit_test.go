@@ -407,6 +407,12 @@ func TestAgentStrokeFieldFeedback(t *testing.T) {
 		{`{"op":"erase","id":"@a","brush":{"size":50}}`, "brush", "settings"},
 		{`{"op":"erase","id":"@a","line":{}}`, "line", "points"},
 		{`{"op":"erase","id":"@a","points":[]}`, "points", "16384"},
+		{`{"op":"erase","id":"@a","points":null}`, "points", "16384"},
+		{`{"op":"erase","id":"@a","samples":null}`, "samples", "16384"},
+		{`{"op":"erase","id":"@a","points":[{"x":1,"y":2}],"settings":{"opacity":0.5}}`, "settings.opacity", "50%"},
+		{`{"op":"brush","id":"@a","points":[{"x":1,"y":2}],"settings":{"flow":101}}`, "settings.flow", "整数"},
+		{`{"op":"dodge","id":"@a","points":[{"x":1,"y":2}],"settings":{"spacing":null}}`, "settings.spacing", "间距"},
+		{`{"op":"burn","id":"@a","points":[{"x":1,"y":2}],"settings":null}`, "settings", "对象"},
 		{`{"op":"erase","id":"@a","points":[],"samples":[]}`, "points", "二选一"},
 		{`{"id":"@a"}`, "op", "操作名"},
 	} {

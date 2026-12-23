@@ -1,6 +1,6 @@
 # P1-D 连续创作与纠错验证
 
-本次基于 P1-C 提交 `0c515033`。见[现场复盘](../discovery/research/long-task-continuity.md)、[工具复盘](../discovery/research/long-task-tool-contracts.md)、[F01–F06 验收单](acceptance.md)。历史故障、隔离测试和模型实测分别记录。历史客户请求仅取长度统计，测试不使用个人作品。
+首轮基于 P1-C 提交 `0c515033`。双路复审及修复基于 P1-D 提交 `1bc9a0cf`，见[九项复验](#九项复验)。见[现场复盘](../discovery/research/long-task-continuity.md)、[工具复盘](../discovery/research/long-task-tool-contracts.md)、[F01–F06 验收单](acceptance.md)。历史故障、隔离测试和模型实测分别记录。历史客户请求仅取长度统计，测试不使用个人作品。
 
 ## F01 · 可观测性
 
@@ -10,7 +10,8 @@
 | --- | --- |
 | `change`、`first`、`definitions_changed` | 对比原请求的先前消息位置，首个变化从 1 开始。工具定义变化单独比较。只追加不推断缓存命中 |
 | `estimated_input`、`incremental` | 仅在可比前缀、同模型与推理力度下按上轮实测加新增部分估计。已含输出时不再按新助手消息封装重算。无上报、交接或消息重排时回到完整估算 |
-| `reserve`、`reasoning_bytes` | 保持网关原保守预留，封装长度单列。它们不能直接解读为实际输入 token 或账单 |
+| `primary_deployment` | 记录实际成功部署是否与本运行首选部署一致。证据缺失或配置改变不沿用上轮增量。旧步骤无须补写 |
+| `reserve`、`reasoning_bytes` | 保持网关原保守预留，复审后仅计可剥离的推理封装字节。它们不能直接解读为实际输入 token 或账单 |
 | `envelope_bytes`、`encoded_bytes` | 本地描述加逐图补齐后的 Base64 长度，后者只在支持的适配器记录实际编码字节 |
 | `provider_prefix_mismatches` | 只对可识别的 Responses 转换原因计数，缺失、未知结构不记为零。不能由本地消息差异推断 |
 | `cached_tokens`、`output_tokens`、`transition` | 缓存是输入子集。输出单列。交接标注触发原因，`trial` 只用于隔离实验 |
@@ -115,7 +116,7 @@ make check-go PKG=./internal/creativeagent GOTEST_P=3
 
 1. 新 Responses 回复没有推理项时，仍可能有交错的函数调用和文字。现在同渠道用返回项顺序和原调用 ID 恢复，内部执行身份不变。无推理的单段纯文字不增加记录。
 2. PostgreSQL 的 JSONB 会重排字段、补空格和改写数值拼写。回放校验按参数的 JSON 值计算，使用十进制系数和指数保留大整数精度。只用当前核准的参数内容发送，无法承诺重建供应商最初的空白和键序。TestResponsesInterleavedReplaysWithScopedIDs 用有、无推理两组回复，经过实际网关持久化、消费和重新编码。检查交错调用、重复渠道 ID、大整数、科学计数法和输出配对。
-3. 仅看上轮输入会漏掉刚返回的大段工具答复。TestContinuityFreshDelta 使用前一轮输入 100,000、输出 1,000、新增约 30,000 的 128,000 窗口。除实发前检查外，交接前同时估计新增文本与图片。只凭上一条输出绝不能抵掉超过它实测用量的缺口。分别检查足够与不足以交接的处理。
+3. 仅看上轮输入会漏掉刚返回的大段工具答复。TestContinuityFreshDelta 使用前一轮输入 100,000、输出 1,000、新增约 30,000 的 128,000 窗口。除实发前检查外，交接前同时估计新增文本与图片。复审后进一步收紧了实测抵扣。删除旧推理的本地字节不能证明可见输入减少。用最终仍超限与授权收窄后内容变短两种情形核对实际派发判断。
 4. brush 单笔的可选 color 参数与橡皮笔迹分开声明。TestContinuityOldStrokeCheckpoint 核对实际新说明和旧注册表。
 
 ### 范围与兼容性复核
@@ -130,8 +131,31 @@ rg -n 'responsesResult\(|encodeResponsesMessage\(|\.chooseTools\(|\.beginPromptW
 rg -n 'validatePaintOutput\(|readPaintReply\(|isPaintDiagnostic\(|runFailure\(' frontend/src/{creative-image,creative-canvas,creative-scene}
 ```
 
-### 本轮执行结果
+### 复审前执行结果
 
 - 图像文档整包通过。网关和助手整包复跑通过，助手整包耗时 343.504 秒。最后补上数值拼写与回收不足两处边界后重新构建、检查 lint 和复杂度，网关再次整包通过。助手按连续性、压力、预览和旧检查点范围重跑，69.363 秒通过，包含 100 次工具调用的两组 Chrome 渲染。末次没有再次运行助手全包。
 - 前端运行状态及绘画协议共 37 个测试通过。受影响文件 oxlint、TypeScript 构建、Chrome/WebGPU 画笔和覆盖度检查均通过。三个手动复验脚本仅用合成试件，未连接真实用户文档。
 - `lti validate` 通过，`lti verify` 已核对 24 项技术任务、30 条验收条件和 6 项适用的场景规格增量。未执行干净工作树的全仓门禁，未记录整项技术放行或创作者签收。未更新已运行的后端进程。
+
+## 九项复验
+
+以下按[补充复验表](acceptance.md#p1-d-双路评审补充复验)编号。修复前后均只使用合成试件。上面的 Krill 记录属于修复前的短程验证，不能用作修复后云端效果的证据。
+
+| 项目 | 回归方法与观察 |
+| --- | --- |
+| R1 | `TestContinuityHandoffRecovery` 让本地模型替身报告 217,600 / 256,000 输入，引发交接。在第二次检查点落盘时注入 SQL 错误。基线恢复后第三步重新带入旧推理，交接提示消失。修复后第二、三步都保留提示，均无旧推理，共三次替身调用 |
+| R2 | `TestResponsesInterleavedReplaysWithScopedIDs` 将带推理和无推理回复都经过 PostgreSQL 持久化与交接，再编码并核对两次交错调用和重复渠道标识。两组均保留可见次序。`TestContinuityFreshDelta` 同时验证不能把删除旧封装当成输入 token 余量 |
+| R3 | `TestContinuityRepeatedPreview` 在 128k 窗口中模拟上轮 127,000 输入、100 输出，前后各一张唯一预览。增量估算由 128,733 降到 127,133。另验证可比的实际绑定结果依然超过窗口时禁止派发 |
+| R4 | `TestDiscoveryRetentionPressure` 先取得 7,524 字节的检索页，再做空检索，仅压力组发生交接和回执缩短。基线在第四步遗忘 `export_shots`，修复后两组在第二至第四步均保留定义 |
+| R5 | `TestContinuityJSONB` 经过真实 JSONB 检查定义、调用参数的对象键序、指数拼写和相邻大整数。`TestContinuityRecoveredUsage` 涵盖输入和输出恢复，以及非首选、不同或未知部署时的退回策略。未连接外部供应商模拟故障转移 |
+| R6 | `TestResponsesReasoningReturnsOnlyToItsOwnModel` 分别验证变更参数、变更部署或模型、读取旧格式。校验失配不再携带过时推理，原格式仍能在原部署读取 |
+| R7 | `TestContinuityBrushOpacity` 通过真实图像文档工具把错误传到模型边界。错误定位到 `operations[0].settings.opacity`，`effect=none`，原稿仍在第 2 版。`TestAgentStrokeFieldFeedback` 同时覆盖空笔迹、空参数、越界和合法整数百分比 |
+| R8 | `TestContinuityDeclinedTrialPreservesRead` 用同一已送达的大回执测试不同的剩余缺口。放弃时全文、推理和交接标记不变。接受时只改副本，原消息保留。`TestContinuityReplayBoundary` 检查重复恢复仍仅保留一个提示与对应的缩短回执 |
+| R9 | 复核试验步骤、蒙版、工具记录和网关结果的账号条件。对同一账号继续限定运行或文档。回放顺序采用历史字段名，显式处理编码错误。查询隔离以源码、隔离测试库和离线请求证据核对 |
+
+### 修复后的检查范围
+
+- 先后运行图像文档、模型网关、创作助手的包级 `make check-go`，包含构建、lint、增量复杂度与整包测试。三包通过，测试分别用时 20.899、45.584 和 381.046 秒。新回放试件初次复用了解码切片，上一项的调用标识残留到了文字项。改为每次独立解码，再验证实际发送顺序。助手前缀比较拆出独立函数后通过复杂度检查。
+- 助手整包启动后补充的用量恢复、回执重放、试算隔离用例和试验查询账号条件，另由 13 项定向回归核对，通过。该轮包含 `P1B_DISCLOSURE_TRIAL=offline`，只到达本地拦截的请求边界。测试中注入的检查点写入错误是预期故障，第三次请求核对恢复结果。
+- 使用 `P1B_DISCLOSURE_TRIAL=review-offline` 复跑两组 `TestContinuityLongRevision`，分别设置 `P1D_LONG_TOOLS=55` 和 `100`。两次都走真实 Chrome/WebGPU 回读。55 次工具调用时按需组交接 1 次，全量组 2 次。100 次时分别为 3 次与 4 次。每组仅从第 4 版写到第 5 版，原层未变，只增加一个带选区蒙版的可编辑调整层。原片读回无差异，保护区和透明度未变，软边及背景有预期变化。
+- 同轮覆盖 `TestPressureLimitedAdjustment`、`TestPressureControlledDrawing`、`TestPressureSharedImageCharge`、`TestImageTwentyPreviewBindings` 和 `TestCreativeBatchResumeWriteAndSteer`。这两条长轨迹是合成推理长度、脚本选工具与一次局部调整，分层笔画另测。未新增付费调用。缺少真实模型自主长时创作及创作者对作品的判断。没有据此签署整项放行。

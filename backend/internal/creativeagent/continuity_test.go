@@ -2,6 +2,7 @@ package creativeagent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 	img "github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
 func TestContinuityAccounting(t *testing.T) {
@@ -183,10 +185,10 @@ func TestContinuityLongRevision(t *testing.T) {
 			if !slices.Contains(materialImages(s.request(turns+1)), editor.after) || editor.browser && bytes.Equal(editor.rendered, x.preview) {
 				t.Fatal("final preview missing")
 			}
-			if failures := x.count("creative_agent_steps", "run_id=$1 AND kind='tool' AND state<>'succeeded'", run.ID); failures > 0 {
+			if failures := x.count("creative_agent_steps", "account_id=$1 AND run_id=$2 AND kind='tool' AND state<>'succeeded'", x.alice.AccountID(), run.ID); failures > 0 {
 				t.Fatal("failed tools", failures)
 			}
-			handoffs := x.count("creative_agent_steps", "run_id=$1 AND context_composition->'continuity'->>'transition' IS NOT NULL", run.ID)
+			handoffs := x.count("creative_agent_steps", "account_id=$1 AND run_id=$2 AND context_composition->'continuity'->>'transition' IS NOT NULL", x.alice.AccountID(), run.ID)
 			t.Logf("%d calls, %d handoffs, browser=%t", len(s.seen), handoffs, editor.browser)
 			if handoffs < 1 || handoffs > turns/10 {
 				t.Fatal("unexpected handoff count")
@@ -275,28 +277,254 @@ func TestContinuityEditCorrectionsReachModel(t *testing.T) {
 // watermark. Only including the fresh tool answer reveals the pressure.
 func TestContinuityFreshDelta(t *testing.T) {
 	h := &runtimeHandler{service: &Service{limits: DefaultLimits()}, held: claim{Model: llmgateway.ModelConfig{ModelKey: "local", ContextWindowTokens: 128000}}}
-	h.window.remember(llmgateway.ChatRequest{ModelKey: "local", Messages: []llmgateway.Message{{Role: llmgateway.RoleUser}}})
-	h.window.input = 100000
-	h.window.output = 1000
+	old := schema.AssistantMessage("finished", nil)
 	msg := schema.AssistantMessage("", []schema.ToolCall{{ID: "tool"}})
-	msg.ReasoningContent = strings.Repeat("r", 2048)
-	previous := schema.AssistantMessage("finished", nil)
-	src := []*schema.Message{schema.UserMessage("keep"), previous, msg, schema.ToolMessage(strings.Repeat("a", 90000), "tool")}
+	src := []*schema.Message{schema.UserMessage("keep"), old, msg, schema.ToolMessage(strings.Repeat("a", 90000), "tool")}
 	for _, size := range []int{2048, 11000} {
 		msg.ReasoningContent = strings.Repeat("r", size)
-		if _, err := h.beginPromptWindow(t.Context(), copyForPrompt(src), nil, ""); failureCode(err) != "creative_turn_window_limit" || h.window.transition != "" {
-			t.Fatal("insufficient relief counted as a successful handoff", err)
+		old.ReasoningContent = strings.Repeat("s", size)
+		wire := llmgateway.ChatRequest{ModelKey: "local", Messages: []llmgateway.Message{{Role: llmgateway.RoleUser}, {Role: llmgateway.RoleAssistant, Reasoning: old.ReasoningContent}}}
+		h.window.remember(wire)
+		h.window.input, h.window.output = 100000, 1000
+		if n := h.projectedUse(src, nil); n < 131000 || n > 131020 {
+			t.Fatal(n)
+		}
+		next, err := h.beginPromptWindow(t.Context(), src, nil, "")
+		if err != nil || h.window.transition != "" || next[1].ReasoningContent == "" || hasWindowCue(next) {
+			t.Fatal("draft counted private bytes as measured relief", err)
+		}
+		wire.Messages = append(wire.Messages, llmgateway.Message{Role: llmgateway.RoleAssistant, Reasoning: msg.ReasoningContent}, llmgateway.Message{Role: llmgateway.RoleTool, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: src[3].Content}}})
+		stats := h.window.compare(wire, 0)
+		if failureCode(checkMeasuredWindow(stats, 128000)) != "creative_turn_window_limit" {
+			t.Fatal("over-window dispatch", stats)
+		}
+		// The bound result can differ from the draft, e.g. revoked content.
+		wire.Messages[3].Blocks[0].Text = "unavailable"
+		if err := checkMeasuredWindow(h.window.compare(wire, 0), 128000); err != nil {
+			t.Fatal(err)
 		}
 	}
-	previous.ReasoningContent = strings.Repeat("s", 11000)
-	if n := h.projectedUse(src, nil); n < 131000 || n > 131020 {
-		t.Fatal(n)
+}
+
+func TestContinuityRepeatedPreview(t *testing.T) {
+	h := &runtimeHandler{service: &Service{limits: DefaultLimits()}, held: claim{Model: llmgateway.ModelConfig{ModelKey: "local", ContextWindowTokens: 128000}}, previewEnabled: true}
+	h.held.Model.Capability.ImageInput = true
+	h.window.remember(llmgateway.ChatRequest{ModelKey: "local", Messages: []llmgateway.Message{{Role: llmgateway.RoleUser}, {Role: llmgateway.RoleAssistant}, {Role: llmgateway.RoleTool, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockImageInput, Image: &llmgateway.ImageInput{RevisionID: "same"}}}}}})
+	h.window.input = 127000
+	h.window.output = 100
+	body := `{"document_id":"doc","preview_content_revision_id":"same","preview_revision":"1"}`
+	m := []*schema.Message{schema.UserMessage("keep")}
+	for _, id := range []string{"1", "2"} {
+		m = append(m, schema.AssistantMessage("", []schema.ToolCall{{ID: id, Function: schema.FunctionCall{Name: readImageDocTool, Arguments: "{}"}}}), schema.ToolMessage(body, id))
 	}
-	next, err := h.beginPromptWindow(t.Context(), copyForPrompt(src), nil, "")
-	if err != nil || !hasWindowCue(next) || h.window.transition != "measured" || next[1].ReasoningContent != "" || next[2].ReasoningContent != "" || next[3].Content != src[3].Content {
-		t.Fatal("did not hand off", err)
+	_, pre := h.draftSize(m[:3], false)
+	_, post := h.draftSize(m, false)
+	t.Logf("before=%d, after=%d, predicted=%d", pre, post, h.projectedUse(m, nil))
+	if got := h.projectedUse(m, nil); got >= 128000 || pre != 1 || post != 1 {
+		t.Fatal(got)
 	}
-	if checkMeasuredWindow(&windowStats{Incremental: true, Estimate: 131000}, 128000) == nil {
-		t.Fatal("over-window dispatch")
+	if _, err := h.beginPromptWindow(t.Context(), m, nil, ""); err != nil {
+		t.Errorf("reject duplicate %v", err)
+	}
+}
+
+func TestContinuityJSONB(t *testing.T) {
+	f := setup(t)
+	r := llmgateway.ChatRequest{ModelKey: "local", Tools: []llmgateway.ToolDefinition{{Name: "test", InputSchema: json.RawMessage(`{"additionalProperties":false,"properties":{},"type":"object"}`)}}, Messages: []llmgateway.Message{{Role: llmgateway.RoleUser}}}
+	r.Messages = append(r.Messages, llmgateway.Message{Role: llmgateway.RoleAssistant, ToolCalls: []llmgateway.ToolCall{{ID: "call", Name: "test", Arguments: json.RawMessage(`{"large":9007199254740993,"n":1e-3}`)}}})
+	b, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw []byte
+	if err := f.db.QueryRow("SELECT $1::jsonb", b).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var stored llmgateway.ChatRequest
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		t.Fatal(err)
+	}
+	var win requestWindow
+	win.remember(stored)
+	win.input = 100
+	stats := win.compare(r, 0)
+	if stats.Definitions || !stats.Incremental {
+		t.Errorf("before=%s after=%s changed=%v incremental=%v", r.Tools[0].InputSchema, stored.Tools[0].InputSchema, stats.Definitions, stats.Incremental)
+	}
+	r.Messages[1].ToolCalls[0].Arguments = json.RawMessage(`{"large":9007199254740992,"n":0.001}`)
+	if win.compare(r, 0).Incremental {
+		t.Fatal("ignored changed integer beyond float64 precision")
+	}
+}
+
+func TestContinuityBrushOpacity(t *testing.T) {
+	f, c, doc, _ := setupImageHint(t, true)
+	f.service.EnableImagePages()
+	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
+	bad := imageCall("wrong", doc, "2", map[string]any{"op": "erase", "face": "image", "id": imageHintLayer, "points": []map[string]int{{"x": 3, "y": 5}}, "settings": map[string]float64{"opacity": 0.5}})
+	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(bad)}}
+	imageRun(t, f, c, doc, s)
+	result := lastTool(s.request(3))
+	if result["effect"] != "none" || imageRevision(t, f, doc) != 2 || result["field"] != "operations[0].settings.opacity" {
+		t.Errorf("actual=%v", result)
+	}
+}
+
+func TestContinuityHandoffRecovery(t *testing.T) {
+	f := setup(t)
+	f.queue()
+	c := f.conversation(f.alice, f.canvasID)
+	consent := f.consent(f.alice, c.ID)
+	run, err := f.startRun(f.alice, c.ID, consent.ID, InstructionSegment{Type: "text", Text: "probe"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := f.service.claimRun(t.Context(), f.alice, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.db.Exec(`CREATE SEQUENCE tool_crash;
+  CREATE FUNCTION fail_2nd_checkpoint() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF nextval('tool_crash')=2 THEN RAISE EXCEPTION 'simulated failure'; END IF; RETURN NEW; END $$;
+  CREATE TRIGGER fail_2nd_checkpoint AFTER INSERT OR UPDATE OF revision ON creative_agent_checkpoints FOR EACH ROW EXECUTE FUNCTION fail_2nd_checkpoint()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.vendor.script = func(_ context.Context, r llmgateway.ProviderRequest, n int) (llmgateway.Result, error) {
+		old, cue := false, false
+		for _, m := range r.Chat.Messages {
+			old = old || strings.Contains(m.Reasoning, "review-synthetic")
+			for _, b := range m.Blocks {
+				cue = cue || strings.Contains(b.Text, handoffHint)
+			}
+		}
+		t.Logf("vendor step=%d priorReasoning=%v cue=%v", n, old, cue)
+		if n == 2 && (old || !cue) {
+			t.Error("no initial handoff")
+		}
+		if n == 3 && (old || !cue) {
+			t.Error("handoff lost after replay")
+		}
+		if n <= 2 {
+			rr := scriptedResult(r, llmgateway.ToolCall{ID: "reused-id", Name: readResultTool, Arguments: json.RawMessage(`{"item_id":"missing","offset":0,"limit":100}`)})
+			if n == 1 {
+				rr.Reasoning = strings.Repeat("review-synthetic", 1300)
+				observed := int64(held.Model.InputWindowTokens() * 85 / 100)
+				rr.Usage.InputTotalTokens = &observed
+				t.Logf("input tokens=%d window=%d", observed, held.Model.InputWindowTokens())
+			}
+			return rr, nil
+		}
+		return scriptedResult(r), nil
+	}
+
+	x, err := f.service.newRunExecution(t.Context(), f.alice, held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = x.run(t.Context())
+	t.Logf("injected stop=%v, calls=%d", err, f.vendor.calls())
+	if err == nil || !strings.Contains(err.Error(), "simulated failure") || f.vendor.calls() != 2 {
+		t.Fatal("not the expected stop")
+	}
+
+	x, err = f.service.newRunExecution(t.Context(), f.alice, held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := x.run(t.Context())
+	if err != nil || !out.Delivered || f.vendor.calls() != 3 {
+		t.Fatalf("recovery %+v %v calls=%d", out, err, f.vendor.calls())
+	}
+}
+
+func TestContinuityRecoveredUsage(t *testing.T) {
+	f := setup(t)
+	_, held, first := pauseCheckpointRun(t, f, false)
+	h := &runtimeHandler{held: held, current: first.runtime.current}
+	if err := f.alice.WithTxScope(t.Context(), func(tx store.TxAccountScope) error {
+		return h.recoverToolImages(t.Context(), tx)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if h.window.input != 120 || h.window.output != 40 {
+		t.Fatal("incomplete restored usage", h.window.input, h.window.output)
+	}
+	input, output := int64(125000), int64(2500)
+	for _, test := range []struct {
+		primary bool
+		key     string
+	}{
+		{false, held.Model.DeploymentKey}, {true, "other"}, {true, ""},
+	} {
+		h.held.Model.DeploymentKey = test.key
+		h.restoreWindowUsage(&input, &windowStats{Primary: test.primary, Output: &output})
+		if h.window.input != 0 || h.window.output != 0 {
+			t.Error("unexpected cross-deployment measurement")
+		}
+	}
+}
+
+func TestContinuityReplayBoundary(t *testing.T) {
+	const call = "step_0"
+	const body = `{"matches":[{"name":"export_shots","description":"`
+	original := body + strings.Repeat("a", 2048) + `"}]}`
+	short := oldRead{"step", "item"}.marker(searchToolsTool, "{}", original)
+	old := schema.AssistantMessage("visible", []schema.ToolCall{{ID: call, Function: schema.FunctionCall{Name: searchToolsTool, Arguments: "{}"}}})
+	old.ReasoningContent = `{"format":"openai_responses","order":[{"Kind":"reasoning"},{"Kind":"function_call","CallID":"a"}],"visible":"digest","items":[{"type":"reasoning","encrypted_content":"sealed"}]}`
+	src := []*schema.Message{schema.UserMessage("keep"), old, schema.ToolMessage(original, call)}
+	sent := []llmgateway.Message{{Role: llmgateway.RoleTool, ToolCallID: call, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: short}, {Kind: llmgateway.BlockImageInput, Image: &llmgateway.ImageInput{RevisionID: "no-replay"}}}}}
+	next := restoreWindowBoundary(restoreWindowBoundary(src, sent), sent)
+	if len(next) != 4 || next[2].Content != short || !hasWindowCue(next) || next[1].Content != "visible" || !strings.Contains(next[1].ReasoningContent, "function_call") || strings.Contains(next[1].ReasoningContent, "sealed") || src[2].Content != original {
+		t.Fatal("replayed past the window boundary")
+	}
+	if saved := clearWindowReasoning(next); saved != 0 {
+		t.Fatal("counted order metadata as relief", saved)
+	}
+}
+
+// The same eligible read is tested on both sides of the threshold. A failed
+// trial must leave the framework, its historical receipt and the cue intact.
+func TestContinuityDeclinedTrialPreservesRead(t *testing.T) {
+	f := setup(t)
+	pressureCatalog(f)
+	run, _ := queuedRun(t, f)
+	held, err := f.service.claimRun(t.Context(), f.alice, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(pressureCall(1))}}
+	f.vendor.script = s.answer
+	x, err := f.service.newRunExecution(t.Context(), f.alice, held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := x.run(t.Context()); err != nil || !out.Delivered || len(s.seen) != 2 {
+		t.Fatal(out, err)
+	}
+	h := x.runtime
+	r := s.request(2)
+	var call llmgateway.ToolCall
+	for _, m := range r.Chat.Messages {
+		if len(m.ToolCalls) == 1 {
+			call = m.ToolCalls[0]
+		}
+	}
+	body := toolResult(r, 0)
+	if len(body) < 40000 || call.ID == "" {
+		t.Fatal(len(body), call.ID)
+	}
+	old := schema.AssistantMessage("", []schema.ToolCall{{ID: call.ID, Function: schema.FunctionCall{Name: call.Name, Arguments: string(call.Arguments)}}})
+	old.ReasoningContent = "private"
+	messages := []*schema.Message{old, schema.ToolMessage(body, call.ID), schema.AssistantMessage("done", nil), schema.UserMessage(strings.Repeat("a", 70000))}
+	h.window.input = held.Model.InputWindowTokens()
+	h.window.output = 40
+	next, err := h.beginPromptWindow(t.Context(), messages, r.Chat.Tools, "")
+	if err != nil || hasWindowCue(next) || h.window.transition != "" || next[1].Content != body || old.ReasoningContent != "private" {
+		t.Fatal("declined candidate leaked", err)
+	}
+	messages[3] = schema.UserMessage(strings.Repeat("b", 500))
+	next, err = h.beginPromptWindow(t.Context(), messages, r.Chat.Tools, "")
+	if err != nil || !hasWindowCue(next) || h.window.transition == "" || next[1].Content == body || messages[1].Content != body || old.ReasoningContent != "private" {
+		t.Fatal("eligible trial did not commit independently", err)
 	}
 }

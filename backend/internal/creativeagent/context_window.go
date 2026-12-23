@@ -376,12 +376,10 @@ func (h *runtimeHandler) recordMeasureInTx(ctx context.Context, tx store.TxAccou
 		stats := composition.Continuity
 		stats.Mismatches, stats.Encoded = usage.PrefixMismatches, usage.EncodedBytes
 		stats.Cached, stats.Output = usage.InputCachedTokens, usage.OutputTokens
-		if usage.InputTotalTokens != nil && *usage.InputTotalTokens > 0 {
-			h.window.input = int(*usage.InputTotalTokens)
-			if usage.OutputTokens != nil {
-				h.window.output = int(*usage.OutputTokens)
-			}
-		}
+		// Every new dispatch starts at the primary. A failover's count
+		// describes its own route and cannot calibrate this prefix.
+		stats.Primary = usage.DeploymentKey != "" && usage.DeploymentKey == h.held.Model.DeploymentKey && usage.DeploymentKey == h.held.FrozenSnapshot.DeploymentKey
+		h.restoreWindowUsage(usage.InputTotalTokens, stats)
 		data, err := json.Marshal(stats)
 		if err != nil {
 			return err

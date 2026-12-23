@@ -265,12 +265,12 @@ func runDisclosureTrial(t *testing.T, tc disclosureCase) {
 	}
 	valid := trace.outcome(x, done, before, after)
 	t.Logf("run=%s error=%s", done.State, done.ErrorCode)
-	rows, err := x.db.Query(`SELECT COALESCE(tool_key,kind),state,coalesce(input_text_bytes,0),coalesce(input_image_count,0),coalesce(input_tokens,0),coalesce(context_composition->'bytes'->>'tools','0'),coalesce(error_code,'') FROM creative_agent_steps WHERE run_id=$1 ORDER BY ordinal`, run.ID)
+	rows, err := x.db.Query(`SELECT COALESCE(tool_key,kind),state,coalesce(input_text_bytes,0),coalesce(input_image_count,0),coalesce(input_tokens,0),coalesce(context_composition->'bytes'->>'tools','0'),coalesce(error_code,'') FROM creative_agent_steps WHERE account_id=$1 AND run_id=$2 ORDER BY ordinal`, x.alice.AccountID(), run.ID)
 	checkLive(t, err)
 	defer func() { _ = rows.Close() }()
 	sawImage := false
 	var routes string
-	checkLive(t, x.db.QueryRow("SELECT coalesce(string_agg(state||'/'||COALESCE(failure_class,'')||'/'||COALESCE(failure_http_status,0)::text,',' ORDER BY created_at),'') FROM llm_requests WHERE caller_group_id=$1", run.ID).Scan(&routes))
+	checkLive(t, x.db.QueryRow("SELECT coalesce(string_agg(state||'/'||COALESCE(failure_class,'')||'/'||COALESCE(failure_http_status,0)::text,',' ORDER BY created_at),'') FROM llm_requests WHERE account_id=$1 AND caller_group_id=$2", x.alice.AccountID(), run.ID).Scan(&routes))
 	t.Log("gateway outcomes", routes)
 	for rows.Next() {
 		var name, state, tools, code string
@@ -364,7 +364,7 @@ func TestPressureLimitedAdjustment(t *testing.T) {
 			} else if !strings.Contains(requestText(last), "画面待核对") || !strings.Contains(requestText(last), "无需搜索") {
 				t.Error("missing fallback for stale preview without an inspector")
 			}
-			if x.count("creative_image_agent_reads", "run_id=$1", run.ID) != 1 {
+			if x.count("creative_image_agent_reads", "account_id=$1 AND run_id=$2", x.alice.AccountID(), run.ID) != 1 {
 				t.Fatal("review granted an extra read")
 			}
 		})

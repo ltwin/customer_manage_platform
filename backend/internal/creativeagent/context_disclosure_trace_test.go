@@ -58,7 +58,7 @@ func (d *disclosureTrace) journal(x *syntheticImage, run string) {
  LEFT JOIN creative_agent_steps p ON p.account_id=s.account_id AND p.id=s.parent_model_step_id
  LEFT JOIN creative_image_agent_reads r ON r.account_id=s.account_id AND r.run_id=s.run_id AND r.step_id=s.id
  LEFT JOIN creative_agent_steps delivery ON delivery.account_id=s.account_id AND delivery.id=r.delivered_by
- WHERE s.run_id=$1 AND s.kind='tool' ORDER BY s.ordinal`, run)
+ WHERE s.account_id=$1 AND s.run_id=$2 AND s.kind='tool' ORDER BY s.ordinal`, x.alice.AccountID(), run)
 	checkLive(t, err)
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
@@ -89,7 +89,7 @@ func (d *disclosureTrace) outcome(x *syntheticImage, run Run, before, after []im
 	t := d.t
 	original := len(before) == 1 && len(after) > 0 && reflect.DeepEqual(before[0], after[0])
 	var root string
-	checkLive(t, x.db.QueryRow("SELECT manifest_id FROM creative_image_edit_inputs WHERE run_id=$1", run.ID).Scan(&root))
+	checkLive(t, x.db.QueryRow("SELECT manifest_id FROM creative_image_edit_inputs WHERE account_id=$1 AND run_id=$2", x.alice.AccountID(), run.ID).Scan(&root))
 	var layer img.Layer
 	if len(after) == 2 {
 		layer = after[1]
@@ -205,7 +205,7 @@ func TestLocalAdjustmentCorrection(t *testing.T) {
 }
 
 func (d *disclosureTrace) handoffStats(x *syntheticImage, run string) {
-	rows, err := x.db.Query("SELECT ordinal,context_composition->'continuity' FROM creative_agent_steps WHERE run_id=$1 AND kind='model' ORDER BY ordinal", run)
+	rows, err := x.db.Query("SELECT ordinal,context_composition->'continuity' FROM creative_agent_steps WHERE account_id=$1 AND run_id=$2 AND kind='model' ORDER BY ordinal", x.alice.AccountID(), run)
 	checkLive(d.t, err)
 	defer func() { _ = rows.Close() }()
 	count := 0

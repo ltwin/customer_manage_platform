@@ -71,11 +71,12 @@ func (h *runtimeHandler) recoverToolImages(ctx context.Context, tx store.TxAccou
 	if step == "" || h.toolImages.step == step {
 		return nil
 	}
-	var raw []byte
+	var raw, composition []byte
 	var input *int64
-	err := tx.QueryRow(ctx, "creative_agent_steps", "input,input_tokens", "run_id=$2 AND id=$3 AND kind='model' AND state='succeeded'", h.held.RunID, step).Scan(&raw, &input)
+	err := tx.QueryRow(ctx, "creative_agent_steps", "input,input_tokens,context_composition", "run_id=$2 AND id=$3 AND kind='model' AND state='succeeded'", h.held.RunID, step).Scan(&raw, &input, &composition)
 	if errors.Is(err, store.ErrNoRows) {
 		h.toolImages = toolImageHistory{}
+		h.window = requestWindow{}
 		return nil
 	}
 	if err != nil {
@@ -85,11 +86,13 @@ func (h *runtimeHandler) recoverToolImages(ctx context.Context, tx store.TxAccou
 	if err = json.Unmarshal(raw, &saved); err != nil {
 		return err
 	}
+	var meta contextComposition
+	if len(composition) > 0 && json.Unmarshal(composition, &meta) != nil {
+		return errCheckpointJournal
+	}
 	h.toolImages = previousToolImages(step, saved.Messages)
 	h.window.remember(saved)
-	if input != nil {
-		h.window.input = int(*input)
-	}
+	h.restoreWindowUsage(input, meta.Continuity)
 	return nil
 }
 

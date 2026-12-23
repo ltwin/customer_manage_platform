@@ -38,9 +38,9 @@ const responsesReasoningFormat = "openai_responses"
 // Boundaries only. The actual text and arguments always come from the
 // currently authorized message, never a second copy inside the envelope.
 type responsesPart struct {
-	Kind   string
-	End    int    `json:",omitempty"`
-	CallID string `json:",omitempty"`
+	Kind   string `json:"Kind"`
+	End    int    `json:"End,omitempty"`
+	CallID string `json:"CallID,omitempty"`
 }
 
 type responsesReasoning struct {
@@ -63,6 +63,34 @@ func decodeResponsesReasoning(raw string) (responsesReasoning, bool) {
 		return responsesReasoning{}, false
 	}
 	return r, true
+}
+
+// WindowReplayMetadata removes opaque reasoning at a window boundary. Only
+// the Responses adapter has a separately verifiable visible sequence. It
+// still checks the deployment, model and current content before using it.
+func WindowReplayMetadata(raw string) string {
+	r, ok := decodeResponsesReasoning(raw)
+	if !ok || r.Visible == "" || len(r.Order) == 0 {
+		return ""
+	}
+	if len(r.Items) == 0 {
+		return raw
+	}
+	order := r.Order[:0]
+	for _, part := range r.Order {
+		if part.Kind != "reasoning" {
+			order = append(order, part)
+		}
+	}
+	if len(order) == 0 {
+		return ""
+	}
+	r.Order, r.Items = order, nil
+	b, err := json.Marshal(r)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 type responsesRequest struct {
@@ -296,22 +324,38 @@ func replayJSON(value any) any {
 	return value
 }
 
+// ReplayJSON normalizes JSONB key order and number spelling for ephemeral
+// prefix comparisons. This does not change the durable request hash.
+func ReplayJSON(raw []byte) ([]byte, error) {
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return nil, ErrValidation
+	}
+	return json.Marshal(replayJSON(value))
+}
+
 func visibleDigest(text string, calls []ToolCall) string {
 	hash := sha256.New()
 	enc := json.NewEncoder(hash)
-	_ = enc.Encode(text)
+	if err := enc.Encode(text); err != nil {
+		return ""
+	}
 	for _, c := range calls {
-		_ = enc.Encode(c.Name)
+		if err := enc.Encode(c.Name); err != nil {
+			return ""
+		}
 		// The gateway stores calls as JSONB, which changes whitespace and
 		// object order. Match by JSON value, preserving large integer digits.
 		// Encoding still uses the current authorized arguments.
-		var value any
-		decoder := json.NewDecoder(bytes.NewReader(c.Arguments))
-		decoder.UseNumber()
-		if decoder.Decode(&value) != nil {
+		normalized, err := ReplayJSON(c.Arguments)
+		if err != nil || enc.Encode(json.RawMessage(normalized)) != nil {
 			return ""
 		}
-		_ = enc.Encode(replayJSON(value))
 	}
 	return fmt.Sprintf("%x", hash.Sum(nil))
 }
@@ -384,7 +428,9 @@ func encodeResponsesMessage(ctx context.Context, m Message, deployment, model st
 	switch m.Role {
 	case RoleAssistant:
 		var items []any
-		if r, ok := decodeResponsesReasoning(m.Reasoning); ok && r.Deployment == deployment && r.Model == model {
+		// Only legacy envelopes had no digest or order. A rejected modern
+		// sequence must never reintroduce sealed items via this fallback.
+		if r, ok := decodeResponsesReasoning(m.Reasoning); ok && r.Visible == "" && r.Order == nil && r.Deployment == deployment && r.Model == model {
 			for _, item := range r.Items {
 				items = append(items, item)
 			}

@@ -74,10 +74,10 @@ func (o *pageOp) parse(raw json.RawMessage) error {
 		}
 	}
 	for k, v := range m {
-		if k != "op" && !slices.Contains(strings.Fields(pageFields[o.Op]), k) || string(v) == "null" {
+		if k != "op" && !slices.Contains(strings.Fields(pageFields[o.Op]), k) {
 			return creativeops.ErrValidation
 		}
-		if !pageField(k, v, o.Op) {
+		if string(v) == "null" || !pageField(k, v, o.Op) {
 			return invalidPageField(k, v, o.Op)
 		}
 	}
@@ -96,12 +96,37 @@ func invalidPageField(k string, v json.RawMessage, op string) error {
 	}
 	if k == "brush" || k == "settings" && slices.Contains([]string{"brush", "erase", "dodge", "burn"}, op) {
 		var params map[string]json.RawMessage
-		if json.Unmarshal(v, &params) == nil && params["size"] != nil && !brushSetting("size", params["size"]) {
+		if json.Unmarshal(v, &params) != nil || params == nil {
+			return layerInputProblem(k, "笔尖参数须为对象。不需要自定义笔尖时可省略该字段")
+		}
+		if params["size"] != nil && !brushSetting("size", params["size"]) {
 			return &creativeops.FieldError{Err: creativeops.ErrValidation, Op: -1, Path: k + ".size",
 				Reason: "invalid_brush_size", Message: "笔尖直径必须为 1 到 5000 之间的整数像素"}
 		}
+		// Paths and hints are fixed. Never echo a model-provided key or value.
+		for _, field := range []string{"opacity", "flow", "spacing", "hardness", "smoothing", "exposure", "pressureSize", "pressureOpacity", "protectTones", "range", "preset"} {
+			if value, ok := params[field]; ok && (string(value) == "null" || !brushSetting(field, value)) {
+				return layerInputProblem(k+"."+field, brushFieldHint(field))
+			}
+		}
+		return layerInputProblem(k, "笔尖包含不支持的字段，请按工具说明使用 settings 内的笔尖参数")
 	}
 	return creativeops.ErrValidation
+}
+
+func brushFieldHint(field string) string {
+	switch field {
+	case "spacing":
+		return "笔尖间距为 1–100 的整数百分比"
+	case "pressureSize", "pressureOpacity", "protectTones":
+		return "请使用布尔值 true 或 false"
+	case "range":
+		return "请选择 highlights、midtones 或 shadows"
+	case "preset":
+		return "笔尖预设须包含 id（round-soft 或 round-hard）和整数 version 1"
+	default:
+		return "笔画参数使用 0–100 的整数百分比。50% 传 50，1 表示 1%"
+	}
 }
 
 func validateStrokeFields(m map[string]json.RawMessage) error {
@@ -145,8 +170,6 @@ func (o *pageOp) required(m map[string]json.RawMessage) bool {
 		return m["line"] != nil
 	case "bucket":
 		return m["seed"] != nil
-	case "brush", "erase", "dodge", "burn":
-		return (m["samples"] == nil) != (m["points"] == nil)
 	case "place":
 		return o.Content != ""
 	case "mask":

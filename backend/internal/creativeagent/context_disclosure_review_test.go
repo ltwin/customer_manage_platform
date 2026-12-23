@@ -92,7 +92,7 @@ func (e *trialEditor) publish(ctx context.Context) error {
 		return err
 	}
 	var mask string
-	if err := x.db.QueryRowContext(ctx, "SELECT manifest_id FROM creative_image_edit_inputs WHERE document_id=$1", x.doc).Scan(&mask); err != nil {
+	if err := x.db.QueryRowContext(ctx, "SELECT manifest_id FROM creative_image_edit_inputs WHERE account_id=$1 AND document_id=$2", x.alice.AccountID(), x.doc).Scan(&mask); err != nil {
 		return err
 	}
 	if len(d.Layers) != 2 || !reflect.DeepEqual(e.original, d.Layers[0]) || d.Layers[1].Kind != "adjustment" || d.Layers[1].Mask == nil || mask == "" || d.Layers[1].Mask.Root != mask {

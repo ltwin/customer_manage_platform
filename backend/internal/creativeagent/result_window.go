@@ -146,6 +146,19 @@ func (r oldRead) marker(name, args, body string) string {
 	if json.Unmarshal([]byte(body), &src) != nil {
 		return body
 	}
+	if name == searchToolsTool {
+		// Preserve only names, in the returned order. Selection still checks
+		// current eligibility; a receipt is never permission to call a tool.
+		var page toolPage
+		if json.Unmarshal([]byte(body), &page) != nil {
+			return body
+		}
+		matches := make([]map[string]string, 0, len(page.Matches))
+		for _, match := range page.Matches {
+			matches = append(matches, map[string]string{"name": match.Name})
+		}
+		v["matches"] = matches
+	}
 	if name == readImageDocTool {
 		if src["materials"] != nil || src["resolution"] != nil || src["changes_run_id"] != nil {
 			return body

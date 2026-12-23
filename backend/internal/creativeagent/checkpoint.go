@@ -694,7 +694,8 @@ func (h *runtimeHandler) replayRecorded(ctx context.Context, state *adk.ChatMode
 		return false, errCheckpointJournal
 	}
 	var raw, composition []byte
-	if err := h.scope.QueryRow(ctx, "creative_agent_steps", "input,context_composition", "run_id=$2 AND id=$3", h.held.RunID, next.ID).Scan(&raw, &composition); err != nil {
+	var input *int64
+	if err := h.scope.QueryRow(ctx, "creative_agent_steps", "input,context_composition,input_tokens", "run_id=$2 AND id=$3", h.held.RunID, next.ID).Scan(&raw, &composition, &input); err != nil {
 		return false, err
 	}
 	var saved llmgateway.ChatRequest
@@ -722,6 +723,13 @@ func (h *runtimeHandler) replayRecorded(ctx context.Context, state *adk.ChatMode
 				block.Image.Open = func(context.Context) (io.ReadCloser, error) { return nil, errCheckpointJournal }
 			}
 		}
+	}
+	// A consumed result bypasses Consume. Restore its measurements here,
+	// before the next tool batch can publish a new framework checkpoint.
+	h.window.remember(saved)
+	h.restoreWindowUsage(input, meta.Continuity)
+	if meta.Continuity != nil && meta.Continuity.Transition != "" {
+		state.Messages = restoreWindowBoundary(state.Messages, saved.Messages)
 	}
 	state.ToolInfos = order
 	h.replay = &saved

@@ -296,6 +296,7 @@ func (r requestRow) view(settlement SettlementState) RequestView {
 		var result storedResult
 		if json.Unmarshal(r.resultPayload, &result) == nil {
 			decoded := result.toResult()
+			decoded.Usage.DeploymentKey = r.modelSnapshot.DeploymentKey
 			v.Result = &decoded
 		}
 	}
@@ -561,6 +562,7 @@ func (s *Service) ConsumeInTx(
 		return Result{}, false, err
 	}
 	result := stored.toResult()
+	result.Usage.DeploymentKey = row.modelSnapshot.DeploymentKey
 
 	var state string
 	err = tx.QueryRowForUpdate(ctx, "llm_result_consumers", "state",

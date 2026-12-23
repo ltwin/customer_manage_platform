@@ -167,6 +167,34 @@ func TestResponsesReasoningReturnsOnlyToItsOwnModel(t *testing.T) {
 		t.Fatal("another vendor's reasoning reached this model")
 	}
 
+	// A rejected new envelope cannot fall back to legacy reasoning replay.
+	changed := chat
+	changed.Messages = append([]llmgateway.Message(nil), chat.Messages...)
+	changed.Messages[1].ToolCalls = append([]llmgateway.ToolCall(nil), first.ToolCalls...)
+	changed.Messages[1].ToolCalls[0].Arguments = json.RawMessage(`{"query":"changed"}`)
+	if _, err = invokeResponses(t, model, changed, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(fixture.body.Load().(string), "gAAAA-sealed") {
+		t.Fatal("mismatched reasoning replayed")
+	}
+	// Restore the historical envelope shape to exercise compatibility.
+	var legacy map[string]json.RawMessage
+	if err = json.Unmarshal([]byte(first.Reasoning), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	delete(legacy, "visible")
+	delete(legacy, "order")
+	raw, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed.Messages[1] = chat.Messages[1]
+	changed.Messages[1].Reasoning = string(raw)
+	if _, err = invokeResponses(t, model, changed, false, nil); err != nil || !strings.Contains(fixture.body.Load().(string), "gAAAA-sealed") {
+		t.Fatal("legacy envelope", err)
+	}
+
 	// Neither another model nor the same model behind another deployment can
 	// open these items.
 	other := model
@@ -394,6 +422,26 @@ func checkInterleavedReplay(t *testing.T, sealed bool) {
 		want = strings.ReplaceAll(want, "reasoning,", "")
 	}
 	if strings.Join(calls, ",") != want {
+		t.Fatal(calls)
+	}
+	// A window transition discards only sealed items. Provider IDs, visible
+	// order and the duplicate-ID fallback must still be identical.
+	for j, m := range chat.Messages {
+		chat.Messages[j].Reasoning = llmgateway.WindowReplayMetadata(m.Reasoning)
+	}
+	if _, err = invokeResponses(t, model, chat, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Decode into fresh elements; message items do not have a call_id.
+	sent.Input = nil
+	if err = json.Unmarshal([]byte(fixture.body.Load().(string)), &sent); err != nil {
+		t.Fatal(err)
+	}
+	calls = nil
+	for _, v := range sent.Input[1:] {
+		calls = append(calls, v.Type+v.Call)
+	}
+	if strings.Join(calls, ",") != strings.ReplaceAll(want, "reasoning,", "") {
 		t.Fatal(calls)
 	}
 	if chat.Messages[1].ToolCalls[0].ID != "onefirst" {

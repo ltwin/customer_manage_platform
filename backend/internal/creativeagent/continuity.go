@@ -19,6 +19,7 @@ type windowStats struct {
 	Incremental bool   `json:"incremental,omitempty"`
 	Reserve     int64  `json:"reserve"`
 	Reasoning   int    `json:"reasoning_bytes,omitempty"`
+	Primary     bool   `json:"primary_deployment,omitempty"`
 	Envelope    int64  `json:"envelope_bytes"`
 	Transition  string `json:"transition,omitempty"`
 	Mismatches  *int   `json:"provider_prefix_mismatches,omitempty"`
@@ -42,7 +43,22 @@ func signature(v any) string {
 	if err != nil {
 		return ""
 	}
-	return digestBytes(b)
+	// Only these two projections contain raw JSON. Normalize object keys
+	// and exact numbers after PostgreSQL JSONB, preserving array order.
+	switch msg := v.(type) {
+	case llmgateway.Message:
+		if len(msg.ToolCalls) == 0 {
+			return digestBytes(b)
+		}
+	case []llmgateway.ToolDefinition:
+	default:
+		return digestBytes(b)
+	}
+	canonical, err := llmgateway.ReplayJSON(b)
+	if err != nil {
+		return ""
+	}
+	return digestBytes(canonical)
 }
 
 func (w *requestWindow) remember(chat llmgateway.ChatRequest) {
@@ -52,42 +68,65 @@ func (w *requestWindow) remember(chat llmgateway.ChatRequest) {
 	}
 }
 
+// Old rows and unknown routes still provide order and attachment evidence.
+// Only matching, successful measurements can seed an incremental estimate.
+func (h *runtimeHandler) restoreWindowUsage(input *int64, stats *windowStats) {
+	h.window.input, h.window.output = 0, 0
+	if stats == nil || !stats.Primary || input == nil || *input <= 0 || h.held.FrozenSnapshot.DeploymentKey == "" || h.held.FrozenSnapshot.DeploymentKey != h.held.Model.DeploymentKey {
+		return
+	}
+	h.window.input = int(*input)
+	if stats.Output != nil && *stats.Output > 0 {
+		h.window.output = int(*stats.Output)
+	}
+}
+
+func (w *requestWindow) comparePrefix(chat llmgateway.ChatRequest, c *windowStats) {
+	if len(w.messages) == 0 {
+		return
+	}
+	c.Change = "append"
+	c.Definitions = w.tools == "" || w.tools != signature(chat.Tools)
+	for j, prev := range w.messages {
+		if j >= len(chat.Messages) {
+			c.Change, c.First = "shorter", j+1
+			return
+		}
+		m := chat.Messages[j]
+		if prev != "" && prev == signature(m) {
+			continue
+		}
+		c.Change, c.First = "message", j+1
+		if m.Role == llmgateway.RoleTool {
+			c.Change = "tool_result"
+		}
+		return
+	}
+}
+
 func (w *requestWindow) compare(chat llmgateway.ChatRequest, ratio tokenRatio) *windowStats {
 	if ratio <= 0 {
 		ratio = defaultTokensPerByte
 	}
 	c := &windowStats{Change: "initial", Transition: w.transition, Reserve: llmgateway.EstimateInputTokens(chat)}
-	if len(w.messages) > 0 {
-		c.Change = "append"
-		c.Definitions = w.tools != signature(chat.Tools)
-		for j, prev := range w.messages {
-			if j >= len(chat.Messages) {
-				c.Change = "shorter"
-				c.First = j + 1
-				break
-			}
-			m := chat.Messages[j]
-			if prev != "" && prev == signature(m) {
-				continue
-			}
-			c.Change = "message"
-			if m.Role == llmgateway.RoleTool {
-				c.Change = "tool_result"
-			}
-			c.First = j + 1
-			break
-		}
-	}
+	w.comparePrefix(chat, c)
 	c.Incremental = c.Change == "append" && !c.Definitions && w.model == chat.ModelKey && w.effort == chat.ReasoningEffort && w.input > 0 && w.transition == ""
 	text := toolDefinitionBytes(chat.Tools)
 	if c.Incremental {
 		text = 0
 		c.Estimate = w.input
 	}
-	metadata, _ := json.Marshal(chat)
-	c.Envelope = int64(len(metadata))
+	if metadata, err := json.Marshal(chat); err == nil {
+		c.Envelope = int64(len(metadata))
+	} else {
+		// The dispatch validator rejects malformed JSON. Do not reuse a
+		// baseline for a request we could not encode.
+		c.Incremental = false
+		c.Estimate = 0
+		text = toolDefinitionBytes(chat.Tools)
+	}
 	for j, m := range chat.Messages {
-		c.Reasoning += len(m.Reasoning)
+		c.Reasoning += max(0, len(m.Reasoning)-len(llmgateway.WindowReplayMetadata(m.Reasoning)))
 		for _, b := range m.Blocks {
 			if b.Image != nil {
 				c.Envelope += 4 * ((b.Image.ByteSize + 2) / 3)
@@ -118,6 +157,9 @@ func (w *requestWindow) pinOmission(messages []llmgateway.Message, start int) {
 			continue
 		}
 		digest := signature(m)
+		if digest == "" {
+			return
+		}
 		for k := 0; k < min(j, len(w.messages)); k++ {
 			if w.messages[k] == digest {
 				copy(messages[k+1:j+1], messages[k:j])
@@ -179,7 +221,7 @@ const handoffKey = "creative_window_boundary"
 // the exact bound prefix. A model switch or changed definitions resets it.
 func (h *runtimeHandler) projectedUse(messages []*schema.Message, defs []llmgateway.ToolDefinition) int {
 	w := &h.window
-	if w.input <= 0 || w.model != h.held.Model.ModelKey || w.effort != h.held.ReasoningEffort || w.tools != signature(defs) {
+	if w.input <= 0 || w.model != h.held.Model.ModelKey || w.effort != h.held.ReasoningEffort || w.tools == "" || w.tools != signature(defs) {
 		return 0
 	}
 	for j := len(messages) - 1; j >= 0; j-- {
@@ -193,6 +235,11 @@ func (h *runtimeHandler) projectedUse(messages []*schema.Message, defs []llmgate
 			j++
 		}
 		text, images := h.draftSize(messages[j:], false)
+		if images > 0 {
+			_, previous := h.draftSize(messages[:j], false)
+			_, all := h.draftSize(messages, false)
+			images = max(0, all-previous)
+		}
 		return w.input + w.output + h.promptRatio().tokens(text) + images*imageInputTokens
 	}
 	return 0
@@ -205,18 +252,28 @@ func (h *runtimeHandler) promptRatio() tokenRatio {
 	return defaultTokensPerByte
 }
 
-func (h *runtimeHandler) reclaimableBytes(messages []*schema.Message, measured bool) int {
-	saved, last := 0, 0
+// Work only on a candidate. The gateway separates the replayable sequence
+// from private reasoning. Its local envelope is not a measured token credit.
+func clearWindowReasoning(messages []*schema.Message) int {
+	saved := 0
 	for _, m := range messages {
-		if m.Role == schema.Assistant {
-			last = len(m.ReasoningContent)
-			saved += last
+		if m.Role != schema.Assistant || m.ReasoningContent == "" {
+			continue
 		}
-	}
-	if measured && h.window.output > 0 {
-		saved -= max(0, last-h.promptRatio().bytesFor(h.window.output))
+		before := len(m.ReasoningContent)
+		m.ReasoningContent = llmgateway.WindowReplayMetadata(m.ReasoningContent)
+		saved += before - len(m.ReasoningContent)
 	}
 	return saved
+}
+
+func withWindowCue(messages []*schema.Message) []*schema.Message {
+	if hasWindowCue(messages) {
+		return messages
+	}
+	cue := schema.UserMessage(handoffHint)
+	cue.Extra = map[string]any{handoffKey: "1"}
+	return append(messages, cue)
 }
 
 func (h *runtimeHandler) beginPromptWindow(ctx context.Context, messages []*schema.Message, defs []llmgateway.ToolDefinition, hint string) ([]*schema.Message, error) {
@@ -253,52 +310,68 @@ func (h *runtimeHandler) beginPromptWindow(ctx context.Context, messages []*sche
 	if !closedWindow(messages) {
 		return nil, errCheckpointJournal
 	}
-	// Only use an already confirmed earlier input. No summary call, content
-	// extraction from private reasoning or synthetic edit/read acknowledgement.
-	saved := h.reclaimableBytes(messages, projected > model.InputWindowTokens())
+	candidate := copyForPrompt(messages)
+	saved := clearWindowReasoning(candidate)
 	cueBytes := len(handoffHint) + perMessageOverhead
 	if hasWindowCue(messages) {
 		cueBytes = 0
 	}
 	need := text - room + cueBytes
-	// Resetting an incremental estimate must not erase a known deficit.
-	// The last answer contributed at most its measured output, even if
-	// its encrypted transport envelope is many times larger.
+	// A high measured input can include provider-specific overhead. Only
+	// visible, delivered reads can offset a measured deficit. Reclaiming
+	// opaque bytes helps the local reserve but proves no token reduction.
 	measuredNeed := 0
 	if projected > model.InputWindowTokens() {
 		measuredNeed = h.promptRatio().bytesFor(projected-model.InputWindowTokens()) + cueBytes + 1
-		need = max(need, measuredNeed)
 	}
-	// Reclaim a useful margin at a hard limit rather than folding on every
-	// consecutive turn. Keep an intact newest layer projection when possible.
-	if saved < need {
-		before := text
-		if err := h.foldReads(ctx, messages, need-saved+min(max(0, room/8), 32<<10)); err != nil {
+	reclaimed := 0
+	if missing := max(need-saved, measuredNeed); missing > 0 {
+		if err := h.foldReads(ctx, candidate, missing+min(max(0, room/8), 32<<10)); err != nil {
 			return nil, err
 		}
-		now, _ := h.draftSize(messages, false)
-		saved += before - (now + toolDefinitionBytes(defs) + hintBytes(hint))
+		now, _ := h.draftSize(candidate, false)
+		reclaimed = text - saved - (now + toolDefinitionBytes(defs) + hintBytes(hint))
 	}
-	if measuredNeed > saved {
-		return nil, fmt.Errorf("%w: projected=%d required=%d recovered=%d", errTurnWindow, projected, measuredNeed, saved)
-	}
-	if !force && (saved <= cueBytes || (need <= 0 && saved < min(room/16, 16<<10))) {
+	// Draft estimates cannot reject a request. Keep the original prefix on
+	// an inconclusive trial; TurnKey checks it after actual image binding,
+	// current consent, notice insertion and stable tool selection.
+	if reclaimed < measuredNeed || !force && (saved+reclaimed <= cueBytes || (need <= 0 && measuredNeed == 0 && saved+reclaimed < min(room/16, 16<<10))) {
 		return messages, nil
-	}
-	for _, m := range messages {
-		if m.Role == schema.Assistant {
-			m.ReasoningContent = ""
-		}
 	}
 	h.window.transition = why
-	// Exactly one bounded orientation cue. It is a framework note, not a
-	// creator decision, a credential, a substitute for pixels or a new action.
-	if hasWindowCue(messages) {
-		return messages, nil
+	return withWindowCue(candidate), nil
+}
+
+// A paid turn may outlive the framework checkpoint that preceded it. Apply
+// only the recorded boundary to that state. Never promote wire attachments,
+// redactions, system hints or claims of delivery into framework input.
+func restoreWindowBoundary(messages []*schema.Message, sent []llmgateway.Message) []*schema.Message {
+	next := copyForPrompt(messages)
+	clearWindowReasoning(next)
+	byCall := make(map[string]*schema.Message)
+	names := toolNameMap(next)
+	for _, m := range next {
+		if m.Role == schema.Tool && m.Extra["creative_history_group"] == nil {
+			byCall[m.ToolCallID] = m
+		}
 	}
-	cue := schema.UserMessage(handoffHint)
-	cue.Extra = map[string]any{handoffKey: "1"}
-	return append(messages, cue), nil
+	for _, m := range sent {
+		target := byCall[m.ToolCallID]
+		if target == nil || m.Role != llmgateway.RoleTool || len(m.Blocks) == 0 || m.Blocks[0].Kind != llmgateway.BlockText {
+			continue
+		}
+		var marker struct {
+			Shortened bool   `json:"shortened"`
+			Source    string `json:"source_tool"`
+			Item      string `json:"item_id"`
+			Step      string `json:"step_id"`
+		}
+		body := m.Blocks[0].Text
+		if len(body) < len(target.Content) && json.Unmarshal([]byte(body), &marker) == nil && marker.Shortened && marker.Item != "" && marker.Step != "" && marker.Source != "" && marker.Source == names[m.ToolCallID] {
+			target.Content = body
+		}
+	}
+	return withWindowCue(next)
 }
 
 func hasWindowCue(messages []*schema.Message) bool {

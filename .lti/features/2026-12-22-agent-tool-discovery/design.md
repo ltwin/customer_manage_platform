@@ -125,6 +125,14 @@
 3. 采用本地确定性整理。原委托、补充、调用与答复关系、写入结果、计划、当前详情和最近观察优先。清除已结束上下文的推理封装，保留可见正文。早期大读取只能依据已送达且可找回的结果替换。交接时提示核对最新版本、关键画面和未完成动作。不得凭摘要授予已读或把未交付观察写成看过。
 4. 整理后的事实随原步骤与检查点保存。进程中断、补充、撤销和重放仍以原日志核验。一次无法承载的必要输入有明确停止原因，禁止自动购买额外摘要、重复写入或把费用预检失败说成用户需要重新授权。
 
+#### 双路评审后的交接规则
+
+- 以最近成功请求的实际部署为准。相同的模型名可能走不同供应商。网关从成功请求行取出部署，助手只保存它是否匹配本运行的首选部署。恢复时校对冻结快照与当前配置。失配或证据不足则按当前请求完整估算。
+- 窗口试算使用独立消息副本。图像增量按前后唯一引用数的差预估，旧图替换和授权变化在实际绑定时复核。估算触发整理，最终派发前才用可比较的实发前缀校验增量。无法确认回收收益时保留原回执，继续执行既有容量检查。
+- 清理旧推理时保留交错的可见文字、调用顺序与配对资料。只有经过同部署、同模型与内容核验的顺序信息可用于编码。删除本地封装可以缓解本地字节压力，不能据此推断同等的输入 token 余量。
+- 模型结果已消费而下一批工具检查点尚未保存时，恢复流程同时核实原请求和框架消息。对上一个检查点应用已记录的交接，保留可恢复读取的定位和唯一提示，之后再封存新工具批。图片、改稿范围和写入依据仍走现行授权与版本核验。
+- 搜索回执需要缩短时仅保留命中名称及原文定位等必要信息。延续工具定义仍受当前可用性、用户指令和容量约束。笔迹、笔尖、空值等参数失败会说明字段、正确单位与整批执行状态。
+
 ### D4 · 同一任务验收
 
 重放长度和故障分布，不回放客户素材。分别改变封装、视图、工具、消息额度，覆盖插话、手修、恢复、不可承载单项。在可比较的全量和按需环境核对真实图层与像素。模型自主纠正率、耗时和费用需另获本轮实测许可。单独记录渠道能力与尚缺证据。
@@ -147,11 +155,11 @@
 | `backend/internal/creativeagent/compaction.go`、`backend/internal/creativeagent/context_window.go` | 修改 | 长运行和跨次对话压缩、统一计量 |
 | `frontend/src/creative-canvas/editor/AgentPanel.tsx` | 修改 | 已完成事项、待核对与可行的继续方式 |
 | `backend/internal/creativeagent/visual_placement.go`、`backend/internal/creativeagent/visual_placement_test.go` | 新增 | 工具图的顺序、兼容输出、容量和恢复测试 |
-| `backend/internal/creativeagent/context_disclosure_crossover_test.go`、`backend/internal/creativeagent/context_disclosure_live_test.go`、`backend/internal/creativeagent/context_disclosure_trace_test.go` | 修改 | 真实图像传输、画布策略与盲测 |
+| `backend/internal/creativeagent/context_disclosure_crossover_test.go`、`backend/internal/creativeagent/context_disclosure_live_test.go`、`backend/internal/creativeagent/context_disclosure_trace_test.go`、`backend/internal/creativeagent/context_disclosure_review_test.go` | 修改 | 真实图像传输、画布策略、盲测与按账号隔离的浏览器回读 |
 | `backend/internal/platform/llmgateway/provider_responses_test.go`、`backend/internal/platform/llmgateway/provider_anthropic_test.go` | 扩展测试 | 验证混合工具结果编码，复用 Gemini 的并行结果测试 |
 | `backend/internal/creativeagent/continuity.go`、`backend/internal/creativeagent/continuity_test.go`、`backend/internal/creativeagent/result_window.go`、`backend/internal/creativeagent/image_document_tools.go` | 新增、修改 | D1–D4 请求对比、交接和工具反馈 |
 | `backend/internal/platform/llmgateway/provider_responses.go`、`backend/internal/platform/llmgateway/contract.go`、`backend/internal/platform/llmgateway/service.go` | 扩展 | 同渠道回放、可选统计和持久化 |
-| `backend/internal/creativeimagedoc/page_edit.go`、`backend/internal/creativeimagedoc/page_edit_args.go`、`backend/internal/creativeimagedoc/page_failure.go` | 修改 | 字段和资源诊断 |
+| `backend/internal/creativeimagedoc/page_edit.go`、`backend/internal/creativeimagedoc/page_edit_args.go`、`backend/internal/creativeimagedoc/page_edit_test.go`、`backend/internal/creativeimagedoc/page_failure.go` | 修改 | 字段和资源诊断 |
 | `frontend/src/creative-scene/sandbox/paintProtocol.ts`、`frontend/src/creative-scene/sandbox/paintFailure.ts`、`frontend/src/creative-canvas/editor/agentState.ts` | 修改 | 受限原因与用户提示 |
 
 ## 验证与交付

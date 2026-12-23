@@ -95,7 +95,9 @@ func (s *Service) newRunExecution(ctx context.Context, scope store.AccountScope,
 			if err != nil {
 				return "", err
 			}
-			runtime.window.remember(chat)
+			if runtime.replay == nil {
+				runtime.window.remember(chat)
+			}
 			runtime.toolImages = previousToolImages(stepID, chat.Messages)
 			current.set(stepID, bindingKey)
 			return bindingKey, nil

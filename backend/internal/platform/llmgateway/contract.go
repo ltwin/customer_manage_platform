@@ -140,6 +140,9 @@ const (
 // UsageEvidence carries measured dimensions. A missing dimension stays nil;
 // it is never filled with zero.
 type UsageEvidence struct {
+	// Populated by the gateway from the actual successful request row.
+	// It is neither provider input nor public usage telemetry.
+	DeploymentKey string `json:"-"`
 	// Observability only. nil means the provider did not report transformations.
 	PrefixMismatches  *int `json:"prefix_mismatches,omitempty"`
 	EncodedBytes      int  `json:"encoded_bytes,omitempty"`

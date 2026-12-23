@@ -541,3 +541,44 @@ func TestDiscoveryAtomicCorrection(t *testing.T) {
 		t.Fatal(toolResult(s.request(2), 0), toolResult(s.request(2), 1), toolResult(s.request(3), 1))
 	}
 }
+
+func TestDiscoveryRetentionPressure(t *testing.T) {
+	for _, stress := range []bool{false, true} {
+		t.Run(fmt.Sprint(stress), func(t *testing.T) {
+			f := setup(t)
+			run, _ := queuedRun(t, f)
+			model, _ := f.service.models.Model(testModelKey)
+			const args = `{"names":["export_shots","edit_scene","read_scene","pose_character","write_model","read_history","read_canvas","edit_canvas"]}`
+			s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{
+				imageTurn(call("a", 0, searchToolsTool, args)),
+				func(r llmgateway.ProviderRequest) llmgateway.Result {
+					rr := scriptedResult(r, call("b", 0, searchToolsTool, `{"domain":"nowhere"}`))
+					pressure := int64(model.InputWindowTokens() - 10)
+					if stress {
+						rr.Usage.InputTotalTokens = &pressure
+					}
+					return rr
+				},
+				imageTurn(call("c", 0, searchToolsTool, `{"domain":"nowhere"}`)),
+			}}
+			f.vendor.script = s.answer
+			got := f.resume(run.ID)
+			for i, r := range s.seen {
+				b, err := json.Marshal(r.Chat.Messages)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if i >= 2 && (strings.Contains(string(b), "shortened") != stress || strings.Contains(string(b), handoffHint) != stress) {
+					t.Fatalf("step %d, expected handoff=%v", i+1, stress)
+				}
+				t.Logf("step=%d lastResultBytes=%d export_shots=%v shortened=%v cue=%v", i+1, len(toolResult(r, 0)), offered(r, exportShotsTool), strings.Contains(string(b), "shortened"), strings.Contains(string(b), handoffHint))
+			}
+			if got.State != RunSucceeded || len(s.seen) != 4 {
+				t.Fatal(got.State, got.ErrorCode, len(s.seen))
+			}
+			if !offered(s.request(4), exportShotsTool) {
+				t.Error("lost previous match")
+			}
+		})
+	}
+}
