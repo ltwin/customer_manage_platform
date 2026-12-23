@@ -2,6 +2,44 @@
 
 2026-12-23，代码基线 `b2e4b0fb`，分支 `feature/brush-precision`。本次只用合成像素、本地脚本和测试账号。未上传照片，未发模型或付费请求。[本机负载对照与数位笔试画入口](workload.md)已备好。真实手感和正式创作体验仍待实测。
 
+## 默认配置复验
+
+P0 收尾版本 `b8b5e93b`。最初拿掉测试对环境的干预后，`TestFineBrushQueue` 不能区分两种任务，`TestFineBrushEditDispatch` 的单笔与组笔均未进入预期的执行路径。现已移除 `CREATIVE_IMAGE_FINE_BRUSH` 运行时依赖。服务与 worker 都调用 `EnableImagePages`。`newRunExecution` 与 `currentMeasureInTx` 根据图像页面执行器是否已安装提供相同工具说明。已有检查点按原注册表恢复。旧版测试使用独立的历史注册表夹具，不给正式服务添加模式选择。
+
+- **端到端压力线。** `TestFineBrushDefaultPixels` 用本地脚本核对实际模型请求中的笔刷字段。实库受理、正常领取、Chrome 159 实际执行 `edit_image_doc` 和 `paint_image`。同一条 40 px 白色硬笔从压力 1 到 0，在 x=32、256、449、481 的有效宽度均为 40、20、2.76、0 px，中段中心 Alpha 为 255。两条路径输出块摘要同为 `86814bd016907ed1ea73ae2551612880f7fec57064d0344b320336cc77591c7c`。本项对比输出块，另以 `TestFineBrushBrowserAdoption` 验证提交、重试和重开。
+- **采用与恢复。** 8K 图像和蒙版上的 40 项操作只产生一个动作，修订 4 → 5，重复完成不增加历史。另起 Chrome 读取已保存的 40 块。`TestSyntheticImagePage` 已按当前工具定义发送 `parameters`，同时断言确实产生目标修订，避免把失败后的会话结束计为落图成功。v2 和 v3 两种定位来源分别验证复用与失效。
+- **实库。** 14 项定向测试通过。另从 backend 运行 `go test -p=1 -parallel=2 -count=3 ./internal/creativeagent -run '^Test(FineBrushQueue|ImageAppendOrder|ImagePageLease)$'`，三轮通过。旧页跳过缺能力的作业，不能越过同稿前序写入，跨稿与符合条件的只读操作继续。重复提交按任务和代次核对，过期回包不能覆盖结果。
+- **画面。** 重跑 `creative-image-brush-workload.e2e.mjs --controls`、`creative-image-precision.e2e.mjs`、`creative-image-jobs.e2e.mjs`。浏览器输入、截面、跨块与设备中断通过。70 个本地任务完成，52 份候选清单，媒体请求只在夹具内完成。Go 构建、creativeagent 常规与复杂度检查通过。未调用付费模型。下方首轮数据仅描述当时版本。
+
+**合并预检。** 在主检出 `develop@8500a9a8` 上无提交合入 `b8b5e93b`，与分层素材功能合并的代码通过 `make check-merge`。构建、常规和增量复杂度检查、接口生成一致性、1,928 项前端测试以及 62 个含测试的 Go 包通过。另有 14 个 Go 包无测试文件。按 Makefile 差异判定跳过 test-ops。未执行发布或外部调用。
+
+### 验收与影响面
+
+| 项目 | 结论和依据 |
+| --- | --- |
+| A01、A04、A05、A06 | 可控收锋和独立浓淡、同面画擦与 292 根细线、整组取消与手修保护、新旧任务及重画实测通过。详见本页各项记录 |
+| A03 | 固定角度的覆盖对拍、实际 GPU 断线与接缝检查及 4K 导出检查通过。更多角度真笔试画留作补验 |
+| A02、A07 | 模拟压力和本机负载可复验。真实设备手感、异机性能与生产阈值延期，未作为实测通过 |
+| 设计与接口 | `image_page.go:EnableImagePages` 安装执行器。`context_window.go` 估算与 `execution.go` 使用同一可用性依据。`checkpoint.go` 保留旧工具定义。`ImageEditor.tsx`、`editorJobs.ts`、`jobs.ts`、`launcher.ts` 对已知排队任务提示等待。`ActiveImageJobs.jobs[].brush_features` 是可选的能力提示，缺省不推断异常。没有新路由、身份或授权入口 |
+| 数据与信任边界 | `page_lease.go:ClaimPage` 保持账号、原页、定位与渲染限制。`paint_source.go:ReadPaintSource` 同时核对持有与版本。`paintProtocol.ts:validatePaintOutput` 拒绝越界或混合格式，`page_edit_verify.go:VerifyPageEdit` 按冻结目标校验回包。跨账号不可读，缺能力不能领取或重画。沿用原表无迁移和回填。回退须保留可读取 v3 来源的版本，不能清空来源或重算历史 |
+| 场景与测试覆盖 | 两项图像场景增量分别由连续变宽与同面连续绘制覆盖。原计划的 `creative-image-brush.e2e.mjs` 原样回归，新增压力、页面、定位、队列、素材与旧注册表用例放到各自的测试文件。其余新增位置见下方“实施附加挂载点” |
+
+可从 backend 在已有本地 Chrome、前端依赖、沙箱构建产物和测试数据库环境下复跑两条浏览器路径。以下两个变量只选择本机测试，不控制产品功能。
+
+```sh
+BRUSH_BROWSER_REHEARSAL=1 I5_IMAGE_REHEARSAL=1 go test -count=1 -p=1 -parallel=1 -timeout=6m ./internal/creativeagent -run '^Test(SyntheticImagePage|FineBrush.*|ImagePositionReuse|ImagePagePaint|ImagePagePaintRetainsBase|MaterialSelection.*)$'
+```
+
+## 交付后补验
+
+2026-12-23，创作者确认按上述范围验收，合入以主线合并检查通过为条件。保留下列项目，未完成项不冒充实测。后续若发现数据丢失、越界或档位画质不同，按回归修复并复跑同一输入。
+
+| 负责人和时机 | 仍需验证 | 失败时如何处理 |
+| --- | --- | --- |
+| 图像编辑器负责人和创作者，首次有真笔设备时 | 按[数位笔试画](workload.md#数位笔试画)完成轻入快甩、重压直抬、极短笔、失捕、预测尾段与撤回。核对更多角度的原尺寸导出 | 保留设备、驱动、慢放和截面，区分输入与覆盖问题再复验 |
+| 图像编辑器负责人，第二台不同档位设备可用时 | 复用 A07 同一 4K、8K 样片，记录冷暖启动、延迟与峰值，冻结生产阈值再评判 | 对照同质输出，不能通过降画质、少画或改变笔序过关 |
+| CG 与图像编辑器负责人，关联能力交付时 | D2 核对关联目标、首笔建层与取消、独立蒙版转移。M0-B 包 1 核对多实例映射 | 复现有偏移和缩放的同一稿件，保住旧像素与手修，随依赖修正 |
+
 ## 双路评审后的复验
 
 `cc969dc0` 保存评审前的实现和证据。下面按评审原序列出修复与新增检查。后文保留首轮对照，旧耗时与像素摘要仅对应其测量版本。当前版本的试画和复测入口见[工作负载记录](workload.md)。
@@ -69,11 +107,11 @@
 - A04 的脚本场景通过。图像面和蒙版按原序画擦再补，明确的软限制只在整组结束后处理一次。建层、同色、抵消、取色和选区切换分别检查。错开 292 条线验证未丢笔，再用跨块版本比对逐笔读回 584 次与合批读回 2 次的原始哈希。旧协议 291 根通过，第 292 根超过 131072 枚上限 36 枚。新协议按实际路径预算，不改变直接编辑最多 64 项的约束。
 - A05 已通过分段脚本，整包结果见下方。撤回、取消、设备销毁、重领、迟到代次、末笔无效、同块手修和回执重试分别验证。脚本在中途销毁单独申请的 GPU 设备，整批不能返回成功，健康设备从头重算结果一致。服务端对单笔和分组都验证回看失败未新增动作或修订。手绘沿用同色覆盖证据。助手沿用原有最终面协议，相同像素的槽位仍核对，采用时跳过不变命令。
 
-### A06 初版试验与待补证据
+### A06 初版兼容性试验
 
-**初版实现记录。** 早期实验以 `CREATIVE_IMAGE_FINE_BRUSH` 选择新运行的工具定义。隔离试件显式进入精细绘制路径，旧任务和旧来源依照冻结版本恢复，手绘不依赖该设置。这只能说明显式启用时能执行，不能证明普通启动的助手拿到了精细画笔。此次文档修订未变更运行代码或服务配置。
+**初版实现记录。** 早期实验以 `CREATIVE_IMAGE_FINE_BRUSH` 选择新运行的工具定义。隔离试件显式进入精细绘制路径，旧任务和旧来源依照冻结版本恢复，手绘不依赖该设置。这只能说明显式启用时能执行，不能证明普通启动的助手拿到了精细画笔。此为早期状态，收尾版本已移除该环境开关。
 
-**新增待验。** 交付目标改为移除该运行开关，按[普通启动补验](acceptance.md#a06-新运行默认可用修订待验)重新核实两条助手路径。下面是原版本的兼容性证据。
+普通启动结果见[默认配置复验](#默认配置复验)。下面是原版本的兼容性证据。
 
 `TestFineBrushResume` 测试新旧两个方向的注册表切换。`TestFineBrushQueue` 与 `TestFineBrushQueueSelection` 覆盖旧端跳过、同文档写顺序、跨文档、原页快照与只读豁免。`TestFineBrushPaintHistory`、`TestFineBrushRetainsBase` 与真实 HTTP 测试覆盖历史、蒙版、基底和来源详情的 200、426、404。脚本和实库已分段取证，尚未验证生产环境的新旧版本混跑。
 
@@ -132,4 +170,4 @@ done
 - 后端定向实库、HTTP 和检查点用例先行通过。随后运行 `make check-go PKG='./internal/creativeimagedoc ./internal/creativeagent ./internal/platform/httpapi ./internal/platform/store' GOTEST_P=2`。构建、常规 lint、复杂度检查及 `creativeimagedoc`、`httpapi` 整包通过。首次运行 `creativeagent` 和 `store` 时 Docker 变为只读，出现事务 EOF、连接重置及 SQLSTATE 42501。恢复后先复验跨文档领取，再以 `GOMAXPROCS=3 go test -count=1 -p=3 -parallel=2 -timeout=15m` 依次运行 `./internal/creativeagent` 和 `./internal/platform/store`，两包全部通过，分别用时 462.752 s、245.961 s。分包监测期间可用空间最低约 53.4 GiB。
 - 增补本地浏览器试件后，`creativeagent` 常规和复杂度检查均为 0 问题。开启 `I5_IMAGE_REHEARSAL=1 BRUSH_BROWSER_REHEARSAL=1` 复验旧版合成页面、新版画笔采用与重开、领取、检查点、直接编辑、历史与基底共 7 项，25.284 s 通过。开关只在测试进程中生效。
 - [覆盖选型](coverage-study.mjs)和[混色小试](mixer-probe.mjs)可从当前目录用 Node 单独运行。`creative-image-precision.e2e.mjs --baseline` 可用同一试件重取旧笔尖曲线，`BRUSH_EVIDENCE` 指定保存样张的文件位置。记录的是编辑器核与任务链路，尚未进行真实模型自主创作评审。
-- 1.2 和 2.3 保留为未完成。两项共用[真实数位笔试画](workload.md#数位笔试画)，记录设备与驱动、慢放观察、自然提笔和短收锋的差异。4.3 的本机测量与 4.4 的证据汇总已完成，未以测量代替真笔、异机性能或正式阈值签收。4.2 的 D2 联验随关联层实现到位再跑。未做发布、结案或主线合并。
+- 初版的 1.2 和 2.3 当时保留为未完成。两项共用[真实数位笔试画](workload.md#数位笔试画)，记录设备与驱动、慢放观察、自然提笔和短收锋的差异。4.3 的本机测量与 4.4 的证据汇总已完成，未以测量代替真笔、异机性能或正式阈值签收。4.2 的 D2 联验随关联层实现到位再跑。未做发布、结案或主线合并。
