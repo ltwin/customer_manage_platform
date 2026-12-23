@@ -77,7 +77,9 @@ function plan(r: PaintSurface, op: PaintOp, mask: boolean, lockAlpha: boolean): 
   const fine = 'width_px' in op
   const dynamics = fine ? op.dynamics : undefined
   const settings = {
-    ...defaultBrush('brush'), size: fine ? op.width_px : 2 * op.radius, opacity: op.opacity * 100,
+    ...defaultBrush('brush'),
+    ...(fine && { aspect: op.aspect, angle_deg: op.angle_deg, follow: op.follow }),
+    size: fine ? op.width_px : 2 * op.radius, opacity: op.opacity * 100,
     flow: fine ? (op.flow ?? 1) * 100 : 100, spacing: tip.spacing, hardness: tip.hardness,
     pressureSize: dynamics?.pressure_size ?? false, pressureOpacity: fine ? dynamics?.pressure_opacity ?? false : true,
     // A v2 program may mix diameter and radius instructions. Radius always
@@ -129,7 +131,10 @@ export async function paintRaster(r: PaintSurface, layer: ImageLayer, mask: bool
         await flush()
         await r.ready()
         pixels = await step.apply({ ...tile, coverage, pixels })
-      } else strokes.push({ ...step, passes })
+      } else {
+        if (step.options.settings.dynamics?.colors) r.budget?.reserveColor(step.path)
+        strokes.push({ ...step, passes })
+      }
     }
     await flush()
     if (pixels === tile.pixels || tile.coverage.every(value => value === 255)) return pixels

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"image"
@@ -266,7 +267,13 @@ func TestSyntheticImagePage(t *testing.T) {
 
 // Check the actual provider schema, frozen job and pixels together. The
 // browser rehearsal uses no model or external storage.
-func TestFineBrushDefaultPixels(t *testing.T) {
+func TestFineBrushDefaultPixels(t *testing.T) { checkBrushPixels(t, false) }
+
+// Freeze the studio registry only in this rehearsal until trials are ready.
+func TestStudioBrushPixels(t *testing.T) { checkBrushPixels(t, true) }
+
+func checkBrushPixels(t *testing.T, studio bool) {
+	t.Helper()
 	if os.Getenv("BRUSH_BROWSER_REHEARSAL") != "1" {
 		t.Skip("local WebGPU rehearsal")
 	}
@@ -274,17 +281,33 @@ func TestFineBrushDefaultPixels(t *testing.T) {
 	for _, kind := range []string{editImageDocTool, paintImageTool} {
 		x, c := newBrushFixture(t, t.TempDir())
 		x.service.EnableImagePages()
+		if studio {
+			t.Cleanup(testImageRegistry(x.service, img.StudioBrush))
+		}
 		read := sceneCall("read", readImageDocTool, map[string]any{"document_id": x.doc})
+		settings := map[string]any{"size": 40, "hardness": 100, "opacity": 100, "flow": 100, "pressureSize": true, "pressureOpacity": false}
+		if studio {
+			settings["aspect"] = 0.25
+			settings["follow"] = true
+		}
 		draw := imageCall("draw", x.doc, "2", map[string]any{
 			"op": "brush", "id": imageHintLayer, "color": "#FFFFFF",
-			"settings": map[string]any{"size": 40, "hardness": 100, "opacity": 100, "flow": 100, "pressureSize": true, "pressureOpacity": false},
+			"settings": settings,
 			"samples":  []map[string]any{{"x": 32.5, "y": 128.5, "pressure": 1}, {"x": 480.5, "y": 128.5, "pressure": 0}},
 		})
 		field := "min_width_px"
+		if studio {
+			field = "aspect"
+		}
 		if kind == paintImageTool {
 			field = "width_px"
+			code := `export default ()=>[{op:'stroke',brush:'hard',width_px:40,color:16777215,opacity:1,points:[[32.5,128.5,1],[480.5,128.5,0]],dynamics:{pressure_size:true}}]`
+			if studio {
+				field = "path.section"
+				code = `export default ({path})=>[{op:'stroke',brush:'hard',width_px:40,aspect:.25,follow:true,color:16777215,opacity:1,points:path.section([[32.5,128.5],[480.5,128.5]],0,1,1),dynamics:{width:[[0,40],[1,0]]}}]`
+			}
 			draw = sceneCall("draw", kind, map[string]any{"document_id": x.doc, "based_on_revision": "2", "layer_id": imageHintLayer,
-				"parameters": []any{}, "seed": 1, "code": `export default ()=>[{op:'stroke',brush:'hard',width_px:40,color:16777215,opacity:1,points:[[32.5,128.5,1],[480.5,128.5,0]],dynamics:{pressure_size:true}}]`})
+				"parameters": []any{}, "seed": 1, "code": code})
 		}
 		s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(draw)}}
 		run := imageRun(t, x.fixture, c, x.doc, s)
@@ -300,23 +323,31 @@ func TestFineBrushDefaultPixels(t *testing.T) {
 		if !found {
 			t.Fatal("missing brush description", kind, field)
 		}
-		job, err := img.ClaimPage(t.Context(), x.alice, img.PageClaim{Scope: "account", SessionID: "brush", DocumentID: x.doc, Kinds: []string{kind}, Render: "composite-v1", BrushFeatures: []string{"fine-v1"}})
+		claim := img.PageClaim{Scope: "account", SessionID: "brush", DocumentID: x.doc, Kinds: []string{kind}, Render: "composite-v1", BrushFeatures: []string{"fine-v1"}}
+		if studio {
+			old, err := img.ClaimPage(t.Context(), x.alice, claim)
+			if err != nil || old != nil {
+				t.Fatal("old page claimed a studio job", err)
+			}
+			claim.BrushFeatures = append(claim.BrushFeatures, "studio-v1")
+		}
+		job, err := img.ClaimPage(t.Context(), x.alice, claim)
 		checkLive(t, err)
-		if job == nil || !bytes.Contains(job.Input, []byte("fine-v1")) {
+		if job == nil || studio != bytes.Contains(job.Input, []byte("studio-v1")) || !bytes.Contains(job.Input, []byte("fine-v1")) {
 			t.Fatal("missing fine job", kind)
 		}
 		request, err := json.Marshal(map[string]any{"kind": kind, "input": job.Input, "revision": job.Revision, "image": x.brushImageAt(t, int64(job.Revision))})
 		checkLive(t, err)
-		var result struct {
-			Widths []float64
-			Hash   string
-		}
+		var result brushBrowserResult
 		brushNode(t, "--adopt", request, &result)
 		t.Log(kind, result.Widths, result.Hash)
 		if result.Hash == "" || first != "" && first != result.Hash {
 			t.Fatal("pressure ramp mismatch")
 		}
 		first = result.Hash
+		if studio {
+			checkStudioAdoption(t, x, claim, job, result, run.ID)
+		}
 	}
 }
 
@@ -430,8 +461,10 @@ func brushNode(t *testing.T, mode string, input json.RawMessage, dest any) {
 }
 
 type brushBrowserResult struct {
+	Widths    []float64
+	Hash      string
 	Report    json.RawMessage
-	Reply     struct{ Operations []map[string]any }
+	Reply     struct{ Operations, Layers []map[string]any }
 	Manifests []img.ManifestInput
 	Blocks    map[string]struct {
 		Width, Height int
@@ -444,9 +477,17 @@ func (r brushBrowserResult) upload(t *testing.T, x *syntheticImage, job *img.Cla
 	if len(r.Reply.Operations) != 2 || len(r.Manifests) != 2 {
 		t.Fatal("expected image and mask")
 	}
+	return r.publish(t, x, job, "operations", r.Reply.Operations, 2)
+}
+
+func (r brushBrowserResult) publish(t *testing.T, x *syntheticImage, job *img.ClaimedPage, key string, targets []map[string]any, minTiles int) img.PageCompletion {
+	t.Helper()
+	if len(targets) == 0 || len(targets) != len(r.Manifests) {
+		t.Fatal("missing browser output")
+	}
 	for i, m := range r.Manifests {
-		op := r.Reply.Operations[i]
-		if op["manifest_root_id"] != fmt.Sprintf("m%d", i+1) || len(m.Put) < 2 || m.Edge != 512 {
+		op := targets[i]
+		if op["manifest_root_id"] != fmt.Sprintf("m%d", i+1) || len(m.Put) < minTiles || m.Edge != 512 {
 			t.Fatal("bad staged face", i)
 		}
 		m.DocumentID = x.doc
@@ -461,7 +502,60 @@ func (r brushBrowserResult) upload(t *testing.T, x *syntheticImage, job *img.Cla
 		checkLive(t, err)
 		op["manifest_root_id"] = id
 	}
-	reply, err := json.Marshal(map[string]any{"operations": r.Reply.Operations})
+	reply, err := json.Marshal(map[string]any{key: targets})
 	checkLive(t, err)
 	return pageAnswer(job, "brush", string(reply))
+}
+
+func checkStudioAdoption(t *testing.T, x *syntheticImage, claim img.PageClaim, first *img.ClaimedPage, result brushBrowserResult, run string) {
+	t.Helper()
+	ctx := t.Context()
+	_, err := x.db.Exec("UPDATE creative_image_jobs SET lease_until=now()-interval '1 second' WHERE id=$1", first.ID)
+	checkLive(t, err)
+	claim.BrushFeatures = []string{"fine-v1"}
+	if job, err := img.ClaimPage(ctx, x.alice, claim); err != nil || job != nil {
+		t.Fatal("old page reclaimed studio job", err)
+	}
+	claim.BrushFeatures = []string{"studio-v1", "fine-v1"}
+	next, err := img.ClaimPage(ctx, x.alice, claim)
+	checkLive(t, err)
+	if next == nil || next.ID != first.ID || next.Generation != first.Generation+1 || !bytes.Equal(next.Input, first.Input) {
+		t.Fatal("reclaim changed inputs or lost generation")
+	}
+	old := pageAnswer(first, "brush", "{}")
+	if _, err = x.service.CompleteImagePage(ctx, x.alice, x.uploads, first.ID, old); !errors.Is(err, img.ErrPageLease) {
+		t.Fatal("stale page", err)
+	}
+	key, targets := "operations", result.Reply.Operations
+	if next.Kind == paintImageTool {
+		key, targets = "layers", result.Reply.Layers
+	}
+	x.wires = map[string][]byte{}
+	answer := result.publish(t, x, next, key, targets, 1)
+	for range 2 {
+		receipt, err := x.service.CompleteImagePage(ctx, x.alice, x.uploads, next.ID, answer)
+		checkLive(t, err)
+		if receipt.State != taskSucceeded {
+			t.Fatal(receipt.State, string(receipt.Result))
+		}
+	}
+	if imageRevision(t, x.fixture, x.doc) != 3 || x.count("creative_image_actions", "run_id=$1", run) != 1 {
+		t.Fatal("studio adopted more or less than once")
+	}
+	var saved img.DocumentState
+	checkLive(t, json.Unmarshal(x.brushImageAt(t, 3), &saved))
+	if len(saved.Layers) != 1 || saved.Layers[0].Root != targets[0]["manifest_root_id"] {
+		t.Fatal("wrong saved layer")
+	}
+	if next.Kind != paintImageTool {
+		return
+	}
+	if _, err = img.ReadPaintSource(ctx, x.alice, x.doc, 3, imageHintLayer, "image", "fine-v1"); !errors.Is(err, img.ErrReaderUpgrade) {
+		t.Fatal("P0 source read", err)
+	}
+	source, err := img.ReadPaintSource(ctx, x.alice, x.doc, 3, imageHintLayer, "image", "fine-v1", "studio-v1")
+	checkLive(t, err)
+	if source.Version != 3 || !source.Clean || !bytes.Contains([]byte(source.Code), []byte("path.section")) {
+		t.Fatal("lost studio definition")
+	}
 }

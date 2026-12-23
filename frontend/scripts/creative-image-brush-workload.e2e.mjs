@@ -309,11 +309,20 @@ async function controls(page,{view,canvas,errors,jobs}) {
   const session=await page.context().newCDPSession(page)
   const box=await view.boundingBox()
   const x=Math.round(box.x+box.width/2), y=Math.round(box.y+box.height/2)
-  const stroke=async offset=>{
+  const stroke=async (offset,interrupt)=>{
+    if(interrupt==='capture')await view.evaluate(el=>{
+      el.addEventListener('pointerdown',e=>{window.capturedPen=e.pointerId},{once:true})
+      el.addEventListener('lostpointercapture',()=>{window.lostPen=true},{once:true})
+    })
     const send=(type,dx,force)=>session.send('Input.dispatchMouseEvent',{type,x:x+dx,y:y+offset,button:'left',
       buttons:type==='mouseReleased'?0:1,clickCount:1,pointerType:'pen',force})
     await send('mousePressed',-200,.1)
     await send('mouseMoved',0,1)
+    if(interrupt==='capture')await view.evaluate(el=>{
+      if(!el.hasPointerCapture(window.capturedPen))throw Error('pen did not start captured')
+      el.releasePointerCapture(window.capturedPen)
+    })
+    if(interrupt==='cancel')await page.keyboard.press('Escape')
     await send('mouseMoved',200,.1)
     await send('mouseReleased',200,0)
     await idle(page)
@@ -332,6 +341,33 @@ async function controls(page,{view,canvas,errors,jobs}) {
   await page.keyboard.press('Escape')
   await panel.waitFor({state:'detached'})
   await stroke(60)
+  await page.locator('.cc-image-optionsbar').getByRole('button',{name:'笔尖设置'}).click()
+  const shape=panel.getByRole('spinbutton',{name:'扁平度',exact:true})
+  const angle=panel.getByRole('spinbutton',{name:'角度',exact:true})
+  await shape.fill('25')
+  await shape.press('Enter')
+  await angle.fill('0')
+  await angle.press('Enter')
+  await panel.getByRole('checkbox',{name:'随笔转向'}).check()
+  const capturePanel=process.argv.indexOf('--panel-shot')
+  if(capturePanel>=0) {
+    await frame(page)
+    await panel.screenshot({path:process.argv[capturePanel+1]})
+  }
+  await page.keyboard.press('Escape')
+  await panel.waitFor({state:'detached'})
+  await page.mouse.move(x,y)
+  const ring=page.locator('.cc-brush-ring')
+  await ring.waitFor()
+  const ratio=await ring.evaluate(el=>parseFloat(el.style.height)/parseFloat(el.style.width))
+  assert.equal(ratio,.25)
+  await stroke(0,'capture')
+  assert.ok(await page.evaluate(()=>window.lostPen))
+  await stroke(-104,'cancel')
+  await page.locator('.cc-image-optionsbar').getByRole('button',{name:'笔尖设置'}).click()
+  await panel.getByRole('button',{name:'恢复圆笔'}).click()
+  assert.equal(await shape.inputValue(),'100')
+  await page.keyboard.press('Escape')
   const widths=await page.evaluate(async canvas=>{
     const {bytes}=await window.__imageEditorDebug.runExport({format:'png',quality:1,
       outputWidth:canvas.width,outputHeight:canvas.height})
@@ -339,18 +375,20 @@ async function controls(page,{view,canvas,errors,jobs}) {
     const ctx=new OffscreenCanvas(512,256).getContext('2d')
     ctx.drawImage(b,256-b.width/2,128-b.height/2)
     b.close()
-    return [-60,60].map(h=>[-160,0,160].map(dx=>{
-      const col=ctx.getImageData(256+dx,88+h,1,80).data
+    return [-60,60,0,-104].map(h=>[-160,0,160].map(dx=>{
+      const col=ctx.getImageData(256+dx,128+h-22,1,44).data
       let width=0
       for(let i=3;i<col.length;i+=4)width+=col[i]/255
       return +width.toFixed(2)
     }))
   },canvas)
-  const [natural,off]=widths
+  const [natural,off,flat,cancelled]=widths
+  assert.deepEqual(cancelled,[0,0,0])
+  assert.ok(flat.every(n=>Math.abs(n-10)<1),JSON.stringify(widths))
   assert.ok(natural[0]<15 && natural[1]>37 && natural[2]<15,JSON.stringify(widths))
   assert.ok(off.every(n=>Math.abs(n-40)<1),JSON.stringify(widths))
   assert.deepEqual(errors,[])
-  return {natural,off}
+  return {natural,off,flat,cancelled}
 }
 
 async function tryPen(page) {
@@ -554,7 +592,7 @@ async function mixed(page,fixture,source) {
   // A real queued program and a direct edit must rasterize the same
   // pressure ramp, with no dependence on local editor preferences.
   if(source?.kind){
-    const {blocks}=await page.evaluate(renderMixed,{input,revision:source.revision,kind:source.kind,capture:true})
+    const {blocks,reply}=await page.evaluate(renderMixed,{input,revision:source.revision,kind:source.kind,capture:true})
     assert.deepEqual(errors,[])
     assert.equal(manifests.length,1)
     const {bounds,put,pixel_format}=manifests[0]
@@ -572,9 +610,11 @@ async function mixed(page,fixture,source) {
       for(let y=bounds.y;y<bounds.y+tile.height;y++)sum+=alpha(x,y)
       return +(sum/255).toFixed(2)
     })
-    assert.ok(Math.abs(widths[0]-40)<1 && Math.abs(widths[1]-20)<1 && widths[2]<4 && !widths[3],JSON.stringify(widths))
+    const expected=input.brush_features.includes('studio-v1')?10:40
+    assert.ok(Math.abs(widths[0]-expected)<1 && Math.abs(widths[1]-expected/2)<1 &&
+      widths[2]<expected/10 && !widths[3],JSON.stringify(widths))
     assert.equal(alpha(256,128),255)
-    return {widths,hash:digest(bytes)}
+    return {widths,hash:digest(bytes),blocks,reply,manifests}
   }
   // 33 full spans plus seven short details exceed the frozen length cap.
   // Even this late rejection must publish no manifests.

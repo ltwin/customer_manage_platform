@@ -1,5 +1,5 @@
 import { MAX_PAINT_POINTS, type PaintBudget, passesAt, strokeBounds } from '../../creative-scene/sandbox/paintBudget.ts'
-import { PaintFailure, validateDynamics } from '../../creative-scene/sandbox/paintProtocol.ts'
+import { PaintFailure, validateDynamics, validateTipShape } from '../../creative-scene/sandbox/paintProtocol.ts'
 import { intersectRect, unionRect } from '../engine/geometry.ts'
 import { mixPixelCoverage } from '../workers/pixelResolution.ts'
 import { BrushEngine } from '../engine/brush.ts'
@@ -7,7 +7,7 @@ import { sampleFrozenColor } from '../engine/brushEditing.ts'
 import type { TileColoring } from '../engine/compositor.ts'
 import { toCompositorScene } from '../engine/renderEdits.ts'
 import type { ImageOperation } from '../state/apply.ts'
-import { isBrushTool, maxBrushWidth, patchRunBrush } from '../state/brush.ts'
+import { isBrushTool, maxBrushWidth, patchRunBrush, paintingEnvironment, type BrushSettings } from '../state/brush.ts'
 import { SAMPLE_SIZES } from '../state/brushSample.ts'
 import type { RunEditContext, StrokeSelections } from '../state/editContext.ts'
 import { requireLayer } from '../state/editPlan.ts'
@@ -86,15 +86,22 @@ function legacySamples(op: Input) {
   })
 }
 
+export function patchPageBrush(previous: BrushSettings, patch: Input, r: Render, tool: string, path: string) {
+  const studio = paintingEnvironment(r.job.input.brush_features) === 'studio'
+  const shape = validateTipShape(patch, path)
+  if (Object.keys(shape).length) check(studio && (tool === 'brush' || tool === 'eraser'))
+  check(Object.keys(patch).every(key => Object.hasOwn(previous, key) || Object.hasOwn(shape, key)))
+  return patchRunBrush(previous, patch)
+}
+
 function planStroke(context: RunEditContext, r: Render, op: Input, budget?: PaintBudget, path = '', selections?: StrokeSelections) {
   const tool = op.op === 'erase' ? 'eraser' : str(op.op)
   check(isBrushTool(tool))
   const settings = context.snapshot(context.token)
   const patch = object(op.settings === undefined ? {} : op.settings)
-  const brush = patchRunBrush(settings.brushes[tool], patch)
+  const brush = patchPageBrush(settings.brushes[tool], patch, r, tool, path + '.settings')
   if (budget) {
     check(tool === 'brush' || tool === 'eraser')
-    check(Object.keys(patch).every(key => Object.hasOwn(settings.brushes[tool], key)))
     if (patch.preset !== undefined) {
       const preset = object(patch.preset)
       check(Object.keys(preset).length === 2 && preset.version === 2 && typeof preset.id === 'string')

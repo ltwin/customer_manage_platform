@@ -9,6 +9,7 @@ export type BrushDynamics = {
   end_px?: number
   pressure_size?: boolean
   pressure_opacity?: boolean
+  colors?: [number, number][]
   width?: [number, number][]
   opacity?: [number, number][]
 }
@@ -37,7 +38,21 @@ export type BrushSettings = {
   range: 'shadows' | 'midtones' | 'highlights'
   protectTones: boolean
   preset?: PresetRef
+  aspect?: number
+  angle_deg?: number
+  follow?: boolean
   dynamics?: BrushDynamics
+}
+
+// Sources and page leases carry sets. Only the canonical studio pair is
+// copied into the sandbox. P0 v2 programs retain their exact input shape.
+export function paintingEnvironment(features: unknown) {
+  if (features === undefined) return 'legacy'
+  if (Array.isArray(features)) {
+    if (features.length === 1 && features[0] === 'fine-v1') return 'fine'
+    if (features.length === 2 && features.includes('fine-v1') && features.includes('studio-v1')) return 'studio'
+  }
+  throw new Error('此版本的绘画来源暂不支持重画')
 }
 
 export function isBrushTool(tool?: string): tool is BrushTool {
@@ -62,7 +77,7 @@ export function patchRunBrush(previous: BrushSettings, patch: Partial<BrushSetti
 // Hand tools opt in when a dynamic channel is active. Frozen program
 // versions are resolved independently, including after reopening a source.
 export function handTip(tip: BrushSettings & { preset: PresetRef }, paint: boolean) {
-  const fine = paint && (tip.pressureSize || tip.pressureOpacity || tip.dynamics)
+  const fine = paint && (tip.pressureSize || tip.pressureOpacity || tip.dynamics || (tip.aspect ?? 1) < 1)
   const { id, version } = resolveTip(fine ? { ...tip.preset, version: 2 } : tip.preset)
   return { ...tip, preset: { id, version } }
 }
@@ -212,33 +227,83 @@ export function maxBrushWidth(s: Pick<BrushSettings, 'size' | 'dynamics'>) {
   return max
 }
 
-// A dispatch consumes four vec4s per segment. Preflight and the
+// A dispatch consumes four vec4s per round segment, seven with shape or colour. Preflight and the
 // renderer use the same bound, including repeat visits to the same tile.
 export const FINE_SEGMENTS_PER_PASS = 32
 
 // A linear track adds at most one cut per knot. The envelope adds two.
 export function fineSegmentBudget(points: number, d?: BrushDynamics) {
-  return Math.max(1, points - 1) + (d?.width?.length ?? 0) + (d?.opacity?.length ?? 0) +
+  return Math.max(1, points - 1) + (d?.width?.length ?? 0) + (d?.opacity?.length ?? 0) + (d?.colors?.length ?? 0) +
     Number(!!d?.start_px) + Number(!!d?.end_px)
 }
 
-function track(keys: BrushDynamics['width'], at: number, fallback: number) {
-  if (!keys?.length) return fallback
+function nextKey(keys: [number, number][], at: number) {
   let lo = 0, hi = keys.length
   while (lo < hi) {
     const mid = (lo + hi) >>> 1
     if (keys[mid][0] < at) lo = mid + 1
     else hi = mid
   }
+  return lo
+}
+
+function track(keys: BrushDynamics['width'], at: number, fallback: number) {
+  if (!keys?.length) return fallback
+  const lo = nextKey(keys, at)
   if (lo === 0) return keys[0][1]
   if (lo === keys.length) return keys[lo - 1][1]
   const [x, y] = keys[lo - 1], [u, v] = keys[lo]
   return y + (v - y) * ((at - x) / (u - x))
 }
 
+// Tangent is constant on a straight run. A turn sweeps the shortest
+// half-turn-equivalent arc at the shared vertex, without advancing the
+// brush or depositing a row of separate dabs.
+type Axis = [number, number]
+
+function orientation(a: BrushPoint, b: BrushPoint, s: BrushSettings): Axis {
+  const angle = ((s.angle_deg ?? 0) % 180) * Math.PI / 180 +
+    (s.follow ? Math.atan2(b.y - a.y, b.x - a.x) : 0)
+  return [Math.cos(angle), Math.sin(angle)]
+}
+
+// Interpolate colour and pressure through turns while the shared
+// tangent fits inside each nib. At a tighter corner the two projected
+// strips separate, so retain both caps and sweep the angular gap.
+function forwardJoin(a: BrushPoint | undefined, b: BrushPoint, c: BrushPoint | undefined, ratio: number) {
+  if (!a || !c) return false
+  const x = b.x - a.x, y = b.y - a.y, u = c.x - b.x, v = c.y - b.y
+  const dot = x*u + y*v
+  const cross = Math.abs(x*v - y*u)
+  return dot > 0 && cross <= ratio * (dot + Math.hypot(x, y) * Math.hypot(u, v))
+}
+
+// An ellipse projects onto the path in its own metric. Both sides of
+// a bend must use the same plane, oriented at the shared tangent.
+function projectionPlane(dx: number, dy: number, s: BrushSettings): Axis {
+  const angle = ((s.angle_deg ?? 0) % 180) * Math.PI / 180 + (s.follow ? Math.atan2(dy, dx) : 0)
+  const x = Math.cos(angle), y = Math.sin(angle)
+  const along = (x*dx + y*dy) * (s.aspect ?? 1) ** 2
+  const across = -y*dx + x*dy
+  return [x*along - y*across, y*along + x*across]
+}
+
+// Keep fractional channels across artificial subdivisions. The shader
+// rounds once at actual contact, never at the end of a dispatch.
+export function strokeColor(keys: NonNullable<BrushDynamics['colors']>, t: number) {
+  const hi = nextKey(keys, t)
+  const [a, first] = keys[Math.max(0, hi-1)], [b, last] = keys[Math.min(hi, keys.length-1)]
+  const f = a === b ? 0 : (t-a)/(b-a)
+  return [16, 8, 0].map(shift => {
+    const x = (first >> shift) & 255, y = (last >> shift) & 255
+    return x + (y-x)*f
+  })
+}
+
 export type FinePoint = { x: number; y: number; width: number; opacity: number; base: number; taper: number }
 export type FineSegment = {
   a: FinePoint; b: FinePoint; end: number
+  tip?: { axis: Axis; previous?: Axis; clipStart: boolean; clipEnd: boolean }
   start: number; remaining: number; enterX: number; enterY: number; exitX: number; exitY: number
 }
 
@@ -287,28 +352,40 @@ export function fineSegments(path: readonly BrushPoint[], s: BrushSettings, arcs
     arcs = distances
   }
   const total = arcs.at(-1)!
+  const flat = (s.aspect ?? 1) < 1
   if (!total) {
     const a = finePoint(s, path[0], 0, 0)
-    if (a.width > 0) result.push({ a, b: a, end: 0, start: 0, remaining: 0, enterX: 0, enterY: 0, exitX: 0, exitY: 0 })
+    if (a.width > 0) result.push({ a, b: a,
+      tip: flat ? { axis: orientation(path[0],path[0],s), clipStart: false, clipEnd: false } : undefined, end: 0, start: 0, remaining: 0, enterX: 0, enterY: 0, exitX: 0, exitY: 0 })
     return result
   }
   const d = s.dynamics
   const start = d?.start_px ?? 0, end = d?.end_px ?? 0
   const pivot = taperPeak(start, end, total)
   const cuts = start + end > total ? [pivot] : [start, total - end]
-  for (const keys of [d?.width, d?.opacity]) if (keys) for (const [u] of keys) cuts.push(u * total)
+  for (const keys of [d?.width, d?.opacity, d?.colors]) if (keys) for (const [u] of keys) cuts.push(u * total)
   cuts.sort((a,b) => a - b)
   let k = 0
   for (let i = first + 1; i < path.length; i++) {
     const p = path[i - 1], q = path[i]
     const left = arcs[i - 1], right = arcs[i]
     if (left === right) continue
+    const axis = flat ? orientation(p, q, s) : undefined
+    const follows = flat && forwardJoin(path[i - 2], p, q, s.aspect!)
+    const continues = flat && forwardJoin(p, q, path[i + 1], s.aspect!)
+    const previous = flat && !follows && s.follow && i > 1 ? orientation(path[i-2], p, s) : undefined
     let a = finePoint(s, p, left, total)
     let last = left
-    let [enterX, enterY] = join(path, i - 1)
+    const plane = (index: number, shared: boolean) => {
+      const [x, y] = shared ? join(path, index) : [q.x - p.x, q.y - p.y]
+      return flat ? projectionPlane(x, y, s) : [x, y]
+    }
+    let [enterX, enterY] = plane(i - 1, !flat || follows)
     const add = (b: FinePoint, distance: number) => {
-      const [exitX, exitY] = distance < right ? [q.x - p.x, q.y - p.y] : join(path, i)
+      const [exitX, exitY] = plane(i, distance === right && (!flat || continues))
       if (a.base || b.base) result.push({ a, b, end: distance, start: last, remaining: total - distance,
+        ...(axis && { tip: { axis, previous: last === left ? previous : undefined,
+          clipStart: last > left || follows, clipEnd: distance < right || continues } }),
         enterX, enterY, exitX, exitY })
       enterX = exitX
       enterY = exitY

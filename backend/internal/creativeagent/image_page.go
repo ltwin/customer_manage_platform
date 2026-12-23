@@ -20,6 +20,16 @@ func (s *Service) EnableImagePages() {
 		s.toolSources[k] = imagePageSource{}
 	}
 }
+
+// The production registry follows the complete page contract. A page
+// must also support trial inspection/adoption before advertising Studio.
+func (s *Service) brushEnvironment() creativeimagedoc.BrushEnvironment {
+	if s.imagePages == nil {
+		return creativeimagedoc.LegacyBrush
+	}
+	return creativeimagedoc.FineBrush
+}
+
 func dispatchPage(ctx context.Context, h *runtimeHandler, kind string, step creativeimagedoc.RunStep, raw string) (string, error) {
 	_, background, err := h.backgroundArgument(ctx, raw)
 	if err != nil {
@@ -41,7 +51,7 @@ func dispatchPage(ctx context.Context, h *runtimeHandler, kind string, step crea
 		if err = h.service.admitPageInTx(ctx, tx, h.held, consent, kind); err != nil {
 			return err
 		}
-		r, err = creativeimagedoc.EnqueuePageInTx(ctx, tx, step, kind, []byte(raw), h.fineBrush)
+		r, err = creativeimagedoc.EnqueuePageInTx(ctx, tx, step, kind, []byte(raw), h.brush)
 		if err != nil || r.Result != nil {
 			return err
 		}

@@ -43,7 +43,7 @@ type Args = {
 }
 
 type Panel = XY & { editor: HTMLElement }
-export type BrushCursorPoint = XY & { width: number; height: number; pressure: number }
+export type BrushCursorPoint = XY & { width: number; height: number; pressure: number; heading?: number }
 type PickColor = {
   kind: 'sample'
   target: ColorTarget
@@ -65,7 +65,7 @@ type Capture = {
 } & (
   | PickColor
   | { kind: 'adjust'; tool: BrushTool; start: XY; zoom: number; from: Tip }
-  | { kind: 'stroke'; tool: BrushTool; input: BrushInput }
+  | { kind: 'stroke'; tool: BrushTool; input: BrushInput; last: BrushPoint; heading?: number }
 )
 
 function initialSettings() {
@@ -306,7 +306,7 @@ export function useBrush(args: Args) {
         const input = new BrushInput(toPoint(e.nativeEvent), e.pointerType, frozen)
         const from = e.shiftKey && anchor.current?.tool === mode ? anchor.current.point : input.start
         if (!args.begin(mode, frozen, from)) return true
-        active.current = { ...capture, kind: 'stroke', tool: mode, input }
+        active.current = { ...capture, kind: 'stroke', tool: mode, input, last: input.start }
         if (from.x !== input.start.x || from.y !== input.start.y) args.append([input.start], [])
       } catch (error) {
         cancel()
@@ -349,6 +349,11 @@ export function useBrush(args: Args) {
     const batch = coalesced?.length ? coalesced.map(drag.toPoint) : [drag.toPoint(event)]
     if (final && coalesced?.length) batch.push(drag.toPoint(event))
     const points = drag.input.read(batch, final)
+    for (const p of points) {
+      if (p.x !== drag.last.x || p.y !== drag.last.y)
+        drag.heading = Math.atan2(p.y - drag.last.y, p.x - drag.last.x) * 180 / Math.PI
+      drag.last = p
+    }
     // Browser mouse extrapolation can overshoot a fast stop by an entire
     // tile. Pen-only prediction stays inside four CSS pixels of the tip.
     const predicted: BrushPoint[] = []
@@ -377,7 +382,7 @@ export function useBrush(args: Args) {
     advance(drag, e.nativeEvent, false)
     if (drag.kind !== 'adjust') {
       const pressure = drag.kind === 'stroke' ? drag.input.endpoint.pressure : 1
-      setCursor(position(e, drag.rect, pressure))
+      setCursor({ ...position(e, drag.rect, pressure), heading: drag.kind === 'stroke' ? drag.heading : undefined })
     }
     return true
   }

@@ -1,3 +1,4 @@
+import { paintingEnvironment } from '../state/brush.ts'
 import { PaintBudget } from '../../creative-scene/sandbox/paintBudget.ts'
 import { compilePainting } from '../../creative-scene/sandbox/paintHost.ts'
 import { PaintFailure, validatePaintInput, type PaintVersion } from '../../creative-scene/sandbox/paintProtocol.ts'
@@ -12,13 +13,14 @@ import { blankLayer, loadCoverage, outputs, paintRaster, type PaintSurface } fro
 
 export function drawingInput(input: Input, { width, height }: SelectSize) {
   const { version, code, seed, rng_version, params_schema, params, brushes } = input
-  const features = input.brush_features
+  const environment = paintingEnvironment(input.brush_features)
   const supported = version === 3
-    ? Array.isArray(features) && features.length === 1 && features[0] === 'fine-v1'
-    : (version === 1 || version === 2) && (version === 2) === (input.layout !== undefined) && features === undefined
+    ? environment !== 'legacy'
+    : (version === 1 || version === 2) && (version === 2) === (input.layout !== undefined) && environment === 'legacy'
   if (!supported || rng_version !== 1) throw new Error('此版本的绘画来源暂不支持重画')
   const protocol: PaintVersion = version === 3 ? 2 : 1
   const isolated = { width, height, code, seed, rng_version, params_schema, params, brushes,
+    ...(environment === 'studio' && { brush_features: ['fine-v1', 'studio-v1'] }),
     ...(input.layout !== undefined && { layout: input.layout }) }
   validatePaintInput(isolated, protocol)
   return { isolated, protocol }

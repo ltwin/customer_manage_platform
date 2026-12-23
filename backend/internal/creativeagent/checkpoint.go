@@ -16,6 +16,7 @@ import (
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
@@ -90,28 +91,27 @@ func newRunCheckpoint(h *runtimeHandler) (*runCheckpoint, error) {
 // whether background execution or image tools were available at all.
 func (c *runCheckpoint) matchOlderRegistry(want string) error {
 	h := c.runtime
-	// Compare both earlier brush registries before trying pre-continuity
-	// definitions. A saved run must keep its original drawing semantics.
+	// Match by the stored tool digest. Never infer the environment from
+	// module text or from the capabilities of a newly connected page.
 	if h.service.imagePages != nil {
-		h.fineBrush = !h.fineBrush
-		got, err := registryDigest(h)
-		if err != nil {
-			return err
+		for _, v := range []struct {
+			brush    creativeimagedoc.BrushEnvironment
+			original bool
+		}{
+			{creativeimagedoc.FineBrush, false},
+			{creativeimagedoc.FineBrush, true},
+			{creativeimagedoc.LegacyBrush, false},
+		} {
+			h.brush, h.originalFineHints = v.brush, v.original
+			got, err := registryDigest(h)
+			if err != nil {
+				return err
+			}
+			if got == want {
+				c.registryDigest = got
+				return nil
+			}
 		}
-		if got == want {
-			c.registryDigest = got
-			return nil
-		}
-		h.fineBrush, h.originalFineHints = true, true
-		got, err = registryDigest(h)
-		if err != nil {
-			return err
-		}
-		if got == want {
-			c.registryDigest = got
-			return nil
-		}
-		h.fineBrush, h.originalFineHints = false, false
 	}
 	// Pre-continuity checkpoints carry the old image tool descriptions.
 	h.preContinuity = true

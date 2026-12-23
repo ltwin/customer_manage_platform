@@ -1,4 +1,4 @@
-import { defaultBrush, MAX_BRUSH_DIAMETER, type BrushDynamics, type BrushPoint } from '../../creative-image/state/brush.ts'
+import { defaultBrush, MAX_BRUSH_DIAMETER, type BrushDynamics, type BrushSettings, type BrushPoint } from '../../creative-image/state/brush.ts'
 import { MAX_PAINT_POINTS, PaintBudget } from './paintBudget.ts'
 import { isPaintDiagnostic, PaintFailure, type PaintDiagnostic, type PaintError } from './paintFailure.ts'
 export { PaintFailure, type PaintError } from './paintFailure.ts'
@@ -14,6 +14,7 @@ type Layout = {
 }
 export type PaintInput = {
   layout?: Layout
+  brush_features?: ['fine-v1', 'studio-v1']
   code: string
   width: number
   height: number
@@ -28,7 +29,7 @@ export type PaintOp = { opacity: number } & (
   | { op: 'fill'; color: number }
   | { op: 'linear' | 'radial'; from: XY; to: XY; colors: [number, number] }
   | { op: 'stroke'; brush: PaintBrush['id']; color: number; radius: number; points: [...XY, number][] }
-  | { op: 'stroke'; brush: PaintBrush['id']; color: number; width_px: number; flow?: number
+  | { op: 'stroke'; brush: PaintBrush['id']; color: number; width_px: number; flow?: number; aspect?: number; angle_deg?: number; follow?: boolean
       dynamics?: BrushDynamics; points: (XY | [...XY, number])[] }
 )
 export type PaintLayer = {
@@ -115,7 +116,15 @@ function validateLayout(v: unknown, width: number, height: number) {
 
 export function validatePaintInput(value: unknown, version: PaintVersion = 1): asserts value is PaintInput {
   requireValid(version === 1 || version === 2)
-  fields(value, ['code', 'width', 'height', 'seed', 'rng_version', 'params_schema', 'params', 'brushes', ...(isRecord(value) && Object.hasOwn(value, 'layout') ? ['layout'] : [])])
+  const keys = ['code', 'width', 'height', 'seed', 'rng_version', 'params_schema', 'params', 'brushes']
+  if (isRecord(value) && Object.hasOwn(value, 'layout')) keys.push('layout')
+  if (version === 2 && isRecord(value) && Object.hasOwn(value, 'brush_features')) {
+    const features = value.brush_features
+    list(features, 2, 2)
+    requireValid(features[0] === 'fine-v1' && features[1] === 'studio-v1')
+    keys.push('brush_features')
+  }
+  fields(value, keys)
   const { code, width, height, seed, brushes } = value
   requireValid(typeof code === 'string' && code.length > 0 && !!code.trim())
   requireValid(utf8Length(code) <= MAX_CODE_BYTES, 'limit')
@@ -156,7 +165,7 @@ export function validatePaintWork(value: unknown): asserts value is Pick<PaintRe
   requireValid(value.version === 1 || value.version === 2)
   validatePaintInput(value.input, value.version)
 }
-type Size = Pick<PaintInput, 'width' | 'height' | 'layout'>
+type Size = Pick<PaintInput, 'width' | 'height' | 'layout' | 'brush_features'>
 
 function relativeTo(size: Size) {
   return size.layout?.coordinate_space === 'normalized' ? size.layout.reference_rect : undefined
@@ -203,22 +212,34 @@ function documentPoint([x,y,pressure = 1]: XY | [...XY, number], rect: ReturnTyp
   return rect ? { x: rect.x + x * rect.width, y: rect.y + y * rect.height, pressure } : { x, y, pressure }
 }
 
-export function validateDynamics(value: unknown, width: number, opacity: number, remaining: number, path: string):
+export function validateDynamics(value: unknown, width: number, opacity: number, remaining: number, path: string, studioMask?: boolean):
     asserts value is BrushDynamics {
   try { record(value) } catch { throw new PaintFailure('dynamics', path) }
   const allowed = ['pressure_size', 'pressure_opacity', 'min_width_px', 'start_px', 'end_px', 'width', 'opacity']
+  if (studioMask !== undefined) allowed.push('colors')
   if (Object.keys(value).some(key => !allowed.includes(key))) throw new PaintFailure('dynamics', path)
   for (const [key, arg] of Object.entries(value)) {
     const field = path + '.' + key
     try {
       if (key === 'pressure_size' || key === 'pressure_opacity') {
         requireValid(typeof arg === 'boolean')
-      } else if (key === 'width' || key === 'opacity') {
+      } else if (key === 'width' || key === 'opacity' || key === 'colors') {
         if (Array.isArray(arg) && arg.length > remaining) throw new PaintFailure('points', field)
         list(arg, remaining, 1)
         remaining -= arg.length
         let previous = -1
-        for (const knot of arg) {
+        for (const [index, knot] of arg.entries()) {
+          if (key === 'colors') {
+            const at = field + '[' + index + ']'
+            try {
+              list(knot, 2, 2)
+              number(knot[0])
+              requireValid(knot[0] > previous)
+              previous = knot[0]
+            } catch { throw new PaintFailure('dynamics', at) }
+            color(knot[1], !!studioMask, at)
+            continue
+          }
           list(knot, 2, 2)
           number(knot[0])
           requireValid(knot[0] > previous)
@@ -229,14 +250,35 @@ export function validateDynamics(value: unknown, width: number, opacity: number,
         number(arg, 0, key === 'min_width_px' ? width : Infinity)
       }
     } catch (err) {
-      if (err instanceof PaintFailure && err.reason === 'points') throw err
+      if (err instanceof PaintFailure && err.field) throw err
       throw new PaintFailure('dynamics', field)
     }
   }
 }
 
+export function validateTipShape(v: Record<string,unknown>, path: string) {
+  const shape: Pick<BrushSettings, 'aspect' | 'angle_deg' | 'follow'> = {}
+  for (const key of ['aspect', 'angle_deg', 'follow'] as const) {
+    if (!Object.hasOwn(v, key)) continue
+    const arg = v[key]
+    try {
+      if (key === 'follow') {
+        requireValid(typeof arg === 'boolean')
+        shape.follow = arg
+      } else {
+        if (key === 'aspect') number(arg, Number.MIN_VALUE, 1)
+        else number(arg, -Infinity, Infinity)
+        shape[key] = arg
+      }
+    } catch { throw new PaintFailure('shape', path + '.' + key) }
+  }
+  return shape
+}
+
 function fineStroke(v: Record<string, unknown>, size: Size, mask: boolean, budget: PaintBudget, path: string) {
   const extra = ['dynamics', 'flow'].filter(k => Object.hasOwn(v, k))
+  const shape = size.brush_features ? validateTipShape(v, path) : undefined
+  if (shape) extra.push(...Object.keys(shape))
   const { width_px, brush, points } = v
   if (Object.hasOwn(v, 'radius')) throw new PaintFailure('width_px', path + '.width_px')
   if (!Object.hasOwn(v, 'points')) throw new PaintFailure('invalid', path + '.points')
@@ -263,10 +305,10 @@ function fineStroke(v: Record<string, unknown>, size: Size, mask: boolean, budge
   let dynamics: BrushDynamics | undefined
   if (Object.hasOwn(v, 'dynamics')) {
     number(v.opacity)
-    validateDynamics(v.dynamics, width_px, v.opacity, remaining - points.length, path + '.dynamics')
+    validateDynamics(v.dynamics, width_px, v.opacity, remaining - points.length, path + '.dynamics', shape ? mask : undefined)
     dynamics = v.dynamics
   }
-  budget.fine(samples, { ...defaultBrush('brush'), size: width_px, dynamics,
+  budget.fine(samples, { ...defaultBrush('brush'), ...shape, size: width_px, dynamics,
     pressureSize: dynamics?.pressure_size ?? false }, path)
 }
 
@@ -330,6 +372,10 @@ function layer(v: unknown, keys: Set<string>, size: Size, budget: PaintBudget, p
 // of arbitrary Worker data (cycles, giant lists, NaN silently becoming null).
 function validateStructure(value: unknown, size: Size, version: PaintVersion): asserts value is PaintOutput {
   requireValid(version === 1 || version === 2)
+  if (size.brush_features !== undefined) {
+    requireValid(version === 2 && Array.isArray(size.brush_features) && size.brush_features.length === 2 &&
+      size.brush_features[0] === 'fine-v1' && size.brush_features[1] === 'studio-v1')
+  }
   const budget = new PaintBudget(size, version)
   if (Array.isArray(value)) ops(value, size, false, budget)
   else {
@@ -378,7 +424,7 @@ export function readPaintReply(value: unknown, request: PaintRequest): PaintOutp
   requireValid(value.kind === 'paint' && value.version === request.version && value.id === request.id && value.instance === request.instance)
   if (Object.hasOwn(value, 'error')) {
     const { kind: _k, version: _v, id: _id, instance: _i, ...failure } = value
-    requireValid(isPaintDiagnostic(failure, request.version))
+    requireValid(isPaintDiagnostic(failure, request.version, !!request.input.brush_features))
     throw new PaintFailure(failure.error, failure.field)
   }
   fields(value, ['kind', 'version', 'instance', 'id', 'output'])

@@ -120,6 +120,36 @@ try {
   const fineAnchored = { ...fine, layout:{coordinate_space:'normalized',anchors:[],
     reference_rect:{x:64,y:0,width:512,height:64}},
     code:moduleCode([{...fullWidth,points:[[.0625,.5],[.9375,.5,0]]}]) }
+  // Synthetic P1 source: two bands exchange front/back at the two
+  // intersections. The older source computes its own identical points.
+  const studioFeatures = ['fine-v1','studio-v1']
+  const ribbons = (custom) => `export default ({path,params})=>{
+    const curve=(p)=>${custom ? `Array.from({length:65},(_,i)=>{
+      const t=i/64, u=1-t
+      return [0,1].map(k=>p[0][k]*u**3+3*p[1][k]*t*u*u+3*p[2][k]*u*t*t+p[3][k]*t**3)
+    })` : 'path.cubic(p,64)'}
+    const y=.5+params.gain*.375
+    const a=curve([[.125,.75],[.25,1-y],[.75,1-y],[.9375,.75]])
+    const b=curve([[.125,.25],[.25,y],[.75,y],[.9375,.25]])
+    const band=(points,color)=>({op:'stroke',brush:'hard',opacity:1,width_px:10,color,points,
+      dynamics:{width:[[0,6],[.4,10],[.56,2],[.8,10],[1,4]]}})
+    return [band(a,0xad649a),band(b,0x8edcec),
+      {...band(a.slice(32),0xad649a),dynamics:{start_px:22,end_px:24}}]
+  }`
+  const folded = {...fineAnchored,brush_features:studioFeatures,code:ribbons(false)}
+  add('curve-raw','paint_image',{...fineAnchored,code:ribbons(true)})
+  add('curve-fold','paint_image',folded)
+  const hairline = {...fullWidth,width_px:1,dynamics:{end_px:18}}
+  const subpath = {...fineAnchored,brush_features:studioFeatures, code:`export default ({path})=>[{
+    ...${JSON.stringify(hairline)},points:path.section([[0,.5],[1,.5]],.25,.9375,2,3)
+  }]`}
+  add('curve-clip','paint_image',subpath)
+  add('curve-clip-ref','paint_image',{...fine,code:moduleCode([{...hairline,points:[[192,35],[368,35],[544,35]]}])})
+  // At layer offset (16,5), the exact same document pixels have local
+  // coordinates (176,30) to (528,30). The two local tile grids must agree.
+  add('curve-shift','paint_image',subpath)
+  jobs.at(-1).revision='3'
+  add('curve-shift-ref','paint_image',{...fine,code:moduleCode([{...hairline,points:[[176,30],[352,30],[528,30]]}])})
   const fineMask = { ...fine, layer_id:undefined, code:moduleCode({layers:[{
     key:'fine',name:'试笔',blend:'normal',opacity:1,ops:[fullWidth],
     mask:{default:0,ops:[{...fullWidth,brush:'soft'}, {...fullWidth,color:0x666666,opacity:.45}]},
@@ -128,6 +158,30 @@ try {
   const fineBrush = { op:'brush',id:'photo',color:'#ffffff',settings:{size:40,
     preset:{id:'round-hard',version:2},pressureSize:true,pressureOpacity:false},
     samples:[{x:96,y:32},{x:544,y:32,pressure:0}] }
+  const nib = {aspect:.22,angle_deg:61,follow:true}
+  const ink = { ...fullWidth, ...nib, points:[[240,23],[417,38],[523,18],[556,39]],width_px:24,
+    dynamics:{end_px:36} }
+  const outline = {op:'brush',id:'photo',settings:{...fineBrush.settings,...nib,size:24,pressureSize:false},
+    points:ink.points.map(([x,y])=>({x,y})),color:'#ffffff',dynamics:ink.dynamics}
+  const studioEdit = (id,operations,history=[]) => add(id,'edit_image_doc',{operations,history,brush_features:studioFeatures})
+  const studioPaint = (id,output) => add(id,'paint_image',{...fine,brush_features:studioFeatures,code:moduleCode(output)})
+  studioEdit('flat-direct',[outline])
+  studioEdit('flat-context',[{...outline,settings:undefined}],[{op:'set_context',tool:'brush',brush:outline.settings}])
+  studioPaint('flat-program',[ink])
+  const colored = {...ink,dynamics:{...ink.dynamics,colors:[[0,0xff2200],[.7,0x22cc99],[1,0x2211ff]]}}
+  studioPaint('flat-color',[colored])
+  const veil = {...ink,dynamics:{colors:[[0,0x444444],[1,0xeeeeee]]}}
+  const flatMask = {...fine,layer_id:undefined,brush_features:studioFeatures,
+    code:moduleCode({layers:[{key:'fine',name:'转折',blend:'normal',opacity:1,ops:[colored],
+      mask:{default:0,ops:[veil]}}]})}
+  add('flat-mask','paint_image',flatMask)
+  add('flat-limited','paint_image',{...fine,brush_features:studioFeatures,selection:paint.selection,
+    code:moduleCode([ink])})
+  add('flat-direct-limited','edit_image_doc',{operations:[outline],history:[],brush_features:studioFeatures,
+    selection:{...paint.selection,input_id:'input'}})
+  studioPaint('flat-color-bad',{layers:[{key:'t',name:'新',opacity:1,blend:'normal',ops:[ink],
+    mask:{default:0,ops:[colored]}}]})
+  studioEdit('flat-direct-bad',[{...outline,settings:{...outline.settings,aspect:0}}])
   const erase = { op:'erase',id:'photo',settings:{size:8},points:[{x:96,y:32}] }
   const fineEdit = (id,operations,selection) => add(id,'edit_image_doc',{operations,brush_features,history:[],selection,
     ...(operations.length>1 && {stroke_groups:[{first:0,last:operations.length-1}]})})
@@ -215,6 +269,8 @@ try {
         canvas:image.canvas,coverage_root_id:source.selection?.manifest_root_id,base:{x:0,y:0,manifest_root_id:'m',pixel_bounds:bounds}})
     }
     if (path.endsWith('/documents/doc')) return send(doc)
+    if (path.endsWith('/revisions/3')) return send({revision:'3',view:{image:{...image,
+      layers:[{...layer,offset_x:16,offset_y:5},image.layers[1]]}}})
     if (path.endsWith('/revisions/4')) return send({revision:'4',view:{image}})
     if (path.endsWith('/image-manifests/batch-get')) return send({manifests})
     if (path.endsWith('/image-tiles/read-tickets')) return send({items:Object.keys(wires).map(tile_id=>({
@@ -235,7 +291,7 @@ try {
     if (path.endsWith('/lease')) return send({lease_until:'2030-01-01T00:01:00Z'})
     if (path.includes('/image-jobs/') && path.endsWith('/complete')) {
       const body = req.postDataJSON()
-      if (body.error && !['no-output','bad-tip','fine-bad-last','fine-no-path','fine-bad-mask'].includes(current)) errors.push([current,body.error])
+      if (body.error && !['flat-direct-bad','flat-color-bad','no-output','bad-tip','fine-bad-last','fine-no-path','fine-bad-mask'].includes(current)) errors.push([current,body.error])
       replies[current] = body
       return send({id:current,state:body.error?'failed':'succeeded',result:{}})
     }
@@ -332,6 +388,21 @@ try {
   }
   assert.equal(replies['fine-bad-mask'].error.code,'paint_pressure')
   assert.equal(replies['fine-group'].result.operations.length,1)
+  for (const [id,ref] of [['curve-fold','curve-raw'],['curve-clip','curve-clip-ref'],['curve-shift','curve-shift-ref']]) {
+    assert.equal(hashFor(id).length,2,id)
+    assert.deepEqual(hashFor(id),hashFor(ref),id)
+  }
+  assert.notDeepEqual(hashFor('curve-shift'),hashFor('curve-clip'))
+  assert.equal(hashFor('flat-direct').length,2)
+  assert.deepEqual(hashFor('flat-program'),hashFor('flat-direct'))
+  assert.deepEqual(hashFor('flat-context'),hashFor('flat-direct'))
+  assert.notDeepEqual(hashFor('flat-color'),hashFor('flat-program'))
+  assert.equal(hashFor('flat-limited').length,2)
+  assert.notDeepEqual(hashFor('flat-limited'),hashFor('flat-program'))
+  assert.deepEqual(hashFor('flat-limited'),hashFor('flat-direct-limited'))
+  assert.equal(replies['flat-color-bad'].error.field,'layers[0].mask.ops[0].dynamics.colors[0]')
+  assert.equal(replies['flat-direct-bad'].error.field,'operations[0].settings.aspect')
+  assert.ok(!candidates.some(c=>['flat-color-bad','flat-direct-bad'].includes(c.id)))
   assert.equal(hashFor('fine').length,2)
   assert.equal(hashFor('dense').length,2)
   assert.deepEqual(hashFor('fine-anchored'),hashFor('fine'))
@@ -364,7 +435,7 @@ try {
     assert.deepEqual(actual,expected,id+' bytes')
   }
   const beforePreview = candidates.length
-  const redraw = await page.evaluate(async ({paint,glow,image,anchored,manifests,dense,fineMixed,fineAnchored,fineMask})=>{
+  const redraw = await page.evaluate(async ({paint,glow,image,anchored,manifests,dense,fineMixed,fineAnchored,fineMask,folded,flatMask})=>{
     const {repaint,renderRepaintPreview}=await import('/src/creative-image/host/repaint.ts')
     const {openImageDocument}=await import('/src/creative-image/session.ts')
     const {ImageCompositor}=await import('/src/creative-image/engine/compositor.ts')
@@ -443,12 +514,22 @@ try {
         output_group_id:'anchored',clean:true,canvas:image.canvas,base}],1,'single')
       const replay = source => run([{...single,...source,coverage_root_id:undefined}],1,'single')
       const fineAgain = await replay(fineAnchored)
+      const foldSource = {...single,...folded,coverage_root_id:undefined}
+      const alteredFold = await run([foldSource],.4,'single')
+      const restoredFold = await replay({...folded,brush_features:['studio-v1','fine-v1']})
       const masked = {...fineMask,layer_id:'photo',output_group_id:'masked',output_key:'fine',
         outputs:[{key:'fine',layer_id:'photo',mask:true}],canvas:image.canvas,clean:true}
       const finePair = [{...masked,face:'image',base},{...masked,face:'mask',base:{...base,default:0}}]
       const maskedAgain = await run(finePair,1,'group')
+      const flatPair = finePair.map(face=>({...face,code:flatMask.code,brush_features:flatMask.brush_features}))
+      const flatAgain = await run(flatPair,1,'group')
+      const mixedGroup = [flatPair[0],{...flatPair[1],brush_features:['fine-v1']}]
+      let mixedAccepted = false
+      try { await run(mixedGroup,1,'group'); mixedAccepted = true } catch { /* incompatible definitions */ }
+      if(mixedAccepted)throw Error('mixed group definitions')
       const {drawingInput}=await import('/src/creative-image/host/codePainting.ts')
       for (const patch of [{version:4},{brush_features:[]},{brush_features:['unsupported']},
+        {brush_features:['studio-v1']},{brush_features:['fine-v1','fine-v1']},
         {brush_features:undefined},{brushes:paint.brushes},{layout:null}]) {
         let rejected = false
         try { drawingInput({...fineAnchored,...patch},image.canvas) } catch { rejected = true }
@@ -490,12 +571,16 @@ try {
       pair[1].clean=false
       let protectedMask=false
       try { await run(pair,1,'group') } catch { protectedMask=true }
-      return {fineAgain,maskedAgain,sequential,anchoredAgain,changed,restored,layers,protectedMask,copy:await run(pair,1,'copy')}
+      return {flatAgain,alteredFold,restoredFold,fineAgain,maskedAgain,sequential,anchoredAgain,changed,restored,layers,protectedMask,copy:await run(pair,1,'copy')}
     } finally {gpu.dispose();releaseSharedImageGpuDevice(shared)}
-  },{paint,glow,image,anchored,manifests,dense,fineMixed,fineAnchored,fineMask})
+  },{paint,glow,image,anchored,manifests,dense,fineMixed,fineAnchored,fineMask,folded,flatMask})
   const published = id=>candidates.filter(c=>c.id===id).map(c=>c.put.map(t=>t.tile_id))
+  assert.notDeepEqual(redraw.alteredFold.hashes,published('curve-fold'))
+  assert.deepEqual(redraw.restoredFold.hashes,published('curve-fold'))
   assert.deepEqual(redraw.fineAgain.hashes,published('fine'))
   assert.deepEqual(redraw.maskedAgain.hashes,published('fine-mask'))
+  assert.equal(published('flat-mask').length,2)
+  assert.deepEqual(redraw.flatAgain.hashes,published('flat-mask'))
   assert.deepEqual(redraw.sequential,[published('dense'),published('fine-mixed'),published('fine-mask')])
   assert.deepEqual(published('repaint'),published('paint'))
   assert.deepEqual(Object.keys(replies.repaint.result.faces[0]).sort(),['face','id','manifest_root_id','pixel_bounds'])

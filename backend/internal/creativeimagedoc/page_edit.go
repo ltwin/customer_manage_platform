@@ -261,8 +261,8 @@ func (c *agentCompiler) preparePageOps(ctx context.Context, tx store.TxAccountSc
 		return out, creativeops.ErrValidation
 	}
 	var brushes *pageBrushContext
-	if p.FineBrush {
-		brushes = newPageBrushContext()
+	if p.Brush != LegacyBrush {
+		brushes = newPageBrushContext(p.Brush)
 		for _, raw := range input.History {
 			var op pageOp
 			if json.Unmarshal(raw, &op) != nil {
@@ -311,8 +311,8 @@ func (c *agentCompiler) preparePageOps(ctx context.Context, tx store.TxAccountSc
 		}
 		input.Operations = append(input.Operations, b)
 	}
-	if brushes != nil && brushes.required {
-		out.BrushFeatures = []string{fineBrushFeature}
+	if brushes != nil && brushes.required != LegacyBrush {
+		out.BrushFeatures = brushes.required.features()
 		input.BrushFeatures = out.BrushFeatures
 	}
 	out.Touched = slices.Sorted(maps.Keys(c.touched))

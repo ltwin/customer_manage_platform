@@ -276,7 +276,8 @@ func projectPaintDetails(ctx context.Context, tx creativedocument.PageReader, cu
 }
 
 func validBrushFeatures(features []string) bool {
-	return len(features) == 0 || len(features) == 1 && features[0] == fineBrushFeature
+	_, ok := brushEnvironment(features)
+	return ok
 }
 
 func (p paintProgram) canRender(features []string) bool {

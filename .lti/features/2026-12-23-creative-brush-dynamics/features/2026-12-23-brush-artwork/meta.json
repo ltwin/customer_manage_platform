@@ -1,6 +1,6 @@
 {
   "uid": "e92b5e8e-3556-468c-842e-76ff42514682",
-  "revision": 3,
+  "revision": 4,
   "id": "brush-artwork",
   "kind": "feature",
   "assurance": "governed",
@@ -29,9 +29,9 @@
       "api:程序笔触与试画交接"
     ]
   },
-  "state": "approved",
+  "state": "in-progress",
   "createdAt": "2026-12-23T14:50:12.527Z",
-  "updatedAt": "2026-12-23T16:07:06.737Z",
+  "updatedAt": "2026-12-23T16:08:40.921Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -56,8 +56,19 @@
   },
   "approvalHistory": [],
   "revisions": [],
+  "baseline": {
+    "commit": "b6d37cea31e07fac70b3792e5ddd145f551a9a0d",
+    "at": "2026-12-23T16:08:39.922Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "9cdd065a0759add1fffa20f13b362a7fcf1580ae4d615bf0e0c0df3c5b7a1029"
+    },
+    "preExisting": [
+      ".lti/snapshots/9cdd065a0759add1fffa20f13b362a7fcf1580ae4d615bf0e0c0df3c5b7a1029.json"
+    ]
+  },
   "verify": [],
   "checkRuns": [],
   "type": "feature",
-  "stage": "define"
+  "stage": "develop"
 }

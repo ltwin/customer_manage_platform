@@ -8747,8 +8747,11 @@ export interface components {
         };
         /** @enum {string} */
         ImageJobKind: "edit_image_doc" | "transform_image_layer" | "inspect_image" | "get_image_selection" | "export_image" | "paint_image" | "refresh_preview";
-        /** @enum {string} */
-        ImageBrushFeature: "fine-v1";
+        /**
+         * @description studio-v1 与 fine-v1 一起声明，包含曲线、笔尖形状、沿程色彩及试画。仅支持精细圆笔的执行器单独声明 fine-v1。
+         * @enum {string}
+         */
+        ImageBrushFeature: "fine-v1" | "studio-v1";
         /** @description scope=account 与旧版 canvas_id 二选一。账号范围优先打开的文档，其他任务按入队顺序领取，执行使用响应中的原画布。 */
         ImageJobClaim: {
             /** @enum {string} */

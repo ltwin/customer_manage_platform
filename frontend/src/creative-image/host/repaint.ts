@@ -7,6 +7,7 @@ import { requireLayer } from '../state/editPlan.ts'
 import { paintBlockReason } from '../state/fill.ts'
 import type { DecodedTileSlice } from '../state/imageDecode.ts'
 import type { ImageSession } from '../state/session.ts'
+import { paintingEnvironment } from '../state/brush.ts'
 import { drawingInput } from './codePainting.ts'
 import { check, face, num, object, str } from './input.ts'
 import type { Render } from './execute.ts'
@@ -153,7 +154,10 @@ async function renderFaces(args: RepaintRequest, session: PaintSurface['session'
   const first = sources[0]
   check(first)
   const { isolated, protocol } = drawingInput({ ...first, params }, first.canvas)
-  for (const s of sources.slice(1)) drawingInput({ ...s, params }, s.canvas)
+  for (const s of sources.slice(1)) {
+    const other = drawingInput({ ...s, params }, s.canvas)
+    check(other.protocol === protocol && !!other.isolated.brush_features === !!isolated.brush_features)
+  }
   const layers = outputs(await compilePainting(isolated, signal, protocol))
   validateTargets(args, layers)
   const ids = sources.flatMap(s => [s.base.manifest_root_id, s.coverage_root_id].filter((v): v is string => !!v))
@@ -198,9 +202,8 @@ export async function repaintJob(r: Render) {
     })))
   }
   // An old lease must never acquire a newer interpreter through a source read.
-  const features = r.job.input.brush_features
-  check(features === undefined || (Array.isArray(features) && features.length === 1 && features[0] === 'fine-v1'))
-  check(sources.every(s => (s.version === 3) === (features !== undefined)))
+  const environment = paintingEnvironment(r.job.input.brush_features)
+  check(sources.every(s => paintingEnvironment(s.brush_features) === environment))
   const values = Object.fromEntries(Object.entries(object(params)).map(([name, value]) => [name, num(value)]))
   const ops = await renderFaces({ ...r, mode, sources, params: values }, r.session, r.ready,
     (id, manifest) => { r.session.manifests.set(id, manifest) })

@@ -185,7 +185,7 @@ func (r pageRepaint) compile(ctx context.Context, tx creativedocument.PageReader
 	if err != nil {
 		return nil, err
 	}
-	if (faces[0].source.Version == 3) != p.FineBrush {
+	if env, ok := brushEnvironment(faces[0].source.BrushFeatures); !ok || env != p.Brush {
 		return nil, ErrResolutionStale
 	}
 	if err = bindRepaintResults(faces, raw); err != nil {

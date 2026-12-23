@@ -198,7 +198,10 @@ func TestPagePaintFrozenVersions(t *testing.T) {
 	}{
 		{false, false, 1}, {false, true, 2}, {true, false, 3}, {true, true, 3},
 	} {
-		p.FineBrush = tc.fine
+		p.Brush = LegacyBrush
+		if tc.fine {
+			p.Brush = FineBrush
+		}
 		args := module
 		if tc.positioned {
 			args += `,"coordinate_space":"normalized"`
@@ -238,5 +241,31 @@ func TestPagePaintFrozenVersions(t *testing.T) {
 		if _, err := parsePaint(p); err == nil {
 			t.Fatal("accepted model supplied environment", field)
 		}
+	}
+}
+
+func TestStudioProgramEnvironment(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0))
+	p.Brush = StudioBrush
+	p.Raw = []byte(`{"document_id":"cwdoc_a","based_on_revision":"3","params_schema":{},"params":{},"code":"export default ()=>[]","seed":42}`)
+	plan, err := preparePaint(p)
+	var in paintInput
+	if err != nil || json.Unmarshal(plan.Input, &in) != nil || !in.supported() || in.Version != 3 ||
+		!slices.Equal(in.BrushFeatures, []string{"fine-v1", "studio-v1"}) || in.canRender([]string{"fine-v1"}) ||
+		!in.canRender([]string{"studio-v1", "fine-v1"}) {
+		t.Fatal(err, string(plan.Input))
+	}
+	for _, bad := range [][]string{{"studio-v1"}, {"fine-v1", "studio-v1", "other"}, {"studio-v1", "studio-v1"}} {
+		if validBrushFeatures(bad) {
+			t.Fatal("invalid feature set", bad)
+		}
+	}
+	j := pageJob{PageRequest: PageRequest{Kind: "paint_image"}, frozenPage: frozenPage{PagePlan: plan}}
+	if err := j.checkBrushFeatures(); err != nil || j.Brush != StudioBrush {
+		t.Fatal("lost studio environment", err)
+	}
+	j.BrushFeatures = FineBrush.features()
+	if j.checkBrushFeatures() == nil {
+		t.Fatal("accepted downgraded input")
 	}
 }

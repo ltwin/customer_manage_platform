@@ -16,6 +16,41 @@ import (
 
 const imageJobs = "creative_image_jobs"
 const fineBrushFeature = "fine-v1"
+const studioBrushFeature = "studio-v1"
+
+// BrushEnvironment is frozen by the tool registry at admission and by
+// the actual page plan on completion. It is not a client-supplied setting.
+type BrushEnvironment uint8
+
+const (
+	LegacyBrush BrushEnvironment = iota
+	FineBrush
+	StudioBrush
+)
+
+func (e BrushEnvironment) features() []string {
+	switch e {
+	case FineBrush:
+		return []string{fineBrushFeature}
+	case StudioBrush:
+		return []string{fineBrushFeature, studioBrushFeature}
+	default:
+		return nil
+	}
+}
+
+func brushEnvironment(features []string) (BrushEnvironment, bool) {
+	switch len(features) {
+	case 0:
+		return LegacyBrush, true
+	case 1:
+		return FineBrush, features[0] == fineBrushFeature
+	case 2:
+		return StudioBrush, slices.Contains(features, fineBrushFeature) && slices.Contains(features, studioBrushFeature)
+	default:
+		return LegacyBrush, false
+	}
+}
 
 type PageRequest struct {
 	RunStep
@@ -26,7 +61,7 @@ type PageRequest struct {
 	Scope                         agentScope
 	Selection                     *AgentSelection
 	sharedLayout                  *paintLayout
-	FineBrush                     bool // Frozen tool environment at admission, frozen requirement at completion.
+	Brush                         BrushEnvironment
 }
 
 type PagePlan struct {
@@ -89,7 +124,10 @@ func renderingArgs(kind string, raw json.RawMessage) (json.RawMessage, error) {
 }
 
 // A replay consults the immutable step before planning or generating new IDs.
-func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, kind string, raw json.RawMessage, fineBrush bool) (PageReceipt, error) {
+func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, kind string, raw json.RawMessage, brush BrushEnvironment) (PageReceipt, error) {
+	if brush > StudioBrush {
+		return PageReceipt{}, creativeops.ErrValidation
+	}
 	var j pageJob
 	fp, err := argumentsDigest(raw)
 	if err != nil {
@@ -116,7 +154,7 @@ func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, ki
 	if err != nil {
 		return PageReceipt{}, err
 	}
-	j.PageRequest = PageRequest{FineBrush: fineBrush, RunStep: s, Kind: kind, JobID: "cijob_" + uuid.NewString(), Raw: raw}
+	j.PageRequest = PageRequest{Brush: brush, RunStep: s, Kind: kind, JobID: "cijob_" + uuid.NewString(), Raw: raw}
 	j.Arguments = fp
 	j.Revision = int64(args.Revision)
 	project, err := j.prepare(ctx, tx)
@@ -223,10 +261,15 @@ func (j *pageJob) checkBrushFeatures() error {
 	var input struct {
 		BrushFeatures []string `json:"brush_features"`
 	}
-	if json.Unmarshal(j.Input, &input) != nil || !validBrushFeatures(j.BrushFeatures) || !slices.Equal(j.BrushFeatures, input.BrushFeatures) {
+	env, ok := brushEnvironment(j.BrushFeatures)
+	if !ok || json.Unmarshal(j.Input, &input) != nil {
 		return creativeops.ErrValidation
 	}
-	j.FineBrush = len(j.BrushFeatures) > 0
+	fromInput, ok := brushEnvironment(input.BrushFeatures)
+	if !ok || env != fromInput {
+		return creativeops.ErrValidation
+	}
+	j.Brush = env
 	return nil
 }
 

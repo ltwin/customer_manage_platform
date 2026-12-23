@@ -53,6 +53,7 @@ export class PaintBudget {
   private readonly canvas: IntRect
   readonly version: 1 | 2
   private hasFine = false
+  private hasColor = false
   private segments = 0
   private length = 0
   private coverage = 0
@@ -69,6 +70,13 @@ export class PaintBudget {
     this.version = version
     // One 512px work tile is resident at a time, even for a long batch.
     this.bytes = EDGE * EDGE * 24 + 32 * 1024
+  }
+
+  // Only one tile is live at a time, including batches across masks.
+  reserveColor(path: string) {
+    if (this.hasColor) return
+    this.reserve(EDGE * EDGE * 16, path)
+    this.hasColor = true
   }
 
   beginFace(mask: boolean) {
@@ -121,7 +129,8 @@ export class PaintBudget {
   fine(points: readonly BrushPoint[], settings: BrushSettings, path: string) {
     this.hasFine = true
     const dynamics = settings.dynamics
-    this.points += points.length + (dynamics?.width?.length ?? 0) + (dynamics?.opacity?.length ?? 0)
+    if (dynamics?.colors) this.reserveColor(path)
+    this.points += points.length + (dynamics?.colors?.length ?? 0) + (dynamics?.width?.length ?? 0) + (dynamics?.opacity?.length ?? 0)
     if (this.points > MAX_PAINT_POINTS) throw new PaintFailure('points', path)
     this.segments += fineSegmentBudget(points.length, dynamics)
     if (this.segments > MAX_SEGMENTS) throw new PaintFailure('segments', path)

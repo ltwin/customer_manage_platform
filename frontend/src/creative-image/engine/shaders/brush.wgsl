@@ -4,7 +4,7 @@ struct Input {
   count: u32,
   flags: u32,
   tool: u32,
-  tones: u32,
+  tonesOrStride: u32, // retouch tone range in v1, vec4 count per segment in v2
   size: f32,
   spacing: f32,
   hardness: f32,
@@ -156,8 +156,8 @@ fn weight(pos: vec2f, dab: vec4f) -> f32 {
 fn retouch(rgb: vec3f, coverage: f32) -> vec3f {
   let y = dot(rgb, LUMA);
   var response = 4.0 * y * (1.0 - y);
-  if (p.tones == 0u) { response = (1.0 - y) * (1.0 - y); }
-  if (p.tones == 2u) { response = y * y; }
+  if (p.tonesOrStride == 0u) { response = (1.0 - y) * (1.0 - y); }
+  if (p.tonesOrStride == 2u) { response = y * y; }
   let strength = p.exposure * coverage * response;
   let end = select(0.0, 1.0, p.tool == DODGE);
   if (!enabled(PROTECT)) { return mix(rgb, vec3f(end), strength); }
@@ -169,23 +169,23 @@ fn retouch(rgb: vec3f, coverage: f32) -> vec3f {
   return vec3f(targetY) + chroma * scale;
 }
 
-fn shade(src: vec4f, a: f32) -> vec4f {
+fn shade(src: vec4f, a: f32, ink: vec3f) -> vec4f {
   if (p.tool >= DODGE) {
     if (src.a == 0.0 || p.exposure == 0.0) { return src; }
     return vec4f(retouch(src.rgb, a), src.a);
   }
   if (enabled(MASK)) {
-    return vec4f(vec3f(mix(src.r, dot(p.ink.rgb, LUMA), a)), 1.0);
+    return vec4f(vec3f(mix(src.r, dot(ink, LUMA), a)), 1.0);
   }
   if (enabled(LOCK_ALPHA)) {
     if (src.a == 0.0 || p.tool == ERASER) { return src; }
-    return vec4f(mix(src.rgb, p.ink.rgb, a), src.a);
+    return vec4f(mix(src.rgb, ink, a), src.a);
   }
   if (p.tool == ERASER) { return vec4f(src.rgb, src.a * (1.0 - a)); }
   let remainder = src.a * (1.0 - a);
   let alpha = a + remainder;
   if (alpha * 255.0 < 0.5) { return src; }
-  return vec4f((p.ink.rgb * a + src.rgb * remainder) / alpha, alpha);
+  return vec4f((ink * a + src.rgb * remainder) / alpha, alpha);
 }
 
 // Exactly one writer per pixel. Predictions may shade output but never update
@@ -212,7 +212,7 @@ fn paint(@builtin(global_invocation_id) id: vec3u) {
   if (a == before) { return; }
   if (!enabled(PREDICT)) { amount[i] = a; }
   let u = a * mask * p.opacity;
-  if (u != 0.0) { textureStore(output, pixel, shade(textureLoad(source, pixel, 0), u)); }
+  if (u != 0.0) { textureStore(output, pixel, shade(textureLoad(source, pixel, 0), u, p.ink.rgb)); }
 }
 
 // One invocation owns a word. The persistent accumulator excludes predictions
@@ -333,6 +333,10 @@ fn deposit(pos: vec2f, j: u32, before: f32) -> f32 {
     weightAtPixel = fineWeight(abs(dot(relative, normal)), radius, abs(normal));
   }
   let desired = profile.y * weightAtPixel;
+  return accumulate(before,desired,len,along,arc,radius);
+}
+
+fn accumulate(before: f32, desired: f32, len: f32, along: f32, arc: vec2f, radius: f32) -> f32 {
   if (desired <= before) { return before; }
   // Full flow is a union. At lower flow use the length under the tip,
   // preserving density when one straight run arrives in several packets.
@@ -350,6 +354,120 @@ fn deposit(pos: vec2f, j: u32, before: f32) -> f32 {
   return before + (desired - before) * (1.0 - pow(1.0 - p.flow, density));
 }
 
+// Unit-circle metric, multiplied by the axis ratio. Scaling the long
+// direction down avoids huge coordinates for subpixel short axes.
+fn metric(v: vec2f, axis: vec2f) -> vec2f {
+  return vec2f(dot(v, axis) * p.padding.y, dot(v, vec2f(-axis.y, axis.x)));
+}
+
+// Integrate the clipped chords along the dominant screen axis. A thin
+// ellipse still contributes area between pixel centres.
+fn ellipseArea(offset: vec2f, axis: vec2f, radius: f32) -> f32 {
+  let swap = abs(axis.x) < abs(axis.y);
+  let uv = select(offset, offset.yx, swap);
+  let d = select(axis, axis.yx, swap);
+  let ratio = p.padding.y;
+  let extent2 = d.x*d.x + d.y*d.y*ratio*ratio;
+  let extent = radius * sqrt(extent2);
+  let left = max(uv.x - 0.5, -extent);
+  let right = min(uv.x + 0.5, extent);
+  if (right <= left) { return 0.0; }
+  let slope = d.x*d.y*(1.0-ratio*ratio) / extent2;
+  let stepX = (right-left) / 8.0;
+  var area = 0.0;
+  for (var i = 0u; i < 8u; i++) {
+    let x = left + (f32(i)+0.5)*stepX;
+    let y = x*slope - uv.y;
+    let half = ratio * sqrt(max(0.0, extent*extent - x*x)) / extent2;
+    area += max(0.0, min(0.5, y+half) - max(-0.5, y-half));
+  }
+  return clamp(area * stepX, 0.0, 1.0);
+}
+
+fn ellipseCap(v: vec2f, axis: vec2f, radius: f32) -> f32 {
+  let r = length(metric(v, axis));
+  let short = p.padding.y * radius;
+  if (r >= short + 0.71 || radius <= 0.0) { return 0.0; }
+  if (r <= short * p.hardness - 0.71) { return 1.0; }
+  if (p.hardness == 1.0) { return ellipseArea(v, axis, radius); }
+  if ((1.0-p.hardness)*short > 8.0) { return 1.0 - smoothstep(p.hardness*short, short, r); }
+  var value = 0.0;
+  for (var i = 0u; i < 8u; i++) {
+    let t = f32(i)/8.0;
+    let w = smoothstep(0.0,1.0,t+0.125)-smoothstep(0.0,1.0,t);
+    value += w * ellipseArea(v,axis,radius*mix(p.hardness,1.0,t+0.0625));
+  }
+  return value;
+}
+
+fn cross2(a: vec2f, b: vec2f) -> f32 { return a.x*b.y - a.y*b.x; }
+
+// Both endpoint caps are already covered. Within the angular interval
+// swept by the major axis the outer envelope is a circular sector.
+fn inTurn(delta: vec2f, previous: vec2f, next: vec2f) -> bool {
+  let cosine = dot(previous,next);
+  var last = next;
+  if (abs(cosine) < 1e-6) {
+    last = vec2f(-previous.y,previous.x);
+  } else if (cosine < 0.0) { last = -next; }
+  let angle = cross2(previous,last);
+  if (abs(angle) < 1e-7) { return false; }
+  let v = select(delta,-delta,dot(delta,previous+last)<0.0);
+  return cross2(previous,v)*angle>=0.0 && cross2(v,last)*angle>=0.0;
+}
+
+// Return accumulated opacity and the contact fraction on this segment.
+fn flatDeposit(pos: vec2f, j: u32, before: f32) -> vec2f {
+  let first = p.points[j];
+  let last = p.points[j+1u];
+  let v = last.xy-first.xy;
+  let delta = pos-first.xy;
+  let ext = 0.71+0.5*max(first.z,last.z);
+  if (any(abs(delta-v*0.5)>abs(v)*0.5+ext)) { return vec2f(before,0.0); }
+  let axes = p.points[j+4u];
+  let major = axes.xy;
+  let step = metric(v,major);
+  let dir = metric(delta,major);
+  // Use one owner per forward join. Otherwise a broad first cap grabs
+  // the next interval's colour and a smooth bend shows discrete bands.
+  let planes = p.points[j+3u];
+  let tail = pos-last.xy;
+  if ((axes.z>0.0 && !beyondJoin(delta,planes.xy)) ||
+      (axes.w>0.0 && beyondJoin(tail,planes.zw))) { return vec2f(before,0.0); }
+  let len = length(v);
+  let travel = dot(dir,step) / max(1e-30,dot(step,step));
+  let projection = clamp(travel,0.0,1.0);
+  var t = projection;
+  let start = dot(v,planes.xy);
+  let end = dot(v,planes.zw);
+  if (min(start,end)>1e-15) {
+    let u = max(0.0, dot(delta,planes.xy)/start);
+    let w = max(0.0,-dot(tail,planes.zw)/end);
+    if (u+w>0.0) { t = u/(u+w); }
+  }
+  let profile = mix(first.zw,last.zw,t);
+  let taper = p.points[j+2u];
+  let radius = 0.5*mix(min(profile.x,p.padding.x),profile.x,mix(taper.x,taper.y,t));
+  var weightAtPixel = 0.0;
+  if (len<1e-6 || travel<0.0 || travel>1.0) {
+    weightAtPixel = ellipseCap(delta-projection*v,major,radius);
+  } else {
+    let normal = vec2f(-v.y,v.x)/len;
+    let support = length(step)/len;
+    weightAtPixel = fineWeight(abs(dot(delta,normal)), radius*support, abs(normal));
+  }
+  var desired = weightAtPixel * profile.y;
+  var contact = t;
+  let previous = vec2f(p.points[j+5u].w,p.points[j+6u].w);
+  if (inTurn(delta,previous,major)) {
+    let startRadius = 0.5*mix(min(first.z,p.padding.x),first.z,taper.x);
+    let corner = first.w*capWeight(delta,startRadius);
+    if (corner>desired) { desired=corner; contact=0.0; }
+  }
+  let extent = radius*p.padding.y*len / max(1e-15,length(step));
+  return vec2f(accumulate(before,desired,len,travel*len,taper.zw,extent),contact);
+}
+
 @compute @workgroup_size(8, 8)
 fn paintFine(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= tile.extent)) { return; }
@@ -360,13 +478,59 @@ fn paintFine(@builtin(global_invocation_id) id: vec3u) {
   let pos = vec2f(tile.origin + vec2i(pixel)) + 0.5;
   var a = amount[i];
   let before = a;
-  for (var j = 0u; j < p.count && a < 1.0; j += 4u) {
-    a = deposit(pos, j, a);
+  for (var j = 0u; j < p.count && a < 1.0; j += p.tonesOrStride) {
+    if (p.padding.y < 1.0) {
+      a = flatDeposit(pos,j,a).x;
+    } else {
+      a = deposit(pos,j,a);
+    }
   }
   if (a == before && !enabled(128u)) { return; }
   if (!enabled(PREDICT)) { amount[i] = a; }
   let src = textureLoad(source, pixel, 0);
   var result = src;
-  if (a > 0.0) { result = shade(src, min(a, p.opacity) * mask); }
+  if (a > 0.0) { result = shade(src, min(a, p.opacity) * mask, p.ink.rgb); }
   textureStore(output, pixel, result);
+}
+
+// Only the variable-colour pipeline binds this buffer. No extra allocations
+// for round, flat or fixed-colour strokes. A new stroke starts with a=0.
+@group(0) @binding(9) var<storage, read_write> pigment: array<vec4f>;
+
+@compute @workgroup_size(8, 8)
+fn paintColor(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= tile.extent)) { return; }
+  let pixel = tile.offset + id.xy;
+  let i = pixel.y * textureDimensions(source).x + pixel.x;
+  let mask = textureLoad(selection, pixel, 0).r;
+  if (mask == 0.0) { return; }
+  let pos = vec2f(tile.origin + vec2i(pixel)) + 0.5;
+  var a = amount[i];
+  let before = a;
+  var rgb = vec3f(0.0);
+  if (a>0.0) { rgb=pigment[i].rgb; }
+  for (var j = 0u; j < p.count && a < 1.0; j += 7u) {
+    var contact: vec2f;
+    if (p.padding.y < 1.0) {
+      contact = flatDeposit(pos,j,a);
+    } else {
+      let v = p.points[j+1u].xy - p.points[j].xy;
+      let t = dot(pos-p.points[j].xy,v)/max(1e-12,dot(v,v));
+      contact = vec2f(deposit(pos,j,a),clamp(t,0.0,1.0));
+    }
+    if (contact.x > a) {
+      let color = floor(mix(p.points[j+5u].rgb,p.points[j+6u].rgb,contact.y)+0.5)/255.0;
+      rgb += (contact.x-a)*color;
+      a = contact.x;
+    }
+  }
+  if (a == before && !enabled(128u)) { return; }
+  if (!enabled(PREDICT)) {
+    amount[i] = a;
+    pigment[i] = vec4f(rgb,0.0);
+  }
+  let src = textureLoad(source,pixel,0);
+  var result = src;
+  if (a > 0.0) { result = shade(src, min(a,p.opacity)*mask, rgb/a); }
+  textureStore(output,pixel,result);
 }

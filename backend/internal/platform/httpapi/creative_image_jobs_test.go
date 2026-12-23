@@ -53,10 +53,10 @@ func TestImageJobsHTTP(t *testing.T) {
 	claim := fmt.Sprintf(`{"canvas_id":%q,"session_id":"p","kinds":["inspect_image"],"image_render":"paint-v1"}`, f.canvasID)
 	test("image-jobs/claim", f.web, claim, 200, `"job":null`)
 	test("image-jobs/claim", f.web, `{"scope":"account","session_id":"p","kinds":["paint_image"],"image_render":"paint-v1"}`, 200, `"job":null`)
-	for _, features := range []string{`[]`, `["fine-v1"]`} {
+	for _, features := range []string{`[]`, `["fine-v1"]`, `["fine-v1","studio-v1"]`, `["studio-v1","fine-v1"]`} {
 		test("image-jobs/claim", f.web, `{"brush_features":`+features+","+claim[1:], 200, `"job":null`)
 	}
-	for _, extra := range []string{`"brush_features":null,`, `"brush_features":["fine-v1","fine-v1"],`, `"brush_features":["future"],`, `"brush_features":"fine-v1",`, `"scope":"account",`, `"scope":"all",`, `"scope":null,`} {
+	for _, extra := range []string{`"brush_features":null,`, `"brush_features":["fine-v1","fine-v1"],`, `"brush_features":["future"],`, `"brush_features":["studio-v1"],`, `"brush_features":"fine-v1",`, `"scope":"account",`, `"scope":"all",`, `"scope":null,`} {
 		test("image-jobs/claim", f.web, "{"+extra+claim[1:], 400, "validation_failed")
 	}
 	test("image-jobs/claim", f.otherWeb, claim, 404, "文档不存在")
@@ -67,7 +67,7 @@ func TestImageJobsHTTP(t *testing.T) {
 	source := "documents/" + doc + "/paint-source?layer_id=lyr_aaaaaaaaaaaaaaaaaaaaa&revision=1&image_render="
 	test(source+"paint-v1", f.web, "", 404, "文档不存在")
 	test(source+"paint-v1&brush_features=fine-v1", f.web, "", 404, "文档不存在")
-	for _, value := range []string{"", "fine-v1,fine-v1", "fine-v1&brush_features=fine-v1", "unknown", "fine-v1,"} {
+	for _, value := range []string{"", "fine-v1,fine-v1", "studio-v1", "fine-v1,studio-v1,studio-v1", "fine-v1&brush_features=fine-v1", "unknown", "fine-v1,"} {
 		test(source+"composite-v1&brush_features="+value, f.web, "", 400, "validation_failed")
 	}
 	test(source+"paint-v1", f.otherWeb, "", 404, "文档不存在")
@@ -77,6 +77,7 @@ func TestImageJobsHTTP(t *testing.T) {
 	test(fine, f.otherWeb, "", 404, "not_found")
 	test(fine, f.web, "", 426, "image_reader_upgrade")
 	test(fine+"&brush_features=fine-v1", f.web, "", 200, `"brush_features":["fine-v1"]`)
+	test(fine+"&brush_features=fine-v1,studio-v1", f.web, "", 200, `"brush_features":["fine-v1"]`)
 	test(fine+"&brush_features=fine-v1&face=mask", f.web, "", 404, "not_found")
 	test(source+"composite-v1&brush_features=fine-v1", f.web, "", 404, "not_found")
 	test("documents/"+doc+"/image-jobs", f.web, "", 200, `"jobs":[]`)

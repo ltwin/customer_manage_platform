@@ -86,6 +86,10 @@ func (o *pageOp) parseForBrush(raw json.RawMessage, brushes *pageBrushContext) e
 		}
 		fine = tool == "brush" || tool == "eraser"
 	}
+	env := LegacyBrush
+	if fine {
+		env = brushes.environment
+	}
 	for k, v := range m {
 		if k == "dynamics" && o.stroke() {
 			if !fine {
@@ -96,7 +100,7 @@ func (o *pageOp) parseForBrush(raw json.RawMessage, brushes *pageBrushContext) e
 		if k != "op" && !slices.Contains(strings.Fields(pageFields[o.Op]), k) {
 			return creativeops.ErrValidation
 		}
-		if string(v) == "null" || !pageField(k, v, o.Op, fine) {
+		if string(v) == "null" || !pageField(k, v, o.Op, env) {
 			return invalidPageField(k, v, o.Op, fine)
 		}
 	}
@@ -127,6 +131,11 @@ func invalidPageField(k string, v json.RawMessage, op string, fine bool) error {
 		}
 		if fine && params["preset"] != nil && !brushPreset(params["preset"], 2) {
 			return layerInputProblem(k+".preset", "笔尖预设须包含 id（round-soft 或 round-hard）和整数 version 2")
+		}
+		for _, field := range []string{"aspect", "angle_deg", "follow"} {
+			if value, ok := params[field]; ok && !validShapeSetting(field, value) {
+				return layerInputProblem(k+"."+field, "aspect 为大于 0 且不超过 1 的短长轴比，angle_deg 是顺时针角度，follow 须为布尔值")
+			}
 		}
 		// Paths and hints are fixed. Never echo a model-provided key or value.
 		for _, field := range []string{"opacity", "flow", "spacing", "hardness", "smoothing", "exposure", "pressureSize", "pressureOpacity", "protectTones", "range", "preset"} {
@@ -239,7 +248,7 @@ func (o *pageOp) encode(raw json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(m)
 }
 
-func pageField(k string, v json.RawMessage, op string, fine bool) bool {
+func pageField(k string, v json.RawMessage, op string, env BrushEnvironment) bool {
 	var s string
 	var n float64
 	switch k {
@@ -275,7 +284,7 @@ func pageField(k string, v json.RawMessage, op string, fine bool) bool {
 	case "dx", "dy", "rotation_deg":
 		return json.Unmarshal(v, &n) == nil && math.Abs(n) <= 200000
 	case "settings", "brush":
-		return validPageSettings(v, k == "brush" || slices.Contains([]string{"brush", "erase", "dodge", "burn"}, op), fine)
+		return validPageSettings(v, k == "brush" || slices.Contains([]string{"brush", "erase", "dodge", "burn"}, op), env)
 	case "viewport":
 		var view struct{ PanX, PanY, Zoom *float64 }
 		return decodeFields(v, &view) == nil && view.PanX != nil && view.PanY != nil && view.Zoom != nil && between(*view.Zoom, 0.001, 16)
@@ -317,13 +326,19 @@ func validPoint(v json.RawMessage, samples bool, last *float64) bool {
 	return p.Pressure == nil || between(*p.Pressure, 0, 1)
 }
 
-func validPageSettings(raw json.RawMessage, brush, fine bool) bool {
+func validPageSettings(raw json.RawMessage, brush bool, env BrushEnvironment) bool {
 	var m map[string]json.RawMessage
 	if decodeFields(raw, &m) != nil {
 		return false
 	}
 	for k, v := range m {
-		if fine && k == "preset" {
+		if env == StudioBrush && isShapeSetting(k) {
+			if !validShapeSetting(k, v) {
+				return false
+			}
+			continue
+		}
+		if env != LegacyBrush && k == "preset" {
 			if !brushPreset(v, 2) {
 				return false
 			}
@@ -338,6 +353,22 @@ func validPageSettings(raw json.RawMessage, brush, fine bool) bool {
 
 // Manual and agent tools use diameter. The painting module takes half this value.
 const MaxBrushDiameter = 5000
+
+func isShapeSetting(k string) bool {
+	return k == "aspect" || k == "angle_deg" || k == "follow"
+}
+
+func validShapeSetting(k string, v json.RawMessage) bool {
+	if string(v) == "null" {
+		return false
+	}
+	if k == "follow" {
+		var b bool
+		return json.Unmarshal(v, &b) == nil
+	}
+	var n float64
+	return json.Unmarshal(v, &n) == nil && (k == "angle_deg" || k == "aspect" && n > 0 && n <= 1)
+}
 
 func brushSetting(k string, v json.RawMessage) bool {
 	var n int
@@ -379,7 +410,7 @@ func fillSetting(k string, v json.RawMessage) bool {
 	var s string
 	switch k {
 	case "opacity", "foreground", "background":
-		return pageField(k, v, "fill", false)
+		return pageField(k, v, "fill", LegacyBrush)
 	case "tolerance":
 		return json.Unmarshal(v, &n) == nil && n >= 0 && n <= 255
 	case "reverse", "dither", "contiguous":
@@ -468,16 +499,35 @@ type pageBrushLimits struct {
 }
 
 type pageBrushContext struct {
-	tool     string
-	limits   map[string]pageBrushLimits
-	required bool
-	points   int
+	tool                  string
+	limits                map[string]pageBrushLimits
+	environment, required BrushEnvironment
+	points                int
 }
 
-func newPageBrushContext() *pageBrushContext {
-	return &pageBrushContext{limits: map[string]pageBrushLimits{
+func newPageBrushContext(env BrushEnvironment) *pageBrushContext {
+	return &pageBrushContext{environment: env, limits: map[string]pageBrushLimits{
 		"brush": {Size: 160, Opacity: 100}, "eraser": {Size: 80, Opacity: 100},
 	}}
+}
+
+// History can carry a set_context from a previous step. Check those values
+// too, including when this stroke omits its own tip settings.
+func (b *pageBrushContext) mergeSettings(raw json.RawMessage, limits *pageBrushLimits) error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || json.Unmarshal(raw, limits) != nil {
+		return creativeops.ErrValidation
+	}
+	for key, v := range fields {
+		if !isShapeSetting(key) {
+			continue
+		}
+		if b.environment != StudioBrush || (b.tool != "brush" && b.tool != "eraser") || !validShapeSetting(key, v) {
+			return creativeops.ErrValidation
+		}
+		b.required = StudioBrush
+	}
+	return nil
 }
 
 func (b *pageBrushContext) apply(o *pageOp, raw json.RawMessage) error {
@@ -512,15 +562,17 @@ func (b *pageBrushContext) apply(o *pageOp, raw json.RawMessage) error {
 	}
 	limits := b.limits[b.tool]
 	if settings != nil {
-		if json.Unmarshal(settings, &limits) != nil {
-			return creativeops.ErrValidation
+		if err := b.mergeSettings(settings, &limits); err != nil {
+			return err
 		}
 		b.limits[b.tool] = limits
 	}
 	if limits.Preset.Version == 2 && b.tool != "eraser" && b.tool != "brush" {
 		return layerInputProblem("brush.preset", "精细圆笔可用于画笔或橡皮，请选择 brush 或 eraser")
 	}
-	b.required = b.required || o.stroke() || limits.Preset.Version == 2
+	if o.stroke() || limits.Preset.Version == 2 {
+		b.required = max(b.required, FineBrush)
+	}
 	if !o.stroke() {
 		return nil
 	}

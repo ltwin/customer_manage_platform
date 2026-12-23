@@ -15,11 +15,15 @@ func TestPageFineFailurePaths(t *testing.T) {
 		{"paint_image", "points", "ops[2].dynamics.opacity", true},
 		{"paint_image", "width_px", "ops[2].width_px", true},
 		{"paint_image", "flow", "ops[2].flow", true},
+		{"paint_image", "shape", "ops[2].angle_deg", true},
+		{"paint_image", "color", "layers[0].mask.ops[2].dynamics.colors[14]", true},
+		{"paint_image", "color", "ops[2].dynamics.colors[400000]", false},
 		{"paint_image", "segments", "ops[23]", true},
 		{"paint_image", "tiles", "layers[1].ops[23]", true},
 		{"paint_image", "length", "layers[1].ops[23]", true},
 		{"paint_image", "memory", "layers[1].ops[23]", true},
 		{"edit_image_doc", "invalid", "operations[1].points", true},
+		{"edit_image_doc", "shape", "operations[0].settings.aspect", true},
 		{"edit_image_doc", "dynamics", "operations[63].dynamics.end_px", true},
 		{"edit_image_doc", "pressure", "operations[1].samples[3]", true},
 		{"edit_image_doc", "length", "operations[1]", true},
@@ -46,5 +50,21 @@ func TestPageFineFailurePaths(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPageCurveDiagnostics(t *testing.T) {
+	for code, term := range map[string]string{
+		"paint_path_points":   "二元点",
+		"paint_path_segments": "65535",
+		"paint_path_range":    "偏移",
+	} {
+		for _, kind := range []string{"paint_image", "edit_image_doc"} {
+			reply := renderFailure(kind, &PageFailure{Code: code, Message: "untrusted", Field: "ops[1]"})
+			hint, _ := reply["hint"].(string)
+			if reply["code"] != code || !strings.Contains(hint, term) || reply["field"] != nil || strings.Contains(hint, "untrusted") {
+				t.Fatalf("unexpected %s / %s hint: %+v", kind, code, reply)
+			}
+		}
 	}
 }

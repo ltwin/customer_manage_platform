@@ -1,4 +1,4 @@
-import { FINE_SEGMENTS_PER_PASS, fineSegments, maxBrushWidth, type FineSegment, type BrushPoint, type BrushSettings, type BrushTool } from '../state/brush'
+import { FINE_SEGMENTS_PER_PASS, fineSegments, strokeColor, maxBrushWidth, type FineSegment, type BrushPoint, type BrushSettings, type BrushTool } from '../state/brush'
 import shader from './shaders/brush.wgsl?raw'
 
 type StrokeReadback = { pixels: Uint8Array; footprint: Uint32Array }
@@ -28,6 +28,8 @@ type Tile = Rect & {
   prefix?: GPUBuffer
   pending?: Rect
   fineBind?: GPUBindGroup
+  colorBind?: GPUBindGroup
+  pigment?: GPUBuffer
   amount: GPUBuffer
   region: GPUBuffer
   bind: GPUBindGroup
@@ -37,7 +39,7 @@ type Tile = Rect & {
 // the stamp limit. Long segments resume at the next stamp in another dispatch.
 const MAX_POINTS = 4 * FINE_SEGMENTS_PER_PASS
 const MAX_STAMPS = 1024
-const INPUT_BYTES = 64 + MAX_POINTS * 16
+const INPUT_BYTES = 64 + 7 * FINE_SEGMENTS_PER_PASS * 16
 const STAMP_BYTES = 16 + (MAX_STAMPS / 16 + MAX_STAMPS) * 16
 const CURSOR_BYTES = 48
 const REGION_BYTES = 32
@@ -58,6 +60,7 @@ export class BrushEngine {
   private readonly pipeline: (entryPoint: string) => GPUComputePipeline
   private coverage?: GPUComputePipeline
   private fine?: GPUComputePipeline
+  private color?: GPUComputePipeline
 
   constructor(device: GPUDevice) {
     this.device = device
@@ -73,7 +76,8 @@ export class BrushEngine {
     this.expand = pipeline('expandPreview')
   }
 
-  finePipeline() {
+  finePipeline(colored: boolean) {
+    if (colored) return this.color ??= this.pipeline('paintColor')
     return this.fine ??= this.pipeline('paintFine')
   }
 
@@ -189,7 +193,7 @@ export class BrushStroke {
 
   get bytes() {
     let size = this.readbackBytes + (this.disposed ? 0 : BRUSH_STROKE_BYTES)
-    for (const t of this.tiles.values()) size += brushTileBytes(t.width, t.height, !!t.backup) + (t.prefix?.size ?? 0)
+    for (const t of this.tiles.values()) size += brushTileBytes(t.width, t.height, !!t.backup) + (t.prefix?.size ?? 0) + (t.pigment?.size ?? 0)
     return size
   }
 
@@ -322,7 +326,7 @@ export class BrushStroke {
         this.final = final
         if (!final && predicted.length && this.history.length) {
           const s = this.options.settings
-          if (this.history.length > 1 && !s.dynamics?.end_px && !s.dynamics?.start_px && !s.dynamics?.width && !s.dynamics?.opacity)
+          if (this.history.length > 1 && !s.dynamics?.end_px && !s.dynamics?.start_px && !s.dynamics?.width && !s.dynamics?.opacity && !s.dynamics?.colors)
             this.sweep(tiles, fineSegments([this.history.at(-1)!, ...predicted], s), true)
         }
         return
@@ -375,7 +379,7 @@ export class BrushStroke {
     const tail = Math.max(d?.end_px ?? 0, s.flow < 100 ? Math.max(.5, s.size / 2) : 0)
     let stable = replay ? 0 : this.sealed
     if (final) stable = this.history.length - 1
-    else if (!d?.width && !d?.opacity && length >= tail + (d?.start_px ?? 0)) {
+    else if (!d?.width && !d?.opacity && !d?.colors && length >= tail + (d?.start_px ?? 0)) {
       // At least the final segment can change from a cap to a join.
       while (stable + 2 < this.arcs.length && this.arcs[stable + 1] <= length - tail) stable++
     }
@@ -425,21 +429,30 @@ export class BrushStroke {
     const { mask, lockAlpha, tool, settings: s, color } = this.options
     const flags = Number(mask) | (Number(lockAlpha) << 1) | (Number(predict) << 5) | (Number(restore) << 7)
     const rgb = Number.parseInt(color.slice(1), 16)
-    const data = new Float32Array(16 + parts.length * 16)
-    new Uint32Array(data.buffer).set([parts.length * 4, flags, tool === 'eraser' ? 1 : 0, 0])
+    const colors = s.dynamics?.colors
+    const stride = colors || (s.aspect ?? 1) < 1 ? 7 : 4
+    const data = new Float32Array(16 + parts.length * stride * 4)
+    new Uint32Array(data.buffer).set([parts.length * stride, flags, tool === 'eraser' ? 1 : 0, stride])
     data.set([s.size, s.spacing / 100, s.hardness / 100, s.flow / 100, s.opacity / 100, 0,
-      s.dynamics?.min_width_px ?? 0], 4)
+      s.dynamics?.min_width_px ?? 0, s.aspect ?? 1], 4)
     data.set([(rgb >> 16) / 255, ((rgb >> 8) & 255) / 255, (rgb & 255) / 255, 1], 12)
     const points = []
     let diameter = 0
-    for (const [index, { a, b, start, remaining, enterX, enterY, exitX, exitY }] of parts.entries()) {
+    for (const [index, { a, b, start, end, remaining, enterX, enterY, exitX, exitY, tip }] of parts.entries()) {
       data.set([a.x, a.y, a.base, a.opacity, b.x, b.y, b.base, b.opacity,
-        a.taper, b.taper, start, remaining, enterX, enterY, exitX, exitY], 16 + index * 16)
+        a.taper, b.taper, start, remaining, enterX, enterY, exitX, exitY], 16 + index * stride * 4)
+      if (stride === 7) {
+        const total = end + remaining || 1
+        const c0 = colors ? strokeColor(colors, start / total) : [0,0,0]
+        const c1 = colors ? strokeColor(colors, end / total) : [0,0,0]
+        data.set([...(tip?.axis ?? [1,0]), Number(!!tip?.clipStart), Number(!!tip?.clipEnd),
+          ...c0, tip?.previous?.[0] ?? 0, ...c1, tip?.previous?.[1] ?? 0], 32 + index * stride * 4)
+      }
       diameter = Math.max(diameter, a.base, b.base)
       points.push(a, b)
     }
     const device = this.device
-    const pipeline = this.engine.finePipeline()
+    const pipeline = this.engine.finePipeline(!!colors)
     device.queue.writeBuffer(this.input, 0, data)
     const encoder = device.createCommandEncoder()
     const touched = []
@@ -450,7 +463,11 @@ export class BrushStroke {
         t.backup = this.rgba(t.width, t.height)
         encoder.copyTextureToTexture({ texture: t.output }, { texture: t.backup }, [t.width, t.height])
       }
-      t.fineBind ??= device.createBindGroup({
+      if (colors) t.pigment ??= device.createBuffer({
+        size: t.width * t.height * 16, usage: GPUBufferUsage.STORAGE,
+      })
+      const key = colors ? 'colorBind' : 'fineBind'
+      t[key] ??= device.createBindGroup({
         layout: pipeline.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: this.input } },
@@ -459,10 +476,11 @@ export class BrushStroke {
           { binding: 5, resource: t.selection.createView() },
           { binding: 6, resource: { buffer: t.amount } },
           { binding: 7, resource: t.output.createView() },
+          ...(colors ? [{ binding: 9, resource: { buffer: t.pigment! } }] : []),
         ],
       })
       device.queue.writeBuffer(t.region, 0, new Int32Array([t.x, t.y, area.x, area.y, area.width, area.height]))
-      touched.push({ bind: t.fineBind, area })
+      touched.push({ bind: t[key], area })
     }
     const pass = encoder.beginComputePass()
     pass.setPipeline(pipeline)
@@ -611,6 +629,7 @@ export class BrushStroke {
     const t = this.getTile(key)
     this.tiles.delete(key)
     t.prefix?.destroy()
+    t.pigment?.destroy()
     t.amount.destroy()
     t.region.destroy()
     t.selection.destroy()

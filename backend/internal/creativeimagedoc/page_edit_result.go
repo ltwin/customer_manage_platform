@@ -107,8 +107,10 @@ func (r pageEditResult) compile(ctx context.Context, tx store.TxAccountScope, p 
 // Rebuild the only valid intervals from the resolved, frozen operations.
 // Every operation is retained except the non-leading members of a group.
 func (input pageEditInput) resultSlots(plan PagePlan) ([]pageOp, error) {
-	fine := slices.Equal(input.BrushFeatures, []string{fineBrushFeature})
-	if !slices.Equal(plan.BrushFeatures, input.BrushFeatures) || !fine && len(input.BrushFeatures) != 0 {
+	required, ok := brushEnvironment(plan.BrushFeatures)
+	env, valid := brushEnvironment(input.BrushFeatures)
+	fine := env != LegacyBrush
+	if !ok || !valid || required != env {
 		return nil, creativeops.ErrValidation
 	}
 	var groups []strokeGroup

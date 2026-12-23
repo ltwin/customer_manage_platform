@@ -1,9 +1,10 @@
+import { defaultBrush } from '../src/creative-image/state/brush.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PaintBudget } from '../src/creative-scene/sandbox/paintBudget.ts'
 import { isCompileRequest, readSandboxMessage } from '../src/creative-scene/sandbox/protocol.ts'
 import {
-  readPaintReply, validatePaintInput, validatePaintOutput, validatePaintRequest, PaintFailure,
+  readPaintReply, validatePaintWork, validatePaintInput, validatePaintOutput, validatePaintRequest, PaintFailure,
   type PaintRequest,
 } from '../src/creative-scene/sandbox/paintProtocol.ts'
 
@@ -284,4 +285,66 @@ test('8K 稀疏笔迹按分段经过的块和每面驻留块计费，保留密�
   })
   checkFine([{...line,width_px:2,points:diagonal}],size)
   assert.throws(()=>checkFine({layers:['a','b'].map(key=>({...layer,key,ops:[fill]}))}, size),{reason:'memory'})
+})
+
+test('绘画环境只取本次冻结的能力，协议、Worker 与回包不能偷偷升级旧程序', () => {
+  const { input, ...identity } = request
+  const fine = {...input,brushes:input.brushes.map(b=>({...b,version:2 as const}))}
+  const studio = {...fine,brush_features:['fine-v1','studio-v1'] as ['fine-v1','studio-v1']}
+  const v2 = {...identity,version:2 as const}
+  validatePaintRequest({...v2,input:studio})
+  validatePaintWork({version:2,input:studio})
+  for (const features of [null,undefined,[],['fine-v1'],['studio-v1'],['fine-v1','fine-v1'],
+    ['studio-v1','future'],['fine-v1','studio-v1','future']]) {
+    const invalid = {...fine,brush_features:features}
+    assert.throws(()=>validatePaintRequest({...v2,input:invalid}),PaintFailure)
+    assert.throws(()=>validatePaintWork({version:2,input:invalid}),PaintFailure)
+  }
+  assert.throws(()=>validatePaintRequest({...request,input:{...input,brush_features:studio.brush_features}}),PaintFailure)
+  for (const original of [fine,studio]) {
+    assert.throws(()=>readPaintReply({...v2,output:[fill],brush_features:studio.brush_features},
+      {...v2,input:original}),PaintFailure)
+  }
+  assert.throws(()=>readPaintReply({...v2,error:'path_range'}, {...v2,input:fine}),{reason:'invalid'})
+  assert.throws(()=>readPaintReply({...v2,error:'path_range'}, {...v2,input:studio}),{reason:'path_range'})
+  assert.throws(()=>readPaintReply({...v2,error:'path_range',field:'ops[1]'}, {...v2,input:studio}),{reason:'invalid'})
+})
+
+test('扁笔和色标只属于明确声明 studio 的精细笔迹，索引穿过桥接层',()=>{
+  const input={...request.input,brushes:request.input.brushes.map(b=>({...b,version:2 as const})),
+    brush_features:['fine-v1','studio-v1'] as ['fine-v1','studio-v1']}
+  const op={op:'stroke',brush:'hard',width_px:15,opacity:.7,color:0x222222,points:[[0,0],[20,45]],
+    aspect:.2,angle_deg:225,follow:true,dynamics:{colors:[[0,0],[1,0xff0000]]}}
+  validatePaintOutput([op],input,2)
+  const {brush_features:_,...prior}=input
+  for (const extra of [{aspect:.2},{follow:false},{angle_deg:0},{dynamics:op.dynamics}]) {
+    const {aspect:_a,follow:_b,angle_deg:_c,dynamics:_d,...basic}=op
+    assert.throws(()=>validatePaintOutput([{...basic,...extra}],prior,2))
+    assert.throws(()=>validatePaintOutput([{...stroke,...extra}],input,2))
+  }
+  for (const [patch,field] of [[{aspect:0},'aspect'],[{aspect:1.01},'aspect'],[{angle_deg:Infinity},'angle_deg'],
+    [{follow:1},'follow'],[{dynamics:{colors:[]}},'dynamics.colors'],
+    [{dynamics:{colors:[[0,1],[0,2]]}},'dynamics.colors[1]'],
+    [{dynamics:{colors:[[0,1],[1,0x1000000]]}},'dynamics.colors[1]']] as const) {
+    assert.throws(()=>validatePaintOutput([{...op,...patch}],input,2),{field:'ops[0].'+field})
+  }
+  assert.throws(()=>validatePaintOutput({layers:[{...layer,mask:{default:0,ops:[op]}}]},input,2),
+    {field:'layers[0].mask.ops[0].dynamics.colors[1]',reason:'color'})
+  const {input:_i,...identity}=request
+  const fail={...identity,version:2 as const,error:'color',field:'ops[1].dynamics.colors[1]'}
+  assert.throws(()=>readPaintReply(fail,{...identity,version:2,input}),{reason:'color',field:fail.field})
+  assert.throws(()=>readPaintReply(fail,{...identity,version:2,input:prior}),{reason:'invalid'})
+})
+
+test('色标不挤占别的通道，跨面预算包括节点和可复用的一块浮点颜色缓冲',()=>{
+  const points=[{x:0,y:0,pressure:1},{x:128,y:20,pressure:1}]
+  const settings={...defaultBrush('brush'),size:4,dynamics:{colors:[[0,0],[.1,0x44],[.9,0x99],[1,0xbb]] as [number,number][]}}
+  const b=new PaintBudget({width:512,height:512})
+  const passes=b.fine(points,settings,'ops[0]')
+  assert.equal(passes[0].segments.length,3)
+  assert.equal(b.points,6)
+  b.fine(points,settings,'ops[1]')
+  assert.equal(b.points,12)
+  b.reserve(512*1024*1024 - 512*512*(24+16) - 32*1024,'ops[1]')
+  assert.throws(()=>b.reserve(1,'ops[2]'),{reason:'memory',field:'ops[2]'})
 })

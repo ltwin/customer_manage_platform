@@ -1,4 +1,5 @@
 import { parse, type AnyNode, type Pattern } from 'acorn'
+import { paintPath } from './paintPath.ts'
 import { seeded } from './compile.ts'
 import { isRecord } from './protocol.ts'
 import { PaintFailure, validatePaintWork, validatePaintOutput, type PaintInput, type PaintVersion } from './paintProtocol.ts'
@@ -117,6 +118,7 @@ async function compile(input: PaintInput, version: PaintVersion) {
     const anchors = Object.create(null)
     for (const { name, x, y } of input.layout?.anchors ?? []) anchors[name] = Object.freeze({ x, y })
     const args = Object.freeze({ width, height, params: Object.freeze(params), random: seeded(seed),
+      ...(input.brush_features && { path: paintPath(input.layout) }),
       ...(input.layout && { anchors: Object.freeze(anchors), referenceRect: Object.freeze(input.layout.reference_rect) }),
     })
     const { default: draw } = await import(/* @vite-ignore */ url)

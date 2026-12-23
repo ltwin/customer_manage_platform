@@ -48,9 +48,9 @@ func parsePaint(p PageRequest) (paintInput, error) {
 	if layout != nil {
 		program.Version, program.Layout = 2, layout
 	}
-	if p.FineBrush {
+	if p.Brush != LegacyBrush {
 		program.Version, program.Brushes = 3, frozenBrushes(2)
-		program.BrushFeatures = []string{fineBrushFeature}
+		program.BrushFeatures = p.Brush.features()
 	}
 	in := paintInput{paintProgram: program, Params: a.Params, Layer: a.Layer}
 	if s := p.Selection; s != nil {

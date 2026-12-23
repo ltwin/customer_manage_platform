@@ -247,13 +247,43 @@ func TestFineBrushCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.fineBrush = true
+	h.brush = creativeimagedoc.FineBrush
 	current, err := newRunCheckpoint(h)
 	if err != nil || current.registryDigest == legacy {
 		t.Fatal("missing new registry", err)
 	}
 	fine := current.registryDigest
-	previous := runtimeHandler{service: f.service, held: h.held, fineBrush: true}
+	studio := &runtimeHandler{service: f.service, held: h.held, brush: creativeimagedoc.StudioBrush}
+	snapshot, err := newRunCheckpoint(studio)
+	if err != nil || snapshot.registryDigest == fine || snapshot.registryDigest == legacy {
+		t.Fatal("studio registry not distinct", err)
+	}
+	for name, fields := range map[string][]string{
+		editImageDocTool: {"aspect", "angle_deg", "follow"},
+		paintImageTool:   {"path.cubic", "path.section", "path.at", "dynamics.colors"},
+	} {
+		info, err := (&imageDocumentTool{name: name, h: studio}).Info(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defs, err := llmgateway.EinoToolDefinitions([]*schema.ToolInfo{info})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := string(defs[0].InputSchema)
+		for _, field := range fields {
+			if !strings.Contains(raw, field) {
+				t.Fatalf("missing %s in %s", field, name)
+			}
+		}
+		if strings.Contains(raw, "brush_features") {
+			t.Fatal("leaked page capabilities")
+		}
+	}
+	if err = snapshot.matchOlderRegistry(fine); err != nil || studio.brush != creativeimagedoc.FineBrush || studio.originalFineHints {
+		t.Fatal("P0 registry drift", err)
+	}
+	previous := runtimeHandler{service: f.service, held: h.held, brush: creativeimagedoc.FineBrush}
 	previous.originalFineHints = true
 	oldFine, err := registryDigest(&previous)
 	if err != nil || oldFine == fine {
@@ -261,7 +291,7 @@ func TestFineBrushCheckpoint(t *testing.T) {
 	}
 	prior := &runtimeHandler{service: f.service, held: h.held}
 	restore, err := newRunCheckpoint(prior)
-	if err != nil || restore.matchOlderRegistry(oldFine) != nil || !prior.fineBrush || !prior.originalFineHints {
+	if err != nil || restore.matchOlderRegistry(oldFine) != nil || prior.brush != creativeimagedoc.FineBrush || !prior.originalFineHints {
 		t.Fatal("previous fine schema not restored", err)
 	}
 	for _, tc := range []struct {
@@ -289,7 +319,7 @@ func TestFineBrushCheckpoint(t *testing.T) {
 			t.Fatal("transport metadata exposed", raw)
 		}
 	}
-	if err := current.matchOlderRegistry(legacy); err != nil || h.fineBrush || h.preContinuity {
+	if err := current.matchOlderRegistry(legacy); err != nil || h.brush != creativeimagedoc.LegacyBrush || h.preContinuity {
 		t.Fatal("changed old registry", err)
 	}
 	if got, err := registryDigest(h); err != nil || got != legacy {
@@ -299,7 +329,7 @@ func TestFineBrushCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := paused.matchOlderRegistry(fine); err != nil || !h.fineBrush || h.preContinuity {
+	if err := paused.matchOlderRegistry(fine); err != nil || h.brush != creativeimagedoc.FineBrush || h.preContinuity {
 		t.Fatal("lost in-flight registry", err)
 	}
 	if got, err := registryDigest(h); err != nil || got != fine {

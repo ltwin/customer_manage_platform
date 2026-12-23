@@ -27,6 +27,10 @@ const legacy = {
 
 const explanations = {
   ...legacy,
+  shape: '扁平度要大于 0 且不超过 1，角度为有限数，随笔转向为布尔值',
+  path_points: '曲线控制点须为四个有限二元点，取样和取段请提供非空二元点列',
+  path_segments: '曲线段数须为正整数，最多 65535 段',
+  path_range: '取样比例须在 0 至 1 之间，取段起点不得晚于终点，偏移须为有限像素数',
   width_px: '请设置大于 0 且不超过 5000 像素的笔径',
   flow: '流量必须在 0 至 1 之间',
   dynamics: '请检查收锋长度、压感开关和沿程轨迹',
@@ -40,15 +44,18 @@ export type PaintError = keyof typeof explanations
 export type PaintDiagnostic = { error: PaintError; field?: string }
 
 const legacyPath = /^(?:layers\[\d{1,2}\](?:\.mask)?\.)?ops\[\d{1,4}\](?:\.(?:radius|brush|color|opacity|points\[\d{1,5}\]|from|to|colors\[[01]\]))?$|^layers\[\d{1,2}\](?:\.(?:opacity|blend|mask))?$/
+const studioPath = /^(?:layers\[\d{1,2}\](?:\.mask)?\.)?ops\[\d{1,4}\]\.(?:aspect|angle_deg|follow|dynamics\.colors(?:\[\d{1,5}\])?)$/
 const finePath = /^(?:layers\[\d{1,2}\](?:\.mask)?\.)?ops\[\d{1,4}\]\.(?:points|width_px|flow|dynamics(?:\.(?:pressure_size|pressure_opacity|min_width_px|start_px|end_px|width|opacity))?)$/
 
-export function isPaintDiagnostic(v: unknown, version: 1 | 2 = 1): v is PaintDiagnostic {
+export function isPaintDiagnostic(v: unknown, version: 1 | 2 = 1, studio = false): v is PaintDiagnostic {
   if (!v || typeof v !== 'object' || Object.getPrototypeOf(v) !== Object.prototype) return false
   if (!('error' in v) || typeof v.error !== 'string' || !Object.hasOwn(version === 1 ? legacy : explanations, v.error)) return false
   const keys = Object.keys(v)
+  if (v.error.startsWith('path_')) return studio && keys.length === 1
+  if (v.error === 'shape' && !studio) return false
   if (!('field' in v)) return keys.length === 1
   if (keys.length !== 2 || typeof v.field !== 'string' || v.field.length > 96) return false
-  return legacyPath.test(v.field) || (version === 2 && finePath.test(v.field))
+  return legacyPath.test(v.field) || (version === 2 && (finePath.test(v.field) || (studio && studioPath.test(v.field))))
 }
 
 export class PaintFailure extends Error {

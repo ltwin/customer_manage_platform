@@ -28,7 +28,7 @@ export function servePaint(request: unknown, port: MessagePort) {
       if (data === 'syntax' || data === 'runtime' || data === 'limit' || data === 'invalid') {
         return finish({ ...identity, error: data })
       }
-      if (isPaintDiagnostic(data, version)) return finish({ ...identity, ...data })
+      if (isPaintDiagnostic(data, version, !!input.brush_features)) return finish({ ...identity, ...data })
       validatePaintOutput(data, input, version)
       finish({ ...identity, output: data })
     } catch (err) {

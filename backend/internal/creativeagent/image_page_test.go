@@ -352,12 +352,16 @@ func TestImageJobPurge(t *testing.T) {
 // no deployment setting for issuing old programs. Restore before resuming
 // on the current service so registry matching runs against the real defaults.
 func legacyImageRegistry(s *Service) func() {
+	return testImageRegistry(s, creativeimagedoc.LegacyBrush)
+}
+
+func testImageRegistry(s *Service, env creativeimagedoc.BrushEnvironment) func() {
 	current := s.definitions
 	s.definitions = append([]agentToolDefinition(nil), current...)
 	for i, d := range s.definitions {
 		if d.entry.Key == editImageDocTool || d.entry.Key == paintImageTool {
 			s.definitions[i].bind = func(h *runtimeHandler) tool.InvokableTool {
-				h.fineBrush = false
+				h.brush = env
 				return d.bind(h)
 			}
 		}

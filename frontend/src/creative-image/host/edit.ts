@@ -3,7 +3,7 @@ import { decodeRunImage } from '../api.ts'
 import { neutralFillForBlendMode } from '../engine/blendModes.ts'
 import { draftCrop, solidFillTiles, draftMerge, draftTransform, readCompositeTiles, toCompositorScene } from '../engine/renderEdits.ts'
 import { applyImageOps, assertImageCapacity, type ImageOperation } from '../state/apply.ts'
-import { isBrushTool, patchRunBrush } from '../state/brush.ts'
+import { isBrushTool, paintingEnvironment } from '../state/brush.ts'
 import { RunEditContext } from '../state/editContext.ts'
 import { selectionCommandForShape, toolOperations } from '../state/editOperations.ts'
 import { requireLayer } from '../state/editPlan.ts'
@@ -15,7 +15,7 @@ import { maskTiles, type MaskSelectionTile, type SelectionCommand, type SelectOp
 import { readPlacementOriginal } from '../ui/usePlacementMedia.ts'
 import type { Render } from './execute.ts'
 import { check, draftFromInput, face, mode, num, object, rect, selectionSummary, str, type Input } from './input.ts'
-import { paint, sample } from './paint.ts'
+import { paint, patchPageBrush, sample } from './paint.ts'
 
 function scope(r: Render) {
   return { account: r.account, document: r.job.document_id, run: r.job.id }
@@ -89,7 +89,7 @@ function update(ctx: RunEditContext, r: Render, op: Input, source: 'current' | '
     ids: ids?.map(str), tool, face: op.face === undefined ? undefined : face(op.face),
     viewport: view ? { panX: num(view.panX), panY: num(view.panY), zoom: num(view.zoom) } : undefined,
     foreground: str(op.foreground ?? old.foreground), background: str(op.background ?? old.background),
-    brush: op.brush && isBrushTool(tool) ? patchRunBrush(old.brushes[tool], object(op.brush)) : undefined,
+    brush: op.brush && isBrushTool(tool) ? patchPageBrush(old.brushes[tool], object(op.brush), r, tool, 'brush') : undefined,
   }, source)
 }
 
@@ -271,9 +271,7 @@ function unchangedStroke(r: Render, op: Input): ImageOperation {
 
 export async function edit(r: Render) {
   const { input } = r.job
-  const features = input.brush_features
-  check(features === undefined || (Array.isArray(features) && features.length === 1 && features[0] === 'fine-v1'))
-  const fine = features !== undefined
+  const fine = paintingEnvironment(input.brush_features) !== 'legacy'
   const history = input.history ?? []
   check(Array.isArray(history) && Array.isArray(input.operations) && input.operations.length > 0 && input.operations.length <= 64)
   const ops = input.operations.map(object)

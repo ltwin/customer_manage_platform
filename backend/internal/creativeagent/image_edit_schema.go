@@ -162,3 +162,20 @@ func describeFineOperation(fields imageFields, original bool) {
 	sample["pressure"].Desc = "0 到 1，省略为 1，显式 0 生效"
 	sample["time"].Desc = "时间非递减"
 }
+
+// Shape is persistent in the run. Along-stroke colour belongs only to
+// the program instruction, never to the tool's current brush.
+func describeStudioBrush(name string, p imageFields) {
+	switch name {
+	case editImageDocTool:
+		fields := p["operations"].ElemInfo.SubParams
+		for _, key := range []string{"settings", "brush"} {
+			args := fields[key].SubParams
+			args["aspect"] = &schema.ParameterInfo{Type: schema.Number, Desc: "仅画笔或橡皮。短轴与长轴的比值，大于 0 且不超过 1，1 为圆笔"}
+			args["angle_deg"] = &schema.ParameterInfo{Type: schema.Number, Desc: "长轴从向右方向顺时针旋转的角度，默认 0"}
+			args["follow"] = &schema.ParameterInfo{Type: schema.Boolean, Desc: "随笔路转向并叠加设定角，默认关"}
+		}
+	case paintImageTool:
+		p["code"].Desc += " 可解构 path。path.cubic([p0,p1,p2,p3],n) 取三次曲线，path.at(line,t) 返回 {point,tangent,normal}，path.section(line,a,b,n,offset_px=0) 按文档弧长等距取段并沿法向偏移。控制点和点列用当前空间的 [x,y]，方向是文档单位向量，比例 0–1，a≤b，n 为 1–65535 的整数。可直接给点。精细 stroke 另可用 aspect（短长轴比，大于 0 且不超过 1）、angle_deg（顺时针角度）、follow（随笔转向，布尔）和 dynamics.colors（非空 [行程比例,24 位 RGB 整数] 数组，比例 0–1 严格递增，覆盖基础色但仍必填 color，蒙版仅灰度）。"
+	}
+}

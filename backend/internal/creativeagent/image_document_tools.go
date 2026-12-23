@@ -175,8 +175,11 @@ func (t *imageDocumentTool) schemaForCheckpoint(desc string, p imageFields) stri
 		desc = describeImageMaterials(t.name, desc, p)
 	}
 	desc = t.strokeGuidance(desc)
-	if t.h != nil && t.h.fineBrush {
+	if t.h != nil && t.h.brush != creativeimagedoc.LegacyBrush {
 		desc = describeFineBrush(t.name, desc, p, t.h.originalFineHints)
+		if t.h.brush == creativeimagedoc.StudioBrush {
+			describeStudioBrush(t.name, p)
+		}
 	}
 	if imageBackgroundKey(t.name) {
 		desc = t.h.offerBackground(desc, p)
@@ -214,7 +217,7 @@ func (t *imageDocumentTool) InvokableRun(ctx context.Context, raw string, _ ...t
 			return "", refuseTool("请先调用 read_image_doc，再将返回的 revision 字符串原样传入 based_on_revision")
 		}
 	}
-	if t.name == paintImageTool && t.h.fineBrush && fields["parameters"] == nil {
+	if t.name == paintImageTool && t.h.brush != creativeimagedoc.LegacyBrush && fields["parameters"] == nil {
 		return "", creativeops.Explain(&toolInputError{"parameters"}, "请提供 parameters 数组，无参数时传 []。")
 	}
 	result, err := t.invoke(ctx, s, raw)
