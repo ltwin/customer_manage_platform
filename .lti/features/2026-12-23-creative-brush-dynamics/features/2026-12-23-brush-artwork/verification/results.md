@@ -378,3 +378,38 @@ Krill 的 `gpt-6.2-sol`，使用程序生成的 512 × 512 简笔头像。两组
 - 前端 560 项定向测试通过。Chrome 跑完 `creative-image-composer.e2e.mjs`、`creative-image-jobs.e2e.mjs`、`creative-image-studio.e2e.mjs`、`creative-image-repaint.e2e.mjs`。对话测试同时用固定建议和这次真实回执在本机复验，未启动日常应用服务。TypeScript、改动文件 oxlint 和正式构建通过，构建仍有大分块提醒。
 - 实库与定向 Go 测试覆盖图像文档、助手的图像工具、绘画、发现、恢复和 HTTP 图像入口。按包名和测试名去重，385 个顶层测试通过，含子测试共 644 项。另行运行的 `TestSyntheticImagePage` 已通过。独立子进程入口、素材目录扩容压力与外部大图导入按条件跳过。构建、常规及增量复杂度检查和双端生成物漂移检查通过。
 - 本次只验证一次真实助手按文字配笔，没有把主动分享列为绘画必经步骤。没有检验从任意复杂视觉效果还原同一笔触，也没有使用用户照片。真实手感、异机表现和 4.3 交片留给创作者验收。预设限当前账号当前浏览器。旧工具步骤仍可查看，旧版笔组不转成本机预设。
+
+## 结项与补验
+
+本次 P1 以 `51be9c37` 的实现和 [Epic v3](../../../contracts.md#api-add-程序笔触与试画交接) 为准。负责人接受普通图像文档、浏览器、实库、程序样片和已授权的模型分项验证。4.3 按该范围记录交接，实拍首稿和重开后返修仍待交片。旧记录反映各次实验当时的实现，今天的借笔以 [I 组](#i-双向借笔与手绘预设) 为准。结项不代表上线或艺术质量通过。
+
+| 需求与判断 | 实现位置、已取得的证据和边界 |
+| --- | --- |
+| B01、B05 满足工具层验收 | `paintPath.ts:paintPath`、`paintRaster.ts:paintRaster`、`brush.ts:fineSegments`。P1-A 飘带、P1-D 眼线和羽毛验证自由点列、可选曲线、偏移、非方形参考与参数复原。E、F、H 组核对轮廓、转向、锁透明、擦改、柔化和分派。没有将手绘观感量化为统一分数。 |
+| B02、B04 部分满足 | `page_paint.go:preparePaint`、`codePainting.ts` 与 `paintRaster.ts`。指定区域的保护和分层有脚本证据。E05 和 G 组在程序头像上有模型首稿与合成回看，初次发束效果有明显缺陷。缺同一真实原片两种范围的独立首稿、导出和创作者评价。 |
+| B03、B06 满足交互验收 | `paint_trial.go:stageTrial/decideTrial`、`brush_share.go:parseBrushShare`、`SharedBrushCard.tsx`。实库和页面验证双候选只采用一次、过期拒绝、同面手修保护和排队冻结。I 组离线复用真实模型回执，两支笔可分别预览和取用，保存预设不换笔。 |
+| B07 部分满足 | `paint_trial.go:recheckTrial`、`repaint.ts:repaintJob`。64 × 64 样件的 96 个目标像素减淡，交点与邻线不变。脚本只证明指定笔路可执行，尚未证明真实助手能在重开的手修作品上自主找对两根线。 |
+| B08 部分满足 | `tool_selection.go:frozenFocus`、`brush-painting.v1`、`TestBrushSkillOptional`、G01–G05。明确教学和选用方法有脚本证据。真实模型分别跳过技法、读发束资料后换画雷电，保留旧层。没有用换题对照代替同稿手绘和生成之间的真实改口验证。 |
+| 联合验收延期 | 仅覆盖普通图像面、独立蒙版与选区。关联物件、首笔、迟到候选与换版依赖 D2 同检出，见[复验步骤](acceptance.md#与-d2-同检出复验)。 |
+
+### 变更、调用方与复验
+
+用 `git diff --name-status b6d37cea..51be9c37` 复核范围。主线图谱只作入口定位，新增路径按实施检出实际调用点核实。按以下符号在仓库根目录运行 `git grep -nE 'paintPath\(|paintRaster\(|checkBrushFeatures\(|stageTrial\(|decideTrial\(|parseBrushShare\(|sample_count|shared_brushes' -- backend/internal frontend/src` 可复查。早期挂载点保留在设计中，以下说明实施差异。
+
+- 沙箱由 `paintWorker` 调用曲线函数，`codePainting` 和 `repaint` 共用光栅执行。新增失败定位、柔化与进度模块。原 `paintHost.ts` 的转发、`editContext.ts` 的工具隔离可直接复用。工作面、着色器、合成和像素分辨率处理覆盖预览、跨块与撤回，见 A 至 H 各组。独立像素探针只在测试脚本运行。
+- `page_jobs.go`、`page_complete.go` 在入队、完成和候选恢复检查冻结环境。编辑入口经 `decideTrial`，渲染完成区分 `stageTrial` 和 `finishTrialDecision`。锁定原运行、文档和候选后复验归属、权限、目标、选区与变更，决定和正式动作同事务。存储领取、草稿索引、媒体回收、运行等待、撤权、通知和历史投影均要区分预览与写入。纯取色通过编辑计划和完成校验核对顺序，普通写入不依赖取样来源。
+- 工具定义放在 `image_paint_schema.go`，复用 `image_tool_schema.go` 的公共字段与 `control.go` 的运行控制。注册、目录、检查点、上下文估量、前后台消息与面板共同适配。仅原图像会话能发现分享工具。设置经 `SuggestBrush` 校验，`runtime.go` 只向成功步骤发布卡片。预览、预设和队列分别有 I 组覆盖。ADR-011、技法页和样例明确助手可以自由写 JS。迁移相关其他模块测试只调整回退步数。OpenAPI 与两端生成物一并核对。
+- 在 `backend` 串行运行以下实库测试。15 个顶层用例各跑 3 次，45 次通过，未跳过。覆盖原运行结束或撤权、重复完成、过期与回收、共用清单、编辑器接手、借笔重启与旧注册表、纯取色和混合批次。另跑三个回退用例通过。`TestStudioTrialExpiry` 还在有候选时实际执行 0107 退版脚本并断言拒绝。用隔离 PostgreSQL 验证，未触碰业务库。
+
+```sh
+go test -p=1 -parallel=1 -count=3 -run '^Test(StudioTrial(Decision|Recheck|SharedRoots|EditorRecovery|EndsWithAuthority|Stage|Expiry|EditorCheck)|BrushShare(OnDemand|Restart|PriorRegistry)|Page(EditSampleColors|SampleEmpty)|ReadOnlySampleCoverage|ForwardIgnoresFixedSamplesOnly)$' ./internal/creativeagent ./internal/creativeimagedoc
+go test -p=1 -parallel=1 -count=1 -run '^Test(MaterialDirectoryRollback|ImageDocumentMigrationRollback|LayeredLibraryRollbackProtectsTrash)$' ./internal/platform/store
+```
+
+在 `frontend` 再跑 `node scripts/creative-image-composer.e2e.mjs` 的本机回执回放和 `node scripts/creative-image-brush-workload.e2e.mjs --dense`。回放输入为 I 组已保存的两项建议，不再请求模型。密集样件 62 次切分、16 块共 10,485,760 字节一致。非有限点定位至 `layers[0].ops[1398].points[0]`，有效输入产出 24 个图像块和 3 个蒙版块。实测仅代表本机，不作为异机延迟承诺。
+
+### 补验的负责人和触发条件
+
+1. 创作者和图像编辑器负责人取得样片及独立调用授权后，按[首稿与手修后返修](acceptance.md#首稿与手修后返修)做同稿自由扩展、严格限改、接笔、重开、两根线返修和撤回。记录缩图、实际尺寸、导出和艺术判断。另在可用渠道核实 B08 改口与权限边界。若未达到要求，保留原稿与输入，分开记录工具失败和造型问题，同稿修复复验。四条路线的收益对照作为研究，不要求四次付费。
+2. 图像编辑器负责人取得真笔和第二台设备后，复验轻压、甩锋、自然抬笔、失捕和 4K、8K 同稿输出。保留像素对拍、时延及设备记录。出现差异先定位输入和分派，不降低采样或画质。
+3. CG 合成 D2 后续集成者先核对数据库版本与实表。本次基于 `0106_layered_library` 追加 `0107_creative_image_paint_trials`。D2 的 `8ee2cda3` 另有 `0107_creative_image_links`，不能拼接同号脚本。若测试库已跑过另一份 0107，先隔离并核实迁移历史，不能直接复用或只改版本号。确定唯一迁移顺序后复验双向升级与回退、持有视图和清理，再按双道具样片验证首笔、蒙版、改名、换版和迟到试画。失败保留作品和清单，修复后再交付关联路径。

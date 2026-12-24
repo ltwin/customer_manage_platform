@@ -1,12 +1,12 @@
 {
   "uid": "e92b5e8e-3556-468c-842e-76ff42514682",
-  "revision": 4,
+  "revision": 6,
   "id": "brush-artwork",
   "kind": "feature",
   "assurance": "governed",
   "epic": "creative-brush-dynamics",
   "designBinding": {
-    "version": 2,
+    "version": 3,
     "uses": [
       "design:领域模型与业务规则",
       "design:架构设计",
@@ -31,7 +31,7 @@
   },
   "state": "in-progress",
   "createdAt": "2026-12-23T14:50:12.527Z",
-  "updatedAt": "2026-12-23T16:08:40.921Z",
+  "updatedAt": "2026-12-24T16:10:40.896Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -44,17 +44,31 @@
   "approvals": {
     "proposal": {
       "by": "samson",
-      "at": "2026-12-23T16:07:06.159Z",
-      "contentHash": "8d7f43e4b28fab1f"
+      "at": "2026-12-24T16:10:40.235Z",
+      "contentHash": "f10a510d80fc0960"
     },
     "design": {
       "by": "samson",
-      "at": "2026-12-23T16:07:06.159Z",
-      "contentHash": "99efc407942efe6f",
-      "deltaHash": "e84f38f6740c34d6"
+      "at": "2026-12-24T16:10:40.235Z",
+      "contentHash": "181048f3d3d68baf",
+      "deltaHash": "68954127cf29628f"
     }
   },
-  "approvalHistory": [],
+  "approvalHistory": [
+    {
+      "by": "samson",
+      "at": "2026-12-23T16:07:06.159Z",
+      "contentHash": "8d7f43e4b28fab1f",
+      "role": "proposal"
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-23T16:07:06.159Z",
+      "contentHash": "99efc407942efe6f",
+      "deltaHash": "e84f38f6740c34d6",
+      "role": "design"
+    }
+  ],
   "revisions": [],
   "baseline": {
     "commit": "b6d37cea31e07fac70b3792e5ddd145f551a9a0d",
