@@ -12850,11 +12850,13 @@ type ImageJobClaimResult struct {
 	Job nullable.Nullable[ImageJob] `json:"job"`
 }
 
-// ImageJobComplete 仅提供 result 或 error 其一，重试须使用同一代次和相同内容。画擦或绘画成功时可附宿主核定的分组用笔，仅作回执展示。
+// ImageJobComplete 仅提供 result 或 error 其一，重试须使用同一代次和相同内容。新页面不收集或发送笔刷目录。旧页面的笔刷字段只用于兼容校验和重试指纹，不产生分享卡。
 type ImageJobComplete struct {
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	BrushHints *[]CreativeBrushHint `json:"brush_hints,omitempty"`
 
-	// BrushPartial 有笔触无法完整转为手绘设置，或已超过 16 组。
+	// BrushPartial 旧版绘画页面的分组省略标记。
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	BrushPartial *bool `json:"brush_partial,omitempty"`
 	Error        *struct {
 		Code string `json:"code"`

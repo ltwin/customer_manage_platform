@@ -14,6 +14,7 @@ type BrushHint = components['schemas']['CreativeBrushHint']
 export type ImageSource = {
   hint?: BrushHint
   takeBrush?: (hint: BrushHint) => boolean
+  BrushPreview?: import('react').ComponentType<{ hint: BrushHint }>
   waitForTrial?: (targets: string[], signal: AbortSignal) => Promise<void>
   label: string
   selectionKey: string

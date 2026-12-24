@@ -26,6 +26,7 @@ type PageFailure struct {
 	Message string      `json:"message"`
 }
 type PageCompletion struct {
+	// Legacy input only. The original envelope remains part of the retry key.
 	BrushHints   []BrushHint `json:"brush_hints,omitempty"`
 	BrushPartial bool        `json:"brush_partial,omitempty"`
 	PageLease
@@ -139,14 +140,8 @@ func (u TileUploads) InspectPageAttempt(ctx context.Context, scope store.Account
 		if e = a.check(ctx, tx); e != nil {
 			return e
 		}
-		if !c.hintsAllowed(j) {
-			// Keep the fingerprint of the original envelope, but never let a
-			// well-formed, incompatible picker projection discard a drawing.
-			// Malformed hints and hints on unrelated jobs are still invalid.
-			a.input.BrushHints, a.input.BrushPartial = nil, true
-			if !a.input.hintsAllowed(j) {
-				return creativeops.ErrValidation
-			}
+		if !c.legacyHintsAllowed(j) {
+			return creativeops.ErrValidation
 		}
 		if (j.Kind != "edit_image_doc" && j.Kind != "paint_image") || c.Error != nil {
 			return nil
@@ -282,18 +277,6 @@ func (a *PageAttempt) CompleteInTx(ctx context.Context, tx store.TxAccountScope)
 	var obj map[string]json.RawMessage
 	if json.Unmarshal(data, &obj) != nil || obj == nil {
 		return PageReceipt{}, creativeops.ErrValidation
-	}
-	// Keep display metadata outside candidate pixels, history and source definitions.
-	if state == "succeeded" && (obj["written_revision"] != nil || obj["trial_id"] != nil) {
-		if a.input.BrushHints != nil {
-			obj["brush_hints"], err = json.Marshal(a.input.BrushHints)
-			if err != nil {
-				return PageReceipt{}, err
-			}
-		}
-		if a.input.BrushPartial {
-			obj["brush_partial"] = json.RawMessage("true")
-		}
 	}
 	obj["state"], err = json.Marshal(state)
 	if err != nil {

@@ -1,5 +1,5 @@
 import { watchPainting, paintProgressText, type PaintProgress } from '../../creative-image/host/paintProgress.ts'
-import { BrushPicker } from './BrushPicker.tsx'
+import { SharedBrushCard } from './SharedBrushCard.tsx'
 import { ImagePlanCard, ImageRunLink, type ImageRunControl } from './AgentImage.tsx'
 import { memo, useContext, useEffect, useState, type ReactNode } from 'react'
 import {
@@ -18,7 +18,7 @@ import {
   blockTask,
   imageDecisionPlan,
   imageTrials,
-  paintedBrushes,
+  sharedBrushes,
   imageWriteBlock,
   layout,
   newerTask,
@@ -663,9 +663,11 @@ export function RunTurn({ runID, imageRunControl }: { runID: string; imageRunCon
           ))}
         </div>
       )}
-      {imageRunControl?.composer && !taskReadOnly && <BrushPicker
-        {...paintedBrushes(view.blocks, runID, imageRunControl.documentID)}
-        take={hint => imageRunControl.composer?.getState().editor?.takeBrush?.(hint)} />}
+      {!view.outdated && account && !taskReadOnly && imageRunControl?.composer && view.blocks.map(block => {
+        const brushes = sharedBrushes(block, runID, imageRunControl.documentID)
+        return brushes && <SharedBrushCard key={block.id} account={account} brushes={brushes}
+          documentID={imageRunControl.documentID} composer={imageRunControl.composer!} />
+      })}
       {imageRunControl && imageWrites.length > 0 &&
         <ImageRunLink runID={runID} active={imageWrites.some(b => b.state === 'running' || blockTask(b)?.state === 'running')}
           onRun={imageRunControl.onRun} />}

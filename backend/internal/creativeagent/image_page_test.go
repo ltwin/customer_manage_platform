@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -370,7 +371,8 @@ func legacyImageRegistry(s *Service) func() {
 
 func testImageRegistry(s *Service, env creativeimagedoc.BrushEnvironment) func() {
 	current := s.definitions
-	s.definitions = append([]agentToolDefinition(nil), current...)
+	// These runtimes also predate explicit brush sharing.
+	s.definitions = slices.DeleteFunc(slices.Clone(current), func(d agentToolDefinition) bool { return d.entry.Key == shareBrushTool })
 	for i, d := range s.definitions {
 		if d.entry.Key == editImageDocTool || d.entry.Key == paintImageTool || d.entry.Key == inspectImageTool {
 			s.definitions[i].bind = func(h *runtimeHandler) tool.InvokableTool {

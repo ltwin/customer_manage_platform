@@ -34,57 +34,73 @@ func (h *BrushHint) UnmarshalJSON(raw []byte) error {
 			return creativeops.ErrValidation
 		}
 	}
-	*h = BrushHint(v)
-	if !h.validTip() {
+	var settings map[string]json.RawMessage
+	if creativeops.Decode(v.Settings, &settings) != nil || brushTipIssue(settings, v.Dynamics) != "" {
 		return creativeops.ErrValidation
 	}
+	*h = BrushHint(v)
 	return nil
 }
 
-func (h BrushHint) validTip() bool {
-	var fields map[string]json.RawMessage
-	if decodeFields(h.Settings, &fields) != nil {
-		return false
-	}
+// Validate both directions with the same controls. Only report known
+// field names to the caller, never copy an unknown key into a diagnostic.
+func brushTipIssue(fields map[string]json.RawMessage, dynamics json.RawMessage) string {
 	required := []string{"size", "spacing", "hardness", "opacity", "flow", "smoothing", "pressureSize", "pressureOpacity"}
 	for _, key := range required {
-		if !brushSetting(key, fields[key]) {
-			return false
+		if string(fields[key]) == "null" || !brushSetting(key, fields[key]) {
+			return ".settings." + key
 		}
 	}
 	for k, v := range fields {
 		if k == "preset" || slices.Contains(required, k) {
 			continue
 		}
-		if !isShapeSetting(k) || !validShapeSetting(k, v) {
-			return false
+		if !isShapeSetting(k) {
+			return ".settings"
+		}
+		if !validShapeSetting(k, v) {
+			return ".settings." + k
 		}
 	}
 	var tip map[string]json.RawMessage
-	if json.Unmarshal(fields["preset"], &tip) != nil || len(tip) != 2 || tip["id"] == nil || tip["version"] == nil {
-		return false
+	preset := fields["preset"]
+	if json.Unmarshal(preset, &tip) != nil || len(tip) != 2 || tip["id"] == nil || tip["version"] == nil {
+		return ".settings.preset"
 	}
-	if brushPreset(fields["preset"], 1) {
-		return h.Dynamics == nil && (fields["aspect"] == nil || unitAspect(fields["aspect"]))
+	if brushPreset(preset, 1) {
+		if dynamics != nil || (fields["aspect"] != nil && !unitAspect(fields["aspect"])) {
+			return ".settings.preset"
+		}
+		return ""
 	}
-	if !brushPreset(fields["preset"], 2) {
-		return false
+	if !brushPreset(preset, 2) {
+		return ".settings.preset"
 	}
-	if h.Dynamics == nil {
-		return true
+	if dynamics == nil {
+		return ""
 	}
-	var limits pageBrushLimits
-	var d map[string]float64
-	if json.Unmarshal(h.Settings, &limits) != nil || decodeFields(h.Dynamics, &d) != nil || len(d) == 0 {
-		return false
+	var size int
+	if json.Unmarshal(fields["size"], &size) != nil {
+		return ".settings.size"
 	}
-	for key, value := range d {
-		if value < 0 || value > 2*MaxBrushDiameter || key == "min_width_px" && value > float64(limits.Size) ||
-			(key != "min_width_px" && key != "start_px" && key != "end_px") {
-			return false
+	return brushTaperIssue(dynamics, size)
+}
+
+func brushTaperIssue(raw json.RawMessage, size int) string {
+	var d map[string]json.RawMessage
+	if creativeops.Decode(raw, &d) != nil || len(d) == 0 {
+		return ".dynamics"
+	}
+	for key, v := range d {
+		if key != "min_width_px" && key != "start_px" && key != "end_px" {
+			return ".dynamics"
+		}
+		var n float64
+		if string(v) == "null" || json.Unmarshal(v, &n) != nil || n < 0 || n > 2*MaxBrushDiameter || key == "min_width_px" && n > float64(size) {
+			return ".dynamics." + key
 		}
 	}
-	return true
+	return ""
 }
 
 func unitAspect(raw json.RawMessage) bool {
@@ -92,6 +108,47 @@ func unitAspect(raw json.RawMessage) bool {
 	return json.Unmarshal(raw, &n) == nil && n == 1
 }
 
+// SuggestBrush supplies defaults only for explicitly shared suggestions.
+// An inbound user brush still has to be a complete, frozen snapshot.
+func SuggestBrush(fields map[string]json.RawMessage) (BrushHint, string) {
+	h := BrushHint{Tool: "brush", Dynamics: fields["dynamics"]}
+	if v := fields["tool"]; v != nil && (string(v) == "null" || json.Unmarshal(v, &h.Tool) != nil || h.Tool != "brush" && h.Tool != "erase") {
+		return h, ".tool"
+	}
+	if v := fields["color"]; v != nil && (h.Tool != "brush" || json.Unmarshal(v, &h.Color) != nil || !mattePattern.MatchString(h.Color)) {
+		return h, ".color"
+	}
+	settings := map[string]json.RawMessage{
+		"preset":  json.RawMessage(`{"id":"round-hard","version":2}`),
+		"spacing": json.RawMessage("25"), "flow": json.RawMessage("100"),
+		"opacity": json.RawMessage("100"), "smoothing": json.RawMessage("0"),
+		"pressureSize": json.RawMessage("false"), "pressureOpacity": json.RawMessage("false"),
+	}
+	if creativeops.Decode(fields["settings"], &settings) != nil {
+		return h, ".settings"
+	}
+	if settings["hardness"] == nil {
+		var p struct{ ID string }
+		if json.Unmarshal(settings["preset"], &p) != nil {
+			return h, ".settings.preset"
+		}
+		settings["hardness"] = json.RawMessage("100")
+		if p.ID == "round-soft" {
+			settings["hardness"] = json.RawMessage("0")
+		}
+	}
+	if issue := brushTipIssue(settings, h.Dynamics); issue != "" {
+		return h, issue
+	}
+	h.Settings, _ = json.Marshal(settings)
+	if raw, err := json.Marshal(h); err != nil || len(raw) > 2048 {
+		return h, ".settings"
+	}
+	return h, ""
+}
+
+// Only pre-share clients still send a palette. Validate their original
+// envelope and fingerprint for idempotent completion, never publish it.
 func (c PageCompletion) validHints() bool {
 	if c.BrushHints == nil && !c.BrushPartial {
 		return true
@@ -115,23 +172,15 @@ func (c PageCompletion) validHints() bool {
 	return true
 }
 
-func (c PageCompletion) hintsAllowed(j *pageJob) bool {
+// Old clients may report a partial or mismatched set. It never reaches
+// the document, the task result or the artist's picker. Still require a
+// genuine paint job, as before.
+func (c PageCompletion) legacyHintsAllowed(j *pageJob) bool {
 	if c.BrushHints == nil && !c.BrushPartial {
 		return true
 	}
-	// The interpreter comes from the frozen plan, including source replays.
-	// PageRequest.Brush is restored later, when the arguments are read.
-	program := func() bool {
-		env, ok := brushEnvironment(j.BrushFeatures)
-		return ok && !slices.ContainsFunc(c.BrushHints, func(h BrushHint) bool {
-			if h.Tool == "brush" {
-				return false
-			}
-			return env != ContourBrush || h.Tool != "erase" || h.Color != ""
-		})
-	}
 	if j.Kind == "paint_image" {
-		return program()
+		return true
 	}
 	if j.Kind != "edit_image_doc" || j.Decision != "" {
 		return false
@@ -144,22 +193,12 @@ func (c PageCompletion) hintsAllowed(j *pageJob) bool {
 		return false
 	}
 	if len(plan.Repaint) > 0 {
-		return program()
+		return true
 	}
-	count := map[string]int{}
 	for _, op := range plan.Operations {
 		if op.Op == "brush" || op.Op == "erase" {
-			count[op.Op]++
+			return true
 		}
 	}
-	if len(count) == 0 {
-		return false
-	}
-	for _, h := range c.BrushHints {
-		count[h.Tool]--
-		if count[h.Tool] < 0 {
-			return false
-		}
-	}
-	return true
+	return false
 }

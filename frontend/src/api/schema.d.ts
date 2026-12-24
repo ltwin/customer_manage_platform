@@ -5007,6 +5007,13 @@ export interface components {
             };
             color?: string;
         };
+        /** @description 助手主动分享的手绘建议。取用和保存由创作者决定，不代表已绘制或已采用。 */
+        CreativeSharedBrush: {
+            name: string;
+            brush: components["schemas"]["CreativeBrushHint"];
+            /** @description 参考像素或程序效果配出的近似设置。 */
+            approximate?: boolean;
+        };
         /** @description 一次运行的创建输入。conversation_id 由服务端从路径注入，客户端不传； 指令本身原样引用上面冻结的提交协议，不把它的字段抄第二遍。 外发按账号当前有效的同意核对，客户端不传授权；没有有效同意时返回 403 creative_egress_required 或 409 creative_egress_revoked。 */
         CreativeAgentRunPayload: {
             instruction: components["schemas"]["CreativeAgentInstruction"];
@@ -5245,6 +5252,8 @@ export interface components {
             error_code?: string;
             task?: components["schemas"]["CreativeAgentToolTask"];
             document_id?: string;
+            /** @description 仅 share_brush 成功步骤携带，用于发起运行的图像文档。设置已经过服务端校验和补全。 */
+            shared_brushes?: components["schemas"]["CreativeSharedBrush"][];
             /**
              * @description 试画动作类别，成功与否看当前工具步骤及执行回执
              * @enum {string}
@@ -8861,10 +8870,14 @@ export interface components {
             /** Format: date-time */
             lease_until: string;
         };
-        /** @description 仅提供 result 或 error 其一，重试须使用同一代次和相同内容。画擦或绘画成功时可附宿主核定的分组用笔，仅作回执展示。 */
+        /** @description 仅提供 result 或 error 其一，重试须使用同一代次和相同内容。新页面不收集或发送笔刷目录。旧页面的笔刷字段只用于兼容校验和重试指纹，不产生分享卡。 */
         ImageJobComplete: {
+            /** @deprecated */
             brush_hints?: components["schemas"]["CreativeBrushHint"][];
-            /** @description 有笔触无法完整转为手绘设置，或已超过 16 组。 */
+            /**
+             * @deprecated
+             * @description 旧版绘画页面的分组省略标记。
+             */
             brush_partial?: boolean;
             session_id: string;
             /** Format: int64 */

@@ -62,10 +62,7 @@ export async function executeLease(job: ImageJob, session: string, io: JobIO, pa
     signal.throwIfAborted()
     let body: Completion
     try {
-      const { brush_hints, brush_partial, ...result } = await io.execute(job, signal)
-      body = { ...lease, result,
-        ...(Array.isArray(brush_hints) && { brush_hints }),
-        ...(brush_partial === true && { brush_partial }) }
+      body = { ...lease, result: await io.execute(job, signal) }
     } catch (err) {
       signal.throwIfAborted()
       const error = err instanceof PaintFailure

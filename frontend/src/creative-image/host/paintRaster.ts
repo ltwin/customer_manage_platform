@@ -15,7 +15,6 @@ import { check } from './input.ts'
 import type { paintFaces } from './paintProgress.ts'
 
 export type PaintSurface = {
-  used?: import('../state/borrow.ts').UsedBrushes
   session: Parameters<typeof paintFace>[0]['session']
   device: GPUDevice
   gpu: ImageCompositor
@@ -94,7 +93,6 @@ function plan(r: PaintSurface, op: PaintOp, mask: boolean, lockAlpha: boolean): 
   }
   const options: BrushOptions = { tool: op.op === 'erase' ? 'eraser' : 'brush', settings,
     color: op.op === 'stroke' ? hex(op.color) : '#ffffff', mask, lockAlpha: op.op !== 'soften' && lockAlpha }
-  if (op.op !== 'soften') r.used?.record(options)
   const points = op.points.map(([x, y, pressure = 1]) => ({ x, y, pressure }))
   return {
     bounds: strokeBounds(points, maxBrushWidth(settings)),

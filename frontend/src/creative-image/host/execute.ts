@@ -20,12 +20,10 @@ import { stagePreview } from './preview.ts'
 import { toCompositorScene } from '../engine/renderEdits.ts'
 import { deliver } from './delivery.ts'
 import { edit, transform } from './edit.ts'
-import { UsedBrushes } from '../state/borrow.ts'
 import type { ShowPaintProgress } from './paintProgress.ts'
 
 export type Render = {
   onProgress?: ShowPaintProgress
-  used: UsedBrushes
   account: string
   canvas: string
   state: ImageState
@@ -181,11 +179,10 @@ export async function executeJob(account: string, canvas: string, job: ImageJob,
         return new Map(tickets.map(i => [i.tile_id, i.url]))
       } })
     const session = stage(manifests, rasterPublisher(account, job.document_id, pool), signal, ready, gpu)
-    const used = new UsedBrushes()
-    const render: Render = { onProgress, used, account, canvas, job, state, session, gpu, device, pool, signal, ready }
+    const render: Render = { onProgress, account, canvas, job, state, session, gpu, device, pool, signal, ready }
     const result = await run(render)
     await ready()
-    return { ...result, ...used.receipt() }
+    return result
   } finally {
     off()
     gpu?.dispose()

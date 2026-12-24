@@ -33,10 +33,18 @@ export function isBrushHint(value: unknown): value is BrushHint {
     Object.entries(d).every(([k, v]) => finite(v, 0, k === 'min_width_px' ? Number(s.size) : 10000))
 }
 
-export function brushName(hint: BrushHint) {
+export type SharedBrush = components['schemas']['CreativeSharedBrush']
+
+export function isSharedBrush(value: unknown): value is SharedBrush {
+  return record(value, ['name', 'brush', 'approximate']) && typeof value.name === 'string' &&
+    value.name.trim().length > 0 && Array.from(value.name).length <= 48 && !/\p{Cc}/u.test(value.name) &&
+    (value.approximate === undefined || typeof value.approximate === 'boolean') && isBrushHint(value.brush)
+}
+
+export function brushName(hint: BrushHint, showColor = true) {
   const s = hint.settings
   return [hint.tool === 'erase' ? '橡皮' : (s.aspect ?? 1) < 1 ? '扁笔' : s.preset.id === 'round-soft' ? '柔边圆' : '硬边圆',
-    s.size + ' px', hint.dynamics && '收锋', s.pressureSize && '压感', hint.color].filter(Boolean).join(' · ')
+    s.size + ' px', hint.dynamics && '收锋', s.pressureSize && '压感', showColor && hint.color].filter(Boolean).join(' · ')
 }
 
 export function withBrushColor(hint: BrushHint, color?: string): BrushHint {

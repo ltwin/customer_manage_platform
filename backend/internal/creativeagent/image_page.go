@@ -87,8 +87,8 @@ func (imagePageSource) settle(ctx context.Context, tx store.TxAccountScope, t to
 	return imageOutcome(r, recheck), nil
 }
 
-// These groups are for the artist's brush picker. Never replay a palette
-// into every model turn, including background notices and parked retries.
+// Older task rows may still contain a palette. Never replay that legacy
+// metadata into model turns, background notices or parked retries.
 func modelImageResult(raw json.RawMessage) json.RawMessage {
 	if !bytes.Contains(raw, []byte(`"brush_`)) {
 		return raw

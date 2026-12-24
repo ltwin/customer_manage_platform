@@ -1,3 +1,4 @@
+import { SharedTipPreview } from './TipPreview.tsx'
 import { useLayoutEffect, useMemo, type RefObject } from 'react'
 import { confirmedImageContext, refreshQueuedImage, type ImageComposer } from '../../creative-canvas/editor/imageComposer.ts'
 import { waitForTrialInputs } from '../state/session.ts'
@@ -34,7 +35,7 @@ export function useImageComposer(
     const names = ids.length > 1 ? new Map(state.layers.map(l => [l.id, l.name])) : undefined
     const title = base.title || '未命名图像文档'
     composer.setState({ editor: {
-      hint: brush.hint, takeBrush: brush.takeBrush,
+      hint: brush.hint, takeBrush: brush.takeBrush, BrushPreview: SharedTipPreview,
       waitForTrial: (targets, signal) => waitForTrialInputs(account, document, targets, signal),
       pixelKey,
       materialKey: choices.length && base.image_materials_enabled ? JSON.stringify(choices) : undefined,

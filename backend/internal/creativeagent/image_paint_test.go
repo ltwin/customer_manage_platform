@@ -60,7 +60,7 @@ func testImagePagePaint(t *testing.T, features ...string) {
 		if err != nil || r.State != "succeeded" || imageRevision(t, f, doc) != 3 {
 			t.Fatal(err, r.State, string(r.Result))
 		}
-		if len(features) == 0 && (!strings.Contains(string(r.Result), "brush_partial") || strings.Contains(string(r.Result), "brush_hints")) {
+		if strings.Contains(string(r.Result), "brush_partial") || strings.Contains(string(r.Result), "brush_hints") {
 			t.Fatal("incompatible eraser was exposed", string(r.Result))
 		}
 		var v struct {

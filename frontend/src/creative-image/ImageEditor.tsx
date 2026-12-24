@@ -5515,7 +5515,7 @@ export default function ImageEditor({
           <button type="button" className="btn is-compact" aria-label="放弃试画" disabled={!!sessionSnap?.pendingStrokes && !trial.failed} onClick={() => trialAction('discard')}>放弃</button>
           <span className="cc-image-sep" aria-hidden="true" />
         </>}
-        {brush.enabled && <BrushOptions brush={brush} parameterTarget={parameterTarget}
+        {brush.enabled && <BrushOptions brush={brush} account={account} parameterTarget={parameterTarget}
           share={composer && onToggleAgent ? () => {
             setPanelOrder(order => promoteImagePanel(order, 'agent'))
             composer.setState({ shareBrush: true })
@@ -6318,7 +6318,7 @@ export default function ImageEditor({
       {paint.dialog&&<FillDialog settings={paint.settings} onClose={paint.close} onFill={paint.fill}/>}
       {repaintTarget && repaintTarget.doc.id === documentID && sessionRef.current && compositorRef.current &&
         gpuRef.current?.device && poolRef.current && (
-          <RepaintDialog {...repaintTarget} takeBrush={brush.takeBrush} session={sessionRef.current} gpu={compositorRef.current}
+          <RepaintDialog {...repaintTarget} session={sessionRef.current} gpu={compositorRef.current}
             pool={poolRef.current} device={gpuRef.current.device}
             ready={reviewReady && sessionSnap?.base?.revision === repaintTarget.doc.revision}
             close={() => setRepaintTarget(null)} />

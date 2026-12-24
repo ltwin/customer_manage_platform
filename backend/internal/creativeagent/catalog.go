@@ -297,6 +297,8 @@ func (s *Service) modelsSupportSkill(required []string) (bool, string) {
 // Skill dependencies and external tool descriptions keep their original shape.
 func toolDomain(name string) string {
 	switch name {
+	case shareBrushTool:
+		return "image"
 	case searchSkillsTool, loadSkillTool, readSkillTool:
 		return "skill"
 	case readHistoryTool, readResultTool, updatePlanTool:
@@ -326,6 +328,7 @@ var discoveryAliases = map[string]string{
 	conversationAssetsTool: "会话素材 对话图片",
 	readCanvasTool:         "查看节点 画布结构 连接",
 	editCanvasTool:         "放到画布 修改节点 连线 置入",
+	shareBrushTool:         "借笔 接笔 分享画笔 笔刷 预设 取用 给我一支 橡皮 brush preset",
 	paintImageTool:         "修发丝 头发 绘画 手绘 擦除 橡皮 笔刷 蒙版 retouch brush",
 	editImageDocTool:       "图层 调色 蒙版 混合模式 调整层",
 	inspectImageTool:       "局部 放大 回看 取色 吸管 细节 zoom",

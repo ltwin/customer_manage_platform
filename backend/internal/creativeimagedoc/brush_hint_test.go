@@ -28,16 +28,20 @@ func TestBrushHintWire(t *testing.T) {
 	j := &pageJob{PageRequest: PageRequest{Kind: "edit_image_doc"}}
 	j.Input = json.RawMessage(`{"operations":[{"op":"brush"}]}`)
 	c := PageCompletion{BrushHints: []BrushHint{h}}
-	if !c.validHints() || !c.hintsAllowed(j) {
+	if !c.validHints() || !c.legacyHintsAllowed(j) {
 		t.Fatal("valid tip")
 	}
 	c.BrushHints = append(c.BrushHints, h)
-	if c.validHints() || c.hintsAllowed(j) {
+	if c.validHints() {
 		t.Fatal("duplicate accepted")
 	}
 	c.BrushHints = c.BrushHints[:1]
+	j.Input = json.RawMessage(`{"operations":[{"op":"sample"}]}`)
+	if c.legacyHintsAllowed(j) {
+		t.Fatal("sampling cannot offer a brush")
+	}
 	j.Kind = "inspect_image"
-	if c.hintsAllowed(j) {
+	if c.legacyHintsAllowed(j) {
 		t.Fatal("inspection is not painting")
 	}
 }
@@ -49,7 +53,7 @@ func TestBrushModuleFeedback(t *testing.T) {
 	}
 }
 
-func TestProgramBrushHintsFollowFrozenCapabilities(t *testing.T) {
+func TestLegacyBrushHintsOnlyAcceptedOnPaint(t *testing.T) {
 	var brush BrushHint
 	if err := json.Unmarshal([]byte(fixedHint), &brush); err != nil {
 		t.Fatal(err)
@@ -64,16 +68,40 @@ func TestProgramBrushHintsFollowFrozenCapabilities(t *testing.T) {
 		j := &pageJob{PageRequest: PageRequest{Kind: kind}, frozenPage: frozenPage{PagePlan: PagePlan{
 			Input: json.RawMessage(`{"repaint":{"mode":"group"}}`), BrushFeatures: ContourBrush.features(),
 		}}}
-		if !c.hintsAllowed(j) {
+		if !c.legacyHintsAllowed(j) {
 			t.Fatal("valid contour erase refused", kind)
 		}
 		j.BrushFeatures = StudioBrush.features()
-		if c.hintsAllowed(j) {
-			t.Fatal("old program advertised erase", kind)
+		if !c.legacyHintsAllowed(j) {
+			t.Fatal("a discarded legacy palette must not block old paint", kind)
 		}
 	}
 	eraser.Color = "#ffffff"
 	if (PageCompletion{BrushHints: []BrushHint{eraser}}).validHints() {
 		t.Fatal("colored eraser")
+	}
+}
+
+func TestSuggestBrushUsesTransferContract(t *testing.T) {
+	for _, tc := range []struct {
+		in       string
+		hardness int
+	}{
+		{`{"size":1}`, 100},
+		{`{"preset":{"id":"round-soft","version":2},"size":8}`, 0},
+		{`{"preset":{"id":"round-soft","version":1},"size":8,"hardness":44}`, 44},
+	} {
+		tip, field := SuggestBrush(map[string]json.RawMessage{"settings": json.RawMessage(tc.in)})
+		if field != "" {
+			t.Fatal(field)
+		}
+		var data struct{ Hardness, Flow, Spacing, Opacity int }
+		if json.Unmarshal(tip.Settings, &data) != nil || data.Hardness != tc.hardness || data.Spacing != 25 || data.Opacity != 100 || data.Flow != 100 {
+			t.Fatal(string(tip.Settings))
+		}
+		raw, err := json.Marshal(tip)
+		if err != nil || json.Unmarshal(raw, new(BrushHint)) != nil {
+			t.Fatal("incompatible with next message", err)
+		}
 	}
 }

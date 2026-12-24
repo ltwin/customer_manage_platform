@@ -268,12 +268,10 @@ try {
     if(pixel(erased,30)[3]!==0 || pixel(erased,30,35)[3]!==255)throw Error('wrong eraser shape')
     // B07: two selected strands cross a later, opaque hand-drawn highlight.
     // Keep the adjacent strand untouched. Split the erasure around the crossing.
-    const {UsedBrushes,borrowTip}=await import('/src/creative-image/state/borrow.ts')
+    const {borrowTip,currentBrush}=await import('/src/creative-image/state/borrow.ts')
     const {withBrushColor}=await import('/src/creative-canvas/editor/brushHints.ts')
     const strands=[22.5,27.5,32.5].map(y=>step([[4.5,y],[59.5,y]],options(1)))
-    const receipt=new UsedBrushes()
-    for(const s of strands)receipt.record(s.options)
-    const [pen]=receipt.receipt().brush_hints
+    const pen=currentBrush('brush',options(1).settings,'#44CCFF')
     const pick=borrowTip(withBrushColor(pen))
     const highlight=step([[32.5,16],[32.5,38]],{...options(1),settings:pick.tip,color:'#fff8c4'})
     const manual=await batch([highlight],{...tile(),pixels:await batch(strands)})

@@ -91,6 +91,18 @@ func newRunCheckpoint(h *runtimeHandler) (*runCheckpoint, error) {
 // whether background execution or image tools were available at all.
 func (c *runCheckpoint) matchOlderRegistry(want string) error {
 	h := c.runtime
+	// Restoring an earlier run must not expose a new tool or its hint.
+	if h.focus.brushDocument != "" {
+		h.focus.brushDocument = ""
+		got, err := registryDigest(h)
+		if err != nil {
+			return err
+		}
+		if got == want {
+			c.registryDigest = got
+			return nil
+		}
+	}
 	// Match by the stored tool digest. Never infer the environment from
 	// module text or from the capabilities of a newly connected page.
 	if h.service.imagePages != nil {
@@ -245,6 +257,9 @@ func registryDigest(h *runtimeHandler) (string, error) {
 		return "", err
 	}
 	entries := h.service.registeredTools()
+	if !h.allowed(shareBrushTool) {
+		entries = slices.DeleteFunc(entries, func(t ToolEntry) bool { return t.Key == shareBrushTool })
+	}
 	if !h.selectionTools() {
 		entries = slices.DeleteFunc(entries, func(t ToolEntry) bool { return t.Key == getImageSelectionTool })
 	}

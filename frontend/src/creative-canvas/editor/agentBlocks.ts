@@ -1,4 +1,4 @@
-import { isBrushHint, type BrushHint } from './brushHints.ts'
+import { isSharedBrush, type SharedBrush } from './brushHints.ts'
 import type { components } from '../../api/schema'
 import type { ContextUsage } from './agentContext.ts'
 import { runLabels, type AgentRun } from './agentState.ts'
@@ -312,24 +312,17 @@ export function imageDecisionPlan(block: AgentBlock, runID: string, finished = f
   return { documentID: text(payload.document_id), plan }
 }
 
-// Only the server's matching successful task may offer settings. Ignore
-// prose, proposed tool arguments, failed jobs and other document tabs.
-export function paintedBrushes(blocks: readonly AgentBlock[], run: string, document: string) {
-  const tips = new Map<string, BrushHint>()
-  let partial = false
-  for (const b of blocks) {
-    if (b.hidden || b.run_id !== run || b.type !== 'tool') continue
-    const task = blockTask(b)
-    const r = task?.result
-    if (!r || task.state !== 'succeeded' || task.tool_key !== b.payload.tool_key ||
-        !['paint_image', 'edit_image_doc'].includes(task.tool_key) ||
-        task.tool_step_id !== b.payload.step_id || r.document_id !== document ||
-        (b.payload.document_id && b.payload.document_id !== document) ||
-        (!/^\d+$/.test(text(r.written_revision)) && !(b.payload.trial_action === 'draw' && /^trial_[a-f0-9-]{36}$/.test(text(r.trial_id))))) continue
-    partial ||= r.brush_partial === true
-    if (Array.isArray(r.brush_hints)) for (const hint of r.brush_hints.filter(isBrushHint)) tips.set(JSON.stringify(hint), hint)
-  }
-  return { hints: [...tips.values()], partial }
+// Only a successful share from the originating editor offers a brush.
+// Paint receipts (including legacy palettes), tool arguments and prose never do.
+export function sharedBrushes(block: AgentBlock, run: string, document: string): SharedBrush[] | undefined {
+  if (block.hidden || block.type !== 'tool' || !renderable(block) || block.run_id !== run ||
+      block.state !== 'succeeded' || !document) return
+  const p = block.payload as ToolPayload
+  if (p.tool_key !== 'share_brush' || !text(p.step_id) || p.detail_ref !== p.step_id ||
+      p.document_id !== document || p.error_code || p.task) return
+  const brushes = p.shared_brushes
+  if (Array.isArray(brushes) && brushes.length > 0 && brushes.length <= 8 && brushes.every(isSharedBrush))
+    return brushes
 }
 
 export type ImageTrial = {

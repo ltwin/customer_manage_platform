@@ -77,7 +77,7 @@ func TestBrushArtworkSample(t *testing.T) {
 		guard.editor = editor
 	} else {
 		// A frozen, explicit pen must survive the real checkpoint and the
-		// brush picker groups must not echo into that same model request.
+		// completed artwork must not add an automatic palette to the reply.
 		payload["image_context"].(map[string]any)["brush_hint"] = json.RawMessage(`{"tool":"brush","settings":{"preset":{"id":"round-hard","version":2},"size":39,"hardness":100,"spacing":25,"flow":100,"opacity":100,"smoothing":0,"pressureSize":false,"pressureOpacity":false},"dynamics":{"end_px":80},"color":"#356588"}`)
 		rehearseBrushArtwork(t, x, version, editor)
 	}
@@ -119,14 +119,14 @@ func TestBrushArtworkSample(t *testing.T) {
 	layers := trialLayers(t, x)
 	t.Logf("state=%s code=%s layers=%d reviewed=%t skill=%d", run.State, run.ErrorCode, len(layers), editor.sent, x.count("creative_run_skills", "run_id=$1 AND skill_version_id=$2 AND activated_at IS NOT NULL", run.ID, version))
 	if !live {
-		checkSampleBrushGroups(t, x, run.ID)
+		checkSampleWithoutPalette(t, x, run.ID)
 	}
 	if run.State != RunSucceeded || len(layers) < 3 || !editor.sent || imageRevision(t, x.fixture, x.doc) != 5 {
 		t.Fatal("missing completion, independent layers or delivered composite")
 	}
 }
 
-func checkSampleBrushGroups(t *testing.T, x *syntheticImage, run string) {
+func checkSampleWithoutPalette(t *testing.T, x *syntheticImage, run string) {
 	t.Helper()
 	snapshot, err := x.service.ReadRunSnapshot(t.Context(), x.alice, run)
 	checkLive(t, err)
@@ -140,12 +140,13 @@ func checkSampleBrushGroups(t *testing.T, x *syntheticImage, run string) {
 			continue
 		}
 		var r struct {
-			Hints    []img.BrushHint `json:"brush_hints"`
+			Hints    json.RawMessage `json:"brush_hints"`
+			Partial  json.RawMessage `json:"brush_partial"`
 			Document string          `json:"document_id"`
 		}
 		checkLive(t, json.Unmarshal(payload.Task.Result, &r))
-		if len(r.Hints) != 2 || r.Document != x.doc || payload.DocumentID != x.doc || payload.Task.ToolStepID != payload.StepID {
-			t.Fatal("mismatched picker groups")
+		if r.Hints != nil || r.Partial != nil || len(payload.SharedBrushes) != 0 || r.Document != x.doc || payload.DocumentID != x.doc || payload.Task.ToolStepID != payload.StepID {
+			t.Fatal("unexpected paint receipt or automatic palette")
 		}
 		return
 	}

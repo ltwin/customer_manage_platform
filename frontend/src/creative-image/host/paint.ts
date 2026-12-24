@@ -118,7 +118,6 @@ function planStroke(context: RunEditContext, r: Render, op: Input, budget?: Pain
   context.update(context.token, r.state, { tool, face: face(op.face), ids: [str(op.id)], brush,
     foreground: str(op.color ?? settings.foreground) })
   const plan = context.stroke(context.token, r.state, input, dynamics, selections)
-  r.used.record(plan.options)
   if (budget) {
     // Repeated points may disappear during smoothing, but count against the
     // original input limit. Charge actual expansion on the resulting curve.

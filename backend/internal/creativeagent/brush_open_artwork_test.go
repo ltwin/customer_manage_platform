@@ -164,8 +164,8 @@ func (s *openStudy) draw(t *testing.T, subject, brief string, cap int32) {
 	after := trialLayers(t, x)
 	hair := x.count("creative_agent_steps", "run_id=$1 AND kind='tool' AND tool_key=$2 AND state='succeeded' AND input->'Arguments'->>'path'='references/hair.md'", run.ID, readSkillTool)
 	t.Logf("%s state=%s error=%s layers=%d reviewed=%t newHairReads=%d", subject, run.State, run.ErrorCode, len(after), e.sent, hair)
-	if !s.live && subject == "lightning" && x.count("creative_agent_tool_tasks", `source_run_id=$1 AND tool_key='paint_image' AND result->'brush_hints' @> '[{"tool":"erase"}]'::jsonb`, run.ID) != 1 {
-		t.Error("program erase missing from accepted brush receipt")
+	if !s.live && x.count("creative_agent_tool_tasks", `source_run_id=$1 AND tool_key='paint_image' AND (result ? 'brush_hints' OR result ? 'brush_partial')`, run.ID) != 0 {
+		t.Error("program drawing should not collect a palette")
 	}
 	if subject == "hair" && hair == 0 {
 		t.Error("study did not load the requested resource")

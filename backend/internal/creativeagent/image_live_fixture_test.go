@@ -217,8 +217,6 @@ func (x *syntheticImage) paintSample(t *testing.T, faces map[string]browserFace)
 	var result struct {
 		Failure *img.PageFailure       `json:"failure,omitempty"`
 		Layers  []map[string]any       `json:"layers"`
-		Hints   []img.BrushHint        `json:"brush_hints,omitempty"`
-		Partial bool                   `json:"brush_partial,omitempty"`
 		Faces   map[string]browserFace `json:"faces,omitempty"`
 	}
 	checkLive(t, json.Unmarshal(out, &result))
@@ -274,7 +272,6 @@ func (x *syntheticImage) paintSample(t *testing.T, faces map[string]browserFace)
 	data, err := json.Marshal(map[string]any{"layers": result.Layers})
 	checkLive(t, err)
 	answer := pageAnswer(job, "qa", string(data))
-	answer.BrushHints, answer.BrushPartial = result.Hints, result.Partial
 	rec, err := x.service.CompleteImagePage(ctx, x.alice, x.uploads, job.ID, answer)
 	checkLive(t, err)
 	if rec.State != "succeeded" {
@@ -585,8 +582,6 @@ type brushBrowserResult struct {
 	Report json.RawMessage
 	Reply  struct {
 		Operations, Layers []map[string]any
-		Hints              []img.BrushHint `json:"brush_hints"`
-		Partial            bool            `json:"brush_partial"`
 	}
 	Manifests []img.ManifestInput
 	Blocks    map[string]struct {
@@ -628,7 +623,6 @@ func (r brushBrowserResult) publish(t *testing.T, x *syntheticImage, job *img.Cl
 	reply, err := json.Marshal(map[string]any{key: targets})
 	checkLive(t, err)
 	answer := pageAnswer(job, "brush", string(reply))
-	answer.BrushHints, answer.BrushPartial = r.Reply.Hints, r.Reply.Partial
 	return answer
 }
 
@@ -657,9 +651,6 @@ func checkStudioAdoption(t *testing.T, x *syntheticImage, claim img.PageClaim, f
 	}
 	x.wires = map[string][]byte{}
 	answer := result.publish(t, x, next, key, targets, 1)
-	if len(answer.BrushHints) != 1 || !bytes.Contains(answer.BrushHints[0].Settings, []byte(`"size":40`)) {
-		t.Fatal("missing rendered brush", answer.BrushHints)
-	}
 	for range 2 {
 		receipt, err := x.service.CompleteImagePage(ctx, x.alice, x.uploads, next.ID, answer)
 		checkLive(t, err)
@@ -670,8 +661,8 @@ func checkStudioAdoption(t *testing.T, x *syntheticImage, claim img.PageClaim, f
 	var taskResult, modelOutput []byte
 	checkLive(t, x.alice.QueryRow(ctx, "creative_agent_tool_tasks", "result", "source_id=$2", next.ID).Scan(&taskResult))
 	checkLive(t, x.alice.QueryRow(ctx, "creative_agent_steps", "output", "run_id=$2 AND tool_key=$3 AND state='succeeded'", run, next.Kind).Scan(&modelOutput))
-	if !bytes.Contains(taskResult, []byte("brush_hints")) || bytes.Contains(modelOutput, []byte("brush_hints")) {
-		t.Fatal("palette must be confined to the panel")
+	if bytes.Contains(taskResult, []byte("brush_hints")) || bytes.Contains(modelOutput, []byte("brush_hints")) {
+		t.Fatal("automatic palette in painting task or model output")
 	}
 	if imageRevision(t, x.fixture, x.doc) != 3 || x.count("creative_image_actions", "run_id=$1", run) != 1 {
 		t.Fatal("studio adopted more or less than once")

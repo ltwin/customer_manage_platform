@@ -197,6 +197,17 @@ try {
     }
     return ops
   }`})
+  // The same pen in 400 shades across four calls used to yield 64 entries.
+  // Keep every stroke and check actual pixels without returning any palette.
+  for (let batch=0;batch<4;batch++) {
+    add('shades-'+batch,'paint_image',{...fine,brush_features:studioFeatures,
+      code:`export default () => {
+        const ops=[]
+        for (let k=0;k<100;k++) ops.push({op:'stroke',brush:'hard',width_px:24,opacity:1,
+          color:0x5c8600+${batch}*256+k,points:[[12+k*6,16],[12+k*6,48]]})
+        return ops
+      }`})
+  }
   studioEdit('flat-direct',[outline])
   studioEdit('flat-context',[{...outline,settings:undefined}],[{op:'set_context',tool:'brush',brush:outline.settings}])
   studioPaint('flat-program',[ink])
@@ -452,19 +463,15 @@ try {
   assert.notDeepEqual(hashFor('curve-shift'),hashFor('curve-clip'))
   assert.ok(hashFor('liner').length>0)
   assert.deepEqual(hashFor('liner'),hashFor('liner-program'))
-  assert.equal(replies.liner.brush_partial,true)
-  assert.equal(replies.plume.brush_hints.length,3)
   assert.equal(hashFor('plume').length,2)
-  const borrowed = replies['flat-direct'].brush_hints
-  assert.equal(borrowed.length,1)
-  assert.deepEqual(borrowed,replies['flat-context'].brush_hints)
-  assert.deepEqual(borrowed,replies['flat-program'].brush_hints)
-  assert.equal(borrowed[0].settings.size,24)
-  assert.equal(borrowed[0].settings.angle_deg,61)
-  assert.equal(borrowed[0].dynamics.end_px,36)
-  assert.equal(replies['flat-color'].brush_partial,true)
-  assert.equal(replies['flat-color'].brush_hints[0].color,undefined)
-  assert.equal(replies['fine-bad-last'].brush_hints,undefined)
+  for (const [id,reply] of Object.entries(replies)) {
+    for (const field of ['brush_hints','brush_partial','shared_brushes']) {
+      assert.ok(!(field in reply) && !(field in (reply.result ?? {})),id + ' emitted ' + field)
+    }
+  }
+  const shades = [0,1,2,3].map(i=>hashFor('shades-'+i))
+  assert.ok(shades.every(files=>files.length===2))
+  assert.equal(new Set(shades.map(h=>JSON.stringify(h))).size,4)
   assert.equal(hashFor('flat-direct').length,2)
   assert.deepEqual(hashFor('flat-program'),hashFor('flat-direct'))
   assert.deepEqual(hashFor('flat-context'),hashFor('flat-direct'))
