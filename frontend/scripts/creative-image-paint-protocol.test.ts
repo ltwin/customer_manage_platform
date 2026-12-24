@@ -1,7 +1,7 @@
 import { defaultBrush } from '../src/creative-image/state/brush.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { PaintBudget } from '../src/creative-scene/sandbox/paintBudget.ts'
+import { PaintBudget, preparePasses, schedulePaint } from '../src/creative-scene/sandbox/paintBudget.ts'
 import { isCompileRequest, readSandboxMessage } from '../src/creative-scene/sandbox/protocol.ts'
 import {
   readPaintReply, validatePaintWork, validatePaintInput, validatePaintOutput, validatePaintRequest, PaintFailure,
@@ -368,10 +368,11 @@ test('Studio 跨层全量交付超出旧单批的长线和笔印，超出总量�
     return true
   })
   assert.throws(() => validatePaintOutput(Array(512).fill(line),input,2),{reason:'stamps',field:'ops[511]'})
-  // Expensive diagonals remain available inside the original envelope.
+  // Estimated GPU work is scheduled. The existing geometry limits still apply.
   const diagonal = {...fine,points:Array.from({length:33},(_,i)=>[i*128,i*67.5])}
   validatePaintOutput(Array(56).fill(diagonal),input,2)
-  assert.throws(() => validatePaintOutput(Array(300).fill(diagonal),input,2),{reason:'work'})
+  validatePaintOutput(Array(128).fill(diagonal),input,2)
+  assert.throws(() => validatePaintOutput(Array(300).fill(diagonal),input,2),{reason:'length'})
   const wide = { ...fine, width_px: 5000, points:[[128,128]] }
   const small = { ...input,width:256,height:256 }
   validatePaintOutput(Array(32).fill(wide),small,2)
@@ -439,4 +440,42 @@ test('局部柔化按预乘颜色混合，保留透明锁，跨块读邻域',asy
     const part=softenPixels(src.slice(ext.x*4,(ext.x+ext.width)*4),stencil,ext.width,8,false)
     assert.deepEqual(unpad(part,ext,tile),all.slice(x*4,(x+512)*4))
   }
+})
+
+test('4K 密集笔路即使旧估算超过 2^31 也保留全部细节，后段非有限坐标准确定位',()=>{
+  const input={width:4096,height:4096,brush_features:['fine-v1','studio-v1','contour-v1'] as const}
+  const ops=Array.from({length:1503},(_,j)=>({
+    op:'stroke',brush:'hard',width_px:j%2 ? 1.3 : 27,opacity:.8,color:0x322880,
+    points:Array.from({length:23},(_,i)=>[64+(j%12)*270+i*20,30+(j%9)*384+Math.sin(i*.095)*320]),
+    dynamics:{width:[[0,1],[.53,j%2?1.3:27],[.86,1],[1,0]],
+      colors:Array.from({length:15},(_,i)=>[i/14,0x333366+2048*i])}
+  }))
+  const verify=()=>validatePaintOutput({layers:[{...layer,ops}]},{...input,brush_features:[...input.brush_features]},2)
+  verify()
+  for(const x of [NaN,Infinity,-Infinity]){
+    ops[1398].points[0][0]=x
+    assert.throws(verify,{reason:'nonfinite',field:'layers[0].ops[1398].points[0]'})
+  }
+  ops[1398].points[0][0]=-1
+  assert.throws(verify,{reason:'coordinates',field:'layers[0].ops[1398].points[0]'})
+})
+
+test('调度按块剔除无交集段。重复扫过、端部和行程不变，拆分不重复计入访问上限',()=>{
+  const points=Array.from({length:33},(_,i)=>({x:10+i*15,y:10+i*15,pressure:1}))
+  const options={...defaultBrush('brush'),size:1,contour:true}
+  const source=preparePasses(points,options)
+  const original=source.flatMap(p=>p.segments)
+  const square={x:0,y:0,width:512,height:512}
+  const split=schedulePaint(source,square)
+  assert.equal(split.visits,1)
+  assert.ok(split.passes.length>1)
+  assert.deepEqual(split.passes.flat(),original)
+  assert.equal(schedulePaint(source,{...square,x:370,y:0,height:90}).visits,0)
+  const tail=schedulePaint(source,{...square,x:460})
+  assert.deepEqual(tail.passes.flat(),original.slice(-3))
+  const turn=preparePasses([{x:0,y:6,pressure:1},{x:510.2,y:6,pressure:1},{x:0,y:6,pressure:1}],
+    {...options,size:4})
+  assert.equal(schedulePaint(turn,{...square,x:512}).passes.flat().length,2)
+  const tiny=preparePasses(points.map(p=>({...p,x:p.x/20,y:p.y/20})),options)
+  assert.equal(schedulePaint(tiny,square).passes.length,1)
 })

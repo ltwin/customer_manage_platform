@@ -1,4 +1,4 @@
-import { FINE_SEGMENTS_PER_PASS, fineSegments, strokeColor, contourTip, usesContour, maxBrushWidth, type FineSegment, type BrushPoint, type BrushSettings, type BrushTool } from '../state/brush'
+import { FINE_SEGMENTS_PER_PASS, passWork, fineSegments, strokeColor, contourTip, usesContour, maxBrushWidth, type FineSegment, type BrushPoint, type BrushSettings, type BrushTool } from '../state/brush'
 import shader from './shaders/brush.wgsl?raw'
 
 type StrokeReadback = { pixels: Uint8Array; footprint: Uint32Array }
@@ -35,6 +35,10 @@ type Tile = Rect & {
   bind: GPUBindGroup
 }
 
+// Roughly two full 512px windows of work per queue drain. This controls
+// latency, never admission. A checkpoint does not terminate the stroke.
+const SLICE_WORK = 2 * 512 * 512 * FINE_SEGMENTS_PER_PASS
+const SLICE_PASSES = 32
 // Mirrors Input, Cursor and Stamps in brush.wgsl. The binding size determines
 // the stamp limit. Long segments resume at the next stamp in another dispatch.
 const MAX_POINTS = 4 * FINE_SEGMENTS_PER_PASS
@@ -50,6 +54,31 @@ const rowStride = (width: number) => Math.ceil(width / 64) * 256
 export function brushTileBytes(width: number, height: number, predicted = false, readback = false) {
   // Straight RGBA source and output, f32 accumulation and R8 selection.
   return REGION_BYTES + width * height * (predicted ? 17 : 13) + (readback ? rowStride(width) * height : 0)
+}
+
+function maxDabs(a: BrushPoint, b: BrushPoint, minStep: number) {
+  return 1 + Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) * 1.001 / minStep)
+}
+
+// A few distant points can expand to thousands of legacy dabs. Break
+// between input points only. The shader cursor still owns spacing and
+// interpolation, including the endpoint of a segment spanning dispatches.
+function* stampBlocks(points: readonly BrushPoint[], s: BrushSettings, tile: Rect) {
+  const step = s.pressureSize ? 1 : Math.max(1, s.size * s.spacing / 100)
+  for (let start = 0; start < points.length;) {
+    let end = start, capacity = 2
+    while (end < points.length && end - start < MAX_POINTS) {
+      const dabs = end ? maxDabs(points[end - 1], points[end], step) : 0
+      if (end > start && capacity + dabs > MAX_STAMPS) break
+      capacity += dabs
+      end++
+    }
+    const block = !start && end === points.length ? points : points.slice(start, end)
+    const region = targetRegion(tile, block, points[start - 1], s.size / 2 + 1)
+    const cost = region ? Math.ceil(capacity / 16) * Math.ceil(region.width / 8) * Math.ceil(region.height / 8) * 64 : 0
+    yield { block, cost, final: end === points.length }
+    start = end
+  }
 }
 
 export class BrushEngine {
@@ -89,25 +118,46 @@ export class BrushEngine {
     const stroke = this.start(steps[0].options)
     try {
       stroke.addTile('cell', tile)
+      let queued = 0, work = 0
+      const checkpoint = async () => {
+        if (queued) await this.device.queue.onSubmittedWorkDone()
+        queued = work = 0
+        await ready()
+      }
       for (const [i, step] of steps.entries()) {
-        if (i % 16 === 0) {
-          if (i) await this.device.queue.onSubmittedWorkDone()
-          await ready()
-        }
+        if (i % 16 === 0 || queued >= SLICE_PASSES || work >= SLICE_WORK) await checkpoint()
         if (i) stroke.next(step.options)
-        // A single dense stroke can span thousands of GPU dispatches.
-        // Yield *inside* it on existing pass/block boundaries. Keep the
-        // cursor, pigment and coverage live until the actual final pass.
-        const count = step.passes?.length ?? Math.ceil(step.points.length / MAX_POINTS)
-        const chunk = 32
-        for (let at = 0; at < count; at += chunk) {
-          if (at) {
-            await this.device.queue.onSubmittedWorkDone()
-            await ready()
+        const { passes, points } = step
+        if (passes) {
+          let start = 0
+          for (let j = 0; j < passes.length; j++) {
+            const cost = passWork(passes[j], tile)
+            if (queued && (queued >= SLICE_PASSES || work + cost > SLICE_WORK)) {
+              if (start < j) stroke.drawPrepared(passes.slice(start, j), false)
+              await checkpoint()
+              start = j
+            }
+            work += cost
+            queued++
           }
-          const final = at + chunk >= count
-          if (step.passes) stroke.drawPrepared(step.passes.slice(at, at + chunk), final)
-          else stroke.draw(count <= chunk ? step.points : step.points.slice(at * MAX_POINTS, (at + chunk) * MAX_POINTS), final)
+          stroke.drawPrepared(start ? passes.slice(start) : passes)
+        } else if (step.options.settings.preset?.version === 2) {
+          // Standalone fine calls without a prepared plan use the live
+          // brush path. Never feed their knots into the stamp scheduler.
+          const chunk = MAX_POINTS * SLICE_PASSES
+          for (let start = 0; start < points.length; start += chunk) {
+            if (start) await checkpoint()
+            const end = Math.min(points.length, start + chunk)
+            stroke.draw(start || end < points.length ? points.slice(start, end) : points, end === points.length)
+            queued += Math.ceil((end - start) / MAX_POINTS)
+          }
+        } else {
+          for (const { block, cost, final } of stampBlocks(points, step.options.settings, tile)) {
+            if (queued && (queued >= SLICE_PASSES || work + cost > SLICE_WORK)) await checkpoint()
+            stroke.draw(block, final)
+            work += cost
+            queued++
+          }
         }
       }
       return await stroke.read('cell')
@@ -544,7 +594,7 @@ export class BrushStroke {
         const p = block[i]!
         const prior = i === 0 ? previous : block[i - 1]
         if (![p.x, p.y, p.pressure].every(Number.isFinite)) throw new Error('笔迹采样无效')
-        if (prior) capacity += 1 + Math.ceil(Math.hypot(p.x - prior.x, p.y - prior.y) * 1.001 / minStep)
+        if (prior) capacity += maxDabs(prior, p, minStep)
         data.set([p.x, p.y, p.pressure], 16 + 4 * i)
       }
       if (mode === 'predict' && (capacity > MAX_STAMPS || start < points.length)) return

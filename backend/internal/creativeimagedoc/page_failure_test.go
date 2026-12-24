@@ -12,6 +12,9 @@ func TestPageFineFailurePaths(t *testing.T) {
 	}{
 		{"paint_image", "dynamics", "layers[1].mask.ops[23].dynamics.width", true},
 		{"paint_image", "pressure", "layers[1].mask.ops[23].points[2]", true},
+		{"paint_image", "nonfinite", "layers[0].ops[1398].points[0]", true},
+		{"edit_image_doc", "nonfinite", "layers[1].mask.ops[6].points[4]", true},
+		{"paint_image", "nonfinite", "layers[0].ops[1398].points[0] untrusted", false},
 		{"paint_image", "points", "ops[2].dynamics.opacity", true},
 		{"paint_image", "width_px", "ops[2].width_px", true},
 		{"paint_image", "flow", "ops[2].flow", true},
@@ -70,6 +73,15 @@ func TestPageCurveDiagnostics(t *testing.T) {
 }
 
 func TestPagePaintDiagnosticProjection(t *testing.T) {
+	old := renderFailure("paint_image", &PageFailure{Code: "paint_work", Field: "layers[0].ops[795]", Usage: &PaintUsage{2150359722, 2147483648}})
+	counts, ok := old["usage"].(map[string]any)
+	if !ok || !strings.Contains(old["hint"].(string), "新版页面") || counts["over"] != int64(2876074) {
+		t.Fatal(old)
+	}
+	bad := renderFailure("paint_image", &PageFailure{Code: "paint_nonfinite", Field: "ops[1].points[3]", Message: "untrusted", Usage: &PaintUsage{3, 2}})
+	if bad["usage"] != nil || !strings.Contains(bad["message"].(string), "NaN") || !strings.Contains(bad["hint"].(string), "除零") {
+		t.Fatal(bad)
+	}
 	syntax := renderFailure("paint_image", &PageFailure{Code: "paint_parse", Field: "code:21:41"})
 	if syntax["field"] != "code:21:41" || !strings.Contains(syntax["hint"].(string), "-(x**2)") {
 		t.Fatal(syntax)

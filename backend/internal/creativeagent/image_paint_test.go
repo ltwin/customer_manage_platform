@@ -228,7 +228,7 @@ func checkAgentRepaint(t *testing.T, f *fixture, c Conversation, doc, id, root s
 		if err != nil {
 			t.Fatal(err)
 		}
-		if p == nil || strings.Contains(string(p.Input), root) || strings.Contains(string(p.Input), "source_id") || strings.Contains(string(p.Input), "export default") {
+		if p == nil || p.ToolStepID == "" || strings.Contains(string(p.Input), root) || strings.Contains(string(p.Input), "source_id") || strings.Contains(string(p.Input), "export default") {
 			t.Fatal(p)
 		}
 		reply := pageAnswer(p, "redraw", `{"faces":[`+answers+`]}`)

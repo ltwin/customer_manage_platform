@@ -176,6 +176,8 @@ function relativeTo(size: Size) {
 function coords(v: unknown, size: Size, pressure: boolean, field: string): asserts v is XY | [...XY, number] {
   const length = pressure ? 3 : 2
   list(v, length, length)
+  if (size.brush_features && ((typeof v[0] === 'number' && !Number.isFinite(v[0])) ||
+    (typeof v[1] === 'number' && !Number.isFinite(v[1])))) throw new PaintFailure('nonfinite', field)
   try {
     const relative = relativeTo(size)
     number(v[0], 0, relative ? 1 : size.width)

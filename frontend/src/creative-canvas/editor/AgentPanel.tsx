@@ -128,6 +128,7 @@ import {
   planSelectionAttachments,
   recoverPendingOnMount,
   releaseStopping,
+  runningPaintChecks,
   refreshTaskRuns,
   refreshListedRuns,
   selectionSignature,
@@ -1359,10 +1360,12 @@ function AgentConversation({
     const key = agentQueueKey(account, run.conversation_id)
     const before =
       queueRef.current.key === key ? queueRef.current.queue : readQueue(queueStorage(), key)
+    const checkPaint = runningPaintChecks(account, run.id)
     freezeStopping(run)
     setError('')
     const request = cancelUntilFinished(run.id).then(
       (reply) => {
+        if (reply.state === 'cancelled') checkPaint()
         setRuns((old) =>
           old.map((item) => (item.id === reply.id ? reply : item)),
         )
@@ -1589,9 +1592,10 @@ function AgentConversation({
         imageWait.current = null
         setPreparing(null)
       }
-      if (activeRef.current && queueKeyRef.current) {
-        // 运行中写下的一条先排队：输入框同帧清空，本轮成功结束后自动发出。
-        updateQueue(queueKeyRef.current, (q) =>
+      // 点击「加入排队」后，即使发送检查或图像同步期间本轮结束，也让原对话
+      // 的队列处理终态。停止或部分完成时，不能把这条消息变成一次直接发送。
+      if (queueKey && (active || (activeRef.current && queueKeyRef.current === queueKey))) {
+        updateQueue(queueKey, (q) =>
           enqueue(q, {
             id: crypto.randomUUID(),
             parts: frozen.parts,
@@ -1601,9 +1605,11 @@ function AgentConversation({
             hasImage: frozen.hasImage,
           }),
         )
-        removeSelection()
-        removeConflict()
-        clearComposer()
+        if (queueKeyRef.current === queueKey) {
+          removeSelection()
+          removeConflict()
+          clearComposer()
+        }
         return
       }
       showOutgoing(frozen.parts)
@@ -2082,6 +2088,8 @@ function AgentConversation({
       canvas,
       account,
       taskReadOnly: archivedView || !!canvas?.archived,
+      stopRun: latest && !locked && !archivedView && !canvas?.archived
+        ? { id: latest.id, stop: () => stop(latest) } : undefined,
       chooseTrial: locked || archivedView ? undefined : (id, ordinal, trial) => {
         const view = shownRun(useAgentRuns.getState(), id)
         if (view?.run.state !== 'waiting_input') return
@@ -2119,6 +2127,7 @@ function AgentConversation({
       account,
       locked,
       archivedView,
+      latest,
       runs,
       hasEditCharacter,
       hasPlaceCharacter,

@@ -900,6 +900,157 @@ async function longStroke() {
   } finally {device.destroy()}
 }
 
+// Byte comparison against the unsplit renderer using the same prepared
+// segments. Deliberately revisit a tile and vary the stamp phase, colour,
+// turn angle and taper across block boundaries and dispatch slices.
+async function checkDensePixels() {
+  const {BrushEngine}=await import('/src/creative-image/engine/brush.ts')
+  const {defaultBrush}=await import('/src/creative-image/state/brush.ts')
+  const {preparePasses,passesAt,schedulePaint}=await import('/src/creative-scene/sandbox/paintBudget.ts')
+  const device=await (await navigator.gpu.requestAdapter()).requestDevice()
+  const engine=new BrushEngine(device)
+  const stats={cells:0,cut:0,removed:0,checks:0,bytes:0}
+  try {
+    for(const mask of [false,true]) for(const contour of [false,true]) {
+      for(const [x,y] of [[-11,1],[501,1],[-11,513],[501,513]]) {
+        const width=512,height=512
+        const pixels=Uint8Array.from({length:width*height*(mask?1:4)},(_,i)=>(i*11+37)%256)
+        const tile={x,y,width,height,pixels,coverage:Uint8Array.from({length:width*height},(_,i)=>(i*17)%256)}
+        const full=[],scheduled=[]
+        for(const [idx,aspect] of [1,.34,1,.15].entries()){
+          const points=Array.from({length:97},(_,j)=>({
+            x:15+900*Math.abs(Math.sin(j*Math.PI/96)),y:20+1020*j/96+35*Math.sin(j/6+.3*idx),
+            pressure:.65+.35*Math.cos(j/9),
+          }))
+          const settings={...defaultBrush('brush'),preset:{id:'round-hard',version:2},contour,
+            size:28,aspect,follow:true,pressureSize:true,pressureOpacity:true,hardness:78,opacity:75,flow:48,
+            dynamics:{start_px:37,end_px:100,...(contour && {interpolation:'smooth',hardness:[[0,.3],[1,1]],
+              angle_deg:[[0,90],[1,180]],aspect:[[0,aspect],[1,.8]]}),
+              ...(!mask && idx===1 && {colors:[[0,0xff4455],[.668,0x994466],[1,0x111166]]})}}
+          const options={tool:idx===2?'eraser':'brush',color:mask?'#999999':'#8833dd',mask,lockAlpha:false,settings}
+          const windows=preparePasses(points,settings)
+          const ref=passesAt(windows,tile),{passes,visits}=schedulePaint(windows,tile)
+          stats.removed+=ref.flat().length-passes.flat().length
+          stats.cut+=passes.length-visits
+          if(ref.length)full.push({options,points,passes:ref})
+          if(visits)scheduled.push({options,points,passes})
+        }
+        // Fewer than 128 points but tens of thousands of dabs. Reuse the
+        // original cursor even if the slice ends at the edge of a tile.
+        const legacy={options:{tool:'brush',color:'#778899',mask,lockAlpha:false,settings:{
+          ...defaultBrush('brush'),preset:{id:'round-hard',version:1},pressureSize:false,pressureOpacity:true,
+          size:2,spacing:25,opacity:67,flow:42}},
+          points:Array.from({length:24},(_,j)=>({x:j%2?990:10,y:13+40*j,pressure:.2+.03*j}))}
+        full.push(legacy)
+        scheduled.push(legacy)
+        const reference=engine.start(full[0].options)
+        let expected
+        try {
+          reference.addTile('cell',tile)
+          for(const [i,step] of full.entries()){
+            if(i)reference.next(step.options)
+            if(step.passes)reference.drawPrepared(step.passes)
+            else reference.draw(step.points,true)
+          }
+          expected=await reference.read('cell')
+        } finally {reference.dispose()}
+        const actual=await engine.batch(tile,scheduled,async()=>{stats.checks++})
+        const diff=actual.findIndex((n,i)=>n!==expected[i])
+        if(diff>=0)throw Error('pixel difference '+JSON.stringify({mask,contour,x,y,diff,a:actual[diff],b:expected[diff]}))
+        if(!actual.some((n,i)=>n!==pixels[i]))throw Error('empty cell')
+        stats.cells++
+        stats.bytes+=actual.length
+      }
+    }
+    if(!stats.cut || !stats.removed || stats.checks<=stats.cells)throw Error('missing scheduler path '+JSON.stringify(stats))
+    return stats
+  } finally {device.destroy()}
+}
+
+// One synthetic dense program. The old per-window work score would
+// reject this before reaching the bad point, even on a fast device.
+async function densePainting(page) {
+  const {manifests,errors}=await editor(page,4096,'low')
+  console.log(JSON.stringify(await page.evaluate(checkDensePixels)))
+  let renewals=0
+  const bodies=[]
+  await page.route('**/image-jobs/dense/*',route=>{
+    if (route.request().url().endsWith('/lease')) {
+      renewals++
+      return route.fulfill({status:409,json:{error:{code:'lease_lost',message:'已停止'}}})
+    }
+    bodies.push(route.request().postDataJSON())
+    return route.fulfill({json:{id:'dense',state:bodies.at(-1).error?'failed':'succeeded'}})
+  })
+  const run=async mode=>page.evaluate(async mode=>{
+    const {currentAccount}=await import('/src/creative-canvas/editor/api.ts')
+    const {pageImages}=await import('/src/creative-image/host/pageJobs.ts')
+    const {backgroundTicker}=await import('/src/creative-scene/host/ticker.ts')
+    const {watchPainting,requestPaintCheck}=await import('/src/creative-image/host/paintProgress.ts')
+    const account=currentAccount(), step='paint-'+mode
+    const input={version:3,seed:7,rng_version:1,params_schema:{},params:{},brush_features:['fine-v1','studio-v1','contour-v1'],
+      brushes:['soft','hard'].map(id=>({id,version:2,hardness:id==='soft'?0:100,spacing:25})),
+      code:`export default ({random})=>{
+        const ops=Array.from({length:1503},(_,i)=>{
+          const x=80+(i%8)*330, y=80+(i%5)*310+random()*45
+          const points=Array.from({length:28},(_,j)=>[x+16*j,y+14*j+18*Math.sin(j*.25),.6+random()*.4])
+          if (i===1398 && ${mode==='invalid'}) points[0][0]=0/0
+          return {op:'stroke',brush:'hard',color:0x339999,opacity:.8,flow:.67,follow:true,
+            aspect:.6,width_px:i%7?1.3:18,points,dynamics:{pressure_size:true,start_px:5,end_px:145,
+            colors:[[0,0xba3300],[.55,0x2266ff],[1,0xffbbff]]}}
+        })
+        return {layers:[{key:'dense',name:'dense',ops,
+          mask:{default:255,ops:[{op:'stroke',brush:'hard',width_px:32,color:0,opacity:1,points:[[10,10],[815,660]]}]}}]}
+      }`}
+    const progress=[], done=Promise.withResolvers()
+    let checked=0
+    const off=watchPainting(account,step,p=>{
+      if(!p)return done.resolve()
+      progress.push(p)
+      if(p.phase==='drawing' && mode==='cancel' && !checked){
+        checked=performance.now()
+        requestPaintCheck(account,step)
+      }
+    })
+    const host=pageImages(account,backgroundTicker())
+    const start=performance.now()
+    try {
+      const job={id:'dense',tool_step_id:step,kind:'paint_image',canvas_id:'c',document_id:'doc',
+        revision:'5',generation:1,input,lease_token:'local'}
+      const result=await host.run(job,()=>false).then(r=>r.state,e=>e.name)
+      const end=performance.now()
+      await Promise.race([done.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error('missing close')),3000))])
+      return {result,progress,ms:Math.round(end-(checked||start))}
+    } finally { off() }
+  },mode)
+  const failed=await run('invalid')
+  assert.equal(failed.result,'failed')
+  assert.equal(bodies[0].error.code,'paint_nonfinite')
+  assert.equal(bodies[0].error.field,'layers[0].ops[1398].points[0]')
+  assert.equal(manifests.length,0)
+  const cancelled=await run('cancel')
+  assert.equal(cancelled.result,'AbortError')
+  assert.equal(renewals,1)
+  assert.equal(bodies.length,1)
+  assert.equal(manifests.length,0)
+  assert.equal(cancelled.progress.at(-1).phase,'drawing')
+  const full=await run('draw')
+  assert.equal(full.result,'succeeded')
+  assert.equal(bodies.length,2)
+  assert.equal(manifests.length,2)
+  assert.ok(bodies[1].result.layers[0].mask.manifest_root_id)
+  assert.deepEqual([...new Set(full.progress.map(p=>p.phase))],['preparing','drawing','publishing','confirming'])
+  for(const n of [1,2]) {
+    const face=full.progress.filter(p=>p.face===n)
+    assert.equal(face[0].tile,1)
+    assert.equal(face.at(-1).tile,face[0].tiles)
+    assert.equal(face[0].mask,n===2)
+  }
+  assert.deepEqual(errors,[])
+  console.log(JSON.stringify({bad:bodies[0].error.field,stopped:cancelled.ms,draw:full.ms,
+    progress:full.progress.length,manifests:manifests.length,tiles:manifests.map(m=>m.put.length)}))
+}
+
 // Full Studio output must equal the same independent faces rendered
 // separately. Never infer quality from counts, timing or nonempty bounds.
 async function largePainting(page, size, mode, contour) {
@@ -943,7 +1094,9 @@ async function launch(){
   await server.listen()
   browser=await chromium.launch({channel:'chrome',headless:!manual,args:['--enable-unsafe-webgpu','--use-angle=metal']})
   const open=()=>browser.newPage({viewport:{width:1440,height:960}})
-  if(process.argv.includes('--capacity')) {
+  if(process.argv.includes('--dense')) {
+    await densePainting(await open())
+  } else if(process.argv.includes('--capacity')) {
     for(const contour of [false,true]) for(const [size,mode] of [[4096,'low'],[8192,'high']]) {
       const page=await open()
       await largePainting(page,size,mode,contour)

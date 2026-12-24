@@ -238,6 +238,25 @@ export function maxBrushWidth(s: Pick<BrushSettings, 'size' | 'dynamics'>) {
 // renderer use the same bound, including repeat visits to the same tile.
 export const FINE_SEGMENTS_PER_PASS = 32
 
+// Estimate the actual region of the 8x8 compute dispatch on this grid.
+// This score selects splits and submission checkpoints. It is never a per-document quota.
+export function passWork(parts: readonly FineSegment[], tile: { x: number; y: number; width: number; height: number }) {
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity, diameter = 0
+  for (const { a, b } of parts) {
+    left = Math.min(left, a.x, b.x)
+    right = Math.max(right, a.x, b.x)
+    top = Math.min(top, a.y, b.y)
+    bottom = Math.max(bottom, a.y, b.y)
+    diameter = Math.max(diameter, a.base, b.base)
+  }
+  const pad = diameter / 2 + 1
+  const span = (lo: number, hi: number, start: number, size: number) => {
+    const length = Math.min(start + size, Math.ceil(hi + pad)) - Math.max(start, Math.floor(lo - pad))
+    return 8 * Math.ceil(Math.max(0, length) / 8)
+  }
+  return span(left, right, tile.x, tile.width) * span(top, bottom, tile.y, tile.height) * parts.length
+}
+
 export function brushTracks(d?: BrushDynamics) {
   return [d?.width,d?.opacity,d?.colors,d?.hardness,d?.aspect,d?.angle_deg]
 }

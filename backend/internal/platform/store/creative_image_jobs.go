@@ -63,7 +63,8 @@ func (sc TxAccountScope) ClaimImageJob(ctx context.Context, canvas, doc string, 
  state='running',session_id=$5,lease_hash=$6,lease_generation=lease_generation+1,
  lease_until=LEAST(deadline_at,clock_timestamp()+interval '30 seconds'),updated_at=clock_timestamp()
  FROM candidate c WHERE j.account_id=$1 AND j.id=c.id
- RETURNING j.id,j.canvas_id,j.document_id,j.kind,j.revision,j.input,j.lease_generation,j.lease_until,j.deadline_at`, sc.AccountID(), canvas, doc, kinds, session, hash, positioning, composite, brushFeatures, editor)
+ RETURNING j.id,j.canvas_id,j.document_id,j.kind,j.revision,j.input,j.lease_generation,j.lease_until,j.deadline_at,
+   CASE WHEN j.kind='paint_image' OR (j.kind='edit_image_doc' AND j.input ? 'repaint') THEN j.tool_step_id ELSE '' END`, sc.AccountID(), canvas, doc, kinds, session, hash, positioning, composite, brushFeatures, editor)
 }
 
 // Like a queued scene job, wake every canvas host for this account. No

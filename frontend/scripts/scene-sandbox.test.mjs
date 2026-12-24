@@ -486,6 +486,12 @@ async function checkPaint(page) {
   const study = hair.match(/```js\nexport default ([\s\S]*?)\n```/)[1]
   const contour = { brush_features: [...studio.brush_features, 'contour-v1'] }
   const plain = `({})=>({layers:[{key:'a',name:'A',ops:[${fine}]}]})`
+  for (const x of ['0/0', '1/0', '-1/0']) {
+    assert.deepEqual(await draw(plain.replace('[1,.5,0]', '['+x+',.5,0]'), contour, 2),
+      {failed:'nonfinite',field:'layers[0].ops[0].points[1]'})
+  }
+  assert.deepEqual(await draw(plain.replace('[1,.5,0]', '[-1,.5,0]'), contour, 2),
+    {failed:'coordinates',field:'layers[0].ops[0].points[1]'})
   const defaults = await draw(plain, contour, 2)
   assert.equal(defaults.output.layers[0].blend,'normal')
   assert.equal(defaults.output.layers[0].opacity,1)

@@ -1,4 +1,4 @@
-import { MAX_PAINT_POINTS, type PaintBudget, passesAt, strokeBounds } from '../../creative-scene/sandbox/paintBudget.ts'
+import { MAX_PAINT_POINTS, type PaintBudget, schedulePaint, strokeBounds } from '../../creative-scene/sandbox/paintBudget.ts'
 import { PaintFailure, validateDynamics, validateTipShape } from '../../creative-scene/sandbox/paintProtocol.ts'
 import { intersectRect, unionRect } from '../engine/geometry.ts'
 import { mixPixelCoverage } from '../workers/pixelResolution.ts'
@@ -179,9 +179,9 @@ function batchPlanner(context: RunEditContext, r: Render, batch: StrokeBatch) {
     colorTile: async (tile: TileColoring) => {
       const active = steps.flatMap(step => {
         if (!intersectRect(step.bounds, tile)) return []
-        const passes = passesAt(step.windows, tile)
-        if (!passes.length) return []
-        actual.visit(passes.length, step.path)
+        const { passes, visits } = schedulePaint(step.windows, tile)
+        if (!visits) return []
+        actual.visit(visits, step.path)
         return [{ ...step, passes }]
       })
       if (!active.length) return tile.pixels

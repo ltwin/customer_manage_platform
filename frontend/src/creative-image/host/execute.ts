@@ -21,8 +21,10 @@ import { toCompositorScene } from '../engine/renderEdits.ts'
 import { deliver } from './delivery.ts'
 import { edit, transform } from './edit.ts'
 import { UsedBrushes } from '../state/borrow.ts'
+import type { ShowPaintProgress } from './paintProgress.ts'
 
 export type Render = {
+  onProgress?: ShowPaintProgress
   used: UsedBrushes
   account: string
   canvas: string
@@ -118,7 +120,7 @@ async function fetchSelection(account: string, job: ImageJob, state: ImageState,
 // The immutable revision is the only source. No access to viewport drafts,
 // selection, OPFS outbox, private history or the user's unsaved layers.
 export async function executeJob(account: string, canvas: string, job: ImageJob, parent: AbortSignal,
-  drawing: () => boolean, deviceLost?: () => void) {
+  drawing: () => boolean, deviceLost?: () => void, onProgress?: ShowPaintProgress) {
   if (job.input.trial_ready !== undefined) {
     const { trial_ready, targets } = job.input
     check(job.kind === 'edit_image_doc' && typeof trial_ready === 'string' && trial_ready.length > 0 &&
@@ -180,7 +182,7 @@ export async function executeJob(account: string, canvas: string, job: ImageJob,
       } })
     const session = stage(manifests, rasterPublisher(account, job.document_id, pool), signal, ready, gpu)
     const used = new UsedBrushes()
-    const render: Render = { used, account, canvas, job, state, session, gpu, device, pool, signal, ready }
+    const render: Render = { onProgress, used, account, canvas, job, state, session, gpu, device, pool, signal, ready }
     const result = await run(render)
     await ready()
     return { ...result, ...used.receipt() }

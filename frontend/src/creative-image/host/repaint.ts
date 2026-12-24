@@ -8,6 +8,7 @@ import { paintBlockReason } from '../state/fill.ts'
 import type { DecodedTileSlice } from '../state/imageDecode.ts'
 import type { ImageSession } from '../state/session.ts'
 import { paintingEnvironment } from '../state/brush.ts'
+import { paintFaces, type ShowPaintProgress } from './paintProgress.ts'
 import { drawingInput } from './codePainting.ts'
 import { check, face, num, object, str } from './input.ts'
 import type { Render } from './execute.ts'
@@ -15,6 +16,7 @@ import { blankLayer, loadCoverage, outputs, paintRaster, type PaintSurface } fro
 
 type RepaintRequest = Pick<PaintSurface, 'used' | 'gpu' | 'pool' | 'device' | 'signal'> & {
   state: ImageState
+  onProgress?: ShowPaintProgress
   sources: PaintSource[]
   params: Record<string, number>
   mode: 'single' | 'group' | 'copy'
@@ -172,7 +174,8 @@ async function renderFaces(args: RepaintRequest, session: PaintSurface['session'
   const clip = mode === 'copy' && !sameSize(first.canvas, state.canvas) ? state.canvas : undefined
   const coverage = first.coverage_root_id ? await loadCoverage({ ...args, ready, canvas: first.canvas },
     manifests[first.coverage_root_id]) : null
-  const r = { ...args, canvas, session, contour: !!isolated.brush_features?.[2], brushes: isolated.brushes, selection: coverage, ready,
+  const startFace = paintFaces(sources.length, args.onProgress)
+  const r = { ...args, startFace, canvas, session, contour: !!isolated.brush_features?.[2], brushes: isolated.brushes, selection: coverage, ready,
     budget: protocol === 2 ? new PaintBudget(canvas) : undefined }
   const ops: ImageOperation[] = []
   const copies = new Map<string, string>()
@@ -207,6 +210,8 @@ export async function repaintJob(r: Render) {
   const values = Object.fromEntries(Object.entries(object(params)).map(([name, value]) => [name, num(value)]))
   const ops = await renderFaces({ ...r, mode, sources, params: values }, r.session, r.ready,
     (id, manifest) => { r.session.manifests.set(id, manifest) })
+  await r.ready()
+  r.onProgress?.({ phase: 'publishing' })
   const published = await r.session.publish(ops)
   return { faces: published.map(op => {
     check(op.op === 'repaint_layer')

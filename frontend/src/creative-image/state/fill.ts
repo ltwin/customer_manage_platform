@@ -190,6 +190,7 @@ export async function paintFace(args: {
   footprint?: IntRect
   // Only a new copy after a canvas change crops its frozen base to the view.
   clipBase?: SelectSize
+  onBlock?: (tile: number, tiles: number) => void
   yieldForDrawing?: () => Promise<void>
   signal: AbortSignal
 }): Promise<ImageOperation | null> {
@@ -354,8 +355,11 @@ export async function paintFace(args: {
   const removed: { tx: number; ty: number }[] = []
   let changed = !!clipping
   const tiles: DecodedTileSlice[] = []
+  const count = Math.ceil(bounds.width / EDGE) * Math.ceil(bounds.height / EDGE)
+  let index = 0
   for (const block of blocks(bounds)) {
     signal.throwIfAborted()
+    args.onBlock?.(++index, count)
     const { tx, ty, width, height, x, y } = block
     const coverage = args.footprint && !intersectRect(args.footprint, block)
       ? undefined : visibleCoverage(selection, block, canvas, bucket)

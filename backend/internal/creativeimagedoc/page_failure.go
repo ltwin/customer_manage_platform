@@ -36,7 +36,7 @@ var paintHints = map[string]string{
 	"paint_layer_name":      "图层名为空或过长。name 必须包含 1 到 200 个字符。",
 	"paint_operation":       "绘画指令格式有误。按工具支持的指令检查字段。erase 和 soften 仅适用于支持局部修整的像素面，省略 color 和色标。",
 	"paint_document_layers": "本次新增图层会超过文档的 512 层上限。可改画到已有可编辑层，勿自行合并原稿。",
-	"paint_work":            "密集笔迹的预计计算量过大。保留完整笔路，按独立笔组分次提交。",
+	"paint_work":            "旧版页面对整批笔迹的估算超限。可在支持自动分批的新版页面重新提交完整笔路，保留顺序与细节。",
 	"paint_module":          "code 必须默认导出一个同步绘画函数。若只有箭头函数，请在它前面补 export default，保留已定笔路和图层。",
 	"paint_shape":           "aspect 为大于 0 且不超过 1 的短长轴比，angle_deg 为顺时针角度，follow 为布尔值。",
 	"paint_path_points":     "path.cubic 需要四个有限二元点，path.chain 从起点开始每段增加三个点。path.at 与 path.section 需要非空二元点列，不含笔压。",
@@ -52,6 +52,7 @@ var paintHints = map[string]string{
 	"paint_radius":          "radius 为 0.5–2500 像素的半径，请检查所有笔触，不要把直径当半径。",
 	"paint_pressure":        "每个点的第三项为 0 到 1 的笔压。",
 	"paint_opacity":         "图层和指令必须提供 0 到 1 的 opacity。",
+	"paint_nonfinite":       "绘画坐标出现 NaN 或无穷大。检查除零、重合点及端点切线，端点可改用单侧差分或 path.at 取向。保留完整笔路。",
 	"paint_coordinates":     "pixel 模式横坐标在 0 到 width 内，纵坐标在 0 到 height 内。normalized 模式的点和渐变端点使用参考区域内 0 到 1 的比例，不乘宽高。",
 	"paint_color":           "使用 24 位 RGB 整数，蒙版颜色的三个通道必须相等。",
 	"paint_gradient":        "渐变的 from 和 to 必须是不同的画幅内坐标，colors 包含两个颜色。",
@@ -84,7 +85,7 @@ var paintLimits = map[string]struct {
 	"paint_length":          {"笔迹总长度超限", "像素", 262144, 1048576},
 	"paint_stamps":          {"笔印数量超限", "枚", 131072, 524288},
 	"paint_segments":        {"线段与笔印总数超限", "个", 131072, 524288},
-	"paint_work":            {"密集笔迹的预计计算量过大", "估算次数", 2147483648, 0},
+	"paint_work":            {"旧版页面对整批笔迹的估算超限", "估算次数", 2147483648, 0},
 	"paint_area":            {"累计覆盖面积超限", "平方像素", 0, 0},
 	"paint_bytes":           {"绘画输出过大", "字节", 1048576, 4194304},
 	"paint_points":          {"路径和控制点总数超限", "个", 65536, 0},
@@ -105,7 +106,7 @@ func describePaintFailure(out map[string]any, f *PageFailure, hint string) {
 				f.Code == "paint_area" && u.Limit%16 == 0 && u.Limit <= 32*10240*10240) {
 			out["usage"] = map[string]any{"used": u.Used, "limit": u.Limit, "over": u.Used - u.Limit, "unit": rule.unit}
 			switch f.Code {
-			case "paint_length", "paint_segments", "paint_stamps", "paint_bytes", "paint_area", "paint_work":
+			case "paint_length", "paint_segments", "paint_stamps", "paint_bytes", "paint_area":
 				hint = "按完整图层或独立笔组分次绘制，保留原有细节和笔路。同一调用内分层仍累计，勿仅从报错项续画。"
 			}
 		}

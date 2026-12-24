@@ -181,7 +181,7 @@ func (t *imageDocumentTool) schemaForCheckpoint(desc string, p imageFields) stri
 	if h := t.h; h != nil && h.brush >= creativeimagedoc.StudioBrush {
 		describeStudioBrush(t.name, p, h.priorStudioHints)
 		if t.name == paintImageTool && !h.priorStudioHints && !h.priorPaintLimits {
-			describePaintCapacity(p["code"])
+			describePaintCapacity(p["code"], h.brush == creativeimagedoc.ContourBrush && !h.priorSchedulingHints)
 		}
 	}
 	if t.name == paintImageTool && t.h != nil && t.h.brush == creativeimagedoc.ContourBrush {

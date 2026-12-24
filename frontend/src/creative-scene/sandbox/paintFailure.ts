@@ -27,6 +27,7 @@ const legacy = {
 
 const explanations = {
   ...legacy,
+  nonfinite: '笔路坐标出现 NaN 或无穷大，请检查重合点、端点切线和除数',
   parse: '绘画程序有语法错误，请检查括号、引号与分隔符',
   restricted: '绘画程序使用了沙箱外的接口',
   reference: '绘画程序引用了未定义或尚未初始化的变量',
@@ -76,7 +77,7 @@ export function isPaintDiagnostic(v: unknown, version: 1 | 2 = 1, studio = false
   if ('usage' in v && (!validUsage(v.usage) ||
     !/^(?:stamps|length|segments|work|area|tiles|points|fills|bytes|layers|operations|memory)$/.test(v.error))) return false
   if (v.error === 'module' || v.error.startsWith('path_')) return studio && keys.length === 1
-  if (!studio && /^(?:shape|soften|erase_locked|work|parse|restricted|reference|type|range|output|layer_key|layer_name|operation)$/.test(v.error)) return false
+  if (!studio && /^(?:nonfinite|shape|soften|erase_locked|work|parse|restricted|reference|type|range|output|layer_key|layer_name|operation)$/.test(v.error)) return false
   if (v.error === 'document_layers') return false // Only the host can count existing layers.
   if (!('field' in v)) return keys.length === 1
   if (keys.length !== 2 || typeof v.field !== 'string' || v.field.length > 96) return false

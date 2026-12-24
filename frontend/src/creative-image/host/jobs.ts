@@ -10,6 +10,7 @@ export type JobIO = {
   complete(id: string, body: Completion, signal: AbortSignal): Promise<Schema['ImageJobResult']>
   execute(job: ImageJob, signal: AbortSignal): Promise<NonNullable<Completion['result']>>
   transient(err: unknown): boolean
+  onCheck?: (wake: () => void) => void
 }
 
 export function needsBrushPage(jobs: Schema['ActiveImageJobs']['jobs'], supported: readonly string[]) {
@@ -34,8 +35,18 @@ export async function executeLease(job: ImageJob, session: string, io: JobIO, pa
   const lease = { session_id: session, generation: job.generation, lease_token: job.lease_token }
   let publishing = false
   const renew = async () => {
+    // A confirmed stop can arrive in another tab. Wake the current timer,
+    // but only a failed server renewal cancels this particular lease.
+    let wake = new AbortController()
+    io.onCheck?.(() => { if (!publishing) wake.abort() })
     while (!signal.aborted) {
-      await wait(heartbeat, signal)
+      try {
+        await wait(heartbeat, io.onCheck ? AbortSignal.any([signal, wake.signal]) : signal)
+      } catch (err) {
+        if (!wake.signal.aborted || signal.aborted) throw err
+      }
+      signal.throwIfAborted()
+      wake = new AbortController()
       try {
         await io.renew(job.id, lease, AbortSignal.any([signal, AbortSignal.timeout(heartbeat)]))
       } catch {

@@ -294,10 +294,14 @@ func TestFineBrushCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, _ := json.Marshal(params)
-	for _, word := range []string{"path.chain", "hardness", "interpolation", "blur_px", "erase"} {
+	for _, word := range []string{"path.chain", "hardness", "interpolation", "blur_px", "erase", "自动分批", "重合点避免除零"} {
 		if !strings.Contains(string(body), word) {
 			t.Fatal("missing contour field", word)
 		}
+	}
+	previousContour, err := registryDigest(&runtimeHandler{service: f.service, held: h.held, brush: creativeimagedoc.ContourBrush, priorSchedulingHints: true})
+	if err != nil || previousContour == latest.registryDigest || latest.matchOlderRegistry(previousContour) != nil || !contour.priorSchedulingHints || contour.brush != creativeimagedoc.ContourBrush {
+		t.Fatal("pre-scheduling contour registry not restored", err)
 	}
 	if latest.matchOlderRegistry(snapshot.registryDigest) != nil || contour.brush != creativeimagedoc.StudioBrush {
 		t.Fatal("pre-contour registry not restored")

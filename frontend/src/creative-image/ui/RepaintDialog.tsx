@@ -1,4 +1,5 @@
 import { BrushPicker } from '../../creative-canvas/editor/BrushPicker.tsx'
+import { paintProgressText } from '../host/paintProgress.ts'
 import { UsedBrushes } from '../state/borrow.ts'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
@@ -103,6 +104,7 @@ function Parameters({ takeBrush, session, doc, gpu, device, pool, close, active,
   const [error, setError] = useState('')
   const [used, setUsed] = useState<ReturnType<UsedBrushes['receipt']>>()
   const [preview, setPreview] = useState<ImageOperation[]>()
+  const [progress, setProgress] = useState('')
   const [saving, setSaving] = useState(false)
   const candidate = useRef<ImageOperation[] | undefined>(undefined)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -115,6 +117,7 @@ function Parameters({ takeBrush, session, doc, gpu, device, pool, close, active,
 
   useLayoutEffect(() => {
     setPreview(undefined)
+    setProgress('')
     setError('')
     if (blocked) return
     const controller = new AbortController()
@@ -124,7 +127,8 @@ function Parameters({ takeBrush, session, doc, gpu, device, pool, close, active,
       signal.throwIfAborted()
       const sources = mode === 'single' || copySingle ? [active] : group
       const brushes = new UsedBrushes()
-      const ops = await repaint({ used: brushes, session, state, sources, params, mode, signal, gpu, pool, device })
+      const ops = await repaint({ used: brushes, session, state, sources, params, mode, signal, gpu, pool, device,
+        onProgress: p => { if (!signal.aborted) setProgress(paintProgressText(p)) } })
       try {
         const frame = await renderRepaintPreview(session, gpu, state, ops, signal)
         signal.throwIfAborted()
@@ -173,7 +177,7 @@ function Parameters({ takeBrush, session, doc, gpu, device, pool, close, active,
     <div className="cc-image-modal-body">
       <div className="cc-repaint-preview">
         <canvas ref={canvas} aria-label="本机预览" hidden={!preview}/>
-        {!preview && <div role="status">{error || (blocked ? '无法重画此范围' : '正在生成本机预览…')}
+        {!preview && <div role="status">{error || (blocked ? '无法重画此范围' : progress || '正在生成本机预览…')}
           {error && <button type="button" className="btn" onClick={() => retry(n => n + 1)}>重试</button>}
         </div>}
       </div>

@@ -12791,6 +12791,9 @@ type ImageJob struct {
 
 	// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 	Revision CreativeRevision `json:"revision"`
+
+	// ToolStepId 仅程序绘画与参数重画提供，用于同一浏览器内的任务进度关联，不参与续租或提交
+	ToolStepId *string `json:"tool_step_id,omitempty"`
 }
 
 // ImageJob_Input defines model for ImageJob.Input.

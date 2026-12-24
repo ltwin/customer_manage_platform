@@ -17690,6 +17690,7 @@ components:
       required: [id, kind, canvas_id, document_id, revision, input, generation, lease_token, lease_until, deadline_at]
       properties:
         id: {type: string}
+        tool_step_id: {type: string, minLength: 1, description: 仅程序绘画与参数重画提供，用于同一浏览器内的任务进度关联，不参与续租或提交}
         canvas_id: {type: string, minLength: 1, description: 服务端冻结的任务原画布}
         kind: {$ref: '#/components/schemas/ImageJobKind'}
         document_id: {type: string}

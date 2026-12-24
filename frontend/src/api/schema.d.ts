@@ -8816,6 +8816,8 @@ export interface components {
         };
         ImageJob: {
             id: string;
+            /** @description 仅程序绘画与参数重画提供，用于同一浏览器内的任务进度关联，不参与续租或提交 */
+            tool_step_id?: string;
             /** @description 服务端冻结的任务原画布 */
             canvas_id: string;
             kind: components["schemas"]["ImageJobKind"];

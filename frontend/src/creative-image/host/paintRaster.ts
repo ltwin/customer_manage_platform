@@ -1,4 +1,4 @@
-import { type PaintBudget, passesAt, preparePasses, strokeBounds } from '../../creative-scene/sandbox/paintBudget.ts'
+import { type PaintBudget, schedulePaint, preparePasses, strokeBounds } from '../../creative-scene/sandbox/paintBudget.ts'
 import type { PaintBrush, PaintOp, PaintOutput } from '../../creative-scene/sandbox/paintProtocol.ts'
 import type { ImageLayer, ImageManifest } from '../api.ts'
 import { BrushEngine, type BrushOptions } from '../engine/brush.ts'
@@ -12,6 +12,7 @@ import type { TileWorkerPool } from '../workers/pool.ts'
 import { padded, softenPixels, unpad } from './paintSoften.ts'
 import { PaintFailure } from '../../creative-scene/sandbox/paintFailure.ts'
 import { check } from './input.ts'
+import type { paintFaces } from './paintProgress.ts'
 
 export type PaintSurface = {
   used?: import('../state/borrow.ts').UsedBrushes
@@ -26,6 +27,7 @@ export type PaintSurface = {
   brushes: PaintBrush[]
   contour?: boolean
   budget?: PaintBudget
+  startFace?: ReturnType<typeof paintFaces>
 }
 
 export function outputs(result: PaintOutput) {
@@ -106,11 +108,22 @@ function plan(r: PaintSurface, op: PaintOp, mask: boolean, lockAlpha: boolean): 
 // Render directly into a single staged face. No per-op manifests, tickets,
 // uploads, history or repeated application of a feathered selection.
 export async function paintRaster(r: PaintSurface, layer: ImageLayer, mask: boolean, ops: PaintOp[], prefix: string, clipBase?: SelectSize) {
+  const onBlock = r.startFace?.(mask)
   const lockAlpha = !mask && !!layer.locked_transparency
   const erase = lockAlpha ? ops.findIndex(op => op.op === 'erase') : -1
   if (erase >= 0) throw new PaintFailure('erase_locked',prefix+'ops['+erase+']')
-  const steps = ops.flatMap((op, i) => op.opacity > 0
-    ? [{ ...plan(r, op, mask, lockAlpha), path: prefix + (mask ? 'mask.' : '') + 'ops[' + i + ']' }] : [])
+  r.signal.throwIfAborted()
+  const steps: (Step & { path: string })[] = []
+  let lastYield = performance.now()
+  for (const [i,op] of ops.entries()) {
+    if (op.opacity === 0) continue
+    if (i % 32 === 0 && performance.now()-lastYield >= 12) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0))
+      await r.ready()
+      lastYield = performance.now()
+    }
+    steps.push({ ...plan(r, op, mask, lockAlpha), path: prefix + (mask ? 'mask.' : '') + 'ops[' + i + ']' })
+  }
   const footprint = steps.reduce<IntRect | null>((box, step) => unionRect(box, step.bounds), null)
   if (!footprint && !clipBase) return null
   let engine: BrushEngine | undefined
@@ -141,9 +154,10 @@ export async function paintRaster(r: PaintSurface, layer: ImageLayer, mask: bool
       if (!intersectRect(step.bounds, tile)) continue
       // A shifted base grid can visit more blocks than the document-space
       // preflight. Enforce the same ceiling on the actual grid independently.
-      const passes = step.windows && passesAt(step.windows, tile)
+      const schedule = step.windows && schedulePaint(step.windows, tile)
+      const passes = schedule?.passes
       if (passes && !passes.length) continue
-      r.budget?.visit(passes?.length ?? 1, step.path)
+      r.budget?.visit(schedule?.visits ?? 1, step.path)
       if (!counted) {
         r.budget?.reserve(tile.pixels.byteLength, step.path)
         counted = true
@@ -165,6 +179,7 @@ export async function paintRaster(r: PaintSurface, layer: ImageLayer, mask: bool
       }
     }
     await flush()
+    r.signal.throwIfAborted()
     if (region !== base) pixels=unpad(pixels,region,base)
     if (pixels === base.pixels || base.coverage.every(value => value === 255)) return pixels
     const mixed = base.pixels.slice()
@@ -176,7 +191,7 @@ export async function paintRaster(r: PaintSurface, layer: ImageLayer, mask: bool
   }
   return paintFace({
     ...r, layers: [layer], layer, mask, settings: defaultFill, request: { color: '#000000', opacity: 1 },
-    paintTile,
+    paintTile, onBlock,
     footprint: footprint ?? { x: 0, y: 0, width: 0, height: 0 }, clipBase, yieldForDrawing: r.ready,
   })
 }

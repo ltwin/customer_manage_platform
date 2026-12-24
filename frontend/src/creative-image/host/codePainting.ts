@@ -8,6 +8,7 @@ import { MAX_IMAGE_LAYERS } from '../state/apply.ts'
 import { requireLayer } from '../state/editPlan.ts'
 import { paintBlockReason } from '../state/fill.ts'
 import type { SelectSize } from '../state/selection.ts'
+import { paintFaces } from './paintProgress.ts'
 import type { Render } from './execute.ts'
 import { check, object, str, type Input } from './input.ts'
 import { blankLayer, loadCoverage, outputs, paintRaster, type PaintSurface } from './paintRaster.ts'
@@ -71,7 +72,8 @@ export async function paintImage(r: Render) {
   const view = { ...r, canvas }
   const selection = selected && selected.usage === 'limited'
     ? await loadCoverage(view, r.session.manifests.get(str(selected.manifest_root_id))) : null
-  const surface = { ...view, selection, contour: !!isolated.brush_features?.[2], budget: protocol === 2 ? new PaintBudget(canvas) : undefined, brushes: isolated.brushes }
+  const startFace = paintFaces(list.reduce((n, l) => n + 1 + Number(!!l.mask), 0), r.onProgress)
+  const surface = { ...view, startFace, selection, contour: !!isolated.brush_features?.[2], budget: protocol === 2 ? new PaintBudget(canvas) : undefined, brushes: isolated.brushes }
   const layers: ImageLayer[] = []
   for (const output of list) {
     await r.ready()
@@ -79,6 +81,8 @@ export async function paintImage(r: Render) {
   }
   // No uploads until every face succeeded. IDs and immutable provenance are
   // assigned by the server from the journal, never copied from the Worker.
+  await r.ready()
+  r.onProgress?.({ phase: 'publishing' })
   const [published] = await r.session.publish([{ op: 'add_layers', layers }])
   check(published.op === 'add_layers')
   return { layers: published.layers.map((layer, index) => ({

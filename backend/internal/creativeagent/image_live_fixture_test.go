@@ -179,6 +179,9 @@ func (x *syntheticImage) paint(t *testing.T) {
 
 func (x *syntheticImage) paintSample(t *testing.T, faces map[string]browserFace) {
 	job := claimPainting(t, x.fixture, x.doc, "qa")
+	if job.ToolStepID == "" || x.count("creative_agent_tool_tasks", "tool_step_id=$1 AND source_id=$2", job.ToolStepID, job.ID) != 1 {
+		t.Fatal("paint progress must point at its own task")
+	}
 	if faces != nil {
 		var probe struct {
 			Code     string   `json:"code"`
@@ -316,15 +319,24 @@ func TestStudioLargeCorrectionAndUndo(t *testing.T) {
 	before := x.brushImageAt(t, 4)
 	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": x.doc})
 	draw := func(id string, n int) llmgateway.ToolCall {
+		points := "[[16,5+(i%450)],[496,5+(i%450)]]"
+		if id == "dense" || id == "broken" {
+			// The old full-window estimate exceeded 2^31 for these 600
+			// diagonals even though their actual paths fit all drawing limits.
+			points = "Array.from({length:31},(_,j)=>[16+16*j,5+(i%90)+13*j])"
+		}
+		if id == "broken" {
+			points = "k && i===299 ? [[0/0,4],[12,4]] : " + points
+		}
 		code := fmt.Sprintf(`export default ()=>({layers:[0,1].map(k=>({
 			key:"ink"+k,name:"ink"+k,blend:"normal",opacity:1,
 			ops:Array.from({length:%d},(_,i)=>({op:"stroke",brush:"hard",width_px:1,opacity:.75,color: k?0xee8822:0x33ccff,
-				points:[[16,5+(i%%450)],[496,5+(i%%450)]],dynamics:{end_px:75}})),
+				points:%s,dynamics:{end_px:75}})),
 			...(k?{}:{mask:{default:255,ops:[{op:"linear",from:[0,0],to:[512,0],colors:[0,16777215],opacity:1}]}})
-		}))})`, n)
+		}))})`, n, points)
 		return sceneCall(id, paintImageTool, map[string]any{"document_id": x.doc, "based_on_revision": "4", "seed": 41, "parameters": []any{}, "code": code})
 	}
-	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(draw("overflow", 1200)), imageTurn(draw("large", 300))}}
+	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(draw("overflow", 1200)), imageTurn(draw("broken", 300)), imageTurn(draw("dense", 300))}}
 	run := imageRun(t, x.fixture, c, x.doc, s)
 	if run.State != RunWaitingClient {
 		t.Fatal(run.State)
@@ -336,6 +348,15 @@ func TestStudioLargeCorrectionAndUndo(t *testing.T) {
 	data := lastTool(s.request(3))
 	usage, ok := data["usage"].(map[string]any)
 	if !ok || data["code"] != "paint_length" || data["field"] != "layers[1].ops[984]" || usage["over"] != float64(224) {
+		t.Fatal(data)
+	}
+	x.paint(t)
+	if imageRevision(t, x.fixture, x.doc) != 4 || x.count("creative_image_actions", "run_id=$1", run.ID) != 0 || x.resume(run.ID).State != RunWaitingClient {
+		t.Fatal("invalid endpoint changed the document or ended the run")
+	}
+	data = lastTool(s.request(4))
+	hint, _ := data["hint"].(string)
+	if data["code"] != "paint_nonfinite" || data["field"] != "layers[1].ops[299].points[0]" || !strings.Contains(hint, "除零") || data["usage"] != nil {
 		t.Fatal(data)
 	}
 	x.paint(t)
@@ -430,6 +451,9 @@ func checkBrushPixels(t *testing.T, studio bool) {
 		checkLive(t, err)
 		if job == nil || studio != bytes.Contains(job.Input, []byte("studio-v1")) || !bytes.Contains(job.Input, []byte("fine-v1")) {
 			t.Fatal("missing fine job", kind)
+		}
+		if (kind == paintImageTool) != (job.ToolStepID != "") {
+			t.Fatal("unexpected step projection", kind, job.ToolStepID)
 		}
 		request, err := json.Marshal(map[string]any{"kind": kind, "input": job.Input, "revision": job.Revision, "image": x.brushImageAt(t, int64(job.Revision))})
 		checkLive(t, err)

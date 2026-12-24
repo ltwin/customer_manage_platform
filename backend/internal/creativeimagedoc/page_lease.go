@@ -50,6 +50,7 @@ type PageLease struct {
 	Token      string `json:"lease_token"`
 }
 type ClaimedPage struct {
+	ToolStepID string               `json:"tool_step_id,omitempty"`
 	CanvasID   string               `json:"canvas_id"`
 	ID         string               `json:"id"`
 	DocumentID string               `json:"document_id"`
@@ -114,7 +115,7 @@ func ClaimPage(ctx context.Context, scope store.AccountScope, c PageClaim) (*Cla
 				return creativedocument.ErrNotFound
 			}
 		}
-		err := tx.ClaimImageJob(ctx, c.CanvasID, c.DocumentID, c.Kinds, c.SessionID, c.EditorSessionID, sum[:], c.Positioning, c.Render == "composite-v1", c.BrushFeatures).Scan(&p.ID, &p.CanvasID, &p.DocumentID, &p.Kind, &p.Revision, &p.Input, &p.Generation, &p.Until, &p.Deadline)
+		err := tx.ClaimImageJob(ctx, c.CanvasID, c.DocumentID, c.Kinds, c.SessionID, c.EditorSessionID, sum[:], c.Positioning, c.Render == "composite-v1", c.BrushFeatures).Scan(&p.ID, &p.CanvasID, &p.DocumentID, &p.Kind, &p.Revision, &p.Input, &p.Generation, &p.Until, &p.Deadline, &p.ToolStepID)
 		if errors.Is(err, store.ErrNoRows) && slices.Contains(c.Kinds, previewKind) {
 			p.Kind, p.Input = previewKind, json.RawMessage("{}")
 			return tx.ClaimImagePreview(ctx, c.CanvasID, c.DocumentID, c.SessionID, sum[:], int64(c.RetryPreview), c.Render == "composite-v1").Scan(&p.ID, &p.CanvasID, &p.DocumentID, &p.Revision, &p.Generation, &p.Until, &p.Deadline)

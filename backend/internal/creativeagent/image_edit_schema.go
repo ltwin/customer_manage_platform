@@ -196,11 +196,15 @@ func describeStudioBrush(name string, p imageFields, prior bool) {
 	}
 }
 
-func describePaintCapacity(code *schema.ParameterInfo) {
+func describePaintCapacity(code *schema.ParameterInfo, scheduled bool) {
 	code.Desc = strings.NewReplacer(
 		"合计 131072、精细路径总长 262144 px", "合计最多 524288（单笔旧笔印最多 131072）、精细路径总长最多 1048576 px",
 		"16 倍画幅面积、1 MiB", "最多 32 倍画幅面积、4 MiB",
 	).Replace(code.Desc)
+	if scheduled {
+		code.Desc += " 所有层与蒙版累计。密集笔迹由页面自动分批渲染，整批一次写入，无需为预计计算量删减细节。超限看 usage，按完整笔组重排，保留原随机序列和顺序。所有坐标须有限，端点可用 path.at(line,t).tangent，重合点避免除零。失败整批未写入，按 field 修正后提交完整结果。"
+		return
+	}
 	code.Desc += " 所有层与蒙版累计。超过 262144 px、131072 段或笔印、16 倍面积后还要检查预计计算量。超限看 usage（首次越界的用量、上限、超出量和单位）。失败时整批未写入，按完整笔组重新安排，避免丢掉前面的笔触或删减细节。"
 }
 

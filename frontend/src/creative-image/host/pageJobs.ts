@@ -6,6 +6,7 @@ import { currentAccount } from '../../creative-canvas/editor/api.ts'
 import { invalidateReads } from '../../creative-canvas/editor/readCache.ts'
 import type { Ticker } from '../../creative-scene/host/ticker.ts'
 import { executeLease, type ImageJob, type JobIO } from './jobs.ts'
+import { reportPainting } from './paintProgress.ts'
 import { isTransientImageError } from './transient.ts'
 
 const brushFeatures: components['schemas']['ImageBrushFeature'][] = ['fine-v1', 'studio-v1', 'contour-v1']
@@ -78,8 +79,18 @@ export function pageImages(account: string, ticker: Ticker): ImageJobs {
         // can reclaim the job when this lease expires.
         device.abort()
       }
+      const progress = job.tool_step_id && (job.kind === 'paint_image' || (job.kind === 'edit_image_doc' && job.input.repaint))
+        ? reportPainting(account, job.tool_step_id, job.generation) : undefined
       const receipt = await executeLease(job, session, {
         ...io,
+        onCheck: progress?.onCheck,
+        renew: async (...args) => {
+          const renewal = await io.renew(...args)
+          // A long upload or a paused job may not cross a tile boundary.
+          // Keep its status alive only while the server renews the lease.
+          progress?.refresh()
+          return renewal
+        },
         execute: async (j, signal) => {
           const { executeJob } = await import('./execute.ts').catch(() => {
             failed = true
@@ -87,9 +98,11 @@ export function pageImages(account: string, ticker: Ticker): ImageJobs {
           })
           if (!valid()) device.abort()
           signal.throwIfAborted()
-          return executeJob(account, j.canvas_id, j, signal, drawing, lost)
+          const result = await executeJob(account, j.canvas_id, j, signal, drawing, lost, progress?.show)
+          progress?.show({ phase: 'confirming' })
+          return result
         },
-      }, device.signal, 10_000, (ms, signal) => ticker.wait(ms, signal))
+      }, device.signal, 10_000, (ms, signal) => ticker.wait(ms, signal)).finally(() => progress?.close())
       if (job.kind === 'get_image_selection' && receipt.state === 'succeeded' &&
           typeof job.input.selection_snapshot === 'string') forgetSelection(job.input.selection_snapshot)
       return receipt

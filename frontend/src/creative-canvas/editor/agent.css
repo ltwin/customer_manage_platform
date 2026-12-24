@@ -1533,6 +1533,10 @@
   margin: 2px 0;
   overflow-wrap: anywhere;
 }
+.cc-agent-paint-progress {
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
 .cc-agent-image-plan {
   display: grid;
   gap: 4px;

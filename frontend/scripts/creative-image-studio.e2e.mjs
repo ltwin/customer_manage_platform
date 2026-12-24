@@ -75,7 +75,7 @@ try {
     const {defaultBrush}=await import('/src/creative-image/state/brush.ts')
     const {BrushEngine}=await import('/src/creative-image/engine/brush.ts')
     const {compilePainting}=await import('/src/creative-scene/sandbox/paintHost.ts')
-    const {preparePasses,passesAt}=await import('/src/creative-scene/sandbox/paintBudget.ts')
+    const {preparePasses,schedulePaint}=await import('/src/creative-scene/sandbox/paintBudget.ts')
     const device=await (await navigator.gpu.requestAdapter()).requestDevice()
     const engine=new BrushEngine(device), errors=[]
     device.addEventListener('uncapturederror',e=>errors.push(e.error.message))
@@ -85,7 +85,7 @@ try {
       const settings={...defaultBrush('brush'),size:Math.max(...width),contour,hardness:100,
         preset:{id:'round-hard',version:2},dynamics:{colors,width:width.map((v,i)=>[i/(width.length-1),v])}}
       const tile={x:0,y:0,width:512,height:512,pixels:new Uint8Array(512*512*4)}
-      const passes=passesAt(preparePasses(points,settings),tile)
+      const {passes}=schedulePaint(preparePasses(points,settings),tile)
       const options={tool:'brush',color:'#ffffff',mask:false,lockAlpha:false,settings}
       return engine.batch(tile,[{options,points,passes}],ready)
     }
