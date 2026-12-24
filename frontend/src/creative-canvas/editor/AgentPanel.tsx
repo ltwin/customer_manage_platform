@@ -67,6 +67,7 @@ import {
   writeQueue,
   type ConversationQueue,
   type QueuedMessage,
+  type SteerSegment,
 } from './agentQueue.ts'
 import { AgentQueue } from './AgentQueue.tsx'
 import PromptEditor, { type PromptEditorHandle } from './PromptEditor.tsx'
@@ -112,7 +113,7 @@ import {
   type PageReader,
   type ThreadWindow,
 } from './agentThread.ts'
-import { blockTask, currentStep, imageTrials, imageWriteBlock, inputMessageIDs, isFinished } from './agentBlocks.ts'
+import { blockTask, currentStep, imageTrials, selectedTrialTargets, trialChoice, imageWriteBlock, inputMessageIDs, isFinished } from './agentBlocks.ts'
 import {
   AgentTurnContext,
   agentQuickIntentPendingKey,
@@ -1418,6 +1419,27 @@ function AgentConversation({
     intent: AgentQuickIntent
     message: string
   } | null>(null)
+  function trialWait(runID: string, segments: SteerSegment[]) {
+    const source = composer.getState().editor
+    if (!source?.waitForTrial || !source.selected.documentID) return
+    const trials = imageTrials(shownRun(useAgentRuns.getState(), runID)?.blocks ?? [], runID)
+    const targets = selectedTrialTargets(trials, source.selected.documentID, segments)
+    if (!targets) return
+    const controller = new AbortController()
+    imageWait.current = controller
+    setPreparing(controller)
+    return source.waitForTrial(targets, controller.signal)
+      .then(() => mounted.current && !controller.signal.aborted)
+      .catch((err: unknown) => {
+        if (mounted.current && !controller.signal.aborted) setError(err instanceof Error ? err.message : '原稿尚未同步')
+        return false
+      }).finally(() => {
+        if (imageWait.current !== controller) return
+        imageWait.current = null
+        if (mounted.current) setPreparing(null)
+      })
+  }
+
   function sendDraft() {
     if (imageWait.current) return
     if ((conflict || needsResolution) && (!conflict || waiting || command || !imageRunControl || needsSelection)) {
@@ -1499,25 +1521,9 @@ function AgentConversation({
           frozen.saved,
         ),
       )
-      const source = composer.getState().editor
-      const trials = imageTrials(shownRun(useAgentRuns.getState(), waiting.id)?.blocks ?? [], waiting.id)
-        .filter(t => t.document === source?.selected.documentID)
-      if (!trials.length || !source?.waitForTrial) {
-        void send()
-        return
-      }
-      const controller = new AbortController()
-      imageWait.current = controller
-      setPreparing(controller)
-      void source.waitForTrial(trials.flatMap(t => t.targets), controller.signal).then(() => {
-        if (mounted.current && !controller.signal.aborted) return send()
-      }).catch((err: unknown) => {
-        if (mounted.current && !controller.signal.aborted) setError(err instanceof Error ? err.message : '原稿尚未同步')
-      }).finally(() => {
-        if (imageWait.current !== controller) return
-        imageWait.current = null
-        if (mounted.current) setPreparing(null)
-      })
+      const ready = trialWait(waiting.id, supplement)
+      if (!ready) void send()
+      else void ready.then(ok => { if (ok) void send() })
       return
     }
     if (!chosenModel?.available) return
@@ -1867,6 +1873,8 @@ function AgentConversation({
     if (!run || !item.steer || locked) return
     const key = queueKey
     const supplementing = run.state === 'waiting_input'
+    const ready = supplementing && trialWait(run.id, item.steer)
+    if (ready && !await ready) return
     updateQueue(key, (q) => markSending(q, item.id))
     setSteering({ run: run.id, parts: item.parts })
     followLatest()
@@ -2040,7 +2048,7 @@ function AgentConversation({
         if (view?.run.state !== 'waiting_input') return
         setDraft(old => {
           const keep = old.replace(/(?:^|\n)请采用试画 \d+（trial_[a-f0-9-]{36}）。$/u, '').trimEnd()
-          return [keep, '请采用试画 ' + ordinal + '（' + trial + '）。'].filter(Boolean).join('\n')
+          return [keep, trialChoice(ordinal, trial)].filter(Boolean).join('\n')
         })
         editor.current?.focus()
       },

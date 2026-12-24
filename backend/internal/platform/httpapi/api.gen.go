@@ -12713,11 +12713,14 @@ type ImageJob_Input struct {
 // ImageJobClaim scope=account 与旧版 canvas_id 二选一。账号范围优先打开的文档，其他任务按入队顺序领取，执行使用响应中的原画布。
 type ImageJobClaim struct {
 	// BrushFeatures 页面已支持的笔触能力。缺省或空数组仅可领取无笔触能力要求的任务。
-	BrushFeatures *[]ImageBrushFeature     `json:"brush_features,omitempty"`
-	CanvasId      *string                  `json:"canvas_id,omitempty"`
-	DocumentId    *string                  `json:"document_id,omitempty"`
-	ImageRender   ImageJobClaimImageRender `json:"image_render"`
-	Kinds         []ImageJobKind           `json:"kinds"`
+	BrushFeatures *[]ImageBrushFeature `json:"brush_features,omitempty"`
+	CanvasId      *string              `json:"canvas_id,omitempty"`
+	DocumentId    *string              `json:"document_id,omitempty"`
+
+	// EditorSessionId 仅账号范围已打开的 document_id 可带。编辑器草稿会话用于刷新后核对待写，领取租约和选区快照仍由 session_id 标识。
+	EditorSessionId *string                  `json:"editor_session_id,omitempty"`
+	ImageRender     ImageJobClaimImageRender `json:"image_render"`
+	Kinds           []ImageJobKind           `json:"kinds"`
 
 	// Positioning 支持绘画锚点与比例定位、刻度回看及原始测量
 	Positioning *bool `json:"positioning,omitempty"`

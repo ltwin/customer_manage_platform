@@ -17,7 +17,7 @@ export type ImageJobs = {
 }
 
 // This port stays in the workspace chunk. It has no runtime dependency on
-// the editor, pixel workers or GPU engine until a page has won a lease.
+// pixel workers or the GPU engine until a page has won a lease.
 export function pageImages(account: string, ticker: Ticker): ImageJobs {
   const epoch = getAuthSnapshot().sessionEpoch
   const session = selectionPage
@@ -56,7 +56,12 @@ export function pageImages(account: string, ticker: Ticker): ImageJobs {
         retryAt = performance.now() + 10_000
         return null
       }
+      // Only an actual editor can vouch for a pending draft. Keep this
+      // import lazy for account-level hosts with no image document open.
+      const editor = documentID && !retryRevision
+        ? (await import('../state/session.ts')).warmImageSnapshot(account, documentID) : null
       const { job } = await io.claim({
+        ...(editor?.base && editor.status.kind !== 'loading' && { editor_session_id: editor.tabSessionID }),
         scope: 'account', document_id: documentID, session_id: session, image_render: 'composite-v1', positioning: true,
         brush_features: brushFeatures,
         ...(retryRevision && { retry_preview_revision: retryRevision }),

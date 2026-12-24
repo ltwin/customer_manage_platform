@@ -58,6 +58,7 @@ func (h *runtimeHandler) selectionTools() bool {
 type runtimeHandler struct {
 	window                 requestWindow
 	preContinuity          bool
+	priorStudioHints       bool                              // Restore the initial Studio tool descriptions for in-flight checkpoints.
 	originalFineHints      bool                              // Resume pre-review fine-brush checkpoints with their original schema.
 	brush                  creativeimagedoc.BrushEnvironment // Frozen at registry creation, independent of the claiming page.
 	toolImages             toolImageHistory

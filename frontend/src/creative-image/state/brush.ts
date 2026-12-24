@@ -227,7 +227,7 @@ export function maxBrushWidth(s: Pick<BrushSettings, 'size' | 'dynamics'>) {
   return max
 }
 
-// A dispatch consumes four vec4s per round segment, seven with shape or colour. Preflight and the
+// A dispatch consumes four vec4s per round segment, seven with colour, nine for a flat tip. Preflight and the
 // renderer use the same bound, including repeat visits to the same tile.
 export const FINE_SEGMENTS_PER_PASS = 32
 
@@ -303,7 +303,7 @@ export function strokeColor(keys: NonNullable<BrushDynamics['colors']>, t: numbe
 export type FinePoint = { x: number; y: number; width: number; opacity: number; base: number; taper: number }
 export type FineSegment = {
   a: FinePoint; b: FinePoint; end: number
-  tip?: { axis: Axis; previous?: Axis; clipStart: boolean; clipEnd: boolean }
+  tip?: { axis: Axis; previous?: Axis; next?: Axis; span?: [BrushPoint, BrushPoint]; clipStart: boolean; clipEnd: boolean }
   start: number; remaining: number; enterX: number; enterY: number; exitX: number; exitY: number
 }
 
@@ -363,32 +363,56 @@ export function fineSegments(path: readonly BrushPoint[], s: BrushSettings, arcs
   const start = d?.start_px ?? 0, end = d?.end_px ?? 0
   const pivot = taperPeak(start, end, total)
   const cuts = start + end > total ? [pivot] : [start, total - end]
-  for (const keys of [d?.width, d?.opacity, d?.colors]) if (keys) for (const [u] of keys) cuts.push(u * total)
+  for (const keys of [d?.width, d?.opacity]) if (keys) for (const [u] of keys) cuts.push(u * total)
+  const colors = d?.colors
+  if (colors) for (const [i, [u, rgb]] of colors.entries()) {
+    // A constant colour interval needs no new geometric boundary.
+    if ((colors[i-1]?.[1] ?? rgb) !== rgb || (colors[i+1]?.[1] ?? rgb) !== rgb) cuts.push(u * total)
+  }
   cuts.sort((a,b) => a - b)
+  // A bend's clipping plane may intersect more than the last tiny
+  // interval. Preserve it across collinear samples and all track cuts.
+  let from = first, to = first
+  const straight = (n: number) => {
+    const a = path[n-1], b = path[n], c = path[n+1]
+    const x = b.x-a.x, y = b.y-a.y, u = c.x-b.x, v = c.y-b.y
+    const dot = x*u + y*v
+    return dot > 0 && Math.abs(x*v-y*u) <= dot * 1e-12
+  }
   let k = 0
   for (let i = first + 1; i < path.length; i++) {
     const p = path[i - 1], q = path[i]
     const left = arcs[i - 1], right = arcs[i]
     if (left === right) continue
     const axis = flat ? orientation(p, q, s) : undefined
-    const follows = flat && forwardJoin(path[i - 2], p, q, s.aspect!)
-    const continues = flat && forwardJoin(p, q, path[i + 1], s.aspect!)
-    const previous = flat && !follows && s.follow && i > 1 ? orientation(path[i-2], p, s) : undefined
+    if (flat && to < i) {
+      from = i - 1
+      to = i
+      if (from === first && first > 0) {
+        while (from > 0 && arcs[first]-arcs[from] <= s.size + 2 && straight(from)) from--
+      }
+      while (to + 1 < path.length && straight(to)) to++
+    }
+    const follows = flat && forwardJoin(path[from-1], path[from], path[from+1], s.aspect!)
+    const continues = flat && forwardJoin(path[to-1], path[to], path[to+1], s.aspect!)
+    const previous = flat && s.follow && i === from+1 && i > 1 ? orientation(path[i-2], p, s) : undefined
+    const next = continues && s.follow && i === to ? orientation(q, path[to+1], s) : undefined
     let a = finePoint(s, p, left, total)
     let last = left
     const plane = (index: number, shared: boolean) => {
-      const [x, y] = shared ? join(path, index) : [q.x - p.x, q.y - p.y]
-      return flat ? projectionPlane(x, y, s) : [x, y]
+      if (!shared) return flat ? [0,0] : [q.x-p.x, q.y-p.y]
+      const [x,y] = join(path, index)
+      return flat ? projectionPlane(x, y, s) : [x,y]
     }
-    let [enterX, enterY] = plane(i - 1, !flat || follows)
+    let [enterX, enterY] = plane(flat ? from : i - 1, !flat || follows)
     const add = (b: FinePoint, distance: number) => {
-      const [exitX, exitY] = plane(i, distance === right && (!flat || continues))
+      const [exitX, exitY] = plane(flat ? to : i, flat ? continues : distance === right)
       if (a.base || b.base) result.push({ a, b, end: distance, start: last, remaining: total - distance,
-        ...(axis && { tip: { axis, previous: last === left ? previous : undefined,
-          clipStart: last > left || follows, clipEnd: distance < right || continues } }),
+        ...(axis && { tip: { axis, previous: last === left ? previous : undefined, next: distance === right ? next : undefined,
+          span: [path[from], path[to]] as [BrushPoint, BrushPoint],
+          clipStart: last > left || i > from+1, clipEnd: distance < right || i < to } }),
         enterX, enterY, exitX, exitY })
-      enterX = exitX
-      enterY = exitY
+      if (!flat) { enterX = exitX; enterY = exitY }
       a = b
       last = distance
     }

@@ -42,6 +42,8 @@ function reference(points, radius, aspect, degrees, follow, size) {
 }
 const size=64
 const cases=[
+  ['shallow',[[20.5,26.5],[31.5,26.5],[40.48794046299167,30.883711467890777]],20,.25,90,true],
+  ['shallow-reversed',[[40.48794046299167,30.883711467890777],[31.5,26.5],[20.5,26.5]],20,.25,90,true],
   ['tap',[[31.5,32.5]],10,.25,30,false],
   ['line',[[15,32],[49,32]],9,.25,28,false],
   ['half',[[12,32.5],[52,32.5]],5,.05,0,false],
@@ -110,6 +112,17 @@ try {
       if(packed[(y*64+x)*4+c]!==split[(y*32+x-32)*4+c])throw Error('seam at '+x+','+y)
     }
     const delta=(a,b)=>a.reduce((d,v,i)=>Math.max(d,Math.abs(v-b[i])),0)
+    const bend=[[56.5,256.5],[256.5,256.5],[436.2588092598334,344.1742293578155]]
+    const swatch=(path,flow,dynamics)=>batch([step(path,{...options(160,{aspect:.25,angle_deg:90,follow:true,flow,dynamics}),
+      color:'#ffffff'})],{x:0,y:0,width:512,height:512,pixels:new Uint8Array(512*512*4)})
+    const invariant=[]
+    for(const flow of [100,35]){
+      const red={colors:[[0,0],[.5,0xff0000],[1,0]]}
+      const width=[[0,1],[.5,160],[1,1]]
+      const white=[[0,0xffffff],[.475,0xffffff],[1,0xffffff]]
+      invariant.push(delta(await swatch(bend,flow,red),await swatch([bend[0],[246.5,256.5],...bend.slice(1)],flow,red)),
+        delta(await swatch(bend,flow,{width}),await swatch(bend,flow,{width,colors:white})))
+    }
     const solid=await batch([step(line,options(8))])
     const constant=await batch([step(line,options(8,{dynamics:{colors:[[0,0x44ccff],[1,0x44ccff]]}}))])
     const shifted=step([[12,31],[62,31]],ramp)
@@ -142,7 +155,7 @@ try {
     const erase = {...options(20,{aspect:.2}),tool:'eraser'}
     const erased=await batch([step(line,erase)],{...tile(),pixels:solid})
     if(pixel(erased,30)[3]!==0 || pixel(erased,30,35)[3]!==255)throw Error('wrong eraser shape')
-    return {errors,alpha,arcError:Math.max(...curveError),gradient:[6,31,56].map(x=>pixel(gradient,x)),fold:pixel(fold,31),
+    return {errors,alpha,invariant,arcError:Math.max(...curveError),gradient:[6,31,56].map(x=>pixel(gradient,x)),fold:pixel(fold,31),
       constant:delta(solid,constant),density:delta(sparse,packed),reset:delta(together,separate)}
   },{size,cases})
   assert.deepEqual(report.errors,[])
@@ -159,6 +172,7 @@ try {
   }
   assert.deepEqual(report.gradient,[[255,0,0,255],[0,255,0,255],[0,0,255,255]])
   assert.deepEqual(report.fold,[128,128,0,255])
+  assert.ok(report.invariant.every((d,i)=>d<=(i%2===0?1:0)),String(report.invariant))
   assert.equal(report.constant,0)
   assert.equal(report.reset,0)
   assert.ok(report.arcError<=1.5)

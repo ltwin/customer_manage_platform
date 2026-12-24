@@ -27,6 +27,17 @@ export function layerPath(layer: ImageLayer, byID: ReadonlyMap<string, ImageLaye
   return path
 }
 
+// Replace complete faces first, then isolate the selected subtrees.
+// Never detach a changed child from an already selected group.
+export function trialOnMatte(layers: ImageLayer[], targets: ReadonlySet<string>): ImageLayer[] {
+  const byID = new Map(layers.map(l => [l.id, l]))
+  return layers.flatMap((layer): ImageLayer[] => {
+    if (layerPath(layer, byID).slice(1).some(p => targets.has(p.id))) return [layer]
+    if (!targets.has(layer.id)) return []
+    return [{ ...layer, parent_id: null, visible: true, clipped: false, blend_mode: 'normal' }]
+  })
+}
+
 export function movableLayer(layer: ImageLayer, layers: readonly ImageLayer[]): boolean {
   return layer.kind === 'pixel' && layerPath(layer, new Map(layers.map((l) => [l.id, l])))
     .every((l) => !l.locked_all && !l.locked_position)

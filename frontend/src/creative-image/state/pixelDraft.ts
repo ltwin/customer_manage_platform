@@ -283,6 +283,18 @@ export function pixelDraftStore(account: string, documentID: string): PixelDraft
   return {
     usage: () => ({ bytes, lowSpace }),
     release: () => release?.(),
+    // Only inspect the journal while holding the departed editor's lock.
+    // Do not decode pixels, claim the draft or prune undo files here.
+    async hasPending(tab) {
+      if (!navigator.storage?.getDirectory) return true
+      let dir: Dir
+      try { dir = await directory(tab) } catch (err) {
+        if (missing(err)) return false
+        throw err
+      }
+      const saved = await indexOf(dir)
+      return !!saved?.index.commands.length
+    },
     async read(tab) {
       if (!navigator.storage?.getDirectory) return null
       let dir: Dir

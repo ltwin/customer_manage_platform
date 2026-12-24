@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { paintPath } from '../src/creative-scene/sandbox/paintPath.ts'
-import { readPaintReply, type PaintRequest } from '../src/creative-scene/sandbox/paintProtocol.ts'
+import { validatePaintOutput, readPaintReply, type PaintRequest } from '../src/creative-scene/sandbox/paintProtocol.ts'
 
 const crop = { coordinate_space: 'normalized' as const, reference_rect: { x:1200, y:480, width:800, height:400 }, anchors: [] }
 const px = paintPath()
@@ -82,4 +82,15 @@ test('辅助点列先限规模，非法输入和数值溢出只返回受控原�
   assert.throws(()=>px.section(line,0,1,65536),{reason:'points'})
   assert.throws(()=>px.at(Array(65537),0),{reason:'points'})
   assert.equal(px.section(line,0,1,65535).length,65536)
+})
+
+test('贴边曲线可直接画，退化曲线偏移只产生一个点', () => {
+  const edge=rel.cubic([[1,0],[1,.2],[1,.6],[1,1]],24)
+  assert.ok(edge.every(p=>p[0]===1))
+  validatePaintOutput([{op:'stroke',brush:'hard',width_px:1,opacity:1,color:1,points:edge}],
+    {width:2400,height:1600,layout:crop,brush_features:['fine-v1','studio-v1']},2)
+  const dot=rel.cubic(Array(4).fill([.5,.5]),24)
+  assert.deepEqual(rel.section(dot,0,1,5,20),[[.5,.55]])
+  assert.throws(()=>validatePaintOutput([{op:'stroke',brush:'hard',width_px:1,opacity:1,color:1,points:[[1.001,.2]]}],
+    {width:2400,height:1600,layout:crop},2))
 })

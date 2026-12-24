@@ -8766,6 +8766,8 @@ export interface components {
             canvas_id?: string;
             document_id?: string;
             session_id: string;
+            /** @description 仅账号范围已打开的 document_id 可带。编辑器草稿会话用于刷新后核对待写，领取租约和选区快照仍由 session_id 标识。 */
+            editor_session_id?: string;
             /** @description 仅用于主动重试已停止自动更新的预览。须指定文档，并且 kinds 仅含 refresh_preview。只认领这一版一次。 */
             retry_preview_revision?: components["schemas"]["CreativeRevision"];
             kinds: components["schemas"]["ImageJobKind"][];

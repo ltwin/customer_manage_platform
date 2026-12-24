@@ -17626,6 +17626,11 @@ components:
         canvas_id: {type: string, minLength: 1}
         document_id: {type: string, minLength: 1}
         session_id: {type: string, minLength: 1, maxLength: 128}
+        editor_session_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 仅账号范围已打开的 document_id 可带。编辑器草稿会话用于刷新后核对待写，领取租约和选区快照仍由 session_id 标识。
         retry_preview_revision:
           description: 仅用于主动重试已停止自动更新的预览。须指定文档，并且 kinds 仅含 refresh_preview。只认领这一版一次。
           allOf:

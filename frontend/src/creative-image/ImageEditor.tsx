@@ -171,7 +171,7 @@ import {
   constrainedMove, cropSize, drawCrop, handles, resizeCrop, resizeTransform,
   rotateDraft, rotationCursor, scaleBy, snapCropEdges, type Handle, type Point,
 } from './state/boxGestures.ts'
-import { movableLayer, moveDelta, selectionOutlines, type LayerMove } from './state/layerPick.ts'
+import { trialOnMatte, movableLayer, moveDelta, selectionOutlines, type LayerMove } from './state/layerPick.ts'
 import { readPlacementOriginal, usePlacementMedia } from './ui/usePlacementMedia.ts'
 import type { MaterialChoice } from './api.ts'
 import { MaterialDrawer } from './ui/MaterialDrawer.tsx'
@@ -856,6 +856,7 @@ export default function ImageEditor({
   const activeCanvasRef = useRef<ImageCanvas>(activeCanvas)
   activeCanvasRef.current = activeCanvas
   const activeLayers = useMemo(() => activeState?.layers ?? [], [activeState])
+  const trialNeedsComposite = trial && activeLayers.find(l => l.id === trial.layerID)?.kind === 'adjustment'
   const isTrashed = Boolean(sessionSnap?.base?.trashed_at)
   const isReadOnly =
     pendingDraft || conflictOpen || isTrashed ||
@@ -1289,7 +1290,10 @@ export default function ImageEditor({
     const compositor = compositorRef.current
     if (compositor && activeState) {
       const trialState = trial && !previewRevision && sessionRef.current?.brushState()
-      const state = trialState || paintPreview?.state || activeState
+      const matte = trialState && trial && (trial.view === 'light' || trial.view === 'dark') ? trial.view : undefined
+      const state = matte && trial && trialState
+        ? { ...trialState, layers: trialOnMatte(trialState.layers, new Set([trial.layerID])) }
+        : trialState || paintPreview?.state || activeState
       const scene = toCompositorScene(
         layerPreview && layerPreview.layer.id === selectedID
           ? { ...state, layers: state.layers.map(l => l.id === layerPreview.layer.id ? { ...l, ...layerPreview.patch } : l) }
@@ -1298,11 +1302,7 @@ export default function ImageEditor({
         sessionSnap?.revisionEpoch ?? 1,
         movePreview,
       )
-      if (trialState && trial && (trial.view === 'light' || trial.view === 'dark')) {
-        scene.inspection = trial.view
-        const target = scene.layers.find(l => l.id === trial.layerID)
-        if (target?.kind === 'pixel') scene.layers = [{ ...target, parent_id: null, clipped: false, visible: true, blend_mode: 'normal' }]
-      }
+      if (matte) scene.inspection = matte
       scene.cropExtent = cropExtent
       if(maskPreview && maskPreview.layer.id === selectedID){
         const layer=scene.layers.find(l=>l.id===maskPreview.layer.id)
@@ -2810,6 +2810,7 @@ export default function ImageEditor({
   const trialAction = (action: 'start' | 'accept' | 'discard' | 'original' | 'composite' | 'light' | 'dark' | 'undo' | 'redo') => {
     const session = sessionRef.current
     if (!session || session.drawing) return
+    if (action === 'discard' && session.pendingStrokes && !session.snapshot().trial?.failed) return
     setActionError(null)
     brush.clearAnchor()
     const fail = (err: unknown) => setActionError(err instanceof Error ? err.message : '试画未能完成')
@@ -2889,7 +2890,7 @@ export default function ImageEditor({
     if (trial && e.key === 'Escape' && !isEditableEventTarget(e.target)) {
       e.preventDefault()
       e.stopPropagation()
-      trialAction('discard')
+      if (!e.repeat) trialAction('discard')
       return
     }
     if (e.key === 'Escape' && paint.painting.current && !isEditableEventTarget(e.target)) {
@@ -5354,7 +5355,7 @@ export default function ImageEditor({
             className="btn is-icon"
             aria-label={trial ? "撤销试画" : "撤销本人操作"}
             title={shortcutLabel('撤销本人操作（Ctrl+Z）')}
-            disabled={(trial ? !trial.changed || !!sessionSnap?.pendingStrokes : !sessionSnap?.canUndo && !sel.canUndo) || sel.pending || isReadOnly || interactionLocked || editing}
+            disabled={(trial ? !trial.canUndo || !!sessionSnap?.pendingStrokes : !sessionSnap?.canUndo && !sel.canUndo) || sel.pending || isReadOnly || interactionLocked || editing}
             onClick={() => stepHistory(false)}
           >
             <Undo2 size={14} />
@@ -5504,12 +5505,14 @@ export default function ImageEditor({
         {trial && <>
           <span className="cc-image-tool-chip" title="只在本页保留，采用后可一次撤销">试画中</span>
           {([['original', '原稿'], ['composite', '试画效果'], ['light', '浅底'], ['dark', '深底']] as const).map(([view, label]) =>
-            <button type="button" key={view} className="btn is-compact" aria-pressed={trial.view === view}
-              disabled={!!sessionSnap?.pendingStrokes} onClick={() => trialAction(view)}>{label}</button>)}
+            trialNeedsComposite && (view === 'light' || view === 'dark') ? null :
+              <button type="button" key={view} className="btn is-compact" aria-pressed={trial.view === view}
+                disabled={!!sessionSnap?.pendingStrokes} onClick={() => trialAction(view)}>{label}</button>)}
+          {trialNeedsComposite && <span className="cc-image-tool-chip">调整层蒙版请在合成中检查</span>}
           <button type="button" className="btn btn-primary is-compact" aria-label="采用试画"
             disabled={!trial.changed || isReadOnly || interactionLocked || !!sessionSnap?.pendingStrokes || trial.view === 'original'}
             onClick={() => trialAction('accept')}>采用</button>
-          <button type="button" className="btn is-compact" aria-label="放弃试画" onClick={() => trialAction('discard')}>放弃</button>
+          <button type="button" className="btn is-compact" aria-label="放弃试画" disabled={!!sessionSnap?.pendingStrokes && !trial.failed} onClick={() => trialAction('discard')}>放弃</button>
           <span className="cc-image-sep" aria-hidden="true" />
         </>}
         {brush.enabled && <BrushOptions brush={brush} parameterTarget={parameterTarget} />}

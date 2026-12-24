@@ -178,7 +178,7 @@ func (t *imageDocumentTool) schemaForCheckpoint(desc string, p imageFields) stri
 	if t.h != nil && t.h.brush != creativeimagedoc.LegacyBrush {
 		desc = describeFineBrush(t.name, desc, p, t.h.originalFineHints)
 		if t.h.brush == creativeimagedoc.StudioBrush {
-			describeStudioBrush(t.name, p)
+			describeStudioBrush(t.name, p, t.h.priorStudioHints)
 		}
 	}
 	if imageBackgroundKey(t.name) {

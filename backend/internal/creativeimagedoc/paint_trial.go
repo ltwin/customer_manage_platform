@@ -35,6 +35,9 @@ func trialFlag(kind string, raw json.RawMessage, env BrushEnvironment) (bool, er
 	if json.Unmarshal(raw, &opts) != nil {
 		return false, creativeops.ErrValidation
 	}
+	if string(opts["trial"]) == "true" && string(opts["run_in_background"]) == "true" {
+		return false, creativeops.Explain(creativeops.ErrValidation, "试画只在本轮可用，请移除 run_in_background 或设为 false。未提交任务。")
+	}
 	flag, ok := opts["trial"]
 	if !ok {
 		return false, nil
@@ -309,8 +312,10 @@ func (j *pageJob) prepareDelivery(ctx context.Context, tx store.TxAccountScope) 
 		if !slices.Contains(ids, l.ID) {
 			continue
 		}
-		if backdrop != "composite" {
-			l.Parent, l.Clipped, l.Visible = nil, false, true
+		// The host reconstructs the original hierarchy before isolating
+		// the group. An adjustment has no standalone colour to display.
+		if backdrop != "composite" && l.Kind == "adjustment" {
+			return PagePlan{}, creativeops.Explain(creativeops.ErrValidation, "调整层蒙版需要下方画面，请用 backdrop=composite 原位检查试画")
 		}
 		in.TrialLayers = append(in.TrialLayers, l)
 	}
@@ -470,7 +475,11 @@ func (j *pageJob) prepareEditOrDecision(ctx context.Context, tx store.TxAccountS
 	j.Decision, j.TrialGate = decision.ID, source.TrialEditor
 	plan := source.PagePlan
 	plan.BrushFeatures = StudioBrush.features()
-	plan.Input, err = json.Marshal(map[string]any{"trial_ready": decision.ID, "targets": source.existingTrialTargets(), "brush_features": plan.BrushFeatures})
+	ready := map[string]any{"trial_ready": decision.ID, "targets": source.existingTrialTargets(), "brush_features": plan.BrushFeatures}
+	if tab, ok := strings.CutPrefix(source.TrialEditor, "tab:"); ok {
+		ready["trial_editor"] = tab
+	}
+	plan.Input, err = json.Marshal(ready)
 	return plan, err
 }
 

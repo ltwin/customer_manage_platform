@@ -350,3 +350,16 @@ export function imageTrials(blocks: readonly AgentBlock[], run: string) {
   }
   return Array.from(byID.values())
 }
+
+// Only the explicit marker inserted by the choice button is a UI action.
+// Free text goes straight to the assistant. Actual adoption always rechecks.
+export function selectedTrialTargets(trials: ImageTrial[], doc: string,
+  segments: readonly { type: string; text?: string }[]) {
+  const lines = new Set(segments.flatMap(s => s.type === 'text' ? s.text?.split('\n') ?? [] : []))
+  const selected = trials.filter(t => t.document === doc && lines.has(trialChoice(t.ordinal, t.id)))
+  return selected.length ? [...new Set(selected.flatMap(t => t.targets))] : undefined
+}
+
+export function trialChoice(ordinal: number, id: string) {
+  return '请采用试画 ' + ordinal + '（' + id + '）。'
+}

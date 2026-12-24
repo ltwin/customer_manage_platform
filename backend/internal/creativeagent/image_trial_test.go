@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/google/uuid"
 	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
 	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 	"github.com/samson/customer-manage-platform/backend/internal/creativemedia"
@@ -30,6 +31,9 @@ func stageTrial(t *testing.T, edit bool) stagedTrial {
 }
 
 func stageOnPage(t *testing.T, edit, attached bool) stagedTrial {
+	return stageWithClaim(t, edit, attached, "", false)
+}
+func stageWithClaim(t *testing.T, edit, attached bool, editor string, reclaim bool) stagedTrial {
 	t.Helper()
 	x, c := newBrushFixture(t, t.TempDir())
 	f, doc := x.fixture, x.doc
@@ -45,12 +49,22 @@ func stageOnPage(t *testing.T, edit, attached bool) stagedTrial {
 	}
 	ctx := t.Context()
 	claim := creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: "studio", Kinds: []string{paintImageTool, editImageDocTool}, Render: "paint-v1", BrushFeatures: []string{"fine-v1", "studio-v1"}}
+	claim.EditorSessionID = editor
 	if attached {
 		claim.CanvasID, claim.Scope, claim.Render = "", "account", "composite-v1"
 	}
 	p, err := creativeimagedoc.ClaimPage(ctx, f.alice, claim)
 	if err != nil || p == nil {
 		t.Fatal(err, p)
+	}
+	if reclaim {
+		_, err = f.db.Exec("UPDATE creative_image_jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", p.ID)
+		checkLive(t, err)
+		claim.SessionID, claim.EditorSessionID, claim.DocumentID = "other", "", ""
+		p, err = creativeimagedoc.ClaimPage(ctx, f.alice, claim)
+		if err != nil || p == nil || p.Generation != 2 {
+			t.Fatal(err, p)
+		}
 	}
 	pixels := make([]byte, 64*64*4)
 	pixels[0], pixels[3] = 220, 255
@@ -59,7 +73,7 @@ func stageOnPage(t *testing.T, edit, attached bool) stagedTrial {
 	if edit {
 		result = `{"operations":[{"op":"set_layer_pixels","id":"` + imageHintLayer + `","manifest_root_id":"` + root + `","pixel_bounds":{"x":0,"y":0,"width":64,"height":64}}]}`
 	}
-	answer := pageAnswer(p, "studio", result)
+	answer := pageAnswer(p, claim.SessionID, result)
 	var id string
 	for range 2 {
 		r, err := f.service.CompleteImagePage(ctx, f.alice, creativeimagedoc.TileUploads{}, p.ID, answer)
@@ -513,5 +527,137 @@ func TestStudioTrialNoStructuralSideEffects(t *testing.T) {
 		if msg := lastTool(s.request(i)); msg["success"] != false {
 			t.Fatal(i, msg)
 		}
+	}
+}
+
+func TestStudioTrialLaterReference(t *testing.T) {
+	for _, usage := range []string{"reference", "limited"} {
+		t.Run(usage, func(t *testing.T) { checkTrialSelection(t, usage) })
+	}
+}
+
+func checkTrialSelection(t *testing.T, usage string) {
+	t.Setenv("CREATIVE_IMAGE_MATERIALS", "1")
+	ctx := t.Context()
+	x, c := newSyntheticImage(t, t.TempDir())
+	f, doc := x.fixture, x.doc
+	f.service.EnableImagePages()
+	tab := uuid.NewString()
+	key := tab + ":" + uuid.NewString()
+	p := imageHintPayload(c, doc)
+	hint := p["image_context"].(map[string]any)
+	hint["revision"] = "4"
+	hint["materials_version"] = 1
+	hint["selection_bounds"] = creativeimagedoc.Bounds{Width: 512, Height: 512}
+	hint["selection_snapshot"] = key
+	read := sceneCall("read", readImageDocTool, materialArgs{"document_id": doc})
+	paint := sceneCall("draw", paintImageTool, materialArgs{"document_id": doc, "based_on_revision": "4", "parameters": []any{}, "trial": true, "seed": 1, "code": "export default ()=>[{op:'fill',color:1,opacity:1}]"})
+	selection := sceneCall("fetch", getImageSelectionTool, materialArgs{"document_id": doc, "based_on_revision": "4", "layer_id": imageHintLayer, "usage": usage})
+	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(paint), imageTurn(selection)}}
+	f.vendor.script = (*localScript)(s).answer
+	rec, err := f.service.CreateRun(ctx, f.alice, command(t, p))
+	checkLive(t, err)
+	var run Run
+	checkLive(t, json.Unmarshal(rec.Outcome.Response, &run))
+	claim := func(kind string) *creativeimagedoc.ClaimedPage {
+		run = f.resume(run.ID)
+		job, err := creativeimagedoc.ClaimPage(ctx, f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: tab, Kinds: []string{kind}, Render: "composite-v1", BrushFeatures: []string{"fine-v1", "studio-v1"}})
+		checkLive(t, err)
+		if job == nil {
+			t.Fatalf("no %s state %s %v", kind, run.State, lastTool(s.request(len(s.seen))))
+		}
+		return job
+	}
+	job := claim(paintImageTool)
+	pixels := make([]byte, 64*64*4)
+	pixels[0], pixels[3] = 220, 255
+	root := x.root(t, "rgba8", creativeimagedoc.Bounds{Width: 64, Height: 64}, pixels)
+	result := `{"layers":[{"key":"default","name":"临时墨迹","opacity":1,"blend":"normal","manifest_root_id":"` + root + `","pixel_bounds":{"x":0,"y":0,"width":64,"height":64}}]}`
+	got, err := f.service.CompleteImagePage(ctx, f.alice, creativeimagedoc.TileUploads{}, job.ID, pageAnswer(job, tab, result))
+	checkLive(t, err)
+	if got.State != "succeeded" {
+		t.Fatal("stage trial", string(got.Result))
+	}
+	id := stringArgument(string(got.Result), "trial_id")
+	job = claim(getImageSelectionTool)
+	mask := x.root(t, "r8", creativeimagedoc.Bounds{Width: 512, Height: 512}, x.mask)
+	staged, err := creativeimagedoc.CreateEditInput(ctx, f.alice, command(t, materialArgs{"kind": "selection", "canvas_id": f.canvasID, "document_node_id": x.node, "document_id": doc, "revision": "4", "session_id": key, "layer_id": imageHintLayer, "face": "image", "width": 512, "height": 512, "usage": usage, "upload_id": mask}))
+	checkLive(t, err)
+	sid := stringArgument(string(staged.Outcome.Response), "input_id")
+	got, err = f.service.CompleteImagePage(ctx, f.alice, creativeimagedoc.TileUploads{}, job.ID, pageAnswer(job, tab, `{"input_id":"`+sid+`"}`))
+	checkLive(t, err)
+	if got.State != "succeeded" {
+		t.Fatal("get reference", string(got.Result))
+	}
+
+	s.turns = append(s.turns, imageTurn(sceneCall("refresh", readImageDocTool, materialArgs{"document_id": doc})), imageTurn(imageCall("apply", doc, "4", materialArgs{"op": "apply_trial", "trial_id": id})))
+	run = f.resume(run.ID)
+
+	if usage == "limited" {
+		if imageRevision(t, f, doc) != 4 || lastTool(s.request(len(s.seen)))["success"] != false {
+			t.Fatal("a newly binding selection cannot silently widen the original intent")
+		}
+		return
+	}
+	if run.State != RunSucceeded || imageRevision(t, f, doc) != 5 {
+		t.Error("unused reference invalidated old trial")
+	}
+}
+
+func TestStudioTrialRejectBackground(t *testing.T) {
+	x, c := newBrushFixture(t, t.TempDir())
+	f, doc := x.fixture, x.doc
+	f.service.EnableImagePages()
+	read := sceneCall("read", readImageDocTool, materialArgs{"document_id": doc})
+	paint := sceneCall("draw", paintImageTool, materialArgs{"document_id": doc, "based_on_revision": "2", "parameters": []any{}, "trial": true, "run_in_background": true, "seed": 1, "code": "export default ()=>[{op:'fill',color:1,opacity:1}]"})
+	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(paint)}}
+	run := imageRun(t, f, c, doc, s)
+
+	last := lastTool(s.request(len(s.seen)))
+	if message, _ := last["message"].(string); !strings.Contains(message, "试画") || len(f.sceneTasks(run.ID)) != 0 || f.count("creative_image_jobs", "run_id=$1", run.ID) != 0 {
+		t.Fatal("expected actionable refusal before enqueue", last)
+	}
+}
+
+func TestStudioTrialEditorRecovery(t *testing.T) {
+	for _, test := range []string{"reload", "reclaim", "reopen", "lost"} {
+		t.Run(test, func(t *testing.T) {
+			x := stageWithClaim(t, true, true, "editor-A", test == "reclaim")
+			x.script.turns = append(x.script.turns, imageTurn(imageCall("adopt", x.doc, "2", materialArgs{"op": "apply_trial", "trial_id": x.id})))
+			run := x.resume(x.run.ID)
+			if test == "reclaim" {
+				if run.State != RunSucceeded || imageRevision(t, x.fixture, x.doc) != 3 {
+					t.Fatal("stale initial render gate", run.State)
+				}
+				return
+			}
+			if run.State != RunWaitingClient {
+				t.Fatal(run.State)
+			}
+			claim := creativeimagedoc.PageClaim{Scope: "account", DocumentID: x.doc, SessionID: "new-page", EditorSessionID: "editor-A", Kinds: []string{editImageDocTool}, Render: "composite-v1", BrushFeatures: []string{"fine-v1", "studio-v1"}}
+			if test == "reopen" {
+				claim.EditorSessionID = "editor-B"
+				_, err := x.db.Exec("UPDATE creative_image_jobs SET created_at=created_at-interval '5 seconds' WHERE run_id=$1 AND state='queued'", x.run.ID)
+				checkLive(t, err)
+			}
+			job, err := creativeimagedoc.ClaimPage(t.Context(), x.alice, claim)
+			if err != nil || job == nil || stringArgument(string(job.Input), "trial_editor") != "editor-A" {
+				t.Fatal("missing guarded recovery", job, err)
+			}
+			if test == "lost" {
+				_, err = x.db.Exec("UPDATE creative_image_jobs SET lease_until=clock_timestamp()-interval '1 second',created_at=created_at-interval '5 seconds' WHERE id=$1", job.ID)
+				checkLive(t, err)
+				claim.EditorSessionID = "editor-B"
+				other, err := creativeimagedoc.ClaimPage(t.Context(), x.alice, claim)
+				if err != nil || other != nil {
+					t.Fatal("pending editor cannot be replaced", other, err)
+				}
+				return
+			}
+			r, err := x.service.CompleteImagePage(t.Context(), x.alice, x.uploads, job.ID, pageAnswer(job, claim.SessionID, `{"trial_ready":"`+x.id+`"}`))
+			if err != nil || r.State != "succeeded" || imageRevision(t, x.fixture, x.doc) != 3 {
+				t.Fatal(err, r.State, string(r.Result))
+			}
+		})
 	}
 }

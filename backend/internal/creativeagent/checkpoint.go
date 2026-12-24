@@ -98,11 +98,13 @@ func (c *runCheckpoint) matchOlderRegistry(want string) error {
 			brush    creativeimagedoc.BrushEnvironment
 			original bool
 		}{
+			{creativeimagedoc.StudioBrush, false},
 			{creativeimagedoc.FineBrush, false},
 			{creativeimagedoc.FineBrush, true},
 			{creativeimagedoc.LegacyBrush, false},
 		} {
 			h.brush, h.originalFineHints = v.brush, v.original
+			h.priorStudioHints = v.brush == creativeimagedoc.StudioBrush
 			got, err := registryDigest(h)
 			if err != nil {
 				return err

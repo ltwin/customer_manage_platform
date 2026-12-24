@@ -175,7 +175,12 @@ func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, ki
 		return PageReceipt{}, err
 	}
 	until := now.Add(10 * time.Minute)
-	j.SelectionDigest = digest(j.Selection)
+	// Waiting for an explicit destructive edit approval keeps the normal
+	// decision window. Only shorten a stand-alone editor readiness probe.
+	if j.Decision != "" && j.Approval == "" {
+		until = now.Add(45 * time.Second)
+	}
+	j.SelectionDigest = digest(j.effectiveSelection(j.Selection))
 	if j.Kind == selectionTool {
 		until = now.Add(90 * time.Second)
 	}
@@ -303,12 +308,27 @@ func (j *pageJob) load(ctx context.Context, tx store.TxAccountScope) (creativedo
 	return cur, err
 }
 
+// A passive I5 reference is only an editing input if this trial actually
+// loads it. The ready job is checked against its source again on commit.
+func (j *pageJob) effectiveSelection(s *AgentSelection) *AgentSelection {
+	if s == nil || !s.passive || (!j.Trial && j.Decision == "") {
+		return s
+	}
+	if j.Kind == "edit_image_doc" && j.Trial {
+		var input pageEditInput
+		if json.Unmarshal(j.Input, &input) != nil || selectsShared(input.History) || selectsShared(input.Operations) {
+			return s
+		}
+	}
+	return nil
+}
+
 func (j *pageJob) readSelection(ctx context.Context, tx store.TxAccountScope) error {
 	selection, err := AgentSelectionInTx(ctx, tx, j.RunID)
 	if err != nil {
 		return err
 	}
-	if j.SelectionDigest != "" && j.SelectionDigest != digest(selection) {
+	if j.SelectionDigest != "" && j.SelectionDigest != digest(j.effectiveSelection(selection)) {
 		return ErrResolutionStale
 	}
 	j.Selection = selection

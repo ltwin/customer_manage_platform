@@ -260,7 +260,7 @@ func TestFineBrushCheckpoint(t *testing.T) {
 	}
 	for name, fields := range map[string][]string{
 		editImageDocTool: {"aspect", "angle_deg", "follow"},
-		paintImageTool:   {"path.cubic", "path.section", "path.at", "dynamics.colors"},
+		paintImageTool:   {"path.cubic", "path.section", "path.at", "dynamics.colors", "不能与 run_in_background=true 同用"},
 	} {
 		info, err := (&imageDocumentTool{name: name, h: studio}).Info(t.Context())
 		if err != nil {
@@ -279,6 +279,10 @@ func TestFineBrushCheckpoint(t *testing.T) {
 		if strings.Contains(raw, "brush_features") {
 			t.Fatal("leaked page capabilities")
 		}
+	}
+	oldStudio, err := registryDigest(&runtimeHandler{service: f.service, held: h.held, brush: creativeimagedoc.StudioBrush, priorStudioHints: true})
+	if err != nil || oldStudio == snapshot.registryDigest || snapshot.matchOlderRegistry(oldStudio) != nil || !studio.priorStudioHints || studio.brush != creativeimagedoc.StudioBrush {
+		t.Fatal("initial studio registry not restored", err)
 	}
 	if err = snapshot.matchOlderRegistry(fine); err != nil || studio.brush != creativeimagedoc.FineBrush || studio.originalFineHints {
 		t.Fatal("P0 registry drift", err)

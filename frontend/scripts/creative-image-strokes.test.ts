@@ -24,6 +24,8 @@ type Setup = {
   layer?: ImageLayer
   manifests?: Record<string, ImageManifest>
   transport?: Partial<ImageSessionTransport>
+  hasPending?: (tab: string) => Promise<boolean>
+  tabLocks?: ConstructorParameters<typeof ImageSession>[0]['tabLocks']
   saved?: PixelDraft
   online?: boolean
   publish?: LocalPublisher
@@ -36,7 +38,7 @@ async function fixture(options: Setup = {}) {
   const doc = structuredClone(base)
   if (options.layer) doc.image.layers = [structuredClone(options.layer)]
   const session = new ImageSession({
-    accountID: 'a', documentID: 'doc', tabSessionID: 'tab',
+    accountID: 'a', documentID: 'doc', tabSessionID: 'tab', tabLocks: options.tabLocks,
     clock: {
       now: Date.now, online: () => !!options.online,
       setTimeout(fn) { timers.set(fn, fn); return fn },
@@ -53,7 +55,7 @@ async function fixture(options: Setup = {}) {
     publishRaster: options.publish ?? (async ({ manifest }) => ({ id: 'saved-' + ++saved, manifest: {
       ...manifest, tiles: manifest.tiles.map((slot, i) => ({ ...slot, tile_id: 'tile-' + saved + '-' + i })),
     } })),
-    draftStore: { read: async () => options.saved ?? null, write: async (_, draft) => {
+    draftStore: { hasPending: options.hasPending, read: async () => options.saved ?? null, write: async (_, draft) => {
       await options.write?.(draft)
       journal.push(draft)
     } },
@@ -1114,4 +1116,77 @@ test('a trial readiness request cannot consume a failed or offline local draft',
   await assert.rejects(waitForTrialInputs('a', 'doc', ['photo'], new AbortController().signal), /未同步/)
   assert.equal((await local()).tiles[0]!.block.pixels![0], 25)
   session.dispose()
+})
+
+test('试画保留有效同色覆盖，撤回与放弃不发布候选证据', async () => {
+  for (const mode of ['mixed','only','undo','discard','redo']) {
+    const {session,journal}=await fixture()
+    session.startTrial('photo',false)
+    const stroke=(patch:StrokePatch)=>session.beginStroke('photo',false).seal(Promise.resolve(patch))
+    if (mode!=='only') await stroke({...mark(16),coverage:{encoded:'AAAAAAEA',unchanged:false}})
+    const same={...mark(0),tiles:[],coverage:{encoded:'AQAAAAEA',unchanged:true}}
+    await stroke(same)
+    assert.equal(session.snapshot().trial?.changed,true)
+    assert.equal(journal.length,0)
+    if (mode==='discard') {
+      session.discardTrial()
+      assert.equal(journal.length,0)
+    } else {
+      if (mode==='undo'||mode==='redo') session.viewTrial('undo')
+      if (mode==='redo') session.viewTrial('redo')
+      await session.acceptTrial()
+      assert.equal(session.snapshot().trial,undefined)
+      await waitFor(()=>!!journal.at(-1)?.commands.length)
+      const {commands,rasters}=journal.at(-1)!
+      assert.equal(commands.length,1)
+      assert.equal(commands[0]!.evidence?.encoded,mode==='undo'?'AAAAAAEA':mode==='only'?'AQAAAAEA':'AAAAAAIA')
+      assert.equal(commands[0]!.evidence?.unchanged,mode!=='undo')
+      assert.equal(rasters.size,mode==='only'?0:1)
+      if (mode==='only') assert.equal(session.historyCursor(),null)
+    }
+    session.dispose()
+  }
+})
+
+test('试画撤销淘汰最早笔时保留窗口下界，后续画笔在下界上继续',async()=>{
+  for(const small of [false,true]){
+    const {session,local}=await fixture()
+    if(small)session.setPixelBudget(8) // the fixture crops each mark to a single RGBA pixel
+    session.startTrial('photo',false)
+    const stroke=(value:number)=>session.beginStroke('photo',false).seal(Promise.resolve(mark(value)))
+    const count=small?4:102
+    for(let n=1;n<=count;n++)await stroke(n)
+    for(let n=0;n<count;n++)session.viewTrial('undo')
+    const trial=session.snapshot().trial!
+    assert.equal(trial.changed,true)
+    assert.equal(trial.canUndo,false)
+    assert.equal(trial.canRedo,true)
+    const root=session.brushState()!.layers[0]!.manifest_root_id
+    assert.ok(root)
+    await stroke(118)
+    session.viewTrial('undo')
+    assert.equal(session.brushState()!.layers[0]!.manifest_root_id,root)
+    await session.acceptTrial()
+    assert.equal((await local()).tiles[0]!.block.pixels![0],small?3:2)
+    session.dispose()
+  }
+})
+
+test('试画重开按草稿会话核对，失去原页后只接管已释放且无草稿的文档',async()=>{
+  const { sessionForImage, waitForTrialInputs } = await import('../src/creative-image/state/session.ts')
+  let live=true, dirty=true
+  const {session}=await fixture({
+    tabLocks:{ request:async (_name,_opts,check)=>check(live?null:{}) },
+    hasPending:async (id)=>{assert.equal(id,'old');return dirty},
+  })
+  sessionForImage(JSON.stringify(['a','doc']),()=>session)
+  const ready=(id:string)=>waitForTrialInputs('a','doc',['photo'],new AbortController().signal,id)
+  await ready('tab')
+  await assert.rejects(ready('old'),/未采用/)
+  live=false
+  await assert.rejects(ready('old'),/未采用/)
+  dirty=false
+  await ready('old')
+  session.dispose()
+  await assert.rejects(ready('old'),/打开/)
 })

@@ -7,6 +7,7 @@ import { acquireSharedImageGpuDevice, releaseSharedImageGpuDevice } from '../eng
 import { readPerformanceMode } from '../engine/profile.ts'
 import { readSelectionSnapshot } from '../../creative-canvas/editor/selectionSnapshots.ts'
 import { waitForTrialInputs } from '../state/session.ts'
+import { trialOnMatte } from '../state/layerPick.ts'
 import { SharedSelection } from '../state/editRegion.ts'
 import { rasterPublisher, stageSharedSelection } from '../session.ts'
 import { collectManifestRootIDs, type ImageOperation } from '../state/apply.ts'
@@ -120,7 +121,9 @@ export async function executeJob(account: string, canvas: string, job: ImageJob,
     const { trial_ready, targets } = job.input
     check(job.kind === 'edit_image_doc' && typeof trial_ready === 'string' && trial_ready.length > 0 &&
       Array.isArray(targets) && targets.every(x => typeof x === 'string'))
-    await waitForTrialInputs(account, job.document_id, targets, parent)
+    const original = job.input.trial_editor
+    check(original === undefined || typeof original === 'string' && original.length > 0)
+    await waitForTrialInputs(account, job.document_id, targets, parent, original)
     parent.throwIfAborted()
     check(currentAccount() === account)
     return { trial_ready }
@@ -146,8 +149,8 @@ export async function executeJob(account: string, canvas: string, job: ImageJob,
     const changed = decodeRunImage({ ...view.view.image, layers: trial_layers }).layers
     const ids = new Set(changed.map(l => l.id))
     check(ids.size === changed.length)
-    state.layers = backdrop === 'composite'
-      ? [...state.layers.filter(l => !ids.has(l.id)), ...changed] : changed
+    const combined = [...state.layers.filter(l => !ids.has(l.id)), ...changed]
+    state.layers = backdrop === 'composite' ? combined : trialOnMatte(combined, ids)
   }
   if (job.kind === 'get_image_selection') return fetchSelection(account, job, state, signal)
   const roots = collectManifestRootIDs(state)

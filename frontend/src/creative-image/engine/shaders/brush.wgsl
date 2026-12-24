@@ -405,6 +405,7 @@ fn cross2(a: vec2f, b: vec2f) -> f32 { return a.x*b.y - a.y*b.x; }
 // Both endpoint caps are already covered. Within the angular interval
 // swept by the major axis the outer envelope is a circular sector.
 fn inTurn(delta: vec2f, previous: vec2f, next: vec2f) -> bool {
+  if (all(previous == vec2f(0.0)) || all(next == vec2f(0.0))) { return false; }
   let cosine = dot(previous,next);
   var last = next;
   if (abs(cosine) < 1e-6) {
@@ -432,19 +433,17 @@ fn flatDeposit(pos: vec2f, j: u32, before: f32) -> vec2f {
   // the next interval's colour and a smooth bend shows discrete bands.
   let planes = p.points[j+3u];
   let tail = pos-last.xy;
-  if ((axes.z>0.0 && !beyondJoin(delta,planes.xy)) ||
-      (axes.w>0.0 && beyondJoin(tail,planes.zw))) { return vec2f(before,0.0); }
+  let span = p.points[j+8u];
+  if ((any(planes.xy != vec2f(0.0)) && !beyondJoin(pos-span.xy,planes.xy)) ||
+      (any(planes.zw != vec2f(0.0)) && beyondJoin(pos-span.zw,planes.zw)) ||
+      (axes.z>0.0 && dot(dir,step)<0.0) ||
+      (axes.w>0.0 && dot(metric(tail,major),step)>=0.0)) { return vec2f(before,0.0); }
   let len = length(v);
   let travel = dot(dir,step) / max(1e-30,dot(step,step));
   let projection = clamp(travel,0.0,1.0);
-  var t = projection;
-  let start = dot(v,planes.xy);
-  let end = dot(v,planes.zw);
-  if (min(start,end)>1e-15) {
-    let u = max(0.0, dot(delta,planes.xy)/start);
-    let w = max(0.0,-dot(tail,planes.zw)/end);
-    if (u+w>0.0) { t = u/(u+w); }
-  }
+  // Join planes decide ownership only. Width, taper, opacity and colour
+  // use travel along this axis, independent of artificial track cuts.
+  let t = projection;
   let profile = mix(first.zw,last.zw,t);
   let taper = p.points[j+2u];
   let radius = 0.5*mix(min(profile.x,p.padding.x),profile.x,mix(taper.x,taper.y,t));
@@ -458,11 +457,18 @@ fn flatDeposit(pos: vec2f, j: u32, before: f32) -> vec2f {
   }
   var desired = weightAtPixel * profile.y;
   var contact = t;
-  let previous = vec2f(p.points[j+5u].w,p.points[j+6u].w);
-  if (inTurn(delta,previous,major)) {
+  // Each half of a shared corner owns its part of the rotation. An
+  // unshared (folding) corner still sweeps once on its outgoing segment.
+  let turns = p.points[j+7u];
+  if ((all(planes.xy==vec2f(0.0)) || travel<=0.0) && inTurn(delta,turns.xy,major)) {
     let startRadius = 0.5*mix(min(first.z,p.padding.x),first.z,taper.x);
     let corner = first.w*capWeight(delta,startRadius);
     if (corner>desired) { desired=corner; contact=0.0; }
+  }
+  if (travel>=1.0 && inTurn(tail,major,turns.zw)) {
+    let endRadius = 0.5*mix(min(last.z,p.padding.x),last.z,taper.y);
+    let corner = last.w*capWeight(tail,endRadius);
+    if (corner>desired) { desired=corner; contact=1.0; }
   }
   let extent = radius*p.padding.y*len / max(1e-15,length(step));
   return vec2f(accumulate(before,desired,len,travel*len,taper.zw,extent),contact);
@@ -509,7 +515,7 @@ fn paintColor(@builtin(global_invocation_id) id: vec3u) {
   let before = a;
   var rgb = vec3f(0.0);
   if (a>0.0) { rgb=pigment[i].rgb; }
-  for (var j = 0u; j < p.count && a < 1.0; j += 7u) {
+  for (var j = 0u; j < p.count && a < 1.0; j += p.tonesOrStride) {
     var contact: vec2f;
     if (p.padding.y < 1.0) {
       contact = flatDeposit(pos,j,a);

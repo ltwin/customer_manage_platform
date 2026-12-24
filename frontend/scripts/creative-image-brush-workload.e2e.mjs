@@ -391,6 +391,31 @@ async function controls(page,{view,canvas,errors,jobs}) {
   return {natural,off,flat,cancelled}
 }
 
+async function editorClaim(page) {
+  const request=page.waitForRequest(r=>new URL(r.url()).pathname.endsWith('/image-jobs/claim'))
+  await page.evaluate(async()=>{
+    const {pageImages}=await import('/src/creative-image/host/pageJobs.ts')
+    await pageImages('local-brush',{}).claim('doc')
+  })
+  const claim=(await request).postDataJSON()
+  assert.ok(claim.editor_session_id)
+  return claim
+}
+
+async function canAdopt(page,editorID) {
+  return page.evaluate(async id=>{
+    const {executeJob}=await import('/src/creative-image/host/execute.ts')
+    try {
+      const result=await executeJob('local-brush','c',{kind:'edit_image_doc',document_id:'doc',
+        input:{trial_ready:'trial_reload',trial_editor:id,targets:['ink']}},new AbortController().signal,()=>false)
+      return result.trial_ready==='trial_reload'
+    } catch (err) {
+      if (!String(err).includes('无法确认原页面')) throw err
+      return false
+    }
+  },editorID)
+}
+
 async function trial(page,{view,canvas,errors,commands,manifests}) {
   await setTip(page,36,0,false)
   const box=await view.boundingBox()
@@ -441,6 +466,17 @@ async function trial(page,{view,canvas,errors,commands,manifests}) {
   const capture=process.argv.indexOf('--trial-shot')
   if(capture>=0) await page.screenshot({path:process.argv[capture+1]})
   assert.notEqual(both,first)
+  await page.mouse.move(x,y)
+  await page.mouse.down()
+  await page.mouse.move(x+24,y)
+  await page.keyboard.down('Escape')
+  await frame(page)
+  await page.keyboard.down('Escape') // generated repeat while holding the same key
+  await page.keyboard.up('Escape')
+  await page.mouse.up()
+  await idle(page)
+  assert.ok(await button('采用试画').isVisible())
+  assert.equal(await shot(),both)
   await button('撤销试画').click()
   assert.equal(await shot(),first)
   await button('重做试画').click()
@@ -839,8 +875,24 @@ async function launch(){
   browser=await chromium.launch({channel:'chrome',headless:!manual,args:['--enable-unsafe-webgpu','--use-angle=metal']})
   const open=()=>browser.newPage({viewport:{width:1440,height:960}})
   if(process.argv.includes('--trial')) {
-    const page=await browser.newPage({viewport:{width:1440,height:920}})
-    console.log(JSON.stringify(await trial(page,await editor(page,1024,'low'))))
+    const context=await browser.newContext({viewport:{width:1440,height:920}})
+    const page=await context.newPage()
+    await editor(page,1024,'low')
+    const before=await editorClaim(page)
+    await page.reload()
+    const fixture=await editor(page,1024,'low')
+    const after=await editorClaim(page)
+    assert.equal(after.editor_session_id,before.editor_session_id)
+    assert.notEqual(after.session_id,before.session_id)
+    assert.equal(await canAdopt(page,before.editor_session_id),true)
+    const sibling=await page.context().newPage()
+    await editor(sibling,1024,'low')
+    const parallel=await editorClaim(sibling)
+    assert.notEqual(parallel.editor_session_id,after.editor_session_id)
+    assert.equal(await canAdopt(page,parallel.editor_session_id),false)
+    await sibling.close()
+    assert.equal(await canAdopt(page,parallel.editor_session_id),true)
+    console.log(JSON.stringify(await trial(page,fixture)))
   } else if(process.argv.includes('--controls')) {
     const page=await open()
     console.log(JSON.stringify(await controls(page,await editor(page,4096,'low'))))

@@ -40,6 +40,9 @@ func SweepPageInTx(ctx context.Context, tx store.TxAccountScope, id string, stop
 		if !now.Before(deadline) {
 			state = "expired"
 			msg = "图像处理未能及时完成，请在电脑端打开创意空间后重试"
+			if j.Decision != "" {
+				msg = "未能确认原页面的手修已同步，试画未采用。请重开当前文档，核对本机草稿后再选择。"
+			}
 			if j.Kind == selectionTool {
 				msg = "原页面未响应，请在框选后重新发送。不能用外接矩形代替精确选区"
 			}

@@ -39,7 +39,7 @@ type Tile = Rect & {
 // the stamp limit. Long segments resume at the next stamp in another dispatch.
 const MAX_POINTS = 4 * FINE_SEGMENTS_PER_PASS
 const MAX_STAMPS = 1024
-const INPUT_BYTES = 64 + 7 * FINE_SEGMENTS_PER_PASS * 16
+const INPUT_BYTES = 64 + 9 * FINE_SEGMENTS_PER_PASS * 16
 const STAMP_BYTES = 16 + (MAX_STAMPS / 16 + MAX_STAMPS) * 16
 const CURSOR_BYTES = 48
 const REGION_BYTES = 32
@@ -376,7 +376,8 @@ export class BrushStroke {
     const length = this.arcs.at(-1) ?? 0
     // Low flow needs the remaining travel under the tip as well as the
     // taper. Only seal after extending the stroke can no longer change it.
-    const tail = Math.max(d?.end_px ?? 0, s.flow < 100 ? Math.max(.5, s.size / 2) : 0)
+    const tail = Math.max(d?.end_px ?? 0, s.flow < 100 ? Math.max(.5, s.size / 2) : 0,
+      (s.aspect ?? 1) < 1 ? s.size / 2 + 1 : 0)
     let stable = replay ? 0 : this.sealed
     if (final) stable = this.history.length - 1
     else if (!d?.width && !d?.opacity && !d?.colors && length >= tail + (d?.start_px ?? 0)) {
@@ -430,7 +431,7 @@ export class BrushStroke {
     const flags = Number(mask) | (Number(lockAlpha) << 1) | (Number(predict) << 5) | (Number(restore) << 7)
     const rgb = Number.parseInt(color.slice(1), 16)
     const colors = s.dynamics?.colors
-    const stride = colors || (s.aspect ?? 1) < 1 ? 7 : 4
+    const stride = (s.aspect ?? 1) < 1 ? 9 : colors ? 7 : 4
     const data = new Float32Array(16 + parts.length * stride * 4)
     new Uint32Array(data.buffer).set([parts.length * stride, flags, tool === 'eraser' ? 1 : 0, stride])
     data.set([s.size, s.spacing / 100, s.hardness / 100, s.flow / 100, s.opacity / 100, 0,
@@ -441,12 +442,16 @@ export class BrushStroke {
     for (const [index, { a, b, start, end, remaining, enterX, enterY, exitX, exitY, tip }] of parts.entries()) {
       data.set([a.x, a.y, a.base, a.opacity, b.x, b.y, b.base, b.opacity,
         a.taper, b.taper, start, remaining, enterX, enterY, exitX, exitY], 16 + index * stride * 4)
-      if (stride === 7) {
+      if (stride >= 7) {
         const total = end + remaining || 1
         const c0 = colors ? strokeColor(colors, start / total) : [0,0,0]
         const c1 = colors ? strokeColor(colors, end / total) : [0,0,0]
         data.set([...(tip?.axis ?? [1,0]), Number(!!tip?.clipStart), Number(!!tip?.clipEnd),
-          ...c0, tip?.previous?.[0] ?? 0, ...c1, tip?.previous?.[1] ?? 0], 32 + index * stride * 4)
+          ...c0, 0, ...c1, 0], 32 + index * stride * 4)
+        if (tip) {
+          const [p,q] = tip.span ?? [a,b]
+          data.set([...(tip.previous ?? [0,0]), ...(tip.next ?? [0,0]), p.x,p.y,q.x,q.y], 44 + index * stride * 4)
+        }
       }
       diameter = Math.max(diameter, a.base, b.base)
       points.push(a, b)

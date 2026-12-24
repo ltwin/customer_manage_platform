@@ -116,3 +116,14 @@ test('comparisons keep A and B separate, inspect and discard are not delivered d
   assert.ok(list.every(b => !imageWriteBlock(b, target)))
   assert.ok(imageWriteBlock(block('apply', b), target))
 })
+
+test('只有明确选择才等待对应目标，对话、放弃和其他文档不等待',async()=>{
+  const {selectedTrialTargets,trialChoice}=await import('../src/creative-canvas/editor/agentBlocks.ts')
+  const trials=['a','b','c'].map((id,i)=>({ordinal:i+1,base:'4',document:'d',id,views:[],targets:i===2?[]:[id]}))
+  const pick=(text:string,doc='d')=>selectedTrialTargets(trials,doc,[{type:'text',text}])
+  assert.equal(pick('放弃全部试画'),undefined)
+  assert.equal(pick('解释一下这两版的区别'),undefined)
+  assert.equal(pick(trialChoice(1,'a'),'other'),undefined)
+  assert.deepEqual(pick('保留底图\n'+trialChoice(2,'b')),['b'])
+  assert.deepEqual(pick(trialChoice(3,'c')),[])
+})

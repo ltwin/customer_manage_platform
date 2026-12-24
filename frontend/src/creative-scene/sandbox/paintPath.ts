@@ -26,9 +26,14 @@ function cubic(control: unknown, n: number) {
   const a = read(control[0]), b = read(control[1]), c = read(control[2]), d = read(control[3])
   const points = [a]
   for (let i = 1; i < n; i++) {
-    const t = i / n, u = 1 - t
-    const value = (k: number) =>
-      u*u*u*a[k] + 3*u*u*t*b[k] + 3*u*t*t*c[k] + t*t*t*d[k]
+    const t = i / n
+    // De Casteljau preserves constant coordinates exactly, including a
+    // zero-length curve or an edge at 1 in normalized coordinates.
+    const lerp = (x: number, y: number) => x + (y - x) * t
+    const value = (k: number) => {
+      const mid = lerp(b[k], c[k])
+      return lerp(lerp(lerp(a[k], b[k]), mid), lerp(mid, lerp(c[k], d[k])))
+    }
     points.push(point(value(0), value(1)))
   }
   points.push(d)

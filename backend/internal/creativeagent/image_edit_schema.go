@@ -165,7 +165,7 @@ func describeFineOperation(fields imageFields, original bool) {
 
 // Shape is persistent in the run. Along-stroke colour belongs only to
 // the program instruction, never to the tool's current brush.
-func describeStudioBrush(name string, p imageFields) {
+func describeStudioBrush(name string, p imageFields, prior bool) {
 	if name == editImageDocTool || name == paintImageTool {
 		p["trial"] = &schema.ParameterInfo{Type: schema.Boolean, Desc: "默认直接画。仅需试画时传 true，不修改原稿，返回 trial_id 供查看或选择。编辑试画仅含画擦及必要的新层、上下文。"}
 	}
@@ -173,6 +173,9 @@ func describeStudioBrush(name string, p imageFields) {
 		p["trial_id"] = &schema.ParameterInfo{Type: schema.String, Desc: "查看本轮尚未采用的试画，view=composite。基于试画当时的底稿，不代表当前稿。"}
 		p["backdrop"] = imageChoices("composite light dark")
 		p["backdrop"].Desc = "仅试画可选。默认 composite 原位合成，light 或 dark 单看输出。"
+		if !prior {
+			p["backdrop"].Desc += "调整层蒙版需用 composite 查看。"
+		}
 	}
 	switch name {
 	case editImageDocTool:
@@ -186,6 +189,9 @@ func describeStudioBrush(name string, p imageFields) {
 			args["follow"] = &schema.ParameterInfo{Type: schema.Boolean, Desc: "随笔路转向并叠加设定角，默认关"}
 		}
 	case paintImageTool:
+		if !prior {
+			p["trial"].Desc += "试画只在当前运行内有效，不能与 run_in_background=true 同用。"
+		}
 		p["code"].Desc += " 可解构 path。path.cubic([p0,p1,p2,p3],n) 取三次曲线，path.at(line,t) 返回 {point,tangent,normal}，path.section(line,a,b,n,offset_px=0) 按文档弧长等距取段并沿法向偏移。控制点和点列用当前空间的 [x,y]，方向是文档单位向量，比例 0–1，a≤b，n 为 1–65535 的整数。可直接给点。精细 stroke 另可用 aspect（短长轴比，大于 0 且不超过 1）、angle_deg（顺时针角度）、follow（随笔转向，布尔）和 dynamics.colors（非空 [行程比例,24 位 RGB 整数] 数组，比例 0–1 严格递增，覆盖基础色但仍必填 color，蒙版仅灰度）。"
 	}
 }

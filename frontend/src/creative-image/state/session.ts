@@ -618,7 +618,7 @@ type LayerGroupCommand = {
 }
 
 type TrialFrame = {
-  op: Extract<ImageOperation, { op: 'set_layer_pixels' | 'set_mask_pixels' }>
+  op?: Extract<ImageOperation, { op: 'set_layer_pixels' | 'set_mask_pixels' }>
   evidence?: StrokeEvidence
 }
 type TrialView = 'composite' | 'light' | 'dark' | 'original'
@@ -628,12 +628,13 @@ type HandTrial = {
   revision: string
   check: () => void
   frames: TrialFrame[]
+  floor: number
   cursor: number
   view: TrialView
 }
 
 export type ImageSessionSnapshot = {
-  trial?: { view: TrialView; layerID: string; mask: boolean; changed: boolean; canRedo: boolean; failed: boolean }
+  trial?: { view: TrialView; layerID: string; mask: boolean; changed: boolean; canUndo: boolean; canRedo: boolean; failed: boolean }
   layerGroupPending?: 'saving' | 'confirm' | 'refresh'
   documentID: string
   accountID: string
@@ -1065,7 +1066,7 @@ export class ImageSession {
   brushState(): ImageState | null {
     const trial = this.trial
     const frame = trial?.frames[trial.cursor - 1]
-    return this.projected && frame && trial?.view !== 'original' &&
+    return this.projected && trial && frame?.op && trial.view !== 'original' &&
       this.projected.layers.some(l => l.id === trial.layerID)
       ? applyImageOps(this.projected, [frame.op]) : this.projected
   }
@@ -1076,7 +1077,7 @@ export class ImageSession {
     const layer = this.projected?.layers.find(l => l.id === layerID)
     if (!layer || layer.locked_all || (mask ? !layer.mask?.enabled : layer.kind !== 'pixel' || layer.locked_pixels))
       throw new Error('请选择可绘制的像素图层或蒙版')
-    this.trial = { layerID, mask, frames: [], cursor: 0, view: 'composite', revision: this.base.revision,
+    this.trial = { layerID, mask, frames: [], floor: 0, cursor: 0, view: 'composite', revision: this.base.revision,
       check: this.guardRender([layerID], mask ? 'mask' : 'pixels', false) }
     this.emit()
   }
@@ -1085,7 +1086,7 @@ export class ImageSession {
     const trial = this.trial
     if (!trial || this.pendingStrokes) return
     if (view === 'undo' || view === 'redo') {
-      trial.cursor = Math.max(0, Math.min(trial.frames.length, trial.cursor + (view === 'undo' ? -1 : 1)))
+      trial.cursor = Math.max(trial.floor, Math.min(trial.frames.length, trial.cursor + (view === 'undo' ? -1 : 1)))
       if (trial.view === 'original') trial.view = 'composite'
     } else trial.view = view
     this.revisionEpoch++
@@ -1102,7 +1103,7 @@ export class ImageSession {
       this.strokes.dispose()
       this.strokes.error = null
     }
-    this.discardStaged(trial.frames.map(frame => frame.op))
+    this.releaseTrialFrames(trial.frames)
     this.revisionEpoch++
     this.strokeChanged()
   }
@@ -1123,7 +1124,11 @@ export class ImageSession {
     this.trial = undefined
     const before = this.projected
     try {
-      await this.install({ label: '采用试画', localEdit: true, ops: [frame.op], evidence })
+      if (frame.op) await this.install({ label: '采用试画', localEdit: true, ops: [frame.op], evidence })
+      else if (evidence) {
+        this.enqueueProtection(evidence)
+        this.emit()
+      }
     } catch (error) {
       if (this.projected === before && !this.disposed) {
         this.trial = trial
@@ -1131,11 +1136,19 @@ export class ImageSession {
       }
       throw error
     } finally {
-      if (this.trial !== trial) this.discardStaged(trial.frames.filter(f => f !== frame).map(f => f.op))
+      if (this.trial !== trial) this.releaseTrialFrames(trial.frames, [frame])
     }
   }
 
+  // A same-colour frame shares its predecessor's pixels. Evicting one
+  // must not invalidate a retained frame, including the adopted root.
+  private releaseTrialFrames(removed: TrialFrame[], kept: TrialFrame[] = []) {
+    const live = new Set(kept.map(f => f.op))
+    this.discardStaged(removed.flatMap(f => f.op && !live.has(f.op) ? [f.op] : []))
+  }
+
   private addTrialFrame(trial: HandTrial, frame: TrialFrame) {
+    frame.op ??= trial.frames[trial.cursor - 1]?.op
     const prior = trial.frames[trial.cursor - 1]?.evidence
     if (prior) {
       const next = frame.evidence
@@ -1146,11 +1159,17 @@ export class ImageSession {
     trial.frames.push(frame)
     // Keep a bounded undo window. Each root is self-contained and shares
     // unchanged pixel blocks. Removing an old step never drops current ink.
-    const retained = () => trial.frames.flatMap(f => this.rasters.get(f.op.manifest_root_id) ?? [])
-    while (trial.frames.length > 1 && (trial.frames.length > 100 ||
-      trimPixelCache(retained(), Infinity).resident > this.cacheLimit)) removed.push(trial.frames.shift()!)
+    const retained = () => trial.frames.flatMap(f => f.op ? this.rasters.get(f.op.manifest_root_id) ?? [] : [])
+    // The first retained frame becomes a non-undoable base. A jump
+    // from it to the original would roll back every evicted pen at once.
+    if (trial.frames.length > 100) trial.floor = 1
+    while (trial.frames.length > 1 && (trial.frames.length > 101 ||
+      trimPixelCache(retained(), Infinity).resident > this.cacheLimit)) {
+      removed.push(trial.frames.shift()!)
+      trial.floor = 1
+    }
     trial.cursor = trial.frames.length
-    if (removed.length) this.discardStaged(removed.map(f => f.op))
+    if (removed.length) this.releaseTrialFrames(removed, trial.frames)
     this.revisionEpoch++
     this.emit()
   }
@@ -1176,6 +1195,20 @@ export class ImageSession {
     const ticket = this.strokes.begin({ layerID, mask, roots, readRevision: this.base.revision })
     this.recordStroke(ticket.sequence, 'down', this.strokes.size)
     return ticket
+  }
+
+  async checkTrialEditor(original: string, signal: AbortSignal) {
+    const fail = () => new Error('无法确认原页面的手修已同步，未采用试画')
+    if (this.draftReadFailed || this.disposed || !this.base) throw fail()
+    if (original === this.tabSessionID) return
+    const locks = this.tabLocks === undefined ? getDefaultLockManager() : this.tabLocks
+    const store = this.draftStore
+    if (!locks || !store?.hasPending || !/^[A-Za-z0-9._-]+$/.test(original)) throw fail()
+    await locks.request(TAB_SESSION_LOCK_PREFIX + original, { mode: 'exclusive', ifAvailable: true }, async lock => {
+      if (!lock || await store.hasPending!(original)) throw fail()
+    })
+    signal.throwIfAborted()
+    if (this.disposed) throw fail()
   }
 
   // Observe saves without draining the pen queue or acquiring its edit barrier.
@@ -1263,7 +1296,8 @@ export class ImageSession {
       layerID, face: mask ? 'mask' : 'image',
     }
     if (!patch.tiles.length) {
-      if (!trial && evidence) this.enqueueProtection(evidence)
+      if (trial && evidence) this.addTrialFrame(trial, { evidence })
+      else if (evidence) this.enqueueProtection(evidence)
       return
     }
     const root = mask ? layer.mask?.manifest_root_id : layer.manifest_root_id
@@ -1279,7 +1313,8 @@ export class ImageSession {
     if (this.disposed || this.undoStack.cursor !== this.strokeCursor) throw new Error('笔迹处理期间历史已变化')
     const hasPixels = !!raster.manifest.tiles.length
     if (!hasPixels && !root) {
-      if (!trial && evidence) this.enqueueProtection(evidence)
+      if (trial && evidence) this.addTrialFrame(trial, { evidence })
+      else if (evidence) this.enqueueProtection(evidence)
       return
     }
     if (evidence) evidence.revision = this.base.revision
@@ -1406,7 +1441,7 @@ export class ImageSession {
         base: this.base,
         projected: this.projected,
         trial: this.trial && { layerID: this.trial.layerID, mask: this.trial.mask, view: this.trial.view,
-          changed: this.trial.cursor > 0, canRedo: this.trial.cursor < this.trial.frames.length, failed: !!this.strokes.error },
+          changed: this.trial.cursor > 0, canUndo: this.trial.cursor > this.trial.floor, canRedo: this.trial.cursor < this.trial.frames.length, failed: !!this.strokes.error },
         revisionEpoch: this.revisionEpoch,
         manifests: this.manifests,
         status: this.status,
@@ -2037,7 +2072,7 @@ export class ImageSession {
     const visible = this.projected && collectManifestRootIDs(this.projected)
     if (visible) {
       const frame = this.trial?.frames[this.trial.cursor - 1]
-      if (frame) visible.add(frame.op.manifest_root_id)
+      if (frame?.op) visible.add(frame.op.manifest_root_id)
       // Source publication can precede the command receipt. The viewport
       // may already use the remote tile names while the projection uses local IDs.
       for (const layer of this.projected!.layers) {
@@ -4380,12 +4415,17 @@ export class ImageSession {
 
 const activeSessions = new Map<string, ImageSession>()
 
-// Bound to the same tab that handled the render. Do not wake a closed
-// editor, fetch pixels or reconstruct a pending pen from another tab.
-export async function waitForTrialInputs(account: string, id: string, targets: string[], signal: AbortSignal) {
+// The page lease can change on reload. A different editor must first
+// check the previous owner's lock and journal, without loading its pixels.
+export async function waitForTrialInputs(account: string, id: string, targets: string[], signal: AbortSignal, original?: string) {
   signal.throwIfAborted()
   const current = activeSessions.get(JSON.stringify([account, id]))
-  if (!current || current.isDisposed) return
+  if (!current || current.isDisposed) {
+    if (original) throw new Error('请重新打开试画所在的图像文档')
+    return
+  }
+  if (original) await current.checkTrialEditor(original, signal)
+  signal.throwIfAborted()
   const session = current
   const pending = () => session.pendingAgentInputs(targets, targets.length === 0)
   await new Promise<void>((resolve, reject) => {
@@ -4404,8 +4444,8 @@ export async function waitForTrialInputs(account: string, id: string, targets: s
     function check() {
       const { status, localSave, draftCandidates, base } = session.snapshot()
       if (!base || base.trashed_at || status.kind === 'error' || status.kind === 'unavailable' ||
-          localSave?.conflict || localSave?.sizeRejected || draftCandidates.length ||
-          (pending() && (localSave?.error || localSave?.offline))) {
+          draftCandidates.length ||
+          (pending() && (localSave?.conflict || localSave?.sizeRejected || localSave?.error || localSave?.offline))) {
         stop()
         reject(new Error('原稿未同步，未采用试画'))
       } else if (!pending()) {

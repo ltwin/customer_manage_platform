@@ -234,6 +234,14 @@ try {
     ...target,view:'composite',trial_id:'trial_erase',backdrop,brush_features:studioFeatures,
     trial_layers:[{...layer,mask:undefined,manifest_root_id:undefined,pixel_bounds:{x:0,y:0,width:0,height:0}}],
     rect:{x:500,y:5,width:40,height:30}})
+  const group={...layer,id:'folder',kind:'group',manifest_root_id:undefined,pixel_bounds:{x:0,y:0,width:0,height:0},
+    blend_mode:'pass_through',parent_id:null,mask:layer.mask}
+  for(const backdrop of ['light','dark']) for(const id of ['group','dissolve']) {
+    add('trial-'+id+'-'+backdrop,'inspect_image',{...target,view:'composite',trial_id:'trial_'+id,
+      backdrop,brush_features:studioFeatures,
+      trial_layers:id==='group'?[group]:[{...layer,blend_mode:'dissolve'}],
+      rect:{x:500,y:5,width:40,height:30}})
+  }
   add('webp','export_image',{...target,format:'webp',width:640,height:64,quality:92,mode:'new_node'})
   add('export','export_image',{...target,format:'jpeg',width:640,height:64,quality:92,matte_color:'#ffffff',mode:'new_node'})
   add('fallback','export_image',{...target,format:'webp',width:640,height:64,quality:91,mode:'new_node'})
@@ -276,6 +284,10 @@ try {
     if (path.endsWith('/documents/doc')) return send(doc)
     if (path.endsWith('/revisions/3')) return send({revision:'3',view:{image:{...image,
       layers:[{...layer,offset_x:16,offset_y:5},image.layers[1]]}}})
+    if (path.endsWith('/revisions/4') && current?.startsWith('trial-group-')) {
+      return send({revision:'4',view:{image:{...image,layers:[{...group,mask:undefined},
+        {...layer,parent_id:'folder',mask:undefined},{...image.layers[1],opacity:1}]}}})
+    }
     if (path.endsWith('/revisions/4')) return send({revision:'4',view:{image}})
     if (path.endsWith('/image-manifests/batch-get')) return send({manifests})
     if (path.endsWith('/image-tiles/read-tickets')) return send({items:Object.keys(wires).map(tile_id=>({
@@ -604,10 +616,16 @@ try {
   assert.equal(decodeAndVerifyPng(new Uint8Array(preview[0].bytes)).width,640)
   assert.deepEqual(Object.keys(replies.cipreview_local.result),['upload_id'])
   const inspected = uploads.filter(u=>u.target.image_export?.job_kind==='inspect_image')
-  assert.equal(inspected.length,9)
+  assert.equal(inspected.length,13)
   const trial=inspected.slice(6).map(u=>decodeAndVerifyPng(new Uint8Array(u.bytes)).rgba)
   assert.ok(trial[0].every((v,i)=>Math.abs(v-[32,64,128,128][i%4])<=1))
   for(const [i,base] of [[1,240],[2,20]]) assert.ok(trial[i].every((v,k)=>v===(k%4===3?255:base)))
+  for(const [i,base] of [[3,240],[5,20]]) {
+    // Both silhouettes have a uniform mask at 127. The unrelated opaque
+    // sibling and dissolve's per-pixel threshold must not reach the matte.
+    for(const k of [i,i+1]) assert.ok(trial[k].every((v,j)=>Math.abs(v-(j%4===3?255:
+      ([32,64,128][j%4]*127+base*128)/255))<=1),'isolated trial '+k)
+  }
   for (const id of ['marked','ruler']) {
     assert.deepEqual(replies[id].result.measurement,{empty:false,bounds:{x:500,y:5,width:40,height:30},centroid:{x:520,y:20}})
   }
@@ -675,7 +693,7 @@ try {
   })
   assert.ok(lost.calls>=5 && lost.aborted,JSON.stringify(lost))
   assert.equal(Object.keys(replies).length,expected.length)
-  assert.equal(uploads.length,13)
+  assert.equal(uploads.length,17)
   assert.deepEqual(errors,[])
   console.log('空闲无引擎请求、场景故障隔离、关窗预览、手绘让行与设备丢失释放通过',lost)
   console.log('WebGPU online jobs:',expected.length,'completed,',candidates.length,'candidate manifests,',uploads.length,'media uploads')
