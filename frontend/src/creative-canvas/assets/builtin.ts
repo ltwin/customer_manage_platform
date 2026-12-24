@@ -1,4 +1,5 @@
-import { builtinPoseCategories, type BuiltinPose } from '../../creative-scene/pose/builtin.ts'
+import type { LibraryQuery } from './query.ts'
+import { builtinPoseCategories, filterBuiltinPoses, builtinPoses, type BuiltinPose } from '../../creative-scene/pose/builtin.ts'
 import type { components } from '../../api/schema'
 import { materialCatalog, materialEntry, texturedEntries } from '../../creative-scene/materials/catalog.ts'
 import { builtinModels, type BuiltinModel } from '../../creative-scene/models/catalog.ts'
@@ -73,8 +74,10 @@ export function groupBuiltin(items: readonly BuiltinMaterial[]): { category: str
 // 内置模型（scene-pose-system data: 内置模型库）：平台自带的素体，放进场景写 model: {builtin}
 // 和条目的 materials。条目来自 creative-scene/models/catalog.ts，这里只补资产库与资产面板要的展示。
 
-/** 模型品类的中文名；清单目前只有 humanoid。 */
-export const builtinModelCategories: Readonly<Record<string, string>> = { humanoid: '人形' }
+/** 品类顺序也是内置模型的浏览顺序。 */
+export const builtinModelCategories: Readonly<Record<string, string>> = {
+  humanoid: '人形', weapon: '武器', handheld: '手持道具', support: '场景道具',
+}
 
 /** 离线渲染的静止姿势，make generate 从后端复制到 ./builtin/models/。 */
 export const builtinModelThumbnail = (id: string) => new URL(`./builtin/models/${id.replace('@', '_')}.webp`, import.meta.url).href
@@ -96,4 +99,20 @@ export function groupBuiltinPoses(items: readonly BuiltinPose[]) {
     const poses = items.filter((pose) => pose.category === id)
     return poses.length ? [{ category: id, label, items: poses }] : []
   })
+}
+
+// Shared local query for read-only built-ins in the asset browser and rehearsal.
+export function browseBuiltinPoses(q: LibraryQuery) {
+  const all = filterBuiltinPoses(q.q, q.group)
+  const frequency = new Map<string, number>()
+  for (const row of all)
+    for (const name of row.tags ?? []) frequency.set(name, (frequency.get(name) ?? 0) + 1)
+  const tags = [...new Set(builtinPoses.flatMap((a) => a.tags ?? []))].map((name) => ({ id: name, name }))
+  const rows = all.filter((a) => {
+    const matches = (name: string) => a.tags?.includes(name) ?? false
+    return !q.tags.length || (q.mode === 'any' ? q.tags.some(matches) : q.tags.every(matches))
+  })
+  if (q.sort === 'name') rows.sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'))
+  else rows.sort((a, b) => Number(b.category === 'cosplay') - Number(a.category === 'cosplay'))
+  return { items: rows, tags, frequency }
 }

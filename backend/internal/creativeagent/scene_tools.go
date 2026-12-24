@@ -125,6 +125,10 @@ func (t *sceneTool) Info(context.Context) (*schema.ToolInfo, error) {
 		return t.handler.poseCharacterInfo(), nil
 	case writeModelTool:
 		base.Required = true
+		codeDesc := "生成或改写模型代码时必传，与 base_content_revision_id、retry_job_id 互斥"
+		for name := range modelSources {
+			codeDesc += "。可用内置模块代号 " + name + " 代替源码"
+		}
 		params := map[string]*schema.ParameterInfo{
 			"document_id":       doc,
 			"based_on_revision": base,
@@ -139,7 +143,7 @@ func (t *sceneTool) Info(context.Context) (*schema.ToolInfo, error) {
 					"scope":     {Type: schema.String, Enum: []string{"this", "all_instances"}},
 				}},
 			}},
-			"code":                     str("生成或改写模型代码时必传，与 base_content_revision_id、retry_job_id 互斥"),
+			"code":                     str(codeDesc),
 			"base_content_revision_id": str("只改参数时必传：read_scene 的 model.content_revision_id，与 code、retry_job_id 互斥"),
 			"params":                   {Type: schema.Object, Desc: "参数取值，省略的用默认值"},
 			"name_hint":                str("模型名，如「哥特式石柱」"),
@@ -445,6 +449,10 @@ func (h *runtimeHandler) editScene(ctx context.Context, step, raw string) (any, 
 	})
 }
 
+// Optional model sources registered at startup by isolated demos. A normal
+// deployment accepts only the original module text / content revision inputs.
+var modelSources map[string]string
+
 type writeModelArgs struct {
 	DocumentID string      `json:"document_id"`
 	BasedOn    revisionArg `json:"based_on_revision"`
@@ -470,6 +478,9 @@ func (h *runtimeHandler) writeModel(ctx context.Context, step, raw string) (any,
 	}
 	if args.BasedOn == 0 {
 		return nil, refuseTool("缺少有效的 based_on_revision：先用 read_scene 读取这个场景，再传回它的 revision")
+	}
+	if source, ok := modelSources[args.Code]; ok {
+		args.Code = source
 	}
 	if args.RetryJobID != "" {
 		if args.Code != "" || args.BaseContentRevisionID != "" || args.Params != nil {

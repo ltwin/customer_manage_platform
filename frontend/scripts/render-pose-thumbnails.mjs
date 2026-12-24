@@ -7,6 +7,7 @@ import { chromium } from 'playwright'
 import { createServer } from 'vite'
 import models from '../src/creative-scene/builtinModels.gen.json' with { type: 'json' }
 import catalog from '../src/creative-scene/builtinPoses.gen.json' with { type: 'json' }
+import guides from '../src/shootpose/guides.json' with { type: 'json' }
 
 const { values } = parseArgs({
   options: {
@@ -22,7 +23,10 @@ if (!values.files) {
 
 const model = models.models.find(({ id }) => id === values.model)
 if (!model?.rig?.humanoid) throw new Error(`找不到内置人形模型 ${values.model}`)
-const ids = catalog.poses.map(({ id }) => id).filter((id) => !values.only || id === values.only)
+// A bones-only thumbnail would silently remove the weapon, support and authored framing.
+if (values.only && Object.hasOwn(guides, values.only))
+  throw new Error(`${values.only} 带预演示范，请用 scripts/poses/publish.mjs 维护缩略图`)
+const ids = catalog.poses.map(({ id }) => id).filter((id) => !Object.hasOwn(guides, id) && (!values.only || id === values.only))
 if (values.only && !ids.length) throw new Error(`找不到内置姿态 ${values.only}`)
 const name = model.glb.name
 const glb = [

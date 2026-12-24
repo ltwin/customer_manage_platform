@@ -7,7 +7,7 @@ import { uploadFile, type MediaCapabilities, type UploadProgress } from '../../c
 import { blank, type LibraryQuery } from '../../creative-canvas/assets/query.ts'
 import { useAssetList } from '../../creative-canvas/assets/useLibrary.ts'
 import { builtinModelThumbnail, builtinSlot, filterBuiltin, filterBuiltinModels, type BuiltinMaterial } from '../../creative-canvas/assets/builtin.ts'
-import type { BuiltinModel } from '../models/catalog.ts'
+import { builtinBodies, type BuiltinModel } from '../models/catalog.ts'
 import { assetMaterial } from '../../creative-canvas/viewer/modelInfo.ts'
 
 type CanvasSnapshot = components['schemas']['CreativeCanvasSnapshot']
@@ -88,7 +88,7 @@ export type PickedModel = { kind: 'builtin'; model: BuiltinModel } | { kind: 'as
 export function ModelPicker({ title, onPick, onClose }: { title: string; onPick: (picked: PickedModel) => void; onClose: () => void }) {
   const [source, setSource] = useState<'builtin' | 'mine'>('builtin')
   const [text, setText] = useState('')
-  const builtin = filterBuiltinModels(text)
+  const builtin = filterBuiltinModels(text, builtinBodies)
   return (
     <PickerDialog title={title} onClose={onClose}>
       <div className="cc-scene-image-tabs" role="tablist" aria-label="模型来源">

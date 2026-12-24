@@ -19305,7 +19305,7 @@ components:
     CreativeSceneObject:
       type: object
       additionalProperties: false
-      description: 摆放单元 object:<id> 管 name、transform、visible、locked；内容单元 object:<id>:content 管 primitive、model、material_slots、pose、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。
+      description: 摆放单元 object:<id> 管 name、transform、visible、locked、bone_links；内容单元 object:<id>:content 管 primitive、model、material_slots、pose、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。
       required:
       - id
       - kind
@@ -19345,6 +19345,8 @@ components:
           type: boolean
         locked:
           type: boolean
+        bone_links:
+          $ref: '#/components/schemas/CreativeSceneBoneLinks'
         primitive:
           $ref: '#/components/schemas/CreativeScenePrimitive'
         model:
@@ -19361,6 +19363,71 @@ components:
           $ref: '#/components/schemas/CreativeSceneVolume'
         animation:
           $ref: '#/components/schemas/CreativeSceneAnimation'
+    CreativeSceneBoneSocket:
+      type: object
+      additionalProperties: false
+      description: 挂点相对骨骼的刚性变换。point 是道具模型局部坐标，position 与 rotation 是接触点及道具朝向在骨骼空间中的偏移。pole 为手臂在人物空间的肘向。
+      required: [bone, point, position, rotation]
+      properties:
+        bone:
+          type: string
+          maxLength: 80
+        point:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items: {type: number, format: double}
+        position:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items: {type: number, format: double}
+        rotation:
+          type: array
+          minItems: 4
+          maxItems: 4
+          items: {type: number, format: double}
+        pole:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items: {type: number, format: double}
+        position_only:
+          type: boolean
+        grip_axis:
+          type: string
+          description: 道具握柄朝向的模型局部轴。省略时沿正 Y 轴。
+          enum: [x, y, z, '-x', '-y', '-z']
+    CreativeSceneBoneLink:
+      type: object
+      additionalProperties: false
+      description: 从 frame 起生效的离散跟随关系。follow 由 driver 带动物件，fixed 由物件带动手，free 解除。targets 是贴合握点的手。placement 保留切换时物件相对其父级的姿态。
+      required: [frame, mode]
+      properties:
+        frame:
+          type: integer
+          minimum: 0
+          maximum: 100000
+        mode:
+          type: string
+          enum: [follow, fixed, free]
+        actor_id:
+          type: string
+          pattern: ^sobj_[A-Za-z0-9_-]{21}$
+        driver:
+          $ref: '#/components/schemas/CreativeSceneBoneSocket'
+        targets:
+          type: array
+          maxItems: 2
+          items:
+            $ref: '#/components/schemas/CreativeSceneBoneSocket'
+        placement:
+          $ref: '#/components/schemas/CreativeSceneTransform'
+    CreativeSceneBoneLinks:
+      type: array
+      description: 道具的骨骼关系轨，按帧严格递增，整体替换。空数组清除全部。随物件摆放单元撤销。
+      items:
+        $ref: '#/components/schemas/CreativeSceneBoneLink'
     CreativeScenePose:
       type: object
       maxProperties: 512
@@ -19932,6 +19999,8 @@ components:
           type: boolean
         locked:
           type: boolean
+        bone_links:
+          $ref: '#/components/schemas/CreativeSceneBoneLinks'
         primitive:
           type: object
           additionalProperties: false

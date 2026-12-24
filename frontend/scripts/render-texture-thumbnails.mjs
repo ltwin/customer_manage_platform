@@ -20,6 +20,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { createServer } from 'vite'
+import catalog from '../src/creative-scene/builtinModels.gen.json' with { type: 'json' }
 import { chromium } from 'playwright'
 
 const { values } = parseArgs({ options: { files: { type: 'string' }, only: { type: 'string' }, models: { type: 'boolean', default: false } } })
@@ -63,7 +64,11 @@ try {
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__thumbnails__`)
   await page.waitForFunction(() => document.body.dataset.ready === '1', null, { timeout: 120_000 })
   const available = await page.evaluate((models) => (models ? window.modelIDs : window.builtinIDs), values.models)
-  const ids = values.only?.split(',') ?? available
+  // Platform props ship with matching rehearsal previews. The external
+  // body conversion directory neither owns their thumbnails nor contains their GLBs.
+  const managed = new Set(values.models ? catalog.models.filter((m) => m.source.site === 'platform').map((m) => m.id) : [])
+  const ids = values.only?.split(',') ?? available.filter((id) => !managed.has(id))
+  for (const id of ids) if (managed.has(id)) throw new Error(`${id} 为预演道具，请用 scripts/poses/publish.mjs 维护缩略图`)
   for (const id of ids) if (!available.includes(id)) throw new Error('Unknown thumbnail ID ' + id)
   for (const id of ids) {
     try {

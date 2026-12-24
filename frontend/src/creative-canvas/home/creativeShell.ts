@@ -10,6 +10,9 @@ export type CreativeShell = {
   refreshSidebar: () => void
   // 资产库导入或批量操作进行中时拦住所有链接，包括侧栏。
   setNavigationBlocked: (blocked: boolean) => void
+  assetAction?: (asset: api.Asset) => React.ReactNode
+  builtinPosePreview?: (id: string) => React.ReactNode
+  builtinAction?: (kind: 'model' | 'pose', id: string) => React.ReactNode
 }
 
 export const CreativeShellContext = createContext<CreativeShell | null>(null)

@@ -301,6 +301,7 @@ type Object struct {
 	Transform     Transform               `json:"transform"`
 	Visible       bool                    `json:"visible"`
 	Locked        bool                    `json:"locked"`
+	BoneLinks     []BoneLink              `json:"bone_links,omitempty"`
 	Primitive     *Primitive              `json:"primitive,omitempty"`
 	Model         *ModelRef               `json:"model,omitempty"`
 	MaterialSlots map[string]MaterialSlot `json:"material_slots,omitempty"`
@@ -794,7 +795,7 @@ func Validate(s Scene) error {
 		if err != nil {
 			return err
 		}
-		totalKeys += n
+		totalKeys += n + len(o.BoneLinks)
 		switch o.Kind {
 		case KindCamera:
 			cameras++
@@ -817,7 +818,10 @@ func Validate(s Scene) error {
 	if n := len(imageRefs(s.Objects)); n > maxSceneImages {
 		return &creativedocument.LimitError{Limit: maxSceneImages, Message: fmt.Sprintf("一个场景引用的不同图片不能超过 %d 张，现有 %d 张", maxSceneImages, n)}
 	}
-	return validateTree(s.Objects, byID)
+	if err := validateTree(s.Objects, byID); err != nil {
+		return err
+	}
+	return validateBoneLinks(s.Objects, byID)
 }
 
 func validateRender(r Render) error {

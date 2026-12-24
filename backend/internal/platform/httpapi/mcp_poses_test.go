@@ -65,7 +65,7 @@ func TestMCPPoseReadsOverOAuth(t *testing.T) {
 		items[0]["pose"].(map[string]any)["skeleton_fingerprint"] != fingerprint {
 		t.Fatalf("account search: %v", items)
 	}
-	if items := search(map[string]any{"source": "builtin", "kind": "pose", "query": "握拳", "limit": 1}); len(items) != 1 || items[0]["builtin_id"] != "fist_right@1" {
+	if items := search(map[string]any{"source": "builtin", "kind": "pose", "query": "右手握拳", "limit": 1}); len(items) != 1 || items[0]["builtin_id"] != "fist_right@1" {
 		t.Fatalf("builtin pose search: %v", items)
 	}
 	all := search(map[string]any{"source": "builtin", "limit": 1})

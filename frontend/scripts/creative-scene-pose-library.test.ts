@@ -229,9 +229,12 @@ test('merge uses the original leg basis, removal cannot empty the asset, and exp
   assert.deepEqual(JSON.parse(formatBuiltinPoseJSON(removed, meta)), { ...meta, rig_kind: 'humanoid', leg_length_m: 0.8, bones: { hips: merged.bones.hips } })
 })
 
-test('catalog locks the six built-in poses and filters by category, label and tags', () => {
-  assert.deepEqual(builtinPoses.map((p) => p.id), ['natural_stand@1', 'hand_on_hip@1', 'look_back@1', 'walk_stride@1', 'seated_relaxed@1', 'fist_right@1'])
-  assert.deepEqual(builtinPoseCategories.map((c) => c.id), ['stand', 'sit', 'action', 'hand', 'portrait'])
+test('catalog preserves the six originals and adds the complete Cosplay collection', () => {
+  assert.equal(builtinPoses.length,61)
+  assert.equal(filterBuiltinPoses('', 'cosplay').length,55)
+  assert.ok(filterBuiltinPoses('来势 持剑', 'cosplay').some(p=>p.label==='迎锋'))
+  assert.deepEqual(builtinPoses.slice(0,6).map((p) => p.id), ['natural_stand@1', 'hand_on_hip@1', 'look_back@1', 'walk_stride@1', 'seated_relaxed@1', 'fist_right@1'])
+  assert.deepEqual(builtinPoseCategories.map((c) => c.id), ['stand', 'sit', 'action', 'hand', 'portrait', 'cosplay'])
   assert.deepEqual(filterBuiltinPoses('人像 回眸', 'portrait').map((p) => p.id), ['look_back@1'])
   assert.deepEqual(filterBuiltinPoses('relaxed', 'stand').map((p) => p.id), ['natural_stand@1'])
   assert.ok(Object.keys(builtinPose('fist_right@1')!.bones).every((key) => /^right(Thumb|Index|Middle|Ring|Little)/.test(key)))

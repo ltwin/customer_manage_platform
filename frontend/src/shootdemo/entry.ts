@@ -1,0 +1,23 @@
+// The same frontend directory is served by all the local demos. Each port
+// has its own API, refresh cookie and database. Choose the origin before auth.
+export const demoPorts = { v8: 8788, v9: 8789, v10: 8790, v11: 8791, v12: 8792 } as const
+export type DemoVersion = keyof typeof demoPorts
+
+export function demoPage(path: string): DemoVersion | undefined {
+  const key = /^\/(v\d+)(?:\.html)?\/?$/i.exec(path)?.[1].toLowerCase()
+  return key && Object.hasOwn(demoPorts, key) ? (key as DemoVersion) : undefined
+}
+
+export const demoURL = (v: DemoVersion) => `http://127.0.0.1:${demoPorts[v]}/${v}.html`
+
+// Only redirect known entry pages. Leave /api, assets and Vite internals on
+// their own origin. The browser carries the hash route across the redirect.
+export function demoRedirect(server: DemoVersion, request: string) {
+  const path = request.split('?', 1)[0]
+  const version = path === '/' ? server : demoPage(path)
+  if (!version) return
+  const search = request.slice(path.length)
+  if (version !== server) return demoURL(version) + search
+  const page = `/${version}.html`
+  if (path !== page) return page + search
+}

@@ -53,6 +53,7 @@ type objectUpdate struct {
 	Transform     *Transform               `json:"transform,omitempty"`
 	Visible       *bool                    `json:"visible,omitempty"`
 	Locked        *bool                    `json:"locked,omitempty"`
+	BoneLinks     *[]BoneLink              `json:"bone_links,omitempty"`
 	Primitive     *primitivePatch          `json:"primitive,omitempty"`
 	MaterialSlots *map[string]MaterialSlot `json:"material_slots,omitempty"`
 	Pose          posePatch                `json:"pose,omitempty"`
@@ -624,7 +625,7 @@ func addOneObject(env *opEnv, s *Scene, c *changeSet, o Object) error {
 // placement and content say which units u writes; a channel is in the unit
 // of the base field it keys.
 func (u objectUpdate) placement() bool {
-	return u.Name != nil || u.Transform != nil || u.Visible != nil || u.Locked != nil || u.keys(false)
+	return u.Name != nil || u.Transform != nil || u.Visible != nil || u.Locked != nil || u.BoneLinks != nil || u.keys(false)
 }
 
 func (u objectUpdate) content() bool {
@@ -695,6 +696,9 @@ func (op *updateObjectsOp) apply(_ *opEnv, s *Scene, c *changeSet) error {
 		}
 		if u.Visible != nil {
 			o.Visible = *u.Visible
+		}
+		if u.BoneLinks != nil {
+			o.BoneLinks = *u.BoneLinks
 		}
 		if u.Locked != nil {
 			o.Locked = *u.Locked

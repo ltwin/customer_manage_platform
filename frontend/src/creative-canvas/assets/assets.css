@@ -1167,3 +1167,39 @@ nav .al-row {
   width: auto;
   padding: 4px;
 }
+
+.al-tag-mobile {
+  display: none;
+}
+.al-board[aria-label^='内置'] .al-seg {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+@media (max-width: 760px) {
+  .al-tag-mobile {
+    display: block;
+    max-width: 100%;
+    font-size: 12px;
+  }
+  .al-tag-mobile summary {
+    cursor: pointer;
+    padding: 6px;
+  }
+  .al-tag-mobile[open] {
+    width: 100%;
+  }
+  .al-tag-mobile .al-sec {
+    max-height: 130px;
+    overflow: auto;
+    margin-top: 0;
+  }
+  .al-board[aria-label^='内置'] .al-head {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .al-board[aria-label^='内置'] .al-search {
+    min-width: 0;
+    max-width: 100%;
+  }
+}

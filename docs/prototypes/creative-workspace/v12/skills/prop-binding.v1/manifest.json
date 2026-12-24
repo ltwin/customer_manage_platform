@@ -1,0 +1,14 @@
+{
+  "manifest_schema_version": 2,
+  "display_name": "道具绑定与握持",
+  "required_tools": [
+    "read_canvas@1",
+    "read_scene@1",
+    "inspect_grip@1",
+    "set_grip@1"
+  ],
+  "required_model_capabilities": [
+    "tool_calling"
+  ],
+  "output_guidance": "按指定分镜检查手部接触。说明主副手、残差和现场复现风险。只在委托时调整，尊重人手修改。"
+}

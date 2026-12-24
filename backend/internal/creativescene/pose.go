@@ -278,6 +278,7 @@ type poseRig struct {
 	known       bool
 	skeleton    bool
 	humanoid    bool
+	bones       map[string]int
 	joints      map[int]bool
 	fingerprint string
 }
@@ -289,6 +290,9 @@ func newPoseRig(m *creativeglb.Manifest, rig *Rig) poseRig {
 	}
 	r.skeleton, r.fingerprint = true, m.Skeleton.Fingerprint
 	r.humanoid = rig != nil && len(rig.Humanoid) > 0
+	if r.humanoid {
+		r.bones = rig.Humanoid
+	}
 	r.joints = make(map[int]bool, len(m.Skeleton.Joints))
 	for _, j := range m.Skeleton.Joints {
 		r.joints[j.Node] = true
@@ -327,11 +331,24 @@ func checkPoses(ctx context.Context, tx store.TxAccountScope, before []Object, s
 		check = append(check, o)
 		refs = append(refs, o.Model, old[o.ID])
 	}
-	if len(check) == 0 {
+	bindings := changedBindings(s.Objects, changed)
+	models := map[string]*ModelRef{}
+	if len(bindings) > 0 {
+		for _, obj := range s.Objects {
+			if _, needed := bindings[obj.ID]; needed {
+				models[obj.ID] = obj.Model
+				refs = append(refs, obj.Model, old[obj.ID])
+			}
+		}
+	}
+	if len(check) == 0 && len(bindings) == 0 {
 		return nil
 	}
 	rigOf, err := readPoseRigs(ctx, tx, refs)
 	if err != nil {
+		return err
+	}
+	if err := checkBindingRigs(bindings, models, old, rigOf); err != nil {
 		return err
 	}
 	var bad []PoseConflict

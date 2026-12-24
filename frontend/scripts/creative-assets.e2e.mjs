@@ -1829,7 +1829,9 @@ await check('skinned-builtin-models', async () => {
   assert.equal(await row('全部').getAttribute('aria-current'), null, 'no account view is current')
   const builtin = page.getByRole('region', { name: '内置模型' })
   await builtin.waitFor()
-  assert.deepEqual(await builtin.locator('.al-tile').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label'))), ['女素体', '男素体'])
+  const models = JSON.parse(readFileSync(new URL('../src/creative-scene/builtinModels.gen.json', import.meta.url),'utf8')).models
+  assert.equal(models.length, 25)
+  assert.deepEqual(await builtin.locator('.al-tile').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label'))), models.map((m) => m.label))
   assert.equal(await page.getByRole('complementary', { name: '检查器' }).count(), 0, 'nothing to inspect or organize')
   assert.equal(server.reads.length, reads, 'the built-in grid asks the server nothing')
   await builtin.getByRole('searchbox', { name: '搜索内置模型' }).fill('男')
@@ -1837,7 +1839,12 @@ await check('skinned-builtin-models', async () => {
   await builtin.getByRole('searchbox', { name: '搜索内置模型' }).fill('机器人')
   await builtin.getByText('没有符合条件的内置模型').waitFor()
   await builtin.getByRole('searchbox', { name: '搜索内置模型' }).fill('')
-  await until(() => builtin.locator('.al-tile img').evaluateAll((imgs) => imgs.every((i) => i.complete && i.naturalWidth === 256)), 'the thumbnails are the rendered bodies')
+  // The catalog now extends beyond the viewport. Also verify off-screen thumbnails.
+  await builtin.locator('.al-tile img').evaluateAll((imgs) => Promise.all(imgs.map((img) => {
+    img.loading = 'eager'
+    return img.decode()
+  })))
+  await until(() => builtin.locator('.al-tile img').evaluateAll((imgs) => imgs.every((i) => i.complete && i.naturalWidth === 256)), 'the thumbnails are the rendered models')
   await page.screenshot({ path: `${output}/builtin-models-grid.png` })
   await noHorizontalScroll('builtin-models')
 

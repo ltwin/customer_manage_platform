@@ -432,6 +432,9 @@ func canvasActions(canvas creativecanvas.Canvas, in []canvasAction, created map[
 				return nil, refuseTool("第 %d 个动作：角色卡需要资产库里的 asset_id 和 content_revision_id", i)
 			}
 			action := creativecanvas.Action{Type: "add_node", NodeID: created[a.Key], TypeKey: "core." + a.NodeType, ContentRevisionID: a.ContentRevisionID}
+			if a.NodeType == "shoot_plan" && extensionDocumentKeys["photo.shoot_plan"] {
+				action.TypeKey = "photo.shoot_plan"
+			}
 			added[action.NodeID] = action.TypeKey
 			if a.Title != nil {
 				action.Title = *a.Title

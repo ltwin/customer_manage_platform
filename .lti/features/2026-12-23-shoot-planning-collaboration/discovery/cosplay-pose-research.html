@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>姿态与镜头 · Cosplay 摄影观察</title>
+<style>
+:root{--ink:#222c2c;--pine:#195b50;--paper:#f8f7f2;--accent:#be522e;--line:#d9dcd2;--mute:#5c6a65}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);font:16px/1.68 -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;background:var(--paper)}
+main{max-width:1224px;padding:28px 42px 58px;margin:auto}
+header,footer,.row,.adjust,.tools,.filters{display:flex;align-items:center;justify-content:space-between;gap:12px}header{border-bottom:1px solid var(--ink);padding-bottom:13px;font-weight:600}small,.cap{font-size:12px;letter-spacing:.07em;color:var(--mute)}
+b.code,output,.num{font-family:ui-monospace,Menlo,monospace;font-weight:500}.dot{display:inline-block;width:11px;height:11px;margin-right:9px;border-radius:100%;background:var(--accent)}
+h1,h2,h3,p,figure{margin:0}h1,h2{font-family:'Songti SC','STSong','Noto Serif CJK SC',serif;line-height:1.28;font-weight:700}h1{font-size:clamp(34px,4vw,48px);letter-spacing:.01em;margin:13px 0 18px}h2{font-size:30px}h3{font-size:19px;line-height:1.45}
+.intro{display:grid;grid-template-columns: .92fr 1.32fr;gap:44px;align-items:center;padding:36px 0 32px}
+.over{font-size:13px;color:var(--accent);font-weight:600;letter-spacing:.13em}.intro p{max-width:30em;color:#43514e}.intro aside{font-size:14px;border-left:2px solid var(--accent);padding:0 0 0 14px;margin-top:22px;color:var(--mute)}
+figure{background:#182e2c;color:#ecede3;border-radius:14px;padding:18px 22px 15px}figure .row{font-size:14px}figure .row small{color:#b0c6c1}
+svg{display:block;width:100%;margin:6px 0 8px}svg text{fill:#d0dbd4;font-size:14px;font-family:inherit}
+.adjust{border-top:1px solid #3c5450;padding-top:12px;font-size:14px}.adjust input{flex:1;min-width:36px;accent-color:#f19a6c;cursor:ew-resize}output{color:#ffbf9a;font-size:17px;min-width:38px}
+button,input{font:inherit}button{background:transparent;border:1px solid #c2c9c2;border-radius:8px;color:var(--ink);cursor:pointer;padding:6px 12px;line-height:1.5;font-size:14px}button:hover{border-color:var(--pine);color:var(--pine)}button:focus-visible,a:focus-visible{outline:3px solid #df9f72;outline-offset:3px}
+.adjust button{font-size:13px;border-color:#63807a;color:#f0f4eb;padding:4px 9px}.adjust button:hover{background:#355550}
+.chapters{display:grid;grid-template-columns:repeat(3,1fr);gap:26px;border-top:1px solid var(--line);padding:22px 0 34px}.chapters p{margin-top:7px;color:var(--mute);font-size:15px}.num{color:var(--accent);font-size:14px;margin-right:10px}
+section.samples{padding:26px 0 22px;border-top:1px solid var(--ink)}.tools{margin-bottom:16px;align-items:baseline}.filters{justify-content:flex-start;gap:8px;flex-wrap:wrap}.filters button[aria-pressed=true]{background:var(--pine);border-color:var(--pine);color:white}.filters span{color:var(--mute);font-size:14px;margin-left:auto}
+#list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:20px}
+article{display:flex;flex-direction:column;gap:11px;padding:21px 22px;border:1px solid var(--line);background:#fffefa;border-radius:12px}
+article .row{justify-content:start;font-size:12px;color:var(--pine);font-weight:600}article .num{margin:0;color:var(--mute);font-size:13px}article p{font-size:15px;line-height:1.7}
+.cue{border-left:2px solid #94b0a5;padding-left:11px;font-size:14px;color:#35594f;margin:0 0 6px}article a{margin-top:auto;padding-top:12px;font-size:13px;text-decoration:none;border-top:1px solid #e7e8e0;color:var(--mute);display:flex;gap:8px;justify-content:space-between}article a:hover{text-decoration:underline;color:var(--pine)}article a i{font-style:normal;color:var(--pine);font-size:16px}
+footer{align-items:start;color:var(--mute);border-top:1px solid var(--line);font-size:13px;padding-top:20px}footer p{max-width:70ch}footer button{flex-shrink:0}
+@media(max-width:970px){.intro{grid-template-columns:1fr;gap:22px}.intro p{max-width:none}h1 br{display:none}#list{grid-template-columns:repeat(2,minmax(0,1fr))}figure{max-width:680px;width:100%;margin:auto}main{padding:24px}.filters span{margin-left:0}}
+@media(max-width:650px){main{padding:20px 16px}.intro{padding:25px 0}h1 br{display:block}.chapters,#list{grid-template-columns:1fr}.chapters{gap:17px;padding-bottom:23px}.tools{display:block}.tools small{display:block;margin-top:9px}figure{padding:13px 12px}.adjust{font-size:13px;gap:7px}figure .row{font-size:13px}header small{font-size:11px}.filters{gap:6px}button{padding:5px 10px}footer{flex-direction:column}}
+</style></head>
+<body><main id="top">
+<header><div><span class="dot"></span>摄影研究手记</div><small>COSPLAY　/　姿态与镜头</small></header>
+<div class="intro">
+<div><div class="over">01　一次机位实验</div><h1>人没动，<br>剑怎么变短了？</h1>
+<p>两幅图里的站姿、握点和剑长完全相同。拖动滑杆，观察剑在画面里的长度，以及持剑手和身体之间的空隙。</p>
+<aside>想表现迎面而来的压迫感，可以主动缩短剑身。想交代武器造型，就让镜头看见它的侧面。选姿态之前，先决定这张照片要观众看见什么。</aside></div>
+<figure><div class="row"><b>固定姿态 · 绕人物观察</b><small>原创几何示意</small></div>
+<svg viewBox="0 0 640 264" role="img" aria-label="同一持剑骨架，左边固定正面，右边可改变机位。橙色为道具剑。"><defs><pattern id="grid" width="25" height="25" patternUnits="userSpaceOnUse"><path d="M25 0H0V25" fill="none" stroke="#8bb4a5" stroke-opacity=".11"/></pattern></defs>
+<rect x="0" y="0" width="640" height="228" fill="url(#grid)"/><path d="M320 3V222" stroke="#647b72" stroke-dasharray="3 6"/>
+<g id="fixed"></g><g id="var"></g><text x="160" y="253" text-anchor="middle">正面　0°</text><text id="angleText" x="480" y="253" text-anchor="middle"></text></svg>
+<div class="adjust"><label for="angle">机位角度</label><input id="angle" type="range" min="0" max="80" step="1" value="52"><output for="angle" id="n">52°</output><button id="reset">复位</button></div></figure>
+</div>
+<section class="chapters" aria-label="三条收录建议">
+<div><h3><span class="num">01</span>动作记到哪一拍</h3><p>“持剑”可以是发现危险、挡住来袭、卸力后回头。选一拍，写清脚下的支撑和视线对象，再记录握点。</p></div>
+<div><h3><span class="num">02</span>画面保留什么</h3><p>把示范视角和易误读的视角放在一起。比如近卫阿米娅可以只留半截剑，但眉眼、兔耳和握剑手各有用途。</p></div>
+<div><h3><span class="num">03</span>现场怎么复现</h3><p>区分可停留、瞬间抓拍、需要辅助和合成。给摄影师一句能说出口的提示，给场地受限的版本留一个替代动作。</p></div>
+</section>
+<section class="samples"><div class="tools"><h2>20 篇作品观察</h2><small>正文为画面观察，绿线标出我的拍摄建议。点击底部标题回到小红书。</small></div>
+<div class="filters" id="filters" aria-label="按标签浏览"></div><div id="list"></div></section>
+<footer><p>样本来自小红书站内的定向搜索，含 Cosplay 组照和相邻人像题材，主要查看封面拼图与部分内页。未统计平台流行度。原图未收录，作品链接可能需要登录，若打不开可按标题站内检索。示意图采用简化三维关节点透视投影，不代表原作的三维还原或 V10 的实测数据。</p><button onclick="window.scrollTo(0,0)">返回顶部 ↑</button></footer>
+</main><script>
+const samples=[["6b01201d000000002b03d182","罗德岛的兔子就是帅呀","剑兔 · 回望和迎击","立绘感 战斗 持剑 近景","第一张背身分腿，头回看，低位横剑和衣摆向画面左侧伸出。第三张提膝，剑斜过胸前。第四张切到眼神，剑身压在眉上方。","分开记录全身识别点和近景识别点。近景允许剑尖出画，先保住眼睛与剑格的间隙。"],["6b002387000000001802c091","千夏可爱动作合集♡","千夏 · 探近与轻跳","甜美 活泼","上排俯拍，人物抬脸，袖口收向脸颊。中排侧过身体，一条小腿后折，空手向后展开。","同一条支撑腿，先收手靠近镜头，再把手臂放开。两次都让视线有明确对象。"],["6b1029d0000000002100dc9e","艾尔妲","持旗 · 休止的一拍","忧郁 立绘感 坐靠","侧面剪影中一膝抬起，前臂横搭，手腕垂下。旗杆从身旁伸出，向上撑起整张图。","先在剪影里读出膝、腕和头的三个高度。把疲惫留给手腕，把力量留给旗帜。"],["6961d552000000000c036e50","希里cos｜持剑姿势动作参考","希里 · 高位与低位","战斗 持剑","上排双手高位控制剑柄，中排俯身贴近地面，空手参与支撑。下排跪姿与抬腿让剑的方向再次改变。","先选受力阶段，再决定握法。手一旦承担支撑，就从可自由分配的手势里移除。作者在评论中强调仿拍前先沟通。"],["6a9bec33000000002502ff90","火陈站姿一览","陈 · 剑与人物的轮廓","立绘感 持剑","几张都在站立，剑从竖在身侧、横过肩后到斜向下，空手也随之改成扶腰、持物或抬向帽沿。","站姿也有变奏。先固定脚步，分别尝试用道具立一条竖线、接一条肩线、拉开一条斜线。"],["6ab23b93000000003601a841","至冬第一忧郁","回身 · 肩上的手","忧郁 近景","背肩朝镜头，手指包住对侧上臂，脸向肩侧收，目光低垂。肩、手、脸都挤进很小的范围。","让手真的接触衣袖，先试指尖轻搭，再试握紧。注意两种情绪的分寸。"],["6acb5e5d000000000a020c89","久岐忍cos/忍者类战斗风动作参考","久岐忍 · 谁离镜头最近","战斗 透视","九宫格中轮流把前手、鞋、刀放到近处。中右一张手撑地，人物长轴沿对角展开，和正面伸手的读法很不同。","每个镜头先指定一个最靠近观众的部位。保留眼睛附近的空间，避免武器、掌和脚同时抢画面。"],["6af2d008000000002b01a0e2","千夏动作参考","千夏 · 伸手与等待","甜美 活泼 坐靠","伸手朝画外招呼、半转身让背包露出来、坐在椅上双手托腮，身体与观众的距离感连续变化。","同角色对照。可以锁住造型，把关系改成“发现你、招呼你、等你过来”。"],["6a4273530000000006032a10","【拯救动作废】9图暗调阿米娅cosplay拍照姿势","阿米娅 · 暗调收放","忧郁 战斗 持剑 近景","拼图里有高举武器、手臂横在胸前和垂眼内收的画面。亮袖与深色护臂交错，情绪也随动作开合改变。","这一套造型与近卫服装有别。只借开放和收拢的对照，重新检查当前道具与服装。"],["6a150f550000000008002103","M3白棚动作参考","M3 · 大配件与轻脚步","活泼 立绘感","多张抬起一腿，躯干偏向一边，张开的外套和弧形配件撑出另一侧的轮廓。中间的双脚站姿可作对照。","给大配件留出体积。白模阶段先用简化的外形检查遮挡，别等最后渲染才看到问题。"],["6a7b19460000000033031aaa","白鹤动作参考","白鹤 · 椅子和书","坐靠 立绘感","同一把椅子出现侧坐、后靠、交腿等关系。手里有书和笔，头的方向也随之改变。","记录座面高度、身体接触位置、脚落点和读书的视线。换椅子后重新求解。"],["6aae3cd40000000011034284","有两把扇子的大姐姐","双扇 · 一高一低","战斗 立绘感","两扇在头顶与腰间、身前与身后交替展开。低位横跨时，扇面和伸出的腿把轮廓拉宽。","成对道具分别分配任务，一件引导视线，一件平衡画面。允许主动追求对称的仪式感。"],["6a885b40000000002800124c","可爱动态感白棚参考","挎包 · 手的任务","甜美 活泼","四张里提包带、托掌、抬手碰头饰与扶腰各有落点。换支撑腿后，包与躯干之间的空间也变化。","空手可以和服装发生关系。让肩带连接到包的重量方向，避免手悬空。"],["6ab8d25c000000001802d6fc","简易法杖动作参考","长杖 · 场馆里的三种读法","立绘感 场照","三联图都保留场馆顶架，腿的开合、脸的朝向和杖杆露出的方向不同。右图能看到杖的落点。","镜头要交代道具，就至少保留一个可辨认的端点。只拍人物情绪时可以有意截断。"],["69e89452000000002103b360","银狼拍照姿势参考","银狼 · 穹顶灯阵","场照 透视 坐靠","同一片点光源背景，俯视、仰视和低位坐姿切换。撑地手与近侧膝盖在低机位里尤其显眼。","同姿先试两个视点，看近膝是否压过脸、上方灯点是否与头饰碰在一起。"],["6ac0ede70000000001009d05","梦州第一熟女","持伞 · 迈步和指向","场照 活泼","一手持伞靠肩，另一臂朝斜上方伸出，抬膝和翻起的裙摆把动作引向画面外。伞面在脸后形成边框。","把伸手、抬膝和衣摆分开记录。现场可把抬膝换成点地迈步，衣摆的动势单独安排。"],["69d71a27000000001b0234b8","【绘画参考25】9宫格玩偶少女感万能拍照姿势","玩偶 · 亲近还是招呼","甜美 活泼","同一件玩偶包有提、搂、背三种关系，另一只手可以在脸侧、额前或向外挥。","相邻题材参考。把“摸脸”换成“跟人打招呼”时，连同头的朝向和身体朝向一起试。"],["6936ab15000000001e037f29","老师老师蕾姆怎么拍","蕾姆 · 裙摆和节拍","甜美 活泼","拼图里既有提裙站定，也有裙摆展开、双脚离地的瞬间。道具盘和手之间的距离会改变画面节奏。","标明画面是可停留、需抓拍还是需辅助。单张成片无法证明腾空和悬浮道具如何实现。"],["6afc373b000000002b018d62","二次元逆光人像","逆光 · 微小的转头","忧郁 近景","四个横幅里，光从头发后方透过。下巴与肩的角度变化，眼睛会在发丝与暗部中显露或隐去。","先看眼周再调头部。有意藏眼可保留，让摄影师知道牺牲了哪一层表情。"],["6aca2ac1000000001803a856","晓美焰骑士九宫格","骑士 · 剑与盾的次序","立绘感 战斗 持剑 透视","站姿用竖剑稳定画面，近景让剑柄靠近镜头，跪姿则靠前膝与披风展开空间。盾的位置跟随手臂变化。","把“展示装备”和“动作冲向观众”设为两种镜头意图。允许后者主动使用透视缩短。"]];
+const $=s=>document.getElementById(s)
+function draw(id,angle,cx){
+ const a=angle*Math.PI/180,s=Math.sin(a),c=Math.cos(a)
+ const p=([x,y,z])=>{const scale=107*4.4/(4.4-z*c-x*s);return [cx+(x*c-z*s)*scale,118-(y-.93)*scale]}
+ const hl=[-.13,.9,.055],hr=[.13,.9,-.035],k1=[-.23,.49,.25],k2=[.21,.47,-.11],f1=[-.25,.06,.2],f2=[.32,.06,-.24],sl=[-.2,1.415,.064],sr=[.21,1.46,-.055],e1=[-.36,1.13,.135],e2=[.32,1.18,-.12],grip=[-.36,1.035,.4],hand=[.32,.92,.01],tip=[-.36,1.055,1.41],neck=[.015,1.53,.01],head=[.02,1.64,.04]
+ let out=''
+ const path=(pts,w,col,fill='none')=>{out+='<path d="M'+pts.map(v=>p(v).join(',')).join('L')+'" stroke-width="'+w+'" stroke="'+col+'" fill="'+fill+'" stroke-linecap="round" stroke-linejoin="round"/>'}
+ const ball=(v,r,col,ry=r)=>{let [x,y]=p(v);out+='<ellipse cx="'+x+'" cy="'+y+'" rx="'+r+'" ry="'+ry+'" fill="'+col+'"/>'}
+ const ivory='#e6e9d9', mint='#97b7a9', dim='#7b9b91', orange='#ff9660'
+ path([f1,[-.25,.03,.36]],8,mint);path([f2,[.36,.03,-.1]],8,ivory)
+ path([hl,k1,f1],15,dim);path([hr,k2,f2],16,mint)
+ path([neck,[0,1.4,0]],12,mint)
+ path([hl,[-.119,1.12,.05],sl,sr,[.132,1.11,-.03],hr,hl],12,mint,mint)
+ path([hl,hr],6,ivory);path([sl,sr],7,ivory)
+ ball(head,11.4,ivory,14);path([head,[.016,1.625,.162]],2.4,dim)
+ path([sl,e1,grip],11,dim);path([sr,e2,hand],12,ivory);ball(hand,6,ivory,8)
+ ;[k1,k2,e1,e2].forEach(v=>ball(v,4,'#45665e'))
+ path([[-.36,1.03,.25],grip],6,'#d77243');ball(grip,7,ivory)
+ path([[-.36,.93,.48],[-.36,1.14,.48]],4.2,orange)
+ path([[-.36,1.044,.48],tip],6,orange);ball(tip,3.3,'#ffe1a6')
+ $(id).innerHTML=out
+}
+function redraw(){let a=Number($('angle').value);draw('var',a,492);$('angleText').textContent='侧转　'+a+'°';$('n').textContent=a+'°'}
+draw('fixed',0,160);redraw();$('angle').oninput=redraw;$('reset').onclick=()=>{$('angle').value=52;redraw()}
+const tags='全部 甜美 活泼 忧郁 立绘感 战斗 持剑 透视 近景 坐靠 场照'.split(' ')
+$('filters').innerHTML=tags.map(t=>'<button type="button" aria-pressed="false">'+t+'</button>').join('')+'<span id="count" aria-live="polite"></span>'
+function show(t){
+ document.querySelectorAll('#filters button').forEach(b=>b.setAttribute('aria-pressed',String(b.textContent===t)))
+ let cards=[]
+ samples.forEach(([id,title,name,labels,observation,cue],i)=>{
+ if(t!=='全部'&&!labels.split(' ').includes(t))return
+ cards.push('<article><div class="row"><span class="num">'+String(i+1).padStart(2,'0')+'</span>'+labels.split(' ').join('　')+'</div><h3>'+name+'</h3><p>'+observation+'</p><p class="cue">'+cue+'</p><a target="_blank" rel="noreferrer noopener" href="https://www.xiaohongshu.com/explore/'+id+'"><span>'+title+'</span><i>↗</i></a></article>')
+ })
+ $('count').textContent=cards.length+' 篇';$('list').innerHTML=cards.join('')
+}
+$('filters').onclick=e=>{if(e.target.tagName==='BUTTON')show(e.target.textContent)}
+show('全部')
+</script></body></html>

@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	_ "embed"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -33,6 +33,12 @@ import (
 //go:embed models.json
 var modelsJSON []byte
 
+// Small, original rehearsal assets ship with the importer. They undergo
+// the same validation and immutable-store write as externally supplied GLBs.
+//
+//go:embed builtin_props/*.glb
+var builtinPropFiles embed.FS
+
 // builtinModelFileName is a built-in model's GLB name: its content's sha256.
 var builtinModelFileName = regexp.MustCompile(`^[0-9a-f]{64}\.glb$`)
 
@@ -41,7 +47,12 @@ const (
 	builtinModelLicense = "CC0"
 )
 
-var builtinModelCategories = []string{"humanoid"}
+var builtinModelCategoryLabels = map[string]string{
+	"humanoid": "人形",
+	"weapon":   "武器",
+	"handheld": "手持道具",
+	"support":  "场景道具",
+}
 
 // BuiltinModelFile is a built-in model's GLB: its name and size. Model is the
 // first entry naming it.
@@ -154,7 +165,7 @@ func checkBuiltinModel(m builtinModelSpec) error {
 		return errors.New("id 须为 名称@版本")
 	case m.Label == "":
 		return errors.New("没有 label")
-	case !slices.Contains(builtinModelCategories, m.Category):
+	case builtinModelCategoryLabels[m.Category] == "":
 		return fmt.Errorf("未知品类 %q", m.Category)
 	case !slices.Contains(mounts, m.Mount):
 		return fmt.Errorf("未知 mount %q", m.Mount)
@@ -181,7 +192,17 @@ func checkBuiltinModel(m builtinModelSpec) error {
 			return err
 		}
 	}
-	if s := m.Source; s.Site == "" || s.Asset == "" || s.Author == "" || s.License != builtinModelLicense || !strings.HasPrefix(s.URL, "https://") {
+	s := m.Source
+	if s.Site == "platform" {
+		if s.Asset == "" || s.Author != "Platform" || s.License != "平台自制" || s.URL != "" || m.Category == "humanoid" {
+			return errors.New("平台自制模型须标明内部来源、作者和品类")
+		}
+		if _, err := fs.Stat(builtinPropFiles, "builtin_props/"+m.GLB.Name); err != nil {
+			return fmt.Errorf("没有随包提供的原始模型：%w", err)
+		}
+		return nil
+	}
+	if s.Site == "" || s.Asset == "" || s.Author == "" || s.License != builtinModelLicense || !strings.HasPrefix(s.URL, "https://") {
 		return errors.New("source 须写明站点、资产、作者和 https 地址，许可为 CC0")
 	}
 	return nil
@@ -289,7 +310,12 @@ type BuiltinModelImportFailure struct {
 // written; files already there are not read, so running it again does
 // nothing more.
 func (b *BuiltinModels) Import(ctx context.Context, read ReadBuiltinModel) BuiltinModelImport {
-	return b.importFiles(ctx, builtinModels.list, builtinModels.files, read)
+	return b.importFiles(ctx, builtinModels.list, builtinModels.files, func(ctx context.Context, f BuiltinModelFile) ([]byte, error) {
+		if builtinModels.byID[f.Model].Source.Site == "platform" {
+			return builtinPropFiles.ReadFile("builtin_props/" + f.Name)
+		}
+		return read(ctx, f)
+	})
 }
 
 func (b *BuiltinModels) importFiles(ctx context.Context, list []builtinModelSpec, files []BuiltinModelFile, read ReadBuiltinModel) BuiltinModelImport {
@@ -346,8 +372,6 @@ func (b *BuiltinModels) importFile(ctx context.Context, list []builtinModelSpec,
 	return "skipped" // written meanwhile by another import
 }
 
-var builtinModelCategoryLabels = map[string]string{"humanoid": "人形"}
-
 // BuiltinModel is a catalog entry as the assistant's search lists it: SizeM
 // is its bounds' size in metres; it goes into a scene as model.builtin.
 type BuiltinModel struct {
@@ -366,6 +390,7 @@ type BuiltinModelFacts struct {
 	BuiltinModel
 	Triangles int                     `json:"triangles"`
 	Slots     []string                `json:"slots"`
+	Anchors   []creativeglb.Anchor    `json:"anchors,omitempty"`
 	Materials map[string]MaterialSlot `json:"materials"`
 	Source    builtinModelSource      `json:"source"`
 }
@@ -390,7 +415,7 @@ func findBuiltinModels(list []builtinModelSpec, query string) []BuiltinModel {
 	out := []BuiltinModel{}
 	for _, m := range list {
 		b := builtinModelOf(m)
-		text := strings.ToLower(strings.Join([]string{b.Title, b.Category, b.CategoryLabel}, "\n"))
+		text := strings.ToLower(strings.Join([]string{b.Title, b.Category, b.CategoryLabel, m.Source.Asset}, "\n"))
 		if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, w) }) {
 			out = append(out, b)
 		}
@@ -409,7 +434,7 @@ func BuiltinModelByID(id string) (BuiltinModelFacts, bool) {
 
 func builtinModelFacts(m builtinModelSpec) BuiltinModelFacts {
 	return BuiltinModelFacts{BuiltinModel: builtinModelOf(m), Triangles: m.Manifest.Triangles, Slots: slotIDs(m.Manifest),
-		Materials: maps.Clone(m.Materials), Source: m.Source}
+		Anchors: slices.Clone(m.Manifest.Anchors), Materials: maps.Clone(m.Materials), Source: m.Source}
 }
 
 // BuiltinModelIDs lists the entries' IDs in catalog order.

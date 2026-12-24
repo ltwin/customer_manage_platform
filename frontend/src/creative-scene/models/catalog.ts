@@ -23,6 +23,9 @@ export type BuiltinModel = {
 
 export const builtinModels = (catalog as unknown as { models: BuiltinModel[] }).models
 
+/** Restricted to poseable bodies for 添加 → 素体 and 替换模型. */
+export const builtinBodies = builtinModels.filter((m) => m.category === 'humanoid' && !!m.rig)
+
 export const builtinModel = (id: string) => builtinModels.find((m) => m.id === id)
 
 /** Where a built-in model's file is read (api: 读取内置模型文件). */

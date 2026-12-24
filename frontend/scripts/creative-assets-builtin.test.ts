@@ -1,10 +1,11 @@
+import { blank } from '../src/creative-canvas/assets/query.ts'
 import { builtinPoses, filterBuiltinPoses } from '../src/creative-scene/pose/builtin.ts'
 import test from 'node:test'
 import { materialCatalog } from '../src/creative-scene/materials/catalog.ts'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { builtinCategories, builtinMaterial, builtinMaterials, builtinSlot, filterBuiltin, groupBuiltin, builtinPoseThumbnail, groupBuiltinPoses } from '../src/creative-canvas/assets/builtin.ts'
+import { browseBuiltinPoses, builtinCategories, builtinMaterial, builtinMaterials, builtinSlot, filterBuiltin, groupBuiltin, builtinPoseThumbnail, groupBuiltinPoses } from '../src/creative-canvas/assets/builtin.ts'
 
 const ids = (items: readonly { id: string }[]) => items.map((m) => m.id)
 
@@ -46,9 +47,9 @@ test('groups follow the catalog’s category order and skip empty ones', () => {
   assert.deepEqual(groupBuiltin(builtinMaterials).map((g) => g.category), ['wood', 'stone', 'brick', 'concrete', 'metal', 'fabric', 'ground', 'tiles', 'roofing', 'leather', 'paint', 'plastic', 'rubber', 'composite'])
 })
 
-test('built-in poses group in category order and resolve all six static thumbnails', () => {
+test('built-in poses group in category order and resolve all 61 static thumbnails', () => {
   assert.deepEqual(groupBuiltinPoses(filterBuiltinPoses('')).map((group) => [group.label, group.items.length]), [
-    ['站姿', 1], ['坐姿', 1], ['动作', 1], ['手势', 1], ['人像', 2],
+    ['站姿', 1], ['坐姿', 1], ['动作', 1], ['手势', 1], ['人像', 2], ['Cosplay', 55],
   ])
   const groups = groupBuiltinPoses(filterBuiltinPoses('回眸', 'portrait'))
   assert.deepEqual(groups.map((group) => ids(group.items)), [['look_back@1']])
@@ -57,6 +58,25 @@ test('built-in poses group in category order and resolve all six static thumbnai
     assert.ok(path.endsWith(`/builtin/poses/${pose.id.replace('@', '_')}.webp`))
     assert.ok(existsSync(path))
   }
+})
+
+test('built-in poses use the same category, tag and description filters in the library and preview', () => {
+  const all = browseBuiltinPoses(blank())
+  assert.equal(all.items.length, 61)
+  assert.equal(all.items[0]?.category, 'cosplay')
+  assert.equal(all.frequency.get('Cosplay'), 55)
+  const filter = { ...blank(), group: 'cosplay', tags: ['战斗', '双手'] }
+  const both = browseBuiltinPoses(filter).items
+  assert.ok(ids(both).includes('pose_cosplay_breakthrough@1'))
+  assert.ok(both.every((p) => filter.tags.every((t) => p.tags?.includes(t))))
+  const either = browseBuiltinPoses({ ...filter, mode: 'any' }).items
+  assert.ok(either.length > both.length)
+  assert.ok(either.every((p) => filter.tags.some((t) => p.tags?.includes(t))))
+  assert.equal(browseBuiltinPoses({ ...filter, group: 'stand' }).items.length, 0)
+  const byNote = browseBuiltinPoses({ ...blank(), q: '来势' }).items
+  assert.ok(ids(byNote).includes('pose_cosplay_guard@1'))
+  const byName = browseBuiltinPoses({ ...filter, sort: 'name' }).items
+  assert.deepEqual(byName, [...both].sort((a, b) => a.label.localeCompare(b.label, 'zh-CN')))
 })
 
 test('industrial categories are registered and mixed Chinese and English tags are searchable', () => {

@@ -31,6 +31,10 @@ const (
 	aicodewithImageMaxBytes = 25 << 20
 )
 
+// Local reference transport is installed only by the isolated shootdemo
+// entry point, before any requests. The normal deployment uses signed URLs.
+var shootDemoReference func(context.Context, GenerationReferenceOpener, GenerationReference) (string, error)
+
 // AICodeWithImages 是AiCodeWith异步生图协议：创建任务后轮询，取消接口不生效。
 // 实测结论见 .codestable/features/2026-10-09-image-generation/image-generation-design.md §1；
 // 2026-11-09中转改版：每个任务只出一张图、按次计费不回报用量、参考图只收公网HTTPS地址。
@@ -183,7 +187,15 @@ func (a *AICodeWithImages) requestBody(ctx context.Context, call GenerationCall)
 		if ref.Kind != GenerationImage {
 			continue
 		}
-		// 中转拒收data URL，只收公网HTTPS；地址指向冻结的固定对象版本。
+		if shootDemoReference != nil && r.ModelKey == "gpt-image-2" {
+			location, err := shootDemoReference(ctx, call.References, ref)
+			if err != nil {
+				return nil, fmt.Errorf("reference %d: %w", i, err)
+			}
+			body.ImageURLs = append(body.ImageURLs, location)
+			continue
+		}
+		// 正式部署使用固定对象版本的签名 HTTPS 地址。
 		linker, ok := call.References.(GenerationReferenceLinker)
 		if !ok {
 			return nil, fmt.Errorf("%w: generation reference links", ErrUnavailable)

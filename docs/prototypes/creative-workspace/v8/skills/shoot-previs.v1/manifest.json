@@ -1,0 +1,7 @@
+{
+  "manifest_schema_version": 2,
+  "display_name": "联合分镜预演",
+  "required_tools": ["read_plan@1","write_plan@1","read_canvas@1","read_scene@1","edit_scene@1","pose_character@1"],
+  "required_model_capabilities": ["tool_calling"],
+  "output_guidance": "在同一画布内查找拍摄策划与独立场景，按委托修改，汇报真实回执和仍要拍的素材。"
+}

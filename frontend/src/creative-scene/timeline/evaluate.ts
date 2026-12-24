@@ -1,3 +1,4 @@
+import { applyBindings, rawStage } from "../rig/attachmentRuntime.ts";
 import type { EvaluatedScene, Key, KeyInterp, Scene, SceneObject } from "../api.ts";
 import {
   SCENE_TARGET,
@@ -145,6 +146,12 @@ function clampFog(scene: EvaluatedScene): EvaluatedScene {
 
 /** The scene as it stands at frame, with animation data and timeline metadata stripped. */
 export function evaluateAt(scene: Scene, frame: number): EvaluatedScene {
+  return applyBindings(evaluateChannelsAt(scene, frame), frame);
+}
+
+/** Base channels only. Reading another frame to preserve its edits must not
+ * pose the live working skeleton or bake solved contacts into those keys. */
+export function evaluateChannelsAt(scene: Scene, frame: number): EvaluatedScene {
   const { timeline: _, animation, objects, ...base } = scene;
   const evaluatedObjects = objects.some((o) => "animation" in o)
     ? objects.map((o) => evaluateObject(o, frame))
@@ -176,12 +183,15 @@ export function withUnkeyed(
 
 /** The scene with object and scene edits overlaid at the current frame. */
 export function withUnkeyedScene(scene: EvaluatedScene, unkeyed: PathValues): EvaluatedScene {
+  const original = rawStage(scene);
+  if (original && !Object.keys(unkeyed).length) return scene;
+  if (original) scene = original.scene;
   let out = Object.keys(unkeyed).some((id) => id !== SCENE_TARGET)
     ? { ...scene, objects: scene.objects.map((o) => withUnkeyed(o, unkeyed[o.id])) }
     : scene;
   for (const [path, value] of Object.entries(unkeyed[SCENE_TARGET] ?? {}))
     if (sceneChannelOf(path, out)) out = withSceneBaseValue(out, path, value);
-  return clampFog(out);
+  return original ? applyBindings(clampFog(out), original.frame) : clampFog(out);
 }
 
 /** The scene at frame as the editor shows it, the unkeyed values over it. */

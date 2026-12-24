@@ -9631,7 +9631,7 @@ export interface components {
             exposure_mode?: "ambient" | "manual";
             exposure_compensation?: number;
         };
-        /** @description 摆放单元 object:<id> 管 name、transform、visible、locked；内容单元 object:<id>:content 管 primitive、model、material_slots、pose、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。 */
+        /** @description 摆放单元 object:<id> 管 name、transform、visible、locked、bone_links；内容单元 object:<id>:content 管 primitive、model、material_slots、pose、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。 */
         CreativeSceneObject: {
             id: string;
             /** @enum {string} */
@@ -9644,6 +9644,7 @@ export interface components {
             transform: components["schemas"]["CreativeSceneTransform"];
             visible: boolean;
             locked: boolean;
+            bone_links?: components["schemas"]["CreativeSceneBoneLinks"];
             primitive?: components["schemas"]["CreativeScenePrimitive"];
             model?: components["schemas"]["CreativeSceneModelRef"];
             material_slots?: components["schemas"]["CreativeSceneMaterialSlots"];
@@ -9653,6 +9654,32 @@ export interface components {
             volume?: components["schemas"]["CreativeSceneVolume"];
             animation?: components["schemas"]["CreativeSceneAnimation"];
         };
+        /** @description 挂点相对骨骼的刚性变换。point 是道具模型局部坐标，position 与 rotation 是接触点及道具朝向在骨骼空间中的偏移。pole 为手臂在人物空间的肘向。 */
+        CreativeSceneBoneSocket: {
+            bone: string;
+            point: number[];
+            position: number[];
+            rotation: number[];
+            pole?: number[];
+            position_only?: boolean;
+            /**
+             * @description 道具握柄朝向的模型局部轴。省略时沿正 Y 轴。
+             * @enum {string}
+             */
+            grip_axis?: "x" | "y" | "z" | "-x" | "-y" | "-z";
+        };
+        /** @description 从 frame 起生效的离散跟随关系。follow 由 driver 带动物件，fixed 由物件带动手，free 解除。targets 是贴合握点的手。placement 保留切换时物件相对其父级的姿态。 */
+        CreativeSceneBoneLink: {
+            frame: number;
+            /** @enum {string} */
+            mode: "follow" | "fixed" | "free";
+            actor_id?: string;
+            driver?: components["schemas"]["CreativeSceneBoneSocket"];
+            targets?: components["schemas"]["CreativeSceneBoneSocket"][];
+            placement?: components["schemas"]["CreativeSceneTransform"];
+        };
+        /** @description 道具的骨骼关系轨，按帧严格递增，整体替换。空数组清除全部。随物件摆放单元撤销。 */
+        CreativeSceneBoneLinks: components["schemas"]["CreativeSceneBoneLink"][];
         /** @description 基础姿态（scene-pose-system 子项 4），只在 kind=model_instance 且模型带骨架时允许。键为标准人形骨骼名（模型须有人形映射）或 node:<节点下标>（须是模型骨架摘要里的关节）；值为这根骨骼相对静止姿势的变化。有骨骼通道的骨骼按通道求值，其余取这里的值，所有分镜共用。 存储时四元数归一化、取 w ≥ 0 并保留 6 位小数，位移保留 5 位小数，等于静止姿势的项去掉，空对象去掉。 */
         CreativeScenePose: {
             [key: string]: components["schemas"]["CreativeSceneBonePose"];
@@ -9884,6 +9911,7 @@ export interface components {
             transform?: components["schemas"]["CreativeSceneTransform"];
             visible?: boolean;
             locked?: boolean;
+            bone_links?: components["schemas"]["CreativeSceneBoneLinks"];
             /** @description params 按键合并；faces 整体替换，写 null 清空。改了 topology 声明里的参数而没写 faces 时，服务端清空这个基础体的面分配。至少写一项。 */
             primitive?: {
                 params?: components["schemas"]["CreativeSceneParams"];

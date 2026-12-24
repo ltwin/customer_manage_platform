@@ -1,6 +1,6 @@
 # 内置模型库（builtin-models）
 
-平台自带、所有账号都能放进场景的模型，目前是一男一女两个素体 `body_female@1`、`body_male@1`（Quaternius Universal Base Characters，CC0）。场景物件写 `model: {builtin: "body_female@1"}`，不属于任何账号，不能修改。
+平台自带、所有账号都能放进场景的模型，包括一男一女两个素体 `body_female@1`、`body_male@1`（Quaternius Universal Base Characters，CC0）及 23 个平台自制的预演模型（13 件武器、6 件手持道具、4 件场景道具）。场景物件写 `model: {builtin: "body_female@1"}`，不属于任何账号，不能修改。
 
 契约以 Epic `scene-pose-system` 的 `data: 内置模型库` 和 `api: 读取内置模型文件` 为准；本文只讲怎么运维和扩充。
 
@@ -23,7 +23,7 @@
 
 ## 导入与检查
 
-来源站没有直链，GLB 由转换脚本从手工下载的来源包生成，再从目录导入：
+外部素体的 GLB 由转换脚本从手工下载的来源包生成。平台自制模型的 GLB 放在 `backend/internal/creativescene/builtin_props/`，随导入器打包。两类文件都经过同一套校验、导入到同一个模型存储。更新目录后仍需执行导入。
 
 ```bash
 # 在 backend/ 下，读 .env 的存储配置
@@ -31,13 +31,17 @@ go run ./cmd/creativectl models import --dir <转换脚本的输出目录>
 go run ./cmd/creativectl models check
 ```
 
-- `import --dir`：逐个看清单里的 GLB，对象已在就跳过；不在就从目录读 `<sha256>.glb`，依次核对大小、sha256、GLB 校验（与导入模型相同的静态子集和蒙皮子集），再把算出的 manifest（含骨架）和清单比对，全部一致才写入。可以反复运行。输出一行 JSON：`imported`、`skipped` 和 `failed`（每项给文件、条目和原因）；有失败时退出码 1。
+- `import --dir`：逐个看清单里的 GLB，对象已在就跳过；缺少外部素体时从目录读 `<sha256>.glb`，缺少预演道具时读随包文件，依次核对大小、sha256、GLB 校验（与导入模型相同的静态子集和蒙皮子集），再把算出的 manifest（含骨架）和清单比对，全部一致才写入。可以反复运行。输出一行 JSON：`imported`、`skipped` 和 `failed`（每项给文件、条目和原因）；有失败时退出码 1。
 - `check`：只检查不读目录。全部就绪时退出码 0；有缺失时退出码 3，`missing` 列出文件和条目。
 - 素体的贴图另用 `creativectl textures import --dir <贴图目录>` 导入。
 
 上线前 `scripts/production-preflight.sh` 会在 compose 模式下跑一次 `models check`：缺文件时报 `stage=scene-models key=SCENE_MODELS remediation=run-creativectl-models-import`，存储读不了时 `remediation=fix-scene-model-storage`。`local` 驱动还要求挂了 `scene_model_data` 卷。二进制部署（`--mode binary`）预检只提示 `scene-models/check=run-creativectl-models-check-attention`，由运维自己运行 `check`。
 
 服务启动后会在后台检查一遍，缺文件时记错误日志（列出缺失的条目），不阻止启动。读取接口 `GET /api/v1/creative/scene-models/{file}` 对清单里有、存储里没有的文件返回 503 `creative_model_file_unavailable`，编辑器按「模型加载失败」处理。
+
+## 预演道具
+
+在 [V11 演示](../prototypes/creative-workspace/v11/README.md) 的制作脚本中，用预演的实际几何生成 GLB，材质以槽位标识。模型的原点在底面中心。手持模型提供 `grip`、`grip_low`、`grip_high`，场景道具提供 `base`、`support`。这些锚点随 manifest 校验，Agent 读取内置模型详情也能取得。放入分镜时先缩放锚点，再旋转，最后将其对齐掌心或支撑基点。当前场景还没有动态手持约束。
 
 ## 素体的生成
 
@@ -58,7 +62,7 @@ go run ./cmd/creativectl models check
 
    ```bash
    node scripts/render-texture-thumbnails.mjs --files <输出目录> --only ubc_female_body@1   # 每个贴图材质各一次，或省略 --only 全部重画
-   node scripts/render-texture-thumbnails.mjs --files <输出目录> --models                   # 模型缩略图，写到 builtin_thumbnails/models/
+   node scripts/render-texture-thumbnails.mjs --files <输出目录> --models                   # 外部模型缩略图，保留预演道具的专用图
    ```
 
 5. 更新 `builtin_models_internal_test.go` 与 `materials_internal_test.go` 锁定的条目，跑 `go test ./internal/creativescene/ ./internal/creativeagent/`，再 `make generate`，提交清单、前端副本和缩略图。
@@ -69,10 +73,10 @@ go run ./cmd/creativectl models check
 
 服务启动时校验清单，不合法直接启动失败：
 
-- 外形与取值：`id` 为「名称@版本」，`category` 目前只有 `humanoid`，`mount` 为四种之一，GLB 文件名是 sha256，大小不超过 200 MiB。
+- 外形与取值：`id` 为「名称@版本」，`category` 支持 `humanoid`、`weapon`、`handheld`、`support`，`mount` 为四种之一，GLB 文件名是 sha256，大小不超过 200 MiB。
 - `materials` 的键都是 manifest 的槽位，预设都在材质目录里，参数在范围内。
 - 人形模型必须有 `rig.humanoid`，`rig` 按 manifest 的骨架校验（规则同导入接口的 `rig`）。
-- 来源写明站点、资产、作者和 https 地址，许可为 CC0。
+- 外部来源写明站点、资产、作者和 https 地址，许可为 CC0。项目内制作的道具使用 `site: platform`、`author: Platform`、`license: 平台自制`，来源地址留空，必须有对应的随包 GLB。
 - 每个条目都有缩略图，也没有对不上条目的缩略图。
 
 改完跑 `go test ./internal/creativescene/`，再 `make generate`，提交清单、前端副本和缩略图。上线前在目标环境跑一次 `models import` 和 `textures import`。

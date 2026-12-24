@@ -39,7 +39,8 @@ const armGoal = quat([0, 0, 1], 53)
 const headGoal = quat([0, 1, 0], 27)
 const hipsOffset = [0.04, -0.16, 0.02]
 const identity = [0, 0, 0, 1]
-const builtins = ['natural_stand@1', 'hand_on_hip@1', 'look_back@1', 'walk_stride@1', 'seated_relaxed@1', 'fist_right@1']
+const builtins = JSON.parse(readFileSync(new URL('../src/creative-scene/builtinPoses.gen.json', import.meta.url),'utf8')).poses.map(p=>p.id)
+assert.equal(builtins.length,61)
 const canvasRefusal = '姿态只能用到 3D 场景里的带骨骼角色上'
 const uploadUnavailable = '上传已失效或已被使用，请重新上传'
 const groups = [{ id: 'ccag_pose_qa', name: '棚拍动作', parent_id: null, position: 0, revision: '1' }]
@@ -478,18 +479,20 @@ const root = document.getElementById('root')
 const view = new URLSearchParams(location.search).get('view')
 if (view === 'assets' || view === 'canvas') {
   // This branch must never import any of the scene fixture's own 3D probes.
+  const { ThemeProvider } = await import('/src/theme/ThemeProvider.tsx')
+  const { default: AuthenticatedRoot } = await import('/src/auth/AuthenticatedRoot.tsx')
+  const mount = (path, page) => createRoot(root).render(h(ThemeProvider,null,
+    h(MemoryRouter, { initialEntries: [path] }, h(Routes,null, h(Route, {element:h(AuthenticatedRoot)}, page)))))
   if (view === 'assets') {
     const [{ default: AssetsPage }, { default: CreativeLayout }] = await Promise.all([
       import('/src/creative-canvas/assets/AssetsPage.tsx'),
       import('/src/creative-canvas/home/CreativeLayout.tsx'),
     ])
     const path = '/creative/library'
-    createRoot(root).render(h(MemoryRouter, { initialEntries: [path] },
-      h(Routes, null, h(Route, { element: h(CreativeLayout) }, h(Route, { path, element: h(AssetsPage) })))))
+    mount(path, h(Route, { element: h(CreativeLayout) }, h(Route, { path, element: h(AssetsPage) })))
   } else {
     const { default: WorkspacePage } = await import('/src/creative-canvas/editor/WorkspacePage.tsx')
-    createRoot(root).render(h(MemoryRouter, { initialEntries: ['/creative/canvases/${canvasID}'] },
-      h(Routes, null, h(Route, { path: '/creative/canvases/:canvasID', element: h(WorkspacePage) }))))
+    mount('/creative/canvases/${canvasID}', h(Route, { path: '/creative/canvases/:canvasID', element: h(WorkspacePage) }))
   }
 } else {
   const [
@@ -685,6 +688,7 @@ async function mountRoutes(context, server) {
       if (path === '/generation/catalog') return await json({ models: [], disabled_reason: '未配置生成模型' })
       if (path === '/media-capabilities') return await json({ formats: [{ kind: 'image', mime: 'image/png', extensions: ['.png'] }],
         image_max_bytes: 10 ** 6, av_max_bytes: 10 ** 7, batch_limit: 10 })
+      if (path === '/api/v1/account/profile') return await json({display_name:'Pose QA',profile_revision:'1',avatar_revision:'0'})
       if (path === '/api/v1/me') return await json({ id: 'pose-qa', email: 'pose@example.invalid', timezone: 'Asia/Shanghai' })
       if (path === '/api/v1/auth/refresh') return await json({ access_token: 'pose-qa', token_type: 'Bearer', expires_in: 3600 })
       if (method === 'GET') return await list()
@@ -1957,11 +1961,11 @@ function assetPageServer() {
   return { server, poseID, noteID }
 }
 
-check('AC-8/9 资产库类型与来源、六张 WebP、双查看浮窗零 3D', async (browser) => {
+check('AC-8/9 资产库类型与来源、内置 WebP、双查看浮窗零 3D', async (browser) => {
   const { server, poseID, noteID } = assetPageServer()
   await withPage(browser, server, async (p, modules3D) => {
     await assetTile(p, noteID).waitFor()
-    await p.getByRole('group', { name: '类型', exact: true }).getByRole('button', { name: /^姿态/ }).click()
+    await p.getByRole('radiogroup', { name: '类型', exact: true }).getByRole('radio', { name: /^姿态/ }).click()
     await assetTile(p, noteID).waitFor({ state: 'detached' })
     await until(() => server.lists.some((q) => q.get('kind') === 'pose' && q.get('include_facets') === 'true'), 'pose filter with facets')
     const tile = assetTile(p, poseID)
@@ -1995,7 +1999,7 @@ check('AC-8/9 资产库类型与来源、六张 WebP、双查看浮窗零 3D', a
       const ascii = (start, end) => String.fromCharCode(...bytes.slice(start, end))
       return ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP'
     })))
-    assert.deepEqual(webp, Array(6).fill(true))
+    assert.deepEqual(webp, Array(builtins.length).fill(true))
     const still = p.locator('[data-builtin="seated_relaxed@1"]')
     await still.press('Enter')
     await assertViewer(p, ['作者', '许可'])
@@ -2126,7 +2130,7 @@ if (shotsDir) {
       await enterPose(p)
       await frame(p, true)
       const cards = shelf(p).locator('[data-pose-card]')
-      assert.equal(await cards.count(), 6)
+      assert.equal(await cards.count(), builtins.length)
       await decodeThumbnails(cards)
       await cards.first().scrollIntoViewIfNeeded()
       await raf(p)

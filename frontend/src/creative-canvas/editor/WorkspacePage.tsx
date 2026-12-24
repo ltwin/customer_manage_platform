@@ -84,6 +84,10 @@ import type { SaveRequest } from '../../creative-scene/saveModel.ts'
 import type { ImageEditorProps } from '../../creative-image/ImageEditor.tsx'
 
 type SceneEditorProps = {
+  ShotAction?: React.ComponentType<import('../../creative-scene/SceneEditor.tsx').ShotActionProps>
+  ModelPicker?: React.ComponentType<import('../../creative-scene/SceneEditor.tsx').ModelPickerProps>
+  initialMarkerID?: string
+  returnLabel?: string
   documentID: string
   onClose: () => void
   host?: SceneJobLauncher
@@ -147,6 +151,7 @@ import LibraryDrawer, {
 } from './LibraryDrawer.tsx'
 import NodeOutline from './NodeOutline.tsx'
 import { narrowLayout } from './viewport.ts'
+import { useDocumentExtension, type DocumentEntry } from './documentExtension.ts'
 import AgentPanel from './AgentPanel.tsx'
 import { imageComposer } from './imageComposer.ts'
 import { emptyCatalog, groupOptions } from './libraryState.ts'
@@ -223,6 +228,9 @@ function Workspace({ account }: { account: string }) {
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [panelTab, setPanelTab] = useState<PanelTab>('assets')
   const [projectMenu, setProjectMenu] = useState(false)
+  const extension = useDocumentExtension()
+  const [canvasMarker, setCanvasMarker] = useState<string>()
+  const [returnTo, setReturnTo] = useState<{ entry: DocumentEntry; marker?: string } | null>(null)
   const [maximized, setMaximized] = useState<{
     id: string
     typeKey: string
@@ -293,7 +301,7 @@ function Workspace({ account }: { account: string }) {
   useEffect(() => {
     setImageRun(previous => previous?.documentID === imageDoc ? previous : null)
   }, [imageDoc])
-  const editingFullscreen = editingScene || editingImage
+  const editingFullscreen = editingScene || editingImage || (!!extension && maximized?.typeKey === extension.typeKey)
   const pendingOpenLayeredImage = useRef<string | null>(null)
   useEffect(() => {
     if (!editingFullscreen) setAgentParked(false)
@@ -320,7 +328,7 @@ function Workspace({ account }: { account: string }) {
   const [libraryTask, setLibraryTask] = useState<LibraryTask | null>(null)
   const viewCenter = useRef<(() => { x: number; y: number }) | null>(null)
   const revealNode = useRef<((id: string) => void) | null>(null)
-  const focusNodes = useRef<((ids: readonly string[]) => void) | null>(null)
+  const focusNodes = useRef<((ids: readonly string[], fit?: boolean) => void) | null>(null)
   const pendingExportFocus = useRef<{
     canvasID: string
     ids: readonly string[]
@@ -2790,7 +2798,7 @@ function Workspace({ account }: { account: string }) {
                     const n = view.nodes.find((n) => n.id === id)
                     if (
                       n &&
-                      ['internal.document', 'core.scene', 'core.layered_image'].includes(
+                      ['internal.document', 'core.scene', 'core.layered_image', extension?.typeKey].includes(
                         n.metadata.type_key,
                       ) &&
                       n.data.document_id
@@ -2998,6 +3006,7 @@ function Workspace({ account }: { account: string }) {
                   queue &&
                   !inlineEditing &&
                   selection.length <= 1 &&
+                  !extension?.hideGeneration &&
                   supportsPromptPanel(node) && (
                     <NodeGenerationPanel
                       key={`${canvasID}:${node.id}`}
@@ -3106,7 +3115,40 @@ function Workspace({ account }: { account: string }) {
           </StudioDialog>
         )}
       </div>
-      {maximized?.typeKey === 'core.scene' ? (
+      {extension && view && (!maximized || maximized.typeKey === extension.typeKey) && (
+        <extension.Panel
+          key={`ext-${canvasID}`}
+          canvas={view}
+          active={maximized}
+          selection={selection}
+          focus={(ids, fit) => focusNodes.current?.(ids, fit)}
+          refresh={(ids) => {
+            if (ids?.length) pendingExportFocus.current = { canvasID, ids, select: false }
+            void refreshCanvas.current()
+          }}
+          open={(node, marker) => {
+            if (!node.data.document_id) return
+            setCanvasMarker(maximized ? undefined : marker)
+            setReturnTo(maximized ? { entry: maximized, marker } : null)
+            setMaximized({
+              id: node.data.document_id,
+              nodeID: node.id,
+              typeKey: node.metadata.type_key,
+              libraryOpen: maximized?.libraryOpen ?? libraryOpen,
+            })
+            setLibraryOpen(false)
+          }}
+          close={() => {
+            setLibraryOpen(maximized?.libraryOpen ?? libraryOpen)
+            setMaximized(null)
+            void refreshCanvas.current()
+          }}
+          agentOpen={agentOpen}
+          setAgent={setAgentOpen}
+          agentState={agentState}
+        />
+      )}
+      {extension && maximized?.typeKey === extension.typeKey ? null : maximized?.typeKey === 'core.scene' ? (
         <Suspense
           fallback={
             <section className="cc-maximized-document cc-surface" aria-label="3D 场景">
@@ -3117,6 +3159,10 @@ function Workspace({ account }: { account: string }) {
           }
         >
           <SceneEditor
+            ModelPicker={extension?.ModelPicker}
+            ShotAction={extension?.ShotAction}
+            initialMarkerID={returnTo?.marker ?? canvasMarker}
+            returnLabel={returnTo ? '返回策划' : canvasMarker ? '返回画布' : undefined}
             documentID={maximized.id}
             canvasID={canvasID}
             sceneNodeID={maximized.nodeID}
@@ -3135,6 +3181,8 @@ function Workspace({ account }: { account: string }) {
             onFocusExportedNodes={(nodeIDs) => {
               pendingExportFocus.current = { canvasID, ids: nodeIDs, select: true }
               setSavingModel(null)
+              setReturnTo(null)
+              setCanvasMarker(undefined)
               setLibraryOpen(maximized.libraryOpen)
               setMaximized(null)
               void refreshCanvas.current()
@@ -3142,8 +3190,12 @@ function Workspace({ account }: { account: string }) {
             libraryTick={sceneLibraryTick}
             onClose={() => {
               setSavingModel(null)
-              setLibraryOpen(maximized.libraryOpen)
-              setMaximized(null)
+              setCanvasMarker(undefined)
+              if (returnTo) setAgentParked(false)
+              setLibraryOpen(returnTo ? false : maximized.libraryOpen)
+              setMaximized(returnTo?.entry ?? null)
+              setReturnTo(null)
+              if (extension) void refreshCanvas.current()
             }}
           />
         </Suspense>

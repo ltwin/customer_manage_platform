@@ -909,6 +909,2117 @@
         "license": "CC0",
         "url": "https://quaternius.com/packs/universalbasecharacters.html"
       }
+    },
+    {
+      "id": "cosplay_katana@1",
+      "label": "武士刀",
+      "category": "weapon",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.061000000685453415,
+            0,
+            -0.061000000685453415
+          ],
+          "max": [
+            0.061000000685453415,
+            1.0400000009983779,
+            0.061000000685453415
+          ]
+        },
+        "triangles": 480,
+        "slots": [
+          {
+            "id": "accent"
+          },
+          {
+            "id": "body"
+          },
+          {
+            "id": "handle"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "grip",
+            "position": [
+              0,
+              0.20000000059604645,
+              0
+            ]
+          },
+          {
+            "id": "grip_high",
+            "position": [
+              0,
+              0.28000000059604646,
+              0
+            ]
+          },
+          {
+            "id": "grip_low",
+            "position": [
+              0,
+              5.9604643443123e-10,
+              0
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "accent": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#b96743",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "body": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#9eb2b7",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 武士刀",
+        "url": ""
+      },
+      "glb": {
+        "name": "874e28e24f93742a7ccc9fda835ae2e79038ebb1729f97483ae9c997b5036c64.glb",
+        "bytes": 41028
+      }
+    },
+    {
+      "id": "cosplay_greatsword@1",
+      "label": "大剑",
+      "category": "weapon",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.22619697932075605,
+            0,
+            -0.061000000685453415
+          ],
+          "max": [
+            0.22619697932075605,
+            1.680000003632903,
+            0.061000000685453415
+          ]
+        },
+        "triangles": 1384,
+        "slots": [
+          {
+            "id": "accent"
+          },
+          {
+            "id": "body"
+          },
+          {
+            "id": "handle"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "grip",
+            "position": [
+              0,
+              0.3500000035762786,
+              0
+            ]
+          },
+          {
+            "id": "grip_high",
+            "position": [
+              0,
+              0.4300000035762786,
+              0
+            ]
+          },
+          {
+            "id": "grip_low",
+            "position": [
+              0,
+              3.5762786065873797e-9,
+              0
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "accent": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#b96743",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "body": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#9eb2b7",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 大剑",
+        "url": ""
+      },
+      "glb": {
+        "name": "60281397857ac0f200ef1eadce8f687067a23bd6be83ce159ffb76ecedc455e9.glb",
+        "bytes": 69192
+      }
+    },
+    {
+      "id": "cosplay_longsword@1",
+      "label": "中世纪双手剑",
+      "category": "weapon",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.18519697932075607,
+            0,
+            -0.04100000113248825
+          ],
+          "max": [
+            0.18519697932075607,
+            1.5200000075548887,
+            0.04100000113248825
+          ]
+        },
+        "triangles": 1336,
+        "slots": [
+          {
+            "id": "accent"
+          },
+          {
+            "id": "body"
+          },
+          {
+            "id": "handle"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "grip",
+            "position": [
+              0,
+              0.2800000071525572,
+              0
+            ]
+          },
+          {
+            "id": "grip_high",
+            "position": [
+              0,
+              0.3600000071525572,
+              0
+            ]
+          },
+          {
+            "id": "grip_low",
+            "position": [
+              0,
+              7.152557157663608e-9,
+              0
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "accent": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#b96743",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "body": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#9eb2b7",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 中世纪双手剑",
+        "url": ""
+      },
+      "glb": {
+        "name": "aeb810f5c09c7c7216f5d132a30f074a5c80a03ef7dabd500b41c482e28c9386.glb",
+        "bytes": 61576
+      }
+    },
+    {
+      "id": "cosplay_rapier@1",
+      "label": "西洋刺剑",
+      "category": "weapon",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.09000000357627869,
+            0,
+            -0.09000000357627869
+          ],
+          "max": [
+            0.09000000357627869,
+            1.1300000001763302,
+            0.09000000357627869
+          ]
+        },
+        "triangles": 468,
+        "slots": [
+          {
+            "id": "accent"
+          },
+          {
+            "id": "body"
+          },
+          {
+            "id": "handle"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "grip",
+            "position": [
+              0,
+              0.11000000037252902,
+              0
+            ]
+          },
+          {
+            "id": "grip_high",
+            "position": [
+              0,
+              0.190000000372529,
+              0
+            ]
+          },
+          {
+            "id": "grip_low",
+            "position": [
+              0,
+              3.725290215195187e-10,
+              0
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "accent": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#b96743",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "body": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#9eb2b7",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 西洋刺剑",
+        "url": ""
+      },
+      "glb": {
+        "name": "5239f703cf4422820b668d24bf6a2f60e02b1a16432d33ef2bd99ffd16d87789.glb",
+        "bytes": 39124
+      }
+    },
+    {
+      "id": "cosplay_jian@1",
+      "label": "直剑",
+      "category": "weapon",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.18519697932075607,
+            0,
+            -0.04100000113248825
+          ],
+          "max": [
+            0.18519697932075607,
+            1.120000000998378,
+            0.04100000113248825
+          ]
+        },
+        "triangles": 1336,
+        "slots": [
+          {
+            "id": "accent"
+          },
+          {
+            "id": "body"
+          },
+          {
+            "id": "handle"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "grip",
+            "position": [
+              0,
+              0.20000000059604645,
+              0
+            ]
+          },
+          {
+            "id": "grip_high",
+            "position": [
+              0,
+              0.28000000059604646,
+              0
+            ]
+          },
+          {
+            "id": "grip_low",
+            "position": [
+              0,
+              5.9604643443123e-10,
+              0
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "accent": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#b96743",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "body": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#9eb2b7",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 直剑",
+        "url": ""
+      },
+      "glb": {
+        "name": "5320054251bdc61cb9c0b0970bbd622cdea2720442d9342e23562a5ad2d0c2b2.glb",
+        "bytes": 61580
+      }
+    },
+    {
+      "id": "cosplay_hammer@1",
+      "label": "大锤",
+      "category": "weapon",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.23900000037252903,
+            0,
+            -0.11949999630451202
+          ],
+          "max": [
+            0.23900000037252903,
+            1.3999999896287916,
+            0.11949999630451202
+          ]
+        },
+        "triangles": 420,
+        "slots": [
+          {
+            "id": "accent"
+          },
+          {
+            "id": "body"
+          },
+          {
+            "id": "handle"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "grip",
+            "position": [
+              0,
+              0.509999999165535,
+              0
+            ]
+          },
+          {
+            "id": "grip_high",
+            "position": [
+              0,
+              1.099999999165535,
+              0
+            ]
+          },
+          {
+            "id": "grip_low",
+            "position": [
+              0,
+              -8.344650526126429e-10,
+              0
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "accent": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#b96743",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "body": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#9eb2b7",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 大锤",
+        "url": ""
+      },
+      "glb": {
+        "name": "c4ebf8179456179e3b34805491900840c66326bcf69b901b097dfda9b889dc90.glb",
+        "bytes": 31208
+      }
+    },
+    {
+      "id": "cosplay_hand_axe@1",
+      "label": "单手斧",
+      "category": "weapon",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.13710873319989358,
+            0,
+            -0.025499999523162842
+          ],
+          "max": [
+            0.13710873319989358,
+            0.5226803430568625,
+            0.025499999523162842
+          ]
+        },
+        "triangles": 420,
+        "slots": [
+          {
+            "id": "accent"
+          },
+          {
+            "id": "body"
+          },
+          {
+            "id": "handle"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "grip",
+            "position": [
+              -0.1071087296236149,
+              0.13999999916553496,
+              0
+            ]
+          },
+          {
+            "id": "grip_high",
+            "position": [
+              -0.1071087296236149,
+              0.31999999916553495,
+              0
+            ]
+          },
+          {
+            "id": "grip_low",
+            "position": [
+              -0.1071087296236149,
+              -8.344650526126429e-10,
+              0
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "accent": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#b96743",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "body": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#9eb2b7",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 单手斧",
+        "url": ""
+      },
+      "glb": {
+        "name": "56973bb67efc4d689d8d3beaf475918b61a2d9987599655f7f53ff964d7cc362.glb",
+        "bytes": 31476
+      }
+    },
+    {
+      "id": "cosplay_battle_axe@1",
+      "label": "双手斧",
+      "category": "weapon",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.24421746282350848,
+            0,
+            -0.025499999523162842
+          ],
+          "max": [
+            0.24421746282350848,
+            1.3826803430568622,
+            0.025499999523162842
+          ]
+        },
+        "triangles": 456,
+        "slots": [
+          {
+            "id": "accent"
+          },
+          {
+            "id": "body"
+          },
+          {
+            "id": "handle"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "grip",
+            "position": [
+              0,
+              0.509999999165535,
+              0
+            ]
+          },
+          {
+            "id": "grip_high",
+            "position": [
+              0,
+              1.099999999165535,
+              0
+            ]
+          },
+          {
+            "id": "grip_low",
+            "position": [
+              0,
+              -8.344650526126429e-10,
+              0
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "accent": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#b96743",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "body": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#9eb2b7",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 双手斧",
+        "url": ""
+      },
+      "glb": {
+        "name": "f37cbf24143e5afb24bacbe3b6db1682a599e78c9d0b9b70c4b13dabdeaf69ba.glb",
+        "bytes": 37148
+      }
+    },
+    {
+      "id": "cosplay_staff@1",
+      "label": "长棍",
+      "category": "weapon",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.023000000044703484,
+            0,
+            -0.023000000044703484
+          ],
+          "max": [
+            0.023000000044703484,
+            1.7999999514818192,
+            0.023000000044703484
+          ]
+        },
+        "triangles": 384,
+        "slots": [
+          {
+            "id": "accent"
+          },
+          {
+            "id": "handle"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "grip",
+            "position": [
+              0,
+              0.9399999991655349,
+              0
+            ]
+          },
+          {
+            "id": "grip_high",
+            "position": [
+              0,
+              1.7999999991655349,
+              0
+            ]
+          },
+          {
+            "id": "grip_low",
+            "position": [
+              0,
+              -8.344650526126429e-10,
+              0
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "accent": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#b96743",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 长棍",
+        "url": ""
+      },
+      "glb": {
+        "name": "b1c573e8ec4eef416662a9aaedaaf7de48adeb73c56b6890aa0a168f3456672d.glb",
+        "bytes": 25332
+      }
+    },
+    {
+      "id": "cosplay_spear@1",
+      "label": "长枪",
+      "category": "weapon",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.06199999898672104,
+            0,
+            -0.06199999898672104
+          ],
+          "max": [
+            0.06199999898672104,
+            2.1000000274181367,
+            0.06199999898672104
+          ]
+        },
+        "triangles": 576,
+        "slots": [
+          {
+            "id": "accent"
+          },
+          {
+            "id": "body"
+          },
+          {
+            "id": "handle"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "grip",
+            "position": [
+              0,
+              0.5100000262260436,
+              0
+            ]
+          },
+          {
+            "id": "grip_high",
+            "position": [
+              0,
+              1.7700000262260436,
+              0
+            ]
+          },
+          {
+            "id": "grip_low",
+            "position": [
+              0,
+              2.6226043559063328e-8,
+              0
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "accent": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#b96743",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "body": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#9eb2b7",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 长枪",
+        "url": ""
+      },
+      "glb": {
+        "name": "4da41c7aebe182278373e84f1e73011cf4d834044900b5e56b4a1c5f78e39ae1.glb",
+        "bytes": 39488
+      }
+    },
+    {
+      "id": "cosplay_wand@1",
+      "label": "法杖",
+      "category": "weapon",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.1501343116603873,
+            0,
+            -0.0820000022649765
+          ],
+          "max": [
+            0.1501343116603873,
+            1.704949998039007,
+            0.0820000022649765
+          ]
+        },
+        "triangles": 1600,
+        "slots": [
+          {
+            "id": "accent"
+          },
+          {
+            "id": "body"
+          },
+          {
+            "id": "handle"
+          },
+          {
+            "id": "surface"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "grip",
+            "position": [
+              0,
+              0.509999999165535,
+              0
+            ]
+          },
+          {
+            "id": "grip_high",
+            "position": [
+              0,
+              1.339999999165535,
+              0
+            ]
+          },
+          {
+            "id": "grip_low",
+            "position": [
+              0,
+              -8.344650526126429e-10,
+              0
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "accent": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#b96743",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "surface": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#687d87",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "body": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#9eb2b7",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 法杖",
+        "url": ""
+      },
+      "glb": {
+        "name": "b2dbff565166dd600961ca3e0da2531ba4a969ae45ed08caf088261d4e1019d8.glb",
+        "bytes": 70412
+      }
+    },
+    {
+      "id": "cosplay_nunchaku@1",
+      "label": "双截棍",
+      "category": "weapon",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.14930992097402485,
+            0,
+            -0.01899999938905239
+          ],
+          "max": [
+            0.14930992097402485,
+            0.3389999952018262,
+            0.01899999938905239
+          ]
+        },
+        "triangles": 2304,
+        "slots": [
+          {
+            "id": "accent"
+          },
+          {
+            "id": "handle"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "grip",
+            "position": [
+              -0.13030992158497245,
+              0.1599999964237214,
+              0
+            ]
+          },
+          {
+            "id": "grip_high",
+            "position": [
+              -0.13030992158497245,
+              0.3199999964237214,
+              0
+            ]
+          },
+          {
+            "id": "grip_low",
+            "position": [
+              -0.13030992158497245,
+              -3.5762786065873797e-9,
+              0
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "accent": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#b96743",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 双截棍",
+        "url": ""
+      },
+      "glb": {
+        "name": "19e3ba5b05c4f5181daf7a94e3d087a0114c9115f54c18595e0434891891e164.glb",
+        "bytes": 75160
+      }
+    },
+    {
+      "id": "cosplay_shield@1",
+      "label": "圆盾",
+      "category": "weapon",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.27000001072883606,
+            0,
+            -0.10275000113993882
+          ],
+          "max": [
+            0.27000001072883606,
+            0.5400000214576721,
+            0.10275000113993883
+          ]
+        },
+        "triangles": 1600,
+        "slots": [
+          {
+            "id": "accent"
+          },
+          {
+            "id": "body"
+          },
+          {
+            "id": "handle"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "grip",
+            "position": [
+              0,
+              0.27000001072883606,
+              -0.08875000070780514
+            ]
+          },
+          {
+            "id": "grip_high",
+            "position": [
+              0,
+              0.36000001072883603,
+              -0.08875000070780514
+            ]
+          },
+          {
+            "id": "grip_low",
+            "position": [
+              0,
+              0.18000001072883606,
+              -0.08875000070780514
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "body": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#9eb2b7",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "accent": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#b96743",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 圆盾",
+        "url": ""
+      },
+      "glb": {
+        "name": "60ee58cb48db2dadda5555eda548429b1e5a0de743d59262c2494d86882a1017.glb",
+        "bytes": 67000
+      }
+    },
+    {
+      "id": "cosplay_book@1",
+      "label": "书",
+      "category": "handheld",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.09049999995157124,
+            0,
+            -0.026000000536441803
+          ],
+          "max": [
+            0.09049999995157122,
+            0.25,
+            0.026000000536441803
+          ]
+        },
+        "triangles": 48,
+        "slots": [
+          {
+            "id": "accent"
+          },
+          {
+            "id": "fabric"
+          },
+          {
+            "id": "handle"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "grip",
+            "position": [
+              -0.07749999957159162,
+              0.125,
+              0
+            ]
+          },
+          {
+            "id": "grip_high",
+            "position": [
+              -0.07749999957159162,
+              0.235,
+              0
+            ]
+          },
+          {
+            "id": "grip_low",
+            "position": [
+              -0.07749999957159162,
+              0.015,
+              0
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "fabric": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#dae0df",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "accent": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#b96743",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 书",
+        "url": ""
+      },
+      "glb": {
+        "name": "71dba4d7af5fcfc3fea10aed64611d3673d64361b14308da962eedaef2e8546e.glb",
+        "bytes": 8572
+      }
+    },
+    {
+      "id": "cosplay_fan@1",
+      "label": "折扇",
+      "category": "handheld",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.26365063559466084,
+            0,
+            -0.0200000002682209
+          ],
+          "max": [
+            0.26365063559466084,
+            0.39228761880181884,
+            0.0200000002682209
+          ]
+        },
+        "triangles": 1400,
+        "slots": [
+          {
+            "id": "accent"
+          },
+          {
+            "id": "fabric"
+          },
+          {
+            "id": "handle"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "grip",
+            "position": [
+              0,
+              0.07000000029802322,
+              -0.008000000163912772
+            ]
+          },
+          {
+            "id": "grip_high",
+            "position": [
+              0,
+              0.14000000029802323,
+              -0.008000000163912772
+            ]
+          },
+          {
+            "id": "grip_low",
+            "position": [
+              0,
+              2.98023217215615e-10,
+              -0.008000000163912772
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "fabric": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#dae0df",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "accent": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#b96743",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 折扇",
+        "url": ""
+      },
+      "glb": {
+        "name": "30d3e2e0622266724ce4c8d33f519d4129f4f211b8185275d64bb790f42c53a4.glb",
+        "bytes": 86388
+      }
+    },
+    {
+      "id": "cosplay_umbrella@1",
+      "label": "伞",
+      "category": "handheld",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.47999998927116394,
+            0,
+            -0.47999998927116394
+          ],
+          "max": [
+            0.47999998927116394,
+            0.8850000116229058,
+            0.47999998927116394
+          ]
+        },
+        "triangles": 1536,
+        "slots": [
+          {
+            "id": "body"
+          },
+          {
+            "id": "handle"
+          },
+          {
+            "id": "surface"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "grip",
+            "position": [
+              0,
+              0.11500000208616258,
+              0
+            ]
+          },
+          {
+            "id": "grip_high",
+            "position": [
+              0,
+              0.2050000020861626,
+              0
+            ]
+          },
+          {
+            "id": "grip_low",
+            "position": [
+              0,
+              0.025000002086162584,
+              0
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "surface": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#687d87",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "body": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#9eb2b7",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 伞",
+        "url": ""
+      },
+      "glb": {
+        "name": "9fb44c7222fe1733e9b131ea8a7e33de6d4b906e7a720c1cbe7b0cbfb5539532.glb",
+        "bytes": 100320
+      }
+    },
+    {
+      "id": "cosplay_bag@1",
+      "label": "手提包",
+      "category": "handheld",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.06399999951943755,
+            0,
+            -0.18700000073760747
+          ],
+          "max": [
+            0.06399999951943755,
+            0.36000002145767196,
+            0.18700000073760747
+          ]
+        },
+        "triangles": 176,
+        "slots": [
+          {
+            "id": "accent"
+          },
+          {
+            "id": "handle"
+          },
+          {
+            "id": "wood"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "grip",
+            "position": [
+              -0.004000000860542058,
+              0.1800000071525572,
+              0.17500000063329935
+            ]
+          },
+          {
+            "id": "grip_high",
+            "position": [
+              -0.004000000860542058,
+              0.2900000071525572,
+              0.17500000063329935
+            ]
+          },
+          {
+            "id": "grip_low",
+            "position": [
+              -0.004000000860542058,
+              0.0700000071525572,
+              0.17500000063329935
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "accent": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#b96743",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "wood": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#96755c",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 手提包",
+        "url": ""
+      },
+      "glb": {
+        "name": "6456a6521d8f419ed763b95a163e27574e3c8f8b32f23f97a3412f4db450e087.glb",
+        "bytes": 17096
+      }
+    },
+    {
+      "id": "cosplay_teddy@1",
+      "label": "玩偶",
+      "category": "handheld",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.11320000064373018,
+            0,
+            -0.09750000104308129
+          ],
+          "max": [
+            0.11320000064373018,
+            0.35000000143051146,
+            0.09750000104308129
+          ]
+        },
+        "triangles": 10560,
+        "slots": [
+          {
+            "id": "accent"
+          },
+          {
+            "id": "handle"
+          },
+          {
+            "id": "wood"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "grip",
+            "position": [
+              0,
+              0.1260000017881393,
+              -0.0714999981224537
+            ]
+          },
+          {
+            "id": "grip_high",
+            "position": [
+              0,
+              0.2160000017881393,
+              -0.0714999981224537
+            ]
+          },
+          {
+            "id": "grip_low",
+            "position": [
+              0,
+              0.03600000178813931,
+              -0.0714999981224537
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "wood": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#96755c",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "accent": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#b96743",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 玩偶",
+        "url": ""
+      },
+      "glb": {
+        "name": "89221d1be549698413c696477b5e1f1a7cf30fdf242d4de8b0c9c7ed8b0c406d.glb",
+        "bytes": 274132
+      }
+    },
+    {
+      "id": "cosplay_grip@1",
+      "label": "握柄",
+      "category": "handheld",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.18519697932075607,
+            0,
+            -0.04100000113248825
+          ],
+          "max": [
+            0.18519697932075607,
+            0.32401995131019135,
+            0.04100000113248825
+          ]
+        },
+        "triangles": 1252,
+        "slots": [
+          {
+            "id": "accent"
+          },
+          {
+            "id": "handle"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "grip",
+            "position": [
+              0,
+              0.20000000059604645,
+              0
+            ]
+          },
+          {
+            "id": "grip_high",
+            "position": [
+              0,
+              0.28000000059604646,
+              0
+            ]
+          },
+          {
+            "id": "grip_low",
+            "position": [
+              0,
+              5.9604643443123e-10,
+              0
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "accent": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#b96743",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 握柄",
+        "url": ""
+      },
+      "glb": {
+        "name": "20f3be20c314f9284a8151f46f15676dc657922cca43954fdced2f7385da9682.glb",
+        "bytes": 47932
+      }
+    },
+    {
+      "id": "cosplay_chair@1",
+      "label": "椅子",
+      "category": "support",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.23999999463558197,
+            0,
+            -0.2179999972358346
+          ],
+          "max": [
+            0.23999999463558197,
+            0.8999999936819075,
+            0.2179999972358346
+          ]
+        },
+        "triangles": 792,
+        "slots": [
+          {
+            "id": "body"
+          },
+          {
+            "id": "handle"
+          },
+          {
+            "id": "surface"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "base",
+            "position": [
+              0,
+              -5.125999624766564e-9,
+              2.4810433429944823e-9
+            ]
+          },
+          {
+            "id": "support",
+            "position": [
+              0,
+              0.4399999948740004,
+              2.4810433429944823e-9
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "surface": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#687d87",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "handle": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#203742",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        },
+        "body": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#9eb2b7",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 椅子",
+        "url": ""
+      },
+      "glb": {
+        "name": "8950e6a03395d23959d30cc76dc610297b290be7442c52b6422f6f98c4ff2122.glb",
+        "bytes": 53900
+      }
+    },
+    {
+      "id": "cosplay_box@1",
+      "label": "箱子",
+      "category": "support",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.25,
+            0,
+            -0.25
+          ],
+          "max": [
+            0.25,
+            0.4600000125169754,
+            0.25
+          ]
+        },
+        "triangles": 12,
+        "slots": [
+          {
+            "id": "surface"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "base",
+            "position": [
+              0,
+              4.172325152040912e-9,
+              0
+            ]
+          },
+          {
+            "id": "support",
+            "position": [
+              0,
+              0.46000000417232517,
+              0
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "surface": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#687d87",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 箱子",
+        "url": ""
+      },
+      "glb": {
+        "name": "566ce79ca050f25858550169b0a1d8a0b8ea1f739f1e3b6e8421ecab35bf60ed.glb",
+        "bytes": 2432
+      }
+    },
+    {
+      "id": "cosplay_steps@1",
+      "label": "台阶",
+      "category": "support",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -0.6899999976158142,
+            0,
+            -0.5699999976158142
+          ],
+          "max": [
+            0.6899999976158142,
+            0.6299999928474427,
+            0.5699999976158142
+          ]
+        },
+        "triangles": 36,
+        "slots": [
+          {
+            "id": "surface"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "base",
+            "position": [
+              0,
+              -2.38418573772492e-9,
+              0.38
+            ]
+          },
+          {
+            "id": "support",
+            "position": [
+              0,
+              0.20999999761581425,
+              0.38
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "surface": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#687d87",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 台阶",
+        "url": ""
+      },
+      "glb": {
+        "name": "4c296f04c7d73cfe4338e6813a4582d86276a76f5bbd5460156c618007909621.glb",
+        "bytes": 6280
+      }
+    },
+    {
+      "id": "cosplay_wall@1",
+      "label": "矮墙",
+      "category": "support",
+      "mount": "floor",
+      "manifest": {
+        "bounds": {
+          "min": [
+            -1.2000000476837158,
+            0,
+            -0.12999999523162842
+          ],
+          "max": [
+            1.2000000476837158,
+            0.8799999928474427,
+            0.12999999523162842
+          ]
+        },
+        "triangles": 12,
+        "slots": [
+          {
+            "id": "surface"
+          }
+        ],
+        "parts": [],
+        "anchors": [
+          {
+            "id": "base",
+            "position": [
+              0,
+              -2.38418573772492e-9,
+              0
+            ]
+          },
+          {
+            "id": "support",
+            "position": [
+              0,
+              0.8799999976158143,
+              0
+            ]
+          }
+        ],
+        "uv": true
+      },
+      "materials": {
+        "surface": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#687d87",
+            "roughness": 0.54,
+            "metalness": 0.2
+          }
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "平台自制",
+        "site": "platform",
+        "asset": "分镜预演 · 矮墙",
+        "url": ""
+      },
+      "glb": {
+        "name": "d815fb36ea0fdf477eddf0c30f94b0089eede8b3a8c6af3200167bdf4261fa91.glb",
+        "bytes": 2488
+      }
     }
   ]
 }

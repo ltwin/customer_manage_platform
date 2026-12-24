@@ -17,6 +17,7 @@ import { clearingFaces, panoramaLight, clearOp, duplicate, groundBuiltin, lightL
 import { runManualExport, type ExportPlan, type Progress } from './host/exportShots.ts'
 import { cameraFraming } from './host/framing.ts'
 import { loadModels } from './host/loadModels.ts'
+import {bindings, posePreview} from './rig/attachmentRuntime.ts'
 import { openShooter, type Shooter } from './host/render.ts'
 import { ExportDialog, type ExportCompleted, type UnkeyedChoice } from './panels/ExportDialog.tsx'
 import { ScreenshotDialog } from './panels/ScreenshotDialog.tsx'
@@ -47,7 +48,7 @@ import { useFaceMeshes } from './faceEdit/useFaceMeshes.ts'
 import { newIntentID, newMarkerID, newObjectID } from './ids.ts'
 import { forkPlan, ModelEdits, sharingInstances, withPreviews } from './modelEdits.ts'
 import { modelCache, modelSummaries, type SceneModel } from './models/cache.ts'
-import { builtinModel, builtinModels, builtinSummaries, summaryOf, type BuiltinModel } from './models/catalog.ts'
+import { builtinModel, builtinBodies, builtinSummaries, summaryOf, type BuiltinModel } from './models/catalog.ts'
 import { builtinKey, builtinOf, modelKey } from './models/key.ts'
 import type { SlotCount } from './models/faces.ts'
 import { codeGenerator, isImported, isMerged, isStaticModel } from './models/generator.ts'
@@ -244,7 +245,18 @@ function assetMaterials(asset: LibraryAsset): NonNullable<SceneObject['material_
   return (payload && 'model' in payload ? payload.model.materials : undefined) ?? {}
 }
 
+export type ShotActionProps = { documentID: string; revision: string; markerID: string; name: string; disabled?: boolean }
+
+export type ModelPickerProps = {
+  close: () => void
+  add: (model: { name: string; code: string; params: Record<string, unknown> }) => Promise<void>
+}
+
 export default function SceneEditor({
+  ModelPicker: PresetPicker,
+  ShotAction,
+  initialMarkerID,
+  returnLabel,
   documentID,
   onClose,
   host,
@@ -261,6 +273,10 @@ export default function SceneEditor({
   agentState,
   hostHolding,
 }: {
+  ModelPicker?: React.ComponentType<ModelPickerProps>
+  ShotAction?: React.ComponentType<ShotActionProps>
+  initialMarkerID?: string
+  returnLabel?: string
   documentID: string
   onClose: () => void
   host?: SceneJobLauncher
@@ -486,6 +502,7 @@ export default function SceneEditor({
   const poseShelfVisible = u.bottomOpen && u.bottomTab === 'poses'
   if (poseShelfVisible && !posesSeen) setPosesSeen(true)
   const capture = useRef<CaptureViewport | null>(null)
+  const [pickPreset, setPickPreset] = useState(false)
   const [screenshotOpen, setScreenshotOpen] = useState(false)
   const captureViewport = useCallback((signal?: AbortSignal) => {
     if (!capture.current) return Promise.reject(new Error('视口尚未就绪，请稍后重试'))
@@ -660,8 +677,18 @@ export default function SceneEditor({
     () => stored ? objectKeyStatusAt(stored, u.frame, u.preview ? undefined : u.unkeyed) : undefined,
     [stored, u.frame, u.preview, u.unkeyed],
   )
-  const evaluated = useMemo(() => stored && (u.preview && !u.preview.compare ? evaluateAt(stored, u.frame) : evaluatePreviewAt(stored, u.frame, u.mutedChannels)), [stored, u.frame, u.preview, u.mutedChannels])
-  const shown = useMemo(() => evaluated && (u.preview || u.playing ? evaluated : withUnkeyedScene(evaluated, u.unkeyed)), [evaluated, u.preview, u.playing, u.unkeyed])
+  const BindingPanel = bindings?.panel
+  const [rigRevision, refreshRigs] = useState(0)
+  const previewPose = useStore(livePose, (state) =>
+    bindings && !u.preview && !u.playing && stored?.objects.some((o) => o.bone_links?.length) ? state : null,
+  )
+  const evaluated = useMemo(() => {
+    // An external skeleton arriving in the model cache changes the solved
+    // poses without changing the scene document or the current frame.
+    void rigRevision
+    return stored && (u.preview && !u.preview.compare ? evaluateAt(stored, u.frame) : evaluatePreviewAt(stored, u.frame, u.mutedChannels))
+  }, [stored, u.frame, u.preview, u.mutedChannels, rigRevision])
+  const shown = useMemo(() => evaluated && (u.preview || u.playing ? evaluated : posePreview(withUnkeyedScene(evaluated, u.unkeyed), previewPose)), [evaluated, u.preview, u.playing, u.unkeyed, previewPose])
   const pendingDraftFrame = u.playing || !Object.keys(u.unkeyed).length ? 0 : u.frame
   const draftScene = s.view?.scene
   const { playing, unkeyed, activeDraftMeta, stashedDrafts } = u
@@ -825,6 +852,15 @@ export default function SceneEditor({
   const knownModels = useStore(modelCache.known)
   const failedModels = useStore(modelCache.failed)
   const models = useMemo(() => (u.preview ? { ...builtinSummaries, ...u.preview.models } : modelSummaries(s.base?.models, localModels, knownModels)), [u.preview, s.base, localModels, knownModels])
+  useEffect(()=>{
+    let mounted=true
+    if (bindings?.prepare && stored) {
+      const keys=new Set(stored.objects.map(o=>modelKey(o.model)).filter(Boolean))
+      const actors=Object.fromEntries(Object.entries(models).filter(([id,m])=>keys.has(id)&&m.manifest?.skeleton))
+      void bindings.prepare(actors).then(changed=>{if(mounted&&changed)refreshRigs(n=>n+1)})
+    }
+    return ()=>{mounted=false}
+  },[models,stored])
   // A placed asset's model is told apart once the server describes it.
   useEffect(() => {
     if (s.base) modelCache.settle(Object.keys(s.base.models ?? {}))
@@ -1374,6 +1410,10 @@ export default function SceneEditor({
     if (next.size !== current.size) ui.setState((st) => ({ mutedChannels: next, ...noticePatch(st, '已自动取消该通道静音', 'info') }))
   }
   const routePropertyEdit = (scene: Scene, ops: WireOp[], state: ReturnType<typeof ui.getState> & { poseBaseWithoutChannel?: boolean }) => {
+    if (bindings?.edit && scene.objects.some(o=>o.bone_links?.length)) {
+      const current=withUnkeyedScene(evaluatePreviewAt(scene,state.frame,state.mutedChannels),state.unkeyed)
+      ops=bindings.edit(scene,current,state.frame,ops)
+    }
     if (!state.mutedChannels.size) return routeEdit(scene, ops, state)
     const shown = withUnkeyedScene(evaluatePreviewAt(scene, state.frame, state.mutedChannels), state.unkeyed)
     const before: Scene = { ...shown, timeline: scene.timeline }
@@ -1603,7 +1643,7 @@ export default function SceneEditor({
     const ids = topmost(selected, shownObjects)
     if (!ids.length) return notify('先选中物件')
     if (ids.some((id) => lockedOf(id))) return notify('锁定的物件不能复制，请先解锁')
-    const copies = duplicate(objects, ids)
+    const copies = duplicate(objects, ids, undefined, shownObjects)
     const copied = new Set(copies.map((c) => c.id))
     const roots = copies.filter((c) => !c.parent_id || !copied.has(c.parent_id)).map((c) => c.id)
     const held = edit([{ op: 'add_objects', objects: copies }], label('复制', ids), { held: true })
@@ -1891,6 +1931,15 @@ export default function SceneEditor({
     }
     goToFrame(m.frame, camera, m.id)
   }, [goToFrame, storedScene, ui])
+  const locatedMarker = useRef('')
+  useEffect(() => {
+    if (!initialMarkerID || !s.view || initialMarkerID === locatedMarker.current) return
+    const marker = s.view.scene.timeline.markers.find(m => m.id === initialMarkerID)
+    if (marker) {
+      locatedMarker.current = initialMarkerID
+      goToShot(marker)
+    }
+  }, [initialMarkerID, s.view, goToShot])
   const focusSequence = useRef(0)
   const locate = useCallback((req: LocateChangeRequest) => {
     if (req.documentID !== documentID || sceneAgentBridge.getState()?.instanceID !== instanceID) return
@@ -2495,7 +2544,7 @@ export default function SceneEditor({
     root.current?.focus({ preventScroll: true })
   }
   /**
-   * 「换成男素体 / 女素体」: the other entry with its own materials, which
+   * Swap within a built-in category: the other entry has its own materials, which
    * replace the slots (review item 6). An instance still named after its
    * entry takes the new one's name; one edit, undone whole.
    */
@@ -2986,6 +3035,13 @@ export default function SceneEditor({
     const scope = keyTabScope(ui.getState().propertiesTab)
     const sceneSlider = native.code === 'KeyI' && !native.isComposing && scope !== 'none'
       && native.target instanceof HTMLInputElement && native.target.type === 'range'
+    const bindingHistory = bindings && native.code === 'KeyZ' && (native.ctrlKey || native.metaKey) && !native.altKey && !native.isComposing
+      && (!typing(native) || (native.target instanceof HTMLInputElement && native.target.type === 'range'))
+    if (bindingHistory && !ui.getState().modal) {
+      e.preventDefault()
+      if (!readOnly) performHistory(native.shiftKey ? 'redo' : 'undo')
+      return
+    }
     if (typing(native) && !sceneSlider) return
     // While the wheel is open it takes the keys: Tab again or Esc closes it, the rest do nothing.
     if (ui.getState().wheel.phase !== 'closed') {
@@ -3087,6 +3143,7 @@ export default function SceneEditor({
       // The ground comes last: a scene already has one, and a second is rare.
       const item = (b: (typeof builtins)[number]) => ({ label: b.label, run: () => addPrimitive(b.builtin, at) })
       return [
+        ...(PresetPicker ? [{ label: '拍摄道具…', disabled: ['baking', 'uploading'].includes(baking.status.new?.state ?? ''), run: () => setPickPreset(true) }] : []),
         { section: '基础体' },
         ...builtins.filter((b) => b.builtin !== groundBuiltin).map(item),
         'separator',
@@ -3096,7 +3153,7 @@ export default function SceneEditor({
         { label: '从资产库添加…', shortcut: k('toggle-assets'), run: showAssets },
         { label: '导入模型…', run: () => pickModel(true) },
         { section: '素体' },
-        ...builtinModels.map((m) => ({ label: m.label, run: () => placeBuiltin(m, undefined, at) })),
+        ...builtinBodies.map((m) => ({ label: m.label, run: () => placeBuiltin(m, undefined, at) })),
         { section: '灯光' },
         ...(['directional', 'point', 'spot', 'area'] as const).map((t) => ({ label: lightLabels[t], run: () => addLight(t, at) })),
         { section: '其他' },
@@ -3321,8 +3378,8 @@ export default function SceneEditor({
     >
       <header className="cc-scene-topbar">
         <div className="cc-scene-topbar-title">
-          <button type="button" className="btn is-ghost" aria-label="还原节点" title="还原节点" onClick={close}>
-            <Minimize2 size={15} /> <span>还原节点</span>
+          <button type="button" className="btn is-ghost" aria-label={returnLabel ?? '还原节点'} title={returnLabel ?? '还原节点'} onClick={close}>
+            <Minimize2 size={15} /> <span>{returnLabel ?? '还原节点'}</span>
           </button>
           <span className="cc-scene-sep" aria-hidden="true" />
           <Box size={16} className="cc-scene-title-icon" />
@@ -3352,6 +3409,28 @@ export default function SceneEditor({
           <button type="button" className="btn is-ghost" aria-label="历史" aria-pressed={u.history && !workspaceLayout.drawerAutoHidden} title="历史版本" onClick={toggleHistory}>
             <History size={16} /> <span>历史</span>
           </button>
+          {BindingPanel && shown && stored && !u.preview && (
+            <BindingPanel source={stored} objects={shownObjects} frame={u.frame} selected={shownActive?.id} bones={u.poseMode?.selected ?? []}
+              disabled={readOnly||!!u.modal||playing} pending={pendingDrafts.some(d=>d.frame===u.frame)}
+              record={()=>void commitCurrentFrameDrafts()} markers={stored.timeline.markers} visit={goToShot} models={models}
+              edit={(updates,label)=>{
+                // The button that releases/switches a hand may disappear on this edit.
+                // Keep keyboard undo in this scene, not the canvas underneath.
+                if (document.activeElement instanceof HTMLButtonElement) root.current?.focus({preventScroll:true})
+                edit([{op:'update_objects',updates}],label)
+              }}
+              select={(id,bone)=>{
+                const o=byID.get(id)
+                if(!o || lockedOf(id))return
+                const next=bone?poseEntry(o,modelOf(o)):null
+                ui.setState({selection:{selected:[id],active:id},faceEdit:null,
+                  ...(next??{}),poseMode:next&&bone?{...next.poseMode,selected:[bone]}:null})
+              }}/>
+          )}
+          {ShotAction && currentShot && s.base && !u.preview && (
+            <ShotAction documentID={documentID} revision={s.base.revision} markerID={currentShot.id} name={currentShot.name}
+              disabled={!!u.modal || playing || !!s.queue.length || !!pendingDrafts.length || !currentShot.camera_object_id} />
+          )}
           <button type="button" className="btn is-ghost" aria-label="视口截图" disabled={!shown || !renderable || !!u.modal} title="截取当前视口，可下载或导出到画布" onClick={() => setScreenshotOpen(true)}>
             <Camera size={16} /> <span>视口截图</span>
           </button>
@@ -4051,6 +4130,22 @@ export default function SceneEditor({
           refreshPoses()
           notify('已存入「我的」姿态')
         }} />}
+      {pickPreset && PresetPicker && (
+        <PresetPicker
+          close={() => setPickPreset(false)}
+          add={async (model) => {
+            if (readOnly) throw new Error('场景当前只读')
+            const actor = objects.find((o) => o.model?.builtin?.startsWith('body_') && !o.parent_id)
+            const [x, y, z] = actor?.transform.position ?? handle.current?.groundPoint() ?? [0, 0, 0]
+            const out = await modelEdits.create({ ...model, position: [x + (actor ? 0.48 : 0), y, z] })
+            if (!out.ok) throw new Error(out.superseded ? '道具生成被中断' : out.message)
+            const op = out.intent.ops.find((item) => item.op === 'add_objects')
+            if (op?.op === 'add_objects' && op.objects[0]) select([op.objects[0].id])
+            setPickPreset(false)
+            notify('道具已放入场景。按分镜调整位置，再到姿态模式对齐手部。')
+          }}
+        />
+      )}
       {u.popup?.kind === 'menu' && (
         <ContextMenu
           x={u.popup.x}

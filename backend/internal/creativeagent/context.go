@@ -888,7 +888,7 @@ func canvasView(c creativecanvas.Canvas, offset, limit int) canvasContext {
 		on[n.ID] = true
 		node := canvasNodeContext{ID: n.ID, Title: n.Title, Type: strings.TrimPrefix(n.TypeKey, "core."), Parent: n.ParentID, X: n.X, Y: n.Y, Width: n.Width, Height: n.Height,
 			Revision: n.ContentRevisionID, CreatedAt: n.CreatedAt.UTC(), Generation: n.Status.GenerationState, Error: n.Status.Error}
-		if n.TypeKey == "core.layered_image" && !n.Unavailable && n.DocumentTrashed != nil && !*n.DocumentTrashed {
+		if (n.TypeKey == "core.layered_image" || extensionDocumentKeys[n.TypeKey]) && !n.Unavailable && n.DocumentTrashed != nil && !*n.DocumentTrashed {
 			node.DocumentID = n.DocumentID
 		}
 		if n.Content != nil && n.Content.Payload.Body != nil && n.TypeKey == "core.text" {

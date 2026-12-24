@@ -1,4 +1,5 @@
 import { brushName, withBrushColor } from './brushHints.ts'
+import { useDocumentExtension } from './documentExtension.ts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useStore } from 'zustand'
@@ -642,6 +643,33 @@ function AgentConversation({
     attachBrush()
     requestAnimationFrame(() => editor.current?.focus())
   }, [shareBrush, parked, listRead, composer, waiting, locked, archivedView, conflict, needsResolution, liveBrush, attachBrush])
+  const extension = useDocumentExtension()
+  useEffect(() => {
+    const request = extension?.request
+    if (!request || !catalog || listRead === 'loading' || parked) return
+    const selected = catalog.skills.find((s) => s.slug === request.skill && s.origin === 'platform')
+    extension.consume()
+    if (!selected || waiting || archivedView || locked || active) {
+      setError(!selected ? '请检查演示技能是否可用' : '当前对话忙碌或只读，请稍后重新委托')
+      return
+    }
+    if (draft.trim()) {
+      setError('已保留输入中的消息，请先发送或清空，再从策划发起委托')
+      return
+    }
+    setSkill(selected.skill_version_id)
+    const refs: AgentMaterial[] = (request.images ?? []).flatMap(node =>
+      node.content?.kind === 'image' && node.data.content_revision_id
+        ? [{ id: node.data.content_revision_id, alias: 'mref_' + crypto.randomUUID(), kind: 'image' as const, title: node.metadata.title || '图片', content: node.content }]
+        : [])
+    if (refs.length !== (request.images?.length ?? 0)) {
+      setError('图片引用尚未就绪，请从画布重新选择')
+      return
+    }
+    if (refs.length) setMaterials(refs)
+    setDraft(refs.map(ref => '@[' + mentionKey(ref) + '] ').join('') + request.text)
+    requestAnimationFrame(() => editor.current?.focus())
+  }, [extension, catalog, listRead, parked, waiting, archivedView, locked, active, draft])
   useEffect(() => () => imageWait.current?.abort(), [composer])
   useEffect(() => {
     if (!insertImages || parked || listRead === 'loading' || composer.getState().insertImages !== insertImages) return
@@ -945,8 +973,11 @@ function AgentConversation({
     }
   }
   useEffect(() => {
-    if (catalog) setModel((old) => old || defaultAgentModel(catalog))
-  }, [catalog])
+    if (catalog) {
+      const preferred = catalog.models.find(m => m.available && m.model_key === extension?.preferredModel)
+      setModel((old) => old || preferred?.model_key || defaultAgentModel(catalog))
+    }
+  }, [catalog, extension?.preferredModel])
   useEffect(() => {
     const abort = new AbortController()
     if (catalogLifted) {

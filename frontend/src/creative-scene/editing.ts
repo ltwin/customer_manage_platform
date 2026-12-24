@@ -97,6 +97,7 @@ export function duplicate(
   objects: readonly SceneObject[],
   ids: readonly string[],
   makeID: () => string = newObjectID,
+  displayed?: readonly SceneObject[],
 ): SceneObject[] {
   const copied = subtree(objects, ids)
   const fresh = new Map<string, string>()
@@ -113,8 +114,26 @@ export function duplicate(
       order = taken.get(key) ?? nextOrder(objects, parent)
       taken.set(key, order + 1)
     }
+    const copy = structuredClone(o)
+    if (copy.bone_links?.length) {
+      if (copy.bone_links.some(k => k.actor_id && !fresh.has(k.actor_id))) {
+        // Duplicating just the prop makes an independent prop at the pose
+        // the artist sees. Do not reclaim a hand in another shot.
+        delete copy.bone_links
+        const shown = displayed?.find(item => item.id === o.id)
+        if (shown) {
+          copy.transform = structuredClone(shown.transform)
+          for (const path of Object.keys(copy.animation ?? {})) {
+            if (path.startsWith('transform.')) delete copy.animation![path]
+          }
+          if (copy.animation && !Object.keys(copy.animation).length) delete copy.animation
+        }
+      } else {
+        for (const k of copy.bone_links) if (k.actor_id) k.actor_id = fresh.get(k.actor_id)!
+      }
+    }
     out.push({
-      ...structuredClone(o),
+      ...copy,
       id: fresh.get(o.id)!,
       parent_id: inside ? fresh.get(parent!)! : parent,
       order,

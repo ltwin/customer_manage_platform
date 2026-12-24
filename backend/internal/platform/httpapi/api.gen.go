@@ -3481,19 +3481,19 @@ func (e CreativeModelConstraintKind) Valid() bool {
 
 // Defines values for CreativeModelConstraintRollAxis.
 const (
-	X CreativeModelConstraintRollAxis = "X"
-	Y CreativeModelConstraintRollAxis = "Y"
-	Z CreativeModelConstraintRollAxis = "Z"
+	CreativeModelConstraintRollAxisX CreativeModelConstraintRollAxis = "X"
+	CreativeModelConstraintRollAxisY CreativeModelConstraintRollAxis = "Y"
+	CreativeModelConstraintRollAxisZ CreativeModelConstraintRollAxis = "Z"
 )
 
 // Valid indicates whether the value is a known member of the CreativeModelConstraintRollAxis enum.
 func (e CreativeModelConstraintRollAxis) Valid() bool {
 	switch e {
-	case X:
+	case CreativeModelConstraintRollAxisX:
 		return true
-	case Y:
+	case CreativeModelConstraintRollAxisY:
 		return true
-	case Z:
+	case CreativeModelConstraintRollAxisZ:
 		return true
 	default:
 		return false
@@ -3625,22 +3625,22 @@ func (e CreativeModelMergedGeneratorLanguage) Valid() bool {
 
 // Defines values for CreativeModelMergedGeneratorMount.
 const (
-	Ceiling CreativeModelMergedGeneratorMount = "ceiling"
-	Floor   CreativeModelMergedGeneratorMount = "floor"
-	Free    CreativeModelMergedGeneratorMount = "free"
-	Wall    CreativeModelMergedGeneratorMount = "wall"
+	CreativeModelMergedGeneratorMountCeiling CreativeModelMergedGeneratorMount = "ceiling"
+	CreativeModelMergedGeneratorMountFloor   CreativeModelMergedGeneratorMount = "floor"
+	CreativeModelMergedGeneratorMountFree    CreativeModelMergedGeneratorMount = "free"
+	CreativeModelMergedGeneratorMountWall    CreativeModelMergedGeneratorMount = "wall"
 )
 
 // Valid indicates whether the value is a known member of the CreativeModelMergedGeneratorMount enum.
 func (e CreativeModelMergedGeneratorMount) Valid() bool {
 	switch e {
-	case Ceiling:
+	case CreativeModelMergedGeneratorMountCeiling:
 		return true
-	case Floor:
+	case CreativeModelMergedGeneratorMountFloor:
 		return true
-	case Free:
+	case CreativeModelMergedGeneratorMountFree:
 		return true
-	case Wall:
+	case CreativeModelMergedGeneratorMountWall:
 		return true
 	default:
 		return false
@@ -3962,6 +3962,57 @@ const (
 func (e CreativeSavePromptPayloadType) Valid() bool {
 	switch e {
 	case SavePrompt:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeSceneBoneLinkMode.
+const (
+	CreativeSceneBoneLinkModeFixed  CreativeSceneBoneLinkMode = "fixed"
+	CreativeSceneBoneLinkModeFollow CreativeSceneBoneLinkMode = "follow"
+	CreativeSceneBoneLinkModeFree   CreativeSceneBoneLinkMode = "free"
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneBoneLinkMode enum.
+func (e CreativeSceneBoneLinkMode) Valid() bool {
+	switch e {
+	case CreativeSceneBoneLinkModeFixed:
+		return true
+	case CreativeSceneBoneLinkModeFollow:
+		return true
+	case CreativeSceneBoneLinkModeFree:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeSceneBoneSocketGripAxis.
+const (
+	CreativeSceneBoneSocketGripAxisMinusX CreativeSceneBoneSocketGripAxis = "-x"
+	CreativeSceneBoneSocketGripAxisMinusY CreativeSceneBoneSocketGripAxis = "-y"
+	CreativeSceneBoneSocketGripAxisMinusZ CreativeSceneBoneSocketGripAxis = "-z"
+	CreativeSceneBoneSocketGripAxisX      CreativeSceneBoneSocketGripAxis = "x"
+	CreativeSceneBoneSocketGripAxisY      CreativeSceneBoneSocketGripAxis = "y"
+	CreativeSceneBoneSocketGripAxisZ      CreativeSceneBoneSocketGripAxis = "z"
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneBoneSocketGripAxis enum.
+func (e CreativeSceneBoneSocketGripAxis) Valid() bool {
+	switch e {
+	case CreativeSceneBoneSocketGripAxisMinusX:
+		return true
+	case CreativeSceneBoneSocketGripAxisMinusY:
+		return true
+	case CreativeSceneBoneSocketGripAxisMinusZ:
+		return true
+	case CreativeSceneBoneSocketGripAxisX:
+		return true
+	case CreativeSceneBoneSocketGripAxisY:
+		return true
+	case CreativeSceneBoneSocketGripAxisZ:
 		return true
 	default:
 		return false
@@ -11192,6 +11243,24 @@ type CreativeSceneAmbient struct {
 // CreativeSceneAnimation 关键帧通道，键为通道路径，白名单见 data: 场景时间线（backend/internal/creativescene/channels.json）。 场景级 environment.*、render.* 路径分别属于 environment、render。 物件的 transform.*、visible 属于 object:<id>，camera.*、light.*、pose.* 属于 object:<id>:content。 有通道的属性按 patterns: 关键帧求值 取值，基础值保留为默认状态。没有通道时不存储这个字段。
 type CreativeSceneAnimation map[string]CreativeSceneChannel
 
+// CreativeSceneBoneLink 从 frame 起生效的离散跟随关系。follow 由 driver 带动物件，fixed 由物件带动手，free 解除。targets 是贴合握点的手。placement 保留切换时物件相对其父级的姿态。
+type CreativeSceneBoneLink struct {
+	ActorId *string `json:"actor_id,omitempty"`
+
+	// Driver 挂点相对骨骼的刚性变换。point 是道具模型局部坐标，position 与 rotation 是接触点及道具朝向在骨骼空间中的偏移。pole 为手臂在人物空间的肘向。
+	Driver    *CreativeSceneBoneSocket   `json:"driver,omitempty"`
+	Frame     int                        `json:"frame"`
+	Mode      CreativeSceneBoneLinkMode  `json:"mode"`
+	Placement *CreativeSceneTransform    `json:"placement,omitempty"`
+	Targets   *[]CreativeSceneBoneSocket `json:"targets,omitempty"`
+}
+
+// CreativeSceneBoneLinkMode defines model for CreativeSceneBoneLink.Mode.
+type CreativeSceneBoneLinkMode string
+
+// CreativeSceneBoneLinks 道具的骨骼关系轨，按帧严格递增，整体替换。空数组清除全部。随物件摆放单元撤销。
+type CreativeSceneBoneLinks = []CreativeSceneBoneLink
+
 // CreativeSceneBonePose defines model for CreativeSceneBonePose.
 type CreativeSceneBonePose struct {
 	// Position 只允许在 hips 上：骨盆相对静止位置的位移，标准空间的米，每轴 ±100。
@@ -11200,6 +11269,22 @@ type CreativeSceneBonePose struct {
 	// Rotation 单位四元数 [x, y, z, w]，长度与 1 的差 ≤ 1e-3。标准骨骼是相对模型自身静止姿势的旋转 p_b（套用时 q_b = r_b · p_b，单位四元数即静止姿势）；node 键乘在节点的静止局部旋转之后。
 	Rotation *[]float32 `json:"rotation,omitempty"`
 }
+
+// CreativeSceneBoneSocket 挂点相对骨骼的刚性变换。point 是道具模型局部坐标，position 与 rotation 是接触点及道具朝向在骨骼空间中的偏移。pole 为手臂在人物空间的肘向。
+type CreativeSceneBoneSocket struct {
+	Bone string `json:"bone"`
+
+	// GripAxis 道具握柄朝向的模型局部轴。省略时沿正 Y 轴。
+	GripAxis     *CreativeSceneBoneSocketGripAxis `json:"grip_axis,omitempty"`
+	Point        []float64                        `json:"point"`
+	Pole         *[]float64                       `json:"pole,omitempty"`
+	Position     []float64                        `json:"position"`
+	PositionOnly *bool                            `json:"position_only,omitempty"`
+	Rotation     []float64                        `json:"rotation"`
+}
+
+// CreativeSceneBoneSocketGripAxis 道具握柄朝向的模型局部轴。省略时沿正 Y 轴。
+type CreativeSceneBoneSocketGripAxis string
 
 // CreativeSceneCamera 写入时各字段可省略，缺省为 focal_mm 35、sensor_mm [36, 24]、aspect "3:2"、near 0.1、far 1000、label 空、 depth_of_field false、f_stop 2.8、focus 10、focus_object_id 空、iso 100、shutter_s 0.00025、exposure_mode ambient、exposure_compensation 0； 响应里总是带齐（旧快照在读取时补齐，没有 exposure_mode 的旧摄像机补 manual）。 near、far 同 three.js PerspectiveCamera（米），朝物件局部 −Z 看。视场角按画面长边对应传感器长边： tan(fov/2) = max(sensor_mm) / (2·focal_mm) / max(画幅宽高比, 1)，fov 为 three.js 的垂直视场角。 update_objects 里只改写到的字段。
 type CreativeSceneCamera struct {
@@ -11748,10 +11833,13 @@ type CreativeSceneNight struct {
 	StarsTemperatureK *float32 `json:"stars_temperature_k,omitempty"`
 }
 
-// CreativeSceneObject 摆放单元 object:<id> 管 name、transform、visible、locked；内容单元 object:<id>:content 管 primitive、model、material_slots、pose、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。
+// CreativeSceneObject 摆放单元 object:<id> 管 name、transform、visible、locked、bone_links；内容单元 object:<id>:content 管 primitive、model、material_slots、pose、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。
 type CreativeSceneObject struct {
 	// Animation 关键帧通道，键为通道路径，白名单见 data: 场景时间线（backend/internal/creativescene/channels.json）。 场景级 environment.*、render.* 路径分别属于 environment、render。 物件的 transform.*、visible 属于 object:<id>，camera.*、light.*、pose.* 属于 object:<id>:content。 有通道的属性按 patterns: 关键帧求值 取值，基础值保留为默认状态。没有通道时不存储这个字段。
 	Animation *CreativeSceneAnimation `json:"animation,omitempty"`
+
+	// BoneLinks 道具的骨骼关系轨，按帧严格递增，整体替换。空数组清除全部。随物件摆放单元撤销。
+	BoneLinks *CreativeSceneBoneLinks `json:"bone_links,omitempty"`
 
 	// Camera 写入时各字段可省略，缺省为 focal_mm 35、sensor_mm [36, 24]、aspect "3:2"、near 0.1、far 1000、label 空、 depth_of_field false、f_stop 2.8、focus 10、focus_object_id 空、iso 100、shutter_s 0.00025、exposure_mode ambient、exposure_compensation 0； 响应里总是带齐（旧快照在读取时补齐，没有 exposure_mode 的旧摄像机补 manual）。 near、far 同 three.js PerspectiveCamera（米），朝物件局部 −Z 看。视场角按画面长边对应传感器长边： tan(fov/2) = max(sensor_mm) / (2·focal_mm) / max(画幅宽高比, 1)，fov 为 three.js 的垂直视场角。 update_objects 里只改写到的字段。
 	Camera *CreativeSceneCamera    `json:"camera,omitempty"`

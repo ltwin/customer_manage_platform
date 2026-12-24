@@ -8,6 +8,7 @@ import {
   Inbox,
   Layers,
   PersonStanding,
+  Boxes,
   Trash2,
   Plus,
   Pencil,
@@ -52,6 +53,9 @@ export default function LibraryTree({
   onBuiltin,
   builtinModels = false,
   onBuiltinModels,
+  builtinPoses = false,
+  onBuiltinPoses,
+  builtinFilters,
 }: {
   query: LibraryQuery
   catalog: LibraryCatalog | null
@@ -77,6 +81,9 @@ export default function LibraryTree({
   /** 正在看「内置模型」（scene-pose-system）；没有 onBuiltinModels 时不列这一项（给槽位选材质时）。 */
   builtinModels?: boolean
   onBuiltinModels?: () => void
+  builtinPoses?: boolean
+  onBuiltinPoses?: () => void
+  builtinFilters?: React.ReactNode
 }) {
   const [editor, setEditor] = useState<{
     group: api.Group | null
@@ -188,7 +195,7 @@ export default function LibraryTree({
                 type="button"
                 data-glide className="al-row"
                 aria-current={
-                  !builtin && !builtinModels && !query.group && query.view === v.key
+                  !builtin && !builtinModels && !builtinPoses && !query.group && query.view === v.key
                     ? 'page'
                     : undefined
                 }
@@ -219,109 +226,124 @@ export default function LibraryTree({
                 aria-current={builtinModels ? 'page' : undefined}
                 onClick={onBuiltinModels}
               >
-                <PersonStanding size={15} />
+                <Boxes size={15} />
                 <span className="al-name">内置模型</span>
+              </button>
+            )}
+            {onBuiltinPoses && (
+              <button
+                type="button"
+                data-glide className="al-row"
+                aria-current={builtinPoses ? 'page' : undefined}
+                onClick={onBuiltinPoses}
+              >
+                <PersonStanding size={15} />
+                <span className="al-name">内置姿态</span>
               </button>
             )}
           </section>
         )}
-        <section className="al-sec" aria-labelledby="alGroups">
-          <header id="alGroups">
-            分组
-            <button
-              type="button"
-              className="al-icon-btn"
-              aria-label="新建分组"
-              disabled={blocked}
-              onClick={() => setEditor({ group: null, parent: null })}
-            >
-              <Plus size={12} />
-            </button>
-          </header>
-          {editor && !editor.group && !editor.parent && nameInput()}
-          {!groups.length && catalog && (
-            <p className="al-sec-empty">还没有分组</p>
-          )}
-          <ul className="al-groups">
-            {groupTree(groups).map(({ group: g, children }) => {
-              const open = !closed.has(g.id) || current?.parent_id === g.id
-              return (
-                <li key={g.id}>
-                  <div className="al-row-wrap">
-                    {children.length > 0 && (
-                      <button
-                        type="button"
-                        className={`al-twist${open ? ' open' : ''}`}
-                        aria-label={`子分组：${g.name}`}
-                        aria-expanded={open}
-                        onClick={() =>
-                          setClosed((s) => {
-                            const next = new Set(s)
-                            if (open) next.add(g.id)
-                            else next.delete(g.id)
-                            return next
-                          })
-                        }
-                      >
-                        <ChevronRight size={13} />
-                      </button>
-                    )}
-                    {editor?.group?.id === g.id ? (
-                      nameInput()
-                    ) : (
-                      <GroupRow
-                        group={g}
-                        query={query}
-                        count={catalog?.counts[g.id]}
-                        onGroup={onGroup}
-                        onDropAssets={onDropAssets}
-                        onGroupMenu={onGroupMenu}
-                      />
-                    )}
-                  </div>
-                  {editor &&
-                    !editor.group &&
-                    editor.parent === g.id &&
-                    nameInput()}
-                  {children.length > 0 && open && (
-                    <ul>
-                      {children.map((c) => (
-                        <li key={c.id}>
-                          {editor?.group?.id === c.id ? (
-                            nameInput()
-                          ) : (
-                            <GroupRow
-                              group={c}
-                              query={query}
-                              count={catalog?.counts[c.id]}
-                              onGroup={onGroup}
-                              onDropAssets={onDropAssets}
-                              onGroupMenu={onGroupMenu}
-                              child
-                            />
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </li>
-              )
-            })}
-          </ul>
-        </section>
-        <TagTree
-          catalog={catalog}
-          selected={query.tags}
-          counts={tagCounts}
-          blocked={blocked}
-          onTag={onTag}
-          onCommand={onTagCommand}
-        />
+        {builtinFilters ?? (
+          <>
+            <section className="al-sec" aria-labelledby="alGroups">
+              <header id="alGroups">
+                分组
+                <button
+                  type="button"
+                  className="al-icon-btn"
+                  aria-label="新建分组"
+                  disabled={blocked}
+                  onClick={() => setEditor({ group: null, parent: null })}
+                >
+                  <Plus size={12} />
+                </button>
+              </header>
+              {editor && !editor.group && !editor.parent && nameInput()}
+              {!groups.length && catalog && (
+                <p className="al-sec-empty">还没有分组</p>
+              )}
+              <ul className="al-groups">
+                {groupTree(groups).map(({ group: g, children }) => {
+                  const open = !closed.has(g.id) || current?.parent_id === g.id
+                  return (
+                    <li key={g.id}>
+                      <div className="al-row-wrap">
+                        {children.length > 0 && (
+                          <button
+                            type="button"
+                            className={`al-twist${open ? ' open' : ''}`}
+                            aria-label={`子分组：${g.name}`}
+                            aria-expanded={open}
+                            onClick={() =>
+                              setClosed((s) => {
+                                const next = new Set(s)
+                                if (open) next.add(g.id)
+                                else next.delete(g.id)
+                                return next
+                              })
+                            }
+                          >
+                            <ChevronRight size={13} />
+                          </button>
+                        )}
+                        {editor?.group?.id === g.id ? (
+                          nameInput()
+                        ) : (
+                          <GroupRow
+                            group={g}
+                            query={query}
+                            count={catalog?.counts[g.id]}
+                            onGroup={onGroup}
+                            onDropAssets={onDropAssets}
+                            onGroupMenu={onGroupMenu}
+                          />
+                        )}
+                      </div>
+                      {editor &&
+                        !editor.group &&
+                        editor.parent === g.id &&
+                        nameInput()}
+                      {children.length > 0 && open && (
+                        <ul>
+                          {children.map((c) => (
+                            <li key={c.id}>
+                              {editor?.group?.id === c.id ? (
+                                nameInput()
+                              ) : (
+                                <GroupRow
+                                  group={c}
+                                  query={query}
+                                  count={catalog?.counts[c.id]}
+                                  onGroup={onGroup}
+                                  onDropAssets={onDropAssets}
+                                  onGroupMenu={onGroupMenu}
+                                  child
+                                />
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
+            <TagTree
+              catalog={catalog}
+              selected={query.tags}
+              counts={tagCounts}
+              blocked={blocked}
+              onTag={onTag}
+              onCommand={onTagCommand}
+            />
+          </>
+        )}
       </GlideScope>
       {usage && (
         <footer className="al-usage">
           <span>
-            {usage.asset_count} 项 · 已用 {formatBytes(usage.stored_bytes)} /{' '}
+            {builtinFilters && '个人库 · '}{usage.asset_count} 项 · 已用 {formatBytes(usage.stored_bytes)} /{' '}
             {formatBytes(usage.limit_bytes)}
           </span>
           <span

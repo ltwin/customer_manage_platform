@@ -25,8 +25,18 @@ func TestBuiltinPoseCatalog(t *testing.T) {
 		{"fist_right@1", "hand", "右手握拳"},
 	}
 	ids := BuiltinPoseIDs()
-	if len(ids) != len(want) {
+	cosplay := FindBuiltinPoses("", "cosplay")
+	if len(cosplay) != 55 || len(ids) != len(want)+len(cosplay) {
 		t.Fatalf("catalog IDs = %v", ids)
+	}
+	for _, pose := range cosplay {
+		if pose.CategoryLabel != "Cosplay" || !slices.Contains(pose.Tags, "Cosplay") || pose.BoneCount != 52 || !pose.HasHipsPosition || !pose.HasFingers {
+			t.Fatalf("incomplete pose %s", pose.ID)
+		}
+		want = append(want, struct{ id, category, label string }{pose.ID, "cosplay", pose.Label})
+	}
+	if found := FindBuiltinPoses("持剑 来势", "cosplay"); len(found) == 0 || !slices.ContainsFunc(found, func(p BuiltinPose) bool { return p.Label == "迎锋" }) {
+		t.Fatalf("search label, tags and description: %v", found)
 	}
 	for i, w := range want {
 		facts, ok := BuiltinPoseByID(w.id)

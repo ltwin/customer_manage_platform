@@ -22,6 +22,10 @@ type agentToolDefinition struct {
 	resources func(string, map[string][]string, bool) []resource
 }
 
+// Populated only by optional build-tagged document packages.
+var extensionTools []agentToolDefinition
+var extensionDocumentKeys map[string]bool
+
 func agentToolDefinitions() []agentToolDefinition {
 	read := func(name string) func(*runtimeHandler) tool.InvokableTool {
 		return func(h *runtimeHandler) tool.InvokableTool { return &runtimeReadTool{handler: h, name: name} }
@@ -128,12 +132,13 @@ func agentToolDefinitions() []agentToolDefinition {
 			return !h.preDiscovery && h.digestFormat == "" && !h.preViews && !h.preImageTools
 		},
 	})
-	return append(definitions, agentToolDefinition{
+	definitions = append(definitions, agentToolDefinition{
 		internal: true, entry: ToolEntry{Key: recallViewsTool, Version: 1, DisplayName: "对照画面", EffectClass: "read_only"},
 		bind: read(recallViewsTool), resources: fixed(), allowed: func(h *runtimeHandler) bool {
 			return !h.preViews && h.held.Model.Capability.ImageInput
 		},
 	})
+	return append(definitions, extensionTools...)
 }
 
 func wholeRun() []resource { return []resource{{keyRun, true}} }

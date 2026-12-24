@@ -140,6 +140,13 @@ export default function Picker(props: Single | Multiple) {
       target instanceof Node &&
       (!!trigger.current?.contains(target) || !!list.current?.contains(target))
     const dismiss = (event: Event) => {
+      // Only ancestor scrolling can move the trigger. Loading older messages
+      // can scroll the adjacent conversation without moving the model picker.
+      if (
+        event.type === 'scroll' &&
+        event.target instanceof Node &&
+        !event.target.contains(trigger.current)
+      ) return
       if (!inside(event.target)) setOpen(false)
     }
     document.addEventListener('pointerdown', dismiss, true)

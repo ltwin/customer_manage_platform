@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import type { SceneObject } from '../src/creative-scene/api.ts'
 import { newModelInstance } from '../src/creative-scene/editing.ts'
-import { builtinModel, builtinModels, builtinSummaries, summaryOf } from '../src/creative-scene/models/catalog.ts'
+import { builtinBodies, builtinModel, builtinModels, builtinSummaries, summaryOf } from '../src/creative-scene/models/catalog.ts'
 import { builtinKey, modelKey } from '../src/creative-scene/models/key.ts'
 import { applyOps, type SceneState } from '../src/creative-scene/state/apply.ts'
 import { namesUnknownImage } from '../src/creative-scene/state/sync.ts'
@@ -28,8 +28,8 @@ function state(objects: SceneObject[]): SceneState {
 }
 
 test('the catalog ships the two bodies, both humanoid, each summarized under its key', () => {
-  assert.deepEqual(builtinModels.map((m) => m.id), ['body_female@1', 'body_male@1'])
-  for (const m of builtinModels) {
+  assert.deepEqual(builtinBodies.map((m) => m.id), ['body_female@1', 'body_male@1'])
+  for (const m of builtinBodies) {
     assert.equal(m.category, 'humanoid')
     assert.equal(Object.keys(m.rig?.humanoid ?? {}).length, 52, m.id)
     assert.ok(m.manifest.skeleton, m.id)
@@ -70,7 +70,12 @@ test('a swap whose slots name an unknown image waits for the next read, as an up
 })
 
 test('the library lists the bodies by name or category, each with its thumbnail', () => {
-  assert.deepEqual(filterBuiltinModels('').map((m) => m.id), ['body_female@1', 'body_male@1'])
+  assert.deepEqual(filterBuiltinModels('人形').map((m) => m.id), ['body_female@1', 'body_male@1'])
+  assert.equal(filterBuiltinModels('').length,25)
+  assert.equal(filterBuiltinModels('武器').length,13)
+  assert.equal(filterBuiltinModels('手持道具').length,6)
+  assert.equal(filterBuiltinModels('场景道具').length,4)
+  assert.deepEqual(filterBuiltinModels('大剑 武器').map(m=>m.id),['cosplay_greatsword@1'])
   assert.deepEqual(filterBuiltinModels('男').map((m) => m.id), ['body_male@1'])
   assert.deepEqual(filterBuiltinModels('人形').length, 2)
   assert.deepEqual(filterBuiltinModels('universal base').length, 2)
@@ -78,7 +83,13 @@ test('the library lists the bodies by name or category, each with its thumbnail'
   for (const m of builtinModels) {
     const file = fileURLToPath(new URL(`../src/creative-canvas/assets/builtin/models/${m.id.replace('@', '_')}.webp`, import.meta.url))
     assert.ok(existsSync(file), file)
-    assert.match(builtinModelThumbnail(m.id), /builtin\/models\/body_(fe)?male_1\.webp$/)
+    assert.equal(fileURLToPath(builtinModelThumbnail(m.id)),file)
+    assert.equal(summaryOf({}, { builtin: m.id }), builtinSummaries[builtinKey(m.id)])
+    if (m.category!=='humanoid') {
+      assert.equal(m.manifest.skeleton,undefined)
+      assert.equal(m.source.site,'platform')
+      assert.ok(m.manifest.anchors.some(a=>a.id===(m.category==='support'?'base':'grip')))
+    }
   }
 })
 

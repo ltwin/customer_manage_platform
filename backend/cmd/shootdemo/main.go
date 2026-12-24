@@ -1,0 +1,407 @@
+//go:build shootdemo
+
+// Command shootdemo runs a single-user, loopback-only design lab. It has no
+// production entry point. The launcher supplies a dedicated local database.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/samson/customer-manage-platform/backend/internal/creativeagent"
+	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
+	"github.com/samson/customer-manage-platform/backend/internal/creativegeneration"
+	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
+	"github.com/samson/customer-manage-platform/backend/internal/creativemedia"
+	"github.com/samson/customer-manage-platform/backend/internal/creativescene"
+	"github.com/samson/customer-manage-platform/backend/internal/creativeskill"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/auth"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/config"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/httpapi"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
+)
+
+const defaultOrigin = "http://127.0.0.1:8788"
+const email = "photographer@v8.example.com"
+
+type mailbox struct{ token string }
+
+func (m *mailbox) Send(_ context.Context, mail auth.AuthMail) (auth.MailReceipt, error) {
+	u, err := url.Parse(mail.ActionURL)
+	if err != nil {
+		return auth.MailReceipt{}, err
+	}
+	values, err := url.ParseQuery(u.Fragment)
+	if err != nil {
+		return auth.MailReceipt{}, err
+	}
+	m.token = values.Get("token")
+	return auth.MailReceipt{ProviderMessageID: "in-memory", AcceptedAt: time.Now()}, nil
+}
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := serve(ctx)
+	stop()
+	if err != nil {
+		slog.Error("local demo", "error", err)
+		os.Exit(1)
+	}
+}
+
+type demo struct {
+	cfg                  config.Config
+	version, origin, api string
+	director             bool
+	db                   *store.Store
+	deps                 httpapi.RouterDeps
+	gen                  creativegeneration.Composed
+}
+
+func (d *demo) selectVersion() error {
+	switch os.Getenv("EXPO_DEMO") {
+	case "v9":
+		d.version, d.origin, d.api = "v9", "http://127.0.0.1:8789", "127.0.0.1:18789"
+		return creativeagent.EnableExpo("var/v9/expo.json")
+	case "v10":
+		d.version, d.origin, d.api = "v10", "http://127.0.0.1:8790", "127.0.0.1:18790"
+	case "v11":
+		d.version, d.origin, d.api = "v11", "http://127.0.0.1:8791", "127.0.0.1:18791"
+	case "v12":
+		d.version, d.origin, d.api = "v12", "http://127.0.0.1:8792", "127.0.0.1:18792"
+	default:
+		d.version, d.origin, d.api = "v8", defaultOrigin, "127.0.0.1:18788"
+		return nil
+	}
+	d.director = true
+	creativeagent.EnableDirection(d.version == "v12")
+	llmgateway.EnableShootDemoImages()
+	return nil
+}
+
+func serve(ctx context.Context) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	d := &demo{cfg: cfg}
+	if err = d.selectVersion(); err != nil {
+		return err
+	}
+	version, origin := d.version, d.origin
+	addr, err := url.Parse(cfg.DatabaseURL)
+	if err != nil || addr.Hostname() != "127.0.0.1" || addr.Path != "/eurika_"+version || cfg.PublicBaseURL != origin || cfg.AvatarStorageDriver != "local" || len(os.Getenv("V8_PASSWORD")) < 20 {
+		return errors.New("requires isolated demo launcher")
+	}
+	if err = store.MigrateUp(cfg.DatabaseURL); err != nil {
+		return err
+	}
+	db, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err = db.MigrateCreativeJobs(ctx); err != nil {
+		return err
+	}
+
+	d.db = db
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	d.deps = httpapi.RouterDeps{Logger: log, DB: db, ScopeFactory: db, PublicBaseURL: origin}
+	if err = d.account(ctx); err != nil {
+		return err
+	}
+	if err = d.assets(ctx); err != nil {
+		return err
+	}
+	if err = d.agent(ctx); err != nil {
+		return err
+	}
+	return d.run(ctx)
+}
+
+func (d *demo) account(ctx context.Context) error {
+	db, cfg, origin := d.db, d.cfg, d.origin
+	tokens := auth.NewTokenIssuer(cfg.AuthTokenSecret).WithIdentity(cfg.AuthTokenIssuer, "photographer-crm-web")
+	n, err := db.AccountCount(ctx)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		m := &mailbox{}
+		bootstrap := auth.NewService(db, tokens, auth.WithAttemptLimiter(db), auth.WithPublicBaseURL(origin), auth.WithAuthMailSender(m), auth.WithRegistrationAdmissionMode(auth.RegistrationBootstrapFirstAccount))
+		meta := auth.ClientMeta{SourceIP: netip.MustParseAddr("127.0.0.1"), UserAgent: "local-shootdemo"}
+		if _, err = bootstrap.Register(ctx, email, os.Getenv("V8_PASSWORD"), meta); err != nil {
+			return err
+		}
+		if _, err = bootstrap.VerifyEmail(ctx, m.token, meta); err != nil {
+			return err
+		}
+	} else if n != 1 {
+		return errors.New("unexpected accounts in demo database")
+	}
+
+	d.deps.Auth = auth.NewService(db, tokens, auth.WithPublicBaseURL(origin), auth.WithAttemptLimiter(db))
+	return nil
+}
+
+func (d *demo) assets(ctx context.Context) error {
+	cfg := d.cfg
+	media, err := creativemedia.Compose(cfg, []byte(os.Getenv("V8_TICKET_KEY")), d.deps.Logger)
+	if err != nil {
+		return err
+	}
+	d.deps.CreativeMedia = media
+	// Only the platform's published built-in catalogs are read from the asset store.
+	// All writable media, skill packages and demo content stay in the local sandbox.
+	assets := cfg
+	if os.Getenv("V8_USE_BUILTINS") == "1" {
+		assets.AvatarStorageDriver = config.StorageDriverOSS
+		assets.OSSUseCName = os.Getenv("OSS_USE_CNAME") == "true"
+	}
+	// When a locally converted catalog is present, use only the demo's
+	// local stores for the bodies and their textures. Never import into OSS.
+	_, localErr := os.Stat("var/v9/builtin/catalog.json")
+	offline := localErr == nil
+	bodyStore := assets
+	if offline {
+		bodyStore = cfg
+	}
+	models, err := creativescene.ComposeBuiltinModels(bodyStore)
+	if err != nil {
+		return err
+	}
+	textures, err := creativescene.ComposeBuiltinTextures(bodyStore)
+	if err != nil {
+		return err
+	}
+	if offline {
+		result := models.Import(ctx, func(_ context.Context, f creativescene.BuiltinModelFile) ([]byte, error) {
+			return os.ReadFile(filepath.Join("var/v9/builtin/models", f.Name))
+		})
+		if len(result.Failed) > 0 {
+			return errors.New(result.Failed[0].Reason)
+		}
+		subset, err := textures.ForMaterials([]string{"ubc_female_body@1", "ubc_female_brows@1", "ubc_male_body@1", "ubc_male_brows@1", "ubc_eyes@1"})
+		if err != nil {
+			return err
+		}
+		textureResult := subset.Import(ctx, func(_ context.Context, f creativescene.BuiltinTextureFile) ([]byte, error) {
+			return os.ReadFile(filepath.Join("var/v9/builtin/textures", f.Name))
+		})
+		if len(textureResult.Failed) > 0 {
+			return errors.New(textureResult.Failed[0].Reason)
+		}
+	}
+	hdris, err := creativescene.ComposeBuiltinHDRIs(assets)
+	if err != nil {
+		return err
+	}
+
+	d.deps.SceneModels = models
+	d.deps.SceneTextures = textures
+	d.deps.SceneHDRIs = hdris
+	return nil
+}
+
+func (d *demo) gatewayOptions(ctx context.Context) (llmgateway.Options, error) {
+	db, version, director, log := d.db, d.version, d.director, d.deps.Logger
+	opts, err := llmgateway.OptionsFromEnv()
+	if err != nil {
+		return opts, err
+	}
+	opts.Catalog, err = llmgateway.OpenCatalog(opts.CatalogPath, opts.Credential)
+	if err != nil {
+		return opts, err
+	}
+	if director {
+		ids, err := db.MaintenanceAccountIDs(ctx, "", 2)
+		if err != nil {
+			return opts, err
+		}
+		if len(ids) != 1 {
+			return opts, errors.New("director requires a single local demo account")
+		}
+		scope := db.ScopeFor(auth.AccountContext{AccountID: ids[0]})
+		if err = llmgateway.ConfigureShootV10(ctx, scope, &opts); err != nil {
+			return opts, err
+		}
+	}
+	if version == "v9" {
+		// Bound the initial reservation as well as the actual request. Keep
+		// the deployment's prices and the isolated monthly cap unchanged.
+		model, err := opts.Catalog.Model("deepseek-flash-thinking")
+		if err != nil {
+			return opts, err
+		}
+		model.Capability.ContextTokens = min(model.Capability.ContextTokens, 196608)
+		model.Capability.MaxOutputTokens = min(model.Capability.MaxOutputTokens, 16384)
+		model.ContextWindowTokens = min(model.InputWindowTokens(), 160000)
+		opts.Catalog, err = llmgateway.NewCatalog(opts.Catalog.Version()+"-expo", opts.Catalog.Currency(), []llmgateway.ModelConfig{model})
+		if err != nil {
+			return opts, err
+		}
+	}
+	opts.Logger = log
+
+	return opts, nil
+}
+
+func (d *demo) agent(ctx context.Context) error {
+	cfg, db, version, director, log, media := d.cfg, d.db, d.version, d.director, d.deps.Logger, d.deps.CreativeMedia
+	skills, err := creativeskill.Compose(cfg, db)
+	if err != nil {
+		return err
+	}
+	if _, err = skills.SyncPlatform(ctx, os.DirFS(cfg.CreativeSkillPackagesDir)); err != nil {
+		return err
+	}
+	pack := version
+	if director {
+		pack = "v10"
+	}
+	if _, err = skills.SyncPlatform(ctx, os.DirFS("docs/prototypes/creative-workspace/"+pack+"/skills")); err != nil {
+		return err
+	}
+	if version == "v12" {
+		if _, err = skills.SyncPlatform(ctx, os.DirFS("docs/prototypes/creative-workspace/v12/skills")); err != nil {
+			return err
+		}
+	}
+
+	opts, err := d.gatewayOptions(ctx)
+	if err != nil {
+		return err
+	}
+	gateway, err := llmgateway.Build(opts)
+	if err != nil {
+		return err
+	}
+	agent, err := creativeagent.NewService(gateway, opts.Catalog, skills)
+	if err != nil {
+		return err
+	}
+	agent.SetLogger(log)
+	agent.SetNotifier(db)
+	agent.SetImageReader(media)
+	agent.EnableImagePages()
+	creativecanvas.SetExportFreshness(creativescene.Freshness{})
+	creativecanvas.RegisterExportFreshness("layered_image", creativeimagedoc.Freshness{})
+	creativescene.SetJobWaiter(agent.SceneJobWaiter())
+
+	d.deps.CreativeAgent = agent
+	// The assistant may direct the picture, but only the person reviewing the
+	// two frozen references can request an execution through the canvas API.
+	if director {
+		d.gen, err = creativegeneration.Compose(gateway, opts.Catalog.Currency(), media, opts.Credential)
+		if err != nil {
+			return err
+		}
+
+		if d.gen.Service != nil {
+			d.deps.CreativeGeneration = d.gen.Product
+		}
+	}
+	return nil
+}
+
+func (d *demo) run(ctx context.Context) error {
+	media, agent, db, log, gen := d.deps.CreativeMedia, d.deps.CreativeAgent, d.db, d.deps.Logger, d.gen
+	handlers := append(media.Handlers(), agent.Handlers()...)
+	if gen.Service != nil {
+		handlers = append(handlers, gen.Service.Handlers()...)
+	}
+	jobs, err := db.NewJobRuntime(handlers, log)
+	if err != nil {
+		return err
+	}
+	media.SetRuntime(jobs)
+	agent.SetRuntime(jobs)
+	if gen.Service != nil {
+		gen.Service.SetRuntime(jobs)
+	}
+	if err = jobs.Start(ctx); err != nil {
+		return err
+	}
+	defer func() {
+		stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = jobs.Stop(stop)
+	}()
+	if gen.Service != nil {
+		go gen.Service.RunRecovery(ctx, db, log)
+	}
+	go creativescene.RunSweep(ctx, db, log)
+	go agent.RunToolTaskFinisher(ctx, db)
+
+	return d.listen(ctx)
+}
+
+func (d *demo) listen(ctx context.Context) error {
+	version, origin, api := d.version, d.origin, d.api
+	db, service := d.db, d.deps.Auth
+	router := httpapi.NewRouter(d.deps)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if "http://"+r.Host != origin && r.Host != api {
+			http.NotFound(w, r)
+			return
+		}
+		if (version == "v11" || version == "v12") && strings.HasPrefix(r.URL.Path, attachmentPath) {
+			handleAttachment(w, r, origin, service, db)
+			return
+		}
+		if version == "v9" && strings.HasPrefix(r.URL.Path, "/api/v9/venue/") && r.Method == "GET" {
+			s := creativeagent.ExpoSet(strings.TrimPrefix(r.URL.Path, "/api/v9/venue/"))
+			if len(s) == 0 {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			_, _ = w.Write(s)
+			return
+		}
+		if r.URL.Path == "/api/"+version+"/session" {
+			if r.Method != "POST" || r.Header.Get("Origin") != origin || r.Header.Get("X-Shoot-Demo") != version {
+				http.NotFound(w, r)
+				return
+			}
+			// Use the real login flow. No demo password is shipped in the page.
+			body, _ := json.Marshal(map[string]string{"email": email, "password": os.Getenv("V8_PASSWORD")})
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			r.ContentLength = int64(len(body))
+			r.Header.Set("Content-Type", "application/json")
+			r.URL.Path = "/api/v1/auth/login"
+		}
+		if r.URL.Path != "/healthz" && r.URL.Path != "/api/v1/me" && !strings.HasPrefix(r.URL.Path, "/api/v1/creative/") && !strings.HasPrefix(r.URL.Path, "/api/v1/auth/") {
+			http.NotFound(w, r)
+			return
+		}
+		router.ServeHTTP(w, r)
+	})
+	srv := &http.Server{Addr: api, Handler: handler, ReadHeaderTimeout: 8 * time.Second}
+	go func() {
+		<-ctx.Done()
+		stop, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(stop)
+	}()
+	slog.Info(version+" local server ready", "media", filepath.Base(d.cfg.CreativeMediaLocalRoot))
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}

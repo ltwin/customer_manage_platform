@@ -26,7 +26,7 @@ var builtinPoseThumbnailFS embed.FS
 
 const builtinPoseThumbnailDir = "builtin_thumbnails/poses/"
 
-var builtinPoseCategories = []string{"stand", "sit", "action", "hand", "portrait"}
+var builtinPoseCategories = []string{"stand", "sit", "action", "hand", "portrait", "cosplay"}
 
 type builtinPoseSource struct {
 	Author  string `json:"author"`
@@ -223,7 +223,7 @@ func loadBuiltinPoseThumbnails(thumbs fs.FS, poses []BuiltinPoseFacts) (map[stri
 }
 
 // FindBuiltinPoses lists matching poses in catalog order. Each query word
-// must occur in the label, category ID or label, or tags. Category IDs can
+// must occur in the label, category, tags or description. Category IDs can
 // narrow the result.
 func FindBuiltinPoses(query string, categories ...string) []BuiltinPose {
 	words := strings.Fields(strings.ToLower(query))
@@ -234,7 +234,7 @@ func FindBuiltinPoses(query string, categories ...string) []BuiltinPose {
 		if filterCategory && !slices.Contains(categories, pose.Category) {
 			continue
 		}
-		searchable := strings.Join([]string{pose.Label, pose.Category, pose.CategoryLabel, strings.Join(pose.Tags, "\n")}, "\n")
+		searchable := strings.Join([]string{pose.Label, pose.Category, pose.CategoryLabel, strings.Join(pose.Tags, "\n"), facts.Description}, "\n")
 		searchable = strings.ToLower(searchable)
 		if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(searchable, w) }) {
 			pose.Tags = slices.Clone(pose.Tags)

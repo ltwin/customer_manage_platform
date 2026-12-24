@@ -1,0 +1,724 @@
+.ex {
+  --jade: light-dark(#126459, #81decb);
+  --tint: color-mix(in srgb, var(--jade) 9%, var(--s2));
+  --line: color-mix(in srgb, var(--fg) 13%, var(--s2));
+  --soft: color-mix(in srgb, var(--fg) 64%, var(--s2));
+  font: 14px/1.6 var(--font-body);
+  color: var(--fg);
+}
+.ex button,
+.ex input,
+.ex select,
+.ex textarea {
+  font: inherit;
+  color: inherit;
+}
+.ex button {
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 14px;
+  gap: 7px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font-weight: 550;
+  line-height: 1.5;
+}
+.ex button:not(:disabled):hover {
+  background: var(--tint);
+  color: var(--jade);
+}
+.ex button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+.ex button[aria-pressed='true'] {
+  background: var(--tint);
+  border-color: var(--jade);
+  color: var(--jade);
+}
+.ex button:focus-visible,
+.ex select:focus-visible,
+.ex textarea:focus-visible {
+  outline: 2px solid var(--jade);
+  outline-offset: 2px;
+}
+.ex button.ex-primary {
+  color: white;
+  background: #166859;
+}
+.ex button.ex-primary:not(:disabled):hover {
+  color: white;
+  background: #0b4a40;
+}
+.ex button.ex-link {
+  color: var(--jade);
+  padding: 6px 0;
+  font-weight: 500;
+  font-size: 13px;
+}
+.ex button.ex-link:hover {
+  background: transparent;
+  text-decoration: underline;
+}
+.ex button > svg:not(.ex-art),
+.ex-row svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.ex small,
+.ex p {
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 1.75;
+}
+.ex h2,
+.ex h3,
+.ex p {
+  margin: 0;
+}
+.ex-row,
+.ex-dialog header,
+.ex-dialog footer,
+.ex-tools nav,
+.ex-tools > div,
+.ex-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ex-row {
+  flex-wrap: wrap;
+}
+.ex-home,
+.ex-tools {
+  position: fixed;
+  z-index: 20;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.ex-home {
+  top: 46%;
+  transform: translate(-50%, -50%);
+  width: min(830px, 78vw);
+  background: var(--s2);
+  border-radius: 21px;
+  box-shadow:
+    0 16px 55px #1d393f15,
+    0 1px 3px #1d393f19;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 45% 55%;
+  border: 1px solid var(--line);
+}
+.ex-poster {
+  position: relative;
+  min-height: 365px;
+  background: #214859;
+}
+.ex-poster .ex-art {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+}
+.ex-poster div {
+  position: absolute;
+  bottom: 18px;
+  left: 20px;
+  color: #fff;
+  font-size: 11px;
+  letter-spacing: 1px;
+  background: #10272eb5;
+  padding: 5px 11px;
+  border-radius: 4px;
+}
+.ex-intro {
+  padding: 48px 42px 34px;
+  align-self: center;
+}
+.ex-intro small {
+  font-weight: 620;
+  letter-spacing: 1.8px;
+  color: var(--jade);
+  font-size: 11px;
+}
+.ex-intro h1 {
+  font-size: 34px;
+  letter-spacing: -0.045em;
+  line-height: 1.2;
+  margin: 13px 0 16px;
+}
+.ex-intro p {
+  font-size: 15px;
+  text-wrap: pretty;
+  margin-bottom: 24px;
+}
+.ex-intro .ex-link {
+  margin-top: 20px;
+}
+.ex .ex-dismiss {
+  position: absolute;
+  right: 14px;
+  top: 14px;
+  color: var(--soft);
+  padding: 6px;
+}
+.ex-tools {
+  bottom: 22px;
+  display: flex;
+  flex-flow: column;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+}
+.ex-tools > * {
+  pointer-events: auto;
+  border: 1px solid var(--line);
+  padding: 6px;
+  border-radius: 16px;
+  background: var(--s2);
+  box-shadow:
+    0 3px 18px #08172112,
+    0 1px 2px #0817210c;
+}
+.ex-tools nav {
+  gap: 3px;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.ex-tools nav i {
+  height: 18px;
+  width: 1px;
+  background: var(--line);
+  margin: 0 3px;
+}
+.ex-tools nav button {
+  padding: 10px 13px;
+}
+.ex-tools .ex-choice,
+.ex-context {
+  font-size: 12px;
+  padding: 4px 5px 4px 15px;
+  max-width: 440px;
+}
+.ex-context button,
+.ex-choice button {
+  padding: 5px 9px;
+}
+.ex-context span,
+.ex-choice {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ex-tools [role='alert'],
+.ex-status[role='alert'],
+.ex [role='alert'] {
+  color: light-dark(#a34226, #ffb39c);
+}
+@media (min-width: 1080px) {
+  .ex-tools.split {
+    left: calc(50% - 190px);
+  }
+}
+@media (max-width: 1220px) {
+  .ex-tools {
+    bottom: 74px;
+  }
+  .ex-tools nav button {
+    padding: 8px 10px;
+  }
+}
+.ex-dialog {
+  padding: 0;
+  border: none;
+  box-shadow: 0 18px 100px #10202339;
+  background: var(--s2);
+  margin: auto;
+  border-radius: 18px;
+  width: min(880px, 92vw);
+  max-width: 96vw;
+  max-height: 88dvh;
+  overscroll-behavior: contain;
+}
+.ex-dialog::backdrop {
+  background: rgba(13, 26, 31, 0.42);
+  backdrop-filter: blur(4px);
+}
+.ex-dialog > div {
+  padding: 0 28px 25px;
+}
+.ex-dialog header {
+  justify-content: space-between;
+  position: sticky;
+  top: 0;
+  padding: 24px 0 13px;
+  z-index: 3;
+  background: var(--s2);
+}
+.ex-dialog h2 {
+  font-size: 23px;
+  letter-spacing: -0.02em;
+}
+.ex-dialog header button {
+  padding: 8px;
+  color: var(--soft);
+}
+.ex-dialog fieldset {
+  padding: 0;
+  border: none;
+  min-width: 0;
+  margin: 0;
+}
+.ex-dialog h3 {
+  font-size: 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 22px 0 12px;
+}
+.ex-dialog h3 small {
+  font-weight: 450;
+  margin-right: auto;
+}
+.ex-dialog h3 button {
+  font-size: 13px;
+  padding: 5px 9px;
+}
+.ex-dialog p {
+  margin-bottom: 17px;
+}
+.ex-dialog input,
+.ex-dialog textarea,
+.ex-dialog select {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--s2);
+  padding: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+.ex-dialog form {
+  margin: 24px 0 12px;
+}
+.ex-dialog input {
+  flex: 1;
+}
+.ex-dialog textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 96px;
+  margin-bottom: 8px;
+}
+.ex-dialog select {
+  max-width: 200px;
+  font-size: 13px;
+}
+.ex-list {
+  display: grid;
+  gap: 6px;
+}
+.ex-list button {
+  justify-content: start;
+  text-align: left;
+  overflow-wrap: anywhere;
+  border-color: var(--line);
+  padding: 15px 16px;
+}
+.ex-list button svg {
+  color: var(--jade);
+}
+.ex-dialog:is([aria-label='演示项目'], [aria-label='委托创作助手'], [aria-label='拍摄策划']) {
+  width: min(540px, 90vw);
+}
+.ex-venues,
+.ex-directions,
+.ex-gallery {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.ex-directions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ex-venues button,
+.ex-directions button,
+.ex button.ex-frame {
+  padding: 0 0 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: start;
+  text-align: left;
+  gap: 5px;
+  white-space: normal;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  overflow: hidden;
+}
+.ex-art {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.ex-directions .ex-art {
+  max-height: 145px;
+}
+.ex-venues strong,
+.ex-directions strong,
+.ex-frame strong {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 10px 15px 0;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.ex-venues span,
+.ex-venues small,
+.ex-directions span,
+.ex-frame small {
+  margin: 0 15px;
+  color: var(--soft);
+  font-weight: 440;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.ex-venues small {
+  font-size: 12px;
+  color: var(--jade);
+}
+.ex-dialog footer {
+  margin-top: 24px;
+  justify-content: end;
+  flex-wrap: wrap;
+}
+.ex-dialog[aria-label='选片与收录'] {
+  width: min(1080px, 94vw);
+}
+.ex button.ex-frame {
+  width: 100%;
+  position: relative;
+  gap: 2px;
+  padding-bottom: 11px;
+}
+.ex .ex-frame .v8-frame {
+  height: clamp(160px, 29vh, 320px);
+  flex: none;
+}
+.ex-frame b {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  width: 23px;
+  height: 23px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  color: white;
+  background: #13252970;
+}
+.ex-frame[aria-pressed='true'] b {
+  background: #146657;
+}
+.ex-gallery .ex-row {
+  gap: 0;
+  margin-top: 3px;
+}
+.ex-gallery .ex-row button {
+  font-size: 13px;
+  padding: 6px 10px;
+}
+.ex-dialog .ex-adopt {
+  position: sticky;
+  bottom: -1px;
+  z-index: 2;
+  background: var(--s2);
+  padding: 15px 0 12px;
+  border-top: 1px solid var(--line);
+  justify-content: space-between;
+}
+.ex-adopt > .ex-row:last-child {
+  margin-left: auto;
+}
+.ex-adopt button {
+  font-size: 13px;
+  padding: 9px 12px;
+}
+.ex-adopt small {
+  font-size: 12px;
+}
+.ex-status {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  padding: 12px 16px;
+  border-radius: 9px;
+  background: var(--tint);
+  box-shadow: 0 0 0 1px var(--line);
+  overflow-wrap: anywhere;
+}
+.ex-zoom .v8-frame {
+  height: 60vh;
+}
+.ex-empty {
+  display: grid;
+  justify-items: center;
+  padding: 42px 0;
+}
+.ex-card .sp-cover > .v8-frame {
+  background: var(--desk);
+}
+.ex-summary {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 6%;
+  margin-top: 28px;
+}
+.ex-summary article {
+  padding: 18px 0;
+  border-top: 1px solid var(--line);
+}
+.ex-summary h3 {
+  margin: 0 0 10px;
+}
+.ex-summary .sp-note {
+  white-space: pre-wrap;
+  max-width: 100%;
+  text-align: left;
+}
+.ex-summary .sp-picture {
+  display: inline-flex;
+  position: relative;
+  width: 120px;
+  height: 100px;
+  margin: 5px;
+}
+.ex-summary .sp-need {
+  display: flex;
+  align-items: start;
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+  gap: 14px;
+}
+.ex-summary .sp-need small {
+  white-space: nowrap;
+}
+.ex-summary p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ex-results .sp-grid article .ex-cue {
+  margin: 3px 0 10px;
+  line-height: 1.65;
+  color: var(--sp-dim);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.ex-results .sp-grid .v8-frame {
+  height: clamp(220px, 25cqw, 385px);
+}
+@container (max-width:800px) {
+  .ex-summary {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+}
+@media (max-width: 780px), (max-height: 600px) {
+  .ex-home {
+    display: block;
+    max-height: 64vh;
+    overflow: auto;
+    width: min(470px, 84vw);
+    top: 41%;
+  }
+  .ex-poster {
+    min-height: 128px;
+  }
+  .ex-intro {
+    padding: 20px;
+  }
+  .ex-intro h1 {
+    font-size: 26px;
+  }
+  .ex button.ex-dismiss {
+    background: var(--s2);
+  }
+  .ex-tools {
+    width: 96vw;
+  }
+  .ex-tools nav {
+    max-width: 100%;
+    overflow: auto;
+  }
+  .ex-tools nav button {
+    font-size: 12px;
+    padding: 7px;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .ex-gallery,
+  .ex-venues {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ex-dialog > div {
+    padding: 0 16px 18px;
+  }
+  .ex-dialog .ex-adopt {
+    position: static;
+  }
+  .ex-directions {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ex-contact {
+  display: flex;
+  min-height: 0;
+  gap: 3px;
+  background: #171d21;
+}
+.ex-contact .sp-picture {
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+}
+.ex-contact .sp-picture img {
+  object-fit: cover;
+}
+.ex-results .sp-grid article {
+  display: flex;
+  flex-direction: column;
+}
+.ex-results .sp-grid article > div:last-child {
+  margin-top: auto;
+}
+@media (min-width: 1221px) and (max-width: 1550px) {
+  .ex-tools.split {
+    bottom: 78px;
+  }
+}
+@media (max-width: 1079px) {
+  .ex-tools.split {
+    left: 42%;
+    max-width: 70vw;
+  }
+  .ex-tools.split nav {
+    max-width: 100%;
+    overflow: auto;
+  }
+}
+
+.ex-upload,
+.ex-feedback {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.ex-upload button {
+  font-size: 13px;
+  border-color: var(--line);
+}
+.ex-feedback {
+  color: var(--v8-accent);
+  background: var(--v8-tint);
+  padding: 7px 5%;
+  font-size: 13px;
+}
+.ex-feedback button {
+  color: var(--v8-accent);
+  border: 1px solid currentColor;
+  padding: 5px 10px;
+}
+
+.ex-props {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 218px), 1fr));
+  gap: 12px;
+}
+.ex-props button {
+  justify-content: flex-start;
+  text-align: left;
+  border-color: var(--line);
+}
+.ex-props svg {
+  width: 68px;
+  height: 88px;
+  flex: none;
+  color: var(--jade);
+}
+.ex-props small {
+  display: block;
+  font-size: 12px;
+}
+
+.ex-dialog[aria-label='同镜试灯'] {
+  width: min(1060px, 94vw);
+}
+.ex-studies {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin-bottom: 14px;
+}
+.ex-studies .v8-frame {
+  height: clamp(210px, 43vh, 460px);
+  background: #15191d;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.ex-studies h3 {
+  margin: 12px 0 3px;
+}
+.ex-studies p {
+  margin-bottom: 6px;
+}
+.ex-studies button {
+  color: var(--jade);
+  background: var(--tint);
+  font-size: 13px;
+}
+@media (max-width: 690px) {
+  .ex-studies {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ex-dialog header h2 {
+  color: var(--fg);
+}
+.ex-studies h3 {
+  gap: 6px;
+}
+.ex-studies h3 button {
+  min-width: 30px;
+  height: 30px;
+}
+.ex-ev {
+  font-size: 12px;
+  font-weight: 500;
+  min-width: 48px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.ex-studies button.ex-try {
+  background: transparent;
+  color: var(--fg);
+  margin-left: 5px;
+}
+
+.ex-studies .ex-spacer {
+  flex: 1;
+}
+.ex-dialog[aria-label='拍摄道具'] h2 {
+  color: var(--fg);
+  font: 600 21px/1.35 var(--font-body);
+}

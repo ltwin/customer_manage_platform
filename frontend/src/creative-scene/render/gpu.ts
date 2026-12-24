@@ -166,6 +166,8 @@ export type Role = 'viewport' | 'offscreen' | 'thumbnail' | 'preview'
 export type GPUOptions = {
   canvas: HTMLCanvasElement
   alpha?: boolean
+  /** Hardware edge antialiasing for a direct-output preview, without a postprocess pass. */
+  antialias?: boolean
   output: Output
   role: Role
 }
@@ -546,7 +548,7 @@ export async function createRenderer(options: GPUOptions): Promise<SceneGPU> {
   return g
 }
 
-async function make({ canvas, alpha = false, output, role }: GPUOptions): Promise<SceneGPU> {
+async function make({ canvas, alpha = false, antialias = false, output, role }: GPUOptions): Promise<SceneGPU> {
   const found = gpuTestHooks.forceWebGL ? null : await adapter()
   const limits = found?.limits
   // The adapter's storage limits too: the world-space layer binds buffers of up to a GiB and more, six in one fragment.
@@ -560,7 +562,7 @@ async function make({ canvas, alpha = false, output, role }: GPUOptions): Promis
         maxTextureArrayLayers: limits.maxTextureArrayLayers,
       }
     : undefined
-  const renderer = new WebGPURenderer({ canvas, alpha, antialias: false, requiredLimits, forceWebGL: gpuTestHooks.forceWebGL || !found })
+  const renderer = new WebGPURenderer({ canvas, alpha, antialias, requiredLimits, forceWebGL: gpuTestHooks.forceWebGL || !found })
   await renderer.init()
   // The document's lights and the skies' sun and moon have a size (render/lightModel/).
   installLightModel(renderer)

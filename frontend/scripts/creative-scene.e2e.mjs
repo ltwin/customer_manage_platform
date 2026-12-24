@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { Box3, Euler, Matrix4, PerspectiveCamera, Quaternion, Ray, Vector3 } from 'three'
@@ -10300,9 +10301,61 @@ await check('skinned AC-2: the VRM 1.0 sample imports with its mapping and const
 const bodyCatalog = () => JSON.parse(readFileSync(new URL('../src/creative-scene/builtinModels.gen.json', import.meta.url), 'utf8')).models
 function bodyFiles() {
   const dir = process.env.SCENE_E2E_BUILTIN_DIR ?? join(tmpdir(), 'creative-scene-e2e', 'bodies')
-  return bodyCatalog().every((m) => existsSync(join(dir, 'models', m.glb.name)) || existsSync(join(dir, m.glb.name))) ? dir : null
+  return bodyCatalog().filter((m) => m.category === 'humanoid').every((m) => existsSync(join(dir, 'models', m.glb.name)) || existsSync(join(dir, m.glb.name))) ? dir : null
 }
 const bodyObject = (name, order, builtin, materials, position = [0, 0, 0]) => ({ id: gid(name), kind: 'model_instance', name, parent_id: null, order, transform: { ...identity(), position }, visible: true, locked: false, model: { builtin }, material_slots: materials })
+
+await check('builtin accessories: drag a weapon, swap and undo, add a handheld and a support', async () => {
+  const server = new SceneServer()
+  server.builtinDir = fileURLToPath(new URL('../../backend/internal/creativescene/builtin_props/', import.meta.url))
+  const { context, page, errors } = await open(server)
+  try {
+    await page.getByRole('tab', { name: '资产浏览器', exact: true }).click()
+    const panel = page.locator('.cc-scene-assets')
+    await panel.getByRole('tablist', { name: '模型来源' }).getByRole('tab', { name: '内置' }).click()
+    const search = panel.getByRole('searchbox', { name: '搜索模型' })
+    const models = bodyCatalog()
+    const get = (label) => models.find((m) => m.label === label)
+    const card = (label) => panel.getByRole('option', { name: label, exact: true })
+    const placed = async (label) => {
+      const entry = get(label)
+      await waitFor(() => server.scene.objects.some((o) => o.model?.builtin === entry.id), label)
+      await saved(page)
+      const object = server.scene.objects.find((o) => o.model?.builtin === entry.id)
+      assert.deepEqual(object.material_slots, entry.materials)
+      assert.equal(object.name, label)
+      await waitFor(() => server.modelReads.includes(entry.glb.name), 'load ' + label)
+      return object.id
+    }
+    await search.fill('武器')
+    assert.equal(await panel.getByRole('option').count(), 13)
+    await card('武士刀').click()
+    await panel.getByText('静态模型，带握点与可握范围').waitFor()
+    await card('武士刀').dragTo(page.locator('.cc-scene-editor canvas'))
+    const sword = await placed('武士刀')
+    await propTab(page, '物件数据')
+    const detail = page.getByRole('group', { name: '内置模型' })
+    assert.equal(await detail.getByRole('button', { name: '换成男素体' }).count(), 0)
+    await detail.getByRole('button', { name: '换成大剑' }).click()
+    assert.equal(await placed('大剑'), sword)
+    await page.locator('.cc-scene-editor').focus()
+    await page.keyboard.press(`${modKey}+KeyZ`)
+    assert.equal(await placed('武士刀'), sword)
+    await search.fill('手持道具')
+    assert.equal(await panel.getByRole('option').count(), 6)
+    await card('折扇').dblclick()
+    await placed('折扇')
+    await search.fill('场景道具')
+    assert.equal(await panel.getByRole('option').count(), 4)
+    await card('椅子').click()
+    await panel.getByText('静态模型，带底面与支撑点').waitFor()
+    await panel.getByRole('button', { name: '放入场景', exact: true }).click()
+    await placed('椅子')
+    assert.deepEqual(errors, [])
+  } finally {
+    await context.close()
+  }
+})
 
 await check('skinned AC-1: a body from 内置 in the asset panel and from 添加 > 素体, drawn with its textures; no face edit or save; 换成男素体 brings its materials, Cmd+Z back', async () => {
   const dir = bodyFiles()
@@ -10316,7 +10369,7 @@ await check('skinned AC-1: a body from 内置 in the asset panel and from 添加
   const { context, page, errors } = await open(server)
   await shading(page, '材质预览')
 
-  // 内置 in the asset panel's models: the two bodies, dragged in where let go.
+  // 内置 lists bodies and props. Bodies can still be dropped in the viewport.
   await page.getByRole('tab', { name: '资产浏览器', exact: true }).click()
   const { box: clip } = await viewportCenter(page)
   const panel = page.locator('.cc-scene-assets')
@@ -10324,7 +10377,7 @@ await check('skinned AC-1: a body from 内置 in the asset panel and from 添加
   if (process.env.SCENE_E2E_EVIDENCE) await panel.screenshot({ path: `${process.env.SCENE_E2E_EVIDENCE}/body-asset-panel-mine.png` })
   await panel.getByRole('tablist', { name: '模型来源' }).getByRole('tab', { name: '内置' }).click()
   const cards = panel.getByRole('listbox', { name: '内置模型' }).getByRole('option')
-  assert.deepEqual(await cards.allInnerTexts(), ['女素体', '男素体'])
+  assert.deepEqual(await cards.allInnerTexts(), bodyCatalog().map((m) => m.label))
   const card = panel.getByRole('option', { name: '女素体' })
   await card.click()
   await panel.getByText('内置模型 · 人形 · Quaternius，CC0').waitFor()
@@ -16212,6 +16265,8 @@ await check('pose-swap: 替换模型 onto a robot takes the body’s pose off an
   await propTab(page, '物件数据')
   await page.getByRole('button', { name: '替换模型…' }).click()
   const dialog = page.getByRole('dialog', { name: /替换「素体」的模型/ })
+  await dialog.getByRole('option', { name: '女素体' }).waitFor()
+  assert.deepEqual(await dialog.getByRole('option').allInnerTexts(), ['女素体', '男素体'])
   await dialog.getByRole('tab', { name: '我的' }).click()
   const sent = server.commands.length
   await dialog.getByRole('option', { name: '机器人' }).click()

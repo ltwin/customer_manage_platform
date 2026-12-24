@@ -45,7 +45,7 @@ func TestBuiltinPoseSearchOrderAndImage(t *testing.T) {
 			want = append(want, creativescene.BuiltinModelIDs()...)
 		}
 		firstPose := len(want)
-		want = append(want, "natural_stand@1", "hand_on_hip@1", "look_back@1", "walk_stride@1", "seated_relaxed@1", "fist_right@1")
+		want = append(want, creativescene.BuiltinPoseIDs()...)
 		lastPose := len(want)
 		if kind == "" {
 			for _, e := range creativescene.BuiltinHDRIs("") {
@@ -249,9 +249,22 @@ func TestAssistantReadsBuiltinPoseWithoutLibraryGrant(t *testing.T) {
 	consent := contextConsent(t, f, c.ID)
 	h := lookupHandler(t, f, c.ID, consent)
 	f.poseConsentClasses(consent, "text", "image_preview")
-	found, err := h.searchAssets(t.Context(), `{"source":"builtin","kind":"pose","query":"握拳","limit":1}`)
+	found, err := h.searchAssets(t.Context(), `{"source":"builtin","kind":"pose","query":"右手握拳","limit":1}`)
 	if err != nil || !strings.Contains(found, `"builtin_id":"fist_right@1"`) || !strings.Contains(found, `"has_fingers":true`) || !strings.Contains(found, `"total_count":1`) {
 		t.Fatalf("search without media_metadata: %s %v", found, err)
+	}
+	props, err := h.searchAssets(t.Context(), `{"source":"builtin","kind":"model","query":"武器 大剑","limit":5}`)
+	if err != nil || !strings.Contains(props, `"builtin_id":"cosplay_greatsword@1"`) {
+		t.Fatalf("builtin prop search: %s %v", props, err)
+	}
+	for id, field := range map[string]string{
+		"cosplay_greatsword@1":        `"id":"grip"`,
+		"pose_cosplay_breakthrough@1": `"label":"破阵前一刻"`,
+	} {
+		out, err := h.readAsset(t.Context(), `{"builtin_id":"`+id+`"}`)
+		if err != nil || !strings.Contains(out, field) || !strings.Contains(out, "image_revision_id") {
+			t.Fatalf("builtin %s: %v %.300s", id, err, out)
+		}
 	}
 	for _, tc := range []struct {
 		vision  bool

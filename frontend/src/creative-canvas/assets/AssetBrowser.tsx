@@ -83,6 +83,7 @@ export default function AssetBrowser({
   views = false,
   onCardDrag,
   onBuiltinPoses,
+  onBuiltinModels,
 }: {
   query: LibraryQuery
   catalog: LibraryCatalog | null
@@ -111,6 +112,7 @@ export default function AssetBrowser({
   /** 自定义卡片拖出的数据（抽屉拖进画布）。 */
   onCardDrag?: (asset: api.Asset, e: React.DragEvent) => void
   onBuiltinPoses?: () => void
+  onBuiltinModels?: () => void
 }) {
   const [dropping, setDropping] = useState(false)
   const groups = catalog?.groups ?? []
@@ -278,12 +280,19 @@ export default function AssetBrowser({
       <div className="al-filters">
         <SegmentedControl aria-label="类型" value={query.kind} onChange={selectKind} options={[
           {value: '', label: <>全部{total !== null && <small>{total}</small>}</>},
-          ...KINDS.filter(k => query.kind === k.key || (kinds?.[k.key] ?? 0) > 0 ||
-            (!drawer && (k.key === 'character' || k.key === 'pose' || k.key === 'hdri')))
+          ...KINDS.filter((k) =>
+            query.kind === k.key ||
+            (kinds?.[k.key] ?? 0) > 0 ||
+            (!drawer && ['character', 'pose', 'hdri'].includes(k.key)) ||
+            (k.key === 'model' && !!onBuiltinModels),
+          )
             .map(k => ({value: k.key,label: <>{k.label}{kinds && <small>{kinds[k.key]}</small>}</>})),
         ]}/>
         {query.kind === 'pose' && onBuiltinPoses && (
-          <PoseSourceSwitch builtin={false} onChange={onBuiltinPoses} />
+          <AssetSourceSwitch kind="pose" builtin={false} onChange={onBuiltinPoses} />
+        )}
+        {query.kind === 'model' && onBuiltinModels && (
+          <AssetSourceSwitch kind="model" builtin={false} onChange={onBuiltinModels} />
         )}
         {query.kind !== 'character' && query.kind !== 'pose' && query.kind !== 'layered_image' && query.kind !== 'hdri' && (
           <>
@@ -1080,9 +1089,13 @@ function CharacterFilters({ query, onQuery }: { query: LibraryQuery; onQuery: (n
   )
 }
 
-export function PoseSourceSwitch({ builtin, onChange }: { builtin: boolean; onChange: () => void }) {
+export function AssetSourceSwitch({ kind, builtin, onChange }: {
+  kind: 'pose' | 'model'
+  builtin: boolean
+  onChange: () => void
+}) {
   return (
-    <div className="al-seg" role="group" aria-label="姿态来源">
+    <div className="al-seg" role="group" aria-label={kind === 'pose' ? '姿态来源' : '模型来源'}>
       <button type="button" aria-pressed={!builtin} onClick={builtin ? onChange : undefined}>我的</button>
       <button type="button" aria-pressed={builtin} onClick={builtin ? undefined : onChange}>内置</button>
     </div>

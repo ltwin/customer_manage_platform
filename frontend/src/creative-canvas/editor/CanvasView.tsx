@@ -1,3 +1,4 @@
+import { useDocumentExtension } from './documentExtension.ts'
 import {
   memo,
   useCallback,
@@ -331,6 +332,7 @@ const Card = memo(function Card({ data, selected }: NodeProps<FlowNode>) {
       'core.scene',
       'core.layered_image',
     ].includes(n.metadata.type_key)
+  const extension = useDocumentExtension()
   return (
     <article
       className={`cc-node ${group ? 'cc-group-node' : media ? `cc-media-node cc-${kind}-node` : ['core.text', 'core.link'].includes(n.metadata.type_key) ? 'cc-text-node' : 'cc-link-node'} ${selected ? 'is-selected' : ''} ${phase ? 'is-generating' : ''} ${versionCount > 1 ? `has-versions ${versionCount > 2 ? 'is-stack-deep' : ''}` : ''}`}
@@ -521,6 +523,8 @@ const Card = memo(function Card({ data, selected }: NodeProps<FlowNode>) {
             ) : (
               <p>角色卡内容不可用</p>
             )
+          ) : extension && [extension.typeKey, 'core.scene'].includes(n.metadata.type_key) ? (
+            <extension.Card node={n} />
           ) : n.metadata.type_key === 'core.scene' ? (
             <SceneCard node={n} />
           ) : n.metadata.type_key === 'core.layered_image' ? (
@@ -927,7 +931,7 @@ export default function CanvasView({
   /** 节点树点击：把视口带到该节点（放得下只平移居中）；节点不在画布上时不动。 */
   revealRef?: MutableRefObject<((id: string) => void) | null>
   /** 场景导出跳转：平滑框选并聚焦到新生成的节点（单节点平移居中，多节点框住整组）。 */
-  focusNodesRef?: MutableRefObject<((ids: readonly string[]) => void) | null>
+  focusNodesRef?: MutableRefObject<((ids: readonly string[], fit?: boolean) => void) | null>
   onPreview: (id: string, revision?: string) => void
   onDraggingChange: (dragging: boolean) => void
   onActions: (actions: GraphAction[]) => void
@@ -1017,6 +1021,7 @@ export default function CanvasView({
       }
     >(),
   )
+  const extension = useDocumentExtension()
   const flow = useReactFlow<FlowNode>(),
     viewport = useViewport(),
     spaceHeld = useKeyPress('Space'),
@@ -1144,11 +1149,11 @@ export default function CanvasView({
   }, [revealRef, flow])
   useEffect(() => {
     if (!focusNodesRef) return
-    focusNodesRef.current = (ids) => {
+    focusNodesRef.current = (ids, fit = false) => {
       const stage = element.current?.getBoundingClientRect()
       if (!stage || !ids.length) return
       const all = callbacks.current.canvasNodes
-      if (ids.length === 1) {
+      if (!fit && ids.length === 1) {
         const rect = nodeRect(all, ids[0])
         if (!rect) return
         void flow.setViewport(
@@ -2720,6 +2725,8 @@ export default function CanvasView({
               setAddMenu(null)
               setContextMenu({ x: b ? b.left : toolbarX, y: b ? b.bottom + 6 : toolbarY + 40, nodeIDs: selection })
             })
+            const collect = extension?.collectSelection &&
+              tool('收录到策划', <Plus size={16} />, extension.collectSelection)
             if (!one) {
               const refs = selectionRoots(canvas.nodes, selection)
                 .map((id) => canvas.nodes.find((n) => n.id === id))
@@ -2730,7 +2737,8 @@ export default function CanvasView({
                 sep('s0'),
                 canGroup && tool('打组', <FolderPlus size={16} />, () => act([{ type: 'group_nodes', node_ids: selection }]), disabled || selectionReadOnly),
                 groups.length > 0 && tool('解组', <FolderMinus size={16} />, () => act(groups.map((id) => ({ type: 'ungroup_nodes' as const, node_id: id }))), disabled || selectionReadOnly),
-                refs.length > 1 && tool('合并为参考生成', <Sparkles size={16} />, () => derive(refs.map((n) => n.id), 'image')),
+                refs.some(n => ['core.text', 'core.image'].includes(n.metadata.type_key)) && collect,
+                !extension?.hideGeneration && refs.length > 1 && tool('合并为参考生成', <Sparkles size={16} />, () => derive(refs.map((n) => n.id), 'image')),
                 sep('s1'),
                 copy('复制'),
                 icon('删除', <Trash2 size={16} />, removeSelection, '删除 · ⌫', disabled || selectionReadOnly),
@@ -2759,7 +2767,8 @@ export default function CanvasView({
             if (type === 'core.text')
               return [
                 one.capabilities.actions.includes('edit') && tool('编辑', <Pencil size={16} />, () => onEdit(one.id)),
-                contentText(one.content?.payload) && tool('生成图片', <ImageIcon size={16} />, () => derive([one.id], 'image')),
+                one.content && collect,
+                !extension?.hideGeneration && contentText(one.content?.payload) && tool('生成图片', <ImageIcon size={16} />, () => derive([one.id], 'image')),
                 sep('s0'),
                 more,
               ]
@@ -2773,7 +2782,8 @@ export default function CanvasView({
             const edit = type === 'core.image' ? editGate(one) : { hidden: true as const }
             if (media && one.content)
               return [
-                type === 'core.image' && tool('生成视频', <Film size={16} />, () => derive([one.id], 'video')),
+                type === 'core.image' && collect,
+                !extension?.hideGeneration && type === 'core.image' && tool('生成视频', <Film size={16} />, () => derive([one.id], 'video')),
                 !edit.hidden && (
                   <button
                     key="image-edit"
@@ -2805,6 +2815,8 @@ export default function CanvasView({
             // 链接、文档等：主要动作 + 更多；链接/音频的完整工具条由 V6-009/010 交付。
             return [
               type === 'internal.document' && icon('最大化文档', <Maximize2 size={16} />, () => onEdit(one.id)),
+              extension && type === extension.typeKey && tool('查看策划', <Maximize2 size={16} />, () => onEdit(one.id)),
+              type === 'core.scene' && collect,
               type === 'core.scene' && icon('打开场景', <Maximize2 size={16} />, () => onEdit(one.id), '打开场景', !one.data.document_id),
               type === 'core.layered_image' && icon('打开图像编辑器', <Maximize2 size={16} />, () => onEdit(one.id), '打开图像编辑器', !one.data.document_id),
               type === 'core.layered_image' && one.capabilities.actions.includes('save_to_library') &&

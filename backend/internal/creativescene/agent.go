@@ -450,6 +450,7 @@ type ShotView struct {
 // ObjectView is one object as the assistant reads it. A brief listing carries
 // only the id, name, kind, parent and position.
 type ObjectView struct {
+	BoneLinks     []BoneLink              `json:"bone_links,omitempty"`
 	ID            string                  `json:"id"`
 	Name          string                  `json:"name"`
 	Kind          string                  `json:"kind"`
@@ -645,7 +646,7 @@ func placedModelsInTx(ctx context.Context, tx store.TxAccountScope, ids []string
 // objectView is an object in detail; shadows are the scene's shadowStates and
 // world is the full-scene hierarchy evaluated at the read frame.
 func objectView(o Object, models map[string]placedModel, shadows map[string]string, world *lookAtScene) ObjectView {
-	v := ObjectView{ID: o.ID, Name: o.Name, Kind: o.Kind, ParentID: o.ParentID, MaterialSlots: o.MaterialSlots, Camera: o.Camera, Volume: o.Volume, Pose: o.Pose}
+	v := ObjectView{ID: o.ID, Name: o.Name, Kind: o.Kind, ParentID: o.ParentID, BoneLinks: o.BoneLinks, MaterialSlots: o.MaterialSlots, Camera: o.Camera, Volume: o.Volume, Pose: o.Pose}
 	if o.Light != nil {
 		v.Light = &LightView{Light: *o.Light, Shadow: shadows[o.ID]}
 	}

@@ -1,6 +1,7 @@
 import { createElement } from 'react'
 import { createRoot, extend } from '@react-three/fiber'
 import * as THREE from 'three'
+import { bindings } from '../rig/attachmentRuntime.ts'
 import { readScene, type EvaluatedScene, type SceneDocument } from '../api.ts'
 import type { SceneModel } from '../models/cache.ts'
 import { DEFAULT_EXPORT_REFLECT_MODE, drawnFrames, effectiveEngine, engineOf, PROBE_WARMUP, softShadowsIn, traceWaitMs, type ImageType, type Use } from '../render/engines.ts'
@@ -111,6 +112,7 @@ export async function renderView(documentID: string, request: RenderRequest, rea
   const shot = request.marker_id ? doc.scene.timeline?.markers.find((m) => m.id === request.marker_id) : undefined
   if (request.marker_id && !shot) return { ok: false, message: `分镜 ${request.marker_id} 已不存在` }
   if (shot && !shot.camera_object_id) return { ok: false, message: '这个分镜没有绑定摄像机' }
+  if(bindings?.prepare&&doc.scene.objects.some(o=>o.bone_links?.length)) await bindings.prepare(doc.models??{})
   const scene = evaluateAt(doc.scene, shot?.frame ?? request.frame ?? 0)
   // Loaded first: a preset frames a posed model by its posed bounds, which need it loaded.
   await loadModels(scene, doc.models)

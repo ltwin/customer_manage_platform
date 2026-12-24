@@ -174,6 +174,9 @@ func unitView(ctx context.Context, tx store.ReadTxAccountScope, s Scene, units [
 			listed = append(listed, o)
 		} else {
 			add(id, map[string]any{"name": o.Name, "transform": o.Transform, "visible": o.Visible, "locked": o.Locked})
+			if len(o.BoneLinks) > 0 {
+				add(id, map[string]any{"bone_links": o.BoneLinks})
+			}
 		}
 		// animation holds the channels of the listed units, both when both are.
 		anim, _ := fields[id]["animation"].(map[string]Channel)

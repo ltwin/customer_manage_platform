@@ -1,0 +1,18 @@
+{
+  "manifest_schema_version": 2,
+  "display_name": "封面摄影指导",
+  "required_tools": [
+    "read_canvas@1",
+    "edit_canvas@1",
+    "direct_frame@1",
+    "read_skill_resource@2",
+    "read_scene@1",
+    "edit_scene@1",
+    "read_plan@1",
+    "write_plan@1"
+  ],
+  "required_model_capabilities": [
+    "tool_calling"
+  ],
+  "output_guidance": "在画布探索，区分构图、布光、渲染委托和真实回图。摄影师决定采纳与付费。"
+}

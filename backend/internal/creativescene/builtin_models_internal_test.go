@@ -101,7 +101,7 @@ func TestBuiltinModelCatalog(t *testing.T) {
 		"body_female@1": "05b627e303819ceb635ead835a31dfd8d5d030aa8394cee79bfd0e93a034732d.glb",
 		"body_male@1":   "406b455290b5efa5d8b0410f17376555691adf39c9fc2fae27e9d3002ba4260e.glb",
 	}
-	if len(builtinModels.list) != len(shipped) {
+	if len(builtinModels.list) != len(shipped)+23 {
 		t.Fatalf("%d built-in models", len(builtinModels.list))
 	}
 	for id, glb := range shipped {
@@ -113,6 +113,48 @@ func TestBuiltinModelCatalog(t *testing.T) {
 			if tm, ok := texturedMaterial(v.Preset); !ok || tm.listed() {
 				t.Errorf("%s %s: %s is not an unlisted textured material", id, slot, v.Preset)
 			}
+		}
+	}
+}
+
+func TestBuiltinRehearsalModels(t *testing.T) {
+	store, err := immutablefs.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := NewBuiltinModels(store)
+	read := func(_ context.Context, f BuiltinModelFile) ([]byte, error) {
+		if !strings.HasPrefix(f.Model, "body_") {
+			t.Fatalf("missing embedded GLB: %s", f.Model)
+		}
+		return nil, errors.New("external body intentionally absent")
+	}
+	// Exercise the same digest, manifest and GLB validation as a real import.
+	result := b.Import(t.Context(), read)
+	if result.Imported != 23 || len(result.Failed) != 2 {
+		t.Fatalf("import: %+v", result)
+	}
+	if again := b.Import(t.Context(), read); again.Skipped != 23 || again.Imported != 0 {
+		t.Fatalf("repeat import: %+v", again)
+	}
+	for category, count := range map[string]int{"weapon": 13, "handheld": 6, "support": 4} {
+		entries := FindBuiltinModels(category)
+		if len(entries) != count {
+			t.Fatalf("%s: %d", category, len(entries))
+		}
+		for _, entry := range entries {
+			m := builtinModels.byID[entry.ID]
+			if m.Category != category || entry.Humanoid || m.Manifest.Skeleton != nil || len(m.Materials) != len(m.Manifest.Slots) || m.Mount != "floor" || m.Source.Site != "platform" {
+				t.Fatalf("invalid static model: %s", entry.ID)
+			}
+			if len(m.Manifest.Anchors) < 2 {
+				t.Fatalf("no contact anchors: %s", entry.ID)
+			}
+			rc, n, err := b.Open(t.Context(), m.GLB.Name)
+			if err != nil || n != m.GLB.Bytes {
+				t.Fatalf("%s: %d, %v", entry.ID, n, err)
+			}
+			_ = rc.Close()
 		}
 	}
 }

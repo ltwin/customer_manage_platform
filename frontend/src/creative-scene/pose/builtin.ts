@@ -29,7 +29,7 @@ export function filterBuiltinPoses(q: string, category = ''): BuiltinPose[] {
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
   return builtinPoses.filter((pose) => {
     if (category && category !== pose.category) return false
-    const text = [pose.label, pose.category, categoryLabels.get(pose.category), ...(pose.tags ?? [])].join('\n').toLowerCase()
+    const text = [pose.label, pose.category, categoryLabels.get(pose.category), ...(pose.tags ?? []), pose.source.note].join('\n').toLowerCase()
     return words.every((word) => text.includes(word))
   })
 }

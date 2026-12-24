@@ -1,0 +1,407 @@
+//go:build shootdemo
+
+package creativeagent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/cloudwego/eino/components/tool"
+	"github.com/cloudwego/eino/schema"
+	"github.com/google/uuid"
+	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
+	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
+)
+
+const shootKey = "photo.shoot_plan"
+
+// This experiment uses one optimistic body unit. The regular document command
+// owns its history, retention, account boundary, revision and SSE invalidation.
+type shootDoc struct{ creativedocument.Type }
+
+func (shootDoc) Key() string         { return shootKey }
+func (shootDoc) NodeTypeKey() string { return shootKey }
+func (shootDoc) Creatable() bool     { return true }
+
+type shootShot struct {
+	Still     string `json:"still,omitempty"`
+	Guide     string `json:"guide,omitempty"`
+	Anchor    string `json:"anchor,omitempty"`
+	Reference string `json:"reference,omitempty"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Method    string `json:"method"`
+	Cue       string `json:"cue"`
+	Frame     string `json:"framing"`
+	Light     string `json:"light"`
+	Need      string `json:"need"`
+	Time      string `json:"time"`
+	Scene     string `json:"scene"`
+	Marker    string `json:"marker"`
+	Follow    bool   `json:"follow"`
+	Adopted   string `json:"adopted"`
+	Done      bool   `json:"done"`
+	Extra     bool   `json:"extra"`
+	Protected bool   `json:"protected"`
+}
+
+// References carry only a revision ID or an index into the bundled contact
+// sheet. Image bytes stay in the existing library, outside the plan and prompts.
+type shootReference struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	Note   string `json:"note"`
+	Source string `json:"source"`
+}
+type shootBoard struct {
+	Refs     []shootReference `json:"refs"`
+	Category string           `json:"category"`
+	Location string           `json:"location"`
+	Day      string           `json:"day"`
+	Start    string           `json:"start"`
+	Minutes  string           `json:"minutes"`
+	Target   string           `json:"target"`
+	Checked  []string         `json:"checked"`
+}
+type shootPlan struct {
+	Board     *shootBoard `json:"board,omitempty"`
+	Story     string      `json:"story"`
+	Character string      `json:"character"`
+	Place     string      `json:"place"`
+	Limits    string      `json:"limits"`
+	Prep      string      `json:"prep"`
+	Shots     []shootShot `json:"shots"`
+	Order     []string    `json:"order"`
+}
+
+func (shootDoc) Empty(_ context.Context, _ store.TxAccountScope, _ string, _ json.RawMessage) (creativedocument.Snapshot, error) {
+	b, _ := json.Marshal(shootPlan{Shots: []shootShot{}, Order: []string{}})
+	text := string(b)
+	return creativedocument.Snapshot{Payload: creativecontent.Payload{Body: &text}}, nil
+}
+func parseShoot(text string) (shootPlan, error) {
+	var p shootPlan
+	if json.Unmarshal([]byte(text), &p) != nil || p.Shots == nil || p.Order == nil || len(p.Shots) != len(p.Order) {
+		return p, creativeops.Explain(creativeops.ErrValidation, "镜头与现场顺序不匹配")
+	}
+	refs := map[string]bool{}
+	if b := p.Board; b != nil {
+		if b.Refs == nil || b.Checked == nil {
+			return p, creativeops.ErrValidation
+		}
+		for _, r := range b.Refs {
+			if r.ID == "" || refs[r.ID] || r.Source == "" || len(r.Source) > 128 {
+				return p, creativeops.Explain(creativeops.ErrValidation, "参考图标识无效或重复")
+			}
+			refs[r.ID] = true
+		}
+	}
+	ids := map[string]bool{}
+	for _, s := range p.Shots {
+		if s.Reference != "" && !refs[s.Reference] {
+			return p, creativeops.Explain(creativeops.ErrValidation, "镜头使用的参考图已移除")
+		}
+		if s.ID == "" || ids[s.ID] || strings.TrimSpace(s.Name) == "" || ((s.Scene == "") != (s.Marker == "")) {
+			return p, creativeops.Explain(creativeops.ErrValidation, "请检查镜头身份、名称和分镜来源")
+		}
+		if s.Adopted != "" {
+			rev, err := strconv.ParseInt(s.Adopted, 10, 64)
+			if err != nil || rev < 1 || s.Scene == "" {
+				return p, creativeops.ErrValidation
+			}
+		}
+		ids[s.ID] = true
+	}
+	for _, k := range p.Order {
+		if !ids[k] {
+			return p, creativeops.ErrValidation
+		}
+		delete(ids, k)
+	}
+	return p, nil
+}
+func (d shootDoc) Apply(ctx context.Context, tx store.TxAccountScope, c creativedocument.Current, a creativedocument.Actor, r creativedocument.Retain, ops []json.RawMessage) (creativedocument.Snapshot, creativedocument.Changes, error) {
+	snap, ch, err := d.Type.Apply(ctx, tx, c, a, r, ops)
+	if err != nil {
+		return snap, ch, err
+	}
+	p, err := parseShoot(*snap.Payload.Body)
+	if err != nil {
+		return snap, ch, err
+	}
+	original, err := parseShoot(*c.Content.Payload.Body)
+	if err != nil {
+		return snap, ch, err
+	}
+	before := map[string]shootShot{}
+	for _, s := range original.Shots {
+		before[s.ID] = s
+	}
+	markers := map[[2]string]map[string]bool{}
+	// Resolve new bindings inside this account. An unchanged link to a removed
+	// scene must not block later edits to the rest of the document.
+	for _, s := range p.Shots {
+		old := before[s.ID]
+		if s.Still != "" && s.Still != old.Still {
+			image, err := creativecontent.RequireUsable(ctx, tx, s.Still, "display")
+			if err != nil {
+				return snap, ch, err
+			}
+			if image.Kind != "image" {
+				return snap, ch, creativeops.Explain(creativeops.ErrValidation, "采用图必须为图片")
+			}
+		}
+		if s.Scene == "" || s.Scene == old.Scene && s.Marker == old.Marker && s.Adopted == old.Adopted {
+			continue
+		}
+		k := [2]string{s.Scene, s.Adopted}
+		if markers[k] == nil {
+			markers[k], err = reviewedMarkers(ctx, tx, s)
+			if err != nil {
+				return snap, ch, err
+			}
+		}
+		if !markers[k][s.Marker] {
+			return snap, ch, creativeops.Explain(creativeops.ErrValidation, "来源分镜不存在，请重新选取")
+		}
+	}
+	return snap, ch, nil
+}
+
+// A group of photos normally shares one scene revision. Resolve it once.
+func reviewedMarkers(ctx context.Context, tx store.TxAccountScope, s shootShot) (map[string]bool, error) {
+	var err error
+	var src creativedocument.Current
+	if s.Adopted == "" {
+		src, err = creativedocument.ReadCurrentInTx(ctx, tx, s.Scene, "scene")
+	} else {
+		rev, _ := strconv.ParseInt(s.Adopted, 10, 64)
+		src, err = creativedocument.ReadAtInTx(ctx, tx, s.Scene, "scene", rev)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var scene struct {
+		Timeline struct {
+			Markers []struct {
+				ID string `json:"id"`
+			} `json:"markers"`
+		} `json:"timeline"`
+	}
+	if err = json.Unmarshal(src.Content.Payload.Scene, &scene); err != nil {
+		return nil, err
+	}
+
+	ids := make(map[string]bool, len(scene.Timeline.Markers))
+	for _, m := range scene.Timeline.Markers {
+		ids[m.ID] = true
+	}
+	return ids, nil
+}
+
+func (shootDoc) Summary(_ context.Context, _ store.ReadTxAccountScope, c creativedocument.Current) (json.RawMessage, error) {
+	p, err := parseShoot(*c.Content.Payload.Body)
+	if err != nil {
+		return nil, err
+	}
+	accepted := 0
+	for _, s := range p.Shots {
+		if s.Adopted != "" {
+			accepted++
+		}
+	}
+	return json.Marshal(map[string]any{"shots": len(p.Shots), "accepted": accepted})
+}
+func (shootDoc) View(_ context.Context, _ store.ReadTxAccountScope, c creativedocument.Current, _ []string) (json.RawMessage, error) {
+	p, err := parseShoot(*c.Content.Payload.Body)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{"plan": p})
+}
+func init() {
+	plain, ok := creativedocument.Lookup(creativedocument.InternalTypeKey)
+	if !ok {
+		panic("shootdemo requires text documents")
+	}
+	creativedocument.Register(shootDoc{plain})
+	extensionDocumentKeys = map[string]bool{shootKey: true, "core.scene": true}
+	for i, name := range []string{"read_plan", "write_plan"} {
+		write := i == 1
+		entry := ToolEntry{Key: name, Version: 1, DisplayName: "读取拍摄策划", EffectClass: "read_only"}
+		if write {
+			entry.DisplayName = "修改拍摄策划"
+			entry.EffectClass = "write"
+			entry.MaxImpact = 1
+		}
+		extensionTools = append(extensionTools, agentToolDefinition{entry: entry, bind: func(h *runtimeHandler) tool.InvokableTool { return &shootTool{h, write} }, resources: func(string, map[string][]string, bool) []resource { return wholeRun() }})
+	}
+}
+
+type shootTool struct {
+	h     *runtimeHandler
+	write bool
+}
+
+func (t *shootTool) Info(context.Context) (*schema.ToolInfo, error) {
+	fields := map[string]*schema.ParameterInfo{"document_id": {Type: schema.String, Required: true, Desc: "拍摄策划文档 ID，不是场景或节点 ID"}}
+	name, desc := "read_plan", "读取当前拍摄策划和写入所需的版本号，含创意板拍摄安排、参考标签和说明、镜头来源分镜、采用版本和保护状态。参考图只给标识和批注，未查看图片不能声称看过。"
+	if t.write {
+		name, desc = "write_plan", "局部更新创作者的拍摄策划。先 read_plan。一次提交只改显式字段，受保护镜头不可写。修改 3D 必须另用场景工具。"
+		fields["based_on_revision"] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: "read_plan 返回的 revision"}
+		fields["patch_json"] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: `JSON 对象字符串。可选字符串 story, character, place, limits, prep；shots 是修改数组，每项用 id 指已有镜头或省略 id 新建，可写字符串 name, cue, light, framing, method, need, time, scene 和 marker。新建必须有 name。仅新建且受托正式收录时，传字符串 adopted 固定来源场景修订号，必须同时提供 scene, marker。仅此时可附可用已选图片修订 still。scene 与 marker 同时提供。镜头示例 {"shots":[{"id":"已有ID","cue":"灯提到肩头"}]}。省略项保留。`}
+	}
+	return &schema.ToolInfo{Name: name, Desc: desc, ParamsOneOf: schema.NewParamsOneOfByParams(fields)}, nil
+}
+func assignShoot(to *string, val *string) {
+	if val != nil {
+		*to = *val
+	}
+}
+
+type shotPatch struct {
+	ID                                                                           string
+	Name, Cue, Framing, Light, Method, Need, Time, Scene, Marker, Adopted, Still *string
+}
+
+func patchShoot(p *shootPlan, raw string) error {
+	var patch struct {
+		Story, Character, Place, Limits, Prep *string
+		Shots                                 []shotPatch
+	}
+	if err := strictArguments(raw, &patch); err != nil {
+		return err
+	}
+	assignShoot(&p.Story, patch.Story)
+	assignShoot(&p.Character, patch.Character)
+	assignShoot(&p.Place, patch.Place)
+	assignShoot(&p.Limits, patch.Limits)
+	if patch.Prep != nil && *patch.Prep != p.Prep && p.Board != nil {
+		keep := []string{}
+		for _, val := range p.Board.Checked {
+			if strings.Contains(*patch.Prep, val) {
+				keep = append(keep, val)
+			}
+		}
+		p.Board.Checked = keep
+	}
+	assignShoot(&p.Prep, patch.Prep)
+	for _, x := range patch.Shots {
+		if err := patchShot(p, x); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func patchShot(p *shootPlan, x shotPatch) error {
+	var s *shootShot
+	if x.Still != nil && (x.ID != "" || x.Adopted == nil || *x.Still == "") {
+		return refuseTool("只能在新建收录镜头时关联选定的成图修订")
+	}
+	if x.Adopted != nil && (x.ID != "" || x.Scene == nil || x.Marker == nil || *x.Adopted == "") {
+		return refuseTool("仅在新建镜头时可固定指定来源，不能覆盖已有采用稿")
+	}
+	if x.ID == "" {
+		id := uuid.NewString()
+		p.Shots = append(p.Shots, shootShot{ID: id, Method: "待定", Follow: true})
+		p.Order = append(p.Order, id)
+		s = &p.Shots[len(p.Shots)-1]
+	} else {
+		for i := range p.Shots {
+			if p.Shots[i].ID == x.ID {
+				s = &p.Shots[i]
+				break
+			}
+		}
+	}
+	if s == nil || s.Protected {
+		return refuseTool("镜头不存在或已被创作者锁定，请重新读取策划")
+	}
+	assignShoot(&s.Adopted, x.Adopted)
+	assignShoot(&s.Still, x.Still)
+	assignShoot(&s.Name, x.Name)
+	assignShoot(&s.Cue, x.Cue)
+	assignShoot(&s.Frame, x.Framing)
+	assignShoot(&s.Light, x.Light)
+	assignShoot(&s.Method, x.Method)
+	assignShoot(&s.Need, x.Need)
+	assignShoot(&s.Time, x.Time)
+	if x.Scene != nil || x.Marker != nil {
+		if x.Scene == nil || x.Marker == nil {
+			return refuseTool("需要同时提供场景和分镜")
+		}
+		if x.ID != "" && s.Adopted != "" && (*x.Scene != s.Scene || *x.Marker != s.Marker) {
+			return refuseTool("不能替换已采用的来源，备选保留在场景中")
+		}
+		s.Scene = *x.Scene
+		s.Marker = *x.Marker
+	}
+	return nil
+}
+func (t *shootTool) InvokableRun(ctx context.Context, raw string, _ ...tool.Option) (string, error) {
+	var args struct {
+		ID    string      `json:"document_id"`
+		Base  revisionArg `json:"based_on_revision"`
+		Patch string      `json:"patch_json"`
+	}
+	if err := strictArguments(raw, &args); err != nil {
+		return "", err
+	}
+	h := t.h
+	run := func(ctx context.Context, tx store.TxAccountScope) (any, error) {
+		consent, err := effectiveConsentInTx(ctx, tx, h.held.ConsentID)
+		if err != nil {
+			return nil, err
+		}
+		if !consentHas(consent, "text") || !consentHas(consent, "canvas_metadata") {
+			return nil, ErrEgressRequired
+		}
+		c, err := creativedocument.ReadCurrentInTx(ctx, tx, args.ID, shootKey)
+		if err != nil {
+			return nil, err
+		}
+		p, err := parseShoot(*c.Content.Payload.Body)
+		if err != nil {
+			return nil, err
+		}
+		if !t.write {
+			return map[string]any{"revision": fmt.Sprint(c.Revision), "plan": p}, nil
+		}
+		if int64(args.Base) != c.Revision {
+			return nil, refuseTool("策划已更新，重新读后只改委托的部分")
+		}
+		if err = patchShoot(&p, args.Patch); err != nil {
+			return nil, err
+		}
+		b, err := json.Marshal(p)
+		if err != nil {
+			return nil, err
+		}
+		payload, err := json.Marshal(map[string]any{"document_id": args.ID, "expected": map[string]string{"body": fmt.Sprint(c.UnitRevs["body"])}, "operations": []any{map[string]string{"op": "set_body", "text": string(b)}}})
+		if err != nil {
+			return nil, err
+		}
+		return creativedocument.CommandInTx(ctx, tx, creativedocument.Actor{Kind: "agent", RunID: &h.held.RunID}, payload)
+	}
+	var out any
+	var err error
+	if t.write {
+		step := toolStepFrom(ctx)
+		if step == "" {
+			return "", ErrRunState
+		}
+		out, err = h.sceneWrite(ctx, "shootdemo.plan", step, raw, run)
+	} else {
+		err = h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error { var e error; out, e = run(ctx, tx); return e })
+	}
+	if err != nil {
+		return "", sceneRefusal(err)
+	}
+	encoded, err := json.Marshal(out)
+	return string(encoded), err
+}

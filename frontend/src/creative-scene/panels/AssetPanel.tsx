@@ -575,7 +575,7 @@ export function AssetPanel({
               <small>
                 内置模型 · {builtinModelCategories[builtinModelPick.category] ?? builtinModelPick.category} · {builtinModelPick.source.author}，{builtinModelPick.source.license}
               </small>
-              <small>带骨骼，放入后带上它自己的材质</small>
+              <small>{builtinModelPick.rig ? '带骨骼，放入后带上它自己的材质' : builtinModelPick.category === 'support' ? '静态模型，带底面与支撑点' : '静态模型，带握点与可握范围'}</small>
               <span className="cc-scene-assets-actions">
                 <button type="button" className="btn btn-primary" disabled={readOnly} onClick={() => onPlaceBuiltinModel(builtinModelPick)}>
                   放入场景
@@ -583,7 +583,7 @@ export function AssetPanel({
               </span>
             </>
           ) : (
-            <small>{readOnly ? '当前不能编辑场景' : '平台提供的素体，双击放到视图中心，或拖到想放的位置'}</small>
+            <small>{readOnly ? '当前不能编辑场景' : '双击放到视图中心，或将素体、武器和道具拖入场景'}</small>
           )
         ) : builtinView ? (
           builtinPick ? (

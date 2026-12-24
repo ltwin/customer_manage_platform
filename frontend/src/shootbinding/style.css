@@ -1,0 +1,633 @@
+.gr-ui {
+  --gr-ink: var(--pr-text, #f0f4f4);
+  --gr-sub: var(--pr-dim, #b4c0c1);
+  --gr-stroke: var(--pr-border, #4b5358);
+  --gr-card: var(--pr-alt, #303538);
+  --gr-hi: var(--pr-green, #9ae4c3);
+  --gr-on: var(--pr-active, #27443b);
+  color: var(--gr-ink);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.gr-ui p {
+  color: var(--gr-sub);
+  font-size: 12px;
+  margin: 8px 0 0;
+  line-height: 1.65;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.gr-ui .gr-alert,
+.gr-ui .miss,
+.gr-miss {
+  color: #ffc48b;
+}
+.gr-head,
+.gr-ways,
+.gr-handbar,
+.gr-actions,
+.gr-reports,
+.gr-nudge,
+.gr-ui .gr-current,
+.gr-ui .gr-head.gr-full {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.gr-head,
+.gr-ui .gr-head.gr-full {
+  justify-content: space-between;
+  min-height: 23px;
+  margin-bottom: 10px;
+}
+.gr-ui .gr-head.gr-full {
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  text-align: left;
+  justify-content: start;
+}
+.gr-ui .gr-head.gr-full svg:last-child {
+  margin-left: auto;
+}
+.gr-ui .gr-head.gr-full[aria-expanded='true'] svg:last-child {
+  transform: rotate(45deg);
+}
+.gr-ui .gr-text {
+  display: inline-flex;
+  align-items: center;
+  background: none;
+  color: var(--gr-hi);
+  font-size: 12px;
+  border: 0;
+  padding: 3px;
+}
+.gr-ui .gr-text svg,
+.gr-ui .gr-nudge svg {
+  width: 14px;
+  height: 14px;
+}
+.gr-ways {
+  padding: 3px;
+  gap: 2px;
+  border-radius: 8px;
+  background: var(--pr-base, #1c2022);
+}
+.gr-ui .gr-ways button,
+.gr-ui .gr-handbar button,
+.gr-ui .gr-actions button,
+.gr-nudge button,
+.gr-ui button.gr-current {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  min-width: 0;
+  flex: 1;
+  background: var(--gr-card);
+  border: 1px solid var(--gr-stroke);
+  font-size: 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--gr-ink);
+  transition:
+    color 0.16s,
+    background-color 0.16s;
+}
+.gr-ui .gr-ways button {
+  background: transparent;
+  border-color: transparent;
+  color: var(--gr-sub);
+}
+.gr-ui .gr-ways button[aria-pressed='true'],
+.gr-ui .gr-handbar button[aria-pressed='true'],
+.gr-ui .gr-actions button[aria-pressed='true'] {
+  background: var(--gr-on);
+  color: var(--gr-hi);
+  border-color: color-mix(in srgb, var(--gr-hi), transparent 75%);
+}
+.gr-ui button:not(:disabled):hover {
+  border-color: var(--gr-hi);
+  color: var(--gr-hi);
+}
+.gr-handbar button small {
+  font-size: 11px;
+  color: inherit;
+  opacity: 0.84;
+  margin-left: auto;
+}
+.gr-ui .gr-handbar button {
+  padding: 5px 10px;
+}
+.gr-ui .gr-handbar button span {
+  font-weight: 580;
+}
+.gr-ui button.gr-current {
+  width: 100%;
+  padding: 6px 11px 6px 6px;
+  margin: 10px 0;
+  border-color: transparent;
+  gap: 10px;
+  color: var(--gr-sub);
+}
+.gr-current img,
+.gr-native-img {
+  width: 46px;
+  height: 46px;
+  border-radius: 5px;
+  object-fit: cover;
+}
+.gr-current > span {
+  display: flex;
+  align-items: start;
+  flex-direction: column;
+  margin-right: auto;
+  gap: 3px;
+}
+.gr-current > span b {
+  font-size: 14px;
+  font-weight: 540;
+  color: var(--gr-ink);
+}
+.gr-actions,
+.gr-reports {
+  margin-top: 10px;
+}
+.gr-reports {
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.gr-reports > div {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--gr-hi);
+}
+.gr-reports i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.gr-reports strong {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.gr-reports > div.miss {
+  color: #ffa970;
+}
+.gr-nudge,
+.gr-range {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 12px;
+  min-height: 33px;
+  color: var(--gr-sub);
+}
+.gr-nudge {
+  margin: 5px 0 8px;
+}
+.gr-nudge > span,
+.gr-range > span {
+  min-width: 55px;
+}
+.gr-range input[type='range'] {
+  margin: 0;
+  cursor: ew-resize;
+  accent-color: var(--gr-hi);
+  flex: 1;
+  min-width: 34px;
+  height: 16px;
+}
+.gr-range output {
+  min-width: 53px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--gr-ink);
+}
+.gr-ui select {
+  padding: 5px 7px;
+  border: 1px solid var(--gr-stroke);
+  background: var(--gr-card);
+  color: var(--gr-ink);
+  font: inherit;
+  min-height: 32px;
+  width: 100%;
+  border-radius: 6px;
+}
+.gr-ui .gr-head.gr-full + select {
+  margin-top: 11px;
+}
+.gr-choose {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px 0 10px;
+  max-height: 278px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.gr-ui .gr-choose button {
+  background: var(--gr-card);
+  padding: 4px;
+  display: flex;
+  gap: 4px;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid transparent;
+}
+.gr-ui .gr-choose button[aria-pressed='true'] {
+  border-color: var(--gr-hi);
+}
+.gr-choose img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 5px;
+}
+.gr-choose span {
+  font-size: 12px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gr-ui .gr-ways svg,
+.gr-ui .gr-actions svg {
+  height: 15px;
+  width: 15px;
+}
+.gr-points {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  z-index: 1;
+  filter: drop-shadow(0 1px 1px #1727276e);
+  overflow: visible;
+}
+.gr-desk .pr-target {
+  z-index: 2;
+}
+@media (min-width: 1100px) {
+  .gr-desk .pr-inspector {
+    width: clamp(320px, 24%, 386px);
+  }
+  .gr-desk .pr-library {
+    width: clamp(275px, 21%, 357px);
+  }
+}
+@media (max-width: 1120px) {
+  .gr-desk .pr-hints > span:not(.pr-grow) {
+    display: none;
+  }
+}
+@media (max-width: 455px) {
+  .gr-desk .pr-hints {
+    gap: 4px;
+  }
+  .gr-desk .pr-hints > button {
+    font-size: 12px;
+    padding: 3px 6px;
+  }
+  .gr-desk .pr-hints > button:not(.pr-icon) > svg {
+    display: none;
+  }
+  .gr-ui .gr-ways button {
+    padding: 3px 6px;
+  }
+}
+
+.gr-native {
+  position: fixed;
+  z-index: 104;
+  right: 14px;
+  top: 57px;
+  width: min(305px, calc(100vw - 28px));
+  max-height: calc(100dvh - 116px);
+  box-sizing: border-box;
+  border-radius: 12px;
+  border: 1px solid #4b5358;
+  padding: 14px;
+  background: #212628;
+  box-shadow: 0 12px 42px #0006;
+  overflow: auto;
+  scrollbar-width: thin;
+  color-scheme: dark;
+}
+.gr-native svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.gr-native small {
+  color: var(--gr-sub);
+  margin-left: auto;
+  font-size: 12px;
+}
+.gr-native h3,
+.gr-native label:not(.gr-range),
+.gr-native nav,
+.gr-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 450;
+  margin: 0;
+}
+.gr-native h3 {
+  font-size: 14px;
+  font-weight: 550;
+}
+.gr-native fieldset {
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+  margin: 0;
+}
+.gr-native label:not(.gr-range) {
+  font-size: 12px;
+  color: var(--gr-sub);
+  white-space: nowrap;
+  margin: 8px 0;
+}
+.gr-native button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid transparent;
+  color: inherit;
+  min-height: 27px;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 12px;
+}
+.gr-native button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.gr-native nav {
+  gap: 4px;
+  overflow: auto;
+  padding: 5px 0;
+  scrollbar-width: thin;
+}
+.gr-native nav button {
+  border-color: var(--gr-stroke);
+  min-width: 38px;
+}
+.gr-native nav button[aria-pressed='true'] {
+  background: var(--gr-on);
+  color: var(--gr-hi);
+}
+.gr-native label .cc-darkroom-select,
+.gr-select label {
+  flex: 1;
+  min-width: 0;
+}
+.gr-native .gr-desc {
+  margin-top: 14px;
+  font-weight: 500;
+}
+.gr-native .gr-nudge {
+  margin-top: 10px;
+}
+.gr-native .gr-actions button {
+  padding: 4px;
+}
+.gr-native details {
+  margin: 13px 0 7px;
+  border-top: 1px solid var(--gr-stroke);
+  padding-top: 10px;
+}
+.gr-native summary {
+  cursor: pointer;
+  font-size: 13px;
+}
+.gr-native .gr-check {
+  gap: 4px;
+  margin-bottom: 2px;
+}
+.gr-native .gr-check input {
+  accent-color: var(--gr-hi);
+}
+.gr-native .gr-xyz {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.gr-native .gr-xyz label {
+  flex-direction: column;
+  align-items: start;
+  gap: 3px;
+}
+.gr-xyz input {
+  border: 1px solid var(--gr-stroke);
+  background: var(--gr-card);
+  min-width: 0;
+  border-radius: 5px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px;
+  color: var(--gr-ink);
+}
+.gr-entry[aria-pressed='true'] {
+  color: #9ae4c3;
+}
+@media (max-width: 1000px) {
+  .gr-entry span {
+    display: none;
+  }
+}
+
+.gr-strip,
+.gr-rail,
+.gr-strip .gr-invite,
+.gr-order,
+.gr-desk .gr-strip button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.gr-strip {
+  flex: none;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 14px;
+  box-sizing: border-box;
+  background: var(--pr-base);
+  border-top: 1px solid var(--pr-line);
+  font-size: 12px;
+}
+.gr-strip .gr-invite {
+  color: var(--pr-dim);
+  margin-right: auto;
+}
+.gr-strip svg {
+  width: 15px;
+  height: 15px;
+}
+.gr-desk .gr-strip button {
+  flex-shrink: 0;
+  border-radius: 7px;
+  font-size: 12px;
+  padding: 5px 8px;
+  min-height: 30px;
+  white-space: nowrap;
+}
+.gr-desk .gr-strip .gr-draft {
+  flex-direction: column;
+  gap: 2px;
+}
+.gr-order,
+.gr-rail {
+  gap: 4px;
+}
+.gr-rail {
+  min-width: 0;
+  flex: 1;
+  overflow: auto;
+  scrollbar-width: thin;
+  padding-bottom: 1px;
+}
+.gr-desk .gr-strip .gr-shot {
+  background: var(--pr-alt);
+  border: 1px solid var(--pr-line);
+  padding: 3px 6px 3px 3px;
+}
+.gr-desk .gr-strip .gr-shot[aria-pressed='true'] {
+  border-color: var(--pr-green);
+  color: var(--pr-green);
+  background: var(--pr-active);
+}
+.gr-strip .gr-shot img {
+  height: 45px;
+  width: 42px;
+  border-radius: 4px;
+  object-fit: contain;
+  background: #1b1f21;
+}
+.gr-strip .gr-shot span {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.gr-strip .gr-shot b {
+  font-size: 13px;
+  font-weight: 550;
+}
+.gr-desk .gr-strip .gr-publish {
+  background: var(--pr-active);
+  color: var(--pr-green);
+}
+.gr-desk .gr-strip .gr-add {
+  border: 1px solid var(--pr-border);
+}
+.gr-desk .gr-order button {
+  padding: 3px;
+}
+.gr-desk .gr-order button:disabled {
+  opacity: 0.35;
+}
+@container (max-width:670px) {
+  .gr-strip,
+  .gr-rail,
+  .gr-order {
+    gap: 3px;
+  }
+  .gr-strip {
+    padding: 5px 6px;
+  }
+  .gr-desk .gr-strip button {
+    padding: 4px 6px;
+  }
+  .gr-desk .gr-strip:has(.gr-rail) .gr-add span,
+  .gr-strip .gr-invite svg {
+    display: none;
+  }
+}
+@container (max-width:477px) {
+  .gr-desk .gr-strip .gr-shot {
+    padding: 2px;
+    gap: 3px;
+  }
+  .gr-strip .gr-shot span {
+    font-size: 0;
+  }
+  .gr-strip .gr-shot b {
+    font-size: 11px;
+  }
+  .gr-strip .gr-shot img {
+    height: 37px;
+    width: 31px;
+  }
+  .gr-strip .gr-invite {
+    font-size: 11px;
+  }
+  .gr-desk .gr-order button {
+    padding: 2px;
+  }
+  .gr-desk .gr-strip .gr-publish {
+    gap: 1px;
+  }
+  .gr-strip .gr-publish svg {
+    display: none;
+  }
+}
+
+.gr-native .gr-head {
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+.gr-native .gr-head h3,
+body:has(.gr-entry) .cc-scene-topbar-title h2 {
+  color: #edeeee;
+}
+.gr-native .gr-head h3 svg {
+  color: #a5b8b6;
+}
+.gr-native .gr-pending {
+  margin: 8px 0;
+  padding: 9px 12px;
+  background: #43382b;
+  border: 1px solid #736144;
+  color: #ffd6a6;
+  font-size: 12px;
+  border-radius: 7px;
+}
+.gr-native .gr-pending button {
+  display: flex;
+  padding: 4px 7px;
+  margin-top: 5px;
+  background: #65513c;
+}
+.gr-native fieldset:disabled button,
+.gr-native fieldset:disabled input {
+  opacity: 0.55;
+}
+.gr-desk .pr-toast[role='status'] {
+  margin: 0;
+  bottom: auto;
+  top: 68px;
+  left: 50%;
+  max-width: min(80vw, 480px);
+  font-size: 12px;
+}
+
+.gr-native label button.cc-darkroom-select {
+  justify-content: space-between;
+  background: var(--gr-card);
+  padding: 5px 7px;
+  border: 1px solid var(--gr-stroke);
+  color: var(--gr-ink);
+}

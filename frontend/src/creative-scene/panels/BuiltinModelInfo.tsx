@@ -20,11 +20,13 @@ export function BuiltinModelInfo({ entry, readOnly, onSwap }: { entry: BuiltinMo
         <dd>{entry.label}</dd>
         <dt>来源</dt>
         <dd>
-          <a href={entry.source.url} target="_blank" rel="noopener noreferrer">
-            {entry.source.author} · {entry.source.asset}
-          </a>
+          {entry.source.url ? (
+            <a href={entry.source.url} target="_blank" rel="noopener noreferrer">
+              {entry.source.author} · {entry.source.asset}
+            </a>
+          ) : entry.source.asset}
         </dd>
-        <dt>授权</dt>
+        <dt>{entry.source.site === 'platform' ? '制作' : '授权'}</dt>
         <dd>{entry.source.license}</dd>
       </dl>
       {failed && <small className="cc-scene-note is-danger" role="alert">文件暂时读不到：视图里先用灰色方块占位，导出会失败，稍后再试</small>}

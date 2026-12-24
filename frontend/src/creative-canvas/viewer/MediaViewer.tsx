@@ -58,6 +58,7 @@ export default function MediaViewer({
   index,
   count,
   characterSlide,
+  posePreview,
   canPrev,
   canNext,
   countLabel,
@@ -78,6 +79,7 @@ export default function MediaViewer({
   index: number
   count: number
   characterSlide?: CharacterViewerSlide
+  posePreview?: ReactNode
   canPrev?: boolean
   canNext?: boolean
   countLabel?: string
@@ -201,7 +203,7 @@ export default function MediaViewer({
                   item={item}
                 />
               ) : item.kind === 'pose' ? (
-                <PoseStage key={`${item.id}:${item.content?.id ?? ''}`} item={item} />
+                <PoseStage key={posePreview ? 'preview' : `${item.id}:${item.content?.id ?? ''}`} item={item} preview={posePreview} />
               ) : item.kind === 'character' ? (
                 <CharacterStage
                   item={item}
@@ -267,7 +269,11 @@ export default function MediaViewer({
   )
 }
 
-function PoseStage({ item }: { item: ViewerItem }) {
+function PoseStage({ item, preview }: { item: ViewerItem; preview?: ReactNode }) {
+  return preview ?? <PoseStill item={item} />
+}
+
+function PoseStill({ item }: { item: ViewerItem }) {
   const ticket = useMediaURL(item.content?.id, item.content?.media, 'thumbnail', !item.builtinPoseThumbnail)
   const [failed, setFailed] = useState(false)
   const src = item.builtinPoseThumbnail ?? ticket.url
