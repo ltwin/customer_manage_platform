@@ -331,6 +331,7 @@ export async function controlToolTask(
 // What rows need from the page around them. Only the rows that use it
 // subscribe, so a canvas edit does not re-render the conversation.
 export interface TurnContext {
+  chooseTrial?: (run: string, ordinal: number, id: string) => void
   canvas?: api.Canvas | null
   // The page's account: restoring a scene from the run's change list writes as it.
   account?: string

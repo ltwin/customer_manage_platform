@@ -35,16 +35,20 @@ import { mediaTicket } from './media.ts'
 // have a 1024 long side, under the display rendition's threshold: the
 // original is what there is to show.
 export function SceneShot({ block }: { block: AgentBlock }) {
+  return <ObservationShot block={block} />
+}
+
+export function ObservationShot({ block, revision, title = '截图' }: { block?: AgentBlock; revision?: string; title?: string }) {
   const [url, setURL] = useState<string | null>(null)
   const [missing, setMissing] = useState(false)
   const [open, setOpen] = useState(false)
   useEffect(() => {
     let live = true
-    finishedDetail(block)
-      .then((detail) => {
-        const revision = screenshotRevision(detail)
-        if (!revision) throw new Error('没有截图')
-        return mediaTicket(revision, 'original', 'display')
+    const source = block ? finishedDetail(block).then(screenshotRevision) : Promise.resolve(revision)
+    source
+      .then(id => {
+        if (!id) throw new Error('没有截图')
+        return mediaTicket(id, 'original', 'display')
       })
       .then(
         (ticket) => live && setURL(ticket.url),
@@ -53,7 +57,7 @@ export function SceneShot({ block }: { block: AgentBlock }) {
     return () => {
       live = false
     }
-  }, [block])
+  }, [block, revision])
   useEffect(() => {
     if (!open) return
     const close = (e: KeyboardEvent) => {
@@ -62,26 +66,26 @@ export function SceneShot({ block }: { block: AgentBlock }) {
     window.addEventListener('keydown', close)
     return () => window.removeEventListener('keydown', close)
   }, [open])
-  if (missing) return <p className="cc-agent-peek">截图已不可用</p>
+  if (missing) return <p className="cc-agent-peek">{title}已不可用</p>
   if (!url) return null
   return (
     <>
       <button
         type="button"
         className="cc-agent-shot"
-        aria-label="查看截图"
+        aria-label={'查看' + title}
         onClick={() => setOpen(true)}
       >
-        <img src={url} alt="助手的截图" onError={() => setMissing(true)} />
+        <img src={url} alt={'助手的' + title} onError={() => setMissing(true)} />
       </button>
       {open && (
         <div
           className="cc-agent-shot-view"
           role="dialog"
-          aria-label="截图"
+          aria-label={title}
           onClick={() => setOpen(false)}
         >
-          <img src={url} alt="助手的截图" />
+          <img src={url} alt={'助手的' + title} />
           <button
             type="button"
             aria-label="关闭"

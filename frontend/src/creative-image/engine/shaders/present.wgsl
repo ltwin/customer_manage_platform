@@ -14,6 +14,7 @@ struct PresentUniforms {
   texOriginY: f32,
   texWidth: f32,
   texHeight: f32,
+  inspection: f32,
 };
 
 @group(0) @binding(0) var compositeTex: texture_2d<f32>;
@@ -64,8 +65,9 @@ fn fsMain(in: VsOut) -> @location(0) vec4f {
   // Low-contrast darkroom checkerboard (8 CSS px squares).
   let cell = vec2i(floor(in.screenPx / 8.0));
   let isLight = ((cell.x + cell.y) & 1) == 0;
-  let checker = select(vec3f(0.085, 0.085, 0.092), vec3f(0.125, 0.125, 0.135), isLight);
+  var checker = select(vec3f(0.085, 0.085, 0.092), vec3f(0.125, 0.125, 0.135), isLight);
 
+  if (u.inspection != 0.0) { checker = vec3f(select(0.08, 0.94, u.inspection > 0.0)); }
   let uv = (docPos - vec2f(u.texOriginX, u.texOriginY)) / max(vec2f(u.texWidth, u.texHeight), vec2f(1.0));
   if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
     return vec4f(checker, 1.0);

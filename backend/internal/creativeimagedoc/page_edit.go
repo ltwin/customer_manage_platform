@@ -159,6 +159,11 @@ func preparePageEdit(ctx context.Context, tx store.TxAccountScope, p PageRequest
 	if creativeops.Decode(p.Raw, &edit) != nil || edit.DocumentID != p.DocumentID || int64(edit.Revision) != p.Base.Revision || len(edit.Operations) < 1 || len(edit.Operations) > 64 {
 		return PagePlan{}, creativeops.ErrValidation
 	}
+	// Native edits implement this option only for adjustments. A trial
+	// reaches the page directly and must never silently widen that intent.
+	if edit.LimitToSelection {
+		return PagePlan{}, creativeops.Explain(creativeops.ErrValidation, "画擦请用 select 设置选区或共享的限改范围，不要用调整层专用的 limit_to_selection。未写入。")
+	}
 	var op map[string]any
 	if len(edit.Operations) == 1 && creativeops.Decode(edit.Operations[0], &op) != nil {
 		return PagePlan{}, creativeops.ErrValidation

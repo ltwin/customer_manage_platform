@@ -5209,6 +5209,13 @@ export interface components {
             error_code?: string;
             task?: components["schemas"]["CreativeAgentToolTask"];
             document_id?: string;
+            /**
+             * @description 试画动作类别，成功与否看当前工具步骤及执行回执
+             * @enum {string}
+             */
+            trial_action?: "draw" | "inspect" | "apply" | "discard";
+            /** @description 选择或放弃的候选标识，仅限当前运行 */
+            trial_id?: string;
             image_plan?: {
                 resolution_id: string;
                 at_revision: components["schemas"]["CreativeRevision"];

@@ -166,9 +166,19 @@ func describeFineOperation(fields imageFields, original bool) {
 // Shape is persistent in the run. Along-stroke colour belongs only to
 // the program instruction, never to the tool's current brush.
 func describeStudioBrush(name string, p imageFields) {
+	if name == editImageDocTool || name == paintImageTool {
+		p["trial"] = &schema.ParameterInfo{Type: schema.Boolean, Desc: "默认直接画。仅需试画时传 true，不修改原稿，返回 trial_id 供查看或选择。编辑试画仅含画擦及必要的新层、上下文。"}
+	}
+	if name == inspectImageTool {
+		p["trial_id"] = &schema.ParameterInfo{Type: schema.String, Desc: "查看本轮尚未采用的试画，view=composite。基于试画当时的底稿，不代表当前稿。"}
+		p["backdrop"] = imageChoices("composite light dark")
+		p["backdrop"].Desc = "仅试画可选。默认 composite 原位合成，light 或 dark 单看输出。"
+	}
 	switch name {
 	case editImageDocTool:
 		fields := p["operations"].ElemInfo.SubParams
+		fields["op"].Enum = append(fields["op"].Enum, "apply_trial", "discard_trial")
+		fields["trial_id"] = &schema.ParameterInfo{Type: schema.String, Desc: "单独提交一项 apply_trial 或 discard_trial，仅含 op 和 trial_id。整组采用或放弃，不重画。"}
 		for _, key := range []string{"settings", "brush"} {
 			args := fields[key].SubParams
 			args["aspect"] = &schema.ParameterInfo{Type: schema.Number, Desc: "仅画笔或橡皮。短轴与长轴的比值，大于 0 且不超过 1，1 为圆笔"}

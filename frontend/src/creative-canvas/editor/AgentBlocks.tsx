@@ -15,6 +15,7 @@ import * as api from './api.ts'
 import {
   blockTask,
   imageDecisionPlan,
+  imageTrials,
   imageWriteBlock,
   layout,
   newerTask,
@@ -43,6 +44,7 @@ import { AgentMarkdown } from './AgentMarkdown.tsx'
 import {
   SceneRunChanges,
   SceneShot,
+  ObservationShot,
 } from './AgentScene.tsx'
 import { messageParts, type MessagePart } from './agentOutgoing.ts'
 import { tokenLabel } from './agentContext.ts'
@@ -541,7 +543,7 @@ function Segment({
 
 // The blocks of one run, in the order they happened.
 export function RunTurn({ runID, imageRunControl }: { runID: string; imageRunControl?: ImageRunControl }) {
-  const { account, taskReadOnly, canvas } = useContext(AgentTurnContext)
+  const { account, taskReadOnly, canvas, chooseTrial } = useContext(AgentTurnContext)
   const view = useAgentRuns((state) => shownRun(state, runID))
   if (!view) return <TurnLoading />
   const items = layout(view.blocks)
@@ -574,6 +576,22 @@ export function RunTurn({ runID, imageRunControl }: { runID: string; imageRunCon
         return <ImagePlanCard key={target.plan.resolution_id} account={account} title={title} {...target}
           composer={target.documentID === imageRunControl?.documentID ? imageRunControl.composer : undefined} />
       })}
+      {run.state === 'waiting_input' && !view.outdated && (
+        <div className="cc-trial-options">
+          {imageTrials(view.blocks, runID).map(trial => (
+            <section key={trial.id}>
+              <span>试画 {trial.ordinal} · 底稿 v{trial.base}</span>
+              {trial.views.length === 0 && <p>尚无回看图</p>}
+              {trial.views.map(v => <div key={v.revision}>
+                <ObservationShot revision={v.revision} title={'试画 ' + trial.ordinal} />
+                <span>{v.backdrop === 'light' ? '浅底' : v.backdrop === 'dark' ? '深底' : '原位合成'}</span>
+              </div>)}
+              {chooseTrial && !taskReadOnly && <button className="btn is-compact" type="button"
+                onClick={() => chooseTrial(runID, trial.ordinal, trial.id)}>填入选择</button>}
+            </section>
+          ))}
+        </div>
+      )}
       {imageRunControl && imageWrites.length > 0 &&
         <ImageRunLink runID={runID} active={imageWrites.some(b => b.state === 'running' || blockTask(b)?.state === 'running')}
           onRun={imageRunControl.onRun} />}

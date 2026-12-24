@@ -70,7 +70,7 @@ func TestImageAppendOrder(t *testing.T) {
 	if json.Unmarshal(first.Input, &in) != nil || in.Seed != 1 {
 		t.Fatal(string(first.Input))
 	}
-	claim := img.PageClaim{Scope: "account", SessionID: "other", Kinds: []string{paintImageTool}, Render: "paint-v1", BrushFeatures: []string{"fine-v1"}}
+	claim := img.PageClaim{Scope: "account", SessionID: "other", Kinds: []string{paintImageTool}, Render: "paint-v1", BrushFeatures: []string{"fine-v1", "studio-v1"}}
 	if other, err := img.ClaimPage(ctx, f.alice, claim); err != nil || other != nil {
 		t.Fatal("second tab overtook first", err)
 	}

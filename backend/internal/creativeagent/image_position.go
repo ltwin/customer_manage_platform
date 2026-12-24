@@ -84,6 +84,13 @@ func (h *runtimeHandler) viewLabel(message *schema.Message, toolName string, img
 		}
 	case inspectImageTool:
 		label = "（inspect_image 指定范围回看）"
+		var trial struct {
+			ID       string `json:"trial_id"`
+			Backdrop string `json:"backdrop"`
+		}
+		if json.Unmarshal([]byte(message.Content), &trial) == nil && trial.ID != "" {
+			label = fmt.Sprintf("（未采用试画 %s · %s，以下版本为试画底稿）", trial.ID, trial.Backdrop)
+		}
 	}
 	if imageReadResult(toolName) {
 		if !h.prePositionSchemas && !strings.Contains(message.Content, `"materials":`) {

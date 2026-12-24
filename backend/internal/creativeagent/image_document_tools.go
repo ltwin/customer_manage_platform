@@ -220,6 +220,11 @@ func (t *imageDocumentTool) InvokableRun(ctx context.Context, raw string, _ ...t
 	if t.name == paintImageTool && t.h.brush != creativeimagedoc.LegacyBrush && fields["parameters"] == nil {
 		return "", creativeops.Explain(&toolInputError{"parameters"}, "请提供 parameters 数组，无参数时传 []。")
 	}
+	if v, ok := fields["trial"]; ok {
+		if t.h.brush != creativeimagedoc.StudioBrush || (t.name != editImageDocTool && t.name != paintImageTool) || (string(v) != "true" && string(v) != "false") {
+			return "", refuseTool("试画只接受已支持的绘画工具和布尔值 trial")
+		}
+	}
 	result, err := t.invoke(ctx, s, raw)
 	if err != nil {
 		return "", imageRefusal(t.name, err)
@@ -325,6 +330,10 @@ func (h *runtimeHandler) editImageDocument(ctx context.Context, s creativeimaged
 	if err := creativeops.Decode([]byte(raw), &in); err != nil {
 		return "", err
 	}
+	if in.Trial {
+		return "", creativeimagedoc.ErrAgentPageRequired
+	}
+	in.TrialDecisions = h.brush == creativeimagedoc.StudioBrush
 	var created time.Time
 	if err := h.scope.QueryRow(ctx, "creative_agent_steps", "created_at", "run_id=$2 AND id=$3 AND tool_key='edit_image_doc'", s.RunID, s.StepID).Scan(&created); err != nil {
 		return "", err

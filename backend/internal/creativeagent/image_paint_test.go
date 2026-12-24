@@ -26,6 +26,8 @@ func testImagePagePaint(t *testing.T, features ...string) {
 	f.service.EnableImagePages()
 	if len(features) == 0 {
 		legacyImageRegistry(f.service)
+	} else if len(features) == 1 {
+		testImageRegistry(f.service, creativeimagedoc.FineBrush)
 	}
 	ctx := t.Context()
 	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
@@ -286,6 +288,8 @@ func testImagePagePaintRetainsBase(t *testing.T, features ...string) {
 	f.service.EnableImagePages()
 	if len(features) == 0 {
 		legacyImageRegistry(f.service)
+	} else if len(features) == 1 {
+		testImageRegistry(f.service, creativeimagedoc.FineBrush)
 	}
 	ctx := t.Context()
 	manifest := func(format string, w, h int) string {
@@ -379,7 +383,7 @@ func TestImagePaintRadiusCorrectionAcrossCanvases(t *testing.T) {
 	if run.State != RunWaitingClient {
 		t.Fatal(run.State)
 	}
-	claim := creativeimagedoc.PageClaim{CanvasID: "other-canvas", SessionID: "other-tab", Kinds: []string{paintImageTool}, Render: "paint-v1", BrushFeatures: []string{"fine-v1"}}
+	claim := creativeimagedoc.PageClaim{CanvasID: "other-canvas", SessionID: "other-tab", Kinds: []string{paintImageTool}, Render: "paint-v1", BrushFeatures: []string{"fine-v1", "studio-v1"}}
 	if job, err := creativeimagedoc.ClaimPage(ctx, f.alice, claim); err != nil || job != nil {
 		t.Fatal("old tab crossed canvas", err)
 	}

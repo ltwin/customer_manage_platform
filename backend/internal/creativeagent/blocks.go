@@ -114,13 +114,15 @@ type NodeRef struct {
 }
 
 type toolPayload struct {
-	DocumentID string                            `json:"document_id,omitempty"`
-	ImagePlan  *creativeimagedoc.EditPlanSummary `json:"image_plan,omitempty"`
-	StepID     string                            `json:"step_id"`
-	ToolKey    string                            `json:"tool_key"`
-	Title      string                            `json:"title"`
-	StartedAt  time.Time                         `json:"started_at"`
-	DurationMS *int64                            `json:"duration_ms,omitempty"`
+	TrialAction string                            `json:"trial_action,omitempty"`
+	TrialID     string                            `json:"trial_id,omitempty"`
+	DocumentID  string                            `json:"document_id,omitempty"`
+	ImagePlan   *creativeimagedoc.EditPlanSummary `json:"image_plan,omitempty"`
+	StepID      string                            `json:"step_id"`
+	ToolKey     string                            `json:"tool_key"`
+	Title       string                            `json:"title"`
+	StartedAt   time.Time                         `json:"started_at"`
+	DurationMS  *int64                            `json:"duration_ms,omitempty"`
 	// DetailRef is what GET .../blocks/{id}/detail resolves; arguments and
 	// results can be large and never travel in the block itself.
 	DetailRef string    `json:"detail_ref"`

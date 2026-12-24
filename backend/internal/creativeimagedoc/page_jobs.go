@@ -73,6 +73,10 @@ type PagePlan struct {
 }
 
 type frozenPage struct {
+	TrialEditor string `json:"trial_editor,omitempty"`
+	TrialGate   string `json:"trial_gate,omitempty"`
+	Decision    string `json:"trial_choice,omitempty"`
+	Trial       bool   `json:"trial,omitempty"`
 	PagePlan
 	Sequence        int64
 	SelectionDigest string `json:",omitempty"`
@@ -117,6 +121,7 @@ func renderingArgs(kind string, raw json.RawMessage) (json.RawMessage, error) {
 	} else if kind != "paint_image" && kind != "edit_image_doc" {
 		return raw, nil
 	}
+	delete(args, "trial")
 	if err := expandImageFields(kind, args); err != nil {
 		return nil, err
 	}
@@ -150,6 +155,10 @@ func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, ki
 	if json.Unmarshal(raw, &args) != nil || args.Revision < 1 {
 		return PageReceipt{}, creativeops.ErrValidation
 	}
+	j.Trial, err = trialFlag(kind, raw, brush)
+	if err != nil {
+		return PageReceipt{}, err
+	}
 	raw, err = renderingArgs(kind, raw)
 	if err != nil {
 		return PageReceipt{}, err
@@ -175,7 +184,7 @@ func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, ki
 			return PageReceipt{}, err
 		}
 	}
-	if j.Approval != "" {
+	if j.Approval != "" && !j.Trial {
 		if err = j.requestApproval(ctx, tx, until); err != nil {
 			return PageReceipt{}, err
 		}
@@ -217,14 +226,19 @@ func (j *pageJob) prepare(ctx context.Context, tx store.TxAccountScope) (string,
 			j.PagePlan, err = preparePaint(j.PageRequest)
 		}
 	case "edit_image_doc", "transform_image_layer":
-		j.PagePlan, err = preparePageEdit(ctx, tx, j.PageRequest)
+		j.PagePlan, err = j.prepareEditOrDecision(ctx, tx, cur)
 	case "inspect_image", "export_image":
-		j.PagePlan, err = preparePageDelivery(ctx, tx, j.PageRequest)
+		j.PagePlan, err = j.prepareDelivery(ctx, tx)
 	default:
 		return "", creativeops.ErrValidation
 	}
 	if err != nil {
 		return "", err
+	}
+	if j.Trial {
+		if err = j.prepareTrial(); err != nil {
+			return "", err
+		}
 	}
 	if err = j.checkBrushFeatures(); err != nil {
 		return "", err

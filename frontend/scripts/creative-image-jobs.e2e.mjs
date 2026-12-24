@@ -229,6 +229,11 @@ try {
   add('zoom','inspect_image',{...target, view:'composite', width:80,height:60,rect:{x:500,y:5,width:40,height:30}})
   add('marked','inspect_image',{...target, view:'layer', layer_id:'photo', grid:true,measure:true, width:400,height:300,rect:{x:500,y:5,width:40,height:30}})
   add('ruler','inspect_image',{...target, view:'mask', layer_id:'photo', grid:true,measure:true, width:400,height:300,rect:{x:500,y:5,width:40,height:30}})
+  // Erase the lower face entirely. Its old pixels must not show through the trial.
+  for(const backdrop of ['composite','light','dark']) add('trial-'+backdrop,'inspect_image',{
+    ...target,view:'composite',trial_id:'trial_erase',backdrop,brush_features:studioFeatures,
+    trial_layers:[{...layer,mask:undefined,manifest_root_id:undefined,pixel_bounds:{x:0,y:0,width:0,height:0}}],
+    rect:{x:500,y:5,width:40,height:30}})
   add('webp','export_image',{...target,format:'webp',width:640,height:64,quality:92,mode:'new_node'})
   add('export','export_image',{...target,format:'jpeg',width:640,height:64,quality:92,matte_color:'#ffffff',mode:'new_node'})
   add('fallback','export_image',{...target,format:'webp',width:640,height:64,quality:91,mode:'new_node'})
@@ -263,7 +268,7 @@ try {
     if (path.endsWith('/paint-source')) {
       const q = new URL(req.url()).searchParams
       if (q.get('revision')!=='4' || q.get('layer_id')!=='photo' || q.get('face')!=='image') errors.push('wrong source')
-      if(q.get('brush_features')!=='fine-v1') errors.push('missing repaint capability')
+      if(q.get('brush_features')!=='fine-v1,studio-v1') errors.push('missing repaint capability')
       const source = current === 'fine-repaint' ? fine : paint
       return send({...source,face:'image',output_key:'default',output_group_id:'one',clean:true,
         canvas:image.canvas,coverage_root_id:source.selection?.manifest_root_id,base:{x:0,y:0,manifest_root_id:'m',pixel_bounds:bounds}})
@@ -280,7 +285,7 @@ try {
     if (path.endsWith('/image-jobs/claim')) {
       if (req.postDataJSON().scope !== 'account' || 'canvas_id' in req.postDataJSON()) errors.push('claim scoped to the current canvas')
       if (idle) return send({job:null})
-      if (req.postDataJSON().brush_features?.join() !== 'fine-v1') errors.push('missing brush feature')
+      if (req.postDataJSON().brush_features?.join() !== 'fine-v1,studio-v1') errors.push('missing brush feature')
       if (!req.postDataJSON().positioning) errors.push('missing positioning support')
       if (!['refresh_preview','paint_image'].every(k=>req.postDataJSON().kinds.includes(k))) errors.push('missing paint')
       claims++
@@ -599,7 +604,10 @@ try {
   assert.equal(decodeAndVerifyPng(new Uint8Array(preview[0].bytes)).width,640)
   assert.deepEqual(Object.keys(replies.cipreview_local.result),['upload_id'])
   const inspected = uploads.filter(u=>u.target.image_export?.job_kind==='inspect_image')
-  assert.equal(inspected.length,6)
+  assert.equal(inspected.length,9)
+  const trial=inspected.slice(6).map(u=>decodeAndVerifyPng(new Uint8Array(u.bytes)).rgba)
+  assert.ok(trial[0].every((v,i)=>Math.abs(v-[32,64,128,128][i%4])<=1))
+  for(const [i,base] of [[1,240],[2,20]]) assert.ok(trial[i].every((v,k)=>v===(k%4===3?255:base)))
   for (const id of ['marked','ruler']) {
     assert.deepEqual(replies[id].result.measurement,{empty:false,bounds:{x:500,y:5,width:40,height:30},centroid:{x:520,y:20}})
   }
@@ -667,7 +675,7 @@ try {
   })
   assert.ok(lost.calls>=5 && lost.aborted,JSON.stringify(lost))
   assert.equal(Object.keys(replies).length,expected.length)
-  assert.equal(uploads.length,10)
+  assert.equal(uploads.length,13)
   assert.deepEqual(errors,[])
   console.log('空闲无引擎请求、场景故障隔离、关窗预览、手绘让行与设备丢失释放通过',lost)
   console.log('WebGPU online jobs:',expected.length,'completed,',candidates.length,'candidate manifests,',uploads.length,'media uploads')

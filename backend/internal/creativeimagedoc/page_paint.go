@@ -214,55 +214,62 @@ func adoptPaint(ctx context.Context, tx store.TxAccountScope, p PageRequest, pla
 	if err != nil {
 		return nil, err
 	}
+	return in.commitPaint(ctx, tx, p, plan, cur, result, p.RunStep)
+}
+
+// Keep output and group identities tied to the generating step. The action
+// itself belongs to the current decision, including on approval recovery.
+func (in paintInput) commitPaint(ctx context.Context, tx store.TxAccountScope, p PageRequest, plan PagePlan, cur creativedocument.Current, result json.RawMessage, decision RunStep) (AgentEditResult, error) {
 	layers, err := paintResult(result, in.Layer)
 	if err != nil {
-		return nil, err
+		return AgentEditResult{}, err
 	}
 	d, err := decodeState(cur.Content.Payload)
 	if err != nil {
-		return nil, err
+		return AgentEditResult{}, err
 	}
 	// Check again under the head lock, including jobs dispatched before
 	// adjustment dependencies became part of the frozen plan.
 	if in.Layer != "" && in.Selection != nil && in.Selection.Usage == "limited" {
 		c := agentCompiler{doc: d, touched: map[string]bool{}}
 		if err := c.freezeLimitedAdjustments(); err != nil {
-			return nil, err
+			return AgentEditResult{}, err
 		}
 		for unit := range c.touched {
 			if !slices.Contains(plan.Touched, unit) {
-				return nil, ErrResolutionStale
+				return AgentEditResult{}, ErrResolutionStale
 			}
 		}
 	}
 	before := d.units()
 	previous, err := adjustmentBases(d.Layers)
 	if err != nil {
-		return nil, err
+		return AgentEditResult{}, err
 	}
-	ids, err := in.paint(ctx, tx, p, &d, layers)
+	ids, err := in.paint(ctx, tx, p, &d, layers, true)
 	if err != nil {
-		return nil, err
+		return AgentEditResult{}, err
 	}
 	if err = d.validateTransition(previous); err != nil {
-		return nil, err
+		return AgentEditResult{}, err
 	}
 	touched, changes := unitDiff(before, d.units())
 	for _, key := range touched {
 		if !slices.Contains(plan.Touched, key) {
-			return nil, creativeops.ErrValidation
+			return AgentEditResult{}, creativeops.ErrValidation
 		}
 	}
 	stage := paintCommit{decisionImage{doc: p.DocumentID, at: cur.Revision, image: d, touched: plan.Touched, changes: changes}}
 	b := agentBatch{RangeKey: intentRange(p.Selection), Ops: []json.RawMessage{json.RawMessage(paintOp)}, LayerIDs: ids, Touched: plan.Touched}
-	out, err := b.commit(context.WithValue(ctx, paintCommitKey{}, stage), tx, p.RunStep, cur)
+	out, err := b.commit(context.WithValue(ctx, paintCommitKey{}, stage), tx, decision, cur)
 	if err != nil {
-		return nil, err
+		return AgentEditResult{}, err
 	}
-	return map[string]any{"document_id": out.DocumentID, "written_revision": out.Written, "layer_id": ids[0], "layer_ids": ids, "action_ids": out.Actions}, nil
+	out.Layer = ids[0]
+	return out, nil
 }
 
-func (in paintInput) paint(ctx context.Context, tx store.TxAccountScope, p PageRequest, d *DocumentState, layers []paintedLayer) ([]string, error) {
+func (in paintInput) paint(ctx context.Context, tx store.TxAccountScope, p PageRequest, d *DocumentState, layers []paintedLayer, persist bool) ([]string, error) {
 	def := paintDefinition{paintProgram: in.paintProgram, Canvas: d.Canvas, Initial: in.Params, Group: "pg_" + digest(p.StepID)[:32]}
 	if in.Selection != nil && in.Selection.Usage == "limited" {
 		def.Coverage = in.Selection.Root
@@ -292,8 +299,18 @@ func (in paintInput) paint(ctx context.Context, tx store.TxAccountScope, p PageR
 			}
 		}
 		def.Key = x.Key
-		if err := def.attach(ctx, tx, p.DocumentID, l, x); err != nil {
-			return nil, err
+		if persist {
+			if err := def.attach(ctx, tx, p.DocumentID, l, x); err != nil {
+				return nil, err
+			}
+		} else {
+			// Preview uses the real output IDs, layer order and compositing values
+			// without creating a paint source or revealing an old source as current.
+			l.Paint, l.Root, l.Bounds = nil, x.Root, x.Bounds
+			if x.Mask != nil {
+				l.Mask = blankPaintMask(*x.Mask.Default)
+				l.Mask.Root = *x.Mask.Root
+			}
 		}
 		if in.Layer == "" {
 			d.Layers = append(d.Layers, *l)

@@ -11088,6 +11088,8 @@ components:
         error_code: {type: string}
         task: {$ref: '#/components/schemas/CreativeAgentToolTask'}
         document_id: {type: string}
+        trial_action: {type: string, enum: [draw, inspect, apply, discard], description: 试画动作类别，成功与否看当前工具步骤及执行回执}
+        trial_id: {type: string, description: 选择或放弃的候选标识，仅限当前运行}
         image_plan:
           type: object
           required: [resolution_id, at_revision, run_id, targets, operations]

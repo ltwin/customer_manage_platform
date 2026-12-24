@@ -142,13 +142,13 @@ func (u TileUploads) InspectPageAttempt(ctx context.Context, scope store.Account
 	if err != nil || prior != nil {
 		return nil, prior, err
 	}
-	if j.Kind == "edit_image_doc" && c.Error == nil {
+	if j.Decision == "" && j.Kind == "edit_image_doc" && c.Error == nil {
 		a.verification = u.VerifyPageEdit(ctx, scope, j.PageRequest, j.PagePlan, c.Result)
 	}
 	if j.Kind == "paint_image" && c.Error == nil {
 		a.verification = u.verifyPaint(ctx, scope, j.PageRequest, c.Result)
 	}
-	if a.verification == nil && c.Error == nil && (j.Kind == "paint_image" || j.Kind == "edit_image_doc") {
+	if j.Decision == "" && !j.Trial && a.verification == nil && c.Error == nil && (j.Kind == "paint_image" || j.Kind == "edit_image_doc") {
 		a.forward, a.verification = u.preparePageForward(ctx, scope, a, c.Result)
 		if errors.Is(a.verification, ErrResolutionStale) {
 			// No proof of an independent delta. Let locked adoption report
@@ -244,6 +244,9 @@ func (a *PageAttempt) CompleteInTx(ctx context.Context, tx store.TxAccountScope)
 		result = map[string]any{"message": message}
 		if errors.Is(err, errPageRender) {
 			result = renderFailure(j.Kind, a.input.Error)
+			if j.Decision != "" {
+				result = map[string]any{"message": "原页面手修尚未同步，试画未采用。请先保留草稿，处理保存问题后再选择。"}
+			}
 		}
 		var conflict *ImageConflict
 		if errors.As(err, &conflict) {
@@ -336,6 +339,12 @@ func (j *pageJob) adopt(ctx context.Context, tx store.TxAccountScope, result jso
 	if err != nil {
 		return nil, err
 	}
+	if j.Trial {
+		return j.stageTrial(ctx, tx, result)
+	}
+	if j.Decision != "" {
+		return j.finishTrialDecision(ctx, tx, cur, result)
+	}
 	if !j.readOnly() {
 		result, err = j.prepareWrite(ctx, tx, cur, result, forward)
 		if err != nil {
@@ -388,7 +397,7 @@ func (j *pageJob) finish(ctx context.Context, tx store.TxAccountScope, state str
 	}
 	// Only a live edit context may be needed for another tool on this run.
 	// Replay uses the argument digest and completion hash, never the code or roots.
-	if state != "succeeded" || j.Kind != "edit_image_doc" {
+	if state != "succeeded" || j.Kind != "edit_image_doc" || j.Trial || j.Decision != "" {
 		set += ",input='{}'::jsonb"
 	}
 	set += ",expected=jsonb_build_object('Arguments',expected->'Arguments')"

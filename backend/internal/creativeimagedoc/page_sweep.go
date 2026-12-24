@@ -76,6 +76,9 @@ func (j *pageJob) active(ctx context.Context, tx store.TxAccountScope) (bool, er
 }
 
 func CancelPagesInTx(ctx context.Context, tx store.TxAccountScope, run string) error {
+	if _, err := tx.Delete(ctx, trialTable, trialRun, run); err != nil {
+		return err
+	}
 	rows, err := tx.Query(ctx, imageJobs, "id", `run_id=$2 AND state IN ('queued','running') AND EXISTS(
  SELECT 1 FROM creative_agent_tool_tasks t WHERE t.account_id=$1 AND t.source_run_id=$2 AND t.source_id=creative_image_jobs.id AND t.mode='foreground')`, run)
 	if err != nil {

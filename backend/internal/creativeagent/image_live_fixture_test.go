@@ -281,8 +281,8 @@ func checkBrushPixels(t *testing.T, studio bool) {
 	for _, kind := range []string{editImageDocTool, paintImageTool} {
 		x, c := newBrushFixture(t, t.TempDir())
 		x.service.EnableImagePages()
-		if studio {
-			t.Cleanup(testImageRegistry(x.service, img.StudioBrush))
+		if !studio {
+			t.Cleanup(testImageRegistry(x.service, img.FineBrush))
 		}
 		read := sceneCall("read", readImageDocTool, map[string]any{"document_id": x.doc})
 		settings := map[string]any{"size": 40, "hardness": 100, "opacity": 100, "flow": 100, "pressureSize": true, "pressureOpacity": false}

@@ -91,6 +91,8 @@ func newObservation(run string, m *schema.Message, name, args string, ordinal in
 
 func documentViewSource(name, raw, args string) (string, *viewRect) {
 	var body struct {
+		Trial        string          `json:"trial_id"`
+		Backdrop     string          `json:"backdrop"`
 		ID           string          `json:"document_id"`
 		Revision     string          `json:"rendered_revision"`
 		Preview      string          `json:"preview_revision"`
@@ -117,6 +119,9 @@ func documentViewSource(name, raw, args string) (string, *viewRect) {
 		r, rev = body.Canvas, body.Preview
 	}
 	label := fmt.Sprintf("文档 %s 第%s版 %s", body.ID, rev, target)
+	if body.Trial != "" {
+		label = fmt.Sprintf("未采用试画 %s · %s · 底稿%s", body.Trial, body.Backdrop, label)
+	}
 	if body.Grid {
 		label += " 含定位网格"
 	}

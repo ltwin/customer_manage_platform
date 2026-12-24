@@ -359,10 +359,13 @@ func testImageRegistry(s *Service, env creativeimagedoc.BrushEnvironment) func()
 	current := s.definitions
 	s.definitions = append([]agentToolDefinition(nil), current...)
 	for i, d := range s.definitions {
-		if d.entry.Key == editImageDocTool || d.entry.Key == paintImageTool {
+		if d.entry.Key == editImageDocTool || d.entry.Key == paintImageTool || d.entry.Key == inspectImageTool {
 			s.definitions[i].bind = func(h *runtimeHandler) tool.InvokableTool {
+				// Tests may switch from P0 to legacy on the same service.
+				// The most recent binding wins even when wrappers are nested.
+				bound := d.bind(h)
 				h.brush = env
-				return d.bind(h)
+				return bound
 			}
 		}
 	}
@@ -374,6 +377,7 @@ func TestFineBrushQueue(t *testing.T) {
 	ctx := t.Context()
 	f, c, doc, _ := setupImageHint(t, true)
 	f.service.EnableImagePages()
+	t.Cleanup(testImageRegistry(f.service, creativeimagedoc.FineBrush))
 	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
 	args := map[string]any{"document_id": doc, "based_on_revision": "2", "seed": 1, "parameters": []any{}, "coordinate_space": "normalized", "code": "export default () => [{op:'fill',opacity:1,color:0}]", "run_in_background": true}
 	background := func(target string) Run {
@@ -491,10 +495,11 @@ func TestFineBrushResume(t *testing.T) {
 		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
 			f, c, doc, _ := setupImageHint(t, false)
 			f.service.EnableImagePages()
-			restore := func() {}
+			env := creativeimagedoc.FineBrush
 			if version == 1 {
-				restore = legacyImageRegistry(f.service)
+				env = creativeimagedoc.LegacyBrush
 			}
+			restore := testImageRegistry(f.service, env)
 			read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
 			clearSelection := imageCall("clear", doc, "2", map[string]any{"op": "select", "shape": "none"})
 			s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(clearSelection), imageTurn(appendCall(doc, "paint", 1))}}

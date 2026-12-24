@@ -91,3 +91,28 @@ test('图像授权只接受同一运行的活动写入计划，不能从旧卡�
       { image_plan: { ...plan, run_id: 'other' } }].map(fields => ({ ...block, payload: { ...block.payload, ...fields } })),
   ]) assert.equal(imageDecisionPlan(other, 'r'), undefined)
 })
+
+test('comparisons keep A and B separate, inspect and discard are not delivered document edits', async () => {
+  const { imageTrials } = await import('../src/creative-canvas/editor/agentBlocks.ts')
+  const a = 'trial_' + crypto.randomUUID(), b = 'trial_' + crypto.randomUUID()
+  const block = (action: string, id: string, backdrop = 'composite', base = '7'): AgentBlock => {
+    const key = action === 'inspect' ? 'inspect_image' : 'edit_image_doc'
+    const result = action === 'inspect'
+      ? { rendered_revision: base, backdrop, content_revision_id: id + backdrop }
+      : { base_revision: base, target_layer_ids: ['shape'] }
+    return { run_id: 'r', id: 'block', type: 'tool', payload_version: 1, hidden: false, started_at: '',
+      ordinal: '1', revision: '1', state: 'succeeded', payload: { document_id: 'd', tool_key: key, trial_action: action,
+        trial_id: id, task: { tool_key: key, revision: '1', run_id: 'r', handle: 'cctask_1', state: 'succeeded',
+          result: { document_id: 'd', trial_id: id, ...result } } } }
+  }
+  const list = [block('draw', a), block('draw', b), block('inspect', b), block('inspect', a, 'dark'),
+    block('inspect', b, 'light', '6'), block('inspect', a, 'light')]
+  assert.deepEqual(imageTrials(list, 'r').map(t => [t.id, t.views.map(v => v.backdrop)]),
+    [[a, ['dark', 'light']], [b, ['composite']]])
+  assert.equal(imageTrials(list, 'other').length, 0)
+  list.push(block('discard', a))
+  assert.deepEqual(imageTrials(list, 'r').map(t => t.ordinal), [2])
+  const target = { documentID: 'd', nodeID: 'n' }
+  assert.ok(list.every(b => !imageWriteBlock(b, target)))
+  assert.ok(imageWriteBlock(block('apply', b), target))
+})

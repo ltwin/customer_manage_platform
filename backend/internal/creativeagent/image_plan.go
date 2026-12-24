@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
@@ -24,6 +25,9 @@ func imageBlock(ctx context.Context, tx store.TxAccountScope, run string, p *too
 		return err
 	}
 	p.DocumentID = stringArgument(string(call.Arguments), "document_id")
+	if p.ToolKey == editImageDocTool || p.ToolKey == paintImageTool || p.ToolKey == inspectImageTool {
+		describeTrialBlock(p, call.Arguments)
+	}
 	if (prepared && p.ToolKey == editImageDocTool) || p.ToolKey == exportImageTool {
 		var summary []byte
 		var state string
@@ -268,4 +272,41 @@ func projectImagePlans(ctx context.Context, tx store.ReadTxAccountScope, blocks 
 		}
 	}
 	return nil
+}
+
+// Only the task receipt is evidence of an actual trial. A request can
+// label the operation, but cannot supply a preview or a success state.
+func describeTrialBlock(p *toolPayload, raw json.RawMessage) {
+	var args struct {
+		Trial      bool   `json:"trial"`
+		TrialID    string `json:"trial_id"`
+		Operations []struct {
+			Op string
+			ID string `json:"trial_id"`
+		} `json:"operations"`
+	}
+	if json.Unmarshal(raw, &args) != nil {
+		return
+	}
+	if args.Trial {
+		p.TrialAction, p.Title = "draw", "试画"
+		return
+	}
+	if p.ToolKey == inspectImageTool && args.TrialID != "" {
+		p.TrialAction, p.Title = "inspect", "回看试画"
+		return
+	}
+	if p.ToolKey != editImageDocTool || len(args.Operations) != 1 {
+		return
+	}
+	op := args.Operations[0]
+	if len(op.ID) != 42 || !strings.HasPrefix(op.ID, "trial_") {
+		return
+	}
+	switch op.Op {
+	case "apply_trial":
+		p.TrialAction, p.TrialID, p.Title = "apply", op.ID, "采用试画"
+	case "discard_trial":
+		p.TrialAction, p.TrialID, p.Title = "discard", op.ID, "放弃试画"
+	}
 }

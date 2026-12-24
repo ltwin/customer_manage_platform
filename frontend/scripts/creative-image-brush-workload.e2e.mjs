@@ -391,6 +391,149 @@ async function controls(page,{view,canvas,errors,jobs}) {
   return {natural,off,flat,cancelled}
 }
 
+async function trial(page,{view,canvas,errors,commands,manifests}) {
+  await setTip(page,36,0,false)
+  const box=await view.boundingBox()
+  const x=Math.round(box.x+box.width/2), y=Math.round(box.y+box.height/2)
+  const button=name=>page.getByRole('button',{name,exact:true})
+  const draw=async dy=>{
+    await page.mouse.move(x-150,y+dy)
+    await page.mouse.down()
+    await page.mouse.move(x+150,y+dy,{steps:5})
+    await page.mouse.up()
+    await idle(page)
+  }
+  const shot=async()=>{
+    await page.mouse.move(0,0)
+    await frame(page)
+    return digest(await page.screenshot({clip:{x:x-170,y:y-90,width:340,height:180}}))
+  }
+  const alpha=()=>page.evaluate(async canvas=>{
+    const {bytes}=await window.__imageEditorDebug.runExport({format:'png',quality:1,
+      outputWidth:canvas.width,outputHeight:canvas.height})
+    const b=await createImageBitmap(new Blob([bytes],{type:'image/png'}))
+    const ctx=new OffscreenCanvas(1,140).getContext('2d')
+    ctx.drawImage(b,-b.width/2,70-b.height/2)
+    b.close()
+    return [-45,45].map(dy=>ctx.getImageData(0,70+dy,1,1).data[3])
+  },canvas)
+  const base=await shot()
+  // Ready handoff uses the live tab, never a render or an upload.
+  await page.mouse.move(x,y)
+  await page.mouse.down()
+  await page.evaluate(async()=>{
+    const {executeJob}=await import('/src/creative-image/host/execute.ts')
+    const run=targets=>executeJob('local-brush','c',{kind:'edit_image_doc',document_id:'doc',
+      input:{trial_ready:'trial_local',targets}},new AbortController().signal,()=>true)
+    window.gate=run(['ink']).then(result=>{window.reached=result.trial_ready})
+    await run(['other'])
+  })
+  assert.equal(await page.evaluate(()=>!!window.reached),false)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await page.waitForFunction(()=>window.reached==='trial_local')
+  await button('试画').click()
+  await draw(-45)
+  const first=await shot()
+  assert.notEqual(first,base)
+  await draw(45)
+  const both=await shot()
+  const capture=process.argv.indexOf('--trial-shot')
+  if(capture>=0) await page.screenshot({path:process.argv[capture+1]})
+  assert.notEqual(both,first)
+  await button('撤销试画').click()
+  assert.equal(await shot(),first)
+  await button('重做试画').click()
+  assert.equal(await shot(),both)
+  await button('原稿').click()
+  assert.equal(await shot(),base)
+  await button('试画效果').click()
+  await button('浅底').click()
+  const light=await shot()
+  await button('深底').click()
+  assert.notEqual(await shot(),light)
+  assert.deepEqual(await alpha(),[0,0])
+  await button('放弃试画').click()
+  assert.equal(await shot(),base)
+  assert.equal(commands.length+manifests.length,0)
+  await button('试画').click()
+  await draw(-45)
+  await draw(45)
+  const last=await shot()
+  await button('采用试画').click()
+  await button('试画').waitFor()
+  assert.equal(await shot(),last)
+  assert.deepEqual(await alpha(),[255,255])
+  await button('撤销本人操作').click()
+  await frame(page)
+  assert.deepEqual(await alpha(),[0,0])
+  await trialChoices(page)
+  assert.deepEqual(errors,[])
+  return {trial:'matched',discard:'no writes',adopt:'single undo',choice:'second',pending:'waited for target'}
+}
+
+async function trialChoices(page) {
+  await page.route('**/creative/media-access-tickets',route=>{
+    const id=route.request().postDataJSON().content_revision_id
+    return route.fulfill({json:{url:new URL('sample/'+id,page.url()).href,expires_at:'2099-01-01T00:00:00Z'}})
+  })
+  await page.route('**/sample/*',route=>route.fulfill({contentType:'image/svg+xml',
+    body:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 160"><rect width="220" height="160" fill="'+
+      (route.request().url().endsWith('v1')?'#185346':'#203768')+'"/></svg>'}))
+  const other=await page.evaluate(async()=>{
+    const {React,createRoot}=await import('/mount.js')
+    const {RunTurn}=await import('/src/creative-canvas/editor/AgentBlocks.tsx')
+    const {useAgentRuns,AgentTurnContext}=await import('/src/creative-canvas/editor/agentRuns.ts')
+    await import('/src/creative-canvas/editor/agent.css')
+    const root=document.createElement('div')
+    root.className='cc-agent-panel'
+    root.style.cssText='display:block;position:fixed;right:0;top:0;width:320px;z-index:9999;height:100%;background:#222;color:#ddd;overflow:auto'
+    document.body.append(root)
+    const blocks=[]
+    const trial=revision=>{
+      const id='trial_'+crypto.randomUUID()
+      for(const inspect of [false,true]){
+        const key=inspect?'inspect_image':'paint_image'
+        const result={trial_id:id,document_id:'doc',...(inspect?{rendered_revision:'5',backdrop:'composite',content_revision_id:revision}:{base_revision:'5'})}
+        blocks.push({id:'block'+blocks.length,ordinal:String(blocks.length+1),revision:'1',state:'succeeded',type:'tool',run_id:'r',
+          payload_version:1,payload:{title:inspect?'回看试画':'试画',trial_action:inspect?'inspect':'draw',document_id:'doc',tool_key:key,
+            task:{state:'succeeded',tool_key:key,run_id:'r',handle:'cctask_'+blocks.length,revision:'1',mode:'foreground',result}}})
+      }
+      return id
+    }
+    trial('v1')
+    const second=trial('v2')
+    useAgentRuns.setState({runs:{r:{run:{id:'r',state:'waiting_input'},blocks,seq:'4',runSeq:'4'}}})
+    createRoot(root).render(React.createElement(AgentTurnContext.Provider,{value:{chooseTrial:(_,n,id)=>{window.picked=[n,id]}}},
+      React.createElement(RunTurn,{runID:'r'})))
+    return second
+  })
+  const buttons=page.getByRole('button',{name:'填入选择'})
+  await buttons.nth(1).waitFor()
+  const zoom=page.getByRole('button',{name:'查看试画 2'})
+  const capture=process.argv.indexOf('--choices-shot')
+  if(capture>=0) {
+    await page.locator('.cc-trial-options img').last().evaluate(el=>el.decode())
+    await page.locator('.cc-trial-options').screenshot({path:process.argv[capture+1]})
+  }
+  await zoom.click()
+  await page.getByRole('dialog',{name:'试画 2'}).waitFor()
+  await page.keyboard.press('Escape')
+  const contrast=await buttons.nth(1).evaluate(el=>{
+    const css=getComputedStyle(el)
+    const luminance=s=>s.match(/\d+/g).slice(0,3).map(Number).reduce((v,n,i)=>{
+      const c=n/255
+      return v+[.2126,.7152,.0722][i]*(c<=.04045?c/12.92:((c+.055)/1.055)**2.4)
+    },.05)
+    const ratio=luminance(css.color)/luminance(css.backgroundColor)
+    return Math.max(ratio,1/ratio)
+  })
+  assert.ok(contrast>=4.5,'choice contrast '+contrast)
+  await buttons.nth(1).click()
+  assert.deepEqual(await page.evaluate(()=>window.picked),[2,other])
+  assert.ok(await page.locator('.cc-trial-options').evaluate(el=>el.scrollWidth<=el.clientWidth))
+}
+
 async function tryPen(page) {
   await setTip(page,40,80)
   await page.exposeFunction('reportPen',data=>console.log('数位笔',data))
@@ -695,7 +838,10 @@ async function launch(){
   await server.listen()
   browser=await chromium.launch({channel:'chrome',headless:!manual,args:['--enable-unsafe-webgpu','--use-angle=metal']})
   const open=()=>browser.newPage({viewport:{width:1440,height:960}})
-  if(process.argv.includes('--controls')) {
+  if(process.argv.includes('--trial')) {
+    const page=await browser.newPage({viewport:{width:1440,height:920}})
+    console.log(JSON.stringify(await trial(page,await editor(page,1024,'low'))))
+  } else if(process.argv.includes('--controls')) {
     const page=await open()
     console.log(JSON.stringify(await controls(page,await editor(page,4096,'low'))))
   } else if(process.argv.includes('--compare'))await compareKernels(await open())

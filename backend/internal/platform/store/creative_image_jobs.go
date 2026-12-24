@@ -20,7 +20,8 @@ func (sc TxAccountScope) ClaimImageJob(ctx context.Context, canvas, doc string, 
  JOIN creative_agent_tool_tasks t ON (t.account_id,t.tool_step_id,t.source_id)=(j.account_id,j.tool_step_id,j.id)
  LEFT JOIN creative_image_edit_plans a ON (a.account_id,a.step_id)=(j.account_id,j.tool_step_id)
  WHERE j.account_id=$1 AND ($2::text='' OR j.canvas_id=$2) AND j.kind=ANY($4::text[])
- AND (j.kind<>'get_image_selection' OR split_part(j.input->>'selection_snapshot',':',1)=$5)
+ AND (NOT (j.expected ? 'trial_gate') OR j.expected->>'trial_gate'=$5)
+ AND (j.kind<>'get_image_selection'  OR split_part(j.input->>'selection_snapshot',':',1)=$5)
  AND (j.kind<>'inspect_image' OR j.input->>'view' IS DISTINCT FROM 'selection' OR 'get_image_selection'=ANY($4::text[]))
  AND ($8::boolean OR (NOT (j.input ? 'reference_selection') AND NOT (src.unit_revs ? 'cg:materials') AND (j.kind IN ('inspect_image','get_image_selection','export_image') OR NOT (d.unit_revs ? 'cg:materials'))))
  AND ($7::boolean OR NOT (j.expected @> '{"RequiresPositioning":true}'::jsonb))
@@ -49,7 +50,10 @@ func (sc TxAccountScope) ClaimImageJob(ctx context.Context, canvas, doc string, 
    AND older.state IN ('queued','running') AND older.deadline_at>clock_timestamp()
    AND (older.created_at,older.run_id,prior.ordinal,older.id)<(j.created_at,j.run_id,step.ordinal,j.id)))
  ORDER BY (j.document_id=$3) DESC,j.created_at,j.run_id,step.ordinal,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
- UPDATE creative_image_jobs j SET state='running',session_id=$5,lease_hash=$6,lease_generation=lease_generation+1,
+ UPDATE creative_image_jobs j SET
+ expected=CASE WHEN j.expected @> '{"trial":true}' AND j.document_id=$3 AND $2='' THEN
+   jsonb_set(j.expected,'{trial_editor}',to_jsonb($5::text)) ELSE j.expected END,
+ state='running',session_id=$5,lease_hash=$6,lease_generation=lease_generation+1,
  lease_until=LEAST(deadline_at,clock_timestamp()+interval '30 seconds'),updated_at=clock_timestamp()
  FROM candidate c WHERE j.account_id=$1 AND j.id=c.id
  RETURNING j.id,j.canvas_id,j.document_id,j.kind,j.revision,j.input,j.lease_generation,j.lease_until,j.deadline_at`, sc.AccountID(), canvas, doc, kinds, session, hash, positioning, composite, brushFeatures)

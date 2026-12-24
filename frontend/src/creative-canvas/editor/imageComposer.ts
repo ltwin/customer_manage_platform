@@ -11,6 +11,7 @@ export type ConflictDraft = {
 }
 export type ConflictPlan = { resolution_id: string; at_revision: string; run_id: string; onDelegated: () => void }
 export type ImageSource = {
+  waitForTrial?: (targets: string[], signal: AbortSignal) => Promise<void>
   label: string
   selectionKey: string
   pixelKey?: string

@@ -112,7 +112,7 @@ import {
   type PageReader,
   type ThreadWindow,
 } from './agentThread.ts'
-import { blockTask, currentStep, imageWriteBlock, inputMessageIDs, isFinished } from './agentBlocks.ts'
+import { blockTask, currentStep, imageTrials, imageWriteBlock, inputMessageIDs, isFinished } from './agentBlocks.ts'
 import {
   AgentTurnContext,
   agentQuickIntentPendingKey,
@@ -1488,7 +1488,7 @@ function AgentConversation({
         setError('文档引用只能在新消息中发送')
         return
       }
-      void perform(
+      const send = () => perform(
         single(
           `/agent-runs/${waiting.id}/supplements`,
           {
@@ -1499,6 +1499,25 @@ function AgentConversation({
           frozen.saved,
         ),
       )
+      const source = composer.getState().editor
+      const trials = imageTrials(shownRun(useAgentRuns.getState(), waiting.id)?.blocks ?? [], waiting.id)
+        .filter(t => t.document === source?.selected.documentID)
+      if (!trials.length || !source?.waitForTrial) {
+        void send()
+        return
+      }
+      const controller = new AbortController()
+      imageWait.current = controller
+      setPreparing(controller)
+      void source.waitForTrial(trials.flatMap(t => t.targets), controller.signal).then(() => {
+        if (mounted.current && !controller.signal.aborted) return send()
+      }).catch((err: unknown) => {
+        if (mounted.current && !controller.signal.aborted) setError(err instanceof Error ? err.message : '原稿尚未同步')
+      }).finally(() => {
+        if (imageWait.current !== controller) return
+        imageWait.current = null
+        if (mounted.current) setPreparing(null)
+      })
       return
     }
     if (!chosenModel?.available) return
@@ -2016,6 +2035,15 @@ function AgentConversation({
       canvas,
       account,
       taskReadOnly: archivedView || !!canvas?.archived,
+      chooseTrial: locked || archivedView ? undefined : (id, ordinal, trial) => {
+        const view = shownRun(useAgentRuns.getState(), id)
+        if (view?.run.state !== 'waiting_input') return
+        setDraft(old => {
+          const keep = old.replace(/(?:^|\n)请采用试画 \d+（trial_[a-f0-9-]{36}）。$/u, '').trimEnd()
+          return [keep, '请采用试画 ' + ordinal + '（' + trial + '）。'].filter(Boolean).join('\n')
+        })
+        editor.current?.focus()
+      },
       titleOf: (revisionID) => titleRef.current(revisionID),
       onEditCharacter: hasEditCharacter
         ? (asset) => editCharacterRef.current?.(asset)

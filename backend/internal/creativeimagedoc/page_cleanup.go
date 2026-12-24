@@ -16,6 +16,9 @@ func discardPageCandidates(ctx context.Context, tx store.TxAccountScope, job str
 }
 
 func (imageType) BeforePurge(ctx context.Context, tx store.TxAccountScope, doc string) error {
+	if _, err := tx.Delete(ctx, trialTable, "job_id IN (SELECT id FROM creative_image_jobs WHERE account_id=$1 AND document_id=$2)", doc); err != nil {
+		return err
+	}
 	// Close the cursor before taking job locks. Terminal triggers wake the
 	// tool finisher even when the job itself cascades away in this transaction.
 	rows, err := tx.Query(ctx, imageJobs, "id", "document_id=$2 AND state IN ('queued','running')", doc)

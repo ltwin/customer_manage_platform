@@ -17,6 +17,13 @@ func (s *Service) expireImageTileUploads(ctx context.Context, scope store.Accoun
 		if err := tx.LockCreativeWrite(ctx); err != nil {
 			return err
 		}
+		// Keep the manifest edge until physical removal, including when GC
+		// runs concurrently with a decision near the deadline.
+		if _, err := tx.Delete(ctx, "creative_image_paint_trials", `id IN (
+   SELECT id FROM creative_image_paint_trials WHERE account_id=$1 AND expires_at<=clock_timestamp()
+   ORDER BY expires_at,id LIMIT $2 FOR UPDATE SKIP LOCKED) AND expires_at<=clock_timestamp()`, gcBatch); err != nil {
+			return err
+		}
 		// The input is only a short-lived authority. Tiles still follow the
 		// existing staging deadline and document/revision ownership rules.
 		if _, err := tx.Delete(ctx, "creative_image_edit_plans", "expires_at<=clock_timestamp()"); err != nil {

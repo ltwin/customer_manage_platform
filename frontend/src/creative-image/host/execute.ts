@@ -6,6 +6,7 @@ import { ImageCompositor } from '../engine/compositor.ts'
 import { acquireSharedImageGpuDevice, releaseSharedImageGpuDevice } from '../engine/device.ts'
 import { readPerformanceMode } from '../engine/profile.ts'
 import { readSelectionSnapshot } from '../../creative-canvas/editor/selectionSnapshots.ts'
+import { waitForTrialInputs } from '../state/session.ts'
 import { SharedSelection } from '../state/editRegion.ts'
 import { rasterPublisher, stageSharedSelection } from '../session.ts'
 import { collectManifestRootIDs, type ImageOperation } from '../state/apply.ts'
@@ -115,6 +116,15 @@ async function fetchSelection(account: string, job: ImageJob, state: ImageState,
 // selection, OPFS outbox, private history or the user's unsaved layers.
 export async function executeJob(account: string, canvas: string, job: ImageJob, parent: AbortSignal,
   drawing: () => boolean, deviceLost?: () => void) {
+  if (job.input.trial_ready !== undefined) {
+    const { trial_ready, targets } = job.input
+    check(job.kind === 'edit_image_doc' && typeof trial_ready === 'string' && trial_ready.length > 0 &&
+      Array.isArray(targets) && targets.every(x => typeof x === 'string'))
+    await waitForTrialInputs(account, job.document_id, targets, parent)
+    parent.throwIfAborted()
+    check(currentAccount() === account)
+    return { trial_ready }
+  }
   const lost = new AbortController()
   const signal = AbortSignal.any([parent, lost.signal])
   const ready = async () => {
@@ -126,6 +136,19 @@ export async function executeJob(account: string, canvas: string, job: ImageJob,
   const view = await readImageRevision(job.document_id, job.revision, undefined, signal)
   check(view.revision === job.revision && isImage(view.view.image))
   const state = decodeRunImage(view.view.image)
+  // Only the server can supply this overlay. Substitute the complete
+  // changed faces before collecting tile roots, including erased pixels.
+  if (job.input.trial_id !== undefined || job.input.trial_layers !== undefined || job.input.backdrop !== undefined) {
+    const { trial_id, trial_layers, backdrop } = job.input
+    check(job.kind === 'inspect_image' && job.input.view === 'composite' && str(trial_id).length > 0 &&
+      (backdrop === 'composite' || backdrop === 'light' || backdrop === 'dark') &&
+      Array.isArray(trial_layers) && trial_layers.length > 0)
+    const changed = decodeRunImage({ ...view.view.image, layers: trial_layers }).layers
+    const ids = new Set(changed.map(l => l.id))
+    check(ids.size === changed.length)
+    state.layers = backdrop === 'composite'
+      ? [...state.layers.filter(l => !ids.has(l.id)), ...changed] : changed
+  }
   if (job.kind === 'get_image_selection') return fetchSelection(account, job, state, signal)
   const roots = collectManifestRootIDs(state)
   const sharedInput = job.input.reference_selection ?? job.input.selection

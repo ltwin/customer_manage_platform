@@ -442,7 +442,7 @@ func batchReviews(messages []*schema.Message, parent string) []batchReview {
 }
 
 func coversFinal(m *schema.Message, name, args string, v batchReview, history []*schema.Message) bool {
-	if stringArgument(m.Content, "document_id") != v.Doc {
+	if stringArgument(m.Content, "document_id") != v.Doc || stringArgument(m.Content, "trial_id") != "" {
 		return false
 	}
 	if name == readImageDocTool {

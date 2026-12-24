@@ -78,6 +78,7 @@ export type CompositorManifest = {
 }
 
 export type CompositorScene = {
+  inspection?: 'light' | 'dark'
   revisionEpoch: number
   canvasWidth: number
   canvasHeight: number
@@ -3811,6 +3812,7 @@ export class ImageCompositor {
       region.y - bounds.y,
       region.width,
       region.height,
+      this.scene?.inspection === 'light' ? 1 : this.scene?.inspection === 'dark' ? -1 : 0,
     ])
     device.queue.writeBuffer(this.presentUniformBuf, 0, uniforms)
 
