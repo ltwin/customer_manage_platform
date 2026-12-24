@@ -91,7 +91,7 @@ export class PaintBudget {
   readonly version: 1 | 2
   private readonly studio: boolean
   private hasFine = false
-  private hasColor = false
+  private colorBytes = 0
   private segments = 0
   private length = 0
   private coverage = 0
@@ -113,10 +113,12 @@ export class PaintBudget {
   }
 
   // Only one tile is live at a time, including batches across masks.
-  reserveColor(path: string) {
-    if (this.hasColor) return
-    this.reserve(EDGE * EDGE * 16, path)
-    this.hasColor = true
+  reserveColor(path: string, stops = 0) {
+    // One RGBA pigment tile, plus the largest reusable vec4 color table.
+    const bytes = (EDGE * EDGE + stops) * 16
+    if (bytes <= this.colorBytes) return
+    this.reserve(bytes - this.colorBytes, path)
+    this.colorBytes = bytes
   }
 
   beginFace(mask: boolean) {
@@ -184,10 +186,10 @@ export class PaintBudget {
   fine(points: readonly BrushPoint[], settings: BrushSettings, path: string) {
     this.hasFine = true
     const dynamics = settings.dynamics
-    if (dynamics?.colors) this.reserveColor(path)
+    if (dynamics?.colors) this.reserveColor(path, settings.contour ? dynamics.colors.length : 0)
     this.points += points.length + trackCount(dynamics)
     if (this.points > MAX_PAINT_POINTS) throw overBudget('points', path, this.points, MAX_PAINT_POINTS)
-    this.segments += fineSegmentBudget(points.length, dynamics)
+    this.segments += fineSegmentBudget(points.length, dynamics, settings.contour)
     const limit = this.studio ? 4 * MAX_SEGMENTS : MAX_SEGMENTS
     if (this.segments > limit) throw overBudget('segments', path, this.segments, limit)
     let distance = 0

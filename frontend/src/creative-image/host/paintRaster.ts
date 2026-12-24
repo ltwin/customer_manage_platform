@@ -7,7 +7,7 @@ import { intersectRect, type IntRect, unionRect } from '../engine/geometry.ts'
 import { defaultBrush, maxBrushWidth, type BrushPoint, type FineSegment } from '../state/brush.ts'
 import { defaultFill, paintFace } from '../state/fill.ts'
 import type { MaskSelectionTile, Selection, SelectSize } from '../state/selection.ts'
-import { mixPixelCoverage } from '../workers/pixelResolution.ts'
+import { finishPaintTile } from '../workers/pixelResolution.ts'
 import type { TileWorkerPool } from '../workers/pool.ts'
 import { padded, softenPixels, unpad } from './paintSoften.ts'
 import { PaintFailure } from '../../creative-scene/sandbox/paintFailure.ts'
@@ -110,6 +110,10 @@ function plan(r: PaintSurface, op: PaintOp, mask: boolean, lockAlpha: boolean): 
 export async function paintRaster(r: PaintSurface, layer: ImageLayer, mask: boolean, ops: PaintOp[], prefix: string, clipBase?: SelectSize) {
   const onBlock = r.startFace?.(mask)
   const lockAlpha = !mask && !!layer.locked_transparency
+  // The paired image already carries the fractional selection. Only protect
+  // pixels outside the selection on its generated mask. Ordinary R8 edits
+  // are handled separately and continue to apply their own feather.
+  const supportOnly = mask && r.contour && r.selection && !layer.mask?.manifest_root_id
   const erase = lockAlpha ? ops.findIndex(op => op.op === 'erase') : -1
   if (erase >= 0) throw new PaintFailure('erase_locked',prefix+'ops['+erase+']')
   r.signal.throwIfAborted()
@@ -128,19 +132,25 @@ export async function paintRaster(r: PaintSurface, layer: ImageLayer, mask: bool
   if (!footprint && !clipBase) return null
   let engine: BrushEngine | undefined
   const brush = () => engine ??= new BrushEngine(r.device)
+  const filters = steps.filter(step => 'blur' in step && step.blur)
+  const frame = {x:0,y:0,width:r.canvas.width,height:r.canvas.height}
   // Each blur consumes a finite neighbourhood. Work backwards to gather
   // the complete dependency halo, then replay the same ordered operations
   // there. Only the centre is committed. Never sample a partially painted tile.
   const paintTile = async (base: TileColoring,read: (region: IntRect)=>Promise<Uint8Array>) => {
-    let region: IntRect = base
-    for (let i=steps.length-1; i>=0; i--) {
-      const step=steps[i]
-      if ('blur' in step && step.blur && intersectRect(step.bounds,region)) {
-        region=padded(region,step.blur,r.canvas.width,r.canvas.height)
-        r.budget?.reserveHalo(region,step.path)
-      }
+    let region: IntRect | null = filters.length ? intersectRect(frame,base) : base
+    if (!region) return base.pixels
+    for (let i=filters.length-1; i>=0; i--) {
+      const step=filters[i]
+      const write = intersectRect(step.bounds,region)
+      if (!write || !('blur' in step) || !step.blur) continue
+      // Only pixels this stroke can change depend on its source neighbourhood.
+      // Repeated taps must not grow the entire work tile by a radius per tap.
+      region=unionRect(region,padded(write,step.blur,frame.width,frame.height))!
+      r.budget?.reserveHalo(region,step.path)
     }
-    const tile = region === base ? base : { ...base,...region,pixels:await read(region) }
+    const same = region.x===base.x && region.y===base.y && region.width===base.width && region.height===base.height
+    const tile = same ? base : { ...base,...region,pixels:await read(region) }
     const coverage = new Uint8Array(tile.width*tile.height).fill(255)
     let pixels = tile.pixels
     const strokes: (Stroke & { passes?: FineSegment[][] })[] = []
@@ -159,7 +169,7 @@ export async function paintRaster(r: PaintSurface, layer: ImageLayer, mask: bool
       if (passes && !passes.length) continue
       r.budget?.visit(schedule?.visits ?? 1, step.path)
       if (!counted) {
-        r.budget?.reserve(tile.pixels.byteLength, step.path)
+        r.budget?.reserve(base.pixels.byteLength, step.path)
         counted = true
       }
       if ('apply' in step) {
@@ -174,20 +184,16 @@ export async function paintRaster(r: PaintSurface, layer: ImageLayer, mask: bool
         await r.ready()
         pixels = softenPixels(pixels,stencil,tile.width,step.blur,lockAlpha)
       } else {
-        if (step.options.settings.dynamics?.colors) r.budget?.reserveColor(step.path)
+        const colors = step.options.settings.dynamics?.colors
+        if (colors) r.budget?.reserveColor(step.path, r.contour ? colors.length : 0)
         strokes.push({ ...step, passes })
       }
     }
     await flush()
     r.signal.throwIfAborted()
-    if (region !== base) pixels=unpad(pixels,region,base)
-    if (pixels === base.pixels || base.coverage.every(value => value === 255)) return pixels
-    const mixed = base.pixels.slice()
-    const stride = base.mask ? 1 : 4
-    for (let i = 0; i < base.coverage.length; i++) {
-      mixPixelCoverage(mixed, pixels, i * stride, stride, base.coverage[i])
-    }
-    return mixed
+    if (!same) pixels=unpad(pixels,region,base,base.pixels)
+    const limit = supportOnly ? base.coverage.map(value => value ? 255 : 0) : base.coverage
+    return finishPaintTile(base.pixels,pixels,base.mask,limit)
   }
   return paintFace({
     ...r, layers: [layer], layer, mask, settings: defaultFill, request: { color: '#000000', opacity: 1 },

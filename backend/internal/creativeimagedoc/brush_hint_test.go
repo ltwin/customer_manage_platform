@@ -48,3 +48,32 @@ func TestBrushModuleFeedback(t *testing.T) {
 		t.Fatal(result)
 	}
 }
+
+func TestProgramBrushHintsFollowFrozenCapabilities(t *testing.T) {
+	var brush BrushHint
+	if err := json.Unmarshal([]byte(fixedHint), &brush); err != nil {
+		t.Fatal(err)
+	}
+	eraser := brush
+	eraser.Tool, eraser.Color = "erase", ""
+	c := PageCompletion{BrushHints: []BrushHint{brush, eraser}}
+	if !c.validHints() {
+		t.Fatal("invalid browser projection")
+	}
+	for _, kind := range []string{"paint_image", "edit_image_doc"} {
+		j := &pageJob{PageRequest: PageRequest{Kind: kind}, frozenPage: frozenPage{PagePlan: PagePlan{
+			Input: json.RawMessage(`{"repaint":{"mode":"group"}}`), BrushFeatures: ContourBrush.features(),
+		}}}
+		if !c.hintsAllowed(j) {
+			t.Fatal("valid contour erase refused", kind)
+		}
+		j.BrushFeatures = StudioBrush.features()
+		if c.hintsAllowed(j) {
+			t.Fatal("old program advertised erase", kind)
+		}
+	}
+	eraser.Color = "#ffffff"
+	if (PageCompletion{BrushHints: []BrushHint{eraser}}).validHints() {
+		t.Fatal("colored eraser")
+	}
+}

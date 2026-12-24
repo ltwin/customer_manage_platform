@@ -48,11 +48,20 @@ func testImagePagePaint(t *testing.T, features ...string) {
 		t.Fatal(err)
 	}
 	answer := pageAnswer(p, "a", `{"layers":[{"key":"glow","name":"光","opacity":0.5,"blend":"screen","manifest_root_id":"`+root+`","pixel_bounds":{"x":0,"y":0,"width":64,"height":64},"mask":{"default":255,"manifest_root_id":""}}]}`)
+	if len(features) == 0 {
+		// An old program cannot supply a reusable eraser. Its valid pixels
+		// and the fingerprint of this exact reply should survive that mismatch.
+		answer.BrushHints = []creativeimagedoc.BrushHint{{Tool: "erase", Settings: json.RawMessage(
+			`{"preset":{"id":"round-hard","version":2},"size":12,"hardness":60,"spacing":15,"opacity":100,"flow":100,"pressureSize":false,"pressureOpacity":false,"smoothing":0}`)}}
+	}
 	var id string
 	for range 2 {
 		r, err := f.service.CompleteImagePage(ctx, f.alice, creativeimagedoc.TileUploads{}, p.ID, answer)
 		if err != nil || r.State != "succeeded" || imageRevision(t, f, doc) != 3 {
 			t.Fatal(err, r.State, string(r.Result))
+		}
+		if len(features) == 0 && (!strings.Contains(string(r.Result), "brush_partial") || strings.Contains(string(r.Result), "brush_hints")) {
+			t.Fatal("incompatible eraser was exposed", string(r.Result))
 		}
 		var v struct {
 			Layer string `json:"layer_id"`
@@ -277,6 +286,78 @@ func checkAgentRepaint(t *testing.T, f *fixture, c Conversation, doc, id, root s
 
 // Use sparse manifests here to isolate ownership from rendering. Pixel
 // interpolation is verified independently against the browser rasterizer.
+// A single changed alpha byte invalidates the whole candidate, including a
+// source replay. A color edit on the same locked face remains available.
+func TestContourPaintAndRepaintLockedAlpha(t *testing.T) {
+	ctx := t.Context()
+	x, c := newSyntheticImage(t, t.TempDir())
+	x.service.EnableImagePages()
+	x.writeScene(creativedocument.Photographer, x.doc, []string{"layer:" + imageHintLayer},
+		map[string]any{"op": "update_layers", "layers": []any{map[string]any{"id": imageHintLayer, "locked_transparency": true}}})
+	features := []string{"fine-v1", "studio-v1", "contour-v1"}
+	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": x.doc})
+	paint := sceneCall("paint", paintImageTool, map[string]any{
+		"document_id": x.doc, "based_on_revision": "5", "layer_id": imageHintLayer, "seed": 42,
+		"code":       "export default ({params})=>[{op:'fill',opacity:params.gain,color:0xffffff}]",
+		"parameters": []any{map[string]any{"name": "gain", "min": 0, "max": 1, "step": 0.1, "value": 0.5}},
+	})
+	repaint := imageCall("redo", x.doc, "6", map[string]any{"op": "repaint", "id": imageHintLayer,
+		"face": "image", "params": map[string]any{"gain": 0.8}, "mode": "single"})
+	for _, call := range []llmgateway.ToolCall{paint, repaint} {
+		for _, changedAlpha := range []bool{true, false} {
+			s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(call)}}
+			run := imageRun(t, x.fixture, c, x.doc, s)
+			if run.State != RunWaitingClient {
+				t.Fatal(call.Name, run.State, lastTool(s.request(len(s.seen))))
+			}
+			job, err := creativeimagedoc.ClaimPage(ctx, x.alice, creativeimagedoc.PageClaim{CanvasID: x.canvasID, DocumentID: x.doc,
+				SessionID: "alpha", Kinds: []string{call.Name}, Render: "paint-v1", BrushFeatures: features})
+			if err != nil || job == nil {
+				t.Fatal(err, job)
+			}
+			pixels := append([]byte(nil), x.pixels...)
+			pixels[0] = 155
+			if call.Name == editImageDocTool {
+				pixels[0] = 211
+			}
+			if changedAlpha {
+				pixels[3]--
+			}
+			box := creativeimagedoc.Bounds{Width: 512, Height: 512}
+			root := x.root(t, "rgba8", box, pixels)
+			spec := map[string]any{"manifest_root_id": root, "pixel_bounds": box}
+			key := "layers"
+			if call.Name == paintImageTool {
+				spec["key"], spec["name"], spec["blend"], spec["opacity"] = "default", "原图", "normal", 1
+			} else {
+				key = "faces"
+				spec["id"], spec["face"] = imageHintLayer, "image"
+			}
+			raw, err := json.Marshal(map[string]any{key: []any{spec}})
+			checkLive(t, err)
+			rev := imageRevision(t, x.fixture, x.doc)
+			receipt, err := x.service.CompleteImagePage(ctx, x.alice, x.uploads, job.ID, pageAnswer(job, "alpha", string(raw)))
+			checkLive(t, err)
+			if x.resume(run.ID).State != RunSucceeded {
+				t.Fatal("failed to resume")
+			}
+			if changedAlpha {
+				if receipt.State != "failed" || imageRevision(t, x.fixture, x.doc) != rev {
+					t.Fatal("alpha changed", string(receipt.Result))
+				}
+				continue
+			}
+			if receipt.State != "succeeded" || imageRevision(t, x.fixture, x.doc) != rev+1 {
+				t.Fatal("color rejected", string(receipt.Result))
+			}
+			source, err := creativeimagedoc.ReadPaintSource(ctx, x.alice, x.doc, int64(rev+1), imageHintLayer, "image", features...)
+			if err != nil || !source.Clean || !source.Base.PreserveAlpha {
+				t.Fatal(err, source.Base)
+			}
+		}
+	}
+}
+
 func TestImagePagePaintRetainsBase(t *testing.T) {
 	testImagePagePaintRetainsBase(t)
 }

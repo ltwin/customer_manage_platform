@@ -71,6 +71,7 @@ type PageRequest struct {
 }
 
 type PagePlan struct {
+	SamplesOnly         bool            `json:"samples_only,omitempty"`
 	BrushFeatures       []string        `json:"brush_features,omitempty"`
 	RequiresPositioning bool            `json:",omitempty"`
 	Input               json.RawMessage `json:"-"`
@@ -161,7 +162,8 @@ func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, ki
 		return PageReceipt{}, err
 	}
 	var args struct {
-		Revision creativeops.Revision `json:"based_on_revision"`
+		Revision   creativeops.Revision `json:"based_on_revision"`
+		Operations []json.RawMessage    `json:"operations"`
 	}
 	if json.Unmarshal(raw, &args) != nil || args.Revision < 1 {
 		return PageReceipt{}, creativeops.ErrValidation
@@ -177,6 +179,9 @@ func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, ki
 	j.PageRequest = PageRequest{Brush: brush, RunStep: s, Kind: kind, JobID: "cijob_" + uuid.NewString(), Raw: raw}
 	j.Arguments = fp
 	j.Revision = int64(args.Revision)
+	// Skip fetching a tool selection for a standalone observation. The
+	// compiler derives the persisted flag again from the validated slots.
+	j.SamplesOnly = kind == "edit_image_doc" && !j.Trial && samplesOnly(args.Operations)
 	project, err := j.prepare(ctx, tx)
 	if err != nil {
 		return PageReceipt{}, err
@@ -290,13 +295,15 @@ func (j *pageJob) checkBrushFeatures() error {
 	}
 	var input struct {
 		BrushFeatures []string `json:"brush_features"`
+		SamplesOnly   bool     `json:"samples_only"`
 	}
 	env, ok := brushEnvironment(j.BrushFeatures)
 	if !ok || json.Unmarshal(j.Input, &input) != nil {
 		return creativeops.ErrValidation
 	}
 	fromInput, ok := brushEnvironment(input.BrushFeatures)
-	if !ok || env != fromInput {
+	if !ok || env != fromInput || input.SamplesOnly != j.SamplesOnly ||
+		j.SamplesOnly && (j.Kind != "edit_image_doc" || j.Trial || j.Decision != "") {
 		return creativeops.ErrValidation
 	}
 	j.Brush = env
@@ -335,6 +342,9 @@ func (j *pageJob) effectiveSelection(s *AgentSelection) *AgentSelection {
 }
 
 func (j *pageJob) readSelection(ctx context.Context, tx store.TxAccountScope) error {
+	if j.SamplesOnly {
+		return nil
+	}
 	selection, err := AgentSelectionInTx(ctx, tx, j.RunID)
 	if err != nil {
 		return err

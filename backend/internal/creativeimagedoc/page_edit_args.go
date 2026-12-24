@@ -363,7 +363,8 @@ func validPageSettings(raw json.RawMessage, brush bool, env BrushEnvironment) bo
 	return true
 }
 
-// Manual and agent tools use diameter. The painting module takes half this value.
+// Manual, direct and width_px program strokes use diameter. Only legacy
+// radius instructions use half this value.
 const MaxBrushDiameter = 5000
 
 func isShapeSetting(k string) bool {
@@ -487,7 +488,8 @@ func (c *agentCompiler) contextOp(p PageRequest, o *pageOp) error {
 
 // A sample reads the frozen view. Its source is not a write target or a condition on an unrelated edit.
 func (c *agentCompiler) validateSample(o *pageOp) error {
-	if !between(*o.X, 0, float64(c.doc.Canvas.Width-1)) || !between(*o.Y, 0, float64(c.doc.Canvas.Height-1)) {
+	// The page floors document coordinates, including the last pixel center.
+	if !(*o.X >= 0 && *o.X < float64(c.doc.Canvas.Width) && *o.Y >= 0 && *o.Y < float64(c.doc.Canvas.Height)) {
 		return creativeops.ErrValidation
 	}
 	if o.ID == "" && o.Face == "image" {

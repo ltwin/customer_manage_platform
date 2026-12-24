@@ -108,11 +108,12 @@ type paintProgram struct {
 	Brushes []paintBrush `json:"brushes"`
 }
 type paintBase struct {
-	X       int     `json:"x"`
-	Y       int     `json:"y"`
-	Root    string  `json:"manifest_root_id,omitempty"`
-	Bounds  *Bounds `json:"pixel_bounds,omitempty"`
-	Default *int    `json:"default,omitempty"`
+	PreserveAlpha bool    `json:"preserve_alpha,omitempty"`
+	X             int     `json:"x"`
+	Y             int     `json:"y"`
+	Root          string  `json:"manifest_root_id,omitempty"`
+	Bounds        *Bounds `json:"pixel_bounds,omitempty"`
+	Default       *int    `json:"default,omitempty"`
 }
 type paintOutput struct {
 	Key  string `json:"key"`

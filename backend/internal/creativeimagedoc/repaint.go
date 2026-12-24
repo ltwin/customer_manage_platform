@@ -52,7 +52,7 @@ func (f repaintFace) check(d DocumentState) bool {
 	if f.NewID != "" {
 		return true
 	}
-	if !s.Clean || f.Face == "image" && (f.layer.PixelsLocked || f.layer.TransparencyLocked) {
+	if !s.Clean || f.Face == "image" && (f.layer.PixelsLocked || f.layer.TransparencyLocked && !s.Base.PreserveAlpha) {
 		return false
 	}
 	l := &f.layer

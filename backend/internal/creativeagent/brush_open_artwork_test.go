@@ -109,8 +109,14 @@ func (s *openStudy) draw(t *testing.T, subject, brief string, cap int32) {
 	// Unused requests never carry over to a later commission.
 	g.limit, g.editor = start+cap, e
 	g.limited.Store(false)
+	notes, err := os.ReadFile(brushPackages + "/brush-painting.v1/references/hair.md")
+	checkLive(t, err)
+	encoded, err := json.Marshal(string(bytes.TrimSpace(notes)))
+	checkLive(t, err)
 	g.observe = func(raw []byte, n int32) {
-		visible := bytes.Contains(raw, []byte("如何修掉面片感"))
+		// The visible payload must carry the resource, not just a heading
+		// or a filename that might also occur in a user message.
+		visible := bytes.Contains(raw, encoded[1:len(encoded)-1])
 		g.trace.record(map[string]any{"event": "reference", "request": n, "subject": subject, "hair_reference_visible": visible})
 		if n == start+1 && prev == nil && visible {
 			t.Error("technique present before activation")
@@ -158,6 +164,9 @@ func (s *openStudy) draw(t *testing.T, subject, brief string, cap int32) {
 	after := trialLayers(t, x)
 	hair := x.count("creative_agent_steps", "run_id=$1 AND kind='tool' AND tool_key=$2 AND state='succeeded' AND input->'Arguments'->>'path'='references/hair.md'", run.ID, readSkillTool)
 	t.Logf("%s state=%s error=%s layers=%d reviewed=%t newHairReads=%d", subject, run.State, run.ErrorCode, len(after), e.sent, hair)
+	if !s.live && subject == "lightning" && x.count("creative_agent_tool_tasks", `source_run_id=$1 AND tool_key='paint_image' AND result->'brush_hints' @> '[{"tool":"erase"}]'::jsonb`, run.ID) != 1 {
+		t.Error("program erase missing from accepted brush receipt")
+	}
 	if subject == "hair" && hair == 0 {
 		t.Error("study did not load the requested resource")
 	}
@@ -289,7 +298,7 @@ func (r *openRehearsal) RoundTrip(req *http.Request) (*http.Response, error) {
 	case 1, 3:
 		add(readImageDocTool, map[string]any{"document_id": r.doc, "include_preview": true})
 	case 2:
-		code := `export default ()=>[{op:'stroke',brush:'hard',color:0xeeffff,width_px:2,opacity:1,points:[[470,40],[401,121],[441,105],[402,358]]}]`
+		code := `export default ()=>[{op:'stroke',brush:'hard',color:0xeeffff,width_px:2,opacity:1,points:[[470,40],[401,121],[441,105],[402,358]]},{op:'erase',brush:'hard',width_px:3,opacity:.6,points:[[439,106],[442,103]]}]`
 		if r.subject == "hair" {
 			code = `export default ({path})=>[{op:'stroke',brush:'soft',color:0x7aaacc,width_px:42,opacity:1,points:path.cubic([[132,180],[156,85],[302,60],[355,168]])}]`
 		}

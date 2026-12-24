@@ -10,7 +10,7 @@ struct Input {
   hardness: f32,
   flow: f32,
   opacity: f32,
-  exposure: f32,
+  exposure: f32, // v1 retouch exposure or v2 color-stop count
   padding: vec2f,
   ink: vec4f,
   points: array<vec4f>,
@@ -258,11 +258,11 @@ fn band(d: f32, radius: f32, axes: vec2f) -> f32 {
   return clamp(areaBelow(d + radius, axes) - areaBelow(d - radius, axes), 0.0, 1.0);
 }
 
-fn fineWeight(d: f32, radius: f32, axes: vec2f) -> f32 {
-  let core = p.hardness * radius;
+fn fineWeight(d: f32, radius: f32, axes: vec2f, hardness: f32) -> f32 {
+  let core = hardness * radius;
   if (d >= radius + 0.71 || radius <= 0.0) { return 0.0; }
   if (d <= core - 0.71) { return 1.0; }
-  if (p.hardness == 1.0) { return band(d, radius, axes); }
+  if (hardness == 1.0) { return band(d, radius, axes); }
   if (radius - core > 8.0) { return 1.0 - smoothstep(core, radius, d); }
   var result = 0.0;
   for (var j = 0u; j < 8u; j++) {
@@ -274,18 +274,18 @@ fn fineWeight(d: f32, radius: f32, axes: vec2f) -> f32 {
 }
 
 // End caps and isolated taps have curvature in both dimensions.
-fn capWeight(delta: vec2f, radius: f32) -> f32 {
+fn capWeight(delta: vec2f, radius: f32, hardness: f32) -> f32 {
   let d = length(delta);
   if (d > radius + 0.71 || radius <= 0.0) { return 0.0; }
   // At the centre a radial normal is undefined. Use the same area
   // samples as a small tap there, including for soft pressure dots.
-  if (radius >= 1.5 && d > 1e-6) { return fineWeight(d, radius, abs(delta) / d); }
+  if (radius >= 1.5 && d > 1e-6) { return fineWeight(d, radius, abs(delta) / d, hardness); }
   var coverage = 0.0;
   for (var j = 0u; j < 64u; j++) {
     let r = length(delta + (vec2f(f32(j % 8u), f32(j / 8u)) + 0.5) / 8.0 - 0.5);
     if (r < radius) {
-      if (p.hardness == 1.0) { coverage += 1.0; }
-      else { coverage += 1.0 - smoothstep(p.hardness * radius, radius, r); }
+      if (hardness == 1.0) { coverage += 1.0; }
+      else { coverage += 1.0 - smoothstep(hardness * radius, radius, r); }
     }
   }
   return coverage / 64.0;
@@ -327,10 +327,10 @@ fn deposit(pos: vec2f, j: u32, before: f32) -> f32 {
   if (radius <= 0.0 || profile.y <= before || p.flow == 0.0) { return before; }
   var weightAtPixel: f32;
   if (along < 0.0 || along > len || len < 1e-6) {
-    weightAtPixel = capWeight(relative - t*v, radius);
+    weightAtPixel = capWeight(relative - t*v, radius, p.hardness);
   } else {
     let normal = vec2f(-axis.y, axis.x);
-    weightAtPixel = fineWeight(abs(dot(relative, normal)), radius, abs(normal));
+    weightAtPixel = fineWeight(abs(dot(relative, normal)), radius, abs(normal), p.hardness);
   }
   let desired = profile.y * weightAtPixel;
   return accumulate(before,desired,len,along,arc,radius);
@@ -400,10 +400,6 @@ fn ellipseCapAt(v: vec2f, axis: vec2f, radius: f32, ratio: f32, hardness: f32) -
 }
 
 
-fn ellipseCap(v: vec2f, axis: vec2f, radius: f32) -> f32 {
-  return ellipseCapAt(v,axis,radius,p.padding.y,p.hardness);
-}
-
 fn cross2(a: vec2f, b: vec2f) -> f32 { return a.x*b.y - a.y*b.x; }
 
 // Both endpoint caps are already covered. Within the angular interval
@@ -439,9 +435,12 @@ fn flatDeposit(pos: vec2f, j: u32, before: f32) -> vec2f {
   let tail = pos-last.xy;
   let span = p.points[j+8u];
   if ((any(planes.xy != vec2f(0.0)) && !beyondJoin(pos-span.xy,planes.xy)) ||
-      (any(planes.zw != vec2f(0.0)) && beyondJoin(pos-span.zw,planes.zw)) ||
-      (axes.z>0.0 && dot(dir,step)<0.0) ||
-      (axes.w>0.0 && dot(metric(tail,major),step)>=0.0)) { return vec2f(before,0.0); }
+      (any(planes.zw != vec2f(0.0)) && beyondJoin(pos-span.zw,planes.zw))) { return vec2f(before,0.0); }
+  // An artificial cut clips the strip, not the sector swept at a real
+  // turn. In particular a short first strip may be narrower than the nib.
+  let strip = !((axes.z>0.0 && dot(dir,step)<0.0) || (axes.w>0.0 && dot(metric(tail,major),step)>=0.0));
+  let turns = p.points[j+7u];
+  if (!strip && all(turns==vec4f(0.0))) { return vec2f(before,0.0); }
   let len = length(v);
   let travel = dot(dir,step) / max(1e-30,dot(step,step));
   let projection = clamp(travel,0.0,1.0);
@@ -451,27 +450,31 @@ fn flatDeposit(pos: vec2f, j: u32, before: f32) -> vec2f {
   let profile = mix(first.zw,last.zw,t);
   let taper = p.points[j+2u];
   let radius = 0.5*mix(min(profile.x,p.padding.x),profile.x,mix(taper.x,taper.y,t));
+  let h0 = p.points[j+5u].w;
+  let h1 = p.points[j+6u].w;
+  let hard = mix(h0,h1,t);
   var weightAtPixel = 0.0;
-  if (len<1e-6 || travel<0.0 || travel>1.0) {
-    weightAtPixel = ellipseCap(delta-projection*v,major,radius);
-  } else {
-    let normal = vec2f(-v.y,v.x)/len;
-    let support = length(step)/len;
-    weightAtPixel = fineWeight(abs(dot(delta,normal)), radius*support, abs(normal));
+  if (strip) {
+    if (len<1e-6 || travel<0.0 || travel>1.0) {
+      weightAtPixel = ellipseCapAt(delta-projection*v,major,radius,p.padding.y,hard);
+    } else {
+      let normal = vec2f(-v.y,v.x)/len;
+      let support = length(step)/len;
+      weightAtPixel = fineWeight(abs(dot(delta,normal)), radius*support, abs(normal), hard);
+    }
   }
   var desired = weightAtPixel * profile.y;
   var contact = t;
   // Each half of a shared corner owns its part of the rotation. An
   // unshared (folding) corner still sweeps once on its outgoing segment.
-  let turns = p.points[j+7u];
   if ((all(planes.xy==vec2f(0.0)) || travel<=0.0) && inTurn(delta,turns.xy,major)) {
     let startRadius = 0.5*mix(min(first.z,p.padding.x),first.z,taper.x);
-    let corner = first.w*capWeight(delta,startRadius);
+    let corner = first.w*capWeight(delta,startRadius,h0);
     if (corner>desired) { desired=corner; contact=0.0; }
   }
   if (travel>=1.0 && inTurn(tail,major,turns.zw)) {
     let endRadius = 0.5*mix(min(last.z,p.padding.x),last.z,taper.y);
-    let corner = last.w*capWeight(tail,endRadius);
+    let corner = last.w*capWeight(tail,endRadius,h1);
     if (corner>desired) { desired=corner; contact=1.0; }
   }
   let extent = radius*p.padding.y*len / max(1e-15,length(step));
@@ -544,7 +547,8 @@ fn contourDeposit(pos: vec2f,j: u32,before: f32) -> vec2f {
     let w = ellipseCapAt(start,first.xy,left.z*0.5,first.z,first.w);
     return vec2f(accumulate(before,left.w*w,0.0,0.0,arcs.zw,left.z*0.5),0.0);
   }
-  let axis = v/len;
+  let span = p.points[j+4u];
+  let axis = normalize(span.zw-span.xy);
   let normal = vec2f(-axis.y,axis.x);
   let along = dot(start,axis);
   let entry = arcs.z>0.0 && any(cuts.xy!=vec2f(0.0));
@@ -572,8 +576,10 @@ fn contourDeposit(pos: vec2f,j: u32,before: f32) -> vec2f {
     amountHere = ellipseCapAt(start,first.xy,r,first.z,strength);
   } else if (!exit && h < 0.0) {
     amountHere = ellipseCapAt(tail,last.xy,r,last.z,strength);
-  } else if ((entry && along < 0.0) || (exit && along > len)) {
-    let delta = select(start,tail,along>len);
+  } else if ((entry && dot(pos-span.xy,axis)<0.0) || (exit && dot(pos-span.zw,axis)>0.0)) {
+    // Radial coverage is relative to the physical corner. Track changes
+    // split the interpolation interval but must not stamp extra round caps.
+    let delta = pos-select(span.xy,span.zw,dot(pos-span.zw,axis)>0.0);
     amountHere = contourBand(length(delta),r*support,delta/max(1e-6,length(delta)),vec2f(0.0),strength);
   } else {
     let dr = 0.5*((right.z-left.z)*select(taper,1.0,profile.x<=p.padding.x)+(profile.x-floorWidth)*(arcs.y-arcs.x));
@@ -614,6 +620,46 @@ fn paintFine(@builtin(global_invocation_id) id: vec3u) {
 // Only the variable-colour pipeline binds this buffer. No extra allocations
 // for round, flat or fixed-colour strokes. A new stroke starts with a=0.
 @group(0) @binding(9) var<storage, read_write> pigment: array<vec4f>;
+@group(0) @binding(10) var<storage, read> stops: array<vec4f>;
+
+// Same bounded Hermite tangents as smoothValue. A flat channel or a
+// change of direction flattens the tangent at the shared color stop.
+fn colorTangent(delta: vec3f, adjacent: vec3f, ratio: f32) -> vec3f {
+  let m = 2.0*delta*abs(adjacent) / max(vec3f(1e-12),abs(adjacent)+abs(delta)*ratio);
+  return select(vec3f(0.0),m,delta*adjacent>vec3f(0.0));
+}
+
+fn contactColor(j: u32, t: f32) -> vec3f {
+  let arc = p.points[j+5u];
+  let count = u32(p.exposure);
+  if (count==0u) { return mix(arc.rgb,p.points[j+6u].rgb,t); }
+  let pos = mix(arc.x,arc.y,t);
+  var lo = 0u;
+  var hi = count-1u;
+  if (pos<=stops[lo].w) { return stops[lo].rgb; }
+  if (pos>=stops[hi].w) { return stops[hi].rgb; }
+  while (hi-lo>1u) {
+    let mid = (lo+hi)/2u;
+    if (stops[mid].w<pos) { lo=mid; } else { hi=mid; }
+  }
+  let a = stops[lo];
+  let b = stops[hi];
+  let width = b.w-a.w;
+  let f = (pos-a.w)/width;
+  if (!enabled(512u)) { return mix(a.rgb,b.rgb,f); }
+  let d = b.rgb-a.rgb;
+  var left = d;
+  var right = d;
+  if (lo>0u) {
+    let prev = stops[lo-1u];
+    left = colorTangent(d,a.rgb-prev.rgb,(a.w-prev.w)/width);
+  }
+  if (hi+1u<count) {
+    let next = stops[hi+1u];
+    right = colorTangent(d,next.rgb-b.rgb,(next.w-b.w)/width);
+  }
+  return a.rgb+d*f*f*(3.0-2.0*f)+f*(1.0-f)*((1.0-f)*left-f*right);
+}
 
 @compute @workgroup_size(8, 8)
 fn paintColor(@builtin(global_invocation_id) id: vec3u) {
@@ -639,7 +685,7 @@ fn paintColor(@builtin(global_invocation_id) id: vec3u) {
       contact = vec2f(deposit(pos,j,a),clamp(t,0.0,1.0));
     }
     if (contact.x > a) {
-      let color = floor(mix(p.points[j+5u].rgb,p.points[j+6u].rgb,contact.y)+0.5)/255.0;
+      let color = floor(contactColor(j,contact.y)+0.5)/255.0;
       rgb += (contact.x-a)*color;
       a = contact.x;
     }

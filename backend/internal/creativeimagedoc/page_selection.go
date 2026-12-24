@@ -14,7 +14,9 @@ import (
 
 const selectionTool = "get_image_selection"
 
-func (j *pageJob) readOnly() bool { return j.Kind == "inspect_image" || j.Kind == selectionTool }
+func (j *pageJob) readOnly() bool {
+	return j.Kind == "inspect_image" || j.Kind == selectionTool || j.Kind == "edit_image_doc" && j.SamplesOnly
+}
 
 func validSnapshot(s string) bool {
 	tab, id, ok := strings.Cut(s, ":")

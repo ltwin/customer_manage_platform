@@ -43,18 +43,20 @@ func (sc TxAccountScope) ClaimImageJob(ctx context.Context, canvas, doc string, 
    OR (t.mode='background' AND j.kind IN ('paint_image','transform_image_layer','export_image')))
  AND (COALESCE(j.expected->>'ApprovalID','')='' OR
   (a.id=j.expected->>'ApprovalID' AND a.state='delegated' AND a.expires_at>clock_timestamp() AND a.revision=d.revision))
- AND (j.kind IN ('inspect_image','get_image_selection') OR EXISTS(SELECT 1 FROM creative_image_run_steps s
-  WHERE (s.account_id,s.document_id,s.run_id,s.step_id)=(j.account_id,j.document_id,j.run_id,j.tool_step_id) AND s.state='pending'))
+ AND (j.kind IN ('inspect_image','get_image_selection')
+  OR (j.kind='edit_image_doc' AND j.expected @> '{"samples_only":true}'::jsonb)
+  OR (EXISTS(SELECT 1 FROM creative_image_run_steps s
+  WHERE (s.account_id,s.document_id,s.run_id,s.step_id)=(j.account_id,j.document_id,j.run_id,j.tool_step_id) AND s.state='pending')
  -- SKIP LOCKED alone lets a second tab skip a claimed predecessor.
  -- Check the whole document queue, regardless of the requested kinds.
- AND (j.kind IN ('inspect_image','get_image_selection') OR NOT EXISTS (
+ AND NOT EXISTS (
    SELECT 1 FROM creative_image_jobs older
    JOIN creative_agent_steps prior ON (prior.account_id,prior.run_id,prior.id)=(older.account_id,older.run_id,older.tool_step_id)
    JOIN creative_image_run_steps rights ON (rights.account_id,rights.document_id,rights.run_id,rights.step_id)=
      (older.account_id,older.document_id,older.run_id,older.tool_step_id)
    WHERE older.account_id=$1 AND older.document_id=j.document_id AND rights.state='pending'
    AND older.state IN ('queued','running') AND older.deadline_at>clock_timestamp()
-   AND (older.created_at,older.run_id,prior.ordinal,older.id)<(j.created_at,j.run_id,step.ordinal,j.id)))
+   AND (older.created_at,older.run_id,prior.ordinal,older.id)<(j.created_at,j.run_id,step.ordinal,j.id))))
  ORDER BY (j.document_id=$3) DESC,j.created_at,j.run_id,step.ordinal,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
  UPDATE creative_image_jobs j SET
  expected=CASE WHEN j.expected @> '{"trial":true}' AND j.document_id=$3 AND $2='' THEN

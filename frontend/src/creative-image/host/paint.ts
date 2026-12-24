@@ -1,7 +1,7 @@
 import { MAX_PAINT_POINTS, type PaintBudget, schedulePaint, strokeBounds } from '../../creative-scene/sandbox/paintBudget.ts'
 import { PaintFailure, validateDynamics, validateTipShape } from '../../creative-scene/sandbox/paintProtocol.ts'
 import { intersectRect, unionRect } from '../engine/geometry.ts'
-import { mixPixelCoverage } from '../workers/pixelResolution.ts'
+import { finishPaintTile } from '../workers/pixelResolution.ts'
 import { BrushEngine } from '../engine/brush.ts'
 import { sampleFrozenColor } from '../engine/brushEditing.ts'
 import type { TileColoring } from '../engine/compositor.ts'
@@ -26,10 +26,8 @@ export async function sample(r: Render, op: Input) {
   // Group and adjustment faces read the visible composite. A mask always
   // reads its own grayscale plane, including on a non-pixel layer.
   const scope = target && (mask || target.kind === 'pixel') ? 'current' : 'all'
-  const hit = await sampleFrozenColor(r.session, r.gpu, toCompositorScene, r.state, 1,
+  return sampleFrozenColor(r.session, r.gpu, toCompositorScene, r.state, 1,
     id, mask, { ...point(op), pressure: 1 }, scope, size, r.signal)
-  if (!hit) throw new Error('取色范围没有可见像素')
-  return hit
 }
 
 type StrokeBatch = {
@@ -193,22 +191,7 @@ function batchPlanner(context: RunEditContext, r: Render, batch: StrokeBatch) {
       // instead limits the whole result against the original bytes, once.
       const source = limited ? { ...tile, coverage: undefined } : tile
       const pixels = await engine.batch(source, active, r.ready)
-      // A colour painted then fully erased in this group must not create
-      // a hidden RGB-only edit. Keep the base RGB, including imported data.
-      if (!tile.mask && active.some(step => step.options.tool === 'eraser')) {
-        for (let i = 0; i < pixels.length; i += 4) {
-          if (pixels[i+3] || tile.pixels[i+3]) continue
-          pixels[i] = tile.pixels[i]
-          pixels[i+1] = tile.pixels[i+1]
-          pixels[i+2] = tile.pixels[i+2]
-        }
-      }
-      if (!limited || tile.coverage.every(c => c === 255)) return pixels
-      const mixed = tile.pixels.slice()
-      const stride = tile.mask ? 1 : 4
-      for (let i = 0; i < tile.coverage.length; i++)
-        mixPixelCoverage(mixed, pixels, i * stride, stride, tile.coverage[i])
-      return mixed
+      return finishPaintTile(tile.pixels, pixels, tile.mask, limited ? tile.coverage : undefined)
     },
   }
 }

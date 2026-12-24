@@ -8424,10 +8424,12 @@ export interface components {
                 x: number;
                 y: number;
                 default?: number;
+                /** @description 原绘制保留基底的透明度。参数重画沿用该约束，缺省为否。 */
+                preserve_alpha?: boolean;
                 manifest_root_id?: string;
                 pixel_bounds?: components["schemas"]["CreativeImageBounds"];
             };
-            /** @description 原始画幅坐标中的 R8 覆盖度，原点为左上角 */
+            /** @description 原始画幅坐标中的 R8 覆盖度。contour-v1 的新图层像素承担羽化，配对蒙版仅受零覆盖边界限制。 */
             coverage_root_id?: string;
             clean: boolean;
             /** @enum {string} */
@@ -8826,6 +8828,8 @@ export interface components {
             input: {
                 /** @description 服务端从本次 edit_image_doc 操作统计的取色点数。旧任务省略，不计上下文重放。 */
                 sample_count?: number;
+                /** @description 仅服务端确认整批均为取色时为 true。按冻结版本只读，不加载或改写工具选区和编辑历史。旧任务省略。 */
+                samples_only?: boolean;
                 /** @description 本任务执行必需的全部笔触能力。旧任务省略。 */
                 brush_features?: components["schemas"]["ImageBrushFeature"][];
                 /** @description 仅直接编辑有分组时返回，按 operations 零基闭区间有序排列，组之间不能重叠。 */
@@ -8866,7 +8870,7 @@ export interface components {
             /** Format: int64 */
             generation: number;
             lease_token: string;
-            /** @description 编辑任务取色时 sample 为最后一个 #RRGGBB。输入 sample_count 大于 1 时新版页面同时返回等长的 sample_colors 数组，颜色按 sample 操作出现的顺序排列，可重复。旧任务只返回 sample。 */
+            /** @description sample 为末点的 #RRGGBB。输入 sample_count 大于 1 时新版页面同时返回等长、按取色顺序排列的 sample_colors。仅 samples_only=true 时，透明空点在数组中占一个 null，单个空点也返回数组，末点为空则省略 sample。含编辑时空点使整批失败，返回 paint_sample_empty 和 operations 索引。旧任务只返回 sample。 */
             result?: {
                 [key: string]: unknown;
             };
@@ -8888,7 +8892,7 @@ export interface components {
             id: string;
             /** @enum {string} */
             state: "succeeded" | "failed" | "expired" | "cancelled";
-            /** @description 取色成功回执保留 sample 和实际返回的 sample_colors。旧页面只回末值时，批量请求会附带 sample_note。 */
+            /** @description 取色成功回执保留实际返回的 sample 和 sample_colors。数组包含透明空点或旧页面对批量请求只回末值时，附带 sample_note。纯取色不会生成新的 context_id。 */
             result: {
                 [key: string]: unknown;
             };

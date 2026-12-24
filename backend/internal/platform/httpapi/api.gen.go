@@ -9669,8 +9669,11 @@ type CreativeImagePaintDetail struct {
 		Default        *int                 `json:"default,omitempty"`
 		ManifestRootId *string              `json:"manifest_root_id,omitempty"`
 		PixelBounds    *CreativeImageBounds `json:"pixel_bounds,omitempty"`
-		X              int                  `json:"x"`
-		Y              int                  `json:"y"`
+
+		// PreserveAlpha 原绘制保留基底的透明度。参数重画沿用该约束，缺省为否。
+		PreserveAlpha *bool `json:"preserve_alpha,omitempty"`
+		X             int   `json:"x"`
+		Y             int   `json:"y"`
 	} `json:"base"`
 
 	// BrushFeatures 仅第 3 版必有，由服务端在首次绘画时固定。
@@ -9685,7 +9688,7 @@ type CreativeImagePaintDetail struct {
 	Clean  bool                `json:"clean"`
 	Code   string              `json:"code"`
 
-	// CoverageRootId 原始画幅坐标中的 R8 覆盖度，原点为左上角
+	// CoverageRootId 原始画幅坐标中的 R8 覆盖度。contour-v1 的新图层像素承担羽化，配对蒙版仅受零覆盖边界限制。
 	CoverageRootId *string                      `json:"coverage_root_id,omitempty"`
 	Face           CreativeImagePaintDetailFace `json:"face"`
 	InitialParams  map[string]float64           `json:"initial_params"`
@@ -12804,6 +12807,9 @@ type ImageJob_Input struct {
 	// SampleCount 服务端从本次 edit_image_doc 操作统计的取色点数。旧任务省略，不计上下文重放。
 	SampleCount *int `json:"sample_count,omitempty"`
 
+	// SamplesOnly 仅服务端确认整批均为取色时为 true。按冻结版本只读，不加载或改写工具选区和编辑历史。旧任务省略。
+	SamplesOnly *bool `json:"samples_only,omitempty"`
+
 	// StrokeGroups 仅直接编辑有分组时返回，按 operations 零基闭区间有序排列，组之间不能重叠。
 	StrokeGroups *[]struct {
 		First int `json:"first"`
@@ -12866,7 +12872,7 @@ type ImageJobComplete struct {
 	Generation int64  `json:"generation"`
 	LeaseToken string `json:"lease_token"`
 
-	// Result 编辑任务取色时 sample 为最后一个 #RRGGBB。输入 sample_count 大于 1 时新版页面同时返回等长的 sample_colors 数组，颜色按 sample 操作出现的顺序排列，可重复。旧任务只返回 sample。
+	// Result sample 为末点的 #RRGGBB。输入 sample_count 大于 1 时新版页面同时返回等长、按取色顺序排列的 sample_colors。仅 samples_only=true 时，透明空点在数组中占一个 null，单个空点也返回数组，末点为空则省略 sample。含编辑时空点使整批失败，返回 paint_sample_empty 和 operations 索引。旧任务只返回 sample。
 	Result    *map[string]interface{} `json:"result,omitempty"`
 	SessionId string                  `json:"session_id"`
 }
@@ -12890,7 +12896,7 @@ type ImageJobLeaseResult struct {
 type ImageJobResult struct {
 	Id string `json:"id"`
 
-	// Result 取色成功回执保留 sample 和实际返回的 sample_colors。旧页面只回末值时，批量请求会附带 sample_note。
+	// Result 取色成功回执保留实际返回的 sample 和 sample_colors。数组包含透明空点或旧页面对批量请求只回末值时，附带 sample_note。纯取色不会生成新的 context_id。
 	Result map[string]interface{} `json:"result"`
 	State  ImageJobResultState    `json:"state"`
 }
@@ -15602,6 +15608,14 @@ func (a *ImageJob_Input) UnmarshalJSON(b []byte) error {
 		delete(object, "sample_count")
 	}
 
+	if raw, found := object["samples_only"]; found {
+		err = json.Unmarshal(raw, &a.SamplesOnly)
+		if err != nil {
+			return fmt.Errorf("error reading 'samples_only': %w", err)
+		}
+		delete(object, "samples_only")
+	}
+
 	if raw, found := object["stroke_groups"]; found {
 		err = json.Unmarshal(raw, &a.StrokeGroups)
 		if err != nil {
@@ -15640,6 +15654,13 @@ func (a ImageJob_Input) MarshalJSON() ([]byte, error) {
 		object["sample_count"], err = json.Marshal(a.SampleCount)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'sample_count': %w", err)
+		}
+	}
+
+	if a.SamplesOnly != nil {
+		object["samples_only"], err = json.Marshal(a.SamplesOnly)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'samples_only': %w", err)
 		}
 	}
 

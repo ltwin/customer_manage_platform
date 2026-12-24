@@ -56,7 +56,8 @@ export async function paintImage(r: Render) {
   if (target) {
     const reason = paintBlockReason(r.state.layers, target, false, null)
     if (reason) throw new Error(reason)
-    if (target.transform_source || target.locked_position || target.locked_transparency) {
+    if (target.transform_source || target.locked_position ||
+      (target.locked_transparency && paintingEnvironment(input.brush_features) !== 'contour')) {
       throw new Error('请先解除锁定或固定变换后再绘制')
     }
   }

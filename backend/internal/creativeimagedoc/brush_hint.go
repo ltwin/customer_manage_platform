@@ -119,8 +119,16 @@ func (c PageCompletion) hintsAllowed(j *pageJob) bool {
 	if c.BrushHints == nil && !c.BrushPartial {
 		return true
 	}
+	// The interpreter comes from the frozen plan, including source replays.
+	// PageRequest.Brush is restored later, when the arguments are read.
 	program := func() bool {
-		return !slices.ContainsFunc(c.BrushHints, func(h BrushHint) bool { return h.Tool != "brush" })
+		env, ok := brushEnvironment(j.BrushFeatures)
+		return ok && !slices.ContainsFunc(c.BrushHints, func(h BrushHint) bool {
+			if h.Tool == "brush" {
+				return false
+			}
+			return env != ContourBrush || h.Tool != "erase" || h.Color != ""
+		})
 	}
 	if j.Kind == "paint_image" {
 		return program()

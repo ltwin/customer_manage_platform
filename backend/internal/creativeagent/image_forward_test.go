@@ -14,12 +14,17 @@ import (
 // Exercise the lease/verification/adoption path, with an independent
 // photographer edit arriving after the renderer read the approved baseline.
 func TestImagePageForward(t *testing.T) {
-	for _, overlap := range []bool{false, true} {
+	for _, tc := range []struct{ overlap, sample bool }{{}, {true, false}, {false, true}, {true, true}} {
+		overlap := tc.overlap
 		x, c := newSyntheticImage(t, t.TempDir())
 		x.service.EnableImagePages()
 		ctx := t.Context()
 		read := sceneCall("read", readImageDocTool, map[string]any{"document_id": x.doc})
-		edit := imageCall("fill", x.doc, "4", map[string]any{"op": "fill", "id": imageHintLayer, "color": "#123456"})
+		ops := []map[string]any{{"op": "fill", "id": imageHintLayer, "color": "#123456"}}
+		if tc.sample {
+			ops = append([]map[string]any{{"op": "sample", "id": imageHintLayer, "x": 511.5, "y": 511.5}}, ops...)
+		}
+		edit := imageCall("fill", x.doc, "4", ops...)
 		s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(edit)}}
 		run := imageRun(t, x.fixture, c, x.doc, s)
 		if run.State != RunWaitingClient {
@@ -38,7 +43,11 @@ func TestImagePageForward(t *testing.T) {
 		}
 		x.writePixels(t, right)
 		candidate := x.root(t, "rgba8", box, left)
-		raw, err := json.Marshal(map[string]any{"operations": []any{map[string]any{"op": "set_layer_pixels", "id": imageHintLayer, "manifest_root_id": candidate, "pixel_bounds": box}}})
+		result := map[string]any{"operations": []any{map[string]any{"op": "set_layer_pixels", "id": imageHintLayer, "manifest_root_id": candidate, "pixel_bounds": box}}}
+		if tc.sample {
+			result["sample"] = "#79b19b"
+		}
+		raw, err := json.Marshal(result)
 		checkLive(t, err)
 		answer := pageAnswer(job, "forward", string(raw))
 		for range 2 {
@@ -50,6 +59,8 @@ func TestImagePageForward(t *testing.T) {
 				}
 			} else if receipt.State != "succeeded" || imageRevision(t, x.fixture, x.doc) != 6 {
 				t.Fatal(string(receipt.Result))
+			} else if tc.sample && !bytes.Contains(receipt.Result, []byte("#79b19b")) {
+				t.Fatal("merged paint dropped its fixed sample", string(receipt.Result))
 			}
 		}
 		if !overlap {

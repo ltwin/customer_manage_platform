@@ -70,12 +70,12 @@ func SweepPageInTx(ctx context.Context, tx store.TxAccountScope, id string, stop
 func (j *pageJob) active(ctx context.Context, tx store.TxAccountScope) (bool, error) {
 	return tx.Exists(ctx, "creative_documents", `id=$2 AND trashed_at IS NULL
  AND EXISTS(SELECT 1 FROM creative_nodes n WHERE n.account_id=$1 AND n.canvas_id=$3 AND n.id=$4 AND n.document_id=$2)
- AND ($5 IN ('inspect_image','get_image_selection') OR EXISTS(SELECT 1 FROM creative_image_run_steps s
+ AND ($5::boolean OR EXISTS(SELECT 1 FROM creative_image_run_steps s
  WHERE s.account_id=$1 AND s.document_id=$2 AND s.run_id=$6 AND s.step_id=$7 AND s.state='pending'))
  AND ($8='' OR EXISTS(SELECT 1 FROM creative_image_edit_plans a WHERE a.account_id=$1 AND a.id=$8
  AND a.revision=creative_documents.revision AND a.state IN ('open','delegated') AND a.expires_at>clock_timestamp()
  AND NOT EXISTS(SELECT 1 FROM creative_image_collaboration_events e WHERE e.account_id=$1 AND e.document_id=$2 AND e.seq>a.event_seq)))`,
-		j.DocumentID, j.CanvasID, j.NodeID, j.Kind, j.RunID, j.StepID, j.ApprovalID)
+		j.DocumentID, j.CanvasID, j.NodeID, j.readOnly(), j.RunID, j.StepID, j.ApprovalID)
 }
 
 func CancelPagesInTx(ctx context.Context, tx store.TxAccountScope, run string) error {

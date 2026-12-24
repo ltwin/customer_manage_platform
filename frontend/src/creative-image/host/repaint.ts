@@ -49,7 +49,7 @@ function validateTargets({ state, sources, mode }: RepaintRequest, layers: Retur
     if (mode === 'copy') continue
     const reason = paintBlockReason(state.layers, layer, s.face === 'mask', null)
     if (reason) throw new Error(reason)
-    if (!s.clean || layer.transform_source || (s.face === 'image' && layer.locked_transparency) || !sameSize(state.canvas, s.canvas) ||
+    if (!s.clean || layer.transform_source || (s.face === 'image' && layer.locked_transparency && !s.base.preserve_alpha) || !sameSize(state.canvas, s.canvas) ||
         layer.offset_x !== s.base.x || layer.offset_y !== s.base.y) {
       throw new Error('原图层或画幅已更改，请另建效果组')
     }
@@ -88,6 +88,7 @@ async function repaintFace(r: PaintSurface, s: PaintSource, output: ReturnType<t
   const layer = blankLayer(id)
   layer.offset_x = base.x
   layer.offset_y = base.y
+  layer.locked_transparency = base.preserve_alpha
   const mask = face === 'mask'
   if (mask) {
     check(output.mask && (base.default === 0 || base.default === 255) && output.mask.default === base.default)

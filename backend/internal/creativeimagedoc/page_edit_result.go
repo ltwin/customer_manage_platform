@@ -14,7 +14,7 @@ import (
 type pageEditResult struct {
 	Ops          []json.RawMessage    `json:"operations"`
 	Sample       string               `json:"sample,omitempty"`
-	SampleColors []string             `json:"sample_colors,omitempty"`
+	SampleColors []*string            `json:"sample_colors,omitempty"`
 	Selection    *coverageMeasurement `json:"selection,omitempty"`
 }
 
@@ -24,11 +24,17 @@ func (r pageEditResult) valid(canvas Canvas) bool {
 	}
 	if r.SampleColors != nil {
 		n := len(r.SampleColors)
-		if n < 2 || n > 64 || r.SampleColors[n-1] != r.Sample {
+		if n == 0 || n > 64 {
+			return false
+		}
+		// A last transparent point has no legacy #RRGGBB value. Never
+		// substitute an earlier point or manufacture a black sample.
+		last := r.SampleColors[n-1]
+		if last == nil && r.Sample != "" || last != nil && (n == 1 || *last != r.Sample) {
 			return false
 		}
 		for _, v := range r.SampleColors {
-			if !mattePattern.MatchString(v) {
+			if v != nil && !mattePattern.MatchString(*v) {
 				return false
 			}
 		}
@@ -47,12 +53,14 @@ func adoptPageEdit(ctx context.Context, tx store.TxAccountScope, p PageRequest, 
 	if p.Kind == "transform_image_layer" || input.Operations == nil {
 		return adoptPageTransform(ctx, tx, p, plan, result)
 	}
-	latest, err := pageHistory(ctx, tx, p)
-	if err != nil {
-		return nil, err
-	}
-	if input.Context != latest.Context {
-		return nil, ErrResolutionStale
+	if !plan.SamplesOnly {
+		latest, err := pageHistory(ctx, tx, p)
+		if err != nil {
+			return nil, err
+		}
+		if input.Context != latest.Context {
+			return nil, ErrResolutionStale
+		}
 	}
 	var r pageEditResult
 	if decodeFields(result, &r) != nil {
@@ -65,6 +73,8 @@ func adoptPageEdit(ctx context.Context, tx store.TxAccountScope, p PageRequest, 
 	var note string
 	if input.SampleCount > 1 && r.SampleColors == nil {
 		note = "旧页面仅返回最后一个取色点。需要其他颜色时可分别取样。"
+	} else if slices.Contains(r.SampleColors, nil) {
+		note = "sample_colors 按取色顺序排列。null 表示该点的取样范围内没有可见像素，可移动取色点或扩大取样范围。"
 	}
 	if len(b.Ops) > 0 {
 		reads, err := input.reads()
@@ -79,19 +89,23 @@ func adoptPageEdit(ctx context.Context, tx store.TxAccountScope, p PageRequest, 
 		// document command, its source dependencies or the undo history.
 		return struct {
 			AgentEditResult
-			Sample       string   `json:"sample"`
-			SampleColors []string `json:"sample_colors,omitempty"`
-			SampleNote   string   `json:"sample_note,omitempty"`
+			Sample       string    `json:"sample"`
+			SampleColors []*string `json:"sample_colors,omitempty"`
+			SampleNote   string    `json:"sample_note,omitempty"`
 		}{saved, r.Sample, r.SampleColors, note}, nil
 	}
 	// A cancelled group may have supplied a matching old root as a slot.
 	// No raster identifiers belong in a context-only receipt.
 	r.Ops = []json.RawMessage{}
+	var contextID string
+	if !plan.SamplesOnly {
+		contextID = "ctx_" + digest(p.RunID, p.DocumentID, p.JobID)[:24]
+	}
 	return struct {
-		Context    string `json:"context_id"`
+		Context    string `json:"context_id,omitempty"`
 		SampleNote string `json:"sample_note,omitempty"`
 		pageEditResult
-	}{Context: "ctx_" + digest(p.RunID, p.DocumentID, p.JobID)[:24], pageEditResult: r, SampleNote: note}, nil
+	}{Context: contextID, pageEditResult: r, SampleNote: note}, nil
 }
 
 func (r pageEditResult) compile(ctx context.Context, tx store.TxAccountScope, p PageRequest, plan PagePlan, input pageEditInput) (agentBatch, error) {
@@ -218,12 +232,29 @@ func (r pageEditResult) matchPlan(d DocumentState, plan PagePlan, input pageEdit
 		}
 		ops = ops[count:]
 	}
-	if len(ops) != 0 || (sampled > 0) != (r.Sample != "") ||
-		(input.SampleCount != 0 && input.SampleCount != sampled) ||
-		(r.SampleColors != nil && (len(r.SampleColors) != sampled || input.SampleCount == 0)) {
+	if len(ops) != 0 || !r.matchesSamples(plan, input, sampled) {
 		return nil, nil, creativeops.ErrValidation
 	}
 	return out, place, nil
+}
+
+func (r pageEditResult) matchesSamples(plan PagePlan, input pageEditInput, count int) bool {
+	if plan.SamplesOnly != input.SamplesOnly || (count > 0) != (r.Sample != "" || r.SampleColors != nil) {
+		return false
+	}
+	if plan.SamplesOnly {
+		if count == 0 || count != len(input.Operations) || r.Selection != nil {
+			return false
+		}
+	} else if slices.Contains(r.SampleColors, nil) {
+		return false
+	}
+	// Older jobs did not request an array. Older pages only send the last
+	// value even when the job asks for several.
+	if input.SampleCount == 0 {
+		return !plan.SamplesOnly && r.SampleColors == nil
+	}
+	return input.SampleCount == count && (r.SampleColors == nil || len(r.SampleColors) == count)
 }
 
 func unchangedStroke(d DocumentState, added []Layer, o pageOp, raw json.RawMessage) bool {

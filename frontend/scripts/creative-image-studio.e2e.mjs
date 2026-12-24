@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { createServer } from 'vite'
+import { verifyPaintInvariants } from './creative-image-paint-invariants.mjs'
 
 // Independent scalar reference: intersect a dense set of stamps with a
 // supersampled pixel grid. No production path, coverage or angle utilities.
@@ -69,6 +70,7 @@ try {
     return url===host+'test'?route.fulfill({contentType:'text/html',body:'<main></main>'}):route.continue()
   })
   await page.goto(host+'test')
+  await verifyPaintInvariants(page)
   const contourReport=await page.evaluate(async()=>{
     const {paintPath}=await import('/src/creative-scene/sandbox/paintPath.ts')
     const {paintRaster,blankLayer}=await import('/src/creative-image/host/paintRaster.ts')

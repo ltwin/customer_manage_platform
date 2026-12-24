@@ -1,4 +1,4 @@
-import { FINE_SEGMENTS_PER_PASS, passWork, fineSegments, strokeColor, contourTip, usesContour, maxBrushWidth, type FineSegment, type BrushPoint, type BrushSettings, type BrushTool } from '../state/brush'
+import { FINE_SEGMENTS_PER_PASS, passWork, fineSegments, strokeColor, contourTip, usesContour, resolveTipGeometry, tipHardness, maxBrushWidth, type FineSegment, type BrushPoint, type BrushSettings, type BrushTool } from '../state/brush'
 import shader from './shaders/brush.wgsl?raw'
 
 type StrokeReadback = { pixels: Uint8Array; footprint: Uint32Array }
@@ -205,8 +205,8 @@ function freezeOptions(o: BrushOptions): BrushOptions {
   const { preset, dynamics } = o.settings
   if (preset && preset.version !== 1 && preset.version !== 2) throw new Error('不支持的笔尖版本')
   if (preset?.version === 2 && o.tool !== 'brush' && o.tool !== 'eraser') throw new Error('精细笔尖仅用于画笔和橡皮擦')
-  return { ...o, settings: { ...o.settings, preset: preset && { ...preset },
-    dynamics: dynamics && structuredClone(dynamics) } }
+  return { ...o, settings: resolveTipGeometry({ ...o.settings, preset: preset && { ...preset },
+    dynamics: dynamics && structuredClone(dynamics) }) }
 }
 
 export class BrushStroke {
@@ -216,6 +216,8 @@ export class BrushStroke {
   private readonly arcs: number[] = []
   private sealed = 0
   private readonly input: GPUBuffer
+  private colorStops?: GPUBuffer
+  private uploadedColors?: [number, number][]
   private readonly stamps: GPUBuffer
   private readonly cursor: GPUBuffer
   private readonly scratch: GPUBuffer
@@ -254,7 +256,7 @@ export class BrushStroke {
   }
 
   get bytes() {
-    let size = this.readbackBytes + (this.disposed ? 0 : BRUSH_STROKE_BYTES)
+    let size = this.readbackBytes + (this.disposed ? 0 : BRUSH_STROKE_BYTES + (this.colorStops?.size ?? 0))
     for (const t of this.tiles.values()) size += brushTileBytes(t.width, t.height, !!t.backup) + (t.prefix?.size ?? 0) + (t.pigment?.size ?? 0)
     return size
   }
@@ -488,30 +490,55 @@ export class BrushStroke {
     for (let i = 0; i < segments.length; i += count) this.dispatchFine(tiles, segments.slice(i, i + count), predict)
   }
 
+  // All passes for one frozen stroke share the same color track. Reuse
+  // the allocation across consecutive strokes, including smaller ramps.
+  private uploadStops(keys: [number, number][]) {
+    if (this.uploadedColors === keys) return
+    const data = new Float32Array(4 * keys.length)
+    for (const [i, [at, rgb]] of keys.entries()) {
+      data.set([rgb >> 16, (rgb >> 8) & 255, rgb & 255, at], i * 4)
+    }
+    if (!this.colorStops || this.colorStops.size < data.byteLength) {
+      this.colorStops?.destroy()
+      this.colorStops = this.device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST })
+      for (const tile of this.tiles.values()) tile.colorBind = undefined
+    }
+    this.device.queue.writeBuffer(this.colorStops, 0, data)
+    this.uploadedColors = keys
+  }
+
   private dispatchFine(tiles: Tile[], parts: FineSegment[], predict: boolean, restore = false) {
     const { mask, lockAlpha, tool, settings: s, color } = this.options
     const contour = usesContour(s)
-    const flags = Number(mask) | (Number(lockAlpha) << 1) | (Number(predict) << 5) | (Number(restore) << 7) | (Number(contour) << 8)
     const rgb = Number.parseInt(color.slice(1), 16)
     const colors = s.dynamics?.colors
+    const stops = s.contour ? colors : undefined
+    if (stops) this.uploadStops(stops)
+    const flags = Number(mask) | (Number(lockAlpha) << 1) | (Number(predict) << 5) | (Number(restore) << 7)
+      | (Number(contour) << 8) | (Number(s.dynamics?.interpolation === 'smooth') << 9)
     const stride = contour || (s.aspect ?? 1) < 1 ? 9 : colors ? 7 : 4
     const data = new Float32Array(16 + parts.length * stride * 4)
     new Uint32Array(data.buffer).set([parts.length * stride, flags, tool === 'eraser' ? 1 : 0, stride])
-    data.set([s.size, s.spacing / 100, s.hardness / 100, s.flow / 100, s.opacity / 100, 0,
+    data.set([s.size, s.spacing / 100, s.hardness / 100, s.flow / 100, s.opacity / 100, stops?.length ?? 0,
       s.dynamics?.min_width_px ?? 0, s.aspect ?? 1], 4)
     data.set([(rgb >> 16) / 255, ((rgb >> 8) & 255) / 255, (rgb & 255) / 255, 1], 12)
     const points = []
     let diameter = 0
-    for (const [index, { a, b, start, end, remaining, enterX, enterY, exitX, exitY, tip }] of parts.entries()) {
+    for (const [index, { a, b, start, end, remaining, enterX, enterY, exitX, exitY, tip, span }] of parts.entries()) {
       data.set([a.x, a.y, a.base, a.opacity, b.x, b.y, b.base, b.opacity,
         a.taper, b.taper, start, remaining, enterX, enterY, exitX, exitY], 16 + index * stride * 4)
       if (stride >= 7) {
         const total = end + remaining || 1
-        const smooth = s.dynamics?.interpolation === 'smooth'
-        const c0 = colors ? strokeColor(colors, start / total, smooth) : [0,0,0]
-        const c1 = colors ? strokeColor(colors, end / total, smooth) : [0,0,0]
-        data.set([...(tip?.axis ?? [1,0]), Number(!!tip?.clipStart), Number(!!tip?.clipEnd),
-          ...c0, 0, ...c1, 0], 32 + index * stride * 4)
+        // Program ramps use global arc positions. Legacy studio programs
+        // retain the endpoint RGB pairs that their geometry was split at.
+        const c0 = stops ? [start / total, end / total, 0] : colors ? strokeColor(colors, start / total) : [0,0,0]
+        const c1 = colors && !stops ? strokeColor(colors, end / total) : [0,0,0]
+        // The contour kernel has no fixed-axis nib. Reuse its four
+        // unused slots for the real segment, keeping the same GPU stride.
+        const geometry = span ? [span[0].x,span[0].y,span[1].x,span[1].y]
+          : [...(tip?.axis ?? [1,0]), Number(!!tip?.clipStart), Number(!!tip?.clipEnd)]
+        data.set([...geometry, ...c0, tipHardness(s,start/total), ...c1, tipHardness(s,end/total)],
+          32 + index * stride * 4)
         if (contour) {
           const x=b.x-a.x, y=b.y-a.y
           data.set([...contourTip(s,start/total,enterX || enterY ? enterX : x,enterX || enterY ? enterY : y),
@@ -549,7 +576,10 @@ export class BrushStroke {
           { binding: 5, resource: t.selection.createView() },
           { binding: 6, resource: { buffer: t.amount } },
           { binding: 7, resource: t.output.createView() },
-          ...(colors ? [{ binding: 9, resource: { buffer: t.pigment! } }] : []),
+          ...(colors ? [
+            { binding: 9, resource: { buffer: t.pigment! } },
+            { binding: 10, resource: { buffer: this.colorStops ?? this.input } },
+          ] : []),
         ],
       })
       device.queue.writeBuffer(t.region, 0, new Int32Array([t.x, t.y, area.x, area.y, area.width, area.height]))
@@ -721,6 +751,7 @@ export class BrushStroke {
     for (const key of this.tiles.keys()) this.removeTile(key)
     this.history.length = 0
     this.input.destroy()
+    this.colorStops?.destroy()
     this.stamps.destroy()
     this.cursor.destroy()
     this.scratch.destroy()

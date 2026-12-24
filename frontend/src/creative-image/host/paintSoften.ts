@@ -1,4 +1,4 @@
-import type { IntRect } from '../engine/geometry.ts'
+import { intersectRect, type IntRect } from '../engine/geometry.ts'
 
 // A tile and its halo see the same immutable pre-stroke surface. Accumulate
 // premultiplied values so hidden RGB cannot tint a transparent edge.
@@ -45,17 +45,20 @@ export function softenPixels(pixels: Uint8Array, mask: Uint8Array, width: number
 }
 
 export function padded(tile: IntRect, halo: number, width: number, height: number): IntRect {
-  const x = Math.min(tile.x,Math.max(0,tile.x-halo))
-  const y = Math.min(tile.y,Math.max(0,tile.y-halo))
-  const right = tile.x+tile.width, bottom = tile.y+tile.height
-  return { x,y,width:Math.max(right,Math.min(width,right+halo))-x,height:Math.max(bottom,Math.min(height,bottom+halo))-y }
+  const x = Math.max(0,tile.x-halo)
+  const y = Math.max(0,tile.y-halo)
+  return { x,y,width:Math.min(width,tile.x+tile.width+halo)-x,height:Math.min(height,tile.y+tile.height+halo)-y }
 }
 
-export function unpad(pixels: Uint8Array, expanded: IntRect, tile: IntRect) {
-  const result=new Uint8Array(tile.width*tile.height*4)
-  for(let y=0;y<tile.height;y++) {
-    const start=((y+tile.y-expanded.y)*expanded.width+tile.x-expanded.x)*4
-    result.set(pixels.subarray(start,start+tile.width*4),y*tile.width*4)
+// A shifted layer can extend beyond the canvas. Only read the visible
+// part for filtering, then restore the untouched off-canvas source bytes.
+export function unpad(pixels: Uint8Array, expanded: IntRect, tile: IntRect, source?: Uint8Array) {
+  const result=source?.slice() ?? new Uint8Array(tile.width*tile.height*4)
+  const area=intersectRect(expanded,tile)
+  if (!area) return result
+  for(let y=area.y;y<area.y+area.height;y++) {
+    const start=((y-expanded.y)*expanded.width+area.x-expanded.x)*4
+    result.set(pixels.subarray(start,start+area.width*4),((y-tile.y)*tile.width+area.x-tile.x)*4)
   }
   return result
 }

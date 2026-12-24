@@ -125,7 +125,9 @@ func TestImageContextSelectionHintWithoutGrant(t *testing.T) {
 	for _, m := range messages {
 		prompt.WriteString(m.Content)
 	}
-	if !strings.Contains(prompt.String(), "#22ACDE") || !strings.Contains(prompt.String(), `"end_px":14`) {
+	if !strings.Contains(prompt.String(), "#22ACDE") || !strings.Contains(prompt.String(), `"end_px":14`) ||
+		!strings.Contains(prompt.String(), `"hardness":10`) ||
+		!strings.Contains(prompt.String(), "width_px:42,opacity:0.65,flow:0.8,hardness:0.1") {
 		t.Fatal("missing brush in assembled input", prompt.String())
 	}
 	var shade string

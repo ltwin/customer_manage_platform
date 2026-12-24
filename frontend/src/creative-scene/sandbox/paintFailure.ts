@@ -38,6 +38,7 @@ const explanations = {
   layer_name: '图层名称须为 1 至 200 个字符',
   operation: '请检查绘画指令的类型和必填字段',
   document_layers: '文档图层总数超过 512 层',
+  sample_empty: '取样范围内没有可见像素，整批操作未写入',
   work: '本次长笔迹覆盖的计算区域过大，请按独立笔组分次提交',
   module: 'code 需要默认导出绘画函数。请用 export default ({width,height}) => [...]',
   erase_locked: '图层已锁定透明像素，无法擦除',
@@ -78,7 +79,7 @@ export function isPaintDiagnostic(v: unknown, version: 1 | 2 = 1, studio = false
     !/^(?:stamps|length|segments|work|area|tiles|points|fills|bytes|layers|operations|memory)$/.test(v.error))) return false
   if (v.error === 'module' || v.error.startsWith('path_')) return studio && keys.length === 1
   if (!studio && /^(?:nonfinite|shape|soften|erase_locked|work|parse|restricted|reference|type|range|output|layer_key|layer_name|operation)$/.test(v.error)) return false
-  if (v.error === 'document_layers') return false // Only the host can count existing layers.
+  if (v.error === 'document_layers' || v.error === 'sample_empty') return false // Host-only observations.
   if (!('field' in v)) return keys.length === 1
   if (keys.length !== 2 || typeof v.field !== 'string' || v.field.length > 96) return false
   if (studio && (v.error === 'parse' || v.error === 'restricted'))

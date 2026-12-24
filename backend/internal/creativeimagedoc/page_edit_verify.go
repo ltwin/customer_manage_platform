@@ -32,9 +32,12 @@ func (u TileUploads) VerifyPageEdit(ctx context.Context, scope store.AccountScop
 	if !r.valid(d.Canvas) {
 		return creativeops.ErrValidation
 	}
-	if input.SampleCount > 0 || r.SampleColors != nil || input.BrushFeatures != nil || input.StrokeGroups != nil || plan.BrushFeatures != nil {
+	if plan.SamplesOnly || input.SampleCount > 0 || r.SampleColors != nil || input.BrushFeatures != nil || input.StrokeGroups != nil || plan.BrushFeatures != nil {
 		if _, _, err := r.matchPlan(d, plan, input); err != nil {
 			return err
+		}
+		if plan.SamplesOnly {
+			return nil
 		}
 	}
 	var add pageAdd
@@ -96,12 +99,26 @@ type pageRaster struct {
 }
 
 func (r *candidateReader) checkEditRegion(ctx context.Context, l Layer, region, candidate string, mask bool) error {
-	return r.checkClippedRegion(ctx, l, region, candidate, mask, nil)
+	return r.checkRasterRegion(ctx, l, region, candidate, rasterPolicy{mask: mask})
+}
+
+type rasterPolicy struct {
+	mask, supportOnly bool
+	clip              *Bounds
+}
+
+// A program can only create a mask alongside a new, independently limited
+// image. Its mask carries the artist's opacity, not another copy of the
+// feather. Standalone edits and old programs retain fractional limits.
+func (r *candidateReader) checkProgramRegion(ctx context.Context, l Layer, region, candidate string, mask bool, clip *Bounds, env BrushEnvironment) error {
+	return r.checkRasterRegion(ctx, l, region, candidate, rasterPolicy{mask: mask, clip: clip,
+		supportOnly: mask && env == ContourBrush && l.Mask != nil && l.Mask.Root == ""})
 }
 
 // A resized copy starts from the intersection of the frozen base with
 // the new canvas. Clip is in layer coordinates, as are both manifests.
-func (r *candidateReader) checkClippedRegion(ctx context.Context, l Layer, region, candidate string, mask bool, clip *Bounds) error {
+func (r *candidateReader) checkRasterRegion(ctx context.Context, l Layer, region, candidate string, policy rasterPolicy) error {
+	mask, clip := policy.mask, policy.clip
 	src := l.Root
 	r.format = "rgba8"
 	channels, fill := 4, byte(0)
@@ -133,9 +150,23 @@ func (r *candidateReader) checkClippedRegion(ctx context.Context, l Layer, regio
 		selection := PixelAccess{Manifest: r.manifest, ReadTile: func(ctx context.Context, id string, b Bounds, dst []byte) (int, error) {
 			return r.readFormat(ctx, id, b, dst, "r8")
 		}}
-		io.review, err = selection.reviewRegion(ctx, region, l.X, l.Y)
+		review, err := selection.reviewRegion(ctx, region, l.X, l.Y)
 		if err != nil {
 			return err
+		}
+		io.review = review
+		if policy.supportOnly {
+			io.review = func(ctx context.Context, box Bounds, coverage []byte) error {
+				if err := review(ctx, box, coverage); err != nil {
+					return err
+				}
+				for i, x := range coverage {
+					if x != 0 {
+						coverage[i] = 255
+					}
+				}
+				return nil
+			}
 		}
 	}
 	// Both directions are necessary: a missing candidate tile may have

@@ -265,15 +265,22 @@ export function trackCount(d?: BrushDynamics) {
   return brushTracks(d).reduce((n,k)=>n+(k?.length ?? 0),0)
 }
 
+// A uniform track can still override pressure or the selected preset.
+// Evaluate its value at each endpoint, without splitting the geometry.
+function splitsPath(d: BrushDynamics | undefined, keys: [number, number][], contour?: boolean) {
+  return !contour || (keys !== d?.colors && keys.some(([, value]) => value !== keys[0][1]))
+}
+
 // Subdivide only changing channels. Keep this bound identical in preflight.
 function subdivisions(d: BrushDynamics | undefined, keys: [number,number][], i: number) {
   if (!i || keys[i-1][1] === keys[i][1]) return 1
   if (keys === d?.angle_deg) return Math.max(1,Math.ceil(Math.abs(keys[i-1][1]-keys[i][1])/5))
   return d?.interpolation === 'smooth' && keys.length > 2 ? 12 : 1
 }
-export function fineSegmentBudget(points: number, d?: BrushDynamics) {
+export function fineSegmentBudget(points: number, d?: BrushDynamics, contour = false) {
   let n = Math.max(1, points - 1) + Number(!!d?.start_px) + Number(!!d?.end_px)
   for (const keys of brushTracks(d)) if (keys) {
+    if (!splitsPath(d, keys, contour)) continue
     for (let i=0; i<keys.length; i++) n += subdivisions(d,keys,i)
   }
   return n
@@ -360,22 +367,40 @@ export function strokeColor(keys: NonNullable<BrushDynamics['colors']>, t: numbe
   })
 }
 
-// Static ellipses have an exact swept-cap solution including hairpins.
-// Keep it when the program does not animate the flat tip.
+// Resolve constant shape tracks once before planning and dispatch. A
+// hardness ramp changes pigment, never the swept shape of a static ellipse.
+export function resolveTipGeometry(s: BrushSettings): BrushSettings {
+  if (!s.contour || !s.dynamics) return s
+  let next = s
+  for (const key of ['aspect','angle_deg'] as const) {
+    const track = s.dynamics[key]
+    if (track?.length && track.every(([,value])=>value === track[0][1])) {
+      next = { ...next, [key]:track[0][1], dynamics:{ ...next.dynamics, [key]:undefined } }
+    }
+  }
+  return next
+}
+
 export function usesContour(s: BrushSettings) {
-  return !!s.contour && ((s.aspect ?? 1) === 1 || !!(s.dynamics?.aspect || s.dynamics?.angle_deg || s.dynamics?.hardness))
+  return !!s.contour && ((s.aspect ?? 1) === 1 || !!(s.dynamics?.aspect || s.dynamics?.angle_deg))
+}
+
+export function tipHardness(s: BrushSettings,t: number) {
+  return track(s.dynamics?.hardness,t,s.hardness/100,s.dynamics?.interpolation==='smooth')
 }
 
 export function contourTip(s: BrushSettings, t: number, x: number, y: number) {
   const d = s.dynamics, smooth = d?.interpolation === 'smooth'
   const ratio = track(d?.aspect,t,s.aspect ?? 1,smooth)
   const angle = (track(d?.angle_deg,t,s.angle_deg ?? 0,smooth)%360)*Math.PI/180 + (s.follow ? Math.atan2(y,x) : 0)
-  return [Math.cos(angle),Math.sin(angle),ratio,track(d?.hardness,t,s.hardness/100,smooth)]
+  return [Math.cos(angle),Math.sin(angle),ratio,tipHardness(s,t)]
 }
 
 export type FinePoint = { x: number; y: number; width: number; opacity: number; base: number; taper: number }
 export type FineSegment = {
   a: FinePoint; b: FinePoint; end: number
+  // Uncut centreline segment. Attribute knots are not physical caps.
+  span?: readonly [BrushPoint,BrushPoint]
   tip?: { axis: Axis; previous?: Axis; next?: Axis; span?: [BrushPoint, BrushPoint]; clipStart: boolean; clipEnd: boolean }
   start: number; remaining: number; enterX: number; enterY: number; exitX: number; exitY: number
 }
@@ -428,6 +453,7 @@ function contourJoin(path: readonly BrushPoint[], i: number) {
 export function fineSegments(path: readonly BrushPoint[], s: BrushSettings, arcs?: readonly number[], first = 0) {
   const result: FineSegment[] = []
   if (!path.length) return result
+  s = resolveTipGeometry(s)
   const distances = [0]
   if (!arcs) {
     for (let i = 1; i < path.length; i++) distances.push(distances[i - 1] +
@@ -447,15 +473,13 @@ export function fineSegments(path: readonly BrushPoint[], s: BrushSettings, arcs
   const start = d?.start_px ?? 0, end = d?.end_px ?? 0
   const pivot = taperPeak(start, end, total)
   const cuts = start + end > total ? [pivot] : [start, total - end]
-  for (const keys of [d?.width, d?.opacity]) if (keys) for (const [u] of keys) cuts.push(u * total)
-  const colors = d?.colors
-  if (colors) for (const [i, [u, rgb]] of colors.entries()) {
-    // A constant colour interval needs no new geometric boundary.
-    if ((colors[i-1]?.[1] ?? rgb) !== rgb || (colors[i+1]?.[1] ?? rgb) !== rgb) cuts.push(u * total)
-  }
   for (const keys of brushTracks(d)) if (keys) {
+    if (!splitsPath(d, keys, s.contour)) continue
     for (let i=0; i<keys.length; i++) {
-      if (keys === d?.hardness || keys === d?.angle_deg || keys === d?.aspect) cuts.push(keys[i][0]*total)
+      // Studio's legacy color path used a boundary only on changing ramps.
+      const [u, value] = keys[i]
+      if (keys !== d?.colors || (keys[i-1]?.[1] ?? value) !== value || (keys[i+1]?.[1] ?? value) !== value)
+        cuts.push(u * total)
       const n = subdivisions(d,keys,i)
       for (let j=1; j<n; j++) {
         const a = keys[i-1][0], b = keys[i][0]
@@ -476,6 +500,7 @@ export function fineSegments(path: readonly BrushPoint[], s: BrushSettings, arcs
   let k = 0
   for (let i = first + 1; i < path.length; i++) {
     const p = path[i - 1], q = path[i]
+    const span = contour ? [p,q] as const : undefined
     const left = arcs[i - 1], right = arcs[i]
     if (left === right) continue
     const axis = flat ? orientation(p, q, s) : undefined
@@ -514,7 +539,7 @@ export function fineSegments(path: readonly BrushPoint[], s: BrushSettings, arcs
     let [enterX, enterY] = contour ? section(left) : plane(flat ? from : i - 1, !flat || follows)
     const add = (b: FinePoint, distance: number) => {
       const [exitX, exitY] = contour ? section(distance) : plane(flat ? to : i, flat ? continues : distance === right)
-      if (a.base || b.base) result.push({ a, b, end: distance, start: last, remaining: total - distance,
+      if (a.base || b.base) result.push({ a, b, span, end: distance, start: last, remaining: total - distance,
         ...(axis && { tip: { axis, previous: last === left ? previous : undefined, next: distance === right ? next : undefined,
           span: [path[from], path[to]] as [BrushPoint, BrushPoint],
           clipStart: last > left || i > from+1, clipEnd: distance < right || i < to } }),

@@ -2,9 +2,22 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ImageManifest } from '../src/creative-image/api.ts'
 import {
-  accumulateChanges, resolvePixels, resolvePixelFace,
+  accumulateChanges, finishPaintTile, resolvePixels, resolvePixelFace,
   type PixelFacePlan, type PixelFaceIO, type PixelMerge,
 } from '../src/creative-image/workers/pixelResolution.ts'
+
+test('画擦抵消恢复原有透明像素的隐藏颜色，可见像素的擦除仍保留', () => {
+  const before = Uint8Array.of(17, 26, 38, 0, 64, 80, 90, 255)
+  const wiped = Uint8Array.of(234, 55, 88, 0, 22, 24, 30, 0)
+  for (const coverage of [undefined, Uint8Array.of(255, 255), Uint8Array.of(127, 255)]) {
+    const out = finishPaintTile(before, wiped.slice(), false, coverage)
+    assert.deepEqual([...out], [17, 26, 38, 0, 22, 24, 30, 0])
+  }
+  const thin = Uint8Array.of(22, 30, 40, 1, 0, 0, 0, 0)
+  assert.deepEqual(finishPaintTile(before, thin, false, Uint8Array.of(1, 0)), before)
+  assert.deepEqual([...before], [17, 26, 38, 0, 64, 80, 90, 255])
+  assert.deepEqual([...finishPaintTile(Uint8Array.of(0), Uint8Array.of(255), true, Uint8Array.of(128))], [128])
+})
 
 // Slow reference deliberately compares complete tuples, including hidden RGB.
 function reference({ format, base, proposal, head, protectedMask }: PixelMerge) {

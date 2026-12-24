@@ -425,6 +425,20 @@ test('单调平滑轨迹不溢色、不越界，分派预算包含派生段',asy
   }
 })
 
+test('轮廓笔按实际路径分派，密集色标计入点数，常量宽度仍能覆盖压感',async()=>{
+  const {fineSegments,fineSegmentBudget,trackCount}=await import('../src/creative-image/state/brush.ts')
+  const colors=Array.from({length:4096},(_,i)=>[i/4095,i*13] as [number,number])
+  const dynamics={colors,width:[[0,13],[.4,13],[1,13]] as [number,number][],pressure_size:true}
+  const tip={...defaultBrush('brush'),size:40,pressureSize:true,contour:true,dynamics}
+  const plan=fineSegments([{x:0,y:1,pressure:1},{x:35,y:1,pressure:0}],tip)
+  assert.equal(plan.length,1)
+  assert.equal(plan[0].a.width,13)
+  assert.equal(plan[0].b.width,13)
+  assert.equal(trackCount(dynamics),4099)
+  assert.equal(fineSegmentBudget(2,dynamics,true),1)
+  assert.ok(fineSegmentBudget(2,dynamics)>4096)
+})
+
 test('局部柔化按预乘颜色混合，保留透明锁，跨块读邻域',async()=>{
   const {softenPixels,padded,unpad}=await import('../src/creative-image/host/paintSoften.ts')
   const src=new Uint8Array(1024*4)

@@ -330,7 +330,7 @@ export async function paintFace(args: {
   const bounds = copy
     ? src && paintBounds && intersectRect(src, paintBounds)
     : lockAlpha
-      ? src!
+      ? cropped
       : unionRect(cropped, paintBounds)
   if (!bounds) {
     if (!clipping) return null

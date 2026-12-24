@@ -141,6 +141,11 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, in A
 			return out, err
 		}
 	}
+	// Sampling needs the page's pixels and normal read scope, but does not
+	// consume an editing grant or resolve a pending write conflict.
+	if in.ResolutionID == "" && !in.LimitToSelection && samplesOnly(in.Operations) {
+		return out, ErrAgentPageRequired
+	}
 	cur, err := lockRun(ctx, tx, s.DocumentID, s.RunID)
 	if err != nil {
 		return out, err

@@ -697,7 +697,7 @@ func TestPageEditSampleColors(t *testing.T) {
 		t.Fatal(err)
 	}
 	var input pageEditInput
-	if err := json.Unmarshal(plan.Input, &input); err != nil || input.SampleCount != 2 {
+	if err := json.Unmarshal(plan.Input, &input); err != nil || input.SampleCount != 2 || !input.SamplesOnly || !plan.SamplesOnly {
 		t.Fatal(err)
 	}
 	if reads, err := input.reads(); err != nil || len(reads) > 0 {
@@ -713,19 +713,77 @@ func TestPageEditSampleColors(t *testing.T) {
 		{[]string{"#112233", "#102030", "#102030"}, false}, {[]string{"#112233", "#FFFFFF"}, false},
 		{[]string{"other", "#102030"}, false},
 	} {
-		result.SampleColors = tc.colors
+		result.SampleColors = nil
+		if tc.colors != nil {
+			result.SampleColors = make([]*string, len(tc.colors))
+			for i := range tc.colors {
+				result.SampleColors[i] = &tc.colors[i]
+			}
+		}
 		batch, err := result.compile(t.Context(), store.TxAccountScope{}, p, plan, input)
 		if (err == nil) != tc.valid || len(batch.Ops) > 0 || (err == nil && !slices.Equal(batch.Touched, []string{"canvas", "layers"})) {
 			t.Fatalf("colors %v, batch %v, err %v", tc.colors, batch, err)
 		}
 	}
-	input.SampleCount = 0
-	result.SampleColors = []string{"#112233", "#102030"}
+	// Old in-flight jobs still own their original run step, even if their
+	// operations happen to be all samples.
+	input.SampleCount, input.SamplesOnly, plan.SamplesOnly = 0, false, false
+	result.SampleColors = []*string{&result.Sample, &result.Sample}
 	if _, err := result.compile(t.Context(), store.TxAccountScope{}, p, plan, input); err == nil {
 		t.Fatal("unsolicited colors on old job")
 	}
 	result.SampleColors = nil
 	if _, err := result.compile(t.Context(), store.TxAccountScope{}, p, plan, input); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReadOnlySampleCoverage(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0))
+	p.Raw = agentTestInputs(t, `{"document_id":"cwdoc_a","based_on_revision":"3","operations":[{"op":"sample","x":299.5,"y":199.5}]}`)[0]
+	p.Selection = &AgentSelection{ID: "unrelated", Usage: "limited"}
+	plan, err := preparePageEdit(t.Context(), store.TxAccountScope{}, p)
+	if err != nil || !plan.SamplesOnly || bytes.Contains(plan.Input, []byte("unrelated")) {
+		t.Fatal("last pixel center or unrelated selection", err, string(plan.Input))
+	}
+	for _, pos := range []string{`"x":300,"y":1`, `"x":0,"y":200`, `"x":-0.1,"y":2`, `"x":0,"y":-0.1`} {
+		if _, err := pagePlanFor(t, p, `{"op":"sample",`+pos+`}`); err == nil {
+			t.Fatal("out of bounds", pos)
+		}
+	}
+	delete(p.Scope.layers, testAgentA)
+	if _, err := preparePageEdit(t.Context(), store.TxAccountScope{}, p); err == nil {
+		t.Fatal("composite sample without read scope")
+	}
+}
+
+func TestPageSampleEmpty(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0))
+	const pick = `{"op":"sample","x":1,"y":1}`
+	for _, tc := range []struct {
+		ops, result string
+		ok          bool
+	}{
+		{pick, `{"operations":[],"sample_colors":[null]}`, true},
+		{pick, `{"operations":[],"sample_colors":[null],"sample":"#111111"}`, false},
+		{pick, `{"operations":[],"sample_colors":[""]}`, false},
+		{pick, `{"operations":[{"op":"invert"}],"sample_colors":[null]}`, false},
+		{pick + "," + pick, `{"operations":[],"sample_colors":["#ffffff",null]}`, true},
+		{pick + "," + pick, `{"operations":[],"sample_colors":[null,"#001122"],"sample":"#001122"}`, true},
+		{pick + "," + pick, `{"operations":[],"sample_colors":[null,"#001122"]}`, false},
+		{pick + `,{"op":"select","shape":"all"}`, `{"operations":[],"sample_colors":[null]}`, false},
+	} {
+		plan, err := pagePlanFor(t, p, tc.ops)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = (TileUploads{}).VerifyPageEdit(t.Context(), store.AccountScope{}, p, plan, []byte(tc.result))
+		if (err == nil) != tc.ok {
+			t.Fatal(tc, err)
+		}
+	}
+	f := &PageFailure{Code: "paint_sample_empty", Field: "operations[2]", Message: "untrusted"}
+	if v := renderFailure("edit_image_doc", f); v["field"] != f.Field || v["code"] != f.Code || v["message"] == f.Message {
+		t.Fatal(v)
 	}
 }

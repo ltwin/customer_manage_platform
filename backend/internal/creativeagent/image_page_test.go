@@ -104,16 +104,28 @@ func TestImagePageLease(t *testing.T) {
 }
 
 func TestImagePageContext(t *testing.T) {
-	f, doc, run, s := pageFixture(t, map[string]any{"op": "select", "shape": "all"}, map[string]any{"op": "select", "shape": "none"})
-	for i := range 2 {
+	f, doc, run, s := pageFixture(t, map[string]any{"op": "select", "shape": "all"},
+		map[string]any{"op": "sample", "x": 1.5, "y": 1.5}, map[string]any{"op": "select", "shape": "none"})
+	for i := range 3 {
 		p := imageClaim(t, f, doc, "a")
 		if p == nil {
 			t.Fatal("missing selection")
 		}
-		if i == 1 && !strings.Contains(string(p.Input), "all") {
-			t.Fatal(string(p.Input))
-		}
 		in := pageAnswer(p, "a", `{"operations":[]}`)
+		var plan struct {
+			History []json.RawMessage `json:"history"`
+			Context string            `json:"context_id"`
+		}
+		checkLive(t, json.Unmarshal(p.Input, &plan))
+		if i == 1 {
+			if len(plan.History) != 0 || plan.Context != "" {
+				t.Fatal("sample replayed a tool selection", string(p.Input))
+			}
+			in = pageAnswer(p, "a", `{"operations":[],"sample_colors":[null]}`)
+		} else if i == 2 && (plan.Context == "" || plan.Context != lastTool(s.request(3))["context_id"] ||
+			len(plan.History) != 1 || !strings.Contains(string(plan.History[0]), "all")) {
+			t.Fatal("sample replaced prior selection context", string(p.Input))
+		}
 		if r, err := f.service.CompleteImagePage(t.Context(), f.alice, creativeimagedoc.TileUploads{}, p.ID, in); err != nil || r.State != taskSucceeded {
 			t.Fatal(err, string(r.Result))
 		}
@@ -122,7 +134,8 @@ func TestImagePageContext(t *testing.T) {
 	if f.count("creative_image_jobs", "run_id=$1 AND input<>'{}'::jsonb", run.ID) != 0 {
 		t.Fatal("successful run retained its editor input")
 	}
-	if run.State != RunSucceeded || imageRevision(t, f, doc) != 2 || lastTool(s.request(3))["context_id"] == lastTool(s.request(4))["context_id"] {
+	if run.State != RunSucceeded || imageRevision(t, f, doc) != 2 || lastTool(s.request(4))["context_id"] != nil ||
+		lastTool(s.request(3))["context_id"] == lastTool(s.request(5))["context_id"] {
 		t.Fatal(run.State)
 	}
 }
@@ -643,30 +656,36 @@ func TestFineBrushEditDispatch(t *testing.T) {
 }
 
 func TestImageSampleColors(t *testing.T) {
-	for _, mode := range []string{"read", "mixed", "legacy"} {
+	for _, mode := range []string{"read", "mixed", "legacy", "empty"} {
 		t.Run(mode, func(t *testing.T) {
 			f, c, doc, _ := setupImageHint(t, false)
 			f.service.EnableImagePages()
 			ops := []map[string]any{{"op": "sample", "x": 1, "y": 0}, {"op": "sample", "x": 10, "y": 13}}
 			raw := `{"operations":[],"sample":"#def089","sample_colors":["#123abc","#def089"]}`
-			expected := 2
+			expected, pending := 2, 0
 			switch mode {
 			case "legacy":
 				raw = `{"operations":[],"sample":"#def089"}`
+			case "empty":
+				raw = `{"operations":[],"sample_colors":["#123abc",null]}`
 			case "mixed":
 				ops = append(ops, cropOp(false))
 				raw = strings.TrimSuffix(cropAnswer, "}") + `,"sample":"#def089","sample_colors":["#123abc","#def089"]}`
-				expected++
+				expected, pending = 3, 1
 			}
 			read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
 			s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(imageCall("pick", doc, "2", ops...))}}
 			run := imageRun(t, f, c, doc, s)
 			job := imageClaim(t, f, doc, "sample")
 			var fields struct {
-				Count int `json:"sample_count"`
+				Count int  `json:"sample_count"`
+				Only  bool `json:"samples_only"`
 			}
-			if job == nil || json.Unmarshal(job.Input, &fields) != nil || fields.Count != 2 {
+			if job == nil || json.Unmarshal(job.Input, &fields) != nil || fields.Count != 2 || fields.Only != (mode != "mixed") {
 				t.Fatal("multi-sample job missing", run.State)
+			}
+			if steps := f.count("creative_image_run_steps", "run_id=$1 AND state='pending'", run.ID); steps != pending {
+				t.Fatal("unexpected write steps", steps)
 			}
 			receipt, err := f.service.CompleteImagePage(t.Context(), f.alice, creativeimagedoc.TileUploads{}, job.ID, pageAnswer(job, "sample", raw))
 			checkLive(t, err)
@@ -674,6 +693,15 @@ func TestImageSampleColors(t *testing.T) {
 				t.Fatal(receipt.State, string(receipt.Result))
 			}
 			reply := lastTool(s.request(3))
+			if fields.Only && (reply["context_id"] != nil || f.count("creative_image_jobs", "id=$1 AND input ? 'history'", job.ID) != 0) {
+				t.Fatal("pure observation changed the editing context", reply)
+			}
+			if mode == "empty" {
+				if reply["sample"] != nil || fmt.Sprint(reply["sample_colors"]) != "[#123abc <nil>]" || reply["sample_note"] == nil {
+					t.Fatal(reply)
+				}
+				return
+			}
 			if reply["sample"] != "#def089" {
 				t.Fatal(reply)
 			}

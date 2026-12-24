@@ -70,6 +70,15 @@ try {
   edit('neutral', {op:'add_layers',layers:[next],neutral:['neutral']},
     {op:'brush',id:'neutral',points:[{x:511,y:32}],settings:{size:12}})
   addEditCases(add, layer)
+  // The shifted photo in revision 3 leaves transparent pixels at the top
+  // left. Keep their positions, even when the last (or sole) point misses.
+  const pick = { op:'sample', id:'photo', x:639.5, y:63.5 }
+  const miss = { ...pick, x:0, y:0 }
+  for (const operations of [[miss],[miss,pick,miss]]) {
+    add('palette-empty-'+operations.length,'edit_image_doc',
+      { history:[], samples_only:true, sample_count:operations.length, operations })
+    jobs.at(-1).revision='3'
+  }
   edit('merge', { op:'merge', ids:['photo','other'], output_id:'merged' })
   edit('mask', select, { op:'mask', id:'other', from_selection:true })
   edit('apply', {op:'apply_mask', id:'photo'})
@@ -333,7 +342,7 @@ try {
     if (path.endsWith('/lease')) return send({lease_until:'2030-01-01T00:01:00Z'})
     if (path.includes('/image-jobs/') && path.endsWith('/complete')) {
       const body = req.postDataJSON()
-      if (body.error && !['studio-count','flat-direct-bad','flat-color-bad','no-output','bad-tip','fine-bad-last','fine-no-path','fine-bad-mask'].includes(current)) errors.push([current,body.error])
+      if (body.error && !['palette-mixed-empty','studio-count','flat-direct-bad','flat-color-bad','no-output','bad-tip','fine-bad-last','fine-no-path','fine-bad-mask'].includes(current)) errors.push([current,body.error])
       replies[current] = body
       return send({id:current,state:body.error?'failed':'succeeded',result:{}})
     }
@@ -400,6 +409,8 @@ try {
   assert.deepEqual(errors,[])
   assert.deepEqual(Object.keys(replies),expected)
   assert.equal(replies.sample.result.sample,'#204080')
+  assert.deepEqual(replies['palette-empty-1'].result,{operations:[],sample_colors:[null]})
+  assert.deepEqual(replies['palette-empty-3'].result,{operations:[],sample_colors:[null,'#204080',null]})
   assert.deepEqual(replies.selection.result.selection,{empty:false,bounds:select.rect,centroid:{x:517.5,y:28.5}})
   assert.equal(replies.rotate.result.transform_source.manifest_root_id,'m')
   assert.ok(replies.rotate.result.mask.manifest_root_id)

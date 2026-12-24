@@ -28,6 +28,7 @@ export function addEditCases(add, layer) {
   add('palette', 'edit_image_doc', { history: [], operations: [sample, sampleMask, sample], sample_count: 3 })
   add('palette-legacy', 'edit_image_doc', { history: [], operations: [sample, sampleMask] })
   edit('palette-paint', [sampleMask, white, sampleMask], [], { sample_count: 2 })
+  edit('palette-mixed-empty', [erase, sample], [], { sample_count: 1 })
   // An unchanged image still occupies the first slot. Only the second face
   // should produce a staged raster, readable by the very next operation.
   edit('fine-two-faces', [{ ...brush, color: '#204080' }, { ...brush, color: '#204080' },
@@ -49,6 +50,9 @@ export function verifyEditCases(replies, candidates, hashes) {
   assert.equal(replies['palette-legacy'].result.sample_colors, undefined)
   assert.equal(replies['palette-legacy'].result.sample, '#7f7f7f')
   assert.deepEqual(replies['palette-paint'].result.sample_colors, ['#7f7f7f','#ffffff'])
+  assert.equal(replies['palette-mixed-empty'].error?.code, 'paint_sample_empty')
+  assert.equal(replies['palette-mixed-empty'].error.field, 'operations[1]')
+  assert.deepEqual(outputs('palette-mixed-empty'), [])
   const added = replies['fine-added'].result
   assert.deepEqual(added.operations.map(op => op.op), ['add_layers', 'set_layer_pixels'])
   assert.equal(added.operations[1].id, 'ink')

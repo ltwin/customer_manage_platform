@@ -123,6 +123,10 @@ func renderFailure(kind string, failure *PageFailure) map[string]any {
 	if kind != "paint_image" && kind != "edit_image_doc" {
 		return out
 	}
+	if failure.Code == "paint_sample_empty" && kind == "edit_image_doc" && editStrokePath.MatchString(failure.Field) && !strings.Contains(failure.Field, ".") {
+		return map[string]any{"success": false, "code": failure.Code, "field": failure.Field,
+			"message": "取样范围内没有可见像素，整批操作未写入。", "hint": "移动取色点，或先单独取色，确认颜色后再编辑。"}
+	}
 	if hint, ok := paintHints[failure.Code]; ok {
 		// Repainting within edit_image_doc still uses the program's ops path.
 		direct := kind == "edit_image_doc" && editStrokePath.MatchString(failure.Field)

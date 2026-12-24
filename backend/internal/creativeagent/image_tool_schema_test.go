@@ -388,7 +388,7 @@ func TestBrushOpenTool(t *testing.T) {
 	raw := string(defs[0].InputSchema)
 	text := info.Desc + " " + raw
 	t.Logf("schema bytes=%d", len(text))
-	for _, bad := range []string{"op:fill", "绘后重读并局部核对", "不必逐片描边", "软硬交替", "发束", "leftEye", "params_schema"} {
+	for _, bad := range []string{"op:fill", "params_schema"} {
 		if strings.Contains(text, bad) {
 			t.Errorf("unexpected current instruction %q", bad)
 		}

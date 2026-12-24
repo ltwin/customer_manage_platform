@@ -69,7 +69,9 @@ func TestBrushSkillOptional(t *testing.T) {
 				for _, name := range names {
 					body, err := read(name)
 					checkLive(t, err)
-					if len(body) < 100 {
+					want, err := os.ReadFile(brushPackages + "/brush-painting.v1/references/" + name + ".md")
+					checkLive(t, err)
+					if body != string(want) || strings.TrimSpace(body) == "" {
 						t.Fatal("missing technique", name)
 					}
 				}
@@ -93,21 +95,15 @@ func TestBrushGroupsStayLocalInBackground(t *testing.T) {
 func TestBrushOptionalNotes(t *testing.T) {
 	pkg, err := creativeskill.ReadPackage(os.DirFS(brushPackages + "/brush-painting.v1"))
 	checkLive(t, err)
-	for _, phrase := range []string{"先处理衔接", "宽笔塑造转面", "独立一层都", "毛流", "透底", "逐片", "发梢", "压力值", "画长线时", "厚涂"} {
-		if strings.Contains(pkg.Description+pkg.Instructions, phrase) {
-			t.Errorf("unexpected default: %s", phrase)
-		}
-	}
+	// Check the published resource boundaries rather than an editorial vocabulary.
 	for _, file := range pkg.Resources {
-		if !strings.Contains(pkg.Instructions, file.Path) {
-			t.Errorf("missing resource %s", file.Path)
+		body, err := os.ReadFile(brushPackages + "/brush-painting.v1/" + file.Path)
+		checkLive(t, err)
+		if !strings.Contains(pkg.Instructions, file.Path) || file.SHA256 != digestBytes(body) {
+			t.Errorf("resource missing or not the published revision: %s", file.Path)
 		}
-	}
-	hair, err := os.ReadFile(brushPackages + "/brush-painting.v1/references/hair.md")
-	checkLive(t, err)
-	for _, topic := range []string{"露网", "翻面", "飞丝", "穿插", "辫子", "厚涂", "高光", "过渡色", "export default"} {
-		if !strings.Contains(string(hair), topic) {
-			t.Errorf("missing technique: %s", topic)
+		if strings.Contains(pkg.Description+pkg.Instructions, strings.TrimSpace(string(body))) {
+			t.Errorf("optional resource inlined in entry point: %s", file.Path)
 		}
 	}
 }

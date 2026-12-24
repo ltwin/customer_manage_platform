@@ -46,6 +46,26 @@ func TestPagePaintInputs(t *testing.T) {
 	}
 }
 
+func TestContourAlphaLock(t *testing.T) {
+	l := pageLayer(testAgentA, 0)
+	l.TransparencyLocked = true
+	p := pageFixture(t, l)
+	p.Raw = agentTestInputs(t, `{"document_id":"cwdoc_a","based_on_revision":"3","layer_id":"@a","params_schema":{},"params":{},"code":"export default () => []","seed":1}`)[0]
+	if _, err := preparePaint(p); err == nil {
+		t.Fatal("legacy program cannot guarantee alpha")
+	}
+	p.Brush = ContourBrush
+	if _, err := preparePaint(p); err != nil {
+		t.Fatal("locked alpha must still permit colour work", err)
+	}
+	l.PixelsLocked = true
+	p.Base = agentTestDoc(t, l)
+	p.Base.Revision = 3
+	if _, err := preparePaint(p); err == nil {
+		t.Fatal("pixel lock bypass")
+	}
+}
+
 func TestPagePaintCandidate(t *testing.T) {
 	item := `{"key":"glow","name":"光晕","blend":"screen","opacity":0.9,"manifest_root_id":"m2_` + strings.Repeat("a", 64) + `","pixel_bounds":{"x":0,"y":0,"width":2,"height":2},"mask":{"default":0,"manifest_root_id":""}}`
 	parse := func(items, target string) error {

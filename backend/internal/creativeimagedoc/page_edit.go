@@ -16,6 +16,7 @@ import (
 // editor so undo/redo stays private even if another browser takes the lease.
 type pageEditInput struct {
 	SampleCount   int                  `json:"sample_count,omitempty"`
+	SamplesOnly   bool                 `json:"samples_only,omitempty"`
 	BrushFeatures []string             `json:"brush_features,omitempty"`
 	StrokeGroups  []strokeGroup        `json:"stroke_groups,omitempty"`
 	Repaint       *pageRepaint         `json:"repaint,omitempty"`
@@ -148,6 +149,21 @@ func newPageCompiler(p PageRequest) (*agentCompiler, error) {
 	return c, nil
 }
 
+// This only chooses the read path. Every sample is still decoded, checked
+// against the frozen canvas and authorized by validateSample.
+func samplesOnly(ops []json.RawMessage) bool {
+	if len(ops) == 0 || len(ops) > 64 {
+		return false
+	}
+	for _, raw := range ops {
+		var o struct{ Op string }
+		if json.Unmarshal(raw, &o) != nil || o.Op != "sample" {
+			return false
+		}
+	}
+	return true
+}
+
 func preparePageEdit(ctx context.Context, tx store.TxAccountScope, p PageRequest) (PagePlan, error) {
 	c, err := newPageCompiler(p)
 	if err != nil {
@@ -184,6 +200,10 @@ func preparePageEdit(ctx context.Context, tx store.TxAccountScope, p PageRequest
 			return PagePlan{}, err
 		}
 		return preparePageTransform(p, c, raw)
+	}
+	if samplesOnly(edit.Operations) {
+		p.Selection = nil
+		return c.preparePageOps(ctx, tx, p, pageEditInput{History: []json.RawMessage{}}, edit.Operations)
 	}
 	input, err := pageHistory(ctx, tx, p)
 	if err != nil {
@@ -320,6 +340,8 @@ func (c *agentCompiler) preparePageOps(ctx context.Context, tx store.TxAccountSc
 		}
 		input.Operations = append(input.Operations, b)
 	}
+	input.SamplesOnly = input.SampleCount > 0 && input.SampleCount == len(input.Operations)
+	out.SamplesOnly = input.SamplesOnly
 	if brushes != nil && brushes.required != LegacyBrush {
 		out.BrushFeatures = brushes.required.features()
 		input.BrushFeatures = out.BrushFeatures

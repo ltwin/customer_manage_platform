@@ -92,7 +92,7 @@ func preparePaint(p PageRequest) (PagePlan, error) {
 	}
 	if in.Layer != "" {
 		l, err := c.target(in.Layer, false, false)
-		if err != nil || l.Kind != "pixel" || l.Source != nil || l.TransparencyLocked || l.PixelsLocked || l.PositionLocked {
+		if err != nil || l.Kind != "pixel" || l.Source != nil || l.PixelsLocked || l.PositionLocked || (l.TransparencyLocked && p.Brush != ContourBrush) {
 			return out, creativeops.ErrValidation
 		}
 		if p.Selection != nil && p.Selection.Usage == "limited" {
@@ -166,20 +166,24 @@ func (u TileUploads) verifyPaint(ctx context.Context, scope store.AccountScope, 
 	if err != nil {
 		return err
 	}
-	if in.Selection == nil || in.Selection.Usage != "limited" {
-		return nil
-	}
-	d, err := decodeState(p.Base.Content.Payload)
-	if err != nil {
-		return err
+	var region string
+	if in.Selection != nil && in.Selection.Usage == "limited" {
+		region = in.Selection.Root
 	}
 	var base Layer
 	if in.Layer != "" {
+		d, err := decodeState(p.Base.Content.Payload)
+		if err != nil {
+			return err
+		}
 		old, err := d.find(in.Layer)
 		if err != nil {
 			return err
 		}
 		base = *old
+	}
+	if region == "" && !base.TransparencyLocked {
+		return nil
 	}
 	select {
 	case candidateSlot <- struct{}{}:
@@ -189,12 +193,12 @@ func (u TileUploads) verifyPaint(ctx context.Context, scope store.AccountScope, 
 	}
 	reader := candidateReader{service: u, scope: scope}
 	for _, l := range layers {
-		if err := reader.checkEditRegion(ctx, base, in.Selection.Root, l.Root, false); err != nil {
+		if err := reader.checkEditRegion(ctx, base, region, l.Root, false); err != nil {
 			return err
 		}
 		if l.Mask != nil && *l.Mask.Root != "" {
 			base.Mask = blankPaintMask(*l.Mask.Default)
-			if err := reader.checkEditRegion(ctx, base, in.Selection.Root, *l.Mask.Root, true); err != nil {
+			if err := reader.checkProgramRegion(ctx, base, region, *l.Mask.Root, true, nil, p.Brush); err != nil {
 				return err
 			}
 		}
@@ -321,7 +325,7 @@ func (in paintInput) paint(ctx context.Context, tx store.TxAccountScope, p PageR
 
 func (def paintDefinition) attach(ctx context.Context, tx store.TxAccountScope, doc string, l *Layer, x paintedLayer) error {
 	def.Face = "image"
-	def.Base = paintBase{X: l.X, Y: l.Y, Root: l.Root}
+	def.Base = paintBase{X: l.X, Y: l.Y, Root: l.Root, PreserveAlpha: l.TransparencyLocked}
 	if l.Root != "" {
 		bounds := l.Bounds
 		def.Base.Bounds = &bounds

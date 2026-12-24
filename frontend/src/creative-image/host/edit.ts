@@ -1,4 +1,5 @@
 import { PaintBudget } from '../../creative-scene/sandbox/paintBudget.ts'
+import { PaintFailure } from '../../creative-scene/sandbox/paintFailure.ts'
 import { decodeRunImage } from '../api.ts'
 import { neutralFillForBlendMode } from '../engine/blendModes.ts'
 import { draftCrop, solidFillTiles, draftMerge, draftTransform, readCompositeTiles, toCompositorScene } from '../engine/renderEdits.ts'
@@ -275,6 +276,8 @@ export async function edit(r: Render) {
   const history = input.history ?? []
   check(Array.isArray(history) && Array.isArray(input.operations) && input.operations.length > 0 && input.operations.length <= 64)
   const ops = input.operations.map(object)
+  const samplesOnly = input.samples_only === true
+  if (samplesOnly) check(input.sample_count === ops.length && ops.every(op => op.op === 'sample'))
   const groups = strokeGroups(ops, input.stroke_groups, fine)
   const budgets = fine ? { budget: new PaintBudget(r.state.canvas), actual: new PaintBudget(r.state.canvas) } : undefined
   const shared = await sharedSelection(r, fine)
@@ -287,12 +290,14 @@ export async function edit(r: Render) {
       if (op.op === 'set_context') update(ctx, r, op, 'replay')
       else await select(ctx, r, op)
     }
-    const colors: string[] = []
+    const colors: (string | null)[] = []
     for (let i = 0; i < ops.length; i++) {
       await r.ready()
       const op = ops[i]
       if (op.op === 'sample') {
-        colors.push(await sample(r, op))
+        const color = await sample(r, op)
+        if (!color && !samplesOnly) throw new PaintFailure('sample_empty', 'operations[' + i + ']')
+        colors.push(color ?? null)
         continue
       }
       let next: ImageOperation[]
@@ -314,8 +319,8 @@ export async function edit(r: Render) {
     // the job, so a newer tab can still finish an older lease.
     if (input.sample_count !== undefined) check(input.sample_count === colors.length)
     return {
-      operations: await r.session.publish(operations), sample: colors.at(-1),
-      ...(colors.length > 1 && input.sample_count !== undefined && { sample_colors: colors }),
+      operations: await r.session.publish(operations), sample: colors.at(-1) ?? undefined,
+      ...((colors.length > 1 || colors[0] === null) && input.sample_count !== undefined && { sample_colors: colors }),
       selection: selection ? selectionSummary(selection) : undefined,
     }
   } finally {

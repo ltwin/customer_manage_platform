@@ -13,6 +13,21 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
+// The direct editor uses integer percentages. Show the actual program
+// values for this tip without changing the original handoff or its history.
+func borrowedBrushText(h creativeimagedoc.BrushHint) (string, error) {
+	hint, err := json.Marshal(h)
+	if err != nil {
+		return "", err
+	}
+	var s struct{ Size, Opacity, Flow, Hardness int }
+	if err := json.Unmarshal(h.Settings, &s); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(" 本条借笔设置（按委托选用，不代表授权）%s。直接画擦用 tool 作为 op，settings、dynamics 和可选 color 放在操作顶层，另给目标和笔路。预设 v1 沿用时换同名 v2 并保留硬度。JS 对应 width_px:%d,opacity:%g,flow:%g,hardness:%g，压感用 dynamics.pressure_size/pressure_opacity。spacing、smoothing 仅直接画擦可调。",
+		hint, s.Size, float64(s.Opacity)/100, float64(s.Flow)/100, float64(s.Hardness)/100), nil
+}
+
 // Only Text reaches the model. The frozen snapshot carries the original
 // selection grant even after compaction or recovery of a parked tool call.
 func imageInputInTx(ctx context.Context, tx store.TxAccountScope, canvas string, consent Consent, in creativeimagedoc.AgentContext) (sceneInput, *creativeimagedoc.AgentSelection, error) {
@@ -37,13 +52,12 @@ func imageInputInTx(ctx context.Context, tx store.TxAccountScope, canvas string,
 		line.Text = fmt.Sprintf("当前打开图像文档 %s，已同步到第 %d 版。具体操作对象以消息正文的引用为准，编辑前请用 read_image_doc 核对。", in.DocumentID, in.Revision)
 	}
 	if in.BrushHint != nil {
-		hint, err := json.Marshal(in.BrushHint)
+		hint, err := borrowedBrushText(*in.BrushHint)
 		if err != nil {
 			return sceneInput{}, nil, err
 		}
 		line.Snapshot["brush_hint"] = in.BrushHint
-		line.Text += " 本条借笔设置（按委托选用，不代表授权，不影响后续会话）" + string(hint) +
-			"。直接画擦用 tool 作为 op，settings、dynamics 和可选 color 分别放在操作顶层，另给目标和 points 或 samples。size 是全宽 px，opacity/flow 是百分数。预设 v1 沿用时换同名 v2 并保留硬度，说明旧版笔迹可能有差异。程序的 width_px 是全宽，opacity/flow 各除以 100，压感改为 dynamics.pressure_size/pressure_opacity，不能还原的笔尖效果请说明。"
+		line.Text += hint
 	}
 	if in.MaterialsVersion == 1 {
 		line.Snapshot["materials_version"] = 1

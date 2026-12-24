@@ -53,6 +53,26 @@ func TestForwardPageGate(t *testing.T) {
 	}
 }
 
+func TestForwardIgnoresFixedSamplesOnly(t *testing.T) {
+	a := pageLayer(testAgentA, 0)
+	a.Mask = &LayerMask{Enabled: true, Default: "white", Density: 1}
+	p := pageFixture(t, a, pageLayer(testAgentB, 1))
+	const pick = `{"op":"sample","id":"@a","x":5,"y":3}`
+	const write = `{"op":"invert","id":"@b"}`
+	for raw, want := range map[string]bool{
+		pick + "," + write: true,
+		write + "," + pick: true,
+		pick + `,{"op":"load_mask","id":"@a"},` + write: false,
+		pick + `,{"op":"invert","id":"@a"},` + write:    false,
+	} {
+		plan, err := pagePlanFor(t, p, raw)
+		j := pageJob{PageRequest: p, frozenPage: frozenPage{PagePlan: plan}}
+		if err != nil || j.readOnly() || j.canMerge([]string{faceUnit(testAgentB, "image")}) != want {
+			t.Fatal(raw, err, string(plan.Input))
+		}
+	}
+}
+
 func TestForwardFaceAdoption(t *testing.T) {
 	r := newReview(t)
 	ctx := t.Context()

@@ -140,7 +140,13 @@ func (u TileUploads) InspectPageAttempt(ctx context.Context, scope store.Account
 			return e
 		}
 		if !c.hintsAllowed(j) {
-			return creativeops.ErrValidation
+			// Keep the fingerprint of the original envelope, but never let a
+			// well-formed, incompatible picker projection discard a drawing.
+			// Malformed hints and hints on unrelated jobs are still invalid.
+			a.input.BrushHints, a.input.BrushPartial = nil, true
+			if !a.input.hintsAllowed(j) {
+				return creativeops.ErrValidation
+			}
 		}
 		if (j.Kind != "edit_image_doc" && j.Kind != "paint_image") || c.Error != nil {
 			return nil
@@ -164,7 +170,7 @@ func (u TileUploads) InspectPageAttempt(ctx context.Context, scope store.Account
 	if j.Kind == "paint_image" && c.Error == nil {
 		a.verification = u.verifyPaint(ctx, scope, j.PageRequest, c.Result)
 	}
-	if j.Decision == "" && !j.Trial && a.verification == nil && c.Error == nil && (j.Kind == "paint_image" || j.Kind == "edit_image_doc") {
+	if j.Decision == "" && !j.Trial && !j.SamplesOnly && a.verification == nil && c.Error == nil && (j.Kind == "paint_image" || j.Kind == "edit_image_doc") {
 		a.forward, a.verification = u.preparePageForward(ctx, scope, a, c.Result)
 		if errors.Is(a.verification, ErrResolutionStale) {
 			// No proof of an independent delta. Let locked adoption report
@@ -425,7 +431,7 @@ func (j *pageJob) finish(ctx context.Context, tx store.TxAccountScope, state str
 	}
 	// Only a live edit context may be needed for another tool on this run.
 	// Replay uses the argument digest and completion hash, never the code or roots.
-	if state != "succeeded" || j.Kind != "edit_image_doc" || j.Trial || j.Decision != "" {
+	if state != "succeeded" || j.Kind != "edit_image_doc" || j.Trial || j.Decision != "" || j.SamplesOnly {
 		set += ",input='{}'::jsonb"
 	}
 	set += ",expected=jsonb_build_object('Arguments',expected->'Arguments')"
