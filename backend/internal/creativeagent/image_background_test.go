@@ -42,7 +42,7 @@ func imageBackground(t *testing.T, kind string, background bool) (*fixture, stri
 
 func claimPainting(t *testing.T, f *fixture, doc, session string) *creativeimagedoc.ClaimedPage {
 	t.Helper()
-	job, err := creativeimagedoc.ClaimPage(t.Context(), f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: session, Kinds: []string{paintImageTool}, Render: "paint-v1", BrushFeatures: []string{"fine-v1", "studio-v1"}})
+	job, err := creativeimagedoc.ClaimPage(t.Context(), f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: session, Kinds: []string{paintImageTool}, Render: "paint-v1", BrushFeatures: []string{"fine-v1", "studio-v1", "contour-v1"}})
 	if err != nil || job == nil {
 		t.Fatal(err, job)
 	}

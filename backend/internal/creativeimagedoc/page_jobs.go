@@ -17,6 +17,7 @@ import (
 const imageJobs = "creative_image_jobs"
 const fineBrushFeature = "fine-v1"
 const studioBrushFeature = "studio-v1"
+const contourFeature = "contour-v1"
 
 // BrushEnvironment is frozen by the tool registry at admission and by
 // the actual page plan on completion. It is not a client-supplied setting.
@@ -26,12 +27,15 @@ const (
 	LegacyBrush BrushEnvironment = iota
 	FineBrush
 	StudioBrush
+	ContourBrush
 )
 
 func (e BrushEnvironment) features() []string {
 	switch e {
 	case FineBrush:
 		return []string{fineBrushFeature}
+	case ContourBrush:
+		return []string{fineBrushFeature, studioBrushFeature, contourFeature}
 	case StudioBrush:
 		return []string{fineBrushFeature, studioBrushFeature}
 	default:
@@ -45,6 +49,8 @@ func brushEnvironment(features []string) (BrushEnvironment, bool) {
 		return LegacyBrush, true
 	case 1:
 		return FineBrush, features[0] == fineBrushFeature
+	case 3:
+		return ContourBrush, slices.Contains(features, fineBrushFeature) && slices.Contains(features, studioBrushFeature) && slices.Contains(features, contourFeature)
 	case 2:
 		return StudioBrush, slices.Contains(features, fineBrushFeature) && slices.Contains(features, studioBrushFeature)
 	default:
@@ -130,7 +136,12 @@ func renderingArgs(kind string, raw json.RawMessage) (json.RawMessage, error) {
 
 // A replay consults the immutable step before planning or generating new IDs.
 func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, kind string, raw json.RawMessage, brush BrushEnvironment) (PageReceipt, error) {
-	if brush > StudioBrush {
+	// Contour only changes program strokes. Direct edits and trial commands
+	// retain their existing contract. Repaint uses the source's frozen features.
+	if brush == ContourBrush && kind != "paint_image" {
+		brush = StudioBrush
+	}
+	if brush > ContourBrush {
 		return PageReceipt{}, creativeops.ErrValidation
 	}
 	var j pageJob

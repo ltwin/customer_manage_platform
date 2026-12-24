@@ -8,7 +8,7 @@ import type { Ticker } from '../../creative-scene/host/ticker.ts'
 import { executeLease, type ImageJob, type JobIO } from './jobs.ts'
 import { isTransientImageError } from './transient.ts'
 
-const brushFeatures: components['schemas']['ImageBrushFeature'][] = ['fine-v1', 'studio-v1']
+const brushFeatures: components['schemas']['ImageBrushFeature'][] = ['fine-v1', 'studio-v1', 'contour-v1']
 
 export type ImageJobs = {
   brushFeatures?: () => readonly string[]

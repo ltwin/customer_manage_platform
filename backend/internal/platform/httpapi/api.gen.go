@@ -5068,13 +5068,16 @@ func (e FeedbackCreateResultV1TargetKind) Valid() bool {
 
 // Defines values for ImageBrushFeature.
 const (
-	FineV1   ImageBrushFeature = "fine-v1"
-	StudioV1 ImageBrushFeature = "studio-v1"
+	ContourV1 ImageBrushFeature = "contour-v1"
+	FineV1    ImageBrushFeature = "fine-v1"
+	StudioV1  ImageBrushFeature = "studio-v1"
 )
 
 // Valid indicates whether the value is a known member of the ImageBrushFeature enum.
 func (e ImageBrushFeature) Valid() bool {
 	switch e {
+	case ContourV1:
+		return true
 	case FineV1:
 		return true
 	case StudioV1:
@@ -12770,7 +12773,7 @@ type HealthTiers struct {
 	SleepingRatio float32 `json:"sleeping_ratio"`
 }
 
-// ImageBrushFeature studio-v1 与 fine-v1 一起声明，包含曲线、笔尖形状、沿程色彩及试画。仅支持精细圆笔的执行器单独声明 fine-v1。
+// ImageBrushFeature studio-v1 与 fine-v1 一起声明，包含曲线、笔尖形状、沿程色彩及试画。contour-v1 在两者之上增加连续轮廓、动态笔尖和局部修整。重画沿用来源版本。仅支持精细圆笔的执行器单独声明 fine-v1。
 type ImageBrushFeature string
 
 // ImageJob defines model for ImageJob.

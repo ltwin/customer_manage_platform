@@ -1,5 +1,5 @@
 import { intersectRect, type IntRect } from '../../creative-image/engine/geometry.ts'
-import { FINE_SEGMENTS_PER_PASS, fineSegmentBudget, fineSegments, maxBrushWidth, type FineSegment, type BrushPoint, type BrushSettings } from '../../creative-image/state/brush.ts'
+import { FINE_SEGMENTS_PER_PASS, fineSegmentBudget, fineSegments, trackCount, maxBrushWidth, type FineSegment, type BrushPoint, type BrushSettings } from '../../creative-image/state/brush.ts'
 import { EDGE, type SelectSize } from '../../creative-image/state/selection.ts'
 import { overBudget } from './paintFailure.ts'
 
@@ -66,6 +66,7 @@ export class PaintBudget {
   private bytes = 0
   private readonly staged = new Set<number>()
   private channels = 0
+  private scratch = 0
   ops = 0
   fills = 0
   points = 0
@@ -88,6 +89,15 @@ export class PaintBudget {
   beginFace(mask: boolean) {
     this.staged.clear()
     this.channels = mask ? 1 : 4
+  }
+
+  // One live tile and its halo. Distant strokes do not compete for a
+  // shared blur radius. Only charge increases in the scratch high-water mark.
+  reserveHalo(region: SelectSize, path: string) {
+    const bytes = area(region)*64
+    if (bytes <= this.scratch) return
+    this.reserve(bytes-this.scratch,path)
+    this.scratch = bytes
   }
 
   reserve(bytes: number, path: string) {
@@ -150,7 +160,7 @@ export class PaintBudget {
     this.hasFine = true
     const dynamics = settings.dynamics
     if (dynamics?.colors) this.reserveColor(path)
-    this.points += points.length + (dynamics?.colors?.length ?? 0) + (dynamics?.width?.length ?? 0) + (dynamics?.opacity?.length ?? 0)
+    this.points += points.length + trackCount(dynamics)
     if (this.points > MAX_PAINT_POINTS) throw overBudget('points', path, this.points, MAX_PAINT_POINTS)
     this.segments += fineSegmentBudget(points.length, dynamics)
     const limit = this.studio ? 4 * MAX_SEGMENTS : MAX_SEGMENTS

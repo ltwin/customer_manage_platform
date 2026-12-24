@@ -1,4 +1,4 @@
-import { FINE_SEGMENTS_PER_PASS, fineSegments, strokeColor, maxBrushWidth, type FineSegment, type BrushPoint, type BrushSettings, type BrushTool } from '../state/brush'
+import { FINE_SEGMENTS_PER_PASS, fineSegments, strokeColor, contourTip, usesContour, maxBrushWidth, type FineSegment, type BrushPoint, type BrushSettings, type BrushTool } from '../state/brush'
 import shader from './shaders/brush.wgsl?raw'
 
 type StrokeReadback = { pixels: Uint8Array; footprint: Uint32Array }
@@ -440,10 +440,11 @@ export class BrushStroke {
 
   private dispatchFine(tiles: Tile[], parts: FineSegment[], predict: boolean, restore = false) {
     const { mask, lockAlpha, tool, settings: s, color } = this.options
-    const flags = Number(mask) | (Number(lockAlpha) << 1) | (Number(predict) << 5) | (Number(restore) << 7)
+    const contour = usesContour(s)
+    const flags = Number(mask) | (Number(lockAlpha) << 1) | (Number(predict) << 5) | (Number(restore) << 7) | (Number(contour) << 8)
     const rgb = Number.parseInt(color.slice(1), 16)
     const colors = s.dynamics?.colors
-    const stride = (s.aspect ?? 1) < 1 ? 9 : colors ? 7 : 4
+    const stride = contour || (s.aspect ?? 1) < 1 ? 9 : colors ? 7 : 4
     const data = new Float32Array(16 + parts.length * stride * 4)
     new Uint32Array(data.buffer).set([parts.length * stride, flags, tool === 'eraser' ? 1 : 0, stride])
     data.set([s.size, s.spacing / 100, s.hardness / 100, s.flow / 100, s.opacity / 100, 0,
@@ -456,11 +457,16 @@ export class BrushStroke {
         a.taper, b.taper, start, remaining, enterX, enterY, exitX, exitY], 16 + index * stride * 4)
       if (stride >= 7) {
         const total = end + remaining || 1
-        const c0 = colors ? strokeColor(colors, start / total) : [0,0,0]
-        const c1 = colors ? strokeColor(colors, end / total) : [0,0,0]
+        const smooth = s.dynamics?.interpolation === 'smooth'
+        const c0 = colors ? strokeColor(colors, start / total, smooth) : [0,0,0]
+        const c1 = colors ? strokeColor(colors, end / total, smooth) : [0,0,0]
         data.set([...(tip?.axis ?? [1,0]), Number(!!tip?.clipStart), Number(!!tip?.clipEnd),
           ...c0, 0, ...c1, 0], 32 + index * stride * 4)
-        if (tip) {
+        if (contour) {
+          const x=b.x-a.x, y=b.y-a.y
+          data.set([...contourTip(s,start/total,enterX || enterY ? enterX : x,enterX || enterY ? enterY : y),
+            ...contourTip(s,end/total,exitX || exitY ? exitX : x,exitX || exitY ? exitY : y)],44+index*stride*4)
+        } else if (tip) {
           const [p,q] = tip.span ?? [a,b]
           data.set([...(tip.previous ?? [0,0]), ...(tip.next ?? [0,0]), p.x,p.y,q.x,q.y], 44 + index * stride * 4)
         }

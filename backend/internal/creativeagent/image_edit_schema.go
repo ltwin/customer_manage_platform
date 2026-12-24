@@ -203,3 +203,7 @@ func describePaintCapacity(code *schema.ParameterInfo) {
 	).Replace(code.Desc)
 	code.Desc += " 所有层与蒙版累计。超过 262144 px、131072 段或笔印、16 倍面积后还要检查预计计算量。超限看 usage（首次越界的用量、上限、超出量和单位）。失败时整批未写入，按完整笔组重新安排，避免丢掉前面的笔触或删减细节。"
 }
+
+func describeContourBrush(code *schema.ParameterInfo) {
+	code.Desc += " 新层省略 blend 和 opacity 时分别默认 normal 和 1。每条笔触仍须给 opacity。曲线可省略 n 自动按文档精度细分。多段用 path.chain([起点,控制1,控制2,终点,...每段再3点])，接头可留角。沿同一曲线取样或取段保留连续法线。精细笔可选 hardness 0–1，dynamics 可含 interpolation:'smooth'（平滑宽度、浓淡和色彩，默认 linear）、hardness、aspect、angle_deg 轨迹，格式同 width，角度轨迹为 -360 至 360 度。局部擦除 op:'erase'、柔化 op:'soften' 沿用精细 stroke 字段，省略 color 和 colors，柔化额外必填 blur_px（1–16 整数），仅处理当前像素面先前的内容。蒙版直接画灰度。需要自然过渡时可软硬交替和局部擦改，不必逐片描边。"
+}

@@ -301,7 +301,7 @@ try {
     if (path.endsWith('/paint-source')) {
       const q = new URL(req.url()).searchParams
       if (q.get('revision')!=='4' || q.get('layer_id')!=='photo' || q.get('face')!=='image') errors.push('wrong source')
-      if(q.get('brush_features')!=='fine-v1,studio-v1') errors.push('missing repaint capability')
+      if(q.get('brush_features')!=='fine-v1,studio-v1,contour-v1') errors.push('missing repaint capability')
       const source = current === 'fine-repaint' ? fine : paint
       return send({...source,face:'image',output_key:'default',output_group_id:'one',clean:true,
         canvas:image.canvas,coverage_root_id:source.selection?.manifest_root_id,base:{x:0,y:0,manifest_root_id:'m',pixel_bounds:bounds}})
@@ -322,7 +322,7 @@ try {
     if (path.endsWith('/image-jobs/claim')) {
       if (req.postDataJSON().scope !== 'account' || 'canvas_id' in req.postDataJSON()) errors.push('claim scoped to the current canvas')
       if (idle) return send({job:null})
-      if (req.postDataJSON().brush_features?.join() !== 'fine-v1,studio-v1') errors.push('missing brush feature')
+      if (req.postDataJSON().brush_features?.join() !== 'fine-v1,studio-v1,contour-v1') errors.push('missing brush feature')
       if (!req.postDataJSON().positioning) errors.push('missing positioning support')
       if (!['refresh_preview','paint_image'].every(k=>req.postDataJSON().kinds.includes(k))) errors.push('missing paint')
       claims++

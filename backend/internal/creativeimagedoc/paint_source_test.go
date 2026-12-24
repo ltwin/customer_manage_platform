@@ -269,3 +269,20 @@ func TestStudioProgramEnvironment(t *testing.T) {
 		t.Fatal("accepted downgraded input")
 	}
 }
+
+func TestContourSourcePinned(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0))
+	p.Raw = []byte(`{"document_id":"cwdoc_a","based_on_revision":"3","params_schema":{},"params":{},"code":"export default ()=>[]","seed":1}`)
+	p.Brush = ContourBrush
+	plan, err := preparePaint(p)
+	var in paintInput
+	if err != nil || json.Unmarshal(plan.Input, &in) != nil || !in.supported() || in.canRender(StudioBrush.features()) ||
+		!in.canRender(ContourBrush.features()) || !slices.Equal(in.BrushFeatures, ContourBrush.features()) {
+		t.Fatal("lost contour environment", err)
+	}
+	for _, invalid := range [][]string{{"fine-v1", "contour-v1"}, {"contour-v1"}, {"fine-v1", "fine-v1", "contour-v1"}} {
+		if validBrushFeatures(invalid) {
+			t.Fatal("mixed feature set", invalid)
+		}
+	}
+}

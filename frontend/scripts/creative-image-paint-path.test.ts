@@ -94,3 +94,33 @@ test('贴边曲线可直接画，退化曲线偏移只产生一个点', () => {
   assert.throws(()=>validatePaintOutput([{op:'stroke',brush:'hard',width_px:1,opacity:1,color:1,points:[[1.001,.2]]}],
     {width:2400,height:1600,layout:crop},2))
 })
+
+test('曲线按文档精度细分，显式段数可控，偏移法线跨过节点连续', () => {
+  const p = paintPath(undefined,true)
+  const c = [[452,164],[683,197],[491,507],[739,496]].map(v=>v.map(x=>x*4))
+  const line = p.cubic(c,45)
+  assert.equal(line.length,46)
+  assert.ok(p.cubic(c).length>46)
+  const d = p.cubic(c,720)
+  let err=0
+  for(let i=0;i<=50;i++){
+    const a=p.section(line,i/50,i/50,1,200)[0], b=p.section(d,i/50,i/50,1,200)[0]
+    err=Math.max(err,Math.hypot(a[0]-b[0],a[1]-b[1]))
+  }
+  assert.ok(err<1, 'offset '+err)
+  assert.equal(p.cubic([[0,0],[1,0],[2,0],[3,0]]).length,2)
+  assert.deepEqual(p.chain!([[1,1],[2,2],[3,3],[4,4],[5,5],[6,6],[7,7]]),[[1,1],[4,4],[7,7]])
+  assert.throws(()=>p.chain!([[0,1],[1,2]]),{reason:'path_points'})
+  assert.throws(()=>p.cubic(Array(4)),{reason:'path_points'})
+  const editable=p.cubic([[0,0],[0,24],[36,24],[36,0]],6)
+  editable[1]=[20,0]
+  assert.deepEqual(p.at(editable,0).tangent,[1,0])
+  const chain=p.chain!([[0,0],[0,24],[36,24],[36,0],[36,-24],[72,-24],[72,0]])
+  close(p.at(chain,.5).tangent,[0,-1])
+  assert.throws(()=>px.cubic(c,undefined as unknown as number),{reason:'path_segments'})
+  assert.ok(!('chain' in px))
+  assert.ok(p.cubic([[0,0],[40,0],[-40,0],[0,0]]).length>3)
+  const cropPath=paintPath(crop,true)
+  const a=cropPath.cubic([[0,0],[0,1],[1,1],[1,0]])
+  assert.equal(a.length,p.cubic([[0,0],[0,400],[800,400],[800,0]]).length)
+})

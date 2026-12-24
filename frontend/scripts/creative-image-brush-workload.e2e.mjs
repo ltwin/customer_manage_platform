@@ -902,12 +902,12 @@ async function longStroke() {
 
 // Full Studio output must equal the same independent faces rendered
 // separately. Never infer quality from counts, timing or nonempty bounds.
-async function largePainting(page, size, mode) {
+async function largePainting(page, size, mode, contour) {
   const {manifests,errors}=await editor(page,size,mode)
-  if(size===4096)await page.evaluate(longStroke)
+  if(size===4096 && !contour)await page.evaluate(longStroke)
   const draw = async bodies => {
     manifests.length=0
-    const input={version:3,seed:7,rng_version:1,params_schema:{},params:{},brush_features:['fine-v1','studio-v1'],
+    const input={version:3,seed:7,rng_version:1,params_schema:{},params:{},brush_features:['fine-v1','studio-v1',...(contour?['contour-v1']:[])],
       brushes:['soft','hard'].map(id=>({id,version:2,hardness:id==='soft'?0:100,spacing:25})),
       code:'export default ({path})=>({layers:['+bodies.join(',')+']})'}
     const {report,reply}=await page.evaluate(renderMixed,{input,kind:'paint_image',capture:false})
@@ -928,7 +928,7 @@ async function largePainting(page, size, mode) {
   const tooLong=face('tooLong','Array(1025).fill({op:"stroke",color:1,opacity:1,brush:"hard",width_px:1,points:[[0,1],[1024,1]]})')
   await assert.rejects(draw([tooLong]),/1048576/)
   assert.equal(manifests.length,0)
-  console.log(JSON.stringify({size,mode,hash:digest(reference.join()),...batch.report}))
+  console.log(JSON.stringify({size,mode,contour,hash:digest(reference.join()),...batch.report}))
 }
 
 let browser
@@ -944,9 +944,9 @@ async function launch(){
   browser=await chromium.launch({channel:'chrome',headless:!manual,args:['--enable-unsafe-webgpu','--use-angle=metal']})
   const open=()=>browser.newPage({viewport:{width:1440,height:960}})
   if(process.argv.includes('--capacity')) {
-    for(const [size,mode] of [[4096,'low'],[8192,'high']]) {
+    for(const contour of [false,true]) for(const [size,mode] of [[4096,'low'],[8192,'high']]) {
       const page=await open()
-      await largePainting(page,size,mode)
+      await largePainting(page,size,mode,contour)
       await page.close()
     }
   } else if(process.argv.includes('--trial')) {

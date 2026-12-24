@@ -195,7 +195,7 @@ func materialSelectionScenario(t *testing.T, scenario string) {
 	checkLive(t, json.Unmarshal(rec.Outcome.Response, &run))
 	run = f.resume(run.ID)
 	claim := func(kind, session, render string) *creativeimagedoc.ClaimedPage {
-		job, err := creativeimagedoc.ClaimPage(ctx, f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: session, Kinds: []string{kind}, Render: render, BrushFeatures: []string{"fine-v1", "studio-v1"}})
+		job, err := creativeimagedoc.ClaimPage(ctx, f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: session, Kinds: []string{kind}, Render: render, BrushFeatures: []string{"fine-v1", "studio-v1", "contour-v1"}})
 		checkLive(t, err)
 		return job
 	}

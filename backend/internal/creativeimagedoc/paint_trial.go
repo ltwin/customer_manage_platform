@@ -42,7 +42,7 @@ func trialFlag(kind string, raw json.RawMessage, env BrushEnvironment) (bool, er
 	if !ok {
 		return false, nil
 	}
-	if env != StudioBrush || kind != "edit_image_doc" && kind != "paint_image" || string(flag) != "true" && string(flag) != "false" {
+	if env < StudioBrush || kind != "edit_image_doc" && kind != "paint_image" || string(flag) != "true" && string(flag) != "false" {
 		return false, creativeops.ErrValidation
 	}
 	return string(flag) == "true", nil
@@ -51,7 +51,7 @@ func trialFlag(kind string, raw json.RawMessage, env BrushEnvironment) (bool, er
 // Even a simple round trial must go to a page that understands the
 // temporary operation. Do not create the new layer before the first pen.
 func (j *pageJob) prepareTrial() error {
-	if j.Brush != StudioBrush {
+	if j.Brush < StudioBrush {
 		return creativeops.ErrValidation
 	}
 	if j.Kind == "paint_image" {
@@ -141,7 +141,7 @@ func (j *pageJob) trialPicture(ctx context.Context, tx store.TxAccountScope, res
 }
 
 func (j *pageJob) stageTrial(ctx context.Context, tx store.TxAccountScope, result json.RawMessage) (any, error) {
-	if j.Brush != StudioBrush || j.ApprovalID != "" {
+	if j.Brush < StudioBrush || j.ApprovalID != "" {
 		return nil, creativeops.ErrValidation
 	}
 	d, ids, err := j.trialPicture(ctx, tx, result)
@@ -252,7 +252,7 @@ func lockTrial(ctx context.Context, tx store.TxAccountScope, s RunStep, id strin
 		return j, ErrResolutionStale
 	}
 	j.frozenPage, j.Input = data.Frozen, data.Input
-	if j.checkBrushFeatures() != nil || j.Brush != StudioBrush {
+	if j.checkBrushFeatures() != nil || j.Brush < StudioBrush {
 		return j, ErrResolutionStale
 	}
 	j.Base, err = creativedocument.ReadAtInTx(ctx, tx, j.DocumentID, TypeKey, j.Revision)

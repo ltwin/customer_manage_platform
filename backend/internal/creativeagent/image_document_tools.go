@@ -175,14 +175,17 @@ func (t *imageDocumentTool) schemaForCheckpoint(desc string, p imageFields) stri
 		desc = describeImageMaterials(t.name, desc, p)
 	}
 	desc = t.strokeGuidance(desc)
-	if t.h != nil && t.h.brush != creativeimagedoc.LegacyBrush {
-		desc = describeFineBrush(t.name, desc, p, t.h.originalFineHints)
-		if t.h.brush == creativeimagedoc.StudioBrush {
-			describeStudioBrush(t.name, p, t.h.priorStudioHints)
-			if t.name == paintImageTool && !t.h.priorStudioHints && !t.h.priorPaintLimits {
-				describePaintCapacity(p["code"])
-			}
+	if h := t.h; h != nil && h.brush != creativeimagedoc.LegacyBrush {
+		desc = describeFineBrush(t.name, desc, p, h.originalFineHints)
+	}
+	if h := t.h; h != nil && h.brush >= creativeimagedoc.StudioBrush {
+		describeStudioBrush(t.name, p, h.priorStudioHints)
+		if t.name == paintImageTool && !h.priorStudioHints && !h.priorPaintLimits {
+			describePaintCapacity(p["code"])
 		}
+	}
+	if t.name == paintImageTool && t.h != nil && t.h.brush == creativeimagedoc.ContourBrush {
+		describeContourBrush(p["code"])
 	}
 	if imageBackgroundKey(t.name) {
 		desc = t.h.offerBackground(desc, p)
@@ -224,7 +227,7 @@ func (t *imageDocumentTool) InvokableRun(ctx context.Context, raw string, _ ...t
 		return "", creativeops.Explain(&toolInputError{"parameters"}, "请提供 parameters 数组，无参数时传 []。")
 	}
 	if v, ok := fields["trial"]; ok {
-		if t.h.brush != creativeimagedoc.StudioBrush || (t.name != editImageDocTool && t.name != paintImageTool) || (string(v) != "true" && string(v) != "false") {
+		if t.h.brush < creativeimagedoc.StudioBrush || (t.name != editImageDocTool && t.name != paintImageTool) || (string(v) != "true" && string(v) != "false") {
 			return "", refuseTool("试画只接受已支持的绘画工具和布尔值 trial")
 		}
 	}
@@ -336,7 +339,7 @@ func (h *runtimeHandler) editImageDocument(ctx context.Context, s creativeimaged
 	if in.Trial {
 		return "", creativeimagedoc.ErrAgentPageRequired
 	}
-	in.TrialDecisions = h.brush == creativeimagedoc.StudioBrush
+	in.TrialDecisions = h.brush >= creativeimagedoc.StudioBrush
 	var created time.Time
 	if err := h.scope.QueryRow(ctx, "creative_agent_steps", "created_at", "run_id=$2 AND id=$3 AND tool_key='edit_image_doc'", s.RunID, s.StepID).Scan(&created); err != nil {
 		return "", err

@@ -21,7 +21,7 @@ function project({ tool, settings: s, color, mask }: Used) {
   const flow = Math.round(s.flow)
   const angle = s.angle_deg ?? 0
   const settings: BrushHint['settings'] = {
-    preset: { id: preset.id, version: preset.version }, size, hardness, pressureSize, pressureOpacity, smoothing, spacing,
+    preset: { id: preset.id, version: preset.version }, size, hardness: Math.round(hardness), pressureSize, pressureOpacity, smoothing, spacing,
     opacity, flow, aspect: s.aspect ?? 1, angle_deg: Math.abs(angle) <= 180 ? angle : angle % 180, follow: s.follow ?? false,
   }
   const hint: BrushHint = { tool: tool === 'eraser' ? 'erase' : 'brush', settings }
@@ -31,7 +31,7 @@ function project({ tool, settings: s, color, mask }: Used) {
   }
   if (tool === 'brush' && !mask && !d?.colors && color) hint.color = color.toUpperCase()
   if (!isBrushHint(hint)) return
-  const partial = !!(d?.colors || d?.width || d?.opacity || size !== s.size || Math.abs(opacity - s.opacity) > 1e-8 ||
+  const partial = !!(d?.hardness || d?.aspect || d?.angle_deg || hardness !== settings.hardness || d?.colors || d?.width || d?.opacity || size !== s.size || Math.abs(opacity - s.opacity) > 1e-8 ||
     Math.abs(flow - s.flow) > 1e-8 || (d?.min_width_px ?? 0) > size || (d?.start_px ?? 0) > 10000 ||
     (d?.end_px ?? 0) > 10000 || (preset.version === 1 && (pressureSize || pressureOpacity)))
   return { hint, partial }

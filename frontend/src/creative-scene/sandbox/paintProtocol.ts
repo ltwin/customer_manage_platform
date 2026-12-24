@@ -14,7 +14,7 @@ type Layout = {
 }
 export type PaintInput = {
   layout?: Layout
-  brush_features?: ['fine-v1', 'studio-v1']
+  brush_features?: ['fine-v1', 'studio-v1'] | ['fine-v1', 'studio-v1', 'contour-v1']
   code: string
   width: number
   height: number
@@ -29,8 +29,9 @@ export type PaintOp = { opacity: number } & (
   | { op: 'fill'; color: number }
   | { op: 'linear' | 'radial'; from: XY; to: XY; colors: [number, number] }
   | { op: 'stroke'; brush: PaintBrush['id']; color: number; radius: number; points: [...XY, number][] }
-  | { op: 'stroke'; brush: PaintBrush['id']; color: number; width_px: number; flow?: number; aspect?: number; angle_deg?: number; follow?: boolean
-      dynamics?: BrushDynamics; points: (XY | [...XY, number])[] }
+  | (({ op: 'stroke'; color: number } | { op: 'erase' } | { op: 'soften'; blur_px: number }) &
+    { brush: PaintBrush['id']; hardness?: number; width_px: number; flow?: number; aspect?: number; angle_deg?: number; follow?: boolean
+      dynamics?: BrushDynamics; points: (XY | [...XY, number])[] })
 )
 export type PaintLayer = {
   key: string
@@ -120,7 +121,8 @@ export function validatePaintInput(value: unknown, version: PaintVersion = 1): a
   if (isRecord(value) && Object.hasOwn(value, 'layout')) keys.push('layout')
   if (version === 2 && isRecord(value) && Object.hasOwn(value, 'brush_features')) {
     const features = value.brush_features
-    list(features, 2, 2)
+    list(features, 3, 2)
+    requireValid(features.length === 2 || features[2] === 'contour-v1')
     requireValid(features[0] === 'fine-v1' && features[1] === 'studio-v1')
     keys.push('brush_features')
   }
@@ -212,18 +214,21 @@ function documentPoint([x,y,pressure = 1]: XY | [...XY, number], rect: ReturnTyp
   return rect ? { x: rect.x + x * rect.width, y: rect.y + y * rect.height, pressure } : { x, y, pressure }
 }
 
-export function validateDynamics(value: unknown, width: number, opacity: number, remaining: number, path: string, studioMask?: boolean):
+export function validateDynamics(value: unknown, width: number, opacity: number, remaining: number, path: string, studioMask?: boolean, contour = false):
     asserts value is BrushDynamics {
   try { record(value) } catch { throw new PaintFailure('dynamics', path) }
   const allowed = ['pressure_size', 'pressure_opacity', 'min_width_px', 'start_px', 'end_px', 'width', 'opacity']
   if (studioMask !== undefined) allowed.push('colors')
+  if (contour) allowed.push('hardness','angle_deg','aspect','interpolation')
   if (Object.keys(value).some(key => !allowed.includes(key))) throw new PaintFailure('dynamics', path)
   for (const [key, arg] of Object.entries(value)) {
     const field = path + '.' + key
     try {
-      if (key === 'pressure_size' || key === 'pressure_opacity') {
+      if (key === 'interpolation') {
+        requireValid(arg === 'linear' || arg === 'smooth')
+      } else if (key === 'pressure_size' || key === 'pressure_opacity') {
         requireValid(typeof arg === 'boolean')
-      } else if (key === 'width' || key === 'opacity' || key === 'colors') {
+      } else if (key === 'width' || key === 'opacity' || key === 'colors' || key === 'hardness' || key === 'angle_deg' || key === 'aspect') {
         if (Array.isArray(arg) && arg.length > remaining) throw overBudget('points', field, MAX_PAINT_POINTS - remaining + arg.length, MAX_PAINT_POINTS)
         list(arg, remaining, 1)
         remaining -= arg.length
@@ -244,7 +249,9 @@ export function validateDynamics(value: unknown, width: number, opacity: number,
           number(knot[0])
           requireValid(knot[0] > previous)
           previous = knot[0]
-          number(knot[1], 0, key === 'width' ? MAX_BRUSH_DIAMETER : opacity)
+          if (key === 'angle_deg') number(knot[1],-360,360)
+          else if (key === 'aspect') number(knot[1],Number.MIN_VALUE,1)
+          else number(knot[1], 0, key === 'width' ? MAX_BRUSH_DIAMETER : key === 'opacity' ? opacity : 1)
         }
       } else {
         number(arg, 0, key === 'min_width_px' ? width : Infinity)
@@ -276,16 +283,28 @@ export function validateTipShape(v: Record<string,unknown>, path: string) {
 }
 
 function fineStroke(v: Record<string, unknown>, size: Size, mask: boolean, budget: PaintBudget, path: string) {
+  const contour = size.brush_features?.[2] === 'contour-v1'
   const extra = ['dynamics', 'flow'].filter(k => Object.hasOwn(v, k))
   const shape = size.brush_features ? validateTipShape(v, path) : undefined
   if (shape) extra.push(...Object.keys(shape))
   const { width_px, brush, points } = v
+  if (contour && Object.hasOwn(v,'hardness')) {
+    extra.push('hardness')
+    try { number(v.hardness) } catch { throw new PaintFailure('dynamics', path + '.hardness') }
+  }
+  if (v.op === 'stroke') extra.push('color')
+  else if (mask || !contour) throw new PaintFailure('operation',path)
+  else if (v.op === 'soften') {
+    extra.push('blur_px')
+    if (typeof v.blur_px !== 'number' || !Number.isInteger(v.blur_px) || v.blur_px < 1 || v.blur_px > 16)
+      throw new PaintFailure('soften',path+'.blur_px')
+  }
   if (Object.hasOwn(v, 'radius')) throw new PaintFailure('width_px', path + '.width_px')
   if (!Object.hasOwn(v, 'points')) throw new PaintFailure(size.brush_features ? 'operation' : 'invalid', path + '.points')
-  try { fields(v, ['op', 'opacity', 'brush', 'width_px', 'color', 'points', ...extra]) }
+  try { fields(v, ['op', 'opacity', 'brush', 'width_px', 'points', ...extra]) }
   catch { throw new PaintFailure(size.brush_features ? 'operation' : 'invalid', path) }
   if (brush !== 'hard' && brush !== 'soft') throw new PaintFailure('brush', path + '.brush')
-  color(v.color, mask, path + '.color')
+  if (v.op === 'stroke') color(v.color, mask, path + '.color')
   try { number(width_px, Number.MIN_VALUE, MAX_BRUSH_DIAMETER) }
   catch { throw new PaintFailure('width_px', path + '.width_px') }
   if (Object.hasOwn(v, 'flow')) {
@@ -305,10 +324,10 @@ function fineStroke(v: Record<string, unknown>, size: Size, mask: boolean, budge
   let dynamics: BrushDynamics | undefined
   if (Object.hasOwn(v, 'dynamics')) {
     number(v.opacity)
-    validateDynamics(v.dynamics, width_px, v.opacity, remaining - points.length, path + '.dynamics', shape ? mask : undefined)
+    validateDynamics(v.dynamics, width_px, v.opacity, remaining - points.length, path + '.dynamics', shape && v.op === 'stroke' ? mask : undefined, contour)
     dynamics = v.dynamics
   }
-  budget.fine(samples, { ...defaultBrush('brush'), ...shape, size: width_px, dynamics,
+  budget.fine(samples, { ...defaultBrush('brush'), ...shape, contour, size: width_px, dynamics,
     pressureSize: dynamics?.pressure_size ?? false }, path)
 }
 
@@ -331,6 +350,10 @@ function ops(values: unknown, size: Size, mask: boolean, budget: PaintBudget, pr
 function validateOp(v: unknown, size: Size, mask: boolean, budget: PaintBudget, path: string) {
   record(v)
   opacity(v.opacity, path)
+  if (size.brush_features?.[2] && (v.op === 'erase' || v.op === 'soften')) {
+    fineStroke(v, size, mask, budget, path)
+    return
+  }
   if (v.op === 'stroke') {
     if (budget.version === 2 && Object.hasOwn(v, 'width_px')) fineStroke(v, size, mask, budget, path)
     else if (budget.version === 2 && (Object.hasOwn(v, 'dynamics') || Object.hasOwn(v, 'flow')))
@@ -387,7 +410,7 @@ function layer(v: unknown, keys: Set<string>, size: Size, budget: PaintBudget, p
 function validateStructure(value: unknown, size: Size, version: PaintVersion): asserts value is PaintOutput {
   requireValid(version === 1 || version === 2)
   if (size.brush_features !== undefined) {
-    requireValid(version === 2 && Array.isArray(size.brush_features) && size.brush_features.length === 2 &&
+    requireValid(version === 2 && Array.isArray(size.brush_features) && (size.brush_features.length === 2 || (size.brush_features.length === 3 && size.brush_features[2] === 'contour-v1')) &&
       size.brush_features[0] === 'fine-v1' && size.brush_features[1] === 'studio-v1')
   }
   const budget = new PaintBudget(size, version, !!size.brush_features)
@@ -462,7 +485,7 @@ export function readPaintReply(value: unknown, request: PaintRequest): PaintOutp
   const xy = (x: number, y: number): XY => [rect.x + x * rect.width, rect.y + y * rect.height]
   const pixel = (op: PaintOp): PaintOp => {
     if (op.op === 'fill') return op
-    if (op.op === 'stroke') {
+    if (op.op === 'stroke' || op.op === 'erase' || op.op === 'soften') {
       if ('radius' in op) return { ...op, points: op.points.map(([x,y,p]) => [...xy(x,y),p]) }
       return { ...op, points: op.points.map(([x,y,p]) => p === undefined ? xy(x,y) : [...xy(x,y),p]) }
     }

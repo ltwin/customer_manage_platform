@@ -383,3 +383,60 @@ test('Studio 跨层全量交付超出旧单批的长线和笔印，超出总量�
   assert.throws(() => validatePaintOutput({layers:[face('a',1),face('a',1)]},input,2),{reason:'layer_key',field:'layers[1]'})
   assert.throws(() => validatePaintOutput({layers:[{...face('a',1),name:''}]},input,2),{reason:'layer_name',field:'layers[0]'})
 })
+
+test('曲线轮廓版本绑定笔尖轨迹、擦除和柔化；旧任务无权升级', () => {
+  const base: PaintRequest['input']={...request.input,brush_features:['fine-v1','studio-v1','contour-v1'],
+    brushes:request.input.brushes.map(b=>({...b,version:2}))}
+  const old: PaintRequest['input']={...base,brush_features:['fine-v1','studio-v1']}
+  const pen={brush:'soft',width_px:12,hardness:0.7,opacity:0.9,points:[[20,20],[80,20]],
+    dynamics:{interpolation:'smooth',aspect:[[0,.2],[1,1]],hardness:[[0,.1],[.8,.8],[1,.4]],
+      angle_deg:[[0,-45],[1,80]]}}
+  const soft={...pen,op:'soften',blur_px:4},erase={...pen,op:'erase'}
+  const stroke={...pen,op:'stroke',color:12}
+  const out=[stroke,erase,soft]
+  validatePaintInput(base,2)
+  validatePaintOutput(out,base,2)
+  for(const op of out) assert.throws(()=>validatePaintOutput([op],old,2))
+  for(const d of [{aspect:[[0,0]]},{angle_deg:[[0,361]]},{hardness:[[.5,1.1]]},{interpolation:'foo'}])
+    assert.throws(()=>validatePaintOutput([{...stroke,dynamics:d}],base,2),{reason:'dynamics'})
+  assert.throws(()=>validatePaintOutput([{...soft,blur_px:1.5}],base,2),{reason:'soften',field:'ops[0].blur_px'})
+  validatePaintOutput(Array(5).fill({...soft,blur_px:16}),base,2)
+  const budget=new PaintBudget(base,2,true)
+  for(let i=0;i<60;i++) budget.reserveHalo({width:620,height:620},'ops[0]')
+  assert.throws(()=>budget.reserveHalo({width:4096,height:4096},'ops[1]'),{reason:'memory',field:'ops[1]'})
+  assert.throws(()=>validatePaintOutput([{...erase,color:0}],base,2))
+  assert.throws(()=>validatePaintOutput({layers:[{key:'a',name:'a',blend:'normal',opacity:1,
+    ops:[stroke],mask:{default:0,ops:[erase]}}]},base,2))
+})
+
+test('单调平滑轨迹不溢色、不越界，分派预算包含派生段',async()=>{
+  const {fineSegments,strokeColor,fineSegmentBudget}=await import('../src/creative-image/state/brush.ts')
+  const d = {interpolation:'smooth' as const, width:[[0,0],[.33,70],[.39,75],[1,0]] as [number,number][],
+    colors:[[0,0],[.5,0xff00ff],[1,0xff00ff]] as [number,number][], opacity:[[0,0],[.35,.98],[1,.1]] as [number,number][]}
+  const steps = fineSegments([{x:0,y:0,pressure:1},{x:120,y:0,pressure:1}],
+    {...defaultBrush('brush'),dynamics:d,contour:true})
+  assert.ok(steps.length>30 && steps.length<=fineSegmentBudget(2,d))
+  assert.equal(steps.at(-1)?.b.width,0)
+  for(const {a} of steps) assert.ok(a.width>=0 && a.width<=75 && a.opacity>=0 && a.opacity<=1)
+  for(let i=0;i<=100;i++){
+    const [r,g,b]=strokeColor(d.colors,i/100,true)
+    assert.ok(r>=0 && r<=255 && r===b && g===0)
+  }
+})
+
+test('局部柔化按预乘颜色混合，保留透明锁，跨块读邻域',async()=>{
+  const {softenPixels,padded,unpad}=await import('../src/creative-image/host/paintSoften.ts')
+  const src=new Uint8Array(1024*4)
+  for(let x=0;x<1024;x++)src.set(x<512?[255,0,0,255]:[0,0,255,0],x*4)
+  const stencil=new Uint8Array(src.length).fill(255)
+  const locked=softenPixels(src,stencil,1024,8,true)
+  assert.deepEqual(locked,src)
+  const all=softenPixels(src,stencil,1024,8,false)
+  assert.deepEqual([...all.slice(512*4,512*4+4)],[255,0,0,120])
+  for(const x of [0,512]){
+    const tile={x,y:0,width:512,height:1}
+    const ext=padded(tile,8,1024,1)
+    const part=softenPixels(src.slice(ext.x*4,(ext.x+ext.width)*4),stencil,ext.width,8,false)
+    assert.deepEqual(unpad(part,ext,tile),all.slice(x*4,(x+512)*4))
+  }
+})

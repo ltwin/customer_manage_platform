@@ -391,7 +391,7 @@ func testPaintCorrection(t *testing.T, capacity bool) {
 	if run.State != RunWaitingClient {
 		t.Fatal(run.State)
 	}
-	claim := creativeimagedoc.PageClaim{CanvasID: "other-canvas", SessionID: "other-tab", Kinds: []string{paintImageTool}, Render: "paint-v1", BrushFeatures: []string{"fine-v1", "studio-v1"}}
+	claim := creativeimagedoc.PageClaim{CanvasID: "other-canvas", SessionID: "other-tab", Kinds: []string{paintImageTool}, Render: "paint-v1", BrushFeatures: []string{"fine-v1", "studio-v1", "contour-v1"}}
 	if job, err := creativeimagedoc.ClaimPage(ctx, f.alice, claim); err != nil || job != nil {
 		t.Fatal("old tab crossed canvas", err)
 	}

@@ -4,6 +4,10 @@ export type BrushTool = 'brush' | 'eraser' | 'dodge' | 'burn'
 export type BrushPoint = { x: number; y: number; pressure: number }
 type TimedInput = Omit<BrushPoint, 'pressure'> & { pressure?: number; time: number }
 export type BrushDynamics = {
+  interpolation?: 'smooth' | 'linear'
+  hardness?: [number, number][]
+  angle_deg?: [number, number][]
+  aspect?: [number, number][]
   min_width_px?: number
   start_px?: number
   end_px?: number
@@ -41,15 +45,18 @@ export type BrushSettings = {
   aspect?: number
   angle_deg?: number
   follow?: boolean
+  contour?: boolean
   dynamics?: BrushDynamics
 }
 
-// Sources and page leases carry sets. Only the canonical studio pair is
+// Sources and page leases carry sets. Only canonical feature tuples are
 // copied into the sandbox. P0 v2 programs retain their exact input shape.
 export function paintingEnvironment(features: unknown) {
   if (features === undefined) return 'legacy'
   if (Array.isArray(features)) {
     if (features.length === 1 && features[0] === 'fine-v1') return 'fine'
+    if (features.length === 3 && features.includes('fine-v1') && features.includes('studio-v1') &&
+      features.includes('contour-v1')) return 'contour'
     if (features.length === 2 && features.includes('fine-v1') && features.includes('studio-v1')) return 'studio'
   }
   throw new Error('此版本的绘画来源暂不支持重画')
@@ -231,10 +238,26 @@ export function maxBrushWidth(s: Pick<BrushSettings, 'size' | 'dynamics'>) {
 // renderer use the same bound, including repeat visits to the same tile.
 export const FINE_SEGMENTS_PER_PASS = 32
 
-// A linear track adds at most one cut per knot. The envelope adds two.
+export function brushTracks(d?: BrushDynamics) {
+  return [d?.width,d?.opacity,d?.colors,d?.hardness,d?.aspect,d?.angle_deg]
+}
+
+export function trackCount(d?: BrushDynamics) {
+  return brushTracks(d).reduce((n,k)=>n+(k?.length ?? 0),0)
+}
+
+// Subdivide only changing channels. Keep this bound identical in preflight.
+function subdivisions(d: BrushDynamics | undefined, keys: [number,number][], i: number) {
+  if (!i || keys[i-1][1] === keys[i][1]) return 1
+  if (keys === d?.angle_deg) return Math.max(1,Math.ceil(Math.abs(keys[i-1][1]-keys[i][1])/5))
+  return d?.interpolation === 'smooth' && keys.length > 2 ? 12 : 1
+}
 export function fineSegmentBudget(points: number, d?: BrushDynamics) {
-  return Math.max(1, points - 1) + (d?.width?.length ?? 0) + (d?.opacity?.length ?? 0) + (d?.colors?.length ?? 0) +
-    Number(!!d?.start_px) + Number(!!d?.end_px)
+  let n = Math.max(1, points - 1) + Number(!!d?.start_px) + Number(!!d?.end_px)
+  for (const keys of brushTracks(d)) if (keys) {
+    for (let i=0; i<keys.length; i++) n += subdivisions(d,keys,i)
+  }
+  return n
 }
 
 function nextKey(keys: [number, number][], at: number) {
@@ -247,13 +270,30 @@ function nextKey(keys: [number, number][], at: number) {
   return lo
 }
 
-function track(keys: BrushDynamics['width'], at: number, fallback: number) {
+// Hermite interpolation with a monotone, bounded tangent at shared knots.
+// No ringing through zero at a tip or overshoot across opacity/colour extrema.
+function smoothValue(keys: [number,number][], i: number, f: number, channel = (v: number) => v) {
+  const x = channel(keys[i][1]), y = channel(keys[i+1][1]), delta = y-x
+  if (!delta) return x
+  const h = keys[i+1][0]-keys[i][0]
+  const slope = (j: number, k: number) => {
+    if (!keys[k]) return delta
+    const adj = channel(keys[k][1])-channel(keys[j][1])
+    if (Math.sign(adj)*Math.sign(k-j) !== Math.sign(delta)) return 0
+    const ratio = Math.abs(keys[k][0]-keys[j][0])/h
+    return delta * 2 / (1 + Math.abs(delta/adj)*ratio)
+  }
+  return x + delta*f*f*(3-2*f) + f*(1-f)*((1-f)*slope(i,i-1)-f*slope(i+1,i+2))
+}
+
+function track(keys: BrushDynamics['width'], at: number, fallback: number, smooth = false) {
   if (!keys?.length) return fallback
   const lo = nextKey(keys, at)
   if (lo === 0) return keys[0][1]
   if (lo === keys.length) return keys[lo - 1][1]
   const [x, y] = keys[lo - 1], [u, v] = keys[lo]
-  return y + (v - y) * ((at - x) / (u - x))
+  const t = (at - x) / (u - x)
+  return smooth ? smoothValue(keys,lo-1,t) : y + (v-y)*t
 }
 
 // Tangent is constant on a straight run. A turn sweeps the shortest
@@ -290,14 +330,28 @@ function projectionPlane(dx: number, dy: number, s: BrushSettings): Axis {
 
 // Keep fractional channels across artificial subdivisions. The shader
 // rounds once at actual contact, never at the end of a dispatch.
-export function strokeColor(keys: NonNullable<BrushDynamics['colors']>, t: number) {
+export function strokeColor(keys: NonNullable<BrushDynamics['colors']>, t: number, smooth = false) {
   const hi = nextKey(keys, t)
   const [a, first] = keys[Math.max(0, hi-1)], [b, last] = keys[Math.min(hi, keys.length-1)]
   const f = a === b ? 0 : (t-a)/(b-a)
   return [16, 8, 0].map(shift => {
+    if (smooth && a !== b) return smoothValue(keys,hi-1,f,v=>(v>>shift)&255)
     const x = (first >> shift) & 255, y = (last >> shift) & 255
     return x + (y-x)*f
   })
+}
+
+// Static ellipses have an exact swept-cap solution including hairpins.
+// Keep it when the program does not animate the flat tip.
+export function usesContour(s: BrushSettings) {
+  return !!s.contour && ((s.aspect ?? 1) === 1 || !!(s.dynamics?.aspect || s.dynamics?.angle_deg || s.dynamics?.hardness))
+}
+
+export function contourTip(s: BrushSettings, t: number, x: number, y: number) {
+  const d = s.dynamics, smooth = d?.interpolation === 'smooth'
+  const ratio = track(d?.aspect,t,s.aspect ?? 1,smooth)
+  const angle = (track(d?.angle_deg,t,s.angle_deg ?? 0,smooth)%360)*Math.PI/180 + (s.follow ? Math.atan2(y,x) : 0)
+  return [Math.cos(angle),Math.sin(angle),ratio,track(d?.hardness,t,s.hardness/100,smooth)]
 }
 
 export type FinePoint = { x: number; y: number; width: number; opacity: number; base: number; taper: number }
@@ -318,9 +372,9 @@ export function finePoint(s: BrushSettings, p: BrushPoint, distance: number, len
   const m = d?.min_width_px ?? 0
   const start = d?.start_px ?? 0, end = d?.end_px ?? 0
   const t = length ? distance / length : 0
-  const base = track(d?.width, t, s.pressureSize ? m + (s.size - m) * p.pressure : s.size)
+  const base = track(d?.width, t, s.pressureSize ? m + (s.size - m) * p.pressure : s.size, d?.interpolation === 'smooth')
   const limit = s.opacity / 100
-  const opacity = Math.min(limit, track(d?.opacity, t, limit * (s.pressureOpacity ? p.pressure : 1)))
+  const opacity = Math.min(limit, track(d?.opacity, t, limit * (s.pressureOpacity ? p.pressure : 1), d?.interpolation === 'smooth'))
   const pivot = taperPeak(start, end, length)
   const taper = !length ? 1 : Math.min(1, pivot > 0 ? distance / pivot : 1,
     end ? (length - distance) / (start + end > length ? length - pivot || end : end) : 1)
@@ -340,6 +394,16 @@ function join(path: readonly BrushPoint[], i: number) {
   return [x * m + u * n, y * m + v * n]
 }
 
+// One identical clipping plane on both sides, including the f32 rounding
+// when dispatched separately. An intentional fold gets two open ends.
+function contourJoin(path: readonly BrushPoint[], i: number) {
+  const a=path[i-1], b=path[i], c=path[i+1]
+  if (!a || !c || (b.x-a.x)*(c.x-b.x)+(b.y-a.y)*(c.y-b.y)<0) return [0,0]
+  const [x,y] = join(path,i)
+  const length = Math.hypot(x,y)
+  return length ? [x/length,y/length] : [0,0]
+}
+
 // Cumulative document distances survive frame and tile boundaries. Interactive
 // callers supply the accumulated distances and skip the sealed prefix.
 export function fineSegments(path: readonly BrushPoint[], s: BrushSettings, arcs?: readonly number[], first = 0) {
@@ -352,7 +416,8 @@ export function fineSegments(path: readonly BrushPoint[], s: BrushSettings, arcs
     arcs = distances
   }
   const total = arcs.at(-1)!
-  const flat = (s.aspect ?? 1) < 1
+  const contour = usesContour(s)
+  const flat = !contour && (s.aspect ?? 1) < 1
   if (!total) {
     const a = finePoint(s, path[0], 0, 0)
     if (a.width > 0) result.push({ a, b: a,
@@ -368,6 +433,16 @@ export function fineSegments(path: readonly BrushPoint[], s: BrushSettings, arcs
   if (colors) for (const [i, [u, rgb]] of colors.entries()) {
     // A constant colour interval needs no new geometric boundary.
     if ((colors[i-1]?.[1] ?? rgb) !== rgb || (colors[i+1]?.[1] ?? rgb) !== rgb) cuts.push(u * total)
+  }
+  for (const keys of brushTracks(d)) if (keys) {
+    for (let i=0; i<keys.length; i++) {
+      if (keys === d?.hardness || keys === d?.angle_deg || keys === d?.aspect) cuts.push(keys[i][0]*total)
+      const n = subdivisions(d,keys,i)
+      for (let j=1; j<n; j++) {
+        const a = keys[i-1][0], b = keys[i][0]
+        cuts.push((a+(b-a)*j/n)*total)
+      }
+    }
   }
   cuts.sort((a,b) => a - b)
   // A bend's clipping plane may intersect more than the last tiny
@@ -404,9 +479,22 @@ export function fineSegments(path: readonly BrushPoint[], s: BrushSettings, arcs
       const [x,y] = join(path, index)
       return flat ? projectionPlane(x, y, s) : [x,y]
     }
-    let [enterX, enterY] = plane(flat ? from : i - 1, !flat || follows)
+    const section = (at: number) => {
+      if (at === left) return contourJoin(path,i-1)
+      if (at === right) return contourJoin(path,i)
+      const x=q.x-p.x, y=q.y-p.y, length=Math.hypot(x,y)
+      const slope = (index: number) => {
+        const [u,v] = contourJoin(path,index)
+        const along = u*x+v*y
+        return along > 0 ? (v*x-u*y)/along : 0
+      }
+      const u=slope(i-1), v=slope(i)
+      const k = u+(v-u)*((at-left)/(right-left))
+      return [(x-y*k)/length,(y+x*k)/length]
+    }
+    let [enterX, enterY] = contour ? section(left) : plane(flat ? from : i - 1, !flat || follows)
     const add = (b: FinePoint, distance: number) => {
-      const [exitX, exitY] = plane(flat ? to : i, flat ? continues : distance === right)
+      const [exitX, exitY] = contour ? section(distance) : plane(flat ? to : i, flat ? continues : distance === right)
       if (a.base || b.base) result.push({ a, b, end: distance, start: last, remaining: total - distance,
         ...(axis && { tip: { axis, previous: last === left ? previous : undefined, next: distance === right ? next : undefined,
           span: [path[from], path[to]] as [BrushPoint, BrushPoint],

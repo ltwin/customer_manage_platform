@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -178,6 +179,21 @@ func (x *syntheticImage) paint(t *testing.T) {
 
 func (x *syntheticImage) paintSample(t *testing.T, faces map[string]browserFace) {
 	job := claimPainting(t, x.fixture, x.doc, "qa")
+	if faces != nil {
+		var probe struct {
+			Code     string   `json:"code"`
+			Features []string `json:"brush_features"`
+		}
+		checkLive(t, json.Unmarshal(job.Input, &probe))
+		// Presence in a program is a hint, not a stroke count or a quality score.
+		var words []string
+		for _, word := range []string{"path.cubic", "path.chain", "path.at", "path.section", "dynamics", "width_px", "hardness", "aspect", "angle_deg", "colors", "smooth", "erase", "soften"} {
+			if strings.Contains(probe.Code, word) {
+				words = append(words, word)
+			}
+		}
+		t.Logf("program features=%v bytes=%d mentions=%v", probe.Features, len(probe.Code), words)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "scripts/creative-image-live-paint.mjs")
@@ -403,6 +419,12 @@ func checkBrushPixels(t *testing.T, studio bool) {
 				t.Fatal("old page claimed a studio job", err)
 			}
 			claim.BrushFeatures = append(claim.BrushFeatures, "studio-v1")
+			if kind == paintImageTool {
+				if old, err := img.ClaimPage(t.Context(), x.alice, claim); err != nil || old != nil {
+					t.Fatal("studio-v1 page claimed contour program", err)
+				}
+				claim.BrushFeatures = append(claim.BrushFeatures, "contour-v1")
+			}
 		}
 		job, err := img.ClaimPage(t.Context(), x.alice, claim)
 		checkLive(t, err)
@@ -595,7 +617,7 @@ func checkStudioAdoption(t *testing.T, x *syntheticImage, claim img.PageClaim, f
 	if job, err := img.ClaimPage(ctx, x.alice, claim); err != nil || job != nil {
 		t.Fatal("old page reclaimed studio job", err)
 	}
-	claim.BrushFeatures = []string{"studio-v1", "fine-v1"}
+	claim.BrushFeatures = []string{"studio-v1", "fine-v1", "contour-v1"}
 	next, err := img.ClaimPage(ctx, x.alice, claim)
 	checkLive(t, err)
 	if next == nil || next.ID != first.ID || next.Generation != first.Generation+1 || !bytes.Equal(next.Input, first.Input) {
@@ -641,7 +663,10 @@ func checkStudioAdoption(t *testing.T, x *syntheticImage, claim img.PageClaim, f
 	if _, err = img.ReadPaintSource(ctx, x.alice, x.doc, 3, imageHintLayer, "image", "fine-v1"); !errors.Is(err, img.ErrReaderUpgrade) {
 		t.Fatal("P0 source read", err)
 	}
-	source, err := img.ReadPaintSource(ctx, x.alice, x.doc, 3, imageHintLayer, "image", "fine-v1", "studio-v1")
+	if _, err = img.ReadPaintSource(ctx, x.alice, x.doc, 3, imageHintLayer, "image", "fine-v1", "studio-v1"); !errors.Is(err, img.ErrReaderUpgrade) {
+		t.Fatal("pre-contour source read", err)
+	}
+	source, err := img.ReadPaintSource(ctx, x.alice, x.doc, 3, imageHintLayer, "image", "fine-v1", "studio-v1", "contour-v1")
 	checkLive(t, err)
 	if source.Version != 3 || !source.Clean || !bytes.Contains([]byte(source.Code), []byte("path.section")) {
 		t.Fatal("lost studio definition")

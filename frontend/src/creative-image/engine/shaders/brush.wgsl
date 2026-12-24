@@ -362,11 +362,10 @@ fn metric(v: vec2f, axis: vec2f) -> vec2f {
 
 // Integrate the clipped chords along the dominant screen axis. A thin
 // ellipse still contributes area between pixel centres.
-fn ellipseArea(offset: vec2f, axis: vec2f, radius: f32) -> f32 {
+fn ellipseArea(offset: vec2f, axis: vec2f, radius: f32, ratio: f32) -> f32 {
   let swap = abs(axis.x) < abs(axis.y);
   let uv = select(offset, offset.yx, swap);
   let d = select(axis, axis.yx, swap);
-  let ratio = p.padding.y;
   let extent2 = d.x*d.x + d.y*d.y*ratio*ratio;
   let extent = radius * sqrt(extent2);
   let left = max(uv.x - 0.5, -extent);
@@ -384,20 +383,25 @@ fn ellipseArea(offset: vec2f, axis: vec2f, radius: f32) -> f32 {
   return clamp(area * stepX, 0.0, 1.0);
 }
 
-fn ellipseCap(v: vec2f, axis: vec2f, radius: f32) -> f32 {
-  let r = length(metric(v, axis));
-  let short = p.padding.y * radius;
+fn ellipseCapAt(v: vec2f, axis: vec2f, radius: f32, ratio: f32, hardness: f32) -> f32 {
+  let r = length(vec2f(dot(v,axis)*ratio,dot(v,vec2f(-axis.y,axis.x))));
+  let short = ratio * radius;
   if (r >= short + 0.71 || radius <= 0.0) { return 0.0; }
-  if (r <= short * p.hardness - 0.71) { return 1.0; }
-  if (p.hardness == 1.0) { return ellipseArea(v, axis, radius); }
-  if ((1.0-p.hardness)*short > 8.0) { return 1.0 - smoothstep(p.hardness*short, short, r); }
+  if (r <= short * hardness - 0.71) { return 1.0; }
+  if (hardness == 1.0) { return ellipseArea(v, axis, radius, ratio); }
+  if ((1.0-hardness)*short > 8.0) { return 1.0 - smoothstep(hardness*short, short, r); }
   var value = 0.0;
   for (var i = 0u; i < 8u; i++) {
     let t = f32(i)/8.0;
     let w = smoothstep(0.0,1.0,t+0.125)-smoothstep(0.0,1.0,t);
-    value += w * ellipseArea(v,axis,radius*mix(p.hardness,1.0,t+0.0625));
+    value += w * ellipseArea(v,axis,radius*mix(hardness,1.0,t+0.0625),ratio);
   }
   return value;
+}
+
+
+fn ellipseCap(v: vec2f, axis: vec2f, radius: f32) -> f32 {
+  return ellipseCapAt(v,axis,radius,p.padding.y,p.hardness);
 }
 
 fn cross2(a: vec2f, b: vec2f) -> f32 { return a.x*b.y - a.y*b.x; }
@@ -474,6 +478,112 @@ fn flatDeposit(pos: vec2f, j: u32, before: f32) -> vec2f {
   return vec2f(accumulate(before,desired,len,travel*len,taper.zw,extent),contact);
 }
 
+// Contour programs. A join is a cross-section, shared by adjacent segments.
+// Measuring progress from the two cross-sections keeps the radius and colour
+// continuous on the inside of a bend, even far from the centre line.
+fn contourSupport(tip: vec4f, tangent: vec2f) -> f32 {
+  let x = dot(tip.xy,tangent);
+  let y = cross2(tip.xy,tangent);
+  return length(vec2f(x*tip.z,y));
+}
+
+// Orthogonal projection is only correct for a circular cap. The tangent
+// plane of an oblique ellipse is shifted along the direction of travel.
+fn capPlane(axis: vec2f, tip: vec4f) -> vec2f {
+  // The round case already has a unit plane. Renormalizing it can move an
+  // interpolated colour across an 8-bit rounding boundary.
+  if (tip.z==1.0) { return axis; }
+  let unit = axis + (tip.z*tip.z-1.0)*dot(axis,tip.xy)*tip.xy;
+  return unit/max(1e-7,dot(unit,axis));
+}
+
+fn edgeCDF(delta: f32, gradient: vec2f) -> f32 {
+  let scale = length(gradient);
+  if (scale<1e-6) { return select(0.0,1.0,delta>0.0); }
+  return areaBelow(delta/scale,abs(gradient)/scale);
+}
+
+fn contourBand(distance: f32, radius: f32, normal: vec2f, slope: vec2f, hardness: f32) -> f32 {
+  if (radius<=0.0) { return 0.0; }
+  let aa = 0.71*(1.0+length(slope));
+  if (abs(distance) >= radius+aa) { return 0.0; }
+  if (abs(distance) <= hardness*radius-aa) { return 1.0; }
+  if (hardness<1.0 && (1.0-hardness)*radius>8.0*aa) {
+    return 1.0-smoothstep(hardness*radius,radius,abs(distance));
+  }
+  // Integrate both sides independently. Using only the centre-line normal
+  // aliases a steep taper even on a perfectly straight stroke.
+  if (hardness==1.0) {
+    return clamp(edgeCDF(radius-distance,slope-normal)+edgeCDF(radius+distance,slope+normal)-1.0,0.0,1.0);
+  }
+  var w = 0.0;
+  for (var i=0u;i<8u;i++) {
+    let u = f32(i)*0.125;
+    let f = mix(hardness,1.0,u+0.0625);
+    let step = smoothstep(0.0,1.0,u+0.125)-smoothstep(0.0,1.0,u);
+    w += step*clamp(edgeCDF(f*radius-distance,f*slope-normal)+edgeCDF(f*radius+distance,f*slope+normal)-1.0,0.0,1.0);
+  }
+  return w;
+}
+
+fn contourDeposit(pos: vec2f,j: u32,before: f32) -> vec2f {
+  let left = p.points[j];
+  let right = p.points[j+1u];
+  let v = right.xy-left.xy;
+  let start = pos-left.xy;
+  let tail = pos-right.xy;
+  let ext = 1.0+max(left.z,right.z)*0.5;
+  if (any(abs(start-0.5*v)>abs(v)*0.5+ext)) { return vec2f(before,0.0); }
+  let cuts = p.points[j+3u];
+  let arcs = p.points[j+2u];
+  let first = p.points[j+7u];
+  let last = p.points[j+8u];
+  let len = length(v);
+  if (len < 1e-6) {
+    if (arcs.z+arcs.w>0.0) { return vec2f(before,0.0); }
+    let w = ellipseCapAt(start,first.xy,left.z*0.5,first.z,first.w);
+    return vec2f(accumulate(before,left.w*w,0.0,0.0,arcs.zw,left.z*0.5),0.0);
+  }
+  let axis = v/len;
+  let normal = vec2f(-axis.y,axis.x);
+  let along = dot(start,axis);
+  let entry = arcs.z>0.0 && any(cuts.xy!=vec2f(0.0));
+  let exit = arcs.w>0.0 && any(cuts.zw!=vec2f(0.0));
+  if ((entry && !beyondJoin(start,cuts.xy)) || (exit && beyondJoin(tail,cuts.zw))) { return vec2f(before,0.0); }
+  let a = select(capPlane(axis,first),cuts.xy/max(1e-6,dot(cuts.xy,axis)),entry);
+  let b = select(capPlane(axis,last),cuts.zw/max(1e-6,dot(cuts.zw,axis)),exit);
+  let u = dot(start,a);
+  let h = -dot(tail,b);
+  let sum = max(u+h,1e-6);
+  let t = clamp(u/sum,0.0,1.0);
+  let profile = mix(left.zw,right.zw,t);
+  if (profile.y<=before) { return vec2f(before,t); }
+  let taper = mix(arcs.x,arcs.y,t);
+  let floorWidth = min(profile.x,p.padding.x);
+  let r = 0.5*mix(floorWidth,profile.x,taper);
+  if (r<=0.0) { return vec2f(before,t); }
+  let strength = mix(first.w,last.w,t);
+  let da = contourSupport(first,select(axis,normalize(a),entry));
+  let db = contourSupport(last,select(axis,normalize(b),exit));
+  let support = mix(da,db,t);
+  let dist = dot(start,normal);
+  var amountHere = 0.0;
+  if (!entry && u < 0.0) {
+    amountHere = ellipseCapAt(start,first.xy,r,first.z,strength);
+  } else if (!exit && h < 0.0) {
+    amountHere = ellipseCapAt(tail,last.xy,r,last.z,strength);
+  } else if ((entry && along < 0.0) || (exit && along > len)) {
+    let delta = select(start,tail,along>len);
+    amountHere = contourBand(length(delta),r*support,delta/max(1e-6,length(delta)),vec2f(0.0),strength);
+  } else {
+    let dr = 0.5*((right.z-left.z)*select(taper,1.0,profile.x<=p.padding.x)+(profile.x-floorWidth)*(arcs.y-arcs.x));
+    let slope = (support*dr+r*(db-da))*mix(a,b,t)/sum;
+    amountHere = contourBand(dist,r*support,normal,slope,strength);
+  }
+  let half = r*mix(first.z,last.z,t)/max(1e-6,support);
+  return vec2f(accumulate(before,amountHere*profile.y,len,along,arcs.zw,half),t);
+}
+
 @compute @workgroup_size(8, 8)
 fn paintFine(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= tile.extent)) { return; }
@@ -485,7 +595,9 @@ fn paintFine(@builtin(global_invocation_id) id: vec3u) {
   var a = amount[i];
   let before = a;
   for (var j = 0u; j < p.count && a < 1.0; j += p.tonesOrStride) {
-    if (p.padding.y < 1.0) {
+    if (enabled(256u)) {
+      a = contourDeposit(pos,j,a).x;
+    } else if (p.padding.y < 1.0) {
       a = flatDeposit(pos,j,a).x;
     } else {
       a = deposit(pos,j,a);
@@ -517,7 +629,9 @@ fn paintColor(@builtin(global_invocation_id) id: vec3u) {
   if (a>0.0) { rgb=pigment[i].rgb; }
   for (var j = 0u; j < p.count && a < 1.0; j += p.tonesOrStride) {
     var contact: vec2f;
-    if (p.padding.y < 1.0) {
+    if (enabled(256u)) {
+      contact = contourDeposit(pos,j,a);
+    } else if (p.padding.y < 1.0) {
       contact = flatDeposit(pos,j,a);
     } else {
       let v = p.points[j+1u].xy - p.points[j].xy;

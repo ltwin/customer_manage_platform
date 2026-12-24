@@ -280,6 +280,28 @@ func TestFineBrushCheckpoint(t *testing.T) {
 			t.Fatal("leaked page capabilities")
 		}
 	}
+	contour := &runtimeHandler{service: f.service, held: h.held, brush: creativeimagedoc.ContourBrush}
+	latest, err := newRunCheckpoint(contour)
+	if err != nil || latest.registryDigest == snapshot.registryDigest {
+		t.Fatal("missing contour registry", err)
+	}
+	info, err := (&imageDocumentTool{name: paintImageTool, h: contour}).Info(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	params, err := info.ToJSONSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(params)
+	for _, word := range []string{"path.chain", "hardness", "interpolation", "blur_px", "erase"} {
+		if !strings.Contains(string(body), word) {
+			t.Fatal("missing contour field", word)
+		}
+	}
+	if latest.matchOlderRegistry(snapshot.registryDigest) != nil || contour.brush != creativeimagedoc.StudioBrush {
+		t.Fatal("pre-contour registry not restored")
+	}
 	previousStudio, err := registryDigest(&runtimeHandler{service: f.service, held: h.held, brush: creativeimagedoc.StudioBrush, priorPaintLimits: true})
 	if err != nil || previousStudio == snapshot.registryDigest || snapshot.matchOlderRegistry(previousStudio) != nil || !studio.priorPaintLimits || studio.priorStudioHints {
 		t.Fatal("pre-capacity studio registry not restored", err)

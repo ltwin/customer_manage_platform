@@ -48,7 +48,7 @@ func stageWithClaim(t *testing.T, edit, attached bool, editor string, reclaim bo
 		t.Fatalf("not queued %v %v", run.State, lastTool(s.request(len(s.seen))))
 	}
 	ctx := t.Context()
-	claim := creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: "studio", Kinds: []string{paintImageTool, editImageDocTool}, Render: "paint-v1", BrushFeatures: []string{"fine-v1", "studio-v1"}}
+	claim := creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: "studio", Kinds: []string{paintImageTool, editImageDocTool}, Render: "paint-v1", BrushFeatures: []string{"fine-v1", "studio-v1", "contour-v1"}}
 	claim.EditorSessionID = editor
 	if attached {
 		claim.CanvasID, claim.Scope, claim.Render = "", "account", "composite-v1"
@@ -302,7 +302,7 @@ func TestStudioTrialSharedRoots(t *testing.T) {
 	if r := x.resume(x.run.ID); r.State != RunWaitingClient {
 		t.Fatal(r.State)
 	}
-	p, err := creativeimagedoc.ClaimPage(t.Context(), x.alice, creativeimagedoc.PageClaim{CanvasID: x.canvasID, DocumentID: x.doc, SessionID: "other", Kinds: []string{paintImageTool}, Render: "paint-v1", BrushFeatures: []string{"fine-v1", "studio-v1"}})
+	p, err := creativeimagedoc.ClaimPage(t.Context(), x.alice, creativeimagedoc.PageClaim{CanvasID: x.canvasID, DocumentID: x.doc, SessionID: "other", Kinds: []string{paintImageTool}, Render: "paint-v1", BrushFeatures: []string{"fine-v1", "studio-v1", "contour-v1"}})
 	if err != nil || p == nil {
 		t.Fatal(err, p)
 	}
@@ -561,7 +561,7 @@ func checkTrialSelection(t *testing.T, usage string) {
 	checkLive(t, json.Unmarshal(rec.Outcome.Response, &run))
 	claim := func(kind string) *creativeimagedoc.ClaimedPage {
 		run = f.resume(run.ID)
-		job, err := creativeimagedoc.ClaimPage(ctx, f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: tab, Kinds: []string{kind}, Render: "composite-v1", BrushFeatures: []string{"fine-v1", "studio-v1"}})
+		job, err := creativeimagedoc.ClaimPage(ctx, f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: tab, Kinds: []string{kind}, Render: "composite-v1", BrushFeatures: []string{"fine-v1", "studio-v1", "contour-v1"}})
 		checkLive(t, err)
 		if job == nil {
 			t.Fatalf("no %s state %s %v", kind, run.State, lastTool(s.request(len(s.seen))))

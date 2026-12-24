@@ -69,6 +69,105 @@ try {
     return url===host+'test'?route.fulfill({contentType:'text/html',body:'<main></main>'}):route.continue()
   })
   await page.goto(host+'test')
+  const contourReport=await page.evaluate(async()=>{
+    const {paintPath}=await import('/src/creative-scene/sandbox/paintPath.ts')
+    const {paintRaster,blankLayer}=await import('/src/creative-image/host/paintRaster.ts')
+    const {defaultBrush}=await import('/src/creative-image/state/brush.ts')
+    const {BrushEngine}=await import('/src/creative-image/engine/brush.ts')
+    const {compilePainting}=await import('/src/creative-scene/sandbox/paintHost.ts')
+    const {preparePasses,passesAt}=await import('/src/creative-scene/sandbox/paintBudget.ts')
+    const device=await (await navigator.gpu.requestAdapter()).requestDevice()
+    const engine=new BrushEngine(device), errors=[]
+    device.addEventListener('uncapturederror',e=>errors.push(e.error.message))
+    const ready=async()=>{}
+    const render=async (xy,width,contour=true,colors)=>{
+      const points=xy.map(([x,y])=>({x,y,pressure:1}))
+      const settings={...defaultBrush('brush'),size:Math.max(...width),contour,hardness:100,
+        preset:{id:'round-hard',version:2},dynamics:{colors,width:width.map((v,i)=>[i/(width.length-1),v])}}
+      const tile={x:0,y:0,width:512,height:512,pixels:new Uint8Array(512*512*4)}
+      const passes=passesAt(preparePasses(points,settings),tile)
+      const options={tool:'brush',color:'#ffffff',mask:false,lockAlpha:false,settings}
+      return engine.batch(tile,[{options,points,passes}],ready)
+    }
+    const path=paintPath(undefined,true)
+    // A broad, rapidly narrowing bend. Vary only sampling, keeping controls fixed.
+    const arc=n=>path.cubic([[-752,-824],[172,-692],[-596,548],[396,504]],n)
+    const w=[160,524,616,664,636,508,0]
+    const ref=await render(arc(720),w)
+    const difference=async(n,contour)=>{
+      const out=await render(arc(n),w,contour)
+      let worst=0
+      for(let y=0;y<320;y++){
+        let gap=0
+        for(let x=0;x<320;x++){
+          const i=4*(512*y+x)+3
+          gap+=out[i]-ref[i]
+        }
+        worst=Math.max(worst,Math.abs(gap)/255)
+      }
+      return worst
+    }
+    const old=await difference(45,false),fixed=await difference(45,true),adaptive=await difference(undefined,true)
+    const col=await render(arc(45),w,true,[[0,0],[.5,0x996644],[1,0xffbeda]])
+    const mono=await render(arc(45),w)
+    if(col.some((v,i)=>i%4===3 && v!==mono[i])) throw Error('colour affected coverage')
+    const slope=await render([[48.25,157.35],[89.64,157.35]],[248.34,0])
+    let aa=0
+    for(let x=49;x<89;x++){
+      const mid=157.35-124.17+3*(x+.5-48.25)
+      for(let y=Math.floor(mid)-3;y<Math.floor(mid)+4;y++){
+        let cover=0
+        for(let k=0;k<256;k++){
+          const r=124.17-3*(x+(k+.5)/256-48.25)
+          cover+=Math.max(0,Math.min(y+1,157.35+r)-Math.max(y,157.35-r))
+        }
+        aa=Math.max(aa,Math.abs(Math.round(255*cover/256)-slope[(512*y+x)*4+3]))
+      }
+    }
+    const brushes=['soft','hard'].map(id=>({id,version:2,spacing:25,hardness:id==='soft'?0:100}))
+    const canvas={width:1024,height:96}
+    const code=`export default ({path})=>{
+      const points=path.chain([[2,50],[202,50],[380,50],[1022,50]])
+      const p={brush:'hard',opacity:1,width_px:44,points}
+      return [
+        {...p,op:'stroke',color:0xabcde0,dynamics:{aspect:[[0,.6],[.25,1],[.75,1],[1,.4]],
+          angle_deg:[[0,-30],[.25,45],[1,90]],interpolation:'smooth',hardness:[[0,.15],[.25,1],[1,1]]}},
+        {...p,op:'erase',points:[[512,10],[512,90]],width_px:6},
+        {...p,op:'soften',blur_px:6,hardness:.65},
+        {...p,op:'soften',blur_px:3,hardness:.8}
+      ]
+    }`
+    const input={...canvas,code,brush_features:['fine-v1','studio-v1','contour-v1'],seed:1,rng_version:1,
+      params_schema:{},params:{},brushes}
+    const renderFace=async(selection)=>{
+      const result=new Uint8Array(1024*96*4)
+      const session={pixelsForRead:async()=>new Map(),stagePixels:async (bounds,tiles)=>{
+        for(const b of tiles)for(let j=0;j<b.height;j++) {
+          result.set(b.pixels.subarray(j*b.width*4,(j+1)*b.width*4),4*((b.ty*512+bounds.y+j)*1024+b.tx*512+bounds.x))
+        }
+        return 'local'
+      }}
+      const ops=await compilePainting(input,undefined,2)
+      const r={session,device,gpu:{},ready,brushes,canvas,contour:true,selection,signal:new AbortController().signal}
+      await paintRaster(r,blankLayer('test'),false,ops,'')
+      return result
+    }
+    const bytes=await renderFace(null),again=await renderFace(null)
+    if (bytes.some((v,i)=>v!==again[i])) throw Error('non-deterministic replay')
+    const limited=await renderFace({...canvas,background:0,max:255,tiles:new Map([[0,255]])})
+    const value=x=>bytes[(50*1024+x)*4+3]
+    if(limited.some((v,i)=>i/4%1024>=512?v!==0:v!==bytes[i]))throw Error('selection mismatch')
+    for(let i=0;i<15;i++)if(value(511-i)!==value(512+i))throw Error('seam at '+i)
+    const center=value(511)
+    if(center<=0||center>=255||value(498)!==255)throw Error('erase/soften failed '+center)
+    await device.queue.onSubmittedWorkDone()
+    device.destroy()
+    return {old,fixed,adaptive,aa,center,errors}
+  })
+  console.log('contour',contourReport)
+  assert.deepEqual(contourReport.errors,[])
+  assert.ok(contourReport.old>4 && contourReport.fixed<1 && contourReport.adaptive<.5)
+  assert.ok(contourReport.aa<=1)
   const report=await page.evaluate(async({size,cases})=>{
     const {BrushEngine}=await import('/src/creative-image/engine/brush.ts')
     const {defaultBrush}=await import('/src/creative-image/state/brush.ts')
@@ -87,6 +186,8 @@ try {
       const band=step(xy,options(r*2,{aspect,angle_deg,follow}))
       const bytes=await batch([band])
       alpha.push([...bytes.filter((_,i)=>i%4===3)])
+      const fixedTip=await batch([step(xy,options(2*r,{aspect,angle_deg,follow,contour:true}))])
+      if(fixedTip.some((b,i)=>b!==bytes[i]))throw Error('contour changed a static ellipse')
       const live=engine.start(band.options)
       try {
         live.addTile('x',tile())
@@ -96,6 +197,14 @@ try {
         if(read.some((b,i)=>b!==bytes[i]))throw Error('partial stroke differs')
       } finally {live.dispose()}
     }
+    const sweepLine = [[8,32],[56,32]]
+    const shape = await batch([step(sweepLine,options(20,{contour:true,aspect:.25,dynamics:{
+      angle_deg:[[0,0],[.25,0],[.75,90],[1,90]],hardness:[[0,.45],[.8,1]]}}))])
+    const opacityAt=(x,y)=>shape[(y*64+x)*4+3]
+    if(opacityAt(16,39)!==0 || opacityAt(48,39)!==255)throw Error('animated angle or hardness not applied')
+    const ratio = await batch([step(sweepLine,options(20,{contour:true,dynamics:{
+      aspect:[[0,.1],[1,1]]}}))])
+    if(ratio[(38*64+16)*4+3]!==0 || ratio[(38*64+48)*4+3]!==255)throw Error('animated aspect not applied')
     const colors=[[0,0xff0000],[.5,0x00ff00],[1,0x0000ff]]
     const line=[[6.5,32.5],[56.5,32.5]]
     const pixel=(bytes,x,y=32)=>Array.from(bytes.slice((y*size+x)*4,(y*size+x)*4+4))

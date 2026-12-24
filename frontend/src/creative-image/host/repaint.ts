@@ -156,7 +156,7 @@ async function renderFaces(args: RepaintRequest, session: PaintSurface['session'
   const { isolated, protocol } = drawingInput({ ...first, params }, first.canvas)
   for (const s of sources.slice(1)) {
     const other = drawingInput({ ...s, params }, s.canvas)
-    check(other.protocol === protocol && !!other.isolated.brush_features === !!isolated.brush_features)
+    check(other.protocol === protocol && other.isolated.brush_features?.length === isolated.brush_features?.length)
   }
   const layers = outputs(await compilePainting(isolated, signal, protocol))
   validateTargets(args, layers)
@@ -172,7 +172,7 @@ async function renderFaces(args: RepaintRequest, session: PaintSurface['session'
   const clip = mode === 'copy' && !sameSize(first.canvas, state.canvas) ? state.canvas : undefined
   const coverage = first.coverage_root_id ? await loadCoverage({ ...args, ready, canvas: first.canvas },
     manifests[first.coverage_root_id]) : null
-  const r = { ...args, canvas, session, brushes: isolated.brushes, selection: coverage, ready,
+  const r = { ...args, canvas, session, contour: !!isolated.brush_features?.[2], brushes: isolated.brushes, selection: coverage, ready,
     budget: protocol === 2 ? new PaintBudget(canvas) : undefined }
   const ops: ImageOperation[] = []
   const copies = new Map<string, string>()

@@ -39,6 +39,8 @@ const explanations = {
   document_layers: '文档图层总数超过 512 层',
   work: '本次长笔迹覆盖的计算区域过大，请按独立笔组分次提交',
   module: 'code 需要默认导出绘画函数。请用 export default ({width,height}) => [...]',
+  erase_locked: '图层已锁定透明像素，无法擦除',
+  soften: '柔化半径须为 1–16 整数像素',
   shape: '扁平度要大于 0 且不超过 1，角度为有限数，随笔转向为布尔值',
   path_points: '曲线控制点须为四个有限二元点，取样和取段请提供非空二元点列',
   path_segments: '曲线段数须为正整数，最多 65535 段',
@@ -64,7 +66,7 @@ function validUsage(v: unknown): v is PaintUsage {
 }
 
 const legacyPath = /^(?:layers\[\d{1,2}\](?:\.mask)?\.)?ops\[\d{1,4}\](?:\.(?:radius|brush|color|opacity|points\[\d{1,5}\]|from|to|colors\[[01]\]))?$|^layers\[\d{1,2}\](?:\.(?:opacity|blend|mask))?$/
-const studioPath = /^(?:layers\[\d{1,2}\](?:\.mask)?\.)?ops\[\d{1,4}\]\.(?:aspect|angle_deg|follow|dynamics\.colors(?:\[\d{1,5}\])?)$/
+const studioPath = /^(?:layers\[\d{1,2}\](?:\.mask)?\.)?ops\[\d{1,4}\]\.(?:aspect|angle_deg|follow|hardness|blur_px|dynamics\.(?:hardness|aspect|angle_deg|interpolation)|dynamics\.colors(?:\[\d{1,5}\])?)$/
 const finePath = /^(?:layers\[\d{1,2}\](?:\.mask)?\.)?ops\[\d{1,4}\]\.(?:points|width_px|flow|dynamics(?:\.(?:pressure_size|pressure_opacity|min_width_px|start_px|end_px|width|opacity))?)$/
 
 export function isPaintDiagnostic(v: unknown, version: 1 | 2 = 1, studio = false): v is PaintDiagnostic {
@@ -74,7 +76,7 @@ export function isPaintDiagnostic(v: unknown, version: 1 | 2 = 1, studio = false
   if ('usage' in v && (!validUsage(v.usage) ||
     !/^(?:stamps|length|segments|work|area|tiles|points|fills|bytes|layers|operations|memory)$/.test(v.error))) return false
   if (v.error === 'module' || v.error.startsWith('path_')) return studio && keys.length === 1
-  if (!studio && /^(?:shape|work|parse|restricted|reference|type|range|output|layer_key|layer_name|operation)$/.test(v.error)) return false
+  if (!studio && /^(?:shape|soften|erase_locked|work|parse|restricted|reference|type|range|output|layer_key|layer_name|operation)$/.test(v.error)) return false
   if (v.error === 'document_layers') return false // Only the host can count existing layers.
   if (!('field' in v)) return keys.length === 1
   if (keys.length !== 2 || typeof v.field !== 'string' || v.field.length > 96) return false

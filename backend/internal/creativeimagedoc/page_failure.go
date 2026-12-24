@@ -10,8 +10,8 @@ import (
 const dynamicsPath = `dynamics(?:\.(?:min_width_px|start_px|end_px|width|opacity))?`
 
 var paintPath = regexp.MustCompile(`^(?:layers\[[0-9]{1,2}\](?:\.mask)?\.)?ops\[[0-9]{1,4}\](?:\.(?:` +
-	`radius|width_px|flow|aspect|angle_deg|follow|brush|color|opacity|points(?:\[[0-9]{1,5}\])?|from|to|colors\[[01]\]|` +
-	dynamicsPath + `|dynamics\.(?:pressure_size|pressure_opacity|colors(?:\[[0-9]{1,5}\])?)))?$|^layers\[[0-9]{1,2}\](?:\.(?:opacity|blend|mask))?$`)
+	`radius|width_px|flow|hardness|blur_px|aspect|angle_deg|follow|brush|color|opacity|points(?:\[[0-9]{1,5}\])?|from|to|colors\[[01]\]|` +
+	dynamicsPath + `|dynamics\.(?:interpolation|angle_deg|hardness|aspect|pressure_size|pressure_opacity|colors(?:\[[0-9]{1,5}\])?)))?$|^layers\[[0-9]{1,2}\](?:\.(?:opacity|blend|mask))?$`)
 
 var editStrokePath = regexp.MustCompile(`^operations\[(?:[0-9]|[1-5][0-9]|6[0-3])\](?:\.(?:` +
 	`settings(?:\.(?:aspect|angle_deg|follow))?|(?:points|samples)(?:\[[0-9]{1,5}\])?|` + dynamicsPath + `))?$`)
@@ -26,25 +26,25 @@ var editStrokeHints = map[string]string{
 var sourcePosition = regexp.MustCompile("^code:[1-9][0-9]{0,4}:[1-9][0-9]{0,4}$")
 
 var paintHints = map[string]string{
-	"paint_parse":           "绘画程序语法有误。请从指定行列检查括号、引号和分隔符。",
+	"paint_parse":           "绘画程序语法有误。请从指定行列检查括号、引号和分隔符。若位置在 **，负号须明确分组，例如负平方写成 -(x**2)，负数的平方写成 (-x)**2。",
 	"paint_restricted":      "绘画程序使用了不支持的外部接口或语法。改用同步函数和传入的参数。",
 	"paint_reference":       "绘画程序引用了未定义或尚未初始化的变量。检查变量名和解构参数。",
 	"paint_type":            "绘画程序的值类型不匹配。检查调用的函数、数组和属性是否存在。",
 	"paint_range":           "绘画程序的数值、数组长度或递归深度超出范围。请检查循环和数组长度。",
-	"paint_output":          "绘画返回结构不完整。请返回非空指令数组，或 layers 数组，含 key、name、opacity、blend 和 ops。",
+	"paint_output":          "绘画返回结构不完整。请返回非空指令数组或含 layers 的对象。每层填写 key、name 和 ops，可明确给 blend 为 normal、opacity 为 1。",
 	"paint_layer_key":       "图层标识无效或重复。key 使用最多 32 位的 ASCII 字母、数字和下划线，不能以数字开头。",
 	"paint_layer_name":      "图层名为空或过长。name 必须包含 1 到 200 个字符。",
-	"paint_operation":       "绘画指令格式有误。仅可用 stroke、fill、linear 和 radial，检查必填项与多余字段。",
+	"paint_operation":       "绘画指令格式有误。按工具支持的指令检查字段。erase 和 soften 仅适用于支持局部修整的像素面，省略 color 和色标。",
 	"paint_document_layers": "本次新增图层会超过文档的 512 层上限。可改画到已有可编辑层，勿自行合并原稿。",
 	"paint_work":            "密集笔迹的预计计算量过大。保留完整笔路，按独立笔组分次提交。",
 	"paint_module":          "code 必须默认导出一个同步绘画函数。若只有箭头函数，请在它前面补 export default，保留已定笔路和图层。",
 	"paint_shape":           "aspect 为大于 0 且不超过 1 的短长轴比，angle_deg 为顺时针角度，follow 为布尔值。",
-	"paint_path_points":     "path.cubic 需要四个有限二元点。path.at 与 path.section 需要非空二元点列，不含笔压。",
-	"paint_path_segments":   "path.cubic 和 path.section 的段数须为 1 到 65535 的整数。",
+	"paint_path_points":     "path.cubic 需要四个有限二元点，path.chain 从起点开始每段增加三个点。path.at 与 path.section 需要非空二元点列，不含笔压。",
+	"paint_path_segments":   "path.cubic 和 path.section 显式段数须为 1 到 65535 的整数。",
 	"paint_path_range":      "取样比例与取段起止须在 0 至 1 之间。起点不得晚于终点，偏移用有限的文档像素数。",
 	"paint_width_px":        "width_px 是大于 0 且不超过 5000 的像素直径，不能与 radius 同时提供。",
 	"paint_flow":            "flow 必须在 0 到 1 之间。",
-	"paint_dynamics":        "检查收锋长度和最小笔径。轨迹位置须在 0 到 1 之间且严格递增，宽度为 0 到 5000 像素，浓淡不得超过本笔不透明度。",
+	"paint_dynamics":        "检查收锋长度、最小笔径和插值 linear 或 smooth。硬度 0–1，轴比大于 0 且不超过 1，角度轨迹 -360 至 360。轨迹位置须在 0 到 1 之间且严格递增，宽度为 0 到 5000 像素，浓淡不得超过本笔不透明度。",
 	"paint_segments":        "精细线段和旧半径笔印合计超过 131072，请从标记处拆分路径或减小轨迹规模。",
 	"paint_length":          "精细路径总长超过 262144 像素，请从标记处缩短或拆分路径。",
 	"paint_tiles":           "累计绘制块数超过 16384，请缩小范围或从标记处拆分。",
@@ -56,6 +56,8 @@ var paintHints = map[string]string{
 	"paint_color":           "使用 24 位 RGB 整数，蒙版颜色的三个通道必须相等。",
 	"paint_gradient":        "渐变的 from 和 to 必须是不同的画幅内坐标，colors 包含两个颜色。",
 	"paint_blend":           "使用受支持的像素混合模式，例如 normal、screen 或 soft_light。",
+	"paint_erase_locked":    "图层已锁定透明像素，无法擦除。请改用可编辑图层或蒙版。",
+	"paint_soften":          "柔化需要 1 至 16 的整数 blur_px。柔化与擦除只支持像素面。",
 	"paint_brush":           "brush 只能为 soft 或 hard。",
 	"paint_syntax":          "绘画程序语法或外部引用不受支持。使用默认导出的同步函数，避免外部模块和浏览器接口。",
 	"paint_runtime":         "绘画程序执行出错。请检查同步返回值和数值参数，随机数仅使用传入的 random()。",

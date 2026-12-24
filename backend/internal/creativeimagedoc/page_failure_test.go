@@ -70,6 +70,15 @@ func TestPageCurveDiagnostics(t *testing.T) {
 }
 
 func TestPagePaintDiagnosticProjection(t *testing.T) {
+	syntax := renderFailure("paint_image", &PageFailure{Code: "paint_parse", Field: "code:21:41"})
+	if syntax["field"] != "code:21:41" || !strings.Contains(syntax["hint"].(string), "-(x**2)") {
+		t.Fatal(syntax)
+	}
+	for _, path := range []string{"ops[0].hardness", "layers[1].ops[3].dynamics.angle_deg", "ops[1].blur_px"} {
+		if out := renderFailure("paint_image", &PageFailure{Code: "paint_dynamics", Field: path}); out["field"] != path {
+			t.Fatal(out)
+		}
+	}
 	for key := range paintHints {
 		r := renderFailure("paint_image", &PageFailure{Code: key, Message: "untrusted", Field: "code:1:2"})
 		if r["success"] != false || r["code"] != key || r["message"] == "这次绘画未完成，原图未改动。" ||

@@ -28,7 +28,7 @@ func (s *Service) brushEnvironment() creativeimagedoc.BrushEnvironment {
 	if s.imagePages == nil {
 		return creativeimagedoc.LegacyBrush
 	}
-	return creativeimagedoc.StudioBrush
+	return creativeimagedoc.ContourBrush
 }
 
 func dispatchPage(ctx context.Context, h *runtimeHandler, kind string, step creativeimagedoc.RunStep, raw string) (string, error) {

@@ -132,7 +132,7 @@ async function compile(input: PaintInput, version: PaintVersion) {
     const anchors = Object.create(null)
     for (const { name, x, y } of input.layout?.anchors ?? []) anchors[name] = Object.freeze({ x, y })
     const args = Object.freeze({ width, height, params: Object.freeze(params), random: seeded(seed),
-      ...(input.brush_features && { path: paintPath(input.layout) }),
+      ...(input.brush_features && { path: paintPath(input.layout,input.brush_features[2] === 'contour-v1') }),
       ...(input.layout && { anchors: Object.freeze(anchors), referenceRect: Object.freeze(input.layout.reference_rect) }),
     })
     const { default: draw } = await import(/* @vite-ignore */ url)
@@ -140,6 +140,14 @@ async function compile(input: PaintInput, version: PaintVersion) {
     // Never await a thenable or JSON-encode an arbitrary return value. The
     // bridge repeats validation on a fresh clone in its own clean realm.
     const output: unknown = clone(draw(args))
+    // Default only absent presentation fields on new layers. Explicit null,
+    // bad blend names, unknown keys and incomplete strokes are still errors.
+    if (input.brush_features?.[2] && isRecord(output) && Array.isArray(output.layers) && output.layers.length<=16) {
+      for (const layer of output.layers) if (isRecord(layer)) {
+        if (!Object.hasOwn(layer,'opacity')) layer.opacity=1
+        if (!Object.hasOwn(layer,'blend')) layer.blend='normal'
+      }
+    }
     validatePaintOutput(output, input, version)
     post(output)
   } catch (error) {

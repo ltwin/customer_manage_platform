@@ -484,10 +484,19 @@ async function checkPaint(page) {
   }
   const hair = readFileSync(path.join(root, '../deploy/creative-skills/brush-painting.v1/references/hair.md'), 'utf8')
   const study = hair.match(/```js\nexport default ([\s\S]*?)\n```/)[1]
-  const sweep = await draw(study, { brush_features: studio.brush_features }, 2)
-  assert.ok(sweep.output?.length > 20, JSON.stringify(sweep))
-  assert.ok(sweep.output.every(op => op.dynamics.width.at(-1)[1] === 0))
-  assert.deepEqual(await draw(study, { brush_features: studio.brush_features }, 2), sweep)
+  const contour = { brush_features: [...studio.brush_features, 'contour-v1'] }
+  const plain = `({})=>({layers:[{key:'a',name:'A',ops:[${fine}]}]})`
+  const defaults = await draw(plain, contour, 2)
+  assert.equal(defaults.output.layers[0].blend,'normal')
+  assert.equal(defaults.output.layers[0].opacity,1)
+  assert.equal((await draw(plain.replace("name:'A'","name:'A',opacity:null"),contour,2)).failed,'opacity')
+  assert.equal((await draw(plain,studio,2)).failed,'output')
+  const sweep = await draw(study, contour, 2)
+  assert.deepEqual(sweep.output?.map(op=>op.op), ['stroke','soften','stroke'], JSON.stringify(sweep))
+  assert.equal(sweep.output[0].dynamics.width.at(-1)[1],0)
+  assert.ok(sweep.output[0].points.length>12)
+  assert.deepEqual(await draw(study, contour, 2), sweep)
+  assert.equal((await draw(study, { brush_features: studio.brush_features }, 2)).failed,'path_segments')
   const sandboxCurve = `({path,random})=>{
     const line=path.cubic([[.25,.5],[.25,.25],[.75,.75],[.75,.5]],32)
     if (!Object.isFrozen(path)||path.at(line,0).point[0]!==.25) throw Error()

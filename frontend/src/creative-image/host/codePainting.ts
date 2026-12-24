@@ -21,6 +21,7 @@ export function drawingInput(input: Input, { width, height }: SelectSize) {
   if (!supported || rng_version !== 1) throw new Error('此版本的绘画来源暂不支持重画')
   const protocol: PaintVersion = version === 3 ? 2 : 1
   const isolated = { width, height, code, seed, rng_version, params_schema, params, brushes,
+    ...(environment === 'contour' && { brush_features: ['fine-v1', 'studio-v1', 'contour-v1'] }),
     ...(environment === 'studio' && { brush_features: ['fine-v1', 'studio-v1'] }),
     ...(input.layout !== undefined && { layout: input.layout }) }
   validatePaintInput(isolated, protocol)
@@ -70,7 +71,7 @@ export async function paintImage(r: Render) {
   const view = { ...r, canvas }
   const selection = selected && selected.usage === 'limited'
     ? await loadCoverage(view, r.session.manifests.get(str(selected.manifest_root_id))) : null
-  const surface = { ...view, selection, budget: protocol === 2 ? new PaintBudget(canvas) : undefined, brushes: isolated.brushes }
+  const surface = { ...view, selection, contour: !!isolated.brush_features?.[2], budget: protocol === 2 ? new PaintBudget(canvas) : undefined, brushes: isolated.brushes }
   const layers: ImageLayer[] = []
   for (const output of list) {
     await r.ready()

@@ -9,6 +9,8 @@ import { defaultFill, paintFace } from '../state/fill.ts'
 import type { MaskSelectionTile, Selection, SelectSize } from '../state/selection.ts'
 import { mixPixelCoverage } from '../workers/pixelResolution.ts'
 import type { TileWorkerPool } from '../workers/pool.ts'
+import { padded, softenPixels, unpad } from './paintSoften.ts'
+import { PaintFailure } from '../../creative-scene/sandbox/paintFailure.ts'
 import { check } from './input.ts'
 
 export type PaintSurface = {
@@ -22,6 +24,7 @@ export type PaintSurface = {
   canvas: SelectSize
   selection: Selection | null
   brushes: PaintBrush[]
+  contour?: boolean
   budget?: PaintBudget
 }
 
@@ -58,11 +61,11 @@ function hex(rgb: number) {
   return '#' + rgb.toString(16).padStart(6, '0')
 }
 
-type Stroke = { options: BrushOptions; points: BrushPoint[] }
+type Stroke = { blur?: number; options: BrushOptions; points: BrushPoint[] }
 type Step = { bounds: IntRect; windows?: ReturnType<typeof preparePasses> } & (Stroke | { apply: (tile: TileColoring) => Promise<Uint8Array> })
 
 function plan(r: PaintSurface, op: PaintOp, mask: boolean, lockAlpha: boolean): Step {
-  if (op.op !== 'stroke') {
+  if (!('points' in op)) {
     const fill = op.op === 'fill' ? { color: hex(op.color) } : {
       gradient: {
         kind: op.op, start: { x: op.from[0], y: op.from[1] }, end: { x: op.to[0], y: op.to[1] },
@@ -79,21 +82,23 @@ function plan(r: PaintSurface, op: PaintOp, mask: boolean, lockAlpha: boolean): 
   const dynamics = fine ? op.dynamics : undefined
   const settings = {
     ...defaultBrush('brush'),
-    ...(fine && { aspect: op.aspect, angle_deg: op.angle_deg, follow: op.follow }),
+    ...(fine && { contour: r.contour, aspect: op.aspect, angle_deg: op.angle_deg, follow: op.follow }),
     size: fine ? op.width_px : 2 * op.radius, opacity: op.opacity * 100,
-    flow: fine ? (op.flow ?? 1) * 100 : 100, spacing: tip.spacing, hardness: tip.hardness,
+    flow: fine ? (op.flow ?? 1) * 100 : 100, spacing: tip.spacing, hardness: fine && op.hardness !== undefined ? 100*op.hardness : tip.hardness,
     pressureSize: dynamics?.pressure_size ?? false, pressureOpacity: fine ? dynamics?.pressure_opacity ?? false : true,
     // A v2 program may mix diameter and radius instructions. Radius always
     // means v1, including the original pressure-only opacity channel.
     preset: { id: 'round-' + tip.id, version: fine ? 2 : 1 }, dynamics,
   }
-  const options = { tool: 'brush' as const, settings, color: hex(op.color), mask, lockAlpha }
-  r.used?.record(options)
+  const options: BrushOptions = { tool: op.op === 'erase' ? 'eraser' : 'brush', settings,
+    color: op.op === 'stroke' ? hex(op.color) : '#ffffff', mask, lockAlpha: op.op !== 'soften' && lockAlpha }
+  if (op.op !== 'soften') r.used?.record(options)
   const points = op.points.map(([x, y, pressure = 1]) => ({ x, y, pressure }))
   return {
     bounds: strokeBounds(points, maxBrushWidth(settings)),
     windows: fine ? preparePasses(points, settings) : undefined,
     options,
+    blur: op.op === 'soften' ? op.blur_px : undefined,
     points,
   }
 }
@@ -102,14 +107,28 @@ function plan(r: PaintSurface, op: PaintOp, mask: boolean, lockAlpha: boolean): 
 // uploads, history or repeated application of a feathered selection.
 export async function paintRaster(r: PaintSurface, layer: ImageLayer, mask: boolean, ops: PaintOp[], prefix: string, clipBase?: SelectSize) {
   const lockAlpha = !mask && !!layer.locked_transparency
+  const erase = lockAlpha ? ops.findIndex(op => op.op === 'erase') : -1
+  if (erase >= 0) throw new PaintFailure('erase_locked',prefix+'ops['+erase+']')
   const steps = ops.flatMap((op, i) => op.opacity > 0
     ? [{ ...plan(r, op, mask, lockAlpha), path: prefix + (mask ? 'mask.' : '') + 'ops[' + i + ']' }] : [])
   const footprint = steps.reduce<IntRect | null>((box, step) => unionRect(box, step.bounds), null)
   if (!footprint && !clipBase) return null
   let engine: BrushEngine | undefined
   const brush = () => engine ??= new BrushEngine(r.device)
-  const colorTile = async (tile: TileColoring) => {
-    const coverage = new Uint8Array(tile.coverage.length).fill(255)
+  // Each blur consumes a finite neighbourhood. Work backwards to gather
+  // the complete dependency halo, then replay the same ordered operations
+  // there. Only the centre is committed. Never sample a partially painted tile.
+  const paintTile = async (base: TileColoring,read: (region: IntRect)=>Promise<Uint8Array>) => {
+    let region: IntRect = base
+    for (let i=steps.length-1; i>=0; i--) {
+      const step=steps[i]
+      if ('blur' in step && step.blur && intersectRect(step.bounds,region)) {
+        region=padded(region,step.blur,r.canvas.width,r.canvas.height)
+        r.budget?.reserveHalo(region,step.path)
+      }
+    }
+    const tile = region === base ? base : { ...base,...region,pixels:await read(region) }
+    const coverage = new Uint8Array(tile.width*tile.height).fill(255)
     let pixels = tile.pixels
     const strokes: (Stroke & { passes?: FineSegment[][] })[] = []
     const flush = async () => {
@@ -134,25 +153,30 @@ export async function paintRaster(r: PaintSurface, layer: ImageLayer, mask: bool
         await flush()
         await r.ready()
         pixels = await step.apply({ ...tile, coverage, pixels })
+      } else if (step.blur) {
+        await flush()
+        const stencil = await brush().batch({ ...tile, coverage, pixels:new Uint8Array(pixels.length) },
+          [{ ...step,passes }],r.ready)
+        await r.ready()
+        pixels = softenPixels(pixels,stencil,tile.width,step.blur,lockAlpha)
       } else {
         if (step.options.settings.dynamics?.colors) r.budget?.reserveColor(step.path)
         strokes.push({ ...step, passes })
       }
     }
     await flush()
-    if (pixels === tile.pixels || tile.coverage.every(value => value === 255)) return pixels
-    const mixed = tile.pixels.slice()
-    const stride = tile.mask ? 1 : 4
-    for (let i = 0; i < tile.coverage.length; i++) {
-      mixPixelCoverage(mixed, pixels, i * stride, stride, tile.coverage[i])
+    if (region !== base) pixels=unpad(pixels,region,base)
+    if (pixels === base.pixels || base.coverage.every(value => value === 255)) return pixels
+    const mixed = base.pixels.slice()
+    const stride = base.mask ? 1 : 4
+    for (let i = 0; i < base.coverage.length; i++) {
+      mixPixelCoverage(mixed, pixels, i * stride, stride, base.coverage[i])
     }
     return mixed
   }
-  const { gpu } = r
   return paintFace({
     ...r, layers: [layer], layer, mask, settings: defaultFill, request: { color: '#000000', opacity: 1 },
-    gpu: { colorTile, readRawTile: gpu.readRawTile.bind(gpu), adoptImportedTile: gpu.adoptImportedTile.bind(gpu),
-      renderDeferred: gpu.renderDeferred.bind(gpu) },
+    paintTile,
     footprint: footprint ?? { x: 0, y: 0, width: 0, height: 0 }, clipBase, yieldForDrawing: r.ready,
   })
 }
