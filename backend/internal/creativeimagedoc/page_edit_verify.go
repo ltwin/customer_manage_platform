@@ -32,7 +32,7 @@ func (u TileUploads) VerifyPageEdit(ctx context.Context, scope store.AccountScop
 	if !r.valid(d.Canvas) {
 		return creativeops.ErrValidation
 	}
-	if input.BrushFeatures != nil || input.StrokeGroups != nil || plan.BrushFeatures != nil {
+	if input.SampleCount > 0 || r.SampleColors != nil || input.BrushFeatures != nil || input.StrokeGroups != nil || plan.BrushFeatures != nil {
 		if _, _, err := r.matchPlan(d, plan, input); err != nil {
 			return err
 		}

@@ -12801,6 +12801,9 @@ type ImageJob_Input struct {
 	// BrushFeatures 本任务执行必需的全部笔触能力。旧任务省略。
 	BrushFeatures *[]ImageBrushFeature `json:"brush_features,omitempty"`
 
+	// SampleCount 服务端从本次 edit_image_doc 操作统计的取色点数。旧任务省略，不计上下文重放。
+	SampleCount *int `json:"sample_count,omitempty"`
+
 	// StrokeGroups 仅直接编辑有分组时返回，按 operations 零基闭区间有序排列，组之间不能重叠。
 	StrokeGroups *[]struct {
 		First int `json:"first"`
@@ -12860,10 +12863,12 @@ type ImageJobComplete struct {
 			Used  int64 `json:"used"`
 		} `json:"usage,omitempty"`
 	} `json:"error,omitempty"`
-	Generation int64                   `json:"generation"`
-	LeaseToken string                  `json:"lease_token"`
-	Result     *map[string]interface{} `json:"result,omitempty"`
-	SessionId  string                  `json:"session_id"`
+	Generation int64  `json:"generation"`
+	LeaseToken string `json:"lease_token"`
+
+	// Result 编辑任务取色时 sample 为最后一个 #RRGGBB。输入 sample_count 大于 1 时新版页面同时返回等长的 sample_colors 数组，颜色按 sample 操作出现的顺序排列，可重复。旧任务只返回 sample。
+	Result    *map[string]interface{} `json:"result,omitempty"`
+	SessionId string                  `json:"session_id"`
 }
 
 // ImageJobKind defines model for ImageJobKind.
@@ -12883,7 +12888,9 @@ type ImageJobLeaseResult struct {
 
 // ImageJobResult defines model for ImageJobResult.
 type ImageJobResult struct {
-	Id     string                 `json:"id"`
+	Id string `json:"id"`
+
+	// Result 取色成功回执保留 sample 和实际返回的 sample_colors。旧页面只回末值时，批量请求会附带 sample_note。
 	Result map[string]interface{} `json:"result"`
 	State  ImageJobResultState    `json:"state"`
 }
@@ -15587,6 +15594,14 @@ func (a *ImageJob_Input) UnmarshalJSON(b []byte) error {
 		delete(object, "brush_features")
 	}
 
+	if raw, found := object["sample_count"]; found {
+		err = json.Unmarshal(raw, &a.SampleCount)
+		if err != nil {
+			return fmt.Errorf("error reading 'sample_count': %w", err)
+		}
+		delete(object, "sample_count")
+	}
+
 	if raw, found := object["stroke_groups"]; found {
 		err = json.Unmarshal(raw, &a.StrokeGroups)
 		if err != nil {
@@ -15618,6 +15633,13 @@ func (a ImageJob_Input) MarshalJSON() ([]byte, error) {
 		object["brush_features"], err = json.Marshal(a.BrushFeatures)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'brush_features': %w", err)
+		}
+	}
+
+	if a.SampleCount != nil {
+		object["sample_count"], err = json.Marshal(a.SampleCount)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'sample_count': %w", err)
 		}
 	}
 

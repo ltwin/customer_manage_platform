@@ -299,8 +299,16 @@ func TestFineBrushCheckpoint(t *testing.T) {
 			t.Fatal("missing contour field", word)
 		}
 	}
-	previousContour, err := registryDigest(&runtimeHandler{service: f.service, held: h.held, brush: creativeimagedoc.ContourBrush, priorSchedulingHints: true})
-	if err != nil || previousContour == latest.registryDigest || latest.matchOlderRegistry(previousContour) != nil || !contour.priorSchedulingHints || contour.brush != creativeimagedoc.ContourBrush {
+	scheduled, err := registryDigest(&runtimeHandler{service: f.service, held: h.held, brush: creativeimagedoc.ContourBrush, contourSchema: contourScheduled})
+	if err != nil || scheduled == latest.registryDigest || latest.matchOlderRegistry(scheduled) != nil || contour.contourSchema != contourScheduled {
+		t.Fatal("scheduled registry not restored", err)
+	}
+	parked, err := (&imageDocumentTool{name: paintImageTool, h: contour}).Info(t.Context())
+	if err != nil || !strings.Contains(parked.Desc, "op:fill") {
+		t.Fatal("parked definition changed", err)
+	}
+	previousContour, err := registryDigest(&runtimeHandler{service: f.service, held: h.held, brush: creativeimagedoc.ContourBrush, contourSchema: contourOriginal})
+	if err != nil || previousContour == latest.registryDigest || latest.matchOlderRegistry(previousContour) != nil || contour.contourSchema != contourOriginal || contour.brush != creativeimagedoc.ContourBrush {
 		t.Fatal("pre-scheduling contour registry not restored", err)
 	}
 	if latest.matchOlderRegistry(snapshot.registryDigest) != nil || contour.brush != creativeimagedoc.StudioBrush {
@@ -368,5 +376,26 @@ func TestFineBrushCheckpoint(t *testing.T) {
 	}
 	if got, err := registryDigest(h); err != nil || got != fine {
 		t.Fatal("new digest", got, err)
+	}
+}
+
+func TestBrushOpenTool(t *testing.T) {
+	h := &runtimeHandler{brush: creativeimagedoc.ContourBrush}
+	info, err := (&imageDocumentTool{name: paintImageTool, h: h}).Info(t.Context())
+	checkLive(t, err)
+	defs, err := llmgateway.EinoToolDefinitions([]*schema.ToolInfo{info})
+	checkLive(t, err)
+	raw := string(defs[0].InputSchema)
+	text := info.Desc + " " + raw
+	t.Logf("schema bytes=%d", len(text))
+	for _, bad := range []string{"op:fill", "绘后重读并局部核对", "不必逐片描边", "软硬交替", "发束", "leftEye", "params_schema"} {
+		if strings.Contains(text, bad) {
+			t.Errorf("unexpected current instruction %q", bad)
+		}
+	}
+	for _, want := range []string{"export default", "parameters", "seed", "random()", "linear_dodge", "path.chain", "dynamics", "pressure_size", "pressure_opacity", "min_width_px", "start_px", "end_px", "width_px", "radius", "65536", "524288", "1048576", "4096", "anchors", "normalized", "trial", "blur_px", "opacity", "color", "follow", "usage", "run_in_background"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %s", want)
+		}
 	}
 }

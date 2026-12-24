@@ -11,7 +11,7 @@ const fixture = JSON.parse(readFileSync(file, 'utf8'))
 const server = await createServer({
   configFile: false, cacheDir: 'node_modules/.vite-agent-adjustment',
   server: { host: '127.0.0.1', port: 0, hmr: false },
-  optimizeDeps: { noDiscovery: true, include: ['fflate'] },
+  optimizeDeps: { noDiscovery: true, include: ['fflate', 'react', 'react-dom/client', 'react/jsx-runtime'] },
   logLevel: 'error',
 })
 let browser
@@ -29,7 +29,7 @@ try {
     return route.continue()
   })
   await page.goto(origin + '/fixture')
-  const { original, composite, report } = await page.evaluate(async ({ layers, rgba, mask, faces }) => {
+  const { original, composite, report, observation } = await page.evaluate(async ({ layers, rgba, mask, faces, readJob }) => {
     const { ImageCompositor } = await import('/src/creative-image/engine/compositor.ts')
     const { ImageGpuDevice } = await import('/src/creative-image/engine/device.ts')
     const { toCompositorScene } = await import('/src/creative-image/engine/renderEdits.ts')
@@ -55,6 +55,28 @@ try {
       }
       const source = seed(layers[0].manifest_root_id, 'rgba8', rgba)
       for (const [id, face] of Object.entries(faces ?? {})) seed(id, face.Format, face.Data, face.Bounds)
+      if (readJob?.kind === 'inspect_image') {
+        const {gridReader, measureInspection} = await import('/src/creative-image/host/inspection.ts')
+        const {width, height, rect, view, grid, measure} = readJob.input
+        if (view !== 'composite' || width > 2048 || height > 2048) throw Error('expected a composite inspection')
+        const scene = toCompositorScene({canvas:bounds, layers}, manifests, 1, null)
+        const read = (w,h) => (top,rows) => engine.readbackCompositedBand(scene,top,rows,w,h,undefined,undefined,rect)
+        const measurement = measure ? await measureInspection(rect,read(rect.width,rect.height),false) : undefined
+        const rgba = await (grid ? gridReader(read(width,height),width,height) : read(width,height))(0,height)
+        if (errors.length) throw Error(errors.join('\n'))
+        return {observation:{data:encode(rgba,width,height),measurement}}
+      }
+      if (readJob) {
+        const { edit } = await import('/src/creative-image/host/edit.ts')
+        if (!readJob.input.operations.every(item => item.op === 'sample')) throw Error('expected a read-only sample batch')
+        const observation = await edit({
+          account:'local-adjustment', job:readJob, canvas:readJob.canvas_id, gpu:engine, device, pool,
+          signal:AbortSignal.timeout(10000), state:{canvas:bounds, layers}, ready:async()=>{},
+          session:{pixelsForRead:async()=>manifests, publish:async ops=>ops},
+        })
+        if (errors.length) throw Error(errors.join('\n'))
+        return {observation}
+      }
       const coverage = faces ? new Uint8Array(512 * 512) : seed(layers[1].mask.manifest_root_id, 'r8', mask)
       const render = async count => engine.readbackCompositedBand(
         toCompositorScene({ canvas: bounds, layers: layers.slice(0, count) }, manifests, count, null),
@@ -86,26 +108,36 @@ try {
         }
       }
       if (errors.length) throw Error(errors.join('\n'))
-      function encode(bytes) {
+      function encode(bytes, width = 512, height = 512) {
         const canvas = document.createElement('canvas')
-        canvas.width = canvas.height = 512
-        canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(bytes), 512, 512), 0, 0)
+        canvas.width = width
+        canvas.height = height
+        canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(bytes), width, height), 0, 0)
         return canvas.toDataURL().split(',')[1]
       }
       return { original: encode(before), composite: encode(after), report: stats }
     } finally { engine.dispose(); pool.dispose(); gpu.dispose() }
   }, fixture)
-  console.log(JSON.stringify(report))
-  assert.equal(report.sourceMismatch, 0)
-  assert.equal(report.alphaChanged, 0)
-  if (fixture.faces) assert.ok(report.protectedChanged > 0, 'no visible paint')
-  else {
-    assert.ok(report.protected > 0 && report.protectedChanged === 0)
-    assert.ok(report.feather > 0 && report.featherChanged > 0)
-    assert.ok(report.background > 0 && report.brighter > 0)
-  }
-  for (const [name, image] of Object.entries({ original, composite })) {
-    writeFileSync(file.replace(/\.tiles\.json$/, '.' + name + '.png'), Buffer.from(image, 'base64'), { mode: 0o600 })
+  if (fixture.readJob) {
+    if (fixture.readJob.kind === 'inspect_image') assert.ok(observation.data)
+    else {
+      assert.deepEqual(observation.operations, [])
+      assert.ok(observation.sample)
+    }
+    process.stdout.write(JSON.stringify(observation))
+  } else {
+    console.log(JSON.stringify(report))
+    assert.equal(report.sourceMismatch, 0)
+    assert.equal(report.alphaChanged, 0)
+    if (fixture.faces) assert.ok(report.protectedChanged > 0, 'no visible paint')
+    else {
+      assert.ok(report.protected > 0 && report.protectedChanged === 0)
+      assert.ok(report.feather > 0 && report.featherChanged > 0)
+      assert.ok(report.background > 0 && report.brighter > 0)
+    }
+    for (const [name, image] of Object.entries({ original, composite })) {
+      writeFileSync(file.replace(/\.tiles\.json$/, '.' + name + '.png'), Buffer.from(image, 'base64'), { mode: 0o600 })
+    }
   }
 } finally {
   await browser?.close()

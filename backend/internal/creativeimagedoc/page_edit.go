@@ -15,6 +15,7 @@ import (
 // Only context operations survive a tool call. Replay them over a clean
 // editor so undo/redo stays private even if another browser takes the lease.
 type pageEditInput struct {
+	SampleCount   int                  `json:"sample_count,omitempty"`
 	BrushFeatures []string             `json:"brush_features,omitempty"`
 	StrokeGroups  []strokeGroup        `json:"stroke_groups,omitempty"`
 	Repaint       *pageRepaint         `json:"repaint,omitempty"`
@@ -308,6 +309,9 @@ func (c *agentCompiler) preparePageOps(ctx context.Context, tx store.TxAccountSc
 		}
 		if continuing {
 			input.StrokeGroups = appendStroke(input.StrokeGroups, i)
+		}
+		if op.Op == "sample" {
+			input.SampleCount++
 		}
 		prev = op
 		b, err := op.encode(raw)

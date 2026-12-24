@@ -8824,6 +8824,8 @@ export interface components {
             document_id: string;
             revision: components["schemas"]["CreativeRevision"];
             input: {
+                /** @description 服务端从本次 edit_image_doc 操作统计的取色点数。旧任务省略，不计上下文重放。 */
+                sample_count?: number;
                 /** @description 本任务执行必需的全部笔触能力。旧任务省略。 */
                 brush_features?: components["schemas"]["ImageBrushFeature"][];
                 /** @description 仅直接编辑有分组时返回，按 operations 零基闭区间有序排列，组之间不能重叠。 */
@@ -8864,6 +8866,7 @@ export interface components {
             /** Format: int64 */
             generation: number;
             lease_token: string;
+            /** @description 编辑任务取色时 sample 为最后一个 #RRGGBB。输入 sample_count 大于 1 时新版页面同时返回等长的 sample_colors 数组，颜色按 sample 操作出现的顺序排列，可重复。旧任务只返回 sample。 */
             result?: {
                 [key: string]: unknown;
             };
@@ -8885,6 +8888,7 @@ export interface components {
             id: string;
             /** @enum {string} */
             state: "succeeded" | "failed" | "expired" | "cancelled";
+            /** @description 取色成功回执保留 sample 和实际返回的 sample_colors。旧页面只回末值时，批量请求会附带 sample_note。 */
             result: {
                 [key: string]: unknown;
             };

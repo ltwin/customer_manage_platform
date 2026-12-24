@@ -12,14 +12,26 @@ import (
 )
 
 type pageEditResult struct {
-	Ops       []json.RawMessage    `json:"operations"`
-	Sample    string               `json:"sample,omitempty"`
-	Selection *coverageMeasurement `json:"selection,omitempty"`
+	Ops          []json.RawMessage    `json:"operations"`
+	Sample       string               `json:"sample,omitempty"`
+	SampleColors []string             `json:"sample_colors,omitempty"`
+	Selection    *coverageMeasurement `json:"selection,omitempty"`
 }
 
 func (r pageEditResult) valid(canvas Canvas) bool {
 	if r.Ops == nil || len(r.Ops) > 1024 || r.Sample != "" && !mattePattern.MatchString(r.Sample) {
 		return false
+	}
+	if r.SampleColors != nil {
+		n := len(r.SampleColors)
+		if n < 2 || n > 64 || r.SampleColors[n-1] != r.Sample {
+			return false
+		}
+		for _, v := range r.SampleColors {
+			if !mattePattern.MatchString(v) {
+				return false
+			}
+		}
 	}
 	return r.Selection == nil || r.Selection.valid(Bounds{Width: canvas.Width, Height: canvas.Height}, false)
 }
@@ -50,20 +62,36 @@ func adoptPageEdit(ctx context.Context, tx store.TxAccountScope, p PageRequest, 
 	if err != nil {
 		return nil, err
 	}
+	var note string
+	if input.SampleCount > 1 && r.SampleColors == nil {
+		note = "旧页面仅返回最后一个取色点。需要其他颜色时可分别取样。"
+	}
 	if len(b.Ops) > 0 {
 		reads, err := input.reads()
 		if err != nil {
 			return nil, err
 		}
-		return b.commit(context.WithValue(ctx, pageReadsKey{}, reads), tx, p.RunStep, p.Base)
+		saved, err := b.commit(context.WithValue(ctx, pageReadsKey{}, reads), tx, p.RunStep, p.Base)
+		if err != nil || r.Sample == "" {
+			return saved, err
+		}
+		// Only the receipt has the sampled values. A color never enters the
+		// document command, its source dependencies or the undo history.
+		return struct {
+			AgentEditResult
+			Sample       string   `json:"sample"`
+			SampleColors []string `json:"sample_colors,omitempty"`
+			SampleNote   string   `json:"sample_note,omitempty"`
+		}{saved, r.Sample, r.SampleColors, note}, nil
 	}
 	// A cancelled group may have supplied a matching old root as a slot.
 	// No raster identifiers belong in a context-only receipt.
 	r.Ops = []json.RawMessage{}
 	return struct {
-		Context string `json:"context_id"`
+		Context    string `json:"context_id"`
+		SampleNote string `json:"sample_note,omitempty"`
 		pageEditResult
-	}{Context: "ctx_" + digest(p.RunID, p.DocumentID, p.JobID)[:24], pageEditResult: r}, nil
+	}{Context: "ctx_" + digest(p.RunID, p.DocumentID, p.JobID)[:24], pageEditResult: r, SampleNote: note}, nil
 }
 
 func (r pageEditResult) compile(ctx context.Context, tx store.TxAccountScope, p PageRequest, plan PagePlan, input pageEditInput) (agentBatch, error) {
@@ -148,12 +176,12 @@ func (r pageEditResult) matchPlan(d DocumentState, plan PagePlan, input pageEdit
 	var place *pageOp
 	var added []Layer
 	var out []json.RawMessage
-	sampled := false
+	sampled := 0
 	ops := r.Ops
 	for i, o := range slots {
 		switch o.Op {
 		case "sample":
-			sampled = true
+			sampled++
 			continue
 		case "select", "set_context", "load_mask":
 			continue
@@ -190,7 +218,9 @@ func (r pageEditResult) matchPlan(d DocumentState, plan PagePlan, input pageEdit
 		}
 		ops = ops[count:]
 	}
-	if len(ops) != 0 || sampled != (r.Sample != "") {
+	if len(ops) != 0 || (sampled > 0) != (r.Sample != "") ||
+		(input.SampleCount != 0 && input.SampleCount != sampled) ||
+		(r.SampleColors != nil && (len(r.SampleColors) != sampled || input.SampleCount == 0)) {
 		return nil, nil, creativeops.ErrValidation
 	}
 	return out, place, nil

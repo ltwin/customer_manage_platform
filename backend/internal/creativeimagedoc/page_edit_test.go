@@ -689,3 +689,43 @@ func TestStudioBrushPlan(t *testing.T) {
 		}
 	}
 }
+
+func TestPageEditSampleColors(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0))
+	plan, err := pagePlanFor(t, p, `{"op":"sample","x":0,"y":1},{"op":"sample","x":1,"y":1}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input pageEditInput
+	if err := json.Unmarshal(plan.Input, &input); err != nil || input.SampleCount != 2 {
+		t.Fatal(err)
+	}
+	if reads, err := input.reads(); err != nil || len(reads) > 0 {
+		t.Fatal("sample values must not add layer reads", reads, err)
+	}
+	result := pageEditResult{Ops: []json.RawMessage{}, Sample: "#102030"}
+	for _, tc := range []struct {
+		colors []string
+		valid  bool
+	}{
+		{nil, true}, {[]string{}, false}, {[]string{"#102030"}, false},
+		{[]string{"#123ABC", "#102030"}, true}, {[]string{"#102030", "#102030"}, true},
+		{[]string{"#112233", "#102030", "#102030"}, false}, {[]string{"#112233", "#FFFFFF"}, false},
+		{[]string{"other", "#102030"}, false},
+	} {
+		result.SampleColors = tc.colors
+		batch, err := result.compile(t.Context(), store.TxAccountScope{}, p, plan, input)
+		if (err == nil) != tc.valid || len(batch.Ops) > 0 || (err == nil && !slices.Equal(batch.Touched, []string{"canvas", "layers"})) {
+			t.Fatalf("colors %v, batch %v, err %v", tc.colors, batch, err)
+		}
+	}
+	input.SampleCount = 0
+	result.SampleColors = []string{"#112233", "#102030"}
+	if _, err := result.compile(t.Context(), store.TxAccountScope{}, p, plan, input); err == nil {
+		t.Fatal("unsolicited colors on old job")
+	}
+	result.SampleColors = nil
+	if _, err := result.compile(t.Context(), store.TxAccountScope{}, p, plan, input); err != nil {
+		t.Fatal(err)
+	}
+}

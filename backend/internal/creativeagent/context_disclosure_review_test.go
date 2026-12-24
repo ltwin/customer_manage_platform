@@ -1,11 +1,13 @@
 package creativeagent
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/png"
 	"os"
 	"os/exec"
 	"reflect"
@@ -40,6 +42,9 @@ func (w trialEdit) InvokableRun(ctx context.Context, args string, opts ...tool.O
 }
 
 type trialEditor struct {
+	crops         map[string][]byte // Compositor output from this synthetic study only.
+	previousSent  bool
+	previous      *trialEditor // the same synthetic document before a second commission
 	x             *syntheticImage
 	original      img.Layer
 	before, after string
@@ -63,9 +68,22 @@ func attachTrialEditor(x *syntheticImage, before string, original img.Layer, tra
 }
 
 func (e *trialEditor) AgentImage(ctx context.Context, scope store.AccountScope, id string, limit int64) (*llmgateway.ImageInput, error) {
+	if crop, ok := e.crops[id]; ok {
+		cfg, err := png.DecodeConfig(bytes.NewReader(crop))
+		if err != nil {
+			return nil, err
+		}
+		image, err := (&syntheticImage{preview: crop}).AgentImage(ctx, scope, id, limit)
+		if err == nil {
+			image.PixelWidth, image.PixelHeight = cfg.Width, cfg.Height
+		}
+		return image, err
+	}
 	data := e.x.preview
 	if id == e.after {
 		data = e.rendered
+	} else if e.previous != nil && id == e.previous.after {
+		data = e.previous.rendered
 	} else if id != e.before {
 		return nil, errors.New("not a trial image")
 	}
@@ -120,19 +138,27 @@ func (e *trialEditor) render(ctx context.Context, layers []img.Layer) error {
 	if err := e.trace.saveTiles(e.x, layers); err != nil {
 		return err
 	}
-	return e.renderSaved(ctx)
+	return e.renderSaved(ctx, 5)
 }
 
-func (e *trialEditor) renderSaved(ctx context.Context) error {
+func renderTrialTiles(ctx context.Context, stem string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	stem := strings.TrimSuffix(e.trace.file.Name(), ".jsonl")
 	cmd := exec.CommandContext(ctx, "node", "scripts/creative-image-local-adjustment.e2e.mjs", stem+".tiles.json")
 	cmd.Dir = "../../../frontend"
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.Getenv("TMPDIR")}
 	report, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("Chrome %w: %s", err, report)
+		return nil, fmt.Errorf("Chrome %w: %s", err, report)
+	}
+	return report, nil
+}
+
+func (e *trialEditor) renderSaved(ctx context.Context, revision int64) error {
+	stem := strings.TrimSuffix(e.trace.file.Name(), ".jsonl")
+	report, err := renderTrialTiles(ctx, stem)
+	if err != nil {
+		return err
 	}
 	data, err := os.ReadFile(stem + ".composite.png")
 	if err != nil {
@@ -140,6 +166,6 @@ func (e *trialEditor) renderSaved(ctx context.Context) error {
 	}
 	e.rendered = data
 	e.url = []byte("data:image/png;base64," + base64.StdEncoding.EncodeToString(e.rendered))
-	e.trace.record(map[string]any{"event": "rendered", "revision": 5, "preview_id": e.after, "report": strings.TrimSpace(string(report))})
+	e.trace.record(map[string]any{"event": "rendered", "revision": revision, "preview_id": e.after, "report": strings.TrimSpace(string(report))})
 	return nil
 }

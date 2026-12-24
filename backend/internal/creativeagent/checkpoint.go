@@ -95,10 +95,12 @@ func (c *runCheckpoint) matchOlderRegistry(want string) error {
 	// module text or from the capabilities of a newly connected page.
 	if h.service.imagePages != nil {
 		for _, v := range []struct {
-			brush                                               creativeimagedoc.BrushEnvironment
-			priorScheduling, priorLimits, priorStudio, original bool
+			brush                              creativeimagedoc.BrushEnvironment
+			contour                            contourSchema
+			priorLimits, priorStudio, original bool
 		}{
-			{brush: creativeimagedoc.ContourBrush, priorScheduling: true},
+			{brush: creativeimagedoc.ContourBrush, contour: contourScheduled},
+			{brush: creativeimagedoc.ContourBrush, contour: contourOriginal},
 			{brush: creativeimagedoc.StudioBrush},
 			{brush: creativeimagedoc.StudioBrush, priorLimits: true},
 			{brush: creativeimagedoc.StudioBrush, priorStudio: true},
@@ -107,7 +109,7 @@ func (c *runCheckpoint) matchOlderRegistry(want string) error {
 			{brush: creativeimagedoc.LegacyBrush},
 		} {
 			h.brush, h.originalFineHints = v.brush, v.original
-			h.priorSchedulingHints = v.priorScheduling
+			h.contourSchema = v.contour
 			h.priorPaintLimits, h.priorStudioHints = v.priorLimits, v.priorStudio
 			got, err := registryDigest(h)
 			if err != nil {

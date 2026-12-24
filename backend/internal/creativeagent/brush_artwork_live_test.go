@@ -169,10 +169,11 @@ func publishArtwork(t *testing.T, e *trialEditor, faces map[string]browserFace, 
 	checkLive(t, err)
 	stem := strings.TrimSuffix(e.trace.file.Name(), ".jsonl")
 	checkLive(t, os.WriteFile(stem+".tiles.json", data, 0600))
-	checkLive(t, e.renderSaved(t.Context()))
+	revision := int64(imageRevision(t, x.fixture, x.doc))
+	checkLive(t, e.renderSaved(t.Context(), revision))
 	checkLive(t, os.WriteFile(filepath.Join(dir, "composite.png"), e.rendered, 0600))
 	checkLive(t, x.alice.WithTxScope(t.Context(), func(tx store.TxAccountScope) error {
-		_, ok, err := tx.AdvanceImagePreview(t.Context(), x.doc, 5, e.after)
+		_, ok, err := tx.AdvanceImagePreview(t.Context(), x.doc, revision, e.after)
 		if !ok && err == nil {
 			return fmt.Errorf("preview did not advance")
 		}

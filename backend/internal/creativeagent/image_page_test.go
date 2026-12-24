@@ -641,3 +641,49 @@ func TestFineBrushEditDispatch(t *testing.T) {
 		})
 	}
 }
+
+func TestImageSampleColors(t *testing.T) {
+	for _, mode := range []string{"read", "mixed", "legacy"} {
+		t.Run(mode, func(t *testing.T) {
+			f, c, doc, _ := setupImageHint(t, false)
+			f.service.EnableImagePages()
+			ops := []map[string]any{{"op": "sample", "x": 1, "y": 0}, {"op": "sample", "x": 10, "y": 13}}
+			raw := `{"operations":[],"sample":"#def089","sample_colors":["#123abc","#def089"]}`
+			expected := 2
+			switch mode {
+			case "legacy":
+				raw = `{"operations":[],"sample":"#def089"}`
+			case "mixed":
+				ops = append(ops, cropOp(false))
+				raw = strings.TrimSuffix(cropAnswer, "}") + `,"sample":"#def089","sample_colors":["#123abc","#def089"]}`
+				expected++
+			}
+			read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
+			s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(imageCall("pick", doc, "2", ops...))}}
+			run := imageRun(t, f, c, doc, s)
+			job := imageClaim(t, f, doc, "sample")
+			var fields struct {
+				Count int `json:"sample_count"`
+			}
+			if job == nil || json.Unmarshal(job.Input, &fields) != nil || fields.Count != 2 {
+				t.Fatal("multi-sample job missing", run.State)
+			}
+			receipt, err := f.service.CompleteImagePage(t.Context(), f.alice, creativeimagedoc.TileUploads{}, job.ID, pageAnswer(job, "sample", raw))
+			checkLive(t, err)
+			if receipt.State != taskSucceeded || f.resume(run.ID).State != RunSucceeded || imageRevision(t, f, doc) != expected {
+				t.Fatal(receipt.State, string(receipt.Result))
+			}
+			reply := lastTool(s.request(3))
+			if reply["sample"] != "#def089" {
+				t.Fatal(reply)
+			}
+			if mode == "legacy" {
+				if reply["sample_colors"] != nil || reply["sample_note"] == nil {
+					t.Fatal(reply)
+				}
+			} else if fmt.Sprint(reply["sample_colors"]) != "[#123abc #def089]" {
+				t.Fatal(reply)
+			}
+		})
+	}
+}

@@ -12,7 +12,7 @@ export function addEditCases(add, layer) {
     manifest_root_id: undefined, pixel_bounds: { x: 0, y: 0, width: 0, height: 0 } }] }
   const edit = (id, operations, ranges, extra = {}) => add(id, 'edit_image_doc', {
     history: [], brush_features: ['fine-v1'], operations,
-    stroke_groups: ranges.map(([first, last]) => ({ first, last })), ...extra,
+    ...(ranges.length && { stroke_groups: ranges.map(([first, last]) => ({ first, last })) }), ...extra,
   })
 
   edit('fine-added', [create, { ...brush, id: 'ink', dynamics: { opacity: [[0, 0.5]] } },
@@ -25,6 +25,9 @@ export function addEditCases(add, layer) {
   edit('fine-cancelled-white', [create, { ...brush, color: '#ffffff', id: 'ink' }, { ...erase, id: 'ink' }], [[1, 2]])
   const white = { ...brush, face: 'mask', color: '#ffffff' }
   const sampleMask = { ...sample, face: 'mask' }
+  add('palette', 'edit_image_doc', { history: [], operations: [sample, sampleMask, sample], sample_count: 3 })
+  add('palette-legacy', 'edit_image_doc', { history: [], operations: [sample, sampleMask] })
+  edit('palette-paint', [sampleMask, white, sampleMask], [], { sample_count: 2 })
   // An unchanged image still occupies the first slot. Only the second face
   // should produce a staged raster, readable by the very next operation.
   edit('fine-two-faces', [{ ...brush, color: '#204080' }, { ...brush, color: '#204080' },
@@ -40,6 +43,12 @@ export function addEditCases(add, layer) {
 
 export function verifyEditCases(replies, candidates, hashes) {
   const outputs = id => candidates.filter(c => c.id === id).map(c => c.pixel_format)
+  assert.deepEqual(replies.palette.result.sample_colors, ['#204080','#7f7f7f','#204080'])
+  assert.equal(replies.palette.result.sample, '#204080')
+  assert.deepEqual(outputs('palette'), [])
+  assert.equal(replies['palette-legacy'].result.sample_colors, undefined)
+  assert.equal(replies['palette-legacy'].result.sample, '#7f7f7f')
+  assert.deepEqual(replies['palette-paint'].result.sample_colors, ['#7f7f7f','#ffffff'])
   const added = replies['fine-added'].result
   assert.deepEqual(added.operations.map(op => op.op), ['add_layers', 'set_layer_pixels'])
   assert.equal(added.operations[1].id, 'ink')

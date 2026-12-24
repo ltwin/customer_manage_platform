@@ -17699,6 +17699,11 @@ components:
           type: object
           additionalProperties: true
           properties:
+            sample_count:
+              type: integer
+              minimum: 1
+              maximum: 64
+              description: 服务端从本次 edit_image_doc 操作统计的取色点数。旧任务省略，不计上下文重放。
             brush_features:
               description: 本任务执行必需的全部笔触能力。旧任务省略。
               type: array
@@ -17760,7 +17765,10 @@ components:
         session_id: {type: string}
         generation: {type: integer, format: int64, minimum: 1}
         lease_token: {type: string}
-        result: {type: object, additionalProperties: true}
+        result:
+          type: object
+          additionalProperties: true
+          description: "编辑任务取色时 sample 为最后一个 #RRGGBB。输入 sample_count 大于 1 时新版页面同时返回等长的 sample_colors 数组，颜色按 sample 操作出现的顺序排列，可重复。旧任务只返回 sample。"
         error:
           type: object
           additionalProperties: false
@@ -17784,7 +17792,10 @@ components:
       properties:
         id: {type: string}
         state: {type: string, enum: [succeeded, failed, expired, cancelled]}
-        result: {type: object, additionalProperties: true}
+        result:
+          type: object
+          additionalProperties: true
+          description: 取色成功回执保留 sample 和实际返回的 sample_colors。旧页面只回末值时，批量请求会附带 sample_note。
     ActiveImageJobs:
       type: object
       additionalProperties: false

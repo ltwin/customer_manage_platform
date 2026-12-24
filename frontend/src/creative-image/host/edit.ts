@@ -287,12 +287,12 @@ export async function edit(r: Render) {
       if (op.op === 'set_context') update(ctx, r, op, 'replay')
       else await select(ctx, r, op)
     }
-    let sampled: string | undefined
+    const colors: string[] = []
     for (let i = 0; i < ops.length; i++) {
       await r.ready()
       const op = ops[i]
       if (op.op === 'sample') {
-        sampled = await sample(r, op)
+        colors.push(await sample(r, op))
         continue
       }
       let next: ImageOperation[]
@@ -310,7 +310,14 @@ export async function edit(r: Render) {
     }
     budgets?.budget.finish()
     const selection = ctx.selection(ctx.token)
-    return { operations: await r.session.publish(operations), sample: sampled, selection: selection ? selectionSummary(selection) : undefined }
+    // Older servers accept only the last color. Use the count frozen with
+    // the job, so a newer tab can still finish an older lease.
+    if (input.sample_count !== undefined) check(input.sample_count === colors.length)
+    return {
+      operations: await r.session.publish(operations), sample: colors.at(-1),
+      ...(colors.length > 1 && input.sample_count !== undefined && { sample_colors: colors }),
+      selection: selection ? selectionSummary(selection) : undefined,
+    }
   } finally {
     ctx.close()
     shared?.remove()

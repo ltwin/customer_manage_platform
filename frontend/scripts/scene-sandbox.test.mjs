@@ -485,6 +485,10 @@ async function checkPaint(page) {
   const hair = readFileSync(path.join(root, '../deploy/creative-skills/brush-painting.v1/references/hair.md'), 'utf8')
   const study = hair.match(/```js\nexport default ([\s\S]*?)\n```/)[1]
   const contour = { brush_features: [...studio.brush_features, 'contour-v1'] }
+  const source = readFileSync(path.join(root, '../backend/internal/creativeagent/image_paint_schema.go'), 'utf8')
+  const module = source.match(/const programExample = `([^`]+)`/)[1]
+  const example = await draw('', { code: module, ...contour }, 2)
+  assert.equal(example.output?.[0]?.op, 'stroke', JSON.stringify(example))
   const plain = `({})=>({layers:[{key:'a',name:'A',ops:[${fine}]}]})`
   for (const x of ['0/0', '1/0', '-1/0']) {
     assert.deepEqual(await draw(plain.replace('[1,.5,0]', '['+x+',.5,0]'), contour, 2),

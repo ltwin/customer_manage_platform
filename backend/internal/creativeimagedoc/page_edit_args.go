@@ -78,14 +78,7 @@ func (o *pageOp) parseForBrush(raw json.RawMessage, brushes *pageBrushContext) e
 			return err
 		}
 	}
-	fine := brushes != nil && o.stroke()
-	if brushes != nil && o.Op == "set_context" {
-		tool := o.Tool
-		if tool == "" {
-			tool = brushes.tool
-		}
-		fine = tool == "brush" || tool == "eraser"
-	}
+	fine := o.usesFineBrush(brushes)
 	env := LegacyBrush
 	if fine {
 		env = brushes.environment
@@ -116,39 +109,58 @@ func (o *pageOp) parseForBrush(raw json.RawMessage, brushes *pageBrushContext) e
 	return nil
 }
 
+// set_context may inherit the current tool without naming it again.
+func (o *pageOp) usesFineBrush(brushes *pageBrushContext) bool {
+	if brushes == nil {
+		return false
+	}
+	if o.Op != "set_context" {
+		return o.stroke()
+	}
+	tool := o.Tool
+	if tool == "" {
+		tool = brushes.tool
+	}
+	return tool == "brush" || tool == "eraser"
+}
+
 func invalidPageField(k string, v json.RawMessage, op string, fine bool) error {
 	if (k == "points" || k == "samples") && op != "select" {
 		return layerInputProblem(k, "笔迹需要 1–16384 个有效点。points 只含 x、y，samples 可含 pressure 与非递减的 time")
 	}
 	if k == "brush" || k == "settings" && slices.Contains([]string{"brush", "erase", "dodge", "burn"}, op) {
-		var params map[string]json.RawMessage
-		if json.Unmarshal(v, &params) != nil || params == nil {
-			return layerInputProblem(k, "笔尖参数须为对象。不需要自定义笔尖时可省略该字段")
-		}
-		if params["size"] != nil && !brushSetting("size", params["size"]) {
-			return &creativeops.FieldError{Err: creativeops.ErrValidation, Op: -1, Path: k + ".size",
-				Reason: "invalid_brush_size", Message: "笔尖直径必须为 1 到 5000 之间的整数像素"}
-		}
-		if fine && params["preset"] != nil && !brushPreset(params["preset"], 2) {
-			return layerInputProblem(k+".preset", "笔尖预设须包含 id（round-soft 或 round-hard）和整数 version 2")
-		}
-		for _, field := range []string{"aspect", "angle_deg", "follow"} {
-			if value, ok := params[field]; ok && !validShapeSetting(field, value) {
-				return layerInputProblem(k+"."+field, "aspect 为大于 0 且不超过 1 的短长轴比，angle_deg 是顺时针角度，follow 须为布尔值")
-			}
-		}
-		// Paths and hints are fixed. Never echo a model-provided key or value.
-		for _, field := range []string{"opacity", "flow", "spacing", "hardness", "smoothing", "exposure", "pressureSize", "pressureOpacity", "protectTones", "range", "preset"} {
-			if fine && field == "preset" {
-				continue
-			}
-			if value, ok := params[field]; ok && (string(value) == "null" || !brushSetting(field, value)) {
-				return layerInputProblem(k+"."+field, brushFieldHint(field))
-			}
-		}
-		return layerInputProblem(k, "笔尖包含不支持的字段，请按工具说明使用 settings 内的笔尖参数")
+		return invalidBrushField(k, v, fine)
 	}
 	return creativeops.ErrValidation
+}
+
+func invalidBrushField(k string, v json.RawMessage, fine bool) error {
+	var params map[string]json.RawMessage
+	if json.Unmarshal(v, &params) != nil || params == nil {
+		return layerInputProblem(k, "笔尖参数须为对象。不需要自定义笔尖时可省略该字段")
+	}
+	if params["size"] != nil && !brushSetting("size", params["size"]) {
+		return &creativeops.FieldError{Err: creativeops.ErrValidation, Op: -1, Path: k + ".size",
+			Reason: "invalid_brush_size", Message: "笔尖直径必须为 1 到 5000 之间的整数像素"}
+	}
+	if fine && params["preset"] != nil && !brushPreset(params["preset"], 2) {
+		return layerInputProblem(k+".preset", "笔尖预设须包含 id（round-soft 或 round-hard）和整数 version 2")
+	}
+	for _, field := range []string{"aspect", "angle_deg", "follow"} {
+		if value, ok := params[field]; ok && !validShapeSetting(field, value) {
+			return layerInputProblem(k+"."+field, "aspect 为大于 0 且不超过 1 的短长轴比，angle_deg 是顺时针角度，follow 须为布尔值")
+		}
+	}
+	// Paths and hints are fixed. Never echo a model-provided key or value.
+	for _, field := range []string{"opacity", "flow", "spacing", "hardness", "smoothing", "exposure", "pressureSize", "pressureOpacity", "protectTones", "range", "preset"} {
+		if fine && field == "preset" {
+			continue
+		}
+		if value, ok := params[field]; ok && (string(value) == "null" || !brushSetting(field, value)) {
+			return layerInputProblem(k+"."+field, brushFieldHint(field))
+		}
+	}
+	return layerInputProblem(k, "笔尖包含不支持的字段，请按工具说明使用 settings 内的笔尖参数")
 }
 
 func brushFieldHint(field string) string {
