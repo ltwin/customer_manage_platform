@@ -7,6 +7,8 @@ import { requireLayer } from '../state/editPlan.ts'
 import { paintBlockReason } from '../state/fill.ts'
 import type { DecodedTileSlice } from '../state/imageDecode.ts'
 import type { ImageSession } from '../state/session.ts'
+import { paintingEnvironment } from '../state/brush.ts'
+import { paintFaces, type ShowPaintProgress } from './paintProgress.ts'
 import { drawingInput } from './codePainting.ts'
 import { check, face, num, object, str } from './input.ts'
 import type { Render } from './execute.ts'
@@ -14,6 +16,7 @@ import { blankLayer, loadCoverage, outputs, paintRaster, type PaintSurface } fro
 
 type RepaintRequest = Pick<PaintSurface, 'gpu' | 'pool' | 'device' | 'signal'> & {
   state: ImageState
+  onProgress?: ShowPaintProgress
   sources: PaintSource[]
   params: Record<string, number>
   mode: 'single' | 'group' | 'copy'
@@ -46,7 +49,7 @@ function validateTargets({ state, sources, mode }: RepaintRequest, layers: Retur
     if (mode === 'copy') continue
     const reason = paintBlockReason(state.layers, layer, s.face === 'mask', null)
     if (reason) throw new Error(reason)
-    if (!s.clean || layer.transform_source || (s.face === 'image' && layer.locked_transparency) || !sameSize(state.canvas, s.canvas) ||
+    if (!s.clean || layer.transform_source || (s.face === 'image' && layer.locked_transparency && !s.base.preserve_alpha) || !sameSize(state.canvas, s.canvas) ||
         layer.offset_x !== s.base.x || layer.offset_y !== s.base.y) {
       throw new Error('原图层或画幅已更改，请另建效果组')
     }
@@ -85,6 +88,7 @@ async function repaintFace(r: PaintSurface, s: PaintSource, output: ReturnType<t
   const layer = blankLayer(id)
   layer.offset_x = base.x
   layer.offset_y = base.y
+  layer.locked_transparency = base.preserve_alpha
   const mask = face === 'mask'
   if (mask) {
     check(output.mask && (base.default === 0 || base.default === 255) && output.mask.default === base.default)
@@ -153,7 +157,10 @@ async function renderFaces(args: RepaintRequest, session: PaintSurface['session'
   const first = sources[0]
   check(first)
   const { isolated, protocol } = drawingInput({ ...first, params }, first.canvas)
-  for (const s of sources.slice(1)) drawingInput({ ...s, params }, s.canvas)
+  for (const s of sources.slice(1)) {
+    const other = drawingInput({ ...s, params }, s.canvas)
+    check(other.protocol === protocol && other.isolated.brush_features?.length === isolated.brush_features?.length)
+  }
   const layers = outputs(await compilePainting(isolated, signal, protocol))
   validateTargets(args, layers)
   const ids = sources.flatMap(s => [s.base.manifest_root_id, s.coverage_root_id].filter((v): v is string => !!v))
@@ -168,7 +175,8 @@ async function renderFaces(args: RepaintRequest, session: PaintSurface['session'
   const clip = mode === 'copy' && !sameSize(first.canvas, state.canvas) ? state.canvas : undefined
   const coverage = first.coverage_root_id ? await loadCoverage({ ...args, ready, canvas: first.canvas },
     manifests[first.coverage_root_id]) : null
-  const r = { ...args, canvas, session, brushes: isolated.brushes, selection: coverage, ready,
+  const startFace = paintFaces(sources.length, args.onProgress)
+  const r = { ...args, startFace, canvas, session, contour: !!isolated.brush_features?.[2], brushes: isolated.brushes, selection: coverage, ready,
     budget: protocol === 2 ? new PaintBudget(canvas) : undefined }
   const ops: ImageOperation[] = []
   const copies = new Map<string, string>()
@@ -198,12 +206,13 @@ export async function repaintJob(r: Render) {
     })))
   }
   // An old lease must never acquire a newer interpreter through a source read.
-  const features = r.job.input.brush_features
-  check(features === undefined || (Array.isArray(features) && features.length === 1 && features[0] === 'fine-v1'))
-  check(sources.every(s => (s.version === 3) === (features !== undefined)))
+  const environment = paintingEnvironment(r.job.input.brush_features)
+  check(sources.every(s => paintingEnvironment(s.brush_features) === environment))
   const values = Object.fromEntries(Object.entries(object(params)).map(([name, value]) => [name, num(value)]))
   const ops = await renderFaces({ ...r, mode, sources, params: values }, r.session, r.ready,
     (id, manifest) => { r.session.manifests.set(id, manifest) })
+  await r.ready()
+  r.onProgress?.({ phase: 'publishing' })
   const published = await r.session.publish(ops)
   return { faces: published.map(op => {
     check(op.op === 'repaint_layer')

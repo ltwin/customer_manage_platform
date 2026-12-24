@@ -320,6 +320,94 @@ try {
     await s.close()
   })
 
+  await check('paint progress: another tab, draft, foreground stop and detached cancellation', async () => {
+    const tasks = ['step','background'].map((step,i)=>({handle:'cctask_'+i,mode:i?'background':'foreground',
+      state:'running',revision:'1',run_id:'run',tool_step_id:step,tool_key:'paint_image'}))
+    const s = await scene({send:({path,json})=>{
+      assert(path.endsWith('/agent-tool-tasks/cctask_1/cancel'))
+      return json({...tasks[1],state:'cancelled',revision:'2'})
+    }})
+    // The lease holder may be in another tab, even before the card mounts.
+    const sender = await s.page.context().newPage()
+    await sender.goto(new URL('/src/creative-image/host/paintProgress.ts',url).href)
+    await sender.evaluate(async()=>{
+      const {reportPainting}=await import('/src/creative-image/host/paintProgress.ts')
+      window.nudges=[]
+      for (const step of ['step','background']) {
+        const emitter=reportPainting('qa-account',step,3)
+        emitter.onCheck(()=>window.nudges.push(step))
+        emitter.show(step==='step'?{phase:'drawing',face:2,faces:3,tile:7,tiles:24,mask:true}:{phase:'publishing'})
+      }
+    })
+    for (const [i,task] of tasks.entries()) {
+      await s.emit('block.created', {id:'ccbk_paint_'+i,run_id:'run',ordinal:String(i+1),type:'tool',
+        state:'running',revision:'1',payload_version:1,hidden:false,started_at:'2026-11-11T00:00:02Z',
+        payload:{title:'分层绘画',tool_key:task.tool_key,step_id:task.tool_step_id,node_refs:[],task,
+          ...(!i && {trial_action:'draw'})}})
+    }
+    const first=s.page.locator('[data-block="ccbk_paint_0"]')
+    const second=s.page.locator('[data-block="ccbk_paint_1"]')
+    await first.getByText('正在绘制蒙版（2/3） · 图块 7/24').waitFor()
+    await second.getByText('正在上传绘画结果').waitFor()
+    assert.equal(await first.getByRole('button',{name:'转后台'}).count(),0)
+    assert.equal(await second.getByRole('button',{name:'停止本轮'}).count(),0)
+    await s.editor().click()
+    await s.page.keyboard.type('保留草稿')
+    await s.button('加入排队').waitFor()
+    if (process.env.AGENT_TASK_SCREENSHOTS)
+      await s.page.locator('.cc-agent-panel').screenshot({path:process.env.AGENT_TASK_SCREENSHOTS+'/paint-progress.png'})
+    for (const el of [s.page.locator('.cc-agent-panel'),first.locator('.cc-agent-paint-progress')])
+      assert.ok(await el.evaluate(e=>e.scrollWidth<=e.clientWidth))
+    await first.getByRole('button',{name:'停止本轮'}).click()
+    await sender.waitForFunction(()=>window.nudges.length>0)
+    assert.deepEqual(await sender.evaluate(()=>window.nudges),['step'])
+    assert.equal(await s.editor().innerText(),'保留草稿')
+    await second.getByRole('button',{name:'取消'}).click()
+    await second.getByText('已取消').waitFor()
+    await sender.waitForFunction(()=>window.nudges.length>1)
+    assert.deepEqual(await sender.evaluate(()=>window.nudges),['step','background'])
+    assert.deepEqual(paths(s),['/agent-runs/run/cancel','/agent-tool-tasks/cctask_1/cancel'])
+    await s.close()
+  })
+
+  await check('paint diagnostics: failed foreground and previous receipts', async () => {
+    const s = await scene()
+    const task = {handle:'cctask_21',mode:'foreground',state:'failed',revision:'2',run_id:'run',
+      tool_step_id:'step',tool_key:'paint_image',result:{message:'笔迹总长度超限，本次未改动原图。',code:'paint_length',
+        field:'layers[1].mask.ops[324]',hint:'保留完整笔路分次提交。',usage:{used:1049600,limit:1048576,over:1024,unit:'像素'}}}
+    const block = {id:'ccbk_bg',run_id:'run',ordinal:'1',type:'tool',state:'failed',revision:'1',
+      payload_version:1,hidden:false,started_at:'2026-11-11T00:00:02Z',
+      payload:{title:'分层绘画',tool_key:'paint_image',step_id:'step',node_refs:[],task}}
+    await s.emit('block.created', block)
+    const card=s.page.locator('[data-block="ccbk_bg"]')
+    await card.getByText('本批第 2 层 · 蒙版 · 第 325 条指令').waitFor()
+    await card.getByText(/超出 1,024/).waitFor()
+    await card.getByRole('button',{name:/分层绘画/}).click()
+    await card.locator('.cc-agent-detail').getByText(/paint_length/).waitFor()
+    assert.match(await card.locator('.cc-agent-detail').innerText(), /layers\[1\].mask.ops\[324\]/)
+    // The row hover target extends 6px into each gutter. Measure the
+    // visible panel and the new diagnostic text, not this padded target.
+    const panel=s.page.locator('.cc-agent-panel')
+    if (process.env.AGENT_TASK_SCREENSHOTS)
+      await panel.screenshot({path:process.env.AGENT_TASK_SCREENSHOTS+'/paint-issue.png'})
+    for (const item of [panel,card.locator('.cc-agent-paint-issue'),card.locator('.cc-agent-detail')])
+      assert.ok(await item.evaluate(el=>el.scrollWidth<=el.clientWidth))
+    await s.emit('block.updated',{block_id:block.id,revision:'2',state:'failed',patch:{set:{...block.payload,
+      task:{...task,revision:'3',result:{message:'这次绘画未完成，原图未改动。',hint:'累计笔印超过 131072 枚。',code:'paint_stamps'}}}}})
+    await card.locator('.cc-agent-paint-issue').getByText(/累计笔印超过/).first().waitFor()
+    await s.emit('block.updated',{block_id:block.id,revision:'3',state:'failed',patch:{set:{...block.payload,
+      task:{...task,revision:'4',result:{message:'绘画坐标出现 NaN 或无穷大，本次未改动原图。',code:'paint_nonfinite',
+        field:'layers[0].ops[1398].points[0]',hint:'检查除零、重合点及端点切线。'}}}}})
+    await card.getByText('本批第 1 层 · 第 1399 条指令 · 第 1 个点').waitFor()
+    assert.equal(await card.getByText(/超出 1,024/).count(),0)
+    await s.emit('block.updated',{block_id:block.id,revision:'4',state:'failed',patch:{set:{...block.payload,
+      task:{...task,revision:'5',result:{message:'密集笔迹的预计计算量过大，本次未改动原图。',code:'paint_work',
+        field:'layers[0].ops[795]',usage:{used:2150359722,limit:2147483648,over:2876074,unit:'估算次数'}}}}}})
+    await card.getByText(/旧版页面按整批估算/).waitFor()
+    await card.getByText(/超出 2,876,074/).waitFor()
+    await s.close()
+  })
+
   await check('background task: immediate feedback, failure recovery, history refresh and notification order', async () => {
     let release
     const gate = new Promise((resolve) => { release = resolve })
@@ -450,6 +538,39 @@ try {
     assert.equal(await s.editor().innerText(), '还在写', 'the composer is untouched')
     await s.close()
   })
+
+  for (const terminal of ['partial', 'cancelled']) {
+    await check('paint queue: retain a queued instruction if ' + terminal + ' arrives during preparation', async () => {
+      const s = await scene()
+      // Hold the mocked send check past the terminal event. The button the
+      // user pressed said 加入排队. A late reply must not start a new run.
+      await s.page.evaluate(async () => {
+        const {forgetConsent} = await import('/src/creative-canvas/editor/egressConsent.ts')
+        forgetConsent('qa-account')
+        const real = window.fetch
+        const gate = new Promise(resolve => { window.releaseCheck = resolve })
+        window.fetch = async (req, ...rest) => {
+          if (String(req.url ?? req).endsWith('/egress-consent')) {
+            window.checkWaiting = true
+            await gate
+          }
+          return real(req, ...rest)
+        }
+      })
+      await s.type('只改这一笔')
+      await s.page.waitForFunction(() => window.checkWaiting)
+      await s.finish(terminal)
+      await s.page.getByText(terminal === 'partial' ? '本次执行未能完成' : '已停止', {exact:true}).waitFor()
+      await s.page.evaluate(() => window.releaseCheck())
+      await s.queue.getByText('已暂停，不会自动发出').waitFor({timeout:3000})
+      assert.deepEqual(paths(s), [])
+      assert.deepEqual(await s.queued(), ['只改这一笔'])
+      await s.queue.getByRole('button',{name:'继续发送'}).click()
+      await s.until(()=>s.server.sends.length===1,'resume once')
+      assert.deepEqual(paths(s), ['/conversations/conversation/runs'])
+      await s.close()
+    })
+  }
 
   for (const ending of ['stop', 'partial']) {
     await check(`pause: after ${ending} the queue holds until 继续发送`, async () => {

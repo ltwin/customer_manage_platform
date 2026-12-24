@@ -1,6 +1,7 @@
 package creativeagent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,16 @@ func (s *Service) EnableImagePages() {
 		s.toolSources[k] = imagePageSource{}
 	}
 }
+
+// The production registry follows the complete page contract. A page
+// must also support trial inspection/adoption before advertising Studio.
+func (s *Service) brushEnvironment() creativeimagedoc.BrushEnvironment {
+	if s.imagePages == nil {
+		return creativeimagedoc.LegacyBrush
+	}
+	return creativeimagedoc.ContourBrush
+}
+
 func dispatchPage(ctx context.Context, h *runtimeHandler, kind string, step creativeimagedoc.RunStep, raw string) (string, error) {
 	_, background, err := h.backgroundArgument(ctx, raw)
 	if err != nil {
@@ -41,7 +52,7 @@ func dispatchPage(ctx context.Context, h *runtimeHandler, kind string, step crea
 		if err = h.service.admitPageInTx(ctx, tx, h.held, consent, kind); err != nil {
 			return err
 		}
-		r, err = creativeimagedoc.EnqueuePageInTx(ctx, tx, step, kind, []byte(raw), h.fineBrush)
+		r, err = creativeimagedoc.EnqueuePageInTx(ctx, tx, step, kind, []byte(raw), h.brush)
 		if err != nil || r.Result != nil {
 			return err
 		}
@@ -63,7 +74,7 @@ func dispatchPage(ctx context.Context, h *runtimeHandler, kind string, step crea
 	if r.State != taskSucceeded {
 		return "", &structuredRefusal{result: string(r.Result)}
 	}
-	return string(r.Result), nil
+	return string(modelImageResult(r.Result)), nil
 }
 
 type imagePageSource struct{}
@@ -75,6 +86,23 @@ func (imagePageSource) settle(ctx context.Context, tx store.TxAccountScope, t to
 	}
 	return imageOutcome(r, recheck), nil
 }
+
+// Older task rows may still contain a palette. Never replay that legacy
+// metadata into model turns, background notices or parked retries.
+func modelImageResult(raw json.RawMessage) json.RawMessage {
+	if !bytes.Contains(raw, []byte(`"brush_`)) {
+		return raw
+	}
+	var result map[string]json.RawMessage
+	if json.Unmarshal(raw, &result) != nil || result["brush_hints"] == nil && result["brush_partial"] == nil {
+		return raw
+	}
+	delete(result, "brush_hints")
+	delete(result, "brush_partial")
+	data, _ := json.Marshal(result)
+	return data
+}
+
 func imageOutcome(r creativeimagedoc.PageReceipt, recheck time.Time) toolTaskOutcome {
 	return toolTaskOutcome{Done: r.Result != nil, Result: string(r.Result), State: r.State, Failed: r.State != taskSucceeded, RecheckAt: recheck}
 }

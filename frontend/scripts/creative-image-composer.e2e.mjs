@@ -1,5 +1,6 @@
 // Real editor and assistant UI, local WebGPU and OPFS. All HTTP responses are synthetic.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { createServer } from 'vite'
 import { encodeLti1Sync } from '../src/creative-image/workers/lti1.ts'
@@ -131,6 +132,38 @@ try {
     const { ImagePlanCard } = await import('/src/creative-canvas/editor/AgentImage.tsx')
     const root = createRoot(document.querySelector('main'))
     const composer = imageComposer()
+    // Mount the real run projection, not a standalone picker. A pre-upgrade
+    // receipt and several lookalikes must not result in any extra cards.
+    window.borrowPanel = async supplied => {
+      const { RunTurn } = await import('/src/creative-canvas/editor/AgentBlocks.tsx')
+      const { useAgentRuns, AgentTurnContext } = await import('/src/creative-canvas/editor/agentRuns.ts')
+      const box = document.querySelector('main').appendChild(document.createElement('aside'))
+      box.className='cc-agent-panel'
+      box.style.cssText='position:fixed;top:100px;left:90px;bottom:auto;width:276px;padding:12px;z-index:9999'
+      const tip = composer.getState().editor.hint
+      const brush = {...tip, color:'#2244CC',dynamics:{end_px:16},settings:{...tip.settings,
+        size:31,aspect:.25,pressureSize:true,hardness:85,follow:true,preset:{id:'round-hard',version:2}}}
+      const eraser = {tool:'erase',settings:{...brush.settings,size:24,hardness:0,aspect:1,pressureSize:false}}
+      const brushes = supplied ?? [{name:'转折亮边',brush,approximate:true},{name:'柔边擦除',brush:eraser}]
+      const block = (id, patch={}) => ({type:'tool', id,run_id:'share',payload_version:1,ordinal:'1',
+        started_at:'2026-12-23T01:00:00Z',finished_at:'2026-12-23T01:00:01Z',state:'succeeded',
+        revision:'1',hidden:false,payload:{tool_key:'share_brush',title:'分享画笔',document_id:'doc',step_id:id,
+          detail_ref:id,node_refs:[],shared_brushes:brushes,...patch}})
+      const legacy = block('old', {tool_key:'paint_image',title:'分层绘画',shared_brushes:undefined,task:{
+        handle:'cctask_a',tool_key:'paint_image',tool_step_id:'old',state:'succeeded',run_id:'share',revision:'1',
+        result:{document_id:'doc',written_revision:'1',brush_hints:Array(16).fill(brush)}}})
+      const blocks = [legacy, block('other',{document_id:'other'}), {...block('bad'),state:'failed'}, block('good')]
+      const run = {id:'share',state:'succeeded'}
+      const view = {run,blocks,seq:'5',runSeq:'5',outdated:false}
+      useAgentRuns.setState(s=>({runs: {...s.runs,share:view}}))
+      const shareRoot = createRoot(box)
+      const render = documentID=>shareRoot.render(React.createElement(AgentTurnContext.Provider,{value:{account:'local'}},
+        React.createElement(RunTurn,{runID:'share',imageRunControl:{...imageRunControl,documentID}})))
+      render('doc')
+      window.tip=()=>composer.getState().editor.hint
+      window.switchShare=render
+      window.closePicker=()=>{shareRoot.unmount(); box.remove()}
+    }
     window.prepareD1 = () => composer.getState().editor.prepare(new AbortController().signal)
     window.refreshD1 = context => composer.getState().editor.refresh(context, new AbortController().signal)
     const props = { documentID: 'doc', canvasID: 'canvas', nodeID: 'node', canvasNodes: [], composer, onClose() {} }
@@ -381,6 +414,122 @@ try {
     await click('发送')
     await sent
     return runs.at(-1).image_context
+  }
+  await viewport.focus()
+  await page.keyboard.press('b')
+  await click('借给助手')
+  await click('本条消息不带画笔')
+  assert.equal((await sendHint()).brush_hint, undefined)
+  await click('＋ 当前笔刷')
+  await click('＋ 带色')
+  await viewport.focus()
+  await page.keyboard.press(']')
+  const marked = page.getByRole('button', {name: '本条消息不带画笔'})
+  const finalSize = Number((await marked.innerText()).match(/(\d+) px/)[1])
+  assert.notEqual(finalSize, 160)
+  await page.keyboard.press('m')
+  await page.getByRole('button', {name:'移除颜色'}).waitFor()
+  const brush = (await sendHint()).brush_hint
+  assert.equal(brush.settings.size, finalSize)
+  assert.match(brush.color,/^#[0-9A-F]{6}$/)
+  assert.equal(brush.tool,'brush')
+  await viewport.focus()
+  await page.keyboard.press('b')
+  await click('本条消息不带画笔')
+  await click('＋ 当前笔刷')
+  assert.equal((await sendHint()).brush_hint.color,undefined)
+  await click('本条消息不带画笔')
+  await page.evaluate(() => window.borrowPanel())
+  const own=await page.evaluate(() => window.tip())
+  const card=page.locator('.cc-brush-share')
+  await card.waitFor()
+  assert.equal(await card.count(),1)
+  assert.match(await card.innerText(),/转折亮边/)
+  assert.match(await card.innerText(),/手绘近似/)
+  await page.waitForFunction(()=> {
+    const canvas=document.querySelector('.cc-brush-share canvas')
+    return canvas?.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data.some((v,i)=>i%4===3 && v>0)
+  })
+  assert.ok(await card.evaluate(el=>el.scrollWidth<=el.clientWidth))
+  if (process.env.SCREENSHOT_DIR) await card.screenshot({path:process.env.SCREENSHOT_DIR+'/share.png'})
+  const firstStroke=await card.locator('canvas').evaluate(el=>el.toDataURL())
+  await card.locator('summary').click()
+  assert.match(await card.innerText(),/硬度 85%/)
+  await click('下一支画笔')
+  assert.match(await card.innerText(),/柔边擦除/)
+  assert.equal(await card.locator('canvas').count(),1,'switching tips must retire the previous specimen')
+  assert.equal(await card.getByText('连颜色取用').count(),0)
+  await page.waitForFunction(()=> {
+    const el=document.querySelector('.cc-brush-share canvas')
+    return el?.getContext('2d').getImageData(0,0,el.width,el.height).data.some((v,i)=>i%4===3 && v>0)
+  })
+  assert.notEqual(await card.locator('canvas').evaluate(el=>el.toDataURL()),firstStroke)
+  await click('上一支画笔')
+  await page.waitForFunction(expected=>document.querySelector('.cc-brush-share canvas')?.toDataURL()===expected,firstStroke)
+  assert.equal(await card.locator('canvas').count(),1)
+  await click('保存为预设')
+  await card.getByText(/已保存在本机/).waitFor()
+  await click('保存为预设')
+  await card.getByText('已在本机预设中').waitFor()
+  await page.evaluate(()=>window.switchShare('third'))
+  await card.waitFor({state:'hidden'})
+  await page.evaluate(()=>window.switchShare('doc'))
+  await card.waitFor()
+  assert.deepEqual(await page.evaluate(() => window.tip()), own)
+  await click('取用')
+  await page.waitForFunction(()=>window.tip()?.settings.size===31)
+  const borrowed=await page.evaluate(()=>window.tip())
+  assert.equal(borrowed.color,own.color)
+  assert.equal(borrowed.settings.pressureSize,true)
+  assert.equal(borrowed.settings.aspect,.25)
+  assert.equal(borrowed.dynamics.end_px,16)
+  await click('连颜色取用')
+  await page.waitForFunction(()=>window.tip()?.color==='#2244CC')
+  await click('下一支画笔')
+  await click('取用')
+  await page.waitForFunction(()=>window.tip()?.tool==='erase' && window.tip().settings.size===24)
+  await page.evaluate(()=>window.closePicker())
+  await click('笔尖设置')
+  const panel=page.getByRole('dialog',{name:'笔尖设置'})
+  await panel.locator('.cc-my-brushes summary').click()
+  assert.equal(await panel.locator('.cc-my-brush-row').count(),1)
+  await panel.getByRole('textbox',{name:'预设名称'}).fill('补边橡皮')
+  await panel.getByRole('button',{name:'保存',exact:true}).click()
+  await panel.getByRole('button',{name:'取用预设 补边橡皮'}).waitFor()
+  if (process.env.SCREENSHOT_DIR) await panel.screenshot({path:process.env.SCREENSHOT_DIR+'/my-presets.png'})
+  await click('取用预设 转折亮边')
+  await page.waitForFunction(()=>window.tip()?.tool==='brush' && window.tip().settings.size===31)
+  assert.equal(await page.evaluate(()=>window.tip().color),'#2244CC')
+  await click('笔尖设置')
+  await panel.locator('.cc-my-brushes summary').click()
+  await click('移除预设 补边橡皮')
+  assert.equal(await panel.locator('.cc-my-brush-row').count(),1)
+  await click('关闭笔尖设置')
+  // Optional local replay of TestBrushShareDialogue's validated tip data.
+  // No network or model is needed to go from the wire values to a hand pen.
+  if (process.argv[2]) {
+    const replay = JSON.parse(readFileSync(process.argv[2], 'utf8'))
+    await page.evaluate(tips => window.borrowPanel(tips), replay)
+    await card.waitFor()
+    for (const [n,expected] of replay.entries()) {
+      if (n) await click('下一支画笔')
+      await card.getByText(expected.name,{exact:true}).waitFor()
+      assert.equal(await card.locator('canvas').count(),1)
+      await card.locator('summary').click()
+      await page.waitForFunction(() => {
+        const canvas=document.querySelector('.cc-brush-share canvas')
+        return canvas?.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data.some((v,i)=>i%4===3 && v>0)
+      })
+      if (process.env.SCREENSHOT_DIR) await card.screenshot({path:process.env.SCREENSHOT_DIR+'/shared-'+n+'.png'})
+      await click('取用')
+      await page.waitForFunction(tool => window.tip()?.tool===tool, expected.brush.tool)
+      const got = await page.evaluate(()=>window.tip())
+      for (const [key,value] of Object.entries(expected.brush.settings)) assert.deepEqual(got.settings[key],value,key)
+      assert.equal(got.dynamics?.end_px, expected.brush.dynamics?.end_px)
+      assert.equal(got.color,got.tool==='brush'?'#2244CC':undefined)
+    }
+    await page.evaluate(()=>window.closePicker())
+    console.log('Explicit share replay reached the editor',replay.length)
   }
   await viewport.focus()
   await page.keyboard.press('m')

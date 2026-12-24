@@ -55,7 +55,7 @@ export type PaintSource = components['schemas']['CreativeImagePaintDetail'] & { 
 
 export async function readPaintSource(doc: string, revision: string, layerID: string, face: 'image' | 'mask',
   signal: AbortSignal): Promise<PaintSource> {
-  const query = new URLSearchParams({ revision, layer_id: layerID, face, brush_features: 'fine-v1' })
+  const query = new URLSearchParams({ revision, layer_id: layerID, face, brush_features: 'fine-v1,studio-v1,contour-v1' })
   const source = await read<components['schemas']['CreativeImagePaintDetail']>(
     imageRenderPath(documentPath(doc) + '/paint-source?' + query), signal)
   if (source.face !== face) throw new Error('绘画来源不匹配，请重新打开')

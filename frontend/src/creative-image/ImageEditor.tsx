@@ -171,7 +171,7 @@ import {
   constrainedMove, cropSize, drawCrop, handles, resizeCrop, resizeTransform,
   rotateDraft, rotationCursor, scaleBy, snapCropEdges, type Handle, type Point,
 } from './state/boxGestures.ts'
-import { movableLayer, moveDelta, selectionOutlines, type LayerMove } from './state/layerPick.ts'
+import { trialOnMatte, movableLayer, moveDelta, selectionOutlines, type LayerMove } from './state/layerPick.ts'
 import { readPlacementOriginal, usePlacementMedia } from './ui/usePlacementMedia.ts'
 import type { MaterialChoice } from './api.ts'
 import { MaterialDrawer } from './ui/MaterialDrawer.tsx'
@@ -815,7 +815,8 @@ export default function ImageEditor({
   const interactionLocked = Boolean(groupPending || placement || busyAction || importingSource || pendingDraft || conflictOpen)
   const localSave = sessionSnap?.localSave
   const pendingSave = Boolean(sessionSnap?.pendingCount || sessionSnap?.pendingStrokes)
-  const unsafeToLeave = Boolean(groupPending || sessionSnap?.pendingStrokes || (localSave && !localSave.durable))
+  const trial = sessionSnap?.trial
+  const unsafeToLeave = Boolean(trial?.changed || groupPending || sessionSnap?.pendingStrokes || (localSave && !localSave.durable))
   const pendingSize = !activeState || (awaitingImage && !placement)
   const activeCanvas: ImageCanvas = placement?.first && activeState
     ? { ...activeState.canvas, width: placement.width, height: placement.height }
@@ -855,6 +856,7 @@ export default function ImageEditor({
   const activeCanvasRef = useRef<ImageCanvas>(activeCanvas)
   activeCanvasRef.current = activeCanvas
   const activeLayers = useMemo(() => activeState?.layers ?? [], [activeState])
+  const trialNeedsComposite = trial && activeLayers.find(l => l.id === trial.layerID)?.kind === 'adjustment'
   const isTrashed = Boolean(sessionSnap?.base?.trashed_at)
   const isReadOnly =
     pendingDraft || conflictOpen || isTrashed ||
@@ -889,9 +891,6 @@ export default function ImageEditor({
       setBasket(current => current?.choices === chosenMaterials ? { ...current, choices: remaining } : current)
     }
   }, [directory, chosenMaterials, sessionSnap?.documentID, documentID])
-  useImageComposer(composer, sessionRef, poolRef, sessionSnap, canvasID, nodeID, selectedIDs,
-    editingMask, sel.pending ? null : selection,
-    isReadOnly || interactionLocked || !!cropDraft || !!transformDraft, chosenMaterials)
 
   const showHistogram = !deviceLostInfo && !editingMask && !cropDraft && !transformDraft && gpuMode === 'webgpu' &&
     (activeLayer?.adjustment?.type === 'curves' || activeLayer?.adjustment?.type === 'levels')
@@ -925,7 +924,7 @@ export default function ImageEditor({
     sessionRef,
     poolRef,
     compositorRef,
-    blocked: isReadOnly || interactionLocked || pendingSize || sel.pending,
+    blocked: !!trial || isReadOnly || interactionLocked || pendingSize || sel.pending,
     setBusy: setBusyAction,
     error: setActionError,
   })
@@ -1281,13 +1280,17 @@ export default function ImageEditor({
       compositor.adoptImportedTile(id, tile)
     })
     compositor.releaseInactiveImports(live)
-  }, [activeState, activeManifests, gpuMode, sessionSnap?.pixelUsage.resident])
+  }, [activeState, activeManifests, gpuMode, sessionSnap?.pixelUsage.resident, trial])
 
   // A camera gesture must not rebuild the scene or invalidate the composite pyramid.
   useEffect(() => {
     const compositor = compositorRef.current
     if (compositor && activeState) {
-      const state = paintPreview?.state ?? activeState
+      const trialState = trial && !previewRevision && sessionRef.current?.brushState()
+      const matte = trialState && trial && (trial.view === 'light' || trial.view === 'dark') ? trial.view : undefined
+      const state = matte && trial && trialState
+        ? { ...trialState, layers: trialOnMatte(trialState.layers, new Set([trial.layerID])) }
+        : trialState || paintPreview?.state || activeState
       const scene = toCompositorScene(
         layerPreview && layerPreview.layer.id === selectedID
           ? { ...state, layers: state.layers.map(l => l.id === layerPreview.layer.id ? { ...l, ...layerPreview.patch } : l) }
@@ -1296,6 +1299,7 @@ export default function ImageEditor({
         sessionSnap?.revisionEpoch ?? 1,
         movePreview,
       )
+      if (matte) scene.inspection = matte
       scene.cropExtent = cropExtent
       if(maskPreview && maskPreview.layer.id === selectedID){
         const layer=scene.layers.find(l=>l.id===maskPreview.layer.id)
@@ -1331,7 +1335,7 @@ export default function ImageEditor({
       compositor.setTransformPreview(preview)
       compositor.scheduleRender()
     }
-  }, [activeState, activeManifests, gpuMode, sessionSnap?.revisionEpoch, movePreview,
+  }, [activeState, activeManifests, gpuMode, sessionSnap?.revisionEpoch, movePreview, trial, previewRevision,
     selectedID, placement, tool, transformDraft, cropExtent,maskPreview,paintPreview,layerPreview])
 
   // Only accepted changes can change the input. Keep a preview gesture off
@@ -2184,7 +2188,7 @@ export default function ImageEditor({
     if (draft.first) await savePlacement(draft, initial)
   }
 
-  const canPlace = Boolean(activeState && !isReadOnly && !interactionLocked && !review && !comparison &&
+  const canPlace = Boolean(!trial && activeState && !isReadOnly && !interactionLocked && !review && !comparison &&
     !paint.line && !paint.dialog && !repaintTarget && !cropDraft && !transformDraft && !newLayerOpen && !exportOpen && !settingsOpen)
   const canDrop = canPlace && !placeOpen
   const lastLibraryTick = useRef(libraryTick)
@@ -2454,6 +2458,10 @@ export default function ImageEditor({
   // Do not discard an in-progress gesture on an accidental tool shortcut.
   const selectTool = useCallback(
     (next: ImageToolID) => {
+      if (sessionRef.current?.snapshot().trial && !isBrushTool(next) && next !== 'eyedropper') {
+        setActionError('请先采用或放弃试画')
+        return
+      }
       if (sessionRef.current?.pendingStrokes && (sessionRef.current.drawing ||
         (!isBrushTool(next) && next !== 'eyedropper' && !isMarquee(next)))) {
         pendingTool.current = next
@@ -2747,13 +2755,13 @@ export default function ImageEditor({
   const brush = useBrush({
     tool, zoom: displayCamera.zoom, spacePressed, screenToDoc, selectTool,
     targetKey: JSON.stringify([account, documentID, selectedID, editingMask, activeCanvas.width, activeCanvas.height]),
-    blocked: isReadOnly || interactionLocked || pendingSize || sel.pending || !!deviceLostInfo || gpuMode !== 'webgpu',
+    blocked: trial?.view === 'original' || isReadOnly || interactionLocked || pendingSize || sel.pending || !!deviceLostInfo || gpuMode !== 'webgpu',
     colors: paint.settings,
     setColor: (target, color) => paint.change({ ...paint.settings, [target]: color }),
     error: setActionError,
     begin(mode, settings, point) {
       const controller = brushRef.current
-      const state = controller?.session.snapshot().projected
+      const state = controller?.session.brushState()
       if (!controller || !state) return false
       const layer = state.layers.find(l => l.id === selectedID) ?? null
       const reason = parameterTarget ? '请选中蒙版缩略图或像素图层再绘制'
@@ -2796,7 +2804,33 @@ export default function ImageEditor({
         editingMask, point, scope, size, signal)
     },
   })
+  useImageComposer(composer, sessionRef, poolRef, sessionSnap, canvasID, nodeID, selectedIDs,
+    editingMask, sel.pending ? null : selection,
+    isReadOnly || interactionLocked || !!cropDraft || !!transformDraft, chosenMaterials, brush)
+  const trialAction = (action: 'start' | 'accept' | 'discard' | 'original' | 'composite' | 'light' | 'dark' | 'undo' | 'redo') => {
+    const session = sessionRef.current
+    if (!session || session.drawing) return
+    if (action === 'discard' && session.pendingStrokes && !session.snapshot().trial?.failed) return
+    setActionError(null)
+    brush.clearAnchor()
+    const fail = (err: unknown) => setActionError(err instanceof Error ? err.message : '试画未能完成')
+    try {
+      if (action === 'start') session.startTrial(selectedID ?? '', editingMask)
+      else if (action === 'discard') session.discardTrial()
+      else if (action === 'accept') void session.acceptTrial().catch(fail)
+      else session.viewTrial(action)
+    } catch (err) { fail(err) }
+  }
+  const leaveEditor = () => {
+    if (trial) {
+      if (sessionRef.current?.pendingStrokes) return
+      if (trial.changed && !window.confirm('试画尚未采用，放弃试画并返回画布？')) return
+      trialAction('discard')
+    }
+    onClose()
+  }
   const stepHistory = (redo: boolean) => {
+    if (trial) return trialAction(redo ? 'redo' : 'undo')
     brush.clearAnchor()
     confirmedBake.current = null
     const session = sessionRef.current
@@ -2853,6 +2887,12 @@ export default function ImageEditor({
     )
       return
     if (brush.intercept(e)) return
+    if (trial && e.key === 'Escape' && !isEditableEventTarget(e.target)) {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.repeat) trialAction('discard')
+      return
+    }
     if (e.key === 'Escape' && paint.painting.current && !isEditableEventTarget(e.target)) {
       e.preventDefault()
       e.stopPropagation()
@@ -2965,6 +3005,8 @@ export default function ImageEditor({
       !(placement && !busyAction && action.startsWith('mode:'))
     )
       return
+    if (trial && writing && action !== 'edit:undo' && action !== 'edit:redo' &&
+      action !== 'paint:swap' && action !== 'paint:reset') return
     if ((cropDraft || transformDraft) && writing) return
     if (adjustmentHistory && e.target instanceof HTMLInputElement && e.target.type === 'number') e.target.blur()
     if (
@@ -3104,7 +3146,7 @@ export default function ImageEditor({
         if (!e.repeat && !isReadOnly) syncNow()
         break
       case 'doc:close':
-        if (!transformDraft && !cropDraft) onClose()
+        if (!transformDraft && !cropDraft) leaveEditor()
         break
       case 'mode:commit':
         if (transformDraft) void commitTransform()
@@ -5119,7 +5161,7 @@ export default function ImageEditor({
     Boolean(deviceLostInfo) ||
     previewRevision !== null
 
-  const reviewReady = !isReadOnly && !interactionLocked && !editing && !pendingSave && !localSave && !previewRevision &&
+  const reviewReady = !trial && !isReadOnly && !interactionLocked && !editing && !pendingSave && !localSave && !previewRevision &&
     !loadingRevision && !unsavedAdjustment && !movePreview && !layerPreview && !maskPreview &&
     !gesture && !sel.pending && saveStatus.kind === 'idle' && gpuMode === 'webgpu'
   useLayoutEffect(() => {
@@ -5232,7 +5274,7 @@ export default function ImageEditor({
             className="btn is-ghost"
             title="返回画布（Shift+W）"
             disabled={Boolean(placement || busyAction || editing)}
-            onClick={onClose}
+            onClick={leaveEditor}
           >
             <ArrowLeft size={14} />
             {!layout.compactHeader && <span>返回画布</span>}
@@ -5281,7 +5323,7 @@ export default function ImageEditor({
 
           <span
             className={`cc-image-save-pill ${
-              localSave?.error ? 'is-error' : placement || importingSource || saveStatus.kind === 'saving'
+              trial?.failed || localSave?.error ? 'is-error' : trial || placement || importingSource || saveStatus.kind === 'saving'
                 ? 'is-saving'
                 : saveStatus.kind === 'error'
                   ? 'is-error'
@@ -5290,9 +5332,9 @@ export default function ImageEditor({
                     : ''
             }`}
             role="status"
-            title={localSave?.progress || (localSave?.durable ? '已存本机' : undefined)}
+            title={trial ? '试画只在当前页保留，采用后才会保存' : localSave?.progress || (localSave?.durable ? '已存本机' : undefined)}
           >
-            {groupPending ? (groupPending === 'saving' ? '同步中…' : '待核对') : localStatus === '已存本机' && !placementStatus ? (
+            {trial ? (trial.failed ? '试画中断' : '试画未采用') : groupPending ? (groupPending === 'saving' ? '同步中…' : '待核对') : localStatus === '已存本机' && !placementStatus ? (
               <button type="button" className="cc-image-sync-now" onClick={syncNow}
                 title={mac ? '立即同步 (⌘S)' : '立即同步 (Ctrl+S)'} aria-label="已存本机，立即同步">已存本机</button>
             ) : placementStatus ?? localStatus ?? (saveStatus.kind === 'loading'
@@ -5311,9 +5353,9 @@ export default function ImageEditor({
           <button
             type="button"
             className="btn is-icon"
-            aria-label="撤销本人操作"
+            aria-label={trial ? "撤销试画" : "撤销本人操作"}
             title={shortcutLabel('撤销本人操作（Ctrl+Z）')}
-            disabled={(!sessionSnap?.canUndo && !sel.canUndo) || sel.pending || isReadOnly || interactionLocked || editing}
+            disabled={(trial ? !trial.canUndo || !!sessionSnap?.pendingStrokes : !sessionSnap?.canUndo && !sel.canUndo) || sel.pending || isReadOnly || interactionLocked || editing}
             onClick={() => stepHistory(false)}
           >
             <Undo2 size={14} />
@@ -5321,9 +5363,9 @@ export default function ImageEditor({
           <button
             type="button"
             className="btn is-icon"
-            aria-label="重做"
+            aria-label={trial ? "重做试画" : "重做"}
             title={shortcutLabel('重做（Ctrl+Shift+Z）')}
-            disabled={(!sessionSnap?.canRedo && !sel.canRedo) || sel.pending || isReadOnly || interactionLocked || editing}
+            disabled={(trial ? !trial.canRedo || !!sessionSnap?.pendingStrokes : !sessionSnap?.canRedo && !sel.canRedo) || sel.pending || isReadOnly || interactionLocked || editing}
             onClick={() => stepHistory(true)}
           >
             <Redo2 size={14} />
@@ -5386,7 +5428,7 @@ export default function ImageEditor({
           <button
             type="button"
             className={`btn is-ghost ${drawerKind === 'history' && layout.drawerWidth > 0 ? 'is-active' : ''}`}
-            disabled={interactionLocked || editing || pendingSave}
+            disabled={!!trial || interactionLocked || editing || pendingSave}
             aria-label="历史版本"
             title="历史版本"
             onClick={() => {
@@ -5455,7 +5497,30 @@ export default function ImageEditor({
 
       {/* ── 36px 动态工具选项栏 ─────────────────────────────────────────── */}
       <div className="cc-image-optionsbar" inert={Boolean(busyAction || importingSource)} role="toolbar" aria-label="工具选项栏">
-        {brush.enabled && <BrushOptions brush={brush} parameterTarget={parameterTarget} />}
+        {brush.enabled && !trial && tool !== 'eyedropper' && (
+          <button type="button" className="btn is-compact" title="在当前图层试画，采用前不写入原稿"
+            disabled={isReadOnly || interactionLocked || !activeLayer || parameterTarget || !!sessionSnap?.pendingStrokes}
+            onClick={() => trialAction('start')}>试画</button>
+        )}
+        {trial && <>
+          <span className="cc-image-tool-chip" title="只在本页保留，采用后可一次撤销">试画中</span>
+          {([['original', '原稿'], ['composite', '试画效果'], ['light', '浅底'], ['dark', '深底']] as const).map(([view, label]) =>
+            trialNeedsComposite && (view === 'light' || view === 'dark') ? null :
+              <button type="button" key={view} className="btn is-compact" aria-pressed={trial.view === view}
+                disabled={!!sessionSnap?.pendingStrokes} onClick={() => trialAction(view)}>{label}</button>)}
+          {trialNeedsComposite && <span className="cc-image-tool-chip">调整层蒙版请在合成中检查</span>}
+          <button type="button" className="btn btn-primary is-compact" aria-label="采用试画"
+            disabled={!trial.changed || isReadOnly || interactionLocked || !!sessionSnap?.pendingStrokes || trial.view === 'original'}
+            onClick={() => trialAction('accept')}>采用</button>
+          <button type="button" className="btn is-compact" aria-label="放弃试画" disabled={!!sessionSnap?.pendingStrokes && !trial.failed} onClick={() => trialAction('discard')}>放弃</button>
+          <span className="cc-image-sep" aria-hidden="true" />
+        </>}
+        {brush.enabled && <BrushOptions brush={brush} account={account} parameterTarget={parameterTarget}
+          share={composer && onToggleAgent ? () => {
+            setPanelOrder(order => promoteImagePanel(order, 'agent'))
+            composer.setState({ shareBrush: true })
+            if (!agentOpen || layout.agentParked) onToggleAgent(true)
+          } : undefined} />}
         {tool !== 'crop' && !brush.enabled && (
           <span className="cc-image-tool-chip">
             {tool==='gradient'?'渐变':tool==='ellipse'?'椭圆选框':IMAGE_TOOLS.find((t) => t.id === tool)?.label ?? '移动图层'}
@@ -5625,7 +5690,7 @@ export default function ImageEditor({
                   className={`cc-image-tool-btn ${active ? 'is-active' : ''}`}
                   aria-label={t.label}
                   aria-pressed={active}
-                  disabled={interactionLocked || (hasDraftChanges && !active) ||
+                  disabled={interactionLocked || (!!trial && !isBrushTool(t.id) && t.id !== 'eyedropper') || (hasDraftChanges && !active) ||
                     (isReadOnly && (isBrushTool(t.id) || t.id === 'eyedropper')) ||
                     (t.id === 'crop' && (pendingSize || isReadOnly)) ||
                     (t.id === 'transform' && (transformUnavailable || isReadOnly))}
@@ -6003,7 +6068,7 @@ export default function ImageEditor({
                   建议使用 Chrome / Edge（硬件加速开启）或 Safari 18+ 打开以获得完整编辑体验。
                 </p>
                 <div className="cc-image-empty-actions">
-                  <button type="button" className="btn btn-primary" onClick={onClose}>
+                  <button type="button" className="btn btn-primary" onClick={leaveEditor}>
                     返回画布
                   </button>
                 </div>
@@ -6163,7 +6228,7 @@ export default function ImageEditor({
                 preview={cropPreview} remove={deleteCroppedPixels}
                 onPreview={setCropPreview} onChange={changeCrop} />
             )}
-            readOnly={isReadOnly || !!paint.line || sel.pending}
+            readOnly={isReadOnly || !!trial || !!paint.line || sel.pending}
             onResizeDock={(w) => setDockWidthWant(w)}
             onCommitDockWidth={(w) => {
               setDockWidthWant(w)

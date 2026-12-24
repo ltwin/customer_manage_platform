@@ -247,13 +247,85 @@ func TestFineBrushCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.fineBrush = true
+	h.brush = creativeimagedoc.FineBrush
 	current, err := newRunCheckpoint(h)
 	if err != nil || current.registryDigest == legacy {
 		t.Fatal("missing new registry", err)
 	}
 	fine := current.registryDigest
-	previous := runtimeHandler{service: f.service, held: h.held, fineBrush: true}
+	studio := &runtimeHandler{service: f.service, held: h.held, brush: creativeimagedoc.StudioBrush}
+	snapshot, err := newRunCheckpoint(studio)
+	if err != nil || snapshot.registryDigest == fine || snapshot.registryDigest == legacy {
+		t.Fatal("studio registry not distinct", err)
+	}
+	for name, fields := range map[string][]string{
+		editImageDocTool: {"aspect", "angle_deg", "follow"},
+		paintImageTool:   {"path.cubic", "path.section", "path.at", "dynamics.colors", "1048576", "524288", "usage", "不能与 run_in_background=true 同用"},
+	} {
+		info, err := (&imageDocumentTool{name: name, h: studio}).Info(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defs, err := llmgateway.EinoToolDefinitions([]*schema.ToolInfo{info})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := string(defs[0].InputSchema)
+		for _, field := range fields {
+			if !strings.Contains(raw, field) {
+				t.Fatalf("missing %s in %s", field, name)
+			}
+		}
+		if strings.Contains(raw, "brush_features") {
+			t.Fatal("leaked page capabilities")
+		}
+	}
+	contour := &runtimeHandler{service: f.service, held: h.held, brush: creativeimagedoc.ContourBrush}
+	latest, err := newRunCheckpoint(contour)
+	if err != nil || latest.registryDigest == snapshot.registryDigest {
+		t.Fatal("missing contour registry", err)
+	}
+	info, err := (&imageDocumentTool{name: paintImageTool, h: contour}).Info(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	params, err := info.ToJSONSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(params)
+	for _, word := range []string{"path.chain", "hardness", "interpolation", "blur_px", "erase", "自动分批", "重合点避免除零"} {
+		if !strings.Contains(string(body), word) {
+			t.Fatal("missing contour field", word)
+		}
+	}
+	scheduled, err := registryDigest(&runtimeHandler{service: f.service, held: h.held, brush: creativeimagedoc.ContourBrush, contourSchema: contourScheduled})
+	if err != nil || scheduled == latest.registryDigest || latest.matchOlderRegistry(scheduled) != nil || contour.contourSchema != contourScheduled {
+		t.Fatal("scheduled registry not restored", err)
+	}
+	parked, err := (&imageDocumentTool{name: paintImageTool, h: contour}).Info(t.Context())
+	if err != nil || !strings.Contains(parked.Desc, "op:fill") {
+		t.Fatal("parked definition changed", err)
+	}
+	previousContour, err := registryDigest(&runtimeHandler{service: f.service, held: h.held, brush: creativeimagedoc.ContourBrush, contourSchema: contourOriginal})
+	if err != nil || previousContour == latest.registryDigest || latest.matchOlderRegistry(previousContour) != nil || contour.contourSchema != contourOriginal || contour.brush != creativeimagedoc.ContourBrush {
+		t.Fatal("pre-scheduling contour registry not restored", err)
+	}
+	if latest.matchOlderRegistry(snapshot.registryDigest) != nil || contour.brush != creativeimagedoc.StudioBrush {
+		t.Fatal("pre-contour registry not restored")
+	}
+	previousStudio, err := registryDigest(&runtimeHandler{service: f.service, held: h.held, brush: creativeimagedoc.StudioBrush, priorPaintLimits: true})
+	if err != nil || previousStudio == snapshot.registryDigest || snapshot.matchOlderRegistry(previousStudio) != nil || !studio.priorPaintLimits || studio.priorStudioHints {
+		t.Fatal("pre-capacity studio registry not restored", err)
+	}
+	oldStudio, err := registryDigest(&runtimeHandler{service: f.service, held: h.held, brush: creativeimagedoc.StudioBrush, priorStudioHints: true})
+	if err != nil || oldStudio == snapshot.registryDigest || snapshot.matchOlderRegistry(oldStudio) != nil || !studio.priorStudioHints || studio.brush != creativeimagedoc.StudioBrush {
+		t.Fatal("initial studio registry not restored", err)
+	}
+	if err = snapshot.matchOlderRegistry(fine); err != nil || studio.brush != creativeimagedoc.FineBrush || studio.originalFineHints {
+		t.Fatal("P0 registry drift", err)
+	}
+	previous := runtimeHandler{service: f.service, held: h.held, brush: creativeimagedoc.FineBrush}
 	previous.originalFineHints = true
 	oldFine, err := registryDigest(&previous)
 	if err != nil || oldFine == fine {
@@ -261,7 +333,7 @@ func TestFineBrushCheckpoint(t *testing.T) {
 	}
 	prior := &runtimeHandler{service: f.service, held: h.held}
 	restore, err := newRunCheckpoint(prior)
-	if err != nil || restore.matchOlderRegistry(oldFine) != nil || !prior.fineBrush || !prior.originalFineHints {
+	if err != nil || restore.matchOlderRegistry(oldFine) != nil || prior.brush != creativeimagedoc.FineBrush || !prior.originalFineHints {
 		t.Fatal("previous fine schema not restored", err)
 	}
 	for _, tc := range []struct {
@@ -289,7 +361,7 @@ func TestFineBrushCheckpoint(t *testing.T) {
 			t.Fatal("transport metadata exposed", raw)
 		}
 	}
-	if err := current.matchOlderRegistry(legacy); err != nil || h.fineBrush || h.preContinuity {
+	if err := current.matchOlderRegistry(legacy); err != nil || h.brush != creativeimagedoc.LegacyBrush || h.preContinuity {
 		t.Fatal("changed old registry", err)
 	}
 	if got, err := registryDigest(h); err != nil || got != legacy {
@@ -299,10 +371,31 @@ func TestFineBrushCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := paused.matchOlderRegistry(fine); err != nil || !h.fineBrush || h.preContinuity {
+	if err := paused.matchOlderRegistry(fine); err != nil || h.brush != creativeimagedoc.FineBrush || h.preContinuity {
 		t.Fatal("lost in-flight registry", err)
 	}
 	if got, err := registryDigest(h); err != nil || got != fine {
 		t.Fatal("new digest", got, err)
+	}
+}
+
+func TestBrushOpenTool(t *testing.T) {
+	h := &runtimeHandler{brush: creativeimagedoc.ContourBrush}
+	info, err := (&imageDocumentTool{name: paintImageTool, h: h}).Info(t.Context())
+	checkLive(t, err)
+	defs, err := llmgateway.EinoToolDefinitions([]*schema.ToolInfo{info})
+	checkLive(t, err)
+	raw := string(defs[0].InputSchema)
+	text := info.Desc + " " + raw
+	t.Logf("schema bytes=%d", len(text))
+	for _, bad := range []string{"op:fill", "params_schema"} {
+		if strings.Contains(text, bad) {
+			t.Errorf("unexpected current instruction %q", bad)
+		}
+	}
+	for _, want := range []string{"export default", "parameters", "seed", "random()", "linear_dodge", "path.chain", "dynamics", "pressure_size", "pressure_opacity", "min_width_px", "start_px", "end_px", "width_px", "radius", "65536", "524288", "1048576", "4096", "anchors", "normalized", "trial", "blur_px", "opacity", "color", "follow", "usage", "run_in_background"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %s", want)
+		}
 	}
 }

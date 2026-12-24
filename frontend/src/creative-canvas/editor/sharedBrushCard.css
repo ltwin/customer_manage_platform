@@ -1,0 +1,56 @@
+.cc-brush-share {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--s2);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+.cc-brush-share .cc-share-top,
+.cc-brush-share .cc-share-pages,
+.cc-brush-share .cc-share-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.cc-brush-share .cc-share-top,
+.cc-brush-share p,
+.cc-brush-share details {
+  color: var(--fg-2);
+}
+.cc-brush-share .cc-share-pages {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  gap: 3px;
+}
+.cc-brush-share .cc-share-pages .btn { width: 24px; height: 24px; }
+.cc-brush-share > strong { display: block; font-size: 14px; font-weight: 550; margin-top: 3px; }
+.cc-brush-share .cc-brush-preview { width: 100%; margin: 7px 0; border-radius: 5px; background: var(--s0); }
+.cc-brush-share summary { cursor: pointer; }
+.cc-brush-share .cc-share-values {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.cc-share-values > span { white-space: nowrap; }
+.cc-brush-share summary:hover { color: var(--fg); }
+.cc-brush-share p { margin: 3px 0 0; }
+.cc-brush-share .cc-share-actions { margin-top: 9px; flex-wrap: wrap; }
+.cc-brush-share .cc-share-actions .btn { gap: 5px; flex: 1 0 auto; min-height: 28px; justify-content: center; }
+.cc-brush-share .cc-share-actions i {
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--line-3);
+  border-radius: 50%;
+}
+.cc-brush-share [role='status'] { margin-top: 7px; }
+@container (max-width: 230px) {
+  .cc-brush-share .cc-share-actions .btn:nth-child(3) { flex-basis: 100%; }
+}

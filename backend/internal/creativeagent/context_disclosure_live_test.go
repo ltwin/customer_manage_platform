@@ -29,6 +29,8 @@ import (
 type disclosureTrialTransport struct {
 	base    http.RoundTripper
 	sent    atomic.Int32
+	limited atomic.Bool
+	observe func([]byte, int32)
 	preview []byte
 	limit   int32
 	trace   *disclosureTrace
@@ -49,26 +51,46 @@ func (g *disclosureTrialTransport) RoundTrip(r *http.Request) (*http.Response, e
 		return nil, err
 	}
 	images := bytes.Count(raw, g.preview)
-	reviews := 0
+	reviews, previous, crops := 0, 0, 0
 	if e := g.editor; e != nil {
 		if e.stopped != nil || !e.browser {
 			return nil, errors.New("unverified trial renderer")
 		}
+		if prev := e.previous; prev != nil && prev.x == e.x && prev.browser && prev.stopped == nil && len(prev.url) > 0 {
+			previous = bytes.Count(raw, prev.url)
+		}
 		if len(e.url) > 0 {
 			reviews = bytes.Count(raw, e.url)
 		}
+		seen := make(map[string]bool)
+		for _, png := range e.crops {
+			url := "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
+			if !seen[url] && url != string(g.preview) && url != string(e.url) && (e.previous == nil || url != string(e.previous.url)) {
+				seen[url] = true
+				crops += bytes.Count(raw, []byte(url))
+			}
+		}
 	}
-	if stringArgument(string(raw), "model") != liveImageModel || bytes.Count(raw, []byte("data:image/")) != images+reviews {
+	if stringArgument(string(raw), "model") != liveImageModel || bytes.Count(raw, []byte("data:image/")) != images+reviews+previous+crops {
 		return nil, errors.New("unexpected model or media")
 	}
 	if n := g.sent.Load(); n >= g.limit || !g.sent.CompareAndSwap(n, n+1) {
 		return nil, errors.New("disclosure trial request cap")
 	}
+	if previous > 0 {
+		g.editor.previousSent = true
+	}
 	if reviews > 0 {
 		g.editor.sent = true
 	}
+	if g.observe != nil {
+		g.observe(raw, g.sent.Load())
+	}
 	if g.trace != nil {
-		g.trace.outbound(raw, g.sent.Load(), images, reviews)
+		g.trace.outbound(raw, g.sent.Load(), images, reviews+previous)
+		if crops > 0 {
+			g.trace.record(map[string]any{"event": "crop_delivery", "request": g.sent.Load(), "count": crops})
+		}
 	}
 	return g.base.RoundTrip(r)
 }
@@ -82,6 +104,7 @@ type disclosureMeter struct {
 func (m disclosureMeter) Invoke(ctx context.Context, request llmgateway.ProviderRequest) (llmgateway.Result, error) {
 	start := time.Now()
 	if m.guard.sent.Load() >= m.guard.limit {
+		m.guard.limited.Store(true)
 		m.guard.trace.record(map[string]any{"event": "local_limit", "sent": m.guard.sent.Load()})
 		return llmgateway.Result{}, errors.New("local trial cap reached before network")
 	}

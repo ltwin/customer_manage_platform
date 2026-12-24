@@ -70,6 +70,15 @@ try {
   edit('neutral', {op:'add_layers',layers:[next],neutral:['neutral']},
     {op:'brush',id:'neutral',points:[{x:511,y:32}],settings:{size:12}})
   addEditCases(add, layer)
+  // The shifted photo in revision 3 leaves transparent pixels at the top
+  // left. Keep their positions, even when the last (or sole) point misses.
+  const pick = { op:'sample', id:'photo', x:639.5, y:63.5 }
+  const miss = { ...pick, x:0, y:0 }
+  for (const operations of [[miss],[miss,pick,miss]]) {
+    add('palette-empty-'+operations.length,'edit_image_doc',
+      { history:[], samples_only:true, sample_count:operations.length, operations })
+    jobs.at(-1).revision='3'
+  }
   edit('merge', { op:'merge', ids:['photo','other'], output_id:'merged' })
   edit('mask', select, { op:'mask', id:'other', from_selection:true })
   edit('apply', {op:'apply_mask', id:'photo'})
@@ -120,6 +129,36 @@ try {
   const fineAnchored = { ...fine, layout:{coordinate_space:'normalized',anchors:[],
     reference_rect:{x:64,y:0,width:512,height:64}},
     code:moduleCode([{...fullWidth,points:[[.0625,.5],[.9375,.5,0]]}]) }
+  // Synthetic P1 source: two bands exchange front/back at the two
+  // intersections. The older source computes its own identical points.
+  const studioFeatures = ['fine-v1','studio-v1']
+  const ribbons = (custom) => `export default ({path,params})=>{
+    const curve=(p)=>${custom ? `Array.from({length:65},(_,i)=>{
+      const t=i/64, u=1-t
+      return [0,1].map(k=>p[0][k]*u**3+3*p[1][k]*t*u*u+3*p[2][k]*u*t*t+p[3][k]*t**3)
+    })` : 'path.cubic(p,64)'}
+    const y=.5+params.gain*.375
+    const a=curve([[.125,.75],[.25,1-y],[.75,1-y],[.9375,.75]])
+    const b=curve([[.125,.25],[.25,y],[.75,y],[.9375,.25]])
+    const band=(points,color)=>({op:'stroke',brush:'hard',opacity:1,width_px:10,color,points,
+      dynamics:{width:[[0,6],[.4,10],[.56,2],[.8,10],[1,4]]}})
+    return [band(a,0xad649a),band(b,0x8edcec),
+      {...band(a.slice(32),0xad649a),dynamics:{start_px:22,end_px:24}}]
+  }`
+  const folded = {...fineAnchored,brush_features:studioFeatures,code:ribbons(false)}
+  add('curve-raw','paint_image',{...fineAnchored,code:ribbons(true)})
+  add('curve-fold','paint_image',folded)
+  const hairline = {...fullWidth,width_px:1,dynamics:{end_px:18}}
+  const subpath = {...fineAnchored,brush_features:studioFeatures, code:`export default ({path})=>[{
+    ...${JSON.stringify(hairline)},points:path.section([[0,.5],[1,.5]],.25,.9375,2,3)
+  }]`}
+  add('curve-clip','paint_image',subpath)
+  add('curve-clip-ref','paint_image',{...fine,code:moduleCode([{...hairline,points:[[192,35],[368,35],[544,35]]}])})
+  // At layer offset (16,5), the exact same document pixels have local
+  // coordinates (176,30) to (528,30). The two local tile grids must agree.
+  add('curve-shift','paint_image',subpath)
+  jobs.at(-1).revision='3'
+  add('curve-shift-ref','paint_image',{...fine,code:moduleCode([{...hairline,points:[[176,30],[352,30],[528,30]]}])})
   const fineMask = { ...fine, layer_id:undefined, code:moduleCode({layers:[{
     key:'fine',name:'试笔',blend:'normal',opacity:1,ops:[fullWidth],
     mask:{default:0,ops:[{...fullWidth,brush:'soft'}, {...fullWidth,color:0x666666,opacity:.45}]},
@@ -128,6 +167,64 @@ try {
   const fineBrush = { op:'brush',id:'photo',color:'#ffffff',settings:{size:40,
     preset:{id:'round-hard',version:2},pressureSize:true,pressureOpacity:false},
     samples:[{x:96,y:32},{x:544,y:32,pressure:0}] }
+  const nib = {aspect:.22,angle_deg:61,follow:true}
+  const ink = { ...fullWidth, ...nib, points:[[240,23],[417,38],[523,18],[556,39]],width_px:24,
+    dynamics:{end_px:36} }
+  const outline = {op:'brush',id:'photo',settings:{...fineBrush.settings,...nib,size:24,pressureSize:false},
+    points:ink.points.map(([x,y])=>({x,y})),color:'#ffffff',dynamics:ink.dynamics}
+  const studioEdit = (id,operations,history=[]) => add(id,'edit_image_doc',{operations,history,brush_features:studioFeatures})
+  const studioPaint = (id,output) => add(id,'paint_image',{...fine,brush_features:studioFeatures,code:moduleCode(output)})
+  // A different brief. No skill, prior tool context or task-specific renderer.
+  const liner = [[65,42],[109,31],[157,24],[193,22],[229,25],[264,35],[298,19]]
+  const nibStroke = { ...outline, settings:{...outline.settings,aspect:1,size:8}, color:'#441833',
+    points:liner.map(([x,y])=>({x,y})),dynamics:{width:[[0,0],[.32,4],[.79,8],[1,0]]} }
+  studioEdit('liner',[nibStroke])
+  studioPaint('liner-program',[{...ink,aspect:1,width_px:8,color:0x441833,points:liner,dynamics:nibStroke.dynamics}])
+  add('plume','paint_image',{...fine,brush_features:studioFeatures,code:`export default ({path})=>{
+    const stem=path.cubic([[36,32],[202,39],[364,19],[608,32]],48)
+    const line=(points,size,color)=>({op:'stroke',brush:'hard',points,width_px:size,color,opacity:.96,
+      dynamics:{width:[[0,size*.18],[.25,size],[1,0]]}})
+    const ops=[line(stem,5,0xffda80)]
+    for(let i=0;i<24;i++) {
+      const t=.06+i*.033
+      const [x,y]=path.at(stem,t).point
+      for(const d of [-1,1]){
+        if(i===10&&d===1)continue
+        const h=d*(8+12*Math.sin(t*3.14))
+        ops.push(line(path.cubic([[x,y],[x+12,y+h*.6],[x+36,y+h],[x+54,y+h*.92]],12),
+          d<0?2:3,d<0?0x3cb6c0:0x1b6571))
+      }
+    }
+    return ops
+  }`})
+  // The same pen in 400 shades across four calls used to yield 64 entries.
+  // Keep every stroke and check actual pixels without returning any palette.
+  for (let batch=0;batch<4;batch++) {
+    add('shades-'+batch,'paint_image',{...fine,brush_features:studioFeatures,
+      code:`export default () => {
+        const ops=[]
+        for (let k=0;k<100;k++) ops.push({op:'stroke',brush:'hard',width_px:24,opacity:1,
+          color:0x5c8600+${batch}*256+k,points:[[12+k*6,16],[12+k*6,48]]})
+        return ops
+      }`})
+  }
+  studioEdit('flat-direct',[outline])
+  studioEdit('flat-context',[{...outline,settings:undefined}],[{op:'set_context',tool:'brush',brush:outline.settings}])
+  studioPaint('flat-program',[ink])
+  const colored = {...ink,dynamics:{...ink.dynamics,colors:[[0,0xff2200],[.7,0x22cc99],[1,0x2211ff]]}}
+  studioPaint('flat-color',[colored])
+  const veil = {...ink,dynamics:{colors:[[0,0x444444],[1,0xeeeeee]]}}
+  const flatMask = {...fine,layer_id:undefined,brush_features:studioFeatures,
+    code:moduleCode({layers:[{key:'fine',name:'转折',blend:'normal',opacity:1,ops:[colored],
+      mask:{default:0,ops:[veil]}}]})}
+  add('flat-mask','paint_image',flatMask)
+  add('flat-limited','paint_image',{...fine,brush_features:studioFeatures,selection:paint.selection,
+    code:moduleCode([ink])})
+  add('flat-direct-limited','edit_image_doc',{operations:[outline],history:[],brush_features:studioFeatures,
+    selection:{...paint.selection,input_id:'input'}})
+  studioPaint('flat-color-bad',{layers:[{key:'t',name:'新',opacity:1,blend:'normal',ops:[ink],
+    mask:{default:0,ops:[colored]}}]})
+  studioEdit('flat-direct-bad',[{...outline,settings:{...outline.settings,aspect:0}}])
   const erase = { op:'erase',id:'photo',settings:{size:8},points:[{x:96,y:32}] }
   const fineEdit = (id,operations,selection) => add(id,'edit_image_doc',{operations,brush_features,history:[],selection,
     ...(operations.length>1 && {stroke_groups:[{first:0,last:operations.length-1}]})})
@@ -166,6 +263,8 @@ try {
     op:'stroke',brush:'hard',color:i%2?0xffffff:0x334455,opacity:.4,width_px:1,
     points:[[96,3.5+i%57],[544,3.5+i%57]]}))` }
   add('dense','paint_image',dense)
+  add('studio-count','paint_image',{...fine,brush_features:studioFeatures,
+    code:"export default ()=>Array(4097).fill({op:'fill',opacity:1,color:0})"})
   add('fine-repaint','edit_image_doc',{brush_features,repaint:{id:'photo',face:'image',mode:'single',params:{gain:1},
     targets:[{id:'photo',face:'image'}]}})
   add('no-output','paint_image',{ ...glow,code:glow.code.replace("color:0xfeab18,opacity:1","color:0xfeab18,opacity:0") })
@@ -175,6 +274,19 @@ try {
   add('zoom','inspect_image',{...target, view:'composite', width:80,height:60,rect:{x:500,y:5,width:40,height:30}})
   add('marked','inspect_image',{...target, view:'layer', layer_id:'photo', grid:true,measure:true, width:400,height:300,rect:{x:500,y:5,width:40,height:30}})
   add('ruler','inspect_image',{...target, view:'mask', layer_id:'photo', grid:true,measure:true, width:400,height:300,rect:{x:500,y:5,width:40,height:30}})
+  // Erase the lower face entirely. Its old pixels must not show through the trial.
+  for(const backdrop of ['composite','light','dark']) add('trial-'+backdrop,'inspect_image',{
+    ...target,view:'composite',trial_id:'trial_erase',backdrop,brush_features:studioFeatures,
+    trial_layers:[{...layer,mask:undefined,manifest_root_id:undefined,pixel_bounds:{x:0,y:0,width:0,height:0}}],
+    rect:{x:500,y:5,width:40,height:30}})
+  const group={...layer,id:'folder',kind:'group',manifest_root_id:undefined,pixel_bounds:{x:0,y:0,width:0,height:0},
+    blend_mode:'pass_through',parent_id:null,mask:layer.mask}
+  for(const backdrop of ['light','dark']) for(const id of ['group','dissolve']) {
+    add('trial-'+id+'-'+backdrop,'inspect_image',{...target,view:'composite',trial_id:'trial_'+id,
+      backdrop,brush_features:studioFeatures,
+      trial_layers:id==='group'?[group]:[{...layer,blend_mode:'dissolve'}],
+      rect:{x:500,y:5,width:40,height:30}})
+  }
   add('webp','export_image',{...target,format:'webp',width:640,height:64,quality:92,mode:'new_node'})
   add('export','export_image',{...target,format:'jpeg',width:640,height:64,quality:92,matte_color:'#ffffff',mode:'new_node'})
   add('fallback','export_image',{...target,format:'webp',width:640,height:64,quality:91,mode:'new_node'})
@@ -209,12 +321,18 @@ try {
     if (path.endsWith('/paint-source')) {
       const q = new URL(req.url()).searchParams
       if (q.get('revision')!=='4' || q.get('layer_id')!=='photo' || q.get('face')!=='image') errors.push('wrong source')
-      if(q.get('brush_features')!=='fine-v1') errors.push('missing repaint capability')
+      if(q.get('brush_features')!=='fine-v1,studio-v1,contour-v1') errors.push('missing repaint capability')
       const source = current === 'fine-repaint' ? fine : paint
       return send({...source,face:'image',output_key:'default',output_group_id:'one',clean:true,
         canvas:image.canvas,coverage_root_id:source.selection?.manifest_root_id,base:{x:0,y:0,manifest_root_id:'m',pixel_bounds:bounds}})
     }
     if (path.endsWith('/documents/doc')) return send(doc)
+    if (path.endsWith('/revisions/3')) return send({revision:'3',view:{image:{...image,
+      layers:[{...layer,offset_x:16,offset_y:5},image.layers[1]]}}})
+    if (path.endsWith('/revisions/4') && current?.startsWith('trial-group-')) {
+      return send({revision:'4',view:{image:{...image,layers:[{...group,mask:undefined},
+        {...layer,parent_id:'folder',mask:undefined},{...image.layers[1],opacity:1}]}}})
+    }
     if (path.endsWith('/revisions/4')) return send({revision:'4',view:{image}})
     if (path.endsWith('/image-manifests/batch-get')) return send({manifests})
     if (path.endsWith('/image-tiles/read-tickets')) return send({items:Object.keys(wires).map(tile_id=>({
@@ -224,7 +342,7 @@ try {
     if (path.endsWith('/image-jobs/claim')) {
       if (req.postDataJSON().scope !== 'account' || 'canvas_id' in req.postDataJSON()) errors.push('claim scoped to the current canvas')
       if (idle) return send({job:null})
-      if (req.postDataJSON().brush_features?.join() !== 'fine-v1') errors.push('missing brush feature')
+      if (req.postDataJSON().brush_features?.join() !== 'fine-v1,studio-v1,contour-v1') errors.push('missing brush feature')
       if (!req.postDataJSON().positioning) errors.push('missing positioning support')
       if (!['refresh_preview','paint_image'].every(k=>req.postDataJSON().kinds.includes(k))) errors.push('missing paint')
       claims++
@@ -235,7 +353,7 @@ try {
     if (path.endsWith('/lease')) return send({lease_until:'2030-01-01T00:01:00Z'})
     if (path.includes('/image-jobs/') && path.endsWith('/complete')) {
       const body = req.postDataJSON()
-      if (body.error && !['no-output','bad-tip','fine-bad-last','fine-no-path','fine-bad-mask'].includes(current)) errors.push([current,body.error])
+      if (body.error && !['palette-mixed-empty','studio-count','flat-direct-bad','flat-color-bad','no-output','bad-tip','fine-bad-last','fine-no-path','fine-bad-mask'].includes(current)) errors.push([current,body.error])
       replies[current] = body
       return send({id:current,state:body.error?'failed':'succeeded',result:{}})
     }
@@ -302,6 +420,8 @@ try {
   assert.deepEqual(errors,[])
   assert.deepEqual(Object.keys(replies),expected)
   assert.equal(replies.sample.result.sample,'#204080')
+  assert.deepEqual(replies['palette-empty-1'].result,{operations:[],sample_colors:[null]})
+  assert.deepEqual(replies['palette-empty-3'].result,{operations:[],sample_colors:[null,'#204080',null]})
   assert.deepEqual(replies.selection.result.selection,{empty:false,bounds:select.rect,centroid:{x:517.5,y:28.5}})
   assert.equal(replies.rotate.result.transform_source.manifest_root_id,'m')
   assert.ok(replies.rotate.result.mask.manifest_root_id)
@@ -331,7 +451,37 @@ try {
     assert.ok(!candidates.some(c=>c.id===id))
   }
   assert.equal(replies['fine-bad-mask'].error.code,'paint_pressure')
+  assert.deepEqual(replies['studio-count'].error.usage,{used:4097,limit:4096})
+  assert.equal(replies['studio-count'].error.code,'paint_operations')
+  assert.equal(replies['studio-count'].error.field,'ops[4096]')
+  assert.ok(!candidates.some(c=>c.id==='studio-count'))
   assert.equal(replies['fine-group'].result.operations.length,1)
+  for (const [id,ref] of [['curve-fold','curve-raw'],['curve-clip','curve-clip-ref'],['curve-shift','curve-shift-ref']]) {
+    assert.equal(hashFor(id).length,2,id)
+    assert.deepEqual(hashFor(id),hashFor(ref),id)
+  }
+  assert.notDeepEqual(hashFor('curve-shift'),hashFor('curve-clip'))
+  assert.ok(hashFor('liner').length>0)
+  assert.deepEqual(hashFor('liner'),hashFor('liner-program'))
+  assert.equal(hashFor('plume').length,2)
+  for (const [id,reply] of Object.entries(replies)) {
+    for (const field of ['brush_hints','brush_partial','shared_brushes']) {
+      assert.ok(!(field in reply) && !(field in (reply.result ?? {})),id + ' emitted ' + field)
+    }
+  }
+  const shades = [0,1,2,3].map(i=>hashFor('shades-'+i))
+  assert.ok(shades.every(files=>files.length===2))
+  assert.equal(new Set(shades.map(h=>JSON.stringify(h))).size,4)
+  assert.equal(hashFor('flat-direct').length,2)
+  assert.deepEqual(hashFor('flat-program'),hashFor('flat-direct'))
+  assert.deepEqual(hashFor('flat-context'),hashFor('flat-direct'))
+  assert.notDeepEqual(hashFor('flat-color'),hashFor('flat-program'))
+  assert.equal(hashFor('flat-limited').length,2)
+  assert.notDeepEqual(hashFor('flat-limited'),hashFor('flat-program'))
+  assert.deepEqual(hashFor('flat-limited'),hashFor('flat-direct-limited'))
+  assert.equal(replies['flat-color-bad'].error.field,'layers[0].mask.ops[0].dynamics.colors[0]')
+  assert.equal(replies['flat-direct-bad'].error.field,'operations[0].settings.aspect')
+  assert.ok(!candidates.some(c=>['flat-color-bad','flat-direct-bad'].includes(c.id)))
   assert.equal(hashFor('fine').length,2)
   assert.equal(hashFor('dense').length,2)
   assert.deepEqual(hashFor('fine-anchored'),hashFor('fine'))
@@ -364,7 +514,7 @@ try {
     assert.deepEqual(actual,expected,id+' bytes')
   }
   const beforePreview = candidates.length
-  const redraw = await page.evaluate(async ({paint,glow,image,anchored,manifests,dense,fineMixed,fineAnchored,fineMask})=>{
+  const redraw = await page.evaluate(async ({paint,glow,image,anchored,manifests,dense,fineMixed,fineAnchored,fineMask,folded,flatMask})=>{
     const {repaint,renderRepaintPreview}=await import('/src/creative-image/host/repaint.ts')
     const {openImageDocument}=await import('/src/creative-image/session.ts')
     const {ImageCompositor}=await import('/src/creative-image/engine/compositor.ts')
@@ -443,12 +593,22 @@ try {
         output_group_id:'anchored',clean:true,canvas:image.canvas,base}],1,'single')
       const replay = source => run([{...single,...source,coverage_root_id:undefined}],1,'single')
       const fineAgain = await replay(fineAnchored)
+      const foldSource = {...single,...folded,coverage_root_id:undefined}
+      const alteredFold = await run([foldSource],.4,'single')
+      const restoredFold = await replay({...folded,brush_features:['studio-v1','fine-v1']})
       const masked = {...fineMask,layer_id:'photo',output_group_id:'masked',output_key:'fine',
         outputs:[{key:'fine',layer_id:'photo',mask:true}],canvas:image.canvas,clean:true}
       const finePair = [{...masked,face:'image',base},{...masked,face:'mask',base:{...base,default:0}}]
       const maskedAgain = await run(finePair,1,'group')
+      const flatPair = finePair.map(face=>({...face,code:flatMask.code,brush_features:flatMask.brush_features}))
+      const flatAgain = await run(flatPair,1,'group')
+      const mixedGroup = [flatPair[0],{...flatPair[1],brush_features:['fine-v1']}]
+      let mixedAccepted = false
+      try { await run(mixedGroup,1,'group'); mixedAccepted = true } catch { /* incompatible definitions */ }
+      if(mixedAccepted)throw Error('mixed group definitions')
       const {drawingInput}=await import('/src/creative-image/host/codePainting.ts')
       for (const patch of [{version:4},{brush_features:[]},{brush_features:['unsupported']},
+        {brush_features:['studio-v1']},{brush_features:['fine-v1','fine-v1']},
         {brush_features:undefined},{brushes:paint.brushes},{layout:null}]) {
         let rejected = false
         try { drawingInput({...fineAnchored,...patch},image.canvas) } catch { rejected = true }
@@ -490,12 +650,16 @@ try {
       pair[1].clean=false
       let protectedMask=false
       try { await run(pair,1,'group') } catch { protectedMask=true }
-      return {fineAgain,maskedAgain,sequential,anchoredAgain,changed,restored,layers,protectedMask,copy:await run(pair,1,'copy')}
+      return {flatAgain,alteredFold,restoredFold,fineAgain,maskedAgain,sequential,anchoredAgain,changed,restored,layers,protectedMask,copy:await run(pair,1,'copy')}
     } finally {gpu.dispose();releaseSharedImageGpuDevice(shared)}
-  },{paint,glow,image,anchored,manifests,dense,fineMixed,fineAnchored,fineMask})
+  },{paint,glow,image,anchored,manifests,dense,fineMixed,fineAnchored,fineMask,folded,flatMask})
   const published = id=>candidates.filter(c=>c.id===id).map(c=>c.put.map(t=>t.tile_id))
+  assert.notDeepEqual(redraw.alteredFold.hashes,published('curve-fold'))
+  assert.deepEqual(redraw.restoredFold.hashes,published('curve-fold'))
   assert.deepEqual(redraw.fineAgain.hashes,published('fine'))
   assert.deepEqual(redraw.maskedAgain.hashes,published('fine-mask'))
+  assert.equal(published('flat-mask').length,2)
+  assert.deepEqual(redraw.flatAgain.hashes,published('flat-mask'))
   assert.deepEqual(redraw.sequential,[published('dense'),published('fine-mixed'),published('fine-mask')])
   assert.deepEqual(published('repaint'),published('paint'))
   assert.deepEqual(Object.keys(replies.repaint.result.faces[0]).sort(),['face','id','manifest_root_id','pixel_bounds'])
@@ -514,7 +678,16 @@ try {
   assert.equal(decodeAndVerifyPng(new Uint8Array(preview[0].bytes)).width,640)
   assert.deepEqual(Object.keys(replies.cipreview_local.result),['upload_id'])
   const inspected = uploads.filter(u=>u.target.image_export?.job_kind==='inspect_image')
-  assert.equal(inspected.length,6)
+  assert.equal(inspected.length,13)
+  const trial=inspected.slice(6).map(u=>decodeAndVerifyPng(new Uint8Array(u.bytes)).rgba)
+  assert.ok(trial[0].every((v,i)=>Math.abs(v-[32,64,128,128][i%4])<=1))
+  for(const [i,base] of [[1,240],[2,20]]) assert.ok(trial[i].every((v,k)=>v===(k%4===3?255:base)))
+  for(const [i,base] of [[3,240],[5,20]]) {
+    // Both silhouettes have a uniform mask at 127. The unrelated opaque
+    // sibling and dissolve's per-pixel threshold must not reach the matte.
+    for(const k of [i,i+1]) assert.ok(trial[k].every((v,j)=>Math.abs(v-(j%4===3?255:
+      ([32,64,128][j%4]*127+base*128)/255))<=1),'isolated trial '+k)
+  }
   for (const id of ['marked','ruler']) {
     assert.deepEqual(replies[id].result.measurement,{empty:false,bounds:{x:500,y:5,width:40,height:30},centroid:{x:520,y:20}})
   }
@@ -582,7 +755,7 @@ try {
   })
   assert.ok(lost.calls>=5 && lost.aborted,JSON.stringify(lost))
   assert.equal(Object.keys(replies).length,expected.length)
-  assert.equal(uploads.length,10)
+  assert.equal(uploads.length,17)
   assert.deepEqual(errors,[])
   console.log('空闲无引擎请求、场景故障隔离、关窗预览、手绘让行与设备丢失释放通过',lost)
   console.log('WebGPU online jobs:',expected.length,'completed,',candidates.length,'candidate manifests,',uploads.length,'media uploads')

@@ -75,6 +75,19 @@ export async function deliver(r: Render, kind: 'inspect_image' | 'export_image')
     check(r.session.manifests.get(root)?.pixel_format === 'r8')
     raw = selectionOverlay(raw, maskReader(r, root, 0, 0, 0, area, width, height))
   }
+  if (inspecting && p.trial_id && (p.backdrop === 'light' || p.backdrop === 'dark')) {
+    const original = raw
+    const matte = p.backdrop === 'light' ? 240 : 20
+    raw = async (top, rows) => {
+      const pixels = await original(top, rows)
+      for (let i = 0; i < pixels.length; i += 4) {
+        const a = pixels[i + 3]! / 255
+        for (let k = i; k < i + 3; k++) pixels[k] = Math.round(pixels[k]! * a + matte * (1 - a))
+        pixels[i + 3] = 255
+      }
+      return pixels
+    }
+  }
   const readBand = inspecting && p.grid === true ? gridReader(raw, width, height) : raw
   const encode = (format: ExportFormat) => runStripedExport(gpu, {
     scene, outputWidth: width, outputHeight: height, format, readBand, signal,

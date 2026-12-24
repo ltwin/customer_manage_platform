@@ -91,6 +91,8 @@ func (s agentScope) start(units []string) int64 {
 }
 
 type AgentEdit struct {
+	Trial            bool                 `json:"trial,omitempty"`
+	TrialDecisions   bool                 `json:"-"`
 	LimitToSelection bool                 `json:"limit_to_selection,omitempty"`
 	Library          bool                 `json:"-"`
 	DocumentID       string               `json:"document_id"`
@@ -99,6 +101,9 @@ type AgentEdit struct {
 	ResolutionID     string               `json:"-"`
 }
 type AgentEditResult struct {
+	TrialID       string             `json:"trial_id,omitempty"`
+	Discarded     bool               `json:"discarded,omitempty"`
+	Layer         string             `json:"layer_id,omitempty"`
 	EntryIDs      []string           `json:"entry_ids,omitempty"`
 	EntryCount    int                `json:"entry_count,omitempty"`
 	Authorization *MergeConfirmation `json:"authorization,omitempty"`
@@ -120,7 +125,7 @@ type AgentEditResult struct {
 
 func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, in AgentEdit) (AgentEditResult, error) {
 	out := AgentEditResult{DocumentID: s.DocumentID}
-	if s.DocumentID != in.DocumentID || in.Revision < 1 {
+	if s.DocumentID != in.DocumentID || in.Revision < 1 || in.Trial {
 		return out, creativeops.ErrValidation
 	}
 	op := singleOperation(in)
@@ -136,6 +141,11 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, in A
 			return out, err
 		}
 	}
+	// Sampling needs the page's pixels and normal read scope, but does not
+	// consume an editing grant or resolve a pending write conflict.
+	if in.ResolutionID == "" && !in.LimitToSelection && samplesOnly(in.Operations) {
+		return out, ErrAgentPageRequired
+	}
 	cur, err := lockRun(ctx, tx, s.DocumentID, s.RunID)
 	if err != nil {
 		return out, err
@@ -149,6 +159,12 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, in A
 	}
 	if err = RejectConflictBypassInTx(ctx, tx, s); err != nil {
 		return out, err
+	}
+	if op == "apply_trial" || op == "discard_trial" {
+		if (!in.TrialDecisions && in.ResolutionID == "") || in.LimitToSelection {
+			return out, creativeops.ErrValidation
+		}
+		return in.decideTrial(ctx, tx, s, cur, scope)
 	}
 	if materials {
 		if in.LimitToSelection {

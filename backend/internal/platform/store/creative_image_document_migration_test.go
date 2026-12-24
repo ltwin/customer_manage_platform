@@ -9,7 +9,7 @@ import (
 
 func rollbackImageCollaboration(t *testing.T, url string) {
 	t.Helper()
-	for _, label := range []string{"layered-library", "creative-image-materials", "creative-image-selection", "creative-image-action-effects", "creative-image-event-delivery", "creative-image-preview-requests", "creative-image-paint-sources", "creative-image-jobs", "creative-image-agent-reads", "creative-image-resolutions", "creative-image-action-dependencies", "creative-image-run-decisions", "creative-image-evidence", "creative-image-actions", "creative-image-edit-inputs"} {
+	for _, label := range []string{"creative-image-paint-trials", "layered-library", "creative-image-materials", "creative-image-selection", "creative-image-action-effects", "creative-image-event-delivery", "creative-image-preview-requests", "creative-image-paint-sources", "creative-image-jobs", "creative-image-agent-reads", "creative-image-resolutions", "creative-image-action-dependencies", "creative-image-run-decisions", "creative-image-evidence", "creative-image-actions", "creative-image-edit-inputs"} {
 		if err := store.MigrateDownOneForTest(url); err != nil {
 			t.Fatalf("rollback %s: %v", label, err)
 		}
@@ -19,6 +19,9 @@ func rollbackImageCollaboration(t *testing.T, url string) {
 func TestMaterialDirectoryRollback(t *testing.T) {
 	t.Run("empty and reapply", func(t *testing.T) {
 		url, db := openMaterialTextures(t)
+		if err := store.MigrateDownOneForTest(url); err != nil {
+			t.Fatal("rollback creative-image-paint-trials", err)
+		}
 		if err := store.MigrateDownOneForTest(url); err != nil {
 			t.Fatal("rollback layered-library", err)
 		}
@@ -38,6 +41,9 @@ func TestMaterialDirectoryRollback(t *testing.T) {
 	})
 	t.Run("never discard empty historical directory", func(t *testing.T) {
 		url, db := openMaterialTextures(t)
+		if err := store.MigrateDownOneForTest(url); err != nil {
+			t.Fatal("rollback creative-image-paint-trials", err)
+		}
 		if err := store.MigrateDownOneForTest(url); err != nil {
 			t.Fatal("rollback layered-library", err)
 		}
@@ -102,6 +108,9 @@ func TestImageDocumentMigrationRollback(t *testing.T) {
 
 func TestLayeredLibraryRollbackProtectsTrash(t *testing.T) {
 	url, db := openMaterialTextures(t)
+	if err := store.MigrateDownOneForTest(url); err != nil {
+		t.Fatal("rollback creative-image-paint-trials", err)
+	}
 	_, err := db.Exec(`INSERT INTO creative_assets(id,account_id,kind,title,normalized_title,content_id,content_revision_id,deleted_at,purge_after)
  VALUES ('asset-layered','acct','layered_image','光效','光效','ccnt_layered','ccrv_layered',now(),now()+interval '30 days')`)
 	if err != nil {

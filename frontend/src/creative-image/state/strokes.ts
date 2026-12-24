@@ -217,6 +217,9 @@ export class StrokeQueue {
     } finally {
       this.running = false
       this.changed()
+      // A discarded trial may have been replaced while its last raster was
+      // hashing. Wake the new, already-sealed pen without reusing its ID.
+      if (this.pending[0]?.result && !this.error) void this.drain()
     }
   }
 }

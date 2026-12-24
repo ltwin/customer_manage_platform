@@ -10755,6 +10755,54 @@ components:
             content_revision_id: ccrv_3a7e51c8-9d02-4b6f-8e14-5c07b2fa9de3
           - type: content_ref
             content_revision_id: ccrv_6d20b849-7f35-4c1a-b9e8-24af013c6b5d
+    CreativeBrushHint:
+      type: object
+      additionalProperties: false
+      required: [tool, settings]
+      description: 一次性交接的有效笔尖，笔径为全宽。固定色仅在明确带色时交接，橡皮不带色。无路径、链接或授权。
+      properties:
+        tool: {type: string, enum: [brush, erase]}
+        settings:
+          type: object
+          additionalProperties: false
+          required: [preset, size, hardness, spacing, flow, opacity, smoothing, pressureSize, pressureOpacity]
+          properties:
+            preset:
+              type: object
+              additionalProperties: false
+              required: [id, version]
+              properties:
+                id: {type: string, enum: [round-soft, round-hard]}
+                version: {type: integer, enum: [1, 2]}
+            size: {type: integer, minimum: 1, maximum: 5000}
+            hardness: {type: integer, minimum: 0, maximum: 100}
+            spacing: {type: integer, minimum: 1, maximum: 100}
+            flow: {type: integer, minimum: 0, maximum: 100}
+            opacity: {type: integer, minimum: 0, maximum: 100}
+            smoothing: {type: integer, minimum: 0, maximum: 100}
+            pressureSize: {type: boolean}
+            pressureOpacity: {type: boolean}
+            aspect: {type: number, format: double, minimum: 0, exclusiveMinimum: true, maximum: 1}
+            angle_deg: {type: number, format: double}
+            follow: {type: boolean}
+        dynamics:
+          type: object
+          additionalProperties: false
+          minProperties: 1
+          properties:
+            start_px: {type: number, format: double, minimum: 0, maximum: 10000}
+            end_px: {type: number, format: double, minimum: 0, maximum: 10000}
+            min_width_px: {type: number, format: double, minimum: 0, maximum: 5000}
+        color: {type: string, pattern: '^#[0-9a-fA-F]{6}$'}
+    CreativeSharedBrush:
+      type: object
+      additionalProperties: false
+      description: 助手主动分享的手绘建议。取用和保存由创作者决定，不代表已绘制或已采用。
+      required: [name, brush]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 48}
+        brush: {$ref: '#/components/schemas/CreativeBrushHint'}
+        approximate: {type: boolean, description: 参考像素或程序效果配出的近似设置。}
     CreativeAgentRunPayload:
       type: object
       additionalProperties: false
@@ -10776,12 +10824,14 @@ components:
           type: object
           additionalProperties: false
           required: [document_id, revision, layer_ids, target]
-          description: 与 scene_context 互斥。发送时的可移除选区和素材选择互相独立。selection_bounds 是画幅像素外接矩形，仅供定位。selection_snapshot 供原页面按需提供精确范围，不自动限改。旧 selection_input_id 仍遵守原约束并省略外接框。resolution_id 不与选区或素材字段混用。
+          description: 与 scene_context 互斥。发送时的可移除选区和素材选择互相独立。selection_bounds 是画幅像素外接矩形，仅供定位。selection_snapshot 供原页面按需提供精确范围，不自动限改。旧 selection_input_id 仍遵守原约束并省略外接框。resolution_id 不与选区、素材或借笔字段混用。借笔仅随本轮发送，恢复和排队不重新采样。
           properties:
             document_id: {type: string}
             revision: {$ref: '#/components/schemas/CreativeRevision'}
             layer_ids: {type: array, uniqueItems: true, items: {type: string}}
             target: {type: string, enum: [image, mask]}
+            brush_hint:
+              $ref: '#/components/schemas/CreativeBrushHint'
             selection_bounds: {$ref: '#/components/schemas/CreativeImageBounds'}
             materials_version: {type: integer, enum: [1], description: 本轮支持工程素材。仅由已启用的编辑页发送，运行恢复时仍用发送时能力。}
             materials_revision:
@@ -11088,6 +11138,14 @@ components:
         error_code: {type: string}
         task: {$ref: '#/components/schemas/CreativeAgentToolTask'}
         document_id: {type: string}
+        shared_brushes:
+          type: array
+          description: 仅 share_brush 成功步骤携带，用于发起运行的图像文档。设置已经过服务端校验和补全。
+          minItems: 1
+          maxItems: 8
+          items: {$ref: '#/components/schemas/CreativeSharedBrush'}
+        trial_action: {type: string, enum: [draw, inspect, apply, discard], description: 试画动作类别，成功与否看当前工具步骤及执行回执}
+        trial_id: {type: string, description: 选择或放弃的候选标识，仅限当前运行}
         image_plan:
           type: object
           required: [resolution_id, at_revision, run_id, targets, operations]
@@ -16968,9 +17026,10 @@ components:
             x: {type: integer}
             y: {type: integer}
             default: {type: integer}
+            preserve_alpha: {type: boolean, description: 原绘制保留基底的透明度。参数重画沿用该约束，缺省为否。}
             manifest_root_id: {type: string}
             pixel_bounds: {$ref: '#/components/schemas/CreativeImageBounds'}
-        coverage_root_id: {type: string, description: 原始画幅坐标中的 R8 覆盖度，原点为左上角}
+        coverage_root_id: {type: string, description: 原始画幅坐标中的 R8 覆盖度。contour-v1 的新图层像素承担羽化，配对蒙版仅受零覆盖边界限制。}
         clean: {type: boolean}
         face: {type: string, enum: [image, mask]}
         output_group_id: {type: string}
@@ -17612,7 +17671,8 @@ components:
       enum: [edit_image_doc, transform_image_layer, inspect_image, get_image_selection, export_image, paint_image, refresh_preview]
     ImageBrushFeature:
       type: string
-      enum: [fine-v1]
+      description: studio-v1 与 fine-v1 一起声明，包含曲线、笔尖形状、沿程色彩及试画。contour-v1 在两者之上增加连续轮廓、动态笔尖和局部修整。重画沿用来源版本。仅支持精细圆笔的执行器单独声明 fine-v1。
+      enum: [fine-v1, studio-v1, contour-v1]
     ImageJobClaim:
       type: object
       additionalProperties: false
@@ -17623,6 +17683,11 @@ components:
         canvas_id: {type: string, minLength: 1}
         document_id: {type: string, minLength: 1}
         session_id: {type: string, minLength: 1, maxLength: 128}
+        editor_session_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 仅账号范围已打开的 document_id 可带。编辑器草稿会话用于刷新后核对待写，领取租约和选区快照仍由 session_id 标识。
         retry_preview_revision:
           description: 仅用于主动重试已停止自动更新的预览。须指定文档，并且 kinds 仅含 refresh_preview。只认领这一版一次。
           allOf:
@@ -17641,6 +17706,7 @@ components:
       required: [id, kind, canvas_id, document_id, revision, input, generation, lease_token, lease_until, deadline_at]
       properties:
         id: {type: string}
+        tool_step_id: {type: string, minLength: 1, description: 仅程序绘画与参数重画提供，用于同一浏览器内的任务进度关联，不参与续租或提交}
         canvas_id: {type: string, minLength: 1, description: 服务端冻结的任务原画布}
         kind: {$ref: '#/components/schemas/ImageJobKind'}
         document_id: {type: string}
@@ -17649,6 +17715,14 @@ components:
           type: object
           additionalProperties: true
           properties:
+            sample_count:
+              type: integer
+              minimum: 1
+              maximum: 64
+              description: 服务端从本次 edit_image_doc 操作统计的取色点数。旧任务省略，不计上下文重放。
+            samples_only:
+              type: boolean
+              description: 仅服务端确认整批均为取色时为 true。按冻结版本只读，不加载或改写工具选区和编辑历史。旧任务省略。
             brush_features:
               description: 本任务执行必需的全部笔触能力。旧任务省略。
               type: array
@@ -17698,12 +17772,23 @@ components:
       type: object
       additionalProperties: false
       required: [session_id, generation, lease_token]
-      description: 仅提供 result 或 error 其一，重试须使用同一代次和相同内容
+      description: 仅提供 result 或 error 其一，重试须使用同一代次和相同内容。新页面不收集或发送笔刷目录。旧页面的笔刷字段只用于兼容校验和重试指纹，不产生分享卡。
       properties:
+        brush_hints:
+          deprecated: true
+          type: array
+          minItems: 1
+          maxItems: 16
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/CreativeBrushHint'}
+        brush_partial: {type: boolean, deprecated: true, description: 旧版绘画页面的分组省略标记。}
         session_id: {type: string}
         generation: {type: integer, format: int64, minimum: 1}
         lease_token: {type: string}
-        result: {type: object, additionalProperties: true}
+        result:
+          type: object
+          additionalProperties: true
+          description: "sample 为末点的 #RRGGBB。输入 sample_count 大于 1 时新版页面同时返回等长、按取色顺序排列的 sample_colors。仅 samples_only=true 时，透明空点在数组中占一个 null，单个空点也返回数组，末点为空则省略 sample。含编辑时空点使整批失败，返回 paint_sample_empty 和 operations 索引。旧任务只返回 sample。"
         error:
           type: object
           additionalProperties: false
@@ -17711,7 +17796,15 @@ components:
           properties:
             code: {type: string, minLength: 1}
             message: {type: string, minLength: 1, maxLength: 2000}
-            field: {type: string, minLength: 1, maxLength: 96, description: 仅限绘画校验错误的指令路径，下标从零开始}
+            field: {type: string, minLength: 1, maxLength: 96, description: 绘画指令路径下标从零开始。程序位置 code:行:列 从一开始。}
+            usage:
+              type: object
+              additionalProperties: false
+              description: 首次检测超限时的累计量与本项上限。仅用于绘画诊断，不能更改执行限制。
+              required: [used, limit]
+              properties:
+                used: {type: integer, format: int64, minimum: 1, maximum: 9007199254740991}
+                limit: {type: integer, format: int64, minimum: 1, maximum: 9007199254740991}
     ImageJobResult:
       type: object
       additionalProperties: false
@@ -17719,7 +17812,10 @@ components:
       properties:
         id: {type: string}
         state: {type: string, enum: [succeeded, failed, expired, cancelled]}
-        result: {type: object, additionalProperties: true}
+        result:
+          type: object
+          additionalProperties: true
+          description: 取色成功回执保留实际返回的 sample 和 sample_colors。数组包含透明空点或旧页面对批量请求只回末值时，附带 sample_note。纯取色不会生成新的 context_id。
     ActiveImageJobs:
       type: object
       additionalProperties: false

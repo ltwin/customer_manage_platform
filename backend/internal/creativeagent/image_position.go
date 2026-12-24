@@ -54,15 +54,7 @@ func describePosition(name, desc string, p imageFields) string {
 		p["align_to"].Desc = "目标画幅像素点，自动启用测量。返回到目标的建议平移量，绝不自动写入"
 		return desc + " 精细对齐先重读再按 layer 回看，裁切范围会影响质心。核对后可用 edit_image_doc 的 translate 微调，再回看确认。"
 	case paintImageTool:
-		p["coordinate_space"] = imageChoices("pixel normalized")
-		p["coordinate_space"].Desc = "默认 pixel 画幅像素。normalized 将点和渐变端点的 x,y 作为参考区域内 0..1 比例。半径仍为像素"
-		p["reference_rect"] = imageRectSchema(false)
-		p["reference_rect"].Desc = "仅 normalized，画幅内整数像素矩形，默认全幅，可直接使用回看返回的 rect。只映射坐标，不裁切"
-		a := point()
-		a.SubParams["name"] = &schema.ParameterInfo{Type: schema.String, Required: true}
-		p["anchors"] = imageList(a)
-		p["anchors"].Desc = "最多32个唯一英文标识符命名的点，单位同 coordinate_space。代码形参 anchors.leftEye.x 和 .y 可用，所有层及蒙版共用"
-		p["reuse_layout_from"] = &schema.ParameterInfo{Type: schema.String, Desc: "沿用已读干净绘画层 ID 的坐标模式、区域与全部锚点，与上述三项互斥"}
+		paintPositionFields(p)
 		return desc + " 对齐主体时先回看测量。跨层共用命名锚点，跨轮重读后用 reuse_layout_from。normalized 下 width,height 仍是画幅像素尺寸，返回点请勿再乘宽高。绘后重读并局部核对。"
 	}
 	return desc
@@ -84,6 +76,13 @@ func (h *runtimeHandler) viewLabel(message *schema.Message, toolName string, img
 		}
 	case inspectImageTool:
 		label = "（inspect_image 指定范围回看）"
+		var trial struct {
+			ID       string `json:"trial_id"`
+			Backdrop string `json:"backdrop"`
+		}
+		if json.Unmarshal([]byte(message.Content), &trial) == nil && trial.ID != "" {
+			label = fmt.Sprintf("（未采用试画 %s · %s，以下版本为试画底稿）", trial.ID, trial.Backdrop)
+		}
 	}
 	if imageReadResult(toolName) {
 		if !h.prePositionSchemas && !strings.Contains(message.Content, `"materials":`) {
@@ -91,4 +90,16 @@ func (h *runtimeHandler) viewLabel(message *schema.Message, toolName string, img
 		}
 	}
 	return label
+}
+
+func paintPositionFields(p imageFields) {
+	p["coordinate_space"] = imageChoices("pixel normalized")
+	p["coordinate_space"].Desc = "默认 pixel 画幅像素。normalized 将点和渐变端点的 x,y 作为参考区域内 0..1 比例。半径仍为像素"
+	p["reference_rect"] = imageRectSchema(false)
+	p["reference_rect"].Desc = "仅 normalized，画幅内整数像素矩形，默认全幅，可直接使用回看返回的 rect。只映射坐标，不裁切"
+	a := imageObject(imageFields{"x": {Type: schema.Number}, "y": {Type: schema.Number}}, "x", "y")
+	a.SubParams["name"] = &schema.ParameterInfo{Type: schema.String, Required: true}
+	p["anchors"] = imageList(a)
+	p["anchors"].Desc = "最多32个唯一英文标识符命名的点，单位同 coordinate_space。代码形参 anchors.leftEye.x 和 .y 可用，所有层及蒙版共用"
+	p["reuse_layout_from"] = &schema.ParameterInfo{Type: schema.String, Desc: "沿用已读干净绘画层 ID 的坐标模式、区域与全部锚点，与上述三项互斥"}
 }

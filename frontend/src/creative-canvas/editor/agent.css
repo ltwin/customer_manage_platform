@@ -1533,6 +1533,10 @@
   margin: 2px 0;
   overflow-wrap: anywhere;
 }
+.cc-agent-paint-progress {
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
 .cc-agent-image-plan {
   display: grid;
   gap: 4px;
@@ -1549,6 +1553,21 @@
 }
 .cc-agent-image-plan strong {
   color: var(--fg);
+}
+.cc-agent-paint-issue {
+  display: grid;
+  gap: 3px;
+  margin: 6px 0;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--warning);
+  color: var(--fg-2);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.cc-agent-paint-issue strong {
+  color: var(--warning);
+  font-weight: 500;
 }
 .cc-agent-task-error {
   color: var(--warning);
@@ -1834,3 +1853,40 @@
 }
 :root[data-dragging-image] .cc-agent-panel[data-image-over]::after { color: var(--panel); background: var(--ink-strong); }
 :root[data-dragging-image] .cc-agent-panel[data-image-over] .cc-agent-compose { outline: 2px solid var(--ink-strong); }
+
+.cc-trial-options:not(:empty) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr));
+  gap: 12px;
+  margin-block: 10px;
+}
+.cc-trial-options section {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+.cc-trial-options section > div > span {
+  display: block;
+  font-size: 11px;
+  opacity: .75;
+}
+.cc-agent-panel .cc-trial-options button.cc-agent-shot {
+  width: 100%;
+  margin: 0 0 4px;
+}
+.cc-trial-options .cc-agent-shot img {
+  height: 116px;
+  object-fit: contain;
+}
+.cc-agent-panel .cc-trial-options section > button {
+  background: var(--s3, #333337);
+  color: var(--fg, #ededee);
+  border: 1px solid var(--line-3, #626268);
+  border-radius: 6px;
+  min-height: 30px;
+}
+.cc-agent-panel .cc-trial-options section > button:hover {
+  background: var(--s4, #424248);
+}

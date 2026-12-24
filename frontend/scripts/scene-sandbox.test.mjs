@@ -469,6 +469,70 @@ async function checkPaint(page) {
   assert.deepEqual(await draw(`()=>Array(292).fill(${oldLine})`), { failed: 'stamps', field: 'ops[291]' })
   const fine = "{op:'stroke',brush:'hard',width_px:1,color:0xffffff,opacity:1,points:[[0,.5],[1,.5,0]],dynamics:{pressure_size:true}}"
   assert.equal((await draw(`()=>[${fine}]`, { layout })).failed, 'invalid')
+  const studio = { layout, brush_features: ['fine-v1','studio-v1'] }
+  const bare = '({width,height})=>[{op:"fill",color:0x223344,opacity:1}]'
+  assert.deepEqual(await draw('', { code: bare, ...studio }, 2), { failed: 'module' })
+  assert.deepEqual(await draw('', { code: bare }, 1), { failed: 'invalid' })
+  assert.equal((await draw(bare, studio, 2)).output.length, 1)
+  const guide = readFileSync(path.join(root, '../deploy/creative-skills/brush-painting.v1/references/paths.md'), 'utf8')
+  const examples = Array.from(guide.matchAll(/```js\nexport default ([\s\S]*?)\n```/g), m => m[1])
+  assert.equal(examples.length, 2)
+  for (const [i, body] of examples.entries()) {
+    const sample = await draw(body, { brush_features: studio.brush_features }, 2)
+    assert.equal(sample.output?.length, i + 1, JSON.stringify(sample))
+    assert.ok(sample.output.every(op => op.op === 'stroke'))
+  }
+  const hair = readFileSync(path.join(root, '../deploy/creative-skills/brush-painting.v1/references/hair.md'), 'utf8')
+  const study = hair.match(/```js\nexport default ([\s\S]*?)\n```/)[1]
+  const contour = { brush_features: [...studio.brush_features, 'contour-v1'] }
+  const source = readFileSync(path.join(root, '../backend/internal/creativeagent/image_paint_schema.go'), 'utf8')
+  const module = source.match(/const programExample = `([^`]+)`/)[1]
+  const example = await draw('', { code: module, ...contour }, 2)
+  assert.equal(example.output?.[0]?.op, 'stroke', JSON.stringify(example))
+  const plain = `({})=>({layers:[{key:'a',name:'A',ops:[${fine}]}]})`
+  for (const x of ['0/0', '1/0', '-1/0']) {
+    assert.deepEqual(await draw(plain.replace('[1,.5,0]', '['+x+',.5,0]'), contour, 2),
+      {failed:'nonfinite',field:'layers[0].ops[0].points[1]'})
+  }
+  assert.deepEqual(await draw(plain.replace('[1,.5,0]', '[-1,.5,0]'), contour, 2),
+    {failed:'coordinates',field:'layers[0].ops[0].points[1]'})
+  const defaults = await draw(plain, contour, 2)
+  assert.equal(defaults.output.layers[0].blend,'normal')
+  assert.equal(defaults.output.layers[0].opacity,1)
+  assert.equal((await draw(plain.replace("name:'A'","name:'A',opacity:null"),contour,2)).failed,'opacity')
+  assert.equal((await draw(plain,studio,2)).failed,'output')
+  const sweep = await draw(study, contour, 2)
+  assert.deepEqual(sweep.output?.map(op=>op.op), ['stroke','soften','stroke'], JSON.stringify(sweep))
+  assert.equal(sweep.output[0].dynamics.width.at(-1)[1],0)
+  assert.ok(sweep.output[0].points.length>12)
+  assert.deepEqual(await draw(study, contour, 2), sweep)
+  assert.equal((await draw(study, { brush_features: studio.brush_features }, 2)).failed,'path_segments')
+  const sandboxCurve = `({path,random})=>{
+    const line=path.cubic([[.25,.5],[.25,.25],[.75,.75],[.75,.5]],32)
+    if (!Object.isFrozen(path)||path.at(line,0).point[0]!==.25) throw Error()
+    return [{...${fine},opacity:random(),points:path.section(line,0,1,12)}]
+  }`
+  const prog={brush_features:studio.brush_features}
+  assert.deepEqual(await draw('()=>{\nreturn ]}',prog,2),{failed:'parse',field:'code:2:8'})
+  assert.deepEqual(await draw('()=>{\nreturn fetch}',prog,2),{failed:'restricted',field:'code:2:8'})
+  assert.deepEqual(await draw('()=>unknownVariable',prog,2),{failed:'reference'})
+  assert.deepEqual(await draw('()=>null.x',prog,2),{failed:'type'})
+  assert.deepEqual(await draw('()=>new Array(-1)',prog,2),{failed:'range'})
+  assert.deepEqual(await draw('()=>({ops:[]})',prog,2),{failed:'output'})
+  assert.deepEqual(await draw('()=>[{op:"bad",opacity:.5}]',prog,2),{failed:'operation',field:'ops[0]'})
+  const pathOutput = (await draw(sandboxCurve,studio,2)).output[0]
+  assert.deepEqual(pathOutput.points[0],[400,217])
+  assert.deepEqual(pathOutput.points.at(-1),[600,217])
+  assert.deepEqual(await draw(sandboxCurve,studio,2),{output:[pathOutput]})
+  const noPath = `({path,random})=>{if(path!==undefined)throw Error();return [{...${fill},opacity:random()}]}`
+  for (const version of [1,2]) {
+    assert.equal((await draw(noPath,{layout},version)).output[0].opacity,pathOutput.opacity)
+  }
+  assert.deepEqual(await draw('({path})=>path.at([[0,0]],-1)',studio,2),{failed:'path_range'})
+  assert.deepEqual(await draw('({path})=>path.cubic([[0,0]],NaN)',studio,2),{failed:'path_segments'})
+  assert.deepEqual(await draw('({path})=>path.section([],0,1,2)',studio,2),{failed:'path_points'})
+  assert.deepEqual(await draw(`({path})=>[{...${fine},points:path.section([[0,0],[1,0]],0,1,1,-1)}]`,studio,2),
+    {failed:'coordinates',field:'ops[0].points[0]'})
   const mixed = await draw(`()=>[${fine},${stroke}]`, { layout }, 2)
   assert.deepEqual(mixed.output[0].points, [[300,217],[700,217,0]])
   assert.equal(mixed.output[1].radius, 4)

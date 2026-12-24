@@ -41,7 +41,7 @@ func (p paintProgram) supported() bool {
 	case 1, 2:
 		return (p.Version == 2) == (p.Layout != nil) && p.BrushFeatures == nil && slices.Equal(p.Brushes, frozenBrushes(1))
 	case 3:
-		return slices.Equal(p.BrushFeatures, []string{fineBrushFeature}) && slices.Equal(p.Brushes, frozenBrushes(2))
+		return len(p.BrushFeatures) > 0 && validBrushFeatures(p.BrushFeatures) && slices.Equal(p.Brushes, frozenBrushes(2))
 	}
 	return false
 }

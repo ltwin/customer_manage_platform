@@ -14,12 +14,21 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
+type PaintUsage struct {
+	Used  int64 `json:"used"`
+	Limit int64 `json:"limit"`
+}
+
 type PageFailure struct {
-	Code    string `json:"code"`
-	Field   string `json:"field,omitempty"`
-	Message string `json:"message"`
+	Usage   *PaintUsage `json:"usage,omitempty"`
+	Code    string      `json:"code"`
+	Field   string      `json:"field,omitempty"`
+	Message string      `json:"message"`
 }
 type PageCompletion struct {
+	// Legacy input only. The original envelope remains part of the retry key.
+	BrushHints   []BrushHint `json:"brush_hints,omitempty"`
+	BrushPartial bool        `json:"brush_partial,omitempty"`
 	PageLease
 	Result json.RawMessage `json:"result,omitempty"`
 	Error  *PageFailure    `json:"error,omitempty"`
@@ -30,7 +39,7 @@ func (c *PageCompletion) UnmarshalJSON(raw []byte) error {
 	return decodeFields(raw, (*fields)(c))
 }
 func (c PageCompletion) fingerprint(id string) ([]byte, error) {
-	if !c.valid() || (c.Error == nil) == (c.Result == nil) {
+	if !c.valid() || !c.validHints() || (c.Error == nil) == (c.Result == nil) {
 		return nil, creativeops.ErrValidation
 	}
 	var candidate map[string]json.RawMessage
@@ -53,7 +62,12 @@ func (c PageCompletion) fingerprint(id string) ([]byte, error) {
 			return nil, creativeops.ErrValidation
 		}
 	}
-	sum := sha256.Sum256([]byte(digest(id, c.PageLease, normalized, c.Error)))
+	// Preserve the original digest for older completions, including retries.
+	fingerprint := digest(id, c.PageLease, normalized, c.Error)
+	if c.BrushHints != nil || c.BrushPartial {
+		fingerprint = digest(fingerprint, c.BrushHints, c.BrushPartial)
+	}
+	sum := sha256.Sum256([]byte(fingerprint))
 	return sum[:], nil
 }
 
@@ -126,6 +140,9 @@ func (u TileUploads) InspectPageAttempt(ctx context.Context, scope store.Account
 		if e = a.check(ctx, tx); e != nil {
 			return e
 		}
+		if !c.legacyHintsAllowed(j) {
+			return creativeops.ErrValidation
+		}
 		if (j.Kind != "edit_image_doc" && j.Kind != "paint_image") || c.Error != nil {
 			return nil
 		}
@@ -142,13 +159,13 @@ func (u TileUploads) InspectPageAttempt(ctx context.Context, scope store.Account
 	if err != nil || prior != nil {
 		return nil, prior, err
 	}
-	if j.Kind == "edit_image_doc" && c.Error == nil {
+	if j.Decision == "" && j.Kind == "edit_image_doc" && c.Error == nil {
 		a.verification = u.VerifyPageEdit(ctx, scope, j.PageRequest, j.PagePlan, c.Result)
 	}
 	if j.Kind == "paint_image" && c.Error == nil {
 		a.verification = u.verifyPaint(ctx, scope, j.PageRequest, c.Result)
 	}
-	if a.verification == nil && c.Error == nil && (j.Kind == "paint_image" || j.Kind == "edit_image_doc") {
+	if j.Decision == "" && !j.Trial && !j.SamplesOnly && a.verification == nil && c.Error == nil && (j.Kind == "paint_image" || j.Kind == "edit_image_doc") {
 		a.forward, a.verification = u.preparePageForward(ctx, scope, a, c.Result)
 		if errors.Is(a.verification, ErrResolutionStale) {
 			// No proof of an independent delta. Let locked adoption report
@@ -244,6 +261,9 @@ func (a *PageAttempt) CompleteInTx(ctx context.Context, tx store.TxAccountScope)
 		result = map[string]any{"message": message}
 		if errors.Is(err, errPageRender) {
 			result = renderFailure(j.Kind, a.input.Error)
+			if j.Decision != "" {
+				result = map[string]any{"message": "原页面手修尚未同步，试画未采用。请先保留草稿，处理保存问题后再选择。"}
+			}
 		}
 		var conflict *ImageConflict
 		if errors.As(err, &conflict) {
@@ -336,6 +356,12 @@ func (j *pageJob) adopt(ctx context.Context, tx store.TxAccountScope, result jso
 	if err != nil {
 		return nil, err
 	}
+	if j.Trial {
+		return j.stageTrial(ctx, tx, result)
+	}
+	if j.Decision != "" {
+		return j.finishTrialDecision(ctx, tx, cur, result)
+	}
 	if !j.readOnly() {
 		result, err = j.prepareWrite(ctx, tx, cur, result, forward)
 		if err != nil {
@@ -388,7 +414,7 @@ func (j *pageJob) finish(ctx context.Context, tx store.TxAccountScope, state str
 	}
 	// Only a live edit context may be needed for another tool on this run.
 	// Replay uses the argument digest and completion hash, never the code or roots.
-	if state != "succeeded" || j.Kind != "edit_image_doc" {
+	if state != "succeeded" || j.Kind != "edit_image_doc" || j.Trial || j.Decision != "" || j.SamplesOnly {
 		set += ",input='{}'::jsonb"
 	}
 	set += ",expected=jsonb_build_object('Arguments',expected->'Arguments')"

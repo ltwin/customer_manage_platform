@@ -114,13 +114,16 @@ type NodeRef struct {
 }
 
 type toolPayload struct {
-	DocumentID string                            `json:"document_id,omitempty"`
-	ImagePlan  *creativeimagedoc.EditPlanSummary `json:"image_plan,omitempty"`
-	StepID     string                            `json:"step_id"`
-	ToolKey    string                            `json:"tool_key"`
-	Title      string                            `json:"title"`
-	StartedAt  time.Time                         `json:"started_at"`
-	DurationMS *int64                            `json:"duration_ms,omitempty"`
+	SharedBrushes []sharedBrush                     `json:"shared_brushes,omitempty"`
+	TrialAction   string                            `json:"trial_action,omitempty"`
+	TrialID       string                            `json:"trial_id,omitempty"`
+	DocumentID    string                            `json:"document_id,omitempty"`
+	ImagePlan     *creativeimagedoc.EditPlanSummary `json:"image_plan,omitempty"`
+	StepID        string                            `json:"step_id"`
+	ToolKey       string                            `json:"tool_key"`
+	Title         string                            `json:"title"`
+	StartedAt     time.Time                         `json:"started_at"`
+	DurationMS    *int64                            `json:"duration_ms,omitempty"`
 	// DetailRef is what GET .../blocks/{id}/detail resolves; arguments and
 	// results can be large and never travel in the block itself.
 	DetailRef string    `json:"detail_ref"`
@@ -437,6 +440,10 @@ var hiddenTools = map[string]bool{updatePlanTool: true}
 // transaction that changed the step. It rebuilds the whole payload from the
 // journal each time, so it also creates a block a step never had.
 func (s *Service) writeToolBlockInTx(ctx context.Context, tx store.TxAccountScope, runID, stepID string) error {
+	return s.publishToolBlockInTx(ctx, tx, runID, stepID, toolPayload{})
+}
+
+func (s *Service) publishToolBlockInTx(ctx context.Context, tx store.TxAccountScope, runID, stepID string, payload toolPayload) error {
 	var state string
 	var key, code *string
 	var started, finished *time.Time
@@ -452,7 +459,8 @@ func (s *Service) writeToolBlockInTx(ctx context.Context, tx store.TxAccountScop
 	if started == nil {
 		started = &created
 	}
-	payload := toolPayload{StepID: stepID, ToolKey: toolKey, Title: toolTitle(toolKey), StartedAt: *started, DetailRef: stepID, NodeRefs: []NodeRef{}}
+	payload.StepID, payload.ToolKey, payload.Title = stepID, toolKey, toolTitle(toolKey)
+	payload.StartedAt, payload.DetailRef, payload.NodeRefs = *started, stepID, []NodeRef{}
 	if imageDocumentKey(toolKey) {
 		if err := imageBlock(ctx, tx, runID, &payload, state == "prepared"); err != nil {
 			return err

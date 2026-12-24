@@ -21,7 +21,11 @@ import (
 // deliveryInput is a server-generated recipe. Only an upload ID comes back;
 // the page cannot change the revision, target, format or source preconditions.
 type deliveryInput struct {
-	Selection *pageSharedSelection `json:"selection,omitempty"`
+	TrialID       string               `json:"trial_id,omitempty"`
+	Backdrop      string               `json:"backdrop,omitempty"`
+	TrialLayers   []Layer              `json:"trial_layers,omitempty"`
+	BrushFeatures []string             `json:"brush_features,omitempty"`
+	Selection     *pageSharedSelection `json:"selection,omitempty"`
 	inspectionOptions
 	CanvasID  string               `json:"canvas_id"`
 	NodeID    string               `json:"document_node_id"`
@@ -240,6 +244,16 @@ func adoptPageDelivery(ctx context.Context, tx store.TxAccountScope, p PageReque
 			return nil, err
 		}
 		reply := map[string]any{"document_id": p.DocumentID, "rendered_revision": exp.Revision, "coordinate_space": "pixel", "rect": in.Rect, "width": in.Width, "height": in.Height, "content_revision_id": media.ID, "image_revision_id": media.ID}
+		if in.TrialID != "" {
+			original, err := lockTrial(ctx, tx, p.RunStep, in.TrialID)
+			if err != nil {
+				return nil, err
+			}
+			if original.Revision != p.Base.Revision {
+				return nil, ErrResolutionStale
+			}
+			reply["trial_id"], reply["backdrop"] = in.TrialID, in.Backdrop
+		}
 		in.describeInspection(reply, candidate.Measurement)
 		if in.View == "selection" {
 			reply["legend"] = "红色覆盖选区外，未覆盖区域为选区内部，半透明过渡表示羽化。"

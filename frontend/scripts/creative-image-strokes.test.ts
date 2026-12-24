@@ -24,6 +24,8 @@ type Setup = {
   layer?: ImageLayer
   manifests?: Record<string, ImageManifest>
   transport?: Partial<ImageSessionTransport>
+  hasPending?: (tab: string) => Promise<boolean>
+  tabLocks?: ConstructorParameters<typeof ImageSession>[0]['tabLocks']
   saved?: PixelDraft
   online?: boolean
   publish?: LocalPublisher
@@ -36,7 +38,7 @@ async function fixture(options: Setup = {}) {
   const doc = structuredClone(base)
   if (options.layer) doc.image.layers = [structuredClone(options.layer)]
   const session = new ImageSession({
-    accountID: 'a', documentID: 'doc', tabSessionID: 'tab',
+    accountID: 'a', documentID: 'doc', tabSessionID: 'tab', tabLocks: options.tabLocks,
     clock: {
       now: Date.now, online: () => !!options.online,
       setTimeout(fn) { timers.set(fn, fn); return fn },
@@ -53,7 +55,7 @@ async function fixture(options: Setup = {}) {
     publishRaster: options.publish ?? (async ({ manifest }) => ({ id: 'saved-' + ++saved, manifest: {
       ...manifest, tiles: manifest.tiles.map((slot, i) => ({ ...slot, tile_id: 'tile-' + saved + '-' + i })),
     } })),
-    draftStore: { read: async () => options.saved ?? null, write: async (_, draft) => {
+    draftStore: { hasPending: options.hasPending, read: async () => options.saved ?? null, write: async (_, draft) => {
       await options.write?.(draft)
       journal.push(draft)
     } },
@@ -991,4 +993,200 @@ test('same-revision protection keeps the published undo or redo step available f
     assert.equal(session.keepHistoryStep(direction, id), true)
     session.dispose()
   }
+})
+
+test('trial pens settle in order, stay out of the journal and transfer just one raster on double accept', async () => {
+  const { session, layer, local, journal } = await fixture()
+  session.startTrial('photo', false)
+  const delayed = Promise.withResolvers<StrokePatch>()
+  const a = session.beginStroke('photo', false).seal(delayed.promise)
+  const b = session.beginStroke('photo', false).seal(Promise.resolve(mark(72)))
+  delayed.resolve(mark(1))
+  await Promise.all([a, b])
+  assert.equal(session.historyCursor(), null)
+  assert.equal(layer().manifest_root_id, undefined)
+  assert.equal(journal.length, 0)
+  const preview = () => session.brushState()!.layers[0]!.manifest_root_id
+  const last = preview()
+  assert.ok(last)
+  session.viewTrial('original')
+  assert.equal(preview(), undefined)
+  assert.throws(() => session.beginStroke('photo', false))
+  session.viewTrial('dark')
+  session.viewTrial('undo')
+  assert.notEqual(preview(), last)
+  session.viewTrial('redo')
+  assert.equal(preview(), last)
+  await Promise.all([session.acceptTrial(), session.acceptTrial()])
+  assert.equal(layer().manifest_root_id, last)
+  assert.equal((await local()).tiles[0]!.block.pixels![0], 72)
+  await waitFor(() => !!session.snapshot().localSave?.durable)
+  assert.equal(journal.at(-1)!.commands.length, 1)
+  assert.equal(journal.at(-1)!.rasters.size, 1)
+  assert.ok((await session.undo()).applied)
+  assert.equal(layer().manifest_root_id, undefined)
+  assert.equal((await session.undo()).applied, false)
+})
+
+test('temporary masks, erasing, and losing a pen before switching documents leave the original local draft intact', async () => {
+  const { session, layer, local } = await fixture()
+  await session.beginStroke('photo', false).seal(Promise.resolve(mark(9)))
+  const cursor = session.historyCursor()
+  session.startTrial('photo', true)
+  const paint = (n: number) => session.beginStroke('photo', true).seal(
+    Promise.resolve({ ...mark(n), tiles: [slice(n, 0, 0, true)] }))
+  await paint(90)
+  const painted = session.brushState()!.layers[0]!.mask!.manifest_root_id
+  assert.ok(painted)
+  await paint(255)
+  assert.equal(session.brushState()!.layers[0]!.mask!.manifest_root_id, undefined)
+  session.viewTrial('undo')
+  await session.acceptTrial()
+  assert.equal(layer().mask!.manifest_root_id, painted)
+  assert.ok((await session.undo()).applied)
+  assert.equal(session.historyCursor(), cursor)
+  session.startTrial('photo', false)
+  const delayed = Promise.withResolvers<StrokePatch>()
+  const interrupted = session.beginStroke('photo', false).seal(delayed.promise)
+  session.detach()
+  delayed.resolve(mark(12))
+  await assert.rejects(interrupted)
+  session.attach()
+  assert.equal(session.snapshot().trial, undefined)
+  assert.equal((await local()).tiles[0]!.block.pixels![0], 9)
+  session.startTrial('photo', false)
+  await assert.rejects(session.beginStroke('photo', false).seal(Promise.reject(new Error('device lost'))))
+  session.discardTrial()
+  await session.beginStroke('photo', false).seal(Promise.resolve(mark(21)))
+  assert.equal((await local()).tiles[0]!.block.pixels![0], 21)
+})
+
+test('a same-face remote replacement blocks trial adoption without dropping the new original', async () => {
+  let reads = 0
+  const next = structuredClone(base)
+  next.revision = '2'
+  next.unit_revs['layer:photo:pixels'] = '2'
+  next.image.layers[0]!.manifest_root_id = 'remote'
+  const { session, layer } = await fixture({ online: true, transport: {
+    readDocument: async () => structuredClone(reads++ ? next : base),
+    readRevisions: async () => ({ items: [], next_cursor: null, reset_required: true }),
+  } })
+  session.startTrial('photo', false)
+  await session.beginStroke('photo', false).seal(Promise.resolve(mark(3)))
+  await session.syncFromServer()
+  assert.equal(layer().manifest_root_id, 'remote')
+  await assert.rejects(session.acceptTrial(), /变化/)
+  assert.ok(session.snapshot().trial)
+  session.discardTrial()
+  assert.equal(layer().manifest_root_id, 'remote')
+})
+
+test('a bound trial waits for the target pen and its save, not unrelated strokes or a private undo', async () => {
+  const { sessionForImage, waitForTrialInputs } = await import('../src/creative-image/state/session.ts')
+  const { session } = await fixture({ online: true, transport: {
+    command: async () => receipt('2', 'layer:photo:pixels'),
+  } })
+  sessionForImage(JSON.stringify(['a', 'doc']), () => session)
+  const controller = new AbortController()
+  const check = (ids: string[]) => waitForTrialInputs('a', 'doc', ids, controller.signal)
+  const pen = session.beginStroke('photo', false)
+  let passed = false
+  const ready = check(['photo']).then(() => { passed = true })
+  await check(['other'])
+  await check([])
+  assert.equal(passed, false)
+  await pen.seal(Promise.resolve(mark(21)))
+  assert.equal(passed, false)
+  session.flushPending()
+  await ready
+  assert.equal(session.snapshot().base?.revision, '2')
+  const next = session.beginStroke('photo', false)
+  const pending = check(['photo'])
+  controller.abort()
+  await assert.rejects(pending)
+  next.cancel()
+  session.dispose()
+})
+
+test('a trial readiness request cannot consume a failed or offline local draft', async () => {
+  const { sessionForImage, waitForTrialInputs } = await import('../src/creative-image/state/session.ts')
+  const { session, local } = await fixture()
+  sessionForImage(JSON.stringify(['a', 'doc']), () => session)
+  await session.beginStroke('photo', false).seal(Promise.resolve(mark(25)))
+  await assert.rejects(waitForTrialInputs('a', 'doc', ['photo'], new AbortController().signal), /未同步/)
+  assert.equal((await local()).tiles[0]!.block.pixels![0], 25)
+  session.dispose()
+})
+
+test('试画保留有效同色覆盖，撤回与放弃不发布候选证据', async () => {
+  for (const mode of ['mixed','only','undo','discard','redo']) {
+    const {session,journal}=await fixture()
+    session.startTrial('photo',false)
+    const stroke=(patch:StrokePatch)=>session.beginStroke('photo',false).seal(Promise.resolve(patch))
+    if (mode!=='only') await stroke({...mark(16),coverage:{encoded:'AAAAAAEA',unchanged:false}})
+    const same={...mark(0),tiles:[],coverage:{encoded:'AQAAAAEA',unchanged:true}}
+    await stroke(same)
+    assert.equal(session.snapshot().trial?.changed,true)
+    assert.equal(journal.length,0)
+    if (mode==='discard') {
+      session.discardTrial()
+      assert.equal(journal.length,0)
+    } else {
+      if (mode==='undo'||mode==='redo') session.viewTrial('undo')
+      if (mode==='redo') session.viewTrial('redo')
+      await session.acceptTrial()
+      assert.equal(session.snapshot().trial,undefined)
+      await waitFor(()=>!!journal.at(-1)?.commands.length)
+      const {commands,rasters}=journal.at(-1)!
+      assert.equal(commands.length,1)
+      assert.equal(commands[0]!.evidence?.encoded,mode==='undo'?'AAAAAAEA':mode==='only'?'AQAAAAEA':'AAAAAAIA')
+      assert.equal(commands[0]!.evidence?.unchanged,mode!=='undo')
+      assert.equal(rasters.size,mode==='only'?0:1)
+      if (mode==='only') assert.equal(session.historyCursor(),null)
+    }
+    session.dispose()
+  }
+})
+
+test('试画撤销淘汰最早笔时保留窗口下界，后续画笔在下界上继续',async()=>{
+  for(const small of [false,true]){
+    const {session,local}=await fixture()
+    if(small)session.setPixelBudget(8) // the fixture crops each mark to a single RGBA pixel
+    session.startTrial('photo',false)
+    const stroke=(value:number)=>session.beginStroke('photo',false).seal(Promise.resolve(mark(value)))
+    const count=small?4:102
+    for(let n=1;n<=count;n++)await stroke(n)
+    for(let n=0;n<count;n++)session.viewTrial('undo')
+    const trial=session.snapshot().trial!
+    assert.equal(trial.changed,true)
+    assert.equal(trial.canUndo,false)
+    assert.equal(trial.canRedo,true)
+    const root=session.brushState()!.layers[0]!.manifest_root_id
+    assert.ok(root)
+    await stroke(118)
+    session.viewTrial('undo')
+    assert.equal(session.brushState()!.layers[0]!.manifest_root_id,root)
+    await session.acceptTrial()
+    assert.equal((await local()).tiles[0]!.block.pixels![0],small?3:2)
+    session.dispose()
+  }
+})
+
+test('试画重开按草稿会话核对，失去原页后只接管已释放且无草稿的文档',async()=>{
+  const { sessionForImage, waitForTrialInputs } = await import('../src/creative-image/state/session.ts')
+  let live=true, dirty=true
+  const {session}=await fixture({
+    tabLocks:{ request:async (_name,_opts,check)=>check(live?null:{}) },
+    hasPending:async (id)=>{assert.equal(id,'old');return dirty},
+  })
+  sessionForImage(JSON.stringify(['a','doc']),()=>session)
+  const ready=(id:string)=>waitForTrialInputs('a','doc',['photo'],new AbortController().signal,id)
+  await ready('tab')
+  await assert.rejects(ready('old'),/未采用/)
+  live=false
+  await assert.rejects(ready('old'),/未采用/)
+  dirty=false
+  await ready('old')
+  session.dispose()
+  await assert.rejects(ready('old'),/打开/)
 })

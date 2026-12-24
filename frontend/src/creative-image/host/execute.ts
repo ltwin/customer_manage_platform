@@ -6,6 +6,8 @@ import { ImageCompositor } from '../engine/compositor.ts'
 import { acquireSharedImageGpuDevice, releaseSharedImageGpuDevice } from '../engine/device.ts'
 import { readPerformanceMode } from '../engine/profile.ts'
 import { readSelectionSnapshot } from '../../creative-canvas/editor/selectionSnapshots.ts'
+import { waitForTrialInputs } from '../state/session.ts'
+import { trialOnMatte } from '../state/layerPick.ts'
 import { SharedSelection } from '../state/editRegion.ts'
 import { rasterPublisher, stageSharedSelection } from '../session.ts'
 import { collectManifestRootIDs, type ImageOperation } from '../state/apply.ts'
@@ -18,8 +20,10 @@ import { stagePreview } from './preview.ts'
 import { toCompositorScene } from '../engine/renderEdits.ts'
 import { deliver } from './delivery.ts'
 import { edit, transform } from './edit.ts'
+import type { ShowPaintProgress } from './paintProgress.ts'
 
 export type Render = {
+  onProgress?: ShowPaintProgress
   account: string
   canvas: string
   state: ImageState
@@ -114,7 +118,18 @@ async function fetchSelection(account: string, job: ImageJob, state: ImageState,
 // The immutable revision is the only source. No access to viewport drafts,
 // selection, OPFS outbox, private history or the user's unsaved layers.
 export async function executeJob(account: string, canvas: string, job: ImageJob, parent: AbortSignal,
-  drawing: () => boolean, deviceLost?: () => void) {
+  drawing: () => boolean, deviceLost?: () => void, onProgress?: ShowPaintProgress) {
+  if (job.input.trial_ready !== undefined) {
+    const { trial_ready, targets } = job.input
+    check(job.kind === 'edit_image_doc' && typeof trial_ready === 'string' && trial_ready.length > 0 &&
+      Array.isArray(targets) && targets.every(x => typeof x === 'string'))
+    const original = job.input.trial_editor
+    check(original === undefined || typeof original === 'string' && original.length > 0)
+    await waitForTrialInputs(account, job.document_id, targets, parent, original)
+    parent.throwIfAborted()
+    check(currentAccount() === account)
+    return { trial_ready }
+  }
   const lost = new AbortController()
   const signal = AbortSignal.any([parent, lost.signal])
   const ready = async () => {
@@ -126,6 +141,19 @@ export async function executeJob(account: string, canvas: string, job: ImageJob,
   const view = await readImageRevision(job.document_id, job.revision, undefined, signal)
   check(view.revision === job.revision && isImage(view.view.image))
   const state = decodeRunImage(view.view.image)
+  // Only the server can supply this overlay. Substitute the complete
+  // changed faces before collecting tile roots, including erased pixels.
+  if (job.input.trial_id !== undefined || job.input.trial_layers !== undefined || job.input.backdrop !== undefined) {
+    const { trial_id, trial_layers, backdrop } = job.input
+    check(job.kind === 'inspect_image' && job.input.view === 'composite' && str(trial_id).length > 0 &&
+      (backdrop === 'composite' || backdrop === 'light' || backdrop === 'dark') &&
+      Array.isArray(trial_layers) && trial_layers.length > 0)
+    const changed = decodeRunImage({ ...view.view.image, layers: trial_layers }).layers
+    const ids = new Set(changed.map(l => l.id))
+    check(ids.size === changed.length)
+    const combined = [...state.layers.filter(l => !ids.has(l.id)), ...changed]
+    state.layers = backdrop === 'composite' ? combined : trialOnMatte(combined, ids)
+  }
   if (job.kind === 'get_image_selection') return fetchSelection(account, job, state, signal)
   const roots = collectManifestRootIDs(state)
   const sharedInput = job.input.reference_selection ?? job.input.selection
@@ -151,7 +179,7 @@ export async function executeJob(account: string, canvas: string, job: ImageJob,
         return new Map(tickets.map(i => [i.tile_id, i.url]))
       } })
     const session = stage(manifests, rasterPublisher(account, job.document_id, pool), signal, ready, gpu)
-    const render: Render = { account, canvas, job, state, session, gpu, device, pool, signal, ready }
+    const render: Render = { onProgress, account, canvas, job, state, session, gpu, device, pool, signal, ready }
     const result = await run(render)
     await ready()
     return result

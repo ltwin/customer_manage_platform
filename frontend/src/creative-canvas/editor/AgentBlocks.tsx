@@ -1,3 +1,5 @@
+import { watchPainting, paintProgressText, type PaintProgress } from '../../creative-image/host/paintProgress.ts'
+import { SharedBrushCard } from './SharedBrushCard.tsx'
 import { ImagePlanCard, ImageRunLink, type ImageRunControl } from './AgentImage.tsx'
 import { memo, useContext, useEffect, useState, type ReactNode } from 'react'
 import {
@@ -15,6 +17,8 @@ import * as api from './api.ts'
 import {
   blockTask,
   imageDecisionPlan,
+  imageTrials,
+  sharedBrushes,
   imageWriteBlock,
   layout,
   newerTask,
@@ -43,6 +47,7 @@ import { AgentMarkdown } from './AgentMarkdown.tsx'
 import {
   SceneRunChanges,
   SceneShot,
+  ObservationShot,
 } from './AgentScene.tsx'
 import { messageParts, type MessagePart } from './agentOutgoing.ts'
 import { tokenLabel } from './agentContext.ts'
@@ -112,6 +117,44 @@ function toolMeta(block: AgentBlock): string {
   return block.state === 'succeeded' && took ? seconds(took) : ''
 }
 
+// Only display the server's fixed diagnostic fields, including older
+// receipts whose short message omitted the actual reason.
+function paintIssue(task: ToolTask) {
+  const r = task.result
+  if (!r || task.state !== 'failed' || !['paint_image', 'edit_image_doc'].includes(task.tool_key)) return
+  const code = text(r.code)
+  if (!/^paint_[a-z_]+$/.test(code)) return
+  const field = text(r.field), hint = text(r.hint)
+  const at = /^(?:layers\[(\d+)\]\.(mask\.)?)?ops\[(\d+)\]|^operations\[(\d+)\]/.exec(field)
+  const pos = /^code:(\d+):(\d+)$/.exec(field)
+  const point = /\.(?:points|samples)\[(\d+)\]$/.exec(field)
+  const layer = /^layers\[(\d+)\]/.exec(field)
+  const part = [
+    layer && '本批第 ' + (Number(layer[1]) + 1) + ' 层',
+    at?.[2] && '蒙版',
+    at && '第 ' + (Number(at[3] ?? at[4]) + 1) + ' 条指令',
+    point && '第 ' + (Number(point[1]) + 1) + ' 个点',
+    pos && '代码第 ' + pos[1] + ' 行第 ' + pos[2] + ' 列',
+  ].filter(Boolean).join(' · ')
+  const message = text(r.message)
+  const fallback = message === '这次绘画未完成，原图未改动。'
+  const reason = fallback && hint ? hint.split('。')[0] + '。本次未改动原图。' : message
+  let counts = ''
+  const u = r.usage
+  if (u && typeof u === 'object' && 'used' in u && 'limit' in u && 'unit' in u &&
+      typeof u.used === 'number' && typeof u.limit === 'number' && u.used > u.limit) {
+    const format = new Intl.NumberFormat('zh-CN')
+    counts = '已达 ' + format.format(u.used) + ' ' + text(u.unit) + '，上限 ' + format.format(u.limit) +
+      '，超出 ' + format.format(u.used - u.limit)
+  }
+  const advice = hint.replace('本次没有写入，请修正后再试。', '')
+  return { reason, part, counts, hint: code === 'paint_work'
+    ? '旧版页面按整批估算。请在新版绘画页重新提交完整笔组。'
+    : counts && code !== 'paint_document_layers'
+    ? '可分次提交完整笔组，保留笔触细节。' : advice.split('。').filter(s => s && !reason.startsWith(s)).join('。'),
+    detail: [code, field, hint].filter(Boolean).join('\n') }
+}
+
 function ToolDetail({ block }: { block: AgentBlock }) {
   const [detail, setDetail] = useState<Detail | null>(null)
   const [failed, setFailed] = useState(false)
@@ -134,7 +177,7 @@ function ToolDetail({ block }: { block: AgentBlock }) {
   if (!detail) return <p className="cc-agent-peek">正在读取…</p>
   const task = blockTask(block)
   const result = task?.state === 'failed' && isImageTask(task)
-    ? text(task.result?.message) || '图像处理未完成，请稍后重试'
+    ? paintIssue(task)?.detail ?? (text(task.result?.message) || '图像处理未完成，请稍后重试')
     : detail.result
   return (
     <dl className="cc-agent-detail">
@@ -216,8 +259,18 @@ function isImageTask(task: ToolTask) {
   return ['edit_image_doc', 'paint_image', 'transform_image_layer', 'inspect_image', 'get_image_selection', 'export_image'].includes(task.tool_key)
 }
 
-function ToolTaskStatus({ task, stopped }: { task: ToolTask; stopped: boolean }) {
-  const { account, taskReadOnly } = useContext(AgentTurnContext)
+function usePainting(account?: string, step?: string) {
+  const [current, setCurrent] = useState<{ account: string; step: string; value: PaintProgress }>()
+  useEffect(() => {
+    if (account && step) return watchPainting(account, step, p => {
+      setCurrent(p ? { account, step, value: p } : undefined)
+    })
+  }, [account, step])
+  return current && current.account === account && current.step === step ? current.value : undefined
+}
+
+function ToolTaskStatus({ task, stopped, trial }: { task: ToolTask; stopped: boolean; trial: boolean }) {
+  const { account, taskReadOnly, stopRun } = useContext(AgentTurnContext)
   const control = useAgentRuns((state) => state.taskControls[task.handle])
   const settled = newerTask(task, control?.receipt)
   const ended = settled.state !== 'running'
@@ -229,17 +282,28 @@ function ToolTaskStatus({ task, stopped }: { task: ToolTask; stopped: boolean })
   const detaching = (sending || unknown) && control?.action === 'detach'
   const scene = settled.tool_key === 'write_model' || settled.tool_key === 'export_shots'
   const image = isImageTask(settled)
+  const issue = image && paintIssue(settled)
+  const interrupted = !ended && stopped && !background
+  const painting = settled.tool_key === 'paint_image'
+  const progress = usePainting(account, !ended && !interrupted && (painting || settled.tool_key === 'edit_image_doc')
+    ? settled.tool_step_id : undefined)
+  const canStop = !ended && !background && !stopped && !sending && !unknown && !taskReadOnly &&
+    (painting || progress) && stopRun?.id === settled.run_id
   const action = unknown ? control?.action : background ? 'cancel' : 'detach'
   const showAction = !ended && !taskReadOnly && !!account &&
-    (background || (!stopped && !['render_view', 'inspect_image', 'get_image_selection', 'edit_image_doc'].includes(settled.tool_key)))
+    (background || (!trial && !stopped && !['render_view', 'inspect_image', 'get_image_selection', 'edit_image_doc'].includes(settled.tool_key)))
   const status = ended ? taskLabels[settled.state]
+    : interrupted ? '已停止本轮'
     : unknown ? '等待确认'
     : sending ? (detaching ? '正在转到后台' : '正在取消')
-    : background ? '后台运行中' : taskLabels.running
+    : background ? '后台运行中' : progress ? '本机处理中' : taskLabels.running
   return (
     <div className="cc-agent-task" data-mode={background || detaching ? 'background' : 'foreground'} data-state={settled.state}>
       <div className="cc-agent-task-line">
         <span role="status">{status}</span>
+        {canStop && (
+          <button type="button" className="cc-agent-link" onClick={stopRun.stop}>停止本轮</button>
+        )}
         {showAction && action && (
           <button
             type="button"
@@ -251,8 +315,17 @@ function ToolTaskStatus({ task, stopped }: { task: ToolTask; stopped: boolean })
           </button>
         )}
       </div>
-      {!ended && image && <p>请保持创意空间打开。关闭图像文档或切换画布不影响处理。</p>}
-      {ended && image && settled.state !== 'succeeded' && text(settled.result?.message) &&
+      {progress && !sending && !unknown &&
+        <p className="cc-agent-paint-progress" aria-live="off">{paintProgressText(progress)}</p>}
+      {!ended && !interrupted && image && <p>可切换画布，请保持创意空间打开。</p>}
+      {issue ? (
+        <div className="cc-agent-paint-issue" role="status">
+          <strong>{issue.reason}</strong>
+          {issue.part && <span>{issue.part}</span>}
+          {issue.counts && <span>{issue.counts}</span>}
+          {issue.hint && <span>{issue.hint}</span>}
+        </div>
+      ) : ended && image && settled.state !== 'succeeded' && text(settled.result?.message) &&
         <p role="status" className="cc-agent-task-error">{text(settled.result?.message)}</p>}
       {!ended && (background || detaching) && scene &&
         <p>请保持创意空间页面打开。</p>}
@@ -295,7 +368,7 @@ function ToolRow({ block }: { block: AgentBlock }) {
         <span className="cc-agent-row-meta">{task ? null : toolMeta(block)}</span>
         <Chevron open={open} />
       </button>
-      {task && <ToolTaskStatus task={task} stopped={block.state === 'interrupted'} />}
+      {task && <ToolTaskStatus task={task} stopped={block.state === 'interrupted'} trial={block.payload.trial_action === 'draw'} />}
       {block.state === 'failed' && key === 'read_skill_resource' && (
         <ToolRetry block={block} />
       )}
@@ -541,7 +614,7 @@ function Segment({
 
 // The blocks of one run, in the order they happened.
 export function RunTurn({ runID, imageRunControl }: { runID: string; imageRunControl?: ImageRunControl }) {
-  const { account, taskReadOnly, canvas } = useContext(AgentTurnContext)
+  const { account, taskReadOnly, canvas, chooseTrial } = useContext(AgentTurnContext)
   const view = useAgentRuns((state) => shownRun(state, runID))
   if (!view) return <TurnLoading />
   const items = layout(view.blocks)
@@ -573,6 +646,27 @@ export function RunTurn({ runID, imageRunControl }: { runID: string; imageRunCon
         const title = canvas?.nodes.find(node => node.data.document_id === target.documentID)?.metadata.title
         return <ImagePlanCard key={target.plan.resolution_id} account={account} title={title} {...target}
           composer={target.documentID === imageRunControl?.documentID ? imageRunControl.composer : undefined} />
+      })}
+      {run.state === 'waiting_input' && !view.outdated && (
+        <div className="cc-trial-options">
+          {imageTrials(view.blocks, runID).map(trial => (
+            <section key={trial.id}>
+              <span>试画 {trial.ordinal} · 底稿 v{trial.base}</span>
+              {trial.views.length === 0 && <p>尚无回看图</p>}
+              {trial.views.map(v => <div key={v.revision}>
+                <ObservationShot revision={v.revision} title={'试画 ' + trial.ordinal} />
+                <span>{v.backdrop === 'light' ? '浅底' : v.backdrop === 'dark' ? '深底' : '原位合成'}</span>
+              </div>)}
+              {chooseTrial && !taskReadOnly && <button className="btn is-compact" type="button"
+                onClick={() => chooseTrial(runID, trial.ordinal, trial.id)}>填入选择</button>}
+            </section>
+          ))}
+        </div>
+      )}
+      {!view.outdated && account && !taskReadOnly && imageRunControl?.composer && view.blocks.map(block => {
+        const brushes = sharedBrushes(block, runID, imageRunControl.documentID)
+        return brushes && <SharedBrushCard key={block.id} account={account} brushes={brushes}
+          documentID={imageRunControl.documentID} composer={imageRunControl.composer!} />
       })}
       {imageRunControl && imageWrites.length > 0 &&
         <ImageRunLink runID={runID} active={imageWrites.some(b => b.state === 'running' || blockTask(b)?.state === 'running')}

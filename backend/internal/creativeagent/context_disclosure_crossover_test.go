@@ -222,7 +222,11 @@ func (r *trialRehearsal) RoundTrip(req *http.Request) (*http.Response, error) {
 	default:
 		out = append(out, json.RawMessage(`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"离线完成。"}]}`))
 	}
-	raw, err := json.Marshal(map[string]any{"id": fmt.Sprint("offline", r.step), "model": liveImageModel, "status": "completed", "output": out, "usage": map[string]any{"input_tokens": 120, "output_tokens": 40, "input_tokens_details": map[string]int{"cached_tokens": 0}}})
+	return rehearsalResponse(req, r.step, out)
+}
+
+func rehearsalResponse(req *http.Request, step int, out []any) (*http.Response, error) {
+	raw, err := json.Marshal(map[string]any{"id": fmt.Sprint("offline", step), "model": liveImageModel, "status": "completed", "output": out, "usage": map[string]any{"input_tokens": 120, "output_tokens": 40, "input_tokens_details": map[string]int{"cached_tokens": 0}}})
 	if err != nil {
 		return nil, err
 	}

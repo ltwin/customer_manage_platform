@@ -9,6 +9,7 @@ import { create } from 'zustand'
 import type { components } from '../../api/schema'
 import { ApiError } from '../../api/transport.ts'
 import { watchStream } from '../../api/watchStream.ts'
+import { requestPaintCheck } from '../../creative-image/host/paintProgress.ts'
 import type { SceneContext } from '../../creative-scene/context.ts'
 import { characterViews, type Character } from '../assets/character.ts'
 import * as api from './api.ts'
@@ -279,6 +280,20 @@ function confirms(task: ToolTask, action: TaskControl['action']): boolean {
   return task.state !== 'running' || (action === 'detach' && task.mode === 'background')
 }
 
+function checkPaintTask(account: string, task: ToolTask) {
+  if (task.tool_key === 'paint_image' || task.tool_key === 'edit_image_doc') {
+    requestPaintCheck(account, task.tool_step_id)
+  }
+}
+
+export function runningPaintChecks(account: string, run: string) {
+  // Capture before freezing the run. A detached sibling keeps its own lease.
+  const { runs, taskControls } = useAgentRuns.getState()
+  const tasks = runs[run]?.blocks.map(blockTask).map(t => t && newerTask(t, taskControls[t.handle]?.receipt))
+    .filter((t): t is ToolTask => t?.state === 'running' && t.mode === 'foreground')
+  return () => tasks?.forEach(t => checkPaintTask(account, t))
+}
+
 export async function controlToolTask(
   account: string,
   task: ToolTask,
@@ -293,6 +308,10 @@ export async function controlToolTask(
   setTaskControl(task.handle, pending)
   const owns = () => useAgentRuns.getState().taskControls[task.handle] === pending
 
+  const confirm = (receipt: ToolTask) => {
+    setTaskControl(task.handle, { ...pending, phase: 'confirmed', receipt })
+    if (receipt.state === 'cancelled') checkPaintTask(account, receipt)
+  }
   const send = () => api.send<ToolTask>(account, step.path, stepBody(step), step.operation, AbortSignal.timeout(8000))
   const refresh = () => readRun(task.run_id, AbortSignal.timeout(5000)).catch(() => undefined)
   try {
@@ -307,7 +326,7 @@ export async function controlToolTask(
       receipt = confirms(seen, action) ? seen : await send()
     }
     if (owns()) {
-      setTaskControl(task.handle, { ...pending, phase: 'confirmed', receipt })
+      confirm(receipt)
       notifyCanvasInvalidate()
     }
   } catch (error) {
@@ -321,7 +340,7 @@ export async function controlToolTask(
     if (!owns()) return
     const seen = currentTask(task)
     if (confirms(seen, action)) {
-      setTaskControl(task.handle, { ...pending, phase: 'confirmed', receipt: seen })
+      confirm(seen)
       return
     }
     setTaskControl(task.handle, { ...pending, phase: 'unknown', error: '暂时无法确认结果，请重试确认。' })
@@ -331,10 +350,12 @@ export async function controlToolTask(
 // What rows need from the page around them. Only the rows that use it
 // subscribe, so a canvas edit does not re-render the conversation.
 export interface TurnContext {
+  chooseTrial?: (run: string, ordinal: number, id: string) => void
   canvas?: api.Canvas | null
   // The page's account: restoring a scene from the run's change list writes as it.
   account?: string
   taskReadOnly?: boolean
+  stopRun?: { id: string; stop: () => void }
   // Re-runs one failed read of a finished run; absent while it cannot be sent.
   retry?: (runID: string, stepID: string) => void
   // Titles of what the photographer referenced, for messages drawn in a run.

@@ -75,6 +75,26 @@ export function mixPixelCoverage(output: Uint8Array, proposal: Uint8Array, i: nu
   }
 }
 
+// Shared by direct stroke groups and JS painting. Apply the outer limit
+// once. Painting and erasing back to transparent cannot change hidden RGB.
+export function finishPaintTile(before: Uint8Array, painted: Uint8Array, mask: boolean, coverage?: Uint8Array) {
+  if (painted === before) return before
+  const stride = mask ? 1 : 4
+  let pixels = painted
+  if (coverage && !coverage.every(c => c === 255)) {
+    pixels = before.slice()
+    for (let i = 0; i < coverage.length; i++)
+      mixPixelCoverage(pixels, painted, i * stride, stride, coverage[i])
+  }
+  if (!mask) for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i+3] || before[i+3]) continue
+    pixels[i] = before[i]
+    pixels[i+1] = before[i+1]
+    pixels[i+2] = before[i+2]
+  }
+  return pixels
+}
+
 // Conflicts retain H unless an explicit, separately authorized region is supplied.
 export function resolvePixels(input: PixelMerge, consumeRegion = false): PixelMergeResult {
   comparisonBytes(input)

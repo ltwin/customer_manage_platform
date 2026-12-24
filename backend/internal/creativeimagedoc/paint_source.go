@@ -108,11 +108,12 @@ type paintProgram struct {
 	Brushes []paintBrush `json:"brushes"`
 }
 type paintBase struct {
-	X       int     `json:"x"`
-	Y       int     `json:"y"`
-	Root    string  `json:"manifest_root_id,omitempty"`
-	Bounds  *Bounds `json:"pixel_bounds,omitempty"`
-	Default *int    `json:"default,omitempty"`
+	PreserveAlpha bool    `json:"preserve_alpha,omitempty"`
+	X             int     `json:"x"`
+	Y             int     `json:"y"`
+	Root          string  `json:"manifest_root_id,omitempty"`
+	Bounds        *Bounds `json:"pixel_bounds,omitempty"`
+	Default       *int    `json:"default,omitempty"`
 }
 type paintOutput struct {
 	Key  string `json:"key"`
@@ -276,7 +277,8 @@ func projectPaintDetails(ctx context.Context, tx creativedocument.PageReader, cu
 }
 
 func validBrushFeatures(features []string) bool {
-	return len(features) == 0 || len(features) == 1 && features[0] == fineBrushFeature
+	_, ok := brushEnvironment(features)
+	return ok
 }
 
 func (p paintProgram) canRender(features []string) bool {

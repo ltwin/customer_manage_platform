@@ -2752,6 +2752,34 @@
   .cc-image-crop-settings .cc-value-trigger { width: 13px; }
 }
 .cc-brush-slider { display: grid; grid-template-columns: 1fr auto; align-items: center; }
+.cc-my-brushes { margin: 0 0 10px; }
+.cc-my-brushes summary { cursor: pointer; padding: 4px 0; color: var(--fg); }
+.cc-my-brushes span { color: var(--fg-2); }
+.cc-my-brush-save, .cc-my-brush-row { display: flex; align-items: center; gap: 5px; padding-top: 5px; }
+.cc-my-brush-save > input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 7px;
+  background: var(--s0);
+  border: 1px solid var(--line-2);
+  border-radius: var(--img-r-xs);
+  color: var(--fg);
+}
+.cc-workspace .cc-my-brush-row .btn:first-child {
+  flex: 1;
+  display: grid;
+  gap: 2px;
+  justify-content: stretch;
+  text-align: left;
+  min-width: 0;
+  height: auto;
+  padding: 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cc-my-brush-row .btn span { font-size: 11px; }
+.cc-my-brush-row .cc-brush-color { margin: 0; }
+
 .cc-brush-slider input[type='range'] { grid-column: 1 / -1; }
 .cc-value-control.cc-image-slider-row { flex: none; }
 .cc-value-control.cc-image-slider-row input[type='range'] { min-width: 60px; flex: 1; }

@@ -10,7 +10,12 @@ export type ConflictDraft = {
   canDelegate: boolean
 }
 export type ConflictPlan = { resolution_id: string; at_revision: string; run_id: string; onDelegated: () => void }
+type BrushHint = components['schemas']['CreativeBrushHint']
 export type ImageSource = {
+  hint?: BrushHint
+  takeBrush?: (hint: BrushHint) => boolean
+  BrushPreview?: import('react').ComponentType<{ hint: BrushHint }>
+  waitForTrial?: (targets: string[], signal: AbortSignal) => Promise<void>
   label: string
   selectionKey: string
   pixelKey?: string
@@ -20,7 +25,7 @@ export type ImageSource = {
   current: () => import('./ScenePicker.tsx').SceneObjects
   refresh: (queued: ImageContext, signal: AbortSignal) => Promise<ImageContext>
   prepare: (signal: AbortSignal, conflict?: ConflictDraft, refs?: import('./promptReferences.ts').SceneRefDraft[],
-    omit?: { pixels: boolean; materials: boolean }) => Promise<ImageContext>
+    omit?: { pixels: boolean; materials: boolean }, brush?: BrushHint) => Promise<ImageContext>
 }
 
 // Scoped to one opened editor. No image engine, pixels or pending operations
@@ -30,6 +35,7 @@ export const imageComposer = () => createStore<{
   prefill: boolean | ConflictDraft
   // Opening a closed/parked assistant mounts the prompt after the click.
   insertImages?: ImageReference[]
+  shareBrush?: boolean
   review?: (plan: ConflictPlan) => void
 }>(() => ({ editor: null, prefill: false }))
 export type ImageComposer = ReturnType<typeof imageComposer>
@@ -116,6 +122,7 @@ export async function refreshQueuedImage(
       throw new Error(queued.material_selection ? '工程已更新，请核对发送时的素材后再试' : '图像已更新，请重新确认选区或冲突范围')
     return queued
   }
+  if (queued.brush_hint) current.brush_hint = structuredClone(queued.brush_hint)
   // Do not project a queued hint onto a different revision or read a newer live selection.
   if (queued.selection_bounds && current.revision === queued.revision) return queued
   if (queued.materials_version === 1) {

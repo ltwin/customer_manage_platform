@@ -617,7 +617,24 @@ type LayerGroupCommand = {
   receipt?: CommandReceipt
 }
 
+type TrialFrame = {
+  op?: Extract<ImageOperation, { op: 'set_layer_pixels' | 'set_mask_pixels' }>
+  evidence?: StrokeEvidence
+}
+type TrialView = 'composite' | 'light' | 'dark' | 'original'
+type HandTrial = {
+  layerID: string
+  mask: boolean
+  revision: string
+  check: () => void
+  frames: TrialFrame[]
+  floor: number
+  cursor: number
+  view: TrialView
+}
+
 export type ImageSessionSnapshot = {
+  trial?: { view: TrialView; layerID: string; mask: boolean; changed: boolean; canUndo: boolean; canRedo: boolean; failed: boolean }
   layerGroupPending?: 'saving' | 'confirm' | 'refresh'
   documentID: string
   accountID: string
@@ -947,6 +964,7 @@ export class ImageSession {
     this.penEvents.push({ at: Math.round(performance.now()), sequence, phase, count, epoch: this.revisionEpoch })
   }
 
+  private trial?: HandTrial
   private readonly strokes = new StrokeQueue(
     (target, patch) => this.applyStroke(target, patch),
     () => this.strokeChanged(),
@@ -1043,7 +1061,123 @@ export class ImageSession {
     return this.strokes.size
   }
 
+  // The outbox, OPFS, history, exports and assistant always read projected.
+  // Only the brush and the viewport opt in to this temporary face.
+  brushState(): ImageState | null {
+    const trial = this.trial
+    const frame = trial?.frames[trial.cursor - 1]
+    return this.projected && trial && frame?.op && trial.view !== 'original' &&
+      this.projected.layers.some(l => l.id === trial.layerID)
+      ? applyImageOps(this.projected, [frame.op]) : this.projected
+  }
+
+  startTrial(layerID: string, mask: boolean) {
+    if (!this.base || this.trial || this.pendingStrokes || this.base.trashed_at || this.disposed || !this.historyAvailable())
+      throw new Error('请先完成当前编辑')
+    const layer = this.projected?.layers.find(l => l.id === layerID)
+    if (!layer || layer.locked_all || (mask ? !layer.mask?.enabled : layer.kind !== 'pixel' || layer.locked_pixels))
+      throw new Error('请选择可绘制的像素图层或蒙版')
+    this.trial = { layerID, mask, frames: [], floor: 0, cursor: 0, view: 'composite', revision: this.base.revision,
+      check: this.guardRender([layerID], mask ? 'mask' : 'pixels', false) }
+    this.emit()
+  }
+
+  viewTrial(view: TrialView | 'undo' | 'redo') {
+    const trial = this.trial
+    if (!trial || this.pendingStrokes) return
+    if (view === 'undo' || view === 'redo') {
+      trial.cursor = Math.max(trial.floor, Math.min(trial.frames.length, trial.cursor + (view === 'undo' ? -1 : 1)))
+      if (trial.view === 'original') trial.view = 'composite'
+    } else trial.view = view
+    this.revisionEpoch++
+    this.emit()
+  }
+
+  discardTrial() {
+    const trial = this.trial
+    if (!trial) return
+    this.trial = undefined
+    // A sealed readback may still be awaiting its device. Its captured
+    // trial identity will no longer match when it returns.
+    if (this.pendingStrokes) {
+      this.strokes.dispose()
+      this.strokes.error = null
+    }
+    this.releaseTrialFrames(trial.frames)
+    this.revisionEpoch++
+    this.strokeChanged()
+  }
+
+  async acceptTrial() {
+    const trial = this.trial
+    if (!trial || this.drawing) return
+    await this.flushStrokes()
+    if (this.trial !== trial || this.pendingStrokes) return
+    const frame = trial.frames[trial.cursor - 1]
+    if (!frame || !this.base) return
+    trial.check()
+    if (this.queue[0]?.versionConflict || this.strokeConflict || this.localError || this.resolvingConflict)
+      throw new Error('请先处理原稿的保存问题，试画已保留')
+    const evidence = frame.evidence && { ...frame.evidence, revision: this.base.revision, readRevision: trial.revision }
+    // install projects synchronously. One local command owns the exact
+    // raster already shown, even when publication happens later.
+    this.trial = undefined
+    const before = this.projected
+    try {
+      if (frame.op) await this.install({ label: '采用试画', localEdit: true, ops: [frame.op], evidence })
+      else if (evidence) {
+        this.enqueueProtection(evidence)
+        this.emit()
+      }
+    } catch (error) {
+      if (this.projected === before && !this.disposed) {
+        this.trial = trial
+        this.emit()
+      }
+      throw error
+    } finally {
+      if (this.trial !== trial) this.releaseTrialFrames(trial.frames, [frame])
+    }
+  }
+
+  // A same-colour frame shares its predecessor's pixels. Evicting one
+  // must not invalidate a retained frame, including the adopted root.
+  private releaseTrialFrames(removed: TrialFrame[], kept: TrialFrame[] = []) {
+    const live = new Set(kept.map(f => f.op))
+    this.discardStaged(removed.flatMap(f => f.op && !live.has(f.op) ? [f.op] : []))
+  }
+
+  private addTrialFrame(trial: HandTrial, frame: TrialFrame) {
+    frame.op ??= trial.frames[trial.cursor - 1]?.op
+    const prior = trial.frames[trial.cursor - 1]?.evidence
+    if (prior) {
+      const next = frame.evidence
+      frame.evidence = next ? { ...next, unchanged: prior.unchanged || next.unchanged,
+        encoded: combineCoverage(prior.encoded, next.encoded, this.projected!.canvas.width) } : prior
+    }
+    const removed = trial.frames.splice(trial.cursor)
+    trial.frames.push(frame)
+    // Keep a bounded undo window. Each root is self-contained and shares
+    // unchanged pixel blocks. Removing an old step never drops current ink.
+    const retained = () => trial.frames.flatMap(f => f.op ? this.rasters.get(f.op.manifest_root_id) ?? [] : [])
+    // The first retained frame becomes a non-undoable base. A jump
+    // from it to the original would roll back every evicted pen at once.
+    if (trial.frames.length > 100) trial.floor = 1
+    while (trial.frames.length > 1 && (trial.frames.length > 101 ||
+      trimPixelCache(retained(), Infinity).resident > this.cacheLimit)) {
+      removed.push(trial.frames.shift()!)
+      trial.floor = 1
+    }
+    trial.cursor = trial.frames.length
+    if (removed.length) this.releaseTrialFrames(removed, trial.frames)
+    this.revisionEpoch++
+    this.emit()
+  }
+
   beginStroke(layerID: string, mask: boolean): StrokeTicket {
+    if (this.trial && !this.pendingStrokes) this.trial.check()
+    if (this.trial && (this.trial.layerID !== layerID || this.trial.mask !== mask || this.trial.view === 'original'))
+      throw new Error('请返回正在试画的目标，或先采用、放弃试画')
     if (!this.base || this.base.trashed_at || this.disposed || !this.projected || !this.publishRaster) {
       throw new Error('本地图像会话不可用')
     }
@@ -1063,11 +1197,25 @@ export class ImageSession {
     return ticket
   }
 
+  async checkTrialEditor(original: string, signal: AbortSignal) {
+    const fail = () => new Error('无法确认原页面的手修已同步，未采用试画')
+    if (this.draftReadFailed || this.disposed || !this.base) throw fail()
+    if (original === this.tabSessionID) return
+    const locks = this.tabLocks === undefined ? getDefaultLockManager() : this.tabLocks
+    const store = this.draftStore
+    if (!locks || !store?.hasPending || !/^[A-Za-z0-9._-]+$/.test(original)) throw fail()
+    await locks.request(TAB_SESSION_LOCK_PREFIX + original, { mode: 'exclusive', ifAvailable: true }, async lock => {
+      if (!lock || await store.hasPending!(original)) throw fail()
+    })
+    signal.throwIfAborted()
+    if (this.disposed) throw fail()
+  }
+
   // Observe saves without draining the pen queue or acquiring its edit barrier.
   // Structural edits and changes to an ancestor can affect every selected face.
-  pendingAgentInputs(ids: readonly string[]): boolean {
+  pendingAgentInputs(ids: readonly string[], structureOnly = false): boolean {
     if (!this.pendingStrokes && !this.queue.length) return false
-    if (!ids.length) return true
+    if (!ids.length && !structureOnly) return true
     const layers = this.projected?.layers ?? []
     const requested = new Set(ids)
     const selected = new Set(requested)
@@ -1139,7 +1287,8 @@ export class ImageSession {
 
   private async applyStroke(target: StrokeTarget, patch: StrokePatch) {
     const { layerID, mask, roots, predecessor } = target
-    const layer = this.projected?.layers.find((l) => l.id === layerID)
+    const trial = this.trial
+    const layer = this.brushState()?.layers.find((l) => l.id === layerID)
     if (!layer || this.disposed || !this.base || !this.projected) throw new Error('笔迹源已失效')
     const evidence: StrokeEvidence | undefined = patch.coverage && {
       ...patch.coverage, stageID: crypto.randomUUID(), sessionID: this.tabSessionID,
@@ -1147,7 +1296,8 @@ export class ImageSession {
       layerID, face: mask ? 'mask' : 'image',
     }
     if (!patch.tiles.length) {
-      if (evidence) this.enqueueProtection(evidence)
+      if (trial && evidence) this.addTrialFrame(trial, { evidence })
+      else if (evidence) this.enqueueProtection(evidence)
       return
     }
     const root = mask ? layer.mask?.manifest_root_id : layer.manifest_root_id
@@ -1159,10 +1309,12 @@ export class ImageSession {
     const raster = await strokeRaster(layer, mask, patch, resolved ? this.manifests.get(resolved) : undefined,
       resolved ? this.rasters.get(resolved)?.tiles ?? [] : [], this.rasters.values(),
       alias ? this.rasters.get(alias) : undefined)
+    if (trial !== this.trial) return
     if (this.disposed || this.undoStack.cursor !== this.strokeCursor) throw new Error('笔迹处理期间历史已变化')
     const hasPixels = !!raster.manifest.tiles.length
     if (!hasPixels && !root) {
-      if (evidence) this.enqueueProtection(evidence)
+      if (trial && evidence) this.addTrialFrame(trial, { evidence })
+      else if (evidence) this.enqueueProtection(evidence)
       return
     }
     if (evidence) evidence.revision = this.base.revision
@@ -1171,6 +1323,11 @@ export class ImageSession {
       ? { op: 'set_mask_pixels', id: layerID, manifest_root_id: id }
       : { op: 'set_layer_pixels', id: layerID, manifest_root_id: id,
           pixel_bounds: hasPixels ? raster.manifest.bounds : { x: 0, y: 0, width: 0, height: 0 } }
+    if (trial) {
+      this.addTrialFrame(trial, { op, evidence })
+      target.appliedEpoch = this.revisionEpoch
+      return
+    }
     try {
       const accepted = this.install({ label: mask ? '绘制蒙版' : '绘制', ops: [op], localEdit: true, evidence }, true)
       // install updates the projection synchronously. Capture this pen's
@@ -1283,6 +1440,8 @@ export class ImageSession {
         tabSessionID: this.tabSessionID,
         base: this.base,
         projected: this.projected,
+        trial: this.trial && { layerID: this.trial.layerID, mask: this.trial.mask, view: this.trial.view,
+          changed: this.trial.cursor > 0, canUndo: this.trial.cursor > this.trial.floor, canRedo: this.trial.cursor < this.trial.frames.length, failed: !!this.strokes.error },
         revisionEpoch: this.revisionEpoch,
         manifests: this.manifests,
         status: this.status,
@@ -1399,6 +1558,7 @@ export class ImageSession {
     this.attachedCount = Math.max(0, this.attachedCount - 1)
     if (this.attachedCount === 0 && !this.disposed) {
       this.strokes.cancelActive()
+      this.discardTrial()
       this.detachRequested = true
       if (this.detachTimer !== null) this.clock.clearTimeout(this.detachTimer)
       this.detachTimer = this.clock.setTimeout(() => {
@@ -1911,6 +2071,8 @@ export class ImageSession {
   seedLocalPixels(adopt: (tileID: string, tile: LocalTile) => void): void {
     const visible = this.projected && collectManifestRootIDs(this.projected)
     if (visible) {
+      const frame = this.trial?.frames[this.trial.cursor - 1]
+      if (frame?.op) visible.add(frame.op.manifest_root_id)
       // Source publication can precede the command receipt. The viewport
       // may already use the remote tile names while the projection uses local IDs.
       for (const layer of this.projected!.layers) {
@@ -4252,6 +4414,51 @@ export class ImageSession {
 }
 
 const activeSessions = new Map<string, ImageSession>()
+
+// The page lease can change on reload. A different editor must first
+// check the previous owner's lock and journal, without loading its pixels.
+export async function waitForTrialInputs(account: string, id: string, targets: string[], signal: AbortSignal, original?: string) {
+  signal.throwIfAborted()
+  const current = activeSessions.get(JSON.stringify([account, id]))
+  if (!current || current.isDisposed) {
+    if (original) throw new Error('请重新打开试画所在的图像文档')
+    return
+  }
+  if (original) await current.checkTrialEditor(original, signal)
+  signal.throwIfAborted()
+  const session = current
+  const pending = () => session.pendingAgentInputs(targets, targets.length === 0)
+  await new Promise<void>((resolve, reject) => {
+    function stop() {
+      off()
+      signal.removeEventListener('abort', abort)
+      const i = session.onDispose.indexOf(closed)
+      if (i >= 0) session.onDispose.splice(i, 1)
+    }
+    function abort() { stop(); reject(signal.reason) }
+    function closed() {
+      off()
+      signal.removeEventListener('abort', abort)
+      reject(new Error('原页面已关闭，未采用试画'))
+    }
+    function check() {
+      const { status, localSave, draftCandidates, base } = session.snapshot()
+      if (!base || base.trashed_at || status.kind === 'error' || status.kind === 'unavailable' ||
+          draftCandidates.length ||
+          (pending() && (localSave?.conflict || localSave?.sizeRejected || localSave?.error || localSave?.offline))) {
+        stop()
+        reject(new Error('原稿未同步，未采用试画'))
+      } else if (!pending()) {
+        stop()
+        resolve()
+      }
+    }
+    const off = session.subscribe(check)
+    session.onDispose.push(closed)
+    signal.addEventListener('abort', abort, { once: true })
+    check()
+  })
+}
 
 // Read-only lookup for a remount during detach grace. Never create a pool,
 // attach a listener or reuse a snapshot across an account change in render.

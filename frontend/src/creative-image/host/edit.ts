@@ -1,9 +1,10 @@
 import { PaintBudget } from '../../creative-scene/sandbox/paintBudget.ts'
+import { PaintFailure } from '../../creative-scene/sandbox/paintFailure.ts'
 import { decodeRunImage } from '../api.ts'
 import { neutralFillForBlendMode } from '../engine/blendModes.ts'
 import { draftCrop, solidFillTiles, draftMerge, draftTransform, readCompositeTiles, toCompositorScene } from '../engine/renderEdits.ts'
 import { applyImageOps, assertImageCapacity, type ImageOperation } from '../state/apply.ts'
-import { isBrushTool, patchRunBrush } from '../state/brush.ts'
+import { isBrushTool, paintingEnvironment } from '../state/brush.ts'
 import { RunEditContext } from '../state/editContext.ts'
 import { selectionCommandForShape, toolOperations } from '../state/editOperations.ts'
 import { requireLayer } from '../state/editPlan.ts'
@@ -15,7 +16,7 @@ import { maskTiles, type MaskSelectionTile, type SelectionCommand, type SelectOp
 import { readPlacementOriginal } from '../ui/usePlacementMedia.ts'
 import type { Render } from './execute.ts'
 import { check, draftFromInput, face, mode, num, object, rect, selectionSummary, str, type Input } from './input.ts'
-import { paint, sample } from './paint.ts'
+import { paint, patchPageBrush, sample } from './paint.ts'
 
 function scope(r: Render) {
   return { account: r.account, document: r.job.document_id, run: r.job.id }
@@ -89,7 +90,7 @@ function update(ctx: RunEditContext, r: Render, op: Input, source: 'current' | '
     ids: ids?.map(str), tool, face: op.face === undefined ? undefined : face(op.face),
     viewport: view ? { panX: num(view.panX), panY: num(view.panY), zoom: num(view.zoom) } : undefined,
     foreground: str(op.foreground ?? old.foreground), background: str(op.background ?? old.background),
-    brush: op.brush && isBrushTool(tool) ? patchRunBrush(old.brushes[tool], object(op.brush)) : undefined,
+    brush: op.brush && isBrushTool(tool) ? patchPageBrush(old.brushes[tool], object(op.brush), r, tool, 'brush') : undefined,
   }, source)
 }
 
@@ -271,12 +272,12 @@ function unchangedStroke(r: Render, op: Input): ImageOperation {
 
 export async function edit(r: Render) {
   const { input } = r.job
-  const features = input.brush_features
-  check(features === undefined || (Array.isArray(features) && features.length === 1 && features[0] === 'fine-v1'))
-  const fine = features !== undefined
+  const fine = paintingEnvironment(input.brush_features) !== 'legacy'
   const history = input.history ?? []
   check(Array.isArray(history) && Array.isArray(input.operations) && input.operations.length > 0 && input.operations.length <= 64)
   const ops = input.operations.map(object)
+  const samplesOnly = input.samples_only === true
+  if (samplesOnly) check(input.sample_count === ops.length && ops.every(op => op.op === 'sample'))
   const groups = strokeGroups(ops, input.stroke_groups, fine)
   const budgets = fine ? { budget: new PaintBudget(r.state.canvas), actual: new PaintBudget(r.state.canvas) } : undefined
   const shared = await sharedSelection(r, fine)
@@ -289,12 +290,14 @@ export async function edit(r: Render) {
       if (op.op === 'set_context') update(ctx, r, op, 'replay')
       else await select(ctx, r, op)
     }
-    let sampled: string | undefined
+    const colors: (string | null)[] = []
     for (let i = 0; i < ops.length; i++) {
       await r.ready()
       const op = ops[i]
       if (op.op === 'sample') {
-        sampled = await sample(r, op)
+        const color = await sample(r, op)
+        if (!color && !samplesOnly) throw new PaintFailure('sample_empty', 'operations[' + i + ']')
+        colors.push(color ?? null)
         continue
       }
       let next: ImageOperation[]
@@ -312,7 +315,14 @@ export async function edit(r: Render) {
     }
     budgets?.budget.finish()
     const selection = ctx.selection(ctx.token)
-    return { operations: await r.session.publish(operations), sample: sampled, selection: selection ? selectionSummary(selection) : undefined }
+    // Older servers accept only the last color. Use the count frozen with
+    // the job, so a newer tab can still finish an older lease.
+    if (input.sample_count !== undefined) check(input.sample_count === colors.length)
+    return {
+      operations: await r.session.publish(operations), sample: colors.at(-1) ?? undefined,
+      ...((colors.length > 1 || colors[0] === null) && input.sample_count !== undefined && { sample_colors: colors }),
+      selection: selection ? selectionSummary(selection) : undefined,
+    }
   } finally {
     ctx.close()
     shared?.remove()

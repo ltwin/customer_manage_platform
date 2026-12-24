@@ -19,15 +19,16 @@ import (
 var ErrPageLease = errors.New("image job lease lost")
 
 type PageClaim struct {
-	BrushFeatures []string             `json:"brush_features,omitempty"`
-	Positioning   bool                 `json:"positioning,omitempty"`
-	RetryPreview  creativeops.Revision `json:"retry_preview_revision,omitempty"`
-	Scope         string               `json:"scope,omitempty"`
-	CanvasID      string               `json:"canvas_id,omitempty"`
-	DocumentID    string               `json:"document_id,omitempty"`
-	SessionID     string               `json:"session_id"`
-	Kinds         []string             `json:"kinds"`
-	Render        string               `json:"image_render"`
+	EditorSessionID string               `json:"editor_session_id,omitempty"`
+	BrushFeatures   []string             `json:"brush_features,omitempty"`
+	Positioning     bool                 `json:"positioning,omitempty"`
+	RetryPreview    creativeops.Revision `json:"retry_preview_revision,omitempty"`
+	Scope           string               `json:"scope,omitempty"`
+	CanvasID        string               `json:"canvas_id,omitempty"`
+	DocumentID      string               `json:"document_id,omitempty"`
+	SessionID       string               `json:"session_id"`
+	Kinds           []string             `json:"kinds"`
+	Render          string               `json:"image_render"`
 }
 
 func (c *PageClaim) UnmarshalJSON(raw []byte) error {
@@ -36,7 +37,7 @@ func (c *PageClaim) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	var attrs map[string]json.RawMessage
-	if json.Unmarshal(raw, &attrs) != nil || (attrs["scope"] != nil && c.Scope != "account") ||
+	if json.Unmarshal(raw, &attrs) != nil || (attrs["editor_session_id"] != nil && c.EditorSessionID == "") || (attrs["scope"] != nil && c.Scope != "account") ||
 		(attrs["canvas_id"] != nil && strings.TrimSpace(c.CanvasID) == "") || attrs["document_id"] != nil && c.DocumentID == "" || attrs["retry_preview_revision"] != nil && c.RetryPreview < 1 {
 		return creativeops.ErrValidation
 	}
@@ -49,6 +50,7 @@ type PageLease struct {
 	Token      string `json:"lease_token"`
 }
 type ClaimedPage struct {
+	ToolStepID string               `json:"tool_step_id,omitempty"`
 	CanvasID   string               `json:"canvas_id"`
 	ID         string               `json:"id"`
 	DocumentID string               `json:"document_id"`
@@ -64,6 +66,9 @@ type ClaimedPage struct {
 func (c PageClaim) valid() bool {
 	account := c.Scope == "account" && c.CanvasID == ""
 	local := c.Scope == "" && strings.TrimSpace(c.CanvasID) != ""
+	if c.EditorSessionID != "" && (!account || c.DocumentID == "" || len(c.EditorSessionID) > 128 || strings.TrimSpace(c.EditorSessionID) == "") {
+		return false
+	}
 	if !account && !local || !validBrushFeatures(c.BrushFeatures) {
 		return false
 	}
@@ -110,7 +115,7 @@ func ClaimPage(ctx context.Context, scope store.AccountScope, c PageClaim) (*Cla
 				return creativedocument.ErrNotFound
 			}
 		}
-		err := tx.ClaimImageJob(ctx, c.CanvasID, c.DocumentID, c.Kinds, c.SessionID, sum[:], c.Positioning, c.Render == "composite-v1", c.BrushFeatures).Scan(&p.ID, &p.CanvasID, &p.DocumentID, &p.Kind, &p.Revision, &p.Input, &p.Generation, &p.Until, &p.Deadline)
+		err := tx.ClaimImageJob(ctx, c.CanvasID, c.DocumentID, c.Kinds, c.SessionID, c.EditorSessionID, sum[:], c.Positioning, c.Render == "composite-v1", c.BrushFeatures).Scan(&p.ID, &p.CanvasID, &p.DocumentID, &p.Kind, &p.Revision, &p.Input, &p.Generation, &p.Until, &p.Deadline, &p.ToolStepID)
 		if errors.Is(err, store.ErrNoRows) && slices.Contains(c.Kinds, previewKind) {
 			p.Kind, p.Input = previewKind, json.RawMessage("{}")
 			return tx.ClaimImagePreview(ctx, c.CanvasID, c.DocumentID, c.SessionID, sum[:], int64(c.RetryPreview), c.Render == "composite-v1").Scan(&p.ID, &p.CanvasID, &p.DocumentID, &p.Revision, &p.Generation, &p.Until, &p.Deadline)

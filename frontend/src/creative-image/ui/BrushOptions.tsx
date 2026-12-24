@@ -5,8 +5,8 @@ import { Brush, ChevronDown, Eraser, Moon, PenTool, Pipette, Sun, X } from 'luci
 import { DarkroomSelect } from '../../creative-canvas/components/DarkroomSelect.tsx'
 import { SAMPLE_SIZES, type SampleSize } from '../state/brushSample.ts'
 import { MAX_BRUSH_DIAMETER, BRUSH_PRESETS, handTip } from '../state/brush.ts'
-import { BrushEngine } from '../engine/brush.ts'
-import { acquireSharedImageGpuDevice, releaseSharedImageGpuDevice } from '../engine/device.ts'
+import { BrushPresets } from './BrushPresets.tsx'
+import { TipPreview } from './TipPreview.tsx'
 import type { BrushController } from './useBrush.ts'
 
 const names = {
@@ -45,57 +45,30 @@ function Dot({ hardness }: { hardness: number }) {
   return <span className="cc-brush-dot" style={{ background: `radial-gradient(circle closest-side, currentColor ${hardness}%, transparent)` }} />
 }
 
-/** Render a scaled specimen with the active engine, on a private transparent
- * tile. The tip and its start/end lengths must use the same scale. */
-function TipPreview({ tip, paint }: { tip: BrushController['tip']; paint: boolean }) {
-  const canvas = useRef<HTMLCanvasElement>(null)
-  const engine = useRef<BrushEngine | null>(null)
-  useLayoutEffect(() => {
-    const ctx = canvas.current?.getContext('2d')
-    if (!ctx) return
-    const { width, height } = ctx.canvas
-    let cancelled = false
-    async function draw(ctx: CanvasRenderingContext2D) {
-      const shared = acquireSharedImageGpuDevice()
-      try {
-        if (!shared.device) {
-          ctx.clearRect(0, 0, width, height)
-          return
-        }
-        if (engine.current?.device !== shared.device) engine.current = new BrushEngine(shared.device)
-        const size = Math.min(68, 8 + Math.sqrt(tip.size) * 4)
-        const scale = size / tip.size
-        const settings = handTip(tip, paint)
-        const d = settings.dynamics
-        settings.size = size
-        if (d) settings.dynamics = { min_width_px: (d.min_width_px ?? 0) * scale,
-          start_px: (d.start_px ?? 0) * scale, end_px: (d.end_px ?? 0) * scale }
-        const points = Array.from({ length: 65 }, (_, i) => {
-          const t = i / 64
-          return { x: 44 + t * (width - 88), y: height / 2 + Math.sin(2 * Math.PI * t) * 14,
-            pressure: .25 + .75 * Math.sin(Math.PI * t) }
-        })
-        const stroke = engine.current.start({ settings, tool: 'brush', color: '#ffffff', mask: false, lockAlpha: false })
-        try {
-          stroke.addTile('preview', { width, height, x: 0, y: 0, pixels: new Uint8Array(width * height * 4) })
-          stroke.draw(points, true)
-          const pixels = await stroke.read('preview')
-          if (cancelled) return
-          ctx.putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0)
-          ctx.save()
-          ctx.globalCompositeOperation = 'source-in'
-          ctx.fillStyle = getComputedStyle(ctx.canvas).color
-          ctx.fillRect(0, 0, width, height)
-          ctx.restore()
-        } finally { stroke.dispose() }
-      } finally { releaseSharedImageGpuDevice(shared) }
-    }
-    const frame = requestAnimationFrame(() => {
-      void draw(ctx).catch(() => { if (!cancelled) ctx.clearRect(0, 0, width, height) })
-    })
-    return () => { cancelled = true; cancelAnimationFrame(frame) }
-  }, [tip, paint])
-  return <canvas ref={canvas} className="cc-brush-preview" aria-label="笔触预览" width={560} height={106} />
+function TipShape({ brush }: Props) {
+  const { tip } = brush
+  const aspect = tip.aspect ?? 1
+  return (
+    <section>
+      <ValueControl label="扁平度" layout="stack" unit="%" className="cc-brush-slider"
+        min={1} max={100} value={Math.round(aspect * 100)}
+        onChange={n => brush.change({ aspect: n / 100 })} />
+      {aspect < 1 && <>
+        <ValueControl label="角度" layout="stack" unit="°" className="cc-brush-slider"
+          min={-180} max={180} value={tip.angle_deg ?? 0} onChange={angle_deg => brush.change({ angle_deg })} />
+        <div className="cc-brush-pressure">
+          <label className="cc-image-check">
+            <input type="checkbox" checked={tip.follow ?? false}
+              onChange={e => brush.change({ follow: e.target.checked })} />
+            随笔转向
+          </label>
+          <button type="button" className="btn" onClick={() => brush.change({ aspect: 1, angle_deg: 0, follow: false })}>
+            恢复圆笔
+          </button>
+        </div>
+      </>}
+    </section>
+  )
 }
 
 function Taper({ brush }: Props) {
@@ -120,7 +93,7 @@ function Taper({ brush }: Props) {
   )
 }
 
-function TipPanel({ brush, panel }: Props & { panel: NonNullable<BrushController['panel']> }) {
+function TipPanel({ brush, panel, account }: Props & { account: string; panel: NonNullable<BrushController['panel']> }) {
   const popup = useRef<HTMLDivElement>(null)
   const { tip } = brush
   const paint = brush.tool === 'brush' || brush.tool === 'eraser'
@@ -169,7 +142,7 @@ function TipPanel({ brush, panel }: Props & { panel: NonNullable<BrushController
             brush.closePanel()
           }
           if (e.key === 'Tab') {
-            const controls = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button,input'))
+            const controls = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button:enabled,input:enabled,summary'))
               .filter((node) => node.offsetWidth > 0)
             const first = controls[0], last = controls.at(-1)
             if (e.shiftKey ? e.target === first || e.target === e.currentTarget : e.target === last) {
@@ -185,8 +158,10 @@ function TipPanel({ brush, panel }: Props & { panel: NonNullable<BrushController
           <button type="button" className="btn is-icon" onClick={brush.closePanel} aria-label="关闭笔尖设置"><X size={14} /></button>
         </header>
         <TipPreview tip={tip} paint={paint} />
+        {paint && account && <BrushPresets key={account} account={account} brush={brush} />}
         <NumberField brush={brush} field="size" slider />
         <NumberField brush={brush} field="hardness" slider />
+        {paint && <TipShape brush={brush} />}
         <section>
           <strong>常规画笔</strong>
           <div className="cc-brush-presets">
@@ -195,8 +170,8 @@ function TipPanel({ brush, panel }: Props & { panel: NonNullable<BrushController
                 type="button"
                 key={id + version}
                 className="btn"
-                aria-pressed={tip.preset.id === id && tip.preset.version === version && tip.hardness === hardness}
-                onClick={() => brush.change({ preset: { id, version }, hardness })}
+                aria-pressed={(tip.aspect ?? 1) === 1 && tip.preset.id === id && tip.preset.version === version && tip.hardness === hardness}
+                onClick={() => brush.change({ preset: { id, version }, hardness, aspect: 1, angle_deg: 0, follow: false })}
               >
                 <Dot hardness={hardness} />{label}
               </button>
@@ -254,7 +229,7 @@ function EyedropperOptions({ brush, parameterTarget }: Props) {
   )
 }
 
-export function BrushOptions({ brush, parameterTarget }: Props) {
+export function BrushOptions({ brush, parameterTarget, share, account = '' }: Props & { share?: () => void; account?: string }) {
   const { tool, tip, change, panel } = brush
   const tone = tool === 'burn' || tool === 'dodge'
   if (!brush.enabled) return null
@@ -280,6 +255,8 @@ export function BrushOptions({ brush, parameterTarget }: Props) {
         }}>
         <Dot hardness={tip.hardness} /><span>{tip.size} px</span><ChevronDown size={12} />
       </button>
+      {!tone && share && <button type="button" className="btn is-compact" onClick={share}
+        title="把当前笔刷附到下一条消息。想接手时也可以请助手分享画笔。">借给助手</button>}
       {tone ? (
         <>
           <span className="cc-image-opt-field">
@@ -302,7 +279,7 @@ export function BrushOptions({ brush, parameterTarget }: Props) {
         </>
       )}
       <Pressure brush={brush} field="pressureSize" />
-      {panel && <TipPanel brush={brush} panel={panel} />}
+      {panel && <TipPanel brush={brush} panel={panel} account={account} />}
     </div>
   )
 }

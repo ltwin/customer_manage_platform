@@ -1,13 +1,13 @@
-import { MAX_PAINT_POINTS, type PaintBudget, passesAt, strokeBounds } from '../../creative-scene/sandbox/paintBudget.ts'
-import { PaintFailure, validateDynamics } from '../../creative-scene/sandbox/paintProtocol.ts'
+import { MAX_PAINT_POINTS, type PaintBudget, schedulePaint, strokeBounds } from '../../creative-scene/sandbox/paintBudget.ts'
+import { PaintFailure, validateDynamics, validateTipShape } from '../../creative-scene/sandbox/paintProtocol.ts'
 import { intersectRect, unionRect } from '../engine/geometry.ts'
-import { mixPixelCoverage } from '../workers/pixelResolution.ts'
+import { finishPaintTile } from '../workers/pixelResolution.ts'
 import { BrushEngine } from '../engine/brush.ts'
 import { sampleFrozenColor } from '../engine/brushEditing.ts'
 import type { TileColoring } from '../engine/compositor.ts'
 import { toCompositorScene } from '../engine/renderEdits.ts'
 import type { ImageOperation } from '../state/apply.ts'
-import { isBrushTool, maxBrushWidth, patchRunBrush } from '../state/brush.ts'
+import { isBrushTool, maxBrushWidth, patchRunBrush, paintingEnvironment, type BrushSettings } from '../state/brush.ts'
 import { SAMPLE_SIZES } from '../state/brushSample.ts'
 import type { RunEditContext, StrokeSelections } from '../state/editContext.ts'
 import { requireLayer } from '../state/editPlan.ts'
@@ -26,10 +26,8 @@ export async function sample(r: Render, op: Input) {
   // Group and adjustment faces read the visible composite. A mask always
   // reads its own grayscale plane, including on a non-pixel layer.
   const scope = target && (mask || target.kind === 'pixel') ? 'current' : 'all'
-  const hit = await sampleFrozenColor(r.session, r.gpu, toCompositorScene, r.state, 1,
+  return sampleFrozenColor(r.session, r.gpu, toCompositorScene, r.state, 1,
     id, mask, { ...point(op), pressure: 1 }, scope, size, r.signal)
-  if (!hit) throw new Error('取色范围没有可见像素')
-  return hit
 }
 
 type StrokeBatch = {
@@ -86,15 +84,22 @@ function legacySamples(op: Input) {
   })
 }
 
+export function patchPageBrush(previous: BrushSettings, patch: Input, r: Render, tool: string, path: string) {
+  const studio = paintingEnvironment(r.job.input.brush_features) === 'studio'
+  const shape = validateTipShape(patch, path)
+  if (Object.keys(shape).length) check(studio && (tool === 'brush' || tool === 'eraser'))
+  check(Object.keys(patch).every(key => Object.hasOwn(previous, key) || Object.hasOwn(shape, key)))
+  return patchRunBrush(previous, patch)
+}
+
 function planStroke(context: RunEditContext, r: Render, op: Input, budget?: PaintBudget, path = '', selections?: StrokeSelections) {
   const tool = op.op === 'erase' ? 'eraser' : str(op.op)
   check(isBrushTool(tool))
   const settings = context.snapshot(context.token)
   const patch = object(op.settings === undefined ? {} : op.settings)
-  const brush = patchRunBrush(settings.brushes[tool], patch)
+  const brush = patchPageBrush(settings.brushes[tool], patch, r, tool, path + '.settings')
   if (budget) {
     check(tool === 'brush' || tool === 'eraser')
-    check(Object.keys(patch).every(key => Object.hasOwn(settings.brushes[tool], key)))
     if (patch.preset !== undefined) {
       const preset = object(patch.preset)
       check(Object.keys(preset).length === 2 && preset.version === 2 && typeof preset.id === 'string')
@@ -171,9 +176,9 @@ function batchPlanner(context: RunEditContext, r: Render, batch: StrokeBatch) {
     colorTile: async (tile: TileColoring) => {
       const active = steps.flatMap(step => {
         if (!intersectRect(step.bounds, tile)) return []
-        const passes = passesAt(step.windows, tile)
-        if (!passes.length) return []
-        actual.visit(passes.length, step.path)
+        const { passes, visits } = schedulePaint(step.windows, tile)
+        if (!visits) return []
+        actual.visit(visits, step.path)
         return [{ ...step, passes }]
       })
       if (!active.length) return tile.pixels
@@ -185,22 +190,7 @@ function batchPlanner(context: RunEditContext, r: Render, batch: StrokeBatch) {
       // instead limits the whole result against the original bytes, once.
       const source = limited ? { ...tile, coverage: undefined } : tile
       const pixels = await engine.batch(source, active, r.ready)
-      // A colour painted then fully erased in this group must not create
-      // a hidden RGB-only edit. Keep the base RGB, including imported data.
-      if (!tile.mask && active.some(step => step.options.tool === 'eraser')) {
-        for (let i = 0; i < pixels.length; i += 4) {
-          if (pixels[i+3] || tile.pixels[i+3]) continue
-          pixels[i] = tile.pixels[i]
-          pixels[i+1] = tile.pixels[i+1]
-          pixels[i+2] = tile.pixels[i+2]
-        }
-      }
-      if (!limited || tile.coverage.every(c => c === 255)) return pixels
-      const mixed = tile.pixels.slice()
-      const stride = tile.mask ? 1 : 4
-      for (let i = 0; i < tile.coverage.length; i++)
-        mixPixelCoverage(mixed, pixels, i * stride, stride, tile.coverage[i])
-      return mixed
+      return finishPaintTile(tile.pixels, pixels, tile.mask, limited ? tile.coverage : undefined)
     },
   }
 }

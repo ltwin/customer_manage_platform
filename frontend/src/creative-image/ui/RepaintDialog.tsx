@@ -1,3 +1,4 @@
+import { paintProgressText } from '../host/paintProgress.ts'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { readPaintSource, type ImageDocument, type PaintSource } from '../api.ts'
@@ -99,6 +100,7 @@ function Parameters({ session, doc, gpu, device, pool, close, active, group }: P
   const [attempt, retry] = useState(0)
   const [error, setError] = useState('')
   const [preview, setPreview] = useState<ImageOperation[]>()
+  const [progress, setProgress] = useState('')
   const [saving, setSaving] = useState(false)
   const candidate = useRef<ImageOperation[] | undefined>(undefined)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -111,6 +113,7 @@ function Parameters({ session, doc, gpu, device, pool, close, active, group }: P
 
   useLayoutEffect(() => {
     setPreview(undefined)
+    setProgress('')
     setError('')
     if (blocked) return
     const controller = new AbortController()
@@ -119,7 +122,8 @@ function Parameters({ session, doc, gpu, device, pool, close, active, group }: P
       const { repaint, renderRepaintPreview } = await import('../host/repaint.ts')
       signal.throwIfAborted()
       const sources = mode === 'single' || copySingle ? [active] : group
-      const ops = await repaint({ session, state, sources, params, mode, signal, gpu, pool, device })
+      const ops = await repaint({ session, state, sources, params, mode, signal, gpu, pool, device,
+        onProgress: p => { if (!signal.aborted) setProgress(paintProgressText(p)) } })
       try {
         const frame = await renderRepaintPreview(session, gpu, state, ops, signal)
         signal.throwIfAborted()
@@ -167,7 +171,7 @@ function Parameters({ session, doc, gpu, device, pool, close, active, group }: P
     <div className="cc-image-modal-body">
       <div className="cc-repaint-preview">
         <canvas ref={canvas} aria-label="本机预览" hidden={!preview}/>
-        {!preview && <div role="status">{error || (blocked ? '无法重画此范围' : '正在生成本机预览…')}
+        {!preview && <div role="status">{error || (blocked ? '无法重画此范围' : progress || '正在生成本机预览…')}
           {error && <button type="button" className="btn" onClick={() => retry(n => n + 1)}>重试</button>}
         </div>}
       </div>

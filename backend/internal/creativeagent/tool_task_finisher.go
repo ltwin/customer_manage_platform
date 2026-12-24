@@ -390,7 +390,11 @@ func finishTaskRow(ctx context.Context, tx store.TxAccountScope, task toolTask, 
 // publishForegroundInTx hands a foreground task's result to the call that
 // parked on it and continues the run, as a scene job's completion does.
 func (s *Service) publishForegroundInTx(ctx context.Context, tx store.TxAccountScope, g *sceneGate, task toolTask, outcome toolTaskOutcome) error {
-	if err := s.publishParkedStepInTx(ctx, tx, g, task.ToolStepID, outcome.Result, outcome.Failed); err != nil {
+	result := outcome.Result
+	if task.ToolKey == editImageDocTool || task.ToolKey == paintImageTool {
+		result = string(modelImageResult(json.RawMessage(result)))
+	}
+	if err := s.publishParkedStepInTx(ctx, tx, g, task.ToolStepID, result, outcome.Failed); err != nil {
 		return err
 	}
 	if g.c.State != RunWaitingClient {

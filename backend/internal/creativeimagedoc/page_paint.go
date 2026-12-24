@@ -48,9 +48,9 @@ func parsePaint(p PageRequest) (paintInput, error) {
 	if layout != nil {
 		program.Version, program.Layout = 2, layout
 	}
-	if p.FineBrush {
+	if p.Brush != LegacyBrush {
 		program.Version, program.Brushes = 3, frozenBrushes(2)
-		program.BrushFeatures = []string{fineBrushFeature}
+		program.BrushFeatures = p.Brush.features()
 	}
 	in := paintInput{paintProgram: program, Params: a.Params, Layer: a.Layer}
 	if s := p.Selection; s != nil {
@@ -92,7 +92,7 @@ func preparePaint(p PageRequest) (PagePlan, error) {
 	}
 	if in.Layer != "" {
 		l, err := c.target(in.Layer, false, false)
-		if err != nil || l.Kind != "pixel" || l.Source != nil || l.TransparencyLocked || l.PixelsLocked || l.PositionLocked {
+		if err != nil || l.Kind != "pixel" || l.Source != nil || l.PixelsLocked || l.PositionLocked || (l.TransparencyLocked && p.Brush != ContourBrush) {
 			return out, creativeops.ErrValidation
 		}
 		if p.Selection != nil && p.Selection.Usage == "limited" {
@@ -166,20 +166,24 @@ func (u TileUploads) verifyPaint(ctx context.Context, scope store.AccountScope, 
 	if err != nil {
 		return err
 	}
-	if in.Selection == nil || in.Selection.Usage != "limited" {
-		return nil
-	}
-	d, err := decodeState(p.Base.Content.Payload)
-	if err != nil {
-		return err
+	var region string
+	if in.Selection != nil && in.Selection.Usage == "limited" {
+		region = in.Selection.Root
 	}
 	var base Layer
 	if in.Layer != "" {
+		d, err := decodeState(p.Base.Content.Payload)
+		if err != nil {
+			return err
+		}
 		old, err := d.find(in.Layer)
 		if err != nil {
 			return err
 		}
 		base = *old
+	}
+	if region == "" && !base.TransparencyLocked {
+		return nil
 	}
 	select {
 	case candidateSlot <- struct{}{}:
@@ -189,12 +193,12 @@ func (u TileUploads) verifyPaint(ctx context.Context, scope store.AccountScope, 
 	}
 	reader := candidateReader{service: u, scope: scope}
 	for _, l := range layers {
-		if err := reader.checkEditRegion(ctx, base, in.Selection.Root, l.Root, false); err != nil {
+		if err := reader.checkEditRegion(ctx, base, region, l.Root, false); err != nil {
 			return err
 		}
 		if l.Mask != nil && *l.Mask.Root != "" {
 			base.Mask = blankPaintMask(*l.Mask.Default)
-			if err := reader.checkEditRegion(ctx, base, in.Selection.Root, *l.Mask.Root, true); err != nil {
+			if err := reader.checkProgramRegion(ctx, base, region, *l.Mask.Root, true, nil, p.Brush); err != nil {
 				return err
 			}
 		}
@@ -214,55 +218,62 @@ func adoptPaint(ctx context.Context, tx store.TxAccountScope, p PageRequest, pla
 	if err != nil {
 		return nil, err
 	}
+	return in.commitPaint(ctx, tx, p, plan, cur, result, p.RunStep)
+}
+
+// Keep output and group identities tied to the generating step. The action
+// itself belongs to the current decision, including on approval recovery.
+func (in paintInput) commitPaint(ctx context.Context, tx store.TxAccountScope, p PageRequest, plan PagePlan, cur creativedocument.Current, result json.RawMessage, decision RunStep) (AgentEditResult, error) {
 	layers, err := paintResult(result, in.Layer)
 	if err != nil {
-		return nil, err
+		return AgentEditResult{}, err
 	}
 	d, err := decodeState(cur.Content.Payload)
 	if err != nil {
-		return nil, err
+		return AgentEditResult{}, err
 	}
 	// Check again under the head lock, including jobs dispatched before
 	// adjustment dependencies became part of the frozen plan.
 	if in.Layer != "" && in.Selection != nil && in.Selection.Usage == "limited" {
 		c := agentCompiler{doc: d, touched: map[string]bool{}}
 		if err := c.freezeLimitedAdjustments(); err != nil {
-			return nil, err
+			return AgentEditResult{}, err
 		}
 		for unit := range c.touched {
 			if !slices.Contains(plan.Touched, unit) {
-				return nil, ErrResolutionStale
+				return AgentEditResult{}, ErrResolutionStale
 			}
 		}
 	}
 	before := d.units()
 	previous, err := adjustmentBases(d.Layers)
 	if err != nil {
-		return nil, err
+		return AgentEditResult{}, err
 	}
-	ids, err := in.paint(ctx, tx, p, &d, layers)
+	ids, err := in.paint(ctx, tx, p, &d, layers, true)
 	if err != nil {
-		return nil, err
+		return AgentEditResult{}, err
 	}
 	if err = d.validateTransition(previous); err != nil {
-		return nil, err
+		return AgentEditResult{}, err
 	}
 	touched, changes := unitDiff(before, d.units())
 	for _, key := range touched {
 		if !slices.Contains(plan.Touched, key) {
-			return nil, creativeops.ErrValidation
+			return AgentEditResult{}, creativeops.ErrValidation
 		}
 	}
 	stage := paintCommit{decisionImage{doc: p.DocumentID, at: cur.Revision, image: d, touched: plan.Touched, changes: changes}}
 	b := agentBatch{RangeKey: intentRange(p.Selection), Ops: []json.RawMessage{json.RawMessage(paintOp)}, LayerIDs: ids, Touched: plan.Touched}
-	out, err := b.commit(context.WithValue(ctx, paintCommitKey{}, stage), tx, p.RunStep, cur)
+	out, err := b.commit(context.WithValue(ctx, paintCommitKey{}, stage), tx, decision, cur)
 	if err != nil {
-		return nil, err
+		return AgentEditResult{}, err
 	}
-	return map[string]any{"document_id": out.DocumentID, "written_revision": out.Written, "layer_id": ids[0], "layer_ids": ids, "action_ids": out.Actions}, nil
+	out.Layer = ids[0]
+	return out, nil
 }
 
-func (in paintInput) paint(ctx context.Context, tx store.TxAccountScope, p PageRequest, d *DocumentState, layers []paintedLayer) ([]string, error) {
+func (in paintInput) paint(ctx context.Context, tx store.TxAccountScope, p PageRequest, d *DocumentState, layers []paintedLayer, persist bool) ([]string, error) {
 	def := paintDefinition{paintProgram: in.paintProgram, Canvas: d.Canvas, Initial: in.Params, Group: "pg_" + digest(p.StepID)[:32]}
 	if in.Selection != nil && in.Selection.Usage == "limited" {
 		def.Coverage = in.Selection.Root
@@ -292,8 +303,18 @@ func (in paintInput) paint(ctx context.Context, tx store.TxAccountScope, p PageR
 			}
 		}
 		def.Key = x.Key
-		if err := def.attach(ctx, tx, p.DocumentID, l, x); err != nil {
-			return nil, err
+		if persist {
+			if err := def.attach(ctx, tx, p.DocumentID, l, x); err != nil {
+				return nil, err
+			}
+		} else {
+			// Preview uses the real output IDs, layer order and compositing values
+			// without creating a paint source or revealing an old source as current.
+			l.Paint, l.Root, l.Bounds = nil, x.Root, x.Bounds
+			if x.Mask != nil {
+				l.Mask = blankPaintMask(*x.Mask.Default)
+				l.Mask.Root = *x.Mask.Root
+			}
 		}
 		if in.Layer == "" {
 			d.Layers = append(d.Layers, *l)
@@ -304,7 +325,7 @@ func (in paintInput) paint(ctx context.Context, tx store.TxAccountScope, p PageR
 
 func (def paintDefinition) attach(ctx context.Context, tx store.TxAccountScope, doc string, l *Layer, x paintedLayer) error {
 	def.Face = "image"
-	def.Base = paintBase{X: l.X, Y: l.Y, Root: l.Root}
+	def.Base = paintBase{X: l.X, Y: l.Y, Root: l.Root, PreserveAlpha: l.TransparencyLocked}
 	if l.Root != "" {
 		bounds := l.Bounds
 		def.Base.Bounds = &bounds

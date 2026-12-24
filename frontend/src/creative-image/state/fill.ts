@@ -186,9 +186,11 @@ export async function paintFace(args: {
   request: PaintRequest
   // Online strokes supply the same per-tile brush shader and a conservative
   // work rectangle. The selection is still applied once inside the shader.
+  paintTile?: (tile: TileColoring, read: (region: IntRect) => Promise<Uint8Array>) => Promise<Uint8Array>
   footprint?: IntRect
   // Only a new copy after a canvas change crops its frozen base to the view.
   clipBase?: SelectSize
+  onBlock?: (tile: number, tiles: number) => void
   yieldForDrawing?: () => Promise<void>
   signal: AbortSignal
 }): Promise<ImageOperation | null> {
@@ -328,7 +330,7 @@ export async function paintFace(args: {
   const bounds = copy
     ? src && paintBounds && intersectRect(src, paintBounds)
     : lockAlpha
-      ? src!
+      ? cropped
       : unionRect(cropped, paintBounds)
   if (!bounds) {
     if (!clipping) return null
@@ -353,8 +355,11 @@ export async function paintFace(args: {
   const removed: { tx: number; ty: number }[] = []
   let changed = !!clipping
   const tiles: DecodedTileSlice[] = []
+  const count = Math.ceil(bounds.width / EDGE) * Math.ceil(bounds.height / EDGE)
+  let index = 0
   for (const block of blocks(bounds)) {
     signal.throwIfAborted()
+    args.onBlock?.(++index, count)
     const { tx, ty, width, height, x, y } = block
     const coverage = args.footprint && !intersectRect(args.footprint, block)
       ? undefined : visibleCoverage(selection, block, canvas, bucket)
@@ -376,7 +381,7 @@ export async function paintFace(args: {
         }
       }
     } else if (coverage) {
-      pixels = await gpu.colorTile({
+      const target = {
         pixels: before,
         coverage,
         width,
@@ -389,7 +394,8 @@ export async function paintFace(args: {
         color: 'color' in request ? request.color : undefined,
         opacity: invert ? 1 : 'opacity' in request ? request.opacity : settings.opacity,
         gradient,
-      })
+      }
+      pixels = args.paintTile ? await args.paintTile(target,read) : await gpu.colorTile(target)
       const different = pixels.some((v, i) => v !== before[i])
       if (patch && !different) continue
       if (different) changed = true

@@ -185,7 +185,7 @@ func (r pageRepaint) compile(ctx context.Context, tx creativedocument.PageReader
 	if err != nil {
 		return nil, err
 	}
-	if (faces[0].source.Version == 3) != p.FineBrush {
+	if env, ok := brushEnvironment(faces[0].source.BrushFeatures); !ok || env != p.Brush {
 		return nil, ErrResolutionStale
 	}
 	if err = bindRepaintResults(faces, raw); err != nil {
@@ -243,11 +243,11 @@ func (u TileUploads) verifyPageRepaint(ctx context.Context, scope store.AccountS
 	}
 	reader := candidateReader{service: u, scope: scope}
 	for _, f := range faces {
-		if f.source.Coverage == "" {
+		if f.source.Coverage == "" && !f.source.Base.PreserveAlpha {
 			continue
 		}
 		b := f.source.Base
-		base := Layer{X: b.X, Y: b.Y, Root: b.Root}
+		base := Layer{X: b.X, Y: b.Y, Root: b.Root, TransparencyLocked: b.PreserveAlpha}
 		if f.Face == "mask" {
 			if b.Default == nil {
 				return creativeops.ErrValidation
@@ -259,7 +259,7 @@ func (u TileUploads) verifyPageRepaint(ctx context.Context, scope store.AccountS
 		if f.NewID != "" && (d.Canvas.Width != f.source.Canvas.Width || d.Canvas.Height != f.source.Canvas.Height) {
 			clip = &Bounds{X: -b.X, Y: -b.Y, Width: d.Canvas.Width, Height: d.Canvas.Height}
 		}
-		if err = reader.checkClippedRegion(ctx, base, f.source.Coverage, *f.Root, f.Face == "mask", clip); err != nil {
+		if err = reader.checkProgramRegion(ctx, base, f.source.Coverage, *f.Root, f.Face == "mask", clip, p.Brush); err != nil {
 			return err
 		}
 	}

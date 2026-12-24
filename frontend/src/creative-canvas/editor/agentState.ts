@@ -1,3 +1,4 @@
+import { isBrushHint, type BrushHint } from './brushHints.ts'
 import {
   isAgentMaterialKind,
   type AgentMaterial,
@@ -115,6 +116,7 @@ export type AgentDraft = {
   materials?: AgentMaterial[]
   omitPixels?: true
   omitMaterials?: true
+  brush?: { document: string; hint: BrushHint }
   // 来自队列的发送：链落盘后队列移出这一条，被拒时放回队首而不是回填输入框。
   queueItem?: string
   // 恢复草稿时不会静默丢掉原有的选区限制。像素本身不写 sessionStorage。
@@ -405,6 +407,9 @@ export function readDraft(d: unknown): AgentDraft {
     skill: d.skill,
     text: d.text,
     ...(d.omitPixels === true && { omitPixels: true as const }),
+    ...(d.brush && typeof d.brush === 'object' && 'document' in d.brush && typeof d.brush.document === 'string' &&
+      'hint' in d.brush && isBrushHint(d.brush.hint) && !d.resolutionRequired
+      ? { brush: { document: d.brush.document, hint: d.brush.hint } } : {}),
     ...(d.omitMaterials === true && { omitMaterials: true as const }),
     ...(d.selectionRequired === true && { selectionRequired: true as const }),
     ...(d.resolutionRequired === true && { resolutionRequired: true as const }),

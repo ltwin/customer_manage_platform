@@ -147,7 +147,7 @@ export async function sampleBrushColor(session: ImageSession, gpu: ImageComposit
   id: string | undefined, mask: boolean, point: BrushPoint, scope: 'current' | 'all', size: SampleSize, signal: AbortSignal) {
   await session.flushStrokes()
   signal.throwIfAborted()
-  const snap = session.snapshot(), state = snap.projected
+  const snap = session.snapshot(), state = session.brushState()
   if (!state || !snap.base) return null
   return sampleFrozenColor(session, gpu, toScene, state, snap.revisionEpoch,
     id, mask, point, scope, size, signal)
@@ -368,7 +368,7 @@ class Drawing {
   private beginBuffered() {
     const { editor, input, ticket } = this
     if (this.abort.signal.aborted || editor.session.isDisposed) return
-    const state = editor.session.snapshot().projected
+    const state = editor.session.brushState()
     const layer = state?.layers.find(l => l.id === input.layer.id)
     if (ticket.restoredSelection !== undefined) input.selection = ticket.restoredSelection
     const reason = state && layer && brushBlockReason(state, layer, input.mask, input.selection, input.tool)

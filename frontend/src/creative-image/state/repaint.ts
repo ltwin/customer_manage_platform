@@ -86,7 +86,7 @@ export function repaintBlock(state: ImageState, source: PaintSource) {
   const mask = source.face === 'mask'
   const ref = mask ? layer?.mask?.paint_source : layer?.paint_source
   if (!ref || !layer) return '原图层或蒙版已移除'
-  if (layer.locked_all || (!mask && (layer.locked_pixels || layer.locked_transparency))) return layer.name + ' 已锁定'
+  if (layer.locked_all || (!mask && (layer.locked_pixels || (layer.locked_transparency && !source.base.preserve_alpha)))) return layer.name + ' 已锁定'
   if (layer.transform_source || layer.offset_x !== source.base.x || layer.offset_y !== source.base.y)
     return layer.name + ' 的位置或变换已改变'
   if (state.canvas.width !== source.canvas.width || state.canvas.height !== source.canvas.height)

@@ -46,6 +46,26 @@ func TestPagePaintInputs(t *testing.T) {
 	}
 }
 
+func TestContourAlphaLock(t *testing.T) {
+	l := pageLayer(testAgentA, 0)
+	l.TransparencyLocked = true
+	p := pageFixture(t, l)
+	p.Raw = agentTestInputs(t, `{"document_id":"cwdoc_a","based_on_revision":"3","layer_id":"@a","params_schema":{},"params":{},"code":"export default () => []","seed":1}`)[0]
+	if _, err := preparePaint(p); err == nil {
+		t.Fatal("legacy program cannot guarantee alpha")
+	}
+	p.Brush = ContourBrush
+	if _, err := preparePaint(p); err != nil {
+		t.Fatal("locked alpha must still permit colour work", err)
+	}
+	l.PixelsLocked = true
+	p.Base = agentTestDoc(t, l)
+	p.Base.Revision = 3
+	if _, err := preparePaint(p); err == nil {
+		t.Fatal("pixel lock bypass")
+	}
+}
+
 func TestPagePaintCandidate(t *testing.T) {
 	item := `{"key":"glow","name":"光晕","blend":"screen","opacity":0.9,"manifest_root_id":"m2_` + strings.Repeat("a", 64) + `","pixel_bounds":{"x":0,"y":0,"width":2,"height":2},"mask":{"default":0,"manifest_root_id":""}}`
 	parse := func(items, target string) error {
@@ -198,7 +218,10 @@ func TestPagePaintFrozenVersions(t *testing.T) {
 	}{
 		{false, false, 1}, {false, true, 2}, {true, false, 3}, {true, true, 3},
 	} {
-		p.FineBrush = tc.fine
+		p.Brush = LegacyBrush
+		if tc.fine {
+			p.Brush = FineBrush
+		}
 		args := module
 		if tc.positioned {
 			args += `,"coordinate_space":"normalized"`
@@ -237,6 +260,49 @@ func TestPagePaintFrozenVersions(t *testing.T) {
 		p.Raw = []byte(module + "," + field + "}")
 		if _, err := parsePaint(p); err == nil {
 			t.Fatal("accepted model supplied environment", field)
+		}
+	}
+}
+
+func TestStudioProgramEnvironment(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0))
+	p.Brush = StudioBrush
+	p.Raw = []byte(`{"document_id":"cwdoc_a","based_on_revision":"3","params_schema":{},"params":{},"code":"export default ()=>[]","seed":42}`)
+	plan, err := preparePaint(p)
+	var in paintInput
+	if err != nil || json.Unmarshal(plan.Input, &in) != nil || !in.supported() || in.Version != 3 ||
+		!slices.Equal(in.BrushFeatures, []string{"fine-v1", "studio-v1"}) || in.canRender([]string{"fine-v1"}) ||
+		!in.canRender([]string{"studio-v1", "fine-v1"}) {
+		t.Fatal(err, string(plan.Input))
+	}
+	for _, bad := range [][]string{{"studio-v1"}, {"fine-v1", "studio-v1", "other"}, {"studio-v1", "studio-v1"}} {
+		if validBrushFeatures(bad) {
+			t.Fatal("invalid feature set", bad)
+		}
+	}
+	j := pageJob{PageRequest: PageRequest{Kind: "paint_image"}, frozenPage: frozenPage{PagePlan: plan}}
+	if err := j.checkBrushFeatures(); err != nil || j.Brush != StudioBrush {
+		t.Fatal("lost studio environment", err)
+	}
+	j.BrushFeatures = FineBrush.features()
+	if j.checkBrushFeatures() == nil {
+		t.Fatal("accepted downgraded input")
+	}
+}
+
+func TestContourSourcePinned(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0))
+	p.Raw = []byte(`{"document_id":"cwdoc_a","based_on_revision":"3","params_schema":{},"params":{},"code":"export default ()=>[]","seed":1}`)
+	p.Brush = ContourBrush
+	plan, err := preparePaint(p)
+	var in paintInput
+	if err != nil || json.Unmarshal(plan.Input, &in) != nil || !in.supported() || in.canRender(StudioBrush.features()) ||
+		!in.canRender(ContourBrush.features()) || !slices.Equal(in.BrushFeatures, ContourBrush.features()) {
+		t.Fatal("lost contour environment", err)
+	}
+	for _, invalid := range [][]string{{"fine-v1", "contour-v1"}, {"contour-v1"}, {"fine-v1", "fine-v1", "contour-v1"}} {
+		if validBrushFeatures(invalid) {
+			t.Fatal("mixed feature set", invalid)
 		}
 	}
 }

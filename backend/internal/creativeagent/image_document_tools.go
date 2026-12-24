@@ -98,6 +98,10 @@ func (t *imageDocumentTool) Info(context.Context) (*schema.ToolInfo, error) {
 		desc += " 仅在创作者明确要求时，可单独执行 revert_run 或 reapply_run，需 run_id、plan_id、read_token、scope（entries 或 run）、keys，整轮先读完清单，使用末页凭据并等待确认。代办只允许单独 resolve_conflict(resolution_id,strategy:apply_proposal)，先读取并解释冲突，提示在红膜中排除保护区，等待创作者核对并授权。口头描述不授予像素权限。代办会暂停等待，成功回执 authorization 表示创作者已确认且服务端已校验指定范围。不得据此推测保护区的具体内容。"
 		p["operations"] = &schema.ParameterInfo{Type: schema.Array, Required: true, ElemInfo: &schema.ParameterInfo{Type: schema.Object}}
 	case paintImageTool:
+		if t.h == nil || (t.h.brush == creativeimagedoc.ContourBrush && t.h.contourSchema == contourCurrent) {
+			return t.programInfo(p), nil
+		}
+		// Kept byte-for-byte for existing checkpoints only.
 		desc = "使用最多 64KiB 的 JS 模块，export default ({width,height,params,random})=>ops。params_schema 为数值参数名到 {min,max,step} 的映射，params 同键，seed 为 uint32。ops 可为 [{op:fill,color:16777215,opacity:1}]（op 字符串），或 {layers:[{key,name,blend,opacity,ops,mask?:{default:255,ops}}]} 最多16个新图层。支持 fill、linear/radial(from,to,colors)、stroke(brush 取 hard/soft，radius,color,points 为 [x,y,pressure] 数组)，每项须带 opacity，蒙版只用灰色。禁止访问网络、时间和其他随机源。指定 layer_id 仅接受单面数组。"
 		desc += " 图层 key 用唯一英文标识，blend 例如 screen。渐变只含 op、from、to、colors、opacity，起终点为画幅内不同的 [x,y]，colors 恰好两个 24 位 RGB 整数，蒙版用 0x000000 至 0xffffff 的等通道灰色，default 仅 0 或 255。所有层与蒙版的填充和渐变合计最多 8 个。透明度取 0 到 1。"
 		p["code"] = &schema.ParameterInfo{Type: schema.String, Required: true}
@@ -175,8 +179,20 @@ func (t *imageDocumentTool) schemaForCheckpoint(desc string, p imageFields) stri
 		desc = describeImageMaterials(t.name, desc, p)
 	}
 	desc = t.strokeGuidance(desc)
-	if t.h != nil && t.h.fineBrush {
-		desc = describeFineBrush(t.name, desc, p, t.h.originalFineHints)
+	if h := t.h; h != nil && h.brush != creativeimagedoc.LegacyBrush {
+		desc = describeFineBrush(t.name, desc, p, h.originalFineHints)
+	}
+	if h := t.h; h != nil && h.brush >= creativeimagedoc.StudioBrush {
+		describeStudioBrush(t.name, p, h.priorStudioHints)
+		if t.name == paintImageTool && !h.priorStudioHints && !h.priorPaintLimits {
+			describePaintCapacity(p["code"], h.brush == creativeimagedoc.ContourBrush && h.contourSchema == contourScheduled)
+		}
+	}
+	if t.name == editImageDocTool && t.h != nil && t.h.brush == creativeimagedoc.ContourBrush && t.h.contourSchema == contourCurrent {
+		p["operations"].Desc += " 批量 sample 按取色顺序返回 sample_colors，sample 为最后一个色值。"
+	}
+	if t.name == paintImageTool && t.h != nil && t.h.brush == creativeimagedoc.ContourBrush {
+		describeContourBrush(p["code"])
 	}
 	if imageBackgroundKey(t.name) {
 		desc = t.h.offerBackground(desc, p)
@@ -214,8 +230,13 @@ func (t *imageDocumentTool) InvokableRun(ctx context.Context, raw string, _ ...t
 			return "", refuseTool("请先调用 read_image_doc，再将返回的 revision 字符串原样传入 based_on_revision")
 		}
 	}
-	if t.name == paintImageTool && t.h.fineBrush && fields["parameters"] == nil {
+	if t.name == paintImageTool && t.h.brush != creativeimagedoc.LegacyBrush && fields["parameters"] == nil {
 		return "", creativeops.Explain(&toolInputError{"parameters"}, "请提供 parameters 数组，无参数时传 []。")
+	}
+	if v, ok := fields["trial"]; ok {
+		if t.h.brush < creativeimagedoc.StudioBrush || (t.name != editImageDocTool && t.name != paintImageTool) || (string(v) != "true" && string(v) != "false") {
+			return "", refuseTool("试画只接受已支持的绘画工具和布尔值 trial")
+		}
 	}
 	result, err := t.invoke(ctx, s, raw)
 	if err != nil {
@@ -322,6 +343,10 @@ func (h *runtimeHandler) editImageDocument(ctx context.Context, s creativeimaged
 	if err := creativeops.Decode([]byte(raw), &in); err != nil {
 		return "", err
 	}
+	if in.Trial {
+		return "", creativeimagedoc.ErrAgentPageRequired
+	}
+	in.TrialDecisions = h.brush >= creativeimagedoc.StudioBrush
 	var created time.Time
 	if err := h.scope.QueryRow(ctx, "creative_agent_steps", "created_at", "run_id=$2 AND id=$3 AND tool_key='edit_image_doc'", s.RunID, s.StepID).Scan(&created); err != nil {
 		return "", err

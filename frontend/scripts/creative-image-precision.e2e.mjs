@@ -209,7 +209,7 @@ try {
     }
     // The same clipped pass plan drives preflight and a real offset tile.
     // Skip distant segments, never reset arc or pressure at a grid edge.
-    const {preparePasses,passesAt}=await import('/src/creative-scene/sandbox/paintBudget.ts')
+    const {preparePasses,schedulePaint}=await import('/src/creative-scene/sandbox/paintBudget.ts')
     const long=Array.from({length:2050},(_,i)=>{
       const x=1+8190*i/2049
       return point(x,x,.5+.5*i/2049)
@@ -218,12 +218,12 @@ try {
     const planned=preparePasses(long,longTip.settings)
     let visits=0
     for(let y=0;y<8192;y+=512)for(let x=0;x<8192;x+=512)
-      visits+=passesAt(planned,{x,y,width:512,height:512}).length
+      visits+=schedulePaint(planned,{x,y,width:512,height:512}).visits
     check(visits>0 && visits<200,'sparse visits '+visits)
     info.diagonalVisits=visits
     for(const i of [0,4071,7680]){
       const cell=tile(512,512,i,i)
-      const passes=passesAt(planned,cell)
+      const {passes}=schedulePaint(planned,cell)
       const sliced=await engine.batch(cell,[{options:longTip,points:long,passes}],async()=>{})
       check(sliced.some(Boolean),'blank diagonal')
       compare(sliced,await render(longTip,long,cell),'sparse pass plan')

@@ -252,6 +252,9 @@ const noticePrefix = "【系统通知：一项后台工具任务已结束。以�
 
 // noticeContent is what the model reads of one finished background task.
 func noticeContent(task ToolTask) (string, error) {
+	if task.ToolKey == editImageDocTool || task.ToolKey == paintImageTool {
+		task.Result = modelImageResult(task.Result)
+	}
 	raw, err := json.Marshal(struct {
 		TaskHandle string          `json:"task_handle"`
 		Tool       string          `json:"tool"`

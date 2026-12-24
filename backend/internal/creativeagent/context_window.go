@@ -171,7 +171,7 @@ func (s *Service) currentMeasureInTx(ctx context.Context, tx store.TxAccountScop
 	if err != nil {
 		return measure, err
 	}
-	h := &runtimeHandler{fineBrush: s.imagePages != nil, BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, service: s,
+	h := &runtimeHandler{brush: s.brushEnvironment(), BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, service: s,
 		focus: entry, measure: measure, materialTools: entry.materials, held: claim{Model: model, Skill: skill}, libraryEnabled: consent.Scope.Mode == ScopeAccountLibrary && consentHas(consent, "media_metadata")}
 	current, skillBytes := "", 0
 	if skill != nil {

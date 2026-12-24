@@ -58,8 +58,11 @@ func (h *runtimeHandler) selectionTools() bool {
 type runtimeHandler struct {
 	window                 requestWindow
 	preContinuity          bool
-	originalFineHints      bool // Resume pre-review fine-brush checkpoints with their original schema.
-	fineBrush              bool // Tool contract frozen by the registry, independent of the claiming page.
+	contourSchema          contourSchema                     // Exact wording used by parked program runs.
+	priorPaintLimits       bool                              // Checkpoint from before expanded Studio workloads.
+	priorStudioHints       bool                              // Restore the initial Studio tool descriptions for in-flight checkpoints.
+	originalFineHints      bool                              // Resume pre-review fine-brush checkpoints with their original schema.
+	brush                  creativeimagedoc.BrushEnvironment // Frozen at registry creation, independent of the claiming page.
 	toolImages             toolImageHistory
 	focus                  toolFocus
 	toolHint               string
@@ -690,7 +693,15 @@ func (h *runtimeHandler) publishResultInTx(ctx context.Context, tx store.TxAccou
 			return "", err
 		}
 	}
-	return projection, h.service.writeToolBlockInTx(ctx, tx, h.held.RunID, r.StepID)
+	var payload toolPayload
+	if r.Name == shareBrushTool && !r.Failed {
+		payload.DocumentID = h.focus.brushDocument
+		payload.SharedBrushes, err = parseBrushShare(r.Args)
+		if err != nil {
+			return "", err
+		}
+	}
+	return projection, h.service.publishToolBlockInTx(ctx, tx, h.held.RunID, r.StepID, payload)
 }
 
 // stopsRun names the failures that end the run whichever tool met them: the

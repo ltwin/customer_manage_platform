@@ -309,11 +309,20 @@ async function controls(page,{view,canvas,errors,jobs}) {
   const session=await page.context().newCDPSession(page)
   const box=await view.boundingBox()
   const x=Math.round(box.x+box.width/2), y=Math.round(box.y+box.height/2)
-  const stroke=async offset=>{
+  const stroke=async (offset,interrupt)=>{
+    if(interrupt==='capture')await view.evaluate(el=>{
+      el.addEventListener('pointerdown',e=>{window.capturedPen=e.pointerId},{once:true})
+      el.addEventListener('lostpointercapture',()=>{window.lostPen=true},{once:true})
+    })
     const send=(type,dx,force)=>session.send('Input.dispatchMouseEvent',{type,x:x+dx,y:y+offset,button:'left',
       buttons:type==='mouseReleased'?0:1,clickCount:1,pointerType:'pen',force})
     await send('mousePressed',-200,.1)
     await send('mouseMoved',0,1)
+    if(interrupt==='capture')await view.evaluate(el=>{
+      if(!el.hasPointerCapture(window.capturedPen))throw Error('pen did not start captured')
+      el.releasePointerCapture(window.capturedPen)
+    })
+    if(interrupt==='cancel')await page.keyboard.press('Escape')
     await send('mouseMoved',200,.1)
     await send('mouseReleased',200,0)
     await idle(page)
@@ -332,6 +341,33 @@ async function controls(page,{view,canvas,errors,jobs}) {
   await page.keyboard.press('Escape')
   await panel.waitFor({state:'detached'})
   await stroke(60)
+  await page.locator('.cc-image-optionsbar').getByRole('button',{name:'笔尖设置'}).click()
+  const shape=panel.getByRole('spinbutton',{name:'扁平度',exact:true})
+  const angle=panel.getByRole('spinbutton',{name:'角度',exact:true})
+  await shape.fill('25')
+  await shape.press('Enter')
+  await angle.fill('0')
+  await angle.press('Enter')
+  await panel.getByRole('checkbox',{name:'随笔转向'}).check()
+  const capturePanel=process.argv.indexOf('--panel-shot')
+  if(capturePanel>=0) {
+    await frame(page)
+    await panel.screenshot({path:process.argv[capturePanel+1]})
+  }
+  await page.keyboard.press('Escape')
+  await panel.waitFor({state:'detached'})
+  await page.mouse.move(x,y)
+  const ring=page.locator('.cc-brush-ring')
+  await ring.waitFor()
+  const ratio=await ring.evaluate(el=>parseFloat(el.style.height)/parseFloat(el.style.width))
+  assert.equal(ratio,.25)
+  await stroke(0,'capture')
+  assert.ok(await page.evaluate(()=>window.lostPen))
+  await stroke(-104,'cancel')
+  await page.locator('.cc-image-optionsbar').getByRole('button',{name:'笔尖设置'}).click()
+  await panel.getByRole('button',{name:'恢复圆笔'}).click()
+  assert.equal(await shape.inputValue(),'100')
+  await page.keyboard.press('Escape')
   const widths=await page.evaluate(async canvas=>{
     const {bytes}=await window.__imageEditorDebug.runExport({format:'png',quality:1,
       outputWidth:canvas.width,outputHeight:canvas.height})
@@ -339,18 +375,199 @@ async function controls(page,{view,canvas,errors,jobs}) {
     const ctx=new OffscreenCanvas(512,256).getContext('2d')
     ctx.drawImage(b,256-b.width/2,128-b.height/2)
     b.close()
-    return [-60,60].map(h=>[-160,0,160].map(dx=>{
-      const col=ctx.getImageData(256+dx,88+h,1,80).data
+    return [-60,60,0,-104].map(h=>[-160,0,160].map(dx=>{
+      const col=ctx.getImageData(256+dx,128+h-22,1,44).data
       let width=0
       for(let i=3;i<col.length;i+=4)width+=col[i]/255
       return +width.toFixed(2)
     }))
   },canvas)
-  const [natural,off]=widths
+  const [natural,off,flat,cancelled]=widths
+  assert.deepEqual(cancelled,[0,0,0])
+  assert.ok(flat.every(n=>Math.abs(n-10)<1),JSON.stringify(widths))
   assert.ok(natural[0]<15 && natural[1]>37 && natural[2]<15,JSON.stringify(widths))
   assert.ok(off.every(n=>Math.abs(n-40)<1),JSON.stringify(widths))
   assert.deepEqual(errors,[])
-  return {natural,off}
+  return {natural,off,flat,cancelled}
+}
+
+async function editorClaim(page) {
+  const request=page.waitForRequest(r=>new URL(r.url()).pathname.endsWith('/image-jobs/claim'))
+  await page.evaluate(async()=>{
+    const {pageImages}=await import('/src/creative-image/host/pageJobs.ts')
+    await pageImages('local-brush',{}).claim('doc')
+  })
+  const claim=(await request).postDataJSON()
+  assert.ok(claim.editor_session_id)
+  return claim
+}
+
+async function canAdopt(page,editorID) {
+  return page.evaluate(async id=>{
+    const {executeJob}=await import('/src/creative-image/host/execute.ts')
+    try {
+      const result=await executeJob('local-brush','c',{kind:'edit_image_doc',document_id:'doc',
+        input:{trial_ready:'trial_reload',trial_editor:id,targets:['ink']}},new AbortController().signal,()=>false)
+      return result.trial_ready==='trial_reload'
+    } catch (err) {
+      if (!String(err).includes('无法确认原页面')) throw err
+      return false
+    }
+  },editorID)
+}
+
+async function trial(page,{view,canvas,errors,commands,manifests}) {
+  await setTip(page,36,0,false)
+  const box=await view.boundingBox()
+  const x=Math.round(box.x+box.width/2), y=Math.round(box.y+box.height/2)
+  const button=name=>page.getByRole('button',{name,exact:true})
+  const draw=async dy=>{
+    await page.mouse.move(x-150,y+dy)
+    await page.mouse.down()
+    await page.mouse.move(x+150,y+dy,{steps:5})
+    await page.mouse.up()
+    await idle(page)
+  }
+  const shot=async()=>{
+    await page.mouse.move(0,0)
+    await frame(page)
+    return digest(await page.screenshot({clip:{x:x-170,y:y-90,width:340,height:180}}))
+  }
+  const alpha=()=>page.evaluate(async canvas=>{
+    const {bytes}=await window.__imageEditorDebug.runExport({format:'png',quality:1,
+      outputWidth:canvas.width,outputHeight:canvas.height})
+    const b=await createImageBitmap(new Blob([bytes],{type:'image/png'}))
+    const ctx=new OffscreenCanvas(1,140).getContext('2d')
+    ctx.drawImage(b,-b.width/2,70-b.height/2)
+    b.close()
+    return [-45,45].map(dy=>ctx.getImageData(0,70+dy,1,1).data[3])
+  },canvas)
+  const base=await shot()
+  // Ready handoff uses the live tab, never a render or an upload.
+  await page.mouse.move(x,y)
+  await page.mouse.down()
+  await page.evaluate(async()=>{
+    const {executeJob}=await import('/src/creative-image/host/execute.ts')
+    const run=targets=>executeJob('local-brush','c',{kind:'edit_image_doc',document_id:'doc',
+      input:{trial_ready:'trial_local',targets}},new AbortController().signal,()=>true)
+    window.gate=run(['ink']).then(result=>{window.reached=result.trial_ready})
+    await run(['other'])
+  })
+  assert.equal(await page.evaluate(()=>!!window.reached),false)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await page.waitForFunction(()=>window.reached==='trial_local')
+  await button('试画').click()
+  await draw(-45)
+  const first=await shot()
+  assert.notEqual(first,base)
+  await draw(45)
+  const both=await shot()
+  const capture=process.argv.indexOf('--trial-shot')
+  if(capture>=0) await page.screenshot({path:process.argv[capture+1]})
+  assert.notEqual(both,first)
+  await page.mouse.move(x,y)
+  await page.mouse.down()
+  await page.mouse.move(x+24,y)
+  await page.keyboard.down('Escape')
+  await frame(page)
+  await page.keyboard.down('Escape') // generated repeat while holding the same key
+  await page.keyboard.up('Escape')
+  await page.mouse.up()
+  await idle(page)
+  assert.ok(await button('采用试画').isVisible())
+  assert.equal(await shot(),both)
+  await button('撤销试画').click()
+  assert.equal(await shot(),first)
+  await button('重做试画').click()
+  assert.equal(await shot(),both)
+  await button('原稿').click()
+  assert.equal(await shot(),base)
+  await button('试画效果').click()
+  await button('浅底').click()
+  const light=await shot()
+  await button('深底').click()
+  assert.notEqual(await shot(),light)
+  assert.deepEqual(await alpha(),[0,0])
+  await button('放弃试画').click()
+  assert.equal(await shot(),base)
+  assert.equal(commands.length+manifests.length,0)
+  await button('试画').click()
+  await draw(-45)
+  await draw(45)
+  const last=await shot()
+  await button('采用试画').click()
+  await button('试画').waitFor()
+  assert.equal(await shot(),last)
+  assert.deepEqual(await alpha(),[255,255])
+  await button('撤销本人操作').click()
+  await frame(page)
+  assert.deepEqual(await alpha(),[0,0])
+  await trialChoices(page)
+  assert.deepEqual(errors,[])
+  return {trial:'matched',discard:'no writes',adopt:'single undo',choice:'second',pending:'waited for target'}
+}
+
+async function trialChoices(page) {
+  await page.route('**/creative/media-access-tickets',route=>{
+    const id=route.request().postDataJSON().content_revision_id
+    return route.fulfill({json:{url:new URL('sample/'+id,page.url()).href,expires_at:'2099-01-01T00:00:00Z'}})
+  })
+  await page.route('**/sample/*',route=>route.fulfill({contentType:'image/svg+xml',
+    body:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 160"><rect width="220" height="160" fill="'+
+      (route.request().url().endsWith('v1')?'#185346':'#203768')+'"/></svg>'}))
+  const other=await page.evaluate(async()=>{
+    const {React,createRoot}=await import('/mount.js')
+    const {RunTurn}=await import('/src/creative-canvas/editor/AgentBlocks.tsx')
+    const {useAgentRuns,AgentTurnContext}=await import('/src/creative-canvas/editor/agentRuns.ts')
+    await import('/src/creative-canvas/editor/agent.css')
+    const root=document.createElement('div')
+    root.className='cc-agent-panel'
+    root.style.cssText='display:block;position:fixed;right:0;top:0;width:320px;z-index:9999;height:100%;background:#222;color:#ddd;overflow:auto'
+    document.body.append(root)
+    const blocks=[]
+    const trial=revision=>{
+      const id='trial_'+crypto.randomUUID()
+      for(const inspect of [false,true]){
+        const key=inspect?'inspect_image':'paint_image'
+        const result={trial_id:id,document_id:'doc',...(inspect?{rendered_revision:'5',backdrop:'composite',content_revision_id:revision}:{base_revision:'5'})}
+        blocks.push({id:'block'+blocks.length,ordinal:String(blocks.length+1),revision:'1',state:'succeeded',type:'tool',run_id:'r',
+          payload_version:1,payload:{title:inspect?'回看试画':'试画',trial_action:inspect?'inspect':'draw',document_id:'doc',tool_key:key,
+            task:{state:'succeeded',tool_key:key,run_id:'r',handle:'cctask_'+blocks.length,revision:'1',mode:'foreground',result}}})
+      }
+      return id
+    }
+    trial('v1')
+    const second=trial('v2')
+    useAgentRuns.setState({runs:{r:{run:{id:'r',state:'waiting_input'},blocks,seq:'4',runSeq:'4'}}})
+    createRoot(root).render(React.createElement(AgentTurnContext.Provider,{value:{chooseTrial:(_,n,id)=>{window.picked=[n,id]}}},
+      React.createElement(RunTurn,{runID:'r'})))
+    return second
+  })
+  const buttons=page.getByRole('button',{name:'填入选择'})
+  await buttons.nth(1).waitFor()
+  const zoom=page.getByRole('button',{name:'查看试画 2'})
+  const capture=process.argv.indexOf('--choices-shot')
+  if(capture>=0) {
+    await page.locator('.cc-trial-options img').last().evaluate(el=>el.decode())
+    await page.locator('.cc-trial-options').screenshot({path:process.argv[capture+1]})
+  }
+  await zoom.click()
+  await page.getByRole('dialog',{name:'试画 2'}).waitFor()
+  await page.keyboard.press('Escape')
+  const contrast=await buttons.nth(1).evaluate(el=>{
+    const css=getComputedStyle(el)
+    const luminance=s=>s.match(/\d+/g).slice(0,3).map(Number).reduce((v,n,i)=>{
+      const c=n/255
+      return v+[.2126,.7152,.0722][i]*(c<=.04045?c/12.92:((c+.055)/1.055)**2.4)
+    },.05)
+    const ratio=luminance(css.color)/luminance(css.backgroundColor)
+    return Math.max(ratio,1/ratio)
+  })
+  assert.ok(contrast>=4.5,'choice contrast '+contrast)
+  await buttons.nth(1).click()
+  assert.deepEqual(await page.evaluate(()=>window.picked),[2,other])
+  assert.ok(await page.locator('.cc-trial-options').evaluate(el=>el.scrollWidth<=el.clientWidth))
 }
 
 async function tryPen(page) {
@@ -554,7 +771,7 @@ async function mixed(page,fixture,source) {
   // A real queued program and a direct edit must rasterize the same
   // pressure ramp, with no dependence on local editor preferences.
   if(source?.kind){
-    const {blocks}=await page.evaluate(renderMixed,{input,revision:source.revision,kind:source.kind,capture:true})
+    const {blocks,reply}=await page.evaluate(renderMixed,{input,revision:source.revision,kind:source.kind,capture:true})
     assert.deepEqual(errors,[])
     assert.equal(manifests.length,1)
     const {bounds,put,pixel_format}=manifests[0]
@@ -572,9 +789,11 @@ async function mixed(page,fixture,source) {
       for(let y=bounds.y;y<bounds.y+tile.height;y++)sum+=alpha(x,y)
       return +(sum/255).toFixed(2)
     })
-    assert.ok(Math.abs(widths[0]-40)<1 && Math.abs(widths[1]-20)<1 && widths[2]<4 && !widths[3],JSON.stringify(widths))
+    const expected=input.brush_features.includes('studio-v1')?10:40
+    assert.ok(Math.abs(widths[0]-expected)<1 && Math.abs(widths[1]-expected/2)<1 &&
+      widths[2]<expected/10 && !widths[3],JSON.stringify(widths))
     assert.equal(alpha(256,128),255)
-    return {widths,hash:digest(bytes)}
+    return {widths,hash:digest(bytes),blocks,reply,manifests}
   }
   // 33 full spans plus seven short details exceed the frozen length cap.
   // Even this late rejection must publish no manifests.
@@ -643,6 +862,226 @@ async function mixed(page,fixture,source) {
     reads:results.map(r=>r.reads),manual:2,ack:fixture.commands.length}
 }
 
+// Interrupt inside ONE stroke, preserving the existing dispatch boundaries.
+// Compare with the exact same stroke without yielding, including colour and AA.
+async function longStroke() {
+  const {BrushEngine}=await import('/src/creative-image/engine/brush.ts')
+  const {defaultBrush}=await import('/src/creative-image/state/brush.ts')
+  const {preparePasses}=await import('/src/creative-scene/sandbox/paintBudget.ts')
+  const device=await (await navigator.gpu.requestAdapter()).requestDevice()
+  const engine=new BrushEngine(device)
+  try {
+    const tile={width:512,height:128,x:0,y:0,pixels:new Uint8Array(512*128*4)}
+    for(const version of [1,2]){
+      const options={tool:'brush',color:'#fe00cc',mask:false,lockAlpha:false,settings:{...defaultBrush('brush'),
+        size:9,flow:62,pressureSize:true,preset:{id:'round-hard',version},
+        ...(version===2 && {dynamics:{end_px:120,colors:[[0,0x004488],[1,0xffcc11]]}})}}
+      const points=Array.from({length:4609},(_,i)=>({x:3+i/10,y:60+Math.sin(i/500)*32,pressure:.4+i/8000}))
+      const passes=version===2?preparePasses(points,options.settings).map(p=>p.segments):undefined
+      const steps=[{points,options,passes}]
+      const baseline=engine.start(options)
+      let target
+      try {
+        baseline.addTile('cell',tile)
+        if(passes)baseline.drawPrepared(passes)
+        else baseline.draw(points,true)
+        target=await baseline.read('cell')
+      } finally {baseline.dispose()}
+      let calls=0
+      const actual=await engine.batch(tile,steps,async()=>{calls++})
+      if(calls<2 || !actual.some(Boolean) || actual.some((v,i)=>v!==target[i]))throw Error('stroke changed at a yield')
+      let cancelled=false
+      calls=0
+      try {
+        await engine.batch(tile,steps,async()=>{if(++calls===2)throw Error('cancel')})
+      } catch(e) {cancelled=e.message==='cancel'}
+      if(!cancelled || tile.pixels.some(Boolean))throw Error('partial stroke leaked')
+    }
+  } finally {device.destroy()}
+}
+
+// Byte comparison against the unsplit renderer using the same prepared
+// segments. Deliberately revisit a tile and vary the stamp phase, colour,
+// turn angle and taper across block boundaries and dispatch slices.
+async function checkDensePixels() {
+  const {BrushEngine}=await import('/src/creative-image/engine/brush.ts')
+  const {defaultBrush}=await import('/src/creative-image/state/brush.ts')
+  const {preparePasses,passesAt,schedulePaint}=await import('/src/creative-scene/sandbox/paintBudget.ts')
+  const device=await (await navigator.gpu.requestAdapter()).requestDevice()
+  const engine=new BrushEngine(device)
+  const stats={cells:0,cut:0,removed:0,checks:0,bytes:0}
+  try {
+    for(const mask of [false,true]) for(const contour of [false,true]) {
+      for(const [x,y] of [[-11,1],[501,1],[-11,513],[501,513]]) {
+        const width=512,height=512
+        const pixels=Uint8Array.from({length:width*height*(mask?1:4)},(_,i)=>(i*11+37)%256)
+        const tile={x,y,width,height,pixels,coverage:Uint8Array.from({length:width*height},(_,i)=>(i*17)%256)}
+        const full=[],scheduled=[]
+        for(const [idx,aspect] of [1,.34,1,.15].entries()){
+          const points=Array.from({length:97},(_,j)=>({
+            x:15+900*Math.abs(Math.sin(j*Math.PI/96)),y:20+1020*j/96+35*Math.sin(j/6+.3*idx),
+            pressure:.65+.35*Math.cos(j/9),
+          }))
+          const settings={...defaultBrush('brush'),preset:{id:'round-hard',version:2},contour,
+            size:28,aspect,follow:true,pressureSize:true,pressureOpacity:true,hardness:78,opacity:75,flow:48,
+            dynamics:{start_px:37,end_px:100,...(contour && {interpolation:'smooth',hardness:[[0,.3],[1,1]],
+              angle_deg:[[0,90],[1,180]],aspect:[[0,aspect],[1,.8]]}),
+              ...(!mask && idx===1 && {colors:[[0,0xff4455],[.668,0x994466],[1,0x111166]]})}}
+          const options={tool:idx===2?'eraser':'brush',color:mask?'#999999':'#8833dd',mask,lockAlpha:false,settings}
+          const windows=preparePasses(points,settings)
+          const ref=passesAt(windows,tile),{passes,visits}=schedulePaint(windows,tile)
+          stats.removed+=ref.flat().length-passes.flat().length
+          stats.cut+=passes.length-visits
+          if(ref.length)full.push({options,points,passes:ref})
+          if(visits)scheduled.push({options,points,passes})
+        }
+        // Fewer than 128 points but tens of thousands of dabs. Reuse the
+        // original cursor even if the slice ends at the edge of a tile.
+        const legacy={options:{tool:'brush',color:'#778899',mask,lockAlpha:false,settings:{
+          ...defaultBrush('brush'),preset:{id:'round-hard',version:1},pressureSize:false,pressureOpacity:true,
+          size:2,spacing:25,opacity:67,flow:42}},
+          points:Array.from({length:24},(_,j)=>({x:j%2?990:10,y:13+40*j,pressure:.2+.03*j}))}
+        full.push(legacy)
+        scheduled.push(legacy)
+        const reference=engine.start(full[0].options)
+        let expected
+        try {
+          reference.addTile('cell',tile)
+          for(const [i,step] of full.entries()){
+            if(i)reference.next(step.options)
+            if(step.passes)reference.drawPrepared(step.passes)
+            else reference.draw(step.points,true)
+          }
+          expected=await reference.read('cell')
+        } finally {reference.dispose()}
+        const actual=await engine.batch(tile,scheduled,async()=>{stats.checks++})
+        const diff=actual.findIndex((n,i)=>n!==expected[i])
+        if(diff>=0)throw Error('pixel difference '+JSON.stringify({mask,contour,x,y,diff,a:actual[diff],b:expected[diff]}))
+        if(!actual.some((n,i)=>n!==pixels[i]))throw Error('empty cell')
+        stats.cells++
+        stats.bytes+=actual.length
+      }
+    }
+    if(!stats.cut || !stats.removed || stats.checks<=stats.cells)throw Error('missing scheduler path '+JSON.stringify(stats))
+    return stats
+  } finally {device.destroy()}
+}
+
+// One synthetic dense program. The old per-window work score would
+// reject this before reaching the bad point, even on a fast device.
+async function densePainting(page) {
+  const {manifests,errors}=await editor(page,4096,'low')
+  console.log(JSON.stringify(await page.evaluate(checkDensePixels)))
+  let renewals=0
+  const bodies=[]
+  await page.route('**/image-jobs/dense/*',route=>{
+    if (route.request().url().endsWith('/lease')) {
+      renewals++
+      return route.fulfill({status:409,json:{error:{code:'lease_lost',message:'已停止'}}})
+    }
+    bodies.push(route.request().postDataJSON())
+    return route.fulfill({json:{id:'dense',state:bodies.at(-1).error?'failed':'succeeded'}})
+  })
+  const run=async mode=>page.evaluate(async mode=>{
+    const {currentAccount}=await import('/src/creative-canvas/editor/api.ts')
+    const {pageImages}=await import('/src/creative-image/host/pageJobs.ts')
+    const {backgroundTicker}=await import('/src/creative-scene/host/ticker.ts')
+    const {watchPainting,requestPaintCheck}=await import('/src/creative-image/host/paintProgress.ts')
+    const account=currentAccount(), step='paint-'+mode
+    const input={version:3,seed:7,rng_version:1,params_schema:{},params:{},brush_features:['fine-v1','studio-v1','contour-v1'],
+      brushes:['soft','hard'].map(id=>({id,version:2,hardness:id==='soft'?0:100,spacing:25})),
+      code:`export default ({random})=>{
+        const ops=Array.from({length:1503},(_,i)=>{
+          const x=80+(i%8)*330, y=80+(i%5)*310+random()*45
+          const points=Array.from({length:28},(_,j)=>[x+16*j,y+14*j+18*Math.sin(j*.25),.6+random()*.4])
+          if (i===1398 && ${mode==='invalid'}) points[0][0]=0/0
+          return {op:'stroke',brush:'hard',color:0x339999,opacity:.8,flow:.67,follow:true,
+            aspect:.6,width_px:i%7?1.3:18,points,dynamics:{pressure_size:true,start_px:5,end_px:145,
+            colors:[[0,0xba3300],[.55,0x2266ff],[1,0xffbbff]]}}
+        })
+        return {layers:[{key:'dense',name:'dense',ops,
+          mask:{default:255,ops:[{op:'stroke',brush:'hard',width_px:32,color:0,opacity:1,points:[[10,10],[815,660]]}]}}]}
+      }`}
+    const progress=[], done=Promise.withResolvers()
+    let checked=0
+    const off=watchPainting(account,step,p=>{
+      if(!p)return done.resolve()
+      progress.push(p)
+      if(p.phase==='drawing' && mode==='cancel' && !checked){
+        checked=performance.now()
+        requestPaintCheck(account,step)
+      }
+    })
+    const host=pageImages(account,backgroundTicker())
+    const start=performance.now()
+    try {
+      const job={id:'dense',tool_step_id:step,kind:'paint_image',canvas_id:'c',document_id:'doc',
+        revision:'5',generation:1,input,lease_token:'local'}
+      const result=await host.run(job,()=>false).then(r=>r.state,e=>e.name)
+      const end=performance.now()
+      await Promise.race([done.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error('missing close')),3000))])
+      return {result,progress,ms:Math.round(end-(checked||start))}
+    } finally { off() }
+  },mode)
+  const failed=await run('invalid')
+  assert.equal(failed.result,'failed')
+  assert.equal(bodies[0].error.code,'paint_nonfinite')
+  assert.equal(bodies[0].error.field,'layers[0].ops[1398].points[0]')
+  assert.equal(manifests.length,0)
+  const cancelled=await run('cancel')
+  assert.equal(cancelled.result,'AbortError')
+  assert.equal(renewals,1)
+  assert.equal(bodies.length,1)
+  assert.equal(manifests.length,0)
+  assert.equal(cancelled.progress.at(-1).phase,'drawing')
+  const full=await run('draw')
+  assert.equal(full.result,'succeeded')
+  assert.equal(bodies.length,2)
+  assert.equal(manifests.length,2)
+  assert.ok(bodies[1].result.layers[0].mask.manifest_root_id)
+  assert.deepEqual([...new Set(full.progress.map(p=>p.phase))],['preparing','drawing','publishing','confirming'])
+  for(const n of [1,2]) {
+    const face=full.progress.filter(p=>p.face===n)
+    assert.equal(face[0].tile,1)
+    assert.equal(face.at(-1).tile,face[0].tiles)
+    assert.equal(face[0].mask,n===2)
+  }
+  assert.deepEqual(errors,[])
+  console.log(JSON.stringify({bad:bodies[0].error.field,stopped:cancelled.ms,draw:full.ms,
+    progress:full.progress.length,manifests:manifests.length,tiles:manifests.map(m=>m.put.length)}))
+}
+
+// Full Studio output must equal the same independent faces rendered
+// separately. Never infer quality from counts, timing or nonempty bounds.
+async function largePainting(page, size, mode, contour) {
+  const {manifests,errors}=await editor(page,size,mode)
+  if(size===4096 && !contour)await page.evaluate(longStroke)
+  const draw = async bodies => {
+    manifests.length=0
+    const input={version:3,seed:7,rng_version:1,params_schema:{},params:{},brush_features:['fine-v1','studio-v1',...(contour?['contour-v1']:[])],
+      brushes:['soft','hard'].map(id=>({id,version:2,hardness:id==='soft'?0:100,spacing:25})),
+      code:'export default ({path})=>({layers:['+bodies.join(',')+']})'}
+    const {report,reply}=await page.evaluate(renderMixed,{input,kind:'paint_image',capture:false})
+    assert.equal(reply.layers.length,bodies.length)
+    assert.equal(manifests.length,bodies.length)
+    const hashes=manifests.map(({bounds,put})=>digest(JSON.stringify([bounds,put.map(t=>[t.tx,t.ty,t.tile_id]).sort()])))
+    assert.deepEqual(errors,[])
+    return {hashes,report}
+  }
+  const face=(key,ops)=>'{key:"'+key+'",name:"brush",blend:"normal",opacity:1,ops:'+ops+'}'
+  const lines=(x,y)=>face('batch'+x,'Array.from({length:128},(_,i)=>({op:"stroke",color:0x22ddff+i,opacity:.86,brush:"hard",width_px:1.35,dynamics:{end_px:145},points:path.cubic([['+x+','+y+'+i*2],['+(x+320)+','+y+'+i*2-50],['+(x+870)+','+y+'+i*2+40],['+(x+1450)+','+y+'+i*2]],20)}))')
+  const legacy=x=>face('round'+x,'Array.from({length:150},(_,i)=>({op:"stroke",brush:"hard",radius:.5,opacity:.9,color:0xffccff,points:[['+x+',600+i*2,1],['+(x+500)+',600+i*2,1]]}))')
+  const sets=[lines(20,180),lines(size-1500,210),legacy(20),legacy(size-550)]
+  const reference=[]
+  for(const f of sets)reference.push(...(await draw([f])).hashes)
+  const batch=await draw(sets)
+  assert.deepEqual(batch.hashes,reference)
+  const tooLong=face('tooLong','Array(1025).fill({op:"stroke",color:1,opacity:1,brush:"hard",width_px:1,points:[[0,1],[1024,1]]})')
+  await assert.rejects(draw([tooLong]),/1048576/)
+  assert.equal(manifests.length,0)
+  console.log(JSON.stringify({size,mode,contour,hash:digest(reference.join()),...batch.report}))
+}
+
 let browser
 try {
   if(process.argv.includes('--ops')) process.stdout.write(JSON.stringify(mixedInput().operations))
@@ -655,7 +1094,34 @@ async function launch(){
   await server.listen()
   browser=await chromium.launch({channel:'chrome',headless:!manual,args:['--enable-unsafe-webgpu','--use-angle=metal']})
   const open=()=>browser.newPage({viewport:{width:1440,height:960}})
-  if(process.argv.includes('--controls')) {
+  if(process.argv.includes('--dense')) {
+    await densePainting(await open())
+  } else if(process.argv.includes('--capacity')) {
+    for(const contour of [false,true]) for(const [size,mode] of [[4096,'low'],[8192,'high']]) {
+      const page=await open()
+      await largePainting(page,size,mode,contour)
+      await page.close()
+    }
+  } else if(process.argv.includes('--trial')) {
+    const context=await browser.newContext({viewport:{width:1440,height:920}})
+    const page=await context.newPage()
+    await editor(page,1024,'low')
+    const before=await editorClaim(page)
+    await page.reload()
+    const fixture=await editor(page,1024,'low')
+    const after=await editorClaim(page)
+    assert.equal(after.editor_session_id,before.editor_session_id)
+    assert.notEqual(after.session_id,before.session_id)
+    assert.equal(await canAdopt(page,before.editor_session_id),true)
+    const sibling=await page.context().newPage()
+    await editor(sibling,1024,'low')
+    const parallel=await editorClaim(sibling)
+    assert.notEqual(parallel.editor_session_id,after.editor_session_id)
+    assert.equal(await canAdopt(page,parallel.editor_session_id),false)
+    await sibling.close()
+    assert.equal(await canAdopt(page,parallel.editor_session_id),true)
+    console.log(JSON.stringify(await trial(page,fixture)))
+  } else if(process.argv.includes('--controls')) {
     const page=await open()
     console.log(JSON.stringify(await controls(page,await editor(page,4096,'low'))))
   } else if(process.argv.includes('--compare'))await compareKernels(await open())

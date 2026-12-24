@@ -14,6 +14,7 @@ import (
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
 	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
+	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 	"github.com/samson/customer-manage-platform/backend/internal/creativescene"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
@@ -29,6 +30,9 @@ func (s *Service) waitForInput(ctx context.Context, tx store.TxAccountScope, c c
 		return err
 	}
 	if _, err = tx.Update(ctx, "creative_agent_runs", "waiting_token=$3,wait_reason=$4", "id=$2", c.ID, token, reason); err != nil {
+		return err
+	}
+	if err = creativeimagedoc.HoldTrialsForChoiceInTx(ctx, tx, c.ID, c.DeadlineAt); err != nil {
 		return err
 	}
 	if err = s.moveControlledRun(ctx, tx, c, RunWaitingInput, "", now); err != nil {

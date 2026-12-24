@@ -32,6 +32,7 @@ try {
   })
   await page.goto(base + 'fixture')
   const result = await page.evaluate(async input => {
+    const { PaintFailure } = await import('/src/creative-scene/sandbox/paintFailure.ts')
     const { paintImage } = await import('/src/creative-image/host/codePainting.ts')
     const { ImageGpuDevice } = await import('/src/creative-image/engine/device.ts')
     const { ImageCompositor } = await import('/src/creative-image/engine/compositor.ts')
@@ -64,6 +65,10 @@ try {
           publish: async ops => ops },
       })
       return { ...result, faces }
+    } catch (error) {
+      if (error instanceof PaintFailure) return { failure: { code: 'paint_' + error.reason,
+        message: error.message, field: error.field, usage: error.usage } }
+      throw error
     } finally { view.dispose(); pool.dispose(); gpu.dispose() }
   }, input)
   process.stdout.write(JSON.stringify(result))

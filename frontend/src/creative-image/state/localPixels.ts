@@ -353,6 +353,7 @@ export function localRoots(ops: readonly ImageOperation[]): Set<string> {
 export type PixelDraft = { commands: PendingImageCommand[]; rasters: Map<string, LocalRaster>; retained?: LocalRaster[] }
 export type DraftCandidate = { tab: string; updated: number; bytes: number; count: number; label: string; token: string; preview?: string }
 export interface PixelDraftStore {
+  hasPending?(tab: string): Promise<boolean>
   candidates?(tab: string): Promise<DraftCandidate[]>
   claim?(candidate: DraftCandidate, discard: boolean): Promise<PixelDraft | null>
   release?(): void

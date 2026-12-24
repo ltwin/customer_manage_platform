@@ -4972,19 +4972,62 @@ export interface components {
             schema_version: 1;
             instruction_segments: components["schemas"]["CreativeAgentInstructionSegment"][];
         };
+        /** @description 一次性交接的有效笔尖，笔径为全宽。固定色仅在明确带色时交接，橡皮不带色。无路径、链接或授权。 */
+        CreativeBrushHint: {
+            /** @enum {string} */
+            tool: "brush" | "erase";
+            settings: {
+                preset: {
+                    /** @enum {string} */
+                    id: "round-soft" | "round-hard";
+                    /** @enum {integer} */
+                    version: 1 | 2;
+                };
+                size: number;
+                hardness: number;
+                spacing: number;
+                flow: number;
+                opacity: number;
+                smoothing: number;
+                pressureSize: boolean;
+                pressureOpacity: boolean;
+                /** Format: double */
+                aspect?: number;
+                /** Format: double */
+                angle_deg?: number;
+                follow?: boolean;
+            };
+            dynamics?: {
+                /** Format: double */
+                start_px?: number;
+                /** Format: double */
+                end_px?: number;
+                /** Format: double */
+                min_width_px?: number;
+            };
+            color?: string;
+        };
+        /** @description 助手主动分享的手绘建议。取用和保存由创作者决定，不代表已绘制或已采用。 */
+        CreativeSharedBrush: {
+            name: string;
+            brush: components["schemas"]["CreativeBrushHint"];
+            /** @description 参考像素或程序效果配出的近似设置。 */
+            approximate?: boolean;
+        };
         /** @description 一次运行的创建输入。conversation_id 由服务端从路径注入，客户端不传； 指令本身原样引用上面冻结的提交协议，不把它的字段抄第二遍。 外发按账号当前有效的同意核对，客户端不传授权；没有有效同意时返回 403 creative_egress_required 或 409 creative_egress_revoked。 */
         CreativeAgentRunPayload: {
             instruction: components["schemas"]["CreativeAgentInstruction"];
             /** @description 必须来自目录。能力与可用性由部署决定，客户端不能据此推定模型支持图片。 */
             model_key: string;
             reasoning_effort?: components["schemas"]["CreativeAgentReasoningEffort"];
-            /** @description 与 scene_context 互斥。发送时的可移除选区和素材选择互相独立。selection_bounds 是画幅像素外接矩形，仅供定位。selection_snapshot 供原页面按需提供精确范围，不自动限改。旧 selection_input_id 仍遵守原约束并省略外接框。resolution_id 不与选区或素材字段混用。 */
+            /** @description 与 scene_context 互斥。发送时的可移除选区和素材选择互相独立。selection_bounds 是画幅像素外接矩形，仅供定位。selection_snapshot 供原页面按需提供精确范围，不自动限改。旧 selection_input_id 仍遵守原约束并省略外接框。resolution_id 不与选区、素材或借笔字段混用。借笔仅随本轮发送，恢复和排队不重新采样。 */
             image_context?: {
                 document_id: string;
                 revision: components["schemas"]["CreativeRevision"];
                 layer_ids: string[];
                 /** @enum {string} */
                 target: "image" | "mask";
+                brush_hint?: components["schemas"]["CreativeBrushHint"];
                 selection_bounds?: components["schemas"]["CreativeImageBounds"];
                 /**
                  * @description 本轮支持工程素材。仅由已启用的编辑页发送，运行恢复时仍用发送时能力。
@@ -5209,6 +5252,15 @@ export interface components {
             error_code?: string;
             task?: components["schemas"]["CreativeAgentToolTask"];
             document_id?: string;
+            /** @description 仅 share_brush 成功步骤携带，用于发起运行的图像文档。设置已经过服务端校验和补全。 */
+            shared_brushes?: components["schemas"]["CreativeSharedBrush"][];
+            /**
+             * @description 试画动作类别，成功与否看当前工具步骤及执行回执
+             * @enum {string}
+             */
+            trial_action?: "draw" | "inspect" | "apply" | "discard";
+            /** @description 选择或放弃的候选标识，仅限当前运行 */
+            trial_id?: string;
             image_plan?: {
                 resolution_id: string;
                 at_revision: components["schemas"]["CreativeRevision"];
@@ -8381,10 +8433,12 @@ export interface components {
                 x: number;
                 y: number;
                 default?: number;
+                /** @description 原绘制保留基底的透明度。参数重画沿用该约束，缺省为否。 */
+                preserve_alpha?: boolean;
                 manifest_root_id?: string;
                 pixel_bounds?: components["schemas"]["CreativeImageBounds"];
             };
-            /** @description 原始画幅坐标中的 R8 覆盖度，原点为左上角 */
+            /** @description 原始画幅坐标中的 R8 覆盖度。contour-v1 的新图层像素承担羽化，配对蒙版仅受零覆盖边界限制。 */
             coverage_root_id?: string;
             clean: boolean;
             /** @enum {string} */
@@ -8747,8 +8801,11 @@ export interface components {
         };
         /** @enum {string} */
         ImageJobKind: "edit_image_doc" | "transform_image_layer" | "inspect_image" | "get_image_selection" | "export_image" | "paint_image" | "refresh_preview";
-        /** @enum {string} */
-        ImageBrushFeature: "fine-v1";
+        /**
+         * @description studio-v1 与 fine-v1 一起声明，包含曲线、笔尖形状、沿程色彩及试画。contour-v1 在两者之上增加连续轮廓、动态笔尖和局部修整。重画沿用来源版本。仅支持精细圆笔的执行器单独声明 fine-v1。
+         * @enum {string}
+         */
+        ImageBrushFeature: "fine-v1" | "studio-v1" | "contour-v1";
         /** @description scope=account 与旧版 canvas_id 二选一。账号范围优先打开的文档，其他任务按入队顺序领取，执行使用响应中的原画布。 */
         ImageJobClaim: {
             /** @enum {string} */
@@ -8756,6 +8813,8 @@ export interface components {
             canvas_id?: string;
             document_id?: string;
             session_id: string;
+            /** @description 仅账号范围已打开的 document_id 可带。编辑器草稿会话用于刷新后核对待写，领取租约和选区快照仍由 session_id 标识。 */
+            editor_session_id?: string;
             /** @description 仅用于主动重试已停止自动更新的预览。须指定文档，并且 kinds 仅含 refresh_preview。只认领这一版一次。 */
             retry_preview_revision?: components["schemas"]["CreativeRevision"];
             kinds: components["schemas"]["ImageJobKind"][];
@@ -8768,12 +8827,18 @@ export interface components {
         };
         ImageJob: {
             id: string;
+            /** @description 仅程序绘画与参数重画提供，用于同一浏览器内的任务进度关联，不参与续租或提交 */
+            tool_step_id?: string;
             /** @description 服务端冻结的任务原画布 */
             canvas_id: string;
             kind: components["schemas"]["ImageJobKind"];
             document_id: string;
             revision: components["schemas"]["CreativeRevision"];
             input: {
+                /** @description 服务端从本次 edit_image_doc 操作统计的取色点数。旧任务省略，不计上下文重放。 */
+                sample_count?: number;
+                /** @description 仅服务端确认整批均为取色时为 true。按冻结版本只读，不加载或改写工具选区和编辑历史。旧任务省略。 */
+                samples_only?: boolean;
                 /** @description 本任务执行必需的全部笔触能力。旧任务省略。 */
                 brush_features?: components["schemas"]["ImageBrushFeature"][];
                 /** @description 仅直接编辑有分组时返回，按 operations 零基闭区间有序排列，组之间不能重叠。 */
@@ -8805,26 +8870,42 @@ export interface components {
             /** Format: date-time */
             lease_until: string;
         };
-        /** @description 仅提供 result 或 error 其一，重试须使用同一代次和相同内容 */
+        /** @description 仅提供 result 或 error 其一，重试须使用同一代次和相同内容。新页面不收集或发送笔刷目录。旧页面的笔刷字段只用于兼容校验和重试指纹，不产生分享卡。 */
         ImageJobComplete: {
+            /** @deprecated */
+            brush_hints?: components["schemas"]["CreativeBrushHint"][];
+            /**
+             * @deprecated
+             * @description 旧版绘画页面的分组省略标记。
+             */
+            brush_partial?: boolean;
             session_id: string;
             /** Format: int64 */
             generation: number;
             lease_token: string;
+            /** @description sample 为末点的 #RRGGBB。输入 sample_count 大于 1 时新版页面同时返回等长、按取色顺序排列的 sample_colors。仅 samples_only=true 时，透明空点在数组中占一个 null，单个空点也返回数组，末点为空则省略 sample。含编辑时空点使整批失败，返回 paint_sample_empty 和 operations 索引。旧任务只返回 sample。 */
             result?: {
                 [key: string]: unknown;
             };
             error?: {
                 code: string;
                 message: string;
-                /** @description 仅限绘画校验错误的指令路径，下标从零开始 */
+                /** @description 绘画指令路径下标从零开始。程序位置 code:行:列 从一开始。 */
                 field?: string;
+                /** @description 首次检测超限时的累计量与本项上限。仅用于绘画诊断，不能更改执行限制。 */
+                usage?: {
+                    /** Format: int64 */
+                    used: number;
+                    /** Format: int64 */
+                    limit: number;
+                };
             };
         };
         ImageJobResult: {
             id: string;
             /** @enum {string} */
             state: "succeeded" | "failed" | "expired" | "cancelled";
+            /** @description 取色成功回执保留实际返回的 sample 和 sample_colors。数组包含透明空点或旧页面对批量请求只回末值时，附带 sample_note。纯取色不会生成新的 context_id。 */
             result: {
                 [key: string]: unknown;
             };

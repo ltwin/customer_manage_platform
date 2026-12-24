@@ -4,7 +4,7 @@
 
 ## 继承的设计
 
-以 `develop@42857842` 的 P0 为实现基线，绑定 [Epic v2](../../design.md#p1-从造型到局部返修) 和 [api · 程序笔触与试画交接](../../contracts.md#api-add-程序笔触与试画交接)。沿用[图像文档](../../../../contracts/architecture.md#图像文档模块)、[按单元写入](../../../../specs/creative/documents/spec.md#按单元的并发写入)、[原观察取回](../../../../contracts/api.md#内置助手按原观察取回与共同查看)与[绘画来源](../../../../contracts/data.md#版本化的绘画来源)。不改变 P0 已交付的四条契约。
+以 `develop@42857842` 的 P0 为实现基线，绑定 [Epic v3](../../design.md#p1-从造型到局部返修) 和 [api · 程序笔触与试画交接](../../contracts.md#api-add-程序笔触与试画交接)。沿用[图像文档](../../../../contracts/architecture.md#图像文档模块)、[按单元写入](../../../../specs/creative/documents/spec.md#按单元的并发写入)、[原观察取回](../../../../contracts/api.md#内置助手按原观察取回与共同查看)与[绘画来源](../../../../contracts/data.md#版本化的绘画来源)。不改变 P0 已交付的四条契约。
 
 **主场景**是摄影师给原片和效果参考，助手独立完成纯绘画首稿，摄影师接笔手修后再交回助手局部返修。第一段用可重放的普通材料证明笔能画对，最后一段让真实模型自己找落点、画、看和改。两种证据分开。
 
@@ -22,7 +22,7 @@
 | 直接委托 | 保持原画布和焦点。显示本次改动层、实际结果与既有撤回入口。等待期间允许在独立位置继续手修 | 默认在一批后看合成，必要时主动看原尺寸局部。已经落稿而看图失败时显示“已画好，预览暂不可用”，只补取观察 |
 | 自己先试笔 | 从画笔选项进入「试画」，在原位置画，保持缩放。原稿与试画可切换，透明边缘可切深浅底。局部操作条提供「采用」「放弃」 | 不新增正式层。只对临时笔迹撤回。切文档或离开试画前明确处理仍有内容的试画。Esc 取消当前笔，无笔时退出未采用预览。已有手绘草稿不受影响 |
 | 请助手先给两种效果 | 在原对话内按候选展示来源版本和对比图，可看相同局部。把“要第二版”作为原运行的选择。比较期间不切换摄影师的选层、缩放与工具 | 候选独立，整组只能整体采用。目标变化提示具体位置与影响。过期时不能点成“已采用”。若只是助手自行试笔，无需增加人工决策 |
-| 与助手借笔 | 从原画笔选项「附到对话」生成可移除标记。标记显示笔尖、尺寸、形状，颜色另选。从实际回执或重画详情的「取用画笔」先看能恢复的部分，多支可选择 | 不点取用不换笔。附带设置有变化时可更新或移除，发出即固定。仅有位图时最多标记“近似”，不得显示为原笔。取用不动选区、目标、图层和历史 |
+| 与助手借笔 | 在笔尖设置点「借给助手」或在对话添加当前笔刷。助手按需分享，卡片可逐支查看、取用或保存为本机预设 | 发送时固定，取用时默认保留自己的颜色。绘制、试画和重画不枚举笔刷。借笔不动选区、目标、图层和历史 |
 
 手绘试画使用独立临时工作面，允许在同一目标连续试笔，采用按一次显式试画动作提交，日常手绘仍逐笔撤回。对话候选与本地试笔可各自查看，不能把一个临时画面当成另一个的默认基底。需要永久留两版时可直接画在独立图层，试画不承担版本库功能。
 
@@ -46,14 +46,14 @@
 
 用实发图的裁片、像素尺寸与画幅定位。若画幅局部左上为 (1200,480)，大小 800 × 400，发给模型 400 × 200，图内连续坐标 (100,50) 对应文档 (1400,580)。只在需要时从像素中心取样。输入为归一化点时传 (0.25,0.25) 和原区域，不能再加一次偏移。目标层原点 (1300,500) 则局部落点为 (100,80)，由宿主在栅格化时处理。效果参考可以帮助判断卷向，不作为底图定位依据。
 
-- `drawingInput` 与 `validatePaintInput` 目前只按旧版和精细版拆分。新增环境由宿主从已冻结来源构建。只在 `studio-v1` 的绘画 Worker 注入只读 `path` 三函数。按[曲线约定](../../contracts.md#可选曲线辅助)校验有限点、段数和返回规模，拒绝异常值。辅助函数不访问文档，不消耗随机数，不暴露宿主对象。旧程序、几何 Worker 的输入和全局白名单不变。
-- `cubic` 产生参数等分点列。`at` 和 `section` 在文档尺度求累计长度，顶点用进出单位方向。归一化输入的 x、y 分别乘参考框宽高，沿文档法向移动后逆变换。局部段做一次累计表和顺序遍历。重复点不增加弧长，折返、点按、零长段按父约定。没有自动钳边、二次平滑或随机扰动。点列送入原定位路径一次。
+- `drawingInput` 与 `validatePaintInput` 按冻结版本构建和校验环境。仅在含 `studio-v1` 的 Worker 提供 `path`，含 `contour-v1` 时增加 `chain`、自适应细分与曲线切向。按[曲线约定](../../contracts.md#可选曲线辅助)校验有限点、段数和返回规模，拒绝异常值。辅助函数不访问文档，不消耗随机数，不暴露宿主对象。旧程序、几何 Worker 的输入和全局白名单不变。
+- `cubic` 指定段数时产生参数等分点列，省略时按轮廓笔规则自适应细分。`at` 和 `section` 在文档尺度求累计长度，顶点用进出单位方向。归一化输入的 x、y 分别乘参考框宽高，沿文档法向移动后逆变换。局部段做一次累计表和顺序遍历。重复点不增加弧长，折返、点按、零长段按父约定。没有自动钳边、二次平滑或随机扰动。点列送入原定位路径一次。
 - 先用一条走势的两侧偏移画宽面。翻面时可让可见宽度收窄，另画背面、换明暗，交叉处只露需要的片段。派生细线时可让相邻几根共享弯势，局部散开并错开头尾。以上做法进入可选示例。实际绘画仍能用普通点列、蒙版、自由程序和直接画擦。
 - 例中的同一姿态可借 `reuse_layout_from` 或保留少数参数局部重画。按原有来源有效性检查移动、手修和变换。不具备条件时重新从当前图定位，不能拿已失效的定位覆盖后来工作。
 
 ### 2. 让同一笔从宽面过渡到细线
 
-**三个入口共用一条有效笔路。** 手绘把真实采样送入现有平滑和压力处理，直接画擦解析有效设置，程序笔迹从 `stroke` 取值。`fineSegments` 在已有变宽、浓淡、收尖断点外加入色标位置。大点列按弧长有序合并断点。色标改变颜色，不能凭空添加一枚笔印。每段带整笔起止行程、端点宽度、包络、切向与颜色区间。插入共线点不能重设相位或让笔尖抖动。全长或末端方向还未确定的手绘只回算受影响的临时尾段，预测不进最终结果。
+**三个入口共用一条有效笔路。** 手绘把真实采样送入现有平滑和压力处理，直接画擦解析有效设置，程序笔迹从 `stroke` 取值。早期 Studio 在已有变宽、浓淡、收尖断点外加入色标位置。轮廓笔沿整笔的实际接触位置查色，色标不拆分几何。大点列按弧长有序合并断点。色标改变颜色，不能凭空添加一枚笔印。每段带整笔起止行程、端点宽度、包络、切向与颜色区间。插入共线点不能重设相位或让笔尖抖动。全长或末端方向还未确定的手绘只回算受影响的临时尾段，预测不进最终结果。
 
 **扁笔覆盖。** 先做标量参照，再用 WebGPU 对拍。长轴为该处有效全宽，短轴为长轴乘比例。先取固定角或切向加角度，按 180° 等价解包为连续方向，正好相差 90° 时用一致的转向约定。零宽不着色，原地按下用设定角。角度、位置和行程都在文档空间求，不能分别从每块的首点推断。
 
@@ -61,13 +61,15 @@
 - 长轴给出保守相交窗口。每条相交段只发送给实际需要的块。转角、点按与折返用同一高分辨率面积覆盖样片核对。圆笔无色标走 P0 原路径。定色扁笔复用原覆盖累积，透明锁和蒙版仍由原着色逻辑处理。
 - 先以同区间密采样的旋转椭圆作离线参照，检查尖角、内外侧漏白、低流量回扫与缩放。优先在同一调度内求值。若细分造成分块或性能不合格，改按相交窗口直接求扫掠，保留同一含义。不能只靠减线、降清晰度或改圆笔过关。
 
-**同笔颜色。** 目前 `paintFine` 对每像素累积单个覆盖量，最后用一支固定色 `shade`。只在 JS 端加色标，或将一根长线拆成多根短线，会导致整笔单色、搭接变深或段端出现圆印。拟给变色笔迹增加同寿命的颜色累积，普通笔迹不分配。
+**同笔颜色。** P0 的 `paintFine` 对每像素累积单个覆盖量，最后用一支固定色 `shade`。只在 JS 端加色标，或将一根长线拆成多根短线，会导致整笔单色、搭接变深或段端出现圆印。给变色笔迹增加同寿命的颜色累积，普通笔迹不分配。
 
 1. 以有效笔路上的接触位置取样，在整笔弧长上按契约的 sRGB 通道插值。中间切段保留原节点与比例，最终取值再舍入。灰度面始终检查等通道。宽度为零的段仍占行程。
 2. 同一像素按原先后从覆盖 `a` 前进到 `a′`，只给新增贡献 `a′ − a` 分配该处颜色。累积量 `C′ = C + (a′ − a) × 色值`。使用与原笔相同的流量、单笔上限及基底，最终以 `C′ / a′` 和有效覆盖着色，零贡献保留原像素。回扫不擦去先前已满的颜色。要覆盖已满颜色可以另起一笔。这是 P1 首选的同笔规则，先用交叉渐色与低流量样片评审。
 3. 分派边界保存未量化的覆盖和颜色，按真实新笔重置。在工作块内对同笔原始输入合成一次，避免每小段反复写 8 位颜色。原有零覆盖、Alpha 锁、选区与整组限改只各生效一次。对常色轨迹与无色标圆笔做逐像素对拍。
 
-**容量与失败。** 在沙箱、桥和宿主分别校验获准字段和上限。辅助函数分配前检查规模。宿主将色标、派生段、实际窗口访问、颜色缓冲和临时预览计入 [P1 沿用的总预算](../../contracts.md#能力与恢复)。估算与运行时都计数。低配置可分批调度，保持同笔状态。主动取消当前手绘丢弃该笔。系统失捕保留已核实的真实采样，丢弃预测。设备丢失仅从可核实基底恢复，隔离迟到回包。助手批次超限、着色失败、中断或取消时不采用半成品。只返回能核实的错误位置、原因和可行拆分处，不泄露程序或堆栈。
+**容量与失败。** 在沙箱、桥和宿主分别校验获准字段和上限。辅助函数分配前检查规模。宿主将色标、派生段、实际窗口访问、颜色缓冲和临时预览计入 [按版本区分的总预算](../../contracts.md#能力与恢复)。实际展开和驻留都计数。工作量只决定 GPU 分派与让行，保留整笔状态，不按旧包围矩形总估值拒绝。渲染端按账号、工具步骤和代次在同一浏览器临时报告进度，最终状态只认服务端回执。主动取消当前手绘丢弃该笔。系统失捕保留已核实的真实采样，丢弃预测。设备丢失仅从可核实基底恢复，隔离迟到回包。助手批次超限、着色失败、中断或取消时不采用半成品。只返回能核实的错误位置、原因和可行拆分处，不泄露程序或堆栈。
+
+**局部修整与取色。** `paintRaster.ts` 按笔序逆推所需邻域，`paintSoften.ts` 计算柔化并裁回中心区域。轮廓程序的擦除与柔化遵守锁定和限改。锁透明着色保存原 Alpha 约束，配对输出只羽化一次。纯取色读冻结修订，按序给出固定色，空点保留原位。混合批次按原笔序执行，空点使整批失败。详见[轮廓笔与已有像素](../../contracts.md#轮廓笔与已有像素)和[取色、进度与失败](../../contracts.md#取色进度与失败)。
 
 ### 3. 试画和正式写入在何处拆开
 
@@ -96,7 +98,7 @@
 
 - `useImageComposer.prepare` 在发送动作取一份设置快照，确认目标同步时不重采。`AgentPanel` 的排队、编辑重发、移除标记和 `refreshQueuedImage` 只传本条消息仍选中的值。`resolution_id` 走已有冲突处理，不能混入笔刷。服务端按白名单校验，随本轮输入与检查点恢复，拒收多余字段、像素和路径。不把标记作为笔刷偏好长期记忆。
 - 助手能读到有效笔尖、大小、间距、流量、平滑、压力通道、收尖与方向。选择沿用时在自己的工具上下文显式使用。直接设置与程序指令的量纲先规范化，程序 `width_px` 是直径，原 `radius` 是半径，UI 的百分数与程序的 0 到 1 只换算一次。`paint_image` 的计算笔尖只表达部分手工设置，要求完全一致时优先用能复现的直接画擦，无法做到就说明差异。
-- 反向仅列宿主核验过的有效笔刷，按可还原值去重。程序笔尖只有确定能映射到已有内置笔尖版本的值才允许精确取用。自定义轨迹、局部色带和随机变化单列为不可移交，程序声明和任意文字不能拼进说明。未明确带色时取用保留接手方颜色。缺失回执或旧版信息时仍可继续画。
+- 助手按需发现 `share_brush@1`。服务端按原编辑文档、设置白名单和步骤结果发卡。接笔界面只认成功的结构化结果，每次预览一支。创作者明确点击才切笔，默认留用自己的颜色。可保存助手建议或手工笔到当前账号、当前浏览器。近似配笔明确标示。旧回包的笔组字段仅兼容重试，历史记录不变。见[双向借笔](verification/technical-contract.md#助手按需分享与创作者取用)。
 - 观察区分原稿、当前稿、D2 换版预演和绘画候选。沿用 `observations.go` 的来源与召回，在现有身份上纳入候选及检查底，另记真实区域、像素网格、基底版本与送达先后。同图同区域的两种候选也能点名区分。不得用回执文字、生成完成或绘制成功推断模型已看到画面。相同观察已送达且有效时可直接继续，丢失时定向补看。不能同看时明确缺哪份，允许独立操作，不循环回看或重画。
 - 当前稿回看沿原读取语义。带 `trial_id` 时从原基底生成隔离合成，`rendered_revision` 仅表明所用底稿。核实当前可读性与外发范围，候选命中也不授予落笔资格。主动要求比较时用原运行的等待输入和续答机制，不能把试画任务停在运行中。离开页面后回到同一有效运行可接续，未采用的结果不出现在正式改动列表。
 
@@ -124,7 +126,7 @@
 | 试画后登记、换版、撤回 | 已登记和实际采用分开，按真正发生的单元与事件判断 | 只登记、改目录名不改画面和实际目标时，仍可采用。直接依赖的目标或映射变化须重新核实。仅作视觉参考的下方版本变化，不强制废弃上方独立绘画。保留原对照，按需看当前合成。撤回换版不吞上方手修 |
 | 两种预演和多个页面 | D2 的版本预演与 `image_render=composite-v2` | 不把预演作为默认绘画基底，也不能把两次采用合成一次。需画在新版上时先明确使用的正式版本。页面能力取合成、定位、原页选区与画笔能力的交集。不同版本对照图可同时保留 |
 
-**合并关注点。** 主线的 `0106_layered_library` 已定义文档与分层素材共用的 `creative_image_held_manifests`。D2 在途的 `0106_creative_image_links` 使用相同前缀。集成时先核对迁移器、实际已应用记录与两支升级次序，避免覆盖文件和回退错步。P1 取届时空闲序号，不改已应用迁移，在既有持有视图上追加候选分支。联合复核 `page_cleanup.go`、任务领取条件、OpenAPI、文档容量、编辑器事件与选区。先合入者保留可复跑的联合样例，后合入者在真实组合复验。
+**合并关注点。** 主线 `0106_layered_library` 已让文档与分层素材共用 `creative_image_held_manifests`。P1 的 `0107_creative_image_paint_trials` 在视图追加试画分支。D2 在途检出也使用 `0107`。后合入方应先核实两边已实际应用的迁移及数据库形态，再为尚未发布的变更安排唯一顺序。不能直接交换两份库、覆盖已应用脚本或只改版本记录。联验升级与退版、持有及回收、任务领取、OpenAPI 双端生成、文档容量、编辑器首笔与选区。
 
 本轮 `lti status` 对照已声明的挂载点，P1 与 D2 重叠 12 个文件，契约及场景条目无同名交付冲突。以下按职责核对，未声明的在途改动要在合入时再查。
 
@@ -137,11 +139,11 @@
 
 ## 接口与数据契约
 
-共享 API 只由 Epic 的 [P1 条目](../../contracts.md#api-add-程序笔触与试画交接)交付。子项[局部增量](contracts.md)给出试画跨步骤持有、唯一消费与回收。不新增 HTTP 路由、画面工具名或工程字段。
+共享 API 只由 Epic 的 [P1 条目](../../contracts.md#api-add-程序笔触与试画交接)交付。子项[局部增量](contracts.md)给出试画跨步骤持有、唯一消费与回收。新增只读分享工具，沿用已有 HTTP 路由、图像任务和文档结构。
 
 | 现状与边界 | 本次变更 |
 | --- | --- |
-| 主线 `validBrushFeatures` 和 `drawingInput` 目前只接收单个精细能力，`checkBrushFeatures` 只核画与编辑 | 区分页面支持集合和任务冻结集合。检查重复与未知项，规范顺序后比较。新程序要求 `fine-v1 + studio-v1`，来源仍是 v3，沙箱仍用 paint v2。P0 程序只需 fine，旧 v1、v2 来源不获得新函数。普通编辑按实际需求，候选回看也要能理解试画输入 |
+| 能力校验、任务冻结与恢复 | 区分页面支持集合和任务冻结集合。检查重复与未知项，规范顺序后比较。当前新程序要求 `fine-v1 + studio-v1 + contour-v1`，原 Studio 保持前两项，来源仍是 v3，沙箱仍用 paint v2。P0 程序只需 fine，旧 v1、v2 来源不获得新函数。普通编辑按实际需求，候选回看也要能理解试画输入 |
 | 服务端运行环境、工具提示、估量及旧检查点 | 从同一份冻结定义推导。保留 P0 注册表摘要与参数，不能只沿用一个布尔量。模型不传能力集合，页面不能从源码猜测能力或通过回包提升。未知环境不重画，已存像素按可读能力展示 |
 | 页面任务 | `expected`、实际输入、领取条件、重领与回包按同一环境复核。保留同稿写序，正常只读任务与其他文档可继续。仅对已知排队且当前页不能执行的任务提示原因。不能把普通排队误报为过期或要求重新授权 |
 | 试画与采用 | 普通工具增加可选分支。试画无正式修订，采用操作独占一批。晚到、丢回执、重复、变化和不可读分开反馈。参数错指明字段，例如 `ops[0].dynamics.colors[1]` 位置重复，整批未写。不让校验失败退化成“请核对所有选区和锁” |
@@ -151,7 +153,7 @@
 
 ## 挂载点
 
-下表是拟修改的位置。新增文件写明用途。既有入口以本次主线为准，D2 在途文件不作为已可调用的接口。
+下表列出主要实现位置。相对初稿的补充与复用见[交付核对](verification/results.md#结项与补验)。既有入口以本次主线为准，D2 在途文件不作为已可调用的接口。
 
 | 位置 | 动作 | 说明 |
 | --- | --- | --- |
@@ -160,12 +162,15 @@
 | `frontend/src/creative-scene/sandbox/paintWorker.ts`、`frontend/src/creative-scene/sandbox/paintProtocol.ts`、`frontend/src/creative-scene/sandbox/paintBridge.ts`、`frontend/src/creative-scene/sandbox/paintHost.ts`、`frontend/src/creative-scene/sandbox/paintBudget.ts` | 修改 | 隔离环境、输出与回包校验、派生开销。在同目录新增 `frontend/src/creative-scene/sandbox/paintPath.ts` 只做数值计算 |
 | `frontend/src/creative-image/host/codePainting.ts:drawingInput`、`frontend/src/creative-image/host/paintRaster.ts`、`frontend/src/creative-image/host/paint.ts`、`frontend/src/creative-image/host/edit.ts`、`frontend/src/creative-image/host/repaint.ts` | 修改 | 统一求值、输出组、直接画擦、旧版重画 |
 | `frontend/src/creative-image/state/session.ts`、`frontend/src/creative-image/host/editorJobs.ts`、`frontend/src/creative-image/host/pageJobs.ts`、`frontend/src/creative-image/host/delivery.ts`、`frontend/src/creative-image/host/jobs.ts`、`frontend/src/creative-image/api.ts` | 修改 | 领取能力、采用前待写核对、试画合成与检查底、原任务反馈 |
-| `frontend/src/creative-image/ui/useImageComposer.ts`、`frontend/src/creative-canvas/editor/imageComposer.ts`、`frontend/src/creative-canvas/editor/AgentPanel.tsx`、`frontend/src/creative-image/ui/RepaintDialog.tsx` | 修改 | 发送快照、排队与移除、候选对照和反向取笔 |
+| `frontend/src/creative-image/ui/useImageComposer.ts`、`frontend/src/creative-canvas/editor/imageComposer.ts`、`frontend/src/creative-canvas/editor/AgentPanel.tsx`、`frontend/src/creative-image/ui/RepaintDialog.tsx` | 修改 | 发送快照、排队与移除、候选对照，重画窗口不再取笔 |
 | `backend/internal/creativeagent/image_document_tools.go`、`backend/internal/creativeagent/image_tool_schema.go`、`backend/internal/creativeagent/image_edit_schema.go`、`backend/internal/creativeagent/runtime.go`、`backend/internal/creativeagent/checkpoint.go`、`backend/internal/creativeagent/execution.go`、`backend/internal/creativeagent/context_window.go` | 修改 | 结构化输入、实际注册与估量、冻结环境与旧检查点 |
 | `backend/internal/creativeagent/image_context.go`、`backend/internal/creativeagent/control.go`、`backend/internal/creativeagent/waiting.go`、`backend/internal/creativeagent/image_page.go`、`backend/internal/creativeagent/observations.go`、`backend/internal/creativeimagedoc/agent_input.go`、`backend/internal/creativeimagedoc/agent_edit.go` | 修改 | 提示与回执、任务派发、比较来源、试画决定 |
 | `backend/internal/creativeimagedoc/page_edit.go`、`backend/internal/creativeimagedoc/page_edit_args.go`、`backend/internal/creativeimagedoc/page_edit_result.go`、`backend/internal/creativeimagedoc/page_edit_verify.go`、`backend/internal/creativeimagedoc/page_paint.go`、`backend/internal/creativeimagedoc/paint_source.go` | 修改 | 新表达、实际依赖、结果核验、冻结身份与旧来源 |
 | `backend/internal/creativeimagedoc/page_jobs.go`、`backend/internal/creativeimagedoc/page_lease.go`、`backend/internal/creativeimagedoc/page_complete.go`、`backend/internal/creativeimagedoc/page_delivery.go`、`backend/internal/creativeimagedoc/page_sweep.go`、`backend/internal/creativeimagedoc/page_cleanup.go` | 修改 | 能力集合、试画转交、查看与释放。新增 `backend/internal/creativeimagedoc/paint_trial.go` 处理临时记录与决定 |
 | `backend/internal/platform/store/migrations/`、`backend/internal/creativemedia/image_tile_gc.go` | 增量迁移与修改 | 临时记录、清单持有视图增量、到期清理，保留现有分块与资源回收规则 |
+| `backend/internal/creativeagent/brush_share.go`、`backend/internal/creativeimagedoc/brush_hint.go`、`backend/internal/creativeagent/blocks.go`、`backend/internal/creativeagent/tool_registry.go`、`backend/internal/creativeagent/tool_selection.go` | 新增和修改 | 双向设置校验、按需发现与成功步骤投影 |
+| `frontend/src/creative-canvas/editor/SharedBrushCard.tsx`、`frontend/src/creative-canvas/editor/brushPresets.ts`、`frontend/src/creative-image/ui/BrushPresets.tsx`、`frontend/src/creative-image/ui/TipPreview.tsx` | 新增 | 手绘样笔、原文档取用、本机按账号保存 |
+| `frontend/src/creative-image/host/paintProgress.ts`、`frontend/src/creative-image/host/paintSoften.ts`、`frontend/src/creative-scene/sandbox/paintFailure.ts`、`backend/internal/creativeagent/image_paint_schema.go`、`backend/internal/creativeimagedoc/page_failure.go` | 新增和修改 | 本机进度、跨块柔化、版本化工具说明和安全诊断 |
 | `api/openapi.yaml`、`backend/internal/platform/httpapi/api.gen.go`、`frontend/src/api/schema.d.ts` | 修改并生成 | 运行上下文、能力值、任务和来源投影。保留现行路径 |
 | `deploy/creative-skills/brush-painting.v1/manifest.json`、`deploy/creative-skills/brush-painting.v1/SKILL.md`、`deploy/creative-skills/brush-painting.v1/references/` | 新增 | 通用支撑型技法，受信文本包，不夹带素材、运行时插件或外部脚本 |
 
@@ -175,7 +180,9 @@
 
 开发时定向回归画笔、选区、重画、任务、观察、Skill 导入、旧版几何沙箱和真实 HTTP 入口。涉及 OpenAPI 时双端重新生成并核漂移。涉及存储时以实库测升级、回退、持有和回收。真实 WebGPU 同图对拍，最终以 [B01–B08 的验收单](verification/acceptance.md)判定。没有授权的真实调用和素材留待补验。
 
-## 未决事项
+## 实证与后续交接
+
+前三项已有[本机和实库证据](verification/results.md)，真实手感、异机性能、创作者判断与 D2 条件单列补验。
 
 | 要验证的假设 | 证据及处理 | 最迟时点 |
 | --- | --- | --- |

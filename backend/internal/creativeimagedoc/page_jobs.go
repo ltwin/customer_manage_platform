@@ -16,6 +16,47 @@ import (
 
 const imageJobs = "creative_image_jobs"
 const fineBrushFeature = "fine-v1"
+const studioBrushFeature = "studio-v1"
+const contourFeature = "contour-v1"
+
+// BrushEnvironment is frozen by the tool registry at admission and by
+// the actual page plan on completion. It is not a client-supplied setting.
+type BrushEnvironment uint8
+
+const (
+	LegacyBrush BrushEnvironment = iota
+	FineBrush
+	StudioBrush
+	ContourBrush
+)
+
+func (e BrushEnvironment) features() []string {
+	switch e {
+	case FineBrush:
+		return []string{fineBrushFeature}
+	case ContourBrush:
+		return []string{fineBrushFeature, studioBrushFeature, contourFeature}
+	case StudioBrush:
+		return []string{fineBrushFeature, studioBrushFeature}
+	default:
+		return nil
+	}
+}
+
+func brushEnvironment(features []string) (BrushEnvironment, bool) {
+	switch len(features) {
+	case 0:
+		return LegacyBrush, true
+	case 1:
+		return FineBrush, features[0] == fineBrushFeature
+	case 3:
+		return ContourBrush, slices.Contains(features, fineBrushFeature) && slices.Contains(features, studioBrushFeature) && slices.Contains(features, contourFeature)
+	case 2:
+		return StudioBrush, slices.Contains(features, fineBrushFeature) && slices.Contains(features, studioBrushFeature)
+	default:
+		return LegacyBrush, false
+	}
+}
 
 type PageRequest struct {
 	RunStep
@@ -26,10 +67,11 @@ type PageRequest struct {
 	Scope                         agentScope
 	Selection                     *AgentSelection
 	sharedLayout                  *paintLayout
-	FineBrush                     bool // Frozen tool environment at admission, frozen requirement at completion.
+	Brush                         BrushEnvironment
 }
 
 type PagePlan struct {
+	SamplesOnly         bool            `json:"samples_only,omitempty"`
 	BrushFeatures       []string        `json:"brush_features,omitempty"`
 	RequiresPositioning bool            `json:",omitempty"`
 	Input               json.RawMessage `json:"-"`
@@ -38,6 +80,10 @@ type PagePlan struct {
 }
 
 type frozenPage struct {
+	TrialEditor string `json:"trial_editor,omitempty"`
+	TrialGate   string `json:"trial_gate,omitempty"`
+	Decision    string `json:"trial_choice,omitempty"`
+	Trial       bool   `json:"trial,omitempty"`
 	PagePlan
 	Sequence        int64
 	SelectionDigest string `json:",omitempty"`
@@ -82,6 +128,7 @@ func renderingArgs(kind string, raw json.RawMessage) (json.RawMessage, error) {
 	} else if kind != "paint_image" && kind != "edit_image_doc" {
 		return raw, nil
 	}
+	delete(args, "trial")
 	if err := expandImageFields(kind, args); err != nil {
 		return nil, err
 	}
@@ -89,7 +136,15 @@ func renderingArgs(kind string, raw json.RawMessage) (json.RawMessage, error) {
 }
 
 // A replay consults the immutable step before planning or generating new IDs.
-func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, kind string, raw json.RawMessage, fineBrush bool) (PageReceipt, error) {
+func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, kind string, raw json.RawMessage, brush BrushEnvironment) (PageReceipt, error) {
+	// Contour only changes program strokes. Direct edits and trial commands
+	// retain their existing contract. Repaint uses the source's frozen features.
+	if brush == ContourBrush && kind != "paint_image" {
+		brush = StudioBrush
+	}
+	if brush > ContourBrush {
+		return PageReceipt{}, creativeops.ErrValidation
+	}
 	var j pageJob
 	fp, err := argumentsDigest(raw)
 	if err != nil {
@@ -107,18 +162,26 @@ func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, ki
 		return PageReceipt{}, err
 	}
 	var args struct {
-		Revision creativeops.Revision `json:"based_on_revision"`
+		Revision   creativeops.Revision `json:"based_on_revision"`
+		Operations []json.RawMessage    `json:"operations"`
 	}
 	if json.Unmarshal(raw, &args) != nil || args.Revision < 1 {
 		return PageReceipt{}, creativeops.ErrValidation
+	}
+	j.Trial, err = trialFlag(kind, raw, brush)
+	if err != nil {
+		return PageReceipt{}, err
 	}
 	raw, err = renderingArgs(kind, raw)
 	if err != nil {
 		return PageReceipt{}, err
 	}
-	j.PageRequest = PageRequest{FineBrush: fineBrush, RunStep: s, Kind: kind, JobID: "cijob_" + uuid.NewString(), Raw: raw}
+	j.PageRequest = PageRequest{Brush: brush, RunStep: s, Kind: kind, JobID: "cijob_" + uuid.NewString(), Raw: raw}
 	j.Arguments = fp
 	j.Revision = int64(args.Revision)
+	// Skip fetching a tool selection for a standalone observation. The
+	// compiler derives the persisted flag again from the validated slots.
+	j.SamplesOnly = kind == "edit_image_doc" && !j.Trial && samplesOnly(args.Operations)
 	project, err := j.prepare(ctx, tx)
 	if err != nil {
 		return PageReceipt{}, err
@@ -128,7 +191,12 @@ func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, ki
 		return PageReceipt{}, err
 	}
 	until := now.Add(10 * time.Minute)
-	j.SelectionDigest = digest(j.Selection)
+	// Waiting for an explicit destructive edit approval keeps the normal
+	// decision window. Only shorten a stand-alone editor readiness probe.
+	if j.Decision != "" && j.Approval == "" {
+		until = now.Add(45 * time.Second)
+	}
+	j.SelectionDigest = digest(j.effectiveSelection(j.Selection))
 	if j.Kind == selectionTool {
 		until = now.Add(90 * time.Second)
 	}
@@ -137,7 +205,7 @@ func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, ki
 			return PageReceipt{}, err
 		}
 	}
-	if j.Approval != "" {
+	if j.Approval != "" && !j.Trial {
 		if err = j.requestApproval(ctx, tx, until); err != nil {
 			return PageReceipt{}, err
 		}
@@ -179,14 +247,19 @@ func (j *pageJob) prepare(ctx context.Context, tx store.TxAccountScope) (string,
 			j.PagePlan, err = preparePaint(j.PageRequest)
 		}
 	case "edit_image_doc", "transform_image_layer":
-		j.PagePlan, err = preparePageEdit(ctx, tx, j.PageRequest)
+		j.PagePlan, err = j.prepareEditOrDecision(ctx, tx, cur)
 	case "inspect_image", "export_image":
-		j.PagePlan, err = preparePageDelivery(ctx, tx, j.PageRequest)
+		j.PagePlan, err = j.prepareDelivery(ctx, tx)
 	default:
 		return "", creativeops.ErrValidation
 	}
 	if err != nil {
 		return "", err
+	}
+	if j.Trial {
+		if err = j.prepareTrial(); err != nil {
+			return "", err
+		}
 	}
 	if err = j.checkBrushFeatures(); err != nil {
 		return "", err
@@ -222,11 +295,18 @@ func (j *pageJob) checkBrushFeatures() error {
 	}
 	var input struct {
 		BrushFeatures []string `json:"brush_features"`
+		SamplesOnly   bool     `json:"samples_only"`
 	}
-	if json.Unmarshal(j.Input, &input) != nil || !validBrushFeatures(j.BrushFeatures) || !slices.Equal(j.BrushFeatures, input.BrushFeatures) {
+	env, ok := brushEnvironment(j.BrushFeatures)
+	if !ok || json.Unmarshal(j.Input, &input) != nil {
 		return creativeops.ErrValidation
 	}
-	j.FineBrush = len(j.BrushFeatures) > 0
+	fromInput, ok := brushEnvironment(input.BrushFeatures)
+	if !ok || env != fromInput || input.SamplesOnly != j.SamplesOnly ||
+		j.SamplesOnly && (j.Kind != "edit_image_doc" || j.Trial || j.Decision != "") {
+		return creativeops.ErrValidation
+	}
+	j.Brush = env
 	return nil
 }
 
@@ -246,12 +326,30 @@ func (j *pageJob) load(ctx context.Context, tx store.TxAccountScope) (creativedo
 	return cur, err
 }
 
+// A passive I5 reference is only an editing input if this trial actually
+// loads it. The ready job is checked against its source again on commit.
+func (j *pageJob) effectiveSelection(s *AgentSelection) *AgentSelection {
+	if s == nil || !s.passive || (!j.Trial && j.Decision == "") {
+		return s
+	}
+	if j.Kind == "edit_image_doc" && j.Trial {
+		var input pageEditInput
+		if json.Unmarshal(j.Input, &input) != nil || selectsShared(input.History) || selectsShared(input.Operations) {
+			return s
+		}
+	}
+	return nil
+}
+
 func (j *pageJob) readSelection(ctx context.Context, tx store.TxAccountScope) error {
+	if j.SamplesOnly {
+		return nil
+	}
 	selection, err := AgentSelectionInTx(ctx, tx, j.RunID)
 	if err != nil {
 		return err
 	}
-	if j.SelectionDigest != "" && j.SelectionDigest != digest(selection) {
+	if j.SelectionDigest != "" && j.SelectionDigest != digest(j.effectiveSelection(selection)) {
 		return ErrResolutionStale
 	}
 	j.Selection = selection

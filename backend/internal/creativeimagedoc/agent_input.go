@@ -14,6 +14,7 @@ import (
 
 // AgentContext is a hint from a synchronized editor, never proof of a tool read.
 type AgentContext struct {
+	BrushHint         *BrushHint           `json:"brush_hint,omitempty"`
 	MaterialsVersion  int                  `json:"materials_version,omitempty"`
 	MaterialsRevision creativeops.Revision `json:"materials_revision,omitempty"`
 	MaterialSelection []MaterialChoice     `json:"material_selection,omitempty"`
@@ -69,6 +70,8 @@ func (in AgentContext) validMember(key string, value json.RawMessage) bool {
 			return in.MaterialsRevision > 0
 		}
 		return key != "material_selection" || len(in.MaterialSelection) > 0 && len(in.MaterialSelection) <= MaxMaterials
+	case "brush_hint":
+		return in.BrushHint != nil && in.ResolutionID == ""
 	case "selection_snapshot":
 		return in.SelectionBounds != nil && validSnapshot(in.SelectionSnapshot)
 	case "selection_bounds":

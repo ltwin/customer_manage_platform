@@ -16,6 +16,7 @@ import (
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
@@ -90,10 +91,9 @@ func newRunCheckpoint(h *runtimeHandler) (*runCheckpoint, error) {
 // whether background execution or image tools were available at all.
 func (c *runCheckpoint) matchOlderRegistry(want string) error {
 	h := c.runtime
-	// Compare both earlier brush registries before trying pre-continuity
-	// definitions. A saved run must keep its original drawing semantics.
-	if h.service.imagePages != nil {
-		h.fineBrush = !h.fineBrush
+	// Restoring an earlier run must not expose a new tool or its hint.
+	if h.focus.brushDocument != "" {
+		h.focus.brushDocument = ""
 		got, err := registryDigest(h)
 		if err != nil {
 			return err
@@ -102,16 +102,36 @@ func (c *runCheckpoint) matchOlderRegistry(want string) error {
 			c.registryDigest = got
 			return nil
 		}
-		h.fineBrush, h.originalFineHints = true, true
-		got, err = registryDigest(h)
-		if err != nil {
-			return err
+	}
+	// Match by the stored tool digest. Never infer the environment from
+	// module text or from the capabilities of a newly connected page.
+	if h.service.imagePages != nil {
+		for _, v := range []struct {
+			brush                              creativeimagedoc.BrushEnvironment
+			contour                            contourSchema
+			priorLimits, priorStudio, original bool
+		}{
+			{brush: creativeimagedoc.ContourBrush, contour: contourScheduled},
+			{brush: creativeimagedoc.ContourBrush, contour: contourOriginal},
+			{brush: creativeimagedoc.StudioBrush},
+			{brush: creativeimagedoc.StudioBrush, priorLimits: true},
+			{brush: creativeimagedoc.StudioBrush, priorStudio: true},
+			{brush: creativeimagedoc.FineBrush},
+			{brush: creativeimagedoc.FineBrush, original: true},
+			{brush: creativeimagedoc.LegacyBrush},
+		} {
+			h.brush, h.originalFineHints = v.brush, v.original
+			h.contourSchema = v.contour
+			h.priorPaintLimits, h.priorStudioHints = v.priorLimits, v.priorStudio
+			got, err := registryDigest(h)
+			if err != nil {
+				return err
+			}
+			if got == want {
+				c.registryDigest = got
+				return nil
+			}
 		}
-		if got == want {
-			c.registryDigest = got
-			return nil
-		}
-		h.fineBrush, h.originalFineHints = false, false
 	}
 	// Pre-continuity checkpoints carry the old image tool descriptions.
 	h.preContinuity = true
@@ -237,6 +257,9 @@ func registryDigest(h *runtimeHandler) (string, error) {
 		return "", err
 	}
 	entries := h.service.registeredTools()
+	if !h.allowed(shareBrushTool) {
+		entries = slices.DeleteFunc(entries, func(t ToolEntry) bool { return t.Key == shareBrushTool })
+	}
 	if !h.selectionTools() {
 		entries = slices.DeleteFunc(entries, func(t ToolEntry) bool { return t.Key == getImageSelectionTool })
 	}

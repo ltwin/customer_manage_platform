@@ -42,7 +42,7 @@ func imageBackground(t *testing.T, kind string, background bool) (*fixture, stri
 
 func claimPainting(t *testing.T, f *fixture, doc, session string) *creativeimagedoc.ClaimedPage {
 	t.Helper()
-	job, err := creativeimagedoc.ClaimPage(t.Context(), f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: session, Kinds: []string{paintImageTool}, Render: "paint-v1", BrushFeatures: []string{"fine-v1"}})
+	job, err := creativeimagedoc.ClaimPage(t.Context(), f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: session, Kinds: []string{paintImageTool}, Render: "paint-v1", BrushFeatures: []string{"fine-v1", "studio-v1", "contour-v1"}})
 	if err != nil || job == nil {
 		t.Fatal(err, job)
 	}
@@ -76,6 +76,37 @@ func assertImageNotice(t *testing.T, f *fixture, run Run, handle, state string) 
 	notices := f.systemNotices(run.ConversationID)
 	if len(notices) != 1 || notices[0].BackgroundTask == nil || notices[0].BackgroundTask.State != state || notices[0].BackgroundTask.Handle != handle || f.notice(handle) != "pending" {
 		t.Fatalf("notices=%+v task=%+v", notices, f.taskRow(handle))
+	}
+}
+
+func TestImagePaintStopWhileClaimed(t *testing.T) {
+	for _, detach := range []bool{false, true} {
+		ctx := t.Context()
+		f, doc, run, handle := imageBackground(t, paintImageTool, false)
+		job := claimPainting(t, f, doc, "draw")
+		lease := creativeimagedoc.PageLease{SessionID: "draw", Generation: job.Generation, Token: job.Token}
+		if detach {
+			task, _, err := f.detach(handle)
+			if err != nil || task.Mode != modeBackground {
+				t.Fatal(err, task)
+			}
+		}
+		if _, err := f.service.CancelRun(ctx, f.alice, command(t, map[string]any{"run_id": run.ID})); err != nil {
+			t.Fatal(err)
+		}
+		_, err := creativeimagedoc.RenewPage(ctx, f.alice, job.ID, lease)
+		if detach {
+			if err != nil {
+				t.Fatal("stopping a foreground run revoked its detached sibling", err)
+			}
+			if _, err := f.service.CancelToolTask(ctx, f.alice, handle, command(t, map[string]any{})); err != nil {
+				t.Fatal(err)
+			}
+			_, err = creativeimagedoc.RenewPage(ctx, f.alice, job.ID, lease)
+		}
+		if !errors.Is(err, creativeimagedoc.ErrPageLease) || imageRevision(t, f, doc) != 2 {
+			t.Fatal("cancelled lease still active or image changed", err)
+		}
 	}
 }
 
@@ -120,7 +151,7 @@ func TestImageBackground(t *testing.T) {
 				t.Fatal(err)
 			}
 			b := claimPainting(t, f, doc, "b")
-			if b.Generation != 2 || b.ID != a.ID {
+			if b.Generation != 2 || b.ID != a.ID || b.ToolStepID == "" || b.ToolStepID != a.ToolStepID {
 				t.Fatal(b)
 			}
 			root, err := creativeimagedoc.CreateManifest(ctx, f.alice, creativeimagedoc.ManifestInput{DocumentID: doc, Format: "rgba8", Bounds: creativeimagedoc.Bounds{Width: 64, Height: 64}})

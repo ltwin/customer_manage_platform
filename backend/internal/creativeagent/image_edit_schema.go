@@ -162,3 +162,52 @@ func describeFineOperation(fields imageFields, original bool) {
 	sample["pressure"].Desc = "0 到 1，省略为 1，显式 0 生效"
 	sample["time"].Desc = "时间非递减"
 }
+
+// Shape is persistent in the run. Along-stroke colour belongs only to
+// the program instruction, never to the tool's current brush.
+func describeStudioBrush(name string, p imageFields, prior bool) {
+	if name == editImageDocTool || name == paintImageTool {
+		p["trial"] = &schema.ParameterInfo{Type: schema.Boolean, Desc: "默认直接画。仅需试画时传 true，不修改原稿，返回 trial_id 供查看或选择。编辑试画仅含画擦及必要的新层、上下文。"}
+	}
+	if name == inspectImageTool {
+		p["trial_id"] = &schema.ParameterInfo{Type: schema.String, Desc: "查看本轮尚未采用的试画，view=composite。基于试画当时的底稿，不代表当前稿。"}
+		p["backdrop"] = imageChoices("composite light dark")
+		p["backdrop"].Desc = "仅试画可选。默认 composite 原位合成，light 或 dark 单看输出。"
+		if !prior {
+			p["backdrop"].Desc += "调整层蒙版需用 composite 查看。"
+		}
+	}
+	switch name {
+	case editImageDocTool:
+		fields := p["operations"].ElemInfo.SubParams
+		fields["op"].Enum = append(fields["op"].Enum, "apply_trial", "discard_trial")
+		fields["trial_id"] = &schema.ParameterInfo{Type: schema.String, Desc: "单独提交一项 apply_trial 或 discard_trial，仅含 op 和 trial_id。整组采用或放弃，不重画。"}
+		for _, key := range []string{"settings", "brush"} {
+			args := fields[key].SubParams
+			args["aspect"] = &schema.ParameterInfo{Type: schema.Number, Desc: "仅画笔或橡皮。短轴与长轴的比值，大于 0 且不超过 1，1 为圆笔"}
+			args["angle_deg"] = &schema.ParameterInfo{Type: schema.Number, Desc: "长轴从向右方向顺时针旋转的角度，默认 0"}
+			args["follow"] = &schema.ParameterInfo{Type: schema.Boolean, Desc: "随笔路转向并叠加设定角，默认关"}
+		}
+	case paintImageTool:
+		if !prior {
+			p["trial"].Desc += "试画只在当前运行内有效，不能与 run_in_background=true 同用。"
+		}
+		p["code"].Desc += " 可解构 path。path.cubic([p0,p1,p2,p3],n) 取三次曲线，path.at(line,t) 返回 {point,tangent,normal}，path.section(line,a,b,n,offset_px=0) 按文档弧长等距取段并沿法向偏移。控制点和点列用当前空间的 [x,y]，方向是文档单位向量，比例 0–1，a≤b，n 为 1–65535 的整数。可直接给点。精细 stroke 另可用 aspect（短长轴比，大于 0 且不超过 1）、angle_deg（顺时针角度）、follow（随笔转向，布尔）和 dynamics.colors（非空 [行程比例,24 位 RGB 整数] 数组，比例 0–1 严格递增，覆盖基础色但仍必填 color，蒙版仅灰度）。"
+	}
+}
+
+func describePaintCapacity(code *schema.ParameterInfo, scheduled bool) {
+	code.Desc = strings.NewReplacer(
+		"合计 131072、精细路径总长 262144 px", "合计最多 524288（单笔旧笔印最多 131072）、精细路径总长最多 1048576 px",
+		"16 倍画幅面积、1 MiB", "最多 32 倍画幅面积、4 MiB",
+	).Replace(code.Desc)
+	if scheduled {
+		code.Desc += " 所有层与蒙版累计。密集笔迹由页面自动分批渲染，整批一次写入，无需为预计计算量删减细节。超限看 usage，按完整笔组重排，保留原随机序列和顺序。所有坐标须有限，端点可用 path.at(line,t).tangent，重合点避免除零。失败整批未写入，按 field 修正后提交完整结果。"
+		return
+	}
+	code.Desc += " 所有层与蒙版累计。超过 262144 px、131072 段或笔印、16 倍面积后还要检查预计计算量。超限看 usage（首次越界的用量、上限、超出量和单位）。失败时整批未写入，按完整笔组重新安排，避免丢掉前面的笔触或删减细节。"
+}
+
+func describeContourBrush(code *schema.ParameterInfo) {
+	code.Desc += " 新层省略 blend 和 opacity 时分别默认 normal 和 1。每条笔触仍须给 opacity。曲线可省略 n 自动按文档精度细分。多段用 path.chain([起点,控制1,控制2,终点,...每段再3点])，接头可留角。沿同一曲线取样或取段保留连续法线。精细笔可选 hardness 0–1，dynamics 可含 interpolation:'smooth'（平滑宽度、浓淡和色彩，默认 linear）、hardness、aspect、angle_deg 轨迹，格式同 width，角度轨迹为 -360 至 360 度。局部擦除 op:'erase'、柔化 op:'soften' 沿用精细 stroke 字段，省略 color 和 colors，柔化额外必填 blur_px（1–16 整数），仅处理当前像素面先前的内容。蒙版直接画灰度。需要自然过渡时可软硬交替和局部擦改，不必逐片描边。"
+}

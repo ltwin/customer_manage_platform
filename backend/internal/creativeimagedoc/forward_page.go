@@ -88,7 +88,8 @@ type pageForward struct {
 }
 
 // Only independent face writes can change their baseline. Keep every
-// sampling, mask-read, approval and structural dependency frozen.
+// mask-read, approval and structural dependency frozen. A sample only
+// reports a fixed color and never feeds the write.
 func (j *pageJob) mergeTarget() (string, string) {
 	if j.Approval != "" || j.ApprovalID != "" {
 		return "", ""
@@ -113,7 +114,7 @@ func (j *pageJob) mergeTarget() (string, string) {
 			return "", ""
 		}
 		switch o.Op {
-		case "select", "set_context":
+		case "select", "set_context", "sample":
 		case "brush", "burn", "dodge", "erase", "fill", "gradient", "invert":
 			if id != "" {
 				return "", ""

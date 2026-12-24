@@ -16,6 +16,7 @@ import (
 const maxPromptTools = 64
 
 type toolFocus struct {
+	brushDocument           string // Only the originating editor, never a reference or a requested ID.
 	image, scene, materials bool
 	methods                 map[string][]string
 }
@@ -158,6 +159,9 @@ func (h *runtimeHandler) capabilityHint() string {
 	scope := "素材检索限内置资源，search_assets 指定 source=builtin。"
 	if h.isLibraryEnabled() {
 		scope = "素材检索可选账号库和内置资源。"
+	}
+	if h.allowed(shareBrushTool) {
+		scope += "创作者想接笔时，可查找分享手绘笔刷的工具。"
 	}
 	return vision + scope
 }
@@ -311,24 +315,28 @@ func (p *toolPriorities) requested(name string) bool {
 	return slices.Contains(p.exact, name) || slices.Contains(p.found, name) || slices.Contains(p.required, name)
 }
 
-func (f *toolFocus) addInput(kind string, version int) {
+func (f *toolFocus) addInput(kind string, version int, document string) {
 	switch kind {
 	case "scene_ref", "scene_context":
 		f.scene = true
 	case "image_ref", "image_context":
 		f.image = true
+		if kind == "image_context" {
+			f.brushDocument = document
+		}
 		f.materials = f.materials || kind == "image_context" && version == 1
 	}
 }
 func initialFocus(blocks []Block, scenes []sceneInput) toolFocus {
 	var f toolFocus
 	for _, b := range blocks {
-		f.addInput(b.Type, 0)
+		f.addInput(b.Type, 0, "")
 	}
 	for _, s := range scenes {
 		kind, _ := s.Snapshot["kind"].(string)
 		version, _ := s.Snapshot["materials_version"].(int)
-		f.addInput(kind, version)
+		doc, _ := s.Snapshot["document_id"].(string)
+		f.addInput(kind, version, doc)
 	}
 	return f
 }
@@ -346,14 +354,15 @@ func frozenFocus(ctx context.Context, tx store.TxAccountScope, run string) (tool
 			return f, err
 		}
 		var v struct {
-			Kind    string `json:"kind"`
-			Version int    `json:"materials_version"`
+			Kind     string `json:"kind"`
+			Document string `json:"document_id"`
+			Version  int    `json:"materials_version"`
 		}
 		if err := json.Unmarshal(raw, &v); err != nil {
 			return f, err
 		}
 
-		f.addInput(v.Kind, v.Version)
+		f.addInput(v.Kind, v.Version, v.Document)
 	}
 	return f, rows.Err()
 }

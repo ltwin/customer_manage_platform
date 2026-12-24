@@ -1,3 +1,4 @@
+import { isSharedBrush, type SharedBrush } from './brushHints.ts'
 import type { components } from '../../api/schema'
 import type { ContextUsage } from './agentContext.ts'
 import { runLabels, type AgentRun } from './agentState.ts'
@@ -283,6 +284,7 @@ export function currentStep(view: RunView): string {
 export type ImageRunTarget = { documentID: string; nodeID: string }
 
 export function imageWriteBlock(block: AgentBlock, target: ImageRunTarget) {
+  if (block.payload.trial_action === 'draw' || block.payload.trial_action === 'discard') return false
   if (block.type !== 'tool' || !renderable(block) ||
       !['edit_image_doc', 'transform_image_layer', 'paint_image'].includes(text(block.payload.tool_key))) return false
   // A run can write several documents. Only use a node reference if there
@@ -308,4 +310,70 @@ export function imageDecisionPlan(block: AgentBlock, runID: string, finished = f
     if (!Array.isArray(items) || !items.length || !items.every(item => text(item).trim())) return
   }
   return { documentID: text(payload.document_id), plan }
+}
+
+// Only a successful share from the originating editor offers a brush.
+// Paint receipts (including legacy palettes), tool arguments and prose never do.
+export function sharedBrushes(block: AgentBlock, run: string, document: string): SharedBrush[] | undefined {
+  if (block.hidden || block.type !== 'tool' || !renderable(block) || block.run_id !== run ||
+      block.state !== 'succeeded' || !document) return
+  const p = block.payload as ToolPayload
+  if (p.tool_key !== 'share_brush' || !text(p.step_id) || p.detail_ref !== p.step_id ||
+      p.document_id !== document || p.error_code || p.task) return
+  const brushes = p.shared_brushes
+  if (Array.isArray(brushes) && brushes.length > 0 && brushes.length <= 8 && brushes.every(isSharedBrush))
+    return brushes
+}
+
+export type ImageTrial = {
+  id: string
+  document: string
+  base: string
+  ordinal: number
+  targets: string[]
+  views: { revision: string; backdrop: string }[]
+}
+
+// Reconstruct choices from receipts, including after a page refresh. Neither
+// a proposed tool input nor an observation by itself creates an option.
+export function imageTrials(blocks: readonly AgentBlock[], run: string) {
+  const byID = new Map<string, ImageTrial>()
+  let ordinal = 0
+  for (const block of blocks) {
+    if (block.hidden || block.run_id !== run || !renderable(block) || block.type !== 'tool') continue
+    const p = block.payload
+    const decision = byID.get(text(p.trial_id))
+    if (decision && p.document_id === decision.document && block.state === 'succeeded' &&
+        (p.trial_action === 'apply' || p.trial_action === 'discard')) byID.delete(decision.id)
+    const task = blockTask(block)
+    const r = task?.result
+    if (!r || task.state !== 'succeeded' || task.tool_key !== p.tool_key || r.document_id !== p.document_id) continue
+    const id = text(r.trial_id)
+    const document = text(r.document_id)
+    if (!document || !/^trial_[a-f0-9-]{36}$/.test(id)) continue
+    if ((p.tool_key === 'paint_image' || p.tool_key === 'edit_image_doc') &&
+        p.trial_action === 'draw' && /^\d+$/.test(text(r.base_revision)) && !byID.has(id)) {
+      const targets = Array.isArray(r.target_layer_ids) ? r.target_layer_ids.filter((x): x is string => typeof x === 'string') : []
+      byID.set(id, { id, document, base: text(r.base_revision), ordinal: ++ordinal, targets, views: [] })
+    }
+    const item = byID.get(id)
+    const revision = text(r.content_revision_id)
+    if (item && p.tool_key === 'inspect_image' && item.document === document && item.base === r.rendered_revision &&
+        revision && ['composite', 'light', 'dark'].includes(text(r.backdrop)) && !item.views.some(v => v.revision === revision))
+      item.views.push({ revision, backdrop: text(r.backdrop) })
+  }
+  return Array.from(byID.values())
+}
+
+// Only the explicit marker inserted by the choice button is a UI action.
+// Free text goes straight to the assistant. Actual adoption always rechecks.
+export function selectedTrialTargets(trials: ImageTrial[], doc: string,
+  segments: readonly { type: string; text?: string }[]) {
+  const lines = new Set(segments.flatMap(s => s.type === 'text' ? s.text?.split('\n') ?? [] : []))
+  const selected = trials.filter(t => t.document === doc && lines.has(trialChoice(t.ordinal, t.id)))
+  return selected.length ? [...new Set(selected.flatMap(t => t.targets))] : undefined
+}
+
+export function trialChoice(ordinal: number, id: string) {
+  return '请采用试画 ' + ordinal + '（' + id + '）。'
 }

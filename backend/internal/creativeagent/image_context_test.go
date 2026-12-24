@@ -55,6 +55,7 @@ func TestImageContextValidation(t *testing.T) {
 	f, c, doc, _ := setupImageHint(t, false)
 	box := creativeimagedoc.Bounds{Width: 1, Height: 1}
 	for _, bad := range []map[string]any{
+		{"brush_hint": nil}, {"brush_hint": map[string]any{"tool": "brush", "settings": map[string]any{"url": "http://invalid"}}},
 		{"revision": 2}, {"revision": "0"}, {"revision": "02"}, {"target": "mask"}, {"target": "pixels"},
 		{"layer_ids": nil}, {"layer_ids": []string{imageHintLayer, imageHintLayer}}, {"layer_ids": []string{"lyr_000000000000000000000"}},
 		{"selection_input_id": nil}, {"selection_input_id": ""}, {"unknown": true}, {"selection_input_id": "input_forged"},
@@ -102,6 +103,7 @@ func TestImageContextSelectionHintWithoutGrant(t *testing.T) {
 	p := imageHintPayload(c, doc)
 	hint := p["image_context"].(map[string]any)
 	hint["layer_ids"] = []string{}
+	hint["brush_hint"] = json.RawMessage(`{"tool":"brush","settings":{"preset":{"id":"round-soft","version":2},"size":42,"hardness":10,"spacing":22,"flow":80,"opacity":65,"smoothing":0,"pressureSize":true,"pressureOpacity":false,"aspect":0.2,"angle_deg":-25,"follow":true},"dynamics":{"end_px":14},"color":"#22ACDE"}`)
 	hint["selection_bounds"] = creativeimagedoc.Bounds{X: 0, Y: 80, Width: 640, Height: 240}
 	rec, err := f.service.CreateRun(ctx, f.alice, command(t, p))
 	if err != nil {
@@ -122,6 +124,15 @@ func TestImageContextSelectionHintWithoutGrant(t *testing.T) {
 	var prompt strings.Builder
 	for _, m := range messages {
 		prompt.WriteString(m.Content)
+	}
+	if !strings.Contains(prompt.String(), "#22ACDE") || !strings.Contains(prompt.String(), `"end_px":14`) ||
+		!strings.Contains(prompt.String(), `"hardness":10`) ||
+		!strings.Contains(prompt.String(), "width_px:42,opacity:0.65,flow:0.8,hardness:0.1") {
+		t.Fatal("missing brush in assembled input", prompt.String())
+	}
+	var shade string
+	if err := f.alice.QueryRow(ctx, "creative_run_inputs", "source_revision_snapshot", "run_id=$2 AND input_role='selection' AND source_revision_snapshot->>'kind'='image_context'", run.ID).Scan(&shade); err != nil || !strings.Contains(shade, "#22ACDE") {
+		t.Fatal("missing frozen brush", shade, err)
 	}
 	if !strings.Contains(prompt.String(), "x=0、y=80、宽=640、高=240") || !strings.Contains(prompt.String(), "仅供定位") {
 		t.Fatal(prompt.String())

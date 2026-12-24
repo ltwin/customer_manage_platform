@@ -403,6 +403,11 @@ func (s *Service) RevokeAccountConsent(ctx context.Context, scope store.AccountS
 				"current_consent_id=NULL, last_revoked_at=$2, revision=revision+1, updated_at=$2", "", now); err != nil {
 				return creativeops.Outcome{}, err
 			}
+			// A choice authorized under the withdrawn account consent cannot be
+			// resumed under a later grant, even if the same scopes are selected.
+			if _, err = tx.Delete(ctx, "creative_image_paint_trials", "id<>''"); err != nil {
+				return creativeops.Outcome{}, err
+			}
 			// A summary was written from what the withdrawn consent let leave;
 			// none is carried into any later run of this account.
 			if err := retireCompactionsInTx(ctx, tx, now); err != nil {

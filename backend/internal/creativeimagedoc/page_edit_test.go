@@ -277,7 +277,7 @@ func TestPageEditVerifiedSelection(t *testing.T) {
 
 	// Two individually allowed soft edits cannot accumulate past the frozen
 	// ceiling. Check the committed result once, including omitted old tiles.
-	p.FineBrush = true
+	p.Brush = FineBrush
 	plan, err = pagePlanFor(t, p, `{"op":"select","shape":"none"},{"op":"brush","id":"@a","points":[{"x":16,"y":10}]},{"op":"erase","id":"@a","points":[{"x":16,"y":10}]}`)
 	if err != nil {
 		t.Fatal(err)
@@ -479,7 +479,7 @@ func TestPageEditStrokeGroups(t *testing.T) {
 	if err != nil || bytes.Contains(old.Input, []byte("brush_features")) || bytes.Contains(old.Input, []byte("stroke_groups")) {
 		t.Fatal("changed legacy plan", string(old.Input), err)
 	}
-	p.FineBrush = true
+	p.Brush = FineBrush
 	for _, gap := range []string{
 		`{"op":"sample","id":"@a","x":3,"y":5}`, `{"op":"select","shape":"none"}`,
 		`{"op":"set_context","foreground":"#ff0000"}`, `{"op":"load_mask","id":"@a"}`, mask, other,
@@ -532,7 +532,7 @@ func TestPageEditStrokeGroups(t *testing.T) {
 
 func TestPageEditFineNewLayer(t *testing.T) {
 	p := pageFixture(t, pageLayer(testAgentA, 0))
-	p.FineBrush = true
+	p.Brush = FineBrush
 	const raw = `{"op":"add_layers","layers":[{"kind":"pixel","key":"ink","name":"笔迹"}]},
 	{"op":"brush","id":"$ink","points":[{"x":1,"y":4}]},
 	{"op":"erase","id":"$ink","points":[{"x":1,"y":4}]}`
@@ -570,7 +570,7 @@ func TestPageEditFineDynamics(t *testing.T) {
 			t.Fatal("old registry accepted fine expressions", raw, err)
 		}
 	}
-	p.FineBrush = true
+	p.Brush = FineBrush
 	for _, tc := range []struct{ args, field string }{
 		{profile, ""}, {`{"min_width_px":9}`, ".min_width_px"}, {`{"start_px":-1}`, ".start_px"},
 		{`{"end_px":null}`, ".end_px"}, {`{"pressure_size":true}`, "!"}, {`null`, "!"},
@@ -602,7 +602,7 @@ func TestPageEditFineDynamics(t *testing.T) {
 func TestFineMixedAdditionSurvivesCancellation(t *testing.T) {
 	l := pageLayer(testAgentA, 0)
 	p := pageFixture(t, l)
-	p.FineBrush = true
+	p.Brush = FineBrush
 	for _, target := range []string{"@a", "$ink"} {
 		const layers = `{"op":"add_layers","layers":[{"kind":"pixel","key":"ink","name":"笔迹"},{"kind":"adjustment","name":"反相","adjustment":{"type":"invert","version":1,"settings":{}}}]},`
 		plan, err := pagePlanFor(t, p, layers+`{"op":"brush","id":"`+target+`","points":[{"x":2,"y":4}],"settings":{"opacity":0}}`)
@@ -632,7 +632,7 @@ func TestFineMixedAdditionSurvivesCancellation(t *testing.T) {
 
 func TestFineContextPresetByTool(t *testing.T) {
 	p := pageFixture(t, pageLayer(testAgentA, 0))
-	p.FineBrush = true
+	p.Brush = FineBrush
 	for _, tool := range []string{"brush", "eraser", "dodge", "burn"} {
 		set := `{"op":"set_context","tool":"` + tool + `"}`
 		for _, version := range []string{"1", "2"} {
@@ -645,5 +645,145 @@ func TestFineContextPresetByTool(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestStudioBrushPlan(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0))
+	const pen = `{"op":"brush","id":"@a","points":[{"x":2,"y":4}]`
+	const shape = `{"aspect":0.25,"angle_deg":-25,"follow":true}`
+	const line = pen + `,"settings":` + shape + `}`
+	const context = `{"op":"set_context","tool":"brush","brush":` + shape + `}`
+	for _, env := range []BrushEnvironment{LegacyBrush, FineBrush} {
+		p.Brush = env
+		for _, raw := range []string{line, context} {
+			if _, err := pagePlanFor(t, p, raw); err == nil {
+				t.Fatal("old environment accepted shape", env, raw)
+			}
+		}
+	}
+	p.Brush = StudioBrush
+	for _, tc := range []struct {
+		raw  string
+		want BrushEnvironment
+	}{
+		{pen + "}", FineBrush},
+		{line, StudioBrush},
+		{context + "," + pen + "}", StudioBrush},
+		{line + "," + strings.Replace(line, `"brush"`, `"erase"`, 1), StudioBrush},
+	} {
+		plan, err := pagePlanFor(t, p, tc.raw)
+		var in pageEditInput
+		if err != nil || !slices.Equal(plan.BrushFeatures, tc.want.features()) || json.Unmarshal(plan.Input, &in) != nil {
+			t.Fatal(tc, err, string(plan.Input))
+		}
+		if _, err := in.resultSlots(plan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for k, v := range map[string]string{"aspect": "0", "angle_deg": "null", "follow": "1"} {
+		_, err := pagePlanFor(t, p, pen+`,"settings":{"`+k+`":`+v+`}}`)
+		var field *creativeops.FieldError
+		if !errors.As(err, &field) || field.Field() != "operations[0].settings."+k {
+			t.Fatal(k, err)
+		}
+	}
+}
+
+func TestPageEditSampleColors(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0))
+	plan, err := pagePlanFor(t, p, `{"op":"sample","x":0,"y":1},{"op":"sample","x":1,"y":1}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input pageEditInput
+	if err := json.Unmarshal(plan.Input, &input); err != nil || input.SampleCount != 2 || !input.SamplesOnly || !plan.SamplesOnly {
+		t.Fatal(err)
+	}
+	if reads, err := input.reads(); err != nil || len(reads) > 0 {
+		t.Fatal("sample values must not add layer reads", reads, err)
+	}
+	result := pageEditResult{Ops: []json.RawMessage{}, Sample: "#102030"}
+	for _, tc := range []struct {
+		colors []string
+		valid  bool
+	}{
+		{nil, true}, {[]string{}, false}, {[]string{"#102030"}, false},
+		{[]string{"#123ABC", "#102030"}, true}, {[]string{"#102030", "#102030"}, true},
+		{[]string{"#112233", "#102030", "#102030"}, false}, {[]string{"#112233", "#FFFFFF"}, false},
+		{[]string{"other", "#102030"}, false},
+	} {
+		result.SampleColors = nil
+		if tc.colors != nil {
+			result.SampleColors = make([]*string, len(tc.colors))
+			for i := range tc.colors {
+				result.SampleColors[i] = &tc.colors[i]
+			}
+		}
+		batch, err := result.compile(t.Context(), store.TxAccountScope{}, p, plan, input)
+		if (err == nil) != tc.valid || len(batch.Ops) > 0 || (err == nil && !slices.Equal(batch.Touched, []string{"canvas", "layers"})) {
+			t.Fatalf("colors %v, batch %v, err %v", tc.colors, batch, err)
+		}
+	}
+	// Old in-flight jobs still own their original run step, even if their
+	// operations happen to be all samples.
+	input.SampleCount, input.SamplesOnly, plan.SamplesOnly = 0, false, false
+	result.SampleColors = []*string{&result.Sample, &result.Sample}
+	if _, err := result.compile(t.Context(), store.TxAccountScope{}, p, plan, input); err == nil {
+		t.Fatal("unsolicited colors on old job")
+	}
+	result.SampleColors = nil
+	if _, err := result.compile(t.Context(), store.TxAccountScope{}, p, plan, input); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReadOnlySampleCoverage(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0))
+	p.Raw = agentTestInputs(t, `{"document_id":"cwdoc_a","based_on_revision":"3","operations":[{"op":"sample","x":299.5,"y":199.5}]}`)[0]
+	p.Selection = &AgentSelection{ID: "unrelated", Usage: "limited"}
+	plan, err := preparePageEdit(t.Context(), store.TxAccountScope{}, p)
+	if err != nil || !plan.SamplesOnly || bytes.Contains(plan.Input, []byte("unrelated")) {
+		t.Fatal("last pixel center or unrelated selection", err, string(plan.Input))
+	}
+	for _, pos := range []string{`"x":300,"y":1`, `"x":0,"y":200`, `"x":-0.1,"y":2`, `"x":0,"y":-0.1`} {
+		if _, err := pagePlanFor(t, p, `{"op":"sample",`+pos+`}`); err == nil {
+			t.Fatal("out of bounds", pos)
+		}
+	}
+	delete(p.Scope.layers, testAgentA)
+	if _, err := preparePageEdit(t.Context(), store.TxAccountScope{}, p); err == nil {
+		t.Fatal("composite sample without read scope")
+	}
+}
+
+func TestPageSampleEmpty(t *testing.T) {
+	p := pageFixture(t, pageLayer(testAgentA, 0))
+	const pick = `{"op":"sample","x":1,"y":1}`
+	for _, tc := range []struct {
+		ops, result string
+		ok          bool
+	}{
+		{pick, `{"operations":[],"sample_colors":[null]}`, true},
+		{pick, `{"operations":[],"sample_colors":[null],"sample":"#111111"}`, false},
+		{pick, `{"operations":[],"sample_colors":[""]}`, false},
+		{pick, `{"operations":[{"op":"invert"}],"sample_colors":[null]}`, false},
+		{pick + "," + pick, `{"operations":[],"sample_colors":["#ffffff",null]}`, true},
+		{pick + "," + pick, `{"operations":[],"sample_colors":[null,"#001122"],"sample":"#001122"}`, true},
+		{pick + "," + pick, `{"operations":[],"sample_colors":[null,"#001122"]}`, false},
+		{pick + `,{"op":"select","shape":"all"}`, `{"operations":[],"sample_colors":[null]}`, false},
+	} {
+		plan, err := pagePlanFor(t, p, tc.ops)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = (TileUploads{}).VerifyPageEdit(t.Context(), store.AccountScope{}, p, plan, []byte(tc.result))
+		if (err == nil) != tc.ok {
+			t.Fatal(tc, err)
+		}
+	}
+	f := &PageFailure{Code: "paint_sample_empty", Field: "operations[2]", Message: "untrusted"}
+	if v := renderFailure("edit_image_doc", f); v["field"] != f.Field || v["code"] != f.Code || v["message"] == f.Message {
+		t.Fatal(v)
 	}
 }

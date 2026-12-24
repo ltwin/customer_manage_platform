@@ -84,7 +84,7 @@ func testImagePositionReuse(t *testing.T, version int) {
 			t.Fatal(got.State)
 		}
 		id := lastTool(s.request(3))["layer_id"].(string)
-		detail, err := img.ReadPaintSource(img.WithReader(t.Context(), "paint-v1"), f.alice, doc, int64(3+2*i), id, "image", "fine-v1")
+		detail, err := img.ReadPaintSource(img.WithReader(t.Context(), "paint-v1"), f.alice, doc, int64(3+2*i), id, "image", "fine-v1", "studio-v1", "contour-v1")
 		if err != nil || detail.Layout == nil || detail.Layout.Rect.X != 4 || detail.Layout.Anchors[0].Name != "eye" {
 			t.Fatal(err, detail.Layout)
 		}
@@ -190,7 +190,7 @@ func claimPositionJob(t *testing.T, f *fixture, doc, session, kind string) *img.
 		t.Fatal("legacy client claimed positioning job", job, err)
 	}
 	c.Positioning = true
-	c.BrushFeatures = []string{"fine-v1"}
+	c.BrushFeatures = []string{"fine-v1", "studio-v1", "contour-v1"}
 	job, err := img.ClaimPage(t.Context(), f.alice, c)
 	if err != nil || job == nil {
 		t.Fatal(err, job)

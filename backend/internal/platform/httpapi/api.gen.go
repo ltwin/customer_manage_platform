@@ -1358,6 +1358,60 @@ func (e CreativeBatchPayloadType) Valid() bool {
 	}
 }
 
+// Defines values for CreativeBrushHintSettingsPresetId.
+const (
+	RoundHard CreativeBrushHintSettingsPresetId = "round-hard"
+	RoundSoft CreativeBrushHintSettingsPresetId = "round-soft"
+)
+
+// Valid indicates whether the value is a known member of the CreativeBrushHintSettingsPresetId enum.
+func (e CreativeBrushHintSettingsPresetId) Valid() bool {
+	switch e {
+	case RoundHard:
+		return true
+	case RoundSoft:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeBrushHintSettingsPresetVersion.
+const (
+	CreativeBrushHintSettingsPresetVersionN1 CreativeBrushHintSettingsPresetVersion = 1
+	CreativeBrushHintSettingsPresetVersionN2 CreativeBrushHintSettingsPresetVersion = 2
+)
+
+// Valid indicates whether the value is a known member of the CreativeBrushHintSettingsPresetVersion enum.
+func (e CreativeBrushHintSettingsPresetVersion) Valid() bool {
+	switch e {
+	case CreativeBrushHintSettingsPresetVersionN1:
+		return true
+	case CreativeBrushHintSettingsPresetVersionN2:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeBrushHintTool.
+const (
+	Brush CreativeBrushHintTool = "brush"
+	Erase CreativeBrushHintTool = "erase"
+)
+
+// Valid indicates whether the value is a known member of the CreativeBrushHintTool enum.
+func (e CreativeBrushHintTool) Valid() bool {
+	switch e {
+	case Brush:
+		return true
+	case Erase:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeCancelExecutionPayloadType.
 const (
 	CancelExecution CreativeCancelExecutionPayloadType = "cancel_execution"
@@ -5014,13 +5068,19 @@ func (e FeedbackCreateResultV1TargetKind) Valid() bool {
 
 // Defines values for ImageBrushFeature.
 const (
-	FineV1 ImageBrushFeature = "fine-v1"
+	ContourV1 ImageBrushFeature = "contour-v1"
+	FineV1    ImageBrushFeature = "fine-v1"
+	StudioV1  ImageBrushFeature = "studio-v1"
 )
 
 // Valid indicates whether the value is a known member of the ImageBrushFeature enum.
 func (e ImageBrushFeature) Valid() bool {
 	switch e {
+	case ContourV1:
+		return true
 	case FineV1:
+		return true
+	case StudioV1:
 		return true
 	default:
 		return false
@@ -5308,13 +5368,13 @@ func (e PlanAssetRenditionKind) Valid() bool {
 
 // Defines values for PlanAssetRightsDeclarationMatrixVersion.
 const (
-	PlanAssetRightsDeclarationMatrixVersionN1 PlanAssetRightsDeclarationMatrixVersion = 1
+	N1 PlanAssetRightsDeclarationMatrixVersion = 1
 )
 
 // Valid indicates whether the value is a known member of the PlanAssetRightsDeclarationMatrixVersion enum.
 func (e PlanAssetRightsDeclarationMatrixVersion) Valid() bool {
 	switch e {
-	case PlanAssetRightsDeclarationMatrixVersionN1:
+	case N1:
 		return true
 	default:
 		return false
@@ -7447,10 +7507,12 @@ type CreativeAgentRunPage struct {
 
 // CreativeAgentRunPayload 一次运行的创建输入。conversation_id 由服务端从路径注入，客户端不传； 指令本身原样引用上面冻结的提交协议，不把它的字段抄第二遍。 外发按账号当前有效的同意核对，客户端不传授权；没有有效同意时返回 403 creative_egress_required 或 409 creative_egress_revoked。
 type CreativeAgentRunPayload struct {
-	// ImageContext 与 scene_context 互斥。发送时的可移除选区和素材选择互相独立。selection_bounds 是画幅像素外接矩形，仅供定位。selection_snapshot 供原页面按需提供精确范围，不自动限改。旧 selection_input_id 仍遵守原约束并省略外接框。resolution_id 不与选区或素材字段混用。
+	// ImageContext 与 scene_context 互斥。发送时的可移除选区和素材选择互相独立。selection_bounds 是画幅像素外接矩形，仅供定位。selection_snapshot 供原页面按需提供精确范围，不自动限改。旧 selection_input_id 仍遵守原约束并省略外接框。resolution_id 不与选区、素材或借笔字段混用。借笔仅随本轮发送，恢复和排队不重新采样。
 	ImageContext *struct {
-		DocumentId string   `json:"document_id"`
-		LayerIds   []string `json:"layer_ids"`
+		// BrushHint 一次性交接的有效笔尖，笔径为全宽。固定色仅在明确带色时交接，橡皮不带色。无路径、链接或授权。
+		BrushHint  *CreativeBrushHint `json:"brush_hint,omitempty"`
+		DocumentId string             `json:"document_id"`
+		LayerIds   []string           `json:"layer_ids"`
 
 		// MaterialSelection 按本条消息勾选位置保序。同图允许多次使用，不作为模型的默认图片附件。恢复草稿保留消息的移除选择，部分收录按条目与图片修订逐项核对。
 		MaterialSelection *[]CreativeImageMaterialSelection `json:"material_selection,omitempty"`
@@ -7966,6 +8028,43 @@ type CreativeBatchPayload struct {
 
 // CreativeBatchPayloadType defines model for CreativeBatchPayload.Type.
 type CreativeBatchPayloadType string
+
+// CreativeBrushHint 一次性交接的有效笔尖，笔径为全宽。固定色仅在明确带色时交接，橡皮不带色。无路径、链接或授权。
+type CreativeBrushHint struct {
+	Color    *string `json:"color,omitempty"`
+	Dynamics *struct {
+		EndPx      *float64 `json:"end_px,omitempty"`
+		MinWidthPx *float64 `json:"min_width_px,omitempty"`
+		StartPx    *float64 `json:"start_px,omitempty"`
+	} `json:"dynamics,omitempty"`
+	Settings struct {
+		AngleDeg *float64 `json:"angle_deg,omitempty"`
+		Aspect   *float64 `json:"aspect,omitempty"`
+		Flow     int      `json:"flow"`
+		Follow   *bool    `json:"follow,omitempty"`
+		Hardness int      `json:"hardness"`
+		Opacity  int      `json:"opacity"`
+		Preset   struct {
+			Id      CreativeBrushHintSettingsPresetId      `json:"id"`
+			Version CreativeBrushHintSettingsPresetVersion `json:"version"`
+		} `json:"preset"`
+		PressureOpacity bool `json:"pressureOpacity"`
+		PressureSize    bool `json:"pressureSize"`
+		Size            int  `json:"size"`
+		Smoothing       int  `json:"smoothing"`
+		Spacing         int  `json:"spacing"`
+	} `json:"settings"`
+	Tool CreativeBrushHintTool `json:"tool"`
+}
+
+// CreativeBrushHintSettingsPresetId defines model for CreativeBrushHint.Settings.Preset.Id.
+type CreativeBrushHintSettingsPresetId string
+
+// CreativeBrushHintSettingsPresetVersion defines model for CreativeBrushHint.Settings.Preset.Version.
+type CreativeBrushHintSettingsPresetVersion int
+
+// CreativeBrushHintTool defines model for CreativeBrushHint.Tool.
+type CreativeBrushHintTool string
 
 // CreativeCancelExecutionPayload defines model for CreativeCancelExecutionPayload.
 type CreativeCancelExecutionPayload struct {
@@ -9570,8 +9669,11 @@ type CreativeImagePaintDetail struct {
 		Default        *int                 `json:"default,omitempty"`
 		ManifestRootId *string              `json:"manifest_root_id,omitempty"`
 		PixelBounds    *CreativeImageBounds `json:"pixel_bounds,omitempty"`
-		X              int                  `json:"x"`
-		Y              int                  `json:"y"`
+
+		// PreserveAlpha 原绘制保留基底的透明度。参数重画沿用该约束，缺省为否。
+		PreserveAlpha *bool `json:"preserve_alpha,omitempty"`
+		X             int   `json:"x"`
+		Y             int   `json:"y"`
 	} `json:"base"`
 
 	// BrushFeatures 仅第 3 版必有，由服务端在首次绘画时固定。
@@ -9586,7 +9688,7 @@ type CreativeImagePaintDetail struct {
 	Clean  bool                `json:"clean"`
 	Code   string              `json:"code"`
 
-	// CoverageRootId 原始画幅坐标中的 R8 覆盖度，原点为左上角
+	// CoverageRootId 原始画幅坐标中的 R8 覆盖度。contour-v1 的新图层像素承担羽化，配对蒙版仅受零覆盖边界限制。
 	CoverageRootId *string                      `json:"coverage_root_id,omitempty"`
 	Face           CreativeImagePaintDetailFace `json:"face"`
 	InitialParams  map[string]float64           `json:"initial_params"`
@@ -12674,7 +12776,7 @@ type HealthTiers struct {
 	SleepingRatio float32 `json:"sleeping_ratio"`
 }
 
-// ImageBrushFeature defines model for ImageBrushFeature.
+// ImageBrushFeature studio-v1 与 fine-v1 一起声明，包含曲线、笔尖形状、沿程色彩及试画。contour-v1 在两者之上增加连续轮廓、动态笔尖和局部修整。重画沿用来源版本。仅支持精细圆笔的执行器单独声明 fine-v1。
 type ImageBrushFeature string
 
 // ImageJob defines model for ImageJob.
@@ -12692,12 +12794,21 @@ type ImageJob struct {
 
 	// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 	Revision CreativeRevision `json:"revision"`
+
+	// ToolStepId 仅程序绘画与参数重画提供，用于同一浏览器内的任务进度关联，不参与续租或提交
+	ToolStepId *string `json:"tool_step_id,omitempty"`
 }
 
 // ImageJob_Input defines model for ImageJob.Input.
 type ImageJob_Input struct {
 	// BrushFeatures 本任务执行必需的全部笔触能力。旧任务省略。
 	BrushFeatures *[]ImageBrushFeature `json:"brush_features,omitempty"`
+
+	// SampleCount 服务端从本次 edit_image_doc 操作统计的取色点数。旧任务省略，不计上下文重放。
+	SampleCount *int `json:"sample_count,omitempty"`
+
+	// SamplesOnly 仅服务端确认整批均为取色时为 true。按冻结版本只读，不加载或改写工具选区和编辑历史。旧任务省略。
+	SamplesOnly *bool `json:"samples_only,omitempty"`
 
 	// StrokeGroups 仅直接编辑有分组时返回，按 operations 零基闭区间有序排列，组之间不能重叠。
 	StrokeGroups *[]struct {
@@ -12710,11 +12821,14 @@ type ImageJob_Input struct {
 // ImageJobClaim scope=account 与旧版 canvas_id 二选一。账号范围优先打开的文档，其他任务按入队顺序领取，执行使用响应中的原画布。
 type ImageJobClaim struct {
 	// BrushFeatures 页面已支持的笔触能力。缺省或空数组仅可领取无笔触能力要求的任务。
-	BrushFeatures *[]ImageBrushFeature     `json:"brush_features,omitempty"`
-	CanvasId      *string                  `json:"canvas_id,omitempty"`
-	DocumentId    *string                  `json:"document_id,omitempty"`
-	ImageRender   ImageJobClaimImageRender `json:"image_render"`
-	Kinds         []ImageJobKind           `json:"kinds"`
+	BrushFeatures *[]ImageBrushFeature `json:"brush_features,omitempty"`
+	CanvasId      *string              `json:"canvas_id,omitempty"`
+	DocumentId    *string              `json:"document_id,omitempty"`
+
+	// EditorSessionId 仅账号范围已打开的 document_id 可带。编辑器草稿会话用于刷新后核对待写，领取租约和选区快照仍由 session_id 标识。
+	EditorSessionId *string                  `json:"editor_session_id,omitempty"`
+	ImageRender     ImageJobClaimImageRender `json:"image_render"`
+	Kinds           []ImageJobKind           `json:"kinds"`
 
 	// Positioning 支持绘画锚点与比例定位、刻度回看及原始测量
 	Positioning *bool `json:"positioning,omitempty"`
@@ -12736,19 +12850,33 @@ type ImageJobClaimResult struct {
 	Job nullable.Nullable[ImageJob] `json:"job"`
 }
 
-// ImageJobComplete 仅提供 result 或 error 其一，重试须使用同一代次和相同内容
+// ImageJobComplete 仅提供 result 或 error 其一，重试须使用同一代次和相同内容。新页面不收集或发送笔刷目录。旧页面的笔刷字段只用于兼容校验和重试指纹，不产生分享卡。
 type ImageJobComplete struct {
-	Error *struct {
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	BrushHints *[]CreativeBrushHint `json:"brush_hints,omitempty"`
+
+	// BrushPartial 旧版绘画页面的分组省略标记。
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	BrushPartial *bool `json:"brush_partial,omitempty"`
+	Error        *struct {
 		Code string `json:"code"`
 
-		// Field 仅限绘画校验错误的指令路径，下标从零开始
+		// Field 绘画指令路径下标从零开始。程序位置 code:行:列 从一开始。
 		Field   *string `json:"field,omitempty"`
 		Message string  `json:"message"`
+
+		// Usage 首次检测超限时的累计量与本项上限。仅用于绘画诊断，不能更改执行限制。
+		Usage *struct {
+			Limit int64 `json:"limit"`
+			Used  int64 `json:"used"`
+		} `json:"usage,omitempty"`
 	} `json:"error,omitempty"`
-	Generation int64                   `json:"generation"`
-	LeaseToken string                  `json:"lease_token"`
-	Result     *map[string]interface{} `json:"result,omitempty"`
-	SessionId  string                  `json:"session_id"`
+	Generation int64  `json:"generation"`
+	LeaseToken string `json:"lease_token"`
+
+	// Result sample 为末点的 #RRGGBB。输入 sample_count 大于 1 时新版页面同时返回等长、按取色顺序排列的 sample_colors。仅 samples_only=true 时，透明空点在数组中占一个 null，单个空点也返回数组，末点为空则省略 sample。含编辑时空点使整批失败，返回 paint_sample_empty 和 operations 索引。旧任务只返回 sample。
+	Result    *map[string]interface{} `json:"result,omitempty"`
+	SessionId string                  `json:"session_id"`
 }
 
 // ImageJobKind defines model for ImageJobKind.
@@ -12768,7 +12896,9 @@ type ImageJobLeaseResult struct {
 
 // ImageJobResult defines model for ImageJobResult.
 type ImageJobResult struct {
-	Id     string                 `json:"id"`
+	Id string `json:"id"`
+
+	// Result 取色成功回执保留实际返回的 sample 和 sample_colors。数组包含透明空点或旧页面对批量请求只回末值时，附带 sample_note。纯取色不会生成新的 context_id。
 	Result map[string]interface{} `json:"result"`
 	State  ImageJobResultState    `json:"state"`
 }
@@ -15472,6 +15602,22 @@ func (a *ImageJob_Input) UnmarshalJSON(b []byte) error {
 		delete(object, "brush_features")
 	}
 
+	if raw, found := object["sample_count"]; found {
+		err = json.Unmarshal(raw, &a.SampleCount)
+		if err != nil {
+			return fmt.Errorf("error reading 'sample_count': %w", err)
+		}
+		delete(object, "sample_count")
+	}
+
+	if raw, found := object["samples_only"]; found {
+		err = json.Unmarshal(raw, &a.SamplesOnly)
+		if err != nil {
+			return fmt.Errorf("error reading 'samples_only': %w", err)
+		}
+		delete(object, "samples_only")
+	}
+
 	if raw, found := object["stroke_groups"]; found {
 		err = json.Unmarshal(raw, &a.StrokeGroups)
 		if err != nil {
@@ -15503,6 +15649,20 @@ func (a ImageJob_Input) MarshalJSON() ([]byte, error) {
 		object["brush_features"], err = json.Marshal(a.BrushFeatures)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'brush_features': %w", err)
+		}
+	}
+
+	if a.SampleCount != nil {
+		object["sample_count"], err = json.Marshal(a.SampleCount)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'sample_count': %w", err)
+		}
+	}
+
+	if a.SamplesOnly != nil {
+		object["samples_only"], err = json.Marshal(a.SamplesOnly)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'samples_only': %w", err)
 		}
 	}
 

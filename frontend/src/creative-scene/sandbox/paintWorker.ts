@@ -1,4 +1,5 @@
 import { parse, type AnyNode, type Pattern } from 'acorn'
+import { paintPath } from './paintPath.ts'
 import { seeded } from './compile.ts'
 import { isRecord } from './protocol.ts'
 import { PaintFailure, validatePaintWork, validatePaintOutput, type PaintInput, type PaintVersion } from './paintProtocol.ts'
@@ -41,7 +42,11 @@ function checkProgram(code: string) {
     'AwaitExpression', 'ThisExpression', 'WithStatement'])
   // Resolve after collecting declarations, including references in closures
   // before a declaration. Never leak body bindings into parameter defaults.
-  const references: { scope: Scope; name: string }[] = []
+  const references: { scope: Scope; name: string; start: number }[] = []
+  const restricted = (start: number) => {
+    const lines = code.slice(0, start).split(/\r\n?|\n|\u2028|\u2029/)
+    return new PaintFailure('restricted', 'code:' + lines.length + ':' + (lines.at(-1)!.length + 1))
+  }
   function visit(value: unknown, scope: Scope, vars: Scope): void {
     if (Array.isArray(value)) {
       for (const item of value) visit(item, scope, vars)
@@ -50,10 +55,10 @@ function checkProgram(code: string) {
     if (!isRecord(value) || typeof value.type !== 'string') return
     const node = value as unknown as AnyNode
     if (banned.has(node.type) || (node.type === 'ExportNamedDeclaration' && node.source))
-      throw new PaintFailure('syntax')
+      throw restricted(node.start)
     switch (node.type) {
       case 'Identifier':
-        if (ambient.has(node.name)) references.push({ scope, name: node.name })
+        if (ambient.has(node.name)) references.push({ scope, name: node.name, start: node.start })
         return
       case 'FunctionDeclaration': case 'FunctionExpression': case 'ArrowFunctionExpression': {
         if (node.type === 'FunctionDeclaration') bind(scope, node.id)
@@ -97,7 +102,8 @@ function checkProgram(code: string) {
   }
   const module = childScope()
   visit(parse(code, { ecmaVersion: 'latest', sourceType: 'module' }), module, module)
-  if (references.some(ref => !bound(ref.scope, ref.name))) throw new PaintFailure('syntax')
+  const external = references.find(ref => !bound(ref.scope, ref.name))
+  if (external) throw restricted(external.start)
 }
 
 const scope = globalThis as unknown as {
@@ -108,7 +114,16 @@ const post = scope.postMessage.bind(scope)
 const clone = structuredClone
 
 async function compile(input: PaintInput, version: PaintVersion) {
-  try { checkProgram(input.code) } catch { return post('syntax') }
+  try { checkProgram(input.code) } catch (err) {
+    if (!input.brush_features) return post('syntax')
+    if (err instanceof PaintFailure) return post(err.diagnostic())
+    if (err instanceof SyntaxError && 'loc' in err && isRecord(err.loc)) {
+      const { line, column } = err.loc
+      if (typeof line === 'number' && typeof column === 'number')
+        return post({ error:'parse', field:'code:' + line + ':' + (column + 1) })
+    }
+    return post('syntax')
+  }
   const url = URL.createObjectURL(new Blob([input.code], { type: 'text/javascript' }))
   const { width, height, params, seed } = input
   try {
@@ -117,17 +132,30 @@ async function compile(input: PaintInput, version: PaintVersion) {
     const anchors = Object.create(null)
     for (const { name, x, y } of input.layout?.anchors ?? []) anchors[name] = Object.freeze({ x, y })
     const args = Object.freeze({ width, height, params: Object.freeze(params), random: seeded(seed),
+      ...(input.brush_features && { path: paintPath(input.layout,input.brush_features[2] === 'contour-v1') }),
       ...(input.layout && { anchors: Object.freeze(anchors), referenceRect: Object.freeze(input.layout.reference_rect) }),
     })
     const { default: draw } = await import(/* @vite-ignore */ url)
-    if (typeof draw !== 'function') return post('invalid')
+    if (typeof draw !== 'function') return post(input.brush_features ? { error: 'module' } : 'invalid')
     // Never await a thenable or JSON-encode an arbitrary return value. The
     // bridge repeats validation on a fresh clone in its own clean realm.
     const output: unknown = clone(draw(args))
+    // Default only absent presentation fields on new layers. Explicit null,
+    // bad blend names, unknown keys and incomplete strokes are still errors.
+    if (input.brush_features?.[2] && isRecord(output) && Array.isArray(output.layers) && output.layers.length<=16) {
+      for (const layer of output.layers) if (isRecord(layer)) {
+        if (!Object.hasOwn(layer,'opacity')) layer.opacity=1
+        if (!Object.hasOwn(layer,'blend')) layer.blend='normal'
+      }
+    }
     validatePaintOutput(output, input, version)
     post(output)
   } catch (error) {
-    post(error instanceof PaintFailure ? error.diagnostic() : 'runtime')
+    if (error instanceof PaintFailure) post(error.diagnostic())
+    else if (input.brush_features && error instanceof ReferenceError) post({ error: 'reference' })
+    else if (input.brush_features && error instanceof TypeError) post({ error: 'type' })
+    else if (input.brush_features && error instanceof RangeError) post({ error: 'range' })
+    else post('runtime')
   } finally {
     URL.revokeObjectURL(url)
   }

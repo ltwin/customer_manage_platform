@@ -1,9 +1,10 @@
+import { defaultBrush } from '../src/creative-image/state/brush.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { PaintBudget } from '../src/creative-scene/sandbox/paintBudget.ts'
+import { PaintBudget, preparePasses, schedulePaint } from '../src/creative-scene/sandbox/paintBudget.ts'
 import { isCompileRequest, readSandboxMessage } from '../src/creative-scene/sandbox/protocol.ts'
 import {
-  readPaintReply, validatePaintInput, validatePaintOutput, validatePaintRequest, PaintFailure,
+  readPaintReply, validatePaintWork, validatePaintInput, validatePaintOutput, validatePaintRequest, PaintFailure,
   type PaintRequest,
 } from '../src/creative-scene/sandbox/paintProtocol.ts'
 
@@ -284,4 +285,211 @@ test('8K 稀疏笔迹按分段经过的块和每面驻留块计费，保留密�
   })
   checkFine([{...line,width_px:2,points:diagonal}],size)
   assert.throws(()=>checkFine({layers:['a','b'].map(key=>({...layer,key,ops:[fill]}))}, size),{reason:'memory'})
+})
+
+test('绘画环境只取本次冻结的能力，协议、Worker 与回包不能偷偷升级旧程序', () => {
+  const { input, ...identity } = request
+  const fine = {...input,brushes:input.brushes.map(b=>({...b,version:2 as const}))}
+  const studio = {...fine,brush_features:['fine-v1','studio-v1'] as ['fine-v1','studio-v1']}
+  const v2 = {...identity,version:2 as const}
+  validatePaintRequest({...v2,input:studio})
+  validatePaintWork({version:2,input:studio})
+  for (const features of [null,undefined,[],['fine-v1'],['studio-v1'],['fine-v1','fine-v1'],
+    ['studio-v1','future'],['fine-v1','studio-v1','future']]) {
+    const invalid = {...fine,brush_features:features}
+    assert.throws(()=>validatePaintRequest({...v2,input:invalid}),PaintFailure)
+    assert.throws(()=>validatePaintWork({version:2,input:invalid}),PaintFailure)
+  }
+  assert.throws(()=>validatePaintRequest({...request,input:{...input,brush_features:studio.brush_features}}),PaintFailure)
+  for (const original of [fine,studio]) {
+    assert.throws(()=>readPaintReply({...v2,output:[fill],brush_features:studio.brush_features},
+      {...v2,input:original}),PaintFailure)
+  }
+  assert.throws(()=>readPaintReply({...v2,error:'path_range'}, {...v2,input:fine}),{reason:'invalid'})
+  assert.throws(()=>readPaintReply({...v2,error:'path_range'}, {...v2,input:studio}),{reason:'path_range'})
+  assert.throws(()=>readPaintReply({...v2,error:'path_range',field:'ops[1]'}, {...v2,input:studio}),{reason:'invalid'})
+})
+
+test('扁笔和色标只属于明确声明 studio 的精细笔迹，索引穿过桥接层',()=>{
+  const input={...request.input,brushes:request.input.brushes.map(b=>({...b,version:2 as const})),
+    brush_features:['fine-v1','studio-v1'] as ['fine-v1','studio-v1']}
+  const op={op:'stroke',brush:'hard',width_px:15,opacity:.7,color:0x222222,points:[[0,0],[20,45]],
+    aspect:.2,angle_deg:225,follow:true,dynamics:{colors:[[0,0],[1,0xff0000]]}}
+  validatePaintOutput([op],input,2)
+  const {brush_features:_,...prior}=input
+  for (const extra of [{aspect:.2},{follow:false},{angle_deg:0},{dynamics:op.dynamics}]) {
+    const {aspect:_a,follow:_b,angle_deg:_c,dynamics:_d,...basic}=op
+    assert.throws(()=>validatePaintOutput([{...basic,...extra}],prior,2))
+    assert.throws(()=>validatePaintOutput([{...stroke,...extra}],input,2))
+  }
+  for (const [patch,field] of [[{aspect:0},'aspect'],[{aspect:1.01},'aspect'],[{angle_deg:Infinity},'angle_deg'],
+    [{follow:1},'follow'],[{dynamics:{colors:[]}},'dynamics.colors'],
+    [{dynamics:{colors:[[0,1],[0,2]]}},'dynamics.colors[1]'],
+    [{dynamics:{colors:[[0,1],[1,0x1000000]]}},'dynamics.colors[1]']] as const) {
+    assert.throws(()=>validatePaintOutput([{...op,...patch}],input,2),{field:'ops[0].'+field})
+  }
+  assert.throws(()=>validatePaintOutput({layers:[{...layer,mask:{default:0,ops:[op]}}]},input,2),
+    {field:'layers[0].mask.ops[0].dynamics.colors[1]',reason:'color'})
+  const {input:_i,...identity}=request
+  const fail={...identity,version:2 as const,error:'color',field:'ops[1].dynamics.colors[1]'}
+  assert.throws(()=>readPaintReply(fail,{...identity,version:2,input}),{reason:'color',field:fail.field})
+  assert.throws(()=>readPaintReply(fail,{...identity,version:2,input:prior}),{reason:'invalid'})
+})
+
+test('色标不挤占别的通道，跨面预算包括节点和可复用的一块浮点颜色缓冲',()=>{
+  const points=[{x:0,y:0,pressure:1},{x:128,y:20,pressure:1}]
+  const settings={...defaultBrush('brush'),size:4,dynamics:{colors:[[0,0],[.1,0x44],[.9,0x99],[1,0xbb]] as [number,number][]}}
+  const b=new PaintBudget({width:512,height:512})
+  const passes=b.fine(points,settings,'ops[0]')
+  assert.equal(passes[0].segments.length,3)
+  assert.equal(b.points,6)
+  b.fine(points,settings,'ops[1]')
+  assert.equal(b.points,12)
+  b.reserve(512*1024*1024 - 512*512*(24+16) - 32*1024,'ops[1]')
+  assert.throws(()=>b.reserve(1,'ops[2]'),{reason:'memory',field:'ops[2]'})
+})
+
+test('Studio 跨层全量交付超出旧单批的长线和笔印，超出总量带首个越界位置与用量', () => {
+  const input = { ...request.input, width: 4096, height: 2160, brush_features: ['fine-v1','studio-v1'] as ['fine-v1','studio-v1'] }
+  const line = { ...stroke, radius: .5, points:[[0,10,1],[1024,10,1]] }
+  const {radius: _, ...fine} = { ...line, width_px: 1 }
+  const face = (key: string, n: number) => ({ ...layer, mask: { default:255, ops:[] }, key, ops:Array(n).fill(fine) })
+  validatePaintOutput({layers:[face('a',128), face('b',129)]}, input, 2)
+  validatePaintOutput(Array(300).fill(line), input, 2)
+  validatePaintOutput(Array(1024).fill(fine), input, 2)
+  const req = { ...request, version: 2 as const, input }
+  assert.throws(() => validatePaintOutput({layers:[face('a',512),face('b',513)]}, input, 2), (err: unknown) => {
+    assert.ok(err instanceof PaintFailure)
+    const expected = { reason:'length', field:'layers[1].ops[512]', usage:{used:1049600,limit:1048576} }
+    const reply = {kind:req.kind,version:req.version,instance:req.instance,id:req.id,...err.diagnostic()}
+    assert.throws(() => readPaintReply(reply,req), expected)
+    for (const usage of [{used:2,limit:1,raw:'x'},{used:NaN,limit:1},{used:1,limit:5}])
+      assert.throws(() => readPaintReply({...reply,usage},req),{reason:'invalid'})
+    return true
+  })
+  assert.throws(() => validatePaintOutput(Array(512).fill(line),input,2),{reason:'stamps',field:'ops[511]'})
+  // Estimated GPU work is scheduled. The existing geometry limits still apply.
+  const diagonal = {...fine,points:Array.from({length:33},(_,i)=>[i*128,i*67.5])}
+  validatePaintOutput(Array(56).fill(diagonal),input,2)
+  validatePaintOutput(Array(128).fill(diagonal),input,2)
+  assert.throws(() => validatePaintOutput(Array(300).fill(diagonal),input,2),{reason:'length'})
+  const wide = { ...fine, width_px: 5000, points:[[128,128]] }
+  const small = { ...input,width:256,height:256 }
+  validatePaintOutput(Array(32).fill(wide),small,2)
+  assert.throws(() => validatePaintOutput(Array(33).fill(wide),small,2),{reason:'area',usage:{used:33*65536,limit:32*65536}})
+  const points=Array(60000).fill([0.123456789123,0.123456789123])
+  assert.throws(() => validatePaintOutput([{...fine,points}],square,2),{reason:'bytes'})
+  validatePaintOutput([{...fine,points}],input,2)
+  assert.throws(() => validatePaintOutput([{...fine,points:[]}],input,2),{reason:'operation',field:'ops[0].points'})
+  assert.throws(() => validatePaintOutput({layers:[face('a',1),face('a',1)]},input,2),{reason:'layer_key',field:'layers[1]'})
+  assert.throws(() => validatePaintOutput({layers:[{...face('a',1),name:''}]},input,2),{reason:'layer_name',field:'layers[0]'})
+})
+
+test('曲线轮廓版本绑定笔尖轨迹、擦除和柔化；旧任务无权升级', () => {
+  const base: PaintRequest['input']={...request.input,brush_features:['fine-v1','studio-v1','contour-v1'],
+    brushes:request.input.brushes.map(b=>({...b,version:2}))}
+  const old: PaintRequest['input']={...base,brush_features:['fine-v1','studio-v1']}
+  const pen={brush:'soft',width_px:12,hardness:0.7,opacity:0.9,points:[[20,20],[80,20]],
+    dynamics:{interpolation:'smooth',aspect:[[0,.2],[1,1]],hardness:[[0,.1],[.8,.8],[1,.4]],
+      angle_deg:[[0,-45],[1,80]]}}
+  const soft={...pen,op:'soften',blur_px:4},erase={...pen,op:'erase'}
+  const stroke={...pen,op:'stroke',color:12}
+  const out=[stroke,erase,soft]
+  validatePaintInput(base,2)
+  validatePaintOutput(out,base,2)
+  for(const op of out) assert.throws(()=>validatePaintOutput([op],old,2))
+  for(const d of [{aspect:[[0,0]]},{angle_deg:[[0,361]]},{hardness:[[.5,1.1]]},{interpolation:'foo'}])
+    assert.throws(()=>validatePaintOutput([{...stroke,dynamics:d}],base,2),{reason:'dynamics'})
+  assert.throws(()=>validatePaintOutput([{...soft,blur_px:1.5}],base,2),{reason:'soften',field:'ops[0].blur_px'})
+  validatePaintOutput(Array(5).fill({...soft,blur_px:16}),base,2)
+  const budget=new PaintBudget(base,2,true)
+  for(let i=0;i<60;i++) budget.reserveHalo({width:620,height:620},'ops[0]')
+  assert.throws(()=>budget.reserveHalo({width:4096,height:4096},'ops[1]'),{reason:'memory',field:'ops[1]'})
+  assert.throws(()=>validatePaintOutput([{...erase,color:0}],base,2))
+  assert.throws(()=>validatePaintOutput({layers:[{key:'a',name:'a',blend:'normal',opacity:1,
+    ops:[stroke],mask:{default:0,ops:[erase]}}]},base,2))
+})
+
+test('单调平滑轨迹不溢色、不越界，分派预算包含派生段',async()=>{
+  const {fineSegments,strokeColor,fineSegmentBudget}=await import('../src/creative-image/state/brush.ts')
+  const d = {interpolation:'smooth' as const, width:[[0,0],[.33,70],[.39,75],[1,0]] as [number,number][],
+    colors:[[0,0],[.5,0xff00ff],[1,0xff00ff]] as [number,number][], opacity:[[0,0],[.35,.98],[1,.1]] as [number,number][]}
+  const steps = fineSegments([{x:0,y:0,pressure:1},{x:120,y:0,pressure:1}],
+    {...defaultBrush('brush'),dynamics:d,contour:true})
+  assert.ok(steps.length>30 && steps.length<=fineSegmentBudget(2,d))
+  assert.equal(steps.at(-1)?.b.width,0)
+  for(const {a} of steps) assert.ok(a.width>=0 && a.width<=75 && a.opacity>=0 && a.opacity<=1)
+  for(let i=0;i<=100;i++){
+    const [r,g,b]=strokeColor(d.colors,i/100,true)
+    assert.ok(r>=0 && r<=255 && r===b && g===0)
+  }
+})
+
+test('轮廓笔按实际路径分派，密集色标计入点数，常量宽度仍能覆盖压感',async()=>{
+  const {fineSegments,fineSegmentBudget,trackCount}=await import('../src/creative-image/state/brush.ts')
+  const colors=Array.from({length:4096},(_,i)=>[i/4095,i*13] as [number,number])
+  const dynamics={colors,width:[[0,13],[.4,13],[1,13]] as [number,number][],pressure_size:true}
+  const tip={...defaultBrush('brush'),size:40,pressureSize:true,contour:true,dynamics}
+  const plan=fineSegments([{x:0,y:1,pressure:1},{x:35,y:1,pressure:0}],tip)
+  assert.equal(plan.length,1)
+  assert.equal(plan[0].a.width,13)
+  assert.equal(plan[0].b.width,13)
+  assert.equal(trackCount(dynamics),4099)
+  assert.equal(fineSegmentBudget(2,dynamics,true),1)
+  assert.ok(fineSegmentBudget(2,dynamics)>4096)
+})
+
+test('局部柔化按预乘颜色混合，保留透明锁，跨块读邻域',async()=>{
+  const {softenPixels,padded,unpad}=await import('../src/creative-image/host/paintSoften.ts')
+  const src=new Uint8Array(1024*4)
+  for(let x=0;x<1024;x++)src.set(x<512?[255,0,0,255]:[0,0,255,0],x*4)
+  const stencil=new Uint8Array(src.length).fill(255)
+  const locked=softenPixels(src,stencil,1024,8,true)
+  assert.deepEqual(locked,src)
+  const all=softenPixels(src,stencil,1024,8,false)
+  assert.deepEqual([...all.slice(512*4,512*4+4)],[255,0,0,120])
+  for(const x of [0,512]){
+    const tile={x,y:0,width:512,height:1}
+    const ext=padded(tile,8,1024,1)
+    const part=softenPixels(src.slice(ext.x*4,(ext.x+ext.width)*4),stencil,ext.width,8,false)
+    assert.deepEqual(unpad(part,ext,tile),all.slice(x*4,(x+512)*4))
+  }
+})
+
+test('4K 密集笔路即使旧估算超过 2^31 也保留全部细节，后段非有限坐标准确定位',()=>{
+  const input={width:4096,height:4096,brush_features:['fine-v1','studio-v1','contour-v1'] as const}
+  const ops=Array.from({length:1503},(_,j)=>({
+    op:'stroke',brush:'hard',width_px:j%2 ? 1.3 : 27,opacity:.8,color:0x322880,
+    points:Array.from({length:23},(_,i)=>[64+(j%12)*270+i*20,30+(j%9)*384+Math.sin(i*.095)*320]),
+    dynamics:{width:[[0,1],[.53,j%2?1.3:27],[.86,1],[1,0]],
+      colors:Array.from({length:15},(_,i)=>[i/14,0x333366+2048*i])}
+  }))
+  const verify=()=>validatePaintOutput({layers:[{...layer,ops}]},{...input,brush_features:[...input.brush_features]},2)
+  verify()
+  for(const x of [NaN,Infinity,-Infinity]){
+    ops[1398].points[0][0]=x
+    assert.throws(verify,{reason:'nonfinite',field:'layers[0].ops[1398].points[0]'})
+  }
+  ops[1398].points[0][0]=-1
+  assert.throws(verify,{reason:'coordinates',field:'layers[0].ops[1398].points[0]'})
+})
+
+test('调度按块剔除无交集段。重复扫过、端部和行程不变，拆分不重复计入访问上限',()=>{
+  const points=Array.from({length:33},(_,i)=>({x:10+i*15,y:10+i*15,pressure:1}))
+  const options={...defaultBrush('brush'),size:1,contour:true}
+  const source=preparePasses(points,options)
+  const original=source.flatMap(p=>p.segments)
+  const square={x:0,y:0,width:512,height:512}
+  const split=schedulePaint(source,square)
+  assert.equal(split.visits,1)
+  assert.ok(split.passes.length>1)
+  assert.deepEqual(split.passes.flat(),original)
+  assert.equal(schedulePaint(source,{...square,x:370,y:0,height:90}).visits,0)
+  const tail=schedulePaint(source,{...square,x:460})
+  assert.deepEqual(tail.passes.flat(),original.slice(-3))
+  const turn=preparePasses([{x:0,y:6,pressure:1},{x:510.2,y:6,pressure:1},{x:0,y:6,pressure:1}],
+    {...options,size:4})
+  assert.equal(schedulePaint(turn,{...square,x:512}).passes.flat().length,2)
+  const tiny=preparePasses(points.map(p=>({...p,x:p.x/20,y:p.y/20})),options)
+  assert.equal(schedulePaint(tiny,square).passes.length,1)
 })
