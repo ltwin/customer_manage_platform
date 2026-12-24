@@ -287,7 +287,7 @@ function EyedropperOptions({ brush, parameterTarget }: Props) {
   )
 }
 
-export function BrushOptions({ brush, parameterTarget }: Props) {
+export function BrushOptions({ brush, parameterTarget, share }: Props & { share?: () => void }) {
   const { tool, tip, change, panel } = brush
   const tone = tool === 'burn' || tool === 'dodge'
   if (!brush.enabled) return null
@@ -313,6 +313,8 @@ export function BrushOptions({ brush, parameterTarget }: Props) {
         }}>
         <Dot hardness={tip.hardness} /><span>{tip.size} px</span><ChevronDown size={12} />
       </button>
+      {!tone && share && <button type="button" className="btn is-compact" onClick={share}
+        title="将当前笔刷附到下一条助手消息，可单独选择是否带色">借给助手</button>}
       {tone ? (
         <>
           <span className="cc-image-opt-field">

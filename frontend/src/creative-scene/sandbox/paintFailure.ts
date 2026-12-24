@@ -27,6 +27,7 @@ const legacy = {
 
 const explanations = {
   ...legacy,
+  module: 'code 需要默认导出绘画函数。请用 export default ({width,height}) => [...]',
   shape: '扁平度要大于 0 且不超过 1，角度为有限数，随笔转向为布尔值',
   path_points: '曲线控制点须为四个有限二元点，取样和取段请提供非空二元点列',
   path_segments: '曲线段数须为正整数，最多 65535 段',
@@ -51,7 +52,7 @@ export function isPaintDiagnostic(v: unknown, version: 1 | 2 = 1, studio = false
   if (!v || typeof v !== 'object' || Object.getPrototypeOf(v) !== Object.prototype) return false
   if (!('error' in v) || typeof v.error !== 'string' || !Object.hasOwn(version === 1 ? legacy : explanations, v.error)) return false
   const keys = Object.keys(v)
-  if (v.error.startsWith('path_')) return studio && keys.length === 1
+  if (v.error === 'module' || v.error.startsWith('path_')) return studio && keys.length === 1
   if (v.error === 'shape' && !studio) return false
   if (!('field' in v)) return keys.length === 1
   if (keys.length !== 2 || typeof v.field !== 'string' || v.field.length > 96) return false

@@ -1,4 +1,6 @@
-import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { borrowTip, currentBrush } from '../state/borrow.ts'
+import type { BrushHint } from '../../creative-canvas/editor/brushHints.ts'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import {
   BrushInput,
   adjustTip,
@@ -110,6 +112,7 @@ export function useBrush(args: Args) {
   const temporary = alt && (tool === 'brush' || tool === 'eraser')
   const dropper = !adjusting && (tool === 'eyedropper' || !!sample || (temporary && !active.current))
   const tip = settings[isBrushTool(tool) ? tool : 'brush']
+  const hint = useMemo(() => currentBrush(tool, tip, colors.foreground), [tool, tip, colors.foreground])
   const update = useCallback((id: BrushTool, patch: Partial<Tip>) => {
     setSettings(old => {
       const next = { ...old[id], ...patch }
@@ -139,6 +142,21 @@ export function useBrush(args: Args) {
     anchorGeneration.current++
     anchor.current = confirmed.current = null
   }, [])
+  const takeBrush = (hint: BrushHint) => {
+    if (active.current || sampling.current || blocked) {
+      args.error('请先结束当前操作，再取用画笔')
+      return false
+    }
+    const picked = borrowTip(hint)
+    if (picked.tool === 'brush') autoPressure.current = false
+    delete disabledTapers.current[picked.tool]
+    clearAnchor()
+    setPanel(null)
+    args.selectTool(picked.tool)
+    setSettings(old => ({ ...old, [picked.tool]: picked.tip }))
+    if (picked.color) args.setColor('foreground', picked.color)
+    return true
+  }
   const cancelSample = useCallback(() => {
     sampling.current?.request?.abort()
     sampling.current = null
@@ -467,6 +485,7 @@ export function useBrush(args: Args) {
   }
 
   return {
+    hint, takeBrush,
     tool, enabled, lastTone, selectTool: args.selectTool, tip, change, toggleTaper, panel, openPanel, closePanel: () => setPanel(null),
     target, setTarget, scope, setScope, size, setSize, sample, colors, dropper,
     showSamplingRing, setShowSamplingRing,

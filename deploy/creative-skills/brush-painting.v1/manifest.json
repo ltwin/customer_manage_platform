@@ -1,0 +1,7 @@
+{
+  "manifest_schema_version": 2,
+  "display_name": "画笔技法与分层补画",
+  "required_tools": ["read_skill_resource@2"],
+  "required_model_capabilities": ["tool_calling"],
+  "output_guidance": "按当前委托答复。教学只解释画法。实际绘画请区分已落稿、试画和未验证的部分，说明可继续调整的位置。"
+}

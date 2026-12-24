@@ -48,7 +48,8 @@ try {
     brushes:[{id:'soft',hardness:0,spacing:25,version:1},{id:'hard',hardness:100,spacing:25,version:1}],
     params_schema:{gain:{min:0.1,max:1,step:0.1}},
     code:`export default ({params,random})=>({layers:[{key:'glow',name:'逆光',blend:'normal',opacity:1,
-      ops:[{op:'linear',from:[80,91],to:[225,111],opacity:params.gain,colors:[0x203353,0xffb161]}],
+      ops:[{op:'linear',from:[80,91],to:[225,111],opacity:params.gain,colors:[0x203353,0xffb161]},
+        {op:'stroke',brush:'hard',radius:10,color:0xfdeacc,opacity:params.gain,points:[[41,45,1],[92,68,.3]]}],
       mask:{default:255,ops:[{op:'fill',color:0,opacity:random()*0.3}]}}]})` }
   let uploads = 0
   await page.route('**/api/v1/**',route=>{
@@ -106,6 +107,18 @@ try {
   }
   assert.notEqual(await change('0.7'),first)
   await dialog.getByText('恢复助手初始参数').click()
+  assert.equal(await getFrame(),first)
+  await change('0.6')
+  await dialog.locator('.cc-borrow summary').click()
+  assert.match(await dialog.locator('.cc-borrow').innerText(), /20 px/)
+  assert.match(await dialog.locator('.cc-borrow').innerText(), /不透明度 60%/)
+  await dialog.getByRole('button',{name:'取用',exact:true}).click()
+  await dialog.waitFor({state:'hidden'})
+  await page.locator('.cc-brush-options').getByText('20 px',{exact:true}).waitFor()
+  assert.equal(uploads,0)
+  assert.equal(writes.length,0)
+  assert.equal(reads.length,2)
+  await open.click()
   assert.equal(await getFrame(),first)
   await change('0.9')
   if (process.env.SCREENSHOT_DIR) await page.screenshot({path:process.env.SCREENSHOT_DIR+'/repaint.png'})

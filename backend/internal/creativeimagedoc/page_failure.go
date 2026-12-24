@@ -24,6 +24,7 @@ var editStrokeHints = map[string]string{
 }
 
 var paintHints = map[string]string{
+	"paint_module":        "code 必须默认导出一个同步绘画函数。若只有箭头函数，请在它前面补 export default，保留已定笔路和图层。",
 	"paint_shape":         "aspect 为大于 0 且不超过 1 的短长轴比，angle_deg 为顺时针角度，follow 为布尔值。",
 	"paint_path_points":   "path.cubic 需要四个有限二元点。path.at 与 path.section 需要非空二元点列，不含笔压。",
 	"paint_path_segments": "path.cubic 和 path.section 的段数须为 1 到 65535 的整数。",
@@ -77,7 +78,10 @@ func renderFailure(kind string, failure *PageFailure) map[string]any {
 		out["code"] = failure.Code
 		out["hint"] = hint + "本次没有写入，请修正后再试。"
 		// Path helpers run before a program returns its operations.
-		if !strings.HasPrefix(failure.Code, "paint_path_") && (direct || paintPath.MatchString(failure.Field)) {
+		if failure.Code == "paint_module" {
+			out["field"] = "code"
+			out["message"] = "绘画代码缺少默认导出的函数，原图未改动。"
+		} else if !strings.HasPrefix(failure.Code, "paint_path_") && (direct || paintPath.MatchString(failure.Field)) {
 			out["field"] = failure.Field
 		}
 	}

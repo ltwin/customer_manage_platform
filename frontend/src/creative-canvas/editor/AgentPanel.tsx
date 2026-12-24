@@ -1,3 +1,4 @@
+import { brushName, withBrushColor } from './brushHints.ts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useStore } from 'zustand'
@@ -599,6 +600,14 @@ function AgentConversation({
   const materialCount = useStore(composer, s => s.editor?.materialCount)
   const [skipPixels, setSkipPixels] = useState<string>()
   const [skipMaterials, setSkipMaterials] = useState<string>()
+  const shareBrush = useStore(composer, s => s.shareBrush)
+  const liveBrush = useStore(composer, s => s.editor?.hint)
+  const [borrowed, setBorrowed] = useState<AgentDraft['brush']>()
+  const [followBrush, setFollowBrush] = useState(false)
+  const [withColor, setWithColor] = useState(false)
+  const attached = borrowed && borrowed.document === imageRunControl?.documentID
+    ? followBrush && liveBrush ? { ...borrowed, hint: withBrushColor(liveBrush, withColor ? liveBrush.color : undefined) } : borrowed
+    : undefined
   const prefill = useStore(composer, s => s.prefill)
   const omitPixels = skipPixels === '*' || !!pixelKey && pixelKey === skipPixels
   const omitMaterials = skipMaterials === '*' || !!materialKey && materialKey === skipMaterials
@@ -609,6 +618,29 @@ function AgentConversation({
   const [preparing, setPreparing] = useState<AbortController | null>(null)
   const imageWait = useRef<AbortController | null>(null)
   const locked = busy || !!pending || storageBroken || !!preparing
+  const attachBrush = useCallback(() => {
+    if (!imageRunControl || !liveBrush) return
+    setBorrowed({ document: imageRunControl.documentID, hint: withBrushColor(liveBrush) })
+    setWithColor(false)
+    setFollowBrush(true)
+  }, [imageRunControl, liveBrush])
+  // When the artist switches to another tool (e.g. to frame a selection),
+  // retain the last visible pen, including the explicit color choice.
+  useEffect(() => {
+    if (!followBrush || !liveBrush) return
+    setBorrowed(old => old && old.document === imageRunControl?.documentID
+      ? { ...old, hint: withBrushColor(liveBrush, withColor ? liveBrush.color : undefined) } : old)
+  }, [liveBrush, followBrush, withColor, imageRunControl?.documentID])
+  useEffect(() => {
+    if (!shareBrush || parked || listRead === 'loading') return
+    composer.setState({ shareBrush: undefined })
+    if (waiting || locked || archivedView || conflict || needsResolution || !liveBrush) {
+      setError('请在图像文档就绪后，向新一轮消息附上画笔')
+      return
+    }
+    attachBrush()
+    requestAnimationFrame(() => editor.current?.focus())
+  }, [shareBrush, parked, listRead, composer, waiting, locked, archivedView, conflict, needsResolution, liveBrush, attachBrush])
   useEffect(() => () => imageWait.current?.abort(), [composer])
   useEffect(() => {
     if (!insertImages || parked || listRead === 'loading' || composer.getState().insertImages !== insertImages) return
@@ -631,6 +663,7 @@ function AgentConversation({
         setError('请先处理未发送的草稿，再从对比窗口询问助手')
         return
       }
+      setBorrowed(undefined)
       setConflict(prefill)
       setDraft(prefill.canDelegate
         ? '请解释这次冲突，提出局部合并方案，等我确认范围后再处理。'
@@ -841,6 +874,8 @@ function AgentConversation({
   const restoreDraft = useCallback((value?: AgentDraft) => {
     if (!value) return
     const source = composer.getState().editor
+    setFollowBrush(false)
+    setBorrowed(value.resolutionRequired ? undefined : value.brush)
     setSkipPixels(value.omitPixels ? source?.pixelKey ?? '*' : undefined)
     setSkipMaterials(value.omitMaterials ? source?.materialKey ?? '*' : undefined)
     if (value.resolutionRequired) setNeedsResolution(true)
@@ -1535,6 +1570,7 @@ function AgentConversation({
       return
     }
     if (conflict) frozen.saved.resolutionRequired = true
+    if (source && attached && !conflict) frozen.saved.brush = structuredClone(attached)
     if (source && omitPixels) frozen.saved.omitPixels = true
     if (source && omitMaterials) frozen.saved.omitMaterials = true
     const controller = new AbortController()
@@ -1547,7 +1583,7 @@ function AgentConversation({
       if (source) {
         frozen.send.image = await source.prepare(controller.signal, conflict, Object.values(scenesUsed), {
           pixels: omitPixels, materials: omitMaterials,
-        })
+        }, frozen.saved.brush?.hint)
         if (!mounted.current || controller.signal.aborted) return
         frozen.steer = null
         imageWait.current = null
@@ -1612,6 +1648,7 @@ function AgentConversation({
       skill,
       text: revisionText(draft, references),
       materials: draftMaterials([...mentioned, ...uploaded]),
+      ...(attached && !conflict && !needsResolution && { brush: attached }),
       ...(omitPixels && { omitPixels: true as const }),
       ...(omitMaterials && { omitMaterials: true as const }),
       ...(Object.keys(scenesUsed).length ? { scenes: scenesUsed } : {}),
@@ -1810,7 +1847,7 @@ function AgentConversation({
     return putBack(queue, gone ? { ...item, sceneUnavailable: true } : item, gone || pause)
   }
 
-  const draftOccupied = !!conflict || needsSelection || needsResolution || !!draft.trim() || !!skill || attachments.items.length > 0
+  const draftOccupied = !!attached || !!conflict || needsSelection || needsResolution || !!draft.trim() || !!skill || attachments.items.length > 0
   function restoreQueuedDraft(item: QueuedMessage) {
     if (locked || draftOccupied || !(item.sceneUnavailable || item.imageUnavailable) || item.sending) return
     if (item.imageUnavailable && item.send.image?.document_id !== imageRunControl?.documentID) {
@@ -1999,6 +2036,8 @@ function AgentConversation({
       setSteering(null)
   }, [steering, steeredSeq])
   function clearComposer() {
+    setFollowBrush(false)
+    setBorrowed(undefined)
     setSkipPixels(undefined)
     setSkipMaterials(undefined)
     setDraft('')
@@ -2199,6 +2238,7 @@ function AgentConversation({
     meta: shortTime(item.updated_at),
   }))
   function show(id: string) {
+    setBorrowed(undefined)
     attachments.clear()
     setSteering(null)
     setConversation(id)
@@ -2733,6 +2773,19 @@ function AgentConversation({
             )}
             {imageRunControl && !waiting && !conflict && !needsResolution && !pendingKey && (
               <div className="cc-agent-image-chips">
+                {liveBrush && (!attached || !followBrush) &&
+                  <button type="button" disabled={locked} onClick={attachBrush}
+                    title="使用点击发送时的画笔设置">{attached ? '换为当前笔' : '＋ 当前笔刷'}</button>}
+                {attached && <>
+                  <button type="button" disabled={locked} aria-label="本条消息不带画笔"
+                    title="只带笔刷设置，不共享笔迹。点击移除" onClick={() => { setFollowBrush(false); setBorrowed(undefined) }}>
+                    {brushName(attached.hint)} <span>×</span>
+                  </button>
+                  {followBrush && liveBrush?.color && <button type="button" disabled={locked}
+                    aria-pressed={withColor} onClick={() => setWithColor(!withColor)}>{withColor ? '✓ 带色' : '＋ 带色'}</button>}
+                  {(!followBrush || !liveBrush) && attached.hint.color && <button type="button" disabled={locked}
+                    onClick={() => { setWithColor(false); setBorrowed({ ...attached, hint: withBrushColor(attached.hint) }) }}>移除颜色</button>}
+                </>}
                 {pixelKey && !omitPixels && <button type="button" disabled={locked || !!preparing}
                   aria-label="本条消息不带选区" title="提供发送时的选区，按指令决定用途。点击移除"
                   onClick={() => setSkipPixels(pixelKey)}>当前选区 <span>×</span></button>}

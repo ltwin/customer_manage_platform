@@ -155,7 +155,29 @@ try {
     const erase = {...options(20,{aspect:.2}),tool:'eraser'}
     const erased=await batch([step(line,erase)],{...tile(),pixels:solid})
     if(pixel(erased,30)[3]!==0 || pixel(erased,30,35)[3]!==255)throw Error('wrong eraser shape')
-    return {errors,alpha,invariant,arcError:Math.max(...curveError),gradient:[6,31,56].map(x=>pixel(gradient,x)),fold:pixel(fold,31),
+    // B07: two selected strands cross a later, opaque hand-drawn highlight.
+    // Keep the adjacent strand untouched. Split the erasure around the crossing.
+    const {UsedBrushes,borrowTip}=await import('/src/creative-image/state/borrow.ts')
+    const {withBrushColor}=await import('/src/creative-canvas/editor/brushHints.ts')
+    const strands=[22.5,27.5,32.5].map(y=>step([[4.5,y],[59.5,y]],options(1)))
+    const receipt=new UsedBrushes()
+    for(const s of strands)receipt.record(s.options)
+    const [pen]=receipt.receipt().brush_hints
+    const pick=borrowTip(withBrushColor(pen))
+    const highlight=step([[32.5,16],[32.5,38]],{...options(1),settings:pick.tip,color:'#fff8c4'})
+    const manual=await batch([highlight],{...tile(),pixels:await batch(strands)})
+    const fades=[22.5,27.5].flatMap(y=>[[5,28],[37,58]].map(([a,b])=>
+      step([[a,y],[b,y]],{...options(2,{opacity:50}),tool:'eraser'})))
+    const retouch=await batch(fades,{...tile(),pixels:manual.slice()})
+    let changed=0
+    for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+      const before=pixel(manual,x,y), after=pixel(retouch,x,y)
+      if(delta(before,after)===0)continue
+      if(y!==22&&y!==27||x>=30&&x<=34||after[3]>=before[3])throw Error('unexpected edit at '+x+','+y)
+      changed++
+    }
+    if(pixel(manual,32,22)[0]!==255||!pixel(manual,45,32)[3]||changed<80)throw Error('missing retouch or protected detail')
+    return {changed,errors,alpha,invariant,arcError:Math.max(...curveError),gradient:[6,31,56].map(x=>pixel(gradient,x)),fold:pixel(fold,31),
       constant:delta(solid,constant),density:delta(sparse,packed),reset:delta(together,separate)}
   },{size,cases})
   assert.deepEqual(report.errors,[])

@@ -13,7 +13,7 @@ import { check, face, num, object, str } from './input.ts'
 import type { Render } from './execute.ts'
 import { blankLayer, loadCoverage, outputs, paintRaster, type PaintSurface } from './paintRaster.ts'
 
-type RepaintRequest = Pick<PaintSurface, 'gpu' | 'pool' | 'device' | 'signal'> & {
+type RepaintRequest = Pick<PaintSurface, 'used' | 'gpu' | 'pool' | 'device' | 'signal'> & {
   state: ImageState
   sources: PaintSource[]
   params: Record<string, number>

@@ -165,6 +165,29 @@ try {
     points:ink.points.map(([x,y])=>({x,y})),color:'#ffffff',dynamics:ink.dynamics}
   const studioEdit = (id,operations,history=[]) => add(id,'edit_image_doc',{operations,history,brush_features:studioFeatures})
   const studioPaint = (id,output) => add(id,'paint_image',{...fine,brush_features:studioFeatures,code:moduleCode(output)})
+  // A different brief. No skill, prior tool context or task-specific renderer.
+  const liner = [[65,42],[109,31],[157,24],[193,22],[229,25],[264,35],[298,19]]
+  const nibStroke = { ...outline, settings:{...outline.settings,aspect:1,size:8}, color:'#441833',
+    points:liner.map(([x,y])=>({x,y})),dynamics:{width:[[0,0],[.32,4],[.79,8],[1,0]]} }
+  studioEdit('liner',[nibStroke])
+  studioPaint('liner-program',[{...ink,aspect:1,width_px:8,color:0x441833,points:liner,dynamics:nibStroke.dynamics}])
+  add('plume','paint_image',{...fine,brush_features:studioFeatures,code:`export default ({path})=>{
+    const stem=path.cubic([[36,32],[202,39],[364,19],[608,32]],48)
+    const line=(points,size,color)=>({op:'stroke',brush:'hard',points,width_px:size,color,opacity:.96,
+      dynamics:{width:[[0,size*.18],[.25,size],[1,0]]}})
+    const ops=[line(stem,5,0xffda80)]
+    for(let i=0;i<24;i++) {
+      const t=.06+i*.033
+      const [x,y]=path.at(stem,t).point
+      for(const d of [-1,1]){
+        if(i===10&&d===1)continue
+        const h=d*(8+12*Math.sin(t*3.14))
+        ops.push(line(path.cubic([[x,y],[x+12,y+h*.6],[x+36,y+h],[x+54,y+h*.92]],12),
+          d<0?2:3,d<0?0x3cb6c0:0x1b6571))
+      }
+    }
+    return ops
+  }`})
   studioEdit('flat-direct',[outline])
   studioEdit('flat-context',[{...outline,settings:undefined}],[{op:'set_context',tool:'brush',brush:outline.settings}])
   studioPaint('flat-program',[ink])
@@ -410,6 +433,21 @@ try {
     assert.deepEqual(hashFor(id),hashFor(ref),id)
   }
   assert.notDeepEqual(hashFor('curve-shift'),hashFor('curve-clip'))
+  assert.ok(hashFor('liner').length>0)
+  assert.deepEqual(hashFor('liner'),hashFor('liner-program'))
+  assert.equal(replies.liner.brush_partial,true)
+  assert.equal(replies.plume.brush_hints.length,3)
+  assert.equal(hashFor('plume').length,2)
+  const borrowed = replies['flat-direct'].brush_hints
+  assert.equal(borrowed.length,1)
+  assert.deepEqual(borrowed,replies['flat-context'].brush_hints)
+  assert.deepEqual(borrowed,replies['flat-program'].brush_hints)
+  assert.equal(borrowed[0].settings.size,24)
+  assert.equal(borrowed[0].settings.angle_deg,61)
+  assert.equal(borrowed[0].dynamics.end_px,36)
+  assert.equal(replies['flat-color'].brush_partial,true)
+  assert.equal(replies['flat-color'].brush_hints[0].color,undefined)
+  assert.equal(replies['fine-bad-last'].brush_hints,undefined)
   assert.equal(hashFor('flat-direct').length,2)
   assert.deepEqual(hashFor('flat-program'),hashFor('flat-direct'))
   assert.deepEqual(hashFor('flat-context'),hashFor('flat-direct'))

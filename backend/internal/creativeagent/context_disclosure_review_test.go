@@ -120,6 +120,10 @@ func (e *trialEditor) render(ctx context.Context, layers []img.Layer) error {
 	if err := e.trace.saveTiles(e.x, layers); err != nil {
 		return err
 	}
+	return e.renderSaved(ctx)
+}
+
+func (e *trialEditor) renderSaved(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	stem := strings.TrimSuffix(e.trace.file.Name(), ".jsonl")
@@ -130,10 +134,11 @@ func (e *trialEditor) render(ctx context.Context, layers []img.Layer) error {
 	if err != nil {
 		return fmt.Errorf("Chrome %w: %s", err, report)
 	}
-	e.rendered, err = os.ReadFile(stem + ".composite.png")
+	data, err := os.ReadFile(stem + ".composite.png")
 	if err != nil {
 		return err
 	}
+	e.rendered = data
 	e.url = []byte("data:image/png;base64," + base64.StdEncoding.EncodeToString(e.rendered))
 	e.trace.record(map[string]any{"event": "rendered", "revision": 5, "preview_id": e.after, "report": strings.TrimSpace(string(report))})
 	return nil

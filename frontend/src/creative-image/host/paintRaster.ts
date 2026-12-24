@@ -12,6 +12,7 @@ import type { TileWorkerPool } from '../workers/pool.ts'
 import { check } from './input.ts'
 
 export type PaintSurface = {
+  used?: import('../state/borrow.ts').UsedBrushes
   session: Parameters<typeof paintFace>[0]['session']
   device: GPUDevice
   gpu: ImageCompositor
@@ -86,11 +87,13 @@ function plan(r: PaintSurface, op: PaintOp, mask: boolean, lockAlpha: boolean): 
     // means v1, including the original pressure-only opacity channel.
     preset: { id: 'round-' + tip.id, version: fine ? 2 : 1 }, dynamics,
   }
+  const options = { tool: 'brush' as const, settings, color: hex(op.color), mask, lockAlpha }
+  r.used?.record(options)
   const points = op.points.map(([x, y, pressure = 1]) => ({ x, y, pressure }))
   return {
     bounds: strokeBounds(points, maxBrushWidth(settings)),
     windows: fine ? preparePasses(points, settings) : undefined,
-    options: { tool: 'brush', settings, color: hex(op.color), mask, lockAlpha },
+    options,
     points,
   }
 }

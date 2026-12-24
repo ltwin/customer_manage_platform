@@ -891,9 +891,6 @@ export default function ImageEditor({
       setBasket(current => current?.choices === chosenMaterials ? { ...current, choices: remaining } : current)
     }
   }, [directory, chosenMaterials, sessionSnap?.documentID, documentID])
-  useImageComposer(composer, sessionRef, poolRef, sessionSnap, canvasID, nodeID, selectedIDs,
-    editingMask, sel.pending ? null : selection,
-    isReadOnly || interactionLocked || !!cropDraft || !!transformDraft, chosenMaterials)
 
   const showHistogram = !deviceLostInfo && !editingMask && !cropDraft && !transformDraft && gpuMode === 'webgpu' &&
     (activeLayer?.adjustment?.type === 'curves' || activeLayer?.adjustment?.type === 'levels')
@@ -2807,6 +2804,9 @@ export default function ImageEditor({
         editingMask, point, scope, size, signal)
     },
   })
+  useImageComposer(composer, sessionRef, poolRef, sessionSnap, canvasID, nodeID, selectedIDs,
+    editingMask, sel.pending ? null : selection,
+    isReadOnly || interactionLocked || !!cropDraft || !!transformDraft, chosenMaterials, brush)
   const trialAction = (action: 'start' | 'accept' | 'discard' | 'original' | 'composite' | 'light' | 'dark' | 'undo' | 'redo') => {
     const session = sessionRef.current
     if (!session || session.drawing) return
@@ -5515,7 +5515,12 @@ export default function ImageEditor({
           <button type="button" className="btn is-compact" aria-label="放弃试画" disabled={!!sessionSnap?.pendingStrokes && !trial.failed} onClick={() => trialAction('discard')}>放弃</button>
           <span className="cc-image-sep" aria-hidden="true" />
         </>}
-        {brush.enabled && <BrushOptions brush={brush} parameterTarget={parameterTarget} />}
+        {brush.enabled && <BrushOptions brush={brush} parameterTarget={parameterTarget}
+          share={composer && onToggleAgent ? () => {
+            setPanelOrder(order => promoteImagePanel(order, 'agent'))
+            composer.setState({ shareBrush: true })
+            if (!agentOpen || layout.agentParked) onToggleAgent(true)
+          } : undefined} />}
         {tool !== 'crop' && !brush.enabled && (
           <span className="cc-image-tool-chip">
             {tool==='gradient'?'渐变':tool==='ellipse'?'椭圆选框':IMAGE_TOOLS.find((t) => t.id === tool)?.label ?? '移动图层'}
@@ -6313,7 +6318,7 @@ export default function ImageEditor({
       {paint.dialog&&<FillDialog settings={paint.settings} onClose={paint.close} onFill={paint.fill}/>}
       {repaintTarget && repaintTarget.doc.id === documentID && sessionRef.current && compositorRef.current &&
         gpuRef.current?.device && poolRef.current && (
-          <RepaintDialog {...repaintTarget} session={sessionRef.current} gpu={compositorRef.current}
+          <RepaintDialog {...repaintTarget} takeBrush={brush.takeBrush} session={sessionRef.current} gpu={compositorRef.current}
             pool={poolRef.current} device={gpuRef.current.device}
             ready={reviewReady && sessionSnap?.base?.revision === repaintTarget.doc.revision}
             close={() => setRepaintTarget(null)} />

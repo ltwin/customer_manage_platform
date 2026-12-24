@@ -1358,6 +1358,60 @@ func (e CreativeBatchPayloadType) Valid() bool {
 	}
 }
 
+// Defines values for CreativeBrushHintSettingsPresetId.
+const (
+	RoundHard CreativeBrushHintSettingsPresetId = "round-hard"
+	RoundSoft CreativeBrushHintSettingsPresetId = "round-soft"
+)
+
+// Valid indicates whether the value is a known member of the CreativeBrushHintSettingsPresetId enum.
+func (e CreativeBrushHintSettingsPresetId) Valid() bool {
+	switch e {
+	case RoundHard:
+		return true
+	case RoundSoft:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeBrushHintSettingsPresetVersion.
+const (
+	CreativeBrushHintSettingsPresetVersionN1 CreativeBrushHintSettingsPresetVersion = 1
+	CreativeBrushHintSettingsPresetVersionN2 CreativeBrushHintSettingsPresetVersion = 2
+)
+
+// Valid indicates whether the value is a known member of the CreativeBrushHintSettingsPresetVersion enum.
+func (e CreativeBrushHintSettingsPresetVersion) Valid() bool {
+	switch e {
+	case CreativeBrushHintSettingsPresetVersionN1:
+		return true
+	case CreativeBrushHintSettingsPresetVersionN2:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeBrushHintTool.
+const (
+	Brush CreativeBrushHintTool = "brush"
+	Erase CreativeBrushHintTool = "erase"
+)
+
+// Valid indicates whether the value is a known member of the CreativeBrushHintTool enum.
+func (e CreativeBrushHintTool) Valid() bool {
+	switch e {
+	case Brush:
+		return true
+	case Erase:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeCancelExecutionPayloadType.
 const (
 	CancelExecution CreativeCancelExecutionPayloadType = "cancel_execution"
@@ -5311,13 +5365,13 @@ func (e PlanAssetRenditionKind) Valid() bool {
 
 // Defines values for PlanAssetRightsDeclarationMatrixVersion.
 const (
-	PlanAssetRightsDeclarationMatrixVersionN1 PlanAssetRightsDeclarationMatrixVersion = 1
+	N1 PlanAssetRightsDeclarationMatrixVersion = 1
 )
 
 // Valid indicates whether the value is a known member of the PlanAssetRightsDeclarationMatrixVersion enum.
 func (e PlanAssetRightsDeclarationMatrixVersion) Valid() bool {
 	switch e {
-	case PlanAssetRightsDeclarationMatrixVersionN1:
+	case N1:
 		return true
 	default:
 		return false
@@ -7450,10 +7504,12 @@ type CreativeAgentRunPage struct {
 
 // CreativeAgentRunPayload 一次运行的创建输入。conversation_id 由服务端从路径注入，客户端不传； 指令本身原样引用上面冻结的提交协议，不把它的字段抄第二遍。 外发按账号当前有效的同意核对，客户端不传授权；没有有效同意时返回 403 creative_egress_required 或 409 creative_egress_revoked。
 type CreativeAgentRunPayload struct {
-	// ImageContext 与 scene_context 互斥。发送时的可移除选区和素材选择互相独立。selection_bounds 是画幅像素外接矩形，仅供定位。selection_snapshot 供原页面按需提供精确范围，不自动限改。旧 selection_input_id 仍遵守原约束并省略外接框。resolution_id 不与选区或素材字段混用。
+	// ImageContext 与 scene_context 互斥。发送时的可移除选区和素材选择互相独立。selection_bounds 是画幅像素外接矩形，仅供定位。selection_snapshot 供原页面按需提供精确范围，不自动限改。旧 selection_input_id 仍遵守原约束并省略外接框。resolution_id 不与选区、素材或借笔字段混用。借笔仅随本轮发送，恢复和排队不重新采样。
 	ImageContext *struct {
-		DocumentId string   `json:"document_id"`
-		LayerIds   []string `json:"layer_ids"`
+		// BrushHint 一次性交接的有效笔尖，笔径为全宽。固定色仅在明确带色时交接，橡皮不带色。无路径、链接或授权。
+		BrushHint  *CreativeBrushHint `json:"brush_hint,omitempty"`
+		DocumentId string             `json:"document_id"`
+		LayerIds   []string           `json:"layer_ids"`
 
 		// MaterialSelection 按本条消息勾选位置保序。同图允许多次使用，不作为模型的默认图片附件。恢复草稿保留消息的移除选择，部分收录按条目与图片修订逐项核对。
 		MaterialSelection *[]CreativeImageMaterialSelection `json:"material_selection,omitempty"`
@@ -7969,6 +8025,43 @@ type CreativeBatchPayload struct {
 
 // CreativeBatchPayloadType defines model for CreativeBatchPayload.Type.
 type CreativeBatchPayloadType string
+
+// CreativeBrushHint 一次性交接的有效笔尖，笔径为全宽。固定色仅在明确带色时交接，橡皮不带色。无路径、链接或授权。
+type CreativeBrushHint struct {
+	Color    *string `json:"color,omitempty"`
+	Dynamics *struct {
+		EndPx      *float64 `json:"end_px,omitempty"`
+		MinWidthPx *float64 `json:"min_width_px,omitempty"`
+		StartPx    *float64 `json:"start_px,omitempty"`
+	} `json:"dynamics,omitempty"`
+	Settings struct {
+		AngleDeg *float64 `json:"angle_deg,omitempty"`
+		Aspect   *float64 `json:"aspect,omitempty"`
+		Flow     int      `json:"flow"`
+		Follow   *bool    `json:"follow,omitempty"`
+		Hardness int      `json:"hardness"`
+		Opacity  int      `json:"opacity"`
+		Preset   struct {
+			Id      CreativeBrushHintSettingsPresetId      `json:"id"`
+			Version CreativeBrushHintSettingsPresetVersion `json:"version"`
+		} `json:"preset"`
+		PressureOpacity bool `json:"pressureOpacity"`
+		PressureSize    bool `json:"pressureSize"`
+		Size            int  `json:"size"`
+		Smoothing       int  `json:"smoothing"`
+		Spacing         int  `json:"spacing"`
+	} `json:"settings"`
+	Tool CreativeBrushHintTool `json:"tool"`
+}
+
+// CreativeBrushHintSettingsPresetId defines model for CreativeBrushHint.Settings.Preset.Id.
+type CreativeBrushHintSettingsPresetId string
+
+// CreativeBrushHintSettingsPresetVersion defines model for CreativeBrushHint.Settings.Preset.Version.
+type CreativeBrushHintSettingsPresetVersion int
+
+// CreativeBrushHintTool defines model for CreativeBrushHint.Tool.
+type CreativeBrushHintTool string
 
 // CreativeCancelExecutionPayload defines model for CreativeCancelExecutionPayload.
 type CreativeCancelExecutionPayload struct {
@@ -12742,9 +12835,13 @@ type ImageJobClaimResult struct {
 	Job nullable.Nullable[ImageJob] `json:"job"`
 }
 
-// ImageJobComplete 仅提供 result 或 error 其一，重试须使用同一代次和相同内容
+// ImageJobComplete 仅提供 result 或 error 其一，重试须使用同一代次和相同内容。画擦或绘画成功时可附宿主核定的分组用笔，仅作回执展示。
 type ImageJobComplete struct {
-	Error *struct {
+	BrushHints *[]CreativeBrushHint `json:"brush_hints,omitempty"`
+
+	// BrushPartial 有笔触无法完整转为手绘设置，或已超过 16 组。
+	BrushPartial *bool `json:"brush_partial,omitempty"`
+	Error        *struct {
 		Code string `json:"code"`
 
 		// Field 仅限绘画校验错误的指令路径，下标从零开始

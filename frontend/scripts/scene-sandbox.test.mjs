@@ -470,6 +470,24 @@ async function checkPaint(page) {
   const fine = "{op:'stroke',brush:'hard',width_px:1,color:0xffffff,opacity:1,points:[[0,.5],[1,.5,0]],dynamics:{pressure_size:true}}"
   assert.equal((await draw(`()=>[${fine}]`, { layout })).failed, 'invalid')
   const studio = { layout, brush_features: ['fine-v1','studio-v1'] }
+  const bare = '({width,height})=>[{op:"fill",color:0x223344,opacity:1}]'
+  assert.deepEqual(await draw('', { code: bare, ...studio }, 2), { failed: 'module' })
+  assert.deepEqual(await draw('', { code: bare }, 1), { failed: 'invalid' })
+  assert.equal((await draw(bare, studio, 2)).output.length, 1)
+  const guide = readFileSync(path.join(root, '../deploy/creative-skills/brush-painting.v1/references/paths.md'), 'utf8')
+  const examples = Array.from(guide.matchAll(/```js\nexport default ([\s\S]*?)\n```/g), m => m[1])
+  assert.equal(examples.length, 2)
+  for (const [i, body] of examples.entries()) {
+    const sample = await draw(body, { brush_features: studio.brush_features }, 2)
+    assert.equal(sample.output?.length, i + 1, JSON.stringify(sample))
+    assert.ok(sample.output.every(op => op.op === 'stroke'))
+  }
+  const hair = readFileSync(path.join(root, '../deploy/creative-skills/brush-painting.v1/references/hair.md'), 'utf8')
+  const study = hair.match(/```js\nexport default ([\s\S]*?)\n```/)[1]
+  const sweep = await draw(study, { brush_features: studio.brush_features }, 2)
+  assert.ok(sweep.output?.length > 20, JSON.stringify(sweep))
+  assert.ok(sweep.output.every(op => op.dynamics.width.at(-1)[1] === 0))
+  assert.deepEqual(await draw(study, { brush_features: studio.brush_features }, 2), sweep)
   const sandboxCurve = `({path,random})=>{
     const line=path.cubic([[.25,.5],[.25,.25],[.75,.75],[.75,.5]],32)
     if (!Object.isFrozen(path)||path.at(line,0).point[0]!==.25) throw Error()

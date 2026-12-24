@@ -83,6 +83,8 @@ func TestImageJobsHTTP(t *testing.T) {
 	test("documents/"+doc+"/image-jobs", f.web, "", 200, `"jobs":[]`)
 	test("documents/"+doc+"/image-jobs", f.otherWeb, "", 404, "文档不存在")
 	test("image-jobs/cijob_unknown/lease", f.web, `{"session_id":"p","lease_token":"dummy","generation":1}`, 404, "文档不存在")
+	test("image-jobs/cijob_unknown/complete", f.web, `{"session_id":"p","lease_token":"dummy","generation":1,"result":{},"brush_hints":[{"tool":"brush","settings":{"preset":{"id":"round-soft","version":2},"size":20,"hardness":10,"opacity":70,"flow":25,"spacing":1,"smoothing":40,"pressureSize":true,"pressureOpacity":false},"color":"#30454A"}]}`, 404, "文档不存在")
+	test("image-jobs/cijob_unknown/complete", f.web, `{"session_id":"p","lease_token":"dummy","generation":1,"result":{},"brush_hints":[{"tool":"erase","settings":{"url":"x"}}]}`, 400, "validation_failed")
 	test("image-jobs/cijob_unknown/complete", f.web, `{"session_id":"p","lease_token":"dummy","generation":1,"result":{}}`, 404, "文档不存在")
 	test("image-jobs/cijob_unknown/complete", f.web, `{"session_id":"p","lease_token":"dummy","generation":1,"result":{},"error":null}`, 400, "validation_failed")
 }

@@ -131,6 +131,18 @@ try {
     const { ImagePlanCard } = await import('/src/creative-canvas/editor/AgentImage.tsx')
     const root = createRoot(document.querySelector('main'))
     const composer = imageComposer()
+    window.borrowPanel = async () => {
+      const { BrushPicker } = await import('/src/creative-canvas/editor/BrushPicker.tsx')
+      const box=document.body.appendChild(document.createElement('div'))
+      box.style.cssText='position:fixed;top:100px;left:90px;width:260px;z-index:9999;background:#222;color:white'
+      const hint={...composer.getState().editor.hint, color:'#2244CC',dynamics:{end_px:16},
+        settings:{...composer.getState().editor.hint.settings,size:31,aspect:.25,pressureSize:true,follow:true,
+          preset:{id:'round-hard',version:2}}}
+      createRoot(box).render(React.createElement(BrushPicker,{hints:[hint],partial:true,
+        take: h=>composer.getState().editor.takeBrush(h)}))
+      window.tip=()=>composer.getState().editor.hint
+      window.closePicker=()=>box.remove()
+    }
     window.prepareD1 = () => composer.getState().editor.prepare(new AbortController().signal)
     window.refreshD1 = context => composer.getState().editor.refresh(context, new AbortController().signal)
     const props = { documentID: 'doc', canvasID: 'canvas', nodeID: 'node', canvasNodes: [], composer, onClose() {} }
@@ -382,6 +394,47 @@ try {
     await sent
     return runs.at(-1).image_context
   }
+  await viewport.focus()
+  await page.keyboard.press('b')
+  await click('借给助手')
+  await click('本条消息不带画笔')
+  assert.equal((await sendHint()).brush_hint, undefined)
+  await click('＋ 当前笔刷')
+  await click('＋ 带色')
+  await viewport.focus()
+  await page.keyboard.press(']')
+  const marked = page.getByRole('button', {name: '本条消息不带画笔'})
+  const finalSize = Number((await marked.innerText()).match(/(\d+) px/)[1])
+  assert.notEqual(finalSize, 160)
+  await page.keyboard.press('m')
+  await page.getByRole('button', {name:'移除颜色'}).waitFor()
+  const brush = (await sendHint()).brush_hint
+  assert.equal(brush.settings.size, finalSize)
+  assert.match(brush.color,/^#[0-9A-F]{6}$/)
+  assert.equal(brush.tool,'brush')
+  await viewport.focus()
+  await page.keyboard.press('b')
+  await click('本条消息不带画笔')
+  await click('＋ 当前笔刷')
+  assert.equal((await sendHint()).brush_hint.color,undefined)
+  await click('本条消息不带画笔')
+  await page.evaluate(() => window.borrowPanel())
+  const own=await page.evaluate(() => window.tip())
+  const menu=page.locator('.cc-borrow summary')
+  await menu.click()
+  await menu.click()
+  assert.deepEqual(await page.evaluate(() => window.tip()), own)
+  await menu.click()
+  await click('取用')
+  await page.waitForFunction(()=>window.tip()?.settings.size===31)
+  const borrowed=await page.evaluate(()=>window.tip())
+  assert.equal(borrowed.color,own.color)
+  assert.equal(borrowed.settings.pressureSize,true)
+  assert.equal(borrowed.settings.aspect,.25)
+  assert.equal(borrowed.dynamics.end_px,16)
+  await click('连颜色取用')
+  await page.waitForFunction(()=>window.tip()?.color==='#2244CC')
+  await page.evaluate(()=>window.closePicker())
   await viewport.focus()
   await page.keyboard.press('m')
   const area = await viewport.boundingBox()

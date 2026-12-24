@@ -122,7 +122,7 @@ async function compile(input: PaintInput, version: PaintVersion) {
       ...(input.layout && { anchors: Object.freeze(anchors), referenceRect: Object.freeze(input.layout.reference_rect) }),
     })
     const { default: draw } = await import(/* @vite-ignore */ url)
-    if (typeof draw !== 'function') return post('invalid')
+    if (typeof draw !== 'function') return post(input.brush_features ? { error: 'module' } : 'invalid')
     // Never await a thenable or JSON-encode an arbitrary return value. The
     // bridge repeats validation on a fresh clone in its own clean realm.
     const output: unknown = clone(draw(args))

@@ -10755,6 +10755,45 @@ components:
             content_revision_id: ccrv_3a7e51c8-9d02-4b6f-8e14-5c07b2fa9de3
           - type: content_ref
             content_revision_id: ccrv_6d20b849-7f35-4c1a-b9e8-24af013c6b5d
+    CreativeBrushHint:
+      type: object
+      additionalProperties: false
+      required: [tool, settings]
+      description: 一次性交接的有效笔尖，笔径为全宽。固定色仅在明确带色时交接，橡皮不带色。无路径、链接或授权。
+      properties:
+        tool: {type: string, enum: [brush, erase]}
+        settings:
+          type: object
+          additionalProperties: false
+          required: [preset, size, hardness, spacing, flow, opacity, smoothing, pressureSize, pressureOpacity]
+          properties:
+            preset:
+              type: object
+              additionalProperties: false
+              required: [id, version]
+              properties:
+                id: {type: string, enum: [round-soft, round-hard]}
+                version: {type: integer, enum: [1, 2]}
+            size: {type: integer, minimum: 1, maximum: 5000}
+            hardness: {type: integer, minimum: 0, maximum: 100}
+            spacing: {type: integer, minimum: 1, maximum: 100}
+            flow: {type: integer, minimum: 0, maximum: 100}
+            opacity: {type: integer, minimum: 0, maximum: 100}
+            smoothing: {type: integer, minimum: 0, maximum: 100}
+            pressureSize: {type: boolean}
+            pressureOpacity: {type: boolean}
+            aspect: {type: number, format: double, minimum: 0, exclusiveMinimum: true, maximum: 1}
+            angle_deg: {type: number, format: double}
+            follow: {type: boolean}
+        dynamics:
+          type: object
+          additionalProperties: false
+          minProperties: 1
+          properties:
+            start_px: {type: number, format: double, minimum: 0, maximum: 10000}
+            end_px: {type: number, format: double, minimum: 0, maximum: 10000}
+            min_width_px: {type: number, format: double, minimum: 0, maximum: 5000}
+        color: {type: string, pattern: '^#[0-9a-fA-F]{6}$'}
     CreativeAgentRunPayload:
       type: object
       additionalProperties: false
@@ -10776,12 +10815,14 @@ components:
           type: object
           additionalProperties: false
           required: [document_id, revision, layer_ids, target]
-          description: 与 scene_context 互斥。发送时的可移除选区和素材选择互相独立。selection_bounds 是画幅像素外接矩形，仅供定位。selection_snapshot 供原页面按需提供精确范围，不自动限改。旧 selection_input_id 仍遵守原约束并省略外接框。resolution_id 不与选区或素材字段混用。
+          description: 与 scene_context 互斥。发送时的可移除选区和素材选择互相独立。selection_bounds 是画幅像素外接矩形，仅供定位。selection_snapshot 供原页面按需提供精确范围，不自动限改。旧 selection_input_id 仍遵守原约束并省略外接框。resolution_id 不与选区、素材或借笔字段混用。借笔仅随本轮发送，恢复和排队不重新采样。
           properties:
             document_id: {type: string}
             revision: {$ref: '#/components/schemas/CreativeRevision'}
             layer_ids: {type: array, uniqueItems: true, items: {type: string}}
             target: {type: string, enum: [image, mask]}
+            brush_hint:
+              $ref: '#/components/schemas/CreativeBrushHint'
             selection_bounds: {$ref: '#/components/schemas/CreativeImageBounds'}
             materials_version: {type: integer, enum: [1], description: 本轮支持工程素材。仅由已启用的编辑页发送，运行恢复时仍用发送时能力。}
             materials_revision:
@@ -17706,8 +17747,15 @@ components:
       type: object
       additionalProperties: false
       required: [session_id, generation, lease_token]
-      description: 仅提供 result 或 error 其一，重试须使用同一代次和相同内容
+      description: 仅提供 result 或 error 其一，重试须使用同一代次和相同内容。画擦或绘画成功时可附宿主核定的分组用笔，仅作回执展示。
       properties:
+        brush_hints:
+          type: array
+          minItems: 1
+          maxItems: 16
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/CreativeBrushHint'}
+        brush_partial: {type: boolean, description: 有笔触无法完整转为手绘设置，或已超过 16 组。}
         session_id: {type: string}
         generation: {type: integer, format: int64, minimum: 1}
         lease_token: {type: string}

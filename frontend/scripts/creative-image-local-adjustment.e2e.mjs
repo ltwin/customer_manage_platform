@@ -29,7 +29,7 @@ try {
     return route.continue()
   })
   await page.goto(origin + '/fixture')
-  const { original, composite, report } = await page.evaluate(async ({ layers, rgba, mask }) => {
+  const { original, composite, report } = await page.evaluate(async ({ layers, rgba, mask, faces }) => {
     const { ImageCompositor } = await import('/src/creative-image/engine/compositor.ts')
     const { ImageGpuDevice } = await import('/src/creative-image/engine/device.ts')
     const { toCompositorScene } = await import('/src/creative-image/engine/renderEdits.ts')
@@ -45,22 +45,23 @@ try {
     try {
       const bounds = { x: 0, y: 0, width: 512, height: 512 }
       const manifests = new Map()
-      function seed(id, format, data) {
+      function seed(id, format, data, area = bounds) {
         const tile = id + '-0'
         const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0))
-        if (bytes.length !== 512 * 512 * (format === 'r8' ? 1 : 4)) throw Error('invalid test tile')
-        engine.putLocalTilePixels(tile, bytes, 512, 512, format)
-        manifests.set(id, { bounds, tile_edge: 512, pixel_format: format, tiles: [{ tx: 0, ty: 0, tile_id: tile }] })
+        if (bytes.length !== area.width * area.height * (format === 'r8' ? 1 : 4)) throw Error('invalid test tile')
+        engine.putLocalTilePixels(tile, bytes, area.width, area.height, format)
+        manifests.set(id, { bounds: area, tile_edge: 512, pixel_format: format, tiles: [{ tx: 0, ty: 0, tile_id: tile }] })
         return bytes
       }
       const source = seed(layers[0].manifest_root_id, 'rgba8', rgba)
-      const coverage = seed(layers[1].mask.manifest_root_id, 'r8', mask)
+      for (const [id, face] of Object.entries(faces ?? {})) seed(id, face.Format, face.Data, face.Bounds)
+      const coverage = faces ? new Uint8Array(512 * 512) : seed(layers[1].mask.manifest_root_id, 'r8', mask)
       const render = async count => engine.readbackCompositedBand(
         toCompositorScene({ canvas: bounds, layers: layers.slice(0, count) }, manifests, count, null),
         0, 512, 512, 512,
       )
       const before = await render(1)
-      const after = await render(2)
+      const after = await render(layers.length)
       const stats = { protected: 0, protectedChanged: 0, feather: 0, featherChanged: 0,
         background: 0, brighter: 0, alphaChanged: 0, sourceMismatch: 0 }
       for (let i = 0; i < coverage.length; i++) {
@@ -97,9 +98,12 @@ try {
   console.log(JSON.stringify(report))
   assert.equal(report.sourceMismatch, 0)
   assert.equal(report.alphaChanged, 0)
-  assert.ok(report.protected > 0 && report.protectedChanged === 0)
-  assert.ok(report.feather > 0 && report.featherChanged > 0)
-  assert.ok(report.background > 0 && report.brighter > 0)
+  if (fixture.faces) assert.ok(report.protectedChanged > 0, 'no visible paint')
+  else {
+    assert.ok(report.protected > 0 && report.protectedChanged === 0)
+    assert.ok(report.feather > 0 && report.featherChanged > 0)
+    assert.ok(report.background > 0 && report.brighter > 0)
+  }
   for (const [name, image] of Object.entries({ original, composite })) {
     writeFileSync(file.replace(/\.tiles\.json$/, '.' + name + '.png'), Buffer.from(image, 'base64'), { mode: 0o600 })
   }

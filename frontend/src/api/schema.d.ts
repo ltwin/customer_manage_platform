@@ -4972,19 +4972,55 @@ export interface components {
             schema_version: 1;
             instruction_segments: components["schemas"]["CreativeAgentInstructionSegment"][];
         };
+        /** @description 一次性交接的有效笔尖，笔径为全宽。固定色仅在明确带色时交接，橡皮不带色。无路径、链接或授权。 */
+        CreativeBrushHint: {
+            /** @enum {string} */
+            tool: "brush" | "erase";
+            settings: {
+                preset: {
+                    /** @enum {string} */
+                    id: "round-soft" | "round-hard";
+                    /** @enum {integer} */
+                    version: 1 | 2;
+                };
+                size: number;
+                hardness: number;
+                spacing: number;
+                flow: number;
+                opacity: number;
+                smoothing: number;
+                pressureSize: boolean;
+                pressureOpacity: boolean;
+                /** Format: double */
+                aspect?: number;
+                /** Format: double */
+                angle_deg?: number;
+                follow?: boolean;
+            };
+            dynamics?: {
+                /** Format: double */
+                start_px?: number;
+                /** Format: double */
+                end_px?: number;
+                /** Format: double */
+                min_width_px?: number;
+            };
+            color?: string;
+        };
         /** @description 一次运行的创建输入。conversation_id 由服务端从路径注入，客户端不传； 指令本身原样引用上面冻结的提交协议，不把它的字段抄第二遍。 外发按账号当前有效的同意核对，客户端不传授权；没有有效同意时返回 403 creative_egress_required 或 409 creative_egress_revoked。 */
         CreativeAgentRunPayload: {
             instruction: components["schemas"]["CreativeAgentInstruction"];
             /** @description 必须来自目录。能力与可用性由部署决定，客户端不能据此推定模型支持图片。 */
             model_key: string;
             reasoning_effort?: components["schemas"]["CreativeAgentReasoningEffort"];
-            /** @description 与 scene_context 互斥。发送时的可移除选区和素材选择互相独立。selection_bounds 是画幅像素外接矩形，仅供定位。selection_snapshot 供原页面按需提供精确范围，不自动限改。旧 selection_input_id 仍遵守原约束并省略外接框。resolution_id 不与选区或素材字段混用。 */
+            /** @description 与 scene_context 互斥。发送时的可移除选区和素材选择互相独立。selection_bounds 是画幅像素外接矩形，仅供定位。selection_snapshot 供原页面按需提供精确范围，不自动限改。旧 selection_input_id 仍遵守原约束并省略外接框。resolution_id 不与选区、素材或借笔字段混用。借笔仅随本轮发送，恢复和排队不重新采样。 */
             image_context?: {
                 document_id: string;
                 revision: components["schemas"]["CreativeRevision"];
                 layer_ids: string[];
                 /** @enum {string} */
                 target: "image" | "mask";
+                brush_hint?: components["schemas"]["CreativeBrushHint"];
                 selection_bounds?: components["schemas"]["CreativeImageBounds"];
                 /**
                  * @description 本轮支持工程素材。仅由已启用的编辑页发送，运行恢复时仍用发送时能力。
@@ -8817,8 +8853,11 @@ export interface components {
             /** Format: date-time */
             lease_until: string;
         };
-        /** @description 仅提供 result 或 error 其一，重试须使用同一代次和相同内容 */
+        /** @description 仅提供 result 或 error 其一，重试须使用同一代次和相同内容。画擦或绘画成功时可附宿主核定的分组用笔，仅作回执展示。 */
         ImageJobComplete: {
+            brush_hints?: components["schemas"]["CreativeBrushHint"][];
+            /** @description 有笔触无法完整转为手绘设置，或已超过 16 组。 */
+            brush_partial?: boolean;
             session_id: string;
             /** Format: int64 */
             generation: number;

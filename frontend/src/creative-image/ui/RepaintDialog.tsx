@@ -1,3 +1,5 @@
+import { BrushPicker } from '../../creative-canvas/editor/BrushPicker.tsx'
+import { UsedBrushes } from '../state/borrow.ts'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { readPaintSource, type ImageDocument, type PaintSource } from '../api.ts'
@@ -11,6 +13,7 @@ import { ValueControl } from './ValueControl.tsx'
 
 export type RepaintTarget = { doc: ImageDocument; id: string; face: PaintSource['face'] }
 type Props = RepaintTarget & {
+  takeBrush: import('./useBrush.ts').BrushController['takeBrush']
   session: ImageSession
   gpu: ImageCompositor
   pool: TileWorkerPool
@@ -87,7 +90,7 @@ export function RepaintDialog(props: Props) {
   )
 }
 
-function Parameters({ session, doc, gpu, device, pool, close, active, group }: Props & Sources) {
+function Parameters({ takeBrush, session, doc, gpu, device, pool, close, active, group }: Props & Sources) {
   const state = doc.image
   const singleBlock = repaintBlock(state, active)
   const groupBlock = !group.length ? '原效果组缺少图层或蒙版' :
@@ -98,6 +101,7 @@ function Parameters({ session, doc, gpu, device, pool, close, active, group }: P
   const [params, setParams] = useState(active.params)
   const [attempt, retry] = useState(0)
   const [error, setError] = useState('')
+  const [used, setUsed] = useState<ReturnType<UsedBrushes['receipt']>>()
   const [preview, setPreview] = useState<ImageOperation[]>()
   const [saving, setSaving] = useState(false)
   const candidate = useRef<ImageOperation[] | undefined>(undefined)
@@ -119,7 +123,8 @@ function Parameters({ session, doc, gpu, device, pool, close, active, group }: P
       const { repaint, renderRepaintPreview } = await import('../host/repaint.ts')
       signal.throwIfAborted()
       const sources = mode === 'single' || copySingle ? [active] : group
-      const ops = await repaint({ session, state, sources, params, mode, signal, gpu, pool, device })
+      const brushes = new UsedBrushes()
+      const ops = await repaint({ used: brushes, session, state, sources, params, mode, signal, gpu, pool, device })
       try {
         const frame = await renderRepaintPreview(session, gpu, state, ops, signal)
         signal.throwIfAborted()
@@ -130,6 +135,7 @@ function Parameters({ session, doc, gpu, device, pool, close, active, group }: P
         if (!ctx) throw new Error('暂时无法显示预览')
         ctx.putImageData(new ImageData(new Uint8ClampedArray(frame.rgba), frame.width, frame.height), 0, 0)
         candidate.current = ops
+        setUsed(brushes.receipt())
         setPreview(ops)
       } catch (err) {
         session.discardStaged(ops)
@@ -172,6 +178,12 @@ function Parameters({ session, doc, gpu, device, pool, close, active, group }: P
         </div>}
       </div>
       <section aria-label="重画选项">
+        {preview && !saving && used && <BrushPicker preview hints={used.brush_hints ?? []}
+          partial={used.brush_partial} take={hint => {
+            if (!takeBrush(hint)) return false
+            close()
+            return true
+          }} />}
         <strong>重画范围</strong>
         <div className="cc-repaint-options">
           {group.length > 1 && <button type="button" className="btn" disabled={!!groupBlock}

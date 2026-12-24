@@ -1,3 +1,4 @@
+import { BrushPicker } from './BrushPicker.tsx'
 import { ImagePlanCard, ImageRunLink, type ImageRunControl } from './AgentImage.tsx'
 import { memo, useContext, useEffect, useState, type ReactNode } from 'react'
 import {
@@ -16,6 +17,7 @@ import {
   blockTask,
   imageDecisionPlan,
   imageTrials,
+  paintedBrushes,
   imageWriteBlock,
   layout,
   newerTask,
@@ -592,6 +594,9 @@ export function RunTurn({ runID, imageRunControl }: { runID: string; imageRunCon
           ))}
         </div>
       )}
+      {imageRunControl?.composer && !taskReadOnly && <BrushPicker
+        {...paintedBrushes(view.blocks, runID, imageRunControl.documentID)}
+        take={hint => imageRunControl.composer?.getState().editor?.takeBrush?.(hint)} />}
       {imageRunControl && imageWrites.length > 0 &&
         <ImageRunLink runID={runID} active={imageWrites.some(b => b.state === 'running' || blockTask(b)?.state === 'running')}
           onRun={imageRunControl.onRun} />}
