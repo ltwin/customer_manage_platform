@@ -47,8 +47,13 @@ func (d *brushTextTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 		}
 	}
 	d.step++
-	if d.step == 1 && bytes.Contains(raw, []byte(shareBrushTool)) {
-		return nil, errors.New("not a blind discovery trial")
+	if d.step == 1 {
+		if !bytes.Contains(raw, []byte(brushSharePurpose)) {
+			return nil, errors.New("missing brush handoff hint in the first editor request")
+		}
+		if bytes.Contains(raw, []byte(shareBrushTool)) {
+			return nil, errors.New("not a blind discovery trial")
+		}
 	}
 	if d.next != nil {
 		return d.next.RoundTrip(r)

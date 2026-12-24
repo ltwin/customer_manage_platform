@@ -35,7 +35,15 @@ func TestBaseInstructionCoversRegisteredToolsAndPrecedesSkill(t *testing.T) {
 	checkEntries := func(label string, entries []ToolEntry) {
 		t.Helper()
 		for _, entry := range entries {
-			if entry.Key == loadSkillTool || entry.Key == readSkillTool || entry.Key == readResultTool {
+			switch entry.Key {
+			case loadSkillTool, readSkillTool, readResultTool:
+				continue
+			case shareBrushTool:
+				// The editor advertises the purpose via capabilityHint. Naming
+				// the tool globally would leak it into canvas and legacy runs.
+				if strings.Contains(assistantInstruction, entry.Key) {
+					t.Errorf("%s: %s must be discovered in the originating editor", label, entry.Key)
+				}
 				continue
 			}
 			if !strings.Contains(assistantInstruction, entry.Key) {

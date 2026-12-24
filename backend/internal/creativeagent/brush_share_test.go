@@ -82,6 +82,8 @@ func TestBrushShareOnDemand(t *testing.T) {
 	}
 }
 
+const brushSharePurpose = "分享手绘笔刷"
+
 func TestBrushSharePriorRegistry(t *testing.T) {
 	f := setup(t)
 	f.service.EnableImagePages()
@@ -90,13 +92,19 @@ func TestBrushSharePriorRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &runtimeHandler{service: f.service, held: claim{Model: model}, brush: f.service.brushEnvironment()}
-	if h.allowed("share_brush") {
-		t.Fatal("offered in a canvas-only run")
+	checkDiscovery := func(label string, want bool) {
+		t.Helper()
+		hint := h.capabilityHint()
+		allowed := h.allowed(shareBrushTool)
+		if allowed != want || strings.Contains(hint, brushSharePurpose) != want || strings.Contains(hint, shareBrushTool) {
+			t.Fatalf("%s: want sharing and hint=%t, got sharing=%t hint=%q", label, want, allowed, hint)
+		}
 	}
+	checkDiscovery("canvas", false)
+	h.focus = initialFocus(nil, []sceneInput{{Snapshot: map[string]any{"kind": "image_ref", "document_id": "d"}}})
+	checkDiscovery("image reference", false)
 	h.focus = initialFocus(nil, []sceneInput{{Snapshot: map[string]any{"kind": "image_context", "document_id": "d"}}})
-	if !h.allowed("share_brush") {
-		t.Fatal("missing in image editor")
-	}
+	checkDiscovery("image editor", true)
 	current, err := newRunCheckpoint(h)
 	if err != nil {
 		t.Fatal(err)
@@ -108,9 +116,10 @@ func TestBrushSharePriorRegistry(t *testing.T) {
 	if err != nil || old == current.registryDigest {
 		t.Fatal(old, err)
 	}
-	if err = current.matchOlderRegistry(old); err != nil || current.registryDigest != old || h.allowed("share_brush") {
+	if err = current.matchOlderRegistry(old); err != nil || current.registryDigest != old {
 		t.Fatal("could not resume without sharing", err)
 	}
+	checkDiscovery("restored registry without sharing", false)
 }
 
 func TestBrushShareDiagnosticFields(t *testing.T) {
