@@ -1,11 +1,14 @@
 import { intersectRect, type IntRect } from '../../creative-image/engine/geometry.ts'
 import { FINE_SEGMENTS_PER_PASS, fineSegmentBudget, fineSegments, maxBrushWidth, type FineSegment, type BrushPoint, type BrushSettings } from '../../creative-image/state/brush.ts'
 import { EDGE, type SelectSize } from '../../creative-image/state/selection.ts'
-import { PaintFailure } from './paintFailure.ts'
+import { overBudget } from './paintFailure.ts'
 
 export const MAX_PAINT_POINTS = 65536
 const MAX_SEGMENTS = 131072
 const MAX_LENGTH = 262144
+// Studio can spend extra path length on fine detail. Bound the extra work
+// by the dispatched rectangles, not just the length of the centreline.
+const MAX_WORK = 2 ** 31
 const MAX_TILES = 16384
 const MAX_BYTES = 512 * 1024 * 1024
 
@@ -52,6 +55,8 @@ const area = (r: SelectSize | null) => r ? r.width * r.height : 0
 export class PaintBudget {
   private readonly canvas: IntRect
   readonly version: 1 | 2
+  private work = 0
+  private readonly studio: boolean
   private hasFine = false
   private hasColor = false
   private segments = 0
@@ -65,7 +70,8 @@ export class PaintBudget {
   fills = 0
   points = 0
 
-  constructor(size: SelectSize, version: 1 | 2 = 2) {
+  constructor(size: SelectSize, version: 1 | 2 = 2, studio = false) {
+    this.studio = version === 2 && studio
     this.canvas = { x: 0, y: 0, width: size.width, height: size.height }
     this.version = version
     // One 512px work tile is resident at a time, even for a long batch.
@@ -86,20 +92,30 @@ export class PaintBudget {
 
   reserve(bytes: number, path: string) {
     this.bytes += bytes
-    if (!Number.isSafeInteger(this.bytes) || this.bytes > MAX_BYTES) throw new PaintFailure('memory', path)
+    if (!Number.isSafeInteger(this.bytes) || this.bytes > MAX_BYTES) throw overBudget('memory', path, this.bytes, MAX_BYTES)
   }
 
   visit(count: number, path: string) {
     this.tiles += count
-    if (this.tiles > MAX_TILES) throw new PaintFailure('tiles', path)
+    if (this.tiles > MAX_TILES) throw overBudget('tiles', path, this.tiles, MAX_TILES)
   }
 
-  private charge(bounds: IntRect, coverage: number, path: string) {
+  private charge(bounds: IntRect, coverage: number, path: string, tests = 1) {
     this.coverage += coverage
     if (this.version === 1) return // Frozen v1 reports area after all other checks.
-    if (!(this.coverage <= 16 * area(this.canvas))) throw new PaintFailure('area', path)
+    const base = 16 * area(this.canvas)
+    const limit = this.studio ? 2 * base : base
+    if (!(this.coverage <= limit)) throw overBudget('area', path, this.coverage, limit)
     const clipped = intersectRect(this.canvas, bounds)
     if (!clipped) return
+    if (this.studio) {
+      // Estimate pixel/segment tests, rounding up to a workgroup on each
+      // edge. Only additional capacity depends on this estimate. Outputs
+      // that fit the original envelope retain their admission and pixels.
+      this.work += (clipped.width + 14) * (clipped.height + 14) * tests
+      if (this.work > MAX_WORK && (this.coverage > base || this.length > MAX_LENGTH || this.segments > MAX_SEGMENTS))
+        throw overBudget('work', path, this.work, MAX_WORK)
+    }
     const endX = clipped.x + clipped.width, endY = clipped.y + clipped.height
     const cols = Math.ceil(this.canvas.width / EDGE)
     for (let y = Math.floor(clipped.y / EDGE) * EDGE; y < endY; y += EDGE) {
@@ -115,15 +131,19 @@ export class PaintBudget {
   }
 
   fill(path: string) {
-    if (++this.fills > 8) throw new PaintFailure('fills', path)
+    if (++this.fills > 8) throw overBudget('fills', path, this.fills, 8)
     this.charge(this.canvas, area(this.canvas), path)
   }
 
   legacy(stamps: number, radius: number, points: readonly BrushPoint[], path: string) {
     this.segments += stamps
-    if (this.segments > MAX_SEGMENTS) throw new PaintFailure(this.hasFine ? 'segments' : 'stamps', path)
+    // A single legacy stroke still expands in one synchronous command.
+    if (this.studio && stamps > MAX_SEGMENTS) throw overBudget('stamps', path, stamps, MAX_SEGMENTS)
+    const limit = this.studio ? 4 * MAX_SEGMENTS : MAX_SEGMENTS
+    if (this.segments > limit) throw overBudget(this.hasFine ? 'segments' : 'stamps', path, this.segments, limit)
     const bounds = this.version === 1 ? this.canvas : strokeBounds(points, radius * 2)
-    this.charge(bounds, stamps * Math.min(area(this.canvas), Math.PI * radius ** 2), path)
+    // The legacy shader rejects dabs in groups of 16 via stamps.bounds.
+    this.charge(bounds, stamps * Math.min(area(this.canvas), Math.PI * radius ** 2), path, Math.ceil(stamps / 16) + 16)
   }
 
   fine(points: readonly BrushPoint[], settings: BrushSettings, path: string) {
@@ -131,16 +151,18 @@ export class PaintBudget {
     const dynamics = settings.dynamics
     if (dynamics?.colors) this.reserveColor(path)
     this.points += points.length + (dynamics?.colors?.length ?? 0) + (dynamics?.width?.length ?? 0) + (dynamics?.opacity?.length ?? 0)
-    if (this.points > MAX_PAINT_POINTS) throw new PaintFailure('points', path)
+    if (this.points > MAX_PAINT_POINTS) throw overBudget('points', path, this.points, MAX_PAINT_POINTS)
     this.segments += fineSegmentBudget(points.length, dynamics)
-    if (this.segments > MAX_SEGMENTS) throw new PaintFailure('segments', path)
+    const limit = this.studio ? 4 * MAX_SEGMENTS : MAX_SEGMENTS
+    if (this.segments > limit) throw overBudget('segments', path, this.segments, limit)
     let distance = 0
     for (let i = 1; i < points.length; i++) {
       const p = points[i]!, prev = points[i - 1]!
       distance += Math.hypot(p.x - prev.x, p.y - prev.y)
     }
     this.length += distance
-    if (!(this.length <= MAX_LENGTH)) throw new PaintFailure('length', path)
+    const maxLength = this.studio ? 4 * MAX_LENGTH : MAX_LENGTH
+    if (!(this.length <= maxLength)) throw overBudget('length', path, this.length, maxLength)
     const width = maxBrushWidth(settings)
     const radius = width / 2 + 1
     // Sweep a disc along the path. Charge a turn or retrace by distance,
@@ -148,13 +170,13 @@ export class PaintBudget {
     const passes = preparePasses(points, settings)
     let coverage = 2 * radius * distance + Math.min(area(this.canvas), Math.PI * radius ** 2)
     for (const pass of passes) {
-      this.charge(pass.bounds, coverage, path)
+      this.charge(pass.bounds, coverage, path, pass.segments.length)
       coverage = 0
     }
     return passes
   }
 
   finish() {
-    if (this.coverage > 16 * area(this.canvas)) throw new PaintFailure('area')
+    if (this.version === 1 && this.coverage > 16 * area(this.canvas)) throw overBudget('area', undefined, this.coverage, 16 * area(this.canvas))
   }
 }

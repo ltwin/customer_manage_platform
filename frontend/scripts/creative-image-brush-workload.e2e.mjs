@@ -862,6 +862,75 @@ async function mixed(page,fixture,source) {
     reads:results.map(r=>r.reads),manual:2,ack:fixture.commands.length}
 }
 
+// Interrupt inside ONE stroke, preserving the existing dispatch boundaries.
+// Compare with the exact same stroke without yielding, including colour and AA.
+async function longStroke() {
+  const {BrushEngine}=await import('/src/creative-image/engine/brush.ts')
+  const {defaultBrush}=await import('/src/creative-image/state/brush.ts')
+  const {preparePasses}=await import('/src/creative-scene/sandbox/paintBudget.ts')
+  const device=await (await navigator.gpu.requestAdapter()).requestDevice()
+  const engine=new BrushEngine(device)
+  try {
+    const tile={width:512,height:128,x:0,y:0,pixels:new Uint8Array(512*128*4)}
+    for(const version of [1,2]){
+      const options={tool:'brush',color:'#fe00cc',mask:false,lockAlpha:false,settings:{...defaultBrush('brush'),
+        size:9,flow:62,pressureSize:true,preset:{id:'round-hard',version},
+        ...(version===2 && {dynamics:{end_px:120,colors:[[0,0x004488],[1,0xffcc11]]}})}}
+      const points=Array.from({length:4609},(_,i)=>({x:3+i/10,y:60+Math.sin(i/500)*32,pressure:.4+i/8000}))
+      const passes=version===2?preparePasses(points,options.settings).map(p=>p.segments):undefined
+      const steps=[{points,options,passes}]
+      const baseline=engine.start(options)
+      let target
+      try {
+        baseline.addTile('cell',tile)
+        if(passes)baseline.drawPrepared(passes)
+        else baseline.draw(points,true)
+        target=await baseline.read('cell')
+      } finally {baseline.dispose()}
+      let calls=0
+      const actual=await engine.batch(tile,steps,async()=>{calls++})
+      if(calls<2 || !actual.some(Boolean) || actual.some((v,i)=>v!==target[i]))throw Error('stroke changed at a yield')
+      let cancelled=false
+      calls=0
+      try {
+        await engine.batch(tile,steps,async()=>{if(++calls===2)throw Error('cancel')})
+      } catch(e) {cancelled=e.message==='cancel'}
+      if(!cancelled || tile.pixels.some(Boolean))throw Error('partial stroke leaked')
+    }
+  } finally {device.destroy()}
+}
+
+// Full Studio output must equal the same independent faces rendered
+// separately. Never infer quality from counts, timing or nonempty bounds.
+async function largePainting(page, size, mode) {
+  const {manifests,errors}=await editor(page,size,mode)
+  if(size===4096)await page.evaluate(longStroke)
+  const draw = async bodies => {
+    manifests.length=0
+    const input={version:3,seed:7,rng_version:1,params_schema:{},params:{},brush_features:['fine-v1','studio-v1'],
+      brushes:['soft','hard'].map(id=>({id,version:2,hardness:id==='soft'?0:100,spacing:25})),
+      code:'export default ({path})=>({layers:['+bodies.join(',')+']})'}
+    const {report,reply}=await page.evaluate(renderMixed,{input,kind:'paint_image',capture:false})
+    assert.equal(reply.layers.length,bodies.length)
+    assert.equal(manifests.length,bodies.length)
+    const hashes=manifests.map(({bounds,put})=>digest(JSON.stringify([bounds,put.map(t=>[t.tx,t.ty,t.tile_id]).sort()])))
+    assert.deepEqual(errors,[])
+    return {hashes,report}
+  }
+  const face=(key,ops)=>'{key:"'+key+'",name:"brush",blend:"normal",opacity:1,ops:'+ops+'}'
+  const lines=(x,y)=>face('batch'+x,'Array.from({length:128},(_,i)=>({op:"stroke",color:0x22ddff+i,opacity:.86,brush:"hard",width_px:1.35,dynamics:{end_px:145},points:path.cubic([['+x+','+y+'+i*2],['+(x+320)+','+y+'+i*2-50],['+(x+870)+','+y+'+i*2+40],['+(x+1450)+','+y+'+i*2]],20)}))')
+  const legacy=x=>face('round'+x,'Array.from({length:150},(_,i)=>({op:"stroke",brush:"hard",radius:.5,opacity:.9,color:0xffccff,points:[['+x+',600+i*2,1],['+(x+500)+',600+i*2,1]]}))')
+  const sets=[lines(20,180),lines(size-1500,210),legacy(20),legacy(size-550)]
+  const reference=[]
+  for(const f of sets)reference.push(...(await draw([f])).hashes)
+  const batch=await draw(sets)
+  assert.deepEqual(batch.hashes,reference)
+  const tooLong=face('tooLong','Array(1025).fill({op:"stroke",color:1,opacity:1,brush:"hard",width_px:1,points:[[0,1],[1024,1]]})')
+  await assert.rejects(draw([tooLong]),/1048576/)
+  assert.equal(manifests.length,0)
+  console.log(JSON.stringify({size,mode,hash:digest(reference.join()),...batch.report}))
+}
+
 let browser
 try {
   if(process.argv.includes('--ops')) process.stdout.write(JSON.stringify(mixedInput().operations))
@@ -874,7 +943,13 @@ async function launch(){
   await server.listen()
   browser=await chromium.launch({channel:'chrome',headless:!manual,args:['--enable-unsafe-webgpu','--use-angle=metal']})
   const open=()=>browser.newPage({viewport:{width:1440,height:960}})
-  if(process.argv.includes('--trial')) {
+  if(process.argv.includes('--capacity')) {
+    for(const [size,mode] of [[4096,'low'],[8192,'high']]) {
+      const page=await open()
+      await largePainting(page,size,mode)
+      await page.close()
+    }
+  } else if(process.argv.includes('--trial')) {
     const context=await browser.newContext({viewport:{width:1440,height:920}})
     const page=await context.newPage()
     await editor(page,1024,'low')

@@ -1,4 +1,5 @@
 import { paintingEnvironment } from '../state/brush.ts'
+import { overBudget } from '../../creative-scene/sandbox/paintFailure.ts'
 import { PaintBudget } from '../../creative-scene/sandbox/paintBudget.ts'
 import { compilePainting } from '../../creative-scene/sandbox/paintHost.ts'
 import { PaintFailure, validatePaintInput, type PaintVersion } from '../../creative-scene/sandbox/paintProtocol.ts'
@@ -61,7 +62,7 @@ export async function paintImage(r: Render) {
   const result = await compilePainting(isolated, r.signal, protocol)
   if (target && !Array.isArray(result)) throw new PaintFailure('target')
   const list = outputs(result)
-  if (!target && list.length + r.state.layers.length > MAX_IMAGE_LAYERS) throw new PaintFailure('limit')
+  if (!target && list.length + r.state.layers.length > MAX_IMAGE_LAYERS) throw overBudget('document_layers', undefined, list.length + r.state.layers.length, MAX_IMAGE_LAYERS)
   const selected = input.selection !== undefined ? object(input.selection) : undefined
   if (selected && selected.usage !== 'reference') {
     check(selected.usage === 'limited' && selected.face === 'image' && (!target || selected.layer_id === target.id))

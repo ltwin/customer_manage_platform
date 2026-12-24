@@ -58,7 +58,7 @@ export async function executeLease(job: ImageJob, session: string, io: JobIO, pa
     } catch (err) {
       signal.throwIfAborted()
       const error = err instanceof PaintFailure
-        ? { code: 'paint_' + err.reason, message: err.message, field: err.field }
+        ? { code: 'paint_' + err.reason, message: err.message, field: err.field, ...(err.usage && { usage: err.usage }) }
         : { code: 'render_failed', message: '图像处理未完成，请重新尝试' }
       body = { ...lease, error }
     }

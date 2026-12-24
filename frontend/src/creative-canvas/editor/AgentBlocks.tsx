@@ -116,6 +116,40 @@ function toolMeta(block: AgentBlock): string {
   return block.state === 'succeeded' && took ? seconds(took) : ''
 }
 
+// Only display the server's fixed diagnostic fields, including older
+// receipts whose short message omitted the actual reason.
+function paintIssue(task: ToolTask) {
+  const r = task.result
+  if (!r || task.state !== 'failed' || !['paint_image', 'edit_image_doc'].includes(task.tool_key)) return
+  const code = text(r.code)
+  if (!/^paint_[a-z_]+$/.test(code)) return
+  const field = text(r.field), hint = text(r.hint)
+  const at = /^(?:layers\[(\d+)\]\.(mask\.)?)?ops\[(\d+)\]|^operations\[(\d+)\]/.exec(field)
+  const pos = /^code:(\d+):(\d+)$/.exec(field)
+  const layer = /^layers\[(\d+)\]/.exec(field)
+  const part = [
+    layer && '本批第 ' + (Number(layer[1]) + 1) + ' 层',
+    at?.[2] && '蒙版',
+    at && '第 ' + (Number(at[3] ?? at[4]) + 1) + ' 条指令',
+    pos && '代码第 ' + pos[1] + ' 行第 ' + pos[2] + ' 列',
+  ].filter(Boolean).join(' · ')
+  const message = text(r.message)
+  const fallback = message === '这次绘画未完成，原图未改动。'
+  const reason = fallback && hint ? hint.split('。')[0] + '。本次未改动原图。' : message
+  let counts = ''
+  const u = r.usage
+  if (u && typeof u === 'object' && 'used' in u && 'limit' in u && 'unit' in u &&
+      typeof u.used === 'number' && typeof u.limit === 'number' && u.used > u.limit) {
+    const format = new Intl.NumberFormat('zh-CN')
+    counts = '已达 ' + format.format(u.used) + ' ' + text(u.unit) + '，上限 ' + format.format(u.limit) +
+      '，超出 ' + format.format(u.used - u.limit)
+  }
+  const advice = hint.replace('本次没有写入，请修正后再试。', '')
+  return { reason, part, counts, hint: counts && code !== 'paint_document_layers'
+    ? '可分次提交完整笔组，保留笔触细节。' : advice.split('。').filter(s => s && !reason.startsWith(s)).join('。'),
+    detail: [code, field, hint].filter(Boolean).join('\n') }
+}
+
 function ToolDetail({ block }: { block: AgentBlock }) {
   const [detail, setDetail] = useState<Detail | null>(null)
   const [failed, setFailed] = useState(false)
@@ -138,7 +172,7 @@ function ToolDetail({ block }: { block: AgentBlock }) {
   if (!detail) return <p className="cc-agent-peek">正在读取…</p>
   const task = blockTask(block)
   const result = task?.state === 'failed' && isImageTask(task)
-    ? text(task.result?.message) || '图像处理未完成，请稍后重试'
+    ? paintIssue(task)?.detail ?? (text(task.result?.message) || '图像处理未完成，请稍后重试')
     : detail.result
   return (
     <dl className="cc-agent-detail">
@@ -233,6 +267,7 @@ function ToolTaskStatus({ task, stopped }: { task: ToolTask; stopped: boolean })
   const detaching = (sending || unknown) && control?.action === 'detach'
   const scene = settled.tool_key === 'write_model' || settled.tool_key === 'export_shots'
   const image = isImageTask(settled)
+  const issue = image && paintIssue(settled)
   const action = unknown ? control?.action : background ? 'cancel' : 'detach'
   const showAction = !ended && !taskReadOnly && !!account &&
     (background || (!stopped && !['render_view', 'inspect_image', 'get_image_selection', 'edit_image_doc'].includes(settled.tool_key)))
@@ -256,7 +291,14 @@ function ToolTaskStatus({ task, stopped }: { task: ToolTask; stopped: boolean })
         )}
       </div>
       {!ended && image && <p>请保持创意空间打开。关闭图像文档或切换画布不影响处理。</p>}
-      {ended && image && settled.state !== 'succeeded' && text(settled.result?.message) &&
+      {issue ? (
+        <div className="cc-agent-paint-issue" role="status">
+          <strong>{issue.reason}</strong>
+          {issue.part && <span>{issue.part}</span>}
+          {issue.counts && <span>{issue.counts}</span>}
+          {issue.hint && <span>{issue.hint}</span>}
+        </div>
+      ) : ended && image && settled.state !== 'succeeded' && text(settled.result?.message) &&
         <p role="status" className="cc-agent-task-error">{text(settled.result?.message)}</p>}
       {!ended && (background || detaching) && scene &&
         <p>请保持创意空间页面打开。</p>}

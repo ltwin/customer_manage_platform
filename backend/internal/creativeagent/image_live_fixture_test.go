@@ -287,6 +287,57 @@ func TestSyntheticImagePage(t *testing.T) {
 	}
 }
 
+// Isolated script, Chrome and PostgreSQL. The over-budget program must
+// return usable feedback without writing a partial layer. Its replacement
+// exceeds the old path ceiling and is reversible as a single edit.
+func TestStudioLargeCorrectionAndUndo(t *testing.T) {
+	if os.Getenv("BRUSH_BROWSER_REHEARSAL") != "1" {
+		t.Skip("local Chrome fixture")
+	}
+	x, c := newSyntheticImage(t, t.TempDir())
+	x.service.EnableImagePages()
+	ctx := t.Context()
+	before := x.brushImageAt(t, 4)
+	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": x.doc})
+	draw := func(id string, n int) llmgateway.ToolCall {
+		code := fmt.Sprintf(`export default ()=>({layers:[0,1].map(k=>({
+			key:"ink"+k,name:"ink"+k,blend:"normal",opacity:1,
+			ops:Array.from({length:%d},(_,i)=>({op:"stroke",brush:"hard",width_px:1,opacity:.75,color: k?0xee8822:0x33ccff,
+				points:[[16,5+(i%%450)],[496,5+(i%%450)]],dynamics:{end_px:75}})),
+			...(k?{}:{mask:{default:255,ops:[{op:"linear",from:[0,0],to:[512,0],colors:[0,16777215],opacity:1}]}})
+		}))})`, n)
+		return sceneCall(id, paintImageTool, map[string]any{"document_id": x.doc, "based_on_revision": "4", "seed": 41, "parameters": []any{}, "code": code})
+	}
+	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(draw("overflow", 1200)), imageTurn(draw("large", 300))}}
+	run := imageRun(t, x.fixture, c, x.doc, s)
+	if run.State != RunWaitingClient {
+		t.Fatal(run.State)
+	}
+	x.paint(t)
+	if imageRevision(t, x.fixture, x.doc) != 4 || x.count("creative_image_actions", "run_id=$1", run.ID) != 0 || x.resume(run.ID).State != RunWaitingClient {
+		t.Fatal("partial write or failed to resume")
+	}
+	data := lastTool(s.request(3))
+	usage, ok := data["usage"].(map[string]any)
+	if !ok || data["code"] != "paint_length" || data["field"] != "layers[1].ops[984]" || usage["over"] != float64(224) {
+		t.Fatal(data)
+	}
+	x.paint(t)
+	if imageRevision(t, x.fixture, x.doc) != 5 || x.count("creative_image_actions", "run_id=$1", run.ID) != 1 || x.resume(run.ID).State != RunSucceeded {
+		t.Fatal("expected a single atomic publication")
+	}
+	plan, err := img.RunChanges(ctx, x.alice, x.doc, run.ID, "", "", "")
+	checkLive(t, err)
+	if plan.Pending != 0 || len(plan.Entries) != 1 {
+		t.Fatal("unexpected history", plan)
+	}
+	_, err = img.DecideRun(ctx, x.alice, command(t, map[string]any{"document_id": x.doc, "run_id": run.ID, "action": "revert", "scope": "entries", "at_revision": plan.Current, "event_seq": plan.Seq, "plan_id": plan.PlanID, "keys": []string{plan.Entries[0].Key}}))
+	checkLive(t, err)
+	if !bytes.Equal(before, x.brushImageAt(t, 6)) {
+		t.Fatal("revert changed original document")
+	}
+}
+
 // Check the actual provider schema, frozen job and pixels together. The
 // browser rehearsal uses no model or external storage.
 func TestFineBrushDefaultPixels(t *testing.T) { checkBrushPixels(t, false) }

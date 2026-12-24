@@ -195,3 +195,11 @@ func describeStudioBrush(name string, p imageFields, prior bool) {
 		p["code"].Desc += " 可解构 path。path.cubic([p0,p1,p2,p3],n) 取三次曲线，path.at(line,t) 返回 {point,tangent,normal}，path.section(line,a,b,n,offset_px=0) 按文档弧长等距取段并沿法向偏移。控制点和点列用当前空间的 [x,y]，方向是文档单位向量，比例 0–1，a≤b，n 为 1–65535 的整数。可直接给点。精细 stroke 另可用 aspect（短长轴比，大于 0 且不超过 1）、angle_deg（顺时针角度）、follow（随笔转向，布尔）和 dynamics.colors（非空 [行程比例,24 位 RGB 整数] 数组，比例 0–1 严格递增，覆盖基础色但仍必填 color，蒙版仅灰度）。"
 	}
 }
+
+func describePaintCapacity(code *schema.ParameterInfo) {
+	code.Desc = strings.NewReplacer(
+		"合计 131072、精细路径总长 262144 px", "合计最多 524288（单笔旧笔印最多 131072）、精细路径总长最多 1048576 px",
+		"16 倍画幅面积、1 MiB", "最多 32 倍画幅面积、4 MiB",
+	).Replace(code.Desc)
+	code.Desc += " 所有层与蒙版累计。超过 262144 px、131072 段或笔印、16 倍面积后还要检查预计计算量。超限看 usage（首次越界的用量、上限、超出量和单位）。失败时整批未写入，按完整笔组重新安排，避免丢掉前面的笔触或删减细节。"
+}

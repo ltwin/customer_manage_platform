@@ -348,3 +348,38 @@ test('色标不挤占别的通道，跨面预算包括节点和可复用的一�
   b.reserve(512*1024*1024 - 512*512*(24+16) - 32*1024,'ops[1]')
   assert.throws(()=>b.reserve(1,'ops[2]'),{reason:'memory',field:'ops[2]'})
 })
+
+test('Studio 跨层全量交付超出旧单批的长线和笔印，超出总量带首个越界位置与用量', () => {
+  const input = { ...request.input, width: 4096, height: 2160, brush_features: ['fine-v1','studio-v1'] as ['fine-v1','studio-v1'] }
+  const line = { ...stroke, radius: .5, points:[[0,10,1],[1024,10,1]] }
+  const {radius: _, ...fine} = { ...line, width_px: 1 }
+  const face = (key: string, n: number) => ({ ...layer, mask: { default:255, ops:[] }, key, ops:Array(n).fill(fine) })
+  validatePaintOutput({layers:[face('a',128), face('b',129)]}, input, 2)
+  validatePaintOutput(Array(300).fill(line), input, 2)
+  validatePaintOutput(Array(1024).fill(fine), input, 2)
+  const req = { ...request, version: 2 as const, input }
+  assert.throws(() => validatePaintOutput({layers:[face('a',512),face('b',513)]}, input, 2), (err: unknown) => {
+    assert.ok(err instanceof PaintFailure)
+    const expected = { reason:'length', field:'layers[1].ops[512]', usage:{used:1049600,limit:1048576} }
+    const reply = {kind:req.kind,version:req.version,instance:req.instance,id:req.id,...err.diagnostic()}
+    assert.throws(() => readPaintReply(reply,req), expected)
+    for (const usage of [{used:2,limit:1,raw:'x'},{used:NaN,limit:1},{used:1,limit:5}])
+      assert.throws(() => readPaintReply({...reply,usage},req),{reason:'invalid'})
+    return true
+  })
+  assert.throws(() => validatePaintOutput(Array(512).fill(line),input,2),{reason:'stamps',field:'ops[511]'})
+  // Expensive diagonals remain available inside the original envelope.
+  const diagonal = {...fine,points:Array.from({length:33},(_,i)=>[i*128,i*67.5])}
+  validatePaintOutput(Array(56).fill(diagonal),input,2)
+  assert.throws(() => validatePaintOutput(Array(300).fill(diagonal),input,2),{reason:'work'})
+  const wide = { ...fine, width_px: 5000, points:[[128,128]] }
+  const small = { ...input,width:256,height:256 }
+  validatePaintOutput(Array(32).fill(wide),small,2)
+  assert.throws(() => validatePaintOutput(Array(33).fill(wide),small,2),{reason:'area',usage:{used:33*65536,limit:32*65536}})
+  const points=Array(60000).fill([0.123456789123,0.123456789123])
+  assert.throws(() => validatePaintOutput([{...fine,points}],square,2),{reason:'bytes'})
+  validatePaintOutput([{...fine,points}],input,2)
+  assert.throws(() => validatePaintOutput([{...fine,points:[]}],input,2),{reason:'operation',field:'ops[0].points'})
+  assert.throws(() => validatePaintOutput({layers:[face('a',1),face('a',1)]},input,2),{reason:'layer_key',field:'layers[1]'})
+  assert.throws(() => validatePaintOutput({layers:[{...face('a',1),name:''}]},input,2),{reason:'layer_name',field:'layers[0]'})
+})

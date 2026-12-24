@@ -12844,9 +12844,15 @@ type ImageJobComplete struct {
 	Error        *struct {
 		Code string `json:"code"`
 
-		// Field 仅限绘画校验错误的指令路径，下标从零开始
+		// Field 绘画指令路径下标从零开始。程序位置 code:行:列 从一开始。
 		Field   *string `json:"field,omitempty"`
 		Message string  `json:"message"`
+
+		// Usage 首次检测超限时的累计量与本项上限。仅用于绘画诊断，不能更改执行限制。
+		Usage *struct {
+			Limit int64 `json:"limit"`
+			Used  int64 `json:"used"`
+		} `json:"usage,omitempty"`
 	} `json:"error,omitempty"`
 	Generation int64                   `json:"generation"`
 	LeaseToken string                  `json:"lease_token"`

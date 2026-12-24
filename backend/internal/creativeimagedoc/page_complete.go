@@ -14,10 +14,16 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
+type PaintUsage struct {
+	Used  int64 `json:"used"`
+	Limit int64 `json:"limit"`
+}
+
 type PageFailure struct {
-	Code    string `json:"code"`
-	Field   string `json:"field,omitempty"`
-	Message string `json:"message"`
+	Usage   *PaintUsage `json:"usage,omitempty"`
+	Code    string      `json:"code"`
+	Field   string      `json:"field,omitempty"`
+	Message string      `json:"message"`
 }
 type PageCompletion struct {
 	BrushHints   []BrushHint `json:"brush_hints,omitempty"`

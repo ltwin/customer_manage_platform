@@ -493,6 +493,14 @@ async function checkPaint(page) {
     if (!Object.isFrozen(path)||path.at(line,0).point[0]!==.25) throw Error()
     return [{...${fine},opacity:random(),points:path.section(line,0,1,12)}]
   }`
+  const prog={brush_features:studio.brush_features}
+  assert.deepEqual(await draw('()=>{\nreturn ]}',prog,2),{failed:'parse',field:'code:2:8'})
+  assert.deepEqual(await draw('()=>{\nreturn fetch}',prog,2),{failed:'restricted',field:'code:2:8'})
+  assert.deepEqual(await draw('()=>unknownVariable',prog,2),{failed:'reference'})
+  assert.deepEqual(await draw('()=>null.x',prog,2),{failed:'type'})
+  assert.deepEqual(await draw('()=>new Array(-1)',prog,2),{failed:'range'})
+  assert.deepEqual(await draw('()=>({ops:[]})',prog,2),{failed:'output'})
+  assert.deepEqual(await draw('()=>[{op:"bad",opacity:.5}]',prog,2),{failed:'operation',field:'ops[0]'})
   const pathOutput = (await draw(sandboxCurve,studio,2)).output[0]
   assert.deepEqual(pathOutput.points[0],[400,217])
   assert.deepEqual(pathOutput.points.at(-1),[600,217])

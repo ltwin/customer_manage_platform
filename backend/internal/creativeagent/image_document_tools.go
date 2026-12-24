@@ -179,6 +179,9 @@ func (t *imageDocumentTool) schemaForCheckpoint(desc string, p imageFields) stri
 		desc = describeFineBrush(t.name, desc, p, t.h.originalFineHints)
 		if t.h.brush == creativeimagedoc.StudioBrush {
 			describeStudioBrush(t.name, p, t.h.priorStudioHints)
+			if t.name == paintImageTool && !t.h.priorStudioHints && !t.h.priorPaintLimits {
+				describePaintCapacity(p["code"])
+			}
 		}
 	}
 	if imageBackgroundKey(t.name) {

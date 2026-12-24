@@ -69,7 +69,7 @@ try {
       return { ...result, faces, ...used.receipt() }
     } catch (error) {
       if (error instanceof PaintFailure) return { failure: { code: 'paint_' + error.reason,
-        message: error.message, field: error.field } }
+        message: error.message, field: error.field, usage: error.usage } }
       throw error
     } finally { view.dispose(); pool.dispose(); gpu.dispose() }
   }, input)

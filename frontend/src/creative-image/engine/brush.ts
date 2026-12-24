@@ -95,8 +95,20 @@ export class BrushEngine {
           await ready()
         }
         if (i) stroke.next(step.options)
-        if (step.passes) stroke.drawPrepared(step.passes)
-        else stroke.draw(step.points, true)
+        // A single dense stroke can span thousands of GPU dispatches.
+        // Yield *inside* it on existing pass/block boundaries. Keep the
+        // cursor, pigment and coverage live until the actual final pass.
+        const count = step.passes?.length ?? Math.ceil(step.points.length / MAX_POINTS)
+        const chunk = 32
+        for (let at = 0; at < count; at += chunk) {
+          if (at) {
+            await this.device.queue.onSubmittedWorkDone()
+            await ready()
+          }
+          const final = at + chunk >= count
+          if (step.passes) stroke.drawPrepared(step.passes.slice(at, at + chunk), final)
+          else stroke.draw(count <= chunk ? step.points : step.points.slice(at * MAX_POINTS, (at + chunk) * MAX_POINTS), final)
+        }
       }
       return await stroke.read('cell')
     } finally { stroke.dispose() }
@@ -342,12 +354,12 @@ export class BrushStroke {
 
   // Only for complete, preflighted host strokes. The cell is already
   // resident, so no prediction, pending tail or late-tile replay is needed.
-  drawPrepared(passes: FineSegment[][]) {
+  drawPrepared(passes: FineSegment[][], final = true) {
     if (this.final || this.options.settings.preset?.version !== 2) throw new Error('精细笔迹状态无效')
     this.checked(() => {
       const tiles = Array.from(this.tiles.values())
       for (const parts of passes) this.dispatchFine(tiles, parts, false)
-      this.final = true
+      this.final = final
     })
   }
 

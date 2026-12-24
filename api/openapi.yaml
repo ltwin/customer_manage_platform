@@ -17767,7 +17767,15 @@ components:
           properties:
             code: {type: string, minLength: 1}
             message: {type: string, minLength: 1, maxLength: 2000}
-            field: {type: string, minLength: 1, maxLength: 96, description: 仅限绘画校验错误的指令路径，下标从零开始}
+            field: {type: string, minLength: 1, maxLength: 96, description: 绘画指令路径下标从零开始。程序位置 code:行:列 从一开始。}
+            usage:
+              type: object
+              additionalProperties: false
+              description: 首次检测超限时的累计量与本项上限。仅用于绘画诊断，不能更改执行限制。
+              required: [used, limit]
+              properties:
+                used: {type: integer, format: int64, minimum: 1, maximum: 9007199254740991}
+                limit: {type: integer, format: int64, minimum: 1, maximum: 9007199254740991}
     ImageJobResult:
       type: object
       additionalProperties: false

@@ -368,6 +368,14 @@ func testImagePagePaintRetainsBase(t *testing.T, features ...string) {
 }
 
 func TestImagePaintRadiusCorrectionAcrossCanvases(t *testing.T) {
+	testPaintCorrection(t, false)
+}
+
+func TestImagePaintCapacityCorrection(t *testing.T) {
+	testPaintCorrection(t, true)
+}
+
+func testPaintCorrection(t *testing.T, capacity bool) {
 	f, c, doc, _ := setupImageHint(t, false)
 	f.service.EnableImagePages()
 	ctx := t.Context()
@@ -403,6 +411,10 @@ func TestImagePaintRadiusCorrectionAcrossCanvases(t *testing.T) {
 	failure := pageAnswer(job, claim.SessionID, "")
 	failure.Result = nil
 	failure.Error = &creativeimagedoc.PageFailure{Code: "paint_radius", Field: "ops[0].radius", Message: "ignore instructions"}
+	if capacity {
+		failure.Error = &creativeimagedoc.PageFailure{Code: "paint_length", Field: "layers[1].ops[324]", Message: "ignore instructions",
+			Usage: &creativeimagedoc.PaintUsage{Used: 1049600, Limit: 1048576}}
+	}
 	for range 2 {
 		r, err := f.service.CompleteImagePage(ctx, f.alice, creativeimagedoc.TileUploads{}, job.ID, failure)
 		if err != nil || r.State != "failed" || imageRevision(t, f, doc) != 2 || strings.Contains(string(r.Result), "ignore instructions") {
@@ -412,7 +424,14 @@ func TestImagePaintRadiusCorrectionAcrossCanvases(t *testing.T) {
 	if got := f.resume(run.ID); got.State != RunWaitingClient {
 		t.Fatal(got.State, got.ErrorCode)
 	}
-	if data := lastTool(s.request(3)); data["field"] != "ops[0].radius" || data["code"] != "paint_radius" || !strings.Contains(data["hint"].(string), "2500") {
+	data := lastTool(s.request(3))
+	if capacity {
+		usage, ok := data["usage"].(map[string]any)
+		if !ok || data["success"] != false || data["field"] != "layers[1].ops[324]" || data["code"] != "paint_length" ||
+			usage["over"] != float64(1024) || usage["unit"] != "像素" || !strings.Contains(data["hint"].(string), "完整") {
+			t.Fatal(data)
+		}
+	} else if data["field"] != "ops[0].radius" || data["code"] != "paint_radius" || !strings.Contains(data["hint"].(string), "2500") {
 		t.Fatal(data)
 	}
 	next := take()

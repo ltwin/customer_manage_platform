@@ -8868,8 +8868,15 @@ export interface components {
             error?: {
                 code: string;
                 message: string;
-                /** @description 仅限绘画校验错误的指令路径，下标从零开始 */
+                /** @description 绘画指令路径下标从零开始。程序位置 code:行:列 从一开始。 */
                 field?: string;
+                /** @description 首次检测超限时的累计量与本项上限。仅用于绘画诊断，不能更改执行限制。 */
+                usage?: {
+                    /** Format: int64 */
+                    used: number;
+                    /** Format: int64 */
+                    limit: number;
+                };
             };
         };
         ImageJobResult: {

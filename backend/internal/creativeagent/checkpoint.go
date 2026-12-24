@@ -95,16 +95,19 @@ func (c *runCheckpoint) matchOlderRegistry(want string) error {
 	// module text or from the capabilities of a newly connected page.
 	if h.service.imagePages != nil {
 		for _, v := range []struct {
-			brush    creativeimagedoc.BrushEnvironment
-			original bool
+			priorLimits bool
+			brush       creativeimagedoc.BrushEnvironment
+			original    bool
 		}{
-			{creativeimagedoc.StudioBrush, false},
-			{creativeimagedoc.FineBrush, false},
-			{creativeimagedoc.FineBrush, true},
-			{creativeimagedoc.LegacyBrush, false},
+			{true, creativeimagedoc.StudioBrush, false},
+			{false, creativeimagedoc.StudioBrush, false},
+			{false, creativeimagedoc.FineBrush, false},
+			{false, creativeimagedoc.FineBrush, true},
+			{false, creativeimagedoc.LegacyBrush, false},
 		} {
 			h.brush, h.originalFineHints = v.brush, v.original
-			h.priorStudioHints = v.brush == creativeimagedoc.StudioBrush
+			h.priorPaintLimits = v.priorLimits
+			h.priorStudioHints = v.brush == creativeimagedoc.StudioBrush && !v.priorLimits
 			got, err := registryDigest(h)
 			if err != nil {
 				return err

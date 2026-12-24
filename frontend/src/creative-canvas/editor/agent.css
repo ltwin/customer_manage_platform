@@ -1550,6 +1550,21 @@
 .cc-agent-image-plan strong {
   color: var(--fg);
 }
+.cc-agent-paint-issue {
+  display: grid;
+  gap: 3px;
+  margin: 6px 0;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--warning);
+  color: var(--fg-2);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.cc-agent-paint-issue strong {
+  color: var(--warning);
+  font-weight: 500;
+}
 .cc-agent-task-error {
   color: var(--warning);
 }

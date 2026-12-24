@@ -45,7 +45,7 @@ func TestPageFineFailurePaths(t *testing.T) {
 				t.Fatalf("unexpected path %+v", r)
 			}
 			for _, data := range r {
-				if strings.Contains(data.(string), "untrusted") {
+				if text, ok := data.(string); ok && strings.Contains(text, "untrusted") {
 					t.Fatalf("received untrusted data %+v", r)
 				}
 			}
@@ -65,6 +65,27 @@ func TestPageCurveDiagnostics(t *testing.T) {
 			if reply["code"] != code || !strings.Contains(hint, term) || reply["field"] != nil || strings.Contains(hint, "untrusted") {
 				t.Fatalf("unexpected %s / %s hint: %+v", kind, code, reply)
 			}
+		}
+	}
+}
+
+func TestPagePaintDiagnosticProjection(t *testing.T) {
+	for key := range paintHints {
+		r := renderFailure("paint_image", &PageFailure{Code: key, Message: "untrusted", Field: "code:1:2"})
+		if r["success"] != false || r["code"] != key || r["message"] == "这次绘画未完成，原图未改动。" ||
+			strings.Contains(r["message"].(string), "untrusted") || (r["field"] == "code:1:2") != (key == "paint_parse" || key == "paint_restricted") {
+			t.Fatal(r)
+		}
+	}
+	for _, u := range []*PaintUsage{{1, 0}, {4, 5}, {1049000, 1048575}, {1 << 54, 1048576}} {
+		r := renderFailure("paint_image", &PageFailure{Code: "paint_length", Usage: u})
+		if r["usage"] != nil {
+			t.Fatal(r)
+		}
+	}
+	for _, field := range []string{"code:1:23 untrusted", "code:0:0", "code:1:2\n", "ops[1]"} {
+		if r := renderFailure("paint_image", &PageFailure{Code: "paint_parse", Field: field}); r["field"] != nil {
+			t.Fatal(r)
 		}
 	}
 }

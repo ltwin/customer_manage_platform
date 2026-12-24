@@ -1,5 +1,5 @@
 import { MAX_PAINT_POINTS } from './paintBudget.ts'
-import { PaintFailure } from './paintFailure.ts'
+import { PaintFailure, overBudget } from './paintFailure.ts'
 import type { PaintInput } from './paintProtocol.ts'
 
 type Point = [number, number]
@@ -17,7 +17,7 @@ function read(value: unknown): Point {
 
 function segments(n: number) {
   if (!Number.isInteger(n) || n < 1) throw new PaintFailure('path_segments')
-  if (n >= MAX_PAINT_POINTS) throw new PaintFailure('points')
+  if (n >= MAX_PAINT_POINTS) throw overBudget('points', undefined, n + 1, MAX_PAINT_POINTS)
 }
 
 function cubic(control: unknown, n: number) {
@@ -54,7 +54,7 @@ function tangent(incoming?: Point, outgoing?: Point): Point {
 function measure(line: unknown, sx: number, sy: number) {
   if (!Array.isArray(line) || !line.length) throw new PaintFailure('path_points')
   const count = line.length
-  if (count > MAX_PAINT_POINTS) throw new PaintFailure('points')
+  if (count > MAX_PAINT_POINTS) throw overBudget('points', undefined, count, MAX_PAINT_POINTS)
   const vertices: Vertex[] = [{ point: read(line[0]), distance: 0 }]
   let length = 0
   for (let i = 1; i < count; i++) {

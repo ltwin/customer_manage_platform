@@ -1,6 +1,6 @@
 import { defaultBrush, MAX_BRUSH_DIAMETER, type BrushDynamics, type BrushSettings, type BrushPoint } from '../../creative-image/state/brush.ts'
 import { MAX_PAINT_POINTS, PaintBudget } from './paintBudget.ts'
-import { isPaintDiagnostic, PaintFailure, type PaintDiagnostic, type PaintError } from './paintFailure.ts'
+import { isPaintDiagnostic, overBudget, PaintFailure, type PaintDiagnostic, type PaintError } from './paintFailure.ts'
 export { PaintFailure, type PaintError } from './paintFailure.ts'
 import { blendModeMeta, type PixelBlendMode } from '../../creative-image/engine/blendModes.ts'
 import { isRecord, MAX_CODE_BYTES, utf8Length } from './protocol.ts'
@@ -191,7 +191,7 @@ function legacyStroke(v: Record<string, unknown>, size: Size, mask: boolean, bud
   color(v.color, mask, path + '.color')
   if (typeof radius !== 'number' || !Number.isFinite(radius) || radius < 0.5 || radius > MAX_BRUSH_DIAMETER / 2)
     throw new PaintFailure('radius', path + '.radius')
-  if (Array.isArray(points) && points.length + budget.points > MAX_PAINT_POINTS) throw new PaintFailure('points', path)
+  if (Array.isArray(points) && points.length + budget.points > MAX_PAINT_POINTS) throw overBudget('points', path, points.length + budget.points, MAX_PAINT_POINTS)
   list(points, MAX_PAINT_POINTS - budget.points, 1)
   budget.points += points.length
   const samples: BrushPoint[] = []
@@ -224,7 +224,7 @@ export function validateDynamics(value: unknown, width: number, opacity: number,
       if (key === 'pressure_size' || key === 'pressure_opacity') {
         requireValid(typeof arg === 'boolean')
       } else if (key === 'width' || key === 'opacity' || key === 'colors') {
-        if (Array.isArray(arg) && arg.length > remaining) throw new PaintFailure('points', field)
+        if (Array.isArray(arg) && arg.length > remaining) throw overBudget('points', field, MAX_PAINT_POINTS - remaining + arg.length, MAX_PAINT_POINTS)
         list(arg, remaining, 1)
         remaining -= arg.length
         let previous = -1
@@ -281,9 +281,9 @@ function fineStroke(v: Record<string, unknown>, size: Size, mask: boolean, budge
   if (shape) extra.push(...Object.keys(shape))
   const { width_px, brush, points } = v
   if (Object.hasOwn(v, 'radius')) throw new PaintFailure('width_px', path + '.width_px')
-  if (!Object.hasOwn(v, 'points')) throw new PaintFailure('invalid', path + '.points')
+  if (!Object.hasOwn(v, 'points')) throw new PaintFailure(size.brush_features ? 'operation' : 'invalid', path + '.points')
   try { fields(v, ['op', 'opacity', 'brush', 'width_px', 'color', 'points', ...extra]) }
-  catch { throw new PaintFailure('invalid', path) }
+  catch { throw new PaintFailure(size.brush_features ? 'operation' : 'invalid', path) }
   if (brush !== 'hard' && brush !== 'soft') throw new PaintFailure('brush', path + '.brush')
   color(v.color, mask, path + '.color')
   try { number(width_px, Number.MIN_VALUE, MAX_BRUSH_DIAMETER) }
@@ -292,8 +292,8 @@ function fineStroke(v: Record<string, unknown>, size: Size, mask: boolean, budge
     try { number(v.flow) } catch { throw new PaintFailure('flow', path + '.flow') }
   }
   const remaining = MAX_PAINT_POINTS - budget.points
-  if (Array.isArray(points) && points.length > remaining) throw new PaintFailure('points', path)
-  try { list(points, remaining, 1) } catch { throw new PaintFailure('invalid', path + '.points') }
+  if (Array.isArray(points) && points.length > remaining) throw overBudget('points', path, points.length + budget.points, MAX_PAINT_POINTS)
+  try { list(points, remaining, 1) } catch { throw new PaintFailure(size.brush_features ? 'operation' : 'invalid', path + '.points') }
   const rect = relativeTo(size)
   const samples: BrushPoint[] = []
   for (const [i, p] of points.entries()) {
@@ -314,35 +314,43 @@ function fineStroke(v: Record<string, unknown>, size: Size, mask: boolean, budge
 
 function ops(values: unknown, size: Size, mask: boolean, budget: PaintBudget, prefix = '') {
   if (Array.isArray(values) && values.length + budget.ops > 4096)
-    throw new PaintFailure('operations', prefix + 'ops[' + (4096 - budget.ops) + ']')
+    throw overBudget('operations', prefix + 'ops[' + (4096 - budget.ops) + ']', values.length + budget.ops, 4096)
   list(values, 4096 - budget.ops, mask ? 0 : 1)
   budget.beginFace(mask)
   budget.ops += values.length
   for (const [i, v] of values.entries()) {
     const path = prefix + 'ops[' + i + ']'
-    record(v)
-    opacity(v.opacity, path)
-    if (v.op === 'stroke') {
-      if (budget.version === 2 && Object.hasOwn(v, 'width_px')) fineStroke(v, size, mask, budget, path)
-      else if (budget.version === 2 && (Object.hasOwn(v, 'dynamics') || Object.hasOwn(v, 'flow')))
-        throw new PaintFailure('width_px', path + '.width_px')
-      else legacyStroke(v, size, mask, budget, path)
-      continue
+    try { validateOp(v, size, mask, budget, path) }
+    catch (err) {
+      if (!size.brush_features || !(err instanceof PaintFailure) || err.field) throw err
+      throw new PaintFailure(err.reason === 'invalid' || err.reason === 'limit' ? 'operation' : err.reason, path, err.usage)
     }
-    budget.fill(path)
-    if (v.op === 'fill') {
-      fields(v, ['op', 'opacity', 'color'])
-      color(v.color, mask, path + '.color')
-    } else {
-      requireValid(v.op === 'linear' || v.op === 'radial')
-      fields(v, ['op', 'opacity', 'from', 'to', 'colors'])
-      coords(v.from, size, false, path + '.from')
-      coords(v.to, size, false, path + '.to')
-      if (v.from[0] === v.to[0] && v.from[1] === v.to[1]) throw new PaintFailure('gradient', path)
-      list(v.colors, 2, 2)
-      color(v.colors[0], mask, path + '.colors[0]')
-      color(v.colors[1], mask, path + '.colors[1]')
-    }
+  }
+}
+
+function validateOp(v: unknown, size: Size, mask: boolean, budget: PaintBudget, path: string) {
+  record(v)
+  opacity(v.opacity, path)
+  if (v.op === 'stroke') {
+    if (budget.version === 2 && Object.hasOwn(v, 'width_px')) fineStroke(v, size, mask, budget, path)
+    else if (budget.version === 2 && (Object.hasOwn(v, 'dynamics') || Object.hasOwn(v, 'flow')))
+      throw new PaintFailure('width_px', path + '.width_px')
+    else legacyStroke(v, size, mask, budget, path)
+    return
+  }
+  budget.fill(path)
+  if (v.op === 'fill') {
+    fields(v, ['op', 'opacity', 'color'])
+    color(v.color, mask, path + '.color')
+  } else {
+    requireValid(v.op === 'linear' || v.op === 'radial')
+    fields(v, ['op', 'opacity', 'from', 'to', 'colors'])
+    coords(v.from, size, false, path + '.from')
+    coords(v.to, size, false, path + '.to')
+    if (v.from[0] === v.to[0] && v.from[1] === v.to[1]) throw new PaintFailure('gradient', path)
+    list(v.colors, 2, 2)
+    color(v.colors[0], mask, path + '.colors[0]')
+    color(v.colors[1], mask, path + '.colors[1]')
   }
 }
 
@@ -354,10 +362,16 @@ function layer(v: unknown, keys: Set<string>, size: Size, budget: PaintBudget, p
   record(v)
   const masked = Object.hasOwn(v, 'mask')
   fields(v, ['key', 'name', 'blend', 'opacity', 'ops', ...(masked ? ['mask'] : [])])
-  identifier(v.key)
-  requireValid(!keys.has(v.key))
+  try {
+    identifier(v.key)
+    requireValid(!keys.has(v.key))
+  } catch (err) {
+    if (size.brush_features) throw new PaintFailure('layer_key', path)
+    throw err
+  }
   keys.add(v.key)
-  requireValid(typeof v.name === 'string' && v.name.length <= 400 && v.name.trim() && [...v.name].length <= 200 && !v.name.includes('\0'))
+  if (typeof v.name !== 'string' || v.name.length > 400 || !v.name.trim() || [...v.name].length > 200 || v.name.includes('\0'))
+    throw size.brush_features ? new PaintFailure('layer_name', path) : new PaintFailure('invalid')
   if (typeof v.blend !== 'string' || !blendModeMeta(v.blend)) throw new PaintFailure('blend', path + '.blend')
   opacity(v.opacity, path)
   ops(v.ops, size, false, budget, path + '.')
@@ -376,14 +390,24 @@ function validateStructure(value: unknown, size: Size, version: PaintVersion): a
     requireValid(version === 2 && Array.isArray(size.brush_features) && size.brush_features.length === 2 &&
       size.brush_features[0] === 'fine-v1' && size.brush_features[1] === 'studio-v1')
   }
-  const budget = new PaintBudget(size, version)
+  const budget = new PaintBudget(size, version, !!size.brush_features)
+  if (size.brush_features && Array.isArray(value) && !value.length) throw new PaintFailure('output')
   if (Array.isArray(value)) ops(value, size, false, budget)
   else {
+    if (size.brush_features && (!isRecord(value) || !Array.isArray(value.layers) || !value.layers.length || Object.keys(value).length !== 1))
+      throw new PaintFailure('output')
     fields(value, ['layers'])
-    if (Array.isArray(value.layers) && value.layers.length > 16) throw new PaintFailure('layers', 'layers[16]')
+    if (Array.isArray(value.layers) && value.layers.length > 16) throw overBudget('layers', 'layers[16]', value.layers.length, 16)
     list(value.layers, 16, 1)
     const keys = new Set<string>()
-    for (const [i, item] of value.layers.entries()) layer(item, keys, size, budget, 'layers[' + i + ']')
+    for (const [i, item] of value.layers.entries()) {
+      const path = 'layers[' + i + ']'
+      try { layer(item, keys, size, budget, path) }
+      catch (err) {
+        if (!size.brush_features || !(err instanceof PaintFailure) || err.field) throw err
+        throw new PaintFailure('output', path)
+      }
+    }
   }
   budget.finish()
 }
@@ -392,11 +416,11 @@ const MAX_OUTPUT_BYTES = 1024 * 1024
 
 // Only revisit oversized, structurally valid output. Charge the enclosing
 // arrays once, including each layer's UTF-8 metadata and optional mask.
-function byteOverflow(output: PaintOutput) {
+function byteOverflow(output: PaintOutput, limit: number) {
   let bytes = Array.isArray(output) ? 2 : '{"layers":[]}'.length
   const charge = (value: unknown, index: number, path: string) => {
     bytes += utf8Length(JSON.stringify(value)) + Number(index > 0)
-    if (bytes > MAX_OUTPUT_BYTES) throw new PaintFailure('bytes', path)
+    if (bytes > limit) throw overBudget('bytes', path, bytes, limit)
   }
   const face = (items: PaintOp[], prefix: string) => {
     for (const [i, op] of items.entries()) charge(op, i, prefix + 'ops[' + i + ']')
@@ -412,9 +436,11 @@ function byteOverflow(output: PaintOutput) {
 
 export function validatePaintOutput(value: unknown, size: Size, version: PaintVersion = 1): asserts value is PaintOutput {
   validateStructure(value, size, version)
-  if (utf8Length(JSON.stringify(value)) > MAX_OUTPUT_BYTES) {
-    if (version === 2) byteOverflow(value)
-    throw new PaintFailure('bytes')
+  const limit = size.brush_features ? 4 * MAX_OUTPUT_BYTES : MAX_OUTPUT_BYTES
+  const bytes = utf8Length(JSON.stringify(value))
+  if (bytes > limit) {
+    if (version === 2) byteOverflow(value, limit)
+    throw overBudget('bytes', undefined, bytes, limit)
   }
 }
 
@@ -425,7 +451,7 @@ export function readPaintReply(value: unknown, request: PaintRequest): PaintOutp
   if (Object.hasOwn(value, 'error')) {
     const { kind: _k, version: _v, id: _id, instance: _i, ...failure } = value
     requireValid(isPaintDiagnostic(failure, request.version, !!request.input.brush_features))
-    throw new PaintFailure(failure.error, failure.field)
+    throw new PaintFailure(failure.error, failure.field, failure.usage)
   }
   fields(value, ['kind', 'version', 'instance', 'id', 'output'])
   validatePaintOutput(value.output, request.input, request.version)

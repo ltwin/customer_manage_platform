@@ -243,6 +243,8 @@ try {
     op:'stroke',brush:'hard',color:i%2?0xffffff:0x334455,opacity:.4,width_px:1,
     points:[[96,3.5+i%57],[544,3.5+i%57]]}))` }
   add('dense','paint_image',dense)
+  add('studio-count','paint_image',{...fine,brush_features:studioFeatures,
+    code:"export default ()=>Array(4097).fill({op:'fill',opacity:1,color:0})"})
   add('fine-repaint','edit_image_doc',{brush_features,repaint:{id:'photo',face:'image',mode:'single',params:{gain:1},
     targets:[{id:'photo',face:'image'}]}})
   add('no-output','paint_image',{ ...glow,code:glow.code.replace("color:0xfeab18,opacity:1","color:0xfeab18,opacity:0") })
@@ -331,7 +333,7 @@ try {
     if (path.endsWith('/lease')) return send({lease_until:'2030-01-01T00:01:00Z'})
     if (path.includes('/image-jobs/') && path.endsWith('/complete')) {
       const body = req.postDataJSON()
-      if (body.error && !['flat-direct-bad','flat-color-bad','no-output','bad-tip','fine-bad-last','fine-no-path','fine-bad-mask'].includes(current)) errors.push([current,body.error])
+      if (body.error && !['studio-count','flat-direct-bad','flat-color-bad','no-output','bad-tip','fine-bad-last','fine-no-path','fine-bad-mask'].includes(current)) errors.push([current,body.error])
       replies[current] = body
       return send({id:current,state:body.error?'failed':'succeeded',result:{}})
     }
@@ -427,6 +429,10 @@ try {
     assert.ok(!candidates.some(c=>c.id===id))
   }
   assert.equal(replies['fine-bad-mask'].error.code,'paint_pressure')
+  assert.deepEqual(replies['studio-count'].error.usage,{used:4097,limit:4096})
+  assert.equal(replies['studio-count'].error.code,'paint_operations')
+  assert.equal(replies['studio-count'].error.field,'ops[4096]')
+  assert.ok(!candidates.some(c=>c.id==='studio-count'))
   assert.equal(replies['fine-group'].result.operations.length,1)
   for (const [id,ref] of [['curve-fold','curve-raw'],['curve-clip','curve-clip-ref'],['curve-shift','curve-shift-ref']]) {
     assert.equal(hashFor(id).length,2,id)

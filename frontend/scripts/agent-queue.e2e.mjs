@@ -320,6 +320,34 @@ try {
     await s.close()
   })
 
+  await check('paint diagnostics: failed foreground and previous receipts', async () => {
+    const s = await scene()
+    const task = {handle:'cctask_21',mode:'foreground',state:'failed',revision:'2',run_id:'run',
+      tool_step_id:'step',tool_key:'paint_image',result:{message:'笔迹总长度超限，本次未改动原图。',code:'paint_length',
+        field:'layers[1].mask.ops[324]',hint:'保留完整笔路分次提交。',usage:{used:1049600,limit:1048576,over:1024,unit:'像素'}}}
+    const block = {id:'ccbk_bg',run_id:'run',ordinal:'1',type:'tool',state:'failed',revision:'1',
+      payload_version:1,hidden:false,started_at:'2026-11-11T00:00:02Z',
+      payload:{title:'分层绘画',tool_key:'paint_image',step_id:'step',node_refs:[],task}}
+    await s.emit('block.created', block)
+    const card=s.page.locator('[data-block="ccbk_bg"]')
+    await card.getByText('本批第 2 层 · 蒙版 · 第 325 条指令').waitFor()
+    await card.getByText(/超出 1,024/).waitFor()
+    await card.getByRole('button',{name:/分层绘画/}).click()
+    await card.locator('.cc-agent-detail').getByText(/paint_length/).waitFor()
+    assert.match(await card.locator('.cc-agent-detail').innerText(), /layers\[1\].mask.ops\[324\]/)
+    // The row hover target extends 6px into each gutter. Measure the
+    // visible panel and the new diagnostic text, not this padded target.
+    const panel=s.page.locator('.cc-agent-panel')
+    if (process.env.AGENT_TASK_SCREENSHOTS)
+      await panel.screenshot({path:process.env.AGENT_TASK_SCREENSHOTS+'/paint-issue.png'})
+    for (const item of [panel,card.locator('.cc-agent-paint-issue'),card.locator('.cc-agent-detail')])
+      assert.ok(await item.evaluate(el=>el.scrollWidth<=el.clientWidth))
+    await s.emit('block.updated',{block_id:block.id,revision:'2',state:'failed',patch:{set:{...block.payload,
+      task:{...task,revision:'3',result:{message:'这次绘画未完成，原图未改动。',hint:'累计笔印超过 131072 枚。',code:'paint_stamps'}}}}})
+    await card.locator('.cc-agent-paint-issue').getByText(/累计笔印超过/).first().waitFor()
+    await s.close()
+  })
+
   await check('background task: immediate feedback, failure recovery, history refresh and notification order', async () => {
     let release
     const gate = new Promise((resolve) => { release = resolve })

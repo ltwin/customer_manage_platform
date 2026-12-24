@@ -260,7 +260,7 @@ func TestFineBrushCheckpoint(t *testing.T) {
 	}
 	for name, fields := range map[string][]string{
 		editImageDocTool: {"aspect", "angle_deg", "follow"},
-		paintImageTool:   {"path.cubic", "path.section", "path.at", "dynamics.colors", "不能与 run_in_background=true 同用"},
+		paintImageTool:   {"path.cubic", "path.section", "path.at", "dynamics.colors", "1048576", "524288", "usage", "不能与 run_in_background=true 同用"},
 	} {
 		info, err := (&imageDocumentTool{name: name, h: studio}).Info(t.Context())
 		if err != nil {
@@ -279,6 +279,10 @@ func TestFineBrushCheckpoint(t *testing.T) {
 		if strings.Contains(raw, "brush_features") {
 			t.Fatal("leaked page capabilities")
 		}
+	}
+	previousStudio, err := registryDigest(&runtimeHandler{service: f.service, held: h.held, brush: creativeimagedoc.StudioBrush, priorPaintLimits: true})
+	if err != nil || previousStudio == snapshot.registryDigest || snapshot.matchOlderRegistry(previousStudio) != nil || !studio.priorPaintLimits || studio.priorStudioHints {
+		t.Fatal("pre-capacity studio registry not restored", err)
 	}
 	oldStudio, err := registryDigest(&runtimeHandler{service: f.service, held: h.held, brush: creativeimagedoc.StudioBrush, priorStudioHints: true})
 	if err != nil || oldStudio == snapshot.registryDigest || snapshot.matchOlderRegistry(oldStudio) != nil || !studio.priorStudioHints || studio.brush != creativeimagedoc.StudioBrush {
