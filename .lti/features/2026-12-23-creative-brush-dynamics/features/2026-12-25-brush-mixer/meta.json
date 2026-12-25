@@ -1,0 +1,71 @@
+{
+  "uid": "e3700418-95b3-4082-9332-14cb7b277a71",
+  "revision": 4,
+  "id": "brush-mixer",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "creative-brush-dynamics",
+  "designBinding": {
+    "version": 4,
+    "uses": [
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:怎样收锋又不改变亮度",
+      "design:同面画擦如何只提交一次",
+      "design:P1 从造型到局部返修",
+      "design:直接画、试画和二次返修",
+      "design:混合器如何在现有层系上工作",
+      "design:滤镜与高低频分离",
+      "design:接口与数据契约",
+      "design:挂载点",
+      "design:验证与交付",
+      "design:需实证的决定",
+      "architecture:精细笔触的执行边界",
+      "patterns:连续笔触的求值",
+      "api:精细绘制与任务领取",
+      "data:版本化的绘画来源",
+      "api:程序笔触与试画交接",
+      "api:混合器与涂抹",
+      "patterns:沿笔路取样",
+      "api:图像滤镜与高低频分离",
+      "patterns:邻域滤镜与分频重组"
+    ],
+    "delivers": [
+      "api:混合器与涂抹",
+      "patterns:沿笔路取样",
+      "api:图像滤镜与高低频分离",
+      "patterns:邻域滤镜与分频重组"
+    ]
+  },
+  "state": "approved",
+  "createdAt": "2026-12-25T01:56:46.083Z",
+  "updatedAt": "2026-12-25T03:42:33.403Z",
+  "risk": {
+    "factors": [
+      "trust-boundary",
+      "concurrency",
+      "perf-sensitive",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-12-25T03:42:32.851Z",
+      "contentHash": "38cdcdfd7b6df463"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-12-25T03:42:32.851Z",
+      "contentHash": "fb0a0b3aecb4ac3a",
+      "deltaHash": "bfbcf9cd345d9118"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}

@@ -1,0 +1,43 @@
+{
+  "uid": "8339fa21-ac4f-4bc2-9938-ca6372af7fcd",
+  "revision": 3,
+  "id": "brush-texture",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "creative-brush-dynamics",
+  "designBinding": {
+    "version": 4,
+    "uses": [
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:怎样收锋又不改变亮度",
+      "design:同面画擦如何只提交一次",
+      "design:P1 从造型到局部返修",
+      "design:直接画、试画和二次返修",
+      "design:接口与数据契约",
+      "design:挂载点",
+      "design:验证与交付",
+      "design:需实证的决定",
+      "architecture:精细笔触的执行边界",
+      "patterns:连续笔触的求值",
+      "api:精细绘制与任务领取",
+      "data:版本化的绘画来源",
+      "api:程序笔触与试画交接",
+      "data:材质笔尖及资源持有"
+    ],
+    "delivers": [
+      "data:材质笔尖及资源持有"
+    ]
+  },
+  "state": "draft",
+  "createdAt": "2026-12-25T01:56:48.774Z",
+  "updatedAt": "2026-12-25T03:42:05.650Z",
+  "approvals": {},
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}
