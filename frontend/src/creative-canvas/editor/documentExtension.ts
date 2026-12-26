@@ -26,6 +26,8 @@ export type ResultProps = {
   request?: import('../../api/schema').components['schemas']['CreativeAgentMessageBlock'][]
 }
 type Extension = {
+  openProjects?:()=>void
+  inspectScene?: (node: CanvasNode) => void
   Results?: ComponentType<ResultProps>
   editOnCanvas?: (node: CanvasNode) => void
   ReplyIssue?: ComponentType<{ canvas: string; run: string; code?: string; latest?: boolean }>
@@ -37,6 +39,7 @@ type Extension = {
     Icon: ComponentType<{ size?: number }>
     title: (canvas: Canvas) => string
   }
+  collectImage?:(node:CanvasNode)=>void
   collectSelection?: () => void
   hideGeneration?: boolean
   DraftPreview?: ComponentType<{ node: CanvasNode }>

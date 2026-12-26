@@ -1,3 +1,4 @@
+import { photographer } from '../shootbinding/version.ts'
 import { useState } from 'react'
 import { ArrowLeft, Clapperboard, List, LayoutGrid, Sparkles, Undo2, Redo2, X } from 'lucide-react'
 import { Button, IconButton, Segmented } from '../shootplan/ui/components.tsx'
@@ -42,7 +43,7 @@ function Header({ b }: { b: Book }) {
               label: (
                 <>
                   <List size={16} />
-                  排期表
+                  {photographer ? '拍摄清单' : '排期表'}
                 </>
               ),
             },
@@ -89,10 +90,9 @@ export function Workspace(host: Host) {
   const message = error || note || (missing.length ? '部分场景暂不可读，已保留原图' : '')
   return (
     <section
-      className={
-        'bk ' + (mode === 'field' ? 'sp-paper' : 'sp-workspace') + (host.agentOpen ? ' split' : '')
-      }
+      className={'bk ' + (mode === 'field' ? 'sp-paper' : 'sp-workspace') + (host.agentOpen ? ' split' : '')}
       data-book={host.id}
+      data-photo={photographer || undefined}
     >
       {mode !== 'field' && <Header b={b} />}
       {message && (

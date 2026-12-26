@@ -101,7 +101,7 @@ export function Adopt({ host, frame: liveFrame, image: liveImage, immediate }: A
       const selection = frame && atMarker(frame.doc, frame.marker.id)
       if (selection?.problem) throw Error(selection.problem)
       const cam = selection?.camera.camera
-      if (frame && !cam) throw Error('这个机位已失效，请返回选片台核对')
+      if (frame && !cam) throw Error('这个机位已失效，请重新打开分镜核对')
       const shot: Shot = newShot(name.trim(), source?.id, frame?.marker.id)
       shot.cue = cue.trim()
       if (source && cam) {

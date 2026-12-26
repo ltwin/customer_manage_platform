@@ -1,5 +1,5 @@
 import { Gallery } from '../shootvisual/Gallery.tsx'
-import { visualDemo, outfitStudio } from '../shootbinding/version.ts'
+import { photographer, visualDemo, outfitStudio } from '../shootbinding/version.ts'
 import { useContext, useState, useEffect } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, Clapperboard, Plus, Sparkles, X } from 'lucide-react'
@@ -48,9 +48,15 @@ export function Launcher(host: DocumentHost) {
     }
   }
   const blank = !canvas.nodes.length && !hide && !host.agentOpen
+  if (photographer && !blank) return null
   return (
     <section
-      className={'sp-workspace bk-launch' + (blank ? ' bk-intro' : '') + (host.agentOpen ? ' split' : '')}
+      className={
+        'sp-workspace bk-launch' +
+        (photographer ? ' pc-intro' : '') +
+        (blank ? ' bk-intro' : '') +
+        (host.agentOpen ? ' split' : '')
+      }
       aria-label="拍摄工作区"
     >
       {blank && (
@@ -60,7 +66,11 @@ export function Launcher(host: DocumentHost) {
           </IconButton>
           <Clapperboard size={28} strokeWidth={1.45} />
           <h1>想拍怎样的一组照片？</h1>
-          <p>从一张参考图、一句想法开始，或交给助手一起推敲。</p>
+          <p>
+            {photographer
+              ? '说说想拍的瞬间，或导入已有的分镜图。'
+              : '从一张参考图、一句想法开始，或交给助手一起推敲。'}
+          </p>
         </>
       )}
       <div className="bk-row">
@@ -83,10 +93,10 @@ export function Launcher(host: DocumentHost) {
               )
             }}
           >
-            交给助手策划
+            {photographer ? '和助手一起创作' : '交给助手策划'}
           </Button>
         )}
-        {visualDemo && <Gallery host={host} />}
+        {!photographer && visualDemo && <Gallery host={host} />}
         {plans.length === 1 && (
           <Button icon={<Clapperboard size={15} />} onClick={() => open(plans[0])}>
             打开策划
@@ -109,11 +119,13 @@ export function Launcher(host: DocumentHost) {
             ))}
           </select>
         )}
-        <Button disabled={busy} icon={<Plus size={15} />} onClick={() => void begin()}>
-          {busy ? '创建中…' : '新建策划'}
-        </Button>
+        {(!photographer || blank) && (
+          <Button disabled={busy} icon={<Plus size={15} />} onClick={() => void begin()}>
+            {busy ? '创建中…' : photographer ? '手动建分镜表' : '新建策划'}
+          </Button>
+        )}
       </div>
-      {blank && example && (
+      {!photographer && blank && example && (
         <Button
           variant="ghost"
           onClick={() =>

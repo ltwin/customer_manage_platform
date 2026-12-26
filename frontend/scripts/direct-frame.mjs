@@ -326,7 +326,7 @@ export function direct({ design: d, source, target, performance }, bind) {
   check(camera, '来源镜头缺少相机')
   if (d.light) {
     const { sky, ambient, ev, lamps } = d.light
-    check(Array.isArray(lamps) && lamps.length <= 8, 'lamps 为面光数组')
+    check(Array.isArray(lamps) && lamps.length <= 8, 'light.lamps 须为面光数组，每项用 name、at、to、width、height、tint (#RRGGBB)、power (cd/m²)')
     if (d.limits?.lights !== undefined)
       check(lamps.length <= number(d.limits.lights, 0, 8), '灯数超出可用设备，请精简布光')
     for (const { name, at, to, width, height, power, tint, roll } of lamps) {
@@ -362,7 +362,8 @@ export function direct({ design: d, source, target, performance }, bind) {
       {
         op: 'set_environment',
         environment: {
-          sky: { kind: 'color', color: color(sky) },
+          // Explicitly unlit sky. Ambient fill remains a separate authoring control.
+          sky: { kind: 'color', color: sky===false?'#000000':color(sky) },
           ambient: { color: '#ffffff', intensity: number(ambient, 0, 10) },
           fog: null,
         },

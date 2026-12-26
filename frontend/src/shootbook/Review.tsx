@@ -6,7 +6,9 @@ import { ModeImage, type TakeView } from '../shootdemo/ShotModes.tsx'
 import { LightPlan } from '../shootdemo/LightPlan.tsx'
 import { Picture as Reference } from '../shootdemo/Elements.tsx'
 import { sourceKey } from '../shootplan/sources.ts'
-import { cameraLabel } from '../shootdemo/facts.ts'
+import { useContext, type ReactNode } from 'react'
+import { RoomContext } from '../shootroom/host.ts'
+import { exposureLabel, cameraLabel } from '../shootdemo/facts.ts'
 import { edition } from '../shootdemo/editions.ts'
 import { drawing } from '../shootdemo/draw.ts'
 import { lightStatus } from '../shootstudio/light.ts'
@@ -14,7 +16,7 @@ import { addReference } from '../shootstudio/characters.ts'
 import { readScene } from '../creative-scene/api.ts'
 import { num, sequence } from './schedule.ts'
 import { Picture, Priority, Duration } from './Desk.tsx'
-import { poseStudio } from '../shootbinding/version.ts'
+import { photographer, poseStudio } from '../shootbinding/version.ts'
 import { Direct } from './Direct.tsx'
 import type { Book } from './useBook.ts'
 import './review.css'
@@ -57,6 +59,7 @@ export function Review({ b }: { b: Book }) {
 }
 function Stage({ s, b }: { s: Shot; b: Book }) {
   const { host, board } = b
+  const studio = useContext(RoomContext)
   const doc = b.sources[sourceKey(s)]
   const canvasScenes = host.canvas.nodes.flatMap((n) => {
     const id = n.data.document_id
@@ -417,11 +420,12 @@ function Stage({ s, b }: { s: Shot; b: Book }) {
                 icon={<Box size={14} />}
                 onClick={async () => {
                   if (await b.flush()) {
-                    host.open(node, target?.m.id)
+                    if (photographer && target) studio.current?.inspect?.(node, target.m.id)
+                    else host.open(node, target?.m.id)
                   }
                 }}
               >
-                3D 调整
+                {photographer && target ? '调整分镜' : '3D 调整'}
               </Button>
             )}
           </div>
@@ -445,7 +449,7 @@ function Stage({ s, b }: { s: Shot; b: Book }) {
         {other ? (
           <div className="bk-warn">正在比较候选。右侧口令与制作笔记仍属于原镜。</div>
         ) : (
-          <Direct b={b} shot={s} />
+          !photographer && <Direct b={b} shot={s} />
         )}
         {s.performer && <div className="bk-warn">{s.performer}</div>}
         {!!marks.length && (
@@ -482,79 +486,125 @@ function Stage({ s, b }: { s: Shot; b: Book }) {
           <Priority b={b} s={s} />
           <Duration b={b} s={s} />
         </div>
-        {facts && !!facts.lamps.length && <LightPlan facts={facts} compact />}
-        <input
-          ref={input}
-          type="file"
-          accept="image/jpeg,image/webp,image/png"
-          hidden
-          onChange={(e) => void b.upload([...(e.target.files ?? [])], s)}
-        />
-        <Button icon={<ImagePlus size={14} />} onClick={() => input.current?.click()}>
-          {ref ? '换参考图' : '添加参考图'}
-        </Button>
-        {!!images.length && (
-          <select
-            className="sp-input"
-            aria-label="从画布选择参考"
-            value=""
-            onChange={(e) => {
-              const n = images.find((item) => item.id === e.target.value)
-              const id = n?.data.content_revision_id
-              if (!id || !n) return
-              const found = board.refs.find((item) => item.source === id)
-              const next = found ?? {
-                id: crypto.randomUUID(),
-                label: '构图',
-                note: n.metadata.title || '',
-                source: id,
-              }
-              b.submit({
-                ...b.plan,
-                board: { ...board, refs: found ? board.refs : [...board.refs, next] },
-                shots: b.plan.shots.map((item) =>
-                  item.id === s.id ? { ...item, reference: next.id } : item,
-                ),
-              })
-            }}
-          >
-            <option value="">从画布选择参考</option>
-            {images.map((n) => (
-              <option key={n.id} value={n.id}>
-                {n.metadata.title || '画布图片'}
-              </option>
-            ))}
-          </select>
+        {photographer && (
+          <>
+            {facts && (
+              <div className="pc-lens">
+                <strong>{facts.mm} mm</strong>　{facts.aspect}　机高 {facts.camera[1].toFixed(2)} m
+                <small>{exposureLabel(facts) ? '预演 · ' + exposureLabel(facts) : '曝光需现场测定'}</small>
+              </div>
+            )}
+            <Field label="现场参数计划">
+              <input
+                aria-label="现场参数计划"
+                className="sp-input"
+                placeholder="焦距、光圈、快门、ISO"
+                maxLength={120}
+                value={s.settings ?? ''}
+                onChange={(e) => b.change(s, { settings: e.target.value }, true)}
+              />
+            </Field>
+            <Field label="用光">
+              <textarea
+                className="sp-input"
+                rows={2}
+                placeholder="方向、灯具与附件"
+                value={s.light}
+                onChange={(e) => b.change(s, { light: e.target.value }, true)}
+              />
+            </Field>
+          </>
         )}
-        <Field label="制作方式">
-          <select
-            className="sp-input"
-            value={s.method}
-            onChange={(e) => b.change(s, { method: e.target.value })}
-          >
-            {methods.map((m) => (
-              <option key={m}>{m}</option>
-            ))}
-          </select>
-        </Field>
-        {(
-          [
-            ['framing', '构图意图'],
-            ['light', '用光'],
-            ['practical', '现场实物'],
-            ['composite', '合成目标'],
-            ['need', '补拍素材'],
-          ] as const
-        ).map(([key, label]) => (
-          <Field key={key} label={label}>
-            <textarea
-              rows={3}
+        {facts && !!facts.lamps.length && <LightPlan facts={facts} compact />}
+        <Fold title="参考图与拍摄方式">
+          <input
+            ref={input}
+            type="file"
+            accept="image/jpeg,image/webp,image/png"
+            hidden
+            onChange={(e) => void b.upload([...(e.target.files ?? [])], s)}
+          />
+          <Button icon={<ImagePlus size={14} />} onClick={() => input.current?.click()}>
+            {ref ? '换参考图' : '添加参考图'}
+          </Button>
+          {!!images.length && (
+            <select
               className="sp-input"
-              value={s[key] ?? ''}
-              onChange={(e) => b.change(s, { [key]: e.target.value }, true)}
-            />
+              aria-label="从画布选择参考"
+              value=""
+              onChange={(e) => {
+                const n = images.find((item) => item.id === e.target.value)
+                const id = n?.data.content_revision_id
+                if (!id || !n) return
+                const found = board.refs.find((item) => item.source === id)
+                const next = found ?? {
+                  id: crypto.randomUUID(),
+                  label: '构图',
+                  note: n.metadata.title || '',
+                  source: id,
+                }
+                b.submit({
+                  ...b.plan,
+                  board: { ...board, refs: found ? board.refs : [...board.refs, next] },
+                  shots: b.plan.shots.map((item) =>
+                    item.id === s.id ? { ...item, reference: next.id } : item,
+                  ),
+                })
+              }}
+            >
+              <option value="">从画布选择参考</option>
+              {images.map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.metadata.title || '画布图片'}
+                </option>
+              ))}
+            </select>
+          )}
+          <Field label="制作方式">
+            <select
+              className="sp-input"
+              value={s.method}
+              onChange={(e) => b.change(s, { method: e.target.value })}
+            >
+              {methods.map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
           </Field>
-        ))}
+        </Fold>
+        <Fold title="构图、实物与后期">
+          {photographer &&
+            (['place', 'outfit'] as const).map((k) => (
+              <Field key={k} label={k === 'place' ? '地点' : '服装'}>
+                <input
+                  aria-label={k === 'place' ? '地点' : '服装'}
+                  className="sp-input"
+                  value={s[k] ?? ''}
+                  onChange={(e) => b.change(s, { [k]: e.target.value }, true)}
+                />
+              </Field>
+            ))}
+          {(
+            [
+              ['framing', '构图意图'],
+              ['light', '用光'],
+              ['practical', '现场实物'],
+              ['composite', '合成目标'],
+              ['need', '补拍素材'],
+            ] as const
+          ).map(([key, label]) =>
+            photographer && key === 'light' ? null : (
+              <Field key={key} label={label}>
+                <textarea
+                  rows={3}
+                  className="sp-input"
+                  value={s[key] ?? ''}
+                  onChange={(e) => b.change(s, { [key]: e.target.value }, true)}
+                />
+              </Field>
+            ),
+          )}
+        </Fold>
         <Button
           variant="ghost"
           disabled={s.protected || b.busy}
@@ -565,5 +615,15 @@ function Stage({ s, b }: { s: Shot; b: Book }) {
         </Button>
       </aside>
     </>
+  )
+}
+
+function Fold({ title, children }: { title: string; children: ReactNode }) {
+  if (!photographer) return <>{children}</>
+  return (
+    <details className="pc-fold">
+      <summary>{title}</summary>
+      {children}
+    </details>
   )
 }

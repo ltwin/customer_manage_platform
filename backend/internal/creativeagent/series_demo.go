@@ -48,6 +48,9 @@ func (*seriesTool) Info(context.Context) (*schema.ToolInfo, error) {
 	} else {
 		hint += "已选分镜用 read_shot 核对当前机位，按当前 Skill 的约定操作。"
 	}
+	if photographer {
+		hint += "试灯 design={from,limits:{lights:灯数},shots:[{name,light:{sky,ambient,ev,lamps:[{name,at,to,width,height,power,tint}]}}]}。lamps 必填，power 为 cd/m²，颜色为 #RRGGBB。不能传 lights 数组、power_w 或色温。"
+	}
 	return &schema.ToolInfo{Name: "compose_shots",
 		Desc: hint + "同一布景共用一个可编辑 scene。如无布景才用 edit_canvas 新建场景，在同一份文档完成勘景和整组分镜。追加或试机位、改姿、试灯时沿用原 document_id，保留原镜。工具只设计结构与光，不生成图片。",
 		ParamsOneOf: seriesParameters(map[string]*schema.ParameterInfo{

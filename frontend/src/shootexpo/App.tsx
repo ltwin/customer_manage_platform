@@ -1,4 +1,4 @@
-import { generationDemo, roomDemo } from '../shootbinding/version.ts'
+import { photographer,generationDemo, roomDemo } from '../shootbinding/version.ts'
 import { primaryShots } from '../shootroom/order.ts'
 import { useState, useEffect, useRef, createContext, useContext, type ReactNode } from 'react'
 import {
@@ -148,14 +148,14 @@ export function Card({ node, actualLight = false }: { node: CanvasNode; actualLi
         ) : (
           <div className="sp-plan-empty">
             {isPlan ? <Clapperboard /> : <Box />}
-            <span>{plan?.plan.story || (isPlan ? '双击编排分镜' : '双击进入 3D')}</span>
+            <span>{plan?.plan.story || (isPlan ? '双击编排分镜' : photographer?'双击搭建场景':'双击进入 3D')}</span>
           </div>
         )}
         <div className="sp-cover-bar">
           {isPlan ? <Clapperboard size={16} /> : <Box size={16} />}
           <strong>{isPlan ? '拍摄策划' : roomDemo ? '3D 场景' : '独立场景'}</strong>
           <small>
-            {isPlan ? shots.length + ' 镜' : roomDemo ? main.length+' 镜'+(frames.length>main.length?' · '+(frames.length-main.length)+' 备选':'') : frames.length + ' 个机位'} <em>双击打开</em>
+            {isPlan ? shots.length + ' 镜' : roomDemo ? main.length+' 镜'+(frames.length>main.length?' · '+(frames.length-main.length)+' 备选':'') : frames.length + ' 个机位'} <em>{photographer&&!isPlan&&frames.length?'双击预演':'双击打开'}</em>
           </small>
         </div>
       </div>

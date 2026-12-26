@@ -1,4 +1,5 @@
-import { poseStudio } from '../shootbinding/version.ts'
+import { exposureLabel } from '../shootdemo/facts.ts'
+import { photographer, poseStudio } from '../shootbinding/version.ts'
 import { Direct } from './Direct.tsx'
 import { useState, useRef, type DragEvent } from 'react'
 import {
@@ -226,7 +227,7 @@ export function Desk({ b }: { b: Book }) {
         <div className="bk-intitle">
           <div>
             <h1>
-              {list ? '拍摄排期' : '组照分镜'}
+              {photographer ? (list ? '拍摄清单' : '分镜') : list ? '拍摄排期' : '组照分镜'}
               <small>{num(shots.length - 1)} 镜</small>
             </h1>
             <div className="bk-data">
@@ -265,7 +266,7 @@ export function Desk({ b }: { b: Book }) {
             )}
           </div>
         </div>
-        {b.host.agentOpen && !!shots.length && <Direct b={b} review />}
+        {!photographer && b.host.agentOpen && !!shots.length && <Direct b={b} review />}
         {draft && !!shots.length && form}
         {!shots.length ? (
           <div className="bk-empty">
@@ -304,7 +305,12 @@ export function Desk({ b }: { b: Book }) {
                 const change = list && key === 'field' && i ? changeover(observed[i - 1], observed[i]) : ''
                 const move = (to: number) => b.submit(arrange(plan, key, i, to))
                 const f = observed[i].facts
-                const info = [f?.mm ? f.mm + ' mm' : '', f?.aspect, s.method === '待定' ? '' : s.method]
+                const info = [
+                  f?.mm ? f.mm + ' mm' : '',
+                  f?.aspect,
+                  photographer && f?.lamps?.length ? f.lamps.length + ' 盏灯' : '',
+                  s.method === '待定' ? '' : s.method,
+                ]
                   .filter(Boolean)
                   .join('　·　')
                 const handle = (
@@ -382,7 +388,7 @@ export function Desk({ b }: { b: Book }) {
                               ? poseStudio
                                 ? '采用图'
                                 : '成图'
-                              : s.lit
+                              : s.lit || (photographer && f?.lit)
                                 ? '试灯'
                                 : s.marker || s.clay
                                   ? '白模'
@@ -397,25 +403,40 @@ export function Desk({ b }: { b: Book }) {
                     <div className="bk-ident">
                       <div className="bk-line">
                         {!list && handle}
-                        <input
-                          aria-label="镜头名"
-                          value={s.name}
-                          onChange={(e) => b.change(s, { name: e.target.value }, true)}
-                        />
+                        {photographer ? (
+                          <button className="pc-title" onClick={() => go('review', s.id)}>
+                            {s.name}
+                          </button>
+                        ) : (
+                          <input
+                            aria-label="镜头名"
+                            value={s.name}
+                            onChange={(e) => b.change(s, { name: e.target.value }, true)}
+                          />
+                        )}
                         {!list && s.priority === 'must' && <span>必拍</span>}
                       </div>
-                      <textarea
-                        aria-label="动作口令"
-                        rows={2}
-                        placeholder={s.framing || '添加动作口令'}
-                        value={s.cue}
-                        onChange={(e) => b.change(s, { cue: e.target.value }, true)}
-                      />
+                      {photographer ? (
+                        <div className="pc-cue">{s.cue || s.framing}</div>
+                      ) : (
+                        <textarea
+                          aria-label="动作口令"
+                          rows={2}
+                          placeholder={s.framing || '添加动作口令'}
+                          value={s.cue}
+                          onChange={(e) => b.change(s, { cue: e.target.value }, true)}
+                        />
+                      )}
                       <div className="bk-meta">
                         {info}
                         {list && horizontal(f) != null ? '  ·  ' + horizontal(f) + ' m' : ''}
                         {!list && minute(s) ? '　·　' + minute(s) + ' 分钟' : ''}
                       </div>
+                      {photographer && list && (
+                        <div className="bk-meta">
+                          {s.settings || (exposureLabel(f) ? '预演 · ' + exposureLabel(f) : '曝光待测')}
+                        </div>
+                      )}
                       {s.performer && <small className="bk-warn">出镜者反馈 · {s.performer}</small>}
                     </div>
                     {list && (
@@ -426,24 +447,34 @@ export function Desk({ b }: { b: Book }) {
                           <Priority b={b} s={s} />
                         </div>
                         <div className="bk-place">
-                          {(
-                            [
-                              ['place', '地点'],
-                              ['outfit', '服装'],
-                              ['light', '用光'],
-                              ['practical', '实物'],
-                            ] as const
-                          ).map(([k, label]) => (
-                            <label key={k}>
-                              {label}
-                              <input
-                                aria-label={label}
-                                placeholder={k === 'place' ? board.location || '待定' : '待定'}
-                                value={s[k] ?? ''}
-                                onChange={(e) => b.change(s, { [k]: e.target.value }, true)}
-                              />
-                            </label>
-                          ))}
+                          {photographer ? (
+                            <div className="pc-list-info">
+                              <strong>{s.place || board.location || '地点待定'}</strong>
+                              <span>
+                                {s.light || (f?.lamps.length ? f.lamps.map((l) => l.name).join('、') : '')}
+                              </span>
+                              <span>{[s.outfit, s.practical].filter(Boolean).join(' · ')}</span>
+                            </div>
+                          ) : (
+                            (
+                              [
+                                ['place', '地点'],
+                                ['outfit', '服装'],
+                                ['light', '用光'],
+                                ['practical', '实物'],
+                              ] as const
+                            ).map(([k, label]) => (
+                              <label key={k}>
+                                {label}
+                                <input
+                                  aria-label={label}
+                                  placeholder={k === 'place' ? board.location || '待定' : '待定'}
+                                  value={s[k] ?? ''}
+                                  onChange={(e) => b.change(s, { [k]: e.target.value }, true)}
+                                />
+                              </label>
+                            ))
+                          )}
                         </div>
                         <div className="bk-actions">
                           <IconButton label="提前" disabled={!i} onClick={() => move(i - 1)}>

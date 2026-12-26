@@ -2422,7 +2422,11 @@ function Workspace({ account }: { account: string }) {
               <PencilLine size={16} />
               <span>重命名</span>
             </button>
-            <Link role="menuitem" to="/creative/projects">
+            <Link role="menuitem" to="/creative/projects" onClick={extension?.openProjects ? (e) => {
+              e.preventDefault()
+              setProjectMenu(false)
+              extension.openProjects?.()
+            } : undefined}>
               <LayoutGrid size={16} />
               <span>所有项目</span>
             </Link>
@@ -2796,6 +2800,10 @@ function Workspace({ account }: { account: string }) {
                   onEdit={(id) => {
                     setSelected(id)
                     const n = view.nodes.find((n) => n.id === id)
+                    if (n?.metadata.type_key === 'core.scene' && n.data.document_id && extension?.inspectScene) {
+                      extension.inspectScene(n)
+                      return
+                    }
                     if (
                       n &&
                       ['internal.document', 'core.scene', 'core.layered_image', extension?.typeKey].includes(

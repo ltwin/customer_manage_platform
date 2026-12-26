@@ -185,14 +185,41 @@ function PoseControls({
   description,
   active,
 }: InspectorProps) {
-  const [bone, selectBone] = useState<Rotation>('head')
-  const [hand, selectHand] = useState<HandSide>(handle === 'leftHand' ? 'left' : 'right')
-  const [detail, showDetail] = useState(false)
-  const [finger, point] = useState<FingerName>('index')
-  const digit = detail ? readFinger(rig, take, hand, finger) : undefined
-  rig.set(take.pose)
-  const where = rig.point(handle)
-  const rotate = (axis: Vec, amount: number) => change(twist(rig, take, bone, axis, amount))
+  return (
+    <>
+      {active && (
+        <DirectionLabel
+          active={active}
+          description={description}
+          mirror={mirror}
+          isTrying={isTrying}
+          mix={mix}
+        />
+      )}
+      <Scope
+        save={save}
+        mix={mix}
+        alter={alter}
+        active={active}
+        mirror={mirror}
+        noMatch={noMatch}
+        isTrying={isTrying}
+      />
+      <Joints {...{ rig, take, change, handle, setHandle, editJoints, toggle, changeBody }} />
+    </>
+  )
+}
+type ScopeProps = Pick<
+  InspectorProps,
+  'active' | 'mirror' | 'mix' | 'alter' | 'noMatch' | 'isTrying' | 'save'
+>
+function DirectionLabel({
+  active,
+  description,
+  mirror,
+  isTrying,
+  mix,
+}: Pick<InspectorProps, 'active' | 'description' | 'mirror' | 'isTrying' | 'mix'>) {
   const [cue, ...lines] = description.split('\n')
   const direction = lines.join('\n')
   return (
@@ -221,93 +248,123 @@ function PoseControls({
           )}
         </section>
       )}
-      <section>
-        <Heading
-          action={
-            <button className="pr-flat" onClick={save} title="另存为姿态">
-              <Save />
-              另存姿态
-            </button>
-          }
+    </>
+  )
+}
+function Scope({ save, mix, alter, active, mirror, noMatch, isTrying }: ScopeProps) {
+  return (
+    <section>
+      <Heading
+        action={
+          <button className="pr-flat" onClick={save} title="另存为姿态">
+            <Save />
+            另存姿态
+          </button>
+        }
+      >
+        {isTrying ? '试用姿态' : '套用范围'}
+      </Heading>
+      <div className="pr-row pr-part">
+        <select
+          aria-label="套用部位"
+          value={mix.part}
+          onChange={(e) => alter({ ...mix, part: e.target.value as PosePart })}
         >
-          {isTrying ? '试用姿态' : '套用范围'}
-        </Heading>
-        <div className="pr-row pr-part">
-          <select
-            aria-label="套用部位"
-            value={mix.part}
-            onChange={(e) => alter({ ...mix, part: e.target.value as PosePart })}
-          >
-            {modes.map(([k, label]) => (
-              <option value={k} key={k}>
-                {label}
-              </option>
-            ))}
-          </select>
-          {!active && (
-            <button className="pr-flat" onClick={mirror}>
-              <FlipHorizontal2 />
-              镜像
-            </button>
-          )}
-          {mix.part !== 'all' ? (
-            <small>
-              <Lock />
-              保留其他部位
+          {modes.map(([k, label]) => (
+            <option value={k} key={k}>
+              {label}
+            </option>
+          ))}
+        </select>
+        {!active && (
+          <button className="pr-flat" onClick={mirror}>
+            <FlipHorizontal2 />
+            镜像
+          </button>
+        )}
+        {mix.part !== 'all' ? (
+          <small>
+            <Lock />
+            保留其他部位
+          </small>
+        ) : (
+          <>
+            <label title="使用姿态资产附带的道具建议">
+              <input type="checkbox" checked={mix.gear} onChange={() => alter({ ...mix, gear: !mix.gear })} />
+              道具
+            </label>
+            <label title="套用姿态的示范机位">
+              <input
+                type="checkbox"
+                checked={mix.framing}
+                onChange={() => alter({ ...mix, framing: !mix.framing })}
+              />
+              机位
+            </label>
+          </>
+        )}
+      </div>
+      {isTrying ? (
+        <>
+          <Meter
+            name="混合"
+            value={mix.amount * 100}
+            min={0}
+            max={100}
+            unit="%"
+            onChange={(n) => alter({ ...mix, amount: n / 100 })}
+          />
+          {noMatch ? (
+            <small className="pr-alert" role="status">
+              没有对应骨骼，请换个部位或试试镜像。
             </small>
           ) : (
-            <>
-              <label title="使用姿态资产附带的道具建议">
-                <input
-                  type="checkbox"
-                  checked={mix.gear}
-                  onChange={() => alter({ ...mix, gear: !mix.gear })}
-                />
-                道具
-              </label>
-              <label title="套用姿态的示范机位">
-                <input
-                  type="checkbox"
-                  checked={mix.framing}
-                  onChange={() => alter({ ...mix, framing: !mix.framing })}
-                />
-                机位
-              </label>
-            </>
+            <small>
+              {productionDemo
+                ? '调整只影响试姿。应用以替换原稿，复制可保留两版。'
+                : '可自由观察。手调关节或道具会应用试姿，改动可撤销。'}
+            </small>
           )}
-        </div>
-        {isTrying ? (
-          <>
-            <Meter
-              name="混合"
-              value={mix.amount * 100}
-              min={0}
-              max={100}
-              unit="%"
-              onChange={(n) => alter({ ...mix, amount: n / 100 })}
-            />
-            {noMatch ? (
-              <small className="pr-alert" role="status">
-                没有对应骨骼，请换个部位或试试镜像。
-              </small>
-            ) : (
-              <small>{productionDemo?'调整只影响试姿。应用以替换原稿，复制可保留两版。':'可自由观察。手调关节或道具会应用试姿，改动可撤销。'}</small>
-            )}
-          </>
-        ) : (
-          <small>选资产试姿，换姿时保留未勾选的部分。</small>
-        )}
-      </section>
+        </>
+      ) : (
+        <small>选资产试姿，换姿时保留未勾选的部分。</small>
+      )}
+    </section>
+  )
+}
+export function Joints({
+  rig,
+  take,
+  change,
+  handle,
+  setHandle,
+  editJoints,
+  toggle,
+  changeBody,
+}: Pick<InspectorProps, 'rig' | 'take' | 'change' | 'handle' | 'setHandle' | 'editJoints' | 'toggle'> &
+  Partial<Pick<InspectorProps, 'changeBody'>>) {
+  const [bone, selectBone] = useState<Rotation>('head')
+  const [hand, selectHand] = useState<HandSide>(handle === 'leftHand' ? 'left' : 'right')
+  const [detail, showDetail] = useState(false)
+  const [finger, point] = useState<FingerName>('index')
+  const digit = detail ? readFinger(rig, take, hand, finger) : undefined
+  rig.set(take.pose)
+  const where = rig.point(handle)
+  const rotate = (axis: Vec, amount: number) => change(twist(rig, take, bone, axis, amount))
+  return (
+    <>
       <section>
         <Heading
           action={
-            <div className="pr-switch small">
-              {([female, male] as const).map((id, i) => (
-                <button key={id} aria-pressed={take.body === id} onClick={() => changeBody(id)}>
-                  {i ? '男素体' : '女素体'}
-                </button>
-              ))}
-            </div>
+            changeBody && (
+              <div className="pr-switch small">
+                {([female, male] as const).map((id, i) => (
+                  <button key={id} aria-pressed={take.body === id} onClick={() => changeBody(id)}>
+                    {i ? '男素体' : '女素体'}
+                  </button>
+                ))}
+              </div>
+            )
           }
         >
           关节
@@ -685,7 +742,7 @@ function ItemPanel(props: InspectorProps) {
   )
 }
 
-function Optics({ rig, take, change }: Edit) {
+export function Optics({ rig, take, change }: Edit) {
   const l = take.lens
   const set = (patch: Partial<Lens>, key?: string) => change({ ...take, lens: { ...l, ...patch } }, key)
   return (

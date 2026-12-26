@@ -1,3 +1,4 @@
+import { photographer } from '../shootbinding/version.ts'
 import { TargetReply } from '../creative-canvas/editor/replyTarget.ts'
 import { studioDemo } from '../shootbinding/version.ts'
 import { useState, useContext, useEffect, useRef, useMemo } from 'react'
@@ -311,7 +312,9 @@ export function TakeSheet({
     }
   }
   const actions: readonly TakeAction[] = studioDemo
-    ? ['pick', 'adopt', 'render']
+    ? photographer
+      ? ['adopt', 'render']
+      : ['pick', 'adopt', 'render']
     : ([
         'camera',
         'inspect',
@@ -345,9 +348,9 @@ export function TakeSheet({
                 warn('')
                 toggle(false)
                 select(s.key)
-                if (studioDemo && !readOnly && reply) void check('reply', t)
+                if (!photographer && studioDemo && !readOnly && reply) void check('reply', t)
               }}
-              onDoubleClick={() => view(k)}
+              onDoubleClick={() => (photographer && !readOnly ? void check('open', t) : view(k))}
             >
               <ProofImage key={takeKey(t)} take={t} load={load} title={nameOf(t)} />
               <span>
@@ -407,9 +410,13 @@ export function TakeSheet({
                 讨论光影
               </button>
             )}
-            <button type="button" onClick={() => void check('open', current)}>
+            <button
+              type="button"
+              className={photographer ? 'sr-accent' : undefined}
+              onClick={() => void check('open', current)}
+            >
               <Box size={14} />
-              定位 3D
+              {photographer ? '调整分镜' : '定位 3D'}
             </button>
             <button
               type="button"

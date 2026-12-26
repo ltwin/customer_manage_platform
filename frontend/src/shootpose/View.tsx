@@ -58,6 +58,7 @@ function zoom(lens: Lens, k: number) {
   return { ...lens, distance: limit(lens.distance * k, 0.35, 28) }
 }
 type ViewProps = Edit & {
+  scenery?: import('../creative-scene/api.ts').SceneObject[]
   strip?: React.ReactNode
   editJoints: boolean
   toggleJoints: () => void
@@ -107,6 +108,7 @@ export function View({
   left,
   right,
   strip,
+  scenery,
 }: ViewProps) {
   const mount = useRef<HTMLDivElement>(null),
     device = useRef<Studio | null>(null)
@@ -204,6 +206,7 @@ export function View({
           Math.round(width * dpr),
           Math.round(height * dpr),
           ink ? 'ink' : 'studio',
+          scenery,
         )
         fail('')
       } catch (e) {
@@ -211,7 +214,7 @@ export function View({
       }
     })
     return () => cancelAnimationFrame(job)
-  }, [rig, visible, width, height, ink, redraw])
+  }, [rig, visible, width, height, ink, redraw, scenery])
   const begin = (e: Pointer<HTMLDivElement>, key?: Handle) => {
     if (drag.current || e.button > 2) return
     e.preventDefault()
@@ -283,8 +286,8 @@ export function View({
         <button
           className="pr-icon"
           aria-pressed={!hideLeft}
-          title="切换资产栏"
-          aria-label="切换资产栏"
+          title={scenery ? '切换分镜栏' : '切换资产栏'}
+          aria-label={scenery ? '切换分镜栏' : '切换资产栏'}
           onClick={left}
         >
           <PanelLeft />
@@ -313,7 +316,7 @@ export function View({
         <button
           className="pr-reset"
           aria-label="一键还原"
-          title="一键还原当前资产的姿态、道具、机位和用光"
+          title={scenery ? '还原本镜所有手调' : '一键还原当前资产的姿态、道具、机位和用光'}
           disabled={!canReset}
           onClick={() => reset(true)}
         >
@@ -504,7 +507,7 @@ export function View({
             <button
               className="pr-rewind"
               disabled={!canResetLens}
-              title="只还原资产初始机位，保留动作、道具和用光"
+              title="还原初始机位，保留动作、道具和用光"
               onClick={() => reset(false)}
             >
               <RotateCcw />
@@ -604,7 +607,7 @@ export function View({
           </p>
           <p>
             Ctrl / ⌘ Z 撤销一次编辑，按住 Shift 重做。试姿时按 Esc
-            取消。「一键还原」恢复当前资产，「还原机位」只恢复构图，两者都可撤销。
+            取消。「一键还原」恢复初始状态，「还原机位」只恢复构图，两者都可撤销。
           </p>
           <p>草稿保存在本机当前画布。加入画布会另建独立 3D 场景，从已保存的分镜收藏可以跨项目取用。</p>
         </div>

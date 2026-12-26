@@ -105,6 +105,7 @@ export class Studio {
   private actor?: Posable
   private rig?: BodyRig
   private tools = new Group()
+  private set = new Group()
   private shape = ''
   private skin = [...palette, ...materialInk].map(
     (color, i) =>
@@ -128,13 +129,22 @@ export class Studio {
     this.key.shadow.radius = 2.1
     this.key.target.position.set(0, 0.84, 0)
     this.rim.target.position.set(0, 1, 0)
-    this.scene.add(this.key, this.key.target, this.fill, this.rim, this.rim.target, this.floor, this.tools)
+    this.scene.add(
+      this.key,
+      this.key.target,
+      this.fill,
+      this.rim,
+      this.rim.target,
+      this.floor,
+      this.tools,
+      this.set,
+    )
   }
-  private removeTools() {
-    this.tools.traverse((obj) => {
+  private release(group: Group) {
+    group.traverse((obj) => {
       if (obj instanceof Mesh) obj.geometry.dispose()
     })
-    this.tools.clear()
+    group.clear()
   }
   private removeBody() {
     if (!this.actor) return
@@ -142,7 +152,15 @@ export class Studio {
     new Set(this.actor.instance.skinned.map((p) => p.mesh.skeleton)).forEach((s) => s.dispose())
     this.actor = undefined
   }
-  draw(rig: BodyRig, t: Take, w: number, h: number, mode: 'studio' | 'ink' | 'thumb' = 'studio') {
+  private setting?: import('../creative-scene/api.ts').SceneObject[]
+  draw(
+    rig: BodyRig,
+    t: Take,
+    w: number,
+    h: number,
+    mode: 'studio' | 'ink' | 'thumb' = 'studio',
+    scenery?: import('../creative-scene/api.ts').SceneObject[],
+  ) {
     const gpu = device(),
       renderer = gpu.renderer
     if (renderer.domElement.width !== w || renderer.domElement.height !== h) renderer.setSize(w, h, false)
@@ -170,8 +188,26 @@ export class Studio {
     }
     pose(this.actor, poseFromScene(t.pose, this.actor.prepared))
     const shape = JSON.stringify([rig.id, t.pose, t.gear, t.seat])
+    if (this.setting !== scenery) {
+      // Static set geometry survives all joint edits and camera drags.
+      this.release(this.set)
+      this.setting = scenery
+      for (const o of scenery ?? []) {
+        if (!o.primitive) continue
+        const g = primitiveGeometry(o.primitive.builtin, o.primitive.params)
+        if (!g) continue
+        const mesh = new Mesh(g, this.skin[1])
+        mesh.castShadow = true
+        mesh.receiveShadow = true
+        mesh.position.fromArray(o.transform.position)
+        mesh.quaternion.fromArray(o.transform.rotation)
+        mesh.scale.fromArray(o.transform.scale)
+        this.set.add(mesh)
+      }
+    }
+    this.set.visible = mode !== 'ink'
     if (shape !== this.shape) {
-      this.removeTools()
+      this.release(this.tools)
       const parents = new Map<string, Group>()
       for (const o of equipment(rig, t)) {
         const prim = o.primitive
@@ -227,7 +263,8 @@ export class Studio {
   }
   dispose() {
     this.removeBody()
-    this.removeTools()
+    this.release(this.tools)
+    this.release(this.set)
     this.skin.forEach((m) => m.dispose())
     this.silhouette.dispose()
     this.floor.geometry.dispose()

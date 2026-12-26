@@ -1,3 +1,4 @@
+import { photographer } from '../shootbinding/version.ts'
 import { useState, useMemo, useEffect, useContext } from 'react'
 import { ChevronLeft, ChevronRight, Layers } from 'lucide-react'
 import { Preview } from '../shootdemo/Preview.tsx'
@@ -299,13 +300,21 @@ export function Viewer({
               </label>
               {reply && (
                 <div className="sr-review-tools ss-converse">
-                  <button type="button" onClick={() => act('open')}>
-                    定位 3D
+                  <button
+                    type="button"
+                    className={photographer ? 'sr-accent' : undefined}
+                    onClick={() => act('open')}
+                  >
+                    {photographer ? '调整分镜' : '定位 3D'}
                   </button>
                   <button type="button" aria-expanded={more} onClick={() => toggleMore(!more)}>
                     更多
                   </button>
-                  <button type="button" className="sr-accent" onClick={() => reply(focus, note)}>
+                  <button
+                    type="button"
+                    className={photographer ? undefined : 'sr-accent'}
+                    onClick={() => reply(focus, note)}
+                  >
                     聊这版
                   </button>
                 </div>
@@ -315,7 +324,9 @@ export function Viewer({
                   <div className="sr-review-grid">
                     {(
                       (reply
-                        ? ['render', 'pick']
+                        ? photographer
+                          ? ['render']
+                          : ['render', 'pick']
                         : [
                             'adjust',
                             'camera',

@@ -10,11 +10,13 @@ export function Preview({
   id,
   lit = false,
   variant = '',
+  fallback,
 }: {
   doc?: SceneDocument
   id: string
   lit?: boolean
   variant?: string
+  fallback?: React.ReactNode
 }) {
   const [result, set] = useState<{
     key: string
@@ -48,12 +50,18 @@ export function Preview({
       {current?.url ? (
         <img src={current.url} alt={atMarker(doc, id)?.m.name || '分镜白模'} draggable={false} />
       ) : (
-        <span>
-          {!id
-            ? '待构图'
-            : current?.error ||
-              (doc && !atMarker(doc, id) ? '机位不可用' : studioDemo && lit ? '正在计算光影…' : '正在取景…')}
-        </span>
+        fallback || (
+          <span>
+            {!id
+              ? '待构图'
+              : current?.error ||
+                (doc && !atMarker(doc, id)
+                  ? '机位不可用'
+                  : studioDemo && lit
+                    ? '正在计算光影…'
+                    : '正在取景…')}
+          </span>
+        )
       )}
       {current?.gi && (
         <small

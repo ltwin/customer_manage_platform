@@ -17,6 +17,8 @@ import { Button, IconButton, Dialog, priorityLabel } from '../shootplan/ui/compo
 import { statusPatch, statusOf, startTimeAt } from '../shootplan/plan.ts'
 import { LightPlan } from '../shootdemo/LightPlan.tsx'
 import { spoken, preparationLines } from '../shootdemo/checklist.ts'
+import { photographer } from '../shootbinding/version.ts'
+import { exposureLabel } from '../shootdemo/facts.ts'
 import type { Shot } from '../shootdemo/data.ts'
 import { Picture } from './Desk.tsx'
 import { minute, num, sequence, timing, horizontal } from './schedule.ts'
@@ -76,6 +78,8 @@ function Facts({ s, b }: { s: Shot; b: Book }) {
       )}
       {f && !!f.lamps?.length && <LightPlan facts={f} compact />}
       {[
+        ['计划参数', photographer ? s.settings : ''],
+        ['预演曝光', photographer ? exposureLabel(f) : ''],
         ['地点', s.place || b.board.location || b.plan.place],
         ['构图', s.framing],
         ['用光', s.light],

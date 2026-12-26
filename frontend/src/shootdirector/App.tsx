@@ -1,3 +1,6 @@
+import { openCurrent } from '../shootcamera/session.ts'
+import { Camera as PhotoCamera, type CameraRequest } from '../shootcamera/Camera.tsx'
+import { photographer } from '../shootbinding/version.ts'
 import { isRenderNode } from './data.ts'
 import { DraftPreview } from '../shootgeneration/DraftPreview.tsx'
 import { roleBrief } from '../shootgeneration/brief.ts'
@@ -251,9 +254,7 @@ function Panel(host: DocumentHost) {
     frames.filter((f) => {
       if (mode === 'primary') return !f.marker.variant_of
       if (mode === 'variants') return !!f.marker.variant_of
-      return (
-        mode === 'all' || (productionDemo ? mode === 'clay' || isLit(f) : isLit(f) === (mode === 'lit'))
-      )
+      return mode === 'all' || (productionDemo ? mode === 'clay' || isLit(f) : isLit(f) === (mode === 'lit'))
     })
   const filtered = framesFor(filter)
   const explicit = filtered.find((f) => frameKey(f) === target)
@@ -351,6 +352,11 @@ function Panel(host: DocumentHost) {
   const keepStudy = (entry: Research) => {
     modifyBrief({ research: researchBrief(entry) })
     study(undefined)
+    if (photographer) {
+      setAgent(true)
+      ask(researchBrief(entry), undefined, 'cosplay-shoot-planning')
+      return
+    }
     view('ideas')
   }
   const roleReady = (node: CanvasNode, entry: Research) => {
@@ -366,13 +372,24 @@ function Panel(host: DocumentHost) {
     host.refresh()
     host.focus?.([node.id], true)
     if (!entry.after) return
-    const goal =
-      entry.after === 'idea'
+    const goal = photographer
+      ? entry.after === 'idea'
+        ? '继续讨论已委托的创意。若已委托做人物镜，直接在同场景试摆白模让我选。'
+        : '按委托在同一布景做白模试摆，让我选定再写入。'
+      : entry.after === 'idea'
         ? visualDemo
           ? '继续讨论已委托的创意，在对话里画出想法，等我选定再搭景。'
           : '请继续已委托的创意碰撞，写两种不同拍法到画布，等我决定再搭景。'
         : '继续已委托的分镜。如拍法仍有分歧先讨论选定，否则沿用创意在同一布景试摆，再完成整组。'
     setAgent(true)
+    if (photographer) {
+      ask(
+        '画布角色卡已确认，沿用本次造型。' + goal,
+        undefined,
+        entry.after === 'compose' ? 'shoot-previs' : 'cosplay-shoot-planning',
+      )
+      return
+    }
     ask(
       [
         '画布角色卡已确认。只沿用现有造型，不重复调研、建卡或出图。读取 ' +
@@ -389,8 +406,48 @@ function Panel(host: DocumentHost) {
       true,
     )
   }
+  const [imageToAdopt, setImageForPlan] = useState<CanvasNode>()
+  const [camera, rehearse] = useState<CameraRequest>()
+  const [cameraError, setCameraError] = useState('')
+  const holdCamera = useRef(false)
+  const inspectSeq = useRef(0)
+  function inspectScene(node: CanvasNode, marker?: string) {
+    if (!node.data.document_id) return
+    if (holdCamera.current) {
+      setCameraError('请先保存或退出当前预演')
+      return
+    }
+    const seq = ++inspectSeq.current
+    void openCurrent(node.data.document_id, marker)
+      .then((source) => {
+        if (seq !== inspectSeq.current || holdCamera.current) return
+        if (!source) {
+          host.open(node, marker)
+          return
+        }
+        view()
+        setCameraError('')
+        rehearse({ source })
+      })
+      .catch((err) => setCameraError(err.message))
+  }
   useRoomBridge(roomDemo, {
     host,
+    collectImage: setImageForPlan,
+    projects: () => view('projects'),
+    camera: photographer
+      ? (request) => {
+          if (holdCamera.current) {
+            setCameraError('请先保存或退出当前预演')
+            return
+          }
+          inspectSeq.current++
+          setCameraError('')
+          view()
+          rehearse(request)
+        }
+      : undefined,
+    inspect: photographer ? inspectScene : undefined,
     conditions,
     roleReady,
     history: (id) => {
@@ -409,6 +466,18 @@ function Panel(host: DocumentHost) {
       const text = texts.find((t) => t.id === id)
       if (!text) {
         fail('原卡已经移除，请到画布重新选择。')
+        return
+      }
+      if (photographer) {
+        setAgent(true)
+        ask(
+          '以「' +
+            titleOf(text) +
+            '」为参考，' +
+            (task === 'compose' ? '继续试摆白模，等我选择。' : '讨论下一步。'),
+          undefined,
+          skillFor[task],
+        )
         return
       }
       if (task === 'render') {
@@ -433,6 +502,22 @@ function Panel(host: DocumentHost) {
     },
     brief: (task, card, instruction) => {
       if (host.active && !tools?.PlanEditor) return
+      if (photographer) {
+        setAgent(true)
+        const example =
+          '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。希望克制有力量。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，在同一展馆试摆两个白模动作让我选。'
+        ask(
+          instruction ||
+            (card === 'example'
+              ? example
+              : task === 'compose'
+                ? '请沿用画布上的造型和场地，先在同一个场景做一镜，试两种不同的白模表演让我选。'
+                : '我想和你一起设计一组照片。我的想法是'),
+          undefined,
+          task === 'compose' ? 'shoot-previs' : 'cosplay-shoot-planning',
+        )
+        return
+      }
       if (card === 'example') modifyBrief({ ...shootExample, request: '' })
       else if (card) modifyBrief({ card, request: '' })
       if (instruction && task) {
@@ -446,7 +531,15 @@ function Panel(host: DocumentHost) {
         return
       }
       if (action === 'open') {
+        if (photographer) {
+          inspectScene(f.node, f.marker.id)
+          return
+        }
         openFrame(f)
+        return
+      }
+      if (photographer && action === 'pick') {
+        inspectScene(f.node, f.marker.id)
         return
       }
       if (action === 'pick' || action === 'render') {
@@ -504,6 +597,19 @@ function Panel(host: DocumentHost) {
   const plan = selected(plans) ?? plans[0]
   const directReview = useRef('')
   const { search } = useLocation()
+  const openedCamera = useRef('')
+  useEffect(() => {
+    if (!photographer || active || openedCamera.current === search) return
+    const params = new URLSearchParams(search)
+    const doc = params.get('rehearse')
+    if (!doc) return
+    const node = c.nodes.find((n) => n.metadata.type_key === 'core.scene' && n.data.document_id === doc)
+    if (!node) return
+    openedCamera.current = search
+    inspectScene(node, params.get('marker') || undefined)
+    // One explicit navigation. Subsequent camera changes belong to the photographer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, active, c.nodes])
   useEffect(() => {
     if (!roomDemo || active) return
     const link = c.id + search
@@ -600,6 +706,29 @@ function Panel(host: DocumentHost) {
   const canAsk = !host.agentState
   return (
     <>
+      {camera && (
+        <PhotoCamera
+          preventReplace={holdCamera}
+          key={camera.source.doc.id + '/' + camera.source.marker + '/' + camera.source.doc.revision}
+          host={host}
+          request={camera}
+          close={() => {
+            rehearse(undefined)
+            setCameraError('')
+            bump((x) => x + 1)
+          }}
+          collect={(f) => {
+            rehearse(undefined)
+            setCameraError('')
+            adopt(f)
+          }}
+        />
+      )}
+      {cameraError && (
+        <button className="pc-error" onClick={() => setCameraError('')}>
+          {cameraError} · 关闭
+        </button>
+      )}
       {active && tools?.PlanEditor && <tools.PlanEditor {...host} key={active.id} />}
       {pair && (
         <VariantReview
@@ -675,6 +804,9 @@ function Panel(host: DocumentHost) {
             useHere={() => keepStudy(research)}
           />
         ))}
+      {imageToAdopt && tools && (
+        <tools.Adopt host={host} image={imageToAdopt} immediate={() => setImageForPlan(undefined)} />
+      )}
       {adopting && tools && <tools.Adopt host={host} frame={adopting} immediate={() => adopt(undefined)} />}
       {!tools?.Launcher && !nodes.length && !hidden && !page && !agentOpen && (
         <section className="ex ex-home v10-home">
@@ -743,113 +875,120 @@ function Panel(host: DocumentHost) {
         </section>
       )}
       {!active && tools?.Launcher && !page && <tools.Launcher {...host} />}
-      {!active && <div
-        className={'ex ex-tools v10-tools' + (agentOpen ? ' split' : '') + (roomDemo ? ' sr-toolbar' : '')}
-      >
-        {error && !page && (
-          <div role="alert">
-            {error}
-            <button onClick={() => fail('')}>关闭</button>
-          </div>
-        )}
-        <nav>
-          <button onClick={() => view('projects')}>
-            <FolderOpen />
-            {bindingDemo ? badge : tools ? 'V11' : 'V10'} · 项目
-          </button>
-          {tools && <tools.Rehearse canvas={c.id} />}
-          {roomDemo && (
-            <button onClick={() => study(emptyStudy())}>
-              <UserRound />
-              角色参考
+      {!active && !photographer && (
+        <div
+          className={'ex ex-tools v10-tools' + (agentOpen ? ' split' : '') + (roomDemo ? ' sr-toolbar' : '')}
+        >
+          {error && !page && (
+            <div role="alert">
+              {error}
+              <button onClick={() => fail('')}>关闭</button>
+            </div>
+          )}
+          <nav>
+            <button onClick={() => view('projects')}>
+              <FolderOpen />
+              {bindingDemo ? badge : tools ? 'V11' : 'V10'} · 项目
             </button>
-          )}
-          {tools && pickedImage && (
-            <tools.Collect
-              node={{ canvas: c.id, id: pickedImage.id, revision: pickedImage.data_revision }}
-              image={pickedImage.data.content_revision_id ?? undefined}
-              name={titleOf(pickedImage)}
-            />
-          )}
-          {tools && pickedImage && <tools.Adopt host={host} image={pickedImage} />}
-          {nodes.length > 4 && (
-            <select
-              aria-label="在画布上定位"
-              className="v10-position"
-              value=""
-              onChange={(event) => {
-                const group = event.target.value
-                const choices =
-                  group === 'all'
-                    ? nodes
-                    : group === 'ideas'
-                      ? texts.filter((n) => !titleOf(n).startsWith('渲染稿'))
-                      : group === 'frames'
-                        ? scenes
-                        : finals
-                focus(choices.map((n) => n.id))
-              }}
-            >
-              <option value="" disabled>
-                定位
-              </option>
-              <option value="all">全画布</option>
-              {texts.length > 0 && <option value="ideas">创意卡</option>}
-              {scenes.length > 0 && <option value="frames">预演</option>}
-              {finals.length > 0 && <option value="results">渲染对照</option>}
-            </select>
-          )}
-          <i />
-          <button onClick={() => view('ideas')}>
-            <Sparkles />
-            {source ? '设计分镜' : '创意与场地'}
-          </button>
-          <button
-            onClick={() => {
-              const selectedSource = frames.find((f) => selection.includes(f.node.id))
-              if (roomDemo)
-                setTarget(
-                  selectedSource && selectedSource.node.id !== frame?.node.id ? frameKey(selectedSource) : '',
-                )
-              filterBy(roomDemo && primaryCount && alternativeCount ? 'primary' : 'all')
-              view('frames')
-            }}
-            className={scenes.length ? 'ex-primary' : ''}
-          >
-            <Images />
-            选片台
-            {roomDemo
-              ? frames.length
-                ? ' · ' + primaryCount + ' 镜' + (alternativeCount ? ' + ' + alternativeCount + ' 备选' : '')
-                : ''
-              : scenes.length
-                ? ' · ' + scenes.length + (bindingDemo ? ' 个场景' : '')
-                : ''}
-          </button>
-          {results.length > 0 && (
+            {tools && <tools.Rehearse canvas={c.id} />}
+            {roomDemo && (
+              <button onClick={() => study(emptyStudy())}>
+                <UserRound />
+                角色参考
+              </button>
+            )}
+            {tools && pickedImage && (
+              <tools.Collect
+                node={{ canvas: c.id, id: pickedImage.id, revision: pickedImage.data_revision }}
+                image={pickedImage.data.content_revision_id ?? undefined}
+                name={titleOf(pickedImage)}
+              />
+            )}
+            {tools && pickedImage && <tools.Adopt host={host} image={pickedImage} />}
+            {nodes.length > 4 && (
+              <select
+                aria-label="在画布上定位"
+                className="v10-position"
+                value=""
+                onChange={(event) => {
+                  const group = event.target.value
+                  const choices =
+                    group === 'all'
+                      ? nodes
+                      : group === 'ideas'
+                        ? texts.filter((n) => !titleOf(n).startsWith('渲染稿'))
+                        : group === 'frames'
+                          ? scenes
+                          : finals
+                  focus(choices.map((n) => n.id))
+                }}
+              >
+                <option value="" disabled>
+                  定位
+                </option>
+                <option value="all">全画布</option>
+                {texts.length > 0 && <option value="ideas">创意卡</option>}
+                {scenes.length > 0 && <option value="frames">预演</option>}
+                {finals.length > 0 && <option value="results">渲染对照</option>}
+              </select>
+            )}
+            <i />
+            <button onClick={() => view('ideas')}>
+              <Sparkles />
+              {source ? '设计分镜' : '创意与场地'}
+            </button>
             <button
               onClick={() => {
-                openHistory('')
-                view('compare')
+                const selectedSource = frames.find((f) => selection.includes(f.node.id))
+                if (roomDemo)
+                  setTarget(
+                    selectedSource && selectedSource.node.id !== frame?.node.id
+                      ? frameKey(selectedSource)
+                      : '',
+                  )
+                filterBy(roomDemo && primaryCount && alternativeCount ? 'primary' : 'all')
+                view('frames')
               }}
+              className={scenes.length ? 'ex-primary' : ''}
             >
-              <ScanLine />
-              渲染记录
+              <Images />
+              选片台
+              {roomDemo
+                ? frames.length
+                  ? ' · ' +
+                    primaryCount +
+                    ' 镜' +
+                    (alternativeCount ? ' + ' + alternativeCount + ' 备选' : '')
+                  : ''
+                : scenes.length
+                  ? ' · ' + scenes.length + (bindingDemo ? ' 个场景' : '')
+                  : ''}
             </button>
-          )}
-          {!tools?.Launcher && plan && (
-            <button
-              onClick={() => {
-                sessionStorage.setItem('view-' + plan.data.document_id, '3')
-                open(plan)
-              }}
-            >
-              <Clapperboard />
-              拍摄策划
-            </button>
-          )}
-        </nav>
-      </div>}
+            {results.length > 0 && (
+              <button
+                onClick={() => {
+                  openHistory('')
+                  view('compare')
+                }}
+              >
+                <ScanLine />
+                渲染记录
+              </button>
+            )}
+            {!tools?.Launcher && plan && (
+              <button
+                onClick={() => {
+                  sessionStorage.setItem('view-' + plan.data.document_id, '3')
+                  open(plan)
+                }}
+              >
+                <Clapperboard />
+                拍摄策划
+              </button>
+            )}
+          </nav>
+        </div>
+      )}
       {page && (
         <Modal busy={busy} close={() => view()} title={title}>
           <fieldset className="v10-panel" disabled={busy}>
@@ -1473,6 +1612,9 @@ export function Studio({ children, tools }: { children: ReactNode; tools?: Studi
     <DocumentExtension.Provider
       value={{
         Card: CanvasCard,
+        collectImage: photographer ? (node) => room.current?.collectImage?.(node) : undefined,
+        openProjects: photographer ? () => room.current?.projects?.() : undefined,
+        inspectScene: photographer ? (node) => room.current?.inspect?.(node) : undefined,
         editOnCanvas: studioDemo
           ? (node) => room.current?.study({ ...emptyStudy(), cardNode: node.id })
           : undefined,
@@ -1487,7 +1629,7 @@ export function Studio({ children, tools }: { children: ReactNode; tools?: Studi
         addMenu: productionDemo ? { label: '拍摄策划', Icon: Clapperboard, title: planTitle } : undefined,
         hideGeneration: !generationDemo,
         DraftPreview: generationDemo ? DraftPreview : undefined,
-        preferredModel: 'deepseek-flash-thinking',
+        preferredModel: photographer ? 'gpt-6.2-sol' : 'deepseek-flash-thinking',
         compactActivity: studioDemo,
         replyDetails: generationDemo
           ? (blocks) => {

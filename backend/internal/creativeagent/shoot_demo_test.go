@@ -139,3 +139,16 @@ func TestShootDemoEmptyTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestShootDemoKeepsPhotographerSettings(t *testing.T) {
+	p, err := parseShoot(`{"shots":[{"id":"one","name":"回望","settings":"50 mm · ISO 400（试拍）"}],"order":["one"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = patchShoot(&p, `{"shots":[{"id":"one","cue":"回头"}]}`); err != nil || p.Shots[0].Settings != "50 mm · ISO 400（试拍）" {
+		t.Fatal(err, p.Shots)
+	}
+	if err = patchShoot(&p, `{"shots":[{"id":"one","settings":"1/200 s"}]}`); err != nil || p.Shots[0].Settings != "1/200 s" {
+		t.Fatal(err, p.Shots)
+	}
+}

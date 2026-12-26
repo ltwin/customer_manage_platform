@@ -12,7 +12,13 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/creativeskill"
 )
 
-var outfitStudio bool
+var outfitStudio, photographer bool
+
+func EnablePhotographer(allowFakeIP bool) {
+	EnableOutfitStudio(allowFakeIP)
+	photographer = true
+	sheetDir = "var/v23/contact"
+}
 
 func EnableOutfitStudio(allowFakeIP bool) {
 	outfitStudio = true

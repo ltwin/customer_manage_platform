@@ -104,7 +104,7 @@ export function useBook(host: Host) {
         !(e.ctrlKey || e.metaKey) ||
         e.key.toLowerCase() !== 'z' ||
         e.defaultPrevented ||
-        document.querySelector('dialog[open]')
+        document.querySelector('dialog[open],.pc-camera')
       )
         return
       if (

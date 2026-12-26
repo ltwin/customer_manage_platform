@@ -2788,7 +2788,9 @@ export default function CanvasView({
             const edit = type === 'core.image' ? editGate(one) : { hidden: true as const }
             if (media && one.content)
               return [
-                type === 'core.image' && collect,
+                type === 'core.image' && (one.data.content_revision_id && extension?.collectImage
+                  ? tool('收录到策划', <Plus size={16} />, () => extension.collectImage?.(one))
+                  : collect),
                 !extension?.hideGeneration && type === 'core.image' && tool('生成视频', <Film size={16} />, () => derive([one.id], 'video')),
                 !edit.hidden && (
                   <button

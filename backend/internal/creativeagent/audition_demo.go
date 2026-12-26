@@ -76,6 +76,9 @@ func (t *auditionTool) InvokableRun(ctx context.Context, raw string, _ ...tool.O
 	if err != nil {
 		return "", err
 	}
+	if photographer {
+		solved.Report["next"] = "试摆已显示给摄影师，暂未写入。简短讲清画面取舍。等摄影师直接选图、调整和保存。收到后续委托先读当前场景及分镜，用保存后的镜头继续。"
+	}
 	if proof && len(solved.Image) > 0 {
 		t.h.keepProof(solved.Report, solved.Image)
 	} else if extensionProofTools[trialTool] != "" && !proof {
@@ -131,7 +134,21 @@ func (s *Service) AuditionPreview(ctx context.Context, scope store.AccountScope,
 		if err != nil {
 			return err
 		}
-		input, err = json.Marshal(map[string]any{"design": json.RawMessage(a.Design), "target": base.Content.Payload.Scene, "preview": true, "proof": len(extensionProofTools) > 0, "study": d.StepID, "revision": int64(a.Revision)})
+		params := map[string]any{"design": json.RawMessage(a.Design), "target": base.Content.Payload.Scene, "preview": true, "proof": len(extensionProofTools) > 0, "study": d.StepID, "revision": int64(a.Revision)}
+		// In the photographer view the user can adopt directly from this
+		// snapshot. Rebind the verified on-canvas revisions to the trial actors.
+		if photographer {
+			var request castInput
+			if err = json.Unmarshal([]byte(a.Design), &request); err != nil {
+				return err
+			}
+			cast, bindErr := refsOnCanvas(ctx, tx, canvas, request.Cast)
+			if bindErr != nil {
+				return bindErr
+			}
+			params["bindings"] = cast
+		}
+		input, err = json.Marshal(params)
 		return err
 	})
 	if err != nil {

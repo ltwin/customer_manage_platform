@@ -107,8 +107,16 @@ func (h *runtimeHandler) verifiedCast(ctx context.Context, tx store.TxAccountSco
 		}
 		return nil, nil
 	}
+	refs, err := refsOnCanvas(ctx, tx, canvas, design.Cast)
+	if err != nil {
+		return nil, err
+	}
+	return verifySource(ctx, tx, base, design, canvas, refs)
+}
+
+func refsOnCanvas(ctx context.Context, tx store.TxAccountScope, canvas string, roles []studioRole) ([]wardrobe, error) {
 	var refs []wardrobe
-	for _, role := range design.Cast {
+	for _, role := range roles {
 		if strings.TrimSpace(role.ID) == "" || !strings.HasPrefix(role.Revision, "ccrv_") {
 			return nil, refuseTool("人物分镜缺少已确认造型。读取 read_canvas，在 cast 每人填 character_revision_id，取画布 character 的 content_revision_id。没有画布卡就 propose_character 后停下等人选图。")
 		}
@@ -135,6 +143,9 @@ func (h *runtimeHandler) verifiedCast(ctx context.Context, tx store.TxAccountSco
 		}
 		refs = append(refs, wardrobe{ID: role.ID, NodeID: id, Revision: role.Revision})
 	}
+	return refs, nil
+}
+func verifySource(ctx context.Context, tx store.TxAccountScope, base json.RawMessage, design castInput, canvas string, refs []wardrobe) ([]wardrobe, error) {
 	if design.From == "" {
 		return refs, nil
 	}

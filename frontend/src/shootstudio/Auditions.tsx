@@ -1,7 +1,12 @@
 import { mention, type Reference } from './research.ts'
 import { ReferenceCompare } from './Research.tsx'
-import { researchStudio, poseStudio, version as studioVersion } from '../shootbinding/version.ts'
-import { useContext, useEffect, useState } from 'react'
+import {
+  photographer,
+  researchStudio,
+  poseStudio,
+  version as studioVersion,
+} from '../shootbinding/version.ts'
+import { useContext, useEffect, useState, useCallback } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { shownRun, useAgentRuns } from '../creative-canvas/editor/agentRuns.ts'
 import { GalleryHorizontalEnd } from 'lucide-react'
@@ -45,16 +50,28 @@ type Audition = {
     options: { option: number; name: string; figures: Signal[]; warnings: string[]; adaptation?: string }[]
   }[]
 }
-type Loaded = Audition & { doc: SceneDocument; picks?: number[]; committed?: string[] }
-async function transientPreview(canvas: string, block: AgentBlock, records: AgentBlock[]): Promise<Loaded> {
+export type Loaded = Audition & {
+  base: SceneDocument
+  doc: SceneDocument
+  picks?: number[]
+  committed?: string[]
+}
+async function transientPreview(
+  canvas: string,
+  block: AgentBlock,
+  records: AgentBlock[],
+  signal: AbortSignal,
+): Promise<Loaded> {
   const q = new URLSearchParams({ canvas, run: block.run_id, block: block.id })
-  const trial = await read<Audition>('/' + studioVersion + '/auditions?' + q)
+  const trial = await read<Audition>('/' + studioVersion + '/auditions?' + q, signal)
   const base = await snapshot(trial.document, String(trial.revision))
   // Work on a copy. Never expose its cameras or temporary markers as editable shots.
+  signal.throwIfAborted()
   const state = applyOps({ scene: structuredClone(base.scene), title: base.title }, trial.operations)
   const doc = await prepareAttached({ ...base, scene: state.scene })
   let chosen: Pick<Loaded, 'picks' | 'committed'> = {}
   for (const r of records) {
+    signal.throwIfAborted()
     try {
       const rec = await roomRecord(r)
       const args = rec.arguments as { design?: unknown; design_json: string }
@@ -70,23 +87,45 @@ async function transientPreview(canvas: string, block: AgentBlock, records: Agen
       /* The transient set is still useful without a later write. */
     }
   }
-  return { ...trial, doc, ...chosen }
+  return { ...trial, base, doc, ...chosen }
 }
 
-export function Auditions({ blocks, canvas, conversation, readOnly, running }: ResultProps) {
-  const trials = completed(blocks, ['audition_poses'])
+export function Auditions(props: ResultProps) {
+  const trials = completed(props.blocks, ['audition_poses'])
+  const refs = poseStudio ? completed(props.blocks, ['preview_poses']) : []
+  const references = refs.map((b) => <PoseReferences key={b.id} canvas={props.canvas.id} block={b} />)
+  if (!trials.length) return refs.length ? <>{references}</> : null
+  // A streamed turn initially has no trial element. Mount the viewport
+  // observer with its target, not with the first text or reference block.
+  return <TrialPanel {...props} trials={trials} references={references} />
+}
+
+function TrialPanel({
+  blocks,
+  canvas,
+  conversation,
+  readOnly,
+  running,
+  latest,
+  trials,
+  references,
+}: ResultProps & {
+  trials: AgentBlock[]
+  references: React.ReactNode
+}) {
   const [ink, silhouette] = useState(false)
   const [reference, compare] = useState<Reference>()
   const { ref, near } = useNearViewport<HTMLDivElement>()
   const [active, show] = useState('')
   const [ready, loaded] = useState<{ id: string; result: Loaded } | undefined>()
   const [failure, error] = useState('')
+  const [attempt, retry] = useState(0)
   const [slot, select] = useState(0)
   const [comment, edit] = useState<Record<string, string>>({})
   const room = useContext(RoomContext)
   const entry = active
     ? trials.find((b) => b.id === active)
-    : poseStudio && near && !running
+    : poseStudio && (near || (photographer && latest)) && !running
       ? trials.at(-1)
       : undefined
   const key = canvas.id + '/' + (entry?.id ?? '')
@@ -108,11 +147,16 @@ export function Auditions({ blocks, canvas, conversation, readOnly, running }: R
   const writeIDs = writes.map((v) => v.id).join('/')
   useEffect(() => {
     if (!entry) return
-    let alive = true
+    const controller = new AbortController()
+    const { signal } = controller
     error('')
-    void transientPreview(canvas.id, entry, writes)
+    const timer = window.setTimeout(() => {
+      controller.abort()
+      error('读取试摆超时')
+    }, 20000)
+    void transientPreview(canvas.id, entry, writes, signal)
       .then((result) => {
-        if (alive) {
+        if (!signal.aborted) {
           loaded({ id: key, result })
           select(
             Math.max(
@@ -123,17 +167,33 @@ export function Auditions({ blocks, canvas, conversation, readOnly, running }: R
         }
       })
       .catch(() => {
-        if (alive) error('候选预演暂时不可用，请检查来源场景与修订。')
+        if (!signal.aborted) error('无法读取试摆，请检查原场景和角色卡。')
       })
+      .finally(() => window.clearTimeout(timer))
     return () => {
-      alive = false
+      window.clearTimeout(timer)
+      controller.abort()
     }
     // The durable block IDs identify immutable tool responses.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvas.id, key, writeIDs])
-  const refs = poseStudio ? completed(blocks, ['preview_poses']) : []
-  const references = refs.map((b) => <PoseReferences key={b.id} canvas={canvas.id} block={b} />)
-  if (!trials.length) return refs.length ? <>{references}</> : null
+  }, [canvas.id, key, writeIDs, attempt])
+  if (photographer)
+    return (
+      <div ref={ref}>
+        {data ? (
+          <Choices key={data.study} data={data} readOnly={!!readOnly || !!running} />
+        ) : failure ? (
+          <div className="pc-retry" role="alert">
+            {failure}
+            <button type="button" onClick={() => retry((n) => n + 1)}>
+              重新加载试摆
+            </button>
+          </div>
+        ) : (
+          !running && <span role="status">正在读取白模试摆…</span>
+        )}
+      </div>
+    )
   const current = data?.options[slot]
   const prior = data?.options.slice(0, slot).reduce((n, s) => n + s.options.length, 0) ?? 0
   const noteKey = key + '/' + slot
@@ -348,5 +408,124 @@ export function Auditions({ blocks, canvas, conversation, readOnly, running }: R
         </ReviewDialog>
       )}
     </div>
+  )
+}
+
+export function Choices({ data, readOnly }: { data: Loaded; readOnly: boolean }) {
+  const room = useContext(RoomContext)
+  const cacheKey = 'shoot23.' + data.doc.id + '.' + data.study
+  const hint = useCallback((): { markers?: string[]; picks?: number[] } => {
+    try {
+      return JSON.parse(localStorage.getItem(cacheKey) ?? '{}') ?? {}
+    } catch {
+      return {}
+    }
+  }, [cacheKey])
+  const [saved, refresh] = useState(hint)
+  useEffect(() => {
+    const update = () => refresh(hint())
+    window.addEventListener('shoot23-saved', update)
+    return () => window.removeEventListener('shoot23-saved', update)
+  }, [hint])
+  const written = data.committed ?? saved.markers
+  const [choice, choose] = useState(saved.picks?.[0] ?? 0)
+  const groups: string[][] = []
+  let start = 0
+  for (const row of data.options) {
+    groups.push(data.markers.slice(start, start + row.options.length))
+    start += row.options.length
+  }
+  const i = Math.min(choice, data.markers.length - 1)
+  const names = data.options.flatMap((o) => o.options.map((v) => v.name))
+  function launch(slot: number, direct = false) {
+    if (readOnly) return
+    const source = {
+      doc: data.doc,
+      marker: data.markers[slot],
+      trial: { base: data.base, groups, study: data.study },
+    }
+    room.current?.camera?.({ source, direct })
+  }
+  const multi = groups.length > 1
+  return (
+    <section className="pc-choices" aria-label="白模试摆">
+      <header>
+        白模试摆{' '}
+        <span>
+          {multi ? groups.length + ' 镜 · ' : ''}
+          {data.markers.length} 个动作
+        </span>
+      </header>
+      <div className={multi ? 'pc-grid pc-multi' : 'pc-grid'}>
+        {data.markers.map((id, n) => {
+          const row = groups.findIndex((g) => g.includes(id))
+          const letter = String.fromCharCode(65 + groups[row].indexOf(id))
+          const [title, ...detail] = names[n].split(/\s+·\s+/)
+          return (
+            <button
+              key={id}
+              aria-label={(multi ? row + 1 + ' · ' : '') + letter + ' ' + names[n]}
+              aria-pressed={i === n}
+              onClick={() => choose(n)}
+              onDoubleClick={() => {
+                if (written) {
+                  const node = room.current?.host.canvas.nodes.find(
+                    (v) => v.data.document_id === data.document,
+                  )
+                  if (node) room.current?.inspect?.(node, written[row])
+                } else launch(n)
+              }}
+            >
+              <Preview
+                doc={data.doc}
+                id={id}
+                variant={data.study}
+                fallback={
+                  data.sheet && (
+                    <ProofCell
+                      png={data.sheet}
+                      index={n}
+                      total={data.markers.length}
+                      label={'白模动作 ' + letter}
+                    />
+                  )
+                }
+              />
+              <span title={names[n]}>
+                <b>
+                  {multi ? row + 1 + ' · ' : ''}
+                  {letter}
+                </b>
+                {title}
+                {detail.length > 0 && <small>{detail.join(' · ')}</small>}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      {!readOnly && (
+        <footer>
+          {written ? (
+            <button
+              className="pc-use"
+              onClick={() => {
+                const node = room.current?.host.canvas.nodes.find((n) => n.data.document_id === data.document)
+                if (node)
+                  room.current?.inspect?.(node, written[groups.findIndex((g) => g.includes(data.markers[i]))])
+              }}
+            >
+              打开已保存分镜
+            </button>
+          ) : (
+            <>
+              {!multi && <button onClick={() => launch(i)}>调整</button>}
+              <button className="pc-use" onClick={() => launch(i, !multi)}>
+                {multi ? '选择并调整' : '采用这一版'}
+              </button>
+            </>
+          )}
+        </footer>
+      )}
+    </section>
   )
 }

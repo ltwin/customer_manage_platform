@@ -1,5 +1,5 @@
 import { Research as VisualReferences } from '../shootstudio/Research.tsx'
-import { researchStudio } from '../shootbinding/version.ts'
+import { photographer, researchStudio } from '../shootbinding/version.ts'
 import { Visual } from '../shootvisual/Visual.tsx'
 import { Auditions } from '../shootstudio/Auditions.tsx'
 import { ReviewResult } from '../shootgeneration/SheetReview.tsx'
@@ -341,7 +341,7 @@ export function Results(props: ResultProps) {
     </>
   )
 }
-export function Starters() {
+export function Starters({ canvas }: { canvas: import('../creative-canvas/editor/api.ts').Canvas }) {
   const room = useContext(RoomContext)
   return (
     <div className="sr-start">
@@ -350,16 +350,20 @@ export function Starters() {
         近卫阿米娅 · 漫展场照
         <ArrowUpRight />
       </button>
-      <button onClick={() => room.current?.brief('idea')}>
-        <ScanSearch />
-        从创意与角色开始
-        <ArrowUpRight />
-      </button>
-      <button onClick={() => room.current?.brief('compose')}>
-        <Camera />
-        委托设计一组分镜
-        <ArrowUpRight />
-      </button>
+      {!photographer && (
+        <button onClick={() => room.current?.brief('idea')}>
+          <ScanSearch />
+          从创意与角色开始
+          <ArrowUpRight />
+        </button>
+      )}
+      {(!photographer || canvas.nodes.length > 0) && (
+        <button onClick={() => room.current?.brief('compose')}>
+          <Camera />
+          {photographer ? '用画布素材试摆白模' : '委托设计一组分镜'}
+          <ArrowUpRight />
+        </button>
+      )}
     </div>
   )
 }

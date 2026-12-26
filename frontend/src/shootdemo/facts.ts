@@ -24,6 +24,9 @@ export type ShotFacts = {
   marker: string
   frame: number
   mm: number
+  aperture?: number
+  shutter?: number
+  iso?: number
   aspect: string
   sensor?: number[]
   camera: XYZ
@@ -94,6 +97,9 @@ export function readFacts(
     marker,
     frame: time,
     mm: camera.camera!.focal_mm ?? 50,
+    ...(camera.camera!.f_stop ? { aperture: camera.camera!.f_stop } : {}),
+    ...(camera.camera!.shutter_s ? { shutter: camera.camera!.shutter_s } : {}),
+    ...(camera.camera!.iso ? { iso: camera.camera!.iso } : {}),
     aspect: camera.camera!.aspect ?? '3:2',
     sensor: [...(camera.camera!.sensor_mm ?? fullFrame)],
     camera: point(world(camera.id)),
@@ -231,4 +237,16 @@ export function frameSignature(frame: EvaluatedScene, active: string) {
     }))
     .sort((a, b) => a.id.localeCompare(b.id))
   return JSON.stringify({ ...frame, objects, active })
+}
+
+export function exposureLabel(f?: ShotFacts) {
+  if (!f) return ''
+  const time = f.shutter && Number.isFinite(f.shutter) && f.shutter > 0 ? f.shutter : 0
+  return [
+    f.aperture && Number.isFinite(f.aperture) ? 'f/' + f.aperture : '',
+    time ? (time < 1 ? '1/' + Math.round(1 / time) : String(time)) + ' s' : '',
+    f.iso && Number.isFinite(f.iso) ? 'ISO ' + f.iso : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
 }

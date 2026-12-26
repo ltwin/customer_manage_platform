@@ -71,7 +71,17 @@ export function PoseReferences({ block, canvas }: { block: AgentBlock; canvas: s
     </details>
   )
 }
-export function ProofCell({ png, index, total }: { png: string; index: number; total: number }) {
+export function ProofCell({
+  png,
+  index,
+  total,
+  label,
+}: {
+  png: string
+  index: number
+  total: number
+  label?: string
+}) {
   const cols = total > 8 ? 4 : total > 4 ? 3 : Math.min(total, 2)
   const rows = Math.ceil(total / cols)
   return (
@@ -87,7 +97,7 @@ export function ProofCell({ png, index, total }: { png: string; index: number; t
           '%',
       }}
       role="img"
-      aria-label={'动作剪影 ' + (index + 1)}
+      aria-label={label ?? '动作剪影 ' + (index + 1)}
     />
   )
 }

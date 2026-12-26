@@ -49,6 +49,7 @@ export type Shot = ReturnType<typeof newShot> & {
   clay?: string
   lit?: string
   facts?: ShotFacts
+  settings?: string
   reshoot?: string
   practical?: string
   composite?: string

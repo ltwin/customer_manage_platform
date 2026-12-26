@@ -43,6 +43,7 @@ type shootShot struct {
 	Facts     json.RawMessage `json:"facts,omitempty"`
 	Reshoot   string          `json:"reshoot,omitempty"`
 	Practical string          `json:"practical,omitempty"`
+	Settings  string          `json:"settings,omitempty"`
 	Composite string          `json:"composite,omitempty"`
 
 	// V17 计划表字段。旧策划缺省，前端按默认值推导；这里保留以便读写往返。
@@ -135,6 +136,9 @@ func parseShoot(text string) (shootPlan, error) {
 	}
 	ids := map[string]bool{}
 	for _, s := range p.Shots {
+		if len(s.Settings) > 480 {
+			return p, creativeops.Explain(creativeops.ErrValidation, "单镜现场参数过长")
+		}
 		if len(s.Annotations) > 32 || s.Duration < 0 || s.Duration > 1440 {
 			return p, creativeops.Explain(creativeops.ErrValidation, "请检查批注数量或拍摄时长")
 		}
@@ -341,7 +345,7 @@ func (t *shootTool) Info(context.Context) (*schema.ToolInfo, error) {
 	if t.write {
 		name, desc = "write_plan", "局部更新创作者的拍摄策划。先 read_plan。一次提交只改显式字段，受保护镜头不可写。修改 3D 必须另用场景工具。"
 		fields["based_on_revision"] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: "read_plan 返回的 revision"}
-		fields["patch_json"] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: `JSON 对象字符串。可选字符串 story, character, place, limits, prep；shots 是修改数组，每项用 id 指已有镜头或省略 id 新建，可写字符串 name, cue, light, framing, method, need, practical（实物）, composite（合成目标）, time, scene 和 marker。新建必须有 name。仅新建且受托正式收录时，传字符串 adopted 固定来源场景修订号，必须同时提供 scene, marker。仅此时可附可用已选图片修订 still。scene 与 marker 同时提供。可写 priority（must 必拍、plus 加分、alt 备选，仅按创作者确认）、duration（整数分钟）、place、outfit。field_order 为现场顺序，传已有全部镜头 id 数组，不改变叙事或交付顺序。镜头示例 {"shots":[{"id":"已有ID","cue":"灯提到肩头"}]}。省略项保留。`}
+		fields["patch_json"] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: `JSON 对象字符串。可选字符串 story, character, place, limits, prep；shots 是修改数组，每项用 id 指已有镜头或省略 id 新建，可写字符串 name, cue, light, framing, method, settings（现场摄影参数建议，光圈、快门和 ISO 未测要注明，不能当实测值）, need, practical（实物）, composite（合成目标）, time, scene 和 marker。新建必须有 name。仅新建且受托正式收录时，传字符串 adopted 固定来源场景修订号，必须同时提供 scene, marker。仅此时可附可用已选图片修订 still。scene 与 marker 同时提供。可写 priority（must 必拍、plus 加分、alt 备选，仅按创作者确认）、duration（整数分钟）、place、outfit。field_order 为现场顺序，传已有全部镜头 id 数组，不改变叙事或交付顺序。镜头示例 {"shots":[{"id":"已有ID","cue":"灯提到肩头"}]}。省略项保留。`}
 	}
 	return &schema.ToolInfo{Name: name, Desc: desc, ParamsOneOf: schema.NewParamsOneOfByParams(fields)}, nil
 }
@@ -352,10 +356,10 @@ func assignShoot(to *string, val *string) {
 }
 
 type shotPatch struct {
-	Priority, Place, Outfit                                                                            *string
-	Duration                                                                                           *int
-	ID                                                                                                 string
-	Name, Cue, Framing, Light, Method, Need, Time, Scene, Marker, Adopted, Still, Practical, Composite *string
+	Priority, Place, Outfit                                                                                      *string
+	Duration                                                                                                     *int
+	ID                                                                                                           string
+	Name, Cue, Framing, Light, Method, Need, Time, Scene, Marker, Adopted, Still, Practical, Composite, Settings *string
 }
 
 func patchShoot(p *shootPlan, raw string) error {
@@ -440,6 +444,7 @@ func patchShot(p *shootPlan, x shotPatch) error {
 	assignShoot(&s.Method, x.Method)
 	assignShoot(&s.Need, x.Need)
 	assignShoot(&s.Practical, x.Practical)
+	assignShoot(&s.Settings, x.Settings)
 	assignShoot(&s.Composite, x.Composite)
 	if x.Priority != nil && *x.Priority != "must" && *x.Priority != "plus" && *x.Priority != "alt" {
 		return refuseTool("请先确认拍摄优先级")

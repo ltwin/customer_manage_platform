@@ -8,6 +8,10 @@ import type { Conditions, Task } from '../shootdirector/briefing.ts'
 
 export type Room = {
   host: DocumentHost
+  collectImage?: (node: CanvasNode) => void
+  projects?: () => void
+  camera?: (request: import('../shootcamera/Camera.tsx').CameraRequest) => void
+  inspect?: (node: CanvasNode, marker?: string) => void
   conditions?: Conditions
   follow: (text: string, skill: string, submit: boolean, images?: CanvasNode[]) => void
   history: (node: string) => void
