@@ -1,0 +1,18 @@
+{
+  "manifest_schema_version": 2,
+  "display_name": "单镜接手",
+  "required_tools": [
+    "read_canvas@1",
+    "read_plan@1",
+    "read_scene@1",
+    "read_shot@1",
+    "compose_shots@1",
+    "render_view@1",
+    "inspect_grip@1",
+    "push_suggestions@1"
+  ],
+  "required_model_capabilities": [
+    "tool_calling"
+  ],
+  "output_guidance": "先读已选分镜。只按委托在同一场景添加备选，保留采用稿。"
+}

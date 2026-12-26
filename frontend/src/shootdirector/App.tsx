@@ -29,7 +29,7 @@ import { Briefing } from './Briefing.tsx'
 import { initialConditions, requestOf, contextOf, skillFor, type Conditions, type Task } from './briefing.ts'
 import { add, fetchCanvas, planTitle } from '../shootexpo/data.ts'
 import { bindingDemo, badge, productionDemo } from '../shootbinding/version.ts'
-import { createContext, useContext, useState, useEffect, useRef, type ReactNode } from 'react'
+import { useContext, useState, useEffect, useRef, type ReactNode } from 'react'
 import {
   ArrowUpRight,
   Check,
@@ -62,13 +62,10 @@ import { VenueArt } from '../shootexpo/VenueArt.tsx'
 import { Modal } from '../shootexpo/Modal.tsx'
 import { brief, frameKey, isLit, locate, sameSequence, sample, type Frame } from './data.ts'
 import { RenderSheet } from './RenderSheet.tsx'
-import { Tools, type StudioTools } from './studioTools.ts'
+import { Ask, Tools, type StudioTools } from './studioTools.ts'
 import './style.css'
 import '../shootstudio/studio.css'
 
-const Ask = createContext<
-  (text: string, images?: CanvasNode[], skill?: string, scene?: SceneRefDraft, submit?: boolean) => void
->(() => {})
 const pages = {
   projects: '项目',
   ideas: '创意与场地',
@@ -432,7 +429,7 @@ function Panel(host: DocumentHost) {
       ask(task === 'idea' ? [durable(conditions, text), body].join('\n\n') : body, undefined, skillFor[task])
     },
     brief: (task, card, instruction) => {
-      if (host.active) return
+      if (host.active && !tools?.PlanEditor) return
       if (card === 'example') modifyBrief({ ...shootExample, request: '' })
       else if (card) modifyBrief({ card, request: '' })
       if (instruction && task) {
@@ -543,6 +540,7 @@ function Panel(host: DocumentHost) {
       directPlan.current = ''
       return
     }
+    if (active && active.id === link.id) directPlan.current = search
     if (directPlan.current === search || active) return
     const item =
       studioDemo && link.id === 'first' && link.tab === 3
@@ -554,7 +552,7 @@ function Panel(host: DocumentHost) {
     open(item)
   }, [active, open, plans, search])
   const busy = !!working
-  if (active)
+  if (active && !tools?.PlanEditor)
     return (
       <Editor
         {...host}
@@ -599,6 +597,7 @@ function Panel(host: DocumentHost) {
   const canAsk = !host.agentState
   return (
     <>
+      {active && tools?.PlanEditor && <tools.PlanEditor {...host} key={active.id} />}
       {pair && (
         <VariantReview
           key={viewKey(pair)}
@@ -674,7 +673,7 @@ function Panel(host: DocumentHost) {
           />
         ))}
       {adopting && tools && <tools.Adopt host={host} frame={adopting} immediate={() => adopt(undefined)} />}
-      {!nodes.length && !hidden && !page && !agentOpen && (
+      {!tools?.Launcher && !nodes.length && !hidden && !page && !agentOpen && (
         <section className="ex ex-home v10-home">
           <div className="ex-poster">
             <VenueArt place="hall" />
@@ -740,7 +739,8 @@ function Panel(host: DocumentHost) {
           </div>
         </section>
       )}
-      <div
+      {!active && tools?.Launcher && !page && <tools.Launcher {...host} />}
+      {!active && <div
         className={'ex ex-tools v10-tools' + (agentOpen ? ' split' : '') + (roomDemo ? ' sr-toolbar' : '')}
       >
         {error && !page && (
@@ -834,7 +834,7 @@ function Panel(host: DocumentHost) {
               渲染记录
             </button>
           )}
-          {plan && (
+          {!tools?.Launcher && plan && (
             <button
               onClick={() => {
                 sessionStorage.setItem('view-' + plan.data.document_id, '3')
@@ -846,7 +846,7 @@ function Panel(host: DocumentHost) {
             </button>
           )}
         </nav>
-      </div>
+      </div>}
       {page && (
         <Modal busy={busy} close={() => view()} title={title}>
           <fieldset className="v10-panel" disabled={busy}>

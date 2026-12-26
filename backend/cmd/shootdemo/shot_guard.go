@@ -54,13 +54,13 @@ func (p renderProof) targets(raw json.RawMessage) bool {
 // A handwritten draft acquires its binding with the receipt. An agent
 // draft already has a shot target, so a missing receipt cannot fall through
 // to an unreferenced text-to-image job, even from the native node editor.
-func checkStudioRender(ctx context.Context, tx store.TxAccountScope, in creativecanvas.RequestExecutionInput) error {
+func checkStudioRender(ctx context.Context, tx store.TxAccountScope, in creativecanvas.RequestExecutionInput, version string) error {
 	var config json.RawMessage
 	if err := tx.QueryRow(ctx, "creative_nodes", "config", "canvas_id=$2 AND id=$3", in.CanvasID, in.NodeID).Scan(&config); err != nil {
 		return err
 	}
 	var p renderProof
-	b, err := os.ReadFile(proofFile("v16", tx.AccountID(), in.CanvasID, in.NodeID))
+	b, err := os.ReadFile(proofFile(version, tx.AccountID(), in.CanvasID, in.NodeID))
 	if errors.Is(err, os.ErrNotExist) && p.targets(config) {
 		return nil
 	}

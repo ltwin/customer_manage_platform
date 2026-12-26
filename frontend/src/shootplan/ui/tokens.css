@@ -1,0 +1,109 @@
+/*
+ * 拍摄策划 V17 视觉基础。
+ *
+ * 两个作用域，对应产品设计语言的两条线：
+ * - .sp-workspace：正式创意工作台（v6 近黑中性）。值与
+ *   frontend/src/index.css [data-theme="dark"] 及
+ *   frontend/src/creative-canvas/editor/workspace.css 一一对应。
+ *   白色只给主操作，琥珀只表示运行中。
+ * - .sp-paper：「暗房」浅色阅读面（DESIGN.md）。暖中性底、白表面、
+ *   暖黑文字、琥珀只给主操作。
+ *
+ * V17 不引入第三种强调色。新增颜色必须先在这里登记为语义变量。
+ */
+
+.sp-workspace {
+  color-scheme: dark;
+  --bg: #121214;
+  --s1: #1d1d21;
+  --s2: #242429;
+  --s3: #2f2f35;
+  --s4: #313137;
+  --line: rgb(255 255 255 / 8.5%);
+  --line-2: rgb(255 255 255 / 14%);
+  --line-3: rgb(255 255 255 / 19%);
+  --fg: #e4e4e7;
+  --fg-strong: #f2f2f4;
+  --fg-2: #a8a8b0;
+  --fg-3: #7e7e88;
+  --primary: #f3f3f5;
+  --on-primary: #141416;
+  --run: #e2a453;
+  --run-soft: rgb(226 164 83 / 14%);
+  --ok: #7bcf9b;
+  --ok-soft: rgb(123 207 155 / 13%);
+  --danger: #ef7a70;
+  --danger-soft: rgb(239 122 112 / 12%);
+  --danger-rim: rgb(239 122 112 / 32%);
+  --focus: #9fa8d6;
+  --focus-halo: rgb(159 168 214 / 32%);
+  --faint: rgb(255 255 255 / 4.5%);
+  --hover: rgb(255 255 255 / 6.5%);
+  --active: rgb(255 255 255 / 10%);
+  --scrim: rgb(8 8 11 / 56%);
+  --media-bg: #161618;
+  --media-ink: #8b8b95;
+  --r-sm: 8px;
+  --r: 12px;
+  --r-lg: 16px;
+  --r-pill: 999px;
+  --shadow: 0 0 0 0.5px rgb(255 255 255 / 14%), inset 0 1px 0 rgb(255 255 255 / 7%),
+    0 16px 36px -10px rgb(0 0 0 / 60%), 0 2px 6px rgb(0 0 0 / 35%);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur: 150ms;
+  --font-display: -apple-system, BlinkMacSystemFont, 'Inter', 'Platform Chinese', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-body: var(--font-display);
+  --font-mono: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, Consolas, monospace;
+}
+
+.sp-paper {
+  color-scheme: light;
+  --bg: oklch(97.6% 0.004 75);
+  --s1: #ffffff;
+  --s2: oklch(98.8% 0.003 75);
+  --s3: oklch(95.2% 0.006 75);
+  --s4: oklch(92% 0.008 75);
+  --line: oklch(89% 0.006 75);
+  --line-2: oklch(82% 0.008 75);
+  --line-3: oklch(72% 0.01 75);
+  --fg: oklch(23% 0.012 60);
+  --fg-strong: oklch(18% 0.012 60);
+  --fg-2: oklch(42% 0.012 60);
+  --fg-3: oklch(55% 0.01 60);
+  --primary: oklch(52% 0.12 55);
+  --on-primary: oklch(100% 0 0);
+  --run: oklch(52% 0.12 55);
+  --run-soft: oklch(52% 0.12 55 / 10%);
+  --ok: oklch(46% 0.1 150);
+  --ok-soft: oklch(46% 0.1 150 / 10%);
+  --danger: oklch(50% 0.16 28);
+  --danger-soft: oklch(50% 0.16 28 / 9%);
+  --danger-rim: oklch(50% 0.16 28 / 28%);
+  --focus: oklch(52% 0.12 55);
+  --focus-halo: oklch(52% 0.12 55 / 24%);
+  --faint: oklch(30% 0.01 60 / 4%);
+  --hover: oklch(30% 0.01 60 / 6%);
+  --active: oklch(30% 0.01 60 / 9%);
+  --scrim: oklch(20% 0.01 60 / 40%);
+  --media-bg: oklch(92% 0.008 75);
+  --media-ink: oklch(55% 0.01 60);
+  --r-sm: 8px;
+  --r: 12px;
+  --r-lg: 16px;
+  --r-pill: 999px;
+  --shadow: 0 1px 2px oklch(30% 0.02 60 / 6%), 0 12px 32px -12px oklch(30% 0.02 60 / 18%);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur: 150ms;
+  --font-display: -apple-system, BlinkMacSystemFont, 'Inter', 'Platform Chinese', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-body: var(--font-display);
+  --font-mono: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, Consolas, monospace;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-workspace,
+  .sp-paper {
+    --dur: 0ms;
+  }
+}

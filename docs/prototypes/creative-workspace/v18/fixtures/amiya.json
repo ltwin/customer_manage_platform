@@ -1,0 +1,6108 @@
+{
+  "scene": {
+    "animation": {
+      "render.exposure_ev": {
+        "keys": [
+          {
+            "frame": 144,
+            "value": 0,
+            "interp": "constant"
+          },
+          {
+            "frame": 168,
+            "value": -0.5,
+            "interp": "constant"
+          },
+          {
+            "frame": 192,
+            "value": -1.3,
+            "interp": "constant"
+          },
+          {
+            "frame": 216,
+            "value": -1.1,
+            "interp": "constant"
+          },
+          {
+            "frame": 240,
+            "value": -1.3,
+            "interp": "constant"
+          }
+        ]
+      },
+      "environment.sky.color": {
+        "keys": [
+          {
+            "frame": 96,
+            "value": "#c2c9d2",
+            "interp": "constant"
+          },
+          {
+            "frame": 120,
+            "value": "#B0B8C2",
+            "interp": "constant"
+          },
+          {
+            "frame": 144,
+            "value": "#B0B8C2",
+            "interp": "constant"
+          },
+          {
+            "frame": 168,
+            "value": "#6F7884",
+            "interp": "constant"
+          }
+        ]
+      },
+      "environment.ambient.intensity": {
+        "keys": [
+          {
+            "frame": 96,
+            "value": 0.4,
+            "interp": "constant"
+          },
+          {
+            "frame": 120,
+            "value": 0.22,
+            "interp": "constant"
+          },
+          {
+            "frame": 144,
+            "value": 0.22,
+            "interp": "constant"
+          },
+          {
+            "frame": 168,
+            "value": 0.08,
+            "interp": "constant"
+          }
+        ]
+      }
+    },
+    "environment": {
+      "fog": null,
+      "sky": {
+        "kind": "color",
+        "color": "#c2c9d2"
+      },
+      "ambient": {
+        "color": "#ffffff",
+        "intensity": 0.4
+      }
+    },
+    "objects": [
+      {
+        "id": "sobj_qCEDgn8354J-3Gyp7YkgC",
+        "kind": "primitive",
+        "name": "地面",
+        "order": 0,
+        "locked": true,
+        "visible": true,
+        "parent_id": null,
+        "primitive": {
+          "params": {
+            "size": 40
+          },
+          "builtin": "ground@1"
+        },
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sobj_wArd8ltcZcJST-5O_oeP3",
+        "kind": "primitive",
+        "name": "承重柱",
+        "order": 1,
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "primitive": {
+          "params": {
+            "height": 7,
+            "radius_top": 0.48,
+            "radius_bottom": 0.48,
+            "radial_segments": 32
+          },
+          "builtin": "cylinder@1"
+        },
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            -2.65,
+            0,
+            3
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sobj_Edjenwy8WTNfdRmhSFhPP",
+        "kind": "primitive",
+        "name": "承重柱",
+        "order": 2,
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "primitive": {
+          "params": {
+            "height": 7,
+            "radius_top": 0.48,
+            "radius_bottom": 0.48,
+            "radial_segments": 32
+          },
+          "builtin": "cylinder@1"
+        },
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            2.65,
+            0,
+            3
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sobj_kMyWbMpVe074oWnL15DV9",
+        "kind": "primitive",
+        "name": "顶梁",
+        "order": 3,
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "primitive": {
+          "params": {
+            "depth": 0.65,
+            "width": 12,
+            "height": 0.45
+          },
+          "builtin": "box@1"
+        },
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            0,
+            5,
+            3
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sobj_d3fn7R9EgkpAuSNL3JKpj",
+        "kind": "primitive",
+        "name": "承重柱",
+        "order": 4,
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "primitive": {
+          "params": {
+            "height": 7,
+            "radius_top": 0.48,
+            "radius_bottom": 0.48,
+            "radial_segments": 32
+          },
+          "builtin": "cylinder@1"
+        },
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            -2.65,
+            0,
+            -1
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sobj_ivmgPZAvLxhbeyePwmqFB",
+        "kind": "primitive",
+        "name": "承重柱",
+        "order": 5,
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "primitive": {
+          "params": {
+            "height": 7,
+            "radius_top": 0.48,
+            "radius_bottom": 0.48,
+            "radial_segments": 32
+          },
+          "builtin": "cylinder@1"
+        },
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            2.65,
+            0,
+            -1
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sobj_Y6LPFMx1eghNTuQXb0KLF",
+        "kind": "primitive",
+        "name": "顶梁",
+        "order": 6,
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "primitive": {
+          "params": {
+            "depth": 0.65,
+            "width": 12,
+            "height": 0.45
+          },
+          "builtin": "box@1"
+        },
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            0,
+            5,
+            -1
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sobj_WksVwTBcno7ZtM73QGOLU",
+        "kind": "primitive",
+        "name": "承重柱",
+        "order": 7,
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "primitive": {
+          "params": {
+            "height": 7,
+            "radius_top": 0.48,
+            "radius_bottom": 0.48,
+            "radial_segments": 32
+          },
+          "builtin": "cylinder@1"
+        },
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            -2.65,
+            0,
+            -5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sobj_84gCeoeI_Zp8DKZ96Rexv",
+        "kind": "primitive",
+        "name": "承重柱",
+        "order": 8,
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "primitive": {
+          "params": {
+            "height": 7,
+            "radius_top": 0.48,
+            "radius_bottom": 0.48,
+            "radial_segments": 32
+          },
+          "builtin": "cylinder@1"
+        },
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            2.65,
+            0,
+            -5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sobj_dffzgW6K9CsCTgftKLFO6",
+        "kind": "primitive",
+        "name": "顶梁",
+        "order": 9,
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "primitive": {
+          "params": {
+            "depth": 0.65,
+            "width": 12,
+            "height": 0.45
+          },
+          "builtin": "box@1"
+        },
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            0,
+            5,
+            -5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sobj_A8G1gz4ZpJKNOZk9-9hD8",
+        "kind": "primitive",
+        "name": "承重柱",
+        "order": 10,
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "primitive": {
+          "params": {
+            "height": 7,
+            "radius_top": 0.48,
+            "radius_bottom": 0.48,
+            "radial_segments": 32
+          },
+          "builtin": "cylinder@1"
+        },
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            -2.65,
+            0,
+            -9
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sobj_zb7PvEW0jAePIWLeVwgm3",
+        "kind": "primitive",
+        "name": "承重柱",
+        "order": 11,
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "primitive": {
+          "params": {
+            "height": 7,
+            "radius_top": 0.48,
+            "radius_bottom": 0.48,
+            "radial_segments": 32
+          },
+          "builtin": "cylinder@1"
+        },
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            2.65,
+            0,
+            -9
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sobj_O7HQDBWZMOi7Ma-3BRIXT",
+        "kind": "primitive",
+        "name": "顶梁",
+        "order": 12,
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "primitive": {
+          "params": {
+            "depth": 0.65,
+            "width": 12,
+            "height": 0.45
+          },
+          "builtin": "box@1"
+        },
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            0,
+            5,
+            -9
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sobj_fZSgO4eX0uyTB5eutGp5C",
+        "kind": "primitive",
+        "name": "承重柱",
+        "order": 13,
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "primitive": {
+          "params": {
+            "height": 7,
+            "radius_top": 0.48,
+            "radius_bottom": 0.48,
+            "radial_segments": 32
+          },
+          "builtin": "cylinder@1"
+        },
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            -2.65,
+            0,
+            -13
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sobj_dEP21DYmVMfft8BkzVX6B",
+        "kind": "primitive",
+        "name": "承重柱",
+        "order": 14,
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "primitive": {
+          "params": {
+            "height": 7,
+            "radius_top": 0.48,
+            "radius_bottom": 0.48,
+            "radial_segments": 32
+          },
+          "builtin": "cylinder@1"
+        },
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            2.65,
+            0,
+            -13
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sobj_YVzPEh0noSQmDAvjco7nc",
+        "kind": "primitive",
+        "name": "顶梁",
+        "order": 15,
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "primitive": {
+          "params": {
+            "depth": 0.65,
+            "width": 12,
+            "height": 0.45
+          },
+          "builtin": "box@1"
+        },
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            0,
+            5,
+            -13
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sobj_qKV9uHuyoG2fXqvn9FY6z",
+        "kind": "primitive",
+        "name": "展厅侧墙",
+        "order": 16,
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "primitive": {
+          "params": {
+            "depth": 22,
+            "width": 0.3,
+            "height": 5
+          },
+          "builtin": "box@1"
+        },
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            -4.4,
+            0,
+            -4
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sobj__EgCt2nx1K0PsG2hE2DIF",
+        "kind": "primitive",
+        "name": "展厅侧墙",
+        "order": 17,
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "primitive": {
+          "params": {
+            "depth": 22,
+            "width": 0.3,
+            "height": 5
+          },
+          "builtin": "box@1"
+        },
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            4.4,
+            0,
+            -4
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sobj_vtfveepenJ9En5oaZVAth",
+        "kind": "camera",
+        "name": "镜一 横剑低头",
+        "order": 18,
+        "camera": {
+          "far": 1000,
+          "iso": 100,
+          "near": 0.1,
+          "focus": 10,
+          "label": "",
+          "aspect": "2:3",
+          "f_stop": 2.8,
+          "focal_mm": 50,
+          "sensor_mm": [
+            36,
+            24
+          ],
+          "shutter_s": 0.00025,
+          "exposure_mode": "ambient",
+          "depth_of_field": false,
+          "focus_object_id": "",
+          "exposure_compensation": 0
+        },
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            0.35,
+            1.12,
+            2.25
+          ],
+          "rotation": [
+            -0.02018523929518261,
+            0.08720720671114578,
+            0.001767396014221578,
+            0.9959841040516483
+          ]
+        }
+      },
+      {
+        "id": "sobj_a7bzHqAX4HiPbF4H6VIDW",
+        "kind": "camera",
+        "name": "镜二 抬眼",
+        "order": 19,
+        "camera": {
+          "far": 1000,
+          "iso": 100,
+          "near": 0.1,
+          "focus": 10,
+          "label": "",
+          "aspect": "4:5",
+          "f_stop": 2.8,
+          "focal_mm": 70,
+          "sensor_mm": [
+            36,
+            24
+          ],
+          "shutter_s": 0.00025,
+          "exposure_mode": "ambient",
+          "depth_of_field": false,
+          "focus_object_id": "",
+          "exposure_compensation": 0
+        },
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            0.05,
+            1.33,
+            0.92
+          ],
+          "rotation": [
+            -0.004768431486090199,
+            0.07189980765371357,
+            0.00034374290007538674,
+            0.9974004018253352
+          ]
+        }
+      },
+      {
+        "id": "sobj_pQ9iwSxDHPS5esEVfnmxp",
+        "kind": "camera",
+        "name": "镜三 前压指路",
+        "order": 20,
+        "camera": {
+          "far": 1000,
+          "iso": 100,
+          "near": 0.1,
+          "focus": 10,
+          "label": "",
+          "aspect": "16:9",
+          "f_stop": 2.8,
+          "focal_mm": 38,
+          "sensor_mm": [
+            36,
+            24
+          ],
+          "shutter_s": 0.00025,
+          "exposure_mode": "ambient",
+          "depth_of_field": false,
+          "focus_object_id": "",
+          "exposure_compensation": 0
+        },
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            0.9,
+            1.25,
+            2.35
+          ],
+          "rotation": [
+            -0.028887803418173073,
+            0.1820273321201088,
+            0.005350100054239371,
+            0.9828544763108719
+          ]
+        }
+      },
+      {
+        "id": "sobj_rWlc-FNiXRThHU2I_UZBb",
+        "kind": "model_instance",
+        "name": "阿米娅（近卫）· 默认服装",
+        "pose": {
+          "head": {
+            "rotation": [
+              0.187008,
+              -0.024823,
+              0.004727,
+              0.982033
+            ]
+          },
+          "hips": {
+            "position": [
+              -0.04,
+              -0.21848,
+              0.03692
+            ],
+            "rotation": [
+              0.078402,
+              -0.223582,
+              0.009172,
+              0.971483
+            ]
+          },
+          "neck": {
+            "rotation": [
+              0.098974,
+              -0.014836,
+              0.001476,
+              0.994978
+            ]
+          },
+          "chest": {
+            "rotation": [
+              0.090519,
+              0.190467,
+              0.009067,
+              0.977469
+            ]
+          },
+          "spine": {
+            "rotation": [
+              0.172588,
+              0.178484,
+              0.072532,
+              0.965969
+            ]
+          },
+          "leftFoot": {
+            "rotation": [
+              -0.108199,
+              -0.070651,
+              -0.33112,
+              0.934698
+            ]
+          },
+          "leftHand": {
+            "rotation": [
+              -0.001633,
+              -0.164024,
+              -0.069025,
+              0.984037
+            ]
+          },
+          "rightFoot": {
+            "rotation": [
+              0.266282,
+              -0.005053,
+              0.028636,
+              0.963456
+            ]
+          },
+          "rightHand": {
+            "rotation": [
+              0.001076,
+              -0.009447,
+              -0.011047,
+              0.999894
+            ]
+          },
+          "leftLowerArm": {
+            "rotation": [
+              0.327568,
+              -0.289525,
+              0.104983,
+              0.893226
+            ]
+          },
+          "leftLowerLeg": {
+            "rotation": [
+              0.197531,
+              0,
+              0,
+              0.980297
+            ]
+          },
+          "leftShoulder": {
+            "rotation": [
+              -0.002434,
+              0.069714,
+              -0.034814,
+              0.996956
+            ]
+          },
+          "leftUpperArm": {
+            "rotation": [
+              -0.850551,
+              0.422709,
+              -0.230613,
+              0.211418
+            ]
+          },
+          "leftUpperLeg": {
+            "rotation": [
+              0.052499,
+              0.511058,
+              0.326143,
+              0.793533
+            ]
+          },
+          "rightLowerArm": {
+            "rotation": [
+              0.246196,
+              0.66914,
+              -0.251839,
+              0.654382
+            ]
+          },
+          "rightLowerLeg": {
+            "rotation": [
+              0.180293,
+              0,
+              0,
+              0.983613
+            ]
+          },
+          "rightShoulder": {
+            "rotation": [
+              -0.005316,
+              0.121753,
+              -0.043294,
+              0.991602
+            ]
+          },
+          "rightUpperArm": {
+            "rotation": [
+              -0.234411,
+              -0.056491,
+              0.190965,
+              0.951521
+            ]
+          },
+          "rightUpperLeg": {
+            "rotation": [
+              -0.503263,
+              0.017342,
+              -0.001205,
+              0.863959
+            ]
+          },
+          "rightRingDistal": {
+            "rotation": [
+              0,
+              0,
+              0.417867,
+              0.908508
+            ]
+          },
+          "leftRingProximal": {
+            "rotation": [
+              0,
+              0.034899,
+              0,
+              0.999391
+            ]
+          },
+          "rightIndexDistal": {
+            "rotation": [
+              0,
+              0,
+              0.362275,
+              0.932071
+            ]
+          },
+          "rightThumbDistal": {
+            "rotation": [
+              0.265556,
+              0,
+              0,
+              0.964095
+            ]
+          },
+          "leftIndexProximal": {
+            "rotation": [
+              0,
+              -0.052336,
+              0,
+              0.99863
+            ]
+          },
+          "rightLittleDistal": {
+            "rotation": [
+              0,
+              0,
+              0.44651,
+              0.894779
+            ]
+          },
+          "rightMiddleDistal": {
+            "rotation": [
+              0,
+              0,
+              0.395706,
+              0.918377
+            ]
+          },
+          "rightRingProximal": {
+            "rotation": [
+              -0.001924,
+              -0.002913,
+              0.55106,
+              0.834458
+            ]
+          },
+          "leftLittleProximal": {
+            "rotation": [
+              0,
+              0.069756,
+              0,
+              0.997564
+            ]
+          },
+          "rightIndexProximal": {
+            "rotation": [
+              0.002465,
+              0.00462,
+              0.470697,
+              0.882279
+            ]
+          },
+          "rightThumbProximal": {
+            "rotation": [
+              0.301479,
+              0.023198,
+              0.073128,
+              0.950381
+            ]
+          },
+          "leftThumbMetacarpal": {
+            "rotation": [
+              0,
+              -0.094108,
+              0,
+              0.995562
+            ]
+          },
+          "rightLittleProximal": {
+            "rotation": [
+              -0.00413,
+              -0.005629,
+              0.591577,
+              0.806219
+            ]
+          },
+          "rightMiddleProximal": {
+            "rotation": [
+              0,
+              0,
+              0.516234,
+              0.856447
+            ]
+          },
+          "rightThumbMetacarpal": {
+            "rotation": [
+              0.262412,
+              -0.147909,
+              0.040741,
+              0.952682
+            ]
+          },
+          "rightRingIntermediate": {
+            "rotation": [
+              0,
+              0,
+              0.636348,
+              0.771402
+            ]
+          },
+          "rightIndexIntermediate": {
+            "rotation": [
+              0,
+              0,
+              0.577573,
+              0.816339
+            ]
+          },
+          "rightLittleIntermediate": {
+            "rotation": [
+              0,
+              0,
+              0.634596,
+              0.772844
+            ]
+          },
+          "rightMiddleIntermediate": {
+            "rotation": [
+              0,
+              0,
+              0.617173,
+              0.786827
+            ]
+          }
+        },
+        "model": {
+          "builtin": "body_female@1"
+        },
+        "order": 21,
+        "locked": false,
+        "visible": true,
+        "animation": {
+          "pose.head.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0.187008,
+                  -0.024823,
+                  0.004727,
+                  0.982033
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0.191164,
+                  0.450898,
+                  -0.099514,
+                  0.866167
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0.114198,
+                  0.457906,
+                  -0.059448,
+                  0.879629
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  -0.110867,
+                  0.081984,
+                  0.009177,
+                  0.990405
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  -0.083269,
+                  0.019448,
+                  0.001625,
+                  0.996336
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  -0.083269,
+                  0.019448,
+                  0.001625,
+                  0.996336
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  -0.110867,
+                  0.081984,
+                  0.009177,
+                  0.990405
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0.114198,
+                  0.457906,
+                  -0.059448,
+                  0.879629
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.hips.position": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  -0.04,
+                  -0.21848,
+                  0.03692
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  -0.04,
+                  -0.21848,
+                  0.03692
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0.03,
+                  -0.06963,
+                  0.02854
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  -0.04,
+                  -0.21848,
+                  0.03692
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0.08,
+                  -0.20169,
+                  0.04599
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0.08,
+                  -0.20169,
+                  0.04599
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  -0.04,
+                  -0.21848,
+                  0.03692
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0.03,
+                  -0.06963,
+                  0.02854
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.hips.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0.078402,
+                  -0.223582,
+                  0.009172,
+                  0.971483
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0.078402,
+                  -0.223582,
+                  0.009172,
+                  0.971483
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0.061527,
+                  0.247589,
+                  0.029081,
+                  0.966472
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0.078402,
+                  -0.223582,
+                  0.009172,
+                  0.971483
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0.103245,
+                  -0.228084,
+                  -0.019865,
+                  0.967948
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0.103245,
+                  -0.228084,
+                  -0.019865,
+                  0.967948
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0.078402,
+                  -0.223582,
+                  0.009172,
+                  0.971483
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0.061527,
+                  0.247589,
+                  0.029081,
+                  0.966472
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.neck.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0.098974,
+                  -0.014836,
+                  0.001476,
+                  0.994978
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0.058544,
+                  0.381914,
+                  -0.02425,
+                  0.922023
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0.037952,
+                  0.38236,
+                  -0.01572,
+                  0.9231
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  -0.060107,
+                  0.044607,
+                  0.002689,
+                  0.997191
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  -0.044945,
+                  0.010608,
+                  0.000477,
+                  0.998933
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  -0.044945,
+                  0.010608,
+                  0.000477,
+                  0.998933
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  -0.060107,
+                  0.044607,
+                  0.002689,
+                  0.997191
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0.037952,
+                  0.38236,
+                  -0.01572,
+                  0.9231
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "transform.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0.13052619222005157,
+                  0,
+                  0.9914448613738104
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0,
+                  0.13052619222005157,
+                  0,
+                  0.9914448613738104
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.chest.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0.090519,
+                  0.190467,
+                  0.009067,
+                  0.977469
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  -0.003584,
+                  0.188721,
+                  0.027281,
+                  0.981645
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  -0.013591,
+                  0.120326,
+                  -0.021493,
+                  0.992409
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0.013549,
+                  0.189168,
+                  0.023983,
+                  0.981558
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  -0.0617,
+                  0.139549,
+                  0.061514,
+                  0.986375
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  -0.0617,
+                  0.139549,
+                  0.061514,
+                  0.986375
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0.013549,
+                  0.189168,
+                  0.023983,
+                  0.981558
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  -0.013591,
+                  0.120326,
+                  -0.021493,
+                  0.992409
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.spine.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0.172588,
+                  0.178484,
+                  0.072532,
+                  0.965969
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0.138771,
+                  0.175844,
+                  0.078717,
+                  0.971404
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0.0657,
+                  -0.095991,
+                  -0.04625,
+                  0.992134
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0.138771,
+                  0.175844,
+                  0.078717,
+                  0.971404
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0.022031,
+                  0.205128,
+                  -0.066441,
+                  0.976229
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0.022031,
+                  0.205128,
+                  -0.066441,
+                  0.976229
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0.138771,
+                  0.175844,
+                  0.078717,
+                  0.971404
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0.0657,
+                  -0.095991,
+                  -0.04625,
+                  0.992134
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftFoot.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  -0.108199,
+                  -0.070651,
+                  -0.33112,
+                  0.934698
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  -0.108199,
+                  -0.070651,
+                  -0.33112,
+                  0.934698
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0.216407,
+                  0.001267,
+                  -0.01024,
+                  0.976249
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  -0.108199,
+                  -0.070651,
+                  -0.33112,
+                  0.934698
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0.087965,
+                  -0.000294,
+                  -0.043353,
+                  0.99518
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0.087965,
+                  -0.000294,
+                  -0.043353,
+                  0.99518
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  -0.108199,
+                  -0.070651,
+                  -0.33112,
+                  0.934698
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0.216407,
+                  0.001267,
+                  -0.01024,
+                  0.976249
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftHand.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  -0.001633,
+                  -0.164024,
+                  -0.069025,
+                  0.984037
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  -0.001633,
+                  -0.164024,
+                  -0.069025,
+                  0.984037
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0.02552,
+                  -0.093893,
+                  0.299248,
+                  0.949202
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  -0.001633,
+                  -0.164024,
+                  -0.069025,
+                  0.984037
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  -0.007897,
+                  0.462687,
+                  0.013633,
+                  0.886382
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  -0.007897,
+                  0.462687,
+                  0.013633,
+                  0.886382
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  -0.001633,
+                  -0.164024,
+                  -0.069025,
+                  0.984037
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0.02552,
+                  -0.093893,
+                  0.299248,
+                  0.949202
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightFoot.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0.266282,
+                  -0.005053,
+                  0.028636,
+                  0.963456
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0.266282,
+                  -0.005053,
+                  0.028636,
+                  0.963456
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  -0.19173,
+                  0.039954,
+                  0.133969,
+                  0.97144
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0.266282,
+                  -0.005053,
+                  0.028636,
+                  0.963456
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0.110327,
+                  -0.00708,
+                  0.323385,
+                  0.939787
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0.110327,
+                  -0.00708,
+                  0.323385,
+                  0.939787
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0.266282,
+                  -0.005053,
+                  0.028636,
+                  0.963456
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  -0.19173,
+                  0.039954,
+                  0.133969,
+                  0.97144
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightHand.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0.001076,
+                  -0.009447,
+                  -0.011047,
+                  0.999894
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0.001076,
+                  -0.009447,
+                  -0.011047,
+                  0.999894
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0.005625,
+                  0.232724,
+                  -0.007191,
+                  0.9725
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0.001076,
+                  -0.009447,
+                  -0.011047,
+                  0.999894
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0.006189,
+                  0.246729,
+                  -0.006812,
+                  0.969041
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0.006189,
+                  0.246729,
+                  -0.006812,
+                  0.969041
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0.001076,
+                  -0.009447,
+                  -0.011047,
+                  0.999894
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0.005625,
+                  0.232724,
+                  -0.007191,
+                  0.9725
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftLowerArm.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0.327568,
+                  -0.289525,
+                  0.104983,
+                  0.893226
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0.327568,
+                  -0.289525,
+                  0.104983,
+                  0.893226
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  -0.210405,
+                  -0.304189,
+                  -0.070228,
+                  0.926427
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0.327568,
+                  -0.289525,
+                  0.104983,
+                  0.893226
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0.00631,
+                  -0.7257,
+                  0.006806,
+                  0.687949
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0.00631,
+                  -0.7257,
+                  0.006806,
+                  0.687949
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0.327568,
+                  -0.289525,
+                  0.104983,
+                  0.893226
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  -0.210405,
+                  -0.304189,
+                  -0.070228,
+                  0.926427
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftLowerLeg.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0.197531,
+                  0,
+                  0,
+                  0.980297
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0.197531,
+                  0,
+                  0,
+                  0.980297
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  -0.037318,
+                  0,
+                  0,
+                  0.999303
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0.197531,
+                  0,
+                  0,
+                  0.980297
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0.411963,
+                  0,
+                  0,
+                  0.911201
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0.411963,
+                  0,
+                  0,
+                  0.911201
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0.197531,
+                  0,
+                  0,
+                  0.980297
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  -0.037318,
+                  0,
+                  0,
+                  0.999303
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftShoulder.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  -0.002434,
+                  0.069714,
+                  -0.034814,
+                  0.996956
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  -0.002434,
+                  0.069714,
+                  -0.034814,
+                  0.996956
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  -0.026177,
+                  0,
+                  0.999657
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  -0.002434,
+                  0.069714,
+                  -0.034814,
+                  0.996956
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0.003042,
+                  -0.087103,
+                  -0.034767,
+                  0.995588
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0.003042,
+                  -0.087103,
+                  -0.034767,
+                  0.995588
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  -0.002434,
+                  0.069714,
+                  -0.034814,
+                  0.996956
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0,
+                  -0.026177,
+                  0,
+                  0.999657
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftUpperArm.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  -0.850551,
+                  0.422709,
+                  -0.230613,
+                  0.211418
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  -0.872316,
+                  0.393792,
+                  -0.125238,
+                  0.261358
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  -0.286281,
+                  -0.425531,
+                  -0.367934,
+                  0.775623
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  -0.872316,
+                  0.393792,
+                  -0.125238,
+                  0.261358
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0.040301,
+                  -0.544342,
+                  -0.3991,
+                  0.73674
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0.040301,
+                  -0.544342,
+                  -0.3991,
+                  0.73674
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  -0.872316,
+                  0.393792,
+                  -0.125238,
+                  0.261358
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  -0.286281,
+                  -0.425531,
+                  -0.367934,
+                  0.775623
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftUpperLeg.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0.052499,
+                  0.511058,
+                  0.326143,
+                  0.793533
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0.052499,
+                  0.511058,
+                  0.326143,
+                  0.793533
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  -0.218361,
+                  0.126236,
+                  -0.023973,
+                  0.967372
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0.052499,
+                  0.511058,
+                  0.326143,
+                  0.793533
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  -0.510255,
+                  0.364266,
+                  0.281743,
+                  0.726341
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  -0.510255,
+                  0.364266,
+                  0.281743,
+                  0.726341
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0.052499,
+                  0.511058,
+                  0.326143,
+                  0.793533
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  -0.218361,
+                  0.126236,
+                  -0.023973,
+                  0.967372
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightLowerArm.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0.246196,
+                  0.66914,
+                  -0.251839,
+                  0.654382
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0.246196,
+                  0.66914,
+                  -0.251839,
+                  0.654382
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0.083048,
+                  0.664947,
+                  -0.074633,
+                  0.738497
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0.246196,
+                  0.66914,
+                  -0.251839,
+                  0.654382
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  -0.394069,
+                  0.541164,
+                  0.672194,
+                  0.316237
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  -0.394069,
+                  0.541164,
+                  0.672194,
+                  0.316237
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0.246196,
+                  0.66914,
+                  -0.251839,
+                  0.654382
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0.083048,
+                  0.664947,
+                  -0.074633,
+                  0.738497
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightLowerLeg.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0.180293,
+                  0,
+                  0,
+                  0.983613
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0.180293,
+                  0,
+                  0,
+                  0.983613
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0.18972,
+                  0,
+                  0,
+                  0.981838
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0.180293,
+                  0,
+                  0,
+                  0.983613
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  -0.037483,
+                  0,
+                  0,
+                  0.999297
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  -0.037483,
+                  0,
+                  0,
+                  0.999297
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0.180293,
+                  0,
+                  0,
+                  0.983613
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0.18972,
+                  0,
+                  0,
+                  0.981838
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightShoulder.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  -0.005316,
+                  0.121753,
+                  -0.043294,
+                  0.991602
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  -0.005316,
+                  0.121753,
+                  -0.043294,
+                  0.991602
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0.026177,
+                  0,
+                  0.999657
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  -0.005316,
+                  0.121753,
+                  -0.043294,
+                  0.991602
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  -0.002963,
+                  0.113164,
+                  -0.026009,
+                  0.993231
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  -0.002963,
+                  0.113164,
+                  -0.026009,
+                  0.993231
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  -0.005316,
+                  0.121753,
+                  -0.043294,
+                  0.991602
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0,
+                  0.026177,
+                  0,
+                  0.999657
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightUpperArm.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  -0.234411,
+                  -0.056491,
+                  0.190965,
+                  0.951521
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  -0.234411,
+                  -0.056491,
+                  0.190965,
+                  0.951521
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0.12248,
+                  -0.41914,
+                  0.432882,
+                  0.788627
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  -0.234411,
+                  -0.056491,
+                  0.190965,
+                  0.951521
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  -0.045866,
+                  -0.052641,
+                  0.277974,
+                  0.958048
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  -0.045866,
+                  -0.052641,
+                  0.277974,
+                  0.958048
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  -0.234411,
+                  -0.056491,
+                  0.190965,
+                  0.951521
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0.12248,
+                  -0.41914,
+                  0.432882,
+                  0.788627
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightUpperLeg.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  -0.503263,
+                  0.017342,
+                  -0.001205,
+                  0.863959
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  -0.503263,
+                  0.017342,
+                  -0.001205,
+                  0.863959
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  -0.009007,
+                  -0.383908,
+                  -0.178526,
+                  0.905904
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  -0.503263,
+                  0.017342,
+                  -0.001205,
+                  0.863959
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  -0.08444,
+                  -0.185712,
+                  -0.271138,
+                  0.940673
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  -0.08444,
+                  -0.185712,
+                  -0.271138,
+                  0.940673
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  -0.503263,
+                  0.017342,
+                  -0.001205,
+                  0.863959
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  -0.009007,
+                  -0.383908,
+                  -0.178526,
+                  0.905904
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftRingDistal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0,
+                  -0.488621,
+                  0.872496
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0,
+                  0,
+                  -0.417867,
+                  0.908508
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0,
+                  0,
+                  -0.417867,
+                  0.908508
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0,
+                  0,
+                  -0.488621,
+                  0.872496
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftIndexDistal.rotation": {
+            "keys": [
+              {
+                "frame": 72,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0,
+                  0,
+                  -0.362275,
+                  0.932071
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0,
+                  0,
+                  -0.362275,
+                  0.932071
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftThumbDistal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0.312335,
+                  0,
+                  0,
+                  0.949972
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0.265556,
+                  0,
+                  0,
+                  0.964095
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0.265556,
+                  0,
+                  0,
+                  0.964095
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0.312335,
+                  0,
+                  0,
+                  0.949972
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightRingDistal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0,
+                  0.417867,
+                  0.908508
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0,
+                  0.417867,
+                  0.908508
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0,
+                  0.417867,
+                  0.908508
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftLittleDistal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0,
+                  -0.509041,
+                  0.860742
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0,
+                  0,
+                  -0.44651,
+                  0.894779
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0,
+                  0,
+                  -0.44651,
+                  0.894779
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0,
+                  0,
+                  -0.509041,
+                  0.860742
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftMiddleDistal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0,
+                  -0.474856,
+                  0.880063
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0,
+                  0,
+                  -0.395706,
+                  0.918377
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0,
+                  0,
+                  -0.395706,
+                  0.918377
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0,
+                  0,
+                  -0.474856,
+                  0.880063
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftRingProximal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0.034899,
+                  0,
+                  0.999391
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0.034899,
+                  0,
+                  0.999391
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0,
+                  -0.637424,
+                  0.770513
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0,
+                  0.034899,
+                  0,
+                  0.999391
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  -0.001924,
+                  0.002913,
+                  -0.55106,
+                  0.834458
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  -0.001924,
+                  0.002913,
+                  -0.55106,
+                  0.834458
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0,
+                  0.034899,
+                  0,
+                  0.999391
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0,
+                  0,
+                  -0.637424,
+                  0.770513
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightIndexDistal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0,
+                  0.362275,
+                  0.932071
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0,
+                  0.362275,
+                  0.932071
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0,
+                  0.362275,
+                  0.932071
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightThumbDistal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0.265556,
+                  0,
+                  0,
+                  0.964095
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0.265556,
+                  0,
+                  0,
+                  0.964095
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0.265556,
+                  0,
+                  0,
+                  0.964095
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftIndexProximal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  -0.052336,
+                  0,
+                  0.99863
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  -0.052336,
+                  0,
+                  0.99863
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0,
+                  -0.052336,
+                  0,
+                  0.99863
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0.002465,
+                  -0.00462,
+                  -0.470697,
+                  0.882279
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0.002465,
+                  -0.00462,
+                  -0.470697,
+                  0.882279
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0,
+                  -0.052336,
+                  0,
+                  0.99863
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftThumbProximal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0.353645,
+                  -0.032184,
+                  -0.084726,
+                  0.930978
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0.301479,
+                  -0.023198,
+                  -0.073128,
+                  0.950381
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0.301479,
+                  -0.023198,
+                  -0.073128,
+                  0.950381
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0.353645,
+                  -0.032184,
+                  -0.084726,
+                  0.930978
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightLittleDistal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0,
+                  0.44651,
+                  0.894779
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0,
+                  0.44651,
+                  0.894779
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0,
+                  0.44651,
+                  0.894779
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightMiddleDistal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0,
+                  0.395706,
+                  0.918377
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0,
+                  0.395706,
+                  0.918377
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0,
+                  0.395706,
+                  0.918377
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightRingProximal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  -0.001924,
+                  -0.002913,
+                  0.55106,
+                  0.834458
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  -0.001924,
+                  -0.002913,
+                  0.55106,
+                  0.834458
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  -0.001924,
+                  -0.002913,
+                  0.55106,
+                  0.834458
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftLittleProximal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0.069756,
+                  0,
+                  0.997564
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0.069756,
+                  0,
+                  0.997564
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0,
+                  -0.667183,
+                  0.744894
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0,
+                  0.069756,
+                  0,
+                  0.997564
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  -0.00413,
+                  0.005629,
+                  -0.591577,
+                  0.806219
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  -0.00413,
+                  0.005629,
+                  -0.591577,
+                  0.806219
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0,
+                  0.069756,
+                  0,
+                  0.997564
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0,
+                  0,
+                  -0.667183,
+                  0.744894
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftMiddleProximal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0,
+                  -0.612907,
+                  0.790155
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0,
+                  0,
+                  -0.516234,
+                  0.856447
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0,
+                  0,
+                  -0.516234,
+                  0.856447
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0,
+                  0,
+                  -0.612907,
+                  0.790155
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightIndexProximal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0.002465,
+                  0.00462,
+                  0.470697,
+                  0.882279
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0.002465,
+                  0.00462,
+                  0.470697,
+                  0.882279
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0.002465,
+                  0.00462,
+                  0.470697,
+                  0.882279
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightThumbProximal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0.301479,
+                  0.023198,
+                  0.073128,
+                  0.950381
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0.301479,
+                  0.023198,
+                  0.073128,
+                  0.950381
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0.301479,
+                  0.023198,
+                  0.073128,
+                  0.950381
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftThumbMetacarpal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  -0.094108,
+                  0,
+                  0.995562
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  -0.094108,
+                  0,
+                  0.995562
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0.304422,
+                  0.212485,
+                  -0.069862,
+                  0.925903
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0,
+                  -0.094108,
+                  0,
+                  0.995562
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0.262412,
+                  0.147909,
+                  -0.040741,
+                  0.952682
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0.262412,
+                  0.147909,
+                  -0.040741,
+                  0.952682
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0,
+                  -0.094108,
+                  0,
+                  0.995562
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0.304422,
+                  0.212485,
+                  -0.069862,
+                  0.925903
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightLittleProximal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  -0.00413,
+                  -0.005629,
+                  0.591577,
+                  0.806219
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  -0.00413,
+                  -0.005629,
+                  0.591577,
+                  0.806219
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  -0.00413,
+                  -0.005629,
+                  0.591577,
+                  0.806219
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightMiddleProximal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0,
+                  0.516234,
+                  0.856447
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0,
+                  0.516234,
+                  0.856447
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0,
+                  0.516234,
+                  0.856447
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftRingIntermediate.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0,
+                  -0.728969,
+                  0.684547
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0,
+                  0,
+                  -0.636348,
+                  0.771402
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0,
+                  0,
+                  -0.636348,
+                  0.771402
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0,
+                  0,
+                  -0.728969,
+                  0.684547
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightThumbMetacarpal.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0.262412,
+                  -0.147909,
+                  0.040741,
+                  0.952682
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0.262412,
+                  -0.147909,
+                  0.040741,
+                  0.952682
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0.262412,
+                  -0.147909,
+                  0.040741,
+                  0.952682
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftIndexIntermediate.rotation": {
+            "keys": [
+              {
+                "frame": 72,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0,
+                  0,
+                  -0.577573,
+                  0.816339
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0,
+                  0,
+                  -0.577573,
+                  0.816339
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightRingIntermediate.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0,
+                  0.636348,
+                  0.771402
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0,
+                  0.636348,
+                  0.771402
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0,
+                  0.636348,
+                  0.771402
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftLittleIntermediate.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0,
+                  -0.712639,
+                  0.701531
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0,
+                  0,
+                  -0.634596,
+                  0.772844
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0,
+                  0,
+                  -0.634596,
+                  0.772844
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0,
+                  0,
+                  -0.712639,
+                  0.701531
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.leftMiddleIntermediate.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0,
+                  -0.72357,
+                  0.690251
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0,
+                  0,
+                  -0.617173,
+                  0.786827
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0,
+                  0,
+                  -0.617173,
+                  0.786827
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0,
+                  0,
+                  -0.72357,
+                  0.690251
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightIndexIntermediate.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0,
+                  0.577573,
+                  0.816339
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0,
+                  0.577573,
+                  0.816339
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0,
+                  0.577573,
+                  0.816339
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightLittleIntermediate.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0,
+                  0.634596,
+                  0.772844
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0,
+                  0.634596,
+                  0.772844
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0,
+                  0.634596,
+                  0.772844
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "pose.rightMiddleIntermediate.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0,
+                  0,
+                  0.617173,
+                  0.786827
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0,
+                  0,
+                  0.617173,
+                  0.786827
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0,
+                  0,
+                  0.617173,
+                  0.786827
+                ],
+                "interp": "constant"
+              }
+            ]
+          }
+        },
+        "parent_id": null,
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            -0.25,
+            0,
+            -1.15
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sobj_AuyNl7RPtSaGFOmXYNmzC",
+        "kind": "model_instance",
+        "name": "直剑",
+        "model": {
+          "builtin": "cosplay_jian@1"
+        },
+        "order": 22,
+        "locked": false,
+        "visible": true,
+        "animation": {
+          "transform.position": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  -0.8076493627562464,
+                  0.8137919450281166,
+                  -0.5657288708801369
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  -0.8528141774955674,
+                  0.922175377310828,
+                  -0.6063477659189116
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  -0.6345265648677654,
+                  0.9559859022453416,
+                  -0.8869190652242974
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  -0.8528141774955674,
+                  0.922175377310828,
+                  -0.6063477659189116
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  -0.8076493627562464,
+                  0.8137919450281166,
+                  -0.5657288708801369
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  -0.8076493627562464,
+                  0.8137919450281166,
+                  -0.5657288708801369
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  -0.8528141774955674,
+                  0.922175377310828,
+                  -0.6063477659189116
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  -0.6345265648677654,
+                  0.9559859022453416,
+                  -0.8869190652242974
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "transform.rotation": {
+            "keys": [
+              {
+                "frame": 0,
+                "value": [
+                  0.011943700372809396,
+                  -5.551115123125783e-17,
+                  -0.655152021208866,
+                  0.7554026589358434
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 24,
+                "value": [
+                  0.05055035782772388,
+                  -5.551115123125783e-17,
+                  -0.6419003831677978,
+                  0.7651199640661086
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 48,
+                "value": [
+                  0.18789372934442153,
+                  0.10640189566266045,
+                  -0.5478896616065156,
+                  0.8082026365814056
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 72,
+                "value": [
+                  0.05055035782772388,
+                  -5.551115123125783e-17,
+                  -0.6419003831677978,
+                  0.7651199640661086
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 96,
+                "value": [
+                  0.011943700372809396,
+                  -5.551115123125783e-17,
+                  -0.655152021208866,
+                  0.7554026589358434
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  0.011943700372809396,
+                  -5.551115123125783e-17,
+                  -0.655152021208866,
+                  0.7554026589358434
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  0.05055035782772388,
+                  -5.551115123125783e-17,
+                  -0.6419003831677978,
+                  0.7651199640661086
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": [
+                  0.18789372934442153,
+                  0.10640189566266045,
+                  -0.5478896616065156,
+                  0.8082026365814056
+                ],
+                "interp": "constant"
+              }
+            ]
+          }
+        },
+        "parent_id": null,
+        "transform": {
+          "scale": [
+            0.8928571428571428,
+            0.8928571428571428,
+            0.8928571428571428
+          ],
+          "position": [
+            -0.8076493627562464,
+            0.8137919450281166,
+            -0.5657288708801369
+          ],
+          "rotation": [
+            0.011943700372809396,
+            -5.551115123125783e-17,
+            -0.655152021208866,
+            0.7554026589358434
+          ]
+        },
+        "bone_links": [
+          {
+            "mode": "follow",
+            "frame": 0,
+            "driver": {
+              "bone": "rightHand",
+              "point": [
+                0,
+                0.20000000059604645,
+                0
+              ],
+              "position": [
+                -0.02770938008781887,
+                0.07826795645788553,
+                -0.004369873511198774
+              ],
+              "rotation": [
+                -0.021341374793292622,
+                -0.7905811082610286,
+                -0.6111419173741262,
+                -0.032118745476326094
+              ]
+            },
+            "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb"
+          },
+          {
+            "mode": "follow",
+            "frame": 24,
+            "driver": {
+              "bone": "rightHand",
+              "point": [
+                0,
+                0.20000000059604645,
+                0
+              ],
+              "position": [
+                -0.027709379957883362,
+                0.07826795656775598,
+                -0.004369873461698814
+              ],
+              "rotation": [
+                0.07030466288220695,
+                -0.7864923314476007,
+                -0.6074595883365471,
+                0.08648650466477183
+              ]
+            },
+            "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb"
+          },
+          {
+            "mode": "follow",
+            "frame": 48,
+            "driver": {
+              "bone": "rightHand",
+              "point": [
+                0,
+                0.20000000059604645,
+                0
+              ],
+              "position": [
+                -0.027709378978076016,
+                0.07826795768295747,
+                -0.004369873255664569
+              ],
+              "rotation": [
+                -0.09695499998179241,
+                -0.7804975565073289,
+                -0.6037794239947581,
+                -0.12989880455638372
+              ]
+            },
+            "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb"
+          },
+          {
+            "mode": "follow",
+            "frame": 72,
+            "driver": {
+              "bone": "rightHand",
+              "point": [
+                0,
+                0.20000000059604645,
+                0
+              ],
+              "position": [
+                -0.027709379957883362,
+                0.07826795656775598,
+                -0.004369873461698814
+              ],
+              "rotation": [
+                0.07030466288220695,
+                -0.7864923314476007,
+                -0.6074595883365471,
+                0.08648650466477183
+              ]
+            },
+            "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb"
+          },
+          {
+            "mode": "follow",
+            "frame": 96,
+            "driver": {
+              "bone": "rightHand",
+              "point": [
+                0,
+                0.20000000059604645,
+                0
+              ],
+              "position": [
+                -0.02770938008781887,
+                0.07826795645788553,
+                -0.004369873511198774
+              ],
+              "rotation": [
+                -0.021341374793292622,
+                -0.7905811082610286,
+                -0.6111419173741262,
+                -0.032118745476326094
+              ]
+            },
+            "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb"
+          },
+          {
+            "mode": "follow",
+            "frame": 216,
+            "driver": {
+              "bone": "rightHand",
+              "point": [
+                0,
+                0.20000000059604645,
+                0
+              ],
+              "position": [
+                -0.027709379957883362,
+                0.07826795656775598,
+                -0.004369873461698814
+              ],
+              "rotation": [
+                0.07030466288220695,
+                -0.7864923314476007,
+                -0.6074595883365471,
+                0.08648650466477183
+              ]
+            },
+            "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb"
+          },
+          {
+            "mode": "follow",
+            "frame": 240,
+            "driver": {
+              "bone": "rightHand",
+              "point": [
+                0,
+                0.20000000059604645,
+                0
+              ],
+              "position": [
+                -0.027709378978076016,
+                0.07826795768295747,
+                -0.004369873255664569
+              ],
+              "rotation": [
+                -0.09695499998179241,
+                -0.7804975565073289,
+                -0.6037794239947581,
+                -0.12989880455638372
+              ]
+            },
+            "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb"
+          }
+        ],
+        "material_slots": {
+          "body": {
+            "params": {
+              "color": "#9eb2b7",
+              "metalness": 0.2,
+              "roughness": 0.54
+            },
+            "preset": "principled@1"
+          },
+          "accent": {
+            "params": {
+              "color": "#b96743",
+              "metalness": 0.2,
+              "roughness": 0.54
+            },
+            "preset": "principled@1"
+          },
+          "handle": {
+            "params": {
+              "color": "#203742",
+              "metalness": 0.2,
+              "roughness": 0.54
+            },
+            "preset": "principled@1"
+          }
+        }
+      },
+      {
+        "id": "sobj_URdYcYIhuvynRmzh3lpJE",
+        "kind": "camera",
+        "name": "镜一备选 迎锋抬眼（留剑尖）",
+        "order": 23,
+        "camera": {
+          "far": 1000,
+          "iso": 100,
+          "near": 0.1,
+          "focus": 10,
+          "label": "",
+          "aspect": "2:3",
+          "f_stop": 2.8,
+          "focal_mm": 44,
+          "sensor_mm": [
+            36,
+            24
+          ],
+          "shutter_s": 0.00025,
+          "exposure_mode": "ambient",
+          "depth_of_field": false,
+          "focus_object_id": "",
+          "exposure_compensation": 0
+        },
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            0.35,
+            1.22,
+            2.42
+          ],
+          "rotation": [
+            -0.016293898705108074,
+            0.1099860509074732,
+            0.001803285676493811,
+            0.9937979299794982
+          ]
+        }
+      },
+      {
+        "id": "sobj_R4zHJp9XE3v94rRAVc3yZ",
+        "kind": "camera",
+        "name": "镜三 前压指路（退一点留脚）",
+        "order": 24,
+        "camera": {
+          "far": 1000,
+          "iso": 100,
+          "near": 0.1,
+          "focus": 10,
+          "label": "",
+          "aspect": "16:9",
+          "f_stop": 2.8,
+          "focal_mm": 34,
+          "sensor_mm": [
+            36,
+            24
+          ],
+          "shutter_s": 0.00025,
+          "exposure_mode": "ambient",
+          "depth_of_field": false,
+          "focus_object_id": "",
+          "exposure_compensation": 0
+        },
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            0.9,
+            1.25,
+            2.35
+          ],
+          "rotation": [
+            -0.03389519337211442,
+            0.18199770994378597,
+            0.006277482343448868,
+            0.9826945317121247
+          ]
+        }
+      },
+      {
+        "id": "sobj_Yyvh3pbCih1lnKBsIk8Tz",
+        "kind": "light",
+        "name": "甲·通道外左后顶逆柔光",
+        "light": {
+          "type": "area",
+          "color": "#FFF1E0",
+          "shape": "rectangle",
+          "width": 0.6,
+          "height": 0.6,
+          "intensity": 900,
+          "cast_shadow": true
+        },
+        "order": 25,
+        "locked": false,
+        "visible": false,
+        "animation": {
+          "visible": {
+            "keys": [
+              {
+                "frame": 96,
+                "value": false,
+                "interp": "constant"
+              },
+              {
+                "frame": 120,
+                "value": true,
+                "interp": "constant"
+              },
+              {
+                "frame": 144,
+                "value": true,
+                "interp": "constant"
+              },
+              {
+                "frame": 168,
+                "value": false,
+                "interp": "constant"
+              }
+            ]
+          },
+          "light.color": {
+            "keys": [
+              {
+                "frame": 96,
+                "value": "#FFF1E0",
+                "interp": "constant"
+              },
+              {
+                "frame": 120,
+                "value": "#FFF1E0",
+                "interp": "constant"
+              },
+              {
+                "frame": 144,
+                "value": "#FFF4E8",
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": "#FFF4E8",
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": "#FFF1E0",
+                "interp": "constant"
+              }
+            ]
+          },
+          "light.intensity": {
+            "keys": [
+              {
+                "frame": 96,
+                "value": 900,
+                "interp": "constant"
+              },
+              {
+                "frame": 120,
+                "value": 900,
+                "interp": "constant"
+              },
+              {
+                "frame": 144,
+                "value": 850,
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": 850,
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": 900,
+                "interp": "constant"
+              }
+            ]
+          },
+          "transform.position": {
+            "keys": [
+              {
+                "frame": 96,
+                "value": [
+                  -3.5,
+                  2.3,
+                  -2.5
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 120,
+                "value": [
+                  -3.5,
+                  2.3,
+                  -2.5
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 144,
+                "value": [
+                  3.5,
+                  2,
+                  0.4
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  3.5,
+                  2,
+                  0.4
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  -3.5,
+                  2.3,
+                  -2.5
+                ],
+                "interp": "constant"
+              }
+            ]
+          },
+          "transform.rotation": {
+            "keys": [
+              {
+                "frame": 96,
+                "value": [
+                  -0.06908778107661175,
+                  -0.8336065379384138,
+                  -0.10715952775570897,
+                  0.5374419540968268
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 120,
+                "value": [
+                  -0.06908778107661175,
+                  -0.8336065379384138,
+                  -0.10715952775570897,
+                  0.5374419540968268
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 144,
+                "value": [
+                  -0.06405740778788963,
+                  0.5662863516732823,
+                  0.044209277498482406,
+                  0.8205254147185947
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": [
+                  -0.06405740778788963,
+                  0.5662863516732823,
+                  0.044209277498482406,
+                  0.8205254147185947
+                ],
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": [
+                  -0.06908778107661175,
+                  -0.8336065379384138,
+                  -0.10715952775570897,
+                  0.5374419540968268
+                ],
+                "interp": "constant"
+              }
+            ]
+          }
+        },
+        "parent_id": null,
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            -3.5,
+            2.3,
+            -2.5
+          ],
+          "rotation": [
+            -0.06908778107661175,
+            -0.8336065379384138,
+            -0.10715952775570897,
+            0.5374419540968268
+          ]
+        }
+      },
+      {
+        "id": "sobj_gnyFAwh5eBYAIE29CrmkF",
+        "kind": "light",
+        "name": "乙改·通道外右前高位柔光",
+        "light": {
+          "type": "area",
+          "color": "#FFF2E6",
+          "shape": "rectangle",
+          "width": 0.6,
+          "height": 0.6,
+          "intensity": 700,
+          "cast_shadow": true
+        },
+        "order": 26,
+        "locked": false,
+        "visible": false,
+        "animation": {
+          "visible": {
+            "keys": [
+              {
+                "frame": 144,
+                "value": false,
+                "interp": "constant"
+              },
+              {
+                "frame": 168,
+                "value": true,
+                "interp": "constant"
+              },
+              {
+                "frame": 192,
+                "value": true,
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": false,
+                "interp": "constant"
+              }
+            ]
+          }
+        },
+        "parent_id": null,
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            3.55,
+            2.4,
+            0.3
+          ],
+          "rotation": [
+            -0.11008151245561658,
+            0.5742039179510312,
+            0.07827840183494059,
+            0.8074926705743756
+          ]
+        }
+      },
+      {
+        "id": "sobj_2d8kTdx3ndyZG6XWG98j3",
+        "kind": "camera",
+        "name": "镜二 抬眼（视线朝前）· 左三分留耳饰 4:5",
+        "order": 27,
+        "camera": {
+          "far": 1000,
+          "iso": 100,
+          "near": 0.1,
+          "focus": 10,
+          "label": "",
+          "aspect": "4:5",
+          "f_stop": 2.8,
+          "focal_mm": 59,
+          "sensor_mm": [
+            36,
+            24
+          ],
+          "shutter_s": 0.00025,
+          "exposure_mode": "ambient",
+          "depth_of_field": false,
+          "focus_object_id": "",
+          "exposure_compensation": 0
+        },
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            0.12,
+            1.32,
+            1.42
+          ],
+          "rotation": [
+            -0.016462177966575817,
+            0.09069546732611479,
+            0.0014994302885843332,
+            0.9957414727789056
+          ]
+        }
+      },
+      {
+        "id": "sobj_OK-N6f3oQiqV0mu-sBb6u",
+        "kind": "camera",
+        "name": "镜三 前压指路 · 30mm 下压留脚底 16:9",
+        "order": 28,
+        "camera": {
+          "far": 1000,
+          "iso": 100,
+          "near": 0.1,
+          "focus": 10,
+          "label": "",
+          "aspect": "16:9",
+          "f_stop": 2.8,
+          "focal_mm": 30,
+          "sensor_mm": [
+            36,
+            24
+          ],
+          "shutter_s": 0.00025,
+          "exposure_mode": "ambient",
+          "depth_of_field": false,
+          "focus_object_id": "",
+          "exposure_compensation": 0
+        },
+        "locked": false,
+        "visible": true,
+        "parent_id": null,
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            0.9,
+            1.25,
+            2.35
+          ],
+          "rotation": [
+            -0.04696769796586163,
+            0.18193412275796175,
+            0.008700329166781512,
+            0.9821498432502386
+          ]
+        }
+      },
+      {
+        "id": "sobj_DQSRQ7NnsMX59u-bf1zYD",
+        "kind": "light",
+        "name": "助手手持60厘米柔光（续用镜一灯位）",
+        "light": {
+          "type": "area",
+          "color": "#FFF2E6",
+          "shape": "rectangle",
+          "width": 0.6,
+          "height": 0.6,
+          "intensity": 700,
+          "cast_shadow": true
+        },
+        "order": 29,
+        "locked": false,
+        "visible": false,
+        "animation": {
+          "visible": {
+            "keys": [
+              {
+                "frame": 192,
+                "value": false,
+                "interp": "constant"
+              },
+              {
+                "frame": 216,
+                "value": true,
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": false,
+                "interp": "constant"
+              }
+            ]
+          }
+        },
+        "parent_id": null,
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            3.55,
+            2.4,
+            0.3
+          ],
+          "rotation": [
+            -0.10258950176135112,
+            0.5898723714644704,
+            0.07589485636162106,
+            0.7973493276407078
+          ]
+        }
+      },
+      {
+        "id": "sobj_NhTPKkA9Jez0cUsK8_1fA",
+        "kind": "light",
+        "name": "助手手持60厘米柔光（续用镜一灯位）",
+        "light": {
+          "type": "area",
+          "color": "#FFF2E6",
+          "shape": "rectangle",
+          "width": 0.6,
+          "height": 0.6,
+          "intensity": 700,
+          "cast_shadow": true
+        },
+        "order": 30,
+        "locked": false,
+        "visible": false,
+        "animation": {
+          "visible": {
+            "keys": [
+              {
+                "frame": 216,
+                "value": false,
+                "interp": "constant"
+              },
+              {
+                "frame": 240,
+                "value": true,
+                "interp": "constant"
+              }
+            ]
+          }
+        },
+        "parent_id": null,
+        "transform": {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "position": [
+            3.55,
+            2.4,
+            0.3
+          ],
+          "rotation": [
+            -0.11060164060391249,
+            0.5782883353985109,
+            0.07951419655512654,
+            0.8043801158556414
+          ]
+        }
+      }
+    ],
+    "render": {
+      "mode": "clay",
+      "exposure_ev": 0,
+      "engine": "realtime_gi",
+      "resolution": "2k",
+      "transparent_background": false,
+      "exposure_ev100": 15,
+      "exposure_mode": "ambient",
+      "exposure_compensation": 0
+    },
+    "timeline": {
+      "fps": 24,
+      "markers": [
+        {
+          "id": "smk_KfaRQycytKo6dz5bcwPW2",
+          "name": "镜一 横剑低头",
+          "frame": 0,
+          "cast_refs": [
+            {
+              "node_id": "role",
+              "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb",
+              "revision_id": "role"
+            }
+          ],
+          "camera_object_id": "sobj_vtfveepenJ9En5oaZVAth"
+        },
+        {
+          "id": "smk_6ZuGIhTxZHxjLPD9Jc1sn",
+          "name": "镜二 抬眼",
+          "frame": 24,
+          "cast_refs": [
+            {
+              "node_id": "role",
+              "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb",
+              "revision_id": "role"
+            }
+          ],
+          "camera_object_id": "sobj_a7bzHqAX4HiPbF4H6VIDW"
+        },
+        {
+          "id": "smk_A54ShhAIYyzp1iQDw_L1e",
+          "name": "镜三 前压指路",
+          "frame": 48,
+          "cast_refs": [
+            {
+              "node_id": "role",
+              "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb",
+              "revision_id": "role"
+            }
+          ],
+          "camera_object_id": "sobj_pQ9iwSxDHPS5esEVfnmxp"
+        },
+        {
+          "id": "smk_ZHil54CQ9HCr6Y5iJcbab",
+          "name": "镜三 前压指路（退一点留脚）",
+          "frame": 48,
+          "cast_refs": [
+            {
+              "node_id": "role",
+              "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb",
+              "revision_id": "role"
+            }
+          ],
+          "variant_of": "smk_A54ShhAIYyzp1iQDw_L1e",
+          "variant_kind": "camera",
+          "camera_object_id": "sobj_R4zHJp9XE3v94rRAVc3yZ"
+        },
+        {
+          "id": "smk_8ofhAMsU2FvzL4ahjQUNv",
+          "name": "镜三 前压指路 · 30mm 下压留脚底 16:9",
+          "frame": 48,
+          "cast_refs": [
+            {
+              "node_id": "role",
+              "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb",
+              "revision_id": "role"
+            }
+          ],
+          "variant_of": "smk_A54ShhAIYyzp1iQDw_L1e",
+          "variant_kind": "camera",
+          "camera_object_id": "sobj_OK-N6f3oQiqV0mu-sBb6u"
+        },
+        {
+          "id": "smk_hB7ki3Gak1UvRsfPtmz7g",
+          "name": "镜二 抬眼（视线朝前）",
+          "frame": 72,
+          "cast_refs": [
+            {
+              "node_id": "role",
+              "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb",
+              "revision_id": "role"
+            }
+          ],
+          "variant_of": "smk_6ZuGIhTxZHxjLPD9Jc1sn",
+          "variant_kind": "pose",
+          "camera_object_id": "sobj_a7bzHqAX4HiPbF4H6VIDW"
+        },
+        {
+          "id": "smk_UYj-c85HomgfEr9sxFpmY",
+          "name": "镜二 抬眼（视线朝前）· 左三分留耳饰 4:5",
+          "frame": 72,
+          "cast_refs": [
+            {
+              "node_id": "role",
+              "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb",
+              "revision_id": "role"
+            }
+          ],
+          "variant_of": "smk_6ZuGIhTxZHxjLPD9Jc1sn",
+          "variant_kind": "camera",
+          "camera_object_id": "sobj_2d8kTdx3ndyZG6XWG98j3"
+        },
+        {
+          "id": "smk_VbVw3wGMo2CQH7C9Nw0YX",
+          "name": "镜一备选 迎锋抬眼",
+          "frame": 96,
+          "cast_refs": [
+            {
+              "node_id": "role",
+              "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb",
+              "revision_id": "role"
+            }
+          ],
+          "variant_of": "smk_KfaRQycytKo6dz5bcwPW2",
+          "variant_kind": "pose",
+          "camera_object_id": "sobj_vtfveepenJ9En5oaZVAth"
+        },
+        {
+          "id": "smk_Wn9_IpimgtSe2fVOyRHhX",
+          "name": "镜一备选 迎锋抬眼（留剑尖）",
+          "frame": 96,
+          "cast_refs": [
+            {
+              "node_id": "role",
+              "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb",
+              "revision_id": "role"
+            }
+          ],
+          "variant_of": "smk_KfaRQycytKo6dz5bcwPW2",
+          "variant_kind": "camera",
+          "camera_object_id": "sobj_URdYcYIhuvynRmzh3lpJE"
+        },
+        {
+          "id": "smk_ds38ziW3KiiIvYA_wiAOt",
+          "name": "镜一备选 · 甲 暗调顶逆光（剑刃先亮）",
+          "frame": 120,
+          "cast_refs": [
+            {
+              "node_id": "role",
+              "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb",
+              "revision_id": "role"
+            }
+          ],
+          "variant_of": "smk_KfaRQycytKo6dz5bcwPW2",
+          "variant_kind": "light",
+          "camera_object_id": "sobj_URdYcYIhuvynRmzh3lpJE"
+        },
+        {
+          "id": "smk_HRARrvn1yhlgseZtJjnsA",
+          "name": "镜一备选 · 乙 亮调前侧光（眼神先亮）",
+          "frame": 144,
+          "cast_refs": [
+            {
+              "node_id": "role",
+              "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb",
+              "revision_id": "role"
+            }
+          ],
+          "variant_of": "smk_KfaRQycytKo6dz5bcwPW2",
+          "variant_kind": "light",
+          "camera_object_id": "sobj_URdYcYIhuvynRmzh3lpJE"
+        },
+        {
+          "id": "smk_WmGU0d-PpvqeMF4LecAof",
+          "name": "镜一备选 · 乙改 压回高光（高位侧光）",
+          "frame": 168,
+          "cast_refs": [
+            {
+              "node_id": "role",
+              "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb",
+              "revision_id": "role"
+            }
+          ],
+          "variant_of": "smk_KfaRQycytKo6dz5bcwPW2",
+          "variant_kind": "light",
+          "camera_object_id": "sobj_URdYcYIhuvynRmzh3lpJE"
+        },
+        {
+          "id": "smk_v1Wri95uYPPwEePmVvst6",
+          "name": "镜一备选 · 乙改 压回高光（高位侧光） · -0.8 EV",
+          "frame": 192,
+          "cast_refs": [
+            {
+              "node_id": "role",
+              "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb",
+              "revision_id": "role"
+            }
+          ],
+          "variant_of": "smk_KfaRQycytKo6dz5bcwPW2",
+          "variant_kind": "light",
+          "camera_object_id": "sobj_URdYcYIhuvynRmzh3lpJE"
+        },
+        {
+          "id": "smk_aimLNkMtP_16KM6Bsyv4e",
+          "name": "镜二 · 实时GI试灯 · 续用镜一灯位近景抬眼",
+          "frame": 216,
+          "cast_refs": [
+            {
+              "node_id": "role",
+              "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb",
+              "revision_id": "role"
+            }
+          ],
+          "variant_of": "smk_6ZuGIhTxZHxjLPD9Jc1sn",
+          "variant_kind": "light",
+          "camera_object_id": "sobj_2d8kTdx3ndyZG6XWG98j3"
+        },
+        {
+          "id": "smk_FgKp4N5ZwqoOEwBWTcdQ5",
+          "name": "镜三 · 实时GI试灯 · 续用镜一灯位30mm留脚底",
+          "frame": 240,
+          "cast_refs": [
+            {
+              "node_id": "role",
+              "actor_id": "sobj_rWlc-FNiXRThHU2I_UZBb",
+              "revision_id": "role"
+            }
+          ],
+          "variant_of": "smk_A54ShhAIYyzp1iQDw_L1e",
+          "variant_kind": "light",
+          "camera_object_id": "sobj_OK-N6f3oQiqV0mu-sBb6u"
+        }
+      ]
+    }
+  },
+  "plan": {
+    "story": "《明日方舟》近卫阿米娅，默认服装，漫展场照。整组三镜拍「做出决定的瞬间」：克制但有力量——镜一横剑定住，镜二回望落定，镜三伸手引路，情绪由守到进。半写实 CG 只用于造型参考，实拍才是主体，后期只在实物直剑与右前臂护臂上加克制的红色细纹光效。",
+    "character": "单人出镜：成年女性 Cosplayer 扮近卫阿米娅（近卫形态 · 默认服装）。体型清瘦、约 6.5–7 头身，头小肩窄、腰线偏高；长直棕发发尾渐浅，薄刘海、垂胸鬓发，浅色发圈高马尾垂到腰下；头顶一对长兔耳（耳长略超头高，头饰高出头顶 24 cm）；湖蓝眼，神情平静克制。深墨蓝近黑短款骑士外套、蓝绿内衬、深蓝灰毛领，深蓝短裙片配浅灰绑带，黑过膝袜、黑中跟短靴；右前臂黑色颗粒护臂带红色纹路（实物），黑手套。三镜同一人同一套造型，不换装。",
+    "place": "立柱长廊（hall）：一排圆柱加顶梁的廊道向远处延伸，地面哑光，远端与侧墙沉暗。她站在第三根柱旁，头（含兔耳）落在柱间空隙、不压柱线；机位、助手与灯都放在通道外，不占通道。",
+    "limits": "成人出镜，整组 20 分钟；水平退距最多 4 m（最远的镜一约 3.6 m）。助手手持一盏 60 cm 柔光灯，举过头顶，不落架、不占通道；三镜灯位不变（画面右前侧高位），助手脚下不动，只转灯面。软质直剑全长 1.0 m、握区 20 cm，动作可定格，不挥动；头饰高出头顶 24 cm，注意顶梁与柱线。时间按现场进度用相对分钟记，不写绝对钟点；三镜排到第 16 分，余下 4 分钟机动补拍。",
+    "prep": "助手在通道外画面右前侧高位举 60 cm 柔光灯过头顶斜向下，不落架、不进通道，三镜原地不动脚、只转灯面\n她站到第三根柱旁，头（含兔耳）落在柱间空隙，不压柱线\n试握软质直剑，确认全长 1.0 m、握区 20 cm 完好不弯\n检查右前臂护臂贴合、颗粒面朝外，黑手套罩住手背\n确认兔耳头饰高出头顶 24 cm、固定牢靠\n确认机位退距不超 4 m，机后通道留空\n每镜拍完让她让位，同机位补一张无人空景\n用手机补拍护臂红纹、剑刃与地面影子各一张留作后期参考",
+    "shots": [
+      {
+        "clay": "clay-1",
+        "lit": "lit-1",
+        "facts": {
+          "version": 1,
+          "lit": true,
+          "document": "scene",
+          "revision": "9",
+          "marker": "smk_v1Wri95uYPPwEePmVvst6",
+          "frame": 192,
+          "mm": 44,
+          "aspect": "2:3",
+          "sensor": [
+            36,
+            24
+          ],
+          "camera": [
+            0.35,
+            1.22,
+            2.42
+          ],
+          "forward": [
+            -0.2185,
+            -0.0328,
+            -0.9753
+          ],
+          "lamps": [
+            {
+              "name": "乙改·通道外右前高位柔光",
+              "kind": "area",
+              "color": "#FFF2E6",
+              "strength": 700,
+              "at": [
+                3.55,
+                2.4,
+                0.3
+              ],
+              "axis": [
+                -0.9101,
+                -0.2677,
+                -0.3163
+              ],
+              "size": [
+                0.6,
+                0.6
+              ]
+            }
+          ],
+          "people": [
+            {
+              "name": "阿米娅（近卫）· 默认服装",
+              "at": [
+                -0.17,
+                0,
+                -1.104
+              ]
+            }
+          ],
+          "props": [
+            "直剑"
+          ],
+          "ambient": 0.08,
+          "exposure": -1.3
+        },
+        "practical": "软质直剑（全长 1.0 m、握区 20 cm，双手持握，定格不挥动）；右前臂黑色颗粒护臂（实物纹路，不发光）；黑手套；兔耳头饰（高出头顶 24 cm）；助手手持 60 cm 柔光灯，在通道外画面右前侧高位。",
+        "composite": "只在直剑刃身与右前臂护臂上叠一层克制的红色细纹光效，其余画面不动。",
+        "still": "frame",
+        "id": "833bd3bb-f377-4f70-9e67-682b832e77e2",
+        "name": "迎锋 · 横剑定住",
+        "method": "CG 半合成",
+        "cue": "前膝压低，剑定住，抬眼。",
+        "framing": "全身竖幅；画面左三分之一由一根近景圆柱占住作前景；她站在画面中线偏右，头与兔耳落在身后柱间空隙，不压柱线。宽步低重心：画面右脚向前跨出、前膝压低，另一条腿向画面左后方撑开；剑刃向画面左上方斜举，剑尖完整留在画内；双脚鞋底收进底边，地面影子朝画面左下拖出。",
+        "light": "60 cm 柔光灯在画面右前侧高位，举过头顶斜向下打，助手脚下不动、只转灯面。脸受光侧亮、另一侧入半暗，眼里有眼神光，背景柱不加灯、让它沉黑。",
+        "need": "同机位无人空景一张；护臂纹路与剑刃特写各一张。",
+        "time": "第 0–6 分",
+        "scene": "scene",
+        "marker": "smk_v1Wri95uYPPwEePmVvst6",
+        "follow": true,
+        "adopted": "9",
+        "done": false,
+        "extra": false,
+        "protected": false
+      },
+      {
+        "clay": "clay-2",
+        "lit": "lit-2",
+        "facts": {
+          "version": 1,
+          "lit": true,
+          "document": "scene",
+          "revision": "13",
+          "marker": "smk_aimLNkMtP_16KM6Bsyv4e",
+          "frame": 216,
+          "mm": 59,
+          "aspect": "4:5",
+          "sensor": [
+            36,
+            24
+          ],
+          "camera": [
+            0.12,
+            1.32,
+            1.42
+          ],
+          "forward": [
+            -0.1806,
+            -0.0331,
+            -0.983
+          ],
+          "lamps": [
+            {
+              "name": "助手手持60厘米柔光（续用镜一灯位）",
+              "kind": "area",
+              "color": "#FFF2E6",
+              "strength": 700,
+              "at": [
+                3.55,
+                2.4,
+                0.3
+              ],
+              "axis": [
+                -0.9251,
+                -0.2531,
+                -0.2831
+              ],
+              "size": [
+                0.6,
+                0.6
+              ]
+            }
+          ],
+          "people": [
+            {
+              "name": "阿米娅（近卫）· 默认服装",
+              "at": [
+                -0.29,
+                0,
+                -1.1131
+              ]
+            }
+          ],
+          "props": [
+            "直剑"
+          ],
+          "ambient": 0.08,
+          "exposure": -1.1
+        },
+        "practical": "软质直剑（剑尖与部分剑身入画，剑柄左缘裁切）；右前臂黑色颗粒护臂；黑手套；兔耳头饰；助手手持 60 cm 柔光灯（画面右前侧高位）。",
+        "composite": "只在护臂纹路与入画的剑尖、剑身上叠克制的红色细纹光效，出画的剑柄不补。",
+        "id": "27b6774c-7bb5-42a3-9615-0e89036be73b",
+        "name": "回望 · 目光落定",
+        "method": "CG 半合成",
+        "cue": "肩放松，左手往前送，眼睛回来，看我。",
+        "framing": "取大腿上段以上；她侧身回头，脸在画面中线略偏左；画面右侧保住剑尖与伸出的左手，剑柄从画面左缘裁掉一部分，是有意取舍；身后柱身压暗。",
+        "light": "60 cm 柔光灯仍在画面右前侧高位，助手原地只把灯面朝她转一点，让眼神光落在靠镜头这边。灯别放低，另一侧脸留半暗。",
+        "need": "同机位近景无人空景一张；护臂纹路与剑尖特写各一张。",
+        "time": "第 6–11 分",
+        "scene": "scene",
+        "marker": "smk_aimLNkMtP_16KM6Bsyv4e",
+        "follow": true,
+        "adopted": "13",
+        "done": false,
+        "extra": false,
+        "protected": false
+      },
+      {
+        "clay": "clay-3",
+        "lit": "lit-3",
+        "facts": {
+          "version": 1,
+          "lit": true,
+          "document": "scene",
+          "revision": "13",
+          "marker": "smk_FgKp4N5ZwqoOEwBWTcdQ5",
+          "frame": 240,
+          "mm": 30,
+          "aspect": "16:9",
+          "sensor": [
+            36,
+            24
+          ],
+          "camera": [
+            0.9,
+            1.25,
+            2.35
+          ],
+          "forward": [
+            -0.3566,
+            -0.0954,
+            -0.9294
+          ],
+          "lamps": [
+            {
+              "name": "助手手持60厘米柔光（续用镜一灯位）",
+              "kind": "area",
+              "color": "#FFF2E6",
+              "strength": 700,
+              "at": [
+                3.55,
+                2.4,
+                0.3
+              ],
+              "axis": [
+                -0.9127,
+                -0.2699,
+                -0.3067
+              ],
+              "size": [
+                0.6,
+                0.6
+              ]
+            }
+          ],
+          "people": [
+            {
+              "name": "阿米娅（近卫）· 默认服装",
+              "at": [
+                -0.2136,
+                0,
+                -1.1302
+              ]
+            }
+          ],
+          "props": [
+            "直剑"
+          ],
+          "ambient": 0.08,
+          "exposure": -1.3
+        },
+        "practical": "软质直剑（右手持握，斜过身前）；右前臂黑色颗粒护臂；黑手套；兔耳头饰；助手手持 60 cm 柔光灯（画面右前侧高位）。",
+        "composite": "只在右手所持直剑刃身与右前臂护臂上叠克制的红色细纹光效。",
+        "id": "73ae0df7-23dc-4b7b-8b05-a6b327828835",
+        "name": "引路 · 伸手向前",
+        "method": "CG 半合成",
+        "cue": "上身前倾，左手向前伸出去，眼神跟着手走，停住。",
+        "framing": "横幅带环境的宽画；主体落在画面中线略偏右，右侧留出指向空间与柱廊纵深；头顶兔耳与双脚鞋底都完整入画；她略前倾，左手向前伸出指向画面右侧，右手持剑斜过身前。",
+        "light": "60 cm 柔光灯仍在画面右前侧高位，助手原地只把灯面往她前倾的方向转一点，别让脸掉进暗里。灯不落地、不进通道，背景柱继续沉黑。",
+        "need": "同机位无人空景一张；她定格时用手机补拍地面影子参考一张；护臂纹路与剑刃特写各一张。",
+        "time": "第 11–16 分",
+        "scene": "scene",
+        "marker": "smk_FgKp4N5ZwqoOEwBWTcdQ5",
+        "follow": true,
+        "adopted": "13",
+        "done": false,
+        "extra": false,
+        "protected": false
+      }
+    ],
+    "order": [
+      "833bd3bb-f377-4f70-9e67-682b832e77e2",
+      "27b6774c-7bb5-42a3-9615-0e89036be73b",
+      "73ae0df7-23dc-4b7b-8b05-a6b327828835"
+    ]
+  },
+  "card": {
+    "name": "阿米娅（近卫）",
+    "appearance": "体型与比例：纤细少女体型，动漫立绘约 6.5–7 头身，头小肩窄、腰线偏高、双腿修长，整体挺拔清瘦。\n发型与发色：长直棕发，发尾渐浅至橘棕色；前额为薄刘海，两侧留长鬓发垂至胸前；头顶偏后以浅色发圈束起一条高马尾，发束极长垂至腰下、末端渐浅。头顶一对长兔耳，棕色耳廓、内侧浅粉，耳长略超过头高。\n面部：清秀柔和的少女五官，湖蓝色大眼睛，神情平静克制。\n服装层次：上身深墨蓝近黑色短款骑士外套，衣摆外张，肩颈处有蓝绿色内衬与深蓝灰色蓬松毛领；内搭深色紧身上衣，腰部束宽腰封与细皮带、金属扣。右前臂为黑色颗粒质感的护臂（臂甲），表面有红色纹路与红光，手戴黑色手套。下身深蓝色短裙片，配浅灰白色绑带与扣件；黑色过膝长筒袜，膝上有绑带与青绿色小饰扣；黑色中跟短靴。\n标志性配饰与主配色：黑色颗粒臂甲、腰间红色与黑色束带、腿侧浅色绑带、踝部青绿色金属饰件。主配色墨蓝黑加宝蓝，点缀红与青绿。",
+    "variant": "近卫形态 · 默认服装",
+    "view_style": "cg"
+  }
+}

@@ -43,6 +43,8 @@ export function newShot(name: string, scene = '', marker = '') {
     anchor: '',
   }
 }
+export type ShotPriority = 'must' | 'plus' | 'alt'
+export type ShotStatus = 'todo' | 'done' | 'redo'
 export type Shot = ReturnType<typeof newShot> & {
   clay?: string
   lit?: string
@@ -50,6 +52,15 @@ export type Shot = ReturnType<typeof newShot> & {
   reshoot?: string
   practical?: string
   composite?: string
+  /** V17 计划表字段。旧策划缺省时按默认值推导，不回写。 */
+  priority?: ShotPriority
+  duration?: number
+  status?: ShotStatus
+  place?: string
+  outfit?: string
+  /** 出镜者在现场单里回的「做不到」说明。 */
+  performer?: string
+  annotations?: { x:number; y:number; toX:number; toY:number; note:string; source:string }[]
 }
 export type Reference = { id: string; label: string; note: string; source: string }
 export type Board = {
@@ -62,6 +73,7 @@ export type Board = {
   target: string
   checked: string[]
 }
+export type OrderKey = 'story' | 'delivery' | 'field'
 export type Plan = {
   board?: Board
   story: string
@@ -70,7 +82,10 @@ export type Plan = {
   limits: string
   prep: string
   shots: Shot[]
+  /** 现场顺序（V16 现场单沿用）。V17 的「现场」顺序与它保持同步。 */
   order: string[]
+  /** V17 三种独立顺序；缺省时各顺序沿用 order。 */
+  orders?: Partial<Record<OrderKey, string[]>>
 }
 export type Doc = { id: string; title: string; revision: string; unit_revs: { body: string }; plan: Plan }
 export const readPlan = (id: string) => read<Doc>('/documents/' + id)

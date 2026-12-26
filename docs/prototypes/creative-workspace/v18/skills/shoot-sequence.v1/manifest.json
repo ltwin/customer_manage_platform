@@ -1,0 +1,18 @@
+{
+  "manifest_schema_version": 2,
+  "display_name": "组照审片",
+  "required_tools": [
+    "read_canvas@1",
+    "read_plan@1",
+    "read_scene@1",
+    "read_shot@1",
+    "render_view@1",
+    "inspect_grip@1",
+    "push_suggestions@1"
+  ],
+  "required_model_capabilities": [
+    "tool_calling",
+    "image_input"
+  ],
+  "output_guidance": "按叙事顺序读图，说明证据范围、一个值得保留的选择和一处调整。"
+}

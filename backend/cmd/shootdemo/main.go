@@ -81,6 +81,10 @@ func (d *demo) selectVersion() error {
 		d.version, d.origin, d.api = "v10", "http://127.0.0.1:8790", "127.0.0.1:18790"
 	case "v11":
 		d.version, d.origin, d.api = "v11", "http://127.0.0.1:8791", "127.0.0.1:18791"
+	case "v18":
+		d.version, d.origin, d.api = "v18", "http://127.0.0.1:8798", "127.0.0.1:18798"
+	case "v17":
+		d.version, d.origin, d.api = "v17", "http://127.0.0.1:8797", "127.0.0.1:18797"
 	case "v16":
 		d.version, d.origin, d.api = "v16", "http://127.0.0.1:8796", "127.0.0.1:18796"
 	case "v15":
@@ -97,7 +101,7 @@ func (d *demo) selectVersion() error {
 	}
 	d.director = true
 	switch d.version {
-	case "v16":
+	case "v18", "v17", "v16":
 		creativeagent.EnableGenerationStudio()
 	case "v15":
 		creativeagent.EnableStudio()
@@ -278,7 +282,10 @@ func (d *demo) gatewayOptions(ctx context.Context) (llmgateway.Options, error) {
 	return opts, nil
 }
 
-func hasStudio(version string) bool { return version == "v15" || version == "v16" }
+func isGeneration(version string) bool {
+	return version == "v16" || version == "v17" || version == "v18"
+}
+func hasStudio(version string) bool { return version == "v15" || isGeneration(version) }
 func hasStudy(version string) bool  { return version == "v14" || hasStudio(version) }
 
 // V14 supplies a different method under the same platform slug. Exclude
@@ -313,7 +320,7 @@ func (d *demo) agent(ctx context.Context) error {
 	}
 	basePackages := os.DirFS(cfg.CreativeSkillPackagesDir)
 	if hasStudy(version) {
-		basePackages = studioPackages{basePackages, version == "v16"}
+		basePackages = studioPackages{basePackages, isGeneration(version)}
 	}
 	if _, err = skills.SyncPlatform(ctx, basePackages); err != nil {
 		return err
@@ -322,8 +329,17 @@ func (d *demo) agent(ctx context.Context) error {
 	if director && !hasStudy(version) {
 		pack = "v10"
 	}
+	// V17 reuses the V16 skill pack (direction, previs, lighting, review…).
+	if version == "v17" || version == "v18" {
+		pack = "v16"
+	}
 	if _, err = skills.SyncPlatform(ctx, os.DirFS("docs/prototypes/creative-workspace/"+pack+"/skills")); err != nil {
 		return err
+	}
+	if version == "v18" {
+		if _, err = skills.SyncPlatform(ctx, os.DirFS("docs/prototypes/creative-workspace/v18/skills")); err != nil {
+			return err
+		}
 	}
 	if version == "v12" || version == "v13" || hasStudy(version) {
 		if _, err = skills.SyncPlatform(ctx, os.DirFS("docs/prototypes/creative-workspace/v12/skills")); err != nil {
@@ -375,10 +391,12 @@ func (d *demo) agent(ctx context.Context) error {
 
 		if d.gen.Service != nil {
 			d.deps.CreativeGeneration = d.gen.Product
-			if version == "v16" {
+			if isGeneration(version) {
 				// Expose the account catalogue and draft validator. Dispatch still
 				// refuses direct paid tools, including unscoped and restored chats.
-				d.gen.Product.GuardStudioImages(checkStudioRender)
+				d.gen.Product.GuardStudioImages(func(ctx context.Context, tx store.TxAccountScope, in creativecanvas.RequestExecutionInput) error {
+					return checkStudioRender(ctx, tx, in, version)
+				})
 				agent.SetGenerator(d.gen.Product)
 			}
 		}
@@ -436,7 +454,8 @@ func (d *demo) listen(ctx context.Context) error {
 			http.NotFound(w, r)
 			return
 		}
-		if version == "v16" && r.URL.Path == "/api/v1/creative/v16/estimate" {
+		if isGeneration(version) &&
+			(r.URL.Path == "/api/v1/creative/v16/estimate" || r.URL.Path == "/api/v1/creative/v17/estimate") {
 			d.studioEstimate(w, r)
 			return
 		}

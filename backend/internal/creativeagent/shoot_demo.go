@@ -28,6 +28,14 @@ func (shootDoc) Key() string         { return shootKey }
 func (shootDoc) NodeTypeKey() string { return shootKey }
 func (shootDoc) Creatable() bool     { return true }
 
+type shootAnnotation struct {
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	ToX    float64 `json:"toX"`
+	ToY    float64 `json:"toY"`
+	Note   string  `json:"note"`
+	Source string  `json:"source"`
+}
 type shootShot struct {
 	Clay string `json:"clay,omitempty"`
 	Lit  string `json:"lit,omitempty"`
@@ -36,6 +44,15 @@ type shootShot struct {
 	Reshoot   string          `json:"reshoot,omitempty"`
 	Practical string          `json:"practical,omitempty"`
 	Composite string          `json:"composite,omitempty"`
+
+	// V17 计划表字段。旧策划缺省，前端按默认值推导；这里保留以便读写往返。
+	Priority    string            `json:"priority,omitempty"`
+	Duration    int               `json:"duration,omitempty"`
+	Status      string            `json:"status,omitempty"`
+	Place       string            `json:"place,omitempty"`
+	Outfit      string            `json:"outfit,omitempty"`
+	Performer   string            `json:"performer,omitempty"`
+	Annotations []shootAnnotation `json:"annotations,omitempty"`
 
 	Still     string `json:"still,omitempty"`
 	Guide     string `json:"guide,omitempty"`
@@ -76,6 +93,11 @@ type shootBoard struct {
 	Target   string           `json:"target"`
 	Checked  []string         `json:"checked"`
 }
+type shootOrders struct {
+	Story    []string `json:"story,omitempty"`
+	Delivery []string `json:"delivery,omitempty"`
+	Field    []string `json:"field,omitempty"`
+}
 type shootPlan struct {
 	Board     *shootBoard `json:"board,omitempty"`
 	Story     string      `json:"story"`
@@ -85,6 +107,8 @@ type shootPlan struct {
 	Prep      string      `json:"prep"`
 	Shots     []shootShot `json:"shots"`
 	Order     []string    `json:"order"`
+	// V17 三种独立顺序；order 仍是现场顺序。
+	Orders *shootOrders `json:"orders,omitempty"`
 }
 
 func (shootDoc) Empty(_ context.Context, _ store.TxAccountScope, _ string, _ json.RawMessage) (creativedocument.Snapshot, error) {
@@ -111,6 +135,14 @@ func parseShoot(text string) (shootPlan, error) {
 	}
 	ids := map[string]bool{}
 	for _, s := range p.Shots {
+		if len(s.Annotations) > 32 || s.Duration < 0 || s.Duration > 1440 {
+			return p, creativeops.Explain(creativeops.ErrValidation, "请检查批注数量或拍摄时长")
+		}
+		for _, a := range s.Annotations {
+			if a.X < 0 || a.X > 1 || a.Y < 0 || a.Y > 1 || a.ToX < 0 || a.ToX > 1 || a.ToY < 0 || a.ToY > 1 || len(a.Note) > 2400 || len(a.Source) > 256 {
+				return p, creativeops.Explain(creativeops.ErrValidation, "批注位置或内容无效")
+			}
+		}
 		if s.Reference != "" && !refs[s.Reference] {
 			return p, creativeops.Explain(creativeops.ErrValidation, "镜头使用的参考图已移除")
 		}
@@ -309,7 +341,7 @@ func (t *shootTool) Info(context.Context) (*schema.ToolInfo, error) {
 	if t.write {
 		name, desc = "write_plan", "局部更新创作者的拍摄策划。先 read_plan。一次提交只改显式字段，受保护镜头不可写。修改 3D 必须另用场景工具。"
 		fields["based_on_revision"] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: "read_plan 返回的 revision"}
-		fields["patch_json"] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: `JSON 对象字符串。可选字符串 story, character, place, limits, prep；shots 是修改数组，每项用 id 指已有镜头或省略 id 新建，可写字符串 name, cue, light, framing, method, need, practical（实物）, composite（合成目标）, time, scene 和 marker。新建必须有 name。仅新建且受托正式收录时，传字符串 adopted 固定来源场景修订号，必须同时提供 scene, marker。仅此时可附可用已选图片修订 still。scene 与 marker 同时提供。镜头示例 {"shots":[{"id":"已有ID","cue":"灯提到肩头"}]}。省略项保留。`}
+		fields["patch_json"] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: `JSON 对象字符串。可选字符串 story, character, place, limits, prep；shots 是修改数组，每项用 id 指已有镜头或省略 id 新建，可写字符串 name, cue, light, framing, method, need, practical（实物）, composite（合成目标）, time, scene 和 marker。新建必须有 name。仅新建且受托正式收录时，传字符串 adopted 固定来源场景修订号，必须同时提供 scene, marker。仅此时可附可用已选图片修订 still。scene 与 marker 同时提供。可写 priority（must 必拍、plus 加分、alt 备选，仅按创作者确认）、duration（整数分钟）、place、outfit。field_order 为现场顺序，传已有全部镜头 id 数组，不改变叙事或交付顺序。镜头示例 {"shots":[{"id":"已有ID","cue":"灯提到肩头"}]}。省略项保留。`}
 	}
 	return &schema.ToolInfo{Name: name, Desc: desc, ParamsOneOf: schema.NewParamsOneOfByParams(fields)}, nil
 }
@@ -320,6 +352,8 @@ func assignShoot(to *string, val *string) {
 }
 
 type shotPatch struct {
+	Priority, Place, Outfit                                                                            *string
+	Duration                                                                                           *int
 	ID                                                                                                 string
 	Name, Cue, Framing, Light, Method, Need, Time, Scene, Marker, Adopted, Still, Practical, Composite *string
 }
@@ -328,6 +362,7 @@ func patchShoot(p *shootPlan, raw string) error {
 	var patch struct {
 		Story, Character, Place, Limits, Prep *string
 		Shots                                 []shotPatch
+		FieldOrder                            []string `json:"field_order"`
 	}
 	if err := strictArguments(raw, &patch); err != nil {
 		return err
@@ -349,6 +384,25 @@ func patchShoot(p *shootPlan, raw string) error {
 	for _, x := range patch.Shots {
 		if err := patchShot(p, x); err != nil {
 			return err
+		}
+	}
+	if patch.FieldOrder != nil {
+		if len(patch.FieldOrder) != len(p.Shots) {
+			return refuseTool("现场顺序应包含全部分镜")
+		}
+		seen := map[string]bool{}
+		for _, s := range p.Shots {
+			seen[s.ID] = true
+		}
+		for _, id := range patch.FieldOrder {
+			if !seen[id] {
+				return refuseTool("现场顺序使用了重复或不存在的镜头")
+			}
+			delete(seen, id)
+		}
+		p.Order = patch.FieldOrder
+		if p.Orders != nil {
+			p.Orders.Field = patch.FieldOrder
 		}
 	}
 	return nil
@@ -387,6 +441,21 @@ func patchShot(p *shootPlan, x shotPatch) error {
 	assignShoot(&s.Need, x.Need)
 	assignShoot(&s.Practical, x.Practical)
 	assignShoot(&s.Composite, x.Composite)
+	if x.Priority != nil && *x.Priority != "must" && *x.Priority != "plus" && *x.Priority != "alt" {
+		return refuseTool("请先确认拍摄优先级")
+	}
+	assignShoot(&s.Priority, x.Priority)
+	assignShoot(&s.Place, x.Place)
+	assignShoot(&s.Outfit, x.Outfit)
+	if x.Duration != nil {
+		if *x.Duration < 1 || *x.Duration > 1440 {
+			return refuseTool("时长应为 1 至 1440 分钟")
+		}
+		s.Duration = *x.Duration
+		s.Time = ""
+	} else if x.Time != nil && s.Time != *x.Time {
+		s.Duration = 0
+	}
 	assignShoot(&s.Time, x.Time)
 	if x.Scene != nil || x.Marker != nil {
 		if x.Scene == nil || x.Marker == nil {

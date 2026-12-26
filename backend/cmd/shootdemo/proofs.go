@@ -233,14 +233,14 @@ func handleProof(w http.ResponseWriter, r *http.Request, origin, version string,
 			_ = json.NewEncoder(w).Encode(nil)
 			return
 		}
-		if e != nil || json.Unmarshal(raw, &p) != nil || !p.matches(node) || (version == "v16" && !p.currentOutput(r.Context(), scope, canvasID, node)) {
+		if e != nil || json.Unmarshal(raw, &p) != nil || !p.matches(node) || (isGeneration(version) && !p.currentOutput(r.Context(), scope, canvasID, node)) {
 			fail(409, "参考图已变，无法确认原镜")
 			return
 		}
 		_ = json.NewEncoder(w).Encode(p)
 		return
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&p) != nil || !p.matches(node) || !p.validSource(r.Context(), scope, c) || version == "v16" && (!p.ready(node.Prompt) || node.LatestExecutionID != nil || !p.targets(node.Config)) {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&p) != nil || !p.matches(node) || !p.validSource(r.Context(), scope, c) || isGeneration(version) && (!p.ready(node.Prompt) || node.LatestExecutionID != nil || !p.targets(node.Config)) {
 		fail(409, "无法确认来源或参考图，请重新固定画面")
 		return
 	}
