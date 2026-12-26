@@ -33,6 +33,8 @@ type characterProposal struct {
 	Missing       string   `json:"missing,omitempty"`
 	Style         string   `json:"style,omitempty"`
 	Uses          []string `json:"uses,omitempty"`
+	Selection     string   `json:"selection_id,omitempty"`
+	NoMatch       string   `json:"no_match,omitempty"`
 	Picks         []int    `json:"picks,omitempty"`
 }
 
@@ -65,6 +67,12 @@ func (*proposalTool) Info(context.Context) (*schema.ToolInfo, error) {
 		params["variant"].Desc = "只写已知形态和服装名称。待选项写 question，不要在版本中写待定或画风。"
 		params["appearance"].Desc = "按体型、发型、五官、服装层次、鞋靴和配色顺序整理，写确实有依据的稳定特征，不混入当天拍摄条件。"
 		params["after_confirm"] = &schema.ParameterInfo{Type: schema.String, Desc: "仅承接明确委托。只做资料或建卡留空。建卡后聊创意填 idea，明确接着做分镜填 compose。"}
+		if extensionImageImport != nil {
+			delete(params, "picks")
+			info.Desc += " 查过造型图先 select_references。建卡先 import_web_images，再按导入图传 references 与 uses。"
+			params["selection_id"] = &schema.ParameterInfo{Type: schema.String, Desc: "本次选中的 character 组 selection_id。仅调研时也须选出默认组。"}
+			params["no_match"] = &schema.ParameterInfo{Type: schema.String, Desc: "没有合格造型图时说明原因，停在此处。不得用文字取代已选参考。"}
+		}
 		info.ParamsOneOf = schema.NewParamsOneOfByParams(params)
 	} else if collaborativeStudio {
 		info.Desc += " V15 此工具交还创作者选择，结束制作，不可同轮编排分镜。只有已获确认后接着做分镜的委托才给 after_confirm=compose。"
@@ -78,6 +86,9 @@ func (t *proposalTool) InvokableRun(ctx context.Context, raw string, _ ...tool.O
 	var v characterProposal
 	if err := strictArguments(raw, &v); err != nil {
 		return "", err
+	}
+	if extensionImageImport == nil && (v.Selection != "" || v.NoMatch != "") {
+		return "", refuseTool("请只使用本次工具声明的参数。")
 	}
 	if len(v.Uses) > 0 {
 		if !visualStudio || len(v.Uses) != len(v.References) {
@@ -128,6 +139,11 @@ func (t *proposalTool) InvokableRun(ctx context.Context, raw string, _ ...tool.O
 		v.Performance = ""
 		if err := t.checkRole(ctx, &v); err != nil {
 			return "", err
+		}
+		if extensionImageImport != nil {
+			if err := t.h.checkSelection(ctx, &v); err != nil {
+				return "", err
+			}
 		}
 	} else if v.Question != "" || v.Turnaround != "" || v.Asset != "" || v.Base != "" || v.References != nil {
 		return "", refuseTool("请只使用本次工具声明的参数。")

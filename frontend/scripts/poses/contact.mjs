@@ -160,6 +160,18 @@ async function drawCell(cache, canvas, i, cam, objects, ink, side, marks = []) {
       if (m.isMesh) meshFrame(m, world(o.id), cam, ink, pixels, depth, w, h)
     })
   }
+  // A foot or finger can be cut even when its joint is within the frame.
+  // Check the raster before adding any compositor guides.
+  const touches = []
+  if (depth.subarray(0, w).some((z) => z < 1)) touches.push('上')
+  if (depth.subarray(-w).some((z) => z < 1)) touches.push('下')
+  for (const x of [0, w - 1]) {
+    for (let row = 0; row < h; row++)
+      if (depth[row * w + x] < 1) {
+        touches.push(x === 0 ? '左' : '右')
+        break
+      }
+  }
   for (const [a, b] of marks) {
     const dx = ((b[0] - a[0]) * w) / 100,
       dy = ((b[1] - a[1]) * h) / 100
@@ -174,6 +186,7 @@ async function drawCell(cache, canvas, i, cam, objects, ink, side, marks = []) {
     }
   }
   canvas.draw(i, pixels, w, h)
+  return touches
 }
 export async function referenceSheet(ids) {
   const rig = new BodyRig(female, skeleton(builtinModel(female)))
@@ -220,6 +233,7 @@ export async function trialSheet(scene, markers, guides = []) {
       side,
     ),
     cache = new Map()
+  const edges = []
   for (const [i, m] of markers.entries()) {
     const source = evaluateChannelsAt(scene, m.frame)
     const byID = new Map(resolveFrame({ source: scene, resolve_frame: m.frame }).solved.map((x) => [x.id, x]))
@@ -229,9 +243,9 @@ export async function trialSheet(scene, markers, guides = []) {
       cam = new PerspectiveCamera(verticalFov(lens.focal_mm, lens.sensor_mm ?? fullFrame, a), a, 0.025, 200)
     worldOf(objects)(m.camera_object_id).decompose(cam.position, cam.quaternion, new Vector3())
     cam.updateMatrixWorld()
-    await drawCell(cache, canvas, i, cam, objects, false, side, guides[i])
+    edges.push(await drawCell(cache, canvas, i, cam, objects, false, side, guides[i]))
   }
-  return canvas
+  return { ...canvas, edges }
 }
 if (import.meta.main) {
   const ids = JSON.parse(readFileSync(0, 'utf8')).ids

@@ -158,12 +158,29 @@ func (t *offerTool) inputs(ctx context.Context, a *studioOffer, c creativecanvas
 		if err != nil {
 			return nil, err
 		}
+		if extensionImageImport != nil && len(role.References) == 0 {
+			return nil, refuseTool("三视图缺少画布参考。先导入已选的角色原图，核对后重新 propose_character 填 references 和 uses。没有可用图就停下说明，不得改用 media。")
+		}
 		if len(refs) > 0 && !slices.Equal(refs, role.References) {
 			return nil, refuseTool("请沿用角色资料中核对过的参考，省略 references。")
 		}
 		refs = role.References
 		a.Prompt = styledSheetPrompt(a.Prompt, role.Style)
 	case "media":
+		if extensionImageImport != nil {
+			var proposal characterProposal
+			err := t.h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+				var err error
+				proposal, err = latestProposal(ctx, tx, "", t.h.held.RunID)
+				return err
+			})
+			if err != nil {
+				return nil, err
+			}
+			if proposal.Name != "" {
+				return nil, refuseTool("本轮正在建卡，只能用 character_sheet 和已核对的画布参考。")
+			}
+		}
 	case "storyboard":
 		if kind != "image" || a.Document == "" || a.Marker == "" || a.Revision < 1 || len(refs) > 0 {
 			return nil, refuseTool("分镜按指定场景、标记、修订固定白模和灯光，省略 references 并选图片模型。")

@@ -4,6 +4,7 @@ package creativeagent
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -35,6 +36,20 @@ func generationStudioAdmission(ctx context.Context, tx store.TxAccountScope, h *
 	case generationOfferTool, "propose_character", suggestTool, updatePlanTool:
 		return nil
 	case importWebImagesTool:
+		if extensionImageImport != nil {
+			var in struct {
+				ID string `json:"selection_id"`
+			}
+			if json.Unmarshal([]byte(args), &in) == nil && in.ID != "" {
+				p, err := latestProposal(ctx, tx, "", h.held.RunID)
+				if err != nil {
+					return err
+				}
+				if p.Selection == in.ID && len(p.References) == 0 && p.Question == "" && p.Asset == "" && p.Turnaround == "" {
+					return nil
+				}
+			}
+		}
 		return studioAdmission(ctx, tx, h, name, args)
 	}
 	for _, def := range agentToolDefinitions() {

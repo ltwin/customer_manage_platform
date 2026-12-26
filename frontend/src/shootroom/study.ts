@@ -21,11 +21,15 @@ export type Research = {
   after?: 'idea' | 'compose'
   question?: string
   referenceIds?: string[]
+  selection?: string
+  noMatch?: string
   turnaround?: string
   originalCard?: string
   reuse?: { asset: string; revision: string }
   referenceUses?: Record<string, string>
   referenceURLs?: Record<string, string>
+  webInputs?: Record<string, string>
+  selectionInputs?: string[]
   directions?: string[]
   cardNode?: string
   turn?: string
@@ -82,6 +86,9 @@ export function studyFrom(records: StudyRecord[]) {
   const sources = new Map<string, Source>()
   const nodes = new Set<string>()
   const importedPages: Record<string, string> = {}
+  const choices = new Map<string, Record<string, unknown>[]>()
+  const webInputs: Record<string, string> = {}
+  const imports = new Map<string, string[]>()
   const source = (raw: unknown, title: unknown, read: boolean) => {
     const url = linkTo(raw)
     if (!url) return
@@ -134,10 +141,28 @@ export function studyFrom(records: StudyRecord[]) {
       })
       if (!Array.isArray(obj.items)) out.failed = true
       if (hits.length) out.batches.push({ run, block, hits })
+    } else if (tool === 'select_references' && obj.purpose === 'character') {
+      choices.set(text(obj.selection_id), rows(obj.items))
     } else if (tool === 'import_web_images') {
-      for (const x of rows(obj.items))
+      if (text(args.selection_id))
+        imports.set(
+          text(args.selection_id),
+          rows(obj.items).map((x) => (x.status === 'imported' ? text(x.content_revision_id) : '')),
+        )
+      for (const [i, x] of rows(obj.items).entries())
         if (x.status === 'imported' && text(x.content_revision_id)) {
           out.imported.push(text(x.content_revision_id))
+          const picked = choices.get(text(args.selection_id))?.[i]
+          if (picked?.block && Number.isInteger(picked.number))
+            webInputs[text(picked.block) + '/' + String(picked.number)] = text(x.content_revision_id)
+          else
+            for (const batch of out.batches) {
+              const link = linkTo(x.image_url)
+              const hit = batch.hits.find(
+                (h) => h.image === link || h.image.split('?image_process=')[0] === link,
+              )
+              if (hit) webInputs[batch.block + '/' + hit.number] = text(x.content_revision_id)
+            }
           const page = linkTo(x.page_url)
           if (page) importedPages[text(x.content_revision_id)] = page
         }
@@ -145,6 +170,16 @@ export function studyFrom(records: StudyRecord[]) {
       for (const k of ['name', 'variant', 'ip', 'facts', 'appearance', 'performance', 'missing'] as const)
         out[k] = text(obj[k])
       out.turn = run
+      out.selection = text(obj.selection_id) || undefined
+      out.noMatch = text(obj.no_match) || undefined
+      out.selectionInputs = imports.get(out.selection ?? '')
+      // A corrected proposal replaces earlier sources in the same turn.
+      out.referenceIds = undefined
+      out.referenceUses = undefined
+      out.question = undefined
+      out.turnaround = undefined
+      out.originalCard = undefined
+      out.reuse = undefined
       if (obj.after_confirm === 'compose') out.resume = true
       if (obj.after_confirm === 'idea' || obj.after_confirm === 'compose') out.after = obj.after_confirm
       if (text(obj.question)) out.question = text(obj.question)
@@ -164,6 +199,7 @@ export function studyFrom(records: StudyRecord[]) {
         for (const hit of out.batches.at(-1)?.hits ?? []) hit.pick = picks.includes(hit.number)
     }
   }
+  if (Object.keys(webInputs).length) out.webInputs = webInputs
   if (Object.keys(importedPages).length) out.referenceURLs = importedPages
   out.sources = Array.from(sources.values()).sort((a, b) => Number(b.read) - Number(a.read))
   return {

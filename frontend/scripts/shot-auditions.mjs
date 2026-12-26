@@ -132,6 +132,9 @@ export function rehearse(input, compose) {
       const result = {
         ...(marks.length ? { guides: marks } : {}),
         ...(input.proof ? { cell: index } : {}),
+        ...(input.preview && typeof d.adaptation === 'string'
+          ? { adaptation: d.adaptation.slice(0, 320) }
+          : {}),
         option: i + 1,
         name: d.name,
         figures,

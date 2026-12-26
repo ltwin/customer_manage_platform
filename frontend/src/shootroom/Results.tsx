@@ -1,3 +1,5 @@
+import { Research as VisualReferences } from '../shootstudio/Research.tsx'
+import { researchStudio } from '../shootbinding/version.ts'
 import { Visual } from '../shootvisual/Visual.tsx'
 import { Auditions } from '../shootstudio/Auditions.tsx'
 import { ReviewResult } from '../shootgeneration/SheetReview.tsx'
@@ -25,6 +27,7 @@ const studyTools = [
   'search_web',
   'read_webpage',
   'import_web_images',
+  'select_references',
   'propose_character',
   'propose_generation',
   'review_generation',
@@ -151,6 +154,7 @@ function TurnResults({
   const [failed, error] = useState(false)
   const [n, retry] = useState(0)
   const output = completed(blocks, studyTools)
+  const hasStudies = researchStudio && completed(blocks, ['preview_web_images']).length > 0
   const key = output.map((b) => b.id).join('/')
   const current = useRef(output)
   current.current = output
@@ -209,9 +213,21 @@ function TurnResults({
   const scripts = cards.filter((t) => titleOf(t).startsWith('渲染稿'))
   const linked = requestedTake(request) && scripts.length === 1 ? scripts[0].id : ''
   useEffect(() => rememberScript(linked), [linked, rememberScript])
-  if (!key) return null
+  if (!key && !hasStudies) return null
   return (
     <>
+      {researchStudio && (
+        <VisualReferences
+          blocks={blocks}
+          canvas={canvas}
+          readOnly={readOnly || (!!turn?.research?.selection && !turn.offer && !!latest)}
+          hideCharacter={
+            !!turn?.offer &&
+            turn.offer.purpose === 'character_sheet' &&
+            !!(turn.research?.webInputs || turn.research?.selection)
+          }
+        />
+      )}
       {failed && (
         <section className="sr-sheet">
           <button onClick={() => retry(n + 1)}>部分结果未读出，重新读取</button>
@@ -232,9 +248,15 @@ function TurnResults({
           research={turn.research}
         />
       )}
-      {!turn?.offer && turn?.research && generationDemo && (
-        <RoleOffer key={key} r={turn.research} readOnly={readOnly} latest={latest} canvas={canvas} />
-      )}
+      {!turn?.offer &&
+        turn?.research &&
+        generationDemo &&
+        (!researchStudio ||
+          turn.research.name ||
+          turn.research.sources.length > 0 ||
+          turn.research.failed) && (
+          <RoleOffer key={key} r={turn.research} readOnly={readOnly} latest={latest} canvas={canvas} />
+        )}
       {turn?.research && !generationDemo && (
         <ResearchStrip
           r={{ ...turn.research, resume: latest && turn.research.resume, directions: cards.map((t) => t.id) }}
@@ -314,6 +336,7 @@ export function Results(props: ResultProps) {
     <>
       {!props.running && <TurnResults {...props} rememberScript={rememberScript} />}
       <TakeSheet {...props} script={script} />
+      {researchStudio && props.running && <VisualReferences {...props} />}
       {studioDemo && <Auditions {...props} />}
     </>
   )

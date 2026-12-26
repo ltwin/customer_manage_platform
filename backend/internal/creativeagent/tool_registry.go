@@ -27,6 +27,7 @@ var extensionTools []agentToolDefinition
 var extensionProofTools map[string]string
 var extensionDocumentKeys map[string]bool
 var extensionToolVisible func(*runtimeHandler, string) bool
+var extensionImageImport func(*runtimeHandler) tool.InvokableTool
 
 func agentToolDefinitions() []agentToolDefinition {
 	read := func(name string) func(*runtimeHandler) tool.InvokableTool {
@@ -125,7 +126,12 @@ func agentToolDefinitions() []agentToolDefinition {
 			}
 			return []resource{{"images:" + q, true}}
 		}},
-		{entry: ToolEntry{Key: importWebImagesTool, Version: 1, DisplayName: "导入网页图片", EffectClass: "write", MaxImpact: 8}, bind: func(h *runtimeHandler) tool.InvokableTool { return &importWebImagesToolImpl{handler: h} }, deployed: webImagesEnabled, resources: fixed(resource{keyCanvas, true})},
+		{entry: ToolEntry{Key: importWebImagesTool, Version: 1, DisplayName: "导入网页图片", EffectClass: "write", MaxImpact: 8}, bind: func(h *runtimeHandler) tool.InvokableTool {
+			if extensionImageImport != nil {
+				return extensionImageImport(h)
+			}
+			return &importWebImagesToolImpl{handler: h}
+		}, deployed: webImagesEnabled, resources: fixed(resource{keyCanvas, true})},
 	}
 	definitions = append(definitions, imageDefinitions()...)
 	definitions = append(definitions, agentToolDefinition{

@@ -1,0 +1,332 @@
+.vs-tray {
+  min-width: 0;
+  margin: 9px 0;
+  color: var(--ink-strong);
+}
+.vs-tray > button,
+.vs-section > button {
+  background: none;
+  border: 0;
+  text-align: left;
+  padding: 0;
+  width: 100%;
+  display: grid;
+  cursor: pointer;
+  gap: 8px;
+  color: inherit;
+  font: inherit;
+}
+.vs-section > button > span:first-child {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 550;
+}
+.vs-tray small {
+  font-weight: 400;
+  color: var(--sub);
+  margin-left: auto;
+}
+.vs-contact {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.vs-tile {
+  background: #2b3134 center no-repeat;
+  display: grid;
+  place-items: center;
+  color: #afbbbc;
+  aspect-ratio: 1;
+  min-width: 0;
+  width: 100%;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.vs-reader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(310px, 32%);
+  height: min(76dvh, 850px);
+}
+.vs-display {
+  padding: 12px;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  background: #111416;
+}
+.vs-display .vs-tile {
+  width: min(100%, calc(76dvh - 24px));
+  max-width: 826px;
+}
+.vs-index {
+  min-height: 0;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+.vs-source,
+.vs-source a {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  color: #9ce7cf;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.vs-source a:hover {
+  text-decoration: underline;
+}
+.vs-source small {
+  margin-left: 5px;
+  color: #c0c9cb;
+}
+.vs-info h3 {
+  margin-top: 6px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.vs-sources {
+  min-height: 0;
+  overflow: auto;
+  flex: 1;
+  scrollbar-gutter: stable;
+}
+.vs-sources section {
+  padding: 4px 4px 18px;
+}
+.vs-sources strong {
+  font-size: 12px;
+  color: #bdc8cb;
+  font-weight: 500;
+}
+.vs-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 8px;
+}
+.sr-dialog14 .vs-grid button,
+.sr-dialog14 .vs-strip button:has(.vs-tile) {
+  position: relative;
+  padding: 0;
+  border: 0;
+  display: block;
+  width: 100%;
+  min-height: 0;
+}
+.sr-dialog14 .vs-grid button[aria-pressed='true'],
+.sr-dialog14 .vs-strip button[aria-pressed='true'] {
+  outline: 2px solid #9ce7cf;
+  outline-offset: 1px;
+}
+.vs-grid svg {
+  position: absolute;
+  right: 2px;
+  bottom: 3px;
+  color: #10312c;
+  background: #9ce7cf;
+  border-radius: 50%;
+  padding: 2px;
+}
+.vs-grid .vs-tile {
+  font-size: 10px;
+}
+.vs-index footer {
+  display: grid;
+  gap: 8px;
+}
+.vs-index footer small {
+  color: #bdc8cb;
+  font-size: 12px;
+}
+.vs-index footer div {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+.vs-index footer button {
+  min-height: 36px;
+  flex: 1;
+}
+.vs-index footer button:disabled {
+  opacity: 0.5;
+}
+.vs-strip {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  overflow-x: auto;
+  padding: 7px 4px;
+  margin-top: 8px;
+}
+.sr-dialog14 .vs-strip button:has(.vs-tile) {
+  flex: none;
+  width: 48px;
+}
+.sr-dialog14 .vs-strip button:first-child {
+  white-space: nowrap;
+  font-size: 12px;
+}
+.vs-compare {
+  display: contents;
+}
+.sr-dialog14 .vs-pinned {
+  margin: 15px 16px 0 0;
+  float: left;
+  width: 30%;
+}
+.vs-pinned .vs-tile {
+  max-width: min(42vh, 500px);
+  margin: auto;
+}
+.vs-pinned figcaption {
+  padding-top: 8px;
+}
+.sr-dialog14 .ss-trials:has(.vs-pinned) .ss-trial-grid figure {
+  min-width: min(268px, 68vw);
+}
+.sr-dialog14 .ss-trials:has(.vs-pinned) .ss-comment {
+  clear: both;
+  padding-top: 14px;
+}
+@media (max-width: 740px) {
+  .vs-reader {
+    display: flex;
+    flex-direction: column;
+    height: calc(100dvh - 112px);
+  }
+  .vs-display {
+    padding: 6px;
+    flex: none;
+  }
+  .vs-display .vs-tile {
+    width: min(100%, 35dvh);
+  }
+  .vs-index {
+    padding: 10px 14px;
+    gap: 8px;
+    flex: 1;
+  }
+  .vs-info h3 {
+    font-size: 12px;
+    -webkit-line-clamp: 1;
+  }
+  .vs-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .sr-dialog14 .vs-pinned {
+    margin: 12px 6px 0 0;
+    width: 40%;
+  }
+  .vs-pinned .vs-source,
+  .vs-pinned .vs-source a {
+    font-size: 10px;
+  }
+  .sr-dialog14 .ss-trials:has(.vs-pinned) .ss-trial-grid figure {
+    min-width: 100%;
+  }
+  .sr-dialog14 .ss-trials:has(.vs-pinned) .ss-trial-grid figure > .v8-frame {
+    height: 44vw;
+  }
+  .vs-strip {
+    margin-top: 4px;
+  }
+}
+
+.sr-dialog14 .vs-strip button:first-child {
+  flex: none;
+}
+.vs-unavailable {
+  margin: 8px 0;
+  color: #adbbbc;
+}
+.vs-unavailable summary {
+  cursor: pointer;
+  font-size: 12px;
+}
+.sr-dialog14 .vs-unavailable button {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.sr-dialog14 .vs-info button {
+  margin-top: 6px;
+}
+.vs-sources {
+  overscroll-behavior: contain;
+}
+.sr-dialog14 .vs-pinned .vs-source {
+  flex-wrap: wrap;
+}
+
+.vs-strip button:not(.vs-node) + .vs-node {
+  margin-left: 9px;
+}
+.vs-strip .vs-node:before {
+  content: '';
+  position: absolute;
+  top: 5px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #96e4c9;
+  box-shadow: 0 0 0 1px #223e35;
+}
+.vs-tray {
+  min-height: 25px;
+}
+.vs-pinned .vs-source {
+  overflow-wrap: anywhere;
+}
+
+.vs-section + .vs-section {
+  margin-top: 14px;
+}
+.vs-chosen,
+.vs-chosen > span {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+.vs-chosen > span {
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.vs-chosen > span > span:last-child {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.vs-note {
+  color: #9ce7cf;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.vs-loading {
+  color: var(--sub);
+  font-size: 13px;
+}
+.sg-ref-gap {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.sg-ref-gap .sg-tools {
+  flex-wrap: wrap;
+}

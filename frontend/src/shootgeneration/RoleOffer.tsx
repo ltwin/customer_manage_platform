@@ -1,5 +1,8 @@
 import { Evidence } from '../shootvisual/Evidence.tsx'
-import { visualDemo } from '../shootbinding/version.ts'
+import { OutfitOptions } from '../shootstudio/Research.tsx'
+import { referenceHint } from '../shootstudio/choices.ts'
+import { priorOutfitResearch } from './references.ts'
+import { researchStudio, visualDemo } from '../shootbinding/version.ts'
 import { useContext, useRef, useState } from 'react'
 import { ArrowUpRight, Check, PencilLine, UserRound } from 'lucide-react'
 import type { Canvas } from '../creative-canvas/editor/api.ts'
@@ -31,7 +34,8 @@ export function RoleOffer({
   const [pending, busy] = useState(false)
   const flight = useRef(false)
   const existing = matchingRole(canvas.nodes, { ...r, name: role.name, variant: role.variant ?? '' })
-  const cover = visibleImage(canvas.nodes, r.turnaround) ?? visibleImage(canvas.nodes, r.referenceIds?.[0])
+  const chosen = role.sources.map((s) => s.content_revision_id)
+  const cover = visibleImage(canvas.nodes, r.turnaround) ?? visibleImage(canvas.nodes, chosen[0])
   const small = existing || !latest || readOnly
   const adopted = {
     ...r,
@@ -81,7 +85,12 @@ export function RoleOffer({
           : '继续准备三视图。',
       '造型资料（仅供参考） ' + identity,
       role.appearance,
-      '已确认参考修订 ' + refs.join('、'),
+      researchStudio
+        ? referenceHint(refs, id ? undefined : r.selection)
+        : refs.length
+          ? '已确认参考修订 ' + refs.join('、')
+          : '',
+      researchStudio && !refs.length && !r.selection ? await priorOutfitResearch(r.turn) : '',
       '请在本轮先整理造型再推送' +
         styleNames[targetStyle(r.style)] +
         '三视图生成方案。不要直接付费，不重复已完成的研究。' +
@@ -92,7 +101,16 @@ export function RoleOffer({
       .replaceAll('@[', '＠[')
     if (current() !== session && room.current?.host.canvas.id !== canvas.id) throw Error('请返回原画布。')
     session.host.refresh()
-    session.follow(text, 'character-card', true, id && pictures[0] ? [pictures[0]] : undefined)
+    session.follow(
+      text,
+      'character-card',
+      true,
+      researchStudio && pictures.length
+        ? pictures.filter((n) => !!n)
+        : id && pictures[0]
+          ? [pictures[0]]
+          : undefined,
+    )
   }
   if (!r.name) {
     return (
@@ -137,7 +155,8 @@ export function RoleOffer({
             (r.reuse ? '已找到库中角色卡。' : r.turnaround ? '已找到可复用的设定图。' : role.appearance)}
         </p>
       )}
-      {visualDemo && <Evidence r={r} compact={!!small} />}
+      {researchStudio && r.noMatch && <p>暂无可用造型图 · {r.noMatch}</p>}
+      {visualDemo && <Evidence r={r} ids={chosen} compact={!!small} />}
       <details>
         <summary>{visualDemo ? '外貌与资料来源' : '造型依据与出处'}</summary>
         <p>{role.appearance}</p>
@@ -173,10 +192,26 @@ export function RoleOffer({
                   ? '核对三视图并建卡'
                   : r.question
                     ? '确认这套造型'
-                    : visualDemo
-                      ? '准备三视图'
-                      : '请助手准备三视图'}
+                    : researchStudio && !role.sources.length && !r.selection
+                      ? '让助手补选参考'
+                      : visualDemo
+                        ? '准备三视图'
+                        : '请助手准备三视图'}
           </button>
+          {researchStudio && !r.reuse && !r.turnaround && (
+            <OutfitOptions
+              r={r}
+              canvas={canvas}
+              ids={chosen}
+              locked={pending}
+              change={(ids) =>
+                set((prev) => ({
+                  ...prev,
+                  sources: ids.map((content_revision_id) => ({ content_revision_id })),
+                }))
+              }
+            />
+          )}
           {!r.turnaround && (
             <button disabled={pending} onClick={() => open('sheet')}>
               用已有图片

@@ -496,3 +496,40 @@
 .sg-card .sg-head small {
   display: block;
 }
+
+.sg-card .sg-mini.sg-role-inputs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+}
+.sg-role-inputs > div {
+  display: grid;
+  grid-column: 1;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding-right: 16px;
+}
+.sg-role-inputs > div > small {
+  font-size: 12px;
+  line-height: 1.55;
+  text-align: left;
+  max-width: none;
+  overflow-wrap: anywhere;
+}
+.sg-role-inputs .sg-photo {
+  width: 58px;
+  height: 64px;
+}
+.sg-card .sg-mini.sg-role-inputs button.sg-add {
+  grid-column: 2;
+  grid-row: 1;
+  width: 30px;
+  height: 30px;
+}
+.sg-card .sg-mini.sg-role-inputs button.sg-remove {
+  top: 50%;
+  transform: translateY(-50%);
+  box-shadow: none;
+}

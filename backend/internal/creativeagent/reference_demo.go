@@ -26,6 +26,7 @@ type ReferenceChoice struct {
 	Run     string `json:"run"`
 	Block   string `json:"block"`
 	Indices []int  `json:"indices"`
+	Purpose string `json:"purpose,omitempty"`
 }
 
 func (s *Service) PickReferences(ctx context.Context, scope store.AccountScope, pick ReferenceChoice) (json.RawMessage, error) {
@@ -66,7 +67,15 @@ func (s *Service) PickReferences(ctx context.Context, scope store.AccountScope, 
 	// replays its placement receipt, not the search, model or download.
 	ids := slices.Sorted(slices.Values(pick.Indices))
 	choice := fmt.Sprintf("reference/%s/%v", d.StepID, ids)
-	payload := creativecanvas.PlaceWebImagesCommandPayload{CanvasID: pick.Canvas, GroupNodeID: webImportGroupNodeID(pick.Run, choice), GroupTitle: "造型研究 · 待核", StepID: d.StepID}
+	group := referenceGroup()
+	if pick.Purpose != "" {
+		if extensionImageImport == nil || !validPurpose(pick.Purpose) {
+			return nil, creativeops.ErrValidation
+		}
+		group = studyLabels[pick.Purpose] + "参考"
+		choice += "/" + pick.Purpose
+	}
+	payload := creativecanvas.PlaceWebImagesCommandPayload{CanvasID: pick.Canvas, GroupNodeID: webImportGroupNodeID(pick.Run, choice), GroupTitle: group, StepID: d.StepID}
 	seen := map[string]bool{}
 	for _, i := range ids {
 		if i < 0 || i >= len(results.Items) {
@@ -166,7 +175,9 @@ func (s *Service) ShootResult(ctx context.Context, scope store.AccountScope, run
 		return BlockDetail{}, ErrNotFound
 	}
 	switch detail.ToolKey {
-	case "read_webpage", "search_images", "search_web", "compose_shots", "propose_character", "propose_generation", "review_generation", "edit_canvas", presentVisual:
+	case previewWebTool:
+		return s.studyForDisplay(ctx, scope, detail)
+	case selectRefsTool, "read_webpage", "search_images", "search_web", "compose_shots", "propose_character", "propose_generation", "review_generation", "edit_canvas", presentVisual:
 	default:
 		return BlockDetail{}, ErrNotFound
 	}

@@ -1,4 +1,6 @@
-import { poseStudio, version as studioVersion } from '../shootbinding/version.ts'
+import { mention, type Reference } from './research.ts'
+import { ReferenceCompare } from './Research.tsx'
+import { researchStudio, poseStudio, version as studioVersion } from '../shootbinding/version.ts'
 import { useContext, useEffect, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { shownRun, useAgentRuns } from '../creative-canvas/editor/agentRuns.ts'
@@ -40,7 +42,7 @@ type Audition = {
   markers: string[]
   options: {
     shot: number
-    options: { option: number; name: string; figures: Signal[]; warnings: string[] }[]
+    options: { option: number; name: string; figures: Signal[]; warnings: string[]; adaptation?: string }[]
   }[]
 }
 type Loaded = Audition & { doc: SceneDocument; picks?: number[]; committed?: string[] }
@@ -74,6 +76,7 @@ async function transientPreview(canvas: string, block: AgentBlock, records: Agen
 export function Auditions({ blocks, canvas, conversation, readOnly, running }: ResultProps) {
   const trials = completed(blocks, ['audition_poses'])
   const [ink, silhouette] = useState(false)
+  const [reference, compare] = useState<Reference>()
   const { ref, near } = useNearViewport<HTMLDivElement>()
   const [active, show] = useState('')
   const [ready, loaded] = useState<{ id: string; result: Loaded } | undefined>()
@@ -163,6 +166,10 @@ export function Auditions({ blocks, canvas, conversation, readOnly, running }: R
     const marker = data.committed?.[slot]
     const note = comment[noteKey]?.trim()
     const text = [
+      reference?.node &&
+      !canvas.nodes.some((n) => n.id === reference.node && n.data.content_revision_id === reference.key)
+        ? '画布参考已经换版，先确认。'
+        : mention(reference),
       '关于上次试摆的第 ' +
         current.shot +
         ' 镜（试摆 ' +
@@ -172,7 +179,9 @@ export function Auditions({ blocks, canvas, conversation, readOnly, running }: R
         (marker ? '，已选标记 ' + marker : '') +
         '）。',
       note || '请一起比较这几种动作的动机和轮廓，先不要修改场景。',
-    ].join('\n')
+    ]
+      .filter(Boolean)
+      .join('\n')
     show('')
     room.current?.brief('compose', undefined, text)
   }
@@ -185,6 +194,7 @@ export function Auditions({ blocks, canvas, conversation, readOnly, running }: R
         onClick={() => {
           select(0)
           silhouette(false)
+          compare(undefined)
           show(trials.at(-1)!.id)
         }}
       >
@@ -234,6 +244,14 @@ export function Auditions({ blocks, canvas, conversation, readOnly, running }: R
                     <small>临时比较 · 不占成片镜数</small>
                   )}
                 </div>
+                {researchStudio && (
+                  <ReferenceCompare
+                    canvas={canvas}
+                    conversation={conversation}
+                    selected={reference}
+                    onChange={compare}
+                  />
+                )}
                 <div className="ss-trial-grid">
                   {current.options.map((o, i) => {
                     const picked = data.picks?.[slot] === o.option
@@ -264,6 +282,7 @@ export function Auditions({ blocks, canvas, conversation, readOnly, running }: R
                         </figcaption>
                         <details open={!poseStudio}>
                           <summary>动作细节</summary>
+                          {researchStudio && o.adaptation && <p>{o.adaptation}</p>}
                           {o.figures.map((f, j) => (
                             <div key={j}>
                               <p>

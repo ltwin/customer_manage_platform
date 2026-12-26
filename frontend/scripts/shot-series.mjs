@@ -556,8 +556,15 @@ if (import.meta.main) {
       if (!input.preview) delete result.report.markers
       try {
         const { trialSheet } = await import('./poses/contact.mjs')
-        const guides = result.report.options.flatMap((row) => row.options.map((o) => o.guides ?? []))
+        const options = result.report.options.flatMap((row) => row.options)
+        const guides = options.map((o) => o.guides ?? [])
         const sheet = await trialSheet(scene, markers, guides)
+        for (const [i, edges] of sheet.edges.entries()) {
+          if (edges.length)
+            options[i].warnings.unshift(
+              '白模轮廓触及画幅' + edges.join('、') + '边，核对手脚和道具是否有意裁切',
+            )
+        }
         result.image = sheet.png().toString('base64')
         if (input.preview) result.ink = sheet.silhouette().toString('base64')
         result.report.contact_sheet =

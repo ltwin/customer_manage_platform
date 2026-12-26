@@ -1,5 +1,8 @@
 import { Evidence } from '../shootvisual/Evidence.tsx'
-import { visualDemo } from '../shootbinding/version.ts'
+import { OutfitOptions } from '../shootstudio/Research.tsx'
+import { priorOutfitResearch } from './references.ts'
+import { referenceHint } from '../shootstudio/choices.ts'
+import { researchStudio, visualDemo } from '../shootbinding/version.ts'
 import { useContext, useRef, useState } from 'react'
 import { ArrowUpRight, Image, Film, PencilLine, Plus, X, ArrowLeftRight } from 'lucide-react'
 import type { Canvas, CanvasNode } from '../creative-canvas/editor/api.ts'
@@ -48,6 +51,7 @@ export function GenerationCard(props: OptionsProps) {
   const editor = useDraft(c, output, locked)
   const { canvas, node, model, models, prompt, change, quote } = editor
   const ids = refIDs(prompt)
+  const needsRef = researchStudio && sheet && !ids.length
   const [edit, show] = useState<'role' | 'sheet' | 'ref'>()
   const prior = entry?.offer === offer.block ? entry.role : undefined
   const [card, setCard] = useState(() =>
@@ -123,7 +127,7 @@ export function GenerationCard(props: OptionsProps) {
       actions(async () => submitted(await submitOnce(c.id, key, entry)))
       return
     }
-    if (!model || !quote || locked || editor.syncing || editor.alert) return
+    if (needsRef || !model || !quote || locked || editor.syncing || editor.alert) return
     const target = { canvas, node, model, prompt, quote, offer, role }
     if ((node.status.latest_execution_id || quote.estimate_micros === null) && !confirmAgain) {
       confirm(true)
@@ -160,11 +164,11 @@ export function GenerationCard(props: OptionsProps) {
   const disabled =
     busy ||
     props.locked ||
-    (!waiting && (!quote || editor.syncing || !!editor.alert || editor.conflict || missing))
+    (!waiting && (!quote || editor.syncing || !!editor.alert || editor.conflict || missing || needsRef))
   return (
     <section className="sr-sheet sg-card" aria-label="模型选项">
       <div className="sg-line sg-head">
-        {ids[0] && !video && (!names || ids.length === 1) ? (
+        {ids[0] && !video && !(researchStudio && sheet) && (!names || ids.length === 1) ? (
           <Photo id={ids[0]} label="参考图" />
         ) : video ? (
           <Film size={19} />
@@ -223,8 +227,77 @@ export function GenerationCard(props: OptionsProps) {
         </>
       )}
       {missing && <p role="alert">缺少本轮造型资料，已保留生成草稿。请先重新载入。</p>}
-      {inputLabels || frames || more || ids.length > 1 ? (
-        <div className="sg-mini">
+      {researchStudio && sheet && ids.length > 0 && (
+        <div className="sg-line">
+          <strong>三视图输入 · {ids.length} 张</strong>
+          {r && (
+            <OutfitOptions
+              r={r}
+              canvas={canvas}
+              ids={ids}
+              locked={!!locked || editor.syncing}
+              change={(next) => setPrompt(withReferences(prompt, next))}
+            />
+          )}
+
+          <button
+            type="button"
+            onClick={() =>
+              room.current?.host.focus?.(
+                canvas.nodes.filter((n) => ids.includes(n.data.content_revision_id ?? '')).map((n) => n.id),
+                true,
+              )
+            }
+          >
+            定位原图 <ArrowUpRight size={13} />
+          </button>
+        </div>
+      )}
+      {needsRef && !waiting && r ? (
+        <div className="sg-ref-gap">
+          <span>三视图还没有造型参考，生成已暂停。</span>
+          <div className="sg-tools">
+            <button
+              type="button"
+              className="sr-accent"
+              disabled={locked || editor.syncing}
+              onClick={() =>
+                actions(async () => {
+                  const priorImages = r.selection ? '' : await priorOutfitResearch(r.turn)
+                  const session = room.current
+                  if (!session || session.host.canvas.id !== c.id || session.host.agentState)
+                    throw Error('请在原画布完成当前委托后再补选。')
+                  session.follow(
+                    [
+                      '请为这套造型重新准备有参考图的三视图草稿，保留原草稿，不实际生图。',
+                      [r.ip, card?.name, card?.variant].filter(Boolean).join(' · '),
+                      referenceHint([], r.selection),
+                      priorImages,
+                      '沿用原造型与画风，先检查画布原图，导入缺少的原图，按实际图片整理造型，再推送模型选项。',
+                      after === 'idea'
+                        ? '建卡后继续讨论创意。'
+                        : after === 'compose'
+                          ? '建卡后继续分镜委托。'
+                          : '',
+                    ]
+                      .filter(Boolean)
+                      .join('\n')
+                      .replaceAll('@[', '＠['),
+                    'character-card',
+                    true,
+                  )
+                })
+              }
+            >
+              让助手补选参考
+            </button>
+            <button disabled={locked} onClick={() => show('ref')}>
+              添加参考图
+            </button>
+          </div>
+        </div>
+      ) : inputLabels || frames || more || ids.length > 1 || (researchStudio && sheet && ids.length > 0) ? (
+        <div className={researchStudio && sheet ? 'sg-mini sg-role-inputs' : 'sg-mini'}>
           {ids.map((id, j) => {
             const source = canvas.nodes.find((n) => n.data.content_revision_id === id)
             const title = names?.[j] ?? r?.referenceUses?.[id] ?? '参考 ' + (j + 1)

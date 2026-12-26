@@ -68,6 +68,16 @@ export function review(scene, samples, limits = {}, studio = false) {
       if (limits.retreat_m != null && distance > limits.retreat_m && !report.warnings.includes(message))
         report.warnings.push(message)
       const edges = outside.filter((k) => /^(prop_|headwear$|crown$)/.test(k))
+      if (studio) {
+        for (const [key, name] of [
+          ['leftFoot', '左脚'],
+          ['rightFoot', '右脚'],
+          ['leftHand', '左手'],
+          ['rightHand', '右手'],
+        ]) {
+          if (outside.includes(key)) edges.push(name)
+        }
+      }
       if (edges.length)
         report.warnings.push(person.name + ' · ' + edges.join(' / ') + ' 在画面外，请确认是否有意裁切')
       const tip = points.prop_high
