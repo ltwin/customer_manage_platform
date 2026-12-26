@@ -1,9 +1,11 @@
+import {useDocumentExtension} from './documentExtension.ts'
+import {ViewGallery} from '../assets/CharacterStyles.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '../../api/transport.ts'
 import { CharacterImage } from '../assets/CharacterFields.tsx'
 import {
   characterOf,
-  characterViewLabel,
+  allViews,
   characterViewerSlides,
 } from '../assets/character.ts'
 import MediaViewer from '../viewer/MediaViewer.tsx'
@@ -39,6 +41,7 @@ export default function CharacterNodeViewer({
   onEditCharacter?: (asset: api.Asset) => void
   onClose: () => void
 }) {
+  const extension=useDocumentExtension()
   const character = characterOf(node.content)
   const revisionKey = node.content?.id ?? node.id
   const slides = characterViewerSlides(character)
@@ -93,10 +96,11 @@ export default function CharacterNodeViewer({
       !disabled &&
       node.capabilities.actions.includes('update_character'),
   )
-  const canEdit = Boolean(assetID && onEditCharacter && !disabled)
+  const canEdit = Boolean((extension?.editOnCanvas || (assetID && onEditCharacter)) && !disabled)
   const showFoot = hasUpdate || canEdit || Boolean(editError)
 
   async function handleEdit() {
+    if(extension?.editOnCanvas&&!disabled){onClose();extension.editOnCanvas(node);return}
     if (!assetID || !onEditCharacter || disabled || loadingEdit) return
     editAbortRef.current?.abort()
     const controller = new AbortController()
@@ -179,7 +183,7 @@ export default function CharacterNodeViewer({
         <>
           <div className="v-body">
             <span className="v-kind">
-              角色卡 · 共 {character.views.length} 张参考图
+              角色卡 · 共 {allViews(character).length} 张参考图
             </span>
             <h2 className="v-title">{character.name}</h2>
             {node.metadata.title && node.metadata.title !== character.name && (
@@ -206,40 +210,13 @@ export default function CharacterNodeViewer({
                 <small>别名 · {character.aliases.join('、')}</small>
               )}
             </section>
-            <section className="v-sec">
-              <header>参考图</header>
-              <div className="v-character-views">
-                {character.views.map((view, index) => {
-                  const caption = `${characterViewLabel(view.view)}${index === 0 ? ' · 封面' : ''}`
-                  return (
-                    <figure key={`${view.content_revision_id}:${index}`}>
-                      <button
-                        type="button"
-                        className="v-character-thumb"
-                        aria-label={`查看参考图：${caption}`}
-                        aria-pressed={slideIndex === index}
-                        onClick={() => setSlideState({ revisionKey, index })}
-                      >
-                        <CharacterImage
-                          id={view.content_revision_id}
-                          label={characterViewLabel(view.view)}
-                        />
-                      </button>
-                      <figcaption>
-                        {caption}
-                        {view.note && <div>{view.note}</div>}
-                      </figcaption>
-                    </figure>
-                  )
-                })}
-              </div>
-            </section>
+            <ViewGallery card={character} active={slideIndex} onSelect={index=>setSlideState({revisionKey,index})}/>
             {!!character.sources.length && (
               <section className="v-sec">
                 <header>原始素材</header>
                 <div className="v-character-views">
                   {character.sources.map((source, index) => {
-                    const slideIdx = character.views.length + index
+                    const slideIdx = allViews(character).length + index
                     return (
                       <figure key={`${source.content_revision_id}:${index}`}>
                         <button
@@ -321,7 +298,7 @@ export default function CharacterNodeViewer({
                   disabled={loadingEdit}
                   onClick={() => void handleEdit()}
                 >
-                  {loadingEdit ? '正在读取…' : '编辑角色卡'}
+                  {loadingEdit ? '正在读取…' : extension?.editOnCanvas?'编辑画布卡':'编辑角色卡'}
                 </button>
               )}
             </div>

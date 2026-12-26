@@ -1,5 +1,5 @@
 import { Controls } from '../shootbinding/Controls.tsx'
-import { bindingDemo } from '../shootbinding/version.ts'
+import { bindingDemo, productionDemo } from '../shootbinding/version.ts'
 import { useState, type ReactNode } from 'react'
 import {
   ArrowDown,
@@ -291,7 +291,7 @@ function PoseControls({
                 没有对应骨骼，请换个部位或试试镜像。
               </small>
             ) : (
-              <small>可自由观察。手调关节或道具会应用试姿，改动可撤销。</small>
+              <small>{productionDemo?'调整只影响试姿。应用以替换原稿，复制可保留两版。':'可自由观察。手调关节或道具会应用试姿，改动可撤销。'}</small>
             )}
           </>
         ) : (

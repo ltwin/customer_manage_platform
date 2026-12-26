@@ -96,10 +96,11 @@ export async function fullText(n: CanvasNode) {
     ? body(await read<Content>('/content-revisions/' + encodeURIComponent(n.content.id)))
     : textOf(n)
 }
-export async function add(
+export function prepareAdd(
   c: Canvas,
-  entries: { type: string; title: string; text?: string; source?: string }[],
+  entries: { type: string; title: string; text?: string; source?: string;upload?:string }[],
   below: boolean | 'series' = false,
+  origin?: {x:number;y:number;step:number},
 ) {
   const right = Math.max(
     65,
@@ -130,24 +131,36 @@ export async function add(
     node_id: 'cwnode_' + crypto.randomUUID(),
     type_key: entry.type,
     title: entry.title.slice(0, 56),
-    x: left + (i % 3) * 440,
-    y: y + Math.floor(i / 3) * 510,
+    x: (origin?.x ?? left) + (i % 3) * (origin?.step ?? 440),
+    y: (origin?.y ?? y) + Math.floor(i / 3) * 510,
     ...(entry.text ? { content: { kind: 'text', payload: { body: entry.text } } } : {}),
     content_revision_id: entry.source,
   }))
-  await post('/canvases/' + c.id + '/commands', {
-    type: 'batch',
-    expected_topology_revision: c.topology_revision,
-    read_set: [],
-    actions,
-  })
-  const result = await fetchCanvas(c.id)
-  return actions.map((a) => {
-    const n = result.nodes.find((n) => n.id === a.node_id)
-    if (!n) throw Error('新节点已被移除，请刷新画布')
-    return n
-  })
+  const id = crypto.randomUUID(),
+    created = new Date().toISOString()
+  const fills=entries.flatMap((entry,i)=>entry.upload?[{type:'fill_from_upload',node_id:actions[i].node_id,upload_id:entry.upload}]:[])
+  const payload = { type: 'batch', expected_topology_revision: c.topology_revision, read_set: [], actions:[...actions,...fills] }
+  let attempted = false
+  return async () => {
+    // A previous response may have been lost after a successful transaction.
+    // Look up our exact IDs first. If absent, replay the original command.
+    let result = attempted ? await fetchCanvas(c.id) : undefined
+    if (!result || !actions.every((a) => result?.nodes.some((n) => n.id === a.node_id))) {
+      attempted = true
+      await post('/canvases/' + c.id + '/commands', payload, id, created)
+      result = await fetchCanvas(c.id)
+    }
+    return actions.map((a) => {
+      const n = result.nodes.find((n) => n.id === a.node_id)
+      if (!n || nodeKind(n) !== a.type_key) throw Error('新节点已被移除，请刷新画布')
+      return n
+    })
+  }
 }
+export function add(...args: Parameters<typeof prepareAdd>) {
+  return prepareAdd(...args)()
+}
+
 export async function install(id: string, venue: string, beat: string) {
   const scene = await readScene(id)
   if (scene.revision !== '1') throw Error('预设只能放入新场景，已有改动已保留')
@@ -172,8 +185,15 @@ export async function freeze(scene: SceneDocument, id: string, mode: 'lit' | 'cl
   const file = new File([await draw(scene, id, mode)], 'frame.jpg', { type: 'image/jpeg' })
   return publish(file, name + (mode === 'lit' ? ' · 光影 v' : ' · 白模 v') + scene.revision)
 }
+export function planTitle(c: Canvas) {
+  const base = '拍摄策划 · ' + Array.from(c.project_name).slice(0, 36).join('')
+  const titles = new Set(c.nodes.filter((n) => nodeKind(n) === planType).map(titleOf))
+  let title = base
+  for (let i = 2; titles.has(title); i++) title = base + ' ' + i
+  return title
+}
 export async function makePlan(c: Canvas) {
-  const [node] = await add(c, [{ type: planType, title: '拍摄策划 · ' + c.project_name.slice(0, 36) }])
+  const [node] = await add(c, [{ type: planType, title: planTitle(c) }])
   return { node, doc: await readPlan(node.data.document_id!) }
 }
 export type Pick = { node: CanvasNode; scene?: SceneDocument; marker?: Marker }

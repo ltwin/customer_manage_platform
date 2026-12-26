@@ -8844,6 +8844,23 @@ components:
           maxItems: 4
           description: 有序的生成参考图，第一张为封面。同一修订只出现一次
           items: {$ref: '#/components/schemas/CreativeCharacterView'}
+        view_style:
+          $ref: '#/components/schemas/CreativeCharacterStyle'
+        style_groups:
+          type: array
+          maxItems: 3
+          description: 同一造型的其他画风组。普通角色引用只展开默认 views。切换画风时选定另一组中的明确图片修订。
+          items:
+            type: object
+            additionalProperties: false
+            required: [style, views]
+            properties:
+              style: {$ref: '#/components/schemas/CreativeCharacterStyle'}
+              views:
+                type: array
+                minItems: 1
+                maxItems: 4
+                items: {$ref: '#/components/schemas/CreativeCharacterView'}
         sources:
           type: array
           maxItems: 12
@@ -8861,6 +8878,10 @@ components:
         work: {type: string, minLength: 1, maxLength: 100}
         attribution: {type: string, maxLength: 2000}
         source_urls: {type: array, maxItems: 10, items: {type: string, format: uri, maxLength: 2048}}
+    CreativeCharacterStyle:
+      type: string
+      enum: [unclassified, cel, cg, realistic]
+      description: 未标记、2D 赛璐璐、半写实 CG 或写实摄影。旧卡未标记时保持原有参考顺序。
     CreativeCharacterView:
       type: object
       additionalProperties: false
@@ -8868,6 +8889,10 @@ components:
       properties:
         content_revision_id: {type: string}
         view: {type: string, enum: [front, three_quarter, side, back, face, full_body, detail, turnaround, other]}
+        provenance:
+          type: string
+          enum: [official, practical, interpretation, generated, unknown]
+          description: 由创作者逐图核对，未核实的网络候选和推演图不能标为官方资料。
         note: {type: string, maxLength: 200}
     CreativeCharacterIP:
       type: object
@@ -18908,6 +18933,27 @@ components:
         id: {type: string, pattern: '^smk_[A-Za-z0-9_-]{21}$', description: 客户端生成，场景内唯一，删除后不复用}
         name: {type: string, maxLength: 80, description: 可为空串；界面上为空时显示「分镜 N」（按列表顺序编号）}
         frame: {type: integer, minimum: 0, maximum: 100000}
+        cast_refs:
+          type: array
+          minItems: 1
+          maxItems: 16
+          description: 该镜按演员物件标记的角色卡来源。只作定位。读取和渲染时另行核对画布、卡片修订和图片权限。
+          items:
+            type: object
+            additionalProperties: false
+            required: [actor_id, node_id, revision_id]
+            properties:
+              actor_id: {type: string, pattern: '^sobj_[A-Za-z0-9_-]{21}$'}
+              node_id: {type: string, pattern: '^cwnode_[0-9a-f-]{36}$'}
+              revision_id: {type: string, pattern: '^ccrv_[0-9a-f-]{36}$'}
+        variant_of:
+          type: string
+          pattern: '^smk_[A-Za-z0-9_-]{21}$'
+          description: 同场景的原镜标记 ID。备选不增加叙事镜数。原镜被移除后保留来源以便追溯。
+        variant_kind:
+          type: string
+          enum: [camera, pose, light]
+          description: 与 variant_of 同时出现，标明试机位、试动作或试灯。
         camera_object_id:
           type: string
           description: 摄像机物件 ID。新增分镜或改绑机位时必须非空且指向修改后场景中 kind = camera 的物件；事后摄像机被删除或历史空串分镜允许原样留存不阻塞其他分镜编辑，换绑前不能导出或按分镜回看。
@@ -19366,7 +19412,7 @@ components:
     CreativeSceneBoneSocket:
       type: object
       additionalProperties: false
-      description: 挂点相对骨骼的刚性变换。point 是道具模型局部坐标，position 与 rotation 是接触点及道具朝向在骨骼空间中的偏移。pole 为手臂在人物空间的肘向。
+      description: 挂点相对骨骼的刚性变换。point 是物件局部坐标，position 与 rotation 是挂点及物件朝向在骨骼空间中的偏移。pole 为手臂在骨架空间的肘向。
       required: [bone, point, position, rotation]
       properties:
         bone:
@@ -19401,7 +19447,7 @@ components:
     CreativeSceneBoneLink:
       type: object
       additionalProperties: false
-      description: 从 frame 起生效的离散跟随关系。follow 由 driver 带动物件，fixed 由物件带动手，free 解除。targets 是贴合握点的手。placement 保留切换时物件相对其父级的姿态。
+      description: 从 frame 起生效的骨骼关系。parent 仅跟随 driver 骨骼，不占用手、无 IK 目标。follow 为原有握持跟随，fixed 由物件带动手，free 解除关系。灯光和摄像机只支持 parent 和 free。targets 是贴合握点的手。placement 保留切换时物件相对其层级父物件的姿态。
       required: [frame, mode]
       properties:
         frame:
@@ -19410,7 +19456,7 @@ components:
           maximum: 100000
         mode:
           type: string
-          enum: [follow, fixed, free]
+          enum: [parent, follow, fixed, free]
         actor_id:
           type: string
           pattern: ^sobj_[A-Za-z0-9_-]{21}$
@@ -19425,7 +19471,7 @@ components:
           $ref: '#/components/schemas/CreativeSceneTransform'
     CreativeSceneBoneLinks:
       type: array
-      description: 道具的骨骼关系轨，按帧严格递增，整体替换。空数组清除全部。随物件摆放单元撤销。
+      description: 物件的骨骼关系轨，按帧严格递增，整体替换。空数组清除全部。随物件摆放单元撤销。
       items:
         $ref: '#/components/schemas/CreativeSceneBoneLink'
     CreativeScenePose:
@@ -20125,8 +20171,11 @@ components:
           type: integer
           minimum: 0
         transform:
-          description: 同时替换该物件的局部变换；调用方据此保持世界位置，服务端照写。
+          description: 同时替换该物件的局部变换。调用方据此保持世界位置，服务端照写。
           $ref: '#/components/schemas/CreativeSceneTransform'
+        bone_links:
+          description: 改挂时与 transform 同时传入，在同一次可撤销操作中换算固定和解除关系键的父级空间。省略则保留原关系轨。
+          $ref: '#/components/schemas/CreativeSceneBoneLinks'
     CreativeSceneSetEnvironment:
       type: object
       additionalProperties: false

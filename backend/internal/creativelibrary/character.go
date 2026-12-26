@@ -312,6 +312,10 @@ type characterRevisionSave struct {
 func mergeCharacterPatch(base creativecontent.CharacterPayload, patch CharacterPatchInput) creativecontent.CharacterPayload {
 	out := base
 	out.Views = slices.Clone(base.Views)
+	out.StyleGroups = slices.Clone(base.StyleGroups)
+	for i, group := range base.StyleGroups {
+		out.StyleGroups[i].Views = slices.Clone(group.Views)
+	}
 	if base.Sources == nil {
 		out.Sources = []creativecontent.CharacterSource{}
 	} else {
@@ -457,6 +461,9 @@ func sameCharacter(a, b creativecontent.CharacterPayload) bool {
 	return a.Name == b.Name && a.Appearance == b.Appearance && a.Variant == b.Variant &&
 		a.Origin == b.Origin && a.Work == b.Work && a.Attribution == b.Attribution &&
 		sameCharacterIP(a.IP, b.IP) && slices.Equal(a.Views, b.Views) && slices.Equal(a.Sources, b.Sources) &&
+		a.ViewStyle == b.ViewStyle && slices.EqualFunc(a.StyleGroups, b.StyleGroups, func(x, y creativecontent.CharacterStyleGroup) bool {
+		return x.Style == y.Style && slices.Equal(x.Views, y.Views)
+	}) &&
 		slices.Equal(a.Aliases, b.Aliases) && slices.Equal(a.SourceURLs, b.SourceURLs)
 }
 

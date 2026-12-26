@@ -1,5 +1,7 @@
 import { watchPainting, paintProgressText, type PaintProgress } from '../../creative-image/host/paintProgress.ts'
 import { SharedBrushCard } from './SharedBrushCard.tsx'
+import {messagePreview} from './messagePreview.ts'
+import { useDocumentExtension } from './documentExtension.ts'
 import { ImagePlanCard, ImageRunLink, type ImageRunControl } from './AgentImage.tsx'
 import { memo, useContext, useEffect, useState, type ReactNode } from 'react'
 import {
@@ -52,7 +54,7 @@ import {
 import { messageParts, type MessagePart } from './agentOutgoing.ts'
 import { tokenLabel } from './agentContext.ts'
 import { AgentReference } from './AgentReference.tsx'
-import { selectionLabel } from './agentScene.ts'
+import { sceneWriteTools, selectionLabel } from './agentScene.ts'
 import { MediaFigure } from './MediaView.tsx'
 import { isMediaKind } from './media.ts'
 
@@ -533,10 +535,20 @@ export function UserMessage({
   parts: MessagePart[]
   sending?: boolean
 }) {
+  const compact=useDocumentExtension()?.compactActivity
+  const summary = compact ? messagePreview(parts) : undefined
   // 选中的物体单独一行，挂在气泡上方。
   const scenes = parts.filter(
     (part): part is Extract<MessagePart, { kind: 'scene' }> =>
       part.kind === 'scene',
+  )
+  const original = parts.map((part, index) =>
+        part.kind==='scene'?null:part.kind==='command'?(
+          <span key={index}>
+            <span className="cc-agent-command">/{part.command}</span>
+            {part.text && ` ${part.text}`}
+          </span>
+        ):part.kind==='text'?<span key={index}>{part.text}</span>:<AgentReference key={index} part={part}/>
   )
   return (
     <>
@@ -552,18 +564,7 @@ export function UserMessage({
         )
       })}
       <div className="cc-agent-user" aria-busy={sending || undefined}>
-        {parts.map((part, index) =>
-          part.kind === 'scene' ? null : part.kind === 'command' ? (
-            <span key={index}>
-              <span className="cc-agent-command">/{part.command}</span>
-              {part.text && ` ${part.text}`}
-            </span>
-          ) : part.kind === 'text' ? (
-            <span key={index}>{part.text}</span>
-          ) : (
-            <AgentReference key={index} part={part} />
-          ),
-        )}
+        {summary?<details className="cc-brief-message"><summary><span>{summary}</span><small>完整消息</small></summary><div>{original}</div></details>:original}
         {sending && <span className="sr-only">发送中</span>}
       </div>
     </>
@@ -574,15 +575,18 @@ function Segment({
   id,
   blocks,
   settled,
+  compact,
 }: {
+  compact?: boolean
   id: string
   blocks: AgentBlock[]
   settled: boolean
 }) {
   // The segment is named after its first block; its own choice needs its own key.
   const key = `segment:${id}`
-  const open = segmentOpen(useOpen(key), settled &&
-    !blocks.some((block) => blockTask(block)?.mode === 'background' || blockTask(block)?.state === 'running'))
+  const busy = blocks.some((block) => blockTask(block)?.mode === 'background' || blockTask(block)?.state === 'running')
+  const fold = compact && !busy
+  const open = segmentOpen(useOpen(key), !!fold || settled && !busy)
   const characterBlocks = blocks.filter(
     (block) =>
       block.type === 'tool' &&
@@ -590,7 +594,7 @@ function Segment({
       isCharacterToolKey(text(block.payload.tool_key)),
   )
   const rows = blocks.map((block) => <BlockView key={block.id} block={block} />)
-  if (!settled) return <div data-segment={id}>{rows}</div>
+  if (!settled && !fold) return <div data-segment={id}>{rows}</div>
   return (
     <div data-segment={id}>
       <button
@@ -599,7 +603,7 @@ function Segment({
         onClick={() => setOpen(key, !open)}
       >
         <Chevron open={open} />
-        {segmentSummary(blocks)}
+        {fold && !settled ? '查看进度 · ' + blocks.filter(b=>b.type==='tool').length+' 次操作' : segmentSummary(blocks)}
       </button>
       {open ? (
         <div className="cc-agent-fold-body">{rows}</div>
@@ -613,26 +617,37 @@ function Segment({
 }
 
 // The blocks of one run, in the order they happened.
-export function RunTurn({ runID, imageRunControl }: { runID: string; imageRunControl?: ImageRunControl }) {
+export function RunTurn({ runID, imageRunControl, request, latest }: { latest?: boolean; runID: string; imageRunControl?: ImageRunControl; request?: components['schemas']['CreativeAgentMessageBlock'][] }) {
+  const { Results, compactActivity, replyDetails, ReplyIssue } = useDocumentExtension() ?? {}
   const { account, taskReadOnly, canvas, chooseTrial } = useContext(AgentTurnContext)
   const view = useAgentRuns((state) => shownRun(state, runID))
   if (!view) return <TurnLoading />
   const items = layout(view.blocks)
+  const details = !view.outdated && view.run.state === 'succeeded' ? replyDetails?.(view.blocks) : undefined
   const finished = isFinished(view.run)
   const imageWrites = imageRunControl ? view.blocks.filter(b => imageWriteBlock(b, imageRunControl)) : []
   const { run } = view
+  const wrote=compactActivity && view.blocks.some(b=>b.type==='tool'&&b.state==='succeeded'&&sceneWriteTools.has(String(b.payload.tool_key)))
   return (
     <div className="cc-agent-turn" data-run={runID} data-state={run.state}>
       {run.trigger_kind === 'background_tool' &&
         <p className="cc-agent-automatic">助手自动继续</p>}
       {items.map((item, index) =>
         item.kind === 'block' ? (
-          <BlockView key={item.block.id} block={item.block} />
+          details && item.block.type === 'text' ? (
+            <details key={item.block.id} className="cc-turn-history">
+              <summary>{details}</summary>
+              <BlockView block={item.block} />
+            </details>
+          ) : (
+            <BlockView key={item.block.id} block={item.block} />
+          )
         ) : (
           <Segment
             key={item.id}
             id={item.id}
             blocks={item.blocks}
+            compact={compactActivity}
             settled={finished || index < items.length - 1}
           />
         ),
@@ -671,12 +686,42 @@ export function RunTurn({ runID, imageRunControl }: { runID: string; imageRunCon
       {imageRunControl && imageWrites.length > 0 &&
         <ImageRunLink runID={runID} active={imageWrites.some(b => b.state === 'running' || blockTask(b)?.state === 'running')}
           onRun={imageRunControl.onRun} />}
-      {finished && <SceneRunChanges runID={runID} blocks={view.blocks} />}
+      {!view.outdated && Results && canvas && (
+        <Results
+          latest={latest}
+          succeeded={run.state === 'succeeded'}
+          conversation={run.conversation_id}
+          blocks={view.blocks}
+          canvas={canvas}
+          readOnly={!!taskReadOnly}
+          running={!finished}
+          request={request}
+          sentAt={run.created_at}
+        />
+      )}
+      {finished && (Results && view.blocks.some(b=>b.type==='tool'&&b.state==='succeeded'&&sceneWriteTools.has(String(b.payload.tool_key)))
+        ? <details className="cc-turn-history"><summary>场景改动与撤销</summary><SceneRunChanges runID={runID} blocks={view.blocks}/></details>
+        : <SceneRunChanges runID={runID} blocks={view.blocks}/> )}
       {finished && run.state !== 'succeeded' && (
         <p className="cc-agent-note">
-          {run.state === 'cancelled'
-            ? '已停止'
-            : runFailure(run.error_code) || '本次执行未能完成'}
+          {run.state === 'cancelled' ? (
+            wrote ? '已停止 · 已写入的版本仍可回看' : '已停止'
+          ) : (
+            <>
+              {wrote && '场景改动已保留。'}
+              {ReplyIssue && canvas && (
+                run.error_code === 'creative_model_providers_exhausted' ||
+                (replyDetails && (
+                  run.error_code === 'creative_run_failed' ||
+                  run.error_code === 'creative_model_empty_result'
+                ))
+              ) ? (
+                <ReplyIssue canvas={canvas.id} run={runID} code={run.error_code} latest={latest && !taskReadOnly} />
+              ) : wrote && run.error_code === 'creative_llm_budget_exceeded'
+                ? '这轮后续回复超出当时可用的模型额度。'
+                : runFailure(run.error_code) || '本次执行未能完成'}
+            </>
+          )}
         </p>
       )}
     </div>

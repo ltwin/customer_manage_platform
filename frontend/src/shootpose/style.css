@@ -1195,11 +1195,15 @@
 .pr-link:hover {
   background: var(--s3);
 }
+.pr-proof-camera {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  margin: 6px 0 2px;
+  font-weight: 500;
+}
 .cc-workspace .pr-collect span {
   white-space: nowrap;
-}
-.cc-workspace .cc-scene-topbar .pr-collect {
-  padding: 0 9px;
 }
 @media (min-width: 1650px) {
   .pr {

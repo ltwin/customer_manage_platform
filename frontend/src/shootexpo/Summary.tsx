@@ -7,11 +7,13 @@ export function Summary({
   board,
   update,
   ask,
+  handoff,
 }: {
   doc: Doc
   board: Board
   update: (patch: Partial<Plan>) => void
   ask: () => void
+  handoff?: boolean
 }) {
   const plan = doc.plan
   const needs = new Map<string, string[]>()
@@ -29,12 +31,14 @@ export function Summary({
       <div className="sp-paper">
         <div className="sp-title">
           <div>
-            <small>漫展场照　/　{plan.shots.length} 镜</small>
+            <small>
+              {board.category || '拍摄策划'}　/　{plan.shots.length} 镜
+            </small>
             <h1>{doc.title}</h1>
           </div>
           <button className="v8-border" onClick={ask}>
             <Sparkles size={15} />
-            请助手整理清单
+            {handoff ? '请助手整理策划' : '请助手整理清单'}
           </button>
         </div>
         <div className="ex-summary">
@@ -65,7 +69,7 @@ export function Summary({
             <Checklist board={board} plan={plan} update={update} />
             {needs.size > 0 && (
               <article>
-                <h3>逐镜补拍</h3>
+                <h3>额外素材</h3>
                 {Array.from(needs, ([line, ids]) => (
                   <div className="sp-need" key={line}>
                     <small>{ids.join(' · ')}</small>

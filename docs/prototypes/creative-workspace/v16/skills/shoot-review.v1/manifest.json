@@ -1,0 +1,16 @@
+{
+  "manifest_schema_version": 2,
+  "display_name": "摄影分镜评审",
+  "required_tools": [
+    "read_canvas@1",
+    "read_scene@1",
+    "inspect_grip@1",
+    "render_view@1",
+    "push_suggestions@1",
+    "read_shot@1"
+  ],
+  "required_model_capabilities": [
+    "tool_calling"
+  ],
+  "output_guidance": "给摄影师简短中文建议，交代实做结果与待确认项。只按授权范围写入，保留人手修改。"
+}

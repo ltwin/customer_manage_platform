@@ -29,8 +29,8 @@ export function withLook(v: Version, l: Look): Version {
   if (!v.focusShot || !v.shots?.some((s) => s.id === v.focusShot)) return { ...v, ...data }
   return { ...v, shots: v.shots.map((s) => (s.id === v.focusShot ? { ...s, ...data } : s)) }
 }
-export function appendShot(v: Version, id: string): Version {
-  const shots = [...(v.shots ?? []), { ...lookOf(shownLook(v)), id }]
+export function appendShot(v: Version, id: string, candidate: Look = shownLook(v)): Version {
+  const shots = [...(v.shots ?? []), { ...lookOf(candidate), id }]
   return { ...v, shots, focusShot: v.focusShot ? id : undefined }
 }
 export function editStrip(v: Version, op: 'earlier' | 'later' | 'remove'): Version {

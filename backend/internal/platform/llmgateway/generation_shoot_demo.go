@@ -12,6 +12,14 @@ import (
 // https://docs.aicodewith.ai/zh/docs/models/gpt-image-2
 func EnableShootDemoImages() {
 	shootDemoReference = inlineShootImage
+	shootDemoInlineModel = ShootInlineImageSupported
+}
+
+// Only transports documented for local data URIs are enabled. No public
+// upload or change to the signed-reference path in ordinary deployments.
+// https://docs.aicodewith.ai/zh/docs/models/gpt-image-2-5-sunburst
+func ShootInlineImageSupported(model string) bool {
+	return model == "gpt-image-2" || model == "gpt-image-2.5-sunburst"
 }
 
 func inlineShootImage(ctx context.Context, opener GenerationReferenceOpener, ref GenerationReference) (string, error) {

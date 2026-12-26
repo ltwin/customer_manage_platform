@@ -1,0 +1,141 @@
+.sd-light {
+  display: grid;
+  grid-template-columns: minmax(225px, 34%) minmax(0, 1fr);
+  gap: 18px;
+  align-items: center;
+  background: color-mix(in srgb, currentColor 3%, transparent);
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin: 10px 0 0;
+  font-variant-numeric: tabular-nums;
+  break-inside: avoid;
+}
+.sd-diagram svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  font: 11px var(--font-body, system-ui);
+  fill: #dcebe5;
+}
+.sd-diagram .sd-mint {
+  fill: #a7f3d8;
+}
+.sd-diagram .sd-warm {
+  fill: #ffd390;
+  font-weight: 650;
+}
+.sd-spec {
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.sd-spec b {
+  color: var(--fg);
+  font-weight: 620;
+}
+.sd-spec small,
+.v8-editor .sd-spec small {
+  display: block;
+  font-size: 11px;
+  line-height: 1.5;
+  opacity: 0.9;
+}
+.sd-lamp {
+  margin: 6px 0;
+  border-top: 1px solid var(--line);
+  padding: 5px 0 0;
+}
+.sd-lamp[data-current='true'] strong {
+  color: var(--accent, #328773);
+}
+.sd-light .sd-lamp i {
+  display: inline-block;
+  vertical-align: -1px;
+  box-sizing: border-box;
+  width: 11px;
+  height: 11px;
+  border: 1px solid #969d98;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+.sd-light.compact {
+  grid-template-columns: minmax(115px, 35%) 1fr;
+  padding: 9px;
+  gap: 10px;
+}
+.sd-light.compact .sd-spec {
+  font-size: 12px;
+}
+.sd-view-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 2px;
+}
+.sd-view-switch button,
+.ex .sd-view-switch button,
+.v8-editor .sd-view-switch button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  border: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  background: transparent;
+  padding: 4px 9px;
+  white-space: nowrap;
+  border-radius: 6px;
+}
+.sd-view-switch button[aria-pressed='true'],
+.ex .sd-view-switch button[aria-pressed='true'],
+.v8-editor .sd-view-switch button[aria-pressed='true'] {
+  color: var(--fg);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-weight: 600;
+}
+@media (max-width: 750px) {
+  .sd-light,
+  .sd-light.compact {
+    grid-template-columns: 1fr;
+    padding: 10px;
+    gap: 10px;
+  }
+  .sd-diagram {
+    max-width: 340px;
+    width: 100%;
+    margin: auto;
+  }
+}
+@media print {
+  .sd-diagram {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .sd-light {
+    break-inside: avoid;
+  }
+}
+
+.sd-meter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 12px;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.sd-meter svg {
+  color: var(--accent, #318574);
+  width: 96px;
+  height: 24px;
+  border-bottom: 1px solid currentColor;
+}
+.sd-meter strong {
+  font-weight: 550;
+  color: light-dark(#9d5318, #ffc07e);
+}

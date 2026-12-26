@@ -10,14 +10,15 @@ description: 在 3D 分镜中检查或调整骨骼跟随、固定接触、双手
 ## 找到目标
 
 1. 用 read_canvas 和 read_scene 确认原文档、来源修订、分镜标记和帧。使用指定的帧号，不要按镜头序号猜。多人物、多件相似物件或同一帧有多个共享机位，歧义会影响写入范围时先核实。显式指定旧稿时遇到新修订，先说明手改差异。
-2. 读取人物和物件的真实 ID。组合武器选整件的根物件。用 inspect_grip 传 document_id、object_id、frame。active 给出当前关系，anchors 是物件局部挂点，resolved 是本帧物件在父级的变换，contacts 给出目标世界位置和挂点间距。普通 read_scene 的位置尚未经过握持求解。外部人物骨架交由创作者在 3D 的骨骼绑定面板操作。
+2. 读取人物和物件的真实 ID。组合武器选整件的根物件。用 inspect_grip 传 document_id、object_id、frame。active 给出当前关系，anchors 是物件局部挂点，resolved 是本帧物件在父级的变换，contacts 给出目标世界位置和挂点间距。普通 read_scene 的位置尚未经过握持求解。外部骨架交由创作者在 3D 的「物件属性 → 关系」中操作。
 3. 关注剑刃朝向、手背是否反折、重心、肘外展、与眼睛和轮廓的相对位置。握点间距小只表示两个挂点重合，请从机位和侧面核实掌心、手指、穿模、护手和刃面。保持位置绑定可以保留较大偏移，不能由残差推断真实手握住了剑。数字道具与现场是否备有实物分别确认。
 
 ## 操作
 
 每次 set_grip 只传一个 op，带 document_id、object_id、frame 和最近一次检查得到的 based_on_revision。操作后重新 inspect_grip。不得覆盖核实后发生的人为改动，不能把单镜诉求扩大到整组。局部坐标单位是米，角度用度。不要将物件原点、剑尖和主握点混用。
 
-- attach 传 actor_id、bone 和可选 point。已摆好的道具省略 snap 以保持构图。snap 为 true 时把挂点对齐目标骨骼，内置素体的 leftHand、rightHand 使用掌心。腰间、背部或头饰按躯干实际朝向选挂点。自建模型可传 grip_axis 指定局部柄轴 x、y、z、-x、-y、-z，默认 y。单手移到握持位置后，可通过 turn 转腕或 roll 调整物件转面，degrees 为有符号角度。
+- parent 只让物件跟随骨骼，传 actor_id、bone，point 默认为物件原点。保留当前构图时省略 snap。只有明确需要将挂点和朝向对齐骨骼原点时才设为 true。腕饰、发饰、腰挂、灯光和摄像机可使用此关系。多件物品可以跟随同一骨骼，无需占用手部。原有握持关系仍应继续使用握持操作。若要改为普通跟随，先说明会移除该物件的手部约束。检查普通跟随只核对偏移和画面，不以掌心距离为准。
+- attach 传 actor_id、bone 和可选 point。已摆好的道具省略 snap 以保持构图。snap 为 true 时把挂点对齐目标骨骼，内置素体的 leftHand、rightHand 使用掌心。腰间、背部或头饰优先用 parent，按躯干实际朝向选挂点。自建模型可传 grip_axis 指定局部柄轴 x、y、z、-x、-y、-z，默认 y。单手移到握持位置后，可通过 turn 转腕或 roll 调整物件转面，degrees 为有符号角度。
 - support 传副握点 point。先看握柄上下沿与缩放，再决定两掌间距和肘弯，避免掌心重叠。slide 改副握点，elbow 用 degrees 微调副手肘向。dropSupport 松开副手。手臂不够长时将误差说明给创作者，不要强行拉长手臂或连续盲试。
 - transfer 让另一手接管。双手均接触时交换主副手，单手时需另一侧够得到。release 让道具留在原处。固定剑尖等动作先 fixed，再用 move 指定 axis 0、1、2 及 metres 小幅移动道具。unpin 恢复由手带动。contact 传 actor_id、bone、point，可设 position_only，适合固定道具或平面接触。
 - 动作切换从指定帧生效。改动后复核目标和相邻分镜，留意创作者希望延续或有意断开的动作。若需要新构图、灯光、现场清单或其他成果，先取得对应委托。对创作者简短描述这一镜能看到的差异与还需人工检查的地方。

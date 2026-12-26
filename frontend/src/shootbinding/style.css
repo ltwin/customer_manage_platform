@@ -131,8 +131,7 @@
   gap: 10px;
   color: var(--gr-sub);
 }
-.gr-current img,
-.gr-native-img {
+.gr-current img {
   width: 46px;
   height: 46px;
   border-radius: 5px;
@@ -302,151 +301,6 @@
   }
 }
 
-.gr-native {
-  position: fixed;
-  z-index: 104;
-  right: 14px;
-  top: 57px;
-  width: min(305px, calc(100vw - 28px));
-  max-height: calc(100dvh - 116px);
-  box-sizing: border-box;
-  border-radius: 12px;
-  border: 1px solid #4b5358;
-  padding: 14px;
-  background: #212628;
-  box-shadow: 0 12px 42px #0006;
-  overflow: auto;
-  scrollbar-width: thin;
-  color-scheme: dark;
-}
-.gr-native svg {
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
-}
-.gr-native small {
-  color: var(--gr-sub);
-  margin-left: auto;
-  font-size: 12px;
-}
-.gr-native h3,
-.gr-native label:not(.gr-range),
-.gr-native nav,
-.gr-select {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 450;
-  margin: 0;
-}
-.gr-native h3 {
-  font-size: 14px;
-  font-weight: 550;
-}
-.gr-native fieldset {
-  padding: 0;
-  border: 0;
-  min-inline-size: 0;
-  margin: 0;
-}
-.gr-native label:not(.gr-range) {
-  font-size: 12px;
-  color: var(--gr-sub);
-  white-space: nowrap;
-  margin: 8px 0;
-}
-.gr-native button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  cursor: pointer;
-  background: transparent;
-  border: 1px solid transparent;
-  color: inherit;
-  min-height: 27px;
-  border-radius: 6px;
-  font-family: inherit;
-  font-size: 12px;
-}
-.gr-native button:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-.gr-native nav {
-  gap: 4px;
-  overflow: auto;
-  padding: 5px 0;
-  scrollbar-width: thin;
-}
-.gr-native nav button {
-  border-color: var(--gr-stroke);
-  min-width: 38px;
-}
-.gr-native nav button[aria-pressed='true'] {
-  background: var(--gr-on);
-  color: var(--gr-hi);
-}
-.gr-native label .cc-darkroom-select,
-.gr-select label {
-  flex: 1;
-  min-width: 0;
-}
-.gr-native .gr-desc {
-  margin-top: 14px;
-  font-weight: 500;
-}
-.gr-native .gr-nudge {
-  margin-top: 10px;
-}
-.gr-native .gr-actions button {
-  padding: 4px;
-}
-.gr-native details {
-  margin: 13px 0 7px;
-  border-top: 1px solid var(--gr-stroke);
-  padding-top: 10px;
-}
-.gr-native summary {
-  cursor: pointer;
-  font-size: 13px;
-}
-.gr-native .gr-check {
-  gap: 4px;
-  margin-bottom: 2px;
-}
-.gr-native .gr-check input {
-  accent-color: var(--gr-hi);
-}
-.gr-native .gr-xyz {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-}
-.gr-native .gr-xyz label {
-  flex-direction: column;
-  align-items: start;
-  gap: 3px;
-}
-.gr-xyz input {
-  border: 1px solid var(--gr-stroke);
-  background: var(--gr-card);
-  min-width: 0;
-  border-radius: 5px;
-  width: 100%;
-  box-sizing: border-box;
-  padding: 5px;
-  color: var(--gr-ink);
-}
-.gr-entry[aria-pressed='true'] {
-  color: #9ae4c3;
-}
-@media (max-width: 1000px) {
-  .gr-entry span {
-    display: none;
-  }
-}
-
 .gr-strip,
 .gr-rail,
 .gr-strip .gr-invite,
@@ -584,37 +438,6 @@
   }
 }
 
-.gr-native .gr-head {
-  cursor: move;
-  touch-action: none;
-  user-select: none;
-}
-.gr-native .gr-head h3,
-body:has(.gr-entry) .cc-scene-topbar-title h2 {
-  color: #edeeee;
-}
-.gr-native .gr-head h3 svg {
-  color: #a5b8b6;
-}
-.gr-native .gr-pending {
-  margin: 8px 0;
-  padding: 9px 12px;
-  background: #43382b;
-  border: 1px solid #736144;
-  color: #ffd6a6;
-  font-size: 12px;
-  border-radius: 7px;
-}
-.gr-native .gr-pending button {
-  display: flex;
-  padding: 4px 7px;
-  margin-top: 5px;
-  background: #65513c;
-}
-.gr-native fieldset:disabled button,
-.gr-native fieldset:disabled input {
-  opacity: 0.55;
-}
 .gr-desk .pr-toast[role='status'] {
   margin: 0;
   bottom: auto;
@@ -622,12 +445,4 @@ body:has(.gr-entry) .cc-scene-topbar-title h2 {
   left: 50%;
   max-width: min(80vw, 480px);
   font-size: 12px;
-}
-
-.gr-native label button.cc-darkroom-select {
-  justify-content: space-between;
-  background: var(--gr-card);
-  padding: 5px 7px;
-  border: 1px solid var(--gr-stroke);
-  color: var(--gr-ink);
 }

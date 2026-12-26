@@ -1,20 +1,37 @@
 import { useEffect, useState } from 'react'
 import type { SceneDocument } from '../creative-scene/api.ts'
-import { draw } from './draw.ts'
+import { studioDemo } from '../shootbinding/version.ts'
+import { lightStatus } from '../shootstudio/light.ts'
+import { drawing } from './draw.ts'
 import { atMarker } from './data.ts'
 
-export function Preview({ doc, id, lit = false }: { doc?: SceneDocument; id: string; lit?: boolean }) {
-  const [result, set] = useState<{ key: string; url?: string; error?: string }>()
-  const key = [doc?.id, doc?.revision, id, lit].join('/')
+export function Preview({
+  doc,
+  id,
+  lit = false,
+  variant = '',
+}: {
+  doc?: SceneDocument
+  id: string
+  lit?: boolean
+  variant?: string
+}) {
+  const [result, set] = useState<{
+    key: string
+    url?: string
+    error?: string
+    gi?: ReturnType<typeof lightStatus>
+  }>()
+  const key = [doc?.id, doc?.revision, id, lit, variant].join('/')
   useEffect(() => {
     if (!doc || !id || !atMarker(doc, id)) return
     let alive = true,
       url = ''
-    draw(doc, id, lit ? 'lit' : 'clay')
-      .then((blob) => {
+    drawing(doc, id, lit ? 'lit' : 'clay', variant)
+      .then(({ image: blob, renderCapability }) => {
         if (alive) {
           url = URL.createObjectURL(blob)
-          set({ key, url })
+          set({ key, url, gi: studioDemo && lit ? lightStatus(renderCapability) : undefined })
         }
       })
       .catch((e) => {
@@ -24,7 +41,7 @@ export function Preview({ doc, id, lit = false }: { doc?: SceneDocument; id: str
       alive = false
       if (url) URL.revokeObjectURL(url)
     }
-  }, [doc, id, lit, key])
+  }, [doc, id, lit, key, variant])
   const current = result?.key === key ? result : undefined
   return (
     <div className="v8-frame">
@@ -32,8 +49,21 @@ export function Preview({ doc, id, lit = false }: { doc?: SceneDocument; id: str
         <img src={current.url} alt={atMarker(doc, id)?.m.name || '分镜白模'} draggable={false} />
       ) : (
         <span>
-          {!id ? '待构图' : current?.error || (doc && !atMarker(doc, id) ? '机位不可用' : '正在取景…')}
+          {!id
+            ? '待构图'
+            : current?.error ||
+              (doc && !atMarker(doc, id) ? '机位不可用' : studioDemo && lit ? '正在计算光影…' : '正在取景…')}
         </span>
+      )}
+      {current?.gi && (
+        <small
+          className="ss-light-status"
+          data-trace={current.gi.state ?? 'unknown'}
+          data-ready={current.gi.full}
+          title={current.gi.detail}
+        >
+          {current.gi.label}
+        </small>
       )}
     </div>
   )

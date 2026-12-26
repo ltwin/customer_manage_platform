@@ -1,0 +1,22 @@
+{
+  "manifest_schema_version": 2,
+  "display_name": "Cosplay 拍摄协作",
+  "required_tools": [
+    "search_skills@1",
+    "load_skill@2",
+    "read_canvas@1",
+    "propose_character@1",
+    "compose_shots@1",
+    "push_suggestions@1",
+    "audition_poses@1",
+    "read_asset@1",
+    "render_view@1",
+    "read_shot@1",
+    "propose_generation@1",
+    "read_skill_resource@2"
+  ],
+  "required_model_capabilities": [
+    "tool_calling"
+  ],
+  "output_guidance": "按本轮意图选用方法，按实际镜数整理，不替创作者确认入库、替换或付费。"
+}

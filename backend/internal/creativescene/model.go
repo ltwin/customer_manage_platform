@@ -74,10 +74,21 @@ type FrameRange struct {
 // Marker is a shot: a frame the scene is evaluated at and the camera it is
 // shot through. A camera deleted since leaves the marker unbound.
 type Marker struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	Frame          int    `json:"frame"`
-	CameraObjectID string `json:"camera_object_id"`
+	CastRefs       []CastReference `json:"cast_refs,omitempty"`
+	ID             string          `json:"id"`
+	Name           string          `json:"name"`
+	Frame          int             `json:"frame"`
+	CameraObjectID string          `json:"camera_object_id"`
+	VariantOf      string          `json:"variant_of,omitempty"`
+	VariantKind    string          `json:"variant_kind,omitempty"`
+}
+
+// CastReference records the version used to design a performance. It never
+// grants access to the referenced canvas, character, or image.
+type CastReference struct {
+	ActorID    string `json:"actor_id"`
+	NodeID     string `json:"node_id"`
+	RevisionID string `json:"revision_id"`
 }
 
 // Channel is one keyed property's keyframes, by strictly increasing frame.

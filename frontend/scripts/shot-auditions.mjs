@@ -1,0 +1,125 @@
+// A rehearsal and its eventual write run through the same native solver.
+// The only authority a pick carries is an ordinal in the recorded study.
+import { check } from './shot-performance.mjs'
+
+export function trialRows(design) {
+  check(
+    !design.from &&
+      !design.layout_only &&
+      Array.isArray(design.shots) &&
+      design.shots.length > 0 &&
+      design.shots.length <= 8,
+    '试摆适用于同一布景首次制作的 1–8 镜。已有角色请用原分镜做备选。',
+  )
+  return design.shots.map(({ alternatives = [], ...shot }) => {
+    check(Array.isArray(alternatives), 'alternatives 需要数组')
+    // Some designs describe both complete candidates in alternatives and
+    // put only the shared camera/intent on the parent. Treat the first as primary.
+    if (shot.actors === undefined && alternatives.length) {
+      const [first, ...others] = alternatives
+      check(first && !first.camera && !first.light && !first.place, '所有试摆候选需沿用本镜机位、场地和灯')
+      shot = {
+        ...shot,
+        actors: first.actors,
+        name: first.name || shot.name,
+        intent: first.intent || shot.intent,
+        adaptation: first.adaptation || shot.adaptation,
+      }
+      alternatives = others
+    }
+    check(Array.isArray(shot.actors), '每镜需要给主方案 actors，备选的 actors 也要完整')
+    check(alternatives.length <= 3, '每镜最多允许三项 alternatives')
+    return [
+      shot,
+      ...alternatives.map((a) => {
+        check(
+          a && Array.isArray(a.actors) && a.actors.length === shot.actors.length,
+          '备选需要相同人数的完整 actors',
+        )
+        check(
+          a.actors.every((x, i) => x.id === shot.actors[i].id),
+          '备选沿用同一组角色及顺序',
+        )
+        check(!a.camera && !a.light && !a.place, '比较动作时固定相机、场地和灯')
+        return {
+          ...shot,
+          actors: a.actors,
+          name: a.name || shot.name,
+          intent: a.intent || shot.intent,
+          adaptation: a.adaptation || shot.adaptation,
+        }
+      }),
+    ]
+  })
+}
+export function selectedTakes(design, picks) {
+  const groups = trialRows(design)
+  check(Array.isArray(picks) && picks.length === groups.length, 'picks 按镜数各填一项，从 1 开始')
+  const shots = groups.map((group, i) => {
+    const n = picks[i]
+    check(
+      Number.isInteger(n) && n >= 1 && n <= group.length,
+      '第 ' + (i + 1) + ' 镜没有这个选项，按试摆结果从 1 选择',
+    )
+    return group[n - 1]
+  })
+  return { ...design, shots }
+}
+
+export function rehearse(input, compose) {
+  const groups = trialRows(input.design)
+  const list = groups.flat()
+  check(list.length <= 20, '候选总数最多 20 个')
+  const { operations, report } = compose({
+    ...input,
+    studio: true,
+    audition: true,
+    replay: !!input.preview,
+    design: { ...input.design, shots: list },
+  })
+  let index = 0
+  const options = groups.map((group, slot) => {
+    const variants = group.map((d, i) => {
+      const r = report.shots[index++]
+      const figures = r.actors.map((a) => {
+        const v = a.performance
+        return {
+          id: a.cast_id,
+          base: a.study?.base,
+          near_neutral: v?.near_neutral,
+          hip_left_pct: v?.hip_toward_left_pct,
+          span_cm: v?.stance_cm,
+          hip_shift: v?.hip_shift_pct,
+          shoulder_hip_deg: v?.axis_gap_deg,
+          knees: v?.knees_deg,
+          elbow_gap: v?.elbow_gap_pct,
+          ...(i ? { difference: v?.change } : {}),
+          ...(a.prop ? { contact_mm: a.prop.estimated_palm_gap_mm } : {}),
+        }
+      })
+      const still = r.actors.filter((a) => a.performance?.near_neutral && !a.study?.keep_reason)
+      const result = { option: i + 1, name: d.name, figures, warnings: r.warnings.slice(0, 5) }
+      if (still.length)
+        result.check = '接近自然站立。若有静态意图，重新试摆时给本人 keep_reason，否则另选或按动作动机调整。'
+      return result
+    })
+    const row = { shot: slot + 1, options: variants }
+    if (variants.every((v) => v.check)) {
+      row.revisit =
+        '这镜的候选都有未说明的静立，请先调整设计再试摆。尝试 balance.left、right 改变落脚点，left_pct 移髋、bend 屈膝，再按动机处理肩胯与空手。'
+    }
+    return row
+  })
+  return {
+    operations,
+    report: {
+      study: input.study,
+      revision: input.revision,
+      options,
+      ...(input.preview ? { markers: report.shots.map((x) => x.marker.id) } : {}),
+      next: options.some((o) => o.revisit)
+        ? '未写场景。先看 revisit，调整相应镜头后再试摆。若仍不满意，交还创作者选择，避免连续重试。'
+        : '未写场景。根据动机和读数取舍，调用 compose_shots 保持文档与修订，分镜设计里只写 {study,picks}，picks 按镜顺序各选一个从 1 开始的序号。无合适选项可先修正设计。',
+    },
+  }
+}

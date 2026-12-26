@@ -1,6 +1,16 @@
 // The same frontend directory is served by all the local demos. Each port
 // has its own API, refresh cookie and database. Choose the origin before auth.
-export const demoPorts = { v8: 8788, v9: 8789, v10: 8790, v11: 8791, v12: 8792 } as const
+export const demoPorts = {
+  v8: 8788,
+  v9: 8789,
+  v10: 8790,
+  v11: 8791,
+  v12: 8792,
+  v13: 8793,
+  v14: 8794,
+  v15: 8795,
+  v16: 8796,
+} as const
 export type DemoVersion = keyof typeof demoPorts
 
 export function demoPage(path: string): DemoVersion | undefined {

@@ -17,7 +17,9 @@ import { clearingFaces, panoramaLight, clearOp, duplicate, groundBuiltin, lightL
 import { runManualExport, type ExportPlan, type Progress } from './host/exportShots.ts'
 import { cameraFraming } from './host/framing.ts'
 import { loadModels } from './host/loadModels.ts'
-import {bindings, posePreview} from './rig/attachmentRuntime.ts'
+import type { EditScope } from './rig/editScope.ts'
+import { bindingProblem, bindings, posePreview, type RelationRequest } from './rig/attachmentRuntime.ts'
+import { relationsAt } from './rig/relations.ts'
 import { openShooter, type Shooter } from './host/render.ts'
 import { ExportDialog, type ExportCompleted, type UnkeyedChoice } from './panels/ExportDialog.tsx'
 import { ScreenshotDialog } from './panels/ScreenshotDialog.tsx'
@@ -245,7 +247,11 @@ function assetMaterials(asset: LibraryAsset): NonNullable<SceneObject['material_
   return (payload && 'model' in payload ? payload.model.materials : undefined) ?? {}
 }
 
-export type ShotActionProps = { documentID: string; revision: string; markerID: string; name: string; disabled?: boolean }
+export type ShotActionProps = {
+  input: { documentID: string; revision: string; markerID: string; name: string }
+  close: () => void
+  onDone: (message: string) => void
+}
 
 export type ModelPickerProps = {
   close: () => void
@@ -503,6 +509,7 @@ export default function SceneEditor({
   if (poseShelfVisible && !posesSeen) setPosesSeen(true)
   const capture = useRef<CaptureViewport | null>(null)
   const [pickPreset, setPickPreset] = useState(false)
+  const [collecting, setCollecting] = useState<ShotActionProps['input'] | null>(null)
   const [screenshotOpen, setScreenshotOpen] = useState(false)
   const captureViewport = useCallback((signal?: AbortSignal) => {
     if (!capture.current) return Promise.reject(new Error('视口尚未就绪，请稍后重试'))
@@ -678,6 +685,12 @@ export default function SceneEditor({
     [stored, u.frame, u.preview, u.unkeyed],
   )
   const BindingPanel = bindings?.panel
+  const [selectedScope, setScope] = useState<EditScope>()
+  const scope: EditScope | undefined = bindings?.scope
+    ? selectedScope ?? ((stored?.timeline.markers.length ?? 0) > 1 ? 'shot' : 'scene')
+    : undefined
+  const [relationRequest, requestRelation] = useState<{ id: string; seq: number; frame: number; request: RelationRequest }>()
+  const [relationLines, setRelationLines] = useState(true)
   const [rigRevision, refreshRigs] = useState(0)
   const previewPose = useStore(livePose, (state) =>
     bindings && !u.preview && !u.playing && stored?.objects.some((o) => o.bone_links?.length) ? state : null,
@@ -695,6 +708,17 @@ export default function SceneEditor({
   const pendingDrafts = useMemo(() => draftScene ? collectPendingDrafts({ frame: pendingDraftFrame, playing, unkeyed, activeDraftMeta, stashedDrafts }, draftScene) : [],
     [draftScene, pendingDraftFrame, playing, unkeyed, activeDraftMeta, stashedDrafts])
   const shownObjects = useMemo(() => shown?.objects ?? [], [shown])
+  const relations = useMemo(() => BindingPanel && !u.preview ? relationsAt(shownObjects, u.frame) : undefined,
+    [BindingPanel, shownObjects, u.frame, u.preview])
+  const pendingRelation = pendingDrafts.some((d) => d.frame === u.frame)
+  useEffect(() => {
+    if (!relationRequest) return
+    if (relationRequest.id !== u.selection.active || u.propertiesTab !== 'object') requestRelation(undefined)
+    else if (relationRequest.frame !== u.frame && relationRequest.request.setup) {
+      // Keep the panel and its disclosure state, never the old frame's form.
+      requestRelation({ ...relationRequest, request: {} })
+    }
+  }, [relationRequest, u.selection.active, u.frame, u.propertiesTab])
   useEffect(() => {
     let active = true
     const cache = optimisticPrunes
@@ -1412,9 +1436,9 @@ export default function SceneEditor({
   const routePropertyEdit = (scene: Scene, ops: WireOp[], state: ReturnType<typeof ui.getState> & { poseBaseWithoutChannel?: boolean }) => {
     if (bindings?.edit && scene.objects.some(o=>o.bone_links?.length)) {
       const current=withUnkeyedScene(evaluatePreviewAt(scene,state.frame,state.mutedChannels),state.unkeyed)
-      ops=bindings.edit(scene,current,state.frame,ops)
+      ops = bindings.edit(scene, current, state.frame, ops, scope)
     }
-    if (!state.mutedChannels.size) return routeEdit(scene, ops, state)
+    if (!state.mutedChannels.size) return routeEdit(scene, ops, {...state,scope})
     const shown = withUnkeyedScene(evaluatePreviewAt(scene, state.frame, state.mutedChannels), state.unkeyed)
     const before: Scene = { ...shown, timeline: scene.timeline }
     const after = applyOps({ scene: before, title: '' }, ops).scene
@@ -1439,7 +1463,7 @@ export default function SceneEditor({
         echoes.push({ id, path, value: from })
       }
     }
-    const routed = routeEdit(scene, ops, { ...state, unkeyed: comparisonDrafts })
+    const routed = routeEdit(scene, ops, { ...state, scope,unkeyed: comparisonDrafts })
     for (const { id, path, value } of echoes) {
       if (!edited.has(channelKey(id, path)) || sameValue(routed.unkeyed[id]?.[path], value)) {
         routed.unkeyed = withoutDraftPaths(routed.unkeyed, id, [path])
@@ -1459,7 +1483,13 @@ export default function SceneEditor({
     const { targetFrame, poseLibrary, ...sessionOptions } = options ?? {}
     const t = targetFrame === undefined || targetFrame === current.frame
       ? current : { ...current, ...navigateFrame(current, targetFrame, { scene: view }) }
-    const routed = view ? routePropertyEdit(view, ops, { ...t, poseBaseWithoutChannel: poseLibrary }) : { ops, unkeyed: t.unkeyed, baseline: t.baseline }
+    let routed: ReturnType<typeof routePropertyEdit>
+    try {
+      routed = view ? routePropertyEdit(view, ops, { ...t, poseBaseWithoutChannel: poseLibrary }) : { ops, unkeyed: t.unkeyed, baseline: t.baseline }
+    } catch (err) {
+      notify((err as Error).message,'warning')
+      return null
+    }
     if (view && poseLibrary) routed.ops = withoutNoops(routed.ops, { scene: view, title: '' })
     const coupledID = poseLibrary && routed.ops.length && routed.unkeyed !== t.unkeyed ? newIntentID() : undefined
     const historyOrder = coupledID ? undo.allocateOrder() : undefined
@@ -1631,6 +1661,8 @@ export default function SceneEditor({
     if (!ids.length) return
     const sc = storedScene()
     const gone = sc ? subtree(sc.objects, ids) : new Set(ids)
+    const attached = sc?.objects.filter((o) => !gone.has(o.id) && o.bone_links?.some((k) => gone.has(k.actor_id ?? '')))
+    if(attached?.length&&!window.confirm('将从整个场景删除骨架。'+attached.length+' 件关联物会在各取景标记和关系键处保留位置，帧间运动会改为分段固定。继续删除？'))return
     const affectedShots = sc
       ? sc.timeline.markers.filter((m) => m.camera_object_id && gone.has(m.camera_object_id)).length
       : 0
@@ -1938,9 +1970,43 @@ export default function SceneEditor({
     if (marker) {
       locatedMarker.current = initialMarkerID
       goToShot(marker)
+      if (marker.variant_kind === 'light') ui.setState({ display: 'rendered' })
     }
-  }, [initialMarkerID, s.view, goToShot])
+  }, [initialMarkerID, s.view, goToShot, ui])
   const focusSequence = useRef(0)
+  const openRelations = (id: string, request: RelationRequest = {}) => {
+    if (!relations || !byID.has(id) || u.modal) return
+    const seq = ++focusSequence.current
+    requestRelation({ id, seq, frame: u.frame, request })
+    ui.setState((st) => ({
+      selection: { selected: [id], active: id }, outlinerFocus: { seq, objectID: id },
+      popup: null, poseMode: null, faceEdit: null, propertiesTab: 'object', sidebar: true, ...prioritizePanel(st, 'left'),
+    }))
+  }
+  const selectRelation = (id: string, bone?: string) => {
+    const object = byID.get(id)
+    if (!object || u.modal) return
+    if (!bone) return openRelations(id)
+    if (lockedOf(id)) return notify('请先解锁骨架')
+    const next = poseEntry(object, modelOf(object))
+    ui.setState((st) => ({
+      ...next, selection: { selected: [id], active: id }, poseMode: { ...next.poseMode, selected: [bone] },
+      outlinerFocus: { seq: ++focusSequence.current, objectID: id }, sidebar: true, ...prioritizePanel(st, 'left'),
+    }))
+  }
+  const editRelation = (updates: ObjectUpdate[], text: string) => {
+    // A button may disappear when its relationship changes. Keep undo in the editor.
+    if (document.activeElement instanceof HTMLButtonElement) root.current?.focus({ preventScroll: true })
+    edit([{ op: 'update_objects', updates }], text)
+  }
+  const changeParent = (child: string, parent: string | null) => {
+    if (readOnly || lockedOf(child) || pendingRelation || u.modal || playing) return
+    const result = parent ? parentToActive(shownObjects, { selected: [child, parent], active: parent })
+      : clearParent(shownObjects, { selected: [child], active: child })
+    if (!result) return
+    if ('error' in result) return notify(result.error)
+    if (edit([result.op], result.label, result.inverse ? { inverse: result.inverse } : undefined)) warnKeyedReparent(result.op)
+  }
   const locate = useCallback((req: LocateChangeRequest) => {
     if (req.documentID !== documentID || sceneAgentBridge.getState()?.instanceID !== instanceID) return
     closePreview()
@@ -2873,15 +2939,24 @@ export default function SceneEditor({
           edit([op], label(what === 'location' ? '清除位置' : what === 'rotation' ? '清除旋转' : '清除缩放', op.updates.map((u) => u.object_id)))
         return
       }
-      case 'group':
-      case 'ungroup':
       case 'parent':
       case 'clear-parent':
+        if (editing && relations && active && (action === 'parent' ? selected.length === 1 || !!bonePair
+          : selected.length === 1 && relations.byChild.has(active.id))) {
+          return openMenu(action, pointer.current?.x, pointer.current?.y, active.id)
+        }
+        return editing && regroup(action)
+      case 'group':
+      case 'ungroup':
         return editing && regroup(action)
       case 'merge-models':
         return editing && openMerge()
       case 'select-parent':
         if (u.preview?.compare || u.faceEdit || u.poseMode) return
+        if (selected.length === 1 && active) {
+          const r = relations?.byChild.get(active.id)
+          if (r?.link.driver) return openRelations(r.actor.id)
+        }
         return ui.setState({ selection: selectParent(objects, u.selection) })
       case 'rename': {
         if (!editing || !active) return
@@ -3055,6 +3130,15 @@ export default function SceneEditor({
     if (native.code === 'Tab' && native.target !== root.current) return
     if (modifierKeys.has(native.code)) handle.current?.modifiers(native)
     const context = contextOf(ui.getState())
+    // In pose mode the last selected bone is the intended parent. Give the
+    // two-object path priority, otherwise open the child picker on that bone.
+    if (relations && (context === 'pose' || context === 'idle') && native.code === 'KeyP'
+      && (native.ctrlKey || native.metaKey) && !native.shiftKey && !native.altKey) {
+      e.preventDefault()
+      if (native.repeat || readOnly) return
+      if (context === 'pose') return parentAtBone()
+      return run('parent')
+    }
     if (context === 'modal' && handle.current?.modalNumeric(native)) {
       e.preventDefault()
       return
@@ -3130,6 +3214,19 @@ export default function SceneEditor({
     readOnly: readOnly || u.playing, isCurrent: isPoseEditCurrent, onEdit: commitPoseField,
   }
 
+  // Ctrl+P offers the active rig as a bone parent. Ordinary object
+  // parenting keeps its existing one-step behaviour for other selections.
+  const bonePair = relations && selected.length === 2 && active && bindings?.hasRig?.(active)
+    ? shownObjects.find((o) => selected.includes(o.id) && o.id !== active.id && !bindings?.hasRig?.(o)) : undefined
+
+  const parentAtBone = () => {
+    const bone = poseSelected.at(-1)
+    if (!bone || !active) return notify('请先选中目标骨骼')
+    if (bonePair) return openRelations(bonePair.id, { setup: true, actorID: active.id, bone })
+    ui.setState((st) => ({ propertiesTab: 'pose', sidebar: true, ...prioritizePanel(st, 'left') }))
+    requestAnimationFrame(() => root.current?.querySelector<HTMLButtonElement>('.cc-relations.is-pose .cc-darkroom-select')?.click())
+  }
+
   const insertKeyMenuItem = (): MenuItem => ({
     label: '插入关键帧',
     shortcut: shortcutFor('insert-keyframe', mac),
@@ -3139,6 +3236,32 @@ export default function SceneEditor({
   const menuItems = (menu: MenuKind, at?: { x: number; y: number }, targetID?: string): MenuItem[] => {
     const none = !selected.length
     const k = (a: Action) => shortcutFor(a, mac)
+    if (menu === 'parent' && active) {
+      const child = bonePair ?? active
+      const hasRig = bindings?.hasRig?.(child)
+      return [
+        { section: '设置父级 · ' + (child.name || '未命名物件') },
+        ...(bonePair ? [{ label: '物件（保持变换）', run: () => regroup('parent') }] : []),
+        ...(!hasRig ? [{ label: '骨骼父级…', run: () => openRelations(child.id, { setup: true, actorID: bonePair ? active.id : undefined }) }] : []),
+        { label: '物件关系…', run: () => openRelations(child.id) },
+      ]
+    }
+    if (menu === 'clear-parent' && active) {
+      const r = relations?.byChild.get(active.id)
+      const blocked = pendingRelation ? '请先记录本帧修改' : lockedOf(active.id) || (r && lockedOf(r.actor.id)) ? '请先解锁物件或骨架' : undefined
+      return [
+        { section: '清除关系 · ' + (active.name || '未命名物件') },
+        ...(r ? [{ label: r.link.driver ? '清除骨骼父级（保持变换）' : '解除 IK 接触（保持变换）',
+          disabled: !!blocked || playing || readOnly, hint: blocked, run: () => {
+            if (!stored || !bindings?.release) return
+            try {
+              editRelation(bindings.release(stored, shownObjects, u.frame, r.actor, r.child,scope), '解除骨骼关系')
+            } catch (e) { notify((e as Error).message, 'error') }
+          } }] : []),
+        ...(active.parent_id ? [{ label: '清除物件父级（保持变换）', disabled: !!blocked || playing || readOnly,
+          hint: blocked, run: () => changeParent(active.id, null) }] : []),
+      ]
+    }
     if (menu === 'add') {
       // The ground comes last: a scene already has one, and a second is rare.
       const item = (b: (typeof builtins)[number]) => ({ label: b.label, run: () => addPrimitive(b.builtin, at) })
@@ -3182,6 +3305,7 @@ export default function SceneEditor({
     }
     if (menu === 'pose') return [
       ...modeToolItems(toolbar),
+      ...(relations ? [{ label: '绑定物件到活动骨骼…', shortcut: k('parent'), disabled: readOnly || !poseSelected.length, run: parentAtBone }] : []),
       { label: '存为姿态…', disabled: !!poseSaveReason, hint: poseSaveReason, run: openPoseSave },
       { label: '粘贴姿态', shortcut: shortcutFor('pose-paste', mac, 'pose'), disabled: readOnly || !!pasteReason, hint: pasteReason, run: poseActions.paste },
       { label: '插入关键帧', shortcut: shortcutFor('insert-keyframe', mac, 'pose'), disabled: readOnly || (!poseSelected.length && !pendingPosePaths(u.poseMode?.objectID ?? '', u).length), run: poseActions.insert },
@@ -3241,9 +3365,10 @@ export default function SceneEditor({
         'separator',
         { label: '编组', shortcut: k('group'), disabled: none, run: () => run('group') },
         { label: '取消编组', shortcut: k('ungroup'), disabled: !selected.some((id) => byID.get(id)?.kind === 'group'), run: () => run('ungroup') },
-        { label: '设置父级', shortcut: k('parent'), disabled: !active || selected.length < 2, run: () => run('parent') },
-        { label: '清除父级', shortcut: k('clear-parent'), disabled: !selected.some((id) => byID.get(id)?.parent_id), run: () => run('clear-parent') },
-        { label: '选中父级', shortcut: k('select-parent'), disabled: !selected.some((id) => byID.get(id)?.parent_id), run: () => run('select-parent') },
+        ...(relations && target ? [{ label: '物件关系…', run: () => openRelations(target.id) }] : []),
+        { label: '设置父级', shortcut: k('parent'), disabled: !active || (!relations && selected.length < 2), run: () => run('parent') },
+        { label: '清除父级', shortcut: k('clear-parent'), disabled: !selected.some((id) => byID.get(id)?.parent_id || (selected.length === 1 && relations?.byChild.has(id))), run: () => run('clear-parent') },
+        { label: '选中父级', shortcut: k('select-parent'), disabled: !selected.some((id) => byID.get(id)?.parent_id || (selected.length === 1 && relations?.byChild.get(id)?.link.driver)), run: () => run('select-parent') },
         { label: '合并模型…', shortcut: k('merge-models'), disabled: readOnly || none, run: () => run('merge-models') },
         'separator',
         insertKeyMenuItem(),
@@ -3280,6 +3405,10 @@ export default function SceneEditor({
       'separator',
       { label: '显示工具栏', shortcut: k('toggle-toolbar'), checked: u.toolbar, run: () => run('toggle-toolbar') },
       { label: '显示侧栏', checked: workspaceLayout.leftWidth > 0, run: toggleSidebar },
+      ...(relations ? [{ label: '显示关系线', checked: relationLines && u.showOverlays, run: () => {
+        setRelationLines(!relationLines || !u.showOverlays)
+        if (!u.showOverlays) ui.setState({ showOverlays: true })
+      } }] : []),
       { label: '显示精调浮条', shortcut: k('toggle-npanel'), checked: u.npanelOpen, run: () => run('toggle-npanel') },
       { label: '资产浏览器', shortcut: k('toggle-assets'), checked: u.bottomOpen && u.bottomTab === 'assets', run: () => run('toggle-assets') },
     ]
@@ -3313,7 +3442,7 @@ export default function SceneEditor({
       return `${count ? `已选 ${count} 根骨骼 · ` : ''}${toolHint} · Shift 加选 · A 全选 · Tab 切换模式`
     }
     if (s.trashed) return '场景在回收站，请先恢复后再编辑'
-    if (selected.length) return `G 移动 · R 旋转 · S 缩放 · Shift+D 复制 · X 删除${modesHere().length > 1 ? ' · Tab 模式轮盘' : ''}`
+    if (selected.length) return `G 移动 · R 旋转 · S 缩放 · Shift+D 复制 · X 删除${modesHere().length > 1 ? ' · Tab 模式轮盘' : ''}${relations ? ' · ' + m + '+P 设置父级' : ''}`
     return resolveDevice(u.device, u.guessed) === 'trackpad'
       ? '点按选择 · 拖动框选 · 双指环绕 · Shift+双指平移 · 捏合缩放 · Shift+A 添加'
       : '左键选择 · 拖动框选 · 中键环绕（Alt+左键） · 滚轮缩放 · Shift+A 添加'
@@ -3353,6 +3482,15 @@ export default function SceneEditor({
       )
   }
 
+  const request = relationRequest?.id === shownActive?.id ? relationRequest : undefined
+  const relationPanel = BindingPanel && stored && shownActive && relations && (
+    <BindingPanel scope={scope} key={`${shownActive.id}:${request?.seq ?? 0}`} source={stored} objects={shownObjects}
+      object={shownActive} frame={u.frame} models={models} relations={relations} request={request?.frame === u.frame ? request.request : undefined}
+      poseBone={u.propertiesTab === 'pose' ? poseSelected.at(-1) : undefined}
+      disabled={readOnly || !!u.modal || playing} pending={pendingRelation}
+      record={() => void commitCurrentFrameDrafts()} edit={editRelation}
+      open={openRelations} select={selectRelation} setParent={(parent) => changeParent(shownActive.id, parent)} />
+  )
   const ActiveTabIcon = u.propertiesTab === 'data' && shownActive
     ? dataIcons[shownActive.kind] ?? propertiesTabs.data.icon
     : propertiesTabs[u.propertiesTab].icon
@@ -3409,28 +3547,6 @@ export default function SceneEditor({
           <button type="button" className="btn is-ghost" aria-label="历史" aria-pressed={u.history && !workspaceLayout.drawerAutoHidden} title="历史版本" onClick={toggleHistory}>
             <History size={16} /> <span>历史</span>
           </button>
-          {BindingPanel && shown && stored && !u.preview && (
-            <BindingPanel source={stored} objects={shownObjects} frame={u.frame} selected={shownActive?.id} bones={u.poseMode?.selected ?? []}
-              disabled={readOnly||!!u.modal||playing} pending={pendingDrafts.some(d=>d.frame===u.frame)}
-              record={()=>void commitCurrentFrameDrafts()} markers={stored.timeline.markers} visit={goToShot} models={models}
-              edit={(updates,label)=>{
-                // The button that releases/switches a hand may disappear on this edit.
-                // Keep keyboard undo in this scene, not the canvas underneath.
-                if (document.activeElement instanceof HTMLButtonElement) root.current?.focus({preventScroll:true})
-                edit([{op:'update_objects',updates}],label)
-              }}
-              select={(id,bone)=>{
-                const o=byID.get(id)
-                if(!o || lockedOf(id))return
-                const next=bone?poseEntry(o,modelOf(o)):null
-                ui.setState({selection:{selected:[id],active:id},faceEdit:null,
-                  ...(next??{}),poseMode:next&&bone?{...next.poseMode,selected:[bone]}:null})
-              }}/>
-          )}
-          {ShotAction && currentShot && s.base && !u.preview && (
-            <ShotAction documentID={documentID} revision={s.base.revision} markerID={currentShot.id} name={currentShot.name}
-              disabled={!!u.modal || playing || !!s.queue.length || !!pendingDrafts.length || !currentShot.camera_object_id} />
-          )}
           <button type="button" className="btn is-ghost" aria-label="视口截图" disabled={!shown || !renderable || !!u.modal} title="截取当前视口，可下载或导出到画布" onClick={() => setScreenshotOpen(true)}>
             <Camera size={16} /> <span>视口截图</span>
           </button>
@@ -3479,6 +3595,8 @@ export default function SceneEditor({
                 <div className="cc-scene-outliner-pane" style={{ flexBasis: `${panelSizes.outlinerRatio * 100}%` }}>
                   <Outliner
                     objects={shown.objects}
+                    relations={relations}
+                    openRelations={openRelations}
                     selection={u.selection}
                     highlighted={u.preview ? noObjects : recentlyChangedObjects}
                     baking={u.preview ? noObjects : bakingIDs}
@@ -3597,6 +3715,7 @@ export default function SceneEditor({
                     {(u.propertiesTab === 'object' || u.propertiesTab === 'data') && (
                       <Properties
                         section={u.propertiesTab}
+                        relations={u.propertiesTab === 'object' ? relationPanel : null}
                         object={shownActive}
                         count={selected.length}
                         readOnly={readOnly}
@@ -3682,6 +3801,7 @@ export default function SceneEditor({
                         />
                       ) : <div className="cc-scene-props is-empty">{tabAvail.pose.reason}</div>
                     )}
+                    {u.propertiesTab === 'pose' && !!poseSelected.length && relationPanel}
                     {u.propertiesTab === 'material' && (
                       shownActive && tabAvail.material.enabled ? (
                         <div className="cc-scene-props">
@@ -3832,6 +3952,7 @@ export default function SceneEditor({
                   hdris={s.base?.hdris}
                   scene={inspectedView ?? shown}
                   sourceScene={stored}
+                  relations={relationLines ? relations : undefined}
                   models={models}
                   ghost={u.preview ? null : baking.ghost}
                   highlighted={u.preview ? noObjects : recentlyChangedObjects}
@@ -3926,6 +4047,7 @@ export default function SceneEditor({
                 )}
                 <section className="cc-scene-bottom-dock" style={u.bottomOpen ? { height: panelSizes.bottomHeight } : undefined}>
                   <header className="cc-scene-bottom-header">
+                    {shown && bindingProblem(shown) && <span role="alert" className="cc-rig-missing" title={bindingProblem(shown)}>骨骼未求解 · {bindingProblem(shown)}</span>}
                     <div className="cc-scene-bottom-tabs" role="tablist" aria-label="底部工作区">
                       {bottomTabs.map(([tab, label]) => (
                         <button key={tab} type="button" role="tab" aria-selected={u.bottomTab === tab} title={tab === 'assets' ? `${label} · ${shortcutFor('toggle-assets', mac)}` : label} onClick={() => {
@@ -3965,6 +4087,7 @@ export default function SceneEditor({
                           loop={u.loop}
                           followShotCamera={u.followShotCamera}
                           dopeMode={u.dopeMode}
+                          scope={scope} changeScope={setScope}
                           autoKey={u.autoKey}
                           readOnly={readOnly}
                           unkeyed={u.unkeyed}
@@ -3977,6 +4100,16 @@ export default function SceneEditor({
                           mac={mac}
                           onFrame={goToFrame}
                           onShot={goToShot}
+                          collect={ShotAction && !u.preview ? {
+                            blocked: readOnly || u.modal ? '当前无法收藏' : playing ? '请先暂停播放'
+                              : s.queue.length || committingDrafts ? '正在保存场景，请稍后再试' : undefined,
+                            open: (marker) => {
+                              // Freeze the clicked marker and revision. Never scrub or use the playhead camera.
+                              if (!s.base || !stored) return
+                              setCollecting({ documentID, revision: s.base.revision, markerID: marker.id,
+                                name: shotTitle(stored.timeline.markers, marker.id) })
+                            },
+                          } : undefined}
                           onInsertKey={insertContextKeys}
                           insertKeyReason={insertKeyReasonFor(u, stored)}
                           savingDrafts={committingDrafts}
@@ -4130,6 +4263,10 @@ export default function SceneEditor({
           refreshPoses()
           notify('已存入「我的」姿态')
         }} />}
+      {ShotAction && collecting && collecting.documentID === documentID && (
+        <ShotAction input={collecting} close={() => setCollecting(null)}
+          onDone={(message) => { setCollecting(null); notify(message) }} />
+      )}
       {pickPreset && PresetPicker && (
         <PresetPicker
           close={() => setPickPreset(false)}

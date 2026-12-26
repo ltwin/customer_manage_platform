@@ -203,6 +203,7 @@ var channelFields = map[string]func(o *Object) any{
 }
 
 var sceneChannelFields = map[string]func(s *Scene) any{
+	"environment.sky.color":             func(s *Scene) any { return &s.Environment.Sky.Color },
 	"environment.sky.sun_elevation_deg": func(s *Scene) any { return &s.Environment.Sky.SunElevationDeg },
 	"environment.sky.sun_azimuth_deg":   func(s *Scene) any { return &s.Environment.Sky.SunAzimuthDeg },
 	"environment.sky.local_time":        func(s *Scene) any { return &s.Environment.Sky.LocalTime },
@@ -252,7 +253,7 @@ func loadChannels() (map[string]*channelSpec, map[string]*channelSpec) {
 				!strings.HasPrefix(c.Path, c.Unit+".") || c.Rig != "" || c.CameraOnly || len(c.LightTypes) > 0 ||
 				c.RequiresFog != strings.HasPrefix(c.Path, "environment.fog.") ||
 				(len(c.SkyKinds) > 0) != strings.HasPrefix(c.Path, "environment.sky.") ||
-				slices.ContainsFunc(c.SkyKinds, func(k string) bool { return k != "procedural" && k != SkyPhysical }) {
+				slices.ContainsFunc(c.SkyKinds, func(k string) bool { return k != "procedural" && k != SkyPhysical && k != "color" }) {
 				panic(fmt.Sprintf("creativescene: channels.json: bad scene entry %q", c.Path))
 			}
 			scene[c.Path] = &channelSpec{path: c.Path, sample: sample, unit: c.Unit, sceneField: field, skyKinds: c.SkyKinds, requiresFog: c.RequiresFog}
@@ -558,6 +559,7 @@ func validateTimeline(t *Timeline) error {
 	if len(t.Markers) > maxMarkers {
 		return &creativedocument.LimitError{Limit: maxMarkers, Message: fmt.Sprintf("分镜不能超过 %d 个", maxMarkers)}
 	}
+	variants := make(map[string]string)
 	ids := make(map[string]bool, len(t.Markers))
 	for i, m := range t.Markers {
 		if !markerIDPattern.MatchString(m.ID) {
@@ -567,6 +569,15 @@ func validateTimeline(t *Timeline) error {
 			return invalid("分镜 ID %s 重复", m.ID)
 		}
 		ids[m.ID] = true
+		if err := checkCast(m); err != nil {
+			return err
+		}
+		if m.VariantOf != "" || m.VariantKind != "" {
+			if !markerIDPattern.MatchString(m.VariantOf) || (m.VariantKind != "camera" && m.VariantKind != "light" && m.VariantKind != "pose") {
+				return invalid("分镜 %s 需要有效的原镜和备选类型", m.ID)
+			}
+			variants[m.ID] = m.VariantOf
+		}
 		if utf8.RuneCountInString(m.Name) > maxNameRunes {
 			return invalid("分镜 %s 的名称不能超过 %d 个字", m.ID, maxNameRunes)
 		}
@@ -579,6 +590,31 @@ func validateTimeline(t *Timeline) error {
 		if id := m.CameraObjectID; id != "" && !objectIDPattern.MatchString(id) {
 			return objectIDProblem(id)
 		}
+	}
+	for id, root := range variants {
+		if variants[root] != "" {
+			return invalid("备选分镜 %s 需要直接指向原镜，不能指向自己或其他备选", id)
+		}
+	}
+	return nil
+}
+
+var castNodeID = regexp.MustCompile("^cwnode_[0-9a-f-]{36}$")
+var castRevisionID = regexp.MustCompile("^ccrv_[0-9a-f-]{36}$")
+
+func checkCast(m Marker) error {
+	if m.CastRefs == nil {
+		return nil
+	}
+	if len(m.CastRefs) < 1 || len(m.CastRefs) > 16 {
+		return invalid("分镜 %s 角色引用数量不合法", m.ID)
+	}
+	seen := map[string]bool{}
+	for _, r := range m.CastRefs {
+		if seen[r.ActorID] || !objectIDPattern.MatchString(r.ActorID) || !castNodeID.MatchString(r.NodeID) || !castRevisionID.MatchString(r.RevisionID) {
+			return invalid("分镜 %s 角色引用重复或不完整", m.ID)
+		}
+		seen[r.ActorID] = true
 	}
 	return nil
 }

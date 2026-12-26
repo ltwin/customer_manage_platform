@@ -19,6 +19,7 @@ export const sceneWriteTools: ReadonlySet<string> = new Set([
   'edit_scene',
   'write_model',
   'pose_character',
+  'compose_shots',
 ])
 
 const details = new Map<string, Promise<Detail>>()

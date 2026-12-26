@@ -1,3 +1,4 @@
+import { builtInGripProblem } from './handle.ts'
 import { Quaternion, Vector3 } from 'three'
 import {
   type SceneObject,
@@ -11,12 +12,13 @@ import { editStart, storedRotations } from '../creative-scene/rig/poseEdit.ts'
 import { poseFromScene } from '../creative-scene/rig/pose.ts'
 import {
   atFrame,
-  insertLink,
   gripPose,
   measure,
   palmSocket,
   sideOf,
   report,
+  contactMiss,
+  contactNote,
   resolveLink,
   rotation,
   quat,
@@ -29,7 +31,10 @@ import {
   type Link,
   type Socket,
 } from '../creative-scene/rig/attachments.ts'
+import { placeLink, nextMarker, type EditScope } from '../creative-scene/rig/editScope.ts'
+import { scopedKeys } from '../creative-scene/timeline/scopedKeys.ts'
 import { context } from './native.ts'
+import { relationCycle } from '../creative-scene/rig/relations.ts'
 import { evaluateChannelsAt } from '../creative-scene/timeline/evaluate.ts'
 
 export const contacts = (k?: Link) => [...(k?.driver ? [k.driver] : []), ...(k?.targets ?? [])]
@@ -39,6 +44,8 @@ const y = new Vector3(0, 1, 0)
 const radians = (d: number) => (d * Math.PI) / 180
 
 export type Action =
+  | { op: 'parent'; bone: string; point: number[]; snap: boolean }
+  | { op: 'offset'; position: number[]; rotation: number[] }
   | { op: 'attach'; bone: string; point: number[]; snap: boolean; gripAxis?: GripAxis }
   | { op: 'contact'; bone: string; point: number[]; positionOnly?: boolean; gripAxis?: GripAxis }
   | { op: 'fixed' | 'release' | 'transfer' | 'unpin' | 'dropSupport' | 'clear' }
@@ -53,7 +60,9 @@ function poseChange(
   current: Pose,
   next: Pose,
   freeze: string[],
-  resume?: { at: number; pose: Pose },
+  markers: Scene['timeline']['markers'],
+  scope: EditScope,
+  resume?: number,
 ): ObjectUpdate | undefined {
   const keys = new Set([...Object.keys(current), ...Object.keys(next), ...freeze])
   const pose: PosePatch = {},
@@ -62,18 +71,17 @@ function poseChange(
     if (!freeze.includes(bone) && JSON.stringify(current[bone]) === JSON.stringify(next[bone])) continue
     const path = 'pose.' + bone + '.rotation'
     const track = raw.animation?.[path]?.keys
-    if (frame > 0 || track?.length || resume) {
-      if (resume && !track?.some((k) => k.frame > frame && k.frame <= resume.at)) {
-        set.push({
-          frame: resume.at,
-          path,
-          value: resume.pose[bone]?.rotation ?? [0, 0, 0, 1],
-          interp: 'constant',
-        })
-      }
-      if (frame > 0 && !track?.length)
-        set.push({ frame: 0, path, value: raw.pose?.[bone]?.rotation ?? [0, 0, 0, 1], interp: 'constant' })
-      set.push({ frame, path, value: next[bone]?.rotation ?? [0, 0, 0, 1], interp: 'constant' })
+    if (frame > 0 || track?.length || resume !== undefined) {
+      set.push(
+        ...scopedKeys(
+          { path, keys: track ?? [], sample: 'quaternion', base: raw.pose?.[bone]?.rotation ?? [0, 0, 0, 1] },
+          frame,
+          next[bone]?.rotation ?? [0, 0, 0, 1],
+          markers,
+          scope === 'shot' ? 'shot' : 'interval',
+          resume,
+        ),
+      )
     } else pose[bone] = next[bone] ?? null
   }
   if (!Object.keys(pose).length && !set.length) return
@@ -90,21 +98,39 @@ export function bindingCommand(
   actor: SceneObject,
   prop: SceneObject,
   action: Action,
+  scope: EditScope = 'shot',
 ): ObjectUpdate[] {
-  if (prop.id === actor.id) throw Error('道具和人物必须是不同的物件')
-  const onward = raw.timeline.markers.find((m) => m.frame > frame)?.frame
+  if (prop.id === actor.id) throw Error('物件不能绑定到自己')
+  if ((prop.camera || prop.light) && !['parent', 'offset', 'release', 'clear'].includes(action.op))
+    throw Error('摄像机和灯光只支持骨骼父级')
+  const onward =
+    scope === 'shot' ? nextMarker(raw, frame) : prop.bone_links?.find((k) => k.frame > frame)?.frame
   const later = onward === undefined ? undefined : evaluateChannelsAt(raw, onward).objects
   const s = context(objects, actor, prop),
     t = prop.transform,
     actorID = actor.id
   const obj = raw.objects.find((o) => o.id === prop.id)!
   const previous = atFrame(obj.bone_links, frame)
+  if (['parent', 'attach', 'contact'].includes(action.op)) {
+    const reason = relationCycle(objects, prop.id, actor.id)
+    if (reason) throw Error(reason)
+    if (previous?.targets?.length && previous.actor_id !== actorID)
+      throw Error('请先解除原骨架的 IK 接触，再更换骨架')
+  }
+  if (
+    previous?.mode === 'parent' &&
+    !['parent', 'offset', 'release', 'clear', 'attach', 'contact'].includes(action.op)
+  )
+    throw Error('普通骨骼父级不控制手部，请先设置握持关系')
   const before = actor.pose ?? {}
   let pose = before,
     key: Link | undefined
   const held = contacts(previous),
     primary = held[0],
     aux = held[1]
+  // Changing a grip's axis or pivot must not silently drop the other hand.
+  const retainedSupport = (bone: string) =>
+    previous?.actor_id === actorID && primary?.bone === bone && aux ? [aux] : []
   const direction = shaft(primary?.grip_axis)
   const preserveAxis = (s: Socket) => (primary?.grip_axis ? { ...s, grip_axis: primary.grip_axis } : s)
   const arm = () => {
@@ -112,7 +138,7 @@ export function bindingCommand(
     return primary.bone
   }
   if (
-    !['attach', 'contact', 'clear'].includes(action.op) &&
+    !['parent', 'attach', 'contact', 'clear'].includes(action.op) &&
     (!previous || previous.mode === 'free' || previous.actor_id !== actorID)
   )
     throw Error('该物件当前未绑定到所选人物')
@@ -138,6 +164,25 @@ export function bindingCommand(
   const free: Link = { frame, mode: 'free', placement: t }
   const tools = objects.filter((o) => o.id !== prop.id)
   switch (action.op) {
+    case 'parent': {
+      // A rigid child reads a bone's final transform, even on a wrist.
+      // It never poses fingers or takes a hand away from a grip constraint.
+      const { bone, point, snap } = action
+      const driver = snap
+        ? { bone, point, position: [0, 0, 0], rotation: [0, 0, 0, 1] }
+        : measure(s, t, bone, point)
+      key = { frame, mode: 'parent', actor_id: actorID, driver }
+      break
+    }
+    case 'offset': {
+      if (!previous?.driver) throw Error('此关系没有骨骼偏移')
+      key = {
+        ...previous,
+        frame,
+        driver: { ...previous.driver, position: action.position, rotation: action.rotation },
+      }
+      break
+    }
     case 'attach': {
       const { bone, point, snap } = action
       let socket = measure(s, t, bone, point)
@@ -164,7 +209,7 @@ export function bindingCommand(
             .multiply(new Quaternion().setFromUnitVectors(shaft(action.gripAxis), y))
             .toArray()
       }
-      key = follow(socket)
+      key = follow(socket, retainedSupport(bone))
       break
     }
     case 'contact': {
@@ -172,11 +217,14 @@ export function bindingCommand(
       if (!isHand(action.bone)) throw Error('接触需要选择一只手')
       if (action.positionOnly) {
         const palm = palmSocket(s.rig, side, action.point)
-        key = fixed([{ ...palm, position_only: true, grip_axis: action.gripAxis }])
+        key = fixed([
+          { ...palm, position_only: true, grip_axis: action.gripAxis },
+          ...retainedSupport(action.bone),
+        ])
       } else {
         const h = withHand(s, pose, t, side, action.point, false, action.gripAxis)
         pose = h.pose
-        key = fixed([h.socket])
+        key = fixed([h.socket, ...retainedSupport(action.bone)])
       }
       break
     }
@@ -208,10 +256,12 @@ export function bindingCommand(
       const to = opposite(arm())
       if (!aux) {
         const h = withHand(s, pose, t, sideOf(to), primary.point, false, primary.grip_axis)
-        if (h.report.error > 0.003)
-          throw Error('另一只手还差 ' + (100 * h.report.error).toFixed(1) + ' cm，请先移近道具')
+        if (contactMiss(h.report) > 0.003) throw Error(contactNote(h.report) + '，请先移近道具')
         pose = h.pose
-      } else if (report(s, aux, t).error > 0.003) throw Error('副手尚未贴合，请先调整握点')
+      } else {
+        const check = report(s, aux, t)
+        if (contactMiss(check) > 0.003) throw Error('副手尚未贴合。' + contactNote(check) + '，请先调整握点')
+      }
       key = follow(preserveAxis(measure(s, t, to, aux?.point ?? primary.point)), aux ? [primary] : [])
       break
     }
@@ -274,32 +324,52 @@ export function bindingCommand(
     }
   }
   if (key) {
-    const reserved = new Set(
-      contacts(key)
-        .map((h) => h.bone)
-        .filter(isHand),
-    )
-    for (const o of tools) {
-      const k = atFrame(o.bone_links, frame)
-      if (k?.actor_id === actorID && contacts(k).some((h) => reserved.has(h.bone)))
-        throw Error('手已被「' + o.name + '」占用，请先松开')
+    if (['support', 'slide', 'transfer'].includes(action.op)) {
+      const issue = builtInGripProblem(prop, key)
+      if (issue) throw Error(issue)
+    }
+    const reserved = new Set((key.mode === 'parent' ? [] : contacts(key)).map((h) => h.bone).filter(isHand))
+    if (reserved.size) {
+      const until = Math.min(
+        onward ?? Infinity,
+        obj.bone_links?.find((k) => k.frame > frame)?.frame ?? Infinity,
+      )
+      for (const o of tools) {
+        const candidates = [
+          atFrame(o.bone_links, frame),
+          ...(o.bone_links ?? []).filter((k) => k.frame > frame && k.frame < until),
+        ]
+        const conflict = candidates.find(
+          (k) =>
+            k?.mode !== 'parent' && k?.actor_id === actorID && contacts(k).some((h) => reserved.has(h.bone)),
+        )
+        if (conflict)
+          throw Error('第 ' + Math.max(frame, conflict.frame) + ' 帧手已被「' + o.name + '」占用，请先松开')
+      }
     }
     const resolved = resolveLink(s, pose, key, t)
     pose = resolved.pose
-    let links = insertLink(obj.bone_links, key)
-    if (onward !== undefined && !links.some((l) => l.frame > frame && l.frame <= onward)) {
-      // A change made on a storyboard marker must not leak into the next shot.
-      links = insertLink(
-        links,
-        previous
-          ? { ...previous, frame: onward }
-          : { frame: onward, mode: 'free', placement: later?.find((o) => o.id === obj.id)?.transform },
-      )
-    }
+    const links = placeLink(
+      raw,
+      obj,
+      key,
+      scope,
+      onward === undefined
+        ? undefined
+        : {
+            frame: onward,
+            mode: 'free',
+            placement: key.mode === 'parent' ? undefined : later?.find((o) => o.id === obj.id)?.transform,
+          },
+    )
     updates.push({
       object_id: prop.id,
       bone_links: links,
-      ...(frame === 0 ? { transform: resolved.transform } : {}),
+      // Passive keys overlay ordinary animation. Do not rewrite the base
+      // transform or create a pending transform draft on a keyed camera.
+      ...(frame === 0 && key.mode !== 'parent' && previous?.mode !== 'parent'
+        ? { transform: resolved.transform }
+        : {}),
     })
   }
   const freeze = key
@@ -312,7 +382,9 @@ export function bindingCommand(
     before,
     pose,
     freeze,
-    onward === undefined ? undefined : { at: onward, pose: later!.find((o) => o.id === actorID)?.pose ?? {} },
+    raw.timeline?.markers ?? [],
+    scope,
+    obj.bone_links?.find((k) => k.frame > frame)?.frame ?? onward,
   )
   if (change) updates.push(change)
   return updates

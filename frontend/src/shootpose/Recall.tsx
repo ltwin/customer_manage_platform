@@ -101,6 +101,7 @@ export function Recall({ asset, close, use, pin, place, busy, problem }: Props) 
             </button>
           </fieldset>
           {n && !n.canBorrowLens && <small>此机位含特殊变换，可复制完整场景查看。</small>}
+          {n && !n.studioLights && <small>完整灯组保留在原场景中。预演只能借用可还原的双平行光。</small>}
           {t && <small>试用时保留原收藏。请重新确认本次造型和实物道具。</small>}
           {problem && (
             <p role="alert" className="pr-failure">

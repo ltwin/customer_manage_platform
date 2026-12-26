@@ -26,8 +26,7 @@ export const rotation = (m: Matrix4) => {
 const pos = (m: Matrix4) => new Vector3().setFromMatrixPosition(m)
 export const hand = (s: HandSide) => s + 'Hand'
 export const sideOf = (s: string): HandSide => (s === 'rightHand' ? 'right' : 'left')
-export const atFrame = (keys: SceneObject['bone_links'], frame: number) =>
-  keys?.findLast((k) => k.frame <= frame)
+export { atFrame } from './relations.ts'
 export function insertLink(keys: SceneObject['bone_links'], step: Link) {
   return [...(keys ?? []).filter((x) => x.frame !== step.frame), step].sort((a, b) => a.frame - b.frame)
 }
@@ -113,8 +112,15 @@ export function follow(space: Space, socket: Socket, t: SceneTransform): SceneTr
   return { position: pivot.sub(offset).toArray(), rotation: q.toArray(), scale: t.scale }
 }
 export function linkTransform(s: Space, key: Link, t: SceneTransform) {
-  return key.mode === 'follow' && key.driver ? follow(s, key.driver, t) : (key.placement ?? t)
+  return key.driver ? follow(s, key.driver, t) : (key.placement ?? t)
 }
+// An aligned socket can still have a calibrated air gap. A wrist without
+// finger landmarks can follow, but cannot certify a new grip.
+export const contactMiss = (r: Report) => Math.max(r.error, r.palmGap ?? Infinity)
+export const contactNote = (r: Report) =>
+  r.palmGap === undefined
+    ? '缺少指节，无法验证掌心接触'
+    : '手掌距握点 ' + (1000 * contactMiss(r)).toFixed(1) + ' mm'
 export function report(s: Space, socket: Socket, t: SceneTransform): Report {
   const goal = v3(socket.point).applyMatrix4(localMatrix(t)).applyMatrix4(s.parent)
   const actual = v3(socket.position).applyMatrix4(boneMatrix(s.rig, socket.bone)).applyMatrix4(s.actor)

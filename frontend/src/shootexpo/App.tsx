@@ -1,3 +1,5 @@
+import { generationDemo, roomDemo } from '../shootbinding/version.ts'
+import { primaryShots } from '../shootroom/order.ts'
 import { useState, useEffect, useRef, createContext, useContext, type ReactNode } from 'react'
 import {
   WandSparkles,
@@ -98,7 +100,11 @@ export function Card({ node, actualLight = false }: { node: CanvasNode; actualLi
     }
   }, [id, isPlan, node.status.status_revision])
   const frames = sc?.scene.timeline.markers || []
-  const shots = plan?.plan.shots || []
+  const main = primaryShots(frames)
+  const shots = plan?.plan.shots.map((s) => {
+    const cover = (generationDemo && s.lit) || s.clay
+    return s.still || !cover ? s : { ...s, still: cover }
+  }) || []
   const covers = shots.filter((s) => s.still).slice(0, 3)
   const hero = shots.find((s) => s.still || s.marker)
   const [fixed, pin] = useState<SceneDocument>()
@@ -116,7 +122,7 @@ export function Card({ node, actualLight = false }: { node: CanvasNode; actualLi
       live = false
     }
   }, [hero?.adopted, hero?.scene, hero?.still])
-  const scene = hero && fixed?.id === hero.scene ? fixed : sc
+  const scene = hero && fixed?.id === hero.scene && (!hero.adopted || fixed.revision===hero.adopted) ? fixed : sc
   const marker = hero?.marker || frames[0]?.id
   return (
     <div className={'ex-card ' + (isPlan ? 'v8-card' : 'v8-scene')}>
@@ -133,6 +139,10 @@ export function Card({ node, actualLight = false }: { node: CanvasNode; actualLi
           <div className="v8-frame sp-reference">
             <Still source={hero.still} />
           </div>
+        ) : !isPlan && roomDemo && main.length>1 ? (
+          <div className="sr-scene-contact">
+            {main.slice(0,3).map(m=><Preview key={m.id} doc={scene} id={m.id} lit={scene?.scene.render.mode==='lit'}/>)}
+          </div>
         ) : marker ? (
           <Preview doc={scene} id={marker} lit={actualLight && scene?.scene.render.mode === 'lit'} />
         ) : (
@@ -143,9 +153,9 @@ export function Card({ node, actualLight = false }: { node: CanvasNode; actualLi
         )}
         <div className="sp-cover-bar">
           {isPlan ? <Clapperboard size={16} /> : <Box size={16} />}
-          <strong>{isPlan ? '拍摄策划' : '独立场景'}</strong>
+          <strong>{isPlan ? '拍摄策划' : roomDemo ? '3D 场景' : '独立场景'}</strong>
           <small>
-            {isPlan ? shots.length + ' 镜' : frames.length + ' 个机位'} <em>双击打开</em>
+            {isPlan ? shots.length + ' 镜' : roomDemo ? main.length+' 镜'+(frames.length>main.length?' · '+(frames.length-main.length)+' 备选':'') : frames.length + ' 个机位'} <em>双击打开</em>
           </small>
         </div>
       </div>
@@ -436,7 +446,7 @@ function Panel(host: DocumentHost) {
       </div>
     )
   }
-  if (active) return <Editor {...host} id={active.id} key={active.id} resultsOnly delegate={delegate} />
+  if (active) return <Editor {...host} id={active.id} key={active.id} resultsOnly delegate={(text) => delegate(text)} />
   const example = projects.find((p) => p.name === sample)
   const heading = {
     places: '选择漫展场地',

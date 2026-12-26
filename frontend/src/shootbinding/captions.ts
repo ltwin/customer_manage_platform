@@ -47,6 +47,7 @@ export function gripCaption(links: Parameters<typeof atFrame>[0], frame: number)
   if (key.mode === 'fixed') return '固定接触'
   const bone = key.driver?.bone
   if (!bone) return ''
+  if (key.mode === 'parent') return '跟随' + labelBone(bone)
   return bone.endsWith('Hand')
     ? labelBone(bone) + (key.targets?.length ? '主握' : '持物')
     : '跟随' + labelBone(bone)

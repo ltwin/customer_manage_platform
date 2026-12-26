@@ -3,6 +3,7 @@ package creativescene
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 )
 
 // reparent_objects from the assistant keeps world positions, as the editor's
@@ -143,6 +144,9 @@ func setField(raw map[string]json.RawMessage, key string, v any) error {
 
 func (p *reparentPlan) resolve(groups []reparentItem, moved map[string]bool) error {
 	for _, m := range p.moves {
+		if _, hasLinks := m.raw["bone_links"]; hasLinks {
+			return invalid("改挂时由场景换算已有骨骼关系，请勿指定 bone_links")
+		}
 		if m.Transform != nil {
 			return invalid("物件 %s：reparent_objects 的移动不要写 transform，改挂会自动保持世界位置", m.ObjectID)
 		}
@@ -193,6 +197,9 @@ func (p *reparentPlan) resolve(groups []reparentItem, moved map[string]bool) err
 			return err
 		}
 		if err := setField(m.raw, "transform", t); err != nil {
+			return err
+		}
+		if err := p.movePlacements(m); err != nil {
 			return err
 		}
 	}
@@ -343,6 +350,43 @@ func (p *reparentPlan) keepWorld(id string, parent *string) (Transform, error) {
 	if !ok {
 		return Transform{}, invalid("物件 %s 的变换不完整", id)
 	}
+	return p.under(id, parent, world)
+}
+
+// movePlacements converts the fixed / released steps from the old parent's
+// space. Bone-space sockets do not change when the object is regrouped.
+func (p *reparentPlan) movePlacements(m *reparentItem) error {
+	o := p.scene.objects[m.ObjectID]
+	if !slices.ContainsFunc(o.BoneLinks, func(k BoneLink) bool { return k.Placement != nil }) {
+		return nil
+	}
+	old := identity4()
+	if o.ParentID != nil {
+		var ok bool
+		if old, ok = p.scene.worldMatrix(*o.ParentID); !ok {
+			return invalid("物件 %s 的旧父级变换不完整", o.ID)
+		}
+	}
+	keys := slices.Clone(o.BoneLinks)
+	for i, k := range keys {
+		t := k.Placement
+		if t == nil {
+			continue
+		}
+		if err := validateTransform(*t); err != nil {
+			return err
+		}
+		world := old.mul(compose(vec3(t.Position), quat(t.Rotation), vec3(t.Scale)))
+		local, err := p.under(o.ID, m.ParentID, world)
+		if err != nil {
+			return err
+		}
+		keys[i].Placement = &local
+	}
+	return setField(m.raw, "bone_links", keys)
+}
+
+func (p *reparentPlan) under(id string, parent *string, world mat4) (Transform, error) {
 	local := world
 	where := "根"
 	if parent != nil {

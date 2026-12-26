@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { readRevisions, readRevision, type RevisionItem } from '../creative-scene/api.ts'
+import { edition, editionName, sameEdition } from './editions.ts'
 import type { Doc, Plan, Shot } from './data.ts'
 
 const brief = { story: '故事', character: '角色', place: '场地', limits: '现场约束', prep: '准备清单' }
@@ -10,6 +11,9 @@ const shotFields = {
   framing: '构图意图',
   light: '光位与曝光',
   need: '补拍与合成素材',
+  practical: '现场实物',
+  composite: '合成目标',
+  reshoot: '补拍原因',
   time: '开拍时间',
 }
 const author = { photographer: '摄影师', agent: '创作助手', system: '系统' }
@@ -67,13 +71,25 @@ export default function History({
     for (const shot of current.shots) {
       const old = previous.shots.find((s) => s.id === shot.id)
       if (!old) continue
+      if (!sameEdition(shot, old) && !shot.protected) {
+        changes.push({
+          label: shot.name + ' · 画面与机位',
+          before: editionName(old),
+          now: editionName(shot),
+          apply: () =>
+            edit({
+              ...current,
+              shots: current.shots.map((s) => (s.id === shot.id ? { ...s, ...edition(old) } : s)),
+            }),
+        })
+      }
       for (const key of Object.keys(shotFields) as (keyof typeof shotFields)[]) {
         if (old[key] === shot[key]) continue
         const patch: Partial<Shot> = { [key]: old[key] }
         changes.push({
           label: shot.name + ' · ' + shotFields[key],
-          before: old[key],
-          now: shot[key],
+          before: old[key] ?? '',
+          now: shot[key] ?? '',
           apply: () =>
             edit({
               ...current,
@@ -106,16 +122,13 @@ export default function History({
           ))}
         </select>
       </label>
-      <p>
-        与当前 v{view.revision}{' '}
-        比较创意和同一镜头的文字。取回单项会自动另存修改，机位、采用稿和现场记录保持不变。
-      </p>
+      <p>与当前 v{view.revision} 按镜号取回画面、机位或单项笔记。取回后自动另存，现场记录保持不变。</p>
       {error ? (
         <p role="alert">{error}</p>
       ) : !previous ? (
         <p>读取中…</p>
       ) : !changes.length ? (
-        <p>没有可取回的文字差异。</p>
+        <p>没有可取回的差异。</p>
       ) : (
         changes.map(({ label, before, now, apply }, i) => (
           <article key={i}>

@@ -1,0 +1,214 @@
+.cc-workspace .sg-dialog .cc-editor-dialog {
+  width: min(560px, calc(100vw - 28px));
+  max-height: min(850px, 91dvh);
+}
+.cc-workspace .sg-viewer .cc-editor-dialog {
+  width: min(980px, calc(100vw - 28px));
+}
+.sg-dialog .cc-dialog-body {
+  overflow: auto;
+}
+.sg-form {
+  display: grid;
+  gap: 15px;
+  padding: 4px 1px 10px;
+}
+.sg-fields {
+  display: grid;
+  grid-template-columns: 1fr 1.3fr;
+  gap: 10px;
+}
+.sg-form label,
+.sg-form p {
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--sub);
+  margin: 0;
+}
+.sg-form label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.sg-form label .input {
+  width: 100%;
+  font: inherit;
+  color: var(--ink-strong);
+  min-width: 0;
+}
+.sg-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: end;
+}
+.sg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+  gap: 8px;
+  max-height: 30dvh;
+  overflow: auto;
+}
+.sg-grid button,
+.sg-grid .sg-file {
+  padding: 6px;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 4px;
+  border: 1px solid var(--line, var(--border));
+  border-radius: 9px;
+  cursor: pointer;
+  min-width: 0;
+  font: inherit;
+  font-size: 12px;
+  background: none;
+  color: inherit;
+  min-height: 106px;
+}
+.sg-grid button[aria-pressed='true'] {
+  border-color: var(--ink-strong);
+  box-shadow: inset 0 0 0 1px var(--ink-strong);
+}
+.sg-grid button > span {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sg-grid .sg-file {
+  position: relative;
+  border-style: dashed;
+}
+.sg-file input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+}
+.sg-file:focus-within {
+  outline: 2px solid var(--ink-strong);
+  outline-offset: -2px;
+}
+.sg-grid .al-character-image {
+  width: 100%;
+  height: 89px;
+}
+.sg-image .al-character-image {
+  width: 100%;
+  height: clamp(158px, 32dvh, 360px);
+}
+.sg-viewer .sg-image .al-character-image {
+  height: 72dvh;
+}
+.sg-image img,
+.sg-grid img,
+.sg-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain !important;
+}
+.sg-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.sg-line > div:not(.sg-photo) {
+  min-width: 0;
+  flex: 1;
+}
+.sg-line strong {
+  color: var(--ink-strong);
+  overflow-wrap: anywhere;
+}
+.sg-line small,
+.sg-offer small {
+  display: block;
+  font-size: 12px;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.sg-photo {
+  flex-shrink: 0;
+  height: 58px;
+  width: 49px;
+  position: relative;
+  overflow: hidden;
+  border-radius: 7px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.sg-photo .al-character-image {
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+.sg-photo > button {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-items: end !important;
+  justify-content: end !important;
+  background: none;
+  border: none;
+  cursor: zoom-in !important;
+  color: var(--ink-strong);
+  padding: 2px !important;
+  opacity: 0;
+}
+.sg-photo > button:focus-visible,
+.sg-photo > button:hover {
+  opacity: 1;
+}
+.sg-style {
+  display: flex;
+  gap: 2px;
+  border-radius: 9px;
+  padding: 3px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.sg-style > button,
+.cc-agent-panel .sg-style > button {
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  background: none;
+  border: none;
+  border-radius: 7px;
+  padding: 7px 3px;
+  color: var(--sub);
+  cursor: pointer;
+  flex: 1;
+  white-space: nowrap;
+}
+.sg-style > button[aria-pressed='true'],
+.cc-agent-panel .sg-style > button[aria-pressed='true'] {
+  background: light-dark(#fff, #414a4b);
+  color: var(--ink-strong);
+  font-weight: 600;
+  box-shadow: 0 1px 4px #0001;
+}
+.cc-agent-panel .sg-offer {
+  display: grid;
+  gap: 11px;
+}
+.sg-offer p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.sg-offer .sr-tools {
+  margin-top: 0;
+  flex-wrap: wrap;
+}
+.sg-offer details > summary {
+  font-size: 12px;
+  cursor: pointer;
+}
+.sg-offer [role='alert'],
+.sg-form [role='alert'] {
+  color: light-dark(#a2412a, #ffb499);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}

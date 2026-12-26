@@ -479,7 +479,7 @@ export function Keyed({ path, children, label, disabled }: { path: string; child
  * Field commits carry a merge key, so typing in one field is one undo step
  * even when its commits wait to be sent together.
  */
-export function Properties({ object, count, readOnly, model, modelFailed = false, onUpdate, objects = [], physical = false, focusDistance, picking = false, onPickFocus, save, keys, children, section = 'all' }: {
+export function Properties({ object, count, readOnly, model, modelFailed = false, onUpdate, objects = [], physical = false, focusDistance, picking = false, onPickFocus, save, keys, children, relations, section = 'all' }: {
   object: SceneObject | null
   count: number
   readOnly: boolean
@@ -502,6 +502,7 @@ export function Properties({ object, count, readOnly, model, modelFailed = false
   /** With a timeline: the fields' key colours and menu. */
   keys?: FieldKeys
   section?: 'all' | 'object' | 'data' | 'transform'
+  relations?: ReactNode
   /** Type-specific controls below the common ones, such as a model's parameters. */
   children?: ReactNode
 }) {
@@ -534,6 +535,7 @@ export function Properties({ object, count, readOnly, model, modelFailed = false
           <>
             {section !== 'transform' && <TextField value={object.name} disabled={readOnly} onCommit={(name) => onUpdate({ object_id: object.id, name }, '重命名', `${object.id}:name`)} />}
             {section !== 'transform' && count > 1 && <small className="cc-scene-note">共选中 {count} 个物件，这里显示活动物件</small>}
+            {relations}
             {(['position', 'rotation', 'scale'] as const).map((part) => (
               <Keyed key={part} path={`transform.${part}`} disabled={locked}>
                 <fieldset className="cc-scene-transform-group" disabled={locked}>
@@ -567,7 +569,7 @@ export function Properties({ object, count, readOnly, model, modelFailed = false
               </label>
             </div>
             {lockedBy && <small className="cc-scene-note">受父级「{lockedBy.name || '未命名'}」锁定，解锁父级后可编辑变换</small>}
-            {section !== 'transform' && <div className="cc-scene-field">
+            {!relations && section !== 'transform' && <div className="cc-scene-field">
               <span>父级</span>
               <output className="cc-scene-output-val" aria-label="父级">{parent ? parent.name || parent.id : '无（场景根层级）'}</output>
             </div>}

@@ -1,0 +1,11 @@
+{
+  "manifest_schema_version": 2,
+  "display_name": "核对生成结果",
+  "required_tools": [
+    "review_generation@1"
+  ],
+  "required_model_capabilities": [
+    "tool_calling"
+  ],
+  "output_guidance": "仅按实收画面核对。"
+}

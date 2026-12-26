@@ -417,11 +417,17 @@ func (h *runtimeHandler) WrapInvokableToolCall(_ context.Context, next adk.Invok
 	}, nil
 }
 
+// Installed by optional document packages at process startup. It can refuse a
+// dependent operation before any external effect, even for sibling calls in
+// the same model batch. The refusal is journaled like a normal tool result.
+var beforeExtensionTool func(context.Context, store.TxAccountScope, *runtimeHandler, string, string) error
+
 func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string, read func(context.Context) (string, error)) (string, error) {
 	parent, _ := h.current.get()
 	var stepID, state string
 	var saved []byte
 	var recordedRetry, waitWrite, unavailable, missingInput bool
+	var readErr error
 	err := h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		consent, err := h.service.admitDispatchConsentInTx(ctx, tx, h.held, h.revisions)
 		if err != nil {
@@ -469,6 +475,12 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 		if missingInput && !recordedRetry {
 			return nil
 		}
+		if state == "prepared" && beforeExtensionTool != nil {
+			readErr = beforeExtensionTool(ctx, tx, h, name, args)
+			if readErr != nil {
+				return nil
+			}
+		}
 		if state == "prepared" && imageDocumentKey(name) && name != readImageDocTool && name != inspectImageTool && name != getImageSelectionTool {
 			waitWrite, err = waitForImageWrite(ctx, tx, h.held.RunID, stepID, name, args, saved)
 			return err
@@ -494,13 +506,12 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 	// I/O happens without row locks. Mutable permission is checked again before
 	// publishing its result to the model, in the same transaction as the journal.
 	var result string
-	var readErr error
 	switch {
 	case unavailable:
 		readErr = errUnavailableTool
 	case missingInput && !recordedRetry:
 		readErr = &structuredRefusal{result: `{"success":false,"code":"creative_tool_refused","effect":"none","message":"同批中为这个节点准备输入的操作失败，本项未执行。请先核对输入。"}`}
-	default:
+	case readErr == nil:
 		result, readErr = read(withToolStep(ctx, stepID))
 	}
 	code := ""

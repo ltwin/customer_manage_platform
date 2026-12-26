@@ -752,3 +752,35 @@ func TestCharacterTrashExpiryDeletesUndoHolds(t *testing.T) {
 		t.Fatalf("TrashExpiry left undo hold: count=%d err=%v", count, err)
 	}
 }
+
+func TestCharacterStyleRevision(t *testing.T) {
+	db, a, _ := setup(t)
+	ctx := t.Context()
+	image, _ := seedImageRevision(t, db, a, "card-base", "1")
+	second, _ := seedImageRevision(t, db, a, "card-alt", "2")
+	card := creativecontent.CharacterPayload{Name: "测试", Appearance: "短发", ViewStyle: "cel", Views: []creativecontent.CharacterView{{View: "front", ContentRevisionID: image.ID}}, Sources: []creativecontent.CharacterSource{}}
+	receipt, err := creativelibrary.CreateCharacter(ctx, a, cmd(t, creativelibrary.CreateCharacterInput{Character: card}))
+	initial := decode[creativelibrary.CharacterAssetResult](t, receipt, err)
+	card.StyleGroups = []creativecontent.CharacterStyleGroup{{Style: "cg", Views: []creativecontent.CharacterView{{View: "side", ContentRevisionID: second.ID}}}}
+	changed, err := creativelibrary.SaveCharacterRevision(ctx, a, cmd(t, creativelibrary.SaveCharacterRevisionInput{ID: initial.ID, ExpectedRevision: initial.Revision, Character: card}))
+	latest := decode[creativelibrary.CharacterAssetResult](t, changed, err)
+	if initial.ContentRevisionID == latest.ContentRevisionID || latest.Character.ViewCount != 1 || latest.Character.Views[0].ContentRevisionID != image.ID {
+		t.Fatal("alternate did not produce a new revision or changed default references")
+	}
+	var refs int
+	if err := db.QueryRow("SELECT count(*) FROM creative_content_revision_refs WHERE holder_revision_id=$1 AND role='character'", latest.ContentRevisionID).Scan(&refs); err != nil || refs != 2 {
+		t.Fatalf("wanted both held references %d %v", refs, err)
+	}
+	// Manual library saves do not hold the previous revision for undo.
+	// Check the immutable reference graph, not its current access grant.
+	if err := db.QueryRow("SELECT count(*) FROM creative_content_revision_refs WHERE holder_revision_id=$1 AND role='character'", initial.ContentRevisionID).Scan(&refs); err != nil || refs != 1 {
+		t.Fatalf("previous references changed %d %v", refs, err)
+	}
+	name := "短发形态"
+	patched, err := creativelibrary.PatchCharacterRevision(ctx, a, cmd(t, creativelibrary.CharacterPatchInput{ID: latest.ID, ExpectedRevision: latest.Revision, Variant: &name}))
+	result := decode[creativelibrary.CharacterAssetResult](t, patched, err)
+	saved, err := creativecontent.Read(ctx, a, result.ContentRevisionID)
+	if err != nil || len(saved.Payload.Character.StyleGroups) != 1 || saved.Payload.Character.StyleGroups[0].Views[0].ContentRevisionID != second.ID {
+		t.Fatalf("patch dropped alternate %v", err)
+	}
+}

@@ -45,9 +45,11 @@ func (k BoneLink) check(o Object, byID map[string]*Object) error {
 		}
 		return nil
 	}
-	if k.Mode != "follow" && k.Mode != "fixed" || (k.Mode == "follow") != (k.Driver != nil) ||
-		k.Mode == "fixed" && len(k.Targets) == 0 || len(k.Targets) > 2 {
-		return invalid("请指定骨骼跟随、固定接触或松开")
+	if k.Mode != "parent" && (o.Kind == KindCamera || o.Kind == KindLight) {
+		return invalid("灯光和摄像机只能跟随骨骼或解除关系")
+	}
+	if !k.validDirection() {
+		return invalid("请检查骨骼父级、握持或接触的驱动方向")
 	}
 	if err := k.validateActor(o, byID); err != nil {
 		return err
@@ -55,14 +57,27 @@ func (k BoneLink) check(o Object, byID map[string]*Object) error {
 	return k.checkSockets()
 }
 
+func (k BoneLink) validDirection() bool {
+	switch k.Mode {
+	case "parent":
+		return k.Driver != nil && len(k.Targets) == 0
+	case "follow":
+		return k.Driver != nil && len(k.Targets) <= 1
+	case "fixed":
+		return k.Driver == nil && len(k.Targets) > 0 && len(k.Targets) <= 2
+	default:
+		return false
+	}
+}
+
 func (k BoneLink) validateActor(o Object, byID map[string]*Object) error {
 	actor := byID[k.ActorID]
 	if actor == nil || actor.Kind != KindModelInstance || actor.Model == nil || actor.ID == o.ID {
-		return invalid("请指定同场景中独立的人物模型")
+		return invalid("请指定同场景中独立的骨架模型")
 	}
 	for p := actor; p != nil; p = parentOfLink(p, byID) {
 		if p.ID == o.ID || len(p.BoneLinks) > 0 {
-			return invalid("人物不能由绑定物件驱动，请先解除依赖")
+			return invalid("骨架不能由绑定物件驱动，请先解除依赖")
 		}
 	}
 	return nil
@@ -105,9 +120,6 @@ func validateBoneLinks(objects []Object, byID map[string]*Object) error {
 		if len(o.BoneLinks) == 0 {
 			continue
 		}
-		if o.Kind == KindCamera || o.Kind == KindLight {
-			return invalid("绑定物件应为模型、基础体或组")
-		}
 		if claims == nil {
 			claims = make(map[string][]armUse)
 		}
@@ -126,6 +138,10 @@ func claimHands(o Object, byID map[string]*Object, claims map[string][]armUse) e
 		previous = k.Frame
 		if err := k.check(o, byID); err != nil {
 			return invalid("物件 %s 第 %d 帧：%v", o.ID, k.Frame, err)
+		}
+		// Rigid children read the final pose without owning an IK slot.
+		if k.Mode == "parent" || k.Mode == "free" {
+			continue
 		}
 		until := maxFrame + 1
 		if i+1 < len(o.BoneLinks) {
@@ -182,7 +198,7 @@ func checkBindingRigs(active map[string][]BoneLink, models, before map[string]*M
 		}
 		rig := rigOf(ref)
 		if !rig.known || !rig.skeleton {
-			return invalid("人物 %s 缺少可用骨架，请先解除绑定", id)
+			return invalid("模型 %s 缺少可用骨架，请先解除绑定", id)
 		}
 		swapped := false
 		if old := before[id]; old != nil && *old != *ref {

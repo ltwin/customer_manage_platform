@@ -33,7 +33,7 @@ const (
 )
 
 func sceneWriteTool(name string) bool {
-	return name == editSceneTool || name == writeModelTool || name == poseCharacterTool
+	return name == editSceneTool || name == writeModelTool || name == poseCharacterTool || name == "compose_shots" || name == "set_grip"
 }
 
 // sceneResources lets reads, bakes and screenshots of one scene run side by
@@ -291,6 +291,9 @@ func isRawNull(fields map[string]json.RawMessage, key string) bool {
 	return ok && strings.TrimSpace(string(v)) == "null"
 }
 
+// Optional loopback hosts provide a rig runtime during startup.
+var resolveAgentBindings creativescene.FrameResolver
+
 func (h *runtimeHandler) readScene(ctx context.Context, raw string) (any, error) {
 	if fields := rawTopFields(raw); fields != nil {
 		if _, hasShot := fields["shot"]; hasShot {
@@ -318,7 +321,7 @@ func (h *runtimeHandler) readScene(ctx context.Context, raw string) (any, error)
 		if err != nil {
 			return err
 		}
-		out, err = creativescene.AgentReadInTx(ctx, tx, creativescene.ReadInput{DocumentID: args.DocumentID, Frame: args.Frame, ObjectIDs: args.ObjectIDs,
+		out, err = creativescene.AgentReadInTx(ctx, tx, creativescene.ReadInput{ResolveBindings: resolveAgentBindings, DocumentID: args.DocumentID, Frame: args.Frame, ObjectIDs: args.ObjectIDs,
 			IncludeCode: args.IncludeCode, ConversationRuns: runs, MaxBytes: h.service.limits.ToolResultBytes - 1024})
 		return err
 	})

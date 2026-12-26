@@ -77,6 +77,8 @@ import { guides as allGuides, type Guide } from './state/sceneStore.ts'
 import { cameraDefaults } from './state/apply.ts'
 import { SceneAreaLight } from './render/lightModel/lights.ts'
 import { FaceOverlay } from './faceEdit/FaceOverlay.tsx'
+import { RelationLines } from './rig/RelationLines.tsx'
+import type { Relations } from './rig/relations.ts'
 import { BoneOverlay, type BoneKeyState } from './pose/BoneOverlay.tsx'
 import { boneSegments, bonesOf, pickBone } from './pose/pick.ts'
 import { posingFor, shownPosables } from './rig/pose.ts'
@@ -148,6 +150,7 @@ export type ViewportProps = {
   scene: EvaluatedScene
   /** Unevaluated document/preview scene snapshot, used to distinguish playback evaluation from real scene edits. */
   sourceScene?: Scene
+  relations?: Relations
   /** Summaries of the models the scene names, by content revision. */
   models: Readonly<Record<string, SceneModel>>
   /** A new code model being baked, drawn translucent where it will land. */
@@ -364,6 +367,9 @@ export function Viewport(props: ViewportProps) {
           <ViewKeeper initial={props.camera} onChange={(camera) => { if (!viewLock) props.onCamera(camera) }} />
           <CameraViewRig scene={props.scene} ui={props.ui} />
           {showOverlays && faceEdit && props.faceMeshes && <FaceOverlay objectID={faceEdit.objectID} meshes={props.faceMeshes} selected={faceEdit.selected} />}
+          {showOverlays && props.relations && selection.active && !playing && !faceEdit && (
+            <RelationLines relations={props.relations} active={selection.active} bone={poseMode?.selected.at(-1)} cameraID={cameraView} />
+          )}
           {showOverlays && poseMode && <BoneOverlay objectID={poseMode.objectID} selected={poseMode.selected} keyState={props.boneKeyState ?? noKeyState} />}
           {!playing && showOverlays && !props.readOnly && !modal && !inside && ['move', 'rotate', 'scale'].includes(tool) && (
             <Gizmo tool={tool} scene={props.scene} ui={props.ui} ids={topmost(selection.selected, props.scene.objects)} mac={props.mac} onCommit={onCommit} onDragging={props.onDragging} />

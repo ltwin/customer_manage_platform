@@ -676,10 +676,8 @@ export function projected(
           action.content_revision_id ||
           action.document_id ||
           action.document_options ||
-          action.type_key === 'core.scene' ||
-          action.type_key === 'core.layered_image' ||
-          action.type_key === 'internal.document' ||
-          action.type_key === 'core.character'
+          // Document extensions also require an authoritative document_id.
+          !['core.text', 'core.link', 'core.image', 'core.video', 'core.audio', 'core.group'].includes(action.type_key)
         )
           return false
         createdTopLevel.add(action.node_id)

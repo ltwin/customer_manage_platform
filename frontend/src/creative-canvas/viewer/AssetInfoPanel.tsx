@@ -1,7 +1,8 @@
+import {ViewGallery} from '../assets/CharacterStyles.tsx'
 import { hdriRows } from './hdriInfo.ts'
 import { assetPoseRows } from './poseInfo.ts'
 import { CharacterImage } from '../assets/CharacterFields.tsx'
-import { characterIdentity, characterOf, characterViewLabel } from '../assets/character.ts'
+import { characterIdentity, characterOf, allViews } from '../assets/character.ts'
 import { Fragment } from 'react'
 import AssetDescriptionInput from "../assets/AssetDescriptionInput.tsx"
 import { ArrowUpRight, Download, Plus, Trash2, Undo2, X } from 'lucide-react'
@@ -132,40 +133,13 @@ export default function AssetInfoPanel({
               {asset.character && <small>{characterIdentity(asset.character)}</small>}
               {!!character.aliases?.length && <small>别名 · {character.aliases.join('、')}</small>}
             </section>
-            <section className="v-sec">
-              <header>参考图</header>
-              <div className="v-character-views">
-                {character.views.map((view, index) => {
-                  const caption = `${characterViewLabel(view.view)}${index === 0 ? ' · 封面' : ''}`
-                  return (
-                    <figure key={`${view.content_revision_id}:${index}`}>
-                      <button
-                        type="button"
-                        className="v-character-thumb"
-                        aria-label={`查看参考图：${caption}`}
-                        aria-pressed={characterSlideIndex === index}
-                        onClick={() => onSelectCharacterSlide?.(index)}
-                      >
-                        <CharacterImage
-                          id={view.content_revision_id}
-                          label={characterViewLabel(view.view)}
-                        />
-                      </button>
-                      <figcaption>
-                        {caption}
-                        {view.note && <div>{view.note}</div>}
-                      </figcaption>
-                    </figure>
-                  )
-                })}
-              </div>
-            </section>
+            <ViewGallery card={character} active={characterSlideIndex} onSelect={onSelectCharacterSlide}/>
             {!!character.sources.length && (
               <section className="v-sec">
                 <header>原始素材</header>
                 <div className="v-character-views">
                   {character.sources.map((source, index) => {
-                    const slideIdx = character.views.length + index
+                    const slideIdx = allViews(character).length + index
                     return (
                       <figure key={`${source.content_revision_id}:${index}`}>
                         <button

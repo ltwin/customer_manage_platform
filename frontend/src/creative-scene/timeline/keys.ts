@@ -51,6 +51,7 @@ import {
   worldAreaScale,
   type WireOp,
 } from "../state/apply.ts";
+import { scopedKeys } from "./scopedKeys.ts";
 import type { PropertiesTab } from "../state/sceneStore.ts";
 
 // Timeline keyframes and shot bookmarks are strictly orthogonal: shots are
@@ -214,6 +215,7 @@ export type TimelineEdit = {
   frame: number;
   autoKey: boolean;
   poseBaseWithoutChannel?: boolean;
+  scope?: "shot" | "interval" | "scene";
   unkeyed: PathValues;
   baseline: PathValues;
 };
@@ -398,6 +400,12 @@ export function routeEdit(scene: Scene, ops: readonly WireOp[], t: TimelineEdit)
   const routeValue = (id: string, track: Track, value: unknown, set: Patch["set"], restore: (value: unknown) => void) => {
     const { path, base, keys, sample } = track;
     const keyed = keys.length > 0;
+    if ((t.scope === "shot" || t.scope === "interval") && base !== undefined) {
+      restore(base);
+      forget(id, [path]);
+      set.push(...scopedKeys(track, t.frame, value, scene.timeline.markers, t.scope));
+      return;
+    }
     if (!keyed && !t.autoKey) {
       if (baseline[id]?.[path] === undefined)
         baseline = withValue(baseline, id, path, base);

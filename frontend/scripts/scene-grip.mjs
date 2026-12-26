@@ -1,13 +1,21 @@
 // V12's offline tool host uses the same solver and commands as the editor.
 // Nothing supplied by the model is a file name, executable or URL.
 import { readFileSync } from 'node:fs'
-import { pathToFileURL } from 'node:url'
 import { direct, skeleton } from './direct-frame.mjs'
 import { builtinModel, builtinBodies } from '../src/creative-scene/models/catalog.ts'
 import { posableOf } from '../src/creative-scene/rig/pose.ts'
 import { evaluateChannelsAt } from '../src/creative-scene/timeline/evaluate.ts'
-import { atFrame, measure, space, setRig } from '../src/creative-scene/rig/attachments.ts'
+import {
+  atFrame,
+  measure,
+  space,
+  setRig,
+  report as contact,
+  contactMiss,
+  contactNote,
+} from '../src/creative-scene/rig/attachments.ts'
 import { applyOp } from '../src/creative-scene/state/apply.ts'
+import { builtInGripProblem } from '../src/shootbinding/handle.ts'
 import { bindingCommand } from '../src/shootbinding/actions.ts'
 import { registerRig, evaluateLinks, actorRig } from '../src/shootbinding/native.ts'
 
@@ -27,13 +35,25 @@ function mapped(scene, frame) {
   return evaluateLinks(evaluateChannelsAt(scene, frame), frame)
 }
 
-function bindSword(actor, pivot, rig, sword) {
+function bindSword(actor, pivot, rig, sword, report) {
   setRig(rig, actor.pose)
   const s = space(rig)
   const driver = measure(s, pivot.transform, sword.hand + 'Hand', [0, 0, 0])
   const targets = sword.gap
     ? [measure(s, pivot.transform, sword.hand === 'left' ? 'rightHand' : 'leftHand', [0, -sword.gap, 0])]
     : []
+  for (const item of [driver, ...targets]) {
+    const stats = contact(s, item, pivot.transform)
+    const reached = report.ik?.find(([name]) => name === item.bone)?.[1]
+    check(
+      reached === true && contactMiss(stats) <= 0.003,
+      (item.bone === 'leftHand' ? '左' : '右') +
+        '手握持未完成。' +
+        contactNote(stats) +
+        (reached ? '' : '，手臂不可达') +
+        '，请靠近躯干或调整肘向再试。',
+    )
+  }
   pivot.bone_links = [{ frame: 0, mode: 'follow', actor_id: actor.id, driver, targets }]
 }
 
@@ -62,6 +82,7 @@ export function directWithGrips(input) {
 function request(a, prop) {
   const { op, bone, degrees, axis, metres } = a
   const point = a.point ??
+    (op === 'parent' ? [0, 0, 0] : undefined) ??
     builtinModel(prop.model?.builtin ?? '')?.manifest.anchors.find((x) => x.id === 'grip')?.position ?? [
       0, 0, 0,
     ]
@@ -72,6 +93,7 @@ function request(a, prop) {
     '物件局部挂点需为三个坐标，单位米',
   )
   switch (op) {
+    case 'parent':
     case 'attach':
     case 'contact':
       check(typeof bone === 'string' && bone, '请指定骨骼')
@@ -120,7 +142,9 @@ function describe(scene, frame, id) {
   const k = atFrame(o.bone_links, frame)
   const gauges = stats.get(id)
   check(!gauges?.error, gauges?.error)
+  const issue = builtInGripProblem(o, k)
   return {
+    contact_warning: issue,
     object_id: id,
     name: o.name,
     frame,
@@ -133,7 +157,11 @@ function describe(scene, frame, id) {
       error_mm: mm(r.error),
       palm_gap_mm: r.palmGap !== undefined ? mm(r.palmGap) : undefined,
       target_m: r.socket.toArray(),
-      within_3mm: r.error <= 0.003,
+      socket_aligned: r.error <= 0.003,
+      within_3mm:
+        k?.mode === 'parent' || !r.bone.endsWith('Hand')
+          ? r.error <= 0.003
+          : !issue && contactMiss(r) <= 0.003,
     })),
   }
 }
@@ -143,14 +171,14 @@ export function gripAction({ source, args: a }) {
   const { scene } = mapped(source, frame)
   const objects = scene.objects
   const prop = objects.find((o) => o.id === a.object_id)
-  check(
-    prop && !actorRig(prop) && !prop.camera && !prop.light && prop.primitive?.builtin !== 'ground@1',
-    '请选取独立道具或组合根节点',
-  )
+  check(prop && !actorRig(prop) && prop.primitive?.builtin !== 'ground@1', '请选择独立物件或组的根节点')
   const before = describe(source, frame, a.object_id)
   if (a.op === 'inspect') return { report: before, operations: [] }
   const actor = objects.find((o) => o.id === (a.actor_id ?? before.active?.actor_id))
-  check(actor && actorRig(actor), '助手目前可操作内置素体，请指定人物实例 ID。外部骨架可在 3D 面板调整')
+  check(
+    actor && actorRig(actor),
+    '助手目前可操作内置素体，请指定人物实例 ID。外部骨架可在物件属性的关系面板调整',
+  )
   const blocked = (o) =>
     o.locked || !o.visible || (o.parent_id && blocked(objects.find((p) => p.id === o.parent_id)))
   check(!blocked(actor) && !blocked(prop), '人物或物件已锁定或隐藏，请先确认修改权限及选片')
@@ -159,22 +187,48 @@ export function gripAction({ source, args: a }) {
   const operation = { op: 'update_objects', updates }
   const out = applyOp({ title: '', scene: source }, operation)
   const after = describe(out.scene, frame, prop.id)
-  if (after.contacts.some((r) => !r.within_3mm))
+  const preserved = a.op === 'attach' && !a.snap && a.preserve_offset === true
+  if (after.contact_warning && !preserved) throw Error(after.contact_warning)
+  const missed = after.contacts.filter((r) => !r.within_3mm && !(preserved && r.socket_aligned))
+  if (missed.length)
     throw Error(
       '此次调整未写入，' +
-        after.contacts
-          .filter((r) => !r.within_3mm)
-          .map((r) => r.bone + ' 还差 ' + r.error_mm + ' mm')
+        missed
+          .map(
+            (r) =>
+              r.bone +
+              (r.palm_gap_mm === undefined
+                ? ' 缺少指节，无法验证接触'
+                : ' 还差 ' + Math.max(r.error_mm, r.palm_gap_mm) + ' mm'),
+          )
           .join('，') +
         '。请先移近物件或调整姿态',
     )
   return { report: after, operations: [operation] }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+export function resolveFrame({ source, resolve_frame: frame }) {
+  const { scene, stats } = mapped(source, frame)
+  const error = [...stats.values()].find((s) => s.error)
+  check(!error, error?.error)
+  return {
+    solved: scene.objects.map(({ id, transform, pose }) => ({ id, transform, pose })),
+    report: { frame },
+  }
+}
+
+if (import.meta.main) {
   try {
     const input = JSON.parse(readFileSync(0, 'utf8'))
-    process.stdout.write(JSON.stringify(input.args ? gripAction(input) : directWithGrips(input)))
+    process.stdout.write(
+      JSON.stringify(
+        input.resolve_frame !== undefined
+          ? resolveFrame(input)
+          : input.args
+            ? gripAction(input)
+            : directWithGrips(input),
+      ),
+    )
   } catch (e) {
     process.stdout.write(JSON.stringify({ error: e.message }))
   }

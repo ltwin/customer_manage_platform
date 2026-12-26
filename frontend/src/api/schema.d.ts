@@ -3975,6 +3975,12 @@ export interface components {
             appearance: string;
             /** @description 有序的生成参考图，第一张为封面。同一修订只出现一次 */
             views: components["schemas"]["CreativeCharacterView"][];
+            view_style?: components["schemas"]["CreativeCharacterStyle"];
+            /** @description 同一造型的其他画风组。普通角色引用只展开默认 views。切换画风时选定另一组中的明确图片修订。 */
+            style_groups?: {
+                style: components["schemas"]["CreativeCharacterStyle"];
+                views: components["schemas"]["CreativeCharacterView"][];
+            }[];
             /** @description 用于追溯的原始素材，不会发送给生成模型 */
             sources: {
                 content_revision_id: string;
@@ -3988,10 +3994,20 @@ export interface components {
             attribution?: string;
             source_urls?: string[];
         };
+        /**
+         * @description 未标记、2D 赛璐璐、半写实 CG 或写实摄影。旧卡未标记时保持原有参考顺序。
+         * @enum {string}
+         */
+        CreativeCharacterStyle: "unclassified" | "cel" | "cg" | "realistic";
         CreativeCharacterView: {
             content_revision_id: string;
             /** @enum {string} */
             view: "front" | "three_quarter" | "side" | "back" | "face" | "full_body" | "detail" | "turnaround" | "other";
+            /**
+             * @description 由创作者逐图核对，未核实的网络候选和推演图不能标为官方资料。
+             * @enum {string}
+             */
+            provenance?: "official" | "practical" | "interpretation" | "generated" | "unknown";
             note?: string;
         };
         CreativeCharacterIP: {
@@ -9449,6 +9465,19 @@ export interface components {
             /** @description 可为空串；界面上为空时显示「分镜 N」（按列表顺序编号） */
             name: string;
             frame: number;
+            /** @description 该镜按演员物件标记的角色卡来源。只作定位。读取和渲染时另行核对画布、卡片修订和图片权限。 */
+            cast_refs?: {
+                actor_id: string;
+                node_id: string;
+                revision_id: string;
+            }[];
+            /** @description 同场景的原镜标记 ID。备选不增加叙事镜数。原镜被移除后保留来源以便追溯。 */
+            variant_of?: string;
+            /**
+             * @description 与 variant_of 同时出现，标明试机位、试动作或试灯。
+             * @enum {string}
+             */
+            variant_kind?: "camera" | "pose" | "light";
             /** @description 摄像机物件 ID。新增分镜或改绑机位时必须非空且指向修改后场景中 kind = camera 的物件；事后摄像机被删除或历史空串分镜允许原样留存不阻塞其他分镜编辑，换绑前不能导出或按分镜回看。 */
             camera_object_id: string;
         };
@@ -9654,7 +9683,7 @@ export interface components {
             volume?: components["schemas"]["CreativeSceneVolume"];
             animation?: components["schemas"]["CreativeSceneAnimation"];
         };
-        /** @description 挂点相对骨骼的刚性变换。point 是道具模型局部坐标，position 与 rotation 是接触点及道具朝向在骨骼空间中的偏移。pole 为手臂在人物空间的肘向。 */
+        /** @description 挂点相对骨骼的刚性变换。point 是物件局部坐标，position 与 rotation 是挂点及物件朝向在骨骼空间中的偏移。pole 为手臂在骨架空间的肘向。 */
         CreativeSceneBoneSocket: {
             bone: string;
             point: number[];
@@ -9668,17 +9697,17 @@ export interface components {
              */
             grip_axis?: "x" | "y" | "z" | "-x" | "-y" | "-z";
         };
-        /** @description 从 frame 起生效的离散跟随关系。follow 由 driver 带动物件，fixed 由物件带动手，free 解除。targets 是贴合握点的手。placement 保留切换时物件相对其父级的姿态。 */
+        /** @description 从 frame 起生效的骨骼关系。parent 仅跟随 driver 骨骼，不占用手、无 IK 目标。follow 为原有握持跟随，fixed 由物件带动手，free 解除关系。灯光和摄像机只支持 parent 和 free。targets 是贴合握点的手。placement 保留切换时物件相对其层级父物件的姿态。 */
         CreativeSceneBoneLink: {
             frame: number;
             /** @enum {string} */
-            mode: "follow" | "fixed" | "free";
+            mode: "parent" | "follow" | "fixed" | "free";
             actor_id?: string;
             driver?: components["schemas"]["CreativeSceneBoneSocket"];
             targets?: components["schemas"]["CreativeSceneBoneSocket"][];
             placement?: components["schemas"]["CreativeSceneTransform"];
         };
-        /** @description 道具的骨骼关系轨，按帧严格递增，整体替换。空数组清除全部。随物件摆放单元撤销。 */
+        /** @description 物件的骨骼关系轨，按帧严格递增，整体替换。空数组清除全部。随物件摆放单元撤销。 */
         CreativeSceneBoneLinks: components["schemas"]["CreativeSceneBoneLink"][];
         /** @description 基础姿态（scene-pose-system 子项 4），只在 kind=model_instance 且模型带骨架时允许。键为标准人形骨骼名（模型须有人形映射）或 node:<节点下标>（须是模型骨架摘要里的关节）；值为这根骨骼相对静止姿势的变化。有骨骼通道的骨骼按通道求值，其余取这里的值，所有分镜共用。 存储时四元数归一化、取 w ≥ 0 并保留 6 位小数，位移保留 5 位小数，等于静止姿势的项去掉，空对象去掉。 */
         CreativeScenePose: {
@@ -9960,8 +9989,10 @@ export interface components {
             object_id: string;
             parent_id: string | null;
             order: number;
-            /** @description 同时替换该物件的局部变换；调用方据此保持世界位置，服务端照写。 */
+            /** @description 同时替换该物件的局部变换。调用方据此保持世界位置，服务端照写。 */
             transform?: components["schemas"]["CreativeSceneTransform"];
+            /** @description 改挂时与 transform 同时传入，在同一次可撤销操作中换算固定和解除关系键的父级空间。省略则保留原关系轨。 */
+            bone_links?: components["schemas"]["CreativeSceneBoneLinks"];
         };
         /** @description 涉及 environment。至少提供 environment 或 animation。两者都提供时，先整体替换 environment，再应用仅含 environment.* 路径的 animation。 切换天空类型或关闭雾时，可在同一操作用 animation.clear 清除不兼容通道。 */
         CreativeSceneSetEnvironment: {

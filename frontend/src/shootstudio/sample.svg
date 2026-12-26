@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="630" height="1000" viewBox="0 0 390 620" fill="none">
+<defs>
+ <linearGradient id="a" x2="1" y2="1"><stop stop-color="#4e5b68"/><stop offset=".45" stop-color="#243140"/><stop offset="1" stop-color="#101925"/></linearGradient>
+ <linearGradient id="b" y2="1" x2=".4"><stop stop-color="#fffdf3"/><stop offset="1" stop-color="#aabbbd"/></linearGradient>
+ <linearGradient id="c"><stop stop-color="#42778b"/><stop offset=".6" stop-color="#68b2c8"/><stop offset="1" stop-color="#447f95"/></linearGradient>
+ <linearGradient id="s" x2="1" y2=".1"><stop stop-color="#222939"/><stop offset=".6" stop-color="#4a515e"/><stop offset="1" stop-color="#0e1828"/></linearGradient>
+ <g id="arm" stroke-linejoin="round">
+ <path d="M99 51Q80 63 79 87L62 148 64 156 48 223 74 232 98 164 110 95Z" fill="url(#a)" stroke="#16222d"/>
+ <path d="M79 94 62 148 67 152 74 147 85 97Z" fill="#536575"/><path d="M73 143l22-16-21 26 18-12-23 32" fill="#1b2837"/>
+ <path d="m76 99 24 8-4 12-24-8zm-10 62 29 8-3 6-28-8z" fill="url(#c)"/>
+ <path d="m54 211 25 8-5 15-26-9z" fill="#111a28" stroke="#405061"/><path d="m51 220 25 8" stroke="#7ecfe0" stroke-width="2"/>
+ <path d="m58 209 8-29 14 4-7 30z" fill="#273546" stroke="#637382"/><path d="m61 206 8-20 6 1" stroke="#839498"/>
+ </g>
+ <g id="lapel">
+ <path d="M113 38 91 55 98 106 111 151 83 263 63 299 126 279 146 159 144 93Z" fill="url(#a)" stroke="#293945"/>
+ <path d="M104 52 91 55 98 83 110 124 115 144 114 101Z" fill="#495669"/>
+ <path d="m104 49 12 45 22 21-17-37z" fill="#152331"/><path d="m107 48 16 39 14 22" stroke="#89a0ad"/>
+ <path d="m114 168-21 87-14 31 29-17 25-86z" fill="#1a2634"/><path d="m95 267-22 24 50-19 10-62" fill="#384756"/>
+ <path d="M110 180 89 260 72 293 123 274" stroke="#5795ab" stroke-width="1.8"/>
+ <path d="m110 191 24-11-3 8-24 11z" fill="#70828a"/>
+ </g>
+ <g id="sword" stroke-linejoin="round"><path d="M0 0h12l-3 178-4 17-4-17z" fill="url(#b)" stroke="#253544" stroke-width="1.8"/><path d="m5 4 1 176 3-21L11 4" fill="#647583"/><path d="M1-62h10v61H1z" fill="url(#s)" stroke="#15262c"/><path d="m1-52 10-4M1-42l10-4M1-32l10-4M1-22l10-4M1-12l10-4" stroke="#84949a" stroke-width="2"/><path d="m-20 5 1-7 23-5 26 5 2 7-26-4z" fill="#3f4246" stroke="#232830"/><path d="M5-8 13-2 6 6-1-1Z" fill="#5da2b9"/><path d="M0-62 7-68 12-61 6-55z" fill="#303f4a"/></g>
+</defs>
+
+<rect width="390" height="620" rx="2" fill="#e3e5e4"/>
+<path d="M23 136h344M23 274h344M23 440h344M23 579h344M190 35v545" stroke="#a0b0ac" stroke-dasharray="2 5"/>
+<path d="M168 124C123 138 118 181 107 220L92 285 157 255H222L248 281 266 234Q250 183 225 120Z" fill="#452e2a"/>
+<path d="M157 160Q146 146 128 85L132 38Q173 72 179 136ZM201 141C194 92 226 43 241 33Q245 76 226 137Z" fill="#402e2d"/>
+<path d="M167 128 139 62Q140 103 159 140ZM207 133Q209 101 235 52L217 127Z" fill="#946a5b"/>
+<g transform="translate(37 163)">
+<path d="M102 201H141L142 360 134 396 96 403 102 320Z M160 200H193L201 390 198 401 162 398Z" fill="#192534"/>
+<path d="M107 260 100 374 141 376 141 261Z M163 260 162 375 204 377 196 257Z" fill="url(#a)"/>
+<path d="M100 379 137 383 137 413 73 413 76 401Z M164 383 201 379 229 403 229 412 166 412Z" fill="#101d27"/>
+<path d="M103 327 138 330M163 331 200 325" stroke="#6b8f96" stroke-width="3"/>
+<g transform="translate(-5 5) scale(.98)">
+ <path d="M130 45V26Q150 17 170 26V45" fill="#c5bdb1"/>
+ <path d="M75 290 113 157H190L218 285 140 276Z" fill="#101c29"/>
+ <use href="#arm"/><use href="#arm" transform="translate(300 0) scale(-1 1)"/>
+ <path d="M116 37 149 32 184 40 188 189 177 219 125 219 114 176Z" fill="url(#b)"/>
+ <path d="M118 44 142 71 137 140 156 145 173 73 184 39 150 37Z" fill="#edf2ef"/>
+ <path d="m119 155 59 2 23 90-103-7z" fill="#263342"/><path d="M130 172 126 238 151 243 150 177ZM159 174 164 239 187 243 170 172Z" fill="#4a5662"/>
+ <path d="M99 242 202 249" stroke="#76b4c7" stroke-width="3"/>
+ <use href="#lapel"/><use href="#lapel" transform="translate(300 0) scale(-1 1)"/>
+ <path d="M115 32 130 19 149 46 169 19 186 32 166 67 149 52 134 68Z" fill="#243644" stroke="#1c2939"/>
+ <path d="m129 23 19 26-13 14-13-23m45-17-16 26 15 13 13-24" fill="#697b85"/>
+ <path d="m148 51 7 4-2 9 8 40-12 28-6-24 4-42-5-9z" fill="url(#c)"/>
+ <path d="m111 83 13 9-12 14z" fill="#75a8b4"/><path d="m112 87 7 6-6 7" stroke="#273746"/>
+ <path d="m178 45 13 14-6 25-13-11z" fill="#182635" stroke="#6c7f8d"/>
+ <path d="M106 149 185 142 191 159 111 166Z" fill="#101e2b" stroke="#506372"/><path d="M136 147 156 145 159 160 139 162Z" stroke="#9caab0" stroke-width="3"/>
+ <path d="M109 155 163 178 180 201" stroke="#354953" stroke-width="7"/>
+ <path d="M163 148 189 144 197 179 171 184Z" fill="#3a4955" stroke="#152732"/><path d="m164 148 25-4 2 12-25 4z" fill="#53606c"/>
+ <g transform="translate(229 97) rotate(-15)"><use href="#sword"/></g>
+</g>
+</g>
+<g stroke="#291d22" stroke-linejoin="round">
+<path d="M134 148C124 86 233 90 233 156L250 208 214 178 158 190 133 208Z" fill="#4d352f"/>
+<path d="M168 163 167 187 182 211 205 186 203 164Z" fill="#deb194" stroke="none"/>
+<path d="M149 133 219 131 214 162 203 174 184 182 165 174 154 163Z" fill="#f6d4b4"/>
+<path d="M142 170 135 132Q137 112 164 105L182 101Q223 100 234 140L229 175 215 142 202 130 206 145 183 124 174 144 170 132 153 149 157 162 149 190Z" fill="#563830"/>
+<path d="M158 147 171 146M198 146 210 147" stroke-width="3"/>
+<path d="M164 148v6M204 148v6" stroke="#3a7c98" stroke-width="5"/>
+<path d="M180 167H189" stroke="#ba7058" stroke-width="1.3"/>
+<path d="m144 124 13-10 7 8M202 117l17 11" stroke="#946556" stroke-width="3"/>
+</g>
+<path d="M258 80H308L323 94 306 119 260 115Z" fill="#243140"/>
+<rect x="261" y="129" width="25" height="9" fill="#5c9eaa"/>
+<rect x="290" y="129" width="25" height="9" fill="#583e37"/>
+<text x="29" y="598" font-family="sans-serif" font-weight="600" font-size="9" letter-spacing="2" fill="#314751">COSTUME STUDY　 /　 01　　 CONCEPT ONLY</text>
+
+</svg>

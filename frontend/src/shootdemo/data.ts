@@ -1,3 +1,6 @@
+import { frameSignature, readFacts, type ShotFacts } from './facts.ts'
+import { worldOf } from '../creative-scene/state/world.ts'
+import { bindingProblem, prepareAttached } from '../creative-scene/rig/attachmentRuntime.ts'
 import { stage } from './blocking.ts'
 import { PerspectiveCamera, Vector3, Quaternion } from 'three'
 import { currentAccount, read, send, type Canvas, type ProjectPage } from '../creative-canvas/editor/api.ts'
@@ -40,7 +43,14 @@ export function newShot(name: string, scene = '', marker = '') {
     anchor: '',
   }
 }
-export type Shot = ReturnType<typeof newShot>
+export type Shot = ReturnType<typeof newShot> & {
+  clay?: string
+  lit?: string
+  facts?: ShotFacts
+  reshoot?: string
+  practical?: string
+  composite?: string
+}
 export type Reference = { id: string; label: string; note: string; source: string }
 export type Board = {
   refs: Reference[]
@@ -64,14 +74,20 @@ export type Plan = {
 }
 export type Doc = { id: string; title: string; revision: string; unit_revs: { body: string }; plan: Plan }
 export const readPlan = (id: string) => read<Doc>('/documents/' + id)
-export const writePlan = (doc: Doc, plan: Plan) =>
-  commandScene(currentAccount()!, doc.id, crypto.randomUUID(), new Date().toISOString(), {
-    expected: { body: doc.unit_revs.body },
-    operations: [{ op: 'set_body', text: JSON.stringify(plan) }],
-  })
+export const writePlan = (doc: Doc, plan: Plan, key?: { op: string; time: string }) =>
+  commandScene(
+    currentAccount()!,
+    doc.id,
+    key?.op ?? crypto.randomUUID(),
+    key?.time ?? new Date().toISOString(),
+    {
+      expected: { body: doc.unit_revs.body },
+      operations: [{ op: 'set_body', text: JSON.stringify(plan) }],
+    },
+  )
 export async function snapshot(id: string, revision: string) {
   const r = await readRevision(id, revision)
-  return { ...r.view, id, title: r.title, revision, unit_revs: r.unit_revs } as SceneDocument
+  return prepareAttached({ ...r.view, id, title: r.title, revision, unit_revs: r.unit_revs } as SceneDocument)
 }
 export function atMarker(doc: SceneDocument | undefined, id: string) {
   const m = doc?.scene.timeline.markers.find((m) => m.id === id)
@@ -79,20 +95,11 @@ export function atMarker(doc: SceneDocument | undefined, id: string) {
   const frame = evaluateAt(doc.scene, m.frame)
   const camera = frame.objects.find((o) => o.id === m.camera_object_id)
   if (!camera?.camera) return
-  // Only the bound camera and evaluated frame contribute. Ignore other cameras,
-  // editorial flags, key metadata and labels, even on a newer revision.
-  const objects = frame.objects
-    .filter((o) => o.kind !== 'camera' || o.id === camera.id)
-    .map((o) => ({
-      ...o,
-      order: undefined,
-      name: undefined,
-      locked: undefined,
-      animation: undefined,
-      bone_links: undefined,
-    }))
-    .sort((a, b) => a.id.localeCompare(b.id))
-  return { m, camera, signature: JSON.stringify({ ...frame, objects }) }
+  const world = worldOf(frame.objects),
+    problem = bindingProblem(frame)
+  const position = (id: string) => new Vector3().setFromMatrixPosition(world(id)).toArray()
+  const facts = problem ? undefined : readFacts(doc, id, m.frame, frame, camera, world)
+  return { m, camera, frame, world, position, problem, facts, signature: frameSignature(frame, camera.id) }
 }
 export async function batch(doc: SceneDocument, addition: SceneObject[], markers: Marker[]) {
   await commandScene(currentAccount()!, doc.id, crypto.randomUUID(), new Date().toISOString(), {
@@ -271,12 +278,16 @@ function samplePlan(scene: SceneDocument): Plan {
     order: [shots[1].id, shots[0].id, shots[2].id],
   }
 }
-export async function post<T>(path: string, payload: unknown) {
-  const id = crypto.randomUUID()
+export async function post<T>(
+  path: string,
+  payload: unknown,
+  id = crypto.randomUUID(),
+  created = new Date().toISOString(),
+) {
   return send<T>(
     currentAccount()!,
     path,
-    JSON.stringify({ operation_id: id, client_created_at: new Date().toISOString(), payload }),
+    JSON.stringify({ operation_id: id, client_created_at: created, payload }),
     id,
   )
 }

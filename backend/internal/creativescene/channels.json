@@ -22,6 +22,7 @@
   { "path": "light.distance", "unit": "content", "camera_only": false, "light_types": ["point", "spot"], "sample": "number" },
   { "path": "light.angle", "unit": "content", "camera_only": false, "light_types": ["spot"], "sample": "number" },
   { "path": "light.penumbra", "unit": "content", "camera_only": false, "light_types": ["spot"], "sample": "number" },
+  { "path": "environment.sky.color", "scope": "scene", "unit": "environment", "sky_kinds": ["color"], "sample": "color" },
   { "path": "environment.sky.sun_elevation_deg", "scope": "scene", "unit": "environment", "camera_only": false, "sky_kinds": ["procedural", "physical"], "sample": "number" },
   { "path": "environment.sky.sun_azimuth_deg", "scope": "scene", "unit": "environment", "camera_only": false, "sky_kinds": ["procedural", "physical"], "sample": "number" },
   { "path": "environment.sky.local_time", "scope": "scene", "unit": "environment", "camera_only": false, "sky_kinds": ["physical"], "sample": "time_hhmm" },

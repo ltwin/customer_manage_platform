@@ -229,10 +229,27 @@ type replaceObjectsOp struct {
 // move with a transform also replaces the local transform; the caller works
 // it out to keep the world position.
 type move struct {
-	ObjectID  string     `json:"object_id"`
-	ParentID  *string    `json:"parent_id"`
-	Order     int        `json:"order"`
-	Transform *Transform `json:"transform,omitempty"`
+	ObjectID  string      `json:"object_id"`
+	ParentID  *string     `json:"parent_id"`
+	Order     int         `json:"order"`
+	Transform *Transform  `json:"transform,omitempty"`
+	BoneLinks *[]BoneLink `json:"bone_links,omitempty"`
+}
+
+func (m move) apply(o *Object, c *changeSet) error {
+	o.ParentID, o.Order = m.ParentID, m.Order
+	if m.BoneLinks != nil {
+		if m.Transform == nil {
+			return invalid("改挂时更新骨骼关系须同时指定局部变换")
+		}
+		o.BoneLinks = *m.BoneLinks
+	}
+	if m.Transform != nil {
+		o.Transform = *m.Transform
+		canonicalNumbers(o)
+		c.change(placementUnit(o.ID))
+	}
+	return nil
 }
 
 type setEnvironmentOp struct {
@@ -933,12 +950,8 @@ func (op *reparentObjectsOp) apply(_ *opEnv, s *Scene, c *changeSet) error {
 	}
 	byID := indexObjects(s.Objects)
 	for _, m := range op.Moves {
-		o := &s.Objects[byID[m.ObjectID]]
-		o.ParentID, o.Order = m.ParentID, m.Order
-		if m.Transform != nil {
-			o.Transform = *m.Transform
-			canonicalNumbers(o)
-			c.change(placementUnit(o.ID))
+		if err := m.apply(&s.Objects[byID[m.ObjectID]], c); err != nil {
+			return err
 		}
 	}
 	if len(op.RemoveGroups) > 0 {
@@ -1035,12 +1048,8 @@ func (op *replaceObjectsOp) apply(env *opEnv, s *Scene, c *changeSet) error {
 	}
 	byID := indexObjects(s.Objects)
 	for _, m := range op.Moves {
-		o := &s.Objects[byID[m.ObjectID]]
-		o.ParentID, o.Order = m.ParentID, m.Order
-		if m.Transform != nil {
-			o.Transform = *m.Transform
-			canonicalNumbers(o)
-			c.change(placementUnit(o.ID))
+		if err := m.apply(&s.Objects[byID[m.ObjectID]], c); err != nil {
+			return err
 		}
 	}
 	gone := make(map[string]bool, len(op.RemoveObjectIDs))

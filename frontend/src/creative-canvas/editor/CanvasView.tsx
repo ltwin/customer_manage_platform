@@ -190,6 +190,7 @@ type FlowNode = Node<
   },
   'content'
 >
+type AddNodeKey = Extract<GraphAction, { type: 'add_node' }>['type_key']
 type AddMenuState = {
   screen: { x: number; y: number }
   world: { x: number; y: number }
@@ -464,6 +465,8 @@ const Card = memo(function Card({ data, selected }: NodeProps<FlowNode>) {
             </>
           ) : local ? (
             <LocalPreview local={local} />
+          ) : extension?.DraftPreview && n.prompt?.text && kind !== 'audio' ? (
+            <extension.DraftPreview node={n} />
           ) : (
             <div
               className="cc-media-empty"
@@ -1801,31 +1804,15 @@ export default function CanvasView({
     onCreated(id, kind, kind === 'video' ? `${mentions} 镜头缓慢推进，` : `${mentions} `)
   }
   createNodeRef.current = createNode
-  function createScene(menu: AddMenuState) {
+  function createDocument(menu: AddMenuState, typeKey: AddNodeKey, title = untitled(typeKey)) {
     const id = `cwnode_${crypto.randomUUID()}`
-    const size = defaultNodeSize('core.scene')
+    const size = defaultNodeSize(typeKey)
     act([
       {
         type: 'add_node',
         node_id: id,
-        type_key: 'core.scene',
-        title: untitled('core.scene'),
-        x: menu.world.x - size.width / 2,
-        y: menu.world.y - size.height / 2,
-      },
-    ])
-    onSelection([id])
-    onSelect(id)
-  }
-  function createLayeredImage(menu: AddMenuState) {
-    const id = `cwnode_${crypto.randomUUID()}`
-    const size = defaultNodeSize('core.layered_image')
-    act([
-      {
-        type: 'add_node',
-        node_id: id,
-        type_key: 'core.layered_image',
-        title: untitled('core.layered_image'),
+        type_key: typeKey,
+        title,
         x: menu.world.x - size.width / 2,
         y: menu.world.y - size.height / 2,
       },
@@ -1863,20 +1850,31 @@ export default function CanvasView({
         action: () => createNode(kind, menu),
       })),
     ]
-    if (!menu.link)
+    if (!menu.link) {
       items.push(
         {
           label: '3D 场景',
           icon: <KindIcon typeKey="core.scene" size={16} />,
           disabled,
-          action: () => createScene(menu),
+          action: () => createDocument(menu, 'core.scene'),
         },
         {
           label: '图像文档',
           icon: <KindIcon typeKey="core.layered_image" size={16} />,
           disabled,
-          action: () => createLayeredImage(menu),
+          action: () => createDocument(menu, 'core.layered_image'),
         },
+      )
+      const entry = extension?.addMenu
+      if (extension && entry)
+        items.push({
+          label: entry.label,
+          icon: <KindIcon typeKey={extension.typeKey} size={16} />,
+          disabled,
+          // 独立入口注册的文档类型只在对应服务可用，不在通用 OpenAPI 枚举中。
+          action: () => createDocument(menu, extension.typeKey as AddNodeKey, entry.title(canvas)),
+        })
+      items.push(
         'separator',
         {
           label: '上传文件',
@@ -1890,6 +1888,7 @@ export default function CanvasView({
           action: onOpenLibrary,
         },
       )
+    }
     return items
   }
   function selectAll() {
@@ -2048,6 +2047,13 @@ export default function CanvasView({
     else if (target.metadata.type_key === 'core.layered_image')
       items.push({
         label: '打开图像编辑器',
+        icon: <Maximize2 size={16} />,
+        disabled: !target.data.document_id,
+        action: () => onEdit(target.id),
+      })
+    else if (extension?.addMenu && target.metadata.type_key === extension.typeKey)
+      items.push({
+        label: '打开' + extension.addMenu.label,
         icon: <Maximize2 size={16} />,
         disabled: !target.data.document_id,
         action: () => onEdit(target.id),
@@ -2815,7 +2821,7 @@ export default function CanvasView({
             // 链接、文档等：主要动作 + 更多；链接/音频的完整工具条由 V6-009/010 交付。
             return [
               type === 'internal.document' && icon('最大化文档', <Maximize2 size={16} />, () => onEdit(one.id)),
-              extension && type === extension.typeKey && tool('查看策划', <Maximize2 size={16} />, () => onEdit(one.id)),
+              extension && type === extension.typeKey && tool('查看策划', <Maximize2 size={16} />, () => onEdit(one.id), !one.data.document_id),
               type === 'core.scene' && collect,
               type === 'core.scene' && icon('打开场景', <Maximize2 size={16} />, () => onEdit(one.id), '打开场景', !one.data.document_id),
               type === 'core.layered_image' && icon('打开图像编辑器', <Maximize2 size={16} />, () => onEdit(one.id), '打开图像编辑器', !one.data.document_id),

@@ -1724,3 +1724,9 @@
     display: none;
   }
 }
+
+.v13-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.v13-compare figure{margin:0;min-width:0}
+.v13-compare .v8-frame{height:clamp(150px,35vh,360px);background:#121617;border-radius:8px;overflow:hidden}
+.v13-compare figcaption,.v13-prior-note{margin-top:8px;font-size:12px;overflow-wrap:anywhere}
+.v13-prior-note summary{cursor:pointer}

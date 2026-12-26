@@ -1,4 +1,5 @@
 import { brushName, withBrushColor } from './brushHints.ts'
+import { TargetReply, type ReplyTarget } from './replyTarget.ts'
 import { useDocumentExtension } from './documentExtension.ts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -452,7 +453,11 @@ function AgentConversation({
   const [model, setModel] = useState('')
   const [reasoningEffort, setReasoningEffort] = useState('')
   const [skill, setSkill] = useState('')
+  const skippedSkill = useRef(false)
   const [draft, setDraft] = useState('')
+  const [subject, target] = useState<(ReplyTarget & { conversation:string })>()
+  const replyTarget = subject?.conversation === conversation ? subject : undefined
+  const notesByTarget = useRef(new Map<string,string>())
   const [materials, setMaterials] = useState<AgentMaterial[]>([])
   const attachments = useChatAttachments(attachmentCap(catalog?.limits))
   const uploadInput = useRef<HTMLInputElement>(null)
@@ -644,32 +649,6 @@ function AgentConversation({
     requestAnimationFrame(() => editor.current?.focus())
   }, [shareBrush, parked, listRead, composer, waiting, locked, archivedView, conflict, needsResolution, liveBrush, attachBrush])
   const extension = useDocumentExtension()
-  useEffect(() => {
-    const request = extension?.request
-    if (!request || !catalog || listRead === 'loading' || parked) return
-    const selected = catalog.skills.find((s) => s.slug === request.skill && s.origin === 'platform')
-    extension.consume()
-    if (!selected || waiting || archivedView || locked || active) {
-      setError(!selected ? '请检查演示技能是否可用' : '当前对话忙碌或只读，请稍后重新委托')
-      return
-    }
-    if (draft.trim()) {
-      setError('已保留输入中的消息，请先发送或清空，再从策划发起委托')
-      return
-    }
-    setSkill(selected.skill_version_id)
-    const refs: AgentMaterial[] = (request.images ?? []).flatMap(node =>
-      node.content?.kind === 'image' && node.data.content_revision_id
-        ? [{ id: node.data.content_revision_id, alias: 'mref_' + crypto.randomUUID(), kind: 'image' as const, title: node.metadata.title || '图片', content: node.content }]
-        : [])
-    if (refs.length !== (request.images?.length ?? 0)) {
-      setError('图片引用尚未就绪，请从画布重新选择')
-      return
-    }
-    if (refs.length) setMaterials(refs)
-    setDraft(refs.map(ref => '@[' + mentionKey(ref) + '] ').join('') + request.text)
-    requestAnimationFrame(() => editor.current?.focus())
-  }, [extension, catalog, listRead, parked, waiting, archivedView, locked, active, draft])
   useEffect(() => () => imageWait.current?.abort(), [composer])
   useEffect(() => {
     if (!insertImages || parked || listRead === 'loading' || composer.getState().insertImages !== insertImages) return
@@ -892,6 +871,39 @@ function AgentConversation({
     // sendDraft reads the draft after the pending reference was committed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [submitAfterCommit])
+  useEffect(() => {
+    const request = extension?.request
+    if (!request || !catalog || listRead === 'loading' || parked) return
+    const selected = catalog.skills.find((s) => s.slug === request.skill && s.origin === 'platform')
+    extension.consume()
+    if (!selected || waiting || archivedView || locked || active) {
+      setError(!selected ? '请检查演示技能是否可用' : '当前对话忙碌或只读，请稍后重新委托')
+      return
+    }
+    if (draft.trim()) {
+      setError('已保留输入中的消息，请先发送或清空，再从策划发起委托')
+      return
+    }
+    target(undefined)
+    setSkill(selected.skill_version_id)
+    const refs: AgentMaterial[] = (request.images ?? []).flatMap(node =>
+      node.content?.kind === 'image' && node.data.content_revision_id
+        ? [{ id: node.data.content_revision_id, alias: 'mref_' + crypto.randomUUID(), kind: 'image' as const, title: node.metadata.title || '图片', content: node.content }]
+        : [])
+    if (refs.length !== (request.images?.length ?? 0)) {
+      setError('图片引用尚未就绪，请从画布重新选择')
+      return
+    }
+    if (refs.length) setMaterials(refs)
+    const prefix = request.scene ? '@[' + addSceneRef(request.scene) + '] ' : ''
+    setDraft(prefix + refs.map(ref => '@[' + mentionKey(ref) + '] ').join('') + request.text)
+    if(request.submit&&!attachments.items.length&&!selectionPlan.attached.length&&!pendingKey&&chosenModel?.available){
+      setSubmitAfterCommit(true)
+    }else if(request.submit){
+      setError('原委托已恢复。请核对引用和模型后发送。')
+    }
+    requestAnimationFrame(() => editor.current?.focus())
+  }, [extension, catalog, listRead, parked, waiting, archivedView, locked, active, draft, attachments.items.length, selectionPlan.attached.length, pendingKey, chosenModel?.available])
   const unsupportedImage =
     hasImage &&
     !(waiting ? runImageInput : chosenModel?.capability.image_input)
@@ -918,6 +930,7 @@ function AgentConversation({
     setSceneRefs((old) => ({ ...old, ...value.scenes }))
     // 整段换掉正文时待选引用随之消失。
     setPendingKey(null)
+    target(undefined)
     setDraft(value.text)
   }, [composer])
   useEffect(() => {
@@ -978,8 +991,11 @@ function AgentConversation({
       setModel((old) => old || preferred?.model_key || defaultAgentModel(catalog))
     }
   }, [catalog, extension?.preferredModel])
+  const preferredConversation = extension?.preferredConversation
   useEffect(() => {
     const abort = new AbortController()
+    const initial = (list: Conversation[]) =>
+      list.find((c) => c.id === preferredConversation)?.id || list[0]?.id || ''
     if (catalogLifted) {
       if (refresh > 0) onReloadCatalog?.()
       void api
@@ -994,7 +1010,7 @@ function AgentConversation({
           // 只在第一次打开时落到最近的会话；之后空会话是摄影师自己选的「新对话」。
           if (!loaded.current) {
             loaded.current = true
-            setConversation((old) => old || page.items[0]?.id || '')
+            setConversation((old) => old || initial(page.items))
           }
         })
         .catch((e: unknown) => {
@@ -1020,7 +1036,7 @@ function AgentConversation({
         // 只在第一次打开时落到最近的会话；之后空会话是摄影师自己选的「新对话」。
         if (!loaded.current) {
           loaded.current = true
-          setConversation((old) => old || page.items[0]?.id || '')
+          setConversation((old) => old || initial(page.items))
         }
       })
       .catch((e: unknown) => {
@@ -1029,7 +1045,7 @@ function AgentConversation({
         setListRead((old) => (old === 'ready' ? old : 'failed'))
       })
     return () => abort.abort()
-  }, [canvasID, refresh, catalogLifted, onReloadCatalog])
+  }, [canvasID, refresh, catalogLifted, onReloadCatalog, preferredConversation])
   useEffect(() => {
     if (!archivedView) return
     const abort = new AbortController()
@@ -1320,6 +1336,8 @@ function AgentConversation({
           if (!keepDraft && !queued) {
             if (command.draft?.resolutionRequired) removeConflict()
             if (command.draft?.selectionRequired) removeSelection()
+            if (replyTarget) notesByTarget.current.delete(conversation + '/' + replyTarget.key)
+            target(undefined)
             setDraft('')
             setMaterials([])
             attachments.clear()
@@ -1546,14 +1564,17 @@ function AgentConversation({
     // 同意弹窗取消不丢失草稿，弹窗或排队期间切换画布选区不影响已冻结内容。
     let frozen: FrozenSubmission
     try {
+      const topic = !waiting && !active && !imageRunControl && !sceneCount(draft,sceneRefs) ? replyTarget : undefined
+      if (topic && !canvas?.nodes.some(node=>node.data.document_id===topic.scene.documentID)) throw Error('原来的讨论对象已经移除。请移除引用或重新选择。')
+      const more = topic ? { [sceneRefKey()]: topic.scene } : {}
       frozen = freezeComposerSubmission({
-        draft,
-        references,
+        draft: topic ? '@['+Object.keys(more)[0]+'] '+topic.context+'\n'+draft : draft,
+        references: topic ? [...references,...sceneReferences(more)] : references,
         mentioned,
         uploaded,
         selectionAttached: selectionPlan.attached,
-        scenesUsed,
-        sceneRefs,
+        scenesUsed: topic ? {...scenesUsed,...more}:scenesUsed,
+        sceneRefs: topic ? {...sceneRefs,...more}:sceneRefs,
         conversation,
         model,
         reasoningEffort: effectiveEffort,
@@ -2075,6 +2096,7 @@ function AgentConversation({
   function clearComposer() {
     setFollowBrush(false)
     setBorrowed(undefined)
+    skippedSkill.current = false
     setSkipPixels(undefined)
     setSkipMaterials(undefined)
     setDraft('')
@@ -2241,6 +2263,31 @@ function AgentConversation({
             ? 'loading'
             : null
   const sending = outgoingIn(outgoing, conversation, thread)
+  const lastQuestion = extension?.Replies
+    ? thread.findLast((m) => m.role === 'user' && triggers.has(m.id))
+    : undefined
+  const replyRun = (lastQuestion && triggers.get(lastQuestion.id)) || live[0]?.id || ''
+  function setSubject(next: ReplyTarget) {
+    if (locked || waiting || active || archivedView || sending) {
+      setError('当前对话尚未结束，请稍后选择。')
+      return
+    }
+    if (replyTarget?.key !== next.key) {
+      if (sceneCount(draft, sceneRefs) || (replyTarget && (draft.includes('@[') || attachments.items.length))) {
+        setError('草稿有引用或附件，请先处理后再换讨论对象。')
+        return
+      }
+      if (replyTarget) notesByTarget.current.set(conversation + '/' + replyTarget.key, draft)
+      const prior = notesByTarget.current.get(conversation + '/' + next.key)
+      const text = replyTarget || !draft.trim() ? (prior ?? '') : draft
+      setDraft(next.note?.trim() && !text.includes(next.note) ? [text, next.note].filter(Boolean).join('\n') : text)
+    } else if (next.note?.trim() && !draft.includes(next.note)) {
+      setDraft((old) => [old, next.note].filter(Boolean).join('\n'))
+    }
+    suggestHostSkill()
+    target({ ...next, conversation })
+    requestAnimationFrame(() => editor.current?.focus())
+  }
   // 读回了真消息，刚发出的那条就功成身退。
   useEffect(() => {
     if (outgoing?.trigger && !outgoingIn(outgoing, outgoing.conversation, thread))
@@ -2279,6 +2326,8 @@ function AgentConversation({
   }))
   function show(id: string) {
     setBorrowed(undefined)
+    skippedSkill.current = false
+    target(undefined)
     attachments.clear()
     setSteering(null)
     setConversation(id)
@@ -2286,6 +2335,31 @@ function AgentConversation({
     setRuns([])
     setRenaming(null)
   }
+  // A shared review may change the selected conversation without changing
+  // the canvas. A refresh alone must never undo a manual conversation change.
+  const lastReview = useRef(preferredConversation)
+  useEffect(() => {
+    if (!preferredConversation) {
+      lastReview.current = undefined
+      return
+    }
+    if (lastReview.current === preferredConversation || listRead !== 'ready' ||
+        !conversations.some((item) => item.id === preferredConversation)) return
+    lastReview.current = preferredConversation
+    if (conversation === preferredConversation) return
+    if (locked || active || waiting || draftOccupied || replyTarget || archivedView || sending) {
+      setError('已保留当前对话和草稿。请在新标签页打开这份回看。')
+      return
+    }
+    setSteering(null)
+    setConversation(preferredConversation)
+    setThreadWindow(null)
+    setRuns([])
+    setRenaming(null)
+    skippedSkill.current = false
+    target(undefined)
+  }, [preferredConversation, conversations, conversation, listRead, locked, active, waiting,
+    archivedView, draftOccupied, replyTarget, sending])
   function startNew() {
     setArchivedView(false)
     setDismissedSelectionSig(null)
@@ -2401,7 +2475,16 @@ function AgentConversation({
     requestAnimationFrame(() => editor.current?.focus())
   }
   // Skill 跟着这一条消息走：选好后标签留在输入框，发出即清空。
+  function suggestHostSkill() {
+    if (!extension?.preferredSkill || skippedSkill.current || skill || waiting || active ||
+        editingSceneID || imageRunControl || archivedView || locked) return
+    const suggested = catalog?.skills.find(
+      (s) => s.origin === 'platform' && s.slug === extension.preferredSkill,
+    )
+    if (suggested) setSkill(suggested.skill_version_id)
+  }
   function chooseSkill(value: string) {
+    skippedSkill.current = !value
     setSkill(value)
     editor.current?.focus()
   }
@@ -2643,7 +2726,9 @@ function AgentConversation({
               </span>
               <h3>让创作助手陪你把想法落到画布上</h3>
               <p>助手会读画布，输入 @ 引用画布里的文本或图片</p>
-              {!waiting && (
+              {!waiting && extension?.Starters && canvas && !archivedView ? (
+                <extension.Starters canvas={canvas} />
+              ) : !waiting && (
                 <ul className="cc-agent-starters" aria-label="从这里开始">
                   {starters.map((starter) => (
                     <li key={starter.label}>
@@ -2662,6 +2747,7 @@ function AgentConversation({
               )}
             </div>
           )}
+          <TargetReply.Provider value={extension?.Replies?setSubject:undefined}>
           <AgentTurnContext.Provider value={turn}>
             {thread.map((message) => {
               const runID = triggers.get(message.id)
@@ -2671,7 +2757,7 @@ function AgentConversation({
                 return (
                   <div className="cc-agent-exchange" key={message.id}>
                     <UserMessage parts={messageParts(message.body.blocks, titleOf)} />
-                    {runID && <RunTurn imageRunControl={imageRunControl} runID={runID} />}
+                    {runID && <RunTurn imageRunControl={imageRunControl} runID={runID} request={message.body.blocks} latest={replyRun===runID}/>}
                     {runID && steering?.run === runID && (
                       <UserMessage parts={steering.parts} sending />
                     )}
@@ -2712,6 +2798,7 @@ function AgentConversation({
               </div>
             )}
           </AgentTurnContext.Provider>
+          </TargetReply.Provider>
         </div>
       </div>
       {archivedView ? (
@@ -2744,6 +2831,20 @@ function AgentConversation({
             submit()
           }}
         >
+          {extension?.Replies && !locked && !latest && !sending && !imageRunControl && (
+            <extension.Replies
+              run={replyRun}
+              conversation={conversation}
+              draft={draft}
+              target={replyTarget}
+              clear={() => target(undefined)}
+              fill={(text) => {
+                suggestHostSkill()
+                setDraft(text)
+                requestAnimationFrame(() => editor.current?.focus())
+              }}
+            />
+          )}
           {shownQueue.length > 0 && (
             <AgentQueue
               items={shownQueue}
@@ -2915,7 +3016,11 @@ function AgentConversation({
                 if (typed) {
                   setSkill(typed.skill.skill_version_id)
                   completeDraft(typed.text)
-                } else setDraft(text)
+                } else {
+                  // Suggest the host's starting Skill as a visible, removable chip.
+                  if (!draft.trim() && text.trim() && !/^\s*[/@]/.test(text)) suggestHostSkill()
+                  setDraft(text)
+                }
               }}
               onKey={slash.onKey}
               onGenerate={submit}

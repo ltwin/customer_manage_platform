@@ -1,3 +1,4 @@
+import { preferredMode } from './useShotMode.ts'
 import { useState } from 'react'
 import { Plus, GripVertical, ArrowRight, Copy, Image, Box, ArrowLeft } from 'lucide-react'
 import { type Plan, type Board, type Shot, type Reference, newShot, atMarker } from './data.ts'
@@ -19,7 +20,11 @@ export function Adopted({ shot }: { shot: Shot }) {
 }
 export function ShotImage({ shot, board, sources }: { shot: Shot; board: Board; sources: Sources }) {
   const ref = referenceOf(board, shot.reference)
-  if (shot.still) return <Adopted shot={shot} />
+  const source = sources[shot.scene + '@' + shot.adopted]
+  if (source && shot.marker && !shot.lit && preferredMode(shot) === 'lit')
+    return <Preview doc={source} id={shot.marker} lit />
+  if (shot.still || shot.lit || shot.clay)
+    return <Adopted shot={{ ...shot, still: shot.still || shot.lit || shot.clay! }} />
   if (shot.marker) return <Preview doc={sources[shot.scene + '@' + shot.adopted]} id={shot.marker} />
   if (ref)
     return (
@@ -92,7 +97,6 @@ export default function Sequence({
       ...s,
       id: newShot('').id,
       name: s.name + ' · 备选',
-      adopted: '',
       protected: false,
       done: false,
       extra: false,
@@ -122,6 +126,7 @@ export default function Sequence({
           {plan.shots.map((s, i) => {
             const pinned = s.adopted && atMarker(sources[s.scene + '@' + s.adopted], s.marker)
             const live = s.marker && atMarker(sources[s.scene + '@'], s.marker)
+            const shown = s.adopted ? pinned : live
             const changed = s.follow && live && pinned && live.signature !== pinned.signature
             return (
               <article
@@ -178,7 +183,12 @@ export default function Sequence({
                 {resultsOnly && s.cue && <p className="ex-cue">{s.cue}</p>}
                 <div>
                   <small>
-                    {s.method || '待定'} {live ? ' · ' + live.camera.camera?.focal_mm + ' mm' : ''}
+                    {s.method || '待定'}{' '}
+                    {shown
+                      ? ' · ' + shown.camera.camera?.focal_mm + ' mm'
+                      : s.facts
+                        ? ' · ' + s.facts.mm + ' mm'
+                        : ''}
                   </small>
                   <GripVertical size={14} />
                   <button
@@ -207,7 +217,11 @@ export default function Sequence({
           {!plan.shots.length && (
             <div className="sp-drop">
               <h3>从一个画面开始</h3>
-              <p>选参考图或直接写下第一个动作。</p>
+              <p>
+                {resultsOnly
+                  ? '回到画布，在选片台选一镜，点「收录到策划」。也可以在这里手动添加第一镜。'
+                  : '选参考图或直接写下第一个动作。'}
+              </p>
               <div>
                 <button className="v8-border" onClick={brief}>
                   {resultsOnly ? '查看拍摄概要' : '打开创意与准备'}

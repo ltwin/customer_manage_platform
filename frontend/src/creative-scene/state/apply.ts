@@ -403,7 +403,9 @@ export function applyOp(state: SceneState, op: WireOp): SceneState {
       const objects = [...scene.objects, ...created]
         .map((o) => {
           const m = moves.get(o.id)
-          return m ? { ...o, parent_id: m.parent_id, order: m.order, ...(m.transform ? { transform: m.transform } : {}) } : o
+          if (!m) return o
+          const moved = { ...o, parent_id: m.parent_id, order: m.order, ...(m.transform ? { transform: m.transform } : {}) }
+          return m.bone_links !== undefined ? updateObject(moved, { object_id: o.id, bone_links: m.bone_links }) : moved
         })
         .filter((o) => !gone.has(o.id))
       return { ...state, scene: { ...scene, objects } }
@@ -416,7 +418,9 @@ export function applyOp(state: SceneState, op: WireOp): SceneState {
       const objects = [...scene.objects, ...added]
         .map((o) => {
           const m = moves.get(o.id)
-          return m ? { ...o, parent_id: m.parent_id, order: m.order, ...(m.transform ? { transform: m.transform } : {}) } : o
+          if (!m) return o
+          const moved = { ...o, parent_id: m.parent_id, order: m.order, ...(m.transform ? { transform: m.transform } : {}) }
+          return m.bone_links !== undefined ? updateObject(moved, { object_id: o.id, bone_links: m.bone_links }) : moved
         })
         .filter((o) => !gone.has(o.id))
       return { ...state, scene: { ...scene, objects } }
@@ -640,7 +644,8 @@ function reparentWithoutNoops(op: Extract<WireOp, { op: 'reparent_objects' }>, s
   const moves = op.moves.filter((m) => {
     const o = byID.get(m.object_id)
     if (!o) return true
-    return (o.parent_id ?? null) !== m.parent_id || o.order !== m.order || (m.transform !== undefined && !sameTransform(m.transform, o.transform))
+    return (o.parent_id ?? null) !== m.parent_id || o.order !== m.order || (m.transform !== undefined && !sameTransform(m.transform, o.transform)) ||
+      (m.bone_links !== undefined && !sameValue(m.bone_links, o.bone_links ?? []))
   })
   if (moves.length) return moves.length === op.moves.length ? op : { ...op, moves }
   if (op.create_groups?.length && !op.remove_groups?.length) return { op: 'add_objects', objects: op.create_groups }

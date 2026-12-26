@@ -5,7 +5,7 @@ import { builtinPoseThumbnail } from '../creative-canvas/assets/builtin.ts'
 import { type BodyRig, loadBody } from './body.ts'
 import { readBuiltin } from './builtin.ts'
 import { fit, tryPose, whole } from './frame.ts'
-import { Studio } from './studio.ts'
+import { Studio, prepareStudio } from './studio.ts'
 
 // Use a private rig and one WebGL context for the current open viewer.
 // Inspecting another pose never moves the rehearsal camera or its actor.
@@ -40,8 +40,9 @@ export function PosePreview({ entry }: { entry: BuiltinPose }) {
   }, [entry.id])
   useEffect(() => {
     let active = true
-    void loadBody(guide.body).then(
-      (r) => {
+    fail(false)
+    void Promise.all([loadBody(guide.body), prepareStudio()]).then(
+      ([r]) => {
         if (active) ready(r)
       },
       () => {

@@ -3,6 +3,7 @@ package llmgateway
 import "encoding/json"
 
 const KrillImageAdapterVersion = "krill-images-1"
+const KrillImagePolicyVersion = "krill-images-2026-11-09"
 
 // KrillImagePolicies 复用同型号的产品能力限制，计费独立；Krill 的 token 账单未接入，
 // 不能沿用 AiCodeWith 按张计价。规划复杂度尚无已核实 API 字段，暂不接受。
@@ -13,7 +14,7 @@ func KrillImagePolicies(currency string) ([]ImagePolicy, error) {
 		if err != nil {
 			return nil, err
 		}
-		def.Version = "krill-images-2026-11-09"
+		def.Version = KrillImagePolicyVersion
 		def.DeploymentID = "krill-images-" + model
 		def.AdapterVersion = KrillImageAdapterVersion
 		def.Billing = GenerationBillingDisabled

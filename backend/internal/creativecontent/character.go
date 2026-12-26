@@ -24,6 +24,7 @@ type CharacterView struct {
 	ContentRevisionID string `json:"content_revision_id"`
 	View              string `json:"view"`
 	Note              string `json:"note,omitempty"`
+	Provenance        string `json:"provenance,omitempty"`
 }
 
 type CharacterSource struct {
@@ -35,18 +36,27 @@ type CharacterIP struct {
 	Key  string `json:"key,omitempty"`
 }
 
+// The main Views slice is the only implicit reference set. Alternate styles
+// are retained by the same immutable revision and must be chosen explicitly.
+type CharacterStyleGroup struct {
+	Style string          `json:"style"`
+	Views []CharacterView `json:"views"`
+}
+
 type CharacterPayload struct {
-	Name        string            `json:"name"`
-	Appearance  string            `json:"appearance"`
-	Views       []CharacterView   `json:"views"`
-	Sources     []CharacterSource `json:"sources"`
-	Aliases     []string          `json:"aliases,omitempty"`
-	Variant     string            `json:"variant,omitempty"`
-	Origin      string            `json:"origin,omitempty"`
-	IP          *CharacterIP      `json:"ip,omitempty"`
-	Work        string            `json:"work,omitempty"`
-	Attribution string            `json:"attribution,omitempty"`
-	SourceURLs  []string          `json:"source_urls,omitempty"`
+	ViewStyle   string                `json:"view_style,omitempty"`
+	StyleGroups []CharacterStyleGroup `json:"style_groups,omitempty"`
+	Name        string                `json:"name"`
+	Appearance  string                `json:"appearance"`
+	Views       []CharacterView       `json:"views"`
+	Sources     []CharacterSource     `json:"sources"`
+	Aliases     []string              `json:"aliases,omitempty"`
+	Variant     string                `json:"variant,omitempty"`
+	Origin      string                `json:"origin,omitempty"`
+	IP          *CharacterIP          `json:"ip,omitempty"`
+	Work        string                `json:"work,omitempty"`
+	Attribution string                `json:"attribution,omitempty"`
+	SourceURLs  []string              `json:"source_urls,omitempty"`
 }
 
 type CharacterFieldError struct {
@@ -127,26 +137,67 @@ func characterLength(value string, min, max int) bool {
 	return count >= min && count <= max
 }
 
-func normalizeCharacterImages(card *CharacterPayload) []string {
+func validCharacterStyle(style string) bool {
+	switch style {
+	case "cel", "cg", "realistic", "unclassified":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeViews(path string, views []CharacterView, seen map[string]bool) ([]CharacterView, []string) {
+	if len(views) == 0 || len(views) > MaxCharacterViews {
+		return nil, []string{path}
+	}
+	out := slices.Clone(views)
 	var fields []string
-	if len(card.Views) == 0 || len(card.Views) > MaxCharacterViews {
-		fields = append(fields, "views")
-	} else {
-		card.Views = slices.Clone(card.Views)
-		seen := make(map[string]bool, len(card.Views))
-		for i, view := range card.Views {
-			if !validCharacterImageID(view.ContentRevisionID) || seen[view.ContentRevisionID] {
-				fields = append(fields, fmt.Sprintf("views[%d].content_revision_id", i))
-			}
-			seen[view.ContentRevisionID] = true
-			if !validCharacterView(view.View) {
-				fields = append(fields, fmt.Sprintf("views[%d].view", i))
-			}
-			card.Views[i].Note = strings.TrimSpace(view.Note)
-			if !characterLength(card.Views[i].Note, 0, 200) {
-				fields = append(fields, fmt.Sprintf("views[%d].note", i))
-			}
+	for i, view := range views {
+		field := fmt.Sprintf("%s[%d].", path, i)
+		if !validCharacterImageID(view.ContentRevisionID) || seen[view.ContentRevisionID] {
+			fields = append(fields, field+"content_revision_id")
 		}
+		seen[view.ContentRevisionID] = true
+		if !validCharacterView(view.View) {
+			fields = append(fields, field+"view")
+		}
+		switch view.Provenance {
+		case "", "official", "practical", "interpretation", "generated", "unknown":
+		default:
+			fields = append(fields, field+"provenance")
+		}
+		out[i].Note = strings.TrimSpace(view.Note)
+		if !characterLength(out[i].Note, 0, 200) {
+			fields = append(fields, field+"note")
+		}
+	}
+	return out, fields
+}
+
+func normalizeCharacterImages(card *CharacterPayload) []string {
+	seen := make(map[string]bool)
+	views, fields := normalizeViews("views", card.Views, seen)
+	card.Views = views
+	style := card.ViewStyle
+	if style == "" {
+		style = "unclassified"
+	} else if !validCharacterStyle(style) {
+		fields = append(fields, "view_style")
+	}
+	styles := map[string]bool{style: true}
+	if len(card.StyleGroups) > 3 {
+		return append(fields, "style_groups")
+	}
+	card.StyleGroups = slices.Clone(card.StyleGroups)
+	for i, group := range card.StyleGroups {
+		prefix := fmt.Sprintf("style_groups[%d].", i)
+		if !validCharacterStyle(group.Style) || styles[group.Style] {
+			fields = append(fields, prefix+"style")
+		}
+		styles[group.Style] = true
+		v, bad := normalizeViews(prefix+"views", group.Views, seen)
+		fields = append(fields, bad...)
+		card.StyleGroups[i].Views = v
 	}
 	if card.Sources == nil || len(card.Sources) > 12 {
 		return append(fields, "sources")
@@ -235,6 +286,11 @@ func requireCharacterImages(ctx context.Context, tx store.TxAccountScope, card C
 	}
 	for _, view := range card.Views {
 		references[view.ContentRevisionID] = true
+	}
+	for _, group := range card.StyleGroups {
+		for _, view := range group.Views {
+			references[view.ContentRevisionID] = true
+		}
 	}
 	ids := slices.Sorted(maps.Keys(references))
 	var unavailable []string

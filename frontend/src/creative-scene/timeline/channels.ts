@@ -321,6 +321,7 @@ const labels: Record<string, string> = {
   "light.distance": "灯光截断距离",
   "light.angle": "光锥角",
   "light.penumbra": "光锥边缘柔化",
+  "environment.sky.color": "背景色",
   "environment.sky.sun_elevation_deg": "太阳高度",
   "environment.sky.sun_azimuth_deg": "太阳方位",
   "environment.sky.local_time": "当地时刻",

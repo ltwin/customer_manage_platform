@@ -1,3 +1,4 @@
+import { useDocumentExtension } from './documentExtension.ts'
 import {
   AudioLines,
   Box as BoxIcon,
@@ -19,6 +20,9 @@ export function KindIcon({
   typeKey: string
   size?: number
 }) {
+  const extension = useDocumentExtension()
+  if (extension?.addMenu && typeKey === extension.typeKey)
+    return <extension.addMenu.Icon size={size} />
   switch (typeKey) {
     case 'core.group':
       return <Folder size={size} />

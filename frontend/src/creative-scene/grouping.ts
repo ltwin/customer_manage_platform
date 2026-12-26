@@ -4,7 +4,8 @@ import { objectsLabel } from './editing.ts'
 import { newObjectID } from './ids.ts'
 import { topmost, type Selection } from './input/selection.ts'
 import { subtree, type WireOp } from './state/apply.ts'
-import { localUnder, worldOf } from './state/world.ts'
+import { invalidRigHierarchy } from './rig/relations.ts'
+import { localMatrix, localUnder, worldOf } from './state/world.ts'
 
 // Grouping and parenting (Ctrl+G, Ctrl+Alt+G, Ctrl+P, Alt+P, dragging rows in
 // the object list). Each keeps world positions and is one reparent_objects:
@@ -20,6 +21,25 @@ export type GroupingResult = Regroup | { error: string } | null
 type Placement = { id: string; parent: string | null; order: number }
 
 const cannotKeep = '无法在保持位置的前提下改挂'
+
+/** Local placements in fixed/released steps use the same parent space as
+ * the base transform. Carry the conversion and its exact inverse in this move. */
+function keepPlacements(o: SceneObject, parent: string | null, world: ReturnType<typeof worldOf>) {
+  if (!o.bone_links?.some((key) => key.placement)) return { forward: {}, back: {} }
+  const from = world(o.parent_id ?? null)
+  const to = world(parent)
+  const keys: NonNullable<SceneObject['bone_links']> = []
+  for (const k of o.bone_links) {
+    if (!k.placement) {
+      keys.push(k)
+      continue
+    }
+    const placement = localUnder(to, from.clone().multiply(localMatrix(k.placement)))
+    if (!placement) return null
+    keys.push({ ...k, placement })
+  }
+  return { forward: { bone_links: keys }, back: { bone_links: o.bone_links } }
+}
 
 /** Children of parent (null for the root) in list order. */
 function childrenOf(objects: readonly SceneObject[], parent: string | null): SceneObject[] {
@@ -91,11 +111,13 @@ function build(
       continue
     }
     const transform = localUnder(world(p.parent), world(o.id))
-    if (!transform) return false
-    moves.push({ object_id: o.id, parent_id: p.parent, order: p.order, transform })
-    back.push({ object_id: o.id, parent_id: parent, order: o.order, transform: o.transform })
+    const keys = keepPlacements(o, p.parent, world)
+    if (!transform || !keys) return false
+    moves.push({ object_id: o.id, parent_id: p.parent, order: p.order, transform, ...keys.forward })
+    back.push({ object_id: o.id, parent_id: parent, order: o.order, transform: o.transform, ...keys.back })
   }
   if (!moves.length) return null
+  if (invalidRigHierarchy(objects, moves, create, remove)) return false
   const op: ReparentOp = { op: 'reparent_objects', moves }
   const inverse: ReparentOp = { op: 'reparent_objects', moves: back }
   if (create.length) {
@@ -201,6 +223,8 @@ export function parentToActive(objects: readonly SceneObject[], sel: Selection):
   const roots = topmost(sel.selected.filter((id) => id !== target.id), objects).filter((id) => byID.get(id)?.parent_id !== target.id)
   if (!roots.length) return null
   if (subtree(objects, roots).has(target.id)) return { error: '不能挂到自己的子物件下' }
+  if (invalidRigHierarchy(objects, roots.map((id) => ({ object_id: id, parent_id: target.id }))))
+    return { error: '骨架不能挂到受骨骼驱动的物件下' }
   const last = childrenOf(objects, target.id).at(-1)?.order ?? -1
   const placements = inListOrder(objects, roots).map((id, i) => ({ id, parent: target.id, order: last + 1 + i }))
   const built = build(objects, [], placements, [])
@@ -292,7 +316,7 @@ export function rebaseReparent(op: ReparentOp, objects: readonly SceneObject[]):
   for (const g of created.values()) parentAfter.set(g.id, g.parent_id ?? null)
   for (const m of op.moves) parentAfter.set(m.object_id, m.parent_id)
   for (const pid of parentAfter.values()) if (pid !== null && removed.has(pid)) return null
-  if (hasCycle(parentAfter)) return null
+  if (hasCycle(parentAfter) || invalidRigHierarchy(objects, op.moves, op.create_groups, op.remove_groups)) return null
 
   // What each parent holds that this operation leaves where it is.
   const moving = new Set(op.moves.map((m) => m.object_id))
@@ -402,9 +426,10 @@ export function refitReparent(op: ReparentOp, objects: readonly SceneObject[]): 
       continue
     }
     const transform = localUnder(world(m.parent_id), world(o.id))
-    if (!transform) return null
-    moves.push({ ...m, transform })
-    back.push({ ...was, transform: o.transform })
+    const keys = keepPlacements(o, m.parent_id, world)
+    if (!transform || !keys) return null
+    moves.push({ object_id: m.object_id, parent_id: m.parent_id, order: m.order, transform, ...keys.forward })
+    back.push({ ...was, transform: o.transform, ...keys.back })
   }
   const inverse: ReparentOp = { op: 'reparent_objects', moves: back }
   if (fitted.create_groups?.length) inverse.remove_groups = fitted.create_groups.map((g) => g.id)

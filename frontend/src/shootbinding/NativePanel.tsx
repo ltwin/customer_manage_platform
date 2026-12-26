@@ -1,560 +1,347 @@
-import { useRef, useState } from 'react'
-import { DarkroomSelect } from '../creative-scene/components/DarkroomSelect.tsx'
-import { createPortal } from 'react-dom'
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
-  GripHorizontal,
+  ArrowUpRight,
+  Bone,
+  ChevronDown,
+  CornerDownRight,
+  Diamond,
   Link2,
+  Link2Off,
+  Pencil,
+  Plus,
   X,
-  ArrowLeftRight,
-  MapPin,
-  RotateCcw,
-  Hand,
-  MousePointer2,
 } from 'lucide-react'
+import type { SceneObject } from '../creative-scene/api.ts'
+import { DarkroomSelect } from '../creative-scene/components/DarkroomSelect.tsx'
+import { lockedIn } from '../creative-scene/objects/shadowBudget.ts'
+import { atFrame, type Link } from '../creative-scene/rig/attachments.ts'
 import type { BindingPanelProps } from '../creative-scene/rig/attachmentRuntime.ts'
-import {
-  atFrame,
-  report,
-  v3,
-  shaft,
-  palmPoint,
-  needsUniformScale,
-  type GripAxis,
-} from '../creative-scene/rig/attachments.ts'
-import { humanBones } from '../creative-scene/rig/bones.ts'
-import { nodeOf } from '../creative-scene/rig/poseEdit.ts'
-import { summaryOf } from '../creative-scene/models/catalog.ts'
-import { modelKey } from '../creative-scene/models/key.ts'
-import { actorRig, context } from './native.ts'
+import { subtree } from '../creative-scene/state/apply.ts'
+import { actorRig } from './native.ts'
 import { bindingCommand, contacts, isHand, type Action } from './actions.ts'
 import { labelBone } from './captions.ts'
-import { Gauge, Nudge, Scale } from './Controls.tsx'
+import { Setup } from './RelationSetup.tsx'
+import { HandConstraints, OffsetFields, Measurements } from './RelationFields.tsx'
+import './relations.css'
+
+const name = (o: SceneObject) => o.name || '未命名物件'
+const kind = (key: Link) =>
+  key.mode === 'fixed'
+    ? 'IK 接触'
+    : key.mode === 'parent' || !isHand(key.driver?.bone ?? '')
+      ? '骨骼父级'
+      : '握持'
+
+function ObjectParent({ props, disabled }: { props: BindingPanelProps; disabled: boolean }) {
+  const { object, objects, setParent } = props
+  const parent = objects.find((o) => o.id === object.parent_id)
+  const descendants = subtree(objects, [object.id])
+  const candidates = objects.filter((o) => !descendants.has(o.id))
+  return (
+    <div className="rel-row">
+      <span>物件父级</span>
+      <DarkroomSelect
+        size="sm"
+        ariaLabel="物件父级"
+        value={parent?.id ?? ''}
+        disabled={disabled}
+        searchable={candidates.length > 7}
+        title="场景大纲中的层级，对所有帧生效。更换时保持本帧世界变换"
+        options={[{ value: '', label: '无' }, ...candidates.map((o) => ({ value: o.id, label: name(o) }))]}
+        onChange={(id) => setParent(id || null)}
+      />
+      {parent && (
+        <button
+          type="button"
+          className="rel-icon"
+          title="选中物件父级"
+          aria-label="选中物件父级"
+          onClick={() => props.open(parent.id)}
+        >
+          <ArrowUpRight />
+        </button>
+      )}
+      {parent && (
+        <button
+          type="button"
+          className="rel-icon"
+          disabled={disabled}
+          title="清除物件父级，保持变换"
+          aria-label="清除物件父级"
+          onClick={() => setParent(null)}
+        >
+          <X />
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** The other direction is available on the rig and on the active pose bone.
+ * Selecting a child opens its own properties. Nothing is written on pick. */
+function Dependents({ props }: { props: BindingPanelProps }) {
+  const { object, objects, relations, poseBone, open } = props
+  const list = (relations.byActor.get(object.id) ?? []).filter(
+    (r) => !poseBone || contacts(r.link).some((c) => c.bone === poseBone),
+  )
+  const locked = lockedIn(objects)
+  const choices = objects.filter(
+    (o) => !actorRig(o) && o.id !== object.id && o.primitive?.builtin !== 'ground@1',
+  )
+  return (
+    <div className="rel-dependents">
+      <div className="rel-heading">
+        <Bone />
+        {poseBone ? labelBone(poseBone) : '骨架'}
+        <span>关联物件 · {list.length}</span>
+      </div>
+      {list.map(({ child, link }) => {
+        const driven = link.driver && (!poseBone || poseBone === link.driver.bone)
+        return (
+          <button
+            key={child.id}
+            type="button"
+            className="rel-ref"
+            onClick={() => open(child.id)}
+            title={
+              name(child) +
+              ' · ' +
+              contacts(link)
+                .map((h) => labelBone(h.bone))
+                .join('、')
+            }
+          >
+            <CornerDownRight />
+            <span>{name(child)}</span>
+            <small>{driven ? labelBone(link.driver!.bone) : 'IK 接触'}</small>
+            <ArrowUpRight />
+          </button>
+        )
+      })}
+      <DarkroomSelect
+        size="sm"
+        ariaLabel="选择要绑定的子物件"
+        value=""
+        disabled={props.disabled || locked(object.id) || !choices.length}
+        placeholder={choices.length ? '选择子物件…' : '暂无可绑定物件'}
+        searchable={choices.length > 6}
+        options={choices.map((o) => ({
+          value: o.id,
+          label: name(o),
+          disabled: locked(o.id),
+          subtitle: locked(o.id)
+            ? '已锁定'
+            : relations.byChild.has(o.id)
+              ? '已有关联，确认后才会替换'
+              : undefined,
+        }))}
+        onChange={(id) => open(id, { setup: true, actorID: object.id, bone: poseBone })}
+      />
+    </div>
+  )
+}
+
+function Pending({ props }: { props: BindingPanelProps }) {
+  return props.pending ? (
+    <div className="rel-message" role="status">
+      本帧有未记录的修改
+      <button type="button" className="rel-button" onClick={props.record} disabled={props.disabled}>
+        记录此帧修改
+      </button>
+    </div>
+  ) : null
+}
 
 export function NativePanel(props: BindingPanelProps) {
-  const [open, toggle] = useState(false)
-  const [position, place] = useState<{ x: number; y: number }>()
-  const drag = useRef<{ x: number; y: number; w: number; h: number }>(undefined)
-  const [p, pick] = useState('')
-  const [actorID, selectActor] = useState('')
-  const [selectedBone, setBone] = useState('')
-  const [chosen, choose] = useState('')
-  const [override, orient] = useState<GripAxis>()
-  const [offset, mark] = useState<number[]>([0, 0, 0])
-  const [error, fail] = useState('')
-  const [snap, align] = useState(true)
-  const [freeWrist, allow] = useState(false)
-  const { objects, frame, markers, selected, bones, models } = props
-  const actors = objects.filter((o) => o.model && actorRig(o))
-  const items = objects.filter(
-    (o) => !actorRig(o) && !['camera', 'light'].includes(o.kind) && o.primitive?.builtin !== 'ground@1',
+  const { object, frame, request, poseBone, relations, objects } = props
+  const active = relations.byChild.get(object.id)
+  const parent = objects.find((o) => o.id === object.parent_id)
+  const children = relations.byActor.get(object.id)
+  const [open, expand] = useState(!!request || !!object.bone_links?.length || !!children?.length)
+  const ref = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    if (request) ref.current?.closest('.cc-scene-props-content')?.scrollTo(0, 0)
+  }, [request])
+  if (poseBone)
+    return (
+      <section className="cc-relations is-pose" aria-label="骨骼关联物件">
+        <Pending props={props} />
+        <Dependents props={props} />
+      </section>
+    )
+  const locked = lockedIn(objects)(object.id)
+  const summary = active
+    ? [name(active.actor), active.link.driver ? labelBone(active.link.driver.bone) : 'IK 接触'].join(' / ')
+    : children?.length
+      ? children.length + ' 个关联物件'
+      : parent
+        ? name(parent)
+        : atFrame(object.bone_links, frame)?.mode === 'free'
+          ? '已解除'
+          : '无父级'
+  return (
+    <section ref={ref} className="cc-relations" aria-label="物件关系">
+      <button
+        className="rel-toggle"
+        type="button"
+        onClick={() => expand(!open)}
+        aria-expanded={open}
+        aria-label="关系"
+        title={summary}
+      >
+        <ChevronDown />
+        <Link2 />
+        关系<span>{summary}</span>
+      </button>
+      {open && (
+        <div className="rel-body">
+          <Pending props={props} />
+          <ObjectParent props={props} disabled={props.disabled || locked || props.pending} />
+          {locked && <div className="rel-message">请先解锁物件或其父级</div>}
+          {actorRig(object) || children?.length ? (
+            <Dependents props={props} />
+          ) : (
+            <BoneRelation key={object.id + ':' + frame} props={props} locked={locked} />
+          )}
+        </div>
+      )}
+    </section>
   )
-  const selectedProp = items.find((o) => o.id === selected)
-  const prop =
-    items.find((o) => o.id === p) ??
-    selectedProp ??
-    items.find((o) => o.visible && atFrame(o.bone_links, frame)) ??
-    items.find((o) => o.visible) ??
-    items[0]
-  const link = atFrame(prop?.bone_links, frame)
-  const actor =
-    actors.find((o) => o.id === actorID) ??
-    actors.find((o) => o.id === link?.actor_id) ??
-    actors.find((o) => o.id === selected) ??
-    actors.find((o) => o.visible) ??
-    actors[0]
-  const rig = actor && actorRig(actor)
-  const options = rig
-    ? [...humanBones.filter((b) => nodeOf(rig, b)), ...rig.skeleton.joints.map((j) => 'node:' + j.node)]
-    : []
-  const existing = link?.actor_id === actor?.id && link?.mode !== 'free'
-  const slots = existing ? contacts(link) : []
-  const main = slots[0],
-    second = slots[1]
-  const pickedBone = actor?.id === selected ? bones.at(-1) : undefined
-  const bone =
-    [selectedBone, pickedBone, main?.bone, 'rightHand'].find((b) => b && options.includes(b)) ??
-    options[0] ??
-    ''
-  const summary = summaryOf(models, prop?.model)
-  const anchors = summary?.manifest?.anchors ?? []
-  const selectedPoint =
-    chosen || (anchors.some((a) => a.id === 'grip') ? 'grip' : (anchors[0]?.id ?? 'origin'))
-  const point =
-    selectedPoint === 'custom' ? offset : (anchors.find((a) => a.id === selectedPoint)?.position ?? [0, 0, 0])
-  const locked = !!actor?.locked || !!prop?.locked
-  const blocked = props.disabled || locked || props.pending
-  const offHand = main?.bone === 'leftHand' ? '右手' : '左手'
-  const axis = main?.grip_axis ?? 'y'
-  const along = shaft(axis)
-  const component = 'xyz'.indexOf(axis.slice(-1))
-  const low = component === 1 ? anchors.find((a) => a.id === 'grip_low')?.position[1] : undefined
-  const high = component === 1 ? anchors.find((a) => a.id === 'grip_high')?.position[1] : undefined
-  const direction =
-    main && low !== undefined && high !== undefined && main.point[1] - low < high - main.point[1] ? 1 : -1
-  const secondPoint = main ? v3(main.point) : null
-  const padding = 0.026 / (prop?.transform.scale[component] ?? 1)
-  if (secondPoint) {
-    secondPoint.addScaledVector(along, (direction * 0.14) / prop.transform.scale[component])
-    if (low !== undefined && high !== undefined)
-      secondPoint.y = Math.max(low + padding, Math.min(high - padding, secondPoint.y))
+}
+
+function BoneRelation({ props, locked }: { props: BindingPanelProps; locked: boolean }) {
+  const { object, objects, request, source, frame, relations, select } = props
+  const link = atFrame(object.bone_links, frame)
+  const current = relations.byChild.get(object.id)
+  const main = contacts(link)[0]
+  const [editing, setEditing] = useState(!!request?.setup)
+  const [preset, setPreset] = useState(request)
+  const [error, fail] = useState('')
+  const rigLocked = current && lockedIn(objects)(current.actor.id)
+  const blocked = props.disabled || props.pending || locked || !!rigLocked
+  const run = (action: Action, label: string, actor = current?.actor) => {
+    if (blocked) return
+    try {
+      if (action.op === 'clear') {
+        props.edit(
+          [{ object_id: object.id, bone_links: object.bone_links?.filter((k) => k.frame !== frame) ?? [] }],
+          label,
+        )
+      } else {
+        if (!actor || lockedIn(objects)(actor.id)) throw Error('请先选择未锁定的骨架')
+        props.edit(bindingCommand(source, objects, frame, actor, object, action, props.scope), label)
+      }
+      fail('')
+      setPreset(undefined)
+      setEditing(false)
+    } catch (e) {
+      fail((e as Error).message)
+    }
   }
-  const clear = () => {
+  const next = object.bone_links?.find((k) => k.frame > frame)
+  const released = link?.mode === 'free'
+  const hand = current && main && isHand(main.bone) && link?.mode !== 'parent'
+  const change = (value: boolean) => {
+    setEditing(value)
+    setPreset(undefined)
     fail('')
-    setBone('')
-    selectActor('')
-    choose('')
-    orient(undefined)
-    mark([0, 0, 0])
-  }
-  const run = (action: Action, label: string) => {
-    if (!prop || !actor || blocked) return
-    try {
-      const updates = bindingCommand(props.source, objects, frame, actor, prop, action)
-      props.edit(updates, label)
-      fail('')
-      setBone('')
-    } catch (e) {
-      fail((e as Error).message)
-    }
-  }
-  const samplePalm = () => {
-    if (!prop || !actor) return
-    try {
-      const centre = palmPoint(context(objects, actor, prop), bone, prop.transform)
-      mark(centre)
-      choose('custom')
-      align(false)
-      fail('')
-    } catch (e) {
-      fail((e as Error).message)
-    }
-  }
-  const gauges = () => {
-    if (!existing || !prop || !actor || !open) return null
-    try {
-      const s = context(objects, actor, prop)
-      const values = slots.map((h) => report(s, h, prop.transform))
-      return (
-        <>
-          <Gauge values={values} />
-          {needsUniformScale(s) && (
-            <p className="gr-alert">
-              人物或父级使用了非等比缩放，旋转时可能出现剪切。请用等比缩放再核对刃面。
-            </p>
-          )}
-          {values.some((v) => v.error > 0.003) && (
-            <p className="gr-alert">手臂够不到目标，请移动物件或调整肩部。</p>
-          )}
-        </>
-      )
-    } catch (e) {
-      return <p className="gr-alert">{(e as Error).message}</p>
-    }
-  }
-  const focus = () => {
-    pick('')
-    clear()
   }
   return (
     <>
-      <button
-        type="button"
-        className="btn is-ghost gr-entry"
-        aria-label="骨骼绑定"
-        title="道具跟随、手部接触与换手"
-        aria-pressed={open}
-        onClick={() => {
-          if (!open) focus()
-          toggle(!open)
-        }}
-      >
-        <Link2 size={16} />
-        <span>骨骼绑定</span>
-      </button>
-      {open &&
-        createPortal(
-          <aside
-            className="gr-native gr-ui"
-            style={
-              position
-                ? {
-                    left: `clamp(8px, ${position.x}px, max(8px,100vw - 314px))`,
-                    right: 'auto',
-                    top: `clamp(48px,${position.y}px,100dvh - 100px)`,
-                    maxHeight: `max(90px,calc(100dvh - ${position.y + 12}px))`,
-                  }
-                : undefined
-            }
-            aria-label="骨骼绑定面板"
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.stopPropagation()
-                toggle(false)
-              } else if (!e.metaKey && !e.ctrlKey) e.stopPropagation()
-            }}
-          >
-            <header
-              className="gr-head"
-              onPointerDown={(e) => {
-                if (e.button !== 0 || (e.target as Element).closest('button')) return
-                const box = e.currentTarget.parentElement!.getBoundingClientRect()
-                e.currentTarget.setPointerCapture(e.pointerId)
-                drag.current = { x: e.clientX - box.x, y: e.clientY - box.y, w: box.width, h: box.height }
-              }}
-              onDoubleClick={() => place(undefined)}
-              onPointerMove={(e) => {
-                const d = drag.current
-                if (d)
-                  place({
-                    x: Math.min(innerWidth - d.w - 8, Math.max(8, e.clientX - d.x)),
-                    y: Math.min(innerHeight - d.h - 8, Math.max(48, e.clientY - d.y)),
-                  })
-              }}
-              onLostPointerCapture={() => {
-                drag.current = undefined
-              }}
+      {rigLocked && <div className="rel-message">目标骨架已锁定</div>}
+      {editing ? (
+        <Setup
+          props={{ ...props, request: preset }}
+          disabled={blocked}
+          cancel={() => change(false)}
+          run={run}
+        />
+      ) : current && main && link ? (
+        <>
+          <div className="rel-heading">
+            {link.driver ? <Bone /> : <Link2 />}
+            {kind(link)}
+            <span title="此关系的生效区间">
+              {link.frame}
+              {next ? ' – ' + (next.frame - 1) + ' 帧' : ' 帧起'}
+            </span>
+            <button
+              type="button"
+              className="rel-icon"
+              aria-label="编辑骨骼关系"
+              title="编辑骨架、骨骼和挂点"
+              onClick={() => change(true)}
             >
-              <h3 title="拖动面板，双击恢复位置">
-                <GripHorizontal />
-                骨骼绑定
-              </h3>
-              <small>第 {frame} 帧</small>
-              <button aria-label="关闭骨骼绑定" onClick={() => toggle(false)}>
-                <X />
-              </button>
-            </header>
-            {markers.length > 1 && (
-              <nav aria-label="切换分镜">
-                {markers.map((m, i) => (
-                  <button
-                    key={m.id}
-                    title={m.name}
-                    aria-pressed={frame === m.frame}
-                    onClick={() => {
-                      props.visit(m)
-                      clear()
-                      pick('')
-                    }}
-                  >
-                    {String(i + 1).padStart(2, '0')}
-                  </button>
-                ))}
-              </nav>
-            )}
-            {!actor || !prop ? (
-              <p>
-                {!actor
-                  ? '请在「添加 → 素体」中放入人物，或等待骨架载入。'
-                  : '先从「资产浏览器 → 模型」拖入道具，或添加基础体。'}
-              </p>
-            ) : (
-              <>
-                <div className="gr-select">
-                  <label>
-                    道具
-                    <DarkroomSelect
-                      ariaLabel="绑定物件"
-                      value={prop.id}
-                      onChange={(id) => {
-                        pick(id)
-                        clear()
-                      }}
-                      searchable={items.length > 7}
-                      options={items.map((o) => ({
-                        value: o.id,
-                        label: o.name || '未命名物件',
-                        subtitle: !o.visible ? '本帧隐藏' : undefined,
-                      }))}
-                    />
-                  </label>
-                  <button title="使用当前选择" aria-label="使用当前选择" onClick={focus}>
-                    <MousePointer2 />
-                  </button>
-                </div>
-                <label>
-                  人物
-                  <DarkroomSelect
-                    ariaLabel="绑定人物"
-                    value={actor.id}
-                    onChange={(id) => {
-                      selectActor(id)
-                      setBone('')
-                      fail('')
-                    }}
-                    options={actors.map((a) => ({
-                      value: a.id,
-                      label: a.name || modelKey(a.model) || '人物',
-                      subtitle: !a.visible ? '本帧隐藏' : undefined,
-                    }))}
-                  />
-                </label>
-                {props.pending && (
-                  <div className="gr-pending" role="status">
-                    本帧有未记录的修改。请先记录，或撤销后再调整绑定。
-                    <button onClick={props.record} disabled={props.disabled}>
-                      记录此帧修改
-                    </button>
-                  </div>
-                )}
-                {locked && <p className="gr-alert">请先解锁当前人物或道具。</p>}
-                <fieldset disabled={blocked}>
-                  {link?.mode === 'free' && <p>物件已松开，仍保留在原处。可以指定新挂点。</p>}
-                  {existing && main && (
-                    <>
-                      <div className="gr-desc">
-                        {link?.driver ? labelBone(main.bone) + '带动道具' : '道具固定，手跟随'}
-                        {second && ' · 双手'}
-                      </div>
-                      {gauges()}
-                      <div className="gr-actions">
-                        <button
-                          onClick={() => {
-                            props.select(actor.id, main.bone)
-                            setBone(main.bone)
-                          }}
-                        >
-                          进入姿态模式
-                        </button>
-                        <button onClick={() => run({ op: 'release' }, '松开并保留位置')}>
-                          松开并留在原处
-                        </button>
-                      </div>
-                      {isHand(main.bone) && (
-                        <>
-                          <div className="gr-actions">
-                            <button
-                              onClick={() => run({ op: link?.driver ? 'fixed' : 'unpin' }, '切换握持方向')}
-                            >
-                              <MapPin />
-                              {link?.driver ? '固定道具' : '改为手带道具'}
-                            </button>
-                            <button onClick={() => run({ op: 'transfer' }, '换手')}>
-                              <ArrowLeftRight />
-                              {second ? '交换主副手' : '换到' + offHand}
-                            </button>
-                          </div>
-                          <div className="gr-actions">
-                            <button
-                              onClick={() =>
-                                run(
-                                  second
-                                    ? { op: 'dropSupport' }
-                                    : { op: 'support', point: secondPoint!.toArray() },
-                                  '调整副手',
-                                )
-                              }
-                            >
-                              <Hand />
-                              {second ? '松开副手' : '双手握持'}
-                            </button>
-                          </div>
-                          {link?.driver && (
-                            <Nudge
-                              label="转腕"
-                              step={15}
-                              run={(degrees) => run({ op: 'turn', degrees }, '转动主手手腕')}
-                            />
-                          )}
-                          {second && (
-                            <>
-                              <Nudge
-                                label="副手肘向"
-                                run={(degrees) => run({ op: 'elbow', degrees }, '调整副手肘向')}
-                              />
-                              <Scale
-                                label={'副握点 ' + 'XYZ'[component]}
-                                min={((low ?? main.point[component] - 1) + padding) * 100}
-                                max={((high ?? main.point[component] + 1) - padding) * 100}
-                                value={second.point[component] * 100}
-                                step={0.1}
-                                onChange={(n) =>
-                                  run(
-                                    {
-                                      op: 'slide',
-                                      point: second.point.map((x, i) => (i === component ? n / 100 : x)),
-                                    },
-                                    '移动副握点',
-                                  )
-                                }
-                              />
-                            </>
-                          )}
-                        </>
-                      )}
-                      <Nudge label="转面" run={(degrees) => run({ op: 'roll', degrees }, '转动道具')} />
-                      <Nudge
-                        label="物件高度"
-                        step={5}
-                        unit=" cm"
-                        run={(n) => run({ op: 'move', axis: 1, metres: n / 100 }, '移动道具')}
-                      />
-                    </>
-                  )}
-                  <details open={!existing} key={prop.id + '-' + actor.id + '-' + existing}>
-                    <summary>{existing ? '更换挂点或绑定方式' : '设置挂点'}</summary>
-                    <label>
-                      骨骼
-                      <DarkroomSelect
-                        ariaLabel="骨骼挂点"
-                        disabled={blocked}
-                        value={bone}
-                        onChange={setBone}
-                        searchable
-                        options={options.map((b) => ({
-                          value: b,
-                          label: labelBone(b),
-                          subtitle: b.startsWith('node:') ? undefined : b,
-                        }))}
-                      />
-                    </label>
-                    {pickedBone && (
-                      <button className="gr-text" onClick={() => setBone(pickedBone)}>
-                        使用选中骨骼 · {labelBone(pickedBone)}
-                      </button>
-                    )}
-                    <label>
-                      物件
-                      <DarkroomSelect
-                        ariaLabel="物件挂点"
-                        disabled={blocked}
-                        value={selectedPoint}
-                        onChange={(id) => {
-                          if (id === 'custom') mark([...point])
-                          choose(id)
-                        }}
-                        options={[
-                          ...anchors.map((a) => ({
-                            value: a.id,
-                            label:
-                              a.id === 'grip'
-                                ? '握点'
-                                : a.id === 'grip_high'
-                                  ? '握柄上沿'
-                                  : a.id === 'grip_low'
-                                    ? '握柄下沿'
-                                    : a.id,
-                          })),
-                          { value: 'origin', label: '物件原点' },
-                          { value: 'custom', label: '自定局部坐标' },
-                        ]}
-                      />
-                    </label>
-                    {isHand(bone) && (
-                      <button
-                        className="gr-text"
-                        onClick={samplePalm}
-                        title="先把手和道具摆好，用当前掌心位置换算出物件局部坐标"
-                      >
-                        <Hand />
-                        用当前掌心标记握点
-                      </button>
-                    )}
-                    {selectedPoint === 'custom' && (
-                      <div className="gr-xyz">
-                        {['X', 'Y', 'Z'].map((axis, i) => (
-                          <label key={axis}>
-                            {axis} (cm)
-                            <input
-                              aria-label={'局部 ' + axis}
-                              type="number"
-                              min={-10000}
-                              max={10000}
-                              step="any"
-                              value={+(offset[i] * 100).toFixed(4)}
-                              onChange={(e) => {
-                                const n = e.target.valueAsNumber
-                                if (Number.isFinite(n) && Math.abs(n) <= 10000)
-                                  mark(offset.map((v, j) => (j === i ? n / 100 : v)))
-                              }}
-                            />
-                          </label>
-                        ))}
-                      </div>
-                    )}
-                    <label>
-                      柄轴
-                      <DarkroomSelect<GripAxis>
-                        ariaLabel="道具局部柄轴"
-                        disabled={blocked}
-                        value={override ?? axis}
-                        onChange={orient}
-                        options={(['y', 'x', 'z', '-y', '-x', '-z'] as const).map((key) => ({
-                          value: key,
-                          label:
-                            (key.startsWith('-') ? '−' : '+') +
-                            key.slice(-1).toUpperCase() +
-                            (key === 'y' ? ' · 内置道具默认' : ''),
-                        }))}
-                      />
-                    </label>
-                    <label className="gr-check">
-                      <input type="checkbox" checked={snap} onChange={(e) => align(e.target.checked)} />
-                      对齐挂点{!snap && ' · 将保留当前偏移'}
-                    </label>
-                    <div className="gr-actions">
-                      <button
-                        disabled={!bone}
-                        onClick={() =>
-                          run(
-                            { op: 'attach', bone, point, snap, gripAxis: override ?? main?.grip_axis },
-                            '绑定至骨骼',
-                          )
-                        }
-                      >
-                        <Link2 />
-                        让物件跟随{labelBone(bone)}
-                      </button>
-                    </div>
-                    {isHand(bone) && (
-                      <>
-                        <label className="gr-check">
-                          <input
-                            type="checkbox"
-                            checked={freeWrist}
-                            onChange={(e) => allow(e.target.checked)}
-                          />
-                          只贴位置，保留指形和手腕朝向
-                        </label>
-                        <div className="gr-actions">
-                          <button
-                            onClick={() =>
-                              run(
-                                {
-                                  op: 'contact',
-                                  bone,
-                                  point,
-                                  positionOnly: freeWrist,
-                                  gripAxis: override ?? main?.grip_axis,
-                                },
-                                '固定物件并接触',
-                              )
-                            }
-                          >
-                            <MapPin />
-                            保持物件位置，让{labelBone(bone)}靠近
-                          </button>
-                        </div>
-                      </>
-                    )}
-                  </details>
-                  {link?.frame === frame && (
-                    <button className="gr-text" onClick={() => run({ op: 'clear' }, '删除当前绑定记录')}>
-                      <RotateCcw />
-                      移除此帧的绑定记录
-                    </button>
-                  )}
-                </fieldset>
-                {error && (
-                  <p role="alert" className="gr-alert">
-                    {error}
-                  </p>
-                )}
-                <p>切换握法从本帧起生效。贴合只表示挂点已对齐，请从侧面检查手指和握柄。</p>
-              </>
-            )}
-          </aside>,
-          document.body,
-        )}
+              <Pencil />
+            </button>
+            <button
+              type="button"
+              className="rel-icon"
+              aria-label="解除关系并保持变换"
+              title="解除关系并保持变换 · Alt P"
+              disabled={blocked}
+              onClick={() => run({ op: 'release' }, '解除关系并保持变换')}
+            >
+              <Link2Off />
+            </button>
+          </div>
+          <div className="rel-row">
+            <span>骨架</span>
+            <button
+              className="rel-value"
+              type="button"
+              onClick={() => select(current.actor.id)}
+              title={'选中骨架 · ' + name(current.actor)}
+            >
+              <span>{name(current.actor)}</span>
+              <ArrowUpRight />
+            </button>
+          </div>
+          <div className="rel-row">
+            <span>{link.driver ? '父骨骼' : '接触骨骼'}</span>
+            <button
+              type="button"
+              className="rel-value"
+              aria-label="进入姿态模式"
+              disabled={blocked || !actorRig(current.actor)}
+              title={'进入姿态模式 · ' + main.bone}
+              onClick={() => select(current.actor.id, main.bone)}
+            >
+              <Bone />
+              <span>{labelBone(main.bone)}</span>
+              <ArrowUpRight />
+            </button>
+          </div>
+          <Measurements props={props} relation={current} />
+          {link.driver && <OffsetFields driver={link.driver} run={run} disabled={blocked} />}
+          {hand && <HandConstraints props={props} relation={current} run={run} disabled={blocked} />}
+        </>
+      ) : (
+        <>
+          {released && <div className="rel-released">第 {link.frame} 帧起已解除关系</div>}
+          <button type="button" className="rel-button" disabled={blocked} onClick={() => change(true)}>
+            <Plus />
+            设置骨骼父级
+          </button>
+        </>
+      )}
+      {!editing && link?.frame === frame && (
+        <button
+          className="rel-key"
+          type="button"
+          disabled={blocked}
+          onClick={() => run({ op: 'clear' }, '删除本帧关系键')}
+          title="删除当前关系键，恢复上一段关系或原有动画"
+        >
+          <Diamond />
+          删除本帧关系键
+        </button>
+      )}
+      {error && (
+        <div className="rel-message" role="alert">
+          {error}
+        </div>
+      )}
     </>
   )
 }

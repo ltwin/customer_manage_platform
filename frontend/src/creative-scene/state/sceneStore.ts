@@ -30,7 +30,7 @@ export const guides: readonly Guide[] = ['thirds', 'golden', 'diagonals', 'cente
 
 export type PoseTool = 'select' | 'fk' | 'ik' | 'hips'
 export type FaceTool = 'pick' | 'box' | 'linked'
-export type MenuKind = 'add' | 'select' | 'object' | 'pose' | 'face' | 'view' | 'display'
+export type MenuKind = 'add' | 'select' | 'object' | 'pose' | 'face' | 'view' | 'display' | 'parent' | 'clear-parent'
 
 export type CompareViewLock = {
   position: [number, number, number]

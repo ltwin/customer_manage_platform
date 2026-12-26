@@ -58,15 +58,20 @@ import {
   type Version,
 } from './history.ts'
 
+import { prepareStudio } from './studio.ts'
 import { syncGrip, selectItem } from '../shootbinding/grip.ts'
 import { Strip } from '../shootbinding/Strip.tsx'
 import { appendShot, editStrip, shownLook, shotLimit, withLook, sequence } from '../shootbinding/sequence.ts'
-import { badge, version, bindingDemo } from '../shootbinding/version.ts'
+import { badge, version, bindingDemo, productionDemo } from '../shootbinding/version.ts'
 type Setup = {
   canvas: Canvas
-  rigs: Record<Body, BodyRig>
+  rigs: ReturnType<typeof bodyPool>['rigs']
+  ensure: (id: Body) => Promise<BodyRig>
   initial: Version
   key: string
+  baseline?: string | null
+  localCopy?: boolean
+  otherCopy?: boolean
   unavailable?: boolean
 }
 const keyOf = (id: string) => version + '.take.' + currentAccount() + '.' + id
@@ -79,9 +84,9 @@ function originalPose(rigs: Setup['rigs'], base: Base, stage: Take) {
   const take = tryPose(rigs[t.body], t, base, whole)
   return bindingDemo ? syncGrip(rigs[t.body], take) : take
 }
-async function restore(key: string, rigs: Setup['rigs']): Promise<Version | undefined> {
+async function restore(raw: string | null, rigs: Setup['rigs']): Promise<Version | undefined> {
   try {
-    const d = JSON.parse(localStorage.getItem(key) ?? 'null') as Version | null
+    const d = JSON.parse(raw ?? 'null') as Version | null
     if (!d || !validTake(d.take) || typeof d.name !== 'string' || typeof d.description !== 'string') return
     if (bindingDemo && d.shots) {
       d.shots = Array.isArray(d.shots)
@@ -146,12 +151,74 @@ async function restore(key: string, rigs: Setup['rigs']): Promise<Version | unde
     /* A corrupt local draft must not make the asset library unavailable. */
   }
 }
+// Keep a rig private to the active desk. Loading a different body must never
+// destroy the current rehearsal on a failed download.
+function bodyPool() {
+  const loaded = new Map<Body, BodyRig>()
+  const need = (id: Body) => {
+    const body = loaded.get(id)
+    if (!body) throw Error('请先载入所选素体')
+    return body
+  }
+  const rigs = {
+    get [female]() {
+      return need(female)
+    },
+    get [male]() {
+      return need(male)
+    },
+  }
+  const ensure = async (id: Body) => {
+    if (!loaded.has(id)) {
+      try {
+        const rig = await loadBody(id)
+        loaded.set(id, rig)
+      } catch (err) {
+        throw Error((id === female ? '女' : '男') + '素体暂不可用，请重试。' + (err as Error).message)
+      }
+    }
+    return need(id)
+  }
+  return { rigs, ensure }
+}
 async function setup(id: string): Promise<Setup> {
   const key = keyOf(id)
-  const [canvas, woman, man] = await Promise.all([fetchCanvas(id), loadBody(female), loadBody(male)])
-  const rigs: Record<Body, BodyRig> = { [female]: woman, [male]: man }
-  const draft = await restore(key, rigs)
-  if (draft) return { canvas, rigs, key, initial: draft }
+  const { rigs, ensure } = bodyPool()
+  let saved: Version | undefined
+  let baseline: string | null = null,
+    raw: string | null = null,
+    localCopy = false,
+    otherCopy = false
+  try {
+    baseline = localStorage.getItem(key)
+    const branch = productionDemo ? sessionStorage.getItem(key + '.copy') : null
+    localCopy = !!branch && sessionStorage.getItem(key + '.prefer') !== 'shared'
+    otherCopy = !!branch && !localCopy
+    raw = localCopy ? branch : baseline
+    saved = JSON.parse(raw ?? 'null')
+  } catch {
+    /* Invalid drafts are ignored by restore. */
+  }
+  const state = { baseline, localCopy, otherCopy }
+  const needs = new Set<Body>()
+  if (validTake(saved?.take)) {
+    for (const look of [saved, ...(Array.isArray(saved?.shots) ? saved.shots : [])]) {
+      for (const t of [look?.take, look?.original]) if (validTake(t)) needs.add(t.body)
+    }
+  }
+  if (!needs.size) needs.add((firstPose && readBuiltin(firstPose).guide?.body) || blank.body)
+  const [canvas] = await Promise.all([fetchCanvas(id), prepareStudio(), ...Array.from(needs, ensure)])
+  const draft = await restore(raw, rigs)
+  if (draft) {
+    if (productionDemo)
+      try {
+        const focus = sessionStorage.getItem(key + '.focus')
+        if (focus !== null) draft.focusShot = draft.shots?.some((t) => t.id === focus) ? focus : undefined
+      } catch {
+        /* The selection is optional. */
+      }
+    return { ...state, canvas, rigs, ensure, key, initial: draft }
+  }
   // A fresh canvas needs no writes to a personal library.
   if (firstPose) {
     const base = readBuiltin(firstPose)
@@ -159,7 +226,9 @@ async function setup(id: string): Promise<Setup> {
     return {
       canvas,
       rigs,
+      ensure,
       key,
+      ...state,
       initial: {
         name: base.title,
         description: base.description,
@@ -169,7 +238,7 @@ async function setup(id: string): Promise<Setup> {
       },
     }
   }
-  return { canvas, rigs, key, initial: empty, unavailable: true }
+  return { ...state, canvas, rigs, ensure, key, initial: empty, unavailable: true }
 }
 export function Rehearsal() {
   const id = useParams().canvasID!
@@ -379,14 +448,58 @@ function Desk({
     const id = window.setTimeout(() => notify(''), 3600)
     return () => clearTimeout(id)
   }, [notice])
+  const draftState = useRef({
+    prior: data.baseline ?? null,
+    last: JSON.stringify({ ...data.initial, focusShot: undefined }),
+    fork: !!data.localCopy,
+  })
+  const [localCopy, keepCopy] = useState(!!data.localCopy)
+  useEffect(() => {
+    if (!productionDemo) return
+    try {
+      sessionStorage.setItem(data.key + '.focus', board.focusShot ?? '')
+    } catch {
+      /* Selection is optional. */
+    }
+  }, [data.key, board.focusShot])
   useEffect(() => {
     if (!changed) return
-    try {
-      localStorage.setItem(data.key, JSON.stringify(board))
-    } catch {
-      fail('本机草稿写入失败，请先收藏分镜再离开。')
+    const message = () => fail('本机草稿写入失败，请先收藏分镜再离开。')
+    if (!productionDemo) {
+      try {
+        localStorage.setItem(data.key, JSON.stringify(board))
+      } catch {
+        message()
+      }
+      return
     }
-  }, [data.key, board, changed])
+    const text = JSON.stringify({ ...board, focusShot: undefined })
+    const state = draftState.current
+    if (state.last === text) return
+    const persist = () => {
+      if (state.last === text) return
+      if (state.fork || localStorage.getItem(data.key) !== state.prior) {
+        // A stale tab keeps its own work. Browsing cannot overwrite the
+        // other tab's recording or change its selected shot.
+        sessionStorage.setItem(data.key + '.copy', text)
+        sessionStorage.removeItem(data.key + '.prefer')
+        state.fork = true
+        if (!localCopy) notify('另一页已更新。本页改动已单独暂存，请在关闭标签页前收藏或加入画布。')
+        keepCopy(true)
+      } else {
+        localStorage.setItem(data.key, text)
+        state.prior = text
+      }
+      state.last = text
+    }
+    try {
+      if (typeof navigator !== 'undefined' && navigator.locks)
+        void navigator.locks.request(data.key, persist).catch(message)
+      else persist()
+    } catch {
+      message()
+    }
+  }, [data.key, board, changed, localCopy])
   const commit = (next: Version, key?: EditKey, includePreview = false) => {
     const time = Date.now()
     setHistory((h) => {
@@ -396,9 +509,9 @@ function Desk({
     setChanged(true)
     attempt(undefined)
   }
-  const activeBoard = trial && applicable(trial) ? withLook(board, selected) : board
+  const activeBoard = board
   const sequenceEdit = (op: 'add' | 'earlier' | 'later' | 'remove') => {
-    const next = op === 'add' ? appendShot(activeBoard, crypto.randomUUID()) : editStrip(activeBoard, op)
+    const next = op === 'add' ? appendShot(board, crypto.randomUUID(), selected) : editStrip(board, op)
     setHistory(record(history, next))
     setChanged(true)
     attempt(undefined)
@@ -415,6 +528,10 @@ function Desk({
     if (id) notify('正在编辑所选分镜，修改会自动保留')
   }
   const publish = (all: boolean) => {
+    if (all && trial && board.focusShot) {
+      fail('正在试姿。要改原镜请应用姿态，要保留备选请复制此镜，也可以取消后导出原组。')
+      return
+    }
     posting.current = undefined
     resetError()
     group(all)
@@ -434,7 +551,10 @@ function Desk({
     const next = { ...selected, take: t }
     if (trial && applicable(trial)) {
       // Optics and lighting remain cancellable while auditioning a card.
-      if (t.body === take.body && t.pose === take.pose && t.gear === take.gear && t.seat === take.seat) {
+      if (
+        productionDemo ||
+        (t.body === take.body && t.pose === take.pose && t.gear === take.gear && t.seat === take.seat)
+      ) {
         tryChange(
           {
             ...trial,
@@ -558,6 +678,7 @@ function Desk({
     }
     void run('载入姿态…', async () => {
       const base = 'builtin' in a ? readBuiltin(a.builtin) : await getPose(a)
+      if (base.guide) await data.ensure(base.guide.body)
       const original = originalPose(rigs, base, now.take)
       const version = { name: a.title, description: a.description, assetID: a.id, take: original, original }
       attempt(start(sample(version, base, requested.current)))
@@ -570,6 +691,11 @@ function Desk({
     if (!own || a.kind === 'pose') showBuiltin(!own)
     choose(a)
   })
+  const switchBody = (id: Body) =>
+    void run('载入素体…', async () => {
+      change(retarget(rig, await data.ensure(id), take))
+      setTab('pose')
+    })
   const loadTool = useEffectEvent(
     (tool: NonNullable<ReturnType<typeof accessory>>, side: 'left' | 'right') => {
       if (tool.type === 'hand') {
@@ -581,8 +707,7 @@ function Desk({
         change({ ...take, seat: seat(tool.kind) })
         setTab('gear')
       } else {
-        change(retarget(rig, rigs[tool.kind], take))
-        setTab('pose')
+        switchBody(tool.kind)
       }
     },
   )
@@ -673,7 +798,7 @@ function Desk({
         grouped ? sequence(activeBoard.shots!, rigs) : studioObjects(take, rig),
       )
       await posting.current()
-      if (!grouped || board.focusShot) accept()
+      // Exporting a candidate never applies it to the original shot.
       navigate(canvasPath(canvas.id))
     })
   const launchSave = (asPose: boolean) =>
@@ -694,6 +819,22 @@ function Desk({
           <h1>分镜预演</h1>
           <small>{badge}</small>
         </div>
+        {(localCopy || data.otherCopy) && (
+          <button
+            className="pr-action pr-tab-copy"
+            title={
+              localCopy
+                ? '另一页已修改共享草稿。本页改动仅保留至标签页关闭，可先收藏或加入画布。'
+                : '另有一份本标签页副本。'
+            }
+            onClick={() => {
+              sessionStorage.setItem(data.key + '.prefer', localCopy ? 'shared' : 'copy')
+              location.reload()
+            }}
+          >
+            {localCopy ? '本页副本 · 查看共享稿' : '回到本页副本'}
+          </button>
+        )}
         <div className="pr-divider" />
         <button className="pr-project" onClick={() => more(true)} title={canvas.project_name}>
           <span>{canvas.project_name}</span>
@@ -816,7 +957,7 @@ function Desk({
             active={trial?.base.title ?? selected.name}
             description={trial?.base.description ?? selected.description}
             open={setTab}
-            changeBody={(b) => change(retarget(rig, rigs[b], take))}
+            changeBody={switchBody}
             setHandle={select}
             editJoints={joints}
             toggle={() => bones(!joints)}
@@ -863,7 +1004,12 @@ function Desk({
         <Recall
           key={source.id}
           asset={source}
-          use={use}
+          use={(v, k) =>
+            void run('载入分镜…', async () => {
+              if (k === 'all' || k === 'pose') await data.ensure(v.body)
+              use(v, k)
+            })
+          }
           place={place}
           busy={!!working}
           problem={err}

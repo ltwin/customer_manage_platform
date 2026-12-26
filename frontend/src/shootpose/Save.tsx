@@ -31,7 +31,7 @@ export type SaveInput = CollectProps & {
   draft?: { rig: BodyRig; take: Take; asPose?: boolean }
   initialDescription?: string
 }
-type Snapshot = { bytes: Blob; source?: Origin }
+type Snapshot = { bytes: Blob; source?: Origin; framing?: string }
 async function prepare(input: SaveInput, signal: AbortSignal): Promise<Snapshot> {
   if (input.draft) {
     const { rig, take, asPose } = input.draft
@@ -56,7 +56,14 @@ async function prepare(input: SaveInput, signal: AbortSignal): Promise<Snapshot>
   if (!source) throw Error('请先绑定分镜机位')
   const doc = await snapshot(source.document, source.revision)
   const lit = input.lit ?? doc.scene.render.mode === 'lit'
-  return { bytes: await draw(doc, source.marker, lit ? 'lit' : 'clay'), source }
+  const marker = doc.scene.timeline.markers.find((m) => m.id === source.marker)
+  const camera = doc.scene.objects.find((o) => o.kind === 'camera' && o.id === marker?.camera_object_id)
+  if (!marker || !camera) throw Error('此版本缺少分镜或机位，请回到时间线检查绑定')
+  return {
+    bytes: await draw(doc, source.marker, lit ? 'lit' : 'clay'),
+    source,
+    framing: '第 ' + marker.frame + ' 帧 · ' + (camera.name || '摄像机'),
+  }
 }
 
 export function Save({
@@ -173,6 +180,11 @@ export function Save({
                 <small>正在准备预览…</small>
               )}
             </div>
+            {shot?.framing && (
+              <strong className="pr-proof-camera" title={shot.framing}>
+                {shot.framing}
+              </strong>
+            )}
             <small>
               {pose
                 ? part === 'all'
@@ -183,7 +195,7 @@ export function Save({
                   : !shot
                     ? '核对选中的分镜版本…'
                     : shot.source
-                      ? '保留采用图和场景 v' + shot.source.revision + ' 的来源。来源不可用时仍能看图。'
+                      ? '保留图片和场景 v' + shot.source.revision + ' 的来源。来源不可用时仍能看图。'
                       : '仅图片参考，无可编辑的 3D 数据。'}
             </small>
           </div>

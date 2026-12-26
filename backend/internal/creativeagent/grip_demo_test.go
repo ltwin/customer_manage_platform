@@ -4,16 +4,21 @@ package creativeagent
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativescene"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
 // Real scene transactions and the CPU-only solver. No chat or media provider.
 func TestShootDemoBoneLinkTools(t *testing.T) {
 	if _, err := os.Stat("../../../var/v9/builtin/catalog.json"); os.IsNotExist(err) {
+		if os.Getenv("SHOOT_REQUIRE_MODELS") == "1" {
+			t.Fatal("missing var/v9/builtin/catalog.json for full binding checks")
+		}
 		t.Skip("local CC0 bodies are required")
 	}
 	raw, err := os.ReadFile("../creativescene/models.json")
@@ -39,10 +44,15 @@ func TestShootDemoBoneLinkTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var id string
+	var id, camera, actor string
 	for _, obj := range f.objectsOf(doc) {
+		if obj.Kind == "camera" {
+			camera = obj.ID
+		}
+
 		if obj.Name == "练习剑" && obj.Kind == "group" && len(obj.BoneLinks) == 1 {
 			id = obj.ID
+			actor = obj.BoneLinks[0].ActorID
 		}
 	}
 	if id == "" {
@@ -56,6 +66,40 @@ func TestShootDemoBoneLinkTools(t *testing.T) {
 	if err != nil || strings.Count(report, "within_3mm") != 2 || h.docRevision(t, doc) != rev {
 		t.Fatalf("inspect: %s, %v", report, err)
 	}
+	var inspected struct {
+		Resolved creativescene.Transform `json:"resolved"`
+	}
+	if json.Unmarshal([]byte(report), &inspected) != nil || len(inspected.Resolved.Position) != 3 {
+		t.Fatal(report)
+	}
+	err = f.alice.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		frame := 0
+		in := creativescene.ReadInput{DocumentID: doc, Frame: &frame, ObjectIDs: []string{id}}
+		unresolved, e := creativescene.AgentReadInTx(ctx, tx, in)
+		if e != nil {
+			return e
+		}
+		if unresolved.BindingEvaluation != "channels_only" {
+			t.Fatal("raw frame reported as complete")
+		}
+		in.ResolveBindings = resolveDemoFrame
+		shot, e := creativescene.AgentReadInTx(ctx, tx, in)
+		if e != nil {
+			return e
+		}
+		if shot.BindingEvaluation != "resolved" || len(shot.Objects) != 1 || shot.Objects[0].WorldPosition == nil {
+			t.Fatalf("missing projection %+v", shot)
+		}
+		for i, x := range inspected.Resolved.Position {
+			if math.Abs(shot.Objects[0].WorldPosition[i]-x) > 0.0001 {
+				t.Fatal("frame and grip positions disagree", x, *shot.Objects[0].WorldPosition)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	swap := encode(map[string]any{"document_id": doc, "object_id": id, "frame": 0, "op": "transfer", "based_on_revision": rev})
 	step := withToolStep(ctx, "switch-hands")
 	out, err := edit.InvokableRun(step, swap)
@@ -68,10 +112,26 @@ func TestShootDemoBoneLinkTools(t *testing.T) {
 	if _, err = edit.InvokableRun(withToolStep(ctx, "stale"), swap); err == nil || h.docRevision(t, doc) != rev+1 {
 		t.Fatal("accepted stale version")
 	}
+	// A camera can follow the very wrist holding the existing sword.
+	link := encode(map[string]any{"document_id": doc, "object_id": camera, "actor_id": actor, "bone": "leftHand",
+		"frame": 0, "op": "parent", "based_on_revision": rev + 1})
+	if _, err = edit.InvokableRun(withToolStep(ctx, "parent-camera"), link); err != nil {
+		t.Fatal(err)
+	}
+	var driver, child bool
 	for _, obj := range f.objectsOf(doc) {
-		if obj.ID == id && obj.BoneLinks[0].Driver.Bone == "leftHand" {
-			return
+		if len(obj.BoneLinks) == 0 || obj.BoneLinks[0].Driver == nil {
+			continue
+		}
+		k := obj.BoneLinks[0]
+		if obj.ID == id {
+			driver = k.Mode == "follow" && k.Driver.Bone == "leftHand"
+		}
+		if obj.ID == camera {
+			child = k.Mode == "parent" && k.Driver.Bone == "leftHand"
 		}
 	}
-	t.Fatal("driver was not persisted")
+	if !driver || !child {
+		t.Fatal("grip and passive camera must coexist")
+	}
 }

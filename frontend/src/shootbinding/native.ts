@@ -1,6 +1,5 @@
 import {
   atFrame,
-  insertLink,
   measure,
   resolveLink,
   setRig,
@@ -14,6 +13,8 @@ import {
   type Link,
   type Report,
 } from '../creative-scene/rig/attachments.ts'
+import { placeLink } from '../creative-scene/rig/editScope.ts'
+import { evaluateChannelsAt } from '../creative-scene/timeline/evaluate.ts'
 import { type BindingRuntime } from '../creative-scene/rig/attachmentRuntime.ts'
 import { posableOf, type Posable } from '../creative-scene/rig/pose.ts'
 import type { EvaluatedScene, SceneObject } from '../creative-scene/api.ts'
@@ -40,7 +41,7 @@ export function registerRig(key: string, p: Posable) {
 }
 export function context(objects: SceneObject[], actor: SceneObject, prop: SceneObject) {
   const rig = actorRig(actor)
-  if (!rig) throw Error('正在读取人物骨架，请稍后再试')
+  if (!rig) throw Error('正在读取骨架，请稍后再试')
   const world = worldOf(objects)
   setRig(rig, actor.pose ?? {})
   return space(rig, world(actor.id), world(prop.parent_id))
@@ -69,7 +70,7 @@ export function evaluateLinks(scene: EvaluatedScene, frame: number) {
         } catch (e) {
           stats.set(o.id, { contacts: [], error: (e as Error).message })
         }
-      } else stats.set(o.id, { contacts: [], error: '人物已移除，请重新指定绑定' })
+      } else stats.set(o.id, { contacts: [], error: '骨架已移除，请重新指定绑定' })
     }
     done.add(o.id)
     pending.delete(o.id)
@@ -86,7 +87,7 @@ function reanchor(link: Link, old: SceneObject, next: SceneObject) {
     builtinModel(o.model?.builtin ?? '')?.manifest.anchors.find((a) => a.id === 'grip')?.position
   const before = get(old),
     after = get(next)
-  if (!before || !after) return link
+  if (link.mode === 'parent' || !before || !after) return link
   const remap = (s: Socket) => ({ ...s, point: s.point.map((x, i) => x + after[i] - before[i]) })
   let placement = link.placement
   if (placement) {
@@ -131,22 +132,44 @@ function remapHands(from: Posable, to: Posable) {
 
 // Edits to a held prop adjust the offset in bone space. Releasing a prop
 // stores where it was, even if the old pose changes in a later shot.
-export const routeLinks: NonNullable<BindingRuntime['edit']> = (raw, shown, frame, ops) => {
+export const routeLinks: NonNullable<BindingRuntime['edit']> = (raw, shown, frame, ops, scope = 'shot') => {
   const byID = new Map(shown.objects.map((o) => [o.id, o]))
   return ops.flatMap<WireOp>((op) => {
     if (op.op === 'remove_objects') {
       const gone = subtree(raw.objects, op.object_ids)
+      // Hold a distinct transform per shot/relationship, in the surviving
+      // parent's space. Never bake the playhead pose into every frame.
+      const snapshots = new Map<number, ReturnType<typeof evaluateLinks>>()
+      const detach = (o: SceneObject) => {
+        const keys = o.bone_links!
+        const frames = new Set([
+          ...keys.map((k) => k.frame),
+          ...raw.timeline.markers.map((m) => m.frame),
+          frame,
+        ])
+        const released: Link[] = []
+        for (const at of [...frames].sort((a, b) => a - b)) {
+          const step = atFrame(keys, at)
+          if (!step) continue
+          if (!gone.has(step.actor_id ?? '')) {
+            if (step.frame === at) released.push(step)
+            continue
+          }
+          let sample = snapshots.get(at)
+          if (!sample) {
+            sample = evaluateLinks(evaluateChannelsAt(raw, at), at)
+            snapshots.set(at, sample)
+          }
+          const error = sample.stats.get(o.id)?.error
+          if (error) throw Error(error)
+          const placement = sample.scene.objects.find((x) => x.id === o.id)!.transform
+          released.push({ frame: at, mode: 'free', placement })
+        }
+        return { object_id: o.id, bone_links: released }
+      }
       const updates = raw.objects
         .filter((o) => !gone.has(o.id) && o.bone_links?.some((k) => gone.has(k.actor_id ?? '')))
-        .map((o) => ({
-          object_id: o.id,
-          transform: byID.get(o.id)?.transform,
-          bone_links: o.bone_links!.map((k) =>
-            gone.has(k.actor_id ?? '')
-              ? { frame: k.frame, mode: 'free' as const, placement: byID.get(o.id)?.transform }
-              : k,
-          ),
-        }))
+        .map(detach)
       return updates.length ? [{ op: 'update_objects' as const, updates }, op] : [op]
     }
     if (op.op === 'set_instance_model') {
@@ -166,7 +189,7 @@ export const routeLinks: NonNullable<BindingRuntime['edit']> = (raw, shown, fram
             .map((o) => ({
               object_id: o.id,
               bone_links: o.bone_links!.map((k) =>
-                k.actor_id === old.id
+                k.actor_id === old.id && k.mode !== 'parent'
                   ? { ...k, driver: k.driver && remap(k.driver), targets: k.targets?.map(remap) }
                   : k,
               ),
@@ -194,15 +217,27 @@ export const routeLinks: NonNullable<BindingRuntime['edit']> = (raw, shown, fram
             k = atFrame(obj?.bone_links, frame)
           if (!obj || !k) return u
           const actor = placed.find((o) => o.id === k.actor_id)
-          if (k.mode === 'follow' && k.driver && actor && actorRig(actor)) {
+          if (k.driver && actor && actorRig(actor)) {
             const s = context(placed, actor, obj)
             const driver = measure(s, u.transform, k.driver.bone, k.driver.point)
             if (k.driver.grip_axis) driver.grip_axis = k.driver.grip_axis
-            return { ...u, bone_links: insertLink(obj.bone_links, { ...k, frame, driver }) }
+            const { transform, ...rest } = u
+            // The relationship owns translation and rotation. A scale edit
+            // alone belongs to the object's native animation channels.
+            const changedScale = transform.scale.some((v, i) => Math.abs(v - obj.transform.scale[i]) > 1e-6)
+            const underlying = changedScale
+              ? evaluateChannelsAt(raw, frame).objects.find((o) => o.id === obj.id)?.transform
+              : undefined
+            return {
+              ...rest,
+              ...(underlying ? { transform: { ...underlying, scale: transform.scale } } : {}),
+              bone_links: placeLink(raw, obj, { ...k, frame, driver }, scope),
+            }
           }
-          return k.placement
-            ? { ...u, bone_links: insertLink(obj.bone_links, { ...k, frame, placement: u.transform }) }
-            : u
+          if (k.driver) throw Error('骨架尚未就绪，无法调整跟随偏移')
+          if (!k.placement) return u
+          const { transform, ...rest } = u
+          return { ...rest, bone_links: placeLink(raw, obj, { ...k, frame, placement: transform }, scope) }
         }),
       },
     ]

@@ -1,28 +1,47 @@
+import type { EditScope } from './editScope.ts'
 import type { ComponentType } from 'react'
+import { summaryOf } from '../models/catalog.ts'
+import { modelKey } from '../models/key.ts'
 import type { SceneModel } from '../models/cache.ts'
-import type { EvaluatedScene, Scene, SceneObject, ObjectUpdate, Marker } from '../api.ts'
+import type { EvaluatedScene, Scene, SceneObject, ObjectUpdate } from '../api.ts'
+import type { Relations } from './relations.ts'
 import type { LivePose } from '../pose/live.ts'
 import type { WireOp } from '../state/apply.ts'
 
 // Hosts with a rig evaluator can resolve contacts after ordinary channels.
 // Keep GLB loading, Three, and UI out of the pure timeline module.
 export type BindingRuntime = {
+  scope?: boolean
   panel?: ComponentType<BindingPanelProps>
+  label?: (bone: string) => string
+  hasRig?: (object: SceneObject) => boolean
+  release?: (
+    source: Scene,
+    objects: SceneObject[],
+    frame: number,
+    actor: SceneObject,
+    child: SceneObject,
+    scope?: EditScope,
+  ) => ObjectUpdate[]
   prepare?: (models: Record<string, SceneModel>) => Promise<boolean>
   evaluate: (scene: EvaluatedScene, frame: number) => EvaluatedScene
-  edit?: (raw: Scene, shown: EvaluatedScene, frame: number, ops: WireOp[]) => WireOp[]
+  edit?: (raw: Scene, shown: EvaluatedScene, frame: number, ops: WireOp[], scope?: EditScope) => WireOp[]
 }
+export type RelationRequest = { actorID?: string; bone?: string; setup?: boolean }
 export type BindingPanelProps = {
+  scope?: EditScope
   source: Scene
   objects: SceneObject[]
-  selected?: string
-  bones: readonly string[]
+  object: SceneObject
+  relations: Relations
+  request?: RelationRequest
+  poseBone?: string
   frame: number
   disabled: boolean
   pending: boolean
   record: () => void
-  markers: Marker[]
-  visit: (m: Marker) => void
+  open: (id: string, request?: RelationRequest) => void
+  setParent: (parent: string | null) => void
   models: Record<string, SceneModel>
   edit: (updates: ObjectUpdate[], label: string) => void
   select: (id: string, bone?: string) => void
@@ -31,10 +50,35 @@ export let bindings: BindingRuntime | undefined
 export function provideBindings(runtime: BindingRuntime) {
   bindings = runtime
 }
+// Document models contain account assets. Resolve built-ins locally, but only
+// for actors actually driving something in this snapshot.
+export async function prepareAttached<
+  T extends { scene: Pick<Scene, 'objects'>; models?: Record<string, SceneModel> },
+>(doc: T) {
+  if (!bindings?.prepare) return doc
+  const actors = new Set(doc.scene.objects.flatMap((o) => o.bone_links?.map((k) => k.actor_id) ?? []))
+  const needed: Record<string, SceneModel> = {}
+  for (const o of doc.scene.objects) {
+    if (!actors.has(o.id)) continue
+    const key = modelKey(o.model),
+      model = summaryOf(doc.models ?? {}, o.model)
+    if (key && model) needed[key] = model
+  }
+  if (Object.keys(needed).length) await bindings.prepare(needed)
+  return doc
+}
+const unresolved = new WeakMap<EvaluatedScene, string>()
+export const bindingProblem = (scene: EvaluatedScene) => unresolved.get(scene)
+export function unresolvedFrame(scene: EvaluatedScene, reason: string) {
+  unresolved.set(scene, reason)
+  return scene
+}
 const stages = new WeakMap<EvaluatedScene, { scene: EvaluatedScene; frame: number }>()
 export function applyBindings(scene: EvaluatedScene, frame: number) {
-  if (!bindings || !scene.objects.some((o) => o.bone_links?.length)) return scene
-  const result = bindings.evaluate(scene, frame)
+  if (!scene.objects.some((o) => o.bone_links?.length)) return scene
+  const result = bindings
+    ? bindings.evaluate(scene, frame)
+    : unresolvedFrame({ ...scene }, '此查看器未加载骨架求解器，当前仅显示动画通道。')
   stages.set(result, { scene, frame })
   return result
 }

@@ -1484,6 +1484,57 @@ func (e CreativeCharacterPayloadOrigin) Valid() bool {
 	}
 }
 
+// Defines values for CreativeCharacterStyle.
+const (
+	CreativeCharacterStyleCel          CreativeCharacterStyle = "cel"
+	CreativeCharacterStyleCg           CreativeCharacterStyle = "cg"
+	CreativeCharacterStyleRealistic    CreativeCharacterStyle = "realistic"
+	CreativeCharacterStyleUnclassified CreativeCharacterStyle = "unclassified"
+)
+
+// Valid indicates whether the value is a known member of the CreativeCharacterStyle enum.
+func (e CreativeCharacterStyle) Valid() bool {
+	switch e {
+	case CreativeCharacterStyleCel:
+		return true
+	case CreativeCharacterStyleCg:
+		return true
+	case CreativeCharacterStyleRealistic:
+		return true
+	case CreativeCharacterStyleUnclassified:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeCharacterViewProvenance.
+const (
+	CreativeCharacterViewProvenanceGenerated      CreativeCharacterViewProvenance = "generated"
+	CreativeCharacterViewProvenanceInterpretation CreativeCharacterViewProvenance = "interpretation"
+	CreativeCharacterViewProvenanceOfficial       CreativeCharacterViewProvenance = "official"
+	CreativeCharacterViewProvenancePractical      CreativeCharacterViewProvenance = "practical"
+	CreativeCharacterViewProvenanceUnknown        CreativeCharacterViewProvenance = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the CreativeCharacterViewProvenance enum.
+func (e CreativeCharacterViewProvenance) Valid() bool {
+	switch e {
+	case CreativeCharacterViewProvenanceGenerated:
+		return true
+	case CreativeCharacterViewProvenanceInterpretation:
+		return true
+	case CreativeCharacterViewProvenanceOfficial:
+		return true
+	case CreativeCharacterViewProvenancePractical:
+		return true
+	case CreativeCharacterViewProvenanceUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeCharacterViewView.
 const (
 	CreativeCharacterViewViewBack         CreativeCharacterViewView = "back"
@@ -2761,19 +2812,19 @@ func (e CreativeImageResolutionDecisionPayloadAction) Valid() bool {
 
 // Defines values for CreativeImageResolutionDecisionPayloadStrategy.
 const (
-	ApplyDestructive CreativeImageResolutionDecisionPayloadStrategy = "apply_destructive"
-	ApplyProposal    CreativeImageResolutionDecisionPayloadStrategy = "apply_proposal"
-	KeepCurrent      CreativeImageResolutionDecisionPayloadStrategy = "keep_current"
+	CreativeImageResolutionDecisionPayloadStrategyApplyDestructive CreativeImageResolutionDecisionPayloadStrategy = "apply_destructive"
+	CreativeImageResolutionDecisionPayloadStrategyApplyProposal    CreativeImageResolutionDecisionPayloadStrategy = "apply_proposal"
+	CreativeImageResolutionDecisionPayloadStrategyKeepCurrent      CreativeImageResolutionDecisionPayloadStrategy = "keep_current"
 )
 
 // Valid indicates whether the value is a known member of the CreativeImageResolutionDecisionPayloadStrategy enum.
 func (e CreativeImageResolutionDecisionPayloadStrategy) Valid() bool {
 	switch e {
-	case ApplyDestructive:
+	case CreativeImageResolutionDecisionPayloadStrategyApplyDestructive:
 		return true
-	case ApplyProposal:
+	case CreativeImageResolutionDecisionPayloadStrategyApplyProposal:
 		return true
-	case KeepCurrent:
+	case CreativeImageResolutionDecisionPayloadStrategyKeepCurrent:
 		return true
 	default:
 		return false
@@ -3973,6 +4024,7 @@ const (
 	CreativeSceneBoneLinkModeFixed  CreativeSceneBoneLinkMode = "fixed"
 	CreativeSceneBoneLinkModeFollow CreativeSceneBoneLinkMode = "follow"
 	CreativeSceneBoneLinkModeFree   CreativeSceneBoneLinkMode = "free"
+	CreativeSceneBoneLinkModeParent CreativeSceneBoneLinkMode = "parent"
 )
 
 // Valid indicates whether the value is a known member of the CreativeSceneBoneLinkMode enum.
@@ -3983,6 +4035,8 @@ func (e CreativeSceneBoneLinkMode) Valid() bool {
 	case CreativeSceneBoneLinkModeFollow:
 		return true
 	case CreativeSceneBoneLinkModeFree:
+		return true
+	case CreativeSceneBoneLinkModeParent:
 		return true
 	default:
 		return false
@@ -4367,6 +4421,27 @@ func (e CreativeSceneLightType) Valid() bool {
 	}
 }
 
+// Defines values for CreativeSceneMarkerVariantKind.
+const (
+	CreativeSceneMarkerVariantKindCamera CreativeSceneMarkerVariantKind = "camera"
+	CreativeSceneMarkerVariantKindLight  CreativeSceneMarkerVariantKind = "light"
+	CreativeSceneMarkerVariantKindPose   CreativeSceneMarkerVariantKind = "pose"
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneMarkerVariantKind enum.
+func (e CreativeSceneMarkerVariantKind) Valid() bool {
+	switch e {
+	case CreativeSceneMarkerVariantKindCamera:
+		return true
+	case CreativeSceneMarkerVariantKindLight:
+		return true
+	case CreativeSceneMarkerVariantKindPose:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeSceneMaterialSlotAlphaMode.
 const (
 	Blend  CreativeSceneMaterialSlotAlphaMode = "blend"
@@ -4390,28 +4465,28 @@ func (e CreativeSceneMaterialSlotAlphaMode) Valid() bool {
 
 // Defines values for CreativeSceneObjectKind.
 const (
-	Camera        CreativeSceneObjectKind = "camera"
-	Group         CreativeSceneObjectKind = "group"
-	Light         CreativeSceneObjectKind = "light"
-	ModelInstance CreativeSceneObjectKind = "model_instance"
-	Primitive     CreativeSceneObjectKind = "primitive"
-	Volume        CreativeSceneObjectKind = "volume"
+	CreativeSceneObjectKindCamera        CreativeSceneObjectKind = "camera"
+	CreativeSceneObjectKindGroup         CreativeSceneObjectKind = "group"
+	CreativeSceneObjectKindLight         CreativeSceneObjectKind = "light"
+	CreativeSceneObjectKindModelInstance CreativeSceneObjectKind = "model_instance"
+	CreativeSceneObjectKindPrimitive     CreativeSceneObjectKind = "primitive"
+	CreativeSceneObjectKindVolume        CreativeSceneObjectKind = "volume"
 )
 
 // Valid indicates whether the value is a known member of the CreativeSceneObjectKind enum.
 func (e CreativeSceneObjectKind) Valid() bool {
 	switch e {
-	case Camera:
+	case CreativeSceneObjectKindCamera:
 		return true
-	case Group:
+	case CreativeSceneObjectKindGroup:
 		return true
-	case Light:
+	case CreativeSceneObjectKindLight:
 		return true
-	case ModelInstance:
+	case CreativeSceneObjectKindModelInstance:
 		return true
-	case Primitive:
+	case CreativeSceneObjectKindPrimitive:
 		return true
-	case Volume:
+	case CreativeSceneObjectKindVolume:
 		return true
 	default:
 		return false
@@ -6250,16 +6325,16 @@ func (e ListCreativeAssetsParamsKind) Valid() bool {
 
 // Defines values for ListCreativeAssetsParamsTagMode.
 const (
-	ListCreativeAssetsParamsTagModeAll ListCreativeAssetsParamsTagMode = "all"
-	ListCreativeAssetsParamsTagModeAny ListCreativeAssetsParamsTagMode = "any"
+	All ListCreativeAssetsParamsTagMode = "all"
+	Any ListCreativeAssetsParamsTagMode = "any"
 )
 
 // Valid indicates whether the value is a known member of the ListCreativeAssetsParamsTagMode enum.
 func (e ListCreativeAssetsParamsTagMode) Valid() bool {
 	switch e {
-	case ListCreativeAssetsParamsTagModeAll:
+	case All:
 		return true
-	case ListCreativeAssetsParamsTagModeAny:
+	case Any:
 		return true
 	default:
 		return false
@@ -8354,7 +8429,17 @@ type CreativeCharacterPayload struct {
 	Sources []struct {
 		ContentRevisionId string `json:"content_revision_id"`
 	} `json:"sources"`
+
+	// StyleGroups 同一造型的其他画风组。普通角色引用只展开默认 views。切换画风时选定另一组中的明确图片修订。
+	StyleGroups *[]struct {
+		// Style 未标记、2D 赛璐璐、半写实 CG 或写实摄影。旧卡未标记时保持原有参考顺序。
+		Style CreativeCharacterStyle  `json:"style"`
+		Views []CreativeCharacterView `json:"views"`
+	} `json:"style_groups,omitempty"`
 	Variant *string `json:"variant,omitempty"`
+
+	// ViewStyle 未标记、2D 赛璐璐、半写实 CG 或写实摄影。旧卡未标记时保持原有参考顺序。
+	ViewStyle *CreativeCharacterStyle `json:"view_style,omitempty"`
 
 	// Views 有序的生成参考图，第一张为封面。同一修订只出现一次
 	Views []CreativeCharacterView `json:"views"`
@@ -8363,6 +8448,9 @@ type CreativeCharacterPayload struct {
 
 // CreativeCharacterPayloadOrigin defines model for CreativeCharacterPayload.Origin.
 type CreativeCharacterPayloadOrigin string
+
+// CreativeCharacterStyle 未标记、2D 赛璐璐、半写实 CG 或写实摄影。旧卡未标记时保持原有参考顺序。
+type CreativeCharacterStyle string
 
 // CreativeCharacterTarget defines model for CreativeCharacterTarget.
 type CreativeCharacterTarget struct {
@@ -8375,10 +8463,16 @@ type CreativeCharacterTarget struct {
 
 // CreativeCharacterView defines model for CreativeCharacterView.
 type CreativeCharacterView struct {
-	ContentRevisionId string                    `json:"content_revision_id"`
-	Note              *string                   `json:"note,omitempty"`
-	View              CreativeCharacterViewView `json:"view"`
+	ContentRevisionId string  `json:"content_revision_id"`
+	Note              *string `json:"note,omitempty"`
+
+	// Provenance 由创作者逐图核对，未核实的网络候选和推演图不能标为官方资料。
+	Provenance *CreativeCharacterViewProvenance `json:"provenance,omitempty"`
+	View       CreativeCharacterViewView        `json:"view"`
 }
+
+// CreativeCharacterViewProvenance 由创作者逐图核对，未核实的网络候选和推演图不能标为官方资料。
+type CreativeCharacterViewProvenance string
 
 // CreativeCharacterViewView defines model for CreativeCharacterView.View.
 type CreativeCharacterViewView string
@@ -11243,11 +11337,11 @@ type CreativeSceneAmbient struct {
 // CreativeSceneAnimation 关键帧通道，键为通道路径，白名单见 data: 场景时间线（backend/internal/creativescene/channels.json）。 场景级 environment.*、render.* 路径分别属于 environment、render。 物件的 transform.*、visible 属于 object:<id>，camera.*、light.*、pose.* 属于 object:<id>:content。 有通道的属性按 patterns: 关键帧求值 取值，基础值保留为默认状态。没有通道时不存储这个字段。
 type CreativeSceneAnimation map[string]CreativeSceneChannel
 
-// CreativeSceneBoneLink 从 frame 起生效的离散跟随关系。follow 由 driver 带动物件，fixed 由物件带动手，free 解除。targets 是贴合握点的手。placement 保留切换时物件相对其父级的姿态。
+// CreativeSceneBoneLink 从 frame 起生效的骨骼关系。parent 仅跟随 driver 骨骼，不占用手、无 IK 目标。follow 为原有握持跟随，fixed 由物件带动手，free 解除关系。灯光和摄像机只支持 parent 和 free。targets 是贴合握点的手。placement 保留切换时物件相对其层级父物件的姿态。
 type CreativeSceneBoneLink struct {
 	ActorId *string `json:"actor_id,omitempty"`
 
-	// Driver 挂点相对骨骼的刚性变换。point 是道具模型局部坐标，position 与 rotation 是接触点及道具朝向在骨骼空间中的偏移。pole 为手臂在人物空间的肘向。
+	// Driver 挂点相对骨骼的刚性变换。point 是物件局部坐标，position 与 rotation 是挂点及物件朝向在骨骼空间中的偏移。pole 为手臂在骨架空间的肘向。
 	Driver    *CreativeSceneBoneSocket   `json:"driver,omitempty"`
 	Frame     int                        `json:"frame"`
 	Mode      CreativeSceneBoneLinkMode  `json:"mode"`
@@ -11258,7 +11352,7 @@ type CreativeSceneBoneLink struct {
 // CreativeSceneBoneLinkMode defines model for CreativeSceneBoneLink.Mode.
 type CreativeSceneBoneLinkMode string
 
-// CreativeSceneBoneLinks 道具的骨骼关系轨，按帧严格递增，整体替换。空数组清除全部。随物件摆放单元撤销。
+// CreativeSceneBoneLinks 物件的骨骼关系轨，按帧严格递增，整体替换。空数组清除全部。随物件摆放单元撤销。
 type CreativeSceneBoneLinks = []CreativeSceneBoneLink
 
 // CreativeSceneBonePose defines model for CreativeSceneBonePose.
@@ -11270,7 +11364,7 @@ type CreativeSceneBonePose struct {
 	Rotation *[]float32 `json:"rotation,omitempty"`
 }
 
-// CreativeSceneBoneSocket 挂点相对骨骼的刚性变换。point 是道具模型局部坐标，position 与 rotation 是接触点及道具朝向在骨骼空间中的偏移。pole 为手臂在人物空间的肘向。
+// CreativeSceneBoneSocket 挂点相对骨骼的刚性变换。point 是物件局部坐标，position 与 rotation 是挂点及物件朝向在骨骼空间中的偏移。pole 为手臂在骨架空间的肘向。
 type CreativeSceneBoneSocket struct {
 	Bone string `json:"bone"`
 
@@ -11742,14 +11836,30 @@ type CreativeSceneLightType string
 type CreativeSceneMarker struct {
 	// CameraObjectId 摄像机物件 ID。新增分镜或改绑机位时必须非空且指向修改后场景中 kind = camera 的物件；事后摄像机被删除或历史空串分镜允许原样留存不阻塞其他分镜编辑，换绑前不能导出或按分镜回看。
 	CameraObjectId string `json:"camera_object_id"`
-	Frame          int    `json:"frame"`
+
+	// CastRefs 该镜按演员物件标记的角色卡来源。只作定位。读取和渲染时另行核对画布、卡片修订和图片权限。
+	CastRefs *[]struct {
+		ActorId    string `json:"actor_id"`
+		NodeId     string `json:"node_id"`
+		RevisionId string `json:"revision_id"`
+	} `json:"cast_refs,omitempty"`
+	Frame int `json:"frame"`
 
 	// Id 客户端生成，场景内唯一，删除后不复用
 	Id string `json:"id"`
 
 	// Name 可为空串；界面上为空时显示「分镜 N」（按列表顺序编号）
 	Name string `json:"name"`
+
+	// VariantKind 与 variant_of 同时出现，标明试机位、试动作或试灯。
+	VariantKind *CreativeSceneMarkerVariantKind `json:"variant_kind,omitempty"`
+
+	// VariantOf 同场景的原镜标记 ID。备选不增加叙事镜数。原镜被移除后保留来源以便追溯。
+	VariantOf *string `json:"variant_of,omitempty"`
 }
+
+// CreativeSceneMarkerVariantKind 与 variant_of 同时出现，标明试机位、试动作或试灯。
+type CreativeSceneMarkerVariantKind string
 
 // CreativeSceneMaterialSlot maps、mapping、alpha_mode、alpha_cutoff 只用于 principled@1，写在其他预设上返回 400 validation_failed 并在 details.field 指出字段。 有 maps 时存储时补齐 mapping、alpha_mode 和各通道；alpha_mode 为 clip 时补齐 alpha_cutoff。 白模、线稿和线框不看材质；材质预览、最终渲染、render_view 和 lit 导出体现贴图与透明方式。
 type CreativeSceneMaterialSlot struct {
@@ -11838,7 +11948,7 @@ type CreativeSceneObject struct {
 	// Animation 关键帧通道，键为通道路径，白名单见 data: 场景时间线（backend/internal/creativescene/channels.json）。 场景级 environment.*、render.* 路径分别属于 environment、render。 物件的 transform.*、visible 属于 object:<id>，camera.*、light.*、pose.* 属于 object:<id>:content。 有通道的属性按 patterns: 关键帧求值 取值，基础值保留为默认状态。没有通道时不存储这个字段。
 	Animation *CreativeSceneAnimation `json:"animation,omitempty"`
 
-	// BoneLinks 道具的骨骼关系轨，按帧严格递增，整体替换。空数组清除全部。随物件摆放单元撤销。
+	// BoneLinks 物件的骨骼关系轨，按帧严格递增，整体替换。空数组清除全部。随物件摆放单元撤销。
 	BoneLinks *CreativeSceneBoneLinks `json:"bone_links,omitempty"`
 
 	// Camera 写入时各字段可省略，缺省为 focal_mm 35、sensor_mm [36, 24]、aspect "3:2"、near 0.1、far 1000、label 空、 depth_of_field false、f_stop 2.8、focus 10、focus_object_id 空、iso 100、shutter_s 0.00025、exposure_mode ambient、exposure_compensation 0； 响应里总是带齐（旧快照在读取时补齐，没有 exposure_mode 的旧摄像机补 manual）。 near、far 同 three.js PerspectiveCamera（米），朝物件局部 −Z 看。视场角按画面长边对应传感器长边： tan(fov/2) = max(sensor_mm) / (2·focal_mm) / max(画幅宽高比, 1)，fov 为 three.js 的垂直视场角。 update_objects 里只改写到的字段。

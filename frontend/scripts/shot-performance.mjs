@@ -1,0 +1,147 @@
+import { plantedBalance } from './shot-balance.mjs'
+import { Vector3 } from 'three'
+import { poseParts } from '../src/creative-scene/pose/semantic.ts'
+import { builtinPose } from '../src/creative-scene/pose/builtin.ts'
+import { solvePoseOnScene } from '../src/creative-scene/pose/solvePose.ts'
+import { mergePose } from '../src/creative-scene/pose/stored.ts'
+import { BodyRig } from '../src/shootpose/body.ts'
+import { localMatrix } from '../src/creative-scene/state/world.ts'
+
+export const check = (v, message) => {
+  if (!v) throw Error(message)
+}
+const sides = ['left', 'right']
+const points = ['hips', 'chest', 'head', ...sides.flatMap((side) => [side + 'Hand', side + 'Foot'])]
+const cm = (m) => Math.round(m * 1000) / 10
+
+function landmarks(rig, pose) {
+  rig.set(pose ?? {})
+  return Object.fromEntries(points.map((k) => [k, rig.point(k)]))
+}
+function solveOn(input, actor, request) {
+  const reply = solvePoseOnScene({ ...input, scene: { objects: [actor] }, request })
+  return { ...reply, pose: mergePose(actor.pose, reply.pose) ?? {} }
+}
+function vector(v) {
+  return Array.isArray(v) && v.length === 3 && v.every((x) => Number.isFinite(x) && Math.abs(x) < 100)
+}
+
+// Layer an explicitly chosen part over the base in the target rig's coordinates.
+// The solver returns a PATCH; leaving out the merge silently resets untouched limbs.
+export function perform(input, person, report) {
+  const actor = input.scene.objects[0],
+    req = input.request
+  const rig = new BodyRig(actor.model.builtin, input.template)
+  const rest = landmarks(rig, {})
+  const anchor = { ...actor, pose: person.initial_pose }
+  const layers = person.layers ?? []
+  check(Array.isArray(layers) && layers.length <= 6, 'layers 应为少量部位参考')
+  const base = req.resolved_asset
+  const start = base
+    ? solveOn(input, anchor, {
+        object_id: actor.id,
+        base_pose: { ...req.base_pose, reset_unlisted: true },
+        resolved_asset: base,
+      }).pose
+    : (anchor.pose ?? {})
+  const prior = landmarks(rig, start)
+  let pose = start
+  for (const part of layers) {
+    const asset = builtinPose(part.pose_id)
+    check(asset, '请确认部位参考的内置姿态 ID')
+    check(
+      Array.isArray(part.parts) && part.parts.length && part.parts.every((x) => poseParts.includes(x)),
+      '请明确借用哪一部分动作',
+    )
+    check(
+      part.blend === undefined || (Number.isFinite(part.blend) && part.blend > 0 && part.blend <= 1),
+      '部位参考的 blend 应在 0 到 1 之间',
+    )
+    pose = solveOn(
+      input,
+      { ...actor, pose },
+      {
+        object_id: actor.id,
+        base_pose: {
+          mode: 'asset',
+          parts: part.parts,
+          blend: part.blend,
+          mirror: !!part.mirror,
+          builtin_id: asset.id,
+        },
+        resolved_asset: asset,
+      },
+    ).pose
+  }
+  const mode = base || layers.length || person.initial_pose ? 'add' : 'set'
+  const request = { ...req, base_pose: { mode: 'keep' }, resolved_asset: undefined, joint_mode: mode }
+  const solve = (ik) => solveOn(input, { ...actor, pose }, { ...request, ik })
+  let final = solve(req.ik)
+  // If instructed to plant a foot, preserve its designed X/Z and correct the
+  // ankle against the rig's standing height. Never guess a knee direction.
+  const plants = person.plant ?? []
+  check(Array.isArray(plants) && plants.every((x) => sides.includes(x)), 'plant 只接受 left 或 right')
+  if (person.balance) {
+    const balance = plantedBalance(rig, person, actor, rest, final.pose, request)
+    final = solveOn(input, { ...actor, pose }, { ...request, ...balance })
+    for (const side of sides) final.pose = rig.foot(final.pose, side, [person[side + '_foot_yaw'] ?? 0, 0, 0])
+    if (final.ik_results?.some((k) => k.end.endsWith('Foot') && k.residual_m > 0.01))
+      throw Error('当前落脚点未能同时贴地，请缩小步幅或重新分配髋位。')
+  } else if (plants.length) {
+    const ik = [...(req.ik ?? [])]
+    const world = localMatrix(actor.transform)
+    const current = landmarks(rig, final.pose)
+    for (const side of new Set(plants)) {
+      const end = side + 'Foot'
+      if (ik.some((k) => k.end === end)) continue
+      const p = current[end].clone().applyMatrix4(world)
+      const pole = person[side + '_knee']
+      if (pole !== undefined) check(vector(pole), '膝向须为三元向量')
+      p.y = rest[end].y + actor.transform.position[1]
+      ik.push({ end, position: p.toArray(), ...(pole ? { pole_hint: pole } : {}) })
+    }
+    final = solve(ik)
+    for (const side of new Set(plants))
+      final.pose = rig.foot(final.pose, side, [0, person[side + '_foot_yaw'] ?? 0, 0])
+  }
+  const after = landmarks(rig, final.pose)
+  const delta = Object.fromEntries(points.map((k) => [k, cm(after[k].distanceTo(prior[k]))]))
+  const ground = sides.map((side) => cm(after[side + 'Foot'].y - rest[side + 'Foot'].y))
+  const changed = Object.keys({ ...start, ...final.pose }).filter(
+    (b) => JSON.stringify(start[b]) !== JSON.stringify(final.pose[b]),
+  )
+  const support = changed.some((b) => /hips|Leg|Foot|Toes/.test(b))
+  const unaltered = base && !changed.some((b) => /hips|spine|chest|Shoulder|Arm|Leg|Foot|Toes/.test(b))
+  const reason = typeof person.keep_reason === 'string' && person.keep_reason.trim()
+  if (unaltered && !reason)
+    throw Error(
+      actor.name + '：仍是资产原动作。请根据动作动机设计身体变化，或用 keep_reason 解释保留原姿的理由。',
+    )
+  if (base && !support && !reason) report.warnings.push(actor.name + ' · 支撑仍沿用底姿，核对髋位与发力脚')
+  if (ground.some((v) => v < -4) || ground.every((v) => v > 5))
+    report.warnings.push(actor.name + ' · 左右脚踝相对站姿高度 ' + ground.join(' / ') + ' cm，核对脚底和地面')
+  const weight = person.support
+  if (sides.includes(weight)) {
+    const foot = weight + 'Foot'
+    const span = new Vector3().subVectors(after.hips, after[foot])
+    if (ground[sides.indexOf(weight)] > 6)
+      report.warnings.push(actor.name + ' · 指定承重脚离地，考虑脚部 IK 或调整髋位')
+    if (Math.hypot(span.x, span.z) > 0.5)
+      report.warnings.push(actor.name + ' · 髋部与支撑脚相距较远，需核对是否能定住')
+  }
+  if (final.clamped?.length) report.warnings.push(actor.name + ' · 有关节到达活动限位，请复看')
+  return {
+    ...final,
+    study: {
+      base: base?.label ?? (person.initial_pose ? '来源帧' : '原创动作'),
+      layers: layers.map((x) => ({ name: builtinPose(x.pose_id).label, parts: x.parts })),
+      support_changed: support,
+      ...(person.balance
+        ? { balance: { bend: person.balance.bend, left_pct: person.balance.left_pct } }
+        : {}),
+      ...(reason ? { keep_reason: reason.slice(0, 160) } : {}),
+      before_grip_delta_cm: delta,
+      ankle_height_cm: ground,
+    },
+  }
+}

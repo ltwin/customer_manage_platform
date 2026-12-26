@@ -14,7 +14,7 @@ export type CollectProps = {
   lit?: boolean
   disabled?: boolean
 }
-export type AdoptProps = { host: DocumentHost } & (
+export type AdoptProps = { host: DocumentHost; immediate?: () => void } & (
   { frame: Frame; image?: never } | { image: CanvasNode; frame?: never }
 )
 export type StudioTools = {

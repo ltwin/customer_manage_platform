@@ -103,3 +103,25 @@ test(
     assert.throws(() => direct({ design: { name: 'test', place: 'hall' } }))
   },
 )
+
+test('派生光影时移除旧灯，保留挂在灯下的相机世界构图', () => {
+  const transform = (x, y, z) => ({ position: [x, y, z], rotation: [0, 0, 0, 1], scale: [1, 1, 1] })
+  const lamp = { id: 'a', kind: 'light', light: { type: 'point' }, transform: transform(2, 3, 1) }
+  const nested = { ...camera, parent_id: 'a', transform: transform(-2, -2, 2) }
+  const copy = direct({ source: { ...source, objects: [floor, lamp, nested] }, target, design })
+  const newCamera = copy.operations[0].objects.find((o) => o.camera)
+  assert.equal(newCamera.parent_id, null)
+  assert.deepEqual(newCamera.transform.position, [0, 1, 3])
+  assert.equal(nested.parent_id, lamp.id)
+})
+
+test('面光估算在灯组过亮时提醒，保留场景设计参数', () => {
+  const bright = structuredClone(design)
+  const area = bright.light.lamps[0]
+  Object.assign(area, { at: [1, 2, 0], to: [1, 1, 0], width: 0.6, height: 0.6, power: 1200 })
+  bright.light.ev = -1
+  const { report, operations } = direct({ source, target, design: bright })
+  assert.equal(report.area_guide[0].relative, 216)
+  assert.match(report.warnings[0], /亮度估算偏高/)
+  assert.equal(operations[0].objects.find((o) => o.light).light.intensity, 1200)
+})

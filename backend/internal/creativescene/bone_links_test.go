@@ -159,3 +159,83 @@ func TestBoneLinkRigWithoutPose(t *testing.T) {
 		t.Fatal("node attachment transferred to unrelated rig")
 	}
 }
+
+func TestBoneLinkPassiveParent(t *testing.T) {
+	// A grip drives the sword. The sleeve, a light and a camera can follow
+	// the same wrist without claiming the hand or changing the pose.
+	grip := heldForTest("rightHand")
+	grip.Targets = []BoneSocket{bindingSocket("leftHand")}
+	s := sceneForBinding(grip)
+	for i, kind := range []string{KindGroup, KindLight, KindCamera} {
+		key := heldForTest("rightHand")
+		key.Mode = "parent"
+		id := []string{"sobj_ccccccccccccccccccccc", "sobj_ddddddddddddddddddddd", "sobj_eeeeeeeeeeeeeeeeeeeee"}[i]
+		s.Objects = append(s.Objects, Object{ID: id, Kind: kind, Order: i + 2, BoneLinks: []BoneLink{key, {Frame: 48, Mode: "free"}}})
+	}
+	if err := validateTestLinks(s); err != nil {
+		t.Fatal(err)
+	}
+	for _, mutate := range []func(*BoneLink){
+		func(k *BoneLink) { k.Driver = nil },
+		func(k *BoneLink) { k.Targets = []BoneSocket{bindingSocket("leftHand")} },
+		func(k *BoneLink) { k.Placement = &s.Objects[0].Transform },
+		func(k *BoneLink) { k.ActorID = s.Objects[2].ID },
+	} {
+		k := heldForTest("head")
+		k.Mode = "parent"
+		mutate(&k)
+		if validateTestLinks(sceneForBinding(k)) == nil {
+			t.Fatalf("invalid passive parent accepted: %+v", k)
+		}
+	}
+	for _, kind := range []string{KindLight, KindCamera} {
+		obj := sceneForBinding(heldForTest("leftHand"))
+		obj.Objects[1].Kind = kind
+		if validateTestLinks(obj) == nil {
+			t.Fatalf("%s must not drive hands", kind)
+		}
+	}
+}
+
+func TestBoneLinkAgentReparentPlacements(t *testing.T) {
+	gid := "sobj_ccccccccccccccccccccc"
+	world := Transform{Position: []float64{3, 2, 1}, Rotation: []float64{0, 0, 0, 1}, Scale: []float64{1, 1, 1}}
+	grip := heldForTest("rightHand")
+	free := BoneLink{Mode: "free", Frame: 24, Placement: &world}
+	fixed := BoneLink{Mode: "fixed", Frame: 48, ActorID: actorForLink, Placement: &world, Targets: []BoneSocket{*grip.Driver}}
+	s := sceneForBinding(grip, free, fixed)
+	group := Object{ID: gid, Kind: KindGroup, Order: 2, Transform: Transform{
+		Position: []float64{1, 0, -1}, Rotation: []float64{0, 0, 0, 1}, Scale: []float64{2, 2, 2},
+	}}
+	s.Objects = append(s.Objects, group)
+	input := json.RawMessage(`{"op":"reparent_objects","moves":[{"object_id":"` + bladeForLink + `","parent_id":"` + gid + `"}]}`)
+	ops, err := resolveReparent([]json.RawMessage{input}, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op, err := decodeOp(ops[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := op.apply(nil, &s, newChangeSet()); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateTestLinks(s); err != nil {
+		t.Fatal(err)
+	}
+	keys := s.Objects[1].BoneLinks
+	if keys[0].Driver.Bone != "rightHand" || keys[0].Placement != nil {
+		t.Fatal("bone socket changed")
+	}
+	for _, k := range keys[1:] {
+		if k.Placement == nil || !slices.Equal(k.Placement.Position, []float64{1, 1, 1}) || k.Placement.Scale[0] != .5 {
+			t.Fatalf("placement at frame %d = %+v", k.Frame, k.Placement)
+		}
+	}
+	if world.Position[0] != 3 {
+		t.Fatal("mutated source")
+	}
+	if err := (move{BoneLinks: &keys}).apply(&s.Objects[1], newChangeSet()); err == nil {
+		t.Fatal("accepted link writes without a placement move")
+	}
+}

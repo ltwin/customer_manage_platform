@@ -79,6 +79,11 @@ INSERT INTO creative_blobs(id,account_id,storage_driver,object_key,object_versio
 			if _, err := save(bad); !errors.As(err, &unavailable) || !slices.Equal(unavailable.RevisionIDs, []string{tc.id}) {
 				t.Fatalf("expected rejected reference %q, got %v", tc.id, err)
 			}
+			alternate := card
+			alternate.StyleGroups = []creativecontent.CharacterStyleGroup{{Style: "cg", Views: []creativecontent.CharacterView{{ContentRevisionID: tc.id, View: "front"}}}}
+			if _, err := save(alternate); !errors.As(err, &unavailable) || !slices.Equal(unavailable.RevisionIDs, []string{tc.id}) {
+				t.Fatalf("alternate reference %q bypassed usage checks: %v", tc.id, err)
+			}
 		})
 	}
 	var count int
@@ -133,5 +138,35 @@ func TestNormalizeCharacterViews(t *testing.T) {
 	_, err := creativecontent.NormalizeCharacter(bad)
 	if !errors.As(err, &fieldErr) || !errors.Is(err, creativeops.ErrValidation) || !slices.Equal(fieldErr.Fields, []string{"views[0].view"}) {
 		t.Fatalf("expected CharacterFieldError for views[0].view, got %v", err)
+	}
+}
+
+func TestCharacterStyleGroups(t *testing.T) {
+	view := func(id string) creativecontent.CharacterView {
+		return creativecontent.CharacterView{ContentRevisionID: "ccrv_" + id, View: "front", Note: " 盔甲 ", Provenance: "interpretation"}
+	}
+	base := creativecontent.CharacterPayload{Name: "画风", Appearance: "短发", Views: []creativecontent.CharacterView{view("a")}, ViewStyle: "cel", Sources: []creativecontent.CharacterSource{},
+		StyleGroups: []creativecontent.CharacterStyleGroup{{Style: "cg", Views: []creativecontent.CharacterView{view("b")}}, {Style: "realistic", Views: []creativecontent.CharacterView{view("c")}}}}
+	got, err := creativecontent.NormalizeCharacter(base)
+	if err != nil || got.StyleGroups[0].Views[0].Note != "盔甲" || base.StyleGroups[0].Views[0].Note != " 盔甲 " {
+		t.Fatalf("normalize groups %+v %v", got, err)
+	}
+	for _, change := range []func(*creativecontent.CharacterPayload){
+		func(c *creativecontent.CharacterPayload) { c.ViewStyle = "cg" },
+		func(c *creativecontent.CharacterPayload) { c.StyleGroups[0].Style = "realistic" },
+		func(c *creativecontent.CharacterPayload) { c.StyleGroups[1].Views = nil },
+		func(c *creativecontent.CharacterPayload) {
+			c.StyleGroups[0].Views = []creativecontent.CharacterView{view("a")}
+		},
+		func(c *creativecontent.CharacterPayload) {
+			c.StyleGroups[0].Views = []creativecontent.CharacterView{view("1"), view("2"), view("3"), view("4"), view("5")}
+		},
+		func(c *creativecontent.CharacterPayload) { c.StyleGroups[0].Views[0].Provenance = "made_up" },
+	} {
+		bad, _ := creativecontent.NormalizeCharacter(base)
+		change(&bad)
+		if _, err := creativecontent.NormalizeCharacter(bad); !errors.Is(err, creativeops.ErrValidation) {
+			t.Fatal("invalid group accepted")
+		}
 	}
 }

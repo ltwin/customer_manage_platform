@@ -1,3 +1,5 @@
+import { productionDemo } from '../shootbinding/version.ts'
+import { preparationLines } from './checklist.ts'
 import { type Board, type Doc, type Reference, newShot } from './data.ts'
 
 export const groups = ['角色', '场景', '姿态', '光影', '道具', '构图', '其他']
@@ -25,10 +27,12 @@ export function boardFor(doc: Doc): Board {
 }
 
 export const checkItems = (text: string) =>
-  text
-    .split(/[\n、；;]|(?<=。)(?!$)/u)
-    .map((item) => item.trim())
-    .filter(Boolean)
+  productionDemo
+    ? preparationLines(text)
+    : text
+        .split(/[\n、；;]|(?<=。)(?!$)/u)
+        .map((item) => item.trim())
+        .filter(Boolean)
 export const referenceOf = (board: Board, id?: string) => board.refs.find((r) => r.id === id)
 export const starts = [
   {
@@ -47,11 +51,7 @@ export const starts = [
     name: 'Cosplay 正片',
     minutes: '90',
     names: ['环境交代', '动作转折', '情绪落点'],
-    cues: [
-      '沿着场景动线进入画面。',
-      '转移重心，给动作一个明确的方向。',
-      '放松肩颈，让眼神停在故事的终点。',
-    ],
+    cues: ['沿着场景动线进入画面。', '转移重心，给动作一个明确的方向。', '放松肩颈，让眼神停在故事的终点。'],
     framing: ['环境全景，交代角色尺度。', '侧面中景，检查双手和道具接触。', '面部近景，留出视线空间。'],
     prep: '确认服装与道具\n拍摄灰卡与同机位空景\n记录光位与焦距',
   },

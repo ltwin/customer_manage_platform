@@ -1,3 +1,4 @@
+import { StyledCards } from '../creative-canvas/assets/cardContext.ts'
 import { createRoot } from 'react-dom/client'
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { establishSession, getAccessToken, restoreSession } from '../auth/session.ts'
@@ -11,16 +12,15 @@ import { create, fetchCanvas, projectList } from '../shootexpo/data.ts'
 import { ApiError } from '../api/transport.ts'
 import { demoURL } from '../shootdemo/entry.ts'
 import { posePath, recent } from './bridge.ts'
-import { prepareStudio } from './studio.ts'
 import { Rehearsal } from './Desk.tsx'
-import { Collect, Rehearse } from './Save.tsx'
+import { Collect, Rehearse, Save } from './Save.tsx'
 import { Adopt } from './Adopt.tsx'
 import { Catalog } from './Catalog.tsx'
-import { badge, version, bindingDemo } from '../shootbinding/version.ts'
+import { badge, version, bindingDemo, productionDemo, roomDemo } from '../shootbinding/version.ts'
 import './style.css'
 import '../shootbinding/style.css'
 
-const tools = { Collect, Adopt, SceneAction: Collect, Rehearse }
+const tools = { Collect, Adopt, SceneAction: Save, Rehearse }
 const root = createRoot(document.getElementById('root')!)
 function status(msg: string, retry = false) {
   root.render(
@@ -77,11 +77,8 @@ async function boot() {
       return
     }
   }
-  await Promise.all([
-    prepareStudio(),
-    bindingDemo ? import('../shootbinding/setup.ts').then((m) => m.install()) : undefined,
-  ])
-  const home = bindingDemo ? '漫展场照 · 持剑分镜' : '漫展场照 · 试镜'
+  if (bindingDemo) (await import('../shootbinding/setup.ts')).install()
+  const home = productionDemo ? '我的第一组分镜' : bindingDemo ? '漫展场照 · 持剑分镜' : '漫展场照 · 试镜'
   const id =
     requested ??
     list.find((p) => p.default_canvas_id === recent())?.default_canvas_id ??
@@ -90,24 +87,29 @@ async function boot() {
   localStorage.setItem('director.recent', id)
   root.render(
     <ThemeProvider>
-      <HashRouter>
-        <Routes>
-          <Route path="/creative/canvases/:canvasID/rehearse" element={<Rehearsal />}>
-            <Route path="assets" element={<Catalog home={id} />} />
-          </Route>
-          <Route
-            path="/creative/canvases/:canvasID"
-            element={
-              <Studio tools={tools}>
-                <WorkspacePage />
-              </Studio>
-            }
-          />
-          <Route path="/creative/assets" element={<Catalog home={id} />} />
-          <Route path="/creative/library" element={<Catalog home={id} />} />
-          <Route path="*" element={<Navigate replace to={posePath(id)} />} />
-        </Routes>
-      </HashRouter>
+      <StyledCards.Provider value={roomDemo}>
+        <HashRouter>
+          <Routes>
+            <Route path="/creative/canvases/:canvasID/rehearse" element={<Rehearsal />}>
+              <Route path="assets" element={<Catalog home={id} />} />
+            </Route>
+            <Route
+              path="/creative/canvases/:canvasID"
+              element={
+                <Studio tools={tools}>
+                  <WorkspacePage />
+                </Studio>
+              }
+            />
+            <Route path="/creative/assets" element={<Catalog home={id} />} />
+            <Route path="/creative/library" element={<Catalog home={id} />} />
+            <Route
+              path="*"
+              element={<Navigate replace to={productionDemo ? '/creative/canvases/' + id : posePath(id)} />}
+            />
+          </Routes>
+        </HashRouter>
+      </StyledCards.Provider>
     </ThemeProvider>,
   )
 }

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -80,6 +81,14 @@ func (d *demo) selectVersion() error {
 		d.version, d.origin, d.api = "v10", "http://127.0.0.1:8790", "127.0.0.1:18790"
 	case "v11":
 		d.version, d.origin, d.api = "v11", "http://127.0.0.1:8791", "127.0.0.1:18791"
+	case "v16":
+		d.version, d.origin, d.api = "v16", "http://127.0.0.1:8796", "127.0.0.1:18796"
+	case "v15":
+		d.version, d.origin, d.api = "v15", "http://127.0.0.1:8795", "127.0.0.1:18795"
+	case "v14":
+		d.version, d.origin, d.api = "v14", "http://127.0.0.1:8794", "127.0.0.1:18794"
+	case "v13":
+		d.version, d.origin, d.api = "v13", "http://127.0.0.1:8793", "127.0.0.1:18793"
 	case "v12":
 		d.version, d.origin, d.api = "v12", "http://127.0.0.1:8792", "127.0.0.1:18792"
 	default:
@@ -87,7 +96,16 @@ func (d *demo) selectVersion() error {
 		return nil
 	}
 	d.director = true
-	creativeagent.EnableDirection(d.version == "v12")
+	switch d.version {
+	case "v16":
+		creativeagent.EnableGenerationStudio()
+	case "v15":
+		creativeagent.EnableStudio()
+	case "v14":
+		creativeagent.EnableShotSeries()
+	default:
+		creativeagent.EnableDirection(d.version == "v12" || d.version == "v13")
+	}
 	llmgateway.EnableShootDemoImages()
 	return nil
 }
@@ -260,28 +278,64 @@ func (d *demo) gatewayOptions(ctx context.Context) (llmgateway.Options, error) {
 	return opts, nil
 }
 
+func hasStudio(version string) bool { return version == "v15" || version == "v16" }
+func hasStudy(version string) bool  { return version == "v14" || hasStudio(version) }
+
+// V14 supplies a different method under the same platform slug. Exclude
+// the production package during sync so restarts do not alternate versions.
+type studioPackages struct {
+	fs.FS
+	generation bool
+}
+
+func (p studioPackages) ReadDir(name string) ([]fs.DirEntry, error) {
+	entries, err := fs.ReadDir(p.FS, name)
+	if err != nil || name != "." {
+		return entries, err
+	}
+	filtered := entries[:0]
+	for _, e := range entries {
+		if p.generation && (e.Name() == "character-card.v1" || e.Name() == "character-sheet.v1") {
+			continue
+		}
+		if e.Name() != "cosplay-shoot-planning.v1" {
+			filtered = append(filtered, e)
+		}
+	}
+	return filtered, nil
+}
+
 func (d *demo) agent(ctx context.Context) error {
 	cfg, db, version, director, log, media := d.cfg, d.db, d.version, d.director, d.deps.Logger, d.deps.CreativeMedia
 	skills, err := creativeskill.Compose(cfg, db)
 	if err != nil {
 		return err
 	}
-	if _, err = skills.SyncPlatform(ctx, os.DirFS(cfg.CreativeSkillPackagesDir)); err != nil {
+	basePackages := os.DirFS(cfg.CreativeSkillPackagesDir)
+	if hasStudy(version) {
+		basePackages = studioPackages{basePackages, version == "v16"}
+	}
+	if _, err = skills.SyncPlatform(ctx, basePackages); err != nil {
 		return err
 	}
 	pack := version
-	if director {
+	if director && !hasStudy(version) {
 		pack = "v10"
 	}
 	if _, err = skills.SyncPlatform(ctx, os.DirFS("docs/prototypes/creative-workspace/"+pack+"/skills")); err != nil {
 		return err
 	}
-	if version == "v12" {
+	if version == "v12" || version == "v13" || hasStudy(version) {
 		if _, err = skills.SyncPlatform(ctx, os.DirFS("docs/prototypes/creative-workspace/v12/skills")); err != nil {
 			return err
 		}
 	}
 
+	if version == "v13" {
+		if _, err = skills.SyncPlatform(ctx, os.DirFS("docs/prototypes/creative-workspace/"+version+"/skills")); err != nil {
+			return err
+		}
+	}
 	opts, err := d.gatewayOptions(ctx)
 	if err != nil {
 		return err
@@ -298,24 +352,47 @@ func (d *demo) agent(ctx context.Context) error {
 	agent.SetNotifier(db)
 	agent.SetImageReader(media)
 	agent.EnableImagePages()
+	if hasStudy(version) {
+		if err = enableResearch(agent, media, cfg.CreativeWebImageAllowFakeIP); err != nil {
+			return err
+		}
+	}
 	creativecanvas.SetExportFreshness(creativescene.Freshness{})
 	creativecanvas.RegisterExportFreshness("layered_image", creativeimagedoc.Freshness{})
 	creativescene.SetJobWaiter(agent.SceneJobWaiter())
 
 	d.deps.CreativeAgent = agent
-	// The assistant may direct the picture, but only the person reviewing the
-	// two frozen references can request an execution through the canvas API.
+	// Generation requires a photographer action on the frozen inputs.
 	if director {
-		d.gen, err = creativegeneration.Compose(gateway, opts.Catalog.Currency(), media, opts.Credential)
+		generationCredential := opts.Credential
+		if version == "v15" {
+			generationCredential = v15ImageCredential
+		}
+		d.gen, err = creativegeneration.Compose(gateway, opts.Catalog.Currency(), media, generationCredential)
 		if err != nil {
 			return err
 		}
 
 		if d.gen.Service != nil {
 			d.deps.CreativeGeneration = d.gen.Product
+			if version == "v16" {
+				// Expose the account catalogue and draft validator. Dispatch still
+				// refuses direct paid tools, including unscoped and restored chats.
+				d.gen.Product.GuardStudioImages(checkStudioRender)
+				agent.SetGenerator(d.gen.Product)
+			}
 		}
 	}
 	return nil
+}
+
+// Adding a chat credential must not change who receives a photographer's
+// reference images when they explicitly submit the separate image job.
+func v15ImageCredential(key string) (string, bool) {
+	if key != "AICODEWITH_API_KEY" {
+		return "", false
+	}
+	return os.LookupEnv(key)
 }
 
 func (d *demo) run(ctx context.Context) error {
@@ -359,7 +436,35 @@ func (d *demo) listen(ctx context.Context) error {
 			http.NotFound(w, r)
 			return
 		}
-		if (version == "v11" || version == "v12") && strings.HasPrefix(r.URL.Path, attachmentPath) {
+		if version == "v16" && r.URL.Path == "/api/v1/creative/v16/estimate" {
+			d.studioEstimate(w, r)
+			return
+		}
+		if hasStudio(version) && r.Method == "GET" && r.URL.Path == "/api/v1/creative/"+version+"/reply-issue" {
+			d.replyIssue(w, r)
+			return
+		}
+		if hasStudio(version) && r.Method == "GET" && r.URL.Path == "/api/v1/creative/"+version+"/auditions" {
+			d.audition(w, r)
+			return
+		}
+		if hasStudio(version) && r.URL.Path == "/api/v1/creative/"+version+"/project-card" {
+			d.projectCard(w, r)
+			return
+		}
+		if hasStudy(version) && r.URL.Path == "/api/v1/creative/"+version+"/reference-preview" {
+			d.previewReference(w, r)
+			return
+		}
+		if hasStudy(version) && r.URL.Path == "/api/v1/creative/"+version+"/reference-choice" {
+			d.referenceChoice(w, r)
+			return
+		}
+		if (version == "v13" || hasStudy(version)) && strings.HasPrefix(r.URL.Path, proofPath(version)) {
+			handleProof(w, r, origin, version, service, db)
+			return
+		}
+		if (version == "v11" || version == "v12" || version == "v13" || hasStudy(version)) && strings.HasPrefix(r.URL.Path, attachmentPath) {
 			handleAttachment(w, r, origin, service, db)
 			return
 		}

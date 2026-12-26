@@ -14,16 +14,49 @@ export type DocumentHost = {
   setAgent: (open: boolean) => void
   agentState?: 'run' | 'wait'
 }
+export type ResultProps = {
+  latest?: boolean
+  succeeded?: boolean
+  conversation?: string
+  blocks: import('./agentBlocks.ts').AgentBlock[]
+  canvas: Canvas
+  readOnly: boolean
+  running?: boolean
+  sentAt?: string
+  request?: import('../../api/schema').components['schemas']['CreativeAgentMessageBlock'][]
+}
 type Extension = {
+  Results?: ComponentType<ResultProps>
+  editOnCanvas?: (node: CanvasNode) => void
+  ReplyIssue?: ComponentType<{ canvas: string; run: string; code?: string; latest?: boolean }>
+  Replies?: ComponentType<import('./replyTarget.ts').ReplyProps>
+  Starters?: ComponentType<{ canvas: Canvas }>
   typeKey: string
+  addMenu?: {
+    label: string
+    Icon: ComponentType<{ size?: number }>
+    title: (canvas: Canvas) => string
+  }
   collectSelection?: () => void
   hideGeneration?: boolean
+  DraftPreview?: ComponentType<{ node: CanvasNode }>
   preferredModel?: string
+  compactActivity?: boolean
+  replyDetails?: (blocks: ResultProps['blocks']) => string | undefined
+  preferredSkill?: string
+  /** A review link may select a visible conversation when there is no pending draft. */
+  preferredConversation?: string
   ShotAction?: ComponentType<import('../../creative-scene/SceneEditor.tsx').ShotActionProps>
   ModelPicker?: ComponentType<import('../../creative-scene/SceneEditor.tsx').ModelPickerProps>
   Card: ComponentType<{ node: CanvasNode }>
   Panel: ComponentType<DocumentHost>
-  request?: { text: string; skill: string; images?: CanvasNode[] }
+  request?: {
+    text: string
+    skill: string
+    submit?: boolean
+    images?: CanvasNode[]
+    scene?: import('./promptReferences.ts').SceneRefDraft
+  }
   consume: () => void
 }
 // Optional document surface supplied by a separate entry point.

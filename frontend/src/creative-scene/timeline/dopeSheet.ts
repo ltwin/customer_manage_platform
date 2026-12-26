@@ -46,6 +46,16 @@ export type BuildDopeTreeOptions = {
   currentFrame?: number
 }
 
+export const relationPath = 'bone_links'
+
+// Project step-only keys into the editor. IDs are the source frame numbers.
+// Changes are always written back as placement data, never as animation.
+function tracks(o: SceneObject): SceneAnimation | undefined {
+  if (!o.bone_links?.length) return o.animation
+  const keys: Key[] = o.bone_links.map((k) => ({ frame: k.frame, interp: 'constant', value: k.frame }))
+  return { ...o.animation, [relationPath]: { keys } }
+}
+
 const sortedFrames = (frames: Iterable<number>) => [...new Set(frames)].sort((a, b) => a - b)
 
 export function buildDopeTree(
@@ -92,7 +102,7 @@ export function buildDopeTree(
       if (!sample) continue
       const keys = animation?.[path]?.keys ?? []
       rows.push({
-        kind: 'channel', key: channelKey(id, path), targetId: id, path, label: channelLabel(path), sample, keys,
+        kind: 'channel', key: channelKey(id, path), targetId: id, path, label: path === relationPath ? '骨骼关系' : channelLabel(path), sample, keys,
         draftFrames: sortedFrames(draftPaths?.get(path) ?? []),
       })
     }
@@ -127,8 +137,8 @@ export function buildDopeTree(
   }
   for (const object of scene.objects) {
     if (filterSelection && !selected.has(object.id)) continue
-    addGroup(object.id, 'object', object.name || '物件', object.animation, channelPaths(object.kind, object.light?.type),
-      (path) => channelOf(path, object.kind, object.light?.type)?.sample)
+    addGroup(object.id, 'object', object.name || '物件', tracks(object), [relationPath, ...channelPaths(object.kind, object.light?.type)],
+      (path) => path === relationPath ? 'discrete' : channelOf(path, object.kind, object.light?.type)?.sample)
   }
   return { groups, summaryFrames: sortedFrames(summary) }
 }
@@ -158,6 +168,7 @@ export function evaluatePreviewAt(scene: Scene, frame: number, mutedChannels: Re
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 
 function* allKeys(scene: Scene) {
+  for(const o of scene.objects)yield* o.bone_links??[]
   for (const animation of [scene.animation, ...scene.objects.map((object) => object.animation)]) {
     for (const channel of Object.values(animation ?? {})) yield* channel.keys
   }
@@ -239,13 +250,16 @@ function selectedHits(scene: Scene, selection: Iterable<KeyID>): KeyHit[] {
     const { targetId, path, frame } = parsed
     const object = objects.get(targetId)
     const isScene = targetId === SCENE_TARGET
-    const spec = isScene ? sceneChannelOf(path, scene) : object && channelOf(path, object.kind, object.light?.type)
+    const spec = isScene ? sceneChannelOf(path, scene)
+      : path === relationPath ? { sample: 'discrete' as const }
+        : object && channelOf(path, object.kind, object.light?.type)
+    if (!spec) continue
     const sceneUnit = isScene ? sceneChannelUnit(path) : undefined
-    const animation = isScene ? scene.animation : object?.animation
-    if (!spec || !animation?.[path]) continue
     const channel = channelKey(targetId, path)
     let frames = channels.get(channel)
     if (!frames) {
+      const animation = isScene ? scene.animation : object && (path === relationPath ? tracks(object) : object.animation)
+      if (!animation?.[path]) continue
       frames = new Map(animation[path].keys.map((key) => [key.frame, key]))
       channels.set(channel, frames)
     }
@@ -266,20 +280,42 @@ function clampedDelta(hits: readonly KeyHit[], delta: number): number {
   return clamp(Math.round(delta), -min, MAX_TIMELINE_FRAME - max) || 0
 }
 
-function keyOperations(hits: readonly KeyHit[], write: (patch: AnimationPatch, hit: KeyHit) => void): SceneOperation[] {
+function keyOperations(
+  scene: Scene, hits: readonly KeyHit[], write: (patch: AnimationPatch, hit: KeyHit) => void,
+): SceneOperation[] {
   const objects = new Map<string, AnimationPatch>()
   const settings = new Map<SceneUnit, AnimationPatch>()
+  const relations = new Map<string, AnimationPatch>()
   for (const hit of hits) {
+    if (hit.path === relationPath) {
+      const changes = relations.get(hit.targetId) ?? {}
+      write(changes, hit)
+      relations.set(hit.targetId, changes)
+      continue
+    }
     const patch = hit.sceneUnit ? settings.get(hit.sceneUnit) ?? {} : objects.get(hit.targetId) ?? {}
     write(patch, hit)
     if (hit.sceneUnit) settings.set(hit.sceneUnit, patch)
     else objects.set(hit.targetId, patch)
   }
   const ops: SceneOperation[] = []
-  if (objects.size) {
-    const updates: ObjectUpdate[] = [...objects].map(([object_id, animation]) => ({ object_id, animation }))
-    ops.push({ op: 'update_objects', updates })
+  const updates = new Map<string, ObjectUpdate>()
+  for (const [object_id, animation] of objects) updates.set(object_id, { object_id, animation })
+  // Read all moved keys from the original track even if their source was
+  // deleted or overwritten by a preceding move in this same operation.
+  for (const [id, patch] of relations) {
+    const links = scene.objects.find((o) => o.id === id)?.bone_links ?? []
+    const original = new Map(links.map((k) => [k.frame, k]))
+    const byFrame = new Map(original)
+    for (const key of patch.delete ?? []) byFrame.delete(key.frame)
+    for (const key of patch.set ?? []) {
+      const link = typeof key.value === 'number' ? original.get(key.value) : undefined
+      if (link) byFrame.set(key.frame, { ...link, frame: key.frame })
+    }
+    const bone_links = [...byFrame.values()].sort((a, b) => a.frame - b.frame)
+    updates.set(id, { ...updates.get(id), object_id: id, bone_links })
   }
+  if (updates.size) ops.push({ op: 'update_objects', updates: [...updates.values()] })
   for (const [unit, animation] of settings) {
     ops.push(unit === 'environment' ? { op: 'set_environment', animation } : { op: 'set_render', animation })
   }
@@ -295,7 +331,7 @@ export function moveKeys(scene: Scene, selectedKeys: Iterable<KeyID>, rawDelta: 
 } {
   const hits = selectedHits(scene, selectedKeys)
   const delta = clampedDelta(hits, rawDelta)
-  const ops = delta ? keyOperations(hits, (patch, { path, key }) => {
+  const ops = delta ? keyOperations(scene, hits, (patch, { path, key }) => {
     patch.delete ??= []
     patch.set ??= []
     patch.delete.push({ path, frame: key.frame })
@@ -346,7 +382,7 @@ export function duplicateKeys(scene: Scene, selectedKeys: Iterable<KeyID>, rawDe
 } {
   const hits = selectedHits(scene, selectedKeys)
   const delta = clampedDelta(hits, rawDelta)
-  const ops = delta ? keyOperations(hits, (patch, { path, key }) => {
+  const ops = delta ? keyOperations(scene, hits, (patch, { path, key }) => {
     (patch.set ??= []).push({ ...key, path, frame: key.frame + delta })
   }) : []
   return { ops, delta, nextSelected: movedSelection(hits, delta), overwriteCount: delta ? duplicateTargets(hits, delta).overwriteCount : 0 }
@@ -354,7 +390,7 @@ export function duplicateKeys(scene: Scene, selectedKeys: Iterable<KeyID>, rawDe
 
 export function deleteSelectedKeys(scene: Scene, selectedKeys: Iterable<KeyID>): { ops: SceneOperation[]; count: number } {
   const hits = selectedHits(scene, selectedKeys)
-  const ops = keyOperations(hits, (patch, { path, key }) => {
+  const ops = keyOperations(scene, hits, (patch, { path, key }) => {
     (patch.delete ??= []).push({ path, frame: key.frame })
   })
   return { ops, count: hits.length }
@@ -364,8 +400,8 @@ export function setKeyInterp(scene: Scene, selectedKeys: Iterable<KeyID>, interp
   ops: SceneOperation[]; changed: number; skippedDiscrete: number
 } {
   const hits = selectedHits(scene, selectedKeys)
-  const writable = interp === 'constant' ? hits : hits.filter(({ sample }) => sample !== 'discrete')
-  const ops = keyOperations(writable, (patch, { path, key }) => {
+  const writable = hits.filter(({ path, sample }) => path !== relationPath && (interp === 'constant' || sample !== 'discrete'))
+  const ops = keyOperations(scene, writable, (patch, { path, key }) => {
     (patch.set ??= []).push({ ...key, path, interp })
   })
   return { ops, changed: writable.length, skippedDiscrete: hits.length - writable.length }

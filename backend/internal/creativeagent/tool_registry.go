@@ -25,6 +25,7 @@ type agentToolDefinition struct {
 // Populated only by optional build-tagged document packages.
 var extensionTools []agentToolDefinition
 var extensionDocumentKeys map[string]bool
+var extensionToolVisible func(*runtimeHandler, string) bool
 
 func agentToolDefinitions() []agentToolDefinition {
 	read := func(name string) func(*runtimeHandler) tool.InvokableTool {
@@ -182,6 +183,11 @@ func deployedToolEntries(s *Service) []ToolEntry {
 }
 func (d agentToolDefinition) supported(h *runtimeHandler) bool {
 	name := d.entry.Key
+	// Use one visibility rule for discovery, model declarations and execution.
+	// Runtime controls have their own capability checks, independent of Skill tools.
+	if !d.internal && extensionToolVisible != nil && !extensionToolVisible(h, name) {
+		return false
+	}
 	if !h.selectionTools() && name == getImageSelectionTool || h.preImageTools && imageDocumentKey(name) {
 		return false
 	}

@@ -1,0 +1,15 @@
+{
+  "manifest_schema_version": 2,
+  "display_name": "角色设定图",
+  "required_tools": [
+    "read_canvas@1",
+    "read_skill_resource@2",
+    "propose_character@1",
+    "read_asset@1",
+    "propose_generation@1"
+  ],
+  "required_model_capabilities": [
+    "tool_calling"
+  ],
+  "output_guidance": "简洁说明采用的依据和缺口。由创作者确认每次生成，不自主执行，不提前给方向或入库。"
+}

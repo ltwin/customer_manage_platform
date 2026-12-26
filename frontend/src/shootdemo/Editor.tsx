@@ -1,3 +1,12 @@
+import { clearPlanLink, currentPlanLink } from './planLink.ts'
+import { generationDemo, studioDemo } from '../shootbinding/version.ts'
+import { FieldSheet } from './FieldSheet.tsx'
+import { ModeImage, Modes } from './ShotModes.tsx'
+import { storedFacts, useShotMode } from './useShotMode.ts'
+import { LightPlan } from './LightPlan.tsx'
+import { productionDemo } from '../shootbinding/version.ts'
+import { SourcePicker } from './SourcePicker.tsx'
+import { prepareAttached } from '../creative-scene/rig/attachmentRuntime.ts'
 import { Summary } from '../shootexpo/Summary.tsx'
 import { freeze, lightBrief } from '../shootexpo/data.ts'
 import { useEffect, useState } from 'react'
@@ -15,7 +24,6 @@ import {
   Box,
   RefreshCw,
   Trash2,
-  Sun,
   Printer,
 } from 'lucide-react'
 import type { DocumentHost } from '../creative-canvas/editor/documentExtension.ts'
@@ -28,13 +36,14 @@ import { Brief } from './Brief.tsx'
 import { Note, Dialog, Picture } from './Elements.tsx'
 import { boardFor, referenceOf, checkItems } from './board.ts'
 import Sequence, { ShotImage, RefChooser, Adopted } from './Sequence.tsx'
+import { edition, type PreviewPatch } from './editions.ts'
 import { usePlan } from './usePlan.ts'
 
 type Props = DocumentHost & {
   shotAction?: (shot: Shot, scene: SceneDocument | undefined, lit: boolean) => React.ReactNode
   resultsOnly?: boolean
   id: string
-  delegate: (message: string) => void
+  delegate: (message: string, intent?: 'compose' | 'light' | 'brief') => void
   Cover?: React.ComponentType<{
     plan: Plan
     scene?: SceneDocument
@@ -87,7 +96,7 @@ export default function Editor({
   resultsOnly = false,
   Cover,
 }: Props) {
-  const { view, edit, error, sync, flush, changed, reload, refresh } = usePlan(id)
+  const { view, edit, savePreviews, error, sync, flush, changed, reload, refresh } = usePlan(id)
   const [sources, setSources] = useState<Record<string, SceneDocument>>({})
   const [missing, setMissing] = useState<string[]>([])
   const [tab, switchTab] = useState(() =>
@@ -95,20 +104,39 @@ export default function Editor({
   )
   const [pickRef, picker] = useState(false)
   const [seeRef, peek] = useState(false)
+  useEffect(() => {
+    if (!productionDemo) return
+    const openLinkedPlan = () => {
+      const link = currentPlanLink()
+      if (!link || link.id !== id) return
+      sessionStorage.setItem('view-' + id, String(link.tab))
+      switchTab(link.tab)
+      peek(false)
+    }
+    openLinkedPlan()
+    window.addEventListener('hashchange', openLinkedPlan)
+    return () => window.removeEventListener('hashchange', openLinkedPlan)
+  }, [id])
   function setTab(next: number) {
+    if (next !== tab) clearPlanLink(canvas.id, id)
     switchTab(next)
     sessionStorage.setItem('view-' + id, String(next))
     peek(false)
   }
   const [actor, forActor] = useState(false)
   const [history, showHistory] = useState(false)
-  const [lit, light] = useState(false)
   const [busy, pending] = useState(false)
   const [feedback, inform] = useState('')
   const [problem, report] = useState('')
   const [focus, select] = useState(sessionStorage.getItem(id) ?? '')
   const nodes = canvas.nodes.filter((n) => n.metadata.type_key === 'core.scene' && n.data.document_id)
   const plan = view?.plan
+  const index = Math.max(
+    0,
+    plan?.shots.findIndex((s) => (focus ? s.id === focus : !s.adopted && !s.still)) ?? 0,
+  )
+  const [mode, setMode] = useShotMode(plan?.shots[index])
+  const lit = mode === 'lit'
   const requestKeys = JSON.stringify(
     Array.from(
       new Set([
@@ -124,7 +152,7 @@ export default function Editor({
       ids.map(async (key) => {
         const [scene, rev] = key.split('@')
         try {
-          return [key, await (rev ? snapshot(scene, rev) : readScene(scene))] as const
+          return [key, await (rev ? snapshot(scene, rev) : readScene(scene).then(prepareAttached))] as const
         } catch {
           return [key, undefined] as const
         }
@@ -151,19 +179,19 @@ export default function Editor({
     setTab(1)
     report('')
   }
+  function backToCanvas() {
+    clearPlanLink(canvas.id, id)
+    close()
+  }
   if (!plan || !view)
     return (
       <section className="v8-editor">
         <header>
-          <button onClick={close}>返回画布</button>
+          <button onClick={backToCanvas}>返回画布</button>
           {error || '读取策划…'}
         </header>
       </section>
     )
-  const index = Math.max(
-    0,
-    plan.shots.findIndex((s) => (focus ? s.id === focus : !s.adopted)),
-  )
   const shot = plan.shots[index] as Shot | undefined
   const board = boardFor(view)
   const ref = referenceOf(board, shot?.reference)
@@ -171,9 +199,12 @@ export default function Editor({
   const chosen = shot && sources[sourceKey(shot)]
   const original = shot && atMarker(chosen, shot.marker)
   const live = shot && atMarker(current, shot.marker)
+  const facts = shot && (original?.facts ?? storedFacts(shot))
   const different = !!(shot?.adopted && live && original && live.signature !== original.signature)
   const node = nodes.find((n) => n.data.document_id === shot?.scene)
-  const update = (patch: Partial<Plan>) => edit({ ...plan, board, ...patch })
+  // A field status update must not write a displayed fallback board over
+  // a real location or reference sheet just added by another collaborator.
+  const update = (patch: Partial<Plan>) => edit({ ...plan, ...patch })
   const change = (s: Shot, patch: Partial<Shot>) =>
     update({ shots: plan.shots.map((item) => (item.id === s.id ? { ...s, ...patch } : item)) })
   function add() {
@@ -181,12 +212,18 @@ export default function Editor({
     update({ shots: [...plan!.shots, s], order: [...plan!.order, s.id] })
     go(s.id)
   }
-  async function ask(task: string, which?: Shot) {
+  async function ask(task: string, which?: Shot, intent: 'compose' | 'light' | 'brief' = 'brief') {
     if (!(await flush())) return
     const context = which
-      ? '，第 ' + (index + 1) + ' 镜「' + which.name + '」' + (live ? '（第 ' + live.m.frame + ' 帧）' : '')
+      ? '，第 ' +
+        (index + 1) +
+        ' 镜「' +
+        which.name +
+        '」' +
+        (which.adopted ? '采用 v' + which.adopted : '') +
+        (original ? '（第 ' + original.m.frame + ' 帧）' : '')
       : ''
-    delegate('请先读画布和《' + view!.title + '》' + context + '。' + task + ' 不生图。')
+    delegate('请先读画布和《' + view!.title + '》' + context + '。' + task + ' 不生图。', intent)
   }
   async function jump() {
     if (!shot || !node || !(await flush())) return
@@ -226,12 +263,33 @@ export default function Editor({
       pending(false)
     }
   }
-  const delegateButton = (text: string, task: string, s?: Shot) => (
-    <button className="v8-ask" disabled={!!agentState || busy} onClick={() => void ask(task, s)}>
+  const delegateButton = (text: string, task: string, s?: Shot, intent?: 'compose' | 'light' | 'brief') => (
+    <button className="v8-ask" disabled={!!agentState || busy} onClick={() => void ask(task, s, intent)}>
       <Sparkles size={15} />
       {text}
     </button>
   )
+  if (productionDemo && tab === 2)
+    return (
+      <FieldSheet
+        title={canvas.project_name}
+        plan={plan}
+        sources={sources}
+        board={board}
+        revision={view.revision}
+        sync={sync}
+        error={error || problem}
+        flush={flush}
+        reload={reload}
+        initial={focus}
+        url={location.href.split('#')[0] + '#/creative/canvases/' + canvas.id + '?field=' + id}
+        back={() => setTab(3)}
+        go={go}
+        add={add}
+        change={change}
+        update={update}
+      />
+    )
   const field = plan.order.map((id) => plan.shots.find((s) => s.id === id)!)
   return (
     <section
@@ -244,7 +302,7 @@ export default function Editor({
           className="v8-back"
           disabled={busy}
           onClick={async () => {
-            if (await flush()) close()
+            if (await flush()) backToCanvas()
           }}
         >
           <ArrowLeft size={17} />
@@ -331,7 +389,7 @@ export default function Editor({
         </Dialog>
       )}
       {history && <History view={view} edit={edit} close={() => showHistory(false)} />}
-      {resultsOnly && tab === 3 && plan.shots.some((s) => s.adopted && !s.still) && (
+      {resultsOnly && tab === 3 && plan.shots.some((s) => s.adopted && !s.protected && !s.clay) && (
         <div className="ex-feedback">
           这组分镜按已选 3D 版本显示。把白模另存到资产库，来源失效后仍能查看。
           <button
@@ -339,15 +397,20 @@ export default function Editor({
             onClick={async () => {
               pending(true)
               try {
-                const shots = [...plan.shots]
-                for (const [i, s] of shots.entries()) {
-                  if (s.adopted && !s.still) {
+                const updates: PreviewPatch[] = []
+                for (const s of plan.shots) {
+                  if (s.adopted && !s.clay && !s.protected) {
                     const source = sources[sourceKey(s)] ?? (await snapshot(s.scene, s.adopted))
-                    shots[i] = { ...s, still: await freeze(source, s.marker) }
+                    updates.push({
+                      base: s,
+                      patch: {
+                        clay: await freeze(source, s.marker),
+                        facts: atMarker(source, s.marker)?.facts,
+                      },
+                    })
                   }
                 }
-                update({ shots })
-                await flush()
+                if (await savePreviews(updates)) inform('已固定结构预览。仍可为同一镜采用成图。')
               } catch (e) {
                 report((e as Error).message)
               } finally {
@@ -366,9 +429,12 @@ export default function Editor({
               doc={view}
               board={board}
               update={update}
+              handoff={studioDemo && plan.shots.length > 0}
               ask={() =>
                 void ask(
-                  '请根据已有分镜与现场条件整理准备清单，按行写入 prep，保留手填和已完成事项，不改镜头和草稿。',
+                  studioDemo && plan.shots.length
+                    ? '请在这份策划整理我已选定的整组分镜。核对场景和实际灯位，补齐空白的故事、角色、场地、限制、逐镜动作口令、用光和拍摄顺序。实物与合成任务分开。准备清单逐行写。只补已选镜的空白字段，不覆盖我写的内容、已完成项，不增加镜头或替换来源。'
+                    : '请根据已有分镜与现场条件整理准备清单，按行写入 prep，保留手填和已完成事项，不改镜头和草稿。',
                 )
               }
             />
@@ -558,12 +624,34 @@ export default function Editor({
                         '讨论用光',
                         lightBrief('这一镜' + (shot.marker ? '（分镜 ' + shot.marker + '）' : '')),
                         shot,
+                        'light',
                       )}
-                    {!seeRef && (shot.still || (shot.marker && chosen)) && shotAction?.(shot, chosen, lit)}
-                    {shot.marker && chosen && !seeRef && (
-                      <button aria-pressed={lit} onClick={() => light(!lit)}>
-                        <Sun size={15} />
-                        {lit ? '切回白模' : '光影预演'}
+                    {!seeRef &&
+                      (shot.still || shot.clay || (shot.marker && chosen)) &&
+                      shotAction?.({ ...shot, still: shot[mode] || '' }, chosen, lit)}
+                    {shot.marker && !seeRef && <Modes mode={mode} change={setMode} final={!!shot.still} />}
+                    {shot.adopted && !shot.protected && lit && chosen && !shot.lit && (
+                      <button
+                        onClick={async () => {
+                          pending(true)
+                          try {
+                            if (
+                              await savePreviews([
+                                {
+                                  base: shot,
+                                  patch: { lit: await freeze(chosen, shot.marker, 'lit'), facts },
+                                },
+                              ])
+                            )
+                              inform('试灯图已固定到这一镜')
+                          } catch (e) {
+                            report((e as Error).message)
+                          } finally {
+                            pending(false)
+                          }
+                        }}
+                      >
+                        固定试灯图
                       </button>
                     )}
                   </div>
@@ -588,11 +676,7 @@ export default function Editor({
                   ) : shot.marker ? (
                     <div className="v8-compare">
                       <figure>
-                        {shot.still && !lit ? (
-                          <Adopted shot={shot} />
-                        ) : (
-                          <Preview doc={chosen} id={shot.marker} lit={lit} />
-                        )}
+                        <ModeImage shot={shot} scene={chosen} mode={mode} />
                         <figcaption>
                           {shot.adopted ? '已采用 v' + shot.adopted : lit ? '当前光影' : '当前白模'}
                           {original && ' · ' + physical(original)}
@@ -642,7 +726,7 @@ export default function Editor({
                         {busy ? '正在创建…' : '试两个机位'}
                       </button>
                     )}
-                    {live && !seeRef && current && (!shot.adopted || different) && (
+                    {live && !shot.protected && !seeRef && current && (!shot.adopted || different) && (
                       <button
                         className="primary"
                         onClick={async () => {
@@ -650,8 +734,14 @@ export default function Editor({
                           sessionStorage.setItem(id, shot.id)
                           pending(true)
                           try {
-                            const still = resultsOnly ? await freeze(current, shot.marker) : ''
-                            change(shot, { adopted: current.revision, still })
+                            const clay = resultsOnly ? await freeze(current, shot.marker) : ''
+                            const patch = edition({
+                              ...newShot(shot.name, current.id, shot.marker),
+                              adopted: current.revision,
+                              clay,
+                              facts: live.facts,
+                            })
+                            await savePreviews([{ base: shot, patch }])
                           } catch (e) {
                             report((e as Error).message)
                           } finally {
@@ -663,18 +753,19 @@ export default function Editor({
                         {different ? '采用新版' : '采用此版'}
                       </button>
                     )}
-                    {shot.adopted && (
+                    {shot.adopted && !shot.protected && (
                       <button
                         className="v8-border"
                         onClick={() => {
                           if (!resultsOnly || confirm('取消采用后，现场单将跟随当前场景。继续吗？'))
-                            change(shot, { adopted: '', still: '' })
+                            change(shot, edition(newShot(shot.name, shot.scene, shot.marker)))
                         }}
                       >
                         取消采用
                       </button>
                     )}
                   </div>
+                  {facts && lit && !seeRef && <LightPlan facts={facts} />}
                   {different && <small>现场单沿用已采用的版本。确认新构图后，点「采用新版」。</small>}
                   {shot.marker && chosen && !live && <small>未找到当前机位。解除采用前请确认来源。</small>}
                   <div className="v8-line">
@@ -691,6 +782,7 @@ export default function Editor({
                           ? '保留手调，只在当前场景同帧增加两台独立摄像机和分镜，不改策划，不改共享布景和已有机位。'
                           : '保留这张和我的手调，按来源最新帧的动作，另建两台独立摄像机和分镜试不同角度，并追加为策划候选。不要改共享布景和已有镜头。',
                         shot,
+                        'compose',
                       )}
                   </div>
                 </div>
@@ -725,33 +817,34 @@ export default function Editor({
                       {ref ? '更换参考 · ' + ref.label : '添加视觉参考'}
                     </button>
                   )}
-                  <label>
-                    分镜来源{shot.adopted ? ' · 取消采用后可换绑' : ''}
-                    <select
-                      disabled={!!shot.adopted}
-                      value={shot.scene ? shot.scene + '@' + shot.marker : ''}
-                      onChange={(e) => {
-                        const [scene = '', marker = ''] = e.target.value.split('@')
-                        change(shot, { scene, marker, adopted: '', still: '' })
-                      }}
-                    >
-                      <option value="">
-                        {shot.still ? '已采用图片' : ref ? '使用视觉参考' : '未绑定 3D 机位'}
-                      </option>
-                      {nodes.map((n) => (
-                        <optgroup key={n.id} label={n.metadata.title}>
-                          {sources[n.data.document_id + '@']?.scene.timeline.markers.map((m) => (
-                            <option key={m.id} value={n.data.document_id + '@' + m.id}>
-                              {m.name || '未命名'} · {m.frame} 帧
-                            </option>
-                          ))}
-                        </optgroup>
-                      ))}
-                      {shot.scene && (!node || !live) && (
-                        <option value={shot.scene + '@' + shot.marker}>来源待核对</option>
-                      )}
-                    </select>
-                  </label>
+                  <SourcePicker
+                    key={shot.id}
+                    shot={shot}
+                    board={board}
+                    nodes={canvas.nodes}
+                    sources={sources}
+                    mode={mode}
+                    apply={async (patch, viewMode) => {
+                      const selected = sources[patch.scene + '@']
+                      if (viewMode === 'lit') {
+                        pending(true)
+                        report('')
+                        try {
+                          if (!selected || selected.revision !== patch.adopted || !patch.marker)
+                            throw Error('来源已变，请重新选择。')
+                          patch = { ...patch, lit: await freeze(selected, patch.marker, 'lit') }
+                          if (!(await savePreviews([{ base: shot, patch }]))) return
+                          inform('已替换并固定光影图，可在现场单查看。')
+                        } catch (e) {
+                          report((e as Error).message)
+                          return
+                        } finally {
+                          pending(false)
+                        }
+                      } else change(shot, patch)
+                      setMode(viewMode, { ...shot, ...patch })
+                    }}
+                  />
                   {shot.adopted && (
                     <label className="v8-checkbox">
                       <input
@@ -765,33 +858,87 @@ export default function Editor({
                   <div className="v8-method">
                     <label>
                       制作方式
-                      <select value={shot.method} onChange={(e) => change(shot, { method: e.target.value })}>
+                      <select
+                        aria-label="制作方式"
+                        value={shot.method}
+                        onChange={(e) => change(shot, { method: e.target.value })}
+                      >
                         {Array.from(new Set([...methods, shot.method])).map((m) => (
                           <option key={m}>{m}</option>
                         ))}
                       </select>
                     </label>
                     <label>
-                      开拍时间
+                      {generationDemo ? '拍摄时段' : '开拍时间'}
                       <input
-                        type="time"
+                        type={generationDemo ? 'text' : 'time'}
+                        placeholder={generationDemo ? '时刻或第几分' : undefined}
+                        title={generationDemo ? shot.time : undefined}
                         value={shot.time}
                         onChange={(e) => change(shot, { time: e.target.value })}
                       />
                     </label>
                   </div>
-                  {fields.map(([key, label]) => (
-                    <section key={key} className="sp-instruction">
-                      <h4>{label}</h4>
+                  {productionDemo && (
+                    <div className="sd-execution">
+                      <section className="sp-instruction">
+                        <h4>现场实物</h4>
+                        <Note
+                          key={shot.id + '-real'}
+                          value={shot.practical ?? ''}
+                          change={(text) => change(shot, { practical: text })}
+                          label="现场实物"
+                          hint="确认实际携带的道具或替代物"
+                        />
+                        {facts?.props.length ? (
+                          <small>数字模型　{facts.props.join('、')}。现场实物需另确认。</small>
+                        ) : null}
+                      </section>
+                      {shot.method.includes('合成') && (
+                        <section className="sp-instruction">
+                          <h4>合成目标</h4>
+                          <Note
+                            key={shot.id + '-cg'}
+                            value={shot.composite ?? ''}
+                            change={(text) => change(shot, { composite: text })}
+                            label="合成目标"
+                            hint={
+                              shot.method.includes('全合成')
+                                ? '最终环境、景深与匹配基准'
+                                : '新增物件、光效与遮挡关系'
+                            }
+                          />
+                        </section>
+                      )}
+                    </div>
+                  )}
+                  {fields.map(([key, text]) => {
+                    const label = productionDemo && key === 'need' ? '另拍素材' : text
+                    return (
+                      <section key={key} className="sp-instruction">
+                        <h4>{label}</h4>
+                        <Note
+                          key={shot.id}
+                          value={shot[key]}
+                          label={label}
+                          hint={'添加' + label}
+                          change={(value) => change(shot, { [key]: value })}
+                        />
+                      </section>
+                    )
+                  })}
+                  {productionDemo && shot.extra && (
+                    <section className="sp-instruction">
+                      <h4>补拍原因</h4>
                       <Note
-                        key={shot.id}
-                        value={shot[key]}
-                        label={label}
-                        hint={'添加' + label}
-                        change={(value) => change(shot, { [key]: value })}
+                        key={shot.id + '-again'}
+                        value={shot.reshoot ?? ''}
+                        change={(text) => change(shot, { reshoot: text })}
+                        label="补拍原因"
+                        hint="待确认"
                       />
                     </section>
-                  ))}
+                  )}
                   <div className="v8-line">
                     <button
                       className="v8-border"
@@ -823,11 +970,12 @@ export default function Editor({
     </section>
   )
 }
-function physical({ m, camera }: NonNullable<ReturnType<typeof atMarker>>) {
+function physical({ m, camera, position, problem }: NonNullable<ReturnType<typeof atMarker>>) {
+  if (problem) return '机位待核对 · ' + problem
   return [
     m.frame + ' 帧',
     camera.camera?.focal_mm + ' mm',
     camera.camera?.aspect,
-    ...(camera.parent_id ? [] : ['机高 ' + camera.transform.position[1].toFixed(2) + ' m']),
+    '机高 ' + position(camera.id)[1].toFixed(2) + ' m（场景 Y=0）',
   ].join('  /  ')
 }

@@ -392,8 +392,13 @@ const (
 
 // ReadInput is read_scene's arguments with the conversation's runs, whose
 // writes are the conversation's own, and the bytes the result may take.
+// FrameResolver resolves attachments after numeric channels, before world
+// transforms or object filtering. Hosts without a rig runtime say so explicitly.
+type FrameResolver func(context.Context, Scene, int) (Scene, error)
+
 type ReadInput struct {
-	DocumentID string
+	ResolveBindings FrameResolver
+	DocumentID      string
 	// Frame reads the objects evaluated at that frame (nil reads base values).
 	Frame            *int
 	ObjectIDs        []string
@@ -405,13 +410,14 @@ type ReadInput struct {
 // SceneRead is what read_scene returns. Revision is the baseline the next
 // write may be based on.
 type SceneRead struct {
-	DocumentID  string             `json:"document_id"`
-	Title       string             `json:"title"`
-	Revision    int64              `json:"revision"`
-	Environment Environment        `json:"environment"`
-	Render      Render             `json:"render"`
-	Animated    []string           `json:"animated,omitempty"`
-	Animation   map[string]Channel `json:"animation,omitempty"`
+	BindingEvaluation string             `json:"binding_evaluation,omitempty"`
+	DocumentID        string             `json:"document_id"`
+	Title             string             `json:"title"`
+	Revision          int64              `json:"revision"`
+	Environment       Environment        `json:"environment"`
+	Render            Render             `json:"render"`
+	Animated          []string           `json:"animated,omitempty"`
+	Animation         map[string]Channel `json:"animation,omitempty"`
 	// Sun and Moon are where a physical sky placed by location puts the sun
 	// and the moon (sun.go, moon.go).
 	Sun                   *SunReport        `json:"sun,omitempty"`
@@ -440,16 +446,20 @@ type TimelineView struct {
 // ShotView is one shot; CameraName is empty when it has no camera to shoot
 // through.
 type ShotView struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	Frame          int    `json:"frame"`
-	CameraObjectID string `json:"camera_object_id"`
-	CameraName     string `json:"camera_name"`
+	ID             string          `json:"id"`
+	Name           string          `json:"name"`
+	Frame          int             `json:"frame"`
+	CameraObjectID string          `json:"camera_object_id"`
+	CameraName     string          `json:"camera_name"`
+	CastRefs       []CastReference `json:"cast_refs,omitempty"`
+	VariantOf      string          `json:"variant_of,omitempty"`
+	VariantKind    string          `json:"variant_kind,omitempty"`
 }
 
 // ObjectView is one object as the assistant reads it. A brief listing carries
 // only the id, name, kind, parent and position.
 type ObjectView struct {
+	WorldPosition *[3]float64             `json:"world_position_m,omitempty"`
 	BoneLinks     []BoneLink              `json:"bone_links,omitempty"`
 	ID            string                  `json:"id"`
 	Name          string                  `json:"name"`
@@ -713,7 +723,7 @@ func timelineView(s Scene) *TimelineView {
 	v := &TimelineView{Shots: make([]ShotView, 0, len(s.Timeline.Markers)), Range: s.Timeline.Range,
 		Note: "分镜是时间线上的书签（id、name、frame、camera_object_id），不控制关键帧。animated 列有关键帧的属性，animation 给出具体关键帧。带 frame 按该帧求值读取（省略读基础值）；改指定分镜先从 timeline.shots 取其 frame 和机位，再用 edit_scene(frame=..., preserve_frames=[...]) 写入关键帧。"}
 	for i, m := range s.Timeline.Markers {
-		sv := ShotView{ID: m.ID, Name: markerTitle(*s.Timeline, i), Frame: m.Frame, CameraObjectID: m.CameraObjectID}
+		sv := ShotView{CastRefs: m.CastRefs, ID: m.ID, Name: markerTitle(*s.Timeline, i), Frame: m.Frame, CameraObjectID: m.CameraObjectID, VariantOf: m.VariantOf, VariantKind: m.VariantKind}
 		if j, ok := idx[m.CameraObjectID]; ok && s.Objects[j].Kind == KindCamera {
 			sv.CameraName = s.Objects[j].Name
 			if label := *s.Objects[j].Camera.Label; label != "" {
@@ -758,12 +768,31 @@ func AgentReadInTx(ctx context.Context, tx store.TxAccountScope, in ReadInput) (
 	if in.Frame != nil {
 		scene = EvaluateAt(stored, *in.Frame)
 	}
+	evaluation := ""
+	if slices.ContainsFunc(scene.Objects, func(o Object) bool { return len(o.BoneLinks) > 0 }) {
+		switch {
+		case in.Frame == nil:
+			evaluation = "base_only"
+		case in.ResolveBindings == nil:
+			evaluation = "channels_only"
+		default:
+			scene, err = in.ResolveBindings(ctx, scene, *in.Frame)
+			if err != nil {
+				return SceneRead{}, err
+			}
+			evaluation = "resolved"
+		}
+	}
 	// Compute full-scene world hierarchy before filtering by object_ids so
 	// animated parents omitted from object_ids still contribute exact world_m.
 	world := sceneWorld(scene.Objects)
 	out := SceneRead{DocumentID: in.DocumentID, Title: cur.Title, Revision: cur.Revision,
 		Environment: scene.Environment, Render: scene.Render, Sun: sunReport(scene.Environment.Sky), Moon: moonReport(scene.Environment.Sky), ObjectCount: len(scene.Objects), Objects: []ObjectView{},
 		Animated: slices.Sorted(maps.Keys(stored.Animation)), Animation: stored.Animation, Timeline: timelineView(stored), AtFrame: in.Frame}
+	out.BindingEvaluation = evaluation
+	if evaluation == "channels_only" || evaluation == "base_only" {
+		out.Note = "本次只返回原始通道，未求解骨骼关系。物件位置与挂点不能作为最终机位或接触依据。请使用支持骨骼的按帧读取。"
+	}
 	listed := scene.Objects
 	if len(in.ObjectIDs) > 0 {
 		idx := indexObjects(scene.Objects)
@@ -799,6 +828,12 @@ func AgentReadInTx(ctx context.Context, tx store.TxAccountScope, in ReadInput) (
 	storedIdx := indexObjects(stored.Objects)
 	for _, o := range listed {
 		v := objectView(o, models, shadows, world)
+		if in.Frame != nil && evaluation != "channels_only" {
+			if m, ok := world.worldMatrix(o.ID); ok {
+				position := roundVec3(m.apply(vec3([]float64{0, 0, 0})), anchorCoordScale)
+				v.WorldPosition = &position
+			}
+		}
 		storedObj := stored.Objects[storedIdx[o.ID]]
 		v.Animated = slices.Sorted(maps.Keys(storedObj.Animation))
 		v.Animation = storedObj.Animation

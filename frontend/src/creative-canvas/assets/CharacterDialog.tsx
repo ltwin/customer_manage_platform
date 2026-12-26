@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { StyledCards } from './cardContext.ts'
+import {
+  AppearanceNotes,
+  StyleGroups,
+  type PictureOption,
+} from './CharacterStyles.tsx'
+import { useContext, useEffect, useRef, useState } from 'react'
 import type { components } from '../../api/schema'
 import { ApiError } from '../../api/transport.ts'
 import * as api from '../editor/api.ts'
@@ -9,7 +15,12 @@ import { errorMessage } from '../editor/queue.ts'
 import LibraryPicker from './LibraryPicker.tsx'
 import { conflict, prepareOperation, rejected } from './operations.ts'
 import { CharacterImage, CharacterIPFields } from './CharacterFields.tsx'
-import { characterOf, characterViews, type Character } from './character.ts'
+import {
+  allViews,
+  characterOf,
+  characterViews,
+  type Character,
+} from './character.ts'
 import type { LibraryCatalog } from './useLibrary.ts'
 
 type Result = components['schemas']['CreativeAssetCreateResult']
@@ -39,6 +50,10 @@ export default function CharacterDialog({
   account,
   asset,
   views = [],
+  suggestion,
+  appearanceNotes,
+  draftScope,
+  pictures,
   group,
   catalog,
   onSaved,
@@ -47,6 +62,10 @@ export default function CharacterDialog({
   account: string
   asset?: api.Asset
   views?: string[]
+  suggestion?: Character
+  appearanceNotes?: string
+  draftScope?: string
+  pictures?: PictureOption[]
   group?: string
   catalog?: Pick<LibraryCatalog, 'groups' | 'tags'> | null
   onSaved: (result: Result) => void
@@ -54,11 +73,22 @@ export default function CharacterDialog({
 }) {
   // One slot per card, or per set of images for a new card: the draft and an
   // unconfirmed save always belong to the same card.
-  const slot = asset ? asset.id : `new:${views.join(',')}`
+  const styled = useContext(StyledCards)
+  const slot = asset
+    ? asset.id
+    : suggestion
+      ? 'research:' +
+        JSON.stringify([
+          draftScope,
+          suggestion.ip?.name,
+          suggestion.name,
+          suggestion.variant,
+        ])
+      : `new:${views.join(',')}`
   const draftKey = `creative:character:${account}:${slot}`
   const [base, setBase] = useState(asset)
   const [initial, setInitial] = useState(() =>
-    draftOf(characterOf(asset?.content), views),
+    draftOf(characterOf(asset?.content) ?? suggestion, views),
   )
   const [draft, setDraft] = useState(
     () => readDraft(draftKey, asset?.content_revision_id) ?? initial,
@@ -215,7 +245,7 @@ export default function CharacterDialog({
           'content_revision_ids' in e.details
             ? e.details.content_revision_ids
             : []
-        const badViews = draft.views.flatMap((view, i) =>
+        const badViews = allViews(draft).flatMap((view, i) =>
           ids.includes(view.content_revision_id) ? [`参考图 ${i + 1}`] : [],
         )
         const badSources = draft.sources.flatMap((source, i) =>
@@ -310,6 +340,13 @@ export default function CharacterDialog({
                 onChange={(e) => update('appearance', e.target.value)}
               />
             </label>
+            {appearanceNotes && (
+              <AppearanceNotes
+                source={appearanceNotes}
+                value={draft.appearance}
+                update={(text) => update('appearance', text)}
+              />
+            )}
             <CharacterIPFields
               ip={draft.ip ?? { name: '' }}
               work={draft.work ?? ''}
@@ -328,99 +365,112 @@ export default function CharacterDialog({
               />
             </label>
           </fieldset>
-          <fieldset disabled={locked}>
-            <legend>参考图 · {draft.views.length}/4</legend>
-            <p className="cc-muted">
-              第一张作为封面，参考图按这里的顺序用于生成。
-            </p>
-            <ol className="al-character-list">
-              {draft.views.map((view, i) => (
-                <li key={view.content_revision_id}>
-                  <CharacterImage
-                    id={view.content_revision_id}
-                    label={`参考图 ${i + 1}`}
-                  />
-                  <div>
-                    <Picker
-                      label={`参考图 ${i + 1} 的视角`}
-                      variant="field"
-                      disabled={locked}
-                      options={[...characterViews]}
-                      value={view.view}
-                      onChange={(value) => {
-                        const angle = characterViews.find(
-                          (entry) => entry.value === value,
-                        )
-                        if (angle)
+          {styled || draft.style_groups?.length || draft.view_style ? (
+            <StyleGroups
+              card={draft}
+              choices={pictures}
+              locked={locked}
+              change={(patch) =>
+                setDraft((current) => ({ ...current, ...patch }))
+              }
+            />
+          ) : (
+            <fieldset disabled={locked}>
+              <legend>参考图 · {draft.views.length}/4</legend>
+              <p className="cc-muted">
+                第一张作为封面，参考图按这里的顺序用于生成。
+              </p>
+              <ol className="al-character-list">
+                {draft.views.map((view, i) => (
+                  <li key={view.content_revision_id}>
+                    <CharacterImage
+                      id={view.content_revision_id}
+                      label={`参考图 ${i + 1}`}
+                    />
+                    <div>
+                      <Picker
+                        label={`参考图 ${i + 1} 的视角`}
+                        variant="field"
+                        disabled={locked}
+                        options={[...characterViews]}
+                        value={view.view}
+                        onChange={(value) => {
+                          const angle = characterViews.find(
+                            (entry) => entry.value === value,
+                          )
+                          if (angle)
+                            update(
+                              'views',
+                              draft.views.map((item, j) =>
+                                j === i ? { ...item, view: angle.value } : item,
+                              ),
+                            )
+                        }}
+                      />
+                      <input
+                        className="input"
+                        aria-label={`参考图 ${i + 1} 备注`}
+                        placeholder="视角备注（选填）"
+                        maxLength={200}
+                        value={view.note ?? ''}
+                        onChange={(e) =>
                           update(
                             'views',
                             draft.views.map((item, j) =>
-                              j === i ? { ...item, view: angle.value } : item,
+                              j === i
+                                ? { ...item, note: e.target.value }
+                                : item,
                             ),
                           )
-                      }}
-                    />
-                    <input
-                      className="input"
-                      aria-label={`参考图 ${i + 1} 备注`}
-                      placeholder="视角备注（选填）"
-                      maxLength={200}
-                      value={view.note ?? ''}
-                      onChange={(e) =>
-                        update(
-                          'views',
-                          draft.views.map((item, j) =>
-                            j === i ? { ...item, note: e.target.value } : item,
-                          ),
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="al-character-tools">
-                    <button
-                      type="button"
-                      className="btn"
-                      aria-label={`上移参考图 ${i + 1}`}
-                      disabled={i === 0}
-                      onClick={() => moveView(i, -1)}
-                    >
-                      ↑
-                    </button>
-                    <button
-                      type="button"
-                      className="btn"
-                      aria-label={`下移参考图 ${i + 1}`}
-                      disabled={i === draft.views.length - 1}
-                      onClick={() => moveView(i, 1)}
-                    >
-                      ↓
-                    </button>
-                    <button
-                      type="button"
-                      className="btn"
-                      aria-label={`移除参考图 ${i + 1}`}
-                      onClick={() =>
-                        update(
-                          'views',
-                          draft.views.filter((_, j) => i !== j),
-                        )
-                      }
-                    >
-                      移除
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ol>
-            <button
-              type="button"
-              className="btn"
-              disabled={draft.views.length >= 4}
-              onClick={() => setPick('views')}
-            >
-              添加参考图
-            </button>
-          </fieldset>
+                        }
+                      />
+                    </div>
+                    <div className="al-character-tools">
+                      <button
+                        type="button"
+                        className="btn"
+                        aria-label={`上移参考图 ${i + 1}`}
+                        disabled={i === 0}
+                        onClick={() => moveView(i, -1)}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        aria-label={`下移参考图 ${i + 1}`}
+                        disabled={i === draft.views.length - 1}
+                        onClick={() => moveView(i, 1)}
+                      >
+                        ↓
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        aria-label={`移除参考图 ${i + 1}`}
+                        onClick={() =>
+                          update(
+                            'views',
+                            draft.views.filter((_, j) => i !== j),
+                          )
+                        }
+                      >
+                        移除
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+              <button
+                type="button"
+                className="btn"
+                disabled={draft.views.length >= 4}
+                onClick={() => setPick('views')}
+              >
+                添加参考图
+              </button>
+            </fieldset>
+          )}
           <fieldset disabled={locked}>
             <legend>原始素材 · {draft.sources.length}/12</legend>
             <ol className="al-character-list">

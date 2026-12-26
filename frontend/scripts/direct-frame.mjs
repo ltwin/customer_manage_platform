@@ -1,13 +1,14 @@
 // CPU only. A design comes from one tool call. No database, API credentials or agent code here.
 import { readFileSync } from 'node:fs'
-import { pathToFileURL } from 'node:url'
 import { Matrix4, Object3D, PerspectiveCamera, Quaternion, Vector3 } from 'three'
 import { builtinModel } from '../src/creative-scene/models/catalog.ts'
 import { pose, posableOf, poseFromScene } from '../src/creative-scene/rig/pose.ts'
 import { editStart, storedRotations } from '../src/creative-scene/rig/poseEdit.ts'
 import { solvePoseOnScene } from '../src/creative-scene/pose/solvePose.ts'
 import { aspectOf, verticalFov, fullFrame } from '../src/creative-scene/cameraOptics.ts'
+import { localMatrix, localUnder, worldOf } from '../src/creative-scene/state/world.ts'
 import { newObjectID, newMarkerID } from '../src/creative-scene/ids.ts'
+import { buildStage, stagePeople } from './shoot-stage.mjs'
 import { venueGeometry } from './expo-geometry.mjs'
 
 function check(ok, why) {
@@ -209,9 +210,9 @@ function blade(add, sword, grip, axis) {
   return pivot
 }
 
-export function direct({ design: d, source, target }, bind) {
+export function direct({ design: d, source, target, performance }, bind) {
   const name = label(d.name)
-  const report = {}
+  const report = { warnings: [] }
   let objects = [],
     camera,
     operations = []
@@ -232,27 +233,33 @@ export function direct({ design: d, source, target }, bind) {
   }
   let points
   if (!source) {
-    check(['hall', 'glass', 'booth'].includes(d.place), '选择 hall / glass / booth')
-    objects = venueGeometry(d.place).objects.map((o) => ({ ...o, id: newObjectID() }))
-    check(['female', 'male'].includes(d.body?.model) && d.sword, '需要 body.model 和 sword')
-    const actor = add('model_instance', label(d.body.name), [0, 0, 0], {
-      model: { builtin: 'body_' + d.body.model + '@1' },
-    })
-    const f = figure(actor, d.body, d.sword, report)
-    points = f.points
-    const pivot = blade(add, d.sword, f.grip, f.axis)
-    if (bind) bind(actor, pivot, f.rig, d.sword)
+    if (['hall', 'glass', 'booth'].includes(d.place))
+      objects = venueGeometry(d.place).objects.map((o) => ({ ...o, id: newObjectID() }))
+    buildStage(add, d, report)
+    if (d.actors !== undefined) {
+      points = stagePeople(add, d, skeleton, report, performance)
+    } else {
+      check(
+        !['none', 'grip'].includes(d.limits?.props),
+        '本次实物条件不允许完整武器，请使用 actors 的空手或握柄方案',
+      )
+      check(['female', 'male'].includes(d.body?.model) && d.sword, '需要 body.model 和 sword')
+      const actor = add('model_instance', label(d.body.name), [0, 0, 0], {
+        model: { builtin: 'body_' + d.body.model + '@1' },
+      })
+      const f = figure(actor, d.body, d.sword, report)
+      points = f.points
+      const pivot = blade(add, d.sword, f.grip, f.axis)
+      if (bind) bind(actor, pivot, f.rig, d.sword, report)
+    }
     check(d.camera, '缺 camera')
   } else {
-    check(!d.body && !d.sword && !d.place, '派生只传新相机或灯光，保留原结构')
+    check(!d.body && !d.sword && !d.place && !d.actors && !d.blocks, '派生只传新相机或灯光，保留原结构')
     const marker =
       source.timeline.markers.find((m) => m.id === d.marker) ??
       (!d.marker && source.timeline.markers.length === 1 ? source.timeline.markers[0] : null)
     check(marker, '请用 marker 指定来源机位')
-    check(
-      !source.objects.some((o) => o.animation || (o.parent_id && ['camera', 'light'].includes(o.kind))),
-      '带动画或嵌套相机灯光请直接编辑原生场景',
-    )
+    check(!source.objects.some((o) => o.animation), '请先求值取景帧，再从该快照派生')
     // New scene documents already contain a floor at order zero. Copying
     // that object twice would collide and also cause coplanar surfaces.
     const floor = target?.objects.find((o) => o.primitive?.builtin === 'ground@1')
@@ -273,6 +280,23 @@ export function direct({ design: d, source, target }, bind) {
         order: i + 1,
         parent_id: original && floor && o.parent_id === original.id ? floor.id : o.parent_id,
       }))
+    // Preserve the world projection when removing a light/camera that
+    // parented a kept object. A sheared transform cannot be safely baked.
+    const retained = new Set(objects.map((o) => o.id))
+    const world = worldOf(source.objects)
+    for (const o of objects) {
+      if (!o.parent_id || retained.has(o.parent_id) || o.parent_id === floor?.id) continue
+      const m = world(o.id)
+      const transform = localUnder(new Matrix4(), m)
+      check(
+        transform && localMatrix(transform).elements.every((v, i) => Math.abs(v - m.elements[i]) < 1e-5),
+        '父级导致剪切，保留原场景并手动试灯',
+      )
+      o.parent_id = null
+      o.transform = transform
+      if (o.bone_links)
+        o.bone_links = o.bone_links.map((k) => (k.placement ? { ...k, placement: transform } : k))
+    }
     camera = objects.find((o) => o.id === marker.camera_object_id)
     check(d.light || d.camera, '请提供 light 或 camera')
   }
@@ -303,6 +327,8 @@ export function direct({ design: d, source, target }, bind) {
   if (d.light) {
     const { sky, ambient, ev, lamps } = d.light
     check(Array.isArray(lamps) && lamps.length <= 8, 'lamps 为面光数组')
+    if (d.limits?.lights !== undefined)
+      check(lamps.length <= number(d.limits.lights, 0, 8), '灯数超出可用设备，请精简布光')
     for (const { name, at, to, width, height, power, tint, roll } of lamps) {
       add(
         'light',
@@ -321,6 +347,17 @@ export function direct({ design: d, source, target }, bind) {
         aim(at, to, roll).quaternion.toArray(),
       )
     }
+    // A rough, per-aim-point guide for an agent that has not seen the
+    // pixels. Never clamp an artist's choice or present this as metering.
+    report.area_guide = lamps.map(({ name, at, to, power, width, height }) => {
+      const d2 = new Vector3().fromArray(at).distanceToSquared(new Vector3().fromArray(to))
+      const relative = (power * width * height * 2 ** number(ev, -10, 10)) / Math.max(0.0001, d2)
+      if (relative > 35)
+        report.warnings.push(
+          name + ' 瞄准点亮度估算偏高，请核对试灯图的高光与面部层次。可降低面光亮度或曝光。',
+        )
+      return { name, relative: Math.round(relative * 100) / 100 }
+    })
     operations.push(
       {
         op: 'set_environment',
@@ -346,7 +383,7 @@ export function direct({ design: d, source, target }, bind) {
   )
   return { operations, report: { ...report, marker, lights: d.light?.lamps.length ?? 0 } }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main) {
   try {
     process.stdout.write(JSON.stringify(direct(JSON.parse(readFileSync(0, 'utf8')))))
   } catch (e) {

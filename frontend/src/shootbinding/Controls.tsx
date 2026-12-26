@@ -56,7 +56,7 @@ import {
 const sideName = (side: HandSide) => names[hand(side)]
 
 export function Gauge({ values }: { values: Report[] }) {
-  const offset = values.find((r) => (r.palmGap ?? 0) > 0.035 && r.error < 0.003)
+  const offset = values.find((r) => (r.palmGap ?? 0) > 0.003 && r.error < 0.003)
   return (
     <>
       <div className="gr-reports" aria-label="接触距离">
@@ -70,7 +70,7 @@ export function Gauge({ values }: { values: Report[] }) {
             <i />
             {labelBone(v.bone)}{' '}
             <strong>
-              {v.error < 0.003 && (v.palmGap ?? 0) > 0.035 ? '保留偏移' : printDistance(v.error)}
+              {v.error < 0.003 && (v.palmGap ?? 0) > 0.003 ? '保留偏移' : printDistance(v.error)}
             </strong>
           </div>
         ))}

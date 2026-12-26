@@ -34,6 +34,7 @@ const (
 // Local reference transport is installed only by the isolated shootdemo
 // entry point, before any requests. The normal deployment uses signed URLs.
 var shootDemoReference func(context.Context, GenerationReferenceOpener, GenerationReference) (string, error)
+var shootDemoInlineModel func(string) bool
 
 // AICodeWithImages 是AiCodeWith异步生图协议：创建任务后轮询，取消接口不生效。
 // 实测结论见 .codestable/features/2026-10-09-image-generation/image-generation-design.md §1；
@@ -187,7 +188,7 @@ func (a *AICodeWithImages) requestBody(ctx context.Context, call GenerationCall)
 		if ref.Kind != GenerationImage {
 			continue
 		}
-		if shootDemoReference != nil && r.ModelKey == "gpt-image-2" {
+		if shootDemoReference != nil && shootDemoInlineModel != nil && shootDemoInlineModel(r.ModelKey) {
 			location, err := shootDemoReference(ctx, call.References, ref)
 			if err != nil {
 				return nil, fmt.Errorf("reference %d: %w", i, err)

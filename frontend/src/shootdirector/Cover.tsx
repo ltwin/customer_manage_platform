@@ -1,10 +1,10 @@
-import { useContext, useState } from 'react'
+import { ModeImage } from '../shootdemo/ShotModes.tsx'
+import { useShotMode } from '../shootdemo/useShotMode.ts'
+import { useContext } from 'react'
 import { Tools } from './studioTools.ts'
 import { Plus, Pencil, ClipboardList } from 'lucide-react'
 import type { SceneDocument } from '../creative-scene/api.ts'
 import { type Plan, atMarker } from '../shootdemo/data.ts'
-import { Adopted } from '../shootdemo/Sequence.tsx'
-import { Preview } from '../shootdemo/Preview.tsx'
 
 export function Cover({
   plan,
@@ -21,19 +21,15 @@ export function Cover({
 }) {
   const tools = useContext(Tools)
   const shot = plan.shots[0]
-  const [mode, show] = useState(
-    shot.still ? 'still' : tools && scene?.scene.render.mode !== 'lit' ? 'clay' : 'lit',
-  )
+  const [mode, show] = useShotMode(shot)
   const lens = scene && atMarker(scene, shot.marker)?.camera.camera
   return (
     <div className="v8-scroll sp-page">
       <article className="sp-paper v10-cover">
         <section>
           <div className="v10-cover-photo">
-            {shot.still && (mode === 'still' || !shot.marker) ? (
-              <Adopted shot={shot} />
-            ) : shot.marker ? (
-              <Preview doc={scene} id={shot.marker} lit={mode !== 'clay'} />
+            {shot.still || shot.marker ? (
+              <ModeImage shot={shot} scene={scene} mode={mode} />
             ) : (
               <button onClick={edit}>选择分镜来源</button>
             )}
@@ -74,7 +70,7 @@ export function Cover({
                 documentID={scene?.id}
                 revision={scene?.revision}
                 markerID={shot.marker}
-                image={mode === 'still' || !shot.marker ? shot.still : undefined}
+                image={shot[mode] || undefined}
                 lit={mode === 'lit'}
               />
             )}
@@ -89,7 +85,9 @@ export function Cover({
             ['动作口令', shot.cue],
             ['机位与构图', shot.framing],
             ['光位与曝光', shot.light],
-            ['现场准备', shot.need],
+            ['现场实物', shot.practical],
+            ['合成目标', shot.method.includes('合成') ? shot.composite : undefined],
+            ['另拍素材', shot.need],
           ].map(
             ([name, body]) =>
               body && (

@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
-import { Box, ChevronsDownUp, ChevronsLeft, ChevronsUpDown, ChevronDown, ChevronLeft, ChevronRight, Circle, Eye, EyeOff, Globe, Pause, Play, Repeat, SkipBack, SkipForward, Trash2, TriangleAlert, PersonStanding, Video, X } from 'lucide-react'
+import { Bookmark, Box, ChevronsDownUp, ChevronsLeft, ChevronsUpDown, ChevronDown, ChevronLeft, ChevronRight, Circle, Eye, EyeOff, Globe, Pause, Play, Repeat, SkipBack, SkipForward, Trash2, TriangleAlert, PersonStanding, Video, X } from 'lucide-react'
 import { DarkroomSelect, hasOpenDarkroomSelect } from '../components/DarkroomSelect.tsx'
 import { OverflowMenu } from '../components/OverflowMenu.tsx'
 import { ContextMenu, type MenuItem } from '../panels/ContextMenu.tsx'
 import type { KeyInterp, Marker, Scene, SceneObject, SceneOperation } from '../api.ts'
 import { resolveActiveMarkerID, type DopeFocusTarget, type DopeMode, type PendingDraftGroup, type PropertiesTab, type StashedDrafts } from '../state/sceneStore.ts'
 import { SCENE_TARGET, sceneChannelUnit } from './channels.ts'
-import { adaptiveTicks, adjacentKeyFrame, adjacentShot, blocksTimelineShortcut, buildDopeTree, channelKey, deleteSelectedKeys, duplicateKeys, duplicatePreview, effectiveRange, gestureZoomFactor, groupMarkersByFrame, hitTestMarquee, keyID, MAX_TIMELINE_FRAME, moveKeys, setKeyInterp, zoomAroundFrame, type DopeChannelRow, type DopeGroupNode } from './dopeSheet.ts'
+import { relationPath, adaptiveTicks, adjacentKeyFrame, adjacentShot, blocksTimelineShortcut, buildDopeTree, channelKey, deleteSelectedKeys, duplicateKeys, duplicatePreview, effectiveRange, gestureZoomFactor, groupMarkersByFrame, hitTestMarquee, keyID, MAX_TIMELINE_FRAME, moveKeys, setKeyInterp, zoomAroundFrame, type DopeChannelRow, type DopeGroupNode } from './dopeSheet.ts'
 import type { PathValues } from './evaluate.ts'
+import type { EditScope } from '../rig/editScope.ts'
 import { shotTitle } from './keys.ts'
 
 type Range = { start: number; end: number }
@@ -25,7 +26,7 @@ type Lane = {
 type Menu = Point & (
   | { kind: 'shot' | 'rename' | 'bind'; marker: Marker }
   | { kind: 'shotGroup'; frame: number }
-  | { kind: 'keys' | 'interp'; ids: string[]; channel?: DopeChannelRow }
+  | { kind: 'keys' | 'interp'; ids: string[]; channel?: DopeChannelRow; keyFrame?: number }
   | { kind: 'range' | 'zoom' }
 )
 type KeyMove = { kind: 'move' | 'duplicate'; ids: readonly string[]; origin: number; delta: number; pointer: boolean }
@@ -33,6 +34,21 @@ type LanePress =
   | { kind: 'key'; ids: readonly string[]; clickIDs?: readonly string[]; x: number; origin: number }
   | { kind: 'box'; from: Point; mode: 'replace' | 'add' | 'subtract' }
 type Marquee = { x0: number; y0: number; x1: number; y1: number }
+
+function relationLabel(link?: NonNullable<SceneObject['bone_links']>[number]) {
+  if (!link) return ''
+  if (link.mode === 'free') return '松开'
+  if (link.mode === 'fixed') return '固定 · IK'
+  const bone = link.driver?.bone
+  const label = bone === 'rightHand' ? '右手' : bone === 'leftHand' ? '左手' : (bone ?? '')
+  return label + (link.mode === 'parent' ? ' · 跟随' : ' · 主握')
+}
+
+const scopeHint: Record<EditScope, string> = {
+  shot: '从本帧自动记录，保护前后分镜。物件父级、模型、删除等结构变更影响整个场景。',
+  interval: '从本帧自动记录到下一枚对应关系或动画键，可跨镜。',
+  scene: '常规时间轴。无动画的属性修改场景基础值，关系按帧生效。',
+}
 
 const rowHeight = 24
 const dragSlop = 3
@@ -169,8 +185,8 @@ export function PlaybackButton({ playing, onToggle, disabled }: { playing: boole
 
 export function TimelinePanel({
   scene, cameras, selectedObjectIDs, propertiesTab, frame, activeMarkerID = null, playing, loop, followShotCamera, dopeMode,
-  autoKey, readOnly, unkeyed, stashedDrafts, pendingDrafts = [], mutedChannels, mac,
-  onFrame, onShot, onInsertKey, insertKeyReason, onTogglePlay, onStopPlay, onLoopChange, onFollowShotCameraChange,
+  scope,changeScope,autoKey, readOnly, unkeyed, stashedDrafts, pendingDrafts = [], mutedChannels, mac,
+  onFrame, onShot, collect, onInsertKey, insertKeyReason, onTogglePlay, onStopPlay, onLoopChange, onFollowShotCameraChange,
   onDopeModeChange, onAutoKey, onRangeChange, onAdd, onRemove, onMove, onRename, onBind, onToggleMute,
   onClearChannel, onKeyOps, onNotify, onGlobalEscape,
   highlightedObjects, highlightedUnits, focusTarget,
@@ -186,6 +202,8 @@ export function TimelinePanel({
   loop: boolean
   followShotCamera: boolean
   dopeMode: DopeMode
+  scope?: EditScope
+  changeScope?: (scope: EditScope) => void
   autoKey: boolean
   readOnly: boolean
   unkeyed: PathValues
@@ -195,6 +213,7 @@ export function TimelinePanel({
   mac: boolean
   onFrame: (frame: number) => void
   onShot: (shot: Marker) => void
+  collect?: { blocked?: string; open: (marker: Marker) => void }
   onInsertKey?: () => void
   insertKeyReason?: string
   onTogglePlay: () => void
@@ -247,7 +266,7 @@ export function TimelinePanel({
   const autoFitted = useRef(false)
   const userZoomed = useRef(false)
   const pendingScroll = useRef<number | null>(null)
-  const [selectedOnly, setSelectedOnly] = useState(false)
+  const [selectedOnly, setSelectedOnly] = useState(!!scope)
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set())
@@ -379,6 +398,7 @@ export function TimelinePanel({
   const lastContent = useMemo(() => {
     let last = 0
     for (const marker of markers) last = Math.max(last, marker.frame)
+    for (const o of scene.objects) last = Math.max(last, o.bone_links?.at(-1)?.frame ?? 0)
     for (const animation of [scene.animation, ...scene.objects.map((object) => object.animation)]) {
       for (const channel of Object.values(animation ?? {})) {
         for (const key of channel.keys) last = Math.max(last, key.frame)
@@ -434,10 +454,12 @@ export function TimelinePanel({
 
   const lastFrame = useRef<number | null>(null)
   useLayoutEffect(() => {
-    if (!size.width || lastFrame.current === frame) return
-    lastFrame.current = frame
+    // Auto-fit may have scheduled a new scale during this same layout pass.
+    // Wait for its DOM width before marking the opening shot as revealed.
+    if (!size.width || lastFrame.current === frame || pxPerFrameRef.current !== pxPerFrame) return
     const viewport = lanes.current
-    if (!viewport) return
+    if (!viewport || !viewport.clientWidth) return
+    lastFrame.current = frame
     const x = frame * pxPerFrame
     if (x < viewport.scrollLeft || x > viewport.scrollLeft + viewport.clientWidth - 24) {
       viewport.scrollLeft = Math.max(0, x - viewport.clientWidth / 2)
@@ -503,7 +525,8 @@ export function TimelinePanel({
     track.current?.focus({ preventScroll: true })
   }, [])
   useEffect(() => {
-    if (menu?.kind === 'shotGroup' && !markers.some((m) => m.frame === menu.frame)) {
+    if ((menu?.kind === 'shotGroup' && !markers.some((m) => m.frame === menu.frame)) ||
+        (menu?.kind === 'shot' && !markers.some((m) => m.id === menu.marker.id))) {
       closeMenu()
     }
   }, [menu, markers, closeMenu])
@@ -683,12 +706,23 @@ export function TimelinePanel({
       const rect = track.current?.getBoundingClientRect()
       if (rect) zoom(rect.left + rect.width / 2, e.currentTarget.valueAsNumber / pxPerFrame)
     }} />
+  const collectReason = (marker: Marker) => {
+    if (!cameras.some((c) => c.id === marker.camera_object_id)) return '请先为此分镜绑定摄像机'
+    if (pendingDrafts.some((d) => d.frame === marker.frame)) return '请先记录第 ' + marker.frame + ' 帧的修改'
+    return collect?.blocked
+  }
+  const collectItem = (marker: Marker): MenuItem[] => {
+    if (!collect) return []
+    const hint = collectReason(marker)
+    return [{ label: '收藏分镜', disabled: !!hint, hint, run: () => collect.open(marker) }]
+  }
   const overflow: MenuItem[] = [
     ...(!shotInline ? [
       { label: '跳首帧', run: () => onFrame(range.start) },
       { label: '上一关键帧', disabled: prevKey === null, run: () => prevKey !== null && onFrame(prevKey) },
       { label: '下一关键帧', disabled: nextKey === null, run: () => nextKey !== null && onFrame(nextKey) },
       'separator' as const,
+      ...(current ? collectItem(current) : []),
       { label: '删除分镜', disabled: readOnly || !current, run: () => { if (current) onRemove(current.id); track.current?.focus() } },
       { label: '重命名分镜', disabled: readOnly || !current, run: () => current && openShotMenu('rename')(current, barAnchor()) },
       { label: '分镜摄像机', disabled: readOnly || !current, run: () => current && openShotMenu('bind')(current, barAnchor()) },
@@ -704,9 +738,11 @@ export function TimelinePanel({
 
   const menuItems = (): MenuItem[] => {
     if (menu?.kind === 'shot') {
-      const { marker } = menu
+      const marker = markers.find((m) => m.id === menu.marker.id)
+      if (!marker) return []
       return [
         { label: '跳转到此分镜', run: () => onShot(marker) },
+        ...collectItem(marker),
         { label: '重命名分镜', disabled: readOnly, run: () => openShotMenu('rename')(marker, menu) },
         { label: '换绑摄像机', disabled: readOnly, run: () => openShotMenu('bind')(marker, menu) },
         'separator',
@@ -715,6 +751,15 @@ export function TimelinePanel({
     }
     if (menu?.kind !== 'keys') return []
     const { ids, channel } = menu
+    if (channel?.path === relationPath && menu.keyFrame !== undefined) {
+      const clicked = menu.keyFrame
+      const affected = ids.length === 1 ? '关系键' : '选中的 ' + ids.length + ' 枚键'
+      return [
+        { label: '跳转到关系键 · 第 ' + clicked + ' 帧', run: () => onFrame(clicked) },
+        { label: '复制' + affected, shortcut: 'Shift+D', disabled: readOnly, run: () => startMove('duplicate', ids) },
+        { label: '删除' + affected, shortcut: 'X', disabled: readOnly, run: () => removeKeys(ids) },
+      ]
+    }
     return [
       ...interpOptions.map(([interp, label]) => ({ label, disabled: readOnly, run: () => applyInterp(ids, interp) })),
       'separator',
@@ -725,6 +770,12 @@ export function TimelinePanel({
   }
 
   const paintLane = (row: Lane) => {
+    const relationKeys = row.channel?.path === relationPath
+      ? scene.objects.find((o) => o.id === row.channel?.targetId)?.bone_links
+      : undefined
+    const links = relationKeys && new Map(relationKeys.map((key, i) => [
+      key.frame, { label: relationLabel(key), end: relationKeys[i + 1]?.frame ?? Infinity },
+    ]))
     const shown = [...row.byFrame].filter(([f]) => isVisible(f))
     const rowGhosts = new Map<number, { interp: KeyInterp; overwrite: 'none' | 'source' | 'unselected' }>()
     if (preview?.delta) {
@@ -750,9 +801,14 @@ export function TimelinePanel({
           const ids = keys.map((key) => key.id)
           const interp = row.channel ? keys[0].interp : 'linear'
           const on = ids.every((id) => selectedKeys.has(id))
+          const link = links?.get(f)
+          const bindingText = link?.label
+          const showBinding = link && (link.end - f) * pxPerFrame > 86
           return (
             <span key={f} role="option" aria-selected={on} aria-label={`${row.label}，第 ${f} 帧`}
-              className={`cc-dope-key is-${interp}${on ? ' is-selected' : ''}`} title={`第 ${f} 帧 · ${row.label}`}
+              className={`cc-dope-key is-${interp}${on ? ' is-selected' : ''}`} title={`第 ${f} 帧 · ${row.label}${bindingText ? ' · ' + bindingText : ''}`}
+              data-relation-label={showBinding ? bindingText : undefined}
+              onDoubleClick={() => { if (link) onFrame(f) }}
               data-key-id={row.channel ? ids[0] : undefined} data-at-start={f === 0} data-interp={interp} data-selected={on} style={{ left: f * pxPerFrame }}
               onPointerDown={(e) => {
                 if (e.button !== 0 || (keyMove && !keyMove.pointer)) return
@@ -771,7 +827,7 @@ export function TimelinePanel({
                 e.preventDefault()
                 e.stopPropagation()
                 const targets = on ? selected : [...choose(ids, 'replace')]
-                setMenu({ kind: 'keys', ids: targets, channel: row.channel, x: e.clientX, y: e.clientY })
+                setMenu({ kind: 'keys', ids: targets, channel: row.channel, keyFrame: f, x: e.clientX, y: e.clientY })
               }}
             />
           )
@@ -791,11 +847,22 @@ export function TimelinePanel({
           <button type="button" className="btn" aria-pressed={summary} onClick={() => onDopeModeChange('summary')}>汇总</button>
           <button type="button" className="btn" aria-pressed={!summary} onClick={() => onDopeModeChange('dopesheet')}>摄影表</button>
         </div>
-        <label className="cc-scene-timeline-auto" data-active={autoKey || undefined} title="自动关键帧（改值自动打帧）">
+        {scope && (
+          <div className="cc-shot-scope">
+            <DarkroomSelect size="sm" ariaLabel="编辑范围" value={scope} disabled={readOnly || playing}
+              options={[{ value: 'shot', label: '当前分镜' }, { value: 'interval', label: '当前区间' }, { value: 'scene', label: '场景常规' }]}
+              title={scopeHint[scope]}
+              onChange={(value) => {
+                if (value === 'shot' || value === 'interval' || value === 'scene') changeScope?.(value)
+              }} />
+          </div>
+        )}
+        {scope && scope !== 'scene' ? <span className="cc-shot-keys" title="修改可动画属性时自动保存关键帧">自动记录</span>
+          : <label className="cc-scene-timeline-auto" data-active={autoKey || undefined} title="自动关键帧（改值自动打帧）">
           <input type="checkbox" checked={autoKey} onChange={(e) => onAutoKey(e.target.checked)} />
           <span className="cc-dope-rec-dot" aria-hidden="true" />
           <span>自动关键帧</span>
-        </label>
+        </label>}
         {onInsertKey && (
           <button
             type="button"
@@ -929,8 +996,8 @@ export function TimelinePanel({
                       <>
                         <Circle size={8} aria-hidden="true" />
                         <span title={row.label}>{row.label}</span>
-                        {iconButton(`静音 ${row.label}`, muted ? <EyeOff size={13} /> : <Eye size={13} />, () => onToggleMute(channel.key), false, muted)}
-                        {iconButton(`清除 ${row.label} 动画`, <Trash2 size={12} />, () => onClearChannel(channel.targetId, channel.path), readOnly || !channel.keys.length)}
+                        {channel.path===relationPath?<small title="双击跳转 · 右键编辑关系键">{row.keys.length} 枚</small>:<>{iconButton(`静音 ${row.label}`, muted ? <EyeOff size={13} /> : <Eye size={13} />, () => onToggleMute(channel.key), false, muted)}
+                        {iconButton(`清除 ${row.label} 动画`, <Trash2 size={12} />, () => onClearChannel(channel.targetId, channel.path), readOnly || !channel.keys.length)}</>}
                       </>
                     ) : row.kind === 'summary' ? (
                       <><span>汇总</span><small>{row.keys.length} 枚</small></>
@@ -979,7 +1046,8 @@ export function TimelinePanel({
                       <button key={m.id} type="button" className="cc-scene-timeline-shot" style={{ left: f * pxPerFrame }}
                         data-shot-id={m.id} data-at-start={f === 0} data-unbound={!camera}
                         aria-pressed={resolvedMarkerID === m.id}
-                        title={`${title} · 第 ${f} 帧 · ${camera ? (camera.name || '摄像机') : '机位已删，需换绑'}`}
+                        aria-haspopup="menu"
+                        title={`${title} · 第 ${f} 帧 · ${camera ? (camera.name || '摄像机') : '机位已删，需换绑'}${collect ? ' · 右键收藏或编辑' : ''} · 拖动只移动取景标记`}
                         aria-description={camera?.name || (camera ? '已绑定摄像机' : '机位已删，需换绑')}
                         onClick={(e) => { if (e.detail === 0) onShot(m) }}
                         onPointerDown={(e) => {
@@ -1009,8 +1077,9 @@ export function TimelinePanel({
                         onPointerCancel={() => { shotPress.current = null; setShotDrag(null) }}
                         onContextMenu={(e) => {
                           e.preventDefault()
+                          e.stopPropagation()
                           setMenu({ kind: 'shot', marker: m, x: e.clientX, y: e.clientY })
-                        }}>{title}</button>
+                        }}>{shotDrag?.id===m.id ? `只移动标记 · ${f} 帧` : title}</button>
                     )
                   }
                   const first = group.markers[0]
@@ -1027,6 +1096,11 @@ export function TimelinePanel({
                       aria-pressed={activeInGroup} aria-expanded={openHere} aria-haspopup="dialog"
                       title={`第 ${group.frame} 帧 · ${count} 个分镜：${group.markers.map((m) => shotTitle(markers, m.id)).join('、')}`}
                       onPointerDown={(e) => { if (e.button === 0) e.stopPropagation() }}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        setMenu({ kind: 'shotGroup', frame: group.frame, x: e.clientX, y: e.clientY })
+                      }}
                       onClick={(e) => {
                         e.stopPropagation()
                         const rect = e.currentTarget.getBoundingClientRect()
@@ -1187,7 +1261,13 @@ export function TimelinePanel({
                     const cam = cameras.find((c) => c.id === m.camera_object_id)
                     const active = resolvedMarkerID === m.id
                     return (
-                      <div key={m.id} className="cc-shot-group-row" data-shot-id={m.id} data-active={active || undefined} data-broken={!cam || undefined}>
+                      <div key={m.id} className="cc-shot-group-row" data-shot-id={m.id} data-active={active || undefined} data-broken={!cam || undefined}
+                        onContextMenu={(e) => {
+                          if ((e.target as HTMLElement).closest('input')) return
+                          e.preventDefault()
+                          e.stopPropagation()
+                          setMenu({ kind: 'shot', marker: m, x: e.clientX, y: e.clientY })
+                        }}>
                         <div className="cc-shot-group-top">
                           <button type="button" className="btn cc-shot-group-select" aria-current={active || undefined} onClick={() => onShot(m)}>
                             <span>{title}</span>
@@ -1195,6 +1275,11 @@ export function TimelinePanel({
                               {cam ? (cam.name || '摄像机') : '机位已删'}
                             </small>
                           </button>
+                          {collect && (
+                            <button type="button" className="btn cc-dope-icon" aria-label={`收藏分镜 ${title}`}
+                              disabled={!!collectReason(m)} title={collectReason(m) ?? '收藏分镜'}
+                              onClick={() => { closeMenu(); collect.open(m) }}><Bookmark size={13} /></button>
+                          )}
                           {iconButton(`删除 ${title}`, <Trash2 size={12} />, () => onRemove(m.id), readOnly)}
                         </div>
                         <div className="cc-shot-group-controls">

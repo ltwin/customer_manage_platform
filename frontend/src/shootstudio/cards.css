@@ -1,0 +1,337 @@
+.cc-workspace .ss-card-overlay .cc-editor-dialog {
+  width: min(750px, calc(100vw - 24px));
+  max-height: min(880px, 94dvh);
+}
+.ss-card-overlay .cc-dialog-body {
+  padding: 8px 20px 0;
+}
+.ss-card-overlay .sr-character-scroll {
+  gap: 16px;
+  padding-bottom: 15px;
+}
+.ss-card-overlay .ss-identity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  border: none;
+  padding: 0;
+  min-width: 0;
+  margin: 0;
+}
+.ss-card-overlay label {
+  font-size: 13px;
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--sub);
+}
+.ss-card-overlay .ss-identity label:nth-child(3) {
+  grid-column: 1/-1;
+}
+.ss-card-overlay :is(input.input, textarea.input, select.input) {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  line-height: 1.6;
+  color: var(--ink-strong);
+}
+.ss-card-overlay textarea.input {
+  resize: vertical;
+  min-height: 68px;
+}
+.ss-card-overlay .ss-line,
+.ss-existing,
+.ss-card-body .inline-actions,
+.ss-card-overlay .ss-check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.ss-card-overlay .ss-line {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.ss-card-overlay .ss-line h3 {
+  margin: 0;
+}
+.ss-card-overlay .ss-check {
+  cursor: pointer;
+  font-size: 13px;
+  color: inherit;
+}
+.ss-card-overlay .ss-check input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--strong);
+}
+.ss-card-overlay .ss-role-footer {
+  position: relative;
+  flex-shrink: 0;
+  padding: 14px 1px 16px;
+  border-top: 1px solid var(--rim, var(--border));
+}
+.ss-role-footer :is(p, small) {
+  margin: 0 0 10px;
+}
+.ss-role-footer .btn-primary {
+  min-height: 37px;
+  font-size: 13px;
+  padding-inline: 16px;
+}
+.ss-role-footer .inline-actions {
+  flex-wrap: wrap;
+}
+.ss-existing {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr) auto;
+  gap: 18px;
+  padding: 15px 0 0;
+}
+.ss-existing .al-character-image,
+.ss-existing img {
+  width: 78px;
+  height: 104px;
+  object-fit: contain;
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--hover);
+}
+.ss-existing .inline-actions {
+  gap: 1px;
+  margin-top: 5px;
+}
+.ss-existing .inline-actions button {
+  background: transparent;
+  border-color: transparent;
+  padding-inline: 4px;
+  color: var(--sub);
+}
+.ss-existing .inline-actions button:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+.ss-card-overlay .ss-facts {
+  margin-top: 6px;
+  padding: 10px 12px;
+  background: var(--hover);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.ss-card-overlay summary,
+.ss-study summary {
+  cursor: pointer;
+  color: var(--sub);
+  font-size: 12px;
+}
+.ss-card-overlay details[open] > summary {
+  margin-bottom: 10px;
+}
+.ss-card-overlay .al-style-editor {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+  padding: 0 1px;
+}
+.ss-card-overlay .al-style-editor legend {
+  font-weight: 550;
+  margin-bottom: 10px;
+}
+.ss-card-overlay .al-style-film {
+  grid-template-columns: repeat(auto-fill, minmax(115px, 1fr));
+}
+.ss-card-overlay .al-style-film .al-character-image {
+  height: 128px;
+}
+.ss-card-overlay .al-style-film .al-style-add {
+  min-height: 108px;
+}
+.ss-card-overlay .al-style-editor .al-style-current {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.5fr;
+  align-items: end;
+  gap: 9px;
+}
+.ss-card-overlay .al-style-current .al-style-row {
+  grid-column: 1/-1;
+  justify-content: flex-start;
+}
+.ss-card-overlay .al-style-row button {
+  font-size: 12px;
+}
+.ss-card-overlay .al-style-angles {
+  justify-content: flex-start;
+}
+.ss-card-overlay .al-style-film .al-character-image img {
+  object-fit: contain;
+}
+.ss-card-overlay .al-style-editor input[type='file'] {
+  display: none;
+}
+.ss-study .ss-beat {
+  color: var(--ink-strong);
+  font-size: 14px;
+  line-height: 1.75;
+}
+.ss-study details {
+  margin: 10px 0;
+}
+.ss-study .sr-tools {
+  justify-content: flex-start;
+}
+.ss-study .sr-tools button.sr-accent {
+  margin-left: 0;
+  padding: 8px 14px;
+}
+@media (max-width: 600px) {
+  .ss-card-overlay .al-style-editor .al-style-current {
+    grid-template-columns: 1fr 1fr;
+  }
+  .ss-card-overlay .al-style-current input {
+    grid-column: 1/-1;
+  }
+  .ss-card-overlay .ss-identity {
+    gap: 9px;
+  }
+  .ss-card-overlay .cc-dialog-body {
+    padding-inline: 12px;
+  }
+  .ss-existing {
+    grid-template-columns: 55px minmax(0, 1fr);
+    gap: 9px;
+  }
+  .ss-existing .al-character-image,
+  .ss-existing img {
+    width: 55px;
+    height: 76px;
+  }
+  .ss-existing > button {
+    grid-column: 2;
+  }
+  .ss-card-overlay .inline-actions {
+    flex-wrap: wrap;
+  }
+}
+
+.cc-workspace .ss-card-overlay .dialog.cc-editor-dialog {
+  width: min(724px, calc(100vw - 24px));
+  max-width: none;
+}
+.ss-card-overlay .al-styles button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ss-card-overlay .al-style-editor .al-style-current > input.input {
+  grid-column: auto;
+}
+.ss-card-overlay .al-style-editor .al-style-current .input {
+  height: 38px;
+}
+.ss-card-overlay .al-style-editor .al-style-current .al-style-row {
+  justify-content: flex-end;
+}
+.ss-card-overlay .al-style-editor .al-style-film button[aria-pressed='true'],
+.ss-card-overlay .al-style-editor .al-styles button[aria-pressed='true'] {
+  border-color: var(--shoot-ink, #287a68);
+  background: color-mix(in srgb, #2a9479 10%, transparent);
+}
+.ss-card-overlay .al-style-editor .al-styles button small {
+  display: inline;
+}
+.cc-workspace .ss-card-overlay .ss-role-footer .btn.btn-primary {
+  background: #166553;
+  color: #fff;
+}
+@media (max-width: 600px) {
+  .ss-card-overlay .al-style-editor .al-style-current > input.input {
+    grid-column: 1/-1;
+  }
+}
+.cc-agent-panel .ss-study .sr-tools button:only-child {
+  flex: 0 0 auto;
+  min-width: max-content;
+  padding: 7px 12px;
+  margin: 0;
+}
+.ss-role-footer .ss-choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.ss-role-footer .ss-choice select {
+  flex: 1;
+}
+.ss-character-sample {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 9px;
+  border-radius: 8px;
+  background: var(--hover);
+}
+.ss-character-sample > div {
+  display: grid;
+  gap: 3px;
+  flex: 1;
+}
+.ss-character-sample img {
+  width: 48px;
+  height: 72px;
+  object-fit: contain;
+}
+.ss-character-sample p,
+.ss-character-sample small {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ss-character-sample small {
+  color: var(--sub);
+}
+
+.ss-card-overlay .ss-identity .al-appearance-notes {
+  grid-column: 1/-1;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.ss-card-overlay .ss-identity .al-appearance-notes :is(b, small) {
+  font-size: 12px;
+  color: var(--sub);
+}
+.ss-card-overlay .ss-identity .al-appearance-notes button {
+  text-align: left;
+  display: flex;
+  gap: 8px;
+  line-height: 1.6;
+  background: var(--hover);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--ink-strong);
+  border: 1px solid transparent;
+  font-size: 12px;
+}
+.ss-card-overlay .ss-identity .al-appearance-notes button:enabled {
+  cursor: pointer;
+}
+.ss-card-overlay .ss-identity .al-appearance-notes button:hover {
+  border-color: var(--border);
+}
+.ss-card-overlay .ss-identity .al-appearance-notes button:disabled {
+  opacity: 0.65;
+}
+.ss-card-overlay .ss-identity .al-appearance-notes button span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ss-card-overlay .ss-identity .al-appearance-notes button svg {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.ss-card-overlay .ss-identity .ss-excerpts {
+  grid-column: 1/-1;
+}

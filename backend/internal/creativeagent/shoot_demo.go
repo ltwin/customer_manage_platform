@@ -29,6 +29,14 @@ func (shootDoc) NodeTypeKey() string { return shootKey }
 func (shootDoc) Creatable() bool     { return true }
 
 type shootShot struct {
+	Clay string `json:"clay,omitempty"`
+	Lit  string `json:"lit,omitempty"`
+	// Facts are fixed when the source changes. Human directions stay separate.
+	Facts     json.RawMessage `json:"facts,omitempty"`
+	Reshoot   string          `json:"reshoot,omitempty"`
+	Practical string          `json:"practical,omitempty"`
+	Composite string          `json:"composite,omitempty"`
+
 	Still     string `json:"still,omitempty"`
 	Guide     string `json:"guide,omitempty"`
 	Anchor    string `json:"anchor,omitempty"`
@@ -138,6 +146,23 @@ func (d shootDoc) Apply(ctx context.Context, tx store.TxAccountScope, c creative
 	if err != nil {
 		return snap, ch, err
 	}
+	snap.Refs = shootPictures(p)
+	held := make(map[string]bool, len(c.Refs))
+	for _, id := range c.Refs {
+		held[id] = true
+	}
+	for _, id := range snap.Refs {
+		if held[id] {
+			continue
+		}
+		image, e := creativecontent.RequireUsable(ctx, tx, id, "display")
+		if e != nil {
+			return snap, ch, e
+		}
+		if image.Kind != "image" {
+			return snap, ch, creativeops.Explain(creativeops.ErrValidation, "分镜及参考图必须为图片")
+		}
+	}
 	before := map[string]shootShot{}
 	for _, s := range original.Shots {
 		before[s.ID] = s
@@ -147,15 +172,6 @@ func (d shootDoc) Apply(ctx context.Context, tx store.TxAccountScope, c creative
 	// scene must not block later edits to the rest of the document.
 	for _, s := range p.Shots {
 		old := before[s.ID]
-		if s.Still != "" && s.Still != old.Still {
-			image, err := creativecontent.RequireUsable(ctx, tx, s.Still, "display")
-			if err != nil {
-				return snap, ch, err
-			}
-			if image.Kind != "image" {
-				return snap, ch, creativeops.Explain(creativeops.ErrValidation, "采用图必须为图片")
-			}
-		}
 		if s.Scene == "" || s.Scene == old.Scene && s.Marker == old.Marker && s.Adopted == old.Adopted {
 			continue
 		}
@@ -170,6 +186,45 @@ func (d shootDoc) Apply(ctx context.Context, tx store.TxAccountScope, c creative
 			return snap, ch, creativeops.Explain(creativeops.ErrValidation, "来源分镜不存在，请重新选取")
 		}
 	}
+	return snap, ch, nil
+}
+
+// Only the six bundled contact sheet tiles are local placeholders. Every
+// real picture in a saved plan must survive deletion of its canvas node.
+func shootPictures(p shootPlan) []string {
+	seen := map[string]bool{}
+	var refs []string
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			refs = append(refs, id)
+		}
+	}
+	for _, s := range p.Shots {
+		add(s.Still)
+		add(s.Clay)
+		add(s.Lit)
+	}
+	if p.Board != nil {
+		for _, ref := range p.Board.Refs {
+			switch ref.Source {
+			case "tide:0", "tide:1", "tide:2", "tide:3", "tide:4", "tide:5":
+				continue
+			}
+			add(ref.Source)
+		}
+	}
+	return refs
+}
+
+func (d shootDoc) RestoreUnits(ctx context.Context, tx store.TxAccountScope, old, cur creativedocument.Current, retain creativedocument.Retain, units []string) (creativedocument.Snapshot, creativedocument.Changes, error) {
+	snap, ch, err := d.Type.RestoreUnits(ctx, tx, old, cur, retain, units)
+	if err != nil {
+		return snap, ch, err
+	}
+	// Restore the exact historical holders. A legacy unregistered ID must
+	// pass ordinary validation on re-adoption before it can acquire rights.
+	snap.Refs = old.Refs
 	return snap, ch, nil
 }
 
@@ -211,7 +266,7 @@ func (shootDoc) Summary(_ context.Context, _ store.ReadTxAccountScope, c creativ
 	}
 	accepted := 0
 	for _, s := range p.Shots {
-		if s.Adopted != "" {
+		if s.Adopted != "" || s.Still != "" {
 			accepted++
 		}
 	}
@@ -254,7 +309,7 @@ func (t *shootTool) Info(context.Context) (*schema.ToolInfo, error) {
 	if t.write {
 		name, desc = "write_plan", "局部更新创作者的拍摄策划。先 read_plan。一次提交只改显式字段，受保护镜头不可写。修改 3D 必须另用场景工具。"
 		fields["based_on_revision"] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: "read_plan 返回的 revision"}
-		fields["patch_json"] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: `JSON 对象字符串。可选字符串 story, character, place, limits, prep；shots 是修改数组，每项用 id 指已有镜头或省略 id 新建，可写字符串 name, cue, light, framing, method, need, time, scene 和 marker。新建必须有 name。仅新建且受托正式收录时，传字符串 adopted 固定来源场景修订号，必须同时提供 scene, marker。仅此时可附可用已选图片修订 still。scene 与 marker 同时提供。镜头示例 {"shots":[{"id":"已有ID","cue":"灯提到肩头"}]}。省略项保留。`}
+		fields["patch_json"] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: `JSON 对象字符串。可选字符串 story, character, place, limits, prep；shots 是修改数组，每项用 id 指已有镜头或省略 id 新建，可写字符串 name, cue, light, framing, method, need, practical（实物）, composite（合成目标）, time, scene 和 marker。新建必须有 name。仅新建且受托正式收录时，传字符串 adopted 固定来源场景修订号，必须同时提供 scene, marker。仅此时可附可用已选图片修订 still。scene 与 marker 同时提供。镜头示例 {"shots":[{"id":"已有ID","cue":"灯提到肩头"}]}。省略项保留。`}
 	}
 	return &schema.ToolInfo{Name: name, Desc: desc, ParamsOneOf: schema.NewParamsOneOfByParams(fields)}, nil
 }
@@ -265,8 +320,8 @@ func assignShoot(to *string, val *string) {
 }
 
 type shotPatch struct {
-	ID                                                                           string
-	Name, Cue, Framing, Light, Method, Need, Time, Scene, Marker, Adopted, Still *string
+	ID                                                                                                 string
+	Name, Cue, Framing, Light, Method, Need, Time, Scene, Marker, Adopted, Still, Practical, Composite *string
 }
 
 func patchShoot(p *shootPlan, raw string) error {
@@ -330,12 +385,14 @@ func patchShot(p *shootPlan, x shotPatch) error {
 	assignShoot(&s.Light, x.Light)
 	assignShoot(&s.Method, x.Method)
 	assignShoot(&s.Need, x.Need)
+	assignShoot(&s.Practical, x.Practical)
+	assignShoot(&s.Composite, x.Composite)
 	assignShoot(&s.Time, x.Time)
 	if x.Scene != nil || x.Marker != nil {
 		if x.Scene == nil || x.Marker == nil {
 			return refuseTool("需要同时提供场景和分镜")
 		}
-		if x.ID != "" && s.Adopted != "" && (*x.Scene != s.Scene || *x.Marker != s.Marker) {
+		if x.ID != "" && (s.Adopted != "" || s.Still != "") && (*x.Scene != s.Scene || *x.Marker != s.Marker) {
 			return refuseTool("不能替换已采用的来源，备选保留在场景中")
 		}
 		s.Scene = *x.Scene

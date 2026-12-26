@@ -98,7 +98,9 @@ export function EnvironmentPanel({ environment, hdris, readOnly, display, keys, 
             </>
           )}
           {sky.kind === 'color' && (
-            <ColorField label="颜色" ariaLabel="天空颜色" value={sky.color ?? '#000000'} onChange={(color) => setSky({ color }, '天空颜色', 'sky_color')} />
+            <Keyed path="environment.sky.color" label="天空颜色" disabled={readOnly}>
+              <ColorField label="颜色" ariaLabel="天空颜色" value={sky.color ?? '#000000'} onChange={(color) => setSky({ color }, '天空颜色', 'sky_color')} />
+            </Keyed>
           )}
           {sky.kind === 'hdri' && <HdriFields sky={sky} summary={sky.content_revision_id ? hdris?.[sky.content_revision_id] : undefined} disabled={readOnly || inspection !== null} change={setSky} place={onPlace} />}
         </fieldset>

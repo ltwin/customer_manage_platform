@@ -1,3 +1,4 @@
+import { handleProblem } from './handle.ts'
 import { move, put, type Handle } from '../shootpose/adjust.ts'
 import { Quaternion, Vector3 } from 'three'
 import type { SceneTransform } from '../creative-scene/api.ts'
@@ -7,6 +8,8 @@ import {
   palmSocket,
   quat,
   report,
+  contactMiss,
+  contactNote,
   resolveLink,
   sideOf,
   space,
@@ -192,6 +195,8 @@ export function addSupport(rig: BodyRig, t: Take, g: Gear, metres?: number) {
   )
 }
 export function transfer(rig: BodyRig, t: Take, g: Gear, keepBoth = true) {
+  const issue = handleProblem(g.kind, g.size, sockets(g))
+  if (issue) throw Error(issue)
   const to = swap(g.side),
     s = space(rig.rig)
   const next = t,
@@ -200,15 +205,15 @@ export function transfer(rig: BodyRig, t: Take, g: Gear, keepBoth = true) {
     const transform = currentPose(rig, t, g)
     const point = sockets(g)[0]?.point ?? [0, -g.slide / g.size, 0]
     const grab = withHand(s, t.pose, transform, to, point)
-    if (grab.report.error > 0.003)
-      throw Error('另一只手还差 ' + (100 * grab.report.error).toFixed(1) + ' cm，移近后再换手')
+    if (contactMiss(grab.report) > 0.003) throw Error(contactNote(grab.report) + '，移近后再换手')
     const link: Link = { frame: 0, mode: 'follow', driver: measure(s, transform, hand(to), point) }
     return changeItem(t, g, { ...g, link, side: to }, grab.pose)
   }
   const transform = currentPose(rig, t, item)
   const contacts = sockets(item)
   const grip = contacts.find((k) => k.bone === hand(to))!
-  if (report(s, grip, transform).error > 0.003) throw Error('副手尚未握稳，请先让手掌贴合握点')
+  const check = report(s, grip, transform)
+  if (contactMiss(check) > 0.003) throw Error('副手尚未握稳。' + contactNote(check) + '，请先让手掌贴合握点')
   const driver = measure(s, transform, hand(to), grip.point)
   const targets = keepBoth ? contacts.filter((k) => k.bone !== hand(to)) : []
   return changeItem(next, item, {

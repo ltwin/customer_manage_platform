@@ -1,0 +1,116 @@
+// Used only by the disposable V16 verification overlay.
+package llmgateway
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type localVendor struct{}
+
+func (localVendor) Key() ProviderKey { return ProviderOpenAICompatible }
+func (localVendor) Invoke(_ context.Context, r ProviderRequest) (Result, error) {
+	var input, output, cached int64 = 122, 34, 0
+	result := Result{Text: "离线验证", FinishReason: FinishStop, Model: r.Snapshot.RequestModelID, Usage: UsageEvidence{InputTotalTokens: &input, OutputTokens: &output, InputCachedTokens: &cached}}
+	if len(r.Chat.Tools) == 0 {
+		return result, nil
+	}
+	last := ""
+	step := 0
+	for _, msg := range r.Chat.Messages {
+		if msg.Role == RoleUser {
+			step = 0
+			for _, b := range msg.Blocks {
+				last += b.Text
+			}
+		}
+		if msg.Role == RoleTool {
+			step++
+		}
+	}
+	call := func(name string, args any) (Result, error) {
+		raw, err := json.Marshal(args)
+		result.Text = ""
+		result.FinishReason = FinishToolCalls
+		result.ToolCalls = []ToolCall{{ID: fmt.Sprintf("test%d", step), Index: 0, Name: name, Arguments: raw}}
+		return result, err
+	}
+	if strings.Contains(last, "分镜渲染模型选项") {
+		parts := regexp.MustCompile("v([0-9]+)（标记 ([^）]+)）.*场景文档 ([^。]+)。").FindStringSubmatch(last)
+		if step == 0 && len(parts) == 4 {
+			rev, _ := strconv.Atoi(parts[1])
+			return call("propose_generation", map[string]any{"purpose": "storyboard", "title": "展馆 · 门口", "prompt": "画幅、动作、光影和造型严格跟随三张参考。", "model": "gpt-image-2", "parameters_json": `{"aspect_ratio":"3:2","resolution":"1K","quality":"medium","count":1}`, "document_id": parts[3], "shot": parts[2], "scene_revision": rev})
+		}
+		result.Text = "已准备分镜。"
+		return result, nil
+	}
+	if strings.Contains(last, "已确认。只沿用") {
+		if step == 0 {
+			return call("edit_canvas", map[string]any{"actions": []map[string]any{{"type": "add_node", "node_type": "text", "key": "one", "title": "方向 A", "text": "替身验证，确认后才有创意卡。"}}})
+		}
+		result.Text = "已写入测试方向。"
+		return result, nil
+	}
+	if strings.Contains(last, "视频验证") && step == 0 {
+		return call("propose_generation", map[string]any{"purpose": "media", "title": "空场验证", "model": "minimax-h3", "prompt": "无人的空展馆", "parameters_json": `{"generation_mode":"reference","duration":"6","resolution":"2K","aspect_ratio":"16:9"}`})
+	}
+	if strings.Contains(last, "请核对第一张生成结果") {
+		return localCheck(last, step, result, call)
+	}
+	if step == 0 {
+		p := map[string]any{"name": "旅人", "ip": "展馆纪行", "variant": "默认服装", "appearance": "棕色长发，深色外套。", "missing": "背面按剪裁推演", "style": "cg", "after_confirm": "idea"}
+		if strings.Contains(last, "确认测试") && !strings.Contains(last, "确认这套造型。") {
+			p["question"] = "这次穿的是默认服装吗？"
+		}
+		return call("propose_character", p)
+	}
+	if step == 1 && (!strings.Contains(last, "确认测试") || strings.Contains(last, "确认这套造型。")) && !strings.Contains(last, "视频验证") {
+		return call("propose_generation", map[string]any{"purpose": "character_sheet", "title": "旅人设定", "prompt": "半写实 CG，棕色长发，深色外套，正侧背全身三视图同框，浅灰背景。", "model": "gpt-image-2.6-sunburst", "parameters_json": `{"aspect_ratio":"16:9","resolution":"4K","quality":"xhigh","count":1}`})
+	}
+	result.Text = "造型资料已经整理好了。"
+	return result, nil
+}
+func localCheck(s string, n int, v Result, c func(string, any) (Result, error)) (Result, error) {
+	if n == 0 {
+		return c("review_generation", map[string]string{"verdict": "pass", "note": "离线验收回执，仅测试绑定。"})
+	}
+	return v, nil
+}
+func localSubmit(body []byte) (int, []byte, error) {
+	if strings.Contains(string(body), "跟随三张参考") {
+		var request aicodewithImageRequest
+		if json.Unmarshal(body, &request) != nil || len(request.ImageURLs) != 3 || request.Model != "gpt-image-2.5-sunburst" || !strings.HasPrefix(request.ImageURLs[0], "data:image/jpeg;base64,") || !strings.HasPrefix(request.ImageURLs[1], "data:image/jpeg;base64,") || !strings.HasPrefix(request.ImageURLs[2], "data:image/png;base64,") {
+			return 400, nil, nil
+		}
+	}
+	if strings.Contains(string(body), "失败验证") {
+		return 400, nil, nil
+	}
+	return 200, []byte(fmt.Sprintf(`{"id":"fixture-%d"}`, time.Now().UnixNano())), nil
+}
+func localObserve(id string) (int, []byte, error) {
+	return 200, []byte(fmt.Sprintf(`{"id":"%s","status":"completed","result_data":[{"url":"https://fixture.invalid/local.png"}]}`, id)), nil
+}
+
+func localHub(path string, r io.Reader) (int, []byte, error) {
+	if path == "/openapi/v2/media/upload/binary" {
+		return 200, []byte(`{"code":0,"data":{"type":"image","download_url":"https://rh-images.xiaoyaoyou.com/source.png"}}`), nil
+	}
+	if path == "/openapi/v2/query" {
+		return 200, []byte(`{"taskId":"26988","status":"SUCCESS","results":[{"url":"https://rh-images.xiaoyaoyou.com/local.png","outputType":"png"}]}`), nil
+	}
+	var request struct {
+		Size string   `json:"size"`
+		URLs []string `json:"imageUrls"`
+	}
+	if path == "/openapi/v2/rhart-image-g-2.6-official-token/sunburst/edit" && json.NewDecoder(r).Decode(&request) == nil && request.Size == "1088x608" && len(request.URLs) == 1 {
+		return 200, []byte(`{"taskId":"26988","status":"QUEUED"}`), nil
+	}
+	return 400, []byte(`{"errorCode":"1007"}`), nil
+}
