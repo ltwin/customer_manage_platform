@@ -75,16 +75,21 @@ func (t *proposalTool) checkRole(ctx context.Context, v *characterProposal) erro
 	}
 	seen := map[string]bool{v.Turnaround: true}
 	refs := []string{}
-	for _, key := range v.References {
+	var uses []string
+	for i, key := range v.References {
 		id, err := visibleRevision(c, key, "image")
 		if err != nil {
 			return err
 		}
 		if !seen[id] {
 			refs = append(refs, id)
+			if len(v.Uses) > 0 {
+				uses = append(uses, v.Uses[i])
+			}
 			seen[id] = true
 		}
 	}
+	v.Uses = uses
 	v.References = refs
 	return nil
 }

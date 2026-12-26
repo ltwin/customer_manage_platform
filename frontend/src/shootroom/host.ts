@@ -8,6 +8,7 @@ import type { Conditions, Task } from '../shootdirector/briefing.ts'
 
 export type Room = {
   host: DocumentHost
+  conditions?: Conditions
   follow: (text: string, skill: string, submit: boolean, images?: CanvasNode[]) => void
   history: (node: string) => void
   roleReady: (node: CanvasNode, r: Research) => void

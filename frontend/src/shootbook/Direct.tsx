@@ -1,3 +1,4 @@
+import { visualDemo } from '../shootbinding/version.ts'
 import { useContext } from 'react'
 import { MessagesSquare, ScanEye, ClipboardList, Sparkles } from 'lucide-react'
 import { Ask } from '../shootdirector/studioTools.ts'
@@ -34,6 +35,7 @@ export function Direct({ b, shot, review = false }: { b: Book; shot?: Shot; revi
     const ambiguous =
       host.canvas.nodes.filter((n) => String(n.metadata.type_key) === 'photo.shoot_plan').length > 1
     const context = [
+      visualDemo && kind === 'review' ? '有值得调整的画面关系时，画一张构图示意图帮助对照。' : '',
       '请先读画布和《' + b.view?.title + '》' + (ambiguous ? '（' + host.id + '）' : '') + '。',
       limit ? '拍摄窗口 ' + limit + ' 分钟。' : '',
     ]
@@ -82,9 +84,7 @@ export function Direct({ b, shot, review = false }: { b: Book; shot?: Shot; revi
       })
       .slice(0, 6)
     if (images.length < chosen.length)
-      context.push(
-        '有 ' + (chosen.length - images.length) + ' 镜未附图，请说明判断依据，不推断未见的画面。',
-      )
+      context.push('有 ' + (chosen.length - images.length) + ' 镜未附图，请说明判断依据，不推断未见的画面。')
     host.setAgent(true)
     ask(
       [task, ...context].filter(Boolean).join('\n'),

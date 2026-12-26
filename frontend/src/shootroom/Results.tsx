@@ -1,8 +1,9 @@
+import { Visual } from '../shootvisual/Visual.tsx'
 import { Auditions } from '../shootstudio/Auditions.tsx'
 import { ReviewResult } from '../shootgeneration/SheetReview.tsx'
 import { OfferResult } from '../shootgeneration/OfferResult.tsx'
 import { RoleOffer } from '../shootgeneration/RoleOffer.tsx'
-import { generationDemo, studioDemo } from '../shootbinding/version.ts'
+import { generationDemo, studioDemo, visualDemo } from '../shootbinding/version.ts'
 import { projectCards } from '../shootstudio/characters.ts'
 import { characterOf } from '../creative-canvas/assets/character.ts'
 import { useEffect, useState, useContext, useRef } from 'react'
@@ -27,6 +28,7 @@ const studyTools = [
   'propose_character',
   'propose_generation',
   'review_generation',
+  'present_visual',
   'edit_canvas',
 ]
 
@@ -215,6 +217,8 @@ function TurnResults({
           <button onClick={() => retry(n + 1)}>部分结果未读出，重新读取</button>
         </section>
       )}
+      {visualDemo &&
+        turn?.sketches?.map((v) => <Visual key={v.id} v={v} canvas={canvas} readOnly={readOnly} />)}
       {turn?.check && generationDemo && (
         <ReviewResult canvas={canvas} review={turn.check} active={!!latest && !readOnly && !!succeeded} />
       )}

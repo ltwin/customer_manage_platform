@@ -1,0 +1,259 @@
+.sv-proof {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  color: var(--ink);
+}
+.sv-proof > p,
+.sv-proof details > p {
+  margin: 3px 0;
+  color: var(--sub);
+}
+.sv-proof b {
+  color: var(--ink-strong);
+  margin-right: 8px;
+  font-weight: 550;
+}
+.sv-proof summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.sv-proof-item {
+  display: grid;
+  grid-template-columns: 50px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0;
+}
+.sv-proof-item a,
+.sv-proof-item small {
+  display: block;
+  font-size: 11px;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+  margin-top: 3px;
+}
+.sv-proof-item a:hover {
+  text-decoration: underline;
+}
+.sv-sketch {
+  margin: 12px 0;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, currentColor 13%, transparent);
+  color: var(--ink-strong);
+  min-width: 0;
+  max-width: 100%;
+  text-align: left;
+}
+.sv-sketch .sv-view {
+  width: 100%;
+  display: block;
+  position: relative;
+  cursor: zoom-in;
+  border: 0;
+  padding: 0;
+  background: #132329;
+  border-radius: 0;
+}
+.sv-view img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: min(43vh, 390px);
+  object-fit: contain;
+}
+.sv-view span {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  background: #101c20ac;
+  color: white;
+  border-radius: 7px;
+  padding: 5px;
+  display: grid;
+}
+.sv-caption {
+  padding: 12px 13px 6px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.sv-caption strong {
+  font-size: 14px;
+}
+.sv-caption p,
+.sv-sketch > p {
+  margin: 4px 0;
+  font-size: 13px;
+  color: var(--sub);
+}
+.sv-sketch > p {
+  padding: 0 12px 10px;
+}
+.sv-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 8px 9px;
+}
+.sv-actions button,
+.sv-actions a {
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  border-radius: 7px;
+  padding: 6px 7px;
+  color: var(--ink-strong);
+  border: 0;
+  cursor: pointer;
+  line-height: 1.5;
+}
+.sv-actions a {
+  margin-left: auto;
+}
+.sv-actions :is(a, button):hover {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.sv-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.cc-workspace .sv-dialog .cc-editor-dialog {
+  width: min(94vw, 1110px);
+  max-width: 94vw;
+}
+.sv-dialog .cc-dialog-body {
+  display: block;
+  overflow: auto;
+}
+.sv-zoom,
+.sv-compare {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.sv-compare {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.sv-dialog figure {
+  margin: 0;
+  min-width: 0;
+}
+.sv-dialog figure img {
+  display: block;
+  width: 100%;
+  height: 55vh;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #172529;
+}
+.sv-dialog figcaption {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  padding: 12px 0;
+}
+.sv-dialog .sv-actions {
+  padding: 8px 0 0;
+}
+@media (max-width: 600px) {
+  .sv-compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sv-compare figure img {
+    height: 30vh;
+  }
+}
+.sv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(285px, 100%), 1fr));
+  align-items: start;
+  gap: 15px;
+  max-width: 100%;
+}
+.sv-grid .sv-sketch {
+  margin: 0;
+}
+.sv-grid .sv-sketch:only-child {
+  max-width: 600px;
+  margin: auto;
+  width: 100%;
+}
+.sv-gallery .cc-dialog-body {
+  max-height: 76dvh;
+}
+.sv-sketch .sv-actions {
+  padding: 0 8px 9px;
+}
+.sv-grid .sv-caption {
+  min-height: 92px;
+}
+.sv-grid .sv-view img {
+  height: clamp(230px, 38vh, 440px);
+}
+.sv-actions button.sv-go {
+  background: #1e6457;
+  color: white;
+  padding-inline: 11px;
+}
+.sv-actions button.sv-go:hover {
+  background: #194b43;
+}
+.sv-actions button,
+.sv-actions a {
+  white-space: nowrap;
+}
+.sv-actions {
+  container-type: inline-size;
+}
+@container (max-width:335px) {
+  .sv-actions button:not(.sv-go) {
+    padding-inline: 4px;
+  }
+  .sv-actions button:not(.sv-go) svg {
+    display: none;
+  }
+}
+.sr-tools.sv-role {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.sr-tools.sv-role button {
+  padding-inline: 8px;
+}
+.sv-proof .sv-gaps summary {
+  font-weight: 450;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.sv-proof-item .sg-photo {
+  height: 72px;
+  width: 60px;
+}
+.sv-proof-item {
+  grid-template-columns: 60px minmax(0, 1fr);
+}
+.cc-agent-panel .sv-role.sr-tools button:last-child {
+  flex: 0 1 auto;
+}
+.cc-agent-panel .sv-role.sr-tools button {
+  width: auto;
+  min-width: 0;
+  padding-inline: 7px;
+  flex: 1 1 auto;
+}
+.cc-agent-panel .sg-offer .sv-role {
+  display: flex;
+  flex-wrap: wrap;
+}
+.sv-sketch.sv-diagram .sv-view,
+.sv-dialog.sv-diagram figure img {
+  background: #efeee7;
+}

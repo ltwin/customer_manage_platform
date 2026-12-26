@@ -1,7 +1,8 @@
 import { demoPage } from '../shootdemo/entry.ts'
 
 const page = typeof location === 'undefined' ? undefined : demoPage(location.pathname)
-const generationPage = page === 'v16' || page === 'v17' || page === 'v18'
+export const visualDemo = page === 'v19'
+const generationPage = page === 'v19' || page === 'v16' || page === 'v17' || page === 'v18'
 export const generationDemo = generationPage
 export const studioDemo = generationDemo || page === 'v15'
 export const roomDemo = studioDemo || page === 'v14'

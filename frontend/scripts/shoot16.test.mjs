@@ -160,3 +160,102 @@ test('同镜结构、光影、成图连排，移动过的草稿和已有卡片�
   assert.deepEqual(shotPlacement({ nodes: [scene] }, scene), { x: 552, y: 700, step: 372 })
   assert.equal(JSON.stringify([scene, output]), before)
 })
+
+import { sheetSource } from '../src/shootgeneration/sheetSource.ts'
+
+function reviewFixture() {
+  const image = (id) => ({
+    id,
+    metadata: { type_key: 'core.image' },
+    status: { content_state: 'ready' },
+    data: { content_revision_id: id + '-image' },
+    content: { id: id + '-image', kind: 'image' },
+  })
+  const output = image('out')
+  output.prompt = { draft_revision: '5', text: '下一版的文字' }
+  output.data.selected_version_id = 'v2'
+  Object.assign(output.status, {
+    generation_state: 'succeeded',
+    apply_state: 'applied',
+    latest_execution_id: 'exec',
+  })
+  const ref = image('source')
+  const base = { metadata: { type_key: 'core.character' }, status: {}, data: { content_revision_id: 'base' } }
+  const c = { revision: '23', nodes: [image('other'), output, ref, base] }
+  const a = {
+    output: 'out',
+    execution: 'exec',
+    operation: { payload: { node_id: 'out', draft_revision: '3' } },
+    role: {
+      card: { sources: [{ content_revision_id: 'source-image' }] },
+      research: { originalCard: 'base' },
+    },
+  }
+  const v = {
+    id: 'v2',
+    node_id: 'out',
+    content_revision_id: 'out-image',
+    execution_id_snapshot: 'exec',
+    inputs: [{ content_revision_id: 'source-image' }],
+  }
+  const versions = { selected_version_id: v.id, items: [v] }
+  const check = () => sheetSource(c, a, 'out-image', versions)
+  return { c, a, output, ref, base, v, versions, check }
+}
+test('生成后核对沿用提交时的图片，移动节点、增删无关素材和继续写提示词不影响', () => {
+  const { c, output, ref, check } = reviewFixture()
+  c.nodes.shift()
+  c.nodes.push({ metadata: { type_key: 'core.text' } })
+  c.revision = '24'
+  output.metadata.x = 410
+  ref.placement_revision = '26'
+  assert.deepEqual(check(), { target: output, pictures: [ref] })
+  assert.equal(output.prompt.text, '下一版的文字')
+})
+test('替换输出、固定旧主图、重新生成、参考丢失或角色卡变更均停止自动采用', () => {
+  for (const change of [
+    ({ output }) => {
+      output.status.latest_execution_id = 'other'
+    },
+    ({ output }) => {
+      output.status.active_execution_id = 'other'
+    },
+    ({ output }) => {
+      output.status.apply_state = 'conflicted'
+    },
+    ({ output }) => {
+      output.data.content_revision_id = 'other'
+    },
+    ({ output }) => {
+      output.status.content_state = 'unavailable'
+    },
+    ({ a }) => {
+      a.review = 'other'
+    },
+    ({ c }) => {
+      c.archived = true
+    },
+    ({ c }) => {
+      c.nodes.splice(2, 1)
+    },
+    ({ base }) => {
+      base.data.content_revision_id = 'new-card'
+    },
+    ({ ref }) => {
+      ref.content.id = ref.data.content_revision_id = 'replacement'
+    },
+    ({ versions }) => {
+      versions.selected_version_id = 'v1'
+    },
+    ({ v }) => {
+      v.execution_id_snapshot = 'older'
+    },
+    ({ v }) => {
+      v.inputs[0].content_revision_id = 'other-image'
+    },
+  ]) {
+    const t = reviewFixture()
+    change(t)
+    assert.ok(t.check().issue, String(change))
+  }
+})

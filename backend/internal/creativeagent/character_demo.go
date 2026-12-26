@@ -32,6 +32,7 @@ type characterProposal struct {
 	Performance   string   `json:"performance"`
 	Missing       string   `json:"missing,omitempty"`
 	Style         string   `json:"style,omitempty"`
+	Uses          []string `json:"uses,omitempty"`
 	Picks         []int    `json:"picks,omitempty"`
 }
 
@@ -52,6 +53,9 @@ func (*proposalTool) Info(context.Context) (*schema.ToolInfo, error) {
 	if generationStudio {
 		info.Desc = "提供可核对的角色造型资料和待确认的服装差异，不列拍摄方向。说明有依据的发型、服装结构与配色，不混入实物、演员或现场条件。只能在画布卡确认后继续创意。"
 		delete(params, "performance")
+		if visualStudio {
+			params["uses"] = &schema.ParameterInfo{Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}, Desc: "每张已目检参考的角度和可核对的细节，按 references 同序，每条不超过 60 字。只推荐明确造型，有新信息才补图。"}
+		}
 		params["style"].Desc = "本次目标画风，cel、cg、realistic 或 unclassified。与现有原图画风、服装分开。"
 		params["question"] = &schema.ParameterInfo{Type: schema.String, Desc: "只在服装、身份有关键分歧时提一个决定造型的问题。已明确的不要再问。缺背面可标推演，放 missing。"}
 		params["references"] = &schema.ParameterInfo{Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}, Desc: "本画布确实核对的参考图 content_revision_id 数组（最多 9 个）。未能亲眼核对的网图、错版、未导入的链接不能传。"}
@@ -75,6 +79,17 @@ func (t *proposalTool) InvokableRun(ctx context.Context, raw string, _ ...tool.O
 	if err := strictArguments(raw, &v); err != nil {
 		return "", err
 	}
+	if len(v.Uses) > 0 {
+		if !visualStudio || len(v.Uses) != len(v.References) {
+			return "", refuseTool("参考用途需要与已目检的图片一一对应。")
+		}
+		for i, note := range v.Uses {
+			v.Uses[i] = strings.TrimSpace(note)
+			if v.Uses[i] == "" || utf8.RuneCountInString(note) > 60 {
+				return "", refuseTool("每张图只需简写角度和可辨认的细节，最多 60 字。")
+			}
+		}
+	}
 	canContinue := collaborativeStudio && (v.AfterConfirm == "compose" || generationStudio && v.AfterConfirm == "idea")
 	if v.AfterConfirm != "" && !canContinue {
 		return "", refuseTool("请核对建卡后的委托。")
@@ -86,7 +101,7 @@ func (t *proposalTool) InvokableRun(ctx context.Context, raw string, _ ...tool.O
 	v.Performance = strings.TrimSpace(v.Performance)
 	if v.Name == "" || (!generationStudio && v.Performance == "") || utf8.RuneCountInString(v.Name) > 60 || utf8.RuneCountInString(v.IP) > 60 || utf8.RuneCountInString(v.Variant) > 40 || len(v.Picks) > 3 {
 		if generationStudio {
-			return "", refuseTool("请核对角色名、所属作品和造型版本，最多三张参考。")
+			return "", refuseTool("请核对角色名、所属作品和造型版本，待查看的图号 picks 最多三个。")
 		}
 		return "", refuseTool("请给出简短角色名和本次表演提案，候选图最多 3 张。")
 	}

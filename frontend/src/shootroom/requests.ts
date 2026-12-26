@@ -1,5 +1,5 @@
 import { studioGoal } from '../shootgeneration/brief.ts'
-import { generationDemo, studioDemo } from '../shootbinding/version.ts'
+import { visualDemo, generationDemo, studioDemo } from '../shootbinding/version.ts'
 import { contextOf, type Conditions, type Task } from '../shootdirector/briefing.ts'
 import type { CanvasNode } from '../creative-canvas/editor/api.ts'
 import type { Frame } from '../shootdirector/data.ts'
@@ -35,7 +35,9 @@ export function durable(b: Conditions, card?: CanvasNode) {
 export function briefRequest(task: Task, b: Conditions, card?: CanvasNode, ask?: string) {
   const goals: Partial<Record<Task, string>> = {
     idea: '先核对角色版本、已有画布资料与获准访问的角色卡。缺设定时主动查公开资料并展示有出处的候选，建卡先问我。给两个有分歧的创意方向，各写一张独立画布文字卡。先讨论，不搭景。',
-    scout: '核对场地、退距、通行和可用灯位。给一条人多时能执行的备选。只勘景。',
+    scout: visualDemo
+      ? '请画场地俯视示意，标出人、相机、可用灯位、退距和通道。未知尺寸保留待核，只讨论，不搭景。'
+      : '核对场地、退距、通行和可用灯位。给一条人多时能执行的备选。只勘景。',
     compose:
       '按已选创意做可编辑白模。缺设定先研究。以角色动机设计重心、动线、眼神和握持，核实道具。有勘景布置先沿用。一个布景共用一份场景，用 compose_shots 为连续镜头一次写入不同帧和机位。保留原稿，整组回看后先交给我选片，不连续微调、不生图、不收录。',
   }
@@ -58,13 +60,20 @@ export function frameRequest(action: TakeAction, frame: Frame, take: Take, note:
     camera: ['compose', '保持这一帧的人物、道具和用光，在同场景同帧试一个不同景别的独立机位，保留原镜。'],
     lighting: [
       'light',
-      '结合现场器材讨论两种光影动机。说明脸部、手、道具和背景如何控制，只讨论，先不改场景。',
+      visualDemo
+        ? '结合已知器材画灯位示意图，说明明暗对人物和背景的作用。先不试灯。'
+        : '结合现场器材讨论两种光影动机。说明脸部、手、道具和背景如何控制，只讨论，先不改场景。',
     ],
     test: [
       'light',
       '请按前面讨论在同一场景用 compose_shots 创建两个试灯备选，锁定这一版的动作和机位，仅改灯与曝光，保留原稿。',
     ],
-    inspect: ['review', '只评审这镜的支撑、遮挡、动作动机与实拍可行性，告诉我最值得调整的一处。只读。'],
+    inspect: [
+      'review',
+      visualDemo
+        ? '请按这一镜的真实画面审片，遇到构图或遮挡问题用图示说明，只读。'
+        : '只评审这镜的支撑、遮挡、动作动机与实拍可行性，告诉我最值得调整的一处。只读。',
+    ],
   }
   const [intent, goal] = goals[action]!
   const { marker: m, doc } = frame

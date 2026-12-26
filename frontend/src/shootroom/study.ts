@@ -1,3 +1,4 @@
+import { parseSketch, type Sketch } from '../shootvisual/visual.ts'
 import { parseCheck, type Review } from '../shootgeneration/review.ts'
 import { fromOffer, type Offer } from '../shootgeneration/parameters.ts'
 import type { Asset, CanvasNode } from '../creative-canvas/editor/api.ts'
@@ -23,6 +24,7 @@ export type Research = {
   turnaround?: string
   originalCard?: string
   reuse?: { asset: string; revision: string }
+  referenceUses?: Record<string, string>
   referenceURLs?: Record<string, string>
   directions?: string[]
   cardNode?: string
@@ -73,6 +75,7 @@ export function linkTo(value: unknown) {
   }
 }
 export function studyFrom(records: StudyRecord[]) {
+  const sketches: Sketch[] = []
   const out = emptyStudy()
   let offer: Offer | undefined
   let check: Review | undefined
@@ -92,7 +95,10 @@ export function studyFrom(records: StudyRecord[]) {
   for (const { tool, detail, run, block } of records) {
     const obj = result(detail)
     const args = record(detail.arguments)
-    if (tool === 'review_generation') {
+    if (tool === 'present_visual') {
+      const v = parseSketch(obj)
+      if (v) sketches.push(v)
+    } else if (tool === 'review_generation') {
       check = parseCheck(obj) ?? check
     } else if (tool === 'propose_generation') {
       offer = fromOffer(obj, run, block) ?? offer
@@ -143,6 +149,10 @@ export function studyFrom(records: StudyRecord[]) {
       if (obj.after_confirm === 'idea' || obj.after_confirm === 'compose') out.after = obj.after_confirm
       if (text(obj.question)) out.question = text(obj.question)
       if (Array.isArray(obj.references)) out.referenceIds = obj.references.map(text).filter(Boolean)
+      if (Array.isArray(obj.uses) && out.referenceIds?.length === obj.uses.length) {
+        const labels = obj.uses.map(text)
+        out.referenceUses = Object.fromEntries(out.referenceIds.map((id, i) => [id, labels[i]]))
+      }
       if (text(obj.turnaround)) out.turnaround = text(obj.turnaround)
       if (text(obj.base_revision)) out.originalCard = text(obj.base_revision)
       if (text(obj.asset_id) && text(obj.asset_revision))
@@ -157,6 +167,7 @@ export function studyFrom(records: StudyRecord[]) {
   if (Object.keys(importedPages).length) out.referenceURLs = importedPages
   out.sources = Array.from(sources.values()).sort((a, b) => Number(b.read) - Number(a.read))
   return {
+    ...(sketches.length ? { sketches } : {}),
     ...(offer ? { offer } : {}),
     ...(check ? { check } : {}),
     research: out.name || out.attempted || out.imported.length ? out : undefined,

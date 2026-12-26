@@ -44,14 +44,19 @@ export async function finishRole(
   const owner = currentAccount()
   if (!owner) throw Error('请重新登录')
   const fresh = await fetchCanvas(c.id)
-  const image = visibleImage(fresh.nodes, picture)
+  // 同一张图可以在画布上有多个副本。生成回执只认原输出节点。
+  const image = visibleImage(
+    source ? fresh.nodes.filter((n) => n.id === source.output) : fresh.nodes,
+    picture,
+  )
   if (!image || role.sources.some((s) => !visibleImage(fresh.nodes, s.content_revision_id)))
     throw Error('设定图或选定的参考已变化，请重新核对。')
   if (
     source &&
-    (image.id !== source.output ||
-      image.status.latest_execution_id !== source.execution ||
-      image.status.generation_state !== 'succeeded')
+    (image.status.latest_execution_id !== source.execution ||
+      image.status.active_execution_id ||
+      image.status.generation_state !== 'succeeded' ||
+      image.status.apply_state !== 'applied')
   )
     throw Error('当前显示图不是刚才的生成结果，请先核对。')
   let base: CanvasNode | undefined, existing: Character | undefined

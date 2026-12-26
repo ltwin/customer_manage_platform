@@ -309,6 +309,73 @@ const checks = {
     assert.ok(status === 409 || status === 422, '应由服务端拦下旧稿，实际 ' + status)
     assert.equal(executions, start)
   },
+  async whileGenerating() {
+    await begin('生成期间继续整理画布')
+    await quote('0.32')
+    await fixtureImage()
+    const start = executions
+    const reviews = []
+    const capture = (r) => {
+      const body = r.postData()
+      if (body?.includes('请核对第一张生成结果')) reviews.push(body)
+    }
+    page.on('request', capture)
+    const accepted = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url().endsWith('/executions'),
+    )
+    await click('生成三视图并建卡')
+    assert.ok((await accepted).ok())
+    const draft = '下一版试试侧逆光，保留本次成图。'
+    const note = await page.evaluate(async (text) => {
+      const { add, fetchCanvas } = await import('/src/shootexpo/data.ts')
+      const { post } = await import('/src/shootdemo/data.ts')
+      const { graphReadSet } = await import('/src/creative-canvas/editor/graph.ts')
+      const { promptFromNode } = await import('/src/creative-canvas/editor/generation.ts')
+      const c = await fetchCanvas(location.hash.split('/')[3].split('?')[0])
+      const n = c.nodes[0]
+      if (!c.project_name.startsWith('验证 · ') || !n.status.active_execution_id)
+        throw Error('未观察到验证任务')
+      const path = '/canvases/' + c.id + '/commands'
+      await post(path, { ...promptFromNode(c, n), text, read_set: graphReadSet(c) })
+      const next = await fetchCanvas(c.id)
+      await post(path, {
+        type: 'batch',
+        expected_topology_revision: next.topology_revision,
+        read_set: graphReadSet(next),
+        actions: [{ type: 'move_node', node_id: n.id, x: n.metadata.x + 30, y: n.metadata.y + 45 }],
+      })
+      const [other] = await add(await fetchCanvas(c.id), [
+        { type: 'core.text', title: '现场', text: '先去北门' },
+      ])
+      return other.id
+    }, draft)
+    const other = page.locator('.react-flow__node[data-id="' + note + '"]')
+    await other.click()
+    await other.locator('.is-selected').waitFor()
+    const ready = page.getByText('已建立画布角色卡', { exact: true }).first()
+    await ready
+      .or(page.getByText(/画布已换版|原委托已恢复/))
+      .first()
+      .waitFor({ timeout: 42000 })
+    assert.ok(await ready.isVisible(), '生成后应自动核对并建卡')
+    await page.locator('.sr-written').first().waitFor()
+    const { nodes } = await read()
+    page.off('request', capture)
+    const output = nodes.find((n) => n.metadata.type_key === 'core.image')
+    const otherNode = nodes.find((n) => n.id === note)
+    assert.equal(output.prompt.text, draft)
+    assert.equal(otherNode.content.payload.body, '先去北门')
+    assert.equal(reviews.length, 1)
+    assert.ok(reviews[0].includes(output.data.content_revision_id))
+    assert.ok(!reviews[0].includes(otherNode.data.content_revision_id), '自动核对不应附上顺手选中的节点')
+    const roles = nodes.filter((n) => n.metadata.type_key === 'core.character')
+    assert.equal(roles.length, 1)
+    assert.equal(
+      roles[0].content.payload.character.views[0].content_revision_id,
+      output.data.content_revision_id,
+    )
+    assert.equal(executions, start + 1)
+  },
   async flow() {
     await begin()
     await quote('0.32')

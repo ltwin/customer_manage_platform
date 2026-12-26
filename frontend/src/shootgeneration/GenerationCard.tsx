@@ -1,3 +1,5 @@
+import { Evidence } from '../shootvisual/Evidence.tsx'
+import { visualDemo } from '../shootbinding/version.ts'
 import { useContext, useRef, useState } from 'react'
 import { ArrowUpRight, Image, Film, PencilLine, Plus, X, ArrowLeftRight } from 'lucide-react'
 import type { Canvas, CanvasNode } from '../creative-canvas/editor/api.ts'
@@ -210,7 +212,8 @@ export function GenerationCard(props: OptionsProps) {
               }
             }}
           />
-          {r.missing && (
+          {visualDemo && <Evidence r={r} ids={ids} compact />}
+          {!visualDemo && r.missing && (
             <details className="sg-evidence">
               <summary>需要核对的细节</summary>
               <small>{r.missing}</small>
@@ -224,7 +227,7 @@ export function GenerationCard(props: OptionsProps) {
         <div className="sg-mini">
           {ids.map((id, j) => {
             const source = canvas.nodes.find((n) => n.data.content_revision_id === id)
-            const title = names?.[j] ?? '参考 ' + (j + 1)
+            const title = names?.[j] ?? r?.referenceUses?.[id] ?? '参考 ' + (j + 1)
             return (
               <div key={id + '-' + j}>
                 {source && source.content?.kind !== 'image' ? (
@@ -264,12 +267,7 @@ export function GenerationCard(props: OptionsProps) {
             </button>
           )}
           {!inputLabels && ids.length < (frames ? 2 : 9) && (
-            <button
-              className="sg-add"
-              disabled={locked}
-              aria-label="添加参考图"
-              onClick={() => show('ref')}
-            >
+            <button className="sg-add" disabled={locked} aria-label="添加参考图" onClick={() => show('ref')}>
               <Plus size={15} />
             </button>
           )}
@@ -288,9 +286,7 @@ export function GenerationCard(props: OptionsProps) {
         models={
           props.fixedAspect
             ? models.filter((m) =>
-                m.parameters.some(
-                  (f) => f.key === 'aspect_ratio' && f.options.includes(props.fixedAspect!),
-                ),
+                m.parameters.some((f) => f.key === 'aspect_ratio' && f.options.includes(props.fixedAspect!)),
               )
             : models
         }

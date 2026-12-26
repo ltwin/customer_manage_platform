@@ -1,3 +1,5 @@
+import { Evidence } from '../shootvisual/Evidence.tsx'
+import { visualDemo } from '../shootbinding/version.ts'
 import { useContext, useEffect, useState } from 'react'
 import { ArrowUpRight, Check, Image, RefreshCcw } from 'lucide-react'
 import type { Canvas } from '../creative-canvas/editor/api.ts'
@@ -130,6 +132,7 @@ export function OfferResult({ canvas, offer, research: r, latest, readOnly }: Of
           <ArrowUpRight size={14} />
         </button>
       </div>
+      {visualDemo && isSheet && r && <Evidence r={r} compact />}
       {done && n.content?.kind === 'image' && (
         <div className="sg-result">
           <Photo id={done} label="画布图片" />
@@ -172,14 +175,7 @@ export function OfferResult({ canvas, offer, research: r, latest, readOnly }: Of
         </div>
       )}
       {done && entry?.offer === offer.block && isSheet && sent && (
-        <SheetReview
-          canvas={canvas}
-          node={n}
-          picture={done}
-          entry={entry}
-          changed={track}
-          active={canAct}
-        />
+        <SheetReview canvas={canvas} node={n} picture={done} entry={entry} changed={track} active={canAct} />
       )}
       {unverified && !waiting && (
         <small role="alert">上次任务未拿到完整回执，请核对供应商记录。再次提交可能重复计费。</small>

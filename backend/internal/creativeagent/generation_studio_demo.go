@@ -38,7 +38,7 @@ func generationStudioAdmission(ctx context.Context, tx store.TxAccountScope, h *
 		return studioAdmission(ctx, tx, h, name, args)
 	}
 	for _, def := range agentToolDefinitions() {
-		if def.entry.Key == name && def.entry.EffectClass == "read_only" && name != trialTool && name != renderViewTool {
+		if def.entry.Key == name && def.entry.EffectClass == "read_only" && name != trialTool && name != renderViewTool && name != presentVisual {
 			return nil
 		}
 	}
@@ -52,6 +52,9 @@ func generationStudioAdmission(ctx context.Context, tx store.TxAccountScope, h *
 	proposal, err := latestProposal(ctx, tx, h.held.ConversationID, "")
 	if err != nil {
 		return err
+	}
+	if visualStudio && name == presentVisual && proposal.Name == "" && diagramOnly(args) {
+		return nil
 	}
 	if !h.requiresCharacter() && proposal.Name == "" {
 		return nil

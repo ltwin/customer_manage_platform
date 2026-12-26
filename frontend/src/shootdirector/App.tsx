@@ -16,7 +16,7 @@ import { Results, Starters } from '../shootroom/Results.tsx'
 import { briefRequest, durable, example as shootExample, frameRequest } from '../shootroom/requests.ts'
 import { ReplyIssue } from '../shootstudio/ReplyIssue.tsx'
 import { ReplyBar } from '../creative-canvas/editor/ReplyBar.tsx'
-import { generationDemo, roomDemo, studioDemo, version } from '../shootbinding/version.ts'
+import { visualDemo, generationDemo, roomDemo, studioDemo, version } from '../shootbinding/version.ts'
 import { Exposure } from './Exposure.tsx'
 import { useExposure } from './useExposure.ts'
 import { meterLabel } from '../shootdemo/meter.ts'
@@ -368,7 +368,9 @@ function Panel(host: DocumentHost) {
     if (!entry.after) return
     const goal =
       entry.after === 'idea'
-        ? '请继续已委托的创意碰撞，写两种不同拍法到画布，等我决定再搭景。'
+        ? visualDemo
+          ? '继续讨论已委托的创意，在对话里画出想法，等我选定再搭景。'
+          : '请继续已委托的创意碰撞，写两种不同拍法到画布，等我决定再搭景。'
         : '继续已委托的分镜。如拍法仍有分歧先讨论选定，否则沿用创意在同一布景试摆，再完成整组。'
     setAgent(true)
     ask(
@@ -389,6 +391,7 @@ function Panel(host: DocumentHost) {
   }
   useRoomBridge(roomDemo, {
     host,
+    conditions,
     roleReady,
     history: (id) => {
       openHistory(id)
@@ -1136,7 +1139,10 @@ function Panel(host: DocumentHost) {
                           disabled={!canAsk}
                           onClick={() =>
                             delegate(
-                              info + '先讨论用光。对比两种能表达不同动机的方案，等我选择后再改。',
+                              info +
+                                (visualDemo
+                                  ? '先在对话画灯位示意图，等我决定后再试灯。'
+                                  : '先讨论用光。对比两种能表达不同动机的方案，等我选择后再改。'),
                               undefined,
                               skillFor.light,
                             )
@@ -1228,7 +1234,9 @@ function Panel(host: DocumentHost) {
                           onClick={() =>
                             delegate(
                               info +
-                                '先不改场景。围绕这个瞬间讨论两种不同的用光动机。结合现场器材，说明主体和背景如何处理，问我想保留什么。',
+                                (visualDemo
+                                  ? '按现场条件画布光示意图，说明光线和人物的关系，先不改场景。'
+                                  : '先不改场景。围绕这个瞬间讨论两种不同的用光动机。结合现场器材，说明主体和背景如何处理，问我想保留什么。'),
                               undefined,
                               productionDemo ? skillFor.light : undefined,
                             )

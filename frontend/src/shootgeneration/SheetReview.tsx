@@ -1,23 +1,31 @@
+import { visualDemo } from '../shootbinding/version.ts'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { Check, ArrowUpRight } from 'lucide-react'
 import { styleNames, characterOf, allViews } from '../creative-canvas/assets/character.ts'
-import type { Canvas, CanvasNode } from '../creative-canvas/editor/api.ts'
+import { read, type Canvas, type CanvasNode } from '../creative-canvas/editor/api.ts'
+import type { Versions } from '../creative-canvas/editor/generation.ts'
 import { fetchCanvas } from '../shootexpo/data.ts'
 import { RoomContext } from '../shootroom/host.ts'
 import { approvalKey, loadApproval, remember, type Approval } from './approval.ts'
-import { visibleImage } from './role.ts'
+import { sheetSource } from './sheetSource.ts'
 import { finishRole } from './finishRole.ts'
 import { emptyStudy } from '../shootroom/study.ts'
 import type { Review } from './review.ts'
 import { Photo } from './RoleDetails.tsx'
 
-const owns = (n: CanvasNode | undefined, pic: string, e?: string) =>
-  !!e &&
-  n?.status.generation_state === 'succeeded' &&
-  n.status.apply_state === 'applied' &&
-  n.status.latest_execution_id === e &&
-  n.data.content_revision_id === pic &&
-  n.content?.id === pic
+async function checkedSheet(id: string, entry: Approval, picture: string) {
+  const [canvas, versions] = await Promise.all([
+    fetchCanvas(id),
+    read<Versions>(
+      '/canvases/' + encodeURIComponent(id) + '/nodes/' + encodeURIComponent(entry.output) + '/versions',
+    ),
+  ])
+  const saved = savedCard(canvas, picture)
+  if (saved) return { saved }
+  const source = sheetSource(canvas, entry, picture, versions)
+  if ('issue' in source) throw Error(source.issue)
+  return { saved: undefined, ...source }
+}
 const savedCard = (canvas: Canvas, pic: string) =>
   canvas.nodes.find((n) => {
     const c = characterOf(n.content)
@@ -52,12 +60,10 @@ export function SheetReview({
   const [error, fail] = useState('')
   const keyRef = useRef('')
   const role = entry.role
-  const matches =
-    owns(node, picture, entry.execution) &&
-    entry.operation.payload.draft_revision === node.prompt?.draft_revision
+  const issue = sheetSource(canvas, entry, picture).issue
   const saved = savedCard(canvas, picture)
   const canStart = !!(
-    matches &&
+    !issue &&
     active &&
     !saved &&
     role?.inspect &&
@@ -68,40 +74,53 @@ export function SheetReview({
   useEffect(() => {
     if (!canStart) return
     let live = true
-    const request = async () => {
+    let timer: ReturnType<typeof setTimeout>
+    const ready = () => {
+      const s = room.current
       if (!live || document.visibilityState !== 'visible' || keyRef.current === picture) return
+      if (!s || s.host.canvas.id !== canvas.id || !s.host.agentOpen || s.host.active || s.host.agentState) {
+        // 上一轮尚未退出时只等助手空闲，避免反复读取画布或重发委托。
+        clearTimeout(timer)
+        timer = setTimeout(tryOnce, 600)
+        return
+      }
+      return s
+    }
+    const request = async () => {
+      if (!ready()) return
       const a = loadApproval(key)
-      if (!a || a.review || a.stopped || !a.role?.inspect || a.execution !== entry.execution) return
-      const c = await fetchCanvas(canvas.id)
-      const target = c.nodes.find((n) => n.id === node.id)
-      if (
-        !target ||
-        !owns(target, picture, a.execution) ||
-        target.prompt?.draft_revision !== a.operation.payload.draft_revision ||
-        savedCard(c, picture)
-      )
+      if (!a || a.review || a.stopped || a.saved || !a.role?.inspect || a.execution !== entry.execution)
         return
-      const session = room.current
-      if (
-        !live ||
-        !session ||
-        session.host.canvas.id !== c.id ||
-        session.host.agentState ||
-        session.host.active ||
-        !session.host.agentOpen
-      )
-        return
+      const source = await checkedSheet(canvas.id, a, picture)
+      const session = ready()
+      if (!session || source.saved || key !== approvalKey(canvas.id, a.output)) return
       const current = loadApproval(key)
-      if (!current || current.stopped || current.review || current.execution !== a.execution) return
+      if (!current || current.stopped || current.review || current.saved || current.execution !== a.execution)
+        return
+      const { target, pictures } = source
       const { style, card } = a.role
-      const pictures = card.sources.map((s) => visibleImage(c.nodes, s.content_revision_id))
-      if (pictures.includes(undefined)) throw Error('参考已移除，请手动核对。')
       const text = [
         '请核对第一张生成结果能否作为' +
           styleNames[style] +
           '三视图。' +
           (pictures.length ? '后附选定造型参考。' : ''),
         '核对资料（只读） ' + [card.name, card.variant, card.appearance].filter(Boolean).join(' · '),
+        ...(visualDemo
+          ? [
+              '仅对照随附图，其他角度不要声称已核对。' +
+                card.sources
+                  .slice(0, 3)
+                  .map(
+                    (s, i) =>
+                      '图' +
+                      (i + 2) +
+                      ' ' +
+                      (a.role?.research.referenceUses?.[s.content_revision_id] ?? '参考图'),
+                  )
+                  .join('、'),
+              a.role.research.missing,
+            ]
+          : []),
         '只交回目检结论，不出新图，不提前写方向。',
       ]
         .join('\n')
@@ -110,35 +129,33 @@ export function SheetReview({
       remember(key, marked)
       keyRef.current = picture
       changed(marked)
-      session.follow(text, 'generation-review', true, [
-        target,
-        ...pictures.flatMap((p) => (p ? [p] : [])).slice(0, 3),
-      ])
+      session.follow(text, 'generation-review', true, [target, ...pictures.slice(0, 3)])
     }
     const tryOnce = () =>
       void exclusive(key, request).catch((e) => {
         if (live) fail(message(e))
       })
-    const timer = setTimeout(tryOnce, 300)
+    fail('')
+    timer = setTimeout(tryOnce, 300)
     document.addEventListener('visibilitychange', tryOnce)
     return () => {
       live = false
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', tryOnce)
     }
-  }, [canStart, canvas.id, changed, entry.execution, key, node.id, picture, room])
+  }, [canStart, canvas.id, changed, entry.execution, key, node.data.selected_version_id, picture, room])
   if (!role) return null
   if (saved || entry.saved)
     return saved && active ? (
       <ContinueRole canvas={canvas} node={saved} ticket={key} picture={picture} />
     ) : null
-  if (!matches) return <small>画布已换版，未自动使用这张图。</small>
+  if (issue) return <small>{issue}</small>
   return (
     <>
       {error && <p role="alert">{error}</p>}
       {active && role.inspect && !entry.stopped && (
         <div className="sg-tools">
-          <small>{entry.review ? '已交给助手核对' : '准备核对画面'}</small>
+          {!error && <small>{entry.review ? '已交给助手核对' : '准备核对画面'}</small>}
           <button
             onClick={() => {
               const a = loadApproval(key)
@@ -210,17 +227,10 @@ function AdoptSheet({
         const saveOp = a.saveOp ?? { id: crypto.randomUUID(), created: new Date().toISOString() }
         const { role } = a
         remember(key, { ...a, saveOp })
-        const fresh = await fetchCanvas(c.id)
-        const output = fresh.nodes.find((n) => n.id === a.output)
-        if (
-          !owns(output, picture, a.execution) ||
-          output?.prompt?.draft_revision !== a.operation.payload.draft_revision
-        )
-          throw Error('已换图或更改草稿，未覆盖角色卡。')
-        const existing = savedCard(fresh, picture)
+        const { saved: existing } = await checkedSheet(c.id, a, picture)
         const result =
           existing ??
-          (await finishRole(fresh, role.research, role.card, picture, role.style, true, saveOp, {
+          (await finishRole(c, role.research, role.card, picture, role.style, true, saveOp, {
             output: a.output,
             execution: a.execution,
           }))
@@ -310,7 +320,6 @@ function ContinueRole({
         if (manual) show('请等待当前操作完成。')
         return
       }
-      pendingContinuations.delete(ticket)
       wait(true)
       const c = await fetchCanvas(canvas.id)
       const saved = savedCard(c, picture)
@@ -333,11 +342,15 @@ function ContinueRole({
         return
       const check = loadApproval(ticket)
       if (check?.execution !== a.execution || check?.continued || check?.saved !== x.id) return
+      pendingContinuations.delete(ticket)
       remember(ticket, { ...a, continued: true })
       finish(true)
       session.roleReady(saved, a.role.research)
     })
-      .catch((e) => show(message(e)))
+      .catch((e) => {
+        if (pendingContinuations.get(ticket)?.picture === picture) pendingContinuations.delete(ticket)
+        show(message(e))
+      })
       .finally(() => {
         if (live.current) wait(false)
       })
@@ -385,11 +398,11 @@ export function ReviewResult({
 }) {
   const room = useContext(RoomContext)
   const current = loadApproval(approvalKey(canvas.id, v.output))
-  const n = canvas.nodes.find((x) => x.id === v.output)
   const saved = savedCard(canvas, v.picture)
-  const match =
-    current?.execution === v.execution && current?.review === v.picture && owns(n, v.picture, v.execution)
+  const match = current?.execution === v.execution && current?.review === v.picture
   if (!saved && !match) return <p className="cc-agent-note">原图已变化或没有本机建卡确认，请从画布核对。</p>
+  const issue = !saved && match && sheetSource(canvas, current, v.picture).issue
+  if (issue) return <p className="cc-agent-note">{issue}</p>
   return (
     <section className="sr-sheet sg-card" aria-label="三视图核对结果">
       <div className="sg-line">

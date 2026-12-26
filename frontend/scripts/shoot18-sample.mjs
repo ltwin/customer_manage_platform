@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 export const origin = 'http://127.0.0.1:8798'
 export const entry = origin + '/v18.html'
 export const root = entry + '#/creative/canvases/'
-export async function seed(page, name = '近卫阿米娅 · 漫展场照') {
+export async function seed(page, name = '近卫阿米娅 · 漫展场照', version = 18) {
   const read = (path) =>
     readFileSync(new URL('../../docs/prototypes/creative-workspace/' + path, import.meta.url))
   const input = JSON.parse(read('v18/fixtures/amiya.json'))
@@ -16,10 +16,11 @@ export async function seed(page, name = '近卫阿米娅 · 漫展场照') {
   for (const s of input.plan.shots)
     for (const k of [s.clay, s.lit])
       frames[k] = 'data:image/jpeg;base64,' + read('v18/fixtures/' + k + '.jpg').toString('base64')
-  await page.goto(entry)
+  const url = version === 19 ? 'http://127.0.0.1:8799/v19.html' : entry
+  await page.goto(url)
   await page.locator('.bk-launch,.bk').first().waitFor()
   return await page.evaluate(
-    async ({ name, input, frames }) => {
+    async ({ name, input, frames, url }) => {
       const { cardCommands } = await import('/src/shootstudio/characters.ts')
       const { readScene, commandScene } = await import('/src/creative-scene/api.ts')
       const { currentAccount } = await import('/src/creative-canvas/editor/api.ts')
@@ -28,7 +29,7 @@ export async function seed(page, name = '近卫阿米娅 · 漫展场照') {
       const { readPlan, writePlan, atMarker, snapshot } = await import('/src/shootdemo/data.ts')
       const { scene, plan, card } = input
       const projects = await projectList()
-      if (location.origin !== 'http://127.0.0.1:8798') throw Error('请在 V18 演示端口运行')
+      if (location.origin !== new URL(url).origin) throw Error('请核对演示端口')
       const existing = projects.find((p) => p.name === name)
       if (existing) {
         const found = await fetchCanvas(existing.default_canvas_id)
@@ -95,8 +96,7 @@ export async function seed(page, name = '近卫阿米娅 · 漫展场照') {
         doc = await snapshot(doc.id, doc.revision)
         const shot = atMarker(doc, plan.shots[0].marker)
         if (shot?.facts) break
-        if (attempt === 2 || !shot?.problem?.includes('骨架'))
-          throw Error(shot?.problem || '无法还原预演')
+        if (attempt === 2 || !shot?.problem?.includes('骨架')) throw Error(shot?.problem || '无法还原预演')
         await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)))
       }
       const old = await find('photo.shoot_plan')
@@ -138,7 +138,7 @@ export async function seed(page, name = '近卫阿米娅 · 漫展场照') {
         ]),
       }
     },
-    { name, input, frames },
+    { name, input, frames, url },
   )
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

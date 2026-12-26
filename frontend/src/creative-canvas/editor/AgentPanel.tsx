@@ -698,6 +698,8 @@ function AgentConversation({
   useEffect(() => {
     setDismissedSelectionSig(null)
   }, [selSig, conversation, archivedView])
+  // 自动续接只发送委托中明确指定的素材。整理画布时的临时选区仍留给手动消息。
+  const [submitAfterCommit, setSubmitAfterCommit] = useState<'manual' | 'extension' | null>(null)
   const selectionPlan = planSelectionAttachments({
     canvas,
     selection,
@@ -705,6 +707,7 @@ function AgentConversation({
     dismissed:
       dismissedSelectionSig !== null && dismissedSelectionSig === selSig,
     suppressed:
+      submitAfterCommit === 'extension' ||
       !!editingSceneID || !!imageRunControl ||
       archivedView ||
       !!canvas?.archived ||
@@ -854,19 +857,18 @@ function AgentConversation({
   }, [pendingRequest, pendingReady])
   // 点发送时先把待选引用转正，等这一轮渲染出新正文后再发，
   // 引用数量、图片能力这些检查都按转正后的正文算。
-  const [submitAfterCommit, setSubmitAfterCommit] = useState(false)
   function submit() {
     if (pendingKey && !waiting) {
       editor.current?.commitPending()
       setPendingKey(null)
-      setSubmitAfterCommit(true)
+      setSubmitAfterCommit('manual')
       return
     }
     sendDraft()
   }
   useEffect(() => {
     if (!submitAfterCommit) return
-    setSubmitAfterCommit(false)
+    setSubmitAfterCommit(null)
     sendDraft()
     // sendDraft reads the draft after the pending reference was committed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -897,13 +899,14 @@ function AgentConversation({
     if (refs.length) setMaterials(refs)
     const prefix = request.scene ? '@[' + addSceneRef(request.scene) + '] ' : ''
     setDraft(prefix + refs.map(ref => '@[' + mentionKey(ref) + '] ').join('') + request.text)
-    if(request.submit&&!attachments.items.length&&!selectionPlan.attached.length&&!pendingKey&&chosenModel?.available){
-      setSubmitAfterCommit(true)
-    }else if(request.submit){
+    if (request.submit && !attachments.items.length && chosenModel?.available) {
+      clearPending()
+      setSubmitAfterCommit('extension')
+    } else if (request.submit) {
       setError('原委托已恢复。请核对引用和模型后发送。')
     }
     requestAnimationFrame(() => editor.current?.focus())
-  }, [extension, catalog, listRead, parked, waiting, archivedView, locked, active, draft, attachments.items.length, selectionPlan.attached.length, pendingKey, chosenModel?.available])
+  }, [extension, catalog, listRead, parked, waiting, archivedView, locked, active, draft, attachments.items.length, chosenModel?.available])
   const unsupportedImage =
     hasImage &&
     !(waiting ? runImageInput : chosenModel?.capability.image_input)

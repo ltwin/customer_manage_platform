@@ -1,3 +1,5 @@
+import { Gallery } from '../shootvisual/Gallery.tsx'
+import { visualDemo } from '../shootbinding/version.ts'
 import { useContext, useState, useEffect } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, Clapperboard, Plus, Sparkles, X } from 'lucide-react'
@@ -69,7 +71,9 @@ export function Launcher(host: DocumentHost) {
             onClick={() => {
               host.setAgent(true)
               ask(
-                '我想拍一组照片。请负责从创意讨论、分镜预演到现场安排。由我决定造型、方向、选片和费用。我的拍摄条件是',
+                visualDemo
+                  ? '我想和你一起策划拍摄。先核实造型，再用草图讨论构图，等我选定再预演。我的拍摄条件是'
+                  : '我想拍一组照片。请负责从创意讨论、分镜预演到现场安排。由我决定造型、方向、选片和费用。我的拍摄条件是',
                 undefined,
                 'cosplay-shoot-planning',
               )
@@ -78,6 +82,7 @@ export function Launcher(host: DocumentHost) {
             交给助手策划
           </Button>
         )}
+        {visualDemo && <Gallery host={host} />}
         {plans.length === 1 && (
           <Button icon={<Clapperboard size={15} />} onClick={() => open(plans[0])}>
             打开策划
@@ -105,8 +110,13 @@ export function Launcher(host: DocumentHost) {
         </Button>
       </div>
       {blank && example && (
-        <Button variant="ghost" onClick={() => navigate('/creative/canvases/' + example + '?plan=first')}>
-          查看近卫阿米娅三镜实录
+        <Button
+          variant="ghost"
+          onClick={() =>
+            navigate('/creative/canvases/' + example + (visualDemo ? '?sketch=all' : '?plan=first'))
+          }
+        >
+          {visualDemo ? '体验近卫阿米娅的草图与三镜' : '查看近卫阿米娅三镜实录'}
         </Button>
       )}
       {missing && (

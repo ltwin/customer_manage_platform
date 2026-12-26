@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { demoPage, demoRedirect, demoURL } from '../src/shootdemo/entry.ts'
 
 test('each demo serves only its own page, including when another version already has a session', () => {
-  const versions = ['v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16', 'v17', 'v18']
+  const versions = ['v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16', 'v17', 'v18', 'v19']
   for (const server of versions) {
     assert.equal(demoRedirect(server, '/'), '/' + server + '.html')
     for (const [i, page] of versions.entries()) {

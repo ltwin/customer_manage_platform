@@ -23,6 +23,7 @@ if (!hub && (!cases.length || cases.some((c) => hubCases.includes(c)))) {
         'conflict',
         'outfit',
         'flow',
+        'whileGenerating',
         'correction',
         'manual',
         'lost',

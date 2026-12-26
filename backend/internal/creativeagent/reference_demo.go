@@ -166,7 +166,7 @@ func (s *Service) ShootResult(ctx context.Context, scope store.AccountScope, run
 		return BlockDetail{}, ErrNotFound
 	}
 	switch detail.ToolKey {
-	case "read_webpage", "search_images", "search_web", "compose_shots", "propose_character", "propose_generation", "review_generation", "edit_canvas":
+	case "read_webpage", "search_images", "search_web", "compose_shots", "propose_character", "propose_generation", "review_generation", "edit_canvas", presentVisual:
 	default:
 		return BlockDetail{}, ErrNotFound
 	}

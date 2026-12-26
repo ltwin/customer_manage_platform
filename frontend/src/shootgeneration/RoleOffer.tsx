@@ -1,3 +1,5 @@
+import { Evidence } from '../shootvisual/Evidence.tsx'
+import { visualDemo } from '../shootbinding/version.ts'
 import { useContext, useRef, useState } from 'react'
 import { ArrowUpRight, Check, PencilLine, UserRound } from 'lucide-react'
 import type { Canvas } from '../creative-canvas/editor/api.ts'
@@ -129,17 +131,18 @@ export function RoleOffer({
           )
         )}
       </div>
-      {!small && (
+      {!small && (!visualDemo || r.question || r.reuse || r.turnaround) && (
         <p>
           {r.question ||
             (r.reuse ? '已找到库中角色卡。' : r.turnaround ? '已找到可复用的设定图。' : role.appearance)}
         </p>
       )}
+      {visualDemo && <Evidence r={r} compact={!!small} />}
       <details>
-        <summary>造型依据与出处</summary>
+        <summary>{visualDemo ? '外貌与资料来源' : '造型依据与出处'}</summary>
         <p>{role.appearance}</p>
-        {r.facts && <p>{r.facts}</p>}
-        {r.missing && <p>待核对　{r.missing}</p>}
+        {(!visualDemo || !small) && r.facts && <p>{r.facts}</p>}
+        {!visualDemo && r.missing && <p>待核对　{r.missing}</p>}
         <SourceList r={r} />
         {!!portrait && (
           <button onClick={() => room.current?.host.focus?.([portrait], true)}>
@@ -148,7 +151,7 @@ export function RoleOffer({
         )}
       </details>
       {!small && (
-        <div className="sr-tools">
+        <div className={visualDemo ? 'sr-tools sv-role' : 'sr-tools'}>
           <button
             disabled={pending}
             className="sr-accent"
@@ -170,7 +173,9 @@ export function RoleOffer({
                   ? '核对三视图并建卡'
                   : r.question
                     ? '确认这套造型'
-                    : '请助手准备三视图'}
+                    : visualDemo
+                      ? '准备三视图'
+                      : '请助手准备三视图'}
           </button>
           {!r.turnaround && (
             <button disabled={pending} onClick={() => open('sheet')}>

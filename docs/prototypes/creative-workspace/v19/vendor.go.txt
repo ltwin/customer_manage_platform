@@ -1,0 +1,70 @@
+// V19 offline browser tests only. No external provider.
+package llmgateway
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+type localVendor struct{}
+
+func (localVendor) Key() ProviderKey { return ProviderOpenAICompatible }
+func (localVendor) Invoke(_ context.Context, r ProviderRequest) (Result, error) {
+	var in, out, cache int64 = 120, 55, 0
+	res := Result{Text: "本地验证完成", FinishReason: FinishStop, Model: r.Snapshot.RequestModelID, Usage: UsageEvidence{InputTotalTokens: &in, OutputTokens: &out, InputCachedTokens: &cache}}
+	if len(r.Chat.Tools) == 0 {
+		return res, nil
+	}
+	last := ""
+	step := 0
+	var data []byte
+	for _, m := range r.Chat.Messages {
+		if m.Role == RoleUser {
+			step = 0
+			for _, b := range m.Blocks {
+				last += b.Text
+			}
+		}
+		if m.Role == RoleTool {
+			step++
+			data, _ = json.Marshal(m)
+		}
+	}
+	call := func(n string, v any) (Result, error) {
+		raw, err := json.Marshal(v)
+		res.Text = ""
+		res.FinishReason = FinishToolCalls
+		res.ToolCalls = []ToolCall{{ID: fmt.Sprintf("probe%d", step), Index: 0, Name: n, Arguments: raw}}
+		return res, err
+	}
+	if ids := regexp.MustCompile("QA (cwdoc_[a-z0-9-]+) ([a-zA-Z0-9_-]+)").FindStringSubmatch(last); len(ids) == 3 {
+		if step == 0 {
+			return call("read_visual", map[string]string{"id": regexp.MustCompile("ccrv_[a-z0-9-]+").FindString(last)})
+		}
+		if step == 1 {
+			return call("compose_shots", map[string]any{"document_id": ids[1], "based_on_revision": 2, "design": map[string]any{"from": ids[2], "limits": map[string]any{"props": "available", "retreat_m": 4, "headwear_m": 0.24, "lights": 1}, "shots": []any{map[string]any{"name": "构图验证", "intent": "让开眼睛", "adaptation": "同一布景低机位", "camera": map[string]any{"at": []float64{0.25, 1.1, 3.7}, "to": []float64{0, 0.95, 0}, "aspect": "4:5", "mm": 42}}}}})
+		}
+		res.Text = "预演交接已核验"
+		return res, nil
+	}
+	if strings.Contains(last, "只修改") {
+		id := regexp.MustCompile("ccrv_[a-z0-9-]+").FindString(last)
+		if id == "" {
+			id = regexp.MustCompile("ccrv_[a-z0-9-]+").FindString(string(data))
+		}
+		if step == 0 {
+			return call("read_visual", map[string]string{"id": id})
+		}
+		if step == 1 {
+			return call("present_visual", map[string]string{"parent": id, "title": "降低剑尖", "intent": "让开眼睛", "before": "M28 51", "after": "M28 105"})
+		}
+		return res, nil
+	}
+	if step == 0 {
+		return call("present_visual", map[string]string{"title": "斜线与目光", "intent": "保留立柱和斜线，注意剑锋距离。", "svg": `<svg viewBox="0 0 300 360"><rect width="300" height="360" fill="#eddab2"/><path d="M230 0V360" stroke="#5e787d" stroke-width="18"/><circle cx="156" cy="101" r="24" fill="#162c40"/><path d="M150 120L80 300L150 250L212 310Z" fill="#294d5a"/><path d="M28 51L190 196" stroke="#e87331" stroke-width="6"/></svg>`})
+	}
+	return res, nil
+}
