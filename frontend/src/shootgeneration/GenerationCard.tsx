@@ -1,3 +1,6 @@
+import { directionIssue, restyle, coverage } from './artDirection.ts'
+import { OutfitEvidence } from './OutfitEvidence.tsx'
+import { styleNames } from '../creative-canvas/assets/character.ts'
 import { Evidence } from '../shootvisual/Evidence.tsx'
 import { OutfitOptions } from '../shootstudio/Research.tsx'
 import { priorOutfitResearch } from './references.ts'
@@ -62,6 +65,10 @@ export function GenerationCard(props: OptionsProps) {
   const [after, continueWith] = useState(prior ? prior.research.after : r?.after)
   const [custom, typed] = useState(false)
   const style = promptStyle(prompt.text, targetStyle(r?.style))
+  const art = sheet ? offer.art : undefined
+  const checked = coverage(r?.inspection, ids)
+  const warning = art ? directionIssue(prompt.text, style) : ''
+  const gaps = art && (!checked || !!checked.gaps.length || !!r?.missing)
   const frames = activeGenerationMode(model?.parameters ?? [], prompt.parameters) === 'frames'
   const [confirmedKey, setConfirmedKey] = useState('')
   const visibleKey = quote
@@ -100,6 +107,7 @@ export function GenerationCard(props: OptionsProps) {
   const role: RoleChoice | undefined =
     sheet && r && card
       ? {
+          ...(art ? { prompt: prompt.text } : {}),
           research: {
             ...r,
             after,
@@ -127,9 +135,9 @@ export function GenerationCard(props: OptionsProps) {
       actions(async () => submitted(await submitOnce(c.id, key, entry)))
       return
     }
-    if (needsRef || !model || !quote || locked || editor.syncing || editor.alert) return
+    if (warning || needsRef || !model || !quote || locked || editor.syncing || editor.alert) return
     const target = { canvas, node, model, prompt, quote, offer, role }
-    if ((node.status.latest_execution_id || quote.estimate_micros === null) && !confirmAgain) {
+    if ((gaps || node.status.latest_execution_id || quote.estimate_micros === null) && !confirmAgain) {
       confirm(true)
       return
     }
@@ -153,7 +161,9 @@ export function GenerationCard(props: OptionsProps) {
       ? '确认本次生成'
       : sheet
         ? inspect
-          ? '生成三视图并建卡'
+          ? art
+            ? '生成三视图并核对'
+            : '生成三视图并建卡'
           : '生成后我来核对'
         : offer.purpose === 'storyboard'
           ? '生成分镜'
@@ -164,7 +174,8 @@ export function GenerationCard(props: OptionsProps) {
   const disabled =
     busy ||
     props.locked ||
-    (!waiting && (!quote || editor.syncing || !!editor.alert || editor.conflict || missing || needsRef))
+    (!waiting &&
+      (!quote || editor.syncing || !!editor.alert || editor.conflict || missing || !!warning || needsRef))
   return (
     <section className="sr-sheet sg-card" aria-label="模型选项">
       <div className="sg-line sg-head">
@@ -210,20 +221,24 @@ export function GenerationCard(props: OptionsProps) {
             disabled={locked}
             style={style}
             choose={(s) => {
-              if (s !== style) {
-                change(styledPrompt(prompt, s))
+              if (s !== style || !!warning) {
+                change(art ? restyle(prompt, s, art) : styledPrompt(prompt, s))
                 confirm(false)
               }
             }}
           />
-          {visualDemo && <Evidence r={r} ids={ids} compact />}
+          {art && ids.length ? (
+            <OutfitEvidence research={r} ids={ids} style={style} locked={!!locked || editor.syncing} />
+          ) : (
+            visualDemo && <Evidence r={r} ids={ids} compact />
+          )}
           {!visualDemo && r.missing && (
             <details className="sg-evidence">
               <summary>需要核对的细节</summary>
               <small>{r.missing}</small>
             </details>
           )}
-          {custom && <small>保留手改提示词，换画风后请核对描述。</small>}
+          {custom && !art && <small>保留手改提示词，换画风后请核对描述。</small>}
         </>
       )}
       {missing && <p role="alert">缺少本轮造型资料，已保留生成草稿。请先重新载入。</p>}
@@ -397,17 +412,45 @@ export function GenerationCard(props: OptionsProps) {
             <button onClick={editor.keepText}>保留我的提示词</button>
           </div>
         </div>
-      ) : editor.alert && !waiting ? (
+      ) : editor.alert && !waiting && !warning ? (
         <div role="alert">
           {editor.alert} <button onClick={editor.retry}>重新核对</button>
         </div>
       ) : null}
+      {warning && (
+        <div role="alert">
+          {warning}
+          <button
+            disabled={locked}
+            onClick={() =>
+              room.current?.follow(
+                [
+                  '帮我把下面的手改稿适配为' +
+                    styleNames[style] +
+                    '，保留造型事实和手改细节，消除画风冲突。准备新三视图草稿，不生图。',
+                  prompt.text,
+                ]
+                  .join('\n')
+                  .replaceAll('@[', '＠['),
+                'character-card',
+                false,
+                canvas.nodes.filter((n) => ids.includes(n.data.content_revision_id ?? '')),
+              )
+            }
+          >
+            让助手适配画风
+          </button>
+        </div>
+      )}
       {failure && <p role="alert">{failure}</p>}
       {confirmAgain && (
         <div className="sg-notice">
+          {gaps && <p>{checked ? '未核实的部分将由模型推演。' : '已自行核对这组造型参考后再确认。'}</p>}
           {quote?.estimate_micros === null
             ? (quote.provider ?? '当前供应商') + ' 未接入项目报价，将按供应商账单计费。'
-            : '这是一次新的生成，可能再次扣费。'}
+            : node.status.latest_execution_id
+              ? '这是一次新的生成，可能再次扣费。'
+              : ''}
           <button onClick={() => confirm(false)}>取消</button>
         </div>
       )}

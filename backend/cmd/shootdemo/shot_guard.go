@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/samson/customer-manage-platform/backend/internal/creativeagent"
 	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
 	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
 	"github.com/samson/customer-manage-platform/backend/internal/creativescene"
@@ -58,6 +59,20 @@ func checkStudioRender(ctx context.Context, tx store.TxAccountScope, in creative
 	var config json.RawMessage
 	if err := tx.QueryRow(ctx, "creative_nodes", "config", "canvas_id=$2 AND id=$3", in.CanvasID, in.NodeID).Scan(&config); err != nil {
 		return err
+	}
+	if version == "v22" {
+		var cfg struct {
+			Sheet bool `json:"shoot_sheet"`
+		}
+		if json.Unmarshal(config, &cfg) == nil && cfg.Sheet {
+			p, err := creativecanvas.StudioRenderDraftInTx(ctx, tx, in.CanvasID, in.NodeID)
+			if err != nil {
+				return err
+			}
+			if p == nil || len(p.References) == 0 || !creativeagent.ValidOutfitPrompt(p.Text) {
+				return creativeops.Explain(creativecanvas.ErrVersionConflict, "请核对三视图的画风与参考原图，消除提示词中的冲突")
+			}
+		}
 	}
 	var p renderProof
 	b, err := os.ReadFile(proofFile(version, tx.AccountID(), in.CanvasID, in.NodeID))

@@ -533,3 +533,72 @@
   transform: translateY(-50%);
   box-shadow: none;
 }
+
+.sg-inspection {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.sg-inspection summary,
+.sg-inspection details p {
+  overflow-wrap: anywhere;
+}
+.sg-inspection summary {
+  cursor: pointer;
+}
+.sg-inspection details p {
+  margin: 5px 0;
+  color: var(--sub);
+}
+.sg-inspection a,
+.sg-inspection button {
+  color: var(--ink-strong);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.sg-view-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.sg-view-strip span {
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: color-mix(in srgb, #c38e44 12%, transparent);
+}
+.sg-view-strip [data-checked='true'] {
+  background: color-mix(in srgb, #309c78 13%, transparent);
+}
+.sg-inspection > div:last-child button {
+  padding: 0 4px;
+  font-size: 12px;
+  min-height: 22px;
+}
+
+.sg-quality details {
+  border-top: 1px solid var(--line, var(--border));
+  padding: 7px 0;
+}
+.sg-quality summary {
+  cursor: pointer;
+  font-size: 13px;
+}
+.sg-quality summary span {
+  float: right;
+  font-size: 12px;
+  color: var(--sub);
+}
+.sg-quality summary span[data-result='revise'] {
+  font-weight: 650;
+  color: var(--ink-strong);
+}
+.sg-quality p {
+  font-size: 12px;
+  color: var(--sub);
+  margin: 6px 0;
+}
+.sg-quality .sg-mini {
+  margin-top: 8px;
+}

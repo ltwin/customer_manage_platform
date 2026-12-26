@@ -23,7 +23,7 @@ const sheetLifetime = 8 * time.Hour
 
 var sheetMu sync.Mutex
 
-const sheetDir = "var/v21/contact"
+var sheetDir = "var/v21/contact"
 
 func sheetPath(step, id string) string {
 	return filepath.Join(sheetDir, fmt.Sprintf("%x.png", sha256.Sum256([]byte(step+"|"+id))))

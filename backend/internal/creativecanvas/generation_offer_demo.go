@@ -25,6 +25,7 @@ type ShotTarget struct {
 // GenerationOfferInput cannot request execution. Placement and source pins
 // must succeed together, even after replay.
 type GenerationOfferInput struct {
+	Sheet      bool            `json:"sheet,omitempty"`
 	Shot       *ShotTarget     `json:"shot,omitempty"`
 	Canvas     string          `json:"canvas"`
 	Kind       string          `json:"kind"`
@@ -78,6 +79,9 @@ func PlaceGenerationDraft(ctx context.Context, scope store.AccountScope, cmd cre
 		}
 		node := "cwnode_" + uuid.NewSHA1(uuid.NameSpaceOID, []byte("draft/"+tx.AccountID()+"/"+cmd.OperationID)).String()
 		var config map[string]any
+		if v.Sheet {
+			config = map[string]any{"shoot_sheet": true}
+		}
 		if v.Shot != nil {
 			// Reserve space for the two camera plates. The browser rechecks
 			// their space when the user chooses to pin the actual frames.

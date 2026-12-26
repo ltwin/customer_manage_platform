@@ -140,6 +140,9 @@ func visualFile(scope store.AccountScope, canvas, rev string) string {
 	version := "v19"
 	if len(extensionProofTools) > 0 {
 		version = "v20"
+		if outfitStudio {
+			version = "v22"
+		}
 	}
 	return filepath.Join("var", version, "visuals", name)
 }

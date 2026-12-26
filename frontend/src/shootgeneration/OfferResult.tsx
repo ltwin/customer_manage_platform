@@ -47,7 +47,9 @@ export function OfferResult({ canvas, offer, research: r, latest, readOnly }: Of
   const found = proposal
     ? matchingRole(canvas.nodes, proposal.originalCard ? proposal : { ...proposal, style: 'unclassified' })
     : undefined
-  const canAct = latest && !readOnly && !canvas.archived
+  const [reopen, resume] = useState(false)
+  const canResume = !!offer.art && !readOnly && !canvas.archived && !latest
+  const canAct = (latest || (canResume && reopen)) && !readOnly && !canvas.archived
   const refresh = () => room.current?.host.refresh()
   const execution = n?.status.active_execution_id || n?.status.latest_execution_id
   const [check, again] = useState(0)
@@ -133,6 +135,11 @@ export function OfferResult({ canvas, offer, research: r, latest, readOnly }: Of
         </button>
       </div>
       {visualDemo && isSheet && r && <Evidence r={r} compact />}
+      {canResume && !found && state === 'idle' && !waiting && (
+        <div className="sg-tools">
+          <button onClick={() => resume(true)}>重新打开草稿</button>
+        </div>
+      )}
       {done && n.content?.kind === 'image' && (
         <div className="sg-result">
           <Photo id={done} label="画布图片" />

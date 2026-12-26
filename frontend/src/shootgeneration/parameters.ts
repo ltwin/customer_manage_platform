@@ -11,6 +11,7 @@ import {
   type Prompt,
 } from '../creative-canvas/editor/generation.ts'
 import { styleNames } from '../creative-canvas/assets/character.ts'
+import { artOf, type Art } from './artDirection.ts'
 import type { TargetStyle } from './role.ts'
 
 export type Model = components['schemas']['CreativeGenerationModel']
@@ -22,6 +23,7 @@ export type Quote = {
   upper_micros: number | null
 }
 export type Offer = {
+  art?: Art
   purpose: 'media' | 'character_sheet' | 'storyboard'
   id: string
   run: string
@@ -38,6 +40,7 @@ export function fromOffer(value: Record<string, unknown>, run: string, block: st
   )
     return
   const result: Offer = { purpose, id, run, block }
+  if (purpose === 'character_sheet' && artOf(value)) result.art = artOf(value)
   if (purpose === 'storyboard') {
     if (
       typeof value.document_id !== 'string' ||

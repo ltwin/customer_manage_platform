@@ -1,5 +1,5 @@
 import { Gallery } from '../shootvisual/Gallery.tsx'
-import { visualDemo } from '../shootbinding/version.ts'
+import { visualDemo, outfitStudio } from '../shootbinding/version.ts'
 import { useContext, useState, useEffect } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, Clapperboard, Plus, Sparkles, X } from 'lucide-react'
@@ -70,6 +70,10 @@ export function Launcher(host: DocumentHost) {
             icon={<Sparkles size={15} />}
             onClick={() => {
               host.setAgent(true)
+              if (outfitStudio) {
+                ask('', undefined, 'cosplay-shoot-planning')
+                return
+              }
               ask(
                 visualDemo
                   ? '我想和你一起策划拍摄。先核实造型，再用草图讨论构图，等我选定再预演。我的拍摄条件是'

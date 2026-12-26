@@ -27,6 +27,8 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
+var extensionCurrentInputsOnly func(*creativeskill.Snapshot) bool
+
 var (
 	// ErrBusy means the conversation's write slot is already held. It is not
 	// a failure of the request: the same words submitted after the current run
@@ -582,6 +584,11 @@ func (s *Service) planHistoryInTx(ctx context.Context, tx store.TxAccountScope, 
 	var skill *creativeskill.Snapshot
 	if resolved.Skill != nil {
 		skill = &resolved.Skill.Snapshot
+		// A narrowly scoped platform review uses only the submitted images
+		// and instruction. Older guesses and tool previews stay in chat.
+		if extensionCurrentInputsOnly != nil && resolved.Command == "" && extensionCurrentInputsOnly(skill) {
+			return plannedHistory{Kind: runKindChat}, nil
+		}
 	}
 	measure, err := s.currentMeasureInTx(ctx, tx, conversationID, consentID, model, skill, entry)
 	if err != nil {

@@ -41,6 +41,7 @@ type studyPick struct {
 	Use     string `json:"use"`
 }
 type selectionArgs struct {
+	OutfitStudy
 	Identity string      `json:"identity,omitempty"`
 	Purpose  string      `json:"purpose"`
 	Items    []studyPick `json:"items"`
@@ -54,6 +55,7 @@ type selectedImage struct {
 	Use    string `json:"use"`
 }
 type recommendation struct {
+	OutfitStudy
 	Identity string          `json:"identity,omitempty"`
 	ID       string          `json:"selection_id"`
 	Purpose  string          `json:"purpose"`
@@ -61,7 +63,8 @@ type recommendation struct {
 }
 
 func (*selector) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: selectRefsTool, Desc: "看过 preview_web_images 后，替创作者选好一组默认图。按用途分别调用。只推荐，不写入。制作三视图请用返回的 selection_id 调 import_web_images，再核对画布原图。", ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
+	info := &schema.ToolInfo{Name: selectRefsTool, Desc: "看过 preview_web_images 后，替创作者选好一组默认图。按用途分别调用。只推荐，不写入。制作三视图请用返回的 selection_id 调 import_web_images，再核对画布原图。"}
+	params := map[string]*schema.ParameterInfo{
 		"identity": {Type: schema.String, Desc: "角色设定必填。根据独立来源核对主图可见的身份标志和本套服装特征，说明吻合点，最多 120 字。不能只凭标题或武器。"},
 		"purpose":  {Type: schema.String, Required: true, Enum: studyPurposes, Desc: "同版造型 character、动作 pose、分镜构图 composition、光影 lighting 或场地 location。"},
 		"items": {Type: schema.Array, Required: true, Desc: "跨批次选 1–4 张互补参考，主参考在前。角色主图必须先单张放大查看，传单张的 preview_id。", ElemInfo: &schema.ParameterInfo{Type: schema.Object, SubParams: map[string]*schema.ParameterInfo{
@@ -69,7 +72,12 @@ func (*selector) Info(context.Context) (*schema.ToolInfo, error) {
 			"number":     {Type: schema.Integer, Required: true, Desc: "左上角的原图编号，起始为 1。"},
 			"use":        {Type: schema.String, Required: true, Desc: "简述这张图具体用在哪，例如 侧面 · 右肩甲与衣领，60 字内。"},
 		}}},
-	})}, nil
+	}
+	if outfitStudio {
+		outfitFields(params)
+	}
+	info.ParamsOneOf = schema.NewParamsOneOfByParams(params)
+	return info, nil
 }
 
 // A retained result must belong to this conversation, and its tool block
@@ -118,12 +126,16 @@ func (t *selector) InvokableRun(ctx context.Context, raw string, _ ...tool.Optio
 	if (a.Purpose == "character" && a.Identity == "") || utf8.RuneCountInString(a.Identity) > 120 {
 		return "", refuseTool("请用 identity 简述主图与独立来源中身份和服装的可见吻合处，最多 120 字。")
 	}
-	out := recommendation{Identity: a.Identity, ID: toolStepFrom(ctx), Purpose: a.Purpose}
+	if err := t.h.checkStudy(ctx, a); err != nil {
+		return "", err
+	}
+	out := recommendation{OutfitStudy: a.OutfitStudy, Identity: a.Identity, ID: toolStepFrom(ctx), Purpose: a.Purpose}
 	if out.ID == "" {
 		return "", ErrRunState
 	}
 	for _, it := range a.Items {
 		var p struct {
+			Crop    []int          `json:"crop"`
 			Run     string         `json:"search_run"`
 			Block   string         `json:"search_block"`
 			Purpose string         `json:"purpose"`
@@ -133,8 +145,8 @@ func (t *selector) InvokableRun(ctx context.Context, raw string, _ ...tool.Optio
 		if err := t.h.studyRecord(ctx, it.Preview, previewWebTool, &p); err != nil {
 			return "", err
 		}
-		if a.Purpose == "character" && len(out.Items) == 0 && len(p.Cells) != 1 {
-			return "", refuseTool("请先用 preview_web_images 单独放大主图核实身份与服装，必要时 crop。将该单张的 preview_id 作为首项。")
+		if a.Purpose == "character" && len(out.Items) == 0 && (len(p.Cells) != 1 || outfitStudio && len(p.Crop) > 0) {
+			return "", refuseTool("请先用 preview_web_images 单独放大主图核实身份与服装，传未裁剪的整图。将该单张的 preview_id 作为首项。")
 		}
 		if p.Purpose != "" && p.Purpose != a.Purpose {
 			return "", refuseTool("该批用途不同，请按原用途选图。需要另作他用时先按新用途复看。")
@@ -233,6 +245,11 @@ func (t *selectedImport) InvokableRun(ctx context.Context, raw string, opts ...t
 	if err != nil {
 		return "", err
 	}
+	if outfitStudio && sel.Purpose == "character" {
+		if previous, err := t.handler.existingOutfit(ctx, sel.ID); err != nil || previous != "" {
+			return previous, err
+		}
+	}
 	args, err := t.handler.chosenOriginals(ctx, sel)
 	if err != nil {
 		return "", err
@@ -247,7 +264,16 @@ func (t *selectedImport) InvokableRun(ctx context.Context, raw string, opts ...t
 	if err != nil {
 		return "", err
 	}
-	return t.handler.importWebImages(ctx, string(body))
+	result, err := t.handler.importWebImages(ctx, string(body))
+	if err != nil || !outfitStudio || sel.Purpose != "character" {
+		return result, err
+	}
+	var payload map[string]json.RawMessage
+	if json.Unmarshal([]byte(result), &payload) != nil || payload == nil {
+		return result, nil
+	}
+	payload["outfit_target"], _ = json.Marshal(sel.Subject)
+	return marshalToolResult(payload)
 }
 
 // Only the latest recommendation in this run can be inherited implicitly.
@@ -373,6 +399,9 @@ func (h *runtimeHandler) checkSelection(ctx context.Context, v *characterProposa
 	if len(v.References) > 0 {
 		if len(v.Uses) != len(v.References) {
 			return refuseTool("按 references 原顺序逐张写 uses，说明能确认的造型细节。")
+		}
+		if outfitStudio {
+			return h.applyInspection(ctx, v)
 		}
 		return nil
 	}

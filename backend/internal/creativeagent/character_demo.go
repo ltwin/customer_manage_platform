@@ -16,26 +16,27 @@ import (
 type proposalTool struct{ h *runtimeHandler }
 
 type characterProposal struct {
-	SourceRun     string   `json:"-"`
-	Question      string   `json:"question,omitempty"`
-	References    []string `json:"references,omitempty"`
-	Turnaround    string   `json:"turnaround,omitempty"`
-	Base          string   `json:"base_revision,omitempty"`
-	Asset         string   `json:"asset_id,omitempty"`
-	AssetRevision string   `json:"asset_revision,omitempty"`
-	AfterConfirm  string   `json:"after_confirm,omitempty"`
-	Name          string   `json:"name"`
-	IP            string   `json:"ip,omitempty"`
-	Variant       string   `json:"variant,omitempty"`
-	Facts         string   `json:"facts,omitempty"`
-	Appearance    string   `json:"appearance,omitempty"`
-	Performance   string   `json:"performance"`
-	Missing       string   `json:"missing,omitempty"`
-	Style         string   `json:"style,omitempty"`
-	Uses          []string `json:"uses,omitempty"`
-	Selection     string   `json:"selection_id,omitempty"`
-	NoMatch       string   `json:"no_match,omitempty"`
-	Picks         []int    `json:"picks,omitempty"`
+	Inspection    *outfitReport `json:"inspection,omitempty"`
+	SourceRun     string        `json:"-"`
+	Question      string        `json:"question,omitempty"`
+	References    []string      `json:"references,omitempty"`
+	Turnaround    string        `json:"turnaround,omitempty"`
+	Base          string        `json:"base_revision,omitempty"`
+	Asset         string        `json:"asset_id,omitempty"`
+	AssetRevision string        `json:"asset_revision,omitempty"`
+	AfterConfirm  string        `json:"after_confirm,omitempty"`
+	Name          string        `json:"name"`
+	IP            string        `json:"ip,omitempty"`
+	Variant       string        `json:"variant,omitempty"`
+	Facts         string        `json:"facts,omitempty"`
+	Appearance    string        `json:"appearance,omitempty"`
+	Performance   string        `json:"performance"`
+	Missing       string        `json:"missing,omitempty"`
+	Style         string        `json:"style,omitempty"`
+	Uses          []string      `json:"uses,omitempty"`
+	Selection     string        `json:"selection_id,omitempty"`
+	NoMatch       string        `json:"no_match,omitempty"`
+	Picks         []int         `json:"picks,omitempty"`
 }
 
 func (*proposalTool) Info(context.Context) (*schema.ToolInfo, error) {
@@ -86,6 +87,9 @@ func (t *proposalTool) InvokableRun(ctx context.Context, raw string, _ ...tool.O
 	var v characterProposal
 	if err := strictArguments(raw, &v); err != nil {
 		return "", err
+	}
+	if v.Inspection != nil {
+		return "", refuseTool("核验记录由画布自动关联。")
 	}
 	if extensionImageImport == nil && (v.Selection != "" || v.NoMatch != "") {
 		return "", refuseTool("请只使用本次工具声明的参数。")

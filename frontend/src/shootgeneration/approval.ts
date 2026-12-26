@@ -1,3 +1,4 @@
+import { directionIssue } from './artDirection.ts'
 import type { components } from '../api/schema'
 import {
   currentAccount,
@@ -15,7 +16,13 @@ import type { Character } from '../creative-canvas/assets/character.ts'
 import type { TargetStyle } from './role.ts'
 import { visibleImage } from './role.ts'
 
-export type RoleChoice = { research: Research; card: Character; style: TargetStyle; inspect: boolean }
+export type RoleChoice = {
+  research: Research
+  card: Character
+  prompt?: string
+  style: TargetStyle
+  inspect: boolean
+}
 export type Approval = {
   operation: components['schemas']['CreativeRequestExecutionRequest']
   output: string
@@ -61,11 +68,14 @@ export async function validateApproval(input: Target) {
   const { current, live } = await checkedDraft(canvas, node, prompt)
   const issue = inputIssue(current, live, prompt, model)
   if (issue) throw Error(issue)
-  if (offer.id !== node.id || !live.prompt || live.status.active_execution_id)
-    throw Error('生成目标已变化。')
+  if (offer.id !== node.id || !live.prompt || live.status.active_execution_id) throw Error('生成目标已变化。')
   if (offer.purpose === 'character_sheet') {
     if (!role?.card.appearance.trim() || !role.card.name.trim() || role.research.question)
       throw Error('请核对角色资料后再生成。')
+    if (offer.art) {
+      const problem = directionIssue(prompt.text, role.style)
+      if (problem) throw Error(problem)
+    }
     if (
       role.research.originalCard &&
       !current.nodes.some(
@@ -90,12 +100,7 @@ export async function validateApproval(input: Target) {
   return executionInput(current, live, model)
 }
 
-function recordExecution(
-  canvas: string,
-  key: string,
-  entry: Approval,
-  result: Partial<Execution>,
-): Approval {
+function recordExecution(canvas: string, key: string, entry: Approval, result: Partial<Execution>): Approval {
   const current = loadApproval(key)
   if (
     key !== approvalKey(canvas, entry.output) ||
@@ -134,8 +139,7 @@ export async function submitOnce(canvas: string, key: string, entry: Approval): 
   const account = currentAccount()
   if (!account || key !== approvalKey(canvas, entry.output)) throw Error('会话已改变')
   const current = loadApproval(key)
-  if (current?.operation.operation_id !== entry.operation.operation_id)
-    throw Error('请核对最新的执行记录。')
+  if (current?.operation.operation_id !== entry.operation.operation_id) throw Error('请核对最新的执行记录。')
   if (current.execution) return current
   let result: Execution
   try {

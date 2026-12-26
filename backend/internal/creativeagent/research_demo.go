@@ -148,8 +148,12 @@ func (t *researchPreview) InvokableRun(ctx context.Context, raw string, _ ...too
 	if err != nil {
 		return "", err
 	}
-	if count >= 6 {
-		return "", refuseTool("本次已试读六组参考，请沿用已见的画面。")
+	limit := 6
+	if outfitStudio && a.Purpose == "character" {
+		limit = 12
+	}
+	if count >= limit {
+		return "", refuseTool("本次预览次数已用完，请沿用已见的画面。")
 	}
 	ref, items, err := t.search(ctx, a)
 	if err != nil {

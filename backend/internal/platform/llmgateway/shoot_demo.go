@@ -11,13 +11,21 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
-// ConfigureShootV10 is only called by the isolated V10 launcher. Retain the
+// ConfigureShootV10 is only called by the isolated demo launcher. Retain the
 // configured routes, pricing, disabled states and model-specific capabilities.
 func ConfigureShootV10(ctx context.Context, scope store.AccountScope, opts *Options) error {
+	return configureShootCatalog(ctx, scope, opts, []string{"deepseek-flash-thinking", gpt63AstraKey})
+}
+
+func ConfigureShootV22(ctx context.Context, scope store.AccountScope, opts *Options) error {
+	return configureShootCatalog(ctx, scope, opts, []string{"deepseek-flash-thinking", gpt63AstraKey, "gpt-6.2-sol"})
+}
+
+func configureShootCatalog(ctx context.Context, scope store.AccountScope, opts *Options, keys []string) error {
 	base := opts.Catalog
 	var models []Model
 	var deployments []Deployment
-	for _, key := range []string{"deepseek-flash-thinking", gpt63AstraKey} {
+	for _, key := range keys {
 		model, ok := base.models[key]
 		if !ok {
 			return fmt.Errorf("missing V10 model %q", key)

@@ -1,3 +1,4 @@
+import { inspectionOf, type Inspection } from '../shootgeneration/artDirection.ts'
 import { parseSketch, type Sketch } from '../shootvisual/visual.ts'
 import { parseCheck, type Review } from '../shootgeneration/review.ts'
 import { fromOffer, type Offer } from '../shootgeneration/parameters.ts'
@@ -17,6 +18,7 @@ export type Candidate = {
 }
 export type Batch = { block: string; run: string; hits: Candidate[] }
 export type Research = {
+  inspection?: Inspection
   resume?: boolean
   after?: 'idea' | 'compose'
   question?: string
@@ -166,10 +168,11 @@ export function studyFrom(records: StudyRecord[]) {
           const page = linkTo(x.page_url)
           if (page) importedPages[text(x.content_revision_id)] = page
         }
-    } else if (tool === 'propose_character' && text(obj.name)) {
+    } else if (tool === 'propose_character' && text(obj.name) && !offer?.art) {
       for (const k of ['name', 'variant', 'ip', 'facts', 'appearance', 'performance', 'missing'] as const)
         out[k] = text(obj[k])
       out.turn = run
+      out.inspection = inspectionOf(record(obj.inspection))
       out.selection = text(obj.selection_id) || undefined
       out.noMatch = text(obj.no_match) || undefined
       out.selectionInputs = imports.get(out.selection ?? '')

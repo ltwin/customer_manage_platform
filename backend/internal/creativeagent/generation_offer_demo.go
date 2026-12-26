@@ -68,11 +68,15 @@ func (t *offerTool) Info(context.Context) (*schema.ToolInfo, error) {
 	if menu.Len() == 0 {
 		menu.WriteString(" 暂无可用模型，请告知创作者，可使用已有图片。")
 	}
+	wording := "完整的生成提示词，只描述画面，不写命令、内部编号、链接。"
+	if outfitStudio {
+		wording += " 三视图只写不含画风的造型、版式和限制正文。严禁写画风、上色方式，工具会按角色提案自动装配。"
+	}
 	return &schema.ToolInfo{Name: generationOfferTool, Desc: "在画布创建可编辑的图片或视频生成草稿并推送模型选项。不会执行或扣费。每次只提一个方案，等人确认。用于建卡时须先完成本轮 propose_character，不要并发。无需另建图片节点。可用模型和参数" + menu.String(),
 		ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 			"purpose":         {Type: schema.String, Required: true, Enum: []string{"media", "character_sheet", "storyboard"}, Desc: "单独出图或视频 media，三视图用于建卡 character_sheet，已有分镜渲染 storyboard。"},
 			"title":           {Type: schema.String, Required: true, Desc: "成品短名"},
-			"prompt":          {Type: schema.String, Required: true, Desc: "完整的生成提示词，只描述画面，不写命令、内部编号、链接。"},
+			"prompt":          {Type: schema.String, Required: true, Desc: wording},
 			"model":           {Type: schema.String, Required: true, Desc: "从可用目录选择模型标识。"},
 			"parameters_json": {Type: schema.String, Required: true, Desc: "仅填所选模型支持的参数 JSON 对象字符串，图像请明确画幅、分辨率和画质。"},
 			"references":      {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}, Desc: "按输入顺序选定本画布可用素材修订。建卡沿用造型提案已核对参考，分镜渲染由画布固定取景图，两种情形均省略。"},
@@ -165,7 +169,15 @@ func (t *offerTool) inputs(ctx context.Context, a *studioOffer, c creativecanvas
 			return nil, refuseTool("请沿用角色资料中核对过的参考，省略 references。")
 		}
 		refs = role.References
-		a.Prompt = styledSheetPrompt(a.Prompt, role.Style)
+		if outfitStudio {
+			a.Prompt, err = outfitDirection(a.Prompt, role.Style)
+			if err != nil {
+				return nil, err
+			}
+			a.Title = excerpt(role.Name+" · 三视图", 90)
+		} else {
+			a.Prompt = styledSheetPrompt(a.Prompt, role.Style)
+		}
 	case "media":
 		if extensionImageImport != nil {
 			var proposal characterProposal
@@ -249,7 +261,7 @@ func (t *offerTool) InvokableRun(ctx context.Context, raw string, _ ...tool.Opti
 	if (len(refs) > 0 || a.Purpose == "storyboard") && model.Kind == "image" && !creativegeneration.StudioImageReference(model) {
 		return "", refuseTool("本机图生图请选择目录中标明可用参考图的模型，保留原有素材。")
 	}
-	draft := creativecanvas.GenerationOfferInput{Canvas: c.ID, Kind: model.Kind, Title: a.Title, Model: model.Key, Prompt: a.Prompt, Parameters: norm, Sources: refs}
+	draft := creativecanvas.GenerationOfferInput{Sheet: outfitStudio && a.Purpose == "character_sheet", Canvas: c.ID, Kind: model.Kind, Title: a.Title, Model: model.Key, Prompt: a.Prompt, Parameters: norm, Sources: refs}
 	if a.Purpose == "storyboard" {
 		draft.Shot = &creativecanvas.ShotTarget{Document: a.Document, Marker: a.Marker, Revision: fmt.Sprint(a.Revision)}
 	}
@@ -285,6 +297,11 @@ func (t *offerTool) InvokableRun(ctx context.Context, raw string, _ ...tool.Opti
 		return "", err
 	}
 	out["purpose"] = a.Purpose
+	if draft.Sheet {
+		for k, text := range outfitArt {
+			out["art_"+k] = text
+		}
+	}
 	if a.Purpose == "storyboard" {
 		out["document_id"] = a.Document
 		out["shot"] = a.Marker

@@ -45,6 +45,9 @@ func studioVisible(h *runtimeHandler, name string) bool {
 	if raw == "" {
 		return true
 	}
+	if outfitStudio && raw == reviewSheetTool {
+		return name == reviewSheetTool
+	}
 	switch name {
 	case readResultTool, readSkillTool, loadSkillTool, searchSkillsTool, readHistoryTool, updatePlanTool:
 		return true

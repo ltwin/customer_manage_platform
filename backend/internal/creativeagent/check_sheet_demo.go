@@ -18,15 +18,22 @@ const reviewSheetTool = "review_generation"
 
 type sheetCheck struct{ h *runtimeHandler }
 type sheetVerdict struct {
-	Verdict string `json:"verdict"`
-	Note    string `json:"note"`
+	Checks  []qualityCheck `json:"checks,omitempty"`
+	Verdict string         `json:"verdict"`
+	Note    string         `json:"note"`
 }
 
 func (*sheetCheck) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: reviewSheetTool, Desc: "只报告对本轮第一张已附生成图的视觉核对结果。不能看见、不能判断时选 unsure。不能修改画布或发起生成。", ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
+	info := &schema.ToolInfo{Name: reviewSheetTool, Desc: "只报告对本轮第一张已附生成图的视觉核对结果。不能看见、不能判断时选 unsure。不能修改画布或发起生成。"}
+	params := map[string]*schema.ParameterInfo{
 		"verdict": {Type: schema.String, Required: true, Enum: []string{"pass", "revise", "unsure"}, Desc: "确实看清符合要求 pass，明显瑕疵 revise，图像不可见或拿不准 unsure。"},
 		"note":    {Type: schema.String, Required: true, Desc: "一两句说明能直接观察到的依据，如裁切、视角、服装结构。"},
-	})}, nil
+	}
+	if outfitStudio {
+		params["checks"] = qualityParameter()
+	}
+	info.ParamsOneOf = schema.NewParamsOneOfByParams(params)
+	return info, nil
 }
 func (t *sheetCheck) InvokableRun(ctx context.Context, raw string, _ ...tool.Option) (string, error) {
 	var verdict sheetVerdict
@@ -35,6 +42,9 @@ func (t *sheetCheck) InvokableRun(ctx context.Context, raw string, _ ...tool.Opt
 	}
 	if (verdict.Verdict != "pass" && verdict.Verdict != "revise" && verdict.Verdict != "unsure") || strings.TrimSpace(verdict.Note) == "" || utf8.RuneCountInString(verdict.Note) > 360 {
 		return "", refuseTool("请简短说明目检结果。")
+	}
+	if err := verdict.checkQuality(); err != nil {
+		return "", err
 	}
 	h := t.h
 	var canvas, picture, node, execution string
@@ -73,10 +83,18 @@ func (t *sheetCheck) InvokableRun(ctx context.Context, raw string, _ ...tool.Opt
 		if !ok {
 			return refuseTool("本次输出未应用或已换版，不可采用。")
 		}
+		if outfitStudio {
+			return verifySheetInputs(ctx, tx, h, canvas, node, picture, execution)
+		}
 		return nil
 	})
 	if err != nil {
 		return "", err
 	}
-	return marshalToolResult(map[string]string{"output": node, "picture": picture, "execution": execution, "verdict": verdict.Verdict, "note": verdict.Note})
+	return marshalToolResult(struct {
+		sheetVerdict
+		Output    string `json:"output"`
+		Picture   string `json:"picture"`
+		Execution string `json:"execution"`
+	}{verdict, node, picture, execution})
 }

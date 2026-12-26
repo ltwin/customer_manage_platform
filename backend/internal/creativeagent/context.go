@@ -363,6 +363,11 @@ func messageToolName(m *schema.Message, names map[string]string) string {
 	return m.ToolName
 }
 
+// Optional demo inspection, after consent and revision authorization,
+// before historical previews compete for the current image allowance.
+var extensionInspectionItems func(*schema.Message, string) []webImportImageItem
+var extensionInspection func(context.Context, *runtimeHandler, *schema.Message, []webImportImageItem, map[string]bool) ([]llmgateway.Message, []string, error)
+
 func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Message, messages []llmgateway.Message) ([]llmgateway.Message, error) {
 	if h.replay != nil {
 		return h.replay.Messages, nil
@@ -429,7 +434,11 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 				}
 				characters[i] = attachments
 			}
-			if items := webImportImageItems(message, tname); len(items) > 0 {
+			items := webImportImageItems(message, tname)
+			if extensionInspectionItems != nil && i == len(source)-1 && len(items) == 0 {
+				items = extensionInspectionItems(message, tname)
+			}
+			if len(items) > 0 {
 				enrichWebImportTitles(items, toolArgs[message.ToolCallID])
 				webImports[i] = items
 				for _, item := range items {
@@ -537,6 +546,20 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 	}
 	h.setLibraryBound(carried)
 	h.setBoundCompactions(boundCompactions)
+	if extensionInspection != nil && imageAuthorized && len(source) > 0 {
+		last := len(source) - 1
+		if items := webImports[last]; len(items) > 0 {
+			focused, ids, err := extensionInspection(ctx, h, source[last], items, readable)
+			if err != nil {
+				return nil, err
+			}
+			if len(focused) > 0 {
+				h.setBoundRevisions(ids)
+				h.setComposition(composeMessages(nil, focused, 0, nil))
+				return focused, nil
+			}
+		}
+	}
 	seen := map[string]bool{}
 	var total int64
 	placement := h.visualPlacement(source)
