@@ -1,0 +1,1271 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>
+    一击之前 · Cosplay 造型研究
+  </title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #171b1e;
+      color: #f1efe6;
+      margin: auto;
+      max-width: 1300px;
+      font:
+        16px/1.7 -apple-system,
+        'PingFang SC',
+        sans-serif;
+      padding: 4vw;
+    }
+    h1 {
+      font:
+        600 clamp(36px, 6vw, 72px)/1.16 Georgia,
+        'Songti SC',
+        serif;
+      margin: 15px 0;
+    }
+    small,
+    b {
+      color: #9cdbc8;
+      font-size: 13px;
+      letter-spacing: 0.07em;
+    }
+    p {
+      max-width: 67ch;
+      color: #c8ccce;
+    }
+    button,
+    input {
+      font: inherit;
+      border: 1px solid #454b4d;
+      border-radius: 7px;
+      background: #24292c;
+      color: #ddd;
+      padding: 7px 12px;
+      cursor: pointer;
+    }
+    button[aria-pressed='true'] {
+      background: #9cdbc8;
+      color: #10251c;
+    }
+    button:hover,
+    a:hover {
+      border-color: #9cdbc8;
+      color: #9cdbc8;
+    }
+    nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    header,
+    main {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+      gap: 3vw;
+      align-items: start;
+    }
+    a {
+      color: #9cdbc8;
+      text-underline-offset: 4px;
+    }
+    hr {
+      margin: 30px 0;
+      border: 0;
+      border-top: 1px solid #43464b;
+    }
+    img {
+      width: 100%;
+      border-radius: 8px;
+    }
+    header {
+      align-items: center;
+    }
+    section {
+      position: sticky;
+      top: 25px;
+    }
+    article {
+      border-top: 1px solid #414749;
+      padding: 11px 0;
+    }
+    article a {
+      display: flex;
+      gap: 12px;
+      align-items: baseline;
+      text-decoration: none;
+      color: #eee;
+    }
+    article small {
+      margin-left: auto;
+      color: #abb6b9;
+      letter-spacing: 0;
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+    article span {
+      flex-shrink: 0;
+    }
+    input {
+      width: 100%;
+      margin: 20px 0;
+      font-size: 15px;
+    }
+    main {
+      margin-top: 20px;
+    }
+    figure {
+      margin: 0;
+    }
+    figcaption {
+      font-size: 14px;
+      color: #bcc5ca;
+    }
+    select {
+      font: inherit;
+      padding: 8px 10px;
+      background: #202628;
+      color: #e4efec;
+      border: 1px solid #4e605e;
+      border-radius: 6px;
+      max-width: 100%;
+      width: 100%;
+    }
+    .pair,
+    .test {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 2vw;
+    }
+    .pair figure {
+      display: grid;
+      grid-template-columns: minmax(125px, 1.2fr) minmax(140px, 1fr);
+      gap: 15px;
+      align-items: center;
+    }
+    .pair p {
+      font-size: 15px;
+      line-height: 1.6;
+      margin: 12px 0;
+    }
+    .pair figcaption {
+      min-width: 0;
+    }
+    .pair img {
+      display: block;
+      background: #21272b;
+    }
+    .pair.blind p,
+    .pair.blind select,
+    .pair.blind small {
+      visibility: hidden;
+    }
+    .controls {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin: 12px 0 16px;
+      gap: 12px;
+    }
+    .controls button {
+      flex-shrink: 0;
+    }
+    .test img {
+      background: #21272b;
+      aspect-ratio: 16/9;
+      object-fit: cover;
+    }
+    details summary {
+      cursor: pointer;
+      color: #b3e2d0;
+    }
+    @media (max-width: 970px) {
+      .pair figure {
+        display: block;
+      }
+      .pair p {
+        font-size: 14px;
+      }
+      .pair figcaption {
+        margin-top: 10px;
+      }
+      .pair.blind figcaption {
+        display: none;
+      }
+      .pair {
+        gap: 14px;
+      }
+      .test {
+        display: block;
+      }
+      .test figure {
+        margin-top: 14px;
+      }
+      .pair select {
+        font-size: 14px;
+        padding: 6px;
+      }
+    }
+    @media (max-width: 740px) {
+      main,
+      header {
+        display: block;
+      }
+      section {
+        position: static;
+      }
+      nav {
+        flex-wrap: nowrap;
+        overflow: auto;
+      }
+      nav button {
+        flex: none;
+      }
+      article a {
+        flex-wrap: wrap;
+      }
+      h2 {
+        margin-bottom: 6px;
+      }
+    }
+  </style>
+  <header>
+    <div>
+      <b>V20　/　POSE STUDIES</b>
+      <h1>一击之前</h1>
+      <p>
+        先读剪影，再看握点。对照同一台 45 mm
+        相机下的两次起势。手腕回到髋旁以后，仍需根据角色判断前手是在阻挡、引路还是招呼。
+      </p>
+    </div>
+    <figure>
+      <a href="motion.png"><img src="motion.png" alt="起跳拖剑前后对照" /></a>
+      <figcaption>原试摆与人工改姿。蓝色为合成剑线示意，橙色为手臂关节投影。</figcaption>
+    </figure>
+  </header>
+  <hr />
+  <b>01　/　动作对读</b>
+  <div class="controls">
+    <div>任选两张白模，先猜动作发生在哪一拍。再看肩、髋和道具各自的方向。</div>
+    <button id="blind" aria-pressed="false">隐藏提示</button>
+  </div>
+  <div class="pair" id="pair"></div>
+  <hr />
+  <b>02　/　从试摆到实时 GI</b>
+  <h2>近卫阿米娅 · 向前看，剑留在上一拍</h2>
+  <div class="test">
+    <figure>
+      <a href="retake.png"><img src="retake.png" alt="同机位两版姿态，左侧前手更近" /></a>
+      <figcaption>
+        真实 Agent
+        根据反馈重摆。两版都用了同一副腿，差别集中在胸腔和前手。先看前臂是否挡脸，再判断动作读成前冲还是招手。
+      </figcaption>
+    </figure>
+    <figure>
+      <a href="amiya-gi.jpg"><img src="amiya-gi.jpg" alt="立柱前的持剑起势，实时 GI 试灯 C" /></a>
+      <figcaption>
+        试灯 C。查看握点、轮廓和地面投影。主体是通用素体，没有兔耳、披风和假发。现场做静态分层，腾空留给合成。
+      </figcaption>
+    </figure>
+  </div>
+  <hr />
+  <b>03　/　视觉研究来源</b>
+  <p>按主题看观察要点，点击条目访问来源。上面的可编辑动作均为另行制作的原创示范。</p>
+  <nav></nav>
+  <main>
+    <section>
+      <small id="count"></small>
+      <h2></h2>
+      <p id="lesson"></p>
+      <p><a href="proof.jpg">查看原创白模联系表 ↗</a></p>
+      <details>
+        <summary>取样方法与局限</summary>
+        <p>
+          本轮查看公开检索结果中可见的缩略图，按来源页地址和画面排重，成组动作按一项计。保留 218
+          条观察，另列前期 20
+          篇小红书笔记。仅做造型研究，不复制第三方图像。链接可能指向聚合页或需要登录。未据此确认作者、画师身份、原作授权、焦距或现场支撑方式。画面包含实拍、绘制与合成，不能把它直接视为真人动作规范。
+        </p>
+      </details>
+    </section>
+    <div>
+      <input type="search" placeholder="在全部主题中搜索，如前膝、回眸、握柄" aria-label="搜索参考" />
+      <div id="list"></div>
+    </div>
+  </main>
+  <script type="application/json" id="db">
+    [
+      [
+        "空中起势",
+        "左膝领方向，后腿向身后收，另一只手回应剑的斜线。缩小剪影，看膝与肘是否挤在同一侧。检查反例，当两腿同弯、两臂同时打直时，挥剑容易读成跳操。",
+        [
+          ["错开两张脸", "https://wwwgustavcolombia.blogspot.com/2021/04/basara-4-284714-basara-4.html"],
+          ["衣摆接续前腿", "https://x.com/i/trending/2048077469211894158"],
+          ["手臂平衡倾斜", "https://x.com/1_ichihide"],
+          ["后折腿打开树影", "https://geekzania.stuartrunhamphotography.co.uk/witcher.html"],
+          ["双膝错开形成节奏", "https://stardustsoda.blog.fc2.com/blog-entry-13.html"],
+          ["仰拍前膝放大", "https://www.pinterest.com/pin/444730531923136151/"],
+          ["重心前送而剑留后", "https://dc.watch.impress.co.jp/docs/column/1571981.html"],
+          ["袖口延展肩线", "https://kulturnetz-landau.de/veranstaltung/ryan-hayashi-2yoz/"],
+          [
+            "身躯腾起仍保留视线",
+            "https://chine.in/actualite/cangzhou-une-ville-heure-des-arts-martiaux_24146.html"
+          ],
+          ["踢腿切开裙摆", "https://twfan.net/user/1088405894197436416/old/1"],
+          ["区分刺出和踢腿", "https://zjnews.zjol.com.cn/202512/t20251203_31379011.shtml"],
+          ["袖摆组成扇面", "https://www.etsy.com/listing/4412779441/shinobu-kocho-cosplay-costume-insect"],
+          ["收腿腾出落点", "https://cosppi.net/archives/4501"]
+        ]
+      ],
+      [
+        "法术视线",
+        "先用眼睛和掌心定出能量中心，再画光效。掌心遮住嘴、杖头贴眼、特效大于人物都是需要额外确认的选择。",
+        [
+          ["掌尖承接上方火光", "https://www.animatetimes.com/news/img.php?id=1606811355&n=9&p=1"],
+          [
+            "对角双光源",
+            "https://www.moddb.com/members/amielynn/images/vivienne-dragon-age-inquisition-cosplay4"
+          ],
+          ["杖端和侧裙分离", "https://www.redbull.com/pl-pl/cosplay-on-arshania-cosplay"],
+          [
+            "一侧召唤一侧支撑",
+            "https://medium.com/quoineglobal/introducing-cure-worldcosplay-and-the-cosplay-token-a8c9cfbad578"
+          ],
+          [
+            "弧光避脸",
+            "https://www.diffus.me/models/pvc-style-model-movable-figure-model-v2-0-civitai-edition"
+          ],
+          ["低手持杖高手起势", "https://www.seaart.ai/explore/detail/17b848990496fc7aea9f76e84d128955"],
+          ["低垂手臂引向掌心", "https://kr.pinterest.com/pin/502503270913937431/"],
+          ["两手之间的圆弧", "https://lineagem.shop/classic/"],
+          [
+            "单膝与杖呼应",
+            "https://www.artofit.org/image-gallery/9218374228478480/black-mage-by-artfulshrapnel-on-deviantart/"
+          ],
+          ["高光衬托侧脸", "https://www.deviantart.com/byanel/art/Staff-mage-960097715"],
+          ["手掌迎向高处", "https://gametyrant.com/news/this-female-diablo-3-cosplay-left-me-spellbound"],
+          ["眼神追向出画火光", "https://www.etsy.com/listing/764407220/witcher-3-inspired-leather-armor-for"]
+        ]
+      ],
+      [
+        "角色取舍",
+        "近景可裁剑尖，但留出眼睛、握点和剑刃之间的空隙。把角色认知分解为头饰、手套厚度与武器方向，避免仅靠模仿服装。",
+        [
+          ["低线横穿", "https://www.yuanqxz.com/post/1036.html"],
+          ["前臂与护手", "https://yglsr.com/2022/08/12/15811/"],
+          [
+            "倚靠与重心",
+            "https://fetcherx.com/post/twitter/1123541951070986243?search=%E6%98%8E%E6%97%A5%E6%96%B9%E8%88%9F"
+          ],
+          ["侧光分开内外衣", "https://www.hoyolab.com/article/39090011"],
+          [
+            "跪姿横刃",
+            "https://www.yesstyle.com/en/mikasa-arknights-chen-cosplay-costume-set-props/info.html/pid.1092832581"
+          ],
+          ["回眸与前景剑", "https://www.etsy.com/nz/market/shizuka_cosplay"],
+          ["暗部靠轮廓", "https://www.hoyolab.com/article/36456836"],
+          [
+            "屈膝与立剑",
+            "https://shopee.com.my/Arknights-Texas-the-Omertosa-Cosplay-Costume-Costume-Set-i.1081817384.20093602298"
+          ],
+          ["斜构图对抗墙线", "https://game.xiaomi.com/viewpoint/1392689531_1643380494957_16"],
+          ["视线越过肩甲", "https://www.hoyolab.com/article/36394234"],
+          ["耳朵与窗框", "https://www.hoyolab.com/article/35795979"],
+          ["弓步出刃", "https://www.pinterest.com/dj_jonnyblaze/cosplay-poses-male/"],
+          ["暗背景留刃光", "https://wall.alphacoders.com/big.php?i=1040557"],
+          ["双臂框脸", "https://animatetimes.com/news/details.php?id=1652709614&p=2"],
+          ["高举刀让出脸", "https://twoucan.com/profile/hiraPhotoTokyo"],
+          [
+            "低位侧撑",
+            "https://www.lukeistheblacksheep.com/blogv1/2015/4/10/psylocke-hipster-ariel-cosplay-shoot"
+          ],
+          [
+            "刀刃指向前景",
+            "https://m.kumparan.com/kumparanwoman/perjalanan-cosplayer-perempuan-di-indonesia-lebih-dari-sekadar-imej-sensual-1zbAfG0gGhs"
+          ],
+          ["斜刀切开衣摆", "https://saiganak.com/other/finalfantasy13-10th-anniversary-lightning-cosplay/"],
+          [
+            "拖影延长攻击线",
+            "https://www.desertcart.in/products/575543163-maryparty-nezuko-costume-set-demon-slayer-cosplay-clothes-for-kimetsu"
+          ],
+          [
+            "上举双手保留眉眼",
+            "https://wig-supplier.com/products/demon-slayer-kimetsu-no-yaiba-tanjirou-kamado-short-wine-red-men-cosplay-wigs"
+          ],
+          [
+            "发梢指向来路",
+            "https://rare-gallery.com/1102819-women-cosplay-long-hair-anime-brunette-black-hair-red-eyes-sword-akame-ga-kill-akame-clothing-lady-s.html"
+          ]
+        ]
+      ],
+      [
+        "武器重量",
+        "先定位握柄再查剑尖，双手间距决定支点的读法。对照蓄力、劈下与收势。宽刃侧对镜头会折成一条线，必要时绕柄转动刃面。",
+        [
+          ["宽窄站距变化", "https://ie.pinterest.com/characterdesigh/character-pose-fencing-holding-swords/"],
+          ["由蹬地过渡到冲刺", "https://papik.pro/risunki/anime/3675-risunok-anime-bitva-29-foto.html"],
+          ["换握方向", "https://storage.googleapis.com/dcylrsvfyognfe/draw-anime-katana.html"],
+          ["收身与反弓", "https://www.pinterest.com/pin/275986283397855899/"],
+          ["连续拆分", "https://df.nexon.com/df/mediazone/magazine?mode=view&no=1669514&p=web"],
+          ["刀尖下垂", "https://www.sohu.com/a/445961281_120171660"],
+          ["头侧起刀", "https://www.pinterest.com/pin/703756186333234/"],
+          ["抬腿与短兵器", "https://www.pinterest.com/pin/25332816642339061/"],
+          ["肩后宽刃", "https://www.pinterest.com/pin/dnd-stuff--319755642305085194/"],
+          ["刺与挡的肘向", "https://jp.pinterest.com/pin/59532026389135455/"],
+          ["攻防连贯剪影", "https://www.pinterest.com/pin/11259067806548972/"],
+          ["竖剑托起胸线", "https://getdrawings.com/female-warrior-drawing"],
+          ["旋转分拍", "https://booth.pm/ja/items/7409750"],
+          ["近身到伸展", "https://www.pinterest.com/pin/pose-refs-for-drawing--438045501249743633/"],
+          ["躯干与宽剑反向", "https://www.pinterest.com/pin/char-design--1829656092690388/"],
+          [
+            "肩上后摆",
+            "https://blog.copainter.ai/en/https-copainter-team-ghost-io-ghost-editor-post-69a9166a4ac1e10001435340-en/"
+          ],
+          ["拉开弧度", "https://costsick.personalizarxforce.com/how-to-draw-a-godsword.html"],
+          ["向下冲击", "https://www.pinterest.com/pin/369576713171394125/"],
+          ["反向弧线", "https://page.onstove.com/epicseven/global/view/4071037"],
+          ["剑尖水平出画", "https://www.pinterest.com/pin/savan-character-render--386113368030821792/"]
+        ]
+      ],
+      [
+        "长柄与透视",
+        "双手沿杆轴错开，远手定方向、近手控幅度。换侧机位检查枪尖是否只剩圆点，故意冲镜时保留杆身可读长度。",
+        [
+          ["前后手间距", "https://br.pinterest.com/pin/321937073360481444/"],
+          ["水平交锋", "https://batterypastor.weebly.com/anime-boy-with-spear-girl-with-staff.html"],
+          ["立到斜的转折", "https://www.pinterest.com/pin/725924033667577801/"],
+          ["持杆站势", "https://www.pinterest.com/ideas/holding-spear-behind-back/928984466024/"],
+          ["连续前刺", "https://www.pinterest.com/pin/7599893116348652/"],
+          ["斜跨身体", "https://www.pinterest.com/loganart00/spear-staff-poses/"],
+          ["高低位切换", "https://www.pinterest.com/launte13/spear-poses/"],
+          ["枪尾拖地", "https://k.sina.com.cn/article_3178541805_pbd74b2ed02700fd1s.html"],
+          ["长柄与衣袖", "https://fzdschool.com/blog_posts/character-designs-by-fzd-students"]
+        ]
+      ],
+      [
+        "蹬伸与折叠",
+        "前膝、后脚、视线三点决定读出的方向。看侧面区分离地、腾空顶点和将落地。动作摄影只借姿形，实际复现需另定支撑或分层合成。",
+        [
+          ["水平伸展", "https://www.lcsd.gov.hk/en/nsyg/2023/promotion/gallery/highlights/wushu.html"],
+          [
+            "前压与反手剑",
+            "https://www.grid.id/read/04921937/foto-deretan-aksi-lindswell-kwok-hingga-dapat-acungan-jempol-dari-jokowi"
+          ],
+          ["剑在头上后方", "https://nvns.net/news_view.php?new_csn=1467&new_sn=96402"],
+          [
+            "曲膝与回望",
+            "https://www.aa.com.tr/id/headline-hari/lindswell-di-antara-emas-asian-games-dan-rehat-dari-pertandingan/1238366"
+          ],
+          [
+            "一高一低",
+            "https://www.activesgcircle.gov.sg/read/hangzhou-2022-team-singapores-women-taolu-athletes-kickstart-wushu-programme"
+          ],
+          ["向侧面展开", "https://www.sohu.com/a/402689373_754099"],
+          ["抬腿后回收", "https://www.sohu.com/na/402813457_120754197"],
+          ["两臂展平", "https://www.waylandliwushu.com/learn-wushu-toronto/"],
+          ["肩膀与脚尖对拉", "https://www.jadexu.com/be-inspired"],
+          ["两腿分剪", "https://www.xinhuanet.com/english/2018-08/19/c_137402211.htm"],
+          ["空手上引", "https://www.zaobao.com.sg/news/sports/story20230511-1393508"],
+          ["高腿与眼线", "https://thanhnien.vn/kiem-thuat-wushu-tags607034.html"],
+          ["逆光剪影", "https://wudangsanfengpai.squarespace.com/wudang-sanfeng-taiji-sword"],
+          ["墙面引导", "https://www.wudangwushu.com/media"],
+          ["后腿高收", "https://www.wudangkungfu.net/master-tai-lai/"],
+          ["低剑反挑", "https://au.pinterest.com/megsadeth4826/martial-arts/"]
+        ]
+      ],
+      [
+        "剑术分拍",
+        "让眼睛先走，髋再转，持剑肩留在上一拍。把出鞘和斩击拆成不同瞬间，贴近身体的手要有具体任务。",
+        [
+          ["竖刃防御", "https://posemy.art/fighting-stance-poses/sword-fighting-stance-pose/2436/"],
+          [
+            "双臂异向",
+            "https://imgur.com/gallery/pose-day-dual-sword-swing-step-down-pose-reference-1VxXmFa"
+          ],
+          ["关节折线", "https://www.borndigital.co.jp/book/9784862465849/"],
+          ["举剑压缩", "https://posemy.art/sword-fight-poses/female-jumping-sword-pose/3406/"],
+          ["持剑转身序列", "https://faestock.com/products/sword-poses-stock-model-reference-pack"],
+          ["后拉双手", "https://www.pinterest.com/pin/art-reference--11118330327380766/"],
+          ["头上架剑", "https://www.pinterest.com/deityxyameii/sword-fighting-poses/"],
+          ["低身压刃", "https://www.deviantart.com/tanya-buka/art/Sword-fight-751905727"],
+          ["双臂收合", "https://www.pinterest.com/pin/672936369347013394/"],
+          ["互相格挡", "https://www.pinterest.com/pin/pinterest--188940146862148866/"],
+          ["双臂贯穿身体", "https://www.pinterest.com/pin/717550153102755410/"],
+          ["跪地回刀", "https://www.pinterest.com/ideas/action-poses-with-swords-reference/897536040692/"],
+          ["头顶斜守", "https://jp.pinterest.com/yanf122797/%E5%8A%A8%E4%BD%9C/"],
+          ["刀光避开眼睛", "https://au.pinterest.com/pin/creative--1033294708249966873/"],
+          ["大跨侧弓", "https://www.mmload.com/news/6516"],
+          ["近身出鞘", "https://id.pinterest.com/pin/42573158969804552/"],
+          [
+            "跪姿拔刀",
+            "https://www.blackbeltmag.com/post/the-black-belt-life-top-10-reasons-we-practice-martial-arts-and-why-we-might-be-lying-to-ourselves"
+          ],
+          ["剑与脸平行", "https://www.pinterest.com/cyvilsan/iaido/"],
+          ["跨步举剑", "https://www.imdb.com/name/nm1372563/mediaviewer/rm2901381634/"],
+          ["走廊腾跃", "https://www.sohu.com/a/133977374_638645"],
+          ["跪地高举", "https://mas-swords.myshopify.com/es/blogs/articles/6-facts-about-japanese-iaijutsu"]
+        ]
+      ],
+      [
+        "战损支撑",
+        "找出身体重量落在膝、手还是座面。垂头、含胸和抬眼各留一拍。剑可作造型中的视觉支柱，现场另用可靠支撑。",
+        [
+          ["背倚台阶", "https://www.sohu.com/a/426322720_100115615"],
+          ["放松肩臂", "https://twoucan.com/profile/keekoriiin"],
+          ["高位镜头俯看", "https://x.com/mi29309/status/2043338249675145716"],
+          ["侧头贴近剑", "https://twfan.net/user/2599879074/old/1"],
+          [
+            "一手撑地另一手高举",
+            "https://www.cosevekasaoka.com/events/daiyonkaitokosukasaoka-4tsuki20nichi-21nichi-shukuhakupuran"
+          ],
+          ["逆光跪姿", "https://studio.non-art.jp/old/p/wet/"],
+          [
+            "暗处低坐",
+            "https://cosppi.net/search-images?word=%E9%A1%94%E3%81%AE%E8%A6%8B%E3%81%88%E3%81%AA%E3%81%84%E3%82%B3%E3%82%B9%E5%86%99%E7%9C%9F"
+          ],
+          ["扶膝抬眼", "https://www.pandadiu.com/show-31-9238-1.html"],
+          ["宽肩垂头", "https://www.deviantart.com/alexkuhn/art/Kneeling-Swordsman-535088326"],
+          [
+            "手臂垂向地面",
+            "https://medium.com/the-dark-glass/drawing-a-line-in-the-sand-about-content-roles-aa5f8ed86a63"
+          ],
+          ["双腿支起胸腔", "https://www.deviantart.com/blueskybestfriend/art/Tired-knight-980841830"],
+          ["额头抵腕", "https://twiman.net/user/154539811/1870478251870900720"],
+          ["跪姿前倾", "https://www.9game.cn/yongjiewujian/11265198.html"],
+          [
+            "肘靠高膝",
+            "https://www.pinterest.com/pin/minecraft-diaries-garroth-fanart-in-2025--119486196358711060/"
+          ],
+          ["居中垂剑", "https://zeta-ai.io/ja/plots/725cf99d-fa92-4794-ac24-39886e69426d/profile"],
+          ["握柄落在前膝前方", "https://displate.com/displate/9757162"],
+          ["剑尖偏离中轴", "https://us.idyllic.app/idea/3voco3tTQlSIXrODzd5ovw"]
+        ]
+      ],
+      [
+        "弓步攻防",
+        "对照前脚落地前后两帧。收回那只手会改变整个后背外轮廓。极端动作保留合成版，现场另留短步替代。",
+        [
+          ["对方退让空间", "https://twitter.com/IamBhavaniDevi/status/1419538366123503619"],
+          [
+            "伸腿先于脚落地",
+            "https://www.destefanostudios.com/blog/2016/8/28/photographing-fencing-for-the-1st-time"
+          ],
+          [
+            "下沉到极限",
+            "https://www.corrieredellosport.it/news/olimpiadi/scherma/2024/07/31-130912211/olimpiadi_diretta_scherma_sciabola_a_squadra_maschile_segui_live"
+          ],
+          [
+            "收剑准备",
+            "https://abcnews.go.com/GMA/Family/olympic-fencer-reveals-7-months-pregnant-competing/story?id=112403432"
+          ],
+          ["后手张开", "https://thebridge.in/fencing/fencing-tokyo-olympics-thrilling-sport-exciting-22947"],
+          [
+            "双方攻击线",
+            "https://sportowefakty.wp.pl/szermierka/1140295/burza-w-reprezentacji-polski-zawodnik-ujawnil-wiadomosci-jest-odpowiedz"
+          ],
+          ["防守后仰", "https://www.leparisien.fr/jo-paris-2024/escrime/"],
+          [
+            "身体转向",
+            "https://www.sportmediaset.mediaset.it/speciale/olimpiadi-parigi-2024/olimpiadi-italia-della-scherma-a-bocca-asciutta-nel-fioretto-femminile-alice-volpi-chiude-con-il-quarto-posto_85224170-202402k.shtml"
+          ],
+          [
+            "高低差",
+            "https://parigi2024.coni.it/en/media-iteam/photo-gallery/fencing-luigi-samele-takes-bronze-in-sabre.html?i=scherma-sciabola-samele-luigi-ph-bizzi-4028"
+          ],
+          ["空中前伸", "https://fie.org/articles/1425"]
+        ]
+      ],
+      [
+        "舞蹈延伸",
+        "掌根、指尖与脚背分别设计，保留一个松弛末端。手脚齐平容易僵硬，刻意对称时用头和视线打破重复。",
+        [
+          ["衣摆拖后", "https://www.dailycameranews.com/2016/02/canon-eos-1d-x-mark-ii-sample-images/"],
+          ["前后腿一字", "https://www.pinterest.com/pin/lyrical-dance-split-jump--310396599287593002/"],
+          ["前脚抬向头侧", "https://www.pinterest.com/isabellahinte/jumps-leaps/"],
+          ["前腕垂落", "https://katstiennon.com/contact"],
+          ["正面横轴", "https://www.denverdancephotography.com/dance-school-recital-photography-2"],
+          ["团身收紧", "https://www.ajkagency.com/agency/female-dancers/lea-oroz/"],
+          ["同侧上扬", "https://schoolofnimbus.org/faculty-staff"],
+          ["胸腔反弓", "https://bluebirdphotographycreations.com/dance-photographer-fort-wayne"],
+          [
+            "发丝补足弧线",
+            "https://xn--80ajkflegdilbr.xn--p1ai/%D0%BF%D1%80%D1%8B%D0%B6%D0%BA%D0%B8-contemporary-dance/"
+          ],
+          ["双臂竖引", "https://dancearts.ca/goal-setting-meeting"],
+          ["抬手与伸腿反向", "https://www.pinterest.com/jossgentry/dance3/"]
+        ]
+      ],
+      [
+        "英雄剪影",
+        "用披风、头饰和兵器扩大轮廓，主动留白。在剪影版遮去特效后再判断，单靠发光增强的动势需要重摆。",
+        [
+          [
+            "弧线框住上身",
+            "https://www.shacknews.com/article/107617/arena-of-valor-is-now-available-for-nintendo-switch?amphtml=1"
+          ],
+          ["从下方迎击", "https://wiki.alexissmolensk.com/index.php/Critical_Hits_%26_Fumbles"],
+          [
+            "透视夸张的剑尖",
+            "https://wiki.biligame.com/fyqst2/%E7%8E%8B%E5%9B%BD%E4%B9%8B%E5%88%83%C2%B7%E5%8D%A1%E8%8E%B2"
+          ],
+          ["膝与肩甲呼应", "https://llamagen.ai/zh-cn/oc-maker/alice-zuberg"],
+          ["上下肢反向", "https://unitia.fandom.com/wiki/Aselia"],
+          ["落地碎片标记行动方向", "https://www.zerochan.net/2116536"],
+          ["圆形构图", "https://prtimes.jp/main/html/rd/p/000001643.000004473.html"],
+          ["立杆和侧身", "https://rhodes-style.com/operators/skadi"],
+          ["低机位放大武器", "https://www.zerochan.net/3024126"],
+          ["交错斜线", "https://da3dsoul.dev/Image/354711"],
+          [
+            "并列身形",
+            "https://mobilegamestarter.com/products/global-en-chen-the-holungday-skadi-the-corrupting-heart-specter-3-4-6-arknights-lv1-starter-account"
+          ],
+          ["叉腰与垂剑", "https://closure.wiki/operators/chen"],
+          ["侧转衣摆", "https://www.genshinmains.com/character/chiori"],
+          ["冲刺劈开弧光", "https://hoyohub.com/characters/clorinde"],
+          ["单手平剑", "https://in.pinterest.com/pin/598275131743958723/"],
+          [
+            "单手剑下压",
+            "https://wiki.biligame.com/mnsg/%E9%BB%92%E9%A8%8E%E5%A3%AB%E3%83%80%E3%83%B3%E3%83%87%E3%83%A9%E3%82%A4%E3%82%AA%E3%83%B3"
+          ],
+          ["中轴垂剑", "https://wikiofmana.com/wiki/Dark_Lord_%282%E2%98%85_unit%29"],
+          ["背光勾边", "https://www.gmbinder.com/share/-NVVewO2clZpEO5Sxi1u"],
+          ["宽刃靠肩", "https://taimanin-rpg.wikiru.jp/?%E3%81%B5%E3%81%86%E3%81%BE%E5%BC%BE%E6%AD%A3"],
+          ["暗甲亮掌", "https://br.pinterest.com/pin/5699937023714283/"],
+          ["剑压斜线", "https://tw6.jp/character/status/f08676"],
+          ["武器斜向地面", "https://tensor.art/models/636401840142953231"],
+          ["多角色层次", "https://www.leagueoflegends.com/en-us/news/game-updates/lol-patch-14-13-notes/"]
+        ]
+      ],
+      [
+        "持剑近景",
+        "前景刃、眼和空手安排在三个深度。半身镜留意虎口和侧脸之间的空间，广袖可遮手肘，回看要带宽度。",
+        [
+          [
+            "刃平贴肩上",
+            "https://photoai.com/photos/cosplayer-woman-in-a-dynamic-action-pose-wearing-a-ninja-outfit-with-a-katana-a-21430239"
+          ],
+          ["两手背向", "https://pixeldojo.ai/kling-ai-mod-apk"],
+          ["辫子接刀线", "https://gamerch.com/thechaser/303076"],
+          [
+            "红袖延续攻击线",
+            "https://wiki.biligame.com/bh3/%E8%90%A7%E4%BA%91%C2%B7%E7%BA%A2%EF%BC%88%E4%B8%8B%EF%BC%89"
+          ],
+          [
+            "横跨宽袖",
+            "https://www.seaart.ai/explore/detail/0540087cb377b1c0f34250e98425e4c6?source=share_link"
+          ],
+          ["登阶遥指", "https://in.pinterest.com/pin/807551776966933086/"],
+          [
+            "仰视前膝",
+            "https://syntelligence.jp/category/%E6%A7%8B%E5%9B%B3%20%E3%83%9D%E3%83%BC%E3%82%BA/137"
+          ],
+          ["近大远小", "https://forum.netmarble.com/futurefight_en/view/87/1830272"],
+          ["斜刀避开下巴", "https://twoucan.com/profile/so_zikan108"],
+          ["低位剑尖", "https://yglsr.com/2023/12/23/40952/"],
+          ["刀身高过头", "https://www.picjia.com/20657/"],
+          ["胸前空间", "https://twfan.net/user/833101910/new/11"],
+          ["发辫指向身后", "https://www.hoyolab.com/article/538896"],
+          [
+            "反手斜刀",
+            "https://shopee.co.id/Raiden-Shogun-Genshin-Impact-Cosplay-Fullset-i.41195447.27366553408"
+          ],
+          ["跪姿朝镜", "https://x.com/kohanyan_03/status/2049411738731454756"]
+        ]
+      ],
+      [
+        "瞬间选择",
+        "用角色的前一拍和后一拍选择瞬间。同样的掌形可在招呼、施法和推拒中复用，指向与表情会改变意义。",
+        [
+          ["掌心透视", "https://www.etsy.com/listing/4453995801/530-hand-gestures-poses-references"],
+          ["前掌遮挡", "https://www.mangaguide.de/index.php?include=5&manga_id=3520"],
+          ["裙摆接腿线", "https://coconala.com/services/1830020"],
+          ["抬肘压缩胸廓", "https://www.zonanegativa.com/atelier-of-witch-hat-1-de-kamome-shirahama/"],
+          ["双臂分层", "https://syntelligence.jp/article/99933"],
+          ["后仰蓄力", "https://www.animeclick.it/novel/39652/ousama-no-proposal-gokusai-no-majo"],
+          ["双肘内收", "https://www.pinterest.com/pin/18718154693793386/"],
+          [
+            "双掌高握",
+            "https://ca.pinterest.com/pin/juliana-from-raid-shadow-legends-cosplay-by-pufacosplay-raid-raidrpg-raidshadowlegends-rpg-plarium-mobi--503347695862600666/"
+          ],
+          ["软倒侧撑", "https://cosp.jp/view_photo.aspx?id=12258703&m=13408"],
+          ["手先落地", "https://www.etsy.com/listing/539051298/cloud-strife-shoulder-armor-pattern"],
+          ["手挡胸不挡脸", "https://forum.gamer.com.tw/C.php?bsn=74934&snA=269"],
+          ["指尖收肩", "https://www.yuanqxz.com/post/1305.html"],
+          ["手势夹脸", "https://x.com/Nuri_ggum/status/2061064791624761448"],
+          ["前倾靠近", "https://www.gamersky.com/news/202410/1825091.shtml"]
+        ]
+      ],
+      [
+        "力量传导",
+        "看肩、肘和握点能否连成一条可信的发力路线。护甲很厚时在白模上提前让出肩部转动空间。",
+        [
+          ["宽刃穿过暗甲", "https://gamersboard.com.br/topic/74092-pedido-logo-servidor-rpg/"],
+          ["前手朝镜", "https://svgdb.me/cards/125221010"],
+          ["反手待发", "https://www.pixivision.net/ja/a/7463"],
+          ["双脚开立", "https://gamebiz.jp/news/136033"],
+          ["躯干随剑", "https://in.pinterest.com/pin/armature-idee--57350595248319032/"],
+          ["刀柄过头顶", "https://minigob-matome.blog.jp/archives/37529638.html"],
+          [
+            "视线朝刃外",
+            "https://www.webnovel.com/book/king-arthur-a-trainee-of-roger%27s-regiment_29322120808066505"
+          ],
+          ["持盾前倾", "https://www.aipictors.com/posts/519480"],
+          ["弓线领方向", "https://porthorion.deviantart.com/art/Ashe-LoL-Edited-Splash-Art-460060302"],
+          ["手臂前伸", "https://imgur.com/gallery/league-of-legends-champion-splash-arts-1920x1080-h4tv2"],
+          ["两侧角色对拉", "https://www.elojobdash.com.br/lol/duo-boost"],
+          [
+            "前手与拉弦手",
+            "https://www.neoseeker.com/news/26709-league-of-legends-arclight-vayne-out-now-for-975-rp-and-her-splash-art-is-awesome/"
+          ],
+          [
+            "弓弦与后肘",
+            "https://thethao247.vn/400-cach-choi-doi-hinh-vayne-reroll-dtcl-mua-16-d400732.html"
+          ],
+          ["逆光弓轮廓", "https://www.hdbz.net/wallpaper/202212/96254.html"],
+          ["仰角射向上方", "https://www.2113.net/news/52246.html"],
+          ["多人共享焦点", "https://bo3.gg/lol/articles/adc-tier-list"]
+        ]
+      ],
+      [
+        "小红书前期观察",
+        "沿用前期逐篇封面与内页研究。点击出处核对原作，可见范围依登录状态而异。",
+        [
+          [
+            "剑兔 · 回望和迎击",
+            "https://www.xiaohongshu.com/explore/6b01201d000000002b03d182",
+            "第一张背身分腿，头回看，低位横剑和衣摆向画面左侧伸出。第三张提膝，剑斜过胸前。第四张切到眼神，剑身压在眉上方。",
+            "分开记录全身识别点和近景识别点。近景允许剑尖出画，先保住眼睛与剑格的间隙。"
+          ],
+          [
+            "千夏 · 探近与轻跳",
+            "https://www.xiaohongshu.com/explore/6b002387000000001802c091",
+            "上排俯拍，人物抬脸，袖口收向脸颊。中排侧过身体，一条小腿后折，空手向后展开。",
+            "同一条支撑腿，先收手靠近镜头，再把手臂放开。两次都让视线有明确对象。"
+          ],
+          [
+            "持旗 · 休止的一拍",
+            "https://www.xiaohongshu.com/explore/6b1029d0000000002100dc9e",
+            "侧面剪影中一膝抬起，前臂横搭，手腕垂下。旗杆从身旁伸出，向上撑起整张图。",
+            "先在剪影里读出膝、腕和头的三个高度。把疲惫留给手腕，把力量留给旗帜。"
+          ],
+          [
+            "希里 · 高位与低位",
+            "https://www.xiaohongshu.com/explore/6961d552000000000c036e50",
+            "上排双手高位控制剑柄，中排俯身贴近地面，空手参与支撑。下排跪姿与抬腿让剑的方向再次改变。",
+            "先选受力阶段，再决定握法。手一旦承担支撑，就从可自由分配的手势里移除。作者在评论中强调仿拍前先沟通。"
+          ],
+          [
+            "陈 · 剑与人物的轮廓",
+            "https://www.xiaohongshu.com/explore/6a9bec33000000002502ff90",
+            "几张都在站立，剑从竖在身侧、横过肩后到斜向下，空手也随之改成扶腰、持物或抬向帽沿。",
+            "站姿也有变奏。先固定脚步，分别尝试用道具立一条竖线、接一条肩线、拉开一条斜线。"
+          ],
+          [
+            "回身 · 肩上的手",
+            "https://www.xiaohongshu.com/explore/6ab23b93000000003601a841",
+            "背肩朝镜头，手指包住对侧上臂，脸向肩侧收，目光低垂。肩、手、脸都挤进很小的范围。",
+            "让手真的接触衣袖，先试指尖轻搭，再试握紧。注意两种情绪的分寸。"
+          ],
+          [
+            "久岐忍 · 谁离镜头最近",
+            "https://www.xiaohongshu.com/explore/6acb5e5d000000000a020c89",
+            "九宫格中轮流把前手、鞋、刀放到近处。中右一张手撑地，人物长轴沿对角展开，和正面伸手的读法很不同。",
+            "每个镜头先指定一个最靠近观众的部位。保留眼睛附近的空间，避免武器、掌和脚同时抢画面。"
+          ],
+          [
+            "千夏 · 伸手与等待",
+            "https://www.xiaohongshu.com/explore/6af2d008000000002b01a0e2",
+            "伸手朝画外招呼、半转身让背包露出来、坐在椅上双手托腮，身体与观众的距离感连续变化。",
+            "同角色对照。可以锁住造型，把关系改成“发现你、招呼你、等你过来”。"
+          ],
+          [
+            "阿米娅 · 暗调收放",
+            "https://www.xiaohongshu.com/explore/6a4273530000000006032a10",
+            "拼图里有高举武器、手臂横在胸前和垂眼内收的画面。亮袖与深色护臂交错，情绪也随动作开合改变。",
+            "这一套造型与近卫服装有别。只借开放和收拢的对照，重新检查当前道具与服装。"
+          ],
+          [
+            "M3 · 大配件与轻脚步",
+            "https://www.xiaohongshu.com/explore/6a150f550000000008002103",
+            "多张抬起一腿，躯干偏向一边，张开的外套和弧形配件撑出另一侧的轮廓。中间的双脚站姿可作对照。",
+            "给大配件留出体积。白模阶段先用简化的外形检查遮挡，别等最后渲染才看到问题。"
+          ],
+          [
+            "白鹤 · 椅子和书",
+            "https://www.xiaohongshu.com/explore/6a7b19460000000033031aaa",
+            "同一把椅子出现侧坐、后靠、交腿等关系。手里有书和笔，头的方向也随之改变。",
+            "记录座面高度、身体接触位置、脚落点和读书的视线。换椅子后重新求解。"
+          ],
+          [
+            "双扇 · 一高一低",
+            "https://www.xiaohongshu.com/explore/6aae3cd40000000011034284",
+            "两扇在头顶与腰间、身前与身后交替展开。低位横跨时，扇面和伸出的腿把轮廓拉宽。",
+            "成对道具分别分配任务，一件引导视线，一件平衡画面。允许主动追求对称的仪式感。"
+          ],
+          [
+            "挎包 · 手的任务",
+            "https://www.xiaohongshu.com/explore/6a885b40000000002800124c",
+            "四张里提包带、托掌、抬手碰头饰与扶腰各有落点。换支撑腿后，包与躯干之间的空间也变化。",
+            "空手可以和服装发生关系。让肩带连接到包的重量方向，避免手悬空。"
+          ],
+          [
+            "长杖 · 场馆里的三种读法",
+            "https://www.xiaohongshu.com/explore/6ab8d25c000000001802d6fc",
+            "三联图都保留场馆顶架，腿的开合、脸的朝向和杖杆露出的方向不同。右图能看到杖的落点。",
+            "镜头要交代道具，就至少保留一个可辨认的端点。只拍人物情绪时可以有意截断。"
+          ],
+          [
+            "银狼 · 穹顶灯阵",
+            "https://www.xiaohongshu.com/explore/69e89452000000002103b360",
+            "同一片点光源背景，俯视、仰视和低位坐姿切换。撑地手与近侧膝盖在低机位里尤其显眼。",
+            "同姿先试两个视点，看近膝是否压过脸、上方灯点是否与头饰碰在一起。"
+          ],
+          [
+            "持伞 · 迈步和指向",
+            "https://www.xiaohongshu.com/explore/6ac0ede70000000001009d05",
+            "一手持伞靠肩，另一臂朝斜上方伸出，抬膝和翻起的裙摆把动作引向画面外。伞面在脸后形成边框。",
+            "把伸手、抬膝和衣摆分开记录。现场可把抬膝换成点地迈步，衣摆的动势单独安排。"
+          ],
+          [
+            "玩偶 · 亲近还是招呼",
+            "https://www.xiaohongshu.com/explore/69d71a27000000001b0234b8",
+            "同一件玩偶包有提、搂、背三种关系，另一只手可以在脸侧、额前或向外挥。",
+            "相邻题材参考。把“摸脸”换成“跟人打招呼”时，连同头的朝向和身体朝向一起试。"
+          ],
+          [
+            "蕾姆 · 裙摆和节拍",
+            "https://www.xiaohongshu.com/explore/6936ab15000000001e037f29",
+            "拼图里既有提裙站定，也有裙摆展开、双脚离地的瞬间。道具盘和手之间的距离会改变画面节奏。",
+            "标明画面是可停留、需抓拍还是需辅助。单张成片无法证明腾空和悬浮道具如何实现。"
+          ],
+          [
+            "逆光 · 微小的转头",
+            "https://www.xiaohongshu.com/explore/6afc373b000000002b018d62",
+            "四个横幅里，光从头发后方透过。下巴与肩的角度变化，眼睛会在发丝与暗部中显露或隐去。",
+            "先看眼周再调头部。有意藏眼可保留，让摄影师知道牺牲了哪一层表情。"
+          ],
+          [
+            "骑士 · 剑与盾的次序",
+            "https://www.xiaohongshu.com/explore/6aca2ac1000000001803a856",
+            "站姿用竖剑稳定画面，近景让剑柄靠近镜头，跪姿则靠前膝与披风展开空间。盾的位置跟随手臂变化。",
+            "把“展示装备”和“动作冲向观众”设为两种镜头意图。允许后者主动使用透视缩短。"
+          ]
+        ]
+      ]
+    ]
+  </script>
+  <script>
+    const data = JSON.parse(document.querySelector('#db').textContent),
+      q = (s) => document.querySelector(s),
+      list = q('#list')
+    let current = 0
+    function show() {
+      const key = q('input').value.trim().toLowerCase(),
+        g = data[current]
+      q('main h2').textContent = key ? '跨主题检索' : g[0]
+      q('#lesson').textContent = key ? '点选主题可回到分组观察。' : g[1]
+      document
+        .querySelectorAll('nav button')
+        .forEach((el, i) => el.setAttribute('aria-pressed', !key && i === current))
+      list.replaceChildren()
+      for (const [title, , items] of key ? data : [g])
+        for (const [desc, url, detail, tip] of items) {
+          if (key && !(title + ' ' + desc + ' ' + (detail || '') + url).toLowerCase().includes(key)) continue
+          const art = document.createElement('article'),
+            a = document.createElement('a')
+          a.href = url
+          a.target = '_blank'
+          a.rel = 'noopener noreferrer'
+          a.innerHTML = '<b></b><span></span><small></small>'
+          a.firstChild.textContent = key ? title : String(list.childElementCount + 1).padStart(2, '0')
+          a.children[1].textContent = desc
+          a.lastChild.textContent = new URL(url).hostname + ' ↗'
+          art.append(a)
+          if (detail) {
+            let p = document.createElement('p')
+            p.textContent = detail + ' ' + tip
+            art.append(p)
+          }
+          list.append(art)
+        }
+      q('#count').textContent = list.childElementCount + ' 项　/　共 238 项'
+      if (!list.childElementCount) list.textContent = '没有匹配的观察。可以试试「肩」或「剑」。'
+    }
+    data.forEach(([name], i) => {
+      const b = document.createElement('button')
+      b.textContent = name
+      b.onclick = () => {
+        current = i
+        q('input').value = ''
+        show()
+      }
+      q('nav').append(b)
+    })
+    q('input').oninput = show
+    show()
+    const demos = [
+      [
+        'wake',
+        '踏空引锋',
+        '战斗 大剑 持剑 腾空 起跳 拖剑 蓄力 单手 抬膝',
+        '后脚刚离地，前膝带着髋走，右拳拖住身后那把剑。眼睛比剑更早到。',
+        '后手和剑尖都在腰线以下，前臂折起。空手分层拍，用合成补剑与离地。',
+      ],
+      [
+        'brace',
+        '拦在风前',
+        '战斗 持剑 双手 大剑 防守 横剑 守护',
+        '双脚岔开迎住来势，左肩在前，把双手停在身体外侧。下巴向对手收。',
+        '斜向下压的宽剑与前膝留空，藏起同伴的一侧要足够宽。用轻质剑静止摆拍。',
+      ],
+      [
+        'rift',
+        '逆风下劈',
+        '战斗 持剑 腾空 跃起 双手 俯冲',
+        '把剑留在耳后，屈起一条腿，视线落在画面下方。发力之前腰背仍然拉开。',
+        '肩上方要看得见刀背。先拍静止上身和屈腿两层，避免带道具跳。',
+      ],
+      [
+        'revenant',
+        '刃下抬眼',
+        '战损 战斗 持剑 跪姿 反击',
+        '一膝落下，胸口贴近前腿，剑横在膝外。头先压住，眼睛从刀背上方抬起来。',
+        '让空手从来路伸出，刀与肩之间给眼神留一条缝。可坐低箱代替跪姿。',
+      ],
+      [
+        'vow',
+        '无声宣誓',
+        '静态 英雄 持剑 守望 站姿',
+        '前脚踩实，身子留在后面。手指收在领口，持剑手向外放低，看向侧前方。',
+        '保留喉口和剑格周围的小三角，前臂不要压住胸口标志。可把剑另层合成。',
+      ],
+      [
+        'flare',
+        '星屑回旋',
+        '腾空 施法 悬浮 旋转 空手',
+        '高处那只手托起光团，腰随手打开。把另一只手松在身后，弯起的脚晚一步跟上。',
+        '在最高的手掌与眼睛之间留光路。先坐高凳分别拍腿和上身，再做悬浮合成。',
+      ],
+      [
+        'cutback',
+        '回身截断',
+        '战斗 持剑 回望 单手',
+        '向前迈步，胸口转回来，把剑留在来人和同伴之间。',
+        '侧拍看剑和腰的间距，肩线别挡住近眼。',
+      ],
+      [
+        'rapier',
+        '潮尖一线',
+        '战斗 持剑 单手 突刺',
+        '剑尖追向前方，后手反向提起，肘部留一点余地。',
+        '让剑尖偏离镜头少许，留下从后足穿向剑尖的长线。',
+      ],
+      [
+        'halt',
+        '止于身前',
+        '战斗 持剑 单手 制止',
+        '向后半步，持剑手藏低，另一手压住将要上前的同伴。',
+        '近手不能盖住眼睛，剑尖从远侧小腿之外落下。',
+      ],
+      [
+        'riposte',
+        '格挡之后',
+        '战斗 持剑 单手 反击',
+        '空手握在胸口，前脚带动腰胯回身，将剑从低处挑起。',
+        '剑锋离开肩甲轮廓，保留小臂向上折起的转角。',
+      ],
+      [
+        'salute',
+        '为你开道',
+        '战斗 持剑 单手 冲锋',
+        '后手引路，刃口高举向外，眼神越过侧前方的肩。',
+        '把剑和引路手放在画面两端，给肩甲让开下颌。',
+      ],
+      [
+        'reverse',
+        '藏锋在后',
+        '战斗 持剑 单手 侧身',
+        '脚先安静地停住，剑绕到身后才回头看向追来的方向。',
+        '让剑背与后腰留白，发丝放到另一侧再检查脸。',
+      ],
+      [
+        'siege',
+        '推开重门',
+        '战斗 持剑 双手 大剑 蓄力',
+        '下沉压住前脚，双手贴近右腰，眼睛先看向左前方。',
+        '双肘之间保留三角，重剑从画面外侧斜向上走。',
+      ],
+      [
+        'comet',
+        '陨星压顶',
+        '战斗 持剑 双手 大剑 重劈',
+        '剑举到额头上方，重心还在后脚，下一拍才向下落。',
+        '让两臂框住眼神，只拍停顿，长剑分开合成。',
+      ],
+      [
+        'plough',
+        '贴地扫开',
+        '战斗 持剑 双手 大剑 横扫',
+        '侧跨把身体压低，让剑身在膝前横着走过。',
+        '从侧前方看宽刃，刀背与前腿不要平行重合。',
+      ],
+      [
+        'bastion',
+        '交错防线',
+        '战斗 持剑 双手 格挡',
+        '前脚先刹住，双手把剑提向一侧太阳穴，身体后撤。',
+        '眼睛朝刃外看，守住脸与手腕之间的空隙。',
+      ],
+      [
+        'anchor',
+        '归于静默',
+        '战斗 持剑 双手 大剑 静态',
+        '膝盖放松，肩膀左右错开，把宽剑立在身体的外侧。',
+        '剑格离开下巴，眼睛从垂落的发丝中露出来。',
+      ],
+      [
+        'swing',
+        '惯性未止',
+        '战斗 持剑 双手 收势',
+        '刀已经越过身体，后肩继续赶来，另一条腿拖在后面。',
+        '让双臂和后脚连成一条反向弧，剑尖停在画幅内。',
+      ],
+      [
+        'shoulder',
+        '肩上余烬',
+        '战斗 双手 持剑 大剑 回首',
+        '把剑停在肩峰外侧，前膝略屈，头从背后转回来。',
+        '低角度核对护手和头部，现场可只拿轻质握柄。',
+      ],
+      [
+        'listen',
+        '听鞘中风',
+        '战斗 持剑 拔刀 居合',
+        '右手移向左腰，左手留在鞘口，眼睛追着前方的声音。',
+        '错开护手与腰带。现场只用轻柄，抽刀轨迹另拍。',
+      ],
+      [
+        'crescent',
+        '半月拔刀',
+        '战斗 持剑 拔刀 单手',
+        '腰向前送出，右手已经拉开，左手贴在胯边留住鞘。',
+        '画面中要有露出的刃线，远腿不要完全消失。',
+      ],
+      [
+        'snow',
+        '雪上留痕',
+        '战斗 持剑 跪姿 居合',
+        '后膝贴地，前手留在小腹旁，拔出的刀横在身体外侧。',
+        '从略高的方向找两条不相切的斜线。前腿和刀不要连在一起。',
+      ],
+      [
+        'veil',
+        '横雨',
+        '战斗 持剑 防御 双手',
+        '双手把刀举过眉峰，向下沉半步，眼睛始终留在两臂中间。',
+        '让刀向斜上方延长，另一侧头饰不要顶着刀柄。',
+      ],
+      [
+        'katana',
+        '冲过门槛',
+        '战斗 持剑 突进 单手',
+        '沉肩迈入，刀尖滞留，空手前引压向对面的胸口。',
+        '近手不要伸到脸前，袖口和下颌留缝。给刀尖留下回旋余地。',
+      ],
+      [
+        'flight',
+        '破云',
+        '战斗 腾空 持剑 抬膝 上挑',
+        '一膝高收，后腿留长，向斜上引剑，空手下压。',
+        '靠低机位读出腾升。拍摄分层，剑尖上方留足延续空间。',
+      ],
+      [
+        'drop',
+        '自高处',
+        '战斗 腾空 俯冲 持剑',
+        '目光朝下，前手探向低处，另一手让刀落到身后，后膝折起。',
+        '从高处拍出前手与脸的纵深差。上身前倾和腿分拍。',
+      ],
+      [
+        'split',
+        '雁翅',
+        '战斗 腾空 空手 飞踢',
+        '前腿向一侧伸远，后膝折回，两臂一收一放。视线钉在远脚方向。',
+        '用侧面看两腿间的三角。分别拍高低腿合成，不要求真人跃起。',
+      ],
+      [
+        'chase',
+        '逐光',
+        '腾空 奔跑 跳跃 空手 活泼',
+        '一步追出去，前臂在肩膀附近停住，另一手顺着步子带走。',
+        '脚跟和手腕要分开。可用原地跨步和后腿分开拍。',
+      ],
+      [
+        'tuck',
+        '回旋避锋',
+        '战斗 腾空 闪避 空手 翻转',
+        '身体向一边收起，近侧掌护在额角，远侧指尖仍往后伸。',
+        '两膝高低错开，避开的攻击线从头顶过去。用静态坐姿分层合成。',
+      ],
+      [
+        'soar',
+        '飞燕回廊',
+        '腾空 轻盈 跳跃 舞蹈',
+        '一手穿向高处一手伸向远方，前后腿形成大弧线，头微微后仰。',
+        '躯干保留一条长弧，发丝向低侧飘。只做合成动态，分开取材。',
+      ],
+      [
+        'pike',
+        '横江渡',
+        '战斗 长柄 突刺',
+        '前手稳住长枪，后手推到肋侧，跨出一步便停住。',
+        '侧拍让枪杆跨过腰，给前端留一道空隙，狭窄处换短棍。',
+      ],
+      [
+        'banner',
+        '风中字',
+        '战斗 长柄 高举',
+        '脚尖转向风来的方向，双手先后把长杆斜举过头。',
+        '杆尾必须和腿分开，取侧前方让人和道具形成一个大三角。',
+      ],
+      [
+        'wheel',
+        '绕身轮',
+        '战斗 长柄 横扫',
+        '从一侧带棍绕过胸前，前膝蓄住，后脚跟着肩膀换方向。',
+        '让近处的握点大过远处，棍端沿画幅两角延伸。',
+      ],
+      [
+        'spear',
+        '边城',
+        '战斗 长柄 长枪 守望',
+        '后脚扎稳，手持长枪斜指上方，空手带住身后的队伍。',
+        '选择低侧机位让枪尖离开发冠，不要把杆尾戳进地面。',
+      ],
+      [
+        'mercy',
+        '等待救援',
+        '战损 单膝 跪姿 空手',
+        '一膝落地，一手朝队友伸出，另一只手护住受伤的肩。',
+        '把求助的手放在亮的背景上，近景保留眼神与指尖。',
+      ],
+      [
+        'remains',
+        '还没结束',
+        '战损 跪姿 持剑',
+        '侧过胸膛，头低下去，举起的拳头仍在抵抗，另一手握紧剑。',
+        '将刃口放在远侧，拳头从暗处抬起，剑仅作造型。',
+      ],
+      [
+        'wound',
+        '护住伤处',
+        '战损 站姿 负伤',
+        '一手压在腹部，另一手垂下。膝盖松开，肩膀向内收住。',
+        '保留垂手和腿的三角。额头低下来，眼神仍越过前方。',
+      ],
+      [
+        'obeisance',
+        '无言',
+        '战损 跪姿 忧郁',
+        '膝盖一高一低，手掌在胸口收拢，低头等一口气过去。',
+        '侧光留住弯背和垂头之间的变化，掌心不贴下巴。',
+      ],
+      [
+        'ward',
+        '护阵',
+        '施法 法杖 屏障',
+        '一只手平推出去，另一只手把杖拉向身后，退半步守住阵眼。',
+        '空出掌前空间放法阵，侧面再核对杖身和头饰。',
+      ],
+      [
+        'orbit',
+        '两极',
+        '施法 空手 法术',
+        '一手托高一点光，另一手放在腰侧接住另一点。头去找高处那一团。',
+        '近侧手臂和下颌错开，别让特效吃掉指尖。',
+      ],
+      [
+        'sigil',
+        '结印之前',
+        '施法 手势 空手',
+        '两掌环住尚未成形的光，前腿放松，肩膀斜向另一侧。',
+        '让两腕一高一低，圆心留在脸旁，近景从指缝看眼神。',
+      ],
+      [
+        'hook',
+        '肋侧短击',
+        '战斗 空手 侧拳',
+        '肩向内切，近拳从肋下抬起，远臂弯曲护住侧脸。',
+        '拳面绕开下巴，前脚和后手朝向交锋处，低位看反扭。',
+      ],
+      [
+        'evade',
+        '让过一线',
+        '战斗 空手 闪避',
+        '髋留在低处，肩和脸往后带，近侧手指顺势拨开来势。',
+        '让画面中的假想攻击线贴着鼻尖过去，另一臂带出弧线。',
+      ],
+      [
+        'dash',
+        '起跑一刹',
+        '战斗 空手 起势',
+        '前脚接住身体，后手蓄在腰间，另一拳先挡在胸前。',
+        '低角度把后脚留在画面外侧，膝盖前留一掌空隙。',
+      ],
+      [
+        'signal',
+        '别再靠近',
+        '战斗 空手 防守 近景',
+        '肩向前带，前手挡住来路，另一手半握藏在身后。',
+        '掌心可以放大，但要让出近眼和鼻尖。向侧面挪机位检查。',
+      ],
+      [
+        'sentinel',
+        '守灯',
+        '静态 英雄 站姿 守护',
+        '身体微侧，握杖手停在肩旁，另一手在身前放松地托着光。',
+        '杖头偏离耳尖，空手与视线构成一条斜线。',
+      ],
+      [
+        'throne',
+        '不必拔剑',
+        '静态 英雄 持剑 回眸',
+        '跨出去半步就停，剑垂在身后，从肩上方回看同伴。',
+        '给背后的剑和前侧的手各留一块空间，近眼不要埋在衣领里。',
+      ],
+      [
+        'oath',
+        '将令',
+        '静态 英雄 威严 站姿',
+        '双脚稍微拉开，胸口迎风，一只手向前方点出，另一手在身侧握紧。',
+        '低机位避开近腕和鼻子重叠，手指与视线都越过画框。',
+      ],
+    ]
+    for (const [i, initial] of [0, 2].entries()) {
+      const fig = document.createElement('figure')
+      fig.innerHTML = '<img><figcaption><select></select><p></p><small></small></figcaption>'
+      const picker = fig.querySelector('select')
+      picker.setAttribute('aria-label', i ? '右边动作' : '左边动作')
+      demos.forEach(([id, name], k) =>
+        picker.add(new Option(String(k + 1).padStart(2, '0') + '　' + name, id)),
+      )
+      const change = () => {
+        const [id, , , cue, tip] = demos[picker.selectedIndex]
+        fig.querySelector('img').src =
+          '../../../../frontend/src/creative-canvas/assets/builtin/poses/pose_cosplay_' + id + '_1.webp'
+        fig.querySelector('img').alt = (i ? '右图' : '左图') + '动作白模'
+        fig.querySelector('p').textContent = cue
+        fig.querySelector('small').textContent = tip
+      }
+      picker.selectedIndex = initial
+      picker.onchange = change
+      change()
+      q('#pair').append(fig)
+    }
+    q('#blind').onclick = () => {
+      const hidden = q('#pair').classList.toggle('blind')
+      q('#blind').setAttribute('aria-pressed', hidden)
+      q('#blind').textContent = hidden ? '显示提示' : '隐藏提示'
+    }
+  </script>
+</html>

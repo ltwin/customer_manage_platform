@@ -13,6 +13,7 @@ export const demoPorts = {
   v17: 8797,
   v18: 8798,
   v19: 8799,
+  v20: 8800,
 } as const
 export type DemoVersion = keyof typeof demoPorts
 

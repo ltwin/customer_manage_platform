@@ -62,6 +62,9 @@ func describePosition(name, desc string, p imageFields) string {
 
 func (h *runtimeHandler) viewLabel(message *schema.Message, toolName string, img *llmgateway.ImageInput) string {
 	label := "（read_asset 读取结果）"
+	if title := extensionProofTools[toolName]; title != "" {
+		label = "（" + title + "）"
+	}
 	if message.Role != schema.Tool {
 		label = "（本次对照参考图）"
 	}

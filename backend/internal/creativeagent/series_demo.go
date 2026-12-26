@@ -40,6 +40,9 @@ func (*seriesTool) Info(context.Context) (*schema.ToolInfo, error) {
 	if generationStudio {
 		hint = "人物制作先确认画布卡，再 audition_poses 试摆。cast 每人给 character_revision_id（画布角色卡的 content_revision_id）。选择试摆时 design 用 {study,picks} 对象。"
 	}
+	if extensionProofTools[trialTool] != "" {
+		hint = "具名角色先确认画布卡，在 cast 每人填 character_revision_id。仅获准的独立匿名练习可用 design.subject=anonymous。人物先 audition_poses，选用时 design 只给 {study,picks}，每镜按 option 选。"
+	}
 	if !collaborativeStudio {
 		hint = "先读拍摄 Skill 的 references/geometry.md。"
 	} else {

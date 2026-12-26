@@ -230,8 +230,8 @@ test('merge uses the original leg basis, removal cannot empty the asset, and exp
 })
 
 test('catalog preserves the six originals and adds the complete Cosplay collection', () => {
-  assert.equal(builtinPoses.length,61)
-  assert.equal(filterBuiltinPoses('', 'cosplay').length,55)
+  assert.equal(builtinPoses.length,109)
+  assert.equal(filterBuiltinPoses('', 'cosplay').length,103)
   assert.ok(filterBuiltinPoses('来势 持剑', 'cosplay').some(p=>p.label==='迎锋'))
   assert.deepEqual(builtinPoses.slice(0,6).map((p) => p.id), ['natural_stand@1', 'hand_on_hip@1', 'look_back@1', 'walk_stride@1', 'seated_relaxed@1', 'fist_right@1'])
   assert.deepEqual(builtinPoseCategories.map((c) => c.id), ['stand', 'sit', 'action', 'hand', 'portrait', 'cosplay'])

@@ -123,11 +123,31 @@ func checkPromptEnvelope(chat llmgateway.ChatRequest, metadataBytes int) error {
 	return nil
 }
 
+func (h *runtimeHandler) toolProof(id string) *llmgateway.ImageInput {
+	if len(extensionProofTools) == 0 {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, input := range h.toolProofs {
+		if input.RevisionID == id {
+			return input
+		}
+	}
+	return nil
+}
+
 // Called only after the per-message consent and readability checks. A hit is
 // still added to boundRevs for the locked recheck at dispatch. The immutable
 // revision identifies both the pixels and the cache entry. Never substitute
 // the overview for an explicitly referenced image or a detail crop.
 func (h *runtimeHandler) promptImage(ctx context.Context, id string, limit int64, overview bool) (*llmgateway.ImageInput, error) {
+	if input := h.toolProof(id); input != nil {
+		if input.ByteSize > limit {
+			return nil, &creativemedia.ImagePreviewLimitError{SizeBytes: input.ByteSize, LimitBytes: limit}
+		}
+		return input, nil
+	}
 	if !overview {
 		return h.service.agentImage(ctx, h.scope, id, limit)
 	}

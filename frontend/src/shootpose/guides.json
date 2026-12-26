@@ -1824,5 +1824,1601 @@
       "fill": 1.05,
       "rim": 1.9
     }
+  },
+  "pose_cosplay_wake@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "大剑",
+        "side": "right",
+        "two": false,
+        "size": 1,
+        "roll": 35,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": -20,
+      "elevation": 4,
+      "roll": 4,
+      "mm": 38,
+      "aspect": "3:2",
+      "distance": 2.5598825985276514,
+      "target": [
+        -0.45355505075234964,
+        0.9746001705682042,
+        0.08709533122578832
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_brace@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "大剑",
+        "side": "right",
+        "two": true,
+        "size": 1,
+        "roll": 26,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": 16,
+      "elevation": 14,
+      "roll": 6,
+      "mm": 42,
+      "aspect": "3:2",
+      "distance": 3.385905429559368,
+      "target": [
+        -0.374057659947149,
+        0.5472227891022098,
+        0.16362105615615485
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_rift@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "中世纪双手剑",
+        "side": "right",
+        "two": true,
+        "size": 1,
+        "roll": 43,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": -10,
+      "elevation": 1,
+      "roll": 7,
+      "mm": 42,
+      "aspect": "3:2",
+      "distance": 3.69626603145996,
+      "target": [
+        -0.34611647247917005,
+        1.3123378867766258,
+        -0.11140039670099967
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_revenant@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "直剑",
+        "side": "right",
+        "two": false,
+        "size": 1,
+        "roll": 28,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": 16,
+      "elevation": 5,
+      "roll": 4,
+      "mm": 43,
+      "aspect": "3:2",
+      "distance": 2.5348302235970497,
+      "target": [
+        0.10000230388574147,
+        0.46932789029162025,
+        0.23816987012031726
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_vow@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "直剑",
+        "side": "right",
+        "two": false,
+        "size": 0.93,
+        "roll": 50,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": 15,
+      "elevation": -5,
+      "roll": 0,
+      "mm": 54,
+      "aspect": "4:5",
+      "distance": 2.849525068240257,
+      "target": [
+        -0.21512229331709468,
+        0.7530159160258426,
+        0.1694700251036786
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_flare@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [],
+    "lens": {
+      "yaw": -55,
+      "elevation": 5,
+      "roll": -10,
+      "mm": 45,
+      "aspect": "4:5",
+      "distance": 2.219082885252835,
+      "target": [
+        0.0621119162728011,
+        1.2219459778853845,
+        0.06824843054008851
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_cutback@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "直剑",
+        "side": "right",
+        "two": false,
+        "size": 1,
+        "roll": 49,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": -41,
+      "elevation": 7,
+      "roll": 3,
+      "mm": 48,
+      "aspect": "3:2",
+      "distance": 3.3201028317776027,
+      "target": [
+        -0.36943373579616257,
+        0.9264860807060532,
+        0.4801702673719324
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_rapier@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "西洋刺剑",
+        "side": "right",
+        "two": false,
+        "size": 1,
+        "roll": 34,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": 16,
+      "elevation": 2,
+      "roll": -4,
+      "mm": 36,
+      "aspect": "3:2",
+      "distance": 2.4894018905934256,
+      "target": [
+        -0.5136252985671499,
+        0.7032543222861694,
+        0.5123540963892819
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_halt@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "直剑",
+        "side": "right",
+        "two": false,
+        "size": 1,
+        "roll": 13,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": 23,
+      "elevation": 6,
+      "roll": -3,
+      "mm": 40,
+      "aspect": "3:2",
+      "distance": 3.4632507299476702,
+      "target": [
+        -0.2709632045833553,
+        0.7426754487466575,
+        0.008272766354874818
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_riposte@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "直剑",
+        "side": "right",
+        "two": false,
+        "size": 1,
+        "roll": 63,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": -23,
+      "elevation": -7,
+      "roll": -7,
+      "mm": 50,
+      "aspect": "4:5",
+      "distance": 3.567120554252135,
+      "target": [
+        -0.19249240341999066,
+        1.0310928856796215,
+        0.24831528198102598
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_salute@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "直剑",
+        "side": "right",
+        "two": false,
+        "size": 1,
+        "roll": 48,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": -5,
+      "elevation": -12,
+      "roll": 4,
+      "mm": 41,
+      "aspect": "3:2",
+      "distance": 3.850665788982841,
+      "target": [
+        -0.09304586786262534,
+        0.9105844021971429,
+        0.182144371887937
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_reverse@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "直剑",
+        "side": "right",
+        "two": false,
+        "size": 1,
+        "roll": 6,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": -32,
+      "elevation": 11,
+      "roll": -6,
+      "mm": 48,
+      "aspect": "3:2",
+      "distance": 4.018089403202037,
+      "target": [
+        -0.2573552740678183,
+        0.7726221049214999,
+        -0.12851648938709123
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_siege@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "大剑",
+        "side": "right",
+        "two": true,
+        "size": 1,
+        "roll": 29,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": -13,
+      "elevation": 4,
+      "roll": -4,
+      "mm": 36,
+      "aspect": "3:2",
+      "distance": 2.9428496099798336,
+      "target": [
+        -0.2611769241385711,
+        1.0206168493440786,
+        0.40331403025814944
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_comet@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "大剑",
+        "side": "right",
+        "two": true,
+        "size": 1,
+        "roll": 20,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": -9,
+      "elevation": -7,
+      "roll": 2,
+      "mm": 43,
+      "aspect": "3:2",
+      "distance": 3.8586426209292526,
+      "target": [
+        -0.22370106787458763,
+        0.8478183580635006,
+        -0.03405441312344761
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_plough@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "大剑",
+        "side": "right",
+        "two": true,
+        "size": 1,
+        "roll": 40,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": -23,
+      "elevation": 17,
+      "roll": 6,
+      "mm": 40,
+      "aspect": "3:2",
+      "distance": 2.664053582459276,
+      "target": [
+        0.3287324617716248,
+        0.7517172597501729,
+        0.32552480112091264
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_bastion@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "中世纪双手剑",
+        "side": "right",
+        "two": true,
+        "size": 1,
+        "roll": 38,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": 36,
+      "elevation": 6,
+      "roll": -3,
+      "mm": 42,
+      "aspect": "4:5",
+      "distance": 3.402716503776198,
+      "target": [
+        -0.08748925472627479,
+        1.270747564408594,
+        -0.011751406028300606
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_anchor@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "大剑",
+        "side": "right",
+        "two": true,
+        "size": 1,
+        "roll": 14,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": -6,
+      "elevation": -8,
+      "roll": 3,
+      "mm": 50,
+      "aspect": "4:5",
+      "distance": 4.075201971242746,
+      "target": [
+        -0.13227004145535703,
+        1.253859880880539,
+        0.23338286822378768
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_swing@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "中世纪双手剑",
+        "side": "right",
+        "two": true,
+        "size": 1,
+        "roll": 29,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": 7,
+      "elevation": 9,
+      "roll": -4,
+      "mm": 38,
+      "aspect": "3:2",
+      "distance": 2.7258299480683514,
+      "target": [
+        0.6282428670510838,
+        0.6818007761941219,
+        0.22177139730959466
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_shoulder@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "大剑",
+        "side": "right",
+        "two": true,
+        "size": 1,
+        "roll": 46,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": 4,
+      "elevation": 4,
+      "roll": 5,
+      "mm": 43,
+      "aspect": "3:2",
+      "distance": 4.156855075441229,
+      "target": [
+        -0.3560633230320483,
+        0.9659829695977092,
+        0.11689431343497786
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_listen@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "武士刀",
+        "side": "right",
+        "two": false,
+        "size": 1,
+        "roll": 10,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": 17,
+      "elevation": 12,
+      "roll": 1,
+      "mm": 47,
+      "aspect": "4:5",
+      "distance": 2.6285943238325946,
+      "target": [
+        0.16438464444355502,
+        0.7677077424392831,
+        -0.03159434553509227
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_crescent@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "武士刀",
+        "side": "right",
+        "two": false,
+        "size": 1,
+        "roll": 35,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": -6,
+      "elevation": 9,
+      "roll": -6,
+      "mm": 43,
+      "aspect": "3:2",
+      "distance": 3.31801798474372,
+      "target": [
+        -0.07124288692799782,
+        0.6616487333040896,
+        0.0831198078971488
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_snow@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "武士刀",
+        "side": "right",
+        "two": false,
+        "size": 1,
+        "roll": 23,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": 19,
+      "elevation": 22,
+      "roll": 3,
+      "mm": 42,
+      "aspect": "3:2",
+      "distance": 2.552563626834691,
+      "target": [
+        -0.43864451965713874,
+        0.5016668812739945,
+        0.2248915994516722
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_veil@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "武士刀",
+        "side": "right",
+        "two": true,
+        "size": 1,
+        "roll": 47,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": 30,
+      "elevation": 6,
+      "roll": 3,
+      "mm": 51,
+      "aspect": "4:5",
+      "distance": 3.1937292715903913,
+      "target": [
+        -0.2407234671345162,
+        1.000248501101901,
+        0.22742143929160238
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_katana@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "武士刀",
+        "side": "right",
+        "two": false,
+        "size": 1,
+        "roll": 16,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": -34,
+      "elevation": -3,
+      "roll": 5,
+      "mm": 31,
+      "aspect": "3:2",
+      "distance": 1.9261339384894822,
+      "target": [
+        0.062088506051952666,
+        0.5884210577407868,
+        0.10668705344847092
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_flight@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "直剑",
+        "side": "right",
+        "two": false,
+        "size": 1,
+        "roll": 22,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": 8,
+      "elevation": -9,
+      "roll": 6,
+      "mm": 36,
+      "aspect": "4:5",
+      "distance": 2.653498715319751,
+      "target": [
+        -0.13654054685604725,
+        1.408984300270185,
+        0.047237228876171
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_drop@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "武士刀",
+        "side": "right",
+        "two": false,
+        "size": 1,
+        "roll": 43,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": -15,
+      "elevation": 17,
+      "roll": -11,
+      "mm": 34,
+      "aspect": "3:2",
+      "distance": 2.3773936730443044,
+      "target": [
+        -0.13341713167810504,
+        1.2083295195537287,
+        0.04904240886307886
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_split@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [],
+    "lens": {
+      "yaw": -14,
+      "elevation": 9,
+      "roll": 4,
+      "mm": 45,
+      "aspect": "3:2",
+      "distance": 2.291416657700167,
+      "target": [
+        0.11831456134506711,
+        1.4211412362525608,
+        -0.008506247026891298
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_chase@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [],
+    "lens": {
+      "yaw": -13,
+      "elevation": 7,
+      "roll": -8,
+      "mm": 36,
+      "aspect": "3:2",
+      "distance": 2.431676532320098,
+      "target": [
+        0.03826612046744964,
+        1.1546364384970478,
+        -0.012003574985647376
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_tuck@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [],
+    "lens": {
+      "yaw": 17,
+      "elevation": 8,
+      "roll": 5,
+      "mm": 45,
+      "aspect": "3:2",
+      "distance": 2.64253437263876,
+      "target": [
+        0.03809709296605394,
+        1.37307538155508,
+        0.26175464872323595
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_soar@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [],
+    "lens": {
+      "yaw": 14,
+      "elevation": 7,
+      "roll": -8,
+      "mm": 42,
+      "aspect": "3:2",
+      "distance": 3.185027494599348,
+      "target": [
+        0.008888066824055274,
+        1.4355314224305842,
+        -0.001404685607057237
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_pike@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "长枪",
+        "side": "right",
+        "two": true,
+        "size": 1,
+        "roll": 31,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": 14,
+      "elevation": 11,
+      "roll": -3,
+      "mm": 38,
+      "aspect": "3:2",
+      "distance": 3.1219394911212124,
+      "target": [
+        -0.7426490406093395,
+        0.7508273329252102,
+        0.27877159503870214
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_banner@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "长棍",
+        "side": "right",
+        "two": true,
+        "size": 1,
+        "roll": 26,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": 5,
+      "elevation": -5,
+      "roll": -6,
+      "mm": 41,
+      "aspect": "4:5",
+      "distance": 2.590704778325544,
+      "target": [
+        -0.06760640015397178,
+        0.9437780246282204,
+        0.16825161447257445
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_wheel@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "长棍",
+        "side": "right",
+        "two": true,
+        "size": 1,
+        "roll": 27,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": -9,
+      "elevation": 14,
+      "roll": 8,
+      "mm": 34,
+      "aspect": "3:2",
+      "distance": 2.7946069095619253,
+      "target": [
+        -0.04622760169232545,
+        0.8075067735757427,
+        0.16595655181866542
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_spear@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "长枪",
+        "side": "right",
+        "two": false,
+        "size": 1,
+        "roll": 26,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": 21,
+      "elevation": -7,
+      "roll": 3,
+      "mm": 53,
+      "aspect": "4:5",
+      "distance": 4.137382164159729,
+      "target": [
+        -0.21422569214982307,
+        1.1972182632847297,
+        0.22025599744819277
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_mercy@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [],
+    "lens": {
+      "yaw": 15,
+      "elevation": 13,
+      "roll": 4,
+      "mm": 36,
+      "aspect": "4:5",
+      "distance": 1.7603382737582343,
+      "target": [
+        0.14166285393763334,
+        0.4920923752889345,
+        0.13129537758793677
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_remains@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "直剑",
+        "side": "right",
+        "two": false,
+        "size": 1,
+        "roll": 44,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": -16,
+      "elevation": 8,
+      "roll": -7,
+      "mm": 45,
+      "aspect": "3:2",
+      "distance": 2.717620542409137,
+      "target": [
+        -0.448872333493719,
+        0.510244596226107,
+        0.09494338607185056
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_wound@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [],
+    "lens": {
+      "yaw": -20,
+      "elevation": 13,
+      "roll": 4,
+      "mm": 53,
+      "aspect": "4:5",
+      "distance": 2.6653237734220774,
+      "target": [
+        -0.1190494662960778,
+        0.6704005991876234,
+        0.08501899768160852
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_obeisance@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [],
+    "lens": {
+      "yaw": -51,
+      "elevation": 3,
+      "roll": -2,
+      "mm": 63,
+      "aspect": "4:5",
+      "distance": 2.627121079366615,
+      "target": [
+        -0.02132509765081848,
+        0.5132207201522374,
+        0.2577076397602005
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_ward@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "法杖",
+        "side": "right",
+        "two": false,
+        "size": 1,
+        "roll": 27,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": -10,
+      "elevation": -7,
+      "roll": 5,
+      "mm": 40,
+      "aspect": "3:2",
+      "distance": 4.3016637088908665,
+      "target": [
+        -0.11876873858846293,
+        1.052208862424251,
+        0.1161294997935949
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_orbit@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [],
+    "lens": {
+      "yaw": -9,
+      "elevation": 5,
+      "roll": 2,
+      "mm": 56,
+      "aspect": "4:5",
+      "distance": 3.24103488668327,
+      "target": [
+        0.023334873036415793,
+        0.8492645746512928,
+        0.09643182700238953
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_sigil@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [],
+    "lens": {
+      "yaw": 21,
+      "elevation": 6,
+      "roll": -6,
+      "mm": 49,
+      "aspect": "4:5",
+      "distance": 2.8049020352788894,
+      "target": [
+        -0.05809411458124633,
+        0.7771071143026653,
+        0.06695615636596239
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_hook@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [],
+    "lens": {
+      "yaw": -26,
+      "elevation": -4,
+      "roll": -8,
+      "mm": 37,
+      "aspect": "3:2",
+      "distance": 2.8443477271168605,
+      "target": [
+        -0.0209512094151315,
+        0.6580399697662452,
+        0.14491311244894398
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_evade@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [],
+    "lens": {
+      "yaw": -26,
+      "elevation": 5,
+      "roll": -5,
+      "mm": 39,
+      "aspect": "3:2",
+      "distance": 2.748890203842661,
+      "target": [
+        0.01938210515623004,
+        0.7215832761088509,
+        0.15203970401261177
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_dash@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [],
+    "lens": {
+      "yaw": 25,
+      "elevation": 12,
+      "roll": -6,
+      "mm": 38,
+      "aspect": "4:5",
+      "distance": 2.0130184974729715,
+      "target": [
+        0.1379324695955307,
+        0.5368792761516169,
+        0.04650611134285723
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_signal@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [],
+    "lens": {
+      "yaw": -51,
+      "elevation": 12,
+      "roll": -5,
+      "mm": 40,
+      "aspect": "4:5",
+      "distance": 2.3317296320854153,
+      "target": [
+        -0.07527846959715932,
+        0.67637964538968,
+        0.04139917675310832
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_sentinel@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "法杖",
+        "side": "right",
+        "two": false,
+        "size": 1,
+        "roll": 19,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": -13,
+      "elevation": -7,
+      "roll": 1,
+      "mm": 58,
+      "aspect": "4:5",
+      "distance": 4.55478528098682,
+      "target": [
+        -0.07845918660058329,
+        1.2064484707794938,
+        0.1594656733804207
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_throne@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [
+      {
+        "kind": "直剑",
+        "side": "right",
+        "two": false,
+        "size": 1,
+        "roll": 49,
+        "slide": 0,
+        "reverse": false,
+        "hinge": 38,
+        "width": 1
+      }
+    ],
+    "lens": {
+      "yaw": 46,
+      "elevation": 2,
+      "roll": 4,
+      "mm": 51,
+      "aspect": "4:5",
+      "distance": 2.8911775837769045,
+      "target": [
+        -0.14092587850898097,
+        0.7251631241971178,
+        0.26068857000191503
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
+  },
+  "pose_cosplay_oath@1": {
+    "body": "body_female@1",
+    "pose": {},
+    "gear": [],
+    "lens": {
+      "yaw": 4,
+      "elevation": -11,
+      "roll": 2,
+      "mm": 47,
+      "aspect": "4:5",
+      "distance": 2.446957730993325,
+      "target": [
+        0.13466251588876776,
+        0.7438277988150035,
+        0.1553531809876961
+      ]
+    },
+    "light": {
+      "azimuth": -43,
+      "height": 50,
+      "intensity": 2.45,
+      "fill": 1.05,
+      "rim": 1.9
+    }
   }
 }

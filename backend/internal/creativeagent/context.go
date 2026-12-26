@@ -455,6 +455,10 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 				}
 				continue
 			}
+			if extensionProofTools[tname] != "" && message.Role == schema.Tool {
+				readable[id] = consentHas(c, "canvas_metadata") && h.toolProof(id) != nil
+				continue
+			}
 			if builtinImage(id) {
 				readable[id] = true // the platform's own, no grant involved
 				continue
@@ -593,7 +597,7 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 		}
 		id, _ := message.Extra[imageRefsKey].(string)
 		toolName := messageToolName(message, toolNames)
-		if message.Role == schema.Tool && (toolName == readAssetTool || toolName == renderViewTool || imageReadResult(toolName)) {
+		if message.Role == schema.Tool && (toolName == readAssetTool || toolName == renderViewTool || imageReadResult(toolName) || extensionProofTools[toolName] != "") {
 			id = messageImageID(message)
 		}
 		if id == "" || seen[id] {
@@ -603,7 +607,7 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 		switch {
 		case !readable[id]:
 			omitted = "thumbnail_unreadable"
-		case !h.held.Model.Capability.ImageInput || h.service.images == nil && !builtinImage(id):
+		case !h.held.Model.Capability.ImageInput || h.service.images == nil && !builtinImage(id) && h.toolProof(id) == nil:
 			omitted = "model_cannot_see_images"
 		case !imageAuthorized:
 			omitted = "image_preview_not_allowed"

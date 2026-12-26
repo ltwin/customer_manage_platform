@@ -20,7 +20,11 @@ const trialTool = "audition_poses"
 type auditionTool struct{ h *runtimeHandler }
 
 func (*auditionTool) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: trialTool, Desc: "首次拍一组人物，先在内存试摆和比较，不会写场景。读取 shoot-previs 的 performance.md 和 geometry.md。设计同一镜至少两种不同支撑或动作动机，在该镜加 alternatives。回看后用 compose_shots 的 study 和 picks 选择。只在已有画布角色卡时做。", ParamsOneOf: seriesParameters(map[string]*schema.ParameterInfo{
+	requirement := "只在已有画布角色卡时做。"
+	if extensionProofTools[trialTool] != "" {
+		requirement = "具名角色先确认画布卡。仅在允许的独立匿名练习时可用 design.subject=anonymous，与 cast 同级，勿写入演员项。"
+	}
+	return &schema.ToolInfo{Name: trialTool, Desc: "首次拍一组人物，先在内存试摆和比较，不会写场景。读取 shoot-previs 的 performance.md 和 geometry.md。设计同一镜至少两种不同支撑或动作动机，在该镜加 alternatives。回看后用 compose_shots 的 study 和 picks 选择。" + requirement, ParamsOneOf: seriesParameters(map[string]*schema.ParameterInfo{
 		"document_id":       {Type: schema.String, Required: true, Desc: "当前画布的空场景或已有静态布景 ID"},
 		"based_on_revision": {Type: schema.Integer, Required: true, Desc: "场景修订"},
 		"design_json":       {Type: schema.String, Required: true, Desc: "完整组照 JSON 字符串，与 compose_shots 共用 place、cast、limits、shots。cast 每人填 character_revision_id。主要的全身镜在 shots 该项加 alternatives:[{name,intent,adaptation,actors}]，每项给完整 actors 并沿用该镜机位。其他镜可只给一个方案。"},
@@ -42,6 +46,7 @@ func (t *auditionTool) InvokableRun(ctx context.Context, raw string, _ ...tool.O
 		return "", refuseTool("试摆需给当前文档、修订和有效的设计。")
 	}
 	var input []byte
+	var proof bool
 	err := t.h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		if err := sceneConsentInTx(ctx, tx, t.h.held.ConsentID); err != nil {
 			return err
@@ -57,7 +62,11 @@ func (t *auditionTool) InvokableRun(ctx context.Context, raw string, _ ...tool.O
 		if err != nil {
 			return err
 		}
-		input, err = json.Marshal(map[string]any{"target": cur.Content.Payload.Scene, "design": json.RawMessage(a.Design), "bindings": cast, "study": id, "revision": int64(a.Revision)})
+		proof, err = allowProof(ctx, tx, t.h)
+		if err != nil {
+			return err
+		}
+		input, err = json.Marshal(map[string]any{"proof": proof, "target": cur.Content.Payload.Scene, "design": json.RawMessage(a.Design), "bindings": cast, "study": id, "revision": int64(a.Revision)})
 		return err
 	})
 	if err != nil {
@@ -66,6 +75,11 @@ func (t *auditionTool) InvokableRun(ctx context.Context, raw string, _ ...tool.O
 	solved, err := runSolver(ctx, "frontend/scripts/shot-series.mjs", input)
 	if err != nil {
 		return "", err
+	}
+	if proof && len(solved.Image) > 0 {
+		t.h.keepProof(solved.Report, solved.Image)
+	} else if extensionProofTools[trialTool] != "" && !proof {
+		solved.Report["thumbnail_omitted"] = "模型或共享范围未启用看图"
 	}
 	return marshalToolResult(solved.Report)
 }
@@ -117,7 +131,7 @@ func (s *Service) AuditionPreview(ctx context.Context, scope store.AccountScope,
 		if err != nil {
 			return err
 		}
-		input, err = json.Marshal(map[string]any{"design": json.RawMessage(a.Design), "target": base.Content.Payload.Scene, "preview": true, "study": d.StepID, "revision": int64(a.Revision)})
+		input, err = json.Marshal(map[string]any{"design": json.RawMessage(a.Design), "target": base.Content.Payload.Scene, "preview": true, "proof": len(extensionProofTools) > 0, "study": d.StepID, "revision": int64(a.Revision)})
 		return err
 	})
 	if err != nil {
@@ -127,5 +141,5 @@ func (s *Service) AuditionPreview(ctx context.Context, scope store.AccountScope,
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"document": a.ID, "revision": a.Revision, "operations": result.Operations, "options": result.Report["options"], "markers": result.Report["markers"], "study": d.StepID}, nil
+	return map[string]any{"sheet": result.Image, "ink": result.Ink, "document": a.ID, "revision": a.Revision, "operations": result.Operations, "options": result.Report["options"], "markers": result.Report["markers"], "study": d.StepID}, nil
 }

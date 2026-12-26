@@ -26,7 +26,7 @@ func TestBuiltinPoseCatalog(t *testing.T) {
 	}
 	ids := BuiltinPoseIDs()
 	cosplay := FindBuiltinPoses("", "cosplay")
-	if len(cosplay) != 55 || len(ids) != len(want)+len(cosplay) {
+	if len(cosplay) != 103 || len(ids) != len(want)+len(cosplay) {
 		t.Fatalf("catalog IDs = %v", ids)
 	}
 	for _, pose := range cosplay {

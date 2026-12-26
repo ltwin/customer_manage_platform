@@ -54,6 +54,8 @@ type direction struct {
 }
 
 type frameSolution struct {
+	Ink        []byte
+	Image      []byte
 	Solved     []creativescene.Object
 	Operations []json.RawMessage
 	Report     map[string]any

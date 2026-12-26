@@ -1,7 +1,7 @@
 // Renders the pack against the same authenticated, installed mannequin as the demo.
 import { chromium } from 'playwright'
 import { writeFileSync, mkdirSync } from 'node:fs'
-const base = 'http://127.0.0.1:8791/v11.html'
+const base = process.env.SHOOT_PROOF_URL || 'http://127.0.0.1:8791/v11.html'
 const browser = await chromium.launch(
   process.platform === 'darwin'
     ? { channel: 'chrome', args: ['--use-angle=metal'] }
@@ -29,9 +29,10 @@ try {
         )
         return sheet(
           items,
-          c && c !== 'hero' && c !== 'gallery' ? Number(c) : undefined,
+          c && c !== 'hero' && c !== 'gallery' && c !== 'ink' ? Number(c) : undefined,
           Number(s || 340),
           c === 'gallery',
+          c === 'ink',
         )
       },
       [first, last, angle, scale],

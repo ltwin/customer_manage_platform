@@ -546,7 +546,27 @@ export function compose({
 if (import.meta.main) {
   try {
     const input = JSON.parse(readFileSync(0, 'utf8'))
-    process.stdout.write(JSON.stringify(input.study ? rehearse(input, compose) : compose(input)))
+    const result = input.study ? rehearse(input, compose) : compose(input)
+    if (input.study && input.proof) {
+      const { scene } = applyOps(
+        { scene: { timeline: { fps: 24, markers: [] }, ...input.target }, title: '' },
+        result.operations,
+      )
+      const markers = result.report.markers.map((id) => scene.timeline.markers.find((m) => m.id === id))
+      if (!input.preview) delete result.report.markers
+      try {
+        const { trialSheet } = await import('./poses/contact.mjs')
+        const guides = result.report.options.flatMap((row) => row.options.map((o) => o.guides ?? []))
+        const sheet = await trialSheet(scene, markers, guides)
+        result.image = sheet.png().toString('base64')
+        if (input.preview) result.ink = sheet.silhouette().toString('base64')
+        result.report.contact_sheet =
+          '图中编号对应 cell，按镜头和选项从左至右排列。讨论时说第几镜的 A、B 版，picks 按每镜的 option 选，勿用 cell。原机位形体预览，只看素体和绑定的内置器材。灰边是画幅外，虚线是合成占位。背景、灯光和现场遮挡请另用 render_view。'
+      } catch {
+        result.report.thumbnail_omitted = '无法绘制形体预览，不可据此声称已看图'
+      }
+    }
+    process.stdout.write(JSON.stringify(result))
   } catch (e) {
     process.stdout.write(JSON.stringify({ error: e.message }))
   }

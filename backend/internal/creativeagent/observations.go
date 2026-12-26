@@ -73,6 +73,9 @@ func newObservation(run string, m *schema.Message, name, args string, ordinal in
 	}
 	id := messageImageID(m)
 	v := viewReceipt{Source: "参考图 " + referenceLabel(id)}
+	if label := extensionProofTools[name]; label != "" {
+		v.Source = label
+	}
 	switch name {
 	case inspectImageTool, readImageDocTool:
 		v.Source, v.Rect = documentViewSource(name, m.Content, args)
@@ -255,7 +258,7 @@ func collectViews(run string, src []*schema.Message, names, args map[string]stri
 	ordinal := 0
 	for i, m := range src {
 		name := messageToolName(m, names)
-		if messageImageID(m) == "" || (m.Role == schema.Tool && name != readAssetTool && name != renderViewTool && !imageReadResult(name)) {
+		if messageImageID(m) == "" || (m.Role == schema.Tool && name != readAssetTool && name != renderViewTool && !imageReadResult(name) && extensionProofTools[name] == "") {
 			continue
 		}
 		v := newObservation(run, m, name, args[m.ToolCallID], ordinal)
@@ -295,7 +298,7 @@ func collectViews(run string, src []*schema.Message, names, args map[string]stri
 		}
 		m := src[i]
 		name := messageToolName(m, names)
-		if m.Extra[batchReviewKey] != nil || m.Role == schema.Tool && m.Extra["creative_history_group"] == nil && (name == inspectImageTool || name == renderViewTool || name == readImageDocTool) {
+		if m.Extra[batchReviewKey] != nil || m.Role == schema.Tool && m.Extra["creative_history_group"] == nil && (name == inspectImageTool || name == renderViewTool || name == readImageDocTool || extensionProofTools[name] != "") {
 			active = append(active, i)
 		} else {
 			rest = append(rest, i)

@@ -24,6 +24,7 @@ type agentToolDefinition struct {
 
 // Populated only by optional build-tagged document packages.
 var extensionTools []agentToolDefinition
+var extensionProofTools map[string]string
 var extensionDocumentKeys map[string]bool
 var extensionToolVisible func(*runtimeHandler, string) bool
 

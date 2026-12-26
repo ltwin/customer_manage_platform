@@ -81,6 +81,8 @@ func (d *demo) selectVersion() error {
 		d.version, d.origin, d.api = "v10", "http://127.0.0.1:8790", "127.0.0.1:18790"
 	case "v11":
 		d.version, d.origin, d.api = "v11", "http://127.0.0.1:8791", "127.0.0.1:18791"
+	case "v20":
+		d.version, d.origin, d.api = "v20", "http://127.0.0.1:8800", "127.0.0.1:18800"
 	case "v19":
 		d.version, d.origin, d.api = "v19", "http://127.0.0.1:8799", "127.0.0.1:18799"
 	case "v18":
@@ -103,6 +105,8 @@ func (d *demo) selectVersion() error {
 	}
 	d.director = true
 	switch d.version {
+	case "v20":
+		creativeagent.EnablePoseStudio()
 	case "v19":
 		creativeagent.EnableVisualStudio()
 	case "v18", "v17", "v16":
@@ -287,7 +291,7 @@ func (d *demo) gatewayOptions(ctx context.Context) (llmgateway.Options, error) {
 }
 
 func isGeneration(version string) bool {
-	return version == "v16" || version == "v17" || version == "v18" || version == "v19"
+	return version == "v16" || version == "v17" || version == "v18" || version == "v19" || version == "v20"
 }
 func hasStudio(version string) bool { return version == "v15" || isGeneration(version) }
 func hasStudy(version string) bool  { return version == "v14" || hasStudio(version) }
@@ -338,8 +342,8 @@ func (d *demo) agent(ctx context.Context) error {
 		pack = "v16"
 	}
 	packages := "docs/prototypes/creative-workspace/" + pack + "/skills"
-	if version == "v19" {
-		packages = "var/v19/skills"
+	if version == "v19" || version == "v20" {
+		packages = "var/" + version + "/skills"
 	}
 	if _, err = skills.SyncPlatform(ctx, os.DirFS(packages)); err != nil {
 		return err
@@ -462,7 +466,7 @@ func (d *demo) listen(ctx context.Context) error {
 			http.NotFound(w, r)
 			return
 		}
-		if version == "v19" && r.URL.Path == "/api/v1/creative/v19/visual" {
+		if (version == "v19" || version == "v20") && r.URL.Path == "/api/v1/creative/v19/visual" {
 			d.visual(w, r)
 			return
 		}

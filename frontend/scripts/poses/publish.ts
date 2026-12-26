@@ -33,7 +33,7 @@ import {
 } from '../../src/shootpose/props.ts'
 import { contacts } from '../../src/shootpose/retarget.ts'
 import { studies } from './studies.ts'
-import { make } from './compose.ts'
+import { make, validSupport } from './compose.ts'
 
 const source = { author: 'Platform', license: '平台自制' }
 const size = 256
@@ -233,7 +233,8 @@ export async function poses() {
   try {
     for (const study of ordered) {
       const { take, pose, errors, description, title, tags } = make(rig, study)
-      if (errors.length || Math.abs(contacts(rig).min) > 0.004) throw Error(title + ' ' + errors.join(' '))
+      if (errors.length || !validSupport(study, contacts(rig).min))
+        throw Error(title + ' ' + errors.join(' '))
       for (const b of Object.values(pose.bones)) if (b.rotation) b.rotation = fixed(b.rotation)
       const entry = {
         id: study.id,

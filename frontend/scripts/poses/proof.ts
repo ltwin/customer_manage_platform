@@ -3,12 +3,12 @@ import { Studio, prepareStudio } from '../../src/shootpose/studio.ts'
 import { fit } from '../../src/shootpose/frame.ts'
 import { contacts } from '../../src/shootpose/retarget.ts'
 import { studies } from './studies.ts'
-import { make } from './compose.ts'
+import { make, validSupport } from './compose.ts'
 
 export const count = studies.length
 // Square contact sheets show the complete silhouette. Individual assets
 // retain their intended photographic aspect ratio and focal length.
-export async function sheet(indices: number[], yaw?: number, side = 360, gallery = false) {
+export async function sheet(indices: number[], yaw?: number, side = 360, gallery = false, ink = false) {
   const rig = await loadBody(female)
   await prepareStudio()
   const display = new Studio(document.createElement('canvas'))
@@ -38,7 +38,9 @@ export async function sheet(indices: number[], yaw?: number, side = 360, gallery
   }
   if (gallery) {
     type(
-      'COSPLAY    /    POSE STUDIES                                       V11.1',
+      indices[0] > 55
+        ? 'COSPLAY    /    ACTION STUDIES                     V20'
+        : 'COSPLAY    /    POSE STUDIES                                       V11.1',
       inset,
       44,
       16,
@@ -46,7 +48,7 @@ export async function sheet(indices: number[], yaw?: number, side = 360, gallery
       550,
       580,
     )
-    type('分镜预演   ·   姿态索引', inset, 97, 38, '#eff3f5', 600, 640)
+    type('分镜预演   ·   姿态索引', inset, 97, 34, '#eff3f5', 600, 640)
     ctx.textAlign = 'right'
     type(
       indices.length + ' 个动作     /     方形全身预览，正式画幅见分镜预演',
@@ -71,7 +73,7 @@ export async function sheet(indices: number[], yaw?: number, side = 360, gallery
         take.lens.roll = 0
       }
       take.lens = fit(rig, take, gallery ? 1.08 : 1.045)
-      display.draw(rig, take, side * 2, side * 2)
+      display.draw(rig, take, side * 2, side * 2, ink ? 'ink' : 'studio')
       const x = inset + (i % cols) * (side + gutter),
         y = header + Math.floor(i / cols) * (side + caption)
       ctx.save()
@@ -93,7 +95,7 @@ export async function sheet(indices: number[], yaw?: number, side = 360, gallery
           x + 12,
           y + side + 19,
           14,
-          errors.length || Math.abs(foot) > 4 ? '#f9b686' : '#cbdfcd',
+          errors.length || !validSupport(study, foot / 1000) ? '#f9b686' : '#cbdfcd',
           400,
           side - 20,
         )

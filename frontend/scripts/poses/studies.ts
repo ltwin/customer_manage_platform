@@ -1,3 +1,4 @@
+import { actionStudies } from './action.ts'
 import { arm, hold, pair, type Idea } from './compose.ts'
 import { gear, seat } from '../../src/shootpose/props.ts'
 export const studies: Idea[] = [
@@ -1189,3 +1190,4 @@ studies.push(
     view: [-7, 6, 47, -6, '4:5'],
   },
 )
+studies.push(...actionStudies)

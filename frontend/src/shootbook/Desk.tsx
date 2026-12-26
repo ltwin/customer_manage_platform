@@ -1,3 +1,4 @@
+import { poseStudio } from '../shootbinding/version.ts'
 import { Direct } from './Direct.tsx'
 import { useState, useRef, type DragEvent } from 'react'
 import {
@@ -378,7 +379,9 @@ export function Desk({ b }: { b: Book }) {
                         <>
                           <span className="bk-caption">
                             {s.still
-                              ? '成图'
+                              ? poseStudio
+                                ? '采用图'
+                                : '成图'
                               : s.lit
                                 ? '试灯'
                                 : s.marker || s.clay

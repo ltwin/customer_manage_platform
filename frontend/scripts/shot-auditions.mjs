@@ -66,6 +66,27 @@ export function selectedTakes(design, picks) {
   return { ...design, shots }
 }
 
+// Screen marks for a composited blade, flying fabric or VFX. They are
+// intentionally absent from the set, gear list and committed scene.
+function guides(shot, receipt) {
+  const marks = shot.guides ?? []
+  check(Array.isArray(marks) && marks.length <= 12, 'guides 需要不超过 12 条合成辅助线')
+  return marks.map((m) => {
+    const index = shot.actors.findIndex((a) => a.id === m?.actor)
+    check(
+      index >= 0 && ['head', 'leftHand', 'rightHand', 'hips', 'leftFoot', 'rightFoot'].includes(m.from),
+      'guides 需要 actor 与起点关节 from',
+    )
+    check(
+      Array.isArray(m.to) && m.to.length === 2 && m.to.every((n) => Number.isFinite(n) && n >= 0 && n <= 100),
+      'guides.to 为画幅百分比 [x,y]',
+    )
+    const start = receipt.screen_percent[index + 1 + '.' + m.from]
+    check(Array.isArray(start), '辅助线起点在机位后方')
+    return [start, m.to]
+  })
+}
+
 export function rehearse(input, compose) {
   const groups = trialRows(input.design)
   const list = groups.flat()
@@ -86,19 +107,36 @@ export function rehearse(input, compose) {
         return {
           id: a.cast_id,
           base: a.study?.base,
+          inherited: a.study?.inherited,
+          layers: a.study?.layers?.length ? a.study.layers : undefined,
           near_neutral: v?.near_neutral,
-          hip_left_pct: v?.hip_toward_left_pct,
+          ...(d.actors.find((actor) => actor.id === a.cast_id)?.support === 'free'
+            ? { support: 'free', ankle_height_cm: a.study?.ankle_height_cm }
+            : { hip_left_pct: v?.hip_toward_left_pct }),
           span_cm: v?.stance_cm,
           hip_shift: v?.hip_shift_pct,
           shoulder_hip_deg: v?.axis_gap_deg,
           knees: v?.knees_deg,
+          elbows: v?.elbows_deg,
+          missed: a.ik
+            ?.filter((k) => !k.reached)
+            .map((k) => ({ end: k.end, cm: Math.round(k.residual_m * 1000) / 10 })),
           elbow_gap: v?.elbow_gap_pct,
+          ...(v && { torso_lean: v.torso_lean_deg }),
           ...(i ? { difference: v?.change } : {}),
           ...(a.prop ? { contact_mm: a.prop.estimated_palm_gap_mm } : {}),
         }
       })
+      const marks = guides(d, r)
       const still = r.actors.filter((a) => a.performance?.near_neutral && !a.study?.keep_reason)
-      const result = { option: i + 1, name: d.name, figures, warnings: r.warnings.slice(0, 5) }
+      const result = {
+        ...(marks.length ? { guides: marks } : {}),
+        ...(input.proof ? { cell: index } : {}),
+        option: i + 1,
+        name: d.name,
+        figures,
+        warnings: r.warnings.slice(0, 5),
+      }
       if (still.length)
         result.check = '接近自然站立。若有静态意图，重新试摆时给本人 keep_reason，否则另选或按动作动机调整。'
       return result
@@ -116,7 +154,7 @@ export function rehearse(input, compose) {
       study: input.study,
       revision: input.revision,
       options,
-      ...(input.preview ? { markers: report.shots.map((x) => x.marker.id) } : {}),
+      ...(input.preview || input.proof ? { markers: report.shots.map((x) => x.marker.id) } : {}),
       next: options.some((o) => o.revisit)
         ? '未写场景。先看 revisit，调整相应镜头后再试摆。若仍不满意，交还创作者选择，避免连续重试。'
         : '未写场景。根据动机和读数取舍，调用 compose_shots 保持文档与修订，分镜设计里只写 {study,picks}，picks 按镜顺序各选一个从 1 开始的序号。无合适选项可先修正设计。',

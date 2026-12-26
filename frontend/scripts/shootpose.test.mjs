@@ -77,8 +77,8 @@ const fresh = {
   },
 }
 
-test('55 individually authored performances use ordinary overlapping tags, cues and gear', () => {
-  assert.equal(studies.length, 55)
+test('103 individually authored performances use ordinary overlapping tags, cues and gear', () => {
+  assert.equal(studies.length, 103)
   assert.ok(studies.filter((d) => d.tags.includes('战斗') && d.tags.includes('持剑')).length >= 10)
   for (const values of [
     studies.map((d) => d.title),
@@ -433,7 +433,7 @@ test(
 
 test('all studies publish to the native catalog; only tagged assets and no account data supply the stage', () => {
   const catalog = builtinPoses.filter((p) => p.category === 'cosplay')
-  assert.equal(catalog.length, 55)
+  assert.equal(catalog.length, studies.length)
   for (const s of studies) {
     const entry = catalog.find((p) => p.id === s.id)
     assert.equal(entry.label, s.title)

@@ -506,3 +506,127 @@
     min-height: 0;
   }
 }
+
+.gesture-refs {
+  margin: 8px 0;
+  font-size: 12px;
+  color: var(--sub);
+  min-width: 0;
+}
+.gesture-refs summary {
+  cursor: pointer;
+  font-weight: 530;
+  padding: 4px 0;
+}
+.gesture-refs .gesture-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 9px 0;
+}
+.gesture-refs .gesture-grid button {
+  position: relative;
+  overflow: hidden;
+  border-radius: 7px;
+  border: 0;
+  padding: 0;
+  background: #d9dad8;
+  cursor: pointer;
+}
+.gesture-grid button[aria-pressed='true'] {
+  outline: 2px solid var(--ink-strong);
+  outline-offset: 1px;
+}
+.gesture-grid img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+}
+.gesture-grid span {
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  color: white;
+  background: #172120c9;
+  font: 11px/17px system-ui;
+  width: 17px;
+  border-radius: 4px;
+}
+.gesture-refs strong {
+  color: var(--ink-strong);
+  font-size: 13px;
+}
+.gesture-refs p {
+  white-space: pre-line;
+  line-height: 1.65;
+  margin: 4px 0;
+}
+.gesture-refs a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 550;
+  text-decoration: none;
+  color: var(--ink-strong);
+}
+.gesture-refs a:hover {
+  text-decoration: underline;
+}
+.ss-studies .gesture-contact img {
+  width: 100%;
+  max-height: 320px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #e9e9e9;
+}
+.ss-studies > button.gesture-contact {
+  display: grid;
+  width: 100%;
+  justify-items: start;
+  color: var(--ink-strong);
+  font-size: 13px;
+}
+.gesture-contact span {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.ss-trial-head .gesture-view {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.gesture-mask {
+  background-repeat: no-repeat;
+  aspect-ratio: 1;
+  max-height: min(46vh, 480px);
+  margin: 0 auto;
+  border-radius: 8px;
+}
+.ss-trials .gesture-action {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.ss-trials .gesture-action button {
+  font-size: 12px;
+}
+.ss-trial-grid details[open] {
+  padding: 6px 0;
+}
+.ss-trial-grid details summary {
+  list-style-position: inside;
+}
+@media (max-width: 680px) {
+  .ss-trial-head {
+    flex-wrap: wrap;
+  }
+  .ss-trials {
+    padding: 12px;
+  }
+  .ss-trials .ss-comment textarea {
+    min-width: 0;
+    width: 100%;
+  }
+}

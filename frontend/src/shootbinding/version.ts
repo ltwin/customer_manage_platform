@@ -1,22 +1,24 @@
 import { demoPage } from '../shootdemo/entry.ts'
 
 const page = typeof location === 'undefined' ? undefined : demoPage(location.pathname)
-export const visualDemo = page === 'v19'
-const generationPage = page === 'v19' || page === 'v16' || page === 'v17' || page === 'v18'
+export const poseStudio = page === 'v20'
+export const visualDemo = page === 'v19' || poseStudio
+const generationPage = visualDemo || page === 'v16' || page === 'v17' || page === 'v18'
 export const generationDemo = generationPage
 export const studioDemo = generationDemo || page === 'v15'
 export const roomDemo = studioDemo || page === 'v14'
 export const productionDemo = roomDemo || page === 'v13'
 export const bindingDemo = productionDemo || page === 'v12'
-export const version = generationPage
-  ? page
-  : studioDemo
-    ? 'v15'
-    : roomDemo
-      ? 'v14'
-      : productionDemo
-        ? 'v13'
-        : bindingDemo
-          ? 'v12'
-          : 'v11'
+export const version =
+  generationPage && page
+    ? page
+    : studioDemo
+      ? 'v15'
+      : roomDemo
+        ? 'v14'
+        : productionDemo
+          ? 'v13'
+          : bindingDemo
+            ? 'v12'
+            : 'v11'
 export const badge = bindingDemo ? version.toUpperCase() : 'V11.1'

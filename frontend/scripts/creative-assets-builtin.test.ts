@@ -47,9 +47,9 @@ test('groups follow the catalog’s category order and skip empty ones', () => {
   assert.deepEqual(groupBuiltin(builtinMaterials).map((g) => g.category), ['wood', 'stone', 'brick', 'concrete', 'metal', 'fabric', 'ground', 'tiles', 'roofing', 'leather', 'paint', 'plastic', 'rubber', 'composite'])
 })
 
-test('built-in poses group in category order and resolve all 61 static thumbnails', () => {
+test('built-in poses group in category order and resolve all 109 static thumbnails', () => {
   assert.deepEqual(groupBuiltinPoses(filterBuiltinPoses('')).map((group) => [group.label, group.items.length]), [
-    ['站姿', 1], ['坐姿', 1], ['动作', 1], ['手势', 1], ['人像', 2], ['Cosplay', 55],
+    ['站姿', 1], ['坐姿', 1], ['动作', 1], ['手势', 1], ['人像', 2], ['Cosplay', 103],
   ])
   const groups = groupBuiltinPoses(filterBuiltinPoses('回眸', 'portrait'))
   assert.deepEqual(groups.map((group) => ids(group.items)), [['look_back@1']])
@@ -62,9 +62,9 @@ test('built-in poses group in category order and resolve all 61 static thumbnail
 
 test('built-in poses use the same category, tag and description filters in the library and preview', () => {
   const all = browseBuiltinPoses(blank())
-  assert.equal(all.items.length, 61)
+  assert.equal(all.items.length, 109)
   assert.equal(all.items[0]?.category, 'cosplay')
-  assert.equal(all.frequency.get('Cosplay'), 55)
+  assert.equal(all.frequency.get('Cosplay'), 103)
   const filter = { ...blank(), group: 'cosplay', tags: ['战斗', '双手'] }
   const both = browseBuiltinPoses(filter).items
   assert.ok(ids(both).includes('pose_cosplay_breakthrough@1'))

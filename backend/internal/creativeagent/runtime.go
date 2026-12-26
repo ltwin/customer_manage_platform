@@ -131,6 +131,8 @@ type runtimeHandler struct {
 	// Last document overview for this execution only, never checkpointed.
 	overview      *llmgateway.ImageInput
 	overviewLimit int64
+	// Optional, execution-local proof sheets. Only the producing handler can attach them.
+	toolProofs []*llmgateway.ImageInput
 	// Definitions for the current model turn, used to fit attachments after
 	// binding. Like composition this never becomes part of a checkpoint.
 	promptTools []llmgateway.ToolDefinition

@@ -268,7 +268,7 @@ export function tryPose(rig: BodyRig, t: Take, base: Base, options: Blend, refer
   }
   return next
 }
-export function checkFrame(rig: BodyRig, t: Take) {
+export function checkFrame(rig: BodyRig, t: Take, airborne = false) {
   const c = camera(t.lens),
     warnings: string[] = []
   const anchors = extent(rig, t, false)
@@ -280,7 +280,7 @@ export function checkFrame(rig: BodyRig, t: Take) {
   const floor = sides.map((s) =>
     Math.min(rig.point(s + 'Foot').y - (t.body === female ? 0.079 : 0.096), rig.point(s + 'Toes').y - 0.025),
   )
-  if (Math.min(...floor) > 0.05 && !t.seat) warnings.push('双脚离地，确认抓拍方式')
+  if (!airborne && Math.min(...floor) > 0.05 && !t.seat) warnings.push('双脚离地，确认抓拍方式')
   if (Math.min(...floor) < -0.04) warnings.push('检查脚底是否穿地')
   for (const g of t.gear) {
     const m = mount(rig, g),

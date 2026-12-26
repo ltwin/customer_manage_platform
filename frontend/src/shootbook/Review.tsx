@@ -14,12 +14,18 @@ import { addReference } from '../shootstudio/characters.ts'
 import { readScene } from '../creative-scene/api.ts'
 import { num, sequence } from './schedule.ts'
 import { Picture, Priority, Duration } from './Desk.tsx'
+import { poseStudio } from '../shootbinding/version.ts'
 import { Direct } from './Direct.tsx'
 import type { Book } from './useBook.ts'
 import './review.css'
 
 type Layer = TakeView | 'reference'
-const titles: Record<Layer, string> = { clay: '结构', lit: '试灯', still: '成图', reference: '参考' }
+const titles: Record<Layer, string> = {
+  clay: '结构',
+  lit: '试灯',
+  still: poseStudio ? '采用图' : '成图',
+  reference: '参考',
+}
 type Mark = NonNullable<Shot['annotations']>[number]
 type Mode = 'view' | 'compare' | 'annotate'
 
@@ -154,8 +160,7 @@ function Stage({ s, b }: { s: Shot; b: Book }) {
             new File([blob], s.name + ' · ' + label + '.jpg', { type: blob.type }),
           )
         ).id
-      if ((await readScene(active.id)).revision !== active.revision)
-        throw Error('场景有更新，请先重看候选。')
+      if ((await readScene(active.id)).revision !== active.revision) throw Error('场景有更新，请先重看候选。')
       const snapshot = {
         ...newShot(s.name, active.id, id),
         adopted: active.revision,
@@ -231,11 +236,7 @@ function Stage({ s, b }: { s: Shot; b: Book }) {
             />
           )}
           {mode === 'compare' && (
-            <select
-              aria-label="对照画面"
-              value={against}
-              onChange={(e) => compare(e.target.value as Layer)}
-            >
+            <select aria-label="对照画面" value={against} onChange={(e) => compare(e.target.value as Layer)}>
               {options
                 .filter((o) => other || o.value !== layer)
                 .map((o) => (
@@ -399,7 +400,13 @@ function Stage({ s, b }: { s: Shot; b: Book }) {
                   else void adopt()
                 }}
               >
-                {b.busy ? '固定预演中…' : confirm ? '替换原成图，使用预演' : '用这一版'}
+                {b.busy
+                  ? '固定预演中…'
+                  : confirm
+                    ? poseStudio
+                      ? '替换原采用图'
+                      : '替换原成图，使用预演'
+                    : '用这一版'}
               </Button>
             )}
             {!other && changed && <Button onClick={() => selectCandidate(s.marker)}>对照手改版</Button>}

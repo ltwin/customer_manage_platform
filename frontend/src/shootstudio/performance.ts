@@ -55,10 +55,10 @@ export function performance(project: Project, rig: BodyRig, actor: SceneObject, 
   const shoulder = tilt(xy.rightUpperArm, xy.leftUpperArm)
   const pelvis = tilt(xy.rightUpperLeg, xy.leftUpperLeg)
   const above = tilt(xy.hips, xy.head)
-  const hinge = (side: string) => {
-    const a = p[side + 'UpperLeg'],
-      b = p[side + 'LowerLeg'],
-      c = p[side + 'Foot']
+  const hinge = (side: string, arm = false) => {
+    const a = p[side + (arm ? 'UpperArm' : 'UpperLeg')],
+      b = p[side + (arm ? 'LowerArm' : 'LowerLeg')],
+      c = p[side + (arm ? 'Hand' : 'Foot')]
     return Math.round((a.clone().sub(b).angleTo(b.clone().sub(c)) * 180) / Math.PI)
   }
   const left = p.leftFoot.clone().setY(0),
@@ -74,9 +74,11 @@ export function performance(project: Project, rig: BodyRig, actor: SceneObject, 
   const delta = shift('hips')
   const whole = ['head', 'leftFoot', 'rightFoot', 'hips'].every((k) => visible(xy[k]))
   const knees = [hinge('left'), hinge('right')]
+  const elbows = [hinge('left', true), hinge('right', true)]
   const straight = knees.every((a) => a < 10) && delta < 3 && upper < 10 && axis < 5
   const near = whole && ((lower < 9 && delta < 4.5 && upper < 11 && axis < 9) || straight)
   const cautions: string[] = []
+  if (elbows.every((v) => v < 12)) cautions.push('双肘几乎同时伸直，核对是有意伸展还是被目标拉直')
   if (near) cautions.push('全身轮廓接近自然站姿，试改变承重与下一步方向，静态意图可保留')
   if (whole && metric(xy.leftFoot, xy.rightFoot) / height < 0.055) cautions.push('双脚在画面上几乎重合')
   for (const side of ['left', 'right']) {
@@ -115,6 +117,7 @@ export function performance(project: Project, rig: BodyRig, actor: SceneObject, 
     stance_cm: decimal(Math.sqrt(span2) * 100),
     hip_toward_left_pct: Math.round(100 * bias),
     knees_deg: knees,
+    elbows_deg: elbows,
     elbow_gap_pct: [armGap('left'), armGap('right')],
   }
   return { metrics, cautions, local }

@@ -137,7 +137,11 @@ func (t *visualTool) lookup(ctx context.Context, id string) (Visual, error) {
 
 func visualFile(scope store.AccountScope, canvas, rev string) string {
 	name := fmt.Sprintf("%x.json", sha256.Sum256([]byte(scope.AccountID()+"\x00"+canvas+"\x00"+rev)))
-	return filepath.Join("var", "v19", "visuals", name)
+	version := "v19"
+	if len(extensionProofTools) > 0 {
+		version = "v20"
+	}
+	return filepath.Join("var", version, "visuals", name)
 }
 
 // Resolve conversation sources by their own successful tool step. Only a

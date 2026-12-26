@@ -9,6 +9,8 @@ import type { IKTargetSpec } from '../../src/creative-scene/pose/solvePose.ts'
 export type Foot = [x: number, z: number, yaw?: number, pitch?: number, ankleHeight?: number, pole?: Vec]
 export type Arm = { wrist: Vec; elbow: Vec; gesture: HandPoseSpec; axis?: Vec; fingers?: Vec; grip?: Vec }
 export type Idea = {
+  // Explicitly staged in mid-air. Heights are measured on the skinned body.
+  airborne?: boolean
   id: string
   title: string
   tags: string
@@ -174,9 +176,15 @@ export function make(rig: BodyRig, d: Idea) {
   return {
     take: t,
     pose: posture,
-    errors: [...errors, ...checkFrame(rig, t)],
+    errors: [...errors, ...checkFrame(rig, t, d.airborne)],
     description: [d.cue, d.look].join('\n'),
     title: d.title,
     tags: ['Cosplay', ...d.tags.split(' ')],
   }
+}
+
+export function validSupport(idea: Pick<Idea, 'airborne' | 'feet' | 'seat'>, min: number) {
+  if (!Number.isFinite(min)) return false
+  if (!idea.airborne) return Math.abs(min) <= 0.004
+  return !idea.seat && idea.feet.every((foot) => foot[4] !== undefined) && min > 0.01
 }

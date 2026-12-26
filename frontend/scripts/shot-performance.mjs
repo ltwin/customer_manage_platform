@@ -104,6 +104,48 @@ export function perform(input, person, report) {
     for (const side of new Set(plants))
       final.pose = rig.foot(final.pose, side, [0, person[side + '_foot_yaw'] ?? 0, 0])
   }
+  // With an explicit bend, the direction takes precedence over distance.
+  // Never modify a planted foot, a shared grip or an exact IK goal implicitly.
+  const goals = person.ik ?? []
+  if (goals.some((g) => g.bend != null)) {
+    rig.set(final.pose)
+    const mat = localMatrix(actor.transform)
+    const point = (k) => rig.point(k).applyMatrix4(mat)
+    const adjusted = goals
+      .filter((g) => g.bend != null)
+      .map((g) => {
+        const arm = g.end.endsWith('Hand'),
+          side = g.end.startsWith('left') ? 'left' : 'right'
+        check(Number.isFinite(g.bend) && g.bend >= 1 && g.bend <= 145, 'ik.bend 填 1–145 度，精确到点请省略')
+        check(
+          arm
+            ? !person.prop || !(person.prop.two || person.prop.hand === side)
+            : !person.balance && !plants.includes(side),
+          '固定接触点与指定屈角不可同时使用',
+        )
+        const root = point(side + 'Upper' + (arm ? 'Arm' : 'Leg')),
+          mid = point(side + 'Lower' + (arm ? 'Arm' : 'Leg'))
+        const a = root.distanceTo(mid),
+          b = mid.distanceTo(point(g.end))
+        const dir = new Vector3(...g.at).sub(root)
+        check(dir.lengthSq() > 1e-8, '屈角需要明确手脚朝向，不能把目标放在肩或髋上')
+        const dist = Math.sqrt(a * a + b * b + 2 * a * b * Math.cos((g.bend * Math.PI) / 180))
+        return { end: g.end, position: dir.setLength(dist).add(root).toArray(), pole_hint: g.pole }
+      })
+    const bent = solveOn(
+      input,
+      { ...actor, pose: final.pose },
+      { object_id: actor.id, base_pose: { mode: 'keep' }, ik: adjusted },
+    )
+    final = {
+      ...final,
+      pose: bent.pose,
+      ik_results: [
+        ...(final.ik_results ?? []).filter((k) => !adjusted.some((x) => x.end === k.end)),
+        ...(bent.ik_results ?? []),
+      ],
+    }
+  }
   const after = landmarks(rig, final.pose)
   const delta = Object.fromEntries(points.map((k) => [k, cm(after[k].distanceTo(prior[k]))]))
   const ground = sides.map((side) => cm(after[side + 'Foot'].y - rest[side + 'Foot'].y))
@@ -111,11 +153,21 @@ export function perform(input, person, report) {
     (b) => JSON.stringify(start[b]) !== JSON.stringify(final.pose[b]),
   )
   const support = changed.some((b) => /hips|Leg|Foot|Toes/.test(b))
+  // Check motion relative to hips. Translating the whole body can change
+  // support without changing the silhouette or adapting a single joint.
+  const relative = ['chest', 'leftHand', 'rightHand', 'leftFoot', 'rightFoot'].map((k) =>
+    after[k].clone().sub(after.hips).distanceTo(prior[k].clone().sub(prior.hips)),
+  )
+  const inherited = !!base && relative.every((d) => d < 0.015)
   const unaltered = base && !changed.some((b) => /hips|spine|chest|Shoulder|Arm|Leg|Foot|Toes/.test(b))
   const reason = typeof person.keep_reason === 'string' && person.keep_reason.trim()
   if (unaltered && !reason)
     throw Error(
       actor.name + '：仍是资产原动作。请根据动作动机设计身体变化，或用 keep_reason 解释保留原姿的理由。',
+    )
+  if (inherited && !reason)
+    report.warnings.push(
+      actor.name + ' · 四肢和胸腔相对髋几乎未变。若非刻意保留，请按角色改一处发力关系，先看示范视角。',
     )
   if (base && !support && !reason) report.warnings.push(actor.name + ' · 支撑仍沿用底姿，核对髋位与发力脚')
   if (ground.some((v) => v < -4) || ground.every((v) => v > 5))
@@ -134,6 +186,7 @@ export function perform(input, person, report) {
     ...final,
     study: {
       base: base?.label ?? (person.initial_pose ? '来源帧' : '原创动作'),
+      ...(base ? { inherited } : {}),
       layers: layers.map((x) => ({ name: builtinPose(x.pose_id).label, parts: x.parts })),
       support_changed: support,
       ...(person.balance

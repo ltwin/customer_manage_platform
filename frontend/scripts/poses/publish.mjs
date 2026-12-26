@@ -26,7 +26,7 @@ const results = {}
 try {
   const page = await browser.newPage()
   await page.route(/\/(runs|executions)(\/|\?|$)/, (r) => r.abort())
-  await page.goto('http://127.0.0.1:8791/v11.html')
+  await page.goto(process.env.SHOOT_PROOF_URL || 'http://127.0.0.1:8791/v11.html')
   await page.locator('.pr-desk').waitFor()
   for (const key of ['models', 'poses']) {
     const rows = await page.evaluate(async (key) => (await import('/scripts/poses/publish.ts'))[key](), key)
