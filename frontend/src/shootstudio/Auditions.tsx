@@ -2,6 +2,7 @@ import { ReviewNote } from './ReviewNote.tsx'
 import { mention, type Reference } from './research.ts'
 import { ReferenceCompare } from './Research.tsx'
 import {
+  childStudio,
   photographer,
   reviewStudio,
   researchStudio,
@@ -148,6 +149,17 @@ function TrialPanel({
       })
     }),
   )
+  const reviews = useAgentRuns(
+    useShallow((state) => {
+      if (!childStudio || !entry || !conversation) return []
+      return Object.keys(state.runs).flatMap((id) => {
+        const view = shownRun(state, id)
+        return view && !view.outdated && view.run.conversation_id === conversation
+          ? completed(view.blocks, ['delegate_task'])
+          : []
+      })
+    }),
+  )
   const writeIDs = writes.map((v) => v.id).join('/')
   useEffect(() => {
     if (!entry) return
@@ -203,7 +215,8 @@ function TrialPanel({
             key={data.study}
             data={data}
             readOnly={!!readOnly || (!reviewStudio && !!running)}
-            blocks={blocks}
+            blocks={childStudio && conversation ? reviews : blocks}
+            canRecheck={childStudio && entry?.id === trials.at(-1)?.id}
             running={running}
           />
         ) : failure ? (
@@ -439,11 +452,13 @@ export function Choices({
   data,
   readOnly,
   blocks = [],
+  canRecheck,
   running,
 }: {
   data: Loaded
   readOnly: boolean
   blocks?: AgentBlock[]
+  canRecheck?: boolean
   running?: boolean
 }) {
   const room = useContext(RoomContext)
@@ -555,6 +570,16 @@ export function Choices({
         <ReviewNote
           study={data.study}
           mode={data.review}
+          onRecheck={
+            canRecheck && !written && !readOnly && !running
+              ? () =>
+                  room.current?.follow(
+                    '只补审这组白模，不重新试摆。\n试摆编号 ' + data.study,
+                    'shoot-recheck',
+                    true,
+                  )
+              : undefined
+          }
           running={running}
           blocks={blocks}
           warnings={data.options.flatMap((s) => s.options.map((o) => o.warnings))}

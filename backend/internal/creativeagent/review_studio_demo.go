@@ -16,8 +16,13 @@ import (
 var reviewStudio bool
 
 func EnableReviewStudio(allowFakeIP bool) {
-	EnablePhotographer(allowFakeIP)
+	setupDirections(allowFakeIP)
 	sheetDir = "var/v24/contact"
+	enableReviewer()
+}
+
+func setupDirections(allowFakeIP bool) {
+	EnablePhotographer(allowFakeIP)
 	previous := extensionCurrentInputsOnly
 	extensionCurrentInputsOnly = func(s *creativeskill.Snapshot) bool {
 		if s.Origin == "platform" {
@@ -34,9 +39,9 @@ func EnableReviewStudio(allowFakeIP bool) {
 		}
 		return previous(s)
 	}
-	enableReviewer()
 }
 
+// V24 compatibility only. V25 installs the delegation tool without redirects.
 func enableReviewer() {
 	reviewStudio = true
 	extensionDelegate = dispatchVisual
@@ -101,7 +106,7 @@ func addsScene(raw string) bool {
 	return false
 }
 func checkReviewScope(ctx context.Context, tx store.TxAccountScope, h *runtimeHandler, name, args string) error {
-	if name == trialTool || name == delegateTool {
+	if name == trialTool || (name == delegateTool && !childStudio) {
 		maxCalls := 2
 		if name == delegateTool {
 			maxCalls = 1

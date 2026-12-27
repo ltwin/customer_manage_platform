@@ -2,10 +2,12 @@ package creativeagent
 
 import "encoding/json"
 
+const delegateTool = "delegate_task"
+
 // These tools can return source bytes. Their results must retain provenance
 // through paging, history and checkpoint recovery, not merely an opaque ID.
 func contentReadTool(name string) bool {
-	return name == readAssetTool || name == readCanvasTool || name == readResultTool || name == readHistoryTool || imageReadResult(name)
+	return name == delegateTool || name == readAssetTool || name == readCanvasTool || name == readResultTool || name == readHistoryTool || imageReadResult(name)
 }
 
 func toolContentRevisions(name, raw string) []string {

@@ -757,7 +757,7 @@ func (s *Service) admitDispatchConsentInTx(ctx context.Context, tx store.TxAccou
 	// A historical receipt for a replaced entry must not veto the next step.
 	rows, err := tx.Query(ctx, "creative_message_content_refs", "content_revision_id", `role='result' AND message_id IN (
  SELECT m.id FROM creative_agent_messages m WHERE m.account_id=$1 AND m.run_id=$2
- AND m.body->>'tool_name' IN ('read_asset','read_canvas','read_run_result','render_view','read_image_doc','inspect_image')
+ AND m.body->>'tool_name' IN ('read_asset','read_canvas','read_run_result','render_view','read_image_doc','inspect_image','delegate_task')
  AND NOT EXISTS (SELECT FROM creative_image_agent_reads r WHERE r.account_id=$1 AND r.run_id=$2
   AND r.step_id=m.source_step_id AND r.material_read ? 'preview_entry'
   AND r.preview_content_revision_id=creative_message_content_refs.content_revision_id))`, held.RunID)

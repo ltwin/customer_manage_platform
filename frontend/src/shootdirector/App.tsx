@@ -1647,7 +1647,12 @@ export function Studio({ children, tools }: { children: ReactNode; tools?: Studi
                   (b) => b.type === 'tool' && b.payload.tool_key === tool && b.state === 'succeeded',
                 )
               if (done('propose_shots')) return '查看方向说明'
-              if (done('audition_poses')) return done('review_frames') ? '试摆与审片过程' : '查看试摆过程'
+              if (done('audition_poses'))
+                return done('delegate_task')
+                  ? '查看试摆与委托过程'
+                  : done('review_frames')
+                    ? '试摆与审片过程'
+                    : '查看试摆过程'
             }
           : undefined,
         replyDetails: generationDemo
@@ -1658,7 +1663,8 @@ export function Studio({ children, tools }: { children: ReactNode; tools?: Studi
               if (reviewStudio && tools.includes('propose_shots')) return '查看方向说明'
               if (
                 reviewStudio &&
-                tools.includes('review_frames') &&
+                (tools.includes('review_frames') ||
+                  (tools.includes('audition_poses') && tools.includes('delegate_task'))) &&
                 blocks.some((b) => b.type === 'text' && String(b.payload.markdown).length > 120)
               )
                 return '查看助手的取舍'

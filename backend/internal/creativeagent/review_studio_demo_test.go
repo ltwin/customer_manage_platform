@@ -53,8 +53,7 @@ func TestShootDemoReviewIsolation(t *testing.T) {
 			ref := approveRole(t, f, "测试角色")
 			consent := libraryConsent(t, f, c.ID)
 			t.Chdir("../../..")
-			design := `{"place":"hall","cast":[{"id":"a","name":"甲","model":"female","character_revision_id":"` + ref.Revision + `"}],"limits":{"props":"none"},"shots":[{"name":"作者偏好","intent":"隐藏创意","adaptation":"不许泄漏","camera":{"at":[0,1,4],"to":[0,1,0],"mm":45,"aspect":"3:2"},"actors":[{"id":"a","at":[0,0,0],"pose_id":"pose_cosplay_wake@1","joints":{"chest":{"roll":5}}}],"alternatives":[{"name":"转身","actors":[{"id":"a","at":[0,0,0],"pose_id":"pose_cosplay_chase@1","joints":{"spine":{"roll":5}}}]}]}]}`
-			raw, _ := json.Marshal(seriesArgs{ID: doc, Revision: 1, Design: design})
+			raw := trialFixture(doc, ref.Revision)
 			finished := false
 			var digest string
 			f.vendor.script = func(_ context.Context, r llmgateway.ProviderRequest, n int) (llmgateway.Result, error) {
@@ -140,4 +139,10 @@ func TestShootDemoReviewWindowCue(t *testing.T) {
 	if delegateSource(window) == receipt || reviewPriorities(window)[0] == observeTool {
 		t.Fatal("不得跳过真实的用户文字")
 	}
+}
+
+func trialFixture(doc, revision string) []byte {
+	design := `{"place":"hall","cast":[{"id":"a","name":"甲","model":"female","character_revision_id":"` + revision + `"}],"limits":{"props":"none"},"shots":[{"name":"作者偏好","intent":"隐藏创意","adaptation":"不许泄漏","camera":{"at":[0,1,4],"to":[0,1,0],"mm":45,"aspect":"3:2"},"actors":[{"id":"a","at":[0,0,0],"pose_id":"pose_cosplay_wake@1","joints":{"chest":{"roll":5}}}],"alternatives":[{"name":"转身","actors":[{"id":"a","at":[0,0,0],"pose_id":"pose_cosplay_chase@1","joints":{"spine":{"roll":5}}}]}]}]}`
+	raw, _ := json.Marshal(seriesArgs{ID: doc, Revision: 1, Design: design})
+	return raw
 }

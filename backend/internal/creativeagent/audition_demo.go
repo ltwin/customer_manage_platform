@@ -77,7 +77,7 @@ func (t *auditionTool) InvokableRun(ctx context.Context, raw string, _ ...tool.O
 		if err != nil {
 			return err
 		}
-		input, err = json.Marshal(map[string]any{"proof": proof, "visualReview": reviewStudio, "shotDirections": brief.Shots, "target": cur.Content.Payload.Scene, "design": json.RawMessage(a.Design), "bindings": cast, "study": id, "revision": int64(a.Revision)})
+		input, err = trialInput(a, brief, cur.Content.Payload.Scene, cast, id, proof)
 		return err
 	})
 	if err != nil {
@@ -103,7 +103,11 @@ func (t *auditionTool) InvokableRun(ctx context.Context, raw string, _ ...tool.O
 			solved.Report["next"] = "创作者已选择跳过独立审片，请交还候选。"
 		} else if solved.Report["preview_content_revision_id"] != nil {
 			solved.Report["review"] = "visual-review"
-			solved.Report["next"] = "已派遣 visual-review。按它的实际回执处理，缺回执不可自签。"
+			if childStudio {
+				solved.Report["next"] = "已生成候选。尚无独立报告，按本次委托与 Skill 处理。"
+			} else {
+				solved.Report["next"] = "已派遣 visual-review。按它的实际回执处理，缺回执不可自签。"
+			}
 		}
 	}
 	return marshalToolResult(solved.Report)
@@ -196,4 +200,8 @@ func (s *Service) AuditionPreview(ctx context.Context, scope store.AccountScope,
 		}
 	}
 	return map[string]any{"directions": brief.Shots, "review": status, "sheet": result.Image, "ink": result.Ink, "document": a.ID, "revision": a.Revision, "operations": result.Operations, "options": result.Report["options"], "markers": result.Report["markers"], "study": d.StepID}, nil
+}
+
+func trialInput(a seriesArgs, brief directionBrief, scene json.RawMessage, cast []wardrobe, id string, proof bool) ([]byte, error) {
+	return json.Marshal(map[string]any{"proof": proof, "visualReview": reviewStudio, "shotDirections": brief.Shots, "target": scene, "design": json.RawMessage(a.Design), "bindings": cast, "study": id, "revision": int64(a.Revision)})
 }

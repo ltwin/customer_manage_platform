@@ -25,6 +25,8 @@ type ModelSession struct {
 	// RestrictTool can only narrow already authorized declarations on this turn.
 	// A nonempty name must identify an existing tool.
 	RestrictTool func([]Message) string
+	// RequireTool asks capable models to return a tool call, never plain text.
+	RequireTool bool
 	// TurnKey names the caller's own durable step for the turn about to run. The
 	// framework drives Generate without any notion of resumption, so this is the
 	// only place a persisted step identity can enter; there is deliberately no
@@ -159,6 +161,12 @@ func (a *GatewayModelAdapter) call(ctx context.Context, input []*schema.Message,
 		Messages:        messages,
 		Tools:           tools,
 		OutputLimit:     a.session.OutputLimit,
+	}
+	if a.session.RequireTool {
+		if len(tools) == 0 {
+			return Result{}, ErrCapability
+		}
+		chat.ToolChoice = "required"
 	}
 	// The framework has no notion of resumption, so the durable step identity is
 	// asked for here and the coordinator does the rest: a replayed turn returns

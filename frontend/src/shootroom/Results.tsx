@@ -1,6 +1,7 @@
 import { Research as VisualReferences } from '../shootstudio/Research.tsx'
 import { Direction } from '../shootstudio/Direction.tsx'
-import { photographer, reviewStudio, researchStudio } from '../shootbinding/version.ts'
+import { SourceNotes } from '../shootstudio/SourceNote.tsx'
+import { childStudio, photographer, reviewStudio, researchStudio } from '../shootbinding/version.ts'
 import { Visual } from '../shootvisual/Visual.tsx'
 import { Auditions } from '../shootstudio/Auditions.tsx'
 import { ReviewResult } from '../shootgeneration/SheetReview.tsx'
@@ -338,6 +339,7 @@ export function Results(props: ResultProps) {
       {!props.running && <TurnResults {...props} rememberScript={rememberScript} />}
       <TakeSheet {...props} script={script} />
       {researchStudio && props.running && <VisualReferences {...props} />}
+      {childStudio && <SourceNotes {...props} />}
       {reviewStudio && <Direction {...props} />}
       {studioDemo && <Auditions {...props} />}
     </>

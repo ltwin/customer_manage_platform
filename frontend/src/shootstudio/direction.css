@@ -157,3 +157,27 @@
 .sd-review .sd-caution {
   color: light-dark(#905416, #efb982);
 }
+
+.sd-source {
+  padding: 3px 10px;
+  border-left: 2px solid color-mix(in srgb, currentColor 18%, transparent);
+}
+.sd-source summary {
+  font-weight: 550;
+}
+
+.sd-child-review section p {
+  opacity: 0.78;
+}
+.sd-child-review section .sd-suggestion:first-of-type {
+  font-size: 13px;
+  margin: 7px 0;
+  opacity: 1;
+}
+.sd-child-review section p.sd-caution {
+  font-size: 11.5px;
+  opacity: 1;
+}
+.sd-child-review section > small {
+  float: right;
+}
