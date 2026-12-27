@@ -145,6 +145,9 @@ func visualFile(scope store.AccountScope, canvas, rev string) string {
 			if photographer {
 				version = "v23"
 			}
+			if reviewStudio {
+				version = "v24"
+			}
 		}
 	}
 	return filepath.Join("var", version, "visuals", name)

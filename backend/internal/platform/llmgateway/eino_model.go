@@ -22,6 +22,9 @@ type ModelSession struct {
 	// framework state is decoded. URLs and executable readers never live in a
 	// checkpoint; the caller must revalidate every referenced revision.
 	BindMessages func(context.Context, []*schema.Message, []Message) ([]Message, error)
+	// RestrictTool can only narrow already authorized declarations on this turn.
+	// A nonempty name must identify an existing tool.
+	RestrictTool func([]Message) string
 	// TurnKey names the caller's own durable step for the turn about to run. The
 	// framework drives Generate without any notion of resumption, so this is the
 	// only place a persisted step identity can enter; there is deliberately no
@@ -139,6 +142,15 @@ func (a *GatewayModelAdapter) call(ctx context.Context, input []*schema.Message,
 	tools, err := EinoToolDefinitions(a.tools)
 	if err != nil {
 		return Result{}, err
+	}
+	if a.session.RestrictTool != nil {
+		if key := a.session.RestrictTool(messages); key != "" {
+			i := slices.IndexFunc(tools, func(t ToolDefinition) bool { return t.Name == key })
+			if i < 0 {
+				return Result{}, fmt.Errorf("%w: required tool unavailable", ErrCapability)
+			}
+			tools = tools[i : i+1]
+		}
 	}
 	chat := ChatRequest{
 		ContractVersion: ContractVersion,

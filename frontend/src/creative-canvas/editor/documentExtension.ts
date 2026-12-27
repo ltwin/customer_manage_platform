@@ -45,6 +45,7 @@ type Extension = {
   DraftPreview?: ComponentType<{ node: CanvasNode }>
   preferredModel?: string
   compactActivity?: boolean
+  foldActivity?: (blocks: ResultProps['blocks']) => string | undefined
   replyDetails?: (blocks: ResultProps['blocks']) => string | undefined
   preferredSkill?: string
   /** A review link may select a visible conversation when there is no pending draft. */

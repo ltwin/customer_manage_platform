@@ -81,6 +81,8 @@ func (d *demo) selectVersion() error {
 		d.version, d.origin, d.api = "v10", "http://127.0.0.1:8790", "127.0.0.1:18790"
 	case "v11":
 		d.version, d.origin, d.api = "v11", "http://127.0.0.1:8791", "127.0.0.1:18791"
+	case "v24":
+		d.version, d.origin, d.api = "v24", "http://127.0.0.1:8804", "127.0.0.1:18804"
 	case "v23":
 		d.version, d.origin, d.api = "v23", "http://127.0.0.1:8803", "127.0.0.1:18803"
 	case "v22":
@@ -111,6 +113,8 @@ func (d *demo) selectVersion() error {
 	}
 	d.director = true
 	switch d.version {
+	case "v24":
+		creativeagent.EnableReviewStudio(d.cfg.CreativeWebImageAllowFakeIP)
 	case "v23":
 		creativeagent.EnablePhotographer(d.cfg.CreativeWebImageAllowFakeIP)
 	case "v22":
@@ -279,7 +283,7 @@ func (d *demo) gatewayOptions(ctx context.Context) (llmgateway.Options, error) {
 		}
 		scope := db.ScopeFor(auth.AccountContext{AccountID: ids[0]})
 		configure := llmgateway.ConfigureShootV10
-		if version == "v22" || version == "v23" {
+		if version == "v22" || version == "v23" || version == "v24" {
 			configure = llmgateway.ConfigureShootV22
 		}
 		if err = configure(ctx, scope, &opts); err != nil {
@@ -307,7 +311,7 @@ func (d *demo) gatewayOptions(ctx context.Context) (llmgateway.Options, error) {
 }
 
 func isGeneration(version string) bool {
-	return version == "v16" || version == "v17" || version == "v18" || version == "v19" || version == "v20" || version == "v21" || version == "v22" || version == "v23"
+	return version == "v16" || version == "v17" || version == "v18" || version == "v19" || version == "v20" || version == "v21" || version == "v22" || version == "v23" || version == "v24"
 }
 func hasStudio(version string) bool { return version == "v15" || isGeneration(version) }
 func hasStudy(version string) bool  { return version == "v14" || hasStudio(version) }
@@ -358,7 +362,7 @@ func (d *demo) agent(ctx context.Context) error {
 		pack = "v16"
 	}
 	packages := "docs/prototypes/creative-workspace/" + pack + "/skills"
-	if version == "v19" || version == "v20" || version == "v21" || version == "v22" || version == "v23" {
+	if version == "v19" || version == "v20" || version == "v21" || version == "v22" || version == "v23" || version == "v24" {
 		packages = "var/" + version + "/skills"
 	}
 	if _, err = skills.SyncPlatform(ctx, os.DirFS(packages)); err != nil {
@@ -482,7 +486,7 @@ func (d *demo) listen(ctx context.Context) error {
 			http.NotFound(w, r)
 			return
 		}
-		if (version == "v19" || version == "v20" || version == "v21" || version == "v22" || version == "v23") && r.URL.Path == "/api/v1/creative/v19/visual" {
+		if (version == "v19" || version == "v20" || version == "v21" || version == "v22" || version == "v23" || version == "v24") && r.URL.Path == "/api/v1/creative/v19/visual" {
 			d.visual(w, r)
 			return
 		}

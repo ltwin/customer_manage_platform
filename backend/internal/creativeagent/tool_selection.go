@@ -166,6 +166,10 @@ func (h *runtimeHandler) capabilityHint() string {
 	return vision + scope
 }
 
+// Prioritize the callback for a scoped extension turn before fitting the budget.
+// Only the existing authorized bindings in available can be offered.
+var extensionTurnTools func([]*schema.Message) []string
+
 // Rebuild from executable bindings every turn. A previous request's ToolInfos
 // is only its wire projection, never the list of what the agent may call.
 func (h *runtimeHandler) chooseTools(ctx context.Context, messages []*schema.Message, budget int) ([]*schema.ToolInfo, []llmgateway.ToolDefinition, string, error) {
@@ -182,6 +186,9 @@ func (h *runtimeHandler) chooseTools(ctx context.Context, messages []*schema.Mes
 	}
 	p := h.toolPriorities(messages)
 	order := h.candidates(p)
+	if extensionTurnTools != nil {
+		order = append(extensionTurnTools(messages), order...)
+	}
 	// Successful canvas reads often lead to an edit. Offer the definition
 	// at the lowest priority, never as a new grant or a required action.
 	extraCanvas := (h.service.testCanvasAlways || p.canvasRead) && !slices.Contains(order, editCanvasTool) && !h.service.testFullToolSet && !h.preDiscovery

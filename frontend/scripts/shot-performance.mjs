@@ -107,6 +107,10 @@ export function perform(input, person, report) {
   // With an explicit bend, the direction takes precedence over distance.
   // Never modify a planted foot, a shared grip or an exact IK goal implicitly.
   const goals = person.ik ?? []
+  check(
+    !goals.some((g) => g.bend != null && (g.relative_to !== undefined || g.offset_m !== undefined)),
+    '相对目标不能叠加 bend',
+  )
   if (goals.some((g) => g.bend != null)) {
     rig.set(final.pose)
     const mat = localMatrix(actor.transform)
@@ -144,6 +148,81 @@ export function perform(input, person, report) {
         ...(final.ik_results ?? []).filter((k) => !adjusted.some((x) => x.end === k.end)),
         ...(bent.ik_results ?? []),
       ],
+    }
+  }
+  // Resolve anchors after torso, stance, gaze and all absolute goals. Arm IK
+  // leaves the anchored bones alone. Evaluate both arms from the same pose.
+  check(
+    goals.every((g) => g.reserve_bend === undefined || g.relative_to !== undefined),
+    'reserve_bend 仅用于相对手势',
+  )
+  const anchors = goals.filter((g) => g.relative_to !== undefined || g.offset_m !== undefined)
+  if (anchors.length) {
+    rig.set(final.pose)
+    const mat = localMatrix(actor.transform)
+    const targets = anchors.map((g) => {
+      check(
+        ['leftHand', 'rightHand'].includes(g.end) &&
+          [
+            'hips',
+            'chest',
+            'head',
+            'leftUpperArm',
+            'rightUpperArm',
+            'leftUpperLeg',
+            'rightUpperLeg',
+          ].includes(g.relative_to),
+        '相对定位只用于手，参考点为髋、胸、头、左右肩或大腿根',
+      )
+      check(
+        g.at === undefined &&
+          g.bend === undefined &&
+          vector(g.offset_m) &&
+          g.offset_m.every((v) => Math.abs(v) <= 1.5) &&
+          (!g.pole || vector(g.pole)),
+        '相对目标只给 relative_to、offset_m 与可选 pole，不叠加 at 或 bend',
+      )
+      const side = g.end.startsWith('left') ? 'left' : 'right'
+      check(!person.prop || !(person.prop.two || person.prop.hand === side), '持物手不能叠加身体相对目标')
+      const position = rig
+        .point(g.relative_to)
+        .add(new Vector3(...g.offset_m))
+        .applyMatrix4(mat)
+      // A free gesture may explicitly reserve a bend. Never silently shorten
+      // an exact target or treat the preference as a physical contact.
+      if (g.reserve_bend !== undefined) {
+        check(
+          Number.isFinite(g.reserve_bend) && g.reserve_bend >= 1 && g.reserve_bend <= 135,
+          'reserve_bend 取 1–135 度',
+        )
+        const shoulder = rig.point(side + 'UpperArm').applyMatrix4(mat)
+        const elbow = rig.point(side + 'LowerArm').applyMatrix4(mat)
+        const a = shoulder.distanceTo(elbow),
+          b = elbow.distanceTo(rig.point(g.end).applyMatrix4(mat))
+        const reach = Math.sqrt(a * a + b * b + 2 * a * b * Math.cos((g.reserve_bend * Math.PI) / 180))
+        const direction = position.clone().sub(shoulder)
+        if (direction.length() > reach) {
+          report.warnings.push(
+            (side === 'left' ? '左' : '右') +
+              '手按保留屈肘角回收 ' +
+              cm(direction.length() - reach) +
+              ' cm，请看画内落点',
+          )
+          position.copy(direction.setLength(reach).add(shoulder))
+        }
+      }
+      return { end: g.end, position: position.toArray(), pole_hint: g.pole }
+    })
+    const posed = solveOn(
+      input,
+      { ...actor, pose: final.pose },
+      { object_id: actor.id, base_pose: { mode: 'keep' }, ik: targets },
+    )
+    final = {
+      ...final,
+      pose: posed.pose,
+      ik_results: [...(final.ik_results ?? []), ...(posed.ik_results ?? [])],
+      clamped: [...(final.clamped ?? []), ...(posed.clamped ?? [])],
     }
   }
   const after = landmarks(rig, final.pose)

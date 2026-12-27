@@ -143,12 +143,34 @@ func (t *seriesTool) apply(ctx context.Context, tx store.TxAccountScope, a serie
 	params := map[string]any{"target": current.Content.Payload.Scene, "source": source}
 	if collaborativeStudio {
 		var picks []int
+		paramsChoice := a.Design
 		a, picks, err = t.h.resolveStudy(ctx, tx, a)
 		if err != nil {
 			return nil, err
 		}
+		if reviewStudio && len(picks) == 0 {
+			var first castInput
+			if json.Unmarshal([]byte(a.Design), &first) == nil && first.From == "" && len(first.Cast) > 0 {
+				return nil, refuseTool("首次人物镜请先确认方向再试摆。仅按创作者明确选择使用 study 和 picks。")
+			}
+		}
 		if len(picks) > 0 {
 			params["picks"] = picks
+			if reviewStudio {
+				var choice studyChoice
+				if err = json.Unmarshal([]byte(paramsChoice), &choice); err != nil {
+					return nil, err
+				}
+				var runID string
+				if err = tx.QueryRow(ctx, "creative_agent_steps", "run_id", "id=$2 AND tool_key=$3", choice.Study, trialTool).Scan(&runID); err != nil {
+					return nil, err
+				}
+				direction, readErr := confirmedDirection(ctx, tx, runID)
+				if readErr != nil {
+					return nil, readErr
+				}
+				params["shotDirections"] = direction.Shots
+			}
 		}
 		origin := source
 		if len(origin) == 0 {

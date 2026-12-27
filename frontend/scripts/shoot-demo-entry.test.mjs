@@ -20,6 +20,7 @@ test('each demo serves only its own page, including when another version already
     'v21',
     'v22',
     'v23',
+    'v24',
   ]
   for (const server of versions) {
     assert.equal(demoRedirect(server, '/'), '/' + server + '.html')

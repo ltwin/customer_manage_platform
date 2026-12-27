@@ -365,8 +365,20 @@ func messageToolName(m *schema.Message, names map[string]string) string {
 
 // Optional demo inspection, after consent and revision authorization,
 // before historical previews compete for the current image allowance.
+var extensionRestrictedTool func([]llmgateway.Message) string
+var extensionDelegate func(context.Context, *runtimeHandler, *schema.Message, string) ([]llmgateway.Message, []string, error)
 var extensionInspectionItems func(*schema.Message, string) []webImportImageItem
 var extensionInspection func(context.Context, *runtimeHandler, *schema.Message, []webImportImageItem, map[string]bool) ([]llmgateway.Message, []string, error)
+
+// A window handoff adds a runtime-authored reminder behind the receipt.
+// Never skip an actual user message, even if it quotes the same reminder.
+func delegateSource(messages []*schema.Message) *schema.Message {
+	n := len(messages)
+	if n > 1 && messages[n-1].Extra[handoffKey] == "1" && messages[n-1].Role == schema.User && messages[n-1].Content == handoffHint {
+		n--
+	}
+	return messages[n-1]
+}
 
 func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Message, messages []llmgateway.Message) ([]llmgateway.Message, error) {
 	if h.replay != nil {
@@ -546,6 +558,18 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 	}
 	h.setLibraryBound(carried)
 	h.setBoundCompactions(boundCompactions)
+	if extensionDelegate != nil && imageAuthorized && len(source) > 0 && h.held.Model.Capability.ImageInput {
+		last := delegateSource(source)
+		focused, ids, err := extensionDelegate(ctx, h, last, messageToolName(last, toolNames))
+		if err != nil {
+			return nil, err
+		}
+		if len(focused) > 0 {
+			h.setBoundRevisions(ids)
+			h.setComposition(composeMessages(nil, focused, 0, nil))
+			return focused, nil
+		}
+	}
 	if extensionInspection != nil && imageAuthorized && len(source) > 0 {
 		last := len(source) - 1
 		if items := webImports[last]; len(items) > 0 {

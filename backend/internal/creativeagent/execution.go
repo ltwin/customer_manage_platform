@@ -80,6 +80,7 @@ func (s *Service) newRunExecution(ctx context.Context, scope store.AccountScope,
 		Stream:       true,
 		Sink:         &textSink{service: s, scope: scope, held: held, current: &current, ctx: ctx},
 		BindMessages: runtime.bindMessages,
+		RestrictTool: extensionRestrictedTool,
 		// The step is the durable name of this turn, so a resumed run replays
 		// the request it already paid for instead of buying a second one.
 		TurnKey: func(ctx context.Context, chat llmgateway.ChatRequest) (string, error) {

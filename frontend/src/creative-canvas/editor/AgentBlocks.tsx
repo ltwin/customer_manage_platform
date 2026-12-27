@@ -618,23 +618,22 @@ function Segment({
 
 // The blocks of one run, in the order they happened.
 export function RunTurn({ runID, imageRunControl, request, latest }: { latest?: boolean; runID: string; imageRunControl?: ImageRunControl; request?: components['schemas']['CreativeAgentMessageBlock'][] }) {
-  const { Results, compactActivity, replyDetails, ReplyIssue } = useDocumentExtension() ?? {}
+  const { Results, compactActivity, foldActivity, replyDetails, ReplyIssue } = useDocumentExtension() ?? {}
   const { account, taskReadOnly, canvas, chooseTrial } = useContext(AgentTurnContext)
   const view = useAgentRuns((state) => shownRun(state, runID))
   if (!view) return <TurnLoading />
   const items = layout(view.blocks)
   const details = !view.outdated && view.run.state === 'succeeded' ? replyDetails?.(view.blocks) : undefined
+  const fold = !view.outdated && view.run.state === 'succeeded' ? foldActivity?.(view.blocks) : undefined
+  const tail = items.at(-1)
+  const keepLast = !details && tail?.kind === 'block' && tail.block.type === 'text'
   const finished = isFinished(view.run)
   const imageWrites = imageRunControl ? view.blocks.filter(b => imageWriteBlock(b, imageRunControl)) : []
   const { run } = view
   const wrote=compactActivity && view.blocks.some(b=>b.type==='tool'&&b.state==='succeeded'&&sceneWriteTools.has(String(b.payload.tool_key)))
-  return (
-    <div className="cc-agent-turn" data-run={runID} data-state={run.state}>
-      {run.trigger_kind === 'background_tool' &&
-        <p className="cc-agent-automatic">助手自动继续</p>}
-      {items.map((item, index) =>
+  const rendered = items.map((item, index) =>
         item.kind === 'block' ? (
-          details && item.block.type === 'text' ? (
+          !fold && details && item.block.type === 'text' ? (
             <details key={item.block.id} className="cc-turn-history">
               <summary>{details}</summary>
               <BlockView block={item.block} />
@@ -651,7 +650,20 @@ export function RunTurn({ runID, imageRunControl, request, latest }: { latest?: 
             settled={finished || index < items.length - 1}
           />
         ),
-      )}
+      )
+  return (
+    <div className="cc-agent-turn" data-run={runID} data-state={run.state}>
+      {run.trigger_kind === 'background_tool' &&
+        <p className="cc-agent-automatic">助手自动继续</p>}
+      {fold ? (
+        <>
+          <details className="cc-turn-history">
+            <summary>{fold}</summary>
+            {keepLast ? rendered.slice(0,-1) : rendered}
+          </details>
+          {keepLast && rendered.at(-1)}
+        </>
+      ) : rendered}
       {view.outdated && (
         <p className="cc-agent-note">助手有新的内容形式，刷新页面后查看。</p>
       )}

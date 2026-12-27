@@ -1,7 +1,9 @@
+import { ReviewNote } from './ReviewNote.tsx'
 import { mention, type Reference } from './research.ts'
 import { ReferenceCompare } from './Research.tsx'
 import {
   photographer,
+  reviewStudio,
   researchStudio,
   poseStudio,
   version as studioVersion,
@@ -38,6 +40,8 @@ type Signal = {
   difference?: { similar: boolean; lower_cm: number }
 }
 type Audition = {
+  directions?: import('./direction.ts').ShotDirection[]
+  review?: string
   sheet?: string
   ink?: string
   study: string
@@ -125,7 +129,7 @@ function TrialPanel({
   const room = useContext(RoomContext)
   const entry = active
     ? trials.find((b) => b.id === active)
-    : poseStudio && (near || (photographer && latest)) && !running
+    : poseStudio && (near || (photographer && latest)) && (reviewStudio || !running)
       ? trials.at(-1)
       : undefined
   const key = canvas.id + '/' + (entry?.id ?? '')
@@ -180,8 +184,28 @@ function TrialPanel({
   if (photographer)
     return (
       <div ref={ref}>
+        {reviewStudio && trials.length > 1 && (
+          <nav className="sd-versions" aria-label="试摆版本">
+            {trials.map((t, i) => (
+              <button
+                type="button"
+                key={t.id}
+                aria-pressed={t.id === entry?.id}
+                onClick={() => show(i === trials.length - 1 ? '' : t.id)}
+              >
+                {i === 0 ? '原稿' : '修订 ' + i}
+              </button>
+            ))}
+          </nav>
+        )}
         {data ? (
-          <Choices key={data.study} data={data} readOnly={!!readOnly || !!running} />
+          <Choices
+            key={data.study}
+            data={data}
+            readOnly={!!readOnly || (!reviewStudio && !!running)}
+            blocks={blocks}
+            running={running}
+          />
         ) : failure ? (
           <div className="pc-retry" role="alert">
             {failure}
@@ -190,7 +214,7 @@ function TrialPanel({
             </button>
           </div>
         ) : (
-          !running && <span role="status">正在读取白模试摆…</span>
+          (reviewStudio || !running) && <span role="status">正在读取白模试摆…</span>
         )}
       </div>
     )
@@ -411,7 +435,17 @@ function TrialPanel({
   )
 }
 
-export function Choices({ data, readOnly }: { data: Loaded; readOnly: boolean }) {
+export function Choices({
+  data,
+  readOnly,
+  blocks = [],
+  running,
+}: {
+  data: Loaded
+  readOnly: boolean
+  blocks?: AgentBlock[]
+  running?: boolean
+}) {
   const room = useContext(RoomContext)
   const cacheKey = 'shoot23.' + data.doc.id + '.' + data.study
   const hint = useCallback((): { markers?: string[]; picks?: number[] } => {
@@ -428,17 +462,25 @@ export function Choices({ data, readOnly }: { data: Loaded; readOnly: boolean })
     return () => window.removeEventListener('shoot23-saved', update)
   }, [hint])
   const written = data.committed ?? saved.markers
-  const [choice, choose] = useState(saved.picks?.[0] ?? 0)
+  const [choice, choose] = useState<number>()
   const groups: string[][] = []
   let start = 0
   for (const row of data.options) {
     groups.push(data.markers.slice(start, start + row.options.length))
     start += row.options.length
   }
-  const i = Math.min(choice, data.markers.length - 1)
-  const names = data.options.flatMap((o) => o.options.map((v) => v.name))
+  const multi = groups.length > 1
+  const defaultChoice = reviewStudio && !multi && data.markers.length > 1 && !written ? -1 : 0
+  const selected =
+    choice ?? (reviewStudio && data.picks?.[0] ? data.picks[0] - 1 : saved.picks?.[0]) ?? defaultChoice
+  const i = Math.min(selected, data.markers.length - 1)
+  const names = data.options.flatMap((o) =>
+    o.options.map((v) =>
+      reviewStudio ? v.name.replace(/^(?:[A-D]|\d{1,2})\s*[｜|·、.：:]\s*/, '') || v.name : v.name,
+    ),
+  )
   function launch(slot: number, direct = false) {
-    if (readOnly) return
+    if (readOnly || !data.markers[slot]) return
     const source = {
       doc: data.doc,
       marker: data.markers[slot],
@@ -446,7 +488,6 @@ export function Choices({ data, readOnly }: { data: Loaded; readOnly: boolean })
     }
     room.current?.camera?.({ source, direct })
   }
-  const multi = groups.length > 1
   return (
     <section className="pc-choices" aria-label="白模试摆">
       <header>
@@ -461,6 +502,7 @@ export function Choices({ data, readOnly }: { data: Loaded; readOnly: boolean })
           const row = groups.findIndex((g) => g.includes(id))
           const letter = String.fromCharCode(65 + groups[row].indexOf(id))
           const [title, ...detail] = names[n].split(/\s+·\s+/)
+          const direction = multi ? data.directions?.[row] : undefined
           return (
             <button
               key={id}
@@ -497,12 +539,36 @@ export function Choices({ data, readOnly }: { data: Loaded; readOnly: boolean })
                   {letter}
                 </b>
                 {title}
-                {detail.length > 0 && <small>{detail.join(' · ')}</small>}
+                {direction ? (
+                  <small>
+                    {direction.story || '独立'} · {direction.aspect}
+                  </small>
+                ) : (
+                  detail.length > 0 && <small>{detail.join(' · ')}</small>
+                )}
               </span>
             </button>
           )
         })}
       </div>
+      {reviewStudio && (
+        <ReviewNote
+          study={data.study}
+          mode={data.review}
+          running={running}
+          blocks={blocks}
+          warnings={data.options.flatMap((s) => s.options.map((o) => o.warnings))}
+          labels={data.options.flatMap((s, i) =>
+            s.options.map(
+              (_, j) =>
+                (multi ? i + 1 + ' · ' : '') +
+                String.fromCharCode(65 + j) +
+                ' ' +
+                names[data.markers.indexOf(groups[i][j])],
+            ),
+          )}
+        />
+      )}
       {!readOnly && (
         <footer>
           {written ? (
@@ -518,10 +584,20 @@ export function Choices({ data, readOnly }: { data: Loaded; readOnly: boolean })
             </button>
           ) : (
             <>
-              {!multi && <button onClick={() => launch(i)}>调整</button>}
-              <button className="pc-use" onClick={() => launch(i, !multi)}>
-                {multi ? '选择并调整' : '采用这一版'}
-              </button>
+              {i < 0 ? (
+                <small>点选一张白模，调整或采用</small>
+              ) : (
+                <>
+                  {!multi && <button onClick={() => launch(i)}>调整</button>}
+                  <button className="pc-use" onClick={() => launch(i, !multi)}>
+                    {multi
+                      ? '选择并调整'
+                      : reviewStudio && data.markers.length > 1
+                        ? '采用 ' + String.fromCharCode(65 + i) + ' 版'
+                        : '采用这一版'}
+                  </button>
+                </>
+              )}
             </>
           )}
         </footer>

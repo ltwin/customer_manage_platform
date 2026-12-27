@@ -1,4 +1,4 @@
-import { rehearse, selectedTakes } from './shot-auditions.mjs'
+import { rehearse, selectedTakes, directionTitle } from './shot-auditions.mjs'
 // One solve for an entire set. Builds a native scene operation batch; no
 // model, credentials, DB or serialized application history in this process.
 import { readFileSync } from 'node:fs'
@@ -344,10 +344,18 @@ export function compose({
   studio = false,
   bindings,
   picks,
+  shotDirections,
   audition = false,
   replay = false,
 }) {
-  if (picks) design = selectedTakes(design, picks)
+  if (picks) {
+    design = selectedTakes(design, picks)
+    if (shotDirections?.length > 1)
+      design = {
+        ...design,
+        shots: design.shots.map((s, i) => ({ ...s, name: directionTitle(s, shotDirections[i]) })),
+      }
+  }
   check(
     Array.isArray(design?.shots) && design.shots.length > 0 && design.shots.length <= 32,
     'shots 一次支持 1 至 32 个镜头',
@@ -558,7 +566,7 @@ if (import.meta.main) {
         const { trialSheet } = await import('./poses/contact.mjs')
         const options = result.report.options.flatMap((row) => row.options)
         const guides = options.map((o) => o.guides ?? [])
-        const sheet = await trialSheet(scene, markers, guides)
+        const sheet = await trialSheet(scene, markers, guides, !!input.visualReview)
         for (const [i, edges] of sheet.edges.entries()) {
           if (edges.length)
             options[i].warnings.unshift(
@@ -567,8 +575,9 @@ if (import.meta.main) {
         }
         result.image = sheet.png().toString('base64')
         if (input.preview) result.ink = sheet.silhouette().toString('base64')
-        result.report.contact_sheet =
-          '图中编号对应 cell，按镜头和选项从左至右排列。讨论时说第几镜的 A、B 版，picks 按每镜的 option 选，勿用 cell。原机位形体预览，只看素体和绑定的内置器材。灰边是画幅外，虚线是合成占位。背景、灯光和现场遮挡请另用 render_view。'
+        result.report.contact_sheet = input.visualReview
+          ? '编号从左到右、从上到下。灰边在画外。原镜头白模含内置人物、挂载道具、方盒和柱体，未含外部模型、服装与实际灯光。腕点为画幅百分比。'
+          : '图中编号对应 cell，按镜头和选项从左至右排列。讨论时说第几镜的 A、B 版，picks 按每镜的 option 选，勿用 cell。原机位形体预览，只看素体和绑定的内置器材。灰边是画幅外，虚线是合成占位。背景、灯光和现场遮挡请另用 render_view。'
       } catch {
         result.report.thumbnail_omitted = '无法绘制形体预览，不可据此声称已看图'
       }

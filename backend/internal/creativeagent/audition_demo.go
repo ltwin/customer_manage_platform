@@ -47,9 +47,20 @@ func (t *auditionTool) InvokableRun(ctx context.Context, raw string, _ ...tool.O
 	}
 	var input []byte
 	var proof bool
+	var brief directionBrief
 	err := t.h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		if err := sceneConsentInTx(ctx, tx, t.h.held.ConsentID); err != nil {
 			return err
+		}
+		if reviewStudio {
+			d, readErr := confirmedDirection(ctx, tx, t.h.held.RunID)
+			if readErr != nil {
+				return readErr
+			}
+			if readErr = d.matches(a.Design); readErr != nil {
+				return readErr
+			}
+			brief = d
 		}
 		cur, err := creativedocument.ReadCurrentInTx(ctx, tx, a.ID, "scene")
 		if err != nil {
@@ -66,7 +77,7 @@ func (t *auditionTool) InvokableRun(ctx context.Context, raw string, _ ...tool.O
 		if err != nil {
 			return err
 		}
-		input, err = json.Marshal(map[string]any{"proof": proof, "target": cur.Content.Payload.Scene, "design": json.RawMessage(a.Design), "bindings": cast, "study": id, "revision": int64(a.Revision)})
+		input, err = json.Marshal(map[string]any{"proof": proof, "visualReview": reviewStudio, "shotDirections": brief.Shots, "target": cur.Content.Payload.Scene, "design": json.RawMessage(a.Design), "bindings": cast, "study": id, "revision": int64(a.Revision)})
 		return err
 	})
 	if err != nil {
@@ -77,12 +88,23 @@ func (t *auditionTool) InvokableRun(ctx context.Context, raw string, _ ...tool.O
 		return "", err
 	}
 	if photographer {
-		solved.Report["next"] = "试摆已显示给摄影师，暂未写入。简短讲清画面取舍。等摄影师直接选图、调整和保存。收到后续委托先读当前场景及分镜，用保存后的镜头继续。"
+		solved.Report["next"] = "试摆已显示给创作者，暂未写入。简短讲清画面取舍。等创作者直接选图、调整和保存。收到后续委托先读当前场景及分镜，用保存后的镜头继续。"
 	}
 	if proof && len(solved.Image) > 0 {
 		t.h.keepProof(solved.Report, solved.Image)
 	} else if extensionProofTools[trialTool] != "" && !proof {
 		solved.Report["thumbnail_omitted"] = "模型或共享范围未启用看图"
+	}
+	if reviewStudio {
+		solved.Report["review"] = "unavailable"
+		solved.Report["next"] = "试摆已就绪。未能独立看图，不作通过判断，交还创作者。"
+		if brief.Skip {
+			solved.Report["review"] = "skipped"
+			solved.Report["next"] = "创作者已选择跳过独立审片，请交还候选。"
+		} else if solved.Report["preview_content_revision_id"] != nil {
+			solved.Report["review"] = "visual-review"
+			solved.Report["next"] = "已派遣 visual-review。按它的实际回执处理，缺回执不可自签。"
+		}
 	}
 	return marshalToolResult(solved.Report)
 }
@@ -119,6 +141,7 @@ func (s *Service) AuditionPreview(ctx context.Context, scope store.AccountScope,
 		return nil, ErrNotFound
 	}
 	var input []byte
+	var brief directionBrief
 	err = scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		if err := tx.RequireCreativeMediaRead(ctx); err != nil {
 			return err
@@ -134,7 +157,14 @@ func (s *Service) AuditionPreview(ctx context.Context, scope store.AccountScope,
 		if err != nil {
 			return err
 		}
-		params := map[string]any{"design": json.RawMessage(a.Design), "target": base.Content.Payload.Scene, "preview": true, "proof": len(extensionProofTools) > 0, "study": d.StepID, "revision": int64(a.Revision)}
+		params := map[string]any{"design": json.RawMessage(a.Design), "target": base.Content.Payload.Scene, "preview": true, "visualReview": reviewStudio, "proof": len(extensionProofTools) > 0, "study": d.StepID, "revision": int64(a.Revision)}
+		if reviewStudio {
+			brief, err = confirmedDirection(ctx, tx, run)
+			if err != nil {
+				return err
+			}
+			params["shotDirections"] = brief.Shots
+		}
 		// In the photographer view the user can adopt directly from this
 		// snapshot. Rebind the verified on-canvas revisions to the trial actors.
 		if photographer {
@@ -158,5 +188,12 @@ func (s *Service) AuditionPreview(ctx context.Context, scope store.AccountScope,
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"sheet": result.Image, "ink": result.Ink, "document": a.ID, "revision": a.Revision, "operations": result.Operations, "options": result.Report["options"], "markers": result.Report["markers"], "study": d.StepID}, nil
+	var status string
+	if reviewStudio {
+		var r struct{ Review string }
+		if json.Unmarshal([]byte(d.Result), &r) == nil {
+			status = r.Review
+		}
+	}
+	return map[string]any{"directions": brief.Shots, "review": status, "sheet": result.Image, "ink": result.Ink, "document": a.ID, "revision": a.Revision, "operations": result.Operations, "options": result.Report["options"], "markers": result.Report["markers"], "study": d.StepID}, nil
 }

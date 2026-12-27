@@ -1,8 +1,8 @@
 // Software contact proof for a model turn. Uses the editor's posed skins,
-// final transforms and lens. No network, materials, scenery or GI in this pass.
+// final transforms and lens. Optional basic set geometry, no network, materials or GI.
 import { readFileSync } from 'node:fs'
 import { deflateSync, crc32 } from 'node:zlib'
-import { Vector3, PerspectiveCamera } from 'three'
+import { Vector3, PerspectiveCamera, BoxGeometry, CylinderGeometry } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { builtinModel } from '../../src/creative-scene/models/catalog.ts'
 import { builtinPose } from '../../src/creative-scene/pose/builtin.ts'
@@ -38,7 +38,7 @@ function sheet(n, col, side) {
     mask[k] = ink
   }
   return {
-    draw(i, frame, width, height) {
+    draw(i, frame, width, height, shape = frame) {
       const x = (i % col) * side,
         y = Math.floor(i / col) * side
       for (let a = 0; a < side; a++)
@@ -49,7 +49,7 @@ function sheet(n, col, side) {
             x + Math.floor((side - width) / 2) + k,
             y + Math.floor((side - height) / 2) + j,
             frame[j * width + k],
-            frame[j * width + k] === 239 ? 239 : 24,
+            shape[j * width + k] === 239 ? 239 : 24,
           )
       for (let a = 4; a < 33; a++) for (let b = 4; b < 25; b++) put(x + a, y + b, 28)
       for (const [j, d] of [...String(i + 1)].entries())
@@ -135,7 +135,48 @@ async function load(id) {
   const nodes = rig ? await gltf.parser.getDependencies('node') : []
   return { rig, nodes, scene: gltf.scene }
 }
-async function drawCell(cache, canvas, i, cam, objects, ink, side, marks = []) {
+// Clip the basic set at the near plane before projection. A wall may
+// straddle the camera, and clipping whole triangles leaves diagonal holes.
+function setFrame(objects, visible, world, cam, pixels, depth, w, h) {
+  const project = (v) => {
+    const p = v.clone().applyMatrix4(cam.projectionMatrix)
+    return p.set(((1 + p.x) * w) / 2, ((1 - p.y) * h) / 2, p.z)
+  }
+  for (const o of objects) {
+    if (!o.primitive || !visible(o.id)) continue
+    const { builtin, params: p } = o.primitive
+    if (!p || !['box@1', 'cylinder@1'].includes(builtin)) continue
+    const geo =
+      builtin === 'box@1'
+        ? new BoxGeometry(p.width, p.height, p.depth)
+        : new CylinderGeometry(p.radius_top, p.radius_bottom, p.height, 20)
+    geo.translate(0, p.height / 2, 0)
+    const view = cam.matrixWorldInverse.clone().multiply(world(o.id))
+    const points = Array.from({ length: geo.attributes.position.count }, (_, k) =>
+      new Vector3().fromBufferAttribute(geo.attributes.position, k).applyMatrix4(view),
+    )
+    const ids = geo.index.array
+    for (let k = 0; k < ids.length; k += 3) {
+      const face = [points[ids[k]], points[ids[k + 1]], points[ids[k + 2]]]
+      const clipped = []
+      for (const [idx, a] of face.entries()) {
+        const b = face[(idx + 1) % 3]
+        const inside = a.z <= -cam.near
+        if (inside) clipped.push(project(a))
+        if (inside !== b.z <= -cam.near) {
+          const intersection = a.clone().lerp(b, (-cam.near - a.z) / (b.z - a.z))
+          clipped.push(project(intersection.setZ(-cam.near - 1e-7)))
+        }
+      }
+      const normal = face[1].clone().sub(face[0]).cross(face[2].clone().sub(face[0])).normalize()
+      const shade = Math.round(197 + 19 * normal.y - 13 * normal.x + 5 * normal.z)
+      for (let j = 1; j < clipped.length - 1; j++)
+        triangle(pixels, depth, w, h, clipped[0], clipped[j], clipped[j + 1], shade)
+    }
+    geo.dispose()
+  }
+}
+async function drawCell(cache, canvas, i, cam, objects, ink, side, marks = [], stage = false) {
   const w = Math.round((side - 6) * Math.min(1, cam.aspect)),
     h = Math.round((side - 6) * Math.min(1, 1 / cam.aspect))
   const pixels = new Uint8Array(w * h).fill(239),
@@ -172,6 +213,8 @@ async function drawCell(cache, canvas, i, cam, objects, ink, side, marks = []) {
         break
       }
   }
+  const shape = stage ? Buffer.from(pixels) : undefined
+  if (stage) setFrame(objects, visible, world, cam, pixels, depth, w, h)
   for (const [a, b] of marks) {
     const dx = ((b[0] - a[0]) * w) / 100,
       dy = ((b[1] - a[1]) * h) / 100
@@ -185,7 +228,7 @@ async function drawCell(cache, canvas, i, cam, objects, ink, side, marks = []) {
         pixels[y * w + x] = pixels[(y - 1) * w + x] = pixels[y * w + x - 1] = 65
     }
   }
-  canvas.draw(i, pixels, w, h)
+  canvas.draw(i, pixels, w, h, shape)
   return touches
 }
 export async function referenceSheet(ids) {
@@ -225,7 +268,7 @@ export async function referenceSheet(ids) {
   }
   return canvas.png()
 }
-export async function trialSheet(scene, markers, guides = []) {
+export async function trialSheet(scene, markers, guides = [], stage = false) {
   const side = markers.length > 8 ? 224 : markers.length > 4 ? 320 : 440
   const canvas = sheet(
       markers.length,
@@ -243,7 +286,7 @@ export async function trialSheet(scene, markers, guides = []) {
       cam = new PerspectiveCamera(verticalFov(lens.focal_mm, lens.sensor_mm ?? fullFrame, a), a, 0.025, 200)
     worldOf(objects)(m.camera_object_id).decompose(cam.position, cam.quaternion, new Vector3())
     cam.updateMatrixWorld()
-    edges.push(await drawCell(cache, canvas, i, cam, objects, false, side, guides[i]))
+    edges.push(await drawCell(cache, canvas, i, cam, objects, false, side, guides[i], stage))
   }
   return { ...canvas, edges }
 }

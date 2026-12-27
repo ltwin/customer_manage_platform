@@ -87,9 +87,20 @@ function guides(shot, receipt) {
   })
 }
 
+export function directionTitle(shot, direction) {
+  if (!direction) return shot.name
+  const label = direction.story || '独立'
+  return Array.from(label + ' · ' + direction.title)
+    .slice(0, 42)
+    .join('')
+}
 export function rehearse(input, compose) {
   const groups = trialRows(input.design)
-  const list = groups.flat()
+  const list = groups.flatMap((group, i) =>
+    input.shotDirections?.length > 1
+      ? group.map((s) => ({ ...s, name: directionTitle(s, input.shotDirections[i]) }))
+      : group,
+  )
   check(list.length <= 20, '候选总数最多 20 个')
   const { operations, report } = compose({
     ...input,
@@ -102,10 +113,18 @@ export function rehearse(input, compose) {
   const options = groups.map((group, slot) => {
     const variants = group.map((d, i) => {
       const r = report.shots[index++]
-      const figures = r.actors.map((a) => {
+      const figures = r.actors.map((a, actorIndex) => {
         const v = a.performance
         return {
           id: a.cast_id,
+          ...(input.visualReview && {
+            wrists: Object.fromEntries(
+              ['hips', 'leftHand', 'rightHand'].map((key) => [
+                key,
+                r.screen_percent[actorIndex + 1 + '.' + key],
+              ]),
+            ),
+          }),
           base: a.study?.base,
           inherited: a.study?.inherited,
           layers: a.study?.layers?.length ? a.study.layers : undefined,

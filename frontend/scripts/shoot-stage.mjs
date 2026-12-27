@@ -158,10 +158,20 @@ export function stagePeople(add, d, skeleton, report, performance) {
     )
     const joints = p.joints ?? {}
     for (const axes of Object.values(joints)) for (const v of Object.values(axes)) finite(v, 360)
-    const ik = (p.ik ?? []).map((k) => {
-      requireValue(['leftHand', 'rightHand', 'leftFoot', 'rightFoot'].includes(k.end), 'IK 仅支持双手和双脚')
-      return { end: k.end, position: xyz(k.at), pole_hint: k.pole ? xyz(k.pole) : undefined }
-    })
+    const goals = p.ik ?? []
+    requireValue(
+      Array.isArray(goals) && new Set(goals.map((k) => k.end)).size === goals.length,
+      '同一只手脚只能有一个 IK 目标',
+    )
+    const ik = goals
+      .filter((k) => !performance || (k.relative_to === undefined && k.offset_m === undefined))
+      .map((k) => {
+        requireValue(
+          ['leftHand', 'rightHand', 'leftFoot', 'rightFoot'].includes(k.end),
+          'IK 仅支持双手和双脚',
+        )
+        return { end: k.end, position: xyz(k.at), pole_hint: k.pole ? xyz(k.pole) : undefined }
+      })
     const input = {
       template,
       scene: { objects: [a] },
