@@ -7,7 +7,7 @@ export function messagePreview(parts: MessagePart[]) {
     .flatMap((p) => (p.kind === 'text' ? [p.text] : []))
     .join('')
     .trim()
-  const refs = /\b(?:ccrv|cccv|cwnode|cwdoc|sobj|smk|ccst)_[\w-]{8,}/gu
+  const refs = /\b(?:ccrv|ccrn|cccv|cwnode|cwdoc|sobj|smk|ccst)_[\w-]{8,}/gu
   if (paragraphs.length < 148 && !paragraphs.match(refs)) return
   const lines = paragraphs
     .split(/\n+/)

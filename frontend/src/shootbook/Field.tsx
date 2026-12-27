@@ -1,3 +1,5 @@
+import { LightGuide } from '../shootset/LightGuide.tsx'
+import { referenceStudio } from '../shootbinding/version.ts'
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
@@ -77,6 +79,7 @@ function Facts({ s, b }: { s: Shot; b: Book }) {
         </strong>
       )}
       {f && !!f.lamps?.length && <LightPlan facts={f} compact />}
+      {referenceStudio && !f?.lamps?.length && <LightGuide light={s.light} />}
       {[
         ['计划参数', photographer ? s.settings : ''],
         ['预演曝光', photographer ? exposureLabel(f) : ''],

@@ -1,3 +1,5 @@
+import { Planner } from '../shootset/Planner.tsx'
+import { scopeKey } from '../shootset/scope.ts'
 import { useContext, useEffect, useState } from 'react'
 import { Pencil, X, Plus } from 'lucide-react'
 import type { ResultProps } from '../creative-canvas/editor/documentExtension.ts'
@@ -7,7 +9,8 @@ import { roomRecord } from '../shootroom/records.ts'
 import { directionMessage, ratios, type DirectionBrief, type ShotDirection } from './direction.ts'
 import './direction.css'
 
-export function Direction({ blocks, running, latest, readOnly }: ResultProps) {
+export function Direction(props: ResultProps) {
+  const { blocks, running, latest, readOnly } = props
   const b = completed(blocks, ['propose_shots']).at(-1)
   const [entry, set] = useState<{ id: string; brief: DirectionBrief }>()
   const [reopen, resume] = useState('')
@@ -36,6 +39,15 @@ export function Direction({ blocks, running, latest, readOnly }: ResultProps) {
       <button type="button" onClick={() => retry((n) => n + 1)}>
         重新读取分镜方向
       </button>
+    )
+  if (entry?.id === b.id && entry.brief.source)
+    return (
+      <Planner
+        key={b.id}
+        value={entry.brief}
+        storage={scopeKey(props) + '.direction.' + b.id}
+        locked={!!running || readOnly}
+      />
     )
   return entry?.id === b.id ? (
     <>

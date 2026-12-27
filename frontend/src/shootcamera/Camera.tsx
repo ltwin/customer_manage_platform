@@ -35,9 +35,11 @@ import {
   sameTake,
 } from '../shootpose/history.ts'
 import { commit, setup, develop, monitor, type Source, type Setup, type EditState } from './session.ts'
+import { Overlay } from '../shootset/Overlay.tsx'
+import type { Picture } from '../shootset/group.ts'
 import './camera.css'
 
-export type CameraRequest = { source: Source; direct?: boolean }
+export type CameraRequest = { source: Source; direct?: boolean; references?: Record<string, Picture> }
 type Props = {
   host: DocumentHost
   request: CameraRequest
@@ -275,6 +277,7 @@ export function Camera({ host, request, close, collect, preventReplace }: Props)
     }
   }, [protectedDraft, preventReplace])
   const group = groups.findIndex((g) => g.includes(focus))
+  const reference = request.references?.[base.view.m.variant_of ?? focus]
   const node = host.canvas.nodes.find((n) => n.data.document_id === doc.id)
   function update(fn: (s: Ledger<EditState>) => Ledger<EditState>) {
     if (pending.current) return
@@ -493,6 +496,7 @@ export function Camera({ host, request, close, collect, preventReplace }: Props)
           )
         )}
       </header>
+      {reference && <Overlay pic={reference} />}
       {leaving && (
         <div className="pc-leave" role="alert">
           当前调整尚未保存。<button onClick={() => leave(undefined)}>继续调整</button>

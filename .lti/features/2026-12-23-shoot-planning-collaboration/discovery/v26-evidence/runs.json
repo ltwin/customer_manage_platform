@@ -1,0 +1,178 @@
+{
+  "date": "2026-12-27",
+  "provider": "BeatAPI",
+  "runs": [
+    {
+      "round": 1,
+      "group": "A",
+      "contact_sheet": "1-A.jpg",
+      "request": {
+        "model": "mj-v9",
+        "quality": "hd",
+        "aspect_ratio": "2:3",
+        "prompt": "A full-length cosplay photograph of Guard Amiya from Arknights, long upright rabbit ears, dark coat with blue accents, empty hands. We are the companion she is shielding. Seen from just behind her left shoulder at waist height, she plants herself across our path. Her open left hand reaches back low toward us, palm facing us, while her eyes lock on a threat off frame right. Clear profile against a quiet grey pillar. Both boots grounded, ear tips inside the frame. Indoor convention hall, distant ceiling lights, one soft side light, crisp silhouette."
+      },
+      "outputs": 4,
+      "pixels": [
+        1792,
+        2688
+      ],
+      "duration_seconds": 41,
+      "settled_usd": "0.085"
+    },
+    {
+      "round": 1,
+      "group": "B",
+      "contact_sheet": "1-B.jpg",
+      "request": {
+        "model": "mj-v9",
+        "quality": "hd",
+        "aspect_ratio": "2:3",
+        "prompt": "Full-length live cosplay photo of Guard Amiya from Arknights in a convention hall, rabbit ears, dark coat with blue accents, empty hands. She has just cut sideways into the viewer's path and stopped. Her front palm faces the lens just outside her face in a clear halt gesture. She looks straight at us. Her other arm reaches back across the empty space on the left, guarding someone behind her. Weight settled over a bent leg, trailing boot planted, coat hem still swinging. Low three-quarter frontal view, both boots and ear tips visible, soft side light, dim steel columns."
+      },
+      "outputs": 4,
+      "pixels": [
+        1792,
+        2688
+      ],
+      "duration_seconds": 51,
+      "settled_usd": "0.085"
+    },
+    {
+      "round": 1,
+      "group": "C",
+      "contact_sheet": "1-C.jpg",
+      "request": {
+        "model": "mj-v9",
+        "quality": "hd",
+        "aspect_ratio": "2:3",
+        "prompt": "Full-length live cosplay photograph of Guard Amiya from Arknights, long upright rabbit ears, dark coat with blue accents, empty hands. The beat after a fight. She has just pivoted to a stop, her back three-quarters to us. Her boots stay planted as the coat flares out to the left, her weight on one leg, the other knee soft. Her near arm hangs loose with tired fingers. Her eyes snap back over her shoulder, sharply alert, lips parted catching her breath. Quiet convention hall side aisle, steel columns, distant ceiling lights, a single soft rim light catching her cheek and the moving coat. Ear tips and both boots in frame."
+      },
+      "outputs": 4,
+      "pixels": [
+        1792,
+        2688
+      ],
+      "duration_seconds": 44,
+      "settled_usd": "0.085"
+    },
+    {
+      "round": 2,
+      "group": "A",
+      "contact_sheet": "2-A.jpg",
+      "request": {
+        "model": "mj-v9",
+        "quality": "hd",
+        "aspect_ratio": "2:3",
+        "prompt": "An explosive low side lunge, one knee folded deep, the other leg sweeping straight out to the opposite corner, both boots gripping the floor. Hips low, torso twisting up against the tilt of the shoulders. One bent forearm frames her eyes from above, the other arm slices back past the hip. Fierce direct gaze through the open triangle. Full figure of Amiya Guard, Arknights, tall black rabbit ears, brown ponytail, aqua eyes, cropped black tactical jacket, cobalt lining, black tights and lace-up boots, empty hands. Premium semi-realistic 3D anime game character key art, sculpted face, rich fabric textures. Knee-height three-quarter view in a modern convention hall, tall concrete columns, crisp side light through skylights, clean graphic shadows, rim-lit hair. Strong asymmetrical silhouette, elegant negative space. --s 320 --c 18 --no lettering, watermark, weapons, particles"
+      },
+      "outputs": 4,
+      "pixels": [
+        1792,
+        2688
+      ],
+      "duration_seconds": 38,
+      "settled_usd": "0.085"
+    },
+    {
+      "round": 2,
+      "group": "B",
+      "contact_sheet": "2-B.jpg",
+      "request": {
+        "model": "mj-v9",
+        "quality": "hd",
+        "aspect_ratio": "2:3",
+        "prompt": "Extreme foreshortening, an outstretched black gauntlet bursts toward the lens just beside her face. Low coiled sprinter crouch, one boot braced forward, far knee hovering just off the floor, opposite elbow drawn high behind, sharp diagonal from fingertips to shoulder. Amiya Guard from Arknights, brown ponytail streaming sideways, long dark rabbit ears, turquoise eyes, black tactical coat with cobalt lining, tights and boots. Premium semi-realistic 3D anime RPG splash illustration, luminous skin, tangible leather. Full body, wide angle. A real expo hall clearly visible, industrial roof trusses, rows of white ceiling lights and polished terrazzo. A few razor-thin black crystal shards with burning crimson edges spiral from her open hand past her sleeve, casting red spill on the glove and a streak of reflected light on the floor. Clean silhouette against cool daylight. --s 320 --c 18 --no typography, watermark"
+      },
+      "outputs": 4,
+      "pixels": [
+        1792,
+        2688
+      ],
+      "duration_seconds": 38,
+      "settled_usd": "0.085"
+    },
+    {
+      "round": 2,
+      "group": "C",
+      "contact_sheet": "2-C.jpg",
+      "request": {
+        "model": "mj-v9",
+        "quality": "hd",
+        "aspect_ratio": "2:3",
+        "prompt": "A suspended aerial sword dancer in a dramatic diagonal split silhouette, one knee pulled high across the body, trailing leg stretched long behind, spine in a powerful sweeping arc. Sword arm extended back with a single enormous black blade edged in vermilion, free arm reaching down towards us. Sharply twisted shoulders, focused turquoise eyes. Amiya Guard from Arknights, long dark rabbit ears, brown ponytail, black tactical coat with cobalt lining, black tights and boots. Full figure filling the vertical frame. Premium semi-realistic 3D anime game splash art, sculpted features, rich textile detail. Steep tilted view from below over a vast ruined industrial city above the clouds. Huge pale sun behind her, tilted black monoliths receding into silver mist, wind-swept coat tails, crisp dark silhouette and a thin warm rim. --s 320 --c 18 --no lettering, watermark"
+      },
+      "outputs": 4,
+      "pixels": [
+        1792,
+        2688
+      ],
+      "duration_seconds": 31,
+      "settled_usd": "0.085"
+    },
+    {
+      "round": 3,
+      "group": "A",
+      "contact_sheet": "3-A.jpg",
+      "request": {
+        "model": "mj-v9",
+        "quality": "hd",
+        "aspect_ratio": "21:9",
+        "prompt": "Ultra-wide cinematic environmental full shot. Amiya (Guard) from Arknights, long upright dark rabbit ears, chestnut ponytail, turquoise eyes, charcoal tactical coat with teal lining, black gloves and a thin crimson Arts glow on her left arm. Airborne in profile across a vast steel city canyon, one knee tucked high and the trailing leg stretched far behind. A single long black sword with a glowing red edge sweeps out diagonally, the free arm opens for balance. A clear, striking full-body silhouette on the right third, tip to toe visible against a luminous gap in the blue fog. Flying coat panels and hair stretch across the frame. Layered monumental bridge spans recede to the left, lights far below, windblown ash, scale and depth. Semi-realistic 3D anime game key art, finely textured fabric, cool low-key lighting, ink-blue shadows and a silver-blue rim, restrained vermilion accents. --s 320 --c 16 --no lettering, logo, watermark"
+      },
+      "outputs": 4,
+      "pixels": [
+        3376,
+        1440
+      ],
+      "duration_seconds": 31,
+      "settled_usd": "0.085"
+    },
+    {
+      "round": 3,
+      "group": "B",
+      "contact_sheet": "3-B.jpg",
+      "request": {
+        "model": "mj-v9",
+        "quality": "hd",
+        "aspect_ratio": "2:3",
+        "prompt": "Head-to-toe standing fashion key visual. Amiya (Guard) from Arknights, long upright dark rabbit ears, chestnut ponytail, turquoise eyes, charcoal tactical coat with teal lining, black gloves and a thin crimson Arts glow on her left arm. An elegant, angular S-curve standing pose. Tall on one weighted straight leg, free leg extended diagonally to the side with the toe just resting on the floor. Hip pushed out, shoulders tilted the opposite way, torso twisting back into camera, chin dipped, intense sideways gaze. One gloved hand lifting the high collar, other arm relaxed away from the waist. A gust fans the coat wide to one side. Both boots visible with floor space, ear tips clear, slight low angle. Modern exhibition hall, shadowed concrete columns and distant soft ceiling lights. Semi-realistic 3D anime game key art, finely textured fabric, cool low-key lighting, ink-blue shadows and a silver-blue rim, restrained vermilion accents. --s 320 --c 16 --no kneeling, crouching, jumping, lettering, logo, watermark"
+      },
+      "outputs": 4,
+      "pixels": [
+        1361,
+        2044
+      ],
+      "duration_seconds": 45,
+      "settled_usd": "0.085"
+    },
+    {
+      "round": 3,
+      "group": "C",
+      "contact_sheet": "3-C.jpg",
+      "request": {
+        "model": "mj-v9",
+        "quality": "hd",
+        "aspect_ratio": "16:9",
+        "prompt": "Horizontal waist-up portrait, slightly high angle, tight dramatic crop at the waist. Amiya (Guard) from Arknights, long upright dark rabbit ears, chestnut ponytail, turquoise eyes, charcoal tactical coat with teal lining, black gloves and a thin crimson Arts glow on her left arm. Torso pitched diagonally forward, chin turns up over one raised shoulder, piercing direct eye contact. Her gloved left hand reaches obliquely into the near left foreground, fingers curved and separated, teal eyes tack sharp on the right third. Wind carries loose hair across one cheek. A few black glass splinters with crimson edges along her forearm, subtle red light reflected on the glove and cheek. Out of focus steel trusses and receding lights inside a dark convention hall. Semi-realistic 3D anime game key art, finely textured fabric, cool low-key lighting, ink-blue shadows and a silver-blue rim, restrained vermilion accents. --s 320 --c 16 --no lettering, logo, watermark"
+      },
+      "outputs": 4,
+      "pixels": [
+        2944,
+        1648
+      ],
+      "duration_seconds": 35,
+      "settled_usd": "0.085"
+    }
+  ],
+  "total_settled_usd": "0.765",
+  "selection": {
+    "round": 3,
+    "picks": [
+      "A1",
+      "B3",
+      "C1"
+    ],
+    "layout": "selection.jpg"
+  }
+}

@@ -1,7 +1,8 @@
 import { demoPage } from '../shootdemo/entry.ts'
 
 const page = typeof location === 'undefined' ? undefined : demoPage(location.pathname)
-export const childStudio = page === 'v25'
+export const referenceStudio = page === 'v26'
+export const childStudio = page === 'v25' || referenceStudio
 export const reviewStudio = page === 'v24' || childStudio
 export const photographer = page === 'v23' || reviewStudio
 export const outfitStudio = page === 'v22' || photographer

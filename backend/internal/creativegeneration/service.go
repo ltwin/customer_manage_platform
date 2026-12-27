@@ -27,10 +27,11 @@ const stepLease = 5 * time.Minute
 var ErrBusy = errors.New("generation handoff already owned")
 
 type Config struct {
-	Gateway       *gw.Service
-	Media         *creativemedia.Service
-	ProtectionKey []byte
-	Adapters      []gw.GenerationAdapterRegistration
+	handoffInterval time.Duration
+	Gateway         *gw.Service
+	Media           *creativemedia.Service
+	ProtectionKey   []byte
+	Adapters        []gw.GenerationAdapterRegistration
 	// Authorization 可选的附加守卫。外发不做逐次授权（owner 2026-10-09：同类产品只在
 	// 注册时同意一次协议），素材生成用途与画布资格始终由guard复核。
 	Authorization gw.GenerationGuard
@@ -39,12 +40,13 @@ type Config struct {
 	References func(store.AccountScope) gw.GenerationReferenceOpener
 }
 type Service struct {
-	gateway       *gw.Service
-	generation    *gw.GenerationRuntime
-	media         *creativemedia.Service
-	fetchers      map[string]creativemedia.GenerationFetcher
-	queue         jobs.Runtime
-	authorization gw.GenerationGuard
+	handoffInterval time.Duration
+	gateway         *gw.Service
+	generation      *gw.GenerationRuntime
+	media           *creativemedia.Service
+	fetchers        map[string]creativemedia.GenerationFetcher
+	queue           jobs.Runtime
+	authorization   gw.GenerationGuard
 }
 
 // New 显式受信装配；没有默认Adapter或取件白名单，也不自动开启生产部署。
@@ -52,7 +54,7 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Gateway == nil || cfg.Media == nil {
 		return nil, gw.ErrValidation
 	}
-	s := &Service{gateway: cfg.Gateway, media: cfg.Media, fetchers: map[string]creativemedia.GenerationFetcher{}, authorization: cfg.Authorization}
+	s := &Service{handoffInterval: cfg.handoffInterval, gateway: cfg.Gateway, media: cfg.Media, fetchers: map[string]creativemedia.GenerationFetcher{}, authorization: cfg.Authorization}
 	for key, f := range cfg.Fetchers {
 		if f == nil {
 			return nil, gw.ErrValidation
@@ -290,6 +292,10 @@ func (s *Service) Work(ctx context.Context, scope store.AccountScope, job jobs.R
 	if stepErr != nil {
 		failures = b.failures + 1
 	}
+	delay := 30 * time.Second
+	if s.handoffInterval > 0 && stepErr == nil {
+		delay = s.handoffInterval
+	}
 	parked := !done && (failures >= 5 || time.Now().After(b.until))
 	// 达到重试边界时节点收为失败；已交接的作品仍按部分成功发布。
 	if parked {
@@ -316,7 +322,7 @@ func (s *Service) Work(ctx context.Context, scope store.AccountScope, job jobs.R
 		}
 		var next *time.Time
 		if !done {
-			v := time.Now().Add(30 * time.Second)
+			v := time.Now().Add(delay)
 			next = &v
 		}
 		_, err := tx.Update(finishCtx, "creative_generation_bindings", "lease_until=NULL,next_step_at=$3,failures=$4,verification_required=FALSE", "execution_id=$2", target.ExecutionID, next, min(failures, 5))
@@ -326,7 +332,7 @@ func (s *Service) Work(ctx context.Context, scope store.AccountScope, job jobs.R
 		return err
 	}
 	if !done {
-		return jobs.Defer(30 * time.Second)
+		return jobs.Defer(delay)
 	}
 	return nil
 }

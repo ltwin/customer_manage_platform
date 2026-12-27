@@ -11,7 +11,7 @@ import { angles, type Body, type BodyRig, female, rad, sides, v, type Vec, xyz }
 import { retarget } from './retarget.ts'
 import { type Gear, type Seat, furnishing, mount, swap, supported } from './props.ts'
 
-export const ratios = ['2:3', '4:5', '3:4', '9:16', '1:1', '3:2', '16:9'] as const
+export const ratios = ['2:3', '4:5', '3:4', '9:16', '1:1', '3:2', '16:9','21:9'] as const
 export type Lens = {
   yaw: number
   elevation: number

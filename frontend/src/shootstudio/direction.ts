@@ -1,5 +1,13 @@
-export const ratios = ['2:3', '3:4', '4:5', '1:1', '3:2', '16:9', '9:16']
-export type ShotDirection = {
+import { lensLabel, ratios, type Lens } from '../shootset/optics.ts'
+export { ratios }
+export type ShotDirection = Lens & {
+  id?: string
+  method?: string
+  camera?: string
+  light?: string
+  practical?: string
+  post?: string
+  prompt?: string
   title: string
   story?: string
   mood: string
@@ -7,7 +15,7 @@ export type ShotDirection = {
   aspect: string
   beat: string
 }
-export type DirectionBrief = { subject: string; shots: ShotDirection[] }
+export type DirectionBrief = { source?: string; subject: string; shots: ShotDirection[] }
 export function directionMessage(d: DirectionBrief, skip = false) {
   const field = (s: string, max: number) => {
     if (!s?.trim() || [...s].length > max || /[｜|<>\r\n\t]|@\[/.test(s))
@@ -28,6 +36,7 @@ export function directionMessage(d: DirectionBrief, skip = false) {
         field(s.framing, 20),
         s.aspect,
         field(s.beat, 90),
+        ...(lensLabel(s) ? [field(lensLabel(s), 48)] : []),
       ].join('｜')
     }),
   ].join('\n')

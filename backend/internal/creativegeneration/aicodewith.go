@@ -14,6 +14,7 @@ const imageDeadline = 15 * time.Minute
 const imageDeploymentValidity = 30 * 24 * time.Hour
 
 var imageLabels = map[string]string{
+	"mj-v9":                  "Midjourney V9 · BeatAPI",
 	"gpt-image-2":            "GPT Image 2",
 	"gpt-image-2.5-sunburst": "GPT Image 2.5 Sunburst",
 	"gpt-image-2.5-flare":    "GPT Image 2.5 Flare",
@@ -41,10 +42,15 @@ func ImageParameters() []Parameter {
 // ImageRegistrations 为内置生图规则构建产品注册，复用共享策略路由内核。
 func ImageRegistrations(svc *Service, policies []gw.ImagePolicy) []Registration {
 	return policyRegistrations(svc, policySpec{
-		kind:               gw.GenerationImage,
-		mode:               gw.AICodeWithImageMode,
-		labels:             imageLabels,
-		description:        func(string) string { return imageDescription },
+		kind:   gw.GenerationImage,
+		mode:   gw.AICodeWithImageMode,
+		labels: imageLabels,
+		description: func(key string) string {
+			if key == "mj-v9" {
+				return "纯文字构图参考，每次返回四张。"
+			}
+			return imageDescription
+		},
 		baseParameters:     ImageParameters,
 		deadline:           imageDeadline,
 		deploymentValidity: imageDeploymentValidity,

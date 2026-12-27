@@ -27,6 +27,7 @@ func delegationDefinition(reg childRegistry) agentToolDefinition {
 type childStage struct {
 	subagent.Stage
 	Image     *llmgateway.ImageInput
+	SetImages []*llmgateway.ImageInput
 	Revisions []string
 }
 
@@ -61,6 +62,9 @@ func (w *childWork) executeStage(ctx context.Context, s childStage) (string, err
 			if len(m) != 2+2*turn || m[0].Role != llmgateway.RoleSystem || m[1].Role != llmgateway.RoleUser {
 				return nil, ErrRunState
 			}
+			for _, im := range s.SetImages {
+				m[1].Blocks = append(m[1].Blocks, llmgateway.Block{Kind: llmgateway.BlockImageInput, Image: im})
+			}
 			if s.Image != nil {
 				m[1].Blocks = append(m[1].Blocks, llmgateway.Block{Kind: llmgateway.BlockImageInput, Image: s.Image})
 			}
@@ -93,7 +97,11 @@ func (w *childWork) executeStage(ctx context.Context, s childStage) (string, err
 	if err = h.scope.WithTxScope(ctx, admit); err != nil {
 		return "", err
 	}
-	w.sources = append(w.sources, s.Revisions...)
+	for _, id := range s.Revisions {
+		if !slices.Contains(w.sources, id) {
+			w.sources = append(w.sources, id)
+		}
+	}
 	w.stages++
 	return out, nil
 }
@@ -117,8 +125,22 @@ func (w *childWork) admit(ctx context.Context, tx store.TxAccountScope, s childS
 	if len(s.Revisions) > 0 && !consentHas(consent, "canvas_metadata") {
 		return ErrEgressRequired
 	}
-	if s.Image != nil && (!h.held.Model.Capability.ImageInput || !consentHas(consent, "image_preview") || !consentHas(consent, "canvas_metadata")) {
+	if (s.Image != nil || len(s.SetImages) > 0) && (!h.held.Model.Capability.ImageInput || !consentHas(consent, "image_preview") || !consentHas(consent, "canvas_metadata")) {
 		return ErrEgressRequired
+	}
+	if len(s.SetImages) > 0 {
+		if len(s.Revisions) != len(s.SetImages) {
+			return ErrEgressRequired
+		}
+		for i, id := range s.Revisions {
+			if s.SetImages[i].RevisionID != id {
+				return ErrEgressRequired
+			}
+			if err := requireSetImage(ctx, tx, w.Parent, id); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	for _, id := range s.Revisions {
 		current, e := tx.Exists(ctx, "creative_nodes", "content_revision_id=$2 AND canvas_id IN (SELECT canvas_id FROM creative_agent_runs WHERE account_id=$1 AND id=$3)", id, w.Parent)

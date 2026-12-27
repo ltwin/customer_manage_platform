@@ -1,4 +1,7 @@
 import { Research as VisualReferences } from '../shootstudio/Research.tsx'
+import { Manual } from '../shootset/Manual.tsx'
+import { Offers } from '../shootset/Offers.tsx'
+import { referenceStudio } from '../shootbinding/version.ts'
 import { Direction } from '../shootstudio/Direction.tsx'
 import { SourceNotes } from '../shootstudio/SourceNote.tsx'
 import { childStudio, photographer, reviewStudio, researchStudio } from '../shootbinding/version.ts'
@@ -340,6 +343,7 @@ export function Results(props: ResultProps) {
       <TakeSheet {...props} script={script} />
       {researchStudio && props.running && <VisualReferences {...props} />}
       {childStudio && <SourceNotes {...props} />}
+      {referenceStudio && <Offers {...props} />}
       {reviewStudio && <Direction {...props} />}
       {studioDemo && <Auditions {...props} />}
     </>
@@ -348,7 +352,7 @@ export function Results(props: ResultProps) {
 export function Starters({ canvas }: { canvas: import('../creative-canvas/editor/api.ts').Canvas }) {
   const room = useContext(RoomContext)
   return (
-    <div className="sr-start">
+    <div className={referenceStudio ? 'rs-start' : 'sr-start'}>
       <button onClick={() => room.current?.brief('idea', 'example')}>
         <UserRound />
         近卫阿米娅 · 漫展场照
@@ -361,6 +365,7 @@ export function Starters({ canvas }: { canvas: import('../creative-canvas/editor
           <ArrowUpRight />
         </button>
       )}
+      {referenceStudio && <Manual canvas={canvas.id} key={canvas.id} />}
       {(!photographer || canvas.nodes.length > 0) && (
         <button onClick={() => room.current?.brief('compose')}>
           <Camera />

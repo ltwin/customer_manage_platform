@@ -1,0 +1,82 @@
+{
+  "date": "2026-12-27",
+  "provider": "BeatAPI",
+  "application": "V26",
+  "model_ledger_usd": "0.689827",
+  "images_usd": "0.255",
+  "reserved_usd": "0",
+  "runs": [
+    {
+      "shot": 1,
+      "method": "CG 全合成",
+      "request": {
+        "aspect_ratio": "21:9",
+        "quality": "hd",
+        "model": "mj-v9",
+        "prompt": "Semi-realistic CG convention portrait of an adult cosplayer portraying Guard Amiya from Arknights with tall rabbit ears, a long brown high ponytail, a navy-black long coat with cobalt lining and teal collar trim, and layered dark armor with red accents on her right arm. Both gloved hands are empty. Her right foot takes her weight as her left heel lifts, the right elbow swings back, and her coat and ponytail trail behind. Frame her from ear tips to boots on the left of a wide indoor exhibition foyer, looking toward open space to the right. Broad cool light falls from upper camera left, with a soft grounded shadow on the matte floor."
+      },
+      "outputs": 4,
+      "actual_pixels": [
+        3376,
+        1440
+      ],
+      "submitted_to_applied_seconds": 373,
+      "charged_usd": "0.085",
+      "pick_one_based": 2,
+      "observation": "第1张：横幅广角，人物位于画面左侧偏中，背侧朝向镜头，面向右方，一脚抬起，长马尾和蓝绿色衣摆向左扬起。玻璃幕墙和高挑的室内大厅向右侧远处延伸，地面有斜射光和人物投影。",
+      "review": {
+        "status": "revise",
+        "evidence": "展厅透视、朝右步势和向后扬起的马尾与蓝绿色衣摆吻合。后脚整只离地，肩背大面积朝向镜头。",
+        "action": "让后脚前掌轻触地、脚跟抬起，明确前脚刚落地承重的瞬间。"
+      }
+    },
+    {
+      "shot": 2,
+      "method": "实拍",
+      "request": {
+        "aspect_ratio": "2:3",
+        "quality": "hd",
+        "model": "mj-v9",
+        "prompt": "Semi-realistic CG pose reference for a convention photograph of an adult cosplayer portraying Guard Amiya from Arknights. Tall rabbit ears, a long brown high ponytail, a navy-black coat with cobalt lining and teal collar trim, red-accented layered armor on her right arm, and dark ankle boots. Her left leg carries her weight, the right toe touches down diagonally forward, and her chest and eyes return toward the camera. Both gloved hands are empty, the right beside her thigh and the left relaxed near her waist. Frame the entire figure from ears to boots against an existing indoor expo wall. Soft fill from camera left, natural overhead ambient light and restrained armor highlights."
+      },
+      "outputs": 4,
+      "actual_pixels": [
+        1792,
+        2688
+      ],
+      "submitted_to_applied_seconds": 375,
+      "charged_usd": "0.085",
+      "pick_one_based": 3,
+      "observation": "第2张：灰色背景的竖幅全身照。人物看向镜头，双腿交叉站立，戴棕色长兔耳，穿蓝绿色镶边的深色长外套、分层红色护甲、手套和系带短靴，服装与护甲上可见磨损纹理。",
+      "review": {
+        "status": "revise",
+        "evidence": "竖幅保留兔耳到靴底，视线朝镜头。双腿明显交叉，点地脚落在承重腿后侧，背景是均匀的灰色。",
+        "action": "把点地脚移到承重腿的侧前方，拉开两腿轮廓。"
+      }
+    },
+    {
+      "shot": 3,
+      "method": "CG 半合成",
+      "request": {
+        "aspect_ratio": "16:9",
+        "quality": "hd",
+        "model": "mj-v9",
+        "prompt": "Semi-realistic CG reference for a waist-up convention composite of an adult cosplayer portraying Guard Amiya from Arknights with tall rabbit ears, a long brown high ponytail, a navy-black coat with teal collar trim, and dark layered right-arm armor with red accents. Her right shoulder is closer to camera, her torso turns gently back, and she looks left. Her empty gloved right hand rests below chest level, clear of her face. Include the ear tips and waist, placing her on the right with room for her gaze. Preserve the real indoor expo wall and existing light strip. Soft key from camera left and a faint cool-blue glow confined to one short section of the light strip."
+      },
+      "outputs": 4,
+      "actual_pixels": [
+        2944,
+        1648
+      ],
+      "submitted_to_applied_seconds": 374,
+      "charged_usd": "0.085",
+      "pick_one_based": 1,
+      "observation": "第3张：横幅上半身近景。人物在画面右半部侧身朝左，棕色刘海、蓝色眼睛、高马尾和分层肩甲清晰可见，一只兔耳的尖端被画面上缘裁切。背景有一条横贯画面的蓝白色灯带。",
+      "review": {
+        "status": "revise",
+        "evidence": "冷光照出近侧肩甲的层叠，人物朝画面左侧凝视，马尾垂在右侧。屈肘前臂可见，手部被下缘截去一部分。",
+        "action": "给画面下缘多留一点空间，让胸线下方放松的空手完整可见。"
+      }
+    }
+  ]
+}

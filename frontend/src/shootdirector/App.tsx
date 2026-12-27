@@ -1,6 +1,6 @@
 import { openCurrent } from '../shootcamera/session.ts'
 import { Camera as PhotoCamera, type CameraRequest } from '../shootcamera/Camera.tsx'
-import { photographer, reviewStudio } from '../shootbinding/version.ts'
+import { photographer, referenceStudio, reviewStudio } from '../shootbinding/version.ts'
 import { isRenderNode } from './data.ts'
 import { DraftPreview } from '../shootgeneration/DraftPreview.tsx'
 import { roleBrief } from '../shootgeneration/brief.ts'
@@ -372,17 +372,19 @@ function Panel(host: DocumentHost) {
     host.refresh()
     host.focus?.([node.id], true)
     if (!entry.after) return
-    const goal = reviewStudio
-      ? '请沿用用户已表达的想法，先商量题材、情绪、画幅与镜头关系。方向明确后用 propose_shots 交我确认。先不搭景、不摆动作。'
-      : photographer
-        ? entry.after === 'idea'
-          ? '继续讨论已委托的创意。若已委托做人物镜，直接在同场景试摆白模让我选。'
-          : '按委托在同一布景做白模试摆，让我选定再写入。'
-        : entry.after === 'idea'
-          ? visualDemo
-            ? '继续讨论已委托的创意，在对话里画出想法，等我选定再搭景。'
-            : '请继续已委托的创意碰撞，写两种不同拍法到画布，等我决定再搭景。'
-          : '继续已委托的分镜。如拍法仍有分歧先讨论选定，否则沿用创意在同一布景试摆，再完成整组。'
+    const goal = referenceStudio
+      ? '已有逐镜制作方式确认就按原选择规划，否则先问镜数并给我选择制作方式。暂不试摆。'
+      : reviewStudio
+        ? '请沿用用户已表达的想法，先商量题材、情绪、画幅与镜头关系。方向明确后用 propose_shots 交我确认。先不搭景、不摆动作。'
+        : photographer
+          ? entry.after === 'idea'
+            ? '继续讨论已委托的创意。若已委托做人物镜，直接在同场景试摆白模让我选。'
+            : '按委托在同一布景做白模试摆，让我选定再写入。'
+          : entry.after === 'idea'
+            ? visualDemo
+              ? '继续讨论已委托的创意，在对话里画出想法，等我选定再搭景。'
+              : '请继续已委托的创意碰撞，写两种不同拍法到画布，等我决定再搭景。'
+            : '继续已委托的分镜。如拍法仍有分歧先讨论选定，否则沿用创意在同一布景试摆，再完成整组。'
     setAgent(true)
     if (photographer) {
       ask(
@@ -510,17 +512,21 @@ function Panel(host: DocumentHost) {
       if (host.active && !tools?.PlanEditor) return
       if (photographer) {
         setAgent(true)
-        const example = reviewStudio
-          ? '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，和我讨论想拍的情绪、风格、画幅与镜数，再给我确认方向。'
-          : '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。希望克制有力量。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，在同一展馆试摆两个白模动作让我选。'
+        const example = referenceStudio
+          ? '我想拍近卫阿米娅的漫展场照，三张，重视美姿与视觉张力。展馆内退距约 5 米，一盏手持柔光灯，有 1 米软质直剑。参考图偏半写实 CG。'
+          : reviewStudio
+            ? '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，和我讨论想拍的情绪、风格、画幅与镜数，再给我确认方向。'
+            : '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。希望克制有力量。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，在同一展馆试摆两个白模动作让我选。'
         ask(
           instruction ||
             (card === 'example'
               ? example
               : task === 'compose'
-                ? reviewStudio
-                  ? '沿用角色与场地，先给我确认分镜方向，再试摆和独立审片。'
-                  : '请沿用画布上的造型和场地，先在同一个场景做一镜，试两种不同的白模表演让我选。'
+                ? referenceStudio
+                  ? '沿用现有画布，先确定镜数和每镜制作方式。需要白模时再试摆。'
+                  : reviewStudio
+                    ? '沿用角色与场地，先给我确认分镜方向，再试摆和独立审片。'
+                    : '请沿用画布上的造型和场地，先在同一个场景做一镜，试两种不同的白模表演让我选。'
                 : '我想和你一起设计一组照片。我的想法是'),
           undefined,
           task === 'compose' ? 'shoot-previs' : 'cosplay-shoot-planning',
@@ -1646,6 +1652,7 @@ export function Studio({ children, tools }: { children: ReactNode; tools?: Studi
                 blocks.some(
                   (b) => b.type === 'tool' && b.payload.tool_key === tool && b.state === 'succeeded',
                 )
+              if (done('offer_choices')) return '查看选项依据'
               if (done('propose_shots')) return '查看方向说明'
               if (done('audition_poses'))
                 return done('delegate_task')

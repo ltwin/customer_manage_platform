@@ -1,5 +1,5 @@
 import { studioGoal } from '../shootgeneration/brief.ts'
-import { visualDemo, generationDemo, studioDemo } from '../shootbinding/version.ts'
+import { referenceStudio, visualDemo, generationDemo, studioDemo } from '../shootbinding/version.ts'
 import { contextOf, type Conditions, type Task } from '../shootdirector/briefing.ts'
 import type { CanvasNode } from '../creative-canvas/editor/api.ts'
 import type { Frame } from '../shootdirector/data.ts'
@@ -13,7 +13,7 @@ export const example: Conditions = {
     : '《明日方舟》近卫阿米娅 · 漫展场照。想拍她做出决定的瞬间，克制但有力量。请区分公开设定和这次的摄影演绎。',
   research: '',
   subjects: '单人',
-  method: 'CG 半合成',
+  method: referenceStudio ? '待定' : 'CG 半合成',
   prop: studioDemo ? '有实物' : '待确认',
   venue: 'hall',
   count: '3',

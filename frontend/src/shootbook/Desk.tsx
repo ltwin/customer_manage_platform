@@ -1,5 +1,5 @@
 import { exposureLabel } from '../shootdemo/facts.ts'
-import { photographer, poseStudio } from '../shootbinding/version.ts'
+import { referenceStudio, photographer, poseStudio } from '../shootbinding/version.ts'
 import { Direct } from './Direct.tsx'
 import { useState, useRef, type DragEvent } from 'react'
 import {
@@ -295,7 +295,18 @@ export function Desk({ b }: { b: Book }) {
                 <span>拖动排列，仅调整{orderLabels[key]}顺序</span>
               </div>
             )}
-            <div className={list ? 'bk-table' : 'bk-gallery'}>
+            <div
+              className={list ? 'bk-table' : 'bk-gallery'}
+              data-group={
+                (referenceStudio &&
+                  shots.length === 3 &&
+                  shots.every((s) => s.still) &&
+                  /21:9|16:9|3:2/.test(shots[0].framing) &&
+                  /2:3|3:4|4:5/.test(shots[1].framing) &&
+                  /16:9|3:2|21:9/.test(shots[2].framing)) ||
+                undefined
+              }
+            >
               {shots.map((s, i) => {
                 const offset = shots.slice(0, i).reduce((n, v) => n + (minute(v) ?? 0), 0)
                 const begin =
@@ -307,7 +318,7 @@ export function Desk({ b }: { b: Book }) {
                 const f = observed[i].facts
                 const info = [
                   f?.mm ? f.mm + ' mm' : '',
-                  f?.aspect,
+                  f?.aspect || (referenceStudio ? s.framing : undefined),
                   photographer && f?.lamps?.length ? f.lamps.length + ' 盏灯' : '',
                   s.method === '待定' ? '' : s.method,
                 ]
@@ -378,6 +389,11 @@ export function Desk({ b }: { b: Book }) {
                     <button
                       className="bk-open"
                       aria-label={'预演 ' + s.name}
+                      style={
+                        referenceStudio && !list && s.still && s.framing.match(/\d+:\d+/)
+                          ? { aspectRatio: s.framing.match(/\d+:\d+/)![0].replace(':', '/'), height: 'auto' }
+                          : undefined
+                      }
                       onClick={() => go('review', s.id)}
                     >
                       <Picture b={b} s={s} />

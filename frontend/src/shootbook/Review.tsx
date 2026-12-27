@@ -1,3 +1,5 @@
+import { LightGuide } from '../shootset/LightGuide.tsx'
+import { referenceStudio } from '../shootbinding/version.ts'
 import { useId, useRef, useState, type PointerEvent } from 'react'
 import { Box, ArrowUpRight, Lock, Unlock, ImagePlus, Trash2, Check } from 'lucide-react'
 import { Button, IconButton, Segmented, Field } from '../shootplan/ui/components.tsx'
@@ -516,6 +518,7 @@ function Stage({ s, b }: { s: Shot; b: Book }) {
           </>
         )}
         {facts && !!facts.lamps.length && <LightPlan facts={facts} compact />}
+        {referenceStudio && !facts?.lamps?.length && <LightGuide light={s.light} />}
         <Fold title="参考图与拍摄方式">
           <input
             ref={input}

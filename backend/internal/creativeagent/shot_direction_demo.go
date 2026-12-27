@@ -18,22 +18,33 @@ import (
 
 const directionTool = "propose_shots"
 
-var aspects = []string{"2:3", "3:4", "4:5", "1:1", "3:2", "16:9", "9:16"}
+var aspects = []string{"2:3", "3:4", "4:5", "1:1", "3:2", "16:9", "9:16", "21:9"}
 
 type directionShot struct {
-	Story   string `json:"story,omitempty"`
-	Title   string `json:"title"`
-	Mood    string `json:"mood"`
-	Beat    string `json:"beat"`
-	Framing string `json:"framing"`
-	Aspect  string `json:"aspect"`
+	shotLens
+	Plate     string `json:"plate,omitempty"`
+	Camera    string `json:"camera,omitempty"`
+	Light     string `json:"light,omitempty"`
+	Practical string `json:"practical,omitempty"`
+	Post      string `json:"post,omitempty"`
+	Prompt    string `json:"prompt,omitempty"`
+	ID        string `json:"id,omitempty"`
+	Method    string `json:"method,omitempty"`
+	Story     string `json:"story,omitempty"`
+	Title     string `json:"title"`
+	Mood      string `json:"mood"`
+	Beat      string `json:"beat"`
+	Framing   string `json:"framing"`
+	Aspect    string `json:"aspect"`
 }
 type directionBrief struct {
-	Subject string          `json:"subject"`
-	Shots   []directionShot `json:"shots"`
-	Skip    bool            `json:"skip,omitempty"`
+	Character string          `json:"character_revision,omitempty"`
+	Source    string          `json:"source,omitempty"`
+	Subject   string          `json:"subject"`
+	Shots     []directionShot `json:"shots"`
+	Skip      bool            `json:"skip,omitempty"`
 }
-type proposeShots struct{}
+type proposeShots struct{ h *runtimeHandler }
 
 func phrase(note string, n int) bool {
 	return shortEvidence(note, n) && !strings.ContainsAny(note, "｜|<>") && !strings.Contains(note, "@[") && strings.IndexFunc(note, unicode.IsControl) < 0
@@ -50,24 +61,74 @@ func (d directionBrief) valid() bool {
 	return true
 }
 func (*proposeShots) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: directionTool, Desc: "角色造型已确认后，把拍摄方向交给创作者选择和修改。1–8 个正式镜头，非 A/B 候选。成功后停下等确认，本轮不搭景。", ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
+	fields := map[string]*schema.ParameterInfo{
 		"subject": {Type: schema.String, Required: true, Desc: "角色及已知场地、实物、限制，240 字以内。"},
 		"shots": {Type: schema.Array, Required: true, ElemInfo: &schema.ParameterInfo{Type: schema.Object, SubParams: map[string]*schema.ParameterInfo{
 			"story":   {Type: schema.String, Desc: "连续镜填同一个短组名，独立作品省略"},
-			"title":   {Type: schema.String, Required: true, Desc: "短镜名，32 字内"},
+			"title":   {Type: schema.String, Required: true, Desc: "短镜名，不含序号，32 字内"},
 			"mood":    {Type: schema.String, Required: true, Desc: "风格与情绪，42 字内"},
 			"beat":    {Type: schema.String, Required: true, Desc: "哪个瞬间、做什么，90 字内"},
 			"framing": {Type: schema.String, Required: true, Desc: "景别，20 字内"},
 			"aspect":  {Type: schema.String, Required: true, Enum: aspects},
 		}}},
-	})}, nil
+	}
+	if referenceStudio {
+		addLensFields(fields["shots"].ElemInfo.SubParams, true)
+		for name, hint := range map[string]string{"camera": "光圈、机位方向和退距建议。焦距、机位高度、荷兰角由专用字段提供，不重复", "light": "光调、相对灯位与补光", "practical": "现场要拍什么", "post": "后期分工，实拍写无需合成", "prompt": "独立英文文生图提示，描述造型、动作、景别、环境和光色，系统补焦距、机位高度、倾斜，正文不重复、不含参数，不超过 900 字符"} {
+			fields["shots"].ElemInfo.SubParams[name] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: hint}
+		}
+		fields["shots"].ElemInfo.SubParams["plate"] = &schema.ParameterInfo{Type: schema.String, Required: true, Enum: []string{"现场成片", "保留实景", "人物底片"}, Desc: "实拍=现场成片，半合成=现场人物和环境都保留只补局部，填保留实景。全合成=现场拍人并替换环境，填人物底片。三者都必须拍真人。"}
+		fields["character_revision"] = &schema.ParameterInfo{Type: schema.String, Desc: "具名角色必填画布角色卡的 content_revision_id，非图片 ID"}
+	}
+	return &schema.ToolInfo{Name: directionTool, Desc: "逐镜提案。核对画布角色卡，按已确认的制作方式逐镜设计。提交后等人选择，不试摆、不出图。", ParamsOneOf: schema.NewParamsOneOfByParams(fields)}, nil
 }
-func (*proposeShots) InvokableRun(_ context.Context, raw string, _ ...tool.Option) (string, error) {
+func (t *proposeShots) InvokableRun(ctx context.Context, raw string, _ ...tool.Option) (string, error) {
 	var d directionBrief
 	if strictArguments(raw, &d) != nil || d.Skip || !d.valid() {
 		return "", refuseTool("请给角色现场与 1–8 镜方向。每镜须有短镜名、风格情绪、景别、动作瞬间和画幅。")
 	}
+	if referenceStudio {
+		err := t.h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error { return t.bindDirections(ctx, tx, &d) })
+		if err != nil {
+			return "", err
+		}
+	}
 	return marshalToolResult(d)
+}
+
+func (t *proposeShots) bindDirections(ctx context.Context, tx store.TxAccountScope, d *directionBrief) error {
+	q, source, err := approvedMethods(ctx, tx, t.h.held.ConversationID)
+	if err != nil {
+		return err
+	}
+	if len(q.Rows) != len(d.Shots) {
+		return refuseTool("请核对镜数")
+	}
+	if t.h.requiresCharacter() || d.Character != "" {
+		present, e := tx.Exists(ctx, "creative_nodes", "canvas_id=(SELECT canvas_id FROM creative_agent_conversations WHERE account_id=$1 AND id=$2) AND type_key='core.character' AND content_revision_id=$3", t.h.held.ConversationID, d.Character)
+		if e != nil {
+			return e
+		}
+		if !present || availableCard(ctx, tx, d.Character) != nil {
+			return refuseTool("请用 read_canvas 找到已确认的角色卡修订，填 character_revision。缺卡请先完成造型。")
+		}
+	}
+	d.Source = source
+	for i, row := range q.Rows {
+		s := d.Shots[i]
+		if err := row.check(i, s); err != nil {
+			return err
+		}
+		if want := plateFor(row.Value); want != s.Plate {
+			return refuseTool("第 %d 镜已确认 %s，plate 应为%s。核对真人拍法和后期。", i+1, row.Value, want)
+		}
+		if !phrase(s.Camera, 120) || !phrase(s.Light, 120) || !phrase(s.Practical, 160) || !phrase(s.Post, 160) || !phrase(s.Prompt, 1024) {
+			return refuseTool("每镜需简短机位、灯光、现场、后期和单行英文提示词")
+		}
+		d.Shots[i].ID = row.ID
+		d.Shots[i].Method = row.Value
+	}
+	return nil
 }
 
 // This is the human-visible message, never an assistant output, a stale
@@ -81,13 +142,21 @@ func parseDirection(text string) (directionBrief, bool) {
 	d := directionBrief{Subject: lines[1], Skip: strings.HasSuffix(lines[0], "跳过审片")}
 	for i, line := range lines[2:] {
 		f := strings.Split(line, "｜")
-		if len(f) != 7 || f[0] != fmt.Sprintf("%02d", i+1) {
+		if (len(f) != 7 && len(f) != 8) || f[0] != fmt.Sprintf("%02d", i+1) {
 			return directionBrief{}, false
 		}
 		if f[1] == "独立" {
 			f[1] = ""
 		}
-		d.Shots = append(d.Shots, directionShot{Story: f[1], Title: f[2], Mood: f[3], Framing: f[4], Aspect: f[5], Beat: f[6]})
+		var lens shotLens
+		if len(f) == 8 {
+			spec, ok := parseShotSpec(strings.Split(f[7], " · "))
+			if !ok || spec.Framing != "" || spec.Aspect != "" {
+				return directionBrief{}, false
+			}
+			lens = spec.shotLens
+		}
+		d.Shots = append(d.Shots, directionShot{shotLens: lens, Story: f[1], Title: f[2], Mood: f[3], Framing: f[4], Aspect: f[5], Beat: f[6]})
 	}
 	return d, d.valid()
 }
@@ -112,13 +181,29 @@ func confirmedDirection(ctx context.Context, tx store.TxAccountScope, run string
 }
 func (d directionBrief) matches(raw string) error {
 	var design struct {
-		Shots []struct{ Camera struct{ Aspect string } }
+		Shots []struct {
+			Camera struct {
+				Aspect   string
+				MM, Roll float64
+				At, To   []float64
+			}
+		}
 	}
 	if json.Unmarshal([]byte(raw), &design) != nil || len(design.Shots) != len(d.Shots) {
 		return refuseTool("确认了 %d 镜。请保持正式镜数，把同镜候选放到 alternatives。", len(d.Shots))
 	}
 	for i, s := range d.Shots {
-		if design.Shots[i].Camera.Aspect != s.Aspect {
+		cam := design.Shots[i].Camera
+		if s.Focal != nil && cam.MM != float64(*s.Focal) {
+			return refuseTool("第 %d 镜已确认 %dmm，请对齐 camera.mm。", i+1, *s.Focal)
+		}
+		if (s.Tilt == "保持水平" && cam.Roll != 0) || (s.Tilt == "荷兰角" && cam.Roll == 0) {
+			return refuseTool("第 %d 镜已确认%s，请对齐 camera.roll。", i+1, s.Tilt)
+		}
+		if len(cam.At) == 3 && len(cam.To) == 3 && ((s.Viewpoint == "高机位" && cam.At[1] <= cam.To[1]) || (s.Viewpoint == "低机位" && cam.At[1] >= cam.To[1])) {
+			return refuseTool("第 %d 镜已确认%s，请核对相机高度和目标点。", i+1, s.Viewpoint)
+		}
+		if cam.Aspect != s.Aspect {
 			return refuseTool("第 %d 镜已确认画幅 %s，请对齐。", i+1, s.Aspect)
 		}
 	}

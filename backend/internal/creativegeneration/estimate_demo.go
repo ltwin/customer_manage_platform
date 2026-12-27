@@ -24,6 +24,8 @@ func StudioImageReference(m Model) bool {
 }
 func studioSupplier(adapter string) string {
 	switch adapter {
+	case gw.BeatVersion:
+		return "BeatAPI"
 	case gw.KrillImageAdapterVersion:
 		return "Krill"
 	case gw.AICodeWithImageAdapterVersion:

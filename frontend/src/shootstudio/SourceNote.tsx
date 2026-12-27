@@ -34,6 +34,22 @@ function SourceNote({ block, canvas }: { block: AgentBlock; canvas: ResultProps[
         重新读取委托结果
       </button>
     )
+  if (data?.kind === 'group')
+    return (
+      <details className="sd-review sd-source" aria-label="本版组图审片">
+        <summary>独立审片 · 当时选择的 {data.report.sources.length} 张</summary>
+        {data.report.items.map((item, i) => (
+          <section key={i}>
+            <strong>
+              {i + 1} · {item.status === 'keep' ? '保留' : item.status === 'revise' ? '建议调整' : '待核对'}
+            </strong>
+            <p>{data.report.observations[i]}</p>
+            <p>{item.evidence}</p>
+            <b>{item.action}</b>
+          </section>
+        ))}
+      </details>
+    )
   if (data?.kind !== 'sources') return null
   const { sources, evidence, unknown } = data.report
   const names = sources.map((id) => {

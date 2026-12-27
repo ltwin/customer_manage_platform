@@ -35,7 +35,7 @@ func registerChildren(reg childRegistry) {
 	reviewStudio, childStudio = true, true
 	extensionTurnTools = func([]*schema.Message) []string { return []string{delegateTool, directionTool, trialTool} }
 	beforeExtensionTool = childAdmission
-	extensionTools = append(extensionTools, agentToolDefinition{entry: ToolEntry{Key: directionTool, Version: 1, DisplayName: "确认分镜方向", EffectClass: "read_only"}, bind: func(*runtimeHandler) tool.InvokableTool { return &proposeShots{} }}, delegationDefinition(reg))
+	extensionTools = append(extensionTools, agentToolDefinition{entry: ToolEntry{Key: directionTool, Version: 1, DisplayName: "确认分镜方向", EffectClass: "read_only"}, bind: func(h *runtimeHandler) tool.InvokableTool { return &proposeShots{h: h} }}, delegationDefinition(reg))
 }
 
 func childAdmission(ctx context.Context, tx store.TxAccountScope, h *runtimeHandler, name, args string) error {

@@ -1,4 +1,4 @@
-import { reviewStudio, photographer, visualDemo } from '../shootbinding/version.ts'
+import { referenceStudio, reviewStudio, photographer, visualDemo } from '../shootbinding/version.ts'
 import type { Conditions, Task } from '../shootdirector/briefing.ts'
 
 export function roleBrief(b: Conditions) {
@@ -13,6 +13,8 @@ export function studioGoal(task: Extract<Task, 'idea' | 'compose'>, b: Condition
         ? '先核对画布已确认的角色卡和当前修订，沿用本次造型。缺少适用卡时，先沟通服装差异并建画布卡。'
         : (roleBrief(b) ? '先准备角色卡。' : '有明确角色时，') +
           '先核对画布和已有库卡。缺卡则先研究造型、筛选可信参考图，整理外貌。需要三视图请把生成方案发给我选模型。建好画布角色卡后再提出拍法，先不入个人库。'
+  if (referenceStudio)
+    return '沿用已确认的镜数、逐镜制作方式和本人指定的镜头与构图。未指定的参数由你设计。缺少制作方式确认时先发多行选择卡，等我确认再规划。' + role
   if (reviewStudio)
     return role + '先讨论情绪、风格和组照关系，用 propose_shots 确认画幅及逐镜意图。暂不搭景。'
   if (photographer)
