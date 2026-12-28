@@ -102,16 +102,17 @@ func (s *Service) studyForDisplay(ctx context.Context, scope store.AccountScope,
 		return BlockDetail{}, err
 	}
 	// Recover titles and public page links from the exact authorised search.
-	hit, err := s.ReadBlockDetail(ctx, scope, proof.Run, proof.Block)
-	if err != nil || hit.ToolKey != searchImagesTool {
-		return BlockDetail{}, ErrNotFound
-	}
-	search, err := s.ShootResult(ctx, scope, proof.Run, proof.Block)
-	var hits struct {
-		Items []imageSearchHit `json:"items"`
-	}
-	if err != nil || json.Unmarshal([]byte(search.Result), &hits) != nil {
-		return BlockDetail{}, ErrNotFound
+	search, hits, err := s.imageCandidates(ctx, scope, proof.Run, proof.Block)
+	if err != nil {
+		// Keep the public note attributable after private addresses expire.
+		// Never make another network call or mark this as a new visual observation.
+		var page socialAnswer
+		if search.ToolKey != searchSocialTool || json.Unmarshal([]byte(search.Result), &page) != nil || page.Platform != "xiaohongshu" || len(page.Items) != page.Count {
+			return BlockDetail{}, ErrNotFound
+		}
+		for _, row := range page.Items {
+			hits = append(hits, imageSearchHit{Title: row.Title, PageURL: "https://www.xiaohongshu.com/explore/" + row.Post})
+		}
 	}
 	manual := map[string]string{}
 	if proof.Purpose == "character" {
@@ -122,15 +123,15 @@ func (s *Service) studyForDisplay(ctx context.Context, scope store.AccountScope,
 	}
 	cells := make([]map[string]any, 0, len(proof.Cells))
 	for _, cell := range proof.Cells {
-		if cell.Number < 1 || cell.Number > len(hits.Items) {
+		if cell.Number < 1 || cell.Number > len(hits) {
 			return BlockDetail{}, ErrNotFound
 		}
-		item := hits.Items[cell.Number-1]
+		item := hits[cell.Number-1]
 		page := ""
 		if validWebPageURL(item.PageURL) {
 			page = item.PageURL
 		}
-		cells = append(cells, map[string]any{"number": cell.Number, "available": cell.Available, "title": item.Title, "page": page, "revision": manual[item.ImageURL]})
+		cells = append(cells, map[string]any{"number": cell.Number, "available": cell.Available && proof.ID != "", "title": item.Title, "page": page, "revision": manual[item.ImageURL]})
 	}
 	data, err := json.Marshal(map[string]any{"purpose": proof.Purpose, "run": proof.Run, "block": proof.Block, "search": search.StepID, "cells": cells, "crop": proof.Crop, "png": recallSheet(detail.StepID, proof.ID)})
 	detail.Result = string(data)

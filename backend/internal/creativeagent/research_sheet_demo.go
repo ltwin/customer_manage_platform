@@ -74,6 +74,9 @@ type researchCell struct {
 
 func renderStudySheet(ctx context.Context, opener creativemedia.WebImageOpener, items []imageSearchHit, numbers, crop []int) ([]researchCell, []byte, error) {
 	cols, side := min(3, len(numbers)), 300
+	if len(numbers) > 6 {
+		cols, side = 4, 180
+	}
 	if len(numbers) == 1 {
 		side = 768
 	}
@@ -85,16 +88,27 @@ func renderStudySheet(ctx context.Context, opener creativemedia.WebImageOpener, 
 	var wg sync.WaitGroup
 	for i, n := range numbers {
 		cells[i].Number = n
-		addr := items[n-1].ImageURL
+		item := items[n-1]
+		addr := item.ImageURL
+		if item.PreviewURL != "" {
+			addr = item.PreviewURL
+		}
 		if !validWebPageURL(addr) {
 			continue
 		}
 		wg.Add(1)
-		go func() { defer wg.Done(); tiles[i], _ = readStudyCell(ctx, opener, addr, crop, side) }()
+		go func() {
+			defer wg.Done()
+			tile, err := readStudyCell(ctx, opener, addr, crop, side)
+			if err != nil && addr != item.ImageURL && validWebPageURL(item.ImageURL) && item.Width > 0 && item.Height > 0 && item.Width <= 8192 && item.Height <= 8192 && item.Width*item.Height <= 16000000 && ctx.Err() == nil {
+				tile, _ = readStudyCell(ctx, opener, item.ImageURL, crop, side)
+			}
+			tiles[i] = tile
+		}()
 	}
 	wg.Wait()
-	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return nil, nil, ctx.Err()
 	}
 	board := image.NewRGBA(image.Rect(0, 0, cols*side, ((len(cells)+cols-1)/cols)*side))
 	draw.Draw(board, board.Bounds(), image.NewUniform(color.Gray{232}), image.Point{}, draw.Src)

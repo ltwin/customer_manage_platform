@@ -303,7 +303,7 @@ func toolDomain(name string) string {
 		return "skill"
 	case readHistoryTool, readResultTool, updatePlanTool:
 		return "run"
-	case searchWebTool, readWebpageTool, searchImagesTool, importWebImagesTool:
+	case searchWebTool, readWebpageTool, searchImagesTool, searchSocialTool, importWebImagesTool:
 		return "web"
 	case readSceneTool, editSceneTool, renderViewTool, poseCharacterTool, writeModelTool, exportShotsTool:
 		return "scene"
@@ -335,5 +335,5 @@ var discoveryAliases = map[string]string{
 	getImageSelectionTool:  "选区 轮廓",
 	transformImageTool:     "图层变换 缩放 旋转",
 	generateNodeTool:       "生图 视频 generation",
-	searchImagesTool:       "搜图 网图", searchWebTool: "联网 搜索网页",
+	searchSocialTool:       "社媒 小红书 图片", searchImagesTool: "搜图 网图", searchWebTool: "联网 搜索网页",
 }

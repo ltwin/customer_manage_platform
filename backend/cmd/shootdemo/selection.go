@@ -55,7 +55,7 @@ func (d *demo) selection(w http.ResponseWriter, r *http.Request) {
 	}
 	selectionLock.Lock()
 	defer selectionLock.Unlock()
-	dir := "var/v26/selections"
+	dir := filepath.Join("var", d.version, "selections")
 	name := filepath.Join(dir, fmt.Sprintf("%x.json", sha256.Sum256([]byte(scope.AccountID()+"/"+canvas+"/"+block))))
 	var state selectionDraft
 	raw, err := os.ReadFile(name)

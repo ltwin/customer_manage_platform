@@ -1,7 +1,7 @@
 import { Research as VisualReferences } from '../shootstudio/Research.tsx'
 import { Manual } from '../shootset/Manual.tsx'
 import { Offers } from '../shootset/Offers.tsx'
-import { referenceStudio } from '../shootbinding/version.ts'
+import { referenceStudio, socialStudio } from '../shootbinding/version.ts'
 import { Direction } from '../shootstudio/Direction.tsx'
 import { SourceNotes } from '../shootstudio/SourceNote.tsx'
 import { childStudio, photographer, reviewStudio, researchStudio } from '../shootbinding/version.ts'
@@ -159,7 +159,8 @@ function TurnResults({
   const [failed, error] = useState(false)
   const [n, retry] = useState(0)
   const output = completed(blocks, studyTools)
-  const hasStudies = researchStudio && completed(blocks, ['preview_web_images']).length > 0
+  const hasSocial = socialStudio && completed(blocks, ['search_social']).length > 0
+  const hasStudies = hasSocial || (researchStudio && completed(blocks, ['preview_web_images']).length > 0)
   const key = output.map((b) => b.id).join('/')
   const current = useRef(output)
   current.current = output
@@ -234,7 +235,7 @@ function TurnResults({
   )
   return (
     <>
-      {planned && studies ? (
+      {planned && studies && !hasSocial ? (
         <details className="rs-studies">
           <summary>浏览本轮调研图</summary>
           {studies}

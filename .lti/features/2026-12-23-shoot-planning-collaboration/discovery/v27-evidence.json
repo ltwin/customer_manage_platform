@@ -1,0 +1,453 @@
+{
+  "acceptance": "隔离库、示例卡、真实对话与图像输入。第二轮在确认前提早检索，提交提案时被拒。补齐确认后跨轮复用，按镜筛选。后续独立重放确认顺序。",
+  "runs": [
+    {
+      "model": "gpt-6.2-sol",
+      "state": "failed",
+      "error": "creative_turn_reserve_limit"
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "state": "succeeded",
+      "error": null
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "state": "succeeded",
+      "error": null
+    }
+  ],
+  "steps": [
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 0
+    },
+    {
+      "tool": "load_skill",
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": null
+    },
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 0
+    },
+    {
+      "tool": "offer_choices",
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": null
+    },
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 0
+    },
+    {
+      "tool": "load_skill",
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": null
+    },
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 0
+    },
+    {
+      "tool": "read_canvas",
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": null
+    },
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 0
+    },
+    {
+      "tool": "read_skill_resource",
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": null
+    },
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 0
+    },
+    {
+      "tool": "read_asset",
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": null
+    },
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 1
+    },
+    {
+      "tool": "search_social",
+      "state": "succeeded",
+      "query": "持剑 cos 场照",
+      "purpose": null,
+      "images": null
+    },
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 1
+    },
+    {
+      "tool": "preview_web_images",
+      "state": "succeeded",
+      "query": null,
+      "purpose": "pose",
+      "images": null
+    },
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 2
+    },
+    {
+      "tool": "search_social",
+      "state": "succeeded",
+      "query": "漫展场照 压光",
+      "purpose": null,
+      "images": null
+    },
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 2
+    },
+    {
+      "tool": "preview_web_images",
+      "state": "succeeded",
+      "query": null,
+      "purpose": "lighting",
+      "images": null
+    },
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 3
+    },
+    {
+      "tool": "preview_web_images",
+      "state": "succeeded",
+      "query": null,
+      "purpose": "composition",
+      "images": null
+    },
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 4
+    },
+    {
+      "tool": "select_references",
+      "state": "succeeded",
+      "query": null,
+      "purpose": "pose",
+      "images": null
+    },
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 4
+    },
+    {
+      "tool": "select_references",
+      "state": "succeeded",
+      "query": null,
+      "purpose": "composition",
+      "images": null
+    },
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 4
+    },
+    {
+      "tool": "select_references",
+      "state": "succeeded",
+      "query": null,
+      "purpose": "lighting",
+      "images": null
+    },
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 4
+    },
+    {
+      "tool": "propose_shots",
+      "state": "failed",
+      "query": null,
+      "purpose": null,
+      "images": null
+    },
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 4
+    },
+    {
+      "tool": "offer_choices",
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": null
+    },
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 0
+    },
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 1
+    },
+    {
+      "tool": "read_canvas",
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": null
+    },
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 1
+    },
+    {
+      "tool": "propose_shots",
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": null
+    },
+    {
+      "tool": null,
+      "state": "succeeded",
+      "query": null,
+      "purpose": null,
+      "images": 0
+    }
+  ],
+  "model": {
+    "currency": "USD",
+    "spent_micros": 618904,
+    "reserved_micros": 0
+  },
+  "searches": [
+    {
+      "stage": "P1",
+      "query": "近卫阿米娅 cos",
+      "ms": 2743
+    },
+    {
+      "stage": "P6",
+      "query": "持剑 cos 场照",
+      "ms": 1937,
+      "visible": 20
+    },
+    {
+      "stage": "P6",
+      "query": "漫展场照 压光",
+      "ms": 1621,
+      "visible": 19
+    },
+    {
+      "stage": "P6 回放模型与真实接口",
+      "query": "近卫阿米娅 cos",
+      "ms": 2547
+    }
+  ],
+  "points": 40,
+  "generations": 0,
+  "shots": [
+    {
+      "focal_mm": 28,
+      "viewpoint": "低机位",
+      "tilt": "保持水平",
+      "basis": "selected",
+      "inspiration": "借屈膝侧伸与右置人物，把动作线接到左侧留白。借深色服装边缘的冷亮线，让兔耳和发丝从暗背景里显出来。",
+      "selection_numbers": [
+        11,
+        11,
+        10
+      ],
+      "sources": [
+        {
+          "purpose": "pose",
+          "host": "xiaohongshu.com",
+          "number": 11,
+          "use": "全合成 · 一腿向侧面延伸，另一侧屈膝压低；改为双脚落地定格"
+        },
+        {
+          "purpose": "composition",
+          "host": "xiaohongshu.com",
+          "number": 11,
+          "use": "全合成 · 右侧人物向左带出负空间，改为横幅保全身"
+        },
+        {
+          "purpose": "lighting",
+          "host": "xiaohongshu.com",
+          "number": 10,
+          "use": "全合成 · 深色服装边缘有一条冷亮线，压暗背景，耳和发缘保留层次"
+        }
+      ],
+      "plate": "人物底片",
+      "camera": "约4.2米，f/4，斜前方轻微上仰。按成片裁切线检查耳尖、靴底与剑尖。",
+      "light": "助手从画面右后方手持柔光擦亮兔耳、发丝和肩线，借展馆散射光留近眼细节。虚拟廊道的冷光同向。",
+      "practical": "找颜色均匀的墙面拍真人、软剑和完整发耳轮廓。同机位补空底，留一张鞋底接地参考。",
+      "post": "换成冷蓝灰金属长廊，左侧留纵深。按现场光向处理鞋底接触影与淡反光。",
+      "prompt": "Photoreal environmental full-body photograph of an adult cosplayer as Guard Amiya, with tall brown rabbit ears, a copper-tipped ponytail, a navy-black fur-collar coat, a blue skirt, thigh-high stockings and a red-accented black right bracer. On the right third, she sinks onto her bent right leg and extends her left leg sideways, both feet grounded, shoulders offset from hips. The straight sword points diagonally down into open space on the left. Ears, boots and sword remain fully visible. A blue-gray metal corridor recedes into the left, with cool right-rear edge light, a soft near-eye fill and a subtle floor reflection.",
+      "method": "CG 全合成",
+      "title": "侧伸压身",
+      "mood": "冷蓝灰，低重心与横向张力",
+      "beat": "右腿屈膝承重，左腿向侧伸，双脚落地。肩髋错开，剑斜向左下，眼神投向左侧。",
+      "framing": "大景全身",
+      "aspect": "21:9"
+    },
+    {
+      "focal_mm": 60,
+      "viewpoint": "中机位",
+      "tilt": "保持水平",
+      "basis": "selected",
+      "inspiration": "借直立重心与低垂斜剑的分离，用展馆柱列形成纵深，再借一侧亮、一侧暗的光比衬出轮廓。",
+      "selection_numbers": [
+        2,
+        14,
+        14
+      ],
+      "sources": [
+        {
+          "purpose": "pose",
+          "host": "xiaohongshu.com",
+          "number": 2,
+          "use": "半合成 · 直立重心配低垂斜剑，露出面部与肩线"
+        },
+        {
+          "purpose": "composition",
+          "host": "xiaohongshu.com",
+          "number": 14,
+          "use": "半合成 · 重复梁柱框住人物，以展馆纵深替换柱廊形态"
+        },
+        {
+          "purpose": "lighting",
+          "host": "xiaohongshu.com",
+          "number": 14,
+          "use": "半合成 · 一侧窗亮、一侧馆内深，沿用明暗分区与地面光泽"
+        }
+      ],
+      "plate": "保留实景",
+      "camera": "约4.6米，f/4，沿展馆柱列略偏轴拍摄，给耳尖、靴底和外侧剑尖留余量。",
+      "light": "选窗侧或现有亮面，助手从亮侧前方补脸和持剑护臂，留住馆内另一侧的阴影。",
+      "practical": "拍真人、软剑和展馆，同机位同曝光补一张干净空景。",
+      "post": "保留真人、展馆与地面。在靠近护臂的剑身加一小段暗红微光，回光收在附近。",
+      "prompt": "Photoreal full-length convention portrait of an adult cosplayer as Guard Amiya with tall brown rabbit ears, long copper-tipped ponytail, a dark fur-collar coat, blue skirt panels, teal details and a red-accented black right bracer. Receding hall columns frame her. Weight rests on the rear leg, near toe turned out and lightly grounded, sword hand outside the hip, blade angled down clear of her outline. The free hand rests on her belt and she looks just past the lens. Keep ears, boots and sword tip in frame. Soft window-side light on face and bracer, shadow on the opposite side of the hall, and a faint red accent near the sword hilt.",
+      "method": "CG 半合成",
+      "title": "站姿垂剑",
+      "mood": "冷灰展馆，舒展站姿与克制眼神",
+      "beat": "后腿承重，近脚斜向外点地。肩髋错开，持剑手落在髋外，剑尖斜下，空手轻搭腰带，视线略过镜头。",
+      "framing": "全身",
+      "aspect": "2:3"
+    },
+    {
+      "focal_mm": 85,
+      "viewpoint": "中机位",
+      "tilt": "保持水平",
+      "basis": "selected",
+      "inspiration": "借双手收在胸侧的紧凑姿势，把剑线下移并沿框边斜出。借暗底零星高光衬近眼，露出脸和护臂。",
+      "selection_numbers": [
+        10,
+        18,
+        15
+      ],
+      "sources": [
+        {
+          "purpose": "pose",
+          "host": "xiaohongshu.com",
+          "number": 10,
+          "use": "实拍 · 双手收在胸侧，视线越过斜剑；剑线下移露出脸"
+        },
+        {
+          "purpose": "composition",
+          "host": "xiaohongshu.com",
+          "number": 18,
+          "use": "实拍 · 剑线贴画框侧边，上方斜向顶灯带出纵深；机身保持水平"
+        },
+        {
+          "purpose": "lighting",
+          "host": "xiaohongshu.com",
+          "number": 15,
+          "use": "实拍 · 暗底零星高光，脸和近眼清楚；复现脸与背景亮度差"
+        }
+      ],
+      "plate": "现场成片",
+      "camera": "约3.1米，f/3.2，从斜前方取腰部至耳尖，近眼对焦。横移避开顶灯与兔耳重叠。",
+      "light": "挑展馆暗背景，助手在画面左前约45度、略高于眼睛持灯，保留近眼反光和毛领纹理。",
+      "practical": "拍真实展馆背景下的静态收剑姿势，耳尖、双手和右护臂同框。",
+      "post": "常规调色。",
+      "prompt": "Photoreal waist-up convention portrait of an adult cosplayer as Guard Amiya, with brown rabbit ears, a copper-tipped ponytail, blue eyes, a dark fur collar, teal lining and a textured red-accented right bracer. Her torso is turned slightly, both hands and the hilt gathered at one side of her chest. The straight blade runs diagonally along the frame edge below her face. Her chin is slightly tucked and she makes direct eye contact. Frame both hands and ear tips. Soft light from camera left brings out the near eye and fur texture, with sparse blurred ceiling highlights in a dark convention hall.",
+      "method": "实拍",
+      "title": "敛剑直视",
+      "mood": "暗底、亮眼、近距离张力",
+      "beat": "身体转斜，双手把剑柄收在胸侧，剑身顺画框侧边斜出。下巴微收，直视镜头，下颌与护臂留缝。",
+      "framing": "半身",
+      "aspect": "2:3"
+    }
+  ]
+}

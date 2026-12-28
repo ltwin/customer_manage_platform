@@ -29,6 +29,7 @@ import (
 )
 
 const (
+	searchSocialTool    = "search_social"
 	searchImagesTool    = "search_images"
 	previewWebTool      = "preview_web_images"
 	importWebImagesTool = "import_web_images"
@@ -64,11 +65,12 @@ func (t *searchImagesToolImpl) InvokableRun(ctx context.Context, raw string, _ .
 }
 
 type imageSearchHit struct {
-	ImageURL string `json:"image_url"`
-	PageURL  string `json:"page_url"`
-	Title    string `json:"title,omitempty"`
-	Width    int    `json:"width,omitempty"`
-	Height   int    `json:"height,omitempty"`
+	PreviewURL string `json:"preview_url,omitempty"`
+	ImageURL   string `json:"image_url"`
+	PageURL    string `json:"page_url"`
+	Title      string `json:"title,omitempty"`
+	Width      int    `json:"width,omitempty"`
+	Height     int    `json:"height,omitempty"`
 }
 
 func (h *runtimeHandler) searchImages(ctx context.Context, raw string) (string, error) {

@@ -20,6 +20,7 @@ import (
 type shotResearch struct {
 	Basis       string       `json:"basis,omitempty"`
 	Inspiration string       `json:"inspiration,omitempty"`
+	Numbers     []int        `json:"selection_numbers,omitempty"`
 	Selections  []string     `json:"selection_ids,omitempty"`
 	Sources     []shotSource `json:"sources,omitempty"`
 }
@@ -47,6 +48,9 @@ func (r shotResearch) validate(i int) error {
 	}
 	if (r.Basis == "selected") != (len(r.Selections) > 0) || len(r.Selections) > 4 {
 		return refuseTool("第 %d 镜引用站外视觉依据时填 selected 和 1–4 个 selection_ids，其余情况省略编号。", i+1)
+	}
+	if len(r.Numbers) > 0 && len(r.Numbers) != len(r.Selections) {
+		return refuseTool("第 %d 镜的 selection_numbers 请按每个选图组各填一个原图号。", i+1)
 	}
 	for j, id := range r.Selections {
 		if id == "" || slices.Contains(r.Selections[:j], id) {
@@ -90,6 +94,20 @@ func (h *runtimeHandler) shotSources(ctx context.Context, id string) ([]shotSour
 	return sources, nil
 }
 
+func oneSource(refs []shotSource, n int) (shotSource, bool) {
+	var found shotSource
+	for _, r := range refs {
+		if r.Number != n {
+			continue
+		}
+		if found.Number != 0 {
+			return shotSource{}, false
+		}
+		found = r
+	}
+	return found, found.Number != 0
+}
+
 func (h *runtimeHandler) resolveResearch(ctx context.Context, shots []directionShot) error {
 	groups := make(map[string][]shotSource)
 	for i := range shots {
@@ -97,7 +115,7 @@ func (h *runtimeHandler) resolveResearch(ctx context.Context, shots []directionS
 		if err := s.validate(i); err != nil {
 			return err
 		}
-		for _, id := range s.Selections {
+		for j, id := range s.Selections {
 			if _, ok := groups[id]; !ok {
 				refs, err := h.shotSources(ctx, id)
 				if err != nil {
@@ -105,7 +123,15 @@ func (h *runtimeHandler) resolveResearch(ctx context.Context, shots []directionS
 				}
 				groups[id] = refs
 			}
-			s.Sources = append(s.Sources, groups[id]...)
+			refs := groups[id]
+			if len(s.Numbers) > 0 && s.Numbers[j] != 0 {
+				ref, ok := oneSource(refs, s.Numbers[j])
+				if !ok {
+					return refuseTool("第 %d 镜的图号缺失或跨批重号，请核对该组原编号；整组采用填 0。", i+1)
+				}
+				refs = []shotSource{ref}
+			}
+			s.Sources = append(s.Sources, refs...)
 		}
 	}
 	return nil

@@ -21,6 +21,7 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/jobs"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/realtime"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/socialsearch"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
@@ -229,6 +230,7 @@ type Service struct {
 	compressor ImageCompressor
 	// fetcher is nil while web page reading is switched off.
 	fetcher WebFetcher
+	social  socialsearch.Routes
 	// webImporter is nil while web image importing is not wired.
 	webImporter WebImageImporter
 	gateway     *llmgateway.Service

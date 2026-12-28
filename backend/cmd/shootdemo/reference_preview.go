@@ -48,19 +48,9 @@ func (d *demo) previewReference(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scope := d.db.ScopeFor(auth.AccountContext{AccountID: account})
-	detail, err := d.deps.CreativeAgent.ShootResult(r.Context(), scope, pick.Run, pick.Block)
-	if err != nil || detail.ToolKey != "search_images" {
+	source, err := d.deps.CreativeAgent.ReferencePreviewAddress(r.Context(), scope, pick)
+	if err != nil {
 		fail(404)
-		return
-	}
-	var hits struct {
-		Items []struct {
-			URL string `json:"image_url"`
-		} `json:"items"`
-	}
-	i := pick.Indices[0]
-	if json.Unmarshal([]byte(detail.Result), &hits) != nil || i < 0 || i >= len(hits.Items) {
-		fail(400)
 		return
 	}
 	select {
@@ -70,7 +60,7 @@ func (d *demo) previewReference(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := creativemedia.NewWebImageFetcherWithOptions(creativemedia.WithAllowLocalDevFakeIP(d.cfg.CreativeWebImageAllowFakeIP))
-	data, err := readThumbnail(r.Context(), f, hits.Items[i].URL)
+	data, err := readThumbnail(r.Context(), f, source)
 	if err != nil {
 		fail(422)
 		return

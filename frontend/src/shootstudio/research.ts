@@ -12,6 +12,9 @@ export type Sheet = {
 }
 
 export type Reference = {
+  author?: string
+  query?: string
+  unseen?: boolean
   revision?: string
   purpose?: Purpose
   use?: string
@@ -39,8 +42,8 @@ export function pictures(sheets: Sheet[]) {
   const seen = new Map<string, Reference>()
   for (const sheet of sheets) {
     const cells = sheet.cells
-    if (!cells?.length || cells.length > 6) continue
-    const cols = Math.min(3, cells.length),
+    if (!cells?.length || cells.length > 20) continue
+    const cols = cells.length > 6 ? 4 : Math.min(3, cells.length),
       rows = Math.ceil(cells.length / cols)
     const image = sheet.png ? 'data:image/png;base64,' + sheet.png : undefined
     cells.forEach((c, i) => {

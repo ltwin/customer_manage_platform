@@ -1,0 +1,59 @@
+// Explicit local exercise. Does not start a run, use a search API or generate media.
+import { readFileSync } from 'node:fs'
+import { chromium } from 'playwright'
+import { pathToFileURL } from 'node:url'
+export const entry = 'http://127.0.0.1:8807/v27.html'
+export async function seed(page, name = '近卫阿米娅 · 漫展场照') {
+  const asset = (file) =>
+    readFileSync(new URL('../../docs/prototypes/creative-workspace/' + file, import.meta.url))
+  const card = JSON.parse(asset('v18/fixtures/amiya.json')).card
+  const picture = 'data:image/png;base64,' + asset('v16/turnaround.png').toString('base64')
+  await page.goto(entry)
+  await page.locator('.bk-launch,.bk').first().waitFor()
+  return page.evaluate(
+    async ({ name, card, picture, entry }) => {
+      if (location.origin + location.pathname !== entry) throw Error('请核对 V27 演示端口')
+      const { projectList, create, publish, fetchCanvas } = await import('/src/shootexpo/data.ts')
+      const { cardCommands } = await import('/src/shootstudio/characters.ts')
+      const { currentAccount } = await import('/src/creative-canvas/editor/api.ts')
+      const existing = (await projectList()).find((p) => p.name === name)
+      if (existing) return existing.default_canvas_id
+      const canvas = await create(name)
+      const blob = await (await fetch(picture)).blob()
+      const source = await publish(
+        new File([blob], '近卫阿米娅.png', { type: 'image/png' }),
+        '近卫阿米娅 · 三视图',
+      )
+      await cardCommands(
+        currentAccount(),
+        canvas,
+      )({
+        canvas,
+        card: {
+          ...card,
+          sources: [],
+          views: [{ view: 'turnaround', provenance: 'generated', content_revision_id: source }],
+        },
+      })
+      const doc = await fetchCanvas(canvas)
+      if (!doc.nodes.some((n) => n.metadata.type_key === 'core.character')) throw Error('没有示例角色卡')
+      return canvas
+    },
+    { name, card, picture, entry },
+  )
+}
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const browser = await chromium.launch({ channel: 'chrome' })
+  try {
+    const page = await browser.newPage()
+    await page.route('**/api/**', (r) =>
+      r.request().method() === 'POST' && /\/(runs|executions|generations)(\/|$)/.test(r.request().url())
+        ? r.abort()
+        : r.continue(),
+    )
+    const id = await seed(page, process.argv[2])
+    console.log(entry + '#/creative/canvases/' + id + '?review=1')
+  } finally {
+    await browser.close()
+  }
+}

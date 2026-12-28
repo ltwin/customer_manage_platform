@@ -61,7 +61,7 @@ func (d directionBrief) valid() bool {
 	}
 	return true
 }
-func (*proposeShots) Info(context.Context) (*schema.ToolInfo, error) {
+func (t *proposeShots) Info(context.Context) (*schema.ToolInfo, error) {
 	fields := map[string]*schema.ParameterInfo{
 		"subject": {Type: schema.String, Required: true, Desc: "角色及已知场地、实物、限制，240 字以内。"},
 		"shots": {Type: schema.Array, Required: true, ElemInfo: &schema.ParameterInfo{Type: schema.Object, SubParams: map[string]*schema.ParameterInfo{
@@ -76,6 +76,9 @@ func (*proposeShots) Info(context.Context) (*schema.ToolInfo, error) {
 	if referenceStudio {
 		addLensFields(fields["shots"].ElemInfo.SubParams, true)
 		addResearchFields(fields["shots"].ElemInfo.SubParams)
+		if t.h != nil && t.h.service != nil && len(t.h.service.social) > 0 {
+			fields["shots"].ElemInfo.SubParams["selection_numbers"] = &schema.ParameterInfo{Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.Integer}, Desc: "与 selection_ids 同序，本镜每组实际采用的原图编号（如 [11,14,3]），整组适用填 0。按镜挑图，不要把别镜依据列到这镜。"}
+		}
 		for name, hint := range map[string]string{"camera": "光圈、机位方向和退距建议。焦距、机位高度、荷兰角由专用字段提供，不重复", "light": "光调、相对灯位与补光", "practical": "现场要拍什么", "post": "后期分工，实拍写无需合成", "prompt": "独立英文文生图提示，描述造型、动作、景别、环境和光色，系统补焦距、机位高度、倾斜，正文不重复、不含参数，不超过 900 字符"} {
 			fields["shots"].ElemInfo.SubParams[name] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: hint}
 		}

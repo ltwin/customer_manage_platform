@@ -167,6 +167,7 @@ func TestShootDemoShotEvidence(t *testing.T) {
 		}
 	}
 	verify(c.ID, "沿用参考", selection, true)
+	checkSocialChoice(t, f, c.ID, true)
 	verify(c.ID, "离线改稿", "", true)
 	// A valid character selection still cannot authorize a pose or composition.
 	var role string
@@ -188,6 +189,7 @@ func TestShootDemoShotEvidence(t *testing.T) {
 	}
 	verify(c.ID, "误把设定当动作", role, false)
 	other := f.conversation(f.alice, f.canvasID)
+	checkSocialChoice(t, f, other.ID, false)
 	verify(other.ID, confirm(offer(other.ID)), selection, false)
 	if _, err := f.db.Exec("UPDATE creative_agent_blocks SET hidden=true WHERE account_id=$1 AND source_key=$2", f.alice.AccountID(), "call:"+selection); err != nil {
 		t.Fatal(err)

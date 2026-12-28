@@ -1,6 +1,6 @@
 import { openCurrent } from '../shootcamera/session.ts'
 import { Camera as PhotoCamera, type CameraRequest } from '../shootcamera/Camera.tsx'
-import { photographer, referenceStudio, reviewStudio } from '../shootbinding/version.ts'
+import { photographer, referenceStudio, reviewStudio, socialStudio } from '../shootbinding/version.ts'
 import { isRenderNode } from './data.ts'
 import { DraftPreview } from '../shootgeneration/DraftPreview.tsx'
 import { roleBrief } from '../shootgeneration/brief.ts'
@@ -59,6 +59,7 @@ import { atMarker, planType } from '../shootdemo/data.ts'
 import { Cover } from './Cover.tsx'
 import Editor from '../shootdemo/Editor.tsx'
 import { Card } from '../shootexpo/App.tsx'
+import { projectCards } from '../shootstudio/characters.ts'
 import { PropShelf } from '../shootexpo/PropShelf.tsx'
 import { create, projectList, nodeKind, titleOf, textOf, venues } from '../shootexpo/data.ts'
 import { VenueArt } from '../shootexpo/VenueArt.tsx'
@@ -512,11 +513,13 @@ function Panel(host: DocumentHost) {
       if (host.active && !tools?.PlanEditor) return
       if (photographer) {
         setAgent(true)
-        const example = referenceStudio
-          ? '我想拍近卫阿米娅的漫展场照，三张，重视美姿与视觉张力。展馆内退距约 5 米，一盏手持柔光灯，有 1 米软质直剑。参考图偏半写实 CG。'
-          : reviewStudio
-            ? '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，和我讨论想拍的情绪、风格、画幅与镜数，再给我确认方向。'
-            : '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。希望克制有力量。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，在同一展馆试摆两个白模动作让我选。'
+        const example = socialStudio
+          ? '我想拍近卫阿米娅的漫展场照，共三张，重视美姿与视觉张力。展馆内退距约 5 米，有助手、一盏手持柔光灯和 1 米软质直剑。参考偏半写实 CG。确认制作方式后，允许搜小红书公开图片，先做提案，不生图。'
+          : referenceStudio
+            ? '我想拍近卫阿米娅的漫展场照，三张，重视美姿与视觉张力。展馆内退距约 5 米，一盏手持柔光灯，有 1 米软质直剑。参考图偏半写实 CG。'
+            : reviewStudio
+              ? '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，和我讨论想拍的情绪、风格、画幅与镜数，再给我确认方向。'
+              : '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。希望克制有力量。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，在同一展馆试摆两个白模动作让我选。'
         ask(
           instruction ||
             (card === 'example'
@@ -529,7 +532,11 @@ function Panel(host: DocumentHost) {
                     : '请沿用画布上的造型和场地，先在同一个场景做一镜，试两种不同的白模表演让我选。'
                 : '我想和你一起设计一组照片。我的想法是'),
           undefined,
-          task === 'compose' ? 'shoot-previs' : 'cosplay-shoot-planning',
+          task === 'compose'
+            ? 'shoot-previs'
+            : socialStudio && card === 'example' && projectCards(c.nodes).length
+              ? 'shoot-set'
+              : 'cosplay-shoot-planning',
         )
         return
       }

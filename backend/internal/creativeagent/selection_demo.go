@@ -29,7 +29,7 @@ func enableSelections() {
 	}
 	extensionTools = append(extensionTools, agentToolDefinition{
 		entry:    ToolEntry{Key: selectRefsTool, Version: 1, DisplayName: "按用途选图", EffectClass: "read_only"},
-		deployed: func(s *Service) bool { return s.fetcher != nil && s.webImporter != nil },
+		deployed: imageResearchEnabled,
 		bind:     func(h *runtimeHandler) tool.InvokableTool { return &selector{h} },
 	})
 }
@@ -170,14 +170,11 @@ func (h *runtimeHandler) chosenOriginals(ctx context.Context, sel recommendation
 	a := importWebImagesArgs{GroupTitle: studyLabels[sel.Purpose] + "参考"}
 	seen := map[string]bool{}
 	for _, it := range sel.Items {
-		d, err := h.service.ShootResult(ctx, h.scope, it.Run, it.Block)
-		var hits struct {
-			Items []imageSearchHit `json:"items"`
-		}
-		if err != nil || d.ToolKey != searchImagesTool || json.Unmarshal([]byte(d.Result), &hits) != nil || it.Number < 1 || it.Number > len(hits.Items) {
+		_, hits, err := h.service.imageCandidates(ctx, h.scope, it.Run, it.Block)
+		if err != nil || it.Number < 1 || it.Number > len(hits) {
 			return a, refuseTool("原图检索记录不可用，请核对。")
 		}
-		hit := hits.Items[it.Number-1]
+		hit := hits[it.Number-1]
 		if !validWebPageURL(hit.ImageURL) || seen[hit.ImageURL] {
 			return a, refuseTool("图片重复或来源无效，请精简后选择。")
 		}

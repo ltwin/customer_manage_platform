@@ -33,14 +33,8 @@ func (s *Service) PickReferences(ctx context.Context, scope store.AccountScope, 
 	if s.webImporter == nil || len(pick.Indices) == 0 || len(pick.Indices) > 4 || pick.Canvas == "" || pick.Run == "" || pick.Block == "" {
 		return nil, creativeops.ErrValidation
 	}
-	d, err := s.ShootResult(ctx, scope, pick.Run, pick.Block)
-	if err != nil || d.ToolKey != searchImagesTool || d.ErrorCode != "" {
-		return nil, ErrNotFound
-	}
-	var results struct {
-		Items []imageSearchHit `json:"items"`
-	}
-	if json.Unmarshal([]byte(d.Result), &results) != nil {
+	d, results, err := s.imageCandidates(ctx, scope, pick.Run, pick.Block)
+	if err != nil {
 		return nil, ErrNotFound
 	}
 	var created time.Time
@@ -78,10 +72,10 @@ func (s *Service) PickReferences(ctx context.Context, scope store.AccountScope, 
 	payload := creativecanvas.PlaceWebImagesCommandPayload{CanvasID: pick.Canvas, GroupNodeID: webImportGroupNodeID(pick.Run, choice), GroupTitle: group, StepID: d.StepID}
 	seen := map[string]bool{}
 	for _, i := range ids {
-		if i < 0 || i >= len(results.Items) {
+		if i < 0 || i >= len(results) {
 			return nil, creativeops.ErrValidation
 		}
-		img := results.Items[i]
+		img := results[i]
 		if !validWebPageURL(img.ImageURL) || seen[img.ImageURL] {
 			return nil, creativeops.ErrValidation
 		}
@@ -177,7 +171,7 @@ func (s *Service) ShootResult(ctx context.Context, scope store.AccountScope, run
 	switch detail.ToolKey {
 	case previewWebTool:
 		return s.studyForDisplay(ctx, scope, detail)
-	case choicesTool, directionTool, trialTool, delegateTool, observeTool, critiqueTool, selectRefsTool, "read_webpage", "search_images", "search_web", "compose_shots", "propose_character", "propose_generation", "review_generation", "edit_canvas", presentVisual:
+	case choicesTool, directionTool, trialTool, delegateTool, observeTool, critiqueTool, selectRefsTool, searchSocialTool, "read_webpage", "search_images", "search_web", "compose_shots", "propose_character", "propose_generation", "review_generation", "edit_canvas", presentVisual:
 	default:
 		return BlockDetail{}, ErrNotFound
 	}

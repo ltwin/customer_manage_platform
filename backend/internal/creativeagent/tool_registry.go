@@ -29,6 +29,9 @@ var extensionDocumentKeys map[string]bool
 var extensionToolVisible func(*runtimeHandler, string) bool
 var extensionImageImport func(*runtimeHandler) tool.InvokableTool
 
+func imageResearchEnabled(s *Service) bool {
+	return (s.fetcher != nil || len(s.social) > 0) && s.webImporter != nil
+}
 func agentToolDefinitions() []agentToolDefinition {
 	read := func(name string) func(*runtimeHandler) tool.InvokableTool {
 		return func(h *runtimeHandler) tool.InvokableTool { return &runtimeReadTool{handler: h, name: name} }
@@ -131,7 +134,7 @@ func agentToolDefinitions() []agentToolDefinition {
 				return extensionImageImport(h)
 			}
 			return &importWebImagesToolImpl{handler: h}
-		}, deployed: webImagesEnabled, resources: fixed(resource{keyCanvas, true})},
+		}, deployed: imageResearchEnabled, resources: fixed(resource{keyCanvas, true})},
 	}
 	definitions = append(definitions, imageDefinitions()...)
 	definitions = append(definitions, agentToolDefinition{

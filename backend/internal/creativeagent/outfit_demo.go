@@ -64,17 +64,19 @@ func (h *runtimeHandler) checkStudy(ctx context.Context, a selectionArgs) error 
 	// Require a second distinct search, even if its hits do not help. An
 	// unavailable provider must not turn a single view into a complete sheet.
 	terms := map[string]bool{}
-	_, _, err := h.priorCalls(ctx, toolStepFrom(ctx), searchImagesTool, func(raw json.RawMessage) bool {
-		var q struct {
-			Query string `json:"query"`
+	for _, toolName := range []string{searchImagesTool, searchSocialTool} {
+		_, _, err := h.priorCalls(ctx, toolStepFrom(ctx), toolName, func(raw json.RawMessage) bool {
+			var q struct {
+				Query string `json:"query"`
+			}
+			if json.Unmarshal(raw, &q) == nil && strings.TrimSpace(q.Query) != "" {
+				terms[searchKey(q.Query)] = true
+			}
+			return false
+		})
+		if err != nil {
+			return err
 		}
-		if json.Unmarshal(raw, &q) == nil && strings.TrimSpace(q.Query) != "" {
-			terms[searchKey(q.Query)] = true
-		}
-		return false
-	})
-	if err != nil {
-		return err
 	}
 	if len(terms) == 1 {
 		return refuseTool("只有一轮图片检索。请换词或来源定向补搜其他角度，实际预览后再选择。补搜无新信息时保留已有依据。")

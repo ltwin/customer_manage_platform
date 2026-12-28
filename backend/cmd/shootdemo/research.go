@@ -12,14 +12,21 @@ import (
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativeagent"
 	"github.com/samson/customer-manage-platform/backend/internal/creativemedia"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/socialsearch"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/webfetch"
 )
 
 // Match the main workspace's opt-in web tools. The local demo owns both the
 // worker and HTTP service. No credentials means no external research tools.
-func enableResearch(agent *creativeagent.Service, media *creativemedia.Service, allowFakeIP bool) error {
+func enableResearch(agent *creativeagent.Service, media *creativemedia.Service, allowFakeIP, social bool) error {
 	fetcher, err := webfetch.FromEnv(os.Getenv)
-	if err != nil || fetcher == nil {
+	if err != nil {
+		return err
+	}
+	key := strings.TrimSpace(os.Getenv("SOCIAL_DATAX_API_KEY"))
+	if social && key != "" {
+		agent.SetSocialSearch(socialsearch.Routes{socialsearch.XHS: socialsearch.NewDataX(key)})
+	} else if fetcher == nil {
 		return err
 	}
 	var opener creativemedia.WebImageOpener
@@ -30,7 +37,9 @@ func enableResearch(agent *creativeagent.Service, media *creativemedia.Service, 
 	if err != nil {
 		return err
 	}
-	agent.SetWebFetcher(fetcher)
+	if fetcher != nil {
+		agent.SetWebFetcher(fetcher)
+	}
 	agent.SetWebImageImporter(importer)
 	return nil
 }

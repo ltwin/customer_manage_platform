@@ -14,8 +14,9 @@ import { ReviewDialog } from '../shootroom/Proof.tsx'
 import type { Research as RoleResearch } from '../shootroom/study.ts'
 import { visibleImage } from '../shootgeneration/role.ts'
 import { completed } from '../shootroom/takes.ts'
-import { version } from '../shootbinding/version.ts'
-import { pictures, pickReference, type Reference, type Sheet } from './research.ts'
+import { socialGallery, type SocialPage } from './social.ts'
+import { socialStudio, version } from '../shootbinding/version.ts'
+import { pictures, mention, pickReference, type Reference, type Sheet } from './research.ts'
 import './research.css'
 
 const path = '/' + version + '/reference-choice'
@@ -27,6 +28,7 @@ function useStudies(blocks: AgentBlock[], active: boolean) {
     key: string
     items: Reference[]
     selections: Selection[]
+    pages: SocialPage[]
     failed: boolean
   }>()
   const [reload, bump] = useState(0)
@@ -36,7 +38,13 @@ function useStudies(blocks: AgentBlock[], active: boolean) {
     void Promise.allSettled(
       key.split('|').map(async (q) => {
         const detail = await read<{ result: string }>(path + '?' + q, ctl.signal)
-        return JSON.parse(detail.result) as Sheet | Selection
+        const data = JSON.parse(detail.result) as Sheet | Selection | SocialPage
+        if ('search_id' in data) {
+          const params = new URLSearchParams(q)
+          data.run = params.get('run') ?? ''
+          data.block = params.get('block') ?? ''
+        }
+        return data
       }),
     ).then((all) => {
       if (!ctl.signal.aborted)
@@ -45,6 +53,7 @@ function useStudies(blocks: AgentBlock[], active: boolean) {
           items: pictures(
             all.flatMap((r) => (r.status === 'fulfilled' && 'cells' in r.value ? [r.value] : [])),
           ),
+          pages: all.flatMap((r) => (r.status === 'fulfilled' && 'search_id' in r.value ? [r.value] : [])),
           selections: all.flatMap((r) =>
             r.status === 'fulfilled' && 'selection_id' in r.value ? [r.value] : [],
           ),
@@ -54,6 +63,7 @@ function useStudies(blocks: AgentBlock[], active: boolean) {
     return () => ctl.abort()
   }, [key, reload])
   return {
+    pages: state?.key === key ? state.pages : [],
     items: state?.key === key ? state.items : [],
     selections: state?.key === key ? state.selections : [],
     failed: state?.key === key && state.failed,
@@ -96,7 +106,10 @@ export function ShotPreviews({
     if (!s || s.purpose === 'character') return []
     return chosenGroups(items, [s]).get(s.purpose) ?? []
   })
-  const visible = picks.filter((r) => r.image)
+  const visible = picks.filter(
+    (r) =>
+      r.image && sources.some((s) => s.block === r.block && s.number === r.number && s.purpose === r.purpose),
+  )
   return (
     <section aria-label="本镜参考图" className="rs-samples">
       {sources.map((s, i) => {
@@ -120,10 +133,19 @@ export function ShotPreviews({
             )}
             <div>
               <small>
-                {purposeLabels[s.purpose]}　{s.host} · #{s.number}
+                {purposeLabels[s.purpose]}　{s.host === 'xiaohongshu.com' ? '小红书' : s.host} · #{s.number}
               </small>
               <p>{s.use}</p>
-              {t && !t.image && <small>临时预览已过期</small>}
+              {t && !t.image && (
+                <small>
+                  临时预览已过期{' '}
+                  {t.page && (
+                    <a href={t.page} target="_blank" rel="noopener noreferrer">
+                      查看来源 ↗
+                    </a>
+                  )}
+                </small>
+              )}
             </div>
           </div>
         )
@@ -155,7 +177,7 @@ function Tile({ item }: { item: Reference }) {
           : undefined
       }
     >
-      {!item.image && (item.available ? '临时图已过期' : '未取到图')}
+      {!item.image && (item.unseen ? '#' + item.number : item.available ? '临时图已过期' : '未取到图')}
     </span>
   )
 }
@@ -164,12 +186,13 @@ function Source({ item }: { item: Reference }) {
     <div className="vs-source">
       {item.page ? (
         <a href={item.page} rel="noopener noreferrer" target="_blank">
-          {item.source}
+          {item.source === 'xiaohongshu.com' ? '小红书 · 原帖' : item.source}
           <ArrowUpRight size={13} />
         </a>
       ) : (
         item.source
       )}
+      {item.author && <small>{item.author}</small>}
       {item.region && <small>局部</small>}
     </div>
   )
@@ -181,12 +204,14 @@ type OutfitEdit = {
 }
 function ReferenceDialog({
   edit,
+  social,
   items,
   canvas,
   readOnly,
   close,
 }: {
   edit?: OutfitEdit
+  social?: boolean
   items: Reference[]
   canvas: string
   readOnly: boolean
@@ -200,36 +225,45 @@ function ReferenceDialog({
           const item = items.find((t) => edit.originals[t.key] === id)
           return item ? [item] : []
         })
-      : items.filter((r) => r.selection && r.image),
+      : social
+        ? []
+        : items.filter((r) => r.selection && r.image),
   )
   const [busy, saving] = useState(false)
   const [message, say] = useState('')
   const [placed, mark] = useState<string[]>([])
   const [renewed, refreshImage] = useState<Record<string, string>>({})
   const gallery = items.map((t) =>
-    renewed[t.key] && !t.image
+    renewed[t.key]
       ? { ...t, image: renewed[t.key], region: undefined, size: 'contain', position: 'center' }
       : t,
   )
   const item = gallery.find((t) => t.id === active) ?? gallery[0]
   if (!item) return null
   const selected = picked.some((t) => t.key === item.key)
-  const another = !item.purpose && picked.length > 0 && picked[0].block !== item.block
+  const another =
+    picked.length > 0 &&
+    (picked[0].purpose !== item.purpose || (!item.purpose && picked[0].block !== item.block))
   const renew = async () => {
     const account = currentAccount()
-    if (!account || busy || room.current?.host.canvas.id !== canvas) return
+    const currentCanvas = room.current?.host.canvas.id
+    if (!account || busy || !currentCanvas || (canvas && currentCanvas !== canvas)) return
     saving(true)
     say('')
     try {
       const { image } = await send<{ image: string }>(
         account,
         '/' + version + '/reference-preview',
-        JSON.stringify({ canvas, run: item.run, block: item.block, indices: [item.number - 1] }),
+        JSON.stringify({
+          canvas: currentCanvas,
+          run: item.run,
+          block: item.block,
+          indices: [item.number - 1],
+        }),
         crypto.randomUUID(),
       )
       if (currentAccount() !== account) return
       refreshImage((prev) => ({ ...prev, [item.key]: 'data:image/jpeg;base64,' + image }))
-      choose(item.id)
       say('已从原站重新读取，画面可能与调研时不同。')
     } catch {
       say('原图暂时不可用，请核对来源。')
@@ -325,7 +359,35 @@ function ReferenceDialog({
             <Source item={item} />
             {item.use && <p className="vs-note">助手推荐 · {item.use}</p>}
             <h3>{item.name}</h3>
-            {!item.image && !readOnly && (
+            {socialStudio && item.source === 'xiaohongshu.com' && (
+              <div className="vs-photo-actions">
+                {!renewed[item.key] && (
+                  <button type="button" disabled={busy} onClick={() => void renew()}>
+                    {busy ? '读取中…' : item.image ? '查看清晰图' : '从原站预览'}
+                  </button>
+                )}
+                {!readOnly && item.image && mention(item) && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      if (!room.current || room.current.host.agentState) return
+                      const hint = mention(item)
+                      close()
+                      room.current.follow(
+                        hint + ' 请先按这个编号复看，保留已确认的其他条件。我想调整的是',
+                        'shoot-set',
+                        false,
+                      )
+                    }}
+                  >
+                    用这张讨论
+                  </button>
+                )}
+                {readOnly && message && <small role="status">{message}</small>}
+              </div>
+            )}
+            {!item.image && !readOnly && item.source !== 'xiaohongshu.com' && (
               <button type="button" disabled={busy} onClick={() => void renew()}>
                 重新查看原图
               </button>
@@ -334,24 +396,30 @@ function ReferenceDialog({
           <div className="vs-sources">
             {[...new Set(items.map((r) => r.block))].map((id, i) => {
               const group = gallery.filter((r) => r.block === id)
-              const missing = group.filter((r) => !r.image)
+              const missing = social ? [] : group.filter((r) => !r.image)
               return (
                 <section key={id}>
                   <strong>
-                    {item.purpose ? purposeLabels[item.purpose] + ' · ' : ''}第 {i + 1} 组
+                    {item.purpose ? purposeLabels[item.purpose] + ' · ' : ''}
+                    {group[0].query ?? '第 ' + (i + 1) + ' 组'}
                   </strong>
                   <div className="vs-grid">
                     {group
-                      .filter((r) => r.image)
+                      .filter((r) => social || r.image)
                       .map((r) => (
                         <button
                           type="button"
                           key={r.id}
                           aria-pressed={r.id === item.id}
-                          title={r.name}
-                          onClick={() => choose(r.id)}
+                          title={'#' + r.number + ' ' + r.name}
+                          aria-label={'第 ' + r.number + ' 张 ' + r.name}
+                          onClick={() => {
+                            choose(r.id)
+                            say('')
+                          }}
                         >
                           <Tile item={r} />
+                          {social && r.image && <small className="vs-rank">{r.number}</small>}
                           {picked.some((x) => x.key === r.key) && <Check size={15} />}
                         </button>
                       ))}
@@ -360,7 +428,14 @@ function ReferenceDialog({
                     <details className="vs-unavailable">
                       <summary>{missing.length} 张暂不可见</summary>
                       {missing.map((r) => (
-                        <button type="button" key={r.id} onClick={() => choose(r.id)}>
+                        <button
+                          type="button"
+                          key={r.id}
+                          onClick={() => {
+                            choose(r.id)
+                            say('')
+                          }}
+                        >
                           {r.number} · {r.source}
                           {r.region ? ' · 局部' : ''}
                         </button>
@@ -425,6 +500,27 @@ export function Research({
   hideCharacter,
 }: ResultProps & { hideCharacter?: boolean }) {
   const rows = completed(blocks, ['preview_web_images', 'select_references'])
+  const social = socialStudio ? completed(blocks, ['search_social']) : []
+  if (social.length)
+    return (
+      <SocialLog
+        rows={[...social, ...rows]}
+        canvas={canvas.id}
+        readOnly={readOnly || !!running}
+        running={!!running}
+        web={
+          completed(blocks, ['search_images']).length > 0 ? (
+            <Tray
+              rows={rows}
+              canvas={canvas.id}
+              webOnly
+              hideCharacter={hideCharacter}
+              readOnly={readOnly || !!running}
+            />
+          ) : null
+        }
+      />
+    )
   return rows.length ? (
     <Tray
       hideCharacter={hideCharacter}
@@ -436,6 +532,7 @@ export function Research({
   ) : null
 }
 function Tray({
+  webOnly,
   rows,
   canvas,
   readOnly,
@@ -445,11 +542,15 @@ function Tray({
   canvas: string
   readOnly: boolean
   hideCharacter?: boolean
+  webOnly?: boolean
 }) {
   const { ref, near } = useNearViewport<HTMLDivElement>()
   const [open, show] = useState<string>()
   const { items, selections, failed, retry } = useStudies(rows, near || !!open)
-  const groups = referenceGroups(items, selections).filter((g) => !hideCharacter || g.purpose !== 'character')
+  const groups = referenceGroups(
+    webOnly ? items.filter((i) => i.source !== 'xiaohongshu.com') : items,
+    selections,
+  ).filter((g) => !hideCharacter || g.purpose !== 'character')
   return (
     <div className="vs-tray" ref={ref}>
       {!items.length && !failed && (
@@ -708,5 +809,97 @@ export function OutfitOptions({
         />
       )}
     </>
+  )
+}
+
+function SocialLog({
+  rows,
+  canvas,
+  readOnly,
+  running,
+  web,
+}: {
+  rows: AgentBlock[]
+  canvas: string
+  readOnly: boolean
+  running: boolean
+  web: React.ReactNode
+}) {
+  const [active, show] = useState('')
+  const { ref, near } = useNearViewport<HTMLDivElement>()
+  const { pages, items, selections, failed, retry } = useStudies(rows, near || !!active)
+  const unique = pages.filter((p, i) => pages.findIndex((x) => x.search_id === p.search_id) === i)
+  const sets = unique.map((page) => ({ page, photos: socialGallery(page, items, selections) }))
+  const chosen = sets.find((g) => g.page.search_id === active)
+  const selected = new Set(
+    sets.flatMap(({ page, photos }) =>
+      photos.filter((r) => r.selection).map((r) => page.items[r.number - 1].image_id),
+    ),
+  )
+  return (
+    <div className="vs-log" ref={ref}>
+      <details>
+        <summary>
+          <Images size={15} />
+          小红书调研
+          <span>
+            {unique.length ? unique.length + ' 组' : ''}
+            {selected.size ? ' · 推荐 ' + selected.size + ' 张' : running ? ' 查阅中' : ''}
+          </span>
+          <ChevronRight size={14} />
+        </summary>
+        {failed && (
+          <button type="button" onClick={retry}>
+            部分参考不可用 · 重读记录
+          </button>
+        )}
+        {sets.map(({ page, photos }) => {
+          const visible = photos.filter((r) => r.available)
+          const picks = photos.filter((r) => r.selection)
+          const samples = [...picks, ...visible.filter((r) => !r.selection)]
+            .filter((r) => r.image)
+            .slice(0, 4)
+          return (
+            <button
+              key={page.search_id}
+              type="button"
+              disabled={!photos.length}
+              onClick={() => show(page.search_id)}
+              className="vs-query"
+            >
+              <strong>{page.query}</strong>
+              <span>
+                {photos.length
+                  ? photos.length +
+                    ' 张 · 看过 ' +
+                    visible.length +
+                    ' 张' +
+                    (picks.length ? ' · 推荐 ' + picks.length + ' 张' : '')
+                  : '未找到图片'}
+              </span>
+              {samples.length > 0 && (
+                <span className="vs-contact">
+                  {samples.map((r) => (
+                    <span key={r.id} data-chosen={!!r.selection}>
+                      <Tile item={r} />
+                    </span>
+                  ))}
+                </span>
+              )}
+            </button>
+          )
+        })}
+        {web}
+      </details>
+      {chosen && (
+        <ReferenceDialog
+          social
+          items={chosen.photos}
+          canvas={canvas}
+          readOnly={readOnly}
+          close={() => show('')}
+        />
+      )}
+    </div>
   )
 }
