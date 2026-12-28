@@ -21,8 +21,11 @@ import (
 )
 
 func EnableSocialStudio(fakeIP bool) {
+	enableSocialVersion(fakeIP, "var/v27/contact")
+}
+func enableSocialVersion(fakeIP bool, dir string) {
 	EnableReferenceStudio(fakeIP)
-	sheetDir = "var/v27/contact"
+	sheetDir = dir
 	cleanSocialPages(filepath.Join(sheetDir, "social"))
 	enableSocialTool()
 }
@@ -277,6 +280,9 @@ func (t *socialTool) InvokableRun(ctx context.Context, raw string, _ ...tool.Opt
 	if err = storePage(account, step, p); err != nil {
 		return "", refuseTool("结果暂存失败，未获得可用图片。")
 	}
+	return marshalToolResult(socialMetadata(step, a, p, token))
+}
+func socialMetadata(step string, a socialsearch.Request, p socialsearch.Page, token string) socialAnswer {
 	out := socialAnswer{Search: step, Platform: a.Platform, Query: a.Query, Count: len(p.Items), Items: make([]socialItem, len(p.Items))}
 	for i, it := range p.Items {
 		out.Items[i] = socialItem{Number: i + 1, Image: it.Image}
@@ -284,7 +290,7 @@ func (t *socialTool) InvokableRun(ctx context.Context, raw string, _ ...tool.Opt
 	if p.Next != "" && p.Next != token && len(p.Items) > 0 {
 		out.Cursor = step
 	}
-	return marshalToolResult(out)
+	return out
 }
 
 func imageSource(name string) bool { return name == searchImagesTool || name == searchSocialTool }

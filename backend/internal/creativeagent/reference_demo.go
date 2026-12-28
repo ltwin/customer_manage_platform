@@ -106,6 +106,9 @@ func (s *Service) PickReferences(ctx context.Context, scope store.AccountScope, 
 }
 
 func (s *Service) importChoices(ctx context.Context, scope store.AccountScope, cmd creativeops.Command, payload creativecanvas.PlaceWebImagesCommandPayload) (json.RawMessage, error) {
+	return s.placeChoices(ctx, scope, cmd, payload, false)
+}
+func (s *Service) placeChoices(ctx context.Context, scope store.AccountScope, cmd creativeops.Command, payload creativecanvas.PlaceWebImagesCommandPayload, reportFailures bool) (json.RawMessage, error) {
 	admit := func(ctx context.Context, tx store.TxAccountScope) error {
 		return tx.RequireCreativeCapability(ctx, "manual_write")
 	}
@@ -149,6 +152,13 @@ func (s *Service) importChoices(ctx context.Context, scope store.AccountScope, c
 			return rev, e
 		}
 	}
+	if len(pending) == 0 && reportFailures {
+		var res creativecanvas.PlaceWebImagesResult
+		for _, item := range payload.Items {
+			res.Items = append(res.Items, creativecanvas.PlacedWebImageItem{Status: "failed", Reason: outcome.Failures[item.Index]})
+		}
+		return json.Marshal(res)
+	}
 	if len(pending) == 0 {
 		return nil, errors.New("no usable image")
 	}
@@ -171,7 +181,7 @@ func (s *Service) ShootResult(ctx context.Context, scope store.AccountScope, run
 	switch detail.ToolKey {
 	case previewWebTool:
 		return s.studyForDisplay(ctx, scope, detail)
-	case choicesTool, directionTool, trialTool, delegateTool, observeTool, critiqueTool, selectRefsTool, searchSocialTool, "read_webpage", "search_images", "search_web", "compose_shots", "propose_character", "propose_generation", "review_generation", "edit_canvas", presentVisual:
+	case presentResultsTool, choicesTool, directionTool, trialTool, delegateTool, observeTool, critiqueTool, selectRefsTool, searchSocialTool, "read_webpage", "search_images", "search_web", "compose_shots", "propose_character", "propose_generation", "review_generation", "edit_canvas", presentVisual:
 	default:
 		return BlockDetail{}, ErrNotFound
 	}

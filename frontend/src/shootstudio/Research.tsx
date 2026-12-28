@@ -1,10 +1,11 @@
+import { useStudies } from './useStudies.ts'
 import type { ShotResearch } from './direction.ts'
-import { chosenGroups, purposeLabels, referenceGroups, type Selection } from './choices.ts'
+import { chosenGroups, purposeLabels, referenceGroups } from './choices.ts'
 import { StudyConversation } from '../shootset/scope.ts'
 import { useContext, useEffect, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { ArrowUpRight, Check, ChevronRight, Images, Plus } from 'lucide-react'
-import { currentAccount, read, send } from '../creative-canvas/editor/api.ts'
+import { currentAccount, send } from '../creative-canvas/editor/api.ts'
 import { useNearViewport, useThumbnails } from '../creative-canvas/editor/MediaView.tsx'
 import type { AgentBlock } from '../creative-canvas/editor/agentBlocks.ts'
 import { shownRun, useAgentRuns } from '../creative-canvas/editor/agentRuns.ts'
@@ -14,63 +15,12 @@ import { ReviewDialog } from '../shootroom/Proof.tsx'
 import type { Research as RoleResearch } from '../shootroom/study.ts'
 import { visibleImage } from '../shootgeneration/role.ts'
 import { completed } from '../shootroom/takes.ts'
-import { socialGallery, type SocialPage } from './social.ts'
-import { socialStudio, version } from '../shootbinding/version.ts'
-import { pictures, mention, pickReference, type Reference, type Sheet } from './research.ts'
+import { socialGallery } from './social.ts'
+import { pickerStudio, socialStudio, version } from '../shootbinding/version.ts'
+import { mention, pickReference, type Reference } from './research.ts'
 import './research.css'
 
 const path = '/' + version + '/reference-choice'
-function useStudies(blocks: AgentBlock[], active: boolean) {
-  const key = active
-    ? blocks.map((b) => new URLSearchParams({ run: b.run_id, block: b.id }).toString()).join('|')
-    : ''
-  const [state, set] = useState<{
-    key: string
-    items: Reference[]
-    selections: Selection[]
-    pages: SocialPage[]
-    failed: boolean
-  }>()
-  const [reload, bump] = useState(0)
-  useEffect(() => {
-    if (!key) return
-    const ctl = new AbortController()
-    void Promise.allSettled(
-      key.split('|').map(async (q) => {
-        const detail = await read<{ result: string }>(path + '?' + q, ctl.signal)
-        const data = JSON.parse(detail.result) as Sheet | Selection | SocialPage
-        if ('search_id' in data) {
-          const params = new URLSearchParams(q)
-          data.run = params.get('run') ?? ''
-          data.block = params.get('block') ?? ''
-        }
-        return data
-      }),
-    ).then((all) => {
-      if (!ctl.signal.aborted)
-        set({
-          key,
-          items: pictures(
-            all.flatMap((r) => (r.status === 'fulfilled' && 'cells' in r.value ? [r.value] : [])),
-          ),
-          pages: all.flatMap((r) => (r.status === 'fulfilled' && 'search_id' in r.value ? [r.value] : [])),
-          selections: all.flatMap((r) =>
-            r.status === 'fulfilled' && 'selection_id' in r.value ? [r.value] : [],
-          ),
-          failed: all.some((r) => r.status === 'rejected'),
-        })
-    })
-    return () => ctl.abort()
-  }, [key, reload])
-  return {
-    pages: state?.key === key ? state.pages : [],
-    items: state?.key === key ? state.items : [],
-    selections: state?.key === key ? state.selections : [],
-    failed: state?.key === key && state.failed,
-    retry: () => bump((x) => x + 1),
-  }
-}
-
 // Fetch only the selected batches of this conversation when the photographer
 // opens the disclosure. Temporary pixels stay out of persisted planning data.
 export function ShotPreviews({
@@ -501,6 +451,7 @@ export function Research({
 }: ResultProps & { hideCharacter?: boolean }) {
   const rows = completed(blocks, ['preview_web_images', 'select_references'])
   const social = socialStudio ? completed(blocks, ['search_social']) : []
+  if (social.length && pickerStudio) return null
   if (social.length)
     return (
       <SocialLog

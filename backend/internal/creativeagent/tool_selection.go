@@ -170,9 +170,16 @@ func (h *runtimeHandler) capabilityHint() string {
 // Only the existing authorized bindings in available can be offered.
 var extensionTurnTools func([]*schema.Message) []string
 
+// A presentation can yield to the creator. An explicit empty tool set
+// limits only its acknowledgement, never subsequent input or a failed tool.
+var extensionTextOnly func([]*schema.Message) bool
+
 // Rebuild from executable bindings every turn. A previous request's ToolInfos
 // is only its wire projection, never the list of what the agent may call.
 func (h *runtimeHandler) chooseTools(ctx context.Context, messages []*schema.Message, budget int) ([]*schema.ToolInfo, []llmgateway.ToolDefinition, string, error) {
+	if extensionTextOnly != nil && extensionTextOnly(messages) {
+		return []*schema.ToolInfo{}, nil, "", nil
+	}
 	if !h.held.Model.Capability.ToolCalling {
 		return nil, nil, "", nil
 	}

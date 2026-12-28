@@ -13,7 +13,7 @@ export type Room = {
   camera?: (request: import('../shootcamera/Camera.tsx').CameraRequest) => void
   inspect?: (node: CanvasNode, marker?: string) => void
   conditions?: Conditions
-  follow: (text: string, skill: string, submit: boolean, images?: CanvasNode[]) => void
+  follow: (text: string, skill: string, submit: boolean, images?: CanvasNode[], conversation?: string) => void
   history: (node: string) => void
   roleReady: (node: CanvasNode, r: Research) => void
   offer: (conditions: Conditions, at: number) => void

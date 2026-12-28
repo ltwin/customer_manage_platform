@@ -1,0 +1,300 @@
+{
+  "model_micros_usd": 711916,
+  "reserved_micros": 0,
+  "socialdatax_requests": 3,
+  "points": 30,
+  "queries": [
+    {
+      "by": "Agent",
+      "query": "持剑 cos 漫展场照",
+      "visible": 20,
+      "selected": [
+        15,
+        17,
+        16
+      ]
+    },
+    {
+      "by": "Agent",
+      "query": "漫展场照 单灯 压光",
+      "visible": 20,
+      "selected": [
+        7,
+        12
+      ]
+    },
+    {
+      "by": "manual",
+      "query": "近卫阿米娅 cos",
+      "count": 20
+    }
+  ],
+  "sent": [
+    {
+      "query": 1,
+      "number": 16
+    },
+    {
+      "query": 1,
+      "number": 17
+    },
+    {
+      "query": 2,
+      "number": 7
+    },
+    {
+      "query": 3,
+      "number": 5,
+      "preview": true
+    }
+  ],
+  "runs": [
+    {
+      "model": "gpt-6.2-sol",
+      "state": "succeeded",
+      "error": null,
+      "tools": [
+        "load_skill",
+        "offer_choices"
+      ],
+      "closing_tool_count": 15,
+      "shots": null
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "state": "succeeded",
+      "error": null,
+      "tools": [
+        "read_canvas",
+        "read_skill_resource",
+        "search_social",
+        "preview_web_images",
+        "select_references",
+        "search_social",
+        "preview_web_images",
+        "select_references",
+        "present_search_results"
+      ],
+      "closing_tool_count": 15,
+      "shots": null
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "state": "failed",
+      "error": "creative_llm_budget_exceeded",
+      "tools": [
+        "read_canvas",
+        "read_asset",
+        "propose_shots",
+        "read_canvas",
+        "recall_views",
+        "read_run_result"
+      ],
+      "closing_tool_count": 15,
+      "shots": [
+        {
+          "id": "s1",
+          "beat": "前腿屈膝承重，后脚向侧后方展开放稳。肩线略收，右手将软剑静置成向画外上扬的斜线，视线越过剑身。",
+          "mood": "冷青工业空间，低伏紧绷，突出全身立绘轮廓",
+          "post": "合成冷青色工业检修廊，左上方设置与实拍一致的透光窗。按脚位补接触阴影和向右后的落影，湿润地面只留微弱轮廓反射。",
+          "tilt": "保持水平",
+          "basis": "provided",
+          "light": "助手在画面左前方举柔光，略高于人物头部，从左上侧斜落；右侧靠场馆散射补少量暗部。",
+          "plate": "人物底片",
+          "title": "低身展刃",
+          "aspect": "16:9",
+          "camera": "约 3.2–3.6 米，f/4–5.6，正面偏向前腿一侧。全身留在左半，右侧留出剑尖与空间。",
+          "method": "CG 全合成",
+          "framing": "大景全身",
+          "focal_mm": 28,
+          "practical": "找少行人的素墙区拍全身底片，保持耳尖、马尾、靴底和剑尖边缘完整。定构图拍一张空地参考，另补鞋底接地和剑与袖口叠压细节。",
+          "viewpoint": "中机位",
+          "inspiration": "借低重心与上扬剑线撑开横幅。两脚踩实，机身对准人物略偏前腿一侧，让斜上方柔光同时勾住面部和肩缘。",
+          "pick_numbers": [
+            2
+          ]
+        },
+        {
+          "id": "s2",
+          "beat": "身形拉高，重心落在后脚，前脚错半步。肩背斜转后回望，右手持剑斜垂于体侧，将剑线与肩线错开。",
+          "mood": "竖幅立绘感，冷色轮廓与低亮红光",
+          "post": "保留真人及展馆顶棚，仅沿实物剑身与右前臂护甲加窄幅暗红光，局部补袖口、裙片的红色反光。",
+          "tilt": "保持水平",
+          "basis": "provided",
+          "light": "选有顶灯勾肩的位置。助手在持剑侧前方以柔光压低角度兼顾脸、护臂和剑身，脸部留适量阴影。",
+          "plate": "保留实景",
+          "title": "肩背引光",
+          "aspect": "4:5",
+          "camera": "约 1.9–2.3 米，f/4，取侧前约三分之二方向，机身轻仰，从膝上收到耳尖，保留顶棚线条。",
+          "method": "CG 半合成",
+          "framing": "膝上中景",
+          "focal_mm": 35,
+          "practical": "原服装原道具拍摄。锁定机位、焦点与曝光后补同机位空景，再拍同姿态柔光偏向护臂的一帧作为局部亮度参考。",
+          "viewpoint": "低机位",
+          "inspiration": "借仰视时肩背与红剑光的斜线。让肩缘承接馆内顶光，剑压到体侧，低机位仍留足兔耳和脸的轮廓。",
+          "pick_numbers": [
+            4
+          ]
+        },
+        {
+          "id": "s3",
+          "beat": "两脚均衡站稳，胸口转斜，持剑手在胸腹之间定住。摄影师侧移，让剑身从画面下沿掠过，双眼落在剑线之上。",
+          "mood": "前景透视强烈，眼神克制，蓝黑为主",
+          "post": "保留展馆和实物剑，只在剑缘局部提起一小段冷白亮边，保留前景虚化，不盖眼和握柄。",
+          "tilt": "保持水平",
+          "basis": "provided",
+          "light": "助手站在空手侧前方，灯略高于眼睛，柔光越过剑身落到脸上，选一段较暗的展馆过道作背景。",
+          "plate": "保留实景",
+          "title": "剑过前景",
+          "aspect": "3:2",
+          "camera": "约 1.5–1.8 米，f/4–5.6，从持剑手的斜前方侧移取景，对焦近眼，保留握柄，允许剑尖出框。",
+          "method": "CG 半合成",
+          "framing": "半身",
+          "focal_mm": 35,
+          "practical": "让软剑朝镜头旁的净空静置，由摄影师侧移找透视。锁定构图拍真人和同机位空景各一组。",
+          "viewpoint": "中机位",
+          "inspiration": "借下沿宽大的近处剑身和上方清晰的眼神。靠机位侧移建立前后差，以柔光提亮眼睛，剑身保持轻微虚化。",
+          "pick_numbers": [
+            1
+          ]
+        },
+        {
+          "id": "s4",
+          "beat": "重心移到靠镜侧一脚，上身略转开，放松持剑肩再回眸。软剑自然垂在身侧，取耳尖到锁骨的近景。",
+          "mood": "贴近人物，平静而有余劲",
+          "post": "无需合成。",
+          "tilt": "保持水平",
+          "basis": "provided",
+          "light": "助手在脸朝向的侧前方约 45° 持灯，略高于眼睛，靠近后轻扫过脸，使远侧面颊自然落暗。",
+          "plate": "现场成片",
+          "title": "收势回眸",
+          "aspect": "4:5",
+          "camera": "约 1.6–1.8 米，f/2.8–4，顺回眸方向取三分之二侧脸，对焦近眼，用暗墙作后景。",
+          "method": "实拍",
+          "framing": "近景",
+          "focal_mm": 70,
+          "practical": "用展馆较暗的墙面，将人物与墙拉开约一米或更多，软剑垂在身侧画外。先留耳尖余量，再等回眸和眼神到位按快门。",
+          "viewpoint": "中机位",
+          "inspiration": "仅借亮脸与暗背景。助手从侧前方近距离提亮近眼和颧骨，人物回眸时让发丝与毛领落在暗墙前。",
+          "pick_numbers": [
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "state": "failed",
+      "error": "creative_llm_budget_exceeded",
+      "tools": [
+        "load_skill",
+        "read_canvas"
+      ],
+      "closing_tool_count": 15,
+      "shots": null
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "state": "succeeded",
+      "error": null,
+      "tools": [
+        "propose_shots"
+      ],
+      "closing_tool_count": 0,
+      "shots": [
+        {
+          "id": "s1",
+          "beat": "屈膝低身，软直剑斜向外展，剑尖与衣摆分向。",
+          "mood": "冷峻，蓄势",
+          "post": "替换展馆背景为冷色长廊，补接地影。",
+          "tilt": "保持水平",
+          "basis": "provided",
+          "light": "侧前柔光压出衣褶，脸与剑身同侧受光。",
+          "plate": "人物底片",
+          "story": "近卫阿米娅漫展组照",
+          "title": "低身展刃",
+          "aspect": "21:9",
+          "camera": "略偏正面，退约5米，f/4。",
+          "method": "CG 全合成",
+          "framing": "大景全身",
+          "focal_mm": 28,
+          "practical": "拍完整全身、剑尖和衣摆，双脚站稳后定格。",
+          "viewpoint": "中机位",
+          "inspiration": "借低身展刃的斜线，把横幅留白放在剑尖方向。",
+          "pick_numbers": [
+            2
+          ]
+        },
+        {
+          "id": "s2",
+          "beat": "侧身转肩，剑垂身侧，肩背亮边带出全身轮廓。",
+          "mood": "挺拔，克制",
+          "post": "局部加强肩背亮边。",
+          "tilt": "保持水平",
+          "basis": "provided",
+          "light": "助手从侧后举灯擦过肩背，展馆光托脸。",
+          "plate": "保留实景",
+          "story": "近卫阿米娅漫展组照",
+          "title": "肩背引光",
+          "aspect": "2:3",
+          "camera": "侧前方拍，退约4米，f/4。",
+          "method": "CG 半合成",
+          "framing": "全身",
+          "focal_mm": 35,
+          "practical": "拍全身和剑尖，保留脚下地面及展馆纵深。",
+          "viewpoint": "低机位",
+          "inspiration": "借肩背受光的方向，让亮边沿外侧肩线落下。",
+          "pick_numbers": [
+            4
+          ]
+        },
+        {
+          "id": "s3",
+          "beat": "软剑静持于身前，斜过画面下沿，脸留在上方。",
+          "mood": "紧绷，有纵深",
+          "post": "局部加强剑缘高光。",
+          "tilt": "保持水平",
+          "basis": "provided",
+          "light": "侧前柔光提亮脸，剑面带一线反光。",
+          "plate": "保留实景",
+          "story": "近卫阿米娅漫展组照",
+          "title": "剑过前景",
+          "aspect": "3:2",
+          "camera": "偏轴侧拍，退约2.5米，f/5.6。",
+          "method": "CG 半合成",
+          "framing": "半身",
+          "focal_mm": 35,
+          "practical": "保留展馆背景，现场拍清脸和前景剑身。",
+          "viewpoint": "中机位",
+          "inspiration": "借近剑远脸的层次，侧移机位给脸留出完整空间。",
+          "pick_numbers": [
+            1
+          ]
+        },
+        {
+          "id": "s4",
+          "beat": "身体朝前，越肩回眸，眼神落向镜头。",
+          "mood": "安静，警觉",
+          "post": "无需合成。",
+          "tilt": "保持水平",
+          "basis": "provided",
+          "light": "柔光从回眸侧照入，展馆灯点留在背景。",
+          "plate": "现场成片",
+          "story": "近卫阿米娅漫展组照",
+          "title": "回眸",
+          "aspect": "2:3",
+          "camera": "从肩后侧拍，退约2米，f/2.8。",
+          "method": "实拍",
+          "framing": "近景",
+          "focal_mm": 65,
+          "practical": "展馆内拍竖幅肩上近景，等眼神到位。",
+          "viewpoint": "中机位",
+          "inspiration": "图3只借侧前柔光在脸上的过渡。",
+          "pick_numbers": [
+            3
+          ]
+        }
+      ]
+    }
+  ]
+}

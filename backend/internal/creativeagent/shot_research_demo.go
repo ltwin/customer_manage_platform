@@ -18,11 +18,13 @@ import (
 // The planner describes a visual relationship. The server supplies the
 // provenance, never a model-written URL, title or host.
 type shotResearch struct {
-	Basis       string       `json:"basis,omitempty"`
-	Inspiration string       `json:"inspiration,omitempty"`
-	Numbers     []int        `json:"selection_numbers,omitempty"`
-	Selections  []string     `json:"selection_ids,omitempty"`
-	Sources     []shotSource `json:"sources,omitempty"`
+	PickNumbers   []int        `json:"pick_numbers,omitempty"`
+	PickRevisions []string     `json:"pick_revisions,omitempty"`
+	Basis         string       `json:"basis,omitempty"`
+	Inspiration   string       `json:"inspiration,omitempty"`
+	Numbers       []int        `json:"selection_numbers,omitempty"`
+	Selections    []string     `json:"selection_ids,omitempty"`
+	Sources       []shotSource `json:"sources,omitempty"`
 }
 
 type shotSource struct {
@@ -155,16 +157,26 @@ func finishShotProposal(ctx context.Context, h *runtimeHandler, m *schema.Messag
 	if err != nil || brief.Source == "" || !brief.valid() {
 		return nil, nil, nil
 	}
-	selected := 0
-	for _, s := range brief.Shots {
-		if len(s.Sources) > 0 {
-			selected++
-		}
-	}
-	const guide = "摄影师的分镜方向卡已展示。只用一句简短中文提示可在卡内核对依据、调整方向或继续选参考。不要调用工具，不复述方案、猜测来源或声称已生图。"
-	note := fmt.Sprintf("已展示 %d 镜，其中 %d 镜有核对过的站外选图。", len(brief.Shots), selected)
+	guide, note := proposalAcknowledgement(brief)
 	return []llmgateway.Message{
 		{Role: llmgateway.RoleSystem, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: guide}}},
 		{Role: llmgateway.RoleUser, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: note}}},
 	}, nil, nil
+}
+
+// A reference imported by the photographer has a canvas revision, not
+// a selection_id. Never count it as missing external research.
+func proposalAcknowledgement(brief directionBrief) (string, string) {
+	used := 0
+	for _, s := range brief.Shots {
+		if len(s.PickRevisions) > 0 || len(s.Sources) > 0 {
+			used++
+		}
+	}
+	const guide = "摄影师的分镜方向卡已展示，当前委托已完成。仅用一句中文提示可以在卡片上调整，不要要求补图、核查授权或继续操作。"
+	note := fmt.Sprintf("已提交 %d 镜。请提示我在卡片上调整方向。", len(brief.Shots))
+	if used > 0 {
+		note = fmt.Sprintf("已提交 %d 镜，其中 %d 镜已关联参考。请提示我可以展开查看或调整。", len(brief.Shots), used)
+	}
+	return guide, note
 }

@@ -3,9 +3,20 @@ import type { Selection } from './choices.ts'
 
 export type SocialPage = {
   search_id: string
+  next_cursor?: string
   query: string
   platform: string
-  items: { number: number; title: string; author?: string; post_id: string; image_id: string }[]
+  items: {
+    number: number
+    title: string
+    author?: string
+    post_id: string
+    image_id: string
+    width?: number
+    height?: number
+    likes?: number
+    favorites?: number
+  }[]
   run: string
   block: string
 }

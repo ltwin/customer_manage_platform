@@ -27,6 +27,13 @@ export type StudioTools = {
   Rehearse: ComponentType<{ canvas: string }>
 }
 export const Ask = createContext<
-  (text: string, images?: CanvasNode[], skill?: string, scene?: SceneRefDraft, submit?: boolean) => void
+  (
+    text: string,
+    images?: CanvasNode[],
+    skill?: string,
+    scene?: SceneRefDraft,
+    submit?: boolean,
+    conversation?: string,
+  ) => void
 >(() => {})
 export const Tools = createContext<StudioTools | null>(null)

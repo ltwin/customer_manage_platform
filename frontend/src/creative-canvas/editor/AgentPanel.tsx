@@ -878,6 +878,10 @@ function AgentConversation({
     if (!request || !catalog || listRead === 'loading' || parked) return
     const selected = catalog.skills.find((s) => s.slug === request.skill && s.origin === 'platform')
     extension.consume()
+    if (request.conversation && request.conversation !== conversation) {
+      setError('对话已切换，图片已留在画布。请回原对话发送。')
+      return
+    }
     if (!selected || waiting || archivedView || locked || active) {
       setError(!selected ? '请检查演示技能是否可用' : '当前对话忙碌或只读，请稍后重新委托')
       return
@@ -906,7 +910,7 @@ function AgentConversation({
       setError('原委托已恢复。请核对引用和模型后发送。')
     }
     requestAnimationFrame(() => editor.current?.focus())
-  }, [extension, catalog, listRead, parked, waiting, archivedView, locked, active, draft, attachments.items.length, chosenModel?.available])
+  }, [extension, catalog, listRead, parked, waiting, archivedView, locked, active, draft, attachments.items.length, chosenModel?.available, conversation])
   const unsupportedImage =
     hasImage &&
     !(waiting ? runImageInput : chosenModel?.capability.image_input)

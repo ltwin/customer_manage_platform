@@ -1,6 +1,13 @@
 import { openCurrent } from '../shootcamera/session.ts'
 import { Camera as PhotoCamera, type CameraRequest } from '../shootcamera/Camera.tsx'
-import { photographer, referenceStudio, reviewStudio, socialStudio } from '../shootbinding/version.ts'
+import { Picker } from '../shootsearch/Picker.tsx'
+import {
+  photographer,
+  referenceStudio,
+  reviewStudio,
+  pickerStudio,
+  socialStudio,
+} from '../shootbinding/version.ts'
 import { isRenderNode } from './data.ts'
 import { DraftPreview } from '../shootgeneration/DraftPreview.tsx'
 import { roleBrief } from '../shootgeneration/brief.ts'
@@ -459,9 +466,9 @@ function Panel(host: DocumentHost) {
       openHistory(id)
       view('compare')
     },
-    follow: (text, skill, submit, images) => {
+    follow: (text, skill, submit, images, conversation) => {
       setAgent(true)
-      ask(text, images, skill, undefined, submit)
+      ask(text, images, skill, undefined, submit, conversation)
     },
     offer: (data, at) =>
       remember((old) => (old?.key === briefKey && old.at >= at ? old : { key: briefKey, data, at })),
@@ -513,13 +520,15 @@ function Panel(host: DocumentHost) {
       if (host.active && !tools?.PlanEditor) return
       if (photographer) {
         setAgent(true)
-        const example = socialStudio
-          ? '我想拍近卫阿米娅的漫展场照，共三张，重视美姿与视觉张力。展馆内退距约 5 米，有助手、一盏手持柔光灯和 1 米软质直剑。参考偏半写实 CG。确认制作方式后，允许搜小红书公开图片，先做提案，不生图。'
-          : referenceStudio
-            ? '我想拍近卫阿米娅的漫展场照，三张，重视美姿与视觉张力。展馆内退距约 5 米，一盏手持柔光灯，有 1 米软质直剑。参考图偏半写实 CG。'
-            : reviewStudio
-              ? '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，和我讨论想拍的情绪、风格、画幅与镜数，再给我确认方向。'
-              : '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。希望克制有力量。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，在同一展馆试摆两个白模动作让我选。'
+        const example = pickerStudio
+          ? '我想拍近卫阿米娅的漫展场照，四张。已认可画布角色卡。展馆内退距约 5 米，有一名助手、一盏手持柔光灯和一米软质直剑。希望有立绘感和动态张力，先做提案，不生图。'
+          : socialStudio
+            ? '我想拍近卫阿米娅的漫展场照，共三张，重视美姿与视觉张力。展馆内退距约 5 米，有助手、一盏手持柔光灯和 1 米软质直剑。参考偏半写实 CG。确认制作方式后，允许搜小红书公开图片，先做提案，不生图。'
+            : referenceStudio
+              ? '我想拍近卫阿米娅的漫展场照，三张，重视美姿与视觉张力。展馆内退距约 5 米，一盏手持柔光灯，有 1 米软质直剑。参考图偏半写实 CG。'
+              : reviewStudio
+                ? '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，和我讨论想拍的情绪、风格、画幅与镜数，再给我确认方向。'
+                : '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。希望克制有力量。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，在同一展馆试摆两个白模动作让我选。'
         ask(
           instruction ||
             (card === 'example'
@@ -1620,6 +1629,7 @@ function Ideas({
 }
 export function Studio({ children, tools }: { children: ReactNode; tools?: StudioTools }) {
   const room = useRef<Room | null>(null)
+  const [manual, search] = useState<string>()
   const params = new URLSearchParams(useLocation().search)
   const preferredConversation =
     roomDemo && params.has('review') ? (params.get('conversation') ?? undefined) : undefined
@@ -1629,11 +1639,13 @@ export function Studio({ children, tools }: { children: ReactNode; tools?: Studi
     images?: CanvasNode[]
     scene?: SceneRefDraft
     submit?: boolean
+    conversation?: string
   }>()
   return (
     <DocumentExtension.Provider
       value={{
         Card: CanvasCard,
+        searchSocial: pickerStudio ? () => search(room.current?.host.canvas.id) : undefined,
         collectImage: photographer ? (node) => room.current?.collectImage?.(node) : undefined,
         openProjects: photographer ? () => room.current?.projects?.() : undefined,
         inspectScene: photographer ? (node) => room.current?.inspect?.(node) : undefined,
@@ -1697,12 +1709,18 @@ export function Studio({ children, tools }: { children: ReactNode; tools?: Studi
       }}
     >
       <Ask.Provider
-        value={(text, images, skill = productionDemo ? skillFor.idea : 'cover-direction', scene, submit) =>
-          set({ text, skill, images, scene, submit })
-        }
+        value={(
+          text,
+          images,
+          skill = productionDemo ? skillFor.idea : 'cover-direction',
+          scene,
+          submit,
+          conversation,
+        ) => set({ text, skill, images, scene, submit, conversation })}
       >
         <RoomContext.Provider value={room}>
           <Tools.Provider value={tools ?? null}>{children}</Tools.Provider>
+          {manual && <Picker key={manual} canvas={manual} close={() => search(undefined)} />}
         </RoomContext.Provider>
       </Ask.Provider>
     </DocumentExtension.Provider>

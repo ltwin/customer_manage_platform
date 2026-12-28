@@ -26,6 +26,7 @@ export type ResultProps = {
   request?: import('../../api/schema').components['schemas']['CreativeAgentMessageBlock'][]
 }
 type Extension = {
+  searchSocial?: () => void
   openProjects?:()=>void
   inspectScene?: (node: CanvasNode) => void
   Results?: ComponentType<ResultProps>
@@ -58,6 +59,7 @@ type Extension = {
     text: string
     skill: string
     submit?: boolean
+    conversation?: string
     images?: CanvasNode[]
     scene?: import('./promptReferences.ts').SceneRefDraft
   }

@@ -76,6 +76,9 @@ func (t *proposeShots) Info(context.Context) (*schema.ToolInfo, error) {
 	if referenceStudio {
 		addLensFields(fields["shots"].ElemInfo.SubParams, true)
 		addResearchFields(fields["shots"].ElemInfo.SubParams)
+		if t.h != nil && t.h.service != nil && t.h.allowed(presentResultsTool) {
+			fields["shots"].ElemInfo.SubParams["pick_numbers"] = &schema.ParameterInfo{Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.Integer}, Desc: "收到我选择了以下搜索结果及图片引用后，basis=provided，本镜 pick_numbers 填实际借用的图片序号，从 1 起。按来信顺序，不能填搜索页原编号或 selection_ids。"}
+		}
 		if t.h != nil && t.h.service != nil && len(t.h.service.social) > 0 {
 			fields["shots"].ElemInfo.SubParams["selection_numbers"] = &schema.ParameterInfo{Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.Integer}, Desc: "与 selection_ids 同序，本镜每组实际采用的原图编号（如 [11,14,3]），整组适用填 0。按镜挑图，不要把别镜依据列到这镜。"}
 		}
@@ -120,6 +123,9 @@ func (t *proposeShots) bindDirections(ctx context.Context, tx store.TxAccountSco
 		if !present || availableCard(ctx, tx, d.Character) != nil {
 			return refuseTool("请用 read_canvas 找到已确认的角色卡修订，填 character_revision。缺卡请先完成造型。")
 		}
+	}
+	if err := bindPickerSources(ctx, tx, t.h.held.ConversationID, q, d.Shots); err != nil {
+		return err
 	}
 	d.Source = source
 	for i, row := range q.Rows {

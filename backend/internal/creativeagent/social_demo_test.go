@@ -55,6 +55,9 @@ func TestShootDemoSocialResearch(t *testing.T) {
 	enableSelections()
 	enableReferenceTools()
 	enableSocialTool()
+	oldTextOnly := extensionTextOnly
+	t.Cleanup(func() { extensionTextOnly = oldTextOnly })
+	enablePickerTools()
 	sheetDir = t.TempDir()
 	f := setup(t)
 	f.queue()
@@ -74,6 +77,9 @@ func TestShootDemoSocialResearch(t *testing.T) {
 		i := 0
 		f.vendor.script = func(_ context.Context, req llmgateway.ProviderRequest, n int) (llmgateway.Result, error) {
 			i++
+			if i == 8 && len(req.Chat.Tools) != 0 {
+				t.Fatalf("unexpected tools after presentation %d", len(req.Chat.Tools))
+			}
 			var last map[string]any
 			if i > 1 {
 				last = lastTool(req)
@@ -130,11 +136,15 @@ func TestShootDemoSocialResearch(t *testing.T) {
 			if last["items"] == nil {
 				t.Errorf("missing page %v", last)
 			}
+			return presentResultsTool, "{}"
 		}
 		return "", ""
 	})
 	if len(stub.calls) != 2 || stub.calls[1] != "持剑 cos/private-token" || pick == "" || before != f.count("creative_nodes", "canvas_id=$1", f.canvasID) {
 		t.Fatalf("dispatch %v", stub.calls)
+	}
+	if f.count("creative_agent_steps", "run_id=$1 AND tool_key='present_search_results' AND state='succeeded'", rid) != 1 {
+		t.Fatal("handoff missing")
 	}
 	other := f.conversation(f.alice, f.canvasID)
 	run(other.ID, func(i int, last map[string]any) (string, string) {
@@ -235,6 +245,9 @@ func TestShootDemoSocialOrder(t *testing.T) {
 	enableResearchProofs(&fakeWebImageOpener{})
 	enableReferenceTools()
 	enableSocialTool()
+	oldTextOnly := extensionTextOnly
+	t.Cleanup(func() { extensionTextOnly = oldTextOnly })
+	enablePickerTools()
 	sheetDir = t.TempDir()
 	f := setup(t)
 	f.queue()
@@ -286,7 +299,7 @@ allowed-tools: offer_choices search_social
 	if len(stub.calls) != 0 {
 		t.Fatal("unbound choice")
 	}
-	approved := run("开始规划 · 逐镜制作方式\n01 · CG 全合成\n02 · CG 半合成\n03 · 实拍\n选择单 "+id, searchSocialTool)
+	approved := run("开始规划 · 逐镜制作方式\n01 · CG 全合成\n02 · CG 半合成\n03 · 实拍\n视觉调研 · 允许小红书公开搜图与看图，先交我选图\n选择单 "+id, searchSocialTool)
 	if len(stub.calls) != 1 || f.count("creative_agent_steps", "run_id=$1 AND tool_key='search_social' AND state='succeeded'", approved) != 1 {
 		t.Fatal("missing approved search", stub.calls)
 	}

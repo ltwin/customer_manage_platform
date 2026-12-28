@@ -3,6 +3,8 @@ export { ratios }
 export type ShotResearch = {
   basis?: 'selected' | 'provided' | 'offline' | 'no_match' | 'skip'
   inspiration?: string
+  pick_numbers?: number[]
+  pick_revisions?: string[]
   selection_ids?: string[]
   sources?: {
     purpose: 'pose' | 'composition' | 'lighting' | 'location'

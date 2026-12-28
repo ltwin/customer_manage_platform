@@ -1,0 +1,160 @@
+//go:build shootdemo
+
+package creativeagent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
+)
+
+const (
+	onlineChoice  = "视觉调研 · 允许小红书公开搜图与看图，先交我选图"
+	offlineChoice = "视觉调研 · 本次离线"
+	skipResearch  = "本次跳过视觉调研，使用现有资料继续规划"
+)
+
+func EnablePickerStudio(fakeIP bool) {
+	enableSocialVersion(fakeIP, "var/v28/contact")
+	enablePickerTools()
+}
+
+func splitResearchChoice(lines []string) ([]string, string) {
+	if len(lines) < 4 {
+		return lines, ""
+	}
+	mode := lines[len(lines)-2]
+	if mode != onlineChoice && mode != offlineChoice {
+		return lines, ""
+	}
+	out := append([]string(nil), lines[:len(lines)-2]...)
+	return append(out, lines[len(lines)-1]), mode
+}
+
+func pickerAdmission(ctx context.Context, tx store.TxAccountScope, h *runtimeHandler, name, args string) error {
+	if err := socialAdmission(ctx, tx, h, name, args); err != nil {
+		return err
+	}
+	if !socialAfterChoice(h) || (name != directionTool && name != searchSocialTool && name != searchWebTool && name != searchImagesTool && name != readWebpageTool) {
+		return nil
+	}
+	q, _, err := approvedMethods(ctx, tx, h.held.ConversationID)
+	// An independent character lookup has no production offer. The photo
+	// planning selection grants no additional web-provider permission.
+	if name != directionTool && name != searchSocialTool && (err != nil || q.researchMode != offlineChoice) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if q.researchMode == "" {
+		return refuseTool("请重新发制作方式选择单，确认本次是否联网。")
+	}
+	if q.researchMode == offlineChoice {
+		if name != directionTool {
+			return refuseTool("本次已选择离线，不要联网。")
+		}
+		return nil
+	}
+	// Only a later human turn in this conversation can release this offer.
+	// A model claiming offline or inventing a search id cannot approve its own plan.
+	body, err := pickerResponse(ctx, tx, h.held.ConversationID, q)
+	if err != nil {
+		return err
+	}
+	return guardPickerMessage(body, name)
+}
+
+func pickerResponse(ctx context.Context, tx store.TxAccountScope, conversation string, q choiceSheet) ([]byte, error) {
+	var body []byte
+	err := tx.QueryRow(ctx, "creative_agent_messages", "body", "id=(SELECT id FROM creative_agent_messages WHERE account_id=$1 AND conversation_id=$2 AND role='user' AND status='complete' AND ordinal>$3 AND (body::text LIKE '%我选择了以下搜索结果%' OR body::text LIKE '%本次跳过视觉调研，使用现有资料继续规划%') ORDER BY ordinal DESC LIMIT 1)", conversation, q.answerOrdinal).Scan(&body)
+	if errors.Is(err, store.ErrNoRows) {
+		body = []byte("{}")
+	} else if err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+func guardPickerMessage(body []byte, name string) error {
+	var m struct {
+		Blocks []struct {
+			Type, Text string
+			Ref        string `json:"ref_id"`
+		}
+	}
+	if err := json.Unmarshal(body, &m); err != nil {
+		return err
+	}
+	var skip, receipt, ref bool
+	for _, b := range m.Blocks {
+		if b.Type == "text" {
+			line, _, _ := strings.Cut(strings.TrimSpace(b.Text), "\n")
+			skip = skip || line == skipResearch
+			receipt = receipt || line == "我选择了以下搜索结果"
+		}
+		if b.Type == "content_ref" && b.Ref != "" {
+			ref = true
+		}
+	}
+	if skip || receipt && ref {
+		if name == searchSocialTool {
+			return refuseTool("已收到选图或跳过指示，按此继续，无需再次检索。")
+		}
+		return nil
+	}
+	if name == directionTool {
+		return refuseTool("已确认先调研。用 search_social 搜图、preview_web_images 看图、select_references 推荐，调用 present_search_results 后等待本人选择，禁止直接提案。")
+	}
+	return nil
+}
+
+func bindPickerSources(ctx context.Context, tx store.TxAccountScope, conversation string, q choiceSheet, shots []directionShot) error {
+	var refs []string
+	if q.researchMode == onlineChoice {
+		body, err := pickerResponse(ctx, tx, conversation, q)
+		if err != nil {
+			return err
+		}
+		if err = guardPickerMessage(body, directionTool); err != nil {
+			return err
+		}
+		var m struct{ Blocks []Block }
+		if err = json.Unmarshal(body, &m); err != nil {
+			return err
+		}
+		for _, b := range m.Blocks {
+			if b.Type == "content_ref" {
+				ok, e := tx.Exists(ctx, "creative_nodes", "content_revision_id=$2 AND type_key='core.image' AND canvas_id=(SELECT canvas_id FROM creative_agent_conversations WHERE account_id=$1 AND id=$3)", b.RefID, conversation)
+				if e != nil {
+					return e
+				}
+				if !ok {
+					return refuseTool("所选图片已从画布删除或替换，请摄影师重新选择。")
+				}
+				refs = append(refs, b.RefID)
+			}
+		}
+	}
+	for i := range shots {
+		s := &shots[i]
+		if len(s.PickRevisions) > 0 {
+			return refuseTool("勿填 pick_revisions，系统核对画布引用。")
+		}
+		if len(refs) > 0 && (len(s.PickNumbers) == 0 || s.Basis != "provided") {
+			return refuseTool("已选画布参考，每镜用 basis=provided、pick_numbers 填来信的图片序号，省略 selection_ids。")
+		}
+		seen := map[int]bool{}
+		for _, n := range s.PickNumbers {
+			if n < 1 || n > len(refs) || seen[n] {
+				return refuseTool("请核对选图来信的图片序号，不要用检索批次编号。")
+			}
+			seen[n] = true
+			s.PickRevisions = append(s.PickRevisions, refs[n-1])
+		}
+	}
+	return nil
+}

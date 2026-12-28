@@ -6,6 +6,7 @@ import { roomRecord } from '../shootroom/records.ts'
 import { completed, result } from '../shootroom/takes.ts'
 import { ChoiceCard } from './ChoiceCard.tsx'
 import { choiceMessage, keep, saved, readChoices, type ChoiceState, type Question } from './choices.ts'
+import { pickerStudio } from '../shootbinding/version.ts'
 import { projectCards } from '../shootstudio/characters.ts'
 import { sampleURL } from './replay.ts'
 
@@ -37,6 +38,7 @@ function Answer(p: ResultProps & { block: ResultProps['blocks'][number] }) {
     window.addEventListener(slot, refresh)
     return () => window.removeEventListener(slot, refresh)
   }, [slot])
+  const [online, allow] = useState(true)
   const [data, set] = useState<Question>()
   const [failed, error] = useState(false)
   const [attempt, retry] = useState(0)
@@ -88,6 +90,22 @@ function Answer(p: ResultProps & { block: ResultProps['blocks'][number] }) {
       key={JSON.stringify(answer) ?? 'open'}
       storage={key + '.' + b.id}
       question={sheet}
+      beforeAction={
+        pickerStudio &&
+        production && (
+          <label className="sp-research">
+            <input type="checkbox" checked={online} onChange={(e) => allow(e.target.checked)} />
+            <span>
+              提案前联网调研
+              <small>
+                {online
+                  ? '用公开关键词搜索小红书并看图，按次计费。选图后再设计。'
+                  : '本次离线，仅使用现有资料。'}
+              </small>
+            </span>
+          </label>
+        )
+      }
       locked={locked}
       action={production ? '开始规划' : undefined}
       unit={production ? '镜' : undefined}
@@ -99,7 +117,12 @@ function Answer(p: ResultProps & { block: ResultProps['blocks'][number] }) {
           saved(latest, { run: '' }).run !== b.run_id
         )
           throw Error('请使用当前会话的新卡片')
-        const msg = choiceMessage(sheet, b.run_id, values, shots)
+        let msg = choiceMessage(sheet, b.run_id, values, shots)
+        if (pickerStudio && production)
+          msg = msg.replace(
+            '\n选择单 ',
+            '\n视觉调研 · ' + (online ? '允许小红书公开搜图与看图，先交我选图' : '本次离线') + '\n选择单 ',
+          )
         if (production)
           keep(key + '.confirmed', {
             source: b.run_id,

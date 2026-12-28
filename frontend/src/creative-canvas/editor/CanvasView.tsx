@@ -1,3 +1,4 @@
+import { Search as SocialSearchIcon } from 'lucide-react'
 import { useDocumentExtension } from './documentExtension.ts'
 import {
   memo,
@@ -1865,6 +1866,13 @@ export default function CanvasView({
           action: () => createDocument(menu, 'core.layered_image'),
         },
       )
+      if (extension?.searchSocial)
+        items.push({
+          label: '社媒搜索',
+          icon: <SocialSearchIcon size={16} />,
+          disabled,
+          action: extension.searchSocial,
+        })
       const entry = extension?.addMenu
       if (extension && entry)
         items.push({

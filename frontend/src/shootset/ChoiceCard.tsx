@@ -9,6 +9,7 @@ type Props = {
   question: Question
   storage: string
   submit: (values: string[], shots: Composition[]) => void
+  beforeAction?: React.ReactNode
   manual?: boolean
   locked?: boolean
   action?: string
@@ -24,6 +25,7 @@ export function ChoiceCard({
   images,
   confirmed,
   manual,
+  beforeAction,
   action = '确认选择',
   unit = '项',
 }: Props) {
@@ -193,6 +195,7 @@ export function ChoiceCard({
           )}
         </div>
       ))}
+      {beforeAction}
       <footer>
         {help ? (
           <button type="button" onClick={() => update(fillGaps(q, values))}>

@@ -46,11 +46,13 @@ type choiceRow struct {
 	Suggest string `json:"suggest,omitempty"`
 }
 type choiceSheet struct {
-	Kind     string      `json:"kind"`
-	Title    string      `json:"title"`
-	Options  []string    `json:"options"`
-	Rows     []choiceRow `json:"rows"`
-	Examples []string    `json:"examples,omitempty"`
+	researchMode  string
+	answerOrdinal int64
+	Kind          string      `json:"kind"`
+	Title         string      `json:"title"`
+	Options       []string    `json:"options"`
+	Rows          []choiceRow `json:"rows"`
+	Examples      []string    `json:"examples,omitempty"`
 }
 type choiceTool struct{}
 
@@ -117,6 +119,7 @@ func (*choiceTool) InvokableRun(_ context.Context, raw string, _ ...tool.Option)
 // message can answer. Showing a recommendation is never approval.
 func methodsFromText(text, source string, q choiceSheet) []choiceRow {
 	lines := strings.Split(strings.TrimSpace(text), "\n")
+	lines, _ = splitResearchChoice(lines)
 	if len(lines) != len(q.Rows)+2 || lines[0] != "开始规划 · 逐镜制作方式" || lines[len(lines)-1] != "选择单 "+source || q.Kind != "production" || !q.valid() {
 		return nil
 	}
@@ -138,6 +141,7 @@ func approvedMethods(ctx context.Context, tx store.TxAccountScope, conversation 
 	var q choiceSheet
 	var source string
 	var args, body []byte
+	var ordinal int64
 	missing := refuseTool("先确认镜数，用 offer_choices 交还每镜制作方式，等本人点击开始规划。若已发卡则停下，不补答。")
 	err := tx.QueryRow(ctx, "creative_agent_steps", "run_id,input", "id=(SELECT id FROM creative_agent_steps WHERE account_id=$1 AND state='succeeded' AND tool_key=$2 AND input->'Arguments'->>'kind'='production' AND run_id IN (SELECT id FROM creative_agent_runs WHERE account_id=$1 AND conversation_id=$3) ORDER BY created_at DESC,ordinal DESC LIMIT 1)", choicesTool, conversation).Scan(&source, &args)
 	var call struct{ Arguments choiceSheet }
@@ -145,7 +149,7 @@ func approvedMethods(ctx context.Context, tx store.TxAccountScope, conversation 
 		return q, "", missing
 	}
 	q = call.Arguments
-	err = tx.QueryRow(ctx, "creative_agent_messages", "body", "id=(SELECT id FROM creative_agent_messages WHERE account_id=$1 AND conversation_id=$2 AND role='user' AND status='complete' AND ordinal>(SELECT ordinal FROM creative_agent_messages WHERE account_id=$1 AND id=(SELECT trigger_message_id FROM creative_agent_runs WHERE account_id=$1 AND id=$3)) AND body::text LIKE '%开始规划 · 逐镜制作方式%' ORDER BY ordinal DESC LIMIT 1)", conversation, source).Scan(&body)
+	err = tx.QueryRow(ctx, "creative_agent_messages", "body,ordinal", "id=(SELECT id FROM creative_agent_messages WHERE account_id=$1 AND conversation_id=$2 AND role='user' AND status='complete' AND ordinal>(SELECT ordinal FROM creative_agent_messages WHERE account_id=$1 AND id=(SELECT trigger_message_id FROM creative_agent_runs WHERE account_id=$1 AND id=$3)) AND body::text LIKE '%开始规划 · 逐镜制作方式%' ORDER BY ordinal DESC LIMIT 1)", conversation, source).Scan(&body, &ordinal)
 	var msg struct{ Blocks []struct{ Type, Text string } }
 	if err != nil || json.Unmarshal(body, &msg) != nil {
 		return q, "", missing
@@ -156,6 +160,8 @@ func approvedMethods(ctx context.Context, tx store.TxAccountScope, conversation 
 		}
 		if methods := methodsFromText(b.Text, source, q); len(methods) > 0 {
 			q.Rows = methods
+			_, q.researchMode = splitResearchChoice(strings.Split(strings.TrimSpace(b.Text), "\n"))
+			q.answerOrdinal = ordinal
 			return q, source, nil
 		}
 	}
