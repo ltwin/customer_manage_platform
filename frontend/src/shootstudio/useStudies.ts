@@ -4,7 +4,7 @@ import { read } from '../creative-canvas/editor/api.ts'
 import type { AgentBlock } from '../creative-canvas/editor/agentBlocks.ts'
 import type { Selection } from './choices.ts'
 import { pictures, type Sheet, type Reference } from './research.ts'
-import type { SocialPage } from './social.ts'
+import type { TopicGroup, Topic, SocialPage } from './social.ts'
 const path = '/' + version + '/reference-choice'
 export function useStudies(blocks: AgentBlock[], active: boolean) {
   const key = active
@@ -14,7 +14,9 @@ export function useStudies(blocks: AgentBlock[], active: boolean) {
     key: string
     items: Reference[]
     selections: Selection[]
-    channels: { platform: string; query: string }[]
+    channels: Topic[]
+    shots: TopicGroup[]
+    groups: TopicGroup[]
     pages: SocialPage[]
     failed: boolean
   }>()
@@ -26,7 +28,17 @@ export function useStudies(blocks: AgentBlock[], active: boolean) {
       key.split('|').map(async (q) => {
         const detail = await read<{ result: string }>(path + '?' + q, ctl.signal)
         const data = JSON.parse(detail.result) as
-          Sheet | Selection | SocialPage | { channels?: string[]; channel_platform?: string; presented: true }
+          | Sheet
+          | Selection
+          | SocialPage
+          | {
+              shots?: TopicGroup[]
+              groups?: TopicGroup[]
+              topics?: Topic[]
+              channels?: string[]
+              channel_platform?: string
+              presented: true
+            }
         if ('search_id' in data) {
           const params = new URLSearchParams(q)
           data.run = params.get('run') ?? ''
@@ -41,10 +53,18 @@ export function useStudies(blocks: AgentBlock[], active: boolean) {
           items: pictures(
             all.flatMap((r) => (r.status === 'fulfilled' && 'cells' in r.value ? [r.value] : [])),
           ),
+          shots: all.flatMap((r) =>
+            r.status === 'fulfilled' && 'presented' in r.value ? (r.value.shots ?? []) : [],
+          ),
+          groups: all.flatMap((r) =>
+            r.status === 'fulfilled' && 'presented' in r.value ? (r.value.groups ?? []) : [],
+          ),
           channels: all.flatMap((r) => {
             if (r.status !== 'fulfilled' || !('presented' in r.value)) return []
             const platform = r.value.channel_platform ?? 'xiaohongshu'
-            return (r.value.channels ?? []).map((query) => ({ platform, query }))
+            return r.value.topics?.length
+              ? r.value.topics
+              : (r.value.channels ?? []).map((query) => ({ platform, query }))
           }),
           pages: all.flatMap((r) => (r.status === 'fulfilled' && 'search_id' in r.value ? [r.value] : [])),
           selections: all.flatMap((r) =>
@@ -56,6 +76,8 @@ export function useStudies(blocks: AgentBlock[], active: boolean) {
     return () => ctl.abort()
   }, [key, reload])
   return {
+    shots: state?.key === key ? state.shots : [],
+    groups: state?.key === key ? state.groups : [],
     channels: state?.key === key ? state.channels : [],
     pages: state?.key === key ? state.pages : [],
     items: state?.key === key ? state.items : [],

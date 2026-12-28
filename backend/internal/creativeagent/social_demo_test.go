@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -206,6 +207,51 @@ func TestShootDemoSocialResearch(t *testing.T) {
 	if err := f.db.QueryRow("SELECT output->>'result' FROM creative_agent_steps WHERE run_id=$1 AND tool_key='present_search_results' AND account_id=$2", only, f.alice.AccountID()).Scan(&invite); err != nil || !strings.Contains(invite, "广角 人像") || !strings.Contains(invite, "近卫阿米娅·4 镜参考选图") {
 		t.Fatal("missing channel", err)
 	}
+	// Hand off an authenticated tool record. Browsing must stay completely
+	// outside the model's ledger, even when the user reopens another window.
+	native := &meteredStub{scope: f.alice.AccountID() + "/" + f.canvasID}
+	f.service.SetSocialSearch(socialsearch.Routes{socialsearch.Pinterest: native})
+	var head string
+	search := run(manual.ID, func(i int, last map[string]any) (string, string) {
+		if i == 1 {
+			return searchSocialTool, `{"platform":"pinterest","query":"gesture drawing"}`
+		}
+		head, _ = last["search_id"].(string)
+		return "", ""
+	})
+	var firstBlock string
+	if e := f.db.QueryRow("SELECT id FROM creative_agent_blocks WHERE run_id=$1 AND source_key=$2", search, "call:"+head).Scan(&firstBlock); e != nil {
+		t.Fatal(e)
+	}
+	check := func() []int {
+		return []int{f.count("creative_agent_messages", "conversation_id=$1", manual.ID), f.count("creative_agent_steps", "run_id=$1", search), f.count("creative_run_inputs", "run_id=$1", search)}
+	}
+	counts := check()
+	req := socialsearch.Request{Query: "gesture drawing", Platform: socialsearch.Pinterest}
+	ref := PickerRef{Query: req.Query, Platform: req.Platform, Search: head, Run: search, Block: firstBlock}
+	invalidRef := ref
+	invalidRef.Block = "invalid"
+	if _, e := f.service.PickerSearch(t.Context(), f.alice, f.canvasID, req, &invalidRef); e == nil {
+		t.Fatal("bad record")
+	}
+	for i := 2; i <= 3; i++ {
+		out, e := f.service.PickerSearch(t.Context(), f.alice, f.canvasID, req, &ref)
+		if e != nil {
+			t.Fatal(e)
+		}
+		next := out.(socialAnswer)
+		if next.Batch.Page != i {
+			t.Fatal("wrong native page")
+		}
+		ref = PickerRef{Query: req.Query, Platform: req.Platform, Search: next.Search, ID: next.Items[0].ID, Number: 1}
+		if _, e := f.service.PickerImage(t.Context(), f.alice, f.canvasID, ref); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if native.calls != 3 || !slices.Equal(counts, check()) {
+		t.Fatal("manual browsing added context", counts, check())
+	}
+
 }
 
 func TestShootDemoSocialClose(t *testing.T) {
@@ -253,6 +299,15 @@ func checkSocialChoice(t *testing.T, f *fixture, conv string, want bool) {
 }
 
 func TestShootDemoSocialOrder(t *testing.T) {
+	runSocialOrder(t)
+}
+func TestShootDemoSocialOrderV31(t *testing.T) {
+	oldIntent := intentStudio
+	intentStudio = true
+	defer func() { intentStudio = oldIntent }()
+	runSocialOrder(t)
+}
+func runSocialOrder(t *testing.T) {
 	useGenerationStudio(t)
 	oldInspiration := inspirationStudio
 	inspirationStudio = true
@@ -361,6 +416,12 @@ allowed-tools: offer_choices search_social present_search_results
 	run("只补低角度透视", "pin:low angle foreshortening pose")
 	if len(pins.calls) != 3 || pins.calls[1] != "idol dance pose reference/" || pins.calls[2] != "low angle foreshortening pose/" {
 		t.Fatal(pins.calls)
+	}
+	if intentStudio {
+		run(answer(manualChoice), "testPins", "channels")
+		if len(pins.calls) != 3 {
+			t.Fatal("manual query sent")
+		}
 	}
 	deny := run(answer(offlineChoice), "channels", searchSocialTool, "testPins")
 	if len(pins.calls) != 3 || len(stub.calls) != 1 || f.count("creative_agent_steps", "run_id=$1 AND tool_key='present_search_results' AND state='succeeded'", deny) != 0 {

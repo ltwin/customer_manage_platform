@@ -152,7 +152,7 @@ try {
   })
   assert.ok(point)
   await p.mouse.click(point.x, point.y, { button: 'right' })
-  await p.getByText('灵感搜索', { exact: true }).first().click()
+  await p.getByRole('menuitem', { name: '灵感搜索' }).click()
   await d.locator('article').first().waitFor()
   assert.equal(await d.locator('footer .in-strip button').count(), 2)
   assert.equal(searches.length, 7)

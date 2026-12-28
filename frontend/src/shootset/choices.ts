@@ -1,11 +1,13 @@
 import { compositionLabel, parseComposition, type Composition } from './optics.ts'
 
-export type ChoiceState = { values: string[]; shots: Composition[] }
+export type ChoiceState = { order?: { id: string; text: string }[]; values: string[]; shots: Composition[] }
 export type Question = {
+  mode?: 'free' | 'story'
   kind: string
   title: string
   options: string[]
-  rows: (Composition & { id: string; label: string; value?: string; suggest?: string })[]
+  rows: (Composition &
+    import('./intent.ts').Outline & { id: string; label: string; value?: string; suggest?: string })[]
   examples?: string[]
 }
 export const numberLabel = (i: number) => String(i + 1).padStart(2, '0')
@@ -31,6 +33,7 @@ export const researchLines = {
   xiaohongshu: '视觉调研 · 允许小红书公开搜图与看图，先交我选图',
   pinterest: '视觉调研 · 允许 Pinterest 公开搜图与看图，先交我选图',
   both: '视觉调研 · 允许小红书和 Pinterest 公开搜图与看图，先交我选图',
+  manual: '视觉调研 · 只列待搜词，我自己挑图',
   offline: '视觉调研 · 本次离线',
 }
 export function readChoices(text: string) {
@@ -41,7 +44,13 @@ export function readChoices(text: string) {
   if (!lines.length || lines.length > 8) return
   const state: ChoiceState = { values: [], shots: [] }
   for (const [i, line] of lines.entries()) {
-    const [index, value, ...tokens] = line.split(' · ')
+    const intent = line.match(/ 〔([^〔〕]+)〕(.+)$/)
+    if (intent) {
+      state.order ??= []
+      if (state.order.length !== i || state.order.some((x) => x.id === intent[1])) return
+      state.order.push({ id: intent[1], text: intent[2] })
+    } else if (state.order) return
+    const [index, value, ...tokens] = line.split(' 〔', 1)[0].split(' · ')
     const shot = parseComposition(tokens.join(' · '))
     if (index !== numberLabel(i) || !value || !shot) return
     state.values.push(value)

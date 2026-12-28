@@ -1,3 +1,4 @@
+import { intentStudio } from '../shootbinding/version.ts'
 import { useContext, useState, useEffect, useMemo, useRef } from 'react'
 import {
   ArrowLeft,
@@ -45,6 +46,7 @@ type Props = {
   request: CameraRequest
   preventReplace: { current: boolean }
   close: () => void
+  render?: (frame: Frame) => void
   collect: (frame: Frame) => void
 }
 type Tab = 'pose' | 'camera' | 'light'
@@ -247,7 +249,7 @@ function StudioBody({
   )
 }
 
-export function Camera({ host, request, close, collect, preventReplace }: Props) {
+export function Camera({ host, request, close, collect, render, preventReplace }: Props) {
   const [src, replace] = useState(request.source)
   const { doc, trial } = src
   const groups = useMemo(
@@ -334,6 +336,37 @@ export function Camera({ host, request, close, collect, preventReplace }: Props)
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   })
+  const lit = base.view.m.variant_kind === 'light' || base.lamps.length > 0
+  function continueWith(action: 'adjust' | 'light') {
+    if (!node || trial || changed || busy || host.agentState) return
+    const m = base.view.m
+    const target =
+      '「' +
+      m.name +
+      '」第 ' +
+      m.frame +
+      ' 帧 · v' +
+      doc.revision +
+      '（场景 ' +
+      doc.id +
+      '，分镜 ' +
+      m.id +
+      '，相机 ' +
+      m.camera_object_id +
+      '）。'
+    const prompt =
+      action === 'adjust'
+        ? '只给这镜另做一个动作备选，保留当前手改、机位、武器绑定、灯光和其他分镜。我的修改意见是'
+        : '这镜动作与机位通过。保留手改和道具绑定，先按现场器材讨论两种布光氛围，给我选。选定后只为该镜在同一场景做实时 GI 试灯，不生图。'
+    close()
+    host.setAgent(true)
+    ask(target + prompt, undefined, action === 'adjust' ? 'shoot-adjust' : 'shoot-lighting', {
+      documentID: doc.id,
+      title: m.name + ' · v' + doc.revision,
+      objectIDs: [base.view.camera.id],
+      names: [base.view.camera.name],
+    })
+  }
   function askLight() {
     if (!node || !base.view.m.camera_object_id) return
     host.setAgent(true)
@@ -391,7 +424,7 @@ export function Camera({ host, request, close, collect, preventReplace }: Props)
       save({})
       select(marker.id)
       pick(live.scene.timeline.markers.map((m) => m.id))
-      report('已保存到场景')
+      report(intentStudio ? '已保存' : '已保存到场景')
     } catch (e) {
       report((e as Error).message)
     } finally {
@@ -460,7 +493,8 @@ export function Camera({ host, request, close, collect, preventReplace }: Props)
         <strong>{trial ? '试摆 · ' + code(groups[group].indexOf(focus)) : '分镜预演'}</strong>
         <div className="pr-grow" />
         <span className="pc-state" role="status">
-          {message || (changed ? '未保存' : '')}
+          {message ||
+            (changed ? '未保存' : intentStudio && trial ? '每镜选一个动作，可手调，保存后可请助手修改' : '')}
         </span>
         {!trial && node && (
           <button
@@ -481,10 +515,47 @@ export function Camera({ host, request, close, collect, preventReplace }: Props)
         </button>
         {trial || changed ? (
           <button className="pr-key" disabled={busy} onClick={() => void write()}>
-            {busy ? '保存中…' : trial ? (groups.length > 1 ? '保存选中分镜' : '采用这一版') : '另存为备选'}
+            {busy
+              ? '保存中…'
+              : intentStudio && trial
+                ? '保存动作'
+                : trial
+                  ? groups.length > 1
+                    ? '保存选中分镜'
+                    : '采用这一版'
+                  : '另存为备选'}
           </button>
         ) : (
-          node && (
+          node &&
+          (intentStudio ? (
+            <>
+              <button disabled={!!host.agentState} onClick={() => continueWith('adjust')}>
+                让助手改动作
+              </button>
+              <button
+                className={lit ? '' : 'pr-key'}
+                onClick={() => continueWith('light')}
+                disabled={!!host.agentState}
+              >
+                {lit ? '再讨论布光' : '动作通过，讨论布光'}
+              </button>
+              {lit && render && (
+                <button
+                  className="pr-key"
+                  disabled={!!host.agentState}
+                  onClick={() => render({ node, doc, marker: base.view.m })}
+                >
+                  灯光通过，准备渲染
+                </button>
+              )}
+              <button
+                title="直接收录此版，不渲染"
+                onClick={() => collect({ node, doc, marker: base.view.m })}
+              >
+                收录
+              </button>
+            </>
+          ) : (
             <>
               <button onClick={askLight} disabled={!!host.agentState}>
                 请助手试灯
@@ -493,7 +564,7 @@ export function Camera({ host, request, close, collect, preventReplace }: Props)
                 收录到策划
               </button>
             </>
-          )
+          ))
         )}
       </header>
       {reference && <Overlay pic={reference} />}

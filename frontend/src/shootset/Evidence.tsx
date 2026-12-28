@@ -1,3 +1,4 @@
+import { intentStudio } from '../shootbinding/version.ts'
 import { RoomContext } from '../shootroom/host.ts'
 import { useThumbnails } from '../creative-canvas/editor/MediaView.tsx'
 import { useContext, useState } from 'react'
@@ -44,22 +45,25 @@ export function Evidence({ shot }: { shot: Row }) {
   if (!basis || !inspiration) return null
   const uses = basis === 'selected' ? sources : undefined
   return (
-    <details className="rs-evidence" onToggle={(e) => show(e.currentTarget.open)}>
-      <summary>
-        <span>
-          {shot.revision > 1
-            ? '原提案依据'
-            : shot.pick_revisions?.length
-              ? '画布参考 · ' + shot.pick_numbers?.map((n) => '图 ' + n).join('、')
-              : labels[basis]}
-        </span>
-        {!!uses?.length && (
-          <small>{[...new Set(uses.map((s) => purposeLabels[s.purpose]))].join(' · ')}</small>
-        )}
-      </summary>
-      <p>{inspiration}</p>
-      {open && shot.pick_revisions?.length ? <CanvasEvidence shot={shot} /> : null}
-      {open && uses && shot.selection_ids && <ShotPreviews ids={shot.selection_ids} sources={uses} />}
-    </details>
+    <>
+      {intentStudio && !!shot.pick_revisions?.length && <CanvasEvidence shot={shot} />}
+      <details className="rs-evidence" onToggle={(e) => show(e.currentTarget.open)}>
+        <summary>
+          <span>
+            {shot.revision > 1
+              ? '原提案依据'
+              : shot.pick_revisions?.length
+                ? '画布参考 · ' + shot.pick_numbers?.map((n) => '图 ' + n).join('、')
+                : labels[basis]}
+          </span>
+          {!!uses?.length && (
+            <small>{[...new Set(uses.map((s) => purposeLabels[s.purpose]))].join(' · ')}</small>
+          )}
+        </summary>
+        <p>{inspiration}</p>
+        {!intentStudio && open && shot.pick_revisions?.length ? <CanvasEvidence shot={shot} /> : null}
+        {open && uses && shot.selection_ids && <ShotPreviews ids={shot.selection_ids} sources={uses} />}
+      </details>
+    </>
   )
 }

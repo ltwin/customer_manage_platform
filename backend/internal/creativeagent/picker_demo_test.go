@@ -242,3 +242,102 @@ func TestShootDemoPinterestPermission(t *testing.T) {
 		}
 	}
 }
+
+type albumStub struct {
+	socialStub
+	albums int
+}
+
+func (f *albumStub) Album(_ context.Context, post string) (socialsearch.Page, error) {
+	f.albums++
+	return socialsearch.Page{Kind: "album", Cost: 10, Items: []socialsearch.Candidate{
+		{Image: socialsearch.Image{ID: "new", Post: post}, Original: "https://a.xhscdn.com/private-2.png!test?secret"},
+		{Image: socialsearch.Image{ID: "other", Post: post}, Original: "https://a.xhscdn.com/another.png"},
+	}}, nil
+}
+func TestShootDemoPickerAlbum(t *testing.T) {
+	old := sheetDir
+	sheetDir = t.TempDir()
+	defer func() { sheetDir = old }()
+	f := setup(t)
+	stub := &albumStub{}
+	f.service.SetSocialSearch(socialsearch.Routes{socialsearch.XHS: stub})
+	ctx := t.Context()
+	for _, query := range []string{"场照", "场照", "持剑"} {
+		q := socialsearch.Request{Platform: socialsearch.XHS, Query: query}
+		x, e := f.service.PickerSearch(ctx, f.alice, f.canvasID, q, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		ref := PickerRef{Platform: q.Platform, Search: x.(socialAnswer).Search, Query: q.Query, Number: 2, ID: "2"}
+		if _, e = f.service.PickerAlbum(ctx, f.bob, f.canvasID, ref); e == nil {
+			t.Fatal("other account")
+		}
+		a, e := f.service.PickerAlbum(ctx, f.alice, f.canvasID, ref)
+		if e != nil {
+			t.Fatal(e)
+		}
+		p := a.(socialAnswer)
+		if p.Kind != "album" || len(p.Items) != 2 || p.Items[0].ID != "2" || stub.albums != 1 || p.Cursor != "" {
+			t.Fatal(p, stub.albums)
+		}
+		raw, _ := json.Marshal(p)
+		if strings.Contains(string(raw), "secret") {
+			t.Fatal("url leak")
+		}
+		ref.Search = p.Search
+		ref.ID = "other"
+		if v, e := f.service.PickerImage(ctx, f.alice, f.canvasID, ref); e != nil || v.ID != "other" {
+			t.Fatal("lost album position", e)
+		}
+		if _, e = f.service.PickerAlbum(ctx, f.alice, f.canvasID, ref); e == nil {
+			t.Fatal("nested album")
+		}
+	}
+}
+
+func TestShootDemoPickerScopes(t *testing.T) {
+	const header = "我选择了以下搜索结果\n参考范围\n"
+	const good = "图片 1 · 仅第 01、03 镜 · 重心\n图片 2 · 整组通用 · 光线"
+	scoped, err := readPickerScopes(header+good, 2, 4)
+	if err != nil || len(scoped) != 2 {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		i       int
+		basis   string
+		numbers []int
+		ok      bool
+	}{
+		{1, "provided", []int{2, 1}, true}, {2, "no_match", nil, true}, {3, "provided", []int{1}, true},
+		{2, "provided", []int{1}, false}, {3, "provided", []int{2}, false}, {1, "no_match", nil, false}, {4, "provided", nil, false}, {4, "provided", []int{3}, false},
+	} {
+		if (scoped.check(c.i, directionShot{shotResearch: shotResearch{Basis: c.basis, PickNumbers: c.numbers}}) == nil) != c.ok {
+			t.Fatal(c)
+		}
+	}
+	for _, bad := range []string{"", strings.Replace(good, "03", "01", 1), strings.Replace(good, "03", "05", 1), strings.Replace(good, "图片 2", "图片 1", 1)} {
+		if _, e := readPickerScopes(header+bad, 2, 4); e == nil {
+			t.Fatal("bad scopes", bad)
+		}
+	}
+	if v, e := readPickerScopes("我选择了以下搜索结果\n图片 1 · old", 1, 2); v != nil || e != nil {
+		t.Fatal("legacy")
+	}
+}
+
+func TestShootDemoPickerRehearsal(t *testing.T) {
+	old := intentStudio
+	intentStudio = true
+	defer func() { intentStudio = old }()
+	msg := "确认分镜方向，现在请执行白模试摆并给我看候选图 · 跳过审片\n展馆\n01｜独立｜起势｜战斗｜全身｜21:9｜屈膝｜28mm · 低机位｜CG 全合成 · 图 1、2\n02｜独立｜回看｜温和｜半身｜2:3｜侧面回头｜｜实拍"
+	d, ok := parseDirection(msg)
+	if !ok || len(d.Shots) != 2 || d.Shots[0].Method != "CG 全合成" || len(d.Shots[0].PickNumbers) != 2 || len(d.Shots[1].PickNumbers) != 0 {
+		t.Fatal(d)
+	}
+	for _, bad := range []string{"0", "1、1", "9", ""} {
+		if _, ok = parseDirection(strings.Replace(msg, "1、2", bad, 1)); ok {
+			t.Fatal("bad number", bad)
+		}
+	}
+}

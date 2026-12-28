@@ -21,8 +21,8 @@ import { useThumbnails } from '../creative-canvas/editor/MediaView.tsx'
 import { RoomContext } from '../shootroom/host.ts'
 import { completed } from '../shootroom/takes.ts'
 import { useStudies } from '../shootstudio/useStudies.ts'
-import type { SocialPage } from '../shootstudio/social.ts'
-import { keep, saved, researchLines } from '../shootset/choices.ts'
+import type { Topic, TopicGroup, SocialPage } from '../shootstudio/social.ts'
+import { keep, saved, researchLines, readChoices } from '../shootset/choices.ts'
 import {
   chosen,
   collect,
@@ -48,7 +48,9 @@ const api = '/v28/social/'
 const skip = '本次跳过视觉调研，使用现有资料继续规划'
 const empty: Photo[] = []
 export type Input = {
-  channels?: { platform: string; query: string }[]
+  channels?: Topic[]
+  plan?: TopicGroup[]
+  shots?: TopicGroup[]
   canvas: string
   close: () => void
   record?: string
@@ -92,7 +94,7 @@ export function PickerTurn(p: ResultProps) {
   const social = completed(p.blocks, ['search_social'])
   const invites = inspirationStudio ? completed(p.blocks, ['present_search_results']) : []
   const rows = [...social, ...invites, ...completed(p.blocks, ['preview_web_images', 'select_references'])]
-  const { channels, pages, items, selections, failed, retry } = useStudies(
+  const { groups, shots, channels, pages, items, selections, failed, retry } = useStudies(
     rows,
     !p.running && !!(social.length || invites.length),
   )
@@ -137,6 +139,10 @@ export function PickerTurn(p: ResultProps) {
       !(active && requested && p.canvas.nodes.some((n) => n.metadata.type_key === 'core.character')))
   )
     return null
+  const order = readChoices(p.request?.find((b) => b.type === 'text')?.text ?? '')?.order
+  const confirmed = shots.length
+    ? shots
+    : order?.map(({ id }, i) => ({ id, label: groups.find((g) => g.id === id)?.label ?? String(i + 1) }))
   const initial = collect(pages, items, selections)
   const n = initial.filter((x) => x.use).length
   return (
@@ -183,6 +189,8 @@ export function PickerTurn(p: ResultProps) {
         <Picker
           key={record}
           channels={channels}
+          plan={groups}
+          shots={standalone ? undefined : confirmed}
           canvas={p.canvas.id}
           initial={initial}
           pages={pages}

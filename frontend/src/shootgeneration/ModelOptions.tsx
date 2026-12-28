@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Box, ChevronDown, SlidersHorizontal } from 'lucide-react'
 import {
   activeGenerationMode,
@@ -19,6 +19,7 @@ type Props = {
   change: (p: Prompt) => void
   locked: boolean
   fixedAspect?: string
+  revealPrompt?: boolean
 }
 function Field({
   field,
@@ -65,7 +66,11 @@ function Field({
     </label>
   )
 }
-export function ModelOptions({ prompt, models, model, change, locked, fixedAspect }: Props) {
+export function ModelOptions({ prompt, models, model, change, locked, fixedAspect, revealPrompt }: Props) {
+  const more = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    if (revealPrompt && more.current) more.current.open = true
+  }, [revealPrompt])
   const [notice, note] = useState('')
   const active = visibleParameters(model?.parameters ?? [], prompt.parameters)
   const mode = activeGenerationMode(model?.parameters ?? [], prompt.parameters)
@@ -148,7 +153,7 @@ export function ModelOptions({ prompt, models, model, change, locked, fixedAspec
           {notice}
         </p>
       )}
-      <details className="sg-more">
+      <details className="sg-more" ref={more}>
         <summary>
           <SlidersHorizontal size={14} />
           提示词与更多参数

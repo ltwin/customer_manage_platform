@@ -11,6 +11,41 @@ import (
 
 const notesEndpoint = "https://mcp.socialdatax.com/socialdatax/api/v1/xhs/note/search"
 
+const albumEndpoint = "https://mcp.socialdatax.com/socialdatax/api/v1/xhs/note/detail"
+
+func (s *DataX) Album(ctx context.Context, post string) (Page, error) {
+	if !postPattern.MatchString(post) {
+		return Page{}, ErrQuery
+	}
+	return s.fetch(ctx, albumEndpoint, map[string]string{"note_id": post}, func(data []byte) (Page, error) {
+		var detail struct {
+			noteResult
+			Code    json.RawMessage `json:"code"`
+			Content string          `json:"content"`
+			Points  struct {
+				Cost int `json:"cost"`
+			} `json:"points"`
+		}
+		if json.Unmarshal(data, &detail) != nil {
+			return Page{}, ErrRemote
+		}
+		if len(detail.Code) > 0 {
+			return Page{}, dataXFailure(detail.Code)
+		}
+		if detail.Note != post || detail.Category != "image" || len(detail.Group) == 0 || len(detail.Group) > MaxPage {
+			return Page{}, ErrRemote
+		}
+		detail.Summary = detail.Content
+		page := Page{Kind: "album", Provider: "socialdatax", Cost: detail.Points.Cost}
+		page.addNote(detail.noteResult)
+		page.Items = Unique(page.Items)
+		if len(page.Items) == 0 {
+			return Page{}, ErrRemote
+		}
+		return page, nil
+	})
+}
+
 type NoteProvider interface {
 	Notes(ctx context.Context, query, sort, token string) (Page, error)
 }
@@ -67,37 +102,41 @@ func parseNotes(data []byte) (Page, error) {
 	}
 	page := Page{Provider: "socialdatax", Cost: response.Points.Cost, Next: response.Next}
 	for _, note := range response.Items {
-		if note.Ad || !postPattern.MatchString(note.Note) || (note.Category != "" && note.Category != "image") {
-			continue
-		}
-		if len(note.Group) == 0 && note.Cover != "" {
-			note.Group = []noteImage{{URL: note.Cover}}
-		}
-		first := true
-		for _, pic := range note.Group {
-			u, err := url.Parse(pic.URL)
-			if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || !strings.HasSuffix(u.Hostname(), ".xhscdn.com") || len(pic.URL) > 2048 {
-				continue
-			}
-			// CDN variants have expiring paths, transform suffixes and signed queries.
-			key, _, _ := strings.Cut(u.Path, "!")
-			if i := strings.LastIndex(key, "/"); i >= 0 {
-				key = key[i+1:]
-			}
-			if key == "" {
-				continue
-			}
-			img := Image{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(key)))[:24], Post: note.Note, Title: short(note.Title, 60), Author: short(note.Writer.Name, 24), Likes: note.Likes, Favorites: note.Collects, Width: pic.Width, Height: pic.Height, Published: note.Published}
-			if first {
-				img.Summary = short(note.Summary, 240)
-				first = false
-			}
-			// Private source links never enter a tool result or a canvas revision.
-			preview := PublicPreview(pic.URL, 960)
-			page.Items = append(page.Items, Candidate{Image: img, Preview: preview, Original: pic.URL, Page: "https://www.xiaohongshu.com/explore/" + note.Note, Source: publicLink(note.Source, "/explore/"+note.Note), Profile: publicLink(note.Writer.Profile, "/user/profile/")})
-		}
+		page.addNote(note)
 	}
 	return page, nil
+}
+
+func (page *Page) addNote(note noteResult) {
+	if note.Ad || !postPattern.MatchString(note.Note) || (note.Category != "" && note.Category != "image") {
+		return
+	}
+	if len(note.Group) == 0 && note.Cover != "" {
+		note.Group = []noteImage{{URL: note.Cover}}
+	}
+	first := true
+	for _, pic := range note.Group {
+		u, err := url.Parse(pic.URL)
+		if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || !strings.HasSuffix(u.Hostname(), ".xhscdn.com") || len(pic.URL) > 2048 {
+			continue
+		}
+		// CDN variants have expiring paths, transform suffixes and signed queries.
+		key, _, _ := strings.Cut(u.Path, "!")
+		if i := strings.LastIndex(key, "/"); i >= 0 {
+			key = key[i+1:]
+		}
+		if key == "" {
+			continue
+		}
+		img := Image{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(key)))[:24], Post: note.Note, Title: short(note.Title, 60), Author: short(note.Writer.Name, 24), Likes: note.Likes, Favorites: note.Collects, Width: pic.Width, Height: pic.Height, Published: note.Published}
+		if first {
+			img.Summary = short(note.Summary, 240)
+			first = false
+		}
+		// Private source links never enter a tool result or a canvas revision.
+		preview := PublicPreview(pic.URL, 960)
+		page.Items = append(page.Items, Candidate{Image: img, Preview: preview, Original: pic.URL, Page: "https://www.xiaohongshu.com/explore/" + note.Note, Source: publicLink(note.Source, "/explore/"+note.Note), Profile: publicLink(note.Writer.Profile, "/user/profile/")})
+	}
 }
 
 func PublicPreview(raw string, side int) string {

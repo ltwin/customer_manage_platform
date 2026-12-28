@@ -19,6 +19,7 @@ export type Row = ShotDirection & {
   recommended?: string
   borrow?: string
   stale?: boolean
+  reviewPrompt?: boolean
 }
 export type Job = {
   id: string
@@ -61,20 +62,30 @@ export function fromProposal(d: DirectionBrief): SetDraft {
     })),
   }
 }
-export function changeRow(g: SetDraft, id: string, patch: Partial<ShotDirection>): SetDraft {
+export function changeRow(
+  g: SetDraft,
+  id: string,
+  patch: Partial<ShotDirection>,
+  storyboard = false,
+): SetDraft {
   return {
     ...g,
     rows: g.rows.map((r) => {
       if (r.id !== id) return r
       const next = { ...r, ...patch }
       if (JSON.stringify(next) === JSON.stringify(r)) return r
+      // A different view can expose the other side of every subject and prop.
+      // Neither part of a previous MJ description is safe to silently reuse.
+      const keys = Object.keys(patch)
+      const invalidated = storyboard
+        ? keys.some((k) => !['title', 'story'].includes(k))
+        : keys.some((k) => !['aspect', 'viewpoint', 'focal_mm', 'tilt'].includes(k))
       return {
         ...next,
         revision: r.revision + 1,
         stale: r.stale || r.method !== next.method,
-        prompt: Object.keys(patch).every((k) => ['aspect', 'viewpoint', 'focal_mm', 'tilt'].includes(k))
-          ? next.prompt
-          : undefined,
+        prompt: invalidated ? undefined : next.prompt,
+        ...(invalidated && storyboard ? { projection: undefined, reviewPrompt: true } : {}),
       }
     }),
   }

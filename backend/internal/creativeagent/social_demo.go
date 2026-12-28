@@ -110,10 +110,23 @@ func socialAdmission(ctx context.Context, tx store.TxAccountScope, h *runtimeHan
 func finishSocialTurn(ctx context.Context, h *runtimeHandler, m *schema.Message, name string) ([]llmgateway.Message, []string, error) {
 	if name == choicesTool && m.Role == schema.Tool && m.Extra["creative_history_group"] == nil {
 		var q choiceSheet
-		if json.Unmarshal([]byte(m.Content), &q) == nil && q.Kind == "production" && q.valid() {
+		if json.Unmarshal([]byte(m.Content), &q) == nil && (q.Kind == "production" || intentStudio) && q.valid() {
+			reply := "逐镜选择卡已展示。只用一句话提示摄影师核对后点开始规划，不复述内容，不调用工具或继续设计。"
+			note := fmt.Sprintf("卡片包含 %d 镜，尚未确认。", len(q.Rows))
+			if intentStudio {
+				switch {
+				case q.Kind == "choice":
+					note = "请提示我选择「" + q.Title + "」，不要把选项数量当作镜数。"
+				case q.Mode == "story":
+					note = "请提示我可以直接修改脚本并采用。"
+				default:
+					note = "请提示我核对各镜并选择调研范围。"
+				}
+				reply = "选择卡已展示。只说一句简短引导，不复述内容，不调用工具。剧情脚本先由摄影师编辑采用，普通选项等摄影师回答。"
+			}
 			return []llmgateway.Message{
-				{Role: llmgateway.RoleSystem, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: "逐镜选择卡已展示。只用一句话提示摄影师核对后点开始规划，不复述内容，不调用工具或继续设计。"}}},
-				{Role: llmgateway.RoleUser, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: fmt.Sprintf("卡片包含 %d 镜，尚未确认。", len(q.Rows))}}},
+				{Role: llmgateway.RoleSystem, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: reply}}},
+				{Role: llmgateway.RoleUser, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: note}}},
 			}, nil, nil
 		}
 	}
@@ -219,7 +232,17 @@ func (t *socialTool) InvokableRun(ctx context.Context, raw string, _ ...tool.Opt
 	if err != nil || h.service.social[a.Platform] == nil || a.Type != "image" {
 		return "", refuseTool("请使用可用平台和简短的公开关键词，不含地址或私人资料。")
 	}
+	owner := h.held.ConversationID
+	metered := h.service.social.Paging()[a.Platform] == "metered"
+	if metered && a.Cursor != "" {
+		return "", refuseTool("首批供助手取样，后续页由创作者在灵感搜索中打开。")
+	}
 	if err = h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		if metered {
+			if e := tx.QueryRow(ctx, "creative_agent_conversations", "canvas_id", "id=$2", h.held.ConversationID).Scan(&owner); e != nil {
+				return e
+			}
+		}
 		ok, e := allowProof(ctx, tx, h)
 		if e != nil {
 			return e
@@ -245,6 +268,28 @@ func (t *socialTool) InvokableRun(ctx context.Context, raw string, _ ...tool.Opt
 	if prior != "" {
 		return replayResult(prior)
 	}
+	if intentStudio && socialAfterChoice(h) {
+		err = h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+			sheet, _, e := approvedMethods(ctx, tx, h.held.ConversationID)
+			if e != nil {
+				return e
+			}
+			rows, e := tx.QueryPage(ctx, "creative_agent_steps", "id", `tool_key=$2 AND run_id<>$3 AND run_id IN
+  (SELECT r.id FROM creative_agent_runs r JOIN creative_agent_messages m ON m.account_id=r.account_id AND m.id=r.trigger_message_id
+   WHERE r.account_id=$1 AND r.conversation_id=$4 AND m.ordinal>=$5)`, []store.OrderBy{{Column: "id"}}, 3, 0, searchSocialTool, h.held.RunID, h.held.ConversationID, sheet.answerOrdinal)
+			if e != nil {
+				return e
+			}
+			defer rows.Close()
+			for rows.Next() {
+				count++
+			}
+			return rows.Err()
+		})
+		if err != nil {
+			return "", err
+		}
+	}
 	if count >= searchesPerRun || (inspirationStudio && count >= 3) {
 		return "", refuseTool("本轮社媒搜索已达上限，请复用已见参考。")
 	}
@@ -268,7 +313,11 @@ func (t *socialTool) InvokableRun(ctx context.Context, raw string, _ ...tool.Opt
 	limited, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	start := time.Now()
-	p, err := h.service.social.SearchWith(limited, a, token, socialsearch.Operation{Scope: account + "/" + h.held.ConversationID, ID: "agent/" + h.held.RunID + "/" + a.Query, Limit: 20, Budget: 42000})
+	budget := 42000
+	if metered {
+		budget = socialsearch.PageReserve
+	}
+	p, err := h.service.social.SearchWith(limited, a, token, socialsearch.Operation{Scope: account + "/" + owner, ID: "agent/" + h.held.RunID + "/" + a.Query, Limit: 20, Budget: budget})
 	attrs := []slog.Attr{slog.String("step_id", step), slog.String("platform", a.Platform), slog.String("provider", p.Provider), slog.Int("points", p.Cost), slog.Int("hits", len(p.Items)), slog.Int64("duration_ms", time.Since(start).Milliseconds()), slog.Bool("success", err == nil)}
 	h.service.logger.LogAttrs(ctx, slog.LevelInfo, "social search", attrs...)
 	if err != nil {

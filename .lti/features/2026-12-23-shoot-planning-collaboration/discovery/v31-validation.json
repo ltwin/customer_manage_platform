@@ -1,0 +1,193 @@
+{
+  "note": "仅测试匿名计数，elapsed_ms 为本地提交到拿到结构化结果，非首图出现时间。每个正常页人工检查前 7 张，低角度仅计可看出仰视关系者，近似与动作价值另判断。",
+  "pages": {
+    "angle-1": {
+      "received": 18,
+      "available": 18,
+      "new": 18,
+      "actor_ms": 3997,
+      "elapsed_ms": 7674,
+      "micro_usd": 36050,
+      "board": 16,
+      "preview_checked": 7,
+      "bookmark_length": 2064,
+      "offset": 0,
+      "low_angle_sample": 5
+    },
+    "angle-2": {
+      "received": 25,
+      "available": 25,
+      "new": 25,
+      "actor_ms": 2974,
+      "elapsed_ms": 5762,
+      "micro_usd": 50050,
+      "board": 21,
+      "preview_checked": 7,
+      "bookmark_length": 2064,
+      "offset": 0,
+      "low_angle_sample": 5
+    },
+    "angle-3": {
+      "received": 25,
+      "available": 24,
+      "new": 24,
+      "actor_ms": 3190,
+      "elapsed_ms": 6653,
+      "micro_usd": 50050,
+      "board": 19,
+      "preview_checked": 7,
+      "bookmark_length": 2064,
+      "offset": 0,
+      "low_angle_sample": 3
+    },
+    "angle-4": {
+      "received": 25,
+      "available": 25,
+      "new": 25,
+      "actor_ms": 2820,
+      "elapsed_ms": 5732,
+      "micro_usd": 50050,
+      "board": 20,
+      "preview_checked": 7,
+      "bookmark_length": 2064,
+      "offset": 0,
+      "low_angle_sample": 4
+    },
+    "angle-5": {
+      "received": 25,
+      "available": 25,
+      "new": 25,
+      "actor_ms": 2053,
+      "elapsed_ms": 5187,
+      "micro_usd": 50050,
+      "board": 22,
+      "preview_checked": 7,
+      "bookmark_length": 2072,
+      "offset": 0,
+      "low_angle_sample": 5
+    },
+    "angle-6": {
+      "received": 23,
+      "available": 23,
+      "new": 23,
+      "actor_ms": 2997,
+      "elapsed_ms": 7083,
+      "micro_usd": 46050,
+      "board": 19,
+      "preview_checked": 7,
+      "bookmark_length": 2072,
+      "offset": 0,
+      "low_angle_sample": 4
+    },
+    "angle-7": {
+      "received": 24,
+      "available": 24,
+      "new": 24,
+      "actor_ms": 2911,
+      "elapsed_ms": 5697,
+      "micro_usd": 48050,
+      "board": 22,
+      "preview_checked": 7,
+      "bookmark_length": 2072,
+      "offset": 0,
+      "low_angle_sample": 6
+    },
+    "angle-8": {
+      "received": 25,
+      "available": 25,
+      "new": 25,
+      "actor_ms": 6011,
+      "elapsed_ms": 8957,
+      "micro_usd": 50050,
+      "board": 25,
+      "preview_checked": 7,
+      "bookmark_length": 2072,
+      "offset": 0,
+      "low_angle_sample": 5
+    },
+    "angle-9": {
+      "received": 25,
+      "available": 25,
+      "new": 25,
+      "actor_ms": 3365,
+      "elapsed_ms": 6124,
+      "micro_usd": 50050,
+      "board": 20,
+      "preview_checked": 7,
+      "bookmark_length": 2072,
+      "offset": 0,
+      "low_angle_sample": 3
+    },
+    "angle-10": {
+      "received": 25,
+      "available": 25,
+      "new": 25,
+      "actor_ms": 3118,
+      "elapsed_ms": 5744,
+      "micro_usd": 50050,
+      "board": 22,
+      "preview_checked": 7,
+      "bookmark_length": 2088,
+      "offset": 0,
+      "low_angle_sample": 5
+    },
+    "split-1": {
+      "received": 5,
+      "available": 5,
+      "new": 5,
+      "actor_ms": 2272,
+      "elapsed_ms": 5634,
+      "micro_usd": 10050,
+      "board": 3,
+      "preview_checked": 0,
+      "bookmark_length": 0,
+      "offset": 5
+    },
+    "split-2": {
+      "received": 13,
+      "available": 13,
+      "new": 13,
+      "actor_ms": 3211,
+      "elapsed_ms": 5971,
+      "micro_usd": 26050,
+      "board": 13,
+      "preview_checked": 0,
+      "bookmark_length": 2064,
+      "offset": 0
+    },
+    "sword-1": {
+      "received": 18,
+      "available": 18,
+      "new": 18,
+      "actor_ms": 6502,
+      "elapsed_ms": 10067,
+      "micro_usd": 36050,
+      "board": 16,
+      "preview_checked": 7,
+      "bookmark_length": 2064,
+      "offset": 0
+    },
+    "idol-1": {
+      "received": 18,
+      "available": 18,
+      "new": 18,
+      "actor_ms": 3179,
+      "elapsed_ms": 6761,
+      "micro_usd": 36050,
+      "board": 14,
+      "preview_checked": 7,
+      "bookmark_length": 2064,
+      "offset": 0
+    }
+  },
+  "control": {
+    "split_matches_first_in_order": true,
+    "same_first_18_overlap_sword_angle_idol": [
+      14,
+      8,
+      12
+    ],
+    "prior_79_in_239": 76,
+    "prior_79_in_first_79": 74
+  }
+}

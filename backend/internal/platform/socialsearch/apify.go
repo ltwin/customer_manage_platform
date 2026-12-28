@@ -37,6 +37,7 @@ func (*Silentflow) Paging() string { return "batch" }
 func (*Silentflow) Images(context.Context, string, string) (Page, error) { return Page{}, ErrCredits }
 
 type actorRun struct {
+	Store   string         `json:"defaultKeyValueStoreId"`
 	ID      string         `json:"id"`
 	Status  string         `json:"status"`
 	Dataset string         `json:"defaultDatasetId"`

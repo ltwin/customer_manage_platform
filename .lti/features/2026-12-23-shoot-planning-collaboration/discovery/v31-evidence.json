@@ -1,0 +1,158 @@
+{
+  "query": "low angle foreshortening pose",
+  "source": "Public Pinterest keyword search via Apify",
+  "tested": "2026-12-28",
+  "publicBuildSchemasScreened": 142,
+  "currency": "USD",
+  "budgetMicros": 150000,
+  "runs": [
+    {
+      "actor": "scrapercompany/pinterest-scraper",
+      "build": "1.0.4",
+      "test": "first",
+      "actorStatus": "SUCCEEDED",
+      "durationMs": 4419,
+      "costMicros": 3050,
+      "pages": [
+        20
+      ],
+      "errorStatuses": [],
+      "actualMaxCursorLength": 1000,
+      "receivedCursorLengths": [
+        2064
+      ]
+    },
+    {
+      "actor": "scrapercompany/pinterest-scraper",
+      "build": "1.0.4",
+      "test": "resume",
+      "actorStatus": "SUCCEEDED",
+      "durationMs": 2969,
+      "costMicros": 50,
+      "pages": [
+        0
+      ],
+      "errorStatuses": [
+        422
+      ],
+      "actualMaxCursorLength": 1000,
+      "receivedCursorLengths": []
+    },
+    {
+      "actor": "scrapercompany/pinterest-scraper",
+      "build": "1.0.4",
+      "test": "3-page control",
+      "actorStatus": "SUCCEEDED",
+      "durationMs": 3963,
+      "costMicros": 3050,
+      "pages": [
+        20,
+        0
+      ],
+      "errorStatuses": [
+        422
+      ],
+      "actualMaxCursorLength": 1000,
+      "receivedCursorLengths": [
+        2064
+      ]
+    },
+    {
+      "actor": "khadinakbar/pinterest-search-scraper",
+      "build": "1.1.4",
+      "test": "first",
+      "actorStatus": "SUCCEEDED",
+      "durationMs": 3737,
+      "costMicros": 2900,
+      "seen": 20,
+      "returned": 10,
+      "stopReason": "FREE_PLAN_CAP",
+      "hasCursor": false
+    },
+    {
+      "actor": "imbuedata/pinterest-search-scraper",
+      "build": "1.0.7",
+      "test": "first",
+      "actorStatus": "SUCCEEDED",
+      "durationMs": 3880,
+      "costMicros": 36050,
+      "returned": 18,
+      "receivedCursorLength": 2064,
+      "resumeOffset": 0,
+      "done": false,
+      "numericPinIDs": 0,
+      "boardPaths": 18
+    },
+    {
+      "actor": "imbuedata/pinterest-search-scraper",
+      "build": "1.0.7",
+      "test": "resume",
+      "actorStatus": "SUCCEEDED",
+      "durationMs": 3673,
+      "costMicros": 50050,
+      "returned": 25,
+      "receivedCursorLength": 2064,
+      "resumeOffset": 0,
+      "done": false,
+      "numericPinIDs": 0,
+      "boardPaths": 25
+    }
+  ],
+  "totalMicros": 95150,
+  "imbueData": {
+    "sentExactCursor": true,
+    "cursorAdvanced": true,
+    "uniqueImages": 43,
+    "uniqueSignatures": 43,
+    "uniqueIDs": 43,
+    "sameFirst20AsScraperCompany": true,
+    "notTested": [
+      "third page",
+      "budget-truncated resume",
+      "cursor lifetime",
+      "downloadability of media"
+    ],
+    "costMicros": 86100,
+    "durationMs": 7553,
+    "crossPageDuplicates": {
+      "originalURL": 0,
+      "signature": 0,
+      "id": 0
+    },
+    "originalURLAndPreviewWithDimensions": 43,
+    "opaqueIDs": 43,
+    "explicitAIModificationFlag": false,
+    "firstPageControlRanks": [
+      1,
+      18
+    ],
+    "secondPageControlRanks": [
+      19,
+      20
+    ],
+    "historicalSilentflow": [
+      {
+        "requested": 40,
+        "eligible": 40,
+        "firstPageMatches": 13,
+        "secondPageMatches": 9
+      },
+      {
+        "requested": 80,
+        "eligible": 79,
+        "firstPageMatches": 13,
+        "secondPageMatches": 17
+      }
+    ]
+  },
+  "stage": "independent_provider_test",
+  "baseline": "d8731314",
+  "runLimit": 8,
+  "methods": {
+    "scope": "Public Apify build input schemas and README, then three keyword-search Actors. No model calls or image generation.",
+    "cursor": "Passed original bookmark and retained the same keyword. No truncation. No raw bookmarks or run identifiers stored here.",
+    "unique": "Compared exact original URLs, image signatures and opaque IDs as three independent sets.",
+    "control": "Compared original filenames to the first 20 ScraperCompany results in order. The control stops at rank 20.",
+    "historicalOverlap": "Matched filename stems against the earlier silentflow sample for the same keyword. Collection times differ."
+  }
+}

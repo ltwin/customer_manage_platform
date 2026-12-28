@@ -1,4 +1,5 @@
-import { inspirationKey } from '../shootbinding/version.ts'
+import { Album, Tray } from './Album.tsx'
+import { intentStudio, inspirationKey } from '../shootbinding/version.ts'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -17,7 +18,15 @@ import {
 } from 'lucide-react'
 import { currentAccount } from '../creative-canvas/editor/api.ts'
 import type { Input } from '../shootsearch/Picker.tsx'
-import { chosen, maxPicks, shapes, type Draft, type Shape, type Photo } from '../shootsearch/picker.ts'
+import {
+  chosen,
+  targetLabel,
+  maxPicks,
+  shapes,
+  type Draft,
+  type Shape,
+  type Photo,
+} from '../shootsearch/picker.ts'
 import { saved, keep } from '../shootset/choices.ts'
 import { brand, ranks, type Rank } from './session.ts'
 import { useBrowser } from './useBrowser.ts'
@@ -29,10 +38,50 @@ import { openSource } from './source.ts'
 import './inspiration.css'
 const none: never[] = []
 export function Inspiration(props: Input) {
-  const { canvas, initial = none, record, pages = none, channels = none, locked = false, close } = props
+  const {
+    plan = none,
+    shots = none,
+    canvas,
+    initial = none,
+    record,
+    pages = none,
+    channels = none,
+    locked = false,
+    close,
+  } = props
   const scope = record ?? [inspirationKey, currentAccount(), canvas, 'manual'].join('.')
   const feed = useBrowser(scope, canvas, pages, initial, channels, locked)
   const { view, switchTo, rank, shape, choose, current } = feed
+  const [section, select] = useState(() => saved(scope + '.section', ''))
+  const topics = channels.filter((t) => !section || t.groups?.includes(section))
+  const hasPlan = !!plan.length
+  const scoped = intentStudio && shots.length > 0
+  const targets = scoped
+    ? shots.map((shot, i) => {
+        const n = String(i + 1).padStart(2, '0')
+        const label = (plan.find((t) => t.id === shot.id)?.label ?? shot.label).replace(
+          /^(?:第\s*)?\d+\s*镜?\s*[.·：:、-]?\s*/,
+          '',
+        )
+        return { ...shot, label: n + (label ? ' ' + label : ' 镜') }
+      })
+    : plan
+  const visibleTopics = hasPlan && section ? topics : feed.queries
+  const loaded = (q: string, site: string) => feed.all.some((p) => p.query === q && p.platform === site)
+  const focusedTopic = topics.find((t) => t.query === current && t.platform === feed.platform)
+  function changeGroup(id: string) {
+    select(id)
+    keep(scope + '.section', id)
+    type('')
+    if (!id) {
+      switchTo('explore')
+      return
+    }
+    const part = channels.filter((t) => t.groups?.includes(id))
+    const first = part.find((t) => loaded(t.query, t.platform)) ?? part[0]
+    if (first) feed.openTopic(first.query, first.platform)
+    else switchTo('picks')
+  }
   const rec = initial.filter((p) => p.use)
   const [draft, update] = useState<Draft>(() =>
     saved(scope, { ids: locked ? [] : rec.slice(0, maxPicks).map((p) => p.id), notes: {}, note: '' }),
@@ -59,19 +108,40 @@ export function Inspiration(props: Input) {
         : undefined) ??
     feed.pool.get(active)
   const related = feed.similar.groups.get(active)
+  const album = detail?.post && feed.albums.find((a) => a.items[0]?.post_id === detail.post)
+  const note = detail?.post && detail.page.platform === 'xiaohongshu'
+  const lookup =
+    note &&
+    !album &&
+    !locked &&
+    feed.configured.includes('xiaohongshu') &&
+    detail.page.kind !== 'note' &&
+    detail.page.kind !== 'album'
+  const [albumError, showError] = useState({ id: '', text: '' })
   const [err, alert] = useState('')
   const list =
     view === 'picks'
       ? selected
       : view === 'explore'
-        ? [...rec, ...initial.filter((x) => !x.use)]
+        ? [...rec, ...[...feed.pool.values()].filter((x) => !x.use)]
         : view === 'rec'
           ? rec
           : feed.cards
   const siblings = related ?? (detail ? (feed.groups.get(detail.post || detail.id) ?? [detail]) : [])
   const si = siblings.findIndex((x) => x.id === active)
+  const groupNavigation = !!(intentStudio && note && siblings.length > 1)
+  function preview(p: Photo) {
+    showOrigin(p.page.search_id)
+    focus(p.id)
+    alert('')
+  }
   const busy = !!place.busy || feed.loading || !feed.ready
   const advance = (by: number) => {
+    if (groupNavigation) {
+      preview(siblings[(si + by + siblings.length) % siblings.length])
+      return
+    }
+    showOrigin('')
     const index = list.findIndex((x) => x.id === active)
     const i = index >= 0 ? index : list.findIndex((x) => x.post && x.post === detail?.post)
     if (list.length) focus(list[(Math.max(0, i) + by + list.length) % list.length].id)
@@ -87,11 +157,24 @@ export function Inspiration(props: Input) {
   }
   function toggle(id: string) {
     if (locked || place.busy) return
-    if (draft.ids.includes(id)) change({ ids: draft.ids.filter((i) => i !== id) })
-    else if (draft.ids.length >= maxPicks) place.say('每批最多 8 张，请先取消一张。')
+    if (draft.ids.includes(id)) {
+      if (active && root.current?.querySelector('.in-remove:focus'))
+        root.current.querySelector<HTMLButtonElement>('.in-close')?.focus({ preventScroll: true })
+      change({ ids: draft.ids.filter((i) => i !== id) })
+    } else if (draft.ids.length >= maxPicks) place.say('每批最多 8 张，请先取消一张。')
     else {
-      const item = active === id ? detail : view === 'browse' ? feed.activePool.get(id) : feed.pool.get(id)
-      change({ ids: [...draft.ids, id], origins: { ...draft.origins, [id]: item?.page.search_id ?? '' } })
+      const item =
+        active === id
+          ? detail
+          : (siblings.find((p) => p.id === id) ??
+            (view === 'browse' ? feed.activePool.get(id) : feed.pool.get(id)))
+      const group = defaultGroup
+      const use = group ? [{ ...group, purpose: focusedTopic?.purpose ?? '', note: '' }] : []
+      change({
+        ids: [...draft.ids, id],
+        ...(scoped ? { uses: { ...draft.uses, [id]: draft.uses?.[id] ?? use } } : {}),
+        origins: { ...draft.origins, [id]: item?.page.search_id ?? '' },
+      })
     }
   }
   const source = (p: Photo, k: 'profile' | 'source') => {
@@ -105,30 +188,45 @@ export function Inspiration(props: Input) {
   const browse = view === 'browse'
   const { info, isBatch, available } = feed
   const [confirm, ask] = useState('')
-  const batchEnd = info && browse && !feed.problem && (
-    <div className="in-batch-end">
-      <span>{info.partial ? '本批提前结束，已保留可用结果' : '本批已看完'}</span>
-      {info.limit < 80 &&
-        !locked &&
-        feed.online &&
-        (confirm === info.id ? (
-          <>
-            <span>从头采集，可能与本批重复。另计最多 $0.162。</span>
-            <button onClick={() => ask('')}>取消</button>
-            <button
-              onClick={() => {
-                ask('')
-                void feed.expandBatch()
-              }}
-            >
-              确认采集 80 张
-            </button>
-          </>
-        ) : (
-          <button onClick={() => ask(info.id)}>扩大到 80 张…</button>
-        ))}
-    </div>
-  )
+  const reasons: Record<string, string> = {
+    done: '已到最后一页',
+    missing: '未返回续页位置，已暂停',
+    stalled: '搜索位置没有前进，已暂停',
+    duplicate: '本页没有新增可用图片，已暂停',
+    stopped: '采集提前停止，已保留可用图片',
+    plan: '当前套餐不支持继续翻页',
+    refused: '来源未能交付完整结果，已暂停',
+  }
+  const batchEnd = info?.page
+    ? browse &&
+      info.reason &&
+      !feed.problem && <div className="in-batch-end">{reasons[info.reason] ?? '续页已暂停'}</div>
+    : info &&
+      browse &&
+      !feed.problem && (
+        <div className="in-batch-end">
+          <span>{info.partial ? '本批提前结束，已保留可用结果' : '本批已看完'}</span>
+          {info.limit < 80 &&
+            !locked &&
+            feed.online &&
+            (confirm === info.id ? (
+              <>
+                <span>从头采集，可能与本批重复。另计最多 $0.162。</span>
+                <button onClick={() => ask('')}>取消</button>
+                <button
+                  onClick={() => {
+                    ask('')
+                    void feed.expandBatch()
+                  }}
+                >
+                  确认采集 80 张
+                </button>
+              </>
+            ) : (
+              <button onClick={() => ask(info.id)}>扩大到 80 张…</button>
+            ))}
+        </div>
+      )
   const more =
     feed.online && browse && feed.last?.next_cursor && !locked && !feed.problem ? feed.more : undefined
   function go(q: string, r?: Rank, site?: string) {
@@ -142,6 +240,61 @@ export function Inspiration(props: Input) {
     showOrigin('')
   }
   const itemSelected = draft.ids.includes(active)
+  const defaultGroup = scoped && browse && targets.find((t) => t.id === section)
+  const usage = (
+    draft.uses?.[active] ??
+    (!itemSelected && defaultGroup
+      ? [{ ...defaultGroup, purpose: focusedTopic?.purpose ?? '', note: '' }]
+      : [])
+  ).filter((u) => targets.some((t) => t.id === u.id))
+  function applyUse(id: string, note?: string) {
+    if (locked || place.busy) return
+    if (!itemSelected && draft.ids.length >= maxPicks) return place.say('每批最多 8 张，请先取消一张。')
+    const group = targets.find((g) => g.id === id)
+    if (!id && scoped) {
+      change({
+        uses: { ...draft.uses, [active]: [] },
+        ...(!itemSelected
+          ? {
+              ids: [...draft.ids, active],
+              origins: { ...draft.origins, [active]: detail?.page.search_id ?? '' },
+            }
+          : {}),
+      })
+      return
+    }
+    if (!group) return
+    const prev = usage.find((u) => u.id === id)
+    const next = prev
+      ? note === undefined
+        ? !itemSelected
+          ? usage
+          : usage.filter((u) => u.id !== id)
+        : usage.map((u) => (u.id === id ? { ...u, note } : u))
+      : [
+          ...usage,
+          {
+            ...group,
+            purpose:
+              channels.find(
+                (t) =>
+                  t.groups?.includes(id) &&
+                  t.query === detail?.page.query &&
+                  t.platform === detail?.page.platform,
+              )?.purpose ?? '',
+            note: '',
+          },
+        ]
+    change({
+      uses: { ...draft.uses, [active]: next },
+      ...(!itemSelected
+        ? {
+            ids: [...draft.ids, active],
+            origins: { ...draft.origins, [active]: detail?.page.search_id ?? '' },
+          }
+        : {}),
+    })
+  }
   const searchError = browse && !detail && !locked && feed.problem
   const retrySearch = searchError && (
     <div className="in-recovery" role="alert">
@@ -164,6 +317,7 @@ export function Inspiration(props: Input) {
     <dialog
       ref={root}
       className="in-window"
+      data-storyboard={intentStudio}
       aria-label="灵感搜索"
       onCancel={(e) => {
         e.preventDefault()
@@ -183,13 +337,13 @@ export function Inspiration(props: Input) {
           e.preventDefault()
           advance(e.key === 'ArrowLeft' ? -1 : 1)
         }
-        if (e.key === ' ') {
+        if (e.key === ' ' && !(e.target as HTMLElement).closest('.in-strip, .in-uses')) {
           e.preventDefault()
           if (!e.repeat) toggle(active)
         }
       }}
     >
-      <div className="in-content" data-view={view} inert={!!detail}>
+      <div className="in-content" data-plan={hasPlan} data-view={view} inert={!!detail}>
         <header>
           <h2>
             <Compass size={22} />
@@ -198,6 +352,10 @@ export function Inspiration(props: Input) {
           <form
             onSubmit={(e) => {
               e.preventDefault()
+              if (text && section) {
+                select('')
+                keep(scope + '.section', '')
+              }
               go(text || current)
             }}
           >
@@ -209,6 +367,8 @@ export function Inspiration(props: Input) {
                 value={feed.platform}
                 onChange={(e) => {
                   type('')
+                  select('')
+                  keep(scope + '.section', '')
                   feed.changePlatform(e.target.value)
                 }}
               >
@@ -240,40 +400,73 @@ export function Inspiration(props: Input) {
           >
             {!available
               ? '未启用在线搜索'
-              : isBatch
-                ? '新词 40 张 · ≤ $0.082'
-                : feed.pins
-                  ? 'SerpApi · 1 次 / 页'
-                  : '约 ¥0.10 / 页 · 已用 ' + feed.points + ' 积分'}
+              : feed.metered
+                ? '每页 ≤ $0.06'
+                : isBatch
+                  ? '新词 40 张 · ≤ $0.082'
+                  : feed.pins
+                    ? 'SerpApi · 1 次 / 页'
+                    : '约 ¥0.10 / 页 · 已用 ' + feed.points + ' 积分'}
           </span>
           <button aria-label="关闭灵感搜索" onClick={close} disabled={!!place.busy}>
             <X size={21} />
           </button>
         </header>
+        {hasPlan && (
+          <aside className="in-groups">
+            <span>{scoped ? '按分镜找参考' : '参考分组'}</span>
+            <button aria-pressed={!section && view === 'explore'} onClick={() => changeGroup('')}>
+              全部参考 <small>{feed.pool.size}</small>
+            </button>
+            <button aria-pressed={view === 'rec'} onClick={() => switchTo('rec')}>
+              助手推荐 <small>{rec.length}</small>
+            </button>
+            {(!locked || selected.length > 0) && (
+              <button aria-pressed={view === 'picks'} onClick={() => switchTo('picks')}>
+                已选 <small>{selected.length}</small>
+              </button>
+            )}
+            <hr />
+            {plan.map((g) => (
+              <button
+                key={g.id}
+                disabled={busy}
+                aria-pressed={section === g.id && browse}
+                onClick={() => changeGroup(g.id)}
+              >
+                <span>{g.label}</span>
+                <small>{channels.filter((t) => t.groups?.includes(g.id)).length}</small>
+              </button>
+            ))}
+            <small>
+              {channels.length} 个方向 · 已搜 {channels.filter((t) => loaded(t.query, t.platform)).length}
+            </small>
+          </aside>
+        )}
         {(!!feed.queries.length || !!rec.length) && (
           <nav>
-            {!!initial.length && (
+            {!hasPlan && !!initial.length && (
               <button aria-pressed={view === 'explore'} onClick={() => switchTo('explore')}>
                 全部候选 {initial.length}
               </button>
             )}
-            {!!rec.length && (
+            {!hasPlan && !!rec.length && (
               <button aria-pressed={view === 'rec'} onClick={() => switchTo('rec')}>
                 <Sparkles size={14} />
                 助手推荐 {rec.length}
               </button>
             )}
-            {feed.queries.map(({ query: q, platform: site }) => {
+            {visibleTopics.map(({ query: q, platform: site }) => {
               const loaded = feed.all.some((p) => p.platform === site && p.query === q)
               return (
                 <button
                   key={site + ':' + q}
                   disabled={busy || ((locked || !feed.configured.includes(site)) && !loaded)}
                   aria-pressed={browse && current === q && feed.platform === site}
-                  onClick={() => go(q, undefined, site)}
+                  onClick={() => go(q, hasPlan ? 'image' : undefined, site)}
                 >
                   {feed.platforms.length > 1 && <small>{brand(site)}</small>}
-                  {q}
+                  <span title={q}>{q}</span>
                   {!loaded && <small>待搜</small>}
                 </button>
               )
@@ -282,14 +475,21 @@ export function Inspiration(props: Input) {
         )}
         {view === 'explore' && (
           <div className="in-caption">
-            {rec.length ? '已将推荐放在前面 · ' : ''}切换关键词可单独浏览、排序和续页。
+            {rec.length ? '已将推荐放在前面 · ' : ''}
+            {locked ? '查看当时的搜索结果，最终用图见提案。' : '切换关键词可单独浏览、排序和续页。'}
           </div>
         )}
         {browse && current && (
           <div className="in-filters">
+            {focusedTopic?.purpose && <span className="in-purpose">{focusedTopic.purpose}</span>}
             {feed.pins ? (
               <span className="in-tally">
-                {info ? (
+                {info?.page ? (
+                  <>
+                    已加载 {feed.loadedCount} · 可见 {feed.cards.length} · ${(feed.cost / 1e6).toFixed(5)}{' '}
+                    {feed.unpaid > 0 && ' · 待结算 ≤ $' + (feed.unpaid / 1e6).toFixed(3)}
+                  </>
+                ) : info ? (
                   <>
                     已浏览 {info.seen} / {info.total} 张 ·{' '}
                     {feed.amount
@@ -315,7 +515,7 @@ export function Inspiration(props: Input) {
                 ))}
               </div>
             )}
-            {(!info || feed.feed.length !== info.seen) && (
+            {(!info || (!info.page && feed.feed.length !== info.seen)) && (
               <span>
                 {rank === 'image'
                   ? feed.feed.length + ' 张'
@@ -332,7 +532,7 @@ export function Inspiration(props: Input) {
                 {feed.expand ? '按笔记' : '展开组图'}
               </button>
             )}
-            {info && (
+            {info && !info.page && (
               <label title="仅隐藏本批中有平台标记的图，未标记也可能由 AI 生成。">
                 <input type="checkbox" checked={feed.hideAI} onChange={(e) => feed.hide(e.target.checked)} />
                 隐藏 AI 标记图
@@ -396,7 +596,9 @@ export function Inspiration(props: Input) {
                 <LoaderCircle className="in-spin" size={15} />
                 {feed.stopping
                   ? '正在停止，核对已采集结果'
-                  : '正在采集最多 ' + feed.job.limit + ' 张 · 关闭窗口仍会继续'}
+                  : feed.metered
+                    ? '正在获取一页 · 关闭窗口后可继续查看'
+                    : '正在采集最多 ' + feed.job.limit + ' 张 · 关闭窗口仍会继续'}
                 {!feed.stopping && <button onClick={() => void feed.cancelJob()}>停止采集</button>}
               </>
             ) : (
@@ -416,59 +618,77 @@ export function Inspiration(props: Input) {
           canvas={canvas}
           photos={list}
           collecting={!!feed.job}
-          batch={!!info}
+          metered={feed.metered}
+          batch={isBatch}
           loaded={feed.loaded}
           similar={browse ? feed.similar.groups : undefined}
           end={batchEnd}
-          locked={locked}
+          locked={locked || !!place.busy}
           auto={feed.auto}
-          more={more}
+          more={detail || place.busy ? undefined : more}
           busy={feed.loading || !feed.ready}
           groups={feed.groups}
           ids={draft.ids}
           toggle={toggle}
-          focus={focus}
+          focus={(id) => {
+            showOrigin('')
+            focus(id)
+          }}
           favorites={rank === 'collect_count_descending'}
           failed={place.failed}
           empty={
             <section className="in-empty">
               <Images size={35} />
-              {retrySearch || (
+              {browse && focusedTopic && !feed.last && !feed.problem ? (
                 <>
-                  <h3>
-                    {view === 'picks'
-                      ? '还没有选图'
-                      : current
-                        ? '暂无匹配的作品'
-                        : !available
-                          ? '本机未配置搜索来源'
-                          : '从一个关键词开始'}
-                  </h3>
-                  {view !== 'picks' && (
-                    <p>
-                      {!available
-                        ? '仍可查看已加载的参考图。'
-                        : current
-                          ? '试试其他画幅或换个关键词'
-                          : feed.pins
-                            ? '用简短英文词搜索动作或构图参考'
-                            : '搜索小红书图文，点开作品查看组图。'}
-                    </p>
-                  )}
-                  {view === 'picks' && <button onClick={() => change({ ids: [] })}>清除失效选择</button>}
-                  {!current && !locked && available && (
-                    <div>
-                      {(feed.pins
-                        ? ['dynamic pose', 'idol dance pose', 'low angle illustration']
-                        : ['漫展场照', '电影感人像', '光影构图', '建筑摄影']
-                      ).map((q) => (
-                        <button key={q} onClick={() => go(q)}>
-                          {q}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  <h3>{focusedTopic.purpose}</h3>
+                  <button
+                    className="in-primary"
+                    disabled={busy || locked || !available}
+                    onClick={() => go(current, 'image')}
+                  >
+                    搜索 {current}
+                  </button>
+                  <p>待搜 · 仅点击搜索后计费</p>
                 </>
+              ) : (
+                retrySearch || (
+                  <>
+                    <h3>
+                      {view === 'picks'
+                        ? '还没有选图'
+                        : current
+                          ? '暂无匹配的作品'
+                          : !available
+                            ? '本机未配置搜索来源'
+                            : '从一个关键词开始'}
+                    </h3>
+                    {view !== 'picks' && (
+                      <p>
+                        {!available
+                          ? '仍可查看已加载的参考图。'
+                          : current
+                            ? '试试其他画幅或换个关键词'
+                            : feed.pins
+                              ? '用简短英文词搜索动作或构图参考'
+                              : '搜索小红书图文，点开作品查看组图。'}
+                      </p>
+                    )}
+                    {view === 'picks' && <button onClick={() => change({ ids: [] })}>清除失效选择</button>}
+                    {!current && !locked && available && (
+                      <div>
+                        {(feed.pins
+                          ? ['dynamic pose', 'idol dance pose', 'low angle illustration']
+                          : ['漫展场照', '电影感人像', '光影构图', '建筑摄影']
+                        ).map((q) => (
+                          <button key={q} onClick={() => go(q)}>
+                            {q}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )
               )}
             </section>
           }
@@ -482,11 +702,11 @@ export function Inspiration(props: Input) {
               <ChevronLeft size={17} />
               返回
             </button>
-            <button aria-label="上一张" onClick={() => advance(-1)}>
+            <button aria-label={groupNavigation ? '本篇上一张' : '上一张'} onClick={() => advance(-1)}>
               <ChevronLeft />
             </button>
             <Media p={detail} canvas={canvas} large />
-            <button aria-label="下一张" onClick={() => advance(1)}>
+            <button aria-label={groupNavigation ? '本篇下一张' : '下一张'} onClick={() => advance(1)}>
               <ChevronRight />
             </button>
           </div>
@@ -503,10 +723,11 @@ export function Inspiration(props: Input) {
             <h3>{detail.title}</h3>
             {detail.page.batch && (
               <div className="in-facts">
-                {aiLabel(detail)} · 来源第 {metadata(detail)?.rank ?? detail.number} 张
+                {aiLabel(detail)} · {detail.page.batch.page ? '第 ' + detail.page.batch.page + ' 页 · ' : ''}
+                来源第 {metadata(detail)?.rank ?? detail.number} 张
               </div>
             )}
-            {options.length > 1 && (
+            {options.filter((o) => o.page.kind !== 'album').length > 1 && (
               <select
                 aria-label="查看其他来源"
                 value={detail.page.search_id}
@@ -515,54 +736,100 @@ export function Inspiration(props: Input) {
                 {options.map((x) => (
                   <option key={x.page.search_id} value={x.page.search_id}>
                     {brand(x.page.platform)} · {x.page.query} ·{' '}
-                    {x.page.batch ? x.page.batch.limit + ' 张批次 · ' + aiLabel(x) : x.number}
+                    {x.page.batch?.page
+                      ? '第 ' + x.page.batch.page + ' 页 · ' + x.number
+                      : x.page.batch
+                        ? x.page.batch.limit + ' 张批次 · ' + aiLabel(x)
+                        : x.number}
                   </option>
                 ))}
               </select>
             )}
-            <p>{detail.use || siblings.find((x) => x.summary)?.summary}</p>
-            <div className="in-facts">
-              {[
-                detail.likes != null ? detail.likes + ' 赞' : '',
-                detail.favorites != null ? detail.favorites + ' 收藏' : '',
-                detail.published ? new Date(detail.published * 1000).toLocaleDateString() : '',
-              ]
-                .filter(Boolean)
-                .join('　·　')}
-            </div>
-            {siblings.length > 1 && (
-              <>
-                <small>
-                  {related ? '近似图' : '组图'} {si + 1} / {siblings.length}
-                </small>
-                <div className="in-strip">
-                  {siblings.map((x, i) => (
-                    <button
-                      key={x.id}
-                      aria-pressed={x.id === active}
-                      aria-label={'组图 ' + (i + 1)}
-                      onClick={() => focus(x.id)}
-                    >
-                      <Media p={x} canvas={canvas} />
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-            {metadata(detail)?.missing_source ? (
-              <span className="in-facts">来源未提供链接</span>
+            {intentStudio && (note || siblings.length > 1) ? (
+              <Album
+                photos={siblings}
+                active={active}
+                ids={draft.ids}
+                canvas={canvas}
+                locked={locked}
+                busy={!!place.busy}
+                reading={!!feed.reading}
+                related={!!related}
+                fetch={
+                  lookup
+                    ? () => {
+                        showError({ id: '', text: '' })
+                        void feed
+                          .readAlbum(detail)
+                          .catch((e) =>
+                            showError({
+                              id: detail.post!,
+                              text: e instanceof Error ? e.message : '未能读取笔记',
+                            }),
+                          )
+                      }
+                    : undefined
+                }
+                focus={preview}
+                toggle={toggle}
+              />
             ) : (
-              <button onClick={() => source(detail, 'source')}>
-                {detail.page.items[detail.number - 1]?.board_only
-                  ? '查看来源画板'
-                  : detail.page.batch
-                    ? '查看 Pin'
-                    : '查看原帖'}{' '}
-                <ExternalLink size={14} />
-              </button>
+              siblings.length > 1 && (
+                <>
+                  <small>
+                    {related ? '近似图' : '组图'} {si + 1} / {siblings.length}
+                  </small>
+                  <div className="in-strip">
+                    {siblings.map((x, i) => (
+                      <button
+                        key={x.id}
+                        aria-pressed={x.id === active}
+                        aria-label={'组图 ' + (i + 1)}
+                        onClick={() => focus(x.id)}
+                      >
+                        <Media p={x} canvas={canvas} />
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )
             )}
+            {albumError.id && albumError.id === detail.post && <span role="alert">{albumError.text}</span>}
             {!locked && (
               <>
+                {(hasPlan || scoped) && (
+                  <div className="in-uses">
+                    <b>{scoped ? '参考范围 · 可多选' : '用于哪些分组'}</b>
+                    <div>
+                      {scoped && (
+                        <button aria-pressed={!usage.length} onClick={() => applyUse('')}>
+                          整组通用
+                        </button>
+                      )}
+                      {targets.map((g) => (
+                        <button
+                          key={g.id}
+                          aria-pressed={usage.some((u) => u.id === g.id)}
+                          onClick={() => applyUse(g.id)}
+                        >
+                          {g.label}
+                        </button>
+                      ))}
+                    </div>
+                    {usage.map((u) => (
+                      <label key={u.id}>
+                        {u.label}
+                        <input
+                          aria-label={u.label + ' 用途'}
+                          placeholder={u.purpose || '如肩髋角度'}
+                          maxLength={64}
+                          value={u.note}
+                          onChange={(e) => applyUse(u.id, e.target.value)}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
                 <textarea
                   rows={2}
                   aria-label="单图备注"
@@ -593,7 +860,12 @@ export function Inspiration(props: Input) {
                     ))}
                   </div>
                 )}
-                <button className="in-select" aria-pressed={itemSelected} onClick={() => toggle(active)}>
+                <button
+                  disabled={!!place.busy}
+                  className="in-select"
+                  aria-pressed={itemSelected}
+                  onClick={() => toggle(active)}
+                >
                   {itemSelected ? (
                     <>
                       <Check size={16} />
@@ -605,6 +877,28 @@ export function Inspiration(props: Input) {
                   <kbd>空格</kbd>
                 </button>
               </>
+            )}
+            <p>{detail.use || siblings.find((x) => x.summary)?.summary}</p>
+            <div className="in-facts">
+              {[
+                detail.likes != null ? detail.likes + ' 赞' : '',
+                detail.favorites != null ? detail.favorites + ' 收藏' : '',
+                detail.published ? new Date(detail.published * 1000).toLocaleDateString() : '',
+              ]
+                .filter(Boolean)
+                .join('　·　')}
+            </div>
+            {metadata(detail)?.missing_source ? (
+              <span className="in-facts">来源未提供链接</span>
+            ) : (
+              <button onClick={() => source(detail, 'source')}>
+                {detail.page.items[detail.number - 1]?.board_only
+                  ? '查看来源画板'
+                  : detail.page.batch
+                    ? '查看 Pin'
+                    : '查看原帖'}{' '}
+                <ExternalLink size={14} />
+              </button>
             )}
             {err && <p role="alert">{err}</p>}
           </aside>
@@ -632,21 +926,34 @@ export function Inspiration(props: Input) {
           >
             已选 {draft.ids.length} / 8
           </button>
-          <div className="in-strip">
-            {selected.map((p, i) => (
-              <button
-                key={p.id}
-                title={p.title}
-                aria-label={'已选图 ' + (i + 1)}
-                onClick={() => {
-                  showOrigin(p.page.search_id)
-                  focus(p.id)
-                }}
-              >
-                <Media p={p} canvas={canvas} />
-              </button>
-            ))}
-          </div>
+          {intentStudio ? (
+            <Tray
+              photos={selected}
+              ids={draft.ids}
+              canvas={canvas}
+              active={active}
+              focus={preview}
+              toggle={toggle}
+              busy={!!place.busy}
+              label={scoped ? (id) => targetLabel(draft.uses?.[id] ?? [], shots, true) : undefined}
+            />
+          ) : (
+            <div className="in-strip">
+              {selected.map((p, i) => (
+                <button
+                  key={p.id}
+                  title={p.title}
+                  aria-label={'已选图 ' + (i + 1)}
+                  onClick={() => {
+                    showOrigin(p.page.search_id)
+                    focus(p.id)
+                  }}
+                >
+                  <Media p={p} canvas={canvas} />
+                </button>
+              ))}
+            </div>
+          )}
           <input
             className="in-note"
             aria-label="整体备注"
@@ -676,7 +983,7 @@ export function Inspiration(props: Input) {
               </>
             ) : (
               <>
-                {place.notify ? '加入画布并发送' : '加入画布'}
+                {place.notify ? (scoped ? '发送并写分镜脚本' : '加入画布并发送') : '加入画布'}
                 <ArrowRight size={16} />
               </>
             )}

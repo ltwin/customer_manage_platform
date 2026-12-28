@@ -1,14 +1,15 @@
+import { intentStudio } from '../shootbinding/version.ts'
 import { useId, useState } from 'react'
 import { Check, ArrowRight, Image, Undo2, WandSparkles, ChevronDown, Aperture } from 'lucide-react'
 import { fillGaps, keep, saved, type Question, type ChoiceState } from './choices.ts'
-import { compositionLabel, validFocal, type Composition } from './optics.ts'
-import { LensFields } from './LensFields.tsx'
+import { compositionLabel, lensLabel, validFocal, type Composition } from './optics.ts'
+import { FrameFields, LensFields } from './LensFields.tsx'
 import './set.css'
 
 type Props = {
   question: Question
   storage: string
-  submit: (values: string[], shots: Composition[]) => void
+  submit: (values: string[], shots: Composition[], note?: string) => void
   beforeAction?: React.ReactNode
   manual?: boolean
   locked?: boolean
@@ -30,7 +31,9 @@ export function ChoiceCard({
   unit = '项',
 }: Props) {
   const id = useId()
+  const [note, writeNote] = useState(() => saved(storage + '.note', ''))
   const production = q.kind === 'production'
+  const settingsLabel = intentStudio ? lensLabel : compositionLabel
   const [state, set] = useState<ChoiceState>(() => {
     if (confirmed?.values.length === q.rows.length) return confirmed
     const draft = saved<string[] | ChoiceState>(storage, [])
@@ -55,7 +58,7 @@ export function ChoiceCard({
   const { values, shots } = state
   const [expanded, expand] = useState(-1)
   const [history, stack] = useState<ChoiceState[]>([])
-  const [show, toggle] = useState(false)
+  const [show, toggle] = useState(intentStudio && !production && !!q.examples)
   const [summary, fold] = useState(() => !!confirmed || saved(storage + '.sent', false))
   const [error, fail] = useState('')
   const remaining = values.filter((x) => !x).length
@@ -161,6 +164,13 @@ export function ChoiceCard({
           </div>
           {production && (
             <div className="rs-shot-spec">
+              {intentStudio && (
+                <FrameFields
+                  shot={shots[i]}
+                  change={(delta) => patch(i, { ...shots[i], ...delta })}
+                  auto={manual ? '待定' : '交给助手'}
+                />
+              )}
               <button
                 type="button"
                 aria-expanded={expanded === i}
@@ -169,12 +179,13 @@ export function ChoiceCard({
                 onClick={() => expand(expanded === i ? -1 : i)}
               >
                 <Aperture size={14} />
-                <span>{compositionLabel(shots[i]) || '镜头与构图'}</span>
-                {!compositionLabel(shots[i]) && <small>{manual ? '可选' : '交给 Agent'}</small>}
+                <span>{settingsLabel(shots[i]) || '镜头与构图'}</span>
+                {!settingsLabel(shots[i]) && <small>{manual ? '可选' : '交给 Agent'}</small>}
                 <ChevronDown size={14} />
               </button>
               <div hidden={expanded !== i} id={id + '-shot-' + i}>
                 <LensFields
+                  lensOnly={intentStudio}
                   shot={shots[i]}
                   change={(p) => patch(i, { ...shots[i], ...p })}
                   auto={manual ? '待定' : '自动'}
@@ -184,10 +195,12 @@ export function ChoiceCard({
                   <button
                     type="button"
                     className="rs-end"
-                    disabled={!compositionLabel(shots[i])}
-                    onClick={() => patch(i, {})}
+                    disabled={!settingsLabel(shots[i])}
+                    onClick={() =>
+                      patch(i, intentStudio ? { framing: shots[i].framing, aspect: shots[i].aspect } : {})
+                    }
                   >
-                    清空本镜参数
+                    {intentStudio ? '清空镜头' : '清空本镜参数'}
                   </button>
                 </div>
               </div>
@@ -195,6 +208,19 @@ export function ChoiceCard({
           )}
         </div>
       ))}
+      {intentStudio && !production && (
+        <input
+          className="rs-extra"
+          aria-label="补充说明"
+          placeholder="补充道具、条件或自定义要求（可选）"
+          value={note}
+          maxLength={180}
+          onChange={(e) => {
+            writeNote(e.target.value)
+            keep(storage + '.note', e.target.value)
+          }}
+        />
+      )}
       {beforeAction}
       <footer>
         {help ? (
@@ -223,7 +249,7 @@ export function ChoiceCard({
           className="rs-primary"
           onClick={() => {
             try {
-              submit(values, shots)
+              submit(values, shots, note.trim())
               keep(storage + '.sent', true)
               fold(true)
             } catch (e) {

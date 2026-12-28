@@ -40,7 +40,7 @@ var shotBases = []string{"selected", "provided", "offline", "no_match", "skip"}
 
 func addResearchFields(fields map[string]*schema.ParameterInfo) {
 	fields["basis"] = &schema.ParameterInfo{Type: schema.String, Required: true, Enum: shotBases, Desc: "有选图用 selected。已有本地参考 provided，无联网或看图授权 offline，检索后无合用图 no_match，明确跳过 skip。角色卡不能充当动作参考。"}
-	fields["inspiration"] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: "110 字内。看到的具体关系和这镜如何拍，落实到动作、光线与英文提示词。不写编号或网址。没有可见图时注明局限和替代拍法。"}
+	fields["inspiration"] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: "110 字内。由参考图反推支撑、肩髋、道具与构图，说明本镜如何重新设计，落实到动作、光线与英文提示词。不写编号或网址。没有可见图时注明局限和替代拍法。"}
 	fields["selection_ids"] = &schema.ParameterInfo{Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}, Desc: "selected 必填本对话 select_references 返回的 1–4 个 selection_id，可跨镜复用，禁止角色设定组。其余省略。"}
 }
 
@@ -172,6 +172,9 @@ func proposalAcknowledgement(brief directionBrief) (string, string) {
 		if len(s.PickRevisions) > 0 || len(s.Sources) > 0 {
 			used++
 		}
+	}
+	if intentStudio {
+		return "只说一句，请摄影师展开单镜修改脚本或点「确认脚本，准备 MJ 初稿」。不要另列分镜，不要让人再选图。", fmt.Sprintf("已给出 %d 镜脚本，其中 %d 镜关联参考。", len(brief.Shots), used)
 	}
 	const guide = "摄影师的分镜方向卡已展示，当前委托已完成。仅用一句中文提示可以在卡片上调整，不要要求补图、核查授权或继续操作。"
 	note := fmt.Sprintf("已提交 %d 镜。请提示我在卡片上调整方向。", len(brief.Shots))

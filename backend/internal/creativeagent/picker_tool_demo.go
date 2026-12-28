@@ -11,6 +11,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/socialsearch"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
 const presentResultsTool = "present_search_results"
@@ -33,8 +34,12 @@ func enablePickerTools() {
 				Presented bool `json:"presented"`
 			}
 			if json.Unmarshal([]byte(m.Content), &out) == nil && out.Presented {
+				note := "已展示选图窗口。只说一句请摄影师调整推荐后点击「加入画布并发送」。等待回执，不调用其他工具。"
+				if intentStudio && socialAfterChoice(h) {
+					note = "请摄影师在灵感搜索里选参考。可指定分镜，发送后再为他写分镜脚本。只说一句，不调用工具。"
+				}
 				return []llmgateway.Message{
-					{Role: llmgateway.RoleSystem, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: "已展示选图窗口。只说一句请摄影师调整推荐后点击「加入画布并发送」。等待回执，不调用其他工具。"}}},
+					{Role: llmgateway.RoleSystem, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: note}}},
 					{Role: llmgateway.RoleUser, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: "等我选图。"}}}}, nil, nil
 			}
 		}
@@ -42,6 +47,9 @@ func enablePickerTools() {
 	}
 }
 func (p *presentResults) Info(context.Context) (*schema.ToolInfo, error) {
+	if intentStudio {
+		return &schema.ToolInfo{Name: presentResultsTool, Desc: "展示灵感搜索。用 groups、topics 组织已有结果与待搜词，不自动检索。可零推荐。调用一次后等待创作者。", ParamsOneOf: topicParams(p.h.service.SocialPlatforms())}, nil
+	}
 	if inspirationStudio {
 		return &schema.ToolInfo{Name: presentResultsTool, Desc: "展示灵感搜索并交还选择。channels 是供人按需打开的公开短词，不会自动检索。可只开频道，不必推荐。推荐须先看图并 select_references。展示后停下。", ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{"title": {Type: schema.String, Desc: "可选的选图提示，最多 48 字，单行纯文本"}, "channel_platform": {Type: schema.String, Enum: p.h.service.SocialPlatforms(), Desc: "待搜词所属平台，不改变已搜结果"}, "channels": {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}, Desc: "可省略。只为缺口补一两个相关短词，点击时再检索"}})}, nil
 	}
@@ -49,6 +57,7 @@ func (p *presentResults) Info(context.Context) (*schema.ToolInfo, error) {
 }
 func (p *presentResults) InvokableRun(ctx context.Context, raw string, _ ...tool.Option) (string, error) {
 	var args struct {
+		searchPlan
 		Title    string   `json:"title"`
 		Channels []string `json:"channels"`
 		Platform string   `json:"channel_platform"`
@@ -76,6 +85,14 @@ func (p *presentResults) InvokableRun(ctx context.Context, raw string, _ ...tool
 		if len(args.Channels) > 0 && h.service.social[args.Platform] == nil {
 			return "", refuseTool("待搜词须指定已开放的平台。")
 		}
+		if len(args.Topics) > 0 || len(args.Groups) > 0 {
+			if !intentStudio || len(args.Channels) > 0 {
+				return "", refuseTool("分组请只用 groups 和 topics。")
+			}
+			if e := args.bind(ctx, h); e != nil {
+				return "", e
+			}
+		}
 		if len(args.Channels) > 6 {
 			return "", refuseTool("最多提供 6 个频道。")
 		}
@@ -87,7 +104,7 @@ func (p *presentResults) InvokableRun(ctx context.Context, raw string, _ ...tool
 			args.Channels[i] = q.Query
 		}
 		required = []string{searchSocialTool}
-		if len(args.Channels) > 0 {
+		if len(args.Channels) > 0 || len(args.Topics) > 0 {
 			required = nil
 		}
 	}
@@ -105,7 +122,23 @@ func (p *presentResults) InvokableRun(ctx context.Context, raw string, _ ...tool
 	} else if ok {
 		return "", refuseTool("已展示，等待创作者选择。")
 	}
-	return marshalToolResult(map[string]any{"presented": true, "title": args.Title, "channels": args.Channels, "channel_platform": args.Platform})
+	var shots []topicGroup
+	if intentStudio && socialAfterChoice(h) {
+		err := h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+			q, _, err := approvedMethods(ctx, tx, h.held.ConversationID)
+			if err != nil {
+				return err
+			}
+			for _, row := range q.Rows {
+				shots = append(shots, topicGroup{ID: row.ID, Label: row.Label})
+			}
+			return nil
+		})
+		if err != nil {
+			return "", err
+		}
+	}
+	return marshalToolResult(map[string]any{"presented": true, "shots": shots, "title": args.Title, "channels": args.Channels, "channel_platform": args.Platform, "groups": args.Groups, "topics": args.Topics})
 }
 
 func pickerAcknowledgement(messages []*schema.Message) bool {
@@ -119,7 +152,7 @@ func pickerAcknowledgement(messages []*schema.Message) bool {
 	switch messageToolName(last, toolNameMap(messages)) {
 	case choicesTool:
 		var q choiceSheet
-		return json.Unmarshal([]byte(last.Content), &q) == nil && q.Kind == "production" && q.valid()
+		return json.Unmarshal([]byte(last.Content), &q) == nil && (q.Kind == "production" || intentStudio) && q.valid()
 	case presentResultsTool:
 		var data struct{ Presented bool }
 		return json.Unmarshal([]byte(last.Content), &data) == nil && data.Presented

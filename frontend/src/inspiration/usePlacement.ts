@@ -8,7 +8,7 @@ import { locator, message, type Photo, type Draft } from '../shootsearch/picker.
 import type { Input } from '../shootsearch/Picker.tsx'
 const api = socialApi
 export function usePlacement(
-  { canvas, record, standalone, conversation, locked, close }: Input,
+  { canvas, record, standalone, conversation, locked, shots, close }: Input,
   selected: Photo[],
   draft: Draft,
   storage: string,
@@ -90,7 +90,7 @@ export function usePlacement(
         if (!same() || room.current?.host.agentState || nodes.some((n) => !n))
           throw Error('已加入画布，部分引用已变动，请核对后重试。')
         room.current?.follow(
-          message(selected, draft),
+          message(selected, draft, shots),
           record && !standalone ? 'shoot-set' : 'visual-research',
           true,
           nodes.filter((n) => !!n),

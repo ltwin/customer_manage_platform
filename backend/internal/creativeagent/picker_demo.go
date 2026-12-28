@@ -17,14 +17,16 @@ const (
 	onlineChoice  = "视觉调研 · 允许小红书公开搜图与看图，先交我选图"
 	mixedChoice   = "视觉调研 · 允许小红书和 Pinterest 公开搜图与看图，先交我选图"
 	pinChoice     = "视觉调研 · 允许 Pinterest 公开搜图与看图，先交我选图"
+	manualChoice  = "视觉调研 · 只列待搜词，我自己挑图"
 	offlineChoice = "视觉调研 · 本次离线"
 	skipResearch  = "本次跳过视觉调研，使用现有资料继续规划"
 )
 
-var inspirationStudio bool
+var inspirationStudio, intentStudio bool
 
 func EnableInspiration(fakeIP bool, version string) {
 	inspirationStudio = true
+	intentStudio = version == "v31"
 	extensionOmitRecall = func(h *runtimeHandler, messages []*schema.Message) bool {
 		return socialAfterChoice(h) && usedRecallWindow(messages)
 	}
@@ -42,7 +44,7 @@ func splitResearchChoice(lines []string) ([]string, string) {
 		return lines, ""
 	}
 	mode := lines[len(lines)-2]
-	if mode != onlineChoice && mode != offlineChoice && mode != mixedChoice && mode != pinChoice {
+	if mode != onlineChoice && mode != offlineChoice && mode != mixedChoice && mode != pinChoice && (!intentStudio || mode != manualChoice) {
 		return lines, ""
 	}
 	out := append([]string(nil), lines[:len(lines)-2]...)
@@ -71,22 +73,30 @@ func pickerAdmission(ctx context.Context, tx store.TxAccountScope, h *runtimeHan
 	// planning selection grants no additional web-provider permission.
 	if name == presentResultsTool && err == nil {
 		var invitation struct {
+			searchPlan
 			Channels []string `json:"channels"`
 			Platform string   `json:"channel_platform"`
 		}
-		if json.Unmarshal([]byte(args), &invitation) == nil && len(invitation.Channels) > 0 {
+		if json.Unmarshal([]byte(args), &invitation) == nil {
+			for _, t := range invitation.Topics {
+				if q.researchMode != manualChoice && !permitsSocial(q.researchMode, t.Platform) {
+					return refuseTool("请使用调研卡授权的平台。")
+				}
+			}
+		}
+		if len(invitation.Channels) > 0 {
 			if invitation.Platform == "" {
 				invitation.Platform = socialsearch.XHS
 				if h.service.social[invitation.Platform] == nil {
 					invitation.Platform = socialsearch.Pinterest
 				}
 			}
-			if !permitsSocial(q.researchMode, invitation.Platform) {
+			if q.researchMode != manualChoice && !permitsSocial(q.researchMode, invitation.Platform) {
 				return refuseTool("仅为本次获准的平台提供待搜词。")
 			}
 		}
 	}
-	if name != directionTool && name != searchSocialTool && name != presentResultsTool && (err != nil || q.researchMode != offlineChoice) {
+	if name != directionTool && name != searchSocialTool && name != presentResultsTool && (err != nil || (q.researchMode != offlineChoice && q.researchMode != manualChoice)) {
 		return nil
 	}
 	if err != nil {
@@ -95,11 +105,20 @@ func pickerAdmission(ctx context.Context, tx store.TxAccountScope, h *runtimeHan
 	if q.researchMode == "" {
 		return refuseTool("请重新发制作方式选择单，确认本次是否联网。")
 	}
+	if q.researchMode == manualChoice && name != presentResultsTool && name != directionTool {
+		return refuseTool("只给待搜方向，交由创作者自行点搜。")
+	}
 	if q.researchMode == offlineChoice {
 		if name != directionTool {
 			return refuseTool("本次已选择离线，不要联网。")
 		}
 		return nil
+	}
+	if intentStudio && name == searchSocialTool {
+		if stringArgument(args, "cursor") != "" {
+			return refuseTool("每词只取一页，摄影师可继续浏览。")
+		}
+
 	}
 	if name == searchSocialTool && !permitsSocial(q.researchMode, stringArgument(args, "platform")) {
 		return refuseTool("本次选择单未授权该平台，请使用已选择的平台。")
@@ -159,7 +178,9 @@ func guardPickerMessage(body []byte, name string) error {
 
 func bindPickerSources(ctx context.Context, tx store.TxAccountScope, conversation string, q choiceSheet, shots []directionShot) error {
 	var refs []string
-	if q.researchMode == onlineChoice || q.researchMode == mixedChoice || q.researchMode == pinChoice {
+	var receipt string
+	var scopes pickerScopes
+	if q.researchMode == onlineChoice || q.researchMode == mixedChoice || q.researchMode == pinChoice || q.researchMode == manualChoice {
 		body, err := pickerResponse(ctx, tx, conversation, q)
 		if err != nil {
 			return err
@@ -172,6 +193,9 @@ func bindPickerSources(ctx context.Context, tx store.TxAccountScope, conversatio
 			return err
 		}
 		for _, b := range m.Blocks {
+			if b.Type == "text" && strings.HasPrefix(strings.TrimSpace(b.Text), "我选择了以下搜索结果") {
+				receipt = strings.TrimSpace(b.Text)
+			}
 			if b.Type == "content_ref" {
 				ok, e := tx.Exists(ctx, "creative_nodes", "content_revision_id=$2 AND type_key='core.image' AND canvas_id=(SELECT canvas_id FROM creative_agent_conversations WHERE account_id=$1 AND id=$3)", b.RefID, conversation)
 				if e != nil {
@@ -183,13 +207,23 @@ func bindPickerSources(ctx context.Context, tx store.TxAccountScope, conversatio
 				refs = append(refs, b.RefID)
 			}
 		}
+		if intentStudio {
+			scopes, err = readPickerScopes(receipt, len(refs), len(shots))
+			if err != nil {
+				return err
+			}
+		}
 	}
 	for i := range shots {
 		s := &shots[i]
 		if len(s.PickRevisions) > 0 {
 			return refuseTool("勿填 pick_revisions，系统核对画布引用。")
 		}
-		if len(refs) > 0 && (len(s.PickNumbers) == 0 || s.Basis != "provided") {
+		if scopes != nil {
+			if err := scopes.check(i+1, *s); err != nil {
+				return err
+			}
+		} else if len(refs) > 0 && (len(s.PickNumbers) == 0 || s.Basis != "provided") {
 			return refuseTool("已选画布参考，每镜用 basis=provided、pick_numbers 填来信的图片序号，省略 selection_ids。")
 		}
 		seen := map[int]bool{}

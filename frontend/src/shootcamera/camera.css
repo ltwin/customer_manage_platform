@@ -261,6 +261,8 @@
   font-weight: 400;
   margin-left: auto;
 }
+.pc-choices footer small {font-weight:400;line-height:1.55;opacity:.8}
+.pc-choices footer .pc-use {flex-shrink:0;}
 .pc-choices footer {
   justify-content: flex-end;
 }

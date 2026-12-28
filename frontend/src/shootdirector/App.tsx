@@ -5,6 +5,7 @@ import {
   photographer,
   referenceStudio,
   reviewStudio,
+  intentStudio,
   pickerStudio,
   inspirationStudio,
   socialStudio,
@@ -521,15 +522,17 @@ function Panel(host: DocumentHost) {
       if (host.active && !tools?.PlanEditor) return
       if (photographer) {
         setAgent(true)
-        const example = pickerStudio
-          ? '我想拍近卫阿米娅的漫展场照，四张。已认可画布角色卡。展馆内退距约 5 米，有一名助手、一盏手持柔光灯和一米软质直剑。希望有立绘感和动态张力，先做提案，不生图。'
-          : socialStudio
-            ? '我想拍近卫阿米娅的漫展场照，共三张，重视美姿与视觉张力。展馆内退距约 5 米，有助手、一盏手持柔光灯和 1 米软质直剑。参考偏半写实 CG。确认制作方式后，允许搜小红书公开图片，先做提案，不生图。'
-            : referenceStudio
-              ? '我想拍近卫阿米娅的漫展场照，三张，重视美姿与视觉张力。展馆内退距约 5 米，一盏手持柔光灯，有 1 米软质直剑。参考图偏半写实 CG。'
-              : reviewStudio
-                ? '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，和我讨论想拍的情绪、风格、画幅与镜数，再给我确认方向。'
-                : '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。希望克制有力量。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，在同一展馆试摆两个白模动作让我选。'
+        const example = intentStudio
+          ? '我想拍近卫阿米娅的漫展场照，四张。已认可画布角色卡。有一米软质单手直剑，右手持剑，只能定格不能挥剑。展馆内退距约 5 米，一名助手、一盏手持柔光灯。先选组图方式，选完参考只做提案，不生图。'
+          : pickerStudio
+            ? '我想拍近卫阿米娅的漫展场照，四张。已认可画布角色卡。展馆内退距约 5 米，有一名助手、一盏手持柔光灯和一米软质直剑。希望有立绘感和动态张力，先做提案，不生图。'
+            : socialStudio
+              ? '我想拍近卫阿米娅的漫展场照，共三张，重视美姿与视觉张力。展馆内退距约 5 米，有助手、一盏手持柔光灯和 1 米软质直剑。参考偏半写实 CG。确认制作方式后，允许搜小红书公开图片，先做提案，不生图。'
+              : referenceStudio
+                ? '我想拍近卫阿米娅的漫展场照，三张，重视美姿与视觉张力。展馆内退距约 5 米，一盏手持柔光灯，有 1 米软质直剑。参考图偏半写实 CG。'
+                : reviewStudio
+                  ? '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，和我讨论想拍的情绪、风格、画幅与镜数，再给我确认方向。'
+                  : '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。希望克制有力量。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，在同一展馆试摆两个白模动作让我选。'
         ask(
           instruction ||
             (card === 'example'
@@ -592,7 +595,7 @@ function Panel(host: DocumentHost) {
       ask(
         [durable(conditions, source), job.text].filter(Boolean).join('\n\n'),
         undefined,
-        skillFor[job.intent],
+        intentStudio && action === 'adjust' ? 'shoot-adjust' : skillFor[job.intent],
         {
           documentID: f.doc.id,
           title: f.marker.name + ' · v' + f.doc.revision,
@@ -748,6 +751,15 @@ function Panel(host: DocumentHost) {
             rehearse(undefined)
             setCameraError('')
             bump((x) => x + 1)
+          }}
+          render={(f) => {
+            rehearse(undefined)
+            setCameraError('')
+            filterBy('all')
+            setTarget(frameKey(f))
+            lockRender(viewKey(f))
+            linkScript('')
+            view('render')
           }}
           collect={(f) => {
             rehearse(undefined)
@@ -1674,7 +1686,7 @@ export function Studio({ children, tools }: { children: ReactNode; tools?: Studi
                   (b) => b.type === 'tool' && b.payload.tool_key === tool && b.state === 'succeeded',
                 )
               if (done('offer_choices')) return '查看选项依据'
-              if (done('propose_shots')) return '查看方向说明'
+              if (done('propose_shots')) return intentStudio ? '查看脚本依据' : '查看方向说明'
               if (done('audition_poses'))
                 return done('delegate_task')
                   ? '查看试摆与委托过程'
@@ -1688,7 +1700,8 @@ export function Studio({ children, tools }: { children: ReactNode; tools?: Studi
               const tools = blocks
                 .filter((b) => b.type === 'tool' && b.state === 'succeeded')
                 .map((b) => b.payload.tool_key)
-              if (reviewStudio && tools.includes('propose_shots')) return '查看方向说明'
+              if (reviewStudio && tools.includes('propose_shots'))
+                return intentStudio ? '查看助手说明' : '查看方向说明'
               if (
                 reviewStudio &&
                 (tools.includes('review_frames') ||

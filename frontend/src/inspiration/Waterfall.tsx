@@ -1,3 +1,4 @@
+import { intentStudio } from '../shootbinding/version.ts'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Bookmark, Check, Heart, Layers, LoaderCircle, Sparkles } from 'lucide-react'
 import type { Photo } from '../shootsearch/picker.ts'
@@ -10,6 +11,7 @@ const compact = (x: number) => (x >= 10000 ? (x / 10000).toFixed(1) + '万' : St
 export function Waterfall({
   photos,
   collecting,
+  metered,
   batch,
   end,
   loaded,
@@ -32,6 +34,7 @@ export function Waterfall({
   loaded?: (id: string, img: HTMLImageElement) => void
   similar?: Map<string, Photo[]>
   collecting?: boolean
+  metered?: boolean
   batch?: boolean
   end?: React.ReactNode
   photos: Photo[]
@@ -65,6 +68,25 @@ export function Waterfall({
     return () => obs.disconnect()
   }, [])
   const restored = useRef(false)
+  const gesture = useRef(0)
+  const touchTop = useRef(0)
+  function arm(down = false) {
+    gesture.current = performance.now() + 1200
+    // Includes a short page with no scrollbar and a restored bottom.
+    const el = ref.current
+    if (
+      intentStudio &&
+      down &&
+      auto &&
+      more &&
+      !busy &&
+      el &&
+      el.scrollHeight - el.clientHeight - el.scrollTop <= 2
+    ) {
+      gesture.current = 0
+      more()
+    }
+  }
   useLayoutEffect(() => {
     if (!box.width || !photos.length || restored.current) return
     const el = ref.current!
@@ -77,6 +99,24 @@ export function Waterfall({
     <div
       ref={ref}
       className="in-flow"
+      onWheel={(e) => {
+        if (e.deltaY > 0) arm(true)
+      }}
+      onTouchStart={(e) => {
+        touchTop.current = e.touches[0]?.clientY ?? 0
+      }}
+      onTouchMove={(e) => {
+        const y = e.touches[0]?.clientY ?? 0
+        if (y < touchTop.current) arm(true)
+        touchTop.current = y
+      }}
+      tabIndex={0}
+      onPointerDown={(e) => {
+        if (e.target === e.currentTarget) arm()
+      }}
+      onKeyDown={(e) => {
+        if (e.target === e.currentTarget && ['PageDown', 'ArrowDown', 'End', ' '].includes(e.key)) arm(true)
+      }}
       onScroll={(e) => {
         const el = e.currentTarget,
           top = el.scrollTop
@@ -84,7 +124,17 @@ export function Waterfall({
         last.current = top
         if (restored.current) keep(store, top)
         measure((b) => ({ ...b, top }))
-        if (down && top > 0 && el.scrollHeight - el.clientHeight - top < 300 && auto && !busy) more?.()
+        if (
+          down &&
+          top > 0 &&
+          el.scrollHeight - el.clientHeight - top < 300 &&
+          auto &&
+          !busy &&
+          (!(intentStudio || metered) || gesture.current > performance.now())
+        ) {
+          gesture.current = 0
+          more?.()
+        }
       }}
     >
       {!!photos.length && (
@@ -114,10 +164,22 @@ export function Waterfall({
                     {similar?.has(p.id) && (
                       <span className="in-layers">{similar.get(p.id)!.length} 张近似</span>
                     )}
+                    {intentStudio &&
+                      n === 1 &&
+                      !pins &&
+                      p.page.platform === 'xiaohongshu' &&
+                      p.page.kind !== 'note' &&
+                      p.page.kind !== 'album' && (
+                        <span className="in-layers">
+                          <Layers size={12} />
+                          笔记
+                        </span>
+                      )}
                     {n > 1 && (
                       <span className="in-layers">
                         <Layers size={12} />
                         {n}
+                        {intentStudio ? ' 张' : ''}
                       </span>
                     )}
                     {p.use && (
@@ -168,7 +230,13 @@ export function Waterfall({
         )
       ) : more ? (
         <button type="button" className="in-end" onClick={more}>
-          {batch ? '查看下一页 · 已含在本批' : '加载更多 · ' + (pins ? '1 次搜索' : '约 ¥0.10')}
+          {intentStudio && auto && photos.length
+            ? '下滑加载更多'
+            : metered
+              ? '加载下一页 · ≤ $0.06'
+              : batch
+                ? '查看下一页 · 已含在本批'
+                : '加载更多 · ' + (pins ? '1 次搜索' : '约 ¥0.10')}
         </button>
       ) : (
         end

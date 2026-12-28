@@ -23,6 +23,7 @@ export type ShotDirection = Lens &
     light?: string
     practical?: string
     post?: string
+    projection?: string
     prompt?: string
     title: string
     story?: string

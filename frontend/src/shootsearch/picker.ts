@@ -1,4 +1,4 @@
-import type { SocialPage } from '../shootstudio/social.ts'
+import type { SocialPage, TopicGroup } from '../shootstudio/social.ts'
 import { socialGallery } from '../shootstudio/social.ts'
 import type { Reference } from '../shootstudio/research.ts'
 import type { Selection } from '../shootstudio/choices.ts'
@@ -29,7 +29,9 @@ export type Photo = {
   link: string
   sample?: Reference
 }
+export type Usage = { id: string; label: string; note: string; purpose: string }
 export type Draft = {
+  uses?: Record<string, Usage[]>
   origins?: Record<string, string>
   ids: string[]
   note: string
@@ -88,13 +90,63 @@ export function chosen(pool: Photo[], ids: string[]) {
   const byId = new Map(pool.map((x) => [x.id, x]))
   return ids.flatMap((id) => byId.get(id) ?? [])
 }
-export function message(photos: Photo[], draft: Draft) {
+const flat = (text?: string) => text?.replace(/\s+/g, ' ').trim() || ''
+export function targetLabel(uses: Usage[], shots: TopicGroup[], short = false) {
+  const matches = shots.flatMap((s, i) =>
+    uses.some((u) => u.id === s.id) ? [String(i + 1).padStart(2, '0')] : [],
+  )
+  if (!matches.length) return short ? '整组' : '整组通用'
+  return short ? matches.join('·') : '仅第 ' + matches.join('、') + ' 镜'
+}
+export function message(photos: Photo[], draft: Draft, shots: TopicGroup[] = []) {
+  if (shots.length) {
+    return [
+      '我选择了以下搜索结果',
+      '参考范围',
+      ...photos.map((p, i) => {
+        const uses = draft.uses?.[p.id] ?? []
+        const notes = uses.flatMap((u) => {
+          const ix = shots.findIndex((s) => s.id === u.id)
+          const note = flat(u.note) || flat(u.purpose)
+          return ix >= 0 && note ? [(uses.length > 1 ? '第 ' + (ix + 1) + ' 镜 ' : '') + note] : []
+        })
+        return ['图片 ' + (i + 1), targetLabel(uses, shots), flat(draft.notes[p.id]), ...notes]
+          .filter(Boolean)
+          .join(' · ')
+      }),
+      draft.note.trim() && '补充说明 · ' + flat(draft.note),
+    ]
+      .filter(Boolean)
+      .join('\n')
+  }
   return [
     '我选择了以下搜索结果',
-    ...photos.map(
-      (p, i) =>
-        '图片 ' + (i + 1) + ' · ' + (draft.notes[p.id]?.trim() || p.use || '请看图判断适合借鉴的部分'),
-    ),
+    ...photos.map((p, i) => {
+      const uses = draft.uses?.[p.id] ?? []
+      const source = uses.length
+        ? '〔' +
+          (p.page.platform === 'pinterest' ? 'Pinterest' : '小红书') +
+          ' · ' +
+          p.page.query +
+          ' · ' +
+          (p.page.batch?.page ? '第' + p.page.batch.page + '页 ' : '') +
+          '#' +
+          p.number +
+          '〕'
+        : ''
+      const note =
+        draft.notes[p.id]?.trim() ||
+        (uses.length ? '' : p.use) ||
+        (uses.length ? '' : '请看图判断适合借鉴的部分')
+      return [
+        '图片 ' + (i + 1),
+        note,
+        ...uses.map((u) => u.label + ' [' + u.id + '] ' + (u.note.trim() || u.purpose || '构图参考')),
+        source,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    }),
     draft.note.trim(),
   ]
     .filter(Boolean)

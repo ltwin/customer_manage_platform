@@ -1,4 +1,4 @@
-import { photographer } from '../shootbinding/version.ts'
+import { intentStudio, photographer } from '../shootbinding/version.ts'
 import { TargetReply } from '../creative-canvas/editor/replyTarget.ts'
 import { studioDemo } from '../shootbinding/version.ts'
 import { useState, useContext, useEffect, useRef, useMemo } from 'react'
@@ -313,7 +313,9 @@ export function TakeSheet({
   }
   const actions: readonly TakeAction[] = studioDemo
     ? photographer
-      ? ['adopt', 'render']
+      ? intentStudio
+        ? ['adopt']
+        : ['adopt', 'render']
       : ['pick', 'adopt', 'render']
     : ([
         'camera',
@@ -328,7 +330,14 @@ export function TakeSheet({
     <section className={studioDemo ? 'sr-sheet ss-takes' : 'sr-sheet'} ref={anchor} aria-label="本轮分镜">
       <div className="sr-top">
         <strong>
-          <Images size={15} /> {running ? '正在回看' : resolved.length ? '分镜回看' : '本次委托'}{' '}
+          <Images size={15} />{' '}
+          {running
+            ? '正在回看'
+            : intentStudio && current.mode === 'lit'
+              ? '试灯预演'
+              : resolved.length
+                ? '分镜回看'
+                : '本次委托'}{' '}
           <span>{stacks.length}</span>
         </strong>
         <button type="button" onClick={() => view(i)}>
@@ -385,7 +394,15 @@ export function TakeSheet({
       {!readOnly && (
         <fieldset disabled={pending}>
           <div className="sr-tools">
-            {studioDemo ? (
+            {intentStudio ? (
+              <button
+                type="button"
+                onClick={() => void check(current.mode === 'lit' ? 'reply' : 'adjust', current)}
+              >
+                <MessageSquarePlus size={14} />
+                {current.mode === 'lit' ? '聊这版光' : '让助手改动作'}
+              </button>
+            ) : studioDemo ? (
               <button type="button" onClick={() => void check('reply', current)}>
                 <MessageSquarePlus size={14} />
                 聊这版
@@ -412,11 +429,11 @@ export function TakeSheet({
             )}
             <button
               type="button"
-              className={photographer ? 'sr-accent' : undefined}
+              className={photographer && !intentStudio ? 'sr-accent' : undefined}
               onClick={() => void check('open', current)}
             >
               <Box size={14} />
-              {photographer ? '调整分镜' : '定位 3D'}
+              {intentStudio ? '手动调整' : photographer ? '调整分镜' : '定位 3D'}
             </button>
             <button
               type="button"
@@ -427,6 +444,17 @@ export function TakeSheet({
               <Ellipsis size={16} />
             </button>
           </div>
+          {intentStudio && (
+            <div className="sr-tools">
+              <button
+                type="button"
+                className="sr-accent"
+                onClick={() => void check(current.mode === 'lit' ? 'render' : 'lighting', current)}
+              >
+                {current.mode === 'lit' ? '灯光通过，准备 AI 渲染' : '动作通过，讨论布光'}
+              </button>
+            </div>
+          )}
           {more && (
             <div className="sr-options">
               {actions.map((a) => (

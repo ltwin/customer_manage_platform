@@ -5,6 +5,7 @@ import { builtinModel } from '../src/creative-scene/models/catalog.ts'
 import { pose, posableOf, poseFromScene } from '../src/creative-scene/rig/pose.ts'
 import { editStart, storedRotations } from '../src/creative-scene/rig/poseEdit.ts'
 import { solvePoseOnScene } from '../src/creative-scene/pose/solvePose.ts'
+import { ratios } from '../src/shootset/optics.ts'
 import { aspectOf, verticalFov, fullFrame } from '../src/creative-scene/cameraOptics.ts'
 import { localMatrix, localUnder, worldOf } from '../src/creative-scene/state/world.ts'
 import { newObjectID, newMarkerID } from '../src/creative-scene/ids.ts'
@@ -302,7 +303,7 @@ export function direct({ design: d, source, target, performance }, bind) {
   }
   if (d.camera) {
     const { at, to, mm, aspect, roll } = d.camera
-    check(['3:2', '2:3', '4:5', '3:4', '16:9', '9:16', '1:1'].includes(aspect), '画幅暂不支持')
+    check(ratios.includes(aspect), '画幅暂不支持')
     const c = aim(at, to, roll)
     camera = add(
       'camera',

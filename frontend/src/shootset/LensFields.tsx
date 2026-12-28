@@ -7,6 +7,50 @@ type Props = {
   auto: string
   lensOnly?: boolean
 }
+const frameFields = [
+  ['framing', '景别', framings],
+  ['aspect', '长宽比', ratios],
+] as const
+
+export function FrameFields({ shot, change, auto, hint }: Omit<Props, 'lensOnly'> & { hint?: string }) {
+  const id = useId()
+  return (
+    <div className="rs-optics rs-frame">
+      <div>
+        {frameFields.map(([key, title, options]) => (
+          <div key={key}>
+            <div className="rs-frame-label">
+              <label htmlFor={id + key}>{title}</label>
+              {key === 'framing' && !shot.framing && hint && framings.includes(hint) ? (
+                <button
+                  type="button"
+                  aria-label={'采用建议景别 ' + hint}
+                  onClick={() => change({ framing: hint })}
+                >
+                  建议 · {hint}
+                </button>
+              ) : (
+                <small>可选</small>
+              )}
+            </div>
+            <select
+              id={id + key}
+              value={shot[key] ?? ''}
+              data-set={!!shot[key]}
+              onChange={(e) => change({ [key]: e.target.value || undefined })}
+            >
+              <option value="">{auto}</option>
+              {options.map((v) => (
+                <option key={v}>{v}</option>
+              ))}
+            </select>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export function LensFields({ shot, change, auto, lensOnly }: Props) {
   const list = useId()
   function select(key: 'aspect' | 'framing' | 'viewpoint' | 'tilt', label: string, options: string[]) {

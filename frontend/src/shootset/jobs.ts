@@ -19,11 +19,13 @@ import { add, fetchCanvas } from '../shootexpo/data.ts'
 import { post } from '../shootdemo/data.ts'
 import { receive, type Job, type Row, type SetDraft } from './group.ts'
 import { referencePrompt } from './optics.ts'
+import { intentStudio } from '../shootbinding/version.ts'
+import { storyboardPrompt } from './mjDraft.ts'
 import { numberLabel } from './choices.ts'
 
 export type Order = { job: Job; target: Target }
 export function suggested(s: Row, model: string): Prompt {
-  const text = referencePrompt(s)
+  const text = intentStudio && model === 'mj-v9' ? storyboardPrompt(s) : referencePrompt(s)
   return {
     type: 'save_prompt',
     action_key: 'gateway.generation',

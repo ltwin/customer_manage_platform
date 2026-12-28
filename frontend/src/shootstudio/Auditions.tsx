@@ -2,6 +2,7 @@ import { ReviewNote } from './ReviewNote.tsx'
 import { mention, type Reference } from './research.ts'
 import { ReferenceCompare } from './Research.tsx'
 import {
+  intentStudio,
   childStudio,
   photographer,
   reviewStudio,
@@ -109,6 +110,7 @@ function TrialPanel({
   blocks,
   canvas,
   conversation,
+  request,
   readOnly,
   running,
   latest,
@@ -214,6 +216,11 @@ function TrialPanel({
           <Choices
             key={data.study}
             data={data}
+            imageRefs={
+              intentStudio
+                ? request?.flatMap((x) => (x.type === 'content_ref' && x.ref_id ? [x.ref_id] : []))
+                : undefined
+            }
             readOnly={!!readOnly || (!reviewStudio && !!running)}
             blocks={childStudio && conversation ? reviews : blocks}
             canRecheck={childStudio && entry?.id === trials.at(-1)?.id}
@@ -450,12 +457,14 @@ function TrialPanel({
 
 export function Choices({
   data,
+  imageRefs,
   readOnly,
   blocks = [],
   canRecheck,
   running,
 }: {
   data: Loaded
+  imageRefs?: string[]
   readOnly: boolean
   blocks?: AgentBlock[]
   canRecheck?: boolean
@@ -501,7 +510,20 @@ export function Choices({
       marker: data.markers[slot],
       trial: { base: data.base, groups, study: data.study },
     }
-    room.current?.camera?.({ source, direct })
+    const references: Record<string, import('../shootset/group.ts').Picture> = {}
+    if (imageRefs?.length)
+      groups.forEach((group, index) => {
+        const n = data.directions?.[index]?.pick_numbers?.[0]
+        const revision = n && imageRefs[n - 1]
+        if (
+          !revision ||
+          !room.current?.host.canvas.nodes.some((node) => node.data.content_revision_id === revision)
+        )
+          return
+        for (const marker of group)
+          references[marker] = { source: revision, label: '图 ' + n, revision: 1, origin: '脚本参考' }
+      })
+    room.current?.camera?.({ source, direct, references })
   }
   return (
     <section className="pc-choices" aria-label="白模试摆">
@@ -609,7 +631,14 @@ export function Choices({
             </button>
           ) : (
             <>
-              {i < 0 ? (
+              {intentStudio ? (
+                <>
+                  <small>可手调姿态和机位，保存后可请助手改动作或讨论布光。</small>
+                  <button className="pc-use" disabled={!!running} onClick={() => launch(Math.max(0, i))}>
+                    打开分镜预演
+                  </button>
+                </>
+              ) : i < 0 ? (
                 <small>点选一张白模，调整或采用</small>
               ) : (
                 <>

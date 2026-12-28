@@ -40,3 +40,27 @@ func TestPublicPreview(t *testing.T) {
 		}
 	}
 }
+
+func TestAlbum(t *testing.T) {
+	c := NewDataX("dummy")
+	body := `{"note_type":"image","note_id":"note999","title":"动作","content":"三张","image_items":[{"image_url":"https://one.xhscdn.com/a!preview"},{"image_url":"https://two.xhscdn.com/abc/a"},{"image_url":"https://one.xhscdn.com/b"},{"image_url":"https://bad.test/abc"}],"points":{"cost":10}}`
+	c.client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		var arg map[string]string
+		if json.NewDecoder(r.Body).Decode(&arg) != nil || len(arg) != 1 || arg["note_id"] != "note999" || r.URL.String() != albumEndpoint {
+			t.Fatal("wrong request")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	p, err := c.Album(t.Context(), "note999")
+	if err != nil || p.Kind != "album" || p.Cost != 10 || len(p.Items) != 2 || p.Items[0].Summary != "三张" {
+		t.Fatal(err, p)
+	}
+	body = strings.Replace(body, "note999", "other999", 1)
+	if _, err = c.Album(t.Context(), "note999"); err != ErrRemote {
+		t.Fatal("accepted different note")
+	}
+	body = `{"code":1005}`
+	if _, err = c.Album(t.Context(), "note999"); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+}

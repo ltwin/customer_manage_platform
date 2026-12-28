@@ -27,16 +27,20 @@ type Operation struct {
 	Limit, Budget int
 }
 type BatchInfo struct {
-	ID       string `json:"id"`
-	Limit    int    `json:"limit"`
-	Total    int    `json:"total"`
-	Seen     int    `json:"seen"`
-	Estimate int    `json:"estimate"`
-	Reserved int    `json:"reserved"`
-	Settled  int    `json:"settled,omitempty"`
-	Partial  bool   `json:"partial,omitempty"`
+	Page      int    `json:"page,omitempty"`
+	Delivered int    `json:"delivered,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	ID        string `json:"id"`
+	Limit     int    `json:"limit"`
+	Total     int    `json:"total"`
+	Seen      int    `json:"seen"`
+	Estimate  int    `json:"estimate"`
+	Reserved  int    `json:"reserved"`
+	Settled   int    `json:"settled,omitempty"`
+	Partial   bool   `json:"partial,omitempty"`
 }
 type receipt struct {
+	Native *nativeCursor `json:",omitempty"`
 	BatchInfo
 	Fingerprint          string
 	Run                  string
@@ -92,6 +96,9 @@ func (s *Silentflow) Collect(ctx context.Context, query, token string, op Operat
 	}
 	id := digest("silentflow", op.Scope, op.ID)
 	fingerprint := batchFingerprint(query, op.Scope, op.Limit)
+	return s.collect(ctx, query, op, id, fingerprint, reserve, nil)
+}
+func (s *Silentflow) collect(ctx context.Context, query string, op Operation, id, fingerprint string, reserve int, cur *nativeCursor) (Page, error) {
 	lock := &batchLocks[sha256.Sum256([]byte(id))[0]%64]
 	lock.Lock()
 	defer lock.Unlock()
@@ -102,6 +109,11 @@ func (s *Silentflow) Collect(ctx context.Context, query, token string, op Operat
 		return Page{}, ErrRemote
 	}
 	path := filepath.Join(s.dir, id)
+	if cur != nil {
+		if e := os.WriteFile(filepath.Join(s.dir, digest("stop", op.Scope, op.ID)+".ref"), []byte(id), 0600); e != nil {
+			return Page{}, ErrRemote
+		}
+	}
 	var rec receipt
 	raw, err := os.ReadFile(path)
 	switch {
@@ -128,6 +140,9 @@ func (s *Silentflow) Collect(ctx context.Context, query, token string, op Operat
 			return cachedPage(path, rec, 0)
 		}
 	case os.IsNotExist(err):
+		if reserve < 2050 || op.Budget < reserve {
+			return Page{}, ErrCredits
+		}
 		s.expireMedia()
 		// Fence before POST. Even a process crash, a 5xx or a lost response
 		// must not cause a second paid run. Never guess the latest account run.
@@ -137,12 +152,23 @@ func (s *Silentflow) Collect(ctx context.Context, query, token string, op Operat
 		}
 		_ = slot.Close()
 		rec = receipt{BatchInfo: BatchInfo{ID: id, Limit: op.Limit, Reserved: reserve, Estimate: reserve - 1950}, Fingerprint: fingerprint, Status: "submitting", Created: time.Now()}
+		if cur != nil {
+			rec.Native = cur
+			rec.Page = len(cur.History) + 1
+			rec.Limit = (reserve - 50) / 2000
+			rec.Estimate = rec.Limit*2000 + 50
+		}
 		if e = writePrivate(path, rec); e != nil {
 			return Page{}, e
 		}
 		// Keep the short submission alive across a tab closing so we can bind its ID.
 		submit, cancel := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
-		run, e := s.start(submit, query, op.Limit, reserve)
+		var run actorRun
+		if cur == nil {
+			run, e = s.start(submit, query, op.Limit, reserve)
+		} else {
+			run, e = s.startNative(submit, query, cur.From, reserve)
+		}
 		cancel()
 		if e != nil {
 			if errors.Is(e, ErrRemote) || errors.Is(e, context.DeadlineExceeded) {
@@ -196,7 +222,11 @@ func (s *Silentflow) finish(ctx context.Context, path string, rec *receipt) (Pag
 	var dataErr error
 	if run.Dataset != "" {
 		var items []Candidate
-		items, rec.RawCount, dataErr = s.readBatch(ctx, run.Dataset, rec.Limit)
+		if rec.Native == nil {
+			items, rec.RawCount, dataErr = s.readBatch(ctx, run.Dataset, rec.Limit)
+		} else {
+			items, dataErr = s.readNative(ctx, run, rec)
+		}
 		if dataErr == nil {
 			rec.Total = len(items)
 			dataErr = writePrivate(path+".items", items)
@@ -226,7 +256,7 @@ func (s *Silentflow) finish(ctx context.Context, path string, rec *receipt) (Pag
 	if dataErr != nil {
 		rec.Status = "reading"
 	}
-	if dataErr == nil && rec.Partial && rec.Total == 0 {
+	if dataErr == nil && rec.Partial && rec.Total == 0 && rec.Native == nil {
 		rec.Status = "stopped"
 	}
 	if err := writePrivate(path, rec); err != nil {
@@ -273,6 +303,14 @@ func cachedPage(path string, r receipt, offset int) (Page, error) {
 	var items []Candidate
 	if e != nil || json.Unmarshal(raw, &items) != nil || len(items) != r.Total {
 		return Page{}, ErrPageExpired
+	}
+	if r.Native != nil {
+		r.Seen = r.Total
+		page := Page{Batch: &r.BatchInfo, Provider: "imbuedata", Items: items}
+		if r.Reason == "" {
+			page.Next = r.ID
+		}
+		return page, nil
 	}
 	r.Seen = min(offset+20, r.Total)
 	page := Page{Batch: &r.BatchInfo, Provider: "silentflow", Items: items[offset:r.Seen]}
@@ -329,7 +367,9 @@ func (s *Silentflow) settleLater(id string) {
 // Stop is separate from closing the window. Read the atomically published
 // binding without taking the polling lock, and let finish settle partial data.
 func (s *Silentflow) Stop(ctx context.Context, scope, operation string) error {
-	id := digest("silentflow", scope, operation)
+	return s.stop(ctx, digest("silentflow", scope, operation))
+}
+func (s *Silentflow) stop(ctx context.Context, id string) error {
 	path := filepath.Join(s.dir, id)
 	data, e := os.ReadFile(path)
 	var r receipt

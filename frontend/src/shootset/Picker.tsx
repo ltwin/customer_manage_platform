@@ -1,3 +1,4 @@
+import { intentStudio } from '../shootbinding/version.ts'
 import { Evidence } from './Evidence.tsx'
 import { useState, useContext, useEffect, useRef } from 'react'
 import { Download, Maximize2, Plus, Undo2, Expand, X } from 'lucide-react'
@@ -172,7 +173,7 @@ export function Picker(props: PanelProps) {
           调整方向
         </button>
       </div>
-      {mosaic}
+      {(!intentStudio || complete) && mosaic}
       {expanded && (
         <dialog
           ref={dialog}
@@ -312,7 +313,7 @@ export function Picker(props: PanelProps) {
                 {r.framing} · {lensLabel(r)}
               </small>
             )}
-            <Evidence shot={r} />
+            {!intentStudio && <Evidence shot={r} />}
             {!!r.pictures.length && (
               <div className="rs-strip">
                 {r.pictures.map((p) => (

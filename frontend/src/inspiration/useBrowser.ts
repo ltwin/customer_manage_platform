@@ -1,12 +1,12 @@
 import { cluster, metadata, sample } from './similar.ts'
-import { batchStudio, inspirationKey, socialApi } from '../shootbinding/version.ts'
+import { intentStudio, batchStudio, inspirationKey, socialApi } from '../shootbinding/version.ts'
 import { useEffect, useRef, useState, useMemo } from 'react'
 import { useSources } from './usePlatforms.ts'
 import { ApiError } from '../api/transport.ts'
 import { currentAccount, send } from '../creative-canvas/editor/api.ts'
 import { keep, saved } from '../shootset/choices.ts'
 import type { SocialPage } from '../shootstudio/social.ts'
-import { handle, keyOf, type Photo, type Shape } from '../shootsearch/picker.ts'
+import { handle, locator, keyOf, type Photo, type Shape } from '../shootsearch/picker.ts'
 import {
   fresh,
   unique,
@@ -35,20 +35,62 @@ export function useBrowser(
   const [storageNote, warn] = useState('')
   const [failures, setFailures] = useState<Record<string, { message: string; code: string }>>({})
   const [mem, set] = useState(() => saved(scope + '.state', fresh()))
-  const [auto, automatic] = useState(() => saved(scope + '.auto', true))
+  // Earlier versions persisted false even if the user never touched the setting.
+  const autoKey = scope + (intentStudio ? '.scrollPaging' : '.auto')
+  const [auto, automatic] = useState(() => saved(autoKey, true))
   useEffect(() => {
-    keep(scope + '.auto', auto)
-  }, [scope, auto])
+    keep(autoKey, auto)
+  }, [autoKey, auto])
   const [expand, expandAll] = useState(() => saved(scope + '.expand', false))
   useEffect(() => {
     keep(scope + '.expand', expand)
   }, [scope, expand])
   const [view, switchTo] = useState<'browse' | 'picks' | 'rec' | 'explore'>(
-    initial.length && !mem.current ? 'explore' : 'browse',
+    initial.length && !mem.current && (!intentStudio || !pages.length) ? 'explore' : 'browse',
   )
   const pending = useRef(false)
   const attempts = useRef(new Map<string, string>())
-  const all = useMemo(() => [...pages, ...extra], [pages, extra])
+  const albums = useMemo(() => extra.filter((p) => p.kind === 'album'), [extra])
+  const [reading, setReading] = useState('')
+  const albumLock = useRef(false)
+  async function readAlbum(photo: Photo) {
+    const account = currentAccount()
+    if (
+      !account ||
+      locked ||
+      albumLock.current ||
+      !ready ||
+      !photo.post ||
+      albums.some((p) => p.items[0]?.post_id === photo.post)
+    )
+      return
+    albumLock.current = true
+    setReading(photo.post)
+    try {
+      const page = await send<SocialPage>(
+        account,
+        socialApi + 'album',
+        JSON.stringify({ canvas, items: [locator(photo)] }),
+        crypto.randomUUID(),
+      )
+      if (!page.items?.length) throw Error('没有取到同帖图片')
+      add((list) => [...list, page])
+      await savePage(scope, page).catch(() => warn('本篇组图仅在当前窗口内保留'))
+    } finally {
+      albumLock.current = false
+      setReading('')
+    }
+  }
+  const all = useMemo(() => {
+    const seen = new Set<string>()
+    return [...pages, ...extra].filter((p) => {
+      if (p.kind === 'album') return false
+      const k = p.batch?.page ? p.batch.id : p.search_id
+      if (seen.has(k)) return false
+      seen.add(k)
+      return true
+    })
+  }, [pages, extra])
   const { configured, paging } = useSources()
   const platforms = unique([...configured, ...all.map((p) => p.platform), ...channels.map((c) => c.platform)])
   const platform =
@@ -59,6 +101,7 @@ export function useBrowser(
         channels[0]?.platform ??
         (configured.length === 1 ? configured[0] : 'xiaohongshu')))
   const pins = platform === 'pinterest'
+  const metered = pins && paging[platform] === 'metered'
   const isBatch = pins && paging[platform] === 'batch'
   const available = configured.includes(platform)
   const queries = platforms.flatMap((site) =>
@@ -76,42 +119,62 @@ export function useBrowser(
         ? 'image'
         : 'general'))
   const batch = useMemo(
-    () => all.filter((p) => p.platform === platform && p.query === current && rankOf(p) === rank),
+    () =>
+      all
+        .filter((p) => p.platform === platform && p.query === current && rankOf(p) === rank)
+        .sort((a, b) => (a.batch?.page ?? 0) - (b.batch?.page ?? 0)),
     [all, current, rank, platform],
   )
   const last = batch.at(-1)
   const [bill, billed] = useState<Record<string, number>>({})
   const info = last?.batch
   const amount = info?.settled ?? bill[info?.id ?? '']
+  const ledger = useMemo(
+    () => Array.from(new Map(batch.flatMap((p) => (p.batch ? [[p.batch.id, p] as const] : []))).values()),
+    [batch],
+  )
+  const cost = ledger.reduce((sum, p) => sum + (p.batch?.settled || bill[p.batch!.id] || 0), 0)
+  const unpaid = ledger.reduce(
+    (sum, p) => sum + (p.batch?.settled || bill[p.batch!.id] ? 0 : p.batch!.reserved),
+    0,
+  )
   useEffect(() => {
     const account = currentAccount()
-    if (!last || !info || !account || amount || !isBatch) return
+    if (!account || (!isBatch && !metered)) return
     const controller = new AbortController()
-    const handles = [1000, 11000, 26000, 57000].map((ms) =>
-      setTimeout(() => {
-        void send<{ settled: number }>(
-          account,
-          socialApi + 'bill',
-          JSON.stringify({ canvas, previous: handle(last) }),
-          crypto.randomUUID(),
-          controller.signal,
+    const timers: number[] = []
+    for (const p of ledger) {
+      const b = p.batch!
+      if (b.settled || bill[b.id]) continue
+      for (const ms of [1000, 11000, 26000, 57000, 100000]) {
+        timers.push(
+          window.setTimeout(() => {
+            void send<{ settled: number }>(
+              account,
+              socialApi + 'bill',
+              JSON.stringify({ canvas, previous: handle(p) }),
+              crypto.randomUUID(),
+              controller.signal,
+            )
+              .then((v) => {
+                if (v.settled && !controller.signal.aborted)
+                  billed((prev) => ({ ...prev, [b.id]: v.settled }))
+              })
+              .catch(() => {})
+          }, ms),
         )
-          .then((v) => {
-            if (v.settled && !controller.signal.aborted) billed((prev) => ({ ...prev, [info.id]: v.settled }))
-          })
-          .catch(() => {})
-      }, ms),
-    )
+      }
+    }
     return () => {
       controller.abort()
-      handles.forEach(clearTimeout)
+      timers.forEach(clearTimeout)
     }
-  }, [canvas, last, info, amount, isBatch])
+  }, [canvas, ledger, bill, metered, isBatch])
   const activePages = useMemo(
-    () => (info ? batch.filter((page) => page.batch?.id === info.id) : batch),
+    () => (info && !info.page ? batch.filter((page) => page.batch?.id === info.id) : batch),
     [batch, info],
   )
-  type Pending = { query: string; id: string; limit: number; time: number }
+  type Pending = { previous?: string; query: string; id: string; limit: number; time: number }
   const jobKey = scope + '.waiting'
   const [job, setJob] = useState<Pending | undefined>(() => {
     const value = saved<Pending | undefined>(jobKey, undefined)
@@ -130,7 +193,7 @@ export function useBrowser(
     }
   }
   const [expanded, expanding] = useState(false)
-  const online = available && (!info || isBatch)
+  const online = available && (!info || (info.page ? metered : isBatch))
   const problem = failures[batchKey(current, rank, platform)]
   const hasImages = all.some((p) => p.platform === platform && p.query === current && rankOf(p) === 'image')
   const canSwitch =
@@ -144,7 +207,7 @@ export function useBrowser(
   const pool = useMemo(() => gallery(extra, initial), [extra, initial])
   const variants = useMemo(() => {
     const m = new Map<string, Photo[]>()
-    for (const page of all)
+    for (const page of [...all, ...albums])
       for (const image of gallery([page], []).values()) {
         const list = m.get(image.id) ?? []
         const original = pool.get(image.id)
@@ -152,9 +215,9 @@ export function useBrowser(
         m.set(image.id, list)
       }
     return m
-  }, [all, pool])
+  }, [all, pool, albums])
   const activePool = useMemo(() => {
-    if (!info) return pool
+    if (!info || info.page) return pool
     const map = new Map(pool)
     for (const [key, options] of variants) {
       const exact = options.find((p) => p.page.batch?.id === info.id)
@@ -162,7 +225,7 @@ export function useBrowser(
     }
     return map
   }, [pool, info, variants])
-  const hideAI = !!mem.hideAI
+  const hideAI = !info?.page && !!mem.hideAI
   const feed = useMemo(
     () =>
       stream(activePages, activePool, mem.shape).filter((p) => !pins || !hideAI || metadata(p)?.ai !== true),
@@ -184,8 +247,18 @@ export function useBrowser(
       group.push(p)
       map.set(key, group)
     }
+    // Preserve the note's own image order, independently of search ranking.
+    for (const album of albums) {
+      const post = album.items[0]?.post_id
+      if (!post) continue
+      const ordered = album.items.flatMap(
+        (it) => variants.get(it.image_id)?.find((p) => p.page.search_id === album.search_id) ?? [],
+      )
+      const ids = new Set(ordered.map((p) => p.id))
+      map.set(post, [...ordered, ...(map.get(post) ?? []).filter((p) => !ids.has(p.id))])
+    }
     return map
-  }, [pool])
+  }, [pool, albums, variants])
   const cards = useMemo(() => {
     if (info && !mem.showSimilar) return similar.covers
     if (expand || rank === 'image') return feed
@@ -209,7 +282,16 @@ export function useBrowser(
           ...shared.filter((x) => x.batch && !local.some((y) => y.search_id === x.search_id)),
           ...local,
         ]
-        if (live) add(a)
+        if (live) {
+          add(a)
+          if (intentStudio && !locked && manual !== scope) {
+            for (const page of pages) {
+              if (page.batch?.page && !shared.some((x) => x.batch?.id === page.batch?.id)) {
+                void savePage(manual, page).catch(() => warn('仅在对话内保留当前搜索'))
+              }
+            }
+          }
+        }
       })
       .catch(() => {
         if (live) warn('本次仅在窗口内保留搜索记录')
@@ -220,7 +302,7 @@ export function useBrowser(
     return () => {
       live = false
     }
-  }, [scope, canvas, locked])
+  }, [scope, canvas, locked, pages])
   useEffect(() => {
     keep(scope + '.state', mem)
   }, [scope, mem])
@@ -230,10 +312,12 @@ export function useBrowser(
     rank,
     mem.shape,
     expand,
-    ...(info ? [info.id] : []),
+    ...(info && !info.page ? [info.id] : []),
     ...(pins ? [platform] : []),
   ])
-  const points = all.filter((p) => p.platform === 'xiaohongshu').reduce((sum, x) => sum + (x.points ?? 10), 0)
+  const points = [...all, ...albums]
+    .filter((p) => p.platform === 'xiaohongshu')
+    .reduce((sum, x) => sum + (x.points ?? 10), 0)
   async function load(q: string, r: Rank, site: string, previous?: SocialPage, expand = 0) {
     const account = currentAccount()
     if (!account || pending.current || locked || !ready || !configured.includes(site)) return
@@ -246,7 +330,7 @@ export function useBrowser(
       return next
     })
     const k = batch + (previous?.search_id ?? '') + ':' + expand
-    const durable = paging[site] === 'batch' && !previous
+    const durable = paging[site] === 'metered' || (paging[site] === 'batch' && !previous)
     const storage = [inspirationKey, account, canvas, 'operation', k].join('.')
     const old = durable ? saved(storage, { id: '', time: 0 }) : undefined
     const id =
@@ -260,7 +344,13 @@ export function useBrowser(
       return
     }
     if (durable) {
-      const record = { query: q, id, limit: expand || 40, time: old?.id === id ? old.time : Date.now() }
+      const record = {
+        previous: previous?.search_id,
+        query: q,
+        id,
+        limit: expand || 40,
+        time: old?.id === id ? old.time : Date.now(),
+      }
       keep(jobKey, record)
       setJob(record)
       stop(false)
@@ -289,6 +379,10 @@ export function useBrowser(
       attempts.current.delete(k)
       done()
       add((list) => (list.some((x) => x.search_id === page.search_id) ? list : [...list, page]))
+      if (page.batch?.page && !locked) {
+        const manual = [inspirationKey, account, canvas, 'manual'].join('.')
+        if (scope !== manual) await savePage(manual, page).catch(() => warn('本页仅在当前对话内保留'))
+      }
       await savePage(scope, page).catch(() => warn('浏览器存储空间不足，本页仅在窗口内保留。'))
     } catch (e) {
       const message = e instanceof ApiError ? e.message : '无法连接搜索服务，请稍后重试'
@@ -319,7 +413,11 @@ export function useBrowser(
         ...prev.sites,
         [prev.platform ?? platform]: { current: prev.current || current, shape: prev.shape },
       },
-      shape: site === platform ? prev.shape : (prev.sites?.[site]?.shape ?? 'any'),
+      shape: intentStudio
+        ? (prev.shapes?.[batchKey(q, r, site)] ?? 'any')
+        : site === platform
+          ? prev.shape
+          : (prev.sites?.[site]?.shape ?? 'any'),
       platform: site,
       ...(site === 'pinterest'
         ? { pinQueries: unique([...(prev.pinQueries ?? []), q]) }
@@ -330,23 +428,48 @@ export function useBrowser(
     }))
     if (!has) void load(q, r, site)
   }
+  function openTopic(q: string, site: string) {
+    if (pending.current) return
+    set((prev) => ({
+      ...prev,
+      current: q,
+      platform: site,
+      shape: prev.shapes?.[batchKey(q, 'image', site)] ?? 'any',
+      ranks: { ...prev.ranks, [recentKey(q)]: 'image' },
+    }))
+    switchTo('browse')
+  }
   const more = () => {
     if (last?.next_cursor) void load(current, rank, platform, last)
   }
   return {
     view,
     switchTo,
+    openTopic,
+    albums,
+    reading,
+    readAlbum,
     ready,
     queries,
     platform,
     platforms,
     pins,
     isBatch,
-    job: job?.query === current && isBatch && !locked ? job : undefined,
+    metered,
+    cost,
+    unpaid,
+    loadedCount: new Set(activePages.flatMap((p) => p.items.map((x) => x.image_id))).size,
+    job: job?.query === current && (isBatch || metered) && !locked ? job : undefined,
     stopping,
     cancelJob,
     resume: () => {
-      if (job) void load(job.query, 'image', 'pinterest', undefined, job.limit === 80 ? 80 : 0)
+      if (!job) return
+      const prev = all.find((p) => p.search_id === job.previous)
+      if (job.previous && !prev) {
+        warn('原搜索页已失效，已停止续取')
+        return
+      }
+      void load(job.query, 'image', 'pinterest', prev, job.limit === 80 ? 80 : 0)
     },
     online,
     available,
@@ -382,21 +505,23 @@ export function useBrowser(
     problem,
     storageNote,
     switchLabel: canSwitch ? (hasImages ? '查看已有单图' : '改搜单图 · 约 ¥0.10') : '',
-    retryLabel: isBatch
-      ? '查看原任务'
-      : restart
-        ? pins
-          ? '重新搜索 · 1 次'
-          : '重新搜索 · 约 ¥0.10'
-        : last
-          ? '重试下一页'
-          : '重试',
+    retryLabel:
+      isBatch || (metered && !restart)
+        ? '查看原任务'
+        : restart
+          ? pins
+            ? '重新搜索 · 1 次'
+            : '重新搜索 · 约 ¥0.10'
+          : last
+            ? '重试下一页'
+            : '重试',
     canRetry:
       online &&
       problem &&
       !(
-        isBatch &&
-        (restart || ['social_unconfirmed', 'social_stopped', 'social_refused'].includes(problem.code))
+        (isBatch || metered) &&
+        ((isBatch && restart) ||
+          ['social_unconfirmed', 'social_stopped', 'social_refused'].includes(problem.code))
       ) &&
       !['social_auth', 'social_credits', 'social_query', 'social_sort'].includes(problem.code),
     auto,
@@ -409,7 +534,12 @@ export function useBrowser(
     points,
     cursorKey,
     shape: mem.shape,
-    changeShape: (shape: Shape) => set((prev) => ({ ...prev, shape })),
+    changeShape: (shape: Shape) =>
+      set((prev) => ({
+        ...prev,
+        shape,
+        shapes: { ...prev.shapes, [batchKey(current, rank, platform)]: shape },
+      })),
     retry: () =>
       load(current, rank, platform, !restart && last?.next_cursor ? last : undefined, expanded ? 80 : 0),
     all,

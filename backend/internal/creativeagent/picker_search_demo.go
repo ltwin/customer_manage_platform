@@ -120,7 +120,7 @@ func (s *Service) BrowseCollection(ctx context.Context, scope store.AccountScope
 			return nil, socialsearch.ErrQuery
 		}
 		page, e := s.pickerPage(ctx, scope, canvas, *prev)
-		if e != nil || (page.Batch != nil) != (s.social.Paging()[q.Platform] == "batch") || page.Next == "" || (page.Kind != "" && page.Kind != q.Type) || page.Sort != q.Sort {
+		if e != nil || (page.Batch != nil && page.Batch.Page > 0) != (s.social.Paging()[q.Platform] == "metered") || (page.Batch != nil && page.Batch.Page == 0) != (s.social.Paging()[q.Platform] == "batch") || page.Next == "" || (page.Kind != "" && page.Kind != q.Type) || page.Sort != q.Sort {
 			return nil, ErrNotFound
 		}
 		token = page.Next

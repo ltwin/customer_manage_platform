@@ -73,7 +73,7 @@ func TestShootDemoShotEvidence(t *testing.T) {
 		f.vendor.script = func(_ context.Context, req llmgateway.ProviderRequest, n int) (llmgateway.Result, error) {
 			i++
 			var last map[string]any
-			if i > 1 && len(req.Chat.Messages) == 2 && strings.Contains(requestText(req), "分镜方向卡已展示") {
+			if i > 1 && len(req.Chat.Messages) == 2 && (strings.Contains(requestText(req), "分镜方向卡已展示") || strings.Contains(requestText(req), "确认脚本，准备 MJ 初稿")) {
 				last = map[string]any{"compact": true}
 			} else if i > 1 {
 				last = lastTool(req)
@@ -195,6 +195,32 @@ func TestShootDemoShotEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	verify(c.ID, "不可使用已隐藏的依据", selection, false)
+	// The V31 tool should return a correction for the affected shot before
+	// publishing a compact acknowledgement. No second lookup is required.
+	oldIntent := intentStudio
+	intentStudio = true
+	defer func() { intentStudio = oldIntent }()
+	rev := f.conversation(f.alice, f.canvasID)
+	good := strings.ReplaceAll(proposal(""), `"prompt":"full length, bent knee"`, `"projection":"Sky above her head and below both boots, roof beams behind.","prompt":"A dancer springs forward, knee folded."`)
+	bad := strings.Replace(good, "A dancer springs forward", "Overhead view of the dancer", 1)
+	recovered := false
+	run(rev.ID, confirm(offer(rev.ID)), func(n int, last map[string]any) (string, string) {
+		switch n {
+		case 1:
+			return directionTool, bad
+		case 2:
+			if last["compact"] == true {
+				t.Fatal("published an overhead view against a low camera")
+			}
+			return directionTool, good
+		case 3:
+			recovered = last["compact"] == true
+		}
+		return "", ""
+	})
+	if !recovered {
+		t.Fatal("corrected proposal was not published")
+	}
 	if op.count() != 3 || before != f.count("creative_nodes", "canvas_id=$1", f.canvasID) {
 		t.Fatal("unexpected fetch or write", op.count())
 	}

@@ -1,5 +1,11 @@
 import { studioGoal } from '../shootgeneration/brief.ts'
-import { referenceStudio, visualDemo, generationDemo, studioDemo } from '../shootbinding/version.ts'
+import {
+  intentStudio,
+  referenceStudio,
+  visualDemo,
+  generationDemo,
+  studioDemo,
+} from '../shootbinding/version.ts'
 import { contextOf, type Conditions, type Task } from '../shootdirector/briefing.ts'
 import type { CanvasNode } from '../creative-canvas/editor/api.ts'
 import type { Frame } from '../shootdirector/data.ts'
@@ -60,9 +66,11 @@ export function frameRequest(action: TakeAction, frame: Frame, take: Take, note:
     camera: ['compose', '保持这一帧的人物、道具和用光，在同场景同帧试一个不同景别的独立机位，保留原镜。'],
     lighting: [
       'light',
-      visualDemo
-        ? '结合已知器材画灯位示意图，说明明暗对人物和背景的作用。先不试灯。'
-        : '结合现场器材讨论两种光影动机。说明脸部、手、道具和背景如何控制，只讨论，先不改场景。',
+      intentStudio
+        ? '动作与机位已通过，按现场器材给两种布光氛围，先和我讨论，选定后再锁定手改、动作与机位，只在同一场景做实时 GI 试灯，不生图。'
+        : visualDemo
+          ? '结合已知器材画灯位示意图，说明明暗对人物和背景的作用。先不试灯。'
+          : '结合现场器材讨论两种光影动机。说明脸部、手、道具和背景如何控制，只讨论，先不改场景。',
     ],
     test: [
       'light',

@@ -1,0 +1,220 @@
+.iv-board {
+  padding: 14px;
+}
+.iv-board .sp-research select {
+  max-width: 150px;
+  min-width: 124px;
+}
+.iv-board .sp-research {
+  flex-wrap: wrap;
+}
+.iv-board header {
+  gap: 8px;
+}
+.iv-board header small,
+.iv-board small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.iv-board button.iv-switch {
+  margin-left: auto;
+}
+.iv-board article {
+  margin-top: 6px;
+  border: 1px solid var(--edge);
+  border-radius: 11px;
+  overflow: hidden;
+}
+.iv-board article[data-open='true'] {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.iv-board button.iv-head {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 24px 1fr 16px;
+  padding: 11px;
+  gap: 8px;
+  text-align: left;
+  align-items: center;
+  color: inherit;
+  justify-items: start;
+}
+.iv-head > span:first-child {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.iv-head > span:nth-child(2) {
+  min-width: 0;
+  max-width: 100%;
+}
+.iv-head small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 2px;
+}
+.iv-head[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.iv-body {
+  border-top: 1px solid var(--edge);
+  padding: 10px;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.iv-body p,
+.iv-confirm p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.iv-board .iv-method {
+  display: flex;
+  gap: 4px;
+}
+.iv-board .iv-method button {
+  font-size: 12px;
+  flex: 1;
+  border: 1px solid var(--edge);
+  min-height: 34px;
+  line-height: 1.35;
+  flex-wrap: wrap;
+}
+.iv-board .iv-method small {
+  font-size: 10px;
+}
+.iv-board .iv-method button[aria-pressed='true'],
+.iv-board .iv-chips button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.iv-order,
+.iv-tools,
+.iv-chips,
+.iv-custom,
+.iv-caption {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.iv-board .iv-order {
+  border-top: 1px solid var(--edge);
+  padding-top: 6px;
+}
+.iv-order button,
+.iv-tools button,
+.iv-caption button,
+.iv-board header button {
+  font-size: 12px;
+}
+.iv-order .iv-next,
+.iv-caption button {
+  margin-left: auto;
+  color: var(--accent);
+}
+.iv-tools {
+  justify-content: space-between;
+  padding: 4px 0;
+}
+.iv-board .iv-tools select {
+  margin: 0;
+  max-width: 136px;
+}
+.iv-board button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.iv-board .iv-chips button {
+  padding: 4px 9px;
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.iv-board .iv-chips small {
+  min-width: 32px;
+}
+.iv-board .iv-caption {
+  margin-top: 5px;
+  font-weight: 550;
+}
+.iv-board details {
+  font-size: 12px;
+}
+.iv-board details .iv-chips {
+  margin: 10px 0;
+}
+.iv-board summary {
+  color: var(--muted);
+  cursor: pointer;
+}
+.iv-board summary small {
+  margin-left: 6px;
+}
+.iv-custom input {
+  flex: 1;
+}
+.rs-question :is(.iv-custom input, .iv-body > input, .iv-script input, .iv-script textarea, .rs-extra) {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  background: var(--wash);
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  padding: 8px;
+  box-sizing: border-box;
+}
+.iv-script {
+  display: grid;
+  gap: 7px;
+}
+.iv-script label {
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.iv-script select {
+  margin: 0;
+  max-width: 100%;
+}
+.iv-board .iv-confirm {
+  position: sticky;
+  bottom: 0;
+  background: light-dark(#f1faf6, #243832);
+  border: 1px solid var(--edge);
+  padding: 10px;
+  border-radius: 10px;
+  margin: 8px 0;
+  z-index: 2;
+}
+.iv-confirm button + button {
+  color: var(--accent);
+  margin-left: 12px;
+}
+.iv-board .rs-primary {
+  margin-left: auto;
+}
+@container (max-width:325px) {
+  .iv-body {
+    padding: 8px;
+  }
+  .iv-board .iv-method button {
+    font-size: 11px;
+  }
+  .iv-board .iv-order {
+    gap: 4px;
+  }
+  .iv-board .iv-head b {
+    font-size: 12px;
+  }
+}

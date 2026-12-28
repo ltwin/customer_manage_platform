@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -23,20 +24,21 @@ var aspects = []string{"2:3", "3:4", "4:5", "1:1", "3:2", "16:9", "9:16", "21:9"
 type directionShot struct {
 	shotLens
 	shotResearch
-	Plate     string `json:"plate,omitempty"`
-	Camera    string `json:"camera,omitempty"`
-	Light     string `json:"light,omitempty"`
-	Practical string `json:"practical,omitempty"`
-	Post      string `json:"post,omitempty"`
-	Prompt    string `json:"prompt,omitempty"`
-	ID        string `json:"id,omitempty"`
-	Method    string `json:"method,omitempty"`
-	Story     string `json:"story,omitempty"`
-	Title     string `json:"title"`
-	Mood      string `json:"mood"`
-	Beat      string `json:"beat"`
-	Framing   string `json:"framing"`
-	Aspect    string `json:"aspect"`
+	Plate      string `json:"plate,omitempty"`
+	Camera     string `json:"camera,omitempty"`
+	Light      string `json:"light,omitempty"`
+	Practical  string `json:"practical,omitempty"`
+	Post       string `json:"post,omitempty"`
+	Prompt     string `json:"prompt,omitempty"`
+	Projection string `json:"projection,omitempty"`
+	ID         string `json:"id,omitempty"`
+	Method     string `json:"method,omitempty"`
+	Story      string `json:"story,omitempty"`
+	Title      string `json:"title"`
+	Mood       string `json:"mood"`
+	Beat       string `json:"beat"`
+	Framing    string `json:"framing"`
+	Aspect     string `json:"aspect"`
 }
 type directionBrief struct {
 	Character string          `json:"character_revision,omitempty"`
@@ -77,13 +79,16 @@ func (t *proposeShots) Info(context.Context) (*schema.ToolInfo, error) {
 		addLensFields(fields["shots"].ElemInfo.SubParams, true)
 		addResearchFields(fields["shots"].ElemInfo.SubParams)
 		if t.h != nil && t.h.service != nil && t.h.allowed(presentResultsTool) {
-			fields["shots"].ElemInfo.SubParams["pick_numbers"] = &schema.ParameterInfo{Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.Integer}, Desc: "收到我选择了以下搜索结果及图片引用后，basis=provided，本镜 pick_numbers 填实际借用的图片序号，从 1 起。按来信顺序，不能填搜索页原编号或 selection_ids。"}
+			fields["shots"].ElemInfo.SubParams["pick_numbers"] = &schema.ParameterInfo{Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.Integer}, Desc: "收到我选择了以下搜索结果及图片引用后，basis=provided，本镜 pick_numbers 填实际借用的图片序号，从 1 起。按来信顺序，不能填搜索页原编号或 selection_ids。若有参考范围，指定图必须且仅用于对应镜，整组通用按需选，无合用图用 no_match 且不填图号。"}
 		}
 		if t.h != nil && t.h.service != nil && len(t.h.service.social) > 0 {
 			fields["shots"].ElemInfo.SubParams["selection_numbers"] = &schema.ParameterInfo{Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.Integer}, Desc: "与 selection_ids 同序，本镜每组实际采用的原图编号（如 [11,14,3]），整组适用填 0。按镜挑图，不要把别镜依据列到这镜。"}
 		}
 		for name, hint := range map[string]string{"camera": "光圈、机位方向和退距建议。焦距、机位高度、荷兰角由专用字段提供，不重复", "light": "光调、相对灯位与补光", "practical": "现场要拍什么", "post": "后期分工，实拍写无需合成", "prompt": "独立英文文生图提示，描述造型、动作、景别、环境和光色，系统补焦距、机位高度、倾斜，正文不重复、不含参数，不超过 900 字符"} {
 			fields["shots"].ElemInfo.SubParams[name] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: hint}
+		}
+		if intentStudio {
+			shotPromptFields(fields["shots"].ElemInfo.SubParams)
 		}
 		fields["shots"].ElemInfo.SubParams["plate"] = &schema.ParameterInfo{Type: schema.String, Required: true, Enum: []string{"现场成片", "保留实景", "人物底片"}, Desc: "实拍=现场成片，半合成=现场人物和环境都保留只补局部，填保留实景。全合成=现场拍人并替换环境，填人物底片。三者都必须拍真人。"}
 		fields["character_revision"] = &schema.ParameterInfo{Type: schema.String, Desc: "具名角色必填画布角色卡的 content_revision_id，非图片 ID"}
@@ -139,6 +144,11 @@ func (t *proposeShots) bindDirections(ctx context.Context, tx store.TxAccountSco
 		if !phrase(s.Camera, 120) || !phrase(s.Light, 120) || !phrase(s.Practical, 160) || !phrase(s.Post, 160) || !phrase(s.Prompt, 1024) {
 			return refuseTool("每镜需简短机位、灯光、现场、后期和单行英文提示词")
 		}
+		if intentStudio {
+			if err := checkShotPrompt(i, s); err != nil {
+				return err
+			}
+		}
 		d.Shots[i].ID = row.ID
 		d.Shots[i].Method = row.Value
 	}
@@ -156,21 +166,39 @@ func parseDirection(text string) (directionBrief, bool) {
 	d := directionBrief{Subject: lines[1], Skip: strings.HasSuffix(lines[0], "跳过审片")}
 	for i, line := range lines[2:] {
 		f := strings.Split(line, "｜")
-		if (len(f) != 7 && len(f) != 8) || f[0] != fmt.Sprintf("%02d", i+1) {
+		if (len(f) != 7 && len(f) != 8 && (!intentStudio || len(f) != 9)) || f[0] != fmt.Sprintf("%02d", i+1) {
 			return directionBrief{}, false
 		}
 		if f[1] == "独立" {
 			f[1] = ""
 		}
 		var lens shotLens
-		if len(f) == 8 {
+		if len(f) >= 8 && (len(f) == 8 || f[7] != "") {
 			spec, ok := parseShotSpec(strings.Split(f[7], " · "))
 			if !ok || spec.Framing != "" || spec.Aspect != "" {
 				return directionBrief{}, false
 			}
 			lens = spec.shotLens
 		}
-		d.Shots = append(d.Shots, directionShot{shotLens: lens, Story: f[1], Title: f[2], Mood: f[3], Framing: f[4], Aspect: f[5], Beat: f[6]})
+		var refs shotResearch
+		var method string
+		if len(f) == 9 {
+			m, imgs, has := strings.Cut(f[8], " · 图 ")
+			if !slices.Contains(productionOptions, m) {
+				return directionBrief{}, false
+			}
+			method = m
+			if has {
+				for _, v := range strings.Split(imgs, "、") {
+					n, err := strconv.Atoi(v)
+					if err != nil || n < 1 || n > 8 || slices.Contains(refs.PickNumbers, n) {
+						return directionBrief{}, false
+					}
+					refs.PickNumbers = append(refs.PickNumbers, n)
+				}
+			}
+		}
+		d.Shots = append(d.Shots, directionShot{shotLens: lens, shotResearch: refs, Method: method, Story: f[1], Title: f[2], Mood: f[3], Framing: f[4], Aspect: f[5], Beat: f[6]})
 	}
 	return d, d.valid()
 }

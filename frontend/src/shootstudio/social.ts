@@ -1,8 +1,20 @@
 import { pictures, type Sheet, type Reference } from './research.ts'
 import type { Selection } from './choices.ts'
 
+export type TopicGroup = { id: string; label: string }
+export type Topic = {
+  platform: string
+  query: string
+  id?: string
+  groups?: string[]
+  purpose?: string
+  search_id?: string
+}
 export type SocialPage = {
   batch?: {
+    page?: number
+    reason?: string
+    delivered?: number
     id: string
     limit: number
     total: number
@@ -14,7 +26,7 @@ export type SocialPage = {
   }
   search_id: string
   next_cursor?: string
-  kind?: 'note' | 'image'
+  kind?: 'note' | 'image' | 'album'
   sort?: string
   points?: number
   query: string

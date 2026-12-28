@@ -4,7 +4,7 @@ import { inspirationStudio, socialApi } from '../shootbinding/version.ts'
 
 type Capabilities = {
   platforms: string[] | null
-  paging?: Record<string, 'native' | 'batch' | 'single'>
+  paging?: Record<string, 'native' | 'metered' | 'batch' | 'single'>
 }
 export function useSources(enabled = true) {
   const [sources, set] = useState<Capabilities>({ platforms: [] })
