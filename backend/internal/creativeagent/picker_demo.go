@@ -23,12 +23,12 @@ const (
 
 var inspirationStudio bool
 
-func EnableInspiration(fakeIP bool) {
+func EnableInspiration(fakeIP bool, version string) {
 	inspirationStudio = true
 	extensionOmitRecall = func(h *runtimeHandler, messages []*schema.Message) bool {
 		return socialAfterChoice(h) && usedRecallWindow(messages)
 	}
-	enableSocialVersion(fakeIP, "var/v29/contact")
+	enableSocialVersion(fakeIP, "var/"+version+"/contact")
 	enablePickerTools()
 }
 
@@ -63,13 +63,30 @@ func pickerAdmission(ctx context.Context, tx store.TxAccountScope, h *runtimeHan
 	if err := socialAdmission(ctx, tx, h, name, args); err != nil {
 		return err
 	}
-	if !socialAfterChoice(h) || (name != directionTool && name != searchSocialTool && name != searchWebTool && name != searchImagesTool && name != readWebpageTool) {
+	if !socialAfterChoice(h) || (name != directionTool && name != searchSocialTool && name != presentResultsTool && name != searchWebTool && name != searchImagesTool && name != readWebpageTool) {
 		return nil
 	}
 	q, _, err := approvedMethods(ctx, tx, h.held.ConversationID)
 	// An independent character lookup has no production offer. The photo
 	// planning selection grants no additional web-provider permission.
-	if name != directionTool && name != searchSocialTool && (err != nil || q.researchMode != offlineChoice) {
+	if name == presentResultsTool && err == nil {
+		var invitation struct {
+			Channels []string `json:"channels"`
+			Platform string   `json:"channel_platform"`
+		}
+		if json.Unmarshal([]byte(args), &invitation) == nil && len(invitation.Channels) > 0 {
+			if invitation.Platform == "" {
+				invitation.Platform = socialsearch.XHS
+				if h.service.social[invitation.Platform] == nil {
+					invitation.Platform = socialsearch.Pinterest
+				}
+			}
+			if !permitsSocial(q.researchMode, invitation.Platform) {
+				return refuseTool("仅为本次获准的平台提供待搜词。")
+			}
+		}
+	}
+	if name != directionTool && name != searchSocialTool && name != presentResultsTool && (err != nil || q.researchMode != offlineChoice) {
 		return nil
 	}
 	if err != nil {
@@ -129,7 +146,7 @@ func guardPickerMessage(body []byte, name string) error {
 		}
 	}
 	if skip || receipt && ref {
-		if name == searchSocialTool {
+		if name == searchSocialTool || name == presentResultsTool {
 			return refuseTool("已收到选图或跳过指示，按此继续，无需再次检索。")
 		}
 		return nil

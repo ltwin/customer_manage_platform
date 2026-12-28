@@ -24,11 +24,17 @@ func enableResearch(agent *creativeagent.Service, media *creativemedia.Service, 
 		return err
 	}
 	routes := socialsearch.Routes{}
-	if key := strings.TrimSpace(os.Getenv("SOCIAL_DATAX_API_KEY")); key != "" && (version == "v27" || version == "v28" || version == "v29") {
+	if key := strings.TrimSpace(os.Getenv("SOCIAL_DATAX_API_KEY")); key != "" && (version == "v27" || version == "v28" || version == "v29" || version == "v30") {
 		routes[socialsearch.XHS] = socialsearch.NewDataX(key)
 	}
-	if key := strings.TrimSpace(os.Getenv("SERPAPI_API_KEY")); key != "" && version == "v29" {
+	if key := strings.TrimSpace(os.Getenv("SERPAPI_API_KEY")); key != "" && (version == "v29" || version == "v30" && os.Getenv("PINTEREST_PROVIDER") == "serpapi") {
 		routes[socialsearch.Pinterest] = socialsearch.NewSerpPins(key)
+	}
+	if version == "v30" {
+		provider := strings.TrimSpace(os.Getenv("PINTEREST_PROVIDER"))
+		if key := strings.TrimSpace(os.Getenv("APIFY_API_KEY")); (provider == "" || provider == "silentflow") && key != "" {
+			routes[socialsearch.Pinterest] = socialsearch.NewSilentflow(key, "var/v30/pinterest")
+		}
 	}
 	if len(routes) > 0 {
 		agent.SetSocialSearch(routes)

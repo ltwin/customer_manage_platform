@@ -25,6 +25,12 @@ func searchFailure(kind string, err error) (string, string) {
 		target = "笔记搜索"
 	}
 	switch {
+	case errors.Is(err, socialsearch.ErrUnknownCharge):
+		return "social_unconfirmed", "未收到采集凭据，可能已扣费。已停止重发，请核对供应商账单。"
+	case errors.Is(err, socialsearch.ErrCollecting):
+		return "social_wait", "暂时无法读取这批结果，可以继续查询原任务，不会重新采集。"
+	case errors.Is(err, socialsearch.ErrStopped):
+		return "social_stopped", "本批已取消、失败或超时，暂无可用图片。已停止重发，费用以实际采集为准。"
 	case errors.Is(err, socialsearch.ErrUnavailable):
 		return "social_unavailable", target + "服务暂时不可用，请稍后重试"
 	case errors.Is(err, socialsearch.ErrRemote), errors.Is(err, context.DeadlineExceeded):
@@ -58,7 +64,7 @@ func (d *demo) socialPicker(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": msg}})
 	}
 	fail := func(status int, msg string) { writeError(status, "social_picker", msg) }
-	platforms := d.version == "v29" && r.Method == "GET" && r.URL.Path == "/api/v1/creative/v29/social/platforms"
+	platforms := (d.version == "v29" || d.version == "v30") && r.Method == "GET" && r.URL.Path == "/api/v1/creative/"+d.version+"/social/platforms"
 	if !platforms && (r.Method != "POST" || r.Header.Get("Origin") != d.origin) {
 		fail(403, "请在当前工作台打开搜索")
 		return
@@ -70,10 +76,11 @@ func (d *demo) socialPicker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if platforms {
-		_ = json.NewEncoder(w).Encode(map[string]any{"platforms": d.deps.CreativeAgent.SocialPlatforms()})
+		_ = json.NewEncoder(w).Encode(map[string]any{"platforms": d.deps.CreativeAgent.SocialPlatforms(), "paging": d.deps.CreativeAgent.SocialPaging()})
 		return
 	}
 	var req struct {
+		Expand   int                       `json:"expand,omitempty"`
 		Canvas   string                    `json:"canvas"`
 		Query    socialsearch.Request      `json:"query"`
 		Previous *creativeagent.PickerRef  `json:"previous"`
@@ -92,7 +99,7 @@ func (d *demo) socialPicker(w http.ResponseWriter, r *http.Request) {
 	switch strings.TrimPrefix(r.URL.Path, "/api/v1/creative/"+d.version+"/social/") {
 	case "search":
 		started := time.Now()
-		result, err = service.BrowsePage(ctx, scope, req.Canvas, req.Query, req.Previous, r.Header.Get("Idempotency-Key"))
+		result, err = service.BrowseCollection(ctx, scope, req.Canvas, req.Query, req.Previous, r.Header.Get("Idempotency-Key"), req.Expand)
 		if err != nil {
 			q, _ := req.Query.Normalize()
 			code, msg := searchFailure(q.Type, err)
@@ -102,6 +109,23 @@ func (d *demo) socialPicker(w http.ResponseWriter, r *http.Request) {
 			writeError(422, code, msg)
 			return
 		}
+	case "stop":
+		if e := service.StopCollection(ctx, scope, req.Canvas, r.Header.Get("Idempotency-Key")); e != nil {
+			fail(409, "暂未确认停止，正在核对原任务。")
+			return
+		}
+		result = map[string]bool{"stopping": true}
+	case "bill":
+		if req.Previous == nil {
+			fail(400, "缺少采集批次")
+			return
+		}
+		n, e := service.PickerBill(ctx, scope, req.Canvas, *req.Previous)
+		if e != nil {
+			fail(404, "暂未结算")
+			return
+		}
+		result = map[string]int{"settled": n}
 	case "import":
 		result, err = service.PickerImport(ctx, scope, req.Canvas, r.Header.Get("Idempotency-Key"), req.Items)
 		if err != nil {
@@ -126,8 +150,8 @@ func (d *demo) socialPicker(w http.ResponseWriter, r *http.Request) {
 			if strings.HasSuffix(r.URL.Path, "/profile") {
 				link = img.Profile
 			}
-			if link == "" {
-				fail(404, "暂无作者主页")
+			if link == "" || img.MissingSource {
+				fail(404, "暂无来源链接")
 				return
 			}
 			result = map[string]string{"link": link}
@@ -162,6 +186,9 @@ func (d *demo) socialPicker(w http.ResponseWriter, r *http.Request) {
 				small = url
 			}
 			data, e = readThumbnail(ctx, f, small)
+			if e != nil && small == url && url != img.Original && req.Items[0].Platform == socialsearch.Pinterest {
+				data, e = readThumbnail(ctx, f, img.Original)
+			}
 			if e != nil && small != url {
 				data, e = readThumbnail(ctx, f, url)
 			}

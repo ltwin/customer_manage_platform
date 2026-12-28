@@ -1,3 +1,4 @@
+import { inspirationKey } from '../shootbinding/version.ts'
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -98,7 +99,7 @@ export function PickerTurn(p: ResultProps) {
   const [open, show] = useState(false)
   const run = p.blocks[0]?.run_id
   const record = [
-    inspirationStudio ? 'inspiration29' : 'social28',
+    inspirationStudio ? inspirationKey : 'social28',
     currentAccount(),
     p.canvas.id,
     p.conversation,

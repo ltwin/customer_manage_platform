@@ -2,6 +2,16 @@ import { pictures, type Sheet, type Reference } from './research.ts'
 import type { Selection } from './choices.ts'
 
 export type SocialPage = {
+  batch?: {
+    id: string
+    limit: number
+    total: number
+    seen: number
+    estimate: number
+    reserved: number
+    settled?: number
+    partial?: boolean
+  }
   search_id: string
   next_cursor?: string
   kind?: 'note' | 'image'
@@ -14,6 +24,9 @@ export type SocialPage = {
     title: string
     author?: string
     board_only?: boolean
+    ai?: boolean
+    rank?: number
+    missing_source?: boolean
     post_id: string
     image_id: string
     width?: number

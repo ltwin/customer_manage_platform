@@ -3,11 +3,17 @@ import { Bookmark, Check, Heart, Layers, LoaderCircle, Sparkles } from 'lucide-r
 import type { Photo } from '../shootsearch/picker.ts'
 import { keep, saved } from '../shootset/choices.ts'
 import { brand, inView, layout } from './session.ts'
+import { aiLabel, metadata } from './similar.ts'
 import { Media } from './Media.tsx'
 
 const compact = (x: number) => (x >= 10000 ? (x / 10000).toFixed(1) + '万' : String(x))
 export function Waterfall({
   photos,
+  collecting,
+  batch,
+  end,
+  loaded,
+  similar,
   canvas,
   store,
   pins,
@@ -23,6 +29,11 @@ export function Waterfall({
   failed,
   empty,
 }: {
+  loaded?: (id: string, img: HTMLImageElement) => void
+  similar?: Map<string, Photo[]>
+  collecting?: boolean
+  batch?: boolean
+  end?: React.ReactNode
   photos: Photo[]
   canvas: string
   store: string
@@ -83,7 +94,7 @@ export function Waterfall({
             .map(({ photo: p, x, y, w, height }) => {
               const index = ids.indexOf(p.id),
                 n = groups.get(p.post ?? p.id)?.length ?? 1,
-                metric = favorites ? p.favorites : p.likes
+                metric = favorites || p.page.batch ? p.favorites : p.likes
               return (
                 <article
                   key={p.id}
@@ -98,7 +109,11 @@ export function Waterfall({
                     title={p.title}
                     aria-label={'查看 ' + p.title}
                   >
-                    <Media p={p} canvas={canvas} />
+                    <Media p={p} canvas={canvas} loaded={p.page.batch ? loaded : undefined} />
+                    {metadata(p)?.ai && <span className="in-ai">AI 标记</span>}
+                    {similar?.has(p.id) && (
+                      <span className="in-layers">{similar.get(p.id)!.length} 张近似</span>
+                    )}
                     {n > 1 && (
                       <span className="in-layers">
                         <Layers size={12} />
@@ -129,11 +144,11 @@ export function Waterfall({
                   <div className="in-meta">
                     <span>
                       {brand(p.page.platform)}
-                      {p.author ? ' · ' + p.author : ''}
+                      {p.page.batch ? ' · ' + aiLabel(p) : p.author ? ' · ' + p.author : ''}
                     </span>
                     {metric != null && (
                       <small>
-                        {favorites ? <Bookmark size={13} /> : <Heart size={13} />}
+                        {favorites || p.page.batch ? <Bookmark size={13} /> : <Heart size={13} />}
                         {compact(metric)}
                       </small>
                     )}
@@ -145,15 +160,19 @@ export function Waterfall({
       )}
       {!photos.length && !busy && empty}
       {busy ? (
-        <div className="in-end">
-          <LoaderCircle size={18} className="in-spin" />
-          正在查找作品…
-        </div>
+        collecting ? null : (
+          <div className="in-end">
+            <LoaderCircle size={18} className="in-spin" />
+            正在查找作品…
+          </div>
+        )
       ) : more ? (
         <button type="button" className="in-end" onClick={more}>
-          加载更多 · {pins ? '1 次搜索' : '约 ¥0.10'}
+          {batch ? '查看下一页 · 已含在本批' : '加载更多 · ' + (pins ? '1 次搜索' : '约 ¥0.10')}
         </button>
-      ) : null}
+      ) : (
+        end
+      )}
     </div>
   )
 }

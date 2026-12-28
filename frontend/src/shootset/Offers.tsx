@@ -15,7 +15,7 @@ import {
   type ChoiceState,
   type Question,
 } from './choices.ts'
-import { pickerStudio } from '../shootbinding/version.ts'
+import { inspirationStudio, pickerStudio } from '../shootbinding/version.ts'
 import { projectCards } from '../shootstudio/characters.ts'
 import { sampleURL } from './replay.ts'
 
@@ -71,7 +71,15 @@ function Answer(p: ResultProps & { block: ResultProps['blocks'][number] }) {
   const [source, pickSource] = useState<keyof typeof researchLines>()
   const pins = platforms.includes('pinterest')
   const xhs = platforms.includes('xiaohongshu')
-  const mode = source ?? (!online ? 'offline' : pins ? (xhs ? 'both' : 'pinterest') : 'xiaohongshu')
+  const mode =
+    source ??
+    ((inspirationStudio && !pins && !xhs) || !online
+      ? 'offline'
+      : pins
+        ? xhs
+          ? 'both'
+          : 'pinterest'
+        : 'xiaohongshu')
   const latest = scopeKey(p) + '.latest.' + data?.kind
   const stamp = p.sentAt ?? ''
   const [active, mark] = useState('')
@@ -110,7 +118,7 @@ function Answer(p: ResultProps & { block: ResultProps['blocks'][number] }) {
         (pins ? (
           <label className="sp-research">
             <span>
-              提案前调研<small>公开关键词，按页计费。选图后再设计。</small>
+              提案前调研<small>只搜公开词，按次计费。选图后再设计。</small>
             </span>
             <select
               aria-label="提案前调研来源"
@@ -125,11 +133,16 @@ function Answer(p: ResultProps & { block: ResultProps['blocks'][number] }) {
           </label>
         ) : (
           <label className="sp-research">
-            <input type="checkbox" checked={online} onChange={(e) => allow(e.target.checked)} />
+            <input
+              type="checkbox"
+              checked={online && (!inspirationStudio || xhs)}
+              disabled={inspirationStudio && !xhs}
+              onChange={(e) => allow(e.target.checked)}
+            />
             <span>
               提案前联网调研
               <small>
-                {online
+                {online && (!inspirationStudio || xhs)
                   ? '用公开关键词搜索小红书并看图，按次计费。选图后再设计。'
                   : '本次离线，仅使用现有资料。'}
               </small>

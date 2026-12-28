@@ -256,6 +256,7 @@
 }
 .in-window .in-check,
 .in-window .in-layers,
+.in-window .in-ai,
 .in-window .in-star {
   display: flex;
   align-items: center;
@@ -708,4 +709,74 @@
 }
 .in-window select.in-brand option {
   background: var(--surface);
+}
+
+.in-window .in-batch-end {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  color: var(--fade);
+  padding: 18px 8px;
+  font-size: 13px;
+}
+.in-window .in-batch-end button {
+  background: var(--surface);
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--accent);
+}
+.in-window .in-tally {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 690px) {
+  .in-window .in-filters:has(.in-tally) {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .in-window .in-tally {
+    flex-basis: 100%;
+  }
+  .in-window .in-fee {
+    display: inline;
+    font-size: 11px;
+    flex: 1;
+    text-align: right;
+  }
+}
+.in-ai {
+  bottom: 10px;
+  left: 10px;
+  color: white;
+}
+.in-order {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--fade);
+  font-size: 13px;
+}
+.in-order button {
+  color: var(--accent);
+  padding: 4px 8px;
+}
+.in-detail aside select {
+  max-width: 100%;
+  width: 100%;
+}
+.in-tally {
+  white-space: normal;
+}
+.in-window .in-filters:has(.in-tally) {
+  flex-wrap: wrap;
+}
+@media (max-width: 690px) {
+  .in-window .in-filters:has(.in-tally) {
+    gap: 5px 12px;
+  }
+  .in-window .in-detail aside {
+    max-height: 46%;
+  }
 }

@@ -1,3 +1,4 @@
+import { socialApi } from '../shootbinding/version.ts'
 import { currentAccount, send } from '../creative-canvas/editor/api.ts'
 import { locator, type Photo } from '../shootsearch/picker.ts'
 export async function openSource(canvas: string, photo: Photo, kind: 'source' | 'profile') {
@@ -8,7 +9,7 @@ export async function openSource(canvas: string, photo: Photo, kind: 'source' | 
   try {
     const result = await send<{ link: string }>(
       account,
-      '/v29/social/' + kind,
+      socialApi + kind,
       JSON.stringify({ canvas, items: [locator(photo)] }),
       crypto.randomUUID(),
     )

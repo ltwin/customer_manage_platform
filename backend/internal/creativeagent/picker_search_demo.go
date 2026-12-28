@@ -94,6 +94,9 @@ func (s *Service) PickerSearch(ctx context.Context, scope store.AccountScope, ca
 var browseLocks [64]sync.Mutex
 
 func (s *Service) BrowsePage(ctx context.Context, scope store.AccountScope, canvas string, in socialsearch.Request, prev *PickerRef, operation string) (any, error) {
+	return s.BrowseCollection(ctx, scope, canvas, in, prev, operation, 0)
+}
+func (s *Service) BrowseCollection(ctx context.Context, scope store.AccountScope, canvas string, in socialsearch.Request, prev *PickerRef, operation string, expand int) (any, error) {
 	if _, err := uuid.Parse(operation); err != nil {
 		return nil, socialsearch.ErrQuery
 	}
@@ -104,19 +107,26 @@ func (s *Service) BrowsePage(ctx context.Context, scope store.AccountScope, canv
 	if err != nil || q.Cursor != "" || s.social[q.Platform] == nil {
 		return nil, socialsearch.ErrQuery
 	}
+	limit := 40
+	if expand != 0 {
+		if expand != 80 || prev != nil || q.Platform != socialsearch.Pinterest || s.social.Paging()[q.Platform] != "batch" {
+			return nil, socialsearch.ErrQuery
+		}
+		limit = expand
+	}
 	token := ""
 	if prev != nil {
 		if prev.Platform != q.Platform || prev.Query != q.Query {
 			return nil, socialsearch.ErrQuery
 		}
 		page, e := s.pickerPage(ctx, scope, canvas, *prev)
-		if e != nil || page.Next == "" || (page.Kind != "" && page.Kind != q.Type) || page.Sort != q.Sort {
+		if e != nil || (page.Batch != nil) != (s.social.Paging()[q.Platform] == "batch") || page.Next == "" || (page.Kind != "" && page.Kind != q.Type) || page.Sort != q.Sort {
 			return nil, ErrNotFound
 		}
 		token = page.Next
 		q.Cursor = prev.Search
 	}
-	digest := sha256.Sum256([]byte(strings.Join([]string{scope.AccountID(), canvas, q.Platform, q.Query, q.Type, q.Sort, q.Cursor, operation}, "\x00")))
+	digest := sha256.Sum256([]byte(strings.Join([]string{scope.AccountID(), canvas, q.Platform, q.Query, q.Type, q.Sort, q.Cursor, operation, s.social.Paging()[q.Platform], fmt.Sprint(limit)}, "\x00")))
 	id := fmt.Sprintf("manual_%x", digest[:16])
 	lock := &browseLocks[digest[0]%64]
 	lock.Lock()
@@ -128,7 +138,7 @@ func (s *Service) BrowsePage(ctx context.Context, scope store.AccountScope, canv
 		answer.Points = p.Cost
 		return answer, nil
 	}
-	p, err := s.social.Search(ctx, q, token)
+	p, err := s.social.SearchWith(ctx, q, token, socialsearch.Operation{Scope: scope.AccountID() + "/" + canvas, ID: operation, Limit: limit, Budget: limit*2000 + 2000})
 	if err != nil {
 		return nil, err
 	}
@@ -141,4 +151,40 @@ func (s *Service) BrowsePage(ctx context.Context, scope store.AccountScope, canv
 	answer.Sort = q.Sort
 	answer.Points = p.Cost
 	return answer, nil
+}
+
+func (s *Service) PickerBill(ctx context.Context, scope store.AccountScope, canvas string, r PickerRef) (int, error) {
+	if e := pickerScope(ctx, scope, canvas); e != nil {
+		return 0, e
+	}
+	page, e := s.pickerPage(ctx, scope, canvas, r)
+	if e != nil || page.Batch == nil {
+		return 0, ErrNotFound
+	}
+	if page.Batch.Settled > 0 {
+		return page.Batch.Settled, nil
+	}
+	bill, ok := s.social[r.Platform].(interface {
+		Bill(context.Context, string) (int, error)
+	})
+	if !ok {
+		return 0, ErrNotFound
+	}
+	return bill.Bill(ctx, page.Batch.ID)
+}
+
+func (s *Service) StopCollection(ctx context.Context, scope store.AccountScope, canvas, operation string) error {
+	if _, err := uuid.Parse(operation); err != nil {
+		return socialsearch.ErrQuery
+	}
+	if e := pickerScope(ctx, scope, canvas); e != nil {
+		return e
+	}
+	target, ok := s.social[socialsearch.Pinterest].(interface {
+		Stop(context.Context, string, string) error
+	})
+	if !ok {
+		return ErrNotFound
+	}
+	return target.Stop(ctx, scope.AccountID()+"/"+canvas, operation)
 }

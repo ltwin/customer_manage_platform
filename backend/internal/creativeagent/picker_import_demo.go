@@ -77,7 +77,11 @@ func (s *Service) PickerImport(ctx context.Context, scope store.AccountScope, ca
 		}
 		title := excerpt(img.Title, 68)
 		if img.Author != "" {
-			title = excerpt(img.Author, 18) + " · " + title
+			if img.Rank > 0 {
+				title = "Pinterest · " + title
+			} else {
+				title = excerpt(img.Author, 18) + " · " + title
+			}
 		}
 		if r.UsePreview {
 			if img.Preview == "" || !validWebPageURL(img.Preview) {

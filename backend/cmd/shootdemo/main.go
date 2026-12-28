@@ -81,6 +81,8 @@ func (d *demo) selectVersion() error {
 		d.version, d.origin, d.api = "v10", "http://127.0.0.1:8790", "127.0.0.1:18790"
 	case "v11":
 		d.version, d.origin, d.api = "v11", "http://127.0.0.1:8791", "127.0.0.1:18791"
+	case "v30":
+		d.version, d.origin, d.api = "v30", "http://127.0.0.1:8810", "127.0.0.1:18810"
 	case "v29":
 		d.version, d.origin, d.api = "v29", "http://127.0.0.1:8809", "127.0.0.1:18809"
 	case "v28":
@@ -123,8 +125,8 @@ func (d *demo) selectVersion() error {
 	}
 	d.director = true
 	switch d.version {
-	case "v29":
-		creativeagent.EnableInspiration(d.cfg.CreativeWebImageAllowFakeIP)
+	case "v29", "v30":
+		creativeagent.EnableInspiration(d.cfg.CreativeWebImageAllowFakeIP, d.version)
 	case "v28":
 		creativeagent.EnablePickerStudio(d.cfg.CreativeWebImageAllowFakeIP)
 	case "v27":
@@ -303,7 +305,7 @@ func (d *demo) gatewayOptions(ctx context.Context) (llmgateway.Options, error) {
 		}
 		scope := db.ScopeFor(auth.AccountContext{AccountID: ids[0]})
 		configure := llmgateway.ConfigureShootV10
-		if version == "v22" || version == "v23" || version == "v24" || version == "v25" || version == "v26" || version == "v27" || (version == "v28" || version == "v29") {
+		if version == "v22" || version == "v23" || version == "v24" || version == "v25" || version == "v26" || version == "v27" || (version == "v28" || version == "v29" || version == "v30") {
 			configure = llmgateway.ConfigureShootV22
 		}
 		if err = configure(ctx, scope, &opts); err != nil {
@@ -331,7 +333,7 @@ func (d *demo) gatewayOptions(ctx context.Context) (llmgateway.Options, error) {
 }
 
 func isGeneration(version string) bool {
-	return version == "v16" || version == "v17" || version == "v18" || version == "v19" || version == "v20" || version == "v21" || version == "v22" || version == "v23" || version == "v24" || version == "v25" || version == "v26" || version == "v27" || (version == "v28" || version == "v29")
+	return version == "v16" || version == "v17" || version == "v18" || version == "v19" || version == "v20" || version == "v21" || version == "v22" || version == "v23" || version == "v24" || version == "v25" || version == "v26" || version == "v27" || (version == "v28" || version == "v29" || version == "v30")
 }
 func hasStudio(version string) bool { return version == "v15" || isGeneration(version) }
 func hasStudy(version string) bool  { return version == "v14" || hasStudio(version) }
@@ -382,7 +384,7 @@ func (d *demo) agent(ctx context.Context) error {
 		pack = "v16"
 	}
 	packages := "docs/prototypes/creative-workspace/" + pack + "/skills"
-	if version == "v19" || version == "v20" || version == "v21" || version == "v22" || version == "v23" || version == "v24" || version == "v25" || version == "v26" || version == "v27" || (version == "v28" || version == "v29") {
+	if version == "v19" || version == "v20" || version == "v21" || version == "v22" || version == "v23" || version == "v24" || version == "v25" || version == "v26" || version == "v27" || (version == "v28" || version == "v29" || version == "v30") {
 		packages = "var/" + version + "/skills"
 	}
 	if _, err = skills.SyncPlatform(ctx, os.DirFS(packages)); err != nil {
@@ -437,7 +439,7 @@ func (d *demo) agent(ctx context.Context) error {
 			generationCredential = v15ImageCredential
 		}
 		compose := creativegeneration.Compose
-		if version == "v26" || version == "v27" || (version == "v28" || version == "v29") {
+		if version == "v26" || version == "v27" || (version == "v28" || version == "v29" || version == "v30") {
 			compose = creativegeneration.ComposeReferences
 		}
 		d.gen, err = compose(gateway, opts.Catalog.Currency(), media, generationCredential)
@@ -510,7 +512,7 @@ func (d *demo) listen(ctx context.Context) error {
 			http.NotFound(w, r)
 			return
 		}
-		if (version == "v19" || version == "v20" || version == "v21" || version == "v22" || version == "v23" || version == "v24" || version == "v25" || version == "v26" || version == "v27" || (version == "v28" || version == "v29")) && r.URL.Path == "/api/v1/creative/v19/visual" {
+		if (version == "v19" || version == "v20" || version == "v21" || version == "v22" || version == "v23" || version == "v24" || version == "v25" || version == "v26" || version == "v27" || (version == "v28" || version == "v29" || version == "v30")) && r.URL.Path == "/api/v1/creative/v19/visual" {
 			d.visual(w, r)
 			return
 		}
@@ -527,11 +529,11 @@ func (d *demo) listen(ctx context.Context) error {
 			d.audition(w, r)
 			return
 		}
-		if (version == "v26" || version == "v27" || (version == "v28" || version == "v29")) && r.URL.Path == "/api/v1/creative/v26/results" {
+		if (version == "v26" || version == "v27" || (version == "v28" || version == "v29" || version == "v30")) && r.URL.Path == "/api/v1/creative/v26/results" {
 			d.results(w, r)
 			return
 		}
-		if (version == "v26" || version == "v27" || (version == "v28" || version == "v29")) && r.URL.Path == "/api/v1/creative/v26/selection" {
+		if (version == "v26" || version == "v27" || (version == "v28" || version == "v29" || version == "v30")) && r.URL.Path == "/api/v1/creative/v26/selection" {
 			d.selection(w, r)
 			return
 		}
@@ -539,7 +541,7 @@ func (d *demo) listen(ctx context.Context) error {
 			d.projectCard(w, r)
 			return
 		}
-		if (version == "v28" || version == "v29") && strings.HasPrefix(r.URL.Path, "/api/v1/creative/"+version+"/social/") {
+		if (version == "v28" || version == "v29" || version == "v30") && strings.HasPrefix(r.URL.Path, "/api/v1/creative/"+version+"/social/") {
 			d.socialPicker(w, r)
 			return
 		}

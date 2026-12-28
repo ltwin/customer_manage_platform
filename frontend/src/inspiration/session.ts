@@ -65,6 +65,9 @@ export function inView(tile: { y: number; height: number }, top: number, height:
 export type Memory = {
   platform?: string
   pinQueries?: string[]
+  sites?: Record<string, { current: string; shape: Shape }>
+  hideAI?: boolean
+  showSimilar?: boolean
   current: string
   ranks: Record<string, Rank>
   positions: Record<string, number>

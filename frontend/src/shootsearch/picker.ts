@@ -29,7 +29,12 @@ export type Photo = {
   link: string
   sample?: Reference
 }
-export type Draft = { ids: string[]; note: string; notes: Record<string, string> }
+export type Draft = {
+  origins?: Record<string, string>
+  ids: string[]
+  note: string
+  notes: Record<string, string>
+}
 export const handle = (p: SocialPage) => ({
   search_id: p.search_id,
   query: p.query,

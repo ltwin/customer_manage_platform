@@ -1,3 +1,4 @@
+import { socialApi } from '../shootbinding/version.ts'
 import { useContext, useState, useRef } from 'react'
 import { RoomContext } from '../shootroom/host.ts'
 import { currentAccount, send } from '../creative-canvas/editor/api.ts'
@@ -5,7 +6,7 @@ import { fetchCanvas } from '../shootexpo/data.ts'
 import { keep } from '../shootset/choices.ts'
 import { locator, message, type Photo, type Draft } from '../shootsearch/picker.ts'
 import type { Input } from '../shootsearch/Picker.tsx'
-const api = '/v29/social/'
+const api = socialApi
 export function usePlacement(
   { canvas, record, standalone, conversation, locked, close }: Input,
   selected: Photo[],

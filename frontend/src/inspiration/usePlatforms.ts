@@ -1,19 +1,25 @@
 import { useState, useEffect } from 'react'
 import { read } from '../creative-canvas/editor/api.ts'
-import { inspirationStudio } from '../shootbinding/version.ts'
+import { inspirationStudio, socialApi } from '../shootbinding/version.ts'
 
-// Only report configured sources. Opening the controls never sends a keyword.
-export function usePlatforms(enabled = true) {
-  const [platforms, set] = useState<string[]>([])
+type Capabilities = {
+  platforms: string[] | null
+  paging?: Record<string, 'native' | 'batch' | 'single'>
+}
+export function useSources(enabled = true) {
+  const [sources, set] = useState<Capabilities>({ platforms: [] })
   useEffect(() => {
     if (!enabled || !inspirationStudio) return
     const ctl = new AbortController()
-    void read<{ platforms: string[] | null }>('/v29/social/platforms', ctl.signal)
+    void read<Capabilities>(socialApi + 'platforms', ctl.signal)
       .then((r) => {
-        if (!ctl.signal.aborted) set(r.platforms ?? [])
+        if (!ctl.signal.aborted) set(r)
       })
       .catch(() => {})
     return () => ctl.abort()
   }, [enabled])
-  return platforms
+  return { configured: sources.platforms ?? [], paging: sources.paging ?? {} }
+}
+export function usePlatforms(enabled = true) {
+  return useSources(enabled).configured
 }

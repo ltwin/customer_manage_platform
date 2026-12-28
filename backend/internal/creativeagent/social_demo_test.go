@@ -254,6 +254,9 @@ func checkSocialChoice(t *testing.T, f *fixture, conv string, want bool) {
 
 func TestShootDemoSocialOrder(t *testing.T) {
 	useGenerationStudio(t)
+	oldInspiration := inspirationStudio
+	inspirationStudio = true
+	t.Cleanup(func() { inspirationStudio = oldInspiration })
 	old, turn, prev, dir, delegate := extensionProofTools, extensionTurnTools, referenceStudio, sheetDir, extensionDelegate
 	defer func() {
 		extensionProofTools, extensionTurnTools, referenceStudio, sheetDir, extensionDelegate = old, turn, prev, dir, delegate
@@ -280,7 +283,7 @@ name: shoot-set
 description: 先确认再调研
 metadata:
   social-after: production
-allowed-tools: offer_choices search_social
+allowed-tools: offer_choices search_social present_search_results
 ---
 先逐镜确认。`)}})
 	if err != nil {
@@ -299,6 +302,14 @@ allowed-tools: offer_choices search_social
 			if toolName == "testPins" {
 				toolName = searchSocialTool
 				input = `{"platform":"pinterest","query":"female sword lunge"}`
+			}
+			if q, ok := strings.CutPrefix(toolName, "pin:"); ok {
+				toolName = searchSocialTool
+				input = fmt.Sprintf(`{"platform":"pinterest","query":%q}`, q)
+			}
+			if toolName == "channels" {
+				toolName = presentResultsTool
+				input = `{"channels":["idol dance pose"],"channel_platform":"pinterest"}`
 			}
 			if toolName == choicesTool {
 				input = `{"kind":"production","title":"制作方式","options":["实拍","CG 半合成","CG 全合成"],"rows":[{"id":"s1","label":"01","value":"CG 全合成"},{"id":"s2","label":"02","value":"CG 半合成"},{"id":"s3","label":"03","value":"实拍"}]}`
@@ -339,4 +350,24 @@ allowed-tools: offer_choices search_social
 		t.Fatal("unexpected xhs search")
 	}
 
+	answer := func(mode string) string {
+		return "开始规划 · 逐镜制作方式\n01 · CG 全合成\n02 · CG 半合成\n03 · 实拍\n" + mode + "\n选择单 " + id
+	}
+	invite := run(answer(pinChoice), "channels")
+	if len(pins.calls) != 1 || f.count("creative_agent_steps", "run_id=$1 AND tool_key='present_search_results' AND state='succeeded'", invite) != 1 {
+		t.Fatal("keywords only")
+	}
+	run("只查可爱偶像，无剑", "pin:idol dance pose reference")
+	run("只补低角度透视", "pin:low angle foreshortening pose")
+	if len(pins.calls) != 3 || pins.calls[1] != "idol dance pose reference/" || pins.calls[2] != "low angle foreshortening pose/" {
+		t.Fatal(pins.calls)
+	}
+	deny := run(answer(offlineChoice), "channels", searchSocialTool, "testPins")
+	if len(pins.calls) != 3 || len(stub.calls) != 1 || f.count("creative_agent_steps", "run_id=$1 AND tool_key='present_search_results' AND state='succeeded'", deny) != 0 {
+		t.Fatal("offline search")
+	}
+	run(answer(mixedChoice), "pin:cute shy pose", searchSocialTool, "pin:telephoto portrait", "pin:fisheye pose")
+	if len(pins.calls) != 5 || len(stub.calls) != 2 {
+		t.Fatal("shared budget", pins.calls, stub.calls)
+	}
 }

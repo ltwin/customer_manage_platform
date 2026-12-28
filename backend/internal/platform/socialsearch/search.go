@@ -65,17 +65,20 @@ func (r Request) Normalize() (Request, error) {
 }
 
 type Image struct {
-	Board     bool   `json:"board_only,omitempty"`
-	ID        string `json:"image_id"`
-	Post      string `json:"post_id"`
-	Title     string `json:"title"`
-	Author    string `json:"author,omitempty"`
-	Width     int    `json:"width,omitempty"`
-	Height    int    `json:"height,omitempty"`
-	Likes     int    `json:"likes,omitempty"`
-	Summary   string `json:"summary,omitempty"`
-	Published int64  `json:"published,omitempty"`
-	Favorites int    `json:"favorites,omitempty"`
+	AI            *bool  `json:"ai,omitempty"`
+	MissingSource bool   `json:"missing_source,omitempty"`
+	Rank          int    `json:"rank,omitempty"`
+	Board         bool   `json:"board_only,omitempty"`
+	ID            string `json:"image_id"`
+	Post          string `json:"post_id"`
+	Title         string `json:"title"`
+	Author        string `json:"author,omitempty"`
+	Width         int    `json:"width,omitempty"`
+	Height        int    `json:"height,omitempty"`
+	Likes         int    `json:"likes,omitempty"`
+	Summary       string `json:"summary,omitempty"`
+	Published     int64  `json:"published,omitempty"`
+	Favorites     int    `json:"favorites,omitempty"`
 }
 
 type Candidate struct {
@@ -88,6 +91,7 @@ type Candidate struct {
 }
 
 type Page struct {
+	Batch    *BatchInfo  `json:"batch,omitempty"`
 	Kind     string      `json:"kind,omitempty"`
 	Sort     string      `json:"sort,omitempty"`
 	Items    []Candidate `json:"items"`
@@ -112,6 +116,9 @@ func (r Routes) Platforms() []string {
 }
 
 func (r Routes) Search(ctx context.Context, in Request, token string) (Page, error) {
+	return r.SearchWith(ctx, in, token, Operation{})
+}
+func (r Routes) SearchWith(ctx context.Context, in Request, token string, op Operation) (Page, error) {
 	q, err := in.Normalize()
 	if err != nil || r[q.Platform] == nil || (q.Cursor == "") != (token == "") {
 		return Page{}, ErrQuery
@@ -124,7 +131,13 @@ func (r Routes) Search(ctx context.Context, in Request, token string) (Page, err
 		}
 		p, err = provider.Notes(ctx, q.Query, q.Sort, token)
 	} else {
-		p, err = r[q.Platform].Images(ctx, q.Query, token)
+		if batch, ok := r[q.Platform].(interface {
+			Collect(context.Context, string, string, Operation) (Page, error)
+		}); ok {
+			p, err = batch.Collect(ctx, q.Query, token, op)
+		} else {
+			p, err = r[q.Platform].Images(ctx, q.Query, token)
+		}
 	}
 	p.Kind = q.Type
 	p.Sort = q.Sort
@@ -150,3 +163,19 @@ func Unique(items []Candidate) []Candidate {
 	}
 	return out
 }
+
+// A batch cursor reads data already collected. Only a native cursor may
+// initiate another provider search. Unknown providers default to one page.
+func (r Routes) Paging() map[string]string {
+	modes := map[string]string{}
+	for _, key := range r.Platforms() {
+		modes[key] = "single"
+		if p, ok := r[key].(interface{ Paging() string }); ok {
+			modes[key] = p.Paging()
+		}
+	}
+	return modes
+}
+func (*SerpPins) Paging() string { return "native" }
+
+func (*DataX) Paging() string { return "native" }
