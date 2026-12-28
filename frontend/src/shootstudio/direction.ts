@@ -1,20 +1,34 @@
 import { lensLabel, ratios, type Lens } from '../shootset/optics.ts'
 export { ratios }
-export type ShotDirection = Lens & {
-  id?: string
-  method?: string
-  camera?: string
-  light?: string
-  practical?: string
-  post?: string
-  prompt?: string
-  title: string
-  story?: string
-  mood: string
-  framing: string
-  aspect: string
-  beat: string
+export type ShotResearch = {
+  basis?: 'selected' | 'provided' | 'offline' | 'no_match' | 'skip'
+  inspiration?: string
+  selection_ids?: string[]
+  sources?: {
+    purpose: 'pose' | 'composition' | 'lighting' | 'location'
+    run?: string
+    block?: string
+    host: string
+    number: number
+    use: string
+  }[]
 }
+export type ShotDirection = Lens &
+  ShotResearch & {
+    id?: string
+    method?: string
+    camera?: string
+    light?: string
+    practical?: string
+    post?: string
+    prompt?: string
+    title: string
+    story?: string
+    mood: string
+    framing: string
+    aspect: string
+    beat: string
+  }
 export type DirectionBrief = { source?: string; subject: string; shots: ShotDirection[] }
 export function directionMessage(d: DirectionBrief, skip = false) {
   const field = (s: string, max: number) => {

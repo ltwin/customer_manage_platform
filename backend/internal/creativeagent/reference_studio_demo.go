@@ -19,12 +19,19 @@ var referenceStudio bool
 
 func EnableReferenceStudio(allowFakeIP bool) {
 	setupDirections(allowFakeIP)
+	enableReferenceTools()
+}
+
+func enableReferenceTools() {
 	reg := studioRoles()
 	addSetReview(&reg)
 	registerChildren(reg)
 	referenceStudio = true
+	extensionDelegate = finishShotProposal
 	sheetDir = "var/v26/contact"
-	extensionTurnTools = func([]*schema.Message) []string { return []string{choicesTool, directionTool, delegateTool, trialTool} }
+	extensionTurnTools = func([]*schema.Message) []string {
+		return []string{choicesTool, directionTool, delegateTool, trialTool, searchImagesTool, previewWebTool, selectRefsTool}
+	}
 	extensionTools = append(extensionTools, agentToolDefinition{entry: ToolEntry{Key: choicesTool, Version: 1, DisplayName: "分行选择", EffectClass: "read_only"}, bind: func(*runtimeHandler) tool.InvokableTool { return &choiceTool{} }})
 	beforeExtensionTool = referenceAdmission
 }

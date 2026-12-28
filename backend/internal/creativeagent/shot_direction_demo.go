@@ -22,6 +22,7 @@ var aspects = []string{"2:3", "3:4", "4:5", "1:1", "3:2", "16:9", "9:16", "21:9"
 
 type directionShot struct {
 	shotLens
+	shotResearch
 	Plate     string `json:"plate,omitempty"`
 	Camera    string `json:"camera,omitempty"`
 	Light     string `json:"light,omitempty"`
@@ -74,6 +75,7 @@ func (*proposeShots) Info(context.Context) (*schema.ToolInfo, error) {
 	}
 	if referenceStudio {
 		addLensFields(fields["shots"].ElemInfo.SubParams, true)
+		addResearchFields(fields["shots"].ElemInfo.SubParams)
 		for name, hint := range map[string]string{"camera": "光圈、机位方向和退距建议。焦距、机位高度、荷兰角由专用字段提供，不重复", "light": "光调、相对灯位与补光", "practical": "现场要拍什么", "post": "后期分工，实拍写无需合成", "prompt": "独立英文文生图提示，描述造型、动作、景别、环境和光色，系统补焦距、机位高度、倾斜，正文不重复、不含参数，不超过 900 字符"} {
 			fields["shots"].ElemInfo.SubParams[name] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: hint}
 		}
@@ -90,6 +92,9 @@ func (t *proposeShots) InvokableRun(ctx context.Context, raw string, _ ...tool.O
 	if referenceStudio {
 		err := t.h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error { return t.bindDirections(ctx, tx, &d) })
 		if err != nil {
+			return "", err
+		}
+		if err = t.h.resolveResearch(ctx, d.Shots); err != nil {
 			return "", err
 		}
 	}

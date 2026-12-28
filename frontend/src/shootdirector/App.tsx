@@ -373,7 +373,7 @@ function Panel(host: DocumentHost) {
     host.focus?.([node.id], true)
     if (!entry.after) return
     const goal = referenceStudio
-      ? '已有逐镜制作方式确认就按原选择规划，否则先问镜数并给我选择制作方式。暂不试摆。'
+      ? '已确认逐镜制作方式就按原选择先核对动作与构图参考，按授权补查，再提案。否则先定镜数和制作方式。暂不试摆。'
       : reviewStudio
         ? '请沿用用户已表达的想法，先商量题材、情绪、画幅与镜头关系。方向明确后用 propose_shots 交我确认。先不搭景、不摆动作。'
         : photographer

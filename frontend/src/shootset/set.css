@@ -775,3 +775,42 @@
     gap: 2px;
   }
 }
+
+.rs-evidence[open] {
+  margin-block: 5px;
+  padding: 4px 10px;
+  background: var(--wash);
+  border-radius: 8px;
+}
+.rs-evidence summary small {
+  margin-inline-start: 10px;
+  font-size: 11px;
+}
+.rs-sample {
+  border-top: 1px solid var(--edge);
+  padding: 8px 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+:is(.rs-planner, .rs-board) .rs-sample p {
+  font-size: 12px;
+  margin: 3px 0 0;
+}
+:is(.rs-planner, .rs-board) .rs-sample > button {
+  flex: none;
+  padding: 0;
+  width: 24%;
+  max-width: 88px;
+}
+.rs-sample > button:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+.rs-studies > summary {
+  cursor: pointer;
+  color: var(--sub);
+  font-size: 12px;
+  padding: 6px 0;
+}

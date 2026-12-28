@@ -1,0 +1,144 @@
+//go:build shootdemo
+
+package creativeagent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/cloudwego/eino/schema"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
+)
+
+// The planner describes a visual relationship. The server supplies the
+// provenance, never a model-written URL, title or host.
+type shotResearch struct {
+	Basis       string       `json:"basis,omitempty"`
+	Inspiration string       `json:"inspiration,omitempty"`
+	Selections  []string     `json:"selection_ids,omitempty"`
+	Sources     []shotSource `json:"sources,omitempty"`
+}
+
+type shotSource struct {
+	Run     string `json:"run"`
+	Block   string `json:"block"`
+	Purpose string `json:"purpose"`
+	Host    string `json:"host"`
+	Number  int    `json:"number"`
+	Use     string `json:"use"`
+}
+
+var shotBases = []string{"selected", "provided", "offline", "no_match", "skip"}
+
+func addResearchFields(fields map[string]*schema.ParameterInfo) {
+	fields["basis"] = &schema.ParameterInfo{Type: schema.String, Required: true, Enum: shotBases, Desc: "有选图用 selected。已有本地参考 provided，无联网或看图授权 offline，检索后无合用图 no_match，明确跳过 skip。角色卡不能充当动作参考。"}
+	fields["inspiration"] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: "110 字内。看到的具体关系和这镜如何拍，落实到动作、光线与英文提示词。不写编号或网址。没有可见图时注明局限和替代拍法。"}
+	fields["selection_ids"] = &schema.ParameterInfo{Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}, Desc: "selected 必填本对话 select_references 返回的 1–4 个 selection_id，可跨镜复用，禁止角色设定组。其余省略。"}
+}
+
+func (r shotResearch) validate(i int) error {
+	if !slices.Contains(shotBases, r.Basis) || !phrase(r.Inspiration, 110) || strings.Contains(r.Inspiration, "://") || len(r.Sources) > 0 {
+		return refuseTool("第 %d 镜请填写 basis 和 inspiration。缺动作或构图图且获准时，先搜图、看图并按用途选图。已有资料或未联网如实说明，不填 sources。", i+1)
+	}
+	if (r.Basis == "selected") != (len(r.Selections) > 0) || len(r.Selections) > 4 {
+		return refuseTool("第 %d 镜引用站外视觉依据时填 selected 和 1–4 个 selection_ids，其余情况省略编号。", i+1)
+	}
+	for j, id := range r.Selections {
+		if id == "" || slices.Contains(r.Selections[:j], id) {
+			return refuseTool("第 %d 镜的选图编号为空或重复。", i+1)
+		}
+	}
+	return nil
+}
+
+// selection rechecks account, conversation, visibility, retention and media
+// access. The selector already checked pixels and purpose before issuing it.
+// Only read stored search results here. No new search, download or import.
+func (h *runtimeHandler) shotSources(ctx context.Context, id string) ([]shotSource, error) {
+	rec, err := h.selection(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if rec.Purpose == "character" {
+		return nil, refuseTool("角色设定只核对造型。动作、构图、光影或场地需按对应用途看图并选图。")
+	}
+	originals, err := h.chosenOriginals(ctx, rec)
+	if err != nil {
+		return nil, err
+	}
+	sources := make([]shotSource, 0, len(rec.Items))
+	for i, img := range originals.Images {
+		raw := img.PageURL
+		if raw == "" {
+			raw = img.ImageURL
+		}
+		link, err := url.Parse(raw)
+		if err != nil || link.Hostname() == "" {
+			return nil, refuseTool("未能核对图片来源。")
+		}
+		sources = append(sources, shotSource{
+			Run: rec.Items[i].Run, Block: rec.Items[i].Block,
+			Purpose: rec.Purpose, Host: strings.TrimPrefix(strings.ToLower(link.Hostname()), "www."),
+			Number: rec.Items[i].Number, Use: rec.Items[i].Use,
+		})
+	}
+	return sources, nil
+}
+
+func (h *runtimeHandler) resolveResearch(ctx context.Context, shots []directionShot) error {
+	groups := make(map[string][]shotSource)
+	for i := range shots {
+		s := &shots[i]
+		if err := s.validate(i); err != nil {
+			return err
+		}
+		for _, id := range s.Selections {
+			if _, ok := groups[id]; !ok {
+				refs, err := h.shotSources(ctx, id)
+				if err != nil {
+					return err
+				}
+				groups[id] = refs
+			}
+			s.Sources = append(s.Sources, groups[id]...)
+		}
+	}
+	return nil
+}
+
+// A completed direction card is the handoff. During its one-line acknowledgement
+// do not resend contact sheets, search payloads or all of the long prompts.
+// A refusal or a new user message must keep the normal working context.
+func finishShotProposal(ctx context.Context, h *runtimeHandler, m *schema.Message, name string) ([]llmgateway.Message, []string, error) {
+	if name != directionTool || m.Role != schema.Tool || m.Extra["creative_history_group"] != nil {
+		return nil, nil, nil
+	}
+	var brief directionBrief
+	err := h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		data, err := reviewPayload(ctx, tx, h.held.RunID, name, m.Content)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(data, &brief)
+	})
+	if err != nil || brief.Source == "" || !brief.valid() {
+		return nil, nil, nil
+	}
+	selected := 0
+	for _, s := range brief.Shots {
+		if len(s.Sources) > 0 {
+			selected++
+		}
+	}
+	const guide = "摄影师的分镜方向卡已展示。只用一句简短中文提示可在卡内核对依据、调整方向或继续选参考。不要调用工具，不复述方案、猜测来源或声称已生图。"
+	note := fmt.Sprintf("已展示 %d 镜，其中 %d 镜有核对过的站外选图。", len(brief.Shots), selected)
+	return []llmgateway.Message{
+		{Role: llmgateway.RoleSystem, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: guide}}},
+		{Role: llmgateway.RoleUser, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: note}}},
+	}, nil, nil
+}

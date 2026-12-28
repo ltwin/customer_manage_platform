@@ -15,6 +15,11 @@ export function packReferences(out) {
         'mm,aspect,roll} 依确认画幅、焦距和退距设计。保持水平用 roll=0，荷兰角给非零的倾斜角度。高机位时 at 的 Y 高于 to，低机位反之。',
       ),
   )
+  const installFieldGuide = (dir) => {
+    const refs = resolve(dir, 'references')
+    mkdirSync(refs, { recursive: true })
+    writeFileSync(resolve(refs, 'field.md'), readFileSync(new URL('field.md', import.meta.url)))
+  }
   const setReview = resolve(out, 'shoot-set-review.v1')
   mkdirSync(setReview, { recursive: true })
   writeFileSync(
@@ -39,24 +44,24 @@ allowed-tools: delegate_task
     }),
   )
   const proposal = resolve(out, 'shoot-set.v1')
-  mkdirSync(proposal, { recursive: true })
+  installFieldGuide(proposal)
   writeFileSync(
     resolve(proposal, 'SKILL.md'),
     `---
 name: shoot-set
 description: 按已确认的每镜制作方式，给整组摄影方向和参考图提示词。只规划，不下单。
-allowed-tools: read_canvas read_asset offer_choices propose_shots
+allowed-tools: read_canvas read_asset read_skill_resource search_images preview_web_images select_references offer_choices propose_shots
 ---
 ` +
       guide +
-      '\n已明确有卡时只需 read_canvas 核对角色卡修订，然后立即调 propose_shots。已有足够信息时不查其他资料。缺造型时交回 Cosplay 拍摄协作。',
+      '\n有卡时先 read_canvas 核对修订，再按上述视觉调研规则补足分镜依据。场照与布光笔记可用 read_skill_resource 读 references/field.md。缺造型时交回 Cosplay 拍摄协作。',
   )
   writeFileSync(
     resolve(proposal, 'manifest.json'),
     JSON.stringify({
       manifest_schema_version: 2,
       display_name: '组照方向',
-      required_tools: ['read_canvas@1', 'offer_choices@1', 'propose_shots@1'],
+      required_tools: ['read_canvas@1', 'read_skill_resource@2', 'offer_choices@1', 'propose_shots@1'],
       required_model_capabilities: ['tool_calling'],
       output_guidance: '逐镜规划。',
     }),
@@ -64,9 +69,7 @@ allowed-tools: read_canvas read_asset offer_choices propose_shots
   for (const key of ['cosplay-shoot-planning', 'shoot-direction', 'shoot-previs']) {
     const path = resolve(out, key + '.v1/SKILL.md')
     const [head, body] = readFileSync(path, 'utf8').split('\n---\n')
-    const references = resolve(out, key + '.v1/references')
-    mkdirSync(references, { recursive: true })
-    writeFileSync(resolve(references, 'field.md'), readFileSync(new URL('field.md', import.meta.url)))
+    installFieldGuide(resolve(out, key + '.v1'))
     const manifest = resolve(out, key + '.v1/manifest.json')
     const config = JSON.parse(readFileSync(manifest, 'utf8'))
     const remove =

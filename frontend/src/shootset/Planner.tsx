@@ -1,3 +1,4 @@
+import { Evidence } from './Evidence.tsx'
 import { useContext, useState } from 'react'
 import { ChevronDown, ChevronUp, ArrowRight, Pencil, Plus, Trash } from 'lucide-react'
 import { RoomContext } from '../shootroom/host.ts'
@@ -156,6 +157,7 @@ export function Planner({
           ) : (
             <>
               <p>{s.beat}</p>
+              <Evidence shot={s} />
               <details>
                 <summary>机位、用光与分工</summary>
                 {[s.camera, s.light, s.practical, s.post].map(

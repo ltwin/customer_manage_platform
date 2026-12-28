@@ -24,7 +24,10 @@ import {
   framings,
 } from '../src/shootset/optics.ts'
 import { reviewMessage } from '../src/shootset/review.ts'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { packReferences } from '../../docs/prototypes/creative-workspace/v26/pack.mjs'
 const count = (n) =>
   Array.from({ length: n }, (_, i) => ({ id: 's' + i, label: '' + (i + 1), suggest: methods[i % 3] }))
 const plan = (n) =>
@@ -179,4 +182,51 @@ test('对照预演使用确认的焦距、画幅、俯仰与倾斜，旧卡仍�
     const lens = comparisonLens({ ...legacy, focal_mm, viewpoint: '低机位' }, base)
     assert(lens.target[1] + lens.distance * Math.sin((lens.elevation * Math.PI) / 180) > 0)
   }
+})
+
+test('已有卡、建卡与方向入口共用视觉调研，离线仍能装载，选图无写入权限', (t) => {
+  const out = mkdtempSync(join(tmpdir(), 'shot-research-'))
+  t.after(() => rmSync(out, { recursive: true, force: true }))
+  packReferences(out)
+  for (const key of ['shoot-set', 'cosplay-shoot-planning', 'shoot-direction', 'shoot-previs']) {
+    const read = (name) => readFileSync(join(out, key + '.v1', name), 'utf8')
+    const skill = read('SKILL.md')
+    const tools = skill.match(/^allowed-tools: (.+)$/m)[1].split(' ')
+    const required = JSON.parse(read('manifest.json')).required_tools
+    for (const name of ['search_images', 'preview_web_images', 'select_references']) {
+      assert(tools.includes(name))
+      assert(!required.some((ref) => ref.startsWith(name + '@')))
+    }
+    if (key === 'shoot-set') assert(!tools.includes('import_web_images'))
+    assert.match(read('references/field.md'), /小红书/)
+    assert.match(skill, /site:xiaohongshu.com.*site:pinterest.com.*site:artstation.com/)
+    assert.match(skill, /未获授权或看图不可用时，不发站外请求/)
+    assert.match(skill, /收到实际附图/)
+    assert.doesNotMatch(skill, /然后立即调 propose_shots|已有足够信息时不查其他资料/)
+  }
+})
+
+test('借鉴点按镜头保留，不把来源、内部编号或调研笔记发给生图和审片', () => {
+  const note = {
+    basis: 'selected',
+    inspiration: '构图备注',
+    selection_ids: ['ccst_demo'],
+    sources: [{ purpose: 'pose', host: 'example.org', number: 4, use: '图上观察' }],
+    prompt: 'off-centre full figure, raised blade',
+  }
+  const value = plan(3)
+  let g = fromProposal({
+    subject: '场照',
+    shots: value.rows.map((r, i) => (i === 1 ? { ...r, ...note } : r)),
+  })
+  g = reorder(g, 1, 0)
+  g = changeRow(g, g.rows[0].id, { aspect: '21:9' })
+  assert.deepEqual(g.rows[0].sources, note.sources)
+  assert.equal(g.rows[2].basis, undefined)
+  assert.equal(referencePrompt(g.rows[0]), note.prompt)
+  for (const r of g.rows) g = receive(g, r.id, r.revision, [{ revision: r.revision, source: 'pic-' + r.id }])
+  assert.doesNotMatch(
+    reviewMessage(g) + directionMessage({ subject: g.subject, shots: g.rows }),
+    /ccst_demo|example.org|图上观察|构图备注/,
+  )
 })

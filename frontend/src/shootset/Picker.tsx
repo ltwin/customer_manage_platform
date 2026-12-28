@@ -1,3 +1,4 @@
+import { Evidence } from './Evidence.tsx'
 import { useState, useContext, useEffect, useRef } from 'react'
 import { Download, Maximize2, Plus, Undo2, Expand, X } from 'lucide-react'
 import { mediaTicket } from '../creative-canvas/editor/media.ts'
@@ -311,6 +312,7 @@ export function Picker(props: PanelProps) {
                 {r.framing} · {lensLabel(r)}
               </small>
             )}
+            <Evidence shot={r} />
             {!!r.pictures.length && (
               <div className="rs-strip">
                 {r.pictures.map((p) => (

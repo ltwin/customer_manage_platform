@@ -219,19 +219,28 @@ function TurnResults({
   const linked = requestedTake(request) && scripts.length === 1 ? scripts[0].id : ''
   useEffect(() => rememberScript(linked), [linked, rememberScript])
   if (!key && !hasStudies) return null
+  const planned = referenceStudio && completed(blocks, ['propose_shots']).length > 0
+  const studies = hasStudies && (
+    <VisualReferences
+      blocks={blocks}
+      canvas={canvas}
+      readOnly={readOnly || (!!turn?.research?.selection && !turn.offer && !!latest)}
+      hideCharacter={
+        !!turn?.offer &&
+        turn.offer.purpose === 'character_sheet' &&
+        !!(turn.research?.webInputs || turn.research?.selection)
+      }
+    />
+  )
   return (
     <>
-      {researchStudio && (
-        <VisualReferences
-          blocks={blocks}
-          canvas={canvas}
-          readOnly={readOnly || (!!turn?.research?.selection && !turn.offer && !!latest)}
-          hideCharacter={
-            !!turn?.offer &&
-            turn.offer.purpose === 'character_sheet' &&
-            !!(turn.research?.webInputs || turn.research?.selection)
-          }
-        />
+      {planned && studies ? (
+        <details className="rs-studies">
+          <summary>浏览本轮调研图</summary>
+          {studies}
+        </details>
+      ) : (
+        studies
       )}
       {failed && (
         <section className="sr-sheet">
@@ -253,7 +262,8 @@ function TurnResults({
           research={turn.research}
         />
       )}
-      {!turn?.offer &&
+      {!planned &&
+        !turn?.offer &&
         turn?.research &&
         generationDemo &&
         (!researchStudio ||

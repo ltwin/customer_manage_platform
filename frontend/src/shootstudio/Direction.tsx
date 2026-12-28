@@ -1,5 +1,5 @@
 import { Planner } from '../shootset/Planner.tsx'
-import { scopeKey } from '../shootset/scope.ts'
+import { scopeKey, StudyConversation } from '../shootset/scope.ts'
 import { useContext, useEffect, useState } from 'react'
 import { Pencil, X, Plus } from 'lucide-react'
 import type { ResultProps } from '../creative-canvas/editor/documentExtension.ts'
@@ -42,12 +42,14 @@ export function Direction(props: ResultProps) {
     )
   if (entry?.id === b.id && entry.brief.source)
     return (
-      <Planner
-        key={b.id}
-        value={entry.brief}
-        storage={scopeKey(props) + '.direction.' + b.id}
-        locked={!!running || readOnly}
-      />
+      <StudyConversation.Provider value={props.conversation}>
+        <Planner
+          key={b.id}
+          value={entry.brief}
+          storage={scopeKey(props) + '.direction.' + b.id}
+          locked={!!running || readOnly}
+        />
+      </StudyConversation.Provider>
     )
   return entry?.id === b.id ? (
     <>

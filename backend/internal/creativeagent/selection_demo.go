@@ -148,7 +148,7 @@ func (t *selector) InvokableRun(ctx context.Context, raw string, _ ...tool.Optio
 		if a.Purpose == "character" && len(out.Items) == 0 && (len(p.Cells) != 1 || outfitStudio && len(p.Crop) > 0) {
 			return "", refuseTool("请先用 preview_web_images 单独放大主图核实身份与服装，传未裁剪的整图。将该单张的 preview_id 作为首项。")
 		}
-		if p.Purpose != "" && p.Purpose != a.Purpose {
+		if (p.Purpose != "" || referenceStudio && a.Purpose != "character") && p.Purpose != a.Purpose {
 			return "", refuseTool("该批用途不同，请按原用途选图。需要另作他用时先按新用途复看。")
 		}
 		if p.Proof == "" || !slices.Contains(p.Cells, researchCell{Number: it.Number, Available: true}) {

@@ -1,4 +1,6 @@
+import type { ShotResearch } from './direction.ts'
 import { chosenGroups, purposeLabels, referenceGroups, type Selection } from './choices.ts'
+import { StudyConversation } from '../shootset/scope.ts'
 import { useContext, useEffect, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { ArrowUpRight, Check, ChevronRight, Images, Plus } from 'lucide-react'
@@ -57,6 +59,85 @@ function useStudies(blocks: AgentBlock[], active: boolean) {
     failed: state?.key === key && state.failed,
     retry: () => bump((x) => x + 1),
   }
+}
+
+// Fetch only the selected batches of this conversation when the photographer
+// opens the disclosure. Temporary pixels stay out of persisted planning data.
+export function ShotPreviews({
+  ids,
+  sources,
+}: {
+  ids: string[]
+  sources: NonNullable<ShotResearch['sources']>
+}) {
+  const conversation = useContext(StudyConversation)
+  const blocks = useAgentRuns(
+    useShallow((state) => {
+      const matches = Object.keys(state.runs).flatMap((id) => {
+        const run = shownRun(state, id)
+        return conversation && run && !run.outdated && run.run.conversation_id === conversation
+          ? completed(run.blocks, ['preview_web_images', 'select_references'])
+          : []
+      })
+      const selected = matches.filter(
+        (b) => b.payload.tool_key === 'select_references' && ids.includes(String(b.payload.step_id)),
+      )
+      const runs = new Set(selected.map((b) => b.run_id))
+      for (const source of sources) if (source.run) runs.add(source.run)
+      return matches.filter(
+        (b) => selected.includes(b) || (runs.has(b.run_id) && b.payload.tool_key === 'preview_web_images'),
+      )
+    }),
+  )
+  const { items, selections } = useStudies(blocks, true)
+  const [active, set] = useState<Reference>()
+  const picks = ids.flatMap((id) => {
+    const s = selections.find((t) => t.selection_id === id)
+    if (!s || s.purpose === 'character') return []
+    return chosenGroups(items, [s]).get(s.purpose) ?? []
+  })
+  const visible = picks.filter((r) => r.image)
+  return (
+    <section aria-label="本镜参考图" className="rs-samples">
+      {sources.map((s, i) => {
+        const t = picks.find(
+          (p) =>
+            p.purpose === s.purpose &&
+            p.number === s.number &&
+            (s.block ? p.block === s.block && p.run === s.run : p.use === s.use && p.source === s.host),
+        )
+        return (
+          <div key={i} className="rs-sample">
+            {t?.image && (
+              <button
+                type="button"
+                aria-label={'查看' + purposeLabels[s.purpose] + '参考 ' + s.number}
+                title={s.use}
+                onClick={() => set(t)}
+              >
+                <Tile item={t} />
+              </button>
+            )}
+            <div>
+              <small>
+                {purposeLabels[s.purpose]}　{s.host} · #{s.number}
+              </small>
+              <p>{s.use}</p>
+              {t && !t.image && <small>临时预览已过期</small>}
+            </div>
+          </div>
+        )
+      })}
+      {active && (
+        <ReferenceDialog
+          items={[active, ...visible.filter((t) => t.id !== active.id && t.purpose === active.purpose)]}
+          canvas=""
+          readOnly
+          close={() => set(undefined)}
+        />
+      )}
+    </section>
+  )
 }
 function Tile({ item }: { item: Reference }) {
   return (

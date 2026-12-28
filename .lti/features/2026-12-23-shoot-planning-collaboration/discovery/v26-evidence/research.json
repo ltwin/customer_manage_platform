@@ -1,0 +1,345 @@
+{
+  "runs": [
+    {
+      "error": null,
+      "state": "succeeded",
+      "tools": [
+        {
+          "tool": "load_skill",
+          "state": "succeeded",
+          "ordinal": 2
+        },
+        {
+          "tool": "offer_choices",
+          "state": "succeeded",
+          "ordinal": 4
+        }
+      ],
+      "attempt": 1
+    },
+    {
+      "error": "creative_llm_budget_exceeded",
+      "state": "failed",
+      "tools": [
+        {
+          "tool": "load_skill",
+          "state": "succeeded",
+          "ordinal": 2
+        },
+        {
+          "tool": "read_canvas",
+          "state": "succeeded",
+          "ordinal": 4
+        },
+        {
+          "tool": "read_skill_resource",
+          "state": "succeeded",
+          "ordinal": 6
+        },
+        {
+          "tool": "read_asset",
+          "state": "succeeded",
+          "ordinal": 8
+        },
+        {
+          "hits": 0,
+          "tool": "search_images",
+          "state": "succeeded",
+          "domain": "xiaohongshu.com",
+          "ordinal": 10
+        },
+        {
+          "hits": 0,
+          "tool": "search_images",
+          "state": "succeeded",
+          "domain": "pinterest.com",
+          "ordinal": 12
+        },
+        {
+          "hits": 10,
+          "tool": "search_images",
+          "state": "succeeded",
+          "domain": "artstation.com",
+          "ordinal": 14
+        },
+        {
+          "tool": "preview_web_images",
+          "state": "succeeded",
+          "ordinal": 16,
+          "purpose": "composition",
+          "visible": [
+            1,
+            2,
+            5,
+            6
+          ]
+        },
+        {
+          "hits": 10,
+          "tool": "search_images",
+          "state": "succeeded",
+          "domain": "public",
+          "ordinal": 18
+        },
+        {
+          "tool": "preview_web_images",
+          "state": "succeeded",
+          "ordinal": 20,
+          "purpose": "composition",
+          "visible": [
+            2,
+            5,
+            6,
+            10
+          ]
+        },
+        {
+          "hits": 10,
+          "tool": "search_images",
+          "state": "succeeded",
+          "domain": "artstation.com",
+          "ordinal": 22
+        },
+        {
+          "tool": "preview_web_images",
+          "state": "succeeded",
+          "ordinal": 24,
+          "purpose": "pose",
+          "visible": [
+            1,
+            2,
+            3,
+            6,
+            7,
+            8
+          ]
+        },
+        {
+          "tool": "select_references",
+          "count": 2,
+          "state": "succeeded",
+          "ordinal": 26,
+          "purpose": "composition"
+        },
+        {
+          "tool": "select_references",
+          "count": 2,
+          "state": "succeeded",
+          "ordinal": 28,
+          "purpose": "composition"
+        },
+        {
+          "tool": "preview_web_images",
+          "state": "succeeded",
+          "ordinal": 30,
+          "purpose": "lighting",
+          "visible": [
+            5
+          ]
+        },
+        {
+          "tool": "select_references",
+          "count": 1,
+          "state": "succeeded",
+          "ordinal": 32,
+          "purpose": "lighting"
+        },
+        {
+          "tool": "propose_shots",
+          "shots": [
+            {
+              "title": "舱门前的停步",
+              "aspect": "21:9",
+              "method": "CG 全合成",
+              "sources": [
+                {
+                  "use": "前方钢柱和斜梯框出左侧，右侧舱壁退暗。借开阔地坪与明暗分区安排偏左小比例人物。",
+                  "host": "jakobkeudel.artstation.com",
+                  "number": 6,
+                  "purpose": "composition"
+                },
+                {
+                  "use": "冷色地轨收向远端亮区，用收束的地缝和低反射地板建立虚拟舱纵深。",
+                  "host": "artstation.com",
+                  "number": 2,
+                  "purpose": "composition"
+                }
+              ],
+              "focal_mm": 24,
+              "inspiration": "斜梯与立柱框住亮区，另一侧舱壁退暗，冷色地轨向远端收束。让人物站在左侧软光区，视线与地缝一同导向右侧空舱。"
+            },
+            {
+              "title": "沿展墙的侧身",
+              "aspect": "2:3",
+              "method": "实拍",
+              "sources": [
+                {
+                  "use": "借墙脚线、顶灯和亮地面的连续纵深，把消失点移到模特肩外，给耳尖留素墙。",
+                  "host": "pexels.com",
+                  "number": 2,
+                  "purpose": "composition"
+                },
+                {
+                  "use": "低姿里一膝着地、另一腿前置，双臂高低错开。截取单膝上方的回眸线和暗背景。",
+                  "host": "pexels.com",
+                  "number": 5,
+                  "purpose": "composition"
+                }
+              ],
+              "focal_mm": 50,
+              "inspiration": "走廊参考里墙脚线和顶灯沿纵深排列。把消失点从人物背后移到肩外，用素墙留出兔耳轮廓，让腿线和垂剑各自完整。"
+            },
+            {
+              "title": "回眸一线",
+              "aspect": "3:2",
+              "method": "CG 半合成",
+              "sources": [
+                {
+                  "use": "借墙脚线、顶灯和亮地面的连续纵深，把消失点移到模特肩外，给耳尖留素墙。",
+                  "host": "pexels.com",
+                  "number": 2,
+                  "purpose": "composition"
+                },
+                {
+                  "use": "低姿里一膝着地、另一腿前置，双臂高低错开。截取单膝上方的回眸线和暗背景。",
+                  "host": "pexels.com",
+                  "number": 5,
+                  "purpose": "composition"
+                },
+                {
+                  "use": "脸侧和发边亮、背后暗。第三镜用单盏侧前柔光保近眼，深色实景衬出发丝与肩线。",
+                  "host": "pexels.com",
+                  "number": 5,
+                  "purpose": "lighting"
+                }
+              ],
+              "focal_mm": 70,
+              "inspiration": "单膝参考以两腿前后错层、双臂分高低，脸侧亮而背景沉暗。取上半身的回身线，让冷色剑缘落在画面右下。"
+            }
+          ],
+          "state": "succeeded",
+          "ordinal": 34
+        }
+      ],
+      "attempt": 2
+    },
+    {
+      "error": "creative_llm_budget_exceeded",
+      "state": "failed",
+      "tools": [
+        {
+          "tool": "load_skill",
+          "state": "succeeded",
+          "ordinal": 2
+        },
+        {
+          "tool": "read_canvas",
+          "state": "succeeded",
+          "ordinal": 4
+        },
+        {
+          "tool": "read_skill_resource",
+          "state": "succeeded",
+          "ordinal": 6
+        }
+      ],
+      "attempt": 3
+    },
+    {
+      "error": null,
+      "state": "succeeded",
+      "tools": [
+        {
+          "tool": "load_skill",
+          "state": "succeeded",
+          "ordinal": 2
+        },
+        {
+          "tool": "offer_choices",
+          "state": "succeeded",
+          "ordinal": 4
+        }
+      ],
+      "attempt": 4
+    },
+    {
+      "error": null,
+      "state": "succeeded",
+      "tools": [
+        {
+          "tool": "read_canvas",
+          "state": "succeeded",
+          "ordinal": 2
+        },
+        {
+          "hits": 10,
+          "tool": "search_images",
+          "state": "succeeded",
+          "domain": "pinterest.com",
+          "ordinal": 4
+        },
+        {
+          "tool": "preview_web_images",
+          "state": "succeeded",
+          "ordinal": 6,
+          "purpose": "pose",
+          "visible": [
+            1,
+            2,
+            3,
+            4,
+            6,
+            7
+          ]
+        },
+        {
+          "tool": "select_references",
+          "count": 1,
+          "state": "succeeded",
+          "ordinal": 8,
+          "purpose": "pose"
+        },
+        {
+          "tool": "read_asset",
+          "state": "succeeded",
+          "ordinal": 10
+        },
+        {
+          "tool": "read_skill_resource",
+          "state": "succeeded",
+          "ordinal": 12
+        },
+        {
+          "tool": "propose_shots",
+          "shots": [
+            {
+              "title": "近卫立绘",
+              "aspect": "2:3",
+              "method": "实拍",
+              "sources": [
+                {
+                  "use": "看右侧站姿：持剑手离开躯干，剑身在人体轮廓外，便于读出手势和道具。",
+                  "host": "ie.pinterest.com",
+                  "number": 4,
+                  "purpose": "pose"
+                }
+              ],
+              "focal_mm": 70,
+              "inspiration": "动作图右侧站姿的持剑手离开躯干，剑与外套之间有留白。现场让剑在近似平行于画幅的平面内微斜，用人物另一侧的留白平衡剑线。"
+            }
+          ],
+          "state": "succeeded",
+          "ordinal": 14
+        }
+      ],
+      "attempt": 5
+    }
+  ],
+  "ledger": {
+    "spent_usd_micros": 664911,
+    "reserved_usd_micros": 0
+  },
+  "project": "V26 · 近卫阿米娅分镜调研隔离验收",
+  "image_executions": 0,
+  "firecrawl_requests": 6
+}
