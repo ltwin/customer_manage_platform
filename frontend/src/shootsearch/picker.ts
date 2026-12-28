@@ -21,6 +21,9 @@ export type Photo = {
   author?: string
   aspect: number
   likes?: number
+  post?: string
+  summary?: string
+  published?: number
   favorites?: number
   use?: string
   link: string
@@ -57,6 +60,9 @@ export function collect(pages: SocialPage[], seen: Reference[], choices: Selecti
         author: x.author,
         aspect: x.width && x.height ? x.width / x.height : 1,
         likes: x.likes,
+        post: x.post_id,
+        summary: x.summary,
+        published: x.published,
         favorites: x.favorites,
         use,
         link: v.page,

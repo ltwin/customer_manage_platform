@@ -55,3 +55,20 @@ func TestInvalidRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchDataXFailure(t *testing.T) {
+	for raw, want := range map[string]error{
+		`{"code":1005,"message":"private"}`: ErrUnavailable,
+		`{"code":1002}`:                     ErrPageExpired,
+		`{"code":1004}`:                     ErrCredits,
+		`{"code":2001}`:                     ErrSort,
+		`{"code":2002}`:                     ErrPageBlocked,
+		`{"code":98765}`:                    ErrBusiness,
+	} {
+		for _, parser := range []func([]byte) (Page, error){parseNotes, parseDataX} {
+			if _, err := parser([]byte(raw)); err != want {
+				t.Errorf("got %v want %v", err, want)
+			}
+		}
+	}
+}

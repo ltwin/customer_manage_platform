@@ -8,14 +8,29 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/cloudwego/eino/schema"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/socialsearch"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
 const (
 	onlineChoice  = "视觉调研 · 允许小红书公开搜图与看图，先交我选图"
+	mixedChoice   = "视觉调研 · 允许小红书和 Pinterest 公开搜图与看图，先交我选图"
+	pinChoice     = "视觉调研 · 允许 Pinterest 公开搜图与看图，先交我选图"
 	offlineChoice = "视觉调研 · 本次离线"
 	skipResearch  = "本次跳过视觉调研，使用现有资料继续规划"
 )
+
+var inspirationStudio bool
+
+func EnableInspiration(fakeIP bool) {
+	inspirationStudio = true
+	extensionOmitRecall = func(h *runtimeHandler, messages []*schema.Message) bool {
+		return socialAfterChoice(h) && usedRecallWindow(messages)
+	}
+	enableSocialVersion(fakeIP, "var/v29/contact")
+	enablePickerTools()
+}
 
 func EnablePickerStudio(fakeIP bool) {
 	enableSocialVersion(fakeIP, "var/v28/contact")
@@ -27,13 +42,23 @@ func splitResearchChoice(lines []string) ([]string, string) {
 		return lines, ""
 	}
 	mode := lines[len(lines)-2]
-	if mode != onlineChoice && mode != offlineChoice {
+	if mode != onlineChoice && mode != offlineChoice && mode != mixedChoice && mode != pinChoice {
 		return lines, ""
 	}
 	out := append([]string(nil), lines[:len(lines)-2]...)
 	return append(out, lines[len(lines)-1]), mode
 }
 
+func permitsSocial(mode, platform string) bool {
+	switch platform {
+	case socialsearch.XHS:
+		return mode == onlineChoice || mode == mixedChoice
+	case socialsearch.Pinterest:
+		return mode == pinChoice || mode == mixedChoice
+	default:
+		return false
+	}
+}
 func pickerAdmission(ctx context.Context, tx store.TxAccountScope, h *runtimeHandler, name, args string) error {
 	if err := socialAdmission(ctx, tx, h, name, args); err != nil {
 		return err
@@ -58,6 +83,9 @@ func pickerAdmission(ctx context.Context, tx store.TxAccountScope, h *runtimeHan
 			return refuseTool("本次已选择离线，不要联网。")
 		}
 		return nil
+	}
+	if name == searchSocialTool && !permitsSocial(q.researchMode, stringArgument(args, "platform")) {
+		return refuseTool("本次选择单未授权该平台，请使用已选择的平台。")
 	}
 	// Only a later human turn in this conversation can release this offer.
 	// A model claiming offline or inventing a search id cannot approve its own plan.
@@ -114,7 +142,7 @@ func guardPickerMessage(body []byte, name string) error {
 
 func bindPickerSources(ctx context.Context, tx store.TxAccountScope, conversation string, q choiceSheet, shots []directionShot) error {
 	var refs []string
-	if q.researchMode == onlineChoice {
+	if q.researchMode == onlineChoice || q.researchMode == mixedChoice || q.researchMode == pinChoice {
 		body, err := pickerResponse(ctx, tx, conversation, q)
 		if err != nil {
 			return err

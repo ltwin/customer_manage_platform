@@ -27,6 +27,7 @@ export type ResultProps = {
 }
 type Extension = {
   searchSocial?: () => void
+  inspiration?: boolean
   openProjects?:()=>void
   inspectScene?: (node: CanvasNode) => void
   Results?: ComponentType<ResultProps>

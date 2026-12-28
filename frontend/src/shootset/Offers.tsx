@@ -5,7 +5,16 @@ import { RoomContext } from '../shootroom/host.ts'
 import { roomRecord } from '../shootroom/records.ts'
 import { completed, result } from '../shootroom/takes.ts'
 import { ChoiceCard } from './ChoiceCard.tsx'
-import { choiceMessage, keep, saved, readChoices, type ChoiceState, type Question } from './choices.ts'
+import { usePlatforms } from '../inspiration/usePlatforms.ts'
+import {
+  choiceMessage,
+  researchLines,
+  keep,
+  saved,
+  readChoices,
+  type ChoiceState,
+  type Question,
+} from './choices.ts'
 import { pickerStudio } from '../shootbinding/version.ts'
 import { projectCards } from '../shootstudio/characters.ts'
 import { sampleURL } from './replay.ts'
@@ -58,6 +67,11 @@ function Answer(p: ResultProps & { block: ResultProps['blocks'][number] }) {
       live = false
     }
   }, [b, attempt])
+  const platforms = usePlatforms(data?.kind === 'production' && !p.readOnly)
+  const [source, pickSource] = useState<keyof typeof researchLines>()
+  const pins = platforms.includes('pinterest')
+  const xhs = platforms.includes('xiaohongshu')
+  const mode = source ?? (!online ? 'offline' : pins ? (xhs ? 'both' : 'pinterest') : 'xiaohongshu')
   const latest = scopeKey(p) + '.latest.' + data?.kind
   const stamp = p.sentAt ?? ''
   const [active, mark] = useState('')
@@ -92,7 +106,24 @@ function Answer(p: ResultProps & { block: ResultProps['blocks'][number] }) {
       question={sheet}
       beforeAction={
         pickerStudio &&
-        production && (
+        production &&
+        (pins ? (
+          <label className="sp-research">
+            <span>
+              提案前调研<small>公开关键词，按页计费。选图后再设计。</small>
+            </span>
+            <select
+              aria-label="提案前调研来源"
+              value={mode}
+              onChange={(e) => pickSource(e.target.value as keyof typeof researchLines)}
+            >
+              {xhs && <option value="both">小红书 + Pinterest</option>}
+              {xhs && <option value="xiaohongshu">小红书 · 实拍</option>}
+              <option value="pinterest">Pinterest · 动作</option>
+              <option value="offline">本次离线</option>
+            </select>
+          </label>
+        ) : (
           <label className="sp-research">
             <input type="checkbox" checked={online} onChange={(e) => allow(e.target.checked)} />
             <span>
@@ -104,7 +135,7 @@ function Answer(p: ResultProps & { block: ResultProps['blocks'][number] }) {
               </small>
             </span>
           </label>
-        )
+        ))
       }
       locked={locked}
       action={production ? '开始规划' : undefined}
@@ -119,10 +150,7 @@ function Answer(p: ResultProps & { block: ResultProps['blocks'][number] }) {
           throw Error('请使用当前会话的新卡片')
         let msg = choiceMessage(sheet, b.run_id, values, shots)
         if (pickerStudio && production)
-          msg = msg.replace(
-            '\n选择单 ',
-            '\n视觉调研 · ' + (online ? '允许小红书公开搜图与看图，先交我选图' : '本次离线') + '\n选择单 ',
-          )
+          msg = msg.replace('\n选择单 ', '\n' + researchLines[mode] + '\n选择单 ')
         if (production)
           keep(key + '.confirmed', {
             source: b.run_id,

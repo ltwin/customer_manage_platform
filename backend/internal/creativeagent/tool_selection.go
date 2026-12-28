@@ -174,6 +174,10 @@ var extensionTurnTools func([]*schema.Message) []string
 // limits only its acknowledgement, never subsequent input or a failed tool.
 var extensionTextOnly func([]*schema.Message) bool
 
+// An extension may stop offering a redundant read for the current turn.
+// This can only narrow the projection of already authorized tools.
+var extensionOmitRecall func(*runtimeHandler, []*schema.Message) bool
+
 // Rebuild from executable bindings every turn. A previous request's ToolInfos
 // is only its wire projection, never the list of what the agent may call.
 func (h *runtimeHandler) chooseTools(ctx context.Context, messages []*schema.Message, budget int) ([]*schema.ToolInfo, []llmgateway.ToolDefinition, string, error) {
@@ -190,6 +194,9 @@ func (h *runtimeHandler) chooseTools(ctx context.Context, messages []*schema.Mes
 			available[d.entry.Key] = d
 			full = append(full, d.entry.Key)
 		}
+	}
+	if extensionOmitRecall != nil && extensionOmitRecall(h, messages) && !h.preDiscovery && !h.service.testFullToolSet {
+		delete(available, recallViewsTool)
 	}
 	p := h.toolPriorities(messages)
 	order := h.candidates(p)

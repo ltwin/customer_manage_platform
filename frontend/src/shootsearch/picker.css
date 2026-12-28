@@ -606,3 +606,17 @@
 .sp-window header input:focus-visible {
   outline: none;
 }
+
+.sp-research:has(select) {
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+}
+.sp-research select {
+  max-width: 100%;
+  padding: 6px;
+  background: var(--surface);
+  color: inherit;
+  border: 1px solid color-mix(in srgb,currentColor 18%,transparent);
+  border-radius: 8px;
+}

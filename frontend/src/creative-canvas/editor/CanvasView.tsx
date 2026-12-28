@@ -1868,7 +1868,7 @@ export default function CanvasView({
       )
       if (extension?.searchSocial)
         items.push({
-          label: '社媒搜索',
+          label: extension.inspiration ? '灵感搜索' : '社媒搜索',
           icon: <SocialSearchIcon size={16} />,
           disabled,
           action: extension.searchSocial,
@@ -2908,6 +2908,14 @@ export default function CanvasView({
         />
       )}
       <div className="cc-canvas-controls" role="toolbar" aria-label="画布视图">
+        {extension?.inspiration && extension.searchSocial && (
+          <>
+            <button type="button" title="灵感搜索" aria-label="灵感搜索" onClick={extension.searchSocial}>
+              <SocialSearchIcon size={17} />
+            </button>
+            <span />
+          </>
+        )}
         <button
           aria-label="撤销"
           title="撤销 · ⌘Z"

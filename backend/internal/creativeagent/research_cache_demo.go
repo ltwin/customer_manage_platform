@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/socialsearch"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
@@ -107,11 +108,16 @@ func (s *Service) studyForDisplay(ctx context.Context, scope store.AccountScope,
 		// Keep the public note attributable after private addresses expire.
 		// Never make another network call or mark this as a new visual observation.
 		var page socialAnswer
-		if search.ToolKey != searchSocialTool || json.Unmarshal([]byte(search.Result), &page) != nil || page.Platform != "xiaohongshu" || len(page.Items) != page.Count {
+		if search.ToolKey != searchSocialTool || json.Unmarshal([]byte(search.Result), &page) != nil || (page.Platform != socialsearch.XHS && page.Platform != socialsearch.Pinterest) || len(page.Items) != page.Count {
 			return BlockDetail{}, ErrNotFound
 		}
 		for _, row := range page.Items {
-			hits = append(hits, imageSearchHit{Title: row.Title, PageURL: "https://www.xiaohongshu.com/explore/" + row.Post})
+			hit := imageSearchHit{Title: row.Title}
+			// Only XHS exposes a stable public post ID. Never guess a Pin URL.
+			if page.Platform == socialsearch.XHS {
+				hit.PageURL = "https://www.xiaohongshu.com/explore/" + row.Post
+			}
+			hits = append(hits, hit)
 		}
 	}
 	manual := map[string]string{}

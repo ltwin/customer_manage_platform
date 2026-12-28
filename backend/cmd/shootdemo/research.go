@@ -18,14 +18,20 @@ import (
 
 // Match the main workspace's opt-in web tools. The local demo owns both the
 // worker and HTTP service. No credentials means no external research tools.
-func enableResearch(agent *creativeagent.Service, media *creativemedia.Service, allowFakeIP, social bool) error {
+func enableResearch(agent *creativeagent.Service, media *creativemedia.Service, allowFakeIP bool, version string) error {
 	fetcher, err := webfetch.FromEnv(os.Getenv)
 	if err != nil {
 		return err
 	}
-	key := strings.TrimSpace(os.Getenv("SOCIAL_DATAX_API_KEY"))
-	if social && key != "" {
-		agent.SetSocialSearch(socialsearch.Routes{socialsearch.XHS: socialsearch.NewDataX(key)})
+	routes := socialsearch.Routes{}
+	if key := strings.TrimSpace(os.Getenv("SOCIAL_DATAX_API_KEY")); key != "" && (version == "v27" || version == "v28" || version == "v29") {
+		routes[socialsearch.XHS] = socialsearch.NewDataX(key)
+	}
+	if key := strings.TrimSpace(os.Getenv("SERPAPI_API_KEY")); key != "" && version == "v29" {
+		routes[socialsearch.Pinterest] = socialsearch.NewSerpPins(key)
+	}
+	if len(routes) > 0 {
+		agent.SetSocialSearch(routes)
 	} else if fetcher == nil {
 		return err
 	}

@@ -6,6 +6,7 @@ import {
   referenceStudio,
   reviewStudio,
   pickerStudio,
+  inspirationStudio,
   socialStudio,
 } from '../shootbinding/version.ts'
 import { isRenderNode } from './data.ts'
@@ -1645,6 +1646,7 @@ export function Studio({ children, tools }: { children: ReactNode; tools?: Studi
     <DocumentExtension.Provider
       value={{
         Card: CanvasCard,
+        inspiration: inspirationStudio,
         searchSocial: pickerStudio ? () => search(room.current?.host.canvas.id) : undefined,
         collectImage: photographer ? (node) => room.current?.collectImage?.(node) : undefined,
         openProjects: photographer ? () => room.current?.projects?.() : undefined,

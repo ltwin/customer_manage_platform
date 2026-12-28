@@ -69,6 +69,9 @@ func (d *demo) previewReference(w http.ResponseWriter, r *http.Request) {
 }
 
 func readThumbnail(ctx context.Context, opener creativemedia.WebImageOpener, url string) ([]byte, error) {
+	return readPreview(ctx, opener, url, 720, 384<<10)
+}
+func readPreview(ctx context.Context, opener creativemedia.WebImageOpener, url string, side int, limit int64) ([]byte, error) {
 	r, err := opener.Open(ctx, url)
 	if err != nil {
 		return nil, err
@@ -84,6 +87,6 @@ func readThumbnail(ctx context.Context, opener creativemedia.WebImageOpener, url
 		return nil, errors.New("not a previewable image")
 	}
 	// An empty input MIME forces transcoding even for small images.
-	jpg, _, err := creativemedia.FitPreview(data, "", 720, 384<<10)
+	jpg, _, err := creativemedia.FitPreview(data, "", side, limit)
 	return jpg, err
 }

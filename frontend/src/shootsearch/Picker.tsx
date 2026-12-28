@@ -21,7 +21,7 @@ import { RoomContext } from '../shootroom/host.ts'
 import { completed } from '../shootroom/takes.ts'
 import { useStudies } from '../shootstudio/useStudies.ts'
 import type { SocialPage } from '../shootstudio/social.ts'
-import { keep, saved } from '../shootset/choices.ts'
+import { keep, saved, researchLines } from '../shootset/choices.ts'
 import {
   chosen,
   collect,
@@ -40,11 +40,14 @@ import {
 } from './picker.ts'
 import { fetchCanvas } from '../shootexpo/data.ts'
 import './picker.css'
+import { inspirationStudio } from '../shootbinding/version.ts'
+import { Inspiration } from '../inspiration/Inspiration.tsx'
 
 const api = '/v28/social/'
 const skip = '本次跳过视觉调研，使用现有资料继续规划'
 const empty: Photo[] = []
-type Input = {
+export type Input = {
+  channels?: { platform: string; query: string }[]
   canvas: string
   close: () => void
   record?: string
@@ -86,16 +89,35 @@ export function SharedPictures({ canvas, request }: ResultProps) {
 export function PickerTurn(p: ResultProps) {
   const room = useContext(RoomContext)
   const social = completed(p.blocks, ['search_social'])
-  const rows = [...social, ...completed(p.blocks, ['preview_web_images', 'select_references'])]
-  const { pages, items, selections, failed, retry } = useStudies(rows, !p.running && !!social.length)
+  const invites = inspirationStudio ? completed(p.blocks, ['present_search_results']) : []
+  const rows = [...social, ...invites, ...completed(p.blocks, ['preview_web_images', 'select_references'])]
+  const { channels, pages, items, selections, failed, retry } = useStudies(
+    rows,
+    !p.running && !!(social.length || invites.length),
+  )
   const [open, show] = useState(false)
   const run = p.blocks[0]?.run_id
-  const record = ['social28', currentAccount(), p.canvas.id, p.conversation, run].join('.')
+  const record = [
+    inspirationStudio ? 'inspiration29' : 'social28',
+    currentAccount(),
+    p.canvas.id,
+    p.conversation,
+    run,
+  ].join('.')
   const active = !!p.latest && !p.readOnly && !p.running
   const presented = completed(p.blocks, ['present_search_results']).length > 0
-  const auto = active && !!p.succeeded && pages.length > 0 && (presented || selections.length > 0) && !failed
+  const auto =
+    active &&
+    (!!p.succeeded || (inspirationStudio && selections.length > 0)) &&
+    (pages.length > 0 || channels.length > 0) &&
+    (presented || selections.length > 0) &&
+    !failed
   const requested = p.request?.some(
-    (b) => b.type === 'text' && b.text?.includes('视觉调研 · 允许小红书公开搜图与看图'),
+    (b) =>
+      b.type === 'text' &&
+      [researchLines.xiaohongshu, researchLines.pinterest, researchLines.both].some((line) =>
+        b.text?.includes(line),
+      ),
   )
   const standalone = p.request?.some(
     (b) => b.type === 'skill_ref' && b.skill?.display_name?.includes('视觉调研'),
@@ -110,6 +132,7 @@ export function PickerTurn(p: ResultProps) {
     p.running ||
     !run ||
     (!social.length &&
+      !invites.length &&
       !(active && requested && p.canvas.nodes.some((n) => n.metadata.type_key === 'core.character')))
   )
     return null
@@ -119,7 +142,7 @@ export function PickerTurn(p: ResultProps) {
     <section className="sp-event">
       <div>
         <Images size={17} />
-        <strong>社媒搜索</strong>
+        <strong>{inspirationStudio ? '灵感搜索' : '社媒搜索'}</strong>
         <span>
           {initial.length
             ? initial.length + ' 张 · 推荐 ' + n + ' 张'
@@ -127,7 +150,9 @@ export function PickerTurn(p: ResultProps) {
               ? '记录未就绪'
               : social.length
                 ? '正在读取'
-                : '未取得参考'}
+                : channels.length
+                  ? channels.length + ' 个方向'
+                  : '未取得参考'}
         </span>
       </div>
       <div>
@@ -156,6 +181,7 @@ export function PickerTurn(p: ResultProps) {
       {open && (
         <Picker
           key={record}
+          channels={channels}
           canvas={p.canvas.id}
           initial={initial}
           pages={pages}
@@ -241,7 +267,10 @@ function Preview({ photo: p, canvas, large = false }: { photo: Photo; canvas: st
 
 const allTabs = { rec: '助手推荐', all: '全部图片', chosen: '已选' }
 type Tab = keyof typeof allTabs
-export function Picker({
+export function Picker(props: Input) {
+  return inspirationStudio ? <Inspiration {...props} /> : <LegacyPicker {...props} />
+}
+function LegacyPicker({
   canvas,
   record,
   initial = empty,

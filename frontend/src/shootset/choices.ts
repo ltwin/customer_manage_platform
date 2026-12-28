@@ -27,12 +27,17 @@ export function choiceMessage(q: Question, source: string, answers: string[], sh
     '选择单 ' + source,
   ].join('\n')
 }
+export const researchLines = {
+  xiaohongshu: '视觉调研 · 允许小红书公开搜图与看图，先交我选图',
+  pinterest: '视觉调研 · 允许 Pinterest 公开搜图与看图，先交我选图',
+  both: '视觉调研 · 允许小红书和 Pinterest 公开搜图与看图，先交我选图',
+  offline: '视觉调研 · 本次离线',
+}
 export function readChoices(text: string) {
   const lines = text.trim().split('\n')
   const source = lines.pop()?.match(/^选择单 (ccrn_[\w-]+)$/)?.[1]
   if (!source || lines.shift() !== '开始规划 · 逐镜制作方式' || !lines.length || lines.length > 9) return
-  if (['视觉调研 · 允许小红书公开搜图与看图，先交我选图', '视觉调研 · 本次离线'].includes(lines.at(-1) ?? ''))
-    lines.pop()
+  if (Object.values(researchLines).includes(lines.at(-1) ?? '')) lines.pop()
   if (!lines.length || lines.length > 8) return
   const state: ChoiceState = { values: [], shots: [] }
   for (const [i, line] of lines.entries()) {

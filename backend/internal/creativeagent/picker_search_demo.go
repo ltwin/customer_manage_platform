@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/socialsearch"
@@ -17,6 +18,8 @@ import (
 // The client supplies handles only. Manual pages are scoped to this account,
 // canvas and query. Agent pages additionally require a visible tool record.
 type PickerRef struct {
+	Kind       string `json:"kind,omitempty"`
+	Sort       string `json:"sort,omitempty"`
 	UsePreview bool   `json:"use_preview,omitempty"`
 	Search     string `json:"search_id"`
 	Query      string `json:"query"`
@@ -76,9 +79,24 @@ func (s *Service) PickerImage(ctx context.Context, scope store.AccountScope, can
 	if err != nil || r.Number < 1 || r.Number > len(p.Items) || r.ID == "" || p.Items[r.Number-1].ID != r.ID {
 		return empty, ErrNotFound
 	}
-	return p.Items[r.Number-1], nil
+	img := p.Items[r.Number-1]
+	if img.Preview == "" {
+		img.Preview = socialsearch.PublicPreview(img.Original, 960)
+	}
+	return img, nil
 }
 func (s *Service) PickerSearch(ctx context.Context, scope store.AccountScope, canvas string, in socialsearch.Request, prev *PickerRef) (any, error) {
+	return s.BrowsePage(ctx, scope, canvas, in, prev, uuid.NewString())
+}
+
+// Same operation and parameters replay the original private page. Striped
+// locking prevents duplicate in-flight requests without serializing browsers.
+var browseLocks [64]sync.Mutex
+
+func (s *Service) BrowsePage(ctx context.Context, scope store.AccountScope, canvas string, in socialsearch.Request, prev *PickerRef, operation string) (any, error) {
+	if _, err := uuid.Parse(operation); err != nil {
+		return nil, socialsearch.ErrQuery
+	}
 	if err := pickerScope(ctx, scope, canvas); err != nil {
 		return nil, err
 	}
@@ -92,19 +110,35 @@ func (s *Service) PickerSearch(ctx context.Context, scope store.AccountScope, ca
 			return nil, socialsearch.ErrQuery
 		}
 		page, e := s.pickerPage(ctx, scope, canvas, *prev)
-		if e != nil || page.Next == "" {
+		if e != nil || page.Next == "" || (page.Kind != "" && page.Kind != q.Type) || page.Sort != q.Sort {
 			return nil, ErrNotFound
 		}
 		token = page.Next
 		q.Cursor = prev.Search
 	}
+	digest := sha256.Sum256([]byte(strings.Join([]string{scope.AccountID(), canvas, q.Platform, q.Query, q.Type, q.Sort, q.Cursor, operation}, "\x00")))
+	id := fmt.Sprintf("manual_%x", digest[:16])
+	lock := &browseLocks[digest[0]%64]
+	lock.Lock()
+	defer lock.Unlock()
+	if p, e := loadPage(scope.AccountID(), manualPageKey(canvas, q, id)); e == nil {
+		answer := socialMetadata(id, q, p, token)
+		answer.Kind = q.Type
+		answer.Sort = q.Sort
+		answer.Points = p.Cost
+		return answer, nil
+	}
 	p, err := s.social.Search(ctx, q, token)
 	if err != nil {
 		return nil, err
 	}
-	id := "manual_" + uuid.NewString()
+
 	if err = storePage(scope.AccountID(), manualPageKey(canvas, q, id), p); err != nil {
 		return nil, err
 	}
-	return socialMetadata(id, q, p, token), nil
+	answer := socialMetadata(id, q, p, token)
+	answer.Kind = q.Type
+	answer.Sort = q.Sort
+	answer.Points = p.Cost
+	return answer, nil
 }

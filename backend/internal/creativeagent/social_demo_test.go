@@ -188,6 +188,24 @@ func TestShootDemoSocialResearch(t *testing.T) {
 	if e != nil || !strings.Contains(history.Result, "xiaohongshu.com/explore/") || strings.Contains(history.Result, "private-") {
 		t.Fatal("expired note link", e)
 	}
+	// A channel-only handoff must not consume a lookup, even without any previous hits.
+	oldInspiration := inspirationStudio
+	t.Cleanup(func() { inspirationStudio = oldInspiration })
+	inspirationStudio = true
+	manual := f.conversation(f.alice, f.canvasID)
+	only := run(manual.ID, func(i int, _ map[string]any) (string, string) {
+		if i == 1 {
+			return presentResultsTool, `{"title":"近卫阿米娅｜4 镜参考选图","channels":["场照压光","广角  人像"]}`
+		}
+		return "", ""
+	})
+	if len(stub.calls) != 2 || f.count("creative_agent_steps", "run_id=$1 AND tool_key='present_search_results' AND state='succeeded'", only) != 1 {
+		t.Fatal("channel-only handoff")
+	}
+	var invite string
+	if err := f.db.QueryRow("SELECT output->>'result' FROM creative_agent_steps WHERE run_id=$1 AND tool_key='present_search_results' AND account_id=$2", only, f.alice.AccountID()).Scan(&invite); err != nil || !strings.Contains(invite, "广角 人像") || !strings.Contains(invite, "近卫阿米娅·4 镜参考选图") {
+		t.Fatal("missing channel", err)
+	}
 }
 
 func TestShootDemoSocialClose(t *testing.T) {
@@ -254,7 +272,8 @@ func TestShootDemoSocialOrder(t *testing.T) {
 	c := f.conversation(f.alice, f.canvasID)
 	consent := libraryConsent(t, f, c.ID)
 	stub := &socialStub{}
-	f.service.SetSocialSearch(socialsearch.Routes{socialsearch.XHS: stub})
+	pins := &socialStub{}
+	f.service.SetSocialSearch(socialsearch.Routes{socialsearch.XHS: stub, socialsearch.Pinterest: pins})
 	f.service.SetWebImageImporter(nopWebImageImporter{})
 	pkg, err := creativeskill.ReadPackage(fstest.MapFS{"SKILL.md": {Data: []byte(`---
 name: shoot-set
@@ -276,7 +295,11 @@ allowed-tools: offer_choices search_social
 			}
 			toolName := commands[i]
 			i++
-			input := `{"platform":"xiaohongshu","query":"近卫阿米娅 cos"}`
+			input := `{"platform":"xiaohongshu","query":"近卫阿米娅 场照拍摄"}`
+			if toolName == "testPins" {
+				toolName = searchSocialTool
+				input = `{"platform":"pinterest","query":"female sword lunge"}`
+			}
 			if toolName == choicesTool {
 				input = `{"kind":"production","title":"制作方式","options":["实拍","CG 半合成","CG 全合成"],"rows":[{"id":"s1","label":"01","value":"CG 全合成"},{"id":"s2","label":"02","value":"CG 半合成"},{"id":"s3","label":"03","value":"实拍"}]}`
 			}
@@ -303,4 +326,17 @@ allowed-tools: offer_choices search_social
 	if len(stub.calls) != 1 || f.count("creative_agent_steps", "run_id=$1 AND tool_key='search_social' AND state='succeeded'", approved) != 1 {
 		t.Fatal("missing approved search", stub.calls)
 	}
+	run("沿用上次范围", "testPins")
+	if len(pins.calls) != 0 {
+		t.Fatal("legacy approval widened")
+	}
+	run("开始规划 · 逐镜制作方式\n01 · CG 全合成\n02 · CG 半合成\n03 · 实拍\n"+mixedChoice+"\n选择单 "+id, "testPins")
+	if len(pins.calls) != 1 || pins.calls[0] != "female sword lunge/" {
+		t.Fatal("missing pin search", pins.calls)
+	}
+	run("开始规划 · 逐镜制作方式\n01 · CG 全合成\n02 · CG 半合成\n03 · 实拍\n"+pinChoice+"\n选择单 "+id, searchSocialTool)
+	if len(stub.calls) != 1 {
+		t.Fatal("unexpected xhs search")
+	}
+
 }

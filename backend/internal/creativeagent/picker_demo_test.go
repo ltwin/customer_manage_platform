@@ -25,7 +25,7 @@ func TestShootDemoPickerGate(t *testing.T) {
 	for _, n := range []string{"01", "02", "03", "04"} {
 		q.Rows = append(q.Rows, choiceRow{ID: "s" + n, Label: n})
 	}
-	for _, mode := range []string{onlineChoice, offlineChoice} {
+	for _, mode := range []string{onlineChoice, offlineChoice, mixedChoice, pinChoice} {
 		msg := "开始规划 · 逐镜制作方式\n01 · CG 全合成\n02 · CG 半合成\n03 · CG 半合成\n04 · 实拍\n" + mode + "\n选择单 ex"
 		if len(methodsFromText(msg, "ex", q)) != 4 || methodsFromText(msg, "other", q) != nil {
 			t.Fatal(mode)
@@ -180,5 +180,65 @@ func TestShootDemoPickerCountsCanvasImages(t *testing.T) {
 	_, note = proposalAcknowledgement(d)
 	if !strings.Contains(note, "3 镜已关联参考") {
 		t.Fatal(note)
+	}
+}
+
+func (f *socialStub) Notes(ctx context.Context, q, sort, token string) (socialsearch.Page, error) {
+	return f.Images(ctx, q+sort, token)
+}
+func TestShootDemoBrowsePage(t *testing.T) {
+	old := sheetDir
+	sheetDir = t.TempDir()
+	defer func() { sheetDir = old }()
+	f := setup(t)
+	stub := &socialStub{}
+	f.service.SetSocialSearch(socialsearch.Routes{socialsearch.XHS: stub})
+	q := socialsearch.Request{Platform: socialsearch.XHS, Query: "场照", Type: "note", Sort: "time_descending"}
+	op := uuid.NewString()
+	var page socialAnswer
+	for range 2 {
+		x, e := f.service.BrowsePage(t.Context(), f.alice, f.canvasID, q, nil, op)
+		if e != nil {
+			t.Fatal(e)
+		}
+		page = x.(socialAnswer)
+	}
+	if len(stub.calls) != 1 || page.Sort != q.Sort {
+		t.Fatal("replay")
+	}
+	ref := PickerRef{Platform: q.Platform, Search: page.Search, Query: q.Query}
+	q.Sort = "general"
+	if _, err := f.service.PickerSearch(t.Context(), f.alice, f.canvasID, q, &ref); err == nil || len(stub.calls) != 1 {
+		t.Fatal("cursor crossed order")
+	}
+	q.Sort = page.Sort
+	if _, err := f.service.PickerSearch(t.Context(), f.alice, f.canvasID, q, &ref); err != nil || len(stub.calls) != 2 {
+		t.Fatal("next", err)
+	}
+}
+
+func TestShootDemoInspirationRecallWindow(t *testing.T) {
+	call := func(name string) *schema.Message {
+		c := schema.ToolCall{}
+		c.Function.Name = name
+		return &schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{c}}
+	}
+	a := call(recallViewsTool)
+	batch := []*schema.Message{a, call(readResultTool), a}
+	if !usedRecallWindow(batch) || usedRecallWindow(batch[:1]) || usedRecallWindow(append(batch, call(previewWebTool))) || usedRecallWindow(append(batch, &schema.Message{Role: schema.User})) {
+		t.Fatal("recall window")
+	}
+}
+
+func TestShootDemoPinterestPermission(t *testing.T) {
+	for _, tc := range []struct {
+		mode      string
+		xhs, pins bool
+	}{
+		{onlineChoice, true, false}, {mixedChoice, true, true}, {pinChoice, false, true}, {offlineChoice, false, false}, {"", false, false},
+	} {
+		if permitsSocial(tc.mode, socialsearch.XHS) != tc.xhs || permitsSocial(tc.mode, socialsearch.Pinterest) != tc.pins || permitsSocial(tc.mode, "other") {
+			t.Fatal(tc.mode)
+		}
 	}
 }

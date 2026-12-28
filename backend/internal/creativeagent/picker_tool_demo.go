@@ -5,10 +5,12 @@ package creativeagent
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/socialsearch"
 )
 
 const presentResultsTool = "present_search_results"
@@ -39,24 +41,57 @@ func enablePickerTools() {
 		return finishSocialTurn(ctx, h, m, name)
 	}
 }
-func (*presentResults) Info(context.Context) (*schema.ToolInfo, error) {
+func (p *presentResults) Info(context.Context) (*schema.ToolInfo, error) {
+	if inspirationStudio {
+		return &schema.ToolInfo{Name: presentResultsTool, Desc: "展示灵感搜索并交还选择。channels 是供人按需打开的公开短词，不会自动检索。可只开频道，不必推荐。推荐须先看图并 select_references。展示后停下。", ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{"title": {Type: schema.String, Desc: "可选的选图提示，最多 48 字，单行纯文本"}, "channel_platform": {Type: schema.String, Enum: p.h.service.SocialPlatforms(), Desc: "待搜词所属平台，不改变已搜结果"}, "channels": {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}, Desc: "可省略。只为缺口补一两个相关短词，点击时再检索"}})}, nil
+	}
 	return &schema.ToolInfo{Name: presentResultsTool, Desc: "集中展示本轮 search_social 全部搜索页及 select_references 推荐。先看图再推荐。调用一次后停下，等本人选图并发送。", ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{"title": {Type: schema.String, Desc: "简短选图提示，可省略"}})}, nil
 }
 func (p *presentResults) InvokableRun(ctx context.Context, raw string, _ ...tool.Option) (string, error) {
 	var args struct {
-		Title string `json:"title"`
+		Title    string   `json:"title"`
+		Channels []string `json:"channels"`
+		Platform string   `json:"channel_platform"`
 	}
 	if err := strictArguments(raw, &args); err != nil {
 		return "", err
 	}
+	// Invitation titles are display text, not the delimited shot records.
+	args.Title = strings.NewReplacer("｜", "·", "|", "·").Replace(strings.TrimSpace(args.Title))
 	if args.Title != "" && !phrase(args.Title, 48) {
-		return "", refuseTool("标题限48字。")
+		return "", refuseTool("请用 48 字以内的单行标题，不含尖括号或引用标记，也可省略标题。")
 	}
 	h := p.h
 	exists := func(key string) (bool, error) {
 		return h.scope.Exists(ctx, "creative_agent_steps", "run_id=$2 AND tool_key=$3 AND state='succeeded'", h.held.RunID, key)
 	}
-	for _, key := range []string{searchSocialTool, previewWebTool, selectRefsTool} {
+	required := []string{searchSocialTool, previewWebTool, selectRefsTool}
+	if inspirationStudio {
+		if args.Platform == "" {
+			args.Platform = socialsearch.XHS
+			if h.service.social[args.Platform] == nil {
+				args.Platform = socialsearch.Pinterest
+			}
+		}
+		if len(args.Channels) > 0 && h.service.social[args.Platform] == nil {
+			return "", refuseTool("待搜词须指定已开放的平台。")
+		}
+		if len(args.Channels) > 6 {
+			return "", refuseTool("最多提供 6 个频道。")
+		}
+		for i, v := range args.Channels {
+			q, err := (socialsearch.Request{Query: v}).Normalize()
+			if err != nil || !phrase(q.Query, 64) {
+				return "", refuseTool("请提供不含链接的公开短词。")
+			}
+			args.Channels[i] = q.Query
+		}
+		required = []string{searchSocialTool}
+		if len(args.Channels) > 0 {
+			required = nil
+		}
+	}
+	for _, key := range required {
 		ok, err := exists(key)
 		if err != nil {
 			return "", err
@@ -70,7 +105,7 @@ func (p *presentResults) InvokableRun(ctx context.Context, raw string, _ ...tool
 	} else if ok {
 		return "", refuseTool("已展示，等待创作者选择。")
 	}
-	return marshalToolResult(map[string]any{"presented": true, "title": args.Title})
+	return marshalToolResult(map[string]any{"presented": true, "title": args.Title, "channels": args.Channels, "channel_platform": args.Platform})
 }
 
 func pickerAcknowledgement(messages []*schema.Message) bool {
@@ -100,4 +135,26 @@ func pickerAcknowledgement(messages []*schema.Message) bool {
 		return json.Unmarshal([]byte(last.Content), &ref) == nil && ref.ID != "" && ref.Reader == readResultTool
 	}
 	return false
+}
+
+func usedRecallWindow(messages []*schema.Message) bool {
+	count := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		m := messages[i]
+		if m.Extra["creative_history_group"] != nil || m.Role == schema.User {
+			break
+		}
+		if m.Role != schema.Assistant {
+			continue
+		}
+		for _, call := range m.ToolCalls {
+			switch call.Function.Name {
+			case recallViewsTool:
+				count++
+			case previewWebTool, readAssetTool, readCanvasTool:
+				return count >= 2
+			}
+		}
+	}
+	return count >= 2
 }

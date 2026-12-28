@@ -14,6 +14,7 @@ export function useStudies(blocks: AgentBlock[], active: boolean) {
     key: string
     items: Reference[]
     selections: Selection[]
+    channels: { platform: string; query: string }[]
     pages: SocialPage[]
     failed: boolean
   }>()
@@ -24,7 +25,8 @@ export function useStudies(blocks: AgentBlock[], active: boolean) {
     void Promise.allSettled(
       key.split('|').map(async (q) => {
         const detail = await read<{ result: string }>(path + '?' + q, ctl.signal)
-        const data = JSON.parse(detail.result) as Sheet | Selection | SocialPage
+        const data = JSON.parse(detail.result) as
+          Sheet | Selection | SocialPage | { channels?: string[]; channel_platform?: string; presented: true }
         if ('search_id' in data) {
           const params = new URLSearchParams(q)
           data.run = params.get('run') ?? ''
@@ -39,6 +41,11 @@ export function useStudies(blocks: AgentBlock[], active: boolean) {
           items: pictures(
             all.flatMap((r) => (r.status === 'fulfilled' && 'cells' in r.value ? [r.value] : [])),
           ),
+          channels: all.flatMap((r) => {
+            if (r.status !== 'fulfilled' || !('presented' in r.value)) return []
+            const platform = r.value.channel_platform ?? 'xiaohongshu'
+            return (r.value.channels ?? []).map((query) => ({ platform, query }))
+          }),
           pages: all.flatMap((r) => (r.status === 'fulfilled' && 'search_id' in r.value ? [r.value] : [])),
           selections: all.flatMap((r) =>
             r.status === 'fulfilled' && 'selection_id' in r.value ? [r.value] : [],
@@ -49,6 +56,7 @@ export function useStudies(blocks: AgentBlock[], active: boolean) {
     return () => ctl.abort()
   }, [key, reload])
   return {
+    channels: state?.key === key ? state.channels : [],
     pages: state?.key === key ? state.pages : [],
     items: state?.key === key ? state.items : [],
     selections: state?.key === key ? state.selections : [],

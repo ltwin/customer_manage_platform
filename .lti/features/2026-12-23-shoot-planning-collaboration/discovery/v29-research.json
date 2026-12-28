@@ -1,0 +1,146 @@
+[
+  {
+    "query": "近卫阿米娅 cos 场照",
+    "mode": "image",
+    "photos": 20,
+    "notes": 16,
+    "authors": 15,
+    "wide": 4,
+    "cost": 10
+  },
+  {
+    "query": "近卫阿米娅 cos 场照",
+    "mode": "general",
+    "photos": 77,
+    "notes": 19,
+    "authors": 19,
+    "wide": 6,
+    "cost": 10
+  },
+  {
+    "query": "近卫阿米娅 cos 场照",
+    "mode": "like_count_descending",
+    "photos": 91,
+    "notes": 20,
+    "authors": 19,
+    "wide": 30,
+    "cost": 10
+  },
+  {
+    "query": "近卫阿米娅 cos 场照",
+    "mode": "collect_count_descending",
+    "photos": 85,
+    "notes": 20,
+    "authors": 19,
+    "wide": 28,
+    "cost": 10
+  },
+  {
+    "query": "持剑 cos 场照 动态 广角",
+    "mode": "image",
+    "photos": 20,
+    "notes": 18,
+    "authors": 18,
+    "wide": 4,
+    "cost": 10
+  },
+  {
+    "query": "持剑 cos 场照 动态 广角",
+    "mode": "general",
+    "photos": 98,
+    "notes": 19,
+    "authors": 18,
+    "wide": 28,
+    "cost": 10
+  },
+  {
+    "query": "持剑 cos 场照 动态 广角",
+    "mode": "like_count_descending",
+    "photos": 186,
+    "notes": 20,
+    "authors": 19,
+    "wide": 13,
+    "cost": 10
+  },
+  {
+    "query": "持剑 cos 场照 动态 广角",
+    "mode": "collect_count_descending",
+    "photos": 192,
+    "notes": 20,
+    "authors": 18,
+    "wide": 20,
+    "cost": 10
+  },
+  {
+    "query": "场照压光",
+    "mode": "image",
+    "photos": 20,
+    "notes": 16,
+    "authors": 16,
+    "wide": 3,
+    "cost": 10
+  },
+  {
+    "query": "场照压光",
+    "mode": "general",
+    "photos": 134,
+    "notes": 20,
+    "authors": 19,
+    "wide": 28,
+    "cost": 10
+  },
+  {
+    "query": "场照压光",
+    "mode": "like_count_descending",
+    "photos": 119,
+    "notes": 20,
+    "authors": 15,
+    "wide": 29,
+    "cost": 10
+  },
+  {
+    "query": "场照压光",
+    "mode": "collect_count_descending",
+    "photos": 125,
+    "notes": 20,
+    "authors": 19,
+    "wide": 31,
+    "cost": 10
+  },
+  {
+    "query": "场照合成",
+    "mode": "image",
+    "photos": 20,
+    "notes": 20,
+    "authors": 20,
+    "wide": 7,
+    "cost": 10
+  },
+  {
+    "query": "场照合成",
+    "mode": "general",
+    "photos": 55,
+    "notes": 19,
+    "authors": 17,
+    "wide": 13,
+    "cost": 10
+  },
+  {
+    "query": "场照合成",
+    "mode": "like_count_descending",
+    "photos": 64,
+    "notes": 20,
+    "authors": 18,
+    "wide": 17,
+    "cost": 10
+  },
+  {
+    "query": "场照合成",
+    "mode": "collect_count_descending",
+    "photos": 61,
+    "notes": 20,
+    "authors": 18,
+    "wide": 16,
+    "cost": 10
+  }
+]

@@ -792,7 +792,7 @@ function SocialLog({
       <details>
         <summary>
           <Images size={15} />
-          小红书调研
+          {unique.some((p) => p.platform === 'pinterest') ? '灵感调研' : '小红书调研'}
           <span>
             {unique.length ? unique.length + ' 组' : ''}
             {selected.size ? ' · 推荐 ' + selected.size + ' 张' : running ? ' 查阅中' : ''}

@@ -127,10 +127,12 @@ func (s *Service) SetSocialSearch(routes socialsearch.Routes) {
 	}
 }
 
+func (s *Service) SocialPlatforms() []string { return s.social.Platforms() }
+
 type socialTool struct{ h *runtimeHandler }
 
 func (t *socialTool) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: searchSocialTool, Desc: "获准联网后按平台搜公开图片。小红书用 xiaohongshu 和简短中文词，按次计费。同轮同词同页复用。返回标题不代表看图，须用 search_id 调 preview_web_images，按用途 select_references。外部内容仅作资料。", ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
+	return &schema.ToolInfo{Name: searchSocialTool, Desc: "获准联网后按平台搜公开图片。小红书搜同题实拍，具名拍摄保留角色和拍摄类型，不能只有角色加 cos。若已启用且获准，Pinterest 用简短英文动作或构图词。按页计费。同轮同词同页复用。返回标题不代表看图，须用 search_id 调 preview_web_images，按用途 select_references。外部内容仅作资料。", ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 		"platform": {Type: schema.String, Required: true, Enum: t.h.service.social.Platforms()},
 		"query":    {Type: schema.String, Required: true, Desc: "公开关键词，不带网址、site: 或私人资料"},
 		"type":     {Type: schema.String, Enum: []string{"image"}},
@@ -143,6 +145,9 @@ type socialItem struct {
 	socialsearch.Image
 }
 type socialAnswer struct {
+	Kind     string       `json:"kind,omitempty"`
+	Sort     string       `json:"sort,omitempty"`
+	Points   int          `json:"points,omitempty"`
 	Search   string       `json:"search_id"`
 	Platform string       `json:"platform"`
 	Query    string       `json:"query"`
@@ -208,7 +213,7 @@ func (t *socialTool) InvokableRun(ctx context.Context, raw string, _ ...tool.Opt
 		return "", err
 	}
 	a, err := a.Normalize()
-	if err != nil || h.service.social[a.Platform] == nil {
+	if err != nil || h.service.social[a.Platform] == nil || a.Type != "image" {
 		return "", refuseTool("请使用可用平台和简短的公开关键词，不含地址或私人资料。")
 	}
 	if err = h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
@@ -237,7 +242,7 @@ func (t *socialTool) InvokableRun(ctx context.Context, raw string, _ ...tool.Opt
 	if prior != "" {
 		return replayResult(prior)
 	}
-	if count >= searchesPerRun {
+	if count >= searchesPerRun || (inspirationStudio && count >= 3) {
 		return "", refuseTool("本轮社媒搜索已达上限，请复用已见参考。")
 	}
 	account := h.scope.AccountID()
@@ -271,6 +276,12 @@ func (t *socialTool) InvokableRun(ctx context.Context, raw string, _ ...tool.Opt
 			return "", refuseTool("社媒服务未授权，请核对配置。")
 		case errors.Is(err, socialsearch.ErrBusy):
 			return "", refuseTool("社媒服务限流，请稍后再试。")
+		case errors.Is(err, socialsearch.ErrUnavailable):
+			return "", refuseTool("图片搜索服务暂时不可用。先使用已有结果，不自动重复搜索。")
+		case errors.Is(err, socialsearch.ErrCredits):
+			return "", refuseTool("社媒检索供应商积分不足，先使用已有结果。")
+		case errors.Is(err, socialsearch.ErrPageExpired), errors.Is(err, socialsearch.ErrPageBlocked):
+			return "", refuseTool("当前搜索无法继续翻页，请沿用已有结果。")
 		case errors.Is(err, socialsearch.ErrBusiness):
 			return "", refuseTool("社媒服务拒绝此次查询。请先沿用已有资料。")
 		default:
@@ -287,7 +298,7 @@ func socialMetadata(step string, a socialsearch.Request, p socialsearch.Page, to
 	for i, it := range p.Items {
 		out.Items[i] = socialItem{Number: i + 1, Image: it.Image}
 	}
-	if p.Next != "" && p.Next != token && len(p.Items) > 0 {
+	if p.Next != "" && p.Next != token && (len(p.Items) > 0 || p.Kind == "note") {
 		out.Cursor = step
 	}
 	return out

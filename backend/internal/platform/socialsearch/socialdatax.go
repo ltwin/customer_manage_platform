@@ -31,14 +31,18 @@ func NewDataX(key string) *DataX {
 const endpoint = "https://mcp.socialdatax.com/socialdatax/api/v1/xhs/image/search"
 
 func (s *DataX) Images(ctx context.Context, query, token string) (Page, error) {
+	return s.fetch(ctx, endpoint, map[string]string{"keyword": query, "page_token": token}, parseDataX)
+}
+
+func (s *DataX) fetch(ctx context.Context, path string, params map[string]string, parse func([]byte) (Page, error)) (Page, error) {
 	if s.key == "" {
 		return Page{}, ErrAuth
 	}
-	body, err := json.Marshal(map[string]string{"keyword": query, "page_token": token})
+	body, err := json.Marshal(params)
 	if err != nil {
 		return Page{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(body))
 	if err != nil {
 		return Page{}, err
 	}
@@ -56,6 +60,8 @@ func (s *DataX) Images(ctx context.Context, query, token string) (Page, error) {
 	switch resp.StatusCode {
 	case 401, 403:
 		return Page{}, ErrAuth
+	case 502, 503, 504:
+		return Page{}, ErrUnavailable
 	case 429:
 		return Page{}, ErrBusy
 	case 200:
@@ -67,7 +73,26 @@ func (s *DataX) Images(ctx context.Context, query, token string) (Page, error) {
 	if err != nil || len(data) > maxBody {
 		return Page{}, ErrRemote
 	}
-	return parseDataX(data)
+	return parse(data)
+}
+
+// DataX can signal failure in a 200 response. Never pass upstream text,
+// signed links or pagination tokens through to logs, tools or the UI.
+func dataXFailure(code json.RawMessage) error {
+	switch string(code) {
+	case "1002":
+		return ErrPageExpired
+	case "1004":
+		return ErrCredits
+	case "1005":
+		return ErrUnavailable
+	case "2001":
+		return ErrSort
+	case "2002":
+		return ErrPageBlocked
+	default:
+		return ErrBusiness
+	}
 }
 
 type result struct {
@@ -99,7 +124,7 @@ func parseDataX(raw []byte) (Page, error) {
 		return Page{}, ErrRemote
 	}
 	if len(r.Code) > 0 {
-		return Page{}, ErrBusiness
+		return Page{}, dataXFailure(r.Code)
 	}
 	if r.Items == nil || len(r.Items) > MaxPage || len(r.Next) > 32768 {
 		return Page{}, ErrRemote
@@ -114,12 +139,7 @@ func parseDataX(raw []byte) (Page, error) {
 		if id == "" {
 			id = u.Host + u.Path
 		}
-		preview := ""
-		// Only resize the observed public, unsigned PNG transform. Never rewrite signed URLs.
-		if u.Host == "sns-img-qc.xhscdn.com" && u.RawQuery == "imageView2/2/format/png" {
-			u.RawQuery = "imageView2/2/w/960/h/960/format/jpg"
-			preview = u.String()
-		}
+		preview := PublicPreview(it.URL, 960)
 		page.Items = append(page.Items, Candidate{Preview: preview,
 			Image: Image{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(id)))[:24], Post: it.Note, Title: short(it.Title, 60), Author: short(it.Author.Name, 24), Width: it.Width, Height: it.Height, Likes: it.Likes, Favorites: it.Collects},
 			Page:  "https://www.xiaohongshu.com/explore/" + it.Note, Original: it.URL,
