@@ -1,0 +1,17 @@
+{
+  "bare": {"label": "裸灯头", "width": 0.085, "height": 0.085, "shape": "ellipse", "grids": [], "cloth": [], "heads": ["studio", "flash"], "beam": 120, "gain": 1, "profile": null},
+  "reflector": {"label": "标准罩", "width": 0.18, "height": 0.18, "shape": "ellipse", "grids": [20, 30, 40], "cloth": [], "heads": ["studio", "flash"], "beam": 56, "gain": 2.15, "profile": null},
+  "octa": {"label": "八角柔光箱", "width": 0.9, "height": 0.9, "shape": "octagon", "grids": [30, 40, 50], "cloth": [2, 1, 0], "heads": ["studio", "flash"], "beam": 108, "gain": 0.87, "profile": null},
+  "box": {"label": "矩形柔光箱", "width": 0.6, "height": 0.9, "shape": "rectangle", "grids": [30, 40, 50], "cloth": [2, 1, 0], "heads": ["studio", "flash"], "beam": 106, "gain": 0.84, "profile": null},
+  "strip": {"label": "条形柔光箱", "width": 0.3, "height": 1.2, "shape": "rectangle", "grids": [30, 40, 50], "cloth": [2, 1, 0], "heads": ["studio", "flash"], "beam": 100, "gain": 0.86, "profile": null},
+  "dish": {"label": "雷达罩", "width": 0.55, "height": 0.55, "shape": "ellipse", "grids": [25, 40], "cloth": [0, 1], "heads": ["studio", "flash"], "beam": 70, "gain": 1.35, "profile": null},
+  "snoot": {"label": "束光筒", "width": 0.06, "height": 0.06, "shape": "ellipse", "grids": [20], "cloth": [], "heads": ["studio", "flash"], "beam": 24, "gain": 1.7, "profile": null},
+  "storm_bare": {"label": "裸灯头", "width": 0.062, "height": 0.062, "shape": "ellipse", "grids": [], "cloth": [], "heads": ["storm80c"], "beam": 54, "gain": 1, "profile": "storm_bare"},
+  "storm_reflector": {"label": "标准罩", "width": 0.15, "height": 0.15, "shape": "ellipse", "grids": [], "cloth": [], "heads": ["storm80c"], "beam": 32, "gain": 1, "profile": "storm_reflector"},
+  "storm_spot": {"label": "F4 聚光", "width": 0.1, "height": 0.1, "shape": "ellipse", "grids": [], "cloth": [], "heads": ["storm80c"], "beam": 14, "gain": 1, "profile": "storm_spot"},
+  "storm_wide": {"label": "F4 泛光", "width": 0.1, "height": 0.1, "shape": "ellipse", "grids": [], "cloth": [], "heads": ["storm80c"], "beam": 28, "gain": 1, "profile": "storm_wide"},
+  "nova_bare": {"label": "裸灯板 5600K", "width": 0.32, "height": 0.32, "shape": "rectangle", "grids": [], "cloth": [], "heads": ["nova"], "beam": 32, "gain": 1, "profile": "nova_bare"},
+  "nova_diffuser": {"label": "柔光板", "width": 0.32, "height": 0.32, "shape": "rectangle", "grids": [1], "cloth": [], "heads": ["nova"], "beam": 80, "gain": 1, "profile": "nova_diffuser"},
+  "nova_box": {"label": "方形柔光箱", "width": 0.6, "height": 0.6, "shape": "rectangle", "grids": [1], "cloth": [1, 2], "heads": ["nova"], "beam": 85, "gain": 1, "profile": "nova_box"},
+  "custom": {"label": "自定义 IES", "width": 0.12, "height": 0.12, "shape": "ellipse", "grids": [], "cloth": [], "heads": ["custom"], "beam": 90, "gain": 1, "profile": "custom"}
+}

@@ -10,7 +10,7 @@ import type { TraceLayer } from './layer.ts'
 import { LIGHT, LIGHT_ROW, MAPS_AT, presets, type TraceTables } from './tables.ts'
 import { traceFirst, traceWithin, type Hit } from './wgsl.ts'
 import { hybridLobe } from '../lightModel/formulas.ts'
-import { clippedFormFactor, ltcEllipse, ltcTables } from '../lightModel/ltc.ts'
+import { clippedFormFactor, ltcEllipse, ltcOctagon, ltcTables } from '../lightModel/ltc.ts'
 import { CUT_RETRIES, pcg, unit, visibilityOps } from './visibility.ts'
 
 export { CUT_RETRIES, pcg, unit }
@@ -326,9 +326,14 @@ export function hitShading(layer: TraceLayer, tables: TraceTables, scene: Scene,
           const t1 = texture(ltc.LTC_HALF_1, uv).level(0).toVar()
           const t2 = texture(ltc.LTC_HALF_2, uv).level(0).toVar()
           const mInv = mat3(vec3(t1.x, 0, t1.y), vec3(0, 1, 0), vec3(t1.z, 0, t1.w)).toVar()
-          // Both shapes, one selected: three r186 leaves a float empty when either is built in a branch of its own here.
+          // Use select for each face shape: three r186 leaves a float empty when either is built in a branch of its own here.
           const [p0, p1, p2, p3] = a.corners
-          const form = select(a.ellipse, ltcEllipse({ N: n, V: v, P, mInv, centre: a.centre, halfX: a.halfX, halfY: a.halfY }).x, LTC_Evaluate({ N: n, V: v, P, mInv, p0, p1, p2, p3 } as never).x)
+          const face = { N: n, V: v, P, mInv, centre: a.centre, halfX: a.halfX, halfY: a.halfY }
+          const form = select(
+            a.octagon,
+            ltcOctagon(face).x,
+            select(a.ellipse, ltcEllipse(face).x, LTC_Evaluate({ N: n, V: v, P, mInv, p0, p1, p2, p3 } as never).x),
+          )
           // LTC Fresnel Approximation by Stephen Hill, as three's directRectArea.
           const fresnel = specularColorBlended.mul(t2.x).add(specularF90.sub(specularColorBlended).mul(t2.y))
           light.addAssign(a.color.mul(fresnel).mul(form).mul(visible).mul(msComp))

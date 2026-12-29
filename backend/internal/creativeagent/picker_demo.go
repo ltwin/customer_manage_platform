@@ -26,15 +26,15 @@ var inspirationStudio, intentStudio, artStudio bool
 
 func EnableInspiration(fakeIP bool, version string) {
 	inspirationStudio = true
-	artStudio = version == "v32" || version == "v33" || version == "v34" || version == "v35"
+	artStudio = version == "v32" || version == "v33" || version == "v34" || version == "v35" || version == "v36"
 	intentStudio = version == "v31" || artStudio
 	extensionOmitRecall = func(h *runtimeHandler, messages []*schema.Message) bool {
 		return socialAfterChoice(h) && usedRecallWindow(messages)
 	}
 	enableSocialVersion(fakeIP, "var/"+version+"/contact")
 	enablePickerTools()
-	if version == "v34" || version == "v35" {
-		registerStudioTools()
+	if version == "v34" || version == "v35" || version == "v36" {
+		registerStudioTools(version == "v36")
 	}
 }
 

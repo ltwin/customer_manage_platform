@@ -404,6 +404,8 @@ type Light struct {
 	Shape  *string  `json:"shape,omitempty"`
 	Width  *float64 `json:"width,omitempty"`
 	Height *float64 `json:"height,omitempty"`
+	// The optional fitting follows the original light fields. A legacy emitter needs no default kit.
+	Fixture *LightFixture `json:"fixture,omitempty"`
 }
 
 // lightPatch is a light in update_objects, where type may be left out too.
@@ -421,6 +423,8 @@ type lightPatch struct {
 	Shape              *string  `json:"shape,omitempty"`
 	Width              *float64 `json:"width,omitempty"`
 	Height             *float64 `json:"height,omitempty"`
+	// The optional fitting follows the original light fields. A legacy emitter needs no default kit.
+	Fixture *LightFixture `json:"fixture,omitempty"`
 }
 
 // Camera fields may all be left out on input; the stored snapshot holds every
@@ -1040,8 +1044,8 @@ func validateSlots(slots map[string]MaterialSlot) error {
 	return nil
 }
 
-// lightFields lists, in contract order, the fields each light type has
-// besides type (L1, L2).
+// lightFields lists the fields filled by default for each light type besides
+// type (L1, L2). A fixture on an area light is optional even after completion.
 var lightFields = map[string][]string{
 	"directional": {"color", "intensity", "cast_shadow", "angular_diameter_deg"},
 	"point":       {"color", "intensity", "cast_shadow", "distance", "decay", "radius_m"},
@@ -1086,7 +1090,7 @@ type lightField struct {
 	clear func()
 }
 
-// fields is every optional field of l in contract order.
+// fields lists the defaultable properties of l in contract order.
 func (l *Light) fields() []lightField {
 	return []lightField{
 		{"color", l.Color != nil, func() { l.Color = nil }},
@@ -1107,13 +1111,25 @@ func (l *Light) fields() []lightField {
 // checkLightFields is L2: a light carries only fields its type has. The
 // message names the first one that does not belong and the ones that do.
 func checkLightFields(l *Light) error {
+	if l.Fixture != nil {
+		if l.Type != "area" {
+			return errors.New("只有面光源可装配摄影器材")
+		}
+		if err := l.Fixture.validate(); err != nil {
+			return err
+		}
+	}
 	has, ok := lightFields[l.Type]
 	if !ok {
 		return fmt.Errorf("未知灯光类型 %q，可用：directional、point、spot、area", l.Type)
 	}
 	for _, f := range l.fields() {
 		if f.set && !slices.Contains(has, f.name) {
-			return fmt.Errorf("%s没有字段 %s，可用字段：type、%s", lightNames[l.Type], f.name, strings.Join(has, "、"))
+			allowed := strings.Join(has, "、")
+			if l.Type == "area" {
+				allowed += "、fixture"
+			}
+			return fmt.Errorf("%s没有字段 %s，可用字段：type、%s", lightNames[l.Type], f.name, allowed)
 		}
 	}
 	return nil
@@ -1178,6 +1194,12 @@ func mergeLight(cur Light, p lightPatch, before, after float64) (Light, error) {
 		RadiusM: p.RadiusM, AngularDiameterDeg: p.AngularDiameterDeg, Shape: p.Shape, Width: p.Width, Height: p.Height}
 	if p.Type != nil {
 		next.Type = *p.Type
+	}
+	if next.Type == "area" {
+		next.Fixture = p.Fixture
+		keep(&next.Fixture, cur.Fixture)
+	} else if p.Fixture != nil {
+		return Light{}, errors.New("只有面光源可装配摄影器材")
 	}
 	if err := checkLightFields(&next); err != nil {
 		return Light{}, err

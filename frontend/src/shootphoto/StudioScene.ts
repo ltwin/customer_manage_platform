@@ -25,7 +25,7 @@ import {
   type SlotMaterial,
 } from '../creative-scene/materials/resolve.ts'
 import { keyOf, materialFor, retain, release } from '../creative-scene/materials/instances.ts'
-import { sharedStudio } from '../shootbinding/version.ts'
+import { sharedStudio, fixtureStudio } from '../shootbinding/version.ts'
 import type { SceneGPU } from '../creative-scene/render/gpu.ts'
 import type { EvaluatedScene, SceneDocument, SceneObject } from '../creative-scene/api.ts'
 import { primitiveGeometry } from '../creative-scene/builtins/geometry.ts'
@@ -33,9 +33,10 @@ import { modelCache } from '../creative-scene/models/cache.ts'
 import { modelKey } from '../creative-scene/models/key.ts'
 import { summaryOf } from '../creative-scene/models/catalog.ts'
 import { pose, posableOf, poseFromScene, type Posable } from '../creative-scene/rig/pose.ts'
+import { aperture } from '../creative-scene/fixtures/catalog.ts'
 import { lightDefaultsOf } from '../creative-scene/timeline/channels.ts'
 import { shownIn } from '../creative-scene/objects/shadowBudget.ts'
-import { createEquipment } from './equipment.ts'
+import { createEquipment } from '../creative-scene/fixtures/equipment.ts'
 import { facing, position } from './spatial.ts'
 
 export type Display = {
@@ -51,7 +52,7 @@ export type Display = {
 type Piece = {
   group: Group
   key: string
-  move?: (matrix: Matrix4, object: SceneObject, on: boolean, ground: number) => void
+  move?: (matrix: Matrix4, object: SceneObject, on: boolean, ground: number, selected?: boolean) => void
   rig?: Posable
   destroy: () => void
 }
@@ -132,18 +133,27 @@ export class StudioScene {
   }
   private piece(o: SceneObject, world: Matrix4, actor: string): Piece | undefined {
     const x = world.elements
-    const width = (o.light?.width ?? 0.25) * Math.hypot(x[0], x[1], x[2])
-    const height = (o.light?.height ?? 0.25) * Math.hypot(x[4], x[5], x[6])
+    const face = o.light ? aperture(o.light) : undefined
+    const width = (face?.width ?? 0.25) * Math.hypot(x[0], x[1], x[2])
+    const height = (face?.height ?? 0.25) * Math.hypot(x[4], x[5], x[6])
     const model = modelKey(o.model)
     const shape = o.light
-      ? [o.light.type, o.light.shape, width.toFixed(4), height.toFixed(4)].join(':')
+      ? [
+          o.light.type,
+          face?.shape,
+          o.light.fixture?.modifier,
+          o.light.fixture?.grid,
+          o.light.fixture?.cloth,
+          width.toFixed(4),
+          height.toFixed(4),
+        ].join(':')
       : (model ?? (o.camera ? 'cam' : JSON.stringify([o.primitive?.builtin, o.primitive?.params])))
     const key = shape + JSON.stringify(o.material_slots)
     const last = this.pieces.get(o.id)
     if (last?.key === key) return last
     if (last) this.release(o.id, last)
     if (o.camera || o.light) {
-      const fixture = createEquipment(o, width, height)
+      const fixture = createEquipment(o, width, height, fixtureStudio)
       return { key, group: fixture.rig, move: fixture.update, destroy: fixture.dispose }
     }
     const group = new Group()
@@ -299,7 +309,7 @@ export class StudioScene {
       const powered = !solo || solo === o.id
       p.group.visible = p.move ? helper && !ink : !ink || !!o.model
       if (o.light && powered && o.light.intensity !== 0) lamps.push(o)
-      if (p.move) p.move(matrix, o, powered, ground)
+      if (p.move) p.move(matrix, o, powered, ground, display.active === o.id)
       else {
         if (p.rig) pose(p.rig, poseFromScene(o.pose, p.rig.prepared))
         p.group.matrix.copy(matrix)

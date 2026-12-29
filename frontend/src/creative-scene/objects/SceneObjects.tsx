@@ -1,3 +1,5 @@
+import { FixtureHelper } from '../fixtures/FixtureHelper.tsx'
+import { aperture, fitted } from '../fixtures/catalog.ts'
 import { useEffect, useMemo } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { EdgeLines } from './EdgeLines.tsx'
@@ -138,7 +140,11 @@ function ObjectNode({ object: o, tree }: { object: SceneObject; tree: Tree }) {
           <ModelMesh revision={modelKey(o.model)!} summary={summaryOf(models, o.model)} edge={edge} objectId={o.id} pose={o.pose} interactive={tree.interactive} playing={tree.playing} wire={tree.wire} slots={tree.materials ? (o.material_slots ?? {}) : null} />
         )}
         {tree.lit && o.kind === 'light' && o.light && <SceneLight light={o.light} warm={tree.warmLights} casts={tree.shadows.get(o.id) === 'on'} />}
-        {helpers && o.kind === 'light' && <LightIcon light={o.light} edge={edge} />}
+        {helpers && o.kind === 'light' && (
+          fitted(o.light) && !tree.wire
+            ? <FixtureHelper o={o} objects={tree.scene.objects} layer={ASIDE_LAYER} active={!!edge} />
+            : <LightIcon light={o.light} edge={edge} />
+        )}
         {helpers && o.kind === 'camera' && o.camera && o.id !== tree.through && <CameraFrustum scene={tree.scene} object={o} edge={edge} />}
         {/* Registered in every look and shot; the lit looks draw its medium (render/volumes/). */}
         {o.kind === 'volume' && o.volume && <Volume id={o.id} volume={o.volume} rank={tree.scene.objects.indexOf(o)} edge={edge} helpers={helpers} />}
@@ -286,7 +292,8 @@ const unitSquare = /*@__PURE__*/ (() => {
  * parents as the light's face does (render/lightModel/lights.ts SceneAreaLight); never picked.
  */
 function AreaOutline({ light, color }: { light: NonNullable<SceneObject['light']>; color: string }) {
-  const ellipse = (light.shape ?? lightDefaults.shape) === 'ellipse'
+  const face = aperture(light)
+  const ellipse = face.shape !== 'rectangle'
   const outline = useMemo(() => {
     const line = new Line(ellipse ? unitCircle : unitSquare, new LineBasicMaterial())
     line.layers.set(ASIDE_LAYER)
@@ -296,7 +303,7 @@ function AreaOutline({ light, color }: { light: NonNullable<SceneObject['light']
   }, [ellipse])
   useEffect(() => () => outline.material.dispose(), [outline])
   outline.material.color.set(color)
-  outline.scale.set((light.width ?? lightDefaults.width) / 2, (light.height ?? lightDefaults.height) / 2, 1)
+  outline.scale.set(face.width / 2, face.height / 2, 1)
   return (
     <>
       <primitive object={outline} />

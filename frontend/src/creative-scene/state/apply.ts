@@ -202,7 +202,7 @@ export const withUnitChannels = (o: SceneObject, content: boolean, channels: Ani
   withAnimation(o, { ...unitChannels(o, !content), ...channels })
 
 type Light = NonNullable<SceneObject['light']>
-type LightField = Exclude<keyof Light, 'type'>
+type LightField = Exclude<keyof Light, 'type' | 'fixture'>
 type Volume = NonNullable<SceneObject['volume']>
 
 // The light table of data: 场景文档 — the fields each type has besides type,
@@ -284,9 +284,10 @@ export const mergeVolume = (cur: Volume, patch: Volume): Required<Volume> => ({ 
 export function mergeLight(cur: Light, patch: NonNullable<ObjectUpdate['light']>, before = 1, after = 1): Light | null {
   const type = patch.type ?? cur.type
   const has: readonly string[] = lightFields[type]
-  if (Object.keys(patch).some((k) => k !== 'type' && !has.includes(k))) return null
+  if (Object.keys(patch).some((k) => k !== 'type' && !(k === 'fixture' && type === 'area') && !has.includes(k))) return null
   const defaults = lightDefaultsOf(type)
   const next: Record<string, unknown> = { type }
+  if (type === 'area' && (patch.fixture ?? cur.fixture)) next.fixture = patch.fixture ?? cur.fixture
   for (const k of lightFields[type]) next[k] = patch[k] ?? cur[k] ?? defaults[k]
   if (type !== cur.type && patch.intensity === undefined) next.intensity = convertedIntensity(cur, next as Light, before, after)
   return next as Light

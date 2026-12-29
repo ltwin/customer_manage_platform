@@ -4,6 +4,8 @@ import (
 	"math"
 	"regexp"
 	"slices"
+
+	"github.com/samson/customer-manage-platform/backend/internal/creativescene"
 )
 
 // StudioContext is a bounded snapshot, never a command, object grant or
@@ -27,9 +29,10 @@ type StudioContext struct {
 	Held       []string             `json:"held,omitempty"`
 }
 type studioLight struct {
-	ID        string    `json:"id"`
-	Position  []float64 `json:"position"`
-	Intensity float64   `json:"intensity"`
+	Fixture   *creativescene.LightFixture `json:"fixture,omitempty"`
+	ID        string                      `json:"id"`
+	Position  []float64                   `json:"position"`
+	Intensity float64                     `json:"intensity"`
 }
 
 var (
@@ -72,7 +75,7 @@ func (s *StudioContext) valid() bool {
 		}
 	}
 	for _, lamp := range s.Lights {
-		if !studioObject.MatchString(lamp.ID) || !finitePoint(lamp.Position) || math.IsNaN(lamp.Intensity) || lamp.Intensity < 0 || lamp.Intensity > 1e12 {
+		if !lamp.Fixture.ValidHint() || !studioObject.MatchString(lamp.ID) || !finitePoint(lamp.Position) || math.IsNaN(lamp.Intensity) || lamp.Intensity < 0 || lamp.Intensity > 1e12 {
 			return false
 		}
 	}

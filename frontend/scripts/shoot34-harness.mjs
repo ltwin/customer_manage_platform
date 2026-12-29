@@ -1,8 +1,10 @@
-// Local V34 only. Browser tests have no need for inference, social search or generations.
+// Local photography demos only. Browser tests have no need for inference, social search or generations.
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { demoURL } from '../src/shootdemo/entry.ts'
-const entry = demoURL(process.env.EXPO_DEMO === 'v35' ? 'v35' : 'v34')
+const entry = demoURL(
+  process.env.EXPO_DEMO === 'v36' ? 'v36' : process.env.EXPO_DEMO === 'v35' ? 'v35' : 'v34',
+)
 export async function testStudio(name, run) {
   const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] })
   const page = await browser.newPage({ viewport: { width: 1440, height: 920 } })

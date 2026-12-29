@@ -1,4 +1,6 @@
 import type { CubeTexture, Texture } from 'three'
+import {volumeProfiles} from './state.ts'
+import {photometricUV,readSheet} from '../lightModel/photometry.ts'
 import * as tsl from 'three/tsl'
 import { PMREMNode, type NodeBuilder } from 'three/webgpu'
 import type { TSLNode } from '../../materials/patterns.ts'
@@ -104,7 +106,12 @@ function point(slot: Slot, u: SlotUniforms, maps: Swappable[], p: TSLNode): Ligh
   const d = length(v)
   const toward = v.negate().div(max(d, 1e-4))
   let falloff = distanceFalloff(u, d)
-  if (slot.kind === 'area') falloff = falloff.mul(max(dot(toward.negate(), u.direction), 0))
+  if (slot.kind === 'area') {
+    const axisY = u.axis.cross(u.direction)
+    const uv = photometricUV(v, u.axis, axisY)
+    const weight = readSheet(volumeProfiles, float(slotUniforms.indexOf(u)), uv)
+    falloff = falloff.mul(max(dot(toward.negate(), u.direction), 0)).mul(u.profile.greaterThan(0).select(weight, 1))
+  }
   let visible: TSLNode = float(1)
   if (slot.cast) {
     // As PointShadowNode: the cube face's depth is the largest axis of the way from the light.

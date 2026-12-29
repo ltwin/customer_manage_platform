@@ -29,6 +29,7 @@ export type ResultProps = {
 type Extension = {
   shareWorkingFrame?: boolean
   pauseCoveredViewport?: boolean
+  studioFixtures?: boolean
   Photography?: ComponentType<import('../../creative-scene/SceneEditor.tsx').PhotographyProps>
   openPose?: () => void
   searchSocial?: () => void

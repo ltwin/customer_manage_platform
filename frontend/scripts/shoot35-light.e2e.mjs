@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { testStudio } from './shoot34-harness.mjs'
 
-if (process.env.EXPO_DEMO !== 'v35') throw Error('请使用 EXPO_DEMO=v35')
+if (!['v35', 'v36'].includes(process.env.EXPO_DEMO)) throw Error('请使用 EXPO_DEMO=v35 或 v36')
 await testStudio('监看与曝光', async ({ page, ph, fresh, click, ready, shot }) => {
   await fresh('V35 暗棚试灯', true)
   await page.locator('.ph-startup').getByText('放置摄影棚', { exact: true }).click()

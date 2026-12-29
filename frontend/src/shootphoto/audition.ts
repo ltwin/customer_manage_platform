@@ -8,6 +8,7 @@ import {
   useState,
   type DragEvent,
 } from 'react'
+import { fitted, kitFor, optics, type Modifier } from '../creative-scene/fixtures/catalog.ts'
 import { unpackAssembly } from '../creative-scene/assembly/plan.ts'
 import { assemblyPayloadOf, isFullAssemblyPayload } from '../creative-canvas/viewer/assemblyInfo.ts'
 import { placeSite, type SiteChoice } from './sites.ts'
@@ -42,6 +43,7 @@ import { evaluateChannelsAt } from '../creative-scene/timeline/evaluate.ts'
 import { addFixture, placeModel, withObject } from './spatial.ts'
 
 export type AssetChoice =
+  | { kind: 'modifier'; id: Exclude<Modifier, 'custom'> }
   | { kind: 'pose'; card: Card }
   | { kind: 'camera'; id: string; lens: Lens }
   | { kind: 'hand'; side: 'left' | 'right'; item: Item }
@@ -85,8 +87,20 @@ async function build(
         tab: 'camera',
         draft: { ...edit, take: { ...edit.take, lens: asset.lens } },
       }
+    case 'modifier': {
+      const item = scene.objects.find((o) => o.id === target.actor)
+      if (!item?.light) throw Error('选择一盏摄影灯，或把附件拖到灯头上。')
+      if (item.light.type !== 'area') throw Error('请在通用模式先将这盏灯转为面光源。')
+      if (lockedIn(scene.objects)(item.id) || item.bone_links?.length) throw Error('灯具已锁定或受绑定约束。')
+      const original = fitted(item.light)
+      if (original && !(optics[asset.id].heads as string[]).includes(original.head))
+        throw Error('附件不匹配，请选择兼容的灯头。')
+      const fixture = kitFor(asset.id, original)
+      const draft = withObject(edit, { ...item, light: { ...item.light, fixture } })
+      return { id: item.id, tab: 'light', draft }
+    }
     case 'fixture': {
-      const result = addFixture(b, edit, asset.id, point)
+      const result = addFixture(b, edit, asset.id, point, asset.kit)
       const items = result.draft.lamps.slice(edit.lamps.length)
       // Placing a light must not turn off someone else's existing lights.
       if (sharedStudio) result.draft.lighting = edit.lighting
@@ -403,7 +417,10 @@ export function useAudition(
       return !!source.current && e.dataTransfer.types.includes(dropKey)
     },
     forObject() {
-      return source.current?.asset.kind === 'finish'
+      return source.current?.asset.kind === 'finish' || source.current?.asset.kind === 'modifier'
+    },
+    forLight() {
+      return source.current?.asset.kind === 'modifier'
     },
     forModel() {
       return source.current?.asset.kind === 'library'
@@ -418,6 +435,7 @@ export function useAudition(
       if (
         !needsActor(from.asset) &&
         from.asset.kind !== 'finish' &&
+        from.asset.kind !== 'modifier' &&
         from.asset.kind !== 'camera' &&
         !target.point
       ) {

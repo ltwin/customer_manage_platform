@@ -1,3 +1,5 @@
+import { kitFor, studioLamp, type Kit } from '../creative-scene/fixtures/catalog.ts'
+import { fixtureStudio } from '../shootbinding/version.ts'
 import { localMatrix } from '../creative-scene/state/world.ts'
 import { Euler, MathUtils, Matrix4, Quaternion, Vector3 } from 'three'
 import type { SceneObject } from '../creative-scene/api.ts'
@@ -170,6 +172,7 @@ export function fixtureAt(kind: Exclude<Fixture, 'pair'>, at: Vector3, target: V
           ? { type: 'point' }
           : {
               type: 'area',
+              ...(fixtureStudio ? { fixture: kitFor(kind === 'soft' ? 'octa' : kind) } : {}),
               shape: kind === 'soft' ? 'ellipse' : 'rectangle',
               width: strip ? 0.3 : kind === 'box' ? 0.6 : 0.9,
               height: strip ? 1.2 : 0.9,
@@ -181,10 +184,14 @@ export function fixtureAt(kind: Exclude<Fixture, 'pair'>, at: Vector3, target: V
   }
   return aimed(item, target)
 }
-export function addFixture(b: Base, edit: Draft, kind: Fixture, drop?: Vector3) {
+export function addFixture(b: Base, edit: Draft, kind: Fixture, drop?: Vector3, kit?: Kit) {
   const pair = kind === 'pair'
   const all = eachLamp(b, edit)
   const first = makeLight(b, edit, pair ? 'soft' : kind, drop)
+  if (kit && !pair) {
+    first.name = '摄影灯 ' + (all.length + 1)
+    first.light = studioLamp(kit)
+  }
   const items = [first]
   const lighting = { ...edit.lighting },
     recall = { ...edit.recall },

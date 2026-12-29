@@ -1,6 +1,7 @@
 import { Choice } from '../shootpose/Choice.tsx'
 import { modes, preference, remember } from './previewBudget.ts'
-import { liveMonitor } from '../shootbinding/version.ts'
+import { pauseStrip } from './stripFrames.ts'
+import { liveMonitor, fixtureStudio } from '../shootbinding/version.ts'
 import { LiveCamera, type LivePicture } from './LiveCamera.tsx'
 import { shownIn } from '../creative-scene/objects/shadowBudget.ts'
 import { CameraStrip, Histogram } from './Metering.tsx'
@@ -19,10 +20,14 @@ export function Monitor({
   swap,
   hold,
   moving,
+  saved,
+  comparing,
   main,
 }: {
   doc: SceneDocument
   moving?: boolean
+  saved?: boolean
+  comparing?: boolean
   main?: boolean
   swap?: () => void
   hold?: React.RefObject<LastImage | undefined>
@@ -93,6 +98,12 @@ export function Monitor({
   const index = main ? (station?.b.doc.scene.timeline.markers.findIndex((m) => m.id === marker.id) ?? -1) : -1
   const output = direct ? picture : result
   const busy = output?.doc !== doc || !!moving
+  const strip = direct && fixtureStudio ? station?.b.doc : undefined
+  useEffect(() => {
+    if (!strip) return
+    pauseStrip(strip, !!comparing || (busy && !error))
+    return () => pauseStrip(strip, true)
+  }, [strip, busy, error, comparing])
   const instant = !direct && main && !!station && busy && !error
   const format =
     (direct || instant
@@ -152,6 +163,7 @@ export function Monitor({
                   key={attempt}
                   doc={doc}
                   moving={!!moving}
+                  proofDoc={saved ? strip : undefined}
                   histogram={hist}
                   fail={fail}
                   complete={complete}

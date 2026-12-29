@@ -30,7 +30,8 @@ import { lensIn, subject } from './spatial.ts'
 import { Plan } from './Plan.tsx'
 import { CameraSession } from './LiveCamera.tsx'
 import { useGesture } from './useGesture.ts'
-import { liveMonitor, sharedStudio } from '../shootbinding/version.ts'
+import { LightCompare } from './LightCompare.tsx'
+import { liveMonitor, sharedStudio, fixtureStudio } from '../shootbinding/version.ts'
 import { ServiceContext, type SetChange, StudioContext, type WorkspaceMemory } from './session.ts'
 import { useStation } from './useStation.ts'
 import { Inspector } from './Inspector.tsx'
@@ -425,6 +426,7 @@ function Desk({
   const chooseShelf = (next: ShelfName) => {
     if (next !== shelf) assets.dismiss()
     if (next !== 'poses') browse(false)
+    if (next === 'modifiers') station.open('light')
     memory.shelf = next
     shelve(next)
     fold(false)
@@ -970,6 +972,8 @@ function Desk({
               monitor ? (
                 <Monitor
                   moving={!!gesture.trial}
+                  comparing={!!compare || !!host.work?.comparison}
+                  saved={b.hasMarker && !dirty && !showing && !visibleSolo && !stageMove && !old && !b.added}
                   hold={hold}
                   doc={monitor}
                   swap={() => swap(!swapped)}
@@ -1074,7 +1078,10 @@ function Desk({
           {host.work?.comparison && (
             <AssistantComparison before={host.work.comparison} current={baseline.doc} />
           )}
-          {compare && !host.work?.comparison && (
+          {compare && !host.work?.comparison && fixtureStudio && (
+            <LightCompare doc={doc} draft={monitor} from={compare} choose={check} />
+          )}
+          {compare && !host.work?.comparison && !fixtureStudio && (
             <div className="ph-guard">
               <div className="ph-compare">
                 <div className="ph-line">

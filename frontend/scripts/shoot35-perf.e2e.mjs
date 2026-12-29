@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { testStudio } from './shoot34-harness.mjs'
-if (process.env.EXPO_DEMO !== 'v35' && process.env.QA_PHASE !== '0') throw Error('请使用 EXPO_DEMO=v35')
+if (!['v35', 'v36'].includes(process.env.EXPO_DEMO) && process.env.QA_PHASE !== '0')
+  throw Error('请使用 EXPO_DEMO=v35 或 v36')
 const phase = Number(process.env.QA_PHASE ?? 6)
 await testStudio('GI 拖灯', async ({ page, fresh, ph, ready, click, enter, shot }) => {
   await page.addInitScript(() => {

@@ -42,7 +42,14 @@ export function Place({
   const a = useAssets()
   const hand = item.kind === 'hand'
   const id = target ?? focus.id
-  const label = hand ? '预览持握 ' : item.kind === 'finish' ? '预览材质 ' : '预览放置 '
+  const label =
+    item.kind === 'modifier'
+      ? '预览换装 '
+      : hand
+        ? '预览持握 '
+        : item.kind === 'finish'
+          ? '预览材质 '
+          : '预览放置 '
   return (
     <button
       className="ph-place"
@@ -51,7 +58,14 @@ export function Place({
       disabled={disabled || (hand && !ready)}
       data-picked={a.trial?.asset.kind === item.kind && a.trial.name === title}
       aria-label={label + title}
-      title={title + (hand ? ' · 单击预览，拖到人物上持握' : ' · 单击预览，拖入影棚放置')}
+      title={
+        title +
+        (item.kind === 'modifier'
+          ? ' · 单击试装，拖到灯上换装'
+          : hand
+            ? ' · 单击预览，拖到人物上持握'
+            : ' · 单击预览，拖入影棚放置')
+      }
       onDragStart={(e) => a.drag(e, item, title)}
       onDragEnd={a.end}
       onClick={(e) => (e.detail > 1 ? a.direct(item, title, id) : a.preview(item, title, id))}

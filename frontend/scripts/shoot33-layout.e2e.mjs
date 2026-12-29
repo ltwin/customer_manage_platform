@@ -5,10 +5,10 @@ import { demoURL } from '../src/shootdemo/entry.ts'
 // Supply the local three-shot sample URL from shoot33-sample. Read-only.
 const url = process.argv[2]
 if (
-  !['v33', 'v34', 'v35'].some((v) => url?.startsWith(demoURL(v) + '#/creative/canvases/')) ||
+  !['v33', 'v34', 'v35', 'v36'].some((v) => url?.startsWith(demoURL(v) + '#/creative/canvases/')) ||
   !url.includes('?rehearse=')
 )
-  throw Error('请传入 V33、V34 或 V35 三镜示例链接')
+  throw Error('请传入 V33、V34 至 V36 三镜示例链接')
 const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] })
 const page = await browser.newPage({ viewport: { width: 1440, height: 920 } })
 page.setDefaultTimeout(24000)
@@ -101,6 +101,20 @@ try {
     () => document.querySelector('.ph-strip>button')?.getAttribute('aria-pressed') === 'true',
   )
   await ready()
+  if (url.startsWith(demoURL('v36'))) {
+    await click('对比')
+    const window = view.locator('.ph-light-compare')
+    const label = await window.locator('option:checked').textContent()
+    assert.doesNotMatch(label, /^(\d+)\s*·\s*\1\s*·/)
+    const pair = window.locator('.v8-frame img')
+    await pair.nth(1).waitFor({ timeout: 60000 })
+    await pair.first().waitFor({ timeout: 60000 })
+    assert.equal(await window.getByRole('button', { name: '滑动', exact: true }).isDisabled(), true)
+    const ratios = await pair.evaluateAll((items) => items.map((i) => i.naturalWidth / i.naturalHeight))
+    assert.ok(ratios[0] > 1 && ratios[1] < 1)
+    await image('compare-ratios')
+    await click('关闭对比')
+  }
   const sizes = [
     [1440, 920],
     [1280, 750],

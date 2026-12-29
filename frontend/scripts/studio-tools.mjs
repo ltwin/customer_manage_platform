@@ -1,5 +1,16 @@
-// Local CPU geometry for V34. No fetched files or generated code. The native
+// Local CPU geometry and photometry for the studio. No fetched files or generated code. The native
 // scene command remains the only writer, with the same units and run receipts.
+import {
+  fitted,
+  aperture,
+  opticOf,
+  optics,
+  modifiers,
+  plain,
+  gels,
+  kitFor,
+  studioLamp,
+} from '../src/creative-scene/fixtures/catalog.ts'
 import { readFileSync } from 'node:fs'
 import { Euler, Matrix4, PerspectiveCamera, Quaternion, Vector3 } from 'three'
 import { cameraDefaults, lightDefaultsOf, maxLightIntensity } from '../src/creative-scene/state/apply.ts'
@@ -26,8 +37,9 @@ const axis = new Vector3(0, 1, 0)
 const has = (a, fields) => fields.some((k) => a[k] != null)
 const moving = ['azimuth_deg', 'distance_m', 'height_m']
 const pointing = ['aim', 'aim_at']
-const photometry = ['change_ev', 'power', 'color']
-const optics = ['focal_mm', 'aspect', 'roll_deg']
+const fitting = ['head', 'modifier', 'grid', 'cloth', 'gel']
+const photometry = ['change_ev', 'power', 'color', ...fitting]
+const lensFields = ['focal_mm', 'aspect', 'roll_deg']
 function check(a, key, min, max) {
   const n = a[key]
   if (n !== undefined && (!Number.isFinite(n) || n < min || n > max))
@@ -60,7 +72,8 @@ function validate(a) {
     !['head', 'chest', 'hips', 'leftHand', 'rightHand', 'prop_high', 'prop_low', 'center'].includes(a.aim)
   )
     fail('请指定有效瞄准点')
-  if (a.fixture && !['soft', 'strip', 'box', 'point', 'spot', 'camera'].includes(a.fixture)) fail('未知器材')
+  if (a.fixture && !['soft', 'strip', 'box', 'point', 'spot', 'camera', 'lamp'].includes(a.fixture))
+    fail('未知器材')
   if (a.fixture && a.object_id) fail('新增用 fixture，调整已有物件用 object_id')
   if (a.power !== undefined && a.change_ev !== undefined) fail('绝对功率与增减档二选一')
   if (a.scope && !['scene', 'frame'].includes(a.scope)) fail('请选择 frame 或 scene 范围')
@@ -227,14 +240,72 @@ function place(a, object, env) {
   return { loc, aim }
 }
 
-function adjust(a, object, env, local) {
+const defaultsForHead = { studio: 'octa', flash: 'octa', nova: 'nova_diffuser', storm80c: 'storm_bare' }
+function kitChange(a, light) {
+  if (light.type !== 'area') fail('只有面光源和摄影灯可换装，请勿更改普通灯类型')
+  const prev = fitted(light)
+  if (a.modifier === 'none') {
+    if (has(a, ['head', 'grid', 'cloth', 'gel'])) fail('卸下装配时不能同时设置附件')
+    return plain
+  }
+  if (!prev && !a.modifier && !a.head) fail('此灯尚未装配，请指定 modifier')
+  if (a.head && !Object.hasOwn(defaultsForHead, a.head)) fail('未知灯头')
+  const head = a.head || prev?.head
+  const keep = prev && optics[prev.modifier].heads.includes(head)
+  const modifier = a.modifier || (keep ? prev.modifier : defaultsForHead[head])
+  if (!modifiers.includes(modifier)) fail('未知附件')
+  const spec = optics[modifier]
+  if (head && !spec.heads.includes(head)) fail('灯头和附件不兼容。请先确认是否更换灯头')
+  if (modifier === 'custom' && !prev?.profile) fail('自定义 IES 需要从场景中导入')
+  const kit = prev?.modifier === modifier ? { ...prev } : kitFor(modifier, prev)
+  if (a.head) kit.head = a.head
+  if (a.grid !== undefined) {
+    if (a.grid !== 0 && !spec.grids.includes(a.grid)) fail('栅格不适配，可用 ' + [0, ...spec.grids].join('/'))
+    kit.grid = a.grid
+  }
+  if (a.cloth !== undefined) {
+    if (!spec.cloth.includes(a.cloth)) fail('柔光布不适配，请查阅可选规格')
+    kit.cloth = a.cloth
+  }
+  if (a.gel !== undefined) {
+    if (!Object.hasOwn(gels, a.gel)) fail('未知色片')
+    kit.gel = a.gel
+  }
+  return kit
+}
+// Imported file data and labels stay in the scene. Describe the evaluated
+// fitting, including manual edits, without echoing thousands of samples.
+function lampReport(l, world) {
+  const { fixture, ...rest } = l
+  if (!fixture || fixture.head === 'none') return rest
+  const { head, modifier, grid, cloth, gel } = fixture
+  const spec = opticOf(fixture)
+  const { width, height } = aperture(l)
+  const x = world.elements
+  const measured = spec.profile && head !== 'custom'
+  return {
+    ...rest,
+    fixture: { head, modifier, grid: grid ?? 0, cloth: cloth ?? spec.cloth[0], gel: gel ?? 'clear' },
+    photometry: measured ? 'manufacturer_ies' : head === 'custom' ? 'imported_ies' : 'simulated',
+    face_cm: [
+      round(width * 100 * Math.hypot(x[0], x[1], x[2])),
+      round(height * 100 * Math.hypot(x[4], x[5], x[6])),
+    ],
+    compatible: {
+      modifiers: modifiers.filter((id) => optics[id].heads.includes(head)),
+      grid: [0, ...spec.grids],
+      cloth: spec.cloth,
+    },
+  }
+}
+function adjust(a, object, env, local, native) {
   const { world } = env
   const isCamera = !!object.camera
   const point = object.light?.type === 'point'
   const shift = has(a, moving) || has(a, pointing)
   if (point && a.aim && !has(a, moving) && !a.fixture) fail('裸灯没有方向')
   if (isCamera && has(a, photometry)) fail('功率与灯色只适用于灯具')
-  if (!isCamera && has(a, optics)) fail('焦距、画幅与倾斜只适用于摄影机')
+  if (!isCamera && has(a, lensFields)) fail('焦距、画幅与倾斜只适用于摄影机')
   if (!isCamera && object.light?.type === 'directional' && has(a, moving))
     fail('平行光不随距离变化，请使用局部灯具')
   const change = {}
@@ -253,7 +324,17 @@ function adjust(a, object, env, local) {
         camera: { ...cameraDefaults, ...pose.camera, focus_object_id: '' },
         transform: { position: subject.loc.toArray(), rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
       }
-    } else object = fixtureAt(a.fixture, subject.loc, subject.aim)
+    } else {
+      const kind = a.fixture === 'lamp' ? 'soft' : a.fixture
+      object = fixtureAt(kind, subject.loc, subject.aim)
+      if (native && object.light.type === 'area') {
+        if (a.fixture === 'lamp') {
+          object.name = '摄影灯'
+          object.light = studioLamp()
+          if (!a.modifier && !a.head) object.light.fixture = kitFor('octa')
+        } else object.light.fixture = kitFor(kind === 'soft' ? 'octa' : kind)
+      }
+    }
     if (a.name) object.name = a.name.trim()
   }
   const prior = a.fixture ? new Matrix4().makeTranslation(...object.transform.position) : world(object.id)
@@ -293,6 +374,7 @@ function adjust(a, object, env, local) {
     const prior = object.light.intensity ?? lightDefaultsOf(type).intensity
     const light = {}
     if (a.color) light.color = a.color
+    if (has(a, fitting)) light.fixture = kitChange(a, object.light)
     if (a.change_ev !== undefined && (!prior || a.change_ev === 0))
       fail('增减档需要非零原功率和非零档数，开关灯请指定 power')
     const power = a.change_ev !== undefined ? prior * 2 ** a.change_ev : a.power
@@ -313,20 +395,24 @@ function adjust(a, object, env, local) {
   return { change, result: a.fixture && local ? lightForShot(result, env.markers, a.frame) : result, subject }
 }
 
-export function studioTool({ args: a, source, studio, inspect = false }) {
+export function studioTool({ args: a, source, studio, inspect = false, photometric = false }) {
+  if (!photometric && (a.fixture === 'lamp' || has(a, fitting))) fail('当前版本不支持装配')
   validate(a)
   const env = subjectView(source, a, studio)
   const { state, report, markers, work } = env
   if (inspect) {
     const shown = shownIn(state.objects)
-    const lights = state.objects.filter((o) => o.light && shown(o.id)).slice(0, 10)
+    const lights = state.objects
+      .filter((o) => o.light && shown(o.id))
+      .sort((a, b) => Number(b.id === work?.selected_id) - Number(a.id === work?.selected_id))
+      .slice(0, 10)
     report.lights = lights.map((o) => {
       const hand = work?.lights?.find((l) => o.id === l.id && work.pending_ids?.includes(o.id))
       return {
         id: o.id,
         name: o.name,
         at_m: hand?.position ?? numbers(position(env.world(o.id))),
-        ...o.light,
+        ...lampReport(hand?.fixture ? { ...o.light, fixture: hand.fixture } : o.light, env.world(o.id)),
         intensity: hand?.intensity ?? o.light.intensity,
       }
     })
@@ -350,6 +436,7 @@ export function studioTool({ args: a, source, studio, inspect = false }) {
     object ?? { camera: a.fixture === 'camera' ? {} : undefined },
     env,
     local,
+    photometric,
   )
   const before = source.objects.find((o) => o.id === id)
   const paths = Object.entries(change).flatMap(([root, fields]) =>
@@ -363,7 +450,7 @@ export function studioTool({ args: a, source, studio, inspect = false }) {
   report.paths = paths
   report.position_m = numbers(position(actual))
   if (subject) report.aim_at_m = numbers(subject.aim)
-  if (result.light) report.light = result.light
+  if (result.light) report.light = lampReport(result.light, actual)
   if (result.camera) {
     report.camera_id = result.id
     report.view = framing({ ...result, transform: localUnder(new Matrix4(), actual) }, env.points)

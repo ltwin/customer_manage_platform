@@ -65,7 +65,22 @@ export function useStudioFocus(
         .filter((o) => o.light && visible(o.id) && stored.has(o.id))
         .sort((a, b) => Number(b.id === picked) - Number(a.id === picked))
         .slice(0, 8)
-        .map((o) => ({ id: o.id, intensity: o.light?.intensity ?? 0, position: vec(position(world(o.id))) })),
+        .map((o) => {
+          const kit = o.light?.fixture
+          const fixture = kit && {
+            head: kit.head,
+            modifier: kit.modifier,
+            cloth: kit.cloth,
+            grid: kit.grid,
+            gel: kit.gel,
+          }
+          return {
+            id: o.id,
+            intensity: o.light?.intensity ?? 0,
+            position: vec(position(world(o.id))),
+            ...(fixture ? { fixture } : {}),
+          }
+        }),
     }
     if (actor) {
       // Include the actual solved hands and prop tips in the same coordinate

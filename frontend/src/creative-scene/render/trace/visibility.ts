@@ -1,9 +1,10 @@
 import * as tsl from 'three/tsl'
+import { photometricUV, readTable } from '../lightModel/photometry.ts'
 import { bendNormal, shaderKit, triplanar, uvMapped, uvNormal, uvSurface, type MapKind, type MappingIn, type Sample } from '../../materials/maps.ts'
 import type { TSLNode } from '../../materials/patterns.ts'
 import { gpuTestHooks } from '../gpu.ts'
 import { coneSample, effectiveFalloff, horizonDirection, sinHalfOf, sphereEntry } from '../lightModel/formulas.ts'
-import { ellipseViewFormFactor, rectVectorFormFactor } from '../lightModel/ltc.ts'
+import { octagonFactor, ellipseViewFormFactor, rectVectorFormFactor } from '../lightModel/ltc.ts'
 import { EXTRA_WORDS } from './cache.ts'
 import type { TraceLayer } from './layer.ts'
 import { arrayOf } from './maps.ts'
@@ -362,7 +363,12 @@ export function visibilityOps(layer: TraceLayer, tables: TraceTables) {
     const color = table.element(at.add(uint(2))).xyz.toVar()
     const halfX = table.element(at.add(uint(3))).xyz.toVar()
     const halfY = table.element(at.add(uint(4))).xyz.toVar()
-    const ellipse = kind.z.greaterThan(0.5).toVar()
+    If(kind.w.greaterThan(0), () => {
+      const uv = photometricUV(P.sub(centre), halfX, halfY)
+      color.mulAssign(readTable(table, kind.w.toUint(), uv))
+    })
+    const octagon = kind.z.greaterThan(1.5).toVar()
+    const ellipse = kind.z.equal(1).toVar()
     // Variables here, before the branches: an expression first built inside one is declared there, out of reach of the next.
     const corners = [
       centre.add(halfX).sub(halfY).toVar(),
@@ -371,12 +377,27 @@ export function visibilityOps(layer: TraceLayer, tables: TraceTables) {
       centre.add(halfX).add(halfY).toVar(),
     ] as const
     const F = vec3(0).toVar()
-    If(ellipse, () => F.assign(ellipseViewFormFactor(P, centre, halfX, halfY))).Else(() => F.assign(rectVectorFormFactor(P, ...corners)))
+    If(octagon, () => F.assign(octagonFactor(P, centre, halfX, halfY)))
+      .ElseIf(ellipse, () => F.assign(ellipseViewFormFactor(P, centre, halfX, halfY)))
+      .Else(() => F.assign(rectVectorFormFactor(P, ...corners)))
     const shadowRay = (u1: TSLNode, u2: TSLNode, from: TSLNode) => {
       // A uniform point of the face: the square [-1, 1]^2, the disc by sqrt(u).
       const r = sqrt(u1)
       const phi = u2.mul(Math.PI * 2)
-      const s = select(ellipse, vec2(r.mul(cos(phi)), r.mul(sin(phi))), vec2(u1.mul(2).sub(1), u2.mul(2).sub(1)))
+      const sector = floor(u2.mul(8))
+      const base = sector.mul(Math.PI / 4)
+      const edge = u2
+        .mul(8)
+        .sub(sector)
+        .mul(2)
+        .sub(1)
+        .mul(Math.SQRT2 - 1)
+      const polygon = vec2(cos(base).sub(sin(base).mul(edge)), sin(base).add(cos(base).mul(edge))).mul(r)
+      const s = select(
+        octagon,
+        polygon,
+        select(ellipse, vec2(r.mul(cos(phi)), r.mul(sin(phi))), vec2(u1.mul(2).sub(1), u2.mul(2).sub(1))),
+      )
       const toward = centre.add(halfX.mul(s.x)).add(halfY.mul(s.y)).sub(from).toVar()
       const d = length(toward).toVar()
       return {
@@ -385,7 +406,7 @@ export function visibilityOps(layer: TraceLayer, tables: TraceTables) {
         finite: bool(true),
       }
     }
-    return { kind, centre, color, halfX, halfY, ellipse, corners, F, shadowRay }
+    return { kind, centre, color, halfX, halfY, ellipse, octagon, corners, F, shadowRay }
   }
 
   return {

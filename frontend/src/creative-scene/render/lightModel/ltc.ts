@@ -158,6 +158,26 @@ export const ellipseViewFormFactor = (P: TSLNode, centre: TSLNode, halfX: TSLNod
   return select(lit, ellipseVectorFormFactor(centre.sub(P), halfX, halfY), vec3(0))
 }
 
+// An octabox is measured across its flats. The eight clockwise edges are
+// integrated in the same LTC frame as a rectangle, including the mirror.
+const octagonalSum = Fn(([C,X,Y]:TSLNode[])=>{
+  const k=Math.SQRT2-1
+  const vertices=[[k,-1],[-k,-1],[-1,-k],[-1,k],[-k,1],[k,1],[1,k],[1,-k]]
+  const v=vertices.map(([x,y])=>normalize(C.add(X.mul(x)).add(Y.mul(y))).toVar())
+  return v.reduce((f:TSLNode,from:TSLNode,i:number)=>f.add(edgeVectorFormFactor(from,v[(i+1)%8])),vec3(0))
+}).setLayout({name:'octagonalSum',type:'vec3',inputs:['C','X','Y'].map(name=>({name,type:'vec3'}))})
+export function octagonFactor(P:TSLNode,centre:TSLNode,X:TSLNode,Y:TSLNode) {
+  const c=centre.sub(P)
+  return select(dot(cross(X,Y),c).greaterThan(0),octagonalSum(c,X,Y).negate(),vec3(0))
+}
+export function ltcOctagon({N,V,P,mInv,centre,halfX,halfY}:Parameters<typeof ltcEllipse>[0]){
+  const T1=normalize(V.sub(N.mul(dot(V,N))))
+  const m=mInv.mul(mat3(T1,cross(N,T1).negate(),N).transpose()).toVar()
+  const c=centre.sub(P)
+  const f=octagonalSum(m.mul(c),m.mul(halfX),m.mul(halfY))
+  return vec3(select(dot(cross(halfX,halfY),c).greaterThan(0),clippedSphereFormFactor(f),float(0)))
+}
+
 // The CPU copy, for the unit tests.
 
 /** solveCubic on the CPU: [middle, smallest, largest]. */

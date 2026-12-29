@@ -486,3 +486,22 @@
   border-radius: 2px;
   padding: 0 3px;
 }
+.ph .fx-rack .ph-place {width:110px}
+.ph .fx-rack .ph-place > div {background:radial-gradient(ellipse at 50% 70%, #393c43, #24262d 85%)}
+.ph .fx-rack svg.ph-icon-art {width:32px;height:32px;stroke-width:1.2;color:#bcbfc7}
+.ph .fx-rack >small {max-width:116px;overflow:hidden;text-overflow:ellipsis;align-self:center}
+.ph .fx-rack .ph-place small{color:#a5a8b2}
+
+.ph .ph-proof canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.ph-proof canvas:not([data-ready='true']),
+.ph-proof canvas[data-ready] + small,
+.ph-proof canvas:not([data-ready='failed']) ~ small:last-child {
+  visibility: hidden;
+  position: absolute;
+}

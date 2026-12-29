@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>同光位试灯 · Eurika</title>
+    <link rel="stylesheet" href="plates.css" />
+  </head>
+  <body>
+    <header>
+      <div>
+        <b><i>◩</i> EURiKA</b><span>摄影工作室　/　V36</span>
+      </div>
+      <a href="../v36.html" target="_blank">进入摄影棚 ↗</a>
+    </header>
+    <main>
+      <section class="title">
+        <div>
+          <h1>同光位试灯</h1>
+          <p id="hint"></p>
+        </div>
+        <div class="tools" role="group" aria-label="查看方式">
+          <button id="grid">总览</button><button id="split">滑动比较</button>
+        </div>
+      </section>
+      <nav aria-label="对照项目"></nav>
+      <div id="wall"></div>
+      <div id="compare" hidden>
+        <div class="pairs">
+          <label
+            ><i>A</i
+            ><select aria-label="左侧方案"></select></label
+          ><button id="reverse" title="交换左右" aria-label="交换左右">⇄</button
+          ><label
+            ><i>B</i
+            ><select aria-label="右侧方案"></select
+          ></label>
+        </div>
+        <div class="images">
+          <img id="second" alt="" /><img id="first" alt="" /><span id="rule"></span>
+          <input type="range" min="0" max="100" value="50" aria-label="对照分界线" />
+        </div>
+        <div class="facts"><span></span><span></span></div>
+      </div>
+      <footer>
+        <b id="caption"></b>
+        <p id="note"></p>
+        <p>
+          读数取自渲染原图的显示像素（0–255），受曝光、色调映射与材质影响。通用灯具为模拟，标有 IES
+          的灯具使用<a
+            href="https://help.aputure.com/en/general-help/ies-files"
+            target="_blank"
+            rel="noreferrer"
+            >爱图仕公开配光</a
+          >，发光尺寸为近似。各组内部固定输出，不能跨灯头推算实物功率。
+        </p>
+      </footer>
+    </main>
+    <script src="measurements.js"></script>
+    <script src="plates.js"></script>
+  </body>
+</html>

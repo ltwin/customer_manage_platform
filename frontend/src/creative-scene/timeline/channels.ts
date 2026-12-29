@@ -161,7 +161,7 @@ export function channelUnit(id: string, path: string): string {
   return inContentUnit(path) ? `object:${id}:content` : `object:${id}`;
 }
 
-export const lightDefaults: Required<Omit<Light, "type">> = {
+export const lightDefaults: Required<Omit<Light, "type" | "fixture">> = {
   color: "#ffffff",
   intensity: 1,
   cast_shadow: false,
@@ -178,7 +178,7 @@ export const lightDefaults: Required<Omit<Light, "type">> = {
   height: 0.25,
 };
 /** The defaults the server stores for a light of type: an area light"s intensity a luminance, 10000 cd/m² (data: 面光源). */
-export const lightDefaultsOf = (type: Light["type"]): Required<Omit<Light, "type">> =>
+export const lightDefaultsOf = (type: Light["type"]): Required<Omit<Light, "type" | "fixture">> =>
   type === "area" ? { ...lightDefaults, intensity: 10000 } : lightDefaults;
 
 /** o's base value of path; undefined when o has no such field. */
@@ -198,8 +198,9 @@ export function baseValue(o: SceneObject, path: string): unknown {
         : (b?.rotation ?? restRotation);
     }
     case "light":
+      if (field === "fixture") return o.light?.type === "area" ? o.light.fixture ?? { head: "none", modifier: "none" } : undefined;
       return o.light
-        ? o.light[field as keyof Light] ?? lightDefaultsOf(o.light.type)[field as keyof Omit<Light, "type">]
+        ? o.light[field as keyof Light] ?? lightDefaultsOf(o.light.type)[field as keyof Omit<Light, "type" | "fixture">]
         : undefined;
     case "camera":
       // A camera stores its fields complete; one just added here may not yet.
@@ -316,6 +317,7 @@ const labels: Record<string, string> = {
   "camera.depth_of_field": "景深",
   "camera.focus_object_id": "对焦物件",
   "camera.exposure_mode": "曝光模式",
+  "light.fixture": "灯头与控光附件",
   "light.intensity": "灯光强度",
   "light.color": "灯光颜色",
   "light.distance": "灯光截断距离",

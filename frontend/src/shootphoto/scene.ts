@@ -1,7 +1,8 @@
 import { projectedChannels, type FramePatch } from '../creative-scene/state/workingFrame.ts'
 import { modelCache, modelSummaries } from '../creative-scene/models/cache.ts'
 import { groupedSite, venueEnvironment } from './sites.ts'
-import { sharedStudio } from '../shootbinding/version.ts'
+import { kitFor } from '../creative-scene/fixtures/catalog.ts'
+import { fixtureStudio, sharedStudio } from '../shootbinding/version.ts'
 import { grounds, studioFloor } from './grounds.ts'
 import { aimed, blocking, targetOf, type Aim } from './spatial.ts'
 import { Matrix4, Quaternion, Vector3 } from 'three'
@@ -82,13 +83,14 @@ function studioLights(rig: Awaited<ReturnType<typeof loadBody>>, lamps: SceneObj
   for (const [i, o] of lamps.entries()) {
     const lamp: SceneObject = {
       ...o,
-      name: i ? '条形轮廓光' : '柔光主灯',
+      name: fixtureStudio ? (i ? '轮廓光' : '主灯') : i ? '条形轮廓光' : '柔光主灯',
       transform: { ...o.transform, position: i ? [1.46, 1.82, -1.2] : [-1.44, 2.06, 1.12] },
       light: {
         type: 'area',
+        ...(fixtureStudio ? { fixture: kitFor(i ? 'strip' : 'octa') } : {}),
         color: i ? '#ffe1c3' : '#f1f6ff',
         intensity: i ? 48 : 28,
-        width: i ? 0.32 : 0.9,
+        width: i ? (fixtureStudio ? 0.3 : 0.32) : 0.9,
         height: i ? 1.2 : 0.9,
         shape: i ? 'rectangle' : 'ellipse',
         cast_shadow: true,

@@ -1,3 +1,6 @@
+import { fixtureStudio } from '../shootbinding/version.ts'
+import { sheet, observeStrip } from './stripFrames.ts'
+import { FixtureRack } from './FixtureRack.tsx'
 import { SiteRack } from './SiteRack.tsx'
 import { LightScope, Place, ResourceRack } from './ResourceRack.tsx'
 import { useServices } from './session.ts'
@@ -12,6 +15,7 @@ import {
   CopyPlus,
   Film,
   LampDesk,
+  Octagon,
   Package,
   Palette,
   PersonStanding,
@@ -34,7 +38,7 @@ import { useAssets } from './audition.ts'
 import { itemKinds, propIDs } from '../shootpose/props.ts'
 import { useStudio } from './session.ts'
 import { fixtures, type Fixture } from './spatial.ts'
-import type { Marker } from '../creative-scene/api.ts'
+import type { SceneDocument, Marker } from '../creative-scene/api.ts'
 
 const groups = [
   ['shots', '分镜', Film],
@@ -43,11 +47,17 @@ const groups = [
   ['poses', '姿态预设', PersonStanding],
   ['cams', '摄影机预设', Aperture],
   ['lights', '灯具', LampDesk],
+  ['modifiers', '控光附件', Octagon],
   ['items', '道具库', Package],
   ['materials', '材质', Palette],
 ] as const
 export type ShelfName = (typeof groups)[number][0]
-const shortNames: Partial<Record<ShelfName, string>> = { poses: '姿态', cams: '机位', items: '道具' }
+const shortNames: Partial<Record<ShelfName, string>> = {
+  poses: '姿态',
+  cams: '机位',
+  items: '道具',
+  modifiers: '附件',
+}
 type Options = {
   library: boolean
   current: ShelfName
@@ -429,6 +439,34 @@ function Cameras() {
   )
 }
 
+function ShotProof({ doc, marker }: { doc: SceneDocument; marker: Marker }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const canvas = ref.current!
+    delete canvas.dataset.ready
+    let detach: (() => void) | undefined
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) detach ??= sheet(doc).attach(marker, canvas)
+      else {
+        detach?.()
+        detach = undefined
+      }
+    })
+    observer.observe(canvas)
+    return () => {
+      detach?.()
+      observer.disconnect()
+    }
+  }, [doc, marker])
+  return (
+    <div className="v8-frame ph-proof">
+      <canvas ref={ref} aria-label={marker.name + ' · 布光缩略图'} />
+      <small>待取景</small>
+      <small>点按回看</small>
+    </div>
+  )
+}
+
 type Capture = {
   quick: boolean
   busy: boolean
@@ -446,6 +484,7 @@ function Shots({ compare, visit, favorite }: Pick<Capture, 'compare' | 'visit' |
   const [menu, options] = useState<{ id: string; x: number; y: number }>()
   const ms = b.doc.scene.timeline.markers
   const saved = b.shot.id
+  useEffect(() => (fixtureStudio ? observeStrip(b.doc) : undefined), [b.doc])
   useEffect(() => {
     if (!menu) return
     const close = () => options(undefined)
@@ -480,7 +519,7 @@ function Shots({ compare, visit, favorite }: Pick<Capture, 'compare' | 'visit' |
             }}
           >
             <div className="ph-still">
-              <Preview doc={b.doc} id={m.id} />
+              {fixtureStudio ? <ShotProof doc={b.doc} marker={m} /> : <Preview doc={b.doc} id={m.id} />}
             </div>
             <span>
               <b>{digits(i + 1)}</b>
@@ -543,7 +582,10 @@ export function Shelf(p: Options & Capture) {
           <div className="ph-categories" ref={categories} role="group" aria-label="器材分类">
             {groups
               .filter(
-                ([id]) => !(quick && id === 'shots') && ((id !== 'materials' && id !== 'sets') || !!services),
+                ([id]) =>
+                  (id !== 'modifiers' || fixtureStudio) &&
+                  !(quick && id === 'shots') &&
+                  ((id !== 'materials' && id !== 'sets') || !!services),
               )
               .map(([id, title, Icon]) => (
                 <button
@@ -588,13 +630,15 @@ export function Shelf(p: Options & Capture) {
                 ? '单击预览 · 拖入影棚'
                 : current === 'sets'
                   ? '整场共享 · 拖到地面放置'
-                  : current === 'materials'
-                    ? '整场共享 · 拖到目标物件'
-                    : current === 'poses'
-                      ? '单击预览 · 拖到人物套用'
-                      : services && (current === 'items' || current === 'people')
-                        ? '落地后整场共享'
-                        : '单击预览 · 拖入影棚'}
+                  : current === 'modifiers'
+                    ? '单击试装 · 拖到灯上换装'
+                    : current === 'materials'
+                      ? '整场共享 · 拖到目标物件'
+                      : current === 'poses'
+                        ? '单击预览 · 拖到人物套用'
+                        : services && (current === 'items' || current === 'people')
+                          ? '落地后整场共享'
+                          : '单击预览 · 拖入影棚'}
             </small>
           )}
           {current === 'poses' &&
@@ -609,7 +653,11 @@ export function Shelf(p: Options & Capture) {
           {ms.length > 0 && current === 'shots' && (
             <button
               disabled={busy}
-              onClick={() => compare(ms.find((m) => m.id !== s.b.shot.id)?.id ?? s.b.shot.id)}
+              onClick={() => {
+                const index = ms.findIndex((m) => m.id === s.b.shot.id)
+                const adjacent = fixtureStudio ? (p.dirty ? ms[index] : ms[index - 1]) : undefined
+                compare(adjacent?.id ?? ms.find((m) => m.id !== s.b.shot.id)?.id ?? s.b.shot.id)
+              }}
             >
               <ScanSearch />
               对比
@@ -637,7 +685,10 @@ export function Shelf(p: Options & Capture) {
                   )
                 )}
                 {current === 'lights' && services && <LightScope />}
-                {current === 'lights' && (
+                {fixtureStudio && (current === 'lights' || current === 'modifiers') && (
+                  <FixtureRack mounting={current === 'modifiers'} />
+                )}
+                {current === 'lights' && !fixtureStudio && (
                   <div className="ph-rack">
                     {(Object.keys(fixtures) as Fixture[]).map((f) => (
                       <Place
@@ -703,15 +754,17 @@ function TrialControls() {
   const label =
     trial?.asset.kind === 'site' && trial.asset.replace
       ? '确认替换'
-      : kind === 'finish'
-        ? '应用材质'
-        : kind === 'pose'
-          ? '套用姿态'
-          : kind === 'camera'
-            ? '套用机位'
-            : kind === 'hand'
-              ? '确认持握'
-              : '确认放置'
+      : kind === 'modifier'
+        ? '确认换装'
+        : kind === 'finish'
+          ? '应用材质'
+          : kind === 'pose'
+            ? '套用姿态'
+            : kind === 'camera'
+              ? '套用机位'
+              : kind === 'hand'
+                ? '确认持握'
+                : '确认放置'
   return (
     <div className="ph-capture ph-confirm" aria-label="资产预览">
       <div className="ph-trial-label" role="status">
@@ -722,15 +775,17 @@ function TrialControls() {
               ? focus.name + (trial.guide === false ? ' · 仅姿态' : '')
               : kind === 'camera'
                 ? trial.draft.take.lens.mm + ' mm · ' + trial.draft.take.lens.aspect
-                : kind === 'finish'
-                  ? trial.install?.label
-                  : trial.asset.kind === 'site' && trial.asset.replace
-                    ? '替换原组合 · 全部分镜'
-                    : trial.localLight && useGlobal
-                      ? '只给当前分镜布光'
-                      : trial.install && useGlobal
-                        ? '放置到整个场景'
-                        : '可拖至影棚指定位置'}
+                : kind === 'modifier'
+                  ? '沿用原灯位与输出'
+                  : kind === 'finish'
+                    ? trial.install?.label
+                    : trial.asset.kind === 'site' && trial.asset.replace
+                      ? '替换原组合 · 全部分镜'
+                      : trial.localLight && useGlobal
+                        ? '只给当前分镜布光'
+                        : trial.install && useGlobal
+                          ? '放置到整个场景'
+                          : '可拖至影棚指定位置'}
           </small>
         )}
       </div>

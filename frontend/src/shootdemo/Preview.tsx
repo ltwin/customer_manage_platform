@@ -9,12 +9,14 @@ export function Preview({
   doc,
   id,
   lit = false,
+  depth = false,
   variant = '',
   fallback,
 }: {
   doc?: SceneDocument
   id: string
   lit?: boolean
+  depth?: boolean
   variant?: string
   fallback?: React.ReactNode
 }) {
@@ -24,12 +26,12 @@ export function Preview({
     error?: string
     gi?: ReturnType<typeof lightStatus>
   }>()
-  const key = [doc?.id, doc?.revision, id, lit, variant].join('/')
+  const key = [doc?.id, doc?.revision, id, lit, depth, variant].join('/')
   useEffect(() => {
     if (!doc || !id || !atMarker(doc, id)) return
     let alive = true,
       url = ''
-    drawing(doc, id, lit ? 'lit' : 'clay', variant)
+    drawing(doc, id, lit ? 'lit' : 'clay', variant, depth)
       .then(({ image: blob, renderCapability }) => {
         if (alive) {
           url = URL.createObjectURL(blob)
@@ -43,7 +45,7 @@ export function Preview({
       alive = false
       if (url) URL.revokeObjectURL(url)
     }
-  }, [doc, id, lit, key, variant])
+  }, [doc, id, lit, key, variant, depth])
   const current = result?.key === key ? result : undefined
   return (
     <div className="v8-frame">

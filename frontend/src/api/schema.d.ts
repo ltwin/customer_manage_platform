@@ -5182,6 +5182,8 @@ export interface components {
                 id: string;
                 position: components["schemas"]["CreativeStudioPoint"];
                 intensity: number;
+                /** @description 发送时的只读器材摘要，profile 禁传。无装配可省略。仅用于说明手动试摆。 */
+                fixture?: components["schemas"]["CreativeSceneFixture"] & unknown;
             }[];
             held?: string[];
         };
@@ -9649,7 +9651,7 @@ export interface components {
         /** @description 读取时总带 interp；写入时可省略（连续属性缺省 linear，离散属性只允许并缺省 constant）。 */
         CreativeSceneKey: {
             frame: number;
-            /** @description 类型和范围同对应的基础值字段（数值、数组、布尔或字符串）；四元数存储时归一化。 */
+            /** @description 类型和范围同对应的基础值字段（数值、数组、布尔、字符串或 light.fixture 离散对象）；四元数存储时归一化。 */
             value: unknown;
             /** @enum {string} */
             interp?: "constant" | "linear" | "ease_in" | "ease_out" | "ease_in_out";
@@ -9979,8 +9981,31 @@ export interface components {
             /** @description 缺省 1；没有法线贴图时也允许保存。 */
             normal_strength?: number;
         };
+        /** @description 摄影器材，只用于 area。head 与 modifier 一起替换，none/none 表示卸下。light.fixture 为离散通道。 附件目录给出发光面标称尺寸，实际尺寸仍乘物件世界缩放。原灯宽高和亮度作为基准，卸下恢复普通面光。 灯头相对输出由基准亮度乘基准面面积决定，附件透射和配光只计一次。grid 的 1 表示厂商指定的配套栅格。 */
+        CreativeSceneFixture: {
+            /** @enum {string} */
+            head: "none" | "studio" | "flash" | "storm80c" | "nova" | "custom";
+            /** @enum {string} */
+            modifier: "none" | "bare" | "reflector" | "octa" | "box" | "strip" | "dish" | "snoot" | "storm_bare" | "storm_reflector" | "storm_spot" | "storm_wide" | "nova_bare" | "nova_diffuser" | "nova_box" | "custom";
+            /** @enum {integer} */
+            grid?: 0 | 1 | 20 | 25 | 30 | 40 | 50;
+            /**
+             * @description 通用灯的柔光层数或 NOVA 柔光布规格，缺省选目录第一项。
+             * @enum {integer}
+             */
+            cloth?: 0 | 1 | 2;
+            /** @enum {string} */
+            gel?: "clear" | "red" | "blue" | "amber" | "cyan" | "pink";
+            /** @description 自定义前半球 C 型 IES，37 个水平角 0…360°，每个含 91 个竖角 0…90°。峰值归一化至 65535，保留原峰值用于核对。 */
+            profile?: {
+                label: string;
+                peak_cd: number;
+                samples: number[];
+            };
+        };
         /** @description 字段与 three.js 灯光类同名同义：directional 有 color、intensity、cast_shadow；point 另有 distance、decay；spot 再加 angle、penumbra。 光源尺寸照 Blender：point、spot 有 radius_m（发光球的半径），directional 有 angular_diameter_deg（角直径）；尺寸决定阴影的柔和度和高光的大小，不改变强度，0 表示理想点光源或平行光。 area 是面光源（three.js RectAreaLight、Blender Area）：color、intensity、cast_shadow、shape、width、height，沿物件局部 −Z 单面发光； 发光面随物件的世界缩放（含父级）变化，实际宽、高为 width、height 乘以局部 X、Y 轴在世界空间里的缩放倍数。 写入时只有 type 必填，省略的字段取 three.js 默认值（area 的强度缺省 10000，见 intensity）；写了该类型没有的字段返回 400 并指出字段。响应里的灯光总是带齐该类型的全部字段。 平行光、聚光和面光源沿物件局部 −Z 照射。 */
         CreativeSceneLight: {
+            fixture?: components["schemas"]["CreativeSceneFixture"];
             /** @enum {string} */
             type: "directional" | "point" | "spot" | "area";
             color?: components["schemas"]["CreativeSceneColor"];
@@ -10012,6 +10037,7 @@ export interface components {
         };
         /** @description update_objects 里的灯光：只改写到的字段，type 也可省略。type 改变时保留新类型也有的字段，去掉其余字段，缺少的补默认值；写了结果类型没有的字段返回 400。 与面光源互换类型、且没有写 intensity 时，按等效发光强度换算：点光或聚光 → 面光源为原强度 ÷ 新的实际发光面积， 面光源 → 点光或聚光为原亮度 × 原实际发光面积；原面积按更新前的世界缩放，新面积按更新后的；再截断到新类型的上限。 与平行光之间数值原样保留并截断。写了 intensity 时以写入的值为准。 */
         CreativeSceneLightPatch: {
+            fixture?: components["schemas"]["CreativeSceneFixture"];
             /** @enum {string} */
             type?: "directional" | "point" | "spot" | "area";
             color?: components["schemas"]["CreativeSceneColor"];

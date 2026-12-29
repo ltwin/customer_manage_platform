@@ -1,3 +1,4 @@
+import { kitFor, studioLamp } from './fixtures/catalog.ts'
 import { workingFrame, projectFrame, restoreWarning, affects, type FramePatch } from './state/workingFrame.ts'
 import { dragModel, assetMaterials } from './library/instances.ts'
 import { WorkspaceModes } from './WorkspaceModes.tsx'
@@ -1769,10 +1770,20 @@ export default function SceneEditor({
     }
   }
   /** Above where the pointer is, facing the way the view looks. */
-  const addLight = (type: keyof typeof lightLabels, at?: { x: number; y: number }) => {
+  const addLight = (type: keyof typeof lightLabels, at?: { x: number; y: number }, studio = false) => {
     const pose = handle.current?.viewPose()
-    if (!pose) return
-    const o = newLight(type, handle.current?.groundPoint(at) ?? [0, 0, 0], pose.rotation, objects)
+    if (!pose && !studio) return
+    // The add menu can be used before the first GPU frame is ready.
+    const o = newLight(
+      type,
+      handle.current?.groundPoint(at) ?? [0, 0, studio ? 1.5 : 0],
+      pose?.rotation ?? [-Math.sin(0.15), 0, 0, Math.cos(0.15)],
+      objects,
+    )
+    if (studio) {
+      o.name = '摄影灯 ' + (1 + objects.filter((obj) => obj.light).length)
+      o.light = studioLamp(kitFor('octa'))
+    }
     if (edit([{ op: 'add_objects', objects: [o] }], `添加「${o.name}」`)) select([o.id])
   }
   const addEmpty = () => {
@@ -3553,6 +3564,7 @@ export default function SceneEditor({
         { section: '素体' },
         ...builtinBodies.map((m) => ({ label: m.label, run: () => placeBuiltin(m, undefined, at) })),
         { section: '灯光' },
+        ...(extension?.studioFixtures ? [{ label: '摄影灯', run: () => addLight('area', at, true) }] : []),
         ...(['directional', 'point', 'spot', 'area'] as const).map((t) => ({ label: lightLabels[t], run: () => addLight(t, at) })),
         { section: '其他' },
         { label: '摄像机', run: addCamera },
@@ -4030,6 +4042,7 @@ export default function SceneEditor({
                             {shownActive?.light && (
                               <LightFields
                                 key={`light:${shownActive.id}`}
+                                fixtures={extension?.studioFixtures}
                                 object={{ ...shownActive, light: shownActive.light }}
                                 objects={shown.objects}
                                 readOnly={readOnly}

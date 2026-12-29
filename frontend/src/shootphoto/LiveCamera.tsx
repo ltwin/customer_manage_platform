@@ -1,4 +1,5 @@
 import { frameBudget, type Preference } from './previewBudget.ts'
+import { rememberFrame } from './stripFrames.ts'
 import { meterFrame } from './meterFrame.ts'
 import { onImageShown } from '../creative-scene/materials/images.ts'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
@@ -31,6 +32,7 @@ export type LivePicture = { doc: SceneDocument; status: ReturnType<typeof lightS
 type Props = {
   doc: SceneDocument
   mode: Preference
+  proofDoc?: SceneDocument
   moving: boolean
   histogram: boolean
   complete: (picture?: LivePicture) => void
@@ -55,6 +57,7 @@ class CameraBoundary extends Component<{ children: ReactNode; fail: Props['fail'
 // renderer empty overlay layers selects the incremental viewport path without gizmos.
 function Feed({
   snapshot,
+  proofDoc,
   doc,
   moving,
   mode,
@@ -231,6 +234,7 @@ function Feed({
       }
       if (!d.done) {
         d.done = status.state !== 'preparing'
+        if (d.done && proofDoc) rememberFrame(proofDoc, doc.scene.timeline.markers[0].id, canvas)
         complete({ doc, status, histogram: histogram ? meterFrame(canvas) : undefined })
       }
     } catch (e) {

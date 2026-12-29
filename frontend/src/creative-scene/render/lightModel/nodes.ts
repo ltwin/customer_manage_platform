@@ -1,3 +1,4 @@
+import { photometricUV, readSheet } from './photometry.ts'
 import { Matrix4 } from 'three'
 import * as tsl from 'three/tsl'
 import { DirectionalLightNode, PointLightNode, RectAreaLightNode, SpotLightNode, type NodeBuilder, type NodeFrame, type WebGPURenderer } from 'three/webgpu'
@@ -107,7 +108,21 @@ class AreaLightNode extends RectAreaLightNode {
 
   setupDirectRectArea(builder: NodeBuilder) {
     const base = super.setupDirectRectArea(builder)
-    return base && { ...base, ellipse: this.light.shape === 'ellipse' }
+    const profile = this.light.profile
+    if (!base || !profile) return base && { ...base, ellipse: this.light.shape === 'ellipse' }
+    const { lightPosition, lightColor } = base as { lightPosition: TSLNode; lightColor: TSLNode }
+    const uv = photometricUV(
+      (tsl as unknown as Record<string, TSLNode>).positionView.sub(lightPosition),
+      this.halfWidth,
+      this.halfHeight,
+    )
+    const offset = reference('profileIndex', 'float', this.light as unknown as TSLNode).setGroup(renderGroup)
+    return {
+      ...base,
+      ellipse: this.light.shape === 'ellipse',
+      octagon: this.light.shape === 'octagon',
+      lightColor: lightColor.mul(readSheet(profile.map, offset, uv)),
+    }
   }
 }
 

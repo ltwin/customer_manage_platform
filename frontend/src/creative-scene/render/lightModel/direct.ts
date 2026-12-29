@@ -2,7 +2,7 @@ import * as tsl from 'three/tsl'
 import { PhysicalLightingModel, type NodeBuilder } from 'three/webgpu'
 import type { TSLNode } from '../../materials/patterns.ts'
 import { horizonDirection, hybridLobe, type Sized } from './formulas.ts'
-import { clippedFormFactor, ellipseViewFormFactor, ltcEllipse, rectVectorFormFactor } from './ltc.ts'
+import { ltcOctagon, octagonFactor, clippedFormFactor, ellipseViewFormFactor, ltcEllipse, rectVectorFormFactor } from './ltc.ts'
 
 // The direct light of a sized light (Epic design「直接光的入口」). three's
 // light nodes hand the lighting model one lightDirection, which the diffuse,
@@ -44,7 +44,17 @@ type DirectInput = { lightDirection: TSLNode; lightColor: TSLNode; reflectedLigh
 type Model = { clearcoat: boolean; sheen: boolean; anisotropy: boolean; clearcoatSpecularDirect: TSLNode; sheenSpecularDirect: TSLNode; multiScatteringCompensation: TSLNode }
 type Direct = (this: Model, input: DirectInput, builder: NodeBuilder) => void
 type Texture = TSLNode & { sample(uv: TSLNode): TSLNode }
-type AreaInput = { lightColor: TSLNode; lightPosition: TSLNode; halfWidth: TSLNode; halfHeight: TSLNode; reflectedLight: Reflected; ltc_1: Texture; ltc_2: Texture; ellipse?: boolean }
+type AreaInput = {
+  lightColor: TSLNode
+  lightPosition: TSLNode
+  halfWidth: TSLNode
+  halfHeight: TSLNode
+  reflectedLight: Reflected
+  ltc_1: Texture
+  ltc_2: Texture
+  ellipse?: boolean
+  octagon?: boolean
+}
 type DirectRectArea = (this: Model, input: AreaInput, builder: NodeBuilder) => void
 
 /** three's clearcoat Fresnel (PhysicalLightingModel.js, r186): a dielectric's 0.04, to 1 at grazing. */
@@ -126,7 +136,10 @@ const LIFT = 1e-3
  * LTC_Evaluate ltc.ts's ltcEllipse; the specular and the clearcoat, its
  * diffuse left to installAreaDirect's direct.
  */
-function ellipseSpecular(model: Model, { lightColor, lightPosition, halfWidth, halfHeight, reflectedLight, ltc_1, ltc_2 }: AreaInput) {
+function ellipseSpecular(
+  model: Model,
+  { lightColor, lightPosition, halfWidth, halfHeight, reflectedLight, ltc_1, ltc_2, octagon }: AreaInput,
+) {
   const N = normalView
   const V = positionViewDirection
   const P = positionView.toVar()
@@ -135,7 +148,10 @@ function ellipseSpecular(model: Model, { lightColor, lightPosition, halfWidth, h
     const t1 = ltc_1.sample(uv).toVar()
     const t2 = ltc_2.sample(uv).toVar()
     const mInv = mat3(vec3(t1.x, 0, t1.y), vec3(0, 1, 0), vec3(t1.z, 0, t1.w)).toVar()
-    return { t2, form: ltcEllipse({ N: n, V, P, mInv, centre: lightPosition, halfX: halfWidth, halfY: halfHeight }) }
+    return {
+      t2,
+      form: (octagon ? ltcOctagon : ltcEllipse)({ N: n, V, P, mInv, centre: lightPosition, halfX: halfWidth, halfY: halfHeight }),
+    }
   }
   const base = ltc(N, roughness)
   // LTC Fresnel Approximation by Stephen Hill, as three's.
@@ -157,14 +173,22 @@ export function installAreaDirect(): void {
     const { lightColor, lightPosition, halfWidth, halfHeight, reflectedLight, ellipse } = input
     // The specular and the clearcoat; three's diffuse let go.
     const ltc = aside()
-    if (ellipse) ellipseSpecular(this, { ...input, reflectedLight: ltc })
+    if (ellipse || input.octagon) ellipseSpecular(this, { ...input, reflectedLight: ltc })
     else directRectArea.call(this, { ...input, reflectedLight: ltc }, builder)
     reflectedLight.directSpecular.addAssign(ltc.directSpecular.mul(this.multiScatteringCompensation))
     // The diffuse and the sheen: direct toward the average direction, the irradiance π · L · F.
     const P = positionView
-    const f = ellipse
-      ? ellipseViewFormFactor(P, lightPosition, halfWidth, halfHeight)
-      : rectVectorFormFactor(P, lightPosition.add(halfWidth).sub(halfHeight), lightPosition.sub(halfWidth).sub(halfHeight), lightPosition.sub(halfWidth).add(halfHeight), lightPosition.add(halfWidth).add(halfHeight))
+    const f = input.octagon
+      ? octagonFactor(P, lightPosition, halfWidth, halfHeight)
+      : ellipse
+        ? ellipseViewFormFactor(P, lightPosition, halfWidth, halfHeight)
+        : rectVectorFormFactor(
+            P,
+            lightPosition.add(halfWidth).sub(halfHeight),
+            lightPosition.sub(halfWidth).sub(halfHeight),
+            lightPosition.sub(halfWidth).add(halfHeight),
+            lightPosition.add(halfWidth).add(halfHeight),
+          )
     const F = f.toVar()
     const irradianceOverL = clippedFormFactor(F, normalView).mul(Math.PI)
     const along = normalize(F).toVar()

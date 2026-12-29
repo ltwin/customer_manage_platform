@@ -34,10 +34,15 @@ func TestV34WorkContext(t *testing.T) {
 	}
 }
 
-func TestV34StudioTools(t *testing.T) {
+func TestV36StudioTools(t *testing.T) { checkStudioTool(t, true) }
+
+func TestV34StudioTools(t *testing.T) { checkStudioTool(t, false) }
+
+func checkStudioTool(t *testing.T, fixtures bool) {
+	t.Helper()
 	original := extensionTools
 	t.Cleanup(func() { extensionTools = original })
-	registerStudioTools()
+	registerStudioTools(fixtures)
 	f, c, doc := studioSet(t)
 	t.Chdir("../../..")
 	id, lamp := sceneObjectID("cam"), sceneObjectID("key")
@@ -64,8 +69,8 @@ func TestV34StudioTools(t *testing.T) {
 	if !h.allowed("adjust_studio") || !h.allowed("inspect_studio") {
 		t.Fatal("studio bindings not available")
 	}
-	view := studioTool{h: h}
-	edit := studioTool{h: h, write: true}
+	view := studioTool{h: h, fixtures: fixtures}
+	edit := studioTool{h: h, write: true, fixtures: fixtures}
 	raw := func(a map[string]any) string {
 		a["document_id"] = doc
 		a["frame"] = 0
@@ -94,7 +99,13 @@ func TestV34StudioTools(t *testing.T) {
 	change("markers", map[string]any{"document_id": doc, "based_on_revision": 2, "operations": []any{
 		map[string]any{"op": "add_shot", "name": "一", "id": marker1, "camera_object_id": id, "frame": 0},
 		map[string]any{"op": "add_shot", "name": "二", "id": marker2, "camera_object_id": id, "frame": 12}}})
-	request := raw(map[string]any{"based_on_revision": 3, "change_ev": -1})
+	opts := map[string]any{"based_on_revision": 3, "change_ev": -1}
+	if fixtures {
+		opts["modifier"] = "dish"
+		opts["grid"] = 25
+		opts["gel"] = "red"
+	}
+	request := raw(opts)
 	call := func(step, args string) map[string]any {
 		result, err := edit.InvokableRun(withToolStep(ctx, step), args)
 		if err != nil {
@@ -129,6 +140,15 @@ func TestV34StudioTools(t *testing.T) {
 			switch o.ID {
 			case lamp:
 				found++
+				if fixtures {
+					k := o.Light.Fixture
+					if frame == 0 && (k == nil || k.Modifier != "dish" || k.Grid != 25 || k.Gel != "red") {
+						t.Fatal("no attachment", k)
+					}
+					if frame == 12 && k != nil && k.Head != "none" {
+						t.Fatal("overwrote other shot")
+					}
+				}
 				if want := map[int]float64{0: 24, 12: 48}[frame]; o.Light.Intensity == nil || *o.Light.Intensity != want {
 					t.Fatal("lamp", frame, o.Light)
 				}
@@ -139,6 +159,9 @@ func TestV34StudioTools(t *testing.T) {
 				}
 			case item["object_id"]:
 				found++
+				if fixtures && (o.Light.Fixture == nil || o.Light.Fixture.Modifier != "strip") {
+					t.Fatal("lost fixture id")
+				}
 				if o.Visible != (frame == 0) {
 					t.Fatal("cross-frame light", frame)
 				}

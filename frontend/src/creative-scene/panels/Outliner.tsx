@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react'
-import { Bone, Box, Camera, ChevronRight, Cloud, Link2, Eye, EyeOff, Folder, Lightbulb, Lock, LockOpen, Plus, Shapes, X } from 'lucide-react'
+import { fitted } from '../fixtures/catalog.ts'
+import { LampDesk,Bone, Box, Camera, ChevronRight, Cloud, Link2, Eye, EyeOff, Folder, Lightbulb, Lock, LockOpen, Plus, Shapes, X } from 'lucide-react'
 import type { SceneObject } from '../api.ts'
 import { canDrop, draggedObjects, type DropPlace } from '../grouping.ts'
 import { bindings, type RelationRequest } from '../rig/attachmentRuntime.ts'
@@ -182,7 +183,7 @@ export function Outliner({
         onPointerCancel={() => { if (held.current) end() }}
         onLostPointerCapture={() => { if (held.current) end() }}>
         {rows.map(({ object: o, depth }) => {
-          const Icon = icon[o.kind as keyof typeof icon] ?? Box
+          const Icon = fitted(o.light) ? LampDesk : (icon[o.kind as keyof typeof icon] ?? Box)
           const selected = selection.selected.includes(o.id)
           const ks = keyStatus?.get(o.id)
           const relation = relations?.byChild.get(o.id)

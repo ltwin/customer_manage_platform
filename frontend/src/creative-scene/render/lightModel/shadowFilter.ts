@@ -246,13 +246,14 @@ function mapPCSS(geometry: (shadow: TSLNode) => MapGeometry) {
 }
 
 /** A cube PCSS's kernel: a sphere light's disc, or an area light's face. */
-type Kernel = 'disc' | 'rect' | 'ellipse'
+type Kernel = 'disc' | 'rect' | 'ellipse' | 'octagon'
 type CubeOptions = { kernel?: Kernel; search?: number; filter?: number; maxTexels?: number }
 
 /** An area light's kernel against a disc's: its filter's, and its search's (the module's head). */
 const STRETCH: Record<Exclude<Kernel, 'disc'>, { filter: number; search: number }> = {
   rect: { filter: 2 / Math.sqrt(3), search: Math.SQRT2 },
   ellipse: { filter: 1, search: 1 },
+  octagon: { filter: 1, search: 1 },
 }
 
 /**
@@ -313,7 +314,13 @@ function cubePCSS({ kernel = 'disc', search = SEARCH, filter = FILTER, maxTexels
     }
     const stretch = kernel === 'disc' ? { filter: 1, search: 1 } : STRETCH[kernel]
     /** A unit-disc sample v at scale k (radians a metre of light) on the kernel's axes. */
-    const toward = (v: TSLNode, k: TSLNode, [a, b]: [TSLNode, TSLNode]) => normalize(bd3D.add(a.mul(v.x.mul(scale).mul(k))).add(b.mul(v.y.mul(scale).mul(k))))
+    const toward = (v: TSLNode, k: TSLNode, [a, b]: [TSLNode, TSLNode]) => {
+      if (kernel === 'octagon') {
+        const p = abs(v)
+        v = v.mul(length(v).div(max(max(max(p.x, p.y), p.x.add(p.y).mul(Math.SQRT1_2)), 1e-7)))
+      }
+      return normalize(bd3D.add(a.mul(v.x.mul(scale).mul(k))).add(b.mul(v.y.mul(scale).mul(k))))
+    }
     /** The radial distance the map holds along unit direction d. */
     const stored = (d: TSLNode) => {
       const a = abs(d)
@@ -365,7 +372,7 @@ function cubePCSS({ kernel = 'disc', search = SEARCH, filter = FILTER, maxTexels
 export function attachSoftShadow(light: SizedLight | SceneAreaLight, final = false) {
   const shadow = light.shadow as LightShadow & SizedShadow
   if (light instanceof SceneAreaLight) {
-    shadow.filterNode ??= cubePCSS({ kernel: light.shape === 'ellipse' ? 'ellipse' : 'rect', ...(final ? FINAL : {}) })
+    shadow.filterNode ??= cubePCSS({ kernel: light.shape === 'rectangle' ? 'rect' : light.shape, ...(final ? FINAL : {}) })
     return
   }
   shadow.lightSize = light.size

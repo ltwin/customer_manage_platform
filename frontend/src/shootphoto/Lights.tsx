@@ -1,3 +1,6 @@
+import { FixtureControls } from '../creative-scene/fixtures/FixtureControls.tsx'
+import { fixtureStudio } from '../shootbinding/version.ts'
+import { aperture, fitted, kitLabel, dimensions } from '../creative-scene/fixtures/catalog.ts'
 import { useState, type ReactNode } from 'react'
 import { Euler, Quaternion } from 'three'
 import { Aperture, ArrowDownToLine, Focus, LockKeyhole, Move3D, Plus, Power, Sun, Trash2 } from 'lucide-react'
@@ -251,6 +254,34 @@ export function Lights() {
       </>
     )
   const l = { ...lightDefaultsOf(o.light.type), ...o.light }
+  const kit = fitted(l)
+  const stored = b.doc.scene.objects.find((item) => item.id === o.id)
+  const marks = b.doc.scene.timeline.markers
+  const applyEverywhere =
+    kit && services && stored && marks.length > 1 && !assets.showing && !solo
+      ? () => {
+          services.write({
+            id: o.id,
+            tab: 'light',
+            label: '全场沿用「' + o.name + '」的装配',
+            ops: [
+              {
+                op: 'update_objects',
+                updates: [
+                  {
+                    object_id: o.id,
+                    light: { fixture: kit },
+                    ...(stored.animation?.['light.fixture']
+                      ? { animation: { clear: ['light.fixture'] } }
+                      : {}),
+                  },
+                ],
+              },
+            ],
+          })
+        }
+      : undefined
+  const face = aperture(l)
   const level = l.intensity
   const locked = services ? !canMove(s, o) : protectedObject(o)
   const limit = maxLightIntensity(l.type)
@@ -261,7 +292,8 @@ export function Lights() {
     at = position(s.world(o.id))
   const dist = head.distanceTo(at)
   const parentScale = o.parent_id ? s.world(o.parent_id).getMaxScaleOnAxis() : 1
-  const size = (axis: number) => parentScale * o.transform.scale[axis] * (axis === 0 ? l.width : l.height)
+  const size = (axis: number) =>
+    parentScale * o.transform.scale[axis] * (axis === 0 ? face.width : face.height)
   const target = s.ready ? edit.tracking?.[o.id] : 'free'
   const aim = (key: Aim | 'free') =>
     set({ ...withObject(edit, o), tracking: { ...edit.tracking, [o.id]: key } })
@@ -275,9 +307,9 @@ export function Lights() {
           <div>
             <strong title={o.name}>{o.name}</strong>
             <small>
-              {typeLabels[l.type]}{' '}
+              {kit ? kitLabel(kit) : typeLabels[l.type]}{' '}
               {l.type === 'area'
-                ? ' · ' + Math.round(size(0) * 100) + ' × ' + Math.round(size(1) * 100) + ' cm'
+                ? ' · ' + dimensions(size(0), size(1))
                 : l.type === 'directional'
                   ? ' · 仅方向生效'
                   : ''}
@@ -308,12 +340,26 @@ export function Lights() {
         <p>灯具已锁定、受绑定约束或父级缩放不一致，请在通用模式中检查。</p>
       ) : (
         <>
-          <Group title="灯光输出" icon={<Aperture />}>
+          {fixtureStudio && l.type === 'area' && (
+            <Group title="灯头与附件" icon={<Sun />} action={<small>{b.hasMarker ? '本镜' : '试灯'}</small>}>
+              <FixtureControls
+                key={o.id}
+                light={l}
+                gallery
+                disabled={assets.showing || !!solo}
+                applyEverywhere={applyEverywhere}
+                shotCount={marks.length}
+                measures={dimensions(size(0), size(1))}
+                onChange={(fixture) => update({ fixture })}
+              />
+            </Group>
+          )}
+          <Group title={kit ? '基准输出' : '灯光输出'} icon={<Aperture />}>
             <div className="ph-steps">
               <button disabled={!level} onClick={() => power(level / 2)}>
                 −1 档
               </button>
-              <span title="场景渲染强度">
+              <span title={kit ? '附件前的基准亮度，换罩保留灯头输出' : '场景渲染强度'}>
                 {Number(level.toFixed(2))}{' '}
                 <small>{l.type === 'area' ? 'cd/m²' : l.type === 'directional' ? '强度' : 'cd'}</small>
               </span>
@@ -427,7 +473,7 @@ export function Lights() {
                   unit="m"
                   change={(n) => {
                     const next = [...o.transform.scale]
-                    next[i] = n / (i ? l.height : l.width) / parentScale
+                    next[i] = n / (i ? face.height : face.width) / parentScale
                     set(
                       withObject(edit, { ...o, transform: { ...o.transform, scale: next } }),
                       o.id + 'width' + i,

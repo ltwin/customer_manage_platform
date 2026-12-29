@@ -2911,16 +2911,16 @@ func (e CreativeImageResolutionFace) Valid() bool {
 
 // Defines values for CreativeImageResolutionPixelDefault.
 const (
-	N0   CreativeImageResolutionPixelDefault = 0
-	N255 CreativeImageResolutionPixelDefault = 255
+	CreativeImageResolutionPixelDefaultN0   CreativeImageResolutionPixelDefault = 0
+	CreativeImageResolutionPixelDefaultN255 CreativeImageResolutionPixelDefault = 255
 )
 
 // Valid indicates whether the value is a known member of the CreativeImageResolutionPixelDefault enum.
 func (e CreativeImageResolutionPixelDefault) Valid() bool {
 	switch e {
-	case N0:
+	case CreativeImageResolutionPixelDefaultN0:
 		return true
-	case N255:
+	case CreativeImageResolutionPixelDefaultN255:
 		return true
 	default:
 		return false
@@ -4361,6 +4361,180 @@ func (e CreativeSceneDocumentTypeKey) Valid() bool {
 	}
 }
 
+// Defines values for CreativeSceneFixtureCloth.
+const (
+	CreativeSceneFixtureClothN0 CreativeSceneFixtureCloth = 0
+	CreativeSceneFixtureClothN1 CreativeSceneFixtureCloth = 1
+	CreativeSceneFixtureClothN2 CreativeSceneFixtureCloth = 2
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneFixtureCloth enum.
+func (e CreativeSceneFixtureCloth) Valid() bool {
+	switch e {
+	case CreativeSceneFixtureClothN0:
+		return true
+	case CreativeSceneFixtureClothN1:
+		return true
+	case CreativeSceneFixtureClothN2:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeSceneFixtureGel.
+const (
+	CreativeSceneFixtureGelAmber CreativeSceneFixtureGel = "amber"
+	CreativeSceneFixtureGelBlue  CreativeSceneFixtureGel = "blue"
+	CreativeSceneFixtureGelClear CreativeSceneFixtureGel = "clear"
+	CreativeSceneFixtureGelCyan  CreativeSceneFixtureGel = "cyan"
+	CreativeSceneFixtureGelPink  CreativeSceneFixtureGel = "pink"
+	CreativeSceneFixtureGelRed   CreativeSceneFixtureGel = "red"
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneFixtureGel enum.
+func (e CreativeSceneFixtureGel) Valid() bool {
+	switch e {
+	case CreativeSceneFixtureGelAmber:
+		return true
+	case CreativeSceneFixtureGelBlue:
+		return true
+	case CreativeSceneFixtureGelClear:
+		return true
+	case CreativeSceneFixtureGelCyan:
+		return true
+	case CreativeSceneFixtureGelPink:
+		return true
+	case CreativeSceneFixtureGelRed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeSceneFixtureGrid.
+const (
+	CreativeSceneFixtureGridN0  CreativeSceneFixtureGrid = 0
+	CreativeSceneFixtureGridN1  CreativeSceneFixtureGrid = 1
+	CreativeSceneFixtureGridN20 CreativeSceneFixtureGrid = 20
+	CreativeSceneFixtureGridN25 CreativeSceneFixtureGrid = 25
+	CreativeSceneFixtureGridN30 CreativeSceneFixtureGrid = 30
+	CreativeSceneFixtureGridN40 CreativeSceneFixtureGrid = 40
+	CreativeSceneFixtureGridN50 CreativeSceneFixtureGrid = 50
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneFixtureGrid enum.
+func (e CreativeSceneFixtureGrid) Valid() bool {
+	switch e {
+	case CreativeSceneFixtureGridN0:
+		return true
+	case CreativeSceneFixtureGridN1:
+		return true
+	case CreativeSceneFixtureGridN20:
+		return true
+	case CreativeSceneFixtureGridN25:
+		return true
+	case CreativeSceneFixtureGridN30:
+		return true
+	case CreativeSceneFixtureGridN40:
+		return true
+	case CreativeSceneFixtureGridN50:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeSceneFixtureHead.
+const (
+	CreativeSceneFixtureHeadCustom   CreativeSceneFixtureHead = "custom"
+	CreativeSceneFixtureHeadFlash    CreativeSceneFixtureHead = "flash"
+	CreativeSceneFixtureHeadNone     CreativeSceneFixtureHead = "none"
+	CreativeSceneFixtureHeadNova     CreativeSceneFixtureHead = "nova"
+	CreativeSceneFixtureHeadStorm80c CreativeSceneFixtureHead = "storm80c"
+	CreativeSceneFixtureHeadStudio   CreativeSceneFixtureHead = "studio"
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneFixtureHead enum.
+func (e CreativeSceneFixtureHead) Valid() bool {
+	switch e {
+	case CreativeSceneFixtureHeadCustom:
+		return true
+	case CreativeSceneFixtureHeadFlash:
+		return true
+	case CreativeSceneFixtureHeadNone:
+		return true
+	case CreativeSceneFixtureHeadNova:
+		return true
+	case CreativeSceneFixtureHeadStorm80c:
+		return true
+	case CreativeSceneFixtureHeadStudio:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeSceneFixtureModifier.
+const (
+	CreativeSceneFixtureModifierBare           CreativeSceneFixtureModifier = "bare"
+	CreativeSceneFixtureModifierBox            CreativeSceneFixtureModifier = "box"
+	CreativeSceneFixtureModifierCustom         CreativeSceneFixtureModifier = "custom"
+	CreativeSceneFixtureModifierDish           CreativeSceneFixtureModifier = "dish"
+	CreativeSceneFixtureModifierNone           CreativeSceneFixtureModifier = "none"
+	CreativeSceneFixtureModifierNovaBare       CreativeSceneFixtureModifier = "nova_bare"
+	CreativeSceneFixtureModifierNovaBox        CreativeSceneFixtureModifier = "nova_box"
+	CreativeSceneFixtureModifierNovaDiffuser   CreativeSceneFixtureModifier = "nova_diffuser"
+	CreativeSceneFixtureModifierOcta           CreativeSceneFixtureModifier = "octa"
+	CreativeSceneFixtureModifierReflector      CreativeSceneFixtureModifier = "reflector"
+	CreativeSceneFixtureModifierSnoot          CreativeSceneFixtureModifier = "snoot"
+	CreativeSceneFixtureModifierStormBare      CreativeSceneFixtureModifier = "storm_bare"
+	CreativeSceneFixtureModifierStormReflector CreativeSceneFixtureModifier = "storm_reflector"
+	CreativeSceneFixtureModifierStormSpot      CreativeSceneFixtureModifier = "storm_spot"
+	CreativeSceneFixtureModifierStormWide      CreativeSceneFixtureModifier = "storm_wide"
+	CreativeSceneFixtureModifierStrip          CreativeSceneFixtureModifier = "strip"
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneFixtureModifier enum.
+func (e CreativeSceneFixtureModifier) Valid() bool {
+	switch e {
+	case CreativeSceneFixtureModifierBare:
+		return true
+	case CreativeSceneFixtureModifierBox:
+		return true
+	case CreativeSceneFixtureModifierCustom:
+		return true
+	case CreativeSceneFixtureModifierDish:
+		return true
+	case CreativeSceneFixtureModifierNone:
+		return true
+	case CreativeSceneFixtureModifierNovaBare:
+		return true
+	case CreativeSceneFixtureModifierNovaBox:
+		return true
+	case CreativeSceneFixtureModifierNovaDiffuser:
+		return true
+	case CreativeSceneFixtureModifierOcta:
+		return true
+	case CreativeSceneFixtureModifierReflector:
+		return true
+	case CreativeSceneFixtureModifierSnoot:
+		return true
+	case CreativeSceneFixtureModifierStormBare:
+		return true
+	case CreativeSceneFixtureModifierStormReflector:
+		return true
+	case CreativeSceneFixtureModifierStormSpot:
+		return true
+	case CreativeSceneFixtureModifierStormWide:
+		return true
+	case CreativeSceneFixtureModifierStrip:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeSceneHDRISummaryFormat.
 const (
 	CreativeSceneHDRISummaryFormatExr CreativeSceneHDRISummaryFormat = "exr"
@@ -4924,16 +5098,190 @@ func (e CreativeSceneTextureMappingKind) Valid() bool {
 
 // Defines values for CreativeSceneVolumeShape.
 const (
-	Box    CreativeSceneVolumeShape = "box"
-	Sphere CreativeSceneVolumeShape = "sphere"
+	CreativeSceneVolumeShapeBox    CreativeSceneVolumeShape = "box"
+	CreativeSceneVolumeShapeSphere CreativeSceneVolumeShape = "sphere"
 )
 
 // Valid indicates whether the value is a known member of the CreativeSceneVolumeShape enum.
 func (e CreativeSceneVolumeShape) Valid() bool {
 	switch e {
-	case Box:
+	case CreativeSceneVolumeShapeBox:
 		return true
-	case Sphere:
+	case CreativeSceneVolumeShapeSphere:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeStudioContextLightsFixtureCloth.
+const (
+	CreativeStudioContextLightsFixtureClothN0 CreativeStudioContextLightsFixtureCloth = 0
+	CreativeStudioContextLightsFixtureClothN1 CreativeStudioContextLightsFixtureCloth = 1
+	CreativeStudioContextLightsFixtureClothN2 CreativeStudioContextLightsFixtureCloth = 2
+)
+
+// Valid indicates whether the value is a known member of the CreativeStudioContextLightsFixtureCloth enum.
+func (e CreativeStudioContextLightsFixtureCloth) Valid() bool {
+	switch e {
+	case CreativeStudioContextLightsFixtureClothN0:
+		return true
+	case CreativeStudioContextLightsFixtureClothN1:
+		return true
+	case CreativeStudioContextLightsFixtureClothN2:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeStudioContextLightsFixtureGel.
+const (
+	CreativeStudioContextLightsFixtureGelAmber CreativeStudioContextLightsFixtureGel = "amber"
+	CreativeStudioContextLightsFixtureGelBlue  CreativeStudioContextLightsFixtureGel = "blue"
+	CreativeStudioContextLightsFixtureGelClear CreativeStudioContextLightsFixtureGel = "clear"
+	CreativeStudioContextLightsFixtureGelCyan  CreativeStudioContextLightsFixtureGel = "cyan"
+	CreativeStudioContextLightsFixtureGelPink  CreativeStudioContextLightsFixtureGel = "pink"
+	CreativeStudioContextLightsFixtureGelRed   CreativeStudioContextLightsFixtureGel = "red"
+)
+
+// Valid indicates whether the value is a known member of the CreativeStudioContextLightsFixtureGel enum.
+func (e CreativeStudioContextLightsFixtureGel) Valid() bool {
+	switch e {
+	case CreativeStudioContextLightsFixtureGelAmber:
+		return true
+	case CreativeStudioContextLightsFixtureGelBlue:
+		return true
+	case CreativeStudioContextLightsFixtureGelClear:
+		return true
+	case CreativeStudioContextLightsFixtureGelCyan:
+		return true
+	case CreativeStudioContextLightsFixtureGelPink:
+		return true
+	case CreativeStudioContextLightsFixtureGelRed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeStudioContextLightsFixtureGrid.
+const (
+	CreativeStudioContextLightsFixtureGridN0  CreativeStudioContextLightsFixtureGrid = 0
+	CreativeStudioContextLightsFixtureGridN1  CreativeStudioContextLightsFixtureGrid = 1
+	CreativeStudioContextLightsFixtureGridN20 CreativeStudioContextLightsFixtureGrid = 20
+	CreativeStudioContextLightsFixtureGridN25 CreativeStudioContextLightsFixtureGrid = 25
+	CreativeStudioContextLightsFixtureGridN30 CreativeStudioContextLightsFixtureGrid = 30
+	CreativeStudioContextLightsFixtureGridN40 CreativeStudioContextLightsFixtureGrid = 40
+	CreativeStudioContextLightsFixtureGridN50 CreativeStudioContextLightsFixtureGrid = 50
+)
+
+// Valid indicates whether the value is a known member of the CreativeStudioContextLightsFixtureGrid enum.
+func (e CreativeStudioContextLightsFixtureGrid) Valid() bool {
+	switch e {
+	case CreativeStudioContextLightsFixtureGridN0:
+		return true
+	case CreativeStudioContextLightsFixtureGridN1:
+		return true
+	case CreativeStudioContextLightsFixtureGridN20:
+		return true
+	case CreativeStudioContextLightsFixtureGridN25:
+		return true
+	case CreativeStudioContextLightsFixtureGridN30:
+		return true
+	case CreativeStudioContextLightsFixtureGridN40:
+		return true
+	case CreativeStudioContextLightsFixtureGridN50:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeStudioContextLightsFixtureHead.
+const (
+	CreativeStudioContextLightsFixtureHeadCustom   CreativeStudioContextLightsFixtureHead = "custom"
+	CreativeStudioContextLightsFixtureHeadFlash    CreativeStudioContextLightsFixtureHead = "flash"
+	CreativeStudioContextLightsFixtureHeadNone     CreativeStudioContextLightsFixtureHead = "none"
+	CreativeStudioContextLightsFixtureHeadNova     CreativeStudioContextLightsFixtureHead = "nova"
+	CreativeStudioContextLightsFixtureHeadStorm80c CreativeStudioContextLightsFixtureHead = "storm80c"
+	CreativeStudioContextLightsFixtureHeadStudio   CreativeStudioContextLightsFixtureHead = "studio"
+)
+
+// Valid indicates whether the value is a known member of the CreativeStudioContextLightsFixtureHead enum.
+func (e CreativeStudioContextLightsFixtureHead) Valid() bool {
+	switch e {
+	case CreativeStudioContextLightsFixtureHeadCustom:
+		return true
+	case CreativeStudioContextLightsFixtureHeadFlash:
+		return true
+	case CreativeStudioContextLightsFixtureHeadNone:
+		return true
+	case CreativeStudioContextLightsFixtureHeadNova:
+		return true
+	case CreativeStudioContextLightsFixtureHeadStorm80c:
+		return true
+	case CreativeStudioContextLightsFixtureHeadStudio:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeStudioContextLightsFixtureModifier.
+const (
+	CreativeStudioContextLightsFixtureModifierBare           CreativeStudioContextLightsFixtureModifier = "bare"
+	CreativeStudioContextLightsFixtureModifierBox            CreativeStudioContextLightsFixtureModifier = "box"
+	CreativeStudioContextLightsFixtureModifierCustom         CreativeStudioContextLightsFixtureModifier = "custom"
+	CreativeStudioContextLightsFixtureModifierDish           CreativeStudioContextLightsFixtureModifier = "dish"
+	CreativeStudioContextLightsFixtureModifierNone           CreativeStudioContextLightsFixtureModifier = "none"
+	CreativeStudioContextLightsFixtureModifierNovaBare       CreativeStudioContextLightsFixtureModifier = "nova_bare"
+	CreativeStudioContextLightsFixtureModifierNovaBox        CreativeStudioContextLightsFixtureModifier = "nova_box"
+	CreativeStudioContextLightsFixtureModifierNovaDiffuser   CreativeStudioContextLightsFixtureModifier = "nova_diffuser"
+	CreativeStudioContextLightsFixtureModifierOcta           CreativeStudioContextLightsFixtureModifier = "octa"
+	CreativeStudioContextLightsFixtureModifierReflector      CreativeStudioContextLightsFixtureModifier = "reflector"
+	CreativeStudioContextLightsFixtureModifierSnoot          CreativeStudioContextLightsFixtureModifier = "snoot"
+	CreativeStudioContextLightsFixtureModifierStormBare      CreativeStudioContextLightsFixtureModifier = "storm_bare"
+	CreativeStudioContextLightsFixtureModifierStormReflector CreativeStudioContextLightsFixtureModifier = "storm_reflector"
+	CreativeStudioContextLightsFixtureModifierStormSpot      CreativeStudioContextLightsFixtureModifier = "storm_spot"
+	CreativeStudioContextLightsFixtureModifierStormWide      CreativeStudioContextLightsFixtureModifier = "storm_wide"
+	CreativeStudioContextLightsFixtureModifierStrip          CreativeStudioContextLightsFixtureModifier = "strip"
+)
+
+// Valid indicates whether the value is a known member of the CreativeStudioContextLightsFixtureModifier enum.
+func (e CreativeStudioContextLightsFixtureModifier) Valid() bool {
+	switch e {
+	case CreativeStudioContextLightsFixtureModifierBare:
+		return true
+	case CreativeStudioContextLightsFixtureModifierBox:
+		return true
+	case CreativeStudioContextLightsFixtureModifierCustom:
+		return true
+	case CreativeStudioContextLightsFixtureModifierDish:
+		return true
+	case CreativeStudioContextLightsFixtureModifierNone:
+		return true
+	case CreativeStudioContextLightsFixtureModifierNovaBare:
+		return true
+	case CreativeStudioContextLightsFixtureModifierNovaBox:
+		return true
+	case CreativeStudioContextLightsFixtureModifierNovaDiffuser:
+		return true
+	case CreativeStudioContextLightsFixtureModifierOcta:
+		return true
+	case CreativeStudioContextLightsFixtureModifierReflector:
+		return true
+	case CreativeStudioContextLightsFixtureModifierSnoot:
+		return true
+	case CreativeStudioContextLightsFixtureModifierStormBare:
+		return true
+	case CreativeStudioContextLightsFixtureModifierStormReflector:
+		return true
+	case CreativeStudioContextLightsFixtureModifierStormSpot:
+		return true
+	case CreativeStudioContextLightsFixtureModifierStormWide:
+		return true
+	case CreativeStudioContextLightsFixtureModifierStrip:
 		return true
 	default:
 		return false
@@ -5212,19 +5560,19 @@ func (e CustomerChannel) Valid() bool {
 
 // Defines values for CustomerHealthItemBaseline.
 const (
-	CustomerHealthItemBaselineFallback CustomerHealthItemBaseline = "fallback"
-	CustomerHealthItemBaselineNone     CustomerHealthItemBaseline = "none"
-	CustomerHealthItemBaselinePersonal CustomerHealthItemBaseline = "personal"
+	Fallback CustomerHealthItemBaseline = "fallback"
+	None     CustomerHealthItemBaseline = "none"
+	Personal CustomerHealthItemBaseline = "personal"
 )
 
 // Valid indicates whether the value is a known member of the CustomerHealthItemBaseline enum.
 func (e CustomerHealthItemBaseline) Valid() bool {
 	switch e {
-	case CustomerHealthItemBaselineFallback:
+	case Fallback:
 		return true
-	case CustomerHealthItemBaselineNone:
+	case None:
 		return true
-	case CustomerHealthItemBaselinePersonal:
+	case Personal:
 		return true
 	default:
 		return false
@@ -5665,13 +6013,13 @@ func (e PlanAssetRenditionKind) Valid() bool {
 
 // Defines values for PlanAssetRightsDeclarationMatrixVersion.
 const (
-	N1 PlanAssetRightsDeclarationMatrixVersion = 1
+	PlanAssetRightsDeclarationMatrixVersionN1 PlanAssetRightsDeclarationMatrixVersion = 1
 )
 
 // Valid indicates whether the value is a known member of the PlanAssetRightsDeclarationMatrixVersion enum.
 func (e PlanAssetRightsDeclarationMatrixVersion) Valid() bool {
 	switch e {
-	case N1:
+	case PlanAssetRightsDeclarationMatrixVersionN1:
 		return true
 	default:
 		return false
@@ -11947,6 +12295,38 @@ type CreativeSceneExportShots = []struct {
 	MarkerId *string `json:"marker_id,omitempty"`
 }
 
+// CreativeSceneFixture 摄影器材，只用于 area。head 与 modifier 一起替换，none/none 表示卸下。light.fixture 为离散通道。 附件目录给出发光面标称尺寸，实际尺寸仍乘物件世界缩放。原灯宽高和亮度作为基准，卸下恢复普通面光。 灯头相对输出由基准亮度乘基准面面积决定，附件透射和配光只计一次。grid 的 1 表示厂商指定的配套栅格。
+type CreativeSceneFixture struct {
+	// Cloth 通用灯的柔光层数或 NOVA 柔光布规格，缺省选目录第一项。
+	Cloth    *CreativeSceneFixtureCloth   `json:"cloth,omitempty"`
+	Gel      *CreativeSceneFixtureGel     `json:"gel,omitempty"`
+	Grid     *CreativeSceneFixtureGrid    `json:"grid,omitempty"`
+	Head     CreativeSceneFixtureHead     `json:"head"`
+	Modifier CreativeSceneFixtureModifier `json:"modifier"`
+
+	// Profile 自定义前半球 C 型 IES，37 个水平角 0…360°，每个含 91 个竖角 0…90°。峰值归一化至 65535，保留原峰值用于核对。
+	Profile *struct {
+		Label   string  `json:"label"`
+		PeakCd  float32 `json:"peak_cd"`
+		Samples []int   `json:"samples"`
+	} `json:"profile,omitempty"`
+}
+
+// CreativeSceneFixtureCloth 通用灯的柔光层数或 NOVA 柔光布规格，缺省选目录第一项。
+type CreativeSceneFixtureCloth int
+
+// CreativeSceneFixtureGel defines model for CreativeSceneFixture.Gel.
+type CreativeSceneFixtureGel string
+
+// CreativeSceneFixtureGrid defines model for CreativeSceneFixture.Grid.
+type CreativeSceneFixtureGrid int
+
+// CreativeSceneFixtureHead defines model for CreativeSceneFixture.Head.
+type CreativeSceneFixtureHead string
+
+// CreativeSceneFixtureModifier defines model for CreativeSceneFixture.Modifier.
+type CreativeSceneFixtureModifier string
+
 // CreativeSceneFog three.js Fog，从 near 到 far 线性变浓，单位米。
 type CreativeSceneFog struct {
 	Color CreativeSceneColor `json:"color"`
@@ -12147,7 +12527,7 @@ type CreativeSceneKey struct {
 	Frame  int                     `json:"frame"`
 	Interp *CreativeSceneKeyInterp `json:"interp,omitempty"`
 
-	// Value 类型和范围同对应的基础值字段（数值、数组、布尔或字符串）；四元数存储时归一化。
+	// Value 类型和范围同对应的基础值字段（数值、数组、布尔、字符串或 light.fixture 离散对象）；四元数存储时归一化。
 	Value interface{} `json:"value"`
 }
 
@@ -12171,6 +12551,9 @@ type CreativeSceneLight struct {
 
 	// Distance point、spot。光照截断距离（米），0 表示不截断；缺省 0。
 	Distance *float32 `json:"distance,omitempty"`
+
+	// Fixture 摄影器材，只用于 area。head 与 modifier 一起替换，none/none 表示卸下。light.fixture 为离散通道。 附件目录给出发光面标称尺寸，实际尺寸仍乘物件世界缩放。原灯宽高和亮度作为基准，卸下恢复普通面光。 灯头相对输出由基准亮度乘基准面面积决定，附件透射和配光只计一次。grid 的 1 表示厂商指定的配套栅格。
+	Fixture *CreativeSceneFixture `json:"fixture,omitempty"`
 
 	// Height area。发光面沿局部 Y 轴的尺寸（米），同 three.js RectAreaLight.height；缺省 0.25。
 	Height *float32 `json:"height,omitempty"`
@@ -12728,6 +13111,22 @@ type CreativeStudioContext struct {
 	Held      *[]string                       `json:"held,omitempty"`
 	Joints    *map[string]CreativeStudioPoint `json:"joints,omitempty"`
 	Lights    []struct {
+		// Fixture 发送时的只读器材摘要，profile 禁传。无装配可省略。仅用于说明手动试摆。
+		Fixture *struct {
+			// Cloth 通用灯的柔光层数或 NOVA 柔光布规格，缺省选目录第一项。
+			Cloth    *CreativeStudioContextLightsFixtureCloth   `json:"cloth,omitempty"`
+			Gel      *CreativeStudioContextLightsFixtureGel     `json:"gel,omitempty"`
+			Grid     *CreativeStudioContextLightsFixtureGrid    `json:"grid,omitempty"`
+			Head     CreativeStudioContextLightsFixtureHead     `json:"head"`
+			Modifier CreativeStudioContextLightsFixtureModifier `json:"modifier"`
+
+			// Profile 自定义前半球 C 型 IES，37 个水平角 0…360°，每个含 91 个竖角 0…90°。峰值归一化至 65535，保留原峰值用于核对。
+			Profile *struct {
+				Label   string  `json:"label"`
+				PeakCd  float32 `json:"peak_cd"`
+				Samples []int   `json:"samples"`
+			} `json:"profile,omitempty"`
+		} `json:"fixture,omitempty"`
 		Id        string              `json:"id"`
 		Intensity float32             `json:"intensity"`
 		Position  CreativeStudioPoint `json:"position"`
@@ -12740,6 +13139,21 @@ type CreativeStudioContext struct {
 	SensorMm   *[]float32           `json:"sensor_mm,omitempty"`
 	Up         *CreativeStudioPoint `json:"up,omitempty"`
 }
+
+// CreativeStudioContextLightsFixtureCloth 通用灯的柔光层数或 NOVA 柔光布规格，缺省选目录第一项。
+type CreativeStudioContextLightsFixtureCloth int
+
+// CreativeStudioContextLightsFixtureGel defines model for CreativeStudioContext.Lights.Fixture.Gel.
+type CreativeStudioContextLightsFixtureGel string
+
+// CreativeStudioContextLightsFixtureGrid defines model for CreativeStudioContext.Lights.Fixture.Grid.
+type CreativeStudioContextLightsFixtureGrid int
+
+// CreativeStudioContextLightsFixtureHead defines model for CreativeStudioContext.Lights.Fixture.Head.
+type CreativeStudioContextLightsFixtureHead string
+
+// CreativeStudioContextLightsFixtureModifier defines model for CreativeStudioContext.Lights.Fixture.Modifier.
+type CreativeStudioContextLightsFixtureModifier string
 
 // CreativeStudioPoint defines model for CreativeStudioPoint.
 type CreativeStudioPoint = []float32

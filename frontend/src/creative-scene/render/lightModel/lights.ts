@@ -1,3 +1,4 @@
+import type { Binding } from './photometry.ts'
 import { DirectionalLight, PointLight, RectAreaLight, SpotLight, Vector2, Vector3, type Light, type LightShadow, type PerspectiveCamera } from 'three'
 
 // Lights with a size (Epic scene-light-size design「领域模型与业务规则」):
@@ -133,7 +134,7 @@ class SizedAreaShadow extends SizedPointShadow {
   }
 }
 
-export type AreaShape = 'rectangle' | 'ellipse'
+export type AreaShape = 'rectangle' | 'ellipse' | 'octagon'
 
 /**
  * An area light (data: 面光源; Blender's Area light): a rectangle or an
@@ -147,6 +148,10 @@ export type AreaShape = 'rectangle' | 'ellipse'
  */
 export class SceneAreaLight extends RectAreaLight {
   shape: AreaShape = 'rectangle'
+  profile?: Binding
+  get profileIndex() {
+    return this.profile?.index ?? 0
+  }
   /** Half the face's world width and height, as vectors along its world axes. */
   readonly halfX = new Vector3()
   readonly halfY = new Vector3()
@@ -177,16 +182,17 @@ export class SceneAreaLight extends RectAreaLight {
     s.axisY.copy(this.halfY).normalize()
   }
 
-  /** The emitting area, m²: the parallelogram's |2 halfX × 2 halfY| or its inscribed ellipse's (data: 面光源). */
+  /** The emitting area, m²: the parallelogram's |2 halfX × 2 halfY| or its inscribed ellipse or octagon (data: 面光源). */
   area(): number {
     const a = new Vector3().crossVectors(this.halfX, this.halfY).length()
-    return this.shape === 'ellipse' ? Math.PI * a : 4 * a
+    return this.shape === 'ellipse' ? Math.PI * a : this.shape === 'octagon' ? 8 * (Math.SQRT2 - 1) * a : 4 * a
   }
 
   // three's RectAreaLight.copy takes no recursive flag.
   copy(source: this): this {
     super.copy(source)
     this.shape = source.shape
+    this.profile = source.profile
     this.shadow = source.shadow.clone() as this['shadow']
     this.halfX.copy(source.halfX)
     this.halfY.copy(source.halfY)

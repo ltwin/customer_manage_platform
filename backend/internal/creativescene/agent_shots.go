@@ -732,6 +732,9 @@ func baseValue(o Object, spec *channelSpec) (json.RawMessage, error) {
 	if len(spec.lightTypes) > 0 && o.Light == nil {
 		return nil, invalid("物件 %s 不是灯光", o.ID)
 	}
+	if spec.path == "light.fixture" && o.Light.Fixture == nil {
+		return json.Marshal(LightFixture{Head: "none", Modifier: "none"})
+	}
 	if b, ok := spec.field(&o).(*boneField); ok {
 		return json.Marshal(b.get())
 	}

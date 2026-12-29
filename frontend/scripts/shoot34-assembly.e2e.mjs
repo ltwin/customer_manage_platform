@@ -72,9 +72,13 @@ await testStudio(
     })
     await until(async () => (await get(b.doc)).objects.filter((o) => o.light).length === 2)
     await ready()
+    if (process.env.EXPO_DEMO === 'v36') {
+      const installed = (await get(b.doc)).objects.filter((o) => o.light)
+      assert.deepEqual(installed.map((o) => o.light.fixture?.modifier).sort(), ['octa', 'strip'])
+    }
     await shot('placed')
     await click('现场清单')
-    await click('选中 柔光主灯')
+    await click(process.env.EXPO_DEMO === 'v36' ? '选中 主灯' : '选中 柔光主灯')
     await click('−1 档')
     await ph.getByText('未拍摄', { exact: true }).waitFor()
     await shot('dimmed')

@@ -659,6 +659,11 @@ func objectView(o Object, models map[string]placedModel, shadows map[string]stri
 	v := ObjectView{ID: o.ID, Name: o.Name, Kind: o.Kind, ParentID: o.ParentID, BoneLinks: o.BoneLinks, MaterialSlots: o.MaterialSlots, Camera: o.Camera, Volume: o.Volume, Pose: o.Pose}
 	if o.Light != nil {
 		v.Light = &LightView{Light: *o.Light, Shadow: shadows[o.ID]}
+		if f := o.Light.Fixture; f != nil && f.Profile != nil {
+			summary := *f
+			summary.Profile = nil
+			v.Light.Fixture = &summary
+		}
 	}
 	t, visible, locked := o.Transform, o.Visible, o.Locked
 	v.Transform, v.Visible, v.Locked = &t, &visible, &locked
@@ -836,7 +841,7 @@ func AgentReadInTx(ctx context.Context, tx store.TxAccountScope, in ReadInput) (
 		}
 		storedObj := stored.Objects[storedIdx[o.ID]]
 		v.Animated = slices.Sorted(maps.Keys(storedObj.Animation))
-		v.Animation = storedObj.Animation
+		v.Animation = fixtureHints(storedObj.Animation)
 		out.Objects = append(out.Objects, v)
 	}
 	code := map[string]string{}

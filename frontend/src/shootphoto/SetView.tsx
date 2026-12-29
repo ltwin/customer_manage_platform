@@ -491,7 +491,7 @@ export function SetView({
             const hit = recipientAt(e)
             const people = markers.filter(actorType)
             const actor = hit ? people.find((o) => o.id === hit) : people.length === 1 ? people[0] : undefined
-            aimDrop(assets.forActor() ? (actor?.id ?? '') : '')
+            aimDrop(assets.forLight() ? (hit ?? '') : assets.forActor() ? (actor?.id ?? '') : '')
             const name = actor?.name
             const object = assets.forObject() && scene.objects.find((o) => o.id === hit)
             hover(
@@ -499,11 +499,15 @@ export function SetView({
                 ? name
                   ? '套用到 ' + name
                   : '拖到目标人物'
-                : assets.forObject()
-                  ? object
-                    ? '应用材质 · ' + object.name
-                    : '拖到目标物件'
-                  : '',
+                : assets.forLight()
+                  ? object && object.light
+                    ? '装配到 ' + object.name
+                    : '拖到目标灯具'
+                  : assets.forObject()
+                    ? object
+                      ? '应用材质 · ' + object.name
+                      : '拖到目标物件'
+                    : '',
             )
           }
         }}
@@ -597,7 +601,7 @@ export function SetView({
                       title={o.name + ' · ' + (canMove(s, o) ? '拖动平移，Shift 拖动升降' : '点击查看')}
                       aria-label={'影棚选择 ' + label}
                       data-active={recipient ? id === aimedAt : active}
-                      data-recipient={person && !!recipient}
+                      data-recipient={(person || !!light) && !!recipient}
                       data-id={id}
                       style={{ left: p.x, top: p.y }}
                       onPointerDown={showing ? undefined : (e) => begin(e, undefined, id)}

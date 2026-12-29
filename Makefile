@@ -129,6 +129,7 @@ generate: frontend/node_modules
 	cp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json
 	mkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json
 	cp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json
+	cp backend/internal/creativescene/fixture_optics.json frontend/src/creative-scene/fixtures/optics.gen.json
 	mkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json
 	rm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin
 	cp -R backend/internal/creativescene/builtin_hdri_thumbnails frontend/src/creative-canvas/assets/builtin/hdri
@@ -147,6 +148,7 @@ generate-check: frontend/node_modules
 	cp frontend/src/creative-scene/builtinModels.gen.json "$$tmp_dir/builtinModels.gen.json"; \
 	cp frontend/src/creative-scene/builtinPoses.gen.json "$$tmp_dir/builtinPoses.gen.json"; \
 	cp frontend/src/creative-scene/timeline/keyframe_eval.gen.json "$$tmp_dir/keyframe_eval.gen.json"; \
+	cp frontend/src/creative-scene/fixtures/optics.gen.json "$$tmp_dir/optics.gen.json"; \
 	cp frontend/src/creative-scene/timeline/channels.gen.json "$$tmp_dir/channels.gen.json"; \
 	cp frontend/src/creative-scene/rig/humanoid_rig.gen.json "$$tmp_dir/humanoid_rig.gen.json"; \
 	cp -R frontend/src/creative-canvas/assets/builtin "$$tmp_dir/builtin"; \
@@ -171,6 +173,8 @@ generate-check: frontend/node_modules
 		|| { echo "内置姿态清单存在漂移，运行 make generate" >&2; exit 1; }; \
 	cmp -s "$$tmp_dir/keyframe_eval.gen.json" frontend/src/creative-scene/timeline/keyframe_eval.gen.json \
 		|| { echo "关键帧求值测试向量存在漂移，运行 make generate" >&2; exit 1; }; \
+	cmp -s "$$tmp_dir/optics.gen.json" frontend/src/creative-scene/fixtures/optics.gen.json \
+		|| { echo "摄影器材目录存在漂移，运行 make generate" >&2; exit 1; }; \
 	cmp -s "$$tmp_dir/channels.gen.json" frontend/src/creative-scene/timeline/channels.gen.json \
 		|| { echo "关键帧通道白名单存在漂移，运行 make generate" >&2; exit 1; }; \
 	cmp -s "$$tmp_dir/humanoid_rig.gen.json" frontend/src/creative-scene/rig/humanoid_rig.gen.json \

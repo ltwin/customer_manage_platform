@@ -1,6 +1,9 @@
-import { Object3D, type Light as ThreeLight } from 'three'
+import { bindProfile, releaseProfile } from '../render/lightModel/photometry.ts'
+import { distribution } from '../fixtures/photometry.ts'
+import { aperture, fitted, gels } from '../fixtures/catalog.ts'
+import { Color, Object3D, type Light as ThreeLight } from 'three'
 import type { SceneObject } from '../api.ts'
-import { lightDefaults, lightDefaultsOf, lightHasSize, lightSize } from '../state/apply.ts'
+import { emittingArea, lightDefaultsOf, lightHasSize, lightSize } from '../state/apply.ts'
 import { SceneAreaLight, SceneSphereLight, SceneSpotLight, SceneSunLight, type SizedLight } from '../render/lightModel/lights.ts'
 import { attachSoftShadow } from '../render/lightModel/shadowFilter.ts'
 import { cascadeSunShadow } from '../render/sunShadow.ts'
@@ -27,12 +30,16 @@ type Light = NonNullable<SceneObject['light']>
 
 /** Shadow maps of every light; a directional one's, one per cascade like the sun's. */
 const shadowMapSize = 1024
+const gelColor = new Color()
 
 /** stop undoes the light's shadow node: a directional light's cascades once it casts, a spot's or point's from the start. */
 export type BuiltLight = { light: SizedLight | SceneAreaLight; target: Object3D | null; stop: (() => void) | null }
 
 /** What a light is built for: its type and whether it has a size, an area light's shape; a change in any builds it anew. */
-export const lightKey = (l: Light): string => (l.type === 'area' ? `area+${l.shape ?? lightDefaults.shape}` : `${l.type}${lightHasSize(l) ? '+size' : ''}`)
+export const lightKey = (l: Light): string =>
+  l.type === 'area'
+    ? `area+${aperture(l).shape}+${!fitted(l) ? 'plain' : l.fixture?.profile ? 'import' : 'catalog'}`
+    : `${l.type}${lightHasSize(l) ? '+size' : ''}`
 
 export function buildLight(type: Light['type']): BuiltLight {
   // Before the light first builds: three keeps the shadow node it builds first.
@@ -67,9 +74,23 @@ export function applyLight(built: BuiltLight, l: Light, final = false, casts?: b
   light.userData.baseIntensity = v.intensity
   light.intensity = v.intensity
   if (light instanceof SceneAreaLight) {
-    light.shape = v.shape
-    light.width = v.width
-    light.height = v.height
+    const face = aperture(v)
+    light.shape = face.shape === 'octagon' ? 'octagon' : face.shape === 'rectangle' ? 'rectangle' : 'ellipse'
+    light.width = face.width
+    light.height = face.height
+    const kit = fitted(l)
+    if (kit) {
+      light.profile = bindProfile(distribution(kit), light.profile)
+      const area =
+        face.width *
+        face.height *
+        (light.shape === 'ellipse' ? Math.PI / 4 : light.shape === 'octagon' ? 2 * (Math.SQRT2 - 1) : 1)
+      light.intensity = light.userData.baseIntensity = (v.intensity * emittingArea(l, 1)) / area
+      if (kit.gel && kit.gel !== 'clear') light.color.multiply(gelColor.set(gels[kit.gel][1]))
+    } else {
+      releaseProfile(light.profile)
+      light.profile = undefined
+    }
   } else light.size = lightSize(l)
   if (light instanceof SceneSphereLight || light instanceof SceneSpotLight) {
     light.distance = v.distance
@@ -92,5 +113,9 @@ export function applyLight(built: BuiltLight, l: Light, final = false, casts?: b
 
 export function disposeLight(built: BuiltLight) {
   built.stop?.()
+  if (built.light instanceof SceneAreaLight) {
+    releaseProfile(built.light.profile)
+    built.light.profile = undefined
+  }
   ;(built.light as ThreeLight).dispose()
 }

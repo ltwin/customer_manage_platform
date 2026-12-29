@@ -18,6 +18,7 @@
   { "path": "pose.hips.position", "unit": "content", "camera_only": false, "rig": "humanoid", "sample": "vector" },
   { "path": "pose.node:<index>.rotation", "unit": "content", "camera_only": false, "rig": "skeleton", "sample": "quaternion" },
   { "path": "light.intensity", "unit": "content", "camera_only": false, "light_types": ["directional", "point", "spot", "area"], "sample": "number" },
+  { "path": "light.fixture", "unit": "content", "camera_only": false, "light_types": ["area"], "sample": "discrete" },
   { "path": "light.color", "unit": "content", "camera_only": false, "light_types": ["directional", "point", "spot", "area"], "sample": "color" },
   { "path": "light.distance", "unit": "content", "camera_only": false, "light_types": ["point", "spot"], "sample": "number" },
   { "path": "light.angle", "unit": "content", "camera_only": false, "light_types": ["spot"], "sample": "number" },

@@ -15,23 +15,24 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
-// Only V34 enables these bindings. Both the desktop and this tool use the
+// Enabled by the shared photography workspace. Both the desktop and this tool use the
 // same fixture definitions, camera optics and evaluated skeletons.
-func registerStudioTools() {
+func registerStudioTools(features bool) {
 	extensionTools = append(extensionTools, agentToolDefinition{
 		entry:     ToolEntry{Key: "inspect_studio", Version: 1, DisplayName: "检查现场、机位和取景边界", EffectClass: "read_only"},
-		bind:      func(h *runtimeHandler) tool.InvokableTool { return &studioTool{h: h} },
+		bind:      func(h *runtimeHandler) tool.InvokableTool { return &studioTool{h: h, fixtures: features} },
 		resources: sceneResources(false),
 	}, agentToolDefinition{
 		entry:     ToolEntry{Key: "adjust_studio", Version: 1, DisplayName: "调整灯具或摄影机", EffectClass: "write", MaxImpact: 2},
-		bind:      func(h *runtimeHandler) tool.InvokableTool { return &studioTool{h: h, write: true} },
+		bind:      func(h *runtimeHandler) tool.InvokableTool { return &studioTool{h: h, write: true, fixtures: features} },
 		resources: sceneResources(true),
 	})
 }
 
 type studioTool struct {
-	h     *runtimeHandler
-	write bool
+	fixtures bool
+	h        *runtimeHandler
+	write    bool
 }
 
 type studioRequest struct {
@@ -47,6 +48,11 @@ type studioEdit struct {
 	Scope    string      `json:"scope,omitempty"`
 	Object   string      `json:"object_id,omitempty"`
 	Fixture  string      `json:"fixture,omitempty"`
+	Head     string      `json:"head,omitempty"`
+	Modifier string      `json:"modifier,omitempty"`
+	Grid     *int        `json:"grid,omitempty"`
+	Cloth    *int        `json:"cloth,omitempty"`
+	Gel      string      `json:"gel,omitempty"`
 	Name     string      `json:"name,omitempty"`
 	Aim      string      `json:"aim,omitempty"`
 	AimAt    []float64   `json:"aim_at,omitempty"`
@@ -76,6 +82,15 @@ func (t *studioTool) Info(context.Context) (*schema.ToolInfo, error) {
 		params["scope"] = &schema.ParameterInfo{Type: schema.String, Enum: []string{"frame", "scene"}, Desc: "默认当前分镜，同帧共享。整场明确给 scene"}
 		params["object_id"] = &schema.ParameterInfo{Type: schema.String, Desc: "现有器材 ID，默认选中项。改机位也填此处"}
 		params["fixture"] = &schema.ParameterInfo{Type: schema.String, Enum: []string{"soft", "box", "strip", "point", "spot", "camera"}, Desc: "仅新增时用，与 object_id 互斥"}
+		if t.fixtures {
+			params["fixture"].Enum = append(params["fixture"].Enum, "lamp")
+			params["fixture"].Desc = "只在新增时填写。lamp 是摄影灯，配合 modifier。换装已有灯只用 object_id"
+			params["head"] = &schema.ParameterInfo{Type: schema.String, Enum: []string{"studio", "flash", "nova", "storm80c"}, Desc: "仅明确换灯头或新增时设置。常亮、闪光、NOVA II 1x1、STORM 80c"}
+			params["modifier"] = &schema.ParameterInfo{Type: schema.String, Enum: []string{"bare", "reflector", "octa", "box", "strip", "dish", "snoot", "storm_bare", "storm_reflector", "storm_wide", "storm_spot", "nova_bare", "nova_diffuser", "nova_box", "none"}, Desc: "同灯换附件。通用裸头、标准罩、90cm八角箱、矩形箱、条形箱、55cm雷达罩、束光筒。厂商配套用对应前缀，none 明确卸下恢复面光"}
+			params["grid"] = &schema.ParameterInfo{Type: schema.Integer, Desc: "栅格角度，0 取下，1 厂商原配。仅用 inspect_studio 所列或新附件兼容规格。八角箱 30/40/50，雷达罩 25/40"}
+			params["cloth"] = &schema.ParameterInfo{Type: schema.Integer, Desc: "柔光布，通用 0/1/2 层，雷达罩 0/1，nova_box 1/2 档"}
+			params["gel"] = &schema.ParameterInfo{Type: schema.String, Enum: []string{"clear", "red", "blue", "amber", "cyan", "pink"}, Desc: "色片，clear 移除，保留原始灯色"}
+		}
 		params["name"] = &schema.ParameterInfo{Type: schema.String, Desc: "新增器材名称"}
 		params["aim"] = &schema.ParameterInfo{Type: schema.String, Enum: []string{"center", "head", "chest", "hips", "leftHand", "rightHand", "prop_high", "prop_low"}}
 		params["aim_at"] = &schema.ParameterInfo{Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.Number}, Desc: "世界坐标 [x,y,z] 米，替代 aim"}
@@ -103,6 +118,9 @@ func (t *studioTool) InvokableRun(ctx context.Context, raw string, _ ...tool.Opt
 	}
 	if a.DocumentID == "" || a.Frame == nil || *a.Frame < 0 || *a.Frame > 100000 {
 		return "", refuseTool("需要文档 ID 和取景帧")
+	}
+	if !t.fixtures && (a.Head != "" || a.Modifier != "" || a.Grid != nil || a.Cloth != nil || a.Gel != "" || a.Fixture == "lamp") {
+		return "", refuseTool("当前版本不支持摄影器材装配")
 	}
 	if t.write && a.Revision <= 0 {
 		return "", refuseTool("操作前请读取场景修订")
@@ -161,7 +179,7 @@ func (t *studioTool) solve(ctx context.Context, tx store.TxAccountScope, a studi
 	if len(snapshot) > 0 && (json.Unmarshal(snapshot, &state) != nil || !state.Studio.valid()) {
 		return nil, ErrRunState
 	}
-	input, err := json.Marshal(map[string]any{"source": current.Content.Payload.Scene, "args": a, "studio": state.Studio, "inspect": !t.write})
+	input, err := json.Marshal(map[string]any{"source": current.Content.Payload.Scene, "args": a, "studio": state.Studio, "inspect": !t.write, "photometric": t.fixtures})
 	if err != nil {
 		return nil, err
 	}

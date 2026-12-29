@@ -195,6 +195,7 @@ var channelFields = map[string]func(o *Object) any{
 	"camera.depth_of_field":        func(o *Object) any { return &o.Camera.DepthOfField },
 	"camera.focus_object_id":       func(o *Object) any { return &o.Camera.FocusObjectID },
 	"camera.exposure_mode":         func(o *Object) any { return &o.Camera.ExposureMode },
+	"light.fixture":                func(o *Object) any { return &o.Light.Fixture },
 	"light.intensity":              func(o *Object) any { return &o.Light.Intensity },
 	"light.color":                  func(o *Object) any { return &o.Light.Color },
 	"light.distance":               func(o *Object) any { return &o.Light.Distance },
@@ -785,6 +786,13 @@ func checkKeyShape(spec *channelSpec, k Key) error {
 		return errors.New("这个属性不能插值，interp 只能用 constant")
 	case len(k.Value) == 0 || bytes.Equal(bytes.TrimSpace(k.Value), []byte("null")):
 		return errors.New("缺少值")
+	}
+	if spec.path == "light.fixture" {
+		var f LightFixture
+		if err := decodeInput(k.Value, &f); err != nil {
+			return err
+		}
+		return f.validate()
 	}
 	switch spec.sample {
 	case sampleColor:

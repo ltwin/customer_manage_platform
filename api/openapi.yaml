@@ -11064,6 +11064,11 @@ components:
               id: {type: string, pattern: '^sobj_[A-Za-z0-9_-]{21}$'}
               position: {$ref: '#/components/schemas/CreativeStudioPoint'}
               intensity: {type: number, minimum: 0}
+              fixture:
+                description: 发送时的只读器材摘要，profile 禁传。无装配可省略。仅用于说明手动试摆。
+                allOf:
+                - $ref: '#/components/schemas/CreativeSceneFixture'
+                - not: {required: [profile]}
         held:
           type: array
           maxItems: 4
@@ -19231,7 +19236,7 @@ components:
       properties:
         frame: {type: integer, minimum: 0, maximum: 100000}
         value:
-          description: 类型和范围同对应的基础值字段（数值、数组、布尔或字符串）；四元数存储时归一化。
+          description: 类型和范围同对应的基础值字段（数值、数组、布尔、字符串或 light.fixture 离散对象）；四元数存储时归一化。
         interp: {type: string, enum: [constant, linear, ease_in, ease_out, ease_in_out]}
     CreativeSceneAnimationPatch:
       type: object
@@ -19970,6 +19975,33 @@ components:
           minimum: 0
           maximum: 4
           description: 缺省 1；没有法线贴图时也允许保存。
+    CreativeSceneFixture:
+      type: object
+      additionalProperties: false
+      description: >-
+        摄影器材，只用于 area。head 与 modifier 一起替换，none/none 表示卸下。light.fixture 为离散通道。
+        附件目录给出发光面标称尺寸，实际尺寸仍乘物件世界缩放。原灯宽高和亮度作为基准，卸下恢复普通面光。
+        灯头相对输出由基准亮度乘基准面面积决定，附件透射和配光只计一次。grid 的 1 表示厂商指定的配套栅格。
+      required: [head, modifier]
+      properties:
+        head: {type: string, enum: [none, studio, flash, storm80c, nova, custom]}
+        modifier: {type: string, enum: [none, bare, reflector, octa, box, strip, dish, snoot, storm_bare, storm_reflector, storm_spot, storm_wide, nova_bare, nova_diffuser, nova_box, custom]}
+        grid: {type: integer, enum: [0, 1, 20, 25, 30, 40, 50]}
+        cloth: {type: integer, enum: [0, 1, 2], description: 通用灯的柔光层数或 NOVA 柔光布规格，缺省选目录第一项。}
+        gel: {type: string, enum: [clear, red, blue, amber, cyan, pink]}
+        profile:
+          type: object
+          additionalProperties: false
+          description: 自定义前半球 C 型 IES，37 个水平角 0…360°，每个含 91 个竖角 0…90°。峰值归一化至 65535，保留原峰值用于核对。
+          required: [label, peak_cd, samples]
+          properties:
+            label: {type: string, minLength: 1, maxLength: 80}
+            peak_cd: {type: number, exclusiveMinimum: true, minimum: 0, maximum: 10000000000}
+            samples:
+              type: array
+              minItems: 3367
+              maxItems: 3367
+              items: {type: integer, minimum: 0, maximum: 65535}
     CreativeSceneLight:
       type: object
       additionalProperties: false
@@ -19983,6 +20015,7 @@ components:
       required:
       - type
       properties:
+        fixture: {$ref: '#/components/schemas/CreativeSceneFixture'}
         type:
           type: string
           enum:
@@ -20057,6 +20090,7 @@ components:
         面光源 → 点光或聚光为原亮度 × 原实际发光面积；原面积按更新前的世界缩放，新面积按更新后的；再截断到新类型的上限。
         与平行光之间数值原样保留并截断。写了 intensity 时以写入的值为准。
       properties:
+        fixture: {$ref: '#/components/schemas/CreativeSceneFixture'}
         type:
           type: string
           enum:

@@ -18,6 +18,9 @@ import { shownIn } from '../creative-scene/objects/shadowBudget.ts'
 import type { SceneObject } from '../creative-scene/api.ts'
 import { actorType, type Draft } from './scene.ts'
 import { camera } from '../shootpose/frame.ts'
+import { fixtureStudio } from '../shootbinding/version.ts'
+import { fitted, gels } from '../creative-scene/fixtures/catalog.ts'
+import { distribution } from '../creative-scene/fixtures/photometry.ts'
 import { position, relocate, facing, protectedObject, setPower } from './spatial.ts'
 import { isGroup } from './sites.ts'
 import { canMove, useStudio, useServices } from './session.ts'
@@ -32,6 +35,30 @@ type Move = {
   origin: Vector3
   key: symbol
   scale: number
+}
+type Offset = { x: number; y: number }
+// Keep the beam origin exact. Spread only the handles when several lamps
+// share a stand or stack at the same XZ position.
+function separate(lights: SceneObject[], obstacles: Offset[], project: (o: SceneObject) => Offset) {
+  const offsets = new Map<string, Offset>()
+  if (!fixtureStudio) return offsets
+  const busy = [...obstacles]
+  for (const lamp of lights) {
+    const p = project(lamp)
+    let at = p
+    for (let step = 0; step < 32; step++) {
+      if (!busy.some((q) => Math.hypot(q.x - at.x, q.y - at.y) < 25)) break
+      const radius = 31 * (1 + Math.floor(step / 8))
+      const theta = (step * Math.PI) / 4
+      const x = p.x + radius * Math.cos(theta),
+        y = p.y + radius * Math.sin(theta)
+      if (x < 16 || x > 352 || y < 16 || y > 220) continue
+      at = { x, y }
+    }
+    busy.push(at)
+    if (at !== p) offsets.set(lamp.id, { x: at.x - p.x, y: at.y - p.y })
+  }
+  return offsets
 }
 const fmt = (n: number) => String(n).padStart(2, '0')
 export function Plan() {
@@ -48,7 +75,7 @@ export function Plan() {
     memory.list = list
   }, [memory, list])
   const drag = useRef<Move | undefined>(undefined)
-  const [frozen, lock] = useState<{ center: Vector3; size: number }>()
+  const [frozen, lock] = useState<{ center: Vector3; size: number; offsets: Map<string, Offset> }>()
   const shown = shownIn(scene.objects)
   const items = scene.objects.filter((o) =>
     services && isGroup(o)
@@ -74,6 +101,10 @@ export function Plan() {
   )
   const size = frozen?.size ?? (96 / Math.ceil(radius * 1.1)) * zoom
   const project = (at: Vector3) => ({ x: 184 + (at.x - centre.x) * size, y: 118 + (at.z - centre.z) * size })
+  const pointOf = (o: SceneObject) => project(position(world(o.id)))
+  const offsets =
+    frozen?.offsets ??
+    separate(lamps, items.filter((o) => !o.light && (o.camera || actorType(o))).map(pointOf), pointOf)
   const cam = camera(edit.take.lens)
   const cone = 2 * Math.atan(Math.tan((cam.fov * Math.PI) / 360) * cam.aspect)
   const begin = (e: Pointer<SVGGElement>, o: SceneObject) => {
@@ -86,7 +117,7 @@ export function Plan() {
     const matrix = svg.getScreenCTM()?.inverse()
     if (!matrix) return
     svg.setPointerCapture(e.pointerId)
-    lock({ center: centre, size })
+    lock({ center: centre, size, offsets })
     drag.current = {
       id: e.pointerId,
       start: new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix),
@@ -248,7 +279,7 @@ export function Plan() {
               if (assets.dragging(e)) {
                 e.preventDefault()
                 e.dataTransfer.dropEffect = 'copy'
-                if (assets.forActor())
+                if (assets.forActor() || assets.forLight())
                   hover((e.target as Element).closest('[data-id]')?.getAttribute('data-id') ?? '')
               }
             }}
@@ -322,8 +353,19 @@ export function Plan() {
               const length = o.camera
                 ? Math.min(400, edit.take.lens.distance * size * world(b.actor.id).getMaxScaleOnAxis())
                 : Math.hypot(at.x - centre.x, at.z - centre.z) * size
-              const tint = o.camera ? '#82bafa' : (o.light?.color ?? 'white')
-              const half = o.camera ? cone / 2 : o.light?.type === 'spot' ? (o.light?.angle ?? 0.45) : 0.33
+              const kit = fitted(o.light)
+              const tint = o.camera
+                ? '#82bafa'
+                : kit?.gel && kit.gel !== 'clear'
+                  ? gels[kit.gel][1]
+                  : (o.light?.color ?? 'white')
+              const half = o.camera
+                ? cone / 2
+                : kit
+                  ? (Math.min(89, distribution(kit).halfPeak / 2) * Math.PI) / 180
+                  : o.light?.type === 'spot'
+                    ? (o.light?.angle ?? 0.45)
+                    : 0.33
               const wide = Math.min(340, Math.tan(half) * length)
               return (
                 <g
@@ -339,6 +381,7 @@ export function Plan() {
                         d={`M0 0 L${-wide} ${-length} L${wide} ${-length}Z`}
                         fill={tint}
                         opacity={o.camera ? 0.15 : 0.09}
+                        data-beam={kit ? distribution(kit).halfPeak : undefined}
                       />
                       <path
                         d={o.camera ? `M${-wide} ${-length} L0 0 L${wide} ${-length}` : `M0 0V${-length}`}
@@ -356,7 +399,8 @@ export function Plan() {
             {[...items]
               .sort((a, h) => Number(a.id === current?.id) - Number(h.id === current?.id))
               .map((o) => {
-                const { x, y } = project(position(world(o.id))),
+                const offset = offsets.get(o.id)
+                const { x, y } = pointOf(o),
                   on = current?.id === o.id
                 const color = on
                   ? '#ffbe69'
@@ -374,19 +418,28 @@ export function Plan() {
                     key={o.id}
                     data-id={o.id}
                     data-active={on}
-                    data-recipient={person && over === o.id}
+                    data-recipient={(person || !!o.light) && over === o.id}
                     role="button"
                     tabIndex={0}
                     aria-label={
                       '顶视图选择 ' + (o.camera ? '摄影机' : o.light ? '灯 ' + (index + 1) : o.name)
                     }
-                    transform={`translate(${x} ${y})`}
+                    transform={`translate(${x + (offset?.x ?? 0)} ${y + (offset?.y ?? 0)})`}
                     onKeyDown={(e) => {
                       if (!assets.showing && (e.key === 'Enter' || e.key === ' ')) select(o.id)
                     }}
                     onPointerDown={(e) => begin(e, o)}
                   >
                     <title>{o.name}</title>
+                    {offset && (
+                      <line
+                        x2={-offset.x}
+                        y2={-offset.y}
+                        stroke={color}
+                        strokeDasharray="2 2"
+                        pointerEvents="none"
+                      />
+                    )}
                     <circle r="16" fill="transparent" stroke={on ? color : 'none'} strokeWidth="1.4" />
                     {o.camera ? (
                       <path

@@ -1,4 +1,6 @@
 import { Color, CubeUVReflectionMapping, Matrix4, Vector3, type DirectionalLight, type Light, type PointLight, type Scene, type SpotLight } from 'three'
+import type { Distribution } from '../../fixtures/photometry.ts'
+import { samplesPerLight } from '../../fixtures/ies.ts'
 import { storage } from 'three/tsl'
 import { StorageBufferAttribute } from 'three/webgpu'
 import { materialEntry } from '../../materials/catalog.ts'
@@ -13,6 +15,8 @@ import { SceneAreaLight, sizeOf } from '../lightModel/lights.ts'
 // What a hit point is shaded with, in one storage buffer of vec4s (S1
 // design「内部类型」, D6: one buffer, so the fragment binds six): a header,
 // then a material row per traced instance, then a light row per light.
+// An area light's kind.w points at its optional angular LUT in the tail,
+// in vec4s (zero = Lambertian). This adds no texture or buffer binding.
 // Values as the raster's uniforms have them: colours linear, lights'
 // intensities as applyExposure left them.
 //
@@ -107,14 +111,17 @@ export function environmentLookup(scene: Scene): number[] {
   return out
 }
 
+const profileSize = Math.ceil(samplesPerLight / 4)
 export class TraceTables {
+  private saved: Distribution[] = []
+  private readonly offsets = new Map<Distribution,number>()
   /** The vec4 array the hit reads (hit.ts). */
   readonly node: TSLNode
   /** The texture arrays the rows' layers are of (the base's; none in the unit tests): a hit samples them. */
   maps: TraceMaps | null = null
   private attribute: StorageBufferAttribute
   /** Rows there is room for: the lights start after the materials' room. */
-  private room = { materials: 0, lights: 0 }
+  private room = { materials: 0, lights: 0, profiles:0 }
   private readonly release: (attribute: object) => void
   /** The scene's ambient lights added up, exposed, as setLights last wrote them: L_amb, which the world-space composite takes out of the materials' indirect light (S2 design「合成」). */
   readonly ambient = new Color()
@@ -140,20 +147,26 @@ export class TraceTables {
     return this.f32
   }
 
-  private allocate(materials: number, lights: number): StorageBufferAttribute {
-    this.room = { materials, lights }
-    const a = new StorageBufferAttribute(new Float32Array((HEADER + materials * MATERIAL_ROW + lights * LIGHT_ROW) * 4), 4)
+  private allocate(materials: number, lights: number, profiles = 0): StorageBufferAttribute {
+    this.room = { materials, lights, profiles }
+    this.saved = []
+    const a = new StorageBufferAttribute(new Float32Array((HEADER + materials * MATERIAL_ROW + lights * LIGHT_ROW + profiles * profileSize) * 4), 4)
     a.name = 'trace_tables'
     return a
   }
 
   /** Room for this many material rows and lights; the node keeps its identity and takes the larger buffer (layer.ts). */
-  private reserve(materials: number, lights: number) {
-    if (materials <= this.room.materials && lights <= this.room.lights) return
+  private reserve(materials: number, lights: number, profiles = this.room.profiles) {
+    if (materials <= this.room.materials && lights <= this.room.lights && profiles <= this.room.profiles) return
     const kept = (HEADER + this.room.materials * MATERIAL_ROW) * 4
     const old = this.f32
-    const next = this.allocate(Math.max(this.room.materials, Math.ceil(materials * 1.25)), Math.max(this.room.lights, Math.ceil(lights * 1.25)))
-    ;(next.array as Float32Array).set(old.subarray(0, kept))
+    const next = this.allocate(
+      Math.max(this.room.materials, Math.ceil(materials * 1.25)),
+      Math.max(this.room.lights, Math.ceil(lights * 1.25)),
+      Math.max(this.room.profiles, profiles),
+    )
+    const contents = next.array as Float32Array
+    contents.set(old.subarray(0, kept))
     // Between frames: the node takes the new buffer before one is drawn.
     this.release(this.attribute)
     this.attribute = next
@@ -193,7 +206,27 @@ export class TraceTables {
    */
   setLights(lighting: Lighting, scene: Scene): boolean {
     const { lights, ambient } = lighting
-    this.reserve(this.room.materials, lights.length)
+    const all: Distribution[] = []
+    this.offsets.clear()
+    for (const l of lights) {
+      const d = l instanceof SceneAreaLight && l.profile?.d
+      if (d && !this.offsets.has(d)) {
+        this.offsets.set(d, 0)
+        all.push(d)
+      }
+    }
+    this.reserve(this.room.materials, lights.length, all.length)
+    const changed = all.length !== this.saved.length || all.some((d, i) => this.saved[i] !== d)
+    const tail = HEADER + this.room.materials * MATERIAL_ROW + this.room.lights * LIGHT_ROW
+    all.forEach((d, i) => {
+      const address = tail + i * profileSize
+      this.offsets.set(d, address)
+      if (d !== this.saved[i]) {
+        this.f32.set(d.lut, address * 4)
+        this.dirty(address, profileSize)
+      }
+    })
+    this.saved = all
     const f = this.f32
     const first = HEADER + this.room.materials * MATERIAL_ROW
     const m = environmentLookup(scene)
@@ -206,7 +239,7 @@ export class TraceTables {
     this.dirty(0, HEADER)
     if (lights.length > 0) this.dirty(first, lights.length * LIGHT_ROW)
     this.ambient.copy(ambient)
-    return this.relit(scene, first, lights.length)
+    return this.relit(scene, first, lights.length) || changed
   }
 
   /** Row index of `light` in the last `setLights()` upload, or `-1` when absent (e.g. intensity 0 or hidden). */
@@ -242,7 +275,23 @@ export class TraceTables {
     color.copy(l.color).multiplyScalar(l.intensity)
     l.getWorldPosition(a)
     if (l instanceof SceneAreaLight) {
-      f.set([LIGHT.area, l.castShadow ? 1 : 0, l.shape === 'ellipse' ? 1 : 0, 0, a.x, a.y, a.z, 0, color.r, color.g, color.b, 0], at)
+      f.set(
+        [
+          LIGHT.area,
+          l.castShadow ? 1 : 0,
+          l.shape === 'ellipse' ? 1 : l.shape === 'octagon' ? 2 : 0,
+          l.profile ? (this.offsets.get(l.profile.d) ?? 0) : 0,
+          a.x,
+          a.y,
+          a.z,
+          0,
+          color.r,
+          color.g,
+          color.b,
+          0,
+        ],
+        at,
+      )
       f.set([l.halfX.x, l.halfX.y, l.halfX.z, 0, l.halfY.x, l.halfY.y, l.halfY.z, 0], at + 12)
     } else if ((l as DirectionalLight).isDirectionalLight) {
       const d = l as DirectionalLight

@@ -1,3 +1,4 @@
+import type { Kit } from '../creative-scene/fixtures/catalog.ts'
 import type { ContactSheet } from './ContactSheet.ts'
 import { createContext, useContext } from 'react'
 import { sharedStudio } from '../shootbinding/version.ts'
@@ -20,7 +21,7 @@ export const ServiceContext = createContext<Services | null>(null)
 export const useServices = () => useContext(ServiceContext)
 
 export type Section = 'pose' | 'gear' | 'light' | 'camera' | 'prop'
-export type Tile = { kind: 'model' | 'actor'; id: string } | { kind: 'fixture'; id: Fixture }
+export type Tile = { kind: 'model' | 'actor'; id: string } | { kind: 'fixture'; id: Fixture; kit?: Kit }
 export type WorkspaceMemory = {
   shelf?: import('./Shelf.tsx').ShelfName
   filters?: Record<string, { source: string; text: string; group: string; tag: string }>

@@ -2,6 +2,10 @@ import {
   BoxGeometry,
   BufferGeometry,
   Color,
+  LineSegments,
+  LineBasicMaterial,
+  CircleGeometry,
+  TorusGeometry,
   CylinderGeometry,
   DoubleSide,
   Float32BufferAttribute,
@@ -15,8 +19,10 @@ import {
   type Matrix4,
   type Object3D,
 } from 'three'
-import type { SceneObject } from '../creative-scene/api.ts'
-import { lightDefaultsOf } from '../creative-scene/timeline/channels.ts'
+import type { SceneObject } from '../api.ts'
+import { fitted, gels, opticOf, type Kit } from './catalog.ts'
+import { distribution } from './photometry.ts'
+import { lightDefaultsOf } from '../timeline/channels.ts'
 
 // A fixture's optical centre and emitting face remain at the native world
 // transform. The stand, housing, clamps and camera never enter the photograph.
@@ -138,7 +144,101 @@ function diffuser(group: Group, w: number, h: number, ellipse: boolean, front: M
   part(group, new CylinderGeometry(0.113, 0.113, 0.04, 16), black, 0, 0, depth).rotation.x = Math.PI / 2
   return depth
 }
-export function createEquipment(o: SceneObject, width: number, height: number) {
+// A single mesh of slats clipped to the aperture. The mesh belongs only to
+// the editor helper. Rendered beams come from the angular distribution.
+function honeycomb(head: Group, w: number, h: number, shape: string) {
+  const lines: number[] = []
+  const limit = (x: number) =>
+    shape === 'rectangle'
+      ? 1
+      : shape === 'octagon'
+        ? Math.min(1, Math.SQRT2 - Math.abs(x))
+        : Math.sqrt(Math.max(0, 1 - x * x))
+  for (let axis = 0; axis < 2; axis++) {
+    const count = Math.min(42, Math.max(6, Math.round((axis ? h : w) / 0.038)))
+    for (let i = 1; i < count; i++) {
+      const a = (i / count) * 2 - 1,
+        b = limit(a)
+      const offset = axis
+        ? [(-b * w) / 2, (a * h) / 2, (b * w) / 2, (a * h) / 2]
+        : [(a * w) / 2, (-b * h) / 2, (a * w) / 2, (b * h) / 2]
+      lines.push(offset[0], offset[1], -0.009, offset[2], offset[3], -0.009)
+    }
+  }
+  const geo = new BufferGeometry()
+  geo.setAttribute('position', new Float32BufferAttribute(lines, 3))
+  const lattice = new LineSegments(geo, new LineBasicMaterial({ color: '#16181c' }))
+  lattice.raycast = () => {}
+  head.add(lattice)
+}
+function modifier(head: Group, kit: Kit, w: number, h: number, front: Material) {
+  const spec = opticOf(kit)!
+  if (kit.grid) honeycomb(head, w, h, spec.shape)
+  if (['octa', 'strip', 'box', 'nova_box'].includes(kit.modifier))
+    return diffuser(head, w, h, spec.shape === 'octagon', front)
+  if (spec.shape === 'rectangle') {
+    part(head, new BoxGeometry(w, h, 0.08), edge, 0, 0, 0.04)
+    part(head, new BoxGeometry(w * 0.96, h * 0.96, 0.006), front, 0, 0, -0.004)
+    return 0.08
+  }
+  const dish = kit.modifier === 'dish',
+    bare = kit.modifier === 'bare' || kit.modifier === 'storm_bare'
+  const depth = dish ? 0.15 : bare ? 0.045 : kit.modifier === 'snoot' ? 0.23 : 0.115
+  const bulb = part(
+    head,
+    new CylinderGeometry(w / 2, Math.min(0.075, w / 2), depth, 40),
+    edge,
+    0,
+    0,
+    depth / 2,
+  )
+  bulb.rotation.x = -Math.PI / 2
+  bulb.scale.z = h / w
+  const face = part(head, new CircleGeometry(w / 2, 48), front, 0, 0, -0.004)
+  face.scale.y = h / w
+  const ring = part(head, new TorusGeometry(w / 2, 0.006, 6, 48), metal)
+  ring.scale.y = h / w
+  if (dish && !kit.cloth) {
+    const cap = part(head, new CylinderGeometry(w * 0.12, w * 0.09, 0.024, 24), metal, 0, 0, -0.015)
+    cap.rotation.x = Math.PI / 2
+    for (let i = 0; i < 3; i++) {
+      const t = (i * 2 * Math.PI) / 3
+      pole(
+        head,
+        new Vector3(0, 0, -0.02),
+        new Vector3((w / 2) * Math.cos(t), (h / 2) * Math.sin(t), -0.006),
+        0.003,
+        edge,
+      )
+    }
+  }
+  return depth
+}
+function coverage(head: Group) {
+  const geo = new BufferGeometry()
+  const points: number[] = []
+  for (let i = 0; i < 48; i++) {
+    const t = (i * Math.PI) / 24,
+      u = ((i + 1) * Math.PI) / 24
+    points.push(Math.cos(t), Math.sin(t), -1, Math.cos(u), Math.sin(u), -1)
+    if (i % 12 === 0) points.push(0, 0, 0, Math.cos(t), Math.sin(t), -1)
+  }
+  geo.setAttribute('position', new Float32BufferAttribute(points, 3))
+  const beam = new LineSegments(
+    geo,
+    new LineBasicMaterial({ color: '#ffcd88', transparent: true, opacity: 0.56, depthWrite: false }),
+  )
+  beam.raycast = () => {}
+  beam.visible = false
+  head.add(beam)
+  return beam
+}
+export function createEquipment(
+  o: Pick<SceneObject, 'camera' | 'light'>,
+  width: number,
+  height: number,
+  plain = false,
+) {
   const isCamera = !!o.camera,
     rig = new Group(),
     head = new Group(),
@@ -150,43 +250,68 @@ export function createEquipment(o: SceneObject, width: number, height: number) {
   const glow = new MeshBasicMaterial({ color: '#fafafa', side: DoubleSide, toneMapped: false })
   let offset = 0
   const source = o.light
+  const kit = fitted(source)
+  const beam = kit ? coverage(head) : undefined
   if (isCamera) cameraBody(head)
   else if (source) {
-    if (source.type === 'area') offset = diffuser(head, width, height, source.shape === 'ellipse', glow)
+    if (kit) offset = modifier(head, kit, width, height, glow)
+    else if (plain) {
+      const face =
+        source.type !== 'area'
+          ? new SphereGeometry(0.085, 12, 8)
+          : source.shape === 'ellipse'
+            ? new CircleGeometry(0.5, 48).scale(width, height, 1)
+            : new BoxGeometry(width, height, 0.012)
+      part(head, face, glow)
+      if (source.type !== 'point') pole(head, new Vector3(), new Vector3(0, 0, -0.19), 0.009, edge)
+    } else if (source.type === 'area')
+      offset = diffuser(head, width, height, source.shape === 'ellipse', glow)
     else if (source.type === 'point') part(head, new SphereGeometry(0.105, 16, 12), glow)
     else {
       part(head, new CylinderGeometry(0.161, 0.08, 0.17, 24), edge, 0, 0, 0.085).rotation.x = -Math.PI / 2
       part(head, new CylinderGeometry(0.155, 0.155, 0.004, 24), glow).rotation.x = Math.PI / 2
       offset = 0.17
     }
-    const center = offset + 0.105
-    part(head, new CylinderGeometry(0.088, 0.092, 0.23, 20), black, 0, 0, center).rotation.x = Math.PI / 2
-    part(head, new CylinderGeometry(0.094, 0.094, 0.016, 20), trim, 0, 0, center - 0.065).rotation.x =
-      Math.PI / 2
-    part(head, new CylinderGeometry(0.094, 0.094, 0.032, 20), edge, 0, 0, center + 0.093).rotation.x =
-      Math.PI / 2
-    part(
-      head,
-      new BoxGeometry(0.095, 0.046, 0.015),
-      new MeshBasicMaterial({ color: '#7694a1' }),
-      0,
-      0,
-      center + 0.112,
-    )
-    part(head, new BoxGeometry(0.06, 0.092, 0.1), black, 0, -0.091, center)
-    offset = center
+    if (!plain || kit) {
+      const center = offset + 0.105
+      part(head, new CylinderGeometry(0.088, 0.092, 0.23, 20), black, 0, 0, center).rotation.x = Math.PI / 2
+      part(head, new CylinderGeometry(0.094, 0.094, 0.016, 20), trim, 0, 0, center - 0.065).rotation.x =
+        Math.PI / 2
+      part(head, new CylinderGeometry(0.094, 0.094, 0.032, 20), edge, 0, 0, center + 0.093).rotation.x =
+        Math.PI / 2
+      part(
+        head,
+        new BoxGeometry(0.095, 0.046, 0.015),
+        new MeshBasicMaterial({ color: '#7694a1' }),
+        0,
+        0,
+        center + 0.112,
+      )
+      part(head, new BoxGeometry(0.06, 0.092, 0.1), black, 0, -0.091, center)
+      offset = center
+    }
   }
   rig.add(head, feet)
   const pivot = new Vector3(0, isCamera ? -0.094 : -0.132, offset)
   return {
     rig,
-    update(matrix: Matrix4, object: SceneObject, active: boolean, ground: number) {
+    update(matrix: Matrix4, object: SceneObject, active: boolean, ground: number, selected = false) {
       const light = object.light
+      if (beam && light?.fixture) {
+        beam.visible = selected && active && light.intensity !== 0
+        if (beam.visible) {
+          const angle = (Math.min(78, distribution(light.fixture).halfPeak / 2) * Math.PI) / 180
+          const range = Math.min(1.4, 1.1 / Math.max(0.1, Math.tan(angle)))
+          const radius = range * Math.tan(angle)
+          beam.scale.set(radius, radius, range)
+        }
+      }
       if (light) {
         const l = { ...lightDefaultsOf(light.type), ...light }
+        const gel = fitted(light)?.gel
         glow.color.copy(
           active && l.intensity > 0
-            ? new Color(l.color).lerp(new Color('#ffffff'), 0.22)
+            ? new Color(l.color).multiply(new Color(gels[gel ?? 'clear'][1])).lerp(new Color('#ffffff'), 0.14)
             : new Color('#686e74'),
         )
       }
@@ -203,11 +328,12 @@ export function createEquipment(o: SceneObject, width: number, height: number) {
       collar.position.set(at.x, ground + h * 0.57, at.z)
       band.position.copy(collar.position).y += 0.024
       stem.position.set(at.x, at.y - 0.032, at.z)
-      for (const part of [feet, extension, collar, band, stem]) part.visible = at.y > ground + 0.03
+      for (const part of [feet, extension, collar, band, stem])
+        part.visible = (!plain || !!kit || isCamera) && at.y > ground + 0.03
     },
     dispose() {
       rig.traverse((x) => {
-        if (x instanceof Mesh) {
+        if (x instanceof Mesh || x instanceof LineSegments) {
           x.geometry.dispose()
           x.material.dispose()
         }

@@ -1,6 +1,8 @@
 import { Color, Matrix4, Sphere, Vector2, Vector3, Vector4, type AmbientLight, type Camera, type DirectionalLight, type HemisphereLight, type Light, type Object3D, type OrthographicCamera, type PerspectiveCamera, type PointLight, type Scene, type SpotLight, type Texture } from 'three'
 import * as tsl from 'three/tsl'
 import type { TSLNode } from '../../materials/patterns.ts'
+import { sheet, writeSheet } from '../lightModel/photometry.ts'
+import type { Distribution } from '../../fixtures/photometry.ts'
 import { SceneAreaLight, sizeOf } from '../lightModel/lights.ts'
 import { chordFactor, coefficients, type Coefficients, type Volume } from './medium.ts'
 
@@ -22,6 +24,8 @@ export const MAX_VOLUMES = 8
 /** Lights that light the volumes, and their shadow maps: 4 a casting directional light (its cascades), 1 a spot or point. With the depth and the environment, 14 of WebGPU's 16 textures a stage. */
 export const MAX_LIGHTS = 6
 export const MAX_MAPS = 12
+export const volumeProfiles = sheet(1, MAX_LIGHTS)
+const uploaded: (Distribution | undefined)[] = []
 /** A casting directional light's cascades (render/sunShadow.ts): its maps. */
 export const CASCADES = 4
 
@@ -89,6 +93,8 @@ export type SlotUniforms = {
   position: Uniform<Vector3>
   /** Toward a directional light; along a spot's axis, the way an area light faces. */
   direction: Uniform<Vector3>
+  profile: Uniform<number>
+  axis: Uniform<Vector3>
   /** A spot's cos(angle) and cos(angle · (1 − penumbra)). */
   cone: Uniform<Vector2>
   /** distance (0: none), decay, and a spot's or point's radius (the effective distance, scene-light-radius); an area light's √(A / π). */
@@ -106,6 +112,8 @@ export const slotUniforms: SlotUniforms[] = Array.from({ length: MAX_LIGHTS }, (
   radiance: uniform(new Color()) as Uniform<Color>,
   position: uniform(new Vector3()) as Uniform<Vector3>,
   direction: uniform(new Vector3()) as Uniform<Vector3>,
+  profile: uniform(0) as Uniform<number>,
+  axis: uniform(new Vector3()) as Uniform<Vector3>,
   cone: uniform(new Vector2()) as Uniform<Vector2>,
   falloff: uniform(new Vector3()) as Uniform<Vector3>,
   range: uniform(new Vector2()) as Uniform<Vector2>,
@@ -283,6 +291,16 @@ function writeSlot(u: SlotUniforms, { kind, cast, light }: Slot, near: number, f
   light.getWorldPosition(u.position.value)
   if (light instanceof SceneAreaLight) {
     const area = light.area()
+    const profile = light.profile?.d
+    u.profile.value = profile ? 1 : 0
+    if (profile) {
+      const k = slotUniforms.indexOf(u)
+      if (uploaded[k] !== profile) {
+        writeSheet(volumeProfiles, k, profile)
+        uploaded[k] = profile
+      }
+    }
+    u.axis.value.copy(light.halfX).normalize()
     u.radiance.value.multiplyScalar(area)
     // It shines down its −Z: against halfX × halfY.
     u.direction.value.crossVectors(light.halfX, light.halfY).normalize().negate()
