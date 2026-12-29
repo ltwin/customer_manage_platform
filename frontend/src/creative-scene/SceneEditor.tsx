@@ -4235,6 +4235,7 @@ export default function SceneEditor({
                   </div>
                 )}
                 <Viewport
+                  suspended={shooting && extension?.pauseCoveredViewport}
                   capture={capture}
                   inspecting={inspection !== null}
                   hdris={s.base?.hdris}

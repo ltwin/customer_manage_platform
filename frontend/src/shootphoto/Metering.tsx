@@ -1,3 +1,4 @@
+import { meterFrame } from './meterFrame.ts'
 import { useAssets } from './audition.ts'
 import { useContext, useEffect, useState } from 'react'
 import { cameraDefaults } from '../creative-scene/state/cameraDefaults.ts'
@@ -80,42 +81,22 @@ export function CameraStrip() {
   )
 }
 
-// A display-referred readout. Sample the returned JPEG only, never the clay
-// frame or the letterboxing around it. It is not a meter for incident light.
-export function Histogram({ url }: { url: string }) {
+export function Histogram({ url, path }: { url?: string; path?: string }) {
   const [data, set] = useState('')
   useEffect(() => {
+    if (!url) return
     const image = new Image()
-    image.onload = () => {
-      const canvas = document.createElement('canvas')
-      canvas.width = image.naturalWidth
-      canvas.height = image.naturalHeight
-      const ctx = canvas.getContext('2d')
-      if (!ctx) return
-      ctx.drawImage(image, 0, 0)
-      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data
-      const buckets = new Uint32Array(96)
-      for (let i = 0; i < pixels.length; i += 4) {
-        const y = pixels[i] * 0.2126 + pixels[i + 1] * 0.7152 + pixels[i + 2] * 0.0722
-        buckets[Math.floor((y * 96) / 256)]++
-      }
-      const max = Math.max(1, ...buckets)
-      set(
-        'M0 40 ' +
-          [...buckets].map((n, x) => 'L' + x + ' ' + (40 - (38 * n) / max).toFixed(1)).join(' ') +
-          ' L96 40Z',
-      )
-    }
+    image.onload = () => set(meterFrame(image))
     image.src = url
     return () => {
       image.onload = null
     }
   }, [url])
   return (
-    <div className="ph-hist" title="摄影机画面的亮度分布（预览 JPEG）">
+    <div className="ph-hist" title="摄影机画面的亮度分布">
       <svg viewBox="0 0 96 40" preserveAspectRatio="none" aria-label="取景亮度直方图">
         <path d="M24 0V40M48 0V40M72 0V40M0 20H96" stroke="#42464e" strokeWidth=".65" fill="none" />
-        <path d={data} fill="#e2e4e9" fillOpacity=".82" />
+        <path d={path ?? data} fill="#e2e4e9" fillOpacity=".82" />
       </svg>
     </div>
   )

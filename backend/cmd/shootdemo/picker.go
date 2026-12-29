@@ -223,5 +223,5 @@ func (d *demo) socialPicker(w http.ResponseWriter, r *http.Request) {
 }
 
 func usesIntent(version string) bool {
-	return version == "v31" || version == "v32" || version == "v33" || version == "v34"
+	return version == "v31" || version == "v32" || version == "v33" || version == "v34" || version == "v35"
 }

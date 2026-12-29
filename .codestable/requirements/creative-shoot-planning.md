@@ -22,6 +22,12 @@ tags: [shoot-planning, creative-workflow, cosplay, collaboration, run-mode]
 
 [讨论记录](../../.lti/features/2026-12-23-shoot-planning-collaboration/discovery/brainstorm.md#v34--两个工作区共用资产与现场) · [任务与验收](../../.lti/features/2026-12-23-shoot-planning-collaboration/discovery/v34-tasks.md) · [体验指南](../../docs/prototypes/creative-workspace/v34/README.md)
 
+## V35 工作树演示 · 操作优先的监看
+
+布景、摆姿、布光和调机位时优先响应手势。工作区可以用辅助光，摄影机始终依照场景与镜头曝光。被覆盖的通用视口暂停。按住调整时使用交互画面，松手后自动细化，稳定后停止主动绘制。可在自动、流畅优先和画质优先间切换，偏好只保存在本机。正式出图与助手明确取景沿用独立的抓图路径。
+
+[任务和性能对照](../../.lti/features/2026-12-23-shoot-planning-collaboration/discovery/v35-tasks.md) · [体验指南](../../docs/prototypes/creative-workspace/v35/README.md)
+
 ## 媒体生成多供应商路由（2026-10-15）
 
 owner 批准接入 RunningHub，并补齐同一逻辑模型的有序多部署路由，替代旧生图设计中“等第二家供应商出现再做多供应商”的暂缓范围。

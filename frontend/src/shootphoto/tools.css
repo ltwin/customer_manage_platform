@@ -589,3 +589,21 @@
 .pr.ph .cc-darkroom-select-option:is(:hover, [data-active='true']) {
   background: #3d4049;
 }
+.ph .ph-monitor .ph-spec .ph-quality .cc-darkroom-select {
+ width: auto;
+ min-width: 58px;
+ height: 22px;
+ gap: 3px;
+ padding: 0 5px;
+ background: transparent;
+ border: 0;
+ color: inherit;
+ font-size: inherit;
+}
+.ph .ph-monitor .ph-spec .ph-quality .cc-darkroom-select:hover {
+ color: var(--pr-green);
+ background: #ffffff0b;
+}
+@container (max-width: 290px) {
+ .ph-spec:has(.ph-quality) > span[title="对焦与构图"] {display:none}
+}

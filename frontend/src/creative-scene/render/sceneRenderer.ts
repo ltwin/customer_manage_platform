@@ -130,6 +130,9 @@ export type Frame = {
   engine?: Engine
   /** Real-time GI: interactive unless said; a picture to keep is final. */
   quality?: Quality
+  /** Keep a compatible interactive picture during a gesture. New renderer
+   * variants can spend a whole frame building a single reflection shader. */
+  deferUpgrade?: boolean
   /** Timeline playback in the viewport uses the last warmed probes. */
   playing?: boolean
   /**
@@ -1278,6 +1281,11 @@ export class SceneRenderer {
     }
   }
 
+  /** A displayed frame can still be from the previous pipeline. */
+  get upgrading(): boolean {
+    return this.next !== null
+  }
+
   /** The probes as the last render() left them, and whether it drew with them (e2e, gpu.ts probeStats); null without. */
   get probeStats(): (ProbeVolume['stats'] & { drawn: boolean }) | null {
     return this.probes && { ...this.probes.stats, drawn: this.viewing === this.probes && this.built?.key.includes('+probes') === true }
@@ -1583,6 +1591,10 @@ export class SceneRenderer {
     const key = keyOf(look)
     if (this.built?.key === key) {
       this.dropNext()
+    } else if (frame.deferUpgrade && this.viewport && this.built && keeps(this.built.look, look)) {
+      // Keep the previous view. Never defer a change that invalidates its trace
+      // handle. Resume a matching staged build on release, discard obsolete ones.
+      if (this.next && this.next.key !== key) this.dropNext()
     } else if (this.viewport && pageYields && (!this.built || keeps(this.built.look, look))) {
       // The pipeline shown so far keeps drawing, or none is yet, while the next one's shaders build in the
       // background (scene-gi-stalls): the reflections' alone held the page 0.3 s as the layer or the probes came on,
@@ -1600,7 +1612,7 @@ export class SceneRenderer {
       this.width = -1
     }
     const built = this.built
-    const next = this.next
+    const next = frame.deferUpgrade && built ? null : this.next
     const prevPhysW = Math.round(this.width * this.pixelRatio)
     const prevPhysH = Math.round(this.height * this.pixelRatio)
     const physW = Math.max(1, Math.round(frame.width * ratio))

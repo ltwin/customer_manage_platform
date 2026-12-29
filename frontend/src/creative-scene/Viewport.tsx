@@ -150,6 +150,7 @@ export type DragAssembly = { kind: 'assembly'; assetID: string; mount: Mount; bo
 export type LibraryDrag = DragModel | DragAssembly
 
 export type ViewportProps = {
+  suspended?: boolean
   inspecting?: boolean
   hdris?: SceneDocument['hdris']
   scene: EvaluatedScene
@@ -325,7 +326,7 @@ export function Viewport(props: ViewportProps) {
       ) : (
         <Canvas
           key={canvasEpoch}
-          frameloop="demand"
+          frameloop={props.suspended ? 'never' : 'demand'}
           // Tone mapping and sRGB happen in the pipeline's output node (render/gpu.ts); R3F would set them back on the renderer.
           linear
           flat
@@ -386,7 +387,7 @@ export function Viewport(props: ViewportProps) {
             <Gizmo tool={tool} scene={props.scene} ui={props.ui} ids={topmost(selection.selected, props.scene.objects)} mac={props.mac} onCommit={onCommit} onDragging={props.onDragging} />
           )}
           {showOverlays && <AxisGizmo />}
-          <LookView scene={props.scene} sourceScene={props.sourceScene} ui={props.ui} grid={grid} display={display} capture={props.capture} />
+          <LookView suspended={props.suspended} scene={props.scene} sourceScene={props.sourceScene} ui={props.ui} grid={grid} display={display} capture={props.capture} />
           <Controller {...props} onCommit={onCommit} setBox={setBox} tool={tool} />
         </Canvas>
       )}
@@ -1556,7 +1557,7 @@ function frameBox(size: Size, aspect: number) {
  * the gizmo is drawn on top, sharp. In wireframe there are no surfaces to
  * shade: the scene is drawn as it is.
  */
-function LookView({ scene, sourceScene, ui, grid, display, capture }: { scene: EvaluatedScene; sourceScene?: Scene; ui: EditorStore; grid: RefObject<Object3D | null>; display: DisplayMode; capture?: MutableRefObject<CaptureViewport | null> }) {
+function LookView({ suspended, scene, sourceScene, ui, grid, display, capture }: { suspended?: boolean; scene: EvaluatedScene; sourceScene?: Scene; ui: EditorStore; grid: RefObject<Object3D | null>; display: DisplayMode; capture?: MutableRefObject<CaptureViewport | null> }) {
   const wire = display === 'wireframe'
   const ortho = useStore(ui, (s) => s.preview?.compare?.viewLock.ortho ?? s.ortho)
   const playing = useStore(ui, (s) => s.playing)
@@ -1564,6 +1565,7 @@ function LookView({ scene, sourceScene, ui, grid, display, capture }: { scene: E
   const { gl, scene: three, camera, invalidate } = useThree()
   const screenshot = useRef<FrameCapture | null>(null)
   useEffect(() => {
+    if (suspended) return
     const next = new FrameCapture(invalidate)
     screenshot.current = next
     if (capture) capture.current = next.request
@@ -1572,7 +1574,7 @@ function LookView({ scene, sourceScene, ui, grid, display, capture }: { scene: E
       screenshot.current = null
       if (capture) capture.current = null
     }
-  }, [capture, invalidate])
+  }, [capture, invalidate, suspended])
   const id = useStore(ui, (s) => s.cameraView)
   const timelineFrame = useStore(ui, (s) => s.frame)
   const playbackTick = useStore(ui, (s) => s.playbackTick)
@@ -1624,10 +1626,10 @@ function LookView({ scene, sourceScene, ui, grid, display, capture }: { scene: E
   useLayoutEffect(() => {
     drawn.current.changed = true
     invalidate()
-  }, [scene, lensKey, wire, lit, viewerKey, engine, playing, invalidate])
+  }, [scene, lensKey, wire, lit, viewerKey, engine, playing, invalidate, suspended])
   useFrame((state) => {
     const r = renderer.current
-    if (!r) return
+    if (!r || suspended) return
     const isPlaying = ui.getState().playing
     // R3F's own: the renderer's is set to what the last frame drew at.
     const ratio = state.viewport.dpr

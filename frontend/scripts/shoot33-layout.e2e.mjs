@@ -5,10 +5,10 @@ import { demoURL } from '../src/shootdemo/entry.ts'
 // Supply the local three-shot sample URL from shoot33-sample. Read-only.
 const url = process.argv[2]
 if (
-  !['v33', 'v34'].some((v) => url?.startsWith(demoURL(v) + '#/creative/canvases/')) ||
+  !['v33', 'v34', 'v35'].some((v) => url?.startsWith(demoURL(v) + '#/creative/canvases/')) ||
   !url.includes('?rehearse=')
 )
-  throw Error('请传入 V33 或 V34 三镜示例链接')
+  throw Error('请传入 V33、V34 或 V35 三镜示例链接')
 const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] })
 const page = await browser.newPage({ viewport: { width: 1440, height: 920 } })
 page.setDefaultTimeout(24000)
@@ -30,7 +30,8 @@ const image = async (name) => {
   if (process.env.QA_SHOTS)
     await page.screenshot({ path: process.env.QA_SHOTS + '/' + name + '.jpg', quality: 92 })
 }
-const ready = () => view.locator('.ph-monitor[aria-busy=false] img').waitFor({ timeout: 60000 })
+const ready = () =>
+  view.locator('.ph-monitor[aria-busy=false] :is(img,canvas[data-live])').waitFor({ timeout: 60000 })
 async function dimensions(root, width, height, photo) {
   await page.setViewportSize({ width, height })
   await page.waitForTimeout(220)

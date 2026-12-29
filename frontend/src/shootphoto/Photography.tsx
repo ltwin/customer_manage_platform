@@ -28,7 +28,9 @@ import {
 import { SetView } from './SetView.tsx'
 import { lensIn, subject } from './spatial.ts'
 import { Plan } from './Plan.tsx'
-import { sharedStudio } from '../shootbinding/version.ts'
+import { CameraSession } from './LiveCamera.tsx'
+import { useGesture } from './useGesture.ts'
+import { liveMonitor, sharedStudio } from '../shootbinding/version.ts'
 import { ServiceContext, type SetChange, StudioContext, type WorkspaceMemory } from './session.ts'
 import { useStation } from './useStation.ts'
 import { Inspector } from './Inspector.tsx'
@@ -174,7 +176,13 @@ export function Photography(host: Host) {
         }}
       />
     )
-  return <Workspace {...host} />
+  return liveMonitor ? (
+    <CameraSession>
+      <Workspace {...host} />
+    </CameraSession>
+  ) : (
+    <Workspace {...host} />
+  )
 }
 
 function Workspace(host: Host) {
@@ -426,7 +434,15 @@ function Desk({
   const [title, name] = useState('')
   const [solo, isolate] = useState('')
   const [stageMove, moveStage] = useState<Draft>()
-  const committed = stageMove ?? history.now
+  const gesture = useGesture(liveMonitor && !!host.work, (value, key) => {
+    if (old || busy || host.blocked) {
+      fail('现场已更新，请检查本次手调。')
+      return
+    }
+    if (groupMoved(value)) commitGroup(value)
+    else commit(value, key)
+  })
+  const committed = gesture.trial ?? stageMove ?? history.now
   useEffect(() => {
     if (!quick) return
     try {
@@ -451,14 +467,23 @@ function Desk({
       fail('本机存储已满，请先另存姿态或应用到场景。')
     }
   }, [quick, b, committed])
+  const confirmed = useMemo(() => {
+    try {
+      const state = materialize(b, history.now)
+      return { state, doc: freeze(b, state) }
+    } catch (e) {
+      return { error: (e as Error).message }
+    }
+  }, [b, history.now])
   const baseline = useMemo(() => {
+    if (committed === history.now) return confirmed
     try {
       const state = materialize(b, committed)
       return { state, doc: freeze(b, state) }
     } catch (e) {
       return { error: (e as Error).message }
     }
-  }, [b, committed])
+  }, [b, committed, history.now, confirmed])
   const write = async ({ ops, label, id, tab, asset }: SetChange) => {
     if (!host.capture || busy || old || host.blocked) {
       fail('现场正在同步，请稍后再试。')
@@ -483,21 +508,24 @@ function Desk({
       wait(false)
     }
   }
+  const groupMoved = (draft: Draft) =>
+    Object.values(draft.placed ?? {}).find((o) => o.kind === 'group' && history.now.placed?.[o.id] !== o)
+  function commitGroup(draft: Draft) {
+    const item = groupMoved(draft)
+    if (item)
+      void write({
+        label: '移动组合',
+        id: item.id,
+        tab: 'prop',
+        ops: [{ op: 'update_objects', updates: [{ object_id: item.id, transform: item.transform }] }],
+      })
+  }
   useEffect(() => {
     if (!stageMove) return
     const cancel = () => moveStage(undefined)
     const finish = () => {
-      const item = Object.values(stageMove.placed ?? {}).find(
-        (o) => o.kind === 'group' && history.now.placed?.[o.id] !== o,
-      )
       cancel()
-      if (item)
-        void write({
-          label: '移动组合',
-          id: item.id,
-          tab: 'prop',
-          ops: [{ op: 'update_objects', updates: [{ object_id: item.id, transform: item.transform }] }],
-        })
+      commitGroup(stageMove)
     }
     window.addEventListener('pointerup', finish, true)
     window.addEventListener('pointercancel', cancel, true)
@@ -563,20 +591,20 @@ function Desk({
       browse(true)
     },
   })
-  useStudioFocus(station, baseline.doc, host.work?.publish, host.work?.active)
+  useStudioFocus(station, confirmed.doc, host.work?.publish, host.work?.active)
   const blocked = busy || host.blocked || old || !!station.solo || showing
   function set(value: Draft, key?: EditKey) {
     if (busy) return
     say('')
     fail('')
-    if (
-      shared &&
-      typeof key === 'symbol' &&
-      Object.values(value.placed ?? {}).some((o) => o.kind === 'group' && history.now.placed?.[o.id] !== o)
-    ) {
+    if (gesture.stage(value, key)) return
+    if (shared && typeof key === 'symbol' && groupMoved(value)) {
       moveStage(value)
       return
     }
+    commit(value, key)
+  }
+  function commit(value: Draft, key?: EditKey) {
     if (host.work) {
       if (old) return
       try {
@@ -940,7 +968,13 @@ function Desk({
             }
             monitor={
               monitor ? (
-                <Monitor hold={hold} doc={monitor} swap={() => swap(!swapped)} main />
+                <Monitor
+                  moving={!!gesture.trial}
+                  hold={hold}
+                  doc={monitor}
+                  swap={() => swap(!swapped)}
+                  main
+                />
               ) : (
                 <div role="alert" className="ph-error">
                   {working.error}

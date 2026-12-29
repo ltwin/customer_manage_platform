@@ -1,3 +1,7 @@
+import { Choice } from '../shootpose/Choice.tsx'
+import { modes, preference, remember } from './previewBudget.ts'
+import { liveMonitor } from '../shootbinding/version.ts'
+import { LiveCamera, type LivePicture } from './LiveCamera.tsx'
 import { shownIn } from '../creative-scene/objects/shadowBudget.ts'
 import { CameraStrip, Histogram } from './Metering.tsx'
 import { StudioContext } from './session.ts'
@@ -14,14 +18,21 @@ export function Monitor({
   doc,
   swap,
   hold,
+  moving,
   main,
 }: {
   doc: SceneDocument
+  moving?: boolean
   main?: boolean
   swap?: () => void
   hold?: React.RefObject<LastImage | undefined>
 }) {
   const station = useContext(StudioContext)
+  const proof = main && liveMonitor ? station?.proof : undefined
+  useEffect(() => {
+    proof?.pause(!!moving)
+    return () => proof?.pause(false)
+  }, [moving, proof])
   const memory = main ? station?.memory : undefined
   const [hist, histogram] = useState(memory?.histogram ?? false)
   const lens = doc.scene.objects.find((o) => o.id === doc.scene.timeline.markers[0].camera_object_id)?.camera
@@ -36,8 +47,12 @@ export function Monitor({
   const [result, set] = useState<LastImage>()
   const [error, fail] = useState(''),
     [attempt, retry] = useState(0)
+  const [mode, choose] = useState(preference)
+  const direct = !!main && liveMonitor
+  const [picture, complete] = useState<LivePicture>()
   const pending = useRef(Promise.resolve())
   useEffect(() => {
+    if (direct) return
     let live = true
     const timer = setTimeout(() => {
       pending.current = pending.current.then(async () => {
@@ -62,7 +77,7 @@ export function Monitor({
       live = false
       clearTimeout(timer)
     }
-  }, [doc, attempt, lens?.depth_of_field])
+  }, [doc, attempt, lens?.depth_of_field, direct])
   useEffect(() => {
     if (hold) {
       if (result) {
@@ -76,10 +91,11 @@ export function Monitor({
   }, [result, hold])
   const marker = doc.scene.timeline.markers[0]
   const index = main ? (station?.b.doc.scene.timeline.markers.findIndex((m) => m.id === marker.id) ?? -1) : -1
-  const busy = result?.doc !== doc
-  const instant = main && !!station && busy && !error
+  const output = direct ? picture : result
+  const busy = output?.doc !== doc || !!moving
+  const instant = !direct && main && !!station && busy && !error
   const format =
-    (instant
+    (direct || instant
       ? lens?.aspect
       : result?.doc.scene.objects.find((o) => o.id === result.doc.scene.timeline.markers[0].camera_object_id)
           ?.camera?.aspect) ??
@@ -129,7 +145,20 @@ export function Monitor({
               height: 'auto',
             }}
           >
-            {main && (
+            {direct && !error && (
+              <div style={{ position: 'absolute', inset: 0, filter: grey ? 'grayscale(1)' : '' }}>
+                <LiveCamera
+                  mode={mode}
+                  key={attempt}
+                  doc={doc}
+                  moving={!!moving}
+                  histogram={hist}
+                  fail={fail}
+                  complete={complete}
+                />
+              </div>
+            )}
+            {main && !direct && (
               <canvas
                 aria-label="构图预览"
                 ref={station?.fast}
@@ -143,30 +172,56 @@ export function Monitor({
             {grid && <div className="pr-thirds" />}
           </div>
         )}
+        {hist && direct && !busy && picture?.histogram && <Histogram path={picture.histogram} />}
         {hist && result && !busy && <Histogram url={result.url} />}
         {error && (
-          <button className="ph-alert" onClick={() => retry(attempt + 1)}>
+          <button
+            className="ph-alert"
+            onClick={() => {
+              fail('')
+              complete(undefined)
+              retry(attempt + 1)
+            }}
+          >
             {error} · 重试
           </button>
         )}
       </div>
       <div
         className="ph-line ph-spec"
-        data-ready={!busy && result?.status.full}
-        title={result?.status.detail}
+        data-ready={!busy && output?.status.full}
+        title={output?.status.detail}
       >
         <span>
           {error
             ? '未完成'
-            : instant
-              ? '构图预览 · GI 计算中'
-              : busy
-                ? result
-                  ? '上一帧 · 更新中'
-                  : '正在取景…'
-                : result?.status.label}
+            : direct && busy
+              ? moving
+                ? '实时预览'
+                : '正在细化'
+              : instant
+                ? '构图预览 · GI 计算中'
+                : busy
+                  ? result
+                    ? '上一帧 · 更新中'
+                    : '正在取景…'
+                  : output?.status.label}
         </span>
         <span className="ph-fill" />
+        {direct && (
+          <span className="ph-quality" title="监看性能">
+            <Choice
+              name="监看性能"
+              value={mode}
+              options={modes}
+              change={(value) => {
+                remember(value)
+                choose(value)
+                complete(undefined)
+              }}
+            />
+          </span>
+        )}
         {main && unlit && !busy && !error ? (
           <span className="ph-alert">环境光与灯具均已关闭</span>
         ) : (

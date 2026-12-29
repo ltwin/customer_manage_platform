@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { demoURL } from '../src/shootdemo/entry.ts'
-const entry = demoURL('v34')
+const entry = demoURL(process.env.EXPO_DEMO === 'v35' ? 'v35' : 'v34')
 export async function testStudio(name, run) {
   const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] })
   const page = await browser.newPage({ viewport: { width: 1440, height: 920 } })
@@ -34,7 +34,7 @@ export async function testStudio(name, run) {
       await page.screenshot({ path: process.env.QA_SHOTS + '/' + file + '.jpg', quality: 91 })
   }
   const ready = async () => {
-    await ph.locator('.ph-monitor[aria-busy=false] img').waitFor({ timeout: 50000 })
+    await ph.locator('.ph-monitor[aria-busy=false] :is(img,canvas[data-live])').waitFor({ timeout: 50000 })
   }
   const enter = async () => {
     await page.locator('.cc-scene-editor').getByRole('button', { name: '摄影师模式', exact: true }).click()

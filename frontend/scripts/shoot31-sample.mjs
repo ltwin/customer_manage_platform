@@ -5,7 +5,7 @@ import { chromium } from 'playwright'
 import { pathToFileURL } from 'node:url'
 export const entry = 'http://127.0.0.1:8811/v31.html'
 export async function seed(page, name = '近卫阿米娅 · 漫展场照', version = 'v31') {
-  if (version !== 'v31' && version !== 'v32' && version !== 'v33' && version !== 'v34')
+  if (version !== 'v31' && version !== 'v32' && version !== 'v33' && version !== 'v34' && version !== 'v35')
     throw Error('未支持的演示版本')
   const entry = demoURL(version)
   const asset = (file) =>
@@ -15,7 +15,11 @@ export async function seed(page, name = '近卫阿米娅 · 漫展场照', versi
   await page.goto(entry)
   // V33 can resume directly in the last canvas; either shell has finished login.
   await page
-    .locator(version === 'v33' || version === 'v34' ? '.cc-canvas-controls,.bk-launch,.bk' : '.bk-launch,.bk')
+    .locator(
+      version === 'v33' || version === 'v34' || version === 'v35'
+        ? '.cc-canvas-controls,.bk-launch,.bk'
+        : '.bk-launch,.bk',
+    )
     .first()
     .waitFor()
   return page.evaluate(

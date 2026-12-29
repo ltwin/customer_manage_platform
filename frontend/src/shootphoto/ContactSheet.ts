@@ -10,6 +10,11 @@ export class ContactSheet {
   private draw?: Paint
   private request = 0
   private timer = 0
+  private busy = false
+  pause(value: boolean) {
+    this.busy = value
+    if (!value) this.schedule()
+  }
 
   attach(canvas: HTMLCanvasElement, lens: Lens) {
     this.slots.set(canvas, lens)
@@ -35,9 +40,10 @@ export class ContactSheet {
     }, 120)
   }
   private schedule() {
-    if (!this.draw || !this.queue.size || this.timer || this.request) return
+    if (this.busy || !this.draw || !this.queue.size || this.timer || this.request) return
     this.request = requestAnimationFrame(() => {
       this.request = 0
+      if (this.busy) return
       const canvas = this.queue.values().next().value
       if (!canvas || !this.draw) return
       this.queue.delete(canvas)

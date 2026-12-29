@@ -2,7 +2,7 @@
 import { chromium } from 'playwright'
 import { seed } from './shoot31-sample.mjs'
 import { demoURL } from '../src/shootdemo/entry.ts'
-const version = process.env.EXPO_DEMO === 'v34' ? 'v34' : 'v33'
+const version = process.env.EXPO_DEMO === 'v35' ? 'v35' : process.env.EXPO_DEMO === 'v34' ? 'v34' : 'v33'
 const browser = await chromium.launch({ channel: 'chrome' })
 try {
   const page = await browser.newPage()
@@ -81,7 +81,7 @@ try {
         face,
       )
     })
-    if (location.pathname.endsWith('/v34.html')) {
+    if (/v3[45]\.html$/.test(location.pathname)) {
       const { groupedSite } = await import('/src/shootphoto/sites.ts')
       layout.objects.push(
         ...groupedSite('hall', undefined, 1 + Math.max(...layout.objects.map((o) => o.order))),
