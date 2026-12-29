@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>
+    取景之前 · 分镜研究手册
+  </title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #171919;
+      color: #f4f3ed;
+      max-width: 1520px;
+      margin: auto;
+      padding: 0 4vw 54px;
+      font:
+        15px/1.62 system-ui,
+        sans-serif;
+      --sub: #b1b7b6;
+      --key: #f4bf81;
+    }
+    header,
+    nav,
+    footer,
+    .tools,
+    .line {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    header {
+      height: 76px;
+      border-bottom: 1px solid #343a39;
+    }
+    header b {
+      letter-spacing: 0.08em;
+    }
+    small {
+      font-size: 12px;
+      color: var(--sub);
+    }
+    .end {
+      margin-left: auto;
+    }
+    button,
+    select {
+      appearance: none;
+      cursor: pointer;
+      padding: 8px 13px;
+      border: 1px solid #474d4b;
+      color: inherit;
+      background: transparent;
+      font: inherit;
+      font-size: 13px;
+      border-radius: 6px;
+    }
+    button:hover,
+    select:hover {
+      background: #363b39;
+    }
+    button[aria-pressed='true'] {
+      background: #efece4;
+      color: #202521;
+    }
+    button:disabled {
+      opacity: 0.3;
+      cursor: default;
+    }
+    nav {
+      margin: 24px auto 18px;
+    }
+    select {
+      background: #232826;
+      max-width: 100%;
+    }
+    a,
+    .num {
+      color: var(--key);
+      text-decoration: none;
+    }
+    h1 {
+      margin: 0;
+      font-weight: 570;
+      font-size: clamp(21px, 2.2vw, 38px);
+      letter-spacing: 0.02em;
+    }
+    p {
+      margin: 6px 0;
+      color: var(--sub);
+    }
+    main {
+      display: grid;
+      grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+      gap: 28px 18px;
+      margin: 24px 0;
+    }
+    figure {
+      margin: 0;
+      min-width: 0;
+    }
+    figure button.zoom {
+      width: 100%;
+      border: 0;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      background: #222626;
+      cursor: zoom-in;
+      padding: 0;
+      overflow: hidden;
+      border-radius: 4px;
+    }
+    img {
+      width: 100%;
+      max-height: 51vh;
+      display: block;
+      object-fit: contain;
+    }
+    .mini main img {
+      max-height: 140px;
+    }
+    .gray img {
+      filter: grayscale(1);
+    }
+    .tone img {
+      filter: url(#threshold);
+    }
+    figcaption {
+      margin-top: 12px;
+    }
+    figcaption p {
+      font-size: 14px;
+    }
+    figcaption button {
+      padding: 2px 10px;
+    }
+    figcaption small {
+      display: block;
+      font-variant-numeric: tabular-nums;
+      margin: 5px 0;
+    }
+    .blind .reveal {
+      display: none;
+    }
+    .hide img {
+      visibility: hidden;
+    }
+    .hide .reveal {
+      visibility: hidden;
+    }
+    footer {
+      border-top: 1px solid #343a39;
+      padding-top: 17px;
+    }
+    footer p {
+      font-size: 12px;
+      flex-basis: 100%;
+    }
+    dialog {
+      border: none;
+      color: white;
+      background: #1d2221;
+      max-width: 95vw;
+      padding: 18px;
+    }
+    dialog::backdrop {
+      background: #000c;
+    }
+    dialog img {
+      max-height: 82vh;
+    }
+    textarea {
+      font: inherit;
+      width: 100%;
+      background: #202422;
+      padding: 10px;
+      color: inherit;
+      border-radius: 5px;
+      border: 1px solid #474d4b;
+      min-height: 74px;
+    }
+    details {
+      margin-bottom: 20px;
+    }
+    summary {
+      cursor: pointer;
+      color: var(--key);
+      margin: 8px 0;
+    }
+    @media (max-width: 820px) {
+      main {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      header {
+        height: auto;
+        padding: 15px 0;
+      }
+      .tools {
+        margin: 0;
+      }
+      .end {
+        max-width: 100%;
+      }
+      nav {
+        margin-top: 15px;
+      }
+    }
+    @media (max-width: 580px) {
+      main {
+        grid-template-columns: auto;
+      }
+      button {
+        padding: 6px 9px;
+      }
+      header small {
+        display: none;
+      }
+      nav {
+        gap: 6px;
+      }
+      header b {
+        font-size: 14px;
+      }
+      img {
+        max-height: 58vh;
+      }
+    }
+  </style>
+  <svg width="0" height="0" style="position: absolute">
+    <filter id="threshold" color-interpolation-filters="sRGB">
+      <feColorMatrix type="saturate" values="0" />
+      <feComponentTransfer>
+        <feFuncR type="discrete" tableValues=".07 .48 .92" />
+        <feFuncG type="discrete" tableValues=".07 .48 .92" />
+        <feFuncB type="discrete" tableValues=".07 .48 .92" />
+      </feComponentTransfer>
+    </filter>
+  </svg>
+  <header>
+    <b>取景之前</b><small>摄影练习册　/　V32</small><span class="end"></span
+    ><button id="blind">隐藏解读</button><button id="prev" aria-label="上一组">←</button
+    ><button id="next">下一组 →</button>
+  </header>
+  <nav>
+    <select aria-label="选择练习" id="select"></select>
+    <div class="tools end">
+      <button data-f="">原色</button><button data-f="gray">灰度</button><button data-f="tone">黑白灰</button
+      ><button id="mini">缩小看</button>
+    </div>
+  </nav>
+  <div class="num" id="index"></div>
+  <div class="reveal">
+    <h1 id="title"></h1>
+    <p id="sub"></p>
+  </div>
+  <main></main>
+  <details>
+    <summary>记下我第一眼看到的</summary>
+    <textarea aria-label="本组观察" placeholder="哪一张想拍？第一眼看到哪里？现场最需要改什么？"></textarea
+    ><button id="save">下载本次记录</button> <small>仅留在本页，刷新前请下载。</small>
+  </details>
+  <footer>
+    <a class="reveal" id="source" target="_blank" rel="noreferrer">对照摄影作品 ↗</a
+    ><small class="end">← → 切换组别　·　点击画面放大</small>
+    <p>
+      自制三维练习人台　/　按原幅显示　/　直射光、接触占位与雾。无实时
+      GI，不用于判断真实人体可行性。边距按全人物几何含服装与道具估算，负值为画外。
+    </p>
+  </footer>
+  <dialog><img alt="大图" /><button>关闭</button></dialog>
+  <script>
+    const { panels, frames, sources } = FIELD_DATA
+    const $ = (s) => document.querySelector(s),
+      notes = {},
+      pad = (i) => String(i + 1).padStart(2, '0')
+    let i = 0,
+      blind = false
+    const n = (tag, t = '', cl = '') => {
+      const el = document.createElement(tag)
+      el.textContent = t
+      el.className = cl
+      return el
+    }
+    function paint() {
+      i = Math.min(panels.length - 1, Math.max(0, (parseInt(location.hash.slice(1)) || 1) - 1))
+      const [group, title, sub, source, items, cols = 2] = panels[i]
+      $('#select').replaceChildren(
+        ...panels.map(([g, t], k) => new Option(pad(k) + '　' + (blind ? '练习' : g + ' · ' + t), k)),
+      )
+      $('#select').value = i
+      $('#index').textContent = pad(i) + '　/　' + panels.length
+      $('#title').textContent = title
+      $('#sub').textContent = sub
+      $('#prev').disabled = i === 0
+      $('#next').disabled = i === panels.length - 1
+      $('#source').href = sources[source]
+      $('textarea').value = notes[i] || ''
+      const grid = $('main')
+      grid.style.setProperty('--cols', cols)
+      grid.replaceChildren()
+      items.forEach(([id, cap, tip], j) => {
+        const shot = frames[id],
+          name = String.fromCharCode(65 + j),
+          fig = n('figure'),
+          btn = n('button', '', 'zoom'),
+          img = n('img'),
+          fc = n('figcaption'),
+          hide = n('button', '遮住', 'end'),
+          line = n('div', '', 'line')
+        img.src = shot.img
+        img.alt = '画面 ' + name
+        btn.append(img)
+        btn.onclick = () => {
+          $('dialog img').src = shot.img
+          $('dialog').showModal()
+        }
+        hide.onclick = () => {
+          const off = fig.classList.toggle('hide')
+          btn.disabled = off
+          hide.textContent = off ? '还原' : '遮住'
+        }
+        line.append(n('b', name, 'num'), n('b', cap, 'reveal'), hide)
+        const value = (x) => (100 * x).toFixed(1) + '%'
+        const stats = [
+          shot.ratio,
+          shot.lens + ' mm',
+          shot.d.toFixed(2) + ' m',
+          ...([1, 2, 5].includes(i) ? ['上 ' + value(shot.top), '下 ' + value(shot.bottom)] : []),
+        ].join('　')
+        fc.append(line, n('small', stats, 'reveal'), n('p', tip, 'reveal'))
+        fig.append(btn, fc)
+        grid.append(fig)
+      })
+    }
+    function go(j) {
+      if (j >= 0 && j < panels.length) location.hash = j + 1
+    }
+    $('#select').onchange = (e) => go(+e.target.value)
+    $('#prev').onclick = () => go(i - 1)
+    $('#next').onclick = () => go(i + 1)
+    $('#blind').onclick = (e) => {
+      blind = document.body.classList.toggle('blind')
+      e.target.textContent = blind ? '显示解读' : '隐藏解读'
+      paint()
+    }
+    $('#mini').onclick = (e) =>
+      e.target.setAttribute('aria-pressed', String(document.body.classList.toggle('mini')))
+    document.querySelectorAll('[data-f]').forEach(
+      (el) =>
+        (el.onclick = () => {
+          document.body.classList.remove('gray', 'tone')
+          if (el.dataset.f) document.body.classList.add(el.dataset.f)
+          document
+            .querySelectorAll('[data-f]')
+            .forEach((b) => b.setAttribute('aria-pressed', String(b === el)))
+        }),
+    )
+    $('dialog').onclick = () => $('dialog').close()
+    $('textarea').oninput = (e) => (notes[i] = e.target.value)
+    $('#save').onclick = () => {
+      const a = n('a')
+      a.href = URL.createObjectURL(
+        new Blob(
+          [
+            Object.entries(notes)
+              .map(([k, t]) => pad(+k) + '　' + t)
+              .join('\n\n'),
+          ],
+          { type: 'text/plain' },
+        ),
+      )
+      a.download = 'V32-看图笔记.txt'
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+    }
+    onhashchange = () => {
+      paint()
+      scrollTo(0, 0)
+    }
+    onkeydown = (e) => {
+      if ($('dialog').open || e.target.matches('textarea,select')) return
+      if (e.key === 'ArrowLeft') go(i - 1)
+      if (e.key === 'ArrowRight') go(i + 1)
+    }
+    $('[data-f]').click()
+    paint()
+  </script>
+</html>

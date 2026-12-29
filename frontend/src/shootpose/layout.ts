@@ -147,6 +147,7 @@ export type Layout = {
   cameraID: string
   environment: EvaluatedScene['environment']
   render?: EvaluatedScene['render']
+  realtime?: boolean
   markers?: Marker[]
   environmentKeys?: AnimationPatch
 }
@@ -224,6 +225,10 @@ export function placement(d: SceneDocument, name: string, layout: Layout) {
     },
   )
 
+  if (layout.realtime && !layout.render) {
+    expected.render = d.unit_revs.render
+    operations.push({ op: 'set_render', render: { engine: 'realtime_gi' } })
+  }
   if (layout.render) {
     expected.render = d.unit_revs.render
     operations.push({ op: 'set_render', render: layout.render })

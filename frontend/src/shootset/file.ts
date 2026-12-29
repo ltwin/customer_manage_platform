@@ -35,11 +35,16 @@ function direction(r: Row) {
     reshoot: r.borrow ?? '',
   }
 }
-export async function fileGroup(canvas: string, g: SetDraft, save: (g: SetDraft) => void) {
+export async function fileGroup(
+  canvas: string,
+  g: SetDraft,
+  save: (g: SetDraft) => void,
+  groupOrder?: string[],
+) {
   const live = await visibleSelection(canvas, g)
   let node = g.plan ? live.nodes.find((n) => n.data.document_id === g.plan) : undefined
   if (g.plan && !node) throw Error('原策划已移除，请检查画布。')
-  if (node && filed(g)) return node
+  if (node && filed(g) && !groupOrder) return node
   if (!node) {
     node = (await makePlan(live)).node
     g = { ...g, plan: node.data.document_id! }
@@ -84,6 +89,10 @@ export async function fileGroup(canvas: string, g: SetDraft, save: (g: SetDraft)
     map[row.id] = { id: s.id, ref, source: pic.source, revision: row.revision, borrow: row.borrow }
   }
   const order = [...doc.plan.order, ...delivery.filter((id) => !doc.plan.order.includes(id))]
+  if (groupOrder) {
+    const sorted = groupOrder.flatMap((id) => (map[id] && order.includes(map[id].id) ? [map[id].id] : []))
+    delivery.splice(0, delivery.length, ...sorted)
+  }
   const extras = order.filter((id) => !delivery.includes(id))
   const plan: Plan = {
     ...doc.plan,

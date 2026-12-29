@@ -181,7 +181,7 @@ func (s *Service) ShootResult(ctx context.Context, scope store.AccountScope, run
 	switch detail.ToolKey {
 	case previewWebTool:
 		return s.studyForDisplay(ctx, scope, detail)
-	case presentResultsTool, choicesTool, directionTool, trialTool, delegateTool, observeTool, critiqueTool, selectRefsTool, searchSocialTool, "read_webpage", "search_images", "search_web", "compose_shots", "propose_character", "propose_generation", "review_generation", "edit_canvas", presentVisual:
+	case questionTool, presentResultsTool, choicesTool, directionTool, trialTool, delegateTool, observeTool, critiqueTool, selectRefsTool, searchSocialTool, "read_webpage", "search_images", "search_web", "compose_shots", "propose_character", "propose_generation", "review_generation", "edit_canvas", presentVisual:
 	default:
 		return BlockDetail{}, ErrNotFound
 	}

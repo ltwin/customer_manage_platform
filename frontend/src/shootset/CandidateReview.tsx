@@ -9,9 +9,10 @@ import { numberLabel } from './choices.ts'
 import { filed, fileGroup } from './file.ts'
 import { visibleSelection } from './materials.ts'
 import { rehearsal } from './script.ts'
-import type { PanelProps } from './Planner.tsx'
+import { currentJob } from './jobState.ts'
+import type { ReviewProps } from './Planner.tsx'
 
-export function CandidateReview({ g, update, close, locked }: PanelProps & { close: () => void }) {
+export function CandidateReview({ g, update, close, locked, notice, pending }: ReviewProps) {
   const bridge = useContext(RoomContext)
   const conversation = useContext(StudyConversation)
   const [active, focus] = useState(g.rows.find((r) => r.pictures.length)!.id)
@@ -91,7 +92,9 @@ export function CandidateReview({ g, update, close, locked }: PanelProps & { clo
                 </b>
                 <small>
                   {!r.pictures.length
-                    ? '待出图'
+                    ? currentJob(g, r)
+                      ? ''
+                      : '待出图'
                     : !chosen(r)
                       ? '待选'
                       : !ready.includes(r)
@@ -99,6 +102,7 @@ export function CandidateReview({ g, update, close, locked }: PanelProps & { clo
                         : ' ' + r.aspect}
                 </small>
               </div>
+              {!busy && notice(r)}
               <div className="rs-draft-strip">
                 {r.pictures.map((p) => (
                   <button
@@ -145,7 +149,7 @@ export function CandidateReview({ g, update, close, locked }: PanelProps & { clo
         </button>
         <button
           className="rs-primary"
-          disabled={busy || locked || (refine ? !refine.length : !complete)}
+          disabled={busy || locked || pending || (refine ? !refine.length : !complete)}
           onClick={() => void next()}
         >
           {busy

@@ -5,6 +5,7 @@ import {
   photographer,
   referenceStudio,
   reviewStudio,
+  artStudio,
   intentStudio,
   pickerStudio,
   inspirationStudio,
@@ -27,6 +28,7 @@ import { RoomContext, useRoomBridge, type Room } from '../shootroom/host.ts'
 import { Results, Starters } from '../shootroom/Results.tsx'
 import { briefRequest, durable, example as shootExample, frameRequest } from '../shootroom/requests.ts'
 import { ReplyIssue } from '../shootstudio/ReplyIssue.tsx'
+import { ReviewBridge, ReviewReplies } from '../shootset/Resume.tsx'
 import { ReplyBar } from '../creative-canvas/editor/ReplyBar.tsx'
 import { visualDemo, generationDemo, roomDemo, studioDemo, version } from '../shootbinding/version.ts'
 import { Exposure } from './Exposure.tsx'
@@ -522,17 +524,19 @@ function Panel(host: DocumentHost) {
       if (host.active && !tools?.PlanEditor) return
       if (photographer) {
         setAgent(true)
-        const example = intentStudio
-          ? '我想拍近卫阿米娅的漫展场照，四张。已认可画布角色卡。有一米软质单手直剑，右手持剑，只能定格不能挥剑。展馆内退距约 5 米，一名助手、一盏手持柔光灯。先选组图方式，选完参考只做提案，不生图。'
-          : pickerStudio
-            ? '我想拍近卫阿米娅的漫展场照，四张。已认可画布角色卡。展馆内退距约 5 米，有一名助手、一盏手持柔光灯和一米软质直剑。希望有立绘感和动态张力，先做提案，不生图。'
-            : socialStudio
-              ? '我想拍近卫阿米娅的漫展场照，共三张，重视美姿与视觉张力。展馆内退距约 5 米，有助手、一盏手持柔光灯和 1 米软质直剑。参考偏半写实 CG。确认制作方式后，允许搜小红书公开图片，先做提案，不生图。'
-              : referenceStudio
-                ? '我想拍近卫阿米娅的漫展场照，三张，重视美姿与视觉张力。展馆内退距约 5 米，一盏手持柔光灯，有 1 米软质直剑。参考图偏半写实 CG。'
-                : reviewStudio
-                  ? '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，和我讨论想拍的情绪、风格、画幅与镜数，再给我确认方向。'
-                  : '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。希望克制有力量。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，在同一展馆试摆两个白模动作让我选。'
+        const example = artStudio
+          ? '我想拍近卫阿米娅的漫展场照，三张。展馆内退距约 5 米，有助手、一盏手持柔光灯和一米软直剑，右手持剑，只能定格。先看看画布角色卡，和我定好三张怎么拍。先不生图。'
+          : intentStudio
+            ? '我想拍近卫阿米娅的漫展场照，四张。已认可画布角色卡。有一米软质单手直剑，右手持剑，只能定格不能挥剑。展馆内退距约 5 米，一名助手、一盏手持柔光灯。先选组图方式，选完参考只做提案，不生图。'
+            : pickerStudio
+              ? '我想拍近卫阿米娅的漫展场照，四张。已认可画布角色卡。展馆内退距约 5 米，有一名助手、一盏手持柔光灯和一米软质直剑。希望有立绘感和动态张力，先做提案，不生图。'
+              : socialStudio
+                ? '我想拍近卫阿米娅的漫展场照，共三张，重视美姿与视觉张力。展馆内退距约 5 米，有助手、一盏手持柔光灯和 1 米软质直剑。参考偏半写实 CG。确认制作方式后，允许搜小红书公开图片，先做提案，不生图。'
+                : referenceStudio
+                  ? '我想拍近卫阿米娅的漫展场照，三张，重视美姿与视觉张力。展馆内退距约 5 米，一盏手持柔光灯，有 1 米软质直剑。参考图偏半写实 CG。'
+                  : reviewStudio
+                    ? '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，和我讨论想拍的情绪、风格、画幅与镜数，再给我确认方向。'
+                    : '我想拍近卫阿米娅的漫展场照。展馆内，退距约 5 米，两盏灯，有一米软质直剑。希望克制有力量。先核对半写实 CG 画布角色卡，缺卡先调研并准备建卡。造型确认后，在同一展馆试摆两个白模动作让我选。'
         ask(
           instruction ||
             (card === 'example'
@@ -1667,7 +1671,7 @@ export function Studio({ children, tools }: { children: ReactNode; tools?: Studi
           ? (node) => room.current?.study({ ...emptyStudy(), cardNode: node.id })
           : undefined,
         ReplyIssue: studioDemo ? ReplyIssue : undefined,
-        Replies: studioDemo ? ReplyBar : undefined,
+        Replies: intentStudio ? ReviewReplies : studioDemo ? ReplyBar : undefined,
         Results: roomDemo ? Results : undefined,
         Starters: roomDemo ? Starters : undefined,
         Panel,
@@ -1685,7 +1689,7 @@ export function Studio({ children, tools }: { children: ReactNode; tools?: Studi
                 blocks.some(
                   (b) => b.type === 'tool' && b.payload.tool_key === tool && b.state === 'succeeded',
                 )
-              if (done('offer_choices')) return '查看选项依据'
+              if (done('offer_choices') || done('ask_user')) return '查看选项依据'
               if (done('propose_shots')) return intentStudio ? '查看脚本依据' : '查看方向说明'
               if (done('audition_poses'))
                 return done('delegate_task')
@@ -1734,7 +1738,7 @@ export function Studio({ children, tools }: { children: ReactNode; tools?: Studi
         ) => set({ text, skill, images, scene, submit, conversation })}
       >
         <RoomContext.Provider value={room}>
-          <Tools.Provider value={tools ?? null}>{children}</Tools.Provider>
+          <ReviewBridge><Tools.Provider value={tools ?? null}>{children}</Tools.Provider></ReviewBridge>
           {manual && <Picker key={manual} canvas={manual} close={() => search(undefined)} />}
         </RoomContext.Provider>
       </Ask.Provider>

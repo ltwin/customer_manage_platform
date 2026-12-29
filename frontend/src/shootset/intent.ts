@@ -82,6 +82,7 @@ export function describe(row: IntentRow) {
     row.note,
   ]
     .filter(Boolean)
+    .map((v) => v?.replace(/[。，]+$/u, ''))
     .join('，')
 }
 export function receipt(brief: Brief, source: string) {

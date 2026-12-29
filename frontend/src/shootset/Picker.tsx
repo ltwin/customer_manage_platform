@@ -15,7 +15,7 @@ import { currentAccount, read, type Content } from '../creative-canvas/editor/ap
 import { projectPlacement } from '../creative-canvas/assets/operations.ts'
 import { fileGroup, filed } from './file.ts'
 import { reviewMessage } from './review.ts'
-import { Generation } from './Generation.tsx'
+import { useGeneration } from './useGeneration.tsx'
 import type { PanelProps } from './Planner.tsx'
 
 export function Photo({ pic, loaded }: { pic: Picture; loaded?: (ratio: number) => void }) {
@@ -117,6 +117,7 @@ export function Picker(props: PanelProps) {
     }
   }
   const frozen = locked || !!busy
+  const generation = useGeneration({ ...props, locked: frozen })
   const mosaic = (
     <div className="rs-mosaic" style={{ aspectRatio: '1/' + height, '--ar': height } as React.CSSProperties}>
       {g.rows.map((r, i) => {
@@ -250,7 +251,7 @@ export function Picker(props: PanelProps) {
           </div>
         </dialog>
       )}
-      <Generation {...props} locked={frozen} />
+      {generation.controls}
       {complete && (
         <div className="rs-bar">
           <button

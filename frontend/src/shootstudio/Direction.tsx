@@ -46,7 +46,9 @@ export function Direction(props: ResultProps) {
         <Planner
           key={b.id}
           value={entry.brief}
+          canvas={props.canvas}
           history={!latest}
+          sentAt={props.sentAt}
           storage={scopeKey(props) + '.direction.' + b.id}
           locked={!!running || readOnly}
         />

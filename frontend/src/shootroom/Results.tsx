@@ -1,5 +1,7 @@
 import { Research as VisualReferences } from '../shootstudio/Research.tsx'
 import { Manual } from '../shootset/Manual.tsx'
+import { artStudio } from '../shootbinding/version.ts'
+import { Questions } from './Questions.tsx'
 import { Offers } from '../shootset/Offers.tsx'
 import { PickerTurn, SharedPictures } from '../shootsearch/Picker.tsx'
 import { pickerStudio, referenceStudio, socialStudio } from '../shootbinding/version.ts'
@@ -357,6 +359,7 @@ export function Results(props: ResultProps) {
       {researchStudio && props.running && <VisualReferences {...props} />}
       {childStudio && <SourceNotes {...props} />}
       {pickerStudio && <PickerTurn {...props} />}
+      {artStudio && <Questions {...props} />}
       {referenceStudio && <Offers {...props} />}
       {reviewStudio && <Direction {...props} />}
       {studioDemo && <Auditions {...props} />}

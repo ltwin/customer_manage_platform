@@ -17,7 +17,7 @@ type Props = {
   submit: (brief: Brief) => void
 }
 function scriptSize(r: IntentRow) {
-  return r.shot.framing || (r.size_hint && '建议' + r.size_hint)
+  return r.shot.framing || (r.size_hint && '建议' + r.size_hint.replace(/^建议\s*/, ''))
 }
 
 export function IntentBoard({
@@ -185,7 +185,15 @@ export function IntentBoard({
               <span>{numberLabel(i)}</span>
               <span>
                 <b>
-                  {[script ? r.label || '新节拍' : r.method || '选择制作方式', r.shot.framing, r.shot.aspect]
+                  {[
+                    script
+                      ? /^\d+$/.test(r.label)
+                        ? r.terms[0] || '新节拍'
+                        : r.label || '新节拍'
+                      : r.method || '选择制作方式',
+                    r.shot.framing,
+                    r.shot.aspect,
+                  ]
                     .filter(Boolean)
                     .join(' · ')}
                 </b>

@@ -64,7 +64,7 @@ func (d *demo) socialPicker(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": msg}})
 	}
 	fail := func(status int, msg string) { writeError(status, "social_picker", msg) }
-	platforms := (d.version == "v29" || d.version == "v30" || d.version == "v31") && r.Method == "GET" && r.URL.Path == "/api/v1/creative/"+d.version+"/social/platforms"
+	platforms := (d.version == "v29" || d.version == "v30" || usesIntent(d.version)) && r.Method == "GET" && r.URL.Path == "/api/v1/creative/"+d.version+"/social/platforms"
 	if !platforms && (r.Method != "POST" || r.Header.Get("Origin") != d.origin) {
 		fail(403, "请在当前工作台打开搜索")
 		return
@@ -98,7 +98,7 @@ func (d *demo) socialPicker(w http.ResponseWriter, r *http.Request) {
 	var result any
 	switch strings.TrimPrefix(r.URL.Path, "/api/v1/creative/"+d.version+"/social/") {
 	case "album":
-		if d.version != "v31" || len(req.Items) != 1 {
+		if !usesIntent(d.version) || len(req.Items) != 1 {
 			fail(400, "请从搜索结果选择一篇笔记")
 			return
 		}
@@ -221,3 +221,5 @@ func (d *demo) socialPicker(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewEncoder(w).Encode(result)
 }
+
+func usesIntent(version string) bool { return version == "v31" || version == "v32" }

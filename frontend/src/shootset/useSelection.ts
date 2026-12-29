@@ -61,5 +61,12 @@ export function useSelection(key: string, defaultValue: () => SetDraft) {
         fail('选片未同步，可能在另一窗口改过。已保留本机草稿，请重新打开核对。')
       })
   }
-  return { g, update, loading, error, conflict: !!error && conflict.current }
+  // A rebuild must win the selection revision before adding anything or
+  // spending on a new execution. A stale tab cannot create a second node.
+  async function checkpoint(next: SetDraft) {
+    update(next)
+    await queue.current
+    if (conflict.current || currentAccount() !== account) throw Error('分镜记录已变化，未重建。请刷新核对。')
+  }
+  return { g, update, checkpoint, loading, error, conflict: !!error && conflict.current }
 }

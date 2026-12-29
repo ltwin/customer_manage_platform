@@ -173,6 +173,9 @@ func proposalAcknowledgement(brief directionBrief) (string, string) {
 			used++
 		}
 	}
+	if artStudio {
+		return "只提醒摄影师在分镜脚本中看图或修改。已有图可直接使用，生成和试摆按需选择。不重复脚本。", fmt.Sprintf("已提交 %d 镜脚本。", len(brief.Shots))
+	}
 	if intentStudio {
 		return "只说一句，请摄影师展开单镜修改脚本或点「确认脚本，准备 MJ 初稿」。不要另列分镜，不要让人再选图。", fmt.Sprintf("已给出 %d 镜脚本，其中 %d 镜关联参考。", len(brief.Shots), used)
 	}

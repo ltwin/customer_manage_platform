@@ -150,6 +150,8 @@ func pickerAcknowledgement(messages []*schema.Message) bool {
 		return false
 	}
 	switch messageToolName(last, toolNameMap(messages)) {
+	case questionTool:
+		return questionOffered(last)
 	case choicesTool:
 		var q choiceSheet
 		return json.Unmarshal([]byte(last.Content), &q) == nil && (q.Kind == "production" || intentStudio) && q.valid()

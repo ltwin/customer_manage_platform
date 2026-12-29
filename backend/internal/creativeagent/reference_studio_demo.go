@@ -30,9 +30,15 @@ func enableReferenceTools() {
 	extensionDelegate = finishShotProposal
 	sheetDir = "var/v26/contact"
 	extensionTurnTools = func([]*schema.Message) []string {
+		if artStudio {
+			return []string{questionTool, choicesTool, directionTool, delegateTool, trialTool, searchImagesTool, previewWebTool, selectRefsTool}
+		}
 		return []string{choicesTool, directionTool, delegateTool, trialTool, searchImagesTool, previewWebTool, selectRefsTool}
 	}
 	extensionTools = append(extensionTools, agentToolDefinition{entry: ToolEntry{Key: choicesTool, Version: 1, DisplayName: "分行选择", EffectClass: "read_only"}, bind: func(*runtimeHandler) tool.InvokableTool { return &choiceTool{} }})
+	if artStudio {
+		extensionTools = append(extensionTools, agentToolDefinition{entry: ToolEntry{Key: questionTool, Version: 1, DisplayName: "请你选择", EffectClass: "read_only"}, bind: func(*runtimeHandler) tool.InvokableTool { return &askUser{} }})
+	}
 	beforeExtensionTool = referenceAdmission
 }
 
@@ -230,6 +236,11 @@ func approvedMethods(ctx context.Context, tx store.TxAccountScope, conversation 
 	return q, "", missing
 }
 func referenceAdmission(ctx context.Context, tx store.TxAccountScope, h *runtimeHandler, name, args string) error {
+	if artStudio {
+		if err := questionAdmission(ctx, tx, h, name); err != nil {
+			return err
+		}
+	}
 	if err := childAdmission(ctx, tx, h, name, args); err != nil {
 		return err
 	}

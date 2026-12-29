@@ -28,7 +28,7 @@ import {
   X,
 } from 'lucide-react'
 import { Crosshair } from 'lucide-react'
-import { bindingDemo } from '../shootbinding/version.ts'
+import { artStudio, bindingDemo } from '../shootbinding/version.ts'
 import { gripStats, dragJoint } from '../shootbinding/grip.ts'
 import { MathUtils, Vector3 } from 'three'
 import { aspectOf } from '../creative-scene/cameraOptics.ts'
@@ -347,7 +347,7 @@ export function View({
         <button
           className="pr-icon"
           title={shooting ? '全身入画 · 调整机位' : '全身入画 · 仅调整观察视角'}
-          aria-label="全身入画"
+          aria-label={artStudio ? (shooting ? '全身入画并调整机位' : '仅观察全身') : '全身入画'}
           onClick={() => navigate(reframe(rig, visible).lens)}
         >
           <Scan />

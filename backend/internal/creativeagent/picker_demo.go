@@ -22,11 +22,12 @@ const (
 	skipResearch  = "本次跳过视觉调研，使用现有资料继续规划"
 )
 
-var inspirationStudio, intentStudio bool
+var inspirationStudio, intentStudio, artStudio bool
 
 func EnableInspiration(fakeIP bool, version string) {
 	inspirationStudio = true
-	intentStudio = version == "v31"
+	artStudio = version == "v32"
+	intentStudio = version == "v31" || artStudio
 	extensionOmitRecall = func(h *runtimeHandler, messages []*schema.Message) bool {
 		return socialAfterChoice(h) && usedRecallWindow(messages)
 	}

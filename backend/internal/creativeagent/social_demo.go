@@ -108,6 +108,11 @@ func socialAdmission(ctx context.Context, tx store.TxAccountScope, h *runtimeHan
 // A successful production offer ends the turn. Retain the original run and
 // skill for the next message, but do not resend the entire project to sign off.
 func finishSocialTurn(ctx context.Context, h *runtimeHandler, m *schema.Message, name string) ([]llmgateway.Message, []string, error) {
+	if name == questionTool && questionOffered(m) {
+		return []llmgateway.Message{
+			{Role: llmgateway.RoleSystem, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: "问答卡已展示。仅用一句话提示可选择或自行填写。不要代答、重复问题或继续操作。"}}},
+			{Role: llmgateway.RoleUser, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: "等我回答。"}}}}, nil, nil
+	}
 	if name == choicesTool && m.Role == schema.Tool && m.Extra["creative_history_group"] == nil {
 		var q choiceSheet
 		if json.Unmarshal([]byte(m.Content), &q) == nil && (q.Kind == "production" || intentStudio) && q.valid() {

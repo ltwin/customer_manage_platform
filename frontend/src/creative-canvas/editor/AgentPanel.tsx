@@ -876,14 +876,18 @@ function AgentConversation({
   useEffect(() => {
     const request = extension?.request
     if (!request || !catalog || listRead === 'loading' || parked) return
-    const selected = catalog.skills.find((s) => s.slug === request.skill && s.origin === 'platform')
+    // Option cards return to the skill on the original message. A plain
+    // conversation stays plain, even when the demo suggests a default skill.
+    const selected = catalog.skills.find((s) =>
+      s.skill_id === request.skill || (s.slug === request.skill && s.origin === 'platform'))
+    const plain = request.skill === ''
     extension.consume()
     if (request.conversation && request.conversation !== conversation) {
       setError('对话已切换，图片已留在画布。请回原对话发送。')
       return
     }
-    if (!selected || waiting || archivedView || locked || active) {
-      setError(!selected ? '请检查演示技能是否可用' : '当前对话忙碌或只读，请稍后重新委托')
+    if ((!plain && !selected) || waiting || archivedView || locked || active) {
+      setError(!plain && !selected ? '请检查演示技能是否可用' : '当前对话忙碌或只读，请稍后重新委托')
       return
     }
     if (draft.trim()) {
@@ -891,7 +895,7 @@ function AgentConversation({
       return
     }
     target(undefined)
-    setSkill(selected.skill_version_id)
+    setSkill(selected?.skill_version_id ?? '')
     const refs: AgentMaterial[] = (request.images ?? []).flatMap(node =>
       node.content?.kind === 'image' && node.data.content_revision_id
         ? [{ id: node.data.content_revision_id, alias: 'mref_' + crypto.randomUUID(), kind: 'image' as const, title: node.metadata.title || '图片', content: node.content }]

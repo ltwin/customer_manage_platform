@@ -1,4 +1,4 @@
-import { intentStudio } from '../shootbinding/version.ts'
+import { artStudio, intentStudio } from '../shootbinding/version.ts'
 import { useContext, useState, useEffect, useMemo, useRef } from 'react'
 import {
   ArrowLeft,
@@ -336,7 +336,9 @@ export function Camera({ host, request, close, collect, render, preventReplace }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   })
-  const lit = base.view.m.variant_kind === 'light' || base.lamps.length > 0
+  // Reference scenes start with two viewing lights. Neither is an approved lighting study.
+  const lit =
+    base.view.m.variant_kind === 'light' || (base.lamps.length > 0 && (!artStudio || !request.references))
   function continueWith(action: 'adjust' | 'light') {
     if (!node || trial || changed || busy || host.agentState) return
     const m = base.view.m

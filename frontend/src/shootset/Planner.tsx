@@ -1,3 +1,4 @@
+import type { Canvas } from '../creative-canvas/editor/api.ts'
 import { Script } from './Script.tsx'
 import { intentStudio } from '../shootbinding/version.ts'
 import { Evidence } from './Evidence.tsx'
@@ -13,19 +14,42 @@ import { compositionLabel } from './optics.ts'
 import { Picker } from './Picker.tsx'
 import './set.css'
 
-export type PanelProps = { g: SetDraft; update: (g: SetDraft) => void; storage: string; locked?: boolean }
+export type PanelProps = {
+  canvas?: Canvas
+  checkpoint?: (next: SetDraft) => Promise<void>
+  g: SetDraft
+  update: (g: SetDraft) => void
+  storage: string
+  locked?: boolean
+}
+export type ReviewProps = PanelProps & {
+  close: () => void
+  pending?: boolean
+  notice: (row: SetDraft['rows'][number]) => React.ReactNode
+}
 export function Planner({
   value,
+  canvas,
   storage,
   locked,
   history,
+  sentAt,
 }: {
   value: DirectionBrief
+  canvas?: Canvas
   storage: string
   locked?: boolean
   history?: boolean
+  sentAt?: string
 }) {
-  const { g, update, loading, error: warning, conflict } = useSelection(storage, () => fromProposal(value))
+  const {
+    g,
+    update,
+    checkpoint,
+    loading,
+    error: warning,
+    conflict,
+  } = useSelection(storage, () => fromProposal(value))
   const scripted = intentStudio && !!value.source
   const [detail, open] = useState('')
   const [legacy, archive] = useState(false)
@@ -52,11 +76,14 @@ export function Planner({
   if (scripted && !detail && !(legacy && g.stage === 'pick'))
     return (
       <Script
+        canvas={canvas}
+        checkpoint={checkpoint}
         g={g}
         storage={storage}
         update={update}
         locked={locked}
         history={history}
+        sentAt={sentAt}
         edit={(id) => {
           open(id)
           edit(true)

@@ -24,17 +24,17 @@ func enableResearch(agent *creativeagent.Service, media *creativemedia.Service, 
 		return err
 	}
 	routes := socialsearch.Routes{}
-	if key := strings.TrimSpace(os.Getenv("SOCIAL_DATAX_API_KEY")); key != "" && (version == "v27" || version == "v28" || version == "v29" || version == "v30" || version == "v31") {
+	if key := strings.TrimSpace(os.Getenv("SOCIAL_DATAX_API_KEY")); key != "" && (version == "v27" || version == "v28" || version == "v29" || version == "v30" || usesIntent(version)) {
 		routes[socialsearch.XHS] = socialsearch.NewDataX(key)
 	}
-	if key := strings.TrimSpace(os.Getenv("SERPAPI_API_KEY")); key != "" && (version == "v29" || (version == "v30" || version == "v31") && os.Getenv("PINTEREST_PROVIDER") == "serpapi") {
+	if key := strings.TrimSpace(os.Getenv("SERPAPI_API_KEY")); key != "" && (version == "v29" || (version == "v30" || usesIntent(version)) && os.Getenv("PINTEREST_PROVIDER") == "serpapi") {
 		routes[socialsearch.Pinterest] = socialsearch.NewSerpPins(key)
 	}
-	if version == "v30" || version == "v31" {
+	if version == "v30" || usesIntent(version) {
 		provider := strings.TrimSpace(os.Getenv("PINTEREST_PROVIDER"))
 		key := strings.TrimSpace(os.Getenv("APIFY_API_KEY"))
-		if version == "v31" && key != "" && (provider == "" || provider == "imbuedata") {
-			routes[socialsearch.Pinterest] = socialsearch.NewImbueData(key, "var/v31/pages")
+		if usesIntent(version) && key != "" && (provider == "" || provider == "imbuedata") {
+			routes[socialsearch.Pinterest] = socialsearch.NewImbueData(key, "var/"+version+"/pages")
 		} else if (provider == "" || provider == "silentflow") && key != "" {
 			routes[socialsearch.Pinterest] = socialsearch.NewSilentflow(key, "var/"+version+"/pinterest")
 		}

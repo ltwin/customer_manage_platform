@@ -1,3 +1,4 @@
+import type { Gear } from '../shootpose/props.ts'
 import { validFocal } from './optics.ts'
 import type { DirectionBrief, ShotDirection } from '../shootstudio/direction.ts'
 export const methods = ['实拍', 'CG 半合成', 'CG 全合成']
@@ -15,6 +16,7 @@ export type Row = ShotDirection & {
   method: string
   revision: number
   pictures: Picture[]
+  handProp?: Pick<Gear, 'kind' | 'side' | 'size'>
   chosen?: string
   recommended?: string
   borrow?: string
@@ -28,6 +30,13 @@ export type Job = {
   execution?: string
   resume?: boolean
   submitted?: boolean
+  operation?: string
+  modelKey?: string
+  // A replacement may exist before it gets its own execution receipt.
+  replacementNode?: string
+  quote?: import('../shootgeneration/parameters.ts').Quote
+  parameters?: Record<string, unknown>
+  outcome?: 'ready' | 'failed' | 'partial' | 'cancelled' | 'unknown'
   error?: string
   done?: boolean
   label: string

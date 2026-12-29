@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { pathToFileURL } from 'node:url'
 export const entry = 'http://127.0.0.1:8811/v31.html'
-export async function seed(page, name = '近卫阿米娅 · 漫展场照') {
+export async function seed(page, name = '近卫阿米娅 · 漫展场照', version = 'v31') {
+  if (version !== 'v31' && version !== 'v32') throw Error('未支持的演示版本')
+  const entry = version === 'v32' ? 'http://127.0.0.1:8812/v32.html' : 'http://127.0.0.1:8811/v31.html'
   const asset = (file) =>
     readFileSync(new URL('../../docs/prototypes/creative-workspace/' + file, import.meta.url))
   const card = JSON.parse(asset('v18/fixtures/amiya.json')).card
@@ -12,7 +14,7 @@ export async function seed(page, name = '近卫阿米娅 · 漫展场照') {
   await page.locator('.bk-launch,.bk').first().waitFor()
   return page.evaluate(
     async ({ name, card, picture, entry }) => {
-      if (location.origin + location.pathname !== entry) throw Error('请核对 V31 演示端口')
+      if (location.origin + location.pathname !== entry) throw Error('请核对演示端口')
       const { projectList, create, publish, fetchCanvas } = await import('/src/shootexpo/data.ts')
       const { cardCommands } = await import('/src/shootstudio/characters.ts')
       const { currentAccount } = await import('/src/creative-canvas/editor/api.ts')

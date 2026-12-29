@@ -1,6 +1,7 @@
+import { artStudio } from '../shootbinding/version.ts'
 import { useThumbnails } from '../creative-canvas/editor/MediaView.tsx'
 import { DraftDialog } from './DraftDialog.tsx'
-import { useContext, useState, useRef, useEffect } from 'react'
+import { useContext, useState, useRef } from 'react'
 import { useGenerationCatalog } from '../creative-canvas/editor/generationCatalog.ts'
 import { RoomContext } from '../shootroom/host.ts'
 import { ModelOptions } from '../shootgeneration/ModelOptions.tsx'
@@ -8,135 +9,12 @@ import { priceText } from '../shootgeneration/parameters.ts'
 import { compositionLabel } from './optics.ts'
 import { draftNote } from './mjDraft.ts'
 import { numberLabel } from './choices.ts'
-import { importResults, prepare, runOrders, suggested, readJob, type Order } from './jobs.ts'
+import { prepare, suggested, type Order } from './jobs.ts'
 import type { PanelProps } from './Planner.tsx'
-import type { Job } from './group.ts'
 import '../shootgeneration/options.css'
 
 type Props = PanelProps & { storyboard?: boolean }
-export function Generation(p: Props) {
-  const { g, update, locked } = p
-  const room = useContext(RoomContext)
-  const [open, show] = useState(false)
-  const [dispatching, set] = useState(false)
-  const [error, fail] = useState('')
-  const [attempt, retry] = useState(0)
-  const jobs = g.jobs ?? []
-  const pending = jobs.some((j) => !j.done) // Only poll existing operations.
-  useEffect(() => {
-    if (dispatching || !pending || locked) return
-    let live = true
-    const timer = window.setTimeout(async () => {
-      const canvas = room.current?.host.canvas.id
-      if (!canvas) return
-      let next = g
-      const result = []
-      for (const job of g.jobs ?? []) {
-        if (job.done) {
-          result.push(job)
-          continue
-        }
-        try {
-          const r = await readJob(canvas, job, next)
-          result.push(r.job)
-          next = r.g
-        } catch (e) {
-          result.push({ ...job, error: (e as Error).message })
-        }
-        if (!live) return
-      }
-      if (live) {
-        if (next !== g) room.current?.host.refresh()
-        if (JSON.stringify(result) !== JSON.stringify(g.jobs) || next !== g) update({ ...next, jobs: result })
-        else retry((n) => n + 1)
-      }
-    }, 4000)
-    return () => {
-      live = false
-      clearTimeout(timer)
-    }
-  }, [g, room, locked, pending, dispatching, attempt, update])
-  const start = async (orders: Order[]) => {
-    let batch = jobs
-    const publish = (job: Job) => {
-      batch = batch.some((t) => t.node === job.node)
-        ? batch.map((t) => (t.node === job.node ? job : t))
-        : [...batch, job]
-      update({ ...g, jobs: batch })
-    }
-    set(true)
-    fail('')
-    try {
-      await runOrders(orders, publish)
-      show(false)
-      room.current?.host.refresh()
-    } catch (e) {
-      fail((e as Error).message)
-    } finally {
-      set(false)
-    }
-  }
-  return (
-    <>
-      {!!jobs.length && (
-        <details open={pending || jobs.some((j) => j.error)}>
-          <summary>
-            {pending ? '正在生成 · 可离开后再看' : '生成记录'}　{jobs.filter((j) => j.done).length}/
-            {jobs.length}
-          </summary>
-          {jobs.map((j) => (
-            <small key={j.node}>
-              {j.label} · {j.model} · {j.aspect} ·{' '}
-              {j.error || (j.done ? '已取回' : j.execution ? '已提交' : '核对回执')}
-              {j.estimate != null && ' · 预估 $' + j.estimate / 1e6}
-              {j.error && j.execution && (
-                <button
-                  disabled={locked}
-                  onClick={async () => {
-                    try {
-                      const r = await importResults(room.current!.host.canvas.id, j, g)
-                      update({ ...r.g, jobs: jobs.map((t) => (t.node === j.node ? r.job : t)) })
-                    } catch {
-                      fail('暂无可取回的结果，请检查原任务。没有重新提交。')
-                    }
-                  }}
-                >
-                  重新取图
-                </button>
-              )}
-            </small>
-          ))}
-          {pending && <button onClick={() => retry(attempt + 1)}>继续查询</button>}
-        </details>
-      )}
-      {error && <p role="alert">{error}</p>}
-      {open ? (
-        <ModelSheet {...p} busy={dispatching} cancel={() => show(false)} start={start} />
-      ) : (
-        <button
-          className={
-            (p.storyboard ? !g.rows.some((s) => s.pictures.length) : g.rows.some((s) => !s.pictures.length))
-              ? 'rs-primary'
-              : ''
-          }
-          disabled={pending || locked || dispatching}
-          onClick={() => show(true)}
-        >
-          {p.storyboard
-            ? pending
-              ? '正在生成初稿…'
-              : g.rows.some((s) => s.pictures.length)
-                ? '补做初稿'
-                : '确认脚本，准备 MJ 初稿'
-            : jobs.length
-              ? '另做一版'
-              : '生成参考图'}
-        </button>
-      )}
-    </>
-  )
-}
-function ModelSheet({
+export function ModelSheet({
   g,
   locked,
   start,
@@ -155,7 +33,9 @@ function ModelSheet({
       g.rows.findIndex((r) => !r.pictures.some((p) => p.revision === r.revision)),
     ),
   )
-  const inputs = storyboard ? (g.rows[index].pick_revisions ?? []) : []
+  const shotRefs = g.rows[index].pick_revisions ?? []
+  const pick = artStudio && g.rows[index].chosen
+  const inputs = storyboard ? [...new Set([...(pick ? [pick] : []), ...shotRefs])] : []
   const thumbnails = useThumbnails(
     inputs.map(
       (id) => room.current?.host.canvas.nodes.find((n) => n.data.content_revision_id === id)?.content,
@@ -170,7 +50,9 @@ function ModelSheet({
     ),
   )
   const [selected, choose] = useState(() =>
-    g.rows.map((s) => (storyboard ? !s.pictures.some((p) => p.revision === s.revision) : !s.pictures.length)),
+    g.rows.map((s) =>
+      storyboard ? !artStudio && !s.pictures.some((p) => p.revision === s.revision) : !s.pictures.length,
+    ),
   )
   const [orders, quote] = useState<Order[]>([])
   const [working, set] = useState(false)
@@ -206,7 +88,7 @@ function ModelSheet({
       <DraftDialog title="Midjourney V9 · 分镜初稿" close={cancel} busy={busy || working}>
         <div className="rs-draft-work">
           <nav aria-label="选择出图镜头">
-            <small>本次 {n} 镜 · 每镜 4 张</small>
+            <small>{artStudio ? '勾选要探索的镜头 · 每镜 4 个随机候选' : <>本次 {n} 镜 · 每镜 4 张</>}</small>
             {g.rows.map((r, i) => (
               <div key={r.id} data-current={i === index}>
                 <input
@@ -240,9 +122,17 @@ function ModelSheet({
               {inputs.some((id) => thumbnails[id]) && (
                 <div>
                   {inputs.map(
-                    (id, i) =>
+                    (id) =>
                       thumbnails[id] && (
-                        <img key={id} src={thumbnails[id]} alt={'参考图 ' + shot.pick_numbers?.[i]} />
+                        <img
+                          key={id}
+                          src={thumbnails[id]}
+                          alt={
+                            shot.pick_numbers?.[shotRefs.indexOf(id)]
+                              ? '参考图 ' + shot.pick_numbers[shotRefs.indexOf(id)]
+                              : '本镜选择'
+                          }
+                        />
                       ),
                   )}
                 </div>

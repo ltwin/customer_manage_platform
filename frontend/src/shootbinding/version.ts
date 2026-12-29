@@ -1,11 +1,24 @@
 import { demoPage } from '../shootdemo/entry.ts'
 
 const page = typeof location === 'undefined' ? undefined : demoPage(location.pathname)
-export const intentStudio = page === 'v31'
+export const artStudio = page === 'v32'
+export const intentStudio = artStudio || page === 'v31'
 export const batchStudio = intentStudio || page === 'v30'
 export const inspirationStudio = page === 'v29' || batchStudio
-export const inspirationKey = intentStudio ? 'inspiration31' : batchStudio ? 'inspiration30' : 'inspiration29'
-export const socialApi = intentStudio ? '/v31/social/' : batchStudio ? '/v30/social/' : '/v29/social/'
+export const inspirationKey = artStudio
+  ? 'inspiration32'
+  : intentStudio
+    ? 'inspiration31'
+    : batchStudio
+      ? 'inspiration30'
+      : 'inspiration29'
+export const socialApi = artStudio
+  ? '/v32/social/'
+  : intentStudio
+    ? '/v31/social/'
+    : batchStudio
+      ? '/v30/social/'
+      : '/v29/social/'
 export const pickerStudio = page === 'v28' || inspirationStudio
 export const socialStudio = page === 'v27' || pickerStudio
 export const referenceStudio = page === 'v26' || socialStudio

@@ -60,7 +60,7 @@ func checkStudioRender(ctx context.Context, tx store.TxAccountScope, in creative
 	if err := tx.QueryRow(ctx, "creative_nodes", "config", "canvas_id=$2 AND id=$3", in.CanvasID, in.NodeID).Scan(&config); err != nil {
 		return err
 	}
-	if version == "v22" || version == "v23" || version == "v24" || version == "v25" || version == "v26" || version == "v27" || version == "v28" || version == "v29" || version == "v30" || version == "v31" {
+	if version == "v22" || version == "v23" || version == "v24" || version == "v25" || version == "v26" || version == "v27" || version == "v28" || version == "v29" || version == "v30" || usesIntent(version) {
 		var cfg struct {
 			Sheet bool `json:"shoot_sheet"`
 		}

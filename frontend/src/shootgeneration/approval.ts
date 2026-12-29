@@ -58,6 +58,8 @@ export type Target = {
   model: Model
   prompt: Prompt
   quote: Quote
+  /** Execution verified as terminal by the storyboard retry path. */
+  retryOf?: string
   offer: Offer
   role?: RoleChoice
 }
@@ -172,12 +174,21 @@ export async function submitOnce(canvas: string, key: string, entry: Approval): 
 
 // Persist the intent before sending. A lost response can only replay that
 // exact operation. No automatic retry of a completed or rejected job.
-export async function approve(input: Target) {
+export async function approve(input: Target, onPrepared?: (operation: string) => void) {
   const key = approvalKey(input.canvas.id, input.node.id)
   const commit = async () => {
     const old = loadApproval(key)
     if (old && !old.execution) throw Error('先核对上一次生成回执。')
-    if (old && old.execution !== input.node.status.latest_execution_id)
+    // A later manual retry may also have failed. Only supersede the known
+    // failed receipt from this exact card. checkedDraft rechecks the latest ID.
+    const status = input.node.status
+    const priorFailure =
+      input.retryOf &&
+      old?.execution === input.retryOf &&
+      old.offer === input.offer.block &&
+      status.generation_state === 'failed' &&
+      status.error !== 'generation_unverified'
+    if (old && old.execution !== status.latest_execution_id && !priorFailure)
       throw Error('这份任务已有新执行，请核对画布。')
     const payload = await validateApproval(input)
     const entry: Approval = {
@@ -192,6 +203,8 @@ export async function approve(input: Target) {
     }
     if (key !== approvalKey(input.canvas.id, input.node.id)) throw Error('账号已切换。')
     remember(key, entry)
+    // On a reused node only this operation can supply the new receipt.
+    onPrepared?.(entry.operation.operation_id)
     return submitOnce(input.canvas.id, key, entry)
   }
   return navigator.locks

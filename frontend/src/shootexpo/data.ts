@@ -98,7 +98,7 @@ export async function fullText(n: CanvasNode) {
 }
 export function prepareAdd(
   c: Canvas,
-  entries: { type: string; title: string; text?: string; source?: string;upload?:string }[],
+  entries: { type: string; title: string; text?: string; source?: string; upload?: string; nodeID?: string }[],
   below: boolean | 'series' = false,
   origin?: {x:number;y:number;step:number},
 ) {
@@ -128,7 +128,7 @@ export function prepareAdd(
   const y = beside ? top : below ? bottom + 140 : 160
   const actions = entries.map((entry, i) => ({
     type: 'add_node',
-    node_id: 'cwnode_' + crypto.randomUUID(),
+    node_id: entry.nodeID ?? 'cwnode_' + crypto.randomUUID(),
     type_key: entry.type,
     title: entry.title.slice(0, 56),
     x: (origin?.x ?? left) + (i % 3) * (origin?.step ?? 440),

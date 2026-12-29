@@ -18,7 +18,8 @@ import {
   type ChoiceState,
   type Question,
 } from './choices.ts'
-import { intentStudio, inspirationStudio, pickerStudio } from '../shootbinding/version.ts'
+import { ReplyQuestions } from '../shootroom/Questions.tsx'
+import { artStudio, intentStudio, inspirationStudio, pickerStudio } from '../shootbinding/version.ts'
 import { projectCards } from '../shootstudio/characters.ts'
 import { sampleURL } from './replay.ts'
 
@@ -182,6 +183,28 @@ function Answer(p: ResultProps & { block: ResultProps['blocks'][number] }) {
         </span>
       </label>
     ))
+  // Older skills can still send a one-row choice. Keep the compact answer
+  // interaction while preserving historical receipts and specialized matrices.
+  if (artStudio && !production && data.rows.length === 1 && !saved(key + '.' + b.id + '.sent', false)) {
+    const row = data.rows[0]
+    return (
+      <ReplyQuestions
+        {...p}
+        readOnly={locked}
+        blockID={b.id}
+        questions={[
+          {
+            question: data.title.includes(row.label) ? data.title : data.title + ' · ' + row.label,
+            options: data.options.map((label, i) => ({
+              label,
+              description: data.examples?.[i],
+              recommended: label === row.suggest,
+            })),
+          },
+        ]}
+      />
+    )
+  }
   if (intentStudio && production)
     return (
       <IntentBoard
