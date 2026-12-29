@@ -5,6 +5,7 @@ import AssetsPage from '../creative-canvas/assets/AssetsPage.tsx'
 import { CreativeShellContext, type CreativeShell } from '../creative-canvas/home/creativeShell.ts'
 import { canvasPath, posePath, recent } from './bridge.ts'
 import { accessory, hasGuide, poseCard } from './builtin.ts'
+import { photoStudio } from '../shootbinding/version.ts'
 import { PosePreview } from './Preview.tsx'
 
 export function Catalog({ home }: { home: string }) {
@@ -24,7 +25,13 @@ export function Catalog({ home }: { home: string }) {
         const tool = kind === 'model' ? accessory(id) : undefined
         if (kind === 'model' && !tool) return null
         const apply = (side?: 'left' | 'right') =>
-          navigate(posePath(canvas) + '?asset=' + encodeURIComponent(id) + (side ? '&hand=' + side : ''))
+          navigate(
+            (photoStudio && kind === 'pose'
+              ? canvasPath(canvas) + '?poseAsset='
+              : posePath(canvas) + '?asset=') +
+              encodeURIComponent(id) +
+              (side ? '&hand=' + side : ''),
+          )
         return tool?.type === 'hand' ? (
           <>
             <button className="btn" type="button" onClick={() => apply('left')}>
@@ -46,7 +53,13 @@ export function Catalog({ home }: { home: string }) {
           <button
             className="btn btn-primary"
             type="button"
-            onClick={() => navigate(posePath(canvas) + '?asset=' + encodeURIComponent(a.id))}
+            onClick={() =>
+              navigate(
+                (photoStudio && a.kind === 'pose'
+                  ? canvasPath(canvas) + '?poseAsset='
+                  : posePath(canvas) + '?asset=') + encodeURIComponent(a.id),
+              )
+            }
           >
             <PersonStanding size={15} />
             分镜预演

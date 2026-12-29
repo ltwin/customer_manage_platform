@@ -1,0 +1,226 @@
+import { useAssets } from './audition.ts'
+import { Choice } from '../shootpose/Choice.tsx'
+import {
+  Camera,
+  Images,
+  Lightbulb,
+  PersonStanding,
+  Swords,
+  RotateCcw,
+  Save,
+  FlipHorizontal2,
+  Box,
+} from 'lucide-react'
+import { Joints, Optics } from '../shootpose/Inspector.tsx'
+import { tryPose, whole } from '../shootpose/frame.ts'
+import { syncGrip } from '../shootbinding/grip.ts'
+import { useStudio, type Section } from './session.ts'
+import { Lights, Locator } from './Lights.tsx'
+import { CameraTools, PropsPanel } from './Tools.tsx'
+import { actorType } from './scene.ts'
+import { lockedIn, shownIn } from '../creative-scene/objects/shadowBudget.ts'
+
+const tabs = [
+  ['pose', '摆姿', PersonStanding],
+  ['gear', '道具', Swords],
+  ['camera', '机位', Camera],
+  ['light', '布光', Lightbulb],
+] as const
+export function Inspector({
+  lock,
+  pin,
+  save,
+}: {
+  lock: boolean
+  pin: (v: boolean) => void
+  save: () => void
+}) {
+  const {
+    tab,
+    open,
+    current,
+    b,
+    edit,
+    set,
+    view,
+    focus,
+    showPoses,
+    showPeople,
+    scene,
+    select,
+    toggle,
+    ready,
+  } = useStudio()
+  const { take, rig, change } = view
+  const { showing } = useAssets()
+  const primary = focus.id === b.actor.id
+  const shown = shownIn(scene.objects),
+    disabled = lockedIn(scene.objects)
+  const actors = scene.objects.filter((o) => actorType(o) && shown(o.id))
+  const tools = {
+    rig: b.rig,
+    take: edit.take,
+    change: (t: typeof take, k?: string | symbol) => set({ ...edit, take: t }, k),
+  }
+  return (
+    <aside className="pr-inspector ph-tools" aria-label="物件属性" inert={showing}>
+      <div className="pr-dials" aria-label="调整对象">
+        {tabs.map(([id, t, Icon]) => (
+          <button
+            key={id}
+            aria-pressed={tab === id || (id === 'gear' && tab === 'prop')}
+            onClick={() => open(id as Section)}
+          >
+            <Icon />
+            {t}
+          </button>
+        ))}
+      </div>
+      <div className="pr-scroll" key={tab + (tab === 'prop' || tab === 'light' ? (current?.id ?? '') : '')}>
+        {!actors.length && (tab === 'pose' || tab === 'gear') && (
+          <section className="ph-no-person">
+            <strong>场景中还没有人物</strong>
+            <p>从底部「人物」拖入素体，即可摆姿或添加手持道具。</p>
+            <button className="ph-action" onClick={showPeople}>
+              选择人物
+            </button>
+          </section>
+        )}
+        {tab === 'pose' && !!actors.length && (
+          <>
+            <section className="ph-who">
+              <div className="ph-line">
+                <div className="ph-icon-tile">
+                  <PersonStanding />
+                </div>
+                {actors.length > 1 ? (
+                  <Choice
+                    name="目标人物"
+                    value={focus.id}
+                    change={select}
+                    options={actors.map((o, i) => ({
+                      value: o.id,
+                      label: i + 1 + ' · ' + o.name,
+                      disabled: disabled(o.id),
+                    }))}
+                  />
+                ) : (
+                  <strong title={focus.name}>{focus.name}</strong>
+                )}
+                <span className="ph-fill" />
+                <button aria-label="另存姿态" title="另存姿态" onClick={save} disabled={!ready}>
+                  <Save />
+                </button>
+              </div>
+              <div className="ph-more">
+                <button className="ph-action" disabled={!ready} onClick={showPoses}>
+                  <Images />
+                  姿态库
+                </button>
+                <button onClick={() => change({ ...take, pose: {}, gear: [], seat: undefined })}>
+                  T-POSE
+                </button>
+              </div>
+              <div className="ph-more">
+                <button
+                  disabled={!ready}
+                  onClick={() =>
+                    change(
+                      syncGrip(
+                        rig,
+                        tryPose(
+                          rig,
+                          take,
+                          { title: '镜像', description: '', asset: rig.asset(take.pose), guide: take },
+                          { ...whole, mirror: true, framing: false },
+                        ),
+                      ),
+                    )
+                  }
+                >
+                  <FlipHorizontal2 />
+                  左右镜像
+                </button>
+                <button
+                  disabled={!ready}
+                  onClick={() =>
+                    change(
+                      primary
+                        ? { ...b.initial.take, lens: take.lens }
+                        : { ...take, pose: b.base.state.objects.find((o) => o.id === focus.id)?.pose ?? {} },
+                    )
+                  }
+                >
+                  <RotateCcw />
+                  还原姿态
+                </button>
+              </div>
+            </section>
+            {ready ? (
+              <>
+                <Locator object={focus} />
+                <Joints {...view} toggle={toggle} />
+              </>
+            ) : (
+              <p>正在准备人物…</p>
+            )}
+          </>
+        )}
+        {tab === 'gear' && !!actors.length && !ready && <p>正在读取人物骨架…</p>}
+        {tab === 'gear' && ready && (
+          <>
+            {actors.length > 1 && (
+              <section className="ph-line">
+                <label>道具持有人</label>
+                <Choice
+                  name="切换道具持有人"
+                  value={focus.id}
+                  change={(v) => {
+                    select(v)
+                    open('gear')
+                  }}
+                  options={actors.map((o, i) => ({
+                    value: o.id,
+                    label: i + 1 + ' · ' + o.name,
+                    disabled: disabled(o.id),
+                  }))}
+                />
+              </section>
+            )}
+            <PropsPanel key={focus.id} {...view} toggle={toggle} />
+          </>
+        )}
+        {tab === 'prop' && current && (
+          <>
+            <section className="ph-who">
+              <div className="ph-line">
+                <div className="ph-icon-tile">
+                  <Box />
+                </div>
+                <strong>{current.name}</strong>
+              </div>
+            </section>
+            <Locator object={current} />
+            <section>
+              <button className="pr-full" onClick={() => open('gear')}>
+                <Swords />
+                管理人物手持道具
+              </button>
+            </section>
+          </>
+        )}
+        {tab === 'camera' && (
+          <>
+            <CameraTools
+              {...{ edit, set, lock, pin }}
+              rig={b.rig}
+              scale={b.base.view.world(b.actor.id).getMaxScaleOnAxis()}
+            />
+            <Optics {...tools} lock={lock} />
+          </>
+        )}
+        {tab === 'light' && <Lights />}
+      </div>
+    </aside>
+  )
+}

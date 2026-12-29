@@ -26,6 +26,8 @@ export type ResultProps = {
   request?: import('../../api/schema').components['schemas']['CreativeAgentMessageBlock'][]
 }
 type Extension = {
+  Photography?: ComponentType<import('../../creative-scene/SceneEditor.tsx').PhotographyProps>
+  openPose?: () => void
   searchSocial?: () => void
   inspiration?: boolean
   openProjects?:()=>void

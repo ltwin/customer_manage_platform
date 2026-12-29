@@ -1,3 +1,4 @@
+import { Choice } from './Choice.tsx'
 import { useEffect, useRef, useState, useMemo } from 'react'
 import {
   Bookmark,
@@ -75,6 +76,8 @@ const initialFilter = (frames = false): LibraryQuery => ({
 })
 export function Library({
   active,
+  dragCard,
+  endDrag,
   builtin,
   showBuiltin,
   hidden,
@@ -89,6 +92,8 @@ export function Library({
   busy,
 }: {
   active?: string
+  dragCard?: (event: React.DragEvent, card: Card) => void
+  endDrag?: () => void
   hidden: boolean
   builtin: boolean
   showBuiltin: (b: boolean) => void
@@ -141,6 +146,7 @@ export function Library({
   const waitForHover = (asset: Card, el: HTMLElement) => {
     dismiss()
     if (
+      dragCard ||
       asset.unavailable ||
       busy ||
       window.innerWidth < 960 ||
@@ -228,33 +234,24 @@ export function Library({
         </div>
         <div className="pr-row pr-controls">
           <label>
-            <select
-              aria-label="资产分组"
+            <Choice
+              name="资产分组"
               value={q.group}
-              onChange={(e) => {
+              change={(group) => {
                 if (showImages) autoFolder(false)
-                set({ ...q, group: e.target.value })
+                set({ ...q, group })
               }}
-            >
-              <option value="">{internal ? '全部品类' : '全部分组'}</option>
-              {internal
-                ? builtinPoseCategories.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.label}
-                    </option>
-                  ))
-                : groupTree(catalog?.groups ?? []).flatMap((g) => [
-                    <option key={g.group.id} value={g.group.id}>
-                      {g.group.name}
-                    </option>,
-                    ...g.children.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        　{c.name}
-                      </option>
-                    )),
-                  ])}
-            </select>
-            <ChevronDown />
+              options={[
+                { value: '', label: internal ? '全部品类' : '全部分组' },
+                ...(internal
+                  ? builtinPoseCategories.map((g) => ({ value: g.id, label: g.label }))
+                  : groupTree(catalog?.groups ?? []).flatMap((g) => [
+                      { value: g.group.id, label: g.group.name },
+                      ...g.children.map((c) => ({ value: c.id, label: '　' + c.name })),
+                    ])),
+              ]}
+            />
+            {!dragCard && <ChevronDown />}
           </label>
           <button aria-pressed={filter || !!q.tags.length} onClick={() => filters(!filter)}>
             <Tags />
@@ -348,16 +345,21 @@ export function Library({
           {narrowed ? (
             <button onClick={clear}>清除条件</button>
           ) : (
-            <select
-              aria-label="资产排序"
+            <Choice
+              name="资产排序"
               value={q.sort}
-              onChange={(e) => set({ ...q, sort: e.target.value as LibraryQuery['sort'] })}
-            >
-              <option value="recent">{internal ? '目录顺序' : '最近添加'}</option>
-              <option value="name">名称</option>
-              {!internal && <option value="oldest">最早添加</option>}
-              {!internal && <option value="rating">评分</option>}
-            </select>
+              change={(v) => set({ ...q, sort: v as LibraryQuery['sort'] })}
+              options={[
+                { value: 'recent', label: internal ? '目录顺序' : '最近添加' },
+                { value: 'name', label: '名称' },
+                ...(!internal
+                  ? [
+                      { value: 'oldest', label: '最早添加' },
+                      { value: 'rating', label: '评分' },
+                    ]
+                  : []),
+              ]}
+            />
           )}
         </div>
       </div>
@@ -410,6 +412,13 @@ export function Library({
           {items?.map((a) => (
             <article key={a.id} className={'pr-tile' + (a.id === active ? ' current' : '')}>
               <button
+                draggable={!!dragCard}
+                onDragStart={(e) => {
+                  dismiss()
+                  dragCard?.(e, a)
+                }}
+                onDragEnd={endDrag}
+                title={dragCard ? a.title + ' · 单击预览，拖到人物套用' : undefined}
                 onMouseEnter={(e) => waitForHover(a, e.currentTarget)}
                 onMouseLeave={dismiss}
                 onFocus={(e) => {

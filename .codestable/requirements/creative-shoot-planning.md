@@ -10,6 +10,12 @@ tags: [shoot-planning, creative-workflow, cosplay, collaboration, run-mode]
 
 # 创意空间与旧策划兼容
 
+## 摄影师模式（V33 原型）
+
+摄影师在同一 3D 场景切换建模与摄影工作区，独立观察、摆姿与试灯，按镜头保存和复现。画布的姿态架提供不创建节点的本地试摆入口，确认时可新建场景或追加到已有场景。共享场地，保护已拍镜头。摄影师工作区以同一个三维场景为主，支持直接摆放人物、器材和道具。单击资产试看，拖放或确认后应用到当前草稿。动作与摄影机预设分开使用，修改沿原生分镜写回。助手按需接收选定分镜，付费生成由摄影师单独决定。
+
+[原型需求与评审依据](../../.lti/features/2026-12-23-shoot-planning-collaboration/discovery/v33-requirements.md) · [阶段清单与验收证据](../../.lti/features/2026-12-23-shoot-planning-collaboration/discovery/v33-tasks.md)。本条记录工作树中的原型范围，正式产品发布状态仍以 roadmap 为准。
+
 ## 媒体生成多供应商路由（2026-10-15）
 
 owner 批准接入 RunningHub，并补齐同一逻辑模型的有序多部署路由，替代旧生图设计中“等第二家供应商出现再做多供应商”的暂缓范围。

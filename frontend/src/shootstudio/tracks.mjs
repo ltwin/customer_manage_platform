@@ -49,7 +49,7 @@ function relationAt(object, frame) {
 
 // Each sample holds the complete value of the source frame BEFORE bindings.
 // A bone-driven prop must never receive the already resolved hand offset twice.
-export function writeTakes(target, samples, markers, fixed, environment) {
+export function writeTakes(target, samples, markers, fixed, environment, protect = false) {
   const additionsByID = new Map(fixed.map((o) => [o.id, o]))
   const existing = new Map(target.objects.map((o) => [o.id, o]))
   const animate = new Set()
@@ -59,7 +59,7 @@ export function writeTakes(target, samples, markers, fixed, environment) {
       if (s.frame !== null) animate.add(id)
     }
   const cuts = samples.filter((s) => s.frame !== null)
-  const through = target.timeline?.markers?.length ? lastUsed(target) : -1
+  const through = protect || target.timeline?.markers?.length ? lastUsed(target) : -1
   const updates = []
   for (const id of animate) {
     const prev = existing.get(id)

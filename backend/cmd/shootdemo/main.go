@@ -81,6 +81,8 @@ func (d *demo) selectVersion() error {
 		d.version, d.origin, d.api = "v10", "http://127.0.0.1:8790", "127.0.0.1:18790"
 	case "v11":
 		d.version, d.origin, d.api = "v11", "http://127.0.0.1:8791", "127.0.0.1:18791"
+	case "v33":
+		d.version, d.origin, d.api = "v33", "http://127.0.0.1:8813", "127.0.0.1:18813"
 	case "v32":
 		d.version, d.origin, d.api = "v32", "http://127.0.0.1:8812", "127.0.0.1:18812"
 	case "v31":
@@ -129,7 +131,7 @@ func (d *demo) selectVersion() error {
 	}
 	d.director = true
 	switch d.version {
-	case "v29", "v30", "v31", "v32":
+	case "v29", "v30", "v31", "v32", "v33":
 		creativeagent.EnableInspiration(d.cfg.CreativeWebImageAllowFakeIP, d.version)
 	case "v28":
 		creativeagent.EnablePickerStudio(d.cfg.CreativeWebImageAllowFakeIP)

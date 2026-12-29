@@ -26,7 +26,7 @@ var inspirationStudio, intentStudio, artStudio bool
 
 func EnableInspiration(fakeIP bool, version string) {
 	inspirationStudio = true
-	artStudio = version == "v32"
+	artStudio = version == "v32" || version == "v33"
 	intentStudio = version == "v31" || artStudio
 	extensionOmitRecall = func(h *runtimeHandler, messages []*schema.Message) bool {
 		return socialAfterChoice(h) && usedRecallWindow(messages)

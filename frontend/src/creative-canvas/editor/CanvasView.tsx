@@ -1,4 +1,4 @@
-import { Search as SocialSearchIcon } from 'lucide-react'
+import { Search as SocialSearchIcon, PersonStanding as PoseIcon } from 'lucide-react'
 import { useDocumentExtension } from './documentExtension.ts'
 import {
   memo,
@@ -983,7 +983,7 @@ export default function CanvasView({
         !(target instanceof HTMLElement) ||
         target.isContentEditable ||
         target.closest(
-          'input,textarea,select,[role="textbox"],[role="dialog"],[aria-modal="true"]',
+          'input,textarea,select,dialog[open],[role="textbox"],[role="dialog"],[aria-modal="true"]',
         )
       )
         return
@@ -2908,6 +2908,7 @@ export default function CanvasView({
         />
       )}
       <div className="cc-canvas-controls" role="toolbar" aria-label="画布视图">
+        {extension?.openPose && <button type="button" title="姿态架 · 摄影师模式" aria-label="姿态架" onClick={extension.openPose}><PoseIcon size={18}/></button>}
         {extension?.inspiration && extension.searchSocial && (
           <>
             <button type="button" title="灵感搜索" aria-label="灵感搜索" onClick={extension.searchSocial}>

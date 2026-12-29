@@ -13,7 +13,8 @@ import { syncGrip, gripStats, sockets } from '../src/shootbinding/grip.ts'
 import { contactMiss } from '../src/creative-scene/rig/attachments.ts'
 import { localMatrix } from '../src/creative-scene/state/world.ts'
 
-export const studioSizes = { studio_small: [4, 4, 4], studio_medium: [6, 5, 4], studio_large: [8, 6, 5] }
+import { studioSizes, cyclorama } from '../src/shootphoto/sets.mjs'
+export { studioSizes }
 const requireValue = (v, why) => {
   if (!v) throw Error(why)
 }
@@ -48,21 +49,8 @@ export function buildStage(add, design, report) {
       rot,
     )
   if (cyc) {
-    const [w, d, h] = cyc
-    const z = -d / 2,
-      r = 0.42
-    box('背景墙', [0, r, z - 0.025], w, h - r, 0.05)
-    // Tangent strips describe the curved wall/floor transition. Object
-    // origins are at the bottom of each editable strip.
-    for (let i = 0; i < 12; i++) {
-      const a = (i * Math.PI) / 24,
-        b = a + Math.PI / 24
-      const y = r * (1 - Math.cos(a)),
-        depth = z + r * (1 - Math.sin(a))
-      const rot = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), (a + b) / 2 - Math.PI / 2)
-      box('弧面 ' + (i + 1), [0, y, depth], w, 2 * r * Math.sin((b - a) / 2) + 0.001, 0.019, rot.toArray())
-    }
-    for (const x of [-1, 1]) box((x < 0 ? '左' : '右') + '侧墙', [x * (w / 2 + 0.025), 0, 0], 0.05, h, d)
+    cyclorama(box,cyc)
+    const [w,d,h]=cyc
     report.studio_m = cyc
     const [x, y, depth] = xyz(design.camera?.at)
     if (Math.abs(x) > w / 2 || y < 0 || y > h || Math.abs(depth) > d / 2)

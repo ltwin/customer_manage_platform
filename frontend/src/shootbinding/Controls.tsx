@@ -1,3 +1,4 @@
+import { Choice } from '../shootpose/Choice.tsx'
 import { names, labelBone, printDistance } from './captions.ts'
 import { useState, type ReactNode } from 'react'
 import {
@@ -143,7 +144,7 @@ export function Nudge({
 type Props = Edit & {
   side?: HandSide
   pickSide: (s: HandSide) => void
-  models: () => void
+  models?: () => void
   setHandle: (h: Handle) => void
   toggle: () => void
   editJoints: boolean
@@ -200,10 +201,12 @@ export function Controls({
       <section>
         <div className="gr-head">
           <h3>道具绑定</h3>
-          <button className="gr-text" onClick={models}>
-            内置模型
-            <ArrowUpRight />
-          </button>
+          {models && (
+            <button className="gr-text" onClick={models}>
+              内置模型
+              <ArrowUpRight />
+            </button>
+          )}
         </div>
         <div className="gr-handbar">
           {(['left', 'right'] as const).map((s) => {
@@ -555,15 +558,17 @@ export function Controls({
             </button>
             {shown && (
               <>
-                <select aria-label="目标骨骼" value={bone} onChange={(e) => target(e.target.value)}>
-                  {humanBones
+                <Choice
+                  name="目标骨骼"
+                  value={bone}
+                  change={target}
+                  options={humanBones
                     .filter((b) => rig.rig.mapping[b])
-                    .map((b) => (
-                      <option key={b} value={b}>
-                        {labelBone(b)}
-                      </option>
-                    ))}
-                </select>
+                    .map((value) => ({
+                      value,
+                      label: labelBone(value),
+                    }))}
+                />
                 <div className="gr-actions">
                   {[false, true].map((snap) => (
                     <button

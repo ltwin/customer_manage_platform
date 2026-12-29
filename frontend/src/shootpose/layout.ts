@@ -215,6 +215,9 @@ export function placement(d: SceneDocument, name: string, layout: Layout) {
     ...m,
     id: newMarkerID(),
     camera_object_id: ids.get(m.camera_object_id)!,
+    ...(m.cast_refs?.length && {
+      cast_refs: m.cast_refs.map((ref) => ({ ...ref, actor_id: ids.get(ref.actor_id)! })),
+    }),
   })) ?? [marker]
   operations.push(
     { op: 'set_timeline', timeline: { ...d.scene.timeline, markers } },

@@ -1,8 +1,11 @@
+import {PhotoReturn,type ReturnShot} from '../shootphoto/handoff.ts'
+import { Photography,Standalone } from '../shootphoto/Photography.tsx'
 import { openCurrent } from '../shootcamera/session.ts'
 import { Camera as PhotoCamera, type CameraRequest } from '../shootcamera/Camera.tsx'
 import { Picker } from '../shootsearch/Picker.tsx'
 import {
   photographer,
+  photoStudio,
   referenceStudio,
   reviewStudio,
   artStudio,
@@ -433,6 +436,11 @@ function Panel(host: DocumentHost) {
       setCameraError('请先保存或退出当前预演')
       return
     }
+    if (photoStudio) {
+      view()
+      host.open(node, marker || 'photo')
+      return
+    }
     const seq = ++inspectSeq.current
     void openCurrent(node.data.document_id, marker)
       .then((source) => {
@@ -456,6 +464,10 @@ function Panel(host: DocumentHost) {
           if (holdCamera.current) {
             setCameraError('请先保存或退出当前预演')
             return
+          }
+          if(photoStudio && !request.source.trial){
+            const node=host.canvas.nodes.find(o=>o.data.document_id===request.source.doc.id)
+            if(node){inspectScene(node,request.source.marker);return}
           }
           inspectSeq.current++
           setCameraError('')
@@ -634,8 +646,38 @@ function Panel(host: DocumentHost) {
     open(f.node, f.marker.id)
   }
   const plan = selected(plans) ?? plans[0]
+  const {value:handoff,send:consumeShot,launchAsset}=useContext(PhotoReturn)
+  useEffect(()=>{
+    if(!handoff||active)return
+    const {doc,marker,action}=handoff
+    const node=c.nodes.find(o=>o.data.document_id===doc.id)
+    if(!node)return
+    consumeShot()
+    const shot={doc,marker,node}
+    if(action==='collect'){adopt(shot);return}
+    if(action==='assist'){
+      const camera=doc.scene.objects.find(o=>o.id===marker.camera_object_id)
+      setAgent(true)
+      ask('以「'+marker.name+'」第 '+marker.frame+' 帧（第 '+doc.revision+' 版）为准，保留动作、武器与机位。请和我讨论这镜的试灯方案。',undefined,skillFor.light,{
+        documentID:doc.id,title:doc.title,objectIDs:camera?[camera.id]:[],names:camera?[camera.name]:[]
+      },false)
+      return
+    }
+    filterBy('all')
+    setTarget(frameKey(shot))
+    chooseView(prev=>({...prev,[viewKey(shot)]:'lit'}))
+    lockRender(viewKey(shot))
+    linkScript('')
+    view('render')
+    // Only consume the explicit return once; revisions are checked again on write.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[handoff,active,c.nodes])
   const directReview = useRef('')
-  const { search } = useLocation()
+  const { search,key:visitKey } = useLocation()
+  const assetID = new URLSearchParams(search).get('poseAsset')
+  useEffect(()=>{
+    if (photoStudio && assetID && !active) launchAsset?.(assetID, visitKey, host)
+  },[assetID,visitKey,launchAsset,host,active])
   const openedCamera = useRef('')
   useEffect(() => {
     if (!photographer || active || openedCamera.current === search) return
@@ -644,11 +686,22 @@ function Panel(host: DocumentHost) {
     if (!doc) return
     const node = c.nodes.find((n) => n.metadata.type_key === 'core.scene' && n.data.document_id === doc)
     if (!node) return
+    if (photoStudio) {
+      // The workspace clears the previous canvas's document on mount. Consume
+      // the deep link once after that reset, including on a cold page load.
+      const link = c.id + visitKey + search
+      if (openedPhotoLink === link) return
+      const token = requestAnimationFrame(() => {
+        openedPhotoLink = link
+        inspectScene(node, params.get('marker') || undefined)
+      })
+      return () => cancelAnimationFrame(token)
+    }
     openedCamera.current = search
     inspectScene(node, params.get('marker') || undefined)
     // One explicit navigation. Subsequent camera changes belong to the photographer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, active, c.nodes])
+  }, [search, active, c.nodes,visitKey])
   useEffect(() => {
     if (!roomDemo || active) return
     const link = c.id + search
@@ -1644,10 +1697,15 @@ function Ideas({
     </>
   )
 }
+let openedPhotoLink = ""
 export function Studio({ children, tools }: { children: ReactNode; tools?: StudioTools }) {
   const room = useRef<Room | null>(null)
+  const [shotReturn,sendShot]=useState<ReturnShot>()
+  const [pose,openPose]=useState<DocumentHost>()
   const [manual, search] = useState<string>()
-  const params = new URLSearchParams(useLocation().search)
+  const params=new URLSearchParams(useLocation().search)
+  const launched=useRef('')
+  const [seedAsset,seedPose]=useState<string>()
   const preferredConversation =
     roomDemo && params.has('review') ? (params.get('conversation') ?? undefined) : undefined
   const [request, set] = useState<{
@@ -1661,12 +1719,14 @@ export function Studio({ children, tools }: { children: ReactNode; tools?: Studi
   return (
     <DocumentExtension.Provider
       value={{
+        openPose: photoStudio ? ()=>{seedPose(undefined);openPose(room.current?.host)} : undefined,
+        Photography: photoStudio ? Photography : undefined,
         Card: CanvasCard,
         inspiration: inspirationStudio,
         searchSocial: pickerStudio ? () => search(room.current?.host.canvas.id) : undefined,
         collectImage: photographer ? (node) => room.current?.collectImage?.(node) : undefined,
         openProjects: photographer ? () => room.current?.projects?.() : undefined,
-        inspectScene: photographer ? (node) => room.current?.inspect?.(node) : undefined,
+        inspectScene: photographer && !photoStudio ? (node) => room.current?.inspect?.(node) : undefined,
         editOnCanvas: studioDemo
           ? (node) => room.current?.study({ ...emptyStudy(), cardNode: node.id })
           : undefined,
@@ -1738,7 +1798,15 @@ export function Studio({ children, tools }: { children: ReactNode; tools?: Studi
         ) => set({ text, skill, images, scene, submit, conversation })}
       >
         <RoomContext.Provider value={room}>
+          <PhotoReturn.Provider value={{value:shotReturn,send:sendShot,launchAsset:(asset,key,host)=>{
+            if(launched.current===key)return
+            launched.current=key
+            seedPose(asset)
+            openPose(host)
+          }}}>
           <ReviewBridge><Tools.Provider value={tools ?? null}>{children}</Tools.Provider></ReviewBridge>
+          </PhotoReturn.Provider>
+          {pose&&<Standalone host={pose} asset={seedAsset} close={()=>openPose(undefined)}/>}
           {manual && <Picker key={manual} canvas={manual} close={() => search(undefined)} />}
         </RoomContext.Provider>
       </Ask.Provider>

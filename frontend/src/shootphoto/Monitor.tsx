@@ -1,0 +1,187 @@
+import { shownIn } from '../creative-scene/objects/shadowBudget.ts'
+import { CameraStrip, Histogram } from './Metering.tsx'
+import { StudioContext } from './session.ts'
+import { useState, useEffect, useRef, useContext } from 'react'
+import { Grid3X3, Contrast, ArrowLeftRight, ChartNoAxesColumn, Camera } from 'lucide-react'
+import type { SceneDocument } from '../creative-scene/api.ts'
+import { drawing } from '../shootdemo/draw.ts'
+import { lightStatus } from '../shootstudio/light.ts'
+
+// Only one outstanding GI render per monitor. After a drag, schedule the last
+// value. An earlier frame stays visible and labelled until its replacement arrives.
+export type LastImage = { doc: SceneDocument; url: string; status: ReturnType<typeof lightStatus> }
+export function Monitor({
+  doc,
+  swap,
+  hold,
+  main,
+}: {
+  doc: SceneDocument
+  main?: boolean
+  swap?: () => void
+  hold?: React.RefObject<LastImage | undefined>
+}) {
+  const station = useContext(StudioContext)
+  const memory = main ? station?.memory : undefined
+  const [hist, histogram] = useState(memory?.histogram ?? false)
+  const lens = doc.scene.objects.find((o) => o.id === doc.scene.timeline.markers[0].camera_object_id)?.camera
+  const [grid, lines] = useState(memory?.composition ?? false),
+    [grey, mono] = useState(false)
+  useEffect(() => {
+    if (memory) {
+      memory.histogram = hist
+      memory.composition = grid
+    }
+  }, [memory, hist, grid])
+  const [result, set] = useState<LastImage>()
+  const [error, fail] = useState(''),
+    [attempt, retry] = useState(0)
+  const pending = useRef(Promise.resolve())
+  useEffect(() => {
+    let live = true
+    const timer = setTimeout(() => {
+      pending.current = pending.current.then(async () => {
+        if (!live) return
+        fail('')
+        try {
+          const r = await drawing(
+            doc,
+            doc.scene.timeline.markers[0].id,
+            'lit',
+            crypto.randomUUID(),
+            !!lens?.depth_of_field,
+            () => live,
+          )
+          if (live) set({ doc, url: URL.createObjectURL(r.image), status: lightStatus(r.renderCapability) })
+        } catch (e) {
+          if (live) fail((e as Error).message)
+        }
+      })
+    }, 180)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [doc, attempt, lens?.depth_of_field])
+  useEffect(() => {
+    if (hold) {
+      if (result) {
+        if (hold.current && hold.current !== result) URL.revokeObjectURL(hold.current.url)
+        hold.current = result
+      } else if (hold.current) set(hold.current)
+    } else
+      return () => {
+        if (result) URL.revokeObjectURL(result.url)
+      }
+  }, [result, hold])
+  const marker = doc.scene.timeline.markers[0]
+  const index = main ? (station?.b.doc.scene.timeline.markers.findIndex((m) => m.id === marker.id) ?? -1) : -1
+  const busy = result?.doc !== doc
+  const instant = main && !!station && busy && !error
+  const format =
+    (instant
+      ? lens?.aspect
+      : result?.doc.scene.objects.find((o) => o.id === result.doc.scene.timeline.markers[0].camera_object_id)
+          ?.camera?.aspect) ??
+    lens?.aspect ??
+    '3:2'
+  const [w, h] = format.split(':').map(Number)
+  const aspect = w / h
+  const { sky, ambient } = doc.scene.environment
+  const visible = shownIn(doc.scene.objects)
+  const unlit =
+    sky.kind === 'color' &&
+    sky.color === '#000000' &&
+    ambient.intensity === 0 &&
+    !doc.scene.objects.some((o) => o.light && o.light.intensity !== 0 && visible(o.id))
+  return (
+    <section className="ph-monitor" aria-label="摄影机取景" aria-busy={busy && !error}>
+      <div className="ph-line">
+        <b title={main ? marker.name : undefined}>
+          <Camera />
+          {main ? '摄影机' : '机位预览'}
+          {index >= 0 ? ' ' + String(index + 1).padStart(2, '0') : ''}
+        </b>
+        <span className="ph-fill" />
+        <button title="直方图" aria-label="直方图" aria-pressed={hist} onClick={() => histogram(!hist)}>
+          <ChartNoAxesColumn />
+        </button>
+        <button title="黑白检查" aria-label="黑白检查" aria-pressed={grey} onClick={() => mono(!grey)}>
+          <Contrast />
+        </button>
+        <button title="构图线" aria-label="构图线" aria-pressed={grid} onClick={() => lines(!grid)}>
+          <Grid3X3 />
+        </button>
+        {swap && (
+          <button title="交换视口" aria-label="交换视口" onClick={swap}>
+            <ArrowLeftRight />
+          </button>
+        )}
+      </div>
+      {main && <CameraStrip />}
+      <div className="ph-screen" onDoubleClick={swap}>
+        {(main || result) && (
+          <div
+            className="ph-film"
+            style={{
+              aspectRatio: aspect,
+              width: 'min(100cqw, calc(100cqh * ' + aspect + '))',
+              height: 'auto',
+            }}
+          >
+            {main && (
+              <canvas
+                aria-label="构图预览"
+                ref={station?.fast}
+                hidden={!instant}
+                style={{ filter: grey ? 'grayscale(1)' : '' }}
+              />
+            )}
+            {result && !instant && (
+              <img src={result.url} alt="拍摄预览" style={{ filter: grey ? 'grayscale(1)' : '' }} />
+            )}
+            {grid && <div className="pr-thirds" />}
+          </div>
+        )}
+        {hist && result && !busy && <Histogram url={result.url} />}
+        {error && (
+          <button className="ph-alert" onClick={() => retry(attempt + 1)}>
+            {error} · 重试
+          </button>
+        )}
+      </div>
+      <div
+        className="ph-line ph-spec"
+        data-ready={!busy && result?.status.full}
+        title={result?.status.detail}
+      >
+        <span>
+          {error
+            ? '未完成'
+            : instant
+              ? '构图预览 · GI 计算中'
+              : busy
+                ? result
+                  ? '上一帧 · 更新中'
+                  : '正在取景…'
+                : result?.status.label}
+        </span>
+        <span className="ph-fill" />
+        {main && unlit && !busy && !error ? (
+          <span className="ph-alert">环境光与灯具均已关闭</span>
+        ) : (
+          main && (
+            <span title="对焦与构图">
+              {lens?.depth_of_field
+                ? '景深 · ' + Number(lens?.focus ?? 0).toFixed(2) + ' m'
+                : 'EV ' +
+                  (doc.scene.render.exposure_ev > 0 ? '+' : '') +
+                  doc.scene.render.exposure_ev.toFixed(1)}
+            </span>
+          )
+        )}
+        {!main && lens?.aspect}
+      </div>
+    </section>
+  )
+}

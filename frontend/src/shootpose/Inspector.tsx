@@ -1,3 +1,4 @@
+import { Choice } from '../shootpose/Choice.tsx'
 import { Controls } from '../shootbinding/Controls.tsx'
 import { bindingDemo, productionDemo } from '../shootbinding/version.ts'
 import { useState, type ReactNode } from 'react'
@@ -99,7 +100,7 @@ type MeterProps = {
   unit?: string
   onChange: (v: number) => void
 }
-function Meter({ name, value, min, max, step = 1, unit = '', onChange }: MeterProps) {
+export function Meter({ name, value, min, max, step = 1, unit = '', onChange }: MeterProps) {
   return (
     <label className="pr-meter">
       <span>{name}</span>
@@ -370,20 +371,15 @@ export function Joints({
           关节
         </Heading>
         <div className="pr-row pr-part">
-          <select
-            aria-label="移动关节"
+          <Choice
+            name="移动关节"
             value={handle}
-            onChange={(e) => {
-              setHandle(e.target.value as Handle)
+            change={(v) => {
+              setHandle(v as Handle)
               if (!editJoints) toggle()
             }}
-          >
-            {Object.entries(handles).map(([key, text]) => (
-              <option value={key} key={key}>
-                {text}
-              </option>
-            ))}
-          </select>
+            options={Object.entries(handles).map(([value, label]) => ({ value, label }))}
+          />
           <button className="pr-flat" aria-pressed={editJoints} onClick={toggle}>
             {editJoints ? '关闭拖动' : '在图上拖动'}
           </button>
@@ -420,17 +416,12 @@ export function Joints({
       <section>
         <Heading
           action={
-            <select
-              aria-label="旋转部位"
+            <Choice
+              name="旋转部位"
               value={bone}
-              onChange={(e) => selectBone(e.target.value as Rotation)}
-            >
-              {Object.entries(rotations).map(([key, text]) => (
-                <option key={key} value={key}>
-                  {text}
-                </option>
-              ))}
-            </select>
+              change={(v) => selectBone(v as Rotation)}
+              options={Object.entries(rotations).map(([value, label]) => ({ value, label }))}
+            />
           }
         >
           旋转微调
@@ -470,17 +461,12 @@ export function Joints({
             <HandDetail rig={rig} take={take} side={hand} />
             <Heading
               action={
-                <select
-                  aria-label="选择手指"
+                <Choice
+                  name="选择手指"
                   value={finger}
-                  onChange={(e) => point(e.target.value as FingerName)}
-                >
-                  {Object.entries(fingerLabel).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
+                  change={(v) => point(v as FingerName)}
+                  options={Object.entries(fingerLabel).map(([value, label]) => ({ value, label }))}
+                />
               }
             >
               {names[hand]}微调
@@ -742,9 +728,16 @@ function ItemPanel(props: InspectorProps) {
   )
 }
 
-export function Optics({ rig, take, change }: Edit) {
+export function Optics({ rig, take, change, lock }: Edit & { lock?: boolean }) {
   const l = take.lens
-  const set = (patch: Partial<Lens>, key?: string) => change({ ...take, lens: { ...l, ...patch } }, key)
+  const set = (patch: Partial<Lens>, key?: string) =>
+    change(
+      {
+        ...take,
+        lens: { ...l, ...patch, ...(lock && patch.mm ? { distance: (l.distance * patch.mm) / l.mm } : {}) },
+      },
+      key,
+    )
   return (
     <>
       <section>
@@ -769,22 +762,21 @@ export function Optics({ rig, take, change }: Edit) {
       <section>
         <Heading
           action={
-            <select
-              aria-label="传感器"
+            <Choice
+              name="传感器"
               value={presetOf(l.sensor ?? fullFrame) ?? ''}
-              onChange={(e) => set({ sensor: sensorPresets.find((p) => p.label === e.target.value)?.size })}
-            >
-              {!presetOf(l.sensor ?? fullFrame) && <option value="">原场景画幅</option>}
-              {sensorPresets.map((p) => (
-                <option key={p.label}>{p.label}</option>
-              ))}
-            </select>
+              change={(v) => set({ sensor: sensorPresets.find((p) => p.label === v)?.size })}
+              options={[
+                ...(!presetOf(l.sensor ?? fullFrame) ? [{ value: '', label: '原场景画幅' }] : []),
+                ...sensorPresets.map(({ label }) => ({ value: label, label })),
+              ]}
+            />
           }
         >
           镜头
         </Heading>
         <div className="pr-options">
-          {[24, 35, 50, 65, 85, 105].map((mm) => (
+          {(lock === undefined ? [24, 35, 50, 65, 85, 105] : [14, 24, 35, 50, 85, 135, 200]).map((mm) => (
             <button aria-pressed={l.mm === mm} key={mm} onClick={() => set({ mm })}>
               {mm}
             </button>
@@ -793,7 +785,7 @@ export function Optics({ rig, take, change }: Edit) {
         <Meter
           name="焦距"
           min={Math.min(14, l.mm)}
-          max={Math.max(180, l.mm)}
+          max={Math.max(200, l.mm)}
           value={l.mm}
           unit=" mm"
           onChange={(n) => set({ mm: n }, 'mm')}

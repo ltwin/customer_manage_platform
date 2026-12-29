@@ -1,0 +1,111 @@
+dialog.ph-startup {
+  color-scheme: dark;
+  box-sizing: border-box;
+  margin: auto;
+  width: min(392px, calc(100vw - 28px));
+  padding: 20px;
+  background: #202125;
+  color: #f4f5f6;
+  border: 1px solid #41444b;
+  border-radius: 12px;
+  font:
+    13px/1.6 system-ui,
+    sans-serif;
+  box-shadow: 0 20px 65px #0008;
+}
+.ph-startup::backdrop {
+  background: #07090e99;
+}
+.ph-startup :is(header, section, footer, label, span) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+dialog.ph-startup h2 {
+  color: #f4f5f6;
+  margin: 0;
+  font-size: 17px;
+  flex: 1;
+}
+.ph-startup section {
+  margin: 18px 0 16px;
+  padding: 14px 8px;
+  gap: clamp(10px, 5vw, 24px);
+  background: #151619;
+  border-radius: 7px;
+}
+.ph-startup section > svg {
+  width: 44%;
+  max-height: 102px;
+}
+.ph-startup strong {
+  font-size: 15px;
+}
+.ph-startup p {
+  margin: 4px 0 0;
+  color: #acb1bd;
+  font-size: 12px;
+}
+.ph-startup section p {
+  font-size: 13px;
+  margin: 0 0 9px;
+  font-variant-numeric: tabular-nums;
+}
+.ph-startup span {
+  color: #d7dae3;
+  font-size: 12px;
+  gap: 5px;
+}
+.ph-startup label {
+  cursor: pointer;
+}
+.ph-startup input {
+  accent-color: #f7bb70;
+  margin: 0;
+  width: 15px;
+  height: 15px;
+}
+.ph-startup p[role='alert'] {
+  color: #ffa888;
+}
+.ph-startup footer {
+  justify-content: flex-end;
+  margin-top: 22px;
+}
+.ph-startup button {
+  display: grid;
+  place-items: center;
+  color: inherit;
+  background: #313338;
+  cursor: pointer;
+  border: 0;
+  border-radius: 6px;
+  padding: 0 14px;
+  min-height: 34px;
+  font-size: 13px;
+}
+.ph-startup header button {
+  color: #c5c9ce;
+  background: transparent;
+  padding: 3px;
+  min-height: 24px;
+}
+.ph-startup button.ph-install {
+  background: #f7bb70;
+  color: #241707;
+  font-weight: 600;
+}
+.ph-startup button:hover {
+  filter: brightness(1.15);
+}
+.ph-startup button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.ph .ph-no-person {
+  display: grid;
+  gap: 12px;
+}
+.ph .ph-no-person button {
+  padding: 8px;
+}

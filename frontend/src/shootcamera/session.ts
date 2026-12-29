@@ -38,7 +38,28 @@ export type EditState = {
   ev: number
   positions: Record<string, number[]>
 }
-export function setup(doc: SceneDocument, id: string) {
+export function gearAt(items: SceneObject[], frame: number, unit: number) {
+  const result: Take['gear'] = []
+  // The GLB origin sits at its base. Rehearsal models use the grip as origin.
+  for (const item of items) {
+    const k = itemKinds.find((key) => propIDs[key] === item.model?.builtin)
+    const link = atFrame(item.bone_links, frame)
+    const hand = link?.driver?.bone
+    if (!k || link?.mode !== 'follow' || (hand !== 'rightHand' && hand !== 'leftHand')) continue
+    const pivot = builtinModel(propIDs[k])?.manifest.anchors.find((a) => a.id === 'grip')
+    if (!pivot) continue
+    const shift = (s: Socket) => ({ ...s, point: s.point.map((n, i) => n - pivot.position[i]) })
+    const [x, y] = item.transform.scale
+    result.push({
+      ...gear(k, hand === 'leftHand' ? 'left' : 'right', !!link.targets?.length),
+      size: y / unit,
+      width: x / y,
+      link: { ...link, driver: shift(link.driver!), targets: link.targets?.map(shift) },
+    })
+  }
+  return result
+}
+export function setup(doc: SceneDocument, id: string, actorID?: string) {
   const view = atMarker(doc, id)
   if (!view || view.problem) throw Error(view?.problem || '分镜机位已移除')
   const state = evaluateChannelsAt(doc.scene, view.m.frame)
@@ -46,7 +67,7 @@ export function setup(doc: SceneDocument, id: string) {
   const actors = state.objects.filter(
     (o) => shown(o.id) && (o.model?.builtin === female || o.model?.builtin === male),
   )
-  const actor = actors[0]
+  const actor = actorID ? actors.find((o) => o.id === actorID) : actors[0]
   const lens = relativeLens(view.frame.objects, view.camera, actor)
   const take = blankTake()
   if (actor) {
@@ -62,23 +83,7 @@ export function setup(doc: SceneDocument, id: string) {
   const items = state.objects.filter(
     (o) => shown(o.id) && actor && atFrame(o.bone_links, view.m.frame)?.actor_id === actor.id,
   )
-  // The GLB origin sits at its base. Rehearsal models use the grip as origin.
-  for (const item of items) {
-    const k = itemKinds.find((key) => propIDs[key] === item.model?.builtin)
-    const link = atFrame(item.bone_links, view.m.frame)
-    const hand = link?.driver?.bone
-    if (!k || link?.mode !== 'follow' || (hand !== 'rightHand' && hand !== 'leftHand')) continue
-    const pivot = builtinModel(propIDs[k])?.manifest.anchors.find((a) => a.id === 'grip')
-    if (!pivot) continue
-    const shift = (s: Socket) => ({ ...s, point: s.point.map((n, i) => n - pivot.position[i]) })
-    const [x, y] = item.transform.scale
-    take.gear.push({
-      ...gear(k, hand === 'leftHand' ? 'left' : 'right', !!link.targets?.length),
-      size: y,
-      width: x / y,
-      link: { ...link, driver: shift(link.driver!), targets: link.targets?.map(shift) },
-    })
-  }
+  take.gear = gearAt(items, view.m.frame, actorID && actor ? view.world(actor.id).getMaxScaleOnAxis() : 1)
   const local = actor ? view.world(actor.id).invert() : new Matrix4()
   const scenery = state.objects.flatMap((o) => {
     if (!shown(o.id) || !o.primitive) return []
@@ -105,7 +110,12 @@ export function setup(doc: SceneDocument, id: string) {
     view,
     scenery,
     editable:
-      !!lens && actors.length === 1 && !actor.locked && supported && items.length === take.gear.length,
+      !!lens &&
+      actors.length === 1 &&
+      !!actor &&
+      !actor.locked &&
+      supported &&
+      items.length === take.gear.length,
     initial: { take, power, ev: state.render.exposure_ev, positions },
   }
 }

@@ -1,3 +1,5 @@
+import { WorkspaceModes } from './WorkspaceModes.tsx'
+import { useDocumentExtension } from '../creative-canvas/editor/documentExtension.ts'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Bone, Box, Camera, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleHelp, Cloud, Film, Folder, Globe, History, ImageDown, Layers, Lightbulb, Minimize2, Palette, PanelBottom, PanelLeft, Redo2, Shapes, SlidersHorizontal, Sun, Triangle, Undo2, Video } from 'lucide-react'
 import { useStore } from 'zustand'
@@ -247,6 +249,22 @@ function assetMaterials(asset: LibraryAsset): NonNullable<SceneObject['material_
   return (payload && 'model' in payload ? payload.model.materials : undefined) ?? {}
 }
 
+export type PhotographyProps = {
+  doc: import('./api.ts').SceneDocument
+  marker?: string
+  frame: number
+  selected?: string
+  blocked: boolean
+  close: () => void
+  leaveScene?: () => void
+  visit: (marker: Marker) => void
+  capture: (revision: string, ops: WireOp[], marker: Marker | null, label: string) => Promise<void>
+  undo?: () => void
+  redo?: () => void
+  favorite?: (m: Marker) => void
+  agent?: () => void
+}
+
 export type ShotActionProps = {
   input: { documentID: string; revision: string; markerID: string; name: string }
   close: () => void
@@ -332,6 +350,8 @@ export default function SceneEditor({
   }, [agentOpen, ui])
   const mac = useMemo(() => isMac(), [])
   // WebGPU or WebGL2 (render/probe.ts); null while asking.
+  const Photography = useDocumentExtension()?.Photography
+  const [shooting, setShooting] = useState(!!Photography && !!initialMarkerID)
   const [renderable, setRenderable] = useState<boolean | null>(null)
   useEffect(() => {
     let live = true
@@ -1966,13 +1986,17 @@ export default function SceneEditor({
   const locatedMarker = useRef('')
   useEffect(() => {
     if (!initialMarkerID || !s.view || initialMarkerID === locatedMarker.current) return
-    const marker = s.view.scene.timeline.markers.find(m => m.id === initialMarkerID)
+    // An unqualified entry from the photography workspace still selects
+    // the same first native shot. No temporary camera or timeline edit.
+    const marker = Photography && initialMarkerID === 'photo'
+      ? s.view.scene.timeline.markers[0]
+      : s.view.scene.timeline.markers.find(m => m.id === initialMarkerID)
     if (marker) {
       locatedMarker.current = initialMarkerID
       goToShot(marker)
       if (marker.variant_kind === 'light') ui.setState({ display: 'rendered' })
     }
-  }, [initialMarkerID, s.view, goToShot, ui])
+  }, [initialMarkerID, s.view, goToShot, ui, Photography])
   const focusSequence = useRef(0)
   const openRelations = (id: string, request: RelationRequest = {}) => {
     if (!relations || !byID.has(id) || u.modal) return
@@ -3498,7 +3522,10 @@ export default function SceneEditor({
     ? '全局'
     : shownActive ? (shownActive.name || '未命名') : '未选中'
 
+  const photoBlocked = readOnly || !!u.modal || committingDrafts || s.status !== 'saved' || !!s.conflicts.length ||
+    !!Object.keys(u.unkeyed).length || !!u.mutedChannels.size
   return (
+    <>
     <section
       ref={root}
       tabIndex={-1}
@@ -3515,6 +3542,7 @@ export default function SceneEditor({
       }}
     >
       <header className="cc-scene-topbar">
+        {Photography && <WorkspaceModes photo={false} blocked={photoBlocked} change={() => { stopPlayback(); setShooting(true) }} />}
         <div className="cc-scene-topbar-title">
           <button type="button" className="btn is-ghost" aria-label={returnLabel ?? '还原节点'} title={returnLabel ?? '还原节点'} onClick={close}>
             <Minimize2 size={15} /> <span>{returnLabel ?? '还原节点'}</span>
@@ -4463,6 +4491,28 @@ export default function SceneEditor({
       )}
       <ModeWheel wheel={u.wheel} current={modeOf(u)} onMove={(p) => stepWheel({ kind: 'move', pointer: p })} onClick={(p) => stepWheel({ kind: 'click', pointer: p })} />
     </section>
+    {Photography && shooting && s.base && (
+      <Photography key={documentID} doc={s.base} frame={u.frame} marker={u.activeMarkerID ?? initialMarkerID}
+        selected={shownActive?.id} blocked={photoBlocked} close={() => setShooting(false)} leaveScene={canvasID && !returnLabel?.includes('策划') ? close : undefined} visit={goToShot}
+        undo={!photoBlocked && canUndo ? performUndo : undefined}
+        redo={!photoBlocked && canRedo ? performRedo : undefined}
+        favorite={ShotAction ? m => {
+          setShooting(false)
+          setCollecting({ documentID, revision: s.base!.revision, markerID: m.id, name: m.name })
+        } : undefined}
+        agent={onToggleAgent ? () => { setShooting(false); onToggleAgent(true) } : undefined}
+        capture={async (revision, ops, marker, label) => {
+          if (photoBlocked || session.hasUnsaved() || session.state.base?.revision !== revision)
+            throw Error('场景已变化，请重新核对镜头。')
+          if (!writeKeys(ops, label)) throw Error('没有可记录的改动。')
+          if (!await whenSaved(session, savedWaitMs)) throw Error('这次操作仍在同步，请在通用模式查看保存状态。')
+          const live = session.state.base
+          if (!live || (marker && !live.scene.timeline.markers.some(m => m.id === marker.id)) || live.revision === revision || session.state.conflicts.length)
+            throw Error('场景未保存，请在通用模式检查冲突。')
+          if (marker) goToShot(marker)
+        }} />
+    )}
+    </>
   )
 }
 

@@ -1,0 +1,381 @@
+import { useEffect, useRef, useState, type PointerEvent as Pointer } from 'react'
+import {
+  Camera,
+  Focus,
+  LampDesk,
+  Lock,
+  Minus,
+  Plus,
+  Power,
+  Scan,
+  UserRound,
+  Box,
+  ScanLine,
+  ListTree,
+} from 'lucide-react'
+import { Vector3 } from 'three'
+import { shownIn } from '../creative-scene/objects/shadowBudget.ts'
+import type { SceneObject } from '../creative-scene/api.ts'
+import { actorType, type Draft } from './scene.ts'
+import { camera } from '../shootpose/frame.ts'
+import { position, relocate, facing, protectedObject, setPower } from './spatial.ts'
+import { canMove, useStudio } from './session.ts'
+import { useAssets } from './audition.ts'
+
+type Move = {
+  id: number
+  start: DOMPoint
+  matrix: DOMMatrix
+  draft: Draft
+  object: SceneObject
+  origin: Vector3
+  key: symbol
+  scale: number
+}
+const fmt = (n: number) => String(n).padStart(2, '0')
+export function Plan() {
+  const s = useStudio()
+  const assets = useAssets()
+  const { scene, b, world, edit, set, current, select, solo, isolate } = s
+  const [over, hover] = useState('')
+  const [list, show] = useState(s.memory.list ?? false),
+    [zoom, scale] = useState(1)
+  const memory = s.memory
+  useEffect(() => {
+    memory.list = list
+  }, [memory, list])
+  const drag = useRef<Move | undefined>(undefined)
+  const [frozen, lock] = useState<{ center: Vector3; size: number }>()
+  const shown = shownIn(scene.objects)
+  const items = scene.objects.filter(
+    (o) =>
+      shown(o.id) &&
+      (o.camera ? o.id === b.shot.camera_object_id : o.light || o.model || o.id === current?.id),
+  )
+  const props = items.filter((o) => !o.light && !o.camera && !actorType(o))
+  const lamps = items.filter((o) => o.light)
+  const roles = items.filter(actorType)
+  const centre = frozen?.center ?? position(world(b.actor.id))
+  const radius = Math.max(
+    2,
+    ...items.map((o) => {
+      const p = position(world(o.id))
+      return Math.hypot(p.x - centre.x, p.z - centre.z)
+    }),
+  )
+  const size = frozen?.size ?? (96 / Math.ceil(radius * 1.1)) * zoom
+  const project = (at: Vector3) => ({ x: 184 + (at.x - centre.x) * size, y: 118 + (at.z - centre.z) * size })
+  const cam = camera(edit.take.lens)
+  const cone = 2 * Math.atan(Math.tan((cam.fov * Math.PI) / 360) * cam.aspect)
+  const begin = (e: Pointer<SVGGElement>, o: SceneObject) => {
+    e.stopPropagation()
+    e.preventDefault()
+    if (assets.showing) return
+    select(o.id)
+    if (!canMove(s, o)) return
+    const svg = e.currentTarget.ownerSVGElement!
+    const matrix = svg.getScreenCTM()?.inverse()
+    if (!matrix) return
+    svg.setPointerCapture(e.pointerId)
+    lock({ center: centre, size })
+    drag.current = {
+      id: e.pointerId,
+      start: new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix),
+      matrix,
+      object: o,
+      origin: position(world(o.id)),
+      draft: edit,
+      key: Symbol('plan drag'),
+      scale: size,
+    }
+  }
+  const travel = (e: Pointer) => {
+    const d = drag.current
+    if (!d || d.id !== e.pointerId) return
+    const point = new DOMPoint(e.clientX, e.clientY).matrixTransform(d.matrix)
+    const x = point.x - d.start.x,
+      z = point.y - d.start.y
+    if (Math.hypot(x, z) < 1) return
+    const target = d.origin.clone().add(new Vector3(x / d.scale, 0, z / d.scale))
+    set(relocate(b, d.draft, d.object, target, s.follow), d.key)
+  }
+  function end(e: Pointer) {
+    if (e.pointerId === drag.current?.id) {
+      drag.current = undefined
+      lock(undefined)
+    }
+  }
+  return (
+    <section className="ph-plan">
+      <header className="ph-line">
+        <button aria-pressed={!list} onClick={() => show(false)}>
+          <ScanLine />
+          顶视图
+        </button>
+        <button aria-pressed={list} onClick={() => show(true)}>
+          <ListTree />
+          现场清单
+        </button>
+        <span className="ph-fill" />
+        {!list && (
+          <div className="ph-line">
+            <button aria-label="缩小顶视图" title="缩小" onClick={() => scale(Math.max(0.25, zoom / 1.4))}>
+              <Minus />
+            </button>
+            <button aria-label="复位顶视图" title="适合所有器材" onClick={() => scale(1)}>
+              <Scan />
+            </button>
+            <button aria-label="放大顶视图" title="放大" onClick={() => scale(Math.min(6, zoom * 1.4))}>
+              <Plus />
+            </button>
+          </div>
+        )}
+      </header>
+      {list ? (
+        <div className="ph-setlist" inert={assets.showing}>
+          {[...roles, ...items.filter((o) => o.camera), ...lamps, ...props].map((o) => {
+            const Icon = o.light ? LampDesk : o.camera ? Camera : actorType(o) ? UserRound : Box
+            const intensity = o.light?.intensity
+            return (
+              <div className="ph-listrow" data-active={o.id === current?.id} key={o.id}>
+                <button
+                  className="ph-list-name"
+                  onClick={() => select(o.id)}
+                  title={o.name}
+                  aria-label={'选中 ' + o.name}
+                >
+                  <Icon style={{ color: o.light?.color }} />
+                  <span>{o.name}</span>
+                  {o.light && (
+                    <small>{intensity === 0 ? '已关闭' : Number((intensity ?? 1).toFixed(2))}</small>
+                  )}
+                  {protectedObject(o) && <Lock />}
+                </button>
+                {o.light && (
+                  <>
+                    <button
+                      title="单灯预览"
+                      aria-label={'单独预览 ' + o.name}
+                      aria-pressed={solo === o.id}
+                      onClick={() => {
+                        select(o.id)
+                        isolate(solo === o.id ? '' : o.id)
+                      }}
+                    >
+                      <Focus />
+                    </button>
+                    <button
+                      aria-label={'切换开关 ' + o.name}
+                      title="开关"
+                      disabled={protectedObject(o)}
+                      aria-pressed={intensity !== 0}
+                      onClick={() =>
+                        set(
+                          setPower(
+                            edit,
+                            o,
+                            intensity ? 0 : edit.recall?.[o.id] || b.initial.power[o.id] || 1,
+                          ),
+                        )
+                      }
+                    >
+                      <Power />
+                    </button>
+                  </>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      ) : (
+        <div className="ph-plan-space">
+          <svg
+            className="ph-map"
+            viewBox="0 0 368 236"
+            aria-label="布光顶视图"
+            role="group"
+            onDragOver={(e) => {
+              if (assets.dragging(e)) {
+                e.preventDefault()
+                e.dataTransfer.dropEffect = 'copy'
+                if (assets.forActor())
+                  hover((e.target as Element).closest('[data-id]')?.getAttribute('data-id') ?? '')
+              }
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hover('')
+            }}
+            onDrop={(e) => {
+              e.preventDefault()
+              hover('')
+              const matrix = e.currentTarget.getScreenCTM()?.inverse()
+              if (!matrix) return
+              const at = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix)
+              assets.drop(e, {
+                actor: (e.target as Element).closest('[data-id]')?.getAttribute('data-id') ?? undefined,
+                point: new Vector3(centre.x + (at.x - 184) / size, 0, centre.z + (at.y - 118) / size),
+              })
+            }}
+            onPointerMove={travel}
+            onPointerUp={end}
+            onPointerCancel={end}
+            onLostPointerCapture={end}
+          >
+            <defs>
+              <pattern
+                id="ph-plan-grid"
+                x="184"
+                y="118"
+                width={size}
+                height={size}
+                patternUnits="userSpaceOnUse"
+              >
+                <path d={'M' + size + ' 0H0V' + size} stroke="#42464e" strokeWidth="1" fill="none" />
+              </pattern>
+            </defs>
+            <rect x="-800" y="-400" width="2000" height="1200" fill="url(#ph-plan-grid)" />
+            {scene.objects.map((o) => {
+              const p = o.primitive
+              if (!shown(o.id) || !p || !p.params || p.builtin === 'ground@1') return
+              const at = position(world(o.id)),
+                dir = facing(world(o.id))
+              if (at.y > centre.y + 2.9) return
+              const { x, y } = project(at)
+              return (
+                <g
+                  key={o.id}
+                  transform={`translate(${x} ${y}) rotate(${(Math.atan2(dir.x, -dir.z) * 180) / Math.PI})`}
+                  fill="#383b42"
+                  stroke="#646772"
+                  strokeWidth=".8"
+                >
+                  {p.builtin === 'box@1' ? (
+                    <rect
+                      x={(-Number(p.params.width) * size) / 2}
+                      y={(-Number(p.params.depth) * size) / 2}
+                      width={Number(p.params.width) * size}
+                      height={Number(p.params.depth) * size}
+                    />
+                  ) : p.builtin === 'cylinder@1' ? (
+                    <circle r={Number(p.params.radius_bottom) * size} />
+                  ) : null}
+                </g>
+              )
+            })}
+            {items.map((o) => {
+              if (!o.camera && !o.light) return null
+              const m = world(o.id),
+                at = position(m),
+                { x, y } = project(at)
+              const dir = facing(m)
+              const turn = Math.atan2(dir.x, -dir.z)
+              const length = o.camera
+                ? Math.min(400, edit.take.lens.distance * size * world(b.actor.id).getMaxScaleOnAxis())
+                : Math.hypot(at.x - centre.x, at.z - centre.z) * size
+              const tint = o.camera ? '#82bafa' : (o.light?.color ?? 'white')
+              const half = o.camera ? cone / 2 : o.light?.type === 'spot' ? (o.light?.angle ?? 0.45) : 0.33
+              const wide = Math.min(340, Math.tan(half) * length)
+              return (
+                <g
+                  key={o.id}
+                  transform={`translate(${x} ${y}) rotate(${(turn * 180) / Math.PI})`}
+                  opacity={o.light?.intensity === 0 ? 0.16 : 1}
+                >
+                  {o.light?.type === 'point' ? (
+                    <circle r={size} fill={tint} opacity=".12" />
+                  ) : (
+                    <>
+                      <path
+                        d={`M0 0 L${-wide} ${-length} L${wide} ${-length}Z`}
+                        fill={tint}
+                        opacity={o.camera ? 0.15 : 0.09}
+                      />
+                      <path
+                        d={o.camera ? `M${-wide} ${-length} L0 0 L${wide} ${-length}` : `M0 0V${-length}`}
+                        stroke={tint}
+                        strokeDasharray={o.camera ? '' : '3 4'}
+                        opacity=".75"
+                        fill="none"
+                        strokeWidth="1.1"
+                      />
+                    </>
+                  )}
+                </g>
+              )
+            })}
+            {[...items]
+              .sort((a, h) => Number(a.id === current?.id) - Number(h.id === current?.id))
+              .map((o) => {
+                const { x, y } = project(position(world(o.id))),
+                  on = current?.id === o.id
+                const color = on
+                  ? '#ffbe69'
+                  : o.camera
+                    ? '#88c5ff'
+                    : o.light
+                      ? (o.light.color ?? 'white')
+                      : '#dddddf'
+                const person = actorType(o)
+                const dir = facing(world(o.id))
+                const angle = (Math.atan2(dir.x, -dir.z) * 180) / Math.PI
+                const index = lamps.indexOf(o)
+                return (
+                  <g
+                    key={o.id}
+                    data-id={o.id}
+                    data-active={on}
+                    data-recipient={person && over === o.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={
+                      '顶视图选择 ' + (o.camera ? '摄影机' : o.light ? '灯 ' + (index + 1) : o.name)
+                    }
+                    transform={`translate(${x} ${y})`}
+                    onKeyDown={(e) => {
+                      if (!assets.showing && (e.key === 'Enter' || e.key === ' ')) select(o.id)
+                    }}
+                    onPointerDown={(e) => begin(e, o)}
+                  >
+                    <title>{o.name}</title>
+                    <circle r="16" fill="transparent" stroke={on ? color : 'none'} strokeWidth="1.4" />
+                    {o.camera ? (
+                      <path
+                        transform={`rotate(${angle})`}
+                        fill={color}
+                        d="M-10 5V-4H-5L-6 -10H6L5 -4H10V5Z"
+                      />
+                    ) : person ? (
+                      <g fill={color} transform={`rotate(${angle})`}>
+                        <rect x="-10" y="-3.5" width="20" height="7" rx="3.5" />
+                        <circle r="6" stroke="#34363e" strokeWidth="1" />
+                        <path d="M-3 5L0 10L3 5Z" />
+                      </g>
+                    ) : o.light ? (
+                      <g>
+                        <circle r="10" fill={o.light.intensity === 0 ? '#393a3d' : color} />
+                        <path d="M-8 -12H8" transform={`rotate(${angle})`} stroke={color} strokeWidth="2" />
+                        <text
+                          fontSize="10"
+                          fill={o.light.intensity === 0 ? '#bbb' : '#14161a'}
+                          fontWeight="700"
+                          x="0"
+                          y="3.2"
+                          textAnchor="middle"
+                        >
+                          {fmt(index + 1)}
+                        </text>
+                      </g>
+                    ) : (
+                      <rect x="-6" y="-6" width="12" height="12" fill={color} stroke="#27292c" />
+                    )}
+                  </g>
+                )
+              })}
+          </svg>
+          <span className="ph-map-scale">1 格 · 1 m</span>
+          <span className="ph-map-hint">拖动调整位置</span>
+        </div>
+      )}
+    </section>
+  )
+}
