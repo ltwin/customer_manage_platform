@@ -4,7 +4,14 @@ import { Folder, Plus, X } from 'lucide-react'
 import type { components } from '../../api/schema'
 import * as api from '../editor/api.ts'
 import { downloadMedia } from '../editor/MediaView.tsx'
-import { hasPoseAsset, isCanvasAsset, posePlacementNotice } from '../editor/assetPlacement.ts'
+import {
+  assemblyPlacementNotice,
+  hasAssemblyAsset,
+  hasPoseAsset,
+  isCanvasAsset,
+  isDownloadableAsset,
+  posePlacementNotice,
+} from '../editor/assetPlacement.ts'
 import ConfirmDialog from '../../components/ConfirmDialog'
 import { StarRating } from '../editor/StarRating.tsx'
 import ActionPopover from './ActionPopover.tsx'
@@ -155,6 +162,10 @@ export function useOrganization({
         actions.setToast({ text: posePlacementNotice })
         return
       }
+      if (kind === 'project' && hasAssemblyAsset(assets)) {
+        actions.setToast({ text: assemblyPlacementNotice })
+        return
+      }
       const targets = kind === 'project' ? assets.filter(isCanvasAsset) : assets
       if (!targets.length) return
       setGroupDraft('')
@@ -202,11 +213,12 @@ export function useOrganization({
         },
       })
     else if (kind === 'download') {
+      const downloadable = assets.filter(isDownloadableAsset)
+      if (!downloadable.length) return
       void actions.execute({
         readOnly: true,
         run: async () => {
-          for (const a of assets) {
-            if (a.kind === 'layered_image') continue
+          for (const a of downloadable) {
             const full = await api.read<api.Asset>(
               `/assets/${encodeURIComponent(a.id)}`,
             )

@@ -59,7 +59,7 @@ func (s *Service) AgentImage(ctx context.Context, scope store.AccountScope, revi
 					media = candidate
 				}
 			}
-		case "model", "material", creativecontent.PoseKind:
+		case "model", "material", creativecontent.PoseKind, creativecontent.AssemblyKind:
 			// These assets are shown through their PNG thumbnails.
 			for _, candidate := range rev.Media {
 				if candidate.Role == "thumbnail" {

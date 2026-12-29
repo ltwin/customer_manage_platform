@@ -6,6 +6,7 @@ import { Picker } from '../shootsearch/Picker.tsx'
 import {
   photographer,
   photoStudio,
+  sharedStudio,
   referenceStudio,
   reviewStudio,
   artStudio,
@@ -1721,6 +1722,7 @@ export function Studio({ children, tools }: { children: ReactNode; tools?: Studi
       value={{
         openPose: photoStudio ? ()=>{seedPose(undefined);openPose(room.current?.host)} : undefined,
         Photography: photoStudio ? Photography : undefined,
+        shareWorkingFrame: sharedStudio,
         Card: CanvasCard,
         inspiration: inspirationStudio,
         searchSocial: pickerStudio ? () => search(room.current?.host.canvas.id) : undefined,

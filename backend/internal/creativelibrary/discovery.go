@@ -133,6 +133,12 @@ func DiscoverAssets(ctx context.Context, sc store.AccountScope, query Search, bu
 				if f, ok := creativecontent.PoseFactsOf(a.Content.Payload); ok {
 					item["pose"] = f
 				}
+			case a.Content != nil && a.Kind == creativecontent.AssemblyKind:
+				// AssemblyBrief is precomputed before Preview strips objects;
+				// matching here also prevents 256x256 thumbnail dimensions from leaking.
+				if a.Assembly != nil {
+					item["assembly"] = a.Assembly
+				}
 			case a.Content != nil && a.Content.Payload.Character != nil:
 				card := a.Content.Payload.Character
 				aliases := card.Aliases

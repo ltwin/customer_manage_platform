@@ -1172,8 +1172,9 @@ button.cc-project-name:hover,
   overflow: hidden;
   background: var(--s1);
 }
-/* 模型缩略图背景透明，放在中性底上 */
-.cc-media[data-kind='model'] {
+/* 模型与组合缩略图背景透明，放在中性底上 */
+.cc-media[data-kind='model'],
+.cc-media[data-kind='assembly'] {
   background: var(--s1);
 }
 .cc-media img,

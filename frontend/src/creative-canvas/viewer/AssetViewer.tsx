@@ -91,7 +91,12 @@ export default function AssetViewer({
   const override = actions.overrides.get(seed.id)
   const asset =
     override && BigInt(override.revision) >= BigInt(full.revision)
-      ? override
+      ? {
+          ...override,
+          ...(override.content?.truncated && full.content && !full.content.truncated ? { content: full.content } : {}),
+          ...(override.assembly_models === undefined && full.assembly_models !== undefined ? { assembly_models: full.assembly_models } : {}),
+          ...(override.assembly === undefined && full.assembly !== undefined ? { assembly: full.assembly } : {}),
+        }
       : full
   const character =
     asset.kind === 'character' ? characterOf(asset.content) : undefined

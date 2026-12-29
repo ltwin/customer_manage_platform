@@ -63,7 +63,7 @@ export function ReferenceContent({ content, title }: { content: Content; title: 
     const cover = card.views[0]
     return cover ? <CharacterImage id={cover.content_revision_id} label={card.name} /> : <p>{card.name}</p>
   }
-  if (['image', 'video', 'audio', 'model', 'material'].includes(content.kind))
+  if (['image', 'video', 'audio', 'model', 'material', 'assembly'].includes(content.kind))
     return <MediaFigure content={content} kind={content.kind} title={title} />
   return <p>{contentText(content.payload)}</p>
 }

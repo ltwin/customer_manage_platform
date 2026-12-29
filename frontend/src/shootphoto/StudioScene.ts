@@ -18,6 +18,14 @@ import {
   type Camera,
   type Material,
 } from 'three'
+import {
+  resolveSlot,
+  resolvePart,
+  onGeometry,
+  type SlotMaterial,
+} from '../creative-scene/materials/resolve.ts'
+import { keyOf, materialFor, retain, release } from '../creative-scene/materials/instances.ts'
+import { sharedStudio } from '../shootbinding/version.ts'
 import type { SceneGPU } from '../creative-scene/render/gpu.ts'
 import type { EvaluatedScene, SceneDocument, SceneObject } from '../creative-scene/api.ts'
 import { primitiveGeometry } from '../creative-scene/builtins/geometry.ts'
@@ -127,9 +135,10 @@ export class StudioScene {
     const width = (o.light?.width ?? 0.25) * Math.hypot(x[0], x[1], x[2])
     const height = (o.light?.height ?? 0.25) * Math.hypot(x[4], x[5], x[6])
     const model = modelKey(o.model)
-    const key = o.light
+    const shape = o.light
       ? [o.light.type, o.light.shape, width.toFixed(4), height.toFixed(4)].join(':')
       : (model ?? (o.camera ? 'cam' : JSON.stringify([o.primitive?.builtin, o.primitive?.params])))
+    const key = shape + JSON.stringify(o.material_slots)
     const last = this.pieces.get(o.id)
     if (last?.key === key) return last
     if (last) this.release(o.id, last)
@@ -140,23 +149,51 @@ export class StudioScene {
     const group = new Group()
     group.matrixAutoUpdate = false
     let rig: Posable | undefined
+    const used: string[] = []
+    const assigned = (slot: SlotMaterial, hasUV: boolean) => {
+      const m = onGeometry(slot, hasUV)
+      const id = keyOf(m, true)
+      const result = materialFor(id, m, true)
+      retain(id)
+      used.push(id)
+      return result
+    }
     if (o.primitive) {
       const g = primitiveGeometry(o.primitive.builtin, o.primitive.params)
       if (!g) return
       const flat = o.primitive.builtin === 'ground@1'
-      const mesh = new Mesh(g, this.material(flat ? graphite : cool))
+      const mesh = new Mesh(
+        g,
+        sharedStudio && o.material_slots?.main
+          ? assigned(resolveSlot('main', o.material_slots, null, null).material, !!g.attributes.uv)
+          : this.material(flat ? graphite : cool),
+      )
       mesh.receiveShadow = true
       mesh.castShadow = !flat
       group.add(mesh)
-      return { key, group, destroy: () => g.dispose() }
+      return {
+        key,
+        group,
+        destroy: () => {
+          g.dispose()
+          used.forEach(release)
+        },
+      }
     }
     if (!model) return
     const loaded = modelCache.peek(model)
     if (!loaded) return
     const info = summaryOf(this.models, o.model)
     const material = this.material(o.id === actor ? pale : info?.rig?.humanoid ? '#cfdae7' : '#9da9b6')
+    const hints = new Map(info?.manifest?.slots.map((s) => [s.id, s.hint]))
     for (const piece of loaded.meshes) {
-      const color = piece.constants.color
+      if (sharedStudio && piece.slot && o.material_slots?.[piece.slot]) {
+        const m = resolvePart(piece, o.material_slots, hints).material
+        group.add(new Mesh(piece.geometry, assigned(m, !!piece.geometry.attributes.uv)))
+        continue
+      }
+      const tint = piece.slot && o.material_slots?.[piece.slot]?.params?.color
+      const color = typeof tint === 'string' && tint ? tint : piece.constants.color
       group.add(
         new Mesh(
           piece.geometry,
@@ -183,6 +220,7 @@ export class StudioScene {
       group,
       rig,
       destroy: () => {
+        used.forEach(release)
         // Geometry and original materials belong to the native model cache.
         for (const s of new Set(rig?.instance.skinned.map((p) => p.mesh.skeleton))) s.dispose()
       },
@@ -202,7 +240,9 @@ export class StudioScene {
     if (!hit) return
     let r = hit.object
     while (r.parent && r.parent !== this.scene) r = r.parent
-    return { id: r.userData.id as string, point: hit.point }
+    const normal = hit.face?.normal.clone().transformDirection(hit.object.matrixWorld)
+    if (normal && normal.dot(this.ray.ray.direction) > 0) normal.negate()
+    return { id: r.userData.id as string, point: hit.point, normal }
   }
   // While GI is being evaluated, provide immediate compositional feedback.
   // No secondary imagery from the working view is saved or exported.

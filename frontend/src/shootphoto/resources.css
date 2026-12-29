@@ -1,0 +1,334 @@
+.ph-portals:empty {
+  display: none;
+}
+.ph .ph-sources,
+.ph .ph-target {
+  gap: 6px;
+}
+.ph .ph-sources > .ph-line:first-child {
+  gap: 3px;
+}
+.ph .ph-sources > .ph-line:first-child > button {
+  width: auto;
+  flex: 1;
+  justify-content: center;
+  height: 26px;
+  border-radius: 4px;
+  padding: 2px 6px;
+  color: #adb1ba;
+}
+.ph .ph-sources > .ph-line:first-child > button[aria-pressed='true'] {
+  color: #ffd29a;
+  background: #483626;
+}
+.ph .ph-sources > .ph-line:first-child > button:has(svg) {
+  flex: 0 0 23px;
+  padding: 3px;
+}
+.ph .ph-sources svg,
+.ph .ph-target svg {
+  width: 14px;
+  height: 14px;
+}
+.ph .ph-target {
+  width: 130px;
+  border-inline-start: 1px solid #383a40;
+  padding-left: 10px;
+  font-size: 12px;
+}
+.ph .ph-target strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ph .ph-filterline {
+  gap: 4px;
+}
+.ph .ph-filterline > .btn.cc-darkroom-select {
+  flex: 1 1 0;
+  min-height: 25px;
+  padding: 0 4px;
+  gap: 2px;
+  font-size: 11px;
+  color: #d9dce2;
+}
+.ph .ph-filterline .cc-darkroom-select-caret {
+  width: 12px;
+  color: #acb2bc;
+}
+.ph .ph-sources > .btn,
+.ph .ph-target > .btn {
+  width: 100%;
+}
+.ph .ph-sources .btn,
+.ph .ph-target .btn {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  height: 28px;
+  background: #27282e;
+  border: 1px solid #37383e;
+  justify-content: space-between;
+  padding: 0 6px;
+  color: #e0e2e7;
+  font-size: 11px;
+}
+.ph .ph-place .cc-media {
+  background: radial-gradient(ellipse at 45% 28%, #505969, #303641);
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.ph .ph-place[data-kind='assembly'] {
+  width: 116px;
+}
+.ph .ph-place[data-kind='assembly'] > small {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  color: #e6e8ec;
+  background: #181a20cc;
+  border-radius: 3px;
+  padding: 2px 4px;
+}
+.ph .ph-place[data-kind='assembly'] > span {
+  padding: 4px;
+}
+.ph .ph-rack > span:empty {
+  width: 1px;
+  flex: none;
+}
+/* Keep the collection action and collapse button in view while the assistant
+   is docked. Only the categories scroll on exceptionally narrow layouts. */
+.ph .ph-tabs {
+  container: gear / inline-size;
+  overflow: hidden;
+}
+.ph-categories {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  height: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ph .ph-tabs button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.ph .ph-tabs .ph-fold-shelf svg {
+  display: inline;
+}
+.ph-tab-short {
+  display: none;
+}
+@container gear (max-width: 1010px) {
+  .ph .ph-tabs .ph-drag-hint {
+    display: none;
+  }
+  .ph .ph-tabs button {
+    padding-inline: 6px;
+  }
+  .ph .ph-categories {
+    gap: 2px;
+  }
+}
+@container gear (max-width: 800px) {
+  .ph .ph-tabs .ph-categories button svg {
+    display: none;
+  }
+}
+@container gear (max-width: 565px) {
+  .ph .ph-tabs button {
+    padding-inline: 5px;
+    font-size: 11px;
+  }
+  .ph .ph-categories {
+    gap: 0;
+  }
+  .ph-tab-long,
+  .ph-categories b {
+    display: none;
+  }
+  .ph .ph-tab-short {
+    display: inline;
+  }
+}
+@media (max-width: 900px) {
+  .ph .ph-sources {
+    width: 130px;
+  }
+  .ph .ph-target {
+    width: 100px;
+  }
+  .ph .ph-sources > .ph-line:first-child > button {
+    padding: 2px 3px;
+  }
+  .ph .ph-target button {
+    font-size: 10px;
+  }
+}
+@media (max-width: 650px) {
+  .ph .ph-target {
+    display: none;
+  }
+  .ph .ph-sources {
+    gap: 3px;
+  }
+  .ph .ph-sources .btn {
+    height: 23px;
+  }
+  .ph .ph-sources > .ph-line:first-child > button {
+    height: 22px;
+  }
+}
+
+.ph .ph-portals .cc-editor-dialog {
+  --fg: #f2f3f6;
+  --muted: #b1b6bf;
+  --line: #3b3e44;
+  color: #f2f3f6;
+  background: #202227;
+  border: 1px solid #42454d;
+  box-shadow: 0 20px 70px #0008;
+  width: min(435px, calc(100vw - 28px));
+  border-radius: 11px;
+}
+.ph-portals .cc-editor-dialog .cc-form {
+  display: grid;
+  gap: 15px;
+}
+.ph-portals .cc-editor-dialog label {
+  display: grid;
+  gap: 7px;
+}
+.ph-portals .cc-editor-dialog .cc-muted {
+  color: var(--muted);
+  margin: 0;
+  line-height: 1.65;
+  font-size: 12px;
+}
+.ph-portals .cc-editor-dialog .input,
+.ph-portals .cc-editor-dialog select {
+  background: #15171b;
+  color: #eef1f7;
+  border: 1px solid #41434b;
+  height: 34px;
+  border-radius: 6px;
+  width: 100%;
+  padding: 0 10px;
+  box-sizing: border-box;
+}
+.ph-portals .cc-editor-dialog button.btn-primary {
+  background: #f6b76c;
+  color: #281903;
+  border-radius: 6px;
+  padding: 8px 18px;
+}
+.ph-portals .cc-editor-dialog button.btn-primary:hover {
+  background: #ffc98a;
+}
+
+.ph .ph-place > div > svg.ph-site-icon {
+  inset: 3px;
+  width: calc(100% - 6px);
+  height: calc(100% - 6px);
+  padding: 0;
+  background: transparent;
+}
+.ph .ph-sites .ph-place {
+  width: 123px;
+}
+.ph .ph-sites .ph-place > div {
+  background: linear-gradient(145deg, #373b43, #282c33);
+}
+.ph .ph-sites .ph-place > small {
+  font-size: 10px;
+  letter-spacing: 0.25px;
+}
+.ph .ph-room {
+  width: 154px;
+}
+.ph .ph-room strong {
+  font-size: 12px;
+}
+.ph .ph-room input[type='checkbox'] {
+  margin: 0;
+}
+.ph .ph-room .ph-line {
+  gap: 10px;
+}
+.ph .ph-room label {
+  font-size: 11px;
+}
+.ph .ph-site-position {
+  display: flex;
+  gap: 6px;
+  margin: 12px 0;
+}
+.ph .ph-site-position label {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--pr-dim);
+}
+.ph .ph-site-position input {
+  width: 100%;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.ph .ph-site-tools > .ph-line:first-child {
+  margin-bottom: 12px;
+}
+.ph .ph-site-tools p {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #ffcf9d;
+}
+
+.ph .ph-basket {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #1a1b20;
+  padding: 7px 4px;
+  gap: 4px;
+}
+.ph .ph-basket button {
+  font-size: 11px;
+  padding: 5px 7px;
+}
+.ph .ph-basket button.pr-key {
+  margin-left: auto;
+}
+.ph .ph-listrow input[type='checkbox'] {
+  accent-color: var(--ph-focus);
+  cursor: pointer;
+}
+
+.ph .ph-light-range {
+  width: 130px;
+  gap: 6px;
+}
+.ph .ph-light-range > span {
+  font-size: 12px;
+  font-weight: 500;
+  color: #dbdee5;
+}
+.ph .ph-light-range small {
+  font-size: 11px;
+  color: #acb2bb;
+}
+.ph .ph-light-range button {
+  flex: 1;
+  justify-content: center;
+  padding-inline: 4px;
+  background: #2a2d34;
+}
+.ph .ph-light-range button[aria-pressed='true'] {
+  color: #ffc27a;
+  background: #473522;
+  box-shadow: inset 0 0 0 1px #af7841;
+}

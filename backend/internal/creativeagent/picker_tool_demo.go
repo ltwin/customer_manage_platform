@@ -34,9 +34,9 @@ func enablePickerTools() {
 				Presented bool `json:"presented"`
 			}
 			if json.Unmarshal([]byte(m.Content), &out) == nil && out.Presented {
-				note := "已展示选图窗口。只说一句请摄影师调整推荐后点击「加入画布并发送」。等待回执，不调用其他工具。"
+				note := "已展示选图窗口。只说一句请创作者调整推荐后点击「加入画布并发送」。等待回执，不调用其他工具。"
 				if intentStudio && socialAfterChoice(h) {
-					note = "请摄影师在灵感搜索里选参考。可指定分镜，发送后再为他写分镜脚本。只说一句，不调用工具。"
+					note = "请创作者在灵感搜索里选参考。可指定分镜，发送后再写分镜脚本。只说一句，不调用工具。"
 				}
 				return []llmgateway.Message{
 					{Role: llmgateway.RoleSystem, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: note}}},

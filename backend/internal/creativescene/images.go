@@ -157,6 +157,9 @@ func verifyImages(ctx context.Context, tx store.TxAccountScope, uses []imageUse,
 			}
 		}
 	}
+	if err := lockContentsInOrder(ctx, tx, fresh); err != nil {
+		return err
+	}
 	slices.Sort(fresh)
 	for _, id := range fresh {
 		ok, err := usableImage(ctx, tx, id)

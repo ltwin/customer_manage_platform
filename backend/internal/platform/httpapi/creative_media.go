@@ -37,6 +37,7 @@ func registerCreativeMedia(r *gin.RouterGroup, h *handlers) {
 	r.POST("/creative/media-access-tickets", w.IssueCreativeMediaTicket)
 	r.POST("/creative/assets/from-canvas-node", w.CreateCreativeAssetFromNode)
 	r.POST("/creative/assets/from-scene-model", w.CreateCreativeAssetFromSceneModel)
+	r.POST("/creative/assets/from-scene-assembly", w.CreateCreativeAssetFromSceneAssembly)
 	r.POST("/creative/assets/from-scene-material", w.CreateCreativeAssetFromSceneMaterial)
 	r.POST("/creative/assets/from-glb", w.CreateCreativeAssetFromGLB)
 	r.POST("/creative/assets/characters", w.CreateCreativeCharacter)
@@ -129,6 +130,9 @@ func (h *handlers) CreateCreativeAssetFromNode(c *gin.Context, _ CreateCreativeA
 }
 func (h *handlers) CreateCreativeAssetFromSceneModel(c *gin.Context, _ CreateCreativeAssetFromSceneModelParams) {
 	h.creativeWrite(c, "", "", creativescene.SaveModelToLibrary)
+}
+func (h *handlers) CreateCreativeAssetFromSceneAssembly(c *gin.Context, _ CreateCreativeAssetFromSceneAssemblyParams) {
+	h.creativeWrite(c, "", "", creativescene.SaveAssemblyToLibrary)
 }
 func (h *handlers) CreateCreativeAssetFromSceneMaterial(c *gin.Context, _ CreateCreativeAssetFromSceneMaterialParams) {
 	h.creativeWrite(c, "", "", creativescene.SaveMaterialToLibrary)

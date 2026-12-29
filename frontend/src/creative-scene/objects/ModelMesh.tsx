@@ -110,9 +110,9 @@ const fallback = { min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] }
 const unitBoxEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1))
 const hiddenLineMaterial = new LineBasicMaterial({ visible: false })
 
-type Bounds = NonNullable<SceneModel['manifest']>['bounds']
+type Bounds = { min: readonly number[]; max: readonly number[] }
 
-function BoundsBox({ bounds = fallback, edge, unavailable = false, ghost = false }: { bounds?: Bounds; edge: string | null; unavailable?: boolean; ghost?: boolean }) {
+export function BoundsBox({ bounds = fallback, edge, unavailable = false, ghost = false }: { bounds?: Bounds; edge: string | null; unavailable?: boolean; ghost?: boolean }) {
   const { center, size } = useMemo(() => {
     const size = [0, 1, 2].map((i) => Math.max(bounds.max[i] - bounds.min[i], 0.01)) as [number, number, number]
     const center = [0, 1, 2].map((i) => (bounds.max[i] + bounds.min[i]) / 2) as [number, number, number]

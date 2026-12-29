@@ -4,8 +4,11 @@ import { demoURL } from '../src/shootdemo/entry.ts'
 
 // Supply the local three-shot sample URL from shoot33-sample. Read-only.
 const url = process.argv[2]
-if (!url?.startsWith(demoURL('v33') + '#/creative/canvases/') || !url.includes('?rehearse='))
-  throw Error('请传入 V33 三镜示例链接')
+if (
+  !['v33', 'v34'].some((v) => url?.startsWith(demoURL(v) + '#/creative/canvases/')) ||
+  !url.includes('?rehearse=')
+)
+  throw Error('请传入 V33 或 V34 三镜示例链接')
 const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] })
 const page = await browser.newPage({ viewport: { width: 1440, height: 920 } })
 page.setDefaultTimeout(24000)

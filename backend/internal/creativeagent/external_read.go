@@ -381,6 +381,12 @@ func (e *ExternalTools) readAsset(ctx context.Context, p ExternalPrincipal, raw 
 			line += "已附上缩略图。"
 		}
 		summary = append([]string{line}, summary...)
+	case result["assembly"] != nil:
+		line := externalAssemblySummary(result)
+		if len(out.Images) > 0 {
+			line += "已附上缩略图。"
+		}
+		summary = append([]string{line}, summary...)
 	case result["character"] != nil:
 		// The character line above already counts the attached views.
 	case len(out.Images) > 0:
@@ -395,6 +401,27 @@ func (e *ExternalTools) readAsset(ctx context.Context, p ExternalPrincipal, raw 
 	body, err := structured(result)
 	out.Summary, out.Structured = strings.Join(summary, "\n"), body
 	return out, err
+}
+
+func externalAssemblySummary(result map[string]any) string {
+	var facts creativecontent.AssemblyFacts
+	switch v := result["assembly"].(type) {
+	case creativecontent.AssemblyFacts:
+		facts = v
+	case *creativecontent.AssemblyFacts:
+		if v != nil {
+			facts = *v
+		}
+	default:
+		return "组合资产的物件清单与尺寸见结构化结果。"
+	}
+	title, _ := result["title"].(string)
+	head := "组合资产"
+	if title != "" {
+		head = fmt.Sprintf("组合「%s」", title)
+	}
+	return fmt.Sprintf("%s：%d 个物件，尺寸 %.2f×%.2f×%.2f m，完整清单见结构化结果。",
+		head, facts.ObjectCount, facts.SizeM[0], facts.SizeM[1], facts.SizeM[2])
 }
 
 // image reads the display rendition and bounds it for an external model.

@@ -26,13 +26,16 @@ var inspirationStudio, intentStudio, artStudio bool
 
 func EnableInspiration(fakeIP bool, version string) {
 	inspirationStudio = true
-	artStudio = version == "v32" || version == "v33"
+	artStudio = version == "v32" || version == "v33" || version == "v34"
 	intentStudio = version == "v31" || artStudio
 	extensionOmitRecall = func(h *runtimeHandler, messages []*schema.Message) bool {
 		return socialAfterChoice(h) && usedRecallWindow(messages)
 	}
 	enableSocialVersion(fakeIP, "var/"+version+"/contact")
 	enablePickerTools()
+	if version == "v34" {
+		registerStudioTools()
+	}
 }
 
 func EnablePickerStudio(fakeIP bool) {
@@ -117,7 +120,7 @@ func pickerAdmission(ctx context.Context, tx store.TxAccountScope, h *runtimeHan
 	}
 	if intentStudio && name == searchSocialTool {
 		if stringArgument(args, "cursor") != "" {
-			return refuseTool("每词只取一页，摄影师可继续浏览。")
+			return refuseTool("每词只取一页，创作者可继续浏览。")
 		}
 
 	}
@@ -203,7 +206,7 @@ func bindPickerSources(ctx context.Context, tx store.TxAccountScope, conversatio
 					return e
 				}
 				if !ok {
-					return refuseTool("所选图片已从画布删除或替换，请摄影师重新选择。")
+					return refuseTool("所选图片已从画布删除或替换，请创作者重新选择。")
 				}
 				refs = append(refs, b.RefID)
 			}

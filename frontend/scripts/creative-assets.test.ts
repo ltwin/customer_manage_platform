@@ -22,6 +22,7 @@ import {
   audioBars,
   formatBytes,
   formatDuration,
+  kindLabel,
   linkDomain,
 } from '../src/creative-canvas/editor/libraryState.ts'
 
@@ -80,6 +81,14 @@ test('the address only carries non-default conditions and round-trips', () => {
   )
   // 进了分组就不再写视图。
   assert.equal(writeQuery({ ...q, group: 'g1' }).has('view'), false)
+  // 组合资产路由参数往返，并自动剥离画幅与颜色筛选。
+  const asm = readQuery(params('kind=assembly&shape=landscape&color=%23ff0000&q=灯'))
+  assert.equal(asm.kind, 'assembly')
+  assert.equal(asm.shape, '')
+  assert.equal(asm.color, '')
+  assert.equal(asm.q, '灯')
+  assert.equal(writeQuery({ ...asm, shape: 'portrait', color: '#112233' }).toString(), 'kind=assembly&q=%E7%81%AF')
+  assert.equal(kindLabel.assembly, '组合')
 })
 
 test('changing view or group clears filters but keeps the sort', () => {

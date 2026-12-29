@@ -1,6 +1,10 @@
-import { useState, useMemo, useEffect, useRef, type ReactNode } from 'react'
+import { SiteRack } from './SiteRack.tsx'
+import { LightScope, Place, ResourceRack } from './ResourceRack.tsx'
+import { useServices } from './session.ts'
+import { useState, useMemo, useEffect, useRef } from 'react'
 import {
   Aperture,
+  Warehouse,
   Camera,
   Check,
   ChevronDown,
@@ -9,6 +13,7 @@ import {
   Film,
   LampDesk,
   Package,
+  Palette,
   PersonStanding,
   Plus,
   ScanSearch,
@@ -25,7 +30,7 @@ import { Preview } from '../shootdemo/Preview.tsx'
 import { atMarker } from '../shootdemo/data.ts'
 import { camera, fit, relativeLens, type Lens } from '../shootpose/frame.ts'
 import { readBuiltin, hasGuide, builtinCard } from '../shootpose/builtin.ts'
-import { useAssets, type AssetChoice } from './audition.ts'
+import { useAssets } from './audition.ts'
 import { itemKinds, propIDs } from '../shootpose/props.ts'
 import { useStudio } from './session.ts'
 import { fixtures, type Fixture } from './spatial.ts'
@@ -33,13 +38,16 @@ import type { Marker } from '../creative-scene/api.ts'
 
 const groups = [
   ['shots', '分镜', Film],
-  ['lights', '灯具', LampDesk],
+  ['sets', '场地', Warehouse],
+  ['people', '人物', UserRoundPlus],
   ['poses', '姿态预设', PersonStanding],
   ['cams', '摄影机预设', Aperture],
+  ['lights', '灯具', LampDesk],
   ['items', '道具库', Package],
-  ['people', '人物', UserRoundPlus],
+  ['materials', '材质', Palette],
 ] as const
 export type ShelfName = (typeof groups)[number][0]
+const shortNames: Partial<Record<ShelfName, string>> = { poses: '姿态', cams: '机位', items: '道具' }
 type Options = {
   library: boolean
   current: ShelfName
@@ -48,38 +56,6 @@ type Options = {
   fold: () => void
 }
 const digits = (n: number) => String(n).padStart(2, '0')
-function Place({
-  item,
-  title,
-  detail,
-  children,
-}: {
-  item: AssetChoice
-  title: string
-  detail?: string
-  children: ReactNode
-}) {
-  const { focus, ready } = useStudio()
-  const a = useAssets()
-  const hand = item.kind === 'hand'
-  return (
-    <button
-      className="ph-place"
-      draggable
-      disabled={hand && !ready}
-      data-picked={a.trial?.asset.kind === item.kind && a.trial.name === title}
-      aria-label={(hand ? '预览持握 ' : '预览放置 ') + title}
-      title={title + (hand ? ' · 单击预览，拖到人物上持握' : ' · 单击预览，拖入影棚放置')}
-      onDragStart={(e) => a.drag(e, item, title)}
-      onDragEnd={a.end}
-      onClick={() => a.preview(item, title, focus.id)}
-    >
-      <div>{children}</div>
-      <span>{title}</span>
-      {detail && <small>{detail}</small>}
-    </button>
-  )
-}
 export function FixtureIcon({ id }: { id: Fixture }) {
   const pair = id === 'pair'
   const shape = (key: string, fill: string) => (
@@ -245,7 +221,9 @@ function Actions({ library }: { library: boolean }) {
               draggable
               onDragStart={(e) => a.drag(e, { kind: 'pose', card }, card.title)}
               onDragEnd={a.end}
-              onClick={() => a.preview({ kind: 'pose', card }, card.title, focus.id)}
+              onClick={(e) =>
+                (e.detail > 1 ? a.direct : a.preview)({ kind: 'pose', card }, card.title, focus.id)
+              }
             >
               <div>
                 {'builtin' in card ? (
@@ -371,7 +349,13 @@ function Cameras() {
           draggable
           onDragStart={(e) => a.drag(e, { kind: 'camera', id: p.id, lens: p.lens }, p.name)}
           onDragEnd={a.end}
-          onClick={() => a.preview({ kind: 'camera', id: p.id, lens: p.lens }, p.name, focus.id)}
+          onClick={(e) =>
+            (e.detail > 1 ? a.direct : a.preview)(
+              { kind: 'camera', id: p.id, lens: p.lens },
+              p.name,
+              focus.id,
+            )
+          }
         >
           <div>
             <Proof lens={p.lens} />
@@ -532,24 +516,85 @@ export function Shelf(p: Options & Capture) {
   const s = useStudio()
   const a = useAssets()
   const { current, show, folded, fold, quick, blocked, dirty, title, name, capture, busy, compare } = p
+  const services = useServices()
+  const [collection, switchSource] = useState<ShelfName>()
+  const stored = current === collection
+  const categories = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const strip = categories.current
+    if (!strip) return
+    const reveal = () => {
+      const active = strip.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
+      if (!active) return
+      const view = strip.getBoundingClientRect()
+      const item = active.getBoundingClientRect()
+      strip.scrollLeft += Math.min(0, item.left - view.left) + Math.max(0, item.right - view.right)
+    }
+    const resize = new ResizeObserver(reveal)
+    resize.observe(strip)
+    return () => resize.disconnect()
+  }, [current])
+  const groupsAvailable = services && ['sets', 'items', 'lights'].includes(current)
   const ms = s.b.doc.scene.timeline.markers
   return (
     <footer className="ph-bottom" data-folded={folded}>
       <div className="ph-bin">
         <div className="ph-tabs">
-          {groups
-            .filter(([id]) => !(quick && id === 'shots'))
-            .map(([id, title, Icon]) => (
-              <button key={id} aria-label={title} aria-pressed={id === current} onClick={() => show(id)}>
-                <Icon />
-                {title}
-                {id === 'shots' && <b>{ms.length}</b>}
-              </button>
-            ))}
+          <div className="ph-categories" ref={categories} role="group" aria-label="器材分类">
+            {groups
+              .filter(
+                ([id]) => !(quick && id === 'shots') && ((id !== 'materials' && id !== 'sets') || !!services),
+              )
+              .map(([id, title, Icon]) => (
+                <button
+                  key={id}
+                  aria-label={title}
+                  aria-pressed={id === current}
+                  onClick={() => {
+                    if (stored) a.dismiss()
+                    switchSource(undefined)
+                    show(id)
+                  }}
+                >
+                  <Icon />
+                  {shortNames[id] ? (
+                    <>
+                      <span className="ph-tab-long">{title}</span>
+                      <span className="ph-tab-short">{shortNames[id]}</span>
+                    </>
+                  ) : (
+                    title
+                  )}
+                  {id === 'shots' && <b>{ms.length}</b>}
+                </button>
+              ))}
+          </div>
           <span className="ph-fill" />
+          {groupsAvailable && (
+            <button
+              aria-pressed={stored}
+              onClick={() => {
+                a.dismiss()
+                switchSource(stored ? undefined : current)
+                if (folded) show(current)
+              }}
+            >
+              {stored ? '返回器材' : '我的组合'}
+            </button>
+          )}
           {current !== 'shots' && (
             <small className="ph-drag-hint">
-              {current === 'poses' ? '单击预览 · 拖到人物套用' : '单击预览 · 拖入影棚'}
+              {stored
+                ? '单击预览 · 拖入影棚'
+                : current === 'sets'
+                  ? '整场共享 · 拖到地面放置'
+                  : current === 'materials'
+                    ? '整场共享 · 拖到目标物件'
+                    : current === 'poses'
+                      ? '单击预览 · 拖到人物套用'
+                      : services && (current === 'items' || current === 'people')
+                        ? '落地后整场共享'
+                        : '单击预览 · 拖入影棚'}
             </small>
           )}
           {current === 'poses' &&
@@ -570,35 +615,48 @@ export function Shelf(p: Options & Capture) {
               对比
             </button>
           )}
-          <button onClick={fold} aria-label={folded ? '展开器材栏' : '折叠器材栏'}>
+          <button className="ph-fold-shelf" onClick={fold} aria-label={folded ? '展开器材栏' : '折叠器材栏'}>
             {folded ? <ChevronUp /> : <ChevronDown />}
           </button>
         </div>
         {!folded && (
           <div className="ph-scrollbox">
-            {current === 'shots' && <Shots {...p} />}
-            {current === 'poses' && <Actions library={p.library} />}
-            {current === 'cams' && <Cameras />}
-            {current === 'items' && <Things key="items" people={false} />}
-            {current === 'people' && <Things key="people" people />}
-            {current === 'lights' && (
-              <div className="ph-rack">
-                {(Object.keys(fixtures) as Fixture[]).map((f) => (
-                  <Place
-                    key={f}
-                    item={{ kind: 'fixture', id: f }}
-                    title={fixtures[f][0]}
-                    detail={fixtures[f][1]}
-                  >
-                    <FixtureIcon id={f} />
-                  </Place>
-                ))}
-                <small>
-                  拖到影棚或顶视图
-                  <br />
-                  单击可预览
-                </small>
-              </div>
+            {groupsAvailable && stored ? (
+              <ResourceRack category="assemblies" />
+            ) : (
+              <>
+                {current === 'sets' && <SiteRack />}
+                {current === 'shots' && <Shots {...p} />}
+                {current === 'poses' && <Actions library={p.library} />}
+                {current === 'cams' && <Cameras />}
+                {services && (current === 'items' || current === 'people' || current === 'materials') ? (
+                  <ResourceRack key={current} category={current} />
+                ) : (
+                  (current === 'items' || current === 'people') && (
+                    <Things key={current} people={current === 'people'} />
+                  )
+                )}
+                {current === 'lights' && services && <LightScope />}
+                {current === 'lights' && (
+                  <div className="ph-rack">
+                    {(Object.keys(fixtures) as Fixture[]).map((f) => (
+                      <Place
+                        key={f}
+                        item={{ kind: 'fixture', id: f }}
+                        title={fixtures[f][0]}
+                        detail={fixtures[f][1]}
+                      >
+                        <FixtureIcon id={f} />
+                      </Place>
+                    ))}
+                    <small>
+                      拖到影棚或顶视图
+                      <br />
+                      单击可预览
+                    </small>
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}
@@ -640,9 +698,20 @@ function TrialControls() {
   const a = useAssets()
   const { trial, original, loading } = a
   const { focus } = useStudio()
+  const useGlobal = !!useServices()
   const kind = trial?.asset.kind
   const label =
-    kind === 'pose' ? '套用姿态' : kind === 'camera' ? '套用机位' : kind === 'hand' ? '确认持握' : '确认放置'
+    trial?.asset.kind === 'site' && trial.asset.replace
+      ? '确认替换'
+      : kind === 'finish'
+        ? '应用材质'
+        : kind === 'pose'
+          ? '套用姿态'
+          : kind === 'camera'
+            ? '套用机位'
+            : kind === 'hand'
+              ? '确认持握'
+              : '确认放置'
   return (
     <div className="ph-capture ph-confirm" aria-label="资产预览">
       <div className="ph-trial-label" role="status">
@@ -653,7 +722,15 @@ function TrialControls() {
               ? focus.name + (trial.guide === false ? ' · 仅姿态' : '')
               : kind === 'camera'
                 ? trial.draft.take.lens.mm + ' mm · ' + trial.draft.take.lens.aspect
-                : '可拖至影棚指定位置'}
+                : kind === 'finish'
+                  ? trial.install?.label
+                  : trial.asset.kind === 'site' && trial.asset.replace
+                    ? '替换原组合 · 全部分镜'
+                    : trial.localLight && useGlobal
+                      ? '只给当前分镜布光'
+                      : trial.install && useGlobal
+                        ? '放置到整个场景'
+                        : '可拖至影棚指定位置'}
           </small>
         )}
       </div>

@@ -2,6 +2,7 @@
 import { chromium } from 'playwright'
 import { seed } from './shoot31-sample.mjs'
 import { demoURL } from '../src/shootdemo/entry.ts'
+const version = process.env.EXPO_DEMO === 'v34' ? 'v34' : 'v33'
 const browser = await chromium.launch({ channel: 'chrome' })
 try {
   const page = await browser.newPage()
@@ -11,7 +12,7 @@ try {
       ? r.abort()
       : r.continue(),
   )
-  const id = await seed(page, process.argv[2] || '近卫阿米娅 · 双灯工作室', 'v33')
+  const id = await seed(page, process.argv[2] || '近卫阿米娅 · 双灯工作室', version)
   const scene = await page.evaluate(async (canvas) => {
     const { fetchCanvas } = await import('/src/shootexpo/data.ts')
     const board = await fetchCanvas(canvas)
@@ -80,11 +81,16 @@ try {
         face,
       )
     })
-    layout.objects.push(...grounds('hall'))
+    if (location.pathname.endsWith('/v34.html')) {
+      const { groupedSite } = await import('/src/shootphoto/sites.ts')
+      layout.objects.push(
+        ...groupedSite('hall', undefined, 1 + Math.max(...layout.objects.map((o) => o.order))),
+      )
+    } else layout.objects.push(...grounds('hall'))
     const node = await createScene(canvas, '展馆试镜 · 近卫阿米娅', layout)()
     return node.data.document_id
   }, id)
-  console.log(demoURL('v33') + '#/creative/canvases/' + id + '?rehearse=' + scene)
+  console.log(demoURL(version) + '#/creative/canvases/' + id + '?rehearse=' + scene)
 } finally {
   await browser.close()
 }

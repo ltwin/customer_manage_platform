@@ -162,7 +162,7 @@ func savePromptInTx(ctx context.Context, tx store.TxAccountScope, v SavePromptIn
 			if err != nil {
 				return creativeops.Outcome{}, err
 			}
-			if revision.Kind == creativecontent.PoseKind || revision.Kind == "model" || revision.Kind == "material" {
+			if revision.Kind == creativecontent.PoseKind || revision.Kind == creativecontent.AssemblyKind || revision.Kind == "model" || revision.Kind == "material" {
 				return creativeops.Outcome{}, kindMismatch(n, revision.Kind)
 			}
 			if !acceptsCharacterReference(revision.Kind == creativecontent.CharacterKind, n.TypeKey) {

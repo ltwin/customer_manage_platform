@@ -1,3 +1,4 @@
+import { SetTools } from './SiteRack.tsx'
 import { useAssets } from './audition.ts'
 import { Choice } from '../shootpose/Choice.tsx'
 import {
@@ -14,10 +15,11 @@ import {
 import { Joints, Optics } from '../shootpose/Inspector.tsx'
 import { tryPose, whole } from '../shootpose/frame.ts'
 import { syncGrip } from '../shootbinding/grip.ts'
-import { useStudio, type Section } from './session.ts'
+import { useServices, useStudio, type Section } from './session.ts'
 import { Lights, Locator } from './Lights.tsx'
 import { CameraTools, PropsPanel } from './Tools.tsx'
 import { actorType } from './scene.ts'
+import { summaryOf } from '../creative-scene/models/catalog.ts'
 import { lockedIn, shownIn } from '../creative-scene/objects/shadowBudget.ts'
 
 const tabs = [
@@ -51,12 +53,19 @@ export function Inspector({
     toggle,
     ready,
   } = useStudio()
+  const services = useServices()
+  const { message } = useStudio()
   const { take, rig, change } = view
   const { showing } = useAssets()
   const primary = focus.id === b.actor.id
   const shown = shownIn(scene.objects),
     disabled = lockedIn(scene.objects)
   const actors = scene.objects.filter((o) => actorType(o) && shown(o.id))
+  const imported =
+    !!services &&
+    !actors.length &&
+    scene.objects.some((o) => o.model && shown(o.id) && summaryOf(b.models, o.model)?.rig?.humanoid)
+  const locked = !!actors.length && disabled(focus.id)
   const tools = {
     rig: b.rig,
     take: edit.take,
@@ -79,8 +88,12 @@ export function Inspector({
       <div className="pr-scroll" key={tab + (tab === 'prop' || tab === 'light' ? (current?.id ?? '') : '')}>
         {!actors.length && (tab === 'pose' || tab === 'gear') && (
           <section className="ph-no-person">
-            <strong>场景中还没有人物</strong>
-            <p>从底部「人物」拖入素体，即可摆姿或添加手持道具。</p>
+            <strong>{imported ? '当前人物使用自定义骨架' : '场景中还没有人物'}</strong>
+            <p>
+              {imported
+                ? '可以继续布光和取景。要调整这个人物的骨骼，请切换到通用模式。'
+                : '从底部「人物」拖入素体，即可摆姿或添加手持道具。'}
+            </p>
             <button className="ph-action" onClick={showPeople}>
               选择人物
             </button>
@@ -117,7 +130,10 @@ export function Inspector({
                   <Images />
                   姿态库
                 </button>
-                <button onClick={() => change({ ...take, pose: {}, gear: [], seat: undefined })}>
+                <button
+                  disabled={!ready}
+                  onClick={() => change({ ...take, pose: {}, gear: [], seat: undefined })}
+                >
                   T-POSE
                 </button>
               </div>
@@ -162,11 +178,13 @@ export function Inspector({
                 <Joints {...view} toggle={toggle} />
               </>
             ) : (
-              <p>正在准备人物…</p>
+              <p>{locked ? '人物已锁定。可继续布光和取景，摆姿前请在通用模式解锁。' : '正在准备人物…'}</p>
             )}
           </>
         )}
-        {tab === 'gear' && !!actors.length && !ready && <p>正在读取人物骨架…</p>}
+        {tab === 'gear' && !!actors.length && !ready && (
+          <p>{locked ? '人物已锁定。持握道具前请在通用模式解锁。' : '正在读取人物骨架…'}</p>
+        )}
         {tab === 'gear' && ready && (
           <>
             {actors.length > 1 && (
@@ -200,13 +218,33 @@ export function Inspector({
                 <strong>{current.name}</strong>
               </div>
             </section>
-            <Locator object={current} />
-            <section>
-              <button className="pr-full" onClick={() => open('gear')}>
-                <Swords />
-                管理人物手持道具
-              </button>
-            </section>
+            {services?.library && current.model?.content_revision_id && (
+              <section>
+                <button
+                  className="pr-full"
+                  onClick={() => {
+                    const warning = services.library?.save(current.id)
+                    if (warning) message(warning)
+                  }}
+                >
+                  <Save />
+                  存入资产库
+                </button>
+              </section>
+            )}
+            {current.kind === 'group' ? (
+              <SetTools object={current} />
+            ) : (
+              <>
+                <Locator object={current} />
+                <section>
+                  <button className="pr-full" onClick={() => open('gear')}>
+                    <Swords />
+                    管理人物手持道具
+                  </button>
+                </section>
+              </>
+            )}
           </>
         )}
         {tab === 'camera' && (

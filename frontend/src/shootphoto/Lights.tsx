@@ -4,7 +4,7 @@ import { Aperture, ArrowDownToLine, Focus, LockKeyhole, Move3D, Plus, Power, Sun
 import type { SceneObject } from '../creative-scene/api.ts'
 import { lightDefaultsOf, maxLightIntensity } from '../creative-scene/state/apply.ts'
 import { useAssets } from './audition.ts'
-import { useStudio, canMove } from './session.ts'
+import { useStudio, canMove, useServices } from './session.ts'
 import {
   moveActor,
   position,
@@ -204,6 +204,7 @@ export function Lights() {
   const s = useStudio()
   const { b, edit, set, current: o, solo, isolate } = s
   const assets = useAssets()
+  const services = useServices()
   const previewPair = () => {
     s.showLights()
     assets.preview({ kind: 'fixture', id: 'pair' }, '冷暖双灯', s.focus.id)
@@ -214,7 +215,10 @@ export function Lights() {
         <Plus />
         添加灯具
       </button>
-      <button title="预览冷暖双灯，确认后替换当前可调灯光" onClick={previewPair}>
+      <button
+        title={services ? '预览冷暖双灯，保留原有灯光' : '预览冷暖双灯，确认后替换当前可调灯光'}
+        onClick={previewPair}
+      >
         冷暖双灯
       </button>
     </div>
@@ -248,7 +252,7 @@ export function Lights() {
     )
   const l = { ...lightDefaultsOf(o.light.type), ...o.light }
   const level = l.intensity
-  const locked = protectedObject(o)
+  const locked = services ? !canMove(s, o) : protectedObject(o)
   const limit = maxLightIntensity(l.type)
   const update = (patch: Partial<typeof l>, key?: string) =>
     set(withObject(edit, { ...o, light: { ...o.light!, ...patch } }), key && o.id + key)
@@ -256,7 +260,8 @@ export function Lights() {
   const head = targetOf(b, edit, 'head'),
     at = position(s.world(o.id))
   const dist = head.distanceTo(at)
-  const size = (axis: number) => o.transform.scale[axis] * (axis === 0 ? l.width : l.height)
+  const parentScale = o.parent_id ? s.world(o.parent_id).getMaxScaleOnAxis() : 1
+  const size = (axis: number) => parentScale * o.transform.scale[axis] * (axis === 0 ? l.width : l.height)
   const target = s.ready ? edit.tracking?.[o.id] : 'free'
   const aim = (key: Aim | 'free') =>
     set({ ...withObject(edit, o), tracking: { ...edit.tracking, [o.id]: key } })
@@ -300,7 +305,7 @@ export function Lights() {
         </div>
       </section>
       {locked ? (
-        <p>灯具有父级、锁定或已绑定，请在通用模式中调整。</p>
+        <p>灯具已锁定、受绑定约束或父级缩放不一致，请在通用模式中检查。</p>
       ) : (
         <>
           <Group title="灯光输出" icon={<Aperture />}>
@@ -422,7 +427,7 @@ export function Lights() {
                   unit="m"
                   change={(n) => {
                     const next = [...o.transform.scale]
-                    next[i] = n / (i ? l.height : l.width)
+                    next[i] = n / (i ? l.height : l.width) / parentScale
                     set(
                       withObject(edit, { ...o, transform: { ...o.transform, scale: next } }),
                       o.id + 'width' + i,

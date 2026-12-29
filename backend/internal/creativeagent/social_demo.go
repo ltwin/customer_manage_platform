@@ -116,7 +116,7 @@ func finishSocialTurn(ctx context.Context, h *runtimeHandler, m *schema.Message,
 	if name == choicesTool && m.Role == schema.Tool && m.Extra["creative_history_group"] == nil {
 		var q choiceSheet
 		if json.Unmarshal([]byte(m.Content), &q) == nil && (q.Kind == "production" || intentStudio) && q.valid() {
-			reply := "逐镜选择卡已展示。只用一句话提示摄影师核对后点开始规划，不复述内容，不调用工具或继续设计。"
+			reply := "逐镜选择卡已展示。只用一句话提示创作者核对后点开始规划，不复述内容，不调用工具或继续设计。"
 			note := fmt.Sprintf("卡片包含 %d 镜，尚未确认。", len(q.Rows))
 			if intentStudio {
 				switch {
@@ -127,7 +127,7 @@ func finishSocialTurn(ctx context.Context, h *runtimeHandler, m *schema.Message,
 				default:
 					note = "请提示我核对各镜并选择调研范围。"
 				}
-				reply = "选择卡已展示。只说一句简短引导，不复述内容，不调用工具。剧情脚本先由摄影师编辑采用，普通选项等摄影师回答。"
+				reply = "选择卡已展示。只说一句简短引导，不复述内容，不调用工具。剧情脚本先由创作者编辑采用，普通选项等创作者回答。"
 			}
 			return []llmgateway.Message{
 				{Role: llmgateway.RoleSystem, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: reply}}},

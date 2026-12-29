@@ -91,7 +91,7 @@ function Editor({host}) {
     ? React.createElement(React.Fragment, null,
         React.createElement(SceneEditor, {documentID:'${DOC}', host, agentOpen, onToggleAgent: (next) => setAgentOpen((prev) => (typeof next === 'boolean' ? next : !prev)), onClose:()=>{window.__closed++; setOpen(false)}, ...(query.has('export') ? {canvasID:'ccv_qa', sceneNodeID:'cwnode_qa'} : {}), ...(query.has('library') ? {onSaveModel: setSaving, libraryTick: tick} : {}), ...(query.has('screenshot') ? {onPlaceScreenshot: placeScreenshot} : {})}),
         agentOpen && React.createElement('aside', {className: 'cc-agent-panel', 'aria-label': '创作助手'}),
-        saving && React.createElement(SaveModelDialog, {key: saving.target.objectID, request: saving, groupField: group, groupName: () => '柱子', onSaved: (n) => { setNotice(n); setTick((t) => t + 1) }, onClose: () => setSaving(null)}),
+        saving && React.createElement(SaveModelDialog, {key: saving.kind === 'assembly' ? 'asm:' + saving.target.objectIDs.join(',') : saving.kind === 'material' ? saving.target.objectID + ':' + saving.target.slotID : saving.target.objectID, request: saving, groupField: group, groupName: () => '柱子', onSaved: (n) => { setNotice(n); setTick((t) => t + 1) }, onClose: () => setSaving(null)}),
         notice && React.createElement('p', {id:'notice'}, notice))
     : React.createElement('p', {id:'closed'}, 'closed');
 }
@@ -212,6 +212,8 @@ class SceneServer {
     this.exports = []
     // Models saved into the asset library, by source revision and materials; every save request.
     this.assets = new Map()
+    this.assemblyAssets = new Map()
+    this.assemblyHeldContents = new Set()
     this.saves = []
     // Set to make the next new library copy find its thumbnail upload expired.
     this.expireThumbnail = false
@@ -258,9 +260,9 @@ class SceneServer {
     this.models.set(copy, { ...m, content_id: `ccnt_copy${this.modelSeq}`, materials, source: m.source ?? rev, thumbnail })
     return copy
   }
-  /** Whether a content is a library copy, which commit_model never continues. */
+  /** Whether a content is a library copy or held by an assembly, which commit_model never continues. */
   isCopy(contentID) {
-    return [...this.models.values()].some((m) => m.content_id === contentID && m.source)
+    return this.assemblyHeldContents.has(contentID) || [...this.models.values()].some((m) => m.content_id === contentID && m.source)
   }
   /** POST /assets/from-scene-model: a copy of the instance's model and materials, if the editor saw its current version. */
   saveModel(body) {
@@ -316,6 +318,133 @@ class SceneServer {
     }
     this.library.push(asset)
     return [201, result(asset, false)]
+  }
+  /** POST /assets/from-scene-assembly: normalizes selected subtree into an assembly asset with dedup and I7 holding. */
+  saveAssembly(body) {
+    const p = body.payload
+    this.saves.push(body)
+    const conflicts = []
+    for (const [u, exp] of Object.entries(p.expected_units ?? {})) {
+      const cur = this.unitRevs[u] ?? null
+      if (cur !== exp) conflicts.push({ unit: u, expected_rev: exp, current_rev: cur })
+    }
+    if (conflicts.length) {
+      return [409, { error: { code: 'creative_document_conflict', message: '文档已被修改', details: { conflicts } } }]
+    }
+    const byID = new Map(this.scene.objects.map((o) => [o.id, o]))
+    const children = new Map()
+    for (const o of this.scene.objects) {
+      if (!o.parent_id) continue
+      const list = children.get(o.parent_id) ?? []
+      list.push(o)
+      children.set(o.parent_id, list)
+    }
+    const expanded = []
+    const seen = new Set()
+    const walk = (id) => {
+      if (seen.has(id)) return
+      const o = byID.get(id)
+      if (!o) return
+      seen.add(id)
+      expanded.push(o)
+      for (const c of (children.get(id) ?? []).sort((a, b) => a.order - b.order)) walk(c.id)
+    }
+    for (const id of p.object_ids) walk(id)
+    const origin = p.origin ?? [0, 0, 0]
+    const world = worldOf(this.scene.objects)
+    const invOrigin = new Matrix4().makeTranslation(-origin[0], -origin[1], -origin[2])
+    let roots = p.object_ids.map((id) => byID.get(id)).filter(Boolean)
+    let kept = expanded
+    if (roots.length === 1 && roots[0].kind === 'group' && roots[0].visible && !roots[0].locked && (children.get(roots[0].id)?.length ?? 0) > 0 && !expanded.some((o) => o.kind === 'camera' && o.camera?.focus_object_id === roots[0].id)) {
+      const rootGrp = roots[0]
+      roots = (children.get(rootGrp.id) ?? []).sort((a, b) => a.order - b.order)
+      kept = expanded.filter((o) => o.id !== rootGrp.id)
+    }
+    const rootSet = new Set(roots.map((r) => r.id))
+    const oldToLocal = new Map(kept.map((o, i) => [o.id, `o_${i}`]))
+    const pos = new Vector3(), quat = new Quaternion(), scale = new Vector3()
+    const asmObjects = kept.map((o) => {
+      let transform = structuredClone(o.transform)
+      if (rootSet.has(o.id)) {
+        invOrigin.clone().multiply(world(o.id)).decompose(pos, quat, scale)
+        quat.normalize()
+        transform = { position: pos.toArray(), rotation: quat.toArray(), scale: scale.toArray() }
+      }
+      const out = {
+        local_id: oldToLocal.get(o.id),
+        parent_local_id: rootSet.has(o.id) ? null : (oldToLocal.get(o.parent_id) ?? null),
+        kind: o.kind,
+        name: o.name,
+        order: o.order,
+        transform,
+        visible: o.visible,
+        locked: o.locked,
+      }
+      if (o.primitive) out.primitive = structuredClone(o.primitive)
+      if (o.model) out.model = structuredClone(o.model)
+      if (o.material_slots && Object.keys(o.material_slots).length) out.material_slots = structuredClone(o.material_slots)
+      if (o.pose && Object.keys(o.pose).length) out.pose = structuredClone(o.pose)
+      if (o.light) out.light = structuredClone(o.light)
+      if (o.volume) out.volume = structuredClone(o.volume)
+      if (o.camera) {
+        const { focus_object_id: focusObj, ...restCam } = o.camera
+        out.camera = { ...structuredClone(restCam), focus_local_id: focusObj && oldToLocal.has(focusObj) ? oldToLocal.get(focusObj) : '' }
+      }
+      return out
+    })
+    const hash = 'sha256-' + createHash('sha256').update(canonical({ mount: p.mount ?? 'floor', bounds: p.bounds, objects: asmObjects })).digest('hex')
+    const existing = this.assemblyAssets.get(hash)
+    if (existing) {
+      return [200, { asset_id: existing.id, revision: '2', title: existing.title, description: '', content_revision_id: existing.content_revision_id, library_revision: '1', tag_mapping: {}, tags_created: [], tags_reused: [], reused: true }]
+    }
+    const u = this.uploads.get(p.thumbnail_upload_id)
+    if (!u || u.state !== 'ready' || u.consumed || u.kind !== 'image') {
+      return [409, { error: { code: 'creative_upload_unavailable', message: '暂存上传已失效' } }]
+    }
+    u.consumed = true
+    const rev = `ccrv_asm${this.library.length + 1}`
+    const contentID = `ccnt_asm${this.library.length + 1}`
+    const id = `ccas_asm${this.library.length + 1}`
+    const thumbBytes = this.uploadBytes.get(p.thumbnail_upload_id)
+    this.images.set(rev, thumbBytes)
+    const assemblyModels = {}
+    const kindCounts = {}
+    for (const o of asmObjects) {
+      kindCounts[o.kind] = (kindCounts[o.kind] ?? 0) + 1
+      const mRev = o.model?.content_revision_id
+      if (mRev && this.models.has(mRev)) {
+        const m = this.models.get(mRev)
+        this.assemblyHeldContents.add(m.content_id)
+        const { code: _code, ...gen } = m.generator
+        assemblyModels[mRev] = { content_id: m.content_id, usable: true, manifest: m.manifest, generator: gen, name_hint: m.name_hint, faces: m.faces ?? null }
+      }
+    }
+    const brief = {
+      mount: p.mount ?? 'floor',
+      bounds: p.bounds,
+      size_m: [p.bounds.max[0] - p.bounds.min[0], p.bounds.max[1] - p.bounds.min[1], p.bounds.max[2] - p.bounds.min[2]],
+      object_count: asmObjects.length,
+      kind_counts: kindCounts,
+      model_count: Object.keys(assemblyModels).length,
+      has_lights: (kindCounts.light ?? 0) > 0,
+      has_cameras: (kindCounts.camera ?? 0) > 0,
+      has_volumes: (kindCounts.volume ?? 0) > 0,
+      source: { document_id: p.document_id, revision: String(this.revision), root_count: roots.length },
+    }
+    const asset = {
+      id, title: p.target.title, description: '', kind: 'assembly', revision: '1', content_id: contentID, content_revision_id: rev,
+      unavailable: false, is_favorite: false, rating: null, palette: [], created_at: '2026-12-10T00:00:00Z', deleted_at: null, purge_after: null, group_ids: p.target.group_ids ?? [], tag_ids: [],
+      assembly: brief,
+      assembly_models: assemblyModels,
+      content: {
+        id: rev, content_id: contentID, kind: 'assembly', sequence: '1', truncated: false,
+        media: [{ role: 'thumbnail', blob_id: 'png', mime: 'image/png', byte_size: thumbBytes?.byteLength ?? 64, width: 256, height: 256, duration_ms: null }],
+        payload: { assembly: { mount: brief.mount, bounds: p.bounds, content_hash: hash, objects: asmObjects, source: brief.source } },
+      },
+    }
+    this.library.push(asset)
+    this.assemblyAssets.set(hash, asset)
+    return [201, { asset_id: id, revision: '1', title: asset.title, description: '', content_revision_id: rev, library_revision: '1', tag_mapping: {}, tags_created: [], tags_reused: [], reused: false }]
   }
   /**
    * POST /assets/from-glb: the staged GLB, its thumbnail and images taken, a model revision of the imported kind with
@@ -644,7 +773,28 @@ async function route(page, server) {
       server.assetQueries.push(url.searchParams.toString())
       const kind = url.searchParams.get('kind')
       const q = url.searchParams.get('q')
-      const items = server.library.filter((a) => (!kind || a.kind === kind) && (!q || a.title.includes(q)))
+      const items = server.library
+        .filter((a) => (!kind || a.kind === kind) && (!q || a.title.includes(q)))
+        .map((a) => {
+          if (a.kind !== 'assembly' || !a.content?.payload?.assembly) return a
+          const { assembly_models: _m, ...rest } = a
+          const b = a.assembly
+          return {
+            ...rest,
+            content: {
+              ...a.content,
+              truncated: true,
+              payload: {
+                assembly: {
+                  mount: b.mount, bounds: b.bounds, content_hash: a.content.payload.assembly.content_hash,
+                  object_count: b.object_count, kind_counts: b.kind_counts, model_count: b.model_count,
+                  has_lights: b.has_lights, has_cameras: b.has_cameras, has_volumes: b.has_volumes,
+                  ...(b.source ? { source: b.source } : {}),
+                },
+              },
+            },
+          }
+        })
       return json(200, { items, next_cursor: '', total_count: items.length, library_revision: '1' })
     }
     if (path.startsWith('/assets/ccas_') && request.method() === 'GET') {
@@ -662,6 +812,10 @@ async function route(page, server) {
     }
     if (path === '/assets/from-glb' && request.method() === 'POST') {
       const [status, body] = server.importModel(request.postDataJSON())
+      return json(status, body)
+    }
+    if (path === '/assets/from-scene-assembly' && request.method() === 'POST') {
+      const [status, body] = server.saveAssembly(request.postDataJSON())
       return json(status, body)
     }
     if (path === '/assets/from-scene-model' && request.method() === 'POST') {
@@ -23245,6 +23399,123 @@ await check('scene-hierarchy-and-merge (M1): arbitrary parent drag, cascading hi
     assert.ok(server.scene.objects.some((o) => o.name === '杯箱组合'), 'redo restored merged model')
     assert.equal(server.object(cupID), undefined)
     assert.equal(server.object(bgID), undefined)
+
+    assert.deepEqual(errors, [])
+  } finally {
+    await context.close()
+  }
+})
+
+await check('scene-assembly-library (M2): save group assembly -> dedup reuse -> asset panel 组合 tab drag-drop snap unpack -> 1-step Cmd+Z undo -> re-place & param edit I7 fork', async () => {
+  const server = new SceneServer()
+  const pillarRev = server.seedModel()
+  const pillarContentID = server.models.get(pillarRev).content_id
+  const grpID = objectID('m2grp')
+  const lampPillarID = objectID('m2pil')
+  const baseBoxID = objectID('m2box')
+  const lightID = objectID('m2lit')
+  const camID = objectID('m2cam')
+  const tableID = objectID('m2tbl')
+
+  seed(server, [
+    { id: tableID, kind: 'primitive', name: '展示台', order: 1, transform: { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, primitive: { builtin: 'box@1', params: { width: 6, height: 1, depth: 6 } } },
+    { id: grpID, kind: 'group', name: '落地灯套件', order: 2, transform: { position: [3, 0, -2], rotation: [0, 0, 0, 1], scale: [1, 1, 1] } },
+    { id: lampPillarID, kind: 'model_instance', name: '灯柱', parent_id: grpID, order: 0, transform: { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, model: { content_revision_id: pillarRev }, material_slots: { stone: { preset: 'marble@1', params: {} } } },
+    { id: baseBoxID, kind: 'primitive', name: '底座', parent_id: grpID, order: 1, transform: { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, primitive: { builtin: 'box@1', params: { width: 0.8, height: 0.15, depth: 0.8 } } },
+    { id: lightID, kind: 'light', name: '灯泡', parent_id: lampPillarID, order: 0, transform: { position: [0, 2.8, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, light: { type: 'point', color: '#ffd8a8', intensity: 30, cast_shadow: false, distance: 8, decay: 2, radius_m: 0.1 } },
+    { id: camID, kind: 'camera', name: '特写机位', parent_id: grpID, order: 2, transform: { position: [0, 1.5, 2], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, camera: { focal_mm: 50, focus_object_id: lampPillarID } },
+  ])
+
+  const { context, page, errors } = await open(server, { query: '?library=1' })
+  try {
+    // 1. Select group 落地灯套件 -> Properties -> 「存为组合资产…」 -> verify 256x256 PNG thumbnail & save.
+    await page.getByRole('treeitem', { name: /落地灯套件/ }).click()
+    await propTab(page, '物件属性')
+    const saveBtn = page.getByRole('button', { name: '存为组合资产…' })
+    const dialog = page.getByRole('dialog', { name: '存入个人资产库' })
+    await saveBtn.click()
+    await dialog.waitFor()
+    assert.equal(await dialog.getByRole('textbox', { name: '资产名称' }).inputValue(), '落地灯套件')
+    await dialog.getByRole('button', { name: '存入', exact: true }).click()
+    await dialog.waitFor({ state: 'detached', timeout: 30_000 })
+    await page.locator('#notice').filter({ hasText: '已存入资产库' }).waitFor()
+    assert.equal(server.library.length, 1)
+    const savedAsm = server.library[0]
+    assert.equal(savedAsm.kind, 'assembly')
+    assert.equal(savedAsm.assembly.object_count, 4, 'single visible/unlocked group unwrapped cleanly')
+    const thumbBytes = server.images.get(savedAsm.content_revision_id)
+    assert.deepEqual(pngSize(thumbBytes), { width: 256, height: 256 })
+
+    // 2. Save again into group「柱子」-> dedup reuse toast, zero duplicate assets.
+    await saveBtn.click()
+    await dialog.waitFor()
+    await dialog.locator('select[name="group"]').selectOption('cgrp_qa')
+    await dialog.getByRole('button', { name: '存入', exact: true }).click()
+    await dialog.waitFor({ state: 'detached', timeout: 30_000 })
+    await page.locator('#notice').filter({ hasText: '这个组合已在资产库中，已归入「柱子」' }).waitFor()
+    assert.equal(server.library.length, 1)
+
+    // 3. Open AssetPanel -> 「组合」 tab (no 我的/内置 or 导入模型), drag-drop onto 展示台 top to snap & unpack!
+    const canvas = page.locator('.cc-scene-editor canvas')
+    await canvas.click({ position: { x: 20, y: 20 } })
+    await page.keyboard.press('Shift+KeyA')
+    await page.getByRole('menuitem', { name: '从资产库添加…' }).click()
+    const panel = page.locator('.cc-scene-assets')
+    await panel.waitFor()
+    await panel.getByRole('tab', { name: '组合', exact: true }).click()
+    assert.equal(await panel.getByRole('button', { name: '导入模型' }).count(), 0)
+    assert.equal(await panel.getByRole('tab', { name: '内置', exact: true }).count(), 0)
+    const asmCard = panel.getByRole('listbox', { name: '组合', exact: true }).getByRole('option', { name: '落地灯套件', exact: true })
+    await asmCard.waitFor()
+
+    const { box } = await viewportCenter(page)
+    const cmdsBeforeDrop = server.commands.length
+    await asmCard.dragTo(canvas, { targetPosition: { x: box.width / 2, y: box.height / 2 } })
+    await waitFor(() => server.commands.length === cmdsBeforeDrop + 1, 'assembly drop add_objects landed', 15_000)
+    await saved(page)
+
+    const dropOps = server.commands.at(-1).payload.operations
+    assert.equal(dropOps.length, 1)
+    assert.equal(dropOps[0].op, 'add_objects')
+    const added = dropOps[0].objects
+    assert.equal(added.length, 5, '1 root group + 4 unpacked objects')
+    const placedRoot = added[0]
+    assert.equal(placedRoot.kind, 'group')
+    assert.equal(placedRoot.name, '落地灯套件')
+    assert.ok(close(placedRoot.transform.position[1], 1, 1e-2), `snapped on 展示台 top y=1: ${placedRoot.transform.position}`)
+    const unpackedPillar = added.find((o) => o.name === '灯柱')
+    const unpackedCam = added.find((o) => o.name === '特写机位')
+    assert.ok(unpackedPillar && unpackedPillar.id !== lampPillarID, 'fresh sobj ID for pillar')
+    assert.equal(unpackedCam?.camera?.focus_object_id, unpackedPillar.id, 'internal focus_local_id remapped to new pillar ID')
+
+    // 4. 1-step Cmd+Z undo removes the entire unpacked assembly!
+    const countBeforeUndo = server.scene.objects.length
+    await focusEditor(page)
+    await page.keyboard.press(`${modKey}+KeyZ`)
+    await waitFor(() => server.scene.objects.length === countBeforeUndo - 5, '1-step Cmd+Z removed entire unpacked assembly', 15_000)
+    await saved(page)
+    assert.equal(server.object(placedRoot.id), undefined)
+
+    // 5. Re-place via double-click, select unpacked code model「灯柱」, retune height -> I7 forks a new content_id!
+    const cmdsBeforeDbl = server.commands.length
+    await asmCard.dblclick()
+    await waitFor(() => server.commands.length === cmdsBeforeDbl + 1, 'assembly double-click placed', 15_000)
+    await saved(page)
+    const placed2 = server.commands.at(-1).payload.operations[0].objects
+    const newPillar = placed2.find((o) => o.name === '灯柱')
+    assert.ok(newPillar)
+    await page.getByRole('treeitem', { name: /灯柱/ }).last().click()
+    await propTab(page, '物件数据')
+    const cmdsBeforeRetune = server.commands.length
+    const heightInput = page.getByLabel('高度（m）', { exact: true })
+    await heightInput.fill('4')
+    await heightInput.press('Enter')
+    await waitFor(() => server.commands.length === cmdsBeforeRetune + 1, 'retune command landed', 20_000)
+    await saved(page)
+    const forkedRev = server.object(newPillar.id).model.content_revision_id
+    assert.notEqual(forkedRev, pillarRev, 'retuned instance got new revision')
+    assert.notEqual(server.models.get(forkedRev).content_id, pillarContentID, 'I7 forked new content_id for assembly-held model')
+    assert.equal(server.models.get(pillarRev).generator.params.height, 3, 'original assembly model revision stays untouched')
 
     assert.deepEqual(errors, [])
   } finally {

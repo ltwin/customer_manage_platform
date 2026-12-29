@@ -15,6 +15,7 @@ export type DocumentHost = {
   agentState?: 'run' | 'wait'
 }
 export type ResultProps = {
+  studio?: boolean
   latest?: boolean
   succeeded?: boolean
   conversation?: string
@@ -26,6 +27,7 @@ export type ResultProps = {
   request?: import('../../api/schema').components['schemas']['CreativeAgentMessageBlock'][]
 }
 type Extension = {
+  shareWorkingFrame?: boolean
   Photography?: ComponentType<import('../../creative-scene/SceneEditor.tsx').PhotographyProps>
   openPose?: () => void
   searchSocial?: () => void

@@ -16,6 +16,12 @@ tags: [shoot-planning, creative-workflow, cosplay, collaboration, run-mode]
 
 [原型需求与评审依据](../../.lti/features/2026-12-23-shoot-planning-collaboration/discovery/v33-requirements.md) · [阶段清单与验收证据](../../.lti/features/2026-12-23-shoot-planning-collaboration/discovery/v33-tasks.md)。本条记录工作树中的原型范围，正式产品发布状态仍以 roadmap 为准。
 
+## V34 工作树演示 · 共享现场（2026-12-29）
+
+场地、灯组和道具可以从同一资产库取用和组合。选择保留初始场景后仍能补放场馆或无影棚。摄影师与助手使用同一份场景、镜头和道具关系。手动调整可在工作区间保留，临时预览不对助手生效。个人撤销和重做只影响手动操作。助手在会话产物清单里定位、比较、恢复，遇到后续手改须先处理冲突。
+
+[讨论记录](../../.lti/features/2026-12-23-shoot-planning-collaboration/discovery/brainstorm.md#v34--两个工作区共用资产与现场) · [任务与验收](../../.lti/features/2026-12-23-shoot-planning-collaboration/discovery/v34-tasks.md) · [体验指南](../../docs/prototypes/creative-workspace/v34/README.md)
+
 ## 媒体生成多供应商路由（2026-10-15）
 
 owner 批准接入 RunningHub，并补齐同一逻辑模型的有序多部署路由，替代旧生图设计中“等第二家供应商出现再做多供应商”的暂缓范围。

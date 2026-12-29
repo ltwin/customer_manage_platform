@@ -1,10 +1,12 @@
 import type { components } from '../../api/schema'
 import type { Asset, CanvasNode } from '../editor/api.ts'
 import {
+  assemblyPlacementNotice,
   assetActions,
   assetGap,
   assetWidth,
   type CanvasAsset,
+  hasAssemblyAsset,
   isCanvasAsset,
   hasPoseAsset,
   posePlacementNotice,
@@ -16,6 +18,7 @@ export function validatePlacementAssets(
 ): asserts assets is CanvasAsset[] {
   if (assets.some((a) => a.kind === 'hdri')) throw new PlacementError('HDRI 只能用于 3D 场景的环境天空')
   if (hasPoseAsset(assets)) throw new PlacementError(posePlacementNotice)
+  if (hasAssemblyAsset(assets)) throw new PlacementError(assemblyPlacementNotice)
   if (
     !assets.length ||
     assets.length > 100 ||

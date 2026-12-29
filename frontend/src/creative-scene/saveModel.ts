@@ -1,14 +1,19 @@
 import type { components } from '../api/schema'
 import type { SceneDocument, SceneObject } from './api.ts'
+import { collectAssemblyPlan, type AssemblyBounds, type AssemblyMount, type AssemblyPlan, type AssemblySaveInput } from './assembly/plan.ts'
 import type { SceneModel } from './models/cache.ts'
-import { parsePlaceholder } from './state/apply.ts'
 import type { Intent } from './state/intents.ts'
 
 type MaterialSlot = NonNullable<SceneObject['material_slots']>[string]
 
-// Saving a scene's code model into the asset library: which version, and
-// whether it can be saved now. The canvas page holds the dialog; it imports
-// only these types, never the editor (three.js stays out of its bundle).
+// Saving a scene's code model, material slot, or assembly into the asset
+// library: which version, and whether it can be saved now. The canvas page
+// holds the dialog; it imports only these types/helpers, never three.js.
+
+export type DocumentConflict = components['schemas']['CreativeDocumentConflict']
+
+const placeholderPattern = /^local(-content)?:([^:]+):([a-z0-9_]{1,32})$/
+const isPlaceholderRevision = (id: string) => placeholderPattern.test(id)
 
 /** An asset the drawer hands the editor to place. */
 export type LibraryAsset = components['schemas']['CreativeLibraryAsset']
@@ -35,10 +40,10 @@ export type SaveModelRequest = {
   /** Renders the target with its materials and stages the PNG; resolves to the upload's ID. */
   thumbnail(target: SaveTarget, signal: AbortSignal): Promise<string>
   /**
-   * After a conflict: re-reads, waits until the editor shows the unit at
-   * currentRev and checks the object again.
+   * After a conflict: re-reads, waits until the editor shows the conflicted
+   * unit(s) at their new revision and checks the object again.
    */
-  refresh(currentRev: string, signal: AbortSignal): Promise<SaveTarget | { error: string }>
+  refresh(conflicts: readonly DocumentConflict[], signal: AbortSignal): Promise<SaveTarget | { error: string }>
 }
 
 /** The slot a 「存为材质资产」 dialog froze when it opened. */
@@ -60,10 +65,31 @@ export type SaveMaterialRequest = {
   target: MaterialTarget
   /** Renders the slot on the material ball and stages the PNG; resolves to the upload's ID. */
   thumbnail(target: MaterialTarget, signal: AbortSignal): Promise<string>
-  refresh(currentRev: string, signal: AbortSignal): Promise<MaterialTarget | { error: string }>
+  refresh(conflicts: readonly DocumentConflict[], signal: AbortSignal): Promise<MaterialTarget | { error: string }>
 }
 
-export type SaveRequest = SaveModelRequest | SaveMaterialRequest
+/** The selection subtree a 「存为组合资产」 dialog froze when it opened. */
+export type AssemblyTarget = {
+  frame?: number
+  objectIDs: string[]
+  objects: SceneObject[]
+  expectedUnits: Record<string, string>
+  origin: [number, number, number]
+  bounds: AssemblyBounds
+  mount: AssemblyMount
+  name: string
+}
+
+/** 存为组合资产: shares SaveModelDialog and multi-unit conflict refresh. */
+export type SaveAssemblyRequest = {
+  kind: 'assembly'
+  documentID: string
+  target: AssemblyTarget
+  thumbnail(target: AssemblyTarget, signal: AbortSignal): Promise<string>
+  refresh(conflicts: readonly DocumentConflict[], signal: AbortSignal): Promise<AssemblyTarget | { error: string }>
+}
+
+export type SaveRequest = SaveModelRequest | SaveMaterialRequest | SaveAssemblyRequest
 
 export type SaveInput = {
   selected: readonly string[]
@@ -86,7 +112,7 @@ export function saveTarget(input: SaveInput): SaveTarget | { error: string } {
   if (o.kind === 'model_instance' && o.model?.builtin) return { error: '内置模型不能存入资产库' }
   const revision = o.kind === 'model_instance' ? o.model?.content_revision_id : undefined
   if (!revision) return { error: '只有模型能存入资产库' }
-  if (parsePlaceholder(revision)) return { error: '模型还在生成' }
+  if (isPlaceholderRevision(revision)) return { error: '模型还在生成' }
   if (input.previews[o.id]) return { error: '参数修改还在生成，稍后再存' }
   const summary = input.models[revision]
   if (!summary?.usable) return { error: '模型不可用' }
@@ -106,6 +132,22 @@ export function materialTarget(input: Omit<SaveInput, 'selected' | 'models' | 'p
   const unitRev = input.base?.unit_revs[unit]
   if (!unitRev || input.unsaved.some((i) => unit in i.expected)) return { error: '正在保存，稍后再试' }
   return { objectID: o.id, slotID, unitRev, slot: structuredClone(slot), name: `${o.name || '物件'} · ${label(slot.preset)}` }
+}
+
+/** What the selection can save as an assembly asset, or the first reason it cannot. */
+export function assemblyTarget(input: AssemblySaveInput): AssemblyTarget | { error: string } {
+  const plan: AssemblyPlan | { error: string } = collectAssemblyPlan(input)
+  if ('error' in plan) return plan
+  return {
+    frame: input.frame,
+    objectIDs: plan.objectIDs,
+    objects: plan.objects,
+    expectedUnits: plan.expectedUnits,
+    origin: plan.origin,
+    bounds: plan.bounds,
+    mount: plan.mount,
+    name: plan.name,
+  }
 }
 
 type Watched = {
@@ -131,6 +173,44 @@ export function whenShown(store: Watched, objectID: string, currentRev: string, 
       if (!base) return
       const gone = !base.scene.objects.some((o) => o.id === objectID)
       if (gone || Number(base.unit_revs[unit] ?? 0) >= Number(currentRev)) done(true)
+    }
+    const stop = store.subscribe(check)
+    if (signal.aborted) return done(false)
+    signal.addEventListener('abort', aborted)
+    check()
+  })
+}
+
+/**
+ * Resolves true once the session's snapshot reflects every conflicted unit in
+ * `conflicts`: each unit with a `current_rev` is at or past that revision, and
+ * any unit whose `current_rev` is null has vanished from `base.unit_revs` (or
+ * `objects` has advanced past its frozen expected revision).
+ */
+export function whenAssemblyShown(
+  store: Watched,
+  conflicts: readonly DocumentConflict[],
+  signal: AbortSignal,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const done = (shown: boolean) => {
+      stop()
+      signal.removeEventListener('abort', aborted)
+      resolve(shown)
+    }
+    const aborted = () => done(false)
+    const check = () => {
+      const base = store.getState().base
+      if (!base) return
+      if (!conflicts.length) return done(true)
+      const allReady = conflicts.every((c) => {
+        if (c.current_rev != null) {
+          return Number(base.unit_revs[c.unit] ?? 0) >= Number(c.current_rev)
+        }
+        if (!(c.unit in base.unit_revs)) return true
+        return c.expected_rev != null && Number(base.unit_revs['objects'] ?? 0) > Number(c.expected_rev)
+      })
+      if (allReady) done(true)
     }
     const stop = store.subscribe(check)
     if (signal.aborted) return done(false)

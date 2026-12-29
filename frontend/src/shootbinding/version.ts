@@ -1,14 +1,17 @@
 import { demoPage } from '../shootdemo/entry.ts'
 
 const page = typeof location === 'undefined' ? undefined : demoPage(location.pathname)
-export const photoStudio = page === 'v33'
+export const sharedStudio = page === 'v34'
+export const photoStudio = sharedStudio || page === 'v33'
 export const artStudio = photoStudio || page === 'v32'
 export const intentStudio = artStudio || page === 'v31'
 export const batchStudio = intentStudio || page === 'v30'
 export const inspirationStudio = page === 'v29' || batchStudio
 export const inspirationKey = artStudio
   ? photoStudio
-    ? 'inspiration33'
+    ? sharedStudio
+      ? 'inspiration34'
+      : 'inspiration33'
     : 'inspiration32'
   : intentStudio
     ? 'inspiration31'

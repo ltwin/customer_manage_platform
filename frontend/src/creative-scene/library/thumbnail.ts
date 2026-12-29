@@ -2,12 +2,17 @@ import * as THREE from 'three'
 import type { SceneObject } from '../api.ts'
 import { ballBounds, ballGeometry } from '../materials/ball.ts'
 import { builtinSource, materialEntry } from '../materials/catalog.ts'
-import { imageStatus, loadSlotImages, textureSources, type ImageHold } from '../materials/images.ts'
+import { holdImages, imageStatus, loadSlotImages, slotTextureKeys, textureSources, type ImageHold } from '../materials/images.ts'
 import { mapInputLabel, mapInputs } from '../materials/slotEdits.ts'
 import { ThumbnailError } from '../saveModel.ts'
 import { drawnGeometries, keyOf, materialFor } from '../materials/instances.ts'
 import { onGeometry, resolvePart, resolveSlot } from '../materials/resolve.ts'
-import { stillMeshes, type ModelParts } from '../models/cache.ts'
+import { stillMeshes, type ModelParts, type SceneModel } from '../models/cache.ts'
+import { builtinSummaries } from '../models/catalog.ts'
+import type { Faces } from '../models/faces.ts'
+import { modelKey } from '../models/key.ts'
+import { buildAssemblyGroup, nodesFromSceneSelection } from '../assembly/render.ts'
+import type { AssemblyBounds } from '../assembly/plan.ts'
 import { roomEnvironment } from '../render/sky.ts'
 import { drawThumbnail, frame, onThumbnailGPU } from '../sandbox/thumbnail.ts'
 import type { WebGPURenderer } from 'three/webgpu'
@@ -64,6 +69,57 @@ export async function renderMaterialBall(slot: Slot): Promise<Blob> {
     return await shoot(scene, ballBounds)
   } finally {
     images.release()
+  }
+}
+
+/**
+ * An assembly asset's card thumbnail: all selected subtree objects (including
+ * layer-0 light/camera/volume/empty indicators) framed by the assembly bounds.
+ */
+export async function renderAssemblyThumbnail(
+  allObjects: readonly SceneObject[],
+  subtreeObjects: readonly SceneObject[],
+  origin: readonly number[],
+  bounds: AssemblyBounds,
+  models: Readonly<Record<string, SceneModel | undefined>>,
+  loadParts: (key: string, faces: Faces | null | undefined) => Promise<ModelParts>,
+): Promise<Blob> {
+  const modelKeys = new Set<string>()
+  const slotList: Slots[] = []
+  for (const o of subtreeObjects) {
+    if (o.kind === 'model_instance') {
+      const k = modelKey(o.model)
+      if (k) modelKeys.add(k)
+    }
+    if (o.material_slots && Object.keys(o.material_slots).length > 0) slotList.push(o.material_slots)
+  }
+  const loadedParts = new Map<string, ModelParts>()
+  await Promise.all(
+    [...modelKeys].map(async (k) => {
+      const summary = models[k] ?? builtinSummaries[k]
+      if (!summary?.usable) return
+      try {
+        loadedParts.set(k, await loadParts(k, summary.faces))
+      } catch {
+        // Leave missing so buildAssemblyGroup draws a placeholder instead of crashing thumbnail capture.
+      }
+    }),
+  )
+  const keys = slotTextureKeys(slotList)
+  const images: ImageHold | null = keys.length
+    ? await holdImages(keys).catch(() => {
+        throw new ThumbnailError('部分贴图的图片加载失败或超出显存预算')
+      })
+    : null
+  const nodes = nodesFromSceneSelection(allObjects, subtreeObjects, origin)
+  const built = buildAssemblyGroup(nodes, models, loadedParts, 'material')
+  try {
+    const scene = lit()
+    scene.add(built.group)
+    return await shoot(scene, bounds)
+  } finally {
+    built.dispose()
+    images?.release()
   }
 }
 

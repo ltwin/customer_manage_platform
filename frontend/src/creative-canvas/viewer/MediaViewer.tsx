@@ -27,13 +27,17 @@ import { contentText } from '../editor/content.ts'
 import { clampPan, zoomAt, wheelZoom, type Zoom } from './zoom.ts'
 import { ViewerImageCache } from './imageCache.ts'
 import { assetMaterial, modelFaces, modelManifest, modelMaterials } from './modelInfo.ts'
+import { assemblyPayloadOf, isFullAssemblyPayload } from './assemblyInfo.ts'
 
-// three.js 只随模型、材质的查看浮窗加载，资产库页和画布页平时不请求。
+// three.js 只随模型、材质、组合的查看浮窗加载，资产库页和画布页平时不请求。
 const ModelPreview = lazy(
   () => import('../../creative-scene/preview/ModelPreview.tsx'),
 )
 const MaterialPreview = lazy(
   () => import('../../creative-scene/preview/MaterialPreview.tsx'),
+)
+const AssemblyPreview = lazy(
+  () => import('../../creative-scene/preview/AssemblyPreview.tsx'),
 )
 import './viewer.css'
 
@@ -51,6 +55,8 @@ export type ViewerItem = {
   builtinPoseThumbnail?: string
   /** 内置模型（data: 内置模型库）：按模型键加载，带条目的 manifest、材质和打包进来的缩略图。 */
   builtinModel?: { key: string; manifest: components['schemas']['CreativeModelManifest']; materials: components['schemas']['CreativeSceneMaterialSlots']; thumbnail: string }
+  /** 组合资产单详情返回的内部模型摘要表，列表态为 undefined。 */
+  assembly_models?: components['schemas']['CreativeLibraryAsset']['assembly_models']
 }
 /** 通用查看外框；宿主负责列表、详情读取、信息面板与动作。 */
 export default function MediaViewer({
@@ -178,7 +184,7 @@ export default function MediaViewer({
               </button>
             </div>
           ) : loading &&
-            (item.kind !== 'image' || !item.content?.media?.length) ? (
+            ((item.kind !== 'image' && item.kind !== 'assembly') || !item.content?.media?.length) ? (
             <div className="v-state" role="status">
               正在读取素材…
             </div>
@@ -199,6 +205,11 @@ export default function MediaViewer({
                 />
               ) : item.kind === 'material' ? (
                 <MaterialStage
+                  key={`${item.id}:${item.content?.id ?? ''}`}
+                  item={item}
+                />
+              ) : item.kind === 'assembly' ? (
+                <AssemblyStage
                   key={`${item.id}:${item.content?.id ?? ''}`}
                   item={item}
                 />
@@ -438,6 +449,48 @@ function MaterialStage({ item }: { item: ViewerItem }) {
       }
     >
       <MaterialPreview slot={slot} title={item.title} thumbnail={still} />
+    </Suspense>
+  )
+}
+
+function AssemblyStage({ item }: { item: ViewerItem }) {
+  const thumbnail = useMediaURL(
+    item.content?.id,
+    item.content?.media,
+    'thumbnail',
+    true,
+  )
+  const payload = assemblyPayloadOf(item.content)
+  if (!item.content || !isFullAssemblyPayload(payload) || item.assembly_models === undefined) {
+    return (
+      <div className="v-model">
+        {thumbnail.url ? (
+          <img className="v-model-still" src={thumbnail.url} alt={item.title} />
+        ) : (
+          <div className="v-state" role="status">
+            正在读取组合…
+          </div>
+        )}
+      </div>
+    )
+  }
+  return (
+    <Suspense
+      fallback={
+        <div className="v-model">
+          {thumbnail.url && (
+            <img className="v-model-still" src={thumbnail.url} alt={item.title} />
+          )}
+        </div>
+      }
+    >
+      <AssemblyPreview
+        revision={item.content.id}
+        assembly={payload}
+        assemblyModels={item.assembly_models}
+        title={item.title}
+        thumbnail={thumbnail.url}
+      />
     </Suspense>
   )
 }

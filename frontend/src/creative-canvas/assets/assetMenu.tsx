@@ -13,7 +13,7 @@ import {
 import type { CanvasMenuItem } from '../editor/CanvasContextMenu.tsx'
 import type * as api from '../editor/api.ts'
 import type { Action } from './BatchBar.tsx'
-import { hasPoseAsset, isCanvasAsset } from '../editor/assetPlacement.ts'
+import { hasAssemblyAsset, hasPoseAsset, isCanvasAsset, isDownloadableAsset } from '../editor/assetPlacement.ts'
 
 /** 素材右键菜单：独立页与画布抽屉共用；抽屉多一项「放入画布」。 */
 export function assetMenuItems({
@@ -53,8 +53,8 @@ export function assetMenuItems({
     }
   if (assets.some((a) => a.deleted_at)) return null
   const unavailable = assets.some((a) => a.unavailable)
-  // 模型、材质和姿态只能用在 3D 场景；混选含姿态时统一拒绝画布与项目放置。
-  const placeable = assets.some(isCanvasAsset) && !hasPoseAsset(assets)
+  // 模型、材质、姿态与组合只能用在 3D 场景；混选含姿态或组合时统一拒绝画布与项目放置。
+  const placeable = assets.some(isCanvasAsset) && !hasPoseAsset(assets) && !hasAssemblyAsset(assets)
   const entries: { kind: Action; label: string; Icon: typeof Star }[] = [
     { kind: 'rate', label: '评分…', Icon: Star },
     { kind: 'project', label: '放入项目…', Icon: ArrowUpRight },
@@ -71,7 +71,7 @@ export function assetMenuItems({
   const items: CanvasMenuItem[] = entries
     .filter(({ kind }) =>
       (kind !== 'project' || placeable) &&
-      (kind !== 'download' || assets.some((asset) => asset.kind !== 'character' && asset.kind !== 'layered_image'))
+      (kind !== 'download' || assets.some(isDownloadableAsset))
     )
     .map(({ kind, label, Icon }) => ({
     label,
@@ -90,7 +90,7 @@ export function assetMenuItems({
       disabled: blocked || tooMany,
       action: onRemoveFromGroup,
     })
-  if (onPlace && placeable && !hasPoseAsset(assets))
+  if (onPlace && placeable && !hasPoseAsset(assets) && !hasAssemblyAsset(assets))
     items.unshift(
       {
         label: '放入画布',

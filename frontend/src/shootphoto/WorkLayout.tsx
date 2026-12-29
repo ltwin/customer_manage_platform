@@ -50,6 +50,7 @@ type Props = {
   stage: ReactNode
   plan: ReactNode
   side: boolean
+  compactPanel?: (next: boolean) => void
   right: boolean
   swapped: boolean
   reference?: string
@@ -62,6 +63,7 @@ export function WorkLayout({
   plan,
   side,
   right,
+  compactPanel,
   swapped,
   reference,
   clear,
@@ -131,6 +133,16 @@ export function WorkLayout({
         } as CSSProperties
       }
     >
+      {compactPanel && right && (
+        <div className="ph-narrow-switch" role="group" aria-label="取景下方显示">
+          <button aria-pressed={side} onClick={() => compactPanel(true)}>
+            物件属性
+          </button>
+          <button aria-pressed={!side} onClick={() => compactPanel(false)}>
+            顶视与清单
+          </button>
+        </div>
+      )}
       {side && inspector}
       {stage}
       {monitor}

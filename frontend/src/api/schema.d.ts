@@ -1661,6 +1661,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/creative/assets/from-scene-assembly": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 把 3D 场景中的编组或多选物件子树规范化为不可变组合资产存入个人库；内容哈希相同时复用已有可用组合并追加归类
+         * @description 只读场景，不产生场景修订；组合内部保留相对层级、参数、材质槽、光源、体积、内置素体静态姿态与内部相机对焦引用（不含动画关键帧）。 先校验 expected_units["objects"]，不符立即返回 409 creative_document_conflict（details.conflicts 同场景命令），再核对展开子树全部对象单元版本； 参数非法、缩略图非 256×256 PNG 或拆壳/归一化存在剪切或尺度越界返回 400 validation_failed； 内部模型或贴图不可展示返回 400 creative_model_unavailable / creative_image_unavailable； 场景、对象、分组或标签不存在返回 404；场景在回收站返回 409 creative_state_conflict； 新建时缩略图上传不可用返回 409 creative_upload_unavailable； 展开物件超 500、去重模型超 300、去重贴图超 64 或载荷超 512 KiB 返回 413 creative_size_limit。
+         */
+        post: operations["createCreativeAssetFromSceneAssembly"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/creative/assets/from-glb": {
         parameters: {
             query?: never;
@@ -3877,7 +3897,109 @@ export interface components {
             };
         };
         /** @description 响应里的内容载荷。资产列表与资产读取中的模型不含代码（CreativeModelPreviewPayload）；代码经 GET /creative/content-revisions/{id} 读取。 */
-        CreativeContentRevisionPayload: components["schemas"]["CreativeTextPayload"] | components["schemas"]["CreativeLinkPayload"] | components["schemas"]["CreativeMediaPayload"] | components["schemas"]["CreativeModelPayload"] | components["schemas"]["CreativeModelPreviewPayload"] | components["schemas"]["CreativeMaterialPayload"] | components["schemas"]["CreativeCharacterContentPayload"] | components["schemas"]["CreativePoseContentPayload"] | components["schemas"]["CreativeHDRIContentPayload"];
+        CreativeContentRevisionPayload: components["schemas"]["CreativeTextPayload"] | components["schemas"]["CreativeLinkPayload"] | components["schemas"]["CreativeMediaPayload"] | components["schemas"]["CreativeModelPayload"] | components["schemas"]["CreativeModelPreviewPayload"] | components["schemas"]["CreativeMaterialPayload"] | components["schemas"]["CreativeCharacterContentPayload"] | components["schemas"]["CreativePoseContentPayload"] | components["schemas"]["CreativeHDRIContentPayload"] | components["schemas"]["CreativeAssemblyContentPayload"] | components["schemas"]["CreativeAssemblyPreviewContentPayload"];
+        CreativeAssemblyBounds: {
+            min: number[];
+            max: number[];
+        };
+        /** @description 来源场景记录，仅展示，不参与查重，不构成外键引用。 */
+        CreativeAssemblySource: {
+            document_id: string;
+            revision: components["schemas"]["CreativeRevision"];
+            root_count: number;
+        };
+        /** @description 组合内的摄像机设置，与 CreativeSceneCamera 一致，但将 focus_object_id 替换为组合内部引用 focus_local_id。 */
+        CreativeAssemblyCamera: {
+            focal_mm?: number;
+            sensor_mm?: number[];
+            aspect?: string;
+            near?: number;
+            far?: number;
+            label?: string;
+            depth_of_field?: boolean;
+            f_stop?: number;
+            focus?: number;
+            /** @description 指向本组合内另一物件的 local_id；指向组合外或无对焦目标时为空字符串。 */
+            focus_local_id?: string;
+            iso?: number;
+            shutter_s?: number;
+            /** @enum {string} */
+            exposure_mode?: "ambient" | "manual";
+            exposure_compensation?: number;
+        };
+        /** @description 收藏帧生效的骨骼关系。仅引用组合内部人物，放置时重建目标 ID。 */
+        CreativeAssemblyBinding: {
+            /** @enum {string} */
+            mode: "parent" | "follow" | "fixed";
+            actor_local_id: string;
+            driver?: components["schemas"]["CreativeSceneBoneSocket"];
+            targets?: components["schemas"]["CreativeSceneBoneSocket"][];
+        };
+        CreativeAssemblyObject: {
+            local_id: string;
+            parent_local_id: string | null;
+            /** @enum {string} */
+            kind: "primitive" | "model_instance" | "light" | "camera" | "group" | "volume";
+            name: string;
+            order: number;
+            transform: components["schemas"]["CreativeSceneTransform"];
+            visible: boolean;
+            locked: boolean;
+            primitive?: components["schemas"]["CreativeScenePrimitive"];
+            model?: components["schemas"]["CreativeSceneModelRef"];
+            material_slots?: components["schemas"]["CreativeSceneMaterialSlots"];
+            pose?: components["schemas"]["CreativeScenePose"];
+            light?: components["schemas"]["CreativeSceneLight"];
+            camera?: components["schemas"]["CreativeAssemblyCamera"];
+            binding?: components["schemas"]["CreativeAssemblyBinding"];
+            volume?: components["schemas"]["CreativeSceneVolume"];
+        };
+        CreativeAssemblyContentPayload: {
+            assembly: components["schemas"]["CreativeAssemblyPayload"];
+        };
+        /** @description 完整组合资产载荷（上限 512 KiB），由单资产详情或内容修订接口返回。 */
+        CreativeAssemblyPayload: {
+            /** @enum {string} */
+            mount: "floor" | "wall" | "ceiling" | "free";
+            bounds: components["schemas"]["CreativeAssemblyBounds"];
+            content_hash: string;
+            objects: components["schemas"]["CreativeAssemblyObject"][];
+            source?: components["schemas"]["CreativeAssemblySource"];
+        };
+        CreativeAssemblyPreviewContentPayload: {
+            assembly: components["schemas"]["CreativeAssemblyPreviewPayload"];
+        };
+        /** @description 资产列表中的组合预览载荷，已剥离 objects，仅保留轻量统计与包围盒。 */
+        CreativeAssemblyPreviewPayload: {
+            /** @enum {string} */
+            mount: "floor" | "wall" | "ceiling" | "free";
+            bounds: components["schemas"]["CreativeAssemblyBounds"];
+            content_hash: string;
+            object_count: number;
+            kind_counts: {
+                [key: string]: number;
+            };
+            model_count: number;
+            has_lights: boolean;
+            has_cameras: boolean;
+            has_volumes: boolean;
+            source?: components["schemas"]["CreativeAssemblySource"];
+        };
+        CreativeAssemblyBrief: {
+            /** @enum {string} */
+            mount: "floor" | "wall" | "ceiling" | "free";
+            bounds: components["schemas"]["CreativeAssemblyBounds"];
+            size_m: number[];
+            object_count: number;
+            kind_counts: {
+                [key: string]: number;
+            };
+            model_count: number;
+            has_lights: boolean;
+            has_cameras: boolean;
+            has_volumes: boolean;
+            source?: components["schemas"]["CreativeAssemblySource"];
+        };
         CreativeHDRIContentPayload: {
             hdri: {
                 /** @enum {string} */
@@ -4276,7 +4398,7 @@ export interface components {
             id: string;
             content_id: string;
             /** @enum {string} */
-            kind: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose" | "hdri" | "layered_image";
+            kind: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose" | "assembly" | "hdri" | "layered_image";
             sequence: components["schemas"]["CreativeRevision"];
             payload: components["schemas"]["CreativeContentRevisionPayload"];
             media?: components["schemas"]["CreativeMediaObject"][];
@@ -4299,12 +4421,17 @@ export interface components {
             }[];
             rating: components["schemas"]["CreativeAssetRating"];
             /** @enum {string} */
-            kind: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose" | "hdri" | "layered_image";
+            kind: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose" | "assembly" | "hdri" | "layered_image";
             revision: components["schemas"]["CreativeRevision"];
             content_id: string;
             content_revision_id: string;
             content?: components["schemas"]["CreativeContentRevision"];
             character?: components["schemas"]["CreativeCharacterBrief"];
+            assembly?: components["schemas"]["CreativeAssemblyBrief"];
+            /** @description 仅在单资产详情 GET /creative/assets/{id}（kind = assembly）返回；键为组合内引用的模型修订 ID，不含代码；单个模型不可用时 usable 为 false。 */
+            assembly_models?: {
+                [key: string]: components["schemas"]["CreativeSceneModel"];
+            };
             pose?: components["schemas"]["CreativePoseBrief"];
             unavailable: boolean;
             is_favorite: boolean;
@@ -4415,6 +4542,8 @@ export interface components {
                 character: number;
                 /** Format: int64 */
                 layered_image: number;
+                /** Format: int64 */
+                assembly: number;
                 /** Format: int64 */
                 hdri: number;
                 /** Format: int64 */
@@ -5030,6 +5159,33 @@ export interface components {
             /** @description 参考像素或程序效果配出的近似设置。 */
             approximate?: boolean;
         };
+        /** @description 拍摄工作区在发送时冻结的只读提示，世界坐标以米计，不授权编辑或扩展模型可见范围。 */
+        CreativeStudioContext: {
+            frame: number;
+            draft: boolean;
+            marker_id?: string;
+            camera_id?: string;
+            actor_id?: string;
+            selected_id?: string;
+            focal_mm: number;
+            aspect: string;
+            eye: components["schemas"]["CreativeStudioPoint"];
+            direction: components["schemas"]["CreativeStudioPoint"];
+            up?: components["schemas"]["CreativeStudioPoint"];
+            sensor_mm?: number[];
+            /** @description 有未拍下手调的物件 ID。仅指示保护范围，不提供读取或写入权限。 */
+            pending_ids?: string[];
+            joints?: {
+                [key: string]: components["schemas"]["CreativeStudioPoint"];
+            };
+            lights: {
+                id: string;
+                position: components["schemas"]["CreativeStudioPoint"];
+                intensity: number;
+            }[];
+            held?: string[];
+        };
+        CreativeStudioPoint: number[];
         /** @description 一次运行的创建输入。conversation_id 由服务端从路径注入，客户端不传； 指令本身原样引用上面冻结的提交协议，不把它的字段抄第二遍。 外发按账号当前有效的同意核对，客户端不传授权；没有有效同意时返回 403 creative_egress_required 或 409 creative_egress_revoked。 */
         CreativeAgentRunPayload: {
             instruction: components["schemas"]["CreativeAgentInstruction"];
@@ -5063,6 +5219,7 @@ export interface components {
             /** @description 在场景编辑视图里发起时带上：document_id 是正在编辑的场景（不计入 scene_ref 的 5 个场景上限）。 画布视图里发起时不带。 */
             scene_context?: {
                 document_id: string;
+                studio?: components["schemas"]["CreativeStudioContext"];
                 /**
                  * @deprecated
                  * @description 已弃用：选中的物件改由指令里的 scene_ref 表达，新页面固定传空数组。 非空时仍按原规则在消息末尾追加 scene_selection 块。
@@ -10327,6 +10484,8 @@ export interface components {
         };
         CreativeSceneRunChange: {
             target: components["schemas"]["CreativeSceneChangeTarget"];
+            /** @description 这一项已显式恢复至本轮改动前，之后未再修改。仅作状态提示，不授予操作权限。 */
+            restored?: boolean;
             /** @description 当前名称；已删除的取运行之前的名称；非物件条目为「环境」「渲染设置」「标题」「层级结构」。 */
             name: string;
             /**
@@ -10723,6 +10882,34 @@ export interface components {
             client_created_at: string;
             payload: components["schemas"]["CreativeAssetFromSceneModelPayload"];
         };
+        CreativeAssetFromSceneAssemblyPayload: {
+            /** @description 取当前帧姿态、灯具和绑定快照，省略时取第零帧。 */
+            frame?: number;
+            document_id: string;
+            object_ids: string[];
+            /** @description 乐观并发版本映射，必须包含 "objects" 以及展开子树每个对象的 object:<id> 与 object:<id>:content 的当前 rev。 */
+            expected_units: {
+                [key: string]: components["schemas"]["CreativeRevision"];
+            };
+            /** @description 世界空间参考原点（米，每轴 ±100000）；省略时服务端取拆壳前顶层物件世界位置均值。 */
+            origin?: number[];
+            /**
+             * @description 缺省 floor。
+             * @enum {string}
+             */
+            mount?: "floor" | "wall" | "ceiling" | "free";
+            bounds: components["schemas"]["CreativeAssemblyBounds"];
+            /** @description 256 × 256 PNG 缩略图的暂存上传（声明类型 image）。新建时消费；复用已有资产时不消费。 */
+            thumbnail_upload_id: string;
+            target: components["schemas"]["CreativeUploadAssetTarget"];
+        };
+        CreateCreativeAssetFromSceneAssemblyRequest: {
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: date-time */
+            client_created_at: string;
+            payload: components["schemas"]["CreativeAssetFromSceneAssemblyPayload"];
+        };
         CreativeAssetFromGLBPayload: {
             /** @description 换算后 GLB 的暂存上传（声明类型 model，ready）；服务端用暂存修订里自己算出的 manifest。 */
             glb_upload_id: string;
@@ -10955,7 +11142,7 @@ export interface operations {
                 view?: "all" | "recent" | "favorites" | "unclassified" | "trash";
                 group_id?: string;
                 include_descendants?: boolean;
-                kind?: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose" | "hdri" | "layered_image";
+                kind?: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose" | "assembly" | "hdri" | "layered_image";
                 /** @description 按角色卡所属 IP 的目录 key、名称或别名筛选 */
                 character_ip?: string;
                 /** @description 按角色卡作品的名称或别名筛选。别名有歧义时返回候选 */
@@ -14450,6 +14637,50 @@ export interface operations {
                 };
             };
             /** @description 已创建资产 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeAssetCreateResult"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createCreativeAssetFromSceneAssembly: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCreativeAssetFromSceneAssemblyRequest"];
+            };
+        };
+        responses: {
+            /** @description 相同规范化 content_hash 的可用组合资产已在库中；已追加归类，reused 为 true，标题与描述是已有资产的值 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeAssetCreateResult"];
+                };
+            };
+            /** @description 已创建组合资产 */
             201: {
                 headers: {
                     [name: string]: unknown;

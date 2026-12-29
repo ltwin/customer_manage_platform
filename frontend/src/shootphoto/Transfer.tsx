@@ -1,3 +1,5 @@
+import { sharedStudio } from '../shootbinding/version.ts'
+import { groupedSite } from './sites.ts'
 import { useEffect, useMemo, useState, useRef } from 'react'
 import type { DocumentHost } from '../creative-canvas/editor/documentExtension.ts'
 import { readScene, type SceneDocument, type EvaluatedScene } from '../creative-scene/api.ts'
@@ -99,7 +101,7 @@ export function Transfer({ quick, b, edit, name, state, close }: TransferProps) 
   const preview = useMemo(() => {
     try {
       if (!existing) {
-        const shape = grounds(site)
+        const shape = sharedStudio ? groupedSite(site) : grounds(site)
         const included = withGear
           ? state
           : materialize(b, { ...edit, take: { ...edit.take, gear: [], seat: undefined } })

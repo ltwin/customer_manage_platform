@@ -45,11 +45,13 @@ type RunChangeSet struct {
 // RunChange is one changed object, or the environment, render settings or
 // title. Restore is nil when it cannot be put back on its own.
 type RunChange struct {
-	Target  ChangeTarget  `json:"target"`
-	Name    string        `json:"name"`
-	Change  string        `json:"change"`
-	Restore *RestoreBatch `json:"restore"`
-	Blocked *Blocked      `json:"blocked"`
+	// Presentation only. This never makes a blocked entry restorable.
+	Restored bool          `json:"restored,omitempty"`
+	Target   ChangeTarget  `json:"target"`
+	Name     string        `json:"name"`
+	Change   string        `json:"change"`
+	Restore  *RestoreBatch `json:"restore"`
+	Blocked  *Blocked      `json:"blocked"`
 }
 
 type ChangeTarget struct {
@@ -389,6 +391,26 @@ func reparented(revisions []int64, history []creativedocument.HistoryRow, sceneA
 
 var unitLabels = map[string]string{unitEnvironment: "环境", unitRender: "渲染设置", creativedocument.MetaUnit: "标题", unitObjects: "层级结构", unitTimeline: "时间线"}
 
+// restoredGroup recognises a later explicit partial restore to the pre-run
+// state, including a batch that began earlier than this particular change.
+// Do not treat hand edits to similar values, whole-document restores, mixed
+// restores or edits since a restore as an exact undo of this group.
+func (h runHistory) restoredGroup(g *changeGroup, after int64) *creativedocument.HistoryRow {
+	var restored *creativedocument.HistoryRow
+	for _, unit := range g.units {
+		row := h.obstacle(unit, h.first[unit], 0)
+		if row == nil || row.RestoredFrom <= 0 || row.WholeRestore() || row.Revision <= after || row.RestoredFrom > g.from ||
+			(restored != nil && row.Revision != restored.Revision) || h.obstacle(unit, row.Revision, 0) != nil {
+			return nil
+		}
+		restored = row
+	}
+	if restored == nil || h.cleanFrom(g, restored.RestoredFrom) != nil {
+		return nil
+	}
+	return restored
+}
+
 // planRunChanges is RunChanges over loaded history: one entry per changed
 // object or unit, each restorable from the state before the run's first write
 // of it unless someone else changed it since, and undo_all batching the
@@ -405,19 +427,37 @@ func planRunChanges(unitRevs map[string]int64, head Scene, revisions []int64, hi
 	entries := []RunChange{}
 	var restorable []*changeGroup
 	headIdx := indexObjects(head.Objects)
+	var lastWrite int64
+	if len(revisions) > 0 {
+		lastWrite = slices.Max(revisions)
+	}
 	for _, g := range h.groups() {
 		before, err := sceneAt(g.from)
 		if err != nil {
 			return nil, nil, err
 		}
 		entry := RunChange{Target: g.target, Name: unitLabels[g.target.Unit], Change: ChangeModified}
+		restored := h.restoredGroup(g, lastWrite)
 		if g.target.Kind == "object" {
 			id := g.target.ObjectID
 			bi, inBefore := indexObjects(before.Objects)[id]
 			hi, inHead := headIdx[id]
 			switch {
 			case !inBefore && !inHead:
-				continue // added and removed within the run
+				// A previously restored addition is useful in the visible
+				// history but has no current target for a revert command.
+				if restored == nil || selected != nil {
+					continue
+				}
+				original, err := sceneAt(g.from + 1)
+				if err != nil {
+					return nil, nil, err
+				}
+				i, ok := indexObjects(original.Objects)[id]
+				if !ok {
+					continue
+				}
+				entry.Change, entry.Name = ChangeAdded, original.Objects[i].Name
 			case !inBefore:
 				entry.Change, entry.Name = ChangeAdded, head.Objects[hi].Name
 			case !inHead:
@@ -442,6 +482,7 @@ func planRunChanges(unitRevs map[string]int64, head Scene, revisions []int64, hi
 			block = h.cleanFrom(g, g.from)
 		}
 		if block != nil {
+			entry.Restored = restored != nil
 			entry.Blocked = blockedBy(block)
 		} else {
 			entry.Restore = &RestoreBatch{FromRevision: creativeops.Revision(g.from), Units: g.units, Expected: expectedFor(g.units, before, head, unitRevs)}

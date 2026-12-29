@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Camera, MathUtils, Vector3 } from 'three'
 import type { components } from '../../api/schema'
-import { loadSlotImages, slotTextureKeys, type ImageHold } from '../materials/images.ts'
+import { holdImages, slotTextureKeys, type ImageHold } from '../materials/images.ts'
 
 // The asset viewer's 3D stages (stage.tsx): where the camera opens and when
 // the slots' images are in.
@@ -33,29 +33,33 @@ export function framing(manifest: Pick<Manifest, 'bounds'>) {
  * One that did not load draws as its placeholder: the preview still shows
  * the rest, and the editor's material panel says which.
  */
-export function useSlotImages(materials: Materials, on: boolean): boolean {
-  const keys = useMemo(() => slotTextureKeys([materials]).join(' '), [materials])
+export function useSlotImages(materials: Materials | readonly Materials[], on: boolean): boolean {
+  const textureKeys = useMemo(
+    () => slotTextureKeys(Array.isArray(materials) ? materials : [materials]),
+    [materials],
+  )
+  const keySig = textureKeys.join('\0')
   const [ready, setReady] = useState<string | null>(null)
   useEffect(() => {
-    if (!on || keys === '') return
+    if (!on || keySig === '') return
     let live = true
     let hold: ImageHold | null = null
-    loadSlotImages(materials).then(
+    holdImages(textureKeys).then(
       (h) => {
         if (!live) return h.release()
         hold = h
-        setReady(keys)
+        setReady(keySig)
       },
       (err: unknown) => {
         console.warn('model preview: an image did not load', err)
-        if (live) setReady(keys)
+        if (live) setReady(keySig)
       },
     )
     return () => {
       live = false
       hold?.release()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keys are what of the slots the images depend on
-  }, [keys, on])
-  return !on || keys === '' || ready === keys
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keySig stands for textureKeys
+  }, [keySig, on])
+  return !on || keySig === '' || ready === keySig
 }

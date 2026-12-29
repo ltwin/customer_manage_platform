@@ -1,3 +1,5 @@
+import { workingFrame, projectFrame, restoreWarning, affects, type FramePatch } from './state/workingFrame.ts'
+import { dragModel, assetMaterials } from './library/instances.ts'
 import { WorkspaceModes } from './WorkspaceModes.tsx'
 import { useDocumentExtension } from '../creative-canvas/editor/documentExtension.ts'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
@@ -8,14 +10,14 @@ import { currentAccount, read } from '../creative-canvas/editor/api.ts'
 import { discardCandidate, uploadGenerated, type Upload } from '../creative-canvas/editor/media.ts'
 import { errorMessage } from '../creative-canvas/editor/queue.ts'
 import { activityText, AgentActivity, bakingObjects, editedGlobalUnits, editedObjects, editedTargetsFromKeys, highlightedObjects, highlightedUnits, jobPlaceholders } from './agentActivity.ts'
-import { clearSceneAgentBridge, sceneAgentBridge, setSceneAgentBridge, type AfterRestoreRequest, type CompareRunRequest, type LocateChangeRequest } from './agentBridge.ts'
+import { studioFor, clearSceneAgentBridge, sceneAgentBridge, setSceneAgentBridge, type AfterRestoreRequest, type CompareRunRequest, type LocateChangeRequest } from './agentBridge.ts'
 import { exportScene, readRevision, readScene, type EvaluatedScene, type Marker, type ObjectUpdate, type Scene, type SceneObject } from './api.ts'
 import { builtins } from './builtins/catalog.ts'
 import { clearSceneContext, setSceneContext } from './context.ts'
 import { clearParent, dropRows, groupSelection, parentToActive, ungroupSelection, type DropPlace } from './grouping.ts'
 import { hdriGain } from './world/hdri.ts'
 import { inspectLighting, useInspection } from './state/inspectLighting.ts'
-import { clearingFaces, panoramaLight, clearOp, duplicate, groundBuiltin, lightLabels, localPose, newCamera, newEmpty, newLight, newModelInstance, newPrimitive, newVolume, objectsLabel, rowOffsets, transformOp, visibilityOp, volumeLabels } from './editing.ts'
+import { clearingFaces, panoramaLight, clearOp, duplicate, groundBuiltin, lightLabels, localPose, newCamera, newEmpty, newLight, newModelInstance, newPrimitive, newVolume, nextOrder, objectsLabel, rowOffsets, transformOp, visibilityOp, volumeLabels } from './editing.ts'
 import { runManualExport, type ExportPlan, type Progress } from './host/exportShots.ts'
 import { cameraFraming } from './host/framing.ts'
 import { loadModels } from './host/loadModels.ts'
@@ -95,7 +97,7 @@ import type { SceneJobLauncher } from './host/launcher.ts'
 import { iframeFactory, SandboxHost } from './sandbox/host.ts'
 import { defaultModuleCode } from './sandbox/template.ts'
 import { renderThumbnail } from './sandbox/thumbnail.ts'
-import { renderMaterialBall, renderMaterialThumbnail } from './library/thumbnail.ts'
+import { renderAssemblyThumbnail, renderMaterialBall, renderMaterialThumbnail } from './library/thumbnail.ts'
 import { assetMaterial } from '../creative-canvas/viewer/modelInfo.ts'
 import { materialEntry } from './materials/catalog.ts'
 import { openScene } from './session.ts'
@@ -109,12 +111,14 @@ import {
 import { consumedDraftEntries, draftPaths, draftSaveOutcome, waitForDraftOutcomes, type DraftCommit, type DraftOutcome } from './state/draftCommit.ts'
 import { UndoStack, type CoupledDraftEvent } from './state/undo.ts'
 import type { LocalTransform, Mode } from './transform/modal.ts'
-import { materialTarget, saveTarget, whenShown, type LibraryAsset, type MaterialTarget, type SaveRequest, type SaveTarget } from './saveModel.ts'
+import { assemblyTarget, materialTarget, saveTarget, whenAssemblyShown, whenShown, type AssemblyTarget, type DocumentConflict, type LibraryAsset, type MaterialTarget, type SaveRequest, type SaveTarget } from './saveModel.ts'
 import { readView, viewKey, ViewSaver } from './viewState.ts'
 import { probeRender } from './render/probe.ts'
 import { effectiveEngine, engineOf } from './render/engines.ts'
 import { viewportRenderCapability } from './render/capability.ts'
-import { Viewport, type DragModel, type ViewportHandle } from './Viewport.tsx'
+import { Viewport, type DragAssembly, type DragModel, type LibraryDrag, type ViewportHandle } from './Viewport.tsx'
+import { assemblyPayloadOf, isFullAssemblyPayload } from '../creative-canvas/viewer/assemblyInfo.ts'
+import { unpackAssembly } from './assembly/plan.ts'
 import type { Placed } from './placement/snap.ts'
 import { lockedIn, selectShadowCasters, shownIn } from './objects/shadowBudget.ts'
 import { newCameraExposure } from './world/exposure.ts'
@@ -218,35 +222,21 @@ function whenSaved(session: ReturnType<typeof openScene>, ms: number, signal?: A
 const discardUpload = (upload: Upload) =>
   upload.publication?.kind === 'candidate' ? discardCandidate(upload.publication.id, upload.publication.revision) : Promise.resolve()
 
-/**
- * `host` is the page's job launcher: while the editor is open it claims this
- * scene's jobs first. `canvasID` and `sceneNodeID` say where exports go; the
- * editor always opens from a canvas node, and without them there is no export.
- */
-/** What the viewport needs of an asset to drag and place it; null when it is no usable model. */
-function dragModel(asset: LibraryAsset): DragModel | null {
-  const payload = asset.content?.payload
-  const model = payload && 'model' in payload ? payload.model : null
-  if (asset.kind !== 'model' || asset.unavailable || !model?.generator) return null
-  return {
-    assetID: asset.id,
-    revision: asset.content_revision_id,
-    summary: { content_id: asset.content_id, usable: true, manifest: model.manifest, generator: model.generator, name_hint: model.name_hint ?? null, faces: model.faces ?? null, ...(model.import ? { import: model.import } : {}), ...(model.merge ? { merge: model.merge } : {}), ...(model.rig ? { rig: model.rig } : {}) },
-    mount: model.generator.mount,
-    bounds: model.manifest.bounds,
-  }
-}
-
 /** What the viewport needs of a built-in model to drag and place it: its key stands for both the asset and the revision. */
 function builtinDragModel(m: BuiltinModel): DragModel {
   const key = builtinKey(m.id)
   return { assetID: key, revision: key, summary: builtinSummaries[key]!, mount: m.mount, bounds: m.manifest.bounds }
 }
 
-/** The materials an asset was saved with; one saved before they were kept has none. */
-function assetMaterials(asset: LibraryAsset): NonNullable<SceneObject['material_slots']> {
-  const payload = asset.content?.payload
-  return (payload && 'model' in payload ? payload.model.materials : undefined) ?? {}
+/** What the viewport needs of an assembly asset to show a snapped bounds ghost before fetching full details. */
+function dragAssembly(asset: LibraryAsset): DragAssembly | null {
+  if (asset.kind !== 'assembly' || asset.unavailable || asset.deleted_at) return null
+  const brief = asset.assembly
+  const payload = assemblyPayloadOf(asset.content)
+  const bounds = brief?.bounds ?? payload?.bounds
+  const mount = brief?.mount ?? payload?.mount ?? 'floor'
+  if (!bounds || bounds.min.length !== 3 || bounds.max.length !== 3) return null
+  return { kind: 'assembly', assetID: asset.id, mount, bounds }
 }
 
 export type PhotographyProps = {
@@ -263,6 +253,24 @@ export type PhotographyProps = {
   redo?: () => void
   favorite?: (m: Marker) => void
   agent?: () => void
+  work?: {
+    open: boolean
+    publish: (state: import('./context.ts').StudioContext) => void
+    active?: FramePatch
+    epoch: number
+    write: (patch: FramePatch | undefined, key?: string | symbol) => void
+    reset: () => void
+    resolve: (keep: boolean) => void
+    comparison?: Pick<import('./api.ts').SceneDocument, 'scene' | 'revision' | 'models'> & { close: () => void }
+    select: (id: string) => void
+  }
+  library?: {
+    refresh: number
+    saveAssembly: (ids: readonly string[]) => string | undefined
+    save: (id: string, slot?: string) => string | undefined
+    recent: readonly string[]
+    placed: (id: string) => void
+  }
 }
 
 export type ShotActionProps = {
@@ -276,6 +284,11 @@ export type ModelPickerProps = {
   add: (model: { name: string; code: string; params: Record<string, unknown> }) => Promise<void>
 }
 
+/**
+ * `host` is the page's job launcher: while the editor is open it claims this
+ * scene's jobs first. `canvasID` and `sceneNodeID` say where exports go; the
+ * editor always opens from a canvas node, and without them there is no export.
+ */
 export default function SceneEditor({
   ModelPicker: PresetPicker,
   ShotAction,
@@ -322,7 +335,10 @@ export default function SceneEditor({
   agentState?: 'run' | 'wait'
   hostHolding?: string | null
 }) {
-  const session = useMemo(() => openScene(documentID), [documentID])
+  const { session, work } = useMemo(
+    () => ({ session: openScene(documentID), work: workingFrame() }),
+    [documentID],
+  )
   // Attach and connect in effects, paired with their cleanup: StrictMode
   // runs cleanup and setup once more after mounting.
   useEffect(() => {
@@ -350,7 +366,12 @@ export default function SceneEditor({
   }, [agentOpen, ui])
   const mac = useMemo(() => isMac(), [])
   // WebGPU or WebGL2 (render/probe.ts); null while asking.
-  const Photography = useDocumentExtension()?.Photography
+  const extension = useDocumentExtension()
+  const Photography = extension?.Photography
+  const shared = !!extension?.shareWorkingFrame
+  const projected = useStore(work.store)
+  const activeWork = shared ? projected.active : undefined
+  const [studio, publishStudio] = useState<import('./context.ts').StudioContext>()
   const [shooting, setShooting] = useState(!!Photography && !!initialMarkerID)
   const [renderable, setRenderable] = useState<boolean | null>(null)
   useEffect(() => {
@@ -392,12 +413,13 @@ export default function SceneEditor({
     const deltas = diffDraftDeltas(before, after, !!coupledID)
     if (!deltas.length) return
     undo.clearRedo()
+    work.clearRedo()
     optimisticPrunes.forgetEdited(deltas)
     const prev = draftHistoryRef.current
     const next = pushDraftHistory(prev, stepLabel, order, deltas, 60, coupledID)
     for (const evicted of evictedCoupledIDs(prev, next)) undo.forgetCoupled(evicted)
     updateDraftHistory(next)
-  }, [undo, optimisticPrunes, updateDraftHistory])
+  }, [undo, optimisticPrunes, updateDraftHistory, work])
 
   const settlePoseDraft = useCallback((id: string, event: CoupledDraftEvent) => {
     const result = settleCoupledDraft(draftHistoryRef.current, id, event, ui.getState(), storedScene(), canKeyDraftBone)
@@ -505,7 +527,7 @@ export default function SceneEditor({
   const root = useRef<HTMLElement>(null)
   const wasAgentParked = useRef(false)
   useEffect(() => {
-    const parked = workspaceLayout.agentParked
+    const parked = workspaceLayout.agentParked && !(shooting && shared)
     if (parked && !wasAgentParked.current) {
       const focused = document.activeElement
       if (focused === document.body || focused === document.documentElement || focused?.closest('.cc-agent-panel')) {
@@ -514,7 +536,7 @@ export default function SceneEditor({
     }
     wasAgentParked.current = parked
     onAgentParkedChange?.(parked)
-  }, [workspaceLayout.agentParked, onAgentParkedChange])
+  }, [workspaceLayout.agentParked, onAgentParkedChange, shooting, shared])
   useEffect(() => () => onAgentParkedChange?.(false), [onAgentParkedChange])
   const resizePanel = (key: keyof SavedLayout, value: number) => setPanelSizes((sizes) => ({ ...sizes, [key]: value }))
   const savePanel = (key: keyof SavedLayout, value: number) => writeLayout(storage(), { ...panelSizes, [key]: value })
@@ -628,6 +650,8 @@ export default function SceneEditor({
   }, [documentID, instanceID, closePreview, cancelPendingPreview, session, ui])
   // The asset panel: the model being dragged out of it, the models last placed, and asks to focus its search.
   const [libraryDrag, setLibraryDrag] = useState<LibraryAsset | null>(null)
+  const assemblyPlaceAbort = useRef<AbortController | null>(null)
+  useEffect(() => () => assemblyPlaceAbort.current?.abort(), [])
   /** A built-in textured material dragged from the asset panel (C5c2): the slot it writes. */
   const [builtinDrag, setBuiltinDrag] = useState<{ title: string; slot: MaterialSlot } | null>(null)
   const [builtinModelDrag, setBuiltinModelDrag] = useState<BuiltinModel | null>(null)
@@ -721,7 +745,14 @@ export default function SceneEditor({
     void rigRevision
     return stored && (u.preview && !u.preview.compare ? evaluateAt(stored, u.frame) : evaluatePreviewAt(stored, u.frame, u.mutedChannels))
   }, [stored, u.frame, u.preview, u.mutedChannels, rigRevision])
-  const shown = useMemo(() => evaluated && (u.preview || u.playing ? evaluated : posePreview(withUnkeyedScene(evaluated, u.unkeyed), previewPose)), [evaluated, u.preview, u.playing, u.unkeyed, previewPose])
+  const shown = useMemo(
+    () =>
+      evaluated &&
+      (u.preview || u.playing
+        ? evaluated
+        : posePreview(projectFrame(withUnkeyedScene(evaluated, u.unkeyed), u.frame, activeWork), previewPose)),
+    [evaluated, u.preview, u.playing, u.unkeyed, u.frame, activeWork, previewPose],
+  )
   const pendingDraftFrame = u.playing || !Object.keys(u.unkeyed).length ? 0 : u.frame
   const draftScene = s.view?.scene
   const { playing, unkeyed, activeDraftMeta, stashedDrafts } = u
@@ -793,7 +824,10 @@ export default function SceneEditor({
     }
     const stop = session.observe({
       queued: (intent) => {
-        if (!intent.step) clearDraftRedo()
+        if (!intent.step) {
+          clearDraftRedo()
+          work.clearRedo()
+        }
       },
       restored: () => {
         cache.clear()
@@ -891,7 +925,7 @@ export default function SceneEditor({
       unsubscribe()
       unsubscribePreview()
     }
-  }, [session, storedScene, ui, optimisticPrunes, canKeyDraftBone, clearDraftHistory, clearDraftRedo, updateDraftHistory])
+  }, [session, work, storedScene, ui, optimisticPrunes, canKeyDraftBone, clearDraftHistory, clearDraftRedo, updateDraftHistory])
   const localModels = useStore(modelCache.local)
   const knownModels = useStore(modelCache.known)
   const failedModels = useStore(modelCache.failed)
@@ -990,7 +1024,8 @@ export default function SceneEditor({
   const shownRender = shown?.render
   useEffect(() => {
     if (!editable) return clearSceneContext(documentID)
-    const published = selected.filter((id) => byID.has(id))
+    const live = shooting && shared ? studio : undefined
+    const published = (live ? (live.selected_id ? [live.selected_id] : []) : selected).filter((id) => byID.has(id))
     const names: Record<string, string> = {}
     for (const id of published) {
       const name = byID.get(id)?.name
@@ -999,8 +1034,14 @@ export default function SceneEditor({
     const sceneEngine = shownRender ? engineOf(shownRender) : 'workbench'
     const viewEngine = shownRender ? effectiveEngine(sceneEngine, display, !(previewOrtho ?? u.ortho)) : 'workbench'
     const renderCapability = viewportRenderCapability(u.backend, u.trace, u.probesWarming, sceneEngine, viewEngine, playing)
-    setSceneContext({ documentID, selected: published, names, ...(renderCapability ? { renderCapability } : {}) })
-  }, [documentID, selected, editable, byID, u.backend, u.trace, u.probesWarming, display, u.ortho, previewOrtho, shownRender, playing])
+    setSceneContext({
+      documentID,
+      selected: published,
+      names,
+      ...(live ? { studio: live } : {}),
+      ...(renderCapability ? { renderCapability } : {}),
+    })
+  }, [documentID, studio, shared, shooting, selected, editable, byID, u.backend, u.trace, u.probesWarming, display, u.ortho, previewOrtho, shownRender, playing])
   useEffect(() => () => clearSceneContext(documentID), [documentID])
   useEffect(() => {
     const { saver } = view
@@ -2110,12 +2151,35 @@ export default function SceneEditor({
       return
     }
     setSceneAgentBridge({
-      instanceID, documentID, revision: bridgeRevision, markers: bridgeMarkers,
-      compare: bridgeCompare && bridgePreviewRevision ? { runID: bridgeCompare.runID, revision: bridgePreviewRevision } : null,
-      compareLoading, locate, toggleCompare, afterRestore,
+      instanceID,
+      documentID,
+      revision: bridgeRevision,
+      markers: bridgeMarkers,
+      compare:
+        bridgeCompare && bridgePreviewRevision ? { runID: bridgeCompare.runID, revision: bridgePreviewRevision } : null,
+      compareLoading,
+      locate: (req) => {
+        const active = studioFor(documentID)
+        if (active) {
+          const frame = work.store.getState().active?.frame
+          if (req.frame !== null && frame !== undefined && req.frame !== frame) {
+            active.alert('请先拍下或还原这次手调，再定位到别的分镜。')
+            return
+          }
+          if (req.target.kind === 'object') active.locate(req.target.objectID)
+          else active.locateUnit(req.target.unit)
+        }
+        locate(req)
+      },
+      toggleCompare,
+      afterRestore,
+      restoreWarning: (units) => {
+        const scene = session.state.base?.scene
+        return scene ? restoreWarning(scene, work.store.getState().active, units) : ''
+      },
     })
   }, [instanceID, documentID, bridgeRevision, bridgeMarkers, bridgeCompare, bridgePreviewRevision, compareLoading,
-    locate, toggleCompare, afterRestore, s.missing, s.trashed, renderable])
+    locate, toggleCompare, afterRestore, session, work, s.missing, s.trashed, renderable])
   /** The camera a new shot looks through: the one looked through, else the active one, else the last used, else the first. */
   const shotCamera = () => {
     const cameras = objects.filter((o) => o.kind === 'camera')
@@ -2457,7 +2521,14 @@ export default function SceneEditor({
   const historyTarget = (direction: 'undo' | 'redo', history: DraftHistory) => {
     const serverOrder = direction === 'undo' ? undo.latestUndoOrder() : undo.earliestRedoOrder()
     const local = history[direction].at(-1)
-    return local?.coupledID && serverOrder === local.order ? 'server' : nextHistoryTarget(direction, serverOrder, local?.order)
+    const other =
+      local?.coupledID && serverOrder === local.order
+        ? 'server'
+        : nextHistoryTarget(direction, serverOrder, local?.order)
+    const state = work.store.getState()
+    const hand = (direction === 'undo' ? state.past : state.future).at(-1)
+    const order = other === 'server' ? serverOrder : (local?.order ?? null)
+    return shared && hand && nextHistoryTarget(direction, order, hand.order) === 'draft' ? 'photo' : other
   }
   const canUndo = historyTarget('undo', draftHistory) !== null
   const canRedo = historyTarget('redo', draftHistory) !== null
@@ -2466,6 +2537,12 @@ export default function SceneEditor({
     const history = draftHistoryRef.current
     const opposite = direction === 'undo' ? 'redo' : 'undo'
     const target = historyTarget(direction, history)
+    if (target === 'photo') {
+      work.step(direction)
+      const frame = work.store.getState().active?.frame
+      if (frame !== undefined && frame !== ui.getState().frame) goToFrame(frame)
+      return
+    }
     if (target === 'server' && undo[direction]() !== 'empty') return
     if (!target) return
     const top = history[direction].at(-1)
@@ -2595,17 +2672,104 @@ export default function SceneEditor({
     root.current?.focus({ preventScroll: true })
   }
   /**
-   * The asset panel's models, in a row on the ground below the view's centre
-   * (each by its mount, as with no pointer): one edit, all selected.
+   * Fetches full detail for one or more assembly assets, validates that every
+   * referenced model is usable, unpacks into fresh scene objects under root
+   * groups, and submits them in one `add_objects` edit (1-step Cmd+Z undo).
+   */
+  const placeAssemblies = async (entries: { asset: LibraryAsset; placed: Placed }[]) => {
+    if (!entries.length) return
+    assemblyPlaceAbort.current?.abort()
+    const controller = new AbortController()
+    assemblyPlaceAbort.current = controller
+    const signal = controller.signal
+    let details: LibraryAsset[]
+    try {
+      details = await Promise.all(
+        entries.map(({ asset }) => {
+          const payload = assemblyPayloadOf(asset.content)
+          if (isFullAssemblyPayload(payload) && asset.assembly_models !== undefined) {
+            return Promise.resolve(asset)
+          }
+          return read<LibraryAsset>(`/assets/${encodeURIComponent(asset.id)}`, signal)
+        }),
+      )
+    } catch {
+      if (signal.aborted) return
+      notify('读取组合资产详情失败，请稍后重试')
+      return
+    }
+    if (signal.aborted || session.state.trashed || ui.getState().preview) return
+
+    const currentObjects = session.state.view?.scene.objects ?? []
+    let order = nextOrder(currentObjects, null)
+    const allAdded: SceneObject[] = []
+    const rootIDs: string[] = []
+    const modelsToRemember: Record<string, SceneModel> = {}
+    const rootNames: string[] = []
+
+    for (let i = 0; i < details.length; i++) {
+      const full = details[i]!
+      const placed = entries[i]!.placed
+      const payload = assemblyPayloadOf(full.content)
+      if (full.content_revision_id !== entries[i]!.asset.content_revision_id) {
+        notify('组合已更新，请刷新资产库后重新放置。')
+        return
+      }
+      if (full.unavailable || full.deleted_at || !isFullAssemblyPayload(payload)) {
+        notify('这个组合不可用')
+        return
+      }
+      const unpacked = unpackAssembly(payload, full.assembly_models, {
+        name: full.title,
+        transform: { position: placed.position, rotation: placed.rotation, scale: [1, 1, 1] },
+        parentID: null,
+        order: order++,
+      })
+      if ('error' in unpacked) {
+        notify(unpacked.error)
+        return
+      }
+      Object.assign(modelsToRemember, unpacked.modelsToRemember)
+      rootIDs.push(unpacked.rootID)
+      rootNames.push(unpacked.objects[0]?.name ?? full.title)
+      allAdded.push(...unpacked.objects)
+    }
+
+    for (const [rev, summary] of Object.entries(modelsToRemember)) {
+      modelCache.remember(rev, summary)
+    }
+    const label = rootIDs.length === 1 ? `放入组合「${rootNames[0]}」` : `放入 ${rootIDs.length} 个组合`
+    if (!edit([{ op: 'add_objects', objects: allAdded }], label)) return
+    select(rootIDs)
+    root.current?.focus({ preventScroll: true })
+  }
+  /**
+   * The asset panel's models or assemblies, in a row on the ground below the
+   * view's centre (each by its mount, as with no pointer): one edit, all selected.
    */
   const placeModels = (assets: LibraryAsset[]) => {
     const view = handle.current
+    if (!view) return
+    if (assets.some((a) => a.kind === 'assembly')) {
+      const assemblies = assets.flatMap((asset) => {
+        const info = dragAssembly(asset)
+        return info ? [{ asset, info }] : []
+      })
+      if (!assemblies.length) return notify('这个组合不可用')
+      const offsets = rowOffsets(assemblies.map(({ info }) => (info.bounds.max[0] ?? 0) - (info.bounds.min[0] ?? 0)))
+      const entries = assemblies.map(({ asset, info }, i) => {
+        const placed = view.snapAt(undefined, info)
+        const [x, y, z] = placed.position
+        return { asset, placed: { ...placed, position: [x + (offsets[i] ?? 0), y, z] as [number, number, number] } }
+      })
+      void placeAssemblies(entries)
+      return
+    }
     const models = assets.flatMap((asset) => {
       const model = dragModel(asset)
       return model ? [{ asset, model }] : []
     })
     if (!models.length) return notify('这个模型不可用')
-    if (!view) return
     const offsets = rowOffsets(models.map(({ model }) => (model.bounds.max[0] ?? 0) - (model.bounds.min[0] ?? 0)))
     const added: SceneObject[] = []
     models.forEach(({ asset, model }, i) => {
@@ -2717,7 +2881,17 @@ export default function SceneEditor({
     ui.setState({ bottomTab: 'timeline' })
     root.current?.focus({ preventScroll: true })
   }
-  const drag = useMemo(() => (libraryDrag ? dragModel(libraryDrag) : builtinModelDrag ? builtinDragModel(builtinModelDrag) : null), [libraryDrag, builtinModelDrag])
+  const drag = useMemo<LibraryDrag | null>(
+    () =>
+      libraryDrag
+        ? libraryDrag.kind === 'assembly'
+          ? dragAssembly(libraryDrag)
+          : dragModel(libraryDrag)
+        : builtinModelDrag
+          ? builtinDragModel(builtinModelDrag)
+          : null,
+    [libraryDrag, builtinModelDrag],
+  )
   /** A material asset or a built-in material being dragged from the asset panel: its slot, copied to where it is let go. */
   const draggedMaterial = useMemo(() => {
     if (builtinDrag) return builtinDrag
@@ -2824,6 +2998,10 @@ export default function SceneEditor({
     ui.setState({ device })
   }
   const close = () => {
+    if (work.store.getState().active) {
+      notify('请先在摄影师模式拍下或放弃手动调整。')
+      return
+    }
     if (session.blockedCount() > 0) ui.setState({ confirmClose: true })
     else onClose()
   }
@@ -2853,7 +3031,80 @@ export default function SceneEditor({
   const saveModel = () => {
     const target = saveCheck(selected)
     if (!onSaveModel || 'error' in target) return
-    onSaveModel({ documentID, target, thumbnail: saveThumbnail, refresh: (currentRev, signal) => refreshSave(target.objectID, currentRev, signal) })
+    onSaveModel({
+      documentID,
+      target,
+      thumbnail: saveThumbnail,
+      refresh: (conflicts, signal) => refreshSave(target.objectID, conflicts[0]?.current_rev ?? '0', signal),
+    })
+  }
+  /** What 「存为组合资产」 would save of these objects now, or why it cannot. */
+  const assemblyCheck = (ids: readonly string[]) => {
+    const st = session.state
+    const frame = ui.getState().frame
+    const pending = work.store.getState().active
+    if (pending?.frame === frame && ids.some((id) => affects(pending, id)))
+      return { error: '所选物件有未拍下的手调，请先拍下或还原后再收藏。' }
+    const result = assemblyTarget({
+      selected: ids,
+      frame,
+      active: ui.getState().selection.active,
+      objects: st.view ? evaluateAt(st.view.scene, frame).objects : [],
+      base: st.base,
+      models: modelSummaries(st.base?.models, modelCache.local.getState(), modelCache.known.getState()),
+      previews: modelEdits.store.getState().previews,
+      unsaved: [...st.queue, ...st.conflicts.flatMap((g) => g.intents)],
+    })
+    if (!('error' in result) && pending?.frame === frame && result.objects.some((o) => affects(pending, o.id))) {
+      return { error: '组合内有未拍下的手调，请先拍下或还原后再收藏。' }
+    }
+    return result
+  }
+  const assemblyBlocked = !onSaveModel
+    ? null
+    : u.preview
+      ? '退出历史预览后再存'
+      : s.trashed
+        ? '场景在回收站，请先恢复'
+        : (() => {
+            const check = assemblyCheck(selected)
+            return 'error' in check ? check.error : null
+          })()
+  const saveAssemblyThumbnail = async (target: AssemblyTarget, signal: AbortSignal): Promise<string> => {
+    const st = session.state
+    const allObjects = st.view ? evaluateAt(st.view.scene, target.frame ?? 0).objects : target.objects
+    const allModels = modelSummaries(st.base?.models, modelCache.local.getState(), modelCache.known.getState())
+    const png = await renderAssemblyThumbnail(
+      allObjects,
+      target.objects,
+      target.origin,
+      target.bounds,
+      allModels,
+      (key, faces) => modelCache.load(key, faces),
+    )
+    signal.throwIfAborted()
+    const upload = await uploadGenerated(new File([png], 'thumbnail.png', { type: 'image/png' }), { kind: 'image', mime: 'image/png' }, { kind: 'staged' }, signal)
+    return upload.id
+  }
+  const refreshAssemblySave = async (
+    ids: readonly string[],
+    conflicts: readonly DocumentConflict[],
+    signal: AbortSignal,
+  ): Promise<AssemblyTarget | { error: string }> => {
+    session.invalidate()
+    return (await whenAssemblyShown(session.store, conflicts, signal)) ? assemblyCheck(ids) : { error: '已取消' }
+  }
+  const saveAssembly = (ids: readonly string[] = selected) => {
+    const target = assemblyCheck(ids)
+    if (!onSaveModel || 'error' in target) return 'error' in target ? target.error : '保存暂不可用'
+    const frozenIDs = [...target.objectIDs]
+    onSaveModel({
+      kind: 'assembly',
+      documentID,
+      target,
+      thumbnail: saveAssemblyThumbnail,
+      refresh: (conflicts, signal) => refreshAssemblySave(frozenIDs, conflicts, signal),
+    })
   }
   /** The card thumbnail of what a save keeps: the model with its materials, staged for the request. */
   const saveThumbnail = async (target: SaveTarget, signal: AbortSignal): Promise<string> => {
@@ -2898,9 +3149,9 @@ export default function SceneEditor({
         const upload = await uploadGenerated(new File([png], 'thumbnail.png', { type: 'image/png' }), { kind: 'image', mime: 'image/png' }, { kind: 'staged' }, signal)
         return upload.id
       },
-      refresh: async (currentRev, signal) => {
+      refresh: async (conflicts, signal) => {
         session.invalidate()
-        return (await whenShown(session.store, objectID, currentRev, signal)) ? materialCheck(objectID, slotID) : { error: '已取消' }
+        return (await whenShown(session.store, objectID, conflicts[0]?.current_rev ?? '0', signal)) ? materialCheck(objectID, slotID) : { error: '已取消' }
       },
     })
   }
@@ -3399,6 +3650,7 @@ export default function SceneEditor({
         'separator',
         { label: '编辑代码', disabled: target?.kind !== 'model_instance' || staticModel, hint: mergedModel ? '合并的模型没有代码' : staticModel ? '导入的模型没有代码' : undefined, run: () => target && openCode({ kind: 'object', id: target.id }) },
         ...(onSaveModel ? [{ label: '存入资产库…', disabled: !!saveBlocked, hint: saveBlocked ?? undefined, run: saveModel }] : []),
+        ...(onSaveModel ? [{ label: '存为组合资产…', disabled: !!assemblyBlocked, hint: assemblyBlocked ?? undefined, run: () => saveAssembly() }] : []),
       ]
     }
     if (menu === 'display')
@@ -3530,6 +3782,7 @@ export default function SceneEditor({
       ref={root}
       tabIndex={-1}
       className="cc-scene-editor"
+      inert={shooting && shared}
       data-mode={modeOf(u)}
       style={{ '--scene-agent-width': `${workspaceLayout.agentWidth}px` } as CSSProperties}
       aria-label="3D 场景编辑"
@@ -3542,7 +3795,13 @@ export default function SceneEditor({
       }}
     >
       <header className="cc-scene-topbar">
-        {Photography && <WorkspaceModes photo={false} blocked={photoBlocked} change={() => { stopPlayback(); setShooting(true) }} />}
+        {Photography && (
+          <WorkspaceModes photo={false} blocked={photoBlocked} change={() => {
+            stopPlayback()
+            if (activeWork && activeWork.frame !== u.frame) goToFrame(activeWork.frame)
+            setShooting(true)
+          }} />
+        )}
         <div className="cc-scene-topbar-title">
           <button type="button" className="btn is-ghost" aria-label={returnLabel ?? '还原节点'} title={returnLabel ?? '还原节点'} onClick={close}>
             <Minimize2 size={15} /> <span>{returnLabel ?? '还原节点'}</span>
@@ -3764,6 +4023,7 @@ export default function SceneEditor({
                         }}
                         keys={objectKeys}
                         save={onSaveModel ? { blocked: saveBlocked, run: saveModel } : undefined}
+                        saveAssembly={onSaveModel ? { blocked: assemblyBlocked, run: () => saveAssembly() } : undefined}
                       >
                         {u.propertiesTab === 'data' && (
                           <>
@@ -4016,7 +4276,13 @@ export default function SceneEditor({
                   onToolHint={notify}
                   onDragging={(dragging) => session.setDragging(dragging)}
                   libraryDrag={drag}
-                  onDropModel={(placed) => (libraryDrag ? placeModel(libraryDrag, placed) : builtinModelDrag && placeBuiltin(builtinModelDrag, placed))}
+                  onDropModel={(placed) =>
+                    libraryDrag
+                      ? libraryDrag.kind === 'assembly'
+                        ? void placeAssemblies([{ asset: libraryDrag, placed }])
+                        : placeModel(libraryDrag, placed)
+                      : builtinModelDrag && placeBuiltin(builtinModelDrag, placed)
+                  }
                   materialDrag={!!draggedMaterial}
                   onDropMaterial={dropMaterial}
                   faceMeshes={faceMeshes?.state === 'ready' ? faceMeshes.meshes : null}
@@ -4183,7 +4449,13 @@ export default function SceneEditor({
                         recent={recentAssets}
                         readOnly={readOnly}
                         focus={assetFocus}
-                        placeable={(asset) => (asset.kind === 'material' ? !asset.unavailable && !!assetMaterial(asset.content) : !!dragModel(asset))}
+                        placeable={(asset) =>
+                          asset.kind === 'material'
+                            ? !asset.unavailable && !!assetMaterial(asset.content)
+                            : asset.kind === 'assembly'
+                              ? !!dragAssembly(asset)
+                              : !!dragModel(asset)
+                        }
                         onPlace={placeModels}
                         onDrag={setLibraryDrag}
                         onDragBuiltin={setBuiltinDrag}
@@ -4492,25 +4764,111 @@ export default function SceneEditor({
       <ModeWheel wheel={u.wheel} current={modeOf(u)} onMove={(p) => stepWheel({ kind: 'move', pointer: p })} onClick={(p) => stepWheel({ kind: 'click', pointer: p })} />
     </section>
     {Photography && shooting && s.base && (
-      <Photography key={documentID} doc={s.base} frame={u.frame} marker={u.activeMarkerID ?? initialMarkerID}
-        selected={shownActive?.id} blocked={photoBlocked} close={() => setShooting(false)} leaveScene={canvasID && !returnLabel?.includes('策划') ? close : undefined} visit={goToShot}
+      <Photography
+        key={documentID}
+        doc={s.base}
+        frame={u.frame}
+        marker={u.activeMarkerID ?? initialMarkerID}
+        selected={shownActive?.id}
+        blocked={photoBlocked}
+        close={() => setShooting(false)}
+        leaveScene={canvasID && !returnLabel?.includes('策划') ? close : undefined}
+        visit={goToShot}
         undo={!photoBlocked && canUndo ? performUndo : undefined}
         redo={!photoBlocked && canRedo ? performRedo : undefined}
-        favorite={ShotAction ? m => {
-          setShooting(false)
-          setCollecting({ documentID, revision: s.base!.revision, markerID: m.id, name: m.name })
-        } : undefined}
-        agent={onToggleAgent ? () => { setShooting(false); onToggleAgent(true) } : undefined}
+        favorite={
+          ShotAction
+            ? (m) => {
+                setShooting(false)
+                setCollecting({ documentID, revision: s.base!.revision, markerID: m.id, name: m.name })
+              }
+            : undefined
+        }
+        library={
+          onSaveModel
+            ? {
+                refresh: libraryTick + importTick,
+                recent: recentAssets,
+                saveAssembly,
+                placed: (id) => setRecentAssets(pushRecent(storage(), currentAccount(), id)),
+                save: (id, slot) => {
+                  if (slot) {
+                    const blocked = materialBlocked(id, slot)
+                    if (blocked) return blocked
+                    saveMaterial(id, slot)
+                  } else {
+                    const target = saveCheck([id])
+                    if ('error' in target) return target.error
+                    onSaveModel({
+                      documentID,
+                      target,
+                      thumbnail: saveThumbnail,
+                      refresh: (rev, signal) => refreshSave(id, rev[0]?.current_rev ?? '0', signal),
+                    })
+                  }
+                },
+              }
+            : undefined
+        }
+        work={
+          shared
+            ? {
+                open: !!agentOpen,
+                publish: publishStudio,
+                active: activeWork,
+                epoch: projected.epoch,
+                reset: work.clear,
+                resolve: (keep) => work.resolve(s.base!.scene, keep),
+                comparison: u.preview?.compare
+                  ? {
+                      revision: u.preview.revision,
+                      scene: u.preview.scene,
+                      models: u.preview.models,
+                      close: closePreview,
+                    }
+                  : undefined,
+                write: (patch, key) => {
+                  if (readOnly || ui.getState().preview) return
+                  undo.clearRedo()
+                  clearDraftRedo()
+                  work.record(patch, undo.allocateOrder(), key)
+                },
+                select: (id) => {
+                  if (session.state.view?.scene.objects.some((o) => o.id === id)) select([id])
+                },
+              }
+            : undefined
+        }
+        agent={
+          onToggleAgent
+            ? () => {
+                if (shared) onToggleAgent(!agentOpen)
+                else {
+                  setShooting(false)
+                  onToggleAgent(true)
+                }
+              }
+            : undefined
+        }
         capture={async (revision, ops, marker, label) => {
           if (photoBlocked || session.hasUnsaved() || session.state.base?.revision !== revision)
             throw Error('场景已变化，请重新核对镜头。')
           if (!writeKeys(ops, label)) throw Error('没有可记录的改动。')
-          if (!await whenSaved(session, savedWaitMs)) throw Error('这次操作仍在同步，请在通用模式查看保存状态。')
+          if (!(await whenSaved(session, savedWaitMs))) throw Error('这次操作仍在同步，请在通用模式查看保存状态。')
           const live = session.state.base
-          if (!live || (marker && !live.scene.timeline.markers.some(m => m.id === marker.id)) || live.revision === revision || session.state.conflicts.length)
+          if (
+            !live ||
+            (marker && !live.scene.timeline.markers.some((m) => m.id === marker.id)) ||
+            live.revision === revision ||
+            session.state.conflicts.length
+          )
             throw Error('场景未保存，请在通用模式检查冲突。')
-          if (marker) goToShot(marker)
-        }} />
+          if (marker) {
+            work.clear()
+            goToShot(marker)
+          }
+        }}
+      />
     )}
     </>
   )

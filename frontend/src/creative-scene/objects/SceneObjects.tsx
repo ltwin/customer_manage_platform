@@ -16,7 +16,7 @@ import { cameraDefaults, lightDefaults, lightSize, volumeDefaults } from '../sta
 import { docToView, transformToView } from '../space.ts'
 import type { DisplayMode } from '../state/sceneStore.ts'
 import { activeEdge, agentEdge, clay, recentAgentEdge, selectedEdge } from './look.ts'
-import { ModelMesh } from './ModelMesh.tsx'
+import { BoundsBox, ModelMesh } from './ModelMesh.tsx'
 import { SceneLight, VolumesCastLight } from './SceneLights.tsx'
 import { selectShadowCasters, type ShadowState } from './shadowBudget.ts'
 import { SlotMesh } from './SlotMesh.tsx'
@@ -422,6 +422,18 @@ export function GhostModel({ revision, position, rotation = upright, summary, ou
     <group position={t.position} quaternion={t.rotation} userData={{ ghost: true }}>
       <group quaternion={docToView}>
         <ModelMesh revision={revision} summary={summary} edge={null} ghost boundsWhileLoading={outline} />
+      </group>
+    </group>
+  )
+}
+
+/** An assembly dragged in from the asset panel: a snapped bounds wireframe without loading GLBs. */
+export function GhostBounds({ bounds, position, rotation = upright }: { bounds: { min: readonly number[]; max: readonly number[] }; position: number[]; rotation?: number[] }) {
+  const t = useMemo(() => transformToView({ position, rotation, scale: [1, 1, 1] }), [position, rotation])
+  return (
+    <group position={t.position} quaternion={t.rotation} userData={{ ghost: true }}>
+      <group quaternion={docToView}>
+        <BoundsBox bounds={bounds} edge={null} ghost />
       </group>
     </group>
   )

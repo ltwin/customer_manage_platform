@@ -19,7 +19,8 @@ import type { SceneObject } from '../creative-scene/api.ts'
 import { actorType, type Draft } from './scene.ts'
 import { camera } from '../shootpose/frame.ts'
 import { position, relocate, facing, protectedObject, setPower } from './spatial.ts'
-import { canMove, useStudio } from './session.ts'
+import { isGroup } from './sites.ts'
+import { canMove, useStudio, useServices } from './session.ts'
 import { useAssets } from './audition.ts'
 
 type Move = {
@@ -35,6 +36,8 @@ type Move = {
 const fmt = (n: number) => String(n).padStart(2, '0')
 export function Plan() {
   const s = useStudio()
+  const services = useServices()
+  const [basket, pick] = useState<string[] | null>(null)
   const assets = useAssets()
   const { scene, b, world, edit, set, current, select, solo, isolate } = s
   const [over, hover] = useState('')
@@ -47,10 +50,16 @@ export function Plan() {
   const drag = useRef<Move | undefined>(undefined)
   const [frozen, lock] = useState<{ center: Vector3; size: number }>()
   const shown = shownIn(scene.objects)
-  const items = scene.objects.filter(
-    (o) =>
-      shown(o.id) &&
-      (o.camera ? o.id === b.shot.camera_object_id : o.light || o.model || o.id === current?.id),
+  const items = scene.objects.filter((o) =>
+    services && isGroup(o)
+      ? list || (o.id === current?.id && shown(o.id))
+      : shown(o.id) &&
+        (o.camera
+          ? o.id === b.shot.camera_object_id
+          : o.light ||
+            o.model ||
+            o.id === current?.id ||
+            (services && list && o.primitive && !o.parent_id && o.primitive.builtin !== 'ground@1')),
   )
   const props = items.filter((o) => !o.light && !o.camera && !actorType(o))
   const lamps = items.filter((o) => o.light)
@@ -117,6 +126,11 @@ export function Plan() {
           现场清单
         </button>
         <span className="ph-fill" />
+        {services?.library && list && (
+          <button aria-pressed={!!basket} onClick={() => pick(basket ? null : [])}>
+            {basket ? '取消' : '多选'}
+          </button>
+        )}
         {!list && (
           <div className="ph-line">
             <button aria-label="缩小顶视图" title="缩小" onClick={() => scale(Math.max(0.25, zoom / 1.4))}>
@@ -133,25 +147,61 @@ export function Plan() {
       </header>
       {list ? (
         <div className="ph-setlist" inert={assets.showing}>
+          {basket && services?.library && (
+            <div className="ph-basket ph-line">
+              <button onClick={() => pick(lamps.map((o) => o.id))} disabled={!lamps.length}>
+                全选灯具
+              </button>
+              <span className="ph-fill" />
+              <button
+                className="pr-key"
+                disabled={!basket.length}
+                onClick={() => {
+                  const issue = services.library?.saveAssembly(basket)
+                  if (issue) s.message(issue)
+                  else pick(null)
+                }}
+              >
+                存为组合 · {basket.length}
+              </button>
+            </div>
+          )}
           {[...roles, ...items.filter((o) => o.camera), ...lamps, ...props].map((o) => {
             const Icon = o.light ? LampDesk : o.camera ? Camera : actorType(o) ? UserRound : Box
             const intensity = o.light?.intensity
             return (
               <div className="ph-listrow" data-active={o.id === current?.id} key={o.id}>
+                {basket && (
+                  <input
+                    type="checkbox"
+                    aria-label={'选入组合 ' + o.name}
+                    checked={basket.includes(o.id)}
+                    onChange={(e) =>
+                      pick(e.target.checked ? [...basket, o.id] : basket.filter((id) => id !== o.id))
+                    }
+                  />
+                )}
                 <button
                   className="ph-list-name"
-                  onClick={() => select(o.id)}
+                  onClick={() =>
+                    basket
+                      ? pick(basket.includes(o.id) ? basket.filter((id) => id !== o.id) : [...basket, o.id])
+                      : select(o.id)
+                  }
                   title={o.name}
                   aria-label={'选中 ' + o.name}
                 >
                   <Icon style={{ color: o.light?.color }} />
-                  <span>{o.name}</span>
+                  <span>
+                    {o.name}
+                    {!o.visible ? ' · 已隐藏' : ''}
+                  </span>
                   {o.light && (
                     <small>{intensity === 0 ? '已关闭' : Number((intensity ?? 1).toFixed(2))}</small>
                   )}
-                  {protectedObject(o) && <Lock />}
+                  {(services && o.light ? !canMove(s, o) : protectedObject(o)) && <Lock />}
                 </button>
-                {o.light && (
+                {o.light && !basket && (
                   <>
                     <button
                       title="单灯预览"
@@ -167,7 +217,7 @@ export function Plan() {
                     <button
                       aria-label={'切换开关 ' + o.name}
                       title="开关"
-                      disabled={protectedObject(o)}
+                      disabled={services ? !canMove(s, o) : protectedObject(o)}
                       aria-pressed={intensity !== 0}
                       onClick={() =>
                         set(

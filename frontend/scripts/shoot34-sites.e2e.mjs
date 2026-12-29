@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict'
+import { testStudio } from './shoot34-harness.mjs'
+await testStudio('补景和换景', async ({ fresh, ph, page, read, btn, click, enter, until, shot, ready }) => {
+  const { doc } = await fresh('V34 补景实测')
+  const get = async () => (await read(doc)).scene
+  const root = async (name) => (await get()).objects.find((o) => o.name === '场地 · ' + name)
+  const room = async (name) => {
+    const r = await until(() => root(name), '未写入场地 ' + name)
+    await ph.locator('.ph-site-tools').waitFor()
+    return r
+  }
+  const where = ph.locator('svg.ph-map')
+  await enter()
+  await page.locator('.ph-startup').getByText('保留当前场景').click()
+  await ready()
+  await click('场地')
+  const orig = await get()
+  assert.equal(await ph.locator('.ph-sites .ph-place').count(), 6)
+  for (const name of ['小型无影棚', '大型无影棚', '玻璃幕墙', '漫展展位', '展馆长廊', '中型无影棚']) {
+    await click('预览放置 ' + name)
+    await btn('确认放置').waitFor()
+    if (name === '玻璃幕墙' || name === '中型无影棚') {
+      await ready()
+      await shot(name)
+    }
+  }
+  await page.keyboard.press('Escape')
+  assert.deepEqual(await get(), orig)
+  await click('人物')
+  await btn('预览放置 女素体').dragTo(where, { targetPosition: { x: 117, y: 104 } })
+  const actor = await until(async () => (await get()).objects.find((o) => o.model))
+  assert.ok(Math.abs(actor.transform.position[0]) > 0.2)
+  await ready()
+  await click('场地')
+  await btn('预览放置 中型无影棚').dblclick()
+  const first = await room('中型无影棚')
+  assert.deepEqual(first.transform.position, actor.transform.position)
+  assert.deepEqual((await get()).environment, orig.environment)
+  assert.equal((await get()).objects.filter((o) => o.parent_id === first.id).length, 15)
+  await click('转 90°')
+  await until(async () => (await root('中型无影棚')).transform.rotation[1] > 0.5)
+  await ready()
+  await click('隐藏')
+  await until(async () => !(await root('中型无影棚')).visible)
+  await click('显示')
+  await until(async () => (await root('中型无影棚')).visible)
+  await ready()
+  await click('拍摄分镜')
+  await until(async () => (await get()).timeline.markers.length === 1)
+  await ready()
+  await click('场地')
+  const previous = await get()
+  const choose = async () => {
+    await ph.getByLabel('布景方式', { exact: true }).click()
+    await page.getByRole('option', { name: /替换.*中型无影棚/ }).click()
+  }
+  await choose()
+  await click('预览放置 展馆长廊')
+  await btn('确认替换').waitFor()
+  await ready()
+  await shot('replace')
+  await click('确认替换')
+  const hall = await room('展馆长廊')
+  const newSet = await get()
+  assert.deepEqual(newSet.timeline, previous.timeline)
+  assert.deepEqual(hall.transform, previous.objects.find((o) => o.id === first.id).transform)
+  assert.deepEqual(
+    newSet.objects.filter((o) => o.model || o.light || o.camera),
+    previous.objects.filter((o) => o.model || o.light || o.camera),
+  )
+  assert.equal(newSet.objects.filter((o) => o.parent_id === first.id || o.id === first.id).length, 0)
+  await ready()
+  await page.keyboard.press('Control+z')
+  await until(() => root('中型无影棚'), '换景撤销失败')
+  assert.deepEqual(
+    (await get()).objects.sort((a, b) => a.id.localeCompare(b.id)),
+    previous.objects.sort((a, b) => a.id.localeCompare(b.id)),
+  )
+  await ready()
+  await page.keyboard.press('Control+Shift+z')
+  await until(() => root('展馆长廊'))
+  await ready()
+  await click('场地')
+  await ph.getByText('推荐环境', { exact: true }).click()
+  await ph.getByText('双灯', { exact: true }).click()
+  await btn('预览放置 大型无影棚').dragTo(where, { targetPosition: { x: 204, y: 90 } })
+  const moved = await room('大型无影棚')
+  assert.notDeepEqual(moved.transform.position, actor.transform.position)
+  assert.equal((await get()).objects.filter((o) => o.light).length, 2)
+  assert.equal((await get()).environment.ambient.intensity, 0)
+  await shot('with-lights')
+  await click('移除组合')
+  await click('确认移除')
+  await until(async () => !(await root('大型无影棚')))
+  assert.ok(await root('展馆长廊'))
+  await click('通用模式')
+  await page.locator('.cc-scene-editor').getByText('场地 · 展馆长廊', { exact: true }).first().waitFor()
+  await page.reload()
+  await page.locator('.cc-canvas-controls').waitFor()
+  assert.equal((await get()).objects.filter((o) => o.parent_id === hall.id).length, 17)
+})

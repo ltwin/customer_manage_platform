@@ -1319,6 +1319,147 @@ func (e CreativeAgentToolTaskToolKey) Valid() bool {
 	}
 }
 
+// Defines values for CreativeAssemblyBindingMode.
+const (
+	CreativeAssemblyBindingModeFixed  CreativeAssemblyBindingMode = "fixed"
+	CreativeAssemblyBindingModeFollow CreativeAssemblyBindingMode = "follow"
+	CreativeAssemblyBindingModeParent CreativeAssemblyBindingMode = "parent"
+)
+
+// Valid indicates whether the value is a known member of the CreativeAssemblyBindingMode enum.
+func (e CreativeAssemblyBindingMode) Valid() bool {
+	switch e {
+	case CreativeAssemblyBindingModeFixed:
+		return true
+	case CreativeAssemblyBindingModeFollow:
+		return true
+	case CreativeAssemblyBindingModeParent:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeAssemblyBriefMount.
+const (
+	CreativeAssemblyBriefMountCeiling CreativeAssemblyBriefMount = "ceiling"
+	CreativeAssemblyBriefMountFloor   CreativeAssemblyBriefMount = "floor"
+	CreativeAssemblyBriefMountFree    CreativeAssemblyBriefMount = "free"
+	CreativeAssemblyBriefMountWall    CreativeAssemblyBriefMount = "wall"
+)
+
+// Valid indicates whether the value is a known member of the CreativeAssemblyBriefMount enum.
+func (e CreativeAssemblyBriefMount) Valid() bool {
+	switch e {
+	case CreativeAssemblyBriefMountCeiling:
+		return true
+	case CreativeAssemblyBriefMountFloor:
+		return true
+	case CreativeAssemblyBriefMountFree:
+		return true
+	case CreativeAssemblyBriefMountWall:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeAssemblyCameraExposureMode.
+const (
+	CreativeAssemblyCameraExposureModeAmbient CreativeAssemblyCameraExposureMode = "ambient"
+	CreativeAssemblyCameraExposureModeManual  CreativeAssemblyCameraExposureMode = "manual"
+)
+
+// Valid indicates whether the value is a known member of the CreativeAssemblyCameraExposureMode enum.
+func (e CreativeAssemblyCameraExposureMode) Valid() bool {
+	switch e {
+	case CreativeAssemblyCameraExposureModeAmbient:
+		return true
+	case CreativeAssemblyCameraExposureModeManual:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeAssemblyObjectKind.
+const (
+	CreativeAssemblyObjectKindCamera        CreativeAssemblyObjectKind = "camera"
+	CreativeAssemblyObjectKindGroup         CreativeAssemblyObjectKind = "group"
+	CreativeAssemblyObjectKindLight         CreativeAssemblyObjectKind = "light"
+	CreativeAssemblyObjectKindModelInstance CreativeAssemblyObjectKind = "model_instance"
+	CreativeAssemblyObjectKindPrimitive     CreativeAssemblyObjectKind = "primitive"
+	CreativeAssemblyObjectKindVolume        CreativeAssemblyObjectKind = "volume"
+)
+
+// Valid indicates whether the value is a known member of the CreativeAssemblyObjectKind enum.
+func (e CreativeAssemblyObjectKind) Valid() bool {
+	switch e {
+	case CreativeAssemblyObjectKindCamera:
+		return true
+	case CreativeAssemblyObjectKindGroup:
+		return true
+	case CreativeAssemblyObjectKindLight:
+		return true
+	case CreativeAssemblyObjectKindModelInstance:
+		return true
+	case CreativeAssemblyObjectKindPrimitive:
+		return true
+	case CreativeAssemblyObjectKindVolume:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeAssemblyPayloadMount.
+const (
+	CreativeAssemblyPayloadMountCeiling CreativeAssemblyPayloadMount = "ceiling"
+	CreativeAssemblyPayloadMountFloor   CreativeAssemblyPayloadMount = "floor"
+	CreativeAssemblyPayloadMountFree    CreativeAssemblyPayloadMount = "free"
+	CreativeAssemblyPayloadMountWall    CreativeAssemblyPayloadMount = "wall"
+)
+
+// Valid indicates whether the value is a known member of the CreativeAssemblyPayloadMount enum.
+func (e CreativeAssemblyPayloadMount) Valid() bool {
+	switch e {
+	case CreativeAssemblyPayloadMountCeiling:
+		return true
+	case CreativeAssemblyPayloadMountFloor:
+		return true
+	case CreativeAssemblyPayloadMountFree:
+		return true
+	case CreativeAssemblyPayloadMountWall:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeAssemblyPreviewPayloadMount.
+const (
+	CreativeAssemblyPreviewPayloadMountCeiling CreativeAssemblyPreviewPayloadMount = "ceiling"
+	CreativeAssemblyPreviewPayloadMountFloor   CreativeAssemblyPreviewPayloadMount = "floor"
+	CreativeAssemblyPreviewPayloadMountFree    CreativeAssemblyPreviewPayloadMount = "free"
+	CreativeAssemblyPreviewPayloadMountWall    CreativeAssemblyPreviewPayloadMount = "wall"
+)
+
+// Valid indicates whether the value is a known member of the CreativeAssemblyPreviewPayloadMount enum.
+func (e CreativeAssemblyPreviewPayloadMount) Valid() bool {
+	switch e {
+	case CreativeAssemblyPreviewPayloadMountCeiling:
+		return true
+	case CreativeAssemblyPreviewPayloadMountFloor:
+		return true
+	case CreativeAssemblyPreviewPayloadMountFree:
+		return true
+	case CreativeAssemblyPreviewPayloadMountWall:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeAssetFromGLBPayloadMount.
 const (
 	CreativeAssetFromGLBPayloadMountCeiling CreativeAssetFromGLBPayloadMount = "ceiling"
@@ -1337,6 +1478,30 @@ func (e CreativeAssetFromGLBPayloadMount) Valid() bool {
 	case CreativeAssetFromGLBPayloadMountFree:
 		return true
 	case CreativeAssetFromGLBPayloadMountWall:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeAssetFromSceneAssemblyPayloadMount.
+const (
+	CreativeAssetFromSceneAssemblyPayloadMountCeiling CreativeAssetFromSceneAssemblyPayloadMount = "ceiling"
+	CreativeAssetFromSceneAssemblyPayloadMountFloor   CreativeAssetFromSceneAssemblyPayloadMount = "floor"
+	CreativeAssetFromSceneAssemblyPayloadMountFree    CreativeAssetFromSceneAssemblyPayloadMount = "free"
+	CreativeAssetFromSceneAssemblyPayloadMountWall    CreativeAssetFromSceneAssemblyPayloadMount = "wall"
+)
+
+// Valid indicates whether the value is a known member of the CreativeAssetFromSceneAssemblyPayloadMount enum.
+func (e CreativeAssetFromSceneAssemblyPayloadMount) Valid() bool {
+	switch e {
+	case CreativeAssetFromSceneAssemblyPayloadMountCeiling:
+		return true
+	case CreativeAssetFromSceneAssemblyPayloadMountFloor:
+		return true
+	case CreativeAssetFromSceneAssemblyPayloadMountFree:
+		return true
+	case CreativeAssetFromSceneAssemblyPayloadMountWall:
 		return true
 	default:
 		return false
@@ -1603,6 +1768,7 @@ func (e CreativeContentDraftKind) Valid() bool {
 
 // Defines values for CreativeContentRevisionKind.
 const (
+	CreativeContentRevisionKindAssembly     CreativeContentRevisionKind = "assembly"
 	CreativeContentRevisionKindAudio        CreativeContentRevisionKind = "audio"
 	CreativeContentRevisionKindCharacter    CreativeContentRevisionKind = "character"
 	CreativeContentRevisionKindHdri         CreativeContentRevisionKind = "hdri"
@@ -1619,6 +1785,8 @@ const (
 // Valid indicates whether the value is a known member of the CreativeContentRevisionKind enum.
 func (e CreativeContentRevisionKind) Valid() bool {
 	switch e {
+	case CreativeContentRevisionKindAssembly:
+		return true
 	case CreativeContentRevisionKindAudio:
 		return true
 	case CreativeContentRevisionKindCharacter:
@@ -2665,16 +2833,16 @@ func (e CreativeImagePaintDetailFace) Valid() bool {
 
 // Defines values for CreativeImagePaintDetailLayoutCoordinateSpace.
 const (
-	CreativeImagePaintDetailLayoutCoordinateSpaceNormalized CreativeImagePaintDetailLayoutCoordinateSpace = "normalized"
-	CreativeImagePaintDetailLayoutCoordinateSpacePixel      CreativeImagePaintDetailLayoutCoordinateSpace = "pixel"
+	Normalized CreativeImagePaintDetailLayoutCoordinateSpace = "normalized"
+	Pixel      CreativeImagePaintDetailLayoutCoordinateSpace = "pixel"
 )
 
 // Valid indicates whether the value is a known member of the CreativeImagePaintDetailLayoutCoordinateSpace enum.
 func (e CreativeImagePaintDetailLayoutCoordinateSpace) Valid() bool {
 	switch e {
-	case CreativeImagePaintDetailLayoutCoordinateSpaceNormalized:
+	case Normalized:
 		return true
-	case CreativeImagePaintDetailLayoutCoordinateSpacePixel:
+	case Pixel:
 		return true
 	default:
 		return false
@@ -3223,6 +3391,7 @@ func (e CreativeInternalDocumentTypeKey) Valid() bool {
 
 // Defines values for CreativeLibraryAssetKind.
 const (
+	CreativeLibraryAssetKindAssembly     CreativeLibraryAssetKind = "assembly"
 	CreativeLibraryAssetKindAudio        CreativeLibraryAssetKind = "audio"
 	CreativeLibraryAssetKindCharacter    CreativeLibraryAssetKind = "character"
 	CreativeLibraryAssetKindHdri         CreativeLibraryAssetKind = "hdri"
@@ -3239,6 +3408,8 @@ const (
 // Valid indicates whether the value is a known member of the CreativeLibraryAssetKind enum.
 func (e CreativeLibraryAssetKind) Valid() bool {
 	switch e {
+	case CreativeLibraryAssetKindAssembly:
+		return true
 	case CreativeLibraryAssetKindAudio:
 		return true
 	case CreativeLibraryAssetKindCharacter:
@@ -3676,22 +3847,22 @@ func (e CreativeModelMergedGeneratorLanguage) Valid() bool {
 
 // Defines values for CreativeModelMergedGeneratorMount.
 const (
-	CreativeModelMergedGeneratorMountCeiling CreativeModelMergedGeneratorMount = "ceiling"
-	CreativeModelMergedGeneratorMountFloor   CreativeModelMergedGeneratorMount = "floor"
-	CreativeModelMergedGeneratorMountFree    CreativeModelMergedGeneratorMount = "free"
-	CreativeModelMergedGeneratorMountWall    CreativeModelMergedGeneratorMount = "wall"
+	Ceiling CreativeModelMergedGeneratorMount = "ceiling"
+	Floor   CreativeModelMergedGeneratorMount = "floor"
+	Free    CreativeModelMergedGeneratorMount = "free"
+	Wall    CreativeModelMergedGeneratorMount = "wall"
 )
 
 // Valid indicates whether the value is a known member of the CreativeModelMergedGeneratorMount enum.
 func (e CreativeModelMergedGeneratorMount) Valid() bool {
 	switch e {
-	case CreativeModelMergedGeneratorMountCeiling:
+	case Ceiling:
 		return true
-	case CreativeModelMergedGeneratorMountFloor:
+	case Floor:
 		return true
-	case CreativeModelMergedGeneratorMountFree:
+	case Free:
 		return true
-	case CreativeModelMergedGeneratorMountWall:
+	case Wall:
 		return true
 	default:
 		return false
@@ -5587,34 +5758,34 @@ func (e PlanningMediaRightsBasis) Valid() bool {
 
 // Defines values for PlanningMediaSourceClass.
 const (
-	AnimeScreenshot   PlanningMediaSourceClass = "anime_screenshot"
-	CustomerSupplied  PlanningMediaSourceClass = "customer_supplied"
-	Fan               PlanningMediaSourceClass = "fan"
-	Licensed          PlanningMediaSourceClass = "licensed"
-	Official          PlanningMediaSourceClass = "official"
-	PhotographerOwned PlanningMediaSourceClass = "photographer_owned"
-	SettingBook       PlanningMediaSourceClass = "setting_book"
-	UnknownWeb        PlanningMediaSourceClass = "unknown_web"
+	PlanningMediaSourceClassAnimeScreenshot   PlanningMediaSourceClass = "anime_screenshot"
+	PlanningMediaSourceClassCustomerSupplied  PlanningMediaSourceClass = "customer_supplied"
+	PlanningMediaSourceClassFan               PlanningMediaSourceClass = "fan"
+	PlanningMediaSourceClassLicensed          PlanningMediaSourceClass = "licensed"
+	PlanningMediaSourceClassOfficial          PlanningMediaSourceClass = "official"
+	PlanningMediaSourceClassPhotographerOwned PlanningMediaSourceClass = "photographer_owned"
+	PlanningMediaSourceClassSettingBook       PlanningMediaSourceClass = "setting_book"
+	PlanningMediaSourceClassUnknownWeb        PlanningMediaSourceClass = "unknown_web"
 )
 
 // Valid indicates whether the value is a known member of the PlanningMediaSourceClass enum.
 func (e PlanningMediaSourceClass) Valid() bool {
 	switch e {
-	case AnimeScreenshot:
+	case PlanningMediaSourceClassAnimeScreenshot:
 		return true
-	case CustomerSupplied:
+	case PlanningMediaSourceClassCustomerSupplied:
 		return true
-	case Fan:
+	case PlanningMediaSourceClassFan:
 		return true
-	case Licensed:
+	case PlanningMediaSourceClassLicensed:
 		return true
-	case Official:
+	case PlanningMediaSourceClassOfficial:
 		return true
-	case PhotographerOwned:
+	case PlanningMediaSourceClassPhotographerOwned:
 		return true
-	case SettingBook:
+	case PlanningMediaSourceClassSettingBook:
 		return true
-	case UnknownWeb:
+	case PlanningMediaSourceClassUnknownWeb:
 		return true
 	default:
 		return false
@@ -6280,6 +6451,7 @@ func (e ListCreativeAssetsParamsView) Valid() bool {
 
 // Defines values for ListCreativeAssetsParamsKind.
 const (
+	ListCreativeAssetsParamsKindAssembly     ListCreativeAssetsParamsKind = "assembly"
 	ListCreativeAssetsParamsKindAudio        ListCreativeAssetsParamsKind = "audio"
 	ListCreativeAssetsParamsKindCharacter    ListCreativeAssetsParamsKind = "character"
 	ListCreativeAssetsParamsKindHdri         ListCreativeAssetsParamsKind = "hdri"
@@ -6296,6 +6468,8 @@ const (
 // Valid indicates whether the value is a known member of the ListCreativeAssetsParamsKind enum.
 func (e ListCreativeAssetsParamsKind) Valid() bool {
 	switch e {
+	case ListCreativeAssetsParamsKindAssembly:
+		return true
 	case ListCreativeAssetsParamsKindAudio:
 		return true
 	case ListCreativeAssetsParamsKindCharacter:
@@ -6794,6 +6968,13 @@ type CreateCreativeAssetFromNodeRequest struct {
 	ClientCreatedAt time.Time                    `json:"client_created_at"`
 	OperationId     openapi_types.UUID           `json:"operation_id"`
 	Payload         CreativeAssetFromNodePayload `json:"payload"`
+}
+
+// CreateCreativeAssetFromSceneAssemblyRequest defines model for CreateCreativeAssetFromSceneAssemblyRequest.
+type CreateCreativeAssetFromSceneAssemblyRequest struct {
+	ClientCreatedAt time.Time                             `json:"client_created_at"`
+	OperationId     openapi_types.UUID                    `json:"operation_id"`
+	Payload         CreativeAssetFromSceneAssemblyPayload `json:"payload"`
 }
 
 // CreateCreativeAssetFromSceneMaterialRequest defines model for CreateCreativeAssetFromSceneMaterialRequest.
@@ -7681,6 +7862,9 @@ type CreativeAgentRunPayload struct {
 		// SelectedObjectIds 已弃用：选中的物件改由指令里的 scene_ref 表达，新页面固定传空数组。 非空时仍按原规则在消息末尾追加 scene_selection 块。
 		// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 		SelectedObjectIds []string `json:"selected_object_ids"`
+
+		// Studio 拍摄工作区在发送时冻结的只读提示，世界坐标以米计，不授权编辑或扩展模型可见范围。
+		Studio *CreativeStudioContext `json:"studio,omitempty"`
 	} `json:"scene_context,omitempty"`
 }
 
@@ -7900,6 +8084,157 @@ type CreativeAgentToolTaskState string
 // CreativeAgentToolTaskToolKey defines model for CreativeAgentToolTask.ToolKey.
 type CreativeAgentToolTaskToolKey string
 
+// CreativeAssemblyBinding 收藏帧生效的骨骼关系。仅引用组合内部人物，放置时重建目标 ID。
+type CreativeAssemblyBinding struct {
+	ActorLocalId string `json:"actor_local_id"`
+
+	// Driver 挂点相对骨骼的刚性变换。point 是物件局部坐标，position 与 rotation 是挂点及物件朝向在骨骼空间中的偏移。pole 为手臂在骨架空间的肘向。
+	Driver  *CreativeSceneBoneSocket    `json:"driver,omitempty"`
+	Mode    CreativeAssemblyBindingMode `json:"mode"`
+	Targets *[]CreativeSceneBoneSocket  `json:"targets,omitempty"`
+}
+
+// CreativeAssemblyBindingMode defines model for CreativeAssemblyBinding.Mode.
+type CreativeAssemblyBindingMode string
+
+// CreativeAssemblyBounds defines model for CreativeAssemblyBounds.
+type CreativeAssemblyBounds struct {
+	Max []float32 `json:"max"`
+	Min []float32 `json:"min"`
+}
+
+// CreativeAssemblyBrief defines model for CreativeAssemblyBrief.
+type CreativeAssemblyBrief struct {
+	Bounds      CreativeAssemblyBounds     `json:"bounds"`
+	HasCameras  bool                       `json:"has_cameras"`
+	HasLights   bool                       `json:"has_lights"`
+	HasVolumes  bool                       `json:"has_volumes"`
+	KindCounts  map[string]int             `json:"kind_counts"`
+	ModelCount  int                        `json:"model_count"`
+	Mount       CreativeAssemblyBriefMount `json:"mount"`
+	ObjectCount int                        `json:"object_count"`
+	SizeM       []float32                  `json:"size_m"`
+
+	// Source 来源场景记录，仅展示，不参与查重，不构成外键引用。
+	Source *CreativeAssemblySource `json:"source,omitempty"`
+}
+
+// CreativeAssemblyBriefMount defines model for CreativeAssemblyBrief.Mount.
+type CreativeAssemblyBriefMount string
+
+// CreativeAssemblyCamera 组合内的摄像机设置，与 CreativeSceneCamera 一致，但将 focus_object_id 替换为组合内部引用 focus_local_id。
+type CreativeAssemblyCamera struct {
+	Aspect               *string                             `json:"aspect,omitempty"`
+	DepthOfField         *bool                               `json:"depth_of_field,omitempty"`
+	ExposureCompensation *float32                            `json:"exposure_compensation,omitempty"`
+	ExposureMode         *CreativeAssemblyCameraExposureMode `json:"exposure_mode,omitempty"`
+	FStop                *float32                            `json:"f_stop,omitempty"`
+	Far                  *float32                            `json:"far,omitempty"`
+	FocalMm              *float32                            `json:"focal_mm,omitempty"`
+	Focus                *float32                            `json:"focus,omitempty"`
+
+	// FocusLocalId 指向本组合内另一物件的 local_id；指向组合外或无对焦目标时为空字符串。
+	FocusLocalId *string    `json:"focus_local_id,omitempty"`
+	Iso          *float32   `json:"iso,omitempty"`
+	Label        *string    `json:"label,omitempty"`
+	Near         *float32   `json:"near,omitempty"`
+	SensorMm     *[]float32 `json:"sensor_mm,omitempty"`
+	ShutterS     *float32   `json:"shutter_s,omitempty"`
+}
+
+// CreativeAssemblyCameraExposureMode defines model for CreativeAssemblyCamera.ExposureMode.
+type CreativeAssemblyCameraExposureMode string
+
+// CreativeAssemblyContentPayload defines model for CreativeAssemblyContentPayload.
+type CreativeAssemblyContentPayload struct {
+	// Assembly 完整组合资产载荷（上限 512 KiB），由单资产详情或内容修订接口返回。
+	Assembly CreativeAssemblyPayload `json:"assembly"`
+}
+
+// CreativeAssemblyObject defines model for CreativeAssemblyObject.
+type CreativeAssemblyObject struct {
+	// Binding 收藏帧生效的骨骼关系。仅引用组合内部人物，放置时重建目标 ID。
+	Binding *CreativeAssemblyBinding `json:"binding,omitempty"`
+
+	// Camera 组合内的摄像机设置，与 CreativeSceneCamera 一致，但将 focus_object_id 替换为组合内部引用 focus_local_id。
+	Camera *CreativeAssemblyCamera    `json:"camera,omitempty"`
+	Kind   CreativeAssemblyObjectKind `json:"kind"`
+
+	// Light 字段与 three.js 灯光类同名同义：directional 有 color、intensity、cast_shadow；point 另有 distance、decay；spot 再加 angle、penumbra。 光源尺寸照 Blender：point、spot 有 radius_m（发光球的半径），directional 有 angular_diameter_deg（角直径）；尺寸决定阴影的柔和度和高光的大小，不改变强度，0 表示理想点光源或平行光。 area 是面光源（three.js RectAreaLight、Blender Area）：color、intensity、cast_shadow、shape、width、height，沿物件局部 −Z 单面发光； 发光面随物件的世界缩放（含父级）变化，实际宽、高为 width、height 乘以局部 X、Y 轴在世界空间里的缩放倍数。 写入时只有 type 必填，省略的字段取 three.js 默认值（area 的强度缺省 10000，见 intensity）；写了该类型没有的字段返回 400 并指出字段。响应里的灯光总是带齐该类型的全部字段。 平行光、聚光和面光源沿物件局部 −Z 照射。
+	Light   *CreativeSceneLight `json:"light,omitempty"`
+	LocalId string              `json:"local_id"`
+	Locked  bool                `json:"locked"`
+
+	// MaterialSlots 缺省等同于空对象。
+	MaterialSlots *CreativeSceneMaterialSlots `json:"material_slots,omitempty"`
+
+	// Model model_instance 引用的模型。快照里是 content_revision_id（账号的模型修订）或 builtin（data: 内置模型库的条目 ID，如 body_female@1）； 提交时还可以写 ref，指向本批之前的 commit_model。三者只能有一个。
+	Model         *CreativeSceneModelRef    `json:"model,omitempty"`
+	Name          string                    `json:"name"`
+	Order         int                       `json:"order"`
+	ParentLocalId nullable.Nullable[string] `json:"parent_local_id"`
+
+	// Pose 基础姿态（scene-pose-system 子项 4），只在 kind=model_instance 且模型带骨架时允许。键为标准人形骨骼名（模型须有人形映射）或 node:<节点下标>（须是模型骨架摘要里的关节）；值为这根骨骼相对静止姿势的变化。有骨骼通道的骨骼按通道求值，其余取这里的值，所有分镜共用。 存储时四元数归一化、取 w ≥ 0 并保留 6 位小数，位移保留 5 位小数，等于静止姿势的项去掉，空对象去掉。
+	Pose      *CreativeScenePose      `json:"pose,omitempty"`
+	Primitive *CreativeScenePrimitive `json:"primitive,omitempty"`
+	Transform CreativeSceneTransform  `json:"transform"`
+	Visible   bool                    `json:"visible"`
+
+	// Volume 体积物件的介质：单位立方体（边长 1 m）或单位球（直径 1 m），由 transform 缩放，散射与吸收同 Blender 的 Volume Scatter、Volume Absorption。 写入时各字段可省略，缺省为 shape box、scatter_color #cccccc、scatter_density 0.1、anisotropy 0、absorption_color #cccccc、 absorption_density 0、edge_falloff 0.1、cast_shadow false；响应里总是带齐全部字段。update_objects 里按键合并，只改写到的字段。 每个场景最多 8 个体积物件。
+	Volume *CreativeSceneVolume `json:"volume,omitempty"`
+}
+
+// CreativeAssemblyObjectKind defines model for CreativeAssemblyObject.Kind.
+type CreativeAssemblyObjectKind string
+
+// CreativeAssemblyPayload 完整组合资产载荷（上限 512 KiB），由单资产详情或内容修订接口返回。
+type CreativeAssemblyPayload struct {
+	Bounds      CreativeAssemblyBounds       `json:"bounds"`
+	ContentHash string                       `json:"content_hash"`
+	Mount       CreativeAssemblyPayloadMount `json:"mount"`
+	Objects     []CreativeAssemblyObject     `json:"objects"`
+
+	// Source 来源场景记录，仅展示，不参与查重，不构成外键引用。
+	Source *CreativeAssemblySource `json:"source,omitempty"`
+}
+
+// CreativeAssemblyPayloadMount defines model for CreativeAssemblyPayload.Mount.
+type CreativeAssemblyPayloadMount string
+
+// CreativeAssemblyPreviewContentPayload defines model for CreativeAssemblyPreviewContentPayload.
+type CreativeAssemblyPreviewContentPayload struct {
+	// Assembly 资产列表中的组合预览载荷，已剥离 objects，仅保留轻量统计与包围盒。
+	Assembly CreativeAssemblyPreviewPayload `json:"assembly"`
+}
+
+// CreativeAssemblyPreviewPayload 资产列表中的组合预览载荷，已剥离 objects，仅保留轻量统计与包围盒。
+type CreativeAssemblyPreviewPayload struct {
+	Bounds      CreativeAssemblyBounds              `json:"bounds"`
+	ContentHash string                              `json:"content_hash"`
+	HasCameras  bool                                `json:"has_cameras"`
+	HasLights   bool                                `json:"has_lights"`
+	HasVolumes  bool                                `json:"has_volumes"`
+	KindCounts  map[string]int                      `json:"kind_counts"`
+	ModelCount  int                                 `json:"model_count"`
+	Mount       CreativeAssemblyPreviewPayloadMount `json:"mount"`
+	ObjectCount int                                 `json:"object_count"`
+
+	// Source 来源场景记录，仅展示，不参与查重，不构成外键引用。
+	Source *CreativeAssemblySource `json:"source,omitempty"`
+}
+
+// CreativeAssemblyPreviewPayloadMount defines model for CreativeAssemblyPreviewPayload.Mount.
+type CreativeAssemblyPreviewPayloadMount string
+
+// CreativeAssemblySource 来源场景记录，仅展示，不参与查重，不构成外键引用。
+type CreativeAssemblySource struct {
+	DocumentId string `json:"document_id"`
+
+	// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	Revision  CreativeRevision `json:"revision"`
+	RootCount int              `json:"root_count"`
+}
+
 // CreativeAssetBatchPayload defines model for CreativeAssetBatchPayload.
 type CreativeAssetBatchPayload struct {
 	Assets []CreativeAssetVersion `json:"assets"`
@@ -7951,6 +8286,7 @@ type CreativeAssetDigestMatches struct {
 // CreativeAssetFacets 类型计数忽略 kind 条件；标签计数在 all 模式下是「再勾上该标签后剩几项」，any 模式下忽略已选标签。数量为 0 的标签照常列出
 type CreativeAssetFacets struct {
 	Kinds struct {
+		Assembly     int64 `json:"assembly"`
 		Audio        int64 `json:"audio"`
 		Character    int64 `json:"character"`
 		Hdri         int64 `json:"hdri"`
@@ -8007,6 +8343,32 @@ type CreativeAssetFromNodePayload struct {
 	NodeId                   string                    `json:"node_id"`
 	Target                   CreativeUploadAssetTarget `json:"target"`
 }
+
+// CreativeAssetFromSceneAssemblyPayload defines model for CreativeAssetFromSceneAssemblyPayload.
+type CreativeAssetFromSceneAssemblyPayload struct {
+	Bounds     CreativeAssemblyBounds `json:"bounds"`
+	DocumentId string                 `json:"document_id"`
+
+	// ExpectedUnits 乐观并发版本映射，必须包含 "objects" 以及展开子树每个对象的 object:<id> 与 object:<id>:content 的当前 rev。
+	ExpectedUnits map[string]CreativeRevision `json:"expected_units"`
+
+	// Frame 取当前帧姿态、灯具和绑定快照，省略时取第零帧。
+	Frame *int `json:"frame,omitempty"`
+
+	// Mount 缺省 floor。
+	Mount     *CreativeAssetFromSceneAssemblyPayloadMount `json:"mount,omitempty"`
+	ObjectIds []string                                    `json:"object_ids"`
+
+	// Origin 世界空间参考原点（米，每轴 ±100000）；省略时服务端取拆壳前顶层物件世界位置均值。
+	Origin *[]float32                `json:"origin,omitempty"`
+	Target CreativeUploadAssetTarget `json:"target"`
+
+	// ThumbnailUploadId 256 × 256 PNG 缩略图的暂存上传（声明类型 image）。新建时消费；复用已有资产时不消费。
+	ThumbnailUploadId string `json:"thumbnail_upload_id"`
+}
+
+// CreativeAssetFromSceneAssemblyPayloadMount 缺省 floor。
+type CreativeAssetFromSceneAssemblyPayloadMount string
 
 // CreativeAssetFromSceneMaterialPayload defines model for CreativeAssetFromSceneMaterialPayload.
 type CreativeAssetFromSceneMaterialPayload struct {
@@ -10348,18 +10710,22 @@ type CreativeLayeredAssetSummary struct {
 
 // CreativeLibraryAsset defines model for CreativeLibraryAsset.
 type CreativeLibraryAsset struct {
-	Character         *CreativeCharacterBrief      `json:"character,omitempty"`
-	Content           *CreativeContentRevision     `json:"content,omitempty"`
-	ContentId         string                       `json:"content_id"`
-	ContentRevisionId string                       `json:"content_revision_id"`
-	CreatedAt         time.Time                    `json:"created_at"`
-	DeletedAt         nullable.Nullable[time.Time] `json:"deleted_at"`
-	Description       string                       `json:"description"`
-	GroupIds          []string                     `json:"group_ids"`
-	Id                string                       `json:"id"`
-	IsFavorite        bool                         `json:"is_favorite"`
-	Kind              CreativeLibraryAssetKind     `json:"kind"`
-	LayeredImage      *CreativeLayeredAssetSummary `json:"layered_image,omitempty"`
+	Assembly *CreativeAssemblyBrief `json:"assembly,omitempty"`
+
+	// AssemblyModels 仅在单资产详情 GET /creative/assets/{id}（kind = assembly）返回；键为组合内引用的模型修订 ID，不含代码；单个模型不可用时 usable 为 false。
+	AssemblyModels    *map[string]CreativeSceneModel `json:"assembly_models,omitempty"`
+	Character         *CreativeCharacterBrief        `json:"character,omitempty"`
+	Content           *CreativeContentRevision       `json:"content,omitempty"`
+	ContentId         string                         `json:"content_id"`
+	ContentRevisionId string                         `json:"content_revision_id"`
+	CreatedAt         time.Time                      `json:"created_at"`
+	DeletedAt         nullable.Nullable[time.Time]   `json:"deleted_at"`
+	Description       string                         `json:"description"`
+	GroupIds          []string                       `json:"group_ids"`
+	Id                string                         `json:"id"`
+	IsFavorite        bool                           `json:"is_favorite"`
+	Kind              CreativeLibraryAssetKind       `json:"kind"`
+	LayeredImage      *CreativeLayeredAssetSummary   `json:"layered_image,omitempty"`
 
 	// Palette 按占比降序；未计算、失败、非图片或内容不可读时为空
 	Palette []struct {
@@ -12114,7 +12480,10 @@ type CreativeSceneRunChange struct {
 
 	// Restore 恢复这一处的命令内容；不可恢复时为 null。
 	Restore nullable.Nullable[CreativeSceneRestoreBatch] `json:"restore"`
-	Target  CreativeSceneChangeTarget                    `json:"target"`
+
+	// Restored 这一项已显式恢复至本轮改动前，之后未再修改。仅作状态提示，不授予操作权限。
+	Restored *bool                     `json:"restored,omitempty"`
+	Target   CreativeSceneChangeTarget `json:"target"`
 }
 
 // CreativeSceneRunChangeChange 相对运行之前。
@@ -12345,6 +12714,35 @@ type CreativeStructureDeletePayload struct {
 	// HierarchyRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 	HierarchyRevision CreativeRevision `json:"hierarchy_revision"`
 }
+
+// CreativeStudioContext 拍摄工作区在发送时冻结的只读提示，世界坐标以米计，不授权编辑或扩展模型可见范围。
+type CreativeStudioContext struct {
+	ActorId   *string                         `json:"actor_id,omitempty"`
+	Aspect    string                          `json:"aspect"`
+	CameraId  *string                         `json:"camera_id,omitempty"`
+	Direction CreativeStudioPoint             `json:"direction"`
+	Draft     bool                            `json:"draft"`
+	Eye       CreativeStudioPoint             `json:"eye"`
+	FocalMm   float32                         `json:"focal_mm"`
+	Frame     int                             `json:"frame"`
+	Held      *[]string                       `json:"held,omitempty"`
+	Joints    *map[string]CreativeStudioPoint `json:"joints,omitempty"`
+	Lights    []struct {
+		Id        string              `json:"id"`
+		Intensity float32             `json:"intensity"`
+		Position  CreativeStudioPoint `json:"position"`
+	} `json:"lights"`
+	MarkerId *string `json:"marker_id,omitempty"`
+
+	// PendingIds 有未拍下手调的物件 ID。仅指示保护范围，不提供读取或写入权限。
+	PendingIds *[]string            `json:"pending_ids,omitempty"`
+	SelectedId *string              `json:"selected_id,omitempty"`
+	SensorMm   *[]float32           `json:"sensor_mm,omitempty"`
+	Up         *CreativeStudioPoint `json:"up,omitempty"`
+}
+
+// CreativeStudioPoint defines model for CreativeStudioPoint.
+type CreativeStudioPoint = []float32
 
 // CreativeTagCategory defines model for CreativeTagCategory.
 type CreativeTagCategory struct {
@@ -14421,6 +14819,11 @@ type CreateCreativeAssetFromGLBParams struct {
 	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
 }
 
+// CreateCreativeAssetFromSceneAssemblyParams defines parameters for CreateCreativeAssetFromSceneAssembly.
+type CreateCreativeAssetFromSceneAssemblyParams struct {
+	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
+}
+
 // CreateCreativeAssetFromSceneMaterialParams defines parameters for CreateCreativeAssetFromSceneMaterial.
 type CreateCreativeAssetFromSceneMaterialParams struct {
 	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
@@ -15284,6 +15687,9 @@ type CreateCreativeAssetFromNodeJSONRequestBody = CreateCreativeAssetFromNodeReq
 
 // CreateCreativeAssetFromGLBJSONRequestBody defines body for CreateCreativeAssetFromGLB for application/json ContentType.
 type CreateCreativeAssetFromGLBJSONRequestBody = CreateCreativeAssetFromGLBRequest
+
+// CreateCreativeAssetFromSceneAssemblyJSONRequestBody defines body for CreateCreativeAssetFromSceneAssembly for application/json ContentType.
+type CreateCreativeAssetFromSceneAssemblyJSONRequestBody = CreateCreativeAssetFromSceneAssemblyRequest
 
 // CreateCreativeAssetFromSceneMaterialJSONRequestBody defines body for CreateCreativeAssetFromSceneMaterial for application/json ContentType.
 type CreateCreativeAssetFromSceneMaterialJSONRequestBody = CreateCreativeAssetFromSceneMaterialRequest
@@ -16643,6 +17049,58 @@ func (t *CreativeContentRevisionPayload) FromCreativeHDRIContentPayload(v Creati
 
 // MergeCreativeHDRIContentPayload performs a merge with any union data inside the CreativeContentRevisionPayload, using the provided CreativeHDRIContentPayload
 func (t *CreativeContentRevisionPayload) MergeCreativeHDRIContentPayload(v CreativeHDRIContentPayload) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeAssemblyContentPayload returns the union data inside the CreativeContentRevisionPayload as a CreativeAssemblyContentPayload
+func (t CreativeContentRevisionPayload) AsCreativeAssemblyContentPayload() (CreativeAssemblyContentPayload, error) {
+	var body CreativeAssemblyContentPayload
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeAssemblyContentPayload overwrites any union data inside the CreativeContentRevisionPayload as the provided CreativeAssemblyContentPayload
+func (t *CreativeContentRevisionPayload) FromCreativeAssemblyContentPayload(v CreativeAssemblyContentPayload) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeAssemblyContentPayload performs a merge with any union data inside the CreativeContentRevisionPayload, using the provided CreativeAssemblyContentPayload
+func (t *CreativeContentRevisionPayload) MergeCreativeAssemblyContentPayload(v CreativeAssemblyContentPayload) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeAssemblyPreviewContentPayload returns the union data inside the CreativeContentRevisionPayload as a CreativeAssemblyPreviewContentPayload
+func (t CreativeContentRevisionPayload) AsCreativeAssemblyPreviewContentPayload() (CreativeAssemblyPreviewContentPayload, error) {
+	var body CreativeAssemblyPreviewContentPayload
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeAssemblyPreviewContentPayload overwrites any union data inside the CreativeContentRevisionPayload as the provided CreativeAssemblyPreviewContentPayload
+func (t *CreativeContentRevisionPayload) FromCreativeAssemblyPreviewContentPayload(v CreativeAssemblyPreviewContentPayload) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeAssemblyPreviewContentPayload performs a merge with any union data inside the CreativeContentRevisionPayload, using the provided CreativeAssemblyPreviewContentPayload
+func (t *CreativeContentRevisionPayload) MergeCreativeAssemblyPreviewContentPayload(v CreativeAssemblyPreviewContentPayload) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -19218,6 +19676,9 @@ type ServerInterface interface {
 	// 把浏览器换算好的外部静态 GLB 及其拆出的图片导入成模型资产，存入个人库；不查重
 	// (POST /creative/assets/from-glb)
 	CreateCreativeAssetFromGLB(c *gin.Context, params CreateCreativeAssetFromGLBParams)
+	// 把 3D 场景中的编组或多选物件子树规范化为不可变组合资产存入个人库；内容哈希相同时复用已有可用组合并追加归类
+	// (POST /creative/assets/from-scene-assembly)
+	CreateCreativeAssetFromSceneAssembly(c *gin.Context, params CreateCreativeAssetFromSceneAssemblyParams)
 	// 把场景里物件一个槽位的材质分配复制成材质资产，存入个人库；同样的分配已在库中时只追加归类
 	// (POST /creative/assets/from-scene-material)
 	CreateCreativeAssetFromSceneMaterial(c *gin.Context, params CreateCreativeAssetFromSceneMaterialParams)
@@ -21590,6 +22051,51 @@ func (siw *ServerInterfaceWrapper) CreateCreativeAssetFromGLB(c *gin.Context) {
 	}
 
 	siw.Handler.CreateCreativeAssetFromGLB(c, params)
+}
+
+// CreateCreativeAssetFromSceneAssembly operation middleware
+func (siw *ServerInterfaceWrapper) CreateCreativeAssetFromSceneAssembly(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateCreativeAssetFromSceneAssemblyParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey openapi_types.UUID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter Idempotency-Key is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateCreativeAssetFromSceneAssembly(c, params)
 }
 
 // CreateCreativeAssetFromSceneMaterial operation middleware
@@ -27884,6 +28390,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/creative/assets/digest-matches", wrapper.FindCreativeAssetDigestMatches)
 	router.POST(options.BaseURL+"/creative/assets/from-canvas-node", wrapper.CreateCreativeAssetFromNode)
 	router.POST(options.BaseURL+"/creative/assets/from-glb", wrapper.CreateCreativeAssetFromGLB)
+	router.POST(options.BaseURL+"/creative/assets/from-scene-assembly", wrapper.CreateCreativeAssetFromSceneAssembly)
 	router.POST(options.BaseURL+"/creative/assets/from-scene-material", wrapper.CreateCreativeAssetFromSceneMaterial)
 	router.POST(options.BaseURL+"/creative/assets/from-scene-model", wrapper.CreateCreativeAssetFromSceneModel)
 	router.POST(options.BaseURL+"/creative/assets/poses", wrapper.CreateCreativePose)

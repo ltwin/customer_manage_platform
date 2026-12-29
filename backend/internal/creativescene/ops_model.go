@@ -56,7 +56,7 @@ func newOpEnv(ctx context.Context, tx store.TxAccountScope, retain creativedocum
 // one in sorted order, so concurrent batches take content locks in one order.
 func (env *opEnv) verifyExisting(ops []sceneOp) error {
 	seen := map[string]bool{}
-	var held, fresh []string
+	var held, fresh, lockRevs, baseContents []string
 	add := func(m *ModelRef) {
 		if m == nil || m.Ref != "" || m.ContentRevisionID == "" || seen[m.ContentRevisionID] {
 			return
@@ -67,6 +67,7 @@ func (env *opEnv) verifyExisting(ops []sceneOp) error {
 			held = append(held, id)
 		} else {
 			fresh = append(fresh, id)
+			lockRevs = append(lockRevs, id)
 		}
 	}
 	for _, op := range ops {
@@ -85,9 +86,33 @@ func (env *opEnv) verifyExisting(ops []sceneOp) error {
 			}
 		case *setInstanceModelOp:
 			add(&o.Model)
+		case *commitModelOp:
+			if o.BaseContentID != "" {
+				baseContents = append(baseContents, o.BaseContentID)
+			}
 		case *deriveModelOp:
 			add(&ModelRef{ContentRevisionID: o.FromRevisionID})
+			// deriveModelOp.apply always calls usableModel(FromRevisionID)
+			// even when the scene already held it, so pre-lock its content.
+			if o.FromRevisionID != "" {
+				lockRevs = append(lockRevs, o.FromRevisionID)
+			}
+			if o.BaseContentID != "" {
+				baseContents = append(baseContents, o.BaseContentID)
+			}
 		}
+	}
+	// Also pre-lock creative_contents for any fresh texture images referenced
+	// by this batch so Phase 1 locks all content rows before any revision lock.
+	for _, u := range opImageUses(ops) {
+		if !env.held[u.image] {
+			lockRevs = append(lockRevs, u.image)
+		}
+	}
+	// Phase 1: lock all creative_contents rows involved in this batch in
+	// ascending content_id order before any RequireUsable revision lock.
+	if err := lockContentsInOrder(env.ctx, env.tx, lockRevs, baseContents...); err != nil {
+		return err
 	}
 	if len(held) > 0 {
 		batch, err := creativecontent.ReadDisplayBatchInTx(env.ctx, env.tx, held)
@@ -108,6 +133,60 @@ func (env *opEnv) verifyExisting(ops []sceneOp) error {
 			return err
 		}
 		env.verified[id] = true
+	}
+	return nil
+}
+
+// lockContentsInOrder resolves revision IDs to their parent creative_contents
+// rows without locking, merges any explicit content IDs, sorts and compacts
+// them, and locks each creative_contents row FOR UPDATE in ascending order.
+// Taking all content locks before any creative_content_revisions lock prevents
+// AB-BA deadlocks across Command, SaveAssemblyToLibrary, and media GC.
+func lockContentsInOrder(ctx context.Context, tx store.TxAccountScope, revIDs []string, extraContentIDs ...string) error {
+	var validRevs []string
+	for _, id := range revIDs {
+		if revisionIDPattern.MatchString(id) {
+			validRevs = append(validRevs, id)
+		}
+	}
+	slices.Sort(validRevs)
+	validRevs = slices.Compact(validRevs)
+
+	var contentIDs []string
+	if len(validRevs) > 0 {
+		rows, err := tx.Query(ctx, "creative_content_revisions", "content_id", "id=ANY($2)", validRevs)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var cid string
+			if err := rows.Scan(&cid); err != nil {
+				rows.Close()
+				return err
+			}
+			contentIDs = append(contentIDs, cid)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+	for _, cid := range extraContentIDs {
+		if cid != "" {
+			contentIDs = append(contentIDs, cid)
+		}
+	}
+	slices.Sort(contentIDs)
+	contentIDs = slices.Compact(contentIDs)
+	for _, cid := range contentIDs {
+		var got string
+		err := tx.QueryRowForUpdate(ctx, "creative_contents", "id", "id=$2", cid).Scan(&got)
+		if errors.Is(err, store.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -342,8 +421,19 @@ func (env *opEnv) writeModel(ref string, payload ModelPayload, declaration, base
 	}
 	given := base
 	if base != "" {
-		// A library copy or an import belongs to the library: an edit of an
-		// instance placed from it forks, whoever makes it.
+		// Lock the base content row first so isLibraryOwned cannot race
+		// against a concurrent SaveAssemblyToLibrary holding it under READ COMMITTED.
+		var kind string
+		err := env.tx.QueryRowForUpdate(env.ctx, "creative_contents", "kind", "id=$2", base).Scan(&kind)
+		if errors.Is(err, store.ErrNoRows) || err == nil && kind != modelKind {
+			return invalid("base_content_id %s 不是本账号的模型", given)
+		}
+		if err != nil {
+			return err
+		}
+		// A library copy, an imported model, or a model held by a live
+		// assembly belongs to the library: an edit of an instance placed from
+		// it forks, whoever makes it.
 		copied, err := isLibraryOwned(env.ctx, env.tx, base)
 		if err != nil {
 			return err
@@ -375,10 +465,17 @@ func slotIDs(m creativeglb.Manifest) []string {
 }
 
 // isLibraryOwned reports whether a content belongs to the library: a library
-// copy or an imported model, the kinds whose revision carries materials.
-// Neither gains revisions and nothing becomes one, so the answer needs no lock.
+// copy, an imported model (revisions carrying materials), or a model revision
+// currently held by a non-deleted assembly (role='assembly_model'). Callers
+// must hold the creative_contents row lock for contentID before checking.
 func isLibraryOwned(ctx context.Context, tx store.TxAccountScope, contentID string) (bool, error) {
-	return tx.Exists(ctx, "creative_content_revisions", "content_id=$2 AND payload->'model' ? 'materials'", contentID)
+	return tx.Exists(ctx, "creative_content_revisions",
+		`content_id=$2 AND (payload->'model' ? 'materials' OR EXISTS (
+			SELECT 1 FROM creative_content_revision_refs r
+			JOIN creative_content_revisions h ON h.account_id=r.account_id AND h.id=r.holder_revision_id
+			WHERE r.account_id=$1 AND r.content_revision_id=creative_content_revisions.id
+			  AND r.role='assembly_model' AND h.state<>'deleted'
+		))`, contentID)
 }
 
 // lockStaged locks a staged upload of the given declared kind and reads the

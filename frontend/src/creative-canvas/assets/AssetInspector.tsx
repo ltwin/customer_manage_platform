@@ -1,5 +1,6 @@
 import { hdriRows } from '../viewer/hdriInfo.ts'
 import { assetPoseRows } from '../viewer/poseInfo.ts'
+import { assemblyRows } from '../viewer/assemblyInfo.ts'
 import { Fragment } from 'react'
 import AssetDescriptionInput from "./AssetDescriptionInput.tsx"
 import { SHAPES, shapeOf } from './appearance.ts'
@@ -239,6 +240,7 @@ export default function AssetInspector({
               ['画幅', single.layered_image.width + ' × ' + single.layered_image.height],
               ['图层', String(single.layered_image.layer_count)],
             ] : []),
+            ...assemblyRows(single),
             ].map(([label, value], i) => (
                 <Fragment key={i}>
                   <dt>{label}</dt>

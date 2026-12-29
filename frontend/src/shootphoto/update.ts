@@ -55,7 +55,7 @@ export function update(b: Base, state: EvaluatedScene, title: string) {
   if (!b.hasMarker || marks.some((m) => m.frame === frame && m.id !== marker.id))
     throw Error('该帧没有独立分镜，请另拍一镜。')
   const byId = new Map(target.objects.map((o) => [o.id, o]))
-  const previous = new Map(b.base.state.objects.map((o) => [o.id, o]))
+  const previous = new Map((b.recorded ?? b.base.state).objects.map((o) => [o.id, o]))
   const added: SceneObject[] = [],
     updates: ObjectUpdate[] = []
   const ops: SceneOperation[] = []
@@ -99,7 +99,14 @@ export function update(b: Base, state: EvaluatedScene, title: string) {
     const set = sceneChannelPaths(state)
       .filter((p) => sceneChannelUnit(p) === unit)
       .flatMap((p) =>
-        delta(frame, end, target.animation, p, sceneBaseValue(b.base.state, p), sceneBaseValue(state, p)),
+        delta(
+          frame,
+          end,
+          target.animation,
+          p,
+          sceneBaseValue(b.recorded ?? b.base.state, p),
+          sceneBaseValue(state, p),
+        ),
       )
     if (set.length) ops.push({ op: unit === 'render' ? 'set_render' : 'set_environment', animation: { set } })
   }

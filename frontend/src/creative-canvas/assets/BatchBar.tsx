@@ -10,7 +10,14 @@ import {
   Undo2,
 } from 'lucide-react'
 import type { Asset } from '../editor/api.ts'
-import { hasPoseAsset, isCanvasAsset, posePlacementNotice } from '../editor/assetPlacement.ts'
+import {
+  assemblyPlacementNotice,
+  hasAssemblyAsset,
+  hasPoseAsset,
+  isCanvasAsset,
+  isDownloadableAsset,
+  posePlacementNotice,
+} from '../editor/assetPlacement.ts'
 import { anchorPoint, type Point } from './popover.ts'
 export type Action =
   | 'group'
@@ -62,14 +69,14 @@ export function ActionButtons({
           { key: 'download', label: '下载', Icon: Download },
           { key: 'trash', label: '移到回收站', Icon: Trash2 },
         ] as const)
-  // 模型和材质只能放进 3D 场景；混选含姿态时统一拒绝放入项目。
-  const placeable = assets.some(isCanvasAsset) && !hasPoseAsset(assets)
+  // 模型、材质、姿态与组合只能放进 3D 场景；混选含姿态或组合时统一拒绝放入项目。
+  const placeable = assets.some(isCanvasAsset) && !hasPoseAsset(assets) && !hasAssemblyAsset(assets)
   return (
     <>
       {entries
         .filter(({ key }) =>
           (key !== 'project' || placeable) &&
-          (key !== 'download' || assets.some((asset) => asset.kind !== 'character' && asset.kind !== 'layered_image'))
+          (key !== 'download' || assets.some(isDownloadableAsset))
         )
         .map(({ key, label, Icon }) => (
         <button
@@ -102,9 +109,11 @@ export default function BatchBar({
     <div className="al-batch" role="toolbar" aria-label="批量操作">
       <strong>已选 {assets.length} 项</strong>
       {assets.length > 100 && <span>一次最多处理 100 项</span>}
-      {hasPoseAsset(assets.filter((asset) => !asset.deleted_at)) && (
+      {hasPoseAsset(assets.filter((asset) => !asset.deleted_at)) ? (
         <span>{posePlacementNotice}</span>
-      )}
+      ) : hasAssemblyAsset(assets.filter((asset) => !asset.deleted_at)) ? (
+        <span>{assemblyPlacementNotice}</span>
+      ) : null}
       {extra}
       <ActionButtons
         assets={assets}

@@ -7,6 +7,7 @@ import { blank, type LibraryQuery } from '../../creative-canvas/assets/query.ts'
 import { boxSelection, clickSelection, type Box, type Selection } from '../../creative-canvas/assets/selection.ts'
 import { useAssetList, useCatalog } from '../../creative-canvas/assets/useLibrary.ts'
 import { assetMaterial, materialRows, modelInfo } from '../../creative-canvas/viewer/modelInfo.ts'
+import { assemblyRows } from '../../creative-canvas/viewer/assemblyInfo.ts'
 import { builtinModelCategories, builtinModelThumbnail, builtinSlot, filterBuiltin, filterBuiltinModels, type BuiltinMaterial } from '../../creative-canvas/assets/builtin.ts'
 import type { BuiltinModel } from '../models/catalog.ts'
 import { builtinKey } from '../models/key.ts'
@@ -16,9 +17,9 @@ import { DarkroomSelect } from '../components/DarkroomSelect.tsx'
 import { hideNativeDragPreview } from '../components/dragImage.ts'
 
 type Size = 'small' | 'large'
-type Kind = 'model' | 'material'
+type Kind = 'model' | 'assembly' | 'material'
 type MaterialSlot = NonNullable<Parameters<typeof materialRows>[0]>
-const kindName: Record<Kind, string> = { model: '模型', material: '材质' }
+const kindName: Record<Kind, string> = { model: '模型', assembly: '组合', material: '材质' }
 const sizeKey = 'creative-scene-assets:size'
 const none: Selection = { ids: [], anchor: null }
 
@@ -37,9 +38,10 @@ function writeSize(size: Size) {
   }
 }
 
-/** A model's: how it stands, its size, and what can be changed after placing; a material's: what it is made of. */
+/** A model's: how it stands, its size, and what can be changed after placing; an assembly's: counts and size; a material's: what it is made of. */
 function facts(a: LibraryAsset): string[] {
   const content = a.unavailable ? undefined : a.content
+  if (a.kind === 'assembly') return assemblyRows(a).map(([label, value]) => `${label}：${value}`)
   const material = assetMaterial(content)
   if (material) return materialRows(material).map(([label, value]) => `${label}：${value}`)
   const info = modelInfo(content)
@@ -181,7 +183,7 @@ export function AssetPanel({
   const selected = selection.ids.flatMap((id) => byID.get(id) ?? [])
   const canPlace = (a: LibraryAsset) => !readOnly && placeable(a)
   const place = (assets: LibraryAsset[]) => {
-    const ok = assets.filter((a) => a.kind === 'model' && canPlace(a))
+    const ok = assets.filter((a) => (a.kind === 'model' || a.kind === 'assembly') && canPlace(a))
     if (ok.length) onPlace(ok)
   }
   const openInLibrary = (a: LibraryAsset) =>
@@ -270,16 +272,16 @@ export function AssetPanel({
     if (kind === 'material') return assets.length === 1 && first ? [{ label: '在资产库中查看', run: () => openInLibrary(first) }] : []
     return [
       {
-        label: assets.length > 1 ? `放入 ${ok.length} 个模型` : '放入场景',
+        label: assets.length > 1 ? `放入 ${ok.length} 个${kindName[kind]}` : '放入场景',
         disabled: !ok.length,
-        hint: readOnly ? '当前不能编辑场景' : ok.length < assets.length ? `${assets.length - ok.length} 个模型不可用` : undefined,
+        hint: readOnly ? '当前不能编辑场景' : ok.length < assets.length ? `${assets.length - ok.length} 个${kindName[kind]}不可用` : undefined,
         run: () => place(ok),
       },
       ...(assets.length === 1 && first ? [{ label: '在资产库中查看', run: () => openInLibrary(first) }] : []),
     ]
   }
 
-  const builtinView = source === 'builtin'
+  const builtinView = kind !== 'assembly' && source === 'builtin'
   const builtinItems = builtinView && kind === 'material' ? filterBuiltin(text) : []
   const builtinModelItems = builtinView && kind === 'model' ? filterBuiltinModels(text) : []
   const builtinModelCard = (m: BuiltinModel) => (
@@ -399,7 +401,7 @@ export function AssetPanel({
             }}><X size={12} /></button>}
           </div>
           <div className="cc-scene-assets-kinds" role="tablist" aria-label="资产种类">
-            {(['model', 'material'] as const).map((k) => (
+            {(['model', 'assembly', 'material'] as const).map((k) => (
               <button
                 key={k}
                 type="button"
@@ -407,6 +409,7 @@ export function AssetPanel({
                 aria-selected={kind === k}
                 onClick={() => {
                   setKind(k)
+                  if (k === 'assembly') setSource('mine')
                   setSelection(none)
                   setBuiltinPick(null)
                   setBuiltinModelPick(null)
@@ -424,24 +427,26 @@ export function AssetPanel({
               导入模型
             </button>
           )}
-          <div className="cc-scene-assets-kinds" role="tablist" aria-label={`${kindName[kind]}来源`}>
-            {(['mine', 'builtin'] as const).map((s) => (
-              <button
-                key={s}
-                type="button"
-                role="tab"
-                aria-selected={source === s}
-                onClick={() => {
-                  setSource(s)
-                  setSelection(none)
-                  setBuiltinPick(null)
-                  setBuiltinModelPick(null)
-                }}
-              >
-                {s === 'mine' ? '我的' : '内置'}
-              </button>
-            ))}
-          </div>
+          {kind !== 'assembly' && (
+            <div className="cc-scene-assets-kinds" role="tablist" aria-label={`${kindName[kind]}来源`}>
+              {(['mine', 'builtin'] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  role="tab"
+                  aria-selected={source === s}
+                  onClick={() => {
+                    setSource(s)
+                    setSelection(none)
+                    setBuiltinPick(null)
+                    setBuiltinModelPick(null)
+                  }}
+                >
+                  {s === 'mine' ? '我的' : '内置'}
+                </button>
+              ))}
+            </div>
+          )}
           {builtinView ? <span className="cc-scene-assets-fill" /> : <>
             <DarkroomSelect size="sm" ariaLabel="分组" value={group} onChange={setGroup} options={[
               { value: '', label: '全部分组' },
@@ -549,7 +554,9 @@ export function AssetPanel({
                 ? `没有符合条件的${kindName[kind]}`
                 : kind === 'model'
                   ? `资产库里还没有模型。${onImport ? '点「导入模型」导入 GLB，或' : ''}选中场景里的代码模型，在属性栏点「存入资产库」`
-                  : '资产库里还没有材质。在属性栏的材质槽上点「存为材质资产…」'}
+                  : kind === 'assembly'
+                    ? '资产库里还没有组合。在场景中选中多个物件或编组，点击「存为组合资产…」'
+                    : '资产库里还没有材质。在属性栏的材质槽上点「存为材质资产…」'}
             </p>
           ) : (
             <div className="cc-scene-assets-grid" role="listbox" aria-label={kindName[kind]} aria-multiselectable="true">
@@ -608,7 +615,7 @@ export function AssetPanel({
               <small>拖到视图里的物件或属性栏的材质槽上，复制一份用到那个槽位</small>
             ) : null}
             <span className="cc-scene-assets-actions">
-              {single.kind === 'model' && (
+              {(single.kind === 'model' || single.kind === 'assembly') && (
               <button type="button" className="btn btn-primary" disabled={!canPlace(single)} onClick={() => place([single])}>
                 放入场景
               </button>
@@ -619,13 +626,13 @@ export function AssetPanel({
               </button>
             </span>
           </>
-        ) : selected.length > 1 && kind === 'model' ? (
+        ) : selected.length > 1 && (kind === 'model' || kind === 'assembly') ? (
           <>
-            <strong>已选 {selected.length} 个模型</strong>
+            <strong>已选 {selected.length} 个{kindName[kind]}</strong>
             <small>{usable.length < selected.length ? `其中 ${selected.length - usable.length} 个不能放入` : '放入时在视图中心下方排成一行'}</small>
             <span className="cc-scene-assets-actions">
               <button type="button" className="btn btn-primary" disabled={!usable.length} onClick={() => place(usable)}>
-                放入 {usable.length} 个模型
+                放入 {usable.length} 个{kindName[kind]}
               </button>
               <button type="button" className="btn" onClick={() => setSelection(none)}>
                 取消选择

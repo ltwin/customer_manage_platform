@@ -352,7 +352,7 @@ func creativeDocumentError(c *gin.Context, err error) bool {
 	case errors.Is(err, creativescene.ErrUploadUnavailable):
 		abortError(c, 409, "creative_upload_unavailable", "上传已失效或已被使用，请重新上传")
 	case errors.Is(err, creativescene.ErrModelUnavailable):
-		abortError(c, 400, "creative_model_unavailable", "引用的模型不可用，请重新读取场景")
+		abortFieldError(c, 400, "creative_model_unavailable", "引用的模型不可用，请重新读取场景", err)
 	case errors.Is(err, creativescene.ErrImageUnavailable):
 		abortFieldError(c, 400, "creative_image_unavailable", "引用的图片不可用", err)
 	case errors.Is(err, creativescene.ErrHDRIUnavailable):

@@ -1,6 +1,7 @@
 import {ViewGallery} from '../assets/CharacterStyles.tsx'
 import { hdriRows } from './hdriInfo.ts'
 import { assetPoseRows } from './poseInfo.ts'
+import { assemblyRows } from './assemblyInfo.ts'
 import { CharacterImage } from '../assets/CharacterFields.tsx'
 import { characterIdentity, characterOf, allViews } from '../assets/character.ts'
 import { Fragment } from 'react'
@@ -17,7 +18,7 @@ import type { LibraryCatalog } from '../assets/useLibrary.ts'
 import type { useOrganization } from '../assets/useOrganization.tsx'
 import { anchorPoint } from '../assets/popover.ts'
 import { assetMaterial, materialRows, modelInfo, modelRows } from './modelInfo.ts'
-import { isCanvasAsset } from '../editor/assetPlacement.ts'
+import { isCanvasAsset, isDownloadableAsset } from '../editor/assetPlacement.ts'
 
 export default function AssetInfoPanel({
   asset,
@@ -105,6 +106,7 @@ export default function AssetInfoPanel({
               ['画幅', asset.layered_image.width + ' × ' + asset.layered_image.height],
               ['图层', String(asset.layered_image.layer_count)],
             ] : []),
+            ...assemblyRows(asset),
           ].map(([label, value], i) => (
               <Fragment key={i}>
                 <dt>{label}</dt>
@@ -282,7 +284,7 @@ export default function AssetInfoPanel({
                   编辑角色卡
                 </button>
               )
-            ) : (
+            ) : isDownloadableAsset(asset) ? (
             <button
               className="btn"
               disabled={disabled || asset.unavailable}
@@ -295,7 +297,7 @@ export default function AssetInfoPanel({
               <Download size={14} />
               下载
             </button>
-            )}
+            ) : null}
             <button
               className="btn danger"
               disabled={disabled}

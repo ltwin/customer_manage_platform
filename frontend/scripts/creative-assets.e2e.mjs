@@ -168,10 +168,13 @@ function mockServer(assets) {
     if(path.endsWith('/__qa_part'))return route.fulfill({status:200,body:''})
     if (path.endsWith('/creative/library-usage')) return json({ asset_count: live().length, stored_bytes: Math.round(3.24 * GiB), limit_bytes: 20 * GiB, pending_release_bytes: s.pendingRelease })
     if (path.endsWith('/creative/media-access-tickets')) {
-      const id = request.postDataJSON().content_revision_id.slice(2)
+      const req = request.postDataJSON()
+      const revID = req.content_revision_id
+      const id = revID.slice(2)
       const a = s.assets.find((x) => x.id === id)
-      if (a?.kind === 'model' && request.postDataJSON().role === 'original') return json({ url: `${base}/__qa_media/${id}.glb`, expires_at: new Date(Date.now() + 3600000).toISOString() })
-      if (a?.kind === 'model' || a?.kind === 'material') {
+      const assemblyModel = s.assets.find((x) => x.kind === 'assembly' && x.assembly_models?.[revID]?.usable)
+      if ((a?.kind === 'model' || assemblyModel) && req.role === 'original') return json({ url: `${base}/__qa_media/${revID}.glb`, expires_at: new Date(Date.now() + 3600000).toISOString() })
+      if (a?.kind === 'model' || a?.kind === 'material' || a?.kind === 'assembly') {
         const thumb = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect x="104" y="20" width="48" height="216" fill="#d9d5cd"/></svg>'
         return json({ url: `data:image/svg+xml,${encodeURIComponent(thumb)}`, expires_at: new Date(Date.now() + 3600000).toISOString() })
       }
@@ -199,14 +202,41 @@ function mockServer(assets) {
         const selected = (q.get('tag_ids') ?? '').split(',').filter(Boolean)
         const loose = scope(q, { tagFilter: false })
         facets = {
-          kinds: Object.fromEntries(['text', 'link', 'image', 'video', 'audio', 'model', 'material'].map((k) => [k, byKind.filter((a) => a.kind === k).length])),
+          kinds: Object.fromEntries(['text', 'link', 'image', 'video', 'audio', 'model', 'assembly', 'material'].map((k) => [k, byKind.filter((a) => a.kind === k).length])),
           tags: s.tags.map((t) => ({
             tag_id: t.id,
             count: loose.filter((a) => (q.get('tag_mode') === 'any' ? a.tag_ids.includes(t.id) : [...selected, t.id].every((x) => a.tag_ids.includes(x)))).length,
           })),
         }
       }
-      return json({ items: items.slice(offset, offset + limit), next_cursor: offset + limit < items.length ? String(offset + limit) : '', total_count: items.length, library_revision: s.revision, ...(facets ? { facets } : {}) })
+      const projected = items.slice(offset, offset + limit).map((a) => {
+        if (a.kind !== 'assembly' || !a.content?.payload?.assembly) return a
+        const { assembly_models: _models, ...rest } = a
+        const { objects: _objs, ...previewRest } = a.content.payload.assembly
+        const brief = a.assembly ?? {}
+        return {
+          ...rest,
+          content: {
+            ...a.content,
+            truncated: true,
+            payload: {
+              assembly: {
+                mount: previewRest.mount,
+                bounds: previewRest.bounds,
+                content_hash: previewRest.content_hash,
+                object_count: brief.object_count ?? 0,
+                kind_counts: brief.kind_counts ?? {},
+                model_count: brief.model_count ?? 0,
+                has_lights: !!brief.has_lights,
+                has_cameras: !!brief.has_cameras,
+                has_volumes: !!brief.has_volumes,
+                ...(previewRest.source ? { source: previewRest.source } : {}),
+              },
+            },
+          },
+        }
+      })
+      return json({ items: projected, next_cursor: offset + limit < items.length ? String(offset + limit) : '', total_count: items.length, library_revision: s.revision, ...(facets ? { facets } : {}) })
     }
     if (path.endsWith('/creative/assets/digest-matches')) {
       const items = (url.searchParams.get('digests') ?? '').split(',').flatMap((digest) => {
@@ -1873,6 +1903,206 @@ await check('skinned-builtin-models', async () => {
   await board().waitFor()
   await settled()
   assert.equal(params().get('source'), null)
+})
+
+// M2：组合资产列表裁剪无 objects/assembly_models 且首屏零 three 加载；打开浮窗懒加载 3D 预览、材质/白模切换、不可用模型占位与 2D 画布拦截。
+await check('M2-assembly-asset', async () => {
+  const usableModelRev = 'ccrv_asm_pillar_ok'
+  const brokenModelRev = 'ccrv_asm_pillar_gone'
+  const okAsm = asset({ id: 'asm-ok', title: '复古落地灯套件', age: 0 })
+  okAsm.kind = 'assembly'
+  okAsm.palette = []
+  okAsm.assembly = {
+    mount: 'floor',
+    bounds: { min: [-0.6, 0, -0.6], max: [0.6, 3.0, 0.6] },
+    size_m: [1.2, 3.0, 1.2],
+    object_count: 4,
+    kind_counts: { model_instance: 1, primitive: 1, light: 1, camera: 1 },
+    model_count: 1,
+    has_lights: true,
+    has_cameras: true,
+    has_volumes: false,
+    source: { document_id: 'cwdoc_src', revision: '5', root_count: 1 },
+  }
+  okAsm.assembly_models = {
+    [usableModelRev]: {
+      content_id: 'ccnt_asm_pillar',
+      usable: true,
+      manifest: pillarManifest,
+      generator: { language: 'imported', mount: 'floor' },
+      name_hint: '复古灯柱',
+      faces: null,
+    },
+  }
+  okAsm.content = {
+    ...okAsm.content,
+    kind: 'assembly',
+    truncated: false,
+    payload: {
+      assembly: {
+        mount: 'floor',
+        bounds: { min: [-0.6, 0, -0.6], max: [0.6, 3.0, 0.6] },
+        content_hash: 'sha256-' + 'b'.repeat(64),
+        objects: [
+          {
+            local_id: 'o_0', parent_local_id: null, kind: 'model_instance', name: '灯柱', order: 0,
+            transform: { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, visible: true, locked: false,
+            model: { content_revision_id: usableModelRev },
+            material_slots: { stone: { preset: 'paint@1', params: { color: '#c03030', roughness: 0.6, metalness: 0 } } },
+          },
+          {
+            local_id: 'o_1', parent_local_id: null, kind: 'primitive', name: '底座', order: 1,
+            transform: { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, visible: true, locked: false,
+            primitive: { builtin: 'box@1', params: { width: 0.8, height: 0.15, depth: 0.8 } },
+          },
+          {
+            local_id: 'o_2', parent_local_id: 'o_0', kind: 'light', name: '灯泡', order: 0,
+            transform: { position: [0, 2.8, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, visible: true, locked: false,
+            light: { type: 'point', color: '#ffd8a8', intensity: 25 },
+          },
+          {
+            local_id: 'o_3', parent_local_id: null, kind: 'camera', name: '特写机位', order: 2,
+            transform: { position: [0, 1.5, 2.5], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, visible: true, locked: false,
+            camera: { focal_mm: 50, focus_local_id: 'o_0' },
+          },
+        ],
+      },
+    },
+    media: [{ role: 'thumbnail', blob_id: 'b-asm-ok', mime: 'image/png', byte_size: 900, width: 256, height: 256, duration_ms: null }],
+  }
+
+  const brokenAsm = asset({ id: 'asm-broken', title: '缺损组合', age: 1 })
+  brokenAsm.kind = 'assembly'
+  brokenAsm.palette = []
+  brokenAsm.assembly = {
+    mount: 'floor',
+    bounds: { min: [-0.5, 0, -0.5], max: [0.5, 1.2, 0.5] },
+    size_m: [1.0, 1.2, 1.0],
+    object_count: 2,
+    kind_counts: { model_instance: 1, primitive: 1 },
+    model_count: 1,
+    has_lights: false,
+    has_cameras: false,
+    has_volumes: false,
+  }
+  brokenAsm.assembly_models = {
+    [brokenModelRev]: { content_id: 'ccnt_gone', usable: false, manifest: null, generator: null, name_hint: null, faces: null },
+  }
+  brokenAsm.content = {
+    ...brokenAsm.content,
+    kind: 'assembly',
+    truncated: false,
+    payload: {
+      assembly: {
+        mount: 'floor',
+        bounds: { min: [-0.5, 0, -0.5], max: [0.5, 1.2, 0.5] },
+        content_hash: 'sha256-' + 'c'.repeat(64),
+        objects: [
+          {
+            local_id: 'o_0', parent_local_id: null, kind: 'model_instance', name: '失效部件', order: 0,
+            transform: { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, visible: true, locked: false,
+            model: { content_revision_id: brokenModelRev },
+          },
+          {
+            local_id: 'o_1', parent_local_id: null, kind: 'primitive', name: '保留底座', order: 1,
+            transform: { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, visible: true, locked: false,
+            primitive: { builtin: 'box@1', params: { width: 0.6, height: 0.2, depth: 0.6 } },
+          },
+        ],
+      },
+    },
+    media: [{ role: 'thumbnail', blob_id: 'b-asm-bad', mime: 'image/png', byte_size: 900, width: 256, height: 256, duration_ms: null }],
+  }
+
+  await fresh({ width: 1520, assets: [okAsm, brokenAsm, ...fixture()] })
+  const engine = []
+  let listBody = null
+  page.on('request', (r) => {
+    if (/\/deps\/(three|@react-three)|creative-scene\/preview\//.test(r.url())) engine.push(r.url())
+  })
+  page.on('response', async (res) => {
+    if (res.url().includes('/creative/assets?') && res.url().includes('kind=assembly')) {
+      try { listBody = await res.json() } catch {}
+    }
+  })
+
+  await open()
+  // 2D 画布批量隔离：选中图片 + 组合时检查器与收起后的批量操作栏均隐藏「放入项目」并提示「组合资产只能放进 3D 场景」。
+  await tile('海边逆光').click()
+  await tile('复古落地灯套件').click({ modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'] })
+  const inspector = page.getByRole('complementary', { name: '检查器' })
+  assert.equal(await inspector.getByRole('button', { name: /放入项目/ }).count(), 0)
+  await page.getByRole('button', { name: '检查器', exact: true }).click()
+  const batchBar = page.getByRole('toolbar', { name: '批量操作' })
+  await batchBar.getByText('组合资产只能放进 3D 场景', { exact: true }).waitFor()
+  assert.equal(await batchBar.getByRole('button', { name: /放入项目/ }).count(), 0)
+  await page.getByRole('button', { name: '检查器', exact: true }).click()
+  await page.keyboard.press('Escape')
+
+  // 切换到「组合」分类筛选：验证列表裁剪无 objects / assembly_models，且未打开 3D 预览前零 3D 引擎请求。
+  await after(() => page.getByRole('group', { name: '类型' }).getByRole('button', { name: /^组合/ }).click())
+  assert.equal(lastRead().get('kind'), 'assembly')
+  assert.equal(await tiles().count(), 2)
+  assert.equal((await tile('复古落地灯套件').locator('.cl-video-badge').innerText()).trim(), '组合')
+  await tile('复古落地灯套件').locator('.cc-media img').waitFor()
+  assert.ok(listBody && listBody.items.length === 2, 'captured assembly list response')
+  for (const item of listBody.items) {
+    assert.equal(item.content.truncated, true, 'list assembly payload truncated')
+    assert.equal('objects' in item.content.payload.assembly, false, 'list omits assembly.objects')
+    assert.equal('assembly_models' in item, false, 'list omits assembly_models')
+  }
+  assert.deepEqual(engine, [], 'browsing assembly cards loads zero 3D engine chunks')
+
+  // 右键菜单与检查器不显示「放入项目…」「下载」。
+  await tile('复古落地灯套件').click({ button: 'right' })
+  assert.equal(await page.getByRole('menuitem', { name: /放入项目/ }).count(), 0)
+  assert.equal(await page.getByRole('menuitem', { name: '下载', exact: true }).count(), 0)
+  await page.keyboard.press('Escape')
+
+  // 打开查看浮窗：按需懒加载 3D 预览，校验材质渲染、拖拽旋转、白模切换与信息栏。
+  await tile('复古落地灯套件').dblclick()
+  await viewerReady()
+  const stage = viewer().locator('.v-model canvas')
+  await stage.waitFor()
+  await until(async () => (await viewer().locator('.v-model-still').count()) === 0, 'assembly preview loaded', 10000)
+  await page.waitForTimeout(300)
+  assert(engine.length > 0, 'opening assembly viewer lazy-loads 3D engine')
+  for (const [label, value] of [['物件数', '4'], ['安放方式', '贴地'], ['引用模型', '1 个']]) {
+    assert.equal(
+      await viewer().locator('dt', { hasText: new RegExp(`^${label}$`) }).locator('xpath=following-sibling::dd[1]').innerText(),
+      value,
+      label,
+    )
+  }
+  assert.equal(await viewer().getByRole('button', { name: '放入项目…' }).count(), 0)
+  assert.equal(await viewer().getByRole('button', { name: '下载', exact: true }).count(), 0)
+
+  const shot = () => stage.screenshot()
+  await until(async () => (await red(await shot())) > 0.003, 'assembly red material rendered', 10000).catch(() => {})
+  const front = await shot()
+  assert((await red(front)) > 0.003, 'assembly material preview renders red paint')
+  const box = await stage.boundingBox()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2 + 150, box.y + box.height / 2, { steps: 8 })
+  await page.mouse.up()
+  await page.waitForTimeout(300)
+  const turned = await shot()
+  assert(!front.equals(turned), 'dragging orbits assembly preview')
+  await viewer().getByRole('button', { name: '白模', exact: true }).click()
+  await page.waitForTimeout(400)
+  const clay = await shot()
+  assert((await red(clay)) < 0.001, 'clay toggle strips paint')
+
+  // 切到含不可用模型的组合：不报错，展示占位提示与不可用告警行。
+  await page.keyboard.press('ArrowRight')
+  await viewer().getByText('部分内部模型不可用，已用占位框显示', { exact: true }).waitFor()
+  assert.equal(
+    await viewer().locator('dt', { hasText: /^可用状态$/ }).locator('xpath=following-sibling::dd[1]').innerText(),
+    '含 1 个不可用模型，无法完整放入场景',
+  )
+  await page.keyboard.press('Escape')
+  await page.locator('.viewer-back').waitFor({ state: 'detached' })
 })
 
 await context?.close()

@@ -311,7 +311,7 @@ func modelUnavailable(id string) error {
 	if _, ok := builtinModels.byID[id]; ok {
 		return creativeops.Explain(ErrModelUnavailable, "%s 是内置模型，没有内容修订：放置时写 model.builtin；它不能派生、烘焙、做面分配或存入资产库", id)
 	}
-	return creativeops.Explain(ErrModelUnavailable, "模型 %s 不可用", id)
+	return &creativeops.FieldError{Err: ErrModelUnavailable, Op: -1, Path: "model", ContentRevisionID: id, Message: fmt.Sprintf("模型 %s 不可用", id)}
 }
 
 // builtinModelUnavailable is a model.builtin the catalog does not list.

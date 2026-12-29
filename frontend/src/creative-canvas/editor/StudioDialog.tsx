@@ -46,6 +46,6 @@ export default function StudioDialog({
         <div className="cc-dialog-body">{children}</div>
       </div>
     </div>,
-    document.querySelector('.cc-workspace') ?? document.body,
+    document.querySelector('dialog[open] [data-scene-dialog-host]') ?? document.querySelector('.cc-workspace') ?? document.body,
   )
 }

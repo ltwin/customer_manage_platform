@@ -174,12 +174,12 @@ func proposalAcknowledgement(brief directionBrief) (string, string) {
 		}
 	}
 	if artStudio {
-		return "只提醒摄影师在分镜脚本中看图或修改。已有图可直接使用，生成和试摆按需选择。不重复脚本。", fmt.Sprintf("已提交 %d 镜脚本。", len(brief.Shots))
+		return "只提醒创作者在分镜脚本中看图或修改。已有图可直接使用，生成和试摆按需选择。不重复脚本。", fmt.Sprintf("已提交 %d 镜脚本。", len(brief.Shots))
 	}
 	if intentStudio {
-		return "只说一句，请摄影师展开单镜修改脚本或点「确认脚本，准备 MJ 初稿」。不要另列分镜，不要让人再选图。", fmt.Sprintf("已给出 %d 镜脚本，其中 %d 镜关联参考。", len(brief.Shots), used)
+		return "只说一句，请创作者展开单镜修改脚本或点「确认脚本，准备 MJ 初稿」。不要另列分镜，不要让人再选图。", fmt.Sprintf("已给出 %d 镜脚本，其中 %d 镜关联参考。", len(brief.Shots), used)
 	}
-	const guide = "摄影师的分镜方向卡已展示，当前委托已完成。仅用一句中文提示可以在卡片上调整，不要要求补图、核查授权或继续操作。"
+	const guide = "创作者的分镜方向卡已展示，当前委托已完成。仅用一句中文提示可以在卡片上调整，不要要求补图、核查授权或继续操作。"
 	note := fmt.Sprintf("已提交 %d 镜。请提示我在卡片上调整方向。", len(brief.Shots))
 	if used > 0 {
 		note = fmt.Sprintf("已提交 %d 镜，其中 %d 镜已关联参考。请提示我可以展开查看或调整。", len(brief.Shots), used)

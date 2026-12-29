@@ -56,9 +56,11 @@ func sceneEditOperation() *schema.ParameterInfo {
 	update["animation"] = animation
 
 	return object(map[string]*schema.ParameterInfo{
-		"op":      {Type: schema.String, Required: true, Enum: []string{"add_objects", "update_objects", "remove_objects", "reparent_objects", "set_environment", "set_render", "set_instance_model", "add_shot", "update_shot", "remove_shot", "revert_run"}},
+		"op":      {Type: schema.String, Required: true, Enum: []string{"add_objects", "update_objects", "remove_objects", "reparent_objects", "place_assembly", "set_environment", "set_render", "set_instance_model", "add_shot", "update_shot", "remove_shot", "revert_run"}},
 		"objects": array(object(add)), "updates": array(object(update)), "object_ids": array(str()),
 		"moves": array(object(nil)), "create_groups": array(object(nil)), "remove_groups": array(str()),
+		"assembly_revision_id": str(), "parent_id": str(), "order": {Type: schema.Integer},
+		"transform": transform, "yaw_deg": yaw, "look_at": lookAt,
 		"environment": object(nil), "render": object(nil), "animation": animation,
 		"object_id": str(), "scope": str(), "model": model, "material_slots": object(nil),
 		"id": str(), "name": str(),

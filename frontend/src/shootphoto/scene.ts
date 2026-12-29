@@ -1,3 +1,7 @@
+import { projectedChannels, type FramePatch } from '../creative-scene/state/workingFrame.ts'
+import { modelCache, modelSummaries } from '../creative-scene/models/cache.ts'
+import { groupedSite, venueEnvironment } from './sites.ts'
+import { sharedStudio } from '../shootbinding/version.ts'
 import { grounds, studioFloor } from './grounds.ts'
 import { aimed, blocking, targetOf, type Aim } from './spatial.ts'
 import { Matrix4, Quaternion, Vector3 } from 'three'
@@ -27,6 +31,7 @@ import { syncGrip } from '../shootbinding/grip.ts'
 
 type CameraFields = NonNullable<SceneObject['camera']>
 export type Draft = EditState & {
+  surfaces?: Record<string, NonNullable<SceneObject['material_slots']>>
   offset?: number[]
   turn?: number
   placed?: Record<string, SceneObject>
@@ -106,7 +111,7 @@ export function canSetUp({ scene }: SceneDocument) {
 
 export async function studioSetup(doc: SceneDocument, equipment: boolean): Promise<SceneOperation[]> {
   if (!canSetUp(doc)) throw Error('场景已有布置，请保留现有场景。')
-  const objects = grounds('studio_medium')
+  const objects = sharedStudio ? groupedSite('studio_medium') : grounds('studio_medium')
   if (!doc.scene.objects.some((o) => o.primitive?.builtin === 'ground@1')) objects.unshift(studioFloor())
   if (equipment) {
     const rig = await loadBody(female)
@@ -118,11 +123,7 @@ export async function studioSetup(doc: SceneDocument, equipment: boolean): Promi
     { op: 'add_objects', objects: objects.map((o) => ({ ...o, order: ++order })) },
     {
       op: 'set_environment',
-      environment: {
-        sky: { kind: 'color', color: '#000000' },
-        ambient: { color: '#ffffff', intensity: 0 },
-        fog: null,
-      },
+      environment: venueEnvironment(true),
     },
     { op: 'set_render', render: { ...doc.scene.render, mode: 'lit', engine: 'realtime_gi' } },
   ]
@@ -135,26 +136,34 @@ export async function enter(
   chosen?: string,
   addBody?: typeof female | typeof male,
   standalone = false,
+  patch?: FramePatch,
 ) {
   await Promise.all([prepareAttached(doc), prepareStudio()])
   const m = atShot(doc, marker, frame),
     at = m?.frame ?? frame
-  const state = evaluateChannelsAt(doc.scene, at)
+  const recorded = evaluateChannelsAt(doc.scene, at)
+  const draft = patch?.frame === at ? patch : undefined
+  const state = draft ? projectedChannels(recorded, draft) : recorded
   const visible = shownIn(state.objects)
   const people = state.objects.filter(actorType)
   const locked = lockedIn(state.objects)
   const ready = people.filter((o) => visible(o.id) && !locked(o.id))
   const selected = ready.find((o) => o.id === chosen)
-  if (!addBody && people.length && !selected && ready.length !== 1)
+  // A locked/hidden cast can stay in shot while the photographer works on
+  // the set, lens or lighting. Never force a duplicate actor into that scene.
+  const passive = sharedStudio && !standalone && !ready.length
+  if (!addBody && people.length && !selected && !passive && ready.length !== 1)
     throw Error(ready.length ? '请先选择人物' : '原人物已锁定或隐藏。可以新增素体。')
-  const source = addBody ? undefined : (selected ?? ready[0])
+  const source = addBody
+    ? undefined
+    : (selected ?? ready[0] ?? (passive ? people.find((o) => visible(o.id)) : undefined))
   const body = addBody ?? (source?.model?.builtin === male ? male : female)
   const rig = await loadBody(body)
   registerRig('builtin:' + body, rig.fresh())
   const t = { ...blankTake(), body }
   const [blank, cam, ...lamps] = studioObjects(t, rig).objects
   const actor = source ?? blank
-  const objects = [...doc.scene.objects]
+  const objects = [...(draft ? state.objects : doc.scene.objects)]
   // An empty set uses world space for its temporary viewfinder. Its origin
   // is only a coordinate reference, never a rendered or saved performer.
   if (!source && (addBody || standalone)) objects.push(blank)
@@ -180,7 +189,7 @@ export async function enter(
   }
   const local = {
     ...doc,
-    scene: { ...doc.scene, objects, timeline: { ...doc.scene.timeline, markers: [shot] } },
+    scene: { ...(draft ? state : doc.scene), objects, timeline: { ...doc.scene.timeline, markers: [shot] } },
   }
   const base = setup(local, shot.id, actor.id)
   const initial: Draft = {
@@ -196,6 +205,9 @@ export async function enter(
   }
   return {
     doc,
+    recorded,
+    virtual: !m && !first ? use : undefined,
+    models: modelSummaries(doc.models, modelCache.local.getState(), modelCache.known.getState()),
     base,
     rig,
     initial,
@@ -294,7 +306,9 @@ export function materialize(b: Base, d: Draft) {
   let assembled = [...objects, ...added, ...d.lamps].map((o) => {
     const at = d.placed?.[o.id] ?? d.lighting[o.id] ?? o
     const aim = d.tracking?.[o.id]
-    return at.light && aim && aim !== 'free' ? aimed(at, targetOf(b, d, aim)) : at
+    return at.light && aim && aim !== 'free'
+      ? aimed(at, targetOf(b, d, aim), at.parent_id ? b.base.view.world(at.parent_id) : undefined)
+      : at
   })
   for (const [id, assets] of Object.entries(d.accessories ?? {})) {
     if (!assembled.some((o) => o.id === id && o.visible)) continue
@@ -317,11 +331,17 @@ export function materialize(b: Base, d: Draft) {
           },
         }
       : {}),
-    objects: assembled,
+    objects: d.surfaces
+      ? assembled.map((o) => (d.surfaces?.[o.id] ? { ...o, material_slots: d.surfaces[o.id] } : o))
+      : assembled,
   } satisfies EvaluatedScene
 }
 export function freeze(b: Base, s: EvaluatedScene): SceneDocument {
-  return { ...b.doc, scene: { ...s, timeline: { ...b.doc.scene.timeline, markers: [b.shot] } } }
+  return {
+    ...b.doc,
+    models: b.models,
+    scene: { ...s, timeline: { ...b.doc.scene.timeline, markers: [b.shot] } },
+  }
 }
 export function capture(b: Base, state: EvaluatedScene, name: string, variant = false) {
   const target = b.doc.scene
@@ -353,7 +373,7 @@ export function capture(b: Base, state: EvaluatedScene, name: string, variant = 
       : {}),
   }
   const original = new Map(target.objects.map((o) => [o.id, o]))
-  const source = new Map(b.base.state.objects.map((o) => [o.id, o]))
+  const source = new Map((b.recorded ?? b.base.state).objects.map((o) => [o.id, o]))
   const values = new Map<string, SceneObject>()
   for (const o of state.objects) {
     const before = original.get(o.id)

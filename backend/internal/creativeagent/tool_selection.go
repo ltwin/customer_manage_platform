@@ -16,9 +16,9 @@ import (
 const maxPromptTools = 64
 
 type toolFocus struct {
-	brushDocument           string // Only the originating editor, never a reference or a requested ID.
-	image, scene, materials bool
-	methods                 map[string][]string
+	brushDocument                   string // Only the originating editor, never a reference or a requested ID.
+	image, scene, materials, studio bool
+	methods                         map[string][]string
 }
 
 type toolPriorities struct {
@@ -128,6 +128,9 @@ func (h *runtimeHandler) candidates(p toolPriorities) []string {
 	}
 	if h.focus.scene {
 		names = append(names, readSceneTool, renderViewTool, editSceneTool, poseCharacterTool, writeModelTool, exportShotsTool)
+		if h.focus.studio {
+			names = append(names, "inspect_studio", "adjust_studio", "inspect_grip", "set_grip")
+		}
 	}
 	names = append(names, readCanvasTool)
 	if !h.focus.image && !h.focus.scene {
@@ -357,6 +360,9 @@ func initialFocus(blocks []Block, scenes []sceneInput) toolFocus {
 		kind, _ := s.Snapshot["kind"].(string)
 		version, _ := s.Snapshot["materials_version"].(int)
 		doc, _ := s.Snapshot["document_id"].(string)
+		if kind == "scene_context" && s.Snapshot["studio"] != nil {
+			f.studio = true
+		}
 		f.addInput(kind, version, doc)
 	}
 	return f
@@ -375,14 +381,18 @@ func frozenFocus(ctx context.Context, tx store.TxAccountScope, run string) (tool
 			return f, err
 		}
 		var v struct {
-			Kind     string `json:"kind"`
-			Document string `json:"document_id"`
-			Version  int    `json:"materials_version"`
+			Kind     string         `json:"kind"`
+			Studio   *StudioContext `json:"studio"`
+			Document string         `json:"document_id"`
+			Version  int            `json:"materials_version"`
 		}
 		if err := json.Unmarshal(raw, &v); err != nil {
 			return f, err
 		}
 
+		if v.Kind == "scene_context" && v.Studio != nil {
+			f.studio = true
+		}
 		f.addInput(v.Kind, v.Version, v.Document)
 	}
 	return f, rows.Err()

@@ -222,4 +222,6 @@ func (d *demo) socialPicker(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(result)
 }
 
-func usesIntent(version string) bool { return version == "v31" || version == "v32" || version == "v33" }
+func usesIntent(version string) bool {
+	return version == "v31" || version == "v32" || version == "v33" || version == "v34"
+}

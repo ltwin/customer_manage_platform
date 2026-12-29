@@ -139,7 +139,7 @@ export default function AssetBrowser({
       ...query,
       kind,
       ...(kind !== 'character' && { characterIP: '', characterWork: '' }),
-      ...((kind === 'character' || kind === 'pose' || kind === 'layered_image' || kind === 'hdri') && { color: '', shape: '' }),
+      ...((kind === 'character' || kind === 'pose' || kind === 'assembly' || kind === 'layered_image' || kind === 'hdri') && { color: '', shape: '' }),
     })
   const children =
     group && !query.q ? groups.filter((g) => g.parent_id === group.id) : []
@@ -220,7 +220,7 @@ export default function AssetBrowser({
         {!drawer && importButton}
         <SearchBox
           value={query.q}
-          placeholder={query.kind === 'pose' ? '搜索标题、备注、标签' : '搜索标题、备注、正文、网址、标签'}
+          placeholder={query.kind === 'pose' || query.kind === 'assembly' ? '搜索标题、备注、标签' : '搜索标题、备注、正文、网址、标签'}
           onSearch={(q) => onQuery({ ...query, q })}
         />
         <Picker
@@ -283,7 +283,7 @@ export default function AssetBrowser({
           ...KINDS.filter((k) =>
             query.kind === k.key ||
             (kinds?.[k.key] ?? 0) > 0 ||
-            (!drawer && ['character', 'pose', 'hdri'].includes(k.key)) ||
+            (!drawer && ['character', 'pose','assembly', 'hdri'].includes(k.key)) ||
             (k.key === 'model' && !!onBuiltinModels),
           )
             .map(k => ({value: k.key,label: <>{k.label}{kinds && <small>{kinds[k.key]}</small>}</>})),
@@ -294,7 +294,7 @@ export default function AssetBrowser({
         {query.kind === 'model' && onBuiltinModels && (
           <AssetSourceSwitch kind="model" builtin={false} onChange={onBuiltinModels} />
         )}
-        {query.kind !== 'character' && query.kind !== 'pose' && query.kind !== 'layered_image' && query.kind !== 'hdri' && (
+        {query.kind !== 'character' && query.kind !== 'pose' && query.kind !== 'assembly' && query.kind !== 'layered_image' && query.kind !== 'hdri' && (
           <>
         <button
           type="button"
@@ -963,7 +963,7 @@ function AssetCard({
   selection: string[]
 }) {
   const visual =
-    a.kind === 'image' || a.kind === 'video' || a.kind === 'model' || a.kind === 'material' || a.kind === 'character' || a.kind === 'pose' || a.kind === 'layered_image' || a.kind === 'hdri'
+    a.kind === 'image' || a.kind === 'video' || a.kind === 'model' || a.kind === 'assembly' || a.kind === 'material' || a.kind === 'character' || a.kind === 'pose' || a.kind === 'layered_image' || a.kind === 'hdri'
   const identity = a.character ? characterIdentity(a.character) : ''
   return (
     <div

@@ -98,6 +98,29 @@ func (s *Silentflow) Collect(ctx context.Context, query, token string, op Operat
 	fingerprint := batchFingerprint(query, op.Scope, op.Limit)
 	return s.collect(ctx, query, op, id, fingerprint, reserve, nil)
 }
+
+func (rec *receipt) decodeForResume(raw []byte, fingerprint string) error {
+	if json.Unmarshal(raw, rec) != nil {
+		return ErrUnknownCharge
+	}
+	if rec.Fingerprint != fingerprint {
+		return ErrQuery
+	}
+	if time.Since(rec.Created) > 8*time.Hour {
+		return ErrPageExpired
+	}
+	if rec.Status == "stopped" {
+		return ErrStopped
+	}
+	if rec.Status == "rejected" {
+		return ErrBusiness
+	}
+	if !apifyID.MatchString(rec.Run) {
+		return ErrUnknownCharge
+	}
+	return nil
+}
+
 func (s *Silentflow) collect(ctx context.Context, query string, op Operation, id, fingerprint string, reserve int, cur *nativeCursor) (Page, error) {
 	lock := &batchLocks[sha256.Sum256([]byte(id))[0]%64]
 	lock.Lock()
@@ -118,23 +141,8 @@ func (s *Silentflow) collect(ctx context.Context, query string, op Operation, id
 	raw, err := os.ReadFile(path)
 	switch {
 	case err == nil:
-		if json.Unmarshal(raw, &rec) != nil {
-			return Page{}, ErrUnknownCharge
-		}
-		if rec.Fingerprint != fingerprint {
-			return Page{}, ErrQuery
-		}
-		if time.Since(rec.Created) > 8*time.Hour {
-			return Page{}, ErrPageExpired
-		}
-		if rec.Status == "stopped" {
-			return Page{}, ErrStopped
-		}
-		if rec.Status == "rejected" {
-			return Page{}, ErrBusiness
-		}
-		if !apifyID.MatchString(rec.Run) {
-			return Page{}, ErrUnknownCharge
+		if err := rec.decodeForResume(raw, fingerprint); err != nil {
+			return Page{}, err
 		}
 		if rec.Status == "ready" {
 			return cachedPage(path, rec, 0)
@@ -196,26 +204,34 @@ func (s *Silentflow) collect(ctx context.Context, query string, op Operation, id
 func batchFingerprint(query, scope string, limit int) string {
 	return digest(actorPath, actorBuild, "pins/details/ai-all", query, scope, strconv.Itoa(limit))
 }
-func (s *Silentflow) finish(ctx context.Context, path string, rec *receipt) (Page, error) {
-	route := "actor-runs/" + rec.Run
+
+func (s *Silentflow) waitForTerminal(ctx context.Context, route, id string) (actorRun, error) {
 	var run actorRun
 	for {
 		var err error
 		run, err = s.run(ctx, route+"?waitForFinish=18", nil)
-		if err != nil || run.ID != rec.Run {
-			return Page{}, ErrCollecting
+		if err != nil || run.ID != id {
+			return actorRun{}, ErrCollecting
 		}
 		switch run.Status {
 		case "RUNNING", "READY", "TIMING-OUT", "ABORTING":
 			if !pause(ctx, 300*time.Millisecond) {
-				return Page{}, ErrCollecting
+				return actorRun{}, ErrCollecting
 			}
 			continue
 		case "SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED":
 		default:
-			return Page{}, ErrCollecting
+			return actorRun{}, ErrCollecting
 		}
-		break
+		return run, nil
+	}
+}
+
+func (s *Silentflow) finish(ctx context.Context, path string, rec *receipt) (Page, error) {
+	route := "actor-runs/" + rec.Run
+	run, err := s.waitForTerminal(ctx, route, rec.Run)
+	if err != nil {
+		return Page{}, err
 	}
 	rec.DurationMS = run.Stats.Duration
 	rec.Partial = run.Status != "SUCCEEDED"

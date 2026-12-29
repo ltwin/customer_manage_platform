@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { components } from '../../api/schema'
 import { ApiError } from '../../api/transport.ts'
-import { ThumbnailError, type SaveRequest } from '../../creative-scene/saveModel.ts'
+import { ThumbnailError, type DocumentConflict, type SaveRequest } from '../../creative-scene/saveModel.ts'
 import * as api from './api.ts'
 import StudioDialog from './StudioDialog.tsx'
 
 type Result = components['schemas']['CreativeAssetCreateResult']
 type ModelPayload = components['schemas']['CreativeAssetFromSceneModelPayload']
 type MaterialPayload = components['schemas']['CreativeAssetFromSceneMaterialPayload']
-/** 两种请求共有的字段。 */
-type Common = Pick<ModelPayload & MaterialPayload, 'document_id' | 'object_id' | 'expected_object_rev' | 'thumbnail_upload_id' | 'target'>
+type AssemblyPayload = components['schemas']['CreativeAssetFromSceneAssemblyPayload']
+/** 三种请求共有的外层字段。 */
+type BaseCommon = Pick<ModelPayload, 'document_id' | 'thumbnail_upload_id' | 'target'>
 type Phase = 'ready' | 'rendering' | 'saving' | 'refreshing' | 'blocked'
 type Props = {
   request: SaveRequest
@@ -21,17 +22,42 @@ type Props = {
 }
 
 /**
- * 场景里的「存入资产库」：模型连同材质，或者一个槽位的材质（存为材质资产）。
- * 两者的弹框、冲突处理和缩略图做法相同，只是接口和说明不同。
+ * 场景里的「存入资产库」：模型连同材质、一个槽位的材质，或选中子树组合资产。
+ * 三者的弹框、冲突处理和缩略图做法相同，只是接口、请求体和说明不同。
  */
 export default function SaveModelDialog({ request, ...rest }: Props) {
+  if (request.kind === 'assembly') {
+    return (
+      <SaveDialog
+        {...rest}
+        request={request}
+        noun="组合"
+        endpoint="/assets/from-scene-assembly"
+        payload={(t, base): AssemblyPayload => ({
+          ...base,
+          frame: t.frame,
+          object_ids: t.objectIDs,
+          expected_units: t.expectedUnits,
+          origin: t.origin,
+          mount: t.mount,
+          bounds: t.bounds,
+        })}
+        note={'收藏当前帧的 '+request.target.objects.length+' 件物件，保留内部层级、持握、材质与灯光。外部对焦与动画关键帧不随组合保存。相同组合会复用。'}
+      />
+    )
+  }
   return request.kind === 'material' ? (
     <SaveDialog
       {...rest}
       request={request}
       noun="材质"
       endpoint="/assets/from-scene-material"
-      payload={(t, common): MaterialPayload => ({ ...common, slot_id: t.slotID })}
+      payload={(t, base): MaterialPayload => ({
+        ...base,
+        object_id: t.objectID,
+        expected_object_rev: t.unitRev,
+        slot_id: t.slotID,
+      })}
       note="保存这个槽位的材质参数、贴图和映射；用到别的槽位时复制一份，之后互不影响。同样的材质已在库中时只追加归类。"
     />
   ) : (
@@ -40,13 +66,17 @@ export default function SaveModelDialog({ request, ...rest }: Props) {
       request={request}
       noun="模型"
       endpoint="/assets/from-scene-model"
-      payload={(_, common): ModelPayload => common}
+      payload={(t, base): ModelPayload => ({
+        ...base,
+        object_id: t.objectID,
+        expected_object_rev: t.unitRev,
+      })}
       note="保存模型、参数和材质；位置、旋转和缩放不随资产保存。同一模型配同样的材质已在库中时只追加归类。"
     />
   )
 }
 
-type Target = { objectID: string; unitRev: string; name: string }
+type Target = { name: string }
 
 /**
  * 存的是打开弹框时摄影师看到的那一版。那一版在此期间被改了（409），等编辑器
@@ -67,12 +97,12 @@ function SaveDialog<T extends Target>({
     documentID: string
     target: T
     thumbnail(target: T, signal: AbortSignal): Promise<string>
-    refresh(currentRev: string, signal: AbortSignal): Promise<T | { error: string }>
+    refresh(conflicts: readonly DocumentConflict[], signal: AbortSignal): Promise<T | { error: string }>
   }
   noun: string
   endpoint: string
   /** 这一种的请求体：共有字段加上它独有的。 */
-  payload: (target: T, common: Common) => ModelPayload | MaterialPayload
+  payload: (target: T, base: BaseCommon) => ModelPayload | MaterialPayload | AssemblyPayload
   note: string
 }) {
   const [target, setTarget] = useState<T>(request.target)
@@ -118,8 +148,6 @@ function SaveDialog<T extends Target>({
     }
     const payload = build(target, {
       document_id: request.documentID,
-      object_id: target.objectID,
-      expected_object_rev: target.unitRev,
       thumbnail_upload_id: thumbnailID,
       target: { title: name, group_ids: groupID ? [groupID] : [] },
     })
@@ -153,7 +181,7 @@ function SaveDialog<T extends Target>({
           ? e.details
           : undefined
       if (conflict && 'conflicts' in conflict) {
-        await refresh(conflict.conflicts[0]?.current_rev ?? null)
+        await refresh(conflict.conflicts)
         return
       }
       // 缩略图上传已过期：重新渲染上传，自动重做一次。
@@ -167,12 +195,12 @@ function SaveDialog<T extends Target>({
     }
   }
 
-  async function refresh(currentRev: string | null) {
+  async function refresh(conflicts: readonly DocumentConflict[]) {
     setPhase('refreshing')
     setMessage(`${noun}刚被修改，正在读取最新版本…`)
     const signal = abort.current?.signal
     if (!signal) return
-    const next = await request.refresh(currentRev ?? '0', signal)
+    const next = await request.refresh(conflicts, signal)
     if (signal.aborted) return
     if ('error' in next) {
       setPhase('blocked')
@@ -236,9 +264,14 @@ function SaveDialog<T extends Target>({
 // 不暴露错误原文：只说摄影师能做什么。
 function saveError(e: unknown, noun: string): string {
   if (!(e instanceof ApiError)) return '存入失败，请检查网络后重试'
-  if (e.code === 'creative_model_unavailable') return '这个模型不可用，不能存入'
+  if (e.code === 'creative_model_unavailable') {
+    return noun === '组合' ? '组合里有模型不可用，不能存入' : '这个模型不可用，不能存入'
+  }
   if (e.code === 'creative_material_slot_empty') return '这个槽位已没有指定材质，不能存入'
   if (e.code === 'creative_image_unavailable') return `${noun}里有图片已不可用，换图后再存`
+  if (e.code === 'creative_size_limit' || e.status === 413) {
+    return noun === '组合' ? '组合内容过大，请拆成更小的组合再存' : `${noun}内容过大，请精简后再存`
+  }
   if (e.code === 'creative_state_conflict') return '场景在回收站，请先恢复'
   if (e.code === 'creative_upload_unavailable') return '缩略图上传已失效，请重试'
   if (e.status === 404) return '场景或分组已不存在，请关闭后重试'

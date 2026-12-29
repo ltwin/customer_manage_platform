@@ -74,7 +74,15 @@ test('asset routes and pose viewers have no eager 3D dependencies, and pose rend
       if (file) visit(file)
     }
   }
-  for (const entry of ['assets/AssetsPage.tsx', 'viewer/AssetInfoPanel.tsx', 'viewer/MediaViewer.tsx']) visit(resolve(canvas, entry))
+  for (const entry of [
+    'assets/AssetsPage.tsx',
+    'viewer/AssetInfoPanel.tsx',
+    'viewer/MediaViewer.tsx',
+    'viewer/assemblyInfo.ts',
+    'editor/SaveModelDialog.tsx',
+  ]) visit(resolve(canvas, entry))
+  visit(resolve(canvas, '../creative-scene/assembly/plan.ts'))
+  visit(resolve(canvas, '../creative-scene/saveModel.ts'))
 
   const viewer = readFileSync(resolve(canvas, 'viewer/MediaViewer.tsx'), 'utf8')
   assert.match(viewer, /item\.kind === 'pose' \? \(\s*<PoseStage/)

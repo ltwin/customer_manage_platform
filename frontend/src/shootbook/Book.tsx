@@ -1,12 +1,12 @@
 import { Gallery } from '../shootvisual/Gallery.tsx'
-import { photographer, visualDemo, outfitStudio } from '../shootbinding/version.ts'
-import { useContext, useState, useEffect } from 'react'
+import { photographer, sharedStudio, visualDemo, outfitStudio } from '../shootbinding/version.ts'
+import { useContext, useState, useEffect, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { ArrowLeft, Clapperboard, Plus, Sparkles, X } from 'lucide-react'
+import { ArrowLeft, Camera, Clapperboard, Plus, Sparkles, X } from 'lucide-react'
 import type { DocumentHost } from '../creative-canvas/editor/documentExtension.ts'
 import { Ask } from '../shootdirector/studioTools.ts'
 import { planType } from '../shootdemo/data.ts'
-import { makePlan, fetchCanvas, titleOf, projectList } from '../shootexpo/data.ts'
+import { makePlan, prepareAdd, fetchCanvas, titleOf, projectList } from '../shootexpo/data.ts'
 import { Button, IconButton } from '../shootplan/ui/components.tsx'
 import { Workspace } from './Workspace.tsx'
 
@@ -15,12 +15,14 @@ export function Launcher(host: DocumentHost) {
   const { search } = useLocation()
   const navigate = useNavigate()
   const plans = canvas.nodes.filter((n) => String(n.metadata.type_key) === planType && n.data.document_id)
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<'plan' | 'studio'>()
+  const pending = useRef<{ id: string; create: ReturnType<typeof prepareAdd> } | null>(null)
   const [error, fail] = useState('')
   const [hide, setHide] = useState(false)
   const ask = useContext(Ask)
   const [example, remember] = useState('')
   useEffect(() => {
+    if (photographer) return
     let live = true
     void projectList()
       .then((rows) => {
@@ -34,17 +36,32 @@ export function Launcher(host: DocumentHost) {
   }, [])
   const requested = new URLSearchParams(search).get('plan') ?? new URLSearchParams(search).get('field')
   const missing = requested && requested !== 'first' && !plans.some((p) => p.data.document_id === requested)
-  async function begin() {
+  async function begin(kind: 'plan' | 'studio' = 'plan') {
     if (busy) return
-    setBusy(true)
+    fail('')
+    setBusy(kind)
     try {
+      if (kind === 'studio') {
+        // Reuse the canvas operation ID on retry. Only the scene editor
+        // decides whether to add a set, and only after the user chooses.
+        if (pending.current?.id !== canvas.id) {
+          pending.current = {
+            id: canvas.id,
+            create: prepareAdd(canvas, [{ type: 'core.scene', title: '摄影现场' }]),
+          }
+        }
+        const [node] = await pending.current.create()
+        host.refresh([node.id])
+        open(node, 'photo')
+        return
+      }
       const { node } = await makePlan(await fetchCanvas(canvas.id))
       host.refresh()
       open(node)
     } catch (e) {
       fail((e as Error).message)
     } finally {
-      setBusy(false)
+      setBusy(undefined)
     }
   }
   const blank = !canvas.nodes.length && !hide && !host.agentOpen
@@ -54,6 +71,7 @@ export function Launcher(host: DocumentHost) {
       className={
         'sp-workspace bk-launch' +
         (photographer ? ' pc-intro' : '') +
+        (sharedStudio ? ' bk-studio-intro' : '') +
         (blank ? ' bk-intro' : '') +
         (host.agentOpen ? ' split' : '')
       }
@@ -61,22 +79,44 @@ export function Launcher(host: DocumentHost) {
     >
       {blank && (
         <>
-          <IconButton label="自由探索" onClick={() => setHide(true)}>
+          <IconButton label="自由探索" disabled={!!busy} onClick={() => setHide(true)}>
             <X size={17} />
           </IconButton>
-          <Clapperboard size={28} strokeWidth={1.45} />
-          <h1>想拍怎样的一组照片？</h1>
-          <p>
-            {photographer
-              ? '说说想拍的瞬间，或导入已有的分镜图。'
-              : '从一张参考图、一句想法开始，或交给助手一起推敲。'}
-          </p>
+          {sharedStudio ? (
+            <>
+              <h1>从第一镜开始</h1>
+              <p>
+                在 3D 场景中摆姿、取景和布光。
+                <br />
+                随时请助手一起调整。
+              </p>
+              <Button
+                variant="primary"
+                disabled={!!busy}
+                icon={<Camera size={16} />}
+                onClick={() => void begin('studio')}
+              >
+                {busy === 'studio' ? '正在创建…' : '新建摄影现场'}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Clapperboard size={28} strokeWidth={1.45} />
+              <h1>想拍怎样的一组照片？</h1>
+              <p>
+                {photographer
+                  ? '说说想拍的瞬间，或导入已有的分镜图。'
+                  : '从一张参考图、一句想法开始，或交给助手一起推敲。'}
+              </p>
+            </>
+          )}
         </>
       )}
       <div className="bk-row">
         {blank && (
           <Button
-            variant="primary"
+            variant={sharedStudio ? 'ghost' : 'primary'}
+            disabled={!!busy}
             icon={<Sparkles size={15} />}
             onClick={() => {
               host.setAgent(true)
@@ -120,8 +160,13 @@ export function Launcher(host: DocumentHost) {
           </select>
         )}
         {(!photographer || blank) && (
-          <Button disabled={busy} icon={<Plus size={15} />} onClick={() => void begin()}>
-            {busy ? '创建中…' : photographer ? '手动建分镜表' : '新建策划'}
+          <Button
+            disabled={!!busy}
+            variant={sharedStudio ? 'ghost' : 'default'}
+            icon={<Plus size={15} />}
+            onClick={() => void begin()}
+          >
+            {busy === 'plan' ? '创建中…' : photographer ? '手动建分镜表' : '新建策划'}
           </Button>
         )}
       </div>

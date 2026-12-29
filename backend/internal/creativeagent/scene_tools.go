@@ -33,7 +33,7 @@ const (
 )
 
 func sceneWriteTool(name string) bool {
-	return name == editSceneTool || name == writeModelTool || name == poseCharacterTool || name == "compose_shots" || name == "set_grip"
+	return name == editSceneTool || name == writeModelTool || name == poseCharacterTool || name == "compose_shots" || name == "set_grip" || name == "adjust_studio"
 }
 
 // sceneResources lets reads, bakes and screenshots of one scene run side by
@@ -96,7 +96,8 @@ func (t *sceneTool) Info(context.Context) (*schema.ToolInfo, error) {
 				"体积物件 kind:volume，volume{shape:box|sphere（单位体，大小用 transform.scale）, scatter_color, scatter_density:0…100, anisotropy:-0.95…0.95, absorption_color, absorption_density:0…100, edge_falloff:0…1, cast_shadow}，均可省略（默认 box/#cccccc/0.1/0/#cccccc/0/0.1/false）；每个场景最多 8 个，仅 lit 可见。" +
 				"look_at:[x,y,z]（世界坐标，新增须给 position，摄像机/灯光以 −Z、其余以 +Z 对准）、yaw_deg（绕父级 Y 轴绝对度）、transform.rotation 三选一；父级同时移动时分两次提交。" +
 				"update_objects{updates:[{object_id, 变更字段}]}：transform 按分量、primitive.params/light、camera、volume 按键合并（light 换 type 去掉不适用字段），material_slots 按槽位合并，写 null 清除；remove_objects{object_ids}（含子物件）；" +
-				"reparent_objects{moves:[{object_id,parent_id(任意场景物件 ID 或 null),order?}],create_groups?:[{id,name,parent_id,order?,transform?}],remove_groups?:[分组 ID]}：按新建→改挂→删除执行并保持世界位置，删分组前须移走子物件；每批至多一个 add/remove/reparent_objects。" +
+				"reparent_objects{moves:[{object_id,parent_id(任意场景物件 ID 或 null),order?}],create_groups?:[{id,name,parent_id,order?,transform?}],remove_groups?:[分组 ID]}：按新建→改挂→删除执行并保持世界位置，删分组前须移走子物件；每批至多一个 add/remove/reparent_objects/place_assembly。" +
+				"place_assembly{assembly_revision_id,name?,parent_id?,order?,transform?,yaw_deg?,look_at?}：解包组合资产为根 group 与子树（返回 root_object_id），不可与 frame 同传。" +
 				"set_environment{environment:{sky:{kind:procedural, sun_elevation_deg（0 地平线、90 天顶）, sun_azimuth_deg（0 朝 +Z、90 朝 +X）, turbidity}|{kind:physical, …见下}|{kind:color, color}|{kind:hdri, hdri:内置 builtin_id 或 content_revision_id:账号修订（二选一）, rotation_deg?:0…360, intensity?:0…20, background_visible?:boolean, background_blur?:0…1, background_color?:#rrggbb}, ambient:{color, intensity:0…10}, fog:{color, near, far} 或 null}}（改基础环境三项齐写；环境只作用于 lit）。" +
 				"set_render{render:{mode?:clay|lit, exposure_ev?:-10…10（物理天空以外的曝光补偿）, exposure_mode?:ambient|manual（默认环境测光）, exposure_compensation?:-5…5, exposure_ev100?:-10…20, transparent_background?:bool, engine?:workbench|realtime_gi, resolution?:1k|2k|4k|8k}}（按键合并）。" +
 				"set_instance_model{object_id, model{content_revision_id}|model{builtin}, material_slots?, scope:this|all_instances, object_ids}。" +
@@ -441,13 +442,45 @@ func (h *runtimeHandler) editScene(ctx context.Context, step, raw string) (any, 
 				}
 				return readableInTx(ctx, tx, h.held.RunID, scope, id)
 			},
-			// A texture is one the run may read, or one a readable material holds.
+			// A texture is one the run may read, or one a readable material/assembly holds.
 			ReadableImage: func(ctx context.Context, tx store.TxAccountScope, id string) (bool, error) {
 				scope, err := readScopeInTx(ctx, tx)
 				if err != nil {
 					return false, err
 				}
 				return textureReadableInTx(ctx, tx, h.held.RunID, scope, id)
+			},
+			ReadableAssembly: func(ctx context.Context, tx store.TxAccountScope, id string) (creativescene.AssemblyRead, error) {
+				scope, err := readScopeInTx(ctx, tx)
+				if err != nil {
+					return creativescene.AssemblyRead{}, err
+				}
+				if !consentHas(scope, "media_metadata") {
+					return creativescene.AssemblyRead{}, ErrEgressRequired
+				}
+				readable, err := readableInTx(ctx, tx, h.held.RunID, scope, id)
+				if err != nil {
+					return creativescene.AssemblyRead{}, err
+				}
+				if !readable {
+					return creativescene.AssemblyRead{}, errReadRefused
+				}
+				rev, err := creativecontent.RequireUsableShared(ctx, tx, id, "display")
+				if err != nil {
+					return creativescene.AssemblyRead{}, translateContent(err)
+				}
+				if rev.Kind != creativecontent.AssemblyKind || len(rev.Payload.Assembly) == 0 {
+					return creativescene.AssemblyRead{}, refuseTool("指定的修订不是组合资产")
+				}
+				title := "组合"
+				var got string
+				err = tx.QueryRow(ctx, "creative_assets", "title", "content_revision_id=$2 AND deleted_at IS NULL", id).Scan(&got)
+				if err == nil && strings.TrimSpace(got) != "" {
+					title = got
+				} else if err != nil && !errors.Is(err, store.ErrNoRows) {
+					return creativescene.AssemblyRead{}, err
+				}
+				return creativescene.AssemblyRead{Payload: rev.Payload.Assembly, Title: title}, nil
 			}})
 	})
 }

@@ -688,3 +688,169 @@ VALUES('media-a','ccrv_gc_character',$1,'character')`, image.ContentRevisionID);
 		t.Fatalf("expected the unheld image to be reclaimed next: %+v", r)
 	}
 }
+
+func TestGCReclaimsAssemblyThenModelAndTexturesAcrossThreeRounds(t *testing.T) {
+	f := setup(t)
+	innerTex := f.uploadAndPurge(t)
+	directTex := f.uploadAndPurge(t)
+	if _, err := f.db.Exec(`
+INSERT INTO creative_contents(id,account_id,kind,created_by_kind) VALUES
+ ('ccnt_gc_model','media-a','model','photographer'),
+ ('ccnt_gc_asm','media-a','assembly','photographer');
+INSERT INTO creative_content_revisions(id,account_id,content_id,sequence,schema_version,payload,rights_declaration_id) VALUES
+ ('ccrv_gc_model','media-a','ccnt_gc_model',1,1,'{}','rights'),
+ ('ccrv_gc_asm','media-a','ccnt_gc_asm',1,1,'{}','rights');
+INSERT INTO creative_assets(id,account_id,kind,title,normalized_title,description,content_id,content_revision_id)
+VALUES('asset-gc-asm','media-a','assembly','灯具套件','灯具套件','','ccnt_gc_asm','ccrv_gc_asm')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`INSERT INTO creative_content_revision_refs(account_id,holder_revision_id,content_revision_id,role) VALUES
+ ('media-a','ccrv_gc_model',$1,'texture'),
+ ('media-a','ccrv_gc_asm','ccrv_gc_model','assembly_model'),
+ ('media-a','ccrv_gc_asm',$2,'texture')`, innerTex.ContentRevisionID, directTex.ContentRevisionID); err != nil {
+		t.Fatal(err)
+	}
+
+	// While the assembly asset lives, nothing it holds (even two hops away) is reclaimed.
+	if r := f.collect(t, creativemedia.GCDelete); r.UnheldRevisions != 0 {
+		t.Fatalf("live assembly or held model/textures collected: %+v", r)
+	}
+
+	// Purging the assembly asset allows 3-round reclamation:
+	// Round 1: assembly tombstoned + its assembly_model & texture refs cleared.
+	if _, err := f.db.Exec("DELETE FROM creative_assets WHERE id='asset-gc-asm'"); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.collect(t, creativemedia.GCDelete); r.UnheldRevisions != 1 {
+		t.Fatalf("round 1: expected 1 assembly revision reclaimed, got %+v", r)
+	}
+	if f.scalar(t, "SELECT state FROM creative_content_revisions WHERE id='ccrv_gc_asm'") != "deleted" ||
+		f.scalar(t, "SELECT count(*)::text FROM creative_content_revision_refs WHERE holder_revision_id='ccrv_gc_asm'") != "0" ||
+		f.scalar(t, "SELECT state FROM creative_content_revisions WHERE id='ccrv_gc_model'") != "ready" ||
+		f.scalar(t, "SELECT state FROM creative_content_revisions WHERE id=$1", directTex.ContentRevisionID) != "ready" ||
+		f.scalar(t, "SELECT state FROM creative_content_revisions WHERE id=$1", innerTex.ContentRevisionID) != "ready" {
+		t.Fatal("round 1 state unexpected")
+	}
+
+	// Round 2: model + direct texture reclaimed, and model's texture ref cleared.
+	if r := f.collect(t, creativemedia.GCDelete); r.UnheldRevisions != 2 {
+		t.Fatalf("round 2: expected model + direct texture reclaimed (2), got %+v", r)
+	}
+	if f.scalar(t, "SELECT state FROM creative_content_revisions WHERE id='ccrv_gc_model'") != "deleted" ||
+		f.scalar(t, "SELECT state FROM creative_content_revisions WHERE id=$1", directTex.ContentRevisionID) != "deleted" ||
+		f.scalar(t, "SELECT count(*)::text FROM creative_content_revision_refs WHERE holder_revision_id='ccrv_gc_model'") != "0" ||
+		f.scalar(t, "SELECT state FROM creative_content_revisions WHERE id=$1", innerTex.ContentRevisionID) != "ready" {
+		t.Fatal("round 2 state unexpected")
+	}
+
+	// Round 3: inner texture (held only by model) is now reclaimed.
+	if r := f.collect(t, creativemedia.GCDelete); r.UnheldRevisions != 1 {
+		t.Fatalf("round 3: expected inner texture reclaimed (1), got %+v", r)
+	}
+	if f.scalar(t, "SELECT state FROM creative_content_revisions WHERE id=$1", innerTex.ContentRevisionID) != "deleted" {
+		t.Fatal("round 3 did not reclaim inner texture")
+	}
+	if r := f.collect(t, creativemedia.GCDelete); r.UnheldRevisions != 0 {
+		t.Fatalf("round 4: expected steady state 0, got %+v", r)
+	}
+}
+
+func TestGCSavesAssemblyFromSceneSurvivesScenePurgeThenReclaimsOnDelete(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	// Upload a texture image (asset) and a 256x256 PNG thumbnail (staged).
+	texUpload := f.uploadFile(t, f.a, "石板.png", "image/png", "image", sample(t, "sample.png"),
+		creativemedia.Target{Kind: "asset", Asset: &creativemedia.AssetTarget{Title: "石板"}})
+	texAsset, err := creativelibrary.GetAsset(ctx, f.a, texUpload.Publication.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thumb := f.uploadFile(t, f.a, "组合缩略图.png", "image/png", "image", sample(t, "sample.png"),
+		creativemedia.Target{Kind: "staged"})
+	if _, err := f.db.Exec(`UPDATE creative_blobs SET width=256,height=256 WHERE id=(SELECT o.blob_id FROM creative_content_objects o WHERE o.account_id=$1 AND o.content_revision_id=$2)`,
+		f.a.AccountID(), *thumb.ContentRevisionID); err != nil {
+		t.Fatal(err)
+	}
+
+	typ, _ := creativedocument.Lookup(creativescene.TypeKey)
+	var doc creativedocument.Document
+	if err := f.a.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		doc, err = creativedocument.CreateInTx(ctx, tx, typ, "源场景", nil, creativedocument.Photographer)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	boxID := "sobj_000000000000000000011"
+	lightID := "sobj_000000000000000000012"
+	_ = must[creativeops.Receipt](t)(creativedocument.CommandAs(ctx, f.a, creativedocument.Photographer, command(t, map[string]any{
+		"document_id": doc.ID,
+		"expected":    map[string]any{"objects": "1"},
+		"operations": []any{map[string]any{"op": "add_objects", "objects": []any{
+			map[string]any{
+				"id": boxID, "kind": "primitive", "name": "底座", "parent_id": nil, "order": 1, "visible": true, "locked": false,
+				"transform": map[string]any{"position": []float64{0, 0, 0}, "rotation": []float64{0, 0, 0, 1}, "scale": []float64{1, 1, 1}},
+				"primitive": map[string]any{"builtin": "box@1"},
+				"material_slots": map[string]any{"main": map[string]any{"preset": "principled@1", "params": map[string]any{},
+					"maps": map[string]any{"base_color": map[string]any{"content_revision_id": texAsset.ContentRevisionID}}}},
+			},
+			map[string]any{
+				"id": lightID, "kind": "light", "name": "主灯", "parent_id": boxID, "order": 0, "visible": true, "locked": false,
+				"transform": map[string]any{"position": []float64{0, 1.5, 0}, "rotation": []float64{0, 0, 0, 1}, "scale": []float64{1, 1, 1}},
+				"light":     map[string]any{"type": "point", "color": "#ffd8a8", "intensity": 20},
+			},
+		}}},
+	})))
+
+	asm := must[creativelibrary.AssetResult](t)(creativescene.SaveAssemblyToLibrary(ctx, f.a, command(t, creativescene.SaveAssemblyInput{
+		DocumentID: doc.ID,
+		ObjectIDs:  []string{boxID},
+		ExpectedUnits: map[string]creativeops.Revision{
+			"objects":                        2,
+			"object:" + boxID:                2,
+			"object:" + boxID + ":content":   2,
+			"object:" + lightID:              2,
+			"object:" + lightID + ":content": 2,
+		},
+		Mount:             "floor",
+		Bounds:            &creativecontent.AssemblyBounds{Min: [3]float64{-0.5, 0, -0.5}, Max: [3]float64{0.5, 1.65, 0.5}},
+		ThumbnailUploadID: thumb.ID,
+		Target:            creativelibrary.ImportTarget{Title: "带灯底座"},
+	})))
+
+	purgeAsset := func(a creativelibrary.AssetResult) {
+		t.Helper()
+		_ = must[creativelibrary.LibraryResult](t)(creativelibrary.Trash(ctx, f.a, command(t, creativelibrary.AssetVersion{ID: a.ID, Revision: a.Revision})))
+		if _, err := creativelibrary.Purge(ctx, f.a, command(t, creativelibrary.AssetVersion{ID: a.ID, Revision: a.Revision + 1})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Delete the texture's standalone asset AND permanently purge the source scene.
+	purgeAsset(creativelibrary.AssetResult{ID: texAsset.ID, Revision: texAsset.Revision})
+	for _, call := range []func(context.Context, store.AccountScope, creativeops.Command) (creativeops.Receipt, error){creativedocument.Trash, creativedocument.Purge} {
+		_ = must[creativeops.Receipt](t)(call(ctx, f.a, command(t, map[string]any{"document_id": doc.ID})))
+	}
+
+	// Collect GC: staged upload rev goes away, but the assembly AND its held texture survive!
+	_ = f.collect(t, creativemedia.GCDelete)
+	_ = f.collect(t, creativemedia.GCDelete)
+	if f.scalar(t, `SELECT state FROM creative_content_revisions WHERE id=$1`, asm.ContentRevisionID) != "ready" {
+		t.Fatalf("assembly did not survive source scene purge")
+	}
+	if f.scalar(t, `SELECT state FROM creative_content_revisions WHERE id=$1`, texAsset.ContentRevisionID) != "ready" {
+		t.Fatalf("assembly-held texture did not survive source scene purge")
+	}
+	if got, err := creativelibrary.GetAsset(ctx, f.a, asm.ID); err != nil || got.Unavailable {
+		t.Fatalf("assembly unreadable after source scene purge: got=%+v err=%v", got, err)
+	}
+
+	// Permanently purge the assembly itself: round 1 tombstones assembly & clears refs, round 2 reclaims texture.
+	purgeAsset(asm)
+	_ = f.collect(t, creativemedia.GCDelete)
+	if f.scalar(t, `SELECT state FROM creative_content_revisions WHERE id=$1`, asm.ContentRevisionID) != "deleted" {
+		t.Fatalf("expected assembly tombstoned in round 1")
+	}
+	_ = f.collect(t, creativemedia.GCDelete)
+	if f.scalar(t, `SELECT state FROM creative_content_revisions WHERE id=$1`, texAsset.ContentRevisionID) != "deleted" {
+		t.Fatalf("expected texture reclaimed in round 2 after assembly purge")
+	}
+}

@@ -68,7 +68,7 @@ type searchCursor struct {
 	Revision creativeops.Revision `json:"library_revision,omitempty"`
 }
 
-var assetKinds = []string{"text", "link", "image", "video", "audio", "model", "material", creativecontent.CharacterKind, creativecontent.PoseKind, creativecontent.HDRIKind, "layered_image"}
+var assetKinds = []string{"text", "link", "image", "video", "audio", "model", "material", creativecontent.CharacterKind, creativecontent.PoseKind, creativecontent.AssemblyKind, creativecontent.HDRIKind, "layered_image"}
 
 // AssetKinds lists the content kinds an asset can hold.
 func AssetKinds() []string { return slices.Clone(assetKinds) }
@@ -352,6 +352,11 @@ func projectAssets(ctx context.Context, tx store.ReadTxAccountScope, items []Ass
 		}
 		if r.ContentID != a.ContentID || r.Kind != a.Kind {
 			return creativecontent.ErrMissingRoot
+		}
+		// Compute AssemblyBrief from the uncropped revision payload BEFORE
+		// Preview strips assembly.objects; list responses omit AssemblyModels.
+		if brief, ok := creativecontent.AssemblyBriefOf(r.Payload); ok {
+			a.Assembly = &brief
 		}
 		preview := creativecontent.Preview(r)
 		a.Content = &preview

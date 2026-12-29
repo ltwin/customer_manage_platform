@@ -1,16 +1,13 @@
 // Explicit local exercise. Does not start a run, use a search API or generate media.
 import { readFileSync } from 'node:fs'
+import { demoURL } from '../src/shootdemo/entry.ts'
 import { chromium } from 'playwright'
 import { pathToFileURL } from 'node:url'
 export const entry = 'http://127.0.0.1:8811/v31.html'
 export async function seed(page, name = '近卫阿米娅 · 漫展场照', version = 'v31') {
-  if (version !== 'v31' && version !== 'v32' && version !== 'v33') throw Error('未支持的演示版本')
-  const entry =
-    version === 'v33'
-      ? 'http://127.0.0.1:8813/v33.html'
-      : version === 'v32'
-        ? 'http://127.0.0.1:8812/v32.html'
-        : 'http://127.0.0.1:8811/v31.html'
+  if (version !== 'v31' && version !== 'v32' && version !== 'v33' && version !== 'v34')
+    throw Error('未支持的演示版本')
+  const entry = demoURL(version)
   const asset = (file) =>
     readFileSync(new URL('../../docs/prototypes/creative-workspace/' + file, import.meta.url))
   const card = JSON.parse(asset('v18/fixtures/amiya.json')).card
@@ -18,7 +15,7 @@ export async function seed(page, name = '近卫阿米娅 · 漫展场照', versi
   await page.goto(entry)
   // V33 can resume directly in the last canvas; either shell has finished login.
   await page
-    .locator(version === 'v33' ? '.cc-canvas-controls,.bk-launch,.bk' : '.bk-launch,.bk')
+    .locator(version === 'v33' || version === 'v34' ? '.cc-canvas-controls,.bk-launch,.bk' : '.bk-launch,.bk')
     .first()
     .waitFor()
   return page.evaluate(

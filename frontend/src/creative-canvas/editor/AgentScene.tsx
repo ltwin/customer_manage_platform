@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ChevronDown, ChevronUp, X } from 'lucide-react'
 import { useStore } from 'zustand'
+import { sceneContext } from '../../creative-scene/context.ts'
 import { sceneAgentBridge } from '../../creative-scene/agentBridge.ts'
 import {
   commandScene,
@@ -215,6 +216,7 @@ function SceneChangeList({
   const [notice, setNotice] = useState('')
   const restored = useSyncExternalStore(subscribeRestoredRevisions,
     useCallback(() => getRestoredRevisions(documentID, runID), [documentID, runID]))
+  const studio = useStore(sceneContext, (s) => s?.documentID === documentID && !!s.studio)
   const isOpen = useStore(sceneAgentBridge, (bridge) => bridge?.documentID === documentID)
   const revision = useStore(sceneAgentBridge, (bridge) => bridge?.documentID === documentID ? bridge.revision : null)
   const markers = useStore(sceneAgentBridge, (bridge) => bridge?.documentID === documentID ? bridge.markers : noMarkers)
@@ -350,6 +352,11 @@ function SceneChangeList({
   const restore = async (batches: readonly RestoreBatch[], name?: string) => {
     const state = refresh.current
     if (!account || busy || state.busy || !state.mounted) return
+    const warning = openBridge(documentID)?.restoreWarning?.(batches.flatMap((batch) => batch.units))
+    if (warning) {
+      setNotice(warning)
+      return
+    }
     const wasCached = !!useAgentRuns.getState().runs[runID]
     state.busy = true
     // A read that started before the write cannot publish the restored state.
@@ -358,15 +365,17 @@ function SceneChangeList({
     state.inFlight = null
     setBusy(true)
     setNotice('')
-    const outcome = await submitBatches(batches, (batch) =>
-      commandScene(
+    const outcome = await submitBatches(batches, (batch) => {
+      const changed = openBridge(documentID)?.restoreWarning?.(batch.units)
+      if (changed) return Promise.reject(new Error(changed))
+      return commandScene(
         account,
         documentID,
         crypto.randomUUID(),
         new Date().toISOString(),
         restorePayload(batch),
-      ),
-    )
+      )
+    })
     if (wasCached && !useAgentRuns.getState().runs[runID]) {
       state.busy = false
       if (state.mounted) setBusy(false)
@@ -399,7 +408,7 @@ function SceneChangeList({
       aria-label={`本轮对「${title}」的改动`}
     >
       <header>
-        <span>本轮改动 · {title}</span>
+        <span title={title}>{studio ? '本轮改动 · ' + changes.entries.length : '本轮改动 · ' + title}</span>
         <button type="button" className="cc-agent-scene-compare" disabled={!!compareDisabled}
           title={compareDisabled || (compareLoading ? '取消读取改前画面' : undefined)}
           aria-pressed={compareActive}
@@ -428,13 +437,14 @@ function SceneChangeList({
             openBridge(documentID)?.locate({ documentID, target, level, frame, shotID, paths, bones, touchedData, touchedMaterial })
           }
           const scope = restoreScopeInfo(entry)
-          const back =
-            entry.blocked?.reason === 'changed_by_others' &&
-            restored.has(entry.blocked.revision)
+          const where = studio && autoFrame !== null ? markers.find((m) => m.frame === autoFrame)?.name : ''
+          const label = studio ? scope.shortLabel.replace('完整内容单元', '物件参数与动画').replace('摆放与名称/变换动画', '摆放与变换') : scope.shortLabel
+          const back = entry.restored || (!studio && entry.blocked?.reason === 'changed_by_others' &&
+            restored.has(entry.blocked.revision))
           return (
             <li key={`${target.kind}:${id}`}>
               <div className="cc-agent-scene-entry">
-                {level === 'none' ? <span className="cc-agent-scene-name" title={name}>{name}</span> :
+                {level === 'none' || (back && entry.change === 'added') ? <span className="cc-agent-scene-name" title={name}>{name}</span> :
                   <button type="button" className="cc-agent-scene-name cc-agent-scene-locate"
                     disabled={!isOpen} title={isOpen ? `定位「${name}」` : '打开场景后可定位'}
                     onClick={() => locate(autoFrame, autoShotID)}>
@@ -453,7 +463,7 @@ function SceneChangeList({
                 <span className="cc-agent-scene-blocked">不可恢复：{entry.blocked ? blockedText(entry.blocked) : scope.detail}</span>
               ) : entry.restore && scope.shortLabel && (
                 <span className="cc-agent-scene-scope" data-destructive={scope.destructive || undefined}
-                  title={scope.detail}>{scope.shortLabel}</span>
+                  title={scope.detail}>{where && where + ' · '}{label}</span>
               )}
               {isOpen && level !== 'none' && autoFrame === null && frames.length > 0 && (
                 <div className="cc-agent-scene-frames" aria-label="可定位的帧">

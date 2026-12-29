@@ -1,3 +1,6 @@
+import { framePatch, reconcileFrame } from '../creative-scene/state/workingFrame.ts'
+import { useStudioFocus } from './useStudioFocus.ts'
+import { ResizeAssistant, AssistantComparison } from './Assistant.tsx'
 import { Startup } from './Startup.tsx'
 import { StudioMenus } from '../shootpose/Choice.tsx'
 import { WorkspaceModes } from '../creative-scene/WorkspaceModes.tsx'
@@ -25,7 +28,8 @@ import {
 import { SetView } from './SetView.tsx'
 import { lensIn, subject } from './spatial.ts'
 import { Plan } from './Plan.tsx'
-import { StudioContext, type WorkspaceMemory } from './session.ts'
+import { sharedStudio } from '../shootbinding/version.ts'
+import { ServiceContext, type SetChange, StudioContext, type WorkspaceMemory } from './session.ts'
 import { useStation } from './useStation.ts'
 import { Inspector } from './Inspector.tsx'
 import { Shelf, type ShelfName } from './Shelf.tsx'
@@ -57,18 +61,29 @@ import './tools.css'
 import './dock.css'
 import './audition.css'
 
-export function Shell({ children, exit }: { children: ReactNode; exit: () => void }) {
+export function Shell({
+  children,
+  exit,
+  dock = false,
+}: {
+  children: ReactNode
+  exit: () => void
+  dock?: boolean
+}) {
   const ref = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const d = ref.current!
-    d.showModal()
+    if (dock) d.show()
+    else d.showModal()
     return () => d.close()
-  }, [])
+  }, [dock])
   return (
     <dialog
       ref={ref}
       aria-label="摄影师模式"
-      aria-modal="true"
+      aria-modal={!dock}
+      data-shared={sharedStudio}
+      data-assistant={dock}
       data-select-root=""
       className="pr ph gr-desk"
       onCancel={(e) => {
@@ -77,6 +92,7 @@ export function Shell({ children, exit }: { children: ReactNode; exit: () => voi
       }}
     >
       <StudioMenus>{children}</StudioMenus>
+      {dock && <ResizeAssistant />}
     </dialog>
   )
 }
@@ -185,9 +201,14 @@ function Workspace(host: Host) {
     !base &&
     choice !== 'new' &&
     people.length > 0 &&
+    (!host.work || available.length > 0) &&
     available.length !== 1 &&
     !available.some((o) => o.id === choice)
-  const [dirty, mark] = useState(false)
+  const [localDirty, mark] = useState(false)
+  const active = host.work?.active
+  const dirty = host.work ? !!active : localDirty
+  const integrated = !!host.work
+  const { issue: conflict, canKeep } = useMemo(() => reconcileFrame(doc.scene, active), [doc, active])
   const [busy, wait] = useState(false)
   const [leaving, leave] = useState<() => void>()
   const guard = (fn: () => void) => {
@@ -196,13 +217,23 @@ function Workspace(host: Host) {
       else fn()
     }
   }
-  const exit = () => (host.quick ? host.close() : guard(host.close))
+  const exit = () => (host.quick || host.work ? host.close() : guard(host.close))
   const loaded = useRef('')
-  const requested = [doc.id, doc.revision, at?.id, at?.frame ?? frame, choice, reload].join('/')
+  const requested = [doc.id, doc.revision, at?.id, at?.frame ?? frame, choice, reload, host.work?.epoch].join(
+    '/',
+  )
   useEffect(() => {
-    if (dirty || busy || choose || loaded.current === requested) return
+    if ((!integrated && dirty) || busy || choose || loaded.current === requested || conflict) return
     let live = true
-    void enter(doc, frame, at?.id, choice, choice === 'new' ? 'body_female@1' : undefined, !!host.quick).then(
+    void enter(
+      doc,
+      frame,
+      at?.id,
+      choice,
+      choice === 'new' ? 'body_female@1' : undefined,
+      !!host.quick,
+      active,
+    ).then(
       (next) => {
         if (live) {
           loaded.current = requested
@@ -217,10 +248,29 @@ function Workspace(host: Host) {
     return () => {
       live = false
     }
-  }, [requested, doc, frame, at?.id, choice, choose, dirty, busy, host.quick])
+  }, [requested, doc, frame, at?.id, choice, choose, dirty, busy, host.quick, active, integrated, conflict])
   const old = base?.doc.revision !== doc.revision || (!!at && at.id !== base?.shot.id)
   return (
-    <Shell exit={leaving ? () => leave(undefined) : exit}>
+    <Shell dock={host.work?.open} exit={leaving ? () => leave(undefined) : exit}>
+      {conflict && (
+        <div className="ph-guard">
+          <div>
+            <h3>{conflict}</h3>
+            <p>
+              {canKeep ? '为冲突项选择要保留的版本。' : '已删除或锁定的物件无法继续手调。'}
+              其他手调会保留，助手产物仍在对话中。
+            </p>
+            <div className="ph-more">
+              <button onClick={() => host.work?.resolve(false)}>采用现场改动</button>
+              {canKeep && (
+                <button className="ph-primary" onClick={() => host.work?.resolve(true)}>
+                  保留我的手调
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
       {(choose || problem || !base) && !host.quick && (
         <header className="ph-top ph-line">
           <WorkspaceModes photo change={exit} />
@@ -271,7 +321,7 @@ function Workspace(host: Host) {
         <Desk
           hold={hold}
           settings={settings}
-          key={base.doc.revision + base.shot.id + base.actor.id + reload}
+          key={base.doc.revision + base.shot.id + base.actor.id + reload + ':' + loaded.current}
           {...{ base, host, busy, wait, dirty, mark, guard, exit, leaving }}
           stay={() => leave(undefined)}
           old={old}
@@ -360,12 +410,14 @@ function Desk({
   const [library, browse] = useState(false)
   const [transfer, apply] = useState(false)
   const [saving, store] = useState(false)
+  const shared = sharedStudio && !quick
   const [shelf, shelve] = useState<ShelfName>(
-    quick ? 'poses' : !b.base.actor && !b.hasMarker ? 'people' : 'shots',
+    (shared && memory.shelf) || (quick ? 'poses' : !b.base.actor && !b.hasMarker ? 'people' : 'shots'),
   )
   const chooseShelf = (next: ShelfName) => {
     if (next !== shelf) assets.dismiss()
     if (next !== 'poses') browse(false)
+    memory.shelf = next
     shelve(next)
     fold(false)
   }
@@ -373,7 +425,8 @@ function Desk({
     [notice, say] = useState('')
   const [title, name] = useState('')
   const [solo, isolate] = useState('')
-  const committed = history.now
+  const [stageMove, moveStage] = useState<Draft>()
+  const committed = stageMove ?? history.now
   useEffect(() => {
     if (!quick) return
     try {
@@ -406,12 +459,65 @@ function Desk({
       return { error: (e as Error).message }
     }
   }, [b, committed])
+  const write = async ({ ops, label, id, tab, asset }: SetChange) => {
+    if (!host.capture || busy || old || host.blocked) {
+      fail('现场正在同步，请稍后再试。')
+      return
+    }
+    if (dirty && !host.work) {
+      fail('请先完成当前镜头的手动调整。')
+      return
+    }
+    fail('')
+    wait(true)
+    try {
+      await host.capture(doc.revision, ops, null, label)
+      if (id && tab) {
+        memory.picked = id
+        memory.tab = tab
+      }
+      if (asset) host.library?.placed(asset)
+    } catch (e) {
+      fail((e as Error).message)
+    } finally {
+      wait(false)
+    }
+  }
+  useEffect(() => {
+    if (!stageMove) return
+    const cancel = () => moveStage(undefined)
+    const finish = () => {
+      const item = Object.values(stageMove.placed ?? {}).find(
+        (o) => o.kind === 'group' && history.now.placed?.[o.id] !== o,
+      )
+      cancel()
+      if (item)
+        void write({
+          label: '移动组合',
+          id: item.id,
+          tab: 'prop',
+          ops: [{ op: 'update_objects', updates: [{ object_id: item.id, transform: item.transform }] }],
+        })
+    }
+    window.addEventListener('pointerup', finish, true)
+    window.addEventListener('pointercancel', cancel, true)
+    window.addEventListener('blur', cancel)
+    return () => {
+      window.removeEventListener('pointerup', finish, true)
+      window.removeEventListener('pointercancel', cancel, true)
+      window.removeEventListener('blur', cancel)
+    }
+  })
   const assets = useAudition(
     b,
     committed,
     baseline.state,
     busy || old,
     (next) => {
+      if (shared && next.install) {
+        void write({ ...next.install, id: next.id, tab: next.tab })
+        return
+      }
       set(next.draft)
       station.inspect(next.id, next.tab)
       browse(false)
@@ -457,17 +563,41 @@ function Desk({
       browse(true)
     },
   })
+  useStudioFocus(station, baseline.doc, host.work?.publish, host.work?.active)
   const blocked = busy || host.blocked || old || !!station.solo || showing
   function set(value: Draft, key?: EditKey) {
     if (busy) return
     say('')
     fail('')
+    if (
+      shared &&
+      typeof key === 'symbol' &&
+      Object.values(value.placed ?? {}).some((o) => o.kind === 'group' && history.now.placed?.[o.id] !== o)
+    ) {
+      moveStage(value)
+      return
+    }
+    if (host.work) {
+      if (old) return
+      try {
+        const next = materialize(b, value)
+        host.work.write(framePatch(shot.frame, b.recorded, next, b.virtual), key)
+        save(start(value))
+      } catch (error) {
+        fail((error as Error).message)
+      }
+      return
+    }
     save((last) => record(last, value, key))
     mark(value !== initial)
   }
   const rewind = (back: boolean) => {
     if (busy) return
     if (showing) return assets.dismiss()
+    if (host.work) {
+      ;(back ? host.undo : host.redo)?.()
+      return
+    }
     const next = back ? backward(history) : forward(history)
     if (next === history) {
       if (!dirty) (back ? host.undo : host.redo)?.()
@@ -510,6 +640,12 @@ function Desk({
     const d = document.querySelector<HTMLDialogElement>('dialog.ph')
     if (!d) return
     function cancel(e: Event) {
+      if (host.work?.comparison) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        host.work.comparison.close()
+        return
+      }
       if ((!transfer && !library && !compare && !showing) || leaving || saving) return
       e.preventDefault()
       e.stopImmediatePropagation()
@@ -524,12 +660,36 @@ function Desk({
   })
   useEffect(() => {
     function keys(e: KeyboardEvent) {
+      if ((e.target as Element)?.closest?.('.cc-agent-panel, .cc-dialog-overlay, .cc-agent-pop, [role=menu]'))
+        return
+      if (document.querySelector('.cc-agent-shot-view, .cc-workspace .cc-dialog-overlay')) return
+      if (host.work?.comparison) {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopImmediatePropagation()
+          host.work.comparison.close()
+        }
+        return
+      }
+      if (
+        host.work?.open &&
+        e.key === 'Escape' &&
+        !e.defaultPrevented &&
+        !(e.target as Element)?.closest?.('input,textarea,[role=listbox],.pr-dialog')
+      ) {
+        const dialog = document.querySelector<HTMLDialogElement>('dialog.ph')
+        if (dialog && !dialog.querySelector('[role=listbox],.cc-dialog-overlay')) {
+          e.preventDefault()
+          dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
+        }
+        return
+      }
       if (
         transfer ||
         saving ||
         (library && !showing) ||
         compare ||
-        document.querySelector('dialog.pr-dialog[open]') ||
+        document.querySelector('dialog.pr-dialog[open],dialog.ph .cc-dialog-overlay') ||
         document.querySelector('dialog.ph [role="listbox"]')
       )
         return
@@ -560,332 +720,349 @@ function Desk({
   })
   const { view } = station
   return (
-    <AuditionContext.Provider value={assets}>
-      <StudioContext.Provider value={station}>
-        <header className="ph-top ph-line">
-          {!quick && (
-            <WorkspaceModes
-              photo
-              blocked={busy}
-              change={() => {
-                assets.dismiss()
-                exit()
-              }}
-            />
-          )}
-          {(quick || host.leaveScene) && (
-            <button
-              className="ph-back"
-              aria-label="返回画布"
-              title="返回画布"
-              disabled={busy}
-              onClick={() => {
-                assets.dismiss()
-                if (quick) exit()
-                else guard(host.leaveScene!)
-              }}
-            >
-              <Minimize2 />
-              <span>返回画布</span>
-            </button>
-          )}
-          <i />
-          {doc.title !== shot.name && (
-            <span className="ph-title" title={doc.title}>
-              {doc.title}
-            </span>
-          )}
-          <strong title={shot.name}>{quick ? '' : shot.name}</strong>
-          <span className="ph-fill" />
-          {station.solo ? (
-            <button className="ph-alert" onClick={() => isolate('')}>
-              结束单灯预览
-            </button>
-          ) : busy ? (
-            '正在保存…'
-          ) : old ? (
-            <button className="ph-alert" onClick={() => guard(reset)}>
-              场景已更新 · 重新载入
-            </button>
-          ) : showing ? (
-            <span className="ph-alert">{original ? '原画面' : '预览中'}</span>
-          ) : quick ? (
-            <span className="ph-draft">本机草稿</span>
-          ) : dirty ? (
-            <span className="ph-alert">未拍摄</span>
-          ) : host.blocked ? (
-            '正在同步'
-          ) : null}
-          <div className="ph-line ph-undo">
-            <button
-              title="撤销 ⌘/Ctrl Z"
-              aria-label="撤销"
-              disabled={busy || (!showing && !history.past.length && !host.undo)}
-              onClick={() => rewind(true)}
-            >
-              <Undo2 />
-            </button>
-            <button
-              title="重做 ⌘/Ctrl Shift Z"
-              aria-label="重做"
-              disabled={showing || busy || (!history.future.length && !host.redo)}
-              onClick={() => rewind(false)}
-            >
-              <Redo2 />
-            </button>
-            <button
-              title="一键还原当前镜头"
-              aria-label="一键还原"
-              disabled={showing || busy || !dirty}
-              onClick={() => {
-                isolate('')
-                set(initial)
-              }}
-            >
-              <RotateCcw />
-            </button>
-          </div>
-          <i />
-          <label className="ph-reference" title="添加悬浮参考图">
-            <ImagePlus />
-            <span>参考图</span>
-            <input
-              type="file"
-              hidden
-              accept="image/jpeg,image/png,image/webp"
-              onChange={(e) => {
-                const file = e.target.files?.[0]
-                if (file) refer(URL.createObjectURL(file))
-                e.target.value = ''
-              }}
-            />
-          </label>
-          {host.leaveScene && b.hasMarker && (
-            <details
-              className="ph-share"
-              onBlur={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) e.currentTarget.open = false
-              }}
-            >
-              <summary>
-                使用本镜
-                <ChevronDown />
-              </summary>
-              <div>
-                {dirty || blocked ? (
-                  <small>先拍下调整或更新本镜</small>
-                ) : (
-                  <>
-                    <button onClick={() => handoff('collect')}>收录到拍摄策划</button>
-                    <button onClick={() => handoff('render')}>准备 AI 渲染</button>
-                    <button onClick={() => handoff('assist')}>与助手讨论试灯</button>
-                  </>
-                )}
-              </div>
-            </details>
-          )}
-          {host.agent && (
-            <button
-              title="在场景中请助手协作"
-              aria-label="助手"
-              disabled={blocked}
-              onClick={() => guard(host.agent!)}
-            >
-              <MessageCircle />
-            </button>
-          )}
-          {b.hasMarker && host.favorite && (
-            <button
-              title="收藏当前已保存的分镜"
-              aria-label="收藏当前分镜"
-              disabled={blocked || dirty}
-              onClick={() => host.favorite!(shot)}
-            >
-              <Star />
-            </button>
-          )}
-          <i />
-          <div className="ph-line ph-layout">
-            <button
-              title="属性栏 (B)"
-              onClick={() => panel(!side)}
-              aria-label="切换调整面板"
-              aria-pressed={side}
-            >
-              <PanelLeft />
-            </button>
-            <button
-              title="器材栏 (N)"
-              onClick={() => fold(!folded)}
-              aria-label="切换器材栏"
-              aria-pressed={!folded}
-            >
-              <PanelBottom />
-            </button>
-            <button
-              title="取景与顶视图"
-              onClick={() => rail(!right)}
-              aria-label="切换取景面板"
-              aria-pressed={right}
-            >
-              <PanelRight />
-            </button>
-          </div>
-        </header>
-        <WorkLayout
-          {...{ side, right, swapped, reference }}
-          clear={() => refer(undefined)}
-          inspector={
-            library ? (
-              <Poses
-                close={() => {
+    <ServiceContext.Provider value={shared ? { library: host.library, write } : null}>
+      <AuditionContext.Provider value={assets}>
+        <StudioContext.Provider value={station}>
+          {shared && <div className="ph-portals" data-scene-dialog-host="" />}
+          <header className="ph-top ph-line">
+            {!quick && (
+              <WorkspaceModes
+                photo
+                blocked={busy}
+                change={() => {
                   assets.dismiss()
-                  browse(false)
+                  if (station.current) host.work?.select(station.current.id)
+                  exit()
                 }}
               />
-            ) : (
-              <Inspector lock={lock} pin={pin} save={() => store(true)} />
-            )
-          }
-          stage={
-            <SetView
-              quick={!!quick}
-              canResetLens={!showing && (take.lens !== initial.take.lens || !!edit.offset || !!edit.turn)}
-              resetLens={() =>
-                set({
-                  ...edit,
-                  take: {
-                    ...edit.take,
-                    lens: lensIn(
-                      initial.take.lens,
-                      subject(b, edit).invert().multiply(b.base.view.world(b.actor.id)),
-                    ),
-                  },
-                  optics: initial.optics,
-                })
-              }
+            )}
+            {(quick || host.leaveScene) && (
+              <button
+                className="ph-back"
+                aria-label="返回画布"
+                title="返回画布"
+                disabled={busy}
+                onClick={() => {
+                  assets.dismiss()
+                  if (quick) exit()
+                  else guard(host.leaveScene!)
+                }}
+              >
+                <Minimize2 />
+                <span>返回画布</span>
+              </button>
+            )}
+            <i />
+            {doc.title !== shot.name && (
+              <span className="ph-title" title={doc.title}>
+                {doc.title}
+              </span>
+            )}
+            <strong title={shot.name}>{quick ? '' : shot.name}</strong>
+            <span className="ph-fill" />
+            {station.solo ? (
+              <button className="ph-alert" onClick={() => isolate('')}>
+                结束单灯预览
+              </button>
+            ) : busy ? (
+              '正在保存…'
+            ) : old ? (
+              <button className="ph-alert" onClick={() => guard(reset)}>
+                场景已更新 · 重新载入
+              </button>
+            ) : showing ? (
+              <span className="ph-alert">{original ? '原画面' : '预览中'}</span>
+            ) : quick ? (
+              <span className="ph-draft">本机草稿</span>
+            ) : dirty ? (
+              <span className="ph-alert">未拍摄</span>
+            ) : host.blocked ? (
+              '正在同步'
+            ) : null}
+            <div className="ph-line ph-undo">
+              <button
+                title="撤销 ⌘/Ctrl Z"
+                aria-label="撤销"
+                disabled={busy || (!showing && !history.past.length && !host.undo)}
+                onClick={() => rewind(true)}
+              >
+                <Undo2 />
+              </button>
+              <button
+                title="重做 ⌘/Ctrl Shift Z"
+                aria-label="重做"
+                disabled={showing || busy || (!history.future.length && !host.redo)}
+                onClick={() => rewind(false)}
+              >
+                <Redo2 />
+              </button>
+              <button
+                title="一键还原当前镜头"
+                aria-label="一键还原"
+                disabled={showing || busy || !dirty}
+                onClick={() => {
+                  isolate('')
+                  if (host.work) {
+                    host.work.write(undefined)
+                    reset()
+                  } else set(initial)
+                }}
+              >
+                <RotateCcw />
+              </button>
+            </div>
+            <i />
+            <label className="ph-reference" title="添加悬浮参考图">
+              <ImagePlus />
+              <span>参考图</span>
+              <input
+                type="file"
+                hidden
+                accept="image/jpeg,image/png,image/webp"
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  if (file) refer(URL.createObjectURL(file))
+                  e.target.value = ''
+                }}
+              />
+            </label>
+            {host.leaveScene && b.hasMarker && (
+              <details
+                className="ph-share"
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) e.currentTarget.open = false
+                }}
+              >
+                <summary>
+                  使用本镜
+                  <ChevronDown />
+                </summary>
+                <div>
+                  {dirty || blocked ? (
+                    <small>先拍下调整或更新本镜</small>
+                  ) : (
+                    <>
+                      <button onClick={() => handoff('collect')}>收录到拍摄策划</button>
+                      <button onClick={() => handoff('render')}>准备 AI 渲染</button>
+                      <button
+                        onClick={() => (host.work ? !host.work.open && host.agent?.() : handoff('assist'))}
+                      >
+                        与助手讨论试灯
+                      </button>
+                    </>
+                  )}
+                </div>
+              </details>
+            )}
+            {host.agent && (
+              <button
+                title="在场景中请助手协作"
+                aria-label="助手"
+                disabled={host.work ? false : blocked}
+                aria-pressed={host.work?.open}
+                onClick={() => (host.work ? host.agent?.() : guard(host.agent!))}
+              >
+                <MessageCircle />
+              </button>
+            )}
+            {b.hasMarker && host.favorite && (
+              <button
+                title="收藏当前已保存的分镜"
+                aria-label="收藏当前分镜"
+                disabled={blocked || dirty}
+                onClick={() => host.favorite!(shot)}
+              >
+                <Star />
+              </button>
+            )}
+            <i />
+            <div className="ph-line ph-layout">
+              <button
+                title="属性栏 (B)"
+                onClick={() => panel(!side)}
+                aria-label="切换调整面板"
+                aria-pressed={side}
+              >
+                <PanelLeft />
+              </button>
+              <button
+                title="器材栏 (N)"
+                onClick={() => fold(!folded)}
+                aria-label="切换器材栏"
+                aria-pressed={!folded}
+              >
+                <PanelBottom />
+              </button>
+              <button
+                title="取景与顶视图"
+                onClick={() => rail(!right)}
+                aria-label="切换取景面板"
+                aria-pressed={right}
+              >
+                <PanelRight />
+              </button>
+            </div>
+          </header>
+          <WorkLayout
+            {...{ side, right, swapped, reference }}
+            compactPanel={host.work?.open ? panel : undefined}
+            clear={() => refer(undefined)}
+            inspector={
+              library ? (
+                <Poses
+                  close={() => {
+                    assets.dismiss()
+                    browse(false)
+                  }}
+                />
+              ) : (
+                <Inspector lock={lock} pin={pin} save={() => store(true)} />
+              )
+            }
+            stage={
+              <SetView
+                quick={!!quick}
+                canResetLens={!showing && (take.lens !== initial.take.lens || !!edit.offset || !!edit.turn)}
+                resetLens={() =>
+                  set({
+                    ...edit,
+                    take: {
+                      ...edit.take,
+                      lens: lensIn(
+                        initial.take.lens,
+                        subject(b, edit).invert().multiply(b.base.view.world(b.actor.id)),
+                      ),
+                    },
+                    optics: initial.optics,
+                  })
+                }
+              />
+            }
+            monitor={
+              monitor ? (
+                <Monitor hold={hold} doc={monitor} swap={() => swap(!swapped)} main />
+              ) : (
+                <div role="alert" className="ph-error">
+                  {working.error}
+                </div>
+              )
+            }
+            plan={<Plan />}
+          />
+          <Shelf
+            library={library}
+            current={shelf}
+            show={chooseShelf}
+            folded={folded}
+            fold={() => fold(!folded)}
+            quick={!!quick}
+            busy={busy}
+            blocked={blocked || !working.state}
+            dirty={dirty}
+            title={title}
+            name={name}
+            compare={check}
+            visit={(m) => guard(() => host.visit?.(m))}
+            favorite={!dirty && !blocked && host.favorite ? () => host.favorite!(shot) : undefined}
+            capture={(mode) => (quick ? apply(true) : void go(mode === 'alternate', mode === 'update'))}
+          />
+          {(error || notice) && (
+            <div
+              role="alert"
+              className="ph-error"
+              onClick={() => {
+                fail('')
+                say('')
+              }}
+            >
+              {error || notice}
+            </div>
+          )}
+          {leaving && (
+            <div className="ph-guard ph-dirty">
+              <div>
+                <h3>保留当前调整吗？</h3>
+                <p>
+                  {station.solo
+                    ? '请先结束单灯预览再保存。'
+                    : b.hasMarker
+                      ? '将调整保存到当前分镜，保留原分镜编号。'
+                      : '拍摄后可在两个工作区回看这镜。'}
+                </p>
+                <div className="ph-line">
+                  <button
+                    onClick={() => {
+                      mark(false)
+                      host.work?.reset()
+                      stay()
+                      leaving()
+                    }}
+                  >
+                    放弃调整
+                  </button>
+                  <span className="ph-fill" />
+                  <button onClick={stay}>继续编辑</button>
+                  <button
+                    className="pr-key"
+                    disabled={blocked || !working.state}
+                    title={station.solo ? '请先结束单灯预览' : undefined}
+                    onClick={() => {
+                      stay()
+                      void go(false, b.hasMarker, leaving)
+                    }}
+                  >
+                    {b.hasMarker ? '更新并继续' : '拍下并继续'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+          {quick && transfer && working.state && (
+            <Transfer
+              quick={quick}
+              b={b}
+              edit={edit}
+              state={working.state}
+              name={title}
+              close={() => apply(false)}
             />
-          }
-          monitor={
-            monitor ? (
-              <Monitor hold={hold} doc={monitor} swap={() => swap(!swapped)} main />
-            ) : (
-              <div role="alert" className="ph-error">
-                {working.error}
-              </div>
-            )
-          }
-          plan={<Plan />}
-        />
-        <Shelf
-          library={library}
-          current={shelf}
-          show={chooseShelf}
-          folded={folded}
-          fold={() => fold(!folded)}
-          quick={!!quick}
-          busy={busy}
-          blocked={blocked || !working.state}
-          dirty={dirty}
-          title={title}
-          name={name}
-          compare={check}
-          visit={(m) => guard(() => host.visit?.(m))}
-          favorite={!dirty && !blocked && host.favorite ? () => host.favorite!(shot) : undefined}
-          capture={(mode) => (quick ? apply(true) : void go(mode === 'alternate', mode === 'update'))}
-        />
-        {(error || notice) && (
-          <div
-            role="alert"
-            className="ph-error"
-            onClick={() => {
-              fail('')
-              say('')
-            }}
-          >
-            {error || notice}
-          </div>
-        )}
-        {leaving && (
-          <div className="ph-guard ph-dirty">
-            <div>
-              <h3>保留当前调整吗？</h3>
-              <p>
-                {station.solo
-                  ? '请先结束单灯预览再保存。'
-                  : b.hasMarker
-                    ? '将调整保存到当前分镜，保留原分镜编号。'
-                    : '拍摄后可在两个工作区回看这镜。'}
-              </p>
-              <div className="ph-line">
-                <button
-                  onClick={() => {
-                    mark(false)
-                    stay()
-                    leaving()
-                  }}
-                >
-                  放弃调整
-                </button>
-                <span className="ph-fill" />
-                <button onClick={stay}>继续编辑</button>
-                <button
-                  className="pr-key"
-                  disabled={blocked || !working.state}
-                  title={station.solo ? '请先结束单灯预览' : undefined}
-                  onClick={() => {
-                    stay()
-                    void go(false, b.hasMarker, leaving)
-                  }}
-                >
-                  {b.hasMarker ? '更新并继续' : '拍下并继续'}
-                </button>
+          )}
+          {saving && (
+            <Save
+              input={{ draft: { rig: view.rig, take: view.take, asPose: true }, name: title || shot.name }}
+              close={() => store(false)}
+              onDone={(msg) => {
+                store(false)
+                say(msg)
+              }}
+            />
+          )}
+          {host.work?.comparison && (
+            <AssistantComparison before={host.work.comparison} current={baseline.doc} />
+          )}
+          {compare && !host.work?.comparison && (
+            <div className="ph-guard">
+              <div className="ph-compare">
+                <div className="ph-line">
+                  <select aria-label="对比来源" value={compare} onChange={(e) => check(e.target.value)}>
+                    {doc.scene.timeline.markers.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="ph-fill" />
+                  当前取景<button onClick={() => check('')}>关闭对比</button>
+                </div>
+                <section>
+                  <Preview doc={doc} id={compare} lit />
+                  {working.doc && <Monitor doc={working.doc} swap={() => check('')} />}
+                </section>
               </div>
             </div>
-          </div>
-        )}
-        {quick && transfer && working.state && (
-          <Transfer
-            quick={quick}
-            b={b}
-            edit={edit}
-            state={working.state}
-            name={title}
-            close={() => apply(false)}
-          />
-        )}
-        {saving && (
-          <Save
-            input={{ draft: { rig: view.rig, take: view.take, asPose: true }, name: title || shot.name }}
-            close={() => store(false)}
-            onDone={(msg) => {
-              store(false)
-              say(msg)
-            }}
-          />
-        )}
-        {compare && (
-          <div className="ph-guard">
-            <div className="ph-compare">
-              <div className="ph-line">
-                <select aria-label="对比来源" value={compare} onChange={(e) => check(e.target.value)}>
-                  {doc.scene.timeline.markers.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
-                <span className="ph-fill" />
-                当前取景<button onClick={() => check('')}>关闭对比</button>
-              </div>
-              <section>
-                <Preview doc={doc} id={compare} lit />
-                {working.doc && <Monitor doc={working.doc} swap={() => check('')} />}
-              </section>
-            </div>
-          </div>
-        )}
-      </StudioContext.Provider>
-    </AuditionContext.Provider>
+          )}
+        </StudioContext.Provider>
+      </AuditionContext.Provider>
+    </ServiceContext.Provider>
   )
 }

@@ -163,6 +163,27 @@ func TestRunChanges(t *testing.T) {
 		if _, ok := byID(readScene(t, f.a, me.doc))[a]; ok {
 			t.Fatal("undo kept the added object")
 		}
+		again := runChanges(t, f.a, me.doc, run)
+		if len(again.Entries) != 1 || !again.Entries[0].Restored || again.Entries[0].Name != "柱 A" || again.Entries[0].Restore != nil || len(again.UndoAll) > 0 {
+			t.Fatalf("restored addition: %+v", again)
+		}
+	})
+	t.Run("reopened after restore and new human edit", func(t *testing.T) {
+		me, agent := newScene(t)
+		me.add(box(a, nil, 10))
+		agent.move(a, 3)
+		change := runChanges(t, f.a, me.doc, run)
+		if err := me.apply(change.UndoAll[0]); err != nil {
+			t.Fatal(err)
+		}
+		e := runChanges(t, f.a, me.doc, run).Entries[0]
+		if !e.Restored || e.Restore != nil || e.Blocked == nil {
+			t.Fatalf("expected restored %+v", e)
+		}
+		me.move(a, 4)
+		if next := runChanges(t, f.a, me.doc, run).Entries[0]; next.Restored || next.Restore != nil {
+			t.Fatalf("manual edit hidden by restore %+v", next)
+		}
 	})
 
 	t.Run("removed", func(t *testing.T) {

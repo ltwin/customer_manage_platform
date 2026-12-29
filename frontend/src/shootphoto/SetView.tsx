@@ -45,6 +45,7 @@ import { actorType, type Draft } from './scene.ts'
 import { useStudio, canMove } from './session.ts'
 import { useAssets } from './audition.ts'
 import { lensIn, position, relocate, facing } from './spatial.ts'
+import { onImageShown } from '../creative-scene/materials/images.ts'
 import { loadSet, StudioScene } from './StudioScene.ts'
 
 type Drag = {
@@ -205,7 +206,7 @@ export function SetView({
     }
   }, [])
   useLayoutEffect(() => {
-    const d = new StudioScene(surface.current!, b.doc.models)
+    const d = new StudioScene(surface.current!, b.models)
     device.current = d
     const proof = s.proof
     return () => {
@@ -227,7 +228,7 @@ export function SetView({
     const d = device.current
     if (!d || w < 2 || h < 2) return
     try {
-      const [gpu] = await Promise.all([prepareStudio(), loadSet(scene, b.doc.models)])
+      const [gpu] = await Promise.all([prepareStudio(), loadSet(scene, b.models)])
       if (!active() || device.current !== d) return
       const dpr = window.devicePixelRatio || 1
       d.draw(
@@ -282,6 +283,19 @@ export function SetView({
       cancelAnimationFrame(job)
     }
   }, [w, h, scene, free, shooting, grid, equipment, ink, s.solo, current?.id, attempt, keys])
+  useEffect(() => {
+    let active = true,
+      frame = 0
+    const off = onImageShown(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => void draw(() => active))
+    })
+    return () => {
+      active = false
+      off()
+      cancelAnimationFrame(frame)
+    }
+  }, [])
   const cursor = (e: { clientX: number; clientY: number }) => {
     const rect = surface.current!.getBoundingClientRect()
     return new Vector2(e.clientX - rect.left, e.clientY - rect.top)
@@ -382,7 +396,7 @@ export function SetView({
     }
   }
   const recipientAt = (e: DragEvent) => {
-    if (!assets.forActor()) return
+    if (!assets.forActor() && !assets.forObject()) return
     const tag = (e.target as Element).closest('[data-id]')?.getAttribute('data-id')
     if (tag) return tag
     const p = cursor(e)
@@ -397,7 +411,12 @@ export function SetView({
     e.preventDefault()
     clearDrop()
     const at = floorPoint(cursor(e), c, w, h, 0)
+    const p = cursor(e)
+    const hit = assets.forModel()
+      ? device.current?.pick(c, new Vector2((2 * p.x) / w - 1, 1 - (2 * p.y) / h))
+      : undefined
     assets.drop(e, {
+      hit: hit?.normal ? { point: hit.point.toArray(), normal: hit.normal.toArray() } : undefined,
       actor: recipientAt(e),
       point: at && at.distanceTo(position(root)) <= 50 ? at : undefined,
     })
@@ -474,7 +493,18 @@ export function SetView({
             const actor = hit ? people.find((o) => o.id === hit) : people.length === 1 ? people[0] : undefined
             aimDrop(assets.forActor() ? (actor?.id ?? '') : '')
             const name = actor?.name
-            hover(assets.forActor() ? (name ? '套用到 ' + name : '拖到目标人物') : '')
+            const object = assets.forObject() && scene.objects.find((o) => o.id === hit)
+            hover(
+              assets.forActor()
+                ? name
+                  ? '套用到 ' + name
+                  : '拖到目标人物'
+                : assets.forObject()
+                  ? object
+                    ? '应用材质 · ' + object.name
+                    : '拖到目标物件'
+                  : '',
+            )
           }
         }}
         onDragLeave={(e) => {

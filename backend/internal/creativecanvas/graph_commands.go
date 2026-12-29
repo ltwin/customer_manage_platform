@@ -606,6 +606,8 @@ func kindMismatch(n Node, kind string) error {
 		return creativeops.Explain(creativeops.ErrValidation, "HDRI 只能用于 3D 场景的环境天空")
 	case creativecontent.PoseKind:
 		return creativeops.Explain(creativeops.ErrValidation, "姿态只能用到 3D 场景里的带骨骼角色上")
+	case creativecontent.AssemblyKind:
+		return creativeops.Explain(creativeops.ErrValidation, "组合资产只能放进 3D 场景，请用 edit_scene 的 place_assembly 放入")
 	case "model":
 		return creativeops.Explain(creativeops.ErrValidation, "模型只能放进 3D 场景，请用 edit_scene 的 add_objects 放入")
 	case "material":
@@ -842,7 +844,7 @@ func (e *editGraph) setInputs(a Action) error {
 			if err != nil {
 				return err
 			}
-			if revision.Kind == creativecontent.HDRIKind || revision.Kind == creativecontent.PoseKind || revision.Kind == "model" || revision.Kind == "material" {
+			if revision.Kind == creativecontent.HDRIKind || revision.Kind == creativecontent.PoseKind || revision.Kind == creativecontent.AssemblyKind || revision.Kind == "model" || revision.Kind == "material" {
 				return kindMismatch(n, revision.Kind)
 			}
 			if !acceptsCharacterReference(revision.Kind == creativecontent.CharacterKind, n.TypeKey) {

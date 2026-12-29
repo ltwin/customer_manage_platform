@@ -20,6 +20,8 @@ export const sceneWriteTools: ReadonlySet<string> = new Set([
   'write_model',
   'pose_character',
   'compose_shots',
+  'set_grip',
+  'adjust_studio',
 ])
 
 const details = new Map<string, Promise<Detail>>()
@@ -288,6 +290,15 @@ export function extractRunEvidence(
     let addedObject = 0
     const addedShots = list(result.added_shots)
     const addedObjects = list(result.added_object_ids)
+    if (tool === 'adjust_studio' || tool === 'set_grip') {
+      const id = typeof result.object_id === 'string' ? result.object_id : args.object_id
+      const paths = ids(result.paths)
+      if (typeof id !== 'string') incomplete = true
+      else if (topFrameRef && (result.scope === 'frame' || tool === 'set_grip')) {
+        add(id, { scope: 'frame', frameRef: topFrameRef, paths, touchedData: true })
+      } else add(id, { scope: 'global', paths, touchedData: true })
+      continue
+    }
     const operations = list(args.operations)
     if (!operations.length) incomplete = true
     for (const item of operations) {

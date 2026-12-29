@@ -46,6 +46,9 @@ type Payload struct {
 	Pose      *PosePayload      `json:"pose,omitempty"`
 	// HDRI is an account HDRI's measured facts (HDRIKind).
 	HDRI *HDRIPayload `json:"hdri,omitempty"`
+	// Assembly is a normalized 3D scene subtree snapshot saved into the
+	// library (data: 组合资产); creativescene validates it before the one write.
+	Assembly json.RawMessage `json:"assembly,omitempty"`
 }
 
 // maxScenePayload matches the document snapshot limit; a model payload (code up
@@ -81,7 +84,7 @@ func IsMediaKind(kind string) bool { return kind == "image" || kind == "video" |
 
 // hasObjects reports which stored revisions load verified blob bindings.
 func hasObjects(kind string) bool {
-	return IsMediaKind(kind) || kind == "model" || kind == "material" || kind == PoseKind || kind == HDRIKind
+	return IsMediaKind(kind) || kind == "model" || kind == "material" || kind == PoseKind || kind == AssemblyKind || kind == HDRIKind
 }
 
 // mediaPublishable is the allowlist for the generic verified-media publisher.
@@ -136,7 +139,7 @@ type Revision struct {
 // (WriteModelAndRetain, complete form); materials by saving a slot into the
 // library (WriteMaterialAndRetain); character cards and poses by their dedicated writers;
 // HDRIs by the media worker (WriteMediaAndRetain).
-var restrictedKinds = map[string]bool{"layered_image": true, "scene": true, "model": true, "material": true, "character": true, PoseKind: true, HDRIKind: true}
+var restrictedKinds = map[string]bool{"layered_image": true, "scene": true, "model": true, "material": true, "character": true, PoseKind: true, AssemblyKind: true, HDRIKind: true}
 
 // Validate checks content submitted directly; restricted kinds are refused.
 func Validate(d Draft) error {
@@ -149,7 +152,7 @@ func Validate(d Draft) error {
 func validate(d Draft) error {
 	if d.Kind != "layered_image" && len(d.Payload.LayeredImage) != 0 || d.Kind != "scene" && len(d.Payload.Scene) != 0 || d.Kind != "model" && len(d.Payload.Model) != 0 ||
 		d.Kind != "material" && len(d.Payload.Material) != 0 || d.Kind != "character" && d.Payload.Character != nil ||
-		d.Kind != PoseKind && d.Payload.Pose != nil || d.Kind != HDRIKind && d.Payload.HDRI != nil {
+		d.Kind != PoseKind && d.Payload.Pose != nil || d.Kind != AssemblyKind && len(d.Payload.Assembly) != 0 || d.Kind != HDRIKind && d.Payload.HDRI != nil {
 		return creativeops.ErrValidation
 	}
 	switch d.Kind {
@@ -203,6 +206,11 @@ func validate(d Draft) error {
 	case HDRIKind:
 		p := d.Payload
 		if p.Body != nil || p.URL != nil || p.Title != nil || p.Description != nil || p.Caption != nil || p.HDRI == nil || !p.HDRI.valid() {
+			return creativeops.ErrValidation
+		}
+	case AssemblyKind:
+		p := d.Payload
+		if p.Body != nil || p.URL != nil || p.Title != nil || p.Description != nil || p.Caption != nil || len(p.Assembly) > MaxAssemblyPayloadBytes || !isJSONObject(p.Assembly) {
 			return creativeops.ErrValidation
 		}
 	default:
@@ -684,6 +692,12 @@ func Read(ctx context.Context, scope store.AccountScope, id string) (Revision, e
 // is left out entirely; the content revision read is the only way to get it.
 func Preview(r Revision) Revision {
 	r = WithoutModelCode(r)
+	if r.Kind == AssemblyKind && len(r.Payload.Assembly) > 0 {
+		if stripped, ok := previewAssemblyPayload(r.Payload.Assembly); ok {
+			r.Payload.Assembly = stripped
+			r.Truncated = true
+		}
+	}
 	if r.Payload.Body != nil {
 		runes := []rune(*r.Payload.Body)
 		if len(runes) > 2000 {

@@ -5,7 +5,7 @@ import * as api from './api.ts'
 import CanvasContextMenu, { type CanvasMenuItem } from './CanvasContextMenu.tsx'
 import { kindLabel, type Catalog } from './libraryState.ts'
 import { imageReference, startImageDrag } from './imageTransfer.ts'
-import { isCanvasAsset } from './assetPlacement.ts'
+import { hasAssemblyAsset, hasPoseAsset, isCanvasAsset } from './assetPlacement.ts'
 import AssetViewer from '../viewer/AssetViewer.tsx'
 import AssetBrowser from '../assets/AssetBrowser.tsx'
 import LibraryTree from '../assets/LibraryTree.tsx'
@@ -275,7 +275,7 @@ export default function LibraryDrawer({
   }
   const placeable = canPlace && effective.view !== 'trash' && !task
   function place(assets: api.Asset[]) {
-    const ok = usable(assets).filter((asset) => isCanvasAsset(asset) || asset.kind === 'pose')
+    const ok = usable(assets).filter((asset) => isCanvasAsset(asset) || asset.kind === 'pose' || asset.kind === 'assembly')
     if (!ok.length) return
     onPlace(ok)
     clear()
@@ -564,7 +564,7 @@ export default function LibraryDrawer({
               >
                 整理…
               </button>
-              {placeable && selected.some(isCanvasAsset) && (
+              {placeable && selected.some(isCanvasAsset) && !hasPoseAsset(selected) && !hasAssemblyAsset(selected) && (
                 <button
                   type="button"
                   className="btn btn-primary"

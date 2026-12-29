@@ -56,26 +56,28 @@ type AssetReference struct {
 	ContentRevisionID string               `json:"content_revision_id"`
 }
 type Asset struct {
-	LayeredImage      *LayeredSummary            `json:"layered_image,omitempty"`
-	Palette           []PaletteColor             `json:"palette"`
-	Favorite          bool                       `json:"is_favorite"`
-	CreatedAt         time.Time                  `json:"created_at"`
-	DeletedAt         *time.Time                 `json:"deleted_at"`
-	PurgeAfter        *time.Time                 `json:"purge_after"`
-	GroupIDs          []string                   `json:"group_ids"`
-	TagIDs            []string                   `json:"tag_ids"`
-	ID                string                     `json:"id"`
-	Title             string                     `json:"title"`
-	Description       string                     `json:"description"`
-	Kind              string                     `json:"kind"`
-	Revision          creativeops.Revision       `json:"revision"`
-	ContentID         string                     `json:"content_id"`
-	ContentRevisionID string                     `json:"content_revision_id"`
-	Content           *creativecontent.Revision  `json:"content,omitempty"`
-	Character         *CharacterBrief            `json:"character,omitempty"`
-	Pose              *creativecontent.PoseBrief `json:"pose,omitempty"`
-	Unavailable       bool                       `json:"unavailable"`
-	Rating            *float64                   `json:"rating"`
+	LayeredImage      *LayeredSummary                          `json:"layered_image,omitempty"`
+	Palette           []PaletteColor                           `json:"palette"`
+	Favorite          bool                                     `json:"is_favorite"`
+	CreatedAt         time.Time                                `json:"created_at"`
+	DeletedAt         *time.Time                               `json:"deleted_at"`
+	PurgeAfter        *time.Time                               `json:"purge_after"`
+	GroupIDs          []string                                 `json:"group_ids"`
+	TagIDs            []string                                 `json:"tag_ids"`
+	ID                string                                   `json:"id"`
+	Title             string                                   `json:"title"`
+	Description       string                                   `json:"description"`
+	Kind              string                                   `json:"kind"`
+	Revision          creativeops.Revision                     `json:"revision"`
+	ContentID         string                                   `json:"content_id"`
+	ContentRevisionID string                                   `json:"content_revision_id"`
+	Content           *creativecontent.Revision                `json:"content,omitempty"`
+	Character         *CharacterBrief                          `json:"character,omitempty"`
+	Pose              *creativecontent.PoseBrief               `json:"pose,omitempty"`
+	Unavailable       bool                                     `json:"unavailable"`
+	Rating            *float64                                 `json:"rating"`
+	Assembly          *creativecontent.AssemblyBrief           `json:"assembly,omitempty"`
+	AssemblyModels    *map[string]creativecontent.ModelSummary `json:"assembly_models,omitempty"`
 }
 
 func CreateAsset(ctx context.Context, scope store.AccountScope, command creativeops.Command) (creativeops.Receipt, error) {
@@ -326,6 +328,19 @@ func FindMaterialAssetsInTx(ctx context.Context, tx store.TxAccountScope, slot j
 	return hits, err
 }
 
+// FindAssemblyAssetsInTx returns the content revisions of live assembly assets
+// with the exact normalized content_hash, sorted. Follows the holder-first
+// query shape: read live assembly assets first, then filter their revisions by PK.
+func FindAssemblyAssetsInTx(ctx context.Context, tx store.TxAccountScope, contentHash string) ([]string, error) {
+	revisions, err := queryStrings(ctx, tx, "creative_assets", "content_revision_id", "kind=$2 AND deleted_at IS NULL", creativecontent.AssemblyKind)
+	if err != nil || len(revisions) == 0 {
+		return nil, err
+	}
+	hits, err := queryStrings(ctx, tx, "creative_content_revisions", "id", "id=ANY($2) AND payload->'assembly'->>'content_hash'=$3", revisions, contentHash)
+	slices.Sort(hits)
+	return hits, err
+}
+
 // queryStrings reads one text column of the matching rows.
 func queryStrings(ctx context.Context, tx store.TxAccountScope, table, column, cond string, args ...any) ([]string, error) {
 	rows, err := tx.Query(ctx, table, column, cond, args...)
@@ -411,6 +426,16 @@ func GetAsset(ctx context.Context, scope store.AccountScope, id string) (Asset, 
 		a.Character = characterBrief(r.Payload.Character)
 		if brief, ok := creativecontent.PoseBriefOf(r.Payload); ok {
 			a.Pose = &brief
+		}
+		if brief, ok := creativecontent.AssemblyBriefOf(r.Payload); ok {
+			a.Assembly = &brief
+		}
+		if a.Kind == creativecontent.AssemblyKind {
+			summaries, err := creativecontent.ReadModelSummaries(ctx, tx, creativecontent.AssemblyModelRevisionIDs(r.Payload))
+			if err != nil {
+				return err
+			}
+			a.AssemblyModels = &summaries
 		}
 		items := []Asset{a}
 		if err = attachLayered(ctx, tx, items); err != nil {

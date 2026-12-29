@@ -6,7 +6,14 @@ import { sameRenderCapability, type RenderCapability } from './render/capability
 // canvas page.
 
 // names holds the selected objects that have one, for the panel to show.
-export type SceneContext = { documentID: string; selected: string[]; names?: Record<string, string>; renderCapability?: RenderCapability }
+export type StudioContext = import('../api/schema').components['schemas']['CreativeStudioContext']
+export type SceneContext = {
+  studio?: StudioContext
+  documentID: string
+  selected: string[]
+  names?: Record<string, string>
+  renderCapability?: RenderCapability
+}
 
 export const sceneContext = createStore<SceneContext | null>(() => null)
 
@@ -28,6 +35,7 @@ export function selectedNames(context: SceneContext): string[] {
 
 function same(a: SceneContext | null, b: SceneContext): boolean {
   if (!a || a.documentID !== b.documentID || a.selected.length !== b.selected.length) return false
+  if (a.studio !== b.studio && JSON.stringify(a.studio) !== JSON.stringify(b.studio)) return false
   if (!sameRenderCapability(a.renderCapability, b.renderCapability)) return false
   const names = selectedNames(b)
   return selectedNames(a).every((name, i) => a.selected[i] === b.selected[i] && name === names[i])

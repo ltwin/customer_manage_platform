@@ -479,7 +479,7 @@ export function Keyed({ path, children, label, disabled }: { path: string; child
  * Field commits carry a merge key, so typing in one field is one undo step
  * even when its commits wait to be sent together.
  */
-export function Properties({ object, count, readOnly, model, modelFailed = false, onUpdate, objects = [], physical = false, focusDistance, picking = false, onPickFocus, save, keys, children, relations, section = 'all' }: {
+export function Properties({ object, count, readOnly, model, modelFailed = false, onUpdate, objects = [], physical = false, focusDistance, picking = false, onPickFocus, save, saveAssembly, keys, children, relations, section = 'all' }: {
   object: SceneObject | null
   count: number
   readOnly: boolean
@@ -499,6 +499,8 @@ export function Properties({ object, count, readOnly, model, modelFailed = false
   onUpdate: (u: ObjectUpdate, label: string, merge?: string) => void
   /** 「存入资产库」 for a model instance, with why it cannot be saved now; absent without a library. */
   save?: { blocked: string | null; run: () => void }
+  /** 「存为组合资产」 for a group or multi-selection, with why it cannot be saved now; absent without a library. */
+  saveAssembly?: { blocked: string | null; run: () => void }
   /** With a timeline: the fields' key colours and menu. */
   keys?: FieldKeys
   section?: 'all' | 'object' | 'data' | 'transform'
@@ -506,8 +508,36 @@ export function Properties({ object, count, readOnly, model, modelFailed = false
   /** Type-specific controls below the common ones, such as a model's parameters. */
   children?: ReactNode
 }) {
-  if (!object) return <div className="cc-scene-props is-empty">{count > 1 ? `已选中 ${count} 个物件` : '选中物件后在这里调整'}</div>
-  if (section === 'data' && object.kind === 'group') return <div className="cc-scene-props is-empty">空组不包含物件数据</div>
+  if (!object) {
+    return (
+      <div className="cc-scene-props is-empty">
+        <span>{count > 1 ? `已选中 ${count} 个物件` : '选中物件后在这里调整'}</span>
+        {section !== 'transform' && count > 1 && saveAssembly && (
+          <div className="cc-scene-model-save">
+            <button type="button" className="btn" disabled={!!saveAssembly.blocked} onClick={saveAssembly.run}>
+              存为组合资产…
+            </button>
+            {saveAssembly.blocked && <span>{saveAssembly.blocked}</span>}
+          </div>
+        )}
+      </div>
+    )
+  }
+  if (section === 'data' && object.kind === 'group') {
+    return (
+      <div className="cc-scene-props is-empty">
+        <span>空组不包含物件数据</span>
+        {saveAssembly && (
+          <div className="cc-scene-model-save">
+            <button type="button" className="btn" disabled={!!saveAssembly.blocked} onClick={saveAssembly.run}>
+              存为组合资产…
+            </button>
+            {saveAssembly.blocked && <span>{saveAssembly.blocked}</span>}
+          </div>
+        )}
+      </div>
+    )
+  }
   const parent = objects.find((o) => o.id === object.parent_id)
   // Shown and typed in Blender's axes (Z up); stored in the document's.
   const t = transformToView(object.transform)
@@ -573,6 +603,14 @@ export function Properties({ object, count, readOnly, model, modelFailed = false
               <span>父级</span>
               <output className="cc-scene-output-val" aria-label="父级">{parent ? parent.name || parent.id : '无（场景根层级）'}</output>
             </div>}
+            {section !== 'transform' && saveAssembly && (count > 1 || object.kind === 'group' || objects.some((o) => o.parent_id === object.id)) && (
+              <div className="cc-scene-model-save">
+                <button type="button" className="btn" disabled={!!saveAssembly.blocked} onClick={saveAssembly.run}>
+                  存为组合资产…
+                </button>
+                {saveAssembly.blocked && <span>{saveAssembly.blocked}</span>}
+              </div>
+            )}
           </>
         )}
         {section !== 'object' && section !== 'transform' && (

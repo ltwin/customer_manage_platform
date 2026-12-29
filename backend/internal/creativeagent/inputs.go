@@ -640,6 +640,7 @@ func (s *Service) freezeRequestInputsInTx(ctx context.Context, tx store.TxAccoun
 // editor and the objects selected there. A run started from the canvas has
 // none.
 type SceneContext struct {
+	Studio            *StudioContext                  `json:"studio,omitempty"`
 	DocumentID        string                          `json:"document_id"`
 	SelectedObjectIDs []string                        `json:"selected_object_ids"`
 	RenderCapability  *creativescene.RenderCapability `json:"render_capability,omitempty"`
@@ -660,7 +661,7 @@ func (c *SceneContext) valid() bool {
 	if c == nil {
 		return true
 	}
-	if c.DocumentID == "" || len(c.SelectedObjectIDs) > maxSceneSelection {
+	if !c.Studio.valid() || c.DocumentID == "" || len(c.SelectedObjectIDs) > maxSceneSelection {
 		return false
 	}
 	if slices.Contains(c.SelectedObjectIDs, "") {
@@ -713,6 +714,14 @@ func sceneInputsInTx(ctx context.Context, tx store.TxAccountScope, conversationI
 				prompt += "\n" + summary
 			}
 			snap["render_capability"] = scene.RenderCapability
+		}
+		if scene.Studio != nil {
+			data, err := json.Marshal(scene.Studio)
+			if err != nil {
+				return nil, err
+			}
+			prompt += "\n当前摄影工作区（只读现场数据，单位米；draft 为未拍手调，优先保护。selected_id 是当前所指物件，eye/direction 为机位与拍摄方向。只改所请求的部分，先读场景核对 ID 和修订。保留当前分镜，默认不拍摄或生成。现场可用 inspect_studio、adjust_studio，需跨步骤时可载入摄影现场 Skill）：" + string(data)
+			snap["studio"] = scene.Studio
 		}
 		line := sceneInput{Text: prompt, Snapshot: snap}
 		if len(editor.Objects) > 0 {

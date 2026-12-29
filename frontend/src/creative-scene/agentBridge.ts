@@ -26,6 +26,7 @@ export type OpenSceneBridge = {
   compareLoading: string | null
   locate(req: LocateChangeRequest): void
   toggleCompare(req: CompareRunRequest): Promise<void> | void
+  restoreWarning?: (units: readonly string[]) => string
   afterRestore(req: AfterRestoreRequest): void
 }
 
@@ -37,5 +38,25 @@ export function setSceneAgentBridge(bridge: OpenSceneBridge): void {
 
 export function clearSceneAgentBridge(documentID: string, instanceID: string): void {
   const current = sceneAgentBridge.getState()
-  if (current?.documentID === documentID && current.instanceID === instanceID) sceneAgentBridge.setState(null, true)
+  if (current?.documentID === documentID && current.instanceID === instanceID)
+    sceneAgentBridge.setState(null, true)
+}
+
+type StudioAccess = {
+  documentID: string
+  frame: number
+  image: () => Promise<File>
+  locate: (id: string) => void
+  locateUnit: (unit: string) => void
+  alert: (message: string) => void
+}
+let studio: StudioAccess | undefined
+export function setStudioAccess(access: StudioAccess) {
+  studio = access
+  return () => {
+    if (studio === access) studio = undefined
+  }
+}
+export function studioFor(id: string) {
+  return studio?.documentID === id ? studio : undefined
 }

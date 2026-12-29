@@ -1,7 +1,7 @@
 import { brushName, withBrushColor } from './brushHints.ts'
 import { TargetReply, type ReplyTarget } from './replyTarget.ts'
 import { useDocumentExtension } from './documentExtension.ts'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useStore } from 'zustand'
 import { noImage, type ConflictDraft } from './imageComposer.ts'
@@ -165,6 +165,7 @@ import {
   type MessagePart,
   type Outgoing,
 } from './agentOutgoing.ts'
+import { studioFor } from '../../creative-scene/agentBridge.ts'
 import { sceneContext } from '../../creative-scene/context.ts'
 import './generation.css'
 import './agent.css'
@@ -298,6 +299,16 @@ export default function AgentPanel({
   const [localOpen, setLocalOpen] = useState(defaultOpen)
   const isControlled = openProp !== undefined
   const isOpen = isControlled ? openProp : localOpen
+  // In the studio, folding the dock is a layout change. Preserve the native
+  // composer (including unresolved uploads) for this scene only.
+  const share = useDocumentExtension()?.shareWorkingFrame
+  const [kept, keep] = useState<string | null>(null)
+  useLayoutEffect(() => {
+    if (!share || !editingSceneID) keep(null)
+    else if (isOpen) keep(editingSceneID)
+    else keep((id) => id === editingSceneID ? id : null)
+  }, [share, editingSceneID, isOpen])
+  const folded = !!share && !!editingSceneID && kept === editingSceneID && !isOpen
   const setOpen = useCallback((next: boolean) => {
     if (!isControlled) setLocalOpen(next)
     onOpenChange?.(next)
@@ -344,7 +355,7 @@ export default function AgentPanel({
       >
         <MessageCircle size={18} /> 创作助手
       </button>
-      {isOpen && (
+      {(isOpen || folded) && (
         <AgentConversation
           key={`${account}:${canvasID}`}
           account={account}
@@ -360,7 +371,7 @@ export default function AgentPanel({
           onConsumeQuickIntent={onConsumeQuickIntent}
           onEditCharacter={onEditCharacter}
           onPlaceCharacter={onPlaceCharacter}
-          parked={!!parked}
+          parked={!!parked || folded}
           onParkedBlur={onParkedBlur}
           onClose={() => setOpen(false)}
         />
@@ -597,6 +608,7 @@ function AgentConversation({
   const ring = ringView(usage, chosenModel, compactPercent)
   const command = waiting ? null : parseCommand(draft)
   const scene = useStore(sceneContext, (value) => value?.documentID === editingSceneID ? value : null)
+  const [capturing, setCapturing] = useState(false)
   const composer = imageRunControl?.composer ?? noImage
   const imageLabel = useStore(composer, s => s.editor?.label)
   // Edits can publish snapshots every frame. Subscribe only to selection
@@ -858,6 +870,7 @@ function AgentConversation({
   // 点发送时先把待选引用转正，等这一轮渲染出新正文后再发，
   // 引用数量、图片能力这些检查都按转正后的正文算。
   function submit() {
+    if (capturing) return
     if (pendingKey && !waiting) {
       editor.current?.commitPending()
       setPendingKey(null)
@@ -1539,7 +1552,7 @@ function AgentConversation({
   }
 
   function sendDraft() {
-    if (imageWait.current) return
+    if (imageWait.current || capturing) return
     if ((conflict || needsResolution) && (!conflict || waiting || command || !imageRunControl || needsSelection)) {
       setError('请从对比窗口重新询问助手，或移除冲突引用后再发送')
       return
@@ -2487,10 +2500,13 @@ function AgentConversation({
   }
   // Skill 跟着这一条消息走：选好后标签留在输入框，发出即清空。
   function suggestHostSkill() {
-    if (!extension?.preferredSkill || skippedSkill.current || skill || waiting || active ||
-        editingSceneID || imageRunControl || archivedView || locked) return
+    const preferred = scene?.studio && extension?.shareWorkingFrame
+      ? 'photo-studio'
+      : editingSceneID ? undefined : extension?.preferredSkill
+    if (!preferred || skippedSkill.current || skill || waiting || active ||
+        imageRunControl || archivedView || locked) return
     const suggested = catalog?.skills.find(
-      (s) => s.origin === 'platform' && s.slug === extension.preferredSkill,
+      (s) => s.origin === 'platform' && s.slug === preferred,
     )
     if (suggested) setSkill(suggested.skill_version_id)
   }
@@ -2564,6 +2580,28 @@ function AgentConversation({
       if (keys.length) setInserting(keys)
     })
   }
+  const selectedStudioName = scene?.names?.[scene.studio?.selected_id ?? '']
+  async function attachStudioFrame() {
+    if (!scene?.studio || capturing || locked) return
+    const source = studioFor(scene.documentID)
+    if (!source) {
+      setError('现场正在准备，请稍后再试。')
+      return
+    }
+    setCapturing(true)
+    try {
+      const image = await source.image()
+      // Rendering may outlive the selected scene or conversation.
+      if (!mounted.current || queueKeyRef.current !== queueKey) return
+      if (sceneContext.getState()?.studio !== scene.studio) throw Error('取景已变化，请重新附图。')
+      addFiles([image])
+    } catch (e) {
+      if (mounted.current && queueKeyRef.current === queueKey)
+        setError(e instanceof Error ? e.message : '取景失败')
+    } finally {
+      if (mounted.current) setCapturing(false)
+    }
+  }
   function dropUpload(key: string) {
     setDraft((old) => old.replace(`@[${key}]`, ''))
     attachments.remove(key)
@@ -2583,7 +2621,7 @@ function AgentConversation({
   // 刚发出、运行还没建好：前端先当它在跑，不等请求返回。
   const starting = !!sending && !sending.run && !startStopped && !stoppable
   const sendable =
-    !locked &&
+    !locked && !capturing &&
     hasDraft &&
     !attachments.uploading && !attachments.failed &&
     !unsupportedImage &&
@@ -2735,26 +2773,35 @@ function AgentConversation({
               <span className="cc-agent-empty-mark" aria-hidden="true">
                 <Sparkles size={22} />
               </span>
-              <h3>让创作助手陪你把想法落到画布上</h3>
-              <p>助手会读画布，输入 @ 引用画布里的文本或图片</p>
-              {!waiting && extension?.Starters && canvas && !archivedView ? (
-                <extension.Starters canvas={canvas} />
-              ) : !waiting && (
-                <ul className="cc-agent-starters" aria-label="从这里开始">
-                  {starters.map((starter) => (
-                    <li key={starter.label}>
-                      <button
-                        type="button"
-                        disabled={locked}
-                        onClick={() => applyStarter(starter)}
-                      >
-                        <starter.icon size={16} />
-                        <span>{starter.label}</span>
-                        <ArrowRight size={15} className="cc-agent-starter-go" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+              {scene?.studio ? (
+                <>
+                  <h3>一起调整这一镜</h3>
+                  <p>选中人物、灯具或道具，直接描述想改的地方。<br />需要助手看画面时，可附上当前取景。</p>
+                </>
+              ) : (
+                <>
+                  <h3>让创作助手陪你把想法落到画布上</h3>
+                  <p>助手会读画布，输入 @ 引用画布里的文本或图片</p>
+                  {!waiting && extension?.Starters && canvas && !archivedView ? (
+                    <extension.Starters canvas={canvas} />
+                  ) : !waiting && (
+                    <ul className="cc-agent-starters" aria-label="从这里开始">
+                      {starters.map((starter) => (
+                        <li key={starter.label}>
+                          <button
+                            type="button"
+                            disabled={locked}
+                            onClick={() => applyStarter(starter)}
+                          >
+                            <starter.icon size={16} />
+                            <span>{starter.label}</span>
+                            <ArrowRight size={15} className="cc-agent-starter-go" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -2768,7 +2815,7 @@ function AgentConversation({
                 return (
                   <div className="cc-agent-exchange" key={message.id}>
                     <UserMessage parts={messageParts(message.body.blocks, titleOf)} />
-                    {runID && <RunTurn imageRunControl={imageRunControl} runID={runID} request={message.body.blocks} latest={replyRun===runID}/>}
+                    {runID && <RunTurn studio={!!scene?.studio} imageRunControl={imageRunControl} runID={runID} request={message.body.blocks} latest={replyRun === runID} />}
                     {runID && steering?.run === runID && (
                       <UserMessage parts={steering.parts} sending />
                     )}
@@ -2781,7 +2828,7 @@ function AgentConversation({
                       <span aria-hidden="true" />
                       {message.body.blocks.map((block) => block.text ?? '').join('')}
                     </p>
-                    {runID && <RunTurn imageRunControl={imageRunControl} runID={runID} />}
+                    {runID && <RunTurn studio={!!scene?.studio} imageRunControl={imageRunControl} runID={runID} />}
                   </div>
                 )
               // Runs from before blocks existed have only their messages.
@@ -2797,7 +2844,7 @@ function AgentConversation({
               <div className="cc-agent-exchange is-sending">
                 <UserMessage parts={sending.parts} sending />
                 {sending.run ? (
-                  <RunTurn imageRunControl={imageRunControl} runID={sending.run} />
+                  <RunTurn studio={!!scene?.studio} imageRunControl={imageRunControl} runID={sending.run} />
                 ) : startStopped ? (
                   <p className="cc-agent-note">已停止</p>
                 ) : (
@@ -2842,7 +2889,25 @@ function AgentConversation({
             submit()
           }}
         >
-          {extension?.Replies && !locked && !latest && !sending && !imageRunControl && (
+          {scene?.studio && !waiting && (
+            <div className="ph-context">
+              <strong title={selectedStudioName}>
+                {selectedStudioName || (scene.studio.marker_id ? '当前分镜' : '现场试拍')}
+              </strong>
+              <small>
+                {scene.studio.draft ? '手调中 · ' : ''}{+scene.studio.focal_mm.toFixed(1)} mm · {scene.studio.aspect}
+              </small>
+              <button
+                type="button"
+                disabled={locked || capturing || !chosenModel?.capability.image_input}
+                title={chosenModel?.capability.image_input ? '把当前取景附到草稿，预览中的候选不随消息发送' : '请选择支持看图的模型'}
+                onClick={attachStudioFrame}
+              >
+                {capturing ? '取景中…' : '附上取景'}
+              </button>
+            </div>
+          )}
+          {!scene?.studio && extension?.Replies && !locked && !latest && !sending && !imageRunControl && (
             <extension.Replies
               run={replyRun}
               conversation={conversation}
@@ -3016,7 +3081,7 @@ function AgentConversation({
                   ? '补充原任务所需的信息…'
                   : active
                     ? '写下一条，会在这一轮结束后发送…'
-                    : recoveryHint ?? '想讨论什么创作方向？输入 @ 引用画布素材…'
+                    : recoveryHint ?? (scene?.studio ? '描述想调整的动作、灯光或机位…' : '想讨论什么创作方向？输入 @ 引用画布素材…')
               }
               onChange={(text) => {
                 // Retain the local names for native undo. Only mentions

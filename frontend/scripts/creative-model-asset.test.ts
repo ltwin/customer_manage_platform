@@ -93,13 +93,15 @@ test('a material asset gives its slot and rows: preset, maps, mapping, alpha', (
   assert.deepEqual(materialRows({ ...slot, mapping: { kind: 'uv', repeat: [2, 3] } })[2], ['映射', '模型 UV · 重复 2 × 3'])
 })
 
-test('models never reach the canvas', async () => {
-  const { isCanvasAsset } = await import('../src/creative-canvas/editor/assetPlacement.ts')
+test('models and assemblies never reach the canvas', async () => {
+  const { isCanvasAsset, assemblyPlacementNotice } = await import('../src/creative-canvas/editor/assetPlacement.ts')
   const { validatePlacementAssets, PlacementError } = await import('../src/creative-canvas/assets/placement.ts')
   const asset = (kind: string) => ({ id: `ccas_${kind}`, kind, unavailable: false, deleted_at: null }) as never
   assert.equal(isCanvasAsset(asset('model')), false)
   assert.equal(isCanvasAsset(asset('material')), false)
+  assert.equal(isCanvasAsset(asset('assembly')), false)
   assert.equal(isCanvasAsset(asset('image')), true)
   assert.throws(() => validatePlacementAssets([asset('image'), asset('model')]), (e: unknown) => e instanceof PlacementError && e.message === '模型只能放进 3D 场景')
+  assert.throws(() => validatePlacementAssets([asset('image'), asset('assembly')]), (e: unknown) => e instanceof PlacementError && e.message === assemblyPlacementNotice)
   assert.doesNotThrow(() => validatePlacementAssets([asset('image'), asset('text')]))
 })

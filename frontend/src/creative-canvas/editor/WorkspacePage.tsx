@@ -35,7 +35,7 @@ import { errorMessage, isWithdrawn } from './queue.ts'
 import type { Draft } from './journal.ts'
 
 import * as api from './api.ts'
-import { acceptsCharacterReference, assetActions, hasPoseAsset, isCanvasAsset, layeredAssetSource, posePlacementNotice } from './assetPlacement.ts'
+import { acceptsCharacterReference, assetActions, assemblyPlacementNotice, hasAssemblyAsset, hasPoseAsset, isCanvasAsset, layeredAssetSource, posePlacementNotice } from './assetPlacement.ts'
 import CharacterDialog from '../assets/CharacterDialog.tsx'
 import { useCanvasSnapshot } from './useCanvasSnapshot.ts'
 import {
@@ -1554,6 +1554,10 @@ function Workspace({ account }: { account: string }) {
       setCopyNotice(posePlacementNotice)
       return Promise.resolve(false)
     }
+    if (hasAssemblyAsset(dropped)) {
+      setCopyNotice(assemblyPlacementNotice)
+      return Promise.resolve(false)
+    }
     const live = dropped.filter((a) => !a.unavailable)
     const usable = live.filter(isCanvasAsset)
     if (!usable.length) {
@@ -1595,6 +1599,7 @@ function Workspace({ account }: { account: string }) {
   // 空节点直接用这份素材，不另建节点；节点没有名称时沿用素材名。
   function fillNode(id: string, asset: api.Asset) {
     if (asset.kind === 'pose') return setCopyNotice(posePlacementNotice)
+    if (asset.kind === 'assembly') return setCopyNotice(assemblyPlacementNotice)
     const n = view?.nodes.find((v) => v.id === id)
     if (
       !n ||
@@ -1759,6 +1764,7 @@ function Workspace({ account }: { account: string }) {
     const target = view?.nodes.find((n) => n.id === targetID)
     if (!view || !target || !queue || !editable) return
     if (hasPoseAsset(list)) return setCopyNotice(posePlacementNotice)
+    if (hasAssemblyAsset(list)) return setCopyNotice(assemblyPlacementNotice)
     const picked = list.filter(isCanvasAsset).filter(
       (asset) => asset.kind !== 'character' || acceptsCharacterReference(target.metadata.type_key),
     )
@@ -3485,7 +3491,13 @@ function Workspace({ account }: { account: string }) {
       )}
       {savingModel && (
         <SaveModelDialog
-          key={savingModel.kind === 'material' ? `${savingModel.target.objectID}:${savingModel.target.slotID}` : savingModel.target.objectID}
+          key={
+            savingModel.kind === 'assembly'
+              ? `assembly:${savingModel.target.objectIDs.join(',')}`
+              : savingModel.kind === 'material'
+                ? `${savingModel.target.objectID}:${savingModel.target.slotID}`
+                : savingModel.target.objectID
+          }
           request={savingModel}
           groupField={<GroupField groups={catalog.groups} />}
           groupName={(id) =>

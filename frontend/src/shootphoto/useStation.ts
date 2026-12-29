@@ -1,3 +1,5 @@
+import { groupAt, isGroup } from './sites.ts'
+import { sharedStudio } from '../shootbinding/version.ts'
 import { performer } from './actor.ts'
 import { registerRig } from '../shootbinding/native.ts'
 import { atFrame } from '../creative-scene/rig/relations.ts'
@@ -46,7 +48,7 @@ export function useStation({
   const [picked, pick] = useState(() => memory.picked ?? '')
   const [character, focusOn] = useState(b.actor.id)
   const [tab, setTab] = useState<Section>(() =>
-    memory.tab && memory.tab !== 'prop'
+    memory.tab && (memory.tab !== 'prop' || !!memory.picked)
       ? memory.tab
       : quick || b.ready.length > 1 || !firstLight
         ? 'pose'
@@ -83,7 +85,7 @@ export function useStation({
       live = false
     }
   }, [subject, rig, message])
-  const obj = scene.objects.find((o) => o.id === picked && shown(o.id))
+  const obj = scene.objects.find((o) => o.id === picked && (shown(o.id) || isGroup(o)))
   const cam = scene.objects.find((o) => o.id === b.shot.camera_object_id)
   const current =
     tab === 'camera'
@@ -123,8 +125,8 @@ export function useStation({
         pick(id)
         open('prop')
       }
-    } else if (isItem(o) || actorType(o)) {
-      pick(id)
+    } else if (isItem(o) || actorType(o) || isGroup(o)) {
+      pick(sharedStudio && !quick ? (groupAt(scene.objects, id)?.id ?? id) : id)
       open('prop')
     }
   }

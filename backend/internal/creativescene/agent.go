@@ -1135,6 +1135,9 @@ type EditInput struct {
 	ReadableImage func(ctx context.Context, tx store.TxAccountScope, id string) (bool, error)
 	// A new personal panorama requires direct access, never borrowed texture rights.
 	ReadableHDRI func(ctx context.Context, tx store.TxAccountScope, id string) (bool, error)
+	// ReadableAssembly authorizes and reads an assembly revision inside the
+	// write transaction for place_assembly.
+	ReadableAssembly func(ctx context.Context, tx store.TxAccountScope, id string) (AssemblyRead, error)
 }
 
 // EditResult is a written edit. WrittenRevision only reports what was
@@ -1151,8 +1154,10 @@ type EditResult struct {
 	// parameter cleared (data: 场景内置基础体「topology」).
 	FacesCleared []string `json:"faces_cleared,omitempty"`
 	// AddedShots are the ids of the shots add_shot made, in order.
-	AddedShots     []string `json:"added_shots,omitempty"`
-	AddedObjectIDs []string `json:"added_object_ids,omitempty"`
+	AddedShots          []string `json:"added_shots,omitempty"`
+	RootObjectID        string   `json:"root_object_id,omitempty"`
+	AddedObjectIDs      []string `json:"added_object_ids,omitempty"`
+	AddedObjectsOmitted int      `json:"added_objects_omitted,omitempty"`
 	// PosesCleared are the pose keys and bone channels a model change took off
 	// because the new model cannot hold them (the receipt's poses_cleared,
 	// Epic 修订 v11): for the assistant to tell the photographer.
@@ -1196,7 +1201,7 @@ var opsNotForTheAssistant = map[string]string{
 // opsOnTheObjectList all change the objects unit, which a revision changes
 // once: the scene command would refuse a second one only after the batch has
 // been resolved, with a reason that does not say what to do.
-var opsOnTheObjectList = []string{"add_objects", "remove_objects", "reparent_objects"}
+var opsOnTheObjectList = []string{"add_objects", "remove_objects", "reparent_objects", "place_assembly"}
 
 // AgentEditInTx is edit_scene: scene operations checked against the
 // baseline and written as the run, or a single revert_run. It returns an
@@ -1273,7 +1278,7 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, in EditInput) (
 		return nil, invalid("缺少有效的 based_on_revision：先用 read_scene 读取这个场景，再传回它的 revision")
 	}
 	if onTheList > 1 {
-		return nil, invalid("add_objects、remove_objects 和 reparent_objects 都改物件列表，一次修改里只能有其中一个：同类的条目合进一个操作（新分组和挂进它的物件写在同一个 reparent_objects 里，新物件在 add_objects 里直接写 parent_id），不同类的分次提交")
+		return nil, invalid("add_objects、remove_objects、reparent_objects 和 place_assembly 都改物件列表，一次修改里只能有其中一个：同类的条目合进一个操作（新分组和挂进它的物件写在同一个 reparent_objects 里，新物件在 add_objects 里直接写 parent_id），不同类的分次提交")
 	}
 	cur, err := creativedocument.LockCurrentInTx(ctx, tx, in.DocumentID, TypeKey)
 	if err != nil {
@@ -1293,6 +1298,10 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, in EditInput) (
 		return nil, err
 	}
 	if in.Operations, err = resolveSlots(ctx, tx, in.Operations, scene); err != nil {
+		return nil, err
+	}
+	var placedRootID string
+	if in.Operations, placedRootID, err = expandPlaceAssembly(ctx, tx, in, scene); err != nil {
 		return nil, err
 	}
 	// World positions are evaluated at in.Frame so look_at aims at where objects
@@ -1353,7 +1362,21 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, in EditInput) (
 		return nil, err
 	}
 	changed := changedObjects(append(slices.Clone(written.ChangedUnits), written.RemovedUnits...))
-	out := EditResult{WrittenRevision: int64(written.Revision), ChangedObjects: changed[:min(len(changed), maxListedEntries)], ChangedCount: len(changed), AddedShots: added, AddedObjectIDs: addedObjects}
+	listedAdded := addedObjects
+	omittedAdded := 0
+	if len(listedAdded) > maxListedEntries {
+		omittedAdded = len(listedAdded) - maxListedEntries
+		listedAdded = listedAdded[:maxListedEntries]
+	}
+	out := EditResult{
+		WrittenRevision:     int64(written.Revision),
+		ChangedObjects:      changed[:min(len(changed), maxListedEntries)],
+		ChangedCount:        len(changed),
+		AddedShots:          added,
+		RootObjectID:        placedRootID,
+		AddedObjectIDs:      listedAdded,
+		AddedObjectsOmitted: omittedAdded,
+	}
 	if raw, ok := written.Extra["poses_cleared"]; ok {
 		if err := json.Unmarshal(raw, &out.PosesCleared); err != nil {
 			return nil, err

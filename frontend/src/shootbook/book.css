@@ -497,3 +497,37 @@
 .bk .bk-header .sp-seg button {
   font-size: 13px;
 }
+
+.cc-workspace .bk-launch.bk-studio-intro {
+  width: min(374px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 30px 26px 20px;
+}
+.cc-workspace .bk-studio-intro h1 {
+  margin: 0 0 8px;
+  font-size: 22px;
+}
+.cc-workspace .bk-studio-intro p {
+  margin: 0 auto 20px;
+  text-wrap: balance;
+  line-height: 1.7;
+}
+.cc-workspace .bk-studio-intro > .sp-btn--primary {
+  width: 100%;
+  min-height: 42px;
+}
+.cc-workspace .bk-studio-intro .bk-row {
+  display: flex;
+  margin-top: 9px;
+  gap: 4px;
+}
+.cc-workspace .bk-studio-intro .bk-row button {
+  flex: 1;
+  padding-inline: 5px;
+  font-size: 12px;
+  color: var(--ink);
+}
+.cc-workspace .bk-studio-intro > p[role='alert'] {
+  margin: 12px 0 0;
+  color: var(--danger);
+}

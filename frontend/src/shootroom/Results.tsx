@@ -27,6 +27,7 @@ import { studyFrom, roleTitle, type Research } from './study.ts'
 import { SourceList } from './StudySources.tsx'
 import { savedConditions } from './resume.ts'
 import { completed, requestedTake } from './takes.ts'
+import { ObservationShot } from '../creative-canvas/editor/AgentScene.tsx'
 import { TakeSheet } from './TakeSheet.tsx'
 import { RoomContext } from './host.ts'
 
@@ -341,6 +342,21 @@ function TurnResults({
     </>
   )
 }
+// In a live studio these are review images of an edit. The shot is already
+// open. Keep the native change list adjacent instead of starting a new brief.
+function StudioProofs({ blocks }: ResultProps) {
+  const views = blocks.filter(
+    (b) => b.type === 'tool' && b.state === 'succeeded' && b.payload.tool_key === 'render_view',
+  )
+  if (!views.length) return null
+  return (
+    <div className="ph-agent-images" aria-label="本轮取景记录">
+      {views.map((v, i) => (
+        <ObservationShot block={v} key={v.id} title={'取景记录 ' + (i + 1)} />
+      ))}
+    </div>
+  )
+}
 export function Results(props: ResultProps) {
   const room = useContext(RoomContext)
   const { request, canvas, running, sentAt, readOnly } = props
@@ -355,7 +371,7 @@ export function Results(props: ResultProps) {
     <>
       {pickerStudio && <SharedPictures {...props} />}
       {!props.running && <TurnResults {...props} rememberScript={rememberScript} />}
-      <TakeSheet {...props} script={script} />
+      {props.studio ? <StudioProofs {...props} /> : <TakeSheet {...props} script={script} />}
       {researchStudio && props.running && <VisualReferences {...props} />}
       {childStudio && <SourceNotes {...props} />}
       {pickerStudio && <PickerTurn {...props} />}

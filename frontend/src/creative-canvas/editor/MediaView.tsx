@@ -172,7 +172,7 @@ export function MediaFigure({
   const { url, error, retry } = useMediaURL(
     content?.id,
     content?.media,
-    kind === 'hdri' ? 'display' : kind === 'image' ? prefer : kind === 'model' || kind === 'material' || kind === 'pose' ? 'thumbnail' : 'original',
+    kind === 'hdri' ? 'display' : kind === 'image' ? prefer : kind === 'model' || kind === 'assembly' || kind === 'material' || kind === 'pose' ? 'thumbnail' : 'original',
     near,
   )
   const [failed, setFailed] = useState(false)
@@ -214,11 +214,11 @@ export function MediaFigure({
             <Film size={22} />
           ) : kind === 'audio' ? (
             <AudioLines size={22} />
-          ) : kind === 'model' || kind === 'material' || kind === 'pose' ? (
+          ) : kind === 'model' || kind === 'assembly' || kind === 'material' || kind === 'pose' ? (
             <Box size={22} />
           ) : null}
         </span>
-      ) : kind === 'hdri' || kind === 'image' || kind === 'model' || kind === 'material' || kind === 'pose' ? (
+      ) : kind === 'hdri' || kind === 'image' || kind === 'model' || kind === 'assembly' || kind === 'material' || kind === 'pose' ? (
         <img
           src={url}
           alt={title}

@@ -110,6 +110,7 @@ paths:
           - material
           - character
           - pose
+          - assembly
           - hdri
           - layered_image
       - name: character_ip
@@ -3000,6 +3001,45 @@ paths:
               schema: {$ref: "#/components/schemas/CreativeAssetCreateResult"}
         "200":
           description: 同一来源修订、同样材质分配的模型资产已在库中；已追加归类，reused 为 true，标题与描述是已有资产的值
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CreativeAssetCreateResult"}
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+  /creative/assets/from-scene-assembly:
+    post:
+      tags: [creative-foundation]
+      operationId: createCreativeAssetFromSceneAssembly
+      summary: 把 3D 场景中的编组或多选物件子树规范化为不可变组合资产存入个人库；内容哈希相同时复用已有可用组合并追加归类
+      description: >-
+        只读场景，不产生场景修订；组合内部保留相对层级、参数、材质槽、光源、体积、内置素体静态姿态与内部相机对焦引用（不含动画关键帧）。
+        先校验 expected_units["objects"]，不符立即返回 409 creative_document_conflict（details.conflicts 同场景命令），再核对展开子树全部对象单元版本；
+        参数非法、缩略图非 256×256 PNG 或拆壳/归一化存在剪切或尺度越界返回 400 validation_failed；
+        内部模型或贴图不可展示返回 400 creative_model_unavailable / creative_image_unavailable；
+        场景、对象、分组或标签不存在返回 404；场景在回收站返回 409 creative_state_conflict；
+        新建时缩略图上传不可用返回 409 creative_upload_unavailable；
+        展开物件超 500、去重模型超 300、去重贴图超 64 或载荷超 512 KiB 返回 413 creative_size_limit。
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CreateCreativeAssetFromSceneAssemblyRequest"}
+      responses:
+        "201":
+          description: 已创建组合资产
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CreativeAssetCreateResult"}
+        "200":
+          description: 相同规范化 content_hash 的可用组合资产已在库中；已追加归类，reused 为 true，标题与描述是已有资产的值
           content:
             application/json:
               schema: {$ref: "#/components/schemas/CreativeAssetCreateResult"}
@@ -8703,6 +8743,149 @@ components:
       - $ref: '#/components/schemas/CreativeCharacterContentPayload'
       - $ref: '#/components/schemas/CreativePoseContentPayload'
       - $ref: '#/components/schemas/CreativeHDRIContentPayload'
+      - $ref: '#/components/schemas/CreativeAssemblyContentPayload'
+      - $ref: '#/components/schemas/CreativeAssemblyPreviewContentPayload'
+    CreativeAssemblyBounds:
+      type: object
+      additionalProperties: false
+      required: [min, max]
+      properties:
+        min: {type: array, minItems: 3, maxItems: 3, items: {type: number}}
+        max: {type: array, minItems: 3, maxItems: 3, items: {type: number}}
+    CreativeAssemblySource:
+      type: object
+      additionalProperties: false
+      description: 来源场景记录，仅展示，不参与查重，不构成外键引用。
+      required: [document_id, revision, root_count]
+      properties:
+        document_id: {type: string, maxLength: 80}
+        revision: {$ref: '#/components/schemas/CreativeRevision'}
+        root_count: {type: integer, minimum: 1, maximum: 500}
+    CreativeAssemblyCamera:
+      type: object
+      additionalProperties: false
+      description: 组合内的摄像机设置，与 CreativeSceneCamera 一致，但将 focus_object_id 替换为组合内部引用 focus_local_id。
+      properties:
+        focal_mm: {type: number, minimum: 8, maximum: 800}
+        sensor_mm:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items: {type: number, minimum: 1, maximum: 100}
+        aspect: {type: string, pattern: '^([1-9]|[12][0-9]|3[0-2]):([1-9]|[12][0-9]|3[0-2])$'}
+        near: {type: number, exclusiveMinimum: true, minimum: 0}
+        far: {type: number}
+        label: {type: string, maxLength: 40}
+        depth_of_field: {type: boolean}
+        f_stop: {type: number, minimum: 0.5, maximum: 64}
+        focus: {type: number, exclusiveMinimum: true, minimum: 0}
+        focus_local_id:
+          type: string
+          description: 指向本组合内另一物件的 local_id；指向组合外或无对焦目标时为空字符串。
+        iso: {type: number, minimum: 25, maximum: 102400}
+        shutter_s: {type: number, minimum: 0.000125, maximum: 30}
+        exposure_mode: {type: string, enum: [ambient, manual]}
+        exposure_compensation: {type: number, minimum: -5, maximum: 5}
+    CreativeAssemblyBinding:
+      type: object
+      additionalProperties: false
+      description: 收藏帧生效的骨骼关系。仅引用组合内部人物，放置时重建目标 ID。
+      required: [mode, actor_local_id]
+      properties:
+        mode: {type: string, enum: [parent, follow, fixed]}
+        actor_local_id: {type: string, pattern: '^[a-z0-9_]{1,32}$'}
+        driver: {$ref: '#/components/schemas/CreativeSceneBoneSocket'}
+        targets:
+          type: array
+          maxItems: 2
+          items: {$ref: '#/components/schemas/CreativeSceneBoneSocket'}
+    CreativeAssemblyObject:
+      type: object
+      additionalProperties: false
+      required: [local_id, parent_local_id, kind, name, order, transform, visible, locked]
+      properties:
+        local_id: {type: string, pattern: '^[a-z0-9_]{1,32}$'}
+        parent_local_id: {type: string, nullable: true, pattern: '^[a-z0-9_]{1,32}$'}
+        kind: {type: string, enum: [primitive, model_instance, light, camera, group, volume]}
+        name: {type: string, maxLength: 80}
+        order: {type: integer, minimum: 0}
+        transform: {$ref: '#/components/schemas/CreativeSceneTransform'}
+        visible: {type: boolean}
+        locked: {type: boolean}
+        primitive: {$ref: '#/components/schemas/CreativeScenePrimitive'}
+        model: {$ref: '#/components/schemas/CreativeSceneModelRef'}
+        material_slots: {$ref: '#/components/schemas/CreativeSceneMaterialSlots'}
+        pose: {$ref: '#/components/schemas/CreativeScenePose'}
+        light: {$ref: '#/components/schemas/CreativeSceneLight'}
+        camera: {$ref: '#/components/schemas/CreativeAssemblyCamera'}
+        binding: {$ref: '#/components/schemas/CreativeAssemblyBinding'}
+        volume: {$ref: '#/components/schemas/CreativeSceneVolume'}
+    CreativeAssemblyContentPayload:
+      type: object
+      additionalProperties: false
+      required: [assembly]
+      properties:
+        assembly: {$ref: '#/components/schemas/CreativeAssemblyPayload'}
+    CreativeAssemblyPayload:
+      type: object
+      additionalProperties: false
+      required: [mount, bounds, content_hash, objects]
+      description: 完整组合资产载荷（上限 512 KiB），由单资产详情或内容修订接口返回。
+      properties:
+        mount: {type: string, enum: [floor, wall, ceiling, free]}
+        bounds: {$ref: '#/components/schemas/CreativeAssemblyBounds'}
+        content_hash: {type: string, pattern: '^sha256-[0-9a-f]{64}$'}
+        objects:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items: {$ref: '#/components/schemas/CreativeAssemblyObject'}
+        source: {$ref: '#/components/schemas/CreativeAssemblySource'}
+    CreativeAssemblyPreviewContentPayload:
+      type: object
+      additionalProperties: false
+      required: [assembly]
+      properties:
+        assembly: {$ref: '#/components/schemas/CreativeAssemblyPreviewPayload'}
+    CreativeAssemblyPreviewPayload:
+      type: object
+      additionalProperties: false
+      required: [mount, bounds, content_hash, object_count, kind_counts, model_count, has_lights, has_cameras, has_volumes]
+      description: 资产列表中的组合预览载荷，已剥离 objects，仅保留轻量统计与包围盒。
+      properties:
+        mount: {type: string, enum: [floor, wall, ceiling, free]}
+        bounds: {$ref: '#/components/schemas/CreativeAssemblyBounds'}
+        content_hash: {type: string, pattern: '^sha256-[0-9a-f]{64}$'}
+        object_count: {type: integer, minimum: 1, maximum: 500}
+        kind_counts:
+          type: object
+          additionalProperties: {type: integer, minimum: 0}
+        model_count: {type: integer, minimum: 0, maximum: 300}
+        has_lights: {type: boolean}
+        has_cameras: {type: boolean}
+        has_volumes: {type: boolean}
+        source: {$ref: '#/components/schemas/CreativeAssemblySource'}
+    CreativeAssemblyBrief:
+      type: object
+      additionalProperties: false
+      required: [mount, bounds, size_m, object_count, kind_counts, model_count, has_lights, has_cameras, has_volumes]
+      properties:
+        mount: {type: string, enum: [floor, wall, ceiling, free]}
+        bounds: {$ref: '#/components/schemas/CreativeAssemblyBounds'}
+        size_m:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items: {type: number}
+        object_count: {type: integer, minimum: 1, maximum: 500}
+        kind_counts:
+          type: object
+          additionalProperties: {type: integer, minimum: 0}
+        model_count: {type: integer, minimum: 0, maximum: 300}
+        has_lights: {type: boolean}
+        has_cameras: {type: boolean}
+        has_volumes: {type: boolean}
+        source: {$ref: '#/components/schemas/CreativeAssemblySource'}
     CreativeHDRIContentPayload:
       type: object
       additionalProperties: false
@@ -9329,6 +9512,7 @@ components:
           - material
           - character
           - pose
+          - assembly
           - hdri
           - layered_image
         sequence:
@@ -9406,6 +9590,7 @@ components:
           - material
           - character
           - pose
+          - assembly
           - hdri
           - layered_image
         revision:
@@ -9418,6 +9603,13 @@ components:
           $ref: '#/components/schemas/CreativeContentRevision'
         character:
           $ref: '#/components/schemas/CreativeCharacterBrief'
+        assembly:
+          $ref: '#/components/schemas/CreativeAssemblyBrief'
+        assembly_models:
+          type: object
+          description: 仅在单资产详情 GET /creative/assets/{id}（kind = assembly）返回；键为组合内引用的模型修订 ID，不含代码；单个模型不可用时 usable 为 false。
+          additionalProperties:
+            $ref: '#/components/schemas/CreativeSceneModel'
         pose:
           $ref: '#/components/schemas/CreativePoseBrief'
         unavailable:
@@ -9661,6 +9853,7 @@ components:
           - material
           - character
           - pose
+          - assembly
           - hdri
           - layered_image
           properties:
@@ -9689,6 +9882,7 @@ components:
               type: integer
               format: int64
             layered_image: {type: integer, format: int64}
+            assembly: {type: integer, format: int64}
             hdri: {type: integer, format: int64}
             pose:
               type: integer
@@ -10828,6 +11022,57 @@ components:
         name: {type: string, minLength: 1, maxLength: 48}
         brush: {$ref: '#/components/schemas/CreativeBrushHint'}
         approximate: {type: boolean, description: 参考像素或程序效果配出的近似设置。}
+    CreativeStudioContext:
+      type: object
+      additionalProperties: false
+      description: 拍摄工作区在发送时冻结的只读提示，世界坐标以米计，不授权编辑或扩展模型可见范围。
+      required: [frame, draft, focal_mm, aspect, eye, direction, lights]
+      properties:
+        frame: {type: integer, minimum: 0, maximum: 100000}
+        draft: {type: boolean}
+        marker_id: {type: string, pattern: '^smk_[A-Za-z0-9_-]{21}$'}
+        camera_id: {type: string, pattern: '^sobj_[A-Za-z0-9_-]{21}$'}
+        actor_id: {type: string, pattern: '^sobj_[A-Za-z0-9_-]{21}$'}
+        selected_id: {type: string, pattern: '^sobj_[A-Za-z0-9_-]{21}$'}
+        focal_mm: {type: number, minimum: 8, maximum: 800}
+        aspect: {type: string, maxLength: 5}
+        eye: {$ref: '#/components/schemas/CreativeStudioPoint'}
+        direction: {$ref: '#/components/schemas/CreativeStudioPoint'}
+        up: {$ref: '#/components/schemas/CreativeStudioPoint'}
+        sensor_mm:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items: {type: number, minimum: 1, maximum: 100}
+        pending_ids:
+          description: 有未拍下手调的物件 ID。仅指示保护范围，不提供读取或写入权限。
+          type: array
+          maxItems: 32
+          items: {type: string, pattern: '^sobj_[A-Za-z0-9_-]{21}$'}
+        joints:
+          type: object
+          maxProperties: 16
+          additionalProperties: {$ref: '#/components/schemas/CreativeStudioPoint'}
+        lights:
+          type: array
+          maxItems: 8
+          items:
+            type: object
+            required: [id, position, intensity]
+            additionalProperties: false
+            properties:
+              id: {type: string, pattern: '^sobj_[A-Za-z0-9_-]{21}$'}
+              position: {$ref: '#/components/schemas/CreativeStudioPoint'}
+              intensity: {type: number, minimum: 0}
+        held:
+          type: array
+          maxItems: 4
+          items: {type: string, maxLength: 80}
+    CreativeStudioPoint:
+      type: array
+      minItems: 3
+      maxItems: 3
+      items: {type: number}
     CreativeAgentRunPayload:
       type: object
       additionalProperties: false
@@ -10883,6 +11128,8 @@ components:
             画布视图里发起时不带。
           properties:
             document_id: {type: string}
+            studio:
+              $ref: '#/components/schemas/CreativeStudioContext'
             selected_object_ids:
               type: array
               maxItems: 50
@@ -20805,6 +21052,9 @@ components:
       required: [target, name, change, restore, blocked]
       properties:
         target: {$ref: '#/components/schemas/CreativeSceneChangeTarget'}
+        restored:
+          type: boolean
+          description: 这一项已显式恢复至本轮改动前，之后未再修改。仅作状态提示，不授予操作权限。
         name:
           type: string
           description: 当前名称；已删除的取运行之前的名称；非物件条目为「环境」「渲染设置」「标题」「层级结构」。
@@ -21447,6 +21697,46 @@ components:
         operation_id: {type: string, format: uuid}
         client_created_at: {type: string, format: date-time}
         payload: {$ref: "#/components/schemas/CreativeAssetFromSceneModelPayload"}
+    CreativeAssetFromSceneAssemblyPayload:
+      type: object
+      additionalProperties: false
+      required: [document_id, object_ids, expected_units, bounds, thumbnail_upload_id, target]
+      properties:
+        frame: {type: integer, minimum: 0, maximum: 100000, description: 取当前帧姿态、灯具和绑定快照，省略时取第零帧。}
+        document_id: {type: string}
+        object_ids:
+          type: array
+          minItems: 1
+          maxItems: 500
+          uniqueItems: true
+          items: {type: string}
+        expected_units:
+          type: object
+          description: 乐观并发版本映射，必须包含 "objects" 以及展开子树每个对象的 object:<id> 与 object:<id>:content 的当前 rev。
+          additionalProperties: {$ref: "#/components/schemas/CreativeRevision"}
+        origin:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items: {type: number}
+          description: 世界空间参考原点（米，每轴 ±100000）；省略时服务端取拆壳前顶层物件世界位置均值。
+        mount:
+          type: string
+          enum: [floor, wall, ceiling, free]
+          description: 缺省 floor。
+        bounds: {$ref: "#/components/schemas/CreativeAssemblyBounds"}
+        thumbnail_upload_id:
+          type: string
+          description: 256 × 256 PNG 缩略图的暂存上传（声明类型 image）。新建时消费；复用已有资产时不消费。
+        target: {$ref: "#/components/schemas/CreativeUploadAssetTarget"}
+    CreateCreativeAssetFromSceneAssemblyRequest:
+      type: object
+      additionalProperties: false
+      required: [operation_id, client_created_at, payload]
+      properties:
+        operation_id: {type: string, format: uuid}
+        client_created_at: {type: string, format: date-time}
+        payload: {$ref: "#/components/schemas/CreativeAssetFromSceneAssemblyPayload"}
     CreativeAssetFromGLBPayload:
       type: object
       additionalProperties: false

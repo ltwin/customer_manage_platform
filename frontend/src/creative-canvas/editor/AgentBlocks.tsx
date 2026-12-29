@@ -617,7 +617,7 @@ function Segment({
 }
 
 // The blocks of one run, in the order they happened.
-export function RunTurn({ runID, imageRunControl, request, latest }: { latest?: boolean; runID: string; imageRunControl?: ImageRunControl; request?: components['schemas']['CreativeAgentMessageBlock'][] }) {
+export function RunTurn({ runID, imageRunControl, request, latest, studio }: { studio?: boolean; latest?: boolean; runID: string; imageRunControl?: ImageRunControl; request?: components['schemas']['CreativeAgentMessageBlock'][] }) {
   const { Results, compactActivity, foldActivity, replyDetails, ReplyIssue } = useDocumentExtension() ?? {}
   const { account, taskReadOnly, canvas, chooseTrial } = useContext(AgentTurnContext)
   const view = useAgentRuns((state) => shownRun(state, runID))
@@ -700,6 +700,7 @@ export function RunTurn({ runID, imageRunControl, request, latest }: { latest?: 
           onRun={imageRunControl.onRun} />}
       {!view.outdated && Results && canvas && (
         <Results
+          studio={studio}
           latest={latest}
           succeeded={run.state === 'succeeded'}
           conversation={run.conversation_id}
@@ -711,7 +712,7 @@ export function RunTurn({ runID, imageRunControl, request, latest }: { latest?: 
           sentAt={run.created_at}
         />
       )}
-      {finished && (Results && view.blocks.some(b=>b.type==='tool'&&b.state==='succeeded'&&sceneWriteTools.has(String(b.payload.tool_key)))
+      {finished && (!studio && Results && view.blocks.some(b=>b.type==='tool'&&b.state==='succeeded'&&sceneWriteTools.has(String(b.payload.tool_key)))
         ? <details className="cc-turn-history"><summary>场景改动与撤销</summary><SceneRunChanges runID={runID} blocks={view.blocks}/></details>
         : <SceneRunChanges runID={runID} blocks={view.blocks}/> )}
       {finished && run.state !== 'succeeded' && (

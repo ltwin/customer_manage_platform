@@ -60,7 +60,7 @@ func (scopes pickerScopes) check(index int, s directionShot) error {
 	}
 	for i, targets := range scopes {
 		if slices.Contains(targets, index) && !slices.Contains(s.PickNumbers, i+1) {
-			return refuseTool("摄影师为第 %d 镜指定了图片 %d，请纳入该镜并说明如何借鉴。", index, i+1)
+			return refuseTool("创作者为第 %d 镜指定了图片 %d，请纳入该镜并说明如何借鉴。", index, i+1)
 		}
 	}
 	if len(s.PickNumbers) > 0 && s.Basis != "provided" || len(s.PickNumbers) == 0 && s.Basis != "no_match" {

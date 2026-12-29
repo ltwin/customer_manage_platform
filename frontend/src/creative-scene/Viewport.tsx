@@ -57,7 +57,7 @@ import { accelerateModels, ghostOf } from './placement/raycast.ts'
 import { expandByPieces } from './render/pieces.ts'
 import type { Ghost } from './modelEdits.ts'
 import type { Placeholder } from './agentActivity.ts'
-import { GhostModel, SceneObjects } from './objects/SceneObjects.tsx'
+import { GhostBounds, GhostModel, SceneObjects } from './objects/SceneObjects.tsx'
 import type { PoseThumbnailInput } from './library/poseThumbnail.ts'
 import { aimRaycaster, firstPickableObject } from './objects/pickLines.ts'
 import { Lighting } from './objects/Lighting.tsx'
@@ -142,7 +142,12 @@ export type ViewportHandle = {
 }
 
 /** A model dragged in from the asset drawer. */
-export type DragModel = { assetID: string; revision: string; summary: SceneModel; mount: Mount; bounds: Bounds }
+export type DragModel = { kind?: 'model'; assetID: string; revision: string; summary: SceneModel; mount: Mount; bounds: Bounds }
+
+/** An assembly dragged in from the asset drawer (ghosted by bounds without loading its GLBs). */
+export type DragAssembly = { kind: 'assembly'; assetID: string; mount: Mount; bounds: Bounds }
+
+export type LibraryDrag = DragModel | DragAssembly
 
 export type ViewportProps = {
   inspecting?: boolean
@@ -177,8 +182,8 @@ export type ViewportProps = {
   onContextMenu(x: number, y: number, menu: MenuKind, objectID?: string): void
   onToolHint?(hint: string): void
   onDragging(dragging: boolean): void
-  /** A model being dragged in from the asset drawer: its ghost follows the pointer. */
-  libraryDrag?: DragModel | null
+  /** A model or assembly being dragged in from the asset drawer: its ghost follows the pointer. */
+  libraryDrag?: LibraryDrag | null
   /** It was let go over the viewport, placed where its ghost stood. */
   onDropModel?(placed: Placed): void
   /** A material asset is being dragged in from the asset drawer: it goes on the slot it is let go over. */
@@ -261,7 +266,7 @@ export function Viewport(props: ViewportProps) {
   useEffect(() => {
     dragPointer.current = null
     setDragAt(null)
-    if (drag) void modelCache.load(drag.revision, drag.summary.faces).catch(() => {})
+    if (drag && drag.kind !== 'assembly') void modelCache.load(drag.revision, drag.summary.faces).catch(() => {})
   }, [drag])
   useEffect(() => () => {
     if (dragFrame.current !== null) cancelAnimationFrame(dragFrame.current)
@@ -361,7 +366,13 @@ export function Viewport(props: ViewportProps) {
             display={display}
           />
           {props.ghost && <GhostModel revision={props.ghost.revision} position={props.ghost.position} summary={props.models[props.ghost.revision]} />}
-          {drag && dragAt && <GhostModel revision={drag.revision} position={dragAt.position} rotation={dragAt.rotation} summary={drag.summary} outline />}
+          {drag && dragAt && (
+            drag.kind === 'assembly' ? (
+              <GhostBounds bounds={drag.bounds} position={dragAt.position} rotation={dragAt.rotation} />
+            ) : (
+              <GhostModel revision={drag.revision} position={dragAt.position} rotation={dragAt.rotation} summary={drag.summary} outline />
+            )
+          )}
           <OrthoSwitch ortho={ortho} />
           <CameraControls makeDefault enabled={!viewLock} />
           <ViewKeeper initial={props.camera} onChange={(camera) => { if (!viewLock) props.onCamera(camera) }} />

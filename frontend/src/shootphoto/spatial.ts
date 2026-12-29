@@ -90,9 +90,10 @@ export function targetOf(b: Base, d: Draft, key: Aim) {
   b.rig.set(d.take.pose)
   return b.rig.point(key).applyMatrix4(subject(b, d))
 }
-export function aimed(o: SceneObject, target: Vector3) {
-  if (o.light?.type === 'point' || protectedObject(o)) return o
-  const delta = v(o.transform.position).sub(target)
+export function aimed(o: SceneObject, target: Vector3, parent?: Matrix4) {
+  if (o.light?.type === 'point' || o.locked || o.bone_links?.length || (o.parent_id && !parent)) return o
+  const localTarget = parent ? target.clone().applyMatrix4(parent.clone().invert()) : target
+  const delta = v(o.transform.position).sub(localTarget)
   if (delta.lengthSq() < 0.000001) return o
   const rotation = angles([
     toAngle(Math.atan2(delta.x, delta.z)),
@@ -109,10 +110,15 @@ export function relocate(b: Base, d: Draft, o: SceneObject, at: Vector3, follow 
   if (o.id === b.actor.id)
     return moveActor(b, d, { offset: xyz(at.clone().sub(position(b.base.view.world(o.id)))) }, follow)
   if (o.id === b.shot.camera_object_id) return moveCamera(d, subject(b, d), at)
-  if (protectedObject(o)) return d
-  const result = { ...o, transform: { ...o.transform, position: xyz(at) } }
+  const parent = o.light && o.parent_id ? b.base.view.world(o.parent_id) : undefined
+  if (o.locked || o.bone_links?.length || (o.parent_id && !parent)) return d
+  const local = parent ? at.clone().applyMatrix4(parent.clone().invert()) : at
+  const result = { ...o, transform: { ...o.transform, position: xyz(local) } }
   const aim = d.tracking?.[o.id]
-  return withObject(d, o.light && aim !== 'free' ? aimed(result, targetOf(b, d, aim ?? 'head')) : result)
+  return withObject(
+    d,
+    o.light && aim !== 'free' ? aimed(result, targetOf(b, d, aim ?? 'head'), parent) : result,
+  )
 }
 export function placeModel(d: Draft, id: string, at: Vector3) {
   const item = builtinModel(id)
@@ -142,6 +148,12 @@ export function makeLight(b: Base, d: Draft, kind: Exclude<Fixture, 'pair'>, dro
     at.x = drop.x
     at.z = drop.z
   }
+  return fixtureAt(kind, at, targetOf(b, d, 'head'))
+}
+// The same dimensions, emitter shape, power and aiming convention are used
+// when the agent places equipment via the local studio solver.
+export function fixtureAt(kind: Exclude<Fixture, 'pair'>, at: Vector3, target: Vector3) {
+  const strip = kind === 'strip'
   const item: SceneObject = {
     kind: 'light',
     id: newObjectID(),
@@ -167,7 +179,7 @@ export function makeLight(b: Base, d: Draft, kind: Exclude<Fixture, 'pair'>, dro
       cast_shadow: true,
     },
   }
-  return aimed(item, targetOf(b, d, 'head'))
+  return aimed(item, target)
 }
 export function addFixture(b: Base, edit: Draft, kind: Fixture, drop?: Vector3) {
   const pair = kind === 'pair'
