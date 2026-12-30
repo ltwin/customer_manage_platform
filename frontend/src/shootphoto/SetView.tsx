@@ -78,7 +78,8 @@ import { AxisControl } from './AxisControl.tsx'
 import { TrackGuide } from '../creative-scene/rig/TrackGuide.tsx'
 import { trackSubject } from './trackSubject.ts'
 import { useTransform } from './useTransform.ts'
-import { useStudio, canMove } from './session.ts'
+import { canCopyEquipment } from '../creative-scene/fixtures/equipmentProp.ts'
+import { useServices, useStudio, canMove } from './session.ts'
 import { useAssets } from './audition.ts'
 import { lensIn, position, relocate, facing } from './spatial.ts'
 import { onImageShown } from '../creative-scene/materials/images.ts'
@@ -143,20 +144,24 @@ const startView = (root: Matrix4, close: boolean): Lens =>
   )
 // Only choose an unobstructed working angle on entry / reset. Keep the
 // photographer's orbit untouched while moving stands or changing shots.
-function openingView(root: Matrix4, close: boolean, objects: SceneObject[], world: (id: string) => Matrix4) {
+function openingView(
+  root: Matrix4, close: boolean, objects: SceneObject[], world: (id: string) => Matrix4,
+  shotID?: string, aspect = 1.2,
+) {
   const home = startView(root, close)
   if (close || !meterStudio) return home
   const shown = shownIn(objects)
   const axis = position(root)
   const stands = objects.flatMap((o) => {
-    if (!o.light || !shown(o.id) || o.light.type === 'directional') return []
+    if (!shown(o.id) || (!(o.camera && o.id === shotID) && (!o.light || o.light.type === 'directional'))) return []
     const m = world(o.id)
     const offset = position(m).sub(axis)
-    const width =
-      o.light.type === 'area'
-        ? aperture(o.light).width * new Vector3().setFromMatrixColumn(m, 0).length()
-        : 0.24
-    return [{ offset, radius: width * 0.5 + 0.44 }]
+    const face = o.light?.type === 'area' ? aperture(o.light) : undefined
+    const size = face ? Math.max(
+      face.width * new Vector3().setFromMatrixColumn(m, 0).length(),
+      face.height * new Vector3().setFromMatrixColumn(m, 1).length(),
+    ) : 0.24
+    return [{ offset, radius: size * 0.5 + 0.44, pad: o.camera ? 0.25 : size * 0.5 + 0.1 }]
   })
   if (!stands.length) return home
   const clear = (lens: Lens) => {
@@ -168,11 +173,26 @@ function openingView(root: Matrix4, close: boolean, objects: SceneObject[], worl
       return depth < 0 || depth > max || Math.abs(dir.z * p.x - dir.x * p.z) > radius
     })
   }
-  for (const delta of [0, -18, 18, -30, 30, 44, -44]) {
-    const candidate = { ...home, yaw: home.yaw + delta }
-    if (clear(candidate)) return candidate
+  const angle = [0, -18, 18, -30, 30, 44, -44]
+    .map((delta) => ({ ...home, yaw: home.yaw + delta })).find(clear) ?? home
+  if (!shotID) return angle
+  // Fit the optical centres and tripod feet into the 45° working view.
+  // Never change the shot lens or keep chasing the set during a drag.
+  const basis = camera(angle).quaternion.invert()
+  const target = v(angle.target)
+  const span = Math.tan(Math.PI / 8)
+  let distance = angle.distance
+  function include(point: Vector3, radius: number) {
+    const p = point.sub(target).applyQuaternion(basis)
+    const dx = (Math.abs(p.x) + radius) / Math.max(0.99, aspect)
+    distance = Math.max(distance, p.z + Math.max(dx, Math.abs(p.y) + radius) / (span * 0.85))
   }
-  return home
+  for (const { offset, pad } of stands) {
+    const point = offset.clone().add(axis)
+    include(point.clone(), pad)
+    include(point.setY(axis.y), 0.35)
+  }
+  return { ...angle, distance: Math.min(99, distance) }
 }
 const tools = [
   ['box', '框选 · W', BoxSelect],
@@ -206,6 +226,7 @@ export function SetView({
   canResetLens: boolean
 }) {
   const s = useStudio()
+  const services = useServices()
   const assets = useAssets()
   const { showing } = assets
   const { b, scene, current, view, world, edit, select, focus, memory } = s
@@ -245,7 +266,7 @@ export function SetView({
       memory.orbit ??
       (memory.viewport?.camera
         ? fromGeneral(memory.viewport.camera)
-        : openingView(root, quick || enterPosing, scene.objects, world)),
+        : openingView(root, quick || enterPosing, scene.objects, world, stage && b.shot.camera_object_id)),
   )
   const [ortho, setOrtho] = useState(memory.ortho ?? memory.viewport?.camera?.ortho ?? false)
   const [toolbar, setToolbar] = useState(true)
@@ -945,7 +966,7 @@ export function SetView({
   }, [])
   const home = () => {
     setOrtho(false)
-    look(openingView(world(focus.id), false, scene.objects, world))
+    look(openingView(world(focus.id), false, scene.objects, world, stage && b.shot.camera_object_id, size[0] / (size[1] || 1)))
     shift(false)
     through(false)
     show(true)
@@ -1038,12 +1059,36 @@ export function SetView({
     return () => window.removeEventListener('keydown', note, true)
   }, [])
   const props = !shooting && !ink && equipment
+  const menuTarget = menu && props && services?.copyEquipment
+    ? scene.objects.find((o) => o.id === choices[0]?.id && canCopyEquipment(o))
+    : undefined
   const lamps = scene.objects.filter((o) => o.light && visible(o.id))
   const chosen = current && canMove(s, current) ? current : undefined
   const markers = scene.objects.filter(
     (o) =>
       visible(o.id) && (o.id === b.shot.camera_object_id || !!o.light || actorType(o) || o.id === chosen?.id),
   )
+  // Keep tag hit areas distinct when a light projects onto the actor.
+  const occupied: { x: number; y: number; half: number }[] = []
+  const tags = new Map<string, { x: number; y: number }>()
+  if (props) {
+    for (const o of [...markers].sort((a, b) =>
+      Number(b.id === current?.id) - Number(a.id === current?.id) || Number(actorType(a)) - Number(actorType(b)))) {
+      const person = actorType(o)
+      if (person && editJoints && !recipient) continue
+      const centre = position(world(o.id))
+      if (person) centre.y += 1.96
+      const p = xy(centre, c, w, h)
+      if (!p.visible || p.y < 12 || p.y > h - 12) continue
+      const half = o.id === current?.id ? 55 : 22
+      const x = clamp(p.x, half + 4, w - half - 4)
+      const y = [0, -27, -54, 27, 54].map((dy) => p.y + dy).find((y) =>
+        y > 40 && y < h && !occupied.some((r) => Math.abs(x - r.x) < half + r.half && Math.abs(y - r.y) < 26))
+      if (y == null) continue
+      occupied.push({ x, y, half })
+      tags.set(o.id, { x, y })
+    }
+  }
   const here = chosen && position(world(chosen.id))
   const base = position(root)
   const at = here && xy(here, c, w, h)
@@ -1131,7 +1176,9 @@ export function SetView({
           e.preventDefault()
           if (poseViewport && !drag.current && !showing && !ctl.noMenu.current) {
             const p = cursor(e)
-            offer(device.current?.hits(c, new Vector2((2 * p.x) / w - 1, 1 - (2 * p.y) / h)).slice(0, 8) ?? [])
+            const tag = (e.target as Element).closest<HTMLElement>('.ph-tag')?.dataset.id
+            const hits = device.current?.hits(c, new Vector2((2 * p.x) / w - 1, 1 - (2 * p.y) / h)) ?? []
+            offer((tag ? [{ id: tag }, ...hits.filter((hit) => hit.id !== tag)] : hits).slice(0, 8))
             showMenu(new Vector2(e.clientX, e.clientY))
           }
         }}
@@ -1170,7 +1217,7 @@ export function SetView({
       >
         {recipient && <span className="ph-drop-target">{recipient}</span>}
         <div className="pr-sheet" style={{ width: w, height: h }}>
-          {tracker&&!showing&&<TrackGuide key={tracker.owner.id} edit={tracker} hidden={shooting || ink}/>}
+          {tracker&&!showing&&<TrackGuide key={tracker.owner.id} edit={tracker} hidden={!props}/>}
           {stage ? (
             <div
               className="ph-native-surface"
@@ -1208,7 +1255,8 @@ export function SetView({
             )}
           {editJoints && skin && !dragging && <SkinHint part={skin} root={focusRoot} c={c} w={w} h={h} />}
           {ctl.rectangle && <div className="pv-rect" style={ctl.rectangle} />}
-          {poseViewport && !showing && !shooting && tool === 'select' && (
+          {poseViewport && !showing && !shooting && tool === 'select' &&
+            (props || (!current?.light && !current?.camera)) && (
             <AxisControl
               s={s}
               ctl={ctl}
@@ -1286,10 +1334,8 @@ export function SetView({
               {props &&
                 markers.map((o) => {
                   const person = actorType(o)
-                  if (person && editJoints && !recipient) return null
-                  const pos = position(world(o.id))
-                  const p = xy(person ? pos.clone().add(new Vector3(0, 1.96, 0)) : pos, c, w, h)
-                  if (!p.visible || p.y < 12 || p.y > h - 12) return null
+                  const p = tags.get(o.id)
+                  if (!p) return null
                   const id = o.id
                   const active = id === current?.id
                   const light = o.light,
@@ -1408,12 +1454,24 @@ export function SetView({
           role="menu"
           style={{
             left: Math.min(innerWidth - 180, menu.x),
-            top: Math.max(12, Math.min(innerHeight - 190 - choices.length * 34, menu.y)),
+            top: Math.max(12, Math.min(innerHeight - 190 - (choices.length + Number(!!menuTarget)) * 34, menu.y)),
           }}
           onBlur={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget)) showMenu(undefined)
           }}
         >
+          {menuTarget && (
+            <button
+              role="menuitem"
+              title="在原器材旁创建可入镜的独立模型，保留原照明和机位"
+              onClick={() => {
+                showMenu(undefined)
+                services?.copyEquipment?.(menuTarget)
+              }}
+            >
+              创建为场景道具
+            </button>
+          )}
           {choices.map(({ id, part }) => {
             const o = scene.objects.find((o) => o.id === id)
             if (!o) return null
@@ -1588,7 +1646,7 @@ export function SetView({
         </button>
         <button
           aria-label="显示器材"
-          title="显示摄影机和灯架"
+          title={equipment ? '隐藏器材，保留照明和取景' : '显示摄影机、摄影灯和支架'}
           disabled={ink || shooting}
           aria-pressed={equipment && !shooting && !ink}
           onClick={() => show(!equipment)}

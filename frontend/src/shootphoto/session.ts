@@ -15,6 +15,7 @@ import type { PhotographyProps } from '../creative-scene/SceneEditor.tsx'
 import type { SceneOperation } from '../creative-scene/api.ts'
 export type SetChange = { ops: SceneOperation[]; label: string; id?: string; tab?: Section; asset?: string }
 export type Services = {
+  copyEquipment?: (o: SceneObject) => void
   library?: PhotographyProps['library']
   write: (change: SetChange) => void
 }

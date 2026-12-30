@@ -3,6 +3,8 @@ import { TrackingPanel } from './rig/TrackingPanel.tsx'
 import type { TrackEdit } from './rig/trackEdit.ts'
 import { authoredObject, editTransform, hasTracking } from './rig/tracking.ts'
 import { LocateFixed } from 'lucide-react'
+import { canCopyEquipment, bakeEquipmentProp } from './fixtures/equipmentProp.ts'
+import { uploadBake } from './host/bake.ts'
 import { kitFor, studioLamp } from './fixtures/catalog.ts'
 import { contactPivot, moveLinked, handSockets, rigidParent } from './rig/contactTransform.ts'
 import { worldOf } from './state/world.ts'
@@ -262,6 +264,7 @@ export type ViewfinderProps = {
   close: () => void
 }
 export type PhotographyProps = {
+  copyEquipment?: (source: SceneObject, objects: SceneObject[]) => Promise<string>
   viewport?: WorkspaceView
   doc: import('./api.ts').SceneDocument
   marker?: string
@@ -711,6 +714,8 @@ export default function SceneEditor({
   const [mergeModal, setMergeModal] = useState<{ plan: MergePlan; busy: boolean; error: string } | null>(null)
   const mergeAbort = useRef<{ controller: AbortController; cancel: () => void } | null>(null)
   const pendingMergedPlaceholders = useRef(new Map<string, string>())
+  const pendingEquipment = useRef<AbortController | null>(null)
+  useEffect(() => () => pendingEquipment.current?.abort(), [documentID, shooting])
   useEffect(() => () => mergeAbort.current?.cancel(), [])
   // Keep assets mounted once opened so switching tabs preserves the browser state.
   const [assetsSeen, setAssetsSeen] = useState(() => u.bottomOpen && u.bottomTab === 'assets')
@@ -2082,6 +2087,68 @@ export default function SceneEditor({
         setMergeModal(null)
         root.current?.focus({ preventScroll: true })
       }
+    }
+  }
+
+  // A single editor intent creates a static GLB plus its instance. A shot's
+  // current evaluated transform includes tracking and any unsaved manual aim.
+  const copyEquipment = async (source: SceneObject, frameObjects: SceneObject[]) => {
+    if (pendingEquipment.current) throw Error('正在制作器材道具，请稍候。')
+    const revision = session.state.base?.revision
+    const frame = ui.getState().frame
+    const controller = new AbortController()
+    const check = () => {
+      const state = ui.getState()
+      if (controller.signal.aborted || session.isDisposed || readOnly || state.preview || state.playing ||
+          !revision || revision !== session.state.base?.revision || session.hasUnsaved() ||
+          session.state.conflicts.length || frame !== state.frame)
+        throw Error('场景已变化或正在同步，请重新创建道具。')
+    }
+    check()
+    pendingEquipment.current = controller
+    const name = Array.from(source.name || (source.camera ? '摄像机' : '摄影灯')).slice(0, 73).join('') + ' · 道具'
+    let staged: Upload[] = []
+    try {
+      const { glb, manifest, position } = await bakeEquipmentProp(source, frameObjects)
+      check()
+      const png = await renderMergedThumbnail(glb, manifest, {})
+      check()
+      const sent = await uploadBake({
+        upload: (file, type, signal) => uploadGenerated(file, type, { kind: 'staged' }, signal),
+      }, glb, png, controller.signal)
+      staged = sent.uploads
+      if (!sent.ok) throw sent.cause
+      check()
+      const [model, thumbnail] = sent.uploads
+      const intent = newIntentID()
+      const ref = 'equipment'
+      const generator = { language: 'merged', mount: 'floor' } as const
+      const item = newModelInstance({ ref }, name, { position, rotation: [0, 0, 0, 1] }, session.state.view!.scene.objects)
+      const ops: WireOp[] = [
+        { op: 'commit_model', ref, generator, manifest, name_hint: name,
+          glb_upload_id: model.id, thumbnail_upload_id: thumbnail.id },
+        { op: 'add_objects', objects: [item] },
+      ]
+      const placeholder = localRevision(intent, ref)
+      modelCache.register(placeholder, { glb, summary: {
+        content_id: localContent(intent, ref), usable: true, generator, manifest, name_hint: name, faces: null,
+      } })
+      if (!session.edit(ops, '创建场景道具「' + name + '」', { id: intent })) {
+        modelCache.unregister(placeholder)
+        throw Error('场景当前不可编辑，请稍后再试。')
+      }
+      pendingMergedPlaceholders.current.set(intent, placeholder)
+      staged = []
+      warnAgent(ops)
+      if (!shooting) select([item.id])
+      if (!(await whenSaved(session, savedWaitMs, controller.signal)))
+        throw Error('道具仍在同步，请稍后检查保存状态。')
+      if (!session.state.base?.scene.objects.some((o) => o.id === item.id))
+        throw Error('道具未保存，请检查场景同步状态。')
+      return item.id
+    } finally {
+      for (const up of staged) void discardUpload(up)
+      pendingEquipment.current = null
     }
   }
 
@@ -3724,6 +3791,18 @@ export default function SceneEditor({
       return [
         ...(targetModes.includes('pose') ? [{ label: '进入姿态模式', run: () => enter('pose') }] : []),
         ...(targetModes.includes('edit') ? [{ label: '进入面编辑', run: () => enter('edit') }] : []),
+        ...(target && canCopyEquipment(target) && !readOnly ? [{
+          label: '创建为场景道具',
+          run: () => {
+            const source = shownObjects.find((o) => o.id === target.id)
+            if (!source) return
+            notify('正在制作器材道具…')
+            void copyEquipment(source, shownObjects).then(
+              () => notify('已在原器材旁创建独立道具，可移动并入镜。'),
+              (err) => notify(errorMessage(err), 'warning'),
+            )
+          },
+        }] : []),
         { label: '复制', shortcut: k('duplicate'), disabled: none, run: () => run('duplicate') },
         { label: '删除', shortcut: k('delete-confirm'), disabled: none, run: () => remove(topmost(selected, objects)) },
         'separator',
@@ -5042,6 +5121,7 @@ export default function SceneEditor({
         selected={shownActive?.id}
         viewport={extension?.shareViewport ? workspace : undefined}
         blocked={photoBlocked}
+        copyEquipment={shared && !readOnly ? copyEquipment : undefined}
         close={() => {
           if (extension?.shareViewport) {
             workspace.shotFrame = u.frame

@@ -253,7 +253,6 @@ export function Viewport(input: ViewportProps) {
   const modal = useStore(props.ui, (s) => s.modal)
   const faceEdit = useStore(props.ui, (s) => s.faceEdit)
   const overlays = useStore(props.ui, (s) => s.showOverlays)
-  const showOverlays = !stage && overlays
   const poseMode = useStore(props.ui, (s) => s.poseMode)
   const playing = useStore(props.ui, (s) => s.playing)
   // Face edit and pose mode work inside one object: no object outline, no gizmo.
@@ -265,6 +264,7 @@ export function Viewport(input: ViewportProps) {
   const meterCamera = stage?.meterCamera ?? (input.stage ? props.sourceScene?.timeline.markers.find((m) => m.id === marker)?.camera_object_id : undefined)
   const nativeCamera = useStore(props.ui, (s) => s.cameraView)
   const cameraView = stage ? null : nativeCamera
+  const showOverlays = !stage && overlays && !cameraView
   const selectedDisplay = useStore(props.ui, (s) => s.display)
   const display = stage?.ink ? 'solid' : props.inspecting ? 'rendered' : displayOf({display:selectedDisplay},props.scene.render)
   const grid = useRef<Mesh>(null)
@@ -392,6 +392,7 @@ export function Viewport(input: ViewportProps) {
             baking={props.baking}
             placeholders={props.placeholders}
             helpers={stage ? stage.equipment : showOverlays}
+            studioCamera={stage?.meterCamera}
             interactive={!props.readOnly}
             playing={playing}
             warmLights
@@ -438,7 +439,7 @@ export function Viewport(input: ViewportProps) {
           {!stage && <Controller {...props} onCommit={onCommit} setBox={setBox} tool={tool} />}
         </Canvas>
       )}
-      {cameraView && <CameraFrame scene={props.scene} ui={props.ui} id={cameraView} size={size} showOverlays={showOverlays} />}
+      {cameraView && <CameraFrame scene={props.scene} ui={props.ui} id={cameraView} size={size} showOverlays={overlays} />}
       {ortho && engineOf(props.scene.render) === 'realtime_gi' && display === 'rendered' && (
         <div className="cc-scene-viewbadge" role="status">
           正交视图按工作台显示

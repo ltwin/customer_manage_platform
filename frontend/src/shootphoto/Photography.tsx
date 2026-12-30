@@ -1,3 +1,4 @@
+import type { SceneObject } from '../creative-scene/api.ts'
 import { framePatch, reconcileFrame } from '../creative-scene/state/workingFrame.ts'
 import { useStudioFocus } from './useStudioFocus.ts'
 import { ResizeAssistant, AssistantComparison } from './Assistant.tsx'
@@ -812,8 +813,23 @@ function Desk({
     return () => window.removeEventListener('keydown', keys, true)
   })
   const { view } = station
+  const copyEquipment = host.copyEquipment && !blocked && !host.work?.comparison
+    ? async (source: SceneObject) => {
+        fail('')
+        wait(true)
+        try {
+          memory.picked = await host.copyEquipment!(source, station.scene.objects)
+          memory.tab = 'prop'
+          memory.selection = { active: memory.picked, selected: [memory.picked] }
+        } catch (err) {
+          fail(err instanceof Error ? err.message : '未能创建器材道具，请重试。')
+        } finally {
+          wait(false)
+        }
+      }
+    : undefined
   return (
-    <ServiceContext.Provider value={shared ? { library: host.library, write } : null}>
+    <ServiceContext.Provider value={shared ? { library: host.library, write, copyEquipment } : null}>
       <AuditionContext.Provider value={assets}>
         <StudioContext.Provider value={station}>
           {shared && <div className="ph-portals" data-scene-dialog-host="" />}

@@ -168,6 +168,7 @@ function honeycomb(head: Group, w: number, h: number, shape: string) {
   const geo = new BufferGeometry()
   geo.setAttribute('position', new Float32BufferAttribute(lines, 3))
   const lattice = new LineSegments(geo, new LineBasicMaterial({ color: '#16181c' }))
+  lattice.name = 'honeycomb'
   lattice.raycast = () => {}
   head.add(lattice)
 }

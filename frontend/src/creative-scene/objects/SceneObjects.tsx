@@ -1,3 +1,5 @@
+import { equipmentView, type EquipmentView } from '../fixtures/equipmentView.ts'
+import { worldOf } from '../state/world.ts'
 import { FixtureHelper } from '../fixtures/FixtureHelper.tsx'
 import { aperture, fitted } from '../fixtures/catalog.ts'
 import { useEffect, useMemo } from 'react'
@@ -59,14 +61,19 @@ type Props = {
   playing?: boolean
   /** The interactive viewport warms new lights before drawing them. */
   warmLights?: boolean
-  /** The camera the viewport looks through; its own frustum would be in the way. */
+  /** A photographer edits the current shot's camera, not the other shots' stands. */
+  studioCamera?: string
+  /** Through any lens, keep all equipment out of frame. */
   through?: string | null
   /** The viewport's shading; a screenshot is solid. */
   display?: DisplayMode
 }
 
-type Tree = Required<Omit<Props, 'scene' | 'placeholders' | 'through' | 'display'>> & {
-  through: string | null
+type Tree = Required<Omit<Props, 'scene' | 'placeholders' | 'through' | 'display' | 'studioCamera'>> & {
+  equipment: EquipmentView
+  studioCamera?: string
+  world: ReturnType<typeof worldOf>
+  ground: number
   wire: boolean
   /** Light objects shine only in the lit look. */
   lit: boolean
@@ -93,7 +100,7 @@ function grouped<T>(items: readonly T[], key: (item: T) => string | null): Map<s
   return out
 }
 
-export function SceneObjects({ scene, models, selected, active, highlighted = none, baking = none, placeholders = noPlaceholders, helpers = true, interactive = true, playing = false, warmLights = false, through = null, display = 'solid' }: Props) {
+export function SceneObjects({ scene, models, selected, active, highlighted = none, baking = none, placeholders = noPlaceholders, helpers = true, interactive = true, playing = false, warmLights = false, through = null, studioCamera, display = 'solid' }: Props) {
   const childrenOf = useMemo(() => {
     const byParent = grouped(scene.objects, (o) => o.parent_id)
     for (const list of byParent.values()) list.sort((a, b) => a.order - b.order)
@@ -105,7 +112,11 @@ export function SceneObjects({ scene, models, selected, active, highlighted = no
     return grouped(helpers ? placeholders : noPlaceholders, (p) => (p.parentID && ids.has(p.parentID) ? p.parentID : null))
   }, [helpers, placeholders, scene.objects])
   const shadows = useMemo(() => selectShadowCasters(scene), [scene])
-  const tree: Tree = { scene, childrenOf, placeholdersOf, models, selected, active, highlighted, baking, helpers, interactive, playing: interactive && playing, warmLights, through, wire: display === 'wireframe', lit: display === 'rendered', materials: display === 'preview' || display === 'rendered', shadows }
+  const world = useMemo(() => worldOf(scene.objects), [scene.objects])
+  const floor = scene.objects.find((o) => o.visible && o.primitive?.builtin === 'ground@1')
+  const ground = floor ? world(floor.id).elements[13] : 0
+  const equipment = equipmentView(helpers, through, !!studioCamera)
+  const tree: Tree = { scene, equipment, studioCamera, world, ground, childrenOf, placeholdersOf, models, selected, active, highlighted, baking, helpers, interactive, playing: interactive && playing, warmLights, wire: display === 'wireframe', lit: display === 'rendered', materials: display === 'preview' || display === 'rendered', shadows }
   // A texture's image arrives after its material draws with the placeholder (materials/images.ts): draw again.
   const invalidate = useThree((s) => s.invalidate)
   useEffect(() => onImageShown(invalidate), [invalidate])
@@ -140,12 +151,16 @@ function ObjectNode({ object: o, tree }: { object: SceneObject; tree: Tree }) {
           <ModelMesh revision={modelKey(o.model)!} summary={summaryOf(models, o.model)} edge={edge} objectId={o.id} pose={o.pose} interactive={tree.interactive} playing={tree.playing} wire={tree.wire} slots={tree.materials ? (o.material_slots ?? {}) : null} />
         )}
         {tree.lit && o.kind === 'light' && o.light && <SceneLight light={o.light} warm={tree.warmLights} casts={tree.shadows.get(o.id) === 'on'} />}
-        {helpers && o.kind === 'light' && (
-          fitted(o.light) && !tree.wire
-            ? <FixtureHelper o={o} objects={tree.scene.objects} layer={ASIDE_LAYER} active={!!edge} />
-            : <LightIcon light={o.light} edge={edge} />
+        {tree.interactive && (o.camera || fitted(o.light)) && (
+          <FixtureHelper o={o} world={tree.world} ground={tree.ground} layer={ASIDE_LAYER}
+            shown={tree.equipment === 'physical' && (!o.camera || o.id === tree.studioCamera)}
+            active={o.id === active} />
         )}
-        {helpers && o.kind === 'camera' && o.camera && o.id !== tree.through && <CameraFrustum scene={tree.scene} object={o} edge={edge} />}
+        {tree.equipment !== 'hidden' && o.kind === 'light' &&
+          (tree.equipment === 'wire' || !fitted(o.light)) && <LightIcon light={o.light} edge={edge} />}
+        {o.camera && (tree.equipment === 'wire' ||
+          (tree.equipment === 'physical' && o.id === tree.studioCamera && o.id === active)) &&
+          <CameraFrustum scene={tree.scene} object={o} edge={edge} />}
         {/* Registered in every look and shot; the lit looks draw its medium (render/volumes/). */}
         {o.kind === 'volume' && o.volume && <Volume id={o.id} volume={o.volume} rank={tree.scene.objects.indexOf(o)} edge={edge} helpers={helpers} />}
       </group>
@@ -243,25 +258,17 @@ const coneSlant = 0.6
 // the prepasses, they neither shade, occlude nor bounce light in the AO or the
 // real-time GI (R2 tasks 7.4). Picking looks on that layer too (Viewport.tsx).
 
-/**
- * A light's icon: a ball, with a spot's cone at its real angle and a
- * directional light's beam, both along local −Z where the light shines.
- */
+// Small pickable wire marker. An area light's interior stays open so a
+// photographer can select the subject behind a large softbox.
 function LightIcon({ light, edge }: { light: SceneObject['light']; edge: string | null }) {
   const color = edge ?? light?.color ?? '#ffffff'
+  const directional = light?.type === 'directional'
   return (
-    <group>
-      <mesh layers={ASIDE_LAYER}>
-        <sphereGeometry args={[0.15, 16, 8]} />
-        <meshBasicMaterial color={color} />
-      </mesh>
+    <group name="light-wire">
+      <lineSegments layers={ASIDE_LAYER} geometry={directional ? sun : centre} raycast={pickLinesRaycast}>
+        <lineBasicMaterial color={color} />
+      </lineSegments>
       {light?.type === 'spot' && <SpotCone angle={light.angle ?? lightDefaults.angle} color={color} />}
-      {light?.type === 'directional' && (
-        <mesh layers={ASIDE_LAYER} position={[0, 0, -0.4]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.02, 0.02, 0.5, 6]} />
-          <meshBasicMaterial color={color} />
-        </mesh>
-      )}
       {light && light.type !== 'directional' && lightSize(light) > 0 && <RadiusRing radius={lightSize(light)} color={color} />}
       {light?.type === 'area' && <AreaOutline light={light} color={color} />}
     </group>
@@ -279,38 +286,40 @@ function SpotCone({ angle, color }: { angle: number; color: string }) {
   )
 }
 
-/** A unit square's outline in its xy plane, corners at ±1, its last point its first. */
-const unitSquare = /*@__PURE__*/ (() => {
-  const g = new BufferGeometry()
-  g.setAttribute('position', new Float32BufferAttribute([1, 1, 0, -1, 1, 0, -1, -1, 0, 1, -1, 0, 1, 1, 0], 3))
-  return g
-})()
+function segments(points: number[]) {
+  return new BufferGeometry().setAttribute('position', new Float32BufferAttribute(points, 3))
+}
+const cross = [-0.065, 0, 0, 0.065, 0, 0, 0, -0.065, 0, 0, 0.065, 0, 0, 0, -0.065, 0, 0, 0.065]
+const centre = segments(cross)
+const sun = segments([...cross, ...[-0.09, 0, 0.09].flatMap((x) =>
+  [x, 0, 0, x, 0, -0.6, x, 0, -0.6, x + 0.04, 0, -0.5, x, 0, -0.6, x - 0.04, 0, -0.5])])
+const direction = segments([0, 0, 0, 0, 0, -0.4])
 
-/**
- * An area light's face, as Blender draws it (data: 面光源): its outline, width × height in the object's XY plane,
- * and a tick along −Z, the way it shines. Drawn in the object's group, its outline scales with the object and its
- * parents as the light's face does (render/lightModel/lights.ts SceneAreaLight); never picked.
- */
+function perimeter(n: number) {
+  const vertices: number[] = []
+  const scale = n === 64 ? 1 : 1 / Math.cos(Math.PI / n)
+  for (let i = 0; i < n; i++) {
+    for (const j of [i, i + 1]) {
+      const a = ((j + 0.5) * 2 * Math.PI) / n
+      vertices.push(Math.cos(a) * scale, Math.sin(a) * scale, 0)
+    }
+  }
+  return segments(vertices)
+}
+const faces = { rectangle: perimeter(4), octagon: perimeter(8), ellipse: perimeter(64) }
+
 function AreaOutline({ light, color }: { light: NonNullable<SceneObject['light']>; color: string }) {
   const face = aperture(light)
-  const ellipse = face.shape !== 'rectangle'
-  const outline = useMemo(() => {
-    const line = new Line(ellipse ? unitCircle : unitSquare, new LineBasicMaterial())
-    line.layers.set(ASIDE_LAYER)
-    line.raycast = () => {}
-    line.name = 'area-outline'
-    return line
-  }, [ellipse])
-  useEffect(() => () => outline.material.dispose(), [outline])
-  outline.material.color.set(color)
-  outline.scale.set(face.width / 2, face.height / 2, 1)
+  const shape = face.shape === 'octagon' || face.shape === 'rectangle' ? face.shape : 'ellipse'
   return (
     <>
-      <primitive object={outline} />
-      <mesh layers={ASIDE_LAYER} position={[0, 0, -0.2]} rotation={[Math.PI / 2, 0, 0]}>
-        <cylinderGeometry args={[0.01, 0.01, 0.4, 6]} />
-        <meshBasicMaterial color={color} />
-      </mesh>
+      <lineSegments name="area-outline" layers={ASIDE_LAYER} geometry={faces[shape]}
+        scale={[face.width / 2, face.height / 2, 1]} raycast={pickLinesRaycast}>
+        <lineBasicMaterial color={color} />
+      </lineSegments>
+      <lineSegments layers={ASIDE_LAYER} geometry={direction} raycast={pickLinesRaycast}>
+        <lineBasicMaterial color={color} />
+      </lineSegments>
     </>
   )
 }
@@ -329,8 +338,7 @@ const ringScale = /*@__PURE__*/ new Vector3()
 /**
  * A point or spot light's radius, as Blender draws it: a circle facing the camera, its radius the light's in the
  * world whatever its object's or groups' scales (the light does not scale with them, Epic U8). Its world matrix is
- * written every frame, from the light's world position, the camera's turn and the radius; drawn over the icon's
- * sphere, which a radius under 0.15 m sits inside, and never picked.
+ * written every frame, from the light's world position, the camera's turn and the radius; never picked.
  */
 function RadiusRing({ radius, color }: { radius: number; color: string }) {
   const ring = useMemo(() => {
@@ -400,8 +408,8 @@ function CameraFrustum({ scene, object, edge }: { scene: EvaluatedScene; object:
   useEffect(() => () => marks.dispose(), [marks])
   return (
     <group>
-      <lineSegments layers={ASIDE_LAYER} geometry={geometry} raycast={pickLinesRaycast}>
-        <lineBasicMaterial color={edge ?? '#3b3b3b'} />
+      <lineSegments name="camera-frustum" layers={ASIDE_LAYER} geometry={geometry} raycast={pickLinesRaycast}>
+        <lineBasicMaterial color={edge ?? '#627688'} />
       </lineSegments>
       <lineSegments layers={ASIDE_LAYER} geometry={marks} raycast={noRaycast}>
         <lineBasicMaterial color={edge ?? (dof ? '#c2410c' : '#3b3b3b')} />

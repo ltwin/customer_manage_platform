@@ -1176,7 +1176,9 @@ export class SceneRenderer {
         picture = accumulateNode as unknown as Node<'vec4'>
       }
     } else {
-      const beautyLayers = look.transparent ? layers(0, ASIDE_LAYER) : layers(0, ASIDE_LAYER, SKY_LAYER)
+      // A shared monitor can also draw the workbench while GI is warming.
+      const beautyLayers = look.transparent ? layers(0) : layers(0, SKY_LAYER)
+      if (this.viewport && !this.monitorView) beautyLayers.enable(ASIDE_LAYER)
       const beauty = own(
         wireframe
           ? new BackgroundlessPass(PassNode.COLOR, scene, camera, { samples: msaa })

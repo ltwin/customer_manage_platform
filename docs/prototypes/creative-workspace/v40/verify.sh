@@ -56,6 +56,15 @@ for mode in "$@"; do
       file="shoot40-$mode"
       if [ "$mode" = empty ]; then file=shoot39-entry; fi
       check "$mode" env QA_COMPACT=1 QA_LIGHT_BROWSER=1 QA_WEBGL=1 node "frontend/scripts/$file.e2e.mjs" ;;
+    equipment)
+      require_scene
+      limit 350
+      check equipment-unit node --test --test-isolation=none --experimental-transform-types frontend/scripts/shoot40-equipment.test.mjs frontend/scripts/creative-scene-pick-lines.test.ts
+      limit 2100
+      check equipment-views env QA_COMPACT=1 QA_LIMIT_BROWSER=1 QA_PHASE=views QA_WEBGL=0 QA_LIGHT_BROWSER=0 node frontend/scripts/shoot40-equipment.e2e.mjs
+      check equipment-props env QA_COMPACT=1 QA_LIMIT_BROWSER=1 QA_PHASE=props QA_WEBGL=1 QA_LIGHT_BROWSER=1 node frontend/scripts/shoot40-equipment.e2e.mjs
+      limit 1500
+      check equipment-output env QA_COMPACT=1 QA_LIMIT_BROWSER=1 QA_WEBGL=0 QA_LIGHT_BROWSER=0 node frontend/scripts/shoot40-equipment-output.e2e.mjs ;;
     motion)
       require_scene
       limit 2150
@@ -82,7 +91,7 @@ for mode in "$@"; do
       check types frontend/node_modules/.bin/tsc -b frontend --pretty false ;;
     lint)
       limit 760
-      check lint bash -c 'cd frontend && ./node_modules/.bin/oxlint --threads=1 src/shootphoto src/shootbinding/{version,native}.ts src/shootdemo/entry.ts src/shootdirector/App.tsx src/shootpose/{Inspector.tsx,layout.ts} src/shootcamera/session.ts src/creative-canvas/editor/documentExtension.ts src/creative-scene/{SceneEditor.tsx,viewportSession.ts,workspaceViewport.tsx,editing.ts,panels/Properties.tsx,rig/{tracking,trackEdit,attachmentRuntime,contactTransform}.ts,rig/{TrackGuide,TrackingPanel}.tsx,state/{apply,workingFrame,sceneStore}.ts,timeline/{channels,keys}.ts} scripts/shoot40-*.mjs scripts/{studio-track,studio-tools,scene-grip,shoot34-harness,shoot38-sample,shoot38-studio,shoot38-sample.e2e,shoot39-download.e2e,shoot39-entry.e2e,shoot39-switch.e2e}.mjs vite.shoot-v40.ts' ;;
+      check lint bash -c 'cd frontend && ./node_modules/.bin/oxlint --threads=1 src/shootphoto src/shootbinding/{version,native}.ts src/shootdemo/entry.ts src/shootdirector/App.tsx src/shootpose/{Inspector.tsx,layout.ts} src/shootcamera/session.ts src/creative-canvas/editor/documentExtension.ts src/creative-scene/{SceneEditor.tsx,Viewport.tsx,fixtures/{FixtureHelper.tsx,equipment*.ts},objects/SceneObjects.tsx,render/sceneRenderer.ts,viewportSession.ts,workspaceViewport.tsx,editing.ts,panels/Properties.tsx,rig/{tracking,trackEdit,attachmentRuntime,contactTransform}.ts,rig/{TrackGuide,TrackingPanel}.tsx,state/{apply,workingFrame,sceneStore}.ts,timeline/{channels,keys}.ts} scripts/shoot40-*.mjs scripts/{studio-track,studio-tools,scene-grip,shoot34-harness,shoot38-sample,shoot38-studio,shoot38-sample.e2e,shoot39-download.e2e,shoot39-entry.e2e,shoot39-switch.e2e}.mjs vite.shoot-v40.ts' ;;
     unit)
       limit 930
       check timeline node --test --test-concurrency=1 --experimental-transform-types frontend/scripts/creative-scene-{camera,interaction,lighting,rig*,timeline*,pose-*,workspace-shell}.test.ts
@@ -95,7 +104,7 @@ for mode in "$@"; do
       if [ "$mode" = gi ]; then engine='实时 GI'; fi
       check "$mode" env QA_STAGE=7 QA_ROUNDS=3 QA_FIRST_IDLE=1200 QA_ENGINE="$engine" node frontend/scripts/shoot39-switch.e2e.mjs "$sample" ;;
     *)
-      echo "可选 core scene dual light camera scope empty motion view download journey go schema types lint unit switch gi" >&2
+      echo "可选 core scene dual light camera scope empty equipment motion view download journey go schema types lint unit switch gi" >&2
       exit 2 ;;
   esac
 done
