@@ -49,7 +49,7 @@ func Fingerprint(s Scene, cameraID, pass string) (string, bool) {
 		p.Environment = Environment{}
 	}
 	// Under a physical sky a lit image is exposed by its camera: ISO, shutter
-	// and aperture (W2). Anywhere else the camera's exposure draws nothing.
+	// and aperture (W2). A photo camera also exposes non-physical sets.
 	physicalLit := pass == PassLit && s.Environment.Sky.Kind == SkyPhysical
 	shown := shownIn(s.Objects)
 	keepFull, keepAncestor := fingerprintScope(s.Objects, cameraID, pass)
@@ -78,6 +78,9 @@ func Fingerprint(s Scene, cameraID, pass string) (string, bool) {
 		if o.Camera != nil {
 			found = true
 			c := *o.Camera
+			if pass == PassLit && c.ExposureMode != nil && *c.ExposureMode == ExposurePhoto {
+				physicalLit = true
+			}
 			c.Label = nil
 			// Depth of field only blurs clay and lit images.
 			if pass == PassLine || c.DepthOfField != nil && !*c.DepthOfField {
@@ -95,6 +98,8 @@ func Fingerprint(s Scene, cameraID, pass string) (string, bool) {
 			switch {
 			case !physicalLit:
 				c.ISO, c.ShutterS, c.ExposureMode, c.ExposureCompensation = nil, nil, nil, nil
+			case *c.ExposureMode == ExposurePhoto:
+				c.ExposureCompensation = nil
 			case *c.ExposureMode == ExposureAmbient:
 				c.ISO, c.ShutterS = nil, nil
 				if !*c.DepthOfField {

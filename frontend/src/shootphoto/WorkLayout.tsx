@@ -1,4 +1,5 @@
 import { useState, useRef, type ReactNode, type CSSProperties, type PointerEvent as Pointer } from 'react'
+import { meterStudio } from '../shootbinding/version.ts'
 import { X, GripHorizontal } from 'lucide-react'
 
 function Reference({ src, clear }: { src: string; clear: () => void }) {
@@ -139,7 +140,7 @@ export function WorkLayout({
             物件属性
           </button>
           <button aria-pressed={!side} onClick={() => compactPanel(false)}>
-            顶视与清单
+            {meterStudio ? '顶视与测光' : '顶视与清单'}
           </button>
         </div>
       )}
@@ -151,7 +152,7 @@ export function WorkLayout({
       {right && grip('right', '调整取景栏宽度')}
       {right && grip('height', '调整取景与顶视高度')}
       <button className="ph-mini-toggle" onClick={() => switchSmall(!floor)}>
-        {floor ? '取景' : '顶视'}
+        {floor ? '取景' : meterStudio ? '顶视 / 测光' : '顶视'}
       </button>
       {reference && <Reference src={reference} clear={clear} />}
     </div>

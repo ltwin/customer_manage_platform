@@ -33,6 +33,7 @@ import { modelCache } from '../creative-scene/models/cache.ts'
 import { modelKey } from '../creative-scene/models/key.ts'
 import { summaryOf } from '../creative-scene/models/catalog.ts'
 import { pose, posableOf, poseFromScene, type Posable } from '../creative-scene/rig/pose.ts'
+import { rated, axialEnergy } from '../creative-scene/fixtures/flash.ts'
 import { aperture } from '../creative-scene/fixtures/catalog.ts'
 import { lightDefaultsOf } from '../creative-scene/timeline/channels.ts'
 import { shownIn } from '../creative-scene/objects/shadowBudget.ts'
@@ -141,6 +142,7 @@ export class StudioScene {
       ? [
           o.light.type,
           face?.shape,
+          o.light.fixture?.head,
           o.light.fixture?.modifier,
           o.light.fixture?.grid,
           o.light.fixture?.cloth,
@@ -241,10 +243,10 @@ export class StudioScene {
     item.destroy()
     this.pieces.delete(id)
   }
-  pick(c: Camera, ndc: Vector2) {
+  pick(c: Camera, ndc: Vector2, surfaces=false) {
     this.ray.setFromCamera(ndc, c)
     const groups = [...this.pieces.values()]
-      .filter((p) => p.group.visible && p.group.userData.pick)
+      .filter((p) => p.group.visible && (surfaces?p.group.userData.surface:p.group.userData.pick))
       .map((p) => p.group)
     const hit = this.ray.intersectObjects(groups, true)[0]
     if (!hit) return
@@ -301,6 +303,7 @@ export class StudioScene {
       if (!p) continue
       if (!this.pieces.has(o.id)) {
         p.group.userData.id = o.id
+        p.group.userData.surface = !o.light && !o.camera
         p.group.userData.pick = !o.primitive || (o.primitive.builtin !== 'ground@1' && !o.locked)
         this.pieces.set(o.id, p)
         this.scene.add(p.group)
@@ -353,7 +356,7 @@ export class StudioScene {
           Math.max(1, at.distanceToSquared(center))
       l.position.copy(center).addScaledVector(dir, -5)
       l.color.set(spec.color)
-      l.intensity = Math.min(4, Math.sqrt(spec.intensity * scale) * 0.68)
+      l.intensity = Math.min(4, Math.sqrt((rated(spec.fixture) ? axialEnergy(spec.fixture)/12 : spec.intensity) * scale) * 0.68)
     })
     gpu.advanceFrame()
     renderer.render(this.scene, c)

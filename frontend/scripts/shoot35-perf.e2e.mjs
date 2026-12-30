@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { testStudio } from './shoot34-harness.mjs'
-if (!['v35', 'v36'].includes(process.env.EXPO_DEMO) && process.env.QA_PHASE !== '0')
-  throw Error('请使用 EXPO_DEMO=v35 或 v36')
+if (!['v35', 'v36', 'v37'].includes(process.env.EXPO_DEMO) && process.env.QA_PHASE !== '0')
+  throw Error('请使用 EXPO_DEMO=v35、v36 或 v37')
 const phase = Number(process.env.QA_PHASE ?? 6)
 await testStudio('GI 拖灯', async ({ page, fresh, ph, ready, click, enter, shot }) => {
   await page.addInitScript(() => {
@@ -167,7 +167,9 @@ await testStudio('GI 拖灯', async ({ page, fresh, ph, ready, click, enter, sho
     await click('切换取景面板')
     await page.waitForTimeout(220)
     const count = await page.evaluate(() => metrics.renders.length)
-    await ph.getByLabel('强度', { exact: true }).press('ArrowRight')
+    await ph
+      .getByLabel(process.env.EXPO_DEMO === 'v37' ? '闪光档位' : '强度', { exact: true })
+      .press('ArrowRight')
     await page.waitForTimeout(330)
     assert.equal(await page.evaluate(() => metrics.renders.length), count, '取景隐藏后应停画')
     await click('切换取景面板')
@@ -185,7 +187,9 @@ await testStudio('GI 拖灯', async ({ page, fresh, ph, ready, click, enter, sho
         await new Promise((r) => setTimeout(r, 45))
       }
     })
-    await ph.getByLabel('强度', { exact: true }).press('ArrowRight')
+    await ph
+      .getByLabel(process.env.EXPO_DEMO === 'v37' ? '闪光档位' : '强度', { exact: true })
+      .press('ArrowRight')
     await ready()
     const pos = await lamp.boundingBox()
     await page.mouse.move(pos.x + pos.width / 2, pos.y + pos.height / 2)

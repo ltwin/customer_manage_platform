@@ -1,3 +1,5 @@
+import { photoMode } from '../fixtures/flash.ts'
+import { meterStudio } from '../../shootbinding/version.ts'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Euler, MathUtils, Quaternion } from 'three'
 import type { ObjectUpdate, SceneObject } from '../api.ts'
@@ -866,8 +868,9 @@ function CameraExposure({ camera, name, physical, readOnly, onCamera }: {
   readOnly: boolean
   onCamera: (camera: NonNullable<ObjectUpdate['camera']>, label: string, merge?: string) => void
 }) {
-  const manual = camera.exposure_mode === 'manual'
-  const disabled = !physical || readOnly
+  const photo = camera.exposure_mode === 'photo'
+  const manual = camera.exposure_mode === 'manual' || photo
+  const disabled = readOnly || (!physical && !meterStudio && !photo)
   return (
     <fieldset className="cc-scene-camera-exposure" disabled={disabled} aria-label="曝光">
       <legend>曝光</legend>
@@ -876,9 +879,12 @@ function CameraExposure({ camera, name, physical, readOnly, onCamera }: {
           <button type="button" aria-pressed={!manual} onClick={() => manual && onCamera({ exposure_mode: 'ambient' }, `「${name}」改为环境测光`)}>
             环境测光
           </button>
-          <button type="button" aria-pressed={manual} onClick={() => !manual && onCamera({ exposure_mode: 'manual' }, `「${name}」改为手动曝光`)}>
+          <button type="button" aria-pressed={manual && !photo} onClick={() => (!manual || photo) && onCamera({ exposure_mode: 'manual' }, `「${name}」改为手动曝光`)}>
             手动
           </button>
+          {(meterStudio || photo) && (
+            <button type="button" aria-pressed={photo} onClick={() => !photo && onCamera(photoMode(camera,physical), '使用摄影曝光')}>摄影曝光</button>
+          )}
         </div>
       </Keyed>
       {!manual && (
@@ -935,7 +941,7 @@ function CameraExposure({ camera, name, physical, readOnly, onCamera }: {
           <output aria-label="EV100">{ev100(camera.f_stop, camera.shutter_s, camera.iso).toFixed(1)}</output>
         </span>
       )}
-      {!physical && <small>只在物理天空下生效</small>}
+      {!physical && !photo && <small>{meterStudio ? "旧曝光只在物理天空生效，棚内请选摄影曝光" : "只在物理天空下生效"}</small>}
     </fieldset>
   )
 }

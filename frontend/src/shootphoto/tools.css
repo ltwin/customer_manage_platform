@@ -607,3 +607,18 @@
 @container (max-width: 290px) {
  .ph-spec:has(.ph-quality) > span[title="对焦与构图"] {display:none}
 }
+
+.ph .ph-monitor select.ph-light-view {
+  color: #d6d6dd;
+  background: #2b2c30;
+  border: 1px solid #434448;
+  border-radius: 5px;
+  padding: 2px 4px;
+  height: 23px;
+  font-size: 11px;
+  max-width: 76px;
+}
+.ph .ph-monitor select.ph-light-view[data-active='true'] {
+  border-color: #80d2b7;
+  color: #a5fae3;
+}

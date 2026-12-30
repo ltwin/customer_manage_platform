@@ -118,6 +118,8 @@ export type Frame = {
    * and the global uniform just before drawing.
    */
   preExposure?: number
+  /** Exposure interval of a still camera in photographic mode. */
+  shutterS?: number
   /** The night look's strength for this frame (world/nightLook.ts): lit under a physical sky after dusk, 0 otherwise. */
   nightLook?: number
   /** Wireframe has no surfaces to shade: no AO, no blur. */
@@ -992,7 +994,7 @@ export class SceneRenderer {
   private view: ProbeView | null = null
   private viewing: ProbeVolume | null = null
   /** A picture's probes warmed (warm): frozen from then on, if pictures freeze them (engines.ts PICTURE_AFTER_WARMUP). */
-  private warmedVolume: { volume: ProbeVolume; preExposure: number } | null = null
+  private warmedVolume: { volume: ProbeVolume; preExposure: number; shutterS?: number } | null = null
   /** Frames this renderer has stepped its probes for: their rays' turn and random numbers come from it alone (P3). */
   private frames = 0
 
@@ -1478,7 +1480,7 @@ export class SceneRenderer {
       if (i > 0) await yieldToPage()
       if (this.disposed || signal?.aborted) return
       // Written and dispatched in one synchronous run, as a frame's (world/exposure.ts preExposure).
-      applyExposure(this.scene, frame.preExposure ?? 1)
+      applyExposure(this.scene, frame.preExposure ?? 1, frame.shutterS)
       try {
         if (this.scene.matrixWorldAutoUpdate) this.scene.updateMatrixWorld()
         for (const end = Math.min(n, i + WARM_CHUNK); i < end; i++) {
@@ -1491,7 +1493,7 @@ export class SceneRenderer {
       }
       onProgress?.(i)
     }
-    if (probes.warm && n > 0) this.warmedVolume = { volume: probes, preExposure: frame.preExposure ?? 1 }
+    if (probes.warm && n > 0) this.warmedVolume = { volume: probes, preExposure: frame.preExposure ?? 1, shutterS: frame.shutterS }
   }
 
   /** Draws a frame into the renderer's canvas. */
@@ -1676,14 +1678,14 @@ export class SceneRenderer {
     const exposure = renderer.toneMappingExposure
     renderer.toneMappingExposure = frame.exposure ?? 1
     // Written and drawn in one synchronous call: no await between (world/exposure.ts preExposure).
-    applyExposure(this.scene, frame.preExposure ?? 1)
+    applyExposure(this.scene, frame.preExposure ?? 1, frame.shutterS)
     // The layer in step with the scene, its light rows as exposed for this frame (S1 design「主流程」), its meshes
     // where this frame draws them: three brings matrixWorld up to date only as it renders.
     if (gi && !frame.playing) {
       if (this.scene.matrixWorldAutoUpdate) this.scene.updateMatrixWorld()
       this.trace().sync()
       const frozen = probes && this.warmedVolume?.volume === probes && probes.warm &&
-        this.warmedVolume.preExposure === (frame.preExposure ?? 1) && (gpuTestHooks.probeAfterWarm ?? PICTURE_AFTER_WARMUP) === 'freeze'
+        this.warmedVolume.preExposure === (frame.preExposure ?? 1) && this.warmedVolume.shutterS === frame.shutterS && (gpuTestHooks.probeAfterWarm ?? PICTURE_AFTER_WARMUP) === 'freeze'
       if (probes && !frozen) {
         this.warmedVolume = null
         // A cold start's levels every frame till they are warm, the viewport asking for frames meanwhile.

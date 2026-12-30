@@ -240,6 +240,7 @@ const (
 const (
 	ExposureAmbient = "ambient"
 	ExposureManual  = "manual"
+	ExposurePhoto   = "photo" // Explicit camera only. All environments, manual flash sync.
 	exposureAuto    = "auto"
 	// The ambient metering's compensation, ± stops.
 	maxExposureCompensation = 5
@@ -445,7 +446,7 @@ type Camera struct {
 	FocusObjectID *string   `json:"focus_object_id,omitempty"`
 	ISO           *float64  `json:"iso,omitempty"`
 	ShutterS      *float64  `json:"shutter_s,omitempty"`
-	// ExposureMode is ambient or manual; ExposureCompensation, in stops, only
+	// ExposureMode is ambient, manual or photo; ExposureCompensation, in stops, only
 	// exposes an ambient-metered camera (Epic revision v5).
 	ExposureMode         *string  `json:"exposure_mode,omitempty"`
 	ExposureCompensation *float64 `json:"exposure_compensation,omitempty"`
@@ -1464,8 +1465,8 @@ func validateCamera(c Camera) error {
 	if !in(*c.ShutterS, 1.0/8000, 30) {
 		return errors.New("快门 shutter_s 须在 0.000125…30 秒（1/8000 s…30 s）之间")
 	}
-	if m := *c.ExposureMode; m != ExposureAmbient && m != ExposureManual {
-		return errors.New("曝光模式 exposure_mode 须为 ambient 或 manual")
+	if m := *c.ExposureMode; m != ExposureAmbient && m != ExposureManual && m != ExposurePhoto {
+		return errors.New("曝光模式 exposure_mode 须为 ambient、manual 或 photo")
 	}
 	if !in(*c.ExposureCompensation, -maxExposureCompensation, maxExposureCompensation) {
 		return fmt.Errorf("曝光补偿 exposure_compensation 须在 −%d…%d 档之间", maxExposureCompensation, maxExposureCompensation)

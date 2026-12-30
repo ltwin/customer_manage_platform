@@ -134,6 +134,8 @@ export function cameraFraming(scene: EvaluatedScene, id: string, side = longSide
 /** A scene camera's exposure: ambient metering with its compensation, or by hand at its ISO, shutter and aperture (W2 design「曝光」, Epic revision v5); the server stores every field. */
 export function cameraExposure(c: NonNullable<SceneObject['camera']>): ViewerExposure {
   const camera = { ...cameraDefaults, ...c }
+  if (camera.exposure_mode === 'photo')
+    return { mode: 'photo', ev100: ev100(camera.f_stop, camera.shutter_s, camera.iso), shutterS: camera.shutter_s }
   return camera.exposure_mode === 'manual' ? { mode: 'manual', ev100: ev100(camera.f_stop, camera.shutter_s, camera.iso) } : { mode: 'ambient', compensation: camera.exposure_compensation }
 }
 

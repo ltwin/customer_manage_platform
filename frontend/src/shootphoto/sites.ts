@@ -1,3 +1,5 @@
+import { meterStudio } from '../shootbinding/version.ts'
+import { starterFlash } from '../creative-scene/fixtures/flash.ts'
 import { Vector3 } from 'three'
 import type {
   SceneObject,
@@ -129,7 +131,14 @@ export function placeSite(
   if (choice.lights) {
     const head = actorID ? targetOf(b, d, 'head') : at.clone().add(new Vector3(0, 1.5, 0))
     for (const [i, type] of (['soft', 'strip'] as const).entries()) {
-      const lamp = addFixture(b, d, type).draft.lamps.at(-1)!
+      const lamp = addFixture(
+        b,
+        d,
+        type,
+        undefined,
+        meterStudio ? starterFlash(i === 1) : undefined,
+      ).draft.lamps.at(-1)!
+      if (meterStudio) lamp.name = i ? '轮廓光' : '主灯'
       lamp.order = firstOrder + 2 + i
       lamp.transform.position = at
         .clone()

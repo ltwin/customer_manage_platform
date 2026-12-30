@@ -17,32 +17,46 @@ import (
 
 // Enabled by the shared photography workspace. Both the desktop and this tool use the
 // same fixture definitions, camera optics and evaluated skeletons.
-func registerStudioTools(features bool) {
+func registerStudioTools(features, meter bool) {
 	extensionTools = append(extensionTools, agentToolDefinition{
 		entry:     ToolEntry{Key: "inspect_studio", Version: 1, DisplayName: "检查现场、机位和取景边界", EffectClass: "read_only"},
-		bind:      func(h *runtimeHandler) tool.InvokableTool { return &studioTool{h: h, fixtures: features} },
+		bind:      func(h *runtimeHandler) tool.InvokableTool { return &studioTool{h: h, fixtures: features, meter: meter} },
 		resources: sceneResources(false),
 	}, agentToolDefinition{
-		entry:     ToolEntry{Key: "adjust_studio", Version: 1, DisplayName: "调整灯具或摄影机", EffectClass: "write", MaxImpact: 2},
-		bind:      func(h *runtimeHandler) tool.InvokableTool { return &studioTool{h: h, write: true, fixtures: features} },
+		entry: ToolEntry{Key: "adjust_studio", Version: 1, DisplayName: "调整灯具或摄影机", EffectClass: "write", MaxImpact: 2},
+		bind: func(h *runtimeHandler) tool.InvokableTool {
+			return &studioTool{h: h, write: true, fixtures: features, meter: meter}
+		},
 		resources: sceneResources(true),
 	})
 }
 
 type studioTool struct {
+	meter    bool
 	fixtures bool
 	h        *runtimeHandler
 	write    bool
 }
 
 type studioRequest struct {
-	DocumentID string   `json:"document_id"`
-	Frame      *int     `json:"frame"`
-	Camera     string   `json:"camera_id,omitempty"`
-	Subject    string   `json:"subject_id,omitempty"`
-	Headwear   *float64 `json:"headwear_m,omitempty"`
+	MeterTarget string    `json:"meter_target,omitempty"`
+	MeterAt     []float64 `json:"meter_at,omitempty"`
+	MeterToward string    `json:"meter_toward,omitempty"`
+	DocumentID  string    `json:"document_id"`
+	Frame       *int      `json:"frame"`
+	Camera      string    `json:"camera_id,omitempty"`
+	Subject     string    `json:"subject_id,omitempty"`
+	Headwear    *float64  `json:"headwear_m,omitempty"`
 }
 type studioEdit struct {
+	MatchExposure bool     `json:"match_exposure,omitempty"`
+	FlashThirds   *int     `json:"flash_thirds,omitempty"`
+	FStop         *float64 `json:"f_stop,omitempty"`
+	ISO           *float64 `json:"iso,omitempty"`
+	Shutter       *float64 `json:"shutter_s,omitempty"`
+	RoomISO       *float64 `json:"ambient_iso,omitempty"`
+	RoomTime      *float64 `json:"ambient_shutter_s,omitempty"`
+	RoomFStop     *float64 `json:"ambient_f_stop,omitempty"`
 	studioRequest
 	Revision revisionArg `json:"based_on_revision"`
 	Scope    string      `json:"scope,omitempty"`
@@ -104,6 +118,9 @@ func (t *studioTool) Info(context.Context) (*schema.ToolInfo, error) {
 		params["aspect"] = &schema.ParameterInfo{Type: schema.String, Desc: "画幅宽:高"}
 		params["roll_deg"] = &schema.ParameterInfo{Type: schema.Number, Desc: "绝对倾斜角，与取景面板一致"}
 	}
+	if t.meter {
+		desc += studioMeterParams(params, t.write)
+	}
 	return &schema.ToolInfo{Name: name, Desc: desc, ParamsOneOf: schema.NewParamsOneOfByParams(params)}, nil
 }
 
@@ -121,6 +138,9 @@ func (t *studioTool) InvokableRun(ctx context.Context, raw string, _ ...tool.Opt
 	}
 	if !t.fixtures && (a.Head != "" || a.Modifier != "" || a.Grid != nil || a.Cloth != nil || a.Gel != "" || a.Fixture == "lamp") {
 		return "", refuseTool("当前版本不支持摄影器材装配")
+	}
+	if !t.meter && a.photographic() {
+		return "", refuseTool("该版本没有机身测光和闪光功率工具")
 	}
 	if t.write && a.Revision <= 0 {
 		return "", refuseTool("操作前请读取场景修订")
@@ -179,7 +199,7 @@ func (t *studioTool) solve(ctx context.Context, tx store.TxAccountScope, a studi
 	if len(snapshot) > 0 && (json.Unmarshal(snapshot, &state) != nil || !state.Studio.valid()) {
 		return nil, ErrRunState
 	}
-	input, err := json.Marshal(map[string]any{"source": current.Content.Payload.Scene, "args": a, "studio": state.Studio, "inspect": !t.write, "photometric": t.fixtures})
+	input, err := json.Marshal(map[string]any{"source": current.Content.Payload.Scene, "args": a, "studio": state.Studio, "inspect": !t.write, "photometric": t.fixtures, "metering": t.meter})
 	if err != nil {
 		return nil, err
 	}

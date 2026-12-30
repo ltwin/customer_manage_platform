@@ -1,0 +1,463 @@
+.ph .ex-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: #dadce3;
+  padding: 10px 12px 13px;
+  overflow: auto;
+  min-height: 0;
+}
+.ph .ex-meter > * {
+  flex: none;
+}
+.ph .ex-gallery {
+  color: #bbcadb;
+  font-size: 11px;
+  white-space: nowrap;
+  text-decoration: none;
+  margin-right: 4px;
+}
+.ph .ex-gallery:hover {
+  color: var(--ph-focus);
+  text-decoration: underline;
+}
+.ex-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 30px;
+  gap: 6px;
+}
+.ph .ex-line select {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  border: 1px solid #404248;
+  border-radius: 5px;
+  background: #26272b;
+  color: #e0e2e6;
+  font: inherit;
+  padding: 4px 6px;
+}
+.ph .ex-line button {
+  padding: 0;
+  min-width: 0;
+  height: 27px;
+}
+.ex-read,
+.ex-room,
+.ex-ratio {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ex-read > span {
+  display: grid;
+  gap: 2px;
+}
+.ex-read > span:last-child {
+  text-align: right;
+}
+.ex-meter small,
+.ex-meter .ex-room,
+.ex-ratio {
+  font-size: 11px;
+  color: #acafb7;
+}
+.ph .ex-read strong {
+  font-size: 19px;
+  color: var(--ph-focus);
+  font-weight: 560;
+  line-height: 24px;
+}
+.ex-read b {
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 24px;
+}
+.ex-split {
+  height: 4px;
+  border-radius: 3px;
+  background: #80b4d9;
+  overflow: hidden;
+}
+.ex-split i {
+  display: block;
+  height: 100%;
+  background: var(--ph-focus);
+}
+.ph button.ex-lamp {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr) max-content minmax(44px, max-content) 40px;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 27px;
+  text-align: left;
+  font: inherit;
+  border: 0;
+  background: transparent;
+  padding: 0 4px;
+}
+.ex-lamp span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ph button.ex-lamp:is(:hover, [aria-pressed='true']) {
+  background: #343238;
+  color: var(--ph-focus);
+}
+.ex-lamp small,
+.ex-lamp b {
+  text-align: right;
+}
+.ex-lamp b,
+.ex-room b {
+  font-weight: 500;
+}
+.ex-room {
+  padding: 5px 4px;
+  border-bottom: 1px solid var(--pr-line);
+  gap: 10px;
+}
+.ex-room span:first-child {
+  flex: 1;
+}
+.ex-ratio {
+  line-height: 16px;
+}
+.ex-bound {
+  color: #f4b88d;
+  line-height: 1.5;
+}
+.ph .ex-meter button.ex-fit {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ph-focus);
+  background: color-mix(in srgb, var(--ph-focus) 11%, transparent);
+  height: 29px;
+  font-size: 12px;
+  padding: 0 9px;
+}
+.ex-note {
+  line-height: 1.5;
+}
+.ph .ph-stage .ex-pin {
+  position: absolute;
+  border: 2px solid #ffd498;
+  background: #17191dad;
+  box-shadow: 0 0 0 1px #302418;
+  z-index: 5;
+  border-radius: 50%;
+  height: 13px;
+  width: 13px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.ph .ph-stage .ex-pin span {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 6px;
+  background: #161616da;
+  border-radius: 4px;
+  color: #ffcf8c;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.ph .ph-stageview[data-cursor='meter'] {
+  cursor: crosshair;
+}
+.ph .ph-plan[data-photo='true'] {
+  container-type: inline-size;
+}
+@container (max-width:346px) {
+  .ph .ph-plan[data-photo='true'] > header > button:not(.ex-download) svg {
+    display: none;
+  }
+  .ph .ph-plan[data-photo='true'] > header {
+    gap: 1px;
+    padding: 0 6px;
+  }
+}
+@container (max-width:270px) {
+  .ex-lamp svg {
+    display: none;
+  }
+  .ph button.ex-lamp {
+    grid-template-columns: minmax(0, 1fr) max-content minmax(42px, max-content) 38px;
+    gap: 4px;
+  }
+  .ex-meter .ex-read b {
+    font-size: 12px;
+  }
+}
+
+.ph .ex-selector {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+}
+.ph .ex-selector svg {
+  width: 14px;
+  height: 14px;
+}
+.ph .ex-selector:is(:hover, :focus-within, [data-active='true']) {
+  background: #3d3428;
+  color: var(--ph-focus);
+}
+.ph .ex-selector select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  cursor: pointer;
+}
+.ex-scope {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.ph .ex-scope[data-mode='spot'] canvas {
+  cursor: crosshair;
+  pointer-events: auto;
+}
+.ex-scope i {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  transform: translate(-50%, -50%);
+  border: 1px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #161719;
+}
+.ex-scope span {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  bottom: 5px;
+  left: 4px;
+  right: 4px;
+  color: #fff;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  background: #131519d9;
+  border-radius: 4px;
+  padding: 4px 0;
+}
+.ex-scope b {
+  height: 7px;
+  width: 48%;
+  border-radius: 3px;
+  background: linear-gradient(
+    to right,
+    #453fa7 3%,
+    #3d83df 3% 19%,
+    #3fb0b9 19% 38%,
+    #6dc67e 38% 56%,
+    #e3b662 56% 74%,
+    #fb7f43 74% 97%,
+    #ea3a53 97%
+  );
+}
+
+.ph .ex-meter button.ex-room {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  padding: 3px 4px;
+  color: #9fd1ee;
+  background: transparent;
+  border: none;
+  text-align: left;
+  font: inherit;
+  font-size: 11px;
+  gap: 7px;
+  height: 28px;
+}
+.ph .ex-meter button.ex-room:hover {
+  background: #252d35;
+}
+.ph button.ex-room[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.ex-ambient {
+  display: grid;
+  gap: 7px;
+  padding: 7px 6px;
+  background: #22232a;
+  border-radius: 6px;
+}
+.ex-ambient > div {
+  display: grid;
+  gap: 7px;
+  grid-template-columns: 1fr 1.3fr 1fr;
+}
+.ex-ambient label {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  font-size: 11px;
+}
+.ph .ex-ambient :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  height: 27px;
+  background: #17181c;
+  border: 1px solid #404149;
+  border-radius: 4px;
+  font-size: 12px;
+  padding: 0 5px;
+  color: #eee;
+}
+.ph .ph-match {
+  color: var(--ph-focus);
+  font-size: 12px;
+  width: 100%;
+  margin-top: 5px;
+}
+.ph .ex-meter .ex-ambient .ex-fit {
+  justify-content: center;
+}
+
+.ph .ph-plan button.ex-download {
+  min-width: 23px;
+  width: 23px;
+  padding: 0;
+  color: #cdd5df;
+}
+.ph button.ex-download:hover {
+  color: var(--ph-focus);
+}
+@container (max-width:272px) {
+  .ph .ph-plan .ex-gallery {
+    font-size: 10.5px;
+    margin: 0;
+  }
+  .ph .ph-plan[data-photo='true'] > header button {
+    padding-inline: 3px;
+  }
+}
+
+@container (max-width: 252px) {
+  .ph .ph-plan .ex-gallery {
+    font: 15px/1 sans-serif;
+    padding: 4px;
+  }
+  .ph .ph-plan .ex-gallery span {
+    display: none;
+  }
+  .ph .ph-plan[data-photo='true'] > header {
+    padding-inline: 3px;
+  }
+  .ph .ex-meter {
+    padding-inline: 7px;
+  }
+  .ph .ex-meter .ex-line {
+    gap: 4px;
+    grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.2fr) 23px;
+  }
+  .ph .ex-meter .ex-line select {
+    padding-inline: 3px;
+    font-size: 11px;
+  }
+}
+@container (max-width: 209px) {
+  .ph .ph-plan[data-photo='true'] > header button {
+    font-size: 10.5px;
+    padding-inline: 2px;
+    min-width: 0;
+  }
+  .ph .ph-plan .ex-gallery {
+    padding: 2px;
+  }
+  .ph .ex-meter {
+    font-size: 11px;
+  }
+  .ph .ex-meter .ex-read b {
+    font-size: 11px;
+  }
+  .ph .ex-meter .ex-read small {
+    font-size: 10px;
+  }
+  .ph .ex-lamp small {
+    font-size: 10px;
+  }
+  .ph .ex-meter button.ex-room {
+    gap: 3px;
+    font-size: 10px;
+  }
+  .ph .ex-meter button.ex-room svg {
+    display: none;
+  }
+  .ph .ex-lamp > span {
+    min-width: 0;
+  }
+  .ph .ex-meter button.ex-lamp {
+    grid-template-columns: minmax(0, 1fr) max-content max-content 32px;
+    padding-inline: 0;
+    gap: 4px;
+  }
+}
+@container (max-width: 288px) {
+  .ph .ph-monitor > .ph-line:has(.ph-light-view) {
+    padding-inline: 5px;
+    gap: 2px;
+  }
+  .ph .ph-monitor > .ph-line:has(.ph-light-view) b {
+    white-space: nowrap;
+    gap: 3px;
+  }
+  .ph .ph-monitor > .ph-line:has(.ph-light-view) .ex-camera-name {
+    display: none;
+  }
+  .ph .ph-monitor select.ph-light-view {
+    min-width: 62px;
+  }
+}
+@container (max-width: 200px) {
+  .ph .ph-monitor > .ph-line:has(.ph-light-view) b {
+    display: none;
+  }
+  .ph .ph-monitor select.ph-light-view {
+    appearance: none;
+    min-width: 34px;
+    padding-inline: 1px;
+    text-align: center;
+    font-size: 10px;
+    height: 20px;
+  }
+  .ph .ph-monitor > .ph-line:has(.ph-light-view) {
+    gap: 1px;
+    padding-inline: 2px;
+  }
+  .ph .ph-monitor > .ph-line:has(.ph-light-view) :is(button, label) {
+    min-width: 17px;
+    width: 18px;
+    padding: 0;
+  }
+  .ph .ph-monitor > .ph-line:has(.ph-light-view) .ph-fill {
+    display: none;
+  }
+}
+.ph .ph-tools .ph-who[data-rated='true'] > .ph-line:first-child {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+}
+.ph .ph-tools .ph-who[data-rated='true'] > .ph-line:first-child .ph-fill {
+  display: none;
+}
+.ph .ph-area > .ph-plan > header > button.ex-download > svg {
+  display: block;
+}

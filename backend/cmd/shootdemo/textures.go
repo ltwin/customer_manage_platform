@@ -52,7 +52,7 @@ func (s *studioTextures) Stat(ctx context.Context, key string) (immutablefs.Meta
 	if err != nil {
 		return meta, err
 	}
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	if size != f.Bytes {
 		return meta, fmt.Errorf("unexpected size for %s", f.Name)
 	}
@@ -65,6 +65,6 @@ func (s *studioTextures) Stat(ctx context.Context, key string) (immutablefs.Meta
 	if int64(len(body)) != size || hex.EncodeToString(sum[:]) != expected {
 		return meta, fmt.Errorf("invalid published texture %s", f.Name)
 	}
-	stored, _, err := s.Local.PutImmutable(ctx, key, body, immutablefs.Metadata{Size: size, MediaType: creativescene.BuiltinTextureMediaType(f.Name), Checksum: "sha256-" + expected})
+	stored, _, err := s.PutImmutable(ctx, key, body, immutablefs.Metadata{Size: size, MediaType: creativescene.BuiltinTextureMediaType(f.Name), Checksum: "sha256-" + expected})
 	return stored, err
 }

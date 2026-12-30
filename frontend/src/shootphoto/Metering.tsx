@@ -1,3 +1,5 @@
+import { photoMode } from '../creative-scene/fixtures/flash.ts'
+import { meterStudio } from '../shootbinding/version.ts'
 import { meterFrame } from './meterFrame.ts'
 import { useAssets } from './audition.ts'
 import { useContext, useEffect, useState } from 'react'
@@ -46,7 +48,16 @@ export function CameraStrip() {
             aria-label={['取景光圈', '取景快门', '取景 ISO'][i]}
             value={optics[id] ?? cameraDefaults[id]}
             onChange={(e) =>
-              set({ ...edit, optics: { ...optics, exposure_mode: 'manual', [id]: Number(e.target.value) } })
+              set({
+                ...edit,
+                optics: {
+                  ...optics,
+                  ...(meterStudio || optics.exposure_mode === 'photo'
+                    ? photoMode(optics, s.scene.environment.sky.kind === 'physical')
+                    : { exposure_mode: 'manual' }),
+                  [id]: Number(e.target.value),
+                },
+              })
             }
           >
             {[...new Set([optics[id] ?? cameraDefaults[id], ...[fStopThirds, shutterThirds, isoThirds][i]])]

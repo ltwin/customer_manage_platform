@@ -1,3 +1,4 @@
+import { isFlash, rated, pulseEnergy } from '../fixtures/flash.ts'
 import { bindProfile, releaseProfile } from '../render/lightModel/photometry.ts'
 import { distribution } from '../fixtures/photometry.ts'
 import { aperture, fitted, gels } from '../fixtures/catalog.ts'
@@ -71,6 +72,7 @@ export function applyLight(built: BuiltLight, l: Light, final = false, casts?: b
   const { light } = built
   const v = { ...lightDefaultsOf(l.type), ...l }
   light.color.set(v.color)
+  delete light.userData.photoLevel
   light.userData.baseIntensity = v.intensity
   light.intensity = v.intensity
   if (light instanceof SceneAreaLight) {
@@ -79,6 +81,9 @@ export function applyLight(built: BuiltLight, l: Light, final = false, casts?: b
     light.width = face.width
     light.height = face.height
     const kit = fitted(l)
+    // A pulse carries integrated luminance. Only a photo camera turns
+    // it into an equivalent constant source for its exposure interval.
+    light.userData.flash = isFlash(kit)
     if (kit) {
       light.profile = bindProfile(distribution(kit), light.profile)
       const area =
@@ -86,6 +91,12 @@ export function applyLight(built: BuiltLight, l: Light, final = false, casts?: b
         face.height *
         (light.shape === 'ellipse' ? Math.PI / 4 : light.shape === 'octagon' ? 2 * (Math.SQRT2 - 1) : 1)
       light.intensity = light.userData.baseIntensity = (v.intensity * emittingArea(l, 1)) / area
+      if (rated(kit)) {
+        const energy = v.intensity > 0 ? pulseEnergy(kit) : 0
+        light.userData.photoLevel = energy / area
+        // Model view has no shutter or lens. Keep a stable working brightness.
+        light.intensity = light.userData.baseIntensity = energy / (area * 12)
+      }
       if (kit.gel && kit.gel !== 'clear') light.color.multiply(gelColor.set(gels[kit.gel][1]))
     } else {
       releaseProfile(light.profile)

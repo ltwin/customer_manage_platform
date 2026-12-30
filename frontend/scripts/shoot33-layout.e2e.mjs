@@ -5,10 +5,10 @@ import { demoURL } from '../src/shootdemo/entry.ts'
 // Supply the local three-shot sample URL from shoot33-sample. Read-only.
 const url = process.argv[2]
 if (
-  !['v33', 'v34', 'v35', 'v36'].some((v) => url?.startsWith(demoURL(v) + '#/creative/canvases/')) ||
+  !['v33', 'v34', 'v35', 'v36', 'v37'].some((v) => url?.startsWith(demoURL(v) + '#/creative/canvases/')) ||
   !url.includes('?rehearse=')
 )
-  throw Error('请传入 V33、V34 至 V36 三镜示例链接')
+  throw Error('请传入 V33 至 V37 三镜示例链接')
 const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] })
 const page = await browser.newPage({ viewport: { width: 1440, height: 920 } })
 page.setDefaultTimeout(24000)
@@ -101,7 +101,7 @@ try {
     () => document.querySelector('.ph-strip>button')?.getAttribute('aria-pressed') === 'true',
   )
   await ready()
-  if (url.startsWith(demoURL('v36'))) {
+  if (url.startsWith(demoURL('v36')) || url.startsWith(demoURL('v37'))) {
     await click('对比')
     const window = view.locator('.ph-light-compare')
     const label = await window.locator('option:checked').textContent()

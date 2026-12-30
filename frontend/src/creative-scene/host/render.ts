@@ -402,7 +402,7 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
           const world = asked && !asked.result ? picture?.world : null
           if (asked && world) {
             const { probeCheck } = await import('../render/trace/checks.ts')
-            applyExposure(three, frame.preExposure ?? 1)
+            applyExposure(three, frame.preExposure ?? 1, frame.shutterS)
             try {
               asked.result = await probeCheck(g.renderer, three, camera, world.handle, world.volume, asked)
             } finally {

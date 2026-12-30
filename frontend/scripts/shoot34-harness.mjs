@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { demoURL } from '../src/shootdemo/entry.ts'
 const entry = demoURL(
-  process.env.EXPO_DEMO === 'v36' ? 'v36' : process.env.EXPO_DEMO === 'v35' ? 'v35' : 'v34',
+  process.env.EXPO_DEMO === 'v37' ? 'v37' : process.env.EXPO_DEMO === 'v36' ? 'v36' : process.env.EXPO_DEMO === 'v35' ? 'v35' : 'v34',
 )
 export async function testStudio(name, run) {
   const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] })

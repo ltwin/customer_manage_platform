@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { testStudio } from './shoot34-harness.mjs'
 
-if (!['v35', 'v36'].includes(process.env.EXPO_DEMO)) throw Error('请使用 EXPO_DEMO=v35 或 v36')
+if (!['v35', 'v36', 'v37'].includes(process.env.EXPO_DEMO)) throw Error('请使用 EXPO_DEMO=v35、v36 或 v37')
 await testStudio('监看与曝光', async ({ page, ph, fresh, click, ready, shot }) => {
   await fresh('V35 暗棚试灯', true)
   await page.locator('.ph-startup').getByText('放置摄影棚', { exact: true }).click()
@@ -35,17 +35,24 @@ await testStudio('监看与曝光', async ({ page, ph, fresh, click, ready, shot
     )
     return rgb
   }
+  const stop = async (up) => {
+    if (process.env.EXPO_DEMO !== 'v37') return click(up ? '+1 档' : '−1 档')
+    const power = ph.getByRole('slider', { name: '闪光档位', exact: true })
+    const before = Number(await power.inputValue())
+    for (let i = 0; i < 3; i++) await click(up ? '闪光增加三分之一档' : '闪光减少三分之一档')
+    assert.equal(Number(await power.inputValue()), before + (up ? 3 : -3))
+  }
   const both = await measure('双灯')
   assert.ok(both > 5)
   await shot('studio')
   await mapLamp(1)
   await click('单灯预览')
   const one = await measure('主灯')
-  await click('−1 档')
+  await stop(false)
   const low = await measure('暗调')
   assert.ok(low < one && one < both)
-  await click('+1 档')
-  await click('+1 档')
+  await stop(true)
+  await stop(true)
   const high = await measure('亮调')
   assert.ok(high > one)
   await click('单灯预览')
@@ -67,7 +74,9 @@ await testStudio('监看与曝光', async ({ page, ph, fresh, click, ready, shot
   await page.waitForTimeout(500)
   await ready()
   await shot('large')
-  const box = await ph.getByRole('slider', { name: '强度', exact: true }).boundingBox()
+  const box = await ph
+    .getByRole('slider', { name: process.env.EXPO_DEMO === 'v37' ? '闪光档位' : '强度', exact: true })
+    .boundingBox()
   const move = async (q) => page.mouse.move(box.x + box.width * q, box.y + box.height / 2, { steps: 5 })
   await move(0.18)
   await page.mouse.down()

@@ -1368,6 +1368,7 @@ func (e CreativeAssemblyBriefMount) Valid() bool {
 const (
 	CreativeAssemblyCameraExposureModeAmbient CreativeAssemblyCameraExposureMode = "ambient"
 	CreativeAssemblyCameraExposureModeManual  CreativeAssemblyCameraExposureMode = "manual"
+	CreativeAssemblyCameraExposureModePhoto   CreativeAssemblyCameraExposureMode = "photo"
 )
 
 // Valid indicates whether the value is a known member of the CreativeAssemblyCameraExposureMode enum.
@@ -1376,6 +1377,8 @@ func (e CreativeAssemblyCameraExposureMode) Valid() bool {
 	case CreativeAssemblyCameraExposureModeAmbient:
 		return true
 	case CreativeAssemblyCameraExposureModeManual:
+		return true
+	case CreativeAssemblyCameraExposureModePhoto:
 		return true
 	default:
 		return false
@@ -4248,6 +4251,7 @@ func (e CreativeSceneBoneSocketGripAxis) Valid() bool {
 const (
 	CreativeSceneCameraExposureModeAmbient CreativeSceneCameraExposureMode = "ambient"
 	CreativeSceneCameraExposureModeManual  CreativeSceneCameraExposureMode = "manual"
+	CreativeSceneCameraExposureModePhoto   CreativeSceneCameraExposureMode = "photo"
 )
 
 // Valid indicates whether the value is a known member of the CreativeSceneCameraExposureMode enum.
@@ -4256,6 +4260,8 @@ func (e CreativeSceneCameraExposureMode) Valid() bool {
 	case CreativeSceneCameraExposureModeAmbient:
 		return true
 	case CreativeSceneCameraExposureModeManual:
+		return true
+	case CreativeSceneCameraExposureModePhoto:
 		return true
 	default:
 		return false
@@ -4447,6 +4453,8 @@ func (e CreativeSceneFixtureGrid) Valid() bool {
 
 // Defines values for CreativeSceneFixtureHead.
 const (
+	CreativeSceneFixtureHeadAd200    CreativeSceneFixtureHead = "ad200"
+	CreativeSceneFixtureHeadAd400pro CreativeSceneFixtureHead = "ad400pro"
 	CreativeSceneFixtureHeadCustom   CreativeSceneFixtureHead = "custom"
 	CreativeSceneFixtureHeadFlash    CreativeSceneFixtureHead = "flash"
 	CreativeSceneFixtureHeadNone     CreativeSceneFixtureHead = "none"
@@ -4458,6 +4466,10 @@ const (
 // Valid indicates whether the value is a known member of the CreativeSceneFixtureHead enum.
 func (e CreativeSceneFixtureHead) Valid() bool {
 	switch e {
+	case CreativeSceneFixtureHeadAd200:
+		return true
+	case CreativeSceneFixtureHeadAd400pro:
+		return true
 	case CreativeSceneFixtureHeadCustom:
 		return true
 	case CreativeSceneFixtureHeadFlash:
@@ -4480,12 +4492,15 @@ const (
 	CreativeSceneFixtureModifierBare           CreativeSceneFixtureModifier = "bare"
 	CreativeSceneFixtureModifierBox            CreativeSceneFixtureModifier = "box"
 	CreativeSceneFixtureModifierCustom         CreativeSceneFixtureModifier = "custom"
+	CreativeSceneFixtureModifierDeep120        CreativeSceneFixtureModifier = "deep120"
 	CreativeSceneFixtureModifierDish           CreativeSceneFixtureModifier = "dish"
+	CreativeSceneFixtureModifierH200           CreativeSceneFixtureModifier = "h200"
 	CreativeSceneFixtureModifierNone           CreativeSceneFixtureModifier = "none"
 	CreativeSceneFixtureModifierNovaBare       CreativeSceneFixtureModifier = "nova_bare"
 	CreativeSceneFixtureModifierNovaBox        CreativeSceneFixtureModifier = "nova_box"
 	CreativeSceneFixtureModifierNovaDiffuser   CreativeSceneFixtureModifier = "nova_diffuser"
 	CreativeSceneFixtureModifierOcta           CreativeSceneFixtureModifier = "octa"
+	CreativeSceneFixtureModifierOcta60         CreativeSceneFixtureModifier = "octa60"
 	CreativeSceneFixtureModifierReflector      CreativeSceneFixtureModifier = "reflector"
 	CreativeSceneFixtureModifierSnoot          CreativeSceneFixtureModifier = "snoot"
 	CreativeSceneFixtureModifierStormBare      CreativeSceneFixtureModifier = "storm_bare"
@@ -4504,7 +4519,11 @@ func (e CreativeSceneFixtureModifier) Valid() bool {
 		return true
 	case CreativeSceneFixtureModifierCustom:
 		return true
+	case CreativeSceneFixtureModifierDeep120:
+		return true
 	case CreativeSceneFixtureModifierDish:
+		return true
+	case CreativeSceneFixtureModifierH200:
 		return true
 	case CreativeSceneFixtureModifierNone:
 		return true
@@ -4515,6 +4534,8 @@ func (e CreativeSceneFixtureModifier) Valid() bool {
 	case CreativeSceneFixtureModifierNovaDiffuser:
 		return true
 	case CreativeSceneFixtureModifierOcta:
+		return true
+	case CreativeSceneFixtureModifierOcta60:
 		return true
 	case CreativeSceneFixtureModifierReflector:
 		return true
@@ -5114,6 +5135,27 @@ func (e CreativeSceneVolumeShape) Valid() bool {
 	}
 }
 
+// Defines values for CreativeStudioContextExposureMode.
+const (
+	CreativeStudioContextExposureModeAmbient CreativeStudioContextExposureMode = "ambient"
+	CreativeStudioContextExposureModeManual  CreativeStudioContextExposureMode = "manual"
+	CreativeStudioContextExposureModePhoto   CreativeStudioContextExposureMode = "photo"
+)
+
+// Valid indicates whether the value is a known member of the CreativeStudioContextExposureMode enum.
+func (e CreativeStudioContextExposureMode) Valid() bool {
+	switch e {
+	case CreativeStudioContextExposureModeAmbient:
+		return true
+	case CreativeStudioContextExposureModeManual:
+		return true
+	case CreativeStudioContextExposureModePhoto:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeStudioContextLightsFixtureCloth.
 const (
 	CreativeStudioContextLightsFixtureClothN0 CreativeStudioContextLightsFixtureCloth = 0
@@ -5200,6 +5242,8 @@ func (e CreativeStudioContextLightsFixtureGrid) Valid() bool {
 
 // Defines values for CreativeStudioContextLightsFixtureHead.
 const (
+	CreativeStudioContextLightsFixtureHeadAd200    CreativeStudioContextLightsFixtureHead = "ad200"
+	CreativeStudioContextLightsFixtureHeadAd400pro CreativeStudioContextLightsFixtureHead = "ad400pro"
 	CreativeStudioContextLightsFixtureHeadCustom   CreativeStudioContextLightsFixtureHead = "custom"
 	CreativeStudioContextLightsFixtureHeadFlash    CreativeStudioContextLightsFixtureHead = "flash"
 	CreativeStudioContextLightsFixtureHeadNone     CreativeStudioContextLightsFixtureHead = "none"
@@ -5211,6 +5255,10 @@ const (
 // Valid indicates whether the value is a known member of the CreativeStudioContextLightsFixtureHead enum.
 func (e CreativeStudioContextLightsFixtureHead) Valid() bool {
 	switch e {
+	case CreativeStudioContextLightsFixtureHeadAd200:
+		return true
+	case CreativeStudioContextLightsFixtureHeadAd400pro:
+		return true
 	case CreativeStudioContextLightsFixtureHeadCustom:
 		return true
 	case CreativeStudioContextLightsFixtureHeadFlash:
@@ -5233,12 +5281,15 @@ const (
 	CreativeStudioContextLightsFixtureModifierBare           CreativeStudioContextLightsFixtureModifier = "bare"
 	CreativeStudioContextLightsFixtureModifierBox            CreativeStudioContextLightsFixtureModifier = "box"
 	CreativeStudioContextLightsFixtureModifierCustom         CreativeStudioContextLightsFixtureModifier = "custom"
+	CreativeStudioContextLightsFixtureModifierDeep120        CreativeStudioContextLightsFixtureModifier = "deep120"
 	CreativeStudioContextLightsFixtureModifierDish           CreativeStudioContextLightsFixtureModifier = "dish"
+	CreativeStudioContextLightsFixtureModifierH200           CreativeStudioContextLightsFixtureModifier = "h200"
 	CreativeStudioContextLightsFixtureModifierNone           CreativeStudioContextLightsFixtureModifier = "none"
 	CreativeStudioContextLightsFixtureModifierNovaBare       CreativeStudioContextLightsFixtureModifier = "nova_bare"
 	CreativeStudioContextLightsFixtureModifierNovaBox        CreativeStudioContextLightsFixtureModifier = "nova_box"
 	CreativeStudioContextLightsFixtureModifierNovaDiffuser   CreativeStudioContextLightsFixtureModifier = "nova_diffuser"
 	CreativeStudioContextLightsFixtureModifierOcta           CreativeStudioContextLightsFixtureModifier = "octa"
+	CreativeStudioContextLightsFixtureModifierOcta60         CreativeStudioContextLightsFixtureModifier = "octa60"
 	CreativeStudioContextLightsFixtureModifierReflector      CreativeStudioContextLightsFixtureModifier = "reflector"
 	CreativeStudioContextLightsFixtureModifierSnoot          CreativeStudioContextLightsFixtureModifier = "snoot"
 	CreativeStudioContextLightsFixtureModifierStormBare      CreativeStudioContextLightsFixtureModifier = "storm_bare"
@@ -5257,7 +5308,11 @@ func (e CreativeStudioContextLightsFixtureModifier) Valid() bool {
 		return true
 	case CreativeStudioContextLightsFixtureModifierCustom:
 		return true
+	case CreativeStudioContextLightsFixtureModifierDeep120:
+		return true
 	case CreativeStudioContextLightsFixtureModifierDish:
+		return true
+	case CreativeStudioContextLightsFixtureModifierH200:
 		return true
 	case CreativeStudioContextLightsFixtureModifierNone:
 		return true
@@ -5268,6 +5323,8 @@ func (e CreativeStudioContextLightsFixtureModifier) Valid() bool {
 	case CreativeStudioContextLightsFixtureModifierNovaDiffuser:
 		return true
 	case CreativeStudioContextLightsFixtureModifierOcta:
+		return true
+	case CreativeStudioContextLightsFixtureModifierOcta60:
 		return true
 	case CreativeStudioContextLightsFixtureModifierReflector:
 		return true
@@ -12104,7 +12161,7 @@ type CreativeSceneCamera struct {
 	// ExposureCompensation 环境测光的补偿（档），正值变亮；手动时保存但不生效。缺省 0。
 	ExposureCompensation *float32 `json:"exposure_compensation,omitempty"`
 
-	// ExposureMode 物理天空下的曝光模式。ambient 环境测光：按场景的环境光（照度）测光、不看画面，并叠加夜间与低太阳压暗，光圈只决定景深；manual 用 iso、shutter_s、f_stop。写入时省略为 ambient；之前保存、没有这个字段的摄像机读出为 manual。
+	// ExposureMode photo 以机身三参数在所有环境曝光，普通同步单闪按脉冲计。旧模式仅在物理天空生效，ambient 跟随场景照度并保留曝光补偿，manual 使用三参数。写入省略为 ambient，旧快照缺省为 manual。
 	ExposureMode *CreativeSceneCameraExposureMode `json:"exposure_mode,omitempty"`
 
 	// FStop 光圈值 N。
@@ -12120,17 +12177,17 @@ type CreativeSceneCamera struct {
 	// FocusObjectId 非空时按该物件原点沿视线方向的深度对焦。写入时必须指向修改后场景里的 primitive、model_instance 或 group， 且不是摄像机自己；之后目标被删除时按 focus 对焦。写空字符串取消。
 	FocusObjectId *string `json:"focus_object_id,omitempty"`
 
-	// Iso 感光度。物理天空下手动曝光时与 shutter_s、f_stop 一起决定曝光：EV100 = log₂(f_stop² / shutter_s) − log₂(iso / 100)；其他天空下不生效。
+	// Iso 感光度。物理天空下手动曝光时与 shutter_s、f_stop 一起决定曝光：EV100 = log₂(f_stop² / shutter_s) − log₂(iso / 100)。photo 模式在所有天空下生效。
 	Iso      *float32   `json:"iso,omitempty"`
 	Label    *string    `json:"label,omitempty"`
 	Near     *float32   `json:"near,omitempty"`
 	SensorMm *[]float32 `json:"sensor_mm,omitempty"`
 
-	// ShutterS 快门（秒），1/8000 s…30 s。只在物理天空下手动曝光时生效。
+	// ShutterS 快门（秒），1/8000 s…30 s。用于物理天空手动曝光与任意环境的摄影曝光。
 	ShutterS *float32 `json:"shutter_s,omitempty"`
 }
 
-// CreativeSceneCameraExposureMode 物理天空下的曝光模式。ambient 环境测光：按场景的环境光（照度）测光、不看画面，并叠加夜间与低太阳压暗，光圈只决定景深；manual 用 iso、shutter_s、f_stop。写入时省略为 ambient；之前保存、没有这个字段的摄像机读出为 manual。
+// CreativeSceneCameraExposureMode photo 以机身三参数在所有环境曝光，普通同步单闪按脉冲计。旧模式仅在物理天空生效，ambient 跟随场景照度并保留曝光补偿，manual 使用三参数。写入省略为 ambient，旧快照缺省为 manual。
 type CreativeSceneCameraExposureMode string
 
 // CreativeSceneChangeBlocked defines model for CreativeSceneChangeBlocked.
@@ -12297,12 +12354,24 @@ type CreativeSceneExportShots = []struct {
 
 // CreativeSceneFixture 摄影器材，只用于 area。head 与 modifier 一起替换，none/none 表示卸下。light.fixture 为离散通道。 附件目录给出发光面标称尺寸，实际尺寸仍乘物件世界缩放。原灯宽高和亮度作为基准，卸下恢复普通面光。 灯头相对输出由基准亮度乘基准面面积决定，附件透射和配光只计一次。grid 的 1 表示厂商指定的配套栅格。
 type CreativeSceneFixture struct {
+	// Calibration 个人纯闪单点，正轴平面 C250。普通同步，距离从发光面量起。setup 将测量锁定在灯头、附件、栅格、柔光布和色片的组合上。
+	Calibration *struct {
+		DistanceM   float32 `json:"distance_m"`
+		FStop       float32 `json:"f_stop"`
+		FlashThirds int     `json:"flash_thirds"`
+		Iso         float32 `json:"iso"`
+		Setup       string  `json:"setup"`
+	} `json:"calibration,omitempty"`
+
 	// Cloth 通用灯的柔光层数或 NOVA 柔光布规格，缺省选目录第一项。
-	Cloth    *CreativeSceneFixtureCloth   `json:"cloth,omitempty"`
-	Gel      *CreativeSceneFixtureGel     `json:"gel,omitempty"`
-	Grid     *CreativeSceneFixtureGrid    `json:"grid,omitempty"`
-	Head     CreativeSceneFixtureHead     `json:"head"`
-	Modifier CreativeSceneFixtureModifier `json:"modifier"`
+	Cloth *CreativeSceneFixtureCloth `json:"cloth,omitempty"`
+
+	// FlashThirds 仅 ad200 和 ad400pro。全光为 0，每级 1/3 档，最低分别 -21、-24。省略为 -15 即 1/32。用灯光 intensity 等于零关灯，非零值保留给卸下后的普通面光。
+	FlashThirds *int                         `json:"flash_thirds,omitempty"`
+	Gel         *CreativeSceneFixtureGel     `json:"gel,omitempty"`
+	Grid        *CreativeSceneFixtureGrid    `json:"grid,omitempty"`
+	Head        CreativeSceneFixtureHead     `json:"head"`
+	Modifier    CreativeSceneFixtureModifier `json:"modifier"`
 
 	// Profile 自定义前半球 C 型 IES，37 个水平角 0…360°，每个含 91 个竖角 0…90°。峰值归一化至 65535，保留原峰值用于核对。
 	Profile *struct {
@@ -13100,25 +13169,40 @@ type CreativeStructureDeletePayload struct {
 
 // CreativeStudioContext 拍摄工作区在发送时冻结的只读提示，世界坐标以米计，不授权编辑或扩展模型可见范围。
 type CreativeStudioContext struct {
-	ActorId   *string                         `json:"actor_id,omitempty"`
-	Aspect    string                          `json:"aspect"`
-	CameraId  *string                         `json:"camera_id,omitempty"`
-	Direction CreativeStudioPoint             `json:"direction"`
-	Draft     bool                            `json:"draft"`
-	Eye       CreativeStudioPoint             `json:"eye"`
-	FocalMm   float32                         `json:"focal_mm"`
-	Frame     int                             `json:"frame"`
-	Held      *[]string                       `json:"held,omitempty"`
-	Joints    *map[string]CreativeStudioPoint `json:"joints,omitempty"`
-	Lights    []struct {
+	ActorId      *string                            `json:"actor_id,omitempty"`
+	Aspect       string                             `json:"aspect"`
+	CameraId     *string                            `json:"camera_id,omitempty"`
+	Direction    CreativeStudioPoint                `json:"direction"`
+	Draft        bool                               `json:"draft"`
+	ExposureMode *CreativeStudioContextExposureMode `json:"exposure_mode,omitempty"`
+	Eye          CreativeStudioPoint                `json:"eye"`
+	FStop        *float32                           `json:"f_stop,omitempty"`
+	FocalMm      float32                            `json:"focal_mm"`
+	Frame        int                                `json:"frame"`
+	Held         *[]string                          `json:"held,omitempty"`
+	Iso          *float32                           `json:"iso,omitempty"`
+	Joints       *map[string]CreativeStudioPoint    `json:"joints,omitempty"`
+	Lights       []struct {
 		// Fixture 发送时的只读器材摘要，profile 禁传。无装配可省略。仅用于说明手动试摆。
 		Fixture *struct {
+			// Calibration 个人纯闪单点，正轴平面 C250。普通同步，距离从发光面量起。setup 将测量锁定在灯头、附件、栅格、柔光布和色片的组合上。
+			Calibration *struct {
+				DistanceM   float32 `json:"distance_m"`
+				FStop       float32 `json:"f_stop"`
+				FlashThirds int     `json:"flash_thirds"`
+				Iso         float32 `json:"iso"`
+				Setup       string  `json:"setup"`
+			} `json:"calibration,omitempty"`
+
 			// Cloth 通用灯的柔光层数或 NOVA 柔光布规格，缺省选目录第一项。
-			Cloth    *CreativeStudioContextLightsFixtureCloth   `json:"cloth,omitempty"`
-			Gel      *CreativeStudioContextLightsFixtureGel     `json:"gel,omitempty"`
-			Grid     *CreativeStudioContextLightsFixtureGrid    `json:"grid,omitempty"`
-			Head     CreativeStudioContextLightsFixtureHead     `json:"head"`
-			Modifier CreativeStudioContextLightsFixtureModifier `json:"modifier"`
+			Cloth *CreativeStudioContextLightsFixtureCloth `json:"cloth,omitempty"`
+
+			// FlashThirds 仅 ad200 和 ad400pro。全光为 0，每级 1/3 档，最低分别 -21、-24。省略为 -15 即 1/32。用灯光 intensity 等于零关灯，非零值保留给卸下后的普通面光。
+			FlashThirds *int                                       `json:"flash_thirds,omitempty"`
+			Gel         *CreativeStudioContextLightsFixtureGel     `json:"gel,omitempty"`
+			Grid        *CreativeStudioContextLightsFixtureGrid    `json:"grid,omitempty"`
+			Head        CreativeStudioContextLightsFixtureHead     `json:"head"`
+			Modifier    CreativeStudioContextLightsFixtureModifier `json:"modifier"`
 
 			// Profile 自定义前半球 C 型 IES，37 个水平角 0…360°，每个含 91 个竖角 0…90°。峰值归一化至 65535，保留原峰值用于核对。
 			Profile *struct {
@@ -13137,8 +13221,12 @@ type CreativeStudioContext struct {
 	PendingIds *[]string            `json:"pending_ids,omitempty"`
 	SelectedId *string              `json:"selected_id,omitempty"`
 	SensorMm   *[]float32           `json:"sensor_mm,omitempty"`
+	ShutterS   *float32             `json:"shutter_s,omitempty"`
 	Up         *CreativeStudioPoint `json:"up,omitempty"`
 }
+
+// CreativeStudioContextExposureMode defines model for CreativeStudioContext.ExposureMode.
+type CreativeStudioContextExposureMode string
 
 // CreativeStudioContextLightsFixtureCloth 通用灯的柔光层数或 NOVA 柔光布规格，缺省选目录第一项。
 type CreativeStudioContextLightsFixtureCloth int

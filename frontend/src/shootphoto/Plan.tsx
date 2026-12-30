@@ -18,7 +18,10 @@ import { shownIn } from '../creative-scene/objects/shadowBudget.ts'
 import type { SceneObject } from '../creative-scene/api.ts'
 import { actorType, type Draft } from './scene.ts'
 import { camera } from '../shootpose/frame.ts'
-import { fixtureStudio } from '../shootbinding/version.ts'
+import { rated, powerLabel, stepOf } from '../creative-scene/fixtures/flash.ts'
+import { IncidentPanel, FieldExport } from './IncidentPanel.tsx'
+import { ScanFace } from 'lucide-react'
+import { meterStudio, fixtureStudio } from '../shootbinding/version.ts'
 import { fitted, gels } from '../creative-scene/fixtures/catalog.ts'
 import { distribution } from '../creative-scene/fixtures/photometry.ts'
 import { position, relocate, facing, protectedObject, setPower } from './spatial.ts'
@@ -71,6 +74,11 @@ export function Plan() {
   const [list, show] = useState(s.memory.list ?? false),
     [zoom, scale] = useState(1)
   const memory = s.memory
+  const meter = s.meter.active
+  const panel = (next: boolean) => {
+    s.meter.open(false)
+    show(next)
+  }
   useEffect(() => {
     memory.list = list
   }, [memory, list])
@@ -146,23 +154,42 @@ export function Plan() {
     }
   }
   return (
-    <section className="ph-plan">
+    <section className="ph-plan" data-photo={meterStudio}>
       <header className="ph-line">
-        <button aria-pressed={!list} onClick={() => show(false)}>
+        <button aria-pressed={!list && !meter} onClick={() => panel(false)}>
           <ScanLine />
           顶视图
         </button>
-        <button aria-pressed={list} onClick={() => show(true)}>
+        <button aria-pressed={list && !meter} onClick={() => panel(true)}>
           <ListTree />
           现场清单
         </button>
+        {meterStudio && (
+          <button aria-pressed={meter} onClick={() => s.meter.open(true)}>
+            <ScanFace />
+            测光表
+          </button>
+        )}
         <span className="ph-fill" />
-        {services?.library && list && (
+        {meter && (
+          <a
+            className="ex-gallery"
+            aria-label="试灯对照"
+            title="试灯对照"
+            href="/v37-plates/index.html"
+            target="_blank"
+            rel="noreferrer"
+          >
+            <span>试灯对照 </span>↗
+          </a>
+        )}
+        {meter && <FieldExport />}
+        {!meter && services?.library && list && (
           <button aria-pressed={!!basket} onClick={() => pick(basket ? null : [])}>
             {basket ? '取消' : '多选'}
           </button>
         )}
-        {!list && (
+        {!list && !meter && (
           <div className="ph-line">
             <button aria-label="缩小顶视图" title="缩小" onClick={() => scale(Math.max(0.25, zoom / 1.4))}>
               <Minus />
@@ -176,7 +203,9 @@ export function Plan() {
           </div>
         )}
       </header>
-      {list ? (
+      {meter ? (
+        <IncidentPanel />
+      ) : list ? (
         <div className="ph-setlist" inert={assets.showing}>
           {basket && services?.library && (
             <div className="ph-basket ph-line">
@@ -228,7 +257,13 @@ export function Plan() {
                     {!o.visible ? ' · 已隐藏' : ''}
                   </span>
                   {o.light && (
-                    <small>{intensity === 0 ? '已关闭' : Number((intensity ?? 1).toFixed(2))}</small>
+                    <small>
+                      {intensity === 0
+                        ? '已关闭'
+                        : rated(o.light.fixture)
+                          ? powerLabel(stepOf(o.light.fixture))
+                          : Number((intensity ?? 1).toFixed(2))}
+                    </small>
                   )}
                   {(services && o.light ? !canMove(s, o) : protectedObject(o)) && <Lock />}
                 </button>

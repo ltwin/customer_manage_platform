@@ -53,10 +53,13 @@ export function ambientEV100(lux: number, compensation: number, lowSun = 0): num
 }
 
 /** A viewer's exposure: ambient metering with a compensation, or by hand at an EV100. */
-export type ViewerExposure = { mode: 'ambient'; compensation: number } | { mode: 'manual'; ev100: number }
+export type ViewerExposure =
+  | { mode: 'ambient'; compensation: number }
+  | { mode: 'manual'; ev100: number }
+  | { mode: 'photo'; ev100: number; shutterS: number }
 
 /** A viewer's EV100 under a level-ground illuminance E (lux) and a low sun's darkening. */
-export const viewerEV100 = (v: ViewerExposure, lux: number, lowSun = 0) => (v.mode === 'manual' ? v.ev100 : ambientEV100(lux, v.compensation, lowSun))
+export const viewerEV100 = (v: ViewerExposure, lux: number, lowSun = 0) => (v.mode !== 'ambient' ? v.ev100 : ambientEV100(lux, v.compensation, lowSun))
 
 /** Shutter speeds in thirds of a stop, 1/8000 s…30 s, as cameras mark them. */
 export const shutterThirds: readonly number[] = [
@@ -130,14 +133,41 @@ export const sceneLowSun = (scene: Scene) => (scene.userData.physical as Physica
  * also the sky light, k / s_env, and the fog. Under another sky k is 1 and
  * the sky light and fog are left as the look set them.
  */
-export function applyExposure(scene: Scene, k: number) {
+// The exposure of a photo camera is independent of the sky type. Room fill
+// uses a declared scale (one unit = 1000 lx) rather than the display look's
+// engine-specific fill. Authored RGB is a tint, normalized to unit luminance.
+export const roomLux = (level: number) => level * 1000
+export function applyExposure(scene: Scene, k: number, shutterS?: number) {
   preExposure.value = k
   scene.traverse((o) => {
     const base = o.userData.baseIntensity as number | undefined
-    if (base !== undefined && (o as Light).isLight) (o as Light).intensity = base * k
+    if (base === undefined || !(o as Light).isLight) return
+    const photoLevel = o.userData.photoLevel as number | undefined
+    const level = shutterS && photoLevel !== undefined ? photoLevel : base
+    // Divide only pulses by the exposure interval. The camera's k
+    // already includes that interval. This happens before GI and bounce.
+    const weight = shutterS && o.userData.flash ? k / shutterS : k
+    ;(o as Light).intensity = level * weight
   })
   const physical = scene.userData.physical as PhysicalExposure | undefined
-  if (!physical) return
+  if (!physical) {
+    // PMREM and the visible panorama share an unexposed gain. Never
+    // accumulate stop changes, even when switching between two cameras.
+    const room=scene.userData.photoRoom as {backdrop:Color;lux:number}|undefined
+    if(room && scene.background && 'isColor' in scene.background) {
+      scene.background.copy(room.backdrop).multiplyScalar(shutterS?k*room.lux/Math.PI:1)
+    }
+    if (scene.environment) {
+      const gain = scene.userData.panoramaGain as number | undefined
+      if (gain !== undefined) scene.backgroundIntensity = gain * k
+      if (shutterS || scene.userData.photoEnvironment) {
+        // In a photographic room the uniform fill is counted once.
+        scene.environmentIntensity = shutterS && room ? 0 : (gain ?? 1) * k
+        scene.userData.photoEnvironment = !!shutterS
+      }
+    }
+    return
+  }
   scene.environmentIntensity = k / physical.skyLightScale
   if (scene.fog && physical.fogColor) scene.fog.color.copy(physical.fogColor).multiplyScalar((physical.lux / Math.PI) * k)
 }

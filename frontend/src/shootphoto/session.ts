@@ -23,6 +23,8 @@ export const useServices = () => useContext(ServiceContext)
 export type Section = 'pose' | 'gear' | 'light' | 'camera' | 'prop'
 export type Tile = { kind: 'model' | 'actor'; id: string } | { kind: 'fixture'; id: Fixture; kit?: Kit }
 export type WorkspaceMemory = {
+  meter?: boolean
+  meterView?:{key:string; mode:import('./lightView.ts').LightView;target:import('./useMeter.ts').MeterSettings}
   shelf?: import('./Shelf.tsx').ShelfName
   filters?: Record<string, { source: string; text: string; group: string; tag: string }>
   orbit?: Lens
@@ -37,6 +39,7 @@ export type WorkspaceMemory = {
   picked?: string
 }
 export type Station = EditScene & {
+  meter: ReturnType<typeof import('./useMeter.ts').useMeter>
   memory: WorkspaceMemory
   scene: EvaluatedScene
   world: (id: string | null) => Matrix4

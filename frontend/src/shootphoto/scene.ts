@@ -1,8 +1,9 @@
 import { projectedChannels, type FramePatch } from '../creative-scene/state/workingFrame.ts'
 import { modelCache, modelSummaries } from '../creative-scene/models/cache.ts'
 import { groupedSite, venueEnvironment } from './sites.ts'
+import { starterFlash } from '../creative-scene/fixtures/flash.ts'
 import { kitFor } from '../creative-scene/fixtures/catalog.ts'
-import { fixtureStudio, sharedStudio } from '../shootbinding/version.ts'
+import { fixtureStudio, sharedStudio, meterStudio } from '../shootbinding/version.ts'
 import { grounds, studioFloor } from './grounds.ts'
 import { aimed, blocking, targetOf, type Aim } from './spatial.ts'
 import { Matrix4, Quaternion, Vector3 } from 'three'
@@ -87,8 +88,12 @@ function studioLights(rig: Awaited<ReturnType<typeof loadBody>>, lamps: SceneObj
       transform: { ...o.transform, position: i ? [1.46, 1.82, -1.2] : [-1.44, 2.06, 1.12] },
       light: {
         type: 'area',
-        ...(fixtureStudio ? { fixture: kitFor(i ? 'strip' : 'octa') } : {}),
-        color: i ? '#ffe1c3' : '#f1f6ff',
+        ...(meterStudio
+          ? { fixture: starterFlash(i === 1) }
+          : fixtureStudio
+            ? { fixture: kitFor(i ? 'strip' : 'octa') }
+            : {}),
+        color: meterStudio ? '#ffffff' : i ? '#ffe1c3' : '#f1f6ff',
         intensity: i ? 48 : 28,
         width: i ? (fixtureStudio ? 0.3 : 0.32) : 0.9,
         height: i ? 1.2 : 0.9,
@@ -177,7 +182,16 @@ export async function enter(
     cameraAt(
       state.objects.some((o) => o.id === actor.id) ? state.objects : [...state.objects, actor],
       actor,
-      { ...cam, camera: { ...cameraDefaults, ...cam.camera } },
+      {
+        ...cam,
+        camera: {
+          ...cameraDefaults,
+          ...cam.camera,
+          ...(meterStudio
+            ? { exposure_mode: 'photo' as const, f_stop: 5.6, iso: 100, shutter_s: 1 / 160 }
+            : {}),
+        },
+      },
       t,
     )
   if (!first) objects.push(use)
@@ -197,6 +211,7 @@ export async function enter(
   const initial: Draft = {
     ...base.initial,
     optics: {
+      exposure_mode: use.camera?.exposure_mode,
       f_stop: use.camera?.f_stop,
       shutter_s: use.camera?.shutter_s,
       iso: use.camera?.iso,

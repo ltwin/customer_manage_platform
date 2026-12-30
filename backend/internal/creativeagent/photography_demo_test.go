@@ -34,15 +34,17 @@ func TestV34WorkContext(t *testing.T) {
 	}
 }
 
-func TestV36StudioTools(t *testing.T) { checkStudioTool(t, true) }
+func TestV36StudioTools(t *testing.T) { checkStudioTool(t, true, false) }
 
-func TestV34StudioTools(t *testing.T) { checkStudioTool(t, false) }
+func TestV34StudioTools(t *testing.T) { checkStudioTool(t, false, false) }
 
-func checkStudioTool(t *testing.T, fixtures bool) {
+func TestV37StudioMeter(t *testing.T) { checkStudioTool(t, true, true) }
+
+func checkStudioTool(t *testing.T, fixtures, meter bool) {
 	t.Helper()
 	original := extensionTools
 	t.Cleanup(func() { extensionTools = original })
-	registerStudioTools(fixtures)
+	registerStudioTools(fixtures, meter)
 	f, c, doc := studioSet(t)
 	t.Chdir("../../..")
 	id, lamp := sceneObjectID("cam"), sceneObjectID("key")
@@ -50,7 +52,7 @@ func checkStudioTool(t *testing.T, fixtures bool) {
 	marker1, marker2 := "smk_000000000000000000001", "smk_000000000000000000002"
 	consent := f.sceneConsent(c.ID)
 	run, err := f.startSceneRun(c.ID, consent.ID, map[string]any{"document_id": doc, "selected_object_ids": []string{}, "studio": map[string]any{
-		"frame": 0, "draft": true, "eye": []float64{0, 1, 3}, "direction": []float64{0, 0, -1}, "aspect": "2:3", "lights": []any{}, "focal_mm": 45, "selected_id": lamp}})
+		"frame": 0, "draft": !meter, "eye": []float64{0, 1, 3}, "direction": []float64{0, 0, -1}, "aspect": "2:3", "lights": []any{}, "focal_mm": 45, "selected_id": lamp}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,8 +71,8 @@ func checkStudioTool(t *testing.T, fixtures bool) {
 	if !h.allowed("adjust_studio") || !h.allowed("inspect_studio") {
 		t.Fatal("studio bindings not available")
 	}
-	view := studioTool{h: h, fixtures: fixtures}
-	edit := studioTool{h: h, write: true, fixtures: fixtures}
+	view := studioTool{h: h, fixtures: fixtures, meter: meter}
+	edit := studioTool{h: h, write: true, fixtures: fixtures, meter: meter}
 	raw := func(a map[string]any) string {
 		a["document_id"] = doc
 		a["frame"] = 0
@@ -95,6 +97,11 @@ func checkStudioTool(t *testing.T, fixtures bool) {
 			t.Fatal(step, err)
 		}
 	}
+	if meter {
+		first["operations"] = append(first["operations"].([]any), map[string]any{
+			"op": "set_environment", "environment": map[string]any{"sky": map[string]any{"kind": "color", "color": "#000000"}, "ambient": map[string]any{"color": "#ffffff", "intensity": 0}, "fog": nil},
+		})
+	}
 	change("base", first)
 	change("markers", map[string]any{"document_id": doc, "based_on_revision": 2, "operations": []any{
 		map[string]any{"op": "add_shot", "name": "一", "id": marker1, "camera_object_id": id, "frame": 0},
@@ -116,6 +123,38 @@ func checkStudioTool(t *testing.T, fixtures bool) {
 			t.Fatal(step, result)
 		}
 		return v
+	}
+	if meter {
+		target := []float64{0, 1, 0}
+		call("expose", raw(map[string]any{"based_on_revision": 3, "object_id": id, "iso": 100, "shutter_s": .005, "f_stop": 5.6, "meter_at": target}))
+		env := call("ambient", raw(map[string]any{"based_on_revision": 4, "ambient_iso": 400, "ambient_shutter_s": .01, "ambient_f_stop": 2.8, "meter_at": target}))
+		if env["meter"].(map[string]any)["ambient_lux"] != 490.0 {
+			t.Fatal("meter", env)
+		}
+		call("mount", raw(map[string]any{"based_on_revision": 5, "object_id": lamp, "head": "ad200", "modifier": "reflector", "flash_thirds": -15, "distance_m": 2, "height_m": 1, "aim_at": target, "meter_at": target}))
+		solve := raw(map[string]any{"based_on_revision": 6, "object_id": lamp, "modifier": "octa60", "grid": 40, "match_exposure": true, "meter_at": target})
+		got := call("solve", solve)
+		if call("solve", solve)["revision"] != 7.0 {
+			t.Fatal("non-idempotent solve")
+		}
+		off, ok := got["meter"].(map[string]any)["offset_ev"].(float64)
+		if !ok || off > .17 || off < -0.17 {
+			t.Fatal(got)
+		}
+		r, err := view.InvokableRun(ctx, raw(map[string]any{"meter_at": target}))
+		if err != nil || !strings.Contains(r, "match_thirds") {
+			t.Fatal(r, err)
+		}
+		if _, err = edit.InvokableRun(withToolStep(ctx, "stale"), solve); err == nil {
+			t.Fatal("stale solve")
+		}
+		objects := f.objectsOf(doc)
+		for _, o := range creativescene.EvaluateAt(creativescene.Scene{Objects: objects}, 12).Objects {
+			if (o.ID == lamp && o.Light.Fixture != nil && o.Light.Fixture.Head != "none") || (o.ID == id && *o.Camera.ExposureMode == "photo") {
+				t.Fatal("leaked into next shot", o)
+			}
+		}
+		return
 	}
 	v := call("dim", request)
 	if v["scope"] != "frame" || v["object_id"] != lamp || v["revision"] != 4.0 {

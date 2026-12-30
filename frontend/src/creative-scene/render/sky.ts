@@ -114,7 +114,7 @@ export function litSky(): LitSky {
     const sundisc = clamp(cosTheta.sub(sunAngularDiameterCos).mul(50000), 0, 1).mul(showSunDisc)
     const sundiscColor = min(sunE.mul(Fex), 80).mul(760).mul(sundisc)
     const texColor = Lin.add(L0).mul(0.04).add(sundiscColor).add(vec3(0, 0.0003, 0.00075))
-    return vec4(texColor.mul(vec3(...SKY_GAIN)), 1)
+    return vec4(texColor.mul(vec3(...SKY_GAIN)).mul(preExposure), 1)
   })()
   return Object.assign(skyMesh(color), { sunPosition, turbidity, showSunDisc }) as LitSky
 }
@@ -197,7 +197,7 @@ export function panoramaSky(map: Texture) {
     const s = (tsl.sin as unknown as Op)(angle)
     const doc = vec3(v.x.mul(c).add(v.y.mul(s)), v.z, v.x.mul(s).sub(v.y.mul(c)))
     const uv = (tsl.equirectUV as unknown as Op)(doc)
-    return vec4((tsl.texture as unknown as Op)(map, uv).rgb.mul(gain), 1)
+    return vec4((tsl.texture as unknown as Op)(map, uv).rgb.mul(gain).mul(preExposure), 1)
   })()
   return { mesh: skyMesh(color), angle: angle as Uniform<number>, gain: gain as Uniform<number> }
 }

@@ -11,7 +11,7 @@ export async function seed(page, name = '近卫阿米娅 · 漫展场照', versi
     version !== 'v33' &&
     version !== 'v34' &&
     version !== 'v35' &&
-    version !== 'v36'
+    version !== 'v36' && version !== 'v37'
   )
     throw Error('未支持的演示版本')
   const entry = demoURL(version)
@@ -23,7 +23,7 @@ export async function seed(page, name = '近卫阿米娅 · 漫展场照', versi
   // V33 can resume directly in the last canvas; either shell has finished login.
   await page
     .locator(
-      version === 'v33' || version === 'v34' || version === 'v35' || version === 'v36'
+      version === 'v33' || version === 'v34' || version === 'v35' || version === 'v36' || version === 'v37'
         ? '.cc-canvas-controls,.bk-launch,.bk'
         : '.bk-launch,.bk',
     )

@@ -1,6 +1,6 @@
 import { frameBudget, type Preference } from './previewBudget.ts'
 import { rememberFrame } from './stripFrames.ts'
-import { meterFrame } from './meterFrame.ts'
+import { meterFrame, scopePixels } from './meterFrame.ts'
 import { onImageShown } from '../creative-scene/materials/images.ts'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { createPortal } from 'react-dom'
@@ -28,12 +28,18 @@ import { sceneLux, sceneLowSun } from '../creative-scene/world/exposure.ts'
 import { viewportRenderCapability } from '../creative-scene/render/capability.ts'
 import { lightStatus } from '../shootstudio/light.ts'
 
-export type LivePicture = { doc: SceneDocument; status: ReturnType<typeof lightStatus>; histogram?: string }
+export type LivePicture = {
+  doc: SceneDocument
+  status: ReturnType<typeof lightStatus>
+  histogram?: string
+  pixels?: ImageData
+}
 type Props = {
   doc: SceneDocument
   mode: Preference
   proofDoc?: SceneDocument
   moving: boolean
+  scope?: boolean
   histogram: boolean
   complete: (picture?: LivePicture) => void
   fail: (error: string) => void
@@ -64,6 +70,7 @@ function Feed({
   complete,
   fail,
   histogram,
+  scope,
 }: Props & { snapshot: EvaluatedScene }) {
   const { gl, scene, camera, invalidate, size } = useThree()
   const gpu = gpuOf(gl)
@@ -142,7 +149,7 @@ function Feed({
     clearTimeout(timer.current)
     draw.current = { count: 0, reset: true, done: false, changed: performance.now() }
     invalidate()
-  }, [camera, lens, size.width, size.height, moving, histogram, invalidate, fail, mode, complete])
+  }, [camera, lens, size.width, size.height, moving, histogram, scope, invalidate, fail, mode, complete])
   useFrame(() => {
     const r = renderer.current
     if (!r || 'error' in lens || document.hidden || !visible.current) return
@@ -235,7 +242,12 @@ function Feed({
       if (!d.done) {
         d.done = status.state !== 'preparing'
         if (d.done && proofDoc) rememberFrame(proofDoc, doc.scene.timeline.markers[0].id, canvas)
-        complete({ doc, status, histogram: histogram ? meterFrame(canvas) : undefined })
+        complete({
+          doc,
+          status,
+          histogram: histogram ? meterFrame(canvas) : undefined,
+          pixels: scope ? scopePixels(canvas) : undefined,
+        })
       }
     } catch (e) {
       fail((e as Error).message)

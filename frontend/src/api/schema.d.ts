@@ -3924,7 +3924,7 @@ export interface components {
             iso?: number;
             shutter_s?: number;
             /** @enum {string} */
-            exposure_mode?: "ambient" | "manual";
+            exposure_mode?: "ambient" | "manual" | "photo";
             exposure_compensation?: number;
         };
         /** @description 收藏帧生效的骨骼关系。仅引用组合内部人物，放置时重建目标 ID。 */
@@ -5163,6 +5163,11 @@ export interface components {
         CreativeStudioContext: {
             frame: number;
             draft: boolean;
+            /** @enum {string} */
+            exposure_mode?: "ambient" | "manual" | "photo";
+            f_stop?: number;
+            iso?: number;
+            shutter_s?: number;
             marker_id?: string;
             camera_id?: string;
             actor_id?: string;
@@ -9984,9 +9989,19 @@ export interface components {
         /** @description 摄影器材，只用于 area。head 与 modifier 一起替换，none/none 表示卸下。light.fixture 为离散通道。 附件目录给出发光面标称尺寸，实际尺寸仍乘物件世界缩放。原灯宽高和亮度作为基准，卸下恢复普通面光。 灯头相对输出由基准亮度乘基准面面积决定，附件透射和配光只计一次。grid 的 1 表示厂商指定的配套栅格。 */
         CreativeSceneFixture: {
             /** @enum {string} */
-            head: "none" | "studio" | "flash" | "storm80c" | "nova" | "custom";
+            head: "none" | "studio" | "flash" | "storm80c" | "nova" | "custom" | "ad200" | "ad400pro";
             /** @enum {string} */
-            modifier: "none" | "bare" | "reflector" | "octa" | "box" | "strip" | "dish" | "snoot" | "storm_bare" | "storm_reflector" | "storm_spot" | "storm_wide" | "nova_bare" | "nova_diffuser" | "nova_box" | "custom";
+            modifier: "none" | "bare" | "reflector" | "octa" | "box" | "strip" | "dish" | "snoot" | "storm_bare" | "storm_reflector" | "storm_spot" | "storm_wide" | "nova_bare" | "nova_diffuser" | "nova_box" | "custom" | "h200" | "octa60" | "deep120";
+            /** @description 个人纯闪单点，正轴平面 C250。普通同步，距离从发光面量起。setup 将测量锁定在灯头、附件、栅格、柔光布和色片的组合上。 */
+            calibration?: {
+                setup: string;
+                distance_m: number;
+                flash_thirds: number;
+                iso: number;
+                f_stop: number;
+            };
+            /** @description 仅 ad200 和 ad400pro。全光为 0，每级 1/3 档，最低分别 -21、-24。省略为 -15 即 1/32。用灯光 intensity 等于零关灯，非零值保留给卸下后的普通面光。 */
+            flash_thirds?: number;
             /** @enum {integer} */
             grid?: 0 | 1 | 20 | 25 | 30 | 40 | 50;
             /**
@@ -10071,15 +10086,15 @@ export interface components {
             focus?: number;
             /** @description 非空时按该物件原点沿视线方向的深度对焦。写入时必须指向修改后场景里的 primitive、model_instance 或 group， 且不是摄像机自己；之后目标被删除时按 focus 对焦。写空字符串取消。 */
             focus_object_id?: string;
-            /** @description 感光度。物理天空下手动曝光时与 shutter_s、f_stop 一起决定曝光：EV100 = log₂(f_stop² / shutter_s) − log₂(iso / 100)；其他天空下不生效。 */
+            /** @description 感光度。物理天空下手动曝光时与 shutter_s、f_stop 一起决定曝光：EV100 = log₂(f_stop² / shutter_s) − log₂(iso / 100)。photo 模式在所有天空下生效。 */
             iso?: number;
-            /** @description 快门（秒），1/8000 s…30 s。只在物理天空下手动曝光时生效。 */
+            /** @description 快门（秒），1/8000 s…30 s。用于物理天空手动曝光与任意环境的摄影曝光。 */
             shutter_s?: number;
             /**
-             * @description 物理天空下的曝光模式。ambient 环境测光：按场景的环境光（照度）测光、不看画面，并叠加夜间与低太阳压暗，光圈只决定景深；manual 用 iso、shutter_s、f_stop。写入时省略为 ambient；之前保存、没有这个字段的摄像机读出为 manual。
+             * @description photo 以机身三参数在所有环境曝光，普通同步单闪按脉冲计。旧模式仅在物理天空生效，ambient 跟随场景照度并保留曝光补偿，manual 使用三参数。写入省略为 ambient，旧快照缺省为 manual。
              * @enum {string}
              */
-            exposure_mode?: "ambient" | "manual";
+            exposure_mode?: "ambient" | "manual" | "photo";
             /** @description 环境测光的补偿（档），正值变亮；手动时保存但不生效。缺省 0。 */
             exposure_compensation?: number;
         };

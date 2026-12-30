@@ -25,12 +25,15 @@ type ShotExposure struct {
 }
 
 // RenderExposure is a render_view request's exposure in the scene it drew;
-// nil for clay, under another sky, or for a camera no longer in the scene.
+// nil for clay, legacy non-physical sets, or a camera no longer present.
 func RenderExposure(s Scene, req RenderRequest) *ShotExposure {
-	if req.Mode != PassLit || s.Environment.Sky.Kind != SkyPhysical {
+	if req.Mode != PassLit {
 		return nil
 	}
 	if req.CameraObjectID == "" {
+		if s.Environment.Sky.Kind != SkyPhysical {
+			return nil
+		}
 		r := s.Render
 		if r.ExposureMode == ExposureManual {
 			return &ShotExposure{By: "default_camera", Mode: ExposureManual, EV100: &r.ExposureEV100}
@@ -42,10 +45,13 @@ func RenderExposure(s Scene, req RenderRequest) *ShotExposure {
 			continue
 		}
 		c := o.Camera
-		if *c.ExposureMode == ExposureManual {
+		if s.Environment.Sky.Kind != SkyPhysical && *c.ExposureMode != ExposurePhoto {
+			return nil
+		}
+		if *c.ExposureMode == ExposureManual || *c.ExposureMode == ExposurePhoto {
 			// EV100 = log2(N² / t) − log2(S / 100), to a hundredth of a stop.
 			ev := math.Round((math.Log2(*c.FStop**c.FStop / *c.ShutterS)-math.Log2(*c.ISO/100))*100) / 100
-			return &ShotExposure{By: "camera", Mode: ExposureManual, EV100: &ev}
+			return &ShotExposure{By: "camera", Mode: *c.ExposureMode, EV100: &ev}
 		}
 		return &ShotExposure{By: "camera", Mode: ExposureAmbient, Compensation: c.ExposureCompensation}
 	}

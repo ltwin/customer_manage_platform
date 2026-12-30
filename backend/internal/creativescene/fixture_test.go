@@ -137,3 +137,48 @@ func TestFixtureAgentHints(t *testing.T) {
 		t.Fatal("summary changed scene data or dropped another channel")
 	}
 }
+
+func TestGodoxPowerOnNativeFrame(t *testing.T) {
+	spec := lookupChannel("light.fixture")
+	for _, tc := range []struct {
+		v  string
+		ok bool
+	}{
+		{`{"head":"ad200","modifier":"h200","flash_thirds":0}`, true},
+		{`{"head":"ad200","modifier":"reflector","flash_thirds":-21}`, true},
+		{`{"head":"ad400pro","modifier":"deep120","flash_thirds":-24,"cloth":1,"grid":50}`, true},
+		{`{"head":"ad200","modifier":"octa60","flash_thirds":-22}`, false},
+		{`{"head":"ad400pro","modifier":"h200","flash_thirds":-20}`, false},
+		{`{"head":"ad400pro","modifier":"octa","flash_thirds":1}`, false},
+		{`{"head":"flash","modifier":"octa","flash_thirds":-3}`, false},
+		{`{"head":"ad200","modifier":"reflector","flash_thirds":-1.1}`, false},
+	} {
+		if err := checkKeyShape(spec, key(0, tc.v, interpConstant)); (err == nil) != tc.ok {
+			t.Errorf("invalid acceptance for %s, %v", tc.v, err)
+		}
+	}
+}
+
+func TestFlashCalibrationBelongsToKit(t *testing.T) {
+	step := -12
+	ref := FlashCalibration{Setup: "ad400pro/octa/40/2/clear", DistanceM: 2, ISO: 100, FStop: 4, FlashThirds: &step}
+	kit := LightFixture{Head: "ad400pro", Modifier: "octa", Grid: 40, Calibration: &ref}
+	if err := kit.validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []func(*LightFixture){
+		func(k *LightFixture) { k.Head = "ad200" },
+		func(k *LightFixture) { k.Grid = 30 },
+		func(k *LightFixture) { k.Gel = "red" },
+		func(k *LightFixture) { k.Calibration.ISO = 0 },
+		func(k *LightFixture) { k.Calibration.FlashThirds = nil },
+		func(k *LightFixture) { k.Calibration.Setup = "ad400pro/strip/40/2/clear" },
+	} {
+		c, k := ref, kit
+		k.Calibration = &c
+		key(&k)
+		if k.validate() == nil {
+			t.Fatalf("accepted mismatch %+v", k)
+		}
+	}
+}

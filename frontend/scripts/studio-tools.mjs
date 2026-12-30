@@ -11,6 +11,17 @@ import {
   kitFor,
   studioLamp,
 } from '../src/creative-scene/fixtures/catalog.ts'
+import {
+  adjustAmbient,
+  cameraKeys,
+  fitMeter,
+  keepReading,
+  ratedReport,
+  reportMeter,
+  specifyPower,
+  validatePhoto,
+  venueKeys,
+} from './studio-meter.mjs'
 import { readFileSync } from 'node:fs'
 import { Euler, Matrix4, PerspectiveCamera, Quaternion, Vector3 } from 'three'
 import { cameraDefaults, lightDefaultsOf, maxLightIntensity } from '../src/creative-scene/state/apply.ts'
@@ -38,8 +49,8 @@ const has = (a, fields) => fields.some((k) => a[k] != null)
 const moving = ['azimuth_deg', 'distance_m', 'height_m']
 const pointing = ['aim', 'aim_at']
 const fitting = ['head', 'modifier', 'grid', 'cloth', 'gel']
-const photometry = ['change_ev', 'power', 'color', ...fitting]
-const lensFields = ['focal_mm', 'aspect', 'roll_deg']
+const photometry = ['match_exposure', 'flash_thirds', 'change_ev', 'power', 'color', ...fitting]
+const lensFields = [...cameraKeys, 'focal_mm', 'aspect', 'roll_deg']
 function check(a, key, min, max) {
   const n = a[key]
   if (n !== undefined && (!Number.isFinite(n) || n < min || n > max))
@@ -53,6 +64,9 @@ function validate(a) {
   check(a, 'distance_m', 0.05, 500)
   check(a, 'headwear_m', 0, 2)
   check(a, 'roll_deg', -180, 180)
+  check(a, 'iso', 25, 102400)
+  check(a, 'shutter_s', 1 / 8000, 30)
+  check(a, 'f_stop', 0.5, 64)
   check(a, 'focal_mm', 8, 800)
   check(a, 'power', 0, 100000)
   check(a, 'change_ev', -10, 10)
@@ -90,6 +104,14 @@ function cameraPose(context) {
     transform: { position: context.eye, rotation: rotation.toArray(), scale: [1, 1, 1] },
     camera: {
       ...cameraDefaults,
+      ...(context.exposure_mode
+        ? {
+            exposure_mode: context.exposure_mode,
+            iso: context.iso,
+            f_stop: context.f_stop,
+            shutter_s: context.shutter_s,
+          }
+        : {}),
       sensor_mm: context.sensor_mm ?? cameraDefaults.sensor_mm,
       aspect: context.aspect,
       focal_mm: context.focal_mm,
@@ -240,7 +262,14 @@ function place(a, object, env) {
   return { loc, aim }
 }
 
-const defaultsForHead = { studio: 'octa', flash: 'octa', nova: 'nova_diffuser', storm80c: 'storm_bare' }
+const defaultsForHead = {
+  ad200: 'reflector',
+  ad400pro: 'reflector',
+  studio: 'octa',
+  flash: 'octa',
+  nova: 'nova_diffuser',
+  storm80c: 'storm_bare',
+}
 function kitChange(a, light) {
   if (light.type !== 'area') fail('只有面光源和摄影灯可换装，请勿更改普通灯类型')
   const prev = fitted(light)
@@ -271,7 +300,7 @@ function kitChange(a, light) {
     if (!Object.hasOwn(gels, a.gel)) fail('未知色片')
     kit.gel = a.gel
   }
-  return kit
+  return keepReading(kit)
 }
 // Imported file data and labels stay in the scene. Describe the evaluated
 // fitting, including manual edits, without echoing thousands of samples.
@@ -285,6 +314,7 @@ function lampReport(l, world) {
   const measured = spec.profile && head !== 'custom'
   return {
     ...rest,
+    ...ratedReport(fixture),
     fixture: { head, modifier, grid: grid ?? 0, cloth: cloth ?? spec.cloth[0], gel: gel ?? 'clear' },
     photometry: measured ? 'manufacturer_ies' : head === 'custom' ? 'imported_ies' : 'simulated',
     face_cm: [
@@ -366,6 +396,10 @@ function adjust(a, object, env, local, native) {
   }
   if (isCamera) {
     const camera = {}
+    if (has(a, cameraKeys)) {
+      camera.exposure_mode = 'photo'
+      for (const key of cameraKeys) if (a[key] != null) camera[key] = a[key]
+    }
     if (a.focal_mm !== undefined) camera.focal_mm = a.focal_mm
     if (a.aspect) camera.aspect = a.aspect
     if (Object.keys(camera).length) change.camera = camera
@@ -377,7 +411,8 @@ function adjust(a, object, env, local, native) {
     if (has(a, fitting)) light.fixture = kitChange(a, object.light)
     if (a.change_ev !== undefined && (!prior || a.change_ev === 0))
       fail('增减档需要非零原功率和非零档数，开关灯请指定 power')
-    const power = a.change_ev !== undefined ? prior * 2 ** a.change_ev : a.power
+    const measured = specifyPower(a, light, object.light)
+    const power = measured ? undefined : a.change_ev !== undefined ? prior * 2 ** a.change_ev : a.power
     if (power !== undefined) {
       if (power > maxLightIntensity(type)) fail('超过灯具功率上限')
       light.intensity = power
@@ -391,11 +426,20 @@ function adjust(a, object, env, local, native) {
       ? { camera: { ...object.camera, ...change.camera } }
       : { light: { ...object.light, ...change.light } }),
   }
+  if (a.match_exposure) fitMeter(env, a, change, result)
   if (!a.fixture && !Object.keys(change).length) fail('未提供调整参数')
   return { change, result: a.fixture && local ? lightForShot(result, env.markers, a.frame) : result, subject }
 }
 
-export function studioTool({ args: a, source, studio, inspect = false, photometric = false }) {
+export function studioTool({
+  args: a,
+  source,
+  studio,
+  inspect = false,
+  photometric = false,
+  metering = false,
+}) {
+  validatePhoto(a, metering)
   if (!photometric && (a.fixture === 'lamp' || has(a, fitting))) fail('当前版本不支持装配')
   validate(a)
   const env = subjectView(source, a, studio)
@@ -416,8 +460,11 @@ export function studioTool({ args: a, source, studio, inspect = false, photometr
         intensity: hand?.intensity ?? o.light.intensity,
       }
     })
+    if (metering) report.meter = reportMeter(env, a)
     return { report }
   }
+  if (metering && has(a, venueKeys))
+    return adjustAmbient(env, a, source, a.scope === 'frame' || (!a.scope && !!markers.length))
   const id = a.fixture ? null : (a.object_id ?? work?.selected_id)
   const object = env.byID.get(id)
   if (!a.fixture && !object?.light && !object?.camera)
@@ -454,6 +501,12 @@ export function studioTool({ args: a, source, studio, inspect = false, photometr
   if (result.camera) {
     report.camera_id = result.id
     report.view = framing({ ...result, transform: localUnder(new Matrix4(), actual) }, env.points)
+  }
+  if (metering) {
+    const evaluated = a.fixture && local ? { ...result, visible: true } : result
+    if (before?.light?.fixture?.calibration && !result.light?.fixture?.calibration)
+      report.calibration_removed = true
+    report.meter = reportMeter(env, a, evaluated)
   }
   if (local) report.shared_markers = markers.filter((m) => m.frame === a.frame).map((m) => m.id)
   const op = a.fixture

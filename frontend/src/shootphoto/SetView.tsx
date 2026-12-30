@@ -42,6 +42,9 @@ import { aspectOf } from '../creative-scene/cameraOptics.ts'
 import { shownIn } from '../creative-scene/objects/shadowBudget.ts'
 import { type SceneObject } from '../creative-scene/api.ts'
 import { actorType, type Draft } from './scene.ts'
+import { aperture } from '../creative-scene/fixtures/catalog.ts'
+import { meterStudio } from '../shootbinding/version.ts'
+import { fLabel } from '../creative-scene/fixtures/incident.ts'
 import { useStudio, canMove } from './session.ts'
 import { useAssets } from './audition.ts'
 import { lensIn, position, relocate, facing } from './spatial.ts'
@@ -97,6 +100,39 @@ const startView = (root: Matrix4, close: boolean): Lens =>
     },
     root,
   )
+// Only choose an unobstructed working angle on entry / reset. Keep the
+// photographer's orbit untouched while moving stands or changing shots.
+function openingView(root: Matrix4, close: boolean, objects: SceneObject[], world: (id: string) => Matrix4) {
+  const home = startView(root, close)
+  if (close || !meterStudio) return home
+  const shown = shownIn(objects)
+  const axis = position(root)
+  const stands = objects.flatMap((o) => {
+    if (!o.light || !shown(o.id) || o.light.type === 'directional') return []
+    const m = world(o.id)
+    const offset = position(m).sub(axis)
+    const width =
+      o.light.type === 'area'
+        ? aperture(o.light).width * new Vector3().setFromMatrixColumn(m, 0).length()
+        : 0.24
+    return [{ offset, radius: width * 0.5 + 0.44 }]
+  })
+  if (!stands.length) return home
+  const clear = (lens: Lens) => {
+    const dir = camera(lens).position.sub(axis).setY(0)
+    const max = dir.length()
+    dir.normalize()
+    return stands.every(({ offset: p, radius }) => {
+      const depth = p.dot(dir)
+      return depth < 0 || depth > max || Math.abs(dir.z * p.x - dir.x * p.z) > radius
+    })
+  }
+  for (const delta of [0, -18, 18, -30, 30, 44, -44]) {
+    const candidate = { ...home, yaw: home.yaw + delta }
+    if (clear(candidate)) return candidate
+  }
+  return home
+}
 function CheckAngles({
   rig,
   take,
@@ -143,7 +179,7 @@ export function SetView({
   const [advice, tip] = useState(false)
   const root = world(b.actor.id),
     focusRoot = world(focus.id)
-  const [free, look] = useState(() => memory.orbit ?? startView(root, quick))
+  const [free, look] = useState(() => memory.orbit ?? openingView(root, quick, scene.objects, world))
   useEffect(() => {
     Object.assign(memory, { orbit: free, shooting, equipment, measure, grid })
   }, [free, shooting, equipment, measure, grid, memory])
@@ -305,6 +341,18 @@ export function SetView({
     e.preventDefault()
     e.stopPropagation()
     const p = cursor(e)
+    if (s.meter.settings.picking && !showing && e.button === 0) {
+      const point = device.current?.pick(c, new Vector2((2 * p.x) / w - 1, 1 - (2 * p.y) / h), true)
+      if (point)
+        s.meter.change({
+          ...s.meter.settings,
+          target: 'custom',
+          custom: point.point.toArray(),
+          picking: false,
+        })
+      else s.message('未选中表面，请点人物、地面或布景。')
+      return
+    }
     const hit =
       !showing && !id && e.button === 0 && tool === 'select' && !shooting && !part
         ? device.current?.pick(c, new Vector2((2 * p.x) / w - 1, 1 - (2 * p.y) / h))
@@ -412,6 +460,18 @@ export function SetView({
     clearDrop()
     const at = floorPoint(cursor(e), c, w, h, 0)
     const p = cursor(e)
+    if (s.meter.settings.picking && !showing && e.button === 0) {
+      const point = device.current?.pick(c, new Vector2((2 * p.x) / w - 1, 1 - (2 * p.y) / h), true)
+      if (point)
+        s.meter.change({
+          ...s.meter.settings,
+          target: 'custom',
+          custom: point.point.toArray(),
+          picking: false,
+        })
+      else s.message('未选中表面，请点人物、地面或布景。')
+      return
+    }
     const hit = assets.forModel()
       ? device.current?.pick(c, new Vector2((2 * p.x) / w - 1, 1 - (2 * p.y) / h))
       : undefined
@@ -426,7 +486,7 @@ export function SetView({
     return () => window.removeEventListener('dragend', clearDrop)
   }, [])
   const home = () => {
-    look(startView(world(focus.id), false))
+    look(openingView(world(focus.id), false, scene.objects, world))
     shift(false)
     through(false)
     show(true)
@@ -465,6 +525,7 @@ export function SetView({
   const aim = target && xy(target, c, w, h)
   const line = here && xy(here.clone().setY(0), c, w, h)
   const actor = xy(base, c, w, h)
+  const meterPin = s.meter.point && xy(s.meter.point, c, w, h)
   const grip = contacts && pinned.length > 0 && !ink
   if (editJoints) rig.set(take.pose)
   const controls = !showing && props && s.tab !== 'pose'
@@ -474,7 +535,9 @@ export function SetView({
         className="ph-stageview"
         ref={host}
         tabIndex={-1}
-        data-cursor={dragging ? 'grabbing' : tool === 'select' ? 'default' : 'grab'}
+        data-cursor={
+          s.meter.settings.picking ? 'meter' : dragging ? 'grabbing' : tool === 'select' ? 'default' : 'grab'
+        }
         data-drop={dropping}
         data-shoot={shooting}
         onPointerDown={(e) => begin(e)}
@@ -519,6 +582,11 @@ export function SetView({
         {recipient && <span className="ph-drop-target">{recipient}</span>}
         <div className="pr-sheet" style={{ width: w, height: h }}>
           <canvas aria-label="3D 分镜预演" ref={surface} />
+          {meterPin?.visible && s.meter.reading && (
+            <div className="ex-pin" aria-label="测光点" style={{ left: meterPin.x, top: meterPin.y }}>
+              <span>{s.meter.reading.reason ? '测光点' : fLabel(s.meter.reading.aperture)}</span>
+            </div>
+          )}
           {ready && !failure && (
             <>
               {controls && at?.visible && (

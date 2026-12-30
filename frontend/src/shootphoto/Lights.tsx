@@ -1,5 +1,6 @@
+import { rated, stepOf, powerLabel } from '../creative-scene/fixtures/flash.ts'
 import { FixtureControls } from '../creative-scene/fixtures/FixtureControls.tsx'
-import { fixtureStudio } from '../shootbinding/version.ts'
+import { fixtureStudio, meterStudio } from '../shootbinding/version.ts'
 import { aperture, fitted, kitLabel, dimensions } from '../creative-scene/fixtures/catalog.ts'
 import { useState, type ReactNode } from 'react'
 import { Euler, Quaternion } from 'three'
@@ -228,22 +229,41 @@ export function Lights() {
   )
   const env = (
     <Group title="环境" icon={<Sun />}>
-      <Dial
-        label="环境填充"
-        value={edit.ambient ?? b.base.state.environment.ambient.intensity}
-        min={0}
-        max={2}
-        change={(ambient) => set({ ...edit, ambient }, 'ambient')}
-      />
-      <Dial
-        label="曝光补偿"
-        min={-10}
-        max={10}
-        step={0.1}
-        unit="EV"
-        value={edit.ev}
-        change={(ev) => set({ ...edit, ev }, 'ev')}
-      />
+      {edit.optics.exposure_mode === 'photo' && b.base.state.environment.sky.kind === 'color' ? (
+        <>
+          <Dial
+            label="环境照度"
+            min={0}
+            max={10000}
+            step={1}
+            unit="lx"
+            value={Math.round((edit.ambient ?? b.base.state.environment.ambient.intensity) * 1000)}
+            change={(v) => set({ ...edit, ambient: v / 1000 }, 'ambient')}
+          />
+          <button type="button" className="ph-match" onClick={() => s.meter.open(true)}>
+            在测光表匹配环境
+          </button>
+        </>
+      ) : (
+        <Dial
+          label="环境填充"
+          value={edit.ambient ?? b.base.state.environment.ambient.intensity}
+          min={0}
+          max={2}
+          change={(ambient) => set({ ...edit, ambient }, 'ambient')}
+        />
+      )}
+      {edit.optics.exposure_mode !== 'photo' && (
+        <Dial
+          label="曝光补偿"
+          min={-10}
+          max={10}
+          step={0.1}
+          unit="EV"
+          value={edit.ev}
+          change={(ev) => set({ ...edit, ev }, 'ev')}
+        />
+      )}
     </Group>
   )
   if (!o?.light)
@@ -299,7 +319,7 @@ export function Lights() {
     set({ ...withObject(edit, o), tracking: { ...edit.tracking, [o.id]: key } })
   return (
     <>
-      <section className="ph-who">
+      <section className="ph-who" data-rated={rated(kit)}>
         <div className="ph-line">
           <div className="ph-icon-tile">
             <Sun />
@@ -309,7 +329,9 @@ export function Lights() {
             <small>
               {kit ? kitLabel(kit) : typeLabels[l.type]}{' '}
               {l.type === 'area'
-                ? ' · ' + dimensions(size(0), size(1))
+                ? kit && kitLabel(kit).includes(dimensions(size(0), size(1)))
+                  ? ''
+                  : ' · ' + dimensions(size(0), size(1))
                 : l.type === 'directional'
                   ? ' · 仅方向生效'
                   : ''}
@@ -341,12 +363,24 @@ export function Lights() {
       ) : (
         <>
           {fixtureStudio && l.type === 'area' && (
-            <Group title="灯头与附件" icon={<Sun />} action={<small>{b.hasMarker ? '本镜' : '试灯'}</small>}>
+            <Group
+              title="灯头与附件"
+              icon={<Sun />}
+              action={<small>{rated(kit) ? powerLabel(stepOf(kit)) : b.hasMarker ? '本镜' : '试灯'}</small>}
+            >
               <FixtureControls
                 key={o.id}
                 light={l}
                 gallery
-                disabled={assets.showing || !!solo}
+                disabled={assets.showing || (!!solo && (!meterStudio || solo !== o.id))}
+                saveKit={
+                  services?.library && stored && !solo
+                    ? () => {
+                        const error = services.library?.saveAssembly([o.id])
+                        if (error) s.message(error)
+                      }
+                    : undefined
+                }
                 applyEverywhere={applyEverywhere}
                 shotCount={marks.length}
                 measures={dimensions(size(0), size(1))}
@@ -354,27 +388,34 @@ export function Lights() {
               />
             </Group>
           )}
-          <Group title={kit ? '基准输出' : '灯光输出'} icon={<Aperture />}>
-            <div className="ph-steps">
-              <button disabled={!level} onClick={() => power(level / 2)}>
-                −1 档
-              </button>
-              <span title={kit ? '附件前的基准亮度，换罩保留灯头输出' : '场景渲染强度'}>
-                {Number(level.toFixed(2))}{' '}
-                <small>{l.type === 'area' ? 'cd/m²' : l.type === 'directional' ? '强度' : 'cd'}</small>
-              </span>
-              <button disabled={!level || level === limit} onClick={() => power(level * 2)}>
-                +1 档
-              </button>
-            </div>
-            <Dial
-              label="强度"
-              value={level}
-              min={0}
-              max={Math.min(limit, Math.max(8, (b.initial.power[o.id] ?? (l.type === 'area' ? 42 : 12)) * 3))}
-              step={0.05}
-              change={(v) => power(v, o.id + 'power')}
-            />
+          <Group title={rated(kit) ? '灯光颜色' : kit ? '基准输出' : '灯光输出'} icon={<Aperture />}>
+            {!rated(kit) && (
+              <>
+                <div className="ph-steps">
+                  <button disabled={!level} onClick={() => power(level / 2)}>
+                    −1 档
+                  </button>
+                  <span title={kit ? '附件前的基准亮度，换罩保留灯头输出' : '场景渲染强度'}>
+                    {Number(level.toFixed(2))}{' '}
+                    <small>{l.type === 'area' ? 'cd/m²' : l.type === 'directional' ? '强度' : 'cd'}</small>
+                  </span>
+                  <button disabled={!level || level === limit} onClick={() => power(level * 2)}>
+                    +1 档
+                  </button>
+                </div>
+                <Dial
+                  label="强度"
+                  value={level}
+                  min={0}
+                  max={Math.min(
+                    limit,
+                    Math.max(8, (b.initial.power[o.id] ?? (l.type === 'area' ? 42 : 12)) * 3),
+                  )}
+                  step={0.05}
+                  change={(v) => power(v, o.id + 'power')}
+                />
+              </>
+            )}
             <div className="ph-palette">
               <input
                 type="color"

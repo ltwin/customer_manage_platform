@@ -1,3 +1,4 @@
+import { rated } from '../fixtures/flash.ts'
 import { FixtureControls } from '../fixtures/FixtureControls.tsx'
 import { worldOf } from '../state/world.ts'
 import { plain, kitFor, fitted, kitLabel, heads, aperture, dimensions } from '../fixtures/catalog.ts'
@@ -88,16 +89,18 @@ export function LightFields({ object, objects, readOnly, display, shadow, onLigh
         <ColorField label="颜色" ariaLabel="灯光颜色" value={l.color} onChange={(color) => set({ color }, '颜色', `${object.id}:light.color`)} />
       </Keyed>
       <Keyed path="light.intensity" label={l.type === 'area' ? '亮度' : '强度'} disabled={readOnly}>
-        <NumberField
+        {rated(kit) ? <label className="cc-scene-field is-toggle">
+          <input type="checkbox" checked={l.intensity>0} onChange={e=>set({intensity:e.target.checked ? 18 : 0},'闪光开关')}/>闪光开启
+        </label> : <NumberField
           label={l.type === 'directional' ? '强度' : kit ? '基准亮度（cd/m²）' : l.type === 'area' ? '亮度（cd/m²）' : '强度（cd）'}
           value={l.intensity}
           step={l.type === 'directional' || kit ? 0.1 : l.type === 'area' ? 100 : 1}
           min={0}
           max={maxLightIntensity(l.type)}
           onCommit={(v) => set({ intensity: v }, l.type === 'area' ? '亮度' : '强度', `${object.id}:light.intensity`)}
-        />
+        />}
       </Keyed>
-      {l.type === 'area' && <small aria-label="等效发光强度">{kit ? '附件前基准 ' : ''}≈ {Math.round(l.intensity * emittingArea(l, areaScale))} cd</small>}
+      {l.type === 'area' && !rated(kit) && <small aria-label="等效发光强度">{kit ? '附件前基准 ' : ''}≈ {Math.round(l.intensity * emittingArea(l, areaScale))} cd</small>}
       <label className="cc-scene-field is-toggle">
         <span>投射阴影</span>
         <input type="checkbox" checked={l.cast_shadow} onChange={(e) => onLight({ cast_shadow: e.target.checked }, `${e.target.checked ? '打开' : '关闭'}「${name}」阴影`)} />

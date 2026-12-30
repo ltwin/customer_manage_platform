@@ -1,8 +1,10 @@
+import { meterStudio } from '../shootbinding/version.ts'
 import { useStudio } from './session.ts'
 import { Place } from './ResourceRack.tsx'
 import {
   fitted,
   kitFor,
+  modifierName,
   optics,
   modifiers,
   heads,
@@ -25,7 +27,9 @@ const kits: [Exclude<Modifier, 'custom'>, string, Kit['head']?][] = [
   ['storm_bare', 'STORM 80c'],
   ['nova_box', 'NOVA II 1×1'],
 ]
-function Preview({ id }: { id: Modifier }) {
+if (meterStudio)
+  kits.unshift(['reflector', '神牛 AD200', 'ad200'], ['reflector', '神牛 AD400Pro', 'ad400pro'])
+function Preview({ id }: { id: Modifier | 'ad200' | 'ad400pro' }) {
   return <img draggable={false} alt="" src={new URL('./equipment/' + id + '.webp', import.meta.url).href} />
 }
 export function FixtureRack({ mounting }: { mounting: boolean }) {
@@ -50,7 +54,7 @@ export function FixtureRack({ mounting }: { mounting: boolean }) {
               key={id}
               target={current?.id}
               item={{ kind: 'modifier', id }}
-              title={optics[id].label}
+              title={modifierName(head, id)}
               detail={
                 kit?.modifier === id && !a.showing
                   ? '已安装'
@@ -75,12 +79,16 @@ export function FixtureRack({ mounting }: { mounting: boolean }) {
             detail={
               optics[id].profile
                 ? '厂商 IES'
-                : base
-                  ? '模拟输出'
-                  : dimensions(optics[id].width, optics[id].height)
+                : base === 'ad200'
+                  ? 'AD-S2 · 200 Ws'
+                  : base === 'ad400pro'
+                    ? '高效罩 · 400 Ws'
+                    : base
+                      ? '模拟输出'
+                      : dimensions(optics[id].width, optics[id].height)
             }
           >
-            <Preview id={id} />
+            <Preview id={base === 'ad200' || base === 'ad400pro' ? base : id} />
           </Place>
         )
       })}

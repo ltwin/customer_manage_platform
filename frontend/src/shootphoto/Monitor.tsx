@@ -1,3 +1,8 @@
+import { ExposureScope, type Inspection } from './ExposureScope.tsx'
+import { useMemo } from 'react'
+import { isFlash, withinSync } from '../creative-scene/fixtures/flash.ts'
+import { ev100 } from '../creative-scene/world/exposure.ts'
+import { lightView, type LightView } from './lightView.ts'
 import { Choice } from '../shootpose/Choice.tsx'
 import { modes, preference, remember } from './previewBudget.ts'
 import { pauseStrip } from './stripFrames.ts'
@@ -16,7 +21,7 @@ import { lightStatus } from '../shootstudio/light.ts'
 // value. An earlier frame stays visible and labelled until its replacement arrives.
 export type LastImage = { doc: SceneDocument; url: string; status: ReturnType<typeof lightStatus> }
 export function Monitor({
-  doc,
+  doc: source,
   swap,
   hold,
   moving,
@@ -32,7 +37,13 @@ export function Monitor({
   swap?: () => void
   hold?: React.RefObject<LastImage | undefined>
 }) {
+  const camera = source.scene.objects.find(
+    (o) => o.id === source.scene.timeline.markers[0].camera_object_id,
+  )?.camera
+  const photo = camera?.exposure_mode === 'photo'
   const station = useContext(StudioContext)
+  const view = main && photo && !comparing && station ? station.meter.view : 'mixed'
+  const doc = useMemo(() => lightView(source, view), [source, view])
   const proof = main && liveMonitor ? station?.proof : undefined
   useEffect(() => {
     proof?.pause(!!moving)
@@ -42,7 +53,9 @@ export function Monitor({
   const [hist, histogram] = useState(memory?.histogram ?? false)
   const lens = doc.scene.objects.find((o) => o.id === doc.scene.timeline.markers[0].camera_object_id)?.camera
   const [grid, lines] = useState(memory?.composition ?? false),
-    [grey, mono] = useState(false)
+    [inspection, inspect] = useState<Inspection>('normal')
+  const grey = inspection === 'mono'
+  const scope = photo && (inspection === 'color' || inspection === 'spot' || inspection === 'warning')
   useEffect(() => {
     if (memory) {
       memory.histogram = hist
@@ -116,6 +129,10 @@ export function Monitor({
   const aspect = w / h
   const { sky, ambient } = doc.scene.environment
   const visible = shownIn(doc.scene.objects)
+  const beyond =
+    photo &&
+    !withinSync(camera.shutter_s ?? 1 / 160) &&
+    source.scene.objects.some((o) => o.light?.intensity && isFlash(o.light.fixture) && visible(o.id))
   const unlit =
     sky.kind === 'color' &&
     sky.color === '#000000' &&
@@ -126,16 +143,52 @@ export function Monitor({
       <div className="ph-line">
         <b title={main ? marker.name : undefined}>
           <Camera />
-          {main ? '摄影机' : '机位预览'}
+          {main ? <span className="ex-camera-name">摄影机</span> : '机位预览'}
           {index >= 0 ? ' ' + String(index + 1).padStart(2, '0') : ''}
         </b>
         <span className="ph-fill" />
+        {photo && main && !comparing && (
+          <select
+            className="ph-light-view"
+            aria-label="预览光源"
+            value={view}
+            data-active={view !== 'mixed'}
+            title="只改变监看，拍下时使用完整布光"
+            onChange={(e) => station?.meter.preview(e.target.value as LightView)}
+          >
+            <option value="mixed">综合</option>
+            <option value="ambient">环境光</option>
+            <option value="pulse">闪光灯</option>
+          </select>
+        )}
         <button title="直方图" aria-label="直方图" aria-pressed={hist} onClick={() => histogram(!hist)}>
           <ChartNoAxesColumn />
         </button>
-        <button title="黑白检查" aria-label="黑白检查" aria-pressed={grey} onClick={() => mono(!grey)}>
-          <Contrast />
-        </button>
+        {photo && main ? (
+          <label className="ex-selector" data-active={inspection !== 'normal'} title="画面检查">
+            <Contrast />
+            <select
+              aria-label="画面检查"
+              value={inspection}
+              onChange={(e) => inspect(e.target.value as Inspection)}
+            >
+              <option value="normal">正常预览</option>
+              <option value="mono">黑白检查</option>
+              <option value="warning">明暗警告</option>
+              <option value="color">假色</option>
+              <option value="spot">点读 RGB</option>
+            </select>
+          </label>
+        ) : (
+          <button
+            title="黑白检查"
+            aria-label="黑白检查"
+            aria-pressed={grey}
+            onClick={() => inspect(grey ? 'normal' : 'mono')}
+          >
+            <Contrast />
+          </button>
+        )}
         <button title="构图线" aria-label="构图线" aria-pressed={grid} onClick={() => lines(!grid)}>
           <Grid3X3 />
         </button>
@@ -163,8 +216,9 @@ export function Monitor({
                   key={attempt}
                   doc={doc}
                   moving={!!moving}
-                  proofDoc={saved ? strip : undefined}
+                  proofDoc={saved && view === 'mixed' ? strip : undefined}
                   histogram={hist}
+                  scope={scope}
                   fail={fail}
                   complete={complete}
                 />
@@ -180,6 +234,9 @@ export function Monitor({
             )}
             {result && !instant && (
               <img src={result.url} alt="拍摄预览" style={{ filter: grey ? 'grayscale(1)' : '' }} />
+            )}
+            {direct && !busy && scope && picture?.pixels && (
+              <ExposureScope pixels={picture.pixels} mode={inspection} />
             )}
             {grid && <div className="pr-thirds" />}
           </div>
@@ -234,16 +291,25 @@ export function Monitor({
             />
           </span>
         )}
-        {main && unlit && !busy && !error ? (
+        {main && beyond ? (
+          <span className="ph-alert" title="假定机身普通同步上限为 1/200 秒，未模拟 HSS 和遮幅">
+            超出 1/200 · 仅示意
+          </span>
+        ) : main && view !== 'mixed' ? (
+          <span>仅监看 · 不写入</span>
+        ) : main && unlit && !busy && !error ? (
           <span className="ph-alert">环境光与灯具均已关闭</span>
         ) : (
           main && (
             <span title="对焦与构图">
-              {lens?.depth_of_field
-                ? '景深 · ' + Number(lens?.focus ?? 0).toFixed(2) + ' m'
-                : 'EV ' +
-                  (doc.scene.render.exposure_ev > 0 ? '+' : '') +
-                  doc.scene.render.exposure_ev.toFixed(1)}
+              {photo
+                ? 'EV₁₀₀ ' +
+                  ev100(camera.f_stop ?? 5.6, camera.shutter_s ?? 1 / 160, camera.iso ?? 100).toFixed(1)
+                : lens?.depth_of_field
+                  ? '景深 · ' + Number(lens?.focus ?? 0).toFixed(2) + ' m'
+                  : 'EV ' +
+                    (doc.scene.render.exposure_ev > 0 ? '+' : '') +
+                    doc.scene.render.exposure_ev.toFixed(1)}
             </span>
           )
         )}

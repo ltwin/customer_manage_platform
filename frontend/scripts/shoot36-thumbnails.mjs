@@ -7,9 +7,10 @@ import { demoURL } from '../src/shootdemo/entry.ts'
 const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] })
 try {
   const page = await browser.newPage()
-  await page.goto(demoURL('v36'))
+  const photo = process.env.EXPO_DEMO === 'v37'
+  await page.goto(demoURL(photo ? 'v37':'v36'))
   await page.locator('.cc-canvas-controls,.bk-launch,.bk').first().waitFor()
-  const shots = await page.evaluate(async () => {
+  const shots = await page.evaluate(async (photo) => {
     const { createEquipment } = await import('/src/creative-scene/fixtures/equipment.ts')
     const { modifiers, optics, kitFor } = await import('/src/creative-scene/fixtures/catalog.ts')
     const { v } = await import('/src/shootpose/body.ts')
@@ -27,9 +28,12 @@ try {
     scene.add(key, rim, new HemisphereLight(0xfff7f1, 0x9092a8, 2.3))
     const c = new PerspectiveCamera(35, 1.5, 0.01, 20)
     const results = {}
-    for (const id of modifiers.filter((id) => id !== 'custom')) {
+    const extra=['ad200','ad400pro','h200','octa60','deep120']
+    for (const key of photo ? extra : modifiers.filter((id) => id !== 'custom' && !extra.includes(id))) {
+      const rated=key==='ad200'||key==='ad400pro'
+      const id=rated?'reflector':key
       const m = optics[id]
-      const obj = { light: { type: 'area', fixture: kitFor(id), intensity: 1, color: '#fff4de' } }
+      const obj = { light: { type: 'area', fixture: rated?{head:key,modifier:id}:kitFor(id), intensity: 1, color: '#fff4de' } }
       const model = createEquipment(obj, m.width, m.height)
       scene.add(model.rig)
       model.update(new Matrix4().makeTranslation(0, 1.8, 0), obj, true, 0)
@@ -39,15 +43,15 @@ try {
       c.position.copy(centre).addScaledVector(direction, Math.max(0.72, 1.88 * m.height, 1.53 * m.width))
       c.lookAt(centre)
       gl.render(scene, c)
-      results[id] = gl.domElement.toDataURL('image/webp', 0.96)
+      results[key] = gl.domElement.toDataURL('image/webp', 0.96)
       scene.remove(model.rig)
       model.dispose()
     }
     gl.dispose()
     return results
-  })
+  },photo)
   for (const [id, url] of Object.entries(shots)) {
-    assert.match(id, /^[a-z_]+$/)
+    assert.match(id, /^[a-z_0-9]+$/)
     assert.match(url, /^data:image\/webp/)
     writeFileSync(
       fileURLToPath(new URL('../src/shootphoto/equipment/' + id + '.webp', import.meta.url)),

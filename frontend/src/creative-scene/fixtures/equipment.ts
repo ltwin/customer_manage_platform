@@ -109,9 +109,9 @@ function cameraBody(group: Group) {
 
 // Build a tapered cloth shell with stitched ribs. The front edge is z=0
 // and the diffuser points along local -Z, as in the scene renderer.
-function diffuser(group: Group, w: number, h: number, ellipse: boolean, front: Material) {
+function diffuser(group: Group, w: number, h: number, ellipse: boolean, front: Material, deep = false) {
   const n = ellipse ? 8 : 4
-  const depth = Math.min(0.42, Math.max(0.12, Math.max(w, h) * 0.4))
+  const depth = deep ? 0.69 : Math.min(0.42, Math.max(0.12, Math.max(w, h) * 0.4))
   const vertex = (i: number, back = false) => {
     const a = ((i + 0.5) * 2 * Math.PI) / n
     const s = ellipse ? 1 / Math.cos(Math.PI / n) : Math.SQRT2
@@ -174,8 +174,8 @@ function honeycomb(head: Group, w: number, h: number, shape: string) {
 function modifier(head: Group, kit: Kit, w: number, h: number, front: Material) {
   const spec = opticOf(kit)!
   if (kit.grid) honeycomb(head, w, h, spec.shape)
-  if (['octa', 'strip', 'box', 'nova_box'].includes(kit.modifier))
-    return diffuser(head, w, h, spec.shape === 'octagon', front)
+  if (['octa', 'octa60', 'deep120', 'strip', 'box', 'nova_box'].includes(kit.modifier))
+    return diffuser(head, w, h, spec.shape === 'octagon', front, kit.modifier === 'deep120')
   if (spec.shape === 'rectangle') {
     part(head, new BoxGeometry(w, h, 0.08), edge, 0, 0, 0.04)
     part(head, new BoxGeometry(w * 0.96, h * 0.96, 0.006), front, 0, 0, -0.004)
@@ -272,7 +272,15 @@ export function createEquipment(
       part(head, new CylinderGeometry(0.155, 0.155, 0.004, 24), glow).rotation.x = Math.PI / 2
       offset = 0.17
     }
-    if (!plain || kit) {
+    if (kit?.head === 'ad200') {
+      const center = offset + .085
+      part(head,new BoxGeometry(.078,.057,.176),black,0,0,center)
+      part(head,new BoxGeometry(.081,.059,.012),trim,0,0,offset+.012)
+      part(head,new BoxGeometry(.064,.04,.004),edge,0,0,offset+.175)
+      part(head,new BoxGeometry(.051,.018,.005),new MeshBasicMaterial({color:'#679caa'}),0,.005,offset+.177)
+      part(head,new BoxGeometry(.035,.1,.052),black,0,-.077,center)
+      offset=center
+    } else if (!plain || kit) {
       const center = offset + 0.105
       part(head, new CylinderGeometry(0.088, 0.092, 0.23, 20), black, 0, 0, center).rotation.x = Math.PI / 2
       part(head, new CylinderGeometry(0.094, 0.094, 0.016, 20), trim, 0, 0, center - 0.065).rotation.x =

@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -14,12 +15,48 @@ import (
 // LightFixture is replaced atomically. A missing fixture on a legacy area
 // light and none/none on a discrete key both describe an ordinary emitter.
 type LightFixture struct {
-	Head     string      `json:"head"`
-	Modifier string      `json:"modifier"`
-	Grid     int         `json:"grid,omitempty"`
-	Cloth    *int        `json:"cloth,omitempty"`
-	Gel      string      `json:"gel,omitempty"`
-	Profile  *Photometry `json:"profile,omitempty"`
+	Head        string            `json:"head"`
+	Calibration *FlashCalibration `json:"calibration,omitempty"`
+	FlashThirds *int              `json:"flash_thirds,omitempty"`
+	Modifier    string            `json:"modifier"`
+	Grid        int               `json:"grid,omitempty"`
+	Cloth       *int              `json:"cloth,omitempty"`
+	Gel         string            `json:"gel,omitempty"`
+	Profile     *Photometry       `json:"profile,omitempty"`
+}
+
+// FlashCalibration records an actual reading entered for this assembly.
+// The measurement has no account information, text field or external URL.
+type FlashCalibration struct {
+	Setup       string  `json:"setup"`
+	DistanceM   float64 `json:"distance_m"`
+	FlashThirds *int    `json:"flash_thirds"`
+	ISO         float64 `json:"iso"`
+	FStop       float64 `json:"f_stop"`
+}
+
+func (f *LightFixture) validStep(step int) bool {
+	return step <= 0 && ((f.Head == "ad200" && step >= -21) || (f.Head == "ad400pro" && step >= -24))
+}
+func (f *LightFixture) validReading(c *FlashCalibration) bool {
+	if c == nil {
+		return true
+	}
+	if c.FlashThirds == nil || !f.validStep(*c.FlashThirds) || !in(c.DistanceM, .2, 30) || !in(c.ISO, 25, 102400) || !in(c.FStop, .5, 128) {
+		return false
+	}
+	cloth := 0
+	if v := optics[f.Modifier].Cloth; len(v) > 0 {
+		cloth = v[0]
+	}
+	if f.Cloth != nil {
+		cloth = *f.Cloth
+	}
+	gel := f.Gel
+	if gel == "" {
+		gel = "clear"
+	}
+	return c.Setup == fmt.Sprintf("%s/%s/%d/%d/%s", f.Head, f.Modifier, f.Grid, cloth, gel)
 }
 
 // Photometry stores forward type C intensity samples, not the input file or
@@ -54,6 +91,12 @@ func (f *LightFixture) ValidHint() bool {
 }
 
 func (f *LightFixture) validateConfiguration() error {
+	if f.FlashThirds != nil && !f.validStep(*f.FlashThirds) {
+		return errors.New("闪灯功率超出这款灯头的可用范围")
+	}
+	if !f.validReading(f.Calibration) {
+		return errors.New("实测参数越界或器材已换装，请核对这组校准读数")
+	}
 	if f.Head == "none" && f.Modifier == "none" && f.Gel == "" && f.Grid == 0 && f.Cloth == nil && f.Profile == nil {
 		return nil
 	}

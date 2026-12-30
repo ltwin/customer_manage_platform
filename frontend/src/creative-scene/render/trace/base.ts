@@ -900,7 +900,15 @@ export class TraceBase {
     for (;;) {
       this.sync()
       // The textures' layers too (C5c1): an image comes between two syncs, written at the next.
-      if (this.status.state !== 'preparing' && (this.status.state !== 'ready' || this.maps.pending === 0)) return true
+      // Between pictures a serving tier can still be 'ready' for the viewport
+      // while a new pose or proxy level is being built. The next commit may
+      // repack that layer and release the buffers the warm-up would bind.
+      if (this.status.state === 'ready') {
+        const replacing = !this.incremental && Object.values(this.precisions).some(
+          (p) => p.building.size > 0 || p.arrived.size > 0 || p.missing(this.geometries) > 0,
+        )
+        if (!replacing && this.maps.pending === 0) return true
+      } else if (this.status.state !== 'preparing') return true
       if (performance.now() >= deadline) return false
       await backgroundTicker().wait(4)
     }

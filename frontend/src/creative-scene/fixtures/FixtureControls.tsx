@@ -1,3 +1,7 @@
+import { meterStudio } from '../../shootbinding/version.ts'
+import { FlashDial } from './FlashDial.tsx'
+import { Calibration } from './Calibration.tsx'
+import { flashSource, rated, stepOf, godox, matchingCalibration, setupKey } from './flash.ts'
 import { memo, useRef, useState } from 'react'
 import { ChevronRight, FileUp, ArrowUpRight, Octagon, CircleDot } from 'lucide-react'
 import { DarkroomSelect } from '../components/DarkroomSelect.tsx'
@@ -7,6 +11,7 @@ import {
   heads,
   kitFor,
   kitLabel,
+  modifierName,
   modifiers,
   opticOf,
   optics,
@@ -24,10 +29,17 @@ type Props = {
   onChange: (next: Kit) => void
   measures?: string
   gallery?: boolean
+  saveKit?: () => void
   applyEverywhere?: () => void
   shotCount?: number
 }
 const mountOptions = [
+  ...(meterStudio
+    ? ([
+        { value: 'ad200', label: heads.ad200 },
+        { value: 'ad400pro', label: heads.ad400pro },
+      ] as const)
+    : []),
   { value: 'studio', label: '常亮灯' },
   { value: 'flash', label: '闪光灯 · 模拟' },
   { value: 'storm80c', label: 'STORM 80c' },
@@ -78,6 +90,7 @@ export function FixtureControls({
   measures,
   gallery,
   applyEverywhere,
+  saveKit,
   shotCount,
 }: Props) {
   const kit = fitted(light)
@@ -116,7 +129,7 @@ export function FixtureControls({
     preview(undefined)
     fail('')
     ask(false)
-    onChange(next)
+    onChange(matchingCalibration(next))
   }
   const importAction = (
     <button className="fx-upload" type="button" onClick={() => file.current?.click()} disabled={disabled}>
@@ -166,6 +179,23 @@ export function FixtureControls({
   const lens = modifiers.filter((id) => (optics[id].heads as string[]).includes(kit.head))
   const setHead = (head: Kit['head']) => {
     if (head === 'custom' || head === 'none') return
+    if (rated(kit) || head === 'ad200' || head === 'ad400pro') {
+      const modifier = (m.heads as string[]).includes(head)
+        ? kit.modifier
+        : head === 'storm80c'
+          ? 'storm_bare'
+          : head === 'nova'
+            ? 'nova_diffuser'
+            : 'reflector'
+      const next: Kit = { head, modifier, gel: kit.gel }
+      if (modifier === kit.modifier) {
+        next.grid = kit.grid
+        next.cloth = kit.cloth
+      }
+      if (rated(next) && rated(kit)) next.flash_thirds = Math.max(godox[next.head].min, stepOf(kit))
+      apply(next)
+      return
+    }
     if ((m.heads as string[]).includes(head)) {
       apply({ ...kit, head })
       return
@@ -177,7 +207,13 @@ export function FixtureControls({
       }),
     )
   }
-  const source = kit.profile ? '导入 IES' : m.profile ? '厂商 IES' : '模拟配光'
+  const source = rated(kit)
+    ? flashSource(kit)
+    : kit.profile
+      ? '导入 IES'
+      : m.profile
+        ? '厂商 IES'
+        : '模拟配光'
   const grid = kit.grid ?? 0
   const cloth = kit.cloth ?? m.cloth[0]
   return (
@@ -201,7 +237,7 @@ export function FixtureControls({
             ariaLabel="控光附件"
             disabled={disabled}
             value={kit.modifier}
-            options={lens.map((id) => ({ value: id, label: optics[id].label }))}
+            options={lens.map((id) => ({ value: id, label: modifierName(kit.head, id) }))}
             onChange={(next) => {
               if (next !== 'none' && next !== 'custom' && next !== kit.modifier) apply(kitFor(next, kit))
             }}
@@ -262,6 +298,10 @@ export function FixtureControls({
           ))}
         </div>
       </div>
+      {rated(kit) && <FlashDial kit={kit} set={apply} disabled={disabled} />}
+      {rated(kit) && (
+        <Calibration key={setupKey(kit)} kit={kit} apply={apply} disabled={disabled} save={saveKit} />
+      )}
       <button type="button" className="fx-more" aria-expanded={open} onClick={() => expand(!open)}>
         <ChevronRight size={13} />
         {source}
@@ -275,13 +315,19 @@ export function FixtureControls({
               ? '导入前半球峰值 ' + Number(kit.profile.peak_cd.toPrecision(5)) + ' cd，按相对输出预演。'
               : m.profile
                 ? '爱图仕 · ' + heads[kit.head] + '，实测角度分布，发光尺寸近似。'
-                : '通用器材采用模拟配光，亮度用于相对比较。'}
+                : rated(kit)
+                  ? '普通同步。原厂 GN 只对应标准罩或指定直管。布、栅格及近场光形为模拟。'
+                  : '通用器材采用模拟配光，亮度用于相对比较。'}
             {kit.gel && kit.gel !== 'clear' ? ' 色片为模拟透射。' : ''}
           </small>
           <div className="fx-actions">
             {importAction}
             {gallery && (
-              <a href="/v36-plates/index.html" target="_blank" rel="noreferrer">
+              <a
+                href={meterStudio ? '/v37-plates/index.html#shape' : '/v36-plates/index.html'}
+                target="_blank"
+                rel="noreferrer"
+              >
                 同光位试灯
                 <ArrowUpRight size={12} />
               </a>
@@ -291,8 +337,8 @@ export function FixtureControls({
             (confirm ? (
               <div className="fx-import" role="group" aria-label="同步装配">
                 <small>
-                  将这盏灯的灯头、附件与色片应用到全部 {shotCount}{' '}
-                  镜，替换它的换装关键帧。灯位、亮度与开关不变。
+                  将这盏灯的灯头、附件与色片应用到全部 {shotCount} 镜，替换它的换装关键帧。灯位与开关不变。
+                  {rated(kit) && '闪光档位也会同步。'}
                 </small>
                 <div>
                   <button type="button" onClick={() => ask(false)}>

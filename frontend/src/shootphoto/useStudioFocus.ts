@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo } from 'react'
+import { meterStudio } from '../shootbinding/version.ts'
 import { BodyRig } from '../shootpose/body.ts'
 import { projection } from '../shootroom/geometry.ts'
 import { type FramePatch } from '../creative-scene/state/workingFrame.ts'
@@ -60,6 +61,14 @@ export function useStudioFocus(
       up: vec(new Vector3(0, 1, 0).transformDirection(world(camera.id))),
       sensor_mm: camera.camera.sensor_mm ?? [36, 24],
       focal_mm: camera.camera.focal_mm ?? 35,
+      ...(meterStudio
+        ? {
+            exposure_mode: camera.camera.exposure_mode ?? 'ambient',
+            iso: camera.camera.iso ?? 100,
+            f_stop: camera.camera.f_stop ?? 2.8,
+            shutter_s: camera.camera.shutter_s ?? 1 / 4000,
+          }
+        : {}),
       aspect: camera.camera.aspect ?? '4:5',
       lights: objects
         .filter((o) => o.light && visible(o.id) && stored.has(o.id))
@@ -69,6 +78,7 @@ export function useStudioFocus(
           const kit = o.light?.fixture
           const fixture = kit && {
             head: kit.head,
+            flash_thirds: kit.flash_thirds,
             modifier: kit.modifier,
             cloth: kit.cloth,
             grid: kit.grid,

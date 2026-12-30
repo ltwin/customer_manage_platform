@@ -11,6 +11,10 @@ import (
 // StudioContext is a bounded snapshot, never a command, object grant or
 // substitute for a read_scene baseline. Keep all arbitrary text out of it.
 type StudioContext struct {
+	Aperture   *float64             `json:"f_stop,omitempty"`
+	ISO        *float64             `json:"iso,omitempty"`
+	Shutter    *float64             `json:"shutter_s,omitempty"`
+	Exposure   string               `json:"exposure_mode,omitempty"`
 	Frame      int                  `json:"frame"`
 	Draft      bool                 `json:"draft"`
 	MarkerID   string               `json:"marker_id,omitempty"`
@@ -49,6 +53,9 @@ func (s *StudioContext) valid() bool {
 	if s == nil {
 		return true
 	}
+	if !s.validExposure() {
+		return false
+	}
 	if s.Frame < 0 || s.Frame > 100000 || math.IsNaN(s.FocalMM) || s.FocalMM < 8 || s.FocalMM > 800 || !studioRatio.MatchString(s.Aspect) || !finitePoint(s.Eye) || !finitePoint(s.Direction) {
 		return false
 	}
@@ -85,4 +92,19 @@ func (s *StudioContext) valid() bool {
 		}
 	}
 	return true
+}
+
+// Older clients omit the entire set. A partial reading cannot be treated as a
+// camera exposure and silently completed with the renderer's defaults.
+func (s *StudioContext) validExposure() bool {
+	if s.Exposure == "" {
+		return s.Aperture == nil && s.ISO == nil && s.Shutter == nil
+	}
+	if !slices.Contains([]string{"ambient", "manual", "photo"}, s.Exposure) {
+		return false
+	}
+	between := func(value *float64, low, high float64) bool {
+		return value != nil && *value >= low && *value <= high
+	}
+	return between(s.Aperture, 0.5, 64) && between(s.ISO, 25, 102400) && between(s.Shutter, 1.0/8000, 30)
 }

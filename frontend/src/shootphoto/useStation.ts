@@ -1,3 +1,4 @@
+import { useMeter } from './useMeter.ts'
 import { groupAt, isGroup } from './sites.ts'
 import { sharedStudio } from '../shootbinding/version.ts'
 import { performer } from './actor.ts'
@@ -130,6 +131,15 @@ export function useStation({
       open('prop')
     }
   }
+  const meter = useMeter(
+    scene,
+    b.shot.camera_object_id,
+    people.length ? focus : undefined,
+    rig,
+    memory,
+    b.hasMarker ? b.shot.id : 'scratch',
+    lamps.some((o) => o.id === solo) ? solo : '',
+  )
   const ready = !!people.length && !!rig && !locked(focus.id)
   const { take, update } = useMemo(
     () => performer(b, edit, snapshot ?? b.base.state, focus),
@@ -152,6 +162,7 @@ export function useStation({
     }
   }
   return {
+    meter,
     scene,
     world,
     b,

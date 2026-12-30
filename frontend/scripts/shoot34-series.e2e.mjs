@@ -11,7 +11,8 @@ await testStudio(
         console.log('拒绝的场景操作', JSON.stringify(ops).slice(0, 680))
       }
     })
-    const { doc } = await fresh('V34 近卫阿米娅 · 从零试拍')
+    const metering = process.env.EXPO_DEMO === 'v37'
+    const { doc } = await fresh(metering ? 'V37 场照双镜 QA' : 'V34 近卫阿米娅 · 从零试拍')
     const get = async () => (await read(doc)).scene
     await enter()
     await page.locator('.ph-startup').getByText('保留当前场景', { exact: true }).click()
@@ -26,6 +27,17 @@ await testStudio(
     await click('确认放置')
     await until(async () => (await get()).objects.filter((o) => o.light).length === 2)
     await ready()
+    if (metering) {
+      const lamps = (await get()).objects.filter((o) => o.light)
+      assert.deepEqual(
+        lamps.map((o) => o.light.fixture?.head),
+        ['ad400pro', 'ad200'],
+      )
+      assert.deepEqual(
+        lamps.map((o) => o.light.fixture.flash_thirds),
+        [-15, -17],
+      )
+    }
     await click('人物')
     await btn('预览放置 女素体').dblclick()
     const actor = await until(async () =>
@@ -54,6 +66,16 @@ await testStudio(
     }
     const shotState = (s, m) => evaluateChannelsAt(s, m.frame).objects
     await pose('破阵前一刻')
+    if (metering) {
+      await click('测光表')
+      await ph.locator('.ex-lamp').first().click()
+      const fit = ph.locator('.ex-fit').first()
+      await fit.waitFor()
+      if (await fit.isEnabled()) await fit.click()
+      await ready()
+      console.log('现场灯位', await ph.getByLabel('综合测光').innerText())
+      await click('顶视图')
+    }
     await shot('weapon')
     const first = await take('破阵', 1)
     const saved = await get()
@@ -72,6 +94,15 @@ await testStudio(
       a2 = shotState(pair, second).find((o) => o.id === actor.id)
     assert.notDeepEqual(a1.pose, a2.pose)
     assert.equal(shotState(pair, second).find((o) => o.id === second.camera_object_id).camera.focal_mm, 50)
+    if (metering) {
+      for (const m of [first, second])
+        assert.equal(
+          shotState(pair, m).find((o) => o.id === m.camera_object_id).camera.exposure_mode,
+          'photo',
+        )
+      const key = shotState(pair, first).find((o) => o.light?.fixture?.head === 'ad400pro')
+      assert.ok(key.light.fixture.flash_thirds > -15)
+    }
     const addLamp = async (name, count, global = false) => {
       await click('灯具')
       assert.equal(await btn('仅本镜').getAttribute('aria-pressed'), 'true')
@@ -141,5 +172,16 @@ await testStudio(
     await enter()
     await ready()
     assert.equal((await get()).timeline.markers.length, 2)
+    if (metering && process.env.QA_KEEP_FIXTURES !== '1')
+      await page.evaluate(
+        async ({ id, title }) => {
+          const { read } = await import('/src/creative-canvas/editor/api.ts')
+          const { post } = await import('/src/shootdemo/data.ts')
+          const a = await read('/assets/' + id)
+          if (a.id === id && a.title === title && String(a.revision) === '1')
+            await post('/assets/' + id + '/trash', { expected_revision: a.revision })
+        },
+        { id: receipt.asset_id, title: name },
+      )
   },
 )

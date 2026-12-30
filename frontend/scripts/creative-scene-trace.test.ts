@@ -909,6 +909,30 @@ test('a geometry whose build fails is left out and the rest traced; the layer fa
   }
 })
 
+test('ready waits for the next shot’s traced geometry before binding the probe kernels', async () => {
+  await MeshoptSimplifier.ready
+  const { gpu } = deviceOf()
+  const { scene, materials, add, keyed } = sceneWith()
+  const actor = new Mesh(keyed('posed-a'), materials.red)
+  add('sobj_actor', actor)
+  const base = new TraceBase(gpu, scene, { incremental: false, builds: buildsOf() })
+  assert.ok(await base.ready(5000))
+  const first = base.handle()!
+  assert.ok(first)
+  base.drawn()
+  actor.geometry = keyed('posed-b', new SphereGeometry(1, 8, 6))
+  assert.ok(await base.ready(5000))
+  assert.deepEqual(base.state, { state: 'ready', tier: 'full', pending: 0 })
+  const second = base.handle()!
+  assert.notEqual(second.probes, first.probes)
+  assert.ok(second.reflect.placed.has('posed-b'))
+  for (let frame = 0; frame < 6; frame++) {
+    base.sync()
+    assert.equal(base.handle()?.key, second.key, 'the warm-up must not retire its bound layers')
+  }
+  base.dispose()
+})
+
 test('buffers laid out again go at once, a dropped layer’s at the next sync (the frame that dropped it may draw it); an export’s layer that let its arrays go packs again (design A5, A13)', async () => {
   const { gpu, released } = deviceOf()
   const { scene, materials, add, keyed } = sceneWith()

@@ -26,6 +26,7 @@ export function installPanorama(scene: Scene, map: Panorama) {
       // before material rotation, but after background rotation (r186).
       scene.environmentRotation.set(-Math.PI / 2, angle, 0, 'XYZ')
       scene.backgroundRotation.set(Math.PI / 2, angle, 0, 'XYZ')
+      scene.userData.panoramaGain = gain
       scene.environmentIntensity = scene.backgroundIntensity = gain
       scene.backgroundBlurriness = blur
       sky.angle.value = angle
@@ -37,6 +38,7 @@ export function installPanorama(scene: Scene, map: Panorama) {
       sky.mesh.removeFromParent()
       disposeSky(sky.mesh)
       scene.background = scene.environment = null
+      delete scene.userData.panoramaGain
       scene.environmentIntensity = scene.backgroundIntensity = 1
       scene.backgroundBlurriness = 0
       scene.environmentRotation.set(0, 0, 0)

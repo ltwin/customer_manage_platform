@@ -6,6 +6,7 @@ import { uniform } from 'three/tsl'
 import { PMREMGenerator, type RenderTarget, type WebGPURenderer } from 'three/webgpu'
 import type { SceneEnvironment } from '../api.ts'
 import type { Engine } from '../render/engines.ts'
+import { roomLux } from '../world/exposure.ts'
 import { ambientFill, sunLight } from '../render/litLook.ts'
 import { gpuOf, gpuTestHooks } from '../render/gpu.ts'
 import { disposeSky, litSky, physicalSkyMesh, roomEnvironment, setSky, skyEnvironment, sunDirection } from '../render/sky.ts'
@@ -135,6 +136,22 @@ function useVolumesDrawn() {
  * The lit look: the sky as background and as light (without its sun disc,
  * which the sun light counts), the sun, the ambient as a little fill, and fog.
  */
+function RoomFill({ environment, engine }: { environment: SceneEnvironment; engine: Engine }) {
+  const { intensity, color } = environment.ambient
+  const baseIntensity = intensity * ambientFill(engine)
+  const scene=useThree(state=>state.scene)
+  const backdrop = environment.sky.kind==='color' ? environment.sky.color??'#8a8f98' : undefined
+  useLayoutEffect(()=>{
+    if(!backdrop)return
+    scene.userData.photoRoom = {backdrop:new Color(backdrop),lux:color==='#000000'?0:roomLux(intensity)}
+    return ()=>{ delete scene.userData.photoRoom }
+  },[scene,backdrop,intensity,color])
+  const rgb = new Color(color)
+  const y = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b
+  const photoLevel = y > 0 ? roomLux(intensity) / y : 0
+  return <ambientLight color={color} intensity={baseIntensity} userData={{ baseIntensity, photoLevel }} />
+}
+
 function PanoramaLighting({ environment, engine, full, onError, unavailable }: {
   environment: SceneEnvironment
   engine: Engine
@@ -146,7 +163,7 @@ function PanoramaLighting({ environment, engine, full, onError, unavailable }: {
   return <>
     {unavailable ? <color attach="background" args={['#1a1a1a']} /> : <HdriLighting sky={environment.sky} full={full} onError={onError} />}
     {environment.fog && <fog attach="fog" args={[environment.fog.color, environment.fog.near, environment.fog.far]} />}
-    <ambientLight color={environment.ambient.color} intensity={environment.ambient.intensity * ambientFill(engine)} />
+    <RoomFill environment={environment} engine={engine} />
   </>
 }
 
@@ -201,7 +218,7 @@ function LitLighting({ environment, engine }: { environment: SceneEnvironment; e
       {procedural ? <primitive object={sky} /> : <color attach="background" args={[environment.sky.color ?? '#8a8f98']} />}
       {procedural && <Sun environment={environment} />}
       {environment.fog && <fog attach="fog" args={[environment.fog.color, environment.fog.near, environment.fog.far]} />}
-      <ambientLight color={environment.ambient.color} intensity={environment.ambient.intensity * ambientFill(engine)} />
+      <RoomFill environment={environment} engine={engine} />
     </>
   )
 }
@@ -234,7 +251,7 @@ function Sun({ environment }: { environment: SceneEnvironment }) {
       position={positionToView([position.x, position.y, position.z])}
       intensity={light.intensity}
       color={light.color}
-      userData={{ sun: true }}
+      userData={{ sun: true, baseIntensity: light.intensity }}
     />
   )
 }

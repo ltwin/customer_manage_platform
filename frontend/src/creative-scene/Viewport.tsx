@@ -1647,7 +1647,7 @@ function LookView({ suspended, scene, sourceScene, ui, grid, display, capture }:
     pendingHistoryReset.current = false
     gpuOf(state.gl).advanceFrame()
     // Exposed as it is drawn: ambient metering meters E, which PhysicalLighting writes after this component renders.
-    const { exposure, preExposure, nightLook } = frameExposure(scene, lit, viewer, sceneLux(state.scene), sceneLowSun(state.scene))
+    const { exposure, preExposure, nightLook, shutterS } = frameExposure(scene, lit, viewer, sceneLux(state.scene), sceneLowSun(state.scene))
     const frame: Frame = {
       width: state.size.width,
       height: state.size.height,
@@ -1661,6 +1661,7 @@ function LookView({ suspended, scene, sourceScene, ui, grid, display, capture }:
       pictureLongSide: box ? Math.max(box.width, box.height) * ratio : undefined,
       exposure,
       preExposure,
+      shutterS,
       nightLook,
       // Wireframe has no surfaces to shade: no AO, no blur.
       wireframe: wire,

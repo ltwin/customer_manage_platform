@@ -1,3 +1,6 @@
+import { photoMode } from '../creative-scene/fixtures/flash.ts'
+import { fStopThirds } from '../creative-scene/cameraOptics.ts'
+import { meterStudio } from '../shootbinding/version.ts'
 import { useStudio } from './session.ts'
 import { useAssets } from './audition.ts'
 import { Choice } from '../shootpose/Choice.tsx'
@@ -23,8 +26,9 @@ export function CameraTools({
   rig,
   scale,
 }: { scale: number; rig: BodyRig; lock: boolean; pin: (v: boolean) => void } & SetDraft) {
-  const { ready } = useStudio()
+  const { ready, scene } = useStudio()
   const { take, optics } = edit
+  const exposure = photoMode(optics, scene.environment.sky.kind === 'physical')
   const l = take.lens
   return (
     <section>
@@ -61,7 +65,25 @@ export function CameraTools({
       </div>
       <details>
         <summary>曝光与对焦</summary>
-        <p>现场参数。手动曝光用于物理天空，棚内预览请调曝光补偿。</p>
+        {meterStudio ? (
+          <button
+            type="button"
+            aria-pressed={optics.exposure_mode === 'photo'}
+            onClick={() =>
+              set({
+                ...edit,
+                optics: {
+                  ...optics,
+                  ...(optics.exposure_mode === 'photo' ? { exposure_mode: 'ambient' } : exposure),
+                },
+              })
+            }
+          >
+            {optics.exposure_mode === 'photo' ? '摄影曝光' : '启用摄影曝光'}
+          </button>
+        ) : (
+          <p>现场参数。手动曝光用于物理天空，棚内预览请调曝光补偿。</p>
+        )}
         <div className="ph-line">
           {(['f_stop', 'shutter_s', 'iso'] as const).map((key, i) => (
             <label key={key}>
@@ -72,13 +94,23 @@ export function CameraTools({
                 change={(v) =>
                   set({
                     ...edit,
-                    optics: { ...optics, exposure_mode: 'manual', [key]: Number(v) },
+                    optics: {
+                      ...optics,
+                      ...(meterStudio || optics.exposure_mode === 'photo'
+                        ? exposure
+                        : { exposure_mode: 'manual' }),
+                      [key]: Number(v),
+                    },
                   })
                 }
                 options={Array.from(
                   new Set([
                     optics[key] ?? cameraDefaults[key],
-                    ...[[1.4, 1.8, 2, 2.8, 4, 5.6, 8, 11, 16], shutterThirds, isoThirds][i],
+                    ...[
+                      meterStudio ? fStopThirds : [1.4, 1.8, 2, 2.8, 4, 5.6, 8, 11, 16],
+                      shutterThirds,
+                      isoThirds,
+                    ][i],
                   ]),
                 )
                   .sort((a, b) => a - b)
