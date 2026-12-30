@@ -494,11 +494,12 @@ type Capture = {
   favorite?: () => void
 }
 function Shots({ compare, visit, favorite }: Pick<Capture, 'compare' | 'visit' | 'favorite'>) {
-  const { b } = useStudio()
+  const { b, memory } = useStudio()
+  const stage = memory.viewport?.stage
   const [menu, options] = useState<{ id: string; x: number; y: number }>()
   const ms = b.doc.scene.timeline.markers
   const saved = b.shot.id
-  useEffect(() => (fixtureStudio ? observeStrip(b.doc) : undefined), [b.doc])
+  useEffect(() => (fixtureStudio ? observeStrip(b.doc, stage) : undefined), [b.doc, stage])
   useEffect(() => {
     if (!menu) return
     const close = () => options(undefined)

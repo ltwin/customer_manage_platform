@@ -3,7 +3,7 @@ import { modelCache, modelSummaries } from '../creative-scene/models/cache.ts'
 import { groupedSite, venueEnvironment } from './sites.ts'
 import { starterFlash } from '../creative-scene/fixtures/flash.ts'
 import { kitFor } from '../creative-scene/fixtures/catalog.ts'
-import { fixtureStudio, sharedStudio, meterStudio } from '../shootbinding/version.ts'
+import { unifiedStudio, fixtureStudio, sharedStudio, meterStudio } from '../shootbinding/version.ts'
 import { grounds, studioFloor } from './grounds.ts'
 import { aimed, blocking, targetOf, type Aim } from './spatial.ts'
 import { Quaternion, Vector3 } from 'three'
@@ -147,7 +147,7 @@ export async function enter(
   standalone = false,
   patch?: FramePatch,
 ) {
-  await Promise.all([prepareAttached(doc), prepareStudio()])
+  await Promise.all([prepareAttached(doc), !unifiedStudio || standalone ? prepareStudio() : undefined])
   const m = atShot(doc, marker, frame),
     at = m?.frame ?? frame
   const recorded = evaluateChannelsAt(doc.scene, at)

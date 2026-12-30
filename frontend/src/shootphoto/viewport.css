@@ -470,3 +470,93 @@
   border-radius: 3px;
   padding: 1px 4px;
 }
+
+/* One R3F root is moved between these two layout slots. Pointer input in the
+   photo workspace belongs to the sheet and its controls, never both tools. */
+.cc-viewport-home,
+.cc-shared-viewport {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  flex-direction: column;
+}
+.ph-native-surface {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+.ph-native-surface .cc-shared-viewport,
+.ph-native-surface .cc-shared-viewport * {
+  pointer-events: none !important;
+}
+
+.ph-look {
+  top: 12px;
+  right: 12px;
+}
+.ph .ph-look button.cc-view-looks,
+.cc-scene-vp-actions button.cc-view-looks {
+  width: 100px;
+  flex: none;
+}
+.ph .ph-look .cc-view-looks .cc-darkroom-select-label { color: var(--ph-focus); }
+@container (max-width: 490px) {
+  .ph .ph-look { top: 6px; right: 6px; }
+  .ph .ph-look button.cc-view-looks { width: 78px; }
+}
+@container (max-width: 333px) {
+  .ph .ph-look { top: 46px; }
+}
+
+/* The compact monitor occupies the top right on a phone. Use the free
+   space between focal length and reset in the stage footer. */
+@media (max-width: 700px) {
+  .ph .ph-stage .ph-look {
+    z-index: 1;
+    top: auto;
+    right: auto;
+    bottom: 3px;
+    left: 78px;
+    padding: 0;
+    box-shadow: none;
+    border: 0;
+  }
+  .ph .ph-stage .ph-look button.cc-view-looks {
+    height: 25px;
+    width: 94px;
+  }
+  .ph .ph-look ~ .ph-stage-status > span:nth-child(2) { display: none; }
+}
+
+.cc-scene-editor .cc-shot-monitor {
+  position:absolute;
+  z-index:4;
+  top:12px;
+  left:58px;
+  width:min(232px, 34%);
+  min-width:120px;
+  padding:5px;
+  background:#181a1ef5;
+  color:#e4e7eb;
+  border:1px solid #41454e;
+  border-radius:8px;
+  box-shadow:0 6px 23px #0005;
+  font-size:11px;
+}
+.cc-shot-monitor header,.cc-shot-monitor footer {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:6px;
+  padding:0 4px;
+}
+.cc-shot-monitor strong {
+  overflow:hidden;
+  white-space:nowrap;
+  text-overflow:ellipsis;
+}
+.cc-shot-monitor footer {height:22px;color:#bbbfc8}
+.cc-shot-monitor[aria-busy='false'] footer span:last-child {color:#8dd7c1}
+.cc-shot-film {position:relative; margin:3px auto; background:#101215}

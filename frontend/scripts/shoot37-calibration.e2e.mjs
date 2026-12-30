@@ -1,7 +1,7 @@
 import { testStudio } from './shoot34-harness.mjs'
 import { strict as assert } from 'node:assert'
 import { evaluateChannelsAt } from '../src/creative-scene/timeline/evaluate.ts'
-if (!['v37', 'v38'].includes(process.env.EXPO_DEMO)) throw Error('只使用 V37 或 V38 演示')
+if (!['v37', 'v38', 'v39'].includes(process.env.EXPO_DEMO)) throw Error('只使用 V37、V38 或 V39 演示')
 await testStudio('单点校准与组合资产', async ({ fresh, ph, btn, ready, page, click, shot, until, read }) => {
   const a = await fresh('V37 灯具校准 QA', true)
   await page.locator('.ph-startup').getByText('放置摄影棚', { exact: true }).click()

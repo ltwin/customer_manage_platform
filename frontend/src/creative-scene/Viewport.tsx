@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MutableRefObject, type RefObject } from 'react'
+import { editorialLook } from './render/editorialLook.ts'
+import { WorkspaceCamera, ViewportMount } from './workspaceViewport.tsx'
+import { vacant, type ViewportSession } from './viewportSession.ts'
 import { Aperture, Grid3x3 } from 'lucide-react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import {
@@ -150,6 +153,7 @@ export type DragAssembly = { kind: 'assembly'; assetID: string; mount: Mount; bo
 export type LibraryDrag = DragModel | DragAssembly
 
 export type ViewportProps = {
+  stage?: ViewportSession
   suspended?: boolean
   sharedNavigation?: boolean
   resume?: CameraView
@@ -221,15 +225,35 @@ const dragThreshold = 4
 
 type Rect = { x0: number; y0: number; x1: number; y1: number }
 
-export function Viewport(props: ViewportProps) {
+export function Viewport(input: ViewportProps) {
+  const stage = useStore(input.stage?.frame ?? vacant)
+  const requested = useStore(input.ui, (s) => s.viewEngine)
+  const source = stage?.scene ?? input.scene
+  const scene = useMemo(
+    () => requested && input.stage && !input.inspecting && source.render.engine !== requested
+      ? { ...source, render: { ...source.render, engine: requested } }
+      : source,
+    [input.stage, input.inspecting, source, requested],
+  )
+  const props = stage ? {
+    ...input,
+    scene,
+    models: stage.models ?? input.models,
+    suspended: false,
+    relations: undefined,
+    ghost: null,
+    libraryDrag: null,
+  } : { ...input, scene }
   const [box, setBox] = useState<Rect | null>(null)
   const selection = useStore(props.ui, (s) => s.selection)
   const tool = useStore(props.ui, (s) => s.tool)
   const viewLock = useStore(props.ui, (s) => s.preview?.compare?.viewLock)
-  const ortho = useStore(props.ui, (s) => s.preview?.compare?.viewLock.ortho ?? s.ortho)
+  const nativeOrtho = useStore(props.ui, (s) => s.preview?.compare?.viewLock.ortho ?? s.ortho)
+  const ortho = stage ? 'isOrthographicCamera' in stage.eye : nativeOrtho
   const modal = useStore(props.ui, (s) => s.modal)
   const faceEdit = useStore(props.ui, (s) => s.faceEdit)
-  const showOverlays = useStore(props.ui, (s) => s.showOverlays)
+  const overlays = useStore(props.ui, (s) => s.showOverlays)
+  const showOverlays = !stage && overlays
   const poseMode = useStore(props.ui, (s) => s.poseMode)
   const playing = useStore(props.ui, (s) => s.playing)
   // Face edit and pose mode work inside one object: no object outline, no gizmo.
@@ -237,9 +261,12 @@ export function Viewport(props: ViewportProps) {
   const selected = useMemo(() => new Set(selection.selected), [selection.selected])
   const wrap = useRef<HTMLDivElement>(null)
   const r = box && wrap.current ? wrap.current.getBoundingClientRect() : null
-  const cameraView = useStore(props.ui, (s) => s.cameraView)
+  const marker = useStore(props.ui, (s) => s.activeMarkerID)
+  const meterCamera = stage?.meterCamera ?? (input.stage ? props.sourceScene?.timeline.markers.find((m) => m.id === marker)?.camera_object_id : undefined)
+  const nativeCamera = useStore(props.ui, (s) => s.cameraView)
+  const cameraView = stage ? null : nativeCamera
   const selectedDisplay = useStore(props.ui, (s) => s.display)
-  const display = props.inspecting ? 'rendered' : displayOf({display:selectedDisplay},props.scene.render)
+  const display = stage?.ink ? 'solid' : props.inspecting ? 'rendered' : displayOf({display:selectedDisplay},props.scene.render)
   const grid = useRef<Mesh>(null)
   // A lost device remounts the Canvas on a new one; edits, selection and the view live outside it.
   const [canvasEpoch, setCanvasEpoch] = useState(0)
@@ -284,7 +311,7 @@ export function Viewport(props: ViewportProps) {
   }
   const material = !props.readOnly && !!props.materialDrag
   const accepts = (e: ReactDragEvent) => (!!drag || material) && e.dataTransfer.types.includes('application/creative-asset+json')
-  return (
+  const content = (
     <div
       ref={wrap}
       className={display === 'rendered' && props.scene.render.transparent_background === true ? 'cc-scene-viewport is-transparent' : 'cc-scene-viewport'}
@@ -336,7 +363,7 @@ export function Viewport(props: ViewportProps) {
           flat
           shadows="percentage"
           gl={({ canvas }) =>
-            createRenderer({ canvas: canvas as HTMLCanvasElement, output: 'pipeline', role: 'viewport', alpha: true }).then((g) => {
+            createRenderer({ canvas: canvas as HTMLCanvasElement, output: 'pipeline', role: 'viewport', alpha: true, sharedViews: !!input.stage }).then((g) => {
               current.current?.dispose()
               current.current = g
               props.ui.setState({ backend: { kind: g.backend, compatibility: g.compatibility, maxTextureSize: g.maxTextureSize } })
@@ -352,23 +379,24 @@ export function Viewport(props: ViewportProps) {
           dpr={[1, 2]}
           camera={{ position: positionToView([10, 8, 12]), up: [0, 0, 1], fov: 45, near: 0.05, far: 5000 }}
         >
-          <Lighting hdris={props.hdris} onError={props.onToolHint} environment={props.scene.environment} display={display} engine={effectiveEngine(engineOf(props.scene.render), display, !ortho)} />
-          {showOverlays && <InfiniteGrid ref={grid} position={[0, 0, 0.002]} rotation={[Math.PI / 2, 0, 0]} cellSize={1} sectionSize={5} cellColor="#9a968e" sectionColor="#77736c" fadeDistance={80} />}
+          <Lighting hdris={props.hdris} onError={props.onToolHint} environment={props.scene.environment} display={input.stage ? 'rendered' : display}
+            engine={input.stage ? 'realtime_gi' : effectiveEngine(engineOf(props.scene.render), display, !ortho)} />
+          {(stage ? stage.grid : showOverlays) && <InfiniteGrid ref={grid} position={[0, 0, 0.002]} rotation={[Math.PI / 2, 0, 0]} cellSize={1} sectionSize={5} cellColor="#9a968e" sectionColor="#77736c" fadeDistance={80} />}
           {/* Face edit draws its own lines and tint instead of the object's outline. */}
           <SceneObjects
             scene={props.scene}
             models={props.models}
-            selected={inside ? noneSelected : selected}
-            active={inside ? null : selection.active}
+            selected={stage || inside ? noneSelected : selected}
+            active={stage ? stage.active || null : inside ? null : selection.active}
             highlighted={props.highlighted}
             baking={props.baking}
             placeholders={props.placeholders}
-            helpers={showOverlays}
+            helpers={stage ? stage.equipment : showOverlays}
             interactive={!props.readOnly}
             playing={playing}
             warmLights
-            through={cameraView}
-            display={display}
+            through={stage ? stage.through : cameraView}
+            display={input.stage ? 'rendered' : display}
           />
           {props.ghost && <GhostModel revision={props.ghost.revision} position={props.ghost.position} summary={props.models[props.ghost.revision]} />}
           {drag && dragAt && (
@@ -379,9 +407,10 @@ export function Viewport(props: ViewportProps) {
             )
           )}
           <OrthoSwitch ortho={ortho} />
-          <CameraControls makeDefault enabled={!viewLock} />
+          <CameraControls makeDefault enabled={!viewLock && !stage} />
+          {input.stage && <WorkspaceCamera session={input.stage} frame={stage} source={input.scene} />}
           <ViewKeeper resume={props.resume} initial={props.camera} onChange={(camera) => { if (!viewLock) props.onCamera(camera) }} />
-          <CameraViewRig scene={props.scene} ui={props.ui} />
+          {!stage && <CameraViewRig scene={props.scene} ui={props.ui} />}
           {showOverlays && faceEdit && props.faceMeshes && <FaceOverlay objectID={faceEdit.objectID} meshes={props.faceMeshes} selected={faceEdit.selected} />}
           {showOverlays && props.relations && selection.active && !playing && !faceEdit && (
             <RelationLines relations={props.relations} active={selection.active} bone={poseMode?.selected.at(-1)} cameraID={cameraView} />
@@ -390,9 +419,23 @@ export function Viewport(props: ViewportProps) {
           {!playing && showOverlays && !props.readOnly && !modal && !inside && ['move', 'rotate', 'scale'].includes(tool) && (
             <Gizmo gripPivot={props.gripPivot} onTransformPreview={props.onTransformPreview} tool={tool} scene={props.scene} ui={props.ui} ids={topmost(selection.selected, props.scene.objects)} mac={props.mac} onCommit={onCommit} onDragging={props.onDragging} />
           )}
-          {showOverlays && <AxisGizmo />}
-          <LookView suspended={props.suspended} scene={props.scene} sourceScene={props.sourceScene} ui={props.ui} grid={grid} display={display} capture={props.capture} />
-          <Controller {...props} onCommit={onCommit} setBox={setBox} tool={tool} />
+          {(input.stage || showOverlays) && <AxisGizmo visible={showOverlays} />}
+          <LookView
+            viewport={wrap}
+            unified={!!input.stage}
+            moving={stage?.moving ?? (!!input.stage && !!modal)}
+            ink={stage?.ink}
+            meterCamera={meterCamera}
+            shown={stage?.shown}
+            suspended={props.suspended}
+            scene={props.scene}
+            sourceScene={props.sourceScene}
+            ui={props.ui}
+            grid={grid}
+            display={display}
+            capture={props.capture}
+          />
+          {!stage && <Controller {...props} onCommit={onCommit} setBox={setBox} tool={tool} />}
         </Canvas>
       )}
       {cameraView && <CameraFrame scene={props.scene} ui={props.ui} id={cameraView} size={size} showOverlays={showOverlays} />}
@@ -414,6 +457,7 @@ export function Viewport(props: ViewportProps) {
       )}
     </div>
   )
+  return input.stage ? <ViewportMount slot={stage?.slot}>{content}</ViewportMount> : content
 }
 
 /**
@@ -421,7 +465,7 @@ export function Viewport(props: ViewportProps) {
  * camera.up and leaves the top view turned; the controller hit-tests the
  * heads instead (axisHeadAt) and uses the number-row views' code.
  */
-function AxisGizmo() {
+function AxisGizmo({ visible }: { visible: boolean }) {
   // The widget is drawn straight onto the canvas after the picture, where
   // nothing turns linear colour into sRGB (render/gpu.ts). Its heads and
   // labels are canvas textures, written as painted; its lines are material
@@ -438,7 +482,7 @@ function AxisGizmo() {
   return (
     // After the clay view's frame (priority 1), over it.
     <GizmoHelper alignment="top-right" margin={[axisWidget.margin, axisWidget.margin]} renderPriority={2}>
-      <group ref={lines}>
+      <group ref={lines} visible={visible}>
         <GizmoViewport disabled axisColors={['#e5484d', '#46a758', '#3e63dd']} labelColor="#ffffff" />
       </group>
     </GizmoHelper>
@@ -495,6 +539,7 @@ function ViewKeeper({ initial, resume, onChange }: { resume?: CameraView; initia
   const controls = useThree((s) => s.controls) as CameraControlsImpl | null
   const restored = useRef(!initial)
   const applied = useRef<CameraView | undefined>(undefined)
+  const dom = useThree((s) => s.gl.domElement)
   const height = useThree((s) => s.size.height)
   useEffect(() => {
     if (
@@ -509,9 +554,15 @@ function ViewKeeper({ initial, resume, onChange }: { resume?: CameraView; initia
     applied.current = resume
     restored.current = true
     void controls.setLookAt(...resume.position, ...resume.target, false)
-    if (resume.ortho) void controls.zoomTo(resume.zoom * height, false)
+    if (resume.ortho) {
+      // The moved canvas may still have the other workspace's R3F size
+      // until its ResizeObserver runs. Use the destination layout.
+      const rect = dom.closest('.cc-scene-viewport')?.getBoundingClientRect()
+      void controls.zoomTo(resume.zoom * (rect?.height || height), false)
+    }
+    controls.update(0)
     invalidate()
-  }, [resume, controls, camera, height, invalidate])
+  }, [resume, controls, camera, height, invalidate, dom])
   const report = useRef(onChange)
   report.current = onChange
   useEffect(() => {
@@ -1600,7 +1651,23 @@ function frameBox(size: Size, aspect: number) {
  * the gizmo is drawn on top, sharp. In wireframe there are no surfaces to
  * shade: the scene is drawn as it is.
  */
-function LookView({ suspended, scene, sourceScene, ui, grid, display, capture }: { suspended?: boolean; scene: EvaluatedScene; sourceScene?: Scene; ui: EditorStore; grid: RefObject<Object3D | null>; display: DisplayMode; capture?: MutableRefObject<CaptureViewport | null> }) {
+function LookView({
+  viewport, unified, moving, ink, meterCamera, shown, suspended, scene, sourceScene, ui, grid, display, capture,
+}: {
+  viewport: RefObject<HTMLDivElement | null>
+  unified?: boolean
+  moving?: boolean
+  ink?: boolean
+  meterCamera?: string
+  shown?: () => void
+  suspended?: boolean
+  scene: EvaluatedScene
+  sourceScene?: Scene
+  ui: EditorStore
+  grid: RefObject<Object3D | null>
+  display: DisplayMode
+  capture?: MutableRefObject<CaptureViewport | null>
+}) {
   const wire = display === 'wireframe'
   const ortho = useStore(ui, (s) => s.preview?.compare?.viewLock.ortho ?? s.ortho)
   const playing = useStore(ui, (s) => s.playing)
@@ -1624,7 +1691,8 @@ function LookView({ suspended, scene, sourceScene, ui, grid, display, capture }:
   const preview = useStore(ui, (s) => s.dofPreview)
   // The camera view at the camera's own exposure whether or not the depth of field is previewed (framing below is only then).
   const viewed = id ? scene.objects.find((o) => o.id === id)?.camera : undefined
-  const viewer = viewed ? cameraExposure(viewed) : undefined
+  const photo = meterCamera && scene.objects.find((o) => o.id === meterCamera)?.camera
+  const viewer = viewed ? cameraExposure(viewed) : photo && photo.exposure_mode === 'photo' ? cameraExposure(photo) : undefined
   const viewerKey = JSON.stringify(viewer)
   const lit = display === 'rendered'
   const renderer = useRef<SceneRenderer | null>(null)
@@ -1669,7 +1737,7 @@ function LookView({ suspended, scene, sourceScene, ui, grid, display, capture }:
   useLayoutEffect(() => {
     drawn.current.changed = true
     invalidate()
-  }, [scene, lensKey, wire, lit, viewerKey, engine, playing, invalidate, suspended])
+  }, [scene, lensKey, wire, lit, viewerKey, engine, playing, moving, invalidate, suspended])
   useFrame((state) => {
     const r = renderer.current
     if (!r || suspended) return
@@ -1711,10 +1779,17 @@ function LookView({ suspended, scene, sourceScene, ui, grid, display, capture }:
       engine,
       quality: 'interactive',
       playing: isPlaying,
+      deferUpgrade: moving,
       transparent: lit && scene.render.transparent_background === true,
       invalidateHistory,
     }
-    if (r.render(state.camera, frame)) screenshot.current?.afterFrame(state.gl.domElement)
+    const render = () => r.render(state.camera, frame)
+    if (unified && (display !== 'rendered' || ink)
+      ? editorialLook(gpuOf(state.gl), state.scene, scene, display, !!ink, render)
+      : render()) {
+      if (shown) shown()
+      else screenshot.current?.afterFrame(state.gl.domElement, state.size, viewport.current)
+    }
     // The layer ready, its probes warming in the background: the render panel still says it prepares.
     const warming = engine === 'realtime_gi' && r.probeStats !== null && !r.probeStats.drawn
     if (warming !== ui.getState().probesWarming) ui.setState({ probesWarming: warming })

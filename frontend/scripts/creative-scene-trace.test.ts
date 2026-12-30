@@ -814,6 +814,73 @@ test('plain shots skip map shaders, clip-only materials restore them and live ed
   }
 })
 
+test('shared live views specialize once, expand for procedural and cutout materials and keep them on undo', async () => {
+  await MeshoptSimplifier.ready
+  const gpu = { ...deviceOf().gpu, sharedViews: true }
+  const { scene, materials, add, keyed } = sceneWith()
+  const plain = makeMaterial(catalogMaterial('principled@1', { roughness: 0.35 })!, false)
+  const clip = makeMaterial(catalogMaterial('principled@1', { opacity: 0.2 }, { alpha_mode: 'clip' })!, false)
+  const mesh = add('sobj_plain', new Mesh(keyed('shared'), plain))
+  const base = new TraceBase(gpu, scene, { incremental: true, builds: buildsOf() })
+  let stage = 0
+  let film = 0
+  const stopStage = base.watchView(() => { stage++ })
+  const stopFilm = base.watchView(() => { film++ })
+  try {
+    assert.ok(await base.ready(5000))
+    assert.ok(ready('full')(base.state))
+    const main = {}, monitor = {}
+    base.takeEdits(main)
+    base.takeEdits(monitor)
+    mesh.position.x = 1
+    scene.updateMatrixWorld()
+    base.sync()
+    const a = base.takeEdits(main)
+    assert.ok(!a.isEmpty() && base.takeEdits(main).isEmpty())
+    mesh.position.x = 2
+    scene.updateMatrixWorld()
+    base.sync()
+    assert.ok(base.takeEdits(monitor).equals(a.union(base.takeEdits(main))))
+    base.forgetVolume(main)
+    base.forgetVolume(monitor)
+    const original = base.handle()!.key
+    assert.equal(base.tables.maps, null)
+    assert.equal(base.tables.patterns, false)
+    assert.equal(base.tables.cutout, 'none')
+    const n = film
+    mesh.material = materials.red
+    base.sync()
+    const patterned = base.handle()!.key
+    assert.notEqual(patterned, original)
+    assert.equal(base.tables.patterns, true)
+    assert.equal(base.tables.maps, null)
+    assert.equal(stage, film)
+    assert.ok(film > n)
+    stopFilm()
+    const hidden = film
+    mesh.material = clip
+    base.sync()
+    const full = base.handle()!.key
+    assert.notEqual(full, patterned)
+    assert.equal(base.tables.maps, base.maps)
+    assert.equal(base.tables.cutout, 'constant')
+    assert.ok(stage > film)
+    assert.equal(film, hidden)
+    mesh.material = plain
+    base.sync()
+    assert.equal(base.handle()!.key, full)
+    assert.equal(base.materialVersion, 2)
+  } finally {
+    stopStage()
+    stopFilm()
+    base.dispose()
+    plain.dispose()
+    clip.dispose()
+    materials.red.dispose()
+    materials.blue.dispose()
+  }
+})
+
 test('an export’s layer is laid out once for all it holds, the top level’s room with it; one material draws a geometry as one root (design A9, A13)', async () => {
   const { gpu } = deviceOf()
   const { scene, red, blue, materials, add, keyed } = sceneWith()

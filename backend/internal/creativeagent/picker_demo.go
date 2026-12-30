@@ -26,7 +26,7 @@ var inspirationStudio, intentStudio, artStudio bool
 
 func EnableInspiration(fakeIP bool, version string) {
 	inspirationStudio = true
-	meter := version == "v37" || version == "v38"
+	meter := version == "v37" || version == "v38" || version == "v39"
 	artStudio = version == "v32" || version == "v33" || version == "v34" || version == "v35" || version == "v36" || meter
 	intentStudio = version == "v31" || artStudio
 	extensionOmitRecall = func(h *runtimeHandler, messages []*schema.Message) bool {

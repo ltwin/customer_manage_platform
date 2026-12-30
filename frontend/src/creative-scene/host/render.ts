@@ -164,7 +164,7 @@ async function holdImages(scene: EvaluatedScene): Promise<ImageHold> {
 }
 
 /** Mounts the scene on a hidden canvas in a look; every shot moves one camera. Throws TraceNotReady as setLook. */
-export async function openShooter(first: EvaluatedScene, models: Readonly<Record<string, SceneModel>>, look: Look = 'clay'): Promise<Shooter> {
+export async function openShooter(first: EvaluatedScene, models: Readonly<Record<string, SceneModel>>, look: Look = 'clay', surface?: OffscreenCanvas): Promise<Shooter> {
   let scene = first
   // The night sky's stars and moon map first (W3 design「资源与确定性」): a picture without them would not be the scene.
   await loadNightAssets(scene).catch((err: unknown) => {
@@ -173,7 +173,7 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
   })
   // The device's own copies of the textures go with it in close(); the hold keeps their pixels until then.
   let images: ImageHold | null = look === 'lit' ? await holdImages(scene) : null
-  const canvas = document.createElement('canvas')
+  const canvas = surface ?? document.createElement('canvas')
   const camera = new THREE.PerspectiveCamera()
   camera.up.set(0, 0, 1)
   const root = createRoot(canvas)

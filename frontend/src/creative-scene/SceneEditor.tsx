@@ -4,6 +4,10 @@ import { worldOf } from './state/world.ts'
 import { atFrame } from './rig/relations.ts'
 import { workingFrame, framePatch, projectFrame, projectedChannels, frameConflict, restoreWarning, affects, type FramePatch } from './state/workingFrame.ts'
 import { dragModel, assetMaterials } from './library/instances.ts'
+import { ViewLooks } from './ViewLooks.tsx'
+import { looks, lookOf, chooseLook } from './lookOptions.ts'
+import { createViewportSession } from './viewportSession.ts'
+import { WorkspacePanel } from './workspaceViewport.tsx'
 import { WorkspaceModes } from './WorkspaceModes.tsx'
 import { useDocumentExtension } from '../creative-canvas/editor/documentExtension.ts'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
@@ -243,6 +247,14 @@ function dragAssembly(asset: LibraryAsset): DragAssembly | null {
   return { kind: 'assembly', assetID: asset.id, mount, bounds }
 }
 
+export type ViewfinderProps = {
+  stage: NonNullable<WorkspaceView['stage']>
+  doc: import('./api.ts').SceneDocument
+  snapshot: EvaluatedScene
+  marker?: Marker
+  moving: boolean
+  close: () => void
+}
 export type PhotographyProps = {
   viewport?: WorkspaceView
   doc: import('./api.ts').SceneDocument
@@ -363,7 +375,15 @@ export default function SceneEditor({
     const initial = saved ?? { camera: null, selection: emptySelection, tool: 'box' as const, toolbar: true, sidebar: true, history: false }
     return { saved, saver: new ViewSaver(storage(), key, initial) }
   }, [documentID])
-  const ui = useMemo(() => createEditorStore(readPreference(storage()), view.saved), [view])
+  const extension = useDocumentExtension()
+  const unified = !!extension?.ViewSession
+  const ui = useMemo(() => {
+    const editor = createEditorStore(readPreference(storage()), view.saved)
+    // Author in clay until the first explicit shading choice. Output settings
+    // remain those of the document, regardless of workspace.
+    if (unified && !view.saved?.display) editor.setState({ display: 'solid' })
+    return editor
+  }, [view, unified])
   const previousAgentOpen = useRef(false)
   useEffect(() => {
     if (agentOpen && !previousAgentOpen.current) ui.setState((st) => prioritizePanel(st, 'agent'))
@@ -371,12 +391,19 @@ export default function SceneEditor({
   }, [agentOpen, ui])
   const mac = useMemo(() => isMac(), [])
   // WebGPU or WebGL2 (render/probe.ts); null while asking.
-  const extension = useDocumentExtension()
   const Photography = extension?.Photography
+  const ViewSession = extension?.ViewSession ?? Fragment
+  const Viewfinder = extension?.Viewfinder
+  const [monitorOpen, toggleMonitor] = useState(false)
   const shared = !!extension?.shareWorkingFrame
   const projected = useStore(work.store)
   const activeWork = shared ? projected.active : undefined
-  const [workspace] = useState<WorkspaceView>(() => ({ selection: emptySelection, tool: 'box', device: 'auto' }))
+  const workspace = useMemo<WorkspaceView>(() => ({
+    selection: emptySelection,
+    tool: 'box',
+    device: 'auto',
+    stage: unified ? createViewportSession(ui) : undefined,
+  }), [ui, unified])
   const [, refreshContact] = useState(0)
   const [gripPreview, showGripPreview] = useState<EvaluatedScene>()
   const [resumeView, resume] = useState<CameraView>()
@@ -1041,7 +1068,7 @@ export default function SceneEditor({
       if (name) names[id] = name
     }
     const sceneEngine = shownRender ? engineOf(shownRender) : 'workbench'
-    const viewEngine = shownRender ? effectiveEngine(sceneEngine, display, !(previewOrtho ?? u.ortho)) : 'workbench'
+    const viewEngine = shownRender ? effectiveEngine(u.viewEngine ?? sceneEngine, display, !(previewOrtho ?? u.ortho)) : 'workbench'
     const renderCapability = viewportRenderCapability(u.backend, u.trace, u.probesWarming, sceneEngine, viewEngine, playing)
     setSceneContext({
       documentID,
@@ -1050,7 +1077,7 @@ export default function SceneEditor({
       ...(live ? { studio: live } : {}),
       ...(renderCapability ? { renderCapability } : {}),
     })
-  }, [documentID, studio, shared, shooting, selected, editable, byID, u.backend, u.trace, u.probesWarming, display, u.ortho, previewOrtho, shownRender, playing])
+  }, [documentID, studio, shared, shooting, selected, editable, byID, u.backend, u.trace, u.probesWarming, display, u.viewEngine, u.ortho, previewOrtho, shownRender, playing])
   useEffect(() => () => clearSceneContext(documentID), [documentID])
   useEffect(() => {
     const { saver } = view
@@ -3726,7 +3753,9 @@ export default function SceneEditor({
     if (menu === 'display')
       return [
         { section: '显示模式' },
-        ...displayModes.map((d) => ({ label: d.label, checked: display === d.mode, run: () => ui.setState({ display: d.mode }) })),
+        ...(workspace.stage
+          ? looks.map((d) => ({ label: d.label, checked: lookOf(display, u.viewEngine ?? shown?.render.engine ?? 'workbench') === d.value, run: () => chooseLook(ui, d.value) }))
+          : displayModes.map((d) => ({ label: d.label, checked: display === d.mode, run: () => ui.setState({ display: d.mode }) }))),
         'separator',
         { label: '切换线框', shortcut: k('toggle-wireframe'), run: () => run('toggle-wireframe') },
       ]
@@ -3902,7 +3931,7 @@ export default function SceneEditor({
   const photoBlocked = readOnly || !!u.modal || committingDrafts || s.status !== 'saved' || !!s.conflicts.length ||
     !!Object.keys(u.unkeyed).length || !!u.mutedChannels.size
   return (
-    <>
+    <ViewSession key={documentID}>
     <section
       ref={root}
       tabIndex={-1}
@@ -4024,7 +4053,7 @@ export default function SceneEditor({
             {workspaceLayout.leftWidth > 0 && (
               <aside className="cc-scene-sidebar" aria-label="侧栏" style={{ width: workspaceLayout.leftWidth }}>
                 <div className="cc-scene-outliner-pane" style={{ flexBasis: `${panelSizes.outlinerRatio * 100}%` }}>
-                  <Outliner
+                  <WorkspacePanel covered={unified && shooting}><Outliner
                     objects={shown.objects}
                     relations={relations}
                     openRelations={openRelations}
@@ -4045,7 +4074,7 @@ export default function SceneEditor({
                       if (!u.preview?.compare && !u.selection.selected.includes(id)) ui.setState({ selection: click(emptySelection, id, false) })
                       openMenu(readOnly ? 'view' : 'object', x, y, id)
                     }}
-                  />
+                  /></WorkspacePanel>
                 </div>
                 <SplitHandle
                   orientation="horizontal"
@@ -4310,13 +4339,20 @@ export default function SceneEditor({
                   toolbar={workspaceLayout.tpanelAutoCollapsed ? toolbar : undefined}
                 />
                 <div className="cc-scene-vp-actions">
+                  {Viewfinder && (
+                    <button type="button" className="btn is-icon" aria-label="分镜监看"
+                      aria-pressed={monitorOpen} title={monitorOpen ? '收起分镜监看' : '显示分镜监看'}
+                      onClick={() => toggleMonitor(!monitorOpen)}><Camera size={15} /></button>
+                  )}
                   <button type="button" className="btn is-icon" aria-label="相机视图" aria-pressed={!!u.cameraView} title={`相机视图 · ${shortcutFor('camera-view', mac)}`} onClick={cameraView}>
                     <Video size={15} />
                   </button>
                   <button type="button" className="btn is-icon cc-scene-overlays" aria-label="显示叠加层" aria-pressed={u.showOverlays} title={u.showOverlays ? '隐藏叠加层' : '显示叠加层'} onClick={() => ui.setState((st) => ({ showOverlays: !st.showOverlays }))}>
                     <Layers size={15} />
                   </button>
-                  {workspaceLayout.compactHeader ? (
+                  {workspace.stage ? (
+                    <ViewLooks ui={ui} compact={workspaceLayout.compactHeader} engine={shown?.render.engine ?? 'workbench'} />
+                  ) : workspaceLayout.compactHeader ? (
                     <DarkroomSelect
                       size="sm"
                       className="cc-scene-display-select"
@@ -4379,7 +4415,14 @@ export default function SceneEditor({
                       onDiscard={(id) => session.discard(id)} />
                   </div>
                 )}
+                {monitorOpen && !shooting && Viewfinder && workspace.stage && s.base && !u.preview && (
+                  <Viewfinder stage={workspace.stage} doc={s.base} marker={currentShot}
+                    snapshot={inspectedView ?? gripPreview ?? shown}
+                    moving={!!u.modal || u.playing || !!gripPreview}
+                    close={() => toggleMonitor(false)} />
+                )}
                 <Viewport
+                  stage={workspace.stage}
                   suspended={shooting && extension?.pauseCoveredViewport}
                   capture={capture}
                   inspecting={inspection !== null}
@@ -4534,7 +4577,7 @@ export default function SceneEditor({
                   <div className="cc-scene-bottom-body" hidden={!u.bottomOpen}>
                     {u.bottomTab === 'timeline' && s.view && (
                       <div className="cc-scene-timeline-content" hidden={!!u.preview}>
-                        <TimelinePanel
+                        <WorkspacePanel covered={unified && shooting}><TimelinePanel
                           scene={s.view.scene}
                           cameras={objects.filter((o) => o.kind === 'camera')}
                           selectedObjectIDs={selected}
@@ -4600,7 +4643,7 @@ export default function SceneEditor({
                             writeAutoKey(on)
                             ui.setState({ autoKey: on })
                           }}
-                        />
+                        /></WorkspacePanel>
                       </div>
                     )}
                     {u.bottomTab === 'timeline' && u.preview && (
@@ -5061,7 +5104,7 @@ export default function SceneEditor({
         }}
       />
     )}
-    </>
+    </ViewSession>
   )
 }
 

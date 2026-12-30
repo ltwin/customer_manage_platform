@@ -37,9 +37,18 @@ export class FrameCapture {
     return promise
   }
 
-  afterFrame(canvas: Pick<HTMLCanvasElement, 'width' | 'height' | 'toBlob'>) {
+  afterFrame(
+    canvas: Pick<HTMLCanvasElement, 'width' | 'height' | 'toBlob'>,
+    frame?: { width: number; height: number },
+    viewport?: Pick<HTMLElement, 'clientWidth' | 'clientHeight'> | null,
+  ) {
     const pending = this.pending
     if (!pending || pending.encoding) return
+    // A portal move can precede the resize observer by one render. Keep
+    // the request until R3F draws at the destination's CSS dimensions.
+    // Only measure layout on demand. The PNG keeps the actual device pixels.
+    if (frame && (!viewport || Math.abs(frame.width - viewport.clientWidth) >= 1 ||
+      Math.abs(frame.height - viewport.clientHeight) >= 1)) return
     const { width, height } = canvas
     if (!width || !height) return this.cancel('视口尚未就绪，请稍后重试')
     pending.encoding = true

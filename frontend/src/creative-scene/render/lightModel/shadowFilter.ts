@@ -73,6 +73,40 @@ type Inputs = Record<string, TSLNode>
 /** A number the shadow holds (dotted paths reach its camera), read as each render starts. */
 const held = (shadow: TSLNode, path: string, type = 'float') => reference(path, type, shadow).setGroup(renderGroup)
 
+// In three r186 the two cube clipping uniforms close over the same scope as
+// an If() that reads the builder. A render-group binding can then keep every
+// previous material build alive when a light is added or removed. Use the
+// same projection and filter, and give the camera callbacks their own scope.
+// Keeping creation order also preserves the layout of the render group.
+type CubeDepth = { renderer: { reversedDepthBuffer: boolean; logarithmicDepthBuffer: boolean } }
+const clipUniform = (shadow: { camera: { near: number; far: number } }, key: 'near' | 'far') =>
+  uniform('float').setGroup(renderGroup).onRenderUpdate(() => shadow.camera[key])
+
+export const cubeShadowFilter = Fn(
+  ({ shadow, shadowCoord, depthTexture, filterFn }: Inputs, { renderer }: CubeDepth) => {
+    const ray = shadowCoord.xyz.toConst()
+    const face = ray.abs().toConst()
+    const z = face.x.max(face.y).max(face.z)
+    const near = clipUniform(shadow, 'near')
+    const far = clipUniform(shadow, 'far')
+    const bias = held(shadow, 'bias')
+    const result = float(1).toVar()
+    const reversed = renderer.reversedDepthBuffer
+    const project = reversed
+      ? T.viewZToReversedPerspectiveDepth
+      : renderer.logarithmicDepthBuffer
+        ? T.viewZToLogarithmicDepth
+        : T.viewZToPerspectiveDepth
+    T.If(z.sub(far).lessThanEqual(0).and(z.sub(near).greaterThanEqual(0)), () => {
+      const dp = project(z.negate(), near, far)
+      if (reversed) dp.subAssign(bias)
+      else dp.addAssign(bias)
+      result.assign(filterFn({ depthTexture, bd3D: ray.normalize(), dp, shadow }))
+    })
+    return result
+  },
+)
+
 /**
  * The map read raw: no compare function, nearest. Set as the filter builds,
  * before the map is first drawn: three's WebGL backend sets the compare mode

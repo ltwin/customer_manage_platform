@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { demoURL } from '../src/shootdemo/entry.ts'
 const version = process.env.EXPO_DEMO
 const baseline = process.env.V38_BASELINE === '1'
-assert.equal(version, baseline ? 'v37' : 'v38', '请明确选择隔离库')
+assert.ok(baseline ? version === 'v37' : ['v38', 'v39'].includes(version), '请明确选择隔离库')
 const name = 'eurika-shoot-' + version + '-postgres'
 assert.equal(
   execFileSync('docker', ['inspect', '-f', '{{index .Config.Labels "eurika.shootdemo"}}', name], {

@@ -14,6 +14,7 @@ export type CameraView = { position: Vec3; target: Vec3; ortho: boolean; zoom: n
 
 /** Handoff between two live workspaces. Ortho zoom is normalized by height. */
 export type WorkspaceView = {
+  stage?: import('./viewportSession.ts').ViewportSession
   /** The frame explicitly handed to the general editor for continued work. */
   shotFrame?: number
   contact?: import('./rig/contactTransform.ts').ContactSettings
@@ -44,6 +45,7 @@ export type SavedView = {
   showOverlays?: boolean
   /** The shading; views saved before C5 lack it and the scene's render.mode decides. */
   display?: DisplayMode | null
+  viewEngine?: EditorUI['viewEngine']
   wireBack?: DisplayMode
 }
 
@@ -93,6 +95,7 @@ export function parseView(v: unknown): SavedView | null {
     guides: Array.isArray(o.guides) ? allGuides.filter((g) => (o.guides as unknown[]).includes(g)) : [],
     showOverlays: o.showOverlays !== false,
     display: displayMode(o.display),
+    ...(o.viewEngine === 'workbench' || o.viewEngine === 'realtime_gi' ? { viewEngine: o.viewEngine } : {}),
     wireBack: displayMode(o.wireBack) ?? 'solid',
   }
   // Legacy views still round-trip with their original serialized fields.
@@ -129,7 +132,7 @@ export class ViewSaver {
     this.view = initial
   }
 
-  ui(s: Pick<EditorUI, 'selection' | 'tool' | 'toolbar' | 'sidebar' | 'sidebarTab' | 'history' | 'lastCamera' | 'guides' | 'showOverlays' | 'display' | 'wireBack'> &
+  ui(s: Pick<EditorUI, 'selection' | 'tool' | 'toolbar' | 'sidebar' | 'sidebarTab' | 'history' | 'lastCamera' | 'guides' | 'showOverlays' | 'display' | 'viewEngine' | 'wireBack'> &
     Pick<SavedView, 'bottomOpen' | 'bottomTab' | 'dopeMode'>) {
     const v = this.view
     const bottomOpen = s.bottomOpen ?? v.bottomOpen
@@ -139,7 +142,7 @@ export class ViewSaver {
       v.selection === s.selection && v.tool === s.tool && v.toolbar === s.toolbar && v.sidebar === s.sidebar && (v.sidebarTab ?? 'outliner') === s.sidebarTab && v.history === s.history &&
       v.bottomOpen === bottomOpen && v.bottomTab === bottomTab && v.dopeMode === dopeMode &&
       v.lastCamera === s.lastCamera && v.guides === s.guides && (v.showOverlays ?? true) === s.showOverlays &&
-      (v.display ?? null) === s.display && (v.wireBack ?? 'solid') === s.wireBack
+      v.viewEngine === s.viewEngine && (v.display ?? null) === s.display && (v.wireBack ?? 'solid') === s.wireBack
     )
       return
     this.view = {
@@ -157,6 +160,7 @@ export class ViewSaver {
       guides: s.guides,
       showOverlays: s.showOverlays,
       display: s.display,
+      viewEngine: s.viewEngine,
       wireBack: s.wireBack,
     }
     this.later()

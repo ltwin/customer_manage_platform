@@ -2,6 +2,7 @@ import { Vector3, type DirectionalLight, type Light, type LightShadow, type Obje
 import * as tsl from 'three/tsl'
 import { PointShadowNode, ShadowNode, type NodeBuilder } from 'three/webgpu'
 import type { TSLNode } from '../../materials/patterns.ts'
+import { cubeShadowFilter } from '../lightModel/shadowFilter.ts'
 import { gpuTestHooks } from '../gpu.ts'
 import { chordThrough } from './medium.ts'
 import { V } from './state.ts'
@@ -126,6 +127,10 @@ export class VolumePointShadowNode extends PointShadowNode {
   setup(builder: NodeBuilder) {
     const shadow = super.setup(builder)
     return shadow && volumesCast(builder) ? fromPosition(shadow, this.at) : shadow
+  }
+
+  setupShadowFilter(_builder: NodeBuilder, { filterFn, depthTexture, shadowCoord, shadow }: Record<string, TSLNode>) {
+    return cubeShadowFilter({ filterFn, depthTexture, shadowCoord, shadow })
   }
 
   // A texel of a cube face at d: the face spans 2 d.

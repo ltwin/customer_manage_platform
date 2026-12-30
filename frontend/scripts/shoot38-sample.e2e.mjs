@@ -4,8 +4,8 @@ import assert from 'node:assert/strict'
 import { testStudio } from './shoot34-harness.mjs'
 import { demoURL } from '../src/shootdemo/entry.ts'
 const link = process.argv[2]
-assert.equal(process.env.EXPO_DEMO, 'v38')
-assert.ok(link?.startsWith(demoURL('v38') + '#/creative/canvases/cccv_') && link.includes('?rehearse=cwdoc_'))
+assert.ok(['v38', 'v39'].includes(process.env.EXPO_DEMO))
+assert.ok(link?.startsWith(demoURL(process.env.EXPO_DEMO) + '#/creative/canvases/cccv_') && link.includes('?rehearse=cwdoc_'))
 await testStudio('直达三镜', async ({ page, ph, btn, ready, click, read, shot, writes }) => {
   const id = link.split('?rehearse=')[1]
   await page.goto(link)

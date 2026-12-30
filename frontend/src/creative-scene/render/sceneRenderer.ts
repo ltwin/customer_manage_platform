@@ -957,6 +957,7 @@ export class SceneRenderer {
   /** The viewport's renderer, the one with overlays to draw; an export's has none. */
   private readonly viewport: boolean
   private tracing?: TraceBase
+  private materialVersion = 0
   private built: Built | null = null
   /** The viewport's next pipeline, drawn while its shaders build in the background and taken up once they are (render). */
   private next: Built | null = null
@@ -1002,19 +1003,22 @@ export class SceneRenderer {
   private readonly camera: Camera
   /** The viewport's: asks for a frame once what compiles ahead of it is ready. */
   private readonly redraw: (() => void) | null
+  readonly monitorView: boolean
+  private stopRedraw?: () => void
 
-  constructor(gpu: SceneGPU, scene: Scene, camera: Camera, overlays: Overlays = noOverlays, redraw: (() => void) | null = null) {
+  constructor(gpu: SceneGPU, scene: Scene, camera: Camera, overlays: Overlays = noOverlays, redraw: (() => void) | null = null, monitorView = false) {
     installTransparentTransmission()
     this.gpu = gpu
     this.camera = camera
     this.scene = scene
     this.overlays = overlays
+    this.monitorView = monitorView
     this.viewport = overlays !== noOverlays
     this.redraw = redraw
     // With staged builds, new lights become visible to the next frame's actual passes. render() holds the last
     // picture until those shaders are ready. The older stand-in compile targets the previous look during a mode
     // switch and races the staged builders over three's shared node state. Keep it only for the synchronous path.
-    if (this.viewport) gpu.compiler = () => pageYields ? Promise.resolve() : this.compile()
+    if (this.viewport && !this.monitorView) gpu.compiler = () => pageYields ? Promise.resolve() : this.compile()
   }
 
   /**
@@ -1109,7 +1113,7 @@ export class SceneRenderer {
     if (look.gi) {
       // The viewport's helpers, apart from the GI and laid over it (realtimeGI.ts aside); an export has none.
       let aside: PassNode | null = null
-      if (this.viewport) {
+      if (this.viewport && !this.monitorView) {
         aside = own(new BackgroundlessPass(PassNode.COLOR, scene, camera, { samples: 0 }))
         aside.setLayers(layers(ASIDE_LAYER))
         aside.getTexture('output').type = UnsignedByteType
@@ -1252,7 +1256,7 @@ export class SceneRenderer {
     pipeline.outputColorTransform = false
     pipeline.outputNode = look.transparent ? output : vec4(output.rgb, 1)
     let overlayPass: PassNode | null = null
-    if (this.viewport) {
+    if (this.viewport && !this.monitorView) {
       const overlay = own(new BackgroundlessPass(PassNode.COLOR, scene, camera, { samples: msaa }))
       overlayPass = overlay
       overlay.setLayers(layers(OVERLAY_LAYER))
@@ -1407,7 +1411,7 @@ export class SceneRenderer {
    */
   trace(): TraceBase {
     const base = this.tracing ??= traceBase(this.gpu, this.scene, { incremental: this.viewport })
-    base.redraw = this.redraw
+    if (this.viewport && this.redraw && !this.stopRedraw) this.stopRedraw = base.watchView(this.redraw)
     return base
   }
 
@@ -1541,6 +1545,9 @@ export class SceneRenderer {
       if (!this.view || !!this.view.guardPhysicalSky !== !!probes.nodes.guardPhysicalSky) this.view = new ProbeView(probes.nodes)
       look.world = this.view
     }
+    // Warm the probes against the real scene while keeping the base GI.
+    // Building a short-lived ray-hit graph here used to stall the UI twice.
+    if (this.gpu.sharedViews && probes && !look.world && !gpuTestHooks.probesOff) look.trace = null
     look.finalGather = !this.viewport && gi && quality === 'final' && accumulate && !!trace && !!look.world &&
       !finalGatherDisabled.has(this.gpu) && !gpuTestHooks.finalGatherOff && gpuTestHooks.probeAO === null
     return { look, probes, dof }
@@ -1583,8 +1590,22 @@ export class SceneRenderer {
     // Check single-pass shadow failure BEFORE selecting/building the pipeline for this draw (Q4 design §5.2).
     this.checkFallback()
     const renderer = this.gpu.renderer
+    const base = this.gpu.sharedViews && frame.engine === 'realtime_gi' ? this.trace() : null
+    if (base && this.materialVersion !== base.materialVersion) {
+      this.materialVersion = base.materialVersion
+      this.dropProbes()
+      this.view = null
+      this.viewing = null
+      if (this.next?.look.trace) this.dropNext()
+      if (this.built?.look.trace) {
+        this.built.dispose()
+        this.built = null
+        this.width = -1
+      }
+    }
     const { look, probes, dof } = this.lookOf(camera, frame)
-    this.tracing?.setPaused(Boolean(frame.playing))
+    // A throttled preview must not stop commits for the working view.
+    if (!this.monitorView) this.tracing?.setPaused(Boolean(frame.playing))
     const { wireframe, gi } = look
     const ratio = frame.pixelRatio ?? 1
     const aoRatio = Math.min(frame.aoPixelRatio ?? ratio, ratio)
@@ -1684,6 +1705,15 @@ export class SceneRenderer {
     if (gi && !frame.playing) {
       if (this.scene.matrixWorldAutoUpdate) this.scene.updateMatrixWorld()
       this.trace().sync()
+      if (base && probes && this.materialVersion !== base.materialVersion) {
+        // The slot edit was discovered during sync. Neither pass may use
+        // the old graph with the new tables, even for one presented frame.
+        renderer.toneMappingExposure = exposure
+        preExposure.value = 1
+        this.gpu.holdCanvas()
+        this.redraw?.()
+        return false
+      }
       const frozen = probes && this.warmedVolume?.volume === probes && probes.warm &&
         this.warmedVolume.preExposure === (frame.preExposure ?? 1) && this.warmedVolume.shutterS === frame.shutterS && (gpuTestHooks.probeAfterWarm ?? PICTURE_AFTER_WARMUP) === 'freeze'
       if (probes && !frozen) {
@@ -1774,7 +1804,7 @@ export class SceneRenderer {
         // Drawn aside, whole: the canvas gets it on the next frame.
         this.redraw?.()
       }
-      if (look.trace) {
+      if (look.trace || (this.gpu.sharedViews && probes)) {
         // Drawn: the layer's buffers are on the GPU whole.
         this.trace().drawn()
       }
@@ -1833,6 +1863,7 @@ export class SceneRenderer {
     this.kept = null
     this.built?.dispose()
     this.built = null
-    if (this.viewport) this.gpu.compiler = null
+    this.stopRedraw?.()
+    if (this.viewport && !this.monitorView) this.gpu.compiler = null
   }
 }

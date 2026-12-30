@@ -28,7 +28,8 @@ export type ProbeSource = {
   readonly bounds: Box3
   readonly geometryVersion: number
   readonly lightingVersion: number
-  takeEdits(): Box3
+  takeEdits(volume?: object): Box3
+  forgetVolume?(volume: object): void
   /** The material rows: a root of the top level each (the viewport's rotation, cascade.ts periodsFor). */
   readonly slots: readonly unknown[]
 }
@@ -295,14 +296,14 @@ export class ProbeVolume {
     this.seen = now
     if (!was) {
       // A cold start: every probe relocates and gathers anyway.
-      s.takeEdits()
+      s.takeEdits(this)
       return
     }
     const u = this.data.u
     if (now.geometry !== was.geometry || now.lighting !== was.lighting) u.editCount.value = ++this.edits
     if (now.geometry !== was.geometry) {
       u.geometryCount.value = ++this.geometryEdits
-      this.pending.union(s.takeEdits())
+      this.pending.union(s.takeEdits(this))
       this.still = 0
       return
     }
@@ -406,6 +407,7 @@ export class ProbeVolume {
   dispose() {
     if (this.disposed) return
     this.disposed = true
+    this.source.forgetVolume?.(this)
     this.disposeKernels()
     const released = this.builds.close(() => {
       for (const b of this.buffers) this.release((b as { value: object }).value)

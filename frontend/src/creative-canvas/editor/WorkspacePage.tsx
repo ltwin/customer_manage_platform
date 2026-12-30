@@ -25,6 +25,7 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type ReactNode,
 } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { ReactFlowProvider } from '@xyflow/react'
@@ -151,7 +152,7 @@ import LibraryDrawer, {
 } from './LibraryDrawer.tsx'
 import NodeOutline from './NodeOutline.tsx'
 import { narrowLayout } from './viewport.ts'
-import { useDocumentExtension, type DocumentEntry } from './documentExtension.ts'
+import { CanvasCards, useDocumentExtension, type DocumentEntry } from './documentExtension.ts'
 import AgentPanel from './AgentPanel.tsx'
 import { imageComposer } from './imageComposer.ts'
 import { emptyCatalog, groupOptions } from './libraryState.ts'
@@ -194,6 +195,14 @@ import {
 
 // 与后端新建节点的默认尺寸一致。
 const NODE_WIDTH = defaultNodeWidth
+
+function CanvasRoot({ covered, children }: { covered: boolean; children: ReactNode }) {
+  return (
+    <ReactFlowProvider>
+      <CanvasCards.Provider value={covered ? 'covered' : 'shown'}>{children}</CanvasCards.Provider>
+    </ReactFlowProvider>
+  )
+}
 
 export default function WorkspacePage() {
   const auth = useSyncExternalStore(subscribeAuth, getAuthSnapshot)
@@ -2777,7 +2786,7 @@ function Workspace({ account }: { account: string }) {
         >
           {view && view.id === canvasID ? (
             <>
-              <ReactFlowProvider key={view.id}>
+              <CanvasRoot key={view.id} covered={editingFullscreen}>
                 <CanvasView
                   account={account}
                   canvas={view}
@@ -3082,7 +3091,7 @@ function Workspace({ account }: { account: string }) {
                       }
                     />
                   )}
-              </ReactFlowProvider>
+              </CanvasRoot>
             </>
           ) : (
             <div className="cc-canvas-empty">

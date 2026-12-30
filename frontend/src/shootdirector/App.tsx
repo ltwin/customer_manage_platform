@@ -1,4 +1,6 @@
 import {PhotoReturn,type ReturnShot} from '../shootphoto/handoff.ts'
+import { Viewfinder } from '../shootphoto/Viewfinder.tsx'
+import { EditorCameraSession } from '../shootphoto/LiveCamera.tsx'
 import { Photography,Standalone } from '../shootphoto/Photography.tsx'
 import { openCurrent } from '../shootcamera/session.ts'
 import { Camera as PhotoCamera, type CameraRequest } from '../shootcamera/Camera.tsx'
@@ -7,6 +9,7 @@ import {
   photographer,
   photoStudio,
   poseViewport,
+  unifiedStudio,
   sharedStudio,
   liveMonitor,
   fixtureStudio,
@@ -1727,6 +1730,8 @@ export function Studio({ children, tools }: { children: ReactNode; tools?: Studi
         Photography: photoStudio ? Photography : undefined,
         shareWorkingFrame: sharedStudio,
         shareViewport: poseViewport,
+        Viewfinder: unifiedStudio ? Viewfinder : undefined,
+        ViewSession: unifiedStudio ? EditorCameraSession : undefined,
         pauseCoveredViewport: liveMonitor,
         studioFixtures: fixtureStudio,
         Card: CanvasCard,

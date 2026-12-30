@@ -1,8 +1,12 @@
-import { PerspectiveCamera } from 'three'
+import { ACESFilmicToneMapping, PCFShadowMap, PerspectiveCamera, SRGBColorSpace } from 'three'
+import type { ViewportSession } from '../creative-scene/viewportSession.ts'
+import type { SceneGPU } from '../creative-scene/render/gpu.ts'
+import { ViewOutput } from '../creative-scene/render/canvasTarget.ts'
 import { docToView } from '../creative-scene/space.ts'
 import { worldOf } from '../creative-scene/state/world.ts'
 import { prepareStudio } from '../shootpose/studio.ts'
-import { poseViewport } from '../shootbinding/version.ts'
+import { TileBatch } from './stripWorker.ts'
+import { poseViewport, unifiedStudio } from '../shootbinding/version.ts'
 import { loadSet, StudioScene } from './StudioScene.ts'
 import type { SceneDocument, Marker } from '../creative-scene/api.ts'
 import { cameraFraming } from '../creative-scene/host/framing.ts'
@@ -44,7 +48,34 @@ export function rememberFrame(doc: SceneDocument, id: string, canvas: HTMLCanvas
   if (out.dataset.ready) strip.put(id, out)
 }
 
+// A single scratch target serves the saved framings. It borrows the live
+// device for the synchronous draw only. The saved pose has its own scene.
+function composition(gpu: SceneGPU, draw: () => void) {
+  const output = gpu.cache('strip-composition', () => new ViewOutput(document.createElement('canvas')))
+  output.run(gpu, () => {
+    const r = gpu.renderer
+    const was = [
+      r.outputColorSpace,
+      r.toneMapping,
+      r.toneMappingExposure,
+      r.shadowMap.enabled,
+      r.shadowMap.type,
+    ] as const
+    try {
+      r.outputColorSpace = SRGBColorSpace
+      r.toneMapping = ACESFilmicToneMapping
+      r.toneMappingExposure = 1.08
+      r.shadowMap.enabled = true
+      r.shadowMap.type = PCFShadowMap
+      draw()
+    } finally {
+      ;[r.outputColorSpace, r.toneMapping, r.toneMappingExposure, r.shadowMap.enabled, r.shadowMap.type] = was
+    }
+  })
+}
+
 class Strip {
+  private stage?: ViewportSession
   private readonly doc: SceneDocument
   private readonly frames = new Map<string, HTMLCanvasElement>()
   private readonly visible = new Map<Marker, HTMLCanvasElement>()
@@ -110,7 +141,10 @@ class Strip {
       const saved = evaluateAt(this.doc.scene, m.frame)
       const framing = cameraFraming(saved, id, side)
       if ('error' in framing || bindingProblem(saved)) throw Error('分镜暂不可用')
-      const [gpu] = await Promise.all([prepareStudio(), loadSet(saved, this.doc.models)])
+      await loadSet(saved, this.doc.models)
+      const live = this.stage?.device.getState()?.gpu
+      const shared = live?.backend === 'webgpu'
+      const gpu = shared ? live : await prepareStudio()
       if (signal.aborted || !tile.isConnected || tile.dataset.ready || this.visible.get(m) !== tile) return
       const c = new PerspectiveCamera(framing.fov, framing.width / framing.height, framing.near, framing.far)
       const inverse = docToView.clone().invert()
@@ -118,24 +152,28 @@ class Strip {
       c.quaternion.fromArray(framing.quaternion).premultiply(inverse)
       c.updateMatrixWorld(true)
       const actor = saved.objects.find((o) => o.model && o.pose)?.id ?? id
-      display = new StudioScene(tile, this.doc.models)
-      display.draw(
-        gpu,
-        saved,
-        c,
-        {
-          world: worldOf(saved.objects),
-          actor,
-          camera: id,
-          helper: false,
-          grid: false,
-          ink: false,
-          solo: '',
-          active: '',
-        },
-        framing.width,
-        framing.height,
-      )
+      const view = new StudioScene(tile, this.doc.models)
+      display = view
+      const draw = () =>
+        view.draw(
+          gpu,
+          saved,
+          c,
+          {
+            world: worldOf(saved.objects),
+            actor,
+            camera: id,
+            helper: false,
+            grid: false,
+            ink: false,
+            solo: '',
+            active: '',
+          },
+          framing.width,
+          framing.height,
+        )
+      if (shared) composition(gpu, draw)
+      else draw()
       tile.dataset.composition = 'clay'
       tile.title = '白模构图 · 静置后细化光影'
     } catch {
@@ -148,27 +186,21 @@ class Strip {
       this.schedule()
     }
   }
-  listen() {
+  listen(stage?: ViewportSession) {
+    this.stage = stage
     const stop = (event: Event) => {
       if (event.type === 'pointerdown') this.pressed = true
       else if (event.type !== 'wheel' && event.type !== 'keydown') this.pressed = false
       this.cancel()
       this.schedule()
     }
-    const events = [
-      'pointerdown',
-      'pointerup',
-      'pointercancel',
-      'blur',
-      'wheel',
-      'keydown',
-      'visibilitychange',
-    ]
+    const events = ['pointerdown', 'pointerup', 'pointercancel', 'blur', 'wheel', 'keydown', 'visibilitychange']
     for (const event of events) window.addEventListener(event, stop, { capture: true, passive: true })
     return () => {
       for (const event of events) window.removeEventListener(event, stop, true)
       this.cancel()
       this.pressed = false
+      if (this.stage === stage) this.stage = undefined
     }
   }
   // Only the visible, missing shots need work. One reusable device for the
@@ -178,6 +210,7 @@ class Strip {
     const { signal } = (this.job = new AbortController())
     const doc = this.doc
     let shooter: Shooter | undefined
+    const batch = unifiedStudio ? new TileBatch(signal) : undefined
     try {
       for (let m = this.next(); m && !signal.aborted; m = this.next()) {
         const item = this.visible.get(m)!
@@ -191,20 +224,26 @@ class Strip {
           if (issue) throw Error(issue)
           await loadModels(scene, doc.models)
           if (signal.aborted) break
-          if (shooter) await shooter.setScene(scene)
-          else shooter = await openShooter(scene, doc.models, 'lit')
+          let blob = await batch?.take(scene, doc.models, framing)
           if (signal.aborted) break
-          const blob = await shooter.shoot(framing, {
-            kind: 'lit',
-            type: 'image/png',
-            depthOfField: framing.depthOfField,
-            use: 'view',
-            signal,
-          })
-          await shooter.confirm()
+          if (blob) item.dataset.via = 'worker'
+          else {
+            if (shooter) await shooter.setScene(scene)
+            else shooter = await openShooter(scene, doc.models, 'lit')
+            if (signal.aborted) break
+            blob = await shooter.shoot(framing, {
+              kind: 'lit',
+              type: 'image/png',
+              depthOfField: framing.depthOfField,
+              use: 'view',
+              signal,
+            })
+            await shooter.confirm()
+          }
           if (signal.aborted) break
           const bitmap = await createImageBitmap(blob)
           try {
+            if (signal.aborted || this.visible.get(m) !== item) continue
             if (!this.has(m.id)) {
               const small = document.createElement('canvas')
               copy(bitmap, small)
@@ -223,6 +262,7 @@ class Strip {
         }
       }
     } finally {
+      batch?.close()
       shooter?.close()
       this.job = undefined
       this.schedule()
@@ -233,6 +273,6 @@ class Strip {
 export function pauseStrip(doc: SceneDocument, busy: boolean) {
   sheet(doc).settle(!busy)
 }
-export function observeStrip(doc: SceneDocument) {
-  return sheet(doc).listen()
+export function observeStrip(doc: SceneDocument, stage?: ViewportSession) {
+  return sheet(doc).listen(stage)
 }

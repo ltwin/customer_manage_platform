@@ -250,6 +250,8 @@ export type EditorUI = {
   dofPreview: boolean
   /** The shading this browser chose for the scene; null until chosen, then render.mode decides. */
   display: DisplayMode | null
+  /** Local lighting choice for the interactive viewport only. */
+  viewEngine?: import('../render/engines.ts').Engine
   /** Where Shift+Z goes back to from wireframe. */
   wireBack: DisplayMode
   /** Edit mode's face edit on the active object (faceEdit/state.ts); not saved with the view. */
@@ -1060,6 +1062,7 @@ export function createEditorStore(device: DevicePreference, saved: SavedView | n
     exporting: false,
     dofPreview: false,
     display: saved?.display ?? null,
+    ...(saved?.viewEngine ? { viewEngine: saved.viewEngine } : {}),
     wireBack: saved?.wireBack ?? 'solid',
     faceEdit: null,
     poseMode: null,

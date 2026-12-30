@@ -26,6 +26,7 @@ await studio('P8-motion', async ({ page, open, ready, snap, keys, click, btn, sh
       if (result && m.running) {
         if (args[1].quality === 'final') m.offline++
         else if (this.gpu.renderer.domElement.dataset.live) m.camera.push(performance.now())
+        else if (this.gpu.renderer.domElement.closest('.ph-stageview')) m.stage++
         else m.covered++
       }
       return result

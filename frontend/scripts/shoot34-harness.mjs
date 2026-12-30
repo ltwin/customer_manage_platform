@@ -3,10 +3,12 @@ import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { demoURL } from '../src/shootdemo/entry.ts'
 const version = process.env.EXPO_DEMO ?? 'v34'
-assert.match(version, /^v3[4-8]$/, '未知摄影工作区版本')
+assert.match(version, /^v3[4-9]$/, '未知摄影工作区版本')
 const entry = demoURL(version)
 export async function testStudio(name, run, instrument) {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] })
+  const args = ['--enable-unsafe-swiftshader']
+  if (process.env.QA_LIMIT_BROWSER === '1') args.push('--js-flags=--max-old-space-size=384 --max-semi-space-size=8', '--renderer-process-limit=2')
+  const browser = await chromium.launch({ channel: 'chrome', args })
   const page = await browser.newPage({ viewport: { width: 1440, height: 920 } })
   page.setDefaultTimeout(12000)
   await page.addInitScript(() => performance.setResourceTimingBufferSize(12000))

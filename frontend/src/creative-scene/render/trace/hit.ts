@@ -218,6 +218,7 @@ export function hitShading(layer: TraceLayer, tables: TraceTables, scene: Scene,
   const { transforms } = layer.stores
   const extras = layer.extrasNode
   const maps = tables.maps
+  const patterns = tables.patterns
   const { header, rowOf, texturesAt, objectNormal, backFace, pastCuts, occludedWithin, tableLight, areaLight } = visibilityOps(layer, tables)
   // The environment the scene lights with: made once there is one, its texture kept up to date (update).
   let shown: Texture | null = scene.environment
@@ -233,6 +234,15 @@ export function hitShading(layer: TraceLayer, tables: TraceTables, scene: Scene,
 
   /** The material at a hit: the presets behind one Switch, the principled and unknown materials in its Default. */
   function surfaceAt(row: (k: number) => TSLNode, posIn: TSLNode, normalIn: TSLNode, footprintIn: TSLNode, dpxIn: TSLNode, dpyIn: TSLNode): Surface {
+    // Exact Default below, without constructing every unused preset. Keep
+    // mutable outputs for vertex colours, normal mapping and image inputs.
+    if (!patterns) return {
+      albedo: row(1).xyz.toVar(),
+      rough: row(2).x.toVar(),
+      metal: row(3).x.toVar(),
+      emission: row(4).xyz.mul(row(5).x).mul(preExposure).toVar(),
+      ao: float(1).toVar(),
+    }
     // Every input a variable before the Switch: an expression the cases share is otherwise made a variable where
     // TSL first builds it, inside the first case, and the others read it unassigned (S0).
     const pos = posIn.toVar()

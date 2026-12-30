@@ -31,7 +31,7 @@ import { Plan } from './Plan.tsx'
 import { CameraSession } from './LiveCamera.tsx'
 import { useGesture } from './useGesture.ts'
 import { LightCompare } from './LightCompare.tsx'
-import { poseViewport, liveMonitor, sharedStudio, fixtureStudio } from '../shootbinding/version.ts'
+import { unifiedStudio, poseViewport, liveMonitor, sharedStudio, fixtureStudio } from '../shootbinding/version.ts'
 import { ServiceContext, type SetChange, StudioContext, type WorkspaceMemory } from './session.ts'
 import { useStation } from './useStation.ts'
 import { Inspector } from './Inspector.tsx'
@@ -200,7 +200,7 @@ export function Photography(host: Host) {
         }}
       />
     )
-  return liveMonitor ? (
+  return liveMonitor && (!unifiedStudio || host.quick) ? (
     <CameraSession>
       <Workspace {...host} />
     </CameraSession>
@@ -997,6 +997,8 @@ function Desk({
             }
             stage={
               <SetView
+                source={monitor}
+                moving={!!preview || !!gesture.trial || !!stageMove}
                 quick={!!quick}
                 canResetLens={!showing && (take.lens !== initial.take.lens || !!edit.offset || !!edit.turn)}
                 resetLens={() =>
@@ -1017,7 +1019,7 @@ function Desk({
             monitor={
               monitor ? (
                 <Monitor
-                  moving={!!preview || !!gesture.trial}
+                  moving={!!preview || !!gesture.trial || !!stageMove}
                   comparing={!!compare || !!host.work?.comparison}
                   saved={b.hasMarker && !dirty && !showing && !visibleSolo && !stageMove && !old && !b.added}
                   hold={hold}

@@ -161,6 +161,10 @@ export class TraceBase {
   readonly tables: TraceTables
   /** The slots' textures, as the hits sample them. */
   readonly maps: TraceMaps
+  /** The active material branches only grow. Both views retire their old
+   * probe and reflection graphs before consuming the first expanded frame. */
+  private readonly specialize: boolean
+  materialVersion = 0
   private readonly precisions: Partial<Record<Kind, Precision>> = {}
   /**
    * Layers dropped, their GPU buffers let go at the next sync: the frame
@@ -230,10 +234,21 @@ export class TraceBase {
   readonly bounds = new Box3()
   /** Where traced meshes changed since takeEdits last took them: where the probes relocate again once the edit is over. */
   private readonly edited = new Box3()
+  // A faster camera must not consume the slower one's relocation window.
+  private readonly editedByVolume = new Map<object, Box3>()
   /** The traced meshes' world bounds as the last sync saw them, by mesh: a mesh that goes or moves changes where it was too. */
   private placedAt = new Map<Mesh, Placed>()
   /** Asks the viewport for a frame (SceneRenderer's redraw); none offscreen. */
-  redraw: (() => void) | null = null
+  private readonly views = new Set<() => void>()
+  readonly redraw = () => {
+    for (const draw of this.views) draw()
+  }
+
+  /** Resource arrivals belong to the scene. Each view decides if it is visible. */
+  watchView(draw: () => void) {
+    this.views.add(draw)
+    return () => { this.views.delete(draw) }
+  }
 
   constructor(gpu: SceneGPU, scene: Scene, { incremental, builds = buildPool }: Options) {
     this.scene = scene
@@ -246,7 +261,10 @@ export class TraceBase {
     this.maps = new TraceMaps(() => gpu.renderer as WebGPURenderer, incremental ? LAYER_SIZE.viewport : LAYER_SIZE.export, layers)
     // An image in: the viewport syncs, and writes it, on its next frame.
     this.maps.onArrival = () => this.redraw?.()
-    this.tables.maps = this.maps
+    this.specialize = incremental && !!gpu.sharedViews
+    this.tables.patterns = !this.specialize
+    if (this.specialize) this.tables.cutout = 'none'
+    this.tables.maps = this.specialize ? null : this.maps
     this.unsubscribe = [
       // The layer's buffers are named for the device's messages (layer.ts, tables.ts: trace_<…>).
       // Isolate shadow and gather pipeline failures so they never tear down shared probes/reflections (Q4 J6).
@@ -294,14 +312,27 @@ export class TraceBase {
     const reflect = this.reflecting
     if (s.state !== 'ready' || !reflect || !this.probing) return null
     const probes = gpuTestHooks.probeLayer === 'original' && reflect.kind === 'original' ? reflect : this.probing
-    return { reflect: reflect.layer, probes: probes.layer, tables: this.tables, tier: s.tier, key: `${s.tier}#${reflect.serial}+${probes.serial}${this.tables.maps ? '' : '+plain'}` }
+    const { maps, patterns, cutout } = this.tables
+    const variant = (maps ? '' : '+plain') + (patterns ? '' : '+uniform') +
+      (maps && cutout !== 'texture' ? '+' + cutout : '')
+    return { reflect: reflect.layer, probes: probes.layer, tables: this.tables, tier: s.tier, key: `${s.tier}#${reflect.serial}+${probes.serial}${variant}` }
   }
 
   /** Where traced meshes changed since the last call (an empty box for nowhere), and none from then on. */
-  takeEdits(): Box3 {
+  takeEdits(volume?: object): Box3 {
+    if (volume && this.specialize) {
+      const pending = this.editedByVolume.get(volume)
+      this.editedByVolume.set(volume, new Box3())
+      // The first step of a new volume relocates every probe.
+      return pending ?? new Box3()
+    }
     const out = this.edited.clone()
     this.edited.makeEmpty()
     return out
+  }
+
+  forgetVolume(volume: object) {
+    this.editedByVolume.delete(volume)
   }
 
   /**
@@ -414,10 +445,26 @@ export class TraceBase {
     if (restyled) this.lightingVersion++
     // Pictures compile after ready() and discard their graph on scene changes.
     // Skip generating all array sampling and cutout traversal for plain slots.
-    // Even a clip with *no* images needs its opacity test. The live viewport
-    // keeps the full path since a material can change between any two frames.
-    if (!this.incremental && (changed || restyled)) {
-      this.tables.maps = this.rows.some(({ material }) => material.kind === 'principled' && material.texturing) ? this.maps : null
+    // Even a clip with *no* images needs its opacity test. A shared viewport
+    // grows the graph on first use and keeps it through undo / shot changes.
+    if ((changed || restyled) && (!this.incremental || this.specialize)) {
+      const tables = this.tables
+      const mapped = () => this.rows.some(({ material }) => material.kind === 'principled' && material.texturing)
+      if (!this.incremental) tables.maps = mapped() ? this.maps : null
+      else if (!tables.maps || !tables.patterns || tables.cutout !== 'texture') {
+        const { maps, patterns, cutout } = tables
+        for (const { material } of this.rows) {
+          if (material.kind === 'pattern') tables.patterns = true
+          if (material.kind !== 'principled' || !material.texturing) continue
+          tables.maps = this.maps
+          if (material.texturing.alpha_mode !== 'clip' || tables.cutout === 'texture') continue
+          tables.cutout = material.texturing.maps?.base_color ? 'texture' : 'constant'
+        }
+        if (maps !== tables.maps || patterns !== tables.patterns || cutout !== tables.cutout) {
+          this.materialVersion++
+          this.redraw()
+        }
+      }
     }
     const geometries = new Map(traced.map((t) => [sourceKey(t), t.triangles]))
     this.geometries = geometries
@@ -546,6 +593,7 @@ export class TraceBase {
    */
   private track(traced: readonly Traced[], committed: boolean) {
     const next = new Map<Mesh, Placed>()
+    const delta = this.specialize ? new Box3() : this.edited
     let changed = committed
     for (const t of traced) {
       const was = this.placedAt.get(t.mesh)
@@ -559,17 +607,21 @@ export class TraceBase {
       if (!t.geometry.boundingBox) t.geometry.computeBoundingBox()
       const box = t.geometry.boundingBox!.clone().applyMatrix4(t.matrixWorld)
       next.set(t.mesh, { geometry: t.geometry, matrix: [...m], box, ground: isGround(t), version, culled })
-      if (was) this.edited.union(was.box)
-      this.edited.union(box)
+      if (was) delta.union(was.box)
+      delta.union(box)
       changed = true
     }
     for (const [mesh, was] of this.placedAt) {
       if (next.has(mesh)) continue
-      this.edited.union(was.box)
+      delta.union(was.box)
       changed = true
     }
     this.placedAt = next
     if (!changed) return
+    if (this.specialize) {
+      this.edited.union(delta)
+      for (const edits of this.editedByVolume.values()) edits.union(delta)
+    }
     this.geometryVersion++
     this.bounds.makeEmpty()
     for (const p of next.values()) if (!p.ground) this.bounds.union(p.box)
@@ -969,6 +1021,8 @@ export class TraceBase {
   dispose() {
     this.disposed = true
     this.listeners.clear()
+    this.views.clear()
+    this.editedByVolume.clear()
     for (const u of this.unsubscribe) u()
     this.reap()
     for (const p of Object.values(this.precisions)) p.layer.dispose()

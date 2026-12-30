@@ -217,6 +217,8 @@ export function Monitor({
             {direct && !error && (
               <div style={{ position: 'absolute', inset: 0, filter: grey ? 'grayscale(1)' : '' }}>
                 <LiveCamera
+                  stage={station?.memory.viewport?.stage}
+                  token={source}
                   mode={mode}
                   key={attempt}
                   doc={doc}

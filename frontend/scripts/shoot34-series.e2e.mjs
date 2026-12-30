@@ -11,7 +11,7 @@ await testStudio(
         console.log('拒绝的场景操作', JSON.stringify(ops).slice(0, 680))
       }
     })
-    const metering = ['v37', 'v38'].includes(process.env.EXPO_DEMO)
+    const metering = ['v37', 'v38', 'v39'].includes(process.env.EXPO_DEMO)
     const { doc } = await fresh(metering ? 'V37 场照双镜 QA' : 'V34 近卫阿米娅 · 从零试拍')
     const get = async () => (await read(doc)).scene
     await enter()

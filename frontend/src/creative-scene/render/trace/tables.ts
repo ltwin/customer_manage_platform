@@ -119,6 +119,10 @@ export class TraceTables {
   readonly node: TSLNode
   /** The texture arrays the rows' layers are of (the base's; none in the unit tests): a hit samples them. */
   maps: TraceMaps | null = null
+  /** True unless a live view has verified there are no procedural slots. */
+  patterns = true
+  /** For live views only. An opaque image does not require alpha tests on every shadow ray. */
+  cutout: 'none' | 'constant' | 'texture' = 'texture'
   private attribute: StorageBufferAttribute
   /** Rows there is room for: the lights start after the materials' room. */
   private room = { materials: 0, lights: 0, profiles:0 }

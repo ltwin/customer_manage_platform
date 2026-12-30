@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { testStudio } from './shoot34-harness.mjs'
-if (!['v35', 'v36', 'v37', 'v38'].includes(process.env.EXPO_DEMO) && process.env.QA_PHASE !== '0')
-  throw Error('请使用 EXPO_DEMO=v35、v36、v37 或 v38')
+if (!['v35', 'v36', 'v37', 'v38', 'v39'].includes(process.env.EXPO_DEMO) && process.env.QA_PHASE !== '0')
+  throw Error('请使用 EXPO_DEMO=v35、v36、v37、v38 或 v39')
 const phase = Number(process.env.QA_PHASE ?? 6)
 await testStudio('GI 拖灯', async ({ page, fresh, ph, ready, click, enter, shot }) => {
   await page.addInitScript(() => {
@@ -78,7 +78,9 @@ await testStudio('GI 拖灯', async ({ page, fresh, ph, ready, click, enter, sho
               ? 'offline'
               : this.gpu.renderer.domElement.dataset.live
                 ? 'camera'
-                : 'general',
+                : this.gpu.renderer.domElement.closest('.ph-stageview')
+                  ? 'stage'
+                  : 'general',
             args[1].width,
           ])
         return r
@@ -166,12 +168,14 @@ await testStudio('GI 拖灯', async ({ page, fresh, ph, ready, click, enter, sho
     assert.deepEqual(await page.evaluate(() => metrics.devices), [], '撤销重建了监看设备')
     await click('切换取景面板')
     await page.waitForTimeout(220)
-    const count = await page.evaluate(() => metrics.renders.length)
+    // V39 keeps rendering the visible main viewport while the monitor is hidden.
+    const monitorCount = () => page.evaluate(() => metrics.renders.filter((r) => r[1] === 'camera').length)
+    const count = await monitorCount()
     await ph
-      .getByLabel(['v37', 'v38'].includes(process.env.EXPO_DEMO) ? '闪光档位' : '强度', { exact: true })
+      .getByLabel(['v37', 'v38', 'v39'].includes(process.env.EXPO_DEMO) ? '闪光档位' : '强度', { exact: true })
       .press('ArrowRight')
     await page.waitForTimeout(330)
-    assert.equal(await page.evaluate(() => metrics.renders.length), count, '取景隐藏后应停画')
+    assert.equal(await monitorCount(), count, '取景隐藏后应停画')
     await click('切换取景面板')
     await ready()
     const mode = ph.getByLabel('监看性能', { exact: true })
@@ -188,7 +192,7 @@ await testStudio('GI 拖灯', async ({ page, fresh, ph, ready, click, enter, sho
       }
     })
     await ph
-      .getByLabel(['v37', 'v38'].includes(process.env.EXPO_DEMO) ? '闪光档位' : '强度', { exact: true })
+      .getByLabel(['v37', 'v38', 'v39'].includes(process.env.EXPO_DEMO) ? '闪光档位' : '强度', { exact: true })
       .press('ArrowRight')
     await ready()
     const pos = await lamp.boundingBox()

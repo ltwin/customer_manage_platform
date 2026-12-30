@@ -1,4 +1,4 @@
-import { createContext, useContext, type ComponentType } from 'react'
+import { createContext, useContext, type ComponentType, type ReactNode } from 'react'
 import type { Canvas, CanvasNode } from './api.ts'
 
 export type DocumentEntry = { id: string; nodeID: string; typeKey: string; libraryOpen: boolean }
@@ -29,6 +29,8 @@ export type ResultProps = {
 type Extension = {
   shareWorkingFrame?: boolean
   shareViewport?: boolean
+  Viewfinder?: ComponentType<import('../../creative-scene/SceneEditor.tsx').ViewfinderProps>
+  ViewSession?: ComponentType<{ children: ReactNode }>
   pauseCoveredViewport?: boolean
   studioFixtures?: boolean
   Photography?: ComponentType<import('../../creative-scene/SceneEditor.tsx').PhotographyProps>
@@ -74,5 +76,8 @@ type Extension = {
   consume: () => void
 }
 // Optional document surface supplied by a separate entry point.
+// Only background cards live in this scope. Full-screen editors and explicit
+// preview/export requests must never wait for the canvas to be visible.
+export const CanvasCards = createContext<'shown' | 'covered' | null>(null)
 export const DocumentExtension = createContext<Extension | null>(null)
 export const useDocumentExtension = () => useContext(DocumentExtension)

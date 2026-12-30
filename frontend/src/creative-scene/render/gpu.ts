@@ -170,6 +170,8 @@ export type GPUOptions = {
   antialias?: boolean
   output: Output
   role: Role
+  /** One editable scene with a live secondary view. */
+  sharedViews?: boolean
 }
 
 export class DeviceLostError extends Error {
@@ -188,6 +190,7 @@ export class ShotTimeout extends Error {
 }
 
 export type SceneGPU = {
+  readonly sharedViews?: boolean
   readonly renderer: WebGPURenderer
   readonly backend: 'webgpu' | 'webgl2'
   /** A WebGPU device without core-features-and-limits: three draws it with no MSAA. */
@@ -548,7 +551,7 @@ export async function createRenderer(options: GPUOptions): Promise<SceneGPU> {
   return g
 }
 
-async function make({ canvas, alpha = false, antialias = false, output, role }: GPUOptions): Promise<SceneGPU> {
+async function make({ canvas, alpha = false, antialias = false, output, role, sharedViews }: GPUOptions): Promise<SceneGPU> {
   const found = gpuTestHooks.forceWebGL ? null : await adapter()
   const limits = found?.limits
   // The adapter's storage limits too: the world-space layer binds buffers of up to a GiB and more, six in one fragment.
@@ -742,6 +745,7 @@ async function make({ canvas, alpha = false, antialias = false, output, role }: 
     gpuTestHooks.live.delete(hook)
   })
   const gpu: SceneGPU = {
+    sharedViews,
     renderer,
     backend,
     compatibility,
@@ -753,6 +757,9 @@ async function make({ canvas, alpha = false, antialias = false, output, role }: 
       if (lifetime.closed) throw new DeviceLostError()
       return device.capture(draw, () => {
         const canvas = renderer.domElement
+        if (typeof OffscreenCanvas !== 'undefined' && canvas instanceof OffscreenCanvas) {
+          return canvas.convertToBlob({ type, quality })
+        }
         // A high-resolution PNG can run into hundreds of MiB. Encode its
         // bitmap directly to a Blob to avoid the base64 URL and byte copies.
         if (type === 'image/png' && Math.max(canvas.width, canvas.height) >= 4096) {
@@ -764,7 +771,7 @@ async function make({ canvas, alpha = false, antialias = false, output, role }: 
     compiler: null,
     async compile(scene, camera) {
       if (lifetime.closed) return
-      if (backend !== 'webgpu' && document.hidden) return
+      if (backend !== 'webgpu' && typeof document !== 'undefined' && document.hidden) return
       gpuTestHooks.compiling++
       gpuTestHooks.compiles++
       try {

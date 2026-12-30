@@ -1,0 +1,2922 @@
+{
+  "units": "ms; first = main submit, ready = monitor converged, max = longest animation-frame gap, after = max after 300 ms, memory = geometries and textures",
+  "P0": [
+    {
+      "mode": "G",
+      "first": 819,
+      "monitor": null,
+      "ready": null,
+      "max": 952,
+      "after": 952,
+      "devices": [],
+      "longSSR": [
+        895,
+        873
+      ],
+      "hidden": 0,
+      "scene": 46,
+      "camera": 47,
+      "memory": [
+        109,
+        61
+      ],
+      "canvases": [
+        4
+      ]
+    },
+    {
+      "mode": "P",
+      "first": 216,
+      "monitor": 1234,
+      "ready": 7554,
+      "max": 1218,
+      "after": 1218,
+      "devices": [
+        "monitor-53"
+      ],
+      "longSSR": [
+        956,
+        1138
+      ],
+      "hidden": 0,
+      "preview": 55,
+      "monitorCamera": 56,
+      "canvases": [
+        4,
+        4,
+        4,
+        4
+      ]
+    }
+  ],
+  "trials": {
+    "clay": {
+      "firstOpen": {
+        "opened": 1650,
+        "first": 610,
+        "monitor": 1037,
+        "ready": 4640,
+        "peak": 163,
+        "stripPeak": 42,
+        "ssr": [
+          4,
+          90
+        ],
+        "priorDevices": [
+          "general-3"
+        ]
+      },
+      "summary": {
+        "general": {
+          "rounds": 6,
+          "main": 113.5,
+          "monitor": null,
+          "ready": null,
+          "longestMedian": 81,
+          "longest": 127,
+          "after300": 18,
+          "memory": [
+            [
+              108,
+              79
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ]
+          ]
+        },
+        "photo": {
+          "rounds": 6,
+          "main": 106,
+          "monitor": 119,
+          "ready": 127,
+          "longestMedian": 88,
+          "longest": 94,
+          "after300": 23,
+          "memory": [
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ]
+          ]
+        },
+        "hidden": 0,
+        "ssr": [],
+        "devices": []
+      },
+      "rounds": [
+        {
+          "mode": "G",
+          "first": 165,
+          "monitor": null,
+          "ready": null,
+          "max": 127,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            108,
+            79
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 112,
+          "monitor": 116,
+          "ready": 125,
+          "max": 89,
+          "after": 23,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 113,
+          "monitor": null,
+          "ready": null,
+          "max": 80,
+          "after": 17,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 107,
+          "monitor": 125,
+          "ready": 134,
+          "max": 88,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 113,
+          "monitor": null,
+          "ready": null,
+          "max": 74,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 113,
+          "monitor": 116,
+          "ready": 125,
+          "max": 94,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 114,
+          "monitor": null,
+          "ready": null,
+          "max": 75,
+          "after": 17,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 104,
+          "monitor": 122,
+          "ready": 131,
+          "max": 88,
+          "after": 17,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 113,
+          "monitor": null,
+          "ready": null,
+          "max": 84,
+          "after": 17,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 105,
+          "monitor": 108,
+          "ready": 118,
+          "max": 85,
+          "after": 20,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 114,
+          "monitor": null,
+          "ready": null,
+          "max": 82,
+          "after": 17,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 101,
+          "monitor": 122,
+          "ready": 129,
+          "max": 84,
+          "after": 17,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        }
+      ],
+      "compiler": {
+        "reflectionBuilds": 0
+      }
+    },
+    "gi": {
+      "firstOpen": {
+        "opened": 1657,
+        "first": 606,
+        "monitor": 1063,
+        "ready": 4619,
+        "peak": 168,
+        "stripPeak": 45,
+        "ssr": [
+          4,
+          92
+        ],
+        "priorDevices": [
+          "general-3"
+        ]
+      },
+      "summary": {
+        "general": {
+          "rounds": 6,
+          "main": 127.5,
+          "monitor": null,
+          "ready": null,
+          "longestMedian": 87.5,
+          "longest": 92,
+          "after300": 23,
+          "memory": [
+            [
+              109,
+              122
+            ],
+            [
+              113,
+              128
+            ],
+            [
+              113,
+              128
+            ],
+            [
+              113,
+              128
+            ],
+            [
+              113,
+              128
+            ],
+            [
+              113,
+              128
+            ]
+          ]
+        },
+        "photo": {
+          "rounds": 6,
+          "main": 116.5,
+          "monitor": 119.5,
+          "ready": 130.5,
+          "longestMedian": 92.5,
+          "longest": 99,
+          "after300": 22,
+          "memory": [
+            [
+              65,
+              128
+            ],
+            [
+              65,
+              128
+            ],
+            [
+              65,
+              128
+            ],
+            [
+              65,
+              128
+            ],
+            [
+              65,
+              128
+            ],
+            [
+              65,
+              128
+            ]
+          ]
+        },
+        "hidden": 0,
+        "ssr": [],
+        "devices": []
+      },
+      "rounds": [
+        {
+          "mode": "G",
+          "first": 121,
+          "monitor": null,
+          "ready": null,
+          "max": 87,
+          "after": 20,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            109,
+            122
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 120,
+          "monitor": 123,
+          "ready": 135,
+          "max": 92,
+          "after": 19,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            128
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 146,
+          "monitor": null,
+          "ready": null,
+          "max": 88,
+          "after": 20,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            113,
+            128
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 121,
+          "monitor": 126,
+          "ready": 137,
+          "max": 99,
+          "after": 22,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            128
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 113,
+          "monitor": null,
+          "ready": null,
+          "max": 84,
+          "after": 20,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            113,
+            128
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 117,
+          "monitor": 120,
+          "ready": 131,
+          "max": 93,
+          "after": 20,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            128
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 124,
+          "monitor": null,
+          "ready": null,
+          "max": 83,
+          "after": 23,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            113,
+            128
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 116,
+          "monitor": 119,
+          "ready": 130,
+          "max": 94,
+          "after": 20,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            128
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 131,
+          "monitor": null,
+          "ready": null,
+          "max": 92,
+          "after": 20,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            113,
+            128
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 113,
+          "monitor": 116,
+          "ready": 127,
+          "max": 90,
+          "after": 19,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            128
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 131,
+          "monitor": null,
+          "ready": null,
+          "max": 92,
+          "after": 20,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            113,
+            128
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 114,
+          "monitor": 117,
+          "ready": 129,
+          "max": 91,
+          "after": 19,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            128
+          ]
+        }
+      ],
+      "compiler": {
+        "reflectionBuilds": 0
+      }
+    },
+    "loop": {
+      "firstOpen": {
+        "opened": 1656,
+        "first": 608,
+        "monitor": 1099,
+        "ready": 4670,
+        "peak": 174,
+        "stripPeak": 45,
+        "ssr": [
+          5,
+          95
+        ],
+        "priorDevices": [
+          "general-3"
+        ]
+      },
+      "summary": {
+        "general": {
+          "rounds": 16,
+          "main": 114,
+          "monitor": null,
+          "ready": null,
+          "longestMedian": 85.5,
+          "longest": 129,
+          "after300": 18,
+          "memory": [
+            [
+              108,
+              79
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ]
+          ]
+        },
+        "photo": {
+          "rounds": 16,
+          "main": 107,
+          "monitor": 121,
+          "ready": 131,
+          "longestMedian": 88.5,
+          "longest": 93,
+          "after300": 22,
+          "memory": [
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ]
+          ]
+        },
+        "hidden": 0,
+        "ssr": [],
+        "devices": []
+      },
+      "rounds": [
+        {
+          "mode": "G",
+          "first": 164,
+          "monitor": null,
+          "ready": null,
+          "max": 129,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            108,
+            79
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 109,
+          "monitor": 128,
+          "ready": 139,
+          "max": 88,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 114,
+          "monitor": null,
+          "ready": null,
+          "max": 77,
+          "after": 17,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 115,
+          "monitor": 118,
+          "ready": 128,
+          "max": 93,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 114,
+          "monitor": null,
+          "ready": null,
+          "max": 80,
+          "after": 17,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 115,
+          "monitor": 118,
+          "ready": 127,
+          "max": 93,
+          "after": 17,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 113,
+          "monitor": null,
+          "ready": null,
+          "max": 81,
+          "after": 17,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 107,
+          "monitor": 127,
+          "ready": 135,
+          "max": 87,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 113,
+          "monitor": null,
+          "ready": null,
+          "max": 88,
+          "after": 17,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 108,
+          "monitor": 130,
+          "ready": 141,
+          "max": 88,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 114,
+          "monitor": null,
+          "ready": null,
+          "max": 86,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 114,
+          "monitor": 118,
+          "ready": 129,
+          "max": 91,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 114,
+          "monitor": null,
+          "ready": null,
+          "max": 87,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 107,
+          "monitor": 109,
+          "ready": 119,
+          "max": 85,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 113,
+          "monitor": null,
+          "ready": null,
+          "max": 87,
+          "after": 17,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 115,
+          "monitor": 118,
+          "ready": 130,
+          "max": 92,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 114,
+          "monitor": null,
+          "ready": null,
+          "max": 88,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 107,
+          "monitor": 127,
+          "ready": 136,
+          "max": 88,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 130,
+          "monitor": null,
+          "ready": null,
+          "max": 88,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 105,
+          "monitor": 108,
+          "ready": 118,
+          "max": 84,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 114,
+          "monitor": null,
+          "ready": null,
+          "max": 85,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 106,
+          "monitor": 109,
+          "ready": 118,
+          "max": 85,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 114,
+          "monitor": null,
+          "ready": null,
+          "max": 84,
+          "after": 17,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 107,
+          "monitor": 126,
+          "ready": 135,
+          "max": 89,
+          "after": 20,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 113,
+          "monitor": null,
+          "ready": null,
+          "max": 87,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 105,
+          "monitor": 124,
+          "ready": 133,
+          "max": 89,
+          "after": 22,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 132,
+          "monitor": null,
+          "ready": null,
+          "max": 85,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 112,
+          "monitor": 114,
+          "ready": 123,
+          "max": 91,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 112,
+          "monitor": null,
+          "ready": null,
+          "max": 85,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 104,
+          "monitor": 124,
+          "ready": 132,
+          "max": 89,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 113,
+          "monitor": null,
+          "ready": null,
+          "max": 84,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 106,
+          "monitor": 124,
+          "ready": 132,
+          "max": 87,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        }
+      ],
+      "compiler": {
+        "reflectionBuilds": 0
+      }
+    },
+    "finalClay": {
+      "firstOpen": {
+        "opened": 1685,
+        "first": 624,
+        "monitor": 1099,
+        "ready": 4737,
+        "peak": 166,
+        "stripPeak": 45,
+        "ssr": [
+          4,
+          92
+        ],
+        "priorDevices": [
+          "general-3"
+        ]
+      },
+      "summary": {
+        "general": {
+          "rounds": 6,
+          "main": 114,
+          "monitor": null,
+          "ready": null,
+          "longestMedian": 82,
+          "longest": 129,
+          "after300": 18,
+          "memory": [
+            [
+              108,
+              79
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ],
+            [
+              112,
+              85
+            ]
+          ]
+        },
+        "photo": {
+          "rounds": 6,
+          "main": 111.5,
+          "monitor": 115.5,
+          "ready": 125.5,
+          "longestMedian": 90,
+          "longest": 93,
+          "after300": 22,
+          "memory": [
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ],
+            [
+              65,
+              85
+            ]
+          ]
+        },
+        "hidden": 0,
+        "ssr": [],
+        "devices": []
+      },
+      "rounds": [
+        {
+          "mode": "G",
+          "first": 164,
+          "monitor": null,
+          "ready": null,
+          "max": 129,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            108,
+            79
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 107,
+          "monitor": 128,
+          "ready": 137,
+          "max": 86,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 113,
+          "monitor": null,
+          "ready": null,
+          "max": 79,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 112,
+          "monitor": 115,
+          "ready": 125,
+          "max": 90,
+          "after": 21,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 113,
+          "monitor": null,
+          "ready": null,
+          "max": 77,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 112,
+          "monitor": 115,
+          "ready": 124,
+          "max": 93,
+          "after": 19,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 115,
+          "monitor": null,
+          "ready": null,
+          "max": 75,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 107,
+          "monitor": 126,
+          "ready": 135,
+          "max": 89,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 114,
+          "monitor": null,
+          "ready": null,
+          "max": 85,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 111,
+          "monitor": 115,
+          "ready": 124,
+          "max": 90,
+          "after": 20,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 114,
+          "monitor": null,
+          "ready": null,
+          "max": 85,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            112,
+            85
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 113,
+          "monitor": 116,
+          "ready": 126,
+          "max": 92,
+          "after": 18,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            85
+          ]
+        }
+      ],
+      "compiler": {
+        "reflectionBuilds": 0
+      },
+      "resources": "18:12:33 env exit=0 peakRSS=2727MiB processes=[1445, 576, 230, 216] swap=0..0MiB headroomMin=3780MiB limit=2800MiB",
+      "imageComparison": {
+        "monitor": {
+          "roi": [
+            1170,
+            122,
+            1379,
+            436
+          ],
+          "rgbMAE": 0.63
+        },
+        "main": {
+          "roi": [
+            331,
+            189,
+            1083,
+            674
+          ],
+          "rgbMAE": 0.0
+        }
+      }
+    },
+    "finalGI": {
+      "firstOpen": {
+        "opened": 1699,
+        "first": 614,
+        "monitor": 1105,
+        "ready": 4843,
+        "peak": 185,
+        "stripPeak": 29,
+        "ssr": [
+          5,
+          101
+        ],
+        "priorDevices": [
+          "general-3"
+        ]
+      },
+      "summary": {
+        "general": {
+          "rounds": 6,
+          "main": 128.5,
+          "monitor": null,
+          "ready": null,
+          "longestMedian": 88.5,
+          "longest": 92,
+          "after300": 23,
+          "memory": [
+            [
+              109,
+              122
+            ],
+            [
+              113,
+              128
+            ],
+            [
+              113,
+              128
+            ],
+            [
+              113,
+              128
+            ],
+            [
+              113,
+              128
+            ],
+            [
+              113,
+              128
+            ]
+          ]
+        },
+        "photo": {
+          "rounds": 6,
+          "main": 114,
+          "monitor": 116.5,
+          "ready": 127,
+          "longestMedian": 91,
+          "longest": 94,
+          "after300": 23,
+          "memory": [
+            [
+              65,
+              128
+            ],
+            [
+              65,
+              128
+            ],
+            [
+              65,
+              128
+            ],
+            [
+              65,
+              128
+            ],
+            [
+              65,
+              128
+            ],
+            [
+              65,
+              128
+            ]
+          ]
+        },
+        "hidden": 0,
+        "ssr": [],
+        "devices": []
+      },
+      "rounds": [
+        {
+          "mode": "G",
+          "first": 134,
+          "monitor": null,
+          "ready": null,
+          "max": 92,
+          "after": 21,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            109,
+            122
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 116,
+          "monitor": 119,
+          "ready": 131,
+          "max": 89,
+          "after": 19,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            128
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 114,
+          "monitor": null,
+          "ready": null,
+          "max": 87,
+          "after": 20,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            113,
+            128
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 113,
+          "monitor": 116,
+          "ready": 126,
+          "max": 92,
+          "after": 19,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            128
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 120,
+          "monitor": null,
+          "ready": null,
+          "max": 80,
+          "after": 20,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            113,
+            128
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 111,
+          "monitor": 113,
+          "ready": 123,
+          "max": 90,
+          "after": 19,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            128
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 130,
+          "monitor": null,
+          "ready": null,
+          "max": 80,
+          "after": 23,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            113,
+            128
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 115,
+          "monitor": 117,
+          "ready": 128,
+          "max": 93,
+          "after": 22,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            128
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 131,
+          "monitor": null,
+          "ready": null,
+          "max": 91,
+          "after": 20,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            113,
+            128
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 110,
+          "monitor": 112,
+          "ready": 122,
+          "max": 89,
+          "after": 19,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            128
+          ]
+        },
+        {
+          "mode": "G",
+          "first": 127,
+          "monitor": null,
+          "ready": null,
+          "max": 90,
+          "after": 20,
+          "devices": [],
+          "created": 0,
+          "compiled": 8,
+          "monitorDraws": 0,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "camera": 7,
+          "memory": [
+            113,
+            128
+          ]
+        },
+        {
+          "mode": "P",
+          "first": 117,
+          "monitor": 120,
+          "ready": 130,
+          "max": 94,
+          "after": 23,
+          "devices": [],
+          "created": 0,
+          "compiled": 0,
+          "monitorDraws": 1,
+          "longSSR": [],
+          "hidden": 0,
+          "scene": 6,
+          "preview": 6,
+          "camera": 7,
+          "monitorCamera": 9,
+          "memory": [
+            65,
+            128
+          ]
+        }
+      ],
+      "compiler": {
+        "reflectionBuilds": 0
+      },
+      "resources": "18:11:31 env exit=0 peakRSS=2278MiB processes=[1183, 492, 197, 188] swap=0..0MiB headroomMin=3869MiB limit=2800MiB",
+      "imageComparison": {
+        "monitor": {
+          "roi": [
+            1170,
+            122,
+            1379,
+            436
+          ],
+          "rgbMAE": 0.627
+        },
+        "main": {
+          "roi": [
+            331,
+            189,
+            1083,
+            674
+          ],
+          "rgbMAE": 0.948
+        }
+      }
+    }
+  },
+  "empty": {
+    "first": 149,
+    "monitor": 466,
+    "ready": 3377,
+    "mainScene": 5,
+    "monitorScene": 5,
+    "max": 112,
+    "ssr": [
+      4,
+      92
+    ],
+    "devices": []
+  },
+  "motion": {
+    "machine": {
+      "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+      "px": 1
+    },
+    "results": [
+      {
+        "name": "腕部",
+        "drag": 2042,
+        "frames": 121,
+        "p95": 31,
+        "max": 42,
+        "interactive": 44,
+        "stage": 78,
+        "side": 0,
+        "covered": 0,
+        "offline": 0,
+        "jpeg": 0,
+        "devices": 0,
+        "quality": "still",
+        "settle": 1297
+      },
+      {
+        "name": "侧窗开启拖腕",
+        "drag": 2250,
+        "frames": 135,
+        "p95": 33,
+        "max": 43,
+        "interactive": 41,
+        "stage": 53,
+        "side": 43,
+        "covered": 0,
+        "offline": 0,
+        "jpeg": 0,
+        "devices": 0,
+        "quality": "still",
+        "settle": 1291
+      },
+      {
+        "name": "侧窗调纵深",
+        "drag": 2150,
+        "frames": 129,
+        "p95": 32,
+        "max": 41,
+        "interactive": 48,
+        "stage": 74,
+        "side": 44,
+        "covered": 0,
+        "offline": 0,
+        "jpeg": 0,
+        "devices": 0,
+        "quality": "still",
+        "settle": 1293
+      },
+      {
+        "name": "转动剑刃",
+        "drag": 2038,
+        "frames": 122,
+        "p95": 30,
+        "max": 38,
+        "interactive": 45,
+        "stage": 70,
+        "side": 0,
+        "covered": 0,
+        "offline": 0,
+        "jpeg": 0,
+        "devices": 0,
+        "quality": "still",
+        "settle": 1296
+      }
+    ],
+    "lamp": {
+      "heavy": [],
+      "drag": 2030,
+      "p95": 22,
+      "max": 30,
+      "long": 0,
+      "devices": [],
+      "jpeg": 0,
+      "background": 0,
+      "interactive": 43,
+      "offline": 0,
+      "settle": 1290
+    }
+  },
+  "navigation": [
+    {
+      "ortho": false,
+      "key": "Alt",
+      "photo": {
+        "yaw": -26.99999999999996,
+        "up": 13,
+        "scale": 1,
+        "move": 0,
+        "shift": [
+          0,
+          0
+        ]
+      },
+      "general": {
+        "yaw": -27,
+        "up": 13.000000000000082,
+        "scale": 1,
+        "move": 0,
+        "shift": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "ortho": false,
+      "key": null,
+      "photo": {
+        "yaw": -26.99999999999996,
+        "up": 12.999999999999998,
+        "scale": 1,
+        "move": 0,
+        "shift": [
+          0,
+          0
+        ]
+      },
+      "general": {
+        "yaw": -27.00000000000002,
+        "up": 13.000000000000082,
+        "scale": 1,
+        "move": 0,
+        "shift": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "ortho": false,
+      "key": "Control",
+      "photo": {
+        "yaw": 0,
+        "up": 0,
+        "scale": 0.7028291835007627,
+        "move": 0,
+        "shift": [
+          0,
+          0
+        ]
+      },
+      "general": {
+        "yaw": 0,
+        "up": 1.652011860642233e-14,
+        "scale": 0.7028291835007627,
+        "move": 0,
+        "shift": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "ortho": false,
+      "key": "Shift",
+      "photo": {
+        "yaw": 0,
+        "up": 0,
+        "scale": 1,
+        "move": 29.96664812754322,
+        "shift": [
+          -26.999999999999847,
+          12.999999999999908
+        ]
+      },
+      "general": {
+        "yaw": 0,
+        "up": 0,
+        "scale": 0.9999999999999998,
+        "move": 29.96664812754339,
+        "shift": [
+          -27,
+          13.000000000000004
+        ]
+      }
+    },
+    {
+      "ortho": true,
+      "key": "Alt",
+      "photo": {
+        "yaw": -26.99999999999996,
+        "up": 13,
+        "scale": 1,
+        "move": 0,
+        "shift": [
+          0,
+          0
+        ]
+      },
+      "general": {
+        "yaw": -27,
+        "up": 13.000000000000082,
+        "scale": 1,
+        "move": 0,
+        "shift": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "ortho": true,
+      "key": null,
+      "photo": {
+        "yaw": -26.99999999999996,
+        "up": 12.999999999999998,
+        "scale": 1,
+        "move": 0,
+        "shift": [
+          0,
+          0
+        ]
+      },
+      "general": {
+        "yaw": -27.00000000000002,
+        "up": 13.000000000000082,
+        "scale": 1,
+        "move": 0,
+        "shift": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "ortho": true,
+      "key": "Control",
+      "photo": {
+        "yaw": 0,
+        "up": 0,
+        "scale": 0.7028291835007627,
+        "move": 0,
+        "shift": [
+          0,
+          0
+        ]
+      },
+      "general": {
+        "yaw": 0,
+        "up": 0,
+        "scale": 0.7028365836749941,
+        "move": 3.712020377530906e-10,
+        "shift": [
+          -1.8386931787052937e-12,
+          1.2164327703889895e-10
+        ]
+      }
+    },
+    {
+      "ortho": true,
+      "key": "Shift",
+      "photo": {
+        "yaw": 0,
+        "up": 0,
+        "scale": 1,
+        "move": 29.973021387744197,
+        "shift": [
+          -27.007073353293414,
+          13.000000000000002
+        ]
+      },
+      "general": {
+        "yaw": 0,
+        "up": 0,
+        "scale": 1,
+        "move": 29.966648127543362,
+        "shift": [
+          -26.999999999999996,
+          12.999999999999927
+        ]
+      }
+    }
+  ],
+  "strip": {
+    "inline": {
+      "tiles": [
+        [
+          null,
+          128,
+          192
+        ],
+        [
+          null,
+          192,
+          108
+        ],
+        [
+          null,
+          154,
+          192
+        ]
+      ],
+      "elapsed": 5226,
+      "peak": 1097,
+      "devices": [
+        "general-3",
+        "clay-11",
+        "offscreen-18"
+      ]
+    },
+    "worker4": {
+      "tiles": [
+        [
+          null,
+          128,
+          192
+        ],
+        [
+          "worker",
+          192,
+          108
+        ],
+        [
+          "worker",
+          154,
+          192
+        ]
+      ],
+      "elapsed": 9564,
+      "peak": 36,
+      "devices": [
+        "general-3",
+        "clay-11"
+      ]
+    }
+  },
+  "recovery": [
+    {
+      "label": "before",
+      "stage": 835,
+      "film": 256,
+      "gpu": [
+        [
+          "viewport",
+          100
+        ]
+      ],
+      "status": [
+        "实时 GI"
+      ],
+      "time": 8169.5
+    },
+    {
+      "label": "rebuilt",
+      "stage": 835,
+      "film": 256,
+      "gpu": [
+        [
+          "viewport",
+          92
+        ]
+      ],
+      "status": [
+        "实时 GI"
+      ],
+      "time": 11738.099999904633
+    },
+    {
+      "label": "back",
+      "stage": 835,
+      "film": 256,
+      "gpu": [
+        [
+          "viewport",
+          101
+        ]
+      ],
+      "status": [
+        "实时 GI"
+      ],
+      "time": 13299.699999809265
+    }
+  ],
+  "lampChange": {
+    "before": [
+      {
+        "index": 2,
+        "heapAfterGcMiB": 107,
+        "physicalBuilders": 6,
+        "physicalBuildNodes": 29945
+      },
+      {
+        "index": 3,
+        "heapAfterGcMiB": 120,
+        "physicalBuilders": 10,
+        "physicalBuildNodes": 49875
+      },
+      {
+        "index": 4,
+        "heapAfterGcMiB": 138,
+        "physicalBuilders": 16,
+        "physicalBuildNodes": 80688
+      },
+      {
+        "index": 5,
+        "heapAfterGcMiB": 145,
+        "physicalBuilders": 18,
+        "physicalBuildNodes": 90660
+      },
+      {
+        "index": 6,
+        "heapAfterGcMiB": 146,
+        "physicalBuilders": 18,
+        "physicalBuildNodes": 90660
+      },
+      {
+        "index": 7,
+        "heapAfterGcMiB": 163,
+        "physicalBuilders": 24,
+        "physicalBuildNodes": 121473
+      },
+      {
+        "index": 8,
+        "heapAfterGcMiB": 165,
+        "physicalBuilders": 24,
+        "physicalBuildNodes": 121473
+      },
+      {
+        "index": 9,
+        "heapAfterGcMiB": 162,
+        "physicalBuilders": 24,
+        "physicalBuildNodes": 121473
+      },
+      {
+        "index": 10,
+        "heapAfterGcMiB": 204,
+        "physicalBuilders": 36,
+        "physicalBuildNodes": 195448
+      },
+      {
+        "index": 11,
+        "heapAfterGcMiB": 281,
+        "physicalBuilders": 60,
+        "physicalBuildNodes": 330138
+      },
+      {
+        "index": 12,
+        "heapAfterGcMiB": 281,
+        "physicalBuilders": 60,
+        "physicalBuildNodes": 330138
+      }
+    ],
+    "after": [
+      {
+        "index": 2,
+        "heapAfterGcMiB": 86,
+        "physicalBuilders": 0,
+        "physicalBuildNodes": 0
+      },
+      {
+        "index": 3,
+        "heapAfterGcMiB": 87,
+        "physicalBuilders": 0,
+        "physicalBuildNodes": 0
+      },
+      {
+        "index": 4,
+        "heapAfterGcMiB": 89,
+        "physicalBuilders": 0,
+        "physicalBuildNodes": 0
+      },
+      {
+        "index": 5,
+        "heapAfterGcMiB": 91,
+        "physicalBuilders": 0,
+        "physicalBuildNodes": 0
+      },
+      {
+        "index": 6,
+        "heapAfterGcMiB": 91,
+        "physicalBuilders": 0,
+        "physicalBuildNodes": 0
+      },
+      {
+        "index": 7,
+        "heapAfterGcMiB": 93,
+        "physicalBuilders": 0,
+        "physicalBuildNodes": 0
+      },
+      {
+        "index": 8,
+        "heapAfterGcMiB": 92,
+        "physicalBuilders": 0,
+        "physicalBuildNodes": 0
+      },
+      {
+        "index": 9,
+        "heapAfterGcMiB": 91,
+        "physicalBuilders": 0,
+        "physicalBuildNodes": 0
+      },
+      {
+        "index": 10,
+        "heapAfterGcMiB": 91,
+        "physicalBuilders": 0,
+        "physicalBuildNodes": 0
+      },
+      {
+        "index": 11,
+        "heapAfterGcMiB": 93,
+        "physicalBuilders": 0,
+        "physicalBuildNodes": 0
+      },
+      {
+        "index": 12,
+        "heapAfterGcMiB": 93,
+        "physicalBuilders": 0,
+        "physicalBuildNodes": 0
+      },
+      {
+        "index": 13,
+        "heapAfterGcMiB": 95,
+        "physicalBuilders": 0,
+        "physicalBuildNodes": 0
+      },
+      {
+        "index": 14,
+        "heapAfterGcMiB": 95,
+        "physicalBuilders": 0,
+        "physicalBuildNodes": 0
+      },
+      {
+        "index": 15,
+        "heapAfterGcMiB": 96,
+        "physicalBuilders": 0,
+        "physicalBuildNodes": 0
+      },
+      {
+        "index": 16,
+        "heapAfterGcMiB": 100,
+        "physicalBuilders": 0,
+        "physicalBuildNodes": 0
+      },
+      {
+        "index": 17,
+        "heapAfterGcMiB": 101,
+        "physicalBuilders": 0,
+        "physicalBuildNodes": 0
+      },
+      {
+        "index": 18,
+        "heapAfterGcMiB": 99,
+        "physicalBuilders": 0,
+        "physicalBuildNodes": 0
+      },
+      {
+        "index": 19,
+        "heapAfterGcMiB": 99,
+        "physicalBuilders": 0,
+        "physicalBuildNodes": 0
+      }
+    ],
+    "rawRun": "18:10:32 node exit=0 peakRSS=2157MiB processes=[876, 597, 244, 211] swap=0..0MiB headroomMin=3793MiB limit=2800MiB"
+  },
+  "downloads": [
+    "破阵 · 双手持剑 f/5.6 灯位单一致",
+    "横扫 · 低姿长幅 f/4.0 灯位单一致",
+    "蓄势 · 肩颈特写 f/5.5 灯位单一致",
+    "视口截图 { width: 1088, height: 558, colors: 1390 } 280315",
+    "三镜灯位单与视口 PNG 通过 0 次写入",
+    "18:16:31 node exit=0 peakRSS=2060MiB processes=[929, 437, 232, 219] swap=0..0MiB headroomMin=4279MiB limit=2650MiB"
+  ]
+}

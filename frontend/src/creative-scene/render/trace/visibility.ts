@@ -107,6 +107,7 @@ export function visibilityOps(layer: TraceLayer, tables: TraceTables) {
   const { transforms, attributes } = layer.stores
   const extras = layer.extrasNode
   const maps = tables.maps
+  const cutout = maps ? tables.cutout : 'none'
 
   const header = (k: number) => table.element(uint(k))
 
@@ -209,10 +210,13 @@ export function visibilityOps(layer: TraceLayer, tables: TraceTables) {
   /** Whether a hit is on a clip slot's face where its base colour's alpha is below the cutoff, sampled at its finest level. */
   function cutAt(hit: Hit, P: TSLNode): TSLNode {
     const cut = float(0).toVar()
-    if (!maps) return cut
+    if (cutout === 'none') return cut
     const slot = transforms.element(hit.get('objectIndex'))
     const row = rowOf(slot.get('_alignment0'))
     const clip = row(0).w.toVar()
+    // The missing base-color map samples (1,1,1,1). The row stores
+    // cutoff / opacity, so the comparison is identical even at opacity 0.
+    if (cutout === 'constant') return select(clip.greaterThan(1), float(1), float(0))
     If(clip.greaterThan(0), () => {
       const M = mat4(slot.get('matrixWorld')).toVar()
       const inv = mat4(slot.get('inverseMatrixWorld')).toVar()
@@ -240,11 +244,11 @@ export function visibilityOps(layer: TraceLayer, tables: TraceTables) {
   function pastCuts(hit: Hit, travelled: TSLNode, origin: TSLNode, dir: TSLNode, reach: TSLNode | null, opts: PastCutsOptions = {}): TSLNode {
     const { backFaces = false, respectCastShadow = false } = opts
     const exhausted = float(0).toVar()
-    if (!maps && !backFaces && !respectCastShadow) return exhausted
+    if (cutout === 'none' && !backFaces && !respectCastShadow) return exhausted
     Loop({ start: uint(0), end: uint(CUT_RETRIES + 1), type: 'uint', condition: '<' }, ({ i }: { i: TSLNode }) => {
       If(hit.get('didHit').not(), () => Break())
       const t = travelled.add(hit.get('dist')).toVar()
-      let passed: TSLNode = maps ? cutAt(hit, origin.add(dir.mul(t))).greaterThan(0.5) : bool(false)
+      let passed: TSLNode = cutout !== 'none' ? cutAt(hit, origin.add(dir.mul(t))).greaterThan(0.5) : bool(false)
       if (backFaces) passed = passed.or(backFace(hit))
       if (respectCastShadow) passed = passed.or(nonShadowCaster(hit))
       If(passed.not(), () => Break())

@@ -79,6 +79,10 @@ import { useStudio, canMove } from './session.ts'
 import { useAssets } from './audition.ts'
 import { lensIn, position, relocate, facing } from './spatial.ts'
 import { onImageShown } from '../creative-scene/materials/images.ts'
+import { lightSet } from './lightView.ts'
+import { ViewLooks } from '../creative-scene/ViewLooks.tsx'
+import { auxiliary } from './auxiliary.ts'
+import { WorkplacePicker } from './WorkplacePicker.ts'
 import { loadSet, StudioScene } from './StudioScene.ts'
 
 type Drag = {
@@ -186,10 +190,14 @@ function CheckAngles({
   return <Review studio={studio} rig={rig} take={take} visible={take} ink={ink} close={close} />
 }
 export function SetView({
+  source,
+  moving = false,
   quick,
   resetLens,
   canResetLens,
 }: {
+  source?: import('../creative-scene/api.ts').SceneDocument
+  moving?: boolean
   quick: boolean
   resetLens: () => void
   canResetLens: boolean
@@ -201,8 +209,9 @@ export function SetView({
   const { rig, take, handle, setHandle, change } = view
   const editJoints = view.editJoints && !showing
   const host = useRef<HTMLDivElement>(null),
-    surface = useRef<HTMLCanvasElement>(null)
-  const device = useRef<StudioScene | null>(null)
+    surface = useRef<HTMLCanvasElement | HTMLDivElement>(null)
+  const stage = memory.viewport?.stage
+  const device = useRef<StudioScene | WorkplacePicker | null>(null)
   const [size, resize] = useState([0, 0])
   const enterPosing = poseViewport && b.hasMarker && editJoints && !memory.viewport?.camera
   const [grid, lines] = useState(memory.grid ?? true),
@@ -386,7 +395,16 @@ export function SetView({
     }
   }, [])
   useLayoutEffect(() => {
-    const d = new StudioScene(surface.current!, b.models)
+    if (stage) {
+      device.current = new WorkplacePicker(stage)
+      const proof = s.proof
+      return () => {
+        proof.detach()
+        device.current = null
+      }
+    }
+    if (!(surface.current instanceof HTMLCanvasElement)) return
+    const d = new StudioScene(surface.current, b.models)
     device.current = d
     const proof = s.proof
     return () => {
@@ -394,7 +412,100 @@ export function SetView({
       d.dispose()
       device.current = null
     }
-  }, [b, attempt, s.proof])
+  }, [b, attempt, s.proof, stage])
+  useLayoutEffect(() => {
+    if (!stage) return
+    const el = surface.current
+    return () => {
+      if (stage.frame.getState()?.slot === el) stage.frame.setState(null, true)
+    }
+  }, [stage])
+  const visibleState = useMemo(
+    () => (stage ? lightSet(scene, s.meter.view, s.solo) : scene),
+    [stage, scene, s.meter.view, s.solo],
+  )
+  const publish = useEffectEvent(() => {
+    const el = surface.current
+    if (!stage || !el || w < 2 || h < 2) return
+    let first = true
+    stage.frame.setState(
+      {
+        slot: el,
+        token: source ?? scene,
+        moving: moving || dragging,
+        scene: visibleState,
+        models: b.models,
+        eye: c,
+        grid: grid && !shooting && !ink,
+        equipment: equipment && !shooting && !ink,
+        ink,
+        active: current?.id ?? '',
+        through: shooting ? b.shot.camera_object_id : undefined,
+        meterCamera: b.shot.camera_object_id,
+        shown: () => {
+          if (!el.isConnected || !first) return
+          const active = stage.device.getState()
+          if (!active) return
+          first = false
+          started(true)
+          try {
+            if (side.current && depthCam) {
+              const actors = new Set([focus.id])
+              for (const o of scene.objects)
+                if (atFrame(o.bone_links, b.shot.frame)?.actor_id === focus.id) actors.add(o.id)
+              const scale = window.devicePixelRatio || 1
+              auxiliary(
+                active,
+                depthCam,
+                side.current,
+                Math.round(sideWidth * scale),
+                Math.round(sideHeight * scale),
+                actors,
+              )
+            }
+            s.proof.bind(paper, (lens, out) => {
+              const a = aspectOf(lens.aspect)
+              auxiliary(
+                active,
+                camera(lensIn(lens, root)),
+                out,
+                Math.round(212 * Math.min(1, a)),
+                Math.round(212 * Math.min(1, 1 / a)),
+              )
+            })
+            fail('')
+          } catch (error) {
+            fail((error as Error).message)
+          }
+        },
+      },
+      true,
+    )
+  })
+  useLayoutEffect(() => {
+    if (stage) publish()
+  }, [
+    stage,
+    source,
+    moving,
+    dragging,
+    visibleState,
+    scene,
+    free,
+    ortho,
+    shooting,
+    w,
+    h,
+    grid,
+    equipment,
+    ink,
+    current?.id,
+    b,
+    attempt,
+    sideOpen,
+    flipDepth,
+    focus.id,
+  ])
   const preview = useRef<
     { scene: typeof scene; solo: string; canvas: HTMLCanvasElement; w: number; h: number } | undefined
   >(undefined)
@@ -406,7 +517,7 @@ export function SetView({
     .join('|')
   const draw = useEffectEvent(async (active: () => boolean) => {
     const d = device.current
-    if (!d || w < 2 || h < 2) return
+    if (!(d instanceof StudioScene) || w < 2 || h < 2) return
     try {
       const [gpu] = await Promise.all([prepareStudio(), loadSet(scene, b.models)])
       if (!active() || device.current !== d) return
@@ -471,6 +582,7 @@ export function SetView({
     }
   })
   useLayoutEffect(() => {
+    if (stage) return
     let active = true
     const job = requestAnimationFrame(() => void draw(() => active))
     return () => {
@@ -478,6 +590,7 @@ export function SetView({
       cancelAnimationFrame(job)
     }
   }, [
+    stage,
     w,
     h,
     scene,
@@ -573,8 +686,7 @@ export function SetView({
     const group = part || skinPart ? focusRoot : root
     let target = v((shooting && adjustCamera ? shot : free).target)
     let mode: Drag['mode'] = tool === 'pan' || e.button !== 0 || e.shiftKey ? 'pan' : 'orbit'
-    const general =
-      poseViewport && !navigating && !part && !showing && !shooting && !lift && tool === 'select'
+    const general = poseViewport && !navigating && !part && !showing && !shooting && !lift && tool === 'select'
     const placing = ctl.tool === 'move' || ctl.tool === 'rotate' || ctl.tool === 'scale'
     if (
       general &&
@@ -1007,9 +1119,7 @@ export function SetView({
           e.preventDefault()
           if (poseViewport && !drag.current && !showing && !ctl.noMenu.current) {
             const p = cursor(e)
-            offer(
-              device.current?.hits(c, new Vector2((2 * p.x) / w - 1, 1 - (2 * p.y) / h)).slice(0, 8) ?? [],
-            )
+            offer(device.current?.hits(c, new Vector2((2 * p.x) / w - 1, 1 - (2 * p.y) / h)).slice(0, 8) ?? [])
             showMenu(new Vector2(e.clientX, e.clientY))
           }
         }}
@@ -1048,7 +1158,22 @@ export function SetView({
       >
         {recipient && <span className="ph-drop-target">{recipient}</span>}
         <div className="pr-sheet" style={{ width: w, height: h }}>
-          <canvas aria-label="3D 分镜预演" ref={surface} />
+          {stage ? (
+            <div
+              className="ph-native-surface"
+              aria-label="3D 分镜预演"
+              ref={(el) => {
+                surface.current = el
+              }}
+            />
+          ) : (
+            <canvas
+              aria-label="3D 分镜预演"
+              ref={(el) => {
+                surface.current = el
+              }}
+            />
+          )}
           {poseViewport &&
             !showing &&
             !shooting &&
@@ -1095,14 +1220,7 @@ export function SetView({
                 <svg className="ph-guides" viewBox={'0 0 ' + w + ' ' + h}>
                   {aim?.visible && (
                     <>
-                      <line
-                        x1={at.x}
-                        y1={at.y}
-                        x2={aim.x}
-                        y2={aim.y}
-                        stroke="#ffbe61"
-                        strokeDasharray="5 5"
-                      />
+                      <line x1={at.x} y1={at.y} x2={aim.x} y2={aim.y} stroke="#ffbe61" strokeDasharray="5 5" />
                       <circle cx={aim.x} cy={aim.y} r={4} fill="none" stroke="#ffbe61" />
                     </>
                   )}
@@ -1189,9 +1307,7 @@ export function SetView({
                       ) : (
                         <span>{person ? '人物' : '道具'}</span>
                       )}
-                      {(recipient ? person : active) && (
-                        <strong>{o.camera ? lens.mm + ' mm' : o.name}</strong>
-                      )}
+                      {(recipient ? person : active) && <strong>{o.camera ? lens.mm + ' mm' : o.name}</strong>}
                     </button>
                   )
                 })}
@@ -1341,6 +1457,11 @@ export function SetView({
           >
             工具栏 <kbd>T</kbd>
           </button>
+        </div>
+      )}
+      {stage && (
+        <div className="ph-look ph-float">
+          <ViewLooks ui={stage.ui} engine={scene.render.engine} compact />
         </div>
       )}
       <div className="ph-view-switch ph-float">

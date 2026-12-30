@@ -69,3 +69,15 @@ test('关闭预览取消编码请求；重开后旧回调和旧取消信号不�
   await third
   await assert.rejects(capture.request(closed.signal), /已取消/)
 })
+
+test('切换工作区后只截取目标布局的新帧，按实际设备像素编码', async () => {
+  const capture = new FrameCapture(() => {})
+  const pending = capture.request()
+  const panel = { clientWidth: 1088, clientHeight: 558 }
+  const stale = { width: 1670, height: 1358, toBlob() { assert.fail('不能导出前一个工作区的画面') } }
+  capture.afterFrame(stale, { width: 835, height: 679 }, panel)
+  capture.afterFrame(stale, { width: 1088, height: 679 }, panel)
+  const blob = new Blob(['new shot'])
+  capture.afterFrame({ width: 2176, height: 1116, toBlob(done) { done(blob) } }, { width: 1087.75, height: 558 }, panel)
+  assert.deepEqual(await pending, { width: 2176, height: 1116, blob })
+})
