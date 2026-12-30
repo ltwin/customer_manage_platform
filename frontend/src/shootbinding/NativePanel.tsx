@@ -1,3 +1,4 @@
+import { GripCenter } from './GripCenter.tsx'
 import { useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowUpRight,
@@ -258,6 +259,14 @@ function BoneRelation({ props, locked }: { props: BindingPanelProps; locked: boo
         />
       ) : current && main && link ? (
         <>
+          {props.grip && (
+            <GripCenter
+              object={object}
+              frame={frame}
+              settings={props.grip.value}
+              change={props.grip.change}
+            />
+          )}
           <div className="rel-heading">
             {link.driver ? <Bone /> : <Link2 />}
             {kind(link)}

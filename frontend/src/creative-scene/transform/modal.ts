@@ -12,6 +12,7 @@ export type Constraint =
   | { kind: 'axis' | 'plane'; axis: Axis; space: 'global' | 'local' }
 
 export type Target = {
+  pivot?: Vector3
   id: string
   /** World matrix when the transform started. */
   world: Matrix4
@@ -72,6 +73,7 @@ const unit = [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)]
 
 /** The world-space pivot: the mean of the targets' world positions. */
 export function pivotOf(targets: readonly Target[]): Vector3 {
+  if (targets.length === 1 && targets[0].pivot) return targets[0].pivot.clone()
   const sum = new Vector3()
   for (const t of targets) sum.add(new Vector3().setFromMatrixPosition(t.world))
   return targets.length ? sum.divideScalar(targets.length) : sum
@@ -245,13 +247,18 @@ function grab(s: ModalState, p: Vector2, c: Constraint, typed: (number | null)[]
       d.addScaledVector(normal, -d.dot(normal))
     }
     const axes = constraintAxes(c)
-    const comps = [d.x, d.y, d.z]
-    if (step) for (const ax of axes) comps[ax] = snapTo(comps[ax], step)
-    if (typed) axes.forEach((ax, i) => { if (typed[i] != null) comps[ax] = typed[i] })
-    if (c.kind === 'plane') comps[c.axis] = 0
-    const delta = new Vector3(comps[0], comps[1], comps[2])
-    deltas = s.targets.map(() => delta.clone())
-    values = axes.map((ax) => comps[ax])
+    // Numeric values and snapping belong to the constraint basis. Dropping
+    // a world component would move a rotated object out of its local plane.
+    const space = c.kind === 'plane' ? c.space : 'global'
+    values = axes.map((ax, i) => {
+      const v = d.dot(axisDir(active, ax, space))
+      return typed?.[i] ?? (step ? snapTo(v, step) : v)
+    })
+    deltas = s.targets.map((tg) => {
+      const delta = new Vector3()
+      axes.forEach((ax, i) => delta.addScaledVector(axisDir(tg, ax, space), values[i]))
+      return delta
+    })
   }
   const results = s.targets.map((t, i) => {
     const world = new Matrix4().makeTranslation(deltas[i].x, deltas[i].y, deltas[i].z).multiply(t.world)

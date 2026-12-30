@@ -14,6 +14,7 @@ export type BindingRuntime = {
   scope?: boolean
   panel?: ComponentType<BindingPanelProps>
   label?: (bone: string) => string
+  rigOf?: (object: SceneObject) => import('./pose.ts').Posable | undefined
   hasRig?: (object: SceneObject) => boolean
   release?: (
     source: Scene,
@@ -29,6 +30,10 @@ export type BindingRuntime = {
 }
 export type RelationRequest = { actorID?: string; bone?: string; setup?: boolean }
 export type BindingPanelProps = {
+  grip?: {
+    value?: import('./contactTransform.ts').ContactSettings
+    change: (value: import('./contactTransform.ts').ContactSettings) => void
+  }
   scope?: EditScope
   source: Scene
   objects: SceneObject[]

@@ -1,5 +1,13 @@
+import { placeEnd, turnBody } from './bodyMotion.ts'
+import { twist } from '../shootpose/adjust.ts'
+import { v } from '../shootpose/body.ts'
+import { PoseFocus } from './PoseFocus.tsx'
+import { swivel } from './limbArc.ts'
+import { SurfaceGrip } from './SurfaceGrip.tsx'
 import { SetTools } from './SiteRack.tsx'
 import { useAssets } from './audition.ts'
+import { poseViewport } from '../shootbinding/version.ts'
+import { GripCenter } from '../shootbinding/GripCenter.tsx'
 import { Choice } from '../shootpose/Choice.tsx'
 import {
   Camera,
@@ -39,6 +47,12 @@ export function Inspector({
 }) {
   const {
     tab,
+    pins,
+    part,
+    pickGrip,
+    pickingGrip,
+    setContact,
+    contact,
     open,
     current,
     b,
@@ -174,8 +188,34 @@ export function Inspector({
             </section>
             {ready ? (
               <>
-                <Locator object={focus} />
-                <Joints {...view} toggle={toggle} />
+                {poseViewport && <PoseFocus />}
+                {poseViewport ? (
+                  <details className="pv-group">
+                    <summary>站位与朝向</summary>
+                    <Locator object={focus} />
+                  </details>
+                ) : (
+                  <Locator object={focus} />
+                )}
+                <Joints
+                  key={poseViewport ? part : undefined}
+                  {...view}
+                  activePart={poseViewport ? part : undefined}
+                  compact={poseViewport}
+                  swivel={poseViewport ? swivel : undefined}
+                  toggle={toggle}
+                  offset={
+                    poseViewport ? (r, t, end, goal) => placeEnd(r, t, pins, end, goal).take : undefined
+                  }
+                  rotateBy={
+                    poseViewport
+                      ? (r, t, bone, axis, n) =>
+                          bone.endsWith('Hand') || bone.endsWith('Foot')
+                            ? twist(r, t, bone, axis, n)
+                            : turnBody(r, t, pins, bone, v(axis), n).take
+                      : undefined
+                  }
+                />
               </>
             ) : (
               <p>{locked ? '人物已锁定。可继续布光和取景，摆姿前请在通用模式解锁。' : '正在准备人物…'}</p>
@@ -205,7 +245,20 @@ export function Inspector({
                 />
               </section>
             )}
-            <PropsPanel key={focus.id} {...view} toggle={toggle} />
+            {poseViewport && current && (
+              <GripCenter
+                object={current}
+                frame={b.shot.frame}
+                settings={contact}
+                change={(v) => {
+                  pickGrip()
+                  setContact(v)
+                }}
+                picking={pickingGrip === current.id}
+                pick={() => pickGrip(pickingGrip ? undefined : current.id)}
+              />
+            )}
+            <PropsPanel key={focus.id + current?.id} {...view} toggle={toggle} />
           </>
         )}
         {tab === 'prop' && current && (
@@ -236,6 +289,7 @@ export function Inspector({
               <SetTools object={current} />
             ) : (
               <>
+                {poseViewport && <SurfaceGrip object={current} />}
                 <Locator object={current} />
                 <section>
                   <button className="pr-full" onClick={() => open('gear')}>

@@ -31,7 +31,13 @@ export const implementsList = {
 export const supports = { 椅子: 0.44, 箱子: 0.46, 台阶: 0.21, 矮墙: 0.88 }
 export type Item = keyof typeof implementsList
 export type Support = keyof typeof supports
+// Runtime identity only. Do not serialize scene IDs into portable pose assets.
+export const gearSource = Symbol('scene object')
+// Draft equipment may exist before the first timeline marker has been saved.
+export const equipmentSlot = (actor: string, index: number, model: string) =>
+  actor + '/' + index + '/' + model
 export type Gear = {
+  [gearSource]?: string
   link?: Link
   kind: Item
   side: HandSide

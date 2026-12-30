@@ -31,7 +31,7 @@ import { Plan } from './Plan.tsx'
 import { CameraSession } from './LiveCamera.tsx'
 import { useGesture } from './useGesture.ts'
 import { LightCompare } from './LightCompare.tsx'
-import { liveMonitor, sharedStudio, fixtureStudio } from '../shootbinding/version.ts'
+import { poseViewport, liveMonitor, sharedStudio, fixtureStudio } from '../shootbinding/version.ts'
 import { ServiceContext, type SetChange, StudioContext, type WorkspaceMemory } from './session.ts'
 import { useStation } from './useStation.ts'
 import { Inspector } from './Inspector.tsx'
@@ -63,6 +63,7 @@ import './workplace.css'
 import './tools.css'
 import './dock.css'
 import './audition.css'
+import './viewport.css'
 
 export function Shell({
   children,
@@ -127,11 +128,33 @@ type Host =
       Partial<PhotographyProps> & { quick: Quick })
 // The current camera and pose belong to a marker. The photographer's
 // workspace and reference image belong to the whole session.
-function useLayoutSettings() {
+const previousLayout = new WeakMap<NonNullable<PhotographyProps['viewport']>, WorkspaceMemory>()
+function useLayoutSettings(viewport?: PhotographyProps['viewport']) {
   const [reference, refer] = useState<string>()
   const [folded, fold] = useState(false)
   const [lock, pin] = useState(true)
-  const [memory] = useState<WorkspaceMemory>(() => ({}))
+  const [memory] = useState<WorkspaceMemory>(() => {
+    if (!viewport) return {}
+    const last = previousLayout.get(viewport)
+    const picked = viewport.selection.active ?? undefined
+    return {
+      ...last,
+      viewport,
+      picked,
+      character: viewport.actor,
+      handle: undefined,
+      selection: viewport.selection,
+      part: viewport.bone ?? '',
+      objectTool: viewport.tool,
+      tab: last?.selection?.active === picked ? last?.tab : undefined,
+      shooting: false,
+      orbit: undefined,
+      ortho: viewport.camera?.ortho,
+    }
+  })
+  useEffect(() => {
+    if (viewport) previousLayout.set(viewport, memory)
+  }, [memory, viewport])
   useEffect(
     () => () => {
       if (reference) URL.revokeObjectURL(reference)
@@ -188,7 +211,7 @@ export function Photography(host: Host) {
 
 function Workspace(host: Host) {
   const { doc, marker, frame, selected } = host
-  const settings = useLayoutSettings()
+  const settings = useLayoutSettings(host.viewport)
   const hold = useRef<LastImage>(undefined)
   useEffect(
     () => () => {
@@ -197,7 +220,13 @@ function Workspace(host: Host) {
     [],
   )
   const [reload, refresh] = useState(0)
-  const [choice, pick] = useState(selected)
+  const [choice, pick] = useState(() => {
+    if (!host.viewport) return selected
+    const item = doc.scene.objects.find((o) => o.id === selected)
+    return item && actorType(item)
+      ? item.id
+      : (item?.bone_links?.findLast((k) => k.frame <= frame)?.actor_id ?? host.viewport.actor)
+  })
   const [base, ready] = useState<Base>()
   const [problem, fail] = useState('')
   const at = atShot(doc, marker, frame)
@@ -435,6 +464,7 @@ function Desk({
     [notice, say] = useState('')
   const [title, name] = useState('')
   const [solo, isolate] = useState('')
+  const [preview, previewObject] = useState<Draft>()
   const [stageMove, moveStage] = useState<Draft>()
   const gesture = useGesture(liveMonitor && !!host.work, (value, key) => {
     if (old || busy || host.blocked) {
@@ -444,7 +474,7 @@ function Desk({
     if (groupMoved(value)) commitGroup(value)
     else commit(value, key)
   })
-  const committed = gesture.trial ?? stageMove ?? history.now
+  const committed = preview ?? gesture.trial ?? stageMove ?? history.now
   useEffect(() => {
     if (!quick) return
     try {
@@ -578,6 +608,8 @@ function Desk({
     b,
     edit,
     set: showing ? () => {} : set,
+    preview: previewObject,
+    confirm: commit,
     memory,
     quick: !!quick,
     lockSize: lock,
@@ -594,7 +626,7 @@ function Desk({
     },
   })
   useStudioFocus(station, confirmed.doc, host.work?.publish, host.work?.active)
-  const blocked = busy || host.blocked || old || !!station.solo || showing
+  const blocked = !!preview || busy || host.blocked || old || !!station.solo || showing
   function set(value: Draft, key?: EditKey) {
     if (busy) return
     say('')
@@ -723,9 +755,23 @@ function Desk({
         document.querySelector('dialog.ph [role="listbox"]')
       )
         return
-      if ((e.target as HTMLElement)?.matches('input:not([type=range]),textarea,[contenteditable]')) return
+      if (e.defaultPrevented || e.isComposing) return
+      if ((e.target as HTMLElement)?.matches('input:not([type=range]),textarea,select,[contenteditable]'))
+        return
       if (document.querySelector('.ph-guard')) return
       const k = e.key.toLowerCase()
+      if (poseViewport && !e.metaKey && !e.ctrlKey) {
+        if (e.repeat || e.altKey || (e.target as HTMLElement)?.matches('input')) return
+        if (e.code === 'KeyN' && !e.shiftKey) panel((v) => !v)
+        else if (e.code === 'F1' && e.shiftKey) fold((v) => !v)
+        else if (e.code === 'KeyT' && e.shiftKey) {
+          rail(true)
+          swap((v) => !v)
+        } else return
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        return
+      }
       if (!e.metaKey && !e.ctrlKey) {
         if (!e.altKey && !e.shiftKey && !e.repeat && ['b', 'n', 't'].includes(k)) {
           e.preventDefault()
@@ -908,7 +954,7 @@ function Desk({
             <i />
             <div className="ph-line ph-layout">
               <button
-                title="属性栏 (B)"
+                title={poseViewport ? '属性栏 (N)' : '属性栏 (B)'}
                 onClick={() => panel(!side)}
                 aria-label="切换调整面板"
                 aria-pressed={side}
@@ -916,7 +962,7 @@ function Desk({
                 <PanelLeft />
               </button>
               <button
-                title="器材栏 (N)"
+                title={poseViewport ? '器材栏 (Shift F1)' : '器材栏 (N)'}
                 onClick={() => fold(!folded)}
                 aria-label="切换器材栏"
                 aria-pressed={!folded}
@@ -971,7 +1017,7 @@ function Desk({
             monitor={
               monitor ? (
                 <Monitor
-                  moving={!!gesture.trial}
+                  moving={!!preview || !!gesture.trial}
                   comparing={!!compare || !!host.work?.comparison}
                   saved={b.hasMarker && !dirty && !showing && !visibleSolo && !stageMove && !old && !b.added}
                   hold={hold}

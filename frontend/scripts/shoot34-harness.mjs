@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { demoURL } from '../src/shootdemo/entry.ts'
-const entry = demoURL(
-  process.env.EXPO_DEMO === 'v37' ? 'v37' : process.env.EXPO_DEMO === 'v36' ? 'v36' : process.env.EXPO_DEMO === 'v35' ? 'v35' : 'v34',
-)
-export async function testStudio(name, run) {
+const version = process.env.EXPO_DEMO ?? 'v34'
+assert.match(version, /^v3[4-8]$/, '未知摄影工作区版本')
+const entry = demoURL(version)
+export async function testStudio(name, run, instrument) {
   const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] })
   const page = await browser.newPage({ viewport: { width: 1440, height: 920 } })
   page.setDefaultTimeout(12000)
@@ -92,22 +92,12 @@ export async function testStudio(name, run) {
     return { doc, url, id }
   }
   try {
+    await instrument?.(page)
     await page.goto(entry)
+    assert.equal(page.url().split('#')[0], entry, '错误的演示库入口')
     await page.locator('.cc-canvas-controls,.bk-launch,.bk').first().waitFor()
     await run({ page, ph, btn, click, shot, ready, enter, read, until, fresh, errors, writes })
     assert.deepEqual(errors, [])
-    if (fixtures.length && process.env.QA_KEEP_FIXTURES !== '1') {
-      await page.evaluate(async (ids) => {
-        const { projectList } = await import('/src/shootexpo/data.ts')
-        const { post } = await import('/src/shootdemo/data.ts')
-        const projects = await projectList()
-        for (const canvasID of ids) {
-          const project = projects.find((p) => p.default_canvas_id === canvasID && !p.archived)
-          if (project)
-            await post('/projects/' + project.id + '/archive', { expected_revision: project.revision })
-        }
-      }, fixtures)
-    }
     console.log(name, '通过', writes.length, '次写入')
   } catch (e) {
     console.error(
@@ -118,6 +108,21 @@ export async function testStudio(name, run) {
     await shot('failed')
     throw e
   } finally {
-    await browser.close()
+    try {
+      if (fixtures.length && process.env.QA_KEEP_FIXTURES !== '1') {
+        await page.evaluate(async (ids) => {
+          const { projectList } = await import('/src/shootexpo/data.ts')
+          const { post } = await import('/src/shootdemo/data.ts')
+          const projects = await projectList()
+          for (const canvasID of ids) {
+            const project = projects.find((p) => p.default_canvas_id === canvasID && !p.archived)
+            if (project)
+              await post('/projects/' + project.id + '/archive', { expected_revision: project.revision })
+          }
+        }, fixtures)
+      }
+    } finally {
+      await browser.close()
+    }
   }
 }

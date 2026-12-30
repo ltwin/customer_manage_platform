@@ -46,9 +46,16 @@ export function context(objects: SceneObject[], actor: SceneObject, prop: SceneO
   setRig(rig, actor.pose ?? {})
   return space(rig, world(actor.id), world(prop.parent_id))
 }
+// These measurements belong to the solved frame, not the source asset.
+// Keep the result weakly associated with the displayed snapshot so a panel
+// and its overlay share world-space values (including scaled parent groups).
+type LinkResult = { contacts: Report[]; error?: string }
+const reports = new WeakMap<EvaluatedScene, ReadonlyMap<string, LinkResult>>()
+export const contactsOf = (scene: EvaluatedScene, id: string) => reports.get(scene)?.get(id)?.contacts
+
 export function evaluateLinks(scene: EvaluatedScene, frame: number) {
   const map = new Map(scene.objects.map((o) => [o.id, o]))
-  const stats = new Map<string, { contacts: Report[]; error?: string }>()
+  const stats = new Map<string, LinkResult>()
   const pending = new Set<string>(),
     done = new Set<string>()
   const process = (o: SceneObject) => {
@@ -79,7 +86,9 @@ export function evaluateLinks(scene: EvaluatedScene, frame: number) {
   // attached sleeves, bracers, rings, etc. independent of outliner order.
   for (const o of scene.objects) if (atFrame(o.bone_links, frame)?.targets?.length) process(o)
   for (const o of scene.objects) if (o.bone_links?.length) process(o)
-  return { scene: { ...scene, objects: [...map.values()] }, stats }
+  const displayed = { ...scene, objects: [...map.values()] }
+  reports.set(displayed, stats)
+  return { scene: displayed, stats }
 }
 
 function reanchor(link: Link, old: SceneObject, next: SceneObject) {

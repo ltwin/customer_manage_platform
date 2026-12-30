@@ -28,7 +28,7 @@ import {
 } from 'three'
 import { SelectionBox } from 'three/addons/interactive/SelectionBox.js'
 import type { EvaluatedScene, Scene, SceneDocument } from './api.ts'
-import { axisHeadAt, axisWidget, buttonActions, classifyWheel, orbitAngles, resolveDevice, wheelAction, type WheelSample } from './input/navigation.ts'
+import { axisHeadAt, axisWidget, buttonActions, pointerAction, navigationSpeed, orbitAngles, wheelInput, type WheelSample } from './input/navigation.ts'
 import { pickableIn, topmost } from './input/selection.ts'
 import { lockedIn, shownIn } from './objects/shadowBudget.ts'
 import { displayOf, modeOf, type CompareViewLock, type DisplayMode, type EditorStore, type MenuKind, type Tool } from './state/sceneStore.ts'
@@ -151,6 +151,10 @@ export type LibraryDrag = DragModel | DragAssembly
 
 export type ViewportProps = {
   suspended?: boolean
+  sharedNavigation?: boolean
+  resume?: CameraView
+  gripPivot?: Vector3
+  onTransformPreview?: (results?: LocalTransform[]) => void
   inspecting?: boolean
   hdris?: SceneDocument['hdris']
   scene: EvaluatedScene
@@ -176,7 +180,7 @@ export type ViewportProps = {
   onCamera(camera: CameraView): void
   onPick(id: string | null, shift: boolean): void
   onBox(ids: string[], mode: 'set' | 'add' | 'subtract'): void
-  onCommit(results: LocalTransform[], label: string, held: string | null): void
+  onCommit(results: LocalTransform[], label: string, held: string | null, mode: Mode): void
   /** A bone edit confirmed: the stored values of objectID's bones, one scene edit; ikEnd the hand or foot an IK drag moved. */
   onPoseCommit?(objectID: string, pose: BoneValues, label: string, ikEnd?: string): void
   onCancelHeld(held: string): void
@@ -253,8 +257,8 @@ export function Viewport(props: ViewportProps) {
   }, [])
   // The 3D scene is in view space (Z up); everything outside it speaks the
   // document's space, so transforms convert on their way out.
-  const onCommit: ViewportProps['onCommit'] = (results, label, held) =>
-    props.onCommit(results.map((t) => ({ id: t.id, ...transformToDoc(t) })), label, held)
+  const onCommit: ViewportProps['onCommit'] = (results, label, held, mode) =>
+    props.onCommit(results.map((t) => ({ id: t.id, ...transformToDoc(t) })), label, held, mode)
 
   // Dragging a model in: the pointer is noted on dragover and snapped at most
   // once a frame; the ghost goes when the drag leaves or ends.
@@ -376,7 +380,7 @@ export function Viewport(props: ViewportProps) {
           )}
           <OrthoSwitch ortho={ortho} />
           <CameraControls makeDefault enabled={!viewLock} />
-          <ViewKeeper initial={props.camera} onChange={(camera) => { if (!viewLock) props.onCamera(camera) }} />
+          <ViewKeeper resume={props.resume} initial={props.camera} onChange={(camera) => { if (!viewLock) props.onCamera(camera) }} />
           <CameraViewRig scene={props.scene} ui={props.ui} />
           {showOverlays && faceEdit && props.faceMeshes && <FaceOverlay objectID={faceEdit.objectID} meshes={props.faceMeshes} selected={faceEdit.selected} />}
           {showOverlays && props.relations && selection.active && !playing && !faceEdit && (
@@ -384,7 +388,7 @@ export function Viewport(props: ViewportProps) {
           )}
           {showOverlays && poseMode && <BoneOverlay objectID={poseMode.objectID} selected={poseMode.selected} keyState={props.boneKeyState ?? noKeyState} />}
           {!playing && showOverlays && !props.readOnly && !modal && !inside && ['move', 'rotate', 'scale'].includes(tool) && (
-            <Gizmo tool={tool} scene={props.scene} ui={props.ui} ids={topmost(selection.selected, props.scene.objects)} mac={props.mac} onCommit={onCommit} onDragging={props.onDragging} />
+            <Gizmo gripPivot={props.gripPivot} onTransformPreview={props.onTransformPreview} tool={tool} scene={props.scene} ui={props.ui} ids={topmost(selection.selected, props.scene.objects)} mac={props.mac} onCommit={onCommit} onDragging={props.onDragging} />
           )}
           {showOverlays && <AxisGizmo />}
           <LookView suspended={props.suspended} scene={props.scene} sourceScene={props.sourceScene} ui={props.ui} grid={grid} display={display} capture={props.capture} />
@@ -486,10 +490,28 @@ function OrthoSwitch({ ortho }: { ortho: boolean }) {
  * orthographic camera; nothing is reported before that, so the default view
  * never overwrites the saved one.
  */
-function ViewKeeper({ initial, onChange }: { initial: CameraView | null; onChange(c: CameraView): void }) {
+function ViewKeeper({ initial, resume, onChange }: { resume?: CameraView; initial: CameraView | null; onChange(c: CameraView): void }) {
   const { camera, invalidate } = useThree()
   const controls = useThree((s) => s.controls) as CameraControlsImpl | null
   const restored = useRef(!initial)
+  const applied = useRef<CameraView | undefined>(undefined)
+  const height = useThree((s) => s.size.height)
+  useEffect(() => {
+    if (
+      !resume ||
+      applied.current === resume ||
+      !controls ||
+      controls.camera !== camera ||
+      !height ||
+      ((camera as OrthographicCamera).isOrthographicCamera === true) !== resume.ortho
+    )
+      return
+    applied.current = resume
+    restored.current = true
+    void controls.setLookAt(...resume.position, ...resume.target, false)
+    if (resume.ortho) void controls.zoomTo(resume.zoom * height, false)
+    invalidate()
+  }, [resume, controls, camera, height, invalidate])
   const report = useRef(onChange)
   report.current = onChange
   useEffect(() => {
@@ -563,7 +585,13 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
     controls.mouseButtons.left = ACTION.NONE
     controls.mouseButtons.middle = ACTION.ROTATE
     controls.dollyToCursor = true
-  }, [controls])
+    if (!props.sharedNavigation) return
+    // Zoom is incremental from the displayed scale. Damping between samples
+    // would discard most of a quick orthographic dolly.
+    const saved = controls.draggingSmoothTime
+    controls.draggingSmoothTime = 0
+    return () => { controls.draggingSmoothTime = saved }
+  }, [controls, props.sharedNavigation])
 
   useEffect(() => {
     const el = gl.domElement
@@ -645,7 +673,7 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       return ids
         .map((id) => node(id))
         .filter((n): n is Object3D => !!n)
-        .map((n) => ({ id: n.name, world: n.matrixWorld.clone(), parentWorld: n.parent?.matrixWorld.clone() ?? new Matrix4() }))
+        .map((n) => ({ id: n.name, pivot: ids.length === 1 ? latest.current.gripPivot : undefined, world: n.matrixWorld.clone(), parentWorld: n.parent?.matrixWorld.clone() ?? new Matrix4() }))
     }
 
     const status = (m: ModalRun) => {
@@ -675,6 +703,7 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
         invalidate()
         return
       }
+      if (!m.held) latest.current.onTransformPreview?.(e.results.map((t) => ({ id: t.id, ...transformToDoc(t) })))
       for (const r of e.results) {
         const n = node(r.id)
         if (!n) continue
@@ -690,6 +719,7 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       if (!m) return
       modal.current = null
       latest.current.ui.setState({ modal: null })
+      latest.current.onTransformPreview?.()
       latest.current.onDragging(false)
       const changed = m.last && !unchanged(m.state.targets, m.last.results)
       if (m.bones) {
@@ -698,7 +728,7 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
         invalidate()
         return
       }
-      if (commit && m.last && (changed || m.held)) latest.current.onCommit(m.last.results, m.label, m.held)
+      if (commit && m.last && (changed || m.held)) latest.current.onCommit(m.last.results, m.label, m.held, m.state.mode)
       else {
         for (const [id, o] of m.originals) {
           const n = node(id)
@@ -786,8 +816,16 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
         return
       }
       const a = buttonActions({ alt: e.altKey, shift: e.shiftKey, ctrl: e.ctrlKey })
-      controls.mouseButtons.left = actionCode[a.left]
-      controls.mouseButtons.middle = actionCode[a.middle]
+      const shared = latest.current.sharedNavigation
+      const ortho = shared && (camera as OrthographicCamera).isOrthographicCamera === true
+      if (shared) {
+        controls.truckSpeed = ortho ? navigationSpeed.orthoTruck : navigationSpeed.truck
+        controls.azimuthRotateSpeed = controls.polarRotateSpeed = navigationSpeed.orbit
+        controls.dollySpeed = navigationSpeed.dolly
+      }
+      // Moving an orthographic eye along its view axis never changes framing.
+      controls.mouseButtons.left = ortho && a.left === 'dolly' ? ACTION.ZOOM : actionCode[a.left]
+      controls.mouseButtons.middle = ortho && a.middle === 'dolly' ? ACTION.ZOOM : actionCode[a.middle]
     }
 
     let down: { x: number; y: number; button: number; shift: boolean; mod: boolean; objectID: string | null; dragging: boolean; bone: string | null } | null = null
@@ -1034,7 +1072,7 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       }
       const p = latest.current
       const state = p.ui.getState()
-      if (e.button === 0 && state.showOverlays) {
+      if (e.button === 0 && !e.altKey && state.showOverlays) {
         const r = rect()
         const q = camera.quaternion
         const head = axisHeadAt(
@@ -1050,7 +1088,7 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
         }
       }
       applyButtons(e)
-      if (e.button === 1 || (e.button === 0 && e.altKey) || gesturePointer !== null) return
+      if (pointerAction(e) !== 'none' || gesturePointer !== null) return
       if (e.button === 0 && (gizmo.current?.axis || p.readOnly || state.preview)) return
       if (e.button !== 0 && e.button !== 2) return
       const inside = !!(state.faceEdit || state.poseMode)
@@ -1218,13 +1256,10 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       e.preventDefault()
       if (!controls || modal.current || lockedView()) return
       leaveCameraView()
-      const sample: WheelSample = { deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey, t: e.timeStamp }
-      samples.current = [...samples.current.filter((s) => sample.t - s.t < 400), sample].slice(-12)
       const ui = latest.current.ui
-      const guess = classifyWheel(samples.current)
+      const { samples: next, guess, action: a } = wheelInput(e, samples.current, ui.getState().device, ui.getState().guessed)
+      samples.current = next
       if (guess && guess !== ui.getState().guessed) ui.setState({ guessed: guess })
-      const device = resolveDevice(ui.getState().device, ui.getState().guessed)
-      const a = wheelAction(sample, device)
       const isOrtho = (camera as OrthographicCamera).isOrthographicCamera === true
       if (a.kind === 'dolly') {
         const k = e.ctrlKey ? 0.01 : 0.0015
@@ -1290,6 +1325,7 @@ const gizmo: { current: (Object3D & { axis: string | null }) | null } = { curren
 
 /** Move / rotate / scale gizmo on a proxy at the selection's midpoint. */
 function Gizmo({
+  gripPivot, onTransformPreview,
   tool,
   scene,
   ui,
@@ -1298,6 +1334,8 @@ function Gizmo({
   onCommit,
   onDragging,
 }: {
+  gripPivot?: Vector3
+  onTransformPreview?: ViewportProps['onTransformPreview']
   tool: Tool
   scene: EvaluatedScene
   ui: EditorStore
@@ -1350,7 +1388,7 @@ function Gizmo({
         n++
       }
     }
-    if (n) proxy.position.copy(center.divideScalar(n))
+    if (n) proxy.position.copy(gripPivot ?? center.divideScalar(n))
     proxy.quaternion.identity()
     proxy.scale.set(1, 1, 1)
     proxy.updateMatrixWorld(true)
@@ -1391,6 +1429,10 @@ function Gizmo({
           if (!d) return
           proxy.updateMatrixWorld(true)
           const delta = proxy.matrixWorld.clone().multiply(d.start.clone().invert())
+          onTransformPreview?.(d.targets.map((t) => ({
+            id: t.id,
+            ...transformToDoc(localFromWorld(t, delta.clone().multiply(t.world))),
+          })))
           for (const t of d.targets) {
             const r = localFromWorld(t, delta.clone().multiply(t.world))
             const o = three.getObjectByName(t.id)
@@ -1402,12 +1444,13 @@ function Gizmo({
           invalidate()
         }}
         onMouseUp={() => {
+          onTransformPreview?.()
           const d = endDrag()
           if (!d) return
           proxy.updateMatrixWorld(true)
           const delta = proxy.matrixWorld.clone().multiply(d.start.clone().invert())
           const results = d.targets.map((t) => localFromWorld(t, delta.clone().multiply(t.world)))
-          if (!unchanged(d.targets, results)) onCommit(results, `${tool === 'move' ? '移动' : tool === 'rotate' ? '旋转' : '缩放'} ${results.length} 个物件`, null)
+          if (!unchanged(d.targets, results)) onCommit(results, `${tool === 'move' ? '移动' : tool === 'rotate' ? '旋转' : '缩放'} ${results.length} 个物件`, null, tool === 'move' ? 'grab' : tool === 'rotate' ? 'rotate' : 'scale')
         }}
       />
     </>

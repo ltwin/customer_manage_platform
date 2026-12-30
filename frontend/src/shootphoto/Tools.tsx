@@ -1,10 +1,12 @@
 import { photoMode } from '../creative-scene/fixtures/flash.ts'
 import { fStopThirds } from '../creative-scene/cameraOptics.ts'
-import { meterStudio } from '../shootbinding/version.ts'
+import { meterStudio, poseViewport } from '../shootbinding/version.ts'
+import { contactsOf } from '../shootbinding/native.ts'
+import { hasHand } from '../shootbinding/grip.ts'
 import { useStudio } from './session.ts'
 import { useAssets } from './audition.ts'
 import { Choice } from '../shootpose/Choice.tsx'
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { X } from 'lucide-react'
 import type { HandSide } from '../creative-scene/pose/semantic.ts'
 import { isoThirds, shutterLabel, shutterThirds } from '../creative-scene/world/exposure.ts'
@@ -12,6 +14,7 @@ import { cameraDefaults } from '../creative-scene/state/cameraDefaults.ts'
 import { Library } from '../shootpose/Library.tsx'
 import { fit, camera } from '../shootpose/frame.ts'
 import type { BodyRig } from '../shootpose/body.ts'
+import { gearSource } from '../shootpose/props.ts'
 import { Controls } from '../shootbinding/Controls.tsx'
 import type { Draft } from './scene.ts'
 import type { EditKey } from '../shootpose/history.ts'
@@ -145,8 +148,41 @@ export function CameraTools({
   )
 }
 export function PropsPanel(props: Omit<ComponentProps<typeof Controls>, 'models' | 'pickSide' | 'side'>) {
-  const [side, pickSide] = useState<HandSide>()
-  return <Controls {...props} side={side} pickSide={pickSide} />
+  const { current, scene, select } = useStudio()
+  const [side, pickSide] = useState<HandSide>(
+    () =>
+      props.take.gear.find((g) => g[gearSource] === current?.id)?.side ?? props.take.gear[0]?.side ?? 'right',
+  )
+  // A second hand can receive its own item after the empty side was
+  // selected. Keep the transform pivot on that item, not on the first one.
+  const { showing } = useAssets()
+  const active = props.take.gear.find((g) => g.side === side) ?? props.take.gear.find((g) => hasHand(g, side))
+  const target = active?.[gearSource]
+  useLayoutEffect(() => {
+    if (
+      poseViewport &&
+      !showing &&
+      target &&
+      target !== current?.id &&
+      scene.objects.some((o) => o.id === target)
+    )
+      select(target)
+  }, [showing, target, current?.id, select, scene])
+  return (
+    <Controls
+      {...props}
+      side={side}
+      pickSide={pickSide}
+      measurements={
+        poseViewport
+          ? (g) => {
+              const id = g[gearSource] ?? current?.id
+              return id ? contactsOf(scene, id) : undefined
+            }
+          : undefined
+      }
+    />
+  )
 }
 export function Poses({ close }: { close: () => void }) {
   const s = useStudio()

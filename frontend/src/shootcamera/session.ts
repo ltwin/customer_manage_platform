@@ -15,10 +15,10 @@ import { prepareAttached } from '../creative-scene/rig/attachmentRuntime.ts'
 import { evaluateChannelsAt } from '../creative-scene/timeline/evaluate.ts'
 import { atFrame } from '../creative-scene/rig/relations.ts'
 import { shownIn } from '../creative-scene/objects/shadowBudget.ts'
-import { worldOf } from '../creative-scene/state/world.ts'
+import { localMatrix, localUnder, worldOf } from '../creative-scene/state/world.ts'
 import { blankTake, camera, relativeLens, type Take } from '../shootpose/frame.ts'
 import { builtinModel } from '../creative-scene/models/catalog.ts'
-import { gear, itemKinds, propIDs } from '../shootpose/props.ts'
+import { gear, gearSource, itemKinds, propIDs } from '../shootpose/props.ts'
 import { type Socket } from '../creative-scene/rig/attachments.ts'
 import { female, male } from '../shootpose/body.ts'
 import { sameLens } from '../shootpose/history.ts'
@@ -38,23 +38,70 @@ export type EditState = {
   ev: number
   positions: Record<string, number[]>
 }
-export function gearAt(items: SceneObject[], frame: number, unit: number) {
+export function gearAt(
+  items: SceneObject[],
+  frame: number,
+  unit: number,
+  actorWorld?: Matrix4,
+  world?: (id: string | null) => Matrix4,
+  released?: ReadonlyMap<string, Take['gear'][number]>,
+) {
   const result: Take['gear'] = []
   // The GLB origin sits at its base. Rehearsal models use the grip as origin.
   for (const item of items) {
     const k = itemKinds.find((key) => propIDs[key] === item.model?.builtin)
     const link = atFrame(item.bone_links, frame)
-    const hand = link?.driver?.bone
-    if (!k || link?.mode !== 'follow' || (hand !== 'rightHand' && hand !== 'leftHand')) continue
+    const primary = link?.driver ?? link?.targets?.[0]
+    const hand = primary?.bone
+    if (!k || !link) continue
+    // Recover a free object's current placement only while the photographer
+    // is editing that exact prop. Never assign loose scenery to a performer.
+    const loose = link.mode === 'free' ? released?.get(item.id) : undefined
+    if (
+      !loose &&
+      ((link.mode !== 'follow' && link.mode !== 'fixed') ||
+        !primary ||
+        (hand !== 'rightHand' && hand !== 'leftHand'))
+    )
+      continue
     const pivot = builtinModel(propIDs[k])?.manifest.anchors.find((a) => a.id === 'grip')
     if (!pivot) continue
     const shift = (s: Socket) => ({ ...s, point: s.point.map((n, i) => n - pivot.position[i]) })
+    // The scene stores placement under the object's parent with the model origin
+    // at its base. The handheld editor works in the actor's local grip space.
+    const parent = world?.(item.parent_id) ?? new Matrix4()
+    const root = actorWorld ?? new Matrix4().makeScale(unit, unit, unit)
+    const placement = link.placement
+      ? localUnder(
+          root,
+          parent
+            .clone()
+            .multiply(localMatrix(link.placement))
+            .multiply(new Matrix4().makeTranslation(...new Vector3().fromArray(pivot.position).toArray())),
+        )
+      : undefined
+    if (link.placement && !placement) continue
     const [x, y] = item.transform.scale
+    const size = placement?.scale[1] ?? (y * parent.getMaxScaleOnAxis()) / unit
+    if (loose) {
+      if (placement)
+        result.push({ ...loose, [gearSource]: item.id, size, width: x / y, link: { ...link, placement } })
+      continue
+    }
+    const points = [...(link.driver ? [link.driver] : []), ...(link.targets ?? [])].map(shift)
     result.push({
-      ...gear(k, hand === 'leftHand' ? 'left' : 'right', !!link.targets?.length),
-      size: y / unit,
+      ...gear(k, hand === 'leftHand' ? 'left' : 'right', points.length > 1),
+      [gearSource]: item.id,
+      size,
       width: x / y,
-      link: { ...link, driver: shift(link.driver!), targets: link.targets?.map(shift) },
+      slide: -points[0].point[1] * size,
+      reverse: !!points[1] && points[1].point[1] > points[0].point[1],
+      link: {
+        ...link,
+        placement: placement ?? undefined,
+        driver: link.driver && shift(link.driver),
+        targets: link.targets?.map(shift),
+      },
     })
   }
   return result
@@ -83,7 +130,13 @@ export function setup(doc: SceneDocument, id: string, actorID?: string) {
   const items = state.objects.filter(
     (o) => shown(o.id) && actor && atFrame(o.bone_links, view.m.frame)?.actor_id === actor.id,
   )
-  take.gear = gearAt(items, view.m.frame, actorID && actor ? view.world(actor.id).getMaxScaleOnAxis() : 1)
+  take.gear = gearAt(
+    items,
+    view.m.frame,
+    actor ? view.world(actor.id).getMaxScaleOnAxis() : 1,
+    actor && view.world(actor.id),
+    view.world,
+  )
   const local = actor ? view.world(actor.id).invert() : new Matrix4()
   const scenery = state.objects.flatMap((o) => {
     if (!shown(o.id) || !o.primitive) return []

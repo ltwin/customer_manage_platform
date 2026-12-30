@@ -97,6 +97,48 @@ export function buttonActions(mods: { alt: boolean; shift: boolean; ctrl: boolea
   return { left: mods.alt ? drag : 'none', middle: drag }
 }
 
+// Match the editor's controls in units of viewport height and CSS pixels.
+// Camera-controls uses 2π per viewport and a 0.95 zoom step per eight pixels.
+export const navigationSpeed = { orbit: 1, dolly: 1, truck: 2, orthoTruck: 1 } as const
+export function dragOrbit(dx: number, dy: number, height: number) {
+  const degrees = (360 * navigationSpeed.orbit) / Math.max(1, height)
+  return { yaw: -dx * degrees, elevation: dy * degrees }
+}
+export function dragZoom(dy: number) {
+  return Math.pow(0.95, (dy * navigationSpeed.dolly) / 8)
+}
+
+export function pointerAction(e: {
+  button: number
+  altKey: boolean
+  shiftKey: boolean
+  ctrlKey: boolean
+}): ButtonAction {
+  const actions = buttonActions({ alt: e.altKey, shift: e.shiftKey, ctrl: e.ctrlKey })
+  return e.button === 1 ? actions.middle : e.button === 0 ? actions.left : 'none'
+}
+
+/** A gesture belongs to the device chosen on the first viewport it crosses. */
+export function wheelInput(
+  e: WheelEvent,
+  recent: WheelSample[],
+  preference: DevicePreference,
+  previous?: Device | null,
+) {
+  const sample: WheelSample = {
+    deltaX: e.deltaX,
+    deltaY: e.deltaY,
+    deltaMode: e.deltaMode,
+    ctrlKey: e.ctrlKey,
+    shiftKey: e.shiftKey,
+    altKey: e.altKey,
+    metaKey: e.metaKey,
+    t: e.timeStamp,
+  }
+  const samples = [...recent.filter((s) => sample.t - s.t < 400), sample].slice(-12)
+  const guess = classifyWheel(samples) ?? previous ?? null
+  return { samples, guess, action: wheelAction(sample, resolveDevice(preference, guess)) }
+}
 const preferenceKey = 'creative-scene:navigation-device'
 
 export function readPreference(storage: Pick<Storage, 'getItem'> | undefined): DevicePreference {

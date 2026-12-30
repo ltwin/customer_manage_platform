@@ -1,5 +1,8 @@
 import { kitFor, studioLamp } from './fixtures/catalog.ts'
-import { workingFrame, projectFrame, restoreWarning, affects, type FramePatch } from './state/workingFrame.ts'
+import { contactPivot, moveLinked, handSockets, rigidParent } from './rig/contactTransform.ts'
+import { worldOf } from './state/world.ts'
+import { atFrame } from './rig/relations.ts'
+import { workingFrame, framePatch, projectFrame, projectedChannels, frameConflict, restoreWarning, affects, type FramePatch } from './state/workingFrame.ts'
 import { dragModel, assetMaterials } from './library/instances.ts'
 import { WorkspaceModes } from './WorkspaceModes.tsx'
 import { useDocumentExtension } from '../creative-canvas/editor/documentExtension.ts'
@@ -23,7 +26,7 @@ import { runManualExport, type ExportPlan, type Progress } from './host/exportSh
 import { cameraFraming } from './host/framing.ts'
 import { loadModels } from './host/loadModels.ts'
 import type { EditScope } from './rig/editScope.ts'
-import { bindingProblem, bindings, posePreview, type RelationRequest } from './rig/attachmentRuntime.ts'
+import { bindingProblem, bindings, applyBindings, rawStage, posePreview, type RelationRequest } from './rig/attachmentRuntime.ts'
 import { relationsAt } from './rig/relations.ts'
 import { openShooter, type Shooter } from './host/render.ts'
 import { ExportDialog, type ExportCompleted, type UnkeyedChoice } from './panels/ExportDialog.tsx'
@@ -113,7 +116,7 @@ import { consumedDraftEntries, draftPaths, draftSaveOutcome, waitForDraftOutcome
 import { UndoStack, type CoupledDraftEvent } from './state/undo.ts'
 import type { LocalTransform, Mode } from './transform/modal.ts'
 import { assemblyTarget, materialTarget, saveTarget, whenAssemblyShown, whenShown, type AssemblyTarget, type DocumentConflict, type LibraryAsset, type MaterialTarget, type SaveRequest, type SaveTarget } from './saveModel.ts'
-import { readView, viewKey, ViewSaver } from './viewState.ts'
+import { readView, viewKey, ViewSaver, type WorkspaceView, type CameraView } from './viewState.ts'
 import { probeRender } from './render/probe.ts'
 import { effectiveEngine, engineOf } from './render/engines.ts'
 import { viewportRenderCapability } from './render/capability.ts'
@@ -123,7 +126,7 @@ import { unpackAssembly } from './assembly/plan.ts'
 import type { Placed } from './placement/snap.ts'
 import { lockedIn, selectShadowCasters, shownIn } from './objects/shadowBudget.ts'
 import { newCameraExposure } from './world/exposure.ts'
-import { evaluateAt, evaluateObject, withUnkeyed, withUnkeyedScene } from './timeline/evaluate.ts'
+import { evaluateAt, evaluateChannelsAt, evaluateObject, withUnkeyed, withUnkeyedScene } from './timeline/evaluate.ts'
 import { SCENE_TARGET, baseValue, sceneBaseValue } from './timeline/channels.ts'
 import { addShot, canReliablyConvertLightIntensity, clearChannel, deleteKeysAt, insertKeys, insertKeyTargets, keyStateOf, keyTabScope, moveShot, objectKeyStatusAt, removeShot, resolveDeleteKeyTargets, resolveKeyTargets, routeEdit, sceneKeyStateOf, shotTitle, withDraftValue, withoutDraftPaths } from './timeline/keys.ts'
 import { PlaybackButton, TimelinePanel } from './timeline/TimelinePanel.tsx'
@@ -135,7 +138,7 @@ import { activeBone, clickBone, invertBones, keyPaths, poseCapabilities, prunePo
 import { copyBones, mirrorName, pasteBones, pasteMirrored, poseClipboard } from './pose/clipboard.ts'
 import { clearHipsOffset, clearRotations } from './pose/clear.ts'
 import { ModelPicker, type PickedModel } from './panels/LibraryPicker.tsx'
-import { restPosition, restRotation, type PosePatch } from './pose/stored.ts'
+import { mergePose, restPosition, restRotation, type PosePatch } from './pose/stored.ts'
 import { boneRotationMergeKey, hipsPositionMergeKey } from './pose/euler.ts'
 import { bonesOf } from './pose/pick.ts'
 import { PosePanel, type PoseEditContext, type PoseFieldsProps } from './pose/PosePanel.tsx'
@@ -241,6 +244,7 @@ function dragAssembly(asset: LibraryAsset): DragAssembly | null {
 }
 
 export type PhotographyProps = {
+  viewport?: WorkspaceView
   doc: import('./api.ts').SceneDocument
   marker?: string
   frame: number
@@ -372,6 +376,10 @@ export default function SceneEditor({
   const shared = !!extension?.shareWorkingFrame
   const projected = useStore(work.store)
   const activeWork = shared ? projected.active : undefined
+  const [workspace] = useState<WorkspaceView>(() => ({ selection: emptySelection, tool: 'box', device: 'auto' }))
+  const [, refreshContact] = useState(0)
+  const [gripPreview, showGripPreview] = useState<EvaluatedScene>()
+  const [resumeView, resume] = useState<CameraView>()
   const [studio, publishStudio] = useState<import('./context.ts').StudioContext>()
   const [shooting, setShooting] = useState(!!Photography && !!initialMarkerID)
   const [renderable, setRenderable] = useState<boolean | null>(null)
@@ -1008,9 +1016,9 @@ export default function SceneEditor({
     // Before the first read there are no objects yet, only a remembered selection.
     if (!s.view || u.preview?.compare) return
     const sel = ui.getState().selection
-    const next = prune(sel, objects)
+    const next = prune(sel, extension?.shareViewport ? shownObjects : objects)
     if (next !== sel) ui.setState({ selection: next })
-  }, [objects, ui, s.view, u.preview?.compare])
+  }, [objects, ui, s.view, u.preview?.compare, extension?.shareViewport, shownObjects])
   // Selecting what the assistant works on says so; it does not stop anything.
   const lastSelected = useRef(selected)
   useEffect(() => {
@@ -1160,12 +1168,62 @@ export default function SceneEditor({
     if (!pm || !o || !p) return null
     return { pm, o, shown: shownObjects.find((x) => x.id === pm.objectID) ?? o, target: { prepared: p.prepared, fingerprint: p.skeleton.fingerprint } }
   }
-  /** One edit of the posed object's bones: true when ops were sent or timeline unkeyed/baseline state recorded the change. */
-  const applyPoseEdit = (objectID: string, pose: PosePatch, text: string, options?: { merge?: string; targetFrame?: number; poseLibrary?: boolean }): boolean => {
+  // A manual move on a shot handed off from the photographer is still one
+  // edit of that shot. Do not split the pose between unkeyed timeline entries
+  // and the photographer's frame patch. Explicit auto-key and the ordinary
+  // timeline outside this handoff keep their existing behavior.
+  function continuingShot(state: ReturnType<typeof ui.getState>) {
+    return (
+      shared &&
+      extension?.shareViewport &&
+      !state.preview &&
+      !state.playing &&
+      !state.autoKey &&
+      !state.mutedChannels.size &&
+      !Object.keys(state.unkeyed).length &&
+      workspace.shotFrame === state.frame &&
+      (!activeWork || activeWork.frame === state.frame) &&
+      !!stored?.timeline.markers.some((m) => m.frame === state.frame)
+    )
+  }
+  /** One edit of the posed object's bones, including a shared per-shot working frame. */
+  const applyPoseEdit = (
+    objectID: string,
+    pose: PosePatch,
+    text: string,
+    options?: { merge?: string; targetFrame?: number; poseLibrary?: boolean },
+  ): boolean => {
     const before = ui.getState()
+    if (stored && !readOnly && continuingShot(before) && (options?.targetFrame ?? before.frame) === before.frame) {
+      const conflict = frameConflict(stored, activeWork)
+      if (conflict) {
+        notify(conflict, 'warning')
+        return false
+      }
+      const base = evaluateChannelsAt(stored, before.frame)
+      const current = activeWork ? projectedChannels(base, activeWork) : base
+      const actor = current.objects.find((o) => o.id === objectID)
+      if (!actor || lockedOf(objectID)) return false
+      const next = {
+        ...current,
+        objects: current.objects.map((o) => (o === actor ? { ...o, pose: mergePose(o.pose, pose) } : o)),
+      }
+      const patch = framePatch(before.frame, base, next)
+      if (sameValue(activeWork, patch)) return false
+      undo.clearRedo()
+      clearDraftRedo()
+      work.record(patch, undo.allocateOrder(), options?.merge ?? Symbol(text))
+      notify('已调整本镜 · 可在摄影师模式更新或另存')
+      return true
+    }
     const sent = edit([{ op: 'update_objects', updates: [{ object_id: objectID, pose }] }], text, options)
     const after = ui.getState()
-    return !!sent || after.unkeyed !== before.unkeyed || after.baseline !== before.baseline || after.stashedDrafts !== before.stashedDrafts
+    return (
+      !!sent ||
+      after.unkeyed !== before.unkeyed ||
+      after.baseline !== before.baseline ||
+      after.stashedDrafts !== before.stashedDrafts
+    )
   }
   const livePoseTarget = (id: string): PoseTarget => {
     const state = ui.getState()
@@ -3772,7 +3830,15 @@ export default function SceneEditor({
 
   const request = relationRequest?.id === shownActive?.id ? relationRequest : undefined
   const relationPanel = BindingPanel && stored && shownActive && relations && (
-    <BindingPanel scope={scope} key={`${shownActive.id}:${request?.seq ?? 0}`} source={stored} objects={shownObjects}
+    <BindingPanel
+      grip={extension?.shareViewport ? {
+        value: workspace.contact,
+        change: (value) => {
+          workspace.contact = value
+          refreshContact((n) => n + 1)
+        },
+      } : undefined}
+      scope={scope} key={`${shownActive.id}:${request?.seq ?? 0}`} source={stored} objects={shownObjects}
       object={shownActive} frame={u.frame} models={models} relations={relations} request={request?.frame === u.frame ? request.request : undefined}
       poseBone={u.propertiesTab === 'pose' ? poseSelected.at(-1) : undefined}
       disabled={readOnly || !!u.modal || playing} pending={pendingRelation}
@@ -3786,6 +3852,53 @@ export default function SceneEditor({
     ? '全局'
     : shownActive ? (shownActive.name || '未命名') : '未选中'
 
+  const gripPivot =
+    extension?.shareViewport && selected.length === 1
+      ? contactPivot(shownObjects, selected[0], u.frame, workspace.contact)
+      : undefined
+  function placement(results: LocalTransform[], preview = false) {
+    if (!extension?.shareViewport || !stored || !shown || !bindings?.rigOf || u.preview || u.playing) return false
+    const ids = new Set(results.map((t) => t.id))
+    const links = shownObjects.filter((o) => ids.has(o.id) && handSockets(atFrame(o.bone_links, u.frame)).length)
+    const sharedTarget = activeWork?.frame === u.frame && results.some((t) => affects(activeWork, t.id))
+    if (!links.length && (preview || (!sharedTarget && !continuingShot(u)))) return false
+    if (activeWork && activeWork.frame !== u.frame) return false
+    if (Object.keys(u.unkeyed).length) {
+      if (!preview) notify('请先记录本帧待确认的修改。')
+      return true
+    }
+    const conflict = frameConflict(stored, activeWork)
+    if (conflict) {
+      if (!preview) notify(conflict, 'warning')
+      return true
+    }
+    try {
+      const input = rawStage(shown)?.scene ?? shown
+      const change = moveLinked(input, shown, u.frame, results, bindings.rigOf, workspace.contact)
+      const next = { ...input, objects: input.objects.map((o) => change.objects.get(o.id) ?? o) }
+      if (preview) {
+        showGripPreview(applyBindings(next, u.frame))
+        return true
+      }
+      if (!stored.timeline.markers.length && !activeWork) {
+        const updates = [...change.objects.values()].map((o) => ({
+          object_id: o.id,
+          ...(ids.has(o.id) ? { transform: o.transform, bone_links: o.bone_links } : {}),
+          ...(o.pose ? { pose: o.pose } : {}),
+        }))
+        edit([{ op: 'update_objects', updates }], '调整持握')
+      } else {
+        const base = evaluateChannelsAt(stored, u.frame)
+        undo.clearRedo()
+        clearDraftRedo()
+        work.record(framePatch(u.frame, base, next), undo.allocateOrder(), Symbol('跨视口手调'))
+        notify(change.warning ?? '已调整本镜 · 可在摄影师模式更新或另存')
+      }
+    } catch (e) {
+      if (!preview) notify((e as Error).message, 'warning')
+    }
+    return true
+  }
   const photoBlocked = readOnly || !!u.modal || committingDrafts || s.status !== 'saved' || !!s.conflicts.length ||
     !!Object.keys(u.unkeyed).length || !!u.mutedChannels.size
   return (
@@ -3811,6 +3924,25 @@ export default function SceneEditor({
           <WorkspaceModes photo={false} blocked={photoBlocked} change={() => {
             stopPlayback()
             if (activeWork && activeWork.frame !== u.frame) goToFrame(activeWork.frame)
+            if (extension?.shareViewport) {
+              const sight = handle.current?.captureViewLock()
+              workspace.device = u.device
+              workspace.guessed = u.guessed
+              workspace.tool = u.tool
+              workspace.selection = u.selection
+              if (u.poseMode) {
+                workspace.actor = u.poseMode.objectID
+                workspace.bone = poseSelected.at(-1)
+              } else if (workspace.actor === u.selection.active) workspace.bone = undefined
+              if (sight && !sight.cameraView && shownObjects.some((o) => o.primitive?.builtin !== 'ground@1')) {
+                workspace.camera = {
+                  position: [...sight.position],
+                  target: [...sight.target],
+                  ortho: sight.ortho,
+                  zoom: sight.zoom / sight.viewHeight,
+                }
+              }
+            }
             setShooting(true)
           }} />
         )}
@@ -4252,7 +4384,12 @@ export default function SceneEditor({
                   capture={capture}
                   inspecting={inspection !== null}
                   hdris={s.base?.hdris}
-                  scene={inspectedView ?? shown}
+                  scene={inspectedView ?? gripPreview ?? shown}
+                  gripPivot={gripPivot}
+                  onTransformPreview={gripPivot ? (results) => {
+                    if (results) placement(results, true)
+                    else showGripPreview(undefined)
+                  } : undefined}
                   sourceScene={stored}
                   relations={relationLines ? relations : undefined}
                   models={models}
@@ -4264,6 +4401,8 @@ export default function SceneEditor({
                   ui={ui}
                   mac={mac}
                   handle={handle}
+                  sharedNavigation={extension?.shareViewport}
+                  resume={resumeView}
                   camera={view.saved?.camera ?? null}
                   onCamera={(camera) => view.saver.camera(camera)}
                   onPick={(id, shift) => {
@@ -4274,7 +4413,18 @@ export default function SceneEditor({
                   onBox={(ids, mode) => {
                     if (!ui.getState().preview?.compare) ui.setState({ selection: boxSelect(ui.getState().selection, ids, mode) })
                   }}
-                  onCommit={(results: LocalTransform[], text, held) => {
+                  onCommit={(results: LocalTransform[], text, held, mode) => {
+                    showGripPreview(undefined)
+                    if (
+                      extension?.shareViewport &&
+                      mode === 'rotate' &&
+                      results.some((r) => {
+                        const o = shownObjects.find((o) => o.id === r.id)
+                        return o && !rigidParent(worldOf(shownObjects)(o.parent_id))
+                      })
+                    )
+                      return notify('父级含非等比缩放，旋转会产生剪切。请先统一父级缩放。', 'warning')
+                    if (!held && placement(results)) return
                     edit([transformOp(results)], text)
                     if (held) session.release(held)
                   }}
@@ -4784,8 +4934,35 @@ export default function SceneEditor({
         frame={u.frame}
         marker={u.activeMarkerID ?? initialMarkerID}
         selected={shownActive?.id}
+        viewport={extension?.shareViewport ? workspace : undefined}
         blocked={photoBlocked}
-        close={() => setShooting(false)}
+        close={() => {
+          if (extension?.shareViewport) {
+            workspace.shotFrame = u.frame
+            const selection = prune(workspace.selection, shownObjects)
+            const obj = shownObjects.find((o) => o.id === selection.active)
+            const bone = workspace.bone
+            const pm =
+              obj && obj.id === workspace.actor && bone && !lockedOf(obj.id) && modelOf(obj)?.manifest?.skeleton
+                ? poseEntry(obj, modelOf(obj))
+                : null
+            ui.setState({
+              selection,
+              tool: workspace.tool,
+              faceEdit: null,
+              popup: null,
+              poseMode: pm && bone ? { ...pm.poseMode, selected: [bone] } : null,
+              propertiesTab: pm ? 'pose' : obj ? 'object' : u.sceneTab,
+              cameraView: null,
+              viewBack: null,
+              ortho: workspace.camera?.ortho ?? false,
+              guessed: workspace.guessed ?? null,
+            })
+            if (workspace.camera) resume({ ...workspace.camera })
+            if (selection.active !== workspace.selection.active) notify('先前选择的物件已移除')
+          }
+          setShooting(false)
+        }}
         leaveScene={canvasID && !returnLabel?.includes('策划') ? close : undefined}
         visit={goToShot}
         undo={!photoBlocked && canUndo ? performUndo : undefined}

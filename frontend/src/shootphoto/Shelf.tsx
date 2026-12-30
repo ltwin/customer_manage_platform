@@ -1,4 +1,7 @@
-import { fixtureStudio } from '../shootbinding/version.ts'
+import { Choice } from '../shootpose/Choice.tsx'
+import { partNames } from '../shootpose/adjust.ts'
+import { poseParts } from '../creative-scene/pose/semantic.ts'
+import { fixtureStudio, poseViewport } from '../shootbinding/version.ts'
 import { sheet, observeStrip } from './stripFrames.ts'
 import { FixtureRack } from './FixtureRack.tsx'
 import { SiteRack } from './SiteRack.tsx'
@@ -176,12 +179,12 @@ function Actions({ library }: { library: boolean }) {
   const { focus, ready } = useStudio()
   const a = useAssets()
   const { both, gear } = a.options
-  const onlyPose = a.trial?.guide === false
+  const onlyPose = a.trial?.guide === false || (!!a.options.part && a.options.part !== 'all')
   const [q, query] = useState('')
   const builtins = filterBuiltinPoses(q).sort((a, b) => Number(hasGuide(b.id)) - Number(hasGuide(a.id)))
   return (
     <>
-      <div className="ph-small-options">
+      <div className={poseViewport ? 'ph-small-options pv-local-pose' : 'ph-small-options'}>
         {library ? (
           <b className="ph-recent">最近试用</b>
         ) : (
@@ -195,6 +198,14 @@ function Actions({ library }: { library: boolean }) {
               onChange={(e) => query(e.target.value)}
             />
           </label>
+        )}
+        {poseViewport && (
+          <Choice
+            name="套用范围"
+            value={a.options.part ?? 'all'}
+            change={(part) => a.change({ both, gear, part })}
+            options={poseParts.map((value) => ({ value, label: partNames[value] }))}
+          />
         )}
         <label>
           <input
@@ -444,6 +455,8 @@ function ShotProof({ doc, marker }: { doc: SceneDocument; marker: Marker }) {
   useEffect(() => {
     const canvas = ref.current!
     delete canvas.dataset.ready
+    delete canvas.dataset.composition
+    canvas.removeAttribute('title')
     let detach: (() => void) | undefined
     const observer = new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting) detach ??= sheet(doc).attach(marker, canvas)
@@ -461,7 +474,8 @@ function ShotProof({ doc, marker }: { doc: SceneDocument; marker: Marker }) {
   return (
     <div className="v8-frame ph-proof">
       <canvas ref={ref} aria-label={marker.name + ' · 布光缩略图'} />
-      <small>待取景</small>
+      <small>{poseViewport ? '准备构图…' : '待取景'}</small>
+      {poseViewport && <small className="pv-composition">白模</small>}
       <small>点按回看</small>
     </div>
   )

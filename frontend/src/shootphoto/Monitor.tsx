@@ -1,3 +1,4 @@
+import { poseViewport } from '../shootbinding/version.ts'
 import { ExposureScope, type Inspection } from './ExposureScope.tsx'
 import { useMemo } from 'react'
 import { isFlash, withinSync } from '../creative-scene/fixtures/flash.ts'
@@ -193,7 +194,11 @@ export function Monitor({
           <Grid3X3 />
         </button>
         {swap && (
-          <button title="交换视口" aria-label="交换视口" onClick={swap}>
+          <button
+            title={poseViewport ? '交换视口 (Shift T)' : '交换视口'}
+            aria-label="交换视口"
+            onClick={swap}
+          >
             <ArrowLeftRight />
           </button>
         )}

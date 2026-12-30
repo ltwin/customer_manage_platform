@@ -1,7 +1,11 @@
+import { limbFor } from './bodyMotion.ts'
+import { jointFor, type Pins } from './limbArc.ts'
+import { click, prune, emptySelection, type Selection } from '../creative-scene/input/selection.ts'
+import { gearSource, itemKinds, propIDs } from '../shootpose/props.ts'
 import { useMeter } from './useMeter.ts'
 import { groupAt, isGroup } from './sites.ts'
-import { sharedStudio } from '../shootbinding/version.ts'
-import { performer } from './actor.ts'
+import { poseViewport, sharedStudio } from '../shootbinding/version.ts'
+import { authored, performer } from './actor.ts'
 import { registerRig } from '../shootbinding/native.ts'
 import { atFrame } from '../creative-scene/rig/relations.ts'
 import { ContactSheet } from './ContactSheet.ts'
@@ -10,12 +14,14 @@ import { applyBindings } from '../creative-scene/rig/attachmentRuntime.ts'
 import { worldOf } from '../creative-scene/state/world.ts'
 import { shownIn, lockedIn } from '../creative-scene/objects/shadowBudget.ts'
 import type { EvaluatedScene, SceneObject } from '../creative-scene/api.ts'
+import type { Take } from '../shootpose/frame.ts'
 import { female, loadBody, male, type BodyRig } from '../shootpose/body.ts'
-import type { Handle } from '../shootpose/adjust.ts'
+import { handles, type Handle } from '../shootpose/adjust.ts'
 import { actorType } from './scene.ts'
 import { withObject, type EditScene } from './spatial.ts'
 import { isItem, type Section, type Station } from './session.ts'
 
+const managed = (o: SceneObject) => itemKinds.some((k) => propIDs[k] === o.model?.builtin)
 export function useStation({
   b,
   edit,
@@ -30,10 +36,21 @@ export function useStation({
   showLights,
   showPeople,
   showPoses,
+  preview,
+  confirm,
 }: EditScene &
   Pick<
     Station,
-    'memory' | 'solo' | 'isolate' | 'lockSize' | 'message' | 'showLights' | 'showPeople' | 'showPoses'
+    | 'preview'
+    | 'confirm'
+    | 'memory'
+    | 'solo'
+    | 'isolate'
+    | 'lockSize'
+    | 'message'
+    | 'showLights'
+    | 'showPeople'
+    | 'showPoses'
   > & {
     snapshot?: EvaluatedScene
     quick: boolean
@@ -46,25 +63,61 @@ export function useStation({
     locked = lockedIn(scene.objects)
   const lamps = scene.objects.filter((o) => o.light && shown(o.id))
   const firstLight = lamps.find((o) => o.light?.type === 'area' && o.light.intensity !== 0) ?? lamps[0]
+  const [pickingGrip, pickGrip] = useState<string>()
+  const [contact, setContact] = useState(memory.viewport?.contact)
+  useEffect(() => {
+    if (memory.viewport) memory.viewport.contact = contact
+  }, [contact, memory])
+  const [multi, selectMany] = useState<Selection>(
+    () => memory.selection ?? memory.viewport?.selection ?? emptySelection,
+  )
   const [picked, pick] = useState(() => memory.picked ?? '')
-  const [character, focusOn] = useState(b.actor.id)
+  const [character, focusOn] = useState(memory.character ?? b.actor.id)
+  const initialObject = scene.objects.find((o) => o.id === memory.picked)
+  const initialTab: Section | undefined =
+    !memory.viewport || !initialObject
+      ? undefined
+      : actorType(initialObject)
+        ? 'pose'
+        : initialObject.light
+          ? 'light'
+          : initialObject.camera
+            ? 'camera'
+            : managed(initialObject) &&
+                atFrame(initialObject.bone_links, b.shot.frame)?.actor_id === b.actor.id
+              ? 'gear'
+              : 'prop'
   const [tab, setTab] = useState<Section>(() =>
     memory.tab && (memory.tab !== 'prop' || !!memory.picked)
       ? memory.tab
-      : quick || b.ready.length > 1 || !firstLight
-        ? 'pose'
-        : 'light',
+      : (initialTab ??
+        (quick || b.ready.length > 1 || !firstLight || (poseViewport && b.hasMarker && b.ready.length === 1)
+          ? 'pose'
+          : 'light')),
   )
   useEffect(() => {
     memory.tab = tab
     memory.picked = picked
   }, [memory, tab, picked])
-  const [handle, setHandle] = useState<Handle>('leftHand')
+  const [part, setPart] = useState(() => memory.part ?? memory.viewport?.bone ?? '')
+  const [allPins, updatePins] = useState<Record<string, Pins>>(memory.pins ?? {})
+  const [handle, setHandle] = useState<Handle>(
+    () =>
+      memory.handle ??
+      jointFor(memory.viewport?.bone ?? '') ??
+      (Object.keys(handles) as Handle[]).find((k) => memory.viewport?.bone === k) ??
+      'leftHand',
+  )
+  useEffect(() => {
+    if (poseViewport) Object.assign(memory, { handle, character, part, pins: allPins })
+  }, [memory, handle, character, part, allPins])
   const [bones, show] = useState(true)
   const [follow, track] = useState(false)
   const people = scene.objects.filter((o) => actorType(o) && shown(o.id))
   const focus =
     people.find((o) => o.id === character) ?? people.find((o) => o.id === b.actor.id) ?? people[0] ?? b.actor
+  const pinKey = b.shot.frame + '/' + focus.id
+  const pins = allPins[pinKey] ?? {}
   const subject = focus.model?.builtin === male ? male : female
   const [partner, assignPartner] = useState<BodyRig>()
   const rig = b.rigs.get(subject) ?? (partner?.id === subject ? partner : undefined)
@@ -86,24 +139,77 @@ export function useStation({
       live = false
     }
   }, [subject, rig, message])
+  const { take: raw, update } = useMemo(
+    () => performer(b, edit, snapshot ?? b.base.state, focus),
+    [focus, b, edit, snapshot],
+  )
+  const take = useMemo(
+    () => (poseViewport && focus.pose && focus.pose !== raw.pose ? { ...raw, pose: focus.pose } : raw),
+    [raw, focus],
+  )
   const obj = scene.objects.find((o) => o.id === picked && (shown(o.id) || isGroup(o)))
   const cam = scene.objects.find((o) => o.id === b.shot.camera_object_id)
-  const current =
-    tab === 'camera'
-      ? cam
-      : tab === 'light'
-        ? (lamps.find((o) => o === obj) ?? firstLight)
-        : tab === 'prop'
-          ? obj
-          : people.length
-            ? focus
-            : undefined
+  function selectedObject() {
+    if (tab === 'camera') return cam
+    if (tab === 'light') return lamps.find((o) => o === obj) ?? firstLight
+    if (tab === 'prop') return obj
+    if (tab === 'gear' && poseViewport) {
+      // Release changes the link, not the selection. G/R after release
+      // should move the loose prop, never the person who held it.
+      const owns = (o: SceneObject) =>
+        managed(o) &&
+        shown(o.id) &&
+        (atFrame(o.bone_links, b.shot.frame)?.actor_id === focus.id ||
+          take.gear.some((g) => g[gearSource] === o.id && g.link?.mode === 'free'))
+      return obj && owns(obj) ? obj : scene.objects.find(owns)
+    }
+    return people.length ? focus : undefined
+  }
+  const current = selectedObject()
+  const selection = useMemo(
+    () =>
+      !current
+        ? emptySelection
+        : multi.active === current.id
+          ? prune(multi, scene.objects)
+          : { active: current.id, selected: [current.id] },
+    [current, multi, scene.objects],
+  )
+  useEffect(() => {
+    memory.selection = selection
+    const vp = memory.viewport
+    if (!vp) return
+    vp.selection = selection
+    if (tab === 'pose' && current) {
+      vp.actor = current.id
+      vp.bone = part || undefined
+    }
+  }, [current, tab, handle, memory, selection, part])
   function open(next: Section) {
+    pickGrip(undefined)
+    if (poseViewport && next === 'gear' && tab !== 'gear') {
+      const first = scene.objects.find(
+        (o) => shown(o.id) && managed(o) && atFrame(o.bone_links, b.shot.frame)?.actor_id === focus.id,
+      )
+      if (first) pick(first.id)
+    }
     setTab(next)
     if (next !== 'light') isolate('')
     if (next === 'pose') show(true)
   }
-  function select(id: string) {
+  function chooseSelection(next: Selection) {
+    selectMany(next)
+    if (next.active) activate(next.active)
+    else {
+      pick('')
+      open('prop')
+    }
+  }
+  function select(id: string, add = false) {
+    if (!poseViewport) return activate(id)
+    chooseSelection(click(selection, id, add))
+  }
+  function activate(id: string) {
     const o = scene.objects.find((o) => o.id === id)
     if (!o) return
     if (o.light) {
@@ -119,15 +225,21 @@ export function useStation({
     } else if (o.bone_links?.length) {
       const link = atFrame(o.bone_links, b.shot.frame)
       const holder = people.find((x) => x.id === link?.actor_id)
-      if (holder && link?.mode === 'follow' && !locked(holder.id)) {
+      if (
+        holder &&
+        (!poseViewport || managed(o)) &&
+        (link?.mode === 'follow' || (poseViewport && link?.mode === 'fixed')) &&
+        !locked(holder.id)
+      ) {
         focusOn(holder.id)
         open('gear')
+        if (poseViewport) pick(id)
       } else {
         pick(id)
         open('prop')
       }
     } else if (isItem(o) || actorType(o) || isGroup(o)) {
-      pick(sharedStudio && !quick ? (groupAt(scene.objects, id)?.id ?? id) : id)
+      pick(sharedStudio && !quick && !poseViewport ? (groupAt(scene.objects, id)?.id ?? id) : id)
       open('prop')
     }
   }
@@ -141,10 +253,7 @@ export function useStation({
     lamps.some((o) => o.id === solo) ? solo : '',
   )
   const ready = !!people.length && !!rig && !locked(focus.id)
-  const { take, update } = useMemo(
-    () => performer(b, edit, snapshot ?? b.base.state, focus),
-    [focus, b, edit, snapshot],
-  )
+  const poseDraft = (next: Take) => update(poseViewport ? authored(raw, take, next) : next, rig ?? b.rig)
   function remove(o: SceneObject) {
     const to = withObject(edit, { ...o, visible: false })
     if (!b.base.state.objects.some((base) => base.id === o.id)) {
@@ -170,6 +279,24 @@ export function useStation({
     set,
     tab,
     current,
+    pins,
+    pin: (key, on) => updatePins({ ...allPins, [pinKey]: { ...pins, [key]: on } }),
+    part,
+    setPart: (key) => {
+      setPart(key)
+      const end = limbFor(key)
+      if (end) setHandle(end)
+      if (key === 'hips') setHandle('hips')
+    },
+    selection,
+    chooseSelection,
+    poseDraft,
+    preview,
+    confirm,
+    contact,
+    setContact,
+    pickingGrip,
+    pickGrip,
     select,
     open,
     memory,
@@ -201,10 +328,13 @@ export function useStation({
       rig: rig ?? b.rig,
       take,
       handle,
-      setHandle,
+      setHandle: (h) => {
+        setHandle(h)
+        setPart(h)
+      },
       editJoints: ready && tab === 'pose' && bones,
       change: (t, k) => {
-        if (ready && rig) set(update(t, rig), k)
+        if (ready && rig) set(poseDraft(t), k)
       },
     },
   }

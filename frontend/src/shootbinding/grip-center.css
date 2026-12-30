@@ -1,0 +1,43 @@
+.gp-center {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 0;
+}
+.gp-center header,
+.gp-center > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.gp-center header {
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+}
+.gp-center button {
+  padding: 4px 6px;
+  font-weight: 400;
+  font-size: 11px;
+  white-space: nowrap;
+  border: 1px solid #ffffff18;
+  color: inherit;
+  background: #ffffff09;
+  border-radius: 5px;
+}
+.gp-center > div button {
+  flex: 1;
+}
+.gp-center small {
+  font-size: 11px;
+  color: #b1b4bd;
+  line-height: 1.5;
+}
+.gp-center button[aria-pressed='true'] {
+  color: #ffc477;
+  background: #ffb65421;
+  border-color: #ffb65433;
+}
+.gp-center button:hover {
+  border-color: #ffffff59;
+}

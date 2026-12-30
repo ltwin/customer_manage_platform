@@ -12,6 +12,19 @@ type Vec3 = [number, number, number]
 /** In view space (Z up), as the editor's camera holds it. */
 export type CameraView = { position: Vec3; target: Vec3; ortho: boolean; zoom: number }
 
+/** Handoff between two live workspaces. Ortho zoom is normalized by height. */
+export type WorkspaceView = {
+  /** The frame explicitly handed to the general editor for continued work. */
+  shotFrame?: number
+  contact?: import('./rig/contactTransform.ts').ContactSettings
+  camera?: CameraView
+  selection: Selection
+  tool: Tool
+  bone?: string
+  actor?: string
+  device: import('./input/navigation.ts').DevicePreference
+  guessed?: import('./input/navigation.ts').Device | null
+}
 export type SavedView = {
   camera: CameraView | null
   selection: Selection

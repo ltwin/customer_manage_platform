@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>V38 · 右肘的弯向与持剑轮廓</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #151619;
+        color: #eeeef1;
+        font:
+          15px/1.65 system-ui,
+          'PingFang SC',
+          sans-serif;
+      }
+      main {
+        min-height: 100svh;
+        max-width: 1120px;
+        margin: auto;
+        padding: 42px clamp(22px, 5vw, 76px);
+        display: grid;
+        grid-template-columns: minmax(340px, 1.42fr) minmax(300px, 1fr);
+        align-items: center;
+        gap: clamp(35px, 6vw, 88px);
+      }
+      figure {
+        margin: 0;
+      }
+      .photo {
+        position: relative;
+        aspect-ratio: 484/604;
+        max-height: calc(100svh - 135px);
+        margin-inline: auto;
+        background: #252529;
+        overflow: hidden;
+        --at: 38%;
+        border-radius: 7px;
+        box-shadow: 0 8px 32px #0004;
+        isolation: isolate;
+      }
+      .photo img,
+      .photo input,
+      .split {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        display: block;
+      }
+      .photo img {
+        object-fit: contain;
+      }
+      .before {
+        clip-path: inset(0 calc(100% - var(--at)) 0 0);
+      }
+      .split {
+        width: 1.5px;
+        left: var(--at);
+        background: #ffcc86cf;
+        pointer-events: none;
+      }
+      .split span {
+        display: grid;
+        place-content: center;
+        position: absolute;
+        top: 64%;
+        transform: translate(-50%, -50%);
+        height: 32px;
+        width: 32px;
+        border-radius: 100%;
+        background: #ffd49a;
+        color: #1c1a18;
+        font-size: 16px;
+        box-shadow: 0 2px 10px #0007;
+      }
+      .photo input {
+        cursor: ew-resize;
+        opacity: 0;
+        touch-action: pan-y;
+      }
+      .photo:focus-within {
+        outline: 2px solid #f7be72;
+        outline-offset: 4px;
+      }
+      .photo[data-edge='true'] .split {
+        visibility: hidden;
+      }
+      .spec {
+        display: flex;
+        margin: 14px auto 0;
+        gap: 12px;
+        align-items: center;
+        justify-content: center;
+        color: #b9babf;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+        flex-wrap: wrap;
+      }
+      .kicker {
+        color: #efba76;
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        font-size: 13px;
+      }
+      .kicker::before {
+        content: '';
+        width: 28px;
+        height: 2px;
+        background: currentColor;
+      }
+      h1 {
+        font-size: clamp(26px, 3vw, 39px);
+        line-height: 1.35;
+        font-weight: 610;
+        letter-spacing: -0.025em;
+        margin: 18px 0;
+      }
+      p {
+        color: #bfc1c5;
+        margin: 0 0 1.5em;
+      }
+      strong {
+        color: #eeeef1;
+        font-weight: 560;
+      }
+      .options {
+        display: flex;
+        background: #202226;
+        padding: 4px;
+        border: 1px solid #36383e;
+        border-radius: 10px;
+        margin-bottom: 24px;
+      }
+      button {
+        flex: 1;
+        border-radius: 7px;
+        background: transparent;
+        color: #c9cacf;
+        font: inherit;
+        font-size: 14px;
+        height: 36px;
+        padding-inline: 6px;
+        border: none;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #32343a;
+      }
+      button[aria-pressed='true'] {
+        background: #443523;
+        color: #ffd399;
+      }
+      button:focus-visible,
+      a:focus-visible {
+        outline: 2px solid #ffc270;
+        outline-offset: 2px;
+      }
+      dl {
+        font-size: 14px;
+        margin: 0 0 28px;
+      }
+      dl div {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        border-bottom: 1px solid #323439;
+        padding: 11px 0;
+      }
+      dt {
+        color: #a9aab0;
+      }
+      dd {
+        margin: 0;
+        font-variant-numeric: tabular-nums;
+      }
+      a {
+        display: inline-flex;
+        align-items: center;
+        gap: 18px;
+        color: #25211c;
+        background: #ffc478;
+        padding: 10px 17px;
+        border-radius: 8px;
+        text-decoration: none;
+        font-weight: 610;
+      }
+      a:hover {
+        background: #ffd49c;
+      }
+      footer {
+        margin-top: 13px;
+        font-size: 12px;
+        color: #a2a4a8;
+      }
+      @media (max-width: 775px) {
+        main {
+          display: flex;
+          flex-direction: column;
+          align-items: stretch;
+          max-width: 545px;
+          gap: 26px;
+          padding: 22px;
+        }
+        .photo {
+          max-height: none;
+        }
+        h1 {
+          font-size: 26px;
+          margin: 10px 0;
+        }
+        h1 br {
+          display: none;
+        }
+        .spec {
+          margin-top: 10px;
+        }
+        p {
+          font-size: 14px;
+          margin-bottom: 14px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <figure>
+        <div class="photo">
+          <img src="./take-after.png" alt="抬肘后，右上臂与前臂之间出现清晰折角" width="484" height="604" />
+          <img
+            class="before"
+            src="./take-before.png"
+            alt="原姿态中，右上臂与前臂在镜头里重叠"
+            width="484"
+            height="604"
+          />
+          <div class="split" aria-hidden="true"><span>↔</span></div>
+          <input aria-label="原姿态显示百分比" type="range" min="0" max="100" value="38" />
+        </div>
+        <figcaption class="spec">
+          <span>37 mm</span><span>ƒ/5.6</span><span>1/160 s</span><span>ISO 100</span><span>4:5</span>
+        </figcaption>
+      </figure>
+      <section>
+        <div class="kicker">V38　/　中型无影棚</div>
+        <h1>抬高右肘，<br />握剑的位置不动</h1>
+        <p>
+          拖动分界线，<strong>左边是原姿态，右边是调整后。</strong>看护手后方的手臂轮廓，再核对剑尖和双脚。两张图均取自同一台摄影机的实时
+          GI 预览。
+        </p>
+        <div class="options" aria-label="画面对照">
+          <button data-view="100" aria-pressed="false">原姿态</button>
+          <button data-view="38" aria-pressed="true">滑动对照</button>
+          <button data-view="0" aria-pressed="false">抬肘后</button>
+        </div>
+        <dl>
+          <div>
+            <dt>动作</dt>
+            <dd>向上拖动右肘菱形 40 px</dd>
+          </div>
+          <div>
+            <dt>肘部离地</dt>
+            <dd>114.95 → 125.67 cm</dd>
+          </div>
+          <div>
+            <dt>人物站位</dt>
+            <dd>位移 0 cm</dd>
+          </div>
+          <div>
+            <dt>主手和副手</dt>
+            <dd>掌心距握点均小于 1 mm</dd>
+          </div>
+        </dl>
+        <a href="../v38.html">进入摄影工作区 <span aria-hidden="true">↗</span></a>
+        <footer>这组读数来自「破阵前一刻」白模，拖动距离随观察角度和缩放而变。</footer>
+      </section>
+    </main>
+    <script>
+      const image = document.querySelector('.photo')
+      const slider = image.querySelector('input')
+      const controls = [...document.querySelectorAll('button')]
+      function show(value) {
+        const edge = value === '0' || value === '100'
+        image.style.setProperty('--at', value + '%')
+        image.dataset.edge = String(edge)
+        slider.value = value
+        slider.setAttribute('aria-valuetext', '原姿态 ' + value + '%，抬肘后 ' + (100 - Number(value)) + '%')
+        controls.forEach((b) =>
+          b.setAttribute('aria-pressed', String(b.dataset.view === (edge ? value : '38'))),
+        )
+      }
+      slider.addEventListener('input', () => show(slider.value))
+      controls.forEach((b) => b.addEventListener('click', () => show(b.dataset.view)))
+      show(slider.value)
+    </script>
+  </body>
+</html>

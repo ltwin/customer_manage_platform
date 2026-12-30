@@ -334,6 +334,11 @@ function Scope({ save, mix, alter, active, mirror, noMatch, isTrying }: ScopePro
   )
 }
 export function Joints({
+  swivel = bend,
+  offset = move,
+  rotateBy = twist,
+  compact = false,
+  activePart,
   rig,
   take,
   change,
@@ -343,15 +348,22 @@ export function Joints({
   toggle,
   changeBody,
 }: Pick<InspectorProps, 'rig' | 'take' | 'change' | 'handle' | 'setHandle' | 'editJoints' | 'toggle'> &
-  Partial<Pick<InspectorProps, 'changeBody'>>) {
-  const [bone, selectBone] = useState<Rotation>('head')
+  Partial<Pick<InspectorProps, 'changeBody'>> & {
+    compact?: boolean
+    activePart?: string
+    swivel?: typeof bend
+    offset?: typeof move
+    rotateBy?: typeof twist
+  }) {
+  const [manual, selectBone] = useState<Rotation>()
+  const bone = manual ?? (Object.keys(rotations) as Rotation[]).find((k) => k === activePart) ?? 'head'
   const [hand, selectHand] = useState<HandSide>(handle === 'leftHand' ? 'left' : 'right')
   const [detail, showDetail] = useState(false)
   const [finger, point] = useState<FingerName>('index')
   const digit = detail ? readFinger(rig, take, hand, finger) : undefined
   rig.set(take.pose)
   const where = rig.point(handle)
-  const rotate = (axis: Vec, amount: number) => change(twist(rig, take, bone, axis, amount))
+  const rotate = (axis: Vec, amount: number) => change(rotateBy(rig, take, bone, axis, amount))
   return (
     <>
       <section>
@@ -395,18 +407,18 @@ export function Joints({
             onChange={(n) => {
               const point = where.clone()
               point[k] = n / 100
-              change(move(rig, take, handle, point), 'move' + handle + k)
+              change(offset(rig, take, handle, point), 'move' + handle + k)
             }}
           />
         ))}
         {handle !== 'hips' && (
           <div className="pr-row pr-nudge">
             <span>{handle.endsWith('Foot') ? '膝盖方向' : '肘部方向'}</span>
-            <button aria-label="向左旋转弯曲方向" onClick={() => change(bend(rig, take, handle, -10))}>
+            <button aria-label="向左旋转弯曲方向" onClick={() => change(swivel(rig, take, handle, -10))}>
               <Undo2 />
               10°
             </button>
-            <button aria-label="向右旋转弯曲方向" onClick={() => change(bend(rig, take, handle, 10))}>
+            <button aria-label="向右旋转弯曲方向" onClick={() => change(swivel(rig, take, handle, 10))}>
               10°
               <Redo2 />
             </button>
@@ -444,7 +456,7 @@ export function Joints({
           ))}
         </div>
       </section>
-      <section>
+      <FingerGroup compact={compact}>
         <Heading action={<Hands side={hand} select={selectHand} />}>手势</Heading>
         <div className="pr-options">
           {(Object.keys(gestures) as HandPreset[]).map((g) => (
@@ -502,8 +514,19 @@ export function Joints({
             <small>这里只改选中的一根手指。放大图可旋转查看，不改变摄影机。</small>
           </>
         )}
-      </section>
+      </FingerGroup>
     </>
+  )
+}
+
+function FingerGroup({ compact, children }: { compact: boolean; children: React.ReactNode }) {
+  return compact ? (
+    <details className="pv-group">
+      <summary>手势与手指微调</summary>
+      <section>{children}</section>
+    </details>
+  ) : (
+    <section>{children}</section>
   )
 }
 

@@ -1,3 +1,9 @@
+import { PerspectiveCamera } from 'three'
+import { docToView } from '../creative-scene/space.ts'
+import { worldOf } from '../creative-scene/state/world.ts'
+import { prepareStudio } from '../shootpose/studio.ts'
+import { poseViewport } from '../shootbinding/version.ts'
+import { loadSet, StudioScene } from './StudioScene.ts'
 import type { SceneDocument, Marker } from '../creative-scene/api.ts'
 import { cameraFraming } from '../creative-scene/host/framing.ts'
 import { loadModels } from '../creative-scene/host/loadModels.ts'
@@ -24,6 +30,7 @@ function copy(from: HTMLCanvasElement | ImageBitmap, to: HTMLCanvasElement) {
   const ctx = to.getContext('2d')
   if (!ctx) return
   ctx.drawImage(from, 0, 0, to.width, to.height)
+  delete to.dataset.composition
   to.removeAttribute('title')
   to.dataset.ready = 'true'
 }
@@ -80,8 +87,66 @@ class Strip {
   }
   private schedule() {
     clearTimeout(this.timer)
-    if (this.ready && !this.pressed && !this.job && !document.hidden && this.next())
-      this.timer = window.setTimeout(() => void this.render(), 1500)
+    if (!this.ready || this.pressed || this.job || document.hidden || !this.next()) return
+    if (poseViewport) {
+      for (const [marker, tile] of this.visible) {
+        if (tile.dataset.ready || tile.dataset.composition || !tile.isConnected) continue
+        this.timer = window.setTimeout(() => void this.compose(marker, tile), 90)
+        return
+      }
+    }
+    this.timer = window.setTimeout(() => void this.render(), 1500)
+  }
+  // Show a missing framing quickly, one visible tile at a time. Use the same
+  // warm workbench device as the main view, but evaluate the recorded shot in
+  // its own display scene. Never change live poses or cache a draft as GI.
+  private async compose(m: Marker, tile: HTMLCanvasElement) {
+    if (this.job || this.pressed || document.hidden || this.visible.get(m) !== tile) return
+    const { signal } = (this.job = new AbortController())
+    let display: StudioScene | undefined
+    try {
+      const id = m.camera_object_id
+      if (!id) throw Error('机位不可用')
+      const saved = evaluateAt(this.doc.scene, m.frame)
+      const framing = cameraFraming(saved, id, side)
+      if ('error' in framing || bindingProblem(saved)) throw Error('分镜暂不可用')
+      const [gpu] = await Promise.all([prepareStudio(), loadSet(saved, this.doc.models)])
+      if (signal.aborted || !tile.isConnected || tile.dataset.ready || this.visible.get(m) !== tile) return
+      const c = new PerspectiveCamera(framing.fov, framing.width / framing.height, framing.near, framing.far)
+      const inverse = docToView.clone().invert()
+      c.position.fromArray(framing.position).applyQuaternion(inverse)
+      c.quaternion.fromArray(framing.quaternion).premultiply(inverse)
+      c.updateMatrixWorld(true)
+      const actor = saved.objects.find((o) => o.model && o.pose)?.id ?? id
+      display = new StudioScene(tile, this.doc.models)
+      display.draw(
+        gpu,
+        saved,
+        c,
+        {
+          world: worldOf(saved.objects),
+          actor,
+          camera: id,
+          helper: false,
+          grid: false,
+          ink: false,
+          solo: '',
+          active: '',
+        },
+        framing.width,
+        framing.height,
+      )
+      tile.dataset.composition = 'clay'
+      tile.title = '白模构图 · 静置后细化光影'
+    } catch {
+      // A missing model or unsupported camera must not stall the strip.
+      // The normal render below owns retry/error presentation.
+      if (!signal.aborted) tile.dataset.composition = 'unavailable'
+    } finally {
+      display?.dispose()
+      this.job = undefined
+      this.schedule()
+    }
   }
   listen() {
     const stop = (event: Event) => {
@@ -122,7 +187,7 @@ class Strip {
           const scene = { ...snapshot, render: { ...snapshot.render, engine: 'realtime_gi' as const } }
           const framing = cameraFraming(scene, m.camera_object_id, side)
           if ('error' in framing) throw Error(framing.error)
-          const issue = bindingProblem(scene)
+          const issue = bindingProblem(snapshot)
           if (issue) throw Error(issue)
           await loadModels(scene, doc.models)
           if (signal.aborted) break

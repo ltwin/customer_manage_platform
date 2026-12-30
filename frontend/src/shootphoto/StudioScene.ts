@@ -1,3 +1,4 @@
+import { hitRegion } from './skinPick.ts'
 import {
   Color,
   DirectionalLight,
@@ -55,6 +56,8 @@ type Piece = {
   key: string
   move?: (matrix: Matrix4, object: SceneObject, on: boolean, ground: number, selected?: boolean) => void
   rig?: Posable
+  pickPose?: SceneObject['pose'] | null
+  needsBounds?: boolean
   destroy: () => void
 }
 const pale = '#f2eadc',
@@ -243,28 +246,56 @@ export class StudioScene {
     item.destroy()
     this.pieces.delete(id)
   }
-  pick(c: Camera, ndc: Vector2, surfaces=false) {
+  pick(c: Camera, ndc: Vector2, surfaces = false) {
+    return this.hits(c, ndc, surfaces, true)[0]
+  }
+  hits(c: Camera, ndc: Vector2, surfaces = false, first = false) {
     this.ray.setFromCamera(ndc, c)
     const groups = [...this.pieces.values()]
-      .filter((p) => p.group.visible && (surfaces?p.group.userData.surface:p.group.userData.pick))
-      .map((p) => p.group)
-    const hit = this.ray.intersectObjects(groups, true)[0]
-    if (!hit) return
-    let r = hit.object
-    while (r.parent && r.parent !== this.scene) r = r.parent
-    const normal = hit.face?.normal.clone().transformDirection(hit.object.matrixWorld)
-    if (normal && normal.dot(this.ray.ray.direction) > 0) normal.negate()
-    return { id: r.userData.id as string, point: hit.point, normal }
+      .filter((p) => p.group.visible && (surfaces ? p.group.userData.surface : p.group.userData.pick))
+      .map((p) => {
+        if (p.needsBounds && p.rig) {
+          for (const { mesh } of p.rig.instance.skinned) {
+            mesh.computeBoundingSphere()
+            if (mesh.boundingBox) mesh.computeBoundingBox()
+          }
+          p.needsBounds = false
+        }
+        return p.group
+      })
+    const results: { id: string; point: Vector3; normal?: Vector3; part?: string }[] = []
+    for (const hit of this.ray.intersectObjects(groups, true)) {
+      let root = hit.object
+      while (root.parent && root.parent !== this.scene) root = root.parent
+      const id = root.userData.id as string
+      const rig = this.pieces.get(id)?.rig
+      const part = rig && hitRegion(rig, hit)
+      if (results.some((v) => v.id === id && v.part === part)) continue
+      const normal = hit.face?.normal.clone().transformDirection(hit.object.matrixWorld)
+      if (normal && normal.dot(this.ray.ray.direction) > 0) normal.negate()
+      results.push({ id, point: hit.point, normal, part })
+      if (first) break
+    }
+    return results
   }
   // While GI is being evaluated, provide immediate compositional feedback.
   // No secondary imagery from the working view is saved or exported.
-  quickFrame(gpu: SceneGPU, c: Camera, out: HTMLCanvasElement, w: number, h: number) {
+  quickFrame(
+    gpu: SceneGPU,
+    c: Camera,
+    out: HTMLCanvasElement,
+    w: number,
+    h: number,
+    only?: ReadonlySet<string>,
+  ) {
     const t = out.getContext('2d', { alpha: false })
     if (!t) return
     const hidden = [
       this.major,
       this.minor,
-      ...[...this.pieces.values()].filter((p) => p.move).map((p) => p.group),
+      ...[...this.pieces.entries()]
+        .filter(([id, p]) => p.move || (only && !only.has(id)))
+        .map(([, p]) => p.group),
     ]
     const restore = hidden.map((h) => h.visible)
     try {
@@ -314,7 +345,15 @@ export class StudioScene {
       if (o.light && powered && o.light.intensity !== 0) lamps.push(o)
       if (p.move) p.move(matrix, o, powered, ground, display.active === o.id)
       else {
-        if (p.rig) pose(p.rig, poseFromScene(o.pose, p.rig.prepared))
+        if (p.rig) {
+          pose(p.rig, poseFromScene(o.pose, p.rig.prepared))
+          // SkinnedMesh caches its sphere at the first pick. A changed
+          // wrist can be outside that old sphere the next time it is hit.
+          if (p.pickPose !== (o.pose ?? null)) {
+            p.pickPose = o.pose ?? null
+            p.needsBounds = true
+          }
+        }
         p.group.matrix.copy(matrix)
         p.group.matrixWorldNeedsUpdate = true
       }
@@ -356,7 +395,10 @@ export class StudioScene {
           Math.max(1, at.distanceToSquared(center))
       l.position.copy(center).addScaledVector(dir, -5)
       l.color.set(spec.color)
-      l.intensity = Math.min(4, Math.sqrt((rated(spec.fixture) ? axialEnergy(spec.fixture)/12 : spec.intensity) * scale) * 0.68)
+      l.intensity = Math.min(
+        4,
+        Math.sqrt((rated(spec.fixture) ? axialEnergy(spec.fixture) / 12 : spec.intensity) * scale) * 0.68,
+      )
     })
     gpu.advanceFrame()
     renderer.render(this.scene, c)

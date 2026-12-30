@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { testStudio } from './shoot34-harness.mjs'
 import { evaluateChannelsAt } from '../src/creative-scene/timeline/evaluate.ts'
-if (process.env.EXPO_DEMO !== 'v37') throw Error('限定 V37 演示项目')
+if (!['v37', 'v38'].includes(process.env.EXPO_DEMO)) throw Error('限定 V37 或 V38 演示项目')
 await testStudio(
   '实机档位与逐镜换装',
   async ({ fresh, page, ph, btn, click, read, until, ready, shot, enter }) => {

@@ -12,6 +12,7 @@ export function install() {
     scope: productionDemo,
     panel: NativePanel,
     label: labelBone,
+    rigOf: actorRig,
     hasRig: (o) => !!actorRig(o),
     release: (source, objects, frame, actor, child, scope) =>
       bindingCommand(source, objects, frame, actor, child, { op: 'release' }, scope),

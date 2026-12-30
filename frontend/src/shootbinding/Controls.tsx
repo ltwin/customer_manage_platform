@@ -60,6 +60,9 @@ export function Gauge({ values }: { values: Report[] }) {
   const offset = values.find((r) => (r.palmGap ?? 0) > 0.003 && r.error < 0.003)
   return (
     <>
+      {values.some((r) => /Hand$/.test(r.bone) && r.palmGap == null) && (
+        <p className="gr-alert">缺少指节，无法验证掌心接触。</p>
+      )}
       <div className="gr-reports" aria-label="接触距离">
         {values.map((v) => (
           <div
@@ -142,6 +145,7 @@ export function Nudge({
   )
 }
 type Props = Edit & {
+  measurements?: (gear: Gear) => Report[] | undefined
   side?: HandSide
   pickSide: (s: HandSide) => void
   models?: () => void
@@ -156,6 +160,7 @@ export function Controls({
   change,
   side,
   pickSide,
+  measurements,
   models,
   editJoints,
   toggle,
@@ -169,7 +174,7 @@ export function Controls({
   const selected = side ?? take.gear[0]?.side ?? 'right'
   const g = take.gear.find((a) => a.side === selected) ?? take.gear.find((a) => hasHand(a, selected))
   const k = g?.link
-  const v = g && k ? gripStats(rig, take, g) : []
+  const v = g && k ? (measurements?.(g) ?? gripStats(rig, take, g)) : []
   const missed = v.filter((r) => r.error > 0.003).sort((a, b) => b.error - a.error)[0]
   const sideBusy = (s: HandSide) => take.gear.some((a) => a !== g && (a.side === s || hasHand(a, s)))
   const t = g && k ? currentPose(rig, take, g) : undefined

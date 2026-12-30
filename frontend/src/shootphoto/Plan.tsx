@@ -21,7 +21,7 @@ import { camera } from '../shootpose/frame.ts'
 import { rated, powerLabel, stepOf } from '../creative-scene/fixtures/flash.ts'
 import { IncidentPanel, FieldExport } from './IncidentPanel.tsx'
 import { ScanFace } from 'lucide-react'
-import { meterStudio, fixtureStudio } from '../shootbinding/version.ts'
+import { meterStudio, fixtureStudio, poseViewport } from '../shootbinding/version.ts'
 import { fitted, gels } from '../creative-scene/fixtures/catalog.ts'
 import { distribution } from '../creative-scene/fixtures/photometry.ts'
 import { position, relocate, facing, protectedObject, setPower } from './spatial.ts'
@@ -94,7 +94,11 @@ export function Plan() {
           : o.light ||
             o.model ||
             o.id === current?.id ||
-            (services && list && o.primitive && !o.parent_id && o.primitive.builtin !== 'ground@1')),
+            (services &&
+              list &&
+              o.primitive &&
+              (!o.parent_id || (poseViewport && canMove(s, o))) &&
+              o.primitive.builtin !== 'ground@1')),
   )
   const props = items.filter((o) => !o.light && !o.camera && !actorType(o))
   const lamps = items.filter((o) => o.light)
@@ -230,7 +234,7 @@ export function Plan() {
             const Icon = o.light ? LampDesk : o.camera ? Camera : actorType(o) ? UserRound : Box
             const intensity = o.light?.intensity
             return (
-              <div className="ph-listrow" data-active={o.id === current?.id} key={o.id}>
+              <div className="ph-listrow" data-active={s.selection.selected.includes(o.id)} key={o.id}>
                 {basket && (
                   <input
                     type="checkbox"
@@ -243,10 +247,10 @@ export function Plan() {
                 )}
                 <button
                   className="ph-list-name"
-                  onClick={() =>
+                  onClick={(event) =>
                     basket
                       ? pick(basket.includes(o.id) ? basket.filter((id) => id !== o.id) : [...basket, o.id])
-                      : select(o.id)
+                      : select(o.id, event.shiftKey)
                   }
                   title={o.name}
                   aria-label={'选中 ' + o.name}
@@ -265,7 +269,7 @@ export function Plan() {
                           : Number((intensity ?? 1).toFixed(2))}
                     </small>
                   )}
-                  {(services && o.light ? !canMove(s, o) : protectedObject(o)) && <Lock />}
+                  {(poseViewport || (services && o.light) ? !canMove(s, o) : protectedObject(o)) && <Lock />}
                 </button>
                 {o.light && !basket && (
                   <>

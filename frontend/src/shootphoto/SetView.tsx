@@ -10,6 +10,13 @@ import {
 } from 'react'
 import {
   Camera,
+  PanelRightOpen,
+  Bone,
+  Rotate3D,
+  Move3D,
+  Scaling,
+  BoxSelect,
+  MousePointer2,
   Eye,
   Focus,
   Grid2X2,
@@ -30,21 +37,44 @@ import {
   X,
   SquareMousePointer,
 } from 'lucide-react'
-import { MathUtils, Matrix4, Plane, Raycaster, Vector2, Vector3, type PerspectiveCamera } from 'three'
+import { MathUtils, Matrix4, Plane, Raycaster, Vector2, Vector3, type Camera as ViewCamera } from 'three'
 import { camera, fit, checkFrame, type Lens, type Take } from '../shootpose/frame.ts'
 import { handles, type Handle } from '../shootpose/adjust.ts'
 import { v, xyz } from '../shootpose/body.ts'
 import { Studio, prepareStudio } from '../shootpose/studio.ts'
 import { Review } from '../shootpose/Review.tsx'
+import { contactsOf } from '../shootbinding/native.ts'
 import { dragJoint, gripStats } from '../shootbinding/grip.ts'
+import { atFrame } from '../creative-scene/rig/relations.ts'
 import { modelKey } from '../creative-scene/models/key.ts'
 import { aspectOf } from '../creative-scene/cameraOptics.ts'
 import { shownIn } from '../creative-scene/objects/shadowBudget.ts'
 import { type SceneObject } from '../creative-scene/api.ts'
 import { actorType, type Draft } from './scene.ts'
 import { aperture } from '../creative-scene/fixtures/catalog.ts'
-import { meterStudio } from '../shootbinding/version.ts'
+import {
+  dragOrbit,
+  dragZoom,
+  pointerAction,
+  orbitAngles,
+  viewDirections,
+  wheelInput,
+  type WheelSample,
+} from '../creative-scene/input/navigation.ts'
+import { lookup, isMac, shortcutFor } from '../creative-scene/input/keymap.ts'
+import { sideCamera, fromGeneral, toGeneral, observation, faceAxis, pan, allowViewport } from './observe.ts'
+import { meterStudio, poseViewport } from '../shootbinding/version.ts'
 import { fLabel } from '../creative-scene/fixtures/incident.ts'
+import { placeEnd, dragBody } from './bodyMotion.ts'
+import { boneName } from '../creative-scene/pose/names.ts'
+import { SkinHint } from './SkinHint.tsx'
+import { DepthView } from './DepthView.tsx'
+import { BendControl } from './BendControl.tsx'
+import { bendArc, projectArc, swivel, knuckles, type Arc, type End } from './limbArc.ts'
+import { ikChains } from '../creative-scene/pose/ik.ts'
+import { GripOverlay } from './GripOverlay.tsx'
+import { AxisControl } from './AxisControl.tsx'
+import { useTransform } from './useTransform.ts'
 import { useStudio, canMove } from './session.ts'
 import { useAssets } from './audition.ts'
 import { lensIn, position, relocate, facing } from './spatial.ts'
@@ -54,21 +84,25 @@ import { loadSet, StudioScene } from './StudioScene.ts'
 type Drag = {
   id: number
   start: Vector2
-  c: PerspectiveCamera
+  c: ViewCamera
   initial: Draft
   free: Lens
   key: symbol
-  mode: 'orbit' | 'pan' | 'move' | 'height' | 'joint'
+  mode: 'dolly' | 'orbit' | 'pan' | 'move' | 'height' | 'joint'
   item?: SceneObject
   origin: Vector3
   grab: Vector3
+  alternate?: boolean
+  touched?: boolean
+  body?: { part: string; alternate: boolean }
+  bend?: { arc: Arc; angle: number }
   handle?: Handle
   root: Matrix4
   take: Take
 }
 const clamp = MathUtils.clamp
 const turn = (n: number) => MathUtils.euclideanModulo(n + 180, 360) - 180
-const xy = (p: Vector3, c: PerspectiveCamera, w: number, h: number) => {
+const xy = (p: Vector3, c: ViewCamera, w: number, h: number) => {
   const q = p.clone().project(c)
   return {
     x: ((q.x + 1) * w) / 2,
@@ -76,12 +110,12 @@ const xy = (p: Vector3, c: PerspectiveCamera, w: number, h: number) => {
     visible: Math.abs(q.z) <= 1 && Math.max(Math.abs(q.x), Math.abs(q.y)) < 1,
   }
 }
-function floorPoint(cursor: Vector2, c: PerspectiveCamera, w: number, h: number, y: number) {
+function floorPoint(cursor: Vector2, c: ViewCamera, w: number, h: number, y: number) {
   const ray = new Raycaster()
   ray.setFromCamera(new Vector2((cursor.x * 2) / w - 1, 1 - (cursor.y * 2) / h), c)
   return ray.ray.intersectPlane(new Plane(new Vector3(0, 1, 0), -y), new Vector3())
 }
-function depthShift(delta: Vector2, center: Vector3, c: PerspectiveCamera, w: number, h: number) {
+function depthShift(delta: Vector2, center: Vector3, c: ViewCamera, w: number, h: number) {
   const z = center.clone().project(c).z
   return new Vector3((2 * delta.x) / w, (-2 * delta.y) / h, z)
     .unproject(c)
@@ -133,6 +167,14 @@ function openingView(root: Matrix4, close: boolean, objects: SceneObject[], worl
   }
   return home
 }
+const tools = [
+  ['box', '框选 · W', BoxSelect],
+  ['tweak', '调整 · W', MousePointer2],
+  ['move', '移动 · G', Move3D],
+  ['rotate', '旋转 · R', Rotate3D],
+  ['scale', '缩放 · S', Scaling],
+] as const
+
 function CheckAngles({
   rig,
   take,
@@ -162,8 +204,9 @@ export function SetView({
     surface = useRef<HTMLCanvasElement>(null)
   const device = useRef<StudioScene | null>(null)
   const [size, resize] = useState([0, 0])
+  const enterPosing = poseViewport && b.hasMarker && editJoints && !memory.viewport?.camera
   const [grid, lines] = useState(memory.grid ?? true),
-    [equipment, show] = useState(memory.equipment ?? !quick),
+    [equipment, show] = useState(memory.equipment ?? (!quick && !enterPosing)),
     [measure, dim] = useState(memory.measure ?? false)
   const [inspect, check] = useState(false),
     [ink, silhouette] = useState(false),
@@ -176,13 +219,44 @@ export function SetView({
     [dropping, over] = useState(false)
   const [recipient, hover] = useState('')
   const [aimedAt, aimDrop] = useState('')
+  const side = useRef<HTMLCanvasElement>(null)
+  const [depth, toggleDepth] = useState(memory.depth ?? false)
+  const [showRig, toggleRig] = useState(memory.showRig ?? false)
+  const [flipDepth, flip] = useState(memory.flipDepth ?? false)
+  const [rotation, angleLabel] = useState('')
   const [advice, tip] = useState(false)
   const root = world(b.actor.id),
     focusRoot = world(focus.id)
-  const [free, look] = useState(() => memory.orbit ?? openingView(root, quick, scene.objects, world))
+  const [free, look] = useState(
+    () =>
+      memory.orbit ??
+      (memory.viewport?.camera
+        ? fromGeneral(memory.viewport.camera)
+        : openingView(root, quick || enterPosing, scene.objects, world)),
+  )
+  const [ortho, setOrtho] = useState(memory.ortho ?? memory.viewport?.camera?.ortho ?? false)
+  const [toolbar, setToolbar] = useState(true)
+  const [adjustCamera, adjust] = useState(!poseViewport)
+  const [skin, highlight] = useState('')
+  const [choices, offer] = useState<{ id: string; part?: string }[]>([])
+  const hoverFrame = useRef(0)
+  const [menu, showMenu] = useState<Vector2>()
+  const samples = useRef<WheelSample[]>([])
+  const mac = isMac()
   useEffect(() => {
-    Object.assign(memory, { orbit: free, shooting, equipment, measure, grid })
-  }, [free, shooting, equipment, measure, grid, memory])
+    Object.assign(memory, {
+      orbit: free,
+      shooting,
+      equipment,
+      measure,
+      grid,
+      ortho,
+      depth,
+      flipDepth,
+      showRig,
+    })
+    if (memory.viewport) memory.viewport.camera = toGeneral(free, ortho)
+  }, [free, shooting, equipment, measure, grid, memory, ortho, depth, flipDepth, showRig])
   const [moved, shift] = useState(false)
   const [ready, started] = useState(false)
   // A newly placed fixture should never be invisible behind an actor-only view.
@@ -206,23 +280,80 @@ export function SetView({
     w = Math.max(1, Math.round(h * aspect))
   // Independent, uncropped working view. Only the explicit camera view affects a shot.
   const orbit = { ...free, mm: (Math.min(1, aspect / 1.32) * 40) / Math.max(1, aspect), aspect: w + ':' + h }
-  const c = camera(shooting ? shot : orbit)
+  const c = !shooting && poseViewport ? observation(orbit, ortho, aspect) : camera(shooting ? shot : orbit)
+  if (!shooting && poseViewport && w > 10 && h > 10) {
+    const phone = window.innerWidth <= 700 && w >= 300
+    const scale = Math.min(1, aspect / (phone ? 1.52 : 0.99))
+    if (scale < 1 || phone) {
+      c.zoom = scale
+      if (phone) c.setViewOffset(w, h, 0.14 * w, 0, w, h)
+      c.updateProjectionMatrix()
+    }
+  }
   const eye = camera(shot).position
+  const sideOpen = poseViewport && editJoints && depth && !shooting && !ink && h > 235 && w >= 300
+  const sideWidth = Math.max(116, Math.min(228, Math.round(w * 0.285), Math.round(h * 0.34)))
+  const sideHeight = Math.min(Math.round(sideWidth * 1.12), Math.round(h * 0.55))
+  const depthCam = sideOpen ? sideCamera(c, focusRoot, sideWidth, sideHeight, flipDepth) : undefined
+  const ctl = useTransform(s, c, w, h, showing || inspect || shooting)
   const issues = useMemo(() => checkFrame(rig, take), [rig, take])
-  const pinned = useMemo(() => take.gear.flatMap((g) => gripStats(rig, take, g)), [rig, take])
+  const pinned = useMemo(() => {
+    if (!poseViewport) return take.gear.flatMap((g) => gripStats(rig, take, g))
+    const visible = shownIn(scene.objects)
+    return scene.objects.flatMap((o) => {
+      const link = atFrame(o.bone_links, b.shot.frame)
+      if (!visible(o.id) || link?.actor_id !== focus.id || link.mode === 'parent') return []
+      return contactsOf(scene, o.id) ?? []
+    })
+  }, [rig, take, scene, b.shot.frame, focus.id])
   const navigate = (next: Lens, key?: string | symbol) => {
-    if (shooting) s.set({ ...edit, take: { ...edit.take, lens: lensIn(next, root.clone().invert()) } }, key)
+    if (shooting && adjustCamera)
+      s.set({ ...edit, take: { ...edit.take, lens: lensIn(next, root.clone().invert()) } }, key)
     else {
+      through(false)
       look(next)
       shift(true)
     }
   }
   const zoom = (factor: number) => {
-    const l = shooting ? shot : free
+    const l = shooting && adjustCamera ? shot : free
     navigate({ ...l, distance: clamp(l.distance * factor, 0.16, 99) }, 'zoom')
   }
   const wheel = useEffectEvent((e: WheelEvent) => {
-    if (!drag.current) zoom(Math.exp(clamp(e.deltaY * (e.deltaMode === 1 ? 16 : 1) * 0.0014, -0.36, 0.36)))
+    if (drag.current || ctl.active()) return
+    if (!poseViewport)
+      return zoom(Math.exp(clamp(e.deltaY * (e.deltaMode === 1 ? 16 : 1) * 0.0014, -0.36, 0.36)))
+    const vp = memory.viewport
+    const {
+      samples: next,
+      guess,
+      action: a,
+    } = wheelInput(e, samples.current, vp?.device ?? 'auto', vp?.guessed)
+    samples.current = next
+    if (vp) vp.guessed = guess
+    const l = shooting && adjustCamera ? shot : free
+    if (a.kind === 'dolly') {
+      const k = e.ctrlKey ? 0.01 : 0.0015
+      const dz = a.amount * k
+      zoom(
+        ortho && !shooting
+          ? 1 / Math.max(0.1, 1 - dz)
+          : Math.max(0.1, 1 + (dz * Math.max(1, l.distance)) / l.distance),
+      )
+    } else if (a.kind === 'orbit') {
+      const [azimuth, polar] = orbitAngles(a.dx, a.dy)
+      navigate(
+        {
+          ...l,
+          yaw: turn(l.yaw + MathUtils.radToDeg(azimuth)),
+          elevation: clamp(l.elevation - MathUtils.radToDeg(polar), -89.994, 89.994),
+        },
+        'orbit',
+      )
+    } else {
+      const k = ortho && !shooting ? (l.distance * 2 * Math.tan(Math.PI / 8)) / h : l.distance * 0.0015
+      navigate(pan(l, c, a.dx * k, -a.dy * k), 'pan')
+    }
   })
   useLayoutEffect(() => {
     const mount = host.current!
@@ -235,9 +366,22 @@ export function SetView({
       e.preventDefault()
       wheel(e)
     }
+    let scale = 1
+    const pinch = (e: Event) => {
+      if (!poseViewport) return
+      e.preventDefault()
+      const next = (e as Event & { scale: number }).scale
+      if (e.type === 'gesturechange' && next > 0)
+        wheel(new WheelEvent('wheel', { ctrlKey: true, deltaY: (scale / next - 1) * 100 }))
+      scale = next || 1
+    }
+    mount.addEventListener('gesturestart', pinch)
+    mount.addEventListener('gesturechange', pinch)
     mount.addEventListener('wheel', scroll, { passive: false })
     return () => {
       ob.disconnect()
+      mount.removeEventListener('gesturestart', pinch)
+      mount.removeEventListener('gesturechange', pinch)
       mount.removeEventListener('wheel', scroll)
     }
   }, [])
@@ -270,7 +414,9 @@ export function SetView({
       d.draw(
         gpu,
         scene,
-        c,
+        // WebGPU switches the projection's depth range during rendering.
+        // Keep the picking / navigation camera independent of the pass.
+        poseViewport ? c.clone() : c,
         {
           grid: grid && !shooting,
           helper: equipment && !shooting,
@@ -284,6 +430,19 @@ export function SetView({
         Math.round(w * dpr),
         Math.round(h * dpr),
       )
+      if (side.current && depthCam) {
+        const visible = new Set([focus.id])
+        for (const o of scene.objects)
+          if (atFrame(o.bone_links, b.shot.frame)?.actor_id === focus.id) visible.add(o.id)
+        d.quickFrame(
+          gpu,
+          depthCam,
+          side.current,
+          Math.round(sideWidth * dpr),
+          Math.round(sideHeight * dpr),
+          visible,
+        )
+      }
       s.proof.bind(paper, (lens, out) => {
         const a = aspectOf(lens.aspect)
         const width = Math.round(212 * Math.min(1, a)),
@@ -318,7 +477,24 @@ export function SetView({
       active = false
       cancelAnimationFrame(job)
     }
-  }, [w, h, scene, free, shooting, grid, equipment, ink, s.solo, current?.id, attempt, keys])
+  }, [
+    w,
+    h,
+    scene,
+    free,
+    ortho,
+    shooting,
+    sideOpen,
+    flipDepth,
+    focus.id,
+    grid,
+    equipment,
+    ink,
+    s.solo,
+    current?.id,
+    attempt,
+    keys,
+  ])
   useEffect(() => {
     let active = true,
       frame = 0
@@ -336,12 +512,46 @@ export function SetView({
     const rect = surface.current!.getBoundingClientRect()
     return new Vector2(e.clientX - rect.left, e.clientY - rect.top)
   }
-  const begin = (e: Pointer, part?: Handle, id?: string, lift = false) => {
+  const begin = (e: Pointer, part?: Handle, id?: string, lift = false, elbow?: End) => {
+    if (ctl.active()) {
+      e.preventDefault()
+      e.stopPropagation()
+      ctl.noMenu.current = e.button === 2
+      ctl.finish(e.button === 0)
+      return
+    }
+    ctl.noMenu.current = false
     if (drag.current || e.button > 2) return
     e.preventDefault()
     e.stopPropagation()
     const p = cursor(e)
-    if (s.meter.settings.picking && !showing && e.button === 0) {
+    if (poseViewport && e.button === 2) return
+    showMenu(undefined)
+    highlight('')
+    cancelAnimationFrame(hoverFrame.current)
+    const action = poseViewport ? pointerAction(e) : 'none'
+    const navigating = poseViewport && (action !== 'none' || tool !== 'select')
+    if (navigating) {
+      part = undefined
+      id = undefined
+      elbow = undefined
+    }
+    if (!navigating && s.pickingGrip && e.button === 0 && !showing) {
+      const pick = device.current?.pick(c, new Vector2((2 * p.x) / w - 1, 1 - (2 * p.y) / h), true)
+      if (!pick || pick.id !== s.pickingGrip) {
+        s.message('请点选当前道具的表面。')
+        return
+      }
+      s.setContact({
+        id: pick.id,
+        frame: b.shot.frame,
+        center: 'custom',
+        point: pick.point.applyMatrix4(world(pick.id).invert()).toArray(),
+      })
+      s.pickGrip()
+      return
+    }
+    if (!navigating && s.meter.settings.picking && !showing && e.button === 0) {
       const point = device.current?.pick(c, new Vector2((2 * p.x) / w - 1, 1 - (2 * p.y) / h), true)
       if (point)
         s.meter.change({
@@ -354,24 +564,57 @@ export function SetView({
       return
     }
     const hit =
-      !showing && !id && e.button === 0 && tool === 'select' && !shooting && !part
+      !navigating && !showing && !id && e.button === 0 && tool === 'select' && !shooting && !part
         ? device.current?.pick(c, new Vector2((2 * p.x) / w - 1, 1 - (2 * p.y) / h))
         : undefined
     const key = id ?? hit?.id
     const item = key ? scene.objects.find((o) => o.id === key) : undefined
-    const group = part ? focusRoot : root
-    let target = v((shooting ? shot : free).target)
+    const skinPart = poseViewport && editJoints && hit?.id === focus.id ? hit.part : undefined
+    const group = part || skinPart ? focusRoot : root
+    let target = v((shooting && adjustCamera ? shot : free).target)
     let mode: Drag['mode'] = tool === 'pan' || e.button !== 0 || e.shiftKey ? 'pan' : 'orbit'
-    if (part) {
-      setHandle(part)
+    const general =
+      poseViewport && !navigating && !part && !showing && !shooting && !lift && tool === 'select'
+    const placing = ctl.tool === 'move' || ctl.tool === 'rotate' || ctl.tool === 'scale'
+    if (
+      general &&
+      (!item || (!item.light && !item.camera && (!actorType(item) || placing || !editJoints))) &&
+      !id
+    ) {
+      host.current!.focus({ preventScroll: true })
+      if (ctl.press(p, item?.id, e)) host.current!.setPointerCapture(e.pointerId)
+      return
+    }
+    if (navigating)
+      mode =
+        action === 'dolly'
+          ? 'dolly'
+          : action === 'truck' || (action === 'none' && tool === 'pan')
+            ? 'pan'
+            : 'orbit'
+    else if (part) {
+      if (elbow) s.setPart(ikChains[elbow][1])
+      else setHandle(part)
       rig.set(take.pose)
       target = rig.point(part).applyMatrix4(focusRoot)
       mode = 'joint'
     } else if (item) {
-      select(item.id)
-      if (!canMove(s, item)) return
-      target = position(world(item.id))
-      mode = lift || e.shiftKey ? 'height' : 'move'
+      if (poseViewport && editJoints && actorType(item) && !id) {
+        if (focus.id !== item.id) {
+          select(item.id)
+          return
+        }
+        if (!skinPart) return
+        s.setPart(skinPart)
+        rig.set(take.pose)
+        target = rig.point(skinPart).applyMatrix4(focusRoot)
+        mode = 'joint'
+      } else {
+        select(item.id)
+        if (!canMove(s, item)) return
+        target = position(world(item.id))
+        mode = lift || e.shiftKey ? 'height' : 'move'
+      }
     }
     host.current!.focus({ preventScroll: true })
     host.current!.setPointerCapture(e.pointerId)
@@ -382,10 +625,13 @@ export function SetView({
       start: p,
       origin: target,
       grab: hit?.point ?? target,
-      free: shooting ? shot : free,
+      free: shooting && adjustCamera ? shot : free,
       initial: edit,
       item,
+      body: skinPart && !placing ? { part: skinPart, alternate: e.shiftKey } : undefined,
+      bend: elbow ? { arc: bendArc(rig, elbow, focusRoot, c, w, h), angle: 0 } : undefined,
       handle: part,
+      alternate: e.shiftKey,
       take,
       root: group,
       key: Symbol('studio drag'),
@@ -393,25 +639,99 @@ export function SetView({
     start(true)
   }
   const travel = (e: Pointer) => {
+    if (ctl.travel(cursor(e), e)) return
     const d = drag.current
+    if (
+      !d &&
+      poseViewport &&
+      editJoints &&
+      !e.buttons &&
+      !shooting &&
+      tool === 'select' &&
+      !s.meter.settings.picking
+    ) {
+      cancelAnimationFrame(hoverFrame.current)
+      const point = cursor(e)
+      if (e.target !== surface.current) {
+        highlight('')
+        return
+      }
+      hoverFrame.current = requestAnimationFrame(() => {
+        if (drag.current) return
+        const hit = device.current?.pick(c, new Vector2((2 * point.x) / w - 1, 1 - (2 * point.y) / h))
+        highlight(hit?.id === focus.id ? (hit.part ?? '') : '')
+      })
+    }
     if (!d || d.id !== e.pointerId) return
     const p = cursor(e),
       delta = p.clone().sub(d.start),
       l = d.free
-    if (delta.lengthSq() < 5) return
-    if (d.mode === 'orbit')
+    if (delta.lengthSq() < 5) {
+      if (d.touched) {
+        if (['pan', 'orbit', 'dolly'].includes(d.mode)) navigate(d.free, d.key)
+        else s.set(d.initial, d.key)
+        d.touched = false
+        angleLabel('')
+      }
+      return
+    }
+    d.touched = true
+    if (d.mode === 'orbit') {
+      const angle = poseViewport
+        ? dragOrbit(delta.x, delta.y, h)
+        : { yaw: -0.31 * delta.x, elevation: 0.26 * delta.y }
       navigate(
-        { ...l, yaw: turn(l.yaw - 0.31 * delta.x), elevation: clamp(l.elevation + delta.y * 0.26, -85, 87) },
+        {
+          ...l,
+          yaw: turn(l.yaw + angle.yaw),
+          elevation: clamp(l.elevation + angle.elevation, -89.994, 89.994),
+        },
         d.key,
       )
-    else if (d.mode === 'pan')
+    } else if (d.mode === 'dolly') {
+      const distance = clamp(l.distance * dragZoom(delta.y), 0.16, 99)
+      const offset = depthShift(d.start.clone().sub(new Vector2(w / 2, h / 2)), d.origin, d.c, w, h)
+      const target = xyz(d.origin.clone().addScaledVector(offset, 1 - distance / l.distance))
+      navigate({ ...l, target, distance }, d.key)
+    } else if (d.mode === 'pan')
       navigate({ ...l, target: xyz(d.origin.clone().sub(depthShift(delta, d.origin, d.c, w, h))) }, d.key)
-    else if (d.handle) {
+    else if (d.body) {
+      const local = depthShift(delta, d.origin, d.c, w, h)
+        .add(d.origin)
+        .applyMatrix4(d.root.clone().invert())
+        .sub(d.origin.clone().applyMatrix4(d.root.clone().invert()))
+      try {
+        const result = dragBody(rig, d.take, s.pins, d.body.part, delta, local, d.body.alternate)
+        angleLabel(result.message)
+        if (result.take !== d.take) change(result.take, d.key)
+      } catch (e) {
+        angleLabel((e as Error).message)
+      }
+    } else if (d.bend) {
+      const { arc, angle } = d.bend
+      if (arc.warning) {
+        angleLabel(arc.warning)
+        return
+      }
+      const degrees = projectArc(arc, delta, angle)
+      d.bend.angle = degrees
+      const n = e.shiftKey ? Math.round(degrees / 5) * 5 : degrees
+      angleLabel(knuckles[arc.end] + ' · ' + Math.round(n) + '°' + (arc.gain > 1.1 ? ' · 精调' : ''))
+      change(swivel(rig, d.take, arc.end, n), d.key)
+    } else if (d.handle) {
       const next = d.origin
         .clone()
         .add(depthShift(delta, d.origin, d.c, w, h))
         .applyMatrix4(d.root.clone().invert())
-      change(dragJoint(rig, d.take, d.handle, next), d.key)
+      if (poseViewport && d.alternate) {
+        const result = dragBody(rig, d.take, s.pins, d.handle, delta, new Vector3(), true)
+        angleLabel(result.message)
+        change(result.take, d.key)
+      } else if (poseViewport) {
+        const result = placeEnd(rig, d.take, s.pins, d.handle, next)
+        if (result.take !== d.take) change(result.take, d.key)
+        angleLabel(result.message)
+      } else change(dragJoint(rig, d.take, d.handle, next), d.key)
     } else if (d.item) {
       const to = d.origin.clone()
       if (d.mode === 'height') {
@@ -437,9 +757,26 @@ export function SetView({
       s.set(relocate(b, d.initial, d.item, to, s.follow), d.key)
     }
   }
+  useEffect(() => {
+    const clear = () => {
+      drag.current = undefined
+      start(false)
+      angleLabel('')
+    }
+    window.addEventListener('blur', clear)
+    return () => {
+      cancelAnimationFrame(hoverFrame.current)
+      window.removeEventListener('blur', clear)
+    }
+  }, [])
   const end = (e: Pointer) => {
+    if (ctl.active()) {
+      if (e.type === 'pointerup') ctl.release(e)
+      else ctl.finish(false)
+    }
     if (drag.current?.id === e.pointerId) {
       drag.current = undefined
+      angleLabel('')
       start(false)
     }
   }
@@ -486,6 +823,7 @@ export function SetView({
     return () => window.removeEventListener('dragend', clearDrop)
   }, [])
   const home = () => {
+    setOrtho(false)
     look(openingView(world(focus.id), false, scene.objects, world))
     shift(false)
     through(false)
@@ -503,6 +841,78 @@ export function SetView({
     shift(true)
     choose('select')
   }
+  const frameHere = () => {
+    const o = current
+    if (!o) return
+    const pivot = position(world(o.id))
+    if (actorType(o) && view.editJoints) {
+      rig.set(take.pose)
+      pivot.copy(rig.point(s.part && rig.rig.mapping[s.part] ? s.part : handle)).applyMatrix4(focusRoot)
+    }
+    if (s.selection.selected.length > 1) {
+      pivot.set(0, 0, 0)
+      for (const id of s.selection.selected) pivot.add(position(world(id)))
+      pivot.divideScalar(s.selection.selected.length)
+    }
+    through(false)
+    look({ ...free, target: xyz(pivot), distance: Math.min(free.distance, view.editJoints ? 1.05 : 2.8) })
+    shift(true)
+  }
+  const viewKey = useEffectEvent((e: KeyboardEvent) => {
+    if (e.key === 'Escape' && drag.current) {
+      const d = drag.current
+      if (['pan', 'orbit', 'dolly'].includes(d.mode) && !shooting) {
+        look(d.free)
+        drag.current = undefined
+        start(false)
+        e.preventDefault()
+        e.stopImmediatePropagation()
+      }
+      return
+    }
+    if (s.pickingGrip && e.key === 'Escape') {
+      s.pickGrip()
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      return
+    }
+    if (menu && e.key === 'Escape') {
+      showMenu(undefined)
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      host.current?.focus()
+      return
+    }
+    if (!poseViewport || !allowViewport(e) || showing || inspect) return
+    if ((!drag.current || ctl.active()) && ctl.key(e)) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      return
+    }
+    const action = lookup(e, 'idle', mac)?.action
+    if (drag.current) return
+    else if (action === 'frame-all') home()
+    else if (action === 'frame-selected') frameHere()
+    else if (action === 'camera-view') {
+      adjust(false)
+      through(!shooting)
+    } else if (action === 'view-ortho') {
+      through(false)
+      setOrtho(!ortho)
+    } else if (action === 'toggle-toolbar') setToolbar(!toolbar)
+    else if (action && Object.hasOwn(viewDirections, action)) {
+      through(false)
+      look(faceAxis(free, viewDirections[action as keyof typeof viewDirections]))
+      shift(true)
+    } else return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+  })
+  useEffect(() => {
+    const note = (e: KeyboardEvent) => viewKey(e)
+    window.addEventListener('keydown', note, true)
+    return () => window.removeEventListener('keydown', note, true)
+  }, [])
   const props = !shooting && !ink && equipment
   const lamps = scene.objects.filter((o) => o.light && visible(o.id))
   const chosen = current && canMove(s, current) ? current : undefined
@@ -528,9 +938,53 @@ export function SetView({
   const meterPin = s.meter.point && xy(s.meter.point, c, w, h)
   const grip = contacts && pinned.length > 0 && !ink
   if (editJoints) rig.set(take.pose)
-  const controls = !showing && props && s.tab !== 'pose'
+  const nearest = editJoints ? xy(rig.point(handle).applyMatrix4(focusRoot), c, w, h) : undefined
+  const suggested = () => {
+    const left = 65,
+      right = w - sideWidth - 14,
+      bottom = h - sideHeight - 87
+    const visible = [
+      'head',
+      'chest',
+      'hips',
+      'leftHand',
+      'rightHand',
+      'leftLowerArm',
+      'rightLowerArm',
+      'leftLowerLeg',
+      'rightLowerLeg',
+      'leftFoot',
+      'rightFoot',
+    ]
+      .filter((k) => rig.rig.mapping[k])
+      .map((k) => xy(rig.point(k).applyMatrix4(focusRoot), c, w, h))
+    const cost = ({ left: x, top: y }: { left: number; top: number }) => {
+      const contains = (p: { x: number; y: number }) =>
+        p.x > x - 36 && p.x < x + sideWidth + 38 && p.y > y - 35 && p.y < y + sideHeight + 70
+      return (
+        visible.reduce((sum, p, i) => sum + (contains(p) ? (i < 2 ? 8 : 1) : 0), 0) +
+        (nearest && contains(nearest) ? 20 : 0)
+      )
+    }
+    if (window.innerWidth <= 700) return { left: 52, top: Math.max(66, bottom) }
+    return [
+      { left: right, top: w < 580 ? 56 : 12 },
+      { left: right, top: bottom },
+      { left, top: 66 },
+      { left, top: bottom },
+      { left, top: Math.max(66, bottom - 78) },
+    ].sort((a, b) => cost(a) - cost(b))[0]
+  }
+  const controls =
+    !showing && props && s.tab !== 'pose' && (!poseViewport || !!chosen?.light || !!chosen?.camera)
   return (
-    <main className="ph-stage" data-trying={showing} aria-label="三维影棚">
+    <main
+      className="ph-stage"
+      data-pose-view={poseViewport}
+      data-details={showRig}
+      data-trying={showing}
+      aria-label="三维影棚"
+    >
       <div
         className="ph-stageview"
         ref={host}
@@ -542,10 +996,23 @@ export function SetView({
         data-shoot={shooting}
         onPointerDown={(e) => begin(e)}
         onPointerMove={travel}
+        onPointerLeave={() => {
+          cancelAnimationFrame(hoverFrame.current)
+          highlight('')
+        }}
         onPointerCancel={end}
         onPointerUp={end}
         onLostPointerCapture={end}
-        onContextMenu={(e) => e.preventDefault()}
+        onContextMenu={(e) => {
+          e.preventDefault()
+          if (poseViewport && !drag.current && !showing && !ctl.noMenu.current) {
+            const p = cursor(e)
+            offer(
+              device.current?.hits(c, new Vector2((2 * p.x) / w - 1, 1 - (2 * p.y) / h)).slice(0, 8) ?? [],
+            )
+            showMenu(new Vector2(e.clientX, e.clientY))
+          }
+        }}
         onDragOver={(e) => {
           if (assets.dragging(e)) {
             e.preventDefault()
@@ -582,6 +1049,41 @@ export function SetView({
         {recipient && <span className="ph-drop-target">{recipient}</span>}
         <div className="pr-sheet" style={{ width: w, height: h }}>
           <canvas aria-label="3D 分镜预演" ref={surface} />
+          {poseViewport &&
+            !showing &&
+            !shooting &&
+            tool === 'select' &&
+            (s.tab === 'gear' || s.tab === 'prop') && (
+              <GripOverlay
+                s={s}
+                c={c}
+                w={w}
+                h={h}
+                aim={(e, roll) => {
+                  if (pointerAction(e) !== 'none' || e.button !== 0 || s.pickingGrip) return
+                  e.preventDefault()
+                  e.stopPropagation()
+                  host.current!.focus({ preventScroll: true })
+                  if (ctl.aim(cursor(e), e.pointerId, roll)) host.current!.setPointerCapture(e.pointerId)
+                }}
+              />
+            )}
+          {editJoints && skin && !dragging && <SkinHint part={skin} root={focusRoot} c={c} w={w} h={h} />}
+          {ctl.rectangle && <div className="pv-rect" style={ctl.rectangle} />}
+          {poseViewport && !showing && !shooting && tool === 'select' && (
+            <AxisControl
+              s={s}
+              ctl={ctl}
+              start={(e, mode, axis) => {
+                if (pointerAction(e) !== 'none' || e.button !== 0) return
+                e.preventDefault()
+                e.stopPropagation()
+                host.current!.focus({ preventScroll: true })
+                if (ctl.begin(mode, s.selection.selected, cursor(e), e.pointerId, axis))
+                  host.current!.setPointerCapture(e.pointerId)
+              }}
+            />
+          )}
           {meterPin?.visible && s.meter.reading && (
             <div className="ex-pin" aria-label="测光点" style={{ left: meterPin.x, top: meterPin.y }}>
               <span>{s.meter.reading.reason ? '测光点' : fLabel(s.meter.reading.aperture)}</span>
@@ -693,8 +1195,19 @@ export function SetView({
                     </button>
                   )
                 })}
+              {poseViewport && editJoints && (
+                <BendControl
+                  c={c}
+                  w={w}
+                  h={h}
+                  root={focusRoot}
+                  skin={skin}
+                  begin={(e, k) => begin(e, k, undefined, false, k)}
+                />
+              )}
               {editJoints &&
                 (Object.keys(handles) as Handle[]).map((k) => {
+                  if (!rig.rig.mapping[k]) return null
                   const p = xy(rig.point(k).applyMatrix4(focusRoot), c, w, h)
                   return (
                     p.visible && (
@@ -706,6 +1219,14 @@ export function SetView({
                         tabIndex={0}
                         title={'拖动' + handles[k]}
                         aria-label={'拖动' + handles[k]}
+                        data-related={
+                          k === handle ||
+                          k === s.part ||
+                          skin === k ||
+                          take.gear.some(
+                            (g) => g.link?.driver?.bone === k || g.link?.targets?.some((t) => t.bone === k),
+                          )
+                        }
                         aria-pressed={handle === k}
                         style={{ left: p.x, top: p.y }}
                         onKeyDown={(e) => {
@@ -718,11 +1239,16 @@ export function SetView({
                 })}
               {grip && (
                 <svg className="ph-guides" aria-label="握点检查">
-                  {pinned.map(({ actual, socket, error }, i) => {
-                    const a = xy(actual.clone().applyMatrix4(focusRoot), c, w, h),
-                      t = xy(socket.clone().applyMatrix4(focusRoot), c, w, h)
+                  {pinned.map(({ actual, socket, error, palmGap }, i) => {
+                    const a = xy(
+                        poseViewport ? actual.clone() : actual.clone().applyMatrix4(focusRoot),
+                        c,
+                        w,
+                        h,
+                      ),
+                      t = xy(poseViewport ? socket.clone() : socket.clone().applyMatrix4(focusRoot), c, w, h)
                     return (
-                      <g key={i} stroke={error > 0.003 ? '#ff8060' : '#63d4c8'}>
+                      <g key={i} stroke={Math.max(error, palmGap ?? 0) > 0.003 ? '#ff8060' : '#63d4c8'}>
                         <line x1={a.x} y1={a.y} x2={t.x} y2={t.y} />
                         <circle cx={a.x} cy={a.y} r={4} fill="white" />
                         <circle cx={t.x} cy={t.y} r={7} fill="none" />
@@ -735,6 +1261,88 @@ export function SetView({
           )}
         </div>
       </div>
+      {depthCam && (
+        <DepthView
+          paper={side}
+          camera={depthCam}
+          flip={() => flip(!flipDepth)}
+          close={() => toggleDepth(false)}
+          width={sideWidth}
+          height={sideHeight}
+          suggested={suggested()}
+          bounds={{ w, h }}
+        />
+      )}
+      {menu && (
+        <div
+          className="pv-context"
+          role="menu"
+          style={{
+            left: Math.min(innerWidth - 180, menu.x),
+            top: Math.max(12, Math.min(innerHeight - 190 - choices.length * 34, menu.y)),
+          }}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) showMenu(undefined)
+          }}
+        >
+          {choices.map(({ id, part }) => {
+            const o = scene.objects.find((o) => o.id === id)
+            if (!o) return null
+            return (
+              <button
+                role="menuitem"
+                key={id + part}
+                onClick={() => {
+                  select(id)
+                  if (part && actorType(o)) s.setPart(part)
+                  showMenu(undefined)
+                }}
+              >
+                {o.name}
+                {part ? ' · ' + boneName(part) : ''}
+              </button>
+            )
+          })}
+          <button
+            autoFocus
+            role="menuitem"
+            onClick={() => {
+              frameHere()
+              showMenu(undefined)
+            }}
+          >
+            聚焦所选 <kbd>{shortcutFor('frame-selected', mac)}</kbd>
+          </button>
+          <button
+            role="menuitem"
+            onClick={() => {
+              home()
+              showMenu(undefined)
+            }}
+          >
+            影棚全景 <kbd>Home</kbd>
+          </button>
+          <button
+            role="menuitem"
+            onClick={() => {
+              through(false)
+              setOrtho(!ortho)
+              showMenu(undefined)
+            }}
+          >
+            切换投影 <kbd>5</kbd>
+          </button>
+          <button
+            role="menuitem"
+            onClick={() => {
+              setToolbar(!toolbar)
+              showMenu(undefined)
+            }}
+          >
+            工具栏 <kbd>T</kbd>
+          </button>
+        </div>
+      )}
       <div className="ph-view-switch ph-float">
         <button aria-pressed={!shooting} onClick={() => through(false)} title="环绕观察，不影响机位">
           <Eye />
@@ -743,19 +1351,72 @@ export function SetView({
         <button
           aria-pressed={shooting}
           onClick={() => {
+            adjust(!poseViewport)
             through(true)
             if (!showing) s.open('camera')
           }}
-          title={showing ? '查看预览机位' : '拖动和滚轮将修改拍摄机位'}
+          title={showing || poseViewport ? '查看预览机位 · 0' : '拖动和滚轮将修改拍摄机位'}
         >
           <Camera />
           机位视角
         </button>
+        {poseViewport && shooting && !showing && (
+          <button aria-pressed={adjustCamera} onClick={() => adjust(!adjustCamera)}>
+            {adjustCamera ? '结束调机位' : '调整机位'}
+          </button>
+        )}
+        {poseViewport && !shooting && (
+          <button
+            title="切换投影 · 5"
+            aria-label="切换投影"
+            aria-pressed={ortho}
+            onClick={() => setOrtho(!ortho)}
+          >
+            {ortho ? '正交' : '透视'}
+          </button>
+        )}
       </div>
-      <div className="ph-scene-tools ph-float">
+      <div className="ph-scene-tools ph-float" style={toolbar ? undefined : { display: 'none' }}>
+        {poseViewport &&
+          tools.map(([key, label, Icon]) => (
+            <button
+              key={key}
+              title={label}
+              aria-label={label.split(' · ')[0]}
+              aria-pressed={tool === 'select' && ctl.tool === key}
+              onClick={() => {
+                choose('select')
+                ctl.changeTool(key)
+              }}
+            >
+              <Icon />
+            </button>
+          ))}
+        {poseViewport && editJoints && (
+          <>
+            <i />
+            <button
+              title="显示全部关节"
+              aria-label="显示全部关节"
+              aria-pressed={showRig}
+              onClick={() => toggleRig(!showRig)}
+            >
+              <Bone />
+            </button>
+            <button
+              title="侧视 · 调纵深"
+              aria-label="侧视"
+              aria-pressed={sideOpen}
+              onClick={() => toggleDepth(!depth)}
+            >
+              <PanelRightOpen />
+            </button>
+          </>
+        )}
+        {poseViewport && <i />}
         {(
           [
-            ['select', '选择与移动', SquareMousePointer],
+            ...(!poseViewport ? ([['select', '选择与移动', SquareMousePointer]] as const) : []),
             ['orbit', '环绕', Orbit],
             ['pan', '平移视图', Hand],
           ] as const
@@ -850,6 +1511,17 @@ export function SetView({
           设为机位
         </button>
       )}
+      {rotation && (
+        <div className="pv-value" role="status">
+          {rotation}
+        </div>
+      )}
+      {ctl.status && (
+        <div className="pv-value" role="status">
+          <strong>{ctl.status}</strong>
+          <span>Enter 确定 · Esc 取消</span>
+        </div>
+      )}
       <footer className="ph-stage-status">
         <span
           className="pr-camera-info"
@@ -861,10 +1533,20 @@ export function SetView({
           {showing
             ? '预览中 · Esc 取消'
             : shooting
-              ? '拖动修改机位'
+              ? adjustCamera
+                ? '拖动修改机位'
+                : '查看机位 · 拖动返回观察'
               : editJoints
-                ? '拖动关节点调姿态'
-                : '拖动物件移动 · Shift 升降'}
+                ? poseViewport
+                  ? '拖动身体摆姿 · 菱形调弯向'
+                  : '拖动关节点调姿态'
+                : !poseViewport || s.tab === 'light'
+                  ? '拖动灯架移动 · Shift 升降'
+                  : s.pickingGrip
+                    ? '点选道具表面'
+                    : s.tab === 'gear'
+                      ? '拖动剑身移动 · 末端调方向'
+                      : 'G 移动 · R 旋转 · S 缩放'}
         </span>
         <span className="ph-fill" />
         {s.ready && issues.length > 0 && (

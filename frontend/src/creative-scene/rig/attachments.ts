@@ -137,17 +137,8 @@ export function report(s: Space, socket: Socket, t: SceneTransform): Report {
   return { bone: socket.bone, socket: goal, actual, error: goal.distanceTo(actual), palmGap }
 }
 
-/** Solve in actor space. IK targets the wrist, not the handle; the two differ
- * by the calibrated palm offset. The native solver caps reach at limb length. */
-export function reach(s: Space, current: Pose, socket: Socket, t: SceneTransform): Pose {
-  const { rig: p } = s
-  const end = socket.bone,
-    chain = ikChains[end]
-  if (!chain || !end.endsWith('Hand')) throw Error('请指定左手或右手作为接触目标')
-  const [a, b] = chain
-  const A = boneMatrix(p, a),
-    B = boneMatrix(p, b),
-    C = boneMatrix(p, end)
+export function wristTarget(s: Space, socket: Socket, t: SceneTransform) {
+  const C = boneMatrix(s.rig, socket.bone)
   const object = s.parent.clone().multiply(localMatrix(t))
   const goal = v3(socket.point).applyMatrix4(object).applyMatrix4(s.actor.clone().invert())
   const q = socket.position_only
@@ -160,6 +151,20 @@ export function reach(s: Space, current: Pose, socket: Socket, t: SceneTransform
         .normalize()
   const offset = v3(socket.position).multiply(new Vector3().setFromMatrixScale(C)).applyQuaternion(q)
   const wrist = goal.sub(offset)
+  return { wrist, q }
+}
+/** Solve in actor space. IK targets the wrist, not the handle; the two differ
+ * by the calibrated palm offset. The native solver caps reach at limb length. */
+export function reach(s: Space, current: Pose, socket: Socket, t: SceneTransform): Pose {
+  const { rig: p } = s
+  const end = socket.bone,
+    chain = ikChains[end]
+  if (!chain || !end.endsWith('Hand')) throw Error('请指定左手或右手作为接触目标')
+  const [a, b] = chain
+  const A = boneMatrix(p, a),
+    B = boneMatrix(p, b),
+    C = boneMatrix(p, end)
+  const { wrist, q } = wristTarget(s, socket, t)
   if (!socket.pole && wrist.distanceTo(pos(C)) < 1e-5 && q.angleTo(rotation(C)) < 0.00002) return current
   const limb = twoBone(pos(A), pos(B), pos(C), new Vector3(1, 0, 0).applyQuaternion(rotation(A)))
   const solved = solveTwoBone(limb, wrist, socket.pole ? v3(socket.pole) : undefined)

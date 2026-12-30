@@ -31,6 +31,11 @@ export function useGesture(enabled: boolean, commit: (draft: Draft, key: EditKey
       pointer.current = undefined
       preview(undefined)
     }
+    const right = (e: MouseEvent) => {
+      if (e.button !== 2 || !pointer.current) return
+      pointer.current.cancelled = true
+      preview(undefined)
+    }
     const cancel = (e: KeyboardEvent) => {
       const d = pointer.current
       if (!d?.value) return
@@ -44,12 +49,16 @@ export function useGesture(enabled: boolean, commit: (draft: Draft, key: EditKey
     window.addEventListener('pointerdown', start, true)
     window.addEventListener('pointerup', stop, true)
     window.addEventListener('pointercancel', stop, true)
+    window.addEventListener('lostpointercapture', stop, true)
+    window.addEventListener('mousedown', right, true)
     window.addEventListener('blur', blur)
     window.addEventListener('keydown', cancel, true)
     return () => {
       window.removeEventListener('pointerdown', start, true)
       window.removeEventListener('pointerup', stop, true)
       window.removeEventListener('pointercancel', stop, true)
+      window.removeEventListener('lostpointercapture', stop, true)
+      window.removeEventListener('mousedown', right, true)
       window.removeEventListener('blur', blur)
       window.removeEventListener('keydown', cancel, true)
     }

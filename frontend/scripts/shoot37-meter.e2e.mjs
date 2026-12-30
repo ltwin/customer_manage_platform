@@ -1,6 +1,6 @@
 import { testStudio } from './shoot34-harness.mjs'
 import { strict as assert } from 'node:assert'
-if (process.env.EXPO_DEMO !== 'v37') throw Error('只使用 V37 演示')
+if (!['v37', 'v38'].includes(process.env.EXPO_DEMO)) throw Error('只使用 V37 或 V38 演示')
 await testStudio('同一受光点测量与反推', async ({ fresh, ph, ready, page, click, shot, until, writes }) => {
   await fresh('V37 现场测光', true)
   await page.locator('.ph-startup').getByText('放置摄影棚', { exact: true }).click()

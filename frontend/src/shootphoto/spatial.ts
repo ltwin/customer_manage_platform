@@ -1,6 +1,7 @@
 import { kitFor, studioLamp, type Kit } from '../creative-scene/fixtures/catalog.ts'
-import { fixtureStudio } from '../shootbinding/version.ts'
-import { localMatrix } from '../creative-scene/state/world.ts'
+import { atFrame } from '../creative-scene/rig/relations.ts'
+import { fixtureStudio, poseViewport } from '../shootbinding/version.ts'
+import { localMatrix, localUnder } from '../creative-scene/state/world.ts'
 import { Euler, MathUtils, Matrix4, Quaternion, Vector3 } from 'three'
 import type { SceneObject } from '../creative-scene/api.ts'
 import { newModelInstance } from '../creative-scene/editing.ts'
@@ -29,6 +30,7 @@ export function blocking(original: Matrix4, d: Pick<Draft, 'offset' | 'turn'>) {
     .premultiply(new Matrix4().makeTranslation(...xyz(base.add(v(d.offset ?? [0, 0, 0])))))
 }
 export function subject(b: Base, d: Draft) {
+  if (d.placement) return b.base.view.world(b.actor.parent_id).multiply(localMatrix(d.placement))
   const m = b.base.view.world(b.actor.id)
   return blocking(m, d).multiply(m)
 }
@@ -51,6 +53,16 @@ export function lensIn(lens: Lens, transform: Matrix4): Lens {
 }
 export function moveActor(b: Base, d: Draft, patch: Pick<Draft, 'turn' | 'offset'>, follow: boolean) {
   const next = { ...d, ...patch }
+  if (d.placement) {
+    const base = b.base.view.world(b.actor.id)
+    const now = subject(b, d)
+    const turn = rad((patch.turn ?? d.turn ?? 0) - (d.turn ?? 0))
+    const pos = patch.offset ? position(base).add(v(patch.offset)) : position(now)
+    const matrix = new Matrix4().makeRotationY(turn).multiply(now).setPosition(pos)
+    const local = localUnder(b.base.view.world(b.actor.parent_id), matrix)
+    if (!local) throw Error('无法换算站位')
+    next.placement = local
+  }
   if (!follow) {
     const local = subject(b, next).invert().multiply(subject(b, d))
     next.take = { ...d.take, lens: lensIn(d.take.lens, local) }
@@ -112,10 +124,21 @@ export function relocate(b: Base, d: Draft, o: SceneObject, at: Vector3, follow 
   if (o.id === b.actor.id)
     return moveActor(b, d, { offset: xyz(at.clone().sub(position(b.base.view.world(o.id)))) }, follow)
   if (o.id === b.shot.camera_object_id) return moveCamera(d, subject(b, d), at)
-  const parent = o.light && o.parent_id ? b.base.view.world(o.parent_id) : undefined
-  if (o.locked || o.bone_links?.length || (o.parent_id && !parent)) return d
+  const parent = (o.light || poseViewport) && o.parent_id ? b.base.view.world(o.parent_id) : undefined
+  const link = atFrame(o.bone_links, b.shot.frame)
+  if (
+    o.locked ||
+    (link && (!poseViewport || (link.mode !== 'fixed' && link.mode !== 'free'))) ||
+    (o.parent_id && !parent)
+  )
+    return d
   const local = parent ? at.clone().applyMatrix4(parent.clone().invert()) : at
   const result = { ...o, transform: { ...o.transform, position: xyz(local) } }
+  if (link)
+    return withObject(d, {
+      ...result,
+      bone_links: [{ ...link, frame: b.shot.frame, placement: result.transform }],
+    })
   const aim = d.tracking?.[o.id]
   return withObject(
     d,

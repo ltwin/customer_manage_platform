@@ -6,7 +6,7 @@ import { kitFor } from '../creative-scene/fixtures/catalog.ts'
 import { fixtureStudio, sharedStudio, meterStudio } from '../shootbinding/version.ts'
 import { grounds, studioFloor } from './grounds.ts'
 import { aimed, blocking, targetOf, type Aim } from './spatial.ts'
-import { Matrix4, Quaternion, Vector3 } from 'three'
+import { Quaternion, Vector3 } from 'three'
 import type {
   SceneDocument,
   SceneObject,
@@ -26,6 +26,7 @@ import { setup, stage, gearAt, type EditState } from '../shootcamera/session.ts'
 import { blankTake, camera, relativeLens, type Take } from '../shootpose/frame.ts'
 import { loadBody, female, male } from '../shootpose/body.ts'
 import { prepareStudio } from '../shootpose/studio.ts'
+import { equipmentSlot, gearSource } from '../shootpose/props.ts'
 import { nativeEquipment, studioObjects, label } from '../shootpose/layout.ts'
 import { lastUsed, writeTakes } from '../shootstudio/tracks.mjs'
 import { registerRig } from '../shootbinding/native.ts'
@@ -34,6 +35,7 @@ import { syncGrip } from '../shootbinding/grip.ts'
 type CameraFields = NonNullable<SceneObject['camera']>
 export type Draft = EditState & {
   surfaces?: Record<string, NonNullable<SceneObject['material_slots']>>
+  placement?: SceneObject['transform']
   offset?: number[]
   turn?: number
   placed?: Record<string, SceneObject>
@@ -234,6 +236,9 @@ export async function enter(
     actor: base.actor ?? blank,
     // Reference skeletons for subjects placed after opening an empty set.
     rigs: new Map([[rig.id, rig]]),
+    // Draft IDs survive a pointer preview and a second pose adjustment.
+    // Never share the table across documents or shots.
+    equipmentIDs: new Map<string, string>(),
     added: !!base.actor && !source,
     hasMarker: !!m,
   }
@@ -245,27 +250,43 @@ function replaceEquipment(
   frame: number,
   items: SceneObject[],
   equipment: SceneObject[],
+  gear: Take['gear'],
+  ids?: Map<string, string>,
 ) {
-  const world = worldOf(objects)(id)
-  const links = items.filter(
-    (o) => atFrame(o.bone_links, frame)?.mode === 'follow' && atFrame(o.bone_links, frame)?.actor_id === id,
+  const matrix = worldOf(objects)
+  const world = matrix(id)
+  const held = items.filter((o) => atFrame(o.bone_links, frame)?.actor_id === id)
+  const managed = new Set(
+    gearAt(held, frame, world.getMaxScaleOnAxis(), world, matrix).map((g) => g[gearSource]),
   )
-  if (
-    links.length !== gearAt(links, frame, world.getMaxScaleOnAxis()).length ||
-    links.some((o) => o.locked || o.parent_id)
-  )
-    throw Error('请先在通用模式检查道具的层级和绑定。')
+  const links = held.filter((o) => managed.has(o.id))
+  const locked = lockedIn(objects)
+  if (links.some((o) => locked(o.id))) throw Error('道具或父级已锁定，请先解锁。')
   const pending = new Set(links.map((o) => o.id))
+  let index = 0
   const changed = equipment.map((o) => {
     if (o.parent_id) return o
+    const source = gear[index++]?.[gearSource]
     const old =
-      o.model?.builtin && links.find((i) => pending.has(i.id) && i.model?.builtin === o.model?.builtin)
+      o.model?.builtin &&
+      links.find(
+        (i) => pending.has(i.id) && i.model?.builtin === o.model?.builtin && (!source || source === i.id),
+      )
     if (old) pending.delete(old.id)
-    const transform = localUnder(new Matrix4(), world.clone().multiply(localMatrix(o.transform)))
+    const slot = equipmentSlot(id, index, o.model?.builtin ?? o.name)
+    const pendingID = old ? old.id : (ids?.get(slot) ?? o.id)
+    ids?.set(slot, pendingID)
+    const transform = localUnder(
+      matrix(old ? old.parent_id : null),
+      world.clone().multiply(localMatrix(o.transform)),
+    )
     if (!transform) throw Error('道具超出场景范围')
     return {
       ...o,
-      ...(old ? { id: old.id, order: old.order, name: old.name, material_slots: old.material_slots } : {}),
+      id: pendingID,
+      ...(old
+        ? { parent_id: old.parent_id, order: old.order, name: old.name, material_slots: old.material_slots }
+        : {}),
       transform,
       bone_links: o.bone_links?.map((k) => ({
         ...k,
@@ -317,7 +338,15 @@ export function materialize(b: Base, d: Draft) {
   let objects = state.objects.map((o) => (o === cam ? lens : o))
   if (JSON.stringify(d.take.gear) !== JSON.stringify(base.initial.take.gear) || d.take.seat) {
     const contents = nativeEquipment(syncGrip(rig, d.take), rig, actor.id)
-    objects = replaceEquipment(objects, actor.id, shot.frame, base.items, contents)
+    objects = replaceEquipment(
+      objects,
+      actor.id,
+      shot.frame,
+      base.items,
+      contents,
+      d.take.gear,
+      b.equipmentIDs,
+    )
   }
   const added = Object.values(d.placed ?? {}).filter((o) => !objects.some((a) => a.id === o.id))
   let assembled = [...objects, ...added, ...d.lamps].map((o) => {
@@ -327,6 +356,16 @@ export function materialize(b: Base, d: Draft) {
       ? aimed(at, targetOf(b, d, aim), at.parent_id ? b.base.view.world(at.parent_id) : undefined)
       : at
   })
+  if (d.placement) {
+    assembled = assembled.map((o) => (o.id === actor.id ? { ...o, transform: d.placement! } : o))
+    const world = worldOf(assembled)
+    const pose = world(actor.id).multiply(camera(d.take.lens).matrixWorld)
+    const transform = localUnder(world(cam.parent_id), pose)
+    if (!transform) throw Error('无法保持摄影机位置，请检查父级缩放。')
+    assembled = assembled.map((o) =>
+      o.id === cam.id ? { ...o, transform: { ...transform, scale: cam.transform.scale } } : o,
+    )
+  }
   for (const [id, assets] of Object.entries(d.accessories ?? {})) {
     if (!assembled.some((o) => o.id === id && o.visible)) continue
     const shown = shownIn(base.state.objects)
@@ -336,6 +375,8 @@ export function materialize(b: Base, d: Draft) {
       shot.frame,
       base.state.objects.filter((o) => shown(o.id)),
       assets.local,
+      assets.gear,
+      b.equipmentIDs,
     )
   }
   return {

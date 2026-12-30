@@ -53,7 +53,12 @@ export type AssetChoice =
   | SiteChoice
   | Tile
 type Entry = { asset: AssetChoice; name: string }
-type Options = { both: boolean; gear: boolean; localLight?: boolean }
+type Options = {
+  part?: import('../creative-scene/pose/semantic.ts').PosePart
+  both: boolean
+  gear: boolean
+  localLight?: boolean
+}
 type Candidate = {
   id: string
   tab: Section
@@ -275,7 +280,7 @@ async function build(
       const card = asset.card
       const base = 'builtin' in card ? readBuiltin(card.builtin) : await getPose(card)
       const ref = base.guide && base.guide.body !== rig.id ? await loadBody(base.guide.body) : undefined
-      const next = presetTake(rig, take, base, options.both && !!base.guide, options.gear, ref)
+      const next = presetTake(rig, take, base, options.both && !!base.guide, options.gear, ref, options.part)
       return { id: actor.id, tab: 'pose', draft: update(next, rig), guide: !!base.guide }
     }
   }
