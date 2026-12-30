@@ -1,6 +1,6 @@
 import { photoMode } from '../creative-scene/fixtures/flash.ts'
 import { fStopThirds } from '../creative-scene/cameraOptics.ts'
-import { meterStudio, poseViewport } from '../shootbinding/version.ts'
+import { constraintStudio, meterStudio, poseViewport } from '../shootbinding/version.ts'
 import { contactsOf } from '../shootbinding/native.ts'
 import { hasHand } from '../shootbinding/grip.ts'
 import { useStudio } from './session.ts'
@@ -122,7 +122,13 @@ export function CameraTools({
             </label>
           ))}
         </div>
-        <button
+        {constraintStudio ? (
+          <label className="ph-line">
+            <input type="checkbox" checked={!!optics.depth_of_field}
+              onChange={e=>set({...edit,optics:{...optics,depth_of_field:e.target.checked}})}/>
+            景深预览
+          </label>
+        ) : <button
           disabled={!ready}
           aria-pressed={!!optics.depth_of_field}
           onClick={() => {
@@ -142,7 +148,7 @@ export function CameraTools({
           }}
         >
           对焦头部
-        </button>
+        </button>}
       </details>
     </section>
   )

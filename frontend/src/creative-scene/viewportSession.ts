@@ -31,6 +31,8 @@ export function createViewportSession(ui: EditorStore) {
   return {
     frame,
     device,
+    targetPick: createStore<{owner: string; field:'target'|'focus'} | null>(()=>null),
+    afterDraw: new Set<() => void>(),
     generation: 0,
     ui,
     presented: undefined as object | undefined,

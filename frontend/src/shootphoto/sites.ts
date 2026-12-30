@@ -1,3 +1,4 @@
+import { trackRefs } from '../creative-scene/rig/tracking.ts'
 import { meterStudio } from '../shootbinding/version.ts'
 import { starterFlash } from '../creative-scene/fixtures/flash.ts'
 import { Vector3 } from 'three'
@@ -71,6 +72,8 @@ export function removableSet(objects: readonly SceneObject[], root: string, remo
   const cut = subtree(objects, [root])
   for (const node of objects) {
     if (!cut.has(node.id)) {
+      if (trackRefs(node).some((point) => cut.has(point.object_id)))
+        return '仍有物件在跟踪组内目标，请先检查物体约束。'
       if (node.camera?.focus_object_id && cut.has(node.camera.focus_object_id))
         return '摄影机正在对焦组内物件，请先解除对焦。'
       if (node.bone_links?.some((k) => k.actor_id && cut.has(k.actor_id)))

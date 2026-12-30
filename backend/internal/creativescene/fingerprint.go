@@ -55,14 +55,22 @@ func Fingerprint(s Scene, cameraID, pass string) (string, bool) {
 	keepFull, keepAncestor := fingerprintScope(s.Objects, cameraID, pass)
 	found := false
 	for _, o := range s.Objects {
+		o.Tracking = renderTracking(&o, cameraID, pass)
 		if keepAncestor[o.ID] {
-			p.Objects = append(p.Objects, Object{
+			ancestor := Object{
 				ID:        o.ID,
 				Kind:      o.Kind,
 				ParentID:  o.ParentID,
 				Transform: o.Transform,
+				Tracking:  o.Tracking,
 				Visible:   shown(o.ID),
-			})
+			}
+			// An off-axis camera can turn its children when its focal
+			// length changes, even if this pass uses another camera.
+			if o.Tracking != nil && o.Tracking.Anchor != nil && o.Camera != nil {
+				ancestor.Camera = &Camera{FocalMM: o.Camera.FocalMM, SensorMM: o.Camera.SensorMM, Aspect: o.Camera.Aspect}
+			}
+			p.Objects = append(p.Objects, ancestor)
 			continue
 		}
 		if !keepFull[o.ID] {
@@ -168,6 +176,23 @@ func Fingerprint(s Scene, cameraID, pass string) (string, bool) {
 	return fingerprintVersion + ":" + hex.EncodeToString(sum[:]), true
 }
 
+// Disabled constraints and unused focus distances cannot change this pass.
+// Fingerprint receives the sampled frame. A key in another shot must not
+// make this image stale or pull its other camera into the dependency graph.
+func renderTracking(o *Object, cameraID, pass string) *Tracking {
+	if o.Tracking.empty() || o.Tracking.Disabled {
+		return nil
+	}
+	t := *o.Tracking
+	if o.ID != cameraID || pass == PassLine || o.Camera == nil || o.Camera.DepthOfField == nil || !*o.Camera.DepthOfField {
+		t.Focus = nil
+	}
+	if t.empty() {
+		return nil
+	}
+	return &t
+}
+
 // fingerprintScope splits scene objects into those hashed in full for (cameraID, pass)
 // and non-drawn ancestors (e.g. a non-current camera or non-lit light/volume) whose
 // transform and visibility still move or hide a descendant kept in this pass.
@@ -184,14 +209,29 @@ func fingerprintScope(objects []Object, cameraID, pass string) (keepFull, keepAn
 		keepFull[o.ID] = true
 	}
 	keepAncestor = map[string]bool{}
-	for id := range keepFull {
-		for cur, steps := byID[id], 0; cur != nil && cur.ParentID != nil && steps < len(objects); steps++ {
-			pid := *cur.ParentID
-			if !keepFull[pid] {
-				keepAncestor[pid] = true
-			}
-			cur = byID[pid]
+	var depend func(string)
+	dependencies := func(o *Object) {
+		if o.ParentID != nil {
+			depend(*o.ParentID)
 		}
+		if t := renderTracking(o, cameraID, pass); t != nil {
+			if t.Target != nil {
+				depend(t.Target.ObjectID)
+			}
+			if t.Focus != nil {
+				depend(t.Focus.ObjectID)
+			}
+		}
+	}
+	depend = func(id string) {
+		if keepFull[id] || keepAncestor[id] || byID[id] == nil {
+			return
+		}
+		keepAncestor[id] = true
+		dependencies(byID[id])
+	}
+	for id := range keepFull {
+		dependencies(byID[id])
 	}
 	return keepFull, keepAncestor
 }

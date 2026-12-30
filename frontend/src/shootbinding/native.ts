@@ -1,4 +1,6 @@
+import { resolveTracking } from '../creative-scene/rig/tracking.ts'
 import {
+  boneMatrix,
   atFrame,
   measure,
   resolveLink,
@@ -86,7 +88,12 @@ export function evaluateLinks(scene: EvaluatedScene, frame: number) {
   // attached sleeves, bracers, rings, etc. independent of outliner order.
   for (const o of scene.objects) if (atFrame(o.bone_links, frame)?.targets?.length) process(o)
   for (const o of scene.objects) if (o.bone_links?.length) process(o)
-  const displayed = { ...scene, objects: [...map.values()] }
+  const displayed = resolveTracking({ ...scene, objects: [...map.values()] }, (actor, bone) => {
+    const rig = actorRig(actor)
+    if (!rig) throw Error('正在准备目标骨架')
+    setRig(rig, actor.pose ?? {})
+    return v3([0, 0, 0]).setFromMatrixPosition(boneMatrix(rig, bone))
+  })
   reports.set(displayed, stats)
   return { scene: displayed, stats }
 }

@@ -4,7 +4,7 @@ import { Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial } from 'three'
 import type { SceneObject } from '../api.ts'
 import { docToView } from '../space.ts'
 import { worldOf } from '../state/world.ts'
-import { createEquipment } from './equipment.ts'
+import { createEquipment, equipmentSize } from './equipment.ts'
 import { aperture } from './catalog.ts'
 
 // The model root already includes the local transform and the editor's
@@ -24,9 +24,7 @@ export function FixtureHelper({
 }) {
   const { width, height } = aperture(o.light!)
   const world = useMemo(() => worldOf(objects), [objects])
-  const base = world(o.id).elements
-  const w = width * Math.hypot(base[0], base[1], base[2]),
-    h = height * Math.hypot(base[4], base[5], base[6])
+  const { w, h } = equipmentSize(width, height, world(o.id))
   const floor = objects.find((x) => x.primitive?.builtin === 'ground@1' && x.visible)
   const ground = floor ? world(floor.id).elements[13] : 0
   const { head, modifier, grid, cloth } = o.light!.fixture!

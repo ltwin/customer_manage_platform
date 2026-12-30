@@ -31,7 +31,7 @@ import { Plan } from './Plan.tsx'
 import { CameraSession } from './LiveCamera.tsx'
 import { useGesture } from './useGesture.ts'
 import { LightCompare } from './LightCompare.tsx'
-import { unifiedStudio, poseViewport, liveMonitor, sharedStudio, fixtureStudio } from '../shootbinding/version.ts'
+import { constraintStudio, unifiedStudio, poseViewport, liveMonitor, sharedStudio, fixtureStudio } from '../shootbinding/version.ts'
 import { ServiceContext, type SetChange, StudioContext, type WorkspaceMemory } from './session.ts'
 import { useStation } from './useStation.ts'
 import { Inspector } from './Inspector.tsx'
@@ -137,6 +137,8 @@ function useLayoutSettings(viewport?: PhotographyProps['viewport']) {
     if (!viewport) return {}
     const last = previousLayout.get(viewport)
     const picked = viewport.selection.active ?? undefined
+    // The general editor's current mode takes precedence over the previous panel.
+    const lastTab = last?.selection?.active === picked ? last?.tab : undefined
     return {
       ...last,
       viewport,
@@ -146,7 +148,9 @@ function useLayoutSettings(viewport?: PhotographyProps['viewport']) {
       selection: viewport.selection,
       part: viewport.bone ?? '',
       objectTool: viewport.tool,
-      tab: last?.selection?.active === picked ? last?.tab : undefined,
+      tab: constraintStudio && viewport.posing
+        ? 'pose'
+        : constraintStudio && lastTab === 'pose' ? undefined : lastTab,
       shooting: false,
       orbit: undefined,
       ortho: viewport.camera?.ortho,
@@ -531,7 +535,12 @@ function Desk({
       await host.capture(doc.revision, ops, null, label)
       if (id && tab) {
         memory.picked = id
-        memory.tab = tab
+        memory.tab = constraintStudio && tab === 'pose' ? 'person' : tab
+        if (memory.tab === 'person') {
+          memory.character = id
+          memory.part = ''
+          memory.handle = undefined
+        }
       }
       if (asset) host.library?.placed(asset)
     } catch (e) {
@@ -612,6 +621,7 @@ function Desk({
     confirm: commit,
     memory,
     quick: !!quick,
+    personTab: constraintStudio && !quick ? 'person' : 'pose',
     lockSize: lock,
     solo: visibleSolo,
     isolate,
@@ -722,6 +732,13 @@ function Desk({
   })
   useEffect(() => {
     function keys(e: KeyboardEvent) {
+      const picking = memory.viewport?.stage?.targetPick
+      if (e.key === 'Escape' && picking?.getState()) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        picking.setState(null, true)
+        return
+      }
       if ((e.target as Element)?.closest?.('.cc-agent-panel, .cc-dialog-overlay, .cc-agent-pop, [role=menu]'))
         return
       if (document.querySelector('.cc-agent-shot-view, .cc-workspace .cc-dialog-overlay')) return

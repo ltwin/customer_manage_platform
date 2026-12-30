@@ -6,6 +6,8 @@ import { swivel } from './limbArc.ts'
 import { SurfaceGrip } from './SurfaceGrip.tsx'
 import { SetTools } from './SiteRack.tsx'
 import { useAssets } from './audition.ts'
+import { trackSubject } from './trackSubject.ts'
+import { TrackingPanel } from '../creative-scene/rig/TrackingPanel.tsx'
 import { poseViewport } from '../shootbinding/version.ts'
 import { GripCenter } from '../shootbinding/GripCenter.tsx'
 import { Choice } from '../shootpose/Choice.tsx'
@@ -23,7 +25,7 @@ import {
 import { Joints, Optics } from '../shootpose/Inspector.tsx'
 import { tryPose, whole } from '../shootpose/frame.ts'
 import { syncGrip } from '../shootbinding/grip.ts'
-import { useServices, useStudio, type Section } from './session.ts'
+import { useServices, useStudio } from './session.ts'
 import { Lights, Locator } from './Lights.tsx'
 import { CameraTools, PropsPanel } from './Tools.tsx'
 import { actorType } from './scene.ts'
@@ -45,8 +47,10 @@ export function Inspector({
   pin: (v: boolean) => void
   save: () => void
 }) {
+  const studio = useStudio()
   const {
     tab,
+    personTab,
     pins,
     part,
     pickGrip,
@@ -66,9 +70,11 @@ export function Inspector({
     select,
     toggle,
     ready,
-  } = useStudio()
+    message,
+  } = studio
+  const person = tab === 'pose' || tab === 'person'
+  const tracking = trackSubject(studio)
   const services = useServices()
-  const { message } = useStudio()
   const { take, rig, change } = view
   const { showing } = useAssets()
   const primary = focus.id === b.actor.id
@@ -91,16 +97,17 @@ export function Inspector({
         {tabs.map(([id, t, Icon]) => (
           <button
             key={id}
-            aria-pressed={tab === id || (id === 'gear' && tab === 'prop')}
-            onClick={() => open(id as Section)}
+            aria-pressed={tab === id || (id === 'pose' && person) || (id === 'gear' && tab === 'prop')}
+            aria-label={id === 'pose' && personTab === 'person' ? '人物属性' : undefined}
+            onClick={() => open(id === 'pose' ? (person ? tab : personTab) : id)}
           >
             <Icon />
-            {t}
+            {id === 'pose' && personTab === 'person' ? '人物' : t}
           </button>
         ))}
       </div>
       <div className="pr-scroll" key={tab + (tab === 'prop' || tab === 'light' ? (current?.id ?? '') : '')}>
-        {!actors.length && (tab === 'pose' || tab === 'gear') && (
+        {!actors.length && (person || tab === 'gear') && (
           <section className="ph-no-person">
             <strong>{imported ? '当前人物使用自定义骨架' : '场景中还没有人物'}</strong>
             <p>
@@ -113,7 +120,7 @@ export function Inspector({
             </button>
           </section>
         )}
-        {tab === 'pose' && !!actors.length && (
+        {person && !!actors.length && (
           <>
             <section className="ph-who">
               <div className="ph-line">
@@ -139,57 +146,73 @@ export function Inspector({
                   <Save />
                 </button>
               </div>
-              <div className="ph-more">
-                <button className="ph-action" disabled={!ready} onClick={showPoses}>
-                  <Images />
-                  姿态库
-                </button>
-                <button
-                  disabled={!ready}
-                  onClick={() => change({ ...take, pose: {}, gear: [], seat: undefined })}
-                >
-                  T-POSE
-                </button>
-              </div>
-              <div className="ph-more">
-                <button
-                  disabled={!ready}
-                  onClick={() =>
-                    change(
-                      syncGrip(
-                        rig,
-                        tryPose(
-                          rig,
-                          take,
-                          { title: '镜像', description: '', asset: rig.asset(take.pose), guide: take },
-                          { ...whole, mirror: true, framing: false },
-                        ),
-                      ),
-                    )
-                  }
-                >
-                  <FlipHorizontal2 />
-                  左右镜像
-                </button>
-                <button
-                  disabled={!ready}
-                  onClick={() =>
-                    change(
-                      primary
-                        ? { ...b.initial.take, lens: take.lens }
-                        : { ...take, pose: b.base.state.objects.find((o) => o.id === focus.id)?.pose ?? {} },
-                    )
-                  }
-                >
-                  <RotateCcw />
-                  还原姿态
-                </button>
-              </div>
+              {personTab === 'person' && (
+                <div className="pr-switch ph-person-mode" role="group" aria-label="人物操作">
+                  <button aria-pressed={tab === 'person'} onClick={() => open('person')}>
+                    站位
+                  </button>
+                  <button aria-pressed={tab === 'pose'} disabled={!ready} onClick={() => open('pose')}>
+                    摆姿
+                  </button>
+                </div>
+              )}
+              {tab === 'pose' && (
+                <>
+                  <div className="ph-more">
+                    <button className="ph-action" disabled={!ready} onClick={showPoses}>
+                      <Images />
+                      姿态库
+                    </button>
+                    <button
+                      disabled={!ready}
+                      onClick={() => change({ ...take, pose: {}, gear: [], seat: undefined })}
+                    >
+                      T-POSE
+                    </button>
+                  </div>
+                  <div className="ph-more">
+                    <button
+                      disabled={!ready}
+                      onClick={() =>
+                        change(
+                          syncGrip(
+                            rig,
+                            tryPose(
+                              rig,
+                              take,
+                              { title: '镜像', description: '', asset: rig.asset(take.pose), guide: take },
+                              { ...whole, mirror: true, framing: false },
+                            ),
+                          ),
+                        )
+                      }
+                    >
+                      <FlipHorizontal2 />
+                      左右镜像
+                    </button>
+                    <button
+                      disabled={!ready}
+                      onClick={() =>
+                        change(
+                          primary
+                            ? { ...b.initial.take, lens: take.lens }
+                            : { ...take, pose: b.base.state.objects.find((o) => o.id === focus.id)?.pose ?? {} },
+                        )
+                      }
+                    >
+                      <RotateCcw />
+                      还原姿态
+                    </button>
+                  </div>
+                </>
+              )}
             </section>
-            {ready ? (
+            {tab === 'person' ? (
+              <Locator key={focus.id} object={focus} />
+            ) : ready ? (
               <>
                 {poseViewport && <PoseFocus />}
-                {poseViewport ? (
+                {personTab === 'person' ? null : poseViewport ? (
                   <details className="pv-group">
                     <summary>站位与朝向</summary>
                     <Locator object={focus} />
@@ -202,6 +225,7 @@ export function Inspector({
                   {...view}
                   activePart={poseViewport ? part : undefined}
                   compact={poseViewport}
+                  modeSwitch={personTab === 'person'}
                   swivel={poseViewport ? swivel : undefined}
                   toggle={toggle}
                   offset={
@@ -303,12 +327,13 @@ export function Inspector({
         )}
         {tab === 'camera' && (
           <>
+            {tracking && <TrackingPanel key={tracking.owner.id} edit={tracking} photo/>}
             <CameraTools
               {...{ edit, set, lock, pin }}
               rig={b.rig}
               scale={b.base.view.world(b.actor.id).getMaxScaleOnAxis()}
             />
-            <Optics {...tools} lock={lock} />
+            <Optics {...tools} lock={lock} tracked={!!current?.tracking?.mode && !current.tracking.disabled}/>
           </>
         )}
         {tab === 'light' && <Lights />}

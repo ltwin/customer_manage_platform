@@ -3,13 +3,15 @@ import { testStudio } from './shoot34-harness.mjs'
 import { instrument, measure } from './shoot39-timing.mjs'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
-assert.equal(process.env.EXPO_DEMO, 'v39')
+const version = process.env.EXPO_DEMO
+assert.ok(['v39', 'v40'].includes(version))
 await testStudio(
   '空场首次进入',
   async ({ page, fresh, ready, enter, click, ph, writes, read, shot }) => {
-    const { doc } = await fresh('V39 空场切换验证')
+    const { doc } = await fresh(version.toUpperCase() + ' 空场切换验证')
     const original = await read(doc)
     const count = writes.length
+    assert.ok(!original.scene.objects.some(o => o.tracking || o.animation?.tracking))
     await page.waitForFunction(() =>
       __mm.events.some((e) => e[1] === 'draw' && e[2].startsWith('general') && e[3]),
     )
@@ -59,6 +61,7 @@ await testStudio(
       await ph.locator('.ph-stageview canvas').waitFor()
       await ph.getByRole('button', { name: '布光', exact: true }).first().click()
       assert.equal(await ph.locator('.ph-startup').count(), 0)
+      assert.equal(await ph.locator('.ct-dot').count(), 0)
       assert.ok(await page.evaluate(() => window.canvas39 === document.querySelector('.ph-stageview canvas')))
     }
     await ready()

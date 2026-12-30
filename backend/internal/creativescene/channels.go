@@ -183,6 +183,7 @@ var channelFields = map[string]func(o *Object) any{
 	"transform.position":           func(o *Object) any { return &o.Transform.Position },
 	"transform.rotation":           func(o *Object) any { return &o.Transform.Rotation },
 	"transform.scale":              func(o *Object) any { return &o.Transform.Scale },
+	"tracking":                     func(o *Object) any { return &o.Tracking },
 	"visible":                      func(o *Object) any { return &o.Visible },
 	"camera.focal_mm":              func(o *Object) any { return &o.Camera.FocalMM },
 	"camera.f_stop":                func(o *Object) any { return &o.Camera.FStop },
@@ -786,6 +787,10 @@ func checkKeyShape(spec *channelSpec, k Key) error {
 		return errors.New("这个属性不能插值，interp 只能用 constant")
 	case len(k.Value) == 0 || bytes.Equal(bytes.TrimSpace(k.Value), []byte("null")):
 		return errors.New("缺少值")
+	}
+	if spec.path == "tracking" {
+		var t Tracking
+		return decodeInput(k.Value, &t)
 	}
 	if spec.path == "light.fixture" {
 		var f LightFixture

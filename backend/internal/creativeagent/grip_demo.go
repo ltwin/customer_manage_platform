@@ -34,6 +34,9 @@ func resolveDemoFrame(ctx context.Context, source creativescene.Scene, frame int
 		}
 		source.Objects[i].Transform = obj.Transform
 		source.Objects[i].Pose = obj.Pose
+		if obj.Camera != nil && source.Objects[i].Camera != nil {
+			source.Objects[i].Camera = obj.Camera
+		}
 	}
 	return source, nil
 }

@@ -1,3 +1,5 @@
+import { CompositionHandle } from '../creative-scene/rig/TrackGuide.tsx'
+import { trackSubject } from './trackSubject.ts'
 import { poseViewport } from '../shootbinding/version.ts'
 import { ExposureScope, type Inspection } from './ExposureScope.tsx'
 import { useMemo } from 'react'
@@ -43,6 +45,7 @@ export function Monitor({
   )?.camera
   const photo = camera?.exposure_mode === 'photo'
   const station = useContext(StudioContext)
+  const tracker = main && !comparing && station?.tab==='camera' ? trackSubject(station) : undefined
   const view = main && photo && !comparing && station ? station.meter.view : 'mixed'
   const doc = useMemo(() => lightView(source, view), [source, view])
   const proof = main && liveMonitor ? station?.proof : undefined
@@ -246,6 +249,7 @@ export function Monitor({
               <ExposureScope pixels={picture.pixels} mode={inspection} />
             )}
             {grid && <div className="pr-thirds" />}
+            {tracker && <CompositionHandle edit={tracker}/>}
           </div>
         )}
         {hist && direct && !busy && picture?.histogram && <Histogram path={picture.histogram} />}
@@ -313,7 +317,7 @@ export function Monitor({
                 ? 'EV₁₀₀ ' +
                   ev100(camera.f_stop ?? 5.6, camera.shutter_s ?? 1 / 160, camera.iso ?? 100).toFixed(1)
                 : lens?.depth_of_field
-                  ? '景深 · ' + Number(lens?.focus ?? 0).toFixed(2) + ' m'
+                  ? '景深 · ' + Number(tracker?.owner.camera?.focus ?? lens?.focus ?? 0).toFixed(2) + ' m'
                   : 'EV ' +
                     (doc.scene.render.exposure_ev > 0 ? '+' : '') +
                     doc.scene.render.exposure_ev.toFixed(1)}

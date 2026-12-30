@@ -40,6 +40,7 @@ export type Draft = EditState & {
   turn?: number
   placed?: Record<string, SceneObject>
   accessories?: Record<string, Pick<Take, 'gear' | 'seat'> & { local: SceneObject[] }>
+  cameraTrack?: SceneObject['tracking']
   tracking?: Record<string, Aim | 'free'>
   recall?: Record<string, number>
   optics: Partial<CameraFields>
@@ -328,6 +329,7 @@ export function materialize(b: Base, d: Draft) {
   const cam = state.objects.find((o) => o.id === shot.camera_object_id)!
   const lens = {
     ...cam,
+    ...(d.cameraTrack && { tracking: d.cameraTrack }),
     camera: {
       ...cameraDefaults,
       ...cam.camera,
@@ -411,6 +413,10 @@ export function capture(b: Base, state: EvaluatedScene, name: string, variant = 
   const frame = hasKeys ? lastUsed(target) + (target.timeline.fps ?? 24) : 0
   if (frame > 100000) throw Error('时间线没有足够空间')
   const input = state.objects.find((o) => o.id === b.shot.camera_object_id)!
+  // Compare authored channels. A solved rotation or a live focal distance
+  // would classify a light-only variant as a new camera angle.
+  const source = new Map((b.recorded ?? b.base.state).objects.map((o) => [o.id, o]))
+  const previousCamera = source.get(input.id) ?? b.base.view.camera
   const cam: SceneObject = { ...input, id: newObjectID(), locked: false, name: label(name + ' · 机位') }
   const marker: Marker = {
     id: newMarkerID(),
@@ -421,17 +427,17 @@ export function capture(b: Base, state: EvaluatedScene, name: string, variant = 
     ...(variant && b.hasMarker
       ? {
           variant_of: b.shot.variant_of ?? b.shot.id,
-          variant_kind: !sameValue(b.actor.pose, state.objects.find((o) => o.id === b.actor.id)?.pose)
+          variant_kind: !sameValue((source.get(b.actor.id) ?? b.actor).pose, state.objects.find((o) => o.id === b.actor.id)?.pose)
             ? 'pose'
-            : !sameValue(input.camera, { ...cameraDefaults, ...b.base.view.camera.camera }) ||
-                !sameValue(input.transform, b.base.view.camera.transform)
+            : !sameValue(input.camera, { ...cameraDefaults, ...previousCamera.camera }) ||
+                !sameValue(input.transform, previousCamera.transform) ||
+                !sameValue(input.tracking ?? {}, previousCamera.tracking ?? {})
               ? 'camera'
               : 'light',
         }
       : {}),
   }
   const original = new Map(target.objects.map((o) => [o.id, o]))
-  const source = new Map((b.recorded ?? b.base.state).objects.map((o) => [o.id, o]))
   const values = new Map<string, SceneObject>()
   for (const o of state.objects) {
     const before = original.get(o.id)

@@ -2,6 +2,7 @@
   { "path": "transform.position", "unit": "placement", "camera_only": false, "sample": "vector" },
   { "path": "transform.rotation", "unit": "placement", "camera_only": false, "sample": "quaternion" },
   { "path": "transform.scale", "unit": "placement", "camera_only": false, "sample": "vector" },
+  { "path": "tracking", "unit": "placement", "camera_only": false, "sample": "discrete" },
   { "path": "visible", "unit": "placement", "camera_only": false, "sample": "discrete" },
   { "path": "camera.focal_mm", "unit": "content", "camera_only": true, "sample": "number" },
   { "path": "camera.f_stop", "unit": "content", "camera_only": true, "sample": "number" },

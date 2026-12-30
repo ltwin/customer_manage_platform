@@ -3,13 +3,15 @@ import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { demoURL } from '../src/shootdemo/entry.ts'
 const version = process.env.EXPO_DEMO ?? 'v34'
-assert.match(version, /^v3[4-9]$/, '未知摄影工作区版本')
+assert.match(version, /^v(3[4-9]|40)$/, '未知摄影工作区版本')
 const entry = demoURL(version)
 export async function testStudio(name, run, instrument) {
   const args = ['--enable-unsafe-swiftshader']
   if (process.env.QA_LIMIT_BROWSER === '1') args.push('--js-flags=--max-old-space-size=384 --max-semi-space-size=8', '--renderer-process-limit=2')
-  const browser = await chromium.launch({ channel: 'chrome', args })
-  const page = await browser.newPage({ viewport: { width: 1440, height: 920 } })
+  const browser = await chromium.launch({ channel: process.env.QA_LIGHT_BROWSER === '1' ? undefined : 'chrome', args })
+  const viewport=process.env.QA_COMPACT === '1' ? {width:1240,height:820} : {width:1440,height:920}
+  const page = await browser.newPage({ viewport })
+  if (process.env.QA_WEBGL === '1') await page.addInitScript(() => Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true }))
   page.setDefaultTimeout(12000)
   await page.addInitScript(() => performance.setResourceTimingBufferSize(12000))
   const ph = page.locator('dialog.ph')
@@ -56,13 +58,16 @@ export async function testStudio(name, run, instrument) {
   // Keep the regular project picker clean. Only the projects this browser
   // created itself may be archived; never match an existing name.
   const fixtures = []
-  const fresh = async (label, studio = false) => {
+  const project = async (label) => {
     const id = await page.evaluate(
       async (label) => (await import('/src/shootexpo/data.ts')).create(label + ' ' + Date.now()),
       label,
     )
     fixtures.push(id)
-    const url = entry + '#/creative/canvases/' + id
+    return {id,url:entry+'#/creative/canvases/'+id}
+  }
+  const fresh = async (label, studio = false) => {
+    const {id,url}=await project(label)
     await page.goto(url)
     await page.locator('.cc-canvas-controls').waitFor()
     if (studio) {
@@ -98,14 +103,14 @@ export async function testStudio(name, run, instrument) {
     await page.goto(entry)
     assert.equal(page.url().split('#')[0], entry, '错误的演示库入口')
     await page.locator('.cc-canvas-controls,.bk-launch,.bk').first().waitFor()
-    await run({ page, ph, btn, click, shot, ready, enter, read, until, fresh, errors, writes })
+    await run({ page, ph, btn, click, shot, ready, enter, read, until, fresh, project, errors, writes })
     assert.deepEqual(errors, [])
     console.log(name, '通过', writes.length, '次写入')
   } catch (e) {
     console.error(
       '捕获错误',
       errors,
-      (await page.locator('[role=alert],.ph-error,.cc-editor-dialog').allInnerTexts()).join(' ').slice(-500),
+      (await page.locator('[role=alert],.ph-error,.cc-editor-dialog').allInnerTexts().catch(()=>[])).join(' ').slice(-500),
     )
     await shot('failed')
     throw e

@@ -115,7 +115,7 @@ export type CodeTarget = ({ kind: 'new'; position: [number, number, number] } | 
 export type SidebarTab = 'outliner' | 'assets'
 
 export type SceneTab = 'render' | 'output' | 'environment'
-export type ObjectTab = 'object' | 'data' | 'pose' | 'material'
+export type ObjectTab = 'object' | 'constraints' | 'data' | 'pose' | 'material'
 export type PropertiesTab = SceneTab | ObjectTab
 export const isSceneTab = (tab: PropertiesTab): tab is SceneTab => tab === 'render' || tab === 'output' || tab === 'environment'
 export const isObjectTab = (tab: PropertiesTab): tab is ObjectTab => !isSceneTab(tab)
@@ -128,6 +128,7 @@ export function tabAvailability(active: SceneObject | undefined, model: SceneMod
   const availability = (enabled: boolean, reason: string) => enabled ? { enabled } : { enabled, reason }
   return {
     object: availability(!!active, selectionHint),
+    constraints: availability(!!active, selectionHint),
     data: availability(!!active && active.kind !== 'group', active ? '空组不包含物件数据' : selectionHint),
     pose: availability(!!active && modesFor(active, model, locked).includes('pose'), '选中带骨骼的角色可查看或编辑姿态'),
     material: availability(

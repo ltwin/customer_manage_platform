@@ -1,0 +1,402 @@
+.ct-panel,
+.ct-guide,
+.ct-composer {
+  --ct-accent: var(--ph-focus, #f3b664);
+  --ct-muted: var(--ph-dim, #aeafb6);
+  --ct-action: color-mix(in srgb, var(--ct-accent) 13%, transparent);
+  --ct-border: rgba(152, 161, 176, 0.21);
+}
+.ct-panel,
+.ct-empty {
+  display: grid;
+  min-width: 0;
+  gap: 9px;
+  font-size: 12px;
+  line-height: 1.44;
+  color: inherit;
+  box-sizing: border-box;
+}
+.ct-empty {
+  padding: 14px;
+  color: #ababaf;
+}
+.ct-panel[data-kind='general'] {
+  padding: 12px;
+}
+.ct-panel[data-kind='photo'] {
+  padding: 10px 0 13px;
+  margin: 0 0 8px;
+  border-bottom: 1px solid var(--ct-border);
+}
+.ct-panel fieldset {
+  display: grid;
+  gap: 9px;
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.ct-panel fieldset:disabled {
+  opacity: 0.6;
+  pointer-events: none;
+}
+.ct-panel p {
+  color: var(--ct-muted);
+  line-height: 1.45;
+  margin: 0;
+}
+.ct-panel p[role='status'] {
+  color: var(--ct-accent);
+}
+.ct-panel .ct-heading,
+.ct-focus > div:first-child,
+.ct-panel .ct-row,
+.ct-panel .ct-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.ct-heading > svg,
+.ct-focus > div:first-child > svg {
+  color: var(--ct-accent);
+}
+.ct-heading b {
+  flex: 1;
+  font-weight: 550;
+}
+.ct-panel .ct-row > span:first-child {
+  color: var(--ct-muted);
+  font-size: 11px;
+  flex: none;
+  min-width: 48px;
+}
+.ct-panel .ct-row > .darkroom-select,
+.ct-panel .ct-row > button:not(.ct-icon),
+.ct-panel .ct-row > div {
+  flex: 1;
+  min-width: 0;
+}
+.ct-panel .ct-row button:not(.ct-icon) {
+  overflow: hidden;
+}
+.ct-panel .ct-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+.ct-panel button:is(.ct-icon, .ct-pick, .ct-quiet),
+.ct-panel .ct-pair > button,
+.ct-panel .ct-grid > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 0 5px;
+  min-height: 27px;
+  background: rgba(153, 161, 183, 0.078);
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: inherit;
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.ct-panel button:is(.ct-icon, .ct-pick, .ct-quiet) {
+  background: transparent;
+  color: var(--ct-muted);
+}
+.ct-panel button.ct-icon {
+  min-width: 26px;
+  padding: 0;
+  width: 26px;
+}
+.ct-panel button.ct-pick {
+  border-color: var(--ct-border);
+}
+.ct-panel .ct-pair > button[aria-pressed='true'],
+.ct-panel button.ct-icon[aria-pressed='true'] {
+  background: var(--ct-action);
+  color: var(--ct-accent);
+  border-color: color-mix(in srgb, var(--ct-accent) 24%, transparent);
+}
+.ct-panel button:hover:not(:disabled) {
+  background-color: rgba(160, 170, 185, 0.15);
+  color: #fff;
+}
+.ct-panel button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.ct-panel button:focus-visible,
+.ct-guide button:focus-visible,
+.ct-composer button:focus-visible {
+  outline: 1px solid var(--ct-accent);
+  outline-offset: 1px;
+}
+.ct-panel .ct-check {
+  font-size: 12px;
+  margin: 0;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  color: inherit;
+}
+.ct-panel .ct-check > input {
+  margin: 0;
+  width: 13px;
+  height: 13px;
+  accent-color: var(--ct-accent);
+}
+.ct-panel .ct-row > input[type='range'] {
+  flex: 1;
+  min-width: 30px;
+  height: 4px;
+  width: 30px;
+  padding: 0;
+  accent-color: var(--ct-accent);
+  cursor: ew-resize;
+}
+.ct-panel .ct-number {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+  background: rgba(0, 0, 0, 0.26);
+  border: 1px solid var(--ct-border);
+  border-radius: 4px;
+  font-size: 11px;
+  width: 64px;
+  height: 24px;
+  box-sizing: border-box;
+}
+.ct-panel .ct-number > input {
+  flex: 1;
+  min-width: 0;
+  width: 34px;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  text-align: right;
+  outline: none;
+  color: inherit;
+  font: inherit;
+  padding: 0 1px;
+}
+.ct-panel .ct-number > span {
+  padding: 0 4px 0 0;
+  color: var(--ct-muted);
+}
+.ct-panel .ct-number:focus-within {
+  border-color: var(--ct-accent);
+}
+.ct-details {
+  margin: 0;
+  border-block: 1px solid var(--ct-border);
+}
+.ct-details > summary {
+  padding: 6px 0;
+  color: var(--ct-muted);
+  cursor: pointer;
+  font-size: 11.5px;
+}
+.ct-details > summary span,
+.ct-focus > div:first-child > span {
+  float: right;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--ct-muted);
+}
+.ct-details > .ct-row {
+  margin: 3px 0;
+}
+.ct-focus {
+  border-top: 1px solid var(--ct-border);
+  display: grid;
+  gap: 8px;
+  padding: 10px 0 2px;
+}
+.ct-composition {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+.ct-composition > div:last-child {
+  display: grid;
+  gap: 4px;
+}
+.ct-panel .ct-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  flex: 1;
+  min-width: 56px;
+  height: 58px;
+  border-radius: 6px;
+  background: rgba(2, 3, 6, 0.23);
+  border: 1px solid var(--ct-border);
+}
+.ct-panel .ct-grid > button {
+  height: 100%;
+  padding: 0;
+  border: 0;
+  min-height: 0;
+  background: transparent;
+}
+.ct-grid > button i {
+  height: 4px;
+  width: 4px;
+  border-radius: 100%;
+  background: var(--ct-muted);
+}
+.ct-grid > button[aria-pressed='true'] i {
+  background: var(--ct-accent);
+  outline: 1px solid var(--ct-accent);
+  outline-offset: 3px;
+}
+.ct-guide {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  overflow: hidden;
+}
+.ct-guide > svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 1px 1px #2228);
+}
+.ct-guide line {
+  stroke: var(--ct-accent);
+  stroke-dasharray: 4 5;
+  stroke-width: 1.4;
+}
+.ct-guide[data-pick='true'] {
+  cursor: crosshair;
+  pointer-events: auto;
+  z-index: 22;
+}
+.ct-guide .ct-notice {
+  position: absolute;
+  left: 50%;
+  top: 52px;
+  transform: translateX(-50%);
+  color: white;
+  background: #191a1eee;
+  font-size: 12px;
+  border-radius: 6px;
+  padding: 6px 10px;
+  box-shadow: 0 3px 10px #0003;
+  white-space: nowrap;
+}
+.ct-guide .ct-notice button {
+  padding: 0 0 0 10px;
+  color: var(--ct-accent);
+  cursor: pointer;
+  border: none;
+  background: transparent;
+}
+.ct-guide .ct-dot,
+.ct-composer .ct-dot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  width: 26px;
+  height: 26px;
+  margin: -13px;
+  background: transparent;
+  color: var(--ct-accent);
+  border: 0;
+  pointer-events: auto;
+  touch-action: none;
+  padding: 0;
+  cursor: move;
+  filter: drop-shadow(0 0 2px #111);
+}
+.ct-guide .ct-dot:hover,
+.ct-composer .ct-dot:hover {
+  color: #fff;
+  background: #12151c40;
+  border-radius: 50%;
+}
+.ct-guide[data-pick='true'] .ct-dot {
+  pointer-events: none;
+}
+.ct-guide .ct-dot[hidden] {
+  display: none;
+}
+.ct-composer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+.ct-composer[data-drag='true'] {
+  background-image:
+    linear-gradient(to right, transparent calc(100% - 1px), #ffffff82 0),
+    linear-gradient(to bottom, transparent calc(100% - 1px), #ffffff82 0);
+  background-size: 33.3333% 33.3333%;
+}
+.cc-scene-editor .ct-jump {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 6px;
+  margin: 2px 0 5px;
+}
+.ct-jump small {
+  margin-left: auto;
+  color: #e2ae69;
+}
+dialog.ph .ct-guide[data-pick='true'] button.ct-dot,
+.cc-scene-editor .ct-guide[data-pick='true'] button.ct-dot {
+  visibility: hidden;
+}
+dialog.ph .ct-panel .ct-number > input {
+  height: 22px;
+  min-width: 0;
+  padding: 0 2px;
+  margin: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  text-align: right;
+}
+dialog.ph .ct-panel .ct-row input[type='range'] {
+  accent-color: var(--ct-accent);
+}
+dialog.ph .ct-guide button.ct-dot,
+dialog.ph .ct-composer button.ct-dot,
+.cc-scene-editor .ct-guide button.ct-dot {
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: #ffbf66;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  cursor: move;
+  box-shadow: none;
+  filter: drop-shadow(0 0 1px #18191dcc) drop-shadow(0 1px 1.5px #18191d99);
+}
+dialog.ph .ct-guide button.ct-dot[hidden],
+.cc-scene-editor .ct-guide button.ct-dot[hidden] {
+  display: none;
+}
+dialog.ph .ct-guide button.ct-dot svg,
+dialog.ph .ct-composer button.ct-dot svg {
+  width: 20px;
+  height: 20px;
+}

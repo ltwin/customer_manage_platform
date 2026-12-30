@@ -773,6 +773,8 @@ function CameraFields({ object, objects, readOnly, locked, physical, focusDistan
               ))}
             </div>
           </Keyed>
+          {object.tracking?.focus && !object.tracking.disabled ?
+            <div className="cc-scene-field"><span>跟踪对焦</span><output title="在物体约束中修改">{objects.find(o=>o.id===object.tracking?.focus?.object_id)?.name || '目标已移除'} · {metres(distance)}</output></div> : <>
           <div className="cc-scene-field cc-scene-radio-seg" role="radiogroup" aria-label="对焦方式">
             <span>对焦</span>
             <div className="cc-scene-radio-pills">
@@ -811,6 +813,7 @@ function CameraFields({ object, objects, readOnly, locked, physical, focusDistan
             </Keyed>
           )}
           {byObject && !target && <small role="status">对焦物件已删除，按 {metres(c.focus)} 对焦</small>}
+          </>}
           <small>
             对焦 {metres(distance)} · 清晰范围 {metres(range.near)} – {metres(range.far)}
           </small>

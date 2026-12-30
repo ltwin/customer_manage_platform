@@ -1,6 +1,7 @@
 import { kitFor, studioLamp, type Kit } from '../creative-scene/fixtures/catalog.ts'
 import { atFrame } from '../creative-scene/rig/relations.ts'
-import { fixtureStudio, poseViewport } from '../shootbinding/version.ts'
+import { authoredObject, editTransform, hasTracking, trackingOf } from '../creative-scene/rig/tracking.ts'
+import { constraintStudio, fixtureStudio, poseViewport } from '../shootbinding/version.ts'
 import { localMatrix, localUnder } from '../creative-scene/state/world.ts'
 import { Euler, MathUtils, Matrix4, Quaternion, Vector3 } from 'three'
 import type { SceneObject } from '../creative-scene/api.ts'
@@ -123,7 +124,14 @@ export function withObject(d: Draft, o: SceneObject): Draft {
 export function relocate(b: Base, d: Draft, o: SceneObject, at: Vector3, follow = false) {
   if (o.id === b.actor.id)
     return moveActor(b, d, { offset: xyz(at.clone().sub(position(b.base.view.world(o.id)))) }, follow)
-  if (o.id === b.shot.camera_object_id) return moveCamera(d, subject(b, d), at)
+  if (o.id === b.shot.camera_object_id) {
+    const follow = trackingOf(o)?.follow
+    const world = b.base.view.world(o.parent_id)
+    const raw = follow ? at.clone().applyMatrix4(world.clone().invert()).applyMatrix4(follow.clone().invert()).applyMatrix4(world) : at
+    // Dragging the camera in the plan is a translation, just like G.
+    // In V40 only an explicit tracking relation should change its rotation.
+    return moveCamera(d, subject(b, d), raw, !constraintStudio && !o.tracking?.mode)
+  }
   const parent = (o.light || poseViewport) && o.parent_id ? b.base.view.world(o.parent_id) : undefined
   const link = atFrame(o.bone_links, b.shot.frame)
   if (
@@ -139,6 +147,8 @@ export function relocate(b: Base, d: Draft, o: SceneObject, at: Vector3, follow 
       ...result,
       bone_links: [{ ...link, frame: b.shot.frame, placement: result.transform }],
     })
+  if(hasTracking(o))return withObject(d,editTransform(o,result.transform))
+  if(constraintStudio && o.light) return withObject(d,result)
   const aim = d.tracking?.[o.id]
   return withObject(
     d,
@@ -241,7 +251,11 @@ export function addFixture(b: Base, edit: Draft, kind: Fixture, drop?: Vector3, 
       point.applyAxisAngle(new Vector3(0, 1, 0), step)
     first.transform.position = xyz(point.add(base))
   }
-  for (const o of items) if (o.light?.type !== 'point') tracking[o.id] = 'head'
+  for (const o of items) if (o.light?.type !== 'point') {
+    if (constraintStudio && (b.base.actor||b.added))
+      o.tracking={mode:'upright',target:{object_id:b.actor.id,bone:'head'}}
+    else if(!constraintStudio)tracking[o.id]='head'
+  }
   return {
     id: first.id,
     draft: {
@@ -254,7 +268,7 @@ export function addFixture(b: Base, edit: Draft, kind: Fixture, drop?: Vector3, 
   }
 }
 export const setPower = (d: Draft, o: SceneObject, n: number) => {
-  const result = withObject(d, { ...o, light: { ...o.light!, intensity: n } })
+  const result = withObject(d, { ...authoredObject(o), light: { ...o.light!, intensity: n } })
   const previous = o.light?.intensity
   return !n && previous ? { ...result, recall: { ...d.recall, [o.id]: previous } } : result
 }

@@ -22,6 +22,7 @@ export type WorkspaceView = {
   selection: Selection
   tool: Tool
   bone?: string
+  posing?: boolean
   actor?: string
   device: import('./input/navigation.ts').DevicePreference
   guessed?: import('./input/navigation.ts').Device | null

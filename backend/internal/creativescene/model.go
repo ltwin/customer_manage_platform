@@ -313,6 +313,7 @@ type Object struct {
 	Transform     Transform               `json:"transform"`
 	Visible       bool                    `json:"visible"`
 	Locked        bool                    `json:"locked"`
+	Tracking      *Tracking               `json:"tracking,omitempty"`
 	BoneLinks     []BoneLink              `json:"bone_links,omitempty"`
 	Primitive     *Primitive              `json:"primitive,omitempty"`
 	Model         *ModelRef               `json:"model,omitempty"`
@@ -837,7 +838,10 @@ func Validate(s Scene) error {
 	if err := validateTree(s.Objects, byID); err != nil {
 		return err
 	}
-	return validateBoneLinks(s.Objects, byID)
+	if err := validateBoneLinks(s.Objects, byID); err != nil {
+		return err
+	}
+	return validateTracking(s.Objects, byID)
 }
 
 func validateRender(r Render) error {

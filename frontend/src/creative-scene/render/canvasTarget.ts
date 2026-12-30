@@ -22,3 +22,27 @@ export class ViewOutput {
     this.target.dispose()
   }
 }
+
+export function installCanvasHold(renderer: SceneGPU['renderer']) {
+  // A monitor or pose preview can advance between the main pass and its HUD.
+  // Only a new frame on the same output may release that output's hold.
+  const held = new WeakSet<CanvasTarget>()
+  const skip = () => renderer.getRenderTarget() === null && held.has(renderer.getCanvasTarget())
+  const render = renderer.render.bind(renderer)
+  renderer.render = (scene, camera) => {
+    if (!skip()) render(scene, camera)
+  }
+  const clear = renderer.clear.bind(renderer)
+  renderer.clear = (color, depth, stencil) => {
+    if (!skip()) clear(color, depth, stencil)
+  }
+
+  return {
+    advance() {
+      held.delete(renderer.getCanvasTarget())
+    },
+    hold() {
+      held.add(renderer.getCanvasTarget())
+    },
+  }
+}

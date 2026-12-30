@@ -1,6 +1,9 @@
 import { rated, stepOf, powerLabel } from '../creative-scene/fixtures/flash.ts'
 import { FixtureControls } from '../creative-scene/fixtures/FixtureControls.tsx'
-import { fixtureStudio, meterStudio } from '../shootbinding/version.ts'
+import { TrackingPanel } from '../creative-scene/rig/TrackingPanel.tsx'
+import { authoredObject } from '../creative-scene/rig/tracking.ts'
+import { trackSubject } from './trackSubject.ts'
+import { constraintStudio, fixtureStudio, meterStudio } from '../shootbinding/version.ts'
 import { aperture, fitted, kitLabel, dimensions } from '../creative-scene/fixtures/catalog.ts'
 import { useState, type ReactNode } from 'react'
 import { Euler, Quaternion } from 'three'
@@ -125,7 +128,7 @@ export function Locator({ object: o }: { object: SceneObject }) {
       title={o.light ? '灯位' : main ? '人物站位' : '位置'}
       icon={<Move3D />}
       action={
-        main ? (
+        main ? constraintStudio ? null : (
           <label>
             <input type="checkbox" checked={s.follow} onChange={(e) => s.track(e.target.checked)} />
             机位跟随
@@ -306,7 +309,7 @@ export function Lights() {
   const locked = services ? !canMove(s, o) : protectedObject(o)
   const limit = maxLightIntensity(l.type)
   const update = (patch: Partial<typeof l>, key?: string) =>
-    set(withObject(edit, { ...o, light: { ...o.light!, ...patch } }), key && o.id + key)
+    set(withObject(edit, { ...authoredObject(o), light: { ...o.light!, ...patch } }), key && o.id + key)
   const power = (n: number, key?: string) => set(setPower(edit, o, Math.min(limit, n)), key)
   const head = targetOf(b, edit, 'head'),
     at = position(s.world(o.id))
@@ -314,6 +317,7 @@ export function Lights() {
   const parentScale = o.parent_id ? s.world(o.parent_id).getMaxScaleOnAxis() : 1
   const size = (axis: number) =>
     parentScale * o.transform.scale[axis] * (axis === 0 ? face.width : face.height)
+  const controls = trackSubject(s, o)
   const target = s.ready ? edit.tracking?.[o.id] : 'free'
   const aim = (key: Aim | 'free') =>
     set({ ...withObject(edit, o), tracking: { ...edit.tracking, [o.id]: key } })
@@ -362,6 +366,7 @@ export function Lights() {
         <p>灯具已锁定、受绑定约束或父级缩放不一致，请在通用模式中检查。</p>
       ) : (
         <>
+          {controls && l.type!=='point' && <TrackingPanel key={o.id} edit={controls} photo/>}
           {fixtureStudio && l.type === 'area' && (
             <Group
               title="灯头与附件"
@@ -436,9 +441,9 @@ export function Lights() {
             </div>
           </Group>
           <Locator object={o} />
-          {l.type !== 'point' && (
+          {l.type !== 'point' && (!controls || !o.tracking?.mode) && (
             <Group
-              title="照射目标"
+              title={controls?'手动方向':'照射目标'}
               icon={<Focus />}
               action={
                 <small>
@@ -446,7 +451,7 @@ export function Lights() {
                 </small>
               }
             >
-              <div className="pr-options">
+              {!controls&&<div className="pr-options">
                 {(Object.keys(targetLabels) as (Aim | 'free')[]).map((k) => (
                   <button
                     key={k}
@@ -457,8 +462,8 @@ export function Lights() {
                     {targetLabels[k]}
                   </button>
                 ))}
-              </div>
-              {target === 'free' ? (
+              </div>}
+              {controls || target === 'free' ? (
                 <>
                   <Dial
                     label="水平角"
@@ -516,7 +521,7 @@ export function Lights() {
                     const next = [...o.transform.scale]
                     next[i] = n / (i ? face.height : face.width) / parentScale
                     set(
-                      withObject(edit, { ...o, transform: { ...o.transform, scale: next } }),
+                      withObject(edit, { ...authoredObject(o), transform: { ...authoredObject(o).transform, scale: next } }),
                       o.id + 'width' + i,
                     )
                   }}

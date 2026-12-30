@@ -1,3 +1,4 @@
+import { authoredObject } from '../creative-scene/rig/tracking.ts'
 import { limbFor } from './bodyMotion.ts'
 import { jointFor, type Pins } from './limbArc.ts'
 import { click, prune, emptySelection, type Selection } from '../creative-scene/input/selection.ts'
@@ -27,6 +28,7 @@ export function useStation({
   edit,
   set,
   snapshot,
+  personTab,
   quick,
   memory,
   lockSize,
@@ -44,6 +46,7 @@ export function useStation({
     | 'preview'
     | 'confirm'
     | 'memory'
+    | 'personTab'
     | 'solo'
     | 'isolate'
     | 'lockSize'
@@ -72,13 +75,15 @@ export function useStation({
     () => memory.selection ?? memory.viewport?.selection ?? emptySelection,
   )
   const [picked, pick] = useState(() => memory.picked ?? '')
-  const [character, focusOn] = useState(memory.character ?? b.actor.id)
   const initialObject = scene.objects.find((o) => o.id === memory.picked)
+  const [character, focusOn] = useState(
+    initialObject && actorType(initialObject) ? initialObject.id : (memory.character ?? b.actor.id),
+  )
   const initialTab: Section | undefined =
     !memory.viewport || !initialObject
       ? undefined
       : actorType(initialObject)
-        ? 'pose'
+        ? personTab
         : initialObject.light
           ? 'light'
           : initialObject.camera
@@ -92,7 +97,7 @@ export function useStation({
       ? memory.tab
       : (initialTab ??
         (quick || b.ready.length > 1 || !firstLight || (poseViewport && b.hasMarker && b.ready.length === 1)
-          ? 'pose'
+          ? personTab
           : 'light')),
   )
   useEffect(() => {
@@ -180,11 +185,15 @@ export function useStation({
     const vp = memory.viewport
     if (!vp) return
     vp.selection = selection
-    if (tab === 'pose' && current) {
-      vp.actor = current.id
-      vp.bone = part || undefined
+    if (personTab === 'person') {
+      vp.posing = tab === 'pose' && !!current
+      vp.bone = vp.posing ? part || undefined : undefined
     }
-  }, [current, tab, handle, memory, selection, part])
+    if ((tab === 'pose' || tab === 'person') && current) {
+      vp.actor = current.id
+      if (personTab === 'pose') vp.bone = part || undefined
+    }
+  }, [current, tab, personTab, memory, selection, part])
   function open(next: Section) {
     pickGrip(undefined)
     if (poseViewport && next === 'gear' && tab !== 'gear') {
@@ -192,6 +201,10 @@ export function useStation({
         (o) => shown(o.id) && managed(o) && atFrame(o.bone_links, b.shot.frame)?.actor_id === focus.id,
       )
       if (first) pick(first.id)
+    }
+    if (personTab === 'person') {
+      if (next !== 'pose') setPart('')
+      if (next === 'pose' && focus) selectMany({ active: focus.id, selected: [focus.id] })
     }
     setTab(next)
     if (next !== 'light') isolate('')
@@ -214,14 +227,15 @@ export function useStation({
     if (!o) return
     if (o.light) {
       pick(id)
-      setTab('light')
+      open('light')
       if (solo) isolate(id)
       return
     }
     if (o.camera) open('camera')
     else if (actorType(o) && !locked(o.id)) {
       focusOn(o.id)
-      open('pose')
+      pick(o.id)
+      open(personTab)
     } else if (o.bone_links?.length) {
       const link = atFrame(o.bone_links, b.shot.frame)
       const holder = people.find((x) => x.id === link?.actor_id)
@@ -255,7 +269,7 @@ export function useStation({
   const ready = !!people.length && !!rig && !locked(focus.id)
   const poseDraft = (next: Take) => update(poseViewport ? authored(raw, take, next) : next, rig ?? b.rig)
   function remove(o: SceneObject) {
-    const to = withObject(edit, { ...o, visible: false })
+    const to = withObject(edit, { ...authoredObject(o), visible: false })
     if (!b.base.state.objects.some((base) => base.id === o.id)) {
       if (o.light) {
         to.lamps = to.lamps.filter((l) => l.id !== o.id)
@@ -267,7 +281,7 @@ export function useStation({
     isolate('')
     if (tab !== 'light') {
       focusOn(b.actor.id)
-      open('pose')
+      open(personTab)
     }
   }
   return {
@@ -277,12 +291,14 @@ export function useStation({
     b,
     edit,
     set,
+    personTab,
     tab,
     current,
     pins,
     pin: (key, on) => updatePins({ ...allPins, [pinKey]: { ...pins, [key]: on } }),
     part,
     setPart: (key) => {
+      if (personTab === 'person') setTab(key ? 'pose' : 'person')
       setPart(key)
       const end = limbFor(key)
       if (end) setHandle(end)
@@ -316,12 +332,13 @@ export function useStation({
     remove,
     inspect: (id, section) => {
       pick(id)
-      if (section === 'pose' || section === 'gear') focusOn(id)
+      if (section === 'pose' || section === 'person' || section === 'gear') focusOn(id)
       isolate('')
-      open(section)
+      open(section === 'pose' && tab !== 'pose' ? personTab : section)
     },
     toggle: () => {
       if (tab !== 'pose') open('pose')
+      else if (personTab === 'person') open('person')
       else show(!bones)
     },
     view: {

@@ -1,4 +1,4 @@
-// Read-only downloads from the standard V39 convention sample.
+// Read-only downloads from the standard V39/V40 convention sample.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { testStudio } from './shoot34-harness.mjs'
@@ -6,8 +6,9 @@ import { demoURL } from '../src/shootdemo/entry.ts'
 
 const url = process.argv[2]
 const folder = process.env.QA_SHOTS
-assert.equal(process.env.EXPO_DEMO, 'v39')
-assert.ok(url?.startsWith(demoURL('v39') + '#/creative/canvases/cccv_') && url.includes('?rehearse=cwdoc_'))
+const version = process.env.EXPO_DEMO
+assert.ok(['v39', 'v40'].includes(version))
+assert.ok(url?.startsWith(demoURL(version) + '#/creative/canvases/cccv_') && url.includes('?rehearse=cwdoc_'))
 
 await testStudio('三镜灯位单与视口 PNG', async ({ page, ph, click, ready, read, writes, until, enter }) => {
   const id = url.split('?rehearse=')[1]
@@ -33,6 +34,9 @@ await testStudio('三镜灯位单与视口 PNG', async ({ page, ph, click, ready
     const html = readFileSync(await download.path(), 'utf8')
     for (const key of [marker.name, 'AD400Pro', 'AD200', '合计 ' + f])
       assert.ok(html.includes(key), '本镜灯位单缺少 ' + key)
+    if (version === 'v40') {
+      for (const term of ['取景跟踪', '照向', '画幅左起', '对焦', '沿主体轴向']) assert.ok(html.includes(term), term)
+    }
     assert.doesNotMatch(html, /sobj_|cwdoc_|<script|NaN|undefined/)
     if (folder) await download.saveAs(folder + '/shot-' + (i + 1) + '.html')
     console.log(marker.name, f, '灯位单一致')

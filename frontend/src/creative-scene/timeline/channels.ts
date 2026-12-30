@@ -187,6 +187,8 @@ export function baseValue(o: SceneObject, path: string): unknown {
   switch (head) {
     case "transform":
       return o.transform[field as keyof SceneObject["transform"]];
+    case "tracking":
+      return o.tracking ?? {};
     case "visible":
       return o.visible;
     case "pose": {
@@ -223,6 +225,8 @@ export function withBaseValue(
   switch (head) {
     case "transform":
       return { ...o, transform: { ...o.transform, [field]: value } };
+    case "tracking":
+      return { ...o, tracking: value as SceneObject["tracking"] };
     case "visible":
       return { ...o, visible: value as boolean };
     case "light":
@@ -308,6 +312,7 @@ const labels: Record<string, string> = {
   visible: "显示",
   "camera.focal_mm": "焦距",
   "camera.f_stop": "光圈",
+  tracking: "目标约束",
   "camera.focus": "对焦距离",
   "camera.exposure_compensation": "曝光补偿",
   "camera.iso": "ISO",

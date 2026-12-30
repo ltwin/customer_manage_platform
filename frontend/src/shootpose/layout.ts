@@ -1,3 +1,4 @@
+import { trackRefs } from '../creative-scene/rig/tracking.ts'
 import { atFrame, type Socket } from '../creative-scene/rig/attachments.ts'
 import { Quaternion, Vector3 } from 'three'
 import type {
@@ -178,7 +179,8 @@ export function placement(d: SceneDocument, name: string, layout: Layout) {
     environment: d.unit_revs.environment,
   }
   const objects = layout.objects.map((o, i) => {
-    const base = { ...o }
+    const base = structuredClone(o)
+    for (const p of trackRefs(base)) p.object_id = ids.get(p.object_id) ?? p.object_id
     if (!layout.markers) delete base.animation
     const focus = base.camera?.focus_object_id
     // Remap the focus target along with the parent. A deleted soft target

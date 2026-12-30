@@ -97,6 +97,7 @@ function baseFields(o: SceneObject, next: SceneObject): Partial<ObjectUpdate> {
   const out: Partial<ObjectUpdate> = {};
   if (JSON.stringify(next.transform) !== JSON.stringify(o.transform))
     out.transform = next.transform;
+  if (!sameValue(next.tracking ?? {}, o.tracking ?? {})) out.tracking = next.tracking ?? {};
   if (next.visible !== o.visible) out.visible = next.visible;
   for (const part of ["camera", "light"] as const) {
     const previous: Record<string, unknown> = { ...o[part] };
@@ -290,6 +291,7 @@ function written(shown: SceneObject, u: ObjectUpdate): Map<string, unknown> {
     switch (head) {
       case "pose": value = bone; break;
       case "transform": value = u.transform?.[field as keyof SceneObject["transform"]]; break;
+      case "tracking": value = u.tracking; break;
       case "visible": value = u.visible; break;
       case "light": value = u.light?.[field as keyof NonNullable<ObjectUpdate["light"]>]; break;
       case "camera": value = u.camera?.[field as keyof NonNullable<ObjectUpdate["camera"]>]; break;
@@ -310,6 +312,10 @@ function withBase(
   value: unknown,
 ): ObjectUpdate {
   const [head, field] = path.split(".");
+  if (head === "tracking") {
+    const { tracking: _, ...rest } = u;
+    return same(value, o.tracking ?? {}) ? rest : { ...rest, tracking: value as ObjectUpdate["tracking"] };
+  }
   if (head === "visible") {
     const { visible: _, ...rest } = u;
     return same(value, o.visible)
@@ -477,7 +483,7 @@ export function routeEdit(scene: Scene, ops: readonly WireOp[], t: TimelineEdit)
           }
         }
         // Whole property updates can echo values evaluated from a channel.
-        const echoes = [...(u.transform ? transformPaths : []), ...poseWrites(u).keys()];
+        const echoes = [...(u.tracking ? ["tracking"] : []), ...(u.transform ? transformPaths : []), ...poseWrites(u).keys()];
         for (const part of ["light", "camera"] as const) {
           if (part === "light" && retyped) continue;
           for (const [field, value] of Object.entries(u[part] ?? {})) {

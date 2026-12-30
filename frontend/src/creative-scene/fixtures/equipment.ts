@@ -233,6 +233,16 @@ function coverage(head: Group) {
   head.add(beam)
   return beam
 }
+export function equipmentSize(width: number, height: number, world: Matrix4) {
+  // Unit-length columns drift by a few ulps during tracking. Only quantise
+  // the helper mesh dimensions, never the physical emitter or light transform.
+  const m = world.elements
+  return {
+    w: Number((width * Math.hypot(m[0], m[1], m[2])).toPrecision(10)),
+    h: Number((height * Math.hypot(m[4], m[5], m[6])).toPrecision(10)),
+  }
+}
+
 export function createEquipment(
   o: Pick<SceneObject, 'camera' | 'light'>,
   width: number,

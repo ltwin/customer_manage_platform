@@ -131,6 +131,7 @@ func restoreUnits(old, cur Scene, units []string) (Scene, creativedocument.Chang
 			if l.placement {
 				o.Name, o.Transform, o.Visible, o.Locked = src.Name, src.Transform, src.Visible, src.Locked
 				o.BoneLinks = src.BoneLinks
+				o.Tracking = src.Tracking
 				restoreChannels(o, src, false)
 				c.change(placementUnit(id))
 			}

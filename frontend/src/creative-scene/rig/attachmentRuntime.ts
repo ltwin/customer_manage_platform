@@ -1,3 +1,4 @@
+import { hasTracking, resolveTracking, trackRefs } from './tracking.ts'
 import type { EditScope } from './editScope.ts'
 import type { ComponentType } from 'react'
 import { summaryOf } from '../models/catalog.ts'
@@ -62,6 +63,9 @@ export async function prepareAttached<
 >(doc: T) {
   if (!bindings?.prepare) return doc
   const actors = new Set(doc.scene.objects.flatMap((o) => o.bone_links?.map((k) => k.actor_id) ?? []))
+  for (const o of doc.scene.objects) {
+    for (const p of trackRefs(o)) if (p.bone) actors.add(p.object_id)
+  }
   const needed: Record<string, SceneModel> = {}
   for (const o of doc.scene.objects) {
     if (!actors.has(o.id)) continue
@@ -80,11 +84,14 @@ export function unresolvedFrame(scene: EvaluatedScene, reason: string) {
 }
 const stages = new WeakMap<EvaluatedScene, { scene: EvaluatedScene; frame: number }>()
 export function applyBindings(scene: EvaluatedScene, frame: number) {
-  if (!scene.objects.some((o) => o.bone_links?.length)) return scene
+  const source = rawStage(scene)?.scene ?? scene
+  const links = source.objects.some((o) => o.bone_links?.length)
+  if (!links && !source.objects.some(hasTracking)) return source
   const result = bindings
-    ? bindings.evaluate(scene, frame)
-    : unresolvedFrame({ ...scene }, '此查看器未加载骨架求解器，当前仅显示动画通道。')
-  stages.set(result, { scene, frame })
+    ? bindings.evaluate(source, frame)
+    : links ? unresolvedFrame({ ...source }, '此查看器未加载骨架求解器，当前仅显示动画通道。')
+    : resolveTracking(source)
+  stages.set(result, { scene: source, frame })
   return result
 }
 export const rawStage = (scene: EvaluatedScene) => stages.get(scene)

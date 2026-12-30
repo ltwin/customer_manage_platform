@@ -1,5 +1,7 @@
 import { Vector3, MathUtils, Euler, Matrix4 } from 'three'
-import type { EvaluatedScene } from '../creative-scene/api.ts'
+import type { EvaluatedScene, SceneObject } from '../creative-scene/api.ts'
+import { boneName } from '../creative-scene/pose/names.ts'
+import { trackingOf, type TrackPoint } from '../creative-scene/rig/tracking.ts'
 import { worldOf } from '../creative-scene/state/world.ts'
 import { shutterLabel } from '../creative-scene/world/exposure.ts'
 import { powerLabel } from '../creative-scene/fixtures/flash.ts'
@@ -37,6 +39,38 @@ export function fieldSheet(scene: EvaluatedScene, id: string, title: string, tar
   const rot = new Matrix4().extractRotation(world(id))
   const direction = new Vector3(0, 0, -1).transformDirection(rot)
   const roll = MathUtils.radToDeg(new Euler().setFromRotationMatrix(rot, 'YXZ').z)
+  const targetName = (p: TrackPoint) => {
+    const item = scene.objects.find(o => o.id === p.object_id)
+    if (!item) return '原目标已移除'
+    const parts = [html(item.name || '主体'), p.bone ? html(boneName(p.bone)) : '原点']
+    const axes = [['左', '右'], ['下', '上'], ['后', '前']]
+    const offsets = (p.offset_m ?? []).flatMap((n,i) =>
+      Math.abs(n) < .0005 ? [] : [axes[i][n > 0 ? 1 : 0] + Number((Math.abs(n)*100).toFixed(1)) + ' cm'],
+    )
+    if (offsets.length) parts.push('沿主体轴向' + offsets.join('、'))
+    return parts.join(' · ')
+  }
+  const tracking = (obj: SceneObject) => {
+    const t = obj.tracking
+    if (!t || !(t.target || t.focus)) return ''
+    const rows: string[] = []
+    if (t.disabled) return '<br><small>跟踪已暂停</small>'
+    const error = trackingOf(obj)?.error
+    if (error) return '<br><small>' + html(error) + '</small>'
+    if (t.mode && t.target) {
+      rows.push((obj.camera ? '取景跟踪 ' : '照向 ') + targetName(t.target))
+      if (t.rotation_offset) rows.push('含手动偏转')
+      if ((t.influence ?? 1) < 1) rows.push('权重 ' + Math.round(t.influence! * 100) + '%')
+      if (obj.camera && !t.rotation_offset && (t.influence ?? 1) === 1) {
+        const [x,y] = (t.anchor ?? [.5,.5]).map(n=>Number((n*100).toFixed(1)) + '%')
+        rows.push('画幅左起 ' + x + '、上起 ' + y)
+      }
+      if (obj.light && t.roll_deg) rows.push('灯面旋转 ' + Number(t.roll_deg.toFixed(1)) + '°')
+    }
+    if (t.origin_m || t.basis) rows.push([t.origin_m && '跟随移动', t.basis && '跟随转身'].filter(Boolean).join('、'))
+    if (t.focus && obj.camera) rows.push('对焦 ' + targetName(t.focus) + ' · ' + metres(obj.camera.focus ?? 0))
+    return rows.length ? '<br><small>' + rows.join('<br>') + '</small>' : ''
+  }
   const list = m.rows.map((r, i) => {
     const obj = scene.objects.find((o) => o.id === r.id)!
     const spec = obj.light!
@@ -49,7 +83,7 @@ export function fieldSheet(scene: EvaluatedScene, id: string, title: string, tar
     const tilt = Math.round(-MathUtils.radToDeg(Math.asin(MathUtils.clamp(aim.y, -1, 1))))
     const off = aim.angleTo(point.clone().sub(new Vector3().setFromMatrixPosition(world(r.id))))
     const axis = spec.type === 'point' ? '' : ` · ${tilt >= 0 ? '俯' : '仰'} ${Math.abs(tilt)}°`
-    const row = `<tr><td><b>${i + 1}　${html(r.name || '灯具')}</b><br>${html(r.model || spec.type)}<br><small>${html(r.modifier + diffuser)}</small></td>
+    const row = `<tr><td><b>${i + 1}　${html(r.name || '灯具')}</b><br>${html(r.model || spec.type)}<br><small>${html(r.modifier + diffuser)}</small>${tracking(obj)}</td>
      <td><b>${r.on ? out : '已关'}</b><br>${html((spec.color ?? '#ffffff').toLowerCase() === '#ffffff' ? '白光' : spec.color!)}<br><small>${html(r.source)}${r.scaled ? ' · 已缩放' : ''}</small></td>
      <td>${r.distance === null ? '远光源' : coordinate(pos.x, pos.z) + ' · ' + metres(r.distance) + '<br>高 ' + metres(pos.height)}${axis}
      ${spec.type !== 'point' && r.distance !== null ? '<br><small>偏离测光点 ' + Math.round(MathUtils.radToDeg(off)) + '°</small>' : ''}</td>
@@ -75,7 +109,7 @@ export function fieldSheet(scene: EvaluatedScene, id: string, title: string, tar
   @media(max-width:560px){section{display:block}svg{width:100%;display:block;margin:auto}table,small{font-size:11px}h1{font-size:20px}}@media print{body{width:100%;padding:0}svg{print-color-adjust:exact}}</style></head>
   <body><header><div><strong>摄影现场　 /　布光预演</strong><h1>${html(title)}</h1></div><small>混合光 · 模拟估算</small></header>
   <section><div><h2>${+(c.focal_mm ?? 35).toFixed(1)} mm　${html(c.aspect ?? '3:2')}　f/${m.f}　${shutterLabel(m.seconds)}　ISO ${m.iso}</h2>
-  <p>镜头高 ${metres(eye.y)} · 到测光点 ${metres(eye.distanceTo(point))}<br>仰角 ${MathUtils.radToDeg(Math.asin(direction.y)).toFixed(1)}° · 滚转 ${roll.toFixed(1)}°</p>
+  <p>镜头高 ${metres(eye.y)} · 到测光点 ${metres(eye.distanceTo(point))}<br>仰角 ${MathUtils.radToDeg(Math.asin(direction.y)).toFixed(1)}° · 滚转 ${roll.toFixed(1)}°${tracking(camera)}</p>
   <h2>${html(target)} · 平面表朝向${html(aimTo)}</h2>
   <p>受光点高 ${metres(point.y)} · 常亮及场地 ${Math.round(m.continuous / m.seconds)} lx<br>
   ${m.reason ? html(m.reason) : m.total ? '合计 ' + fLabel(m.aperture) + '　' + stops(m.offset!) + '　闪光占比 ' + Math.round(m.share * 100) + '%' : '无入射光'}</p></div>

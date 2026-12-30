@@ -19607,7 +19607,7 @@ components:
     CreativeSceneObject:
       type: object
       additionalProperties: false
-      description: 摆放单元 object:<id> 管 name、transform、visible、locked、bone_links；内容单元 object:<id>:content 管 primitive、model、material_slots、pose、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。
+      description: 摆放单元 object:<id> 管 name、transform、visible、locked、bone_links、tracking；内容单元 object:<id>:content 管 primitive、model、material_slots、pose、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。
       required:
       - id
       - kind
@@ -19649,6 +19649,8 @@ components:
           type: boolean
         bone_links:
           $ref: '#/components/schemas/CreativeSceneBoneLinks'
+        tracking:
+          $ref: '#/components/schemas/CreativeSceneTracking'
         primitive:
           $ref: '#/components/schemas/CreativeScenePrimitive'
         model:
@@ -19665,6 +19667,62 @@ components:
           $ref: '#/components/schemas/CreativeSceneVolume'
         animation:
           $ref: '#/components/schemas/CreativeSceneAnimation'
+    CreativeSceneTrackPoint:
+      type: object
+      additionalProperties: false
+      required: [object_id]
+      description: 目标物件原点或姿态求解后的骨骼关节。offset_m 在物件自身的正交轴上以米计算，Y 向上，不随模型缩放。
+      properties:
+        object_id:
+          type: string
+          pattern: ^sobj_[A-Za-z0-9_-]{21}$
+        bone:
+          type: string
+          maxLength: 80
+        offset_m:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items: {type: number}
+    CreativeSceneTracking:
+      type: object
+      additionalProperties: false
+      description: >-
+        物件摆放单元的目标约束，整体替换。空对象解除。可按 tracking 通道写 constant 帧。
+        target 是瞄准或跟随目标。mode 省略时不转向。摄像机和有方向的灯沿局部 -Z 工作。
+        origin_m 是绑定时目标根的世界位置，提供才跟随位移。basis 是绑定时目标根的世界旋转，提供才跟随转身。
+        anchor 是画框内比例坐标，左上 [0,0]，默认居中。focus 单独驱动相机景深对焦距离。
+      properties:
+        target:
+          $ref: '#/components/schemas/CreativeSceneTrackPoint'
+        focus:
+          $ref: '#/components/schemas/CreativeSceneTrackPoint'
+        mode: {type: string, enum: [damped, upright]}
+        axis: {type: string, enum: [x, y, z, '-x', '-y', '-z']}
+        disabled: {type: boolean}
+        influence: {type: number, minimum: 0, maximum: 1}
+        roll_deg: {type: number, minimum: -360, maximum: 360}
+        anchor:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items: {type: number, minimum: 0, maximum: 1}
+        origin_m:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items: {type: number}
+        basis:
+          type: array
+          minItems: 4
+          maxItems: 4
+          items: {type: number}
+        rotation_offset:
+          type: array
+          description: 跟踪坐标系下附加的局部旋转，单位四元数 xyzw。
+          minItems: 4
+          maxItems: 4
+          items: {type: number}
     CreativeSceneBoneSocket:
       type: object
       additionalProperties: false
@@ -20345,6 +20403,8 @@ components:
           type: boolean
         bone_links:
           $ref: '#/components/schemas/CreativeSceneBoneLinks'
+        tracking:
+          $ref: '#/components/schemas/CreativeSceneTracking'
         primitive:
           type: object
           additionalProperties: false

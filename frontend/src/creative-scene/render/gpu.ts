@@ -3,6 +3,7 @@ import * as tsl from 'three/tsl'
 import { NodeMaterial, ViewportTextureNode, WebGPURenderer, type Node, type NodeBuilder } from 'three/webgpu'
 import type { TSLNode } from '../materials/patterns.ts'
 import { backgroundTicker } from '../host/ticker.ts'
+import { installCanvasHold } from './canvasTarget.ts'
 import { adapter } from './probe.ts'
 import type { ExportReflectMode } from './engines.ts'
 import type { FrameStats } from './sceneRenderer.ts'
@@ -622,17 +623,7 @@ async function make({ canvas, alpha = false, antialias = false, output, role, sh
     return f
   }
 
-  // holdCanvas: draws and clears with no target of their own (the canvas's) do nothing till the next frame.
-  let held = false
-  const toCanvas = () => held && renderer.getRenderTarget() === null
-  const render = renderer.render.bind(renderer)
-  renderer.render = (scene, camera) => {
-    if (!toCanvas()) render(scene, camera)
-  }
-  const clear = renderer.clear.bind(renderer)
-  renderer.clear = (color, depth, stencil) => {
-    if (!toCanvas()) clear(color, depth, stencil)
-  }
+  const canvasHold = installCanvasHold(renderer)
 
   // The pipeline last built for each watched material, to tell whether it failed (pipelineFailed).
   const watched = new WeakMap<object, object>()
@@ -795,13 +786,13 @@ async function make({ canvas, alpha = false, antialias = false, output, role, sh
       }
     },
     advanceFrame() {
-      held = false
+      canvasHold.advance()
       const f = frame()
       advance(f)
       internals.info.frame = f.frameId
     },
     holdCanvas() {
-      held = true
+      canvasHold.hold()
     },
     resetFrames() {
       reset(frame())

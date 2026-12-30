@@ -1,3 +1,4 @@
+import { authoredObject } from '../creative-scene/rig/tracking.ts'
 import {
   createContext,
   useContext,
@@ -101,7 +102,7 @@ async function build(
       if (original && !(optics[asset.id].heads as string[]).includes(original.head))
         throw Error('附件不匹配，请选择兼容的灯头。')
       const fixture = kitFor(asset.id, original)
-      const draft = withObject(edit, { ...item, light: { ...item.light, fixture } })
+      const draft = withObject(edit, { ...authoredObject(item), light: { ...item.light, fixture } })
       return { id: item.id, tab: 'light', draft }
     }
     case 'fixture': {

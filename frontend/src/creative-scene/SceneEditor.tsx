@@ -1,3 +1,8 @@
+import { TrackGuide } from './rig/TrackGuide.tsx'
+import { TrackingPanel } from './rig/TrackingPanel.tsx'
+import type { TrackEdit } from './rig/trackEdit.ts'
+import { authoredObject, editTransform, hasTracking } from './rig/tracking.ts'
+import { LocateFixed } from 'lucide-react'
 import { kitFor, studioLamp } from './fixtures/catalog.ts'
 import { contactPivot, moveLinked, handSockets, rigidParent } from './rig/contactTransform.ts'
 import { worldOf } from './state/world.ts'
@@ -157,6 +162,7 @@ const propertiesTabs = {
   output: { label: '输出与导出', icon: Film },
   environment: { label: '世界环境', icon: Globe },
   object: { label: '物件属性', icon: Box },
+  constraints: {label:'物体约束',icon:LocateFixed},
   data: { label: '物件数据', icon: Shapes },
   pose: { label: '骨骼姿态', icon: Bone },
   material: { label: '材质面板', icon: Palette },
@@ -773,7 +779,7 @@ export default function SceneEditor({
   const [relationLines, setRelationLines] = useState(true)
   const [rigRevision, refreshRigs] = useState(0)
   const previewPose = useStore(livePose, (state) =>
-    bindings && !u.preview && !u.playing && stored?.objects.some((o) => o.bone_links?.length) ? state : null,
+    bindings && !u.preview && !u.playing && stored?.objects.some((o) => o.bone_links?.length || o.tracking || o.animation?.tracking || activeWork?.values[o.id]?.tracking) ? state : null,
   )
   const evaluated = useMemo(() => {
     // An external skeleton arriving in the model cache changes the solved
@@ -3881,6 +3887,46 @@ export default function SceneEditor({
     ? '全局'
     : shownActive ? (shownActive.name || '未命名') : '未选中'
 
+  const trackingActive = extension?.tracking && shownObjects.some(hasTracking)
+  function setTracked(next: SceneObject, key?: string | symbol) {
+    const owner = shownObjects.find(o=>o.id===next.id)
+    if(!owner || !stored || !shown || readOnly || lockedOf(owner.id))return
+    if (continuingShot(u) || (activeWork?.frame===u.frame && affects(activeWork,next.id))) {
+      const issue=frameConflict(stored,activeWork)
+      if(issue)return notify(issue,'warning')
+      const base=evaluateChannelsAt(stored,u.frame)
+      const input=activeWork?projectedChannels(base,activeWork):base
+      const state={...input,objects:input.objects.map(o=>o.id===next.id?next:o)}
+      const patch=framePatch(u.frame,base,state)
+      if(sameValue(patch,activeWork))return
+      undo.clearRedo()
+      clearDraftRedo()
+      work.record(patch,undo.allocateOrder(),key)
+      return
+    }
+    const prev=authoredObject(owner)
+    const update:ObjectUpdate={object_id:owner.id,tracking:next.tracking??{}}
+    if(!sameValue(prev.transform,next.transform))update.transform=next.transform
+    if(next.camera&&!sameValue(prev.camera,next.camera)){
+      update.camera={depth_of_field:next.camera.depth_of_field,focus:next.camera.focus,focus_object_id:next.camera.focus_object_id}
+    }
+    edit([{op:'update_objects',updates:[update]}],'调整物体约束',typeof key==='string'?{merge:owner.id+key}:undefined)
+  }
+  const trackEditor:TrackEdit|undefined=extension?.tracking && workspace.stage && shownActive && !u.preview ? {
+    stage: workspace.stage, owner: shownActive, objects: shownObjects, frame: u.frame,
+    disabled: readOnly || playing || lockedOf(shownActive.id),
+    change: setTracked,
+    preview(next) {
+      if (!shown || !next) return showGripPreview(undefined)
+      const input = rawStage(shown)?.scene ?? shown
+      const objects = input.objects.map((o) => o.id === next.id ? next : o)
+      showGripPreview(applyBindings({ ...input, objects }, u.frame))
+    },
+  } : undefined
+  const guideOwner = trackEditor && gripPreview?.objects.find((o) => o.id === trackEditor.owner.id)
+  const guideEditor = guideOwner && gripPreview && trackEditor
+    ? { ...trackEditor, owner: guideOwner, objects: gripPreview.objects }
+    : trackEditor
   const gripPivot =
     extension?.shareViewport && selected.length === 1
       ? contactPivot(shownObjects, selected[0], u.frame, workspace.contact)
@@ -3890,7 +3936,8 @@ export default function SceneEditor({
     const ids = new Set(results.map((t) => t.id))
     const links = shownObjects.filter((o) => ids.has(o.id) && handSockets(atFrame(o.bone_links, u.frame)).length)
     const sharedTarget = activeWork?.frame === u.frame && results.some((t) => affects(activeWork, t.id))
-    if (!links.length && (preview || (!sharedTarget && !continuingShot(u)))) return false
+    const tracked = trackingActive && shownObjects.some(o=>ids.has(o.id) && hasTracking(o))
+    if (!links.length && !tracked && !(preview && trackingActive) && (preview || (!sharedTarget && !continuingShot(u)))) return false
     if (activeWork && activeWork.frame !== u.frame) return false
     if (Object.keys(u.unkeyed).length) {
       if (!preview) notify('请先记录本帧待确认的修改。')
@@ -3909,7 +3956,10 @@ export default function SceneEditor({
         showGripPreview(applyBindings(next, u.frame))
         return true
       }
-      if (!stored.timeline.markers.length && !activeWork) {
+      if (tracked && !links.length && !sharedTarget && !continuingShot(u)) {
+        const updates=[...change.objects.values()].map(o=>({object_id:o.id, transform:o.transform, tracking:o.tracking}))
+        edit([{op:'update_objects',updates}],'调整受约束物件')
+      } else if (!stored.timeline.markers.length && !activeWork) {
         const updates = [...change.objects.values()].map((o) => ({
           object_id: o.id,
           ...(ids.has(o.id) ? { transform: o.transform, bone_links: o.bone_links } : {}),
@@ -3959,10 +4009,9 @@ export default function SceneEditor({
               workspace.guessed = u.guessed
               workspace.tool = u.tool
               workspace.selection = u.selection
-              if (u.poseMode) {
-                workspace.actor = u.poseMode.objectID
-                workspace.bone = poseSelected.at(-1)
-              } else if (workspace.actor === u.selection.active) workspace.bone = undefined
+              workspace.posing = !!u.poseMode
+              workspace.bone = u.poseMode ? poseSelected.at(-1) : undefined
+              if (u.poseMode) workspace.actor = u.poseMode.objectID
               if (sight && !sight.cameraView && shownObjects.some((o) => o.primitive?.builtin !== 'ground@1')) {
                 workspace.camera = {
                   position: [...sight.position],
@@ -4088,6 +4137,7 @@ export default function SceneEditor({
                 <div className="cc-scene-props-shell">
                   <div className="cc-scene-prop-rail" role="tablist" aria-label="属性" aria-orientation="vertical">
                     {propertyOrder.map((tab) => {
+                      if(tab === 'constraints' && !extension?.tracking) return null
                       const { label, icon } = propertiesTabs[tab]
                       const Icon = tab === 'data' && shownActive ? dataIcons[shownActive.kind] ?? icon : icon
                       const reason = isSceneTab(tab) ? undefined : tabAvail[tab].reason
@@ -4172,16 +4222,27 @@ export default function SceneEditor({
                         onEnvironment={(environment, text, merge) => edit([{ op: 'set_environment', environment }], text, merge ? { merge } : undefined)}
                       />
                     )}
+                    {u.propertiesTab === 'constraints' && (trackEditor ?
+                      <TrackingPanel key={trackEditor.owner.id} edit={trackEditor}/> :
+                      <div className="cc-scene-props is-empty">请选择要添加跟踪的物件</div>)}
                     {(u.propertiesTab === 'object' || u.propertiesTab === 'data') && (
                       <Properties
                         section={u.propertiesTab}
-                        relations={u.propertiesTab === 'object' ? relationPanel : null}
+                        relations={u.propertiesTab === 'object' ? <>
+                          {trackEditor && <button type="button" className="btn ct-jump" onClick={()=>ui.setState({propertiesTab:'constraints'})}>
+                            <LocateFixed size={14}/>物体约束<small>{hasTracking(trackEditor.owner)?trackEditor.owner.tracking?.disabled?'已暂停':'跟踪中':'添加'}</small>
+                          </button>}
+                          {relationPanel}</> : null}
                         object={shownActive}
                         count={selected.length}
                         readOnly={readOnly}
                         model={shownModel ? models[shownModel] : undefined}
                         modelFailed={!!shownModel && !!failedModels[shownModel]}
                         onUpdate={(update: ObjectUpdate, text, merge) => {
+                          if (trackEditor && hasTracking(trackEditor.owner) && update.transform) {
+                            setTracked(editTransform(trackEditor.owner,update.transform),merge)
+                            return
+                          }
                           const cleared = clearingFaces(update, byID.get(update.object_id))
                           if (edit([{ op: 'update_objects', updates: [cleared ?? update] }], text, merge ? { merge } : undefined) && cleared) notify('参数改变了面的划分，这个基础体的面分配已清空，撤销可以找回')
                         }}
@@ -4415,6 +4476,8 @@ export default function SceneEditor({
                       onDiscard={(id) => session.discard(id)} />
                   </div>
                 )}
+                {!shooting && guideEditor && <TrackGuide key={guideEditor.owner.id} edit={guideEditor}
+                  hidden={!u.showOverlays || !!u.cameraView || !!u.poseMode}/>}
                 {monitorOpen && !shooting && Viewfinder && workspace.stage && s.base && !u.preview && (
                   <Viewfinder stage={workspace.stage} doc={s.base} marker={currentShot}
                     snapshot={inspectedView ?? gripPreview ?? shown}
@@ -4429,7 +4492,7 @@ export default function SceneEditor({
                   hdris={s.base?.hdris}
                   scene={inspectedView ?? gripPreview ?? shown}
                   gripPivot={gripPivot}
-                  onTransformPreview={gripPivot ? (results) => {
+                  onTransformPreview={gripPivot || trackingActive ? (results) => {
                     if (results) placement(results, true)
                     else showGripPreview(undefined)
                   } : undefined}
@@ -4986,7 +5049,7 @@ export default function SceneEditor({
             const obj = shownObjects.find((o) => o.id === selection.active)
             const bone = workspace.bone
             const pm =
-              obj && obj.id === workspace.actor && bone && !lockedOf(obj.id) && modelOf(obj)?.manifest?.skeleton
+              obj && obj.id === workspace.actor && (workspace.posing || bone) && !lockedOf(obj.id) && modelOf(obj)?.manifest?.skeleton
                 ? poseEntry(obj, modelOf(obj))
                 : null
             ui.setState({
@@ -4994,7 +5057,7 @@ export default function SceneEditor({
               tool: workspace.tool,
               faceEdit: null,
               popup: null,
-              poseMode: pm && bone ? { ...pm.poseMode, selected: [bone] } : null,
+              poseMode: pm ? { ...pm.poseMode, selected: bone ? [bone] : [] } : null,
               propertiesTab: pm ? 'pose' : obj ? 'object' : u.sceneTab,
               cameraView: null,
               viewBack: null,

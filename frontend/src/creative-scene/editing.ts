@@ -1,3 +1,4 @@
+import { trackRefs } from './rig/tracking.ts'
 import { Matrix4, Quaternion, Vector3 } from 'three'
 import type { ObjectUpdate, Scene, SceneObject, SceneTransform } from './api.ts'
 import { builtinSpec, topologyChanged } from './builtins/catalog.ts'
@@ -115,6 +116,7 @@ export function duplicate(
       taken.set(key, order + 1)
     }
     const copy = structuredClone(o)
+    for (const p of trackRefs(copy)) p.object_id = fresh.get(p.object_id) ?? p.object_id
     if (copy.bone_links?.length) {
       if (copy.bone_links.some(k => k.actor_id && !fresh.has(k.actor_id))) {
         // Duplicating just the prop makes an independent prop at the pose

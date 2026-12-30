@@ -53,7 +53,7 @@ export type ProjectionPatch = {
 export const placementUnit = (id: string) => `object:${id}`
 export const contentUnit = (id: string) => `object:${id}:content`
 
-export const placementKeys = ['name', 'transform', 'visible', 'locked', 'bone_links'] as const
+export const placementKeys = ['name', 'transform', 'visible', 'locked', 'tracking', 'bone_links'] as const
 export const contentKeys = [
   'primitive',
   'model',
@@ -304,6 +304,10 @@ export function updateObject(o: SceneObject, u: ObjectUpdate, areaScale: { befor
   if (u.transform !== undefined) next.transform = u.transform
   if (u.visible !== undefined) next.visible = u.visible
   if (u.locked !== undefined) next.locked = u.locked
+  if (u.tracking !== undefined) {
+    if (u.tracking.target || u.tracking.focus) next.tracking = u.tracking
+    else delete next.tracking
+  }
   if (u.bone_links !== undefined) {
     if (u.bone_links.length) next.bone_links = u.bone_links
     else delete next.bone_links
@@ -558,7 +562,7 @@ export function sameValue(a: unknown, b: unknown): boolean {
   return ka.length === kb.length && ka.every((k) => sameValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
 }
 
-const updateKeys = ['name', 'transform', 'visible', 'locked', 'bone_links', 'material_slots', 'light', 'camera', 'volume'] as const
+const updateKeys = ['name', 'transform', 'visible', 'locked', 'tracking', 'bone_links', 'material_slots', 'light', 'camera', 'volume'] as const
 
 /** The fields of u that would change o; null when none would. */
 function changedPart(o: SceneObject, u: ObjectUpdate): ObjectUpdate | null {

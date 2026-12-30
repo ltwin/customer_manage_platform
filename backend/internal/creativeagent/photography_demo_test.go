@@ -34,17 +34,19 @@ func TestV34WorkContext(t *testing.T) {
 	}
 }
 
-func TestV36StudioTools(t *testing.T) { checkStudioTool(t, true, false) }
+func TestV36StudioTools(t *testing.T) { checkStudioTool(t, true, false, false) }
 
-func TestV34StudioTools(t *testing.T) { checkStudioTool(t, false, false) }
+func TestV34StudioTools(t *testing.T) { checkStudioTool(t, false, false, false) }
 
-func TestV37StudioMeter(t *testing.T) { checkStudioTool(t, true, true) }
+func TestV37StudioMeter(t *testing.T) { checkStudioTool(t, true, true, false) }
 
-func checkStudioTool(t *testing.T, fixtures, meter bool) {
+func TestV40TrackingCommand(t *testing.T) { checkStudioTool(t, true, true, true) }
+
+func checkStudioTool(t *testing.T, fixtures, meter, tracking bool) {
 	t.Helper()
 	original := extensionTools
 	t.Cleanup(func() { extensionTools = original })
-	registerStudioTools(fixtures, meter)
+	registerStudioTools(fixtures, meter, tracking)
 	f, c, doc := studioSet(t)
 	t.Chdir("../../..")
 	id, lamp := sceneObjectID("cam"), sceneObjectID("key")
@@ -71,8 +73,8 @@ func checkStudioTool(t *testing.T, fixtures, meter bool) {
 	if !h.allowed("adjust_studio") || !h.allowed("inspect_studio") {
 		t.Fatal("studio bindings not available")
 	}
-	view := studioTool{h: h, fixtures: fixtures, meter: meter}
-	edit := studioTool{h: h, write: true, fixtures: fixtures, meter: meter}
+	view := studioTool{h: h, fixtures: fixtures, meter: meter, tracking: tracking}
+	edit := studioTool{h: h, write: true, fixtures: fixtures, meter: meter, tracking: tracking}
 	raw := func(a map[string]any) string {
 		a["document_id"] = doc
 		a["frame"] = 0
@@ -123,6 +125,35 @@ func checkStudioTool(t *testing.T, fixtures, meter bool) {
 			t.Fatal(step, result)
 		}
 		return v
+	}
+	if tracking {
+		cameraTrack := map[string]any{"mode": "upright", "target_id": lamp, "anchor": []float64{.33, .36}, "focus_id": lamp, "focus_bone": "origin"}
+		request := raw(map[string]any{"based_on_revision": 3, "object_id": id, "track": cameraTrack, "roll_deg": 15, "meter_at": []float64{0, 1, 0}})
+		got := call("track", request)
+		if got["written_revision"] != 4.0 || got["tracking"] == nil {
+			t.Fatal(got)
+		}
+		if call("track", request)["revision"] != 4.0 {
+			t.Fatal("lost idempotency")
+		}
+		if _, err := edit.InvokableRun(withToolStep(ctx, "stale"), request); err == nil {
+			t.Fatal("stale accepted")
+		}
+		s := creativescene.Scene{Objects: f.objectsOf(doc)}
+		for _, at := range []int{0, 12} {
+			for _, o := range creativescene.EvaluateAt(s, at).Objects {
+				if o.ID != id {
+					continue
+				}
+				if at == 0 && (o.Tracking == nil || o.Tracking.Roll != 15 || o.Tracking.Target.ObjectID != lamp || !*o.Camera.DepthOfField) {
+					t.Fatal("tracking not saved", o)
+				}
+				if at == 12 && ((o.Tracking != nil && o.Tracking.Target != nil) || *o.Camera.DepthOfField) {
+					t.Fatal("next shot changed", o)
+				}
+			}
+		}
+		return
 	}
 	if meter {
 		target := []float64{0, 1, 0}

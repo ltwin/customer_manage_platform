@@ -1,5 +1,6 @@
 import { Matrix4, Vector3, Quaternion } from 'three'
 import type { EvaluatedScene, SceneObject, SceneTransform } from '../api.ts'
+import { editTransform, hasTracking } from './tracking.ts'
 import { atFrame } from './relations.ts'
 import {
   type Link,
@@ -146,6 +147,10 @@ export function moveLinked(
     const o = shown.objects.find((o) => o.id === id)
     if (!o || !base || locked(id)) throw Error('物件已移除或锁定。')
     const k = atFrame(base.bone_links, frame)
+    if (hasTracking(o) && (!k || k.mode === 'free')) {
+      changes.set(id, editTransform(o, transform))
+      continue
+    }
     if (!k) {
       changes.set(id, { ...(changes.get(id) ?? base), transform })
       continue

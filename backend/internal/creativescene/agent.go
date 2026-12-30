@@ -460,6 +460,7 @@ type ShotView struct {
 // only the id, name, kind, parent and position.
 type ObjectView struct {
 	WorldPosition *[3]float64             `json:"world_position_m,omitempty"`
+	Tracking      *Tracking               `json:"tracking,omitempty"`
 	BoneLinks     []BoneLink              `json:"bone_links,omitempty"`
 	ID            string                  `json:"id"`
 	Name          string                  `json:"name"`
@@ -656,7 +657,7 @@ func placedModelsInTx(ctx context.Context, tx store.TxAccountScope, ids []string
 // objectView is an object in detail; shadows are the scene's shadowStates and
 // world is the full-scene hierarchy evaluated at the read frame.
 func objectView(o Object, models map[string]placedModel, shadows map[string]string, world *lookAtScene) ObjectView {
-	v := ObjectView{ID: o.ID, Name: o.Name, Kind: o.Kind, ParentID: o.ParentID, BoneLinks: o.BoneLinks, MaterialSlots: o.MaterialSlots, Camera: o.Camera, Volume: o.Volume, Pose: o.Pose}
+	v := ObjectView{ID: o.ID, Name: o.Name, Kind: o.Kind, ParentID: o.ParentID, Tracking: o.Tracking, BoneLinks: o.BoneLinks, MaterialSlots: o.MaterialSlots, Camera: o.Camera, Volume: o.Volume, Pose: o.Pose}
 	if o.Light != nil {
 		v.Light = &LightView{Light: *o.Light, Shadow: shadows[o.ID]}
 		if f := o.Light.Fixture; f != nil && f.Profile != nil {
@@ -774,7 +775,7 @@ func AgentReadInTx(ctx context.Context, tx store.TxAccountScope, in ReadInput) (
 		scene = EvaluateAt(stored, *in.Frame)
 	}
 	evaluation := ""
-	if slices.ContainsFunc(scene.Objects, func(o Object) bool { return len(o.BoneLinks) > 0 }) {
+	if slices.ContainsFunc(scene.Objects, func(o Object) bool { return len(o.BoneLinks) > 0 || !o.Tracking.empty() }) {
 		switch {
 		case in.Frame == nil:
 			evaluation = "base_only"

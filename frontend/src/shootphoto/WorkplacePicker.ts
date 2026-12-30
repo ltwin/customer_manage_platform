@@ -1,3 +1,4 @@
+import type { SceneObject } from '../creative-scene/api.ts'
 import { Matrix3, Raycaster, Vector3, type Camera, type Object3D, type Vector2 } from 'three'
 import { docToView } from '../creative-scene/space.ts'
 import { shownPosables } from '../creative-scene/rig/pose.ts'
@@ -25,9 +26,9 @@ export class WorkplacePicker {
   pick(c: Camera, ndc: Vector2, surfaces = false) {
     return this.hits(c, ndc, surfaces, true)[0]
   }
-  hits(_c: Camera, ndc: Vector2, surfaces = false, first = false) {
+  hits(_c: Camera, ndc: Vector2, surfaces = false, first = false, panel?: { objects: SceneObject[]; slot: HTMLElement }) {
     const host = this.session.device.getState()
-    const f = this.session.frame.getState()
+    const f = panel ?? this.session.frame.getState()
     if (!f || !host) return []
     const { slot } = f
     const size = { width: slot.clientWidth, height: slot.clientHeight }
@@ -42,7 +43,7 @@ export class WorkplacePicker {
     for (const hit of rc.intersectObjects(host.scene.children, true)) {
       const id = owner(hit.object)
       if (!id || ghostOf(hit.object)) continue
-      const o = f.scene.objects.find((obj) => obj.id === id)
+      const o = ("objects" in f ? f.objects : f.scene.objects).find((obj) => obj.id === id)
       if (!o || o.kind === 'group' || o.kind === 'volume') continue
       if (surfaces && (o.camera || o.light)) continue
       if (!surfaces && o.primitive && (o.primitive.builtin === 'ground@1' || o.locked)) continue

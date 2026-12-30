@@ -21,7 +21,7 @@ export type Services = {
 export const ServiceContext = createContext<Services | null>(null)
 export const useServices = () => useContext(ServiceContext)
 
-export type Section = 'pose' | 'gear' | 'light' | 'camera' | 'prop'
+export type Section = 'person' | 'pose' | 'gear' | 'light' | 'camera' | 'prop'
 export type Tile = { kind: 'model' | 'actor'; id: string } | { kind: 'fixture'; id: Fixture; kit?: Kit }
 export type WorkspaceMemory = {
   meter?: boolean
@@ -74,6 +74,7 @@ export type Station = EditScene & {
   poseDraft: (take: Take) => import('./scene.ts').Draft
   preview: (draft?: import('./scene.ts').Draft) => void
   confirm: (draft: import('./scene.ts').Draft, key: symbol) => void
+  personTab: 'person' | 'pose'
   tab: Section
   open: (tab: Section) => void
   inspect: (id: string, tab: Section) => void

@@ -5117,6 +5117,54 @@ func (e CreativeSceneTextureMappingKind) Valid() bool {
 	}
 }
 
+// Defines values for CreativeSceneTrackingAxis.
+const (
+	MinusX CreativeSceneTrackingAxis = "-x"
+	MinusY CreativeSceneTrackingAxis = "-y"
+	MinusZ CreativeSceneTrackingAxis = "-z"
+	X      CreativeSceneTrackingAxis = "x"
+	Y      CreativeSceneTrackingAxis = "y"
+	Z      CreativeSceneTrackingAxis = "z"
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneTrackingAxis enum.
+func (e CreativeSceneTrackingAxis) Valid() bool {
+	switch e {
+	case MinusX:
+		return true
+	case MinusY:
+		return true
+	case MinusZ:
+		return true
+	case X:
+		return true
+	case Y:
+		return true
+	case Z:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeSceneTrackingMode.
+const (
+	Damped  CreativeSceneTrackingMode = "damped"
+	Upright CreativeSceneTrackingMode = "upright"
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneTrackingMode enum.
+func (e CreativeSceneTrackingMode) Valid() bool {
+	switch e {
+	case Damped:
+		return true
+	case Upright:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeSceneVolumeShape.
 const (
 	CreativeSceneVolumeShapeBox    CreativeSceneVolumeShape = "box"
@@ -12761,7 +12809,7 @@ type CreativeSceneNight struct {
 	StarsTemperatureK *float32 `json:"stars_temperature_k,omitempty"`
 }
 
-// CreativeSceneObject 摆放单元 object:<id> 管 name、transform、visible、locked、bone_links；内容单元 object:<id>:content 管 primitive、model、material_slots、pose、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。
+// CreativeSceneObject 摆放单元 object:<id> 管 name、transform、visible、locked、bone_links、tracking；内容单元 object:<id>:content 管 primitive、model、material_slots、pose、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。
 type CreativeSceneObject struct {
 	// Animation 关键帧通道，键为通道路径，白名单见 data: 场景时间线（backend/internal/creativescene/channels.json）。 场景级 environment.*、render.* 路径分别属于 environment、render。 物件的 transform.*、visible 属于 object:<id>，camera.*、light.*、pose.* 属于 object:<id>:content。 有通道的属性按 patterns: 关键帧求值 取值，基础值保留为默认状态。没有通道时不存储这个字段。
 	Animation *CreativeSceneAnimation `json:"animation,omitempty"`
@@ -12794,8 +12842,11 @@ type CreativeSceneObject struct {
 	// Pose 基础姿态（scene-pose-system 子项 4），只在 kind=model_instance 且模型带骨架时允许。键为标准人形骨骼名（模型须有人形映射）或 node:<节点下标>（须是模型骨架摘要里的关节）；值为这根骨骼相对静止姿势的变化。有骨骼通道的骨骼按通道求值，其余取这里的值，所有分镜共用。 存储时四元数归一化、取 w ≥ 0 并保留 6 位小数，位移保留 5 位小数，等于静止姿势的项去掉，空对象去掉。
 	Pose      *CreativeScenePose      `json:"pose,omitempty"`
 	Primitive *CreativeScenePrimitive `json:"primitive,omitempty"`
-	Transform CreativeSceneTransform  `json:"transform"`
-	Visible   bool                    `json:"visible"`
+
+	// Tracking 物件摆放单元的目标约束，整体替换。空对象解除。可按 tracking 通道写 constant 帧。 target 是瞄准或跟随目标。mode 省略时不转向。摄像机和有方向的灯沿局部 -Z 工作。 origin_m 是绑定时目标根的世界位置，提供才跟随位移。basis 是绑定时目标根的世界旋转，提供才跟随转身。 anchor 是画框内比例坐标，左上 [0,0]，默认居中。focus 单独驱动相机景深对焦距离。
+	Tracking  *CreativeSceneTracking `json:"tracking,omitempty"`
+	Transform CreativeSceneTransform `json:"transform"`
+	Visible   bool                   `json:"visible"`
 
 	// Volume 体积物件的介质：单位立方体（边长 1 m）或单位球（直径 1 m），由 transform 缩放，散射与吸收同 Blender 的 Volume Scatter、Volume Absorption。 写入时各字段可省略，缺省为 shape box、scatter_color #cccccc、scatter_density 0.1、anisotropy 0、absorption_color #cccccc、 absorption_density 0、edge_falloff 0.1、cast_shadow false；响应里总是带齐全部字段。update_objects 里按键合并，只改写到的字段。 每个场景最多 8 个体积物件。
 	Volume *CreativeSceneVolume `json:"volume,omitempty"`
@@ -13117,6 +13168,40 @@ type CreativeSceneTimeline struct {
 	// Range 编辑器循环播放的起止帧，须满足 0 <= start < end <= 100000。
 	Range *CreativeSceneFrameRange `json:"range,omitempty"`
 }
+
+// CreativeSceneTrackPoint 目标物件原点或姿态求解后的骨骼关节。offset_m 在物件自身的正交轴上以米计算，Y 向上，不随模型缩放。
+type CreativeSceneTrackPoint struct {
+	Bone     *string    `json:"bone,omitempty"`
+	ObjectId string     `json:"object_id"`
+	OffsetM  *[]float32 `json:"offset_m,omitempty"`
+}
+
+// CreativeSceneTracking 物件摆放单元的目标约束，整体替换。空对象解除。可按 tracking 通道写 constant 帧。 target 是瞄准或跟随目标。mode 省略时不转向。摄像机和有方向的灯沿局部 -Z 工作。 origin_m 是绑定时目标根的世界位置，提供才跟随位移。basis 是绑定时目标根的世界旋转，提供才跟随转身。 anchor 是画框内比例坐标，左上 [0,0]，默认居中。focus 单独驱动相机景深对焦距离。
+type CreativeSceneTracking struct {
+	Anchor   *[]float32                 `json:"anchor,omitempty"`
+	Axis     *CreativeSceneTrackingAxis `json:"axis,omitempty"`
+	Basis    *[]float32                 `json:"basis,omitempty"`
+	Disabled *bool                      `json:"disabled,omitempty"`
+
+	// Focus 目标物件原点或姿态求解后的骨骼关节。offset_m 在物件自身的正交轴上以米计算，Y 向上，不随模型缩放。
+	Focus     *CreativeSceneTrackPoint   `json:"focus,omitempty"`
+	Influence *float32                   `json:"influence,omitempty"`
+	Mode      *CreativeSceneTrackingMode `json:"mode,omitempty"`
+	OriginM   *[]float32                 `json:"origin_m,omitempty"`
+	RollDeg   *float32                   `json:"roll_deg,omitempty"`
+
+	// RotationOffset 跟踪坐标系下附加的局部旋转，单位四元数 xyzw。
+	RotationOffset *[]float32 `json:"rotation_offset,omitempty"`
+
+	// Target 目标物件原点或姿态求解后的骨骼关节。offset_m 在物件自身的正交轴上以米计算，Y 向上，不随模型缩放。
+	Target *CreativeSceneTrackPoint `json:"target,omitempty"`
+}
+
+// CreativeSceneTrackingAxis defines model for CreativeSceneTracking.Axis.
+type CreativeSceneTrackingAxis string
+
+// CreativeSceneTrackingMode defines model for CreativeSceneTracking.Mode.
+type CreativeSceneTrackingMode string
 
 // CreativeSceneTransform defines model for CreativeSceneTransform.
 type CreativeSceneTransform struct {

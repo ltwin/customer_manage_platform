@@ -96,9 +96,11 @@ export function WorkspaceCamera({
   useFrame(() => {
     if (frame) applyViewCamera(camera, frame.eye)
   }, -0.1)
-  // LookView submits the main viewport at priority 1. Offer the exact
-  // mounted scene to a moving camera afterwards, before another pointer
-  // event can supersede the snapshot in the next animation frame.
-  useFrame(() => session.present(frame?.token ?? source), 2)
+  // Finish the viewport (1) and its HUD (2) before handing the shared
+  // renderer to the monitor, still within the same animation frame.
+  useFrame(() => {
+    session.present(frame?.token ?? source)
+    for (const update of session.afterDraw) update()
+  }, 3)
   return null
 }

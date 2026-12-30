@@ -338,6 +338,7 @@ export function Joints({
   offset = move,
   rotateBy = twist,
   compact = false,
+  modeSwitch = false,
   activePart,
   rig,
   take,
@@ -350,6 +351,7 @@ export function Joints({
 }: Pick<InspectorProps, 'rig' | 'take' | 'change' | 'handle' | 'setHandle' | 'editJoints' | 'toggle'> &
   Partial<Pick<InspectorProps, 'changeBody'>> & {
     compact?: boolean
+    modeSwitch?: boolean
     activePart?: string
     swivel?: typeof bend
     offset?: typeof move
@@ -392,9 +394,11 @@ export function Joints({
             }}
             options={Object.entries(handles).map(([value, label]) => ({ value, label }))}
           />
-          <button className="pr-flat" aria-pressed={editJoints} onClick={toggle}>
-            {editJoints ? '关闭拖动' : '在图上拖动'}
-          </button>
+          {!modeSwitch && (
+            <button className="pr-flat" aria-pressed={editJoints} onClick={toggle}>
+              {editJoints ? '关闭拖动' : '在图上拖动'}
+            </button>
+          )}
         </div>
         {(['x', 'y', 'z'] as const).map((k, i) => (
           <Meter
@@ -751,7 +755,7 @@ function ItemPanel(props: InspectorProps) {
   )
 }
 
-export function Optics({ rig, take, change, lock }: Edit & { lock?: boolean }) {
+export function Optics({ rig, take, change, lock, tracked }: Edit & { lock?: boolean; tracked?: boolean }) {
   const l = take.lens
   const set = (patch: Partial<Lens>, key?: string) =>
     change(
@@ -849,14 +853,14 @@ export function Optics({ rig, take, change, lock }: Edit & { lock?: boolean }) {
           unit="°"
           onChange={(n) => set({ elevation: n }, 'elevation')}
         />
-        <Meter
+        {!tracked&&<Meter
           name="倾斜"
           min={-90}
           max={90}
           value={l.roll}
           unit="°"
           onChange={(n) => set({ roll: n }, 'rollCam')}
-        />
+        />}
         <Meter
           name="中心高"
           min={-0.5}

@@ -669,7 +669,7 @@ func keepsChannel(channels map[string]Channel, patch *animationPatch, path strin
 
 // writtenChannels are the whitelisted properties u writes, as values.
 func writtenChannels(u objectUpdate) map[string]json.RawMessage {
-	o := Object{Visible: u.Visible != nil && *u.Visible, Camera: u.Camera}
+	o := Object{Visible: u.Visible != nil && *u.Visible, Camera: u.Camera, Tracking: u.Tracking}
 	if u.Transform != nil {
 		o.Transform = *u.Transform
 	}
@@ -731,6 +731,9 @@ func baseValue(o Object, spec *channelSpec) (json.RawMessage, error) {
 	}
 	if len(spec.lightTypes) > 0 && o.Light == nil {
 		return nil, invalid("物件 %s 不是灯光", o.ID)
+	}
+	if spec.path == "tracking" && o.Tracking == nil {
+		return json.Marshal(Tracking{})
 	}
 	if spec.path == "light.fixture" && o.Light.Fixture == nil {
 		return json.Marshal(LightFixture{Head: "none", Modifier: "none"})

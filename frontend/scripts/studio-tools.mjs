@@ -37,7 +37,9 @@ import { BodyRig, female, male, v, rad } from '../src/shootpose/body.ts'
 import { lightForShot } from '../src/shootphoto/shotScope.ts'
 import { fixtureAt, position, toAngle } from '../src/shootphoto/spatial.ts'
 import { skeleton } from './direct-frame.mjs'
-import { resolveFrame } from './scene-grip.mjs'
+import { mapped } from './scene-grip.mjs'
+import { hasTracking } from '../src/creative-scene/rig/tracking.ts'
+import { applyStudioTracking, trackingReport } from './studio-track.mjs'
 
 const round = (n) => +n.toFixed(4)
 const numbers = (p) => p.toArray().map(round)
@@ -191,13 +193,11 @@ function subjectView(source, a, context) {
   // An empty or older scene can omit its environment. This fills in no
   // lighting and is used only for evaluating channels, never for writes.
   const saved = evaluateChannelsAt({ environment: { fog: null }, ...source }, frame)
-  const linked = saved.objects.some((o) => o.bone_links?.length)
-  const solved = linked
-    ? new Map(resolveFrame({ source, resolve_frame: frame }).solved.map((o) => [o.id, o]))
-    : null
-  const state = linked
-    ? { ...saved, objects: saved.objects.map((o) => ({ ...o, ...solved.get(o.id) })) }
-    : saved
+  const linked = a.track || a.carry || saved.objects.some((o) => o.bone_links?.length || hasTracking(o))
+  const solved = linked ? mapped({...saved,timeline:source.timeline},frame) : undefined
+  const problem=solved && [...solved.stats.values()].find(s=>s.error)
+  if(problem)fail(problem.error)
+  const state = solved?.scene ?? saved
   const world = worldOf(state.objects),
     byID = new Map(state.objects.map((o) => [o.id, o])),
     visible = shownIn(state.objects)
@@ -232,12 +232,13 @@ function subjectView(source, a, context) {
     marker_id: marker?.id,
     actor_id: actor?.id,
     camera_id: stored?.id,
+    camera_tracking:trackingReport(stored),
     subject_m: numbers(origin),
     basis: view ? 'camera' : 'world +Z',
     manual: work?.pending_ids,
     view: framing(view, points),
   }
-  return { byID, state, points, world, report, view, forward: forward.normalize(), work, markers, origin }
+  return { byID, saved, state, points, world, report, view, forward: forward.normalize(), work, markers, origin }
 }
 
 function place(a, object, env) {
@@ -328,14 +329,16 @@ function lampReport(l, world) {
     },
   }
 }
-function adjust(a, object, env, local, native) {
+function adjust(a, object, env, local, native, constraints) {
   const { world } = env
   const isCamera = !!object.camera
   const point = object.light?.type === 'point'
   const shift = has(a, moving) || has(a, pointing)
   if (point && a.aim && !has(a, moving) && !a.fixture) fail('裸灯没有方向')
   if (isCamera && has(a, photometry)) fail('功率与灯色只适用于灯具')
-  if (!isCamera && has(a, lensFields)) fail('焦距、画幅与倾斜只适用于摄影机')
+  const tracking = a.track || a.carry ||
+    (object.tracking?.target && (shift || a.focal_mm != null || a.aspect || (object.tracking.mode && a.roll_deg != null)))
+  if (!isCamera && has(a, tracking?lensFields.filter(k=>k!=='roll_deg'):lensFields)) fail('焦距、画幅与倾斜只适用于摄影机')
   if (!isCamera && object.light?.type === 'directional' && has(a, moving))
     fail('平行光不随距离变化，请使用局部灯具')
   const change = {}
@@ -374,7 +377,10 @@ function adjust(a, object, env, local, native) {
   )
   if (shift || a.fixture || a.roll_deg !== undefined) {
     const at = subject?.loc ?? position(prior)
-    if (subject && !point) {
+    // V40 translates an existing fixed fixture without turning it unless
+    // an explicit one-shot aim or persistent relation was requested.
+    const direct = !constraints || a.fixture || has(a, pointing)
+    if (subject && !point && direct) {
       const r = new Matrix4().lookAt(at, subject.aim, axis)
       const oldRoll = turn.z
       turn.setFromRotationMatrix(r, 'YXZ')
@@ -392,7 +398,7 @@ function adjust(a, object, env, local, native) {
     if (!conversion) fail('机位或灯位超出坐标范围')
     change.transform = {}
     if (subject) change.transform.position = conversion.position
-    if (!point) change.transform.rotation = conversion.rotation
+    if (!point && (direct || a.roll_deg != null)) change.transform.rotation = conversion.rotation
   }
   if (isCamera) {
     const camera = {}
@@ -419,7 +425,7 @@ function adjust(a, object, env, local, native) {
     }
     if (Object.keys(light).length) change.light = light
   }
-  const result = {
+  const result = tracking ? applyStudioTracking(a,object,env,change) : {
     ...object,
     transform: { ...object.transform, ...change.transform },
     ...(isCamera
@@ -438,6 +444,7 @@ export function studioTool({
   inspect = false,
   photometric = false,
   metering = false,
+  constraints = false,
 }) {
   validatePhoto(a, metering)
   if (!photometric && (a.fixture === 'lamp' || has(a, fitting))) fail('当前版本不支持装配')
@@ -455,6 +462,7 @@ export function studioTool({
       return {
         id: o.id,
         name: o.name,
+        tracking:trackingReport(o),
         at_m: hand?.position ?? numbers(position(env.world(o.id))),
         ...lampReport(hand?.fixture ? { ...o.light, fixture: hand.fixture } : o.light, env.world(o.id)),
         intensity: hand?.intensity ?? o.light.intensity,
@@ -484,10 +492,11 @@ export function studioTool({
     env,
     local,
     photometric,
+    constraints,
   )
   const before = source.objects.find((o) => o.id === id)
   const paths = Object.entries(change).flatMap(([root, fields]) =>
-    Object.keys(fields).map((k) => root + '.' + k),
+    root==='tracking' ? ['tracking'] : Object.keys(fields).map((k) => root + '.' + k),
   )
   if (!local && paths.some((k) => before?.animation?.[k]))
     fail('该参数已有动画，请指定 frame 范围，避免覆盖其他镜头')
@@ -495,6 +504,7 @@ export function studioTool({
   report.scope = local ? 'frame' : 'scene'
   report.object_id = result.id
   report.paths = paths
+  report.tracking = trackingReport(result)
   report.position_m = numbers(position(actual))
   if (subject) report.aim_at_m = numbers(subject.aim)
   if (result.light) report.light = lampReport(result.light, actual)

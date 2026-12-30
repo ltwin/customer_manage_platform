@@ -136,6 +136,9 @@ func (sceneType) Apply(ctx context.Context, tx store.TxAccountScope, cur creativ
 	if err != nil {
 		return creativedocument.Snapshot{}, creativedocument.Changes{}, err
 	}
+	if err := checkNewTrackTargets(before, s.Objects); err != nil {
+		return creativedocument.Snapshot{}, creativedocument.Changes{}, err
+	}
 	if err := checkFocusTargets(&s, c.focus); err != nil {
 		return creativedocument.Snapshot{}, creativedocument.Changes{}, err
 	}

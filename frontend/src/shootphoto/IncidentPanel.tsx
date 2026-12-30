@@ -1,3 +1,4 @@
+import { authoredObject } from '../creative-scene/rig/tracking.ts'
 import { fieldSheet, saveFieldSheet } from './fieldSheet.ts'
 import { RoomReading } from './RoomReading.tsx'
 import { Download, Crosshair, Lightbulb, ChevronRight } from 'lucide-react'
@@ -20,7 +21,7 @@ export function IncidentPanel() {
   const sorted = m?.rows.filter((row) => row.h > 0).sort((a, b) => b.h - a.h)
   const choose = () => {
     if (!picked || !l || !rated(kit) || !fit || fit.step === undefined) return
-    s.set(withObject(s.edit, { ...picked, light: { ...l, fixture: { ...kit, flash_thirds: fit.step } } }))
+    s.set(withObject(s.edit, { ...authoredObject(picked), light: { ...l, fixture: { ...kit, flash_thirds: fit.step } } }))
   }
   return (
     <div className="ex-meter" aria-label="入射测光">

@@ -30,7 +30,7 @@ function loadActors(scene) {
   }
 }
 
-function mapped(scene, frame) {
+export function mapped(scene, frame) {
   loadActors(scene)
   return evaluateLinks(evaluateChannelsAt(scene, frame), frame)
 }
@@ -212,7 +212,7 @@ export function resolveFrame({ source, resolve_frame: frame }) {
   const error = [...stats.values()].find((s) => s.error)
   check(!error, error?.error)
   return {
-    solved: scene.objects.map(({ id, transform, pose }) => ({ id, transform, pose })),
+    solved: scene.objects.map(({ id, transform, pose, camera, tracking }) => ({ id, transform, pose, ...(camera && tracking?.focus ? {camera}: {}) })),
     report: { frame },
   }
 }

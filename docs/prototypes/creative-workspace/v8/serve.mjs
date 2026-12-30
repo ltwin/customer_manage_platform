@@ -8,9 +8,9 @@ import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../../../../', import.meta.url))
 process.chdir(root)
 const run = (program, args, opts = {}) => execFileSync(program, args, { encoding: 'utf8', ...opts })
-const version = ['v9','v10','v11','v12','v13','v14','v15','v16','v17','v18','v19','v20','v21','v22','v23','v24','v25','v26','v27','v28','v29','v30','v31','v32','v33','v34','v35','v36','v37','v38','v39'].includes(process.argv[3]) ? process.argv[3] : 'v8'
+const version = ['v9','v10','v11','v12','v13','v14','v15','v16','v17','v18','v19','v20','v21','v22','v23','v24','v25','v26','v27','v28','v29','v30','v31','v32','v33','v34','v35','v36','v37','v38','v39','v40'].includes(process.argv[3]) ? process.argv[3] : 'v8'
 const name = 'eurika-shoot-' + version + '-postgres', db = 'eurika_' + version
-if(['v19','v20','v21','v22','v23','v24','v25','v26','v27','v28','v29','v30','v31','v32','v33','v34','v35','v36','v37','v38','v39'].includes(version)) run('node',['docs/prototypes/creative-workspace/'+version+'/pack.mjs'])
+if(['v19','v20','v21','v22','v23','v24','v25','v26','v27','v28','v29','v30','v31','v32','v33','v34','v35','v36','v37','v38','v39','v40'].includes(version)) run('node',['docs/prototypes/creative-workspace/'+version+'/pack.mjs'])
 if(version==='v9') run('node',['frontend/scripts/expo-presets.mjs','var/v9/expo.json'])
 const docker = (...args) => run('docker', args).trim()
 if (!docker('ps', '-a', '--filter', 'name=^/' + name + '$', '--format', '{{.Names}}')) {
@@ -20,6 +20,7 @@ if (!docker('ps', '-a', '--filter', 'name=^/' + name + '$', '--format', '{{.Name
     [
       'run',
       '-d',
+      ...(version === 'v40' ? ['--memory', '384m', '--cpus', '1'] : []),
       '--name',
       name,
       '--label',
@@ -55,7 +56,8 @@ const env = {
   HOME: process.env.HOME,
   DATABASE_URL: `postgres://postgres:${secret}@127.0.0.1:${port}/${db}?sslmode=disable`,
   EXPO_DEMO: version,
-  PUBLIC_BASE_URL: 'http://127.0.0.1:'+({v8:8788,v9:8789,v10:8790,v11:8791,v12:8792,v13:8793,v14:8794,v15:8795,v16:8796,v17:8797,v18:8798,v19:8799,v20:8800,v21:8801,v22:8802,v23:8803,v24:8804,v25:8805,v26:8806,v27:8807,v28:8808,v29:8809,v30:8810,v31:8811,v32:8812,v33:8813,v34:8814,v35:8815,v36:8816,v37:8817,v38:8818,v39:8819}[version]),
+  ...(version === 'v40' ? { GOMAXPROCS: '2', GOMEMLIMIT: '480MiB' } : {}),
+  PUBLIC_BASE_URL: 'http://127.0.0.1:'+({v8:8788,v9:8789,v10:8790,v11:8791,v12:8792,v13:8793,v14:8794,v15:8795,v16:8796,v17:8797,v18:8798,v19:8799,v20:8800,v21:8801,v22:8802,v23:8803,v24:8804,v25:8805,v26:8806,v27:8807,v28:8808,v29:8809,v30:8810,v31:8811,v32:8812,v33:8813,v34:8814,v35:8815,v36:8816,v37:8817,v38:8818,v39:8819,v40:8820}[version]),
   AVATAR_STORAGE_DRIVER: 'local',
   AVATAR_LOCAL_ROOT: resolve('var/'+version+'/avatars'),
   AVATAR_LOCAL_REQUIRE_MOUNT: 'false',
@@ -71,15 +73,15 @@ if (version === 'v8' || version === 'v9') {
   env.CREATIVE_LLM_MONTHLY_TOKEN_LIMIT = '5000000'
 }
 for (const k of [
-  ...(['v30','v31','v32','v33','v34','v35','v36','v37','v38','v39'].includes(version)?['APIFY_API_KEY','PINTEREST_PROVIDER']:[]),
-  ...(['v29','v30','v31','v32','v33','v34','v35','v36','v37','v38','v39'].includes(version)?['SERPAPI_API_KEY']:[]),
-  ...(['v27','v28','v29','v30','v31','v32','v33','v34','v35','v36','v37','v38','v39'].includes(version)?['SOCIAL_DATAX_API_KEY']:[]),
-  ...(['v26','v27','v28','v29','v30','v31','v32','v33','v34','v35','v36','v37','v38','v39'].includes(version)?['BEATAI_API_KEY']:[]),
-  ...(['v10','v11','v12','v13','v14','v15','v16','v17','v18','v19','v20','v21','v22','v23','v24','v25','v26','v27','v28','v29','v30','v31','v32','v33','v34','v35','v36','v37','v38','v39'].includes(version) ? ['AICODEWITH_API_KEY', 'CREATIVE_GENERATION_PROTECTION_KEY'] : []),
+  ...(['v30','v31','v32','v33','v34','v35','v36','v37','v38','v39','v40'].includes(version)?['APIFY_API_KEY','PINTEREST_PROVIDER']:[]),
+  ...(['v29','v30','v31','v32','v33','v34','v35','v36','v37','v38','v39','v40'].includes(version)?['SERPAPI_API_KEY']:[]),
+  ...(['v27','v28','v29','v30','v31','v32','v33','v34','v35','v36','v37','v38','v39','v40'].includes(version)?['SOCIAL_DATAX_API_KEY']:[]),
+  ...(['v26','v27','v28','v29','v30','v31','v32','v33','v34','v35','v36','v37','v38','v39','v40'].includes(version)?['BEATAI_API_KEY']:[]),
+  ...(['v10','v11','v12','v13','v14','v15','v16','v17','v18','v19','v20','v21','v22','v23','v24','v25','v26','v27','v28','v29','v30','v31','v32','v33','v34','v35','v36','v37','v38','v39','v40'].includes(version) ? ['AICODEWITH_API_KEY', 'CREATIVE_GENERATION_PROTECTION_KEY'] : []),
   // Let the chat catalog resolve Astra in its normal priority order.
-  ...(['v15','v16','v17','v18','v19','v20','v21','v22','v23','v24','v25','v26','v27','v28','v29','v30','v31','v32','v33','v34','v35','v36','v37','v38','v39'].includes(version) ? ['KRILL_AI_API_KEY'] : []),
-  ...(['v14','v15','v16','v17','v18','v19','v20','v21','v22','v23','v24','v25','v26','v27','v28','v29','v30','v31','v32','v33','v34','v35','v36','v37','v38','v39'].includes(version) ? ['FIRECRAWL_API_KEY', 'FIRECRAWL_BASE_URL', 'CREATIVE_WEB_IMAGE_ALLOW_FAKE_IP'] : []),
-  ...(['v16','v17','v18','v19','v20','v21','v22','v23','v24','v25','v26','v27','v28','v29','v30','v31','v32','v33','v34','v35','v36','v37','v38','v39'].includes(version) ? ['RUNNINGHUB_API_KEY','CREATIVE_FFPROBE'] : []),
+  ...(['v15','v16','v17','v18','v19','v20','v21','v22','v23','v24','v25','v26','v27','v28','v29','v30','v31','v32','v33','v34','v35','v36','v37','v38','v39','v40'].includes(version) ? ['KRILL_AI_API_KEY'] : []),
+  ...(['v14','v15','v16','v17','v18','v19','v20','v21','v22','v23','v24','v25','v26','v27','v28','v29','v30','v31','v32','v33','v34','v35','v36','v37','v38','v39','v40'].includes(version) ? ['FIRECRAWL_API_KEY', 'FIRECRAWL_BASE_URL', 'CREATIVE_WEB_IMAGE_ALLOW_FAKE_IP'] : []),
+  ...(['v16','v17','v18','v19','v20','v21','v22','v23','v24','v25','v26','v27','v28','v29','v30','v31','v32','v33','v34','v35','v36','v37','v38','v39','v40'].includes(version) ? ['RUNNINGHUB_API_KEY','CREATIVE_FFPROBE'] : []),
   'DEEPSEEK_API_KEY',
   'OSS_ACCESS_KEY_ID',
   'OSS_ACCESS_KEY_SECRET',

@@ -115,7 +115,10 @@ export function setup(doc: SceneDocument, id: string, actorID?: string) {
     (o) => shown(o.id) && (o.model?.builtin === female || o.model?.builtin === male),
   )
   const actor = actorID ? actors.find((o) => o.id === actorID) : actors[0]
-  const lens = relativeLens(view.frame.objects, view.camera, actor)
+  // Keep orbit edits in the untracked frame. Only the preview reads the solved camera.
+  const cam = state.objects.find(o => o.id === view.camera.id)
+  const lens = cam?.tracking?.target ? relativeLens(state.objects, cam, actor)
+    : relativeLens(view.frame.objects, view.camera, actor)
   const take = blankTake()
   if (actor) {
     take.body = actor.model?.builtin === male ? male : female

@@ -1,3 +1,4 @@
+import { hasTracking, trackRefs, type Tracking } from '../rig/tracking.ts'
 import { createStore } from 'zustand/vanilla'
 import type { EvaluatedScene, SceneObject, Scene } from '../api.ts'
 import { applyBindings, rawStage } from '../rig/attachmentRuntime.ts'
@@ -59,7 +60,7 @@ export function framePatch(
       if (
         o.id !== virtual?.id ||
         !sameValue(virtual.transform, o.transform) ||
-        !sameValue(virtual.camera, o.camera)
+        !sameValue(virtual.camera, o.camera) || hasTracking(o)
       )
         extra.push(o)
       continue
@@ -120,6 +121,10 @@ export function reconcileFrame(scene: Scene, p?: FramePatch, keep = false) {
       const now = o ? baseValue(o, path) : sceneBaseValue(current, path)
       const wanted = p.values[id][path]
       if (sameValue(now, wanted)) continue
+      if (path === 'tracking') {
+        const t = wanted as Tracking
+        if ([t.target, t.focus].some(p => p && !known(p.object_id)) && conflict('跟踪目标已移除',true)) continue
+      }
       if (!sameValue(was, now) && conflict((o?.name || '环境') + '的同一参数已被修改', now === undefined))
         continue
       ;(values[id] ??= {})[path] = wanted
@@ -139,6 +144,7 @@ export function reconcileFrame(scene: Scene, p?: FramePatch, keep = false) {
   }
   const extra = p.extra.filter((o) => {
     if (objects.has(o.id)) return !conflict('试摆物件已存在', true)
+    if (trackRefs(o).some(p => !known(p.object_id))) return !conflict('跟踪目标已移除', true)
     if (o.bone_links?.some((k) => k.actor_id && !known(k.actor_id))) return !conflict('持握人物已移除', true)
     return true
   })

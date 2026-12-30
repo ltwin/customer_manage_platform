@@ -17,6 +17,7 @@ import {
   Scaling,
   BoxSelect,
   MousePointer2,
+  PersonStanding,
   Eye,
   Focus,
   Grid2X2,
@@ -38,7 +39,7 @@ import {
   SquareMousePointer,
 } from 'lucide-react'
 import { MathUtils, Matrix4, Plane, Raycaster, Vector2, Vector3, type Camera as ViewCamera } from 'three'
-import { camera, fit, checkFrame, type Lens, type Take } from '../shootpose/frame.ts'
+import { camera, fit, checkFrame, relativeLens, type Lens, type Take } from '../shootpose/frame.ts'
 import { handles, type Handle } from '../shootpose/adjust.ts'
 import { v, xyz } from '../shootpose/body.ts'
 import { Studio, prepareStudio } from '../shootpose/studio.ts'
@@ -74,6 +75,8 @@ import { bendArc, projectArc, swivel, knuckles, type Arc, type End } from './lim
 import { ikChains } from '../creative-scene/pose/ik.ts'
 import { GripOverlay } from './GripOverlay.tsx'
 import { AxisControl } from './AxisControl.tsx'
+import { TrackGuide } from '../creative-scene/rig/TrackGuide.tsx'
+import { trackSubject } from './trackSubject.ts'
 import { useTransform } from './useTransform.ts'
 import { useStudio, canMove } from './session.ts'
 import { useAssets } from './audition.ts'
@@ -210,6 +213,7 @@ export function SetView({
   const editJoints = view.editJoints && !showing
   const host = useRef<HTMLDivElement>(null),
     surface = useRef<HTMLCanvasElement | HTMLDivElement>(null)
+  const tracker = trackSubject(s)
   const stage = memory.viewport?.stage
   const device = useRef<StudioScene | WorkplacePicker | null>(null)
   const [size, resize] = useState([0, 0])
@@ -282,8 +286,9 @@ export function SetView({
   }, [lampCount, showing])
   const drag = useRef<Drag | undefined>(undefined)
   const visible = shownIn(scene.objects)
-  const lens = edit.take.lens,
-    shot = lensIn(lens, root)
+  const shotCamera = scene.objects.find(o => o.id === b.shot.camera_object_id)
+  const lens = edit.take.lens
+  const shot = (shotCamera?.tracking?.target && relativeLens(scene.objects, shotCamera)) || lensIn(lens, root)
   const aspect = shooting ? aspectOf(shot.aspect) : size[0] / (size[1] || 1) || 1
   const h = Math.max(1, Math.round(Math.min(size[1], size[0] / aspect))),
     w = Math.max(1, Math.round(h * aspect))
@@ -316,9 +321,11 @@ export function SetView({
     })
   }, [rig, take, scene, b.shot.frame, focus.id])
   const navigate = (next: Lens, key?: string | symbol) => {
-    if (shooting && adjustCamera)
-      s.set({ ...edit, take: { ...edit.take, lens: lensIn(next, root.clone().invert()) } }, key)
-    else {
+    if (shooting && adjustCamera) {
+      if (shotCamera?.tracking?.mode && !shotCamera.tracking.disabled) {
+        s.set(relocate(b,edit,shotCamera,camera(next).position),key)
+      } else s.set({ ...edit, take: { ...edit.take, lens: lensIn(next, root.clone().invert()) } }, key)
+    } else {
       through(false)
       look(next)
       shift(true)
@@ -688,11 +695,13 @@ export function SetView({
     let mode: Drag['mode'] = tool === 'pan' || e.button !== 0 || e.shiftKey ? 'pan' : 'orbit'
     const general = poseViewport && !navigating && !part && !showing && !shooting && !lift && tool === 'select'
     const placing = ctl.tool === 'move' || ctl.tool === 'rotate' || ctl.tool === 'scale'
-    if (
-      general &&
-      (!item || (!item.light && !item.camera && (!actorType(item) || placing || !editJoints))) &&
-      !id
-    ) {
+    // Drag the actual hit point on a horizontal plane, just like dragging the
+    // person's name tag. Shift selection, Tweak and axis handles stay native.
+    const walk =
+      s.personTab === 'person' && item && actorType(item) && !editJoints && !e.shiftKey &&
+      (ctl.tool === 'box' || ctl.tool === 'move') && canMove(s, item)
+    const poseHit = item && actorType(item) && editJoints && (s.personTab === 'person' || !placing)
+    if (general && !id && !walk && !poseHit && !item?.light && !item?.camera) {
       host.current!.focus({ preventScroll: true })
       if (ctl.press(p, item?.id, e)) host.current!.setPointerCapture(e.pointerId)
       return
@@ -740,7 +749,7 @@ export function SetView({
       free: shooting && adjustCamera ? shot : free,
       initial: edit,
       item,
-      body: skinPart && !placing ? { part: skinPart, alternate: e.shiftKey } : undefined,
+      body: skinPart && poseHit ? { part: skinPart, alternate: e.shiftKey } : undefined,
       bend: elbow ? { arc: bendArc(rig, elbow, focusRoot, c, w, h), angle: 0 } : undefined,
       handle: part,
       alternate: e.shiftKey,
@@ -1003,7 +1012,10 @@ export function SetView({
     }
     const action = lookup(e, 'idle', mac)?.action
     if (drag.current) return
-    else if (action === 'frame-all') home()
+    else if (e.key === 'Escape' && s.personTab === 'person' && editJoints && !shooting) {
+      s.open('person')
+      highlight('')
+    } else if (action === 'frame-all') home()
     else if (action === 'frame-selected') frameHere()
     else if (action === 'camera-view') {
       adjust(false)
@@ -1036,7 +1048,7 @@ export function SetView({
   const base = position(root)
   const at = here && xy(here, c, w, h)
   const target =
-    here && chosen?.light && chosen.light.type !== 'point'
+    here && chosen?.light && chosen.light.type !== 'point' && !chosen.tracking?.mode
       ? here
           .clone()
           .addScaledVector(
@@ -1158,6 +1170,7 @@ export function SetView({
       >
         {recipient && <span className="ph-drop-target">{recipient}</span>}
         <div className="pr-sheet" style={{ width: w, height: h }}>
+          {tracker&&!showing&&<TrackGuide key={tracker.owner.id} edit={tracker} hidden={shooting || ink}/>}
           {stage ? (
             <div
               className="ph-native-surface"
@@ -1513,6 +1526,20 @@ export function SetView({
               <Icon />
             </button>
           ))}
+        {s.personTab === 'person' && (s.tab === 'person' || s.tab === 'pose') && !shooting && !showing && (
+          <button
+            title={editJoints ? '返回站位 · Esc' : '进入摆姿'}
+            aria-label={editJoints ? '返回站位' : '进入摆姿'}
+            aria-pressed={editJoints}
+            disabled={!s.ready}
+            onClick={() => {
+              choose('select')
+              s.toggle()
+            }}
+          >
+            <PersonStanding />
+          </button>
+        )}
         {poseViewport && editJoints && (
           <>
             <i />
@@ -1657,8 +1684,14 @@ export function SetView({
               ? adjustCamera
                 ? '拖动修改机位'
                 : '查看机位 · 拖动返回观察'
+              : s.tab === 'person' && s.current
+                ? ctl.tool === 'box' || ctl.tool === 'move'
+                  ? '拖动人物改站位 · R 旋转'
+                  : 'G 移动人物 · R 旋转'
               : editJoints
-                ? poseViewport
+                ? s.personTab === 'person'
+                  ? '拖动身体摆姿 · Esc 返回站位'
+                  : poseViewport
                   ? '拖动身体摆姿 · 菱形调弯向'
                   : '拖动关节点调姿态'
                 : !poseViewport || s.tab === 'light'

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { testStudio } from './shoot34-harness.mjs'
 import { demoURL } from '../src/shootdemo/entry.ts'
 const link = process.argv[2]
-assert.ok(['v38', 'v39'].includes(process.env.EXPO_DEMO))
+assert.ok(['v38', 'v39', 'v40'].includes(process.env.EXPO_DEMO))
 assert.ok(link?.startsWith(demoURL(process.env.EXPO_DEMO) + '#/creative/canvases/cccv_') && link.includes('?rehearse=cwdoc_'))
 await testStudio('直达三镜', async ({ page, ph, btn, ready, click, read, shot, writes }) => {
   const id = link.split('?rehearse=')[1]
@@ -17,6 +17,12 @@ await testStudio('直达三镜', async ({ page, ph, btn, ready, click, read, sho
   const items = ph.locator('.ph-strip button[aria-label^="查看"]')
   await items.first().waitFor()
   assert.equal(await items.count(), 3)
+  if (process.env.EXPO_DEMO === 'v40') {
+    assert.equal(await btn('站位').getAttribute('aria-pressed'), 'true')
+    assert.equal(await btn('拖动右手').count(), 0)
+    await click('摆姿')
+    await click('聚焦人物')
+  }
   assert.equal(await btn('摆姿').getAttribute('aria-pressed'), 'true')
   const began = Date.now()
   const proof = () =>

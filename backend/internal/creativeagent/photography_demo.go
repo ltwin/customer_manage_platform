@@ -17,21 +17,24 @@ import (
 
 // Enabled by the shared photography workspace. Both the desktop and this tool use the
 // same fixture definitions, camera optics and evaluated skeletons.
-func registerStudioTools(features, meter bool) {
+func registerStudioTools(features, meter, tracking bool) {
 	extensionTools = append(extensionTools, agentToolDefinition{
-		entry:     ToolEntry{Key: "inspect_studio", Version: 1, DisplayName: "检查现场、机位和取景边界", EffectClass: "read_only"},
-		bind:      func(h *runtimeHandler) tool.InvokableTool { return &studioTool{h: h, fixtures: features, meter: meter} },
+		entry: ToolEntry{Key: "inspect_studio", Version: 1, DisplayName: "检查现场、机位和取景边界", EffectClass: "read_only"},
+		bind: func(h *runtimeHandler) tool.InvokableTool {
+			return &studioTool{h: h, fixtures: features, meter: meter, tracking: tracking}
+		},
 		resources: sceneResources(false),
 	}, agentToolDefinition{
 		entry: ToolEntry{Key: "adjust_studio", Version: 1, DisplayName: "调整灯具或摄影机", EffectClass: "write", MaxImpact: 2},
 		bind: func(h *runtimeHandler) tool.InvokableTool {
-			return &studioTool{h: h, write: true, fixtures: features, meter: meter}
+			return &studioTool{h: h, write: true, fixtures: features, meter: meter, tracking: tracking}
 		},
 		resources: sceneResources(true),
 	})
 }
 
 type studioTool struct {
+	tracking bool
 	meter    bool
 	fixtures bool
 	h        *runtimeHandler
@@ -49,14 +52,16 @@ type studioRequest struct {
 	Headwear    *float64  `json:"headwear_m,omitempty"`
 }
 type studioEdit struct {
-	MatchExposure bool     `json:"match_exposure,omitempty"`
-	FlashThirds   *int     `json:"flash_thirds,omitempty"`
-	FStop         *float64 `json:"f_stop,omitempty"`
-	ISO           *float64 `json:"iso,omitempty"`
-	Shutter       *float64 `json:"shutter_s,omitempty"`
-	RoomISO       *float64 `json:"ambient_iso,omitempty"`
-	RoomTime      *float64 `json:"ambient_shutter_s,omitempty"`
-	RoomFStop     *float64 `json:"ambient_f_stop,omitempty"`
+	Carry         string       `json:"carry,omitempty"`
+	Track         *studioTrack `json:"track,omitempty"`
+	MatchExposure bool         `json:"match_exposure,omitempty"`
+	FlashThirds   *int         `json:"flash_thirds,omitempty"`
+	FStop         *float64     `json:"f_stop,omitempty"`
+	ISO           *float64     `json:"iso,omitempty"`
+	Shutter       *float64     `json:"shutter_s,omitempty"`
+	RoomISO       *float64     `json:"ambient_iso,omitempty"`
+	RoomTime      *float64     `json:"ambient_shutter_s,omitempty"`
+	RoomFStop     *float64     `json:"ambient_f_stop,omitempty"`
 	studioRequest
 	Revision revisionArg `json:"based_on_revision"`
 	Scope    string      `json:"scope,omitempty"`
@@ -118,6 +123,11 @@ func (t *studioTool) Info(context.Context) (*schema.ToolInfo, error) {
 		params["aspect"] = &schema.ParameterInfo{Type: schema.String, Desc: "画幅宽:高"}
 		params["roll_deg"] = &schema.ParameterInfo{Type: schema.Number, Desc: "绝对倾斜角，与取景面板一致"}
 	}
+	if t.tracking && t.write {
+		params["track"] = trackStudioParams()
+		params["carry"] = &schema.ParameterInfo{Type: schema.String, Enum: []string{"move", "turn", "both", "detach"}, Desc: "仅当明确要求器材随人一起走、绕主体转动或解除这种移动时单独调用，不能与 track 合用。只瞄准、跟焦、锁定构图时省略。"}
+		params["roll_deg"].Desc = "相机荷兰角或被跟踪灯具的灯面旋转，绝对度数"
+	}
 	if t.meter {
 		desc += studioMeterParams(params, t.write)
 	}
@@ -138,6 +148,12 @@ func (t *studioTool) InvokableRun(ctx context.Context, raw string, _ ...tool.Opt
 	}
 	if !t.fixtures && (a.Head != "" || a.Modifier != "" || a.Grid != nil || a.Cloth != nil || a.Gel != "" || a.Fixture == "lamp") {
 		return "", refuseTool("当前版本不支持摄影器材装配")
+	}
+	if a.Carry != "" && a.Track != nil {
+		return "", refuseTool("仅转向时只用 track。明确要求移动整台器材才可单独用 carry。")
+	}
+	if (a.Track != nil || a.Carry != "") && !t.tracking {
+		return "", refuseTool("当前版本不支持跟踪约束")
 	}
 	if !t.meter && a.photographic() {
 		return "", refuseTool("该版本没有机身测光和闪光功率工具")
@@ -199,7 +215,7 @@ func (t *studioTool) solve(ctx context.Context, tx store.TxAccountScope, a studi
 	if len(snapshot) > 0 && (json.Unmarshal(snapshot, &state) != nil || !state.Studio.valid()) {
 		return nil, ErrRunState
 	}
-	input, err := json.Marshal(map[string]any{"source": current.Content.Payload.Scene, "args": a, "studio": state.Studio, "inspect": !t.write, "photometric": t.fixtures, "metering": t.meter})
+	input, err := json.Marshal(map[string]any{"source": current.Content.Payload.Scene, "args": a, "studio": state.Studio, "inspect": !t.write, "photometric": t.fixtures, "metering": t.meter, "constraints": t.tracking})
 	if err != nil {
 		return nil, err
 	}

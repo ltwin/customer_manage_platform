@@ -71,6 +71,11 @@ export function update(b: Base, state: EvaluatedScene, title: string) {
           visible: { keys: keys.map(({ frame, value, interp }) => ({ frame, value, interp })) },
         }
       }
+      if (obj.tracking?.target || obj.tracking?.focus) {
+        const tracking = delta(frame, end, undefined, 'tracking', {}, obj.tracking)
+        obj.animation = { ...obj.animation, tracking: { keys: tracking.map(({ frame, value, interp }) => ({ frame, value, interp })) } }
+        delete obj.tracking
+      }
       if (end !== undefined && obj.bone_links?.length)
         obj.bone_links = [...obj.bone_links, { mode: 'free', frame: end }]
       added.push(obj)

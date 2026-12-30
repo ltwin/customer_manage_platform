@@ -9824,7 +9824,7 @@ export interface components {
             exposure_mode?: "ambient" | "manual";
             exposure_compensation?: number;
         };
-        /** @description 摆放单元 object:<id> 管 name、transform、visible、locked、bone_links；内容单元 object:<id>:content 管 primitive、model、material_slots、pose、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。 */
+        /** @description 摆放单元 object:<id> 管 name、transform、visible、locked、bone_links、tracking；内容单元 object:<id>:content 管 primitive、model、material_slots、pose、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。 */
         CreativeSceneObject: {
             id: string;
             /** @enum {string} */
@@ -9838,6 +9838,7 @@ export interface components {
             visible: boolean;
             locked: boolean;
             bone_links?: components["schemas"]["CreativeSceneBoneLinks"];
+            tracking?: components["schemas"]["CreativeSceneTracking"];
             primitive?: components["schemas"]["CreativeScenePrimitive"];
             model?: components["schemas"]["CreativeSceneModelRef"];
             material_slots?: components["schemas"]["CreativeSceneMaterialSlots"];
@@ -9846,6 +9847,29 @@ export interface components {
             camera?: components["schemas"]["CreativeSceneCamera"];
             volume?: components["schemas"]["CreativeSceneVolume"];
             animation?: components["schemas"]["CreativeSceneAnimation"];
+        };
+        /** @description 目标物件原点或姿态求解后的骨骼关节。offset_m 在物件自身的正交轴上以米计算，Y 向上，不随模型缩放。 */
+        CreativeSceneTrackPoint: {
+            object_id: string;
+            bone?: string;
+            offset_m?: number[];
+        };
+        /** @description 物件摆放单元的目标约束，整体替换。空对象解除。可按 tracking 通道写 constant 帧。 target 是瞄准或跟随目标。mode 省略时不转向。摄像机和有方向的灯沿局部 -Z 工作。 origin_m 是绑定时目标根的世界位置，提供才跟随位移。basis 是绑定时目标根的世界旋转，提供才跟随转身。 anchor 是画框内比例坐标，左上 [0,0]，默认居中。focus 单独驱动相机景深对焦距离。 */
+        CreativeSceneTracking: {
+            target?: components["schemas"]["CreativeSceneTrackPoint"];
+            focus?: components["schemas"]["CreativeSceneTrackPoint"];
+            /** @enum {string} */
+            mode?: "damped" | "upright";
+            /** @enum {string} */
+            axis?: "x" | "y" | "z" | "-x" | "-y" | "-z";
+            disabled?: boolean;
+            influence?: number;
+            roll_deg?: number;
+            anchor?: number[];
+            origin_m?: number[];
+            basis?: number[];
+            /** @description 跟踪坐标系下附加的局部旋转，单位四元数 xyzw。 */
+            rotation_offset?: number[];
         };
         /** @description 挂点相对骨骼的刚性变换。point 是物件局部坐标，position 与 rotation 是挂点及物件朝向在骨骼空间中的偏移。pole 为手臂在骨架空间的肘向。 */
         CreativeSceneBoneSocket: {
@@ -10139,6 +10163,7 @@ export interface components {
             visible?: boolean;
             locked?: boolean;
             bone_links?: components["schemas"]["CreativeSceneBoneLinks"];
+            tracking?: components["schemas"]["CreativeSceneTracking"];
             /** @description params 按键合并；faces 整体替换，写 null 清空。改了 topology 声明里的参数而没写 faces 时，服务端清空这个基础体的面分配。至少写一项。 */
             primitive?: {
                 params?: components["schemas"]["CreativeSceneParams"];
