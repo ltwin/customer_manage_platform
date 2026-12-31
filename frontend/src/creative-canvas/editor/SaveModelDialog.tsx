@@ -10,7 +10,7 @@ type ModelPayload = components['schemas']['CreativeAssetFromSceneModelPayload']
 type MaterialPayload = components['schemas']['CreativeAssetFromSceneMaterialPayload']
 type AssemblyPayload = components['schemas']['CreativeAssetFromSceneAssemblyPayload']
 /** 三种请求共有的外层字段。 */
-type BaseCommon = Pick<ModelPayload, 'document_id' | 'thumbnail_upload_id' | 'target'>
+type BaseCommon = Pick<ModelPayload, 'shot' | 'document_id' | 'thumbnail_upload_id' | 'target'>
 type Phase = 'ready' | 'rendering' | 'saving' | 'refreshing' | 'blocked'
 type Props = {
   request: SaveRequest
@@ -95,6 +95,7 @@ function SaveDialog<T extends Target>({
 }: Omit<Props, 'request'> & {
   request: {
     documentID: string
+    shot?:BaseCommon['shot']
     target: T
     thumbnail(target: T, signal: AbortSignal): Promise<string>
     refresh(conflicts: readonly DocumentConflict[], signal: AbortSignal): Promise<T | { error: string }>
@@ -148,6 +149,7 @@ function SaveDialog<T extends Target>({
     }
     const payload = build(target, {
       document_id: request.documentID,
+      shot:request.shot,
       thumbnail_upload_id: thumbnailID,
       target: { title: name, group_ids: groupID ? [groupID] : [] },
     })

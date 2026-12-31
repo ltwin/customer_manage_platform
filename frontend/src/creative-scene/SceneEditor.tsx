@@ -1,3 +1,8 @@
+import { HistoryShot, ShotStrip, ShotTarget } from './shots/Album.tsx'
+import { useShotTarget, useAlbum, type Album, type Take as PhotoTake } from './shots/useAlbum.ts'
+import { exportAlbum } from './shots/export.ts'
+import { fromViewport, photoEdits } from './shots/photoEdits.ts'
+import { fromDocument, type ShotRef } from './shots/address.ts'
 import { TrackGuide } from './rig/TrackGuide.tsx'
 import { TrackingPanel } from './rig/TrackingPanel.tsx'
 import type { TrackEdit } from './rig/trackEdit.ts'
@@ -266,6 +271,9 @@ export type ViewfinderProps = {
   close: () => void
 }
 export type PhotographyProps = {
+  album?: Album
+  changePhoto?: (ops: WireOp[], key?: string | symbol) => void
+  timeline?: import('react').ReactNode
   commands?: SceneCommands
   commandPanels?: import('react').ReactNode
   copyEquipment?: (source: SceneObject, objects: SceneObject[]) => Promise<string>
@@ -304,7 +312,7 @@ export type PhotographyProps = {
 }
 
 export type ShotActionProps = {
-  input: { documentID: string; revision: string; markerID: string; name: string }
+  input: { documentID: string; revision: string; markerID: string; name: string; shot?: ShotRef }
   close: () => void
   onDone: (message: string) => void
 }
@@ -365,9 +373,14 @@ export default function SceneEditor({
   agentState?: 'run' | 'wait'
   hostHolding?: string | null
 }) {
+  const extension = useDocumentExtension()
+  const independent = !!extension?.independentShots
+  const target = useShotTarget(documentID, independent)
+  const journal = target.key
+  const opened = target.active
   const { session, work } = useMemo(
-    () => ({ session: openScene(documentID), work: workingFrame() }),
-    [documentID],
+    () => ({ session: openScene(journal, opened?.seed,target.epoch), work: workingFrame() }),
+    [journal, opened, target.epoch],
   )
   // Attach and connect in effects, paired with their cleanup: StrictMode
   // runs cleanup and setup once more after mounting.
@@ -375,7 +388,7 @@ export default function SceneEditor({
     session.attach()
     return () => session.detach()
   }, [session])
-  const undo = useMemo(() => new UndoStack(session), [session])
+  const undo = useMemo(() => new UndoStack(session, opened?.previous), [session, opened])
   useEffect(() => undo.connect(), [undo])
   useSyncExternalStore(
     useCallback((cb) => undo.subscribe(cb), [undo]),
@@ -383,20 +396,28 @@ export default function SceneEditor({
   )
   // The view as it was left: camera, selection, tool and panels.
   const view = useMemo(() => {
-    const key = viewKey(currentAccount(), documentID)
+    const key = viewKey(currentAccount(), session.documentID)
     const saved = readView(storage(), key)
     const initial = saved ?? { camera: null, selection: emptySelection, tool: 'box' as const, toolbar: true, sidebar: true, history: false }
     return { saved, saver: new ViewSaver(storage(), key, initial) }
-  }, [documentID])
-  const extension = useDocumentExtension()
+  }, [session])
   const unified = !!extension?.ViewSession
   const ui = useMemo(() => {
     const editor = createEditorStore(readPreference(storage()), view.saved)
     // Author in clay until the first explicit shading choice. Output settings
     // remain those of the document, regardless of workspace.
     if (unified && !view.saved?.display) editor.setState({ display: 'solid' })
+    if (independent) {
+      const frame = opened?.seed?.shot_frame
+      const camera = frame ? (frame.missing ? null : frame.camera_object_id) : opened?.camera ?? null
+      editor.setState({
+        frame: frame?.frame ?? opened?.frame ?? 0,
+        cameraView: camera, lastCamera: camera ?? view.saved?.lastCamera ?? null,
+        ...(opened?.reveal ? { bottomOpen:true,bottomTab:'shots' as const } : {}),
+      })
+    }
     return editor
-  }, [view, unified])
+  }, [view, unified, independent, opened])
   const previousAgentOpen = useRef(false)
   useEffect(() => {
     if (agentOpen && !previousAgentOpen.current) ui.setState((st) => prioritizePanel(st, 'agent'))
@@ -415,13 +436,14 @@ export default function SceneEditor({
     selection: emptySelection,
     tool: 'box',
     device: 'auto',
+    ...opened?.workspace,
     stage: unified ? createViewportSession(ui) : undefined,
-  }), [ui, unified])
+  }), [ui, unified, opened])
   const [, refreshContact] = useState(0)
   const [gripPreview, showGripPreview] = useState<EvaluatedScene>()
   const [resumeView, resume] = useState<CameraView>()
   const [studio, publishStudio] = useState<import('./context.ts').StudioContext>()
-  const [shooting, setShooting] = useState(!!Photography && !!initialMarkerID)
+  const [shooting, setShooting] = useState(!!Photography && !!initialMarkerID && !initialMarkerID.startsWith('cshot_'))
   const [renderable, setRenderable] = useState<boolean | null>(null)
   useEffect(() => {
     let live = true
@@ -432,7 +454,7 @@ export default function SceneEditor({
   }, [])
   const s = useStore(session.store)
   const u = useStore(ui)
-  const [inspection, setInspection] = useInspection(documentID)
+  const [inspection, setInspection] = useInspection(journal)
   const photoWork = useMemo(() => confirmedFrame(activeWork, s.queue), [activeWork, s.queue])
   const storedScene = useCallback(() => session.state.view?.scene, [session])
   const prevSceneRef = useRef<Scene | undefined>(undefined)
@@ -456,6 +478,19 @@ export default function SceneEditor({
   const clearDraftHistory = useCallback(() => {
     if (draftHistoryRef.current.undo.length || draftHistoryRef.current.redo.length) updateDraftHistory(emptyDraftHistory())
   }, [updateDraftHistory])
+  useLayoutEffect(() => {
+    prevSceneRef.current = session.state.view?.scene
+    if(!independent)return
+    clearDraftHistory()
+    showGripPreview(undefined)
+    publishStudio(undefined)
+    resume(undefined)
+    if (opened && !root.current?.inert) root.current?.focus({preventScroll:true})
+    setReplacing(null)
+    setLibraryDrag(null)
+    setShowBinding(false)
+    requestRelation(undefined)
+  },[session,independent,clearDraftHistory,opened])
   const clearDraftRedo = useCallback(() => {
     if (draftHistoryRef.current.redo.length) updateDraftHistory({ ...draftHistoryRef.current, redo: [] })
   }, [updateDraftHistory])
@@ -614,7 +649,7 @@ export default function SceneEditor({
   /** Where the pointer last was over the editor: Tab's wheel opens round it. */
   const pointer = useRef<{ x: number; y: number } | null>(null)
   const [confirmRestoreRevision, setConfirmRestoreRevision] = useState<string | null>(null)
-  const instanceID = useMemo(() => `${documentID}:${crypto.randomUUID()}`, [documentID])
+  const instanceID = useMemo(() => `${journal}:${crypto.randomUUID()}`, [journal])
   const mountedInstance = useRef<string | null>(null)
   const previewReqRef = useRef<{ seq: number; request: PreviewRequest | null }>({ seq: 0, request: null })
   const [pendingPreview, setPendingPreview] = useState<PreviewRequest | null>(null)
@@ -636,9 +671,9 @@ export default function SceneEditor({
     return () => {
       mountedInstance.current = null
       cancelPendingPreview(false)
-      clearSceneAgentBridge(documentID, instanceID)
+      clearSceneAgentBridge(journal, instanceID)
     }
-  }, [documentID, instanceID, cancelPendingPreview])
+  }, [journal, instanceID, cancelPendingPreview])
   const closePreview = useCallback(() => {
     cancelPendingPreview()
     setConfirmRestoreRevision(null)
@@ -655,7 +690,7 @@ export default function SceneEditor({
     const ownsRequest = () => mountedInstance.current === request.instanceID &&
       arbiter.seq === request.seq && !request.controller.signal.aborted
     try {
-      const response = await readRevision(documentID, revision, request.controller.signal)
+      const response = await readRevision(journal, revision, request.controller.signal)
       if (!ownsRequest()) return
       const snapshot = response.view as { scene: Scene; models?: Record<string, SceneModel> }
       const { scene } = snapshot
@@ -683,16 +718,16 @@ export default function SceneEditor({
         setPendingPreview(null)
       }
     }
-  }, [cancelPendingPreview, documentID, instanceID, stopPlayback, ui])
+  }, [cancelPendingPreview, journal, instanceID, stopPlayback, ui])
   const toggleCompare = useCallback((req: CompareRunRequest) => {
-    if (req.documentID !== documentID || sceneAgentBridge.getState()?.instanceID !== instanceID) return
+    if (req.documentID !== journal || sceneAgentBridge.getState()?.instanceID !== instanceID) return
     const pending = previewReqRef.current.request
     if (pending?.source === 'compare' && pending.runID === req.runID) return cancelPendingPreview()
     if (ui.getState().preview?.compare?.runID === req.runID) return closePreview()
     return loadPreview({ source: 'compare', runID: req.runID }, req.beforeRevision)
-  }, [documentID, instanceID, cancelPendingPreview, closePreview, loadPreview, ui])
+  }, [journal, instanceID, cancelPendingPreview, closePreview, loadPreview, ui])
   const afterRestore = useCallback((req: AfterRestoreRequest) => {
-    if (req.documentID !== documentID || sceneAgentBridge.getState()?.instanceID !== instanceID) return
+    if (req.documentID !== journal || sceneAgentBridge.getState()?.instanceID !== instanceID) return
     const pending = previewReqRef.current.request
     const current = ui.getState().preview?.compare
     if (current?.runID === req.runID) {
@@ -701,7 +736,7 @@ export default function SceneEditor({
       else closePreview()
     } else if (pending?.runID === req.runID || pending?.source === 'history') cancelPendingPreview()
     session.invalidate()
-  }, [documentID, instanceID, closePreview, cancelPendingPreview, session, ui])
+  }, [journal, instanceID, closePreview, cancelPendingPreview, session, ui])
   // The asset panel: the model being dragged out of it, the models last placed, and asks to focus its search.
   const [libraryDrag, setLibraryDrag] = useState<LibraryAsset | null>(null)
   const assemblyPlaceAbort = useRef<AbortController | null>(null)
@@ -769,7 +804,7 @@ export default function SceneEditor({
   const baking = useStore(modelEdits.store)
   useEffect(() => host?.prefer(documentID), [host, documentID])
   // What the assistant is doing to this scene: outlines, placeholders, status.
-  const agentActivity = useMemo(() => new AgentActivity(documentID), [documentID])
+  const agentActivity = useMemo(() => new AgentActivity(journal), [journal])
   useEffect(() => agentActivity.start(), [agentActivity])
   const agent = useStore(agentActivity.store)
   const recentlyChangedObjects = useMemo(() => highlightedObjects({ jobs: [], recent: agent.recent }), [agent.recent])
@@ -787,7 +822,7 @@ export default function SceneEditor({
   )
   const BindingPanel = bindings?.panel
   const [selectedScope, setScope] = useState<EditScope>()
-  const scope: EditScope | undefined = bindings?.scope
+  const scope: EditScope | undefined = independent ? 'scene' : bindings?.scope
     ? selectedScope ?? ((stored?.timeline.markers.length ?? 0) > 1 ? 'shot' : 'scene')
     : undefined
   const [relationRequest, requestRelation] = useState<{ id: string; seq: number; frame: number; request: RelationRequest }>()
@@ -1000,7 +1035,7 @@ export default function SceneEditor({
   useEffect(() => {
     if (s.base) modelCache.settle(Object.keys(s.base.models ?? {}))
   }, [s.base])
-  const readOnly = s.trashed || s.missing || !!u.preview || !s.base
+  const readOnly = target.locked || s.trashed || s.missing || !!u.preview || !s.base
   useLayoutEffect(() => {
     if (readOnly) session.setDragging(false)
   }, [readOnly, session])
@@ -1076,11 +1111,22 @@ export default function SceneEditor({
     else if (selected.some((id) => recentlyChangedObjects.has(id))) ui.setState((st) => noticePatch(st, '助手刚刚修改了此物件', 'info'))
   }, [selected, bakingIDs, recentlyChangedObjects, ui])
   // The assistant panel sends this with a new run; a scene that cannot be edited is not offered.
-  const editable = !!s.base && !s.trashed && !s.missing
+  const editable = !!s.base && !s.trashed && !s.missing && !target.locked
   const previewOrtho = u.preview?.compare?.viewLock.ortho
   const shownRender = shown?.render
-  useEffect(() => {
-    if (!editable) return clearSceneContext(documentID)
+  const targetName = independent
+    ? s.base?.shot_id
+      ? target.catalog?.items.find((item) => item.id === s.base?.shot_id)?.title ?? s.base.title
+      : '主世界'
+    : undefined
+  const targetWarning = !independent ? undefined
+    : target.locked ? '当前分镜只读，请先切到可编辑的现场'
+    : !editable ? '当前现场不可编辑'
+    : u.preview ? '请先退出历史预览，再让助手调整现场'
+    : s.status !== 'saved' ? '请先完成当前现场的保存'
+    : undefined
+  useLayoutEffect(() => {
+    if (!editable && !independent) return clearSceneContext(documentID)
     const live = shooting && shared ? studio : undefined
     const published = (live ? (live.selected_id ? [live.selected_id] : []) : selected).filter((id) => byID.has(id))
     const names: Record<string, string> = {}
@@ -1093,12 +1139,14 @@ export default function SceneEditor({
     const renderCapability = viewportRenderCapability(u.backend, u.trace, u.probesWarming, sceneEngine, viewEngine, playing)
     setSceneContext({
       documentID,
+      ...(independent ? { targetName, targetWarning } : {}),
+      ...(s.base?.shot_id ? { shot:fromDocument(s.base) } : {}),
       selected: published,
       names,
       ...(live ? { studio: live } : {}),
       ...(renderCapability ? { renderCapability } : {}),
     })
-  }, [documentID, studio, shared, shooting, selected, editable, byID, u.backend, u.trace, u.probesWarming, display, u.viewEngine, u.ortho, previewOrtho, shownRender, playing])
+  }, [documentID, s.base, independent, targetName, targetWarning, studio, shared, shooting, selected, editable, byID, u.backend, u.trace, u.probesWarming, display, u.viewEngine, u.ortho, previewOrtho, shownRender, playing])
   useEffect(() => () => clearSceneContext(documentID), [documentID])
   useEffect(() => {
     const { saver } = view
@@ -1225,7 +1273,7 @@ export default function SceneEditor({
   // timeline outside this handoff keep their existing behavior.
   function continuingShot(state: ReturnType<typeof ui.getState>) {
     return (
-      shared &&
+      !independent && shared &&
       extension?.shareViewport &&
       !state.preview &&
       !state.playing &&
@@ -1345,7 +1393,7 @@ export default function SceneEditor({
     return {
       name: object.name || '未命名姿态', target: { ...target, pose: evaluatedPose },
       selectedBones: [...(state.poseMode?.selected ?? [])],
-      source: { document_id: documentID, object_id: id, frame: state.frame, revision: session.state.base?.revision,
+      source: { document_id: documentID, shot_id:session.state.base?.shot_id, object_id: id, frame: state.frame, revision: session.state.base?.revision,
         model_name: [...(summary.name_hint || object.name || '')].slice(0, 120).join(''),
         ...(object.model?.builtin && { builtin_model_id: object.model.builtin }),
         ...(object.model?.content_revision_id && { model_revision_id: object.model.content_revision_id }) },
@@ -1647,7 +1695,7 @@ export default function SceneEditor({
   const edit = (
     ops: WireOp[], label: string, options?: Parameters<typeof session.edit>[2] & { targetFrame?: number; poseLibrary?: boolean },
   ) => {
-    if (ui.getState().preview) return null
+    if (ui.getState().preview || target.locked) return null
     stopPlayback()
     const view = session.state.view?.scene
     const current = ui.getState()
@@ -2236,7 +2284,7 @@ export default function SceneEditor({
   }, [goToFrame, storedScene, ui])
   const locatedMarker = useRef('')
   useEffect(() => {
-    if (!initialMarkerID || !s.view || initialMarkerID === locatedMarker.current) return
+    if (!initialMarkerID || !s.view || initialMarkerID === locatedMarker.current || (independent && (initialMarkerID==='photo' || opened))) return
     // An unqualified entry from the photography workspace still selects
     // the same first native shot. No temporary camera or timeline edit.
     const marker = Photography && initialMarkerID === 'photo'
@@ -2247,7 +2295,7 @@ export default function SceneEditor({
       goToShot(marker)
       if (marker.variant_kind === 'light') ui.setState({ display: 'rendered' })
     }
-  }, [initialMarkerID, s.view, goToShot, ui, Photography])
+  }, [initialMarkerID, s.view, goToShot, ui, Photography, independent, opened])
   const [showBinding, setShowBinding]=useState(false)
   const focusSequence = useRef(0)
   const openRelations = (id: string, request: RelationRequest = {}) => {
@@ -2292,7 +2340,7 @@ export default function SceneEditor({
     if (edit([result.op], result.label, result.inverse ? { inverse: result.inverse } : undefined)) warnKeyedReparent(result.op)
   }
   const locate = useCallback((req: LocateChangeRequest) => {
-    if (req.documentID !== documentID || sceneAgentBridge.getState()?.instanceID !== instanceID) return
+    if (req.documentID !== journal || sceneAgentBridge.getState()?.instanceID !== instanceID) return
     closePreview()
     const initial = ui.getState()
     if (initial.modal || initial.boxing) handle.current?.cancelPointerGesture()
@@ -2356,7 +2404,7 @@ export default function SceneEditor({
       propertiesTab,
       outlinerFocus: { seq, objectID },
     })
-  }, [documentID, instanceID, closePreview, ui, stopPlayback, storedScene, goToShot, goToFrame, session, poseEntry])
+  }, [journal, instanceID, closePreview, ui, stopPlayback, storedScene, goToShot, goToFrame, session, poseEntry])
   const bridgeRevision = s.base?.revision
   const liveMarkers = s.base?.scene.timeline.markers
   const bridgeMarkers = useMemo(() => liveMarkers?.map(({ id, name, frame, camera_object_id }) =>
@@ -2366,12 +2414,12 @@ export default function SceneEditor({
   const compareLoading = pendingPreview?.instanceID === instanceID && pendingPreview.source === 'compare' ? pendingPreview.runID : null
   useLayoutEffect(() => {
     if (!bridgeRevision || !bridgeMarkers || s.missing || s.trashed || !renderable) {
-      clearSceneAgentBridge(documentID, instanceID)
+      clearSceneAgentBridge(journal, instanceID)
       return
     }
     setSceneAgentBridge({
       instanceID,
-      documentID,
+      documentID:journal,
       revision: bridgeRevision,
       markers: bridgeMarkers,
       compare:
@@ -2397,7 +2445,7 @@ export default function SceneEditor({
         return scene ? restoreWarning(scene, work.store.getState().active, units) : ''
       },
     })
-  }, [instanceID, documentID, bridgeRevision, bridgeMarkers, bridgeCompare, bridgePreviewRevision, compareLoading,
+  }, [instanceID, documentID, journal, bridgeRevision, bridgeMarkers, bridgeCompare, bridgePreviewRevision, compareLoading,
     locate, toggleCompare, afterRestore, session, work, s.missing, s.trashed, renderable])
   /** The camera a new shot looks through: the one looked through, else the active one, else the last used, else the first. */
   const shotCamera = () => {
@@ -2829,7 +2877,7 @@ export default function SceneEditor({
     const shooters: Shooter[] = []
     const out = await runManualExport(
       {
-        read: (id) => readScene(id),
+        read: () => readScene(journal),
         loadModels: (doc) => loadModels(doc.scene, doc.models),
         open: async (doc, look) => {
           const shooter = await openShooter(doc.scene, doc.models, look)
@@ -2839,7 +2887,9 @@ export default function SceneEditor({
         upload: (file, declared, signal, onProgress) =>
           uploadGenerated(file, declared, { kind: 'staged', scene_export: { canvas_id: canvasID, scene_node_id: sceneNodeID } }, signal, undefined, onProgress),
         discard: discardUpload,
-        send: (operation, createdAt, payload) => exportScene(account, documentID, operation, createdAt, payload),
+        send: (operation, createdAt, payload) => exportScene(account, documentID, operation, createdAt, s.base?.shot_id ? {
+          ...payload,shots:payload.shots.map(shot=>({...shot,shot:{shot_id:s.base!.shot_id!,generation:s.base!.generation,revision:payload.scene_revision}})),
+        } : payload),
         wait: (ms) => new Promise((resolve) => window.setTimeout(resolve, ms)),
       },
       { documentID, canvasID, sceneNodeID, plan },
@@ -3253,6 +3303,7 @@ export default function SceneEditor({
     if (!onSaveModel || 'error' in target) return
     onSaveModel({
       documentID,
+      shot:s.base?.shot_id?{shot_id:s.base.shot_id,generation:s.base.generation!}:undefined,
       target,
       thumbnail: saveThumbnail,
       refresh: (conflicts, signal) => refreshSave(target.objectID, conflicts[0]?.current_rev ?? '0', signal),
@@ -3321,6 +3372,7 @@ export default function SceneEditor({
     onSaveModel({
       kind: 'assembly',
       documentID,
+      shot:s.base?.shot_id?{shot_id:s.base.shot_id,generation:s.base.generation!}:undefined,
       target,
       thumbnail: saveAssemblyThumbnail,
       refresh: (conflicts, signal) => refreshAssemblySave(frozenIDs, conflicts, signal),
@@ -3362,6 +3414,7 @@ export default function SceneEditor({
     onSaveModel({
       kind: 'material',
       documentID,
+      shot:s.base?.shot_id?{shot_id:s.base.shot_id,generation:s.base.generation!}:undefined,
       target,
       thumbnail: async (t: MaterialTarget, signal: AbortSignal) => {
         const png = await renderMaterialBall(t.slot)
@@ -3736,7 +3789,7 @@ export default function SceneEditor({
     return [
       ...(studioCommands ? [people,fixtures,camera,
         {label:'场地预设…',run:()=>commandView.current?.shelf('sets')},geometry] : [geometry,people,fixtures,camera]),
-      ...(studioCommands ? [{label:'分镜',children:[
+      ...(independent ? [{label:album.takeLabel,run:()=>takePhoto()}] : studioCommands ? [{label:'分镜',children:[
         {label:'从当前视角新建分镜',run:()=>commandView.current?.shot(false)},
         {label:'复制当前分镜',run:()=>commandView.current?.shot(true)},
       ]}] : []),
@@ -4132,7 +4185,13 @@ export default function SceneEditor({
         showGripPreview(applyBindings(next, u.frame))
         return true
       }
-      if (tracked && !links.length && !sharedTarget && !continuingShot(u)) {
+      if (independent) {
+        // The manipulation solver returns only this frame's grip sample. Merge
+        // it into the authored track, preserving any later releases or swaps.
+        const ops = photoEdits(stored, input, next, u.frame)
+        if (ops.length) edit(ops, links.length ? '调整持握' : '调整受约束物件')
+        if (change.warning) notify(change.warning, 'warning')
+      } else if (tracked && !links.length && !sharedTarget && !continuingShot(u)) {
         const updates=[...change.objects.values()].map(o=>({object_id:o.id, transform:o.transform, tracking:o.tracking}))
         edit([{op:'update_objects',updates}],'调整受约束物件')
       } else if (!stored.timeline.markers.length && !activeWork) {
@@ -4154,6 +4213,82 @@ export default function SceneEditor({
     }
     return true
   }
+  function takeInput(cam?: string, frame=ui.getState().frame): PhotoTake {
+    const camera = cam ?? ui.getState().cameraView ?? (active?.camera ? active.id : undefined)
+    if (camera) return {frame, camera_object_id:camera}
+    const pose = handle.current?.viewPose()
+    const lens = handle.current?.captureViewLock()
+    if(!pose || !lens) throw Error('请等待视口就绪')
+    return {frame, view_camera:fromViewport(pose, lens)}
+  }
+  const album = useAlbum(target,{
+    session,undo,workspace,stage:workspace.stage,thumbnail:extension?.shotPreview,
+    frame:u.frame,camera:u.cameraView,fromView:!shooting && !u.cameraView && !active?.camera,
+    compose:()=>takeInput(), saved:()=>whenSaved(session,savedWaitMs),
+    check:()=>{
+      const st=ui.getState()
+      if(st.preview || st.modal || st.boxing || st.playing || st.code || mergeModal || modelImport || !!gripPreview || exportRun.busy)
+        return '请先结束当前操作或预览'
+      if (st.mutedChannels.size || pendingDrafts.length || committingDrafts) return '请先处理未记录的动画或静音通道'
+      if(Object.values(baking.status).some(x=>x.state==='baking'||x.state==='uploading'))return '请等待模型保存完成'
+      if(session.state.conflicts.length)return '请先处理保存冲突'
+    },
+    flushView:()=>view.saver.flush(),
+    reveal:()=>ui.setState({bottomOpen:true,bottomTab:'shots'}),
+    drafts:!!pendingDrafts.length,record:()=>void commitAllDrafts(),discard:discardAllLocalDrafts,
+    cancelExport:exportRun.busy ? ()=>exportAbort.current?.abort() : undefined,
+    exportShots:canvasID && sceneNodeID ? (shots,pass)=>{
+      if(exportAbort.current || session.hasUnsaved() || album.port.check()) {
+        album.announce({message:'请先完成当前操作并等待保存',error:true})
+        return
+      }
+      const account=currentAccount()
+      if(!account)return
+      const ctrl=new AbortController()
+      exportAbort.current=ctrl
+      setExportRun({busy:true,progress:null,error:'',completed:null})
+      void exportAlbum({documentID,canvasID,nodeID:sceneNodeID,shots,pass},{
+        loadModels:doc=>loadModels(doc.scene,doc.models),
+        open:(doc,look)=>openShooter(doc.scene,doc.models,look),
+        upload:(file,declared,signal,onProgress)=>uploadGenerated(file,declared,{kind:'staged',scene_export:{canvas_id:canvasID,scene_node_id:sceneNodeID}},signal,undefined,onProgress),
+        discard:discardUpload,
+        send:(op,time,payload)=>exportScene(account,documentID,op,time,payload),
+        wait:ms=>new Promise(resolve=>window.setTimeout(resolve,ms)),
+      },ctrl.signal,message=>album.announce({message})).then(
+        out=>album.announce({message:'已导出 '+out.nodes.length+' 张到画布'}),
+        err=>album.announce(ctrl.signal.aborted?{message:'已取消导出'}:{message:errorMessage(err),error:true}),
+      ).finally(()=>{
+        exportAbort.current=null
+        setExportRun({busy:false,progress:null,error:'',completed:null})
+      })
+    }:undefined,
+    favorite:ShotAction ? (shot)=>{
+      setShooting(false)
+      setCollecting({documentID, revision:shot.revision, markerID:shot.id, name:shot.title,
+        shot:{shot_id:shot.id,generation:shot.generation,revision:shot.revision}})
+    }:undefined,
+  })
+  const requestedShot=useRef('')
+  const openedDeepLink=useRef('')
+  useLayoutEffect(()=>{
+    if(!independent||!initialMarkerID||openedDeepLink.current===initialMarkerID||s.base?.shot_id!==initialMarkerID)return
+    openedDeepLink.current=initialMarkerID
+    setShooting(!!Photography)
+  },[independent,initialMarkerID,s.base?.shot_id,Photography])
+  useEffect(()=>{
+    if (!independent || !initialMarkerID?.startsWith('cshot_') || !album.ready || !s.base || requestedShot.current===initialMarkerID) return
+    requestedShot.current=initialMarkerID
+    const targetShot=album.items.find(item=>item.id===initialMarkerID)
+    if(targetShot) void album.open(targetShot)
+    else setShooting(false)
+    if(!targetShot) album.announce({error:true,message:'分镜已归档或找不到，请从目录重新选择'})
+
+  },[independent,initialMarkerID,album,s.base])
+  function takePhoto(cam?:string,frame?:number){
+    if(studioCommands && !cam)return commandView.current?.shot(false)
+    try{void album.capture(takeInput(cam,frame))}
+    catch(e){album.announce({message:(e as Error).message,error:true})}
+  }
   const openContext = (id:string|undefined, at:{x:number;y:number}, hits:string[], pose=false) => {
     // Studio floors may be unlocked for material editing. Right-click treats
     // them like the floor grid in both workspaces. Outliner edits stay available.
@@ -4169,6 +4304,7 @@ export default function SceneEditor({
     const frame={label:'聚焦所选',shortcut:shortcutFor('frame-selected',mac),run:()=>view?view.frame():run('frame-selected')}
     if(p.menu==='add')return [
       {label:'添加物件',shortcut:shortcutFor('add-menu',mac),run:()=>openMenu('add',p.x,p.y)},
+      ...(independent?[{label:album.takeLabel,run:()=>takePhoto()}]:[]),
       frame,{label:'显示全部',shortcut:'Home',run:()=>view?view.home():run('frame-all')},
       {label:'全部显示',shortcut:shortcutFor('reveal',mac),run:()=>run('reveal')},
     ]
@@ -4180,6 +4316,7 @@ export default function SceneEditor({
     const move=(a:'grab'|'rotate'|'scale',label:string)=>({label,shortcut:shortcutFor(a,mac),run:()=>view?view.transform(a):run(a)})
     return [
       ...extras,
+      ...(independent && id && byID.get(id)?.camera ? [{label:'使用此机位拍摄分镜',run:()=>takePhoto(id)}] : []),
       ...row('选择其他物件',more),
       ...commands(groups.main),
       frame,
@@ -4313,6 +4450,75 @@ export default function SceneEditor({
         />
       )}
   </div>
+  const timelinePanel = s.view && (<TimelinePanel key={journal}
+                          scene={s.view.scene}
+                          cameras={objects.filter((o) => o.kind === 'camera')}
+                          selectedObjectIDs={selected}
+                          propertiesTab={u.propertiesTab}
+                          frame={u.frame}
+                          activeMarkerID={currentMarkerID}
+                          playing={u.playing}
+                          loop={u.loop}
+                          followShotCamera={u.followShotCamera}
+                          dopeMode={u.dopeMode}
+                          scope={independent?undefined:scope} changeScope={setScope}
+                          photograph={independent?{label:album.takeLabel,frame:s.base?.shot_frame?.frame, take:(f)=>takePhoto(shooting ? studio?.camera_id : undefined,f),convert:m=>void album.convert(m.id)}:undefined}
+                          autoKey={u.autoKey}
+                          readOnly={readOnly}
+                          unkeyed={u.unkeyed}
+                          stashedDrafts={u.stashedDrafts}
+                          pendingDrafts={pendingDrafts}
+                          mutedChannels={u.mutedChannels}
+                          highlightedObjects={recentlyChangedObjects}
+                          highlightedUnits={recentUnits}
+                          focusTarget={u.dopeFocus}
+                          mac={mac}
+                          onFrame={goToFrame}
+                          onShot={goToShot}
+                          collect={ShotAction && !s.base?.shot_id && !u.preview ? {
+                            blocked: readOnly || u.modal ? '当前无法收藏' : playing ? '请先暂停播放'
+                              : s.queue.length || committingDrafts ? '正在保存场景，请稍后再试' : undefined,
+                            open: (marker) => {
+                              // Freeze the clicked marker and revision. Never scrub or use the playhead camera.
+                              if (!s.base || !stored) return
+                              setCollecting({ documentID, revision: s.base.revision, markerID: marker.id,
+                                name: shotTitle(stored.timeline.markers, marker.id) })
+                            },
+                          } : undefined}
+                          onInsertKey={insertContextKeys}
+                          insertKeyReason={insertKeyReasonFor(u, stored)}
+                          savingDrafts={committingDrafts}
+                          onCommitCurrentFrame={u.preview || committingDrafts ? undefined : () => void commitCurrentFrameDrafts()}
+                          onDiscardCurrentFrame={u.preview || committingDrafts ? undefined : discardFrameDrafts}
+                          onJumpDraftFrame={u.preview ? undefined : jumpDraftFrame}
+                          onCommitAllDrafts={u.preview || committingDrafts ? undefined : () => void commitAllDrafts()}
+                          onDiscardAllDrafts={u.preview || committingDrafts ? undefined : discardAllLocalDrafts}
+                          onTogglePlay={activatePlaybackButton}
+                          onStopPlay={stopPlayback}
+                          onLoopChange={(loop) => ui.setState({ loop })}
+                          onFollowShotCameraChange={(followShotCamera) => ui.setState({ followShotCamera })}
+                          onDopeModeChange={(dopeMode) => ui.setState({ dopeMode })}
+                          onRangeChange={setTimelineRange}
+                          onToggleMute={toggleMuteChannel}
+                          onClearChannel={clearAnimation}
+                          onKeyOps={(ops, label, notice) => {
+                            unmuteEditedChannels(animationPaths(ops))
+                            writeKeys(ops, label)
+                            if (notice) notify(notice)
+                          }}
+                          onNotify={notify}
+                          onGlobalEscape={() => run(ui.getState().modal ? 'cancel' : 'escape')}
+                          onAdd={newShot}
+                          onRemove={deleteShot}
+                          onMove={moveShotTo}
+                          onRename={(id, name) => changeShot(id, { name }, '重命名分镜')}
+                          onBind={bindShot}
+                          onAutoKey={(on) => {
+                            writeAutoKey(on)
+                            ui.setState({ autoKey: on })
+                          }}
+                        />)
+  const sceneHeading = s.base?.shot_id ? opened?.sceneTitle : s.view?.title ?? s.base?.title
   const photoBlocked = readOnly || !!u.modal || committingDrafts || s.status !== 'saved' || !!s.conflicts.length ||
     !!Object.keys(u.unkeyed).length || !!u.mutedChannels.size
   return (
@@ -4360,13 +4566,14 @@ export default function SceneEditor({
             setShooting(true)
           }} />
         )}
+        {independent && <ShotTarget album={album} take={()=>takePhoto()} blocked={!!u.modal||!!u.preview||!!u.playing} />}
         <div className="cc-scene-topbar-title">
           <button type="button" className="btn is-ghost" aria-label={returnLabel ?? '还原节点'} title={returnLabel ?? '还原节点'} onClick={close}>
             <Minimize2 size={15} /> <span>{returnLabel ?? '还原节点'}</span>
           </button>
           <span className="cc-scene-sep" aria-hidden="true" />
           <Box size={16} className="cc-scene-title-icon" />
-          <h2 title={s.view?.title ?? s.base?.title}>{s.view?.title ?? s.base?.title ?? '3D 场景'}</h2>
+          <h2 title={sceneHeading}>{sceneHeading ?? '3D 场景'}</h2>
           <SceneSavePill status={s.status} />
           {hostHolding && <span className="cc-scene-host-pill" role="status" title={hostHolding}>{hostHolding}</span>}
         </div>
@@ -4773,7 +4980,8 @@ export default function SceneEditor({
               {u.preview && !u.preview.compare && (
                 <div className="cc-scene-banner" role="status">
                   正在预览第 {u.preview.revision} 版 · 只读
-                  <button className="btn" disabled={s.queue.length > 0} onClick={() => {
+                  {independent && <HistoryShot key={u.preview.revision} album={album} revision={u.preview.revision} scene={u.preview.scene} leave={closePreview}/>}
+                  <button className="btn" disabled={s.queue.length > 0 || target.locked} onClick={() => {
                     const preview = ui.getState().preview
                     if (preview && !preview.compare) setConfirmRestoreRevision(preview.revision)
                   }}>
@@ -4822,6 +5030,7 @@ export default function SceneEditor({
                 )}
                 <Viewport
                   stage={workspace.stage}
+                  viewKey={journal}
                   suspended={shooting && extension?.pauseCoveredViewport}
                   capture={capture}
                   inspecting={inspection !== null}
@@ -4952,7 +5161,7 @@ export default function SceneEditor({
                   <header className="cc-scene-bottom-header">
                     {shown && bindingProblem(shown) && <span role="alert" className="cc-rig-missing" title={bindingProblem(shown)}>骨骼未求解 · {bindingProblem(shown)}</span>}
                     <div className="cc-scene-bottom-tabs" role="tablist" aria-label="底部工作区">
-                      {bottomTabs.map(([tab, label]) => (
+                      {(independent ? [['timeline','时间轴'],['shots','分镜'],...bottomTabs.slice(1)] as readonly [BottomTab,string][] : bottomTabs).map(([tab, label]) => (
                         <button key={tab} type="button" role="tab" aria-selected={u.bottomTab === tab} title={tab === 'assets' ? `${label} · ${shortcutFor('toggle-assets', mac)}` : label} onClick={() => {
                           if (tab === 'assets') showAssets()
                           else ui.setState({ bottomTab: tab, bottomOpen: true })
@@ -4977,75 +5186,10 @@ export default function SceneEditor({
                     </button>
                   </header>
                   <div className="cc-scene-bottom-body" hidden={!u.bottomOpen}>
+                    {independent && u.bottomTab==='shots' && !shooting && <ShotStrip album={album} blocked={!!u.modal||!!u.preview||u.playing} take={()=>takePhoto()}/>}
                     {u.bottomTab === 'timeline' && s.view && (
                       <div className="cc-scene-timeline-content" hidden={!!u.preview}>
-                        <WorkspacePanel covered={unified && shooting}><TimelinePanel
-                          scene={s.view.scene}
-                          cameras={objects.filter((o) => o.kind === 'camera')}
-                          selectedObjectIDs={selected}
-                          propertiesTab={u.propertiesTab}
-                          frame={u.frame}
-                          activeMarkerID={currentMarkerID}
-                          playing={u.playing}
-                          loop={u.loop}
-                          followShotCamera={u.followShotCamera}
-                          dopeMode={u.dopeMode}
-                          scope={scope} changeScope={setScope}
-                          autoKey={u.autoKey}
-                          readOnly={readOnly}
-                          unkeyed={u.unkeyed}
-                          stashedDrafts={u.stashedDrafts}
-                          pendingDrafts={pendingDrafts}
-                          mutedChannels={u.mutedChannels}
-                          highlightedObjects={recentlyChangedObjects}
-                          highlightedUnits={recentUnits}
-                          focusTarget={u.dopeFocus}
-                          mac={mac}
-                          onFrame={goToFrame}
-                          onShot={goToShot}
-                          collect={ShotAction && !u.preview ? {
-                            blocked: readOnly || u.modal ? '当前无法收藏' : playing ? '请先暂停播放'
-                              : s.queue.length || committingDrafts ? '正在保存场景，请稍后再试' : undefined,
-                            open: (marker) => {
-                              // Freeze the clicked marker and revision. Never scrub or use the playhead camera.
-                              if (!s.base || !stored) return
-                              setCollecting({ documentID, revision: s.base.revision, markerID: marker.id,
-                                name: shotTitle(stored.timeline.markers, marker.id) })
-                            },
-                          } : undefined}
-                          onInsertKey={insertContextKeys}
-                          insertKeyReason={insertKeyReasonFor(u, stored)}
-                          savingDrafts={committingDrafts}
-                          onCommitCurrentFrame={u.preview || committingDrafts ? undefined : () => void commitCurrentFrameDrafts()}
-                          onDiscardCurrentFrame={u.preview || committingDrafts ? undefined : discardFrameDrafts}
-                          onJumpDraftFrame={u.preview ? undefined : jumpDraftFrame}
-                          onCommitAllDrafts={u.preview || committingDrafts ? undefined : () => void commitAllDrafts()}
-                          onDiscardAllDrafts={u.preview || committingDrafts ? undefined : discardAllLocalDrafts}
-                          onTogglePlay={activatePlaybackButton}
-                          onStopPlay={stopPlayback}
-                          onLoopChange={(loop) => ui.setState({ loop })}
-                          onFollowShotCameraChange={(followShotCamera) => ui.setState({ followShotCamera })}
-                          onDopeModeChange={(dopeMode) => ui.setState({ dopeMode })}
-                          onRangeChange={setTimelineRange}
-                          onToggleMute={toggleMuteChannel}
-                          onClearChannel={clearAnimation}
-                          onKeyOps={(ops, label, notice) => {
-                            unmuteEditedChannels(animationPaths(ops))
-                            writeKeys(ops, label)
-                            if (notice) notify(notice)
-                          }}
-                          onNotify={notify}
-                          onGlobalEscape={() => run(ui.getState().modal ? 'cancel' : 'escape')}
-                          onAdd={newShot}
-                          onRemove={deleteShot}
-                          onMove={moveShotTo}
-                          onRename={(id, name) => changeShot(id, { name }, '重命名分镜')}
-                          onBind={bindShot}
-                          onAutoKey={(on) => {
-                            writeAutoKey(on)
-                            ui.setState({ autoKey: on })
-                          }}
-                        /></WorkspacePanel>
+                        <WorkspacePanel covered={unified && shooting}>{!independent||!shooting ? timelinePanel : null}</WorkspacePanel>
                       </div>
                     )}
                     {u.bottomTab === 'timeline' && u.preview && (
@@ -5108,7 +5252,7 @@ export default function SceneEditor({
             {u.history && (
               <HistoryPanel
                 hidden={workspaceLayout.drawerAutoHidden}
-                documentID={documentID}
+                key={journal} documentID={journal}
                 revision={s.base.revision}
                 previewing={u.preview?.compare ? null : u.preview?.revision ?? null}
                 loadingRevision={pendingPreview?.instanceID === instanceID && pendingPreview.source === 'history' ? pendingPreview.revision : null}
@@ -5268,13 +5412,22 @@ export default function SceneEditor({
     </section>
     {Photography && shooting && s.base && (
       <Photography
-        key={documentID}
+        key={journal}
+        album={independent?album:undefined}
+        timeline={independent ? timelinePanel:undefined}
+        changePhoto={independent?(ops,key)=>{
+          if (photoBlocked || session.hasUnsaved()) throw Error('请等待当前保存完成')
+          if (!ops.length) return
+          const before = ui.getState().unkeyed
+          if (!edit(ops,'调整摄影现场',typeof key==='string'?{merge:key}:undefined) && before===ui.getState().unkeyed)
+            throw Error('未能保存，请检查当前编辑对象')
+        }:undefined}
         doc={s.base}
         frame={u.frame}
-        marker={u.activeMarkerID ?? initialMarkerID}
+        marker={independent ? 'view:' + (s.base.shot_frame?.camera_object_id ?? u.cameraView ?? (shownActive?.camera ? shownActive.id : u.lastCamera) ?? '') : u.activeMarkerID ?? initialMarkerID}
         selected={shownActive?.id}
         viewport={extension?.shareViewport ? workspace : undefined}
-        blocked={photoBlocked}
+        blocked={photoBlocked || !!u.playing}
         commands={studioCommands ? { view:commandView, run, busy:photoBlocked,
           context:openContext } : undefined}
         commandPanels={studioCommands ? <>
@@ -5412,7 +5565,7 @@ export default function SceneEditor({
         capture={async (revision, ops, marker, label) => {
           if (photoBlocked || session.hasUnsaved() || session.state.base?.revision !== revision)
             throw Error('场景已变化，请重新核对镜头。')
-          if (!writeKeys(ops, label)) throw Error('没有可记录的改动。')
+          if (!(independent ? edit(ops,label) : writeKeys(ops, label))) throw Error('没有可记录的改动。')
           if (!(await whenSaved(session, savedWaitMs))) throw Error('这次操作仍在同步，请在通用模式查看保存状态。')
           const live = session.state.base
           if (

@@ -46,7 +46,7 @@ func checkStudioTool(t *testing.T, fixtures, meter, tracking bool) {
 	t.Helper()
 	original := extensionTools
 	t.Cleanup(func() { extensionTools = original })
-	registerStudioTools(fixtures, meter, tracking)
+	registerStudioTools(fixtures, meter, tracking, false)
 	f, c, doc := studioSet(t)
 	t.Chdir("../../..")
 	id, lamp := sceneObjectID("cam"), sceneObjectID("key")

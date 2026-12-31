@@ -8,6 +8,10 @@ import { sameRenderCapability, type RenderCapability } from './render/capability
 // names holds the selected objects that have one, for the panel to show.
 export type StudioContext = import('../api/schema').components['schemas']['CreativeStudioContext']
 export type SceneContext = {
+  shot?: import('./shots/address.ts').ShotRef
+  // For the local composer only. The server resolves the authoritative name.
+  targetName?: string
+  targetWarning?: string
   studio?: StudioContext
   documentID: string
   selected: string[]
@@ -35,6 +39,8 @@ export function selectedNames(context: SceneContext): string[] {
 
 function same(a: SceneContext | null, b: SceneContext): boolean {
   if (!a || a.documentID !== b.documentID || a.selected.length !== b.selected.length) return false
+  if (a.targetName !== b.targetName || a.targetWarning !== b.targetWarning) return false
+  if (JSON.stringify(a.shot) !== JSON.stringify(b.shot)) return false
   if (a.studio !== b.studio && JSON.stringify(a.studio) !== JSON.stringify(b.studio)) return false
   if (!sameRenderCapability(a.renderCapability, b.renderCapability)) return false
   const names = selectedNames(b)

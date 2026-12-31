@@ -116,7 +116,7 @@ func normalizePoseSource(source *creativecontent.PoseSource) (*creativecontent.P
 		name  string
 		value *string
 	}{
-		{"document_id", &out.DocumentID}, {"object_id", &out.ObjectID},
+		{"document_id", &out.DocumentID}, {"shot_id", &out.ShotID}, {"object_id", &out.ObjectID},
 		{"model_revision_id", &out.ModelRevisionID}, {"builtin_model_id", &out.BuiltinModelID},
 	} {
 		if len(*field.value) > 80 {

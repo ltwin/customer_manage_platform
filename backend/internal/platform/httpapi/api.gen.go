@@ -4193,6 +4193,48 @@ func (e CreativeSavePromptPayloadType) Valid() bool {
 	}
 }
 
+// Defines values for CreativeSceneAddObjectsOp.
+const (
+	AddObjects CreativeSceneAddObjectsOp = "add_objects"
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneAddObjectsOp enum.
+func (e CreativeSceneAddObjectsOp) Valid() bool {
+	switch e {
+	case AddObjects:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeSceneAnimationPatchSetInterp.
+const (
+	CreativeSceneAnimationPatchSetInterpConstant  CreativeSceneAnimationPatchSetInterp = "constant"
+	CreativeSceneAnimationPatchSetInterpEaseIn    CreativeSceneAnimationPatchSetInterp = "ease_in"
+	CreativeSceneAnimationPatchSetInterpEaseInOut CreativeSceneAnimationPatchSetInterp = "ease_in_out"
+	CreativeSceneAnimationPatchSetInterpEaseOut   CreativeSceneAnimationPatchSetInterp = "ease_out"
+	CreativeSceneAnimationPatchSetInterpLinear    CreativeSceneAnimationPatchSetInterp = "linear"
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneAnimationPatchSetInterp enum.
+func (e CreativeSceneAnimationPatchSetInterp) Valid() bool {
+	switch e {
+	case CreativeSceneAnimationPatchSetInterpConstant:
+		return true
+	case CreativeSceneAnimationPatchSetInterpEaseIn:
+		return true
+	case CreativeSceneAnimationPatchSetInterpEaseInOut:
+		return true
+	case CreativeSceneAnimationPatchSetInterpEaseOut:
+		return true
+	case CreativeSceneAnimationPatchSetInterpLinear:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeSceneBoneLinkMode.
 const (
 	CreativeSceneBoneLinkModeFixed  CreativeSceneBoneLinkMode = "fixed"
@@ -4720,25 +4762,25 @@ func (e CreativeSceneJobSummaryState) Valid() bool {
 
 // Defines values for CreativeSceneKeyInterp.
 const (
-	Constant  CreativeSceneKeyInterp = "constant"
-	EaseIn    CreativeSceneKeyInterp = "ease_in"
-	EaseInOut CreativeSceneKeyInterp = "ease_in_out"
-	EaseOut   CreativeSceneKeyInterp = "ease_out"
-	Linear    CreativeSceneKeyInterp = "linear"
+	CreativeSceneKeyInterpConstant  CreativeSceneKeyInterp = "constant"
+	CreativeSceneKeyInterpEaseIn    CreativeSceneKeyInterp = "ease_in"
+	CreativeSceneKeyInterpEaseInOut CreativeSceneKeyInterp = "ease_in_out"
+	CreativeSceneKeyInterpEaseOut   CreativeSceneKeyInterp = "ease_out"
+	CreativeSceneKeyInterpLinear    CreativeSceneKeyInterp = "linear"
 )
 
 // Valid indicates whether the value is a known member of the CreativeSceneKeyInterp enum.
 func (e CreativeSceneKeyInterp) Valid() bool {
 	switch e {
-	case Constant:
+	case CreativeSceneKeyInterpConstant:
 		return true
-	case EaseIn:
+	case CreativeSceneKeyInterpEaseIn:
 		return true
-	case EaseInOut:
+	case CreativeSceneKeyInterpEaseInOut:
 		return true
-	case EaseOut:
+	case CreativeSceneKeyInterpEaseOut:
 		return true
-	case Linear:
+	case CreativeSceneKeyInterpLinear:
 		return true
 	default:
 		return false
@@ -4747,16 +4789,16 @@ func (e CreativeSceneKeyInterp) Valid() bool {
 
 // Defines values for CreativeSceneLightShape.
 const (
-	Ellipse   CreativeSceneLightShape = "ellipse"
-	Rectangle CreativeSceneLightShape = "rectangle"
+	CreativeSceneLightShapeEllipse   CreativeSceneLightShape = "ellipse"
+	CreativeSceneLightShapeRectangle CreativeSceneLightShape = "rectangle"
 )
 
 // Valid indicates whether the value is a known member of the CreativeSceneLightShape enum.
 func (e CreativeSceneLightShape) Valid() bool {
 	switch e {
-	case Ellipse:
+	case CreativeSceneLightShapeEllipse:
 		return true
-	case Rectangle:
+	case CreativeSceneLightShapeRectangle:
 		return true
 	default:
 		return false
@@ -4765,22 +4807,64 @@ func (e CreativeSceneLightShape) Valid() bool {
 
 // Defines values for CreativeSceneLightType.
 const (
-	Area        CreativeSceneLightType = "area"
-	Directional CreativeSceneLightType = "directional"
-	Point       CreativeSceneLightType = "point"
-	Spot        CreativeSceneLightType = "spot"
+	CreativeSceneLightTypeArea        CreativeSceneLightType = "area"
+	CreativeSceneLightTypeDirectional CreativeSceneLightType = "directional"
+	CreativeSceneLightTypePoint       CreativeSceneLightType = "point"
+	CreativeSceneLightTypeSpot        CreativeSceneLightType = "spot"
 )
 
 // Valid indicates whether the value is a known member of the CreativeSceneLightType enum.
 func (e CreativeSceneLightType) Valid() bool {
 	switch e {
-	case Area:
+	case CreativeSceneLightTypeArea:
 		return true
-	case Directional:
+	case CreativeSceneLightTypeDirectional:
 		return true
-	case Point:
+	case CreativeSceneLightTypePoint:
 		return true
-	case Spot:
+	case CreativeSceneLightTypeSpot:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeSceneLightPatchShape.
+const (
+	CreativeSceneLightPatchShapeEllipse   CreativeSceneLightPatchShape = "ellipse"
+	CreativeSceneLightPatchShapeRectangle CreativeSceneLightPatchShape = "rectangle"
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneLightPatchShape enum.
+func (e CreativeSceneLightPatchShape) Valid() bool {
+	switch e {
+	case CreativeSceneLightPatchShapeEllipse:
+		return true
+	case CreativeSceneLightPatchShapeRectangle:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeSceneLightPatchType.
+const (
+	CreativeSceneLightPatchTypeArea        CreativeSceneLightPatchType = "area"
+	CreativeSceneLightPatchTypeDirectional CreativeSceneLightPatchType = "directional"
+	CreativeSceneLightPatchTypePoint       CreativeSceneLightPatchType = "point"
+	CreativeSceneLightPatchTypeSpot        CreativeSceneLightPatchType = "spot"
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneLightPatchType enum.
+func (e CreativeSceneLightPatchType) Valid() bool {
+	switch e {
+	case CreativeSceneLightPatchTypeArea:
+		return true
+	case CreativeSceneLightPatchTypeDirectional:
+		return true
+	case CreativeSceneLightPatchTypePoint:
+		return true
+	case CreativeSceneLightPatchTypeSpot:
 		return true
 	default:
 		return false
@@ -5057,6 +5141,45 @@ func (e CreativeSceneRunChangeChange) Valid() bool {
 	}
 }
 
+// Defines values for CreativeSceneShotPayloadAction.
+const (
+	Archive   CreativeSceneShotPayloadAction = "archive"
+	Capture   CreativeSceneShotPayloadAction = "capture"
+	Convert   CreativeSceneShotPayloadAction = "convert"
+	Copy      CreativeSceneShotPayloadAction = "copy"
+	Preview   CreativeSceneShotPayloadAction = "preview"
+	Reframe   CreativeSceneShotPayloadAction = "reframe"
+	Rename    CreativeSceneShotPayloadAction = "rename"
+	Reorder   CreativeSceneShotPayloadAction = "reorder"
+	Unarchive CreativeSceneShotPayloadAction = "unarchive"
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneShotPayloadAction enum.
+func (e CreativeSceneShotPayloadAction) Valid() bool {
+	switch e {
+	case Archive:
+		return true
+	case Capture:
+		return true
+	case Convert:
+		return true
+	case Copy:
+		return true
+	case Preview:
+		return true
+	case Reframe:
+		return true
+	case Rename:
+		return true
+	case Reorder:
+		return true
+	case Unarchive:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeSceneSkyKind.
 const (
 	CreativeSceneSkyKindColor      CreativeSceneSkyKind = "color"
@@ -5159,6 +5282,21 @@ func (e CreativeSceneTrackingMode) Valid() bool {
 	case Damped:
 		return true
 	case Upright:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeSceneUpdateObjectsOp.
+const (
+	UpdateObjects CreativeSceneUpdateObjectsOp = "update_objects"
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneUpdateObjectsOp enum.
+func (e CreativeSceneUpdateObjectsOp) Valid() bool {
+	switch e {
+	case UpdateObjects:
 		return true
 	default:
 		return false
@@ -8316,6 +8454,9 @@ type CreativeAgentRunPayload struct {
 		// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 		SelectedObjectIds []string `json:"selected_object_ids"`
 
+		// Shot 所属场景由路径确定。主世界为 main，独立分镜使用稳定 ID。当前现场写入须带代次，访问历史时无需代次。
+		Shot *CreativeSceneShotRef `json:"shot,omitempty"`
+
 		// Studio 拍摄工作区在发送时冻结的只读提示，世界坐标以米计，不授权编辑或扩展模型可见范围。
 		Studio *CreativeStudioContext `json:"studio,omitempty"`
 	} `json:"scene_context,omitempty"`
@@ -8686,6 +8827,7 @@ type CreativeAssemblySource struct {
 	// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 	Revision  CreativeRevision `json:"revision"`
 	RootCount int              `json:"root_count"`
+	ShotId    *string          `json:"shot_id,omitempty"`
 }
 
 // CreativeAssetBatchPayload defines model for CreativeAssetBatchPayload.
@@ -8814,6 +8956,7 @@ type CreativeAssetFromSceneAssemblyPayload struct {
 
 	// Origin 世界空间参考原点（米，每轴 ±100000）；省略时服务端取拆壳前顶层物件世界位置均值。
 	Origin *[]float32                `json:"origin,omitempty"`
+	Shot   *CreativeSceneShotTarget  `json:"shot,omitempty"`
 	Target CreativeUploadAssetTarget `json:"target"`
 
 	// ThumbnailUploadId 256 × 256 PNG 缩略图的暂存上传（声明类型 image）。新建时消费；复用已有资产时不消费。
@@ -8831,7 +8974,8 @@ type CreativeAssetFromSceneMaterialPayload struct {
 	ExpectedObjectRev CreativeRevision `json:"expected_object_rev"`
 
 	// ObjectId kind 为 primitive 或 model_instance 的对象
-	ObjectId string `json:"object_id"`
+	ObjectId string                   `json:"object_id"`
+	Shot     *CreativeSceneShotTarget `json:"shot,omitempty"`
 
 	// SlotId 物件的槽位，必须在 material_slots 里有值
 	SlotId string                    `json:"slot_id"`
@@ -8848,6 +8992,7 @@ type CreativeAssetFromSceneModelPayload struct {
 	// ExpectedObjectRev 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 	ExpectedObjectRev CreativeRevision          `json:"expected_object_rev"`
 	ObjectId          string                    `json:"object_id"`
+	Shot              *CreativeSceneShotTarget  `json:"shot,omitempty"`
 	Target            CreativeUploadAssetTarget `json:"target"`
 
 	// ThumbnailUploadId 按实例当前材质渲染的 256 × 256 PNG 缩略图的暂存上传（声明类型 image）。新建库副本时消费；复用已有资产时不消费。
@@ -9383,7 +9528,10 @@ type CreativeDocumentCommandRequest struct {
 // CreativeDocumentCommandResult changed_units 里每个单元的新修订号都等于 revision；reset_required 为 true 时三个列表为空，调用方重新读取文档。
 type CreativeDocumentCommandResult struct {
 	AnnotatedUnits []string `json:"annotated_units"`
-	ChangedUnits   []string `json:"changed_units"`
+
+	// BeforeRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	BeforeRevision *CreativeRevision `json:"before_revision,omitempty"`
+	ChangedUnits   []string          `json:"changed_units"`
 
 	// Models 场景的 commit_model 与 derive_model 才有：ref → 新写入的模型内容与修订。随幂等回执重放。
 	Models *map[string]struct {
@@ -9401,6 +9549,7 @@ type CreativeDocumentCommandResult struct {
 
 	// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 	Revision CreativeRevision `json:"revision"`
+	ShotId   *string          `json:"shot_id,omitempty"`
 }
 
 // CreativeDocumentConflict defines model for CreativeDocumentConflict.
@@ -11305,6 +11454,7 @@ type CreativeMaterialPayload struct {
 
 			// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 			Revision CreativeRevision `json:"revision"`
+			ShotId   *string          `json:"shot_id,omitempty"`
 			SlotId   string           `json:"slot_id"`
 		} `json:"source"`
 	} `json:"material"`
@@ -11931,6 +12081,7 @@ type CreativePoseSource struct {
 
 	// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 	Revision *CreativeRevision `json:"revision,omitempty"`
+	ShotId   *string           `json:"shot_id,omitempty"`
 }
 
 // CreativeProject defines model for CreativeProject.
@@ -12138,6 +12289,15 @@ type CreativeScene struct {
 	Timeline CreativeSceneTimeline `json:"timeline"`
 }
 
+// CreativeSceneAddObjects 涉及 objects；新对象的两个单元出现在 changed_units 中。
+type CreativeSceneAddObjects struct {
+	Objects []CreativeSceneObject     `json:"objects"`
+	Op      CreativeSceneAddObjectsOp `json:"op"`
+}
+
+// CreativeSceneAddObjectsOp defines model for CreativeSceneAddObjects.Op.
+type CreativeSceneAddObjectsOp string
+
 // CreativeSceneAerialPerspective 物理天空的空气透视（只在 kind = physical 时允许，其他天空写它返回 400）：摄像机与表面之间的大气让远处景物变蓝变淡， 颜色来自同一套大气模型；天空背景不受影响。地点和手动两种太阳模式下都生效。读取时补齐缺省值，只写一部分时逐项补齐。
 type CreativeSceneAerialPerspective struct {
 	// DistanceScale 距离倍率：计算空气透视时，摄像机到表面的距离乘以它。真实尺度下几百米内的空气透视很弱， 院子、街道这类场景调到 50–200 才看得出。缺省 1。
@@ -12155,6 +12315,31 @@ type CreativeSceneAmbient struct {
 
 // CreativeSceneAnimation 关键帧通道，键为通道路径，白名单见 data: 场景时间线（backend/internal/creativescene/channels.json）。 场景级 environment.*、render.* 路径分别属于 environment、render。 物件的 transform.*、visible 属于 object:<id>，camera.*、light.*、pose.* 属于 object:<id>:content。 有通道的属性按 patterns: 关键帧求值 取值，基础值保留为默认状态。没有通道时不存储这个字段。
 type CreativeSceneAnimation map[string]CreativeSceneChannel
+
+// CreativeSceneAnimationPatch 关键帧增量至少带 clear、delete、set 之一，按 clear → delete → set 应用。通道删空后不再存储。 场景级 environment.*、render.* 分别归入 environment、render 单元。物件的 transform.*、visible 归入 object:<id>， camera.*、light.*、pose.* 归入 object:<id>:content。 可在任意帧增删改关键帧，与分镜完全解耦。
+type CreativeSceneAnimationPatch struct {
+	// Clear 删掉整条通道。
+	Clear *[]string `json:"clear,omitempty"`
+
+	// Delete 删掉这一帧的关键帧，帧上没有关键帧时忽略。
+	Delete *[]struct {
+		Frame int    `json:"frame"`
+		Path  string `json:"path"`
+	} `json:"delete,omitempty"`
+
+	// Set 按帧覆盖或插入；同一路径同一帧只能写一次。
+	Set *[]struct {
+		Frame  int                                   `json:"frame"`
+		Interp *CreativeSceneAnimationPatchSetInterp `json:"interp,omitempty"`
+		Path   string                                `json:"path"`
+
+		// Value 类型和范围同对应的基础值字段
+		Value interface{} `json:"value"`
+	} `json:"set,omitempty"`
+}
+
+// CreativeSceneAnimationPatchSetInterp defines model for CreativeSceneAnimationPatch.Set.Interp.
+type CreativeSceneAnimationPatchSetInterp string
 
 // CreativeSceneBoneLink 从 frame 起生效的骨骼关系。parent 仅跟随 driver 骨骼，不占用手、无 IK 目标。follow 为原有握持跟随，fixed 由物件带动手，free 解除关系。灯光和摄像机只支持 parent 和 free。targets 是贴合握点的手。placement 保留切换时物件相对其层级父物件的姿态。
 type CreativeSceneBoneLink struct {
@@ -12238,6 +12423,15 @@ type CreativeSceneCamera struct {
 // CreativeSceneCameraExposureMode photo 以机身三参数在所有环境曝光，普通同步单闪按脉冲计。旧模式仅在物理天空生效，ambient 跟随场景照度并保留曝光补偿，manual 使用三参数。写入省略为 ambient，旧快照缺省为 manual。
 type CreativeSceneCameraExposureMode string
 
+// CreativeSceneCatalog defines model for CreativeSceneCatalog.
+type CreativeSceneCatalog struct {
+	Items []CreativeSceneShot `json:"items"`
+
+	// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	Revision CreativeRevision `json:"revision"`
+	Writable bool             `json:"writable"`
+}
+
 // CreativeSceneChangeBlocked defines model for CreativeSceneChangeBlocked.
 type CreativeSceneChangeBlocked struct {
 	ActorKind CreativeSceneChangeBlockedActorKind `json:"actor_kind"`
@@ -12292,6 +12486,7 @@ type CreativeSceneColor = string
 type CreativeSceneDocument struct {
 	ContentRevisionId string    `json:"content_revision_id"`
 	CreatedAt         time.Time `json:"created_at"`
+	Generation        *int      `json:"generation,omitempty"`
 
 	// Hdris 按账号 HDRI 修订 ID 索引，未引用时为空对象。不可用时除 usable 外的字段均为空。
 	Hdris map[string]CreativeSceneHDRISummary `json:"hdris"`
@@ -12308,6 +12503,8 @@ type CreativeSceneDocument struct {
 
 	// Scene 场景快照。可选的 animation 保存场景级 environment.* 和 render.* 关键帧通道，分别归入 environment 和 render 单元。
 	Scene     CreativeScene                `json:"scene"`
+	ShotFrame *CreativeSceneShotFrame      `json:"shot_frame,omitempty"`
+	ShotId    *string                      `json:"shot_id,omitempty"`
 	Title     string                       `json:"title"`
 	TrashedAt nullable.Nullable[time.Time] `json:"trashed_at"`
 	TypeKey   CreativeSceneDocumentTypeKey `json:"type_key"`
@@ -12353,7 +12550,7 @@ type CreativeSceneExportPayload struct {
 	// SceneRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 	SceneRevision CreativeRevision `json:"scene_revision"`
 
-	// Shots 每个分镜（marker_id）或每台摄像机（camera_object_id）一项，二选一且整批一致，不重复；全部镜头合计不超过 48 张。 按分镜导出时按这个分镜的帧求值、用它绑定的摄像机出图（不得带 frame）；按摄像机导出时按 frame（省略缺省 0）求值，无论场景是否有分镜均可用。
+	// Shots 按时间标记（marker_id）或按摄像机（camera_object_id）组织，二选一且整批一致，最多 48 张图。 独立摄影分镜须逐项带 shot 的身份、代次和固定修订。不同镜可以使用同一摄像机 ID 和帧。 按分镜导出时按这个分镜的帧求值、用它绑定的摄像机出图（不得带 frame）；按摄像机导出时按 frame（省略缺省 0）求值，无论场景是否有分镜均可用。
 	Shots CreativeSceneExportShots `json:"shots"`
 }
 
@@ -12379,13 +12576,16 @@ type CreativeSceneExportResult struct {
 		MarkerId nullable.Nullable[string] `json:"marker_id"`
 		NodeId   string                    `json:"node_id"`
 		Pass     CreativeScenePass         `json:"pass"`
+
+		// Shot 所属场景由路径确定。主世界为 main，独立分镜使用稳定 ID。当前现场写入须带代次，访问历史时无需代次。
+		Shot *CreativeSceneShotRef `json:"shot,omitempty"`
 	} `json:"nodes"`
 
 	// SceneRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 	SceneRevision CreativeRevision `json:"scene_revision"`
 }
 
-// CreativeSceneExportShots 每个分镜（marker_id）或每台摄像机（camera_object_id）一项，二选一且整批一致，不重复；全部镜头合计不超过 48 张。 按分镜导出时按这个分镜的帧求值、用它绑定的摄像机出图（不得带 frame）；按摄像机导出时按 frame（省略缺省 0）求值，无论场景是否有分镜均可用。
+// CreativeSceneExportShots 按时间标记（marker_id）或按摄像机（camera_object_id）组织，二选一且整批一致，最多 48 张图。 独立摄影分镜须逐项带 shot 的身份、代次和固定修订。不同镜可以使用同一摄像机 ID 和帧。 按分镜导出时按这个分镜的帧求值、用它绑定的摄像机出图（不得带 frame）；按摄像机导出时按 frame（省略缺省 0）求值，无论场景是否有分镜均可用。
 type CreativeSceneExportShots = []struct {
 	CameraObjectId *string `json:"camera_object_id,omitempty"`
 
@@ -12398,6 +12598,10 @@ type CreativeSceneExportShots = []struct {
 		UploadId string            `json:"upload_id"`
 	} `json:"images"`
 	MarkerId *string `json:"marker_id,omitempty"`
+
+	// Shot 所属场景由路径确定。主世界为 main，独立分镜使用稳定 ID。当前现场写入须带代次，访问历史时无需代次。
+	Shot                      *CreativeSceneShotRef `json:"shot,omitempty"`
+	ShotTransparentBackground *bool                 `json:"shot_transparent_background,omitempty"`
 }
 
 // CreativeSceneFixture 摄影器材，只用于 area。head 与 modifier 一起替换，none/none 表示卸下。light.fixture 为离散通道。 附件目录给出发光面标称尺寸，实际尺寸仍乘物件世界缩放。原灯宽高和亮度作为基准，卸下恢复普通面光。 灯头相对输出由基准亮度乘基准面面积决定，附件透射和配光只计一次。grid 的 1 表示厂商指定的配套栅格。
@@ -12515,6 +12719,9 @@ type CreativeSceneJob struct {
 
 	// Request 按 kind 定义，见契约 data:场景客户端任务（export_shots 按摄像机导出可带可选整数 frame，及可选布尔 transparent_background 覆盖场景设置）
 	Request map[string]interface{} `json:"request"`
+
+	// Shot 所属场景由路径确定。主世界为 main，独立分镜使用稳定 ID。当前现场写入须带代次，访问历史时无需代次。
+	Shot *CreativeSceneShotRef `json:"shot,omitempty"`
 }
 
 // CreativeSceneJobClaim defines model for CreativeSceneJobClaim.
@@ -12563,7 +12770,7 @@ type CreativeSceneJobCompletePayload struct {
 		// SceneRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 		SceneRevision CreativeRevision `json:"scene_revision"`
 
-		// Shots 每个分镜（marker_id）或每台摄像机（camera_object_id）一项，二选一且整批一致，不重复；全部镜头合计不超过 48 张。 按分镜导出时按这个分镜的帧求值、用它绑定的摄像机出图（不得带 frame）；按摄像机导出时按 frame（省略缺省 0）求值，无论场景是否有分镜均可用。
+		// Shots 按时间标记（marker_id）或按摄像机（camera_object_id）组织，二选一且整批一致，最多 48 张图。 独立摄影分镜须逐项带 shot 的身份、代次和固定修订。不同镜可以使用同一摄像机 ID 和帧。 按分镜导出时按这个分镜的帧求值、用它绑定的摄像机出图（不得带 frame）；按摄像机导出时按 frame（省略缺省 0）求值，无论场景是否有分镜均可用。
 		Shots CreativeSceneExportShots `json:"shots"`
 	} `json:"export,omitempty"`
 	Outcome CreativeSceneJobCompletePayloadOutcome `json:"outcome"`
@@ -12697,6 +12904,32 @@ type CreativeSceneLightShape string
 
 // CreativeSceneLightType defines model for CreativeSceneLight.Type.
 type CreativeSceneLightType string
+
+// CreativeSceneLightPatch update_objects 里的灯光：只改写到的字段，type 也可省略。type 改变时保留新类型也有的字段，去掉其余字段，缺少的补默认值；写了结果类型没有的字段返回 400。 与面光源互换类型、且没有写 intensity 时，按等效发光强度换算：点光或聚光 → 面光源为原强度 ÷ 新的实际发光面积， 面光源 → 点光或聚光为原亮度 × 原实际发光面积；原面积按更新前的世界缩放，新面积按更新后的；再截断到新类型的上限。 与平行光之间数值原样保留并截断。写了 intensity 时以写入的值为准。
+type CreativeSceneLightPatch struct {
+	Angle              *float32            `json:"angle,omitempty"`
+	AngularDiameterDeg *float32            `json:"angular_diameter_deg,omitempty"`
+	CastShadow         *bool               `json:"cast_shadow,omitempty"`
+	Color              *CreativeSceneColor `json:"color,omitempty"`
+	Decay              *float32            `json:"decay,omitempty"`
+	Distance           *float32            `json:"distance,omitempty"`
+
+	// Fixture 摄影器材，只用于 area。head 与 modifier 一起替换，none/none 表示卸下。light.fixture 为离散通道。 附件目录给出发光面标称尺寸，实际尺寸仍乘物件世界缩放。原灯宽高和亮度作为基准，卸下恢复普通面光。 灯头相对输出由基准亮度乘基准面面积决定，附件透射和配光只计一次。grid 的 1 表示厂商指定的配套栅格。
+	Fixture   *CreativeSceneFixture         `json:"fixture,omitempty"`
+	Height    *float32                      `json:"height,omitempty"`
+	Intensity *float32                      `json:"intensity,omitempty"`
+	Penumbra  *float32                      `json:"penumbra,omitempty"`
+	RadiusM   *float32                      `json:"radius_m,omitempty"`
+	Shape     *CreativeSceneLightPatchShape `json:"shape,omitempty"`
+	Type      *CreativeSceneLightPatchType  `json:"type,omitempty"`
+	Width     *float32                      `json:"width,omitempty"`
+}
+
+// CreativeSceneLightPatchShape defines model for CreativeSceneLightPatch.Shape.
+type CreativeSceneLightPatchShape string
+
+// CreativeSceneLightPatchType defines model for CreativeSceneLightPatch.Type.
+type CreativeSceneLightPatchType string
 
 // CreativeSceneMarker defines model for CreativeSceneMarker.
 type CreativeSceneMarker struct {
@@ -12855,6 +13088,46 @@ type CreativeSceneObject struct {
 // CreativeSceneObjectKind defines model for CreativeSceneObject.Kind.
 type CreativeSceneObjectKind string
 
+// CreativeSceneObjectUpdate 省略的字段不改，至少改一项；同一物件在一个操作里只能出现一次。改摆放字段涉及 object:<id>，改内容字段涉及 object:<id>:content。primitive.params、light、camera、volume 按键合并，pose 按骨骼合并，material_slots 整体替换；字段须与物件的 kind 相符。引用不存在的物件返回 400。
+type CreativeSceneObjectUpdate struct {
+	// Animation 关键帧增量至少带 clear、delete、set 之一，按 clear → delete → set 应用。通道删空后不再存储。 场景级 environment.*、render.* 分别归入 environment、render 单元。物件的 transform.*、visible 归入 object:<id>， camera.*、light.*、pose.* 归入 object:<id>:content。 可在任意帧增删改关键帧，与分镜完全解耦。
+	Animation *CreativeSceneAnimationPatch `json:"animation,omitempty"`
+
+	// BoneLinks 物件的骨骼关系轨，按帧严格递增，整体替换。空数组清除全部。随物件摆放单元撤销。
+	BoneLinks *CreativeSceneBoneLinks `json:"bone_links,omitempty"`
+
+	// Camera 写入时各字段可省略，缺省为 focal_mm 35、sensor_mm [36, 24]、aspect "3:2"、near 0.1、far 1000、label 空、 depth_of_field false、f_stop 2.8、focus 10、focus_object_id 空、iso 100、shutter_s 0.00025、exposure_mode ambient、exposure_compensation 0； 响应里总是带齐（旧快照在读取时补齐，没有 exposure_mode 的旧摄像机补 manual）。 near、far 同 three.js PerspectiveCamera（米），朝物件局部 −Z 看。视场角按画面长边对应传感器长边： tan(fov/2) = max(sensor_mm) / (2·focal_mm) / max(画幅宽高比, 1)，fov 为 three.js 的垂直视场角。 update_objects 里只改写到的字段。
+	Camera *CreativeSceneCamera `json:"camera,omitempty"`
+
+	// Light update_objects 里的灯光：只改写到的字段，type 也可省略。type 改变时保留新类型也有的字段，去掉其余字段，缺少的补默认值；写了结果类型没有的字段返回 400。 与面光源互换类型、且没有写 intensity 时，按等效发光强度换算：点光或聚光 → 面光源为原强度 ÷ 新的实际发光面积， 面光源 → 点光或聚光为原亮度 × 原实际发光面积；原面积按更新前的世界缩放，新面积按更新后的；再截断到新类型的上限。 与平行光之间数值原样保留并截断。写了 intensity 时以写入的值为准。
+	Light  *CreativeSceneLightPatch `json:"light,omitempty"`
+	Locked *bool                    `json:"locked,omitempty"`
+
+	// MaterialSlots 缺省等同于空对象。
+	MaterialSlots *CreativeSceneMaterialSlots `json:"material_slots,omitempty"`
+	Name          *string                     `json:"name,omitempty"`
+	ObjectId      string                      `json:"object_id"`
+
+	// Pose 按骨骼合并：写到的骨骼按字段合并，null 让这根骨骼回到静止姿势，没写的骨骼不变。
+	Pose *CreativeScenePosePatch `json:"pose,omitempty"`
+
+	// Primitive params 按键合并；faces 整体替换，写 null 清空。改了 topology 声明里的参数而没写 faces 时，服务端清空这个基础体的面分配。至少写一项。
+	Primitive *struct {
+		Faces nullable.Nullable[CreativeModelFaces] `json:"faces,omitempty"`
+
+		// Params 参数名 → 数值、文字或布尔值。新增时缺省的键补成默认值，读取到的参数总是完整的。
+		Params *CreativeSceneParams `json:"params,omitempty"`
+	} `json:"primitive,omitempty"`
+
+	// Tracking 物件摆放单元的目标约束，整体替换。空对象解除。可按 tracking 通道写 constant 帧。 target 是瞄准或跟随目标。mode 省略时不转向。摄像机和有方向的灯沿局部 -Z 工作。 origin_m 是绑定时目标根的世界位置，提供才跟随位移。basis 是绑定时目标根的世界旋转，提供才跟随转身。 anchor 是画框内比例坐标，左上 [0,0]，默认居中。focus 单独驱动相机景深对焦距离。
+	Tracking  *CreativeSceneTracking  `json:"tracking,omitempty"`
+	Transform *CreativeSceneTransform `json:"transform,omitempty"`
+	Visible   *bool                   `json:"visible,omitempty"`
+
+	// Volume 体积物件的介质：单位立方体（边长 1 m）或单位球（直径 1 m），由 transform 缩放，散射与吸收同 Blender 的 Volume Scatter、Volume Absorption。 写入时各字段可省略，缺省为 shape box、scatter_color #cccccc、scatter_density 0.1、anisotropy 0、absorption_color #cccccc、 absorption_density 0、edge_falloff 0.1、cast_shadow false；响应里总是带齐全部字段。update_objects 里按键合并，只改写到的字段。 每个场景最多 8 个体积物件。
+	Volume *CreativeSceneVolume `json:"volume,omitempty"`
+}
+
 // CreativeSceneParams 参数名 → 数值、文字或布尔值。新增时缺省的键补成默认值，读取到的参数总是完整的。
 type CreativeSceneParams map[string]interface{}
 
@@ -12894,6 +13167,9 @@ type CreativeScenePoseLandmarks struct {
 	RightFoot *[]float32 `json:"rightFoot,omitempty"`
 	RightHand *[]float32 `json:"rightHand,omitempty"`
 }
+
+// CreativeScenePosePatch 按骨骼合并：写到的骨骼按字段合并，null 让这根骨骼回到静止姿势，没写的骨骼不变。
+type CreativeScenePosePatch map[string]*CreativeSceneBonePose
 
 // CreativeScenePrimitive defines model for CreativeScenePrimitive.
 type CreativeScenePrimitive struct {
@@ -13003,8 +13279,126 @@ type CreativeSceneRunChanges struct {
 	Revisions []CreativeRevision `json:"revisions"`
 	RunId     string             `json:"run_id"`
 
+	// ShotTargets 该运行写过的独立分镜，分别按本镜改动清单撤回。
+	ShotTargets *[]struct {
+		Archived   bool   `json:"archived"`
+		Generation int    `json:"generation"`
+		Id         string `json:"id"`
+		Title      string `json:"title"`
+	} `json:"shot_targets,omitempty"`
+
 	// UndoAll 撤销本轮的命令内容，按顺序提交；只包含可恢复的条目，全部不可恢复时为空数组。分多批时不是原子的，遇到冲突就停下重读。
 	UndoAll []CreativeSceneRestoreBatch `json:"undo_all"`
+}
+
+// CreativeSceneShot defines model for CreativeSceneShot.
+type CreativeSceneShot struct {
+	Archived       bool    `json:"archived"`
+	Aspect         string  `json:"aspect"`
+	CameraObjectId string  `json:"camera_object_id"`
+	FocalMm        float32 `json:"focal_mm"`
+	Frame          int     `json:"frame"`
+	Generation     int     `json:"generation"`
+	Id             string  `json:"id"`
+	MarkerId       *string `json:"marker_id,omitempty"`
+	Missing        bool    `json:"missing"`
+	PreviewReady   bool    `json:"preview_ready"`
+
+	// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	Revision CreativeRevision `json:"revision"`
+
+	// Source 所属场景由路径确定。主世界为 main，独立分镜使用稳定 ID。当前现场写入须带代次，访问历史时无需代次。
+	Source CreativeSceneShotRef `json:"source"`
+	Title  string               `json:"title"`
+}
+
+// CreativeSceneShotFrame defines model for CreativeSceneShotFrame.
+type CreativeSceneShotFrame struct {
+	Aspect         string `json:"aspect"`
+	CameraObjectId string `json:"camera_object_id"`
+	CastRefs       *[]struct {
+		ActorId    string `json:"actor_id"`
+		NodeId     string `json:"node_id"`
+		RevisionId string `json:"revision_id"`
+	} `json:"cast_refs,omitempty"`
+	FocalMm float32 `json:"focal_mm"`
+	Frame   int     `json:"frame"`
+	Missing bool    `json:"missing"`
+}
+
+// CreativeSceneShotPayload 拍摄和目录管理要求 catalog_revision。capture 取当前现场，copy 复制确切版本，convert 由历史时间标记建立分镜。 现有机位与临时机位二选一。reframe 在本镜重新绑定机位和取景帧。 preview 只登记确切镜和版本的预览，不推进目录和场景。
+type CreativeSceneShotPayload struct {
+	Action         CreativeSceneShotPayloadAction `json:"action"`
+	CameraObjectId *string                        `json:"camera_object_id,omitempty"`
+
+	// CatalogRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	CatalogRevision *CreativeRevision `json:"catalog_revision,omitempty"`
+	Frame           *int              `json:"frame,omitempty"`
+
+	// InitialOperations 从姿态架拍摄时，在同一事务内只对新镜起点执行的原生物件操作。
+	InitialOperations *[]CreativeSceneShotPayload_InitialOperations_Item `json:"initial_operations,omitempty"`
+	MarkerId          *string                                            `json:"marker_id,omitempty"`
+	Order             *[]string                                          `json:"order,omitempty"`
+	Preview           *string                                            `json:"preview,omitempty"`
+	ShotId            *string                                            `json:"shot_id,omitempty"`
+
+	// Source 所属场景由路径确定。主世界为 main，独立分镜使用稳定 ID。当前现场写入须带代次，访问历史时无需代次。
+	Source     *CreativeSceneShotRef `json:"source,omitempty"`
+	Title      *string               `json:"title,omitempty"`
+	ViewCamera *struct {
+		// Camera 写入时各字段可省略，缺省为 focal_mm 35、sensor_mm [36, 24]、aspect "3:2"、near 0.1、far 1000、label 空、 depth_of_field false、f_stop 2.8、focus 10、focus_object_id 空、iso 100、shutter_s 0.00025、exposure_mode ambient、exposure_compensation 0； 响应里总是带齐（旧快照在读取时补齐，没有 exposure_mode 的旧摄像机补 manual）。 near、far 同 three.js PerspectiveCamera（米），朝物件局部 −Z 看。视场角按画面长边对应传感器长边： tan(fov/2) = max(sensor_mm) / (2·focal_mm) / max(画幅宽高比, 1)，fov 为 three.js 的垂直视场角。 update_objects 里只改写到的字段。
+		Camera    CreativeSceneCamera    `json:"camera"`
+		Transform CreativeSceneTransform `json:"transform"`
+	} `json:"view_camera,omitempty"`
+}
+
+// CreativeSceneShotPayloadAction defines model for CreativeSceneShotPayload.Action.
+type CreativeSceneShotPayloadAction string
+
+// CreativeSceneShotPayload_InitialOperations_Item defines model for CreativeSceneShotPayload.initial_operations.Item.
+type CreativeSceneShotPayload_InitialOperations_Item struct {
+	union json.RawMessage
+}
+
+// CreativeSceneShotPreview defines model for CreativeSceneShotPreview.
+type CreativeSceneShotPreview struct {
+	// Preview 仅用于分镜条的 JPEG 数据地址
+	Preview string `json:"preview"`
+}
+
+// CreativeSceneShotRef 所属场景由路径确定。主世界为 main，独立分镜使用稳定 ID。当前现场写入须带代次，访问历史时无需代次。
+type CreativeSceneShotRef struct {
+	Generation *int `json:"generation,omitempty"`
+
+	// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	Revision CreativeRevision `json:"revision"`
+	ShotId   string           `json:"shot_id"`
+}
+
+// CreativeSceneShotRequest defines model for CreativeSceneShotRequest.
+type CreativeSceneShotRequest struct {
+	ClientCreatedAt time.Time          `json:"client_created_at"`
+	OperationId     openapi_types.UUID `json:"operation_id"`
+
+	// Payload 拍摄和目录管理要求 catalog_revision。capture 取当前现场，copy 复制确切版本，convert 由历史时间标记建立分镜。 现有机位与临时机位二选一。reframe 在本镜重新绑定机位和取景帧。 preview 只登记确切镜和版本的预览，不推进目录和场景。
+	Payload CreativeSceneShotPayload `json:"payload"`
+}
+
+// CreativeSceneShotResult defines model for CreativeSceneShotResult.
+type CreativeSceneShotResult struct {
+	// CatalogRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	CatalogRevision CreativeRevision `json:"catalog_revision"`
+	Existing        *bool            `json:"existing,omitempty"`
+
+	// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	Revision *CreativeRevision `json:"revision,omitempty"`
+	ShotId   *string           `json:"shot_id,omitempty"`
+}
+
+// CreativeSceneShotTarget defines model for CreativeSceneShotTarget.
+type CreativeSceneShotTarget struct {
+	Generation int    `json:"generation"`
+	ShotId     string `json:"shot_id"`
 }
 
 // CreativeSceneSky 只带本类型的字段：procedural 带太阳高度、方位和浑浊度；hdri 在内置 hdri 和账号 content_revision_id 中二选一（修订不可用返回 400 creative_hdri_unavailable）；color 带 color； physical 带 date 和下列物理天空的字段（太阳高度、方位只在 sun_mode = manual 时生效），写其他类型的字段返回 400。 physical 除 kind、date 外都可省略，存储时补齐缺省值，响应里总是带齐。
@@ -13214,6 +13608,15 @@ type CreativeSceneTransform struct {
 	// Scale 每项 0.001…1000。
 	Scale []float32 `json:"scale"`
 }
+
+// CreativeSceneUpdateObjects defines model for CreativeSceneUpdateObjects.
+type CreativeSceneUpdateObjects struct {
+	Op      CreativeSceneUpdateObjectsOp `json:"op"`
+	Updates []CreativeSceneObjectUpdate  `json:"updates"`
+}
+
+// CreativeSceneUpdateObjectsOp defines model for CreativeSceneUpdateObjects.Op.
+type CreativeSceneUpdateObjectsOp string
 
 // CreativeSceneVolume 体积物件的介质：单位立方体（边长 1 m）或单位球（直径 1 m），由 transform 缩放，散射与吸收同 Blender 的 Volume Scatter、Volume Absorption。 写入时各字段可省略，缺省为 shape box、scatter_color #cccccc、scatter_density 0.1、anisotropy 0、absorption_color #cccccc、 absorption_density 0、edge_falloff 0.1、cast_shadow false；响应里总是带齐全部字段。update_objects 里按键合并，只改写到的字段。 每个场景最多 8 个体积物件。
 type CreativeSceneVolume struct {
@@ -15676,6 +16079,35 @@ type ExportCreativeSceneShotsParams struct {
 	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
 }
 
+// ChangeCreativeSceneShotsParams defines parameters for ChangeCreativeSceneShots.
+type ChangeCreativeSceneShotsParams struct {
+	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
+}
+
+// GetCreativeSceneShotParams defines parameters for GetCreativeSceneShot.
+type GetCreativeSceneShotParams struct {
+	Revision *CreativeRevision `form:"revision,omitempty" json:"revision,omitempty"`
+}
+
+// CommandCreativeSceneShotParams defines parameters for CommandCreativeSceneShot.
+type CommandCreativeSceneShotParams struct {
+	Generation     int                `form:"generation" json:"generation"`
+	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
+}
+
+// ListCreativeSceneShotRevisionsParams defines parameters for ListCreativeSceneShotRevisions.
+type ListCreativeSceneShotRevisionsParams struct {
+	Cursor        *string           `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit         *int              `form:"limit,omitempty" json:"limit,omitempty"`
+	RunId         *string           `form:"run_id,omitempty" json:"run_id,omitempty"`
+	SinceRevision *CreativeRevision `form:"since_revision,omitempty" json:"since_revision,omitempty"`
+}
+
+// GetCreativeSceneShotRunChangesParams defines parameters for GetCreativeSceneShotRunChanges.
+type GetCreativeSceneShotRunChangesParams struct {
+	RunId string `form:"run_id" json:"run_id"`
+}
+
 // TrashCreativeDocumentParams defines parameters for TrashCreativeDocument.
 type TrashCreativeDocumentParams struct {
 	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
@@ -16361,6 +16793,12 @@ type PurgeCreativeDocumentJSONRequestBody = CreativeDocumentTargetRequest
 
 // ExportCreativeSceneShotsJSONRequestBody defines body for ExportCreativeSceneShots for application/json ContentType.
 type ExportCreativeSceneShotsJSONRequestBody = CreativeSceneExportRequest
+
+// ChangeCreativeSceneShotsJSONRequestBody defines body for ChangeCreativeSceneShots for application/json ContentType.
+type ChangeCreativeSceneShotsJSONRequestBody = CreativeSceneShotRequest
+
+// CommandCreativeSceneShotJSONRequestBody defines body for CommandCreativeSceneShot for application/json ContentType.
+type CommandCreativeSceneShotJSONRequestBody = CreativeDocumentCommandRequest
 
 // TrashCreativeDocumentJSONRequestBody defines body for TrashCreativeDocument for application/json ContentType.
 type TrashCreativeDocumentJSONRequestBody = CreativeDocumentTargetRequest
@@ -19223,6 +19661,68 @@ func (t *CreativeModelPayload_Model_Generator) UnmarshalJSON(b []byte) error {
 	return err
 }
 
+// AsCreativeSceneAddObjects returns the union data inside the CreativeSceneShotPayload_InitialOperations_Item as a CreativeSceneAddObjects
+func (t CreativeSceneShotPayload_InitialOperations_Item) AsCreativeSceneAddObjects() (CreativeSceneAddObjects, error) {
+	var body CreativeSceneAddObjects
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeSceneAddObjects overwrites any union data inside the CreativeSceneShotPayload_InitialOperations_Item as the provided CreativeSceneAddObjects
+func (t *CreativeSceneShotPayload_InitialOperations_Item) FromCreativeSceneAddObjects(v CreativeSceneAddObjects) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeSceneAddObjects performs a merge with any union data inside the CreativeSceneShotPayload_InitialOperations_Item, using the provided CreativeSceneAddObjects
+func (t *CreativeSceneShotPayload_InitialOperations_Item) MergeCreativeSceneAddObjects(v CreativeSceneAddObjects) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeSceneUpdateObjects returns the union data inside the CreativeSceneShotPayload_InitialOperations_Item as a CreativeSceneUpdateObjects
+func (t CreativeSceneShotPayload_InitialOperations_Item) AsCreativeSceneUpdateObjects() (CreativeSceneUpdateObjects, error) {
+	var body CreativeSceneUpdateObjects
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeSceneUpdateObjects overwrites any union data inside the CreativeSceneShotPayload_InitialOperations_Item as the provided CreativeSceneUpdateObjects
+func (t *CreativeSceneShotPayload_InitialOperations_Item) FromCreativeSceneUpdateObjects(v CreativeSceneUpdateObjects) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeSceneUpdateObjects performs a merge with any union data inside the CreativeSceneShotPayload_InitialOperations_Item, using the provided CreativeSceneUpdateObjects
+func (t *CreativeSceneShotPayload_InitialOperations_Item) MergeCreativeSceneUpdateObjects(v CreativeSceneUpdateObjects) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t CreativeSceneShotPayload_InitialOperations_Item) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *CreativeSceneShotPayload_InitialOperations_Item) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
 // AsCreativeCharacterFieldDetails returns the union data inside the ErrorDetails as a CreativeCharacterFieldDetails
 func (t ErrorDetails) AsCreativeCharacterFieldDetails() (CreativeCharacterFieldDetails, error) {
 	var body CreativeCharacterFieldDetails
@@ -20416,6 +20916,33 @@ type ServerInterface interface {
 	// 列出场景当前未结束的客户端任务，供编辑器高亮与占位
 	// (GET /creative/documents/{id}/scene-jobs)
 	ListCreativeSceneJobs(c *gin.Context, id string)
+	// 读取独立摄影分镜目录，含可恢复的已归档分镜
+	// (GET /creative/documents/{id}/scene-shots)
+	ListCreativeSceneShots(c *gin.Context, id string)
+	// 按目录版本拍摄、转换、复制、管理分镜或登记已保存版本的预览
+	// (POST /creative/documents/{id}/scene-shots)
+	ChangeCreativeSceneShots(c *gin.Context, id string, params ChangeCreativeSceneShotsParams)
+	// 读取独立分镜当前现场或精确版本
+	// (GET /creative/documents/{id}/scene-shots/{shot_id})
+	GetCreativeSceneShot(c *gin.Context, id string, shotId string, params GetCreativeSceneShotParams)
+	// 提交分镜编辑或恢复，必须指定分镜当前写入代次
+	// (POST /creative/documents/{id}/scene-shots/{shot_id}/commands)
+	CommandCreativeSceneShot(c *gin.Context, id string, shotId string, params CommandCreativeSceneShotParams)
+	// 本镜历史
+	// (GET /creative/documents/{id}/scene-shots/{shot_id}/revisions)
+	ListCreativeSceneShotRevisions(c *gin.Context, id string, shotId string, params ListCreativeSceneShotRevisionsParams)
+	// 读取本镜历史详情
+	// (GET /creative/documents/{id}/scene-shots/{shot_id}/revisions/{revision})
+	GetCreativeSceneShotRevision(c *gin.Context, id string, shotId string, revision CreativeRevision)
+	// 读取指定版本的取景缩略图
+	// (GET /creative/documents/{id}/scene-shots/{shot_id}/revisions/{revision}/preview)
+	GetCreativeSceneShotPreview(c *gin.Context, id string, shotId string, revision CreativeRevision)
+	// 读取本镜的助手产物和撤回依据
+	// (GET /creative/documents/{id}/scene-shots/{shot_id}/run-changes)
+	GetCreativeSceneShotRunChanges(c *gin.Context, id string, shotId string, params GetCreativeSceneShotRunChangesParams)
+	// 读取本镜排队和执行中的作业
+	// (GET /creative/documents/{id}/scene-shots/{shot_id}/scene-jobs)
+	ListCreativeSceneShotJobs(c *gin.Context, id string, shotId string)
 
 	// (POST /creative/documents/{id}/trash)
 	TrashCreativeDocument(c *gin.Context, id string, params TrashCreativeDocumentParams)
@@ -25152,6 +25679,449 @@ func (siw *ServerInterfaceWrapper) ListCreativeSceneJobs(c *gin.Context) {
 	siw.Handler.ListCreativeSceneJobs(c, id)
 }
 
+// ListCreativeSceneShots operation middleware
+func (siw *ServerInterfaceWrapper) ListCreativeSceneShots(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListCreativeSceneShots(c, id)
+}
+
+// ChangeCreativeSceneShots operation middleware
+func (siw *ServerInterfaceWrapper) ChangeCreativeSceneShots(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ChangeCreativeSceneShotsParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey openapi_types.UUID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter Idempotency-Key is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ChangeCreativeSceneShots(c, id, params)
+}
+
+// GetCreativeSceneShot operation middleware
+func (siw *ServerInterfaceWrapper) GetCreativeSceneShot(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "shot_id" -------------
+	var shotId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "shot_id", c.Param("shot_id"), &shotId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter shot_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCreativeSceneShotParams
+
+	// ------------- Optional query parameter "revision" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "revision", c.Request.URL.Query(), &params.Revision, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter revision: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetCreativeSceneShot(c, id, shotId, params)
+}
+
+// CommandCreativeSceneShot operation middleware
+func (siw *ServerInterfaceWrapper) CommandCreativeSceneShot(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "shot_id" -------------
+	var shotId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "shot_id", c.Param("shot_id"), &shotId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter shot_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CommandCreativeSceneShotParams
+
+	// ------------- Required query parameter "generation" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "generation", c.Request.URL.Query(), &params.Generation, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter generation: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey openapi_types.UUID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter Idempotency-Key is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CommandCreativeSceneShot(c, id, shotId, params)
+}
+
+// ListCreativeSceneShotRevisions operation middleware
+func (siw *ServerInterfaceWrapper) ListCreativeSceneShotRevisions(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "shot_id" -------------
+	var shotId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "shot_id", c.Param("shot_id"), &shotId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter shot_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCreativeSceneShotRevisionsParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", c.Request.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter cursor: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", c.Request.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter limit: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "run_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "run_id", c.Request.URL.Query(), &params.RunId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter run_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "since_revision" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "since_revision", c.Request.URL.Query(), &params.SinceRevision, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter since_revision: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListCreativeSceneShotRevisions(c, id, shotId, params)
+}
+
+// GetCreativeSceneShotRevision operation middleware
+func (siw *ServerInterfaceWrapper) GetCreativeSceneShotRevision(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "shot_id" -------------
+	var shotId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "shot_id", c.Param("shot_id"), &shotId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter shot_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "revision" -------------
+	var revision CreativeRevision
+
+	err = runtime.BindStyledParameterWithOptions("simple", "revision", c.Param("revision"), &revision, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter revision: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetCreativeSceneShotRevision(c, id, shotId, revision)
+}
+
+// GetCreativeSceneShotPreview operation middleware
+func (siw *ServerInterfaceWrapper) GetCreativeSceneShotPreview(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "shot_id" -------------
+	var shotId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "shot_id", c.Param("shot_id"), &shotId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter shot_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "revision" -------------
+	var revision CreativeRevision
+
+	err = runtime.BindStyledParameterWithOptions("simple", "revision", c.Param("revision"), &revision, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter revision: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetCreativeSceneShotPreview(c, id, shotId, revision)
+}
+
+// GetCreativeSceneShotRunChanges operation middleware
+func (siw *ServerInterfaceWrapper) GetCreativeSceneShotRunChanges(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "shot_id" -------------
+	var shotId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "shot_id", c.Param("shot_id"), &shotId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter shot_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCreativeSceneShotRunChangesParams
+
+	// ------------- Required query parameter "run_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "run_id", c.Request.URL.Query(), &params.RunId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter run_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetCreativeSceneShotRunChanges(c, id, shotId, params)
+}
+
+// ListCreativeSceneShotJobs operation middleware
+func (siw *ServerInterfaceWrapper) ListCreativeSceneShotJobs(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "shot_id" -------------
+	var shotId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "shot_id", c.Param("shot_id"), &shotId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter shot_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListCreativeSceneShotJobs(c, id, shotId)
+}
+
 // TrashCreativeDocument operation middleware
 func (siw *ServerInterfaceWrapper) TrashCreativeDocument(c *gin.Context) {
 
@@ -29028,6 +29998,15 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/creative/documents/:id/run-changes", wrapper.GetCreativeSceneRunChanges)
 	router.POST(options.BaseURL+"/creative/documents/:id/scene-exports", wrapper.ExportCreativeSceneShots)
 	router.GET(options.BaseURL+"/creative/documents/:id/scene-jobs", wrapper.ListCreativeSceneJobs)
+	router.GET(options.BaseURL+"/creative/documents/:id/scene-shots", wrapper.ListCreativeSceneShots)
+	router.POST(options.BaseURL+"/creative/documents/:id/scene-shots", wrapper.ChangeCreativeSceneShots)
+	router.GET(options.BaseURL+"/creative/documents/:id/scene-shots/:shot_id", wrapper.GetCreativeSceneShot)
+	router.POST(options.BaseURL+"/creative/documents/:id/scene-shots/:shot_id/commands", wrapper.CommandCreativeSceneShot)
+	router.GET(options.BaseURL+"/creative/documents/:id/scene-shots/:shot_id/revisions", wrapper.ListCreativeSceneShotRevisions)
+	router.GET(options.BaseURL+"/creative/documents/:id/scene-shots/:shot_id/revisions/:revision", wrapper.GetCreativeSceneShotRevision)
+	router.GET(options.BaseURL+"/creative/documents/:id/scene-shots/:shot_id/revisions/:revision/preview", wrapper.GetCreativeSceneShotPreview)
+	router.GET(options.BaseURL+"/creative/documents/:id/scene-shots/:shot_id/run-changes", wrapper.GetCreativeSceneShotRunChanges)
+	router.GET(options.BaseURL+"/creative/documents/:id/scene-shots/:shot_id/scene-jobs", wrapper.ListCreativeSceneShotJobs)
 	router.POST(options.BaseURL+"/creative/documents/:id/trash", wrapper.TrashCreativeDocument)
 	router.POST(options.BaseURL+"/creative/documents/:id/untrash", wrapper.UntrashCreativeDocument)
 	router.GET(options.BaseURL+"/creative/egress-consent", wrapper.GetCreativeEgressConsent)

@@ -81,6 +81,8 @@ func (d *demo) selectVersion() error {
 		d.version, d.origin, d.api = "v10", "http://127.0.0.1:8790", "127.0.0.1:18790"
 	case "v11":
 		d.version, d.origin, d.api = "v11", "http://127.0.0.1:8791", "127.0.0.1:18791"
+	case "v42":
+		d.version, d.origin, d.api = "v42", "http://127.0.0.1:8822", "127.0.0.1:18822"
 	case "v41":
 		d.version, d.origin, d.api = "v41", "http://127.0.0.1:8821", "127.0.0.1:18821"
 	case "v40":
@@ -147,7 +149,7 @@ func (d *demo) selectVersion() error {
 	}
 	d.director = true
 	switch d.version {
-	case "v29", "v30", "v31", "v32", "v33", "v34", "v35", "v36", "v37", "v38", "v39", "v40", "v41":
+	case "v29", "v30", "v31", "v32", "v33", "v34", "v35", "v36", "v37", "v38", "v39", "v40", "v41", "v42":
 		creativeagent.EnableInspiration(d.cfg.CreativeWebImageAllowFakeIP, d.version)
 	case "v28":
 		creativeagent.EnablePickerStudio(d.cfg.CreativeWebImageAllowFakeIP)
@@ -296,7 +298,7 @@ func (d *demo) assets(ctx context.Context) error {
 			return errors.New(textureResult.Failed[0].Reason)
 		}
 	}
-	if offline && (d.version == "v34" || d.version == "v35" || d.version == "v36" || d.version == "v37" || d.version == "v38" || d.version == "v39" || d.version == "v40" || d.version == "v41") && assets.AvatarStorageDriver == config.StorageDriverOSS {
+	if offline && (d.version == "v34" || d.version == "v35" || d.version == "v36" || d.version == "v37" || d.version == "v38" || d.version == "v39" || d.version == "v40" || d.version == "v41" || d.version == "v42") && assets.AvatarStorageDriver == config.StorageDriverOSS {
 		textures, err = textureReader(cfg, assets)
 		if err != nil {
 			return err

@@ -70,6 +70,10 @@ func (e *LimitError) PublicMessage() string { return e.Message }
 
 // Document is the head row.
 type Document struct {
+	ShotID            string
+	Generation        int
+	Archived          bool
+	Framing           ShotFrame
 	ID                string
 	TypeKey           string
 	Title             string
@@ -107,7 +111,14 @@ func scanHead(row store.Row) (Document, error) {
 }
 
 func readHead(ctx context.Context, tx rowReader, id string) (Document, error) {
-	return scanHead(tx.QueryRow(ctx, "creative_documents", headColumns, "id=$2", id))
+	head, err := scanHead(tx.QueryRow(ctx, "creative_documents", headColumns, "id=$2", id))
+	if err != nil {
+		return Document{}, err
+	}
+	if s, ok := targetFor(ctx, id); ok {
+		return shotHead(ctx, tx, head, s)
+	}
+	return head, nil
 }
 
 func lockHead(ctx context.Context, tx store.TxAccountScope, id string) (Document, error) {
@@ -115,7 +126,8 @@ func lockHead(ctx context.Context, tx store.TxAccountScope, id string) (Document
 }
 
 func refsOf(ctx context.Context, tx rowsReader, documentID string, revision int64) ([]string, error) {
-	rows, err := tx.Query(ctx, "creative_document_content_refs", "content_revision_id", "document_id=$2 AND revision=$3", documentID, revision)
+	j := journalFor(ctx, documentID, "document_id=$2 AND revision=$3", revision)
+	rows, err := tx.Query(ctx, j.refs, "content_revision_id", j.cond, j.args...)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +153,8 @@ type revisionRow struct {
 func readRevisionRow(ctx context.Context, tx rowReader, documentID string, revision int64) (revisionRow, error) {
 	var r revisionRow
 	var units []byte
-	err := tx.QueryRow(ctx, "creative_document_revisions", "title,content_revision_id,unit_revs", "document_id=$2 AND revision=$3", documentID, revision).Scan(&r.Title, &r.ContentRevisionID, &units)
+	j := journalFor(ctx, documentID, "document_id=$2 AND revision=$3", revision)
+	err := tx.QueryRow(ctx, j.history, "title,content_revision_id,unit_revs", j.cond, j.args...).Scan(&r.Title, &r.ContentRevisionID, &units)
 	if errors.Is(err, store.ErrNoRows) {
 		return r, ErrRevisionNotFound
 	}
@@ -318,11 +331,18 @@ func insertRefs(ctx context.Context, tx store.TxAccountScope, documentID string,
 	rows := make([][]any, 0, len(refs))
 	for _, ref := range refs {
 		if !already[ref] {
-			rows = append(rows, []any{documentID, revision, ref})
+			values := []any{documentID, revision, ref}
+			if target, ok := targetFor(ctx, documentID); ok {
+				values = append(values, target.ShotID)
+			}
+			rows = append(rows, values)
 		}
 	}
 	if len(rows) == 0 {
 		return nil
+	}
+	if _, ok := targetFor(ctx, documentID); ok {
+		return tx.InsertRows(ctx, "creative_scene_shot_refs", []string{"document_id", "revision", "content_revision_id", "shot_id"}, rows)
 	}
 	return tx.InsertRows(ctx, "creative_document_content_refs", []string{"document_id", "revision", "content_revision_id"}, rows)
 }
@@ -366,6 +386,9 @@ func unitRevsJSON(revs map[string]int64) map[string]string {
 
 // view is the generic part of every read response.
 type view struct {
+	ShotID            string               `json:"shot_id,omitempty"`
+	Generation        int                  `json:"generation,omitempty"`
+	ShotFrame         *ShotFrame           `json:"shot_frame,omitempty"`
 	ID                string               `json:"id"`
 	TypeKey           string               `json:"type_key"`
 	Title             string               `json:"title"`
@@ -405,6 +428,15 @@ func merge(generic any, typed json.RawMessage) (json.RawMessage, error) {
 
 // Read returns a document's current state with its type's fields.
 func Read(ctx context.Context, scope store.AccountScope, id string) (json.RawMessage, error) {
+	return ReadSceneVersion(ctx, scope, id, 0)
+}
+
+// ReadSceneVersion returns a full editor view for the selected journal. A
+// pinned read uses the revision's own payload and unit counters, never the head's.
+func ReadSceneVersion(ctx context.Context, scope store.AccountScope, id string, revision int64) (json.RawMessage, error) {
+	if s, ok := SceneShotTarget(ctx); ok && (s.DocumentID != id || !s.Valid()) {
+		return nil, ErrNotFound
+	}
 	var out json.RawMessage
 	err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
 		if err := tx.RequireCreativeRead(ctx); err != nil {
@@ -418,7 +450,7 @@ func Read(ctx context.Context, scope store.AccountScope, id string) (json.RawMes
 		if !ok {
 			return ErrNotFound
 		}
-		cur, err := loadInSnapshot(ctx, tx, head, 0)
+		cur, err := loadInSnapshot(ctx, tx, head, revision)
 		if err != nil {
 			return err
 		}
@@ -426,8 +458,16 @@ func Read(ctx context.Context, scope store.AccountScope, id string) (json.RawMes
 		if err != nil {
 			return err
 		}
-		out, err = merge(view{ID: head.ID, TypeKey: head.TypeKey, Title: head.Title, Revision: creativeops.Revision(head.Revision), ContentRevisionID: head.ContentRevisionID,
-			UnitRevs: unitRevsJSON(head.UnitRevs), TrashedAt: head.TrashedAt, CreatedAt: head.CreatedAt, UpdatedAt: head.UpdatedAt}, typed)
+		var framing *ShotFrame
+		if head.ShotID != "" {
+			frame, e := readFraming(ctx, tx, head, cur.Revision)
+			if e != nil {
+				return e
+			}
+			framing = &frame
+		}
+		out, err = merge(view{ID: head.ID, ShotID: head.ShotID, Generation: head.Generation, ShotFrame: framing, TypeKey: head.TypeKey, Title: head.Title, Revision: creativeops.Revision(cur.Revision), ContentRevisionID: cur.Content.ID,
+			UnitRevs: unitRevsJSON(cur.UnitRevs), TrashedAt: head.TrashedAt, CreatedAt: head.CreatedAt, UpdatedAt: head.UpdatedAt}, typed)
 		return err
 	})
 	return out, err

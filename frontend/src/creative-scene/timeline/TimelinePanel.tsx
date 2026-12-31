@@ -27,7 +27,7 @@ type Menu = Point & (
   | { kind: 'shot' | 'rename' | 'bind'; marker: Marker }
   | { kind: 'shotGroup'; frame: number }
   | { kind: 'keys' | 'interp'; ids: string[]; channel?: DopeChannelRow; keyFrame?: number }
-  | { kind: 'range' | 'zoom' }
+  | { kind: 'range' | 'zoom' | 'capture' }
 )
 type KeyMove = { kind: 'move' | 'duplicate'; ids: readonly string[]; origin: number; delta: number; pointer: boolean }
 type LanePress =
@@ -185,7 +185,7 @@ export function PlaybackButton({ playing, onToggle, disabled }: { playing: boole
 
 export function TimelinePanel({
   scene, cameras, selectedObjectIDs, propertiesTab, frame, activeMarkerID = null, playing, loop, followShotCamera, dopeMode,
-  scope,changeScope,autoKey, readOnly, unkeyed, stashedDrafts, pendingDrafts = [], mutedChannels, mac,
+  photograph,scope,changeScope,autoKey, readOnly, unkeyed, stashedDrafts, pendingDrafts = [], mutedChannels, mac,
   onFrame, onShot, collect, onInsertKey, insertKeyReason, onTogglePlay, onStopPlay, onLoopChange, onFollowShotCameraChange,
   onDopeModeChange, onAutoKey, onRangeChange, onAdd, onRemove, onMove, onRename, onBind, onToggleMute,
   onClearChannel, onKeyOps, onNotify, onGlobalEscape,
@@ -202,6 +202,7 @@ export function TimelinePanel({
   loop: boolean
   followShotCamera: boolean
   dopeMode: DopeMode
+  photograph?: {label:string;frame?:number; take:(frame:number)=>void; convert:(marker:Marker)=>void}
   scope?: EditScope
   changeScope?: (scope: EditScope) => void
   autoKey: boolean
@@ -531,7 +532,7 @@ export function TimelinePanel({
     }
   }, [menu, markers, closeMenu])
   useEffect(() => {
-    if (!menu || menu.kind === 'shot' || menu.kind === 'keys') return
+    if (!menu || menu.kind === 'shot' || menu.kind === 'capture' || menu.kind === 'keys') return
     const popover = popup.current
     if (!popover) return
     ;(popover.querySelector<HTMLElement>('input, button:not(:disabled), [role="combobox"]') ?? popover).focus({ preventScroll: true })
@@ -674,7 +675,7 @@ export function TimelinePanel({
     return (
       <DarkroomSelect
         size="sm"
-        ariaLabel="分镜摄像机"
+        ariaLabel={photograph?'标记机位':'分镜摄像机'}
         value={marker.camera_object_id}
         options={[
           ...(!marker.camera_object_id
@@ -714,7 +715,7 @@ export function TimelinePanel({
   const collectItem = (marker: Marker): MenuItem[] => {
     if (!collect) return []
     const hint = collectReason(marker)
-    return [{ label: '收藏分镜', disabled: !!hint, hint, run: () => collect.open(marker) }]
+    return [{ label: photograph?'收藏此帧':'收藏分镜', disabled: !!hint, hint, run: () => collect.open(marker) }]
   }
   const overflow: MenuItem[] = [
     ...(!shotInline ? [
@@ -723,10 +724,10 @@ export function TimelinePanel({
       { label: '下一关键帧', disabled: nextKey === null, run: () => nextKey !== null && onFrame(nextKey) },
       'separator' as const,
       ...(current ? collectItem(current) : []),
-      { label: '删除分镜', disabled: readOnly || !current, run: () => { if (current) onRemove(current.id); track.current?.focus() } },
-      { label: '重命名分镜', disabled: readOnly || !current, run: () => current && openShotMenu('rename')(current, barAnchor()) },
-      { label: '分镜摄像机', disabled: readOnly || !current, run: () => current && openShotMenu('bind')(current, barAnchor()) },
-      { label: '随分镜切相机', checked: followShotCamera, run: () => onFollowShotCameraChange(!followShotCamera) },
+      { label: photograph?'删除时间标记':'删除分镜', disabled: readOnly || !current, run: () => { if (current) onRemove(current.id); track.current?.focus() } },
+      { label: photograph?'重命名时间标记':'重命名分镜', disabled: readOnly || !current, run: () => current && openShotMenu('rename')(current, barAnchor()) },
+      { label: photograph?'标记机位':'分镜摄像机', disabled: readOnly || !current, run: () => current && openShotMenu('bind')(current, barAnchor()) },
+      { label: photograph?'随时间标记切相机':'随分镜切相机', checked: followShotCamera, run: () => onFollowShotCameraChange(!followShotCamera) },
     ] : []),
     ...(!rangeInline ? [{ label: '设置播放区间', run: () => setMenu({ kind: 'range', ...barAnchor() }) }] : []),
     { label: '循环播放', checked: loop, run: () => onLoopChange(!loop) },
@@ -737,16 +738,21 @@ export function TimelinePanel({
   )
 
   const menuItems = (): MenuItem[] => {
+    if (menu?.kind === 'capture' && photograph) return [
+      {label:'从当前帧拍摄分镜',disabled:readOnly||playing,run:()=>photograph.take(frame)},
+      {label:'新建时间标记',disabled:readOnly||!cameras.length,run:()=>requestAddShot()},
+    ]
     if (menu?.kind === 'shot') {
       const marker = markers.find((m) => m.id === menu.marker.id)
       if (!marker) return []
       return [
-        { label: '跳转到此分镜', run: () => onShot(marker) },
+        { label: photograph ? '跳转到时间标记' : '跳转到此分镜', run: () => onShot(marker) },
+        ...(photograph ? [{label:'建立独立分镜',disabled:readOnly||!marker.camera_object_id,run:()=>photograph.convert(marker)}]:[]),
         ...collectItem(marker),
-        { label: '重命名分镜', disabled: readOnly, run: () => openShotMenu('rename')(marker, menu) },
+        { label: photograph?'重命名时间标记':'重命名分镜', disabled: readOnly, run: () => openShotMenu('rename')(marker, menu) },
         { label: '换绑摄像机', disabled: readOnly, run: () => openShotMenu('bind')(marker, menu) },
         'separator',
-        { label: '删除分镜', disabled: readOnly, run: () => onRemove(marker.id) },
+        { label: photograph?'删除时间标记':'删除分镜', disabled: readOnly, run: () => onRemove(marker.id) },
       ]
     }
     if (menu?.kind !== 'keys') return []
@@ -876,11 +882,11 @@ export function TimelinePanel({
         )}
         <div className="cc-dope-transport">
           {shotInline && iconButton('跳首帧', <ChevronsLeft size={14} />, () => onFrame(range.start))}
-          {iconButton('上一分镜', <SkipBack size={14} />, () => prevShot && onShot(prevShot), !prevShot)}
+          {iconButton(photograph?'上一个时间标记':'上一分镜', <SkipBack size={14} />, () => prevShot && onShot(prevShot), !prevShot)}
           {shotInline && iconButton('上一关键帧', <ChevronLeft size={14} />, () => prevKey !== null && onFrame(prevKey), prevKey === null)}
           <PlaybackButton playing={playing} onToggle={onTogglePlay} />
           {shotInline && iconButton('下一关键帧', <ChevronRight size={14} />, () => nextKey !== null && onFrame(nextKey), nextKey === null)}
-          {iconButton('下一分镜', <SkipForward size={14} />, () => nextShot && onShot(nextShot), !nextShot)}
+          {iconButton(photograph?'下一个时间标记':'下一分镜', <SkipForward size={14} />, () => nextShot && onShot(nextShot), !nextShot)}
         </div>
         <span className="cc-scene-timeline-frame">
           {editingFrame ? <FrameInput autoFocus label="当前帧号" frame={frame} onCommit={onFrame} onDone={() => {
@@ -893,17 +899,18 @@ export function TimelinePanel({
           type="button"
           disabled={readOnly}
           data-refused={shotRefusedAttr}
-          title={cameras.length ? '在当前帧新建分镜' : '场景里还没有摄像机，请先添加摄像机再创建分镜'}
-          onClick={() => requestAddShot()}
+          title={photograph ? '从当前帧拍摄分镜' : cameras.length ? '在当前帧新建分镜' : '场景里还没有摄像机，请先添加摄像机再创建分镜'}
+          onClick={() => photograph ? photograph.take(frame) : requestAddShot()}
         >
-          新建分镜
+          {photograph?.label ?? '新建分镜'}
         </button>
+        {photograph?.frame!==undefined && <button className="btn sa-frame" type="button" onClick={()=>onFrame(photograph.frame!)}>取景帧 {photograph.frame}</button>}
         {shotInline && (
           <div className="cc-dope-shot-controls">
             {markersAtFrame.length > 1 && current && (
               <DarkroomSelect
                 size="sm"
-                ariaLabel="当前帧分镜"
+                ariaLabel={photograph?'当前帧时间标记':'当前帧分镜'}
                 value={current.id}
                 options={markersAtFrame.map((m) => {
                   const cam = cameras.find((c) => c.id === m.camera_object_id)
@@ -915,12 +922,12 @@ export function TimelinePanel({
                 }}
               />
             )}
-            {iconButton('删除分镜', <Trash2 size={13} />, () => { if (current) onRemove(current.id); track.current?.focus() }, readOnly || !current)}
+            {iconButton(photograph?'删除时间标记':'删除分镜', <Trash2 size={13} />, () => { if (current) onRemove(current.id); track.current?.focus() }, readOnly || !current)}
             {current && <ShotName key={`${current.id}:${current.name}`} marker={current} title={shotTitle(markers, current.id)} readOnly={readOnly} onRename={onRename} />}
             {current && cameraPicker(current)}
           </div>
         )}
-        {shotInline && iconButton('随分镜切相机', <Video size={14} />, () => onFollowShotCameraChange(!followShotCamera), false, followShotCamera)}
+        {shotInline && iconButton(photograph?'随时间标记切相机':'随分镜切相机', <Video size={14} />, () => onFollowShotCameraChange(!followShotCamera), false, followShotCamera)}
         {rangeInline && rangeFields}
         {wide ? (
           <>
@@ -958,6 +965,12 @@ export function TimelinePanel({
         }}
         onPointerUp={() => { pan.current = null }}
         onPointerCancel={() => { pan.current = null }}
+        onContextMenu={(e)=>{
+          if(!photograph||e.defaultPrevented)return
+          e.preventDefault()
+          e.stopPropagation()
+          setMenu({kind:'capture',x:e.clientX,y:e.clientY})
+        }}
         onContextMenuCapture={(e) => {
           if (!keyMove && !marquee) return
           e.preventDefault()
@@ -1094,7 +1107,7 @@ export function TimelinePanel({
                       data-group-frame={group.frame} data-group-count={count}
                       data-at-start={group.frame === 0} data-unbound={hasBroken || undefined}
                       aria-pressed={activeInGroup} aria-expanded={openHere} aria-haspopup="dialog"
-                      title={`第 ${group.frame} 帧 · ${count} 个分镜：${group.markers.map((m) => shotTitle(markers, m.id)).join('、')}`}
+                      title={`第 ${group.frame} 帧 · ${count} 个${photograph?'时间标记':'分镜'} · ${group.markers.map((m) => shotTitle(markers, m.id)).join('、')}`}
                       onPointerDown={(e) => { if (e.button === 0) e.stopPropagation() }}
                       onContextMenu={(e) => {
                         e.preventDefault()
@@ -1225,11 +1238,11 @@ export function TimelinePanel({
           </div>
         )
       })()}
-      {(menu?.kind === 'shot' || menu?.kind === 'keys') && <ContextMenu x={menu.x} y={menu.y} items={menuItems()} onClose={closeMenu} />}
-      {menu && menu.kind !== 'shot' && menu.kind !== 'keys' && (
+      {(menu?.kind === 'shot' || menu?.kind === 'keys' || menu?.kind === 'capture') && <ContextMenu x={menu.x} y={menu.y} items={menuItems()} onClose={closeMenu} />}
+      {menu && menu.kind !== 'shot' && menu.kind !== 'keys' && menu.kind !== 'capture' && (
         <div ref={popup} className={`cc-scene-menu cc-dope-popup${menu.kind === 'shotGroup' ? ' cc-dope-shot-group' : ''}`} tabIndex={-1}
           role={menu.kind === 'interp' ? 'menu' : 'dialog'}
-          aria-label={menu.kind === 'interp' ? '关键帧插值' : menu.kind === 'range' ? '播放区间' : menu.kind === 'zoom' ? '时间轴缩放' : menu.kind === 'rename' ? '重命名分镜' : menu.kind === 'shotGroup' ? `第 ${menu.frame} 帧分镜` : '换绑摄像机'}
+          aria-label={menu.kind === 'interp' ? '关键帧插值' : menu.kind === 'range' ? '播放区间' : menu.kind === 'zoom' ? '时间轴缩放' : menu.kind === 'rename' ? (photograph?'重命名时间标记':'重命名分镜') : menu.kind === 'shotGroup' ? `第 ${menu.frame} 帧${photograph?'时间标记':'分镜'}` : '换绑摄像机'}
           style={menu.kind === 'shotGroup' ? {
             left: Math.max(8, Math.min(menu.x, window.innerWidth - 384)),
             ...(menu.y > 260
@@ -1252,7 +1265,7 @@ export function TimelinePanel({
             return (
               <>
                 <header className="cc-shot-group-header">
-                  <strong>第 {menu.frame} 帧 · {groupMarkers.length} 个分镜</strong>
+                  <strong>第 {menu.frame} 帧 · {groupMarkers.length} 个{photograph?'时间标记':'分镜'}</strong>
                   {iconButton('关闭分镜浮层', <X size={12} />, closeMenu)}
                 </header>
                 <div className="cc-shot-group-list">
@@ -1304,7 +1317,7 @@ export function TimelinePanel({
                     title={cameras.length ? '在此帧新建分镜' : '场景里还没有摄像机，请先添加摄像机再创建分镜'}
                     onClick={() => requestAddShot(menu.frame)}
                   >
-                    在此帧新建分镜
+                    {photograph ? '在此帧新建时间标记' : '在此帧新建分镜'}
                   </button>
                 </footer>
               </>

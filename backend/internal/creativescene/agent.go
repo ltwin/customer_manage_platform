@@ -152,6 +152,11 @@ type EditorObject struct {
 	Name string
 }
 
+// PhotoTarget carries the framing of this exact revision into the run.
+func (s ReferenceContext) PhotoTarget() (string, creativedocument.ShotFrame) {
+	return s.current.Document.ShotID, s.current.Document.Framing
+}
+
 // EditorContext words this snapshot as the open scene. It omits selected
 // objects that were already gone at the snapshot revision.
 func (s ReferenceContext) EditorContext(selected []string) EditorContext {

@@ -15,7 +15,8 @@ import {
   type GenerationCatalog,
 } from '../creative-canvas/editor/generation.ts'
 import { graphReadSet } from '../creative-canvas/editor/graph.ts'
-import { readScene, type SceneDocument, type Marker } from '../creative-scene/api.ts'
+import { verifySource } from '../creative-scene/shots/source.ts'
+import { type SceneDocument, type Marker } from '../creative-scene/api.ts'
 import { atMarker, post } from '../shootdemo/data.ts'
 import { prepareAdd, create, fetchCanvas, freeze, fullText, projectList } from '../shootexpo/data.ts'
 
@@ -227,7 +228,7 @@ async function finishPreparation(
     throw Error('请在场景中选用模型支持的画幅。')
   const plateA = (step.clay ??= await plate(doc, marker.id, 'clay', step))
   const plateB = (step.lit ??= await plate(doc, marker.id, 'lit', step))
-  if ((await readScene(doc.id)).revision !== doc.revision) throw Error('场景已更新，请重开选片台，核对新版。')
+  if (!(await verifySource(doc))) throw Error('场景已更新，请重开选片台，核对新版。')
   const mark = marker.name.slice(0, 40) + ' · v' + doc.revision
   const current = await fetchCanvas(canvas.id)
   if (!(await inWardrobe(current, marker, reference, wardrobe))) throw Error('造型参考已经变化，请重新确认')

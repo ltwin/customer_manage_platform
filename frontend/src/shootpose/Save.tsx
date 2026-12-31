@@ -54,7 +54,7 @@ async function prepare(input: SaveInput, signal: AbortSignal): Promise<Snapshot>
     return { bytes, source }
   }
   if (!source) throw Error('请先绑定分镜机位')
-  const doc = await snapshot(source.document, source.revision)
+  const doc = await snapshot(source.document, source.revision, source.marker)
   const lit = input.lit ?? doc.scene.render.mode === 'lit'
   const marker = doc.scene.timeline.markers.find((m) => m.id === source.marker)
   const camera = doc.scene.objects.find((o) => o.kind === 'camera' && o.id === marker?.camera_object_id)

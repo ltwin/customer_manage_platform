@@ -126,6 +126,9 @@ func fillNodeViews(ctx context.Context, tx store.ReadTxAccountScope, c *Canvas) 
 	if err != nil {
 		return err
 	}
+	if err = fillShotSources(ctx, tx, sources, documents); err != nil {
+		return err
+	}
 	fillBasedOn(nodes, sources, documents)
 	content, err := creativecontent.ReadDisplayBatch(ctx, tx, revisionIDs)
 	if err != nil {

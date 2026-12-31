@@ -79,7 +79,7 @@ export function parseView(v: unknown): SavedView | null {
   if (!tools.includes(o.tool as Tool)) return null
   if (typeof o.toolbar !== 'boolean' || typeof o.sidebar !== 'boolean' || typeof o.history !== 'boolean') return null
   const sidebarTab = o.sidebarTab === 'assets' ? 'assets' : 'outliner'
-  const bottomTab = o.bottomTab === 'timeline' || o.bottomTab === 'assets' || o.bottomTab === 'poses'
+  const bottomTab = o.bottomTab === 'timeline' || o.bottomTab === 'assets' || o.bottomTab === 'poses' || o.bottomTab === 'shots'
     ? o.bottomTab : sidebarTab === 'assets' ? 'assets' : 'timeline'
   const dopeMode = o.dopeMode === 'summary' || o.dopeMode === 'dopesheet' ? o.dopeMode : 'dopesheet'
   const view: SavedView = {

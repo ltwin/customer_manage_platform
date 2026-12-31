@@ -53,7 +53,25 @@ func (t *shotReader) InvokableRun(ctx context.Context, raw string, _ ...tool.Opt
 			return creativedocument.ErrTrashed
 		}
 		rev = cur.Revision
-		input, err = json.Marshal(map[string]any{"target": cur.Content.Payload.Scene, "shot": a.Shot, "frame": a.Frame})
+		source := cur.Content.Payload.Scene
+		if cur.Document.ShotID != "" {
+			d := cur.Document
+			if d.Framing.Missing || (a.Shot != "" && a.Shot != d.ShotID) {
+				return refuseTool("请确认当前分镜的取景机位")
+			}
+			var scene map[string]any
+			if err = json.Unmarshal(source, &scene); err != nil {
+				return err
+			}
+			a.Shot = d.ShotID
+			a.Frame = nil
+			scene["timeline"] = map[string]any{"markers": []any{map[string]any{"id": d.ShotID, "name": d.Title, "frame": d.Framing.Frame, "camera_object_id": d.Framing.CameraObjectID}}}
+			source, err = json.Marshal(scene)
+			if err != nil {
+				return err
+			}
+		}
+		input, err = json.Marshal(map[string]any{"target": source, "shot": a.Shot, "frame": a.Frame})
 		return err
 	})
 	if err != nil {

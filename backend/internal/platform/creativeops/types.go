@@ -217,6 +217,9 @@ func validateJSONValue(dec *json.Decoder, depth int) error {
 type CommandGuard func(context.Context, store.TxAccountScope, string, Command) error
 
 type Command struct {
+	// Target is a server-assigned secondary identity when a document command
+	// is scoped to a specific editable scene. It is part of the replay hash.
+	Target      string       `json:"-"`
 	Guard       CommandGuard `json:"-"`
 	OperationID string
 	CreatedAt   time.Time

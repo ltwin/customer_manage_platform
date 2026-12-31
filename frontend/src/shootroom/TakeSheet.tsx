@@ -1,3 +1,5 @@
+import { photoID,shotSource } from '../creative-scene/shots/source.ts'
+import { fromDocument } from '../creative-scene/shots/address.ts'
 import { intentStudio, photographer } from '../shootbinding/version.ts'
 import { TargetReply } from '../creative-canvas/editor/replyTarget.ts'
 import { studioDemo } from '../shootbinding/version.ts'
@@ -48,10 +50,10 @@ function useSnapshots() {
   return useMemo(() => {
     const pending = new Map<string, Promise<SceneDocument>>()
     return (t: Take) => {
-      const key = t.document + '/' + t.revision
+      const key = t.document + '/' + (photoID(t.marker)?t.marker+'/':'') + t.revision
       const cached = pending.get(key)
       if (cached) return cached
-      const next = snapshot(t.document, t.revision)
+      const next = snapshot(t.document, t.revision,t.marker)
       pending.set(key, next)
       next.catch(() => pending.delete(key))
       if (pending.size > 12) pending.delete(pending.keys().next().value!)
@@ -236,6 +238,7 @@ export function TakeSheet({
         title: label,
         scene: {
           documentID: frame.doc.id,
+          shot:frame.doc.shot_id?fromDocument(frame.doc):undefined,
           title: label,
           objectIDs: [camera],
           names: [atMarker(frame.doc, m.id)?.camera.name ?? '机位'],
@@ -280,7 +283,7 @@ export function TakeSheet({
       )
         throw Error('这版机位已不可用，保留截图供对照。')
       const [next, latestCanvas] = await Promise.all([
-        readScene(t.document).then(prepareAttached),
+        photoID(t.marker)?shotSource(t.document,t.marker):readScene(t.document).then(prepareAttached),
         fetchCanvas(canvas.id),
       ])
       if (generation !== reg.current) return

@@ -120,7 +120,7 @@ export type PropertiesTab = SceneTab | ObjectTab
 export const isSceneTab = (tab: PropertiesTab): tab is SceneTab => tab === 'render' || tab === 'output' || tab === 'environment'
 export const isObjectTab = (tab: PropertiesTab): tab is ObjectTab => !isSceneTab(tab)
 
-export type BottomTab = 'timeline' | 'assets' | 'poses'
+export type BottomTab = 'timeline' | 'assets' | 'poses' | 'shots'
 export type TabAvailability = Record<ObjectTab, { enabled: boolean; reason?: string }>
 
 export function tabAvailability(active: SceneObject | undefined, model: SceneModel | undefined, faceEdit?: FaceEdit | null, locked = active?.locked ?? false): TabAvailability {

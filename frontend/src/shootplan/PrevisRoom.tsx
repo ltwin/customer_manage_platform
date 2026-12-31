@@ -1,3 +1,4 @@
+import {liveSourceKey} from '../creative-scene/shots/source.ts'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -195,7 +196,7 @@ function ShotStage({
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const [candidates, setCandidates] = useState<{ marker: string; name: string; doc: SceneDocument }[]>([])
-  const current = sources[shot.scene + '@']
+  const current = sources[liveSourceKey(shot)]
   const chosen = sources[sourceKey(shot)]
   const live = atMarker(current, shot.marker)
   const original = atMarker(chosen, shot.marker)

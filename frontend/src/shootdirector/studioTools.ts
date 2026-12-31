@@ -10,6 +10,7 @@ export type CollectProps = {
   documentID?: string
   revision?: string
   markerID?: string
+  shot?:import('../creative-scene/shots/address.ts').ShotRef
   image?: string
   node?: { canvas: string; id: string; revision: string }
   lit?: boolean

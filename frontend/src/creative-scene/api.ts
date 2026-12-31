@@ -1,3 +1,4 @@
+import { address, assertTarget } from './shots/address.ts'
 import type { components } from '../api/schema'
 import { request } from '../api/transport.ts'
 import { getAuthSnapshot } from '../auth/session.ts'
@@ -33,7 +34,7 @@ export type RunChanges = components['schemas']['CreativeSceneRunChanges']
 export type RunChange = components['schemas']['CreativeSceneRunChange']
 export type RestoreBatch = components['schemas']['CreativeSceneRestoreBatch']
 
-const documentPath = (id: string) => `/documents/${encodeURIComponent(id)}`
+const documentPath = (id: string) => address(id).path
 
 /** Reads the scene; a document of another type is reported as unreadable. */
 export async function readScene(
@@ -45,6 +46,7 @@ export async function readScene(
     signal,
   )
   if (doc.type_key !== 'scene') throw new Error('这不是 3D 场景')
+  assertTarget(id, doc)
   return doc
 }
 
@@ -68,7 +70,7 @@ export function commandScene(
     payload,
   })
   const before = getAuthSnapshot()
-  return request<CommandReceipt>(`/creative${documentPath(id)}/commands`, {
+  return request<CommandReceipt>(`/creative${address(id).command}`, {
     method: 'POST',
     headers: { 'Idempotency-Key': operationID },
     body,
@@ -79,6 +81,8 @@ export function commandScene(
       getAuthSnapshot().sessionEpoch !== before.sessionEpoch
     )
       throw new Error('登录会话已变化；修改是否保存需要重新确认')
+    if (value.shot_id !== address(id).target?.id || (value.shot_id && !value.before_revision))
+      throw Error('未能核对本次保存的分镜，请重试')
     invalidateReads()
     return value
   })

@@ -1,3 +1,4 @@
+import { prepareAttached } from '../creative-scene/rig/attachmentRuntime.ts'
 import { ACESFilmicToneMapping, PCFShadowMap, PerspectiveCamera, SRGBColorSpace } from 'three'
 import type { ViewportSession } from '../creative-scene/viewportSession.ts'
 import type { SceneGPU } from '../creative-scene/render/gpu.ts'
@@ -134,46 +135,10 @@ class Strip {
   private async compose(m: Marker, tile: HTMLCanvasElement) {
     if (this.job || this.pressed || document.hidden || this.visible.get(m) !== tile) return
     const { signal } = (this.job = new AbortController())
-    let display: StudioScene | undefined
     try {
-      const id = m.camera_object_id
-      if (!id) throw Error('机位不可用')
-      const saved = evaluateAt(this.doc.scene, m.frame)
-      const framing = cameraFraming(saved, id, side)
-      if ('error' in framing || bindingProblem(saved)) throw Error('分镜暂不可用')
-      await loadSet(saved, this.doc.models)
-      const live = this.stage?.device.getState()?.gpu
-      const shared = live?.backend === 'webgpu'
-      const gpu = shared ? live : await prepareStudio()
-      if (signal.aborted || !tile.isConnected || tile.dataset.ready || this.visible.get(m) !== tile) return
-      const c = new PerspectiveCamera(framing.fov, framing.width / framing.height, framing.near, framing.far)
-      const inverse = docToView.clone().invert()
-      c.position.fromArray(framing.position).applyQuaternion(inverse)
-      c.quaternion.fromArray(framing.quaternion).premultiply(inverse)
-      c.updateMatrixWorld(true)
-      const actor = saved.objects.find((o) => o.model && o.pose)?.id ?? id
-      const view = new StudioScene(tile, this.doc.models)
-      display = view
-      const draw = () =>
-        view.draw(
-          gpu,
-          saved,
-          c,
-          {
-            world: worldOf(saved.objects),
-            actor,
-            camera: id,
-            helper: false,
-            grid: false,
-            ink: false,
-            solo: '',
-            active: '',
-          },
-          framing.width,
-          framing.height,
-        )
-      if (shared) composition(gpu, draw)
-      else draw()
+      await drawComposition(this.doc, m.frame, m.camera_object_id ?? '', tile, this.stage, side, signal,
+        () => tile.isConnected && !tile.dataset.ready && this.visible.get(m) === tile)
+      if(signal.aborted || !tile.isConnected || tile.dataset.ready || this.visible.get(m) !== tile) return
       tile.dataset.composition = 'clay'
       tile.title = '白模构图 · 静置后细化光影'
     } catch {
@@ -181,7 +146,6 @@ class Strip {
       // The normal render below owns retry/error presentation.
       if (!signal.aborted) tile.dataset.composition = 'unavailable'
     } finally {
-      display?.dispose()
       this.job = undefined
       this.schedule()
     }
@@ -275,4 +239,64 @@ export function pauseStrip(doc: SceneDocument, busy: boolean) {
 }
 export function observeStrip(doc: SceneDocument, stage?: ViewportSession) {
   return sheet(doc).listen(stage)
+}
+
+// Registered by the photography extension. The thumbnail uses the same
+// authored scene, actor bindings and optics, never the currently open view.
+async function drawComposition(
+  doc: SceneDocument, frame:number, cameraID:string, tile:HTMLCanvasElement,
+  stage:ViewportSession|undefined,sideLength:number,signal:AbortSignal,current:()=>boolean,
+){
+  let display:StudioScene|undefined
+  try{
+      const id = cameraID
+      if (!id) throw Error('机位不可用')
+      const saved = evaluateAt(doc.scene, frame)
+      const framing = cameraFraming(saved, id, sideLength)
+      if ('error' in framing || bindingProblem(saved)) throw Error('分镜暂不可用')
+      await loadSet(saved, doc.models)
+      const live = stage?.device.getState()?.gpu
+      const shared = live?.backend === 'webgpu'
+      const gpu = shared ? live : await prepareStudio()
+      if (signal.aborted || !current()) return
+      const c = new PerspectiveCamera(framing.fov, framing.width / framing.height, framing.near, framing.far)
+      const inverse = docToView.clone().invert()
+      c.position.fromArray(framing.position).applyQuaternion(inverse)
+      c.quaternion.fromArray(framing.quaternion).premultiply(inverse)
+      c.updateMatrixWorld(true)
+      const actor = saved.objects.find((o) => o.model && o.pose)?.id ?? id
+      const view = new StudioScene(tile, doc.models)
+      display = view
+      const draw = () =>
+        view.draw(
+          gpu,
+          saved,
+          c,
+          {
+            world: worldOf(saved.objects),
+            actor,
+            camera: id,
+            helper: false,
+            grid: false,
+            ink: false,
+            solo: '',
+            active: '',
+          },
+          framing.width,
+          framing.height,
+        )
+      if (shared) composition(gpu, draw)
+      else draw()
+
+  }finally{ display?.dispose() }
+}
+export async function composeShotPreview(doc:SceneDocument,stage:ViewportSession|undefined,signal:AbortSignal){
+  const frame=doc.shot_frame
+  if(!frame || frame.missing)throw Error('取景相机已移除')
+  await prepareAttached(doc)
+  signal.throwIfAborted()
+  const tile=document.createElement('canvas')
+  await drawComposition(doc,frame.frame,frame.camera_object_id,tile,stage,320,signal,()=>true)
+  signal.throwIfAborted()
+  return tile.toDataURL('image/jpeg',0.88)
 }

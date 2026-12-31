@@ -427,6 +427,18 @@ func (s *Service) CreateRun(ctx context.Context, scope store.AccountScope, comma
 				!consentHas(consent, "canvas_metadata") {
 				return creativeops.Outcome{}, ErrEgressRequired
 			}
+			if scene := input.SceneContext; scene != nil && scene.Shot != nil {
+				if !creativedocument.SceneShotsWritable() {
+					return creativeops.Outcome{}, creativedocument.ErrShotReadOnly
+				}
+				if !consentHas(consent, "canvas_metadata") {
+					return creativeops.Outcome{}, ErrEgressRequired
+				}
+				ctx = creativedocument.WithSceneShot(ctx, scene.Shot.Target(scene.DocumentID))
+				if _, err := creativecanvas.DocumentNodeInTx(ctx, tx, canvasID, scene.DocumentID); err != nil {
+					return creativeops.Outcome{}, ErrNotFound
+				}
+			}
 			referenced, err := fillSceneRefsInTx(ctx, tx, resolved.Body)
 			if err != nil {
 				return creativeops.Outcome{}, err
@@ -476,6 +488,11 @@ func (s *Service) CreateRun(ctx context.Context, scope store.AccountScope, comma
 			})
 			if err != nil {
 				return creativeops.Outcome{}, err
+			}
+			if dest, ok := creativedocument.SceneShotTarget(ctx); ok {
+				if _, err = tx.Update(ctx, "creative_agent_runs", "scene_target=$3", "id=$2", runID, dest); err != nil {
+					return creativeops.Outcome{}, err
+				}
 			}
 			response, err := json.Marshal(run)
 			if err != nil {

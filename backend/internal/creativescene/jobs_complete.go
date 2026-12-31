@@ -226,6 +226,9 @@ func complete(ctx context.Context, tx store.TxAccountScope, in CompleteInput) (C
 	if err != nil {
 		return CompleteResponse{}, err
 	}
+	if job.Shot != nil {
+		ctx = creativedocument.WithSceneShot(ctx, job.Shot.Target(job.DocumentID))
+	}
 	w := currentWaiter()
 	var gate RunGate
 	if job.RunID != nil {
@@ -244,12 +247,29 @@ func complete(ctx context.Context, tx store.TxAccountScope, in CompleteInput) (C
 	if err != nil {
 		return CompleteResponse{}, err
 	}
+	var lostShot bool
+	if job.Shot != nil {
+		head, checkErr := creativedocument.ReadHeadInTx(ctx, tx, job.DocumentID, TypeKey)
+		lostShot = errors.Is(checkErr, creativedocument.ErrNotFound) || errors.Is(checkErr, creativedocument.ErrConflict) || head.TrashedAt != nil
+		if checkErr != nil && !lostShot {
+			return CompleteResponse{}, checkErr
+		}
+		if in.Render != nil && in.Render.SceneRevision != job.Shot.Revision || in.Export != nil && in.Export.SceneRevision != job.Shot.Revision || in.SolvePose != nil && in.SolvePose.SceneRevision != job.Shot.Revision {
+			return CompleteResponse{}, invalid("结果与任务固定的分镜修订不一致")
+		}
+	}
 	var res JobResult
 	refusing, _ := gate.(RefusingGate)
 	switch {
 	case refusing != nil && refusing.Refusal() != nil:
 		// The job finishes, but its write is not allowed any more.
 		res = JobResult{Failure: refusing.Refusal()}
+	case job.Shot != nil && !creativedocument.SceneShotsWritable():
+		// Drain a held lease without allowing late products or edits into a
+		// read-only shot. A queued job stays frozen until reenabled or expired.
+		res = JobResult{Failure: &JobFailure{Code: "invalid_result", Message: "独立摄影分镜已切换为只读，任务没有写入"}}
+	case lostShot:
+		res = JobResult{Failure: &JobFailure{Code: "invalid_result", Message: "分镜已归档或恢复，请重新发起任务"}}
 	case in.Outcome == JobFailed && job.Kind == KindSolvePose && in.Error.Code == "solve_error":
 		res, err = completeSolvePoseFailure(ctx, tx, job, *in.Error)
 	case in.Outcome == JobFailed:
@@ -490,6 +510,10 @@ func completeExport(ctx context.Context, tx store.TxAccountScope, job Job, out E
 	}
 	byRow := make(map[string]ExportShot, len(out.Shots))
 	for _, s := range out.Shots {
+		if s.Shot != nil {
+			return JobResult{}, invalid("任务目的分镜由服务端决定")
+		}
+		s.Shot = job.Shot
 		byRow[key(s)] = s
 	}
 	if len(out.Shots) != len(rows) {
@@ -587,6 +611,10 @@ func RetryBakeInTx(ctx context.Context, tx store.TxAccountScope, in RetryInput) 
 		return nil, nil, refused
 	}
 	job := jobs[0]
+	target, bound := creativedocument.SceneShotTarget(ctx)
+	if bound != (job.Shot != nil) || bound && target != job.Shot.Target(job.DocumentID) {
+		return nil, nil, refused
+	}
 	if job.Kind != KindBakeModel || job.State != JobFailed || job.DocumentID != in.DocumentID || job.RunID == nil ||
 		*job.RunID != in.RunID && !slices.Contains(in.ConversationRuns, *job.RunID) {
 		return nil, nil, refused

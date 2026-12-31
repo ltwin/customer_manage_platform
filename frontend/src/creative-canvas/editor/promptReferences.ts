@@ -7,6 +7,7 @@ import { characterOf } from '../assets/character.ts'
 // The existing draft store uses "scenes" for inline document references.
 // Absent image means a legacy 3D scene. objectIDs are local to this document.
 export type SceneRefDraft = {
+  shot?: import('../../creative-scene/shots/address.ts').ShotRef
   image?: true
   mask?: true
   documentID: string

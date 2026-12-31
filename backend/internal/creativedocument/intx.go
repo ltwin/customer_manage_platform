@@ -64,7 +64,7 @@ func ReadCurrentInTx(ctx context.Context, tx store.TxAccountScope, id, typeKey s
 // a write that decides what to send from what is there now. The command that
 // follows in the same transaction takes the same lock again.
 func LockCurrentInTx(ctx context.Context, tx store.TxAccountScope, id, typeKey string) (Current, error) {
-	head, err := lockHead(ctx, tx, id)
+	head, err := lockEditable(ctx, tx, id)
 	if err != nil {
 		return Current{}, err
 	}
@@ -120,7 +120,7 @@ func (r HistoryRow) WholeRestore() bool { return len(r.Changed) == 1 && r.Change
 
 // History lists a document's revisions after one, oldest first, at most limit.
 func History(ctx context.Context, tx PageReader, documentID string, after int64, limit int) ([]HistoryRow, error) {
-	rows, err := tx.QueryPage(ctx, "creative_document_revisions", "revision,actor_kind,run_id,restored_from,changed_units,removed_units",
+	rows, err := historyPage(ctx, tx, "revision,actor_kind,run_id,restored_from,changed_units,removed_units",
 		"document_id=$2 AND revision>$3", []store.OrderBy{{Column: "revision"}}, limit, 0, documentID, after)
 	if err != nil {
 		return nil, err
@@ -148,7 +148,7 @@ func History(ctx context.Context, tx PageReader, documentID string, after int64,
 // RunRevisions lists the revisions one run wrote to a document, oldest first,
 // at most limit.
 func RunRevisions(ctx context.Context, tx PageReader, documentID, runID string, limit int) ([]int64, error) {
-	rows, err := tx.QueryPage(ctx, "creative_document_revisions", "revision", "document_id=$2 AND run_id=$3",
+	rows, err := historyPage(ctx, tx, "revision", "document_id=$2 AND run_id=$3",
 		[]store.OrderBy{{Column: "revision"}}, limit, 0, documentID, runID)
 	if err != nil {
 		return nil, err
@@ -171,7 +171,7 @@ func LastRunRevision(ctx context.Context, tx PageReader, documentID string, runI
 	if len(runIDs) == 0 {
 		return 0, nil
 	}
-	rows, err := tx.QueryPage(ctx, "creative_document_revisions", "revision", "document_id=$2 AND run_id = ANY($3)",
+	rows, err := historyPage(ctx, tx, "revision", "document_id=$2 AND run_id = ANY($3)",
 		[]store.OrderBy{{Column: "revision", Desc: true}}, 1, 0, documentID, runIDs)
 	if err != nil {
 		return 0, err
@@ -223,7 +223,7 @@ func LastRunWriter(ctx context.Context, tx PageReader, documentID string, runIDs
 	if len(runIDs) == 0 {
 		return "", nil
 	}
-	rows, err := tx.QueryPage(ctx, "creative_document_revisions", "run_id", "document_id=$2 AND run_id = ANY($3)",
+	rows, err := historyPage(ctx, tx, "run_id", "document_id=$2 AND run_id = ANY($3)",
 		[]store.OrderBy{{Column: "revision", Desc: true}}, 1, 0, documentID, runIDs)
 	if err != nil {
 		return "", err

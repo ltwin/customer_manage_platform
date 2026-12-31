@@ -890,11 +890,12 @@ func CreateSolvePoseJobInTx(ctx context.Context, tx store.TxAccountScope, in Sol
 	req.WorldDeps = curWorldDeps
 
 	job, err := CreateJob(ctx, tx, NewJob{
-		DocumentID: in.DocumentID,
-		Kind:       KindSolvePose,
-		Request:    req,
-		RunID:      in.RunID,
-		ToolCallID: in.ToolCallID,
+		DocumentID:        in.DocumentID,
+		EvaluatedRevision: cur.Revision,
+		Kind:              KindSolvePose,
+		Request:           req,
+		RunID:             in.RunID,
+		ToolCallID:        in.ToolCallID,
 	})
 	return job, nil, err
 }

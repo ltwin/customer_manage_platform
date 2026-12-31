@@ -1,3 +1,4 @@
+import { address, sceneKey } from '../../creative-scene/shots/address.ts'
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ChevronDown, ChevronUp, X } from 'lucide-react'
 import { useStore } from 'zustand'
@@ -198,7 +199,7 @@ function SceneChangeList({
   writes,
   detailsByBlockID,
   taskVersion,
-  retryDetails,
+  retryDetails, shotName,
 }: {
   runID: string
   documentID: string
@@ -206,8 +207,10 @@ function SceneChangeList({
   detailsByBlockID: ReadonlyMap<string, Detail>
   taskVersion: string
   retryDetails?: () => void
+  shotName?: string
 }) {
   const { canvas, account } = useContext(AgentTurnContext)
+  const rootID=address(documentID).id
   const listID = useId()
   const [changes, setChanges] = useState<RunChanges | null>(null)
   const [expanded, setExpanded] = useState(false)
@@ -313,11 +316,14 @@ function SceneChangeList({
     lastBridge.current = { isOpen, revision }
     if (isOpen && (!prior.isOpen || prior.revision !== revision)) void load()
   }, [load, isOpen, revision])
-  const evidence = useMemo(() => extractRunEvidence(writes, detailsByBlockID, documentID, changes?.revisions ?? []),
-    [writes, detailsByBlockID, documentID, changes])
-  const title =
-    canvas?.nodes.find((n) => n.data.document_id === documentID)?.metadata
-      .title || '场景'
+  const evidence = useMemo(() => extractRunEvidence(writes, detailsByBlockID, rootID, changes?.revisions ?? []),
+    [writes, detailsByBlockID, rootID, changes])
+  const title = shotName ?? (canvas?.nodes.find((n) => n.data.document_id === rootID)?.metadata.title || '场景')
+  const linked = changes?.shot_targets?.map(shot => shot.archived
+    ? <p className="cc-agent-note" key={shot.id}>{shot.title} · 已归档，恢复后可查看本轮改动</p>
+    : <SceneChangeList key={shot.id + ':' + shot.generation} documentID={sceneKey(rootID, shot)} shotName={shot.title}
+        runID={runID} writes={writes} detailsByBlockID={detailsByBlockID} taskVersion={taskVersion} retryDetails={retryDetails}/>)
+  if (linked?.length && !changes?.revisions.length) return <>{linked}</>
   if (!changes?.revisions.length || !changes.entries.length) {
     if (failed) return (
       <p className="cc-agent-note" role="status">「{title}」的本轮改动暂时读不出来
@@ -402,8 +408,8 @@ function SceneChangeList({
     }
   }
 
-  return (
-    <section
+  return (<>
+    {linked}<section
       className="cc-agent-scene-changes"
       aria-label={`本轮对「${title}」的改动`}
     >
@@ -499,6 +505,6 @@ function SceneChangeList({
           {notice}
         </p>
       )}
-    </section>
+    </section></>
   )
 }

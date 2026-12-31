@@ -1,3 +1,6 @@
+import {listShots} from '../creative-scene/shots/api.ts'
+import {shotSource, shotView, photoID} from '../creative-scene/shots/source.ts'
+import {sceneKey,fromDocument} from '../creative-scene/shots/address.ts'
 import {PhotoReturn,type ReturnShot} from '../shootphoto/handoff.ts'
 import { Viewfinder } from '../shootphoto/Viewfinder.tsx'
 import { EditorCameraSession } from '../shootphoto/LiveCamera.tsx'
@@ -238,13 +241,25 @@ function Panel(host: DocumentHost) {
         const doc = await readScene(node.data.document_id!)
         const interactive = page === 'frames' || page === 'render' || page === 'compare'
         if (interactive) await prepareAttached(doc)
-        return doc.scene.timeline.markers
+        const photos:Frame[]=[]
+        if (version==='v42' && interactive) {
+          const list=await listShots(doc.id)
+          for(const item of list.items) {
+            if (!live) break
+            if (item.archived||item.missing)continue
+            const view=await prepareAttached(shotView(await readScene(sceneKey(doc.id,item))))
+            const m=view.scene.timeline.markers[0]
+            if(atMarker(view,m.id))photos.push({node,doc:view,marker:m})
+          }
+        }
+        const old=doc.scene.timeline.markers
           .filter((m) =>
             interactive
               ? atMarker(doc, m.id)
               : doc.scene.objects.some((o) => o.camera && o.id === m.camera_object_id),
           )
           .map((marker) => ({ node, doc, marker }))
+        return photos.length ? photos : old
       }),
     )
       .then((items) => {
@@ -334,6 +349,7 @@ function Panel(host: DocumentHost) {
       requested
         ? {
             documentID: requested.doc.id,
+          shot:requested.doc.shot_id?fromDocument(requested.doc):undefined,
             title: requested.doc.title || requested.marker.name,
             objectIDs: camera ? [camera.id] : [],
             names: camera ? [camera.name] : [],
@@ -623,6 +639,7 @@ function Panel(host: DocumentHost) {
         intentStudio && action === 'adjust' ? 'shoot-adjust' : skillFor[job.intent],
         {
           documentID: f.doc.id,
+          shot:f.doc.shot_id?fromDocument(f.doc):undefined,
           title: f.marker.name + ' · v' + f.doc.revision,
           objectIDs: cam ? [cam.id] : [],
           names: cam ? [cam.name] : [],
@@ -668,7 +685,7 @@ function Panel(host: DocumentHost) {
       const camera=doc.scene.objects.find(o=>o.id===marker.camera_object_id)
       setAgent(true)
       ask('以「'+marker.name+'」第 '+marker.frame+' 帧（第 '+doc.revision+' 版）为准，保留动作、武器与机位。请和我讨论这镜的试灯方案。',undefined,skillFor.light,{
-        documentID:doc.id,title:doc.title,objectIDs:camera?[camera.id]:[],names:camera?[camera.name]:[]
+        documentID:doc.id,shot:doc.shot_id?fromDocument(doc):undefined,title:doc.title,objectIDs:camera?[camera.id]:[],names:camera?[camera.name]:[]
       },false)
       return
     }
@@ -724,7 +741,8 @@ function Panel(host: DocumentHost) {
     const node = latestScenes.current.find((n) => n.data.document_id === comparison.split('/')[0])
     if (!node?.data.document_id) return
     let live = true
-    void readScene(node.data.document_id)
+    const compareID=comparison.split('/')[1]
+    void (photoID(compareID)?shotSource(node.data.document_id,compareID):readScene(node.data.document_id))
       .then(prepareAttached)
       .then((doc) => {
         if (!live) return
@@ -1730,6 +1748,9 @@ export function Studio({ children, tools }: { children: ReactNode; tools?: Studi
       value={{
         openPose: photoStudio ? ()=>{seedPose(undefined);openPose(room.current?.host)} : undefined,
         Photography: photoStudio ? Photography : undefined,
+        independentShots: version === 'v42',
+        shotPreview: version === 'v42' ? async (doc, stage, signal) =>
+          (await import('../shootphoto/stripFrames.ts')).composeShotPreview(doc, stage, signal) : undefined,
         shareWorkingFrame: sharedStudio,
         shareViewport: poseViewport,
         tracking: constraintStudio,

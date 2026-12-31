@@ -116,8 +116,31 @@ export class UndoStack {
   /** The latest notice, for example 「这一步之后物件已被修改，无法撤销」. */
   notice = ''
 
-  constructor(session: SceneSession) {
+  // Retain personal steps and conflict evidence across shot switches without
+  // keeping an inactive document session, renderer or subscription alive.
+  checkpoint() {
+    if (this.session.hasUnsaved() || this.inFlight.size) throw Error('当前操作尚未保存')
+    return {
+      key: this.session.documentID, undo: this.undoSteps, redo: this.redoSteps,
+      seq: this.seq, order: this.orderSeq, seen: this.seen, known: this.known,
+      gone: this.gone, own: this.own, removed: this.ownRemoved,
+    }
+  }
+
+  constructor(session: SceneSession, saved?: ReturnType<UndoStack['checkpoint']>) {
     this.session = session
+    if (saved) {
+      if (saved.key !== session.documentID) throw Error('不能跨分镜读取撤销历史')
+      this.undoSteps = saved.undo
+      this.redoSteps = saved.redo
+      this.seq = saved.seq
+      this.orderSeq = saved.order
+      this.seen = saved.seen
+      this.known = saved.known
+      this.gone = saved.gone
+      this.own = saved.own
+      this.ownRemoved = saved.removed
+    }
     this.connect()
   }
 
@@ -362,7 +385,7 @@ export class UndoStack {
       label: intent.label,
       coupledID: intent.coupledID,
       units,
-      before: String(r - 1),
+      before: receipt.before_revision ?? String(r - 1),
       after: receipt.revision,
       undoPatch: patchFor(after, before, units),
       redoPatch: patchFor(before, after, units),

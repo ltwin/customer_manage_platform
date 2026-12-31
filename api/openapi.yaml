@@ -1329,6 +1329,195 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+  /creative/documents/{id}/scene-shots:
+    get:
+      tags: [creative-foundation]
+      operationId: listCreativeSceneShots
+      summary: 读取独立摄影分镜目录，含可恢复的已归档分镜
+      parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreativeSceneCatalog'}
+        default:
+          description: 参数错误 400，失权 403，找不到对应文档或分镜 404，版本或归档冲突 409。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+    post:
+      tags: [creative-foundation]
+      operationId: changeCreativeSceneShots
+      summary: 按目录版本拍摄、转换、复制、管理分镜或登记已保存版本的预览
+      parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+      - {in: header, name: Idempotency-Key, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreativeSceneShotRequest'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreativeSceneShotResult'}
+        default:
+          description: 参数错误 400，失权 403，找不到对应文档或分镜 404，版本或归档冲突 409。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+  /creative/documents/{id}/scene-shots/{shot_id}:
+    get:
+      tags: [creative-foundation]
+      operationId: getCreativeSceneShot
+      summary: 读取独立分镜当前现场或精确版本
+      parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+      - {in: path, name: shot_id, required: true, schema: {type: string}}
+      - {in: query, name: revision, schema: {$ref: '#/components/schemas/CreativeRevision'}}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreativeSceneDocument'}
+        default:
+          description: 参数错误 400，失权 403，找不到对应文档或分镜 404，版本或归档冲突 409。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+  /creative/documents/{id}/scene-shots/{shot_id}/commands:
+    post:
+      tags: [creative-foundation]
+      operationId: commandCreativeSceneShot
+      summary: 提交分镜编辑或恢复，必须指定分镜当前写入代次
+      parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+      - {in: path, name: shot_id, required: true, schema: {type: string}}
+      - {in: header, name: Idempotency-Key, required: true, schema: {type: string, format: uuid}}
+      - {in: query, name: generation, required: true, schema: {type: integer, minimum: 1}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreativeDocumentCommandRequest'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreativeDocumentCommandResult'}
+        default:
+          description: 参数错误 400，失权 403，找不到对应文档或分镜 404，版本或归档冲突 409。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+  /creative/documents/{id}/scene-shots/{shot_id}/revisions:
+    get:
+      tags: [creative-foundation]
+      operationId: listCreativeSceneShotRevisions
+      summary: 本镜历史
+      parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+      - {in: path, name: shot_id, required: true, schema: {type: string}}
+      - {in: query, name: cursor, schema: {type: string}}
+      - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100}}
+      - {in: query, name: run_id, schema: {type: string}}
+      - {in: query, name: since_revision, schema: {$ref: '#/components/schemas/CreativeRevision'}}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreativeDocumentRevisionPage'}
+        default:
+          description: 参数错误 400，失权 403，找不到对应文档或分镜 404，版本或归档冲突 409。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+  /creative/documents/{id}/scene-shots/{shot_id}/revisions/{revision}:
+    get:
+      tags: [creative-foundation]
+      operationId: getCreativeSceneShotRevision
+      summary: 读取本镜历史详情
+      parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+      - {in: path, name: shot_id, required: true, schema: {type: string}}
+      - {in: path, name: revision, required: true, schema: {$ref: '#/components/schemas/CreativeRevision'}}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreativeDocumentRevisionView'}
+        default:
+          description: 参数错误 400，失权 403，找不到对应文档或分镜 404，版本或归档冲突 409。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+  /creative/documents/{id}/scene-shots/{shot_id}/revisions/{revision}/preview:
+    get:
+      tags: [creative-foundation]
+      operationId: getCreativeSceneShotPreview
+      summary: 读取指定版本的取景缩略图
+      parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+      - {in: path, name: shot_id, required: true, schema: {type: string}}
+      - {in: path, name: revision, required: true, schema: {$ref: '#/components/schemas/CreativeRevision'}}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreativeSceneShotPreview'}
+        default:
+          description: 参数错误 400，失权 403，找不到对应文档或分镜 404，版本或归档冲突 409。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+  /creative/documents/{id}/scene-shots/{shot_id}/run-changes:
+    get:
+      tags: [creative-foundation]
+      operationId: getCreativeSceneShotRunChanges
+      summary: 读取本镜的助手产物和撤回依据
+      parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+      - {in: path, name: shot_id, required: true, schema: {type: string}}
+      - {in: query, name: run_id, required: true, schema: {type: string, minLength: 1, maxLength: 64}}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreativeSceneRunChanges'}
+        default:
+          description: 参数错误 400，失权 403，找不到对应文档或分镜 404，版本或归档冲突 409。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+  /creative/documents/{id}/scene-shots/{shot_id}/scene-jobs:
+    get:
+      tags: [creative-foundation]
+      operationId: listCreativeSceneShotJobs
+      summary: 读取本镜排队和执行中的作业
+      parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+      - {in: path, name: shot_id, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreativeSceneJobList'}
+        default:
+          description: 参数错误 400，失权 403，找不到对应文档或分镜 404，版本或归档冲突 409。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
   /creative/documents/{id}/scene-jobs:
     get:
       tags: [creative-foundation]
@@ -8759,6 +8948,7 @@ components:
       required: [document_id, revision, root_count]
       properties:
         document_id: {type: string, maxLength: 80}
+        shot_id: {type: string, maxLength: 80}
         revision: {$ref: '#/components/schemas/CreativeRevision'}
         root_count: {type: integer, minimum: 1, maximum: 500}
     CreativeAssemblyCamera:
@@ -8958,6 +9148,7 @@ components:
       description: 仅供展示的来源信息。ID 上限为 80 字节。
       properties:
         document_id: {type: string, maxLength: 80}
+        shot_id: {type: string, maxLength: 80}
         object_id: {type: string, maxLength: 80}
         revision: {$ref: '#/components/schemas/CreativeRevision'}
         frame: {type: integer, minimum: 0, maximum: 100000}
@@ -9171,6 +9362,7 @@ components:
               required: [document_id, object_id, slot_id, revision]
               properties:
                 document_id: {type: string}
+                shot_id: {type: string, maxLength: 80}
                 object_id: {type: string}
                 slot_id: {type: string}
                 revision: {$ref: '#/components/schemas/CreativeRevision'}
@@ -11137,6 +11329,7 @@ components:
             画布视图里发起时不带。
           properties:
             document_id: {type: string}
+            shot: {$ref: '#/components/schemas/CreativeSceneShotRef'}
             studio:
               $ref: '#/components/schemas/CreativeStudioContext'
             selected_object_ids:
@@ -18993,6 +19186,123 @@ components:
           format: date-time
         content:
           $ref: '#/components/schemas/CreativeContentRevision'
+    CreativeSceneShotTarget:
+      type: object
+      additionalProperties: false
+      required: [shot_id, generation]
+      properties:
+        shot_id: {type: string, maxLength: 80}
+        generation: {type: integer, minimum: 1}
+    CreativeSceneShotRef:
+      type: object
+      additionalProperties: false
+      description: 所属场景由路径确定。主世界为 main，独立分镜使用稳定 ID。当前现场写入须带代次，访问历史时无需代次。
+      required: [shot_id, revision]
+      properties:
+        shot_id: {type: string}
+        revision: {$ref: '#/components/schemas/CreativeRevision'}
+        generation: {type: integer, minimum: 1}
+    CreativeSceneShotFrame:
+      type: object
+      additionalProperties: false
+      required: [camera_object_id, frame, aspect, focal_mm, missing]
+      properties:
+        cast_refs:
+          type: array
+          items:
+            type: object
+            required: [actor_id, node_id, revision_id]
+            properties:
+              actor_id: {type: string}
+              node_id: {type: string}
+              revision_id: {type: string}
+        camera_object_id: {type: string}
+        frame: {type: integer, minimum: 0, maximum: 100000}
+        aspect: {type: string}
+        focal_mm: {type: number}
+        missing: {type: boolean}
+    CreativeSceneShot:
+      type: object
+      additionalProperties: false
+      required: [id, title, revision, generation, archived, source, frame, camera_object_id, aspect, focal_mm, missing, preview_ready]
+      properties:
+        id: {type: string}
+        title: {type: string}
+        revision: {$ref: '#/components/schemas/CreativeRevision'}
+        generation: {type: integer, minimum: 1}
+        source: {$ref: '#/components/schemas/CreativeSceneShotRef'}
+        marker_id: {type: string}
+        archived: {type: boolean}
+        camera_object_id: {type: string}
+        frame: {type: integer}
+        aspect: {type: string}
+        focal_mm: {type: number}
+        missing: {type: boolean}
+        preview_ready: {type: boolean}
+    CreativeSceneCatalog:
+      type: object
+      additionalProperties: false
+      required: [revision, items, writable]
+      properties:
+        revision: {$ref: '#/components/schemas/CreativeRevision'}
+        writable: {type: boolean}
+        items: {type: array, items: {$ref: '#/components/schemas/CreativeSceneShot'}}
+    CreativeSceneShotPreview:
+      type: object
+      required: [preview]
+      properties:
+        preview: {type: string, description: 仅用于分镜条的 JPEG 数据地址}
+    CreativeSceneShotPayload:
+      type: object
+      additionalProperties: false
+      required: [action]
+      description: >-
+        拍摄和目录管理要求 catalog_revision。capture 取当前现场，copy 复制确切版本，convert 由历史时间标记建立分镜。
+        现有机位与临时机位二选一。reframe 在本镜重新绑定机位和取景帧。
+        preview 只登记确切镜和版本的预览，不推进目录和场景。
+      properties:
+        action: {type: string, enum: [capture, copy, convert, rename, reorder, archive, unarchive, reframe, preview]}
+        catalog_revision: {$ref: '#/components/schemas/CreativeRevision'}
+        source: {$ref: '#/components/schemas/CreativeSceneShotRef'}
+        shot_id: {type: string}
+        marker_id: {type: string}
+        camera_object_id: {type: string}
+        frame: {type: integer, minimum: 0, maximum: 100000}
+        title: {type: string, maxLength: 80}
+        order: {type: array, uniqueItems: true, items: {type: string}}
+        initial_operations:
+          type: array
+          maxItems: 16
+          description: 从姿态架拍摄时，在同一事务内只对新镜起点执行的原生物件操作。
+          items:
+            oneOf:
+              - {$ref: '#/components/schemas/CreativeSceneAddObjects'}
+              - {$ref: '#/components/schemas/CreativeSceneUpdateObjects'}
+        view_camera:
+          type: object
+          additionalProperties: false
+          required: [transform, camera]
+          properties:
+            transform: {$ref: '#/components/schemas/CreativeSceneTransform'}
+            camera: {$ref: '#/components/schemas/CreativeSceneCamera'}
+        preview: {type: string, maxLength: 131072}
+    CreativeSceneShotRequest:
+      type: object
+      additionalProperties: false
+      required: [operation_id, client_created_at, payload]
+      properties:
+        operation_id: {type: string, format: uuid}
+        client_created_at: {type: string, format: date-time}
+        payload: {$ref: '#/components/schemas/CreativeSceneShotPayload'}
+    CreativeSceneShotResult:
+      type: object
+      additionalProperties: false
+      required: [catalog_revision]
+      properties:
+        catalog_revision: {$ref: '#/components/schemas/CreativeRevision'}
+        shot_id: {type: string}
+        revision: {$ref: '#/components/schemas/CreativeRevision'}
+        existing: {type: boolean}
     CreativeSceneDocument:
       type: object
       additionalProperties: false
@@ -19012,6 +19322,9 @@ components:
       - images
       - hdris
       properties:
+        shot_id: {type: string}
+        generation: {type: integer}
+        shot_frame: {$ref: '#/components/schemas/CreativeSceneShotFrame'}
         id:
           type: string
         title:
@@ -20764,6 +21077,7 @@ components:
       additionalProperties: false
       required: [id, document_id, kind, request, attempt, claim_token, lease_until, deadline]
       properties:
+        shot: {$ref: '#/components/schemas/CreativeSceneShotRef'}
         id: {type: string}
         document_id: {type: string}
         kind: {$ref: '#/components/schemas/CreativeSceneJobKind'}
@@ -21036,13 +21350,16 @@ components:
       minItems: 1
       maxItems: 32
       description: >-
-        每个分镜（marker_id）或每台摄像机（camera_object_id）一项，二选一且整批一致，不重复；全部镜头合计不超过 48 张。
+        按时间标记（marker_id）或按摄像机（camera_object_id）组织，二选一且整批一致，最多 48 张图。
+        独立摄影分镜须逐项带 shot 的身份、代次和固定修订。不同镜可以使用同一摄像机 ID 和帧。
         按分镜导出时按这个分镜的帧求值、用它绑定的摄像机出图（不得带 frame）；按摄像机导出时按 frame（省略缺省 0）求值，无论场景是否有分镜均可用。
       items:
         type: object
         additionalProperties: false
         required: [images]
         properties:
+          shot: {$ref: '#/components/schemas/CreativeSceneShotRef'}
+          shot_transparent_background: {type: boolean}
           marker_id: {type: string}
           camera_object_id: {type: string}
           frame: {type: integer, minimum: 0, maximum: 100000, description: 仅与 camera_object_id 同用，指定求值帧号，省略缺省 0。}
@@ -21094,6 +21411,7 @@ components:
             additionalProperties: false
             required: [marker_id, camera_object_id, pass, node_id, content_revision_id, lens]
             properties:
+              shot: {$ref: '#/components/schemas/CreativeSceneShotRef'}
               marker_id: {type: string, nullable: true, description: 按摄像机导出时为 null}
               camera_object_id: {type: string, description: 渲染所用的摄像机}
               pass: {$ref: '#/components/schemas/CreativeScenePass'}
@@ -21142,6 +21460,17 @@ components:
       additionalProperties: false
       required: [run_id, document_id, revisions, entries, undo_all]
       properties:
+        shot_targets:
+          type: array
+          description: 该运行写过的独立分镜，分别按本镜改动清单撤回。
+          items:
+            type: object
+            required: [id, title, generation, archived]
+            properties:
+              id: {type: string}
+              title: {type: string}
+              generation: {type: integer, minimum: 1}
+              archived: {type: boolean}
         run_id: {type: string}
         document_id: {type: string}
         revisions:
@@ -21256,6 +21585,8 @@ components:
       - removed_units
       - reset_required
       properties:
+        shot_id: {type: string}
+        before_revision: {$ref: '#/components/schemas/CreativeRevision'}
         revision:
           $ref: '#/components/schemas/CreativeRevision'
         changed_units:
@@ -21794,6 +22125,7 @@ components:
       required: [document_id, object_id, expected_object_rev, thumbnail_upload_id, target]
       properties:
         document_id: {type: string}
+        shot: {$ref: "#/components/schemas/CreativeSceneShotTarget"}
         object_id: {type: string}
         expected_object_rev: {$ref: "#/components/schemas/CreativeRevision"}
         thumbnail_upload_id:
@@ -21815,6 +22147,7 @@ components:
       properties:
         frame: {type: integer, minimum: 0, maximum: 100000, description: 取当前帧姿态、灯具和绑定快照，省略时取第零帧。}
         document_id: {type: string}
+        shot: {$ref: "#/components/schemas/CreativeSceneShotTarget"}
         object_ids:
           type: array
           minItems: 1
@@ -21890,6 +22223,7 @@ components:
       required: [document_id, object_id, slot_id, expected_object_rev, thumbnail_upload_id, target]
       properties:
         document_id: {type: string}
+        shot: {$ref: "#/components/schemas/CreativeSceneShotTarget"}
         object_id: {type: string, description: kind 为 primitive 或 model_instance 的对象}
         slot_id: {type: string, description: 物件的槽位，必须在 material_slots 里有值}
         expected_object_rev: {$ref: "#/components/schemas/CreativeRevision"}

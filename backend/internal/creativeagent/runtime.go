@@ -21,6 +21,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
+	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
 	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
@@ -425,6 +426,9 @@ func (h *runtimeHandler) WrapInvokableToolCall(_ context.Context, next adk.Invok
 var beforeExtensionTool func(context.Context, store.TxAccountScope, *runtimeHandler, string, string) error
 
 func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string, read func(context.Context) (string, error)) (string, error) {
+	if h.held.SceneTarget != nil {
+		ctx = creativedocument.WithSceneShot(ctx, *h.held.SceneTarget)
+	}
 	parent, _ := h.current.get()
 	var stepID, state string
 	var saved []byte
@@ -476,6 +480,20 @@ func (h *runtimeHandler) callTool(ctx context.Context, name, callID, args string
 		}
 		if missingInput && !recordedRetry {
 			return nil
+		}
+		if target, ok := creativedocument.SceneShotTarget(ctx); ok && state == "prepared" {
+			var req struct {
+				DocumentID string `json:"document_id"`
+			}
+			if json.Unmarshal([]byte(args), &req) == nil && req.DocumentID != "" && req.DocumentID != target.DocumentID {
+				readErr = refuseTool("此运行已固定到当前摄影分镜，请在目标场景单独发起调整")
+				return nil
+			}
+			switch name {
+			case "compose_shots", "direct_frame", "audition_poses":
+				readErr = refuseTool("独立分镜内请用 edit_scene、pose_character 和 adjust_studio 调整。新拍或组织组照请从主世界开始。")
+				return nil
+			}
 		}
 		if state == "prepared" && beforeExtensionTool != nil {
 			readErr = beforeExtensionTool(ctx, tx, h, name, args)

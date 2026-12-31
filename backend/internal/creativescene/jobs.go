@@ -76,6 +76,7 @@ var (
 
 // Job is one creative_scene_jobs row.
 type Job struct {
+	Shot       *creativedocument.ShotRef
 	ID         string
 	DocumentID string
 	Kind       JobKind
@@ -354,13 +355,13 @@ func logTransition(job Job, to string, code string, started time.Time) {
 	transitionLogger().Info("creative scene job", attrs...)
 }
 
-const jobColumns = "id,document_id,kind,state,request,attempt,run_id,tool_call_id,deadline,result,created_at,editor_session_id,updated_at"
+const jobColumns = "id,document_id,kind,state,request,attempt,run_id,tool_call_id,deadline,result,created_at,editor_session_id,updated_at,shot_ref"
 
 func scanJob(row store.Row) (Job, time.Time, error) {
 	var j Job
 	var kind string
 	var created time.Time
-	err := row.Scan(&j.ID, &j.DocumentID, &kind, &j.State, &j.Request, &j.Attempt, &j.RunID, &j.ToolCallID, &j.Deadline, &j.Result, &created, &j.EditorSessionID, &j.UpdatedAt)
+	err := row.Scan(&j.ID, &j.DocumentID, &kind, &j.State, &j.Request, &j.Attempt, &j.RunID, &j.ToolCallID, &j.Deadline, &j.Result, &created, &j.EditorSessionID, &j.UpdatedAt, &j.Shot)
 	j.Kind = JobKind(kind)
 	if errors.Is(err, store.ErrNoRows) {
 		return Job{}, time.Time{}, ErrJobNotFound
@@ -377,11 +378,13 @@ func requireScene(ctx context.Context, tx store.TxAccountScope, id string) (crea
 // NewJob is a job a tool asks for. RunID and ToolCallID identify the tool call;
 // the same call never makes a second job.
 type NewJob struct {
-	DocumentID string
-	Kind       JobKind
-	Request    any
-	RunID      string
-	ToolCallID string
+	// EvaluatedRevision pins the exact scene used to resolve the camera and dependencies.
+	EvaluatedRevision int64
+	DocumentID        string
+	Kind              JobKind
+	Request           any
+	RunID             string
+	ToolCallID        string
 }
 
 // CreateJob queues a job in the caller's transaction, or returns the job this
@@ -391,10 +394,28 @@ func CreateJob(ctx context.Context, tx store.TxAccountScope, in NewJob) (Job, er
 	if !slices.Contains(executableKinds, string(in.Kind)) || in.RunID == "" || in.ToolCallID == "" {
 		return Job{}, creativeops.ErrValidation
 	}
-	if _, err := requireScene(ctx, tx, in.DocumentID); err != nil {
+	head, err := requireScene(ctx, tx, in.DocumentID)
+	if err != nil {
 		return Job{}, err
 	}
-	existing, _, err := scanJob(tx.QueryRow(ctx, "creative_scene_jobs", jobColumns, "run_id=$2 AND tool_call_id=$3", in.RunID, in.ToolCallID))
+	var pinned *creativedocument.ShotRef
+	if target, ok := creativedocument.SceneShotTarget(ctx); ok {
+		if !creativedocument.SceneShotsWritable() {
+			return Job{}, creativedocument.ErrShotReadOnly
+		}
+		if target.DocumentID != in.DocumentID || head.Archived || head.TrashedAt != nil || target.Generation < 1 {
+			return Job{}, creativedocument.ErrNotFound
+		}
+		revision := head.Revision
+		if in.EvaluatedRevision > 0 {
+			if in.EvaluatedRevision > head.Revision {
+				return Job{}, creativeops.ErrValidation
+			}
+			revision = in.EvaluatedRevision
+		}
+		pinned = &creativedocument.ShotRef{ShotID: head.ShotID, Generation: head.Generation, Revision: creativeops.Revision(revision)}
+	}
+	existing, err := ReadRunJob(ctx, tx, in.RunID, in.ToolCallID)
 	if err == nil {
 		return existing, nil
 	}
@@ -409,10 +430,10 @@ func CreateJob(ctx context.Context, tx store.TxAccountScope, in NewJob) (Job, er
 	if err != nil {
 		return Job{}, err
 	}
-	job := Job{ID: "csjob_" + uuid.NewString(), DocumentID: in.DocumentID, Kind: in.Kind, State: JobQueued, Request: request,
+	job := Job{Shot: pinned, ID: "csjob_" + uuid.NewString(), DocumentID: in.DocumentID, Kind: in.Kind, State: JobQueued, Request: request,
 		RunID: &in.RunID, ToolCallID: &in.ToolCallID, Deadline: now.Add(jobDeadline)}
-	if err := tx.Insert(ctx, "creative_scene_jobs", []string{"id", "document_id", "kind", "request", "deadline", "run_id", "tool_call_id"},
-		job.ID, job.DocumentID, string(job.Kind), request, job.Deadline, in.RunID, in.ToolCallID); err != nil {
+	if err := tx.Insert(ctx, "creative_scene_jobs", []string{"id", "document_id", "kind", "request", "deadline", "run_id", "tool_call_id", "shot_ref"},
+		job.ID, job.DocumentID, string(job.Kind), request, job.Deadline, in.RunID, in.ToolCallID, pinned); err != nil {
 		return Job{}, err
 	}
 	createdJob := Job{ID: job.ID, DocumentID: job.DocumentID, Kind: job.Kind, RunID: job.RunID}
@@ -425,6 +446,12 @@ func CreateJob(ctx context.Context, tx store.TxAccountScope, in NewJob) (Job, er
 // ReadRunJob reads the job one tool call created, if any.
 func ReadRunJob(ctx context.Context, tx store.TxAccountScope, runID, toolCallID string) (Job, error) {
 	job, _, err := scanJob(tx.QueryRow(ctx, "creative_scene_jobs", jobColumns, "run_id=$2 AND tool_call_id=$3", runID, toolCallID))
+	if err == nil {
+		target, bound := creativedocument.SceneShotTarget(ctx)
+		if bound != (job.Shot != nil) || bound && target != job.Shot.Target(job.DocumentID) {
+			return Job{}, creativeops.ErrConflict
+		}
+	}
 	return job, err
 }
 
@@ -461,14 +488,15 @@ type ClaimInput struct {
 
 // ClaimedJob is what the host gets back: enough to run the job and hold it.
 type ClaimedJob struct {
-	ID         string          `json:"id"`
-	DocumentID string          `json:"document_id"`
-	Kind       string          `json:"kind"`
-	Request    json.RawMessage `json:"request"`
-	Attempt    int             `json:"attempt"`
-	ClaimToken string          `json:"claim_token"`
-	LeaseUntil time.Time       `json:"lease_until"`
-	Deadline   time.Time       `json:"deadline"`
+	Shot       *creativedocument.ShotRef `json:"shot,omitempty"`
+	ID         string                    `json:"id"`
+	DocumentID string                    `json:"document_id"`
+	Kind       string                    `json:"kind"`
+	Request    json.RawMessage           `json:"request"`
+	Attempt    int                       `json:"attempt"`
+	ClaimToken string                    `json:"claim_token"`
+	LeaseUntil time.Time                 `json:"lease_until"`
+	Deadline   time.Time                 `json:"deadline"`
 }
 
 // Claim gives the host the oldest queued job it can run, or nil.
@@ -503,11 +531,17 @@ func Claim(ctx context.Context, scope store.AccountScope, in ClaimInput) (*Claim
 		if err != nil {
 			return err
 		}
-		job, ok, err := tx.ClaimCreativeSceneJob(ctx, store.SceneJobClaim{DocumentID: in.DocumentID, Kinds: kinds, Token: token, Session: in.EditorSessionID, Lease: jobLease})
+		job, ok, err := tx.ClaimCreativeSceneJob(ctx, store.SceneJobClaim{MainOnly: !creativedocument.SceneShotsWritable(), DocumentID: in.DocumentID, Kinds: kinds, Token: token, Session: in.EditorSessionID, Lease: jobLease})
 		if err != nil || !ok {
 			return err
 		}
-		out = &ClaimedJob{ID: job.ID, DocumentID: job.DocumentID, Kind: job.Kind, Request: job.Request, Attempt: job.Attempt,
+		var shot *creativedocument.ShotRef
+		if len(job.Shot) > 0 {
+			if json.Unmarshal(job.Shot, &shot) != nil || shot == nil || !shot.Target(job.DocumentID).Valid() || shot.Generation < 1 || shot.Revision < 1 {
+				return ErrJobLeaseLost
+			}
+		}
+		out = &ClaimedJob{Shot: shot, ID: job.ID, DocumentID: job.DocumentID, Kind: job.Kind, Request: job.Request, Attempt: job.Attempt,
 			ClaimToken: token, LeaseUntil: job.LeaseUntil, Deadline: job.Deadline}
 		claimedLog = &struct {
 			job     Job
@@ -594,8 +628,9 @@ func ListActive(ctx context.Context, scope store.AccountScope, documentID string
 		if _, err := creativedocument.ReadHeadInSnapshot(ctx, tx, documentID, TypeKey); err != nil {
 			return err
 		}
-		rows, err := tx.QueryPage(ctx, "creative_scene_jobs", jobColumns, "document_id=$2 AND state IN ('queued','claimed')",
-			[]store.OrderBy{{Column: "created_at"}, {Column: "id"}}, maxActiveJobs, 0, documentID)
+		target, _ := creativedocument.SceneShotTarget(ctx)
+		rows, err := tx.QueryPage(ctx, "creative_scene_jobs", jobColumns, "document_id=$2 AND state IN ('queued','claimed') AND coalesce(shot_ref->>'shot_id','')=$3",
+			[]store.OrderBy{{Column: "created_at"}, {Column: "id"}}, maxActiveJobs, 0, documentID, target.ShotID)
 		if err != nil {
 			return err
 		}
@@ -975,6 +1010,12 @@ func CreateRenderJobInTx(ctx context.Context, tx store.TxAccountScope, r RenderI
 	if cur.Document.TrashedAt != nil {
 		return Job{}, creativedocument.ErrTrashed
 	}
+	if cur.Document.ShotID != "" && r.MarkerID == cur.Document.ShotID {
+		if cur.Document.Framing.Missing {
+			return Job{}, invalid("当前分镜需要重新指定机位")
+		}
+		r.MarkerID, r.CameraObjectID, r.Frame = "", cur.Document.Framing.CameraObjectID, cur.Document.Framing.Frame
+	}
 	switch {
 	case r.MarkerID != "" || r.CameraObjectID != "":
 		scene, err := decodeScene(cur.Content.Payload)
@@ -1014,7 +1055,7 @@ func CreateRenderJobInTx(ctx context.Context, tx store.TxAccountScope, r RenderI
 		return Job{}, invalid("preset 须为 overview、top、front 或 side")
 	}
 	req := RenderRequest{MarkerID: r.MarkerID, CameraObjectID: r.CameraObjectID, Viewpoint: r.Viewpoint, Preset: r.Preset, Frame: r.Frame, Mode: mode, DepthOfField: r.DepthOfField}
-	return CreateJob(ctx, tx, NewJob{DocumentID: r.DocumentID, Kind: KindRenderView, Request: req, RunID: r.RunID, ToolCallID: r.ToolCallID})
+	return CreateJob(ctx, tx, NewJob{EvaluatedRevision: cur.Revision, DocumentID: r.DocumentID, Kind: KindRenderView, Request: req, RunID: r.RunID, ToolCallID: r.ToolCallID})
 }
 
 // ExportRequest is an export_shots job's request: the shots, or for a scene
@@ -1079,6 +1120,15 @@ func CreateExportJobInTx(ctx context.Context, tx store.TxAccountScope, in Export
 		return Job{}, invalid("shots（marker_ids）与 camera_object_ids 只能给一个")
 	}
 	markers, cameras := in.MarkerIDs, in.CameraObjectIDs
+	if cur.Document.ShotID != "" && len(cameras) == 0 && (len(markers) == 0 || len(markers) == 1 && markers[0] == cur.Document.ShotID) {
+		frame := cur.Document.Framing
+		if frame.Missing {
+			return Job{}, invalid("当前分镜需要重新指定机位")
+		}
+		markers = nil
+		cameras = []string{frame.CameraObjectID}
+		in.Frame = &frame.Frame
+	}
 	if len(markers) == 0 && len(cameras) == 0 {
 		for _, m := range scene.Timeline.Markers {
 			markers = append(markers, m.ID)
@@ -1137,7 +1187,7 @@ func CreateExportJobInTx(ctx context.Context, tx store.TxAccountScope, in Export
 		return Job{}, err
 	}
 	req := ExportRequest{MarkerIDs: markers, CameraObjectIDs: cameras, Frame: in.Frame, Passes: passes, CanvasID: in.CanvasID, SceneNodeID: node, TransparentBackground: in.TransparentBackground}
-	return CreateJob(ctx, tx, NewJob{DocumentID: in.DocumentID, Kind: KindExportShots, Request: req, RunID: in.RunID, ToolCallID: in.ToolCallID})
+	return CreateJob(ctx, tx, NewJob{EvaluatedRevision: cur.Revision, DocumentID: in.DocumentID, Kind: KindExportShots, Request: req, RunID: in.RunID, ToolCallID: in.ToolCallID})
 }
 
 // boundMarker is shot id of s with the camera it is bound to in s.

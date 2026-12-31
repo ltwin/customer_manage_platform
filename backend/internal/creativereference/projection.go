@@ -55,6 +55,8 @@ OR EXISTS (SELECT 1 FROM creative_node_versions WHERE account_id=$1 AND content_
 OR EXISTS (SELECT 1 FROM creative_node_version_input_refs WHERE account_id=$1 AND content_revision_id=creative_content_revisions.id AND version_id IN (SELECT id FROM creative_node_versions WHERE account_id=$1 AND deleted_at IS NULL AND node_id IN (SELECT id FROM creative_nodes WHERE account_id=$1)))
 OR EXISTS (SELECT 1 FROM creative_execution_refs WHERE account_id=$1 AND content_revision_id=creative_content_revisions.id AND execution_id IN (SELECT id FROM creative_node_executions WHERE account_id=$1 AND (retained_until>clock_timestamp() OR state IN ('queued','running','reconciling'))))
 OR EXISTS (SELECT 1 FROM creative_documents WHERE account_id=$1 AND content_revision_id=creative_content_revisions.id)
+OR EXISTS (SELECT 1 FROM creative_scene_shot_revisions WHERE account_id=$1 AND content_revision_id=creative_content_revisions.id)
+OR EXISTS (SELECT 1 FROM creative_scene_shot_refs WHERE account_id=$1 AND content_revision_id=creative_content_revisions.id)
 OR EXISTS (SELECT 1 FROM creative_document_revisions WHERE account_id=$1 AND content_revision_id=creative_content_revisions.id)
 OR EXISTS (SELECT 1 FROM creative_layered_asset_refs WHERE account_id=$1 AND content_revision_id=creative_content_revisions.id)
 OR EXISTS (SELECT 1 FROM creative_image_document_previews WHERE account_id=$1 AND preview_content_revision_id=creative_content_revisions.id)

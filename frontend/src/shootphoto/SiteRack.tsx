@@ -1,3 +1,4 @@
+import { shotStudio } from '../shootbinding/version.ts'
 import { useState } from 'react'
 import { Eye, EyeOff, RotateCw, Trash2 } from 'lucide-react'
 import { Choice } from '../shootpose/Choice.tsx'
@@ -165,7 +166,7 @@ export function SetTools({ object: o }: { object: SceneObject }) {
       <div className="ph-line">
         <strong>组合 · {group.size - 1} 件</strong>
         <span className="ph-fill" />
-        <small>整场共享</small>
+        <small>{shotStudio ? '当前现场' : '整场共享'}</small>
       </div>
       <div className="ph-line ph-more">
         <button
@@ -225,7 +226,7 @@ export function SetTools({ object: o }: { object: SceneObject }) {
       </button>
       {confirm ? (
         <>
-          <p>移除整组 {group.size - 1} 件，影响该场景所有分镜。</p>
+          <p>移除整组 {group.size - 1} 件，{shotStudio?'仅修改当前现场':'影响该场景所有分镜'}。</p>
           <div className="ph-more">
             <button onClick={() => ask(false)}>取消</button>
             <button

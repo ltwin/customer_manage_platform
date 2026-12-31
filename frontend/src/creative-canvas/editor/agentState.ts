@@ -184,7 +184,8 @@ export function messageSteps(
           ? {
               scene_context: {
                 document_id: message.scene.documentID,
-                selected_object_ids: [],
+                selected_object_ids: message.scene.shot ? message.scene.selected.slice(0,50) : [],
+                ...(message.scene.shot ? { shot: message.scene.shot } : {}),
                 ...(message.scene.studio ? { studio: message.scene.studio } : {}),
                 ...(message.scene.renderCapability
                   ? { render_capability: message.scene.renderCapability }
@@ -389,6 +390,7 @@ export function readDraft(d: unknown): AgentDraft {
           /^sref_[\w-]+$/.test(key) &&
           record(s) &&
           typeof s.documentID === 'string' &&
+          (s.shot===undefined || (record(s.shot) && typeof s.shot.shot_id==='string' && typeof s.shot.revision==='string' && typeof s.shot.generation==='number')) &&
           typeof s.title === 'string' &&
           (s.image === undefined || s.image === true) &&
           (s.mask === undefined || (s.image === true && s.mask === true)) &&

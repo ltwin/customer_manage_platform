@@ -691,7 +691,7 @@ export type SolvePoseDeps = {
   loadTemplate(key: string, faces: SceneModel['faces']): Promise<SkeletonTemplate | null>
 }
 
-const defaultDeps: SolvePoseDeps = {
+export const defaultPoseDeps: SolvePoseDeps = {
   read: (id) => readScene(id),
   loadTemplate: async (key, faces) => {
     const parts = await modelCache.load(key, faces)
@@ -706,7 +706,7 @@ const defaultDeps: SolvePoseDeps = {
 export async function solvePose(
   documentID: string,
   request: SolvePoseRequest,
-  deps: SolvePoseDeps = defaultDeps,
+  deps: SolvePoseDeps = defaultPoseDeps,
 ): Promise<SolvePosePayload> {
   const doc = await deps.read(documentID)
   // Omit frame -> base scene values (never evaluate frame 0 over base pose);

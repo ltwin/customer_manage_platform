@@ -1,3 +1,4 @@
+import { fromDocument } from '../creative-scene/shots/address.ts'
 import { artStudio, intentStudio } from '../shootbinding/version.ts'
 import { useContext, useState, useEffect, useMemo, useRef } from 'react'
 import {
@@ -364,6 +365,7 @@ export function Camera({ host, request, close, collect, render, preventReplace }
     host.setAgent(true)
     ask(target + prompt, undefined, action === 'adjust' ? 'shoot-adjust' : 'shoot-lighting', {
       documentID: doc.id,
+          shot:doc.shot_id?fromDocument(doc):undefined,
       title: m.name + ' · v' + doc.revision,
       objectIDs: [base.view.camera.id],
       names: [base.view.camera.name],
@@ -383,6 +385,7 @@ export function Camera({ host, request, close, collect, render, preventReplace }
       'shoot-lighting',
       {
         documentID: doc.id,
+          shot:doc.shot_id?fromDocument(doc):undefined,
         title: doc.title || '当前场景',
         objectIDs: [base.view.camera.id],
         names: [base.view.camera.name],

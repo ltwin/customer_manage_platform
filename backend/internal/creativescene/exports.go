@@ -38,10 +38,12 @@ type ExportImage struct {
 // ExportShot is one row: a shot (MarkerID), drawn at its frame through its
 // camera, or a camera (CameraObjectID) drawn at Frame (defaults to 0).
 type ExportShot struct {
-	MarkerID       string        `json:"marker_id,omitempty"`
-	CameraObjectID string        `json:"camera_object_id,omitempty"`
-	Frame          *int          `json:"frame,omitempty"`
-	Images         []ExportImage `json:"images"`
+	Shot           *creativedocument.ShotRef `json:"shot,omitempty"`
+	Transparent    *bool                     `json:"shot_transparent_background,omitempty"`
+	MarkerID       string                    `json:"marker_id,omitempty"`
+	CameraObjectID string                    `json:"camera_object_id,omitempty"`
+	Frame          *int                      `json:"frame,omitempty"`
+	Images         []ExportImage             `json:"images"`
 }
 
 // ExportInput is the export request's payload; DocumentID comes from the path.
@@ -76,6 +78,12 @@ func rejectNullShotFrames(raw json.RawMessage) error {
 		return nil
 	}
 	for _, s := range body.Shots {
+		if err := rejectNullKey(s, "shot_transparent_background"); err != nil {
+			return err
+		}
+		if err := rejectNullKey(s, "shot"); err != nil {
+			return err
+		}
 		if err := rejectNullKey(s, "frame"); err != nil {
 			return err
 		}
@@ -91,6 +99,7 @@ func derefInt(p *int) int {
 }
 
 type ExportNode struct {
+	Shot *creativedocument.ShotRef `json:"shot,omitempty"`
 	// MarkerID is null for an export by camera.
 	MarkerID          *string                        `json:"marker_id"`
 	CameraObjectID    string                         `json:"camera_object_id"`
@@ -126,6 +135,15 @@ func validateShots(shots []ExportShot) error {
 			return invalid("一次导出的镜头须全部按分镜（marker_id）或全部按摄像机（camera_object_id）")
 		}
 		id := s.MarkerID + s.CameraObjectID
+		if (s.Shot != nil) != (shots[0].Shot != nil) || s.Shot == nil && s.Transparent != nil {
+			return invalid("独立摄影分镜不能与主世界混合导出")
+		}
+		if s.Shot != nil {
+			if !s.Shot.Target("scene").Valid() || s.Shot.Revision < 1 || s.Shot.Generation < 1 {
+				return invalid("分镜来源无效")
+			}
+			id = s.Shot.ShotID + "/" + id
+		}
 		if seen[id] {
 			return invalid("镜头 %s 重复", id)
 		}
@@ -194,60 +212,12 @@ func placeExportsInTx(ctx context.Context, tx store.TxAccountScope, in ExportInp
 	if err := validateShots(in.Shots); err != nil {
 		return ExportResult{}, err
 	}
-	head, err := creativedocument.ReadHeadInTx(ctx, tx, in.DocumentID, TypeKey)
-	if err != nil {
-		return ExportResult{}, err
-	}
-	if head.TrashedAt != nil {
-		return ExportResult{}, creativedocument.ErrTrashed
-	}
-	if int64(in.SceneRevision) > head.Revision {
-		return ExportResult{}, invalid("scene_revision %d 晚于当前修订 %d", in.SceneRevision, head.Revision)
-	}
-	cur, err := creativedocument.ReadAtInTx(ctx, tx, in.DocumentID, TypeKey, int64(in.SceneRevision))
-	if errors.Is(err, creativedocument.ErrRevisionNotFound) {
-		return ExportResult{}, invalid("场景修订 %d 不存在", in.SceneRevision)
-	}
-	if err != nil {
-		return ExportResult{}, err
-	}
-	scene, err := decodeScene(cur.Content.Payload)
-	if err != nil {
-		return ExportResult{}, err
-	}
-	// Shots on one frame share an evaluation.
-	evaluated := map[int]Scene{}
-	at := func(frame int) Scene {
-		e, ok := evaluated[frame]
-		if !ok {
-			e = EvaluateAt(scene, frame)
-			evaluated[frame] = e
-		}
-		return e
-	}
-
 	// Columns follow the passes this export uses, in clay, line, lit order.
 	used := map[string]bool{}
 	for _, s := range in.Shots {
 		for _, img := range s.Images {
 			used[img.Pass] = true
 		}
-	}
-	// Verify effective background mode against the rendered scene revision and any
-	// explicit job override BEFORE locking staged uploads or placing nodes.
-	hasClayOrLit := used[PassClay] || used[PassLit]
-	expectedTransparent := false
-	if hasClayOrLit {
-		if in.overrideTransparent != nil {
-			expectedTransparent = *in.overrideTransparent
-		} else {
-			expectedTransparent = scene.Render.TransparentBackground
-		}
-	}
-	mustReport := hasClayOrLit && (in.overrideTransparent != nil || expectedTransparent)
-	if (mustReport && in.EffectiveTransparentBackground == nil) ||
-		(in.EffectiveTransparentBackground != nil && *in.EffectiveTransparentBackground != expectedTransparent) {
-		return ExportResult{}, invalid("导出背景设置不一致，请刷新页面后重新导出")
 	}
 	var columns []string
 	for _, p := range Passes {
@@ -257,63 +227,26 @@ func placeExportsInTx(ctx context.Context, tx store.TxAccountScope, in ExportInp
 	}
 	rows := make([]creativecanvas.SceneExportRow, 0, len(in.Shots))
 	cameras := make([]string, 0, len(in.Shots))
+	var data *exportSceneData
+	var prior string
+	var readErr error
 	for _, s := range in.Shots {
-		shot, err := resolveShot(scene, s, in.SceneRevision)
+		source, revision, entryKey, err := exportSource(ctx, in, s)
 		if err != nil {
 			return ExportResult{}, err
 		}
-		shown := at(shot.frame)
-		i, ok := indexObjects(shown.Objects)[shot.camera]
-		if !ok || shown.Objects[i].Kind != KindCamera {
-			if s.MarkerID != "" {
-				return ExportResult{}, invalid("分镜 %s 绑定的摄像机 %s 在修订 %d 中不存在", s.MarkerID, shot.camera, in.SceneRevision)
+		if data == nil || entryKey != prior || data.revision != revision {
+			data, readErr = loadExportScene(source, tx, in, s, revision, used)
+			if readErr != nil {
+				return ExportResult{}, readErr
 			}
-			return ExportResult{}, invalid("摄像机 %s 在修订 %d 中不存在", s.CameraObjectID, in.SceneRevision)
+			prior = entryKey
 		}
-		cam := shown.Objects[i]
-		name := shot.title
-		if name == "" {
-			name = *cam.Camera.Label
+		row, camera, err := data.row(in, s, columns)
+		if err != nil {
+			return ExportResult{}, err
 		}
-		if name == "" {
-			name = cam.Name
-		}
-		if name == "" {
-			name = "摄像机"
-		}
-		if s.MarkerID == "" && shot.frame > 0 {
-			name = fmt.Sprintf("%s · 第 %d 帧", name, shot.frame)
-		}
-		cameras = append(cameras, shot.camera)
-		lens := lensOf(shown, cam)
-		images := slices.Clone(s.Images)
-		slices.SortFunc(images, func(a, b ExportImage) int {
-			return slices.Index(Passes, a.Pass) - slices.Index(Passes, b.Pass)
-		})
-		row := creativecanvas.SceneExportRow{Aspect: cameraAspect(*cam.Camera)}
-		shownForFP := shown
-		if in.overrideTransparent != nil {
-			shownForFP.Render.TransparentBackground = *in.overrideTransparent
-		}
-		for _, img := range images {
-			fp, _ := Fingerprint(shownForFP, shot.camera, img.Pass)
-			row.Images = append(row.Images, creativecanvas.SceneExportImage{
-				UploadID: img.UploadID,
-				Title:    name + " · " + passTitles[img.Pass],
-				Column:   slices.Index(columns, img.Pass),
-				BasedOn: creativecanvas.SceneExportBasedOn{
-					SceneDocumentID:       in.DocumentID,
-					SceneRevision:         in.SceneRevision,
-					MarkerID:              s.MarkerID,
-					Frame:                 shot.frame,
-					CameraObjectID:        shot.camera,
-					Pass:                  img.Pass,
-					Fingerprint:           fp,
-					Lens:                  &lens,
-					TransparentBackground: in.overrideTransparent,
-				},
-			})
-		}
+		cameras = append(cameras, camera)
 		rows = append(rows, row)
 	}
 	placed, err := creativecanvas.PlaceSceneExportsInTx(ctx, tx, creativecanvas.SceneExportPlacement{
@@ -335,10 +268,97 @@ func placeExportsInTx(ctx context.Context, tx store.TxAccountScope, in ExportInp
 		}
 		for j, img := range row.Images {
 			p := placed.Rows[i][j]
-			out.Nodes = append(out.Nodes, ExportNode{MarkerID: marker, CameraObjectID: cameras[i], Pass: img.BasedOn.Pass, NodeID: p.NodeID, ContentRevisionID: p.ContentRevisionID, Lens: *img.BasedOn.Lens})
+			out.Nodes = append(out.Nodes, ExportNode{Shot: img.BasedOn.Shot, MarkerID: marker, CameraObjectID: cameras[i], Pass: img.BasedOn.Pass, NodeID: p.NodeID, ContentRevisionID: p.ContentRevisionID, Lens: *img.BasedOn.Lens})
 		}
 	}
 	return out, nil
+}
+
+// Do not share a frame evaluation across separate shots, even when both
+// use the same camera, time and local revision.
+func exportSource(ctx context.Context, in ExportInput, s ExportShot) (context.Context, creativeops.Revision, string, error) {
+	target, bound := creativedocument.SceneShotTarget(ctx)
+	if s.Shot == nil {
+		if bound {
+			return ctx, 0, "", invalid("缺少任务的分镜来源")
+		}
+		return ctx, in.SceneRevision, "main", nil
+	}
+	ref := s.Shot.Target(in.DocumentID)
+	if bound && target != ref {
+		return ctx, 0, "", invalid("任务目标已变化")
+	}
+	key := ref.Key()
+	if s.Transparent != nil {
+		key += fmt.Sprintf("/%t", *s.Transparent)
+	}
+	return creativedocument.WithSceneShot(ctx, ref), s.Shot.Revision, key, nil
+}
+
+func (data *exportSceneData) row(in ExportInput, s ExportShot, columns []string) (creativecanvas.SceneExportRow, string, error) {
+	revision := data.revision
+	scene := data.scene
+	shot, err := resolveShot(scene, s, revision)
+	if err != nil {
+		return creativecanvas.SceneExportRow{}, "", err
+	}
+	shown := data.at(shot.frame)
+	i, ok := indexObjects(shown.Objects)[shot.camera]
+	if !ok || shown.Objects[i].Kind != KindCamera {
+		if s.MarkerID != "" {
+			return creativecanvas.SceneExportRow{}, "", invalid("分镜 %s 绑定的摄像机 %s 在修订 %d 中不存在", s.MarkerID, shot.camera, revision)
+		}
+		return creativecanvas.SceneExportRow{}, "", invalid("摄像机 %s 在修订 %d 中不存在", s.CameraObjectID, revision)
+	}
+	cam := shown.Objects[i]
+	name := shot.title
+	if s.Shot != nil && s.MarkerID == "" {
+		name = data.title
+	}
+	if name == "" {
+		name = *cam.Camera.Label
+	}
+	if name == "" {
+		name = cam.Name
+	}
+	if name == "" {
+		name = "摄像机"
+	}
+	if s.MarkerID == "" && shot.frame > 0 {
+		name = fmt.Sprintf("%s · 第 %d 帧", name, shot.frame)
+	}
+	lens := lensOf(shown, cam)
+	images := slices.Clone(s.Images)
+	slices.SortFunc(images, func(a, b ExportImage) int {
+		return slices.Index(Passes, a.Pass) - slices.Index(Passes, b.Pass)
+	})
+	row := creativecanvas.SceneExportRow{Aspect: cameraAspect(*cam.Camera)}
+	shownForFP := shown
+	if in.overrideTransparent != nil {
+		shownForFP.Render.TransparentBackground = *in.overrideTransparent
+	}
+	for _, img := range images {
+		fp, _ := Fingerprint(shownForFP, shot.camera, img.Pass)
+		row.Images = append(row.Images, creativecanvas.SceneExportImage{
+			UploadID: img.UploadID,
+			Title:    name + " · " + passTitles[img.Pass],
+			Column:   slices.Index(columns, img.Pass),
+			BasedOn: creativecanvas.SceneExportBasedOn{
+				SceneDocumentID:       in.DocumentID,
+				SceneRevision:         revision,
+				Shot:                  s.Shot,
+				FollowFraming:         s.Shot != nil && s.MarkerID == "" && shot.camera == data.frame.CameraObjectID && shot.frame == data.frame.Frame,
+				MarkerID:              s.MarkerID,
+				Frame:                 shot.frame,
+				CameraObjectID:        shot.camera,
+				Pass:                  img.Pass,
+				Fingerprint:           fp,
+				Lens:                  &lens,
+				TransparentBackground: in.overrideTransparent,
+			},
+		})
+	}
+	return row, shot.camera, nil
 }
 
 // exportShot is what one row of an export draws: the frame, the camera and,
@@ -376,4 +396,76 @@ func cameraAspect(c Camera) float64 {
 		return 1.5
 	}
 	return a / b
+}
+
+type exportSceneData struct {
+	frame    creativedocument.ShotFrame
+	scene    Scene
+	revision creativeops.Revision
+	title    string
+	at       func(int) Scene
+}
+
+func loadExportScene(ctx context.Context, tx store.TxAccountScope, in ExportInput, s ExportShot, revision creativeops.Revision, used map[string]bool) (*exportSceneData, error) {
+	head, err := creativedocument.ReadHeadInTx(ctx, tx, in.DocumentID, TypeKey)
+	if err != nil {
+		return nil, err
+	}
+	if head.TrashedAt != nil {
+		return nil, creativedocument.ErrTrashed
+	}
+	if int64(revision) > head.Revision {
+		return nil, invalid("scene_revision %d 晚于当前修订 %d", revision, head.Revision)
+	}
+	cur, err := creativedocument.ReadAtInTx(ctx, tx, in.DocumentID, TypeKey, int64(revision))
+	if errors.Is(err, creativedocument.ErrRevisionNotFound) {
+		return nil, invalid("场景修订 %d 不存在", revision)
+	}
+	if err != nil {
+		return nil, err
+	}
+	scene, err := decodeScene(cur.Content.Payload)
+	if err != nil {
+		return nil, err
+	}
+	// Shots on one frame share an evaluation.
+	evaluated := map[int]Scene{}
+	at := func(frame int) Scene {
+		e, ok := evaluated[frame]
+		if !ok {
+			e = EvaluateAt(scene, frame)
+			evaluated[frame] = e
+		}
+		return e
+	}
+
+	// Verify effective background mode against the rendered scene revision and any
+	// explicit job override BEFORE locking staged uploads or placing nodes.
+	hasClayOrLit := used[PassClay] || used[PassLit]
+	expectedTransparent := false
+	if hasClayOrLit {
+		if in.overrideTransparent != nil {
+			expectedTransparent = *in.overrideTransparent
+		} else {
+			expectedTransparent = scene.Render.TransparentBackground
+		}
+	}
+	mustReport := hasClayOrLit && (in.overrideTransparent != nil || expectedTransparent)
+	actual := in.EffectiveTransparentBackground
+	if s.Transparent != nil {
+		actual = s.Transparent
+	}
+	if (mustReport && actual == nil) ||
+		(actual != nil && *actual != expectedTransparent) {
+		return nil, invalid("导出背景设置不一致，请刷新页面后重新导出")
+	}
+
+	var frame creativedocument.ShotFrame
+	if s.Shot != nil {
+		frame, err = creativedocument.FramingInTx(ctx, tx, cur)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &exportSceneData{scene: scene, frame: frame, title: cur.Title, revision: revision, at: at}, nil
 }

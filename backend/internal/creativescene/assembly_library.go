@@ -27,6 +27,7 @@ const (
 
 // SaveAssemblyInput is the payload of POST /creative/assets/from-scene-assembly.
 type SaveAssemblyInput struct {
+	Shot              *LibraryShot                    `json:"shot,omitempty"`
 	Frame             int                             `json:"frame,omitempty"`
 	DocumentID        string                          `json:"document_id"`
 	ObjectIDs         []string                        `json:"object_ids"`
@@ -236,6 +237,10 @@ func SaveAssemblyToLibrary(ctx context.Context, scope store.AccountScope, c crea
 			return validateSaveAssemblyInput(&in)
 		},
 		Apply: func(ctx context.Context, tx store.TxAccountScope, _ json.RawMessage) (creativeops.Outcome, error) {
+			ctx, err := in.Shot.bind(ctx, in.DocumentID)
+			if err != nil {
+				return creativeops.Outcome{}, err
+			}
 			return applySaveAssembly(ctx, tx, in)
 		},
 	}, c)
@@ -736,7 +741,7 @@ func buildNormalizedAssemblyPayload(
 	sum := sha256.Sum256(canonicalBytes)
 	payload := AssemblyPayload{
 		Mount: in.Mount, Bounds: bounds, ContentHash: "sha256-" + hex.EncodeToString(sum[:]), Objects: asmObjs,
-		Source: &creativecontent.AssemblySource{DocumentID: in.DocumentID, Revision: creativeops.Revision(sceneRev), RootCount: len(finalRoots)},
+		Source: &creativecontent.AssemblySource{ShotID: in.Shot.key(), DocumentID: in.DocumentID, Revision: creativeops.Revision(sceneRev), RootCount: len(finalRoots)},
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {

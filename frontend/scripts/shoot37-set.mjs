@@ -78,7 +78,7 @@ function hall() {
   return [floor, ...objects]
 }
 
-const setups = [
+const originalSetups = [
   {
     id: 'night',
     title: '暗调 · 截击',
@@ -116,22 +116,23 @@ const setups = [
     edge: small('strip', -11, { grid: 40, gel: 'cyan' }),
   },
 ]
-export async function convention() {
-  const rig = await loadBody(female)
+export async function convention(overrides = [], fixtureRig) {
+  const setups = originalSetups.map((setup,i)=>({...setup,...overrides[i]}))
+  const rig = fixtureRig ?? await loadBody(female)
   const shots = setups.map(({ id, pose, title, aspect, mm, roll, lux }, i) => {
     const card = readBuiltin(poseCard('pose_cosplay_' + pose + '@1').builtin)
     const take = syncGrip(rig, tryPose(rig, blankTake(), card, whole))
     take.light.fill = lux / 1000
     if (i === 0) take.lens.yaw += 13
     if (i === 1) take.lens.yaw += 11
-    take.lens = fit(rig, { ...take, lens: { ...take.lens, aspect, mm, roll } }, 1.11)
+    take.lens = fit(rig, { ...take, lens: { ...take.lens, aspect, mm, roll } }, overrides[i]?.margin ?? 1.11)
     if (i === 2) {
       rig.set(take.pose)
       const head = rig.point('head')
       take.lens = {
         ...take.lens,
         target: [head.x, head.y - 0.101, head.z],
-        distance: 1.38,
+        distance: overrides[i]?.distance ?? 1.38,
         elevation: -5,
         roll: -7,
       }
@@ -249,8 +250,8 @@ export async function onLocation(engine) {
       scene,
       scene.objects.find((o) => o.id === marker.camera_object_id),
       rig,
-      setups[i].id,
-      setups[i].title,
+      originalSetups[i].id,
+      originalSetups[i].title,
     )
   })
 }

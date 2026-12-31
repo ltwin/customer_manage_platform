@@ -599,6 +599,143 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/creative/documents/{id}/scene-shots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取独立摄影分镜目录，含可恢复的已归档分镜 */
+        get: operations["listCreativeSceneShots"];
+        put?: never;
+        /** 按目录版本拍摄、转换、复制、管理分镜或登记已保存版本的预览 */
+        post: operations["changeCreativeSceneShots"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/documents/{id}/scene-shots/{shot_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取独立分镜当前现场或精确版本 */
+        get: operations["getCreativeSceneShot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/documents/{id}/scene-shots/{shot_id}/commands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 提交分镜编辑或恢复，必须指定分镜当前写入代次 */
+        post: operations["commandCreativeSceneShot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/documents/{id}/scene-shots/{shot_id}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本镜历史 */
+        get: operations["listCreativeSceneShotRevisions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/documents/{id}/scene-shots/{shot_id}/revisions/{revision}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取本镜历史详情 */
+        get: operations["getCreativeSceneShotRevision"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/documents/{id}/scene-shots/{shot_id}/revisions/{revision}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取指定版本的取景缩略图 */
+        get: operations["getCreativeSceneShotPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/documents/{id}/scene-shots/{shot_id}/run-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取本镜的助手产物和撤回依据 */
+        get: operations["getCreativeSceneShotRunChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/documents/{id}/scene-shots/{shot_id}/scene-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取本镜排队和执行中的作业 */
+        get: operations["listCreativeSceneShotJobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/creative/documents/{id}/scene-jobs": {
         parameters: {
             query?: never;
@@ -3905,6 +4042,7 @@ export interface components {
         /** @description 来源场景记录，仅展示，不参与查重，不构成外键引用。 */
         CreativeAssemblySource: {
             document_id: string;
+            shot_id?: string;
             revision: components["schemas"]["CreativeRevision"];
             root_count: number;
         };
@@ -4048,6 +4186,7 @@ export interface components {
         /** @description 仅供展示的来源信息。ID 上限为 80 字节。 */
         CreativePoseSource: {
             document_id?: string;
+            shot_id?: string;
             object_id?: string;
             revision?: components["schemas"]["CreativeRevision"];
             frame?: number;
@@ -4187,6 +4326,7 @@ export interface components {
                 /** @description 来源说明，只供展示，不构成引用；来源场景被删除后照常保留。 */
                 source: {
                     document_id: string;
+                    shot_id?: string;
                     object_id: string;
                     slot_id: string;
                     revision: components["schemas"]["CreativeRevision"];
@@ -5226,6 +5366,7 @@ export interface components {
             /** @description 在场景编辑视图里发起时带上：document_id 是正在编辑的场景（不计入 scene_ref 的 5 个场景上限）。 画布视图里发起时不带。 */
             scene_context?: {
                 document_id: string;
+                shot?: components["schemas"]["CreativeSceneShotRef"];
                 studio?: components["schemas"]["CreativeStudioContext"];
                 /**
                  * @deprecated
@@ -9529,8 +9670,90 @@ export interface components {
             updated_at: string;
             content: components["schemas"]["CreativeContentRevision"];
         };
+        CreativeSceneShotTarget: {
+            shot_id: string;
+            generation: number;
+        };
+        /** @description 所属场景由路径确定。主世界为 main，独立分镜使用稳定 ID。当前现场写入须带代次，访问历史时无需代次。 */
+        CreativeSceneShotRef: {
+            shot_id: string;
+            revision: components["schemas"]["CreativeRevision"];
+            generation?: number;
+        };
+        CreativeSceneShotFrame: {
+            cast_refs?: {
+                actor_id: string;
+                node_id: string;
+                revision_id: string;
+            }[];
+            camera_object_id: string;
+            frame: number;
+            aspect: string;
+            focal_mm: number;
+            missing: boolean;
+        };
+        CreativeSceneShot: {
+            id: string;
+            title: string;
+            revision: components["schemas"]["CreativeRevision"];
+            generation: number;
+            source: components["schemas"]["CreativeSceneShotRef"];
+            marker_id?: string;
+            archived: boolean;
+            camera_object_id: string;
+            frame: number;
+            aspect: string;
+            focal_mm: number;
+            missing: boolean;
+            preview_ready: boolean;
+        };
+        CreativeSceneCatalog: {
+            revision: components["schemas"]["CreativeRevision"];
+            writable: boolean;
+            items: components["schemas"]["CreativeSceneShot"][];
+        };
+        CreativeSceneShotPreview: {
+            /** @description 仅用于分镜条的 JPEG 数据地址 */
+            preview: string;
+        };
+        /** @description 拍摄和目录管理要求 catalog_revision。capture 取当前现场，copy 复制确切版本，convert 由历史时间标记建立分镜。 现有机位与临时机位二选一。reframe 在本镜重新绑定机位和取景帧。 preview 只登记确切镜和版本的预览，不推进目录和场景。 */
+        CreativeSceneShotPayload: {
+            /** @enum {string} */
+            action: "capture" | "copy" | "convert" | "rename" | "reorder" | "archive" | "unarchive" | "reframe" | "preview";
+            catalog_revision?: components["schemas"]["CreativeRevision"];
+            source?: components["schemas"]["CreativeSceneShotRef"];
+            shot_id?: string;
+            marker_id?: string;
+            camera_object_id?: string;
+            frame?: number;
+            title?: string;
+            order?: string[];
+            /** @description 从姿态架拍摄时，在同一事务内只对新镜起点执行的原生物件操作。 */
+            initial_operations?: (components["schemas"]["CreativeSceneAddObjects"] | components["schemas"]["CreativeSceneUpdateObjects"])[];
+            view_camera?: {
+                transform: components["schemas"]["CreativeSceneTransform"];
+                camera: components["schemas"]["CreativeSceneCamera"];
+            };
+            preview?: string;
+        };
+        CreativeSceneShotRequest: {
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: date-time */
+            client_created_at: string;
+            payload: components["schemas"]["CreativeSceneShotPayload"];
+        };
+        CreativeSceneShotResult: {
+            catalog_revision: components["schemas"]["CreativeRevision"];
+            shot_id?: string;
+            revision?: components["schemas"]["CreativeRevision"];
+            existing?: boolean;
+        };
         /** @description 场景文档（type_key = scene）。快照结构见 data 契约「场景文档」，服务端每次写入前整体校验。 */
         CreativeSceneDocument: {
+            shot_id?: string;
+            generation?: number;
+            shot_frame?: components["schemas"]["CreativeSceneShotFrame"];
             id: string;
             title: string;
             /**
@@ -10334,6 +10557,7 @@ export interface components {
             kinds?: components["schemas"]["CreativeSceneJobKind"][];
         };
         CreativeSceneJob: {
+            shot?: components["schemas"]["CreativeSceneShotRef"];
             id: string;
             document_id: string;
             kind: components["schemas"]["CreativeSceneJobKind"];
@@ -10471,8 +10695,10 @@ export interface components {
         };
         /** @enum {string} */
         CreativeScenePass: "clay" | "line" | "lit";
-        /** @description 每个分镜（marker_id）或每台摄像机（camera_object_id）一项，二选一且整批一致，不重复；全部镜头合计不超过 48 张。 按分镜导出时按这个分镜的帧求值、用它绑定的摄像机出图（不得带 frame）；按摄像机导出时按 frame（省略缺省 0）求值，无论场景是否有分镜均可用。 */
+        /** @description 按时间标记（marker_id）或按摄像机（camera_object_id）组织，二选一且整批一致，最多 48 张图。 独立摄影分镜须逐项带 shot 的身份、代次和固定修订。不同镜可以使用同一摄像机 ID 和帧。 按分镜导出时按这个分镜的帧求值、用它绑定的摄像机出图（不得带 frame）；按摄像机导出时按 frame（省略缺省 0）求值，无论场景是否有分镜均可用。 */
         CreativeSceneExportShots: {
+            shot?: components["schemas"]["CreativeSceneShotRef"];
+            shot_transparent_background?: boolean;
             marker_id?: string;
             camera_object_id?: string;
             /** @description 仅与 camera_object_id 同用，指定求值帧号，省略缺省 0。 */
@@ -10502,6 +10728,7 @@ export interface components {
             change_id: string;
             scene_revision: components["schemas"]["CreativeRevision"];
             nodes: {
+                shot?: components["schemas"]["CreativeSceneShotRef"];
                 /** @description 按摄像机导出时为 null */
                 marker_id: string | null;
                 /** @description 渲染所用的摄像机 */
@@ -10539,6 +10766,13 @@ export interface components {
             items: components["schemas"]["CreativeSceneJobSummary"][];
         };
         CreativeSceneRunChanges: {
+            /** @description 该运行写过的独立分镜，分别按本镜改动清单撤回。 */
+            shot_targets?: {
+                id: string;
+                title: string;
+                generation: number;
+                archived: boolean;
+            }[];
             run_id: string;
             document_id: string;
             /** @description 这次运行写出的修订号，升序；为空表示没有改过这个场景。 */
@@ -10603,6 +10837,8 @@ export interface components {
         };
         /** @description changed_units 里每个单元的新修订号都等于 revision；reset_required 为 true 时三个列表为空，调用方重新读取文档。 */
         CreativeDocumentCommandResult: {
+            shot_id?: string;
+            before_revision?: components["schemas"]["CreativeRevision"];
             revision: components["schemas"]["CreativeRevision"];
             changed_units: string[];
             annotated_units: string[];
@@ -10935,6 +11171,7 @@ export interface components {
         };
         CreativeAssetFromSceneModelPayload: {
             document_id: string;
+            shot?: components["schemas"]["CreativeSceneShotTarget"];
             object_id: string;
             expected_object_rev: components["schemas"]["CreativeRevision"];
             /** @description 按实例当前材质渲染的 256 × 256 PNG 缩略图的暂存上传（声明类型 image）。新建库副本时消费；复用已有资产时不消费。 */
@@ -10952,6 +11189,7 @@ export interface components {
             /** @description 取当前帧姿态、灯具和绑定快照，省略时取第零帧。 */
             frame?: number;
             document_id: string;
+            shot?: components["schemas"]["CreativeSceneShotTarget"];
             object_ids: string[];
             /** @description 乐观并发版本映射，必须包含 "objects" 以及展开子树每个对象的 object:<id> 与 object:<id>:content 的当前 rev。 */
             expected_units: {
@@ -11003,6 +11241,7 @@ export interface components {
         };
         CreativeAssetFromSceneMaterialPayload: {
             document_id: string;
+            shot?: components["schemas"]["CreativeSceneShotTarget"];
             /** @description kind 为 primitive 或 model_instance 的对象 */
             object_id: string;
             /** @description 物件的槽位，必须在 material_slots 里有值 */
@@ -12532,6 +12771,317 @@ export interface operations {
                 };
             };
             /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listCreativeSceneShots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeSceneCatalog"];
+                };
+            };
+            /** @description 参数错误 400，失权 403，找不到对应文档或分镜 404，版本或归档冲突 409。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    changeCreativeSceneShots: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeSceneShotRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeSceneShotResult"];
+                };
+            };
+            /** @description 参数错误 400，失权 403，找不到对应文档或分镜 404，版本或归档冲突 409。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getCreativeSceneShot: {
+        parameters: {
+            query?: {
+                revision?: components["schemas"]["CreativeRevision"];
+            };
+            header?: never;
+            path: {
+                id: string;
+                shot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeSceneDocument"];
+                };
+            };
+            /** @description 参数错误 400，失权 403，找不到对应文档或分镜 404，版本或归档冲突 409。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    commandCreativeSceneShot: {
+        parameters: {
+            query: {
+                generation: number;
+            };
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+                shot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeDocumentCommandRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeDocumentCommandResult"];
+                };
+            };
+            /** @description 参数错误 400，失权 403，找不到对应文档或分镜 404，版本或归档冲突 409。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listCreativeSceneShotRevisions: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+                run_id?: string;
+                since_revision?: components["schemas"]["CreativeRevision"];
+            };
+            header?: never;
+            path: {
+                id: string;
+                shot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeDocumentRevisionPage"];
+                };
+            };
+            /** @description 参数错误 400，失权 403，找不到对应文档或分镜 404，版本或归档冲突 409。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getCreativeSceneShotRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                shot_id: string;
+                revision: components["schemas"]["CreativeRevision"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeDocumentRevisionView"];
+                };
+            };
+            /** @description 参数错误 400，失权 403，找不到对应文档或分镜 404，版本或归档冲突 409。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getCreativeSceneShotPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                shot_id: string;
+                revision: components["schemas"]["CreativeRevision"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeSceneShotPreview"];
+                };
+            };
+            /** @description 参数错误 400，失权 403，找不到对应文档或分镜 404，版本或归档冲突 409。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getCreativeSceneShotRunChanges: {
+        parameters: {
+            query: {
+                run_id: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+                shot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeSceneRunChanges"];
+                };
+            };
+            /** @description 参数错误 400，失权 403，找不到对应文档或分镜 404，版本或归档冲突 409。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listCreativeSceneShotJobs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                shot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeSceneJobList"];
+                };
+            };
+            /** @description 参数错误 400，失权 403，找不到对应文档或分镜 404，版本或归档冲突 409。 */
             default: {
                 headers: {
                     [name: string]: unknown;

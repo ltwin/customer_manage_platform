@@ -108,7 +108,7 @@ func Purge(ctx context.Context, scope store.AccountScope, c creativeops.Command)
 				}
 			}
 		}
-		for _, table := range []string{"creative_document_conversations", "creative_document_content_refs", "creative_document_revisions"} {
+		for _, table := range []string{"creative_scene_shot_refs", "creative_scene_shot_revisions", "creative_scene_shots", "creative_document_conversations", "creative_document_content_refs", "creative_document_revisions"} {
 			if _, err := tx.Delete(ctx, table, "document_id=$2", id); err != nil {
 				return nil, err
 			}

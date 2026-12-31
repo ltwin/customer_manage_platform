@@ -3,14 +3,14 @@ import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { demoURL } from '../src/shootdemo/entry.ts'
 const version = process.env.EXPO_DEMO ?? 'v34'
-assert.match(version, /^v(3[4-9]|4[01])$/, '未知摄影工作区版本')
+assert.match(version, /^v(3[4-9]|4[012])$/, '未知摄影工作区版本')
 const entry = demoURL(version)
 export async function testStudio(name, run, instrument) {
   const args = ['--enable-unsafe-swiftshader']
   if (process.env.QA_LIMIT_BROWSER === '1') args.push('--js-flags=--max-old-space-size=384 --max-semi-space-size=8', '--renderer-process-limit=2')
   const browser = await chromium.launch({ channel: process.env.QA_LIGHT_BROWSER === '1' ? undefined : 'chrome', args })
   const viewport=process.env.QA_COMPACT === '1' ? {width:1240,height:820} : {width:1440,height:920}
-  const page = await browser.newPage({ viewport, ...(version==='v41' && process.env.QA_COMPACT==='1' ? {deviceScaleFactor:0.75} : {}) })
+  const page = await browser.newPage({ viewport, ...(['v41','v42'].includes(version) && process.env.QA_COMPACT==='1' ? {deviceScaleFactor:0.75} : {}) })
   if (process.env.QA_WEBGL === '1') await page.addInitScript(() => Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true }))
   page.setDefaultTimeout(12000)
   await page.addInitScript(() => performance.setResourceTimingBufferSize(12000))

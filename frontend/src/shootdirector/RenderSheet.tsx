@@ -250,7 +250,7 @@ export function RenderSheet({
       )
         throw Error('画布成图已变化，请重新核对后收录。')
     }
-    const doc = await snapshot(p.scene, p.revision)
+    const doc = await snapshot(p.scene, p.revision, p.marker)
     const facts = atMarker(doc, p.marker)?.facts
     if (!facts) throw Error('采用场景缺少这个机位，请手动核对原片')
     const entry = plans.find((x) => x.id === plan)

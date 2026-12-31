@@ -27,6 +27,8 @@ export type ResultProps = {
   request?: import('../../api/schema').components['schemas']['CreativeAgentMessageBlock'][]
 }
 type Extension = {
+  independentShots?: boolean
+  shotPreview?: import('../../creative-scene/shots/useAlbum.ts').ShotPreviewer
   shareWorkingFrame?: boolean
   shareViewport?: boolean
   sceneCommands?: boolean

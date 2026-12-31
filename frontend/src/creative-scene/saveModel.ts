@@ -36,6 +36,7 @@ export class ThumbnailError extends Error {}
 export type SaveModelRequest = {
   kind?: 'model'
   documentID: string
+  shot?:{ shot_id:string;generation:number }
   target: SaveTarget
   /** Renders the target with its materials and stages the PNG; resolves to the upload's ID. */
   thumbnail(target: SaveTarget, signal: AbortSignal): Promise<string>
@@ -62,6 +63,7 @@ export type MaterialTarget = {
 export type SaveMaterialRequest = {
   kind: 'material'
   documentID: string
+  shot?:{ shot_id:string;generation:number }
   target: MaterialTarget
   /** Renders the slot on the material ball and stages the PNG; resolves to the upload's ID. */
   thumbnail(target: MaterialTarget, signal: AbortSignal): Promise<string>
@@ -84,6 +86,7 @@ export type AssemblyTarget = {
 export type SaveAssemblyRequest = {
   kind: 'assembly'
   documentID: string
+  shot?:{ shot_id:string;generation:number }
   target: AssemblyTarget
   thumbnail(target: AssemblyTarget, signal: AbortSignal): Promise<string>
   refresh(conflicts: readonly DocumentConflict[], signal: AbortSignal): Promise<AssemblyTarget | { error: string }>

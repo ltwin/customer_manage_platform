@@ -120,9 +120,24 @@ func (p renderProof) validSource(ctx context.Context, scope store.AccountScope, 
 			if e := tx.RequireCreativeCapability(ctx, "manual_write"); e != nil {
 				return e
 			}
+			if strings.HasPrefix(p.Marker, "cshot_") {
+				ctx = creativedocument.WithSceneShot(ctx, creativedocument.SceneTarget{DocumentID: p.Scene, ShotID: p.Marker})
+			}
 			doc, e := creativedocument.ReadAtInTx(ctx, tx, p.Scene, "scene", rev)
 			if e != nil {
 				return e
+			}
+			if doc.Document.ShotID != "" {
+				frame, e := creativedocument.FramingInTx(ctx, tx, doc)
+				if e != nil {
+					return e
+				}
+				var cast []creativescene.CastReference
+				if len(frame.CastRefs) > 0 && json.Unmarshal(frame.CastRefs, &cast) != nil {
+					return creativedocument.ErrNotFound
+				}
+				found = !frame.Missing && doc.Document.TrashedAt == nil && p.checkWardrobe(ctx, tx, c, cast)
+				return nil
 			}
 			var scene struct {
 				Timeline struct {

@@ -163,7 +163,7 @@ func (s *Service) RetryRun(ctx context.Context, scope store.AccountScope, comman
 			return creativeops.Outcome{}, err
 		}
 		summary, _ := json.Marshal(map[string]any{"source_run_id": source.ID, "step_ids": in.StepIDs, "restores": "read_skill_resource"})
-		if _, err = tx.Update(ctx, "creative_agent_runs", "source_run_id=$3,source_summary=$4,next_step_ordinal=3", "id=$2", id, source.ID, summary); err != nil {
+		if _, err = tx.Update(ctx, "creative_agent_runs", "source_run_id=$3,source_summary=$4,next_step_ordinal=3,scene_target=(SELECT scene_target FROM creative_agent_runs WHERE account_id=$1 AND id=$3)", "id=$2", id, source.ID, summary); err != nil {
 			return creativeops.Outcome{}, err
 		}
 		parent, err := creativeops.NewResourceID("ccst")

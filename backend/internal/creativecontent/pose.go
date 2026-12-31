@@ -31,6 +31,7 @@ type PoseBone struct {
 
 // PoseSource is display metadata. Its IDs never become owning references.
 type PoseSource struct {
+	ShotID          string                `json:"shot_id,omitempty"`
 	DocumentID      string                `json:"document_id,omitempty"`
 	ObjectID        string                `json:"object_id,omitempty"`
 	Revision        *creativeops.Revision `json:"revision,omitempty"`

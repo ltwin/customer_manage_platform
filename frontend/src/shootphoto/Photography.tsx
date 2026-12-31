@@ -1,3 +1,6 @@
+import { shotView } from '../creative-scene/shots/source.ts'
+import { ShotTarget } from '../creative-scene/shots/Album.tsx'
+import { photoEdits } from '../creative-scene/shots/photoEdits.ts'
 import type { SceneObject } from '../creative-scene/api.ts'
 import { framePatch, reconcileFrame } from '../creative-scene/state/workingFrame.ts'
 import { useStudioFocus } from './useStudioFocus.ts'
@@ -193,7 +196,7 @@ function rememberSetup(key: string) {
 
 export function Photography(host: Host) {
   const key = 'v33.setup.' + currentAccount() + '.' + host.doc.id
-  const [prompt, ask] = useState(() => !host.quick && canSetUp(host.doc) && !answeredSetup(key))
+  const [prompt, ask] = useState(() => !host.quick && !host.doc.shot_id && canSetUp(host.doc) && !answeredSetup(key))
   if (prompt && !host.quick)
     return (
       <Startup
@@ -216,6 +219,7 @@ export function Photography(host: Host) {
 
 function Workspace(host: Host) {
   const { doc, marker, frame, selected } = host
+  const independent=!!host.album
   const settings = useLayoutSettings(host.viewport)
   const hold = useRef<LastImage>(undefined)
   useEffect(
@@ -227,7 +231,8 @@ function Workspace(host: Host) {
   const [reload, refresh] = useState(0)
   const [choice, pick] = useState(() => {
     if (!host.viewport) return selected
-    const item = doc.scene.objects.find((o) => o.id === selected)
+    const picked = host.viewport.selection.active ?? selected
+    const item = doc.scene.objects.find((o) => o.id === picked)
     return item && actorType(item)
       ? item.id
       : (item?.bone_links?.findLast((k) => k.frame <= frame)?.actor_id ?? host.viewport.actor)
@@ -266,7 +271,7 @@ function Workspace(host: Host) {
   const primaryActor = (host.commands && choice!=='new' && !available.some(o=>o.id===choice)
         ? available.find(o=>o.id===base?.actor.id)?.id ?? (base ? available[0]?.id : undefined)
         : choice)
-  const requested = [doc.id, doc.revision, at?.id, at?.frame ?? frame, choice, reload, host.work?.epoch].join(
+  const requested = [doc.id, doc.shot_id, doc.generation, doc.revision, marker, at?.id, at?.frame ?? frame, choice, reload, host.work?.epoch].join(
     '/',
   )
   useEffect(() => {
@@ -275,7 +280,7 @@ function Workspace(host: Host) {
     void enter(
       doc,
       frame,
-      at?.id,
+      independent ? marker : at?.id,
       primaryActor,
       choice === 'new' ? 'body_female@1' : undefined,
       !!host.quick,
@@ -295,8 +300,8 @@ function Workspace(host: Host) {
     return () => {
       live = false
     }
-  }, [requested, doc, frame, at?.id, choice, primaryActor, choose, dirty, busy, host.quick, active, integrated, conflict])
-  const old = base?.doc.revision !== doc.revision || (!!at && at.id !== base?.shot.id)
+  }, [requested, doc, frame, marker, independent, at?.id, choice, primaryActor, choose, dirty, busy, host.quick, active, integrated, conflict])
+  const old = base?.doc.revision !== doc.revision || (!!at && at.id !== base?.shot.id) || (independent && requested !== loaded.current)
   return (
     <Shell dock={host.work?.open} exit={leaving ? () => leave(undefined) : exit}>
       {host.commandPanels}
@@ -369,7 +374,8 @@ function Workspace(host: Host) {
         <Desk
           hold={hold}
           settings={settings}
-          key={base.doc.revision + base.shot.id + base.actor.id + reload + ':' + loaded.current}
+          key={independent ? [base.doc.shot_id??'main',base.doc.unit_revs.objects,base.base.actor?.id,base.shot.frame,reload].join('/')
+            :base.doc.revision + base.shot.id + base.actor.id + reload + ':' + loaded.current}
           {...{ base, host, busy, wait, dirty, mark, guard, exit, leaving }}
           stay={() => leave(undefined)}
           old={old}
@@ -420,10 +426,12 @@ function Desk({
     settings
   const { send } = useContext(PhotoReturn)
   const handoff = (action: ReturnShot['action']) => {
-    if (!host.leaveScene || dirty || blocked || !b.hasMarker) return
-    send({ doc, marker: shot, action })
+    if (!host.leaveScene || dirty || blocked || (!b.hasMarker&&!doc.shot_id)) return
+    const source=doc.shot_id ? shotView(doc) : doc
+    send({doc:source, marker:doc.shot_id?source.scene.timeline.markers[0]:shot, action})
     host.leaveScene()
   }
+  const [lastBase,rememberBase]=useState(b)
   const [history, save] = useState(() => {
     if (quick)
       try {
@@ -460,7 +468,7 @@ function Desk({
   const [saving, store] = useState(false)
   const shared = sharedStudio && !quick
   const [shelf, shelve] = useState<ShelfName>(
-    (shared && memory.shelf) || (quick ? 'poses' : !b.base.actor && !b.hasMarker ? 'people' : 'shots'),
+    (shared && memory.shelf) || (quick ? 'poses' : !host.album && !b.base.actor && !b.hasMarker ? 'people' : 'shots'),
   )
   const chooseShelf = (next: ShelfName) => {
     if (next !== shelf) assets.dismiss()
@@ -476,8 +484,16 @@ function Desk({
   const [solo, isolate] = useState('')
   const [preview, previewObject] = useState<Draft>()
   const [stageMove, moveStage] = useState<Draft>()
+  // Acknowledging a camera or light movement must not tear down the
+  // monitor, pointer controls, shelf, or open input. Only replace its draft.
+  if (host.album && lastBase!==b) {
+    rememberBase(b)
+    save(start(initial))
+    previewObject(undefined)
+    moveStage(undefined)
+  }
   const gesture = useGesture(liveMonitor && !!host.work, (value, key) => {
-    if (old || busy || host.blocked) {
+    if (old || busy || host.blocked || (host.album && lastBase!==b)) {
       fail('现场已更新，请检查本次手调。')
       return
     }
@@ -659,7 +675,11 @@ function Desk({
       if (old) return
       try {
         const next = materialize(b, value)
-        host.work.write(framePatch(shot.frame, b.recorded, next, b.virtual), key)
+        if (host.album && host.changePhoto) {
+          // Compare authored states before any visual constraints are solved.
+          const ops = photoEdits(doc.scene,materialize(b,initial),next,shot.frame,b.virtual?.id)
+          host.changePhoto(ops,key)
+        } else host.work.write(framePatch(shot.frame, b.recorded, next, b.virtual), key)
         save(start(value))
       } catch (error) {
         fail((error as Error).message)
@@ -687,6 +707,22 @@ function Desk({
   }
   const go = async (alt: boolean, replace = false, after?: () => void, fromView = false) => {
     if (blocked || !working.state || !host.capture) return
+    if (host.album) {
+      const camera = working.state.objects.find(o=>o.id===shot.camera_object_id)
+      if (b.doc.shot_frame?.missing || !camera?.camera) return fail('请先在分镜设置中指定机位')
+      if(alt && host.album.active){
+        const s=host.album.active
+        host.album.change({action:'copy',source:{shot_id:s.id,revision:s.revision,generation:s.generation},title:s.title+' · 副本'},'已复制分镜')
+      } else {
+        const optics = doc.scene.objects.some(o=>o.id===camera.id)
+          ? {camera_object_id:camera.id}
+          : {view_camera:{transform:camera.transform,camera:camera.camera}}
+        await host.album.capture({frame:shot.frame,title:title.trim(),...optics})
+      }
+      name('')
+      chooseShelf('shots')
+      return
+    }
     wait(true)
     fail('')
     try {
@@ -852,6 +888,8 @@ function Desk({
                 }}
               />
             )}
+            {host.album && <ShotTarget album={host.album} take={()=>void go(false)}
+              blocked={busy||old||showing||!!preview||!!gesture.trial} manage={()=>chooseShelf('shots')}/>}
             {(quick || host.leaveScene) && (
               <button
                 className="ph-back"
@@ -874,7 +912,7 @@ function Desk({
                 {doc.title}
               </span>
             )}
-            <strong title={shot.name}>{quick ? '' : shot.name}</strong>
+            {!host.album && <strong title={shot.name}>{quick ? '' : shot.name}</strong>}
             <span className="ph-fill" />
             {station.solo ? (
               <button className="ph-alert" onClick={() => isolate('')}>
@@ -892,8 +930,10 @@ function Desk({
               <span className="ph-draft">本机草稿</span>
             ) : dirty ? (
               <span className="ph-alert">未拍摄</span>
-            ) : host.blocked ? (
-              '正在同步'
+            ) : host.album?.port.session.state.conflicts.length ? (
+              <button className="ph-alert" onClick={exit}>处理保存冲突</button>
+            ) : host.blocked && !host.album?.port.drafts ? (
+              host.album?.port.session.state.status==='offline'?'离线 · 保留本地修改':'正在同步'
             ) : null}
             <div className="ph-line ph-undo">
               <button
@@ -912,7 +952,7 @@ function Desk({
               >
                 <Redo2 />
               </button>
-              <button
+              {!host.album && <button
                 title="一键还原当前镜头"
                 aria-label="一键还原"
                 disabled={showing || busy || !dirty}
@@ -925,7 +965,7 @@ function Desk({
                 }}
               >
                 <RotateCcw />
-              </button>
+              </button>}
             </div>
             <i />
             <label className="ph-reference" title="添加悬浮参考图">
@@ -942,7 +982,7 @@ function Desk({
                 }}
               />
             </label>
-            {host.leaveScene && b.hasMarker && (
+            {host.leaveScene && (b.hasMarker||!!doc.shot_id) && (
               <details
                 className="ph-share"
                 onBlur={(e) => {
@@ -955,7 +995,7 @@ function Desk({
                 </summary>
                 <div>
                   {dirty || blocked ? (
-                    <small>先拍下调整或更新本镜</small>
+                    <small>{host.album?'请等待本镜保存完成':'先拍下调整或更新本镜'}</small>
                   ) : (
                     <>
                       <button onClick={() => handoff('collect')}>收录到拍摄策划</button>
@@ -1076,6 +1116,8 @@ function Desk({
             plan={<Plan />}
           />
           <Shelf
+            album={host.album}
+            timeline={host.timeline}
             library={library}
             current={shelf}
             show={chooseShelf}

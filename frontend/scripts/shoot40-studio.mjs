@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { studio, write } from './shoot38-studio.mjs'
 import { general } from './shoot38-set.mjs'
-assert.ok(['v40', 'v41'].includes(process.env.EXPO_DEMO))
+assert.ok(['v40', 'v41', 'v42'].includes(process.env.EXPO_DEMO))
 
 export async function withTrackingSet(tag, run, { blank = false } = {}) {
   await studio(tag, async (h) => {

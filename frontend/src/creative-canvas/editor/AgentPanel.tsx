@@ -784,7 +784,9 @@ function AgentConversation({
   // 选中进入待选引用：只在选中目标变化时产生（未选 → 选中、A → B）。点进输入框再切出、
   // 选中没变，不会再产生；在画布和 3D 编辑器之间切换只换基线，不产生。
   // undefined means the open scene has not reported its initial selection.
-  const editingDoc = imageRunControl?.documentID ?? editingSceneID
+  const editingDoc = imageRunControl?.documentID ?? (scene?.shot
+    ? [scene.documentID, scene.shot.shot_id, scene.shot.generation].join('/')
+    : editingSceneID)
   const selectionTarget = imageRunControl
     ? imageSelection
     : editingSceneID
@@ -814,7 +816,8 @@ function AgentConversation({
         return null
       return addSceneRef({
         documentID: scene.documentID,
-        title: sceneTitle(scene.documentID),
+        shot: scene.shot,
+        title: scene.shot && scene.targetName ? scene.targetName : sceneTitle(scene.documentID),
         objectIDs: scene.selected,
         names: scene.selected.map((id) => scene.names?.[id] ?? ''),
       })
@@ -2581,6 +2584,7 @@ function AgentConversation({
     })
   }
   const selectedStudioName = scene?.names?.[scene.studio?.selected_id ?? '']
+  const studioFocus = [scene?.targetName, selectedStudioName].filter(Boolean).join(' · ')
   async function attachStudioFrame() {
     if (!scene?.studio || capturing || locked) return
     const source = studioFor(scene.documentID)
@@ -2889,10 +2893,15 @@ function AgentConversation({
             submit()
           }}
         >
+          {scene?.targetName && !scene.studio && !waiting && (
+            <div className="ph-context"><strong title={scene.targetName}>{scene.targetName}</strong>
+              <small>{scene.targetWarning || '当前编辑对象'}</small>
+            </div>
+          )}
           {scene?.studio && !waiting && (
             <div className="ph-context">
-              <strong title={selectedStudioName}>
-                {selectedStudioName || (scene.studio.marker_id ? '当前分镜' : '现场试拍')}
+              <strong title={studioFocus}>
+                {studioFocus || (scene.studio.marker_id ? '当前分镜' : '现场试拍')}
               </strong>
               <small>
                 {scene.studio.draft ? '手调中 · ' : ''}{+scene.studio.focal_mm.toFixed(1)} mm · {scene.studio.aspect}

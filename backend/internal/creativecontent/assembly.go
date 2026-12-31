@@ -23,6 +23,7 @@ type AssemblyBounds struct {
 // AssemblySource is display metadata for the originating scene. It never
 // becomes an owning reference and does not participate in content_hash.
 type AssemblySource struct {
+	ShotID     string               `json:"shot_id,omitempty"`
 	DocumentID string               `json:"document_id"`
 	Revision   creativeops.Revision `json:"revision"`
 	RootCount  int                  `json:"root_count"`

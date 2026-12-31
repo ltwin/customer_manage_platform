@@ -854,3 +854,61 @@ func TestGCSavesAssemblyFromSceneSurvivesScenePurgeThenReclaimsOnDelete(t *testi
 		t.Fatalf("expected texture reclaimed in round 2 after assembly purge")
 	}
 }
+
+// An image imported only into the first exposure remains live after that
+// exposure is edited and archived. Its final owner is the immutable frame.
+func TestGCSceneShotOwnsHistoricalTexture(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	upload := f.uploadFile(t, f.a, "布景.png", "image/png", "image", sample(t, "sample.png"), creativemedia.Target{Kind: "asset", Asset: &creativemedia.AssetTarget{Title: "布景"}})
+	asset, err := creativelibrary.GetAsset(ctx, f.a, upload.Publication.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	typ, _ := creativedocument.Lookup(creativescene.TypeKey)
+	var main creativedocument.Document
+	if err = f.a.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		main, err = creativedocument.CreateInTx(ctx, tx, typ, "影棚", nil, creativedocument.Photographer)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	type fields = map[string]any
+	box := "sobj_000000000000000000001"
+	pose := fields{"position": []int{0, 0, 0}, "rotation": []int{0, 0, 0, 1}, "scale": []int{1, 1, 1}}
+	obj := fields{"id": box, "kind": "primitive", "order": 1, "name": "台阶", "parent_id": nil, "locked": false, "visible": true, "transform": pose, "primitive": fields{"builtin": "box@1"},
+		"material_slots": fields{"main": fields{"preset": "principled@1", "params": fields{}, "maps": fields{"base_color": fields{"content_revision_id": asset.ContentRevisionID}}}}}
+	_ = must[creativeops.Receipt](t)(creativedocument.ChangeShots(ctx, f.a, command(t, fields{
+		"action": "capture", "document_id": main.ID, "source": fields{"shot_id": "main", "revision": "1"}, "catalog_revision": "1", "frame": 0,
+		"view_camera":        fields{"transform": pose, "camera": fields{"focal_mm": 50, "aspect": "2:3"}},
+		"initial_operations": []fields{{"op": "add_objects", "objects": []fields{obj}}},
+	})))
+	catalog, err := creativedocument.ListShots(ctx, f.a, main.ID)
+	if err != nil || len(catalog.Items) != 1 {
+		t.Fatalf("capture %+v %v", catalog, err)
+	}
+	shot := catalog.Items[0]
+	bound := creativedocument.WithSceneShot(ctx, creativedocument.SceneTarget{DocumentID: main.ID, ShotID: shot.ID, Generation: shot.Generation})
+	_ = must[creativeops.Receipt](t)(creativedocument.Command(bound, f.a, command(t, fields{"document_id": main.ID,
+		"expected":   fields{"object:" + box + ":content": "1"},
+		"operations": []fields{{"op": "update_objects", "updates": []fields{{"object_id": box, "material_slots": fields{}}}}}})))
+	_ = must[creativeops.Receipt](t)(creativedocument.ChangeShots(ctx, f.a, command(t, fields{"action": "archive", "document_id": main.ID, "catalog_revision": catalog.Revision, "shot_id": shot.ID})))
+	_ = must[creativelibrary.LibraryResult](t)(creativelibrary.Trash(ctx, f.a, command(t, creativelibrary.AssetVersion{ID: asset.ID, Revision: asset.Revision})))
+	if _, err := creativelibrary.Purge(ctx, f.a, command(t, creativelibrary.AssetVersion{ID: asset.ID, Revision: asset.Revision + 1})); err != nil {
+		t.Fatal(err)
+	}
+	state := func() string {
+		return f.scalar(t, `SELECT state FROM creative_content_revisions WHERE id=$1`, asset.ContentRevisionID)
+	}
+	if r := f.collect(t, creativemedia.GCDelete); r.ReclaimableBlobs != 0 || state() != "ready" {
+		t.Fatalf("archive lost its texture: %+v", r)
+	}
+	_ = must[creativeops.Receipt](t)(creativedocument.Trash(ctx, f.a, command(t, fields{"document_id": main.ID})))
+	if r := f.collect(t, creativemedia.GCDelete); r.ReclaimableBlobs != 0 || state() != "ready" {
+		t.Fatalf("trash lost its texture: %+v", r)
+	}
+	_ = must[creativeops.Receipt](t)(creativedocument.Purge(ctx, f.a, command(t, fields{"document_id": main.ID})))
+	if r := f.collect(t, creativemedia.GCDelete); r.ReclaimableBlobs < 1 || state() != "deleted" {
+		t.Fatalf("purge leaked its texture: %+v", r)
+	}
+}

@@ -48,9 +48,11 @@ type SceneExportImage struct {
 // reads it back; both go through this type, so a renamed key cannot leave
 // the reader silently finding nothing.
 type SceneExportBasedOn struct {
-	SourceType      string               `json:"source_type,omitempty"`
-	SceneDocumentID string               `json:"scene_document_id"`
-	SceneRevision   creativeops.Revision `json:"scene_revision"`
+	FollowFraming   bool                      `json:"follow_framing,omitempty"`
+	Shot            *creativedocument.ShotRef `json:"shot,omitempty"`
+	SourceType      string                    `json:"source_type,omitempty"`
+	SceneDocumentID string                    `json:"scene_document_id"`
+	SceneRevision   creativeops.Revision      `json:"scene_revision"`
 	// MarkerID and Frame are the shot exported and its frame then (data:
 	// 导出图来源). An export by camera leaves MarkerID empty and records the
 	// evaluated frame (omitted when 0; legacy nodes read as frame 0).
@@ -240,10 +242,12 @@ func sameParent(a, b *string) bool {
 // ExportSource is the based_on of one export image node whose current content
 // is still the exported image.
 type ExportSource struct {
-	SourceType   string
-	ExportParams ImageExportParams
-	NodeID       string
-	DocumentID   string
+	FollowFraming bool
+	Shot          *creativedocument.ShotRef
+	SourceType    string
+	ExportParams  ImageExportParams
+	NodeID        string
+	DocumentID    string
 	// MarkerID is the shot exported, empty for an export by camera.
 	MarkerID              string
 	Frame                 int
@@ -312,11 +316,73 @@ func exportSource(n Node) (ExportSource, bool) {
 	if !ok {
 		return ExportSource{}, false
 	}
-	return ExportSource{SourceType: "scene", NodeID: n.ID, DocumentID: b.SceneDocumentID, MarkerID: b.MarkerID, Frame: b.Frame, CameraObjectID: b.CameraObjectID, Pass: b.Pass, Fingerprint: b.Fingerprint, TransparentBackground: b.TransparentBackground}, true
+	return ExportSource{FollowFraming: b.FollowFraming, Shot: b.Shot, SourceType: "scene", NodeID: n.ID, DocumentID: b.SceneDocumentID, MarkerID: b.MarkerID, Frame: b.Frame, CameraObjectID: b.CameraObjectID, Pass: b.Pass, Fingerprint: b.Fingerprint, TransparentBackground: b.TransparentBackground}, true
 }
 
 // fillBasedOn sets BasedOnState on export image nodes. documents already
 // holds every source document (fillNodeViews reads them with the others).
+// Add one batched read for independent shots. The composite ID exists only
+// in this temporary projection so every existing fingerprint cache is scoped
+// by both parent and shot, including two cameras with identical object IDs.
+func fillShotSources(ctx context.Context, tx store.ReadTxAccountScope, sources []ExportSource, documents map[string]creativedocument.NodeSummary) error {
+	var ids, parents []string
+	for i := range sources {
+		s := &sources[i]
+		if s.Shot == nil {
+			continue
+		}
+		d := documents[s.DocumentID]
+		if d.Exists && !d.Trashed && d.TypeKey == "scene" {
+			ids = append(ids, s.Shot.ShotID)
+			parents = append(parents, s.DocumentID)
+		}
+		s.DocumentID = s.DocumentID + "/" + s.Shot.ShotID
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var revisions []string
+	heads := map[string]string{}
+	frames := map[string]creativedocument.ShotFrame{}
+	err := snapshotRows(ctx, tx, "creative_scene_shots", "document_id,shot_id,content_revision_id,framing",
+		"(document_id,shot_id) IN (SELECT * FROM unnest($2::text[],$3::text[])) AND NOT archived", func(r store.Row) error {
+			var parent, shot, rev string
+			var frame creativedocument.ShotFrame
+			if err := r.Scan(&parent, &shot, &rev, &frame); err != nil {
+				return err
+			}
+			heads[parent+"/"+shot] = rev
+			frames[parent+"/"+shot] = frame
+			revisions = append(revisions, rev)
+			return nil
+		}, parents, ids)
+	if err != nil {
+		return err
+	}
+	// A deliberate camera export follows its chosen view. An exposure
+	// exported from the strip also follows the shot's camera and sample frame.
+	for i := range sources {
+		s := &sources[i]
+		if !s.FollowFraming {
+			continue
+		}
+		f, ok := frames[s.DocumentID]
+		if ok && (f.Missing || f.CameraObjectID != s.CameraObjectID || f.Frame != s.Frame) {
+			s.Fingerprint = ""
+		}
+	}
+	read, err := creativecontent.ReadDisplayBatch(ctx, tx, revisions)
+	if err != nil {
+		return err
+	}
+	for k, rev := range heads {
+		if item, ok := read[rev]; ok && item.Err == nil {
+			documents[k] = creativedocument.NodeSummary{Exists: true, Usable: true, TypeKey: "scene", Content: item.Revision}
+		}
+	}
+	return nil
+}
+
 func fillBasedOn(nodes map[string]*Node, sources []ExportSource, documents map[string]creativedocument.NodeSummary) {
 	groups := map[string][]ExportSource{}
 	for _, s := range sources {

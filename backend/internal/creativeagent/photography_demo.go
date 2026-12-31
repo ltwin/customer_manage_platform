@@ -17,28 +17,29 @@ import (
 
 // Enabled by the shared photography workspace. Both the desktop and this tool use the
 // same fixture definitions, camera optics and evaluated skeletons.
-func registerStudioTools(features, meter, tracking bool) {
+func registerStudioTools(features, meter, tracking bool, independent bool) {
 	extensionTools = append(extensionTools, agentToolDefinition{
 		entry: ToolEntry{Key: "inspect_studio", Version: 1, DisplayName: "检查现场、机位和取景边界", EffectClass: "read_only"},
 		bind: func(h *runtimeHandler) tool.InvokableTool {
-			return &studioTool{h: h, fixtures: features, meter: meter, tracking: tracking}
+			return &studioTool{h: h, fixtures: features, meter: meter, tracking: tracking, independent: independent}
 		},
 		resources: sceneResources(false),
 	}, agentToolDefinition{
 		entry: ToolEntry{Key: "adjust_studio", Version: 1, DisplayName: "调整灯具或摄影机", EffectClass: "write", MaxImpact: 2},
 		bind: func(h *runtimeHandler) tool.InvokableTool {
-			return &studioTool{h: h, write: true, fixtures: features, meter: meter, tracking: tracking}
+			return &studioTool{h: h, write: true, fixtures: features, meter: meter, tracking: tracking, independent: independent}
 		},
 		resources: sceneResources(true),
 	})
 }
 
 type studioTool struct {
-	tracking bool
-	meter    bool
-	fixtures bool
-	h        *runtimeHandler
-	write    bool
+	independent bool
+	tracking    bool
+	meter       bool
+	fixtures    bool
+	h           *runtimeHandler
+	write       bool
 }
 
 type studioRequest struct {
@@ -214,6 +215,14 @@ func (t *studioTool) solve(ctx context.Context, tx store.TxAccountScope, a studi
 	}
 	if len(snapshot) > 0 && (json.Unmarshal(snapshot, &state) != nil || !state.Studio.valid()) {
 		return nil, ErrRunState
+	}
+	if (t.independent || current.Document.ShotID != "") && a.Scope == "" {
+		a.Scope = "scene"
+	}
+	if current.Document.ShotID != "" {
+		if a.Camera == "" {
+			a.Camera = current.Document.Framing.CameraObjectID
+		}
 	}
 	input, err := json.Marshal(map[string]any{"source": current.Content.Payload.Scene, "args": a, "studio": state.Studio, "inspect": !t.write, "photometric": t.fixtures, "metering": t.meter, "constraints": t.tracking})
 	if err != nil {

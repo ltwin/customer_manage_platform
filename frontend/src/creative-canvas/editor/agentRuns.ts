@@ -887,13 +887,44 @@ export function freezeComposerSubmission({
       model,
       ...(reasoningEffort ? { reasoningEffort } : {}),
       segments,
-      scene: openScene,
+      scene: targetForReferences(openScene,scenesUsed),
     },
     parts,
     steer: steerSegments(segments),
     hasImage: referenced.some((item) => item.kind === 'image'),
     referenced,
   }
+}
+
+// A handoff from a review, plan or contact sheet can open the composer
+// without an editor. Never silently send its changes to the main world.
+export function targetForReferences(
+  open: SceneContext | null,
+  refs: Record<string, SceneRefDraft>,
+): SceneContext | null {
+  if (open?.targetWarning) throw Error(open.targetWarning)
+  let current = open
+  const list = Object.values(refs)
+  for (const ref of list) {
+    const shot = ref.shot
+    if (!shot) continue
+    if (!shot.shot_id.startsWith('cshot_') || !shot.generation || !shot.revision)
+      throw Error('分镜引用缺少版本，请重新选择')
+    if (current && (
+      current.documentID !== ref.documentID || current.shot?.shot_id !== shot.shot_id ||
+      current.shot.generation !== shot.generation || current.shot.revision !== shot.revision
+    )) throw Error('引用与当前编辑的分镜或版本不同，请回到这镜或重新选择引用')
+    current ??= {
+      documentID: ref.documentID, shot, selected: ref.objectIDs,
+      names: Object.fromEntries(ref.objectIDs.map((id, i) => [id, ref.names[i] ?? ''])),
+    }
+  }
+  // A plain canvas node can name the open scene. A selection of specific
+  // objects without a shot ID belongs to the main world, even if IDs overlap.
+  if (current?.shot && list.some((ref) =>
+    !ref.shot && !ref.image && ref.documentID === current?.documentID && ref.objectIDs.length
+  )) throw Error('选择的物件来自主世界，请在当前分镜内重新选择')
+  return current
 }
 
 export const characterSheetSlug = 'character-sheet'

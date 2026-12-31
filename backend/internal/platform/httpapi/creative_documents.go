@@ -56,6 +56,16 @@ func registerCreativeDocuments(r *gin.RouterGroup, h *handlers) {
 	r.GET("/creative/documents/:id/revisions", w.ListCreativeDocumentRevisions)
 	r.GET("/creative/documents/:id/revisions/:revision", imageReaderCapability, w.GetCreativeDocumentRevision)
 	r.GET("/creative/documents/:id/conversation", w.GetCreativeDocumentConversation)
+	shots := r.Group("/creative/documents/:id/scene-shots")
+	shots.GET("", w.ListCreativeSceneShots)
+	shots.POST("", w.ChangeCreativeSceneShots)
+	shots.GET("/:shot_id", w.GetCreativeSceneShot)
+	shots.POST("/:shot_id/commands", w.CommandCreativeSceneShot)
+	shots.GET("/:shot_id/revisions", w.ListCreativeSceneShotRevisions)
+	shots.GET("/:shot_id/revisions/:revision", w.GetCreativeSceneShotRevision)
+	shots.GET("/:shot_id/revisions/:revision/preview", w.GetCreativeSceneShotPreview)
+	shots.GET("/:shot_id/run-changes", w.GetCreativeSceneShotRunChanges)
+	shots.GET("/:shot_id/scene-jobs", w.ListCreativeSceneShotJobs)
 	r.GET("/creative/documents/:id/scene-jobs", w.ListCreativeSceneJobs)
 	r.GET("/creative/documents/:id/run-changes", imageReaderCapability, w.GetCreativeSceneRunChanges)
 	r.POST("/creative/documents/:id/scene-exports", w.ExportCreativeSceneShots)
@@ -317,6 +327,8 @@ func creativeDocumentError(c *gin.Context, err error) bool {
 		abortErrorWithTypedDetails(c, 409, "creative_document_conflict", "文档已被修改", union)
 	case errors.Is(err, creativestaging.ErrUnavailable):
 		abortError(c, 409, "creative_upload_unavailable", "暂存图片不可用，请重新上传")
+	case errors.Is(err, creativedocument.ErrShotReadOnly):
+		abortError(c, 409, "creative_state_conflict", "分镜当前只读，请保留编辑后重试")
 	case errors.Is(err, creativedocument.ErrTrashed):
 		abortError(c, 409, "creative_state_conflict", "文档在回收站，请先恢复")
 	case errors.Is(err, creativedocument.ErrNotTrashed):

@@ -1,3 +1,5 @@
+import { fromDocument } from '../creative-scene/shots/address.ts'
+import {liveSourceKey} from '../creative-scene/shots/source.ts'
 import { visualDemo } from '../shootbinding/version.ts'
 import { useContext } from 'react'
 import { MessagesSquare, ScanEye, ClipboardList, Sparkles } from 'lucide-react'
@@ -44,7 +46,7 @@ export function Direct({ b, shot, review = false }: { b: Book; shot?: Shot; revi
     let scene
     if (shot) {
       const source = b.sources[sourceKey(shot)]
-      const live = b.sources[shot.scene + '@']
+      const live = b.sources[liveSourceKey(shot)]
       const marker = atMarker(live, shot.marker)
       context.push(
         '仅处理第 ' + (ordered.findIndex((s) => s.id === shot.id) + 1) + ' 镜「' + shot.name + '」。',
@@ -60,6 +62,7 @@ export function Direct({ b, shot, review = false }: { b: Book; shot?: Shot; revi
         )
         scene = {
           documentID: live.id,
+          shot:live.shot_id?fromDocument(live):undefined,
           title: shot.name,
           objectIDs: [marker.camera.id],
           names: [marker.camera.name],

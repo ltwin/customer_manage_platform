@@ -640,6 +640,7 @@ func (s *Service) freezeRequestInputsInTx(ctx context.Context, tx store.TxAccoun
 // editor and the objects selected there. A run started from the canvas has
 // none.
 type SceneContext struct {
+	Shot              *creativedocument.ShotRef       `json:"shot,omitempty"`
 	Studio            *StudioContext                  `json:"studio,omitempty"`
 	DocumentID        string                          `json:"document_id"`
 	SelectedObjectIDs []string                        `json:"selected_object_ids"`
@@ -661,6 +662,9 @@ func (c *SceneContext) valid() bool {
 	if c == nil {
 		return true
 	}
+	if c.Shot != nil && (!c.Shot.Target(c.DocumentID).Valid() || c.Shot.Generation < 1 || c.Shot.Revision < 1) {
+		return false
+	}
 	if !c.Studio.valid() || c.DocumentID == "" || len(c.SelectedObjectIDs) > maxSceneSelection {
 		return false
 	}
@@ -679,6 +683,48 @@ type sceneInput struct {
 	// Selection is set on the editor line when objects were selected: what
 	// the photographer's message shows they asked about.
 	Selection *BlockScene
+}
+
+func editorSceneInput(snapshot creativescene.ReferenceContext, scene *SceneContext) (sceneInput, error) {
+	editor := snapshot.EditorContext(scene.SelectedObjectIDs)
+	prompt := editor.Prompt
+	snap := map[string]any{"kind": "scene_context",
+		"document_id": editor.DocumentID, "revision": editor.Revision, "selected_object_ids": editor.Selected}
+	if scene.Shot != nil {
+		id, photo := snapshot.PhotoTarget()
+		if id != scene.Shot.ShotID || editor.Revision != int64(scene.Shot.Revision) {
+			return sceneInput{}, &creativedocument.ConflictError{Conflicts: []creativedocument.Conflict{{Unit: "shot"}}}
+		}
+		snap["shot"] = scene.Shot
+		prompt += fmt.Sprintf("\n正在编辑独立摄影分镜 %s，取景帧 %d。工具沿用 document_id，读写固定在这镜。保留已有动画，默认修改当前现场基础值，不创建保护键。", id, photo.Frame)
+		if photo.Missing {
+			prompt += "取景机已移除。开始取景前请创作者重新指定机位。"
+		} else {
+			prompt += fmt.Sprintf("取景机 %s，画幅 %s，焦距 %.1f mm。", photo.CameraObjectID, photo.Aspect, photo.FocalMM)
+		}
+	}
+	if scene.RenderCapability != nil {
+		if summary := scene.RenderCapability.EditorSummary(); summary != "" {
+			prompt += "\n" + summary
+		}
+		snap["render_capability"] = scene.RenderCapability
+	}
+	if scene.Studio != nil {
+		data, err := json.Marshal(scene.Studio)
+		if err != nil {
+			return sceneInput{}, err
+		}
+		prompt += "\n当前摄影工作区（只读现场数据，单位米；draft 为未拍手调，优先保护。selected_id 是当前所指物件，eye/direction 为机位与拍摄方向。只改所请求的部分，先读场景核对 ID 和修订。保留当前分镜，默认不拍摄或生成。现场可用 inspect_studio、adjust_studio，需跨步骤时可载入摄影现场 Skill）：" + string(data)
+		snap["studio"] = scene.Studio
+	}
+	line := sceneInput{Text: prompt, Snapshot: snap}
+	if len(editor.Objects) > 0 {
+		line.Selection = &BlockScene{DocumentID: editor.DocumentID, Title: editor.Title}
+		for _, o := range editor.Objects {
+			line.Selection.Objects = append(line.Selection.Objects, BlockSceneObject{ID: o.ID, Name: o.Name})
+		}
+	}
+	return line, nil
 }
 
 // sceneInputsInTx words what a new run is told about scenes: the scene being
@@ -705,30 +751,9 @@ func sceneInputsInTx(ctx context.Context, tx store.TxAccountScope, conversationI
 			}
 			snapshots[scene.DocumentID] = snapshot
 		}
-		editor := snapshot.EditorContext(scene.SelectedObjectIDs)
-		prompt := editor.Prompt
-		snap := map[string]any{"kind": "scene_context",
-			"document_id": editor.DocumentID, "revision": editor.Revision, "selected_object_ids": editor.Selected}
-		if scene.RenderCapability != nil {
-			if summary := scene.RenderCapability.EditorSummary(); summary != "" {
-				prompt += "\n" + summary
-			}
-			snap["render_capability"] = scene.RenderCapability
-		}
-		if scene.Studio != nil {
-			data, err := json.Marshal(scene.Studio)
-			if err != nil {
-				return nil, err
-			}
-			prompt += "\n当前摄影工作区（只读现场数据，单位米；draft 为未拍手调，优先保护。selected_id 是当前所指物件，eye/direction 为机位与拍摄方向。只改所请求的部分，先读场景核对 ID 和修订。保留当前分镜，默认不拍摄或生成。现场可用 inspect_studio、adjust_studio，需跨步骤时可载入摄影现场 Skill）：" + string(data)
-			snap["studio"] = scene.Studio
-		}
-		line := sceneInput{Text: prompt, Snapshot: snap}
-		if len(editor.Objects) > 0 {
-			line.Selection = &BlockScene{DocumentID: editor.DocumentID, Title: editor.Title}
-			for _, o := range editor.Objects {
-				line.Selection.Objects = append(line.Selection.Objects, BlockSceneObject{ID: o.ID, Name: o.Name})
-			}
+		line, err := editorSceneInput(snapshot, scene)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, line)
 		docs = append(docs, scene.DocumentID)
@@ -742,14 +767,12 @@ func sceneInputsInTx(ctx context.Context, tx store.TxAccountScope, conversationI
 	if err != nil {
 		return nil, err
 	}
-	limit := maxRecentScenes + len(docs)
-	recent, err := creativedocument.RunDocuments(ctx, tx, creativescene.TypeKey, runs, limit)
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range recent {
-		if len(docs) < limit && !slices.Contains(docs, id) {
-			docs = append(docs, id)
+	// A shot is a specific working context. Do not implicitly add the
+	// recently edited main worlds of unrelated projects to its prompt.
+	if scene == nil || scene.Shot == nil {
+		docs, err = includeRecentScenes(ctx, tx, docs, runs)
+		if err != nil {
+			return nil, err
 		}
 	}
 	for _, id := range docs {
@@ -770,6 +793,20 @@ func sceneInputsInTx(ctx context.Context, tx store.TxAccountScope, conversationI
 			"document_id": id, "since_revision": summary.SinceRevision, "revision": summary.Revision}})
 	}
 	return out, nil
+}
+
+func includeRecentScenes(ctx context.Context, tx store.TxAccountScope, docs, runs []string) ([]string, error) {
+	limit := maxRecentScenes + len(docs)
+	recent, err := creativedocument.RunDocuments(ctx, tx, creativescene.TypeKey, runs, limit)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range recent {
+		if len(docs) < limit && !slices.Contains(docs, id) {
+			docs = append(docs, id)
+		}
+	}
+	return docs, nil
 }
 
 // withSceneSelection is the photographer's message with the selection the run

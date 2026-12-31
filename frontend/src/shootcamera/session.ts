@@ -296,6 +296,7 @@ export function simulate(doc: SceneDocument, operations: SceneOperation[]) {
 }
 export async function commit(canvas: string, draft: ReturnType<typeof develop>) {
   const { origin, operations, markers } = draft
+  if (origin.shot_id) throw Error('请打开摄影分镜调整。在这里另存时间标记会改变原动画。')
   const account = currentAccount()
   if (!account) throw Error('请重新登录')
   const [live, board] = await Promise.all([readScene(origin.id), read<Canvas>('/canvases/' + canvas)])

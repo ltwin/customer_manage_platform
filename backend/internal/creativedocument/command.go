@@ -56,6 +56,8 @@ type restoreUnitsOp struct {
 // ChangedUnits now has revision Revision; the caller re-reads when
 // ResetRequired is set.
 type CommandResult struct {
+	ShotID         string               `json:"shot_id,omitempty"`
+	BeforeRevision creativeops.Revision `json:"before_revision,omitempty"`
 	Revision       creativeops.Revision `json:"revision"`
 	ChangedUnits   []string             `json:"changed_units"`
 	AnnotatedUnits []string             `json:"annotated_units"`
@@ -67,7 +69,7 @@ type CommandResult struct {
 }
 
 // sharedReceiptFields are the receipt fields a type's Response cannot reuse.
-var sharedReceiptFields = map[string]bool{"revision": true, "changed_units": true, "annotated_units": true, "removed_units": true, "reset_required": true}
+var sharedReceiptFields = map[string]bool{"shot_id": true, "before_revision": true, "revision": true, "changed_units": true, "annotated_units": true, "removed_units": true, "reset_required": true}
 
 type plainResult CommandResult
 
@@ -122,6 +124,12 @@ func Command(ctx context.Context, scope store.AccountScope, c creativeops.Comman
 func CommandAs(ctx context.Context, scope store.AccountScope, actor Actor, c creativeops.Command) (creativeops.Receipt, error) {
 	if actor.Kind == "agent" && actor.RunID == nil || actor.Kind != "agent" && actor.Kind != "photographer" {
 		return creativeops.Receipt{}, creativeops.ErrValidation
+	}
+	if target, ok := SceneShotTarget(ctx); ok {
+		if !target.Valid() || target.Generation < 1 {
+			return creativeops.Receipt{}, creativeops.ErrValidation
+		}
+		c.Target = target.Key()
 	}
 	var parsed commandInput
 	return (creativeops.Executor{}).Run(ctx, scope, creativeops.Operation{Key: commandOperationID, Capability: "manual_write", Validate: func(raw json.RawMessage) error {
@@ -188,7 +196,7 @@ type write struct {
 }
 
 func commandInTx(ctx context.Context, tx store.TxAccountScope, actor Actor, in commandInput) (CommandResult, error) {
-	head, err := lockHead(ctx, tx, in.DocumentID)
+	head, err := lockEditable(ctx, tx, in.DocumentID)
 	if err != nil {
 		return CommandResult{}, err
 	}
@@ -216,6 +224,9 @@ func commandInTx(ctx context.Context, tx store.TxAccountScope, actor Actor, in c
 		var h opHead
 		if err := json.Unmarshal(raw, &h); err != nil || h.Op == "" {
 			return CommandResult{}, creativeops.Explain(creativeops.ErrValidation, "第 %d 个操作缺少 op", i+1)
+		}
+		if head.ShotID != "" && h.Op == opRename {
+			return CommandResult{}, creativeops.Explain(creativeops.ErrValidation, "请通过分镜目录改名")
 		}
 		kinds[i] = h.Op
 	}
@@ -245,7 +256,7 @@ func commandInTx(ctx context.Context, tx store.TxAccountScope, actor Actor, in c
 			return nil
 		}
 		pre[r.ID] = true
-		return tx.Insert(ctx, "creative_document_content_refs", []string{"document_id", "revision", "content_revision_id"}, head.ID, next, r.ID)
+		return insertRefs(ctx, tx, head.ID, next, []string{r.ID}, nil)
 	}
 
 	var w write
@@ -392,6 +403,9 @@ func planRestore(ctx context.Context, tx store.TxAccountScope, t Type, cur Curre
 			return write{}, err
 		}
 	}
+	if cur.Document.ShotID != "" {
+		old.Title = cur.Title
+	}
 	return write{snapshot: snapshot, title: old.Title, restoredFrom: &k, restoredRefs: toSet(old.Refs), wholeRestore: true}, nil
 }
 
@@ -420,6 +434,9 @@ func planRestoreUnits(ctx context.Context, tx store.TxAccountScope, t Type, cur 
 		}
 		seen[u] = true
 		if u == MetaUnit {
+			if cur.Document.ShotID != "" {
+				return write{}, creativeops.ErrValidation
+			}
 			meta = true
 		} else {
 			typeUnits = append(typeUnits, u)
@@ -571,6 +588,9 @@ func persist(ctx context.Context, tx store.TxAccountScope, t Type, cur Current, 
 	if declaration == "" {
 		draft.Rights = creativecontent.RightsDeclarationInput{}.OrDefault()
 	}
+	if cur.Document.ShotID != "" {
+		return persistShot(ctx, tx, t, cur, actor, w, next, pre, draft, refs, unitJSON, changed, annotated, removed)
+	}
 	r, err := creativecontent.WriteDocumentAndRetain(ctx, tx, draft, func(r creativecontent.Revision) error {
 		return insertRevision(ctx, tx, cur.Document.ID, next, r.ID, w.title, actor, w.restoredFrom, changed, annotated, removed, unitJSON)
 	})
@@ -588,6 +608,9 @@ func persist(ctx context.Context, tx store.TxAccountScope, t Type, cur Current, 
 		return CommandResult{}, err
 	}
 	res := receipt(next, w.wholeRestore, changed, annotated, removed)
+	if cur.Document.TypeKey == "scene" {
+		res.BeforeRevision = creativeops.Revision(cur.Revision)
+	}
 	if len(w.changes.Response) > 0 {
 		res.Extra = w.changes.Response
 	}

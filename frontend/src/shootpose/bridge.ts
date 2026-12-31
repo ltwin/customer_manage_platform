@@ -28,7 +28,7 @@ export async function toCanvas(canvas: string, a: Asset) {
 }
 
 export async function nativeFrame(source: Origin) {
-  const d = await snapshot(source.document, source.revision)
+  const d = await snapshot(source.document, source.revision, source.marker)
   if (d.revision !== source.revision) throw Error('原版场景不可用')
   const marker = d.scene.timeline.markers.find((m) => m.id === source.marker)
   if (!marker?.camera_object_id) throw Error('原版分镜无法定位')

@@ -1,3 +1,8 @@
+import { useEffect } from 'react'
+import { listShots } from '../creative-scene/shots/api.ts'
+import { liveSourceKey,shotSource,verifySource,photoID } from '../creative-scene/shots/source.ts'
+import type {Shot as AlbumShot} from '../creative-scene/shots/address.ts'
+import type {SceneDocument} from '../creative-scene/api.ts'
 import { LightGuide } from '../shootset/LightGuide.tsx'
 import { referenceStudio } from '../shootbinding/version.ts'
 import { useId, useRef, useState, type PointerEvent } from 'react'
@@ -15,7 +20,7 @@ import { edition } from '../shootdemo/editions.ts'
 import { drawing } from '../shootdemo/draw.ts'
 import { lightStatus } from '../shootstudio/light.ts'
 import { addReference } from '../shootstudio/characters.ts'
-import { readScene } from '../creative-scene/api.ts'
+import { shotStudio } from '../shootbinding/version.ts'
 import { num, sequence } from './schedule.ts'
 import { Picture, Priority, Duration } from './Desk.tsx'
 import { photographer, poseStudio } from '../shootbinding/version.ts'
@@ -71,12 +76,28 @@ function Stage({ s, b }: { s: Shot; b: Book }) {
   })
   const [selectedScene, chooseScene] = useState('')
   const sceneId = s.scene || selectedScene || canvasScenes[0]?.id || ''
-  const active = b.sources[sceneId + '@']
+  const main = b.sources[sceneId + '@']
+  const live=b.sources[liveSourceKey(s)]
   const [choice, pick] = useState(
     () => new URLSearchParams(location.hash.split('?')[1]).get('candidate') ?? '',
   )
+  const [catalog,setCatalog]=useState<AlbumShot[]>([])
+  const [candidateDoc,setCandidateDoc]=useState<SceneDocument>()
+  useEffect(()=>{
+    if(!shotStudio || !sceneId)return
+    const c=new AbortController()
+    void listShots(sceneId,c.signal).then(v=>{if(!c.signal.aborted)setCatalog(v.items.filter(x=>!x.archived))}).catch(()=>{if(!c.signal.aborted)setCatalog([])})
+    return ()=>c.abort()
+  },[sceneId,host.canvas])
+  useEffect(()=>{
+    if(!choice||!photoID(choice))return
+    const c=new AbortController()
+    void shotSource(sceneId,choice,undefined,c.signal).then(d=>{if(!c.signal.aborted)setCandidateDoc(d)}).catch(()=>{if(!c.signal.aborted)setCandidateDoc(undefined)})
+    return ()=>c.abort()
+  },[choice,sceneId])
+  const active=photoID(choice)?(candidateDoc?.shot_id===choice&&candidateDoc.id===sceneId?candidateDoc:undefined):choice?main:(live??main)
   const [trial, showTrial] = useState<'lit' | 'clay'>('lit')
-  const current = atMarker(active, s.marker)
+  const current = atMarker(live, s.marker)
   const original = atMarker(doc, s.marker)
   const target = atMarker(active, choice || s.marker)
   const other = !!choice && !!target
@@ -86,7 +107,7 @@ function Stage({ s, b }: { s: Shot; b: Book }) {
         ...s,
         scene: sceneId,
         marker: choice,
-        adopted: active.revision,
+        adopted: active!.revision,
         facts: target?.facts,
         still: '',
         lit: '',
@@ -165,16 +186,16 @@ function Stage({ s, b }: { s: Shot; b: Book }) {
             new File([blob], s.name + ' · ' + label + '.jpg', { type: blob.type }),
           )
         ).id
-      if ((await readScene(active.id)).revision !== active.revision) throw Error('场景有更新，请先重看候选。')
+      if (!(await verifySource(active))) throw Error('场景有更新，请先重看候选。')
       const snapshot = {
         ...newShot(s.name, active.id, id),
-        adopted: active.revision,
+        adopted: active!.revision,
         facts: target.facts,
         clay: await file(clay.image, '结构'),
         lit: await file(lit.image, '试灯'),
       }
       host.refresh()
-      if ((await readScene(active.id)).revision !== active.revision)
+      if (!(await verifySource(active)))
         throw Error('场景更新过，请核对预演后再采用。')
       b.adopt(s, edition(snapshot))
       selectCandidate('')
@@ -361,7 +382,7 @@ function Stage({ s, b }: { s: Shot; b: Book }) {
             {facts && cameraLabel(facts)}
           </div>
         )}
-        {active && (
+        {main && (
           <div className="bk-layer">
             {!s.scene && canvasScenes.length > 1 && (
               <select
@@ -386,7 +407,10 @@ function Stage({ s, b }: { s: Shot; b: Book }) {
               onChange={(e) => selectCandidate(e.target.value)}
             >
               <option value="">{s.scene ? '策划采用版' : '从场景选择分镜'}</option>
-              {active.scene.timeline.markers
+              {catalog.filter(c=>c.id!==s.marker||changed).map(c=><option key={c.id} value={c.id} disabled={c.missing}>
+                {c.id===s.marker?'手改新版 · ':''}{c.title} · {c.aspect}
+              </option>)}
+              {main.scene.timeline.markers
                 .filter((m) => m.id !== s.marker || changed)
                 .map((m) => (
                   <option key={m.id} value={m.id}>

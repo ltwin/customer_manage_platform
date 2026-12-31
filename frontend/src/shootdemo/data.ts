@@ -1,3 +1,4 @@
+import { photoID, shotSource } from '../creative-scene/shots/source.ts'
 import { frameSignature, readFacts, type ShotFacts } from './facts.ts'
 import { worldOf } from '../creative-scene/state/world.ts'
 import { bindingProblem, prepareAttached } from '../creative-scene/rig/attachmentRuntime.ts'
@@ -101,7 +102,8 @@ export const writePlan = (doc: Doc, plan: Plan, key?: { op: string; time: string
       operations: [{ op: 'set_body', text: JSON.stringify(plan) }],
     },
   )
-export async function snapshot(id: string, revision: string) {
+export async function snapshot(id: string, revision: string, marker?:string) {
+  if(marker&&photoID(marker))return shotSource(id,marker,revision)
   const r = await readRevision(id, revision)
   return prepareAttached({ ...r.view, id, title: r.title, revision, unit_revs: r.unit_revs } as SceneDocument)
 }

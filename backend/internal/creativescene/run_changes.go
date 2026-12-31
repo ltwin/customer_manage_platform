@@ -34,12 +34,19 @@ const (
 
 // RunChangeSet is what one assistant run changed in a scene and how to put
 // each change back (api: 读取运行的场景改动).
+type ShotChangeTarget struct {
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	Generation int    `json:"generation"`
+	Archived   bool   `json:"archived"`
+}
 type RunChangeSet struct {
-	RunID      string                 `json:"run_id"`
-	DocumentID string                 `json:"document_id"`
-	Revisions  []creativeops.Revision `json:"revisions"`
-	Entries    []RunChange            `json:"entries"`
-	UndoAll    []RestoreBatch         `json:"undo_all"`
+	ShotTargets []ShotChangeTarget     `json:"shot_targets,omitempty"`
+	RunID       string                 `json:"run_id"`
+	DocumentID  string                 `json:"document_id"`
+	Revisions   []creativeops.Revision `json:"revisions"`
+	Entries     []RunChange            `json:"entries"`
+	UndoAll     []RestoreBatch         `json:"undo_all"`
 }
 
 // RunChange is one changed object, or the environment, render settings or
@@ -83,7 +90,24 @@ func RunChanges(ctx context.Context, scope store.AccountScope, documentID, runID
 		out, err = runChanges(ctx, tx, func(revision int64) (creativedocument.Current, error) {
 			return creativedocument.ReadAtInSnapshot(ctx, tx, documentID, TypeKey, revision)
 		}, documentID, runID)
-		return err
+		if _, targeted := creativedocument.SceneShotTarget(ctx); err != nil || targeted {
+			return err
+		}
+		rows, err := tx.QueryPage(ctx, "creative_scene_shots", "shot_id,title,generation,archived",
+			"document_id=$2 AND shot_id IN (SELECT shot_id FROM creative_scene_shot_revisions WHERE account_id=$1 AND document_id=$2 AND run_id=$3)",
+			[]store.OrderBy{{Column: "position"}, {Column: "shot_id"}}, maxRunRevisions+1, 0, documentID, runID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var target ShotChangeTarget
+			if err = rows.Scan(&target.ID, &target.Title, &target.Generation, &target.Archived); err != nil {
+				return err
+			}
+			out.ShotTargets = append(out.ShotTargets, target)
+		}
+		return rows.Err()
 	})
 	return out, err
 }

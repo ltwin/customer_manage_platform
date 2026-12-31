@@ -10,6 +10,7 @@ import (
 
 func rollbackAssemblyAssets(t *testing.T, url string) {
 	t.Helper()
+	rollbackSceneShots(t, url)
 	if err := store.MigrateDownOneForTest(url); err != nil {
 		t.Fatal("rollback creative-assembly-assets", err)
 	}
@@ -117,6 +118,7 @@ func TestCreativeAssemblyAssetsMigration(t *testing.T) {
 				}
 			}
 			tc.setup(t, db)
+			rollbackSceneShots(t, url)
 			if err := store.MigrateDownOneForTest(url); err == nil || !strings.Contains(err.Error(), "assembly content, assets or references exist") {
 				t.Fatalf("lossy rollback accepted: %v", err)
 			}

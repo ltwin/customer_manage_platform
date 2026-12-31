@@ -1,7 +1,9 @@
+import { ShotStrip } from '../creative-scene/shots/Album.tsx'
+import type { Album } from '../creative-scene/shots/useAlbum.ts'
 import { Choice } from '../shootpose/Choice.tsx'
 import { partNames } from '../shootpose/adjust.ts'
 import { poseParts } from '../creative-scene/pose/semantic.ts'
-import { fixtureStudio, poseViewport } from '../shootbinding/version.ts'
+import { fixtureStudio, poseViewport, shotStudio } from '../shootbinding/version.ts'
 import { sheet, observeStrip } from './stripFrames.ts'
 import { FixtureRack } from './FixtureRack.tsx'
 import { SiteRack } from './SiteRack.tsx'
@@ -45,6 +47,7 @@ import type { SceneDocument, Marker } from '../creative-scene/api.ts'
 
 const groups = [
   ['shots', '分镜', Film],
+  ['timeline','时间轴', ScanSearch],
   ['sets', '场地', Warehouse],
   ['people', '人物', UserRoundPlus],
   ['poses', '姿态预设', PersonStanding],
@@ -62,6 +65,8 @@ const shortNames: Partial<Record<ShelfName, string>> = {
   modifiers: '附件',
 }
 type Options = {
+  album?: Album
+  timeline?: import('react').ReactNode
   library: boolean
   current: ShelfName
   show: (id: ShelfName) => void
@@ -598,6 +603,7 @@ export function Shelf(p: Options & Capture) {
             {groups
               .filter(
                 ([id]) =>
+                  (id !== 'timeline' || !!p.album) &&
                   (id !== 'modifiers' || fixtureStudio) &&
                   !(quick && id === 'shots') &&
                   ((id !== 'materials' && id !== 'sets') || !!services),
@@ -622,7 +628,7 @@ export function Shelf(p: Options & Capture) {
                   ) : (
                     title
                   )}
-                  {id === 'shots' && <b>{ms.length}</b>}
+                  {id === 'shots' && <b>{p.album?.items.length ?? ms.length}</b>}
                 </button>
               ))}
           </div>
@@ -639,20 +645,20 @@ export function Shelf(p: Options & Capture) {
               {stored ? '返回器材' : '我的组合'}
             </button>
           )}
-          {current !== 'shots' && (
+          {current !== 'shots' && current !== 'timeline' && (
             <small className="ph-drag-hint">
               {stored
                 ? '单击预览 · 拖入影棚'
                 : current === 'sets'
-                  ? '整场共享 · 拖到地面放置'
+                  ? p.album ? '拖到地面放置' : '整场共享 · 拖到地面放置'
                   : current === 'modifiers'
                     ? '单击试装 · 拖到灯上换装'
                     : current === 'materials'
-                      ? '整场共享 · 拖到目标物件'
+                      ? p.album ? '拖到目标物件' : '整场共享 · 拖到目标物件'
                       : current === 'poses'
                         ? '单击预览 · 拖到人物套用'
                         : services && (current === 'items' || current === 'people')
-                          ? '落地后整场共享'
+                          ? p.album ? '拖入当前现场' : '落地后整场共享'
                           : '单击预览 · 拖入影棚'}
             </small>
           )}
@@ -665,7 +671,7 @@ export function Shelf(p: Options & Capture) {
                 先添加人物
               </button>
             ))}
-          {ms.length > 0 && current === 'shots' && (
+          {!p.album && ms.length > 0 && current === 'shots' && (
             <button
               disabled={busy}
               onClick={() => {
@@ -689,7 +695,10 @@ export function Shelf(p: Options & Capture) {
             ) : (
               <>
                 {current === 'sets' && <SiteRack />}
-                {current === 'shots' && <Shots {...p} />}
+                {current === 'shots' && (p.album
+                  ? <ShotStrip album={p.album} blocked={busy||a.showing} />
+                  : <Shots {...p} />)}
+                {current==='timeline' && <div className="sa-timeline" data-scene-commands="">{p.timeline}</div>}
                 {current === 'poses' && <Actions library={p.library} />}
                 {current === 'cams' && <Cameras />}
                 {services && (current === 'items' || current === 'people' || current === 'materials') ? (
@@ -738,7 +747,7 @@ export function Shelf(p: Options & Capture) {
             value={title}
             onChange={(e) => name(e.target.value)}
           />
-          {s.b.hasMarker && (
+          {!p.album && s.b.hasMarker && (
             <div className="ph-line">
               <button disabled={blocked || (!dirty && !title.trim())} onClick={() => capture('update')}>
                 <Check />
@@ -750,9 +759,9 @@ export function Shelf(p: Options & Capture) {
               </button>
             </div>
           )}
-          <button className="pr-key" disabled={blocked} onClick={() => capture('take')}>
+          <button className="pr-key" disabled={blocked || (p.album && (!p.album.writable || !!p.album.busy || !!p.album.active?.missing))} onClick={() => capture('take')}>
             <Camera />
-            {quick ? '应用到场景' : '拍摄分镜'}
+            {quick ? '应用到场景' : p.album?.active ? '另拍一镜' : '拍摄分镜'}
           </button>
         </div>
       )}
@@ -795,11 +804,11 @@ function TrialControls() {
                   : kind === 'finish'
                     ? trial.install?.label
                     : trial.asset.kind === 'site' && trial.asset.replace
-                      ? '替换原组合 · 全部分镜'
+                      ? shotStudio ? '替换当前现场的布景' : '替换原组合 · 全部分镜'
                       : trial.localLight && useGlobal
                         ? '只给当前分镜布光'
                         : trial.install && useGlobal
-                          ? '放置到整个场景'
+                          ? shotStudio ? '放置到当前现场' : '放置到整个场景'
                           : '可拖至影棚指定位置'}
           </small>
         )}

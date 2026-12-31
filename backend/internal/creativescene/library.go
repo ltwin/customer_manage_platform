@@ -14,11 +14,36 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
+// LibraryShot selects the journal where object revisions were observed.
+// Object unit checks still run inside the library transaction.
+type LibraryShot struct {
+	ShotID     string `json:"shot_id"`
+	Generation int    `json:"generation"`
+}
+
+func (s *LibraryShot) bind(ctx context.Context, id string) (context.Context, error) {
+	if s == nil {
+		return ctx, nil
+	}
+	dest := creativedocument.SceneTarget{DocumentID: id, ShotID: s.ShotID, Generation: s.Generation}
+	if existing, ok := creativedocument.SceneShotTarget(ctx); !dest.Valid() || dest.Generation < 1 || (ok && existing != dest) {
+		return ctx, creativeops.ErrValidation
+	}
+	return creativedocument.WithSceneShot(ctx, dest), nil
+}
+func (s *LibraryShot) key() string {
+	if s == nil {
+		return ""
+	}
+	return s.ShotID
+}
+
 // saveModelOperationKey files a model instance's model into the library.
 const saveModelOperationKey = "library.create_asset_from_scene_model"
 
 // SaveModelInput is the payload of POST /creative/assets/from-scene-model.
 type SaveModelInput struct {
+	Shot              *LibraryShot                 `json:"shot,omitempty"`
 	DocumentID        string                       `json:"document_id"`
 	ObjectID          string                       `json:"object_id"`
 	ExpectedObjectRev creativeops.Revision         `json:"expected_object_rev"`
@@ -48,6 +73,10 @@ func SaveModelToLibrary(ctx context.Context, scope store.AccountScope, c creativ
 			// Lock order: library root, the scene (read only), the source model,
 			// the staged thumbnail, then the copy and its asset.
 			if err := creativelibrary.ValidateImportTargetInTx(ctx, tx, in.Target); err != nil {
+				return creativeops.Outcome{}, err
+			}
+			ctx, err := in.Shot.bind(ctx, in.DocumentID)
+			if err != nil {
 				return creativeops.Outcome{}, err
 			}
 			obj, _, err := savedObject(ctx, tx, in.DocumentID, in.ObjectID, in.ExpectedObjectRev, func(o Object) bool { return o.Kind == KindModelInstance && o.Model != nil }, "模型实例")
@@ -239,6 +268,7 @@ type MaterialPayload struct {
 // MaterialSource says which slot of which scene revision a material was
 // saved from; it is no reference, and outlives the scene.
 type MaterialSource struct {
+	ShotID     string               `json:"shot_id,omitempty"`
 	DocumentID string               `json:"document_id"`
 	ObjectID   string               `json:"object_id"`
 	SlotID     string               `json:"slot_id"`
@@ -247,6 +277,7 @@ type MaterialSource struct {
 
 // SaveMaterialInput is the payload of POST /creative/assets/from-scene-material.
 type SaveMaterialInput struct {
+	Shot              *LibraryShot                 `json:"shot,omitempty"`
 	DocumentID        string                       `json:"document_id"`
 	ObjectID          string                       `json:"object_id"`
 	SlotID            string                       `json:"slot_id"`
@@ -277,6 +308,10 @@ func SaveMaterialToLibrary(ctx context.Context, scope store.AccountScope, c crea
 			// Lock order: library root, the scene (read only), the staged
 			// thumbnail, then the material and its asset.
 			if err := creativelibrary.ValidateImportTargetInTx(ctx, tx, in.Target); err != nil {
+				return creativeops.Outcome{}, err
+			}
+			ctx, err := in.Shot.bind(ctx, in.DocumentID)
+			if err != nil {
 				return creativeops.Outcome{}, err
 			}
 			obj, cur, err := savedObject(ctx, tx, in.DocumentID, in.ObjectID, in.ExpectedObjectRev, func(o Object) bool { return o.Kind == KindPrimitive || o.Kind == KindModelInstance }, "基础体或模型实例")
@@ -312,7 +347,7 @@ func SaveMaterialToLibrary(ctx context.Context, scope store.AccountScope, c crea
 					return creativeops.Outcome{}, err
 				}
 			} else {
-				source := MaterialSource{DocumentID: in.DocumentID, ObjectID: in.ObjectID, SlotID: in.SlotID, Revision: creativeops.Revision(cur.Revision)}
+				source := MaterialSource{ShotID: cur.Document.ShotID, DocumentID: in.DocumentID, ObjectID: in.ObjectID, SlotID: in.SlotID, Revision: creativeops.Revision(cur.Revision)}
 				if result, err = writeMaterial(ctx, tx, MaterialPayload{Slot: slot, Source: source}, usedImages(uses), in); err != nil {
 					return creativeops.Outcome{}, err
 				}

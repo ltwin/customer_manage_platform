@@ -16,6 +16,7 @@ import (
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
 	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
+	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
 	"github.com/samson/customer-manage-platform/backend/internal/creativeskill"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/jobs"
@@ -66,6 +67,7 @@ type runTask struct {
 // claim is one worker's proof that it owns a run right now: the epoch and token
 // every later effect is checked against, plus the facts the turn needs.
 type claim struct {
+	SceneTarget     *creativedocument.SceneTarget
 	RunID           string
 	ConversationID  string
 	Epoch           int64
@@ -109,6 +111,9 @@ func (s *Service) workRun(ctx context.Context, scope store.AccountScope, request
 	execution := *s
 	execution.limits = held.Limits
 	s = &execution
+	if held.SceneTarget != nil {
+		ctx = creativedocument.WithSceneShot(ctx, *held.SceneTarget)
+	}
 	attemptCtx, cancelAttempt := context.WithCancel(ctx)
 	defer cancelAttempt()
 	stop := s.renewLease(attemptCtx, scope, held, cancelAttempt)
@@ -120,6 +125,8 @@ func (s *Service) workRun(ctx context.Context, scope store.AccountScope, request
 	switch {
 	case queryErr != nil:
 		turnErr = queryErr
+	case held.SceneTarget != nil && !creativedocument.SceneShotsWritable():
+		turnErr = creativedocument.ErrShotReadOnly
 	case source != nil:
 		outcome, turnErr = s.executeRecordedRetry(attemptCtx, scope, held)
 	default:
@@ -165,9 +172,10 @@ func (s *Service) claimRun(ctx context.Context, scope store.AccountScope, runID 
 		// the executing worker may still be inside gateway admission. The slot
 		// lock prevents another claimant or finisher from changing ownership.
 		var state, token string
+		var sceneTarget []byte
 		var reservationID *string
-		if err := tx.QueryRow(ctx, "creative_agent_runs", "state,initial_llm_reservation_id", "id=$2", runID).
-			Scan(&state, &reservationID); err != nil {
+		if err := tx.QueryRow(ctx, "creative_agent_runs", "state,initial_llm_reservation_id,scene_target", "id=$2", runID).
+			Scan(&state, &reservationID, &sceneTarget); err != nil {
 			if errors.Is(err, store.ErrNoRows) {
 				return ErrNotFound
 			}
@@ -245,6 +253,13 @@ func (s *Service) claimRun(ctx context.Context, scope store.AccountScope, runID 
 		if err != nil {
 			ended = "creative_model_capability_missing"
 			return endQueued(ended)
+		}
+		if len(sceneTarget) > 0 {
+			var target creativedocument.SceneTarget
+			if json.Unmarshal(sceneTarget, &target) != nil || !target.Valid() || target.Generation < 1 {
+				return ErrRecoveryEvidence
+			}
+			held.SceneTarget = &target
 		}
 		held.ReasoningEffort = effort
 		held.FrozenSnapshot = frozen

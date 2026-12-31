@@ -329,11 +329,20 @@ func (h *runtimeHandler) readScene(ctx context.Context, raw string) (any, error)
 	return out, err
 }
 
+func (h *runtimeHandler) sceneOperation(ctx context.Context, step string) string {
+	origin := h.held.RunID + "/" + step
+	target, scoped := creativedocument.SceneShotTarget(ctx)
+	if scoped {
+		origin += "/" + target.Key()
+	}
+	return toolOperation(origin)
+}
+
 // sceneWrite runs one scene write under an operation derived from the call,
 // fenced by the run's admission: a call recovered after its write committed
 // finds the receipt and returns what it answered then.
 func (h *runtimeHandler) sceneWrite(ctx context.Context, key, step, raw string, apply func(context.Context, store.TxAccountScope) (any, error)) (any, error) {
-	operation := toolOperation(h.held.RunID + "/" + step)
+	operation := h.sceneOperation(ctx, step)
 	executor := creativeops.Executor{}
 	if receipt, err := executor.Lookup(ctx, h.scope, operation); err == nil {
 		return json.RawMessage(receipt.Outcome.Response), nil
@@ -387,7 +396,7 @@ func (r *revisionArg) UnmarshalJSON(raw []byte) error {
 func (h *runtimeHandler) editScene(ctx context.Context, step, raw string) (any, error) {
 	// Replay an already-committed receipt BEFORE strict argument checks so
 	// recovery of pre-upgrade steps never fails on newly tightened schemas.
-	operation := toolOperation(h.held.RunID + "/" + step)
+	operation := h.sceneOperation(ctx, step)
 	if receipt, err := (creativeops.Executor{}).Lookup(ctx, h.scope, operation); err == nil {
 		return json.RawMessage(receipt.Outcome.Response), nil
 	} else if !errors.Is(err, creativeops.ErrNotFound) {

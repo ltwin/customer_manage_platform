@@ -153,6 +153,7 @@ export type DragAssembly = { kind: 'assembly'; assetID: string; mount: Mount; bo
 export type LibraryDrag = DragModel | DragAssembly
 
 export type ViewportProps = {
+  viewKey?:string
   stage?: ViewportSession
   suspended?: boolean
   sharedNavigation?: boolean
@@ -274,6 +275,12 @@ export function Viewport(input: ViewportProps) {
   const [losses] = useState(lossCounter)
   // Only the renderer drawing now counts: one a remount left behind (StrictMode, an earlier loss) is given back.
   const current = useRef<SceneGPU | null>(null)
+  const activeUI=useRef(props.ui)
+  useLayoutEffect(()=>{
+    activeUI.current=props.ui
+    const g=current.current
+    if(g)props.ui.setState({backend:{kind:g.backend,compatibility:g.compatibility,maxTextureSize:g.maxTextureSize}})
+  },[props.ui])
   const [size, setSize] = useState({ width: 0, height: 0 })
   useEffect(() => {
     const el = wrap.current
@@ -366,10 +373,10 @@ export function Viewport(input: ViewportProps) {
             createRenderer({ canvas: canvas as HTMLCanvasElement, output: 'pipeline', role: 'viewport', alpha: true, sharedViews: !!input.stage }).then((g) => {
               current.current?.dispose()
               current.current = g
-              props.ui.setState({ backend: { kind: g.backend, compatibility: g.compatibility, maxTextureSize: g.maxTextureSize } })
+              activeUI.current.setState({ backend: { kind: g.backend, compatibility: g.compatibility, maxTextureSize: g.maxTextureSize } })
               void g.lost.then(() => {
                 if (current.current !== g) return
-                props.ui.setState({ backend: null, trace: null })
+                activeUI.current.setState({ backend: null, trace: null })
                 if (losses(performance.now()) === 'rebuild') setCanvasEpoch((n) => n + 1)
                 else setDeviceGone(true)
               })
@@ -410,7 +417,7 @@ export function Viewport(input: ViewportProps) {
           <OrthoSwitch ortho={ortho} />
           <CameraControls makeDefault enabled={!viewLock && !stage} />
           {input.stage && <WorkspaceCamera session={input.stage} frame={stage} source={input.scene} />}
-          <ViewKeeper resume={props.resume} initial={props.camera} onChange={(camera) => { if (!viewLock) props.onCamera(camera) }} />
+          <ViewKeeper key={props.viewKey} resume={props.resume} initial={props.camera} onChange={(camera) => { if (!viewLock) props.onCamera(camera) }} />
           {!stage && <CameraViewRig scene={props.scene} ui={props.ui} />}
           {showOverlays && faceEdit && props.faceMeshes && <FaceOverlay objectID={faceEdit.objectID} meshes={props.faceMeshes} selected={faceEdit.selected} />}
           {showOverlays && props.relations && selection.active && !playing && !faceEdit && (

@@ -225,7 +225,8 @@ func normalizeCommand(key string, command Command) ([]byte, string, error) {
 		Type      string         `json:"type"`
 		CreatedAt string         `json:"client_created_at"`
 		Payload   map[string]any `json:"payload"`
-	}{key, command.CreatedAt.UTC().Format(time.RFC3339Nano), payload})
+		Target    string         `json:"target,omitempty"`
+	}{key, command.CreatedAt.UTC().Format(time.RFC3339Nano), payload, command.Target})
 	if err != nil {
 		return nil, "", ErrValidation
 	}

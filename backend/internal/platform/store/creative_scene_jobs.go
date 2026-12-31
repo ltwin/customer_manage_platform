@@ -42,6 +42,7 @@ func (sc TxAccountScope) Savepoint(ctx context.Context, name string, fn func() e
 
 // ClaimedSceneJob is a creative_scene_jobs row just claimed by a tab.
 type ClaimedSceneJob struct {
+	Shot       json.RawMessage
 	ID         string
 	DocumentID string
 	Kind       string
@@ -58,6 +59,8 @@ type ClaimedSceneJob struct {
 
 // SceneJobClaim says which job a tab may take and how it holds it.
 type SceneJobClaim struct {
+	// MainOnly freezes queued shot work during a feature rollback.
+	MainOnly bool
 	// DocumentID limits the claim to one scene; empty claims across the account.
 	DocumentID string
 	Kinds      []string
@@ -82,6 +85,7 @@ WITH next AS (
   SELECT id, created_at, updated_at FROM creative_scene_jobs
   WHERE account_id = $1 AND state = 'queued' AND deadline > clock_timestamp()
     AND kind = ANY($2::text[]) AND ($3 = '' OR document_id = $3)
+    AND (NOT $7::boolean OR shot_ref IS NULL)
   ORDER BY created_at, id
   LIMIT 1
   FOR UPDATE SKIP LOCKED
@@ -92,10 +96,10 @@ SET state = 'claimed', claim_token = $4, editor_session_id = $5,
     updated_at = clock_timestamp()
 FROM next
 WHERE j.account_id = $1 AND j.id = next.id
-RETURNING j.id, j.document_id, j.kind, j.request, j.attempt, j.lease_until, j.deadline, j.run_id, j.tool_call_id, next.created_at, next.updated_at`
+RETURNING j.id, j.document_id, j.kind, j.request, j.attempt, j.lease_until, j.deadline, j.run_id, j.tool_call_id, next.created_at, next.updated_at, j.shot_ref`
 	row := sc.scope.execRunner().QueryRow(ctx, sqlText, sc.AccountID(), c.Kinds, c.DocumentID, c.Token, c.Session,
-		fmt.Sprintf("%d milliseconds", c.Lease.Milliseconds()))
-	err = row.Scan(&job.ID, &job.DocumentID, &job.Kind, &job.Request, &job.Attempt, &job.LeaseUntil, &job.Deadline, &job.RunID, &job.ToolCallID, &job.CreatedAt, &job.QueuedAt)
+		fmt.Sprintf("%d milliseconds", c.Lease.Milliseconds()), c.MainOnly)
+	err = row.Scan(&job.ID, &job.DocumentID, &job.Kind, &job.Request, &job.Attempt, &job.LeaseUntil, &job.Deadline, &job.RunID, &job.ToolCallID, &job.CreatedAt, &job.QueuedAt, &job.Shot)
 	if errors.Is(err, ErrNoRows) {
 		return ClaimedSceneJob{}, false, nil
 	}

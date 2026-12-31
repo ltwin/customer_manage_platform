@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { withTrackingSet } from './shoot40-studio.mjs'
 import { general } from './shoot38-set.mjs'
 const phase = process.env.QA_PHASE
-assert.equal(process.env.EXPO_DEMO, 'v41')
+assert.ok(['v41', 'v42'].includes(process.env.EXPO_DEMO))
 await withTrackingSet('edit-' + phase, async (h) => {
   const { page, ph, click, doc, old, settle, shot, read, until, keys } = h
   const menu = page.locator('[data-scene-commands] [role=menu]').first()
@@ -111,7 +111,10 @@ await withTrackingSet('edit-' + phase, async (h) => {
         scaled.scale,
         box.transform.scale.map((n) => n * 2),
       )
-      assert.ok(scaled.pending)
+      if(process.env.EXPO_DEMO==='v42'){
+        assert.equal(scaled.pending,undefined)
+        assert.equal(scaled.dirty,false)
+      }else assert.ok(scaled.pending)
       assert.equal(await change('x'), undefined)
       assert.equal((await current()).dirty, false)
       assert.ok(await change(mod + '+z'))
@@ -486,27 +489,40 @@ await withTrackingSet('edit-' + phase, async (h) => {
       await settle()
       assert.equal(await page.evaluate(() => globalThis.probe38.s.memory.shelf), 'modifiers')
       await right(h.camera)
-      await item('复制当前分镜').click()
-      await saved(old.revision)
-      const d = await read(doc),
-        m = d.scene.timeline.markers
-      assert.equal(m.length, 4)
-      assert.notEqual(m[3].camera_object_id, m[0].camera_object_id)
-      assert.equal(m[3].variant_of, m[0].id)
-      await point()
-      await keys('Shift+a')
-      await item('分镜').click()
-      const eye = await page.evaluate(() => globalThis.probe38.c.position.toArray())
-      await item('从当前视角新建分镜').click()
-      await saved(d.revision)
-      const result = await read(doc),
-        ms = result.scene.timeline.markers
-      assert.equal(ms.length, 5)
-      assert.deepEqual(
-        result.scene.objects.find((o) => o.id === ms[4].camera_object_id).transform.position,
-        eye,
-      )
-      assert.deepEqual(ms.slice(0, 3), old.scene.timeline.markers)
+      if (process.env.EXPO_DEMO==='v42') {
+        const count=async()=>page.evaluate(async id=>(await(await import('/src/creative-scene/shots/api.ts')).listShots(id)).items,doc)
+        await item('使用此机位拍摄分镜').click()
+        await until(async()=>(await count()).length===1)
+        assert.equal((await count())[0].camera_object_id,h.camera)
+        assert.deepEqual(await read(doc),old)
+        await point()
+        await keys('Shift+a')
+        await item('拍摄分镜').click()
+        await until(async()=>(await count()).length===2)
+        assert.deepEqual(await read(doc),old)
+      } else {
+        await item('复制当前分镜').click()
+        await saved(old.revision)
+        const d = await read(doc),
+          m = d.scene.timeline.markers
+        assert.equal(m.length, 4)
+        assert.notEqual(m[3].camera_object_id, m[0].camera_object_id)
+        assert.equal(m[3].variant_of, m[0].id)
+        await point()
+        await keys('Shift+a')
+        await item('分镜').click()
+        const eye = await page.evaluate(() => globalThis.probe38.c.position.toArray())
+        await item('从当前视角新建分镜').click()
+        await saved(d.revision)
+        const result = await read(doc),
+          ms = result.scene.timeline.markers
+        assert.equal(ms.length, 5)
+        assert.deepEqual(
+          result.scene.objects.find((o) => o.id === ms[4].camera_object_id).transform.position,
+          eye,
+        )
+        assert.deepEqual(ms.slice(0, 3), old.scene.timeline.markers)
+      }
       await general(h)
       await page
         .locator('.cc-scene-editor')

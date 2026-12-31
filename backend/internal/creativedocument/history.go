@@ -68,6 +68,9 @@ func ListRevisions(ctx context.Context, scope store.AccountScope, documentID str
 		return RevisionPage{}, creativeops.Explain(creativeops.ErrValidation, "limit 必须在 1 到 %d 之间", maxRevisionLimit)
 	}
 	bound := cursorQuery(scope.AccountID(), documentID, q.RunID, fmt.Sprint(q.SinceRevision))
+	if target, ok := targetFor(ctx, documentID); ok {
+		bound = cursorQuery(bound, target.ShotID)
+	}
 	below := int64(0)
 	if q.Cursor != "" {
 		data, err := base64.RawURLEncoding.DecodeString(q.Cursor)
@@ -86,7 +89,7 @@ func ListRevisions(ctx context.Context, scope store.AccountScope, documentID str
 			return err
 		}
 		cond := "document_id=$2 AND revision>$3 AND ($4::bigint=0 OR revision<$4) AND ($5::text='' OR run_id=$5)"
-		rows, err := tx.QueryPage(ctx, "creative_document_revisions", "revision,actor_kind,run_id,restored_from,changed_units,annotated_units,removed_units,title,created_at", cond,
+		rows, err := historyPage(ctx, tx, "revision,actor_kind,run_id,restored_from,changed_units,annotated_units,removed_units,title,created_at", cond,
 			[]store.OrderBy{{Column: "revision", Desc: true}}, q.Limit+1, 0, documentID, q.SinceRevision, below, q.RunID)
 		if err != nil {
 			return err
@@ -162,7 +165,8 @@ func ReadRevision(ctx context.Context, scope store.AccountScope, documentID stri
 		var v revisionView
 		var restored *int64
 		var unitsRaw []byte
-		err = tx.QueryRow(ctx, "creative_document_revisions", "title,actor_kind,run_id,restored_from,changed_units,annotated_units,removed_units,unit_revs,created_at", "document_id=$2 AND revision=$3", documentID, revision).
+		j := journalFor(ctx, documentID, "document_id=$2 AND revision=$3", revision)
+		err = tx.QueryRow(ctx, j.history, "title,actor_kind,run_id,restored_from,changed_units,annotated_units,removed_units,unit_revs,created_at", j.cond, j.args...).
 			Scan(&v.Title, &v.ActorKind, &v.RunID, &restored, &v.ChangedUnits, &v.AnnotatedUnits, &v.RemovedUnits, &unitsRaw, &v.CreatedAt)
 		if errors.Is(err, store.ErrNoRows) {
 			return ErrRevisionNotFound

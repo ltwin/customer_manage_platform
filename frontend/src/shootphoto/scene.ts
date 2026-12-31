@@ -51,6 +51,7 @@ export type Draft = EditState & {
 export type Base = Awaited<ReturnType<typeof enter>>
 export const actorType = (o: SceneObject) => o.model?.builtin === female || o.model?.builtin === male
 export const atShot = (doc: SceneDocument, id?: string, frame = 0) => {
+  if(id?.startsWith('view:')) return undefined
   const ms = doc.scene.timeline.markers
   return (
     ms.find((m) => m.id === id) ??
@@ -177,7 +178,8 @@ export async function enter(
   // An empty set uses world space for its temporary viewfinder. Its origin
   // is only a coordinate reference, never a rendered or saved performer.
   if (!source && (addBody || standalone)) objects.push(blank)
-  const first = state.objects.find((o) => o.camera && (m ? o.id === m.camera_object_id : true))
+  const specified = marker?.startsWith('view:') ? marker.slice(5) : m?.camera_object_id
+  const first = state.objects.find((o) => o.camera && (!specified || o.id === specified))
   const site = first && relativeLens(state.objects, first, source)
   if (first && !site) throw Error('无法换算当前机位，检查相机和人物的父级缩放。')
   const use =
@@ -201,9 +203,9 @@ export async function enter(
   if (standalone) objects.push(...studioLights(rig, lamps))
   const shot: Marker = {
     ...m,
-    id: m?.id ?? newMarkerID(),
+    id: m?.id ?? doc.shot_id ?? newMarkerID(),
     camera_object_id: use.id,
-    name: m?.name ?? '新分镜',
+    name: m?.name ?? (marker?.startsWith('view:') ? doc.title : '新分镜'),
     frame: at,
   }
   const local = {

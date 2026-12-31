@@ -32,14 +32,14 @@ export type ExecutorDeps = BakeDeps & {
   ticker: Ticker
   /** Releases a ready staged upload that will never be committed. */
   discard(upload: Upload): Promise<void>
-  render(documentID: string, request: RenderRequest): Promise<Shot>
+  render(documentID: string, request: RenderRequest, source?:SceneJob['shot']): Promise<Shot>
   /** The model an instance shows in the scene's confirmed snapshot, or null. */
-  replaced(documentID: string, objectID: string): Promise<SceneModel | null>
+  replaced(documentID: string, objectID: string, source?:SceneJob['shot']): Promise<SceneModel | null>
   /** Draws an export's images from the scene's confirmed snapshot. */
-  exportImages(documentID: string, plan: ExportPlan): Promise<RenderedShots>
+  exportImages(documentID: string, plan: ExportPlan, source?:SceneJob['shot']): Promise<RenderedShots>
   uploadExport(file: File, declared: Generated, target: NonNullable<UploadTarget['scene_export']>, signal: AbortSignal): Promise<Upload>
   /** Pure-CPU 4-stage humanoid pose solver (api: 助手角色摆姿工具). */
-  solvePose?(documentID: string, request: SolvePoseRequest): Promise<SolvePosePayload>
+  solvePose?(documentID: string, request: SolvePoseRequest, source?:SceneJob['shot']): Promise<SolvePosePayload>
   /** The device was lost while drawing (render/gpu.ts): the page stops claiming until it has one again. */
   deviceLost(): void
 }
@@ -113,7 +113,7 @@ export class SceneExecutor {
     // The replaced revision's face assignment is carried to the new GLB
     // (data: 模型内容「重新生成时」); read while the bake runs.
     const objectID = replacedObject(job.request)
-    const replacing = objectID ? this.deps.replaced(job.document_id, objectID) : Promise.resolve(null)
+    const replacing = objectID ? this.deps.replaced(job.document_id, objectID, job.shot) : Promise.resolve(null)
     replacing.catch(() => {}) // still awaited below unless the bake fails
     const out = await bake(this.deps, input, hold.signal, { live: () => !hold.lost() })
     if (!out.ok) {
@@ -138,7 +138,7 @@ export class SceneExecutor {
 
   private async renderView(job: SceneJob, hold: Hold): Promise<JobOutcome> {
     const started = performance.now()
-    const rendering = this.deps.render(job.document_id, job.request as RenderRequest)
+    const rendering = this.deps.render(job.document_id, job.request as RenderRequest, job.shot)
     rendering.catch(() => {}) // still awaited below unless the timer wins
     const timer = new AbortController()
     const stopTimer = () => timer.abort()
@@ -194,7 +194,7 @@ export class SceneExecutor {
     const timer = new AbortController()
     const stopTimer = () => timer.abort()
     hold.signal.addEventListener('abort', stopTimer, { once: true })
-    const rendering = this.deps.exportImages(job.document_id, plan)
+    const rendering = this.deps.exportImages(job.document_id, plan, job.shot)
     rendering.catch(() => {})
     let rendered: RenderedShots | 'timeout' | 'stopped'
     try {
@@ -251,7 +251,7 @@ export class SceneExecutor {
     const timer = new AbortController()
     const stopTimer = () => timer.abort()
     hold.signal.addEventListener('abort', stopTimer, { once: true })
-    const solving = this.deps.solvePose(job.document_id, req)
+    const solving = this.deps.solvePose(job.document_id, req, job.shot)
     solving.catch(() => {})
     let payload: SolvePosePayload | 'timeout' | 'stopped'
     try {

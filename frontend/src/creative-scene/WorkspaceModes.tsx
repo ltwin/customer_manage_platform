@@ -35,7 +35,7 @@ export function WorkspaceModes({ photo, change, blocked }: Props) {
                     : '请先完成保存，记录待提交的关键帧并恢复静音通道'
                   : i
                     ? '进入影棚，摆姿、取景、布光'
-                    : '进入建模与时间线，场地由各分镜共享'
+                    : '进入建模与时间线'
             }
             onClick={active ? undefined : change}
           >

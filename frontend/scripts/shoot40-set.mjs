@@ -6,9 +6,9 @@ import { female, loadBody } from '../src/shootpose/body.ts'
 import { camera, relativeLens } from '../src/shootpose/frame.ts'
 
 // Author only the demo. Existing and newly created documents stay free.
-export async function trackingSet() {
-  const layout = await convention()
-  const rig = await loadBody(female)
+export async function trackingSet(overrides, fixtureRig) {
+  const layout = await convention(overrides,fixtureRig)
+  const rig = fixtureRig ?? await loadBody(female)
   const actor = layout.objects.find((o) => o.model?.builtin === female)
   const [main, rim] = layout.objects.filter((o) => o.light)
   const head = { object_id: actor.id, bone: 'head' }

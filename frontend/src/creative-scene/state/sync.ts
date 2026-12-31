@@ -222,7 +222,11 @@ export class SceneSession {
     return this.state.conflicts.reduce((n, g) => n + g.intents.length, 0)
   }
 
-  start(): Promise<void> {
+  start(initial?: SceneDocument): Promise<void> {
+    if (initial) {
+      this.rebase(initial)
+      return Promise.resolve()
+    }
     return this.read()
   }
 
@@ -417,7 +421,7 @@ export class SceneSession {
     this.lastRead = this.clock.now()
     try {
       const doc = await this.transport.read(this.documentID)
-      this.rebase(doc)
+      if (!this.disposed) this.rebase(doc)
     } catch (e) {
       const f = e as FailureLike
       if (f.status === 404) this.markMissing()
@@ -496,7 +500,7 @@ export class SceneSession {
     const rest = resolveAfter(queue.filter((i) => i.id !== id), id, receipt.revision).map((i) => resolveModelIDs(i, id, models))
     this.settleBaselines(id, receipt.revision, models)
     const r = revision(receipt.revision)
-    if (r === revision(base.revision) + 1) {
+    if ((receipt.before_revision ? receipt.before_revision === base.revision : r === revision(base.revision) + 1)) {
       // Our revision follows the base directly: it becomes the base now, so
       // the next edit expects the right revisions. A receipt too large to
       // list its units, or an undo the server may settle differently, is

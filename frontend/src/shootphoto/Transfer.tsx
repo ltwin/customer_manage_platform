@@ -1,3 +1,7 @@
+import { listShots, shotOperation } from '../creative-scene/shots/api.ts'
+import { poseTransfer } from '../creative-scene/shots/poseTransfer.ts'
+import { sceneKey, fromDocument, type Shot } from '../creative-scene/shots/address.ts'
+import { shotStudio } from '../shootbinding/version.ts'
 import { sharedStudio } from '../shootbinding/version.ts'
 import { groupedSite } from './sites.ts'
 import { useEffect, useMemo, useState, useRef } from 'react'
@@ -33,6 +37,8 @@ export function Transfer({ quick, b, edit, name, state, close }: TransferProps) 
   const [picked, pick] = useState(nodes[0]?.id ?? '')
   const node = nodes.find((n) => n.id === picked)
   const docID = existing ? node?.data.document_id : undefined
+  const [album, changeAlbum] = useState<Shot[]>([])
+  const [origin, setOrigin] = useState('')
   const [target, load] = useState<SceneDocument>()
   const [who, cast] = useState(''),
     [withGear, carry] = useState(true),
@@ -46,13 +52,31 @@ export function Transfer({ quick, b, edit, name, state, close }: TransferProps) 
   const [zoom, adjust] = useState(1)
   const pending = useRef<ReturnType<typeof createScene> | undefined>(undefined)
   const submitting = useRef(false)
-  const doc = target?.id === docID ? target : undefined
-  const source =
-    doc?.scene.timeline.markers.find((m) => m.id === marker) ?? doc?.scene.timeline.markers.at(-1)
+  const pendingShot = useRef<ReturnType<typeof shotOperation> | undefined>(undefined)
+  const doc = target?.id === docID && (target?.shot_id ?? '') === origin ? target : undefined
+  const source = useMemo(
+    () =>
+      doc?.shot_id && doc.shot_frame
+        ? { id: 'view:' + doc.shot_frame.camera_object_id, frame: doc.shot_frame.frame }
+        : (doc?.scene.timeline.markers.find((m) => m.id === marker) ?? doc?.scene.timeline.markers.at(-1)),
+    [doc, marker],
+  )
+  useEffect(() => {
+    setOrigin('')
+    changeAlbum([])
+  }, [docID])
   useEffect(() => {
     let live = true
     if (docID)
-      void readScene(docID).then(
+      void (async () => {
+        if (!shotStudio) return readScene(docID)
+        const data = await listShots(docID)
+        const items = data.items.filter((s) => !s.archived && !s.missing)
+        if (live) changeAlbum(items)
+        const current = items.find((s) => s.id === origin)
+        if (origin && !current) throw Error('所选分镜已移除')
+        return readScene(sceneKey(docID, current))
+      })().then(
         (d) => {
           if (live) load(d)
         },
@@ -63,7 +87,7 @@ export function Transfer({ quick, b, edit, name, state, close }: TransferProps) 
     return () => {
       live = false
     }
-  }, [docID])
+  }, [docID, origin])
   const raw = doc && evaluateChannelsAt(doc.scene, source?.frame ?? 0)
   const visible = shownIn(raw?.objects ?? [])
   const people =
@@ -95,7 +119,7 @@ export function Transfer({ quick, b, edit, name, state, close }: TransferProps) 
     dest &&
     doc === dest.doc &&
     actor === (dest.added ? 'new' : dest.actor.id) &&
-    (!source || source.id === dest.shot.id)
+    (!source || source.id === dest.shot.id || doc?.shot_id === dest.shot.id)
       ? dest
       : undefined
   const preview = useMemo(() => {
@@ -141,11 +165,44 @@ export function Transfer({ quick, b, edit, name, state, close }: TransferProps) 
         pending.current ??= createScene(host.canvas.id, title, {
           objects: scene.objects.map((o, order) => ({ ...o, order })),
           cameraID: b.shot.camera_object_id,
+          ...(shotStudio ? { markers: [] } : {}),
           environment: scene.environment,
           render: scene.render,
         })
         n = await pending.current()
-        markerID = (await readScene(n.data.document_id!)).scene.timeline.markers[0].id
+        const fresh = await readScene(n.data.document_id!)
+        if (shotStudio) {
+          const cam = fresh.scene.objects.find((o) => !!o.camera)
+          if (!cam) throw Error('未找到取景机位')
+          pendingShot.current ??= shotOperation(fresh.id, {
+            action: 'capture',
+            catalog_revision: (await listShots(fresh.id)).revision,
+            source: fromDocument(fresh),
+            camera_object_id: cam.id,
+            title,
+            frame: 0,
+          })
+          markerID = (await pendingShot.current()).shot_id!
+        } else markerID = fresh.scene.timeline.markers[0].id
+      } else if (shotStudio) {
+        if (!active || !n) throw Error('请重新选择目标场景')
+        const d = active.doc,
+          frame = active.shot.frame
+        const take = poseTransfer(
+          d.scene,
+          active.recorded,
+          preview.state,
+          active.shot.camera_object_id,
+          frame,
+        )
+        pendingShot.current ??= shotOperation(d.id, {
+          action: 'capture',
+          catalog_revision: (await listShots(d.id)).revision,
+          source: fromDocument(d),
+          title,
+          ...take,
+        })
+        markerID = (await pendingShot.current()).shot_id!
       } else {
         if (!active || !n) throw Error('请重新选择目标场景')
         const result = capture(active, preview.state, title)
@@ -162,6 +219,8 @@ export function Transfer({ quick, b, edit, name, state, close }: TransferProps) 
       quick.finish()
       host.open(n, markerID)
     } catch (e) {
+      if ((e as { status?: number }).status && (e as { status: number }).status < 500)
+        pendingShot.current = undefined
       fail((e as Error).message)
     } finally {
       wait(false)
@@ -169,6 +228,7 @@ export function Transfer({ quick, b, edit, name, state, close }: TransferProps) 
     }
   }
   const clear = () => {
+    pendingShot.current = undefined
     fail('')
     cast('')
     open(undefined)
@@ -186,7 +246,7 @@ export function Transfer({ quick, b, edit, name, state, close }: TransferProps) 
         )}
         <div className="ph-post">
           <h2>应用到场景</h2>
-          <fieldset disabled={busy || !!pending.current}>
+          <fieldset disabled={busy || !!pending.current || !!pendingShot.current}>
             <div className="ph-line ph-switch">
               <button
                 aria-pressed={!existing}
@@ -260,7 +320,27 @@ export function Transfer({ quick, b, edit, name, state, close }: TransferProps) 
                 </label>
                 {doc && (
                   <>
-                    {source && (
+                    {shotStudio && album.length > 0 && (
+                      <label>
+                        来源现场
+                        <select
+                          value={origin}
+                          onChange={(e) => {
+                            clear()
+                            cut('')
+                            setOrigin(e.target.value)
+                          }}
+                        >
+                          <option value="">主世界</option>
+                          {album.map((s) => (
+                            <option value={s.id} key={s.id}>
+                              {s.title}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    {source && !doc.shot_id && (
                       <label>
                         沿用场地与站位
                         <select
@@ -317,7 +397,7 @@ export function Transfer({ quick, b, edit, name, state, close }: TransferProps) 
                       </button>
                       <button
                         aria-pressed={!relative}
-                        disabled={!source}
+                        disabled={shotStudio ? !raw?.objects.some((o) => o.camera) : !source}
                         onClick={() => {
                           reframe(false)
                           adjust(1)
@@ -337,7 +417,13 @@ export function Transfer({ quick, b, edit, name, state, close }: TransferProps) 
                         onChange={adjust}
                       />
                     )}
-                    <p>保留原场景灯光。新增独立摄影机和第 {doc.scene.timeline.markers.length + 1} 镜。</p>
+                    <p>
+                      {shotStudio
+                        ? '另拍一镜，保留来源现场的位置与灯光。'
+                        : '保留原场景灯光。新增独立摄影机和第 ' +
+                          (doc.scene.timeline.markers.length + 1) +
+                          ' 镜。'}
+                    </p>
                   </>
                 )}
               </>
@@ -357,7 +443,13 @@ export function Transfer({ quick, b, edit, name, state, close }: TransferProps) 
               disabled={!preview?.state || !title.trim() || busy}
               onClick={() => void add()}
             >
-              {busy ? '正在写入…' : pending.current ? '重试保存' : existing ? '添加分镜' : '创建场景与分镜'}
+              {busy
+                ? '正在写入…'
+                : pending.current || pendingShot.current
+                  ? '重试保存'
+                  : existing
+                    ? '添加分镜'
+                    : '创建场景与分镜'}
             </button>
           </div>
         </div>

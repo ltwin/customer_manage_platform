@@ -180,6 +180,8 @@ function useFeed(
       target && !moving
         ? JSON.stringify([
             doc.id,
+            doc.shot_id,
+            doc.generation,
             doc.revision,
             doc.models,
             doc.scene,

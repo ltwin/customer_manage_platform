@@ -93,7 +93,7 @@ const withMarkers = (markers: Marker[]): SceneOperation => ({
 });
 
 /** The base fields of next that differ from o's, as an update writes them. */
-function baseFields(o: SceneObject, next: SceneObject): Partial<ObjectUpdate> {
+export function baseFields(o: SceneObject, next: SceneObject): Partial<ObjectUpdate> {
   const out: Partial<ObjectUpdate> = {};
   if (JSON.stringify(next.transform) !== JSON.stringify(o.transform))
     out.transform = next.transform;
