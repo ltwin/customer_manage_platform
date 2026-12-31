@@ -262,6 +262,10 @@ function Workspace(host: Host) {
   }
   const exit = () => (host.quick || host.work ? host.close() : guard(host.close))
   const loaded = useRef('')
+  // Adding a second performer keeps the established primary subject.
+  const primaryActor = (host.commands && choice!=='new' && !available.some(o=>o.id===choice)
+        ? available.find(o=>o.id===base?.actor.id)?.id ?? (base ? available[0]?.id : undefined)
+        : choice)
   const requested = [doc.id, doc.revision, at?.id, at?.frame ?? frame, choice, reload, host.work?.epoch].join(
     '/',
   )
@@ -272,7 +276,7 @@ function Workspace(host: Host) {
       doc,
       frame,
       at?.id,
-      choice,
+      primaryActor,
       choice === 'new' ? 'body_female@1' : undefined,
       !!host.quick,
       active,
@@ -291,10 +295,11 @@ function Workspace(host: Host) {
     return () => {
       live = false
     }
-  }, [requested, doc, frame, at?.id, choice, choose, dirty, busy, host.quick, active, integrated, conflict])
+  }, [requested, doc, frame, at?.id, choice, primaryActor, choose, dirty, busy, host.quick, active, integrated, conflict])
   const old = base?.doc.revision !== doc.revision || (!!at && at.id !== base?.shot.id)
   return (
     <Shell dock={host.work?.open} exit={leaving ? () => leave(undefined) : exit}>
+      {host.commandPanels}
       {conflict && (
         <div className="ph-guard">
           <div>
@@ -680,7 +685,7 @@ function Desk({
     mark(next.now !== initial)
     fail('')
   }
-  const go = async (alt: boolean, replace = false, after?: () => void) => {
+  const go = async (alt: boolean, replace = false, after?: () => void, fromView = false) => {
     if (blocked || !working.state || !host.capture) return
     wait(true)
     fail('')
@@ -693,6 +698,7 @@ function Desk({
             working.state,
             title.trim() || (alt ? shot.name.slice(0, 42) + ' · 备选' : '分镜 ' + String(n).padStart(2, '0')),
             alt,
+            fromView ? host.commands?.view.current?.viewPose() : undefined,
           )
       await host.capture(
         doc.revision,
@@ -733,6 +739,7 @@ function Desk({
   })
   useEffect(() => {
     function keys(e: KeyboardEvent) {
+      if (host.commands && (e.target as Element)?.closest?.('[data-scene-commands]')) return
       const picking = memory.viewport?.stage?.targetPick
       if (e.key === 'Escape' && picking?.getState()) {
         e.preventDefault()
@@ -829,7 +836,7 @@ function Desk({
       }
     : undefined
   return (
-    <ServiceContext.Provider value={shared ? { library: host.library, write, copyEquipment } : null}>
+    <ServiceContext.Provider value={shared ? { commands: host.commands && { ...host.commands, busy: blocked || host.commands.busy }, shelf: chooseShelf, savePose:()=>store(true), shot: (copy)=>go(copy,false,undefined,!copy), library: host.library, write, copyEquipment } : null}>
       <AuditionContext.Provider value={assets}>
         <StudioContext.Provider value={station}>
           {shared && <div className="ph-portals" data-scene-dialog-host="" />}

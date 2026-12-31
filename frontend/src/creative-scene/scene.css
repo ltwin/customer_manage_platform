@@ -1,4 +1,4 @@
-.cc-scene-editor {
+.cc-scene-editor, [data-scene-commands] {
   color-scheme: dark;
   --bg: #0b0b0c;
   --dot: rgba(255, 255, 255, 0.075);
@@ -49,6 +49,8 @@
   --notice-info: #ebd074;
   --notice-warning: #ffd15c;
   --notice-error: #ff8e84;
+}
+.cc-scene-editor {
   position: absolute;
   inset: 0;
   right: var(--scene-agent-width, 0px);

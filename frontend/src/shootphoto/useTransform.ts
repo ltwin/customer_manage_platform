@@ -1,7 +1,10 @@
 import { useEffectEvent, useEffect, useRef, useState } from 'react'
 import { contactPoint, tipOf, around, handSockets } from '../creative-scene/rig/contactTransform.ts'
 import { atFrame } from '../creative-scene/rig/relations.ts'
-import { transformToView } from '../creative-scene/space.ts'
+import type { SceneObject } from '../creative-scene/api.ts'
+import { worldOf } from '../creative-scene/state/world.ts'
+import { evaluateObject } from '../creative-scene/timeline/evaluate.ts'
+import { transformToDoc, transformToView } from '../creative-scene/space.ts'
 import { Matrix4, Quaternion, Vector2, Vector3, type Camera } from 'three'
 import type { Tool } from '../creative-scene/state/sceneStore.ts'
 import { isMac, lookup } from '../creative-scene/input/keymap.ts'
@@ -20,7 +23,7 @@ import {
 } from '../creative-scene/transform/modal.ts'
 import { boxSelect, click, pickableIn, selectAll } from '../creative-scene/input/selection.ts'
 import type { Station } from './session.ts'
-import { poseViewport } from '../shootbinding/version.ts'
+import { poseViewport, commandStudio } from '../shootbinding/version.ts'
 import { allowViewport } from './observe.ts'
 import { jointIssue, jointTarget, jointLabel, transformJoint } from './jointTransform.ts'
 import { transformDraft, transformTargets, transformView } from './transforms.ts'
@@ -37,6 +40,11 @@ type Gesture = {
   joint?: ReturnType<typeof jointTarget>
   action?: ModalState
   draft?: Draft
+  copy?: {
+    originals: SceneObject[]
+    commit: (objects:SceneObject[])=>void
+    result?: SceneObject[]
+  }
   warning?: string
   hideOnRelease?: boolean
   moved?: boolean
@@ -67,6 +75,10 @@ export function useTransform(s: Station, c: Camera, w: number, h: number, blocke
     run.base.preview()
     if (run.mode === 'box' && apply && !run.moved && run.hideOnRelease)
       s.chooseSelection({ selected: [], active: null })
+    if (run.copy) {
+      if (apply && run.copy.result) run.copy.commit(run.copy.result)
+      return
+    }
     if (apply && run.draft) {
       run.base.confirm(run.draft, Symbol('物件变换'))
       if (run.warning) run.base.message(run.warning)
@@ -97,7 +109,16 @@ export function useTransform(s: Station, c: Camera, w: number, h: number, blocke
       : r.values.map((n) => +n.toFixed(3)).join('  ')
     try {
       run.warning = undefined
-      if (unchanged(m.targets, r.results)) run.draft = undefined
+      if (run.copy) {
+        const moves=new Map(r.results.map(t=>[t.id,transformToDoc(t)]))
+        run.copy.result=run.copy.originals.map(o=>{
+          const transform=moves.get(o.id)
+          return transform ? {...o,transform} : o
+        })
+        const placed={...run.base.edit.placed}
+        for(const o of run.copy.result) placed[o.id]=evaluateObject(o,run.base.b.shot.frame)
+        run.draft={...run.base.edit,placed}
+      } else if (unchanged(m.targets, r.results)) run.draft = undefined
       else if (run.joint) {
         const next = transformJoint(run.base, run.joint, r)
         run.draft = next.take !== run.base.view.take ? run.base.poseDraft(next.take) : undefined
@@ -113,6 +134,7 @@ export function useTransform(s: Station, c: Camera, w: number, h: number, blocke
       )
     } catch (err) {
       run.draft = undefined
+      if (run.copy) run.copy.result=undefined
       run.base.preview()
       hint((err as Error).message)
     }
@@ -135,6 +157,19 @@ export function useTransform(s: Station, c: Camera, w: number, h: number, blocke
     if (axis !== undefined) action = cycleConstraint(action, axis, false)
     current.current = { action, joint, base: s, start: at.clone(), at, mode, drag }
     update({ ctrlKey: false, metaKey: false, shiftKey: false })
+    return true
+  }
+  // Preview the duplicate in the current shot without persisting it as an
+  // alternative shot or changing the source. One add command on confirmation.
+  function duplicate(originals:SceneObject[], roots:string[], at:Vector2, commit:(objects:SceneObject[])=>void){
+    if(blocked || current.current) return false
+    const objects=[...s.scene.objects,...originals.map(o=>evaluateObject(o,s.b.shot.frame))]
+    const targets=transformTargets({...s,scene:{...s.scene,objects},world:worldOf(objects)},roots)
+    if(!targets.length)return false
+    pointer.current.copy(at)
+    current.current={base:s,start:at.clone(),at,mode:'grab',action:startModal('grab',targets,at,view),
+      copy:{originals,commit}}
+    update({ctrlKey:false,metaKey:false,shiftKey:false})
     return true
   }
   function aim(at: Vector2, drag: number, roll: boolean) {
@@ -252,7 +287,9 @@ export function useTransform(s: Station, c: Camera, w: number, h: number, blocke
   function key(e: KeyboardEvent) {
     if (!poseViewport || blocked || !allowViewport(e)) return false
     const run = current.current
-    const action = lookup(e, run ? 'modal' : 'idle', isMac())?.action
+    const posing = commandStudio && s.view.editJoints
+    const action = lookup(e, run ? 'modal' : posing ? 'pose' : 'idle', isMac())?.action
+    if (!run && posing && action !== 'grab' && action !== 'rotate' && action !== 'scale') return false
     if (run) {
       if (action === 'confirm') finish(true)
       else if (action === 'cancel' || ((e.metaKey || e.ctrlKey) && e.code === 'KeyZ')) finish(false)
@@ -308,6 +345,7 @@ export function useTransform(s: Station, c: Camera, w: number, h: number, blocke
     aim,
     noMenu,
     changeTool,
+    duplicate,
     press,
     begin,
     travel,

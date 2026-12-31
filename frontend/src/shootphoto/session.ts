@@ -2,7 +2,7 @@ import type { Kit } from '../creative-scene/fixtures/catalog.ts'
 import type { ContactSheet } from './ContactSheet.ts'
 import { createContext, useContext } from 'react'
 import { atFrame } from '../creative-scene/rig/relations.ts'
-import { poseViewport, sharedStudio } from '../shootbinding/version.ts'
+import { poseViewport, sharedStudio, commandStudio } from '../shootbinding/version.ts'
 import { Vector3, type Matrix4 } from 'three'
 import type { EvaluatedScene, SceneObject } from '../creative-scene/api.ts'
 import { lockedIn } from '../creative-scene/objects/shadowBudget.ts'
@@ -15,6 +15,10 @@ import type { PhotographyProps } from '../creative-scene/SceneEditor.tsx'
 import type { SceneOperation } from '../creative-scene/api.ts'
 export type SetChange = { ops: SceneOperation[]; label: string; id?: string; tab?: Section; asset?: string }
 export type Services = {
+  commands?: PhotographyProps['commands']
+  shelf: (tab: 'sets' | 'items' | 'materials' | 'modifiers') => void
+  savePose: () => void
+  shot: (copy: boolean) => void
   copyEquipment?: (o: SceneObject) => void
   library?: PhotographyProps['library']
   write: (change: SetChange) => void
@@ -110,6 +114,7 @@ export function canMove(s: Station, o: SceneObject) {
   if (link && link.mode !== 'free' && (!poseViewport || (link.actor_id && locked(link.actor_id))))
     return false
   if (o.id === s.b.actor.id || o.id === s.b.shot.camera_object_id) return true
+  if (commandStudio && (o.camera || o.kind==='volume')) return true
   if (poseViewport && o.parent_id) return true
   if (sharedStudio && o.light && o.parent_id) {
     // The local orientation of a light can be recovered unambiguously under

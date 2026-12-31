@@ -14,6 +14,8 @@ import {
 import { evaluateChannelsAt, withUnkeyedScene, type PathValues } from '../timeline/evaluate.ts'
 import { sceneChannelUnit } from '../timeline/channels.ts'
 import { sameValue, objectOfUnit } from './apply.ts'
+import type { CoupledDraftEvent } from './undo.ts'
+import type { Intent } from './intents.ts'
 
 type Binding = NonNullable<SceneObject['bone_links']>[number]
 export type FramePatch = {
@@ -35,6 +37,52 @@ export const affects = (p: FramePatch | undefined, id: string) =>
       Object.values(p.links).some((link) => link.value.actor_id === id || link.before?.actor_id === id)) ||
     p?.extra.some((o) => o.id === id || o.bone_links?.some((k) => k.actor_id === id))
   )
+
+// Object-local adjustments can go away with their owner. Relationships on
+// *surviving* objects must not be silently discarded by deleting their target.
+export function removalDependency(p: FramePatch, gone: ReadonlySet<string>) {
+  const missing = (id: unknown) => typeof id === 'string' && gone.has(id)
+  for (const [id, link] of Object.entries(p.links))
+    if (!gone.has(id) && (missing(link.value.actor_id) || missing(link.before?.actor_id))) return '持握绑定'
+  for (const [id, paths] of Object.entries(p.values)) {
+    if (gone.has(id)) continue
+    const t = paths.tracking as Tracking | undefined
+    if (
+      missing(t?.target?.object_id) ||
+      missing(t?.focus?.object_id) ||
+      missing(paths['camera.focus_object_id'])
+    )
+      return '跟踪或对焦'
+  }
+  for (const o of p.extra) {
+    if (o.bone_links?.some((k) => missing(k.actor_id))) return '持握绑定'
+    if (trackRefs(o).some((k) => missing(k.object_id)) || missing(o.camera?.focus_object_id))
+      return '跟踪或对焦'
+    if (missing(o.parent_id)) return '父子关系'
+  }
+}
+
+function objectEdits(p: FramePatch, ids: ReadonlySet<string>, take: boolean): FramePatch | undefined {
+  const select = <T>(fields: Record<string, T>) =>
+    Object.fromEntries(Object.entries(fields).filter(([id]) => ids.has(id) === take))
+  const values = select(p.values)
+  const links = select(p.links)
+  const extra = take ? [] : p.extra
+  if (!Object.keys(values).length && !Object.keys(links).length && !extra.length) return
+  return { frame: p.frame, values, before: select(p.before), links, extra }
+}
+
+// Photography reads the confirmed document, unlike the optimistic viewport.
+// While undo is restoring a deleted object, its hand edits must wait for it.
+export function confirmedFrame(p: FramePatch | undefined, queue: readonly Intent[]) {
+  if (!p || !queue.length) return p
+  const restoring = new Set(
+    queue.flatMap((i) =>
+      i.coupledID && i.step?.kind === 'undo' ? (i.projection?.put.map((o) => o.id) ?? []) : [],
+    ),
+  )
+  return restoring.size ? objectEdits(p, restoring, false) : p
+}
 
 // Retain only manual field changes. A later undo overlays those fields on
 // the latest native revision. It never restores a copy of the whole scene.
@@ -60,7 +108,8 @@ export function framePatch(
       if (
         o.id !== virtual?.id ||
         !sameValue(virtual.transform, o.transform) ||
-        !sameValue(virtual.camera, o.camera) || hasTracking(o)
+        !sameValue(virtual.camera, o.camera) ||
+        hasTracking(o)
       )
         extra.push(o)
       continue
@@ -123,7 +172,8 @@ export function reconcileFrame(scene: Scene, p?: FramePatch, keep = false) {
       if (sameValue(now, wanted)) continue
       if (path === 'tracking') {
         const t = wanted as Tracking
-        if ([t.target, t.focus].some(p => p && !known(p.object_id)) && conflict('跟踪目标已移除',true)) continue
+        if ([t.target, t.focus].some((p) => p && !known(p.object_id)) && conflict('跟踪目标已移除', true))
+          continue
       }
       if (!sameValue(was, now) && conflict((o?.name || '环境') + '的同一参数已被修改', now === undefined))
         continue
@@ -144,7 +194,7 @@ export function reconcileFrame(scene: Scene, p?: FramePatch, keep = false) {
   }
   const extra = p.extra.filter((o) => {
     if (objects.has(o.id)) return !conflict('试摆物件已存在', true)
-    if (trackRefs(o).some(p => !known(p.object_id))) return !conflict('跟踪目标已移除', true)
+    if (trackRefs(o).some((p) => !known(p.object_id))) return !conflict('跟踪目标已移除', true)
     if (o.bone_links?.some((k) => k.actor_id && !known(k.actor_id))) return !conflict('持握人物已移除', true)
     return true
   })
@@ -191,7 +241,62 @@ export function workingFrame() {
       epoch: s.epoch + 1,
     })
   }
-  const clear = () => store.setState((s) => ({ active: undefined, past: [], future: [], epoch: s.epoch + 1 }))
+  // The scene deletion owns the undo step. Save only the removed fields, not
+  // a scene snapshot or a second local step. Older gestures stay undoable.
+  const removals = new Map<
+    string,
+    { ids: ReadonlySet<string>; fields: FramePatch; order: number; restored: boolean }
+  >()
+  function detach(id: string, ids: ReadonlySet<string>, order: number) {
+    const { active } = store.getState()
+    const fields = active && objectEdits(active, ids, true)
+    if (!fields) return
+    const affected = new Set([...Object.keys(fields.values), ...Object.keys(fields.links)])
+    removals.set(id, { ids: affected, fields, order, restored: false })
+    settleRemoval(id, 'redo')
+  }
+  function settleRemoval(id: string, event: CoupledDraftEvent) {
+    const removal = removals.get(id)
+    if (!removal || event === 'saved' || event === 'confirm') return
+    const { ids, fields, order } = removal
+    if (event === 'forget' || event === 'rollback' || event === 'redoInvalidated') removals.delete(id)
+    const restore =
+      event === 'undo' || event === 'rollback' || event === 'redoRejected' || event === 'redoInvalidated'
+    if (event === 'forget' && removal.restored) return
+    removal.restored = restore
+    const update = (p?: FramePatch): FramePatch | undefined => {
+      if (p && p.frame !== fields.frame) return p
+      if (!restore) return p && objectEdits(p, ids, false)
+      if (!p) return fields
+      return {
+        ...p,
+        values: { ...fields.values, ...p.values },
+        before: { ...fields.before, ...p.before },
+        links: { ...fields.links, ...p.links },
+      }
+    }
+    // A refused write can arrive after a new gesture. Its undo must retain
+    // the restored fields. An invalidated delete must not resurrect stale IDs.
+    const revise = (steps: Step[]) =>
+      steps
+        .map((item) =>
+          event === 'forget' || item.order > order
+            ? { ...item, before: update(item.before), after: update(item.after) }
+            : item,
+        )
+        .filter((item) => !sameValue(item.before, item.after))
+    const s = store.getState()
+    const rebase = event !== 'undo' && event !== 'redo'
+    store.setState({
+      active: update(s.active),
+      epoch: s.epoch + 1,
+      ...(rebase && { past: revise(s.past), future: revise(s.future) }),
+    })
+  }
+  const clear = () => {
+    removals.clear()
+    store.setState((s) => ({ active: undefined, past: [], future: [], epoch: s.epoch + 1 }))
+  }
   const clearRedo = () => {
     if (store.getState().future.length) store.setState({ future: [] })
   }
@@ -205,7 +310,7 @@ export function workingFrame() {
       .filter((item) => !sameValue(item.before, item.after))
     store.setState({ active: revised.patch, past, future: [], epoch: s.epoch + 1 })
   }
-  return { store, record, step, clear, clearRedo, resolve }
+  return { store, record, step, clear, clearRedo, resolve, detach, settleRemoval }
 }
 
 export function restoreWarning(scene: Scene, p: FramePatch | undefined, units: readonly string[]) {

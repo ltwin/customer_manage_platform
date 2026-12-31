@@ -188,7 +188,7 @@ export type ViewportProps = {
   /** A bone edit confirmed: the stored values of objectID's bones, one scene edit; ikEnd the hand or foot an IK drag moved. */
   onPoseCommit?(objectID: string, pose: BoneValues, label: string, ikEnd?: string): void
   onCancelHeld(held: string): void
-  onContextMenu(x: number, y: number, menu: MenuKind, objectID?: string): void
+  onContextMenu(x: number, y: number, menu: MenuKind, objectID?: string, hits?: string[]): void
   onToolHint?(hint: string): void
   onDragging(dragging: boolean): void
   /** A model or assembly being dragged in from the asset drawer: its ghost follows the pointer. */
@@ -1285,8 +1285,12 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
           return p.onContextMenu(x, y, 'pose')
         }
         if (state.faceEdit) return p.onContextMenu(x, y, 'face')
-        const id = objectAt(x, y)
-        p.onContextMenu(x, y, id ? 'object' : 'add', id ?? undefined)
+        aimAt(x,y,false)
+        const canPick=pickableIn(p.scene.objects)
+        const hits=raycaster.intersectObjects(scene.children,true)
+        const id=firstPickableObject(hits,objectOf,canPick)
+        const overlap=[...new Set(hits.map(hit=>objectOf(hit.object)).filter((v):v is string=>!!v&&canPick(v)))]
+        p.onContextMenu(x, y, id ? 'object' : 'add', id ?? undefined,overlap)
       }
     }
     const onPointerCancel = (e: PointerEvent) => {

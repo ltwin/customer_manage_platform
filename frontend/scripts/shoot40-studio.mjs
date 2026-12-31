@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { studio, write } from './shoot38-studio.mjs'
 import { general } from './shoot38-set.mjs'
-assert.equal(process.env.EXPO_DEMO, 'v40')
+assert.ok(['v40', 'v41'].includes(process.env.EXPO_DEMO))
 
 export async function withTrackingSet(tag, run, { blank = false } = {}) {
   await studio(tag, async (h) => {
     const { page, ready, project, read, click, enter, ph, settle, shot } = h
-    const { url, id } = await project('V40 · ' + tag)
+    const { url, id } = await project(process.env.EXPO_DEMO.toUpperCase() + ' · ' + tag)
     console.log('isolated canvas', id)
     const doc = await page.evaluate(
       async ({ id, blank }) => {

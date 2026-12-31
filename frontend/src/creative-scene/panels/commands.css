@@ -1,0 +1,132 @@
+.cc-scene-menu.sc-commands {
+  width: 244px;
+  z-index: 180;
+  max-height: min(510px, calc(100dvh - 16px));
+  padding: 5px;
+  overflow: hidden;
+  font:
+    13px/1.4 system-ui,
+    sans-serif;
+  color: var(--fg, #e8e8ea);
+  outline: none;
+  border: 1px solid var(--border, #434347);
+  box-shadow:
+    0 8px 28px #0004,
+    0 2px 6px #0002;
+}
+.cc-scene-menu.sc-commands[data-add='true'],
+.cc-scene-menu.sc-commands.sc-flyout {
+  min-width: 0;
+  max-width: calc(50vw - 8px);
+}
+.cc-scene-menu.sc-commands.sc-flyout {
+  width: 206px;
+  z-index: 181;
+}
+.sc-commands[data-reverse='true'] > .sc-options > [aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.sc-commands .sc-options {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.sc-commands .sc-heading,
+.sc-commands .sc-search {
+  display: flex;
+  gap: 8px;
+  padding: 6px 10px;
+  align-items: center;
+  color: var(--muted, #a7adb0);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.sc-commands .sc-search {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 9px;
+}
+.sc-commands .sc-search input {
+  flex: 1;
+  width: 0;
+  padding: 0;
+  color: var(--fg);
+  border: none;
+  box-shadow: none;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+}
+.cc-scene-menu.sc-commands button {
+  display: flex;
+  width: 100%;
+  height: auto;
+  min-height: 30px;
+  align-items: center;
+  padding: 5px 10px;
+  gap: 6px;
+  font: inherit;
+  color: inherit;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+}
+.cc-scene-menu.sc-commands button.sc-up {
+  justify-content: flex-start;
+  color: var(--muted);
+  font-size: 12px;
+}
+.sc-commands button small {
+  display: block;
+  font-size: 11px;
+}
+.sc-commands button svg,
+.sc-commands button kbd {
+  opacity: 0.67;
+  color: inherit;
+}
+.cc-scene-menu.sc-commands button[data-current='true']:not(:disabled),
+.cc-scene-menu.sc-commands button.sc-up:hover {
+  background: var(--s3, #414449);
+}
+.cc-scene-menu.sc-commands button:disabled {
+  opacity: 0.55;
+}
+
+.sc-inspect,
+.ph [data-scene-commands] .cc-scene-code {
+  position: absolute;
+  right: 12px;
+  top: 52px;
+  bottom: 16px;
+  width: min(380px, calc(100% - 24px));
+  z-index: 145;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--s2);
+  color: var(--fg);
+  box-sizing: border-box;
+  box-shadow: 0 8px 30px #0005;
+}
+.sc-inspect {
+  overflow: auto;
+  font-size: 13px;
+}
+.sc-inspect > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.sc-inspect > header button {
+  font-size: 18px;
+  width: 26px;
+  height: 26px;
+}
+.cc-scene-menu.cc-scene-rename {
+  z-index: 180;
+  color: var(--fg);
+}

@@ -29,6 +29,7 @@ export type ResultProps = {
 type Extension = {
   shareWorkingFrame?: boolean
   shareViewport?: boolean
+  sceneCommands?: boolean
   tracking?: boolean
   Viewfinder?: ComponentType<import('../../creative-scene/SceneEditor.tsx').ViewfinderProps>
   ViewSession?: ComponentType<{ children: ReactNode }>

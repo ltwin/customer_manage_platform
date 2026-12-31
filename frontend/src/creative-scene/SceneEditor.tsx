@@ -5,11 +5,11 @@ import { authoredObject, editTransform, hasTracking } from './rig/tracking.ts'
 import { LocateFixed } from 'lucide-react'
 import { canCopyEquipment, bakeEquipmentProp } from './fixtures/equipmentProp.ts'
 import { uploadBake } from './host/bake.ts'
-import { kitFor, studioLamp } from './fixtures/catalog.ts'
+import { kitFor, studioLamp, optics, type Modifier } from './fixtures/catalog.ts'
 import { contactPivot, moveLinked, handSockets, rigidParent } from './rig/contactTransform.ts'
 import { worldOf } from './state/world.ts'
 import { atFrame } from './rig/relations.ts'
-import { workingFrame, framePatch, projectFrame, projectedChannels, frameConflict, restoreWarning, affects, type FramePatch } from './state/workingFrame.ts'
+import { workingFrame, framePatch, projectFrame, projectedChannels, frameConflict, restoreWarning, affects, removalDependency, confirmedFrame, type FramePatch } from './state/workingFrame.ts'
 import { dragModel, assetMaterials } from './library/instances.ts'
 import { ViewLooks } from './ViewLooks.tsx'
 import { looks, lookOf, chooseLook } from './lookOptions.ts'
@@ -43,7 +43,9 @@ import { openShooter, type Shooter } from './host/render.ts'
 import { ExportDialog, type ExportCompleted, type UnkeyedChoice } from './panels/ExportDialog.tsx'
 import { ScreenshotDialog } from './panels/ScreenshotDialog.tsx'
 import type { CaptureViewport } from './screenshot.ts'
-import { escapeTarget, handleKey, isMac, shortcutFor, typing, type Action } from './input/keymap.ts'
+import { CommandMenu, type CommandRow } from './panels/CommandMenu.tsx'
+import { commands, contextSelection, dispatchSceneKey, type SceneCommands, type CommandView } from './input/commands.ts'
+import { escapeTarget, isMac, shortcutFor, typing, type Action } from './input/keymap.ts'
 import { readPreference, resolveDevice, viewDirections, writePreference, type DevicePreference } from './input/navigation.ts'
 import { boxSelect, click, emptySelection, invertSelection, listClick, prune, selectAll, selectParent, topmost } from './input/selection.ts'
 import { ContextMenu, type MenuItem } from './panels/ContextMenu.tsx'
@@ -264,6 +266,8 @@ export type ViewfinderProps = {
   close: () => void
 }
 export type PhotographyProps = {
+  commands?: SceneCommands
+  commandPanels?: import('react').ReactNode
   copyEquipment?: (source: SceneObject, objects: SceneObject[]) => Promise<string>
   viewport?: WorkspaceView
   doc: import('./api.ts').SceneDocument
@@ -429,6 +433,7 @@ export default function SceneEditor({
   const s = useStore(session.store)
   const u = useStore(ui)
   const [inspection, setInspection] = useInspection(documentID)
+  const photoWork = useMemo(() => confirmedFrame(activeWork, s.queue), [activeWork, s.queue])
   const storedScene = useCallback(() => session.state.view?.scene, [session])
   const prevSceneRef = useRef<Scene | undefined>(undefined)
   const pendingCommitsRef = useRef(new Map<string, DraftCommit>())
@@ -472,6 +477,7 @@ export default function SceneEditor({
     if (result.patch) ui.setState(result.patch)
   }, [canKeyDraftBone, storedScene, ui, updateDraftHistory])
   useLayoutEffect(() => undo.onCoupledStep(settlePoseDraft), [undo, settlePoseDraft])
+  useLayoutEffect(() => undo.onCoupledStep(work.settleRemoval), [undo, work])
 
   const stopPlayback = useCallback((atFrame?: number) => {
     const state = ui.getState()
@@ -586,6 +592,9 @@ export default function SceneEditor({
   const resizePanel = (key: keyof SavedLayout, value: number) => setPanelSizes((sizes) => ({ ...sizes, [key]: value }))
   const savePanel = (key: keyof SavedLayout, value: number) => writeLayout(storage(), { ...panelSizes, [key]: value })
   const handle = useRef<ViewportHandle | null>(null)
+  const commandView = useRef<CommandView | null>(null)
+  const studioCommands = shooting && !!extension?.sceneCommands
+  const commandSurface = () => studioCommands ? commandView.current : handle.current
   const [poseViewport, setPoseViewport] = useState<HTMLDivElement | null>(null)
   const cancelPosePreviewRef = useRef<(() => boolean) | null>(null)
   const [poseSave, setPoseSave] = useState<PoseCapture | null>(null)
@@ -708,6 +717,7 @@ export default function SceneEditor({
   // 导入模型（GLB）：place 为 true 时导入后放进场景（「添加 > 导入模型…」），否则只进资产库。
   const modelInput = useRef<HTMLInputElement>(null)
   const importPlace = useRef(false)
+  const importPoint = useRef<{x:number;y:number}|undefined>(undefined)
   const [modelImport, setModelImport] = useState<{ file: File; place: boolean } | null>(null)
   const [importTick, setImportTick] = useState(0)
   // 合并模型（Join）：轻量确认弹框与异步烘焙中止/占位符回收跟踪。
@@ -1110,7 +1120,10 @@ export default function SceneEditor({
   // each copy re-renders the editor.
   useEffect(() => undo.onNotice((notice) => ui.setState((st) => noticePatch(st, notice))), [undo, ui])
 
-  const notify = (notice: string, level?: NoticeLevel) => ui.setState((st) => noticePatch(st, notice, level))
+  const notify = (notice: string, level?: NoticeLevel) => {
+    if (studioCommands && commandView.current) return commandView.current.notify(notice)
+    ui.setState((st) => noticePatch(st, notice, level))
+  }
   // Face edit lasts while its object can be edited and stays active; new
   // triangles (another revision, other builtin parameters) clear the selection.
   useEffect(() => {
@@ -1749,7 +1762,10 @@ export default function SceneEditor({
     })
   }
   const select = (ids: string[]) => {
-    if (!ui.getState().preview?.compare) ui.setState({ selection: { selected: ids, active: ids.at(-1) ?? null } })
+    if (ui.getState().preview?.compare) return
+    const next = { selected: ids, active: ids.at(-1) ?? null }
+    ui.setState({ selection: next })
+    if (studioCommands) commandView.current?.select(next)
   }
   /** The selection a transform moves: topmost, effectively unlocked. */
   const movable = () => topmost(selected, shownObjects).filter((id) => !lockedOf(id))
@@ -1819,12 +1835,24 @@ export default function SceneEditor({
     if (!ids.length) return
     const sc = storedScene()
     const gone = sc ? subtree(sc.objects, ids) : new Set(ids)
+    if (extension?.sceneCommands && [...gone].some(id=>lockedOf(id)))
+      return notify('要删除的物件或下级已锁定，请先解锁。','warning')
+    const pending = extension?.sceneCommands ? work.store.getState().active : undefined
+    const dependency = pending && removalDependency(pending, gone)
+    if (dependency) return notify('其他物件有未记录的' + dependency + '调整，请先更新本镜或撤销该调整。', 'warning')
     const attached = sc?.objects.filter((o) => !gone.has(o.id) && o.bone_links?.some((k) => gone.has(k.actor_id ?? '')))
     if(attached?.length&&!window.confirm('将从整个场景删除骨架。'+attached.length+' 件关联物会在各取景标记和关系键处保留位置，帧间运动会改为分段固定。继续删除？'))return
     const affectedShots = sc
       ? sc.timeline.markers.filter((m) => m.camera_object_id && gone.has(m.camera_object_id)).length
       : 0
-    if (edit([{ op: 'remove_objects', object_ids: ids }], label('删除', ids)) && affectedShots > 0) {
+    if (extension?.sceneCommands && affectedShots &&
+        !window.confirm('此操作将从整个场景删除机位，影响 '+affectedShots+' 个分镜。继续删除？')) return
+    const coupled = pending && [...gone].some(id => pending.values[id] || pending.links[id])
+      ? { coupledID: newIntentID(), historyOrder: undo.allocateOrder() }
+      : undefined
+    if (!edit([{ op: 'remove_objects', object_ids: ids }], label('删除', ids), coupled)) return
+    if (coupled) work.detach(coupled.coupledID, gone, coupled.historyOrder)
+    if (affectedShots > 0) {
       notify(`已删除摄像机，有 ${affectedShots} 个分镜需重新绑定机位`, 'warning')
     }
   }
@@ -1836,6 +1864,19 @@ export default function SceneEditor({
     const copies = duplicate(objects, ids, undefined, shownObjects)
     const copied = new Set(copies.map((c) => c.id))
     const roots = copies.filter((c) => !c.parent_id || !copied.has(c.parent_id)).map((c) => c.id)
+    if (studioCommands) {
+      const revision=s.base?.revision
+      if (!commandView.current?.duplicate(copies,roots,next=>{
+        if (session.state.base?.revision!==revision || session.hasUnsaved()) return notify('场景已更新，请重新复制。','warning')
+        const pending = edit([{op:'add_objects',objects:copies}],label('复制',ids),{held:true})
+        if(!pending)return
+        const moves=next.filter(o=>roots.includes(o.id)).map(o=>({id:o.id,...o.transform}))
+        edit([transformOp(moves)],pending.label)
+        session.release(pending.id)
+        select(roots)
+      })) notify('当前物件无法复制移动','warning')
+      return
+    }
     const held = edit([{ op: 'add_objects', objects: copies }], label('复制', ids), { held: true })
     if (!held) return
     select(roots)
@@ -1849,7 +1890,7 @@ export default function SceneEditor({
     requestAnimationFrame(start)
   }
   const addCamera = () => {
-    const pose = handle.current?.viewPose()
+    const pose = commandSurface()?.viewPose()
     if (!pose) return
     // Under a physical sky the default camera's exposure carries over (Epic revision v5): ambient metering with its compensation, or by hand as bright as the view.
     const render = shown?.render
@@ -1866,29 +1907,29 @@ export default function SceneEditor({
     }
   }
   /** Above where the pointer is, facing the way the view looks. */
-  const addLight = (type: keyof typeof lightLabels, at?: { x: number; y: number }, studio = false) => {
-    const pose = handle.current?.viewPose()
+  const addLight = (type: keyof typeof lightLabels, at?: { x: number; y: number }, studio: boolean | Exclude<Modifier, 'custom'> = false) => {
+    const pose = commandSurface()?.viewPose()
     if (!pose && !studio) return
     // The add menu can be used before the first GPU frame is ready.
     const o = newLight(
       type,
-      handle.current?.groundPoint(at) ?? [0, 0, studio ? 1.5 : 0],
+      commandSurface()?.groundPoint(at) ?? [0, 0, studio ? 1.5 : 0],
       pose?.rotation ?? [-Math.sin(0.15), 0, 0, Math.cos(0.15)],
       objects,
     )
     if (studio) {
       o.name = '摄影灯 ' + (1 + objects.filter((obj) => obj.light).length)
-      o.light = studioLamp(kitFor('octa'))
+      o.light = studioLamp(kitFor(studio === true ? 'octa' : studio))
     }
     if (edit([{ op: 'add_objects', objects: [o] }], `添加「${o.name}」`)) select([o.id])
   }
   const addEmpty = () => {
-    const o = newEmpty(handle.current?.centrePoint() ?? [0, 0, 0], objects)
+    const o = newEmpty(commandSurface()?.centrePoint() ?? [0, 0, 0], objects)
     if (edit([{ op: 'add_objects', objects: [o] }], `添加「${o.name}」`)) select([o.id])
   }
   /** On what the view's centre looks at; another volume's bounds are passed through (Viewport.tsx centrePoint). */
   const addVolume = (shape: keyof typeof volumeLabels) => {
-    const o = newVolume(shape, handle.current?.centrePoint() ?? [0, 0, 0], objects)
+    const o = newVolume(shape, commandSurface()?.centrePoint() ?? [0, 0, 0], objects)
     if (edit([{ op: 'add_objects', objects: [o] }], `添加「${o.name}」`)) select([o.id])
   }
   /**
@@ -2156,7 +2197,7 @@ export default function SceneEditor({
   const cameraToView = () => {
     if (active?.kind !== 'camera') return notify('先选中一台摄像机')
     if (lockedOf(active.id)) return notify('锁定的物件不能变换，先在属性栏解锁')
-    const pose = handle.current?.viewPose()
+    const pose = commandSurface()?.viewPose()
     if (!pose) return
     // The parent and the scale as this frame shows them; the routing makes it a key or a base value.
     const transform = localPose(shownObjects, active.parent_id ?? null, pose, shownActive?.transform.scale ?? active.transform.scale)
@@ -2207,10 +2248,15 @@ export default function SceneEditor({
       if (marker.variant_kind === 'light') ui.setState({ display: 'rendered' })
     }
   }, [initialMarkerID, s.view, goToShot, ui, Photography])
+  const [showBinding, setShowBinding]=useState(false)
   const focusSequence = useRef(0)
   const openRelations = (id: string, request: RelationRequest = {}) => {
     if (!relations || !byID.has(id) || u.modal) return
     const seq = ++focusSequence.current
+    if (studioCommands) {
+      commandView.current?.select({active:id,selected:[id]})
+      setShowBinding(true)
+    }
     requestRelation({ id, seq, frame: u.frame, request })
     ui.setState((st) => ({
       selection: { selected: [id], active: id }, outlinerFocus: { seq, objectID: id },
@@ -2221,6 +2267,10 @@ export default function SceneEditor({
     const object = byID.get(id)
     if (!object || u.modal) return
     if (!bone) return openRelations(id)
+    if (studioCommands && commandView.current) {
+      setShowBinding(false)
+      return commandView.current.pose(id,bone)
+    }
     if (lockedOf(id)) return notify('请先解锁骨架')
     const next = poseEntry(object, modelOf(object))
     ui.setState((st) => ({
@@ -2916,8 +2966,8 @@ export default function SceneEditor({
    * The asset panel's models or assemblies, in a row on the ground below the
    * view's centre (each by its mount, as with no pointer): one edit, all selected.
    */
-  const placeModels = (assets: LibraryAsset[]) => {
-    const view = handle.current
+  const placeModels = (assets: LibraryAsset[], at?:{x:number;y:number}) => {
+    const view = commandSurface()
     if (!view) return
     if (assets.some((a) => a.kind === 'assembly')) {
       const assemblies = assets.flatMap((asset) => {
@@ -2927,7 +2977,7 @@ export default function SceneEditor({
       if (!assemblies.length) return notify('这个组合不可用')
       const offsets = rowOffsets(assemblies.map(({ info }) => (info.bounds.max[0] ?? 0) - (info.bounds.min[0] ?? 0)))
       const entries = assemblies.map(({ asset, info }, i) => {
-        const placed = view.snapAt(undefined, info)
+        const placed = view.snapAt(at, info)
         const [x, y, z] = placed.position
         return { asset, placed: { ...placed, position: [x + (offsets[i] ?? 0), y, z] as [number, number, number] } }
       })
@@ -2942,7 +2992,7 @@ export default function SceneEditor({
     const offsets = rowOffsets(models.map(({ model }) => (model.bounds.max[0] ?? 0) - (model.bounds.min[0] ?? 0)))
     const added: SceneObject[] = []
     models.forEach(({ asset, model }, i) => {
-      const placed = view.snapAt(undefined, model)
+      const placed = view.snapAt(at, model)
       const [x, y, z] = placed.position
       modelCache.remember(model.revision, model.summary)
       added.push(newModelInstance({ content_revision_id: model.revision }, asset.title, { ...placed, position: [x + (offsets[i] ?? 0), y, z] }, [...objects, ...added], assetMaterials(asset)))
@@ -2959,7 +3009,7 @@ export default function SceneEditor({
    * its entry's materials (design「内置模型」).
    */
   const placeBuiltin = (m: BuiltinModel, placed?: Placed, at?: { x: number; y: number }) => {
-    const where = placed ?? handle.current?.snapAt(at, builtinDragModel(m))
+    const where = placed ?? commandSurface()?.snapAt(at, builtinDragModel(m))
     if (!where) return
     const o = newModelInstance({ builtin: m.id }, m.label, where, objects, m.materials)
     if (!edit([{ op: 'add_objects', objects: [o] }], `添加「${o.name}」`)) return
@@ -3007,7 +3057,8 @@ export default function SceneEditor({
     if (edit(ops, `替换模型为${name}（「${o.name || '物件'}」）`)) select([o.id])
   }
   /** Picks a GLB for 导入模型; place puts the imported asset into the scene as well. */
-  const pickModel = (place: boolean) => {
+  const pickModel = (place: boolean, at?:{x:number;y:number}) => {
+    importPoint.current=at
     if (place && readOnly) return notify('当前不能编辑场景')
     importPlace.current = place
     modelInput.current?.click()
@@ -3015,7 +3066,7 @@ export default function SceneEditor({
   /** After 「添加 > 导入模型…」: the new asset goes in as one dragged from the library would. */
   const placeImported = (assetID: string) => {
     void read<LibraryAsset>(`/assets/${encodeURIComponent(assetID)}`).then(
-      (asset) => placeModels([asset]),
+      (asset) => placeModels([asset],importPoint.current),
       () => notify('已导入资产库，但没能放进场景，可以从资产面板拖入'),
     )
   }
@@ -3085,12 +3136,12 @@ export default function SceneEditor({
   }
   /** Adds where the menu was opened: Shift+A or a right click over the ground. */
   const addPrimitive = (builtin: string, at?: { x: number; y: number }) => {
-    const point = handle.current?.groundPoint(at) ?? [0, 0, 0]
+    const point = commandSurface()?.groundPoint(at) ?? [0, 0, 0]
     const o = newPrimitive(builtin, point, objects)
     if (edit([{ op: 'add_objects', objects: [o] }], `添加「${o.name}」`)) select([o.id])
   }
   const openMenu = (menu: MenuKind, x?: number, y?: number, targetID?: string) => {
-    const p = handle.current?.pointer() ?? { x: 200, y: 200 }
+    const p = commandSurface()?.pointer() ?? { x: 200, y: 200 }
     ui.setState({ popup: { kind: 'menu', menu, x: x ?? p.x, y: y ?? p.y, targetID } })
   }
   /** Opens the code panel in the history panel's place. */
@@ -3349,6 +3400,8 @@ export default function SceneEditor({
       return
     }
     const editing = !readOnly
+    if (extension?.sceneCommands && selected.some(lockedOf) && ['rename','delete','delete-confirm','group','ungroup','parent','clear-parent'].includes(action))
+      return notify('选中的物件已锁定，请先解锁。','warning')
     switch (action) {
       case 'add-menu':
         return editing && openMenu('add')
@@ -3361,7 +3414,7 @@ export default function SceneEditor({
       case 'delete-confirm': {
         const ids = topmost(selected, objects)
         if (!editing || !ids.length) return
-        const p = handle.current?.pointer() ?? { x: 200, y: 200 }
+        const p = commandSurface()?.pointer() ?? { x: 200, y: 200 }
         return ui.setState({ popup: { kind: 'delete', x: p.x, y: p.y, ids } })
       }
       case 'delete':
@@ -3401,10 +3454,11 @@ export default function SceneEditor({
           const r = relations?.byChild.get(active.id)
           if (r?.link.driver) return openRelations(r.actor.id)
         }
+        if(studioCommands) return commandView.current?.select(selectParent(objects,u.selection))
         return ui.setState({ selection: selectParent(objects, u.selection) })
       case 'rename': {
         if (!editing || !active) return
-        const p = handle.current?.pointer() ?? { x: 200, y: 200 }
+        const p = commandSurface()?.pointer() ?? { x: 200, y: 200 }
         return ui.setState({ popup: { kind: 'rename', x: p.x, y: p.y, id: active.id } })
       }
       case 'select-all':
@@ -3421,6 +3475,7 @@ export default function SceneEditor({
         if (u.preview?.compare) return
         if (u.faceEdit) return selectFaces(invertFaces)
         if (u.poseMode) return ui.setState({ poseMode: invertBones(u.poseMode, editableBones) })
+        if(studioCommands) return commandView.current?.select(invertSelection(shownObjects,u.selection))
         return ui.setState({ selection: invertSelection(shownObjects, u.selection) })
       case 'select-linked-pick':
         return pickLinked()
@@ -3587,7 +3642,7 @@ export default function SceneEditor({
       e.preventDefault()
       return
     }
-    handleKey(sceneSlider ? {
+    dispatchSceneKey(sceneSlider ? {
       code: native.code,
       metaKey: native.metaKey,
       ctrlKey: native.ctrlKey,
@@ -3671,12 +3726,107 @@ export default function SceneEditor({
     requestAnimationFrame(() => root.current?.querySelector<HTMLButtonElement>('.cc-relations.is-pose .cc-darkroom-select')?.click())
   }
 
+  const addRows = (at: {x:number;y:number}): CommandRow[] => {
+    const rig = ['bare','reflector','octa','box','strip','dish','snoot','octa60','deep120'] as const
+    const geometry = { label:'基础几何体', children:[...builtins].sort((a,b)=>Number(a.builtin===groundBuiltin)-Number(b.builtin===groundBuiltin))
+      .map(b=>({label:b.label,run:()=>addPrimitive(b.builtin,at)})) }
+    const people = {label:'人物',children:builtinBodies.map(m=>({label:m.label,run:()=>placeBuiltin(m,undefined,at)}))}
+    const fixtures = {label:'摄影灯',children:rig.map(m=>({label:optics[m].label,run:()=>addLight('area',at,m)}))}
+    const camera = {label:'摄像机',run:addCamera}
+    return [
+      ...(studioCommands ? [people,fixtures,camera,
+        {label:'场地预设…',run:()=>commandView.current?.shelf('sets')},geometry] : [geometry,people,fixtures,camera]),
+      ...(studioCommands ? [{label:'分镜',children:[
+        {label:'从当前视角新建分镜',run:()=>commandView.current?.shot(false)},
+        {label:'复制当前分镜',run:()=>commandView.current?.shot(true)},
+      ]}] : []),
+      {label:'通用灯光',children:(['directional','point','spot','area'] as const).map(t=>({label:lightLabels[t],run:()=>addLight(t,at)}))},
+      {label:'空物体',run:addEmpty},
+      {label:'体积',children:(['box','sphere'] as const).map(shape=>({label:'体积 · '+volumeLabels[shape],run:()=>addVolume(shape)}))},
+      ...(studioCommands?[{label:'选择材质…',run:()=>commandView.current?.shelf('materials')}] : []),
+      {label:'从资产库添加…',run:()=>studioCommands ? commandView.current?.shelf('items') : showAssets()},
+      {label:'导入模型…',run:()=>pickModel(true,at)},
+      {label:'代码模型…',run:()=>openCode({kind:'new',position:commandSurface()?.groundPoint(at)??[0,0,0]})},
+      ...(PresetPicker ? [{label:'拍摄道具…',run:()=>setPickPreset(true)}] : []),
+    ]
+  }
   const insertKeyMenuItem = (): MenuItem => ({
     label: '插入关键帧',
     shortcut: shortcutFor('insert-keyframe', mac),
     run: () => run('insert-keyframe'),
   })
 
+  // Menubar and both context menus consume the same command groups. Their
+  // presentation order can differ without re-parsing labels or separators.
+  const objectGroups = (at?: {x:number;y:number},targetID?:string) => {
+      const none = !selected.length
+      const k = (a:Action) => shortcutFor(a,mac)
+      const target = (targetID ? byID.get(targetID) : undefined) ?? active
+      const targetModel = modelOf(target ?? undefined)
+      const staticModel = isStaticModel(targetModel?.generator)
+      const mergedModel = isMerged(targetModel?.generator)
+      const targetModes = modesFor(target ?? undefined, targetModel, target ? lockedOf(target.id) : false)
+      const enter = (mode: EditorMode) => {
+        if (!target) return
+        // The context click has already made its target active.
+        switchMode(mode)
+      }
+      return {
+        main:[
+        ...(!studioCommands && targetModes.includes('pose') ? [{ label: '进入姿态模式', run: () => enter('pose') }] : []),
+        ...(!studioCommands && targetModes.includes('edit') ? [{ label: '进入面编辑', run: () => enter('edit') }] : []),
+        ...(target && canCopyEquipment(target) && !readOnly ? [{
+          label: '创建为场景道具',
+          run: () => {
+            if(studioCommands) return commandView.current?.prop(target.id)
+            const source = shownObjects.find((o) => o.id === target.id)
+            if (!source) return
+            notify('正在制作器材道具…')
+            void copyEquipment(source, shownObjects).then(
+              () => notify('已在原器材旁创建独立道具，可移动并入镜。'),
+              (err) => notify(errorMessage(err), 'warning'),
+            )
+          },
+        }] : []),
+        ...(extension?.sceneCommands ? [{label:'重命名',shortcut:k('rename'),run:()=>run('rename')}] : []),
+        { label: '复制', shortcut: k('duplicate'), disabled: none, run: () => run('duplicate') },
+        { label: '删除', shortcut: k('delete-confirm'), disabled: none, run: () => run(extension?.sceneCommands?'delete-confirm':'delete') },
+        ] as MenuItem[],
+        visibility:[
+        { label: '隐藏', shortcut: k('hide'), disabled: none, run: () => run('hide') },
+        { label: '隐藏未选', shortcut: k('hide-unselected'), run: () => run('hide-unselected') },
+        { label: '全部显示', shortcut: k('reveal'), run: () => run('reveal') },
+        ] as MenuItem[],
+        reset:[
+        { label: '清除位置', shortcut: k('clear-location'), disabled: none, run: () => run('clear-location') },
+        { label: '清除旋转', shortcut: k('clear-rotation'), disabled: none, run: () => run('clear-rotation') },
+        { label: '清除缩放', shortcut: k('clear-scale'), disabled: none, run: () => run('clear-scale') },
+        ...(!extension?.sceneCommands ? [{ label: '重命名', shortcut: k('rename'), disabled: !target, run: () => {
+          if (!target || readOnly) return
+          const p = at ?? commandSurface()?.pointer() ?? { x: 200, y: 200 }
+          ui.setState({ popup: { kind: 'rename', x: p.x, y: p.y, id: target.id } })
+        } }] : []),
+        { label: '复制材质到选中物件', disabled: !target || selected.length < 2 || !slotNamesOf(target).length, run: () => target && copyMaterialsToSelected(target.id) },
+        ] as MenuItem[],
+        hierarchy:[
+        { label: '编组', shortcut: k('group'), disabled: none, run: () => run('group') },
+        { label: '取消编组', shortcut: k('ungroup'), disabled: !selected.some((id) => byID.get(id)?.kind === 'group'), run: () => run('ungroup') },
+        ...(relations && target ? [{ label: '物件关系…', run: () => openRelations(target.id) }] : []),
+        { label: '设置父级', shortcut: k('parent'), disabled: !active || (!relations && selected.length < 2), run: () => run('parent') },
+        { label: '清除父级', shortcut: k('clear-parent'), disabled: !selected.some((id) => byID.get(id)?.parent_id || (selected.length === 1 && relations?.byChild.has(id))), run: () => run('clear-parent') },
+        { label: '选中父级', shortcut: k('select-parent'), disabled: !selected.some((id) => byID.get(id)?.parent_id || (selected.length === 1 && relations?.byChild.get(id)?.link.driver)), run: () => run('select-parent') },
+        { label: '合并模型…', shortcut: k('merge-models'), disabled: readOnly || none, run: () => run('merge-models') },
+        ] as MenuItem[],
+        keys:[
+        insertKeyMenuItem(),
+        ] as MenuItem[],
+        models:[
+        { label: '编辑代码', disabled: target?.kind !== 'model_instance' || staticModel, hint: mergedModel ? '合并的模型没有代码' : staticModel ? '导入的模型没有代码' : undefined, run: () => target && openCode({ kind: 'object', id: target.id }) },
+        ...(onSaveModel ? [{ label: '存入资产库…', disabled: !!saveBlocked, hint: saveBlocked ?? undefined, run: saveModel }] : []),
+        ...(onSaveModel ? [{ label: '存为组合资产…', disabled: !!assemblyBlocked, hint: assemblyBlocked ?? undefined, run: () => saveAssembly() }] : []),
+        ] as MenuItem[],
+      }
+  }
   const menuItems = (menu: MenuKind, at?: { x: number; y: number }, targetID?: string): MenuItem[] => {
     const none = !selected.length
     const k = (a: Action) => shortcutFor(a, mac)
@@ -3716,7 +3866,7 @@ export default function SceneEditor({
         'separator',
         ...builtins.filter((b) => b.builtin === groundBuiltin).map(item),
         'separator',
-        { label: '代码模型…', run: () => openCode({ kind: 'new', position: handle.current?.groundPoint(at) ?? [0, 0, 0] }) },
+        { label: '代码模型…', run: () => openCode({ kind: 'new', position: commandSurface()?.groundPoint(at) ?? [0, 0, 0] }) },
         { label: '从资产库添加…', shortcut: k('toggle-assets'), run: showAssets },
         { label: '导入模型…', run: () => pickModel(true) },
         { section: '素体' },
@@ -3778,62 +3928,9 @@ export default function SceneEditor({
       { label: '退出面编辑', run: faceActions.exit },
     ]
     if (menu === 'object') {
-      const target = (targetID ? byID.get(targetID) : undefined) ?? active
-      const targetModel = modelOf(target ?? undefined)
-      const staticModel = isStaticModel(targetModel?.generator)
-      const mergedModel = isMerged(targetModel?.generator)
-      const targetModes = modesFor(target ?? undefined, targetModel, target ? lockedOf(target.id) : false)
-      const enter = (mode: EditorMode) => {
-        if (!target) return
-        // The context click has already made its target active.
-        switchMode(mode)
-      }
-      return [
-        ...(targetModes.includes('pose') ? [{ label: '进入姿态模式', run: () => enter('pose') }] : []),
-        ...(targetModes.includes('edit') ? [{ label: '进入面编辑', run: () => enter('edit') }] : []),
-        ...(target && canCopyEquipment(target) && !readOnly ? [{
-          label: '创建为场景道具',
-          run: () => {
-            const source = shownObjects.find((o) => o.id === target.id)
-            if (!source) return
-            notify('正在制作器材道具…')
-            void copyEquipment(source, shownObjects).then(
-              () => notify('已在原器材旁创建独立道具，可移动并入镜。'),
-              (err) => notify(errorMessage(err), 'warning'),
-            )
-          },
-        }] : []),
-        { label: '复制', shortcut: k('duplicate'), disabled: none, run: () => run('duplicate') },
-        { label: '删除', shortcut: k('delete-confirm'), disabled: none, run: () => remove(topmost(selected, objects)) },
-        'separator',
-        { label: '隐藏', shortcut: k('hide'), disabled: none, run: () => run('hide') },
-        { label: '隐藏未选', shortcut: k('hide-unselected'), run: () => run('hide-unselected') },
-        { label: '全部显示', shortcut: k('reveal'), run: () => run('reveal') },
-        'separator',
-        { label: '清除位置', shortcut: k('clear-location'), disabled: none, run: () => run('clear-location') },
-        { label: '清除旋转', shortcut: k('clear-rotation'), disabled: none, run: () => run('clear-rotation') },
-        { label: '清除缩放', shortcut: k('clear-scale'), disabled: none, run: () => run('clear-scale') },
-        { label: '重命名', shortcut: k('rename'), disabled: !target, run: () => {
-          if (!target || readOnly) return
-          const p = at ?? handle.current?.pointer() ?? { x: 200, y: 200 }
-          ui.setState({ popup: { kind: 'rename', x: p.x, y: p.y, id: target.id } })
-        } },
-        { label: '复制材质到选中物件', disabled: !target || selected.length < 2 || !slotNamesOf(target).length, run: () => target && copyMaterialsToSelected(target.id) },
-        'separator',
-        { label: '编组', shortcut: k('group'), disabled: none, run: () => run('group') },
-        { label: '取消编组', shortcut: k('ungroup'), disabled: !selected.some((id) => byID.get(id)?.kind === 'group'), run: () => run('ungroup') },
-        ...(relations && target ? [{ label: '物件关系…', run: () => openRelations(target.id) }] : []),
-        { label: '设置父级', shortcut: k('parent'), disabled: !active || (!relations && selected.length < 2), run: () => run('parent') },
-        { label: '清除父级', shortcut: k('clear-parent'), disabled: !selected.some((id) => byID.get(id)?.parent_id || (selected.length === 1 && relations?.byChild.has(id))), run: () => run('clear-parent') },
-        { label: '选中父级', shortcut: k('select-parent'), disabled: !selected.some((id) => byID.get(id)?.parent_id || (selected.length === 1 && relations?.byChild.get(id)?.link.driver)), run: () => run('select-parent') },
-        { label: '合并模型…', shortcut: k('merge-models'), disabled: readOnly || none, run: () => run('merge-models') },
-        'separator',
-        insertKeyMenuItem(),
-        'separator',
-        { label: '编辑代码', disabled: target?.kind !== 'model_instance' || staticModel, hint: mergedModel ? '合并的模型没有代码' : staticModel ? '导入的模型没有代码' : undefined, run: () => target && openCode({ kind: 'object', id: target.id }) },
-        ...(onSaveModel ? [{ label: '存入资产库…', disabled: !!saveBlocked, hint: saveBlocked ?? undefined, run: saveModel }] : []),
-        ...(onSaveModel ? [{ label: '存为组合资产…', disabled: !!assemblyBlocked, hint: assemblyBlocked ?? undefined, run: () => saveAssembly() }] : []),
-      ]
+      const {main,visibility,reset,hierarchy,keys,models}=objectGroups(at,targetID)
+      return [...main,'separator',...visibility,'separator',...reset,'separator',...hierarchy,
+        'separator',...keys,'separator',...models]
     }
     if (menu === 'display')
       return [
@@ -4057,6 +4154,165 @@ export default function SceneEditor({
     }
     return true
   }
+  const openContext = (id:string|undefined, at:{x:number;y:number}, hits:string[], pose=false) => {
+    // Studio floors may be unlocked for material editing. Right-click treats
+    // them like the floor grid in both workspaces. Outliner edits stay available.
+    if (!pose && id && byID.get(id)?.primitive?.builtin===groundBuiltin) id=undefined
+    hits=hits.filter(hit=>byID.get(hit)?.primitive?.builtin!==groundBuiltin)
+    if (id && !pose) ui.setState({selection:contextSelection(ui.getState().selection,id)})
+    ui.setState({popup:{kind:'menu',menu:pose?'pose':id?'object':'add',...at,targetID:id,hits}})
+  }
+  const objectRows = (p:Extract<Popup,{kind:'menu'}>): CommandRow[] => {
+    const id=p.targetID??active?.id
+    const view=studioCommands ? commandView.current : null
+    const extras=commands(view?.extras(id)??[])
+    const frame={label:'聚焦所选',shortcut:shortcutFor('frame-selected',mac),run:()=>view?view.frame():run('frame-selected')}
+    if(p.menu==='add')return [
+      {label:'添加物件',shortcut:shortcutFor('add-menu',mac),run:()=>openMenu('add',p.x,p.y)},
+      frame,{label:'显示全部',shortcut:'Home',run:()=>view?view.home():run('frame-all')},
+      {label:'全部显示',shortcut:shortcutFor('reveal',mac),run:()=>run('reveal')},
+    ]
+    if(p.menu==='pose')return [...extras,frame]
+    const more=(p.hits??[]).filter(v=>v!==id&&byID.has(v)).map(v=>({
+      label:byID.get(v)?.name||'未命名物件',run:()=>select([v])}))
+    const groups=objectGroups(p,id)
+    const row=(label:string,children:ReturnType<typeof commands>)=>children.length?[{label,children}]:[]
+    const move=(a:'grab'|'rotate'|'scale',label:string)=>({label,shortcut:shortcutFor(a,mac),run:()=>view?view.transform(a):run(a)})
+    return [
+      ...extras,
+      ...row('选择其他物件',more),
+      ...commands(groups.main),
+      frame,
+      ...row('变换',[move('grab','移动'),move('rotate','旋转'),move('scale','缩放'),...commands(groups.reset)]),
+      ...row('可见性 · '+(scope==='shot'?'当前分镜':scope==='interval'?'区间':'整个场景'),commands(groups.visibility)),
+      ...row('层级与绑定',commands(groups.hierarchy)),
+      ...(!view?commands(groups.keys):[]),
+      ...row('模型与资产',commands(groups.models).filter(item=>!item.disabled)),
+    ]
+  }
+  const focusCommands = () => studioCommands ? commandView.current?.focus() : root.current?.focus()
+  const closeCommands = () => { ui.setState({popup:null}); focusCommands() }
+  const codeDrawer = u.code && !u.history && (
+              <CodePanel
+                key={u.code.opened}
+                hidden={!studioCommands && workspaceLayout.drawerAutoHidden}
+                title={u.code.kind === 'new' ? '新建代码模型' : `「${byID.get(u.code.id)?.name || '代码模型'}」的代码`}
+                isNew={u.code.kind === 'new'}
+                loadCode={() => {
+                  const target = ui.getState().code
+                  if (!target || target.kind === 'new') return Promise.resolve(defaultModuleCode)
+                  const rev = byID.get(target.id)?.model?.content_revision_id
+                  return rev ? modelCache.generator(rev).then((g) => g.code) : Promise.reject(new Error('这个物件不是代码模型'))
+                }}
+                status={baking.status[u.code.kind === 'new' ? 'new' : u.code.id]}
+                readOnly={readOnly}
+                onGenerate={(code) => void generate(code)}
+                onClose={() => {ui.setState({ code: null });focusCommands()}}
+              />
+            )
+  const modelActions = <>
+      <input
+        ref={modelInput}
+        type="file"
+        accept=".glb,.vrm"
+        hidden
+        aria-label="选择模型文件"
+        onChange={(e) => {
+          const file = e.currentTarget.files?.[0]
+          e.currentTarget.value = ''
+          if (file) setModelImport({ file, place: importPlace.current })
+        }}
+      />
+      {pickPreset && PresetPicker && (
+        <PresetPicker
+          close={() => setPickPreset(false)}
+          add={async (model) => {
+            if (readOnly) throw new Error('场景当前只读')
+            const actor = objects.find((o) => o.model?.builtin?.startsWith('body_') && !o.parent_id)
+            const [x, y, z] = actor?.transform.position ?? commandSurface()?.groundPoint() ?? [0, 0, 0]
+            const out = await modelEdits.create({ ...model, position: [x + (actor ? 0.48 : 0), y, z] })
+            if (!out.ok) throw new Error(out.superseded ? '道具生成被中断' : out.message)
+            const op = out.intent.ops.find((item) => item.op === 'add_objects')
+            if (op?.op === 'add_objects' && op.objects[0]) select([op.objects[0].id])
+            setPickPreset(false)
+            notify('道具已放入场景。按分镜调整位置，再到姿态模式对齐手部。')
+          }}
+        />
+      )}
+  </>
+  const commandPanels = u.popup && <div data-scene-commands="" style={{display:'contents'}} onKeyDown={e=>{
+    if(e.key==='Escape' && !e.nativeEvent.isComposing) { e.preventDefault();e.stopPropagation();closeCommands() }
+  }}>
+      {u.popup?.kind === 'menu' && (extension?.sceneCommands &&
+        (u.popup.menu==='object'||(u.popup.hits && (u.popup.menu==='add'||(studioCommands && u.popup.menu==='pose')))) ?
+        <CommandMenu x={u.popup.x} y={u.popup.y}
+          title={u.popup.menu==='add'?'场景':u.popup.menu==='pose'?'人物摆姿':(active?.name||'物件')+(selected.length>1?' · 已选 '+selected.length:'')}
+          rows={objectRows(u.popup)} close={closeCommands}/> :
+        extension?.sceneCommands && u.popup.menu==='add' ?
+        <CommandMenu key="create" x={u.popup.x} y={u.popup.y} title="添加到场景" variant="add" rows={addRows(u.popup)} close={closeCommands}/> :
+        <ContextMenu
+          x={u.popup.x}
+          y={u.popup.y}
+          items={u.popup.menu === 'object' ? contextItems(u.popup.targetID ?? active?.id ?? null, u.popup) : menuItems(u.popup.menu, u.popup)}
+          onClose={() => {
+            ui.setState({ popup: null })
+            focusCommands()
+          }}
+        />
+      )}
+      {u.popup?.kind === 'key' && (
+        <ContextMenu
+          x={u.popup.x}
+          y={u.popup.y}
+          items={(() => {
+            const p = u.popup
+            const track = p.id === SCENE_TARGET ? stored?.animation?.[p.path] : byID.get(p.id)?.animation?.[p.path]
+            const hasUnkeyedDraft = u.unkeyed[p.id]?.[p.path] !== undefined
+            return [
+              { label: '插入关键帧', shortcut: shortcutFor('insert-keyframe', mac), disabled: readOnly, run: () => insertKeysOn([p.id], [p.path]) },
+              ...(hasUnkeyedDraft ? [{
+                label: '放弃未记录修改',
+                disabled: readOnly || committingDrafts,
+                run: () => discardSingleLocalDraft(p.id, p.path),
+              }] : []),
+              { label: '删除本帧关键帧', disabled: readOnly || !track?.keys.some((key) => key.frame === u.frame), run: () => {
+                const sc = storedScene()
+                if (sc) deleteKey(sc, p.id, p.path, ui.getState().frame)
+              } },
+              { label: '清除动画', disabled: readOnly || !track, run: () => clearAnimation(p.id, p.path) },
+            ]
+          })()}
+          onClose={() => {
+            ui.setState({ popup: null })
+            focusCommands()
+          }}
+        />
+      )}
+      {u.popup?.kind === 'delete' && (
+        <ContextMenu
+          x={u.popup.x}
+          y={u.popup.y}
+          items={[{ label: `删除 ${u.popup.ids.length} 个物件`, run: () => u.popup?.kind === 'delete' && remove(u.popup.ids) }]}
+          onClose={() => {
+            ui.setState({ popup: null })
+            focusCommands()
+          }}
+        />
+      )}
+      {u.popup?.kind === 'rename' && (
+        <RenamePopup
+          x={u.popup.x}
+          y={u.popup.y}
+          name={byID.get(u.popup.id)?.name ?? ''}
+          onDone={(name) => {
+            const p = ui.getState().popup
+            ui.setState({ popup: null })
+            focusCommands()
+            if (name !== null && p?.kind === 'rename') edit([{ op: 'update_objects', updates: [{ object_id: p.id, name }] }], '重命名')
+          }}
+        />
+      )}
+  </div>
   const photoBlocked = readOnly || !!u.modal || committingDrafts || s.status !== 'saved' || !!s.conflicts.length ||
     !!Object.keys(u.unkeyed).length || !!u.mutedChannels.size
   return (
@@ -4100,6 +4356,7 @@ export default function SceneEditor({
                 }
               }
             }
+            if (extension?.sceneCommands) ui.setState({popup:null,poseMode:null,faceEdit:null})
             setShooting(true)
           }} />
         )}
@@ -4292,7 +4549,7 @@ export default function SceneEditor({
                         inspection={inspection}
                         onInspect={setInspection}
                         onPlace={(peak) => {
-                          const light = panoramaLight(objects, shown.environment, handle.current?.centrePoint() ?? [0, 0, 0], peak, hdriGain(shown.environment.sky))
+                          const light = panoramaLight(objects, shown.environment, commandSurface()?.centrePoint() ?? [0, 0, 0], peak, hdriGain(shown.environment.sky))
                           if (edit([{ op: 'add_objects', objects: [light] }], '按全景放置平行光')) {
                             select([light.id])
                             if (!light.light?.cast_shadow) notify('阴影贴图配额已满，已添加不投影的平行光')
@@ -4613,8 +4870,11 @@ export default function SceneEditor({
                     edit([transformOp(results)], text)
                     if (held) session.release(held)
                   }}
-                  onCancelHeld={(held) => session.release(held)}
-                  onContextMenu={(x, y, menu, objectID) => {
+                  onCancelHeld={(held) => {
+                    if (!extension?.sceneCommands || !session.cancel(held)) session.release(held)
+                  }}
+                  onContextMenu={(x, y, menu, objectID, hits) => {
+                    if (extension?.sceneCommands && hits) return openContext(objectID,{x,y},hits)
                     if (objectID && !ui.getState().preview?.compare) {
                       const selection = ui.getState().selection
                       ui.setState({ selection: selection.selected.includes(objectID)
@@ -4673,7 +4933,7 @@ export default function SceneEditor({
                   onClose={closeNPanel}
                 />}
                 {facePrompt?.source === 'menu' && <div className="cc-scene-view-assignment cc-surface">{faceConfirmation}</div>}
-                <FirstRunHint onShortcuts={() => ui.setState({ sheet: true })} />
+                {!u.modal && <FirstRunHint onShortcuts={() => ui.setState({ sheet: true })} />}
               </div>
               <div className="cc-scene-bottom-shell">
                 {u.bottomOpen && (
@@ -4844,24 +5104,7 @@ export default function SceneEditor({
                 </section>
               </div>
             </div>
-            {u.code && !u.history && (
-              <CodePanel
-                key={u.code.opened}
-                hidden={workspaceLayout.drawerAutoHidden}
-                title={u.code.kind === 'new' ? '新建代码模型' : `「${byID.get(u.code.id)?.name || '代码模型'}」的代码`}
-                isNew={u.code.kind === 'new'}
-                loadCode={() => {
-                  const target = ui.getState().code
-                  if (!target || target.kind === 'new') return Promise.resolve(defaultModuleCode)
-                  const rev = byID.get(target.id)?.model?.content_revision_id
-                  return rev ? modelCache.generator(rev).then((g) => g.code) : Promise.reject(new Error('这个物件不是代码模型'))
-                }}
-                status={baking.status[u.code.kind === 'new' ? 'new' : u.code.id]}
-                readOnly={readOnly}
-                onGenerate={(code) => void generate(code)}
-                onClose={() => ui.setState({ code: null })}
-              />
-            )}
+            {!studioCommands && codeDrawer}
             {u.history && (
               <HistoryPanel
                 hidden={workspaceLayout.drawerAutoHidden}
@@ -4916,85 +5159,8 @@ export default function SceneEditor({
         <ShotAction input={collecting} close={() => setCollecting(null)}
           onDone={(message) => { setCollecting(null); notify(message) }} />
       )}
-      {pickPreset && PresetPicker && (
-        <PresetPicker
-          close={() => setPickPreset(false)}
-          add={async (model) => {
-            if (readOnly) throw new Error('场景当前只读')
-            const actor = objects.find((o) => o.model?.builtin?.startsWith('body_') && !o.parent_id)
-            const [x, y, z] = actor?.transform.position ?? handle.current?.groundPoint() ?? [0, 0, 0]
-            const out = await modelEdits.create({ ...model, position: [x + (actor ? 0.48 : 0), y, z] })
-            if (!out.ok) throw new Error(out.superseded ? '道具生成被中断' : out.message)
-            const op = out.intent.ops.find((item) => item.op === 'add_objects')
-            if (op?.op === 'add_objects' && op.objects[0]) select([op.objects[0].id])
-            setPickPreset(false)
-            notify('道具已放入场景。按分镜调整位置，再到姿态模式对齐手部。')
-          }}
-        />
-      )}
-      {u.popup?.kind === 'menu' && (
-        <ContextMenu
-          x={u.popup.x}
-          y={u.popup.y}
-          items={u.popup.menu === 'object' ? contextItems(u.popup.targetID ?? active?.id ?? null, u.popup) : menuItems(u.popup.menu, u.popup)}
-          onClose={() => {
-            ui.setState({ popup: null })
-            root.current?.focus()
-          }}
-        />
-      )}
-      {u.popup?.kind === 'key' && (
-        <ContextMenu
-          x={u.popup.x}
-          y={u.popup.y}
-          items={(() => {
-            const p = u.popup
-            const track = p.id === SCENE_TARGET ? stored?.animation?.[p.path] : byID.get(p.id)?.animation?.[p.path]
-            const hasUnkeyedDraft = u.unkeyed[p.id]?.[p.path] !== undefined
-            return [
-              { label: '插入关键帧', shortcut: shortcutFor('insert-keyframe', mac), disabled: readOnly, run: () => insertKeysOn([p.id], [p.path]) },
-              ...(hasUnkeyedDraft ? [{
-                label: '放弃未记录修改',
-                disabled: readOnly || committingDrafts,
-                run: () => discardSingleLocalDraft(p.id, p.path),
-              }] : []),
-              { label: '删除本帧关键帧', disabled: readOnly || !track?.keys.some((key) => key.frame === u.frame), run: () => {
-                const sc = storedScene()
-                if (sc) deleteKey(sc, p.id, p.path, ui.getState().frame)
-              } },
-              { label: '清除动画', disabled: readOnly || !track, run: () => clearAnimation(p.id, p.path) },
-            ]
-          })()}
-          onClose={() => {
-            ui.setState({ popup: null })
-            root.current?.focus()
-          }}
-        />
-      )}
-      {u.popup?.kind === 'delete' && (
-        <ContextMenu
-          x={u.popup.x}
-          y={u.popup.y}
-          items={[{ label: `删除 ${u.popup.ids.length} 个物件`, run: () => u.popup?.kind === 'delete' && remove(u.popup.ids) }]}
-          onClose={() => {
-            ui.setState({ popup: null })
-            root.current?.focus()
-          }}
-        />
-      )}
-      {u.popup?.kind === 'rename' && (
-        <RenamePopup
-          x={u.popup.x}
-          y={u.popup.y}
-          name={byID.get(u.popup.id)?.name ?? ''}
-          onDone={(name) => {
-            const p = ui.getState().popup
-            ui.setState({ popup: null })
-            root.current?.focus()
-            if (name !== null && p?.kind === 'rename') edit([{ op: 'update_objects', updates: [{ object_id: p.id, name }] }], '重命名')
-          }}
-        />
-      )}
+      {!studioCommands && modelActions}
+      {!studioCommands && commandPanels}
       {u.sheet && <ShortcutSheet mac={mac} onClose={() => ui.setState({ sheet: false })} />}
       {screenshotOpen && (
         <ScreenshotDialog
@@ -5056,18 +5222,6 @@ export default function SceneEditor({
           onCancel={() => ui.setState({ confirmClose: false })}
         />
       )}
-      <input
-        ref={modelInput}
-        type="file"
-        accept=".glb,.vrm"
-        hidden
-        aria-label="选择模型文件"
-        onChange={(e) => {
-          const file = e.currentTarget.files?.[0]
-          e.currentTarget.value = ''
-          if (file) setModelImport({ file, place: importPlace.current })
-        }}
-      />
       {modelImport && (
         <ImportModelDialog
           file={modelImport.file}
@@ -5121,8 +5275,36 @@ export default function SceneEditor({
         selected={shownActive?.id}
         viewport={extension?.shareViewport ? workspace : undefined}
         blocked={photoBlocked}
+        commands={studioCommands ? { view:commandView, run, busy:photoBlocked,
+          context:openContext } : undefined}
+        commandPanels={studioCommands ? <>
+          {commandPanels}
+          <div data-scene-commands="" style={{display:'contents'}}
+            onKeyDown={e=>{
+              e.stopPropagation()
+              if(e.key==='Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                ui.setState({code:null})
+                focusCommands()
+              }
+            }}>
+            {modelActions}
+            {codeDrawer}
+          </div>
+          {showBinding && request && relationPanel && <div className="sc-inspect" role="dialog" aria-label="物件关系"
+            data-scene-commands="" onKeyDown={e=>{
+              e.stopPropagation()
+              if(e.key==='Escape'){e.preventDefault();setShowBinding(false);focusCommands()}
+            }}>
+            <header><strong>物件关系 · {shownActive?.name}</strong>
+              <button autoFocus aria-label="关闭物件关系" onClick={()=>{setShowBinding(false);focusCommands()}}>×</button>
+            </header>
+            {relationPanel}
+          </div>}
+        </> : null}
         copyEquipment={shared && !readOnly ? copyEquipment : undefined}
         close={() => {
+          setShowBinding(false)
           if (extension?.shareViewport) {
             workspace.shotFrame = u.frame
             const selection = prune(workspace.selection, shownObjects)
@@ -5192,7 +5374,7 @@ export default function SceneEditor({
             ? {
                 open: !!agentOpen,
                 publish: publishStudio,
-                active: activeWork,
+                active: photoWork,
                 epoch: projected.epoch,
                 reset: work.clear,
                 resolve: (keep) => work.resolve(s.base!.scene, keep),
@@ -5254,7 +5436,7 @@ export default function SceneEditor({
 function RenamePopup({ x, y, name, onDone }: { x: number; y: number; name: string; onDone: (name: string | null) => void }) {
   const [text, setText] = useState(name)
   return (
-    <div className="cc-scene-menu cc-scene-rename" style={{ left: Math.min(x, window.innerWidth - 260), top: y }}>
+    <div className="cc-scene-menu cc-scene-rename" style={{ left: Math.max(8,Math.min(x, window.innerWidth - 260)), top: Math.max(8,Math.min(y,window.innerHeight-58)) }}>
       <input
         autoFocus
         value={text}
@@ -5264,6 +5446,7 @@ function RenamePopup({ x, y, name, onDone }: { x: number; y: number; name: strin
         onBlur={() => onDone(null)}
         onKeyDown={(e) => {
           e.stopPropagation()
+          if (e.nativeEvent.isComposing) return
           if (e.key === 'Enter') onDone(text === name ? null : text)
           if (e.key === 'Escape') onDone(null)
         }}

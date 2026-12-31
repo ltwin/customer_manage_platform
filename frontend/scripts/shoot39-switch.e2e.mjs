@@ -8,7 +8,7 @@ import { writeFileSync } from 'node:fs'
 const { EXPO_DEMO: version, QA_SHOTS: out } = process.env
 const url = process.argv[2]
 assert.ok(
-  ['v38', 'v39', 'v40'].includes(version) &&
+  ['v38', 'v39', 'v40', 'v41'].includes(version) &&
     url?.startsWith(demoURL(version) + '#/creative/canvases/cccv_') &&
     url.includes('?rehearse=cwdoc_'),
 )

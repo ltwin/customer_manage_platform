@@ -403,7 +403,7 @@ export function freeze(b: Base, s: EvaluatedScene): SceneDocument {
     scene: { ...s, timeline: { ...b.doc.scene.timeline, markers: [b.shot] } },
   }
 }
-export function capture(b: Base, state: EvaluatedScene, name: string, variant = false) {
+export function capture(b: Base, state: EvaluatedScene, name: string, variant = false, fromView?: {position:number[];rotation:number[]}) {
   const target = b.doc.scene
   const hasKeys =
     target.timeline.markers.length ||
@@ -418,6 +418,13 @@ export function capture(b: Base, state: EvaluatedScene, name: string, variant = 
   const source = new Map((b.recorded ?? b.base.state).objects.map((o) => [o.id, o]))
   const previousCamera = source.get(input.id) ?? b.base.view.camera
   const cam: SceneObject = { ...input, id: newObjectID(), locked: false, name: label(name + ' · 机位') }
+  if (fromView) {
+    cam.parent_id=null
+    cam.transform={...fromView,scale:[1,1,1]}
+    delete cam.tracking
+    delete cam.animation
+    delete cam.bone_links
+  }
   const marker: Marker = {
     id: newMarkerID(),
     name: label(name),

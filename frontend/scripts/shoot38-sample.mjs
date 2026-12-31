@@ -3,7 +3,7 @@ import { chromium } from 'playwright'
 import { demoURL } from '../src/shootdemo/entry.ts'
 import assert from 'node:assert/strict'
 const version = process.env.EXPO_DEMO
-if (!['v38', 'v39', 'v40'].includes(version)) throw Error('限定 V38 至 V40 独立演示库')
+if (!['v38', 'v39', 'v40', 'v41'].includes(version)) throw Error('限定 V38 至 V41 独立演示库')
 const entry = demoURL(version)
 const browser = await chromium.launch({
   channel: 'chrome',
@@ -43,7 +43,7 @@ try {
         return { blank: prefix + blank, sample: prefix + old + '?rehearse=' + doc, created: false }
       }
       // Reuse the same physical set, subject and light pairs as V37.
-      const layout = demo === 'V40' && name.includes('跟踪') ? await (await import('/scripts/shoot40-set.mjs')).trackingSet() : await convention()
+      const layout = demo === 'V41' || (demo === 'V40' && name.includes('跟踪')) ? await (await import('/scripts/shoot40-set.mjs')).trackingSet() : await convention()
       const titles = ['破阵 · 双手持剑', '横扫 · 低姿长幅', '蓄势 · 肩颈特写']
       layout.markers.forEach((m, i) => {
         m.name = titles[i]

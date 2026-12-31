@@ -5,7 +5,7 @@ import { click, prune, emptySelection, type Selection } from '../creative-scene/
 import { gearSource, itemKinds, propIDs } from '../shootpose/props.ts'
 import { useMeter } from './useMeter.ts'
 import { groupAt, isGroup } from './sites.ts'
-import { poseViewport, sharedStudio } from '../shootbinding/version.ts'
+import { poseViewport, sharedStudio, commandStudio } from '../shootbinding/version.ts'
 import { authored, performer } from './actor.ts'
 import { registerRig } from '../shootbinding/native.ts'
 import { atFrame } from '../creative-scene/rig/relations.ts'
@@ -86,7 +86,7 @@ export function useStation({
         ? personTab
         : initialObject.light
           ? 'light'
-          : initialObject.camera
+          : initialObject.camera && (!commandStudio || initialObject.id === b.shot.camera_object_id)
             ? 'camera'
             : managed(initialObject) &&
                 atFrame(initialObject.bone_links, b.shot.frame)?.actor_id === b.actor.id
@@ -231,7 +231,7 @@ export function useStation({
       if (solo) isolate(id)
       return
     }
-    if (o.camera) open('camera')
+    if (o.camera && (!commandStudio || o.id === cam?.id)) open('camera')
     else if (actorType(o) && !locked(o.id)) {
       focusOn(o.id)
       pick(o.id)
@@ -252,7 +252,7 @@ export function useStation({
         pick(id)
         open('prop')
       }
-    } else if (isItem(o) || actorType(o) || isGroup(o)) {
+    } else if (commandStudio || isItem(o) || actorType(o) || isGroup(o)) {
       pick(sharedStudio && !quick && !poseViewport ? (groupAt(scene.objects, id)?.id ?? id) : id)
       open('prop')
     }

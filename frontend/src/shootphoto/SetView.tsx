@@ -62,6 +62,10 @@ import {
   wheelInput,
   type WheelSample,
 } from '../creative-scene/input/navigation.ts'
+import { snap } from '../creative-scene/placement/snap.ts'
+import { pickableIn } from '../creative-scene/input/selection.ts'
+import { studioActions } from './contextActions.ts'
+import { contextSelection, dispatchSceneKey, type CommandView, type ScreenPoint } from '../creative-scene/input/commands.ts'
 import { lookup, isMac, shortcutFor } from '../creative-scene/input/keymap.ts'
 import { sideCamera, fromGeneral, toGeneral, observation, faceAxis, pan, allowViewport } from './observe.ts'
 import { meterStudio, poseViewport } from '../shootbinding/version.ts'
@@ -1000,7 +1004,69 @@ export function SetView({
     look({ ...free, target: xyz(pivot), distance: Math.min(free.distance, view.editJoints ? 1.05 : 2.8) })
     shift(true)
   }
+  const mouse = useRef<ScreenPoint | undefined>(undefined)
+  const bridge = services?.commands?.view
+  useLayoutEffect(() => {
+    if (!bridge || !services || !stage || !surface.current) return
+    const rect = () => surface.current!.getBoundingClientRect()
+    const center = () => ({ x: rect().left + w / 2, y: rect().top + h / 2 })
+    const local = (at = center()) => new Vector2(at.x - rect().left, at.y - rect().top)
+    const ground: CommandView['groundPoint'] = (at) => {
+      const p = floorPoint(local(at), c, w, h, 0)
+      return p && p.length() < 5000 ? [p.x, 0, p.z] : [free.target[0], 0, free.target[2]]
+    }
+    bridge.current = {
+      pointer: () => mouse.current ?? center(),
+      focus: () => host.current?.focus({preventScroll:true}),
+      viewPose: () => ({position: c.position.toArray(), rotation: c.quaternion.toArray()}),
+      groundPoint: ground,
+      centrePoint: () => {
+        const hit = device.current?.hits(c, new Vector2(), true)[0]?.point
+        const p = hit ?? c.getWorldDirection(new Vector3()).multiplyScalar(3).add(c.position)
+        return [p.x,p.y,p.z]
+      },
+      snapAt: (at, model) => {
+        const p = local(at)
+        const ndc = new Vector2(2*p.x/w-1, 1-2*p.y/h)
+        const hits = device.current?.hits(c,ndc,true) ?? []
+        return snap({...model, fallback:ground(at),ray:null, hits:hits.flatMap(h =>
+          h.normal ? [{point:xyz(h.point),normal:xyz(h.normal)}] : [])})
+      },
+      select: next => {
+        if (!next.active || scene.objects.some(o=>o.id===next.active)) s.chooseSelection(next)
+        else {
+          // A scene write will remount the desk with the saved revision.
+          memory.picked = next.active
+          memory.selection = next
+          memory.tab = undefined
+          memory.part = ''
+          memory.viewport!.posing = false
+        }
+      },
+      duplicate: (copies,roots,commit)=>ctl.duplicate(copies,roots,local(mouse.current),commit),
+      transform: mode => ctl.begin(mode,s.selection.selected,local(mouse.current)),
+      notify: s.message,
+      shelf: services.shelf,
+      shot: services.shot,
+      pose:(id,bone)=>{s.select(id);s.open('pose');s.setPart(bone)},
+      prop:id=>{
+        const item=scene.objects.find(o=>o.id===id)
+        if(item)services.copyEquipment?.(item)
+      },
+      home, frame: frameHere,
+      extras: id => studioActions(s,services,id),
+    }
+    return () => { bridge.current = null }
+  })
+  useLayoutEffect(()=>{
+    if (!bridge || !stage || services?.commands?.busy) return
+    const prev = stage.ui.getState().selection
+    const next = s.selection
+    if (prev.active!==next.active || prev.selected.length!==next.selected.length ||
+        prev.selected.some((id,i)=>id!==next.selected[i])) stage.ui.setState({selection:next})
+  }, [bridge, stage, services?.commands?.busy, s.selection])
   const viewKey = useEffectEvent((e: KeyboardEvent) => {
+    if (bridge && (e.target as Element)?.closest?.('[data-scene-commands]')) return
     if (e.key === 'Escape' && drag.current) {
       const d = drag.current
       if (['pan', 'orbit', 'dolly'].includes(d.mode) && !shooting) {
@@ -1025,9 +1091,18 @@ export function SetView({
       host.current?.focus()
       return
     }
-    if (!poseViewport || !allowViewport(e) || showing || inspect) return
+    if (!poseViewport || !allowViewport(e) || showing || inspect ||
+        (bridge && stage?.ui.getState().popup)) return
     if ((!drag.current || ctl.active()) && ctl.key(e)) {
       e.preventDefault()
+      e.stopImmediatePropagation()
+      return
+    }
+    const commands = services?.commands
+    if (commands && !drag.current && !shooting && !s.pickingGrip && !stage?.targetPick.getState() &&
+        dispatchSceneKey(e, editJoints ? 'pose' : 'idle', mac, (command) => {
+          if (!commands.busy) commands.run(command)
+        }, true)) {
       e.stopImmediatePropagation()
       return
     }
@@ -1164,7 +1239,10 @@ export function SetView({
         data-drop={dropping}
         data-shoot={shooting}
         onPointerDown={(e) => begin(e)}
-        onPointerMove={travel}
+        onPointerMove={e => {
+          mouse.current = { x:e.clientX, y:e.clientY }
+          travel(e)
+        }}
         onPointerLeave={() => {
           cancelAnimationFrame(hoverFrame.current)
           highlight('')
@@ -1178,6 +1256,19 @@ export function SetView({
             const p = cursor(e)
             const tag = (e.target as Element).closest<HTMLElement>('.ph-tag')?.dataset.id
             const hits = device.current?.hits(c, new Vector2((2 * p.x) / w - 1, 1 - (2 * p.y) / h)) ?? []
+            if (services?.commands) {
+              if (services.commands.busy || shooting || inspect || s.pickingGrip || stage?.targetPick.getState()) return
+              const canPick=pickableIn(scene.objects)
+              const ids=[...new Set([...(tag?[tag]:[]),...hits.map(hit=>hit.id)])].filter(canPick)
+              const target = editJoints ? s.focus.id : ids[0]
+              if (editJoints) {
+                const bone=hits.find(hit=>hit.id===target)?.part
+                if(bone) s.setPart(bone)
+              } else if (target) s.chooseSelection(contextSelection(s.selection,target))
+              mouse.current = {x:e.clientX,y:e.clientY}
+              services.commands.context(target,mouse.current,ids,editJoints)
+              return
+            }
             offer((tag ? [{ id: tag }, ...hits.filter((hit) => hit.id !== tag)] : hits).slice(0, 8))
             showMenu(new Vector2(e.clientX, e.clientY))
           }

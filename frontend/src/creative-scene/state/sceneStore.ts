@@ -98,7 +98,7 @@ export function tracedFallbackNotice(shadow: boolean, gather: boolean, shared = 
 }
 
 export type Popup =
-  | { kind: 'menu'; menu: MenuKind; x: number; y: number; targetID?: string }
+  | { kind: 'menu'; menu: MenuKind; x: number; y: number; targetID?: string; hits?: string[] }
   | { kind: 'face-assign'; slot: string; edit: FaceEdit; source: 'menu' | 'npanel' | 'material'; shared: readonly string[] }
   | { kind: 'delete'; x: number; y: number; ids: string[] }
   | { kind: 'rename'; x: number; y: number; id: string }
